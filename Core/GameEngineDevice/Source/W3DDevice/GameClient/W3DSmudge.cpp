@@ -314,6 +314,16 @@ void W3DSmudgeManager::render(RenderInfoClass &rinfo)
 	if (!testHardwareSupport())
 		return;
 
+	// TheSuperHackers @performance stephanmeesters 14/08/2026 Early return when we have no smudge sets
+	// or if the global smudge set is the only set and contains no smudges.
+	// 0 Hour Remastered: hand port, GO keeps the smudge sets in a DLListClass instead of a deque.
+	SmudgeSet *firstSet = m_usedSmudgeSetList.Head();
+	if (firstSet == nullptr || (firstSet->Succ() == nullptr && firstSet->getUsedSmudgeCount() == 0))
+	{
+		m_smudgeCountLastFrame = 0;
+		return;
+	}
+
 	SurfaceClass *backBuffer = DX8Wrapper::_Get_DX8_Back_Buffer();
 
 	if (!backBuffer)
@@ -365,11 +375,8 @@ void W3DSmudgeManager::render(RenderInfoClass &rinfo)
 	SmudgeSet *set=m_usedSmudgeSetList.Head();	//first set that didn't fit into render batch.
 	Int count = 0;
 
-	if (set)
-	{
-		//there are possibly some smudges to render, so make sure background particles have finished drawing.
-		SortingRendererClass::Flush();	//draw sorted translucent polys like particles.
-	}
+	// make sure background particles have finished drawing.
+	SortingRendererClass::Flush();	//draw sorted translucent polys like particles.
 
 	while (set)
 	{
