@@ -42,6 +42,7 @@
 #include "WW3D2/w3derr.h"
 #include "meshmatdesc.h"
 #include "WW3D2/dx8wrapper.h"
+#include "WW3D2/Renderer.h"
 #include "WWDebug/wwdebug.h"
 #include "WW3D2/matinfo.h"
 #include "WW3D2/rendobj.h"
@@ -680,7 +681,7 @@ void WSClassicEnvironmentMapperClass::Apply(int uv_array_index)
 
 	// multiply by inverse of view transform
 	Matrix4x4 mat;
-	DX8Wrapper::Get_Transform(D3DTS_VIEW,mat);
+	Renderer::Get_Transform(RenderTransform_View,mat);
 	Matrix3D mat2(mat[0].X,mat[1].X,mat[2].X,0.0f,
 					  mat[0].Y,mat[1].Y,mat[2].Y,0.0f,
 					  mat[0].Z,mat[1].Z,mat[2].Z,0.0f);
@@ -712,7 +713,7 @@ void WSEnvironmentMapperClass::Apply(int uv_array_index)
 
 	// multiply by inverse of view transform
 	Matrix4x4 mat;
-	DX8Wrapper::Get_Transform(D3DTS_VIEW,mat);
+	Renderer::Get_Transform(RenderTransform_View,mat);
 	Matrix3D mat2(mat[0].X,mat[1].X,mat[2].X,0.0f,
 					  mat[0].Y,mat[1].Y,mat[2].Y,0.0f,
 					  mat[0].Z,mat[1].Z,mat[2].Z,0.0f);
@@ -746,7 +747,7 @@ void ScreenMapperClass::Apply(int uv_array_index)
 	// multiply by projection matrix
 	// followed by scale and translation
 	Matrix4x4 mat;
-	DX8Wrapper::Get_Transform(D3DTS_PROJECTION,mat);
+	Renderer::Get_Transform(RenderTransform_Projection,mat);
 	mat[0]*=Scale.X; // entire row since we're pre-multiplying
 	mat[1]*=Scale.Y;
 	Vector4 last(mat[3]); // this gets the w

@@ -38,6 +38,7 @@
 #include "dx8vertexbuffer.h"
 #include "dx8indexbuffer.h"
 #include "dx8wrapper.h"
+#include "WW3D2/Renderer.h"
 #include "sortingrenderer.h"
 #include "WW3D2/rinfo.h"
 #include "WW3D2/camera.h"
@@ -430,7 +431,7 @@ void DynamicMeshClass::Render(RenderInfoClass & rinfo)
 		const FrustumClass & frustum = rinfo.Camera.Get_Frustum();
 
 		if (CollisionMath::Overlap_Test(frustum, Get_Bounding_Box()) != CollisionMath::OUTSIDE) {
-			DX8Wrapper::Set_Transform(D3DTS_WORLD, Transform);
+			Renderer::Set_Transform(RenderTransform_World, Transform);
 			Model->Render(rinfo);
 		}
 	}
