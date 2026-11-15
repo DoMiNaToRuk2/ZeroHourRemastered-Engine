@@ -30,6 +30,7 @@
 
 #include "Common/FramePacer.h"
 #include "Common/GameEngine.h"
+#include "Common/RemasterAutoTest.h"
 #include "Common/ReplaySimulation.h"
 
 
@@ -50,6 +51,11 @@ Int GameMain()
 		printf("ERROR: -exportStats requires headless replay mode (-headless -replay <file>).\n");
 		fflush(stdout);
 		exitcode = 1;
+	}
+	else if (RemasterAutoTest::isRequested())
+	{
+		// 0 Hour Remastered: deterministic headless AI-vs-AI regression harness (-remasterAutoTest).
+		exitcode = RemasterAutoTest::run();
 	}
 	else if (!TheGlobalData->m_simulateReplays.empty())
 	{

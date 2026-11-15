@@ -1,0 +1,709 @@
+/*
+**	Command & Conquer Generals Zero Hour(tm)
+**	Copyright 2026 0 Hour Remastered
+**
+**	This program is free software: you can redistribute it and/or modify
+**	it under the terms of the GNU General Public License as published by
+**	the Free Software Foundation, either version 3 of the License, or
+**	(at your option) any later version.
+**
+**	This program is distributed in the hope that it will be useful,
+**	but WITHOUT ANY WARRANTY; without even the implied warranty of
+**	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+**	GNU General Public License for more details.
+**
+**	You should have received a copy of the GNU General Public License
+**	along with this program.  If not, see <http://www.gnu.org/licenses/>.
+*/
+
+// RemasterAutoTest.cpp
+// 0 Hour Remastered: deterministic headless AI-vs-AI regression harness. See RemasterAutoTest.h.
+//
+// IMPORTANT: this file only READS simulation state. It never calls anything that changes the game state,
+// never consumes the game logic random number generator, and is only active behind its command-line switches.
+
+#include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
+
+#include "Common/RemasterAutoTest.h"
+
+#include "Common/GameEngine.h"
+#include "Common/GlobalData.h"
+#include "Common/MultiplayerSettings.h"
+#include "Common/Player.h"
+#include "Common/PlayerList.h"
+#include "Common/PlayerTemplate.h"
+#include "Common/Recorder.h"
+#include "Common/ScoreKeeper.h"
+#include "Common/version.h"
+#include "GameClient/MapUtil.h"
+#include "GameLogic/GameLogic.h"
+#include "GameLogic/Object.h"
+#include "GameNetwork/GameInfo.h"
+
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string>
+#include <vector>
+
+namespace
+{
+
+// The CRC sampling interval. This is also written as the replay CRC interval ("C=" in the slot list), so the
+// engine itself computes its sync CRC exactly on the frames we sample.
+const Int AUTOTEST_CRC_INTERVAL = 100;
+const UnsignedInt AUTOTEST_DEFAULT_FRAMES = 18000;	// 5 game minutes at 60 Hz logic
+const Int AUTOTEST_FORMAT_VERSION = 1;
+
+struct AutoTestConfig
+{
+	AutoTestConfig() : requested(FALSE), listMaps(FALSE), noReplay(FALSE), seed(1), setupSeed(0), hasSetupSeed(FALSE), frames(AUTOTEST_DEFAULT_FRAMES), players(0) {}
+
+	Bool requested;
+	Bool listMaps;
+	Bool noReplay;
+	std::string map;
+	Int seed;
+	Int setupSeed;		///< seed for factions/start positions; defaults to 'seed'
+	Bool hasSetupSeed;
+	UnsignedInt frames;
+	Int players;
+	std::string outFile;
+	std::string replayName;
+};
+
+AutoTestConfig s_config;
+
+struct SlotSetup
+{
+	Int templateIndex;
+	Int startPos;
+	Int color;
+};
+
+struct CRCSample
+{
+	UnsignedInt frame;
+	UnsignedInt crc;
+};
+
+// Integer hash (lowbias32). Deliberately independent from the game's random number generators.
+UnsignedInt mixBits(UnsignedInt x)
+{
+	x ^= x >> 16;
+	x *= 0x7feb352dU;
+	x ^= x >> 15;
+	x *= 0x846ca68bU;
+	x ^= x >> 16;
+	return x;
+}
+
+UnsignedInt seedHash(Int seed, UnsignedInt salt)
+{
+	return mixBits(mixBits((UnsignedInt)seed) ^ mixBits(salt * 0x9e3779b9U + 0x632be5abU));
+}
+
+std::string normalizeName(const char *s)
+{
+	std::string out;
+	for (; s && *s; ++s)
+	{
+		char c = *s;
+		if (c == '_')
+			c = ' ';
+		else if (c == '/')
+			c = '\\';
+		else if (c >= 'A' && c <= 'Z')
+			c = (char)(c - 'A' + 'a');
+		out += c;
+	}
+	return out;
+}
+
+// "maps\tournament desert\tournament desert.map" -> "tournament desert"
+std::string mapLeafName(const AsciiString &key)
+{
+	std::string s = key.str();
+	size_t slash = s.find_last_of("\\/");
+	if (slash != std::string::npos)
+		s = s.substr(slash + 1);
+	size_t dot = s.find_last_of('.');
+	if (dot != std::string::npos)
+		s = s.substr(0, dot);
+	return s;
+}
+
+std::string fileSafe(const std::string &s)
+{
+	std::string out;
+	for (size_t i = 0; i < s.size(); ++i)
+	{
+		char c = s[i];
+		Bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '.';
+		out += ok ? c : '_';
+	}
+	return out;
+}
+
+const MapMetaData *findAutoTestMap(const std::string &wanted, AsciiString &outKey)
+{
+	if (!TheMapCache)
+		return nullptr;
+
+	const std::string w = normalizeName(wanted.c_str());
+	const MapMetaData *best = nullptr;
+	for (MapCache::const_iterator it = TheMapCache->begin(); it != TheMapCache->end(); ++it)
+	{
+		const MapMetaData &md = it->second;
+		if (!md.m_isMultiplayer)
+			continue;
+
+		AsciiString displayAscii;
+		displayAscii.translate(md.m_displayName);
+
+		Bool match = normalizeName(it->first.str()) == w
+			|| normalizeName(mapLeafName(it->first).c_str()) == w
+			|| normalizeName(displayAscii.str()) == w;
+		if (!match)
+			continue;
+
+		// Prefer official maps over user maps with the same name.
+		if (best == nullptr || (md.m_isOfficial && !best->m_isOfficial))
+		{
+			best = &md;
+			outKey = it->first;
+		}
+	}
+	return best;
+}
+
+void collectPlayableTemplates(std::vector<Int> &out)
+{
+	out.clear();
+	for (Int i = 0; i < ThePlayerTemplateStore->getPlayerTemplateCount(); ++i)
+	{
+		const PlayerTemplate *pt = ThePlayerTemplateStore->getNthPlayerTemplate(i);
+		if (!pt || !pt->isPlayableSide())
+			continue;
+		if (pt->getStartingBuilding().isEmpty())
+			continue;
+		if (pt->getSide().compareNoCase("Boss") == 0)
+			continue;
+		out.push_back(i);
+	}
+}
+
+FILE *openOutFile()
+{
+	if (s_config.outFile.empty())
+		return nullptr;
+	FILE *fp = fopen(s_config.outFile.c_str(), "wb");
+	if (!fp)
+	{
+		printf("AUTOTEST ERROR: cannot open output file \"%s\"\n", s_config.outFile.c_str());
+		fflush(stdout);
+	}
+	return fp;
+}
+
+// Writes to the output file (if one is open).
+void emit(FILE *fp, const char *fmt, ...)
+{
+	char buf[4096];
+	va_list args;
+	va_start(args, fmt);
+	vsnprintf(buf, sizeof(buf), fmt, args);
+	va_end(args);
+	buf[sizeof(buf) - 1] = 0;
+	if (fp)
+		fputs(buf, fp);
+}
+
+Int listMaps()
+{
+	FILE *fp = openOutFile();
+	printf("Multiplayer/skirmish maps known to the map cache:\n");
+	for (MapCache::const_iterator it = TheMapCache->begin(); it != TheMapCache->end(); ++it)
+	{
+		const MapMetaData &md = it->second;
+		if (!md.m_isMultiplayer)
+			continue;
+		AsciiString displayAscii;
+		displayAscii.translate(md.m_displayName);
+		char line[1024];
+		snprintf(line, sizeof(line), "%d\t%s\t%s\t%s\n", md.m_numPlayers, md.m_isOfficial ? "official" : "user",
+			mapLeafName(it->first).c_str(), displayAscii.str());
+		line[sizeof(line) - 1] = 0;
+		fputs(line, stdout);
+		if (fp)
+			fputs(line, fp);
+	}
+	fflush(stdout);
+	if (fp)
+		fclose(fp);
+	return 0;
+}
+
+// ------------------------------------------------------------------------------------------------
+// Replay file writing. The layout matches RecorderClass::startRecording / writeToFile exactly.
+// ------------------------------------------------------------------------------------------------
+class ReplayWriter
+{
+public:
+	ReplayWriter() : m_fp(nullptr) {}
+	~ReplayWriter() { close(); }
+
+	Bool open(const AsciiString &fullPath)
+	{
+		m_fp = fopen(fullPath.str(), "wb");
+		return m_fp != nullptr;
+	}
+	void close()
+	{
+		if (m_fp)
+			fclose(m_fp);
+		m_fp = nullptr;
+	}
+	void raw(const void *data, size_t size) { fwrite(data, 1, size, m_fp); }
+	void wide(const WideChar *s)
+	{
+		for (; s && *s; ++s)
+			raw(s, sizeof(WideChar));
+		WideChar zero = 0;
+		raw(&zero, sizeof(zero));
+	}
+	void ascii(const char *s) { raw(s, strlen(s) + 1); }
+
+	void header(UnsignedInt frameCount, const UnicodeString &replayName, const AsciiString &slotList, Int localIndex, Int maxFPS)
+	{
+		raw("GENREP", 6);
+		int32_t t = 0;
+		raw(&t, sizeof(t));	// start time
+		raw(&t, sizeof(t));	// end time
+		raw(&frameCount, sizeof(frameCount));
+		Bool flag = FALSE;
+		raw(&flag, sizeof(flag));	// desync
+		raw(&flag, sizeof(flag));	// quit early
+		for (Int i = 0; i < MAX_SLOTS; ++i)
+			raw(&flag, sizeof(flag));	// player disconnects
+		wide(replayName.str());
+
+		// Fixed date so that two runs of the same build produce byte-identical replay files.
+		SYSTEMTIME st;
+		memset(&st, 0, sizeof(st));
+		st.wYear = 2026;
+		st.wMonth = 1;
+		st.wDay = 1;
+		raw(&st, sizeof(st));
+
+		wide(TheVersion->getUnicodeVersion().str());
+		wide(TheVersion->getUnicodeBuildTime().str());
+		UnsignedInt versionNumber = TheVersion->getVersionNumber();
+		raw(&versionNumber, sizeof(versionNumber));
+		raw(&TheGlobalData->m_exeCRC, sizeof(TheGlobalData->m_exeCRC));
+		raw(&TheGlobalData->m_iniCRC, sizeof(TheGlobalData->m_iniCRC));
+
+		ascii(slotList.str());
+		AsciiString local;
+		local.format("%d", localIndex);
+		ascii(local.str());
+
+		Int difficulty = DIFFICULTY_NORMAL;	// what the skirmish menu sends
+		Int gameMode = GAME_SKIRMISH;
+		Int rankPoints = 0;
+		raw(&difficulty, sizeof(difficulty));
+		raw(&gameMode, sizeof(gameMode));
+		raw(&rankPoints, sizeof(rankPoints));
+		raw(&maxFPS, sizeof(maxFPS));
+	}
+
+	void crcMessage(UnsignedInt frame, UnsignedInt crc)
+	{
+		raw(&frame, sizeof(frame));
+		GameMessage::Type type = GameMessage::MSG_LOGIC_CRC;
+		raw(&type, sizeof(type));
+		Int playerIndex = 0;
+		raw(&playerIndex, sizeof(playerIndex));
+		UnsignedByte numTypes = 2;
+		raw(&numTypes, sizeof(numTypes));
+		UnsignedByte b;
+		b = (UnsignedByte)ARGUMENTDATATYPE_INTEGER; raw(&b, 1);
+		b = 1; raw(&b, 1);
+		b = (UnsignedByte)ARGUMENTDATATYPE_BOOLEAN; raw(&b, 1);
+		b = 1; raw(&b, 1);
+		GameMessageArgumentType arg;
+		arg.integer = (Int)crc;
+		raw(&arg.integer, sizeof(arg.integer));
+		arg.boolean = FALSE;	// "isPlayback" = FALSE: this is a recorded CRC that playback compares against
+		raw(&arg.boolean, sizeof(arg.boolean));
+	}
+
+	void endMessage(UnsignedInt frame)
+	{
+		raw(&frame, sizeof(frame));
+		GameMessage::Type type = GameMessage::MSG_CLEAR_GAME_DATA;
+		raw(&type, sizeof(type));
+		Int playerIndex = 0;
+		raw(&playerIndex, sizeof(playerIndex));
+		UnsignedByte numTypes = 0;
+		raw(&numTypes, sizeof(numTypes));
+	}
+
+private:
+	FILE *m_fp;
+};
+
+AsciiString replayFullPath(const AsciiString &relative)
+{
+	AsciiString full = RecorderClass::getReplayDir();
+	full.concat(relative);
+	return full;
+}
+
+Bool writeReplay(const AsciiString &relative, UnsignedInt frames, const UnicodeString &name, const AsciiString &slotList,
+	const std::vector<CRCSample> *crcs)
+{
+	ReplayWriter w;
+	if (!w.open(replayFullPath(relative)))
+		return FALSE;
+	w.header(frames, name, slotList, -1, 60);
+	if (crcs)
+	{
+		// Like a real recording: the CRC computed on frame f reaches the command list (and the replay) on frame f+1.
+		for (size_t i = 0; i < crcs->size(); ++i)
+		{
+			if ((*crcs)[i].frame + 1 < frames)
+				w.crcMessage((*crcs)[i].frame + 1, (*crcs)[i].crc);
+		}
+	}
+	// The playback ends once this last command has been read (end of file), i.e. on frame 'frames'.
+	w.endMessage(frames);
+	w.close();
+	return TRUE;
+}
+
+// ------------------------------------------------------------------------------------------------
+// Statistics (read only).
+// ------------------------------------------------------------------------------------------------
+struct PlayerStats
+{
+	Int units;
+	Int structures;
+};
+
+Bool isReportedPlayer(Player *p)
+{
+	return p && p->getPlayerTemplate() && !p->isPlayerObserver() && p->isPlayableSide();
+}
+
+void writeSample(FILE *fp, UnsignedInt frame, UnsignedInt crc)
+{
+	PlayerStats stats[MAX_PLAYER_COUNT];
+	memset(stats, 0, sizeof(stats));
+	Int objects = 0;
+	for (Object *obj = TheGameLogic->getFirstObject(); obj; obj = obj->getNextObject())
+	{
+		++objects;
+		if (obj->isEffectivelyDead())
+			continue;
+		Player *owner = obj->getControllingPlayer();
+		if (!owner)
+			continue;
+		Int idx = owner->getPlayerIndex();
+		if (idx < 0 || idx >= MAX_PLAYER_COUNT)
+			continue;
+		if (obj->isKindOf(KINDOF_STRUCTURE))
+			stats[idx].structures++;
+		else if (obj->isKindOf(KINDOF_INFANTRY) || obj->isKindOf(KINDOF_VEHICLE) || obj->isKindOf(KINDOF_AIRCRAFT))
+			stats[idx].units++;
+	}
+
+	char line[4096];
+	Int len = snprintf(line, sizeof(line), "F=%06u CRC=%08X OBJ=%d", frame, crc, objects);
+	for (Int i = 0; i < ThePlayerList->getPlayerCount() && len > 0 && len < (Int)sizeof(line); ++i)
+	{
+		Player *p = ThePlayerList->getNthPlayer(i);
+		if (!isReportedPlayer(p))
+			continue;
+		ScoreKeeper *sk = p->getScoreKeeper();
+		len += snprintf(line + len, sizeof(line) - len, " | p%d $%u U%d S%d built=%d lost=%d killed=%d blost=%d",
+			i, p->getMoney()->countMoney(), stats[i].units, stats[i].structures,
+			sk->getTotalUnitsBuilt(), sk->getTotalUnitsLost(), sk->getTotalUnitsDestroyed(), sk->getTotalBuildingsLost());
+	}
+	line[sizeof(line) - 1] = 0;
+	emit(fp, "%s\n", line);
+	if (fp)
+		fflush(fp);	// keep the log useful if the process crashes
+}
+
+Int runAutoTest()
+{
+	if (!TheGlobalData->m_headless)
+	{
+		printf("AUTOTEST ERROR: -remasterAutoTest requires -headless\n");
+		fflush(stdout);
+		return 2;
+	}
+	if (s_config.map.empty())
+	{
+		printf("AUTOTEST ERROR: no map given (-remasterAutoTest <map>)\n");
+		fflush(stdout);
+		return 2;
+	}
+	if (s_config.frames == 0)
+	{
+		printf("AUTOTEST ERROR: -autoTestFrames must be > 0\n");
+		fflush(stdout);
+		return 2;
+	}
+
+	AsciiString mapKey;
+	const MapMetaData *md = findAutoTestMap(s_config.map, mapKey);
+	if (!md)
+	{
+		printf("AUTOTEST ERROR: map \"%s\" not found (use -autoTestListMaps)\n", s_config.map.c_str());
+		fflush(stdout);
+		return 3;
+	}
+
+	Int numPlayers = md->m_numPlayers;
+	if (s_config.players > 0 && s_config.players < numPlayers)
+		numPlayers = s_config.players;
+	if (numPlayers > MAX_SLOTS)
+		numPlayers = MAX_SLOTS;
+	if (numPlayers < 2)
+	{
+		printf("AUTOTEST ERROR: map \"%s\" has fewer than 2 start positions\n", mapKey.str());
+		fflush(stdout);
+		return 3;
+	}
+
+	std::vector<Int> templates;
+	collectPlayableTemplates(templates);
+	if (templates.empty())
+	{
+		printf("AUTOTEST ERROR: no playable factions found\n");
+		fflush(stdout);
+		return 3;
+	}
+
+	// ---- Deterministic slot setup from the seed (never touches the game RNG)
+	const Int setupSeed = s_config.hasSetupSeed ? s_config.setupSeed : s_config.seed;
+	std::vector<Int> startPositions;
+	for (Int i = 0; i < md->m_numPlayers; ++i)
+		startPositions.push_back(i);
+	for (Int i = (Int)startPositions.size() - 1; i > 0; --i)
+	{
+		Int j = (Int)(seedHash(setupSeed, 1000 + i) % (UnsignedInt)(i + 1));
+		Int tmp = startPositions[i];
+		startPositions[i] = startPositions[j];
+		startPositions[j] = tmp;
+	}
+
+	const Int numColors = TheMultiplayerSettings ? TheMultiplayerSettings->getNumColors() : MAX_SLOTS;
+	ReplayGameInfo gameInfo;
+	gameInfo.reset();
+	gameInfo.setMap(mapKey);
+	gameInfo.setMapCRC(md->m_CRC);
+	gameInfo.setMapSize(md->m_filesize);
+	gameInfo.setSeed(s_config.seed);
+	gameInfo.setCRCInterval(AUTOTEST_CRC_INTERVAL);
+	gameInfo.setStartingCash(TheGlobalData->m_defaultStartingCash);
+	gameInfo.setSuperweaponRestriction(0);
+
+	std::vector<SlotSetup> setups;
+	for (Int i = 0; i < MAX_SLOTS; ++i)
+	{
+		GameSlot slot;
+		if (i < numPlayers)
+		{
+			SlotSetup s;
+			s.templateIndex = templates[seedHash(setupSeed, 100 + i) % (UnsignedInt)templates.size()];
+			s.startPos = startPositions[i];
+			s.color = i % numColors;
+			setups.push_back(s);
+
+			slot.setState(SLOT_BRUTAL_AI);
+			slot.setPlayerTemplate(s.templateIndex);
+			slot.setStartPos(s.startPos);
+			slot.setColor(s.color);
+			slot.setTeamNumber(-1);	// free for all
+		}
+		else
+		{
+			slot.setState(SLOT_CLOSED);
+		}
+		gameInfo.setSlot(i, slot);
+	}
+	const AsciiString slotList = GameInfoToAsciiString(&gameInfo);
+
+	// ---- Output header
+	FILE *fp = openOutFile();
+	if (!s_config.outFile.empty() && !fp)
+		return 2;
+
+	emit(fp, "# 0 Hour Remastered autotest (format %d)\n", AUTOTEST_FORMAT_VERSION);
+	emit(fp, "map=%s\n", mapKey.str());
+	emit(fp, "mapCRC=%08X\n", md->m_CRC);
+	emit(fp, "seed=%d\n", s_config.seed);
+	emit(fp, "setupSeed=%d\n", setupSeed);
+	emit(fp, "frames=%u\n", s_config.frames);
+	emit(fp, "crcInterval=%d\n", AUTOTEST_CRC_INTERVAL);
+	emit(fp, "players=%d\n", numPlayers);
+	for (size_t i = 0; i < setups.size(); ++i)
+	{
+		const PlayerTemplate *pt = ThePlayerTemplateStore->getNthPlayerTemplate(setups[i].templateIndex);
+		emit(fp, "slot%d=HardAI faction=%s start=%d color=%d\n", (Int)i, pt ? pt->getName().str() : "?", setups[i].startPos, setups[i].color);
+	}
+	emit(fp, "slotList=%s\n", slotList.str());
+	emit(fp, "# F=frame CRC=GameLogic sync CRC of that frame OBJ=object count | pN $money U=units S=structures built/lost/killed=units, blost=buildings lost\n");
+
+	printf("AUTOTEST: map=%s seed=%d setupSeed=%d frames=%u players=%d\n", mapKey.str(), s_config.seed, setupSeed, s_config.frames, numPlayers);
+	fflush(stdout);
+
+	// ---- Phase 1: replay with the slot list and an end marker only
+	AsciiString replayDir = RecorderClass::getReplayDir();
+	CreateDirectoryA(replayDir.str(), nullptr);
+	AsciiString autoTestDir = replayDir;
+	autoTestDir.concat("AutoTest");
+	CreateDirectoryA(autoTestDir.str(), nullptr);
+
+	AsciiString tempReplay;
+	tempReplay.format("AutoTest\\_running_%u.rep", (UnsignedInt)GetCurrentProcessId());
+
+	UnicodeString replayTitle;
+	{
+		UnicodeString mapW;
+		mapW.translate(AsciiString(mapLeafName(mapKey).c_str()));
+		replayTitle.format(L"AutoTest %s seed %d", mapW.str(), s_config.seed);
+	}
+
+	if (!writeReplay(tempReplay, s_config.frames, replayTitle, slotList, nullptr))
+	{
+		printf("AUTOTEST ERROR: cannot write replay \"%s\"\n", replayFullPath(tempReplay).str());
+		fflush(stdout);
+		if (fp)
+			fclose(fp);
+		return 4;
+	}
+
+	const DWORD startMs = GetTickCount();
+	if (!TheRecorder->simulateReplay(tempReplay))
+	{
+		printf("AUTOTEST ERROR: the engine refused to start the game\n");
+		fflush(stdout);
+		DeleteFileA(replayFullPath(tempReplay).str());
+		if (fp)
+			fclose(fp);
+		return 4;
+	}
+
+	// ---- Simulation loop (identical to ReplaySimulation's headless loop, plus read-only sampling)
+	std::vector<CRCSample> samples;
+	Int stalledUpdates = 0;
+	Int result = 0;
+	const UnsignedInt progressInterval = 6000;
+	while (TheRecorder->isPlaybackInProgress())
+	{
+		const UnsignedInt before = TheGameLogic->getFrame();
+		TheGameLogic->UPDATE();
+		const UnsignedInt after = TheGameLogic->getFrame();
+
+		// The first update only processes MSG_NEW_GAME, the second one loads the map and runs frame 0.
+		if (after == before + 1)
+		{
+			stalledUpdates = 0;
+			if (before % AUTOTEST_CRC_INTERVAL == 0)
+			{
+				CRCSample s;
+				s.frame = before;
+				s.crc = TheGameLogic->getCRC(CRC_CACHED);	// computed by the engine itself on this frame
+				samples.push_back(s);
+				writeSample(fp, s.frame, s.crc);
+			}
+			if (before != 0 && before % progressInterval == 0)
+			{
+				printf("AUTOTEST: frame %u/%u (%u ms)\n", before, s_config.frames, (UnsignedInt)(GetTickCount() - startMs));
+				fflush(stdout);
+			}
+		}
+		else if (++stalledUpdates > 1000)
+		{
+			printf("AUTOTEST ERROR: the logic frame did not advance (stuck at %u)\n", after);
+			fflush(stdout);
+			result = 5;
+			break;
+		}
+		if (after > s_config.frames + 1)
+			break;
+	}
+	const UnsignedInt endFrame = TheGameLogic->getFrame();
+	const DWORD elapsedMs = GetTickCount() - startMs;
+
+	if (TheRecorder->isPlaybackInProgress())
+		TheRecorder->stopPlayback();	// only reached on errors; closes the replay file
+	DeleteFileA(replayFullPath(tempReplay).str());
+
+	if (result == 0 && endFrame < s_config.frames)
+	{
+		printf("AUTOTEST ERROR: the game ended at frame %u before %u frames were simulated\n", endFrame, s_config.frames);
+		fflush(stdout);
+		result = 5;
+	}
+	if (result == 0 && samples.empty())
+		result = 5;
+
+	UnsignedInt combined = 0;
+	for (size_t i = 0; i < samples.size(); ++i)
+		combined = mixBits(combined ^ samples[i].crc) + (UnsignedInt)i;
+	emit(fp, "END frames=%u samples=%u lastCRC=%08X combined=%08X result=%d\n", s_config.frames, (UnsignedInt)samples.size(),
+		samples.empty() ? 0 : samples.back().crc, combined, result);
+	if (fp)
+		fclose(fp);
+
+	// ---- Phase 2: final replay that carries the CRCs, so -replay re-verifies it with the stock mismatch check
+	if (result == 0 && !s_config.noReplay)
+	{
+		AsciiString finalReplay;
+		if (!s_config.replayName.empty())
+			finalReplay = s_config.replayName.c_str();
+		else if (setupSeed != s_config.seed)
+			finalReplay.format("AutoTest\\AutoTest_%s_s%d_setup%d_f%u.rep", fileSafe(mapLeafName(mapKey)).c_str(), s_config.seed, setupSeed, s_config.frames);
+		else
+			finalReplay.format("AutoTest\\AutoTest_%s_s%d_f%u.rep", fileSafe(mapLeafName(mapKey)).c_str(), s_config.seed, s_config.frames);
+		if (writeReplay(finalReplay, s_config.frames, replayTitle, slotList, &samples))
+			printf("AUTOTEST: replay written to %s\n", replayFullPath(finalReplay).str());
+		else
+			printf("AUTOTEST WARNING: cannot write replay %s\n", replayFullPath(finalReplay).str());
+	}
+
+	printf("AUTOTEST %s: %u frames, %u CRC samples, last CRC %08X, combined %08X, wall %u ms\n",
+		result == 0 ? "DONE" : "FAILED", endFrame, (UnsignedInt)samples.size(), samples.empty() ? 0 : samples.back().crc, combined,
+		(UnsignedInt)elapsedMs);
+	fflush(stdout);
+	return result;
+}
+
+} // namespace
+
+void RemasterAutoTest::setMap(const char *mapName) { s_config.requested = TRUE; s_config.map = mapName ? mapName : ""; }
+void RemasterAutoTest::setSeed(Int seed) { s_config.seed = seed; }
+void RemasterAutoTest::setSetupSeed(Int seed) { s_config.setupSeed = seed; s_config.hasSetupSeed = TRUE; }
+void RemasterAutoTest::setFrames(UnsignedInt frames) { s_config.frames = frames; }
+void RemasterAutoTest::setOutFile(const char *path) { s_config.outFile = path ? path : ""; }
+void RemasterAutoTest::setPlayers(Int players) { s_config.players = players; }
+void RemasterAutoTest::setReplayName(const char *name) { s_config.replayName = name ? name : ""; }
+void RemasterAutoTest::setNoReplay() { s_config.noReplay = TRUE; }
+void RemasterAutoTest::setListMaps() { s_config.listMaps = TRUE; }
+
+Bool RemasterAutoTest::isRequested()
+{
+	return s_config.requested || s_config.listMaps;
+}
+
+Int RemasterAutoTest::run()
+{
+	if (s_config.listMaps)
+		return listMaps();
+	return runAutoTest();
+}

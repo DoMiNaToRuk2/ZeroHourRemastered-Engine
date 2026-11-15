@@ -66,6 +66,12 @@ void RadiusDecalTemplate::createRadiusDecal(const Coord3D& pos, Real radius, con
 	// it is now considered nonEmpty, regardless of the state of m_decal, etc
 	result.m_empty = false;
 
+	// 0 Hour Remastered @bugfix There is no projected shadow manager in headless mode (-headless), so there is no
+	// decal to draw. Previously this dereferenced a null pointer, e.g. when a headless replay or autotest ran a
+	// DynamicShroudClearingRangeUpdate with an observer as the local player. Decals are client-only visuals.
+	if (TheProjectedShadowManager == nullptr)
+		return;
+
 	if (!m_onlyVisibleToOwningPlayer || owningPlayer->getPlayerIndex() == ThePlayerList->getLocalPlayer()->getPlayerIndex()
 									 || ThePlayerList->getLocalPlayer()->isPlayerObserver())
 	{

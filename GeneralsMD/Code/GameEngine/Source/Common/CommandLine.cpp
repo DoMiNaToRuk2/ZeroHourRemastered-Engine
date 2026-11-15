@@ -30,6 +30,7 @@
 #include "Common/CRCDebug.h"
 #include "Common/LocalFileSystem.h"
 #include "Common/Recorder.h"
+#include "Common/RemasterAutoTest.h"
 #include "Common/version.h"
 #include "GameClient/ClientInstance.h"
 #include "GameClient/TerrainVisual.h" // for TERRAIN_LOD_MIN definition
@@ -476,6 +477,109 @@ Int parseJobs(char *args[], int num)
 		}
 		return 2;
 	}
+	return 1;
+}
+
+// 0 Hour Remastered: deterministic headless AI-vs-AI regression harness switches (see RemasterAutoTest.h).
+static void prepareRemasterAutoTest()
+{
+	TheWritableGlobalData->m_playIntro = FALSE;
+	TheWritableGlobalData->m_playSizzle = FALSE;
+	TheWritableGlobalData->m_shellMapOn = FALSE;
+
+	// Allow several harness runs (and a normal game) at the same time, like -replay does.
+	rts::ClientInstance::setMultiInstance(TRUE);
+	rts::ClientInstance::skipPrimaryInstance();
+}
+
+Int parseRemasterAutoTest(char *args[], int num)
+{
+	if (num > 1)
+	{
+		RemasterAutoTest::setMap(args[1]);
+		prepareRemasterAutoTest();
+		return 2;
+	}
+	printf("-remasterAutoTest requires a map name\n");
+	exit(2);
+}
+
+Int parseAutoTestListMaps(char *args[], int num)
+{
+	RemasterAutoTest::setListMaps();
+	prepareRemasterAutoTest();
+	return 1;
+}
+
+Int parseAutoTestSeed(char *args[], int num)
+{
+	if (num > 1)
+	{
+		RemasterAutoTest::setSeed(atoi(args[1]));
+		return 2;
+	}
+	return 1;
+}
+
+Int parseAutoTestSetupSeed(char *args[], int num)
+{
+	if (num > 1)
+	{
+		RemasterAutoTest::setSetupSeed(atoi(args[1]));
+		return 2;
+	}
+	return 1;
+}
+
+Int parseAutoTestFrames(char *args[], int num)
+{
+	if (num > 1)
+	{
+		RemasterAutoTest::setFrames((UnsignedInt)strtoul(args[1], nullptr, 10));
+		return 2;
+	}
+	return 1;
+}
+
+Int parseAutoTestPlayers(char *args[], int num)
+{
+	if (num > 1)
+	{
+		RemasterAutoTest::setPlayers(atoi(args[1]));
+		return 2;
+	}
+	return 1;
+}
+
+Int parseAutoTestOut(char *args[], int num)
+{
+	if (num > 1)
+	{
+		RemasterAutoTest::setOutFile(args[1]);
+		return 2;
+	}
+	return 1;
+}
+
+Int parseAutoTestReplay(char *args[], int num)
+{
+	if (num > 1)
+	{
+		AsciiString filename = args[1];
+		if (!filename.endsWithNoCase(RecorderClass::getReplayExtention()))
+		{
+			printf("Invalid replay name \"%s\"\n", filename.str());
+			exit(2);
+		}
+		RemasterAutoTest::setReplayName(args[1]);
+		return 2;
+	}
+	return 1;
+}
+
+Int parseAutoTestNoReplay(char *args[], int num)
+{
+	RemasterAutoTest::setNoReplay();
 	return 1;
 }
 
@@ -1170,6 +1274,23 @@ static CommandLineParam paramsForStartup[] =
 
 	// URL to POST compressed stats JSON after export.
 	{ "-statsUrl", parseStatsUrl },
+
+	// 0 Hour Remastered: deterministic headless AI-vs-AI regression harness. Use together with -headless.
+	// -remasterAutoTest <map> starts a skirmish with every slot filled by a Hard AI, -autoTestSeed <n> sets the
+	// game seed (factions and start positions are derived from it unless -autoTestSetupSeed <n> is given),
+	// -autoTestFrames <N> the logic frames to run,
+	// -autoTestOut <file> the CRC/stats log, -autoTestPlayers <n> limits the AI count, -autoTestReplay <name.rep>
+	// names the replay that is written (default AutoTest\AutoTest_<map>_s<seed>_f<N>.rep), -autoTestNoReplay
+	// skips it. -autoTestListMaps lists the multiplayer maps.
+	{ "-remasterAutoTest", parseRemasterAutoTest },
+	{ "-autoTestListMaps", parseAutoTestListMaps },
+	{ "-autoTestSeed", parseAutoTestSeed },
+	{ "-autoTestSetupSeed", parseAutoTestSetupSeed },
+	{ "-autoTestFrames", parseAutoTestFrames },
+	{ "-autoTestPlayers", parseAutoTestPlayers },
+	{ "-autoTestOut", parseAutoTestOut },
+	{ "-autoTestReplay", parseAutoTestReplay },
+	{ "-autoTestNoReplay", parseAutoTestNoReplay },
 };
 
 // These Params are parsed during Engine Init before INI data is loaded
