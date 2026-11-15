@@ -241,6 +241,16 @@ static void updateWindowTitle()
 
 	UnicodeString title;
 
+#if RTS_REMASTER_PORTABLE
+	// 0 Hour Remastered: fixed product title (based on Generals Online / TheSuperHackers code, see README).
+	{
+		extern HWND ApplicationHWnd;
+		if (ApplicationHWnd)
+			::SetWindowTextW(ApplicationHWnd, L"0 Hour Remastered");
+		return;
+	}
+#endif
+
 	if (rts::ClientInstance::getInstanceId() > 1u)
 	{
 		UnicodeString str;
@@ -518,8 +528,10 @@ void GameEngine::init()
 		initSubsystem(TheWritableGlobalData, "TheWritableGlobalData", TheWritableGlobalData, &xferCRC, "Data\\INI\\Default\\GameData", "Data\\INI\\GameData");
 		TheWritableGlobalData->parseCustomDefinition();
 
+#if !RTS_REMASTER_OFFLINE
 		// Init sentry ASAP to catch early crashes
 		NGMP_OnlineServicesManager::InitSentry();
+#endif
 
 #ifdef DUMP_PERF_STATS///////////////////////////////////////////////////////////////////////////
 		GetPrecisionTimer(&endTime64);//////////////////////////////////////////////////////////////////
@@ -839,8 +851,10 @@ void GameEngine::init()
 
 	HideControlBar();
 
+#if !RTS_REMASTER_OFFLINE
 	m_discordRichPresence = new GeneralsOnlineDiscordRPC();
 	m_discordRichPresence->Initialize();
+#endif
 }
 
 /** -----------------------------------------------------------------------------------------------

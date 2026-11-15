@@ -14,6 +14,19 @@ set(RTS_PGO_FILE "${CMAKE_BINARY_DIR}/genzh.pgd" CACHE FILEPATH "MSVC PGO databa
 option(RTS_BUILD_OPTION_VC6_FULL_DEBUG "Build VC6 with full debug info." OFF)
 option(RTS_BUILD_OPTION_FFMPEG "Enable FFmpeg support" OFF)
 
+# 0 Hour Remastered options (client/platform only - never gameplay).
+# PORTABLE: data next to the exe (Zero Hour) + ZH_Generals subfolder (Generals base data), user data in
+#           <exe folder>\UserData, no registry writes. Keeps the game fully separate from any retail/GO install.
+# OFFLINE:  no Generals Online services: no Sentry crash upload, no Steam app loading, no online lobby/login/updater.
+option(RTS_BUILD_OPTION_REMASTER_PORTABLE "0 Hour Remastered portable mode." ON)
+option(RTS_BUILD_OPTION_REMASTER_OFFLINE "0 Hour Remastered: compile out Generals Online online services." ON)
+if(RTS_BUILD_OPTION_REMASTER_PORTABLE)
+    add_compile_definitions(RTS_REMASTER_PORTABLE=1)
+endif()
+if(RTS_BUILD_OPTION_REMASTER_OFFLINE)
+    add_compile_definitions(RTS_REMASTER_OFFLINE=1)
+endif()
+
 if(NOT RTS_BUILD_ZEROHOUR AND NOT RTS_BUILD_GENERALS)
     set(RTS_BUILD_ZEROHOUR TRUE)
     message("You must select one project to build, building Zero Hour by default.")

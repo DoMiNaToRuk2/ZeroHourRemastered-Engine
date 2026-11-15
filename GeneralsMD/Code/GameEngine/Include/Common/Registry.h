@@ -48,3 +48,10 @@ AsciiString GetRegistryLanguage(); // convenience function
 AsciiString GetRegistryGameName(); // convenience function
 UnsignedInt GetRegistryVersion(); // convenience function
 UnsignedInt GetRegistryMapPackVersion(); // convenience function
+
+#if RTS_REMASTER_PORTABLE
+/**
+	* 0 Hour Remastered portable mode: folder containing the running executable, with a trailing backslash.
+	*/
+AsciiString GetRemasterExeDirectory();
+#endif

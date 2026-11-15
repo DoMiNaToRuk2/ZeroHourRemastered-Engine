@@ -99,7 +99,8 @@ static int FRAME_GROUPING_CAP = 64;
 
 #define GENERALS_ONLINE_USE_LARGER_DMAPOOL 1
 
-#if !_DEBUG
+// 0 Hour Remastered: never report crashes to Generals Online's Sentry project.
+#if !_DEBUG && !RTS_REMASTER_OFFLINE
 #define GENERALS_ONLINE_USE_SENTRY 1
 #endif
 

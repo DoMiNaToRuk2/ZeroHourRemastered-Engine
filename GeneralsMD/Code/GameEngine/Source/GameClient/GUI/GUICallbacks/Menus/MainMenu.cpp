@@ -492,6 +492,11 @@ void MainMenuInit( WindowLayout *layout, void *userData )
 	buttonMultiPlayer = TheWindowManager->winGetWindowFromId( parentMainMenu, buttonMultiPlayerID );
 	buttonSkirmish = TheWindowManager->winGetWindowFromId( parentMainMenu, skirmishID );
 	buttonOnline = TheWindowManager->winGetWindowFromId( parentMainMenu, onlineID );
+#if RTS_REMASTER_OFFLINE
+	// 0 Hour Remastered: Online (Generals Online servers) is not available; show the button greyed out.
+	if (buttonOnline)
+		buttonOnline->winEnable(FALSE);
+#endif
 	buttonNetwork = TheWindowManager->winGetWindowFromId( parentMainMenu, networkID );
 	buttonOptions = TheWindowManager->winGetWindowFromId( parentMainMenu, optionsID );
 	buttonExit = TheWindowManager->winGetWindowFromId( parentMainMenu, exitID );
@@ -1417,6 +1422,10 @@ WindowMsgHandledType MainMenuSystem( GameWindow *window, UnsignedInt msg,
 			}
 			else if( controlID == onlineID )
 			{
+#if RTS_REMASTER_OFFLINE
+				// 0 Hour Remastered has no access to Generals Online's servers; Online is disabled.
+				break;
+#endif
 				if(dontAllowTransitions)
 					break;
 				dontAllowTransitions = TRUE;

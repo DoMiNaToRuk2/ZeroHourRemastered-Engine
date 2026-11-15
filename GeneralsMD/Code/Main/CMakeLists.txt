@@ -1,7 +1,9 @@
 add_executable(z_generals WIN32)
 
 # Use a binary name that doesn't conflict with original game.
-if("${CMAKE_SYSTEM}" MATCHES "Windows")
+if(RTS_BUILD_OPTION_REMASTER_PORTABLE)
+    set_target_properties(z_generals PROPERTIES OUTPUT_NAME "0HourRemastered${RTS_BUILD_OUTPUT_SUFFIX}")
+elseif("${CMAKE_SYSTEM}" MATCHES "Windows")
     set_target_properties(z_generals PROPERTIES OUTPUT_NAME "GeneralsOnlineZH${RTS_BUILD_OUTPUT_SUFFIX}")
 else()
     set_target_properties(z_generals PROPERTIES OUTPUT_NAME "GeneralsOnlineZH${RTS_BUILD_OUTPUT_SUFFIX}")

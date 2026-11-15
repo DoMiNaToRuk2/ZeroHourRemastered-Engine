@@ -1110,7 +1110,13 @@ GlobalData::GlobalData()
 	m_cameraRotateSpeedMultiplier = 1.0f;
 	m_cameraPitchSpeedMultiplier = 1.0f;
 
-#if defined(USE_MAULLER_ONEDRIVE_FIX)
+#if RTS_REMASTER_PORTABLE
+	// 0 Hour Remastered portable mode: Options.ini, replays, saves, maps and Generals Online data
+	// live in <exe folder>\UserData, never in the retail/GO "Documents\...Zero Hour Data" folder.
+	m_userDataDir = GetRemasterExeDirectory();
+	m_userDataDir.concat("UserData\\");
+	CreateDirectory(m_userDataDir.str(), nullptr);
+#elif defined(USE_MAULLER_ONEDRIVE_FIX)
 	// Set user data directory based on registry settings instead of INI parameters.
 	// This allows us to localize the leaf name.
 	m_userDataDir = BuildUserDataPathFromRegistry();

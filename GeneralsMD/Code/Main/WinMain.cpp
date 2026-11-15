@@ -984,7 +984,9 @@ Int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
 			return exitcode;
 		}
 
+#if !RTS_REMASTER_OFFLINE
 		NGMP_OnlineServicesManager::AttemptLoadSteam();
+#endif
 
 		// save our application instance for future use
 		ApplicationHInstance = hInstance;

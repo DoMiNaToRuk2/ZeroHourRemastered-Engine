@@ -144,6 +144,11 @@ bool GetUnsignedIntFromRegistry(std::string path, std::string key, unsigned int&
 
 bool SetStringInRegistry( std::string path, std::string key, std::string val)
 {
+#if RTS_REMASTER_PORTABLE
+	// 0 Hour Remastered portable mode never writes to the registry (keeps retail/GO installs untouched).
+	return true;
+#endif
+
 #if RTS_GENERALS
 	std::string fullPath = "SOFTWARE\\Electronic Arts\\EA Games\\Generals";
 #elif RTS_ZEROHOUR
@@ -158,6 +163,11 @@ bool SetStringInRegistry( std::string path, std::string key, std::string val)
 
 bool SetUnsignedIntInRegistry( std::string path, std::string key, unsigned int val)
 {
+#if RTS_REMASTER_PORTABLE
+	// 0 Hour Remastered portable mode never writes to the registry (keeps retail/GO installs untouched).
+	return true;
+#endif
+
 #if RTS_GENERALS
 	std::string fullPath = "SOFTWARE\\Electronic Arts\\EA Games\\Generals";
 #elif RTS_ZEROHOUR

@@ -119,8 +119,53 @@ Bool setUnsignedIntInRegistry( HKEY root, AsciiString path, AsciiString key, Uns
 	return (returnValue == ERROR_SUCCESS);
 }
 
+#if RTS_REMASTER_PORTABLE
+// 0 Hour Remastered portable mode. The game must never depend on, or interfere with, a retail install.
+// Install paths resolve to the executable's own folder instead of whatever the registry points at.
+AsciiString GetRemasterExeDirectory()
+{
+	char buffer[_MAX_PATH + 1] = { 0 };
+	DWORD length = GetModuleFileNameA(nullptr, buffer, _MAX_PATH);
+	if (length == 0 || length >= _MAX_PATH)
+		return AsciiString::TheEmptyString;
+
+	char* lastSlash = strrchr(buffer, '\\');
+	if (lastSlash != nullptr)
+		lastSlash[1] = '\0';
+
+	return AsciiString(buffer);
+}
+
+static Bool getRemasterPortableString(Bool generalsKey, const AsciiString& path, const AsciiString& key, AsciiString& val)
+{
+	if (!path.isEmpty())
+		return FALSE;
+
+	if (key.compareNoCase("InstallPath") == 0)
+	{
+		val = GetRemasterExeDirectory();
+		if (generalsKey)
+			val.concat("ZH_Generals\\");
+		return !val.isEmpty();
+	}
+
+	if (!generalsKey && key.compareNoCase("UserDataLeafName") == 0)
+	{
+		val = "0 Hour Remastered Data";
+		return TRUE;
+	}
+
+	return FALSE;
+}
+#endif
+
 Bool GetStringFromGeneralsRegistry(AsciiString path, AsciiString key, AsciiString& val)
 {
+#if RTS_REMASTER_PORTABLE
+	if (getRemasterPortableString(TRUE, path, key, val))
+		return TRUE;
+#endif
+
 	AsciiString fullPath = "SOFTWARE\\Electronic Arts\\EA Games\\Generals";
 
 	fullPath.concat(path);
@@ -135,6 +180,11 @@ Bool GetStringFromGeneralsRegistry(AsciiString path, AsciiString key, AsciiStrin
 
 Bool GetStringFromRegistry(AsciiString path, AsciiString key, AsciiString& val)
 {
+#if RTS_REMASTER_PORTABLE
+	if (getRemasterPortableString(FALSE, path, key, val))
+		return TRUE;
+#endif
+
 #if RTS_GENERALS
 	AsciiString fullPath = "SOFTWARE\\Electronic Arts\\EA Games\\Generals";
 #elif RTS_ZEROHOUR
