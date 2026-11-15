@@ -1006,6 +1006,7 @@ GlobalData::GlobalData()
 	m_renderFpsFontSize = 8;
 	m_remasterSmoothMotion = FALSE;
 	m_remasterMaxFPS = 60;
+	m_remasterShowLowFPS = FALSE;
 	m_systemTimeFontSize = 8;
 	m_gameTimeFontSize = 8;
 	m_playerInfoListFontSize = 8;
@@ -1327,6 +1328,7 @@ void GlobalData::parseGameDataDefinition( INI* ini )
 	TheWritableGlobalData->m_renderFpsFontSize = optionPref.getRenderFpsFontSize();
 	TheWritableGlobalData->m_remasterSmoothMotion = optionPref.getRemasterSmoothMotion();
 	TheWritableGlobalData->m_remasterMaxFPS = optionPref.getRemasterMaxFPS();
+	TheWritableGlobalData->m_remasterShowLowFPS = optionPref.getRemasterShowLowFPS();
 	TheWritableGlobalData->m_systemTimeFontSize = optionPref.getSystemTimeFontSize();
 	TheWritableGlobalData->m_gameTimeFontSize = optionPref.getGameTimeFontSize();
 	TheWritableGlobalData->m_playerInfoListFontSize = optionPref.getPlayerInfoListFontSize();

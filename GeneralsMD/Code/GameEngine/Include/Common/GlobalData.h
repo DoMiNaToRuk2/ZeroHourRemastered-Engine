@@ -437,6 +437,7 @@ public:
 	// Client-side only: the logic stays 60 Hz, the render rate is capped by m_remasterMaxFPS (0 = uncapped).
 	Bool m_remasterSmoothMotion;
 	Int m_remasterMaxFPS;
+	Bool m_remasterShowLowFPS;	///< Options.ini RemasterShowLowFPS / -showLowFPS: show the 1% low FPS in the render FPS counter (default off)
 	AsciiString m_remasterFrameLogFile;	///< -remasterFrameLog <file>: once per second, log wall time, logic frame and render frames (testing aid)
 
 	// TheSuperHackers @feature Mauller 21/06/2025 allow the system time and game time font size to be set, a size of zero disables them

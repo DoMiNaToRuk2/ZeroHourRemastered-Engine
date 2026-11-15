@@ -7038,6 +7038,10 @@ void InGameUI::updateRenderFpsString()
 		m_lastRenderFps = renderFps;
 	}
 
+	// 0 Hour Remastered: the 1% low FPS is only shown with RemasterShowLowFPS = yes / -showLowFPS.
+	if (!TheGlobalData->m_remasterShowLowFPS)
+		return;
+
 	const UnsignedInt renderFpsLow = (UnsignedInt)(TheDisplay->getLow1PercentFPS() + 0.5f);
 	if (renderFpsLow != m_lastRenderFpsLow)
 	{
@@ -7139,7 +7143,23 @@ void InGameUI::drawRenderFps(Int& x, Int& y)
 	}
 
 	// TheSuperHackers @info at the HUD anchor this draws inline and advances x otherwise uses configured position
-	if (isAtHudAnchorPos(m_renderFpsPosition))
+	if (!TheGlobalData->m_remasterShowLowFPS)
+	{
+		// 0 Hour Remastered: without RemasterShowLowFPS the counter is drawn exactly as before the 1% low port.
+		if (isAtHudAnchorPos(m_renderFpsPosition))
+		{
+			m_renderFpsString->draw(kHudAnchorX + x, kHudAnchorY + y, m_renderFpsColor, m_renderFpsDropColor);
+			x += m_renderFpsString->getWidth();
+			m_renderFpsLimitString->draw(kHudAnchorX + x, kHudAnchorY + y, m_renderFpsLimitColor, m_renderFpsDropColor);
+			x += m_renderFpsLimitString->getWidth() + kHudGapPx;
+		}
+		else
+		{
+			m_renderFpsString->draw(m_renderFpsPosition.x, m_renderFpsPosition.y, m_renderFpsColor, m_renderFpsDropColor);
+			m_renderFpsLimitString->draw(m_renderFpsPosition.x + m_renderFpsString->getWidth(), m_renderFpsPosition.y, m_renderFpsLimitColor, m_renderFpsDropColor);
+		}
+	}
+	else if (isAtHudAnchorPos(m_renderFpsPosition))
 	{
 		const Int drawY = kHudAnchorY + y;
 

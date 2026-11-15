@@ -925,6 +925,18 @@ Bool OptionPreferences::getRemasterSmoothMotion()
 	return FALSE;
 }
 
+Bool OptionPreferences::getRemasterShowLowFPS()
+{
+	OptionPreferences::const_iterator it = find("RemasterShowLowFPS");
+	if (it == end())
+		return FALSE;
+
+	if (stricmp(it->second.str(), "yes") == 0) {
+		return TRUE;
+	}
+	return FALSE;
+}
+
 Int OptionPreferences::getRemasterMaxFPS()
 {
 	OptionPreferences::const_iterator it = find("RemasterMaxFPS");

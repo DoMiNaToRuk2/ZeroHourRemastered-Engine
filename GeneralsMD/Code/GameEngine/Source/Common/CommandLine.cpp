@@ -1285,6 +1285,14 @@ Int parseRemasterFrameLog(char *args[], int num)
 	return 2;
 }
 
+//=============================================================================
+// 0 Hour Remastered: show the 1% low FPS in the render FPS counter. Overrides Options.ini RemasterShowLowFPS.
+Int parseRemasterShowLowFPS(char *args[], int num)
+{
+	TheWritableGlobalData->m_remasterShowLowFPS = TRUE;
+	return 1;
+}
+
 // Initial Params are parsed before Windows Creation.
 // Note that except for TheGlobalData, no other global objects exist yet when these are parsed.
 static CommandLineParam paramsForStartup[] =
@@ -1360,6 +1368,7 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-smoothMotion", parseSmoothMotion },
 	{ "-maxFPS", parseRemasterMaxFPS },
 	{ "-remasterFrameLog", parseRemasterFrameLog },
+	{ "-showLowFPS", parseRemasterShowLowFPS },
 
 #if defined(RTS_DEBUG)
 	{ "-noaudio", parseNoAudio },
