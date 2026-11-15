@@ -519,6 +519,25 @@ StaticGameLODLevel GameLODManager::getRecommendedStaticLODLevel()
 				if (m_idealDetailLevel >= i)
 					break;	//we already found a higher level than the remaining presets so no need to keep searching.
 		}
+#if RTS_REMASTER_PORTABLE
+		// 0 Hour Remastered: the 2003 preset tables only know P3/P4/K7 CPUs. Any newer CPU type that the
+		// CPU detection does not recognise (all AMD Zen CPUs, for example) falls back to the benchmark
+		// profiles, which map it to a 1 GHz P3, so every such machine was recommended Low. A machine with a
+		// single pass terrain capable GPU (pixel shader class or any newer NVIDIA/ATI chip), a measured CPU
+		// clock of at least 2.5 GHz and at least 2 GB of RAM is far above every preset, so it gets the
+		// highest preset. The static game LOD only changes client-side detail; its one logic effect (logic
+		// side fluff props in non-multiplayer games, GameLogic::startNewGame) is the same at High and above.
+		if (m_idealDetailLevel < STATIC_GAME_LOD_VERY_HIGH)
+		{
+			Int measuredCpuFreq = 0;
+			testMinimumRequirements(nullptr, nullptr, &measuredCpuFreq, nullptr, nullptr, nullptr, nullptr);
+			const Bool modernGpu = m_videoChipType >= DC_GENERIC_PIXEL_SHADER_1_1;
+			const Bool modernCpu = measuredCpuFreq >= 2500;
+			const Bool modernRam = numMBRam >= 2048;
+			if (modernGpu && modernCpu && modernRam)
+				m_idealDetailLevel = STATIC_GAME_LOD_VERY_HIGH;
+		}
+#endif
 		//Save ideal detail level for future usage
 		OptionPreferences optionPref;
 		optionPref["IdealStaticGameLOD"] = getStaticGameLODLevelName(m_idealDetailLevel);
