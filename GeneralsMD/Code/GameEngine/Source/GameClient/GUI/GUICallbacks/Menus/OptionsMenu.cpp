@@ -1215,6 +1215,12 @@ void OptionsMenuInit( WindowLayout *layout, void *userData )
 		index = GadgetComboBoxAddEntry(comboBoxAntiAliasing, str, color);
 	}
 	Int val = atoi(selectedAliasingMode.str());
+#if RTS_REMASTER_PORTABLE
+	// 0 Hour Remastered: with no AntiAliasing key, show the default the game actually uses (4x) so that
+	// accepting the options menu does not silently switch MSAA off.
+	if (selectedAliasingMode.isEmpty())
+		val = (Int)pref->getAntiAliasing();
+#endif
 	Int pos = 0;
 
 	// TheSuperHackers @info We are converting from human readable value to comboBox entry position

@@ -132,6 +132,9 @@ public:
 	static void _Init_Filters(TextureFilterMode texture_filter, AnisotropicFilterMode anisotropy_level);
 	static void _Set_Max_Anisotropy(AnisotropicFilterMode mode);
 
+	// 0 Hour Remastered: true when _Init_Filters selected anisotropic minification for the best/default filter
+	static bool _Is_Min_Filter_Anisotropic();
+
 	static void _Set_Default_Min_Filter(FilterType filter);
 	static void _Set_Default_Mag_Filter(FilterType filter);
 	static void _Set_Default_Mip_Filter(FilterType filter);

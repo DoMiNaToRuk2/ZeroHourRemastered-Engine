@@ -67,11 +67,25 @@ Bool OptionPreferences::loadFromIniFile()
 	return load("Options.ini");
 }
 
+// 0 Hour Remastered: when Options.ini does not set them, the portable build defaults to 4x MSAA and
+// 16x anisotropic texture filtering (GO compiles both out). The existing keys still override:
+//   AntiAliasing = 0/2/4/8, TextureFilter = None/Point/Bilinear/Trilinear/Anisotropic, AnisotropyLevel = 2/4/8/16.
+// The device falls back to what the GPU supports. Rendering only, never gameplay.
+#if RTS_REMASTER_PORTABLE
+static const WW3D::MultiSampleModeEnum DefaultAntiAliasing = WW3D::MULTISAMPLE_MODE_4X;
+static const TextureFilterClass::TextureFilterMode DefaultTextureFilter = TextureFilterClass::TEXTURE_FILTER_ANISOTROPIC;
+static const TextureFilterClass::AnisotropicFilterMode DefaultAnisotropyLevel = TextureFilterClass::TEXTURE_FILTER_ANISOTROPIC_16X;
+#else
+static const WW3D::MultiSampleModeEnum DefaultAntiAliasing = WW3D::MULTISAMPLE_MODE_NONE;
+static const TextureFilterClass::TextureFilterMode DefaultTextureFilter = TextureFilterClass::TEXTURE_FILTER_BILINEAR;
+static const TextureFilterClass::AnisotropicFilterMode DefaultAnisotropyLevel = TextureFilterClass::TEXTURE_FILTER_ANISOTROPIC_2X;
+#endif
+
 WW3D::MultiSampleModeEnum OptionPreferences::getAntiAliasing() const
 {
 	OptionPreferences::const_iterator it = find("AntiAliasing");
 	if (it == end())
-		return WW3D::MULTISAMPLE_MODE_NONE;
+		return DefaultAntiAliasing;
 
 	WW3D::MultiSampleModeEnum level = (WW3D::MultiSampleModeEnum)atoi(it->second.str());
 	level = clamp(WW3D::MULTISAMPLE_MODE_NONE, level, WW3D::MULTISAMPLE_MODE_8X);
@@ -84,7 +98,7 @@ TextureFilterClass::TextureFilterMode OptionPreferences::getTextureFilterMode() 
 {
 	OptionPreferences::const_iterator it = find("TextureFilter");
 	if (it == end())
-		return TextureFilterClass::TEXTURE_FILTER_BILINEAR;
+		return DefaultTextureFilter;
 
 	return TextureFilterClass::getTextureFilterMode(it->second.str());
 }
@@ -93,7 +107,7 @@ TextureFilterClass::AnisotropicFilterMode OptionPreferences::getTextureAnisotrop
 {
 	OptionPreferences::const_iterator it = find("AnisotropyLevel");
 	if (it == end())
-		return TextureFilterClass::TEXTURE_FILTER_ANISOTROPIC_2X;
+		return DefaultAnisotropyLevel;
 
 	TextureFilterClass::AnisotropicFilterMode level = (TextureFilterClass::AnisotropicFilterMode)atoi(it->second.str());
 	level = clamp(TextureFilterClass::TEXTURE_FILTER_ANISOTROPIC_2X, level, TextureFilterClass::TEXTURE_FILTER_ANISOTROPIC_16X);

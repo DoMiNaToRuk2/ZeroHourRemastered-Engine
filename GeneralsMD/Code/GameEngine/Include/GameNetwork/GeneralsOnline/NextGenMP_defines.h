@@ -15,7 +15,10 @@
 
 #define GENERALS_ONLINE_VERSION_STRING "100126_QFE2" // NOTE: Format is critical here for Sentry to work
 
-#define GENERALS_ONLINE_DISABLE_TEXTURE_FILTERING_AND_AA 1
+// 0 Hour Remastered: keep texture filtering and MSAA (client-side rendering only, never gameplay).
+#if !RTS_REMASTER_PORTABLE
+	#define GENERALS_ONLINE_DISABLE_TEXTURE_FILTERING_AND_AA 1
+#endif
 
 #define GENERALS_ONLINE_LOBBY_MAX_PASSWORD_LENGTH 16
 
