@@ -43,6 +43,7 @@
 
 
 Bool TheDebugIgnoreSyncErrors = FALSE;
+Bool TheDebugIgnoreReplaySyncErrors = FALSE;
 extern Int DX8Wrapper_PreserveFPU;
 
 #ifdef DEBUG_CRC
@@ -463,6 +464,13 @@ Int parseReplay(char *args[], int num)
 
 		return 2;
 	}
+	return 1;
+}
+
+Int parseIgnoreReplaySyncErrors(char *args[], int)
+{
+	TheDebugIgnoreReplaySyncErrors = true;
+
 	return 1;
 }
 
@@ -1293,6 +1301,9 @@ static CommandLineParam paramsForStartup[] =
 	// You can pass this multiple times to play back multiple replays.
 	// You can also include wildcards. The file must be in the replay folder or in a subfolder.
 	{ "-replay", parseReplay },
+
+	// TheSuperHackers @feature bobtista 08/08/2026 Continue replay playback on CRC mismatches and only log them.
+	{ "-ignoreReplaySyncErrors", parseIgnoreReplaySyncErrors },
 
 	// TheSuperHackers @feature helmutbuhler 23/05/2025
 	// Simulate each replay in a separate process and use 1..N processes at the same time.
