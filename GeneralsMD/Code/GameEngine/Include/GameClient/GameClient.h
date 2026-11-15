@@ -179,6 +179,7 @@ protected:
 	int64_t m_legacyFrameMSAccured = 0;
 	UnsignedInt m_frameLegacy;
 	UnsignedInt m_frameLegacyLast;
+	UnsignedInt m_remasterParticleLogicSteps = 0;	///< 0 Hour Remastered smooth mode: logic steps seen by the particle clock
 #endif
 
 	Drawable *m_drawableList;																		///< All of the drawables in the world

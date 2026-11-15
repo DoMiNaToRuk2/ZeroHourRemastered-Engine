@@ -771,22 +771,25 @@ void GameClient::update()
 #if defined(GENERALS_ONLINE_HIGH_FPS_RENDER)
 	if (smoothMotion)
 	{
-		// 0 Hour Remastered smooth mode: the particle clock runs GO's own algorithm (wall-clock milliseconds,
-		// a step once 33 ms have accumulated, remainder dropped), but only checks on render updates that
-		// follow a logic step, exactly as GO checks once per render update = logic frame. Checking on every
-		// render update instead would change the effective particle rate with the render rate. The time of
-		// the render updates in between is still accumulated, so the clock stays wall-clock paced.
+		// 0 Hour Remastered smooth mode: the particle clock steps deterministically on every 2nd logic
+		// frame, i.e. 30 Hz at the 60 Hz logic rate. This is the rate GO's wall-clock algorithm (a step
+		// once 33 ms have accumulated, remainder dropped, checked once per render update = logic frame)
+		// yields at a perfectly steady 60 FPS. GO's algorithm itself, checked on the render updates that
+		// follow a logic step, gave a render-rate dependent ~24-26 Hz in smooth mode. The wall-clock
+		// timestamp is still maintained so the accumulator stays consistent.
 		int64_t currTime = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::utc_clock::now().time_since_epoch()).count();
-
-		if (!freezeTime)
-		{
-			m_legacyFrameMSAccured += currTime - m_LegacyFrameEndLastFrame;
-		}
 		m_LegacyFrameEndLastFrame = currTime;
+		m_legacyFrameMSAccured = 0;
 
-		if (updateDrawables && m_legacyFrameMSAccured >= 33)
+		Bool stepParticleClock = FALSE;
+		if (!freezeTime && updateDrawables)
 		{
-			m_legacyFrameMSAccured = 0;
+			++m_remasterParticleLogicSteps;
+			stepParticleClock = (m_remasterParticleLogicSteps % 2) == 0;
+		}
+
+		if (stepParticleClock)
+		{
 			m_frameLegacy++;
 		}
 		else
