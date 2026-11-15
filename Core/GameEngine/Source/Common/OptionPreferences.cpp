@@ -899,6 +899,40 @@ Int OptionPreferences::getRenderFpsFontSize()
 	return fontSize;
 }
 
+Bool OptionPreferences::getRemasterSmoothMotion()
+{
+	OptionPreferences::const_iterator it = find("RemasterSmoothMotion");
+	if (it == end())
+		return FALSE;
+
+	if (stricmp(it->second.str(), "yes") == 0) {
+		return TRUE;
+	}
+	return FALSE;
+}
+
+Int OptionPreferences::getRemasterMaxFPS()
+{
+	OptionPreferences::const_iterator it = find("RemasterMaxFPS");
+	if (it == end())
+		return 60;
+
+	return clampRemasterMaxFPS(atoi(it->second.str()));
+}
+
+Int OptionPreferences::clampRemasterMaxFPS(Int fps)
+{
+	// 0 means uncapped. Anything else is at least the 60 Hz logic rate (a lower render
+	// rate would slow the game down) and at most 1000.
+	if (fps <= 0)
+		return 0;
+	if (fps < 60)
+		return 60;
+	if (fps > 1000)
+		return 1000;
+	return fps;
+}
+
 Int OptionPreferences::getSystemTimeFontSize()
 {
 	OptionPreferences::const_iterator it = find("SystemTimeFontSize");

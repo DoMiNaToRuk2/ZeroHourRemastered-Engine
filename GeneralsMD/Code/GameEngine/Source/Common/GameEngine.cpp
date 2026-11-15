@@ -315,6 +315,7 @@ GameEngine::GameEngine()
 {
 	// initialize to non garbage values
 	m_logicTimeAccumulator = 0.0f;
+	m_secondsSinceLogicStep = 0.0f;
 	m_quitting = FALSE;
 	m_isActive = FALSE;
 	m_discordRichPresence = nullptr;
@@ -749,6 +750,14 @@ void GameEngine::init()
 
 		TheFramePacer->setFramesPerSecondLimit(TheGlobalData->m_framesPerSecondLimit);
 
+		// 0 Hour Remastered: smooth mode is off unless RemasterSmoothMotion=yes or -smoothMotion.
+		// When off, the frame pacer behaves exactly as in Generals Online.
+		TheFramePacer->setSmoothMotion(TheGlobalData->m_remasterSmoothMotion, TheGlobalData->m_remasterMaxFPS);
+		if (TheGlobalData->m_remasterSmoothMotion)
+		{
+			DEBUG_LOG(("0 Hour Remastered smooth mode: on, max render fps %d (0 = uncapped)", TheGlobalData->m_remasterMaxFPS));
+		}
+
 		TheAudio->setOn(TheGlobalData->m_audioOn && TheGlobalData->m_musicOn, AudioAffect_Music);
 		TheAudio->setOn(TheGlobalData->m_audioOn && TheGlobalData->m_soundsOn, AudioAffect_Sound);
 		TheAudio->setOn(TheGlobalData->m_audioOn && TheGlobalData->m_sounds3DOn, AudioAffect_Sound3D);
@@ -977,6 +986,8 @@ Bool GameEngine::canUpdateRegularGameLogic(UnsignedInt logicTimeQueryFlags)
 extern NGMPGame* TheNGMPGame;
 #endif
 
+static void writeRemasterFrameLog();
+
 /// -----------------------------------------------------------------------------------------------
 DECLARE_PERF_TIMER(GameEngine_update)
 
@@ -1047,6 +1058,135 @@ void GameEngine::update()
 				TheGameClient->step();
 			}
 		}
+
+		// 0 Hour Remastered smooth mode: compute how far the next draw is between the previous and the
+		// current logic frame. Nothing here feeds back into the logic.
+		if (TheFramePacer->isSmoothMotion())
+		{
+			updateSmoothLogicFramePhase();
+		}
+
+		if (TheGlobalData->m_remasterFrameLogFile.isNotEmpty())
+		{
+			writeRemasterFrameLog();
+		}
+	}
+}
+
+/// -----------------------------------------------------------------------------------------------
+/// 0 Hour Remastered testing aid (-remasterFrameLog <file>): once per wall-clock second, writes the
+/// wall time, the logic frame and the number of render updates, to compare the real-time game speed
+/// and the render rate of GO mode and smooth mode.
+extern UnsignedInt TheRemasterInterpolatedDrawCount; // Drawable.cpp
+
+static void writeRemasterFrameLog()
+{
+	static FILE* s_file = nullptr;
+	static UnsignedInt s_phaseBetween = 0;
+	static Bool s_failed = FALSE;
+	static LARGE_INTEGER s_freq;
+	static LARGE_INTEGER s_start;
+	static Real s_lastLogSeconds = 0.0f;
+	static UnsignedInt s_renderUpdates = 0;
+
+	if (s_failed)
+		return;
+
+	if (s_file == nullptr)
+	{
+		s_file = fopen(TheGlobalData->m_remasterFrameLogFile.str(), "w");
+		if (s_file == nullptr)
+		{
+			s_failed = TRUE;
+			return;
+		}
+		QueryPerformanceFrequency(&s_freq);
+		QueryPerformanceCounter(&s_start);
+		fprintf(s_file, "# seconds logicFrame renderUpdates smooth maxRenderFps inGame paused particleClock phaseBetweenUpdates interpolatedDraws\n");
+	}
+
+	++s_renderUpdates;
+	if (TheFramePacer->isSmoothMotion() && TheFramePacer->getLogicFramePhase() > 0.0f && TheFramePacer->getLogicFramePhase() < 1.0f)
+		++s_phaseBetween;
+
+	LARGE_INTEGER now;
+	QueryPerformanceCounter(&now);
+	const Real seconds = (Real)((double)(now.QuadPart - s_start.QuadPart) / (double)s_freq.QuadPart);
+
+	if (seconds - s_lastLogSeconds >= 1.0f)
+	{
+		const Int limit = TheFramePacer->getActualFramesPerSecondLimit();
+#if defined(GENERALS_ONLINE_HIGH_FPS_RENDER)
+		const UnsignedInt particleClock = TheGameClient->getFrameLegacy();
+#else
+		const UnsignedInt particleClock = TheGameClient->getFrame();
+#endif
+		fprintf(s_file, "%.3f %u %u %d %d %d %d %u %u %u\n",
+			seconds,
+			TheGameLogic->getFrame(),
+			s_renderUpdates,
+			TheFramePacer->isSmoothMotion() ? 1 : 0,
+			limit == RenderFpsPreset::UncappedFpsValue ? 0 : limit,
+			TheGameLogic->isInGame() ? 1 : 0,
+			TheGameLogic->isGamePaused() ? 1 : 0,
+			particleClock,
+			s_phaseBetween,
+			TheRemasterInterpolatedDrawCount);
+		fflush(s_file);
+		s_lastLogSeconds = seconds;
+		s_renderUpdates = 0;
+		s_phaseBetween = 0;
+		TheRemasterInterpolatedDrawCount = 0;
+	}
+}
+
+/// -----------------------------------------------------------------------------------------------
+void GameEngine::updateSmoothLogicFramePhase()
+{
+	const Bool logicStepped = TheGameLogic->hasUpdated();
+	TheFramePacer->setLogicStepped(logicStepped);
+
+	if (TheNetwork != nullptr)
+	{
+		// Network games keep the GO network pacing. The phase is the render time since the last
+		// network logic step, in logic frames.
+		if (logicStepped)
+			m_secondsSinceLogicStep = 0.0f;
+		else
+			m_secondsSinceLogicStep += TheFramePacer->getUpdateTime();
+
+		const Int networkFps = TheNetwork->getFrameRate();
+		TheFramePacer->setLogicFramePhase(networkFps > 0 ? m_secondsSinceLogicStep * (Real)networkFps : 1.0f);
+		return;
+	}
+
+	m_secondsSinceLogicStep = 0.0f;
+
+	const Int logicTimeScaleFps = TheFramePacer->getActualLogicTimeScaleFps(FramePacer::IgnoreFrozenTime);
+	if (logicTimeScaleFps <= 0)
+	{
+		// Paused or halted: keep the phase, so the picture stands still.
+		return;
+	}
+
+	const Int maxRenderFps = TheFramePacer->getActualFramesPerSecondLimit();
+
+#if defined(_ALLOW_DEBUG_CHEATS_IN_RELEASE)
+	const Bool useFastMode = TheGlobalData->m_TiVOFastMode;
+#else
+	const Bool useFastMode = TheGlobalData->m_TiVOFastMode && TheGameLogic->isInReplayGame();
+#endif
+
+	if (useFastMode || logicTimeScaleFps >= maxRenderFps)
+	{
+		// The logic steps once per render update, as in GO. Draw the latest logic frame.
+		TheFramePacer->setLogicFramePhase(1.0f);
+	}
+	else
+	{
+		// Fixed time step accumulator of canUpdateRegularGameLogic: the remainder is the time
+		// already spent in the current logic frame.
+		TheFramePacer->setLogicFramePhase(m_logicTimeAccumulator * (Real)logicTimeScaleFps);
 	}
 }
 

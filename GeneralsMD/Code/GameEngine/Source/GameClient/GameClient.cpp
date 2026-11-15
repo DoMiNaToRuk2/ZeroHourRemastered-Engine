@@ -33,6 +33,7 @@
 
 // USER INCLUDES //////////////////////////////////////////////////////////////
 #include "Common/ActionManager.h"
+#include "Common/FramePacer.h"
 #include "Common/GameEngine.h"
 #include "Common/GameState.h"
 #include "Common/GameUtility.h"
@@ -580,7 +581,17 @@ void GameClient::update()
     Drawable *draw = TheInGameUI->getFirstSelectedDrawable();
     if ( draw )
     {
-      TheTacticalView->userLookAt( draw->getPosition() );
+      if (TheFramePacer->isSmoothMotion())
+      {
+        // 0 Hour Remastered smooth mode: follow the drawn (interpolated) position, not the 60 Hz logic steps.
+        Coord3D renderPos;
+        draw->getRenderInterpolatedPosition(&renderPos);
+        TheTacticalView->userLookAt( &renderPos );
+      }
+      else
+      {
+        TheTacticalView->userLookAt( draw->getPosition() );
+      }
     }
     else
       TheInGameUI->setCameraTrackingDrawable( FALSE );
@@ -608,8 +619,18 @@ void GameClient::update()
 
 	const Int localPlayerIndex = rts::getObservedOrLocalPlayer()->getPlayerIndex();
 
-	if (!freezeTime)
+	// 0 Hour Remastered smooth mode: the drawable updates (fades, tint envelopes, flashes, client
+	// update modules, ...) step once per logic frame, as they do in GO where every render update
+	// is a logic update. In between logic frames only the interpolated transforms change.
+	const Bool smoothMotion = TheFramePacer->isSmoothMotion();
+	const Bool updateDrawables = !smoothMotion || TheGameLogic->hasUpdated();
+
+	if (!freezeTime && updateDrawables)
 	{
+		// Code in here runs once per logic frame in smooth mode, so it sees a full logic time step.
+		if (smoothMotion)
+			TheFramePacer->setUnitLogicStepScope(TRUE);
+
 		Int numPlayers = ThePlayerList->getPlayerCount();
 		Int numNonLocalPlayers = 0;
 		Int nonLocalPlayerIndices[MAX_PLAYER_COUNT];
@@ -690,6 +711,9 @@ void GameClient::update()
 			draw->updateDrawable();
 			draw = next;
 		}
+
+		if (smoothMotion)
+			TheFramePacer->setUnitLogicStepScope(FALSE);
 	}
 
 #if defined(RTS_DEBUG)
@@ -745,6 +769,33 @@ void GameClient::update()
 	}
 
 #if defined(GENERALS_ONLINE_HIGH_FPS_RENDER)
+	if (smoothMotion)
+	{
+		// 0 Hour Remastered smooth mode: the particle clock runs GO's own algorithm (wall-clock milliseconds,
+		// a step once 33 ms have accumulated, remainder dropped), but only checks on render updates that
+		// follow a logic step, exactly as GO checks once per render update = logic frame. Checking on every
+		// render update instead would change the effective particle rate with the render rate. The time of
+		// the render updates in between is still accumulated, so the clock stays wall-clock paced.
+		int64_t currTime = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::utc_clock::now().time_since_epoch()).count();
+
+		if (!freezeTime)
+		{
+			m_legacyFrameMSAccured += currTime - m_LegacyFrameEndLastFrame;
+		}
+		m_LegacyFrameEndLastFrame = currTime;
+
+		if (updateDrawables && m_legacyFrameMSAccured >= 33)
+		{
+			m_legacyFrameMSAccured = 0;
+			m_frameLegacy++;
+		}
+		else
+		{
+			m_frameLegacyLast = m_frameLegacy;
+		}
+	}
+	else
+	{
 	int64_t currTime = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::utc_clock::now().time_since_epoch()).count();
 
 	if (!freezeTime)
@@ -762,6 +813,7 @@ void GameClient::update()
 	else
 	{
 		m_frameLegacyLast = m_frameLegacy;
+	}
 	}
 #endif
 }

@@ -253,6 +253,29 @@ static bool changeObserverStatsFontSize(ObserverFontSizeChange change)
 
 bool changeMaxRenderFps(FpsValueChange change)
 {
+	if (TheFramePacer->isSmoothMotion())
+	{
+		// 0 Hour Remastered smooth mode: the hotkey changes the smooth mode render limit for this
+		// session (Options.ini RemasterMaxFPS is not changed). The logic stays at 60 Hz.
+		const Int currentLimit = TheFramePacer->getSmoothMaxFps();
+		UnsignedInt smoothFps = currentLimit > 0 ? (UnsignedInt)currentLimit : (UnsignedInt)RenderFpsPreset::UncappedFpsValue;
+		smoothFps = RenderFpsPreset::changeFpsValue(smoothFps, change);
+		if (smoothFps < (UnsignedInt)LOGICFRAMES_PER_SECOND)
+			smoothFps = LOGICFRAMES_PER_SECOND;
+
+		const Bool uncapped = (smoothFps == (UnsignedInt)RenderFpsPreset::UncappedFpsValue);
+		TheFramePacer->setSmoothMaxFps(uncapped ? 0 : (Int)smoothFps);
+
+		UnicodeString smoothMessage;
+		if (!uncapped)
+			smoothMessage = TheGameText->FETCH_OR_SUBSTITUTE_FORMAT("GUI:SetMaxRenderFps", L"Max Render FPS is %u", smoothFps);
+		else
+			smoothMessage = TheGameText->FETCH_OR_SUBSTITUTE_FORMAT("GUI:SetUncappedRenderFps", L"Max Render FPS is uncapped");
+
+		TheInGameUI->messageNoFormat(smoothMessage);
+		return true;
+	}
+
 	UnsignedInt maxRenderFps = TheFramePacer->getFramesPerSecondLimit();
 	maxRenderFps = RenderFpsPreset::changeFpsValue(maxRenderFps, change);
 

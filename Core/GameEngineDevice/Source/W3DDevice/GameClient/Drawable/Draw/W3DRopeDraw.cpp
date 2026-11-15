@@ -30,6 +30,7 @@
 // INCLUDES ///////////////////////////////////////////////////////////////////////////////////////
 #include <stdlib.h>
 #include <windows.h>
+#include "Common/FramePacer.h"
 #include "Common/Thing.h"
 #include "Common/ThingTemplate.h"
 #include "Common/Xfer.h"
@@ -41,6 +42,7 @@
 #include "W3DDevice/GameClient/W3DDisplay.h"
 #include "W3DDevice/GameClient/Module/W3DRopeDraw.h"
 #include "WW3D2/line3d.h"
+#include "WW3D2/ww3d.h"
 #include "W3DDevice/GameClient/W3DScene.h"
 #include "Common/GameState.h"
 
@@ -200,6 +202,10 @@ void W3DRopeDraw::doDrawModule(const Matrix3D* transformMtx)
 			start = end;
 		}
 	}
+
+	// 0 Hour Remastered smooth mode: the rope steps once per logic frame (on WW Sync), as in GO.
+	if (TheFramePacer->isSmoothMotion() && WW3D::Get_Sync_Frame_Time() == 0)
+		return;
 
 	m_curWobblePhase += m_wobbleRate;
 	if (m_curWobblePhase > 2*PI)

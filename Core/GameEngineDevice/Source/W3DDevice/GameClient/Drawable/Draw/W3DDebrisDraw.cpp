@@ -30,6 +30,7 @@
 // INCLUDES ///////////////////////////////////////////////////////////////////////////////////////
 
 #include "Common/FileSystem.h"	// this is only here to pull in LOAD_TEST_ASSETS
+#include "Common/FramePacer.h"
 #include "Common/GlobalData.h"
 #include "Common/ThingTemplate.h"
 #include "Common/Xfer.h"
@@ -42,6 +43,7 @@
 #include "WW3D2/hanim.h"
 #include "WW3D2/hlod.h"
 #include "WW3D2/rendobj.h"
+#include "WW3D2/ww3d.h"
 #include "W3DDevice/GameClient/Module/W3DDebrisDraw.h"
 #include "W3DDevice/GameClient/W3DAssetManager.h"
 #include "W3DDevice/GameClient/W3DDisplay.h"
@@ -255,7 +257,9 @@ void W3DDebrisDraw::doDrawModule(const Matrix3D* transformMtx)
 			}
 			m_renderObject->Set_Animation(hanim, 0, m);
 		}
-		++m_frames;
+		// 0 Hour Remastered smooth mode: count logic frames (WW Sync), as GO counts render = logic frames.
+		if (!TheFramePacer->isSmoothMotion() || WW3D::Get_Sync_Frame_Time() != 0)
+			++m_frames;
 	}
 }
 

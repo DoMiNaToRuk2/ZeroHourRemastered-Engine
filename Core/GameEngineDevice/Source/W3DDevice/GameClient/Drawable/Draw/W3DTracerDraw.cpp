@@ -30,6 +30,7 @@
 // INCLUDES ///////////////////////////////////////////////////////////////////////////////////////
 #include <stdlib.h>
 
+#include "Common/FramePacer.h"
 #include "Common/Thing.h"
 #include "Common/ThingTemplate.h"
 #include "Common/Xfer.h"
@@ -133,10 +134,16 @@ void W3DTracerDraw::doDrawModule(const Matrix3D* transformMtx)
 
 	}
 
+	// 0 Hour Remastered smooth mode: the tracer moves and fades by the logic time of this render
+	// update, so it keeps the GO speed (one logic frame per render update) but moves smoothly.
+	const Real timeScale = TheFramePacer->isSmoothMotion() ? TheFramePacer->getActualLogicTimeScaleOverFpsRatio() : 1.0f;
+
 	UnsignedInt expDate = getDrawable()->getExpirationDate();
 	if (expDate != 0)
 	{
 		Real decay = m_opacity / (expDate - TheGameLogic->getFrame());
+		if (TheFramePacer->isSmoothMotion())
+			decay *= timeScale;
 		m_opacity -= decay;
 		m_theTracer->Set_Opacity( m_opacity );
 	}
@@ -145,7 +152,10 @@ void W3DTracerDraw::doDrawModule(const Matrix3D* transformMtx)
 	if (m_speedInDistPerFrame != 0.0f)
 	{
 		Matrix3D pos = m_theTracer->Get_Transform();
-		pos.Translate( Vector3( m_speedInDistPerFrame, 0.0f, 0.0 ) );
+		if (TheFramePacer->isSmoothMotion())
+			pos.Translate( Vector3( m_speedInDistPerFrame * timeScale, 0.0f, 0.0 ) );
+		else
+			pos.Translate( Vector3( m_speedInDistPerFrame, 0.0f, 0.0 ) );
 		m_theTracer->Set_Transform( pos );
 	}
 

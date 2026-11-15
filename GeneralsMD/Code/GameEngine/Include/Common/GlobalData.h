@@ -432,6 +432,13 @@ public:
 	// TheSuperHackers @feature L3-M 05/09/2025 allow the network latency counter and render fps counter font size to be set, a size of zero disables them
 	Int m_networkLatencyFontSize;
 	Int m_renderFpsFontSize;
+
+	// 0 Hour Remastered: smooth mode (Options.ini RemasterSmoothMotion / RemasterMaxFPS, command line -smoothMotion / -maxFPS).
+	// Client-side only: the logic stays 60 Hz, the render rate is capped by m_remasterMaxFPS (0 = uncapped).
+	Bool m_remasterSmoothMotion;
+	Int m_remasterMaxFPS;
+	AsciiString m_remasterFrameLogFile;	///< -remasterFrameLog <file>: once per second, log wall time, logic frame and render frames (testing aid)
+
 	// TheSuperHackers @feature Mauller 21/06/2025 allow the system time and game time font size to be set, a size of zero disables them
 	Int m_systemTimeFontSize;
 	Int m_gameTimeFontSize;

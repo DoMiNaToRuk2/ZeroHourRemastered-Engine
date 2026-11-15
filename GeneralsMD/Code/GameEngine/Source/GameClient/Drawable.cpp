@@ -80,6 +80,7 @@
 #include "GameClient/GameText.h"
 
 #include "WW3D2/ww3d.h"
+#include "WWMath/quat.h"
 
 #define VERY_TRANSPARENT_MATERIAL_PASS_OPACITY (0.001f)
 #define MATERIAL_PASS_OPACITY_FADE_SCALAR (0.8f)
@@ -392,6 +393,8 @@ Drawable::Drawable( const ThingTemplate *thingTemplate, DrawableStatusBits statu
 
 	m_locoInfo = nullptr;
 	m_physicsXform = nullptr;
+	m_renderInterp = nullptr;
+	m_renderOffset.zero();
 
 	// sanity
 	if( TheGameClient == nullptr || thingTemplate == nullptr )
@@ -570,6 +573,9 @@ Drawable::~Drawable()
 	m_locoInfo = nullptr;
 
 	delete m_physicsXform;
+
+	delete m_renderInterp;
+	m_renderInterp = nullptr;
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -1351,6 +1357,37 @@ void Drawable::applyPhysicsXform(Matrix3D* mtx)
 {
 	if (m_physicsXform != nullptr)
 	{
+		if (TheFramePacer->isSmoothMotion())
+		{
+			// 0 Hour Remastered smooth mode: the cosmetic suspension/pitch/roll is still calculated once
+			// per logic frame (WW Sync only advances on logic frames), so it keeps the GO look. The drawn
+			// value is interpolated between the previous and the current logic frame like the transform.
+			// Port of TheSuperHackers #2055, keyed on the logic frame instead of the WW3D sync time.
+			if (WW3D::Get_Sync_Frame_Time() != 0)
+			{
+				const UnsignedInt logicFrame = TheGameLogic->getFrame();
+				const Bool hadPrevious = (m_physicsXform->m_calcLogicFrame + 1u == logicFrame);
+
+				m_physicsXform->setPrevTotals();
+				calcPhysicsXform(*m_physicsXform);
+
+				// New or previously undrawn drawables have no result from the previous logic frame.
+				if (!hadPrevious)
+					m_physicsXform->setPrevTotals();
+
+				m_physicsXform->m_calcLogicFrame = logicFrame;
+			}
+
+			const Real t = TheFramePacer->getLogicFramePhase();
+			const PhysicsXformInfo& p = *m_physicsXform;
+
+			mtx->Translate(0.0f, 0.0f, p.m_prevTotalZ + (p.m_totalZ - p.m_prevTotalZ) * t);
+			mtx->Rotate_Y( p.m_prevTotalPitch + (p.m_totalPitch - p.m_prevTotalPitch) * t );
+			mtx->Rotate_X( -(p.m_prevTotalRoll + (p.m_totalRoll - p.m_prevTotalRoll) * t) );
+			mtx->Rotate_Z( p.m_prevTotalYaw + (p.m_totalYaw - p.m_prevTotalYaw) * t );
+			return;
+		}
+
 		// TheSuperHackers @tweak Update the physics transform on every WW Sync only.
 		// All calculations are originally catered to a 30 fps logic step.
 		if (WW3D::Get_Sync_Frame_Time() != 0)
@@ -1362,6 +1399,167 @@ void Drawable::applyPhysicsXform(Matrix3D* mtx)
 		mtx->Rotate_Y( m_physicsXform->m_totalPitch );
 		mtx->Rotate_X( -m_physicsXform->m_totalRoll );
 		mtx->Rotate_Z( m_physicsXform->m_totalYaw );
+	}
+}
+
+//-------------------------------------------------------------------------------------------------
+// 0 Hour Remastered smooth mode: render interpolation between logic frames.
+//-------------------------------------------------------------------------------------------------
+
+// A logic object that moves further than this in one logic frame (60 Hz) is treated as teleported
+// and drawn at its new position at once. 100 units per logic frame is 6000 units per second, far
+// above any unit or projectile speed in the game.
+static const Real RENDER_INTERP_MAX_STEP = 100.0f;
+
+// Number of draws that were interpolated (for the -remasterFrameLog testing aid).
+UnsignedInt TheRemasterInterpolatedDrawCount = 0;
+
+static Bool isRigidRotation(const Matrix3D& m)
+{
+	for (Int c = 0; c < 3; ++c)
+	{
+		const Real lenSqr = m[0][c] * m[0][c] + m[1][c] * m[1][c] + m[2][c] * m[2][c];
+		if (lenSqr < 0.98f || lenSqr > 1.02f)
+			return FALSE;
+	}
+	return TRUE;
+}
+
+static Bool isSameRotation(const Matrix3D& a, const Matrix3D& b)
+{
+	for (Int r = 0; r < 3; ++r)
+	{
+		for (Int c = 0; c < 3; ++c)
+		{
+			if (a[r][c] != b[r][c])
+				return FALSE;
+		}
+	}
+	return TRUE;
+}
+
+//-------------------------------------------------------------------------------------------------
+/** Smooth mode only. Records the logic transform of the current logic frame and replaces mtx with
+	* the transform interpolated between the previous and the current logic frame at the logic frame
+	* phase of this render update. Runs in the client draw only; the logic transform is not touched. */
+//-------------------------------------------------------------------------------------------------
+void Drawable::applyRenderInterpolation(Matrix3D& mtx)
+{
+	// Only drawables of logic objects move on the logic clock. Client-only drawables keep GO behavior.
+	if (getObject() == nullptr)
+		return;
+
+	if (m_renderInterp == nullptr)
+		m_renderInterp = new RenderInterpInfo;
+
+	RenderInterpInfo& ri = *m_renderInterp;
+	const UnsignedInt logicFrame = TheGameLogic->getFrame();
+
+	if (!ri.m_valid || logicFrame < ri.m_curLogicFrame || logicFrame > ri.m_curLogicFrame + 1)
+	{
+		// First draw, or drawn again after being hidden / fogged / off screen, or a new game: snap.
+		ri.m_prevMtx = mtx;
+		ri.m_curMtx = mtx;
+		ri.m_curLogicFrame = logicFrame;
+		ri.m_valid = TRUE;
+		return;
+	}
+
+	if (logicFrame == ri.m_curLogicFrame + 1)
+	{
+		ri.m_prevMtx = ri.m_curMtx;
+		ri.m_curLogicFrame = logicFrame;
+	}
+	ri.m_curMtx = mtx;
+
+	const Vector3 prevPos = ri.m_prevMtx.Get_Translation();
+	const Vector3 curPos = mtx.Get_Translation();
+	const Vector3 delta = curPos - prevPos;
+
+	if (delta.Length2() > RENDER_INTERP_MAX_STEP * RENDER_INTERP_MAX_STEP)
+	{
+		// Teleport (or another jump): no interpolation from the old place.
+		ri.m_prevMtx = mtx;
+		return;
+	}
+
+	const Real t = TheFramePacer->getLogicFramePhase();
+	if (t >= 1.0f)
+		return;
+
+	const Bool sameRotation = isSameRotation(ri.m_prevMtx, mtx);
+	if (sameRotation && delta.X == 0.0f && delta.Y == 0.0f && delta.Z == 0.0f)
+		return;
+
+	const Vector3 pos = prevPos + delta * t;
+
+	if (!sameRotation && isRigidRotation(ri.m_prevMtx) && isRigidRotation(mtx))
+	{
+		const Quaternion q0 = Build_Quaternion(ri.m_prevMtx);
+		const Quaternion q1 = Build_Quaternion(mtx);
+		Quaternion q;
+		Slerp(q, q0, q1, t);
+		q.Normalize();
+		Build_Matrix3D(q, mtx);
+	}
+
+	mtx.Set_Translation(pos);
+	++TheRemasterInterpolatedDrawCount;
+
+	m_renderOffset.x = pos.X - curPos.X;
+	m_renderOffset.y = pos.Y - curPos.Y;
+	m_renderOffset.z = pos.Z - curPos.Z;
+}
+
+//-------------------------------------------------------------------------------------------------
+void Drawable::getRenderInterpolatedPosition(Coord3D *pos) const
+{
+	*pos = *getPosition();
+
+	if (!TheFramePacer->isSmoothMotion() || m_renderInterp == nullptr || !m_renderInterp->m_valid || getObject() == nullptr)
+		return;
+
+	const RenderInterpInfo& ri = *m_renderInterp;
+	const UnsignedInt logicFrame = TheGameLogic->getFrame();
+	const Vector3 logicPos = getTransformMatrix()->Get_Translation();
+
+	Vector3 from;
+	Vector3 to;
+	if (logicFrame == ri.m_curLogicFrame)
+	{
+		from = ri.m_prevMtx.Get_Translation();
+		to = ri.m_curMtx.Get_Translation();
+	}
+	else if (logicFrame == ri.m_curLogicFrame + 1)
+	{
+		// The logic has stepped since the last draw; this is what the next draw will use.
+		from = ri.m_curMtx.Get_Translation();
+		to = logicPos;
+	}
+	else
+	{
+		return;
+	}
+
+	const Vector3 delta = to - from;
+	if (delta.Length2() > RENDER_INTERP_MAX_STEP * RENDER_INTERP_MAX_STEP)
+		return;
+
+	const Real t = TheFramePacer->getLogicFramePhase();
+	const Vector3 p = from + delta * t;
+	pos->x = pos->x + (p.X - logicPos.X);
+	pos->y = pos->y + (p.Y - logicPos.Y);
+	pos->z = pos->z + (p.Z - logicPos.Z);
+}
+
+//-------------------------------------------------------------------------------------------------
+void Drawable::addRenderOffset(Coord3D *pos) const
+{
+	if (TheFramePacer->isSmoothMotion())
+	{
+		pos->x += m_renderOffset.x;
+		pos->y += m_renderOffset.y;
+		pos->z += m_renderOffset.z;
 	}
 }
 
@@ -2585,6 +2783,8 @@ void Drawable::setStealthLook(StealthLookType look)
 //-------------------------------------------------------------------------------------------------
 void Drawable::draw()
 {
+	m_renderOffset.zero();
+
 	if ( testTintStatus( TINT_STATUS_FRENZY ) == FALSE )
 	{
 		if ( getObject() && getObject()->isEffectivelyDead() )
@@ -2622,6 +2822,13 @@ void Drawable::draw()
 
 	// call the database defined draw action method
 	Matrix3D transformMtx = *getTransformMatrix();
+
+	// 0 Hour Remastered smooth mode: draw between the previous and the current logic frame.
+	if (TheFramePacer->isSmoothMotion())
+	{
+		applyRenderInterpolation(transformMtx);
+	}
+
 	if (!isInstanceIdentity())
 	{
 #ifdef ALLOW_TEMPORARIES
@@ -2659,6 +2866,7 @@ static Bool computeHealthRegion( const Drawable *draw, IRegion2D& region )
 
 	Coord3D p;
 	obj->getHealthBoxPosition(p);
+	draw->addRenderOffset(&p);
 	ICoord2D screenCenter;
 	if( !TheTacticalView->worldToScreen( &p, &screenCenter ) )
 		return FALSE;
@@ -2879,6 +3087,7 @@ void Drawable::drawAmmo( const IRegion2D *healthBarRegion )
 	pos.x += TheGlobalData->m_ammoPipWorldOffset.x;
 	pos.y += TheGlobalData->m_ammoPipWorldOffset.y;
 	pos.z += TheGlobalData->m_ammoPipWorldOffset.z + obj->getGeometryInfo().getMaxHeightAbovePosition();
+	addRenderOffset(&pos);
 	if( !TheTacticalView->worldToScreen( &pos, &screenCenter ) )
 		return;
 
@@ -2946,6 +3155,7 @@ void Drawable::drawContained( const IRegion2D *healthBarRegion )
 	pos.x += TheGlobalData->m_containerPipWorldOffset.x;
 	pos.y += TheGlobalData->m_containerPipWorldOffset.y;
 	pos.z += TheGlobalData->m_containerPipWorldOffset.z + obj->getGeometryInfo().getMaxHeightAbovePosition();
+	addRenderOffset(&pos);
 	if( !TheTacticalView->worldToScreen( &pos, &screenCenter ) )
 		return;
 
@@ -3127,6 +3337,7 @@ void Drawable::drawUIText()
 		Coord3D p;
 		ICoord2D screenCenter;
 		obj->getHealthBoxPosition(p);
+		addRenderOffset(&p);
 		if( ! TheTacticalView->worldToScreen( &p, &screenCenter ) )
 			return;
 
@@ -3747,6 +3958,7 @@ void Drawable::drawVeterancy( const IRegion2D *healthBarRegion )
 	Coord3D p;
 	ICoord2D screenCenter;
 	obj->getHealthBoxPosition(p);
+	addRenderOffset(&p);
 	if( !TheTacticalView->worldToScreen( &p, &screenCenter ) )
 		return;
 

@@ -67,6 +67,22 @@ public:
 	Real getLogicTimeStepSeconds(LogicTimeQueryFlags flags = 0) const; ///< Get the logic time step in seconds
 	Real getLogicTimeStepMilliseconds(LogicTimeQueryFlags flags = 0) const; ///< Get the logic time step in milliseconds
 
+	// 0 Hour Remastered: "Smooth mode". When enabled, the render rate is decoupled from the 60 Hz logic:
+	// local games step the logic on a fixed wall-clock 60 Hz accumulator (network games keep their
+	// network pacing), the render rate is capped by the smooth mode limit instead of the GO 60 FPS lock,
+	// and drawables are drawn interpolated between the previous and the current logic frame.
+	// When disabled (the default), every function above behaves exactly as in Generals Online.
+	void setSmoothMotion(Bool enable, Int maxFps); ///< Enable smooth mode with a render fps limit (0 = uncapped).
+	Bool isSmoothMotion() const { return m_smoothMotion; } ///< Returns whether smooth mode is enabled.
+	Int  getSmoothMaxFps() const { return m_smoothMaxFps; } ///< Returns the smooth mode render fps limit (0 = uncapped).
+	void setSmoothMaxFps(Int fps) { m_smoothMaxFps = fps > 0 ? fps : 0; } ///< Sets the smooth mode render fps limit (0 = uncapped).
+	Bool isFastForwardActive() const; ///< Returns whether the game runs logic as fast as possible (script fast time, camera time multiplier, replay fast mode).
+	Real getLogicFramePhase() const { return m_logicFramePhase; } ///< Smooth mode: how far the next render step reaches into the current logic frame, in [0,1]. 1 means "draw the latest logic frame".
+	void setLogicFramePhase(Real phase); ///< Smooth mode: set by the engine after each update.
+	void setLogicStepped(Bool stepped) { m_logicStepped = stepped; } ///< Smooth mode: set by the engine after each update.
+	Bool hasLogicStepped() const { return m_logicStepped; } ///< Smooth mode: whether the logic stepped in the last engine update (before this render update).
+	void setUnitLogicStepScope(Bool enable) { m_unitLogicStepScope = enable; } ///< Smooth mode: while set, the logic time scale over fps ratio is 1 (code that runs once per logic frame).
+
 protected:
 
 	FrameRateLimit m_frameRateLimit;
@@ -80,6 +96,12 @@ protected:
 	Bool m_enableLogicTimeScale;
 	Bool m_isTimeFrozen;
 	Bool m_isGameHalted;
+
+	Bool m_smoothMotion; ///< 0 Hour Remastered smooth mode
+	Bool m_unitLogicStepScope;
+	Bool m_logicStepped;
+	Int  m_smoothMaxFps; ///< smooth mode render fps limit, 0 = uncapped
+	Real m_logicFramePhase; ///< smooth mode render interpolation phase
 };
 
 extern FramePacer* TheFramePacer;

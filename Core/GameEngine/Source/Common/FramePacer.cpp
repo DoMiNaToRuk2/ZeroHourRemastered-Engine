@@ -42,6 +42,11 @@ FramePacer::FramePacer()
 	m_enableLogicTimeScale = FALSE;
 	m_isTimeFrozen = FALSE;
 	m_isGameHalted = FALSE;
+	m_smoothMotion = FALSE;
+	m_unitLogicStepScope = FALSE;
+	m_logicStepped = TRUE;
+	m_smoothMaxFps = 0;
+	m_logicFramePhase = 1.0f;
 }
 
 FramePacer::~FramePacer()
@@ -117,7 +122,58 @@ Bool FramePacer::isActualFramesPerSecondLimitEnabled() const
 
 Int FramePacer::getActualFramesPerSecondLimit() const
 {
+	if (m_smoothMotion)
+	{
+		// 0 Hour Remastered smooth mode: the render rate is no longer the logic rate, so the render
+		// limit is the smooth mode limit. Fast forward still renders uncapped, as in GO, because
+		// the logic then steps once per render update.
+		if (!isFramesPerSecondLimitEnabled() || isFastForwardActive())
+			return RenderFpsPreset::UncappedFpsValue;
+
+		return m_smoothMaxFps > 0 ? m_smoothMaxFps : RenderFpsPreset::UncappedFpsValue;
+	}
+
 	return isActualFramesPerSecondLimitEnabled() ? getFramesPerSecondLimit() : RenderFpsPreset::UncappedFpsValue;
+}
+
+Bool FramePacer::isFastForwardActive() const
+{
+	// Same conditions under which GO disables the fps limit (see isActualFramesPerSecondLimitEnabled).
+	if (TheTacticalView != nullptr && TheScriptEngine != nullptr)
+	{
+		if (TheTacticalView->getTimeMultiplier() > 1 || TheScriptEngine->isTimeFast())
+			return TRUE;
+	}
+
+	if (TheGameLogic != nullptr)
+	{
+#if defined(_ALLOW_DEBUG_CHEATS_IN_RELEASE)
+		if (!TheGameLogic->isGamePaused() && TheGlobalData->m_TiVOFastMode)
+			return TRUE;
+#else
+		if (!TheGameLogic->isGamePaused() && TheGlobalData->m_TiVOFastMode && TheGameLogic->isInReplayGame())
+			return TRUE;
+#endif
+	}
+
+	return FALSE;
+}
+
+void FramePacer::setSmoothMotion(Bool enable, Int maxFps)
+{
+	m_smoothMotion = enable;
+	m_smoothMaxFps = std::max<Int>(maxFps, 0);
+	m_logicFramePhase = 1.0f;
+	m_unitLogicStepScope = FALSE;
+}
+
+void FramePacer::setLogicFramePhase(Real phase)
+{
+	if (phase < 0.0f)
+		phase = 0.0f;
+	else if (phase > 1.0f)
+		phase = 1.0f;
+	m_logicFramePhase = phase;
 }
 
 Real FramePacer::getUpdateTime()  const
@@ -196,7 +252,19 @@ Int FramePacer::getActualLogicTimeScaleFps(LogicTimeQueryFlags flags) const
 
 	if (isLogicTimeScaleEnabled())
 	{
+		// 0 Hour Remastered smooth mode: the logic time scale can slow the game down, but never
+		// run it faster than the GO logic rate.
+		if (m_smoothMotion)
+			return std::min<Int>(getLogicTimeScaleFps(), LOGICFRAMES_PER_SECOND);
+
 		return getLogicTimeScaleFps();
+	}
+
+	// 0 Hour Remastered smooth mode: the logic runs on its own fixed 60 Hz clock, independent of
+	// the render rate (except in fast forward, which keeps the GO behavior below).
+	if (m_smoothMotion && !isFastForwardActive())
+	{
+		return LOGICFRAMES_PER_SECOND;
 	}
 
 	// Returns uncapped value to align with the render update as per the original game behavior.
@@ -210,6 +278,10 @@ Real FramePacer::getActualLogicTimeScaleRatio(LogicTimeQueryFlags flags) const
 
 Real FramePacer::getActualLogicTimeScaleOverFpsRatio(LogicTimeQueryFlags flags) const
 {
+	// 0 Hour Remastered smooth mode: code that is run once per logic frame sees a full logic step.
+	if (m_unitLogicStepScope)
+		return 1.0f;
+
 	// TheSuperHackers @info Clamps ratio to min 1, because the logic
 	// frame rate is currently capped by the render frame rate.
 	return min(1.0f, (Real)getActualLogicTimeScaleFps(flags) / getUpdateFps());

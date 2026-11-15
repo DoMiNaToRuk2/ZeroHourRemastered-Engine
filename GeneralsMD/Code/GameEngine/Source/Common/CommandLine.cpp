@@ -29,6 +29,7 @@
 #include "Common/CommandLine.h"
 #include "Common/CRCDebug.h"
 #include "Common/LocalFileSystem.h"
+#include "Common/OptionPreferences.h"
 #include "Common/Recorder.h"
 #include "Common/RemasterAutoTest.h"
 #include "Common/version.h"
@@ -1246,6 +1247,36 @@ Int parseClearDebugLevel(char *args[], int num)
 }
 #endif
 
+//=============================================================================
+// 0 Hour Remastered: smooth mode (high refresh rendering, 60 Hz logic). Overrides Options.ini RemasterSmoothMotion.
+Int parseSmoothMotion(char *args[], int num)
+{
+	TheWritableGlobalData->m_remasterSmoothMotion = TRUE;
+	return 1;
+}
+
+//=============================================================================
+// 0 Hour Remastered: smooth mode render fps limit (0 = uncapped). Overrides Options.ini RemasterMaxFPS.
+Int parseRemasterMaxFPS(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterMaxFPS = OptionPreferences::clampRemasterMaxFPS(atoi(args[1]));
+	}
+	return 2;
+}
+
+//=============================================================================
+// 0 Hour Remastered: testing aid, logs wall time / logic frame / render frames once per second.
+Int parseRemasterFrameLog(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterFrameLogFile = args[1];
+	}
+	return 2;
+}
+
 // Initial Params are parsed before Windows Creation.
 // Note that except for TheGlobalData, no other global objects exist yet when these are parsed.
 static CommandLineParam paramsForStartup[] =
@@ -1313,6 +1344,11 @@ static CommandLineParam paramsForEngineInit[] =
 
 	// TheSuperHackers @feature xezon 03/08/2025 Force full viewport for 'Control Bar Pro' Addons like GenTool did it.
 	{ "-forcefullviewport", parseFullViewport },
+
+	// 0 Hour Remastered: smooth mode (see FramePacer::setSmoothMotion).
+	{ "-smoothMotion", parseSmoothMotion },
+	{ "-maxFPS", parseRemasterMaxFPS },
+	{ "-remasterFrameLog", parseRemasterFrameLog },
 
 #if defined(RTS_DEBUG)
 	{ "-noaudio", parseNoAudio },

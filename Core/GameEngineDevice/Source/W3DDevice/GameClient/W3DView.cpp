@@ -1391,6 +1391,33 @@ void W3DView::stepView()
 	}
 }
 
+//-------------------------------------------------------------------------------------------------
+// 0 Hour Remastered smooth mode: the camera lock below eases towards its target by a fixed factor per
+// update. GO updates once per logic frame; in smooth mode there are several render updates per logic
+// frame, so the factor is converted to give the same easing per unit of time. Identity otherwise.
+//-------------------------------------------------------------------------------------------------
+static Real getSmoothCameraEaseFactor(Real factorPerLogicFrame)
+{
+	if (!TheFramePacer->isSmoothMotion())
+		return factorPerLogicFrame;
+
+	const Real s = TheFramePacer->getActualLogicTimeScaleOverFpsRatio(FramePacer::IgnoreFrozenTime | FramePacer::IgnoreHaltedGame);
+	if (s >= 1.0f || factorPerLogicFrame >= 1.0f)
+		return factorPerLogicFrame;
+	if (factorPerLogicFrame <= 0.0f)
+		return 0.0f;
+
+	return 1.0f - powf(1.0f - factorPerLogicFrame, s);
+}
+
+static Real getSmoothCameraStepScale()
+{
+	if (!TheFramePacer->isSmoothMotion())
+		return 1.0f;
+
+	return TheFramePacer->getActualLogicTimeScaleOverFpsRatio(FramePacer::IgnoreFrozenTime | FramePacer::IgnoreHaltedGame);
+}
+
 //DECLARE_PERF_TIMER(W3DView_updateView)
 void W3DView::update()
 {
@@ -1455,7 +1482,7 @@ void W3DView::update()
 			if (followFactor<0) {
 				followFactor = 0.05f;
 			} else {
-				followFactor += 0.05f;
+				followFactor += 0.05f * getSmoothCameraStepScale();
 				if (followFactor>1.0f) followFactor = 1.0f;
 			}
 			if (getCameraLockDrawable() != nullptr)
@@ -1491,7 +1518,7 @@ void W3DView::update()
 
 						Vector3 tranDiff = (camtran - prevCamTran);	//vector old position to new position.
 
-						camtran = prevCamTran + tranDiff * 0.1f;	//slowly move camera to new position.
+						camtran = prevCamTran + tranDiff * getSmoothCameraEaseFactor(0.1f);	//slowly move camera to new position.
 
 						Matrix3D camXForm;
 						camXForm.Look_At(camtran,objPos,0);
@@ -1525,13 +1552,14 @@ void W3DView::update()
 							Real ratio = 1.0f - snapThreshSqr/curDistSqr;
 
 							// move halfway there.
-							curpos.x += dx*ratio*0.5f;
-							curpos.y += dy*ratio*0.5f;
+							const Real halfway = getSmoothCameraEaseFactor(ratio*0.5f);
+							curpos.x += dx*halfway;
+							curpos.y += dy*halfway;
 						}
 						else
 						{
 							// we're inside our 'play' tolerance.  Move slowly to the obj
-							Real ratio = 0.01f * m_lockDist;
+							Real ratio = getSmoothCameraEaseFactor(0.01f * m_lockDist);
 							Real dx = objpos.x-curpos.x;
 							Real dy = objpos.y-curpos.y;
 							curpos.x += dx*ratio;
@@ -1540,8 +1568,9 @@ void W3DView::update()
 					}
 					else
 					{
-						curpos.x += dx*followFactor;
-						curpos.y += dy*followFactor;
+						const Real follow = getSmoothCameraEaseFactor(followFactor);
+						curpos.x += dx*follow;
+						curpos.y += dy*follow;
 					}
 				}
 				if (!(TheScriptEngine->isTimeFrozenDebug() || TheScriptEngine->isTimeFrozenScript()) && !TheGameLogic->isGamePaused()) {
@@ -1568,7 +1597,7 @@ void W3DView::update()
 							normAngle(oldZRot);
 							Real diffRot = idealZRot - oldZRot;
 							normAngle(diffRot);
-							View::setAngle(m_angle + diffRot * 0.1f);
+							View::setAngle(m_angle + diffRot * getSmoothCameraEaseFactor(0.1f));
 						}
 					}
 				}

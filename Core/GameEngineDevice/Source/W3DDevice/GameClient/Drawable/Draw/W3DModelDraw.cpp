@@ -38,6 +38,7 @@
 
 #include "Common/crc.h"
 #include "Common/CRCDebug.h"
+#include "Common/FramePacer.h"
 #include "Common/GameState.h"
 #include "Common/GlobalData.h"
 #include "Common/PerfTimer.h"
@@ -66,6 +67,7 @@
 #include "WW3D2/rendobj.h"
 #include "WW3D2/mesh.h"
 #include "WW3D2/meshmdl.h"
+#include "WW3D2/ww3d.h"
 #include "Common/BitFlagsIO.h"
 
 
@@ -2501,6 +2503,10 @@ void W3DModelDraw::handleClientRecoil()
 		return;
 	}
 
+	// 0 Hour Remastered smooth mode: the recoil and muzzle flash states step once per logic frame
+	// (on WW Sync), as they do in GO where every render update is a logic update.
+	const Bool stepRecoil = !TheFramePacer->isSmoothMotion() || WW3D::Get_Sync_Frame_Time() != 0;
+
 	// do recoil, if any
 	for (int wslot = 0; wslot < WEAPONSLOT_COUNT; ++wslot)
 	{
@@ -2515,7 +2521,9 @@ void W3DModelDraw::handleClientRecoil()
 		count = (count>recoilCount)?recoilCount:count;
 		for (Int i = 0; i < count; ++i)
 		{
-			if (barrels[i].m_muzzleFlashBone != 0)
+			// In smooth mode the muzzle flash visibility is only changed on WW Sync, so a flash stays
+			// visible for the whole logic frame (as in GO), not for a single render update.
+			if (barrels[i].m_muzzleFlashBone != 0 && stepRecoil)
 			{
 				Bool hidden = recoils[i].m_state != WeaponRecoilInfo::RECOIL_START;
 				//DEBUG_LOG(("adjust muzzleflash %08lx for Draw %08lx state %s to %d at frame %d",subObjToHide,this,m_curState->m_description.str(),hidden?1:0,TheGameLogic->getFrame()));
@@ -2525,6 +2533,7 @@ void W3DModelDraw::handleClientRecoil()
 			const Real TINY_RECOIL = 0.01f;
 			if (barrels[i].m_recoilBone != 0)
 			{
+				if (stepRecoil)
 				switch (recoils[i].m_state )
 				{
 					case WeaponRecoilInfo::IDLE:

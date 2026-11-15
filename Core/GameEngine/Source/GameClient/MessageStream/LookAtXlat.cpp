@@ -539,7 +539,10 @@ GameMessageDisposition LookAtTranslator::translateGameMessage(const GameMessage*
 
 		//if (TheGlobalData->m_saveCameraInReplay /*&& TheRecorder->getMode() != RECORDERMODETYPE_PLAYBACK *//**/&& (TheGameLogic->isInSinglePlayerGame() || TheGameLogic->isInSkirmishGame())/**/)
 		//if (TheGlobalData->m_saveCameraInReplay && (TheGameLogic->isInMultiplayerGame() || TheGameLogic->isInSinglePlayerGame() || TheGameLogic->isInSkirmishGame()))
-		if (TheGlobalData->m_saveCameraInReplay && (TheGameLogic->isInSinglePlayerGame() || TheGameLogic->isInSkirmishGame()))
+		// 0 Hour Remastered smooth mode: record the replay camera once per logic frame, as GO does,
+		// instead of once per render update.
+		const Bool recordReplayCamera = !TheFramePacer->isSmoothMotion() || TheFramePacer->hasLogicStepped();
+		if (recordReplayCamera && TheGlobalData->m_saveCameraInReplay && (TheGameLogic->isInSinglePlayerGame() || TheGameLogic->isInSkirmishGame()))
 		{
 			ViewLocation currentView;
 			TheTacticalView->getLocation(&currentView);

@@ -7094,7 +7094,13 @@ void InGameUI::drawRenderFps(Int& x, Int& y)
 	}
 
 	UnsignedInt renderFpsLimit = 0u;
-	if (TheGlobalData->m_useFpsLimit)
+	if (TheFramePacer->isSmoothMotion())
+	{
+		// 0 Hour Remastered smooth mode: show the render limit actually in use ([0] = uncapped).
+		const Int smoothLimit = TheFramePacer->getActualFramesPerSecondLimit();
+		renderFpsLimit = (smoothLimit == RenderFpsPreset::UncappedFpsValue) ? 0u : (UnsignedInt)smoothLimit;
+	}
+	else if (TheGlobalData->m_useFpsLimit)
 	{
 		renderFpsLimit = (UnsignedInt)TheFramePacer->getFramesPerSecondLimit();
 		if (renderFpsLimit == RenderFpsPreset::UncappedFpsValue)

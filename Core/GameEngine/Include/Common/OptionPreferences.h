@@ -123,6 +123,9 @@ public:
 
 	Int getNetworkLatencyFontSize();
 	Int getRenderFpsFontSize();
+	Bool getRemasterSmoothMotion(); ///< 0 Hour Remastered: RemasterSmoothMotion = yes/no (default no)
+	Int getRemasterMaxFPS(); ///< 0 Hour Remastered: RemasterMaxFPS = n (default 60, 0 = uncapped, otherwise at least 60)
+	static Int clampRemasterMaxFPS(Int fps); ///< 0 = uncapped, else clamped to [60, 1000]
 	Int getSystemTimeFontSize();
 	Int getGameTimeFontSize();
 	Int getPlayerInfoListFontSize();

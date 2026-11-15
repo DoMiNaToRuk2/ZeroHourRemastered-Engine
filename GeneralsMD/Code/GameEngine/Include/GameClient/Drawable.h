@@ -412,6 +412,8 @@ public:
 	const Matrix3D *getTransformMatrix() const;	///< return the world transform
 
 	void draw();													///< render the drawable to the given view
+	void getRenderInterpolatedPosition(Coord3D *pos) const;	///< 0 Hour Remastered smooth mode: position as drawn this render update (logic position otherwise)
+	void addRenderOffset(Coord3D *pos) const;	///< 0 Hour Remastered smooth mode: moves a logic position (e.g. of a health bar) to where the drawable was drawn this render update
 	void updateDrawable();														///< update the drawable
 
 	void drawIconUI();													///< draw "icon"(s) needed on drawable (health bars, veterency, etc)
@@ -622,8 +624,38 @@ protected:
 		Real m_totalYaw;						///< Current total yaw for this frame
 		Real m_totalZ;
 
-		PhysicsXformInfo() : m_totalPitch(0), m_totalRoll(0), m_totalYaw(0), m_totalZ(0) { }
+		// 0 Hour Remastered smooth mode: result of the previous logic frame, to interpolate between.
+		Real m_prevTotalPitch;
+		Real m_prevTotalRoll;
+		Real m_prevTotalYaw;
+		Real m_prevTotalZ;
+		UnsignedInt m_calcLogicFrame;	///< logic frame of the last calculation (smooth mode only)
+
+		PhysicsXformInfo() : m_totalPitch(0), m_totalRoll(0), m_totalYaw(0), m_totalZ(0),
+			m_prevTotalPitch(0), m_prevTotalRoll(0), m_prevTotalYaw(0), m_prevTotalZ(0), m_calcLogicFrame(~0u) { }
+
+		void setPrevTotals()
+		{
+			m_prevTotalPitch = m_totalPitch;
+			m_prevTotalRoll = m_totalRoll;
+			m_prevTotalYaw = m_totalYaw;
+			m_prevTotalZ = m_totalZ;
+		}
 	};
+
+	// 0 Hour Remastered smooth mode: logic transforms of the previous and the current logic frame,
+	// recorded when the drawable is drawn. Client-side only, never saved, lazily allocated.
+	struct RenderInterpInfo
+	{
+		Matrix3D m_prevMtx;
+		Matrix3D m_curMtx;
+		UnsignedInt m_curLogicFrame;
+		Bool m_valid;
+
+		RenderInterpInfo() : m_curLogicFrame(0), m_valid(FALSE) { }
+	};
+
+	void applyRenderInterpolation(Matrix3D& mtx);	///< smooth mode: replaces the logic transform with the interpolated one
 
 	Bool calcPhysicsXform(PhysicsXformInfo& info);
 	void calcPhysicsXformThrust(const Locomotor *locomotor, PhysicsXformInfo& info);
@@ -695,6 +727,9 @@ private:
 	DrawableLocoInfo*	m_locoInfo;	// lazily allocated
 
 	PhysicsXformInfo* m_physicsXform;
+
+	RenderInterpInfo* m_renderInterp;	///< 0 Hour Remastered smooth mode only (nullptr otherwise)
+	Coord3D m_renderOffset;						///< 0 Hour Remastered smooth mode: drawn position minus logic position, for icons/health bars
 
 	RefCountPtr<DynamicAudioEventRTS> m_ambientSound;		///< sound module for ambient sound (lazily allocated)
 
