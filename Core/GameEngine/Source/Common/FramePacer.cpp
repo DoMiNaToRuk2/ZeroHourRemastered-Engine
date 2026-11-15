@@ -45,6 +45,7 @@ FramePacer::FramePacer()
 	m_smoothMotion = FALSE;
 	m_unitLogicStepScope = FALSE;
 	m_logicStepped = TRUE;
+	m_logicTicked = TRUE;
 	m_smoothMaxFps = 0;
 	m_logicFramePhase = 1.0f;
 }

@@ -81,6 +81,8 @@ public:
 	void setLogicFramePhase(Real phase); ///< Smooth mode: set by the engine after each update.
 	void setLogicStepped(Bool stepped) { m_logicStepped = stepped; } ///< Smooth mode: set by the engine after each update.
 	Bool hasLogicStepped() const { return m_logicStepped; } ///< Smooth mode: whether the logic stepped in the last engine update (before this render update).
+	void setLogicTicked(Bool ticked) { m_logicTicked = ticked; } ///< Smooth mode: set by the engine after each update.
+	Bool hasLogicTicked() const { return m_logicTicked; } ///< Smooth mode: whether the engine ran a logic update in the last engine update, including a frozen-time update that only runs the scripts (in GO, every render update does).
 	void setUnitLogicStepScope(Bool enable) { m_unitLogicStepScope = enable; } ///< Smooth mode: while set, the logic time scale over fps ratio is 1 (code that runs once per logic frame).
 
 protected:
@@ -100,6 +102,7 @@ protected:
 	Bool m_smoothMotion; ///< 0 Hour Remastered smooth mode
 	Bool m_unitLogicStepScope;
 	Bool m_logicStepped;
+	Bool m_logicTicked;
 	Int  m_smoothMaxFps; ///< smooth mode render fps limit, 0 = uncapped
 	Real m_logicFramePhase; ///< smooth mode render interpolation phase
 };

@@ -1049,7 +1049,8 @@ void GameEngine::update()
 		}
 
 		// TheSuperHackers @info Ignores frozen time because the script engine needs updating in the logic update regardless.
-		if (canUpdateGameLogic(FramePacer::IgnoreFrozenTime))
+		const Bool canUpdateLogic = canUpdateGameLogic(FramePacer::IgnoreFrozenTime);
+		if (canUpdateLogic)
 		{
 			TheGameLogic->UPDATE();
 
@@ -1063,6 +1064,7 @@ void GameEngine::update()
 		// current logic frame. Nothing here feeds back into the logic.
 		if (TheFramePacer->isSmoothMotion())
 		{
+			TheFramePacer->setLogicTicked(canUpdateLogic);
 			updateSmoothLogicFramePhase();
 		}
 

@@ -1317,28 +1317,44 @@ Bool W3DView::updateCameraMovements()
 {
 	Bool didUpdate = false;
 
+	// 0 Hour Remastered smooth mode: the scripted camera zoom/pitch/rotate count frames and the waypoint path
+	// moves by a time step. In GO each render update is one engine logic update, so they step at the logic
+	// cadence, and their end feeds the logic (script condition "camera movement finished" and the camera
+	// time freeze). In smooth mode they therefore step once per engine logic update (frozen-time updates
+	// included), with a full logic time step, instead of once per render update.
+	const Bool smoothMotion = TheFramePacer->isSmoothMotion();
+	const Bool stepScriptedCamera = !smoothMotion || TheFramePacer->hasLogicTicked();
+
 	if (hasScriptedState(Scripted_Zoom))
 	{
-		zoomCameraOneFrame();
+		if (stepScriptedCamera)
+			zoomCameraOneFrame();
 		didUpdate = true;
 	}
 	if (hasScriptedState(Scripted_Pitch))
 	{
-		pitchCameraOneFrame();
+		if (stepScriptedCamera)
+			pitchCameraOneFrame();
 		didUpdate = true;
 	}
 	if (hasScriptedState(Scripted_Rotate))
 	{
-		m_previousLookAtPosition = getPosition();
-		rotateCameraOneFrame();
+		if (stepScriptedCamera)
+		{
+			m_previousLookAtPosition = getPosition();
+			rotateCameraOneFrame();
+		}
 		didUpdate = true;
 	}
 	else if (hasScriptedState(Scripted_MoveOnWaypointPath))
 	{
-		m_previousLookAtPosition = getPosition();
-		// TheSuperHackers @tweak The scripted camera movement is now decoupled from the render update.
-		// The scripted camera will still move when the time is frozen, but not when the game is halted.
-		moveAlongWaypointPath(TheFramePacer->getLogicTimeStepMilliseconds(FramePacer::IgnoreFrozenTime));
+		if (stepScriptedCamera)
+		{
+			m_previousLookAtPosition = getPosition();
+			// TheSuperHackers @tweak The scripted camera movement is now decoupled from the render update.
+			// The scripted camera will still move when the time is frozen, but not when the game is halted.
+			moveAlongWaypointPath(smoothMotion ? MSEC_PER_LOGICFRAME_REAL : TheFramePacer->getLogicTimeStepMilliseconds(FramePacer::IgnoreFrozenTime));
+		}
 		didUpdate = true;
 	}
 	if (hasScriptedState(Scripted_CameraLock))
