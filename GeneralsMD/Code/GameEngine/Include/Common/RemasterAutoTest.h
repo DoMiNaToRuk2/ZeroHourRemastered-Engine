@@ -25,7 +25,7 @@
 //   0HourRemastered.exe -headless -autoTestListMaps [-autoTestOut <file>]
 //
 // How it works: the harness builds a skirmish slot list in which every player slot is a Hard AI
-// (factions and start positions are picked deterministically from the seed), writes it as the header of
+// (factions and start positions are picked deterministically from the seed and the map name), writes it as the header of
 // a replay file with no player commands, and plays that replay back through the engine's existing
 // headless replay simulation path (GAME_REPLAY, local player = ReplayObserver). This is the same path the
 // engine uses to re-simulate recorded skirmish games, so no GameLogic code has to be touched.

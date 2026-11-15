@@ -488,13 +488,20 @@ Int runAutoTest()
 	}
 
 	// ---- Deterministic slot setup from the seed (never touches the game RNG)
+	// The map name is mixed in so that a suite of maps x seeds covers different faction match-ups per map.
 	const Int setupSeed = s_config.hasSetupSeed ? s_config.setupSeed : s_config.seed;
+	UnsignedInt mapSalt = 2166136261U;	// FNV-1a of the map's file name
+	{
+		const std::string leaf = normalizeName(mapLeafName(mapKey).c_str());
+		for (size_t i = 0; i < leaf.size(); ++i)
+			mapSalt = (mapSalt ^ (UnsignedByte)leaf[i]) * 16777619U;
+	}
 	std::vector<Int> startPositions;
 	for (Int i = 0; i < md->m_numPlayers; ++i)
 		startPositions.push_back(i);
 	for (Int i = (Int)startPositions.size() - 1; i > 0; --i)
 	{
-		Int j = (Int)(seedHash(setupSeed, 1000 + i) % (UnsignedInt)(i + 1));
+		Int j = (Int)(seedHash(setupSeed, mapSalt + 1000 + i) % (UnsignedInt)(i + 1));
 		Int tmp = startPositions[i];
 		startPositions[i] = startPositions[j];
 		startPositions[j] = tmp;
@@ -518,7 +525,7 @@ Int runAutoTest()
 		if (i < numPlayers)
 		{
 			SlotSetup s;
-			s.templateIndex = templates[seedHash(setupSeed, 100 + i) % (UnsignedInt)templates.size()];
+			s.templateIndex = templates[seedHash(setupSeed, mapSalt + 100 + i) % (UnsignedInt)templates.size()];
 			s.startPos = startPositions[i];
 			s.color = i % numColors;
 			setups.push_back(s);
