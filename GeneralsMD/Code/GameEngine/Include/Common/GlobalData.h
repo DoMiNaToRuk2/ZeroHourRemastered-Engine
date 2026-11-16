@@ -439,6 +439,7 @@ public:
 	Int m_remasterMaxFPS;
 	Bool m_remasterShowLowFPS;	///< Options.ini RemasterShowLowFPS / -showLowFPS: show the 1% low FPS in the render FPS counter (default off)
 	AsciiString m_remasterFrameLogFile;	///< -remasterFrameLog <file>: once per second, log wall time, logic frame and render frames (testing aid)
+	UnsignedInt m_remasterPauseAtFrame;	///< -remasterPauseAtFrame <N>: pause the game once at logic frame N, for repeatable screenshots (testing aid, 0 = off)
 
 	// TheSuperHackers @feature Mauller 21/06/2025 allow the system time and game time font size to be set, a size of zero disables them
 	Int m_systemTimeFontSize;

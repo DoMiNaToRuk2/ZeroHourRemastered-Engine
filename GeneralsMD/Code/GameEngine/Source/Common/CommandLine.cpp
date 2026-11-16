@@ -1286,6 +1286,19 @@ Int parseRemasterFrameLog(char *args[], int num)
 }
 
 //=============================================================================
+// 0 Hour Remastered: testing aid, pauses the game once at the given logic frame so that two builds
+// can be screenshotted at exactly the same simulation state.
+Int parseRemasterPauseAtFrame(char *args[], int num)
+{
+	if (num > 1)
+	{
+		const Int frame = atoi(args[1]);
+		TheWritableGlobalData->m_remasterPauseAtFrame = frame > 0 ? (UnsignedInt)frame : 0;
+	}
+	return 2;
+}
+
+//=============================================================================
 // 0 Hour Remastered: show the 1% low FPS in the render FPS counter. Overrides Options.ini RemasterShowLowFPS.
 Int parseRemasterShowLowFPS(char *args[], int num)
 {
@@ -1368,6 +1381,7 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-smoothMotion", parseSmoothMotion },
 	{ "-maxFPS", parseRemasterMaxFPS },
 	{ "-remasterFrameLog", parseRemasterFrameLog },
+	{ "-remasterPauseAtFrame", parseRemasterPauseAtFrame },
 	{ "-showLowFPS", parseRemasterShowLowFPS },
 
 #if defined(RTS_DEBUG)

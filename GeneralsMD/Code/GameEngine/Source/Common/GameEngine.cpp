@@ -84,6 +84,7 @@
 #include "GameLogic/RankInfo.h"
 #include "GameLogic/ScriptEngine.h"
 #include "GameLogic/SidesList.h"
+#include "GameLogic/TerrainLogic.h"
 
 #include "GameClient/ClientInstance.h"
 #include "GameClient/FXList.h"
@@ -100,6 +101,7 @@
 #include "GameClient/GlobalLanguage.h"
 #include "GameClient/Drawable.h"
 #include "GameClient/GUICallbacks.h"
+#include "GameClient/View.h"
 
 #include "GameNetwork/NetworkInterface.h"
 #include "GameNetwork/WOLBrowser/WebBrowser.h"
@@ -1066,6 +1068,28 @@ void GameEngine::update()
 		{
 			TheFramePacer->setLogicTicked(canUpdateLogic);
 			updateSmoothLogicFramePhase();
+		}
+
+		// 0 Hour Remastered testing aid (-remasterPauseAtFrame <N>): pause once at logic frame N and centre
+		// the camera on the map, so that screenshots of two builds show the same simulation state and view.
+		if (TheGlobalData->m_remasterPauseAtFrame != 0)
+		{
+			static Bool s_pausedAtFrame = FALSE;
+			if (!s_pausedAtFrame && TheGameLogic->isInGame() && TheGameLogic->getFrame() >= TheGlobalData->m_remasterPauseAtFrame)
+			{
+				s_pausedAtFrame = TRUE;
+				TheGameLogic->setGamePaused(TRUE);
+				if (TheTacticalView != nullptr && TheTerrainLogic != nullptr)
+				{
+					Region3D extent;
+					TheTerrainLogic->getExtent(&extent);
+					Coord3D centre;
+					centre.x = (extent.lo.x + extent.hi.x) * 0.5f;
+					centre.y = (extent.lo.y + extent.hi.y) * 0.5f;
+					centre.z = 0.0f;
+					TheTacticalView->lookAt(&centre);
+				}
+			}
 		}
 
 		if (TheGlobalData->m_remasterFrameLogFile.isNotEmpty())
