@@ -489,6 +489,16 @@ Int parseJobs(char *args[], int num)
 	return 1;
 }
 
+// 0 Hour Remastered testing aid (-remasterMultiInstance): run as a secondary instance, like -replay does, so a menu or
+// shell-map run for renderer tests works while another Zero Hour build holds the instance mutex. The game then uses the
+// Options_InstanceNN.ini of its instance. Without the switch nothing changes.
+Int parseRemasterMultiInstance(char *args[], int)
+{
+	rts::ClientInstance::setMultiInstance(TRUE);
+	rts::ClientInstance::skipPrimaryInstance();
+	return 1;
+}
+
 // 0 Hour Remastered: deterministic headless AI-vs-AI regression harness switches (see RemasterAutoTest.h).
 static void prepareRemasterAutoTest()
 {
@@ -1434,6 +1444,7 @@ static CommandLineParam paramsForStartup[] =
 	// names the replay that is written (default AutoTest\AutoTest_<map>_s<seed>_f<N>.rep), -autoTestNoReplay
 	// skips it. -autoTestListMaps lists the multiplayer maps.
 	{ "-remasterAutoTest", parseRemasterAutoTest },
+	{ "-remasterMultiInstance", parseRemasterMultiInstance },
 	{ "-autoTestListMaps", parseAutoTestListMaps },
 	{ "-autoTestSeed", parseAutoTestSeed },
 	{ "-autoTestSetupSeed", parseAutoTestSetupSeed },
