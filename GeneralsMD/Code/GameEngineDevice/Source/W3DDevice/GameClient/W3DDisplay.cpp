@@ -91,6 +91,9 @@ static void drawFramerateBar();
 #include "WW3D2/Renderer.h"
 #include "WW3D2/dx8wrapper.h"
 #include "W3DDevice/GameClient/W3DRemasterRenderTools.h"
+#if RTS_REMASTER_D3D11
+#include "D3D8on11.h"
+#endif
 #include "WW3D2/predlod.h"
 #include "WW3D2/part_emt.h"
 #include "WW3D2/part_ldr.h"
@@ -439,6 +442,17 @@ static void applyRemasterRendererSelection()
 		if (library.isEmpty())
 			library = "dx11\\D3D8.dll";
 	}
+#if RTS_REMASTER_D3D11
+	else if (renderer == "d3d8proxy")
+	{
+		// D3D8on11 milestone M1: pass-through proxy around System32's d3d8.dll, with -d3d8trace statistics
+		D3D8on11Config config = {};
+		config.traceFile = TheGlobalData->m_remasterD3D8TraceFile.isEmpty() ? nullptr : TheGlobalData->m_remasterD3D8TraceFile.str();
+		D3D8on11_Configure(config);
+		DX8Wrapper_Direct3DCreate8Override = D3D8on11_CreateProxy;
+		return;
+	}
+#endif
 	else if (!renderer.isEmpty() && renderer != "dx8")
 	{
 		DEBUG_LOG(("Unknown RemasterRenderer '%s', using dx8", renderer.str()));

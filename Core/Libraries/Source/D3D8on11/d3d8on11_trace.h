@@ -1,0 +1,79 @@
+/*
+**	Command & Conquer Generals Zero Hour(tm)
+**	Copyright 2026 0 Hour Remastered contributors
+**
+**	This program is free software: you can redistribute it and/or modify
+**	it under the terms of the GNU General Public License as published by
+**	the Free Software Foundation, either version 3 of the License, or
+**	(at your option) any later version.
+**
+**	This program is distributed in the hope that it will be useful,
+**	but WITHOUT ANY WARRANTY; without even the implied warranty of
+**	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+**	GNU General Public License for more details.
+**
+**	You should have received a copy of the GNU General Public License
+**	along with this program.  If not, see <http://www.gnu.org/licenses/>.
+*/
+
+// D3D8on11 call statistics (-d3d8trace). Single-threaded like the game's D3D8 device.
+
+#pragma once
+
+#include <d3d8.h>
+#include <string>
+
+namespace d3d8on11
+{
+
+// One entry per traced COM method. Keep in sync with s_methodNames in d3d8on11_trace.cpp.
+enum Method
+{
+#define D3D8ON11_METHOD(name) M_##name,
+#include "d3d8on11_methods.inl"
+#undef D3D8ON11_METHOD
+	M_COUNT
+};
+
+struct Config
+{
+	std::string traceFile;
+	std::string oracleFile;
+	std::string logFile;
+	bool debugLayer = false;
+};
+
+Config& GetConfig();
+
+bool TraceEnabled();
+
+// FPU / SSE control state, to check that no D3D call leaks a change into the game.
+struct FpState
+{
+	unsigned int x87;
+	unsigned int mxcsr;
+};
+FpState CaptureFpState();
+
+void TraceCall(Method m);
+void TraceFpChange(Method m, const FpState& before, const FpState& after);
+void TraceRenderState(DWORD state, DWORD value);
+void TraceTextureStageState(DWORD stage, DWORD type, DWORD value);
+void TraceVertexShader(DWORD handle);
+void TracePixelShader(DWORD handle);
+void TraceShaderCreated(bool pixel, const DWORD* function, const DWORD* declaration, DWORD handle);
+void TraceResource(const char* kind, D3DFORMAT format, DWORD usage, D3DPOOL pool, UINT width, UINT height, UINT levels);
+void TraceDraw(Method m, D3DPRIMITIVETYPE type, UINT primitiveCount);
+void TraceNote(const char* section, const char* key, const char* value);
+void TracePresent();
+void TraceFlush();
+
+/// Writes a line to the D3D8on11 log (Config::logFile) and to OutputDebugString.
+void Log(const char* format, ...);
+
+/// FNV-1a 64 of a D3D8 shader token stream (ends with the 0x0000FFFF end token).
+unsigned long long HashShaderTokens(const DWORD* tokens, unsigned int* outTokenCount);
+
+const char* MethodName(Method m);
+
+} // namespace d3d8on11

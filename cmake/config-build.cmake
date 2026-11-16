@@ -26,6 +26,9 @@ endif()
 if(RTS_BUILD_OPTION_REMASTER_OFFLINE)
     add_compile_definitions(RTS_REMASTER_OFFLINE=1)
 endif()
+# D3D11: builds the D3D8on11 library (Core/Libraries/Source/D3D8on11) into the game, so the opt-in renderers
+#        -renderer d3d8proxy / d3d11native exist. The default renderer stays System32's d3d8.dll either way.
+option(RTS_BUILD_OPTION_REMASTER_D3D11 "0 Hour Remastered: build the opt-in D3D8on11 renderer library." ON)
 
 if(NOT RTS_BUILD_ZEROHOUR AND NOT RTS_BUILD_GENERALS)
     set(RTS_BUILD_ZEROHOUR TRUE)
