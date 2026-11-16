@@ -7,6 +7,7 @@ set(D3D8ON11_SRC
     d3d8on11_device.h
     d3d8on11_draw.cpp
     d3d8on11_formats.cpp
+    d3d8on11_legacy.cpp
     d3d8on11_methods.inl
     d3d8on11_native.h
     d3d8on11_oracle.cpp
@@ -15,6 +16,9 @@ set(D3D8ON11_SRC
     d3d8on11_resources.cpp
     d3d8on11_selftest.cpp
     d3d8on11_selftest.h
+    d3d8on11_selftest_draw.cpp
+    d3d8on11_shaderdis.cpp
+    d3d8on11_shaderdis.h
     d3d8on11_trace.cpp
     d3d8on11_trace.h
 )
@@ -37,7 +41,7 @@ function(d3d8on11_shader source entry profile variable)
         OUTPUT ${output}
         COMMAND ${CMAKE_COMMAND} -E make_directory ${D3D8ON11_SHADER_OUT}
         COMMAND ${D3D8ON11_FXC} /nologo /O3 /WX /Qstrip_reflect /Qstrip_debug /T ${profile} /E ${entry} /Vn g_${variable} /Fh ${output} ${CMAKE_CURRENT_SOURCE_DIR}/${source}
-        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/${source}
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/${source} ${CMAKE_CURRENT_SOURCE_DIR}/shaders/ff.hlsl
         COMMENT "fxc ${source} ${entry} (${profile})"
         VERBATIM)
     set(D3D8ON11_SHADER_HEADERS ${D3D8ON11_SHADER_HEADERS} ${output} PARENT_SCOPE)
@@ -47,10 +51,16 @@ d3d8on11_shader(shaders/selftest.hlsl vs_main vs_4_0 selftest_vs)
 d3d8on11_shader(shaders/selftest.hlsl ps_main ps_4_0 selftest_ps)
 d3d8on11_shader(shaders/ff.hlsl vs_main vs_4_0 ff_vs)
 d3d8on11_shader(shaders/ff.hlsl ps_main ps_4_0 ff_ps)
+# Ports of the game's D3D8 shaders (legacy shader registry, d3d8on11_legacy.cpp)
+foreach(entry ps_terrain ps_terrainnoise ps_terrainnoise2 ps_roadnoise2 ps_fterrain ps_fterrain0 ps_fterrainnoise ps_fterrainnoise2
+        ps_trees ps_water_63222F72 ps_water_BD029646 ps_water_DFFC98B0)
+    d3d8on11_shader(shaders/legacy.hlsl ${entry} ps_4_0 legacy_${entry})
+endforeach()
+d3d8on11_shader(shaders/legacy.hlsl vs_trees vs_4_0 legacy_vs_trees)
 
 add_library(d3d8on11 STATIC)
-target_sources(d3d8on11 PRIVATE ${D3D8ON11_SRC} ${D3D8ON11_SHADER_HEADERS} shaders/selftest.hlsl shaders/ff.hlsl)
-set_source_files_properties(shaders/selftest.hlsl shaders/ff.hlsl PROPERTIES HEADER_FILE_ONLY TRUE)
+target_sources(d3d8on11 PRIVATE ${D3D8ON11_SRC} ${D3D8ON11_SHADER_HEADERS} shaders/selftest.hlsl shaders/ff.hlsl shaders/legacy.hlsl)
+set_source_files_properties(shaders/selftest.hlsl shaders/ff.hlsl shaders/legacy.hlsl PROPERTIES HEADER_FILE_ONLY TRUE)
 target_include_directories(d3d8on11 PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_include_directories(d3d8on11 PRIVATE ${D3D8ON11_SHADER_OUT})
 # d3d8.h and the IID_IDirect3D8 / IID_IDirect3DDevice8 GUIDs come from the DX8 SDK target.

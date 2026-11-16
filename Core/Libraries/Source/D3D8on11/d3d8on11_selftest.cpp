@@ -534,7 +534,7 @@ void SelfTest::LoadReference(const char* file)
 			continue;	// long line, keep reading
 		line.pop_back();
 		const size_t eq = line.find(" = ");
-		if (line.compare(0, 7, "sample.") == 0 && eq != std::string::npos)
+		if ((line.compare(0, 7, "sample.") == 0 || line.compare(0, 5, "draw.") == 0) && eq != std::string::npos)
 			m_reference[line.substr(0, eq)] = line.substr(eq + 3);
 		if (line == "renderer = d3d8")
 			m_haveReference = true;
@@ -995,6 +995,22 @@ int SelfTest::Run(const char* reportFile)
 	TestBuffer("vb_dynamic", false, true);
 	TestBuffer("ib_static", true, false);
 	TestBuffer("ib_dynamic", true, true);
+
+	// Fixed-function draws compared with D3D8 (milestone M5, d3d8on11_selftest_draw.cpp)
+	std::vector<DrawTestLine> drawLines;
+	RunDrawTests(m_dev, m_native != nullptr, m_reference, m_haveReference, drawLines);
+	for (const DrawTestLine& l : drawLines)
+	{
+		if (l.fail)
+		{
+			m_report.pass = false;
+			m_report.Line(l.key, l.value.compare(0, 4, "FAIL") == 0 ? l.value : "FAIL " + l.value);
+		}
+		else
+		{
+			m_report.Line(l.key, l.value);
+		}
+	}
 
 	if (m_native)
 	{

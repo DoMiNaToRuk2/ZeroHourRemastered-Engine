@@ -81,11 +81,12 @@ NativeDevice8::~NativeDevice8()
 		m_autoDepth->DestroyStandalone();
 
 	DrainDebugMessages();
-	char buf[320];
+	char buf[400];
 	snprintf(buf, sizeof(buf), "%llu presents, %llu draws, %llu draws skipped (not ready %llu, render target %llu, vertex shader %llu, "
-		"no stream %llu, no indices %llu, viewport %llu), %llu pixel-shader draws done with fixed function, %llu debug errors, %llu debug warnings",
+		"no stream %llu, no indices %llu, viewport %llu), %llu draws with ported D3D8 shaders, %llu pixel-shader draws done with fixed function, "
+		"%llu debug errors, %llu debug warnings",
 		m_presents, m_draws, m_skippedDraws, m_skips[SKIP_NOT_READY], m_skips[SKIP_RENDER_TARGET], m_skips[SKIP_VERTEX_SHADER],
-		m_skips[SKIP_NO_STREAM], m_skips[SKIP_NO_INDICES], m_skips[SKIP_VIEWPORT], m_pixelShaderFallbackDraws, m_debugErrors, m_debugWarnings);
+		m_skips[SKIP_NO_STREAM], m_skips[SKIP_NO_INDICES], m_skips[SKIP_VIEWPORT], m_legacyDraws, m_pixelShaderFallbackDraws, m_debugErrors, m_debugWarnings);
 	Log("D3D8on11: device released: %s", buf);
 	TraceNote("device", "summary", buf);
 	const std::string stats = StatsLine();
@@ -1364,6 +1365,7 @@ HRESULT NativeDevice8::CreateVertexShader(CONST DWORD* pDeclaration, CONST DWORD
 		m_vertexShaderFunctions[handle].assign(pFunction, pFunction + TokenCount(pFunction, 0x0000FFFF));
 	*pHandle = handle;
 	TraceShaderCreated(false, pFunction, pDeclaration, handle);
+	NoteShaderCreated(false, handle);
 	return D3D_OK;
 }
 
@@ -1387,6 +1389,7 @@ HRESULT NativeDevice8::GetVertexShader(DWORD* pHandle)
 HRESULT NativeDevice8::DeleteVertexShader(DWORD Handle)
 {
 	TraceCall(M_Dev_DeleteVertexShader);
+	ForgetLegacyShader(false, Handle);
 	m_vertexShaderDeclarations.erase(Handle);
 	m_vertexShaderFunctions.erase(Handle);
 	return D3D_OK;
@@ -1398,6 +1401,7 @@ HRESULT NativeDevice8::SetVertexShaderConstant(DWORD Register, CONST void* pCons
 	if (!pConstantData || Register + ConstantCount > 96)
 		return D3DERR_INVALIDCALL;
 	memcpy(m_vsConstants[Register], pConstantData, ConstantCount * 16);
+	m_vsConstantsDirty = true;
 	return D3D_OK;
 }
 
@@ -1499,6 +1503,7 @@ HRESULT NativeDevice8::CreatePixelShader(CONST DWORD* pFunction, DWORD* pHandle)
 	m_pixelShaderFunctions[handle].assign(pFunction, pFunction + TokenCount(pFunction, 0x0000FFFF));
 	*pHandle = handle;
 	TraceShaderCreated(true, pFunction, nullptr, handle);
+	NoteShaderCreated(true, handle);
 	return D3D_OK;
 }
 
@@ -1522,6 +1527,7 @@ HRESULT NativeDevice8::GetPixelShader(DWORD* pHandle)
 HRESULT NativeDevice8::DeletePixelShader(DWORD Handle)
 {
 	TraceCall(M_Dev_DeletePixelShader);
+	ForgetLegacyShader(true, Handle);
 	m_pixelShaderFunctions.erase(Handle);
 	return D3D_OK;
 }
@@ -1532,6 +1538,7 @@ HRESULT NativeDevice8::SetPixelShaderConstant(DWORD Register, CONST void* pConst
 	if (!pConstantData || Register + ConstantCount > 8)
 		return D3DERR_INVALIDCALL;
 	memcpy(m_psConstants[Register], pConstantData, ConstantCount * 16);
+	m_psConstantsDirty = true;
 	return D3D_OK;
 }
 

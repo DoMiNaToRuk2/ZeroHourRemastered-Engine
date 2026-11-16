@@ -23,6 +23,7 @@
 #pragma once
 
 #include <d3d8.h>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -56,5 +57,20 @@ public:
 	/// Resource counters (ResourceStats) as one line.
 	virtual std::string StatsLine() = 0;
 };
+
+/// One line of the draw self-test report (d3d8on11_selftest_draw.cpp, milestone M5).
+struct DrawTestLine
+{
+	std::string key;
+	std::string value;
+	bool fail;
+};
+
+/// Draws the fixed-function cases (texture stage operations and arguments, samplers, texgen and texture transforms,
+/// fog, bump mapping, cube textures) into small images and reads them back. On D3D8 (native == false) into a lockable
+/// render target, on d3d11native into the back buffer. With a reference (draw.<case> lines of a D3D8 report) every image
+/// is compared pixel by pixel.
+void RunDrawTests(IDirect3DDevice8* device, bool native, const std::map<std::string, std::string>& reference, bool haveReference,
+	std::vector<DrawTestLine>& out);
 
 } // namespace d3d8on11

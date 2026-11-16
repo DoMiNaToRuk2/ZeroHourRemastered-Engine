@@ -45,6 +45,8 @@ cbuffer FFVSConstants : register(b0)
 	uint4 g_texCoord[8];	// per stage: x: vertex texture coordinate set, y: texgen (0 passthru, 1 normal, 2 position, 3 reflection), z: transform on
 	uint4 g_texDims[2];	// components (1..4) of each vertex texture coordinate set, 0 when the set is not in the vertex
 	FFLight g_lights[8];
+	float4 g_fogParams;	// fog start, end, density, 1 / (end - start)
+	uint4 g_fogVS;	// x: vertex fog formula (0: none, the factor is the specular alpha; 1 EXP, 2 EXP2, 3 LINEAR), y: range fog
 };
 
 struct VSInput
@@ -70,8 +72,22 @@ struct PSInput
 	float4 specular : COLOR1;
 	nointerpolation float4 diffuseFlat : COLOR2;	// D3DSHADE_FLAT: the first vertex, as in D3D8
 	nointerpolation float4 specularFlat : COLOR3;
+	float4 fog : FOGCOORD;	// x: vertex fog factor (1 = no fog), y: eye depth (clip w, or 1 / rhw) for pixel fog
 	float4 tc[8] : TEXCOORD0;
 };
+
+// D3DFOGMODE: 1 EXP, 2 EXP2, 3 LINEAR (Direct3D 8 fog formulas). params: start, end, density, 1 / (end - start).
+float FogFactor(uint mode, float d, float4 params)
+{
+	if (mode == 1u)
+		return exp(-d * params.z);
+	if (mode == 2u)
+	{
+		const float x = d * params.z;
+		return exp(-x * x);
+	}
+	return (params.y - d) * params.w;
+}
 
 float4 MaterialColor(uint source, float4 material, float4 vertexDiffuse, float4 vertexSpecular)
 {
@@ -107,6 +123,7 @@ PSInput vs_main(VSInput input)
 	const uint flags = g_vsFlags.x;
 	float3 viewPos = float3(0.0, 0.0, 0.0);
 	float3 viewNormal = float3(0.0, 0.0, 0.0);
+	float eyeDepth = 1.0;
 
 	if ((flags & VSF_RHW) != 0)
 	{
@@ -120,11 +137,13 @@ PSInput vs_main(VSInput input)
 		p.z = (input.position.z - g_pixelOffset.z) * g_pixelOffset.w;
 		p.w = 1.0;
 		o.position = p * w;
+		eyeDepth = w;
 	}
 	else
 	{
 		const float4 pos = float4(input.position.xyz, 1.0);
 		o.position = mul(pos, g_wvp);
+		eyeDepth = o.position.w;
 		o.position.xy += g_pixelOffset.xy * o.position.w;
 		viewPos = mul(pos, g_worldView).xyz;
 		viewNormal = mul(input.normal.xyz, (float3x3)g_normalMatrix);
@@ -209,6 +228,17 @@ PSInput vs_main(VSInput input)
 	o.diffuseFlat = diffuse;
 	o.specularFlat = specular;
 
+	// Vertex fog (D3DRS_FOGVERTEXMODE) for untransformed vertices: camera-space z, or the distance with
+	// D3DRS_RANGEFOGENABLE. Otherwise the factor is the specular alpha (pre-transformed vertices, D3DFOG_NONE).
+	// The factor is interpolated unclamped and clamped per pixel, as the D3D8 driver does (measured in the M5 self-test).
+	float fogFactor = specular.a;
+	if ((flags & VSF_RHW) == 0 && g_fogVS.x != 0u)
+	{
+		const float d = g_fogVS.y != 0u ? length(viewPos) : viewPos.z;
+		fogFactor = FogFactor(g_fogVS.x, d, g_fogParams);
+	}
+	o.fog = float4(fogFactor, eyeDepth, 0.0, 0.0);
+
 	const float4 sets[8] = { input.tc0, input.tc1, input.tc2, input.tc3, input.tc4, input.tc5, input.tc6, input.tc7 };
 	const uint dims[8] = { g_texDims[0].x, g_texDims[0].y, g_texDims[0].z, g_texDims[0].w, g_texDims[1].x, g_texDims[1].y, g_texDims[1].z, g_texDims[1].w };
 	[unroll] for (uint s = 0; s < 8; ++s)
@@ -242,19 +272,30 @@ PSInput vs_main(VSInput input)
 }
 
 // ---------------------------------------------------------------------------------------------------
-// Pixel side: the texture stage cascade (D3DTSS_COLOROP / ALPHAOP), alpha test
+// Pixel side: the texture stage cascade (D3DTSS_COLOROP / ALPHAOP), bump mapping, alpha test, fog (M4, M5)
 
 // g_psFlags.w
 #define PSF_SPECULAR_ADD 1u
 #define PSF_FLAT 2u
 
+// g_stage[s].y: what is bound to the stage
+#define STAGE_NONE 0u
+#define STAGE_2D 1u
+#define STAGE_CUBE 2u
+
 cbuffer FFPSConstants : register(b0)
 {
 	uint4 g_colorOp[8];	// op, arg1, arg2, arg0
 	uint4 g_alphaOp[8];	// op, arg1, arg2, arg0
-	uint4 g_stage[8];	// x: result argument (D3DTA_CURRENT or D3DTA_TEMP), y: texture bound, z: projected component (0 = not projected)
+	uint4 g_stage[8];	// x: result argument (D3DTA_CURRENT or D3DTA_TEMP), y: STAGE_*, z: projected component (0 = not projected)
 	float4 g_tfactor;
 	uint4 g_psFlags;	// x: active stages, y: alpha test function (0 = off), z: alpha reference (0..255), w: PSF_*
+	float4 g_fogColor;
+	float4 g_fogParamsPS;	// table fog start, end, density, 1 / (end - start)
+	uint4 g_fogPS;	// x: 0 no fog, 1 vertex fog (interpolated factor), 2 pixel (table) fog; y: table formula; z: 1 = eye depth (w), 0 = z
+	float4 g_bumpMat[8];	// D3DTSS_BUMPENVMAT00, 01, 10, 11 of each stage
+	float4 g_bumpLum[8];	// x: D3DTSS_BUMPENVLSCALE, y: D3DTSS_BUMPENVLOFFSET
+	float4 g_missingTexture;	// what D3DTA_TEXTURE reads on a stage without a texture
 };
 
 Texture2D<float4> g_tex0 : register(t0);
@@ -265,6 +306,14 @@ Texture2D<float4> g_tex4 : register(t4);
 Texture2D<float4> g_tex5 : register(t5);
 Texture2D<float4> g_tex6 : register(t6);
 Texture2D<float4> g_tex7 : register(t7);
+TextureCube<float4> g_cube0 : register(t8);
+TextureCube<float4> g_cube1 : register(t9);
+TextureCube<float4> g_cube2 : register(t10);
+TextureCube<float4> g_cube3 : register(t11);
+TextureCube<float4> g_cube4 : register(t12);
+TextureCube<float4> g_cube5 : register(t13);
+TextureCube<float4> g_cube6 : register(t14);
+TextureCube<float4> g_cube7 : register(t15);
 SamplerState g_samp0 : register(s0);
 SamplerState g_samp1 : register(s1);
 SamplerState g_samp2 : register(s2);
@@ -287,6 +336,21 @@ float4 SampleStage(uint s, float2 uv, float2 dx, float2 dy)
 	case 5u: return g_tex5.SampleGrad(g_samp5, uv, dx, dy);
 	case 6u: return g_tex6.SampleGrad(g_samp6, uv, dx, dy);
 	default: return g_tex7.SampleGrad(g_samp7, uv, dx, dy);
+	}
+}
+
+float4 SampleCube(uint s, float3 uvw, float3 dx, float3 dy)
+{
+	switch (s)
+	{
+	case 0u: return g_cube0.SampleGrad(g_samp0, uvw, dx, dy);
+	case 1u: return g_cube1.SampleGrad(g_samp1, uvw, dx, dy);
+	case 2u: return g_cube2.SampleGrad(g_samp2, uvw, dx, dy);
+	case 3u: return g_cube3.SampleGrad(g_samp3, uvw, dx, dy);
+	case 4u: return g_cube4.SampleGrad(g_samp4, uvw, dx, dy);
+	case 5u: return g_cube5.SampleGrad(g_samp5, uvw, dx, dy);
+	case 6u: return g_cube6.SampleGrad(g_samp6, uvw, dx, dy);
+	default: return g_cube7.SampleGrad(g_samp7, uvw, dx, dy);
 	}
 }
 
@@ -335,8 +399,24 @@ float4 Operation(uint op, float4 a1, float4 a2, float4 a0, float4 diffuse, float
 	case 24u: return saturate(4.0 * dot(a1.rgb - 0.5, a2.rgb - 0.5)).xxxx;	// DOTPRODUCT3
 	case 25u: return a0 + a1 * a2;	// MULTIPLYADD
 	case 26u: return a0 * a1 + (1.0 - a0) * a2;	// LERP
-	default: return a1;	// PREMODULATE and BUMPENVMAP*: logged by the device, treated as SELECTARG1
+	default: return a1;	// PREMODULATE (not in this device's TextureOpCaps): logged by the device, treated as SELECTARG1
 	}
+}
+
+float4 FinishPixel(float4 current, PSInput input);
+
+// Texture coordinates of a stage as the rasteriser delivers them to D3D8 (D3DTTFF_PROJECTED divides by the last
+// transformed component).
+float3 StageCoord(uint i, PSInput input)
+{
+	float3 c = input.tc[i].xyz;
+	const uint projected = g_stage[i].z;
+	if (projected != 0u)
+	{
+		const float q = projected == 4u ? input.tc[i].w : (projected == 3u ? input.tc[i].z : input.tc[i].y);
+		c.xy = q != 0.0 ? c.xy / q : c.xy;
+	}
+	return c;
 }
 
 float4 ps_main(PSInput input) : SV_Target
@@ -345,19 +425,12 @@ float4 ps_main(PSInput input) : SV_Target
 	const float4 diffuse = flat ? input.diffuseFlat : input.diffuse;
 	const float4 specular = flat ? input.specularFlat : input.specular;
 
-	float2 uv[8];
-	float2 dx[8];
-	float2 dy[8];
+	float3 uv[8];
+	float3 dx[8];
+	float3 dy[8];
 	[unroll] for (uint i = 0; i < 8; ++i)
 	{
-		float2 c = input.tc[i].xy;
-		const uint projected = g_stage[i].z;
-		if (projected != 0u)
-		{
-			// D3DTTFF_PROJECTED: divide by the last transformed component
-			const float q = projected == 4u ? input.tc[i].w : (projected == 3u ? input.tc[i].z : input.tc[i].y);
-			c = q != 0.0 ? c / q : c;
-		}
+		const float3 c = StageCoord(i, input);
 		uv[i] = c;
 		dx[i] = ddx(c);
 		dy[i] = ddy(c);
@@ -365,21 +438,45 @@ float4 ps_main(PSInput input) : SV_Target
 
 	float4 current = diffuse;
 	float4 temp = float4(0.0, 0.0, 0.0, 0.0);
+	// D3DTOP_BUMPENVMAP(LUMINANCE) on stage s perturbs the coordinates of stage s + 1 (and scales its colour by the
+	// luminance): u' = u + M00 du + M10 dv, v' = v + M01 du + M11 dv, L' = saturate(L * lscale + loffset).
+	float2 bumpOffset = float2(0.0, 0.0);
+	float bumpLuminance = 1.0;
 	const uint stages = g_psFlags.x;
 	[unroll] for (uint s = 0; s < 8; ++s)
 	{
 		[branch] if (s < stages)
 		{
-			float4 tex = float4(1.0, 1.0, 1.0, 1.0);
-			if (g_stage[s].y != 0u)
-				tex = SampleStage(s, uv[s], dx[s], dy[s]);
-
 			const uint4 co = g_colorOp[s];
 			const uint4 ao = g_alphaOp[s];
-			const float4 c1 = Argument(co.y, current, diffuse, specular, tex, temp);
-			const float4 c2 = Argument(co.z, current, diffuse, specular, tex, temp);
-			const float4 c0 = Argument(co.w, current, diffuse, specular, tex, temp);
-			float4 result = saturate(Operation(co.x, c1, c2, c0, diffuse, tex, current));
+			float4 tex = g_missingTexture;
+			const uint kind = g_stage[s].y;
+			if (kind == STAGE_2D)
+				tex = SampleStage(s, uv[s].xy + bumpOffset, dx[s].xy, dy[s].xy);
+			else if (kind == STAGE_CUBE)
+				tex = SampleCube(s, uv[s], dx[s], dy[s]);
+			tex.rgb *= bumpLuminance;
+			bumpOffset = float2(0.0, 0.0);
+			bumpLuminance = 1.0;
+
+			float4 result;
+			const bool bump = co.x == 22u || co.x == 23u;
+			if (bump)
+			{
+				// The bump stage leaves the colour unchanged; its texture holds du, dv (and the luminance in blue).
+				const float4 m = g_bumpMat[s];
+				bumpOffset = float2(m.x * tex.x + m.z * tex.y, m.y * tex.x + m.w * tex.y);
+				if (co.x == 23u)
+					bumpLuminance = saturate(tex.z * g_bumpLum[s].x + g_bumpLum[s].y);
+				result = current;
+			}
+			else
+			{
+				const float4 c1 = Argument(co.y, current, diffuse, specular, tex, temp);
+				const float4 c2 = Argument(co.z, current, diffuse, specular, tex, temp);
+				const float4 c0 = Argument(co.w, current, diffuse, specular, tex, temp);
+				result = saturate(Operation(co.x, c1, c2, c0, diffuse, tex, current));
+			}
 			if (co.x != 24u)	// DOTPRODUCT3 replicates its result into alpha as well
 			{
 				if (ao.x == 1u)	// alpha DISABLE: alpha passes through
@@ -391,7 +488,7 @@ float4 ps_main(PSInput input) : SV_Target
 					const float4 a1 = Argument(ao.y, current, diffuse, specular, tex, temp);
 					const float4 a2 = Argument(ao.z, current, diffuse, specular, tex, temp);
 					const float4 a0 = Argument(ao.w, current, diffuse, specular, tex, temp);
-					result.a = saturate(Operation(ao.x, a1.aaaa, a2.aaaa, a0.aaaa, diffuse, tex, current).a);
+					result.a = (ao.x == 22u || ao.x == 23u) ? current.a : saturate(Operation(ao.x, a1.aaaa, a2.aaaa, a0.aaaa, diffuse, tex, current).a);
 				}
 			}
 			if (g_stage[s].x == 5u)	// D3DTSS_RESULTARG = D3DTA_TEMP
@@ -403,7 +500,14 @@ float4 ps_main(PSInput input) : SV_Target
 
 	if ((g_psFlags.w & PSF_SPECULAR_ADD) != 0)
 		current.rgb = saturate(current.rgb + specular.rgb);
+	return FinishPixel(current, input);
+}
 
+// The output stage shared by the fixed-function pixel shader and the D3D8 pixel shader ports (legacy.hlsl):
+// alpha test, then fog. D3D8 applies both to the output of ps.1.x shaders as well.
+float4 FinishPixel(float4 current, PSInput input)
+{
+	current = saturate(current);
 	const uint func = g_psFlags.y;
 	if (func != 0u)
 	{
@@ -424,6 +528,16 @@ float4 ps_main(PSInput input) : SV_Target
 		}
 		if (!passed)
 			discard;
+	}
+
+	// Fog (D3DRS_FOGENABLE): the colour moves towards D3DRS_FOGCOLOR, alpha is unchanged. Pixel (table) fog uses the eye
+	// depth (w) when the projection is a perspective one, else the depth-buffer z, as D3D8 does.
+	if (g_fogPS.x != 0u)
+	{
+		float f = input.fog.x;
+		if (g_fogPS.x == 2u)
+			f = FogFactor(g_fogPS.y, g_fogPS.z != 0u ? input.fog.y : input.position.z, g_fogParamsPS);
+		current.rgb = lerp(g_fogColor.rgb, current.rgb, saturate(f));
 	}
 	return current;
 }

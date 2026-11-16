@@ -27,9 +27,14 @@
 //   go through dynamic ring buffers)
 // - reading the back buffer (CopyRects from it), so frame captures work on this renderer
 //
-// Not handled yet (each is logged once when the game uses it): programmable vertex shaders and the D3D8
-// pixel shaders (M8; pixel shader draws fall back to the fixed-function stages), render targets other than the
-// back buffer (M9), fog, bump mapping and cube textures (M5), ZBIAS, clip planes, point sprites and WRAPn (M7).
+// M5: fog (vertex, range and table fog, fog from the specular alpha), BUMPENVMAP / BUMPENVMAPLUMINANCE, cube
+// textures, and two D3D8 rules measured with the draw self-test (d3d8on11_selftest_draw.cpp): SetLOD adds to
+// MAXMIPLEVEL, and a stage that reads a missing texture ends the cascade.
+// The game's D3D8 shaders are drawn with HLSL ports from the legacy shader registry (d3d8on11_legacy.cpp).
+//
+// Not handled yet (each is logged once when the game uses it): shaders not in the registry (pixel shader draws
+// fall back to the fixed-function stages, vertex shader draws are skipped), render targets other than the
+// back buffer (M9), ZBIAS, clip planes, point sprites and WRAPn (M7), PREMODULATE (not in this device's caps).
 //
 // The fixed-function formulas follow the Direct3D 8/9 documentation; no code is taken from d3d8to11 (MIT) or
 // W3DNext (GPL-3).
@@ -110,6 +115,8 @@ struct FFVSConstants
 	UINT texCoord[8][4];
 	UINT texDims[8];
 	FFLightConstants lights[8];
+	float fogParams[4];	///< start, end, density, 1 / (end - start)
+	UINT fogVS[4];	///< x: vertex fog formula (0 = factor from the specular alpha), y: range fog
 };
 static_assert(sizeof(FFVSConstants) % 16 == 0, "constant buffer size");
 
@@ -117,9 +124,15 @@ struct FFPSConstants
 {
 	UINT colorOp[8][4];
 	UINT alphaOp[8][4];
-	UINT stage[8][4];
+	UINT stage[8][4];	///< result argument, STAGE_*, projected component
 	float tfactor[4];
 	UINT flags[4];
+	float fogColor[4];
+	float fogParams[4];	///< table fog: start, end, density, 1 / (end - start)
+	UINT fogPS[4];	///< x: 0 off, 1 vertex fog, 2 table fog; y: table formula; z: 1 = eye depth (w), 0 = z
+	float bumpMat[8][4];	///< D3DTSS_BUMPENVMAT00, 01, 10, 11
+	float bumpLum[8][4];	///< D3DTSS_BUMPENVLSCALE, D3DTSS_BUMPENVLOFFSET
+	float missingTexture[4];	///< D3DTA_TEXTURE on a stage without a texture
 };
 static_assert(sizeof(FFPSConstants) % 16 == 0, "constant buffer size");
 
@@ -135,7 +148,42 @@ enum : UINT
 	VSF_HAS_SPECULAR = 128,
 	PSF_SPECULAR_ADD = 1,
 	PSF_FLAT = 2,
+	STAGE_NONE = 0,
+	STAGE_2D = 1,
+	STAGE_CUBE = 2,
 };
+
+// What D3DTA_TEXTURE reads on a stage that has no texture. Never read in practice: a stage that reads its texture
+// without one ends the cascade (StageReadsTexture), so only stages that do not read it run without a texture.
+static const float MISSING_TEXTURE[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+
+// True when the colour or alpha operation of a stage uses D3DTA_TEXTURE as one of the arguments it reads.
+// Measured in the M5 self-test on D3D8: such a stage without a texture acts as D3DTOP_DISABLE (the cascade ends there,
+// later stages do not run); a stage without a texture that does not read it runs normally.
+static bool StageReadsTexture(const DWORD* t)
+{
+	auto reads = [](DWORD op, DWORD a0, DWORD a1, DWORD a2)
+	{
+		if (op == D3DTOP_DISABLE)
+			return false;
+		auto tex = [](DWORD a) { return (a & D3DTA_SELECTMASK) == D3DTA_TEXTURE; };
+		if (op == D3DTOP_BUMPENVMAP || op == D3DTOP_BUMPENVMAPLUMINANCE)
+			return true;
+		if (op == D3DTOP_BLENDTEXTUREALPHA || op == D3DTOP_BLENDTEXTUREALPHAPM)
+			return true;
+		const bool use1 = op != D3DTOP_SELECTARG2;
+		const bool use2 = op != D3DTOP_SELECTARG1;
+		const bool use0 = op == D3DTOP_MULTIPLYADD || op == D3DTOP_LERP;
+		return (use1 && tex(a1)) || (use2 && tex(a2)) || (use0 && tex(a0));
+	};
+	return reads(t[D3DTSS_COLOROP], t[D3DTSS_COLORARG0], t[D3DTSS_COLORARG1], t[D3DTSS_COLORARG2])
+		|| reads(t[D3DTSS_ALPHAOP], t[D3DTSS_ALPHAARG0], t[D3DTSS_ALPHAARG1], t[D3DTSS_ALPHAARG2]);
+}
+
+static float FogScale(float start, float end)
+{
+	return end != start ? 1.0f / (end - start) : 0.0f;
+}
 
 static const UINT RING_VB_SIZE = 4 * 1024 * 1024;
 static const UINT RING_IB_SIZE = 1 * 1024 * 1024;
@@ -237,6 +285,15 @@ bool NativeDevice8::InitDrawing()
 	bd.ByteWidth = sizeof(FFPSConstants);
 	if (FAILED(m_device->CreateBuffer(&bd, nullptr, &m_psConstants11)))
 		return false;
+	// D3D8 shader constants for the legacy shader ports (slot b1)
+	bd.ByteWidth = sizeof(m_vsConstants);
+	if (FAILED(m_device->CreateBuffer(&bd, nullptr, &m_vsLegacyConstants11)))
+		return false;
+	bd.ByteWidth = sizeof(m_psConstants);
+	if (FAILED(m_device->CreateBuffer(&bd, nullptr, &m_psLegacyConstants11)))
+		return false;
+	m_vsConstantsDirty = true;
+	m_psConstantsDirty = true;
 
 	unsigned char defaults[DEFAULTS_SIZE] = {};
 	const DWORD white = 0xFFFFFFFF;
@@ -312,6 +369,9 @@ void NativeDevice8::ReleaseDrawing()
 	SafeRelease(m_vertexDefaults);
 	SafeRelease(m_vsConstants11);
 	SafeRelease(m_psConstants11);
+	SafeRelease(m_vsLegacyConstants11);
+	SafeRelease(m_psLegacyConstants11);
+	ReleaseLegacyShaders();
 	SafeRelease(m_ffVS);
 	SafeRelease(m_ffPS);
 	SafeRelease(m_defaultSampler);
@@ -360,25 +420,31 @@ void NativeDevice8::NoteRenderState(DWORD state, DWORD value)
 	case D3DRS_AMBIENT: case D3DRS_COLORVERTEX: case D3DRS_LOCALVIEWER: case D3DRS_NORMALIZENORMALS:
 	case D3DRS_DIFFUSEMATERIALSOURCE: case D3DRS_SPECULARMATERIALSOURCE: case D3DRS_AMBIENTMATERIALSOURCE:
 	case D3DRS_EMISSIVEMATERIALSOURCE: case D3DRS_MULTISAMPLEMASK: case D3DRS_COLORWRITEENABLE: case D3DRS_BLENDOP:
+	case D3DRS_FOGENABLE: case D3DRS_FOGCOLOR: case D3DRS_FOGSTART: case D3DRS_FOGEND: case D3DRS_FOGDENSITY: case D3DRS_RANGEFOGENABLE:
 	// No effect on what is drawn here (lines are 1 pixel, no patches, no dithering on 32-bit targets, D3D11 always clips,
-	// software vertex processing is the same as hardware here, MSAA follows the target). The fog states only matter
-	// with FOGENABLE, which is logged.
+	// software vertex processing is the same as hardware here, MSAA follows the target).
 	case D3DRS_LASTPIXEL: case D3DRS_DITHERENABLE: case D3DRS_CLIPPING: case D3DRS_SOFTWAREVERTEXPROCESSING:
 	case D3DRS_MULTISAMPLEANTIALIAS: case D3DRS_PATCHSEGMENTS: case D3DRS_PATCHEDGESTYLE: case D3DRS_DEBUGMONITORTOKEN:
-	case D3DRS_FOGCOLOR: case D3DRS_FOGTABLEMODE: case D3DRS_FOGSTART: case D3DRS_FOGEND: case D3DRS_FOGDENSITY:
-	case D3DRS_RANGEFOGENABLE: case D3DRS_FOGVERTEXMODE: case D3DRS_ZVISIBLE: case D3DRS_POINTSIZE: case D3DRS_POINTSIZE_MIN:
+	case D3DRS_ZVISIBLE: case D3DRS_POINTSIZE: case D3DRS_POINTSIZE_MIN:
 	case D3DRS_POINTSIZE_MAX: case D3DRS_POINTSCALE_A: case D3DRS_POINTSCALE_B: case D3DRS_POINTSCALE_C: case D3DRS_TWEENFACTOR:
 	case D3DRS_POSITIONORDER: case D3DRS_NORMALORDER:
+		return;
+	case D3DRS_FOGTABLEMODE: case D3DRS_FOGVERTEXMODE:
+		if (value > D3DFOG_LINEAR)
+		{
+			snprintf(key, sizeof(key), "rs.%lu.%lu", (unsigned long)state, (unsigned long)value);
+			LogOnce(key, "render state %lu = %lu is not a D3DFOGMODE; drawn as D3DFOG_LINEAR", (unsigned long)state, (unsigned long)value);
+		}
 		return;
 	default:
 		break;
 	}
-	// Everything else is not implemented yet (fog M5; ZBIAS, WRAPn, clip planes, point sprites M7; vertex blending,
-	// line patterns, edge antialiasing: never seen). Their D3D8 default is 0.
+	// Everything else is not implemented yet (ZBIAS, WRAPn, clip planes, point sprites: M7; vertex blending, line patterns,
+	// edge antialiasing: never seen). Their D3D8 default is 0.
 	if (value == 0)
 		return;
 	snprintf(key, sizeof(key), "rs.%lu", (unsigned long)state);
-	LogOnce(key, "render state %lu = 0x%lX is not implemented yet (fog: M5; ZBIAS, WRAPn, clip planes, point sprites: M7)",
+	LogOnce(key, "render state %lu = 0x%lX is not implemented yet (ZBIAS, WRAPn, clip planes, point sprites: M7)",
 		(unsigned long)state, (unsigned long)value);
 }
 
@@ -635,6 +701,25 @@ void NativeDevice8::ApplyVertexConstants(DWORD fvf)
 			c.texCoord[s][2] = 1;
 			memcpy(c.texMatrix[s], &Transform(D3DTS_TEXTURE0 + s), 64);
 		}
+		else if (count > D3DTTFF_COUNT4 || (ttf & ~(DWORD)(0xFF | D3DTTFF_PROJECTED)) != 0)
+		{
+			char key[48];
+			snprintf(key, sizeof(key), "tss.ttf.0x%lX", (unsigned long)ttf);
+			LogOnce(key, "D3DTSS_TEXTURETRANSFORMFLAGS 0x%lX is not a D3D8 value; drawn without a texture transform", (unsigned long)ttf);
+		}
+	}
+
+	// Vertex fog: only with FOGENABLE, FOGTABLEMODE NONE and untransformed vertices (otherwise the factor is the
+	// specular alpha, or the pixel shader computes table fog).
+	if (rs[D3DRS_FOGENABLE] && rs[D3DRS_FOGTABLEMODE] == D3DFOG_NONE && !rhw && rs[D3DRS_FOGVERTEXMODE] != D3DFOG_NONE)
+	{
+		const float start = BitsFloat(rs[D3DRS_FOGSTART]), end = BitsFloat(rs[D3DRS_FOGEND]);
+		c.fogParams[0] = start;
+		c.fogParams[1] = end;
+		c.fogParams[2] = BitsFloat(rs[D3DRS_FOGDENSITY]);
+		c.fogParams[3] = FogScale(start, end);
+		c.fogVS[0] = rs[D3DRS_FOGVERTEXMODE] <= D3DFOG_LINEAR ? rs[D3DRS_FOGVERTEXMODE] : D3DFOG_LINEAR;
+		c.fogVS[1] = rs[D3DRS_RANGEFOGENABLE] ? 1 : 0;
 	}
 
 	if (memcmp(m_vsBuild.data(), m_vsShadow.data(), sizeof(FFVSConstants)) != 0)
@@ -702,65 +787,118 @@ ID3D11SamplerState* NativeDevice8::Sampler(const SamplerKey& key)
 	return s;
 }
 
-void NativeDevice8::ApplyPixelState()
+// The colour and alpha operation of one fixed-function stage into the pixel constants; values that are not D3D8 ones
+// are logged once.
+static void NoteStageOps(const DWORD* t, UINT* colorOp, UINT* alphaOp, UINT* stage)
+{
+	colorOp[0] = t[D3DTSS_COLOROP];
+	colorOp[1] = t[D3DTSS_COLORARG1];
+	colorOp[2] = t[D3DTSS_COLORARG2];
+	colorOp[3] = t[D3DTSS_COLORARG0];
+	alphaOp[0] = t[D3DTSS_ALPHAOP];
+	alphaOp[1] = t[D3DTSS_ALPHAARG1];
+	alphaOp[2] = t[D3DTSS_ALPHAARG2];
+	alphaOp[3] = t[D3DTSS_ALPHAARG0];
+	stage[0] = t[D3DTSS_RESULTARG] == D3DTA_TEMP ? D3DTA_TEMP : D3DTA_CURRENT;
+	for (DWORD op : { t[D3DTSS_COLOROP], t[D3DTSS_ALPHAOP] })
+	{
+		// PREMODULATE is not in this device's TextureOpCaps (oracle 0x03FEFFFF), so a D3D8 game cannot rely on it.
+		if (op == D3DTOP_PREMODULATE || op > D3DTOP_LERP || op == 0)
+		{
+			char key[32];
+			snprintf(key, sizeof(key), "tss.op.%lu", (unsigned long)op);
+			LogOnce(key, "texture stage operation %lu is not implemented; treated as SELECTARG1", (unsigned long)op);
+		}
+	}
+	for (DWORD arg : { t[D3DTSS_COLORARG0], t[D3DTSS_COLORARG1], t[D3DTSS_COLORARG2], t[D3DTSS_ALPHAARG0], t[D3DTSS_ALPHAARG1], t[D3DTSS_ALPHAARG2] })
+	{
+		if ((arg & D3DTA_SELECTMASK) > D3DTA_TEMP || (arg & ~(DWORD)(D3DTA_SELECTMASK | D3DTA_COMPLEMENT | D3DTA_ALPHAREPLICATE)) != 0)
+		{
+			char key[32];
+			snprintf(key, sizeof(key), "tss.arg.0x%lX", (unsigned long)arg);
+			LogOnce(key, "texture stage argument 0x%lX is not a D3D8 value; read as D3DTA_CURRENT", (unsigned long)arg);
+		}
+	}
+}
+
+void NativeDevice8::ApplyPixelState(int legacyTextures)
 {
 	FFPSConstants& c = *reinterpret_cast<FFPSConstants*>(m_psBuild.data());
 	memset(&c, 0, sizeof(c));
 	const DWORD* rs = m_renderStates;
 
+	// With a D3D8 pixel shader (port) bound the texture stage operations are not used, but the textures, samplers,
+	// texture coordinates and the bump matrices of the stages the shader samples are.
+	const bool legacy = legacyTextures >= 0;
 	UINT stages = 0;
-	while (stages < 8 && m_textureStageStates[stages][D3DTSS_COLOROP] != D3DTOP_DISABLE)
-		++stages;
+	if (legacy)
+		stages = (UINT)(legacyTextures > 8 ? 8 : legacyTextures);
+	else
+		while (stages < 8 && m_textureStageStates[stages][D3DTSS_COLOROP] != D3DTOP_DISABLE)
+			++stages;
 
-	ID3D11ShaderResourceView* srvs[8] = {};
+	ID3D11ShaderResourceView* srvs[16] = {};	///< 0..7: 2D textures of the stages, 8..15: cube textures
 	ID3D11SamplerState* samplers[8] = {};
+	for (UINT s = 0; s < 8; ++s)
+	{
+		const DWORD* t = m_textureStageStates[s];
+		c.bumpMat[s][0] = BitsFloat(t[D3DTSS_BUMPENVMAT00]);
+		c.bumpMat[s][1] = BitsFloat(t[D3DTSS_BUMPENVMAT01]);
+		c.bumpMat[s][2] = BitsFloat(t[D3DTSS_BUMPENVMAT10]);
+		c.bumpMat[s][3] = BitsFloat(t[D3DTSS_BUMPENVMAT11]);
+		c.bumpLum[s][0] = BitsFloat(t[D3DTSS_BUMPENVLSCALE]);
+		c.bumpLum[s][1] = BitsFloat(t[D3DTSS_BUMPENVLOFFSET]);
+	}
 	for (UINT s = 0; s < stages; ++s)
 	{
 		const DWORD* t = m_textureStageStates[s];
-		c.colorOp[s][0] = t[D3DTSS_COLOROP];
-		c.colorOp[s][1] = t[D3DTSS_COLORARG1];
-		c.colorOp[s][2] = t[D3DTSS_COLORARG2];
-		c.colorOp[s][3] = t[D3DTSS_COLORARG0];
-		c.alphaOp[s][0] = t[D3DTSS_ALPHAOP];
-		c.alphaOp[s][1] = t[D3DTSS_ALPHAARG1];
-		c.alphaOp[s][2] = t[D3DTSS_ALPHAARG2];
-		c.alphaOp[s][3] = t[D3DTSS_ALPHAARG0];
-		c.stage[s][0] = t[D3DTSS_RESULTARG] == D3DTA_TEMP ? D3DTA_TEMP : D3DTA_CURRENT;
-		for (DWORD op : { t[D3DTSS_COLOROP], t[D3DTSS_ALPHAOP] })
-		{
-			if (op == D3DTOP_PREMODULATE || op == D3DTOP_BUMPENVMAP || op == D3DTOP_BUMPENVMAPLUMINANCE || op > D3DTOP_LERP || op == 0)
-			{
-				char key[32];
-				snprintf(key, sizeof(key), "tss.op.%lu", (unsigned long)op);
-				LogOnce(key, "texture stage operation %lu is not implemented yet (bump mapping: M5); treated as SELECTARG1", (unsigned long)op);
-			}
-		}
+		if (!legacy)
+			NoteStageOps(t, c.colorOp[s], c.alphaOp[s], c.stage[s]);
 		const DWORD ttf = t[D3DTSS_TEXTURETRANSFORMFLAGS];
 		if (ttf & D3DTTFF_PROJECTED)
 		{
 			const DWORD count = ttf & 0xFF;
 			c.stage[s][2] = (count >= 2 && count <= 4) ? count : 0;
-			LogOnce("tss.projected", "D3DTTFF_PROJECTED is implemented but not yet compared with D3D8 (M5)");
 		}
 
 		IDirect3DBaseTexture8* tex = m_textures[s];
-		if (!tex)
-			continue;
-		if (tex->GetType() != D3DRTYPE_TEXTURE)
+		const D3DRESOURCETYPE type = tex ? tex->GetType() : D3DRTYPE_TEXTURE;
+		GpuTexture* gpu = nullptr;
+		ID3D11ShaderResourceView* srv = nullptr;
+		if (tex && type != D3DRTYPE_TEXTURE && type != D3DRTYPE_CUBETEXTURE)
 		{
-			LogOnce("texture.cube", "cube (or volume) textures are not sampled yet (M5); the stage reads white");
-			continue;
+			LogOnce("texture.volume", "volume textures are not sampled (never created: CreateVolumeTexture fails, gap G1); the stage counts as having no texture");
 		}
-		GpuTexture* gpu = GetGpuTexture(tex);
-		ID3D11ShaderResourceView* srv = gpu ? gpu->SRV() : nullptr;
+		else if (tex)
+		{
+			gpu = GetGpuTexture(tex);
+			srv = gpu ? gpu->SRV() : nullptr;
+			if (!srv)
+			{
+				LogOnce("texture.nosrv", "a texture without a D3D11 copy (format %s, pool %d) is bound; the stage counts as having no texture",
+					gpu ? FormatName(gpu->Format()) : "?", gpu ? (int)gpu->Pool() : -1);
+			}
+		}
 		if (!srv)
 		{
-			LogOnce("texture.nosrv", "a texture without a D3D11 copy (format %s, pool %d) is bound; the stage reads white",
-				gpu ? FormatName(gpu->Format()) : "?", gpu ? (int)gpu->Pool() : -1);
+			// D3D8: a stage that reads its texture without one acts as D3DTOP_DISABLE, so the cascade ends here.
+			if (!legacy && StageReadsTexture(t))
+			{
+				stages = s;
+				break;
+			}
 			continue;
 		}
-		srvs[s] = srv;
-		c.stage[s][1] = 1;
+		if (type == D3DRTYPE_CUBETEXTURE)
+		{
+			srvs[8 + s] = srv;
+			c.stage[s][1] = STAGE_CUBE;
+		}
+		else
+		{
+			srvs[s] = srv;
+			c.stage[s][1] = STAGE_2D;
+		}
 
 		SamplerKey key;
 		memset(&key, 0, sizeof(key));
@@ -771,9 +909,12 @@ void NativeDevice8::ApplyPixelState()
 		key.min = t[D3DTSS_MINFILTER];
 		key.mip = t[D3DTSS_MIPFILTER];
 		key.anisotropy = t[D3DTSS_MAXANISOTROPY];
-		const DWORD lod = tex->GetLOD();	// IDirect3DBaseTexture8::SetLOD (known gap G5)
+		// IDirect3DBaseTexture8::SetLOD (managed textures only) drops the top levels of the copy the driver sees, and
+		// D3DTSS_MAXMIPLEVEL counts from that copy's top level, so the two add up (measured in the M5 self-test: LOD 2 with
+		// MAXMIPLEVEL 1 samples level 3 on D3D8).
+		const DWORD lod = gpu->Pool() == D3DPOOL_MANAGED ? tex->GetLOD() : 0;
 		const DWORD maxMip = t[D3DTSS_MAXMIPLEVEL];
-		DWORD minLod = lod > maxMip ? lod : maxMip;
+		DWORD minLod = lod + maxMip;
 		if (gpu->Levels() > 0 && minLod > gpu->Levels() - 1)
 			minLod = gpu->Levels() - 1;
 		key.minLod = minLod;
@@ -793,8 +934,34 @@ void NativeDevice8::ApplyPixelState()
 		c.flags[1] = rs[D3DRS_ALPHAFUNC] >= D3DCMP_NEVER && rs[D3DRS_ALPHAFUNC] <= D3DCMP_ALWAYS ? rs[D3DRS_ALPHAFUNC] : 0;
 	c.flags[2] = rs[D3DRS_ALPHAREF] & 0xFF;
 	c.flags[3] = (rs[D3DRS_SPECULARENABLE] ? PSF_SPECULAR_ADD : 0) | (rs[D3DRS_SHADEMODE] == D3DSHADE_FLAT ? PSF_FLAT : 0);
+	for (int i = 0; i < 4; ++i)
+		c.missingTexture[i] = MISSING_TEXTURE[i];
+
+	// Fog: table (pixel) fog when D3DRS_FOGTABLEMODE is set, else vertex fog or the specular alpha (vertex shader).
 	if (rs[D3DRS_FOGENABLE])
-		LogOnce("rs.FOGENABLE", "fog (D3DRS_FOGENABLE) is not implemented yet (M5); drawn without fog");
+	{
+		ColorToFloat4(rs[D3DRS_FOGCOLOR], c.fogColor);
+		const DWORD table = rs[D3DRS_FOGTABLEMODE];
+		if (table != D3DFOG_NONE)
+		{
+			const float start = BitsFloat(rs[D3DRS_FOGSTART]), end = BitsFloat(rs[D3DRS_FOGEND]);
+			c.fogPS[0] = 2;
+			c.fogPS[1] = table <= D3DFOG_LINEAR ? table : D3DFOG_LINEAR;
+			// Eye depth (w) with a perspective projection ("W-friendly"), else the depth-buffer z; pre-transformed vertices use z.
+			const bool rhw = (m_vertexShader & 1) == 0 && (m_vertexShader & D3DFVF_POSITION_MASK) == D3DFVF_XYZRHW;
+			const D3DMATRIX& proj = Transform(D3DTS_PROJECTION);
+			const bool affine = proj._14 == 0.0f && proj._24 == 0.0f && proj._34 == 0.0f && proj._44 == 1.0f;
+			c.fogPS[2] = (!rhw && !affine) ? 1 : 0;
+			c.fogParams[0] = start;
+			c.fogParams[1] = end;
+			c.fogParams[2] = BitsFloat(rs[D3DRS_FOGDENSITY]);
+			c.fogParams[3] = FogScale(start, end);
+		}
+		else
+		{
+			c.fogPS[0] = 1;
+		}
+	}
 
 	if (memcmp(m_psBuild.data(), m_psShadow.data(), sizeof(FFPSConstants)) != 0)
 	{
@@ -813,10 +980,15 @@ void NativeDevice8::ApplyPixelState()
 
 	for (UINT s = 0; s < stages; ++s)
 	{
-		if (srvs[s] && (!m_bound.valid || m_bound.srv[s] != srvs[s]))
+		for (UINT slot : { s, 8 + s })
 		{
-			m_context->PSSetShaderResources(s, 1, &srvs[s]);
-			m_bound.srv[s] = srvs[s];
+			// A shader port samples every stage it uses, so a stage without a texture must not keep an old one bound.
+			const bool bindNull = legacy && slot == s && !srvs[slot] && (!m_bound.valid || m_bound.srv[slot] != nullptr);
+			if ((srvs[slot] && (!m_bound.valid || m_bound.srv[slot] != srvs[slot])) || bindNull)
+			{
+				m_context->PSSetShaderResources(slot, 1, &srvs[slot]);
+				m_bound.srv[slot] = srvs[slot];
+			}
 		}
 		if (samplers[s] && (!m_bound.valid || m_bound.sampler[s] != samplers[s]))
 		{
@@ -1016,33 +1188,43 @@ bool NativeDevice8::PrepareDraw(D3DPRIMITIVETYPE type, UINT primitiveCount)
 		return false;
 	}
 	const DWORD fvf = m_vertexShader;
+	LegacyShader* legacyVS = nullptr;
+	LegacyShader* legacyPS = nullptr;
 	if (fvf & 1)
 	{
-		// Programmable vertex shader (odd handles): the legacy shader registry is M8.
-		char key[48];
-		snprintf(key, sizeof(key), "draw.vertexshader.%lu", (unsigned long)fvf);
-		auto it = m_vertexShaderFunctions.find(fvf);
-		const unsigned long long hash = it != m_vertexShaderFunctions.end() ? HashShaderTokens(it->second.data(), nullptr) : 0;
-		LogOnce(key, "vertex shader %016llX (handle %lu) is not implemented yet (M8); its draws are skipped", hash, (unsigned long)fvf);
-		Skip(SKIP_VERTEX_SHADER);
-		return false;
+		// Programmable vertex shader (odd handles): a port from the legacy shader registry, else the draw is skipped.
+		legacyVS = FindLegacyShader(false, fvf);
+		if (!legacyVS)
+		{
+			char key[48];
+			snprintf(key, sizeof(key), "draw.vertexshader.%lu", (unsigned long)fvf);
+			auto it = m_vertexShaderFunctions.find(fvf);
+			const unsigned long long hash = it != m_vertexShaderFunctions.end() ? HashShaderTokens(it->second.data(), nullptr) : 0;
+			LogOnce(key, "vertex shader %016llX (handle %lu) has no port in the legacy shader registry; its draws are skipped", hash, (unsigned long)fvf);
+			Skip(SKIP_VERTEX_SHADER);
+			return false;
+		}
 	}
 	if (m_pixelShader)
 	{
-		char key[48];
-		snprintf(key, sizeof(key), "draw.pixelshader.%lu", (unsigned long)m_pixelShader);
-		auto it = m_pixelShaderFunctions.find(m_pixelShader);
-		const unsigned long long hash = it != m_pixelShaderFunctions.end() ? HashShaderTokens(it->second.data(), nullptr) : 0;
-		LogOnce(key, "pixel shader %016llX (handle %lu) is not implemented yet (M8); drawn with the fixed-function texture stages",
-			hash, (unsigned long)m_pixelShader);
-		++m_pixelShaderFallbackDraws;
+		legacyPS = FindLegacyShader(true, m_pixelShader);
+		if (!legacyPS)
+		{
+			char key[48];
+			snprintf(key, sizeof(key), "draw.pixelshader.%lu", (unsigned long)m_pixelShader);
+			auto it = m_pixelShaderFunctions.find(m_pixelShader);
+			const unsigned long long hash = it != m_pixelShaderFunctions.end() ? HashShaderTokens(it->second.data(), nullptr) : 0;
+			LogOnce(key, "pixel shader %016llX (handle %lu) has no port in the legacy shader registry; drawn with the fixed-function texture stages",
+				hash, (unsigned long)m_pixelShader);
+			++m_pixelShaderFallbackDraws;
+		}
 	}
 	if (m_viewport.Width == 0 || m_viewport.Height == 0)
 	{
 		Skip(SKIP_VIEWPORT);
 		return false;
 	}
-	ID3D11InputLayout* layout = InputLayout(fvf);
+	ID3D11InputLayout* layout = legacyVS ? legacyVS->layout : InputLayout(fvf);
 	if (!layout)
 	{
 		Skip(SKIP_NOT_READY);
@@ -1051,10 +1233,10 @@ bool NativeDevice8::PrepareDraw(D3DPRIMITIVETYPE type, UINT primitiveCount)
 
 	if (!m_bound.valid)
 	{
-		m_context->VSSetShader(m_ffVS, nullptr, 0);
-		m_context->PSSetShader(m_ffPS, nullptr, 0);
-		m_context->VSSetConstantBuffers(0, 1, &m_vsConstants11);
-		m_context->PSSetConstantBuffers(0, 1, &m_psConstants11);
+		ID3D11Buffer* vsBuffers[2] = { m_vsConstants11, m_vsLegacyConstants11 };
+		ID3D11Buffer* psBuffers[2] = { m_psConstants11, m_psLegacyConstants11 };
+		m_context->VSSetConstantBuffers(0, 2, vsBuffers);
+		m_context->PSSetConstantBuffers(0, 2, psBuffers);
 		const UINT stride = DEFAULTS_SIZE, offset = 0;
 		m_context->IASetVertexBuffers(1, 1, &m_vertexDefaults, &stride, &offset);
 		m_bound.vb = nullptr;	// stream 0 and the index buffer are bound by the draw call after this
@@ -1066,8 +1248,9 @@ bool NativeDevice8::PrepareDraw(D3DPRIMITIVETYPE type, UINT primitiveCount)
 		{
 			samplers[i] = m_defaultSampler;
 			m_bound.sampler[i] = m_defaultSampler;
-			m_bound.srv[i] = nullptr;
 		}
+		for (int i = 0; i < 16; ++i)
+			m_bound.srv[i] = nullptr;
 		m_context->PSSetSamplers(0, 8, samplers);
 	}
 	if (!m_bound.valid || m_bound.layout != layout)
@@ -1075,6 +1258,20 @@ bool NativeDevice8::PrepareDraw(D3DPRIMITIVETYPE type, UINT primitiveCount)
 		m_context->IASetInputLayout(layout);
 		m_bound.layout = layout;
 	}
+	ID3D11VertexShader* vs = legacyVS ? legacyVS->vs : m_ffVS;
+	ID3D11PixelShader* ps = legacyPS ? legacyPS->ps : m_ffPS;
+	if (!m_bound.valid || m_bound.vs != vs)
+	{
+		m_context->VSSetShader(vs, nullptr, 0);
+		m_bound.vs = vs;
+	}
+	if (!m_bound.valid || m_bound.ps != ps)
+	{
+		m_context->PSSetShader(ps, nullptr, 0);
+		m_bound.ps = ps;
+	}
+	if (legacyVS || legacyPS)
+		++m_legacyDraws;
 	SetTopology(Topology(type));
 
 	D3D11_VIEWPORT vp;
@@ -1090,9 +1287,14 @@ bool NativeDevice8::PrepareDraw(D3DPRIMITIVETYPE type, UINT primitiveCount)
 		m_bound.viewport = vp;
 	}
 
-	ApplyVertexConstants(fvf);
+	// A vertex shader port still reads the viewport constants (half-pixel offset) of the fixed-function constants.
+	ApplyVertexConstants(legacyVS ? (DWORD)D3DFVF_XYZ : fvf);
+	if (legacyVS)
+		UploadLegacyConstants(true);
 	ApplyOutputState();
-	ApplyPixelState();
+	ApplyPixelState(legacyPS ? (int)legacyPS->entry->textures : -1);
+	if (legacyPS)
+		UploadLegacyConstants(false);
 	m_bound.valid = true;
 	++m_draws;
 	return true;

@@ -30,6 +30,17 @@
 namespace d3d8on11
 {
 
+/// One port in the legacy shader registry (d3d8on11_legacy.cpp)
+struct LegacyEntry
+{
+	unsigned long long hash;	///< FNV-1a 64 of the D3D8 token stream
+	const char* name;
+	bool vertex;
+	const BYTE* code;	///< D3D11 bytecode of the HLSL port (shaders/legacy.hlsl)
+	SIZE_T size;
+	UINT textures;	///< pixel shaders: stages 0..textures-1 are sampled
+};
+
 class NativeDevice8 final : public IDirect3DDevice8, public SelfTestAccess
 {
 public:
@@ -188,11 +199,23 @@ private:
 		ID3D11DepthStencilState* depth;
 		UINT stencilRef;
 		ID3D11RasterizerState* raster;
-		ID3D11ShaderResourceView* srv[8];
+		ID3D11ShaderResourceView* srv[16];	///< 0..7: 2D textures, 8..15: cube textures of stages 0..7
 		ID3D11SamplerState* sampler[8];
 		D3D11_VIEWPORT viewport;
+		ID3D11VertexShader* vs;
+		ID3D11PixelShader* ps;
 		bool depthBound;
 		bool valid;	///< false: everything is rebound on the next draw
+	};
+	/// A D3D8 shader handle whose token stream is in the legacy shader registry (d3d8on11_legacy.cpp). The D3D11 objects
+	/// are created on first use and released with the other draw objects (Reset); the entry lives as long as the handle.
+	struct LegacyShader
+	{
+		const LegacyEntry* entry = nullptr;
+		ID3D11VertexShader* vs = nullptr;
+		ID3D11PixelShader* ps = nullptr;
+		ID3D11InputLayout* layout = nullptr;	///< vertex shaders: from the D3DVSD declaration
+		bool failed = false;
 	};
 	enum DrawSkip { SKIP_NOT_READY, SKIP_RENDER_TARGET, SKIP_VERTEX_SHADER, SKIP_NO_STREAM, SKIP_NO_INDICES, SKIP_VIEWPORT, SKIP_COUNT };
 
@@ -203,7 +226,12 @@ private:
 	void Skip(DrawSkip reason);
 	ID3D11InputLayout* InputLayout(DWORD fvf);
 	void ApplyVertexConstants(DWORD fvf);
-	void ApplyPixelState();
+	void ApplyPixelState(int legacyTextures);	///< legacyTextures >= 0: a D3D8 pixel shader port samples stages 0..n-1
+	LegacyShader* FindLegacyShader(bool pixel, DWORD handle);	///< null when the handle is not in the registry
+	void ForgetLegacyShader(bool pixel, DWORD handle);
+	void ReleaseLegacyShaders();
+	void UploadLegacyConstants(bool vertex);
+	ID3D11InputLayout* DeclarationLayout(DWORD handle, const BYTE* code, SIZE_T size);
 	void ApplyOutputState();
 	ID3D11SamplerState* Sampler(const SamplerKey& key);
 	bool RingAppend(RingBuffer& ring, const void* data, UINT bytes, UINT align, UINT& offset);
@@ -215,6 +243,7 @@ private:
 	bool ReadBackBuffer(std::vector<unsigned char>& bgra, std::string& error);
 	void ResolveScene();
 	void NoteRenderState(DWORD state, DWORD value);
+	void NoteShaderCreated(bool pixel, DWORD handle);	///< legacy shader registry (d3d8on11_legacy.cpp)
 
 	~NativeDevice8();
 	HRESULT CreateSizeDependent();
@@ -307,6 +336,13 @@ private:
 	ID3D11SamplerState* m_lastSampler[8] = {};
 	BoundState m_bound = {};
 	bool m_drawReady = false;
+	std::map<DWORD, LegacyShader> m_legacyVS;	///< by vertex shader handle
+	std::map<DWORD, LegacyShader> m_legacyPS;	///< by pixel shader handle
+	ID3D11Buffer* m_vsLegacyConstants11 = nullptr;	///< c0..c95 (slot b1)
+	ID3D11Buffer* m_psLegacyConstants11 = nullptr;	///< c0..c7 (slot b1)
+	bool m_vsConstantsDirty = true;
+	bool m_psConstantsDirty = true;
+	unsigned long long m_legacyDraws = 0;	///< draws with a ported D3D8 vertex or pixel shader
 	std::vector<unsigned char> m_fanScratch;
 
 	// Diagnostics

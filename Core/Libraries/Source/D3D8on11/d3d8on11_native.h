@@ -194,7 +194,7 @@ public:
 	STDMETHOD_(DWORD, GetPriority)() override { return m_priority; }
 	STDMETHOD_(void, PreLoad)() override {}
 	STDMETHOD_(D3DRESOURCETYPE, GetType)() override { return D3DRTYPE_TEXTURE; }
-	STDMETHOD_(DWORD, SetLOD)(DWORD LODNew) override { DWORD old = m_lod; m_lod = LODNew; return old; }
+	STDMETHOD_(DWORD, SetLOD)(DWORD LODNew) override { if (m_tex.Pool() != D3DPOOL_MANAGED) return 0; DWORD old = m_lod; m_lod = LODNew; return old; }	///< managed textures only, as in D3D8
 	STDMETHOD_(DWORD, GetLOD)() override { return m_lod; }
 	STDMETHOD_(DWORD, GetLevelCount)() override { return m_tex.Levels(); }
 	STDMETHOD(GetLevelDesc)(UINT Level, D3DSURFACE_DESC* pDesc) override;
@@ -232,7 +232,7 @@ public:
 	STDMETHOD_(DWORD, GetPriority)() override { return m_priority; }
 	STDMETHOD_(void, PreLoad)() override {}
 	STDMETHOD_(D3DRESOURCETYPE, GetType)() override { return D3DRTYPE_CUBETEXTURE; }
-	STDMETHOD_(DWORD, SetLOD)(DWORD LODNew) override { DWORD old = m_lod; m_lod = LODNew; return old; }
+	STDMETHOD_(DWORD, SetLOD)(DWORD LODNew) override { if (m_tex.Pool() != D3DPOOL_MANAGED) return 0; DWORD old = m_lod; m_lod = LODNew; return old; }	///< managed textures only, as in D3D8
 	STDMETHOD_(DWORD, GetLOD)() override { return m_lod; }
 	STDMETHOD_(DWORD, GetLevelCount)() override { return m_tex.Levels(); }
 	STDMETHOD(GetLevelDesc)(UINT Level, D3DSURFACE_DESC* pDesc) override;
