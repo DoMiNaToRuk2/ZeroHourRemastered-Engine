@@ -350,7 +350,11 @@ bool DX8Wrapper::Init(void* hwnd, bool lite)
 			if (D3D8Lib == nullptr)
 			{
 #if defined(GENERALS_ONLINE)
+#if !(defined(RTS_REMASTER_PORTABLE) && RTS_REMASTER_PORTABLE)
+				// 0 Hour Remastered: not in the portable build. This would load any DLL of that name from the
+				// game folder into the process; renderers are chosen explicitly instead (see docs\DX11_DESIGN.md).
 				LoadLibrary("dxwrapper_go.dll");
+#endif
 				D3D8Lib = LoadLibraryEx("D3D8.DLL", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32); // dont load the local hooked d3d8
 #else
 				D3D8Lib = LoadLibrary("D3D8.DLL");
