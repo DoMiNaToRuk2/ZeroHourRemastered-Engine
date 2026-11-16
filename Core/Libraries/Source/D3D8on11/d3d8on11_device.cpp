@@ -1,0 +1,1426 @@
+/*
+**	Command & Conquer Generals Zero Hour(tm)
+**	Copyright 2026 0 Hour Remastered contributors
+**
+**	This program is free software: you can redistribute it and/or modify
+**	it under the terms of the GNU General Public License as published by
+**	the Free Software Foundation, either version 3 of the License, or
+**	(at your option) any later version.
+**
+**	This program is distributed in the hope that it will be useful,
+**	but WITHOUT ANY WARRANTY; without even the implied warranty of
+**	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+**	GNU General Public License for more details.
+**
+**	You should have received a copy of the GNU General Public License
+**	along with this program.  If not, see <http://www.gnu.org/licenses/>.
+*/
+
+// D3D8on11 native renderer: IDirect3DDevice8 on Direct3D 11, milestone M2 skeleton.
+//
+// Implemented: device and flip-model swap chain on the game window, the scene colour target (B8G8R8A8
+// with the game's MSAA) and its D24S8 depth buffer, Clear, Present (resolve + present), Reset (resize),
+// TestCooperativeLevel, the full state shadow behind every Get* method, CPU-side resources, CopyRects and
+// UpdateTexture between CPU surfaces, shader handles, and the D3D11 debug layer (-d3d11debug).
+// Not yet: GPU textures/buffers (M3), drawing (M4+): draw calls are counted and skipped.
+
+#include "d3d8on11_device.h"
+#include "d3d8on11_trace.h"
+
+#include <d3d11_1.h>
+#include <string.h>
+
+namespace d3d8on11
+{
+
+static const D3DMATRIX s_identity = { { { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 } } };
+
+static inline DWORD FloatBits(float f)
+{
+	DWORD d;
+	memcpy(&d, &f, 4);
+	return d;
+}
+
+template <typename T>
+static void SafeRelease(T*& p)
+{
+	if (p)
+	{
+		p->Release();
+		p = nullptr;
+	}
+}
+
+NativeDevice8::NativeDevice8(NativeDirect3D8* parent, UINT adapter, HWND focusWindow, DWORD behaviorFlags)
+	: m_parent(parent)
+	, m_adapter(adapter)
+	, m_focusWindow(focusWindow)
+	, m_behaviorFlags(behaviorFlags)
+{
+	m_parent->AddRef();
+	for (int i = 0; i < 256; ++i)
+		m_gamma.red[i] = m_gamma.green[i] = m_gamma.blue[i] = (WORD)(i * 257);
+}
+
+NativeDevice8::~NativeDevice8()
+{
+	for (int i = 0; i < 8; ++i)
+		SafeRelease(m_textures[i]);
+	for (int i = 0; i < 16; ++i)
+		SafeRelease(m_streams[i]);
+	SafeRelease(m_indices);
+	if (m_renderTarget && m_renderTarget != m_backBuffer && m_renderTarget != m_autoDepth)
+		m_renderTarget->Release();
+	if (m_depthStencil && m_depthStencil != m_backBuffer && m_depthStencil != m_autoDepth)
+		m_depthStencil->Release();
+	m_renderTarget = m_depthStencil = nullptr;
+	if (m_backBuffer)
+		m_backBuffer->DestroyStandalone();
+	if (m_autoDepth)
+		m_autoDepth->DestroyStandalone();
+
+	DrainDebugMessages();
+	char buf[96];
+	snprintf(buf, sizeof(buf), "%llu presents, %llu draws skipped, %llu debug errors, %llu debug warnings",
+		m_presents, m_skippedDraws, m_debugErrors, m_debugWarnings);
+	Log("D3D8on11: device released: %s", buf);
+	TraceNote("device", "summary", buf);
+	TraceFlush();
+
+	ReleaseSizeDependent();
+	SafeRelease(m_swapChain);
+	if (m_context)
+	{
+		m_context->ClearState();
+		m_context->Flush();
+	}
+	SafeRelease(m_infoQueue);
+	SafeRelease(m_context);
+	SafeRelease(m_device);
+	m_parent->Release();
+}
+
+HRESULT NativeDevice8::Init(ID3D11Device* device, ID3D11DeviceContext* context, const D3DPRESENT_PARAMETERS& pp)
+{
+	m_device = device;
+	m_device->AddRef();
+	m_context = context;
+	m_context->AddRef();
+	m_pp = pp;
+	m_deviceWindow = pp.hDeviceWindow ? pp.hDeviceWindow : m_focusWindow;
+
+	if (SUCCEEDED(m_device->QueryInterface(__uuidof(ID3D11InfoQueue), (void**)&m_infoQueue)))
+	{
+		m_infoQueue->SetBreakOnSeverity(D3D11_MESSAGE_SEVERITY_CORRUPTION, FALSE);
+		m_infoQueue->SetBreakOnSeverity(D3D11_MESSAGE_SEVERITY_ERROR, FALSE);
+		Log("D3D8on11: D3D11 debug layer active");
+		TraceNote("device", "debuglayer", "active");
+	}
+
+	if (m_pp.BackBufferWidth == 0 || m_pp.BackBufferHeight == 0)
+	{
+		RECT rc;
+		GetClientRect(m_deviceWindow, &rc);
+		m_pp.BackBufferWidth = rc.right - rc.left;
+		m_pp.BackBufferHeight = rc.bottom - rc.top;
+	}
+	if (m_pp.BackBufferFormat == D3DFMT_UNKNOWN)
+		m_pp.BackBufferFormat = D3DFMT_X8R8G8B8;
+
+	// Flip-model swap chain on the game window. The game's own back buffer is the internal scene target,
+	// so MSAA and the back buffer format do not constrain the swap chain.
+	IDXGIFactory2* factory2 = nullptr;
+	if (FAILED(m_parent->Factory()->QueryInterface(__uuidof(IDXGIFactory2), (void**)&factory2)))
+	{
+		Log("D3D8on11: IDXGIFactory2 not available");
+		return D3DERR_NOTAVAILABLE;
+	}
+	DXGI_SWAP_CHAIN_DESC1 sd = {};
+	sd.Width = m_pp.BackBufferWidth;
+	sd.Height = m_pp.BackBufferHeight;
+	sd.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+	sd.SampleDesc.Count = 1;
+	sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+	sd.BufferCount = 2;
+	sd.Scaling = DXGI_SCALING_STRETCH;
+	sd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+	sd.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
+	HRESULT hr = factory2->CreateSwapChainForHwnd(m_device, m_deviceWindow, &sd, nullptr, nullptr, &m_swapChain);
+	if (SUCCEEDED(hr))
+		factory2->MakeWindowAssociation(m_deviceWindow, DXGI_MWA_NO_ALT_ENTER | DXGI_MWA_NO_WINDOW_CHANGES);
+	factory2->Release();
+	if (FAILED(hr))
+	{
+		Log("D3D8on11: CreateSwapChainForHwnd failed (hr 0x%08lX)", (unsigned long)hr);
+		return D3DERR_NOTAVAILABLE;
+	}
+
+	m_backBuffer = new Surface8(this, static_cast<IDirect3DDevice8*>(this), m_pp.BackBufferWidth, m_pp.BackBufferHeight,
+		m_pp.BackBufferFormat, D3DUSAGE_RENDERTARGET, D3DPOOL_DEFAULT, m_pp.MultiSampleType, false);
+	if (m_pp.EnableAutoDepthStencil)
+		m_autoDepth = new Surface8(this, static_cast<IDirect3DDevice8*>(this), m_pp.BackBufferWidth, m_pp.BackBufferHeight,
+			m_pp.AutoDepthStencilFormat, D3DUSAGE_DEPTHSTENCIL, D3DPOOL_DEFAULT, m_pp.MultiSampleType, false);
+	m_renderTarget = m_backBuffer;
+	m_depthStencil = m_autoDepth;
+
+	hr = CreateSizeDependent();
+	if (FAILED(hr))
+		return hr;
+
+	SetDefaultStates();
+
+	char buf[200];
+	snprintf(buf, sizeof(buf), "%ux%u fmt=%d msaa=%d windowed=%d autodepth=%d depthfmt=%d behavior=0x%lX",
+		m_pp.BackBufferWidth, m_pp.BackBufferHeight, (int)m_pp.BackBufferFormat, (int)m_pp.MultiSampleType, (int)m_pp.Windowed,
+		(int)m_pp.EnableAutoDepthStencil, (int)m_pp.AutoDepthStencilFormat, (unsigned long)m_behaviorFlags);
+	Log("D3D8on11: device created: %s", buf);
+	TraceNote("device", "CreateDevice", buf);
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::CreateSizeDependent()
+{
+	HRESULT hr = m_swapChain->GetBuffer(0, __uuidof(ID3D11Texture2D), (void**)&m_swapBuffer);
+	if (FAILED(hr))
+		return D3DERR_NOTAVAILABLE;
+
+	m_sampleCount = (m_pp.MultiSampleType >= D3DMULTISAMPLE_2_SAMPLES) ? (UINT)m_pp.MultiSampleType : 1;
+	UINT quality = 0;
+	if (m_sampleCount > 1 && (FAILED(m_device->CheckMultisampleQualityLevels(DXGI_FORMAT_B8G8R8A8_UNORM, m_sampleCount, &quality)) || quality == 0))
+	{
+		Log("D3D8on11: %u samples not supported for the scene target, using 1", m_sampleCount);
+		m_sampleCount = 1;
+	}
+
+	D3D11_TEXTURE2D_DESC td = {};
+	td.Width = m_pp.BackBufferWidth;
+	td.Height = m_pp.BackBufferHeight;
+	td.MipLevels = 1;
+	td.ArraySize = 1;
+	td.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+	td.SampleDesc.Count = m_sampleCount;
+	td.Usage = D3D11_USAGE_DEFAULT;
+	td.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+	hr = m_device->CreateTexture2D(&td, nullptr, &m_sceneColor);
+	if (FAILED(hr))
+		return D3DERR_OUTOFVIDEOMEMORY;
+	hr = m_device->CreateRenderTargetView(m_sceneColor, nullptr, &m_sceneRTV);
+	if (FAILED(hr))
+		return D3DERR_OUTOFVIDEOMEMORY;
+
+	if (m_autoDepth)
+	{
+		td.Format = DXGI_FORMAT_R24G8_TYPELESS;
+		td.BindFlags = D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE;
+		hr = m_device->CreateTexture2D(&td, nullptr, &m_sceneDepth);
+		if (FAILED(hr))
+			return D3DERR_OUTOFVIDEOMEMORY;
+		D3D11_DEPTH_STENCIL_VIEW_DESC dd = {};
+		dd.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
+		dd.ViewDimension = m_sampleCount > 1 ? D3D11_DSV_DIMENSION_TEXTURE2DMS : D3D11_DSV_DIMENSION_TEXTURE2D;
+		hr = m_device->CreateDepthStencilView(m_sceneDepth, &dd, &m_sceneDSV);
+		if (FAILED(hr))
+			return D3DERR_OUTOFVIDEOMEMORY;
+	}
+
+	m_context->OMSetRenderTargets(1, &m_sceneRTV, m_sceneDSV);
+	m_viewport.X = 0;
+	m_viewport.Y = 0;
+	m_viewport.Width = m_pp.BackBufferWidth;
+	m_viewport.Height = m_pp.BackBufferHeight;
+	m_viewport.MinZ = 0.0f;
+	m_viewport.MaxZ = 1.0f;
+	return D3D_OK;
+}
+
+void NativeDevice8::ReleaseSizeDependent()
+{
+	if (m_context)
+		m_context->OMSetRenderTargets(0, nullptr, nullptr);
+	SafeRelease(m_sceneDSV);
+	SafeRelease(m_sceneDepth);
+	SafeRelease(m_sceneRTV);
+	SafeRelease(m_sceneColor);
+	SafeRelease(m_swapBuffer);
+}
+
+void NativeDevice8::SetDefaultStates()
+{
+	// D3D8 default render states (the values the real runtime reports before the game sets anything)
+	DWORD* rs = m_renderStates;
+	rs[D3DRS_ZENABLE] = m_pp.EnableAutoDepthStencil ? D3DZB_TRUE : D3DZB_FALSE;
+	rs[D3DRS_FILLMODE] = D3DFILL_SOLID;
+	rs[D3DRS_SHADEMODE] = D3DSHADE_GOURAUD;
+	rs[D3DRS_ZWRITEENABLE] = TRUE;
+	rs[D3DRS_LASTPIXEL] = TRUE;
+	rs[D3DRS_SRCBLEND] = D3DBLEND_ONE;
+	rs[D3DRS_DESTBLEND] = D3DBLEND_ZERO;
+	rs[D3DRS_CULLMODE] = D3DCULL_CCW;
+	rs[D3DRS_ZFUNC] = D3DCMP_LESSEQUAL;
+	rs[D3DRS_ALPHAFUNC] = D3DCMP_ALWAYS;
+	rs[D3DRS_FOGEND] = FloatBits(1.0f);
+	rs[D3DRS_FOGDENSITY] = FloatBits(1.0f);
+	rs[D3DRS_STENCILFAIL] = D3DSTENCILOP_KEEP;
+	rs[D3DRS_STENCILZFAIL] = D3DSTENCILOP_KEEP;
+	rs[D3DRS_STENCILPASS] = D3DSTENCILOP_KEEP;
+	rs[D3DRS_STENCILFUNC] = D3DCMP_ALWAYS;
+	rs[D3DRS_STENCILMASK] = 0xFFFFFFFF;
+	rs[D3DRS_STENCILWRITEMASK] = 0xFFFFFFFF;
+	rs[D3DRS_TEXTUREFACTOR] = 0xFFFFFFFF;
+	rs[D3DRS_CLIPPING] = TRUE;
+	rs[D3DRS_LIGHTING] = TRUE;
+	rs[D3DRS_COLORVERTEX] = TRUE;
+	rs[D3DRS_LOCALVIEWER] = TRUE;
+	rs[D3DRS_DIFFUSEMATERIALSOURCE] = D3DMCS_COLOR1;
+	rs[D3DRS_SPECULARMATERIALSOURCE] = D3DMCS_COLOR2;
+	rs[D3DRS_AMBIENTMATERIALSOURCE] = D3DMCS_MATERIAL;
+	rs[D3DRS_EMISSIVEMATERIALSOURCE] = D3DMCS_MATERIAL;
+	rs[D3DRS_POINTSIZE] = FloatBits(1.0f);
+	rs[D3DRS_POINTSIZE_MIN] = FloatBits(0.0f);
+	rs[D3DRS_POINTSCALE_A] = FloatBits(1.0f);
+	rs[D3DRS_MULTISAMPLEANTIALIAS] = TRUE;
+	rs[D3DRS_MULTISAMPLEMASK] = 0xFFFFFFFF;
+	rs[D3DRS_PATCHSEGMENTS] = FloatBits(1.0f);
+	rs[D3DRS_POINTSIZE_MAX] = FloatBits(m_parent->Oracle().Caps().MaxPointSize);
+	rs[D3DRS_COLORWRITEENABLE] = 0xF;
+	rs[D3DRS_BLENDOP] = D3DBLENDOP_ADD;
+
+	for (DWORD s = 0; s < 8; ++s)
+	{
+		DWORD* t = m_textureStageStates[s];
+		t[D3DTSS_COLOROP] = s == 0 ? D3DTOP_MODULATE : D3DTOP_DISABLE;
+		t[D3DTSS_COLORARG1] = D3DTA_TEXTURE;
+		t[D3DTSS_COLORARG2] = D3DTA_CURRENT;
+		t[D3DTSS_ALPHAOP] = s == 0 ? D3DTOP_SELECTARG1 : D3DTOP_DISABLE;
+		t[D3DTSS_ALPHAARG1] = D3DTA_TEXTURE;
+		t[D3DTSS_ALPHAARG2] = D3DTA_CURRENT;
+		t[D3DTSS_TEXCOORDINDEX] = s;
+		t[D3DTSS_ADDRESSU] = D3DTADDRESS_WRAP;
+		t[D3DTSS_ADDRESSV] = D3DTADDRESS_WRAP;
+		t[D3DTSS_ADDRESSW] = D3DTADDRESS_WRAP;
+		t[D3DTSS_MAGFILTER] = D3DTEXF_POINT;
+		t[D3DTSS_MINFILTER] = D3DTEXF_POINT;
+		t[D3DTSS_MIPFILTER] = D3DTEXF_NONE;
+		t[D3DTSS_MAXANISOTROPY] = 1;
+		t[D3DTSS_COLORARG0] = D3DTA_CURRENT;
+		t[D3DTSS_ALPHAARG0] = D3DTA_CURRENT;
+		t[D3DTSS_RESULTARG] = D3DTA_CURRENT;
+	}
+	m_material = D3DMATERIAL8{};
+}
+
+void NativeDevice8::DrainDebugMessages()
+{
+	if (!m_infoQueue)
+		return;
+	const UINT64 count = m_infoQueue->GetNumStoredMessages();
+	for (UINT64 i = 0; i < count; ++i)
+	{
+		SIZE_T size = 0;
+		m_infoQueue->GetMessage(i, nullptr, &size);
+		std::vector<char> buf(size);
+		D3D11_MESSAGE* msg = reinterpret_cast<D3D11_MESSAGE*>(buf.data());
+		if (FAILED(m_infoQueue->GetMessage(i, msg, &size)))
+			continue;
+		const char* sev = "info";
+		switch (msg->Severity)
+		{
+		case D3D11_MESSAGE_SEVERITY_CORRUPTION: sev = "CORRUPTION"; ++m_debugErrors; break;
+		case D3D11_MESSAGE_SEVERITY_ERROR: sev = "ERROR"; ++m_debugErrors; break;
+		case D3D11_MESSAGE_SEVERITY_WARNING: sev = "WARNING"; ++m_debugWarnings; break;
+		case D3D11_MESSAGE_SEVERITY_INFO: sev = "INFO"; break;
+		case D3D11_MESSAGE_SEVERITY_MESSAGE: sev = "MESSAGE"; break;
+		}
+		if (msg->Severity <= D3D11_MESSAGE_SEVERITY_WARNING)
+			Log("D3D11 debug %s #%d: %.*s", sev, (int)msg->ID, (int)msg->DescriptionByteLength, msg->pDescription);
+	}
+	m_infoQueue->ClearStoredMessages();
+}
+
+void NativeDevice8::Unimplemented(Method m)
+{
+	if (m_unimplementedLogged.insert((int)m).second)
+	{
+		Log("D3D8on11: %s is not implemented yet (logged once)", MethodName(m));
+		TraceNote("unimplemented", MethodName(m), "called");
+	}
+}
+
+// ---------------------------------------------------------------------------------------------------
+// IUnknown
+
+HRESULT NativeDevice8::QueryInterface(REFIID riid, void** ppvObj)
+{
+	TraceCall(M_Dev_QueryInterface);
+	if (!ppvObj)
+		return E_POINTER;
+	if (riid == IID_IUnknown || riid == IID_IDirect3DDevice8)
+	{
+		*ppvObj = static_cast<IDirect3DDevice8*>(this);
+		AddRef();
+		return S_OK;
+	}
+	*ppvObj = nullptr;
+	return E_NOINTERFACE;
+}
+
+ULONG NativeDevice8::AddRef()
+{
+	return (ULONG)InterlockedIncrement(&m_ref);
+}
+
+ULONG NativeDevice8::Release()
+{
+	const LONG count = InterlockedDecrement(&m_ref);
+	if (count == 0)
+		delete this;
+	return (ULONG)count;
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Device, swap chain and frame
+
+HRESULT NativeDevice8::TestCooperativeLevel()
+{
+	TraceCall(M_Dev_TestCooperativeLevel);
+	return D3D_OK;
+}
+
+UINT NativeDevice8::GetAvailableTextureMem()
+{
+	TraceCall(M_Dev_GetAvailableTextureMem);
+	return m_parent->Oracle().AvailableTextureMem();
+}
+
+HRESULT NativeDevice8::ResourceManagerDiscardBytes(DWORD Bytes)
+{
+	TraceCall(M_Dev_ResourceManagerDiscardBytes);
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::GetDirect3D(IDirect3D8** ppD3D8)
+{
+	TraceCall(M_Dev_GetDirect3D);
+	if (!ppD3D8)
+		return D3DERR_INVALIDCALL;
+	m_parent->AddRef();
+	*ppD3D8 = m_parent;
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::GetDeviceCaps(D3DCAPS8* pCaps)
+{
+	TraceCall(M_Dev_GetDeviceCaps);
+	return m_parent->GetDeviceCaps(m_adapter, D3DDEVTYPE_HAL, pCaps);
+}
+
+HRESULT NativeDevice8::GetDisplayMode(D3DDISPLAYMODE* pMode)
+{
+	TraceCall(M_Dev_GetDisplayMode);
+	return m_parent->GetAdapterDisplayMode(m_adapter, pMode);
+}
+
+HRESULT NativeDevice8::GetCreationParameters(D3DDEVICE_CREATION_PARAMETERS* pParameters)
+{
+	TraceCall(M_Dev_GetCreationParameters);
+	if (!pParameters)
+		return D3DERR_INVALIDCALL;
+	pParameters->AdapterOrdinal = m_adapter;
+	pParameters->DeviceType = D3DDEVTYPE_HAL;
+	pParameters->hFocusWindow = m_focusWindow;
+	pParameters->BehaviorFlags = m_behaviorFlags;
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::SetCursorProperties(UINT XHotSpot, UINT YHotSpot, IDirect3DSurface8* pCursorBitmap)
+{
+	TraceCall(M_Dev_SetCursorProperties);
+	Unimplemented(M_Dev_SetCursorProperties);
+	return D3D_OK;
+}
+
+void NativeDevice8::SetCursorPosition(UINT XScreenSpace, UINT YScreenSpace, DWORD Flags)
+{
+	TraceCall(M_Dev_SetCursorPosition);
+}
+
+BOOL NativeDevice8::ShowCursor(BOOL bShow)
+{
+	TraceCall(M_Dev_ShowCursor);
+	const BOOL old = m_cursorVisible;
+	m_cursorVisible = bShow;
+	return old;
+}
+
+HRESULT NativeDevice8::CreateAdditionalSwapChain(D3DPRESENT_PARAMETERS* pPresentationParameters, IDirect3DSwapChain8** pSwapChain)
+{
+	TraceCall(M_Dev_CreateAdditionalSwapChain);
+	Unimplemented(M_Dev_CreateAdditionalSwapChain);
+	return D3DERR_NOTAVAILABLE;
+}
+
+HRESULT NativeDevice8::Reset(D3DPRESENT_PARAMETERS* pPresentationParameters)
+{
+	TraceCall(M_Dev_Reset);
+	if (!pPresentationParameters)
+		return D3DERR_INVALIDCALL;
+	ReleaseSizeDependent();
+	m_pp = *pPresentationParameters;
+	if (m_pp.hDeviceWindow)
+		m_deviceWindow = m_pp.hDeviceWindow;
+	if (m_pp.BackBufferWidth == 0 || m_pp.BackBufferHeight == 0)
+	{
+		RECT rc;
+		GetClientRect(m_deviceWindow, &rc);
+		m_pp.BackBufferWidth = rc.right - rc.left;
+		m_pp.BackBufferHeight = rc.bottom - rc.top;
+	}
+	m_context->ClearState();
+	m_context->Flush();
+	HRESULT hr = m_swapChain->ResizeBuffers(0, m_pp.BackBufferWidth, m_pp.BackBufferHeight, DXGI_FORMAT_UNKNOWN, 0);
+	if (FAILED(hr))
+	{
+		Log("D3D8on11: ResizeBuffers failed (hr 0x%08lX)", (unsigned long)hr);
+		return D3DERR_INVALIDCALL;
+	}
+	m_backBuffer->Resize(m_pp.BackBufferWidth, m_pp.BackBufferHeight, m_pp.MultiSampleType);
+	if (m_autoDepth)
+		m_autoDepth->Resize(m_pp.BackBufferWidth, m_pp.BackBufferHeight, m_pp.MultiSampleType);
+
+	// Like D3D8, Reset puts the default targets back and resets the device states.
+	if (m_renderTarget && m_renderTarget != m_backBuffer && m_renderTarget != m_autoDepth)
+		m_renderTarget->Release();
+	if (m_depthStencil && m_depthStencil != m_backBuffer && m_depthStencil != m_autoDepth)
+		m_depthStencil->Release();
+	m_renderTarget = m_backBuffer;
+	m_depthStencil = m_autoDepth;
+	hr = CreateSizeDependent();
+	if (FAILED(hr))
+		return hr;
+	memset(m_renderStates, 0, sizeof(m_renderStates));
+	memset(m_textureStageStates, 0, sizeof(m_textureStageStates));
+	SetDefaultStates();
+
+	char buf[96];
+	snprintf(buf, sizeof(buf), "%ux%u msaa=%d windowed=%d", m_pp.BackBufferWidth, m_pp.BackBufferHeight, (int)m_pp.MultiSampleType, (int)m_pp.Windowed);
+	Log("D3D8on11: Reset to %s", buf);
+	TraceNote("device", "Reset", buf);
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::Present(CONST RECT* pSourceRect, CONST RECT* pDestRect, HWND hDestWindowOverride, CONST RGNDATA* pDirtyRegion)
+{
+	TraceCall(M_Dev_Present);
+	if (m_sampleCount > 1)
+		m_context->ResolveSubresource(m_swapBuffer, 0, m_sceneColor, 0, DXGI_FORMAT_B8G8R8A8_UNORM);
+	else
+		m_context->CopyResource(m_swapBuffer, m_sceneColor);
+	const HRESULT hr = m_swapChain->Present(0, 0);
+	// Flip model unbinds the back buffer; the scene target stays bound.
+	m_context->OMSetRenderTargets(1, &m_sceneRTV, m_sceneDSV);
+	++m_presents;
+	DrainDebugMessages();
+	TracePresent();
+	if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET)
+	{
+		Log("D3D8on11: device removed (hr 0x%08lX, reason 0x%08lX)", (unsigned long)hr, (unsigned long)m_device->GetDeviceRemovedReason());
+		return D3DERR_DEVICELOST;
+	}
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::GetBackBuffer(UINT BackBuffer, D3DBACKBUFFER_TYPE Type, IDirect3DSurface8** ppBackBuffer)
+{
+	TraceCall(M_Dev_GetBackBuffer);
+	if (!ppBackBuffer || BackBuffer != 0)
+		return D3DERR_INVALIDCALL;
+	m_backBuffer->AddRef();
+	*ppBackBuffer = m_backBuffer;
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::GetRasterStatus(D3DRASTER_STATUS* pRasterStatus)
+{
+	TraceCall(M_Dev_GetRasterStatus);
+	if (!pRasterStatus)
+		return D3DERR_INVALIDCALL;
+	pRasterStatus->InVBlank = FALSE;
+	pRasterStatus->ScanLine = 0;
+	return D3D_OK;
+}
+
+void NativeDevice8::SetGammaRamp(DWORD Flags, CONST D3DGAMMARAMP* pRamp)
+{
+	TraceCall(M_Dev_SetGammaRamp);
+	if (pRamp)
+		m_gamma = *pRamp;
+}
+
+void NativeDevice8::GetGammaRamp(D3DGAMMARAMP* pRamp)
+{
+	TraceCall(M_Dev_GetGammaRamp);
+	if (pRamp)
+		*pRamp = m_gamma;
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Resources
+
+HRESULT NativeDevice8::CreateTexture(UINT Width, UINT Height, UINT Levels, DWORD Usage, D3DFORMAT Format, D3DPOOL Pool, IDirect3DTexture8** ppTexture)
+{
+	TraceCall(M_Dev_CreateTexture);
+	TraceResource("Texture", Format, Usage, Pool, Width, Height, Levels);
+	FormatInfo info;
+	if (!ppTexture || Width == 0 || Height == 0 || !GetFormatInfo(Format, info))
+		return D3DERR_INVALIDCALL;
+	*ppTexture = new Texture8(this, Width, Height, Levels, Usage, Format, Pool);
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::CreateVolumeTexture(UINT Width, UINT Height, UINT Depth, UINT Levels, DWORD Usage, D3DFORMAT Format, D3DPOOL Pool, IDirect3DVolumeTexture8** ppVolumeTexture)
+{
+	TraceCall(M_Dev_CreateVolumeTexture);
+	Unimplemented(M_Dev_CreateVolumeTexture);
+	return D3DERR_NOTAVAILABLE;
+}
+
+HRESULT NativeDevice8::CreateCubeTexture(UINT EdgeLength, UINT Levels, DWORD Usage, D3DFORMAT Format, D3DPOOL Pool, IDirect3DCubeTexture8** ppCubeTexture)
+{
+	TraceCall(M_Dev_CreateCubeTexture);
+	Unimplemented(M_Dev_CreateCubeTexture);
+	return D3DERR_NOTAVAILABLE;
+}
+
+HRESULT NativeDevice8::CreateVertexBuffer(UINT Length, DWORD Usage, DWORD FVF, D3DPOOL Pool, IDirect3DVertexBuffer8** ppVertexBuffer)
+{
+	TraceCall(M_Dev_CreateVertexBuffer);
+	TraceResource("VertexBuffer", (D3DFORMAT)FVF, Usage, Pool, 1, 1, 1);
+	if (!ppVertexBuffer || Length == 0)
+		return D3DERR_INVALIDCALL;
+	*ppVertexBuffer = new VertexBuffer8(this, Length, Usage, FVF, Pool);
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::CreateIndexBuffer(UINT Length, DWORD Usage, D3DFORMAT Format, D3DPOOL Pool, IDirect3DIndexBuffer8** ppIndexBuffer)
+{
+	TraceCall(M_Dev_CreateIndexBuffer);
+	TraceResource("IndexBuffer", Format, Usage, Pool, 1, 1, 1);
+	if (!ppIndexBuffer || Length == 0)
+		return D3DERR_INVALIDCALL;
+	*ppIndexBuffer = new IndexBuffer8(this, Length, Usage, Format, Pool);
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::CreateRenderTarget(UINT Width, UINT Height, D3DFORMAT Format, D3DMULTISAMPLE_TYPE MultiSample, BOOL Lockable, IDirect3DSurface8** ppSurface)
+{
+	TraceCall(M_Dev_CreateRenderTarget);
+	TraceResource("RenderTargetSurface", Format, (DWORD)MultiSample, D3DPOOL_DEFAULT, Width, Height, 1);
+	FormatInfo info;
+	if (!ppSurface || !GetFormatInfo(Format, info))
+		return D3DERR_INVALIDCALL;
+	*ppSurface = new Surface8(this, nullptr, Width, Height, Format, D3DUSAGE_RENDERTARGET, D3DPOOL_DEFAULT, MultiSample, true);
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::CreateDepthStencilSurface(UINT Width, UINT Height, D3DFORMAT Format, D3DMULTISAMPLE_TYPE MultiSample, IDirect3DSurface8** ppSurface)
+{
+	TraceCall(M_Dev_CreateDepthStencilSurface);
+	TraceResource("DepthStencilSurface", Format, (DWORD)MultiSample, D3DPOOL_DEFAULT, Width, Height, 1);
+	FormatInfo info;
+	if (!ppSurface || !GetFormatInfo(Format, info))
+		return D3DERR_INVALIDCALL;
+	*ppSurface = new Surface8(this, nullptr, Width, Height, Format, D3DUSAGE_DEPTHSTENCIL, D3DPOOL_DEFAULT, MultiSample, false);
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::CreateImageSurface(UINT Width, UINT Height, D3DFORMAT Format, IDirect3DSurface8** ppSurface)
+{
+	TraceCall(M_Dev_CreateImageSurface);
+	TraceResource("ImageSurface", Format, 0, D3DPOOL_SYSTEMMEM, Width, Height, 1);
+	FormatInfo info;
+	if (!ppSurface || Width == 0 || Height == 0 || !GetFormatInfo(Format, info))
+		return D3DERR_INVALIDCALL;
+	*ppSurface = new Surface8(this, nullptr, Width, Height, Format, 0, D3DPOOL_SYSTEMMEM, D3DMULTISAMPLE_NONE, true);
+	return D3D_OK;
+}
+
+static HRESULT CopySurfaceRect(Surface8* src, const RECT& srcRect, Surface8* dst, POINT dstPoint)
+{
+	const D3DSURFACE_DESC& sd = src->Desc();
+	const D3DSURFACE_DESC& dd = dst->Desc();
+	if (sd.Format != dd.Format || !src->Bits() || !dst->Bits())
+		return D3DERR_INVALIDCALL;
+	FormatInfo info;
+	GetFormatInfo(sd.Format, info);
+	const LONG w = srcRect.right - srcRect.left;
+	const LONG h = srcRect.bottom - srcRect.top;
+	if (w <= 0 || h <= 0 || srcRect.left < 0 || srcRect.top < 0 || (UINT)srcRect.right > sd.Width || (UINT)srcRect.bottom > sd.Height
+		|| dstPoint.x < 0 || dstPoint.y < 0 || (UINT)(dstPoint.x + w) > dd.Width || (UINT)(dstPoint.y + h) > dd.Height)
+		return D3DERR_INVALIDCALL;
+	if (info.bytesPerBlock)
+	{
+		const UINT rows = (h + 3) / 4;
+		const UINT bytes = ((w + 3) / 4) * info.bytesPerBlock;
+		for (UINT r = 0; r < rows; ++r)
+			memcpy(dst->Bits() + (dstPoint.y / 4 + r) * dst->Pitch() + (dstPoint.x / 4) * info.bytesPerBlock,
+				src->Bits() + (srcRect.top / 4 + r) * src->Pitch() + (srcRect.left / 4) * info.bytesPerBlock, bytes);
+	}
+	else
+	{
+		const UINT bytes = w * info.bytesPerPixel;
+		for (LONG r = 0; r < h; ++r)
+			memcpy(dst->Bits() + (dstPoint.y + r) * dst->Pitch() + dstPoint.x * info.bytesPerPixel,
+				src->Bits() + (srcRect.top + r) * src->Pitch() + srcRect.left * info.bytesPerPixel, bytes);
+	}
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::CopyRects(IDirect3DSurface8* pSourceSurface, CONST RECT* pSourceRectsArray, UINT cRects, IDirect3DSurface8* pDestinationSurface, CONST POINT* pDestPointsArray)
+{
+	TraceCall(M_Dev_CopyRects);
+	Surface8* src = static_cast<Surface8*>(pSourceSurface);
+	Surface8* dst = static_cast<Surface8*>(pDestinationSurface);
+	if (!src || !dst)
+		return D3DERR_INVALIDCALL;
+	if (!src->Bits())
+	{
+		// GPU-only source (back buffer): read-back comes with render targets (M9).
+		Unimplemented(M_Dev_CopyRects);
+		return D3D_OK;
+	}
+	if (cRects == 0 || !pSourceRectsArray)
+	{
+		const RECT all = { 0, 0, (LONG)src->Desc().Width, (LONG)src->Desc().Height };
+		const POINT origin = { 0, 0 };
+		return CopySurfaceRect(src, all, dst, origin);
+	}
+	for (UINT i = 0; i < cRects; ++i)
+	{
+		POINT p = pDestPointsArray ? pDestPointsArray[i] : POINT{ pSourceRectsArray[i].left, pSourceRectsArray[i].top };
+		const HRESULT hr = CopySurfaceRect(src, pSourceRectsArray[i], dst, p);
+		if (FAILED(hr))
+			return hr;
+	}
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::UpdateTexture(IDirect3DBaseTexture8* pSourceTexture, IDirect3DBaseTexture8* pDestinationTexture)
+{
+	TraceCall(M_Dev_UpdateTexture);
+	if (!pSourceTexture || !pDestinationTexture || pSourceTexture->GetType() != D3DRTYPE_TEXTURE || pDestinationTexture->GetType() != D3DRTYPE_TEXTURE)
+		return D3DERR_INVALIDCALL;
+	Texture8* src = static_cast<Texture8*>(static_cast<IDirect3DTexture8*>(pSourceTexture));
+	Texture8* dst = static_cast<Texture8*>(static_cast<IDirect3DTexture8*>(pDestinationTexture));
+	const DWORD levels = src->GetLevelCount() < dst->GetLevelCount() ? src->GetLevelCount() : dst->GetLevelCount();
+	for (DWORD l = 0; l < levels; ++l)
+	{
+		Surface8* s = src->Level(l);
+		const RECT all = { 0, 0, (LONG)s->Desc().Width, (LONG)s->Desc().Height };
+		CopySurfaceRect(s, all, dst->Level(l), POINT{ 0, 0 });
+	}
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::GetFrontBuffer(IDirect3DSurface8* pDestSurface)
+{
+	TraceCall(M_Dev_GetFrontBuffer);
+	Unimplemented(M_Dev_GetFrontBuffer);
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::SetRenderTarget(IDirect3DSurface8* pRenderTarget, IDirect3DSurface8* pNewZStencil)
+{
+	TraceCall(M_Dev_SetRenderTarget);
+	Surface8* rt = static_cast<Surface8*>(pRenderTarget);
+	Surface8* ds = static_cast<Surface8*>(pNewZStencil);
+	auto deviceOwned = [&](Surface8* s) { return s == m_backBuffer || s == m_autoDepth; };
+	if (rt)
+	{
+		if (!deviceOwned(rt))
+			rt->AddRef();
+		if (m_renderTarget && !deviceOwned(m_renderTarget))
+			m_renderTarget->Release();
+		m_renderTarget = rt;
+	}
+	// D3D8: a null depth surface unbinds depth.
+	if (ds && !deviceOwned(ds))
+		ds->AddRef();
+	if (m_depthStencil && !deviceOwned(m_depthStencil))
+		m_depthStencil->Release();
+	m_depthStencil = ds;
+	if (m_renderTarget != m_backBuffer)
+		Unimplemented(M_Dev_SetRenderTarget);	// render-to-texture comes with M9
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::GetRenderTarget(IDirect3DSurface8** ppRenderTarget)
+{
+	TraceCall(M_Dev_GetRenderTarget);
+	if (!ppRenderTarget || !m_renderTarget)
+		return D3DERR_INVALIDCALL;
+	m_renderTarget->AddRef();
+	*ppRenderTarget = m_renderTarget;
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::GetDepthStencilSurface(IDirect3DSurface8** ppZStencilSurface)
+{
+	TraceCall(M_Dev_GetDepthStencilSurface);
+	if (!ppZStencilSurface)
+		return D3DERR_INVALIDCALL;
+	*ppZStencilSurface = m_depthStencil;
+	if (!m_depthStencil)
+		return D3DERR_NOTFOUND;
+	m_depthStencil->AddRef();
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::BeginScene()
+{
+	TraceCall(M_Dev_BeginScene);
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::EndScene()
+{
+	TraceCall(M_Dev_EndScene);
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::Clear(DWORD Count, CONST D3DRECT* pRects, DWORD Flags, D3DCOLOR Color, float Z, DWORD Stencil)
+{
+	TraceCall(M_Dev_Clear);
+	if (m_renderTarget != m_backBuffer)
+		return D3D_OK;	// render-to-texture targets come with M9
+
+	// D3D8 clears the viewport (or the given rectangles inside it).
+	const bool fullViewport = m_viewport.X == 0 && m_viewport.Y == 0 && m_viewport.Width >= m_pp.BackBufferWidth && m_viewport.Height >= m_pp.BackBufferHeight;
+	if (Flags & D3DCLEAR_TARGET)
+	{
+		const float c[4] = { ((Color >> 16) & 0xFF) / 255.0f, ((Color >> 8) & 0xFF) / 255.0f, (Color & 0xFF) / 255.0f, ((Color >> 24) & 0xFF) / 255.0f };
+		if (fullViewport && Count == 0)
+		{
+			m_context->ClearRenderTargetView(m_sceneRTV, c);
+		}
+		else
+		{
+			ID3D11DeviceContext1* ctx1 = nullptr;
+			if (SUCCEEDED(m_context->QueryInterface(__uuidof(ID3D11DeviceContext1), (void**)&ctx1)))
+			{
+				const D3D11_RECT vp = { (LONG)m_viewport.X, (LONG)m_viewport.Y, (LONG)(m_viewport.X + m_viewport.Width), (LONG)(m_viewport.Y + m_viewport.Height) };
+				if (Count == 0 || !pRects)
+				{
+					ctx1->ClearView(m_sceneRTV, c, &vp, 1);
+				}
+				else
+				{
+					std::vector<D3D11_RECT> rects;
+					for (DWORD i = 0; i < Count; ++i)
+					{
+						D3D11_RECT r = { pRects[i].x1, pRects[i].y1, pRects[i].x2, pRects[i].y2 };
+						r.left = r.left > vp.left ? r.left : vp.left;
+						r.top = r.top > vp.top ? r.top : vp.top;
+						r.right = r.right < vp.right ? r.right : vp.right;
+						r.bottom = r.bottom < vp.bottom ? r.bottom : vp.bottom;
+						if (r.right > r.left && r.bottom > r.top)
+							rects.push_back(r);
+					}
+					if (!rects.empty())
+						ctx1->ClearView(m_sceneRTV, c, rects.data(), (UINT)rects.size());
+				}
+				ctx1->Release();
+			}
+		}
+	}
+	if ((Flags & (D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL)) && m_sceneDSV && m_depthStencil == m_autoDepth)
+	{
+		if (!fullViewport || Count != 0)
+			Unimplemented(M_Dev_Clear);	// partial depth clears need a draw (M4); clear all for now
+		UINT f = 0;
+		if (Flags & D3DCLEAR_ZBUFFER)
+			f |= D3D11_CLEAR_DEPTH;
+		if (Flags & D3DCLEAR_STENCIL)
+			f |= D3D11_CLEAR_STENCIL;
+		m_context->ClearDepthStencilView(m_sceneDSV, f, Z, (UINT8)Stencil);
+	}
+	return D3D_OK;
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Fixed-function state (shadowed; consumed by the draw path from M4)
+
+HRESULT NativeDevice8::SetTransform(D3DTRANSFORMSTATETYPE State, CONST D3DMATRIX* pMatrix)
+{
+	TraceCall(M_Dev_SetTransform);
+	if (!pMatrix)
+		return D3DERR_INVALIDCALL;
+	m_transforms[(DWORD)State] = *pMatrix;
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::GetTransform(D3DTRANSFORMSTATETYPE State, D3DMATRIX* pMatrix)
+{
+	TraceCall(M_Dev_GetTransform);
+	if (!pMatrix)
+		return D3DERR_INVALIDCALL;
+	auto it = m_transforms.find((DWORD)State);
+	*pMatrix = it != m_transforms.end() ? it->second : s_identity;
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::MultiplyTransform(D3DTRANSFORMSTATETYPE State, CONST D3DMATRIX* pMatrix)
+{
+	TraceCall(M_Dev_MultiplyTransform);
+	if (!pMatrix)
+		return D3DERR_INVALIDCALL;
+	D3DMATRIX a;
+	GetTransform(State, &a);
+	D3DMATRIX r;
+	for (int i = 0; i < 4; ++i)
+		for (int j = 0; j < 4; ++j)
+			r.m[i][j] = pMatrix->m[i][0] * a.m[0][j] + pMatrix->m[i][1] * a.m[1][j] + pMatrix->m[i][2] * a.m[2][j] + pMatrix->m[i][3] * a.m[3][j];
+	m_transforms[(DWORD)State] = r;
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::SetViewport(CONST D3DVIEWPORT8* pViewport)
+{
+	TraceCall(M_Dev_SetViewport);
+	if (!pViewport)
+		return D3DERR_INVALIDCALL;
+	m_viewport = *pViewport;
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::GetViewport(D3DVIEWPORT8* pViewport)
+{
+	TraceCall(M_Dev_GetViewport);
+	if (!pViewport)
+		return D3DERR_INVALIDCALL;
+	*pViewport = m_viewport;
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::SetMaterial(CONST D3DMATERIAL8* pMaterial)
+{
+	TraceCall(M_Dev_SetMaterial);
+	if (!pMaterial)
+		return D3DERR_INVALIDCALL;
+	m_material = *pMaterial;
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::GetMaterial(D3DMATERIAL8* pMaterial)
+{
+	TraceCall(M_Dev_GetMaterial);
+	if (!pMaterial)
+		return D3DERR_INVALIDCALL;
+	*pMaterial = m_material;
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::SetLight(DWORD Index, CONST D3DLIGHT8* pLight)
+{
+	TraceCall(M_Dev_SetLight);
+	if (!pLight)
+		return D3DERR_INVALIDCALL;
+	m_lights[Index] = *pLight;
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::GetLight(DWORD Index, D3DLIGHT8* pLight)
+{
+	TraceCall(M_Dev_GetLight);
+	auto it = m_lights.find(Index);
+	if (!pLight || it == m_lights.end())
+		return D3DERR_INVALIDCALL;
+	*pLight = it->second;
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::LightEnable(DWORD Index, BOOL Enable)
+{
+	TraceCall(M_Dev_LightEnable);
+	if (m_lights.find(Index) == m_lights.end())
+	{
+		// D3D8 creates a default directional light when an unset light is enabled.
+		D3DLIGHT8 l = {};
+		l.Type = D3DLIGHT_DIRECTIONAL;
+		l.Diffuse.r = l.Diffuse.g = l.Diffuse.b = 1.0f;
+		l.Direction.z = 1.0f;
+		m_lights[Index] = l;
+	}
+	m_lightEnables[Index] = Enable ? TRUE : FALSE;
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::GetLightEnable(DWORD Index, BOOL* pEnable)
+{
+	TraceCall(M_Dev_GetLightEnable);
+	auto it = m_lightEnables.find(Index);
+	if (!pEnable || it == m_lightEnables.end())
+		return D3DERR_INVALIDCALL;
+	*pEnable = it->second;
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::SetClipPlane(DWORD Index, CONST float* pPlane)
+{
+	TraceCall(M_Dev_SetClipPlane);
+	if (!pPlane || Index >= 8)
+		return D3DERR_INVALIDCALL;
+	memcpy(m_clipPlanes[Index], pPlane, sizeof(m_clipPlanes[Index]));
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::GetClipPlane(DWORD Index, float* pPlane)
+{
+	TraceCall(M_Dev_GetClipPlane);
+	if (!pPlane || Index >= 8)
+		return D3DERR_INVALIDCALL;
+	memcpy(pPlane, m_clipPlanes[Index], sizeof(m_clipPlanes[Index]));
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::SetRenderState(D3DRENDERSTATETYPE State, DWORD Value)
+{
+	TraceCall(M_Dev_SetRenderState);
+	TraceRenderState(State, Value);
+	if ((DWORD)State >= 256)
+		return D3DERR_INVALIDCALL;
+	m_renderStates[State] = Value;
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::GetRenderState(D3DRENDERSTATETYPE State, DWORD* pValue)
+{
+	TraceCall(M_Dev_GetRenderState);
+	if (!pValue || (DWORD)State >= 256)
+		return D3DERR_INVALIDCALL;
+	*pValue = m_renderStates[State];
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::BeginStateBlock()
+{
+	TraceCall(M_Dev_BeginStateBlock);
+	Unimplemented(M_Dev_BeginStateBlock);
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::EndStateBlock(DWORD* pToken)
+{
+	TraceCall(M_Dev_EndStateBlock);
+	if (pToken)
+		*pToken = m_nextStateBlock++;
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::ApplyStateBlock(DWORD Token)
+{
+	TraceCall(M_Dev_ApplyStateBlock);
+	Unimplemented(M_Dev_ApplyStateBlock);
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::CaptureStateBlock(DWORD Token)
+{
+	TraceCall(M_Dev_CaptureStateBlock);
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::DeleteStateBlock(DWORD Token)
+{
+	TraceCall(M_Dev_DeleteStateBlock);
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::CreateStateBlock(D3DSTATEBLOCKTYPE Type, DWORD* pToken)
+{
+	TraceCall(M_Dev_CreateStateBlock);
+	Unimplemented(M_Dev_CreateStateBlock);
+	if (pToken)
+		*pToken = m_nextStateBlock++;
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::SetClipStatus(CONST D3DCLIPSTATUS8* pClipStatus)
+{
+	TraceCall(M_Dev_SetClipStatus);
+	if (pClipStatus)
+		m_clipStatus = *pClipStatus;
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::GetClipStatus(D3DCLIPSTATUS8* pClipStatus)
+{
+	TraceCall(M_Dev_GetClipStatus);
+	if (!pClipStatus)
+		return D3DERR_INVALIDCALL;
+	*pClipStatus = m_clipStatus;
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::GetTexture(DWORD Stage, IDirect3DBaseTexture8** ppTexture)
+{
+	TraceCall(M_Dev_GetTexture);
+	if (!ppTexture || Stage >= 8)
+		return D3DERR_INVALIDCALL;
+	*ppTexture = m_textures[Stage];
+	if (m_textures[Stage])
+		m_textures[Stage]->AddRef();
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::SetTexture(DWORD Stage, IDirect3DBaseTexture8* pTexture)
+{
+	TraceCall(M_Dev_SetTexture);
+	if (Stage >= 8)
+		return D3DERR_INVALIDCALL;
+	if (pTexture)
+		pTexture->AddRef();
+	if (m_textures[Stage])
+		m_textures[Stage]->Release();
+	m_textures[Stage] = pTexture;
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::GetTextureStageState(DWORD Stage, D3DTEXTURESTAGESTATETYPE Type, DWORD* pValue)
+{
+	TraceCall(M_Dev_GetTextureStageState);
+	if (!pValue || Stage >= 8 || (DWORD)Type >= 32)
+		return D3DERR_INVALIDCALL;
+	*pValue = m_textureStageStates[Stage][Type];
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::SetTextureStageState(DWORD Stage, D3DTEXTURESTAGESTATETYPE Type, DWORD Value)
+{
+	TraceCall(M_Dev_SetTextureStageState);
+	TraceTextureStageState(Stage, Type, Value);
+	if (Stage >= 8 || (DWORD)Type >= 32)
+		return D3DERR_INVALIDCALL;
+	m_textureStageStates[Stage][Type] = Value;
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::ValidateDevice(DWORD* pNumPasses)
+{
+	TraceCall(M_Dev_ValidateDevice);
+	if (pNumPasses)
+		*pNumPasses = 1;
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::GetInfo(DWORD DevInfoID, void* pDevInfoStruct, DWORD DevInfoStructSize)
+{
+	TraceCall(M_Dev_GetInfo);
+	return S_FALSE;
+}
+
+HRESULT NativeDevice8::SetPaletteEntries(UINT PaletteNumber, CONST PALETTEENTRY* pEntries)
+{
+	TraceCall(M_Dev_SetPaletteEntries);
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::GetPaletteEntries(UINT PaletteNumber, PALETTEENTRY* pEntries)
+{
+	TraceCall(M_Dev_GetPaletteEntries);
+	return D3DERR_INVALIDCALL;
+}
+
+HRESULT NativeDevice8::SetCurrentTexturePalette(UINT PaletteNumber)
+{
+	TraceCall(M_Dev_SetCurrentTexturePalette);
+	m_currentPalette = PaletteNumber;
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::GetCurrentTexturePalette(UINT* PaletteNumber)
+{
+	TraceCall(M_Dev_GetCurrentTexturePalette);
+	if (!PaletteNumber)
+		return D3DERR_INVALIDCALL;
+	*PaletteNumber = m_currentPalette;
+	return D3D_OK;
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Drawing (milestone M4 onwards): counted and skipped
+
+HRESULT NativeDevice8::DrawPrimitive(D3DPRIMITIVETYPE PrimitiveType, UINT StartVertex, UINT PrimitiveCount)
+{
+	TraceCall(M_Dev_DrawPrimitive);
+	TraceDraw(M_Dev_DrawPrimitive, PrimitiveType, PrimitiveCount);
+	++m_skippedDraws;
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::DrawIndexedPrimitive(D3DPRIMITIVETYPE PrimitiveType, UINT minIndex, UINT NumVertices, UINT startIndex, UINT primCount)
+{
+	TraceCall(M_Dev_DrawIndexedPrimitive);
+	TraceDraw(M_Dev_DrawIndexedPrimitive, PrimitiveType, primCount);
+	++m_skippedDraws;
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::DrawPrimitiveUP(D3DPRIMITIVETYPE PrimitiveType, UINT PrimitiveCount, CONST void* pVertexStreamZeroData, UINT VertexStreamZeroStride)
+{
+	TraceCall(M_Dev_DrawPrimitiveUP);
+	TraceDraw(M_Dev_DrawPrimitiveUP, PrimitiveType, PrimitiveCount);
+	++m_skippedDraws;
+	// D3D8: DrawPrimitiveUP leaves stream 0 unset
+	SafeRelease(m_streams[0]);
+	m_streamStrides[0] = 0;
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::DrawIndexedPrimitiveUP(D3DPRIMITIVETYPE PrimitiveType, UINT MinVertexIndex, UINT NumVertexIndices, UINT PrimitiveCount, CONST void* pIndexData, D3DFORMAT IndexDataFormat, CONST void* pVertexStreamZeroData, UINT VertexStreamZeroStride)
+{
+	TraceCall(M_Dev_DrawIndexedPrimitiveUP);
+	TraceDraw(M_Dev_DrawIndexedPrimitiveUP, PrimitiveType, PrimitiveCount);
+	++m_skippedDraws;
+	SafeRelease(m_streams[0]);
+	m_streamStrides[0] = 0;
+	SafeRelease(m_indices);
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::ProcessVertices(UINT SrcStartIndex, UINT DestIndex, UINT VertexCount, IDirect3DVertexBuffer8* pDestBuffer, DWORD Flags)
+{
+	TraceCall(M_Dev_ProcessVertices);
+	Unimplemented(M_Dev_ProcessVertices);
+	return D3DERR_INVALIDCALL;
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Shaders (handles and constants only; the legacy shader registry is M8)
+
+static unsigned int TokenCount(const DWORD* tokens, DWORD end)
+{
+	unsigned int n = 0;
+	while (tokens && n < 65536 && tokens[n] != end)
+		++n;
+	return n + 1;
+}
+
+HRESULT NativeDevice8::CreateVertexShader(CONST DWORD* pDeclaration, CONST DWORD* pFunction, DWORD* pHandle, DWORD Usage)
+{
+	TraceCall(M_Dev_CreateVertexShader);
+	if (!pHandle || !pDeclaration)
+		return D3DERR_INVALIDCALL;
+	const DWORD handle = (m_nextVertexShader++ << 1) | 1;	// odd: never an FVF code
+	m_vertexShaderDeclarations[handle].assign(pDeclaration, pDeclaration + TokenCount(pDeclaration, 0xFFFFFFFF));
+	if (pFunction)
+		m_vertexShaderFunctions[handle].assign(pFunction, pFunction + TokenCount(pFunction, 0x0000FFFF));
+	*pHandle = handle;
+	TraceShaderCreated(false, pFunction, pDeclaration, handle);
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::SetVertexShader(DWORD Handle)
+{
+	TraceCall(M_Dev_SetVertexShader);
+	TraceVertexShader(Handle);
+	m_vertexShader = Handle;
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::GetVertexShader(DWORD* pHandle)
+{
+	TraceCall(M_Dev_GetVertexShader);
+	if (!pHandle)
+		return D3DERR_INVALIDCALL;
+	*pHandle = m_vertexShader;
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::DeleteVertexShader(DWORD Handle)
+{
+	TraceCall(M_Dev_DeleteVertexShader);
+	m_vertexShaderDeclarations.erase(Handle);
+	m_vertexShaderFunctions.erase(Handle);
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::SetVertexShaderConstant(DWORD Register, CONST void* pConstantData, DWORD ConstantCount)
+{
+	TraceCall(M_Dev_SetVertexShaderConstant);
+	if (!pConstantData || Register + ConstantCount > 96)
+		return D3DERR_INVALIDCALL;
+	memcpy(m_vsConstants[Register], pConstantData, ConstantCount * 16);
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::GetVertexShaderConstant(DWORD Register, void* pConstantData, DWORD ConstantCount)
+{
+	TraceCall(M_Dev_GetVertexShaderConstant);
+	if (!pConstantData || Register + ConstantCount > 96)
+		return D3DERR_INVALIDCALL;
+	memcpy(pConstantData, m_vsConstants[Register], ConstantCount * 16);
+	return D3D_OK;
+}
+
+static HRESULT CopyTokens(const std::map<DWORD, std::vector<DWORD>>& map, DWORD handle, void* pData, DWORD* pSizeOfData)
+{
+	auto it = map.find(handle);
+	if (it == map.end() || !pSizeOfData)
+		return D3DERR_INVALIDCALL;
+	const DWORD bytes = (DWORD)(it->second.size() * sizeof(DWORD));
+	if (!pData)
+	{
+		*pSizeOfData = bytes;
+		return D3D_OK;
+	}
+	if (*pSizeOfData < bytes)
+		return D3DERR_MOREDATA;
+	memcpy(pData, it->second.data(), bytes);
+	*pSizeOfData = bytes;
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::GetVertexShaderDeclaration(DWORD Handle, void* pData, DWORD* pSizeOfData)
+{
+	TraceCall(M_Dev_GetVertexShaderDeclaration);
+	return CopyTokens(m_vertexShaderDeclarations, Handle, pData, pSizeOfData);
+}
+
+HRESULT NativeDevice8::GetVertexShaderFunction(DWORD Handle, void* pData, DWORD* pSizeOfData)
+{
+	TraceCall(M_Dev_GetVertexShaderFunction);
+	return CopyTokens(m_vertexShaderFunctions, Handle, pData, pSizeOfData);
+}
+
+HRESULT NativeDevice8::SetStreamSource(UINT StreamNumber, IDirect3DVertexBuffer8* pStreamData, UINT Stride)
+{
+	TraceCall(M_Dev_SetStreamSource);
+	if (StreamNumber >= 16)
+		return D3DERR_INVALIDCALL;
+	if (pStreamData)
+		pStreamData->AddRef();
+	if (m_streams[StreamNumber])
+		m_streams[StreamNumber]->Release();
+	m_streams[StreamNumber] = pStreamData;
+	m_streamStrides[StreamNumber] = Stride;
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::GetStreamSource(UINT StreamNumber, IDirect3DVertexBuffer8** ppStreamData, UINT* pStride)
+{
+	TraceCall(M_Dev_GetStreamSource);
+	if (StreamNumber >= 16 || !ppStreamData || !pStride)
+		return D3DERR_INVALIDCALL;
+	*ppStreamData = m_streams[StreamNumber];
+	if (*ppStreamData)
+		(*ppStreamData)->AddRef();
+	*pStride = m_streamStrides[StreamNumber];
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::SetIndices(IDirect3DIndexBuffer8* pIndexData, UINT BaseVertexIndex)
+{
+	TraceCall(M_Dev_SetIndices);
+	if (pIndexData)
+		pIndexData->AddRef();
+	if (m_indices)
+		m_indices->Release();
+	m_indices = pIndexData;
+	m_baseVertexIndex = BaseVertexIndex;
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::GetIndices(IDirect3DIndexBuffer8** ppIndexData, UINT* pBaseVertexIndex)
+{
+	TraceCall(M_Dev_GetIndices);
+	if (!ppIndexData || !pBaseVertexIndex)
+		return D3DERR_INVALIDCALL;
+	*ppIndexData = m_indices;
+	if (m_indices)
+		m_indices->AddRef();
+	*pBaseVertexIndex = m_baseVertexIndex;
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::CreatePixelShader(CONST DWORD* pFunction, DWORD* pHandle)
+{
+	TraceCall(M_Dev_CreatePixelShader);
+	if (!pFunction || !pHandle)
+		return D3DERR_INVALIDCALL;
+	const DWORD handle = m_nextPixelShader++;
+	m_pixelShaderFunctions[handle].assign(pFunction, pFunction + TokenCount(pFunction, 0x0000FFFF));
+	*pHandle = handle;
+	TraceShaderCreated(true, pFunction, nullptr, handle);
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::SetPixelShader(DWORD Handle)
+{
+	TraceCall(M_Dev_SetPixelShader);
+	TracePixelShader(Handle);
+	m_pixelShader = Handle;
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::GetPixelShader(DWORD* pHandle)
+{
+	TraceCall(M_Dev_GetPixelShader);
+	if (!pHandle)
+		return D3DERR_INVALIDCALL;
+	*pHandle = m_pixelShader;
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::DeletePixelShader(DWORD Handle)
+{
+	TraceCall(M_Dev_DeletePixelShader);
+	m_pixelShaderFunctions.erase(Handle);
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::SetPixelShaderConstant(DWORD Register, CONST void* pConstantData, DWORD ConstantCount)
+{
+	TraceCall(M_Dev_SetPixelShaderConstant);
+	if (!pConstantData || Register + ConstantCount > 8)
+		return D3DERR_INVALIDCALL;
+	memcpy(m_psConstants[Register], pConstantData, ConstantCount * 16);
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::GetPixelShaderConstant(DWORD Register, void* pConstantData, DWORD ConstantCount)
+{
+	TraceCall(M_Dev_GetPixelShaderConstant);
+	if (!pConstantData || Register + ConstantCount > 8)
+		return D3DERR_INVALIDCALL;
+	memcpy(pConstantData, m_psConstants[Register], ConstantCount * 16);
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::GetPixelShaderFunction(DWORD Handle, void* pData, DWORD* pSizeOfData)
+{
+	TraceCall(M_Dev_GetPixelShaderFunction);
+	return CopyTokens(m_pixelShaderFunctions, Handle, pData, pSizeOfData);
+}
+
+HRESULT NativeDevice8::DrawRectPatch(UINT Handle, CONST float* pNumSegs, CONST D3DRECTPATCH_INFO* pRectPatchInfo)
+{
+	TraceCall(M_Dev_DrawRectPatch);
+	Unimplemented(M_Dev_DrawRectPatch);
+	return D3DERR_INVALIDCALL;
+}
+
+HRESULT NativeDevice8::DrawTriPatch(UINT Handle, CONST float* pNumSegs, CONST D3DTRIPATCH_INFO* pTriPatchInfo)
+{
+	TraceCall(M_Dev_DrawTriPatch);
+	Unimplemented(M_Dev_DrawTriPatch);
+	return D3DERR_INVALIDCALL;
+}
+
+HRESULT NativeDevice8::DeletePatch(UINT Handle)
+{
+	TraceCall(M_Dev_DeletePatch);
+	return D3D_OK;
+}
+
+} // namespace d3d8on11

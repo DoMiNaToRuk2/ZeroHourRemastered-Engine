@@ -1008,6 +1008,7 @@ GlobalData::GlobalData()
 	m_remasterMaxFPS = 60;
 	m_remasterShowLowFPS = FALSE;
 	m_remasterPauseAtFrame = 0;
+	m_remasterD3D11Debug = FALSE;
 	m_systemTimeFontSize = 8;
 	m_gameTimeFontSize = 8;
 	m_playerInfoListFontSize = 8;

@@ -442,9 +442,10 @@ public:
 	UnsignedInt m_remasterPauseAtFrame;	///< -remasterPauseAtFrame <N>: pause the game once at logic frame N, for repeatable screenshots (testing aid, 0 = off)
 
 	// 0 Hour Remastered: renderer selection (client only, see docs\DX11_DESIGN.md). Empty / "dx8" = the GO path (System32 d3d8.dll).
-	AsciiString m_remasterRenderer;	///< Options.ini RemasterRenderer / -renderer: dx8 (default) | dx11 (the D3D8 to D3D11 wrapper DLL in dx11\) | d3d8proxy (D3D8on11 pass-through, testing)
+	AsciiString m_remasterRenderer;	///< Options.ini RemasterRenderer / -renderer: dx8 (default) | dx11 (the D3D8 to D3D11 wrapper DLL in dx11\) | d3d8proxy (D3D8on11 pass-through, testing) | d3d11native (D3D8on11 on D3D11, incomplete)
 	AsciiString m_remasterD3D8Library;	///< Options.ini RemasterD3D8Library / -d3d8dll: d3d8.dll to load instead of System32's (relative to the game folder)
-	AsciiString m_remasterD3D8TraceFile;	///< -d3d8trace <file>: call statistics CSV of the D3D8on11 renderers (testing aid)
+	AsciiString m_remasterD3D8TraceFile;	///< -d3d8trace <file>: call statistics CSV of the D3D8on11 renderers (testing aid); d3d11native also writes <file>.log
+	Bool m_remasterD3D11Debug;	///< -d3d11debug: create the d3d11native device with the D3D11 debug layer (testing aid)
 	AsciiString m_remasterDumpCapsFile;	///< -remasterDumpCaps <file>: write the D3D8 caps oracle after device creation (testing aid)
 	AsciiString m_remasterCaptureFrames;	///< -remasterCaptureFrames <f1,f2,...>: save the back buffer after these logic frames (testing aid)
 	AsciiString m_remasterCaptureDir;	///< -remasterCaptureDir <dir>: folder for -remasterCaptureFrames images (default UserData\Screenshots\Capture)

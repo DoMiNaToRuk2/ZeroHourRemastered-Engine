@@ -452,6 +452,23 @@ static void applyRemasterRendererSelection()
 		DX8Wrapper_Direct3DCreate8Override = D3D8on11_CreateProxy;
 		return;
 	}
+	else if (renderer == "d3d11native")
+	{
+		// D3D8on11 milestone M2 onwards: Direct3D 11 implementation. Incomplete (draws are skipped), testing only.
+		static AsciiString s_logFile;
+		D3D8on11Config config = {};
+		if (!TheGlobalData->m_remasterD3D8TraceFile.isEmpty())
+		{
+			config.traceFile = TheGlobalData->m_remasterD3D8TraceFile.str();
+			s_logFile = TheGlobalData->m_remasterD3D8TraceFile;
+			s_logFile.concat(".log");
+			config.logFile = s_logFile.str();
+		}
+		config.debugLayer = TheGlobalData->m_remasterD3D11Debug ? true : false;
+		D3D8on11_Configure(config);
+		DX8Wrapper_Direct3DCreate8Override = D3D8on11_CreateNative;
+		return;
+	}
 #endif
 	else if (!renderer.isEmpty() && renderer != "dx8")
 	{

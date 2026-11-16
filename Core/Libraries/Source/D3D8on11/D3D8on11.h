@@ -20,8 +20,10 @@
 // Nothing in this library is used unless the game selects it (RemasterRenderer / -renderer).
 //
 //   d3d8proxy   : pass-through proxy around System32's d3d8.dll that records call statistics (milestone M1)
+//   d3d11native : IDirect3D8 / IDirect3DDevice8 implemented on Direct3D 11 (milestone M2 onwards, incomplete)
 //
-// The library never touches the x87 control word or MXCSR itself.
+// The library never touches the x87 control word or MXCSR itself. d3d11.dll and dxgi.dll are loaded
+// dynamically, so a process that does not select d3d11native never loads them.
 
 #pragma once
 
@@ -40,6 +42,10 @@ void D3D8on11_Configure(const D3D8on11Config& config);
 
 /// Milestone M1: pass-through proxy around System32's d3d8.dll. Signature of Direct3DCreate8.
 IDirect3D8* WINAPI D3D8on11_CreateProxy(UINT sdkVersion);
+
+/// Milestone M2: Direct3D 11 implementation (skeleton: clears and presents, draws are skipped).
+/// Signature of Direct3DCreate8. Loads d3d11.dll and dxgi.dll from System32 only when called.
+IDirect3D8* WINAPI D3D8on11_CreateNative(UINT sdkVersion);
 
 /// Writes the trace file now (if tracing). Safe to call at any time.
 void D3D8on11_FlushTrace();
