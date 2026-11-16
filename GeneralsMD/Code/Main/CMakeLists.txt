@@ -51,6 +51,13 @@ if(MSVC)
     target_link_options(z_generals PRIVATE "/NODEFAULTLIB:libci.lib")
 endif()
 
+# 0 Hour Remastered: large address aware, so the 32-bit game gets 4 GB of address space on 64-bit Windows
+# instead of 2 GB (room for HD textures). Only the game exe; the pointer audit is in the project's tests\README.md.
+# Test with -remasterReserveLowMemory <MB> (WinMain.cpp), which pushes later allocations above 2 GB.
+if(RTS_BUILD_OPTION_REMASTER_PORTABLE AND MSVC)
+    target_link_options(z_generals PRIVATE "/LARGEADDRESSAWARE")
+endif()
+
 target_include_directories(z_generals PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_BINARY_DIR}

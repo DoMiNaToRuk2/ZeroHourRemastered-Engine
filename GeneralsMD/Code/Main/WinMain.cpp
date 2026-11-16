@@ -34,6 +34,8 @@
 #define WIN32_LEAN_AND_MEAN  // only bare bones windows stuff wanted
 #include <windows.h>
 #include <stdlib.h>
+#include <stdint.h>
+#include <stdio.h>
 #include <crtdbg.h>
 #include <eh.h>
 #include <ole2.h>
@@ -892,6 +894,82 @@ static LONG WINAPI UnHandledExceptionFilter(struct _EXCEPTION_POINTERS* e_info)
 	return EXCEPTION_EXECUTE_HANDLER;
 }
 
+#if defined(RTS_REMASTER_PORTABLE) && RTS_REMASTER_PORTABLE
+// 0 Hour Remastered testing aid for the large-address-aware exe: -remasterReserveLowMemory <MB> reserves up to
+// <MB> of the free address space below 2 GB (MEM_RESERVE + PAGE_NOACCESS, never committed, never released)
+// before the game allocates anything, so that later allocations land above 0x80000000. With a value of 2048 or
+// more every free region below 2 GB is taken. Off unless the switch is given; it does nothing else.
+static void remasterReserveLowMemoryIfRequested()
+{
+	static const char kSwitch[] = "-remasterReserveLowMemory";
+	const char* cmd = GetCommandLineA();
+	const char* found = nullptr;
+	for (const char* p = cmd; *p != '\0'; ++p)
+	{
+		if ((p == cmd || p[-1] == ' ' || p[-1] == '\t' || p[-1] == '"')
+			&& _strnicmp(p, kSwitch, sizeof(kSwitch) - 1) == 0
+			&& (p[sizeof(kSwitch) - 1] == ' ' || p[sizeof(kSwitch) - 1] == '\t'))
+		{
+			found = p + sizeof(kSwitch) - 1;
+			break;
+		}
+	}
+	if (found == nullptr)
+		return;
+
+	const long megabytes = strtol(found, nullptr, 10);
+	if (megabytes <= 0)
+		return;
+
+	SYSTEM_INFO si;
+	GetSystemInfo(&si);
+	const uintptr_t granularity = si.dwAllocationGranularity;
+	const uintptr_t limit = 0x80000000u;
+	uintptr_t budget = (megabytes >= 2048) ? limit : (uintptr_t)megabytes * 1024u * 1024u;
+	uintptr_t reserved = 0;
+	unsigned int regions = 0;
+
+	uintptr_t addr = granularity;
+	while (addr < limit && budget >= granularity)
+	{
+		MEMORY_BASIC_INFORMATION mbi;
+		if (VirtualQuery(reinterpret_cast<void*>(addr), &mbi, sizeof(mbi)) == 0)
+			break;
+		const uintptr_t regionEnd = reinterpret_cast<uintptr_t>(mbi.BaseAddress) + mbi.RegionSize;
+		if (mbi.State == MEM_FREE)
+		{
+			const uintptr_t start = (addr + granularity - 1) & ~(granularity - 1);
+			const uintptr_t end = (regionEnd < limit) ? regionEnd : limit;
+			if (end > start)
+			{
+				uintptr_t size = end - start;
+				if (size > budget)
+					size = budget & ~(granularity - 1);
+				if (size > 0 && VirtualAlloc(reinterpret_cast<void*>(start), size, MEM_RESERVE, PAGE_NOACCESS) != nullptr)
+				{
+					reserved += size;
+					budget -= size;
+					++regions;
+				}
+			}
+		}
+		if (regionEnd <= addr)
+			break;
+		addr = regionEnd;
+	}
+
+	void* probe = malloc(1024 * 1024);
+	char msg[256];
+	_snprintf_s(msg, sizeof(msg), _TRUNCATE,
+		"0 Hour Remastered: -remasterReserveLowMemory reserved %u MB below 2 GB in %u regions; 1 MB malloc probe at 0x%08X\n",
+		(unsigned int)(reserved / (1024u * 1024u)), regions, (unsigned int)reinterpret_cast<uintptr_t>(probe));
+	free(probe);
+	OutputDebugStringA(msg);
+	fputs(msg, stdout);
+	fflush(stdout);
+}
+#endif
+
 // WinMain ====================================================================
 /** Application entry point */
 //=============================================================================
@@ -899,6 +977,10 @@ Int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
 	LPSTR lpCmdLine, Int nCmdShow)
 {
 	Int exitcode = 1;
+
+#if defined(RTS_REMASTER_PORTABLE) && RTS_REMASTER_PORTABLE
+	remasterReserveLowMemoryIfRequested();
+#endif
 
 #ifdef RTS_PROFILE_LEGACY
 	Profile::StartRange("init");
