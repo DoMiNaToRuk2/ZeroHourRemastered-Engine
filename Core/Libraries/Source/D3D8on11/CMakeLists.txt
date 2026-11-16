@@ -5,6 +5,7 @@ set(D3D8ON11_SRC
     d3d8on11_d3d.cpp
     d3d8on11_device.cpp
     d3d8on11_device.h
+    d3d8on11_draw.cpp
     d3d8on11_formats.cpp
     d3d8on11_methods.inl
     d3d8on11_native.h
@@ -44,10 +45,12 @@ endfunction()
 
 d3d8on11_shader(shaders/selftest.hlsl vs_main vs_4_0 selftest_vs)
 d3d8on11_shader(shaders/selftest.hlsl ps_main ps_4_0 selftest_ps)
+d3d8on11_shader(shaders/ff.hlsl vs_main vs_4_0 ff_vs)
+d3d8on11_shader(shaders/ff.hlsl ps_main ps_4_0 ff_ps)
 
 add_library(d3d8on11 STATIC)
-target_sources(d3d8on11 PRIVATE ${D3D8ON11_SRC} ${D3D8ON11_SHADER_HEADERS} shaders/selftest.hlsl)
-set_source_files_properties(shaders/selftest.hlsl PROPERTIES HEADER_FILE_ONLY TRUE)
+target_sources(d3d8on11 PRIVATE ${D3D8ON11_SRC} ${D3D8ON11_SHADER_HEADERS} shaders/selftest.hlsl shaders/ff.hlsl)
+set_source_files_properties(shaders/selftest.hlsl shaders/ff.hlsl PROPERTIES HEADER_FILE_ONLY TRUE)
 target_include_directories(d3d8on11 PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_include_directories(d3d8on11 PRIVATE ${D3D8ON11_SHADER_OUT})
 # d3d8.h and the IID_IDirect3D8 / IID_IDirect3DDevice8 GUIDs come from the DX8 SDK target.

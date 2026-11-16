@@ -22,7 +22,7 @@
 // with the game's MSAA) and its D24S8 depth buffer, Clear, Present (resolve + present), Reset (resize),
 // TestCooperativeLevel, the full state shadow behind every Get* method, resources with CPU and D3D11 copies
 // (d3d8on11_resources.cpp), CopyRects and UpdateTexture, shader handles, and the D3D11 debug layer (-d3d11debug).
-// Not yet: drawing (M4+): draw calls are counted and skipped; render targets other than the back buffer (M9).
+// The draw path (M4) is in d3d8on11_draw.cpp. Not yet: render targets other than the back buffer (M9).
 
 #include "d3d8on11_device.h"
 #include "d3d8on11_trace.h"
@@ -81,9 +81,11 @@ NativeDevice8::~NativeDevice8()
 		m_autoDepth->DestroyStandalone();
 
 	DrainDebugMessages();
-	char buf[96];
-	snprintf(buf, sizeof(buf), "%llu presents, %llu draws skipped, %llu debug errors, %llu debug warnings",
-		m_presents, m_skippedDraws, m_debugErrors, m_debugWarnings);
+	char buf[320];
+	snprintf(buf, sizeof(buf), "%llu presents, %llu draws, %llu draws skipped (not ready %llu, render target %llu, vertex shader %llu, "
+		"no stream %llu, no indices %llu, viewport %llu), %llu pixel-shader draws done with fixed function, %llu debug errors, %llu debug warnings",
+		m_presents, m_draws, m_skippedDraws, m_skips[SKIP_NOT_READY], m_skips[SKIP_RENDER_TARGET], m_skips[SKIP_VERTEX_SHADER],
+		m_skips[SKIP_NO_STREAM], m_skips[SKIP_NO_INDICES], m_skips[SKIP_VIEWPORT], m_pixelShaderFallbackDraws, m_debugErrors, m_debugWarnings);
 	Log("D3D8on11: device released: %s", buf);
 	TraceNote("device", "summary", buf);
 	const std::string stats = StatsLine();
@@ -91,6 +93,7 @@ NativeDevice8::~NativeDevice8()
 	TraceNote("device", "resources", stats.c_str());
 	TraceFlush();
 
+	ReleaseDrawing();
 	ReleaseSizeDependent();
 	SafeRelease(m_swapChain);
 	if (m_context)
@@ -174,6 +177,8 @@ HRESULT NativeDevice8::Init(ID3D11Device* device, ID3D11DeviceContext* context, 
 
 	SetDefaultStates();
 	DetectFormatCaps();
+	if (!InitDrawing())
+		Log("D3D8on11: draw path set-up failed; draws are skipped");
 
 	char buf[200];
 	snprintf(buf, sizeof(buf), "%ux%u fmt=%d msaa=%d windowed=%d autodepth=%d depthfmt=%d behavior=0x%lX",
@@ -203,19 +208,37 @@ HRESULT NativeDevice8::CreateSizeDependent()
 	td.Height = m_pp.BackBufferHeight;
 	td.MipLevels = 1;
 	td.ArraySize = 1;
-	td.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+	// Typeless, so the MSAA resolve can read it through an sRGB view (see Present).
+	td.Format = m_sampleCount > 1 ? DXGI_FORMAT_B8G8R8A8_TYPELESS : DXGI_FORMAT_B8G8R8A8_UNORM;
 	td.SampleDesc.Count = m_sampleCount;
+	// The standard sample positions (the D3D9-era rotated grid), as the D3D8 driver uses for its MSAA back buffer.
+	td.SampleDesc.Quality = m_sampleCount > 1 ? (UINT)D3D11_STANDARD_MULTISAMPLE_PATTERN : 0;
 	td.Usage = D3D11_USAGE_DEFAULT;
 	td.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
 	hr = m_device->CreateTexture2D(&td, nullptr, &m_sceneColor);
 	if (FAILED(hr))
 		return D3DERR_OUTOFVIDEOMEMORY;
-	hr = m_device->CreateRenderTargetView(m_sceneColor, nullptr, &m_sceneRTV);
+	D3D11_RENDER_TARGET_VIEW_DESC rtvd = {};
+	rtvd.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+	rtvd.ViewDimension = m_sampleCount > 1 ? D3D11_RTV_DIMENSION_TEXTURE2DMS : D3D11_RTV_DIMENSION_TEXTURE2D;
+	hr = m_device->CreateRenderTargetView(m_sceneColor, &rtvd, &m_sceneRTV);
 	if (FAILED(hr))
 		return D3DERR_OUTOFVIDEOMEMORY;
+	if (m_sampleCount > 1)
+	{
+		// Single-sample copy of the scene for Present and back buffer reads.
+		D3D11_TEXTURE2D_DESC rd = td;
+		rd.SampleDesc.Count = 1;
+		rd.SampleDesc.Quality = 0;
+		rd.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+		hr = m_device->CreateTexture2D(&rd, nullptr, &m_sceneResolved);
+		if (FAILED(hr))
+			return D3DERR_OUTOFVIDEOMEMORY;
+	}
 
 	if (m_autoDepth)
 	{
+		td.SampleDesc.Quality = m_sampleCount > 1 ? (UINT)D3D11_STANDARD_MULTISAMPLE_PATTERN : 0;
 		td.Format = DXGI_FORMAT_R24G8_TYPELESS;
 		td.BindFlags = D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE;
 		hr = m_device->CreateTexture2D(&td, nullptr, &m_sceneDepth);
@@ -246,6 +269,7 @@ void NativeDevice8::ReleaseSizeDependent()
 	SafeRelease(m_sceneDSV);
 	SafeRelease(m_sceneDepth);
 	SafeRelease(m_sceneRTV);
+	SafeRelease(m_sceneResolved);
 	SafeRelease(m_sceneColor);
 	SafeRelease(m_swapBuffer);
 }
@@ -370,7 +394,8 @@ void NativeDevice8::DrainDebugMessages()
 		case D3D11_MESSAGE_SEVERITY_INFO: sev = "INFO"; break;
 		case D3D11_MESSAGE_SEVERITY_MESSAGE: sev = "MESSAGE"; break;
 		}
-		if (msg->Severity <= D3D11_MESSAGE_SEVERITY_WARNING)
+		// Every message is counted; the log keeps the first 20 of each ID, so a repeated message cannot flood it.
+		if (msg->Severity <= D3D11_MESSAGE_SEVERITY_WARNING && ++m_debugMessageCounts[(int)msg->ID] <= 20)
 			Log("D3D11 debug %s #%d: %.*s", sev, (int)msg->ID, (int)msg->DescriptionByteLength, msg->pDescription);
 	}
 	m_infoQueue->ClearStoredMessages();
@@ -548,6 +573,7 @@ HRESULT NativeDevice8::Reset(D3DPRESENT_PARAMETERS* pPresentationParameters)
 	}
 	m_context->ClearState();
 	m_context->Flush();
+	InvalidateBoundState();
 	HRESULT hr = m_swapChain->ResizeBuffers(0, m_pp.BackBufferWidth, m_pp.BackBufferHeight, DXGI_FORMAT_UNKNOWN, 0);
 	if (FAILED(hr))
 	{
@@ -583,12 +609,18 @@ HRESULT NativeDevice8::Present(CONST RECT* pSourceRect, CONST RECT* pDestRect, H
 {
 	TraceCall(M_Dev_Present);
 	if (m_sampleCount > 1)
-		m_context->ResolveSubresource(m_swapBuffer, 0, m_sceneColor, 0, DXGI_FORMAT_B8G8R8A8_UNORM);
+	{
+		ResolveScene();
+		m_context->CopyResource(m_swapBuffer, m_sceneResolved);
+	}
 	else
+	{
 		m_context->CopyResource(m_swapBuffer, m_sceneColor);
+	}
 	const HRESULT hr = m_swapChain->Present(0, 0);
 	// Flip model unbinds the back buffer; the scene target stays bound.
 	m_context->OMSetRenderTargets(1, &m_sceneRTV, m_sceneDSV);
+	InvalidateBoundState();
 	++m_presents;
 	DrainDebugMessages();
 	if (TraceEnabled() && (m_presents % 600) == 0)
@@ -759,11 +791,10 @@ HRESULT NativeDevice8::CreateImageSurface(UINT Width, UINT Height, D3DFORMAT For
 	return D3D_OK;
 }
 
-static HRESULT CopySurfaceRect(Surface8* src, const RECT& srcRect, Surface8* dst, POINT dstPoint)
+static HRESULT CopyBitsRect(const D3DSURFACE_DESC& sd, const unsigned char* srcBits, UINT srcPitch, const RECT& srcRect, Surface8* dst, POINT dstPoint)
 {
-	const D3DSURFACE_DESC& sd = src->Desc();
 	const D3DSURFACE_DESC& dd = dst->Desc();
-	if (sd.Format != dd.Format || !src->Bits() || !dst->Bits())
+	if (sd.Format != dd.Format || !srcBits || !dst->Bits())
 		return D3DERR_INVALIDCALL;
 	FormatInfo info;
 	GetFormatInfo(sd.Format, info);
@@ -778,18 +809,39 @@ static HRESULT CopySurfaceRect(Surface8* src, const RECT& srcRect, Surface8* dst
 		const UINT bytes = ((w + 3) / 4) * info.bytesPerBlock;
 		for (UINT r = 0; r < rows; ++r)
 			memcpy(dst->Bits() + (dstPoint.y / 4 + r) * dst->Pitch() + (dstPoint.x / 4) * info.bytesPerBlock,
-				src->Bits() + (srcRect.top / 4 + r) * src->Pitch() + (srcRect.left / 4) * info.bytesPerBlock, bytes);
+				srcBits + (srcRect.top / 4 + r) * srcPitch + (srcRect.left / 4) * info.bytesPerBlock, bytes);
 	}
 	else
 	{
 		const UINT bytes = w * info.bytesPerPixel;
 		for (LONG r = 0; r < h; ++r)
 			memcpy(dst->Bits() + (dstPoint.y + r) * dst->Pitch() + dstPoint.x * info.bytesPerPixel,
-				src->Bits() + (srcRect.top + r) * src->Pitch() + srcRect.left * info.bytesPerPixel, bytes);
+				srcBits + (srcRect.top + r) * srcPitch + srcRect.left * info.bytesPerPixel, bytes);
 	}
 	// A texture level uploads the copied rectangle to its D3D11 copy.
 	const RECT changed = { dstPoint.x, dstPoint.y, dstPoint.x + w, dstPoint.y + h };
 	dst->Changed(&changed);
+	return D3D_OK;
+}
+static HRESULT CopySurfaceRect(Surface8* src, const RECT& srcRect, Surface8* dst, POINT dstPoint)
+{
+	return CopyBitsRect(src->Desc(), src->Bits(), src->Pitch(), srcRect, dst, dstPoint);
+}
+
+static HRESULT CopyRectList(const D3DSURFACE_DESC& sd, const unsigned char* bits, UINT pitch, CONST RECT* rects, UINT count, Surface8* dst, CONST POINT* points)
+{
+	if (count == 0 || !rects)
+	{
+		const RECT all = { 0, 0, (LONG)sd.Width, (LONG)sd.Height };
+		return CopyBitsRect(sd, bits, pitch, all, dst, POINT{ 0, 0 });
+	}
+	for (UINT i = 0; i < count; ++i)
+	{
+		const POINT p = points ? points[i] : POINT{ rects[i].left, rects[i].top };
+		const HRESULT hr = CopyBitsRect(sd, bits, pitch, rects[i], dst, p);
+		if (FAILED(hr))
+			return hr;
+	}
 	return D3D_OK;
 }
 
@@ -802,24 +854,27 @@ HRESULT NativeDevice8::CopyRects(IDirect3DSurface8* pSourceSurface, CONST RECT* 
 		return D3DERR_INVALIDCALL;
 	if (!src->Bits())
 	{
-		// GPU-only source (back buffer): read-back comes with render targets (M9).
-		Unimplemented(M_Dev_CopyRects);
-		return D3D_OK;
+		const D3DFORMAT f = src->Desc().Format;
+		if (src != m_backBuffer || !dst->Bits() || dst->Desc().Format != f || (f != D3DFMT_A8R8G8B8 && f != D3DFMT_X8R8G8B8))
+		{
+			// Other GPU-only sources (render targets) come with M9.
+			Unimplemented(M_Dev_CopyRects);
+			return D3D_OK;
+		}
+		// The back buffer (frame captures, screenshots): resolved and read back, then copied like a CPU surface.
+		// The scene target is B8G8R8A8, the same bytes as A8R8G8B8 / X8R8G8B8.
+		std::vector<unsigned char> bgra;
+		std::string error;
+		const bool ok = ReadBackBuffer(bgra, error);
+		InvalidateBoundState();
+		if (!ok)
+		{
+			LogOnce("CopyRects.backbuffer", "CopyRects from the back buffer failed: %s", error.c_str());
+			return D3DERR_INVALIDCALL;
+		}
+		return CopyRectList(src->Desc(), bgra.data(), src->Desc().Width * 4, pSourceRectsArray, cRects, dst, pDestPointsArray);
 	}
-	if (cRects == 0 || !pSourceRectsArray)
-	{
-		const RECT all = { 0, 0, (LONG)src->Desc().Width, (LONG)src->Desc().Height };
-		const POINT origin = { 0, 0 };
-		return CopySurfaceRect(src, all, dst, origin);
-	}
-	for (UINT i = 0; i < cRects; ++i)
-	{
-		POINT p = pDestPointsArray ? pDestPointsArray[i] : POINT{ pSourceRectsArray[i].left, pSourceRectsArray[i].top };
-		const HRESULT hr = CopySurfaceRect(src, pSourceRectsArray[i], dst, p);
-		if (FAILED(hr))
-			return hr;
-	}
-	return D3D_OK;
+	return CopyRectList(src->Desc(), src->Bits(), src->Pitch(), pSourceRectsArray, cRects, dst, pDestPointsArray);
 }
 
 HRESULT NativeDevice8::UpdateTexture(IDirect3DBaseTexture8* pSourceTexture, IDirect3DBaseTexture8* pDestinationTexture)
@@ -964,7 +1019,7 @@ HRESULT NativeDevice8::Clear(DWORD Count, CONST D3DRECT* pRects, DWORD Flags, D3
 	if ((Flags & (D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL)) && m_sceneDSV && m_depthStencil == m_autoDepth)
 	{
 		if (!fullViewport || Count != 0)
-			Unimplemented(M_Dev_Clear);	// partial depth clears need a draw (M4); clear all for now
+			Unimplemented(M_Dev_Clear);	// partial depth clears need a draw; clear all for now (logged, never seen)
 		UINT f = 0;
 		if (Flags & D3DCLEAR_ZBUFFER)
 			f |= D3D11_CLEAR_DEPTH;
@@ -976,7 +1031,7 @@ HRESULT NativeDevice8::Clear(DWORD Count, CONST D3DRECT* pRects, DWORD Flags, D3
 }
 
 // ---------------------------------------------------------------------------------------------------
-// Fixed-function state (shadowed; consumed by the draw path from M4)
+// Fixed-function state (shadowed; consumed by the draw path, d3d8on11_draw.cpp)
 
 HRESULT NativeDevice8::SetTransform(D3DTRANSFORMSTATETYPE State, CONST D3DMATRIX* pMatrix)
 {
@@ -1117,6 +1172,8 @@ HRESULT NativeDevice8::SetRenderState(D3DRENDERSTATETYPE State, DWORD Value)
 	TraceRenderState(State, Value);
 	if ((DWORD)State >= 256)
 		return D3DERR_INVALIDCALL;
+	if (m_renderStates[State] != Value)
+		NoteRenderState(State, Value);
 	m_renderStates[State] = Value;
 	return D3D_OK;
 }
@@ -1276,45 +1333,7 @@ HRESULT NativeDevice8::GetCurrentTexturePalette(UINT* PaletteNumber)
 }
 
 // ---------------------------------------------------------------------------------------------------
-// Drawing (milestone M4 onwards): counted and skipped
-
-HRESULT NativeDevice8::DrawPrimitive(D3DPRIMITIVETYPE PrimitiveType, UINT StartVertex, UINT PrimitiveCount)
-{
-	TraceCall(M_Dev_DrawPrimitive);
-	TraceDraw(M_Dev_DrawPrimitive, PrimitiveType, PrimitiveCount);
-	++m_skippedDraws;
-	return D3D_OK;
-}
-
-HRESULT NativeDevice8::DrawIndexedPrimitive(D3DPRIMITIVETYPE PrimitiveType, UINT minIndex, UINT NumVertices, UINT startIndex, UINT primCount)
-{
-	TraceCall(M_Dev_DrawIndexedPrimitive);
-	TraceDraw(M_Dev_DrawIndexedPrimitive, PrimitiveType, primCount);
-	++m_skippedDraws;
-	return D3D_OK;
-}
-
-HRESULT NativeDevice8::DrawPrimitiveUP(D3DPRIMITIVETYPE PrimitiveType, UINT PrimitiveCount, CONST void* pVertexStreamZeroData, UINT VertexStreamZeroStride)
-{
-	TraceCall(M_Dev_DrawPrimitiveUP);
-	TraceDraw(M_Dev_DrawPrimitiveUP, PrimitiveType, PrimitiveCount);
-	++m_skippedDraws;
-	// D3D8: DrawPrimitiveUP leaves stream 0 unset
-	SafeRelease(m_streams[0]);
-	m_streamStrides[0] = 0;
-	return D3D_OK;
-}
-
-HRESULT NativeDevice8::DrawIndexedPrimitiveUP(D3DPRIMITIVETYPE PrimitiveType, UINT MinVertexIndex, UINT NumVertexIndices, UINT PrimitiveCount, CONST void* pIndexData, D3DFORMAT IndexDataFormat, CONST void* pVertexStreamZeroData, UINT VertexStreamZeroStride)
-{
-	TraceCall(M_Dev_DrawIndexedPrimitiveUP);
-	TraceDraw(M_Dev_DrawIndexedPrimitiveUP, PrimitiveType, PrimitiveCount);
-	++m_skippedDraws;
-	SafeRelease(m_streams[0]);
-	m_streamStrides[0] = 0;
-	SafeRelease(m_indices);
-	return D3D_OK;
-}
+// Drawing: DrawPrimitive, DrawIndexedPrimitive, DrawPrimitiveUP and DrawIndexedPrimitiveUP are in d3d8on11_draw.cpp (M4)
 
 HRESULT NativeDevice8::ProcessVertices(UINT SrcStartIndex, UINT DestIndex, UINT VertexCount, IDirect3DVertexBuffer8* pDestBuffer, DWORD Flags)
 {

@@ -22,8 +22,8 @@
 // M3: every resource keeps its D3D8 CPU copy (like the D3D8 managed pool) and gets a D3D11 copy: textures
 // and cube textures in the matching DXGI format (converted where none matches), uploaded per dirty rectangle
 // on UnlockRect / CopyRects / UpdateTexture; vertex and index buffers uploaded on Unlock (dynamic buffers
-// with Map DISCARD / NO_OVERWRITE following the D3D8 lock flags). Drawing (M4 onwards) is not implemented
-// yet: draws are counted and skipped.
+// with Map DISCARD / NO_OVERWRITE following the D3D8 lock flags).
+// M4: drawing with fixed-function emulation in shaders (d3d8on11_draw.cpp, shaders/ff.hlsl).
 
 #pragma once
 
@@ -386,6 +386,7 @@ public:
 	STDMETHOD(GetDesc)(D3DINDEXBUFFER_DESC* pDesc) override;
 
 	GpuBuffer& Gpu() { return m_buffer; }
+	D3DFORMAT Format() const { return m_desc.Format; }
 
 private:
 	~IndexBuffer8();

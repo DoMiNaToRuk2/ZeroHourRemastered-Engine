@@ -25,6 +25,7 @@
 #include "d3d8on11_trace.h"
 
 #include <set>
+#include <string.h>
 
 namespace d3d8on11
 {
@@ -154,6 +155,67 @@ public:
 	std::string StatsLine() override;
 
 private:
+	// Drawing: fixed-function emulation and D3D11 state caches (d3d8on11_draw.cpp, milestone M4)
+	struct RingBuffer
+	{
+		ID3D11Buffer* buffer = nullptr;
+		UINT size = 0;
+		UINT pos = 0;
+		UINT bind = 0;
+	};
+	struct SamplerKey
+	{
+		DWORD address[3];
+		DWORD mag, min, mip;
+		DWORD anisotropy;
+		DWORD minLod;	///< max(D3DTSS_MAXMIPLEVEL, texture LOD)
+		DWORD lodBias;	///< float bits
+		DWORD border;
+		bool operator<(const SamplerKey& o) const { return memcmp(this, &o, sizeof(*this)) < 0; }
+		bool operator==(const SamplerKey& o) const { return memcmp(this, &o, sizeof(*this)) == 0; }
+	};
+	struct BoundState
+	{
+		ID3D11InputLayout* layout;
+		ID3D11Buffer* vb;
+		UINT vbStride, vbOffset;
+		ID3D11Buffer* ib;
+		DXGI_FORMAT ibFormat;
+		UINT ibOffset;
+		D3D11_PRIMITIVE_TOPOLOGY topology;
+		ID3D11BlendState* blend;
+		UINT sampleMask;
+		ID3D11DepthStencilState* depth;
+		UINT stencilRef;
+		ID3D11RasterizerState* raster;
+		ID3D11ShaderResourceView* srv[8];
+		ID3D11SamplerState* sampler[8];
+		D3D11_VIEWPORT viewport;
+		bool depthBound;
+		bool valid;	///< false: everything is rebound on the next draw
+	};
+	enum DrawSkip { SKIP_NOT_READY, SKIP_RENDER_TARGET, SKIP_VERTEX_SHADER, SKIP_NO_STREAM, SKIP_NO_INDICES, SKIP_VIEWPORT, SKIP_COUNT };
+
+	bool InitDrawing();
+	void ReleaseDrawing();
+	void InvalidateBoundState() { m_bound.valid = false; }
+	bool PrepareDraw(D3DPRIMITIVETYPE type, UINT primitiveCount);	///< false: the draw is skipped (counted and logged)
+	void Skip(DrawSkip reason);
+	ID3D11InputLayout* InputLayout(DWORD fvf);
+	void ApplyVertexConstants(DWORD fvf);
+	void ApplyPixelState();
+	void ApplyOutputState();
+	ID3D11SamplerState* Sampler(const SamplerKey& key);
+	bool RingAppend(RingBuffer& ring, const void* data, UINT bytes, UINT align, UINT& offset);
+	void BindVertexBuffer(ID3D11Buffer* vb, UINT stride, UINT offset);
+	void BindIndexBuffer(ID3D11Buffer* ib, DXGI_FORMAT format, UINT offset);
+	void SetTopology(D3D11_PRIMITIVE_TOPOLOGY topology);
+	bool DrawFan(UINT primitiveCount, const void* indices, bool index32, UINT firstVertex, INT baseVertex);
+	const D3DMATRIX& Transform(DWORD state) const;
+	bool ReadBackBuffer(std::vector<unsigned char>& bgra, std::string& error);
+	void ResolveScene();
+	void NoteRenderState(DWORD state, DWORD value);
+
 	~NativeDevice8();
 	HRESULT CreateSizeDependent();
 	void ReleaseSizeDependent();
@@ -179,6 +241,7 @@ private:
 	ID3D11Texture2D* m_swapBuffer = nullptr;
 	ID3D11Texture2D* m_sceneColor = nullptr;	///< game's back buffer (with the game's MSAA)
 	ID3D11RenderTargetView* m_sceneRTV = nullptr;
+	ID3D11Texture2D* m_sceneResolved = nullptr;	///< MSAA only: the resolved scene (Present, back buffer reads)
 	ID3D11Texture2D* m_sceneDepth = nullptr;	///< auto depth/stencil, D24S8 on R24G8_TYPELESS
 	ID3D11DepthStencilView* m_sceneDSV = nullptr;
 	UINT m_sampleCount = 1;
@@ -222,12 +285,40 @@ private:
 	GpuFormatCaps m_formatCaps;
 	ResourceStats m_stats;
 
+	// Drawing (d3d8on11_draw.cpp)
+	ID3D11VertexShader* m_ffVS = nullptr;
+	ID3D11PixelShader* m_ffPS = nullptr;
+	ID3D11Buffer* m_vsConstants11 = nullptr;
+	ID3D11Buffer* m_psConstants11 = nullptr;
+	ID3D11Buffer* m_vertexDefaults = nullptr;
+	ID3D11SamplerState* m_defaultSampler = nullptr;	///< bound to sampler slots no stage uses	///< slot 1: values for the vertex elements an FVF does not have
+	RingBuffer m_ringVB;	///< DrawPrimitiveUP / DrawIndexedPrimitiveUP vertices
+	RingBuffer m_ringIB;	///< UP indices and triangle fans converted to lists
+	std::vector<unsigned char> m_vsShadow;	///< last FFVSConstants uploaded
+	std::vector<unsigned char> m_psShadow;	///< last FFPSConstants uploaded
+	std::vector<unsigned char> m_vsBuild;
+	std::vector<unsigned char> m_psBuild;
+	std::map<DWORD, ID3D11InputLayout*> m_inputLayouts;
+	std::map<unsigned long long, ID3D11BlendState*> m_blendStates;
+	std::map<unsigned long long, ID3D11DepthStencilState*> m_depthStates;
+	std::map<unsigned long long, ID3D11RasterizerState*> m_rasterStates;
+	std::map<SamplerKey, ID3D11SamplerState*> m_samplers;
+	SamplerKey m_lastSamplerKey[8] = {};
+	ID3D11SamplerState* m_lastSampler[8] = {};
+	BoundState m_bound = {};
+	bool m_drawReady = false;
+	std::vector<unsigned char> m_fanScratch;
+
 	// Diagnostics
 	unsigned long long m_presents = 0;
+	unsigned long long m_draws = 0;
+	unsigned long long m_skips[SKIP_COUNT] = {};
+	unsigned long long m_pixelShaderFallbackDraws = 0;	///< draws with a D3D8 pixel shader done with fixed function (M8)
 	unsigned long long m_skippedDraws = 0;
 	unsigned long long m_debugErrors = 0;
 	unsigned long long m_debugWarnings = 0;
 	std::set<int> m_unimplementedLogged;
+	std::map<int, unsigned long long> m_debugMessageCounts;	///< per D3D11 message ID
 };
 
 } // namespace d3d8on11

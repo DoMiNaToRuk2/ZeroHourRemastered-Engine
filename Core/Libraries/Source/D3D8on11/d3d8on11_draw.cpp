@@ -1,0 +1,1351 @@
+/*
+**	Command & Conquer Generals Zero Hour(tm)
+**	Copyright 2026 0 Hour Remastered contributors
+**
+**	This program is free software: you can redistribute it and/or modify
+**	it under the terms of the GNU General Public License as published by
+**	the Free Software Foundation, either version 3 of the License, or
+**	(at your option) any later version.
+**
+**	This program is distributed in the hope that it will be useful,
+**	but WITHOUT ANY WARRANTY; without even the implied warranty of
+**	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+**	GNU General Public License for more details.
+**
+**	You should have received a copy of the GNU General Public License
+**	along with this program.  If not, see <http://www.gnu.org/licenses/>.
+*/
+
+// D3D8on11 native renderer, milestone M4: the draw path.
+//
+// - FVF input layouts (stream 0, plus a per-instance "defaults" stream for the elements an FVF lacks)
+// - the fixed-function vertex stage (transforms, XYZRHW, lighting, texgen and texture transforms) and the texture
+//   stage cascade in one precompiled ubershader pair (shaders/ff.hlsl), driven by constant buffers
+// - the D3D9 rasterisation rules: pixel centres at integers (half-pixel offset in the vertex shader)
+// - blend, depth/stencil, rasteriser and sampler state objects from small caches keyed by the D3D8 values
+// - DrawPrimitive, DrawIndexedPrimitive, DrawPrimitiveUP, DrawIndexedPrimitiveUP (UP data and triangle fans
+//   go through dynamic ring buffers)
+// - reading the back buffer (CopyRects from it), so frame captures work on this renderer
+//
+// Not handled yet (each is logged once when the game uses it): programmable vertex shaders and the D3D8
+// pixel shaders (M8; pixel shader draws fall back to the fixed-function stages), render targets other than the
+// back buffer (M9), fog, bump mapping and cube textures (M5), ZBIAS, clip planes, point sprites and WRAPn (M7).
+//
+// The fixed-function formulas follow the Direct3D 8/9 documentation; no code is taken from d3d8to11 (MIT) or
+// W3DNext (GPL-3).
+
+#include "d3d8on11_device.h"
+#include "d3d8on11_trace.h"
+
+#include <float.h>
+#include <math.h>
+#include <string.h>
+
+#include "ff_vs.h"
+#include "ff_ps.h"
+
+namespace d3d8on11
+{
+
+template <typename T>
+static void SafeRelease(T*& p)
+{
+	if (p)
+	{
+		p->Release();
+		p = nullptr;
+	}
+}
+
+static inline float BitsFloat(DWORD d)
+{
+	float f;
+	memcpy(&f, &d, 4);
+	return f;
+}
+
+static inline void ColorToFloat4(D3DCOLOR c, float* out)
+{
+	out[0] = ((c >> 16) & 0xFF) / 255.0f;
+	out[1] = ((c >> 8) & 0xFF) / 255.0f;
+	out[2] = (c & 0xFF) / 255.0f;
+	out[3] = ((c >> 24) & 0xFF) / 255.0f;
+}
+
+static inline void Value4(const D3DCOLORVALUE& c, float* out)
+{
+	out[0] = c.r;
+	out[1] = c.g;
+	out[2] = c.b;
+	out[3] = c.a;
+}
+
+// Constant buffer layouts: must match shaders/ff.hlsl
+struct FFLightConstants
+{
+	float diffuse[4];
+	float specular[4];
+	float ambient[4];
+	float position[4];
+	float direction[4];
+	float atten[4];
+	float spot[4];
+};
+
+struct FFVSConstants
+{
+	float wvp[16];
+	float worldView[16];
+	float normalMatrix[16];
+	float texMatrix[8][16];
+	float rhwScale[4];
+	float pixelOffset[4];
+	float matDiffuse[4];
+	float matAmbient[4];
+	float matSpecular[4];
+	float matEmissive[4];
+	float globalAmbient[4];
+	float matPower[4];
+	UINT flags[4];
+	UINT texCoord[8][4];
+	UINT texDims[8];
+	FFLightConstants lights[8];
+};
+static_assert(sizeof(FFVSConstants) % 16 == 0, "constant buffer size");
+
+struct FFPSConstants
+{
+	UINT colorOp[8][4];
+	UINT alphaOp[8][4];
+	UINT stage[8][4];
+	float tfactor[4];
+	UINT flags[4];
+};
+static_assert(sizeof(FFPSConstants) % 16 == 0, "constant buffer size");
+
+enum : UINT
+{
+	VSF_RHW = 1,
+	VSF_LIGHTING = 2,
+	VSF_NORMALIZE = 4,
+	VSF_LOCALVIEWER = 8,
+	VSF_SPECULAR = 16,
+	VSF_COLORVERTEX = 32,
+	VSF_HAS_DIFFUSE = 64,
+	VSF_HAS_SPECULAR = 128,
+	PSF_SPECULAR_ADD = 1,
+	PSF_FLAT = 2,
+};
+
+static const UINT RING_VB_SIZE = 4 * 1024 * 1024;
+static const UINT RING_IB_SIZE = 1 * 1024 * 1024;
+
+// Slot 1 (per instance, so every vertex of a non-instanced draw reads element 0): normal 0, diffuse white,
+// specular black, texture coordinates 0. These are the D3D8 values for elements missing from the FVF.
+static const UINT DEFAULTS_NORMAL = 0;
+static const UINT DEFAULTS_DIFFUSE = 16;
+static const UINT DEFAULTS_SPECULAR = 20;
+static const UINT DEFAULTS_TEXCOORD = 24;
+static const UINT DEFAULTS_SIZE = 48;
+
+static void MatMul(const D3DMATRIX& a, const D3DMATRIX& b, D3DMATRIX& r)
+{
+	for (int i = 0; i < 4; ++i)
+		for (int j = 0; j < 4; ++j)
+			r.m[i][j] = a.m[i][0] * b.m[0][j] + a.m[i][1] * b.m[1][j] + a.m[i][2] * b.m[2][j] + a.m[i][3] * b.m[3][j];
+}
+
+// Inverse transpose of the upper 3x3 (row-vector convention: n' = n * N), as D3D transforms normals.
+static void NormalMatrix(const D3DMATRIX& m, float* out16)
+{
+	const double a = m._11, b = m._12, c = m._13;
+	const double d = m._21, e = m._22, f = m._23;
+	const double g = m._31, h = m._32, i = m._33;
+	const double c11 = e * i - f * h, c12 = -(d * i - f * g), c13 = d * h - e * g;
+	const double c21 = -(b * i - c * h), c22 = a * i - c * g, c23 = -(a * h - b * g);
+	const double c31 = b * f - c * e, c32 = -(a * f - c * d), c33 = a * e - b * d;
+	const double det = a * c11 + b * c12 + c * c13;
+	memset(out16, 0, 16 * sizeof(float));
+	if (fabs(det) < 1e-30)
+	{
+		out16[0] = m._11; out16[1] = m._12; out16[2] = m._13;
+		out16[4] = m._21; out16[5] = m._22; out16[6] = m._23;
+		out16[8] = m._31; out16[9] = m._32; out16[10] = m._33;
+	}
+	else
+	{
+		// (M^-1)^T = cofactor matrix / det
+		const double s = 1.0 / det;
+		out16[0] = (float)(c11 * s); out16[1] = (float)(c12 * s); out16[2] = (float)(c13 * s);
+		out16[4] = (float)(c21 * s); out16[5] = (float)(c22 * s); out16[6] = (float)(c23 * s);
+		out16[8] = (float)(c31 * s); out16[9] = (float)(c32 * s); out16[10] = (float)(c33 * s);
+	}
+	out16[15] = 1.0f;
+}
+
+static UINT VertexCount(D3DPRIMITIVETYPE type, UINT primitives)
+{
+	switch (type)
+	{
+	case D3DPT_POINTLIST: return primitives;
+	case D3DPT_LINELIST: return primitives * 2;
+	case D3DPT_LINESTRIP: return primitives + 1;
+	case D3DPT_TRIANGLELIST: return primitives * 3;
+	case D3DPT_TRIANGLESTRIP:
+	case D3DPT_TRIANGLEFAN: return primitives + 2;
+	default: return 0;
+	}
+}
+
+// D3DPRIMITIVETYPE values 1..5 equal D3D11_PRIMITIVE_TOPOLOGY POINTLIST..TRIANGLESTRIP; fans become lists.
+static D3D11_PRIMITIVE_TOPOLOGY Topology(D3DPRIMITIVETYPE type)
+{
+	return type == D3DPT_TRIANGLEFAN ? D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST : (D3D11_PRIMITIVE_TOPOLOGY)type;
+}
+
+static UINT TexCoordComponents(DWORD fvf, UINT set)
+{
+	switch ((fvf >> (16 + set * 2)) & 3)
+	{
+	case D3DFVF_TEXTUREFORMAT1: return 1;
+	case D3DFVF_TEXTUREFORMAT3: return 3;
+	case D3DFVF_TEXTUREFORMAT4: return 4;
+	default: return 2;
+	}
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Set-up and tear-down
+
+bool NativeDevice8::InitDrawing()
+{
+	m_drawReady = false;
+	if (FAILED(m_device->CreateVertexShader(g_ff_vs, sizeof(g_ff_vs), nullptr, &m_ffVS))
+		|| FAILED(m_device->CreatePixelShader(g_ff_ps, sizeof(g_ff_ps), nullptr, &m_ffPS)))
+	{
+		Log("D3D8on11: creating the fixed-function shaders failed; nothing will be drawn");
+		return false;
+	}
+
+	D3D11_BUFFER_DESC bd = {};
+	bd.Usage = D3D11_USAGE_DYNAMIC;
+	bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+	bd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+	bd.ByteWidth = sizeof(FFVSConstants);
+	if (FAILED(m_device->CreateBuffer(&bd, nullptr, &m_vsConstants11)))
+		return false;
+	bd.ByteWidth = sizeof(FFPSConstants);
+	if (FAILED(m_device->CreateBuffer(&bd, nullptr, &m_psConstants11)))
+		return false;
+
+	unsigned char defaults[DEFAULTS_SIZE] = {};
+	const DWORD white = 0xFFFFFFFF;
+	memcpy(defaults + DEFAULTS_DIFFUSE, &white, 4);
+	D3D11_BUFFER_DESC dd = {};
+	dd.Usage = D3D11_USAGE_IMMUTABLE;
+	dd.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+	dd.ByteWidth = DEFAULTS_SIZE;
+	D3D11_SUBRESOURCE_DATA init = { defaults, 0, 0 };
+	if (FAILED(m_device->CreateBuffer(&dd, &init, &m_vertexDefaults)))
+		return false;
+
+	m_ringVB.size = RING_VB_SIZE;
+	m_ringVB.bind = D3D11_BIND_VERTEX_BUFFER;
+	m_ringIB.size = RING_IB_SIZE;
+	m_ringIB.bind = D3D11_BIND_INDEX_BUFFER;
+	for (RingBuffer* r : { &m_ringVB, &m_ringIB })
+	{
+		D3D11_BUFFER_DESC rd = {};
+		rd.Usage = D3D11_USAGE_DYNAMIC;
+		rd.BindFlags = r->bind;
+		rd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+		rd.ByteWidth = r->size;
+		if (FAILED(m_device->CreateBuffer(&rd, nullptr, &r->buffer)))
+			return false;
+		r->pos = r->size;	// the first append discards
+	}
+
+	{
+		D3D11_SAMPLER_DESC sd = {};
+		sd.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
+		sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_WRAP;
+		sd.MaxAnisotropy = 1;
+		sd.ComparisonFunc = D3D11_COMPARISON_NEVER;
+		sd.MaxLOD = D3D11_FLOAT32_MAX;
+		if (FAILED(m_device->CreateSamplerState(&sd, &m_defaultSampler)))
+			return false;
+	}
+
+	m_vsShadow.assign(sizeof(FFVSConstants), 0);
+	m_psShadow.assign(sizeof(FFPSConstants), 0);
+	m_vsBuild.assign(sizeof(FFVSConstants), 0);
+	m_psBuild.assign(sizeof(FFPSConstants), 0);
+	m_vsShadow[0] ^= 1;	// force the first upload
+	m_psShadow[0] ^= 1;
+	InvalidateBoundState();
+	m_drawReady = true;
+	return true;
+}
+
+void NativeDevice8::ReleaseDrawing()
+{
+	if (m_context)
+		m_context->ClearState();
+	for (auto& it : m_inputLayouts)
+		SafeRelease(it.second);
+	m_inputLayouts.clear();
+	for (auto& it : m_blendStates)
+		SafeRelease(it.second);
+	m_blendStates.clear();
+	for (auto& it : m_depthStates)
+		SafeRelease(it.second);
+	m_depthStates.clear();
+	for (auto& it : m_rasterStates)
+		SafeRelease(it.second);
+	m_rasterStates.clear();
+	for (auto& it : m_samplers)
+		SafeRelease(it.second);
+	m_samplers.clear();
+	memset(m_lastSampler, 0, sizeof(m_lastSampler));
+	SafeRelease(m_ringVB.buffer);
+	SafeRelease(m_ringIB.buffer);
+	SafeRelease(m_vertexDefaults);
+	SafeRelease(m_vsConstants11);
+	SafeRelease(m_psConstants11);
+	SafeRelease(m_ffVS);
+	SafeRelease(m_ffPS);
+	SafeRelease(m_defaultSampler);
+	m_drawReady = false;
+	InvalidateBoundState();
+}
+
+void NativeDevice8::Skip(DrawSkip reason)
+{
+	++m_skips[reason];
+	++m_skippedDraws;
+}
+
+const D3DMATRIX& NativeDevice8::Transform(DWORD state) const
+{
+	static const D3DMATRIX identity = { { { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 } } };
+	auto it = m_transforms.find(state);
+	return it != m_transforms.end() ? it->second : identity;
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Unhandled render states: logged once, never silently ignored
+
+void NativeDevice8::NoteRenderState(DWORD state, DWORD value)
+{
+	char key[48];
+	switch (state)
+	{
+	// Consumed by the draw path
+	case D3DRS_ZENABLE:
+		if (value == D3DZB_USEW)
+			LogOnce("rs.ZENABLE.USEW", "D3DRS_ZENABLE = D3DZB_USEW is drawn as a z-buffer");
+		return;
+	case D3DRS_FILLMODE:
+		if (value == D3DFILL_POINT)
+			LogOnce("rs.FILLMODE.POINT", "D3DRS_FILLMODE = D3DFILL_POINT is drawn solid");
+		return;
+	case D3DRS_SHADEMODE:
+		if (value == D3DSHADE_PHONG)
+			LogOnce("rs.SHADEMODE.PHONG", "D3DRS_SHADEMODE = D3DSHADE_PHONG is drawn Gouraud");
+		return;
+	case D3DRS_ZWRITEENABLE: case D3DRS_ALPHATESTENABLE: case D3DRS_SRCBLEND: case D3DRS_DESTBLEND: case D3DRS_CULLMODE:
+	case D3DRS_ZFUNC: case D3DRS_ALPHAREF: case D3DRS_ALPHAFUNC: case D3DRS_ALPHABLENDENABLE: case D3DRS_SPECULARENABLE:
+	case D3DRS_STENCILENABLE: case D3DRS_STENCILFAIL: case D3DRS_STENCILZFAIL: case D3DRS_STENCILPASS: case D3DRS_STENCILFUNC:
+	case D3DRS_STENCILREF: case D3DRS_STENCILMASK: case D3DRS_STENCILWRITEMASK: case D3DRS_TEXTUREFACTOR: case D3DRS_LIGHTING:
+	case D3DRS_AMBIENT: case D3DRS_COLORVERTEX: case D3DRS_LOCALVIEWER: case D3DRS_NORMALIZENORMALS:
+	case D3DRS_DIFFUSEMATERIALSOURCE: case D3DRS_SPECULARMATERIALSOURCE: case D3DRS_AMBIENTMATERIALSOURCE:
+	case D3DRS_EMISSIVEMATERIALSOURCE: case D3DRS_MULTISAMPLEMASK: case D3DRS_COLORWRITEENABLE: case D3DRS_BLENDOP:
+	// No effect on what is drawn here (lines are 1 pixel, no patches, no dithering on 32-bit targets, D3D11 always clips,
+	// software vertex processing is the same as hardware here, MSAA follows the target). The fog states only matter
+	// with FOGENABLE, which is logged.
+	case D3DRS_LASTPIXEL: case D3DRS_DITHERENABLE: case D3DRS_CLIPPING: case D3DRS_SOFTWAREVERTEXPROCESSING:
+	case D3DRS_MULTISAMPLEANTIALIAS: case D3DRS_PATCHSEGMENTS: case D3DRS_PATCHEDGESTYLE: case D3DRS_DEBUGMONITORTOKEN:
+	case D3DRS_FOGCOLOR: case D3DRS_FOGTABLEMODE: case D3DRS_FOGSTART: case D3DRS_FOGEND: case D3DRS_FOGDENSITY:
+	case D3DRS_RANGEFOGENABLE: case D3DRS_FOGVERTEXMODE: case D3DRS_ZVISIBLE: case D3DRS_POINTSIZE: case D3DRS_POINTSIZE_MIN:
+	case D3DRS_POINTSIZE_MAX: case D3DRS_POINTSCALE_A: case D3DRS_POINTSCALE_B: case D3DRS_POINTSCALE_C: case D3DRS_TWEENFACTOR:
+	case D3DRS_POSITIONORDER: case D3DRS_NORMALORDER:
+		return;
+	default:
+		break;
+	}
+	// Everything else is not implemented yet (fog M5; ZBIAS, WRAPn, clip planes, point sprites M7; vertex blending,
+	// line patterns, edge antialiasing: never seen). Their D3D8 default is 0.
+	if (value == 0)
+		return;
+	snprintf(key, sizeof(key), "rs.%lu", (unsigned long)state);
+	LogOnce(key, "render state %lu = 0x%lX is not implemented yet (fog: M5; ZBIAS, WRAPn, clip planes, point sprites: M7)",
+		(unsigned long)state, (unsigned long)value);
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Input layouts
+
+ID3D11InputLayout* NativeDevice8::InputLayout(DWORD fvf)
+{
+	auto it = m_inputLayouts.find(fvf);
+	if (it != m_inputLayouts.end())
+		return it->second;
+
+	std::vector<D3D11_INPUT_ELEMENT_DESC> el;
+	auto add = [&](const char* semantic, UINT index, DXGI_FORMAT format, UINT slot, UINT offset)
+	{
+		D3D11_INPUT_ELEMENT_DESC d = {};
+		d.SemanticName = semantic;
+		d.SemanticIndex = index;
+		d.Format = format;
+		d.InputSlot = slot;
+		d.AlignedByteOffset = offset;
+		d.InputSlotClass = slot == 0 ? D3D11_INPUT_PER_VERTEX_DATA : D3D11_INPUT_PER_INSTANCE_DATA;
+		d.InstanceDataStepRate = slot == 0 ? 0 : 1;
+		el.push_back(d);
+	};
+
+	UINT offset = 0;
+	const DWORD position = fvf & D3DFVF_POSITION_MASK;
+	if (position == D3DFVF_XYZRHW)
+	{
+		add("POSITION", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 0);
+		offset = 16;
+	}
+	else
+	{
+		add("POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0);
+		offset = 12;
+		if (position >= D3DFVF_XYZB1 && position <= D3DFVF_XYZB5)
+		{
+			// Blend weights: WW3D skins on the CPU, so D3DRS_VERTEXBLEND is off and the weights are ignored, as in D3D8.
+			offset += 4 * ((position - D3DFVF_XYZRHW) / 2);	// XYZB1 (0x6) .. XYZB5 (0xE): 1..5 floats
+		}
+		else if (position != D3DFVF_XYZ)
+		{
+			char key[48];
+			snprintf(key, sizeof(key), "fvf.position.0x%lX", (unsigned long)fvf);
+			LogOnce(key, "FVF 0x%lX has no position this renderer understands; its draws are skipped", (unsigned long)fvf);
+			m_inputLayouts[fvf] = nullptr;
+			return nullptr;
+		}
+	}
+	if (fvf & D3DFVF_NORMAL)
+	{
+		add("NORMAL", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, offset);
+		offset += 12;
+	}
+	else
+	{
+		add("NORMAL", 0, DXGI_FORMAT_R32G32B32_FLOAT, 1, DEFAULTS_NORMAL);
+	}
+	if (fvf & D3DFVF_PSIZE)
+		offset += 4;	// point size: point sprites are M7
+	if (fvf & D3DFVF_DIFFUSE)
+	{
+		add("COLOR", 0, DXGI_FORMAT_B8G8R8A8_UNORM, 0, offset);
+		offset += 4;
+	}
+	else
+	{
+		add("COLOR", 0, DXGI_FORMAT_B8G8R8A8_UNORM, 1, DEFAULTS_DIFFUSE);
+	}
+	if (fvf & D3DFVF_SPECULAR)
+	{
+		add("COLOR", 1, DXGI_FORMAT_B8G8R8A8_UNORM, 0, offset);
+		offset += 4;
+	}
+	else
+	{
+		add("COLOR", 1, DXGI_FORMAT_B8G8R8A8_UNORM, 1, DEFAULTS_SPECULAR);
+	}
+	const UINT sets = (fvf & D3DFVF_TEXCOUNT_MASK) >> D3DFVF_TEXCOUNT_SHIFT;
+	static const DXGI_FORMAT formats[5] = { DXGI_FORMAT_UNKNOWN, DXGI_FORMAT_R32_FLOAT, DXGI_FORMAT_R32G32_FLOAT, DXGI_FORMAT_R32G32B32_FLOAT, DXGI_FORMAT_R32G32B32A32_FLOAT };
+	for (UINT s = 0; s < 8; ++s)
+	{
+		if (s < sets)
+		{
+			const UINT n = TexCoordComponents(fvf, s);
+			add("TEXCOORD", s, formats[n], 0, offset);
+			offset += n * 4;
+		}
+		else
+		{
+			add("TEXCOORD", s, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, DEFAULTS_TEXCOORD);
+		}
+	}
+
+	ID3D11InputLayout* layout = nullptr;
+	const HRESULT hr = m_device->CreateInputLayout(el.data(), (UINT)el.size(), g_ff_vs, sizeof(g_ff_vs), &layout);
+	if (FAILED(hr))
+	{
+		Log("D3D8on11: CreateInputLayout for FVF 0x%lX failed (hr 0x%08lX)", (unsigned long)fvf, (unsigned long)hr);
+		layout = nullptr;
+	}
+	else
+	{
+		char buf[64];
+		snprintf(buf, sizeof(buf), "0x%lX (%u bytes)", (unsigned long)fvf, offset);
+		TraceNote("draw", "inputlayout", buf);
+	}
+	m_inputLayouts[fvf] = layout;
+	return layout;
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Vertex stage constants
+
+void NativeDevice8::ApplyVertexConstants(DWORD fvf)
+{
+	FFVSConstants& c = *reinterpret_cast<FFVSConstants*>(m_vsBuild.data());
+	memset(&c, 0, sizeof(c));
+	const DWORD* rs = m_renderStates;
+	const bool rhw = (fvf & D3DFVF_POSITION_MASK) == D3DFVF_XYZRHW;
+
+	const D3DMATRIX& world = Transform(D3DTS_WORLD);
+	const D3DMATRIX& view = Transform(D3DTS_VIEW);
+	const D3DMATRIX& proj = Transform(D3DTS_PROJECTION);
+	D3DMATRIX worldView, wvp;
+	MatMul(world, view, worldView);
+	MatMul(worldView, proj, wvp);
+	memcpy(c.wvp, &wvp, 64);
+	memcpy(c.worldView, &worldView, 64);
+	NormalMatrix(worldView, c.normalMatrix);
+
+	const float vw = m_viewport.Width ? (float)m_viewport.Width : 1.0f;
+	const float vh = m_viewport.Height ? (float)m_viewport.Height : 1.0f;
+	c.rhwScale[0] = 2.0f / vw;
+	c.rhwScale[1] = -2.0f / vh;
+	c.rhwScale[2] = (float)m_viewport.X;
+	c.rhwScale[3] = (float)m_viewport.Y;
+	// D3D9 samples pixels at integer positions, D3D11 at +0.5: move everything half a pixel right and down.
+	c.pixelOffset[0] = 1.0f / vw;
+	c.pixelOffset[1] = -1.0f / vh;
+	c.pixelOffset[2] = m_viewport.MinZ;
+	c.pixelOffset[3] = m_viewport.MaxZ > m_viewport.MinZ ? 1.0f / (m_viewport.MaxZ - m_viewport.MinZ) : 1.0f;
+
+	UINT flags = 0;
+	if (rhw)
+		flags |= VSF_RHW;
+	if (rs[D3DRS_LIGHTING] && !rhw)
+		flags |= VSF_LIGHTING;
+	if (rs[D3DRS_NORMALIZENORMALS])
+		flags |= VSF_NORMALIZE;
+	if (rs[D3DRS_LOCALVIEWER])
+		flags |= VSF_LOCALVIEWER;
+	if (rs[D3DRS_SPECULARENABLE])
+		flags |= VSF_SPECULAR;
+	if (rs[D3DRS_COLORVERTEX])
+		flags |= VSF_COLORVERTEX;
+	if (fvf & D3DFVF_DIFFUSE)
+		flags |= VSF_HAS_DIFFUSE;
+	if (fvf & D3DFVF_SPECULAR)
+		flags |= VSF_HAS_SPECULAR;
+	c.flags[0] = flags;
+	c.flags[1] = (rs[D3DRS_DIFFUSEMATERIALSOURCE] & 3) | ((rs[D3DRS_AMBIENTMATERIALSOURCE] & 3) << 2)
+		| ((rs[D3DRS_SPECULARMATERIALSOURCE] & 3) << 4) | ((rs[D3DRS_EMISSIVEMATERIALSOURCE] & 3) << 6);
+
+	if (flags & VSF_LIGHTING)
+	{
+		Value4(m_material.Diffuse, c.matDiffuse);
+		Value4(m_material.Ambient, c.matAmbient);
+		Value4(m_material.Specular, c.matSpecular);
+		Value4(m_material.Emissive, c.matEmissive);
+		c.matPower[0] = m_material.Power;
+		ColorToFloat4(rs[D3DRS_AMBIENT], c.globalAmbient);
+		if (rs[D3DRS_SPECULARENABLE])
+			LogOnce("lighting.specular", "specular lighting (D3DRS_SPECULARENABLE with lighting) is implemented but not yet compared with D3D8 (M6)");
+
+		UINT count = 0;
+		for (const auto& e : m_lightEnables)
+		{
+			if (!e.second || count >= 8)
+				continue;
+			auto lit = m_lights.find(e.first);
+			if (lit == m_lights.end())
+				continue;
+			const D3DLIGHT8& l = lit->second;
+			FFLightConstants& o = c.lights[count++];
+			Value4(l.Diffuse, o.diffuse);
+			Value4(l.Specular, o.specular);
+			Value4(l.Ambient, o.ambient);
+			// Lights are given in world space; lighting is done in view space.
+			const float px = l.Position.x, py = l.Position.y, pz = l.Position.z;
+			o.position[0] = px * view._11 + py * view._21 + pz * view._31 + view._41;
+			o.position[1] = px * view._12 + py * view._22 + pz * view._32 + view._42;
+			o.position[2] = px * view._13 + py * view._23 + pz * view._33 + view._43;
+			o.position[3] = (float)l.Type;
+			float dx = l.Direction.x * view._11 + l.Direction.y * view._21 + l.Direction.z * view._31;
+			float dy = l.Direction.x * view._12 + l.Direction.y * view._22 + l.Direction.z * view._32;
+			float dz = l.Direction.x * view._13 + l.Direction.y * view._23 + l.Direction.z * view._33;
+			const float len = sqrtf(dx * dx + dy * dy + dz * dz);
+			if (len > 0.0f)
+			{
+				dx /= len;
+				dy /= len;
+				dz /= len;
+			}
+			o.direction[0] = dx;
+			o.direction[1] = dy;
+			o.direction[2] = dz;
+			o.direction[3] = l.Type == D3DLIGHT_DIRECTIONAL ? FLT_MAX : l.Range;
+			o.atten[0] = l.Attenuation0;
+			o.atten[1] = l.Attenuation1;
+			o.atten[2] = l.Attenuation2;
+			o.atten[3] = l.Falloff;
+			o.spot[0] = cosf(l.Theta * 0.5f);
+			o.spot[1] = cosf(l.Phi * 0.5f);
+			if (l.Type == D3DLIGHT_SPOT)
+				LogOnce("lighting.spot", "spot lights are implemented but not yet compared with D3D8 (M6)");
+		}
+		c.flags[2] = count;
+	}
+
+	// Texture coordinates: source set, texgen and transform per stage
+	const UINT sets = (fvf & D3DFVF_TEXCOUNT_MASK) >> D3DFVF_TEXCOUNT_SHIFT;
+	for (UINT s = 0; s < 8; ++s)
+		c.texDims[s] = s < sets ? TexCoordComponents(fvf, s) : 0;
+	for (UINT s = 0; s < 8; ++s)
+	{
+		const DWORD index = m_textureStageStates[s][D3DTSS_TEXCOORDINDEX];
+		const DWORD set = index & 0xFFFF;
+		UINT texgen = 0;
+		switch (index & 0xFFFF0000)
+		{
+		case D3DTSS_TCI_PASSTHRU: texgen = 0; break;
+		case D3DTSS_TCI_CAMERASPACENORMAL: texgen = 1; break;
+		case D3DTSS_TCI_CAMERASPACEPOSITION: texgen = 2; break;
+		case D3DTSS_TCI_CAMERASPACEREFLECTIONVECTOR: texgen = 3; break;
+		default:
+		{
+			char key[48];
+			snprintf(key, sizeof(key), "tss.texcoordindex.0x%lX", (unsigned long)(index & 0xFFFF0000));
+			LogOnce(key, "D3DTSS_TEXCOORDINDEX texgen 0x%lX is not implemented (pass-through used)", (unsigned long)(index & 0xFFFF0000));
+			break;
+		}
+		}
+		if (rhw && texgen != 0)
+			texgen = 0;	// no camera space for pre-transformed vertices
+		c.texCoord[s][0] = set < 8 ? set : 7;
+		c.texCoord[s][1] = texgen;
+		const DWORD ttf = m_textureStageStates[s][D3DTSS_TEXTURETRANSFORMFLAGS];
+		const DWORD count = ttf & 0xFF;
+		if (count >= D3DTTFF_COUNT1 && count <= D3DTTFF_COUNT4)
+		{
+			c.texCoord[s][2] = 1;
+			memcpy(c.texMatrix[s], &Transform(D3DTS_TEXTURE0 + s), 64);
+		}
+	}
+
+	if (memcmp(m_vsBuild.data(), m_vsShadow.data(), sizeof(FFVSConstants)) != 0)
+	{
+		D3D11_MAPPED_SUBRESOURCE mapped;
+		if (SUCCEEDED(m_context->Map(m_vsConstants11, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
+		{
+			memcpy(mapped.pData, m_vsBuild.data(), sizeof(FFVSConstants));
+			m_context->Unmap(m_vsConstants11, 0);
+			m_vsShadow.swap(m_vsBuild);
+		}
+	}
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Pixel stage: texture stages, textures, samplers, alpha test
+
+ID3D11SamplerState* NativeDevice8::Sampler(const SamplerKey& key)
+{
+	auto it = m_samplers.find(key);
+	if (it != m_samplers.end())
+		return it->second;
+
+	D3D11_SAMPLER_DESC sd = {};
+	const bool aniso = key.min == D3DTEXF_ANISOTROPIC || key.mag == D3DTEXF_ANISOTROPIC;
+	if (key.min > D3DTEXF_ANISOTROPIC || key.mag > D3DTEXF_ANISOTROPIC || key.mip > D3DTEXF_LINEAR)
+		LogOnce("sampler.filter", "texture filter beyond POINT/LINEAR/ANISOTROPIC (min %lu mag %lu mip %lu) is sampled linear",
+			(unsigned long)key.min, (unsigned long)key.mag, (unsigned long)key.mip);
+	const bool minLinear = key.min >= D3DTEXF_LINEAR;
+	const bool magLinear = key.mag >= D3DTEXF_LINEAR;
+	const bool mipLinear = key.mip >= D3DTEXF_LINEAR;
+	if (aniso)
+		sd.Filter = D3D11_FILTER_ANISOTROPIC;
+	else
+		sd.Filter = (D3D11_FILTER)((minLinear ? 0x10 : 0) | (magLinear ? 0x4 : 0) | (mipLinear ? 0x1 : 0));
+	D3D11_TEXTURE_ADDRESS_MODE* modes[3] = { &sd.AddressU, &sd.AddressV, &sd.AddressW };
+	for (int i = 0; i < 3; ++i)
+	{
+		// D3DTEXTUREADDRESS values 1..5 equal D3D11_TEXTURE_ADDRESS_MODE WRAP..MIRROR_ONCE
+		const DWORD a = key.address[i];
+		*modes[i] = (a >= D3DTADDRESS_WRAP && a <= D3DTADDRESS_MIRRORONCE) ? (D3D11_TEXTURE_ADDRESS_MODE)a : D3D11_TEXTURE_ADDRESS_WRAP;
+	}
+	float bias = BitsFloat(key.lodBias);
+	bias = bias < -16.0f ? -16.0f : (bias > 15.99f ? 15.99f : bias);
+	sd.MipLODBias = bias;
+	sd.MaxAnisotropy = key.anisotropy < 1 ? 1 : (key.anisotropy > 16 ? 16 : key.anisotropy);
+	sd.ComparisonFunc = D3D11_COMPARISON_NEVER;
+	ColorToFloat4(key.border, sd.BorderColor);
+	sd.MinLOD = (float)key.minLod;
+	// D3DTEXF_NONE as the mip filter samples only the most detailed level (D3DTSS_MAXMIPLEVEL / SetLOD)
+	sd.MaxLOD = key.mip == D3DTEXF_NONE ? (float)key.minLod : D3D11_FLOAT32_MAX;
+
+	ID3D11SamplerState* s = nullptr;
+	if (FAILED(m_device->CreateSamplerState(&sd, &s)))
+	{
+		Log("D3D8on11: CreateSamplerState failed");
+		s = nullptr;
+	}
+	m_samplers[key] = s;
+	return s;
+}
+
+void NativeDevice8::ApplyPixelState()
+{
+	FFPSConstants& c = *reinterpret_cast<FFPSConstants*>(m_psBuild.data());
+	memset(&c, 0, sizeof(c));
+	const DWORD* rs = m_renderStates;
+
+	UINT stages = 0;
+	while (stages < 8 && m_textureStageStates[stages][D3DTSS_COLOROP] != D3DTOP_DISABLE)
+		++stages;
+
+	ID3D11ShaderResourceView* srvs[8] = {};
+	ID3D11SamplerState* samplers[8] = {};
+	for (UINT s = 0; s < stages; ++s)
+	{
+		const DWORD* t = m_textureStageStates[s];
+		c.colorOp[s][0] = t[D3DTSS_COLOROP];
+		c.colorOp[s][1] = t[D3DTSS_COLORARG1];
+		c.colorOp[s][2] = t[D3DTSS_COLORARG2];
+		c.colorOp[s][3] = t[D3DTSS_COLORARG0];
+		c.alphaOp[s][0] = t[D3DTSS_ALPHAOP];
+		c.alphaOp[s][1] = t[D3DTSS_ALPHAARG1];
+		c.alphaOp[s][2] = t[D3DTSS_ALPHAARG2];
+		c.alphaOp[s][3] = t[D3DTSS_ALPHAARG0];
+		c.stage[s][0] = t[D3DTSS_RESULTARG] == D3DTA_TEMP ? D3DTA_TEMP : D3DTA_CURRENT;
+		for (DWORD op : { t[D3DTSS_COLOROP], t[D3DTSS_ALPHAOP] })
+		{
+			if (op == D3DTOP_PREMODULATE || op == D3DTOP_BUMPENVMAP || op == D3DTOP_BUMPENVMAPLUMINANCE || op > D3DTOP_LERP || op == 0)
+			{
+				char key[32];
+				snprintf(key, sizeof(key), "tss.op.%lu", (unsigned long)op);
+				LogOnce(key, "texture stage operation %lu is not implemented yet (bump mapping: M5); treated as SELECTARG1", (unsigned long)op);
+			}
+		}
+		const DWORD ttf = t[D3DTSS_TEXTURETRANSFORMFLAGS];
+		if (ttf & D3DTTFF_PROJECTED)
+		{
+			const DWORD count = ttf & 0xFF;
+			c.stage[s][2] = (count >= 2 && count <= 4) ? count : 0;
+			LogOnce("tss.projected", "D3DTTFF_PROJECTED is implemented but not yet compared with D3D8 (M5)");
+		}
+
+		IDirect3DBaseTexture8* tex = m_textures[s];
+		if (!tex)
+			continue;
+		if (tex->GetType() != D3DRTYPE_TEXTURE)
+		{
+			LogOnce("texture.cube", "cube (or volume) textures are not sampled yet (M5); the stage reads white");
+			continue;
+		}
+		GpuTexture* gpu = GetGpuTexture(tex);
+		ID3D11ShaderResourceView* srv = gpu ? gpu->SRV() : nullptr;
+		if (!srv)
+		{
+			LogOnce("texture.nosrv", "a texture without a D3D11 copy (format %s, pool %d) is bound; the stage reads white",
+				gpu ? FormatName(gpu->Format()) : "?", gpu ? (int)gpu->Pool() : -1);
+			continue;
+		}
+		srvs[s] = srv;
+		c.stage[s][1] = 1;
+
+		SamplerKey key;
+		memset(&key, 0, sizeof(key));
+		key.address[0] = t[D3DTSS_ADDRESSU];
+		key.address[1] = t[D3DTSS_ADDRESSV];
+		key.address[2] = t[D3DTSS_ADDRESSW];
+		key.mag = t[D3DTSS_MAGFILTER];
+		key.min = t[D3DTSS_MINFILTER];
+		key.mip = t[D3DTSS_MIPFILTER];
+		key.anisotropy = t[D3DTSS_MAXANISOTROPY];
+		const DWORD lod = tex->GetLOD();	// IDirect3DBaseTexture8::SetLOD (known gap G5)
+		const DWORD maxMip = t[D3DTSS_MAXMIPLEVEL];
+		DWORD minLod = lod > maxMip ? lod : maxMip;
+		if (gpu->Levels() > 0 && minLod > gpu->Levels() - 1)
+			minLod = gpu->Levels() - 1;
+		key.minLod = minLod;
+		key.lodBias = t[D3DTSS_MIPMAPLODBIAS];
+		key.border = t[D3DTSS_BORDERCOLOR];
+		if (!m_lastSampler[s] || !(m_lastSamplerKey[s] == key))
+		{
+			m_lastSamplerKey[s] = key;
+			m_lastSampler[s] = Sampler(key);
+		}
+		samplers[s] = m_lastSampler[s];
+	}
+
+	ColorToFloat4(rs[D3DRS_TEXTUREFACTOR], c.tfactor);
+	c.flags[0] = stages;
+	if (rs[D3DRS_ALPHATESTENABLE] && rs[D3DRS_ALPHAFUNC] != D3DCMP_ALWAYS)
+		c.flags[1] = rs[D3DRS_ALPHAFUNC] >= D3DCMP_NEVER && rs[D3DRS_ALPHAFUNC] <= D3DCMP_ALWAYS ? rs[D3DRS_ALPHAFUNC] : 0;
+	c.flags[2] = rs[D3DRS_ALPHAREF] & 0xFF;
+	c.flags[3] = (rs[D3DRS_SPECULARENABLE] ? PSF_SPECULAR_ADD : 0) | (rs[D3DRS_SHADEMODE] == D3DSHADE_FLAT ? PSF_FLAT : 0);
+	if (rs[D3DRS_FOGENABLE])
+		LogOnce("rs.FOGENABLE", "fog (D3DRS_FOGENABLE) is not implemented yet (M5); drawn without fog");
+
+	if (memcmp(m_psBuild.data(), m_psShadow.data(), sizeof(FFPSConstants)) != 0)
+	{
+		D3D11_MAPPED_SUBRESOURCE mapped;
+		if (SUCCEEDED(m_context->Map(m_psConstants11, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
+		{
+			memcpy(mapped.pData, m_psBuild.data(), sizeof(FFPSConstants));
+			m_context->Unmap(m_psConstants11, 0);
+			m_psShadow.swap(m_psBuild);
+		}
+	}
+
+	for (UINT s = 0; s < stages; ++s)
+	{
+		if (srvs[s] && (!m_bound.valid || m_bound.srv[s] != srvs[s]))
+		{
+			m_context->PSSetShaderResources(s, 1, &srvs[s]);
+			m_bound.srv[s] = srvs[s];
+		}
+		if (samplers[s] && (!m_bound.valid || m_bound.sampler[s] != samplers[s]))
+		{
+			m_context->PSSetSamplers(s, 1, &samplers[s]);
+			m_bound.sampler[s] = samplers[s];
+		}
+	}
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Output merger and rasteriser
+
+static D3D11_BLEND AlphaBlendFactor(D3D11_BLEND b)
+{
+	// D3D11 has no colour factors for the alpha channel; D3D8 uses the alpha of the same operand there.
+	switch (b)
+	{
+	case D3D11_BLEND_SRC_COLOR: return D3D11_BLEND_SRC_ALPHA;
+	case D3D11_BLEND_INV_SRC_COLOR: return D3D11_BLEND_INV_SRC_ALPHA;
+	case D3D11_BLEND_DEST_COLOR: return D3D11_BLEND_DEST_ALPHA;
+	case D3D11_BLEND_INV_DEST_COLOR: return D3D11_BLEND_INV_DEST_ALPHA;
+	default: return b;
+	}
+}
+
+static D3D11_BLEND BlendFactor(DWORD b)
+{
+	// D3DBLEND values 1..11 equal D3D11_BLEND ZERO..SRC_ALPHA_SAT
+	if (b >= D3DBLEND_ZERO && b <= D3DBLEND_SRCALPHASAT)
+		return (D3D11_BLEND)b;
+	return D3D11_BLEND_ONE;
+}
+
+void NativeDevice8::ApplyOutputState()
+{
+	const DWORD* rs = m_renderStates;
+
+	// Blend
+	DWORD src = rs[D3DRS_SRCBLEND], dst = rs[D3DRS_DESTBLEND];
+	if (src == D3DBLEND_BOTHSRCALPHA)
+	{
+		src = D3DBLEND_SRCALPHA;
+		dst = D3DBLEND_INVSRCALPHA;
+	}
+	else if (src == D3DBLEND_BOTHINVSRCALPHA)
+	{
+		src = D3DBLEND_INVSRCALPHA;
+		dst = D3DBLEND_SRCALPHA;
+	}
+	if (src > D3DBLEND_BOTHINVSRCALPHA || dst > D3DBLEND_SRCALPHASAT || src == 0 || dst == 0)
+		LogOnce("rs.blendfactor", "blend factors %lu / %lu are not D3D8 values; drawn with ONE", (unsigned long)src, (unsigned long)dst);
+	const DWORD op = (rs[D3DRS_BLENDOP] >= D3DBLENDOP_ADD && rs[D3DRS_BLENDOP] <= D3DBLENDOP_MAX) ? rs[D3DRS_BLENDOP] : D3DBLENDOP_ADD;
+	DWORD writeMask = rs[D3DRS_COLORWRITEENABLE] & 0xF;
+	if (m_pp.BackBufferFormat == D3DFMT_X8R8G8B8)
+		writeMask &= 0x7;	// an X8 back buffer has no alpha: keep it at 1 (the clear writes 1), as D3D8 reads it
+	const bool blend = rs[D3DRS_ALPHABLENDENABLE] != 0;
+	const unsigned long long blendKey = (blend ? 1ull : 0ull) | ((unsigned long long)(src & 0xF) << 1) | ((unsigned long long)(dst & 0xF) << 5)
+		| ((unsigned long long)op << 9) | ((unsigned long long)writeMask << 12);
+	ID3D11BlendState* bs = nullptr;
+	auto bit = m_blendStates.find(blendKey);
+	if (bit != m_blendStates.end())
+	{
+		bs = bit->second;
+	}
+	else
+	{
+		D3D11_BLEND_DESC bd = {};
+		D3D11_RENDER_TARGET_BLEND_DESC& t = bd.RenderTarget[0];
+		t.BlendEnable = blend ? TRUE : FALSE;
+		t.SrcBlend = BlendFactor(src);
+		t.DestBlend = BlendFactor(dst);
+		t.BlendOp = (D3D11_BLEND_OP)op;	// D3DBLENDOP 1..5 equal D3D11_BLEND_OP ADD..MAX
+		t.SrcBlendAlpha = AlphaBlendFactor(t.SrcBlend);
+		t.DestBlendAlpha = AlphaBlendFactor(t.DestBlend);
+		t.BlendOpAlpha = t.BlendOp;
+		t.RenderTargetWriteMask = (UINT8)writeMask;	// D3DCOLORWRITEENABLE bits equal D3D11_COLOR_WRITE_ENABLE bits
+		if (FAILED(m_device->CreateBlendState(&bd, &bs)))
+		{
+			Log("D3D8on11: CreateBlendState failed (key 0x%llX)", blendKey);
+			bs = nullptr;
+		}
+		m_blendStates[blendKey] = bs;
+	}
+	const UINT sampleMask = rs[D3DRS_MULTISAMPLEMASK];
+	if (!m_bound.valid || m_bound.blend != bs || m_bound.sampleMask != sampleMask)
+	{
+		m_context->OMSetBlendState(bs, nullptr, sampleMask);
+		m_bound.blend = bs;
+		m_bound.sampleMask = sampleMask;
+	}
+
+	// Depth and stencil (D3DCMPFUNC and D3DSTENCILOP values equal the D3D11 ones)
+	const bool depthBound = m_depthStencil == m_autoDepth && m_sceneDSV != nullptr;
+	if (m_depthStencil && m_depthStencil != m_autoDepth)
+		LogOnce("depth.surface", "a depth surface other than the automatic one is bound; drawn without depth (M9)");
+	const bool zEnable = depthBound && rs[D3DRS_ZENABLE] != D3DZB_FALSE;
+	const bool stencil = depthBound && rs[D3DRS_STENCILENABLE] != 0;
+	auto cmp = [](DWORD f) { return (f >= D3DCMP_NEVER && f <= D3DCMP_ALWAYS) ? f : (DWORD)D3DCMP_ALWAYS; };
+	auto sop = [](DWORD o) { return (o >= D3DSTENCILOP_KEEP && o <= D3DSTENCILOP_DECR) ? o : (DWORD)D3DSTENCILOP_KEEP; };
+	unsigned long long depthKey = (zEnable ? 1ull : 0ull) | ((rs[D3DRS_ZWRITEENABLE] ? 1ull : 0ull) << 1) | ((unsigned long long)cmp(rs[D3DRS_ZFUNC]) << 2);
+	if (stencil)
+	{
+		depthKey |= 1ull << 6;
+		depthKey |= (unsigned long long)sop(rs[D3DRS_STENCILFAIL]) << 7;
+		depthKey |= (unsigned long long)sop(rs[D3DRS_STENCILZFAIL]) << 11;
+		depthKey |= (unsigned long long)sop(rs[D3DRS_STENCILPASS]) << 15;
+		depthKey |= (unsigned long long)cmp(rs[D3DRS_STENCILFUNC]) << 19;
+		depthKey |= (unsigned long long)(rs[D3DRS_STENCILMASK] & 0xFF) << 23;
+		depthKey |= (unsigned long long)(rs[D3DRS_STENCILWRITEMASK] & 0xFF) << 31;
+	}
+	ID3D11DepthStencilState* ds = nullptr;
+	auto dit = m_depthStates.find(depthKey);
+	if (dit != m_depthStates.end())
+	{
+		ds = dit->second;
+	}
+	else
+	{
+		D3D11_DEPTH_STENCIL_DESC dd = {};
+		dd.DepthEnable = zEnable ? TRUE : FALSE;
+		dd.DepthWriteMask = rs[D3DRS_ZWRITEENABLE] ? D3D11_DEPTH_WRITE_MASK_ALL : D3D11_DEPTH_WRITE_MASK_ZERO;
+		dd.DepthFunc = (D3D11_COMPARISON_FUNC)cmp(rs[D3DRS_ZFUNC]);
+		dd.StencilEnable = stencil ? TRUE : FALSE;
+		dd.StencilReadMask = (UINT8)(rs[D3DRS_STENCILMASK] & 0xFF);
+		dd.StencilWriteMask = (UINT8)(rs[D3DRS_STENCILWRITEMASK] & 0xFF);
+		dd.FrontFace.StencilFailOp = (D3D11_STENCIL_OP)sop(rs[D3DRS_STENCILFAIL]);
+		dd.FrontFace.StencilDepthFailOp = (D3D11_STENCIL_OP)sop(rs[D3DRS_STENCILZFAIL]);
+		dd.FrontFace.StencilPassOp = (D3D11_STENCIL_OP)sop(rs[D3DRS_STENCILPASS]);
+		dd.FrontFace.StencilFunc = (D3D11_COMPARISON_FUNC)cmp(rs[D3DRS_STENCILFUNC]);
+		dd.BackFace = dd.FrontFace;	// D3D8 has one-sided stencil
+		if (FAILED(m_device->CreateDepthStencilState(&dd, &ds)))
+		{
+			Log("D3D8on11: CreateDepthStencilState failed (key 0x%llX)", depthKey);
+			ds = nullptr;
+		}
+		m_depthStates[depthKey] = ds;
+	}
+	const UINT stencilRef = rs[D3DRS_STENCILREF] & 0xFF;
+	if (!m_bound.valid || m_bound.depth != ds || m_bound.stencilRef != stencilRef)
+	{
+		m_context->OMSetDepthStencilState(ds, stencilRef);
+		m_bound.depth = ds;
+		m_bound.stencilRef = stencilRef;
+	}
+	if (!m_bound.valid || m_bound.depthBound != depthBound)
+	{
+		m_context->OMSetRenderTargets(1, &m_sceneRTV, depthBound ? m_sceneDSV : nullptr);
+		m_bound.depthBound = depthBound;
+	}
+
+	// Rasteriser: D3DCULL_CCW culls counter-clockwise triangles, D3D11's default front face is clockwise.
+	const DWORD cull = rs[D3DRS_CULLMODE];
+	const DWORD fill = rs[D3DRS_FILLMODE] == D3DFILL_WIREFRAME ? 1u : 0u;
+	const unsigned long long rasterKey = (cull & 3) | (fill << 2);
+	ID3D11RasterizerState* rasterState = nullptr;
+	auto rit = m_rasterStates.find(rasterKey);
+	if (rit != m_rasterStates.end())
+	{
+		rasterState = rit->second;
+	}
+	else
+	{
+		D3D11_RASTERIZER_DESC rd = {};
+		rd.FillMode = fill ? D3D11_FILL_WIREFRAME : D3D11_FILL_SOLID;
+		rd.CullMode = cull == D3DCULL_CW ? D3D11_CULL_FRONT : (cull == D3DCULL_CCW ? D3D11_CULL_BACK : D3D11_CULL_NONE);
+		rd.FrontCounterClockwise = FALSE;
+		rd.DepthClipEnable = TRUE;
+		rd.MultisampleEnable = TRUE;
+		if (FAILED(m_device->CreateRasterizerState(&rd, &rasterState)))
+		{
+			Log("D3D8on11: CreateRasterizerState failed");
+			rasterState = nullptr;
+		}
+		m_rasterStates[rasterKey] = rasterState;
+	}
+	if (!m_bound.valid || m_bound.raster != rasterState)
+	{
+		m_context->RSSetState(rasterState);
+		m_bound.raster = rasterState;
+	}
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Draw preparation
+
+bool NativeDevice8::PrepareDraw(D3DPRIMITIVETYPE type, UINT primitiveCount)
+{
+	if (!m_drawReady || primitiveCount == 0 || VertexCount(type, primitiveCount) == 0)
+	{
+		Skip(SKIP_NOT_READY);
+		return false;
+	}
+	if (m_renderTarget != m_backBuffer)
+	{
+		LogOnce("draw.rendertarget", "drawing into a render target other than the back buffer is not implemented yet (M9); those draws are skipped");
+		Skip(SKIP_RENDER_TARGET);
+		return false;
+	}
+	const DWORD fvf = m_vertexShader;
+	if (fvf & 1)
+	{
+		// Programmable vertex shader (odd handles): the legacy shader registry is M8.
+		char key[48];
+		snprintf(key, sizeof(key), "draw.vertexshader.%lu", (unsigned long)fvf);
+		auto it = m_vertexShaderFunctions.find(fvf);
+		const unsigned long long hash = it != m_vertexShaderFunctions.end() ? HashShaderTokens(it->second.data(), nullptr) : 0;
+		LogOnce(key, "vertex shader %016llX (handle %lu) is not implemented yet (M8); its draws are skipped", hash, (unsigned long)fvf);
+		Skip(SKIP_VERTEX_SHADER);
+		return false;
+	}
+	if (m_pixelShader)
+	{
+		char key[48];
+		snprintf(key, sizeof(key), "draw.pixelshader.%lu", (unsigned long)m_pixelShader);
+		auto it = m_pixelShaderFunctions.find(m_pixelShader);
+		const unsigned long long hash = it != m_pixelShaderFunctions.end() ? HashShaderTokens(it->second.data(), nullptr) : 0;
+		LogOnce(key, "pixel shader %016llX (handle %lu) is not implemented yet (M8); drawn with the fixed-function texture stages",
+			hash, (unsigned long)m_pixelShader);
+		++m_pixelShaderFallbackDraws;
+	}
+	if (m_viewport.Width == 0 || m_viewport.Height == 0)
+	{
+		Skip(SKIP_VIEWPORT);
+		return false;
+	}
+	ID3D11InputLayout* layout = InputLayout(fvf);
+	if (!layout)
+	{
+		Skip(SKIP_NOT_READY);
+		return false;
+	}
+
+	if (!m_bound.valid)
+	{
+		m_context->VSSetShader(m_ffVS, nullptr, 0);
+		m_context->PSSetShader(m_ffPS, nullptr, 0);
+		m_context->VSSetConstantBuffers(0, 1, &m_vsConstants11);
+		m_context->PSSetConstantBuffers(0, 1, &m_psConstants11);
+		const UINT stride = DEFAULTS_SIZE, offset = 0;
+		m_context->IASetVertexBuffers(1, 1, &m_vertexDefaults, &stride, &offset);
+		m_bound.vb = nullptr;	// stream 0 and the index buffer are bound by the draw call after this
+		m_bound.ib = nullptr;
+		// Every sampler slot the shader declares gets a sampler (the debug layer warns about empty slots); the stages
+		// in use replace theirs below. Texture slots of unused stages are never sampled.
+		ID3D11SamplerState* samplers[8];
+		for (int i = 0; i < 8; ++i)
+		{
+			samplers[i] = m_defaultSampler;
+			m_bound.sampler[i] = m_defaultSampler;
+			m_bound.srv[i] = nullptr;
+		}
+		m_context->PSSetSamplers(0, 8, samplers);
+	}
+	if (!m_bound.valid || m_bound.layout != layout)
+	{
+		m_context->IASetInputLayout(layout);
+		m_bound.layout = layout;
+	}
+	SetTopology(Topology(type));
+
+	D3D11_VIEWPORT vp;
+	vp.TopLeftX = (float)m_viewport.X;
+	vp.TopLeftY = (float)m_viewport.Y;
+	vp.Width = (float)m_viewport.Width;
+	vp.Height = (float)m_viewport.Height;
+	vp.MinDepth = m_viewport.MinZ < 0.0f ? 0.0f : (m_viewport.MinZ > 1.0f ? 1.0f : m_viewport.MinZ);
+	vp.MaxDepth = m_viewport.MaxZ < vp.MinDepth ? vp.MinDepth : (m_viewport.MaxZ > 1.0f ? 1.0f : m_viewport.MaxZ);
+	if (!m_bound.valid || memcmp(&vp, &m_bound.viewport, sizeof(vp)) != 0)
+	{
+		m_context->RSSetViewports(1, &vp);
+		m_bound.viewport = vp;
+	}
+
+	ApplyVertexConstants(fvf);
+	ApplyOutputState();
+	ApplyPixelState();
+	m_bound.valid = true;
+	++m_draws;
+	return true;
+}
+
+void NativeDevice8::SetTopology(D3D11_PRIMITIVE_TOPOLOGY topology)
+{
+	if (!m_bound.valid || m_bound.topology != topology)
+	{
+		m_context->IASetPrimitiveTopology(topology);
+		m_bound.topology = topology;
+	}
+}
+
+void NativeDevice8::BindVertexBuffer(ID3D11Buffer* vb, UINT stride, UINT offset)
+{
+	// The cache compares pointers: safe, because the context holds a reference to what is bound.
+	if (m_bound.vb != vb || m_bound.vbStride != stride || m_bound.vbOffset != offset)
+	{
+		m_context->IASetVertexBuffers(0, 1, &vb, &stride, &offset);
+		m_bound.vb = vb;
+		m_bound.vbStride = stride;
+		m_bound.vbOffset = offset;
+	}
+}
+
+void NativeDevice8::BindIndexBuffer(ID3D11Buffer* ib, DXGI_FORMAT format, UINT offset)
+{
+	if (m_bound.ib != ib || m_bound.ibFormat != format || m_bound.ibOffset != offset)
+	{
+		m_context->IASetIndexBuffer(ib, format, offset);
+		m_bound.ib = ib;
+		m_bound.ibFormat = format;
+		m_bound.ibOffset = offset;
+	}
+}
+
+bool NativeDevice8::RingAppend(RingBuffer& ring, const void* data, UINT bytes, UINT align, UINT& offset)
+{
+	if (!ring.buffer || bytes == 0)
+		return false;
+	if (bytes > ring.size)
+	{
+		// Grow (power of two above the request)
+		UINT size = ring.size;
+		while (size < bytes)
+			size *= 2;
+		D3D11_BUFFER_DESC rd = {};
+		rd.Usage = D3D11_USAGE_DYNAMIC;
+		rd.BindFlags = ring.bind;
+		rd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+		rd.ByteWidth = size;
+		ID3D11Buffer* b = nullptr;
+		if (FAILED(m_device->CreateBuffer(&rd, nullptr, &b)))
+			return false;
+		if (m_bound.vb == ring.buffer)
+			m_bound.vb = nullptr;
+		if (m_bound.ib == ring.buffer)
+			m_bound.ib = nullptr;
+		SafeRelease(ring.buffer);
+		ring.buffer = b;
+		ring.size = size;
+		ring.pos = size;
+		Log("D3D8on11: ring buffer grown to %u bytes", size);
+	}
+	UINT pos = (ring.pos + align - 1) / align * align;
+	D3D11_MAP mode = D3D11_MAP_WRITE_NO_OVERWRITE;
+	if (pos + bytes > ring.size)
+	{
+		pos = 0;
+		mode = D3D11_MAP_WRITE_DISCARD;
+	}
+	D3D11_MAPPED_SUBRESOURCE mapped;
+	if (FAILED(m_context->Map(ring.buffer, 0, mode, 0, &mapped)))
+	{
+		LogOnce("ring.map", "Map of a ring buffer failed; the draw is skipped");
+		return false;
+	}
+	memcpy((unsigned char*)mapped.pData + pos, data, bytes);
+	m_context->Unmap(ring.buffer, 0);
+	ring.pos = pos + bytes;
+	offset = pos;
+	return true;
+}
+
+bool NativeDevice8::DrawFan(UINT primitiveCount, const void* indices, bool index32, UINT firstVertex, INT baseVertex)
+{
+	// D3D11 has no triangle fans: (0, i + 1, i + 2) as a list. indices == null: non-indexed, vertices from firstVertex.
+	const UINT count = primitiveCount * 3;
+	const UINT size = index32 ? 4 : 2;
+	m_fanScratch.resize((size_t)count * size);
+	for (UINT i = 0; i < primitiveCount; ++i)
+	{
+		UINT v[3];
+		if (indices)
+		{
+			for (int k = 0; k < 3; ++k)
+			{
+				const UINT src = k == 0 ? 0 : i + k;
+				v[k] = index32 ? static_cast<const UINT*>(indices)[src] : static_cast<const WORD*>(indices)[src];
+			}
+		}
+		else
+		{
+			v[0] = firstVertex;
+			v[1] = firstVertex + i + 1;
+			v[2] = firstVertex + i + 2;
+		}
+		for (int k = 0; k < 3; ++k)
+		{
+			if (index32)
+				reinterpret_cast<UINT*>(m_fanScratch.data())[i * 3 + k] = v[k];
+			else
+				reinterpret_cast<WORD*>(m_fanScratch.data())[i * 3 + k] = (WORD)v[k];
+		}
+	}
+	UINT offset = 0;
+	if (!RingAppend(m_ringIB, m_fanScratch.data(), count * size, 4, offset))
+		return false;
+	BindIndexBuffer(m_ringIB.buffer, index32 ? DXGI_FORMAT_R32_UINT : DXGI_FORMAT_R16_UINT, 0);
+	m_context->DrawIndexed(count, offset / size, baseVertex);
+	return true;
+}
+
+// ---------------------------------------------------------------------------------------------------
+// IDirect3DDevice8 draw calls
+
+HRESULT NativeDevice8::DrawPrimitive(D3DPRIMITIVETYPE PrimitiveType, UINT StartVertex, UINT PrimitiveCount)
+{
+	TraceCall(M_Dev_DrawPrimitive);
+	TraceDraw(M_Dev_DrawPrimitive, PrimitiveType, PrimitiveCount);
+	VertexBuffer8* vb = static_cast<VertexBuffer8*>(m_streams[0]);
+	if (!vb || !vb->Gpu().Buffer())
+	{
+		Skip(SKIP_NO_STREAM);
+		return D3D_OK;
+	}
+	if (!PrepareDraw(PrimitiveType, PrimitiveCount))
+		return D3D_OK;
+	BindVertexBuffer(vb->Gpu().Buffer(), m_streamStrides[0], 0);
+	if (PrimitiveType == D3DPT_TRIANGLEFAN)
+	{
+		const bool index32 = StartVertex + PrimitiveCount + 2 > 0xFFFF;
+		DrawFan(PrimitiveCount, nullptr, index32, StartVertex, 0);
+	}
+	else
+	{
+		m_context->Draw(VertexCount(PrimitiveType, PrimitiveCount), StartVertex);
+	}
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::DrawIndexedPrimitive(D3DPRIMITIVETYPE PrimitiveType, UINT minIndex, UINT NumVertices, UINT startIndex, UINT primCount)
+{
+	TraceCall(M_Dev_DrawIndexedPrimitive);
+	TraceDraw(M_Dev_DrawIndexedPrimitive, PrimitiveType, primCount);
+	VertexBuffer8* vb = static_cast<VertexBuffer8*>(m_streams[0]);
+	IndexBuffer8* ib = static_cast<IndexBuffer8*>(m_indices);
+	if (!vb || !vb->Gpu().Buffer())
+	{
+		Skip(SKIP_NO_STREAM);
+		return D3D_OK;
+	}
+	if (!ib || !ib->Gpu().Buffer())
+	{
+		Skip(SKIP_NO_INDICES);
+		return D3D_OK;
+	}
+	if (!PrepareDraw(PrimitiveType, primCount))
+		return D3D_OK;
+	BindVertexBuffer(vb->Gpu().Buffer(), m_streamStrides[0], 0);
+	const bool index32 = ib->Format() == D3DFMT_INDEX32;
+	if (PrimitiveType == D3DPT_TRIANGLEFAN)
+	{
+		const std::vector<unsigned char>& data = ib->Gpu().Data();
+		const size_t first = (size_t)startIndex * (index32 ? 4 : 2);
+		if (first + (size_t)(primCount + 2) * (index32 ? 4 : 2) <= data.size())
+			DrawFan(primCount, data.data() + first, index32, 0, (INT)m_baseVertexIndex);
+		return D3D_OK;
+	}
+	BindIndexBuffer(ib->Gpu().Buffer(), index32 ? DXGI_FORMAT_R32_UINT : DXGI_FORMAT_R16_UINT, 0);
+	m_context->DrawIndexed(VertexCount(PrimitiveType, primCount), startIndex, (INT)m_baseVertexIndex);
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::DrawPrimitiveUP(D3DPRIMITIVETYPE PrimitiveType, UINT PrimitiveCount, CONST void* pVertexStreamZeroData, UINT VertexStreamZeroStride)
+{
+	TraceCall(M_Dev_DrawPrimitiveUP);
+	TraceDraw(M_Dev_DrawPrimitiveUP, PrimitiveType, PrimitiveCount);
+	const UINT vertices = VertexCount(PrimitiveType, PrimitiveCount);
+	if (pVertexStreamZeroData && VertexStreamZeroStride && vertices && PrepareDraw(PrimitiveType, PrimitiveCount))
+	{
+		UINT offset = 0;
+		if (RingAppend(m_ringVB, pVertexStreamZeroData, vertices * VertexStreamZeroStride, 16, offset))
+		{
+			BindVertexBuffer(m_ringVB.buffer, VertexStreamZeroStride, offset);
+			if (PrimitiveType == D3DPT_TRIANGLEFAN)
+				DrawFan(PrimitiveCount, nullptr, vertices > 0xFFFF, 0, 0);
+			else
+				m_context->Draw(vertices, 0);
+		}
+	}
+	// D3D8: DrawPrimitiveUP leaves stream 0 unset
+	SafeRelease(m_streams[0]);
+	m_streamStrides[0] = 0;
+	return D3D_OK;
+}
+
+HRESULT NativeDevice8::DrawIndexedPrimitiveUP(D3DPRIMITIVETYPE PrimitiveType, UINT MinVertexIndex, UINT NumVertexIndices, UINT PrimitiveCount, CONST void* pIndexData, D3DFORMAT IndexDataFormat, CONST void* pVertexStreamZeroData, UINT VertexStreamZeroStride)
+{
+	TraceCall(M_Dev_DrawIndexedPrimitiveUP);
+	TraceDraw(M_Dev_DrawIndexedPrimitiveUP, PrimitiveType, PrimitiveCount);
+	const UINT indices = VertexCount(PrimitiveType, PrimitiveCount);
+	const bool index32 = IndexDataFormat == D3DFMT_INDEX32;
+	if (pIndexData && pVertexStreamZeroData && VertexStreamZeroStride && indices && PrepareDraw(PrimitiveType, PrimitiveCount))
+	{
+		UINT vbOffset = 0;
+		const UINT vertexBytes = (MinVertexIndex + NumVertexIndices) * VertexStreamZeroStride;
+		if (RingAppend(m_ringVB, pVertexStreamZeroData, vertexBytes, 16, vbOffset))
+		{
+			BindVertexBuffer(m_ringVB.buffer, VertexStreamZeroStride, vbOffset);
+			if (PrimitiveType == D3DPT_TRIANGLEFAN)
+			{
+				DrawFan(PrimitiveCount, pIndexData, index32, 0, 0);
+			}
+			else
+			{
+				UINT ibOffset = 0;
+				const UINT size = index32 ? 4 : 2;
+				if (RingAppend(m_ringIB, pIndexData, indices * size, 4, ibOffset))
+				{
+					BindIndexBuffer(m_ringIB.buffer, index32 ? DXGI_FORMAT_R32_UINT : DXGI_FORMAT_R16_UINT, 0);
+					m_context->DrawIndexed(indices, ibOffset / size, 0);
+				}
+			}
+		}
+	}
+	SafeRelease(m_streams[0]);
+	m_streamStrides[0] = 0;
+	SafeRelease(m_indices);
+	return D3D_OK;
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Back buffer read-back (CopyRects from the back buffer: frame captures, screenshots)
+
+void NativeDevice8::ResolveScene()
+{
+	// NVIDIA's D3D8/D3D9 driver resolves MSAA gamma-correctly by default ("gamma correct antialiasing"): measured on the
+	// menu frames, a half-covered 0xA8 line over 0x09 resolves to 0x7B, which is the sRGB-space average (a linear
+	// average gives 0x58). Resolving through an sRGB view does the same.
+	m_context->ResolveSubresource(m_sceneResolved, 0, m_sceneColor, 0, DXGI_FORMAT_B8G8R8A8_UNORM_SRGB);
+}
+
+bool NativeDevice8::ReadBackBuffer(std::vector<unsigned char>& bgra, std::string& error)
+{
+	ID3D11Texture2D* source = m_sceneColor;
+	if (m_sampleCount > 1)
+	{
+		ResolveScene();
+		source = m_sceneResolved;
+	}
+	return ReadStaging(source, 0, m_pp.BackBufferWidth * 4, m_pp.BackBufferHeight, bgra, error);
+}
+} // namespace d3d8on11
