@@ -764,10 +764,19 @@ void GpuBuffer::Upload(UINT start, UINT end, DWORD flags)
 		return;
 	}
 	D3D11_MAPPED_SUBRESOURCE mapped;
+	// A failed Map would leave the D3D11 copy stale, so it is counted and logged, never silent.
+	auto mapFailed = [&](HRESULT hr)
+	{
+		++stats.gpuBufferFailures;
+		char text[96];
+		snprintf(text, sizeof(text), "Map of a dynamic buffer failed (hr 0x%08lX); its D3D11 copy is stale", (unsigned long)hr);
+		LogOnce("buffer.map.failed", "%s", text);
+	};
 	if ((flags & D3DLOCK_NOOVERWRITE) && !(flags & D3DLOCK_DISCARD))
 	{
-		if (FAILED(ctx->Map(m_buffer, 0, D3D11_MAP_WRITE_NO_OVERWRITE, 0, &mapped)))
-			return;
+		const HRESULT hr = ctx->Map(m_buffer, 0, D3D11_MAP_WRITE_NO_OVERWRITE, 0, &mapped);
+		if (FAILED(hr))
+			return mapFailed(hr);
 		memcpy((unsigned char*)mapped.pData + start, m_data.data() + start, end - start);
 		stats.bufferUploadBytes += end - start;
 		stats.bufferUploadBytesByMode[2] += end - start;
@@ -776,8 +785,9 @@ void GpuBuffer::Upload(UINT start, UINT end, DWORD flags)
 	else if (flags & D3DLOCK_DISCARD)
 	{
 		// The rest of the buffer is undefined after a D3D8 discard, so only the written range is copied.
-		if (FAILED(ctx->Map(m_buffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
-			return;
+		const HRESULT hr = ctx->Map(m_buffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped);
+		if (FAILED(hr))
+			return mapFailed(hr);
 		memcpy((unsigned char*)mapped.pData + start, m_data.data() + start, end - start);
 		stats.bufferUploadBytes += end - start;
 		stats.bufferUploadBytesByMode[1] += end - start;
@@ -786,8 +796,9 @@ void GpuBuffer::Upload(UINT start, UINT end, DWORD flags)
 	else
 	{
 		// A plain D3D8 lock keeps the contents: new storage with the whole CPU copy.
-		if (FAILED(ctx->Map(m_buffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
-			return;
+		const HRESULT hr = ctx->Map(m_buffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped);
+		if (FAILED(hr))
+			return mapFailed(hr);
 		memcpy(mapped.pData, m_data.data(), m_data.size());
 		stats.bufferUploadBytes += m_data.size();
 		stats.bufferUploadBytesByMode[3] += m_data.size();

@@ -98,6 +98,7 @@ NativeDevice8::~NativeDevice8()
 		m_context->ClearState();
 		m_context->Flush();
 	}
+	ReportLiveObjects();
 	SafeRelease(m_infoQueue);
 	SafeRelease(m_context);
 	SafeRelease(m_device);
@@ -372,6 +373,33 @@ void NativeDevice8::DrainDebugMessages()
 		if (msg->Severity <= D3D11_MESSAGE_SEVERITY_WARNING)
 			Log("D3D11 debug %s #%d: %.*s", sev, (int)msg->ID, (int)msg->DescriptionByteLength, msg->pDescription);
 	}
+	m_infoQueue->ClearStoredMessages();
+}
+
+void NativeDevice8::ReportLiveObjects()
+{
+	// -d3d11debug: when the device goes away every texture and buffer has already been released (each holds a
+	// device reference), so the D3D11 objects still alive should only be the device and its immediate context.
+	// Anything else is a leak. The report goes to the log; it is not counted as debug-layer warnings.
+	if (!m_infoQueue || !m_device)
+		return;
+	ID3D11Debug* debug = nullptr;
+	if (FAILED(m_device->QueryInterface(__uuidof(ID3D11Debug), (void**)&debug)))
+		return;
+	m_infoQueue->ClearStoredMessages();
+	debug->ReportLiveDeviceObjects(D3D11_RLDO_DETAIL | D3D11_RLDO_IGNORE_INTERNAL);
+	debug->Release();
+	const UINT64 count = m_infoQueue->GetNumStoredMessages();
+	for (UINT64 i = 0; i < count; ++i)
+	{
+		SIZE_T size = 0;
+		m_infoQueue->GetMessage(i, nullptr, &size);
+		std::vector<char> buf(size);
+		D3D11_MESSAGE* msg = reinterpret_cast<D3D11_MESSAGE*>(buf.data());
+		if (SUCCEEDED(m_infoQueue->GetMessage(i, msg, &size)))
+			Log("D3D11 live object report #%d: %.*s", (int)msg->ID, (int)msg->DescriptionByteLength, msg->pDescription);
+	}
+	Log("D3D8on11: live object report at device release: %llu lines (expected: the device and its context only)", (unsigned long long)count);
 	m_infoQueue->ClearStoredMessages();
 }
 

@@ -160,6 +160,7 @@ private:
 	void SetDefaultStates();
 	void DetectFormatCaps();
 	void DrainDebugMessages();
+	void ReportLiveObjects();
 	void Unimplemented(Method m);
 	bool ReadStaging(ID3D11Resource* resource, UINT subresource, UINT rowBytes, UINT rows, std::vector<unsigned char>& out, std::string& error);
 
