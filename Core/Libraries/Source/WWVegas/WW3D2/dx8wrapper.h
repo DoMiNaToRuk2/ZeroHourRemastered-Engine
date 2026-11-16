@@ -68,6 +68,14 @@
 #define	VALUE_NAME_RENDER_DEVICE_WINDOWED			"RenderDeviceWindowed"
 #define	VALUE_NAME_RENDER_DEVICE_TEXTURE_DEPTH		"RenderDeviceTextureDepth"
 
+/*
+** 0 Hour Remastered: renderer selection, set by the game before WW3D::Init (see docs\DX11_DESIGN.md).
+** When both are empty / null, DX8Wrapper::Init loads System32's d3d8.dll exactly as before.
+*/
+typedef IDirect3D8* (WINAPI* DX8Wrapper_Direct3DCreate8Type) (UINT SDKVersion);
+extern char DX8Wrapper_D3D8Library[MAX_PATH];	///< d3d8.dll to load by path (relative paths are relative to the exe folder); empty = System32
+extern DX8Wrapper_Direct3DCreate8Type DX8Wrapper_Direct3DCreate8Override;	///< in-process IDirect3D8 implementation; null = load a DLL
+
 const unsigned MAX_TEXTURE_STAGES=8;
 const unsigned MAX_VERTEX_STREAMS=2;
 const unsigned MAX_VERTEX_SHADER_CONSTANTS=96;

@@ -183,6 +183,42 @@ typedef IDirect3D8* (WINAPI* Direct3DCreate8Type) (UINT SDKVersion);
 Direct3DCreate8Type	Direct3DCreate8Ptr = nullptr;
 HINSTANCE D3D8Lib = nullptr;
 
+// 0 Hour Remastered: renderer selection (see dx8wrapper.h). Both empty = the GO path below.
+char DX8Wrapper_D3D8Library[MAX_PATH] = "";
+DX8Wrapper_Direct3DCreate8Type DX8Wrapper_Direct3DCreate8Override = nullptr;
+
+// 0 Hour Remastered: load a d3d8.dll by path. A relative path is relative to the exe folder.
+// The DLL's own dependencies resolve from its folder and System32 only, never from the game folder.
+static HINSTANCE Load_D3D8_Library_From_Path(const char* path)
+{
+	char fullPath[MAX_PATH * 2];
+	const bool isAbsolute = (path[0] != '\0' && path[1] == ':') || (path[0] == '\\' && path[1] == '\\');
+	if (isAbsolute)
+	{
+		strlcpy(fullPath, path, sizeof(fullPath));
+	}
+	else
+	{
+		char exePath[MAX_PATH];
+		const DWORD len = GetModuleFileNameA(nullptr, exePath, MAX_PATH);
+		if (len == 0 || len >= MAX_PATH)
+			return nullptr;
+		char* lastSlash = strrchr(exePath, '\\');
+		if (lastSlash == nullptr)
+			return nullptr;
+		lastSlash[1] = '\0';
+		snprintf(fullPath, sizeof(fullPath), "%s%s", exePath, path);
+	}
+
+	HINSTANCE lib = LoadLibraryExA(fullPath, nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+	char msg[MAX_PATH * 2 + 96];
+	snprintf(msg, sizeof(msg), "0 Hour Remastered: d3d8 library '%s' %s (error %lu)\n", fullPath,
+		lib ? "loaded" : "failed to load, falling back to System32 d3d8.dll", lib ? 0UL : GetLastError());
+	OutputDebugStringA(msg);
+	WWDEBUG_SAY(("%s", msg));
+	return lib;
+}
+
 DX8_CleanupHook* DX8Wrapper::m_pCleanupHook = nullptr;
 #ifdef EXTENDED_STATS
 DX8_Stats	 DX8Wrapper::stats;
@@ -292,16 +328,39 @@ bool DX8Wrapper::Init(void* hwnd, bool lite)
 	Invalidate_Cached_Render_States();
 
 	if (!lite) {
+		if (DX8Wrapper_Direct3DCreate8Override != nullptr)
+		{
+			// 0 Hour Remastered: in-process renderer (opt-in, see docs\DX11_DESIGN.md)
+			Direct3DCreate8Ptr = DX8Wrapper_Direct3DCreate8Override;
+		}
+		else
+		{
+			// 0 Hour Remastered: opt-in d3d8.dll by path (RemasterRenderer = DX11 / RemasterD3D8Library)
+			if (DX8Wrapper_D3D8Library[0] != '\0')
+			{
+				D3D8Lib = Load_D3D8_Library_From_Path(DX8Wrapper_D3D8Library);
+				if (D3D8Lib != nullptr && GetProcAddress(D3D8Lib, "Direct3DCreate8") == nullptr)
+				{
+					OutputDebugStringA("0 Hour Remastered: d3d8 library has no Direct3DCreate8, falling back to System32 d3d8.dll\n");
+					FreeLibrary(D3D8Lib);
+					D3D8Lib = nullptr;
+				}
+			}
+
+			if (D3D8Lib == nullptr)
+			{
 #if defined(GENERALS_ONLINE)
-        LoadLibrary("dxwrapper_go.dll");
-        D3D8Lib = LoadLibraryEx("D3D8.DLL", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32); // dont load the local hooked d3d8
+				LoadLibrary("dxwrapper_go.dll");
+				D3D8Lib = LoadLibraryEx("D3D8.DLL", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32); // dont load the local hooked d3d8
 #else
-        D3D8Lib = LoadLibrary("D3D8.DLL");
+				D3D8Lib = LoadLibrary("D3D8.DLL");
 #endif
+			}
 
-		if (D3D8Lib == nullptr) return false;	// Return false at this point if init failed
+			if (D3D8Lib == nullptr) return false;	// Return false at this point if init failed
 
-		Direct3DCreate8Ptr = (Direct3DCreate8Type)GetProcAddress(D3D8Lib, "Direct3DCreate8");
+			Direct3DCreate8Ptr = (Direct3DCreate8Type)GetProcAddress(D3D8Lib, "Direct3DCreate8");
+		}
 		if (Direct3DCreate8Ptr == nullptr) return false;
 
 		/*

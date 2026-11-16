@@ -441,6 +441,10 @@ public:
 	AsciiString m_remasterFrameLogFile;	///< -remasterFrameLog <file>: once per second, log wall time, logic frame and render frames (testing aid)
 	UnsignedInt m_remasterPauseAtFrame;	///< -remasterPauseAtFrame <N>: pause the game once at logic frame N, for repeatable screenshots (testing aid, 0 = off)
 
+	// 0 Hour Remastered: renderer selection (client only, see docs\DX11_DESIGN.md). Empty / "dx8" = the GO path (System32 d3d8.dll).
+	AsciiString m_remasterRenderer;	///< Options.ini RemasterRenderer / -renderer: dx8 (default) | dx11 (the D3D8 to D3D11 wrapper DLL in dx11\)
+	AsciiString m_remasterD3D8Library;	///< Options.ini RemasterD3D8Library / -d3d8dll: d3d8.dll to load instead of System32's (relative to the game folder)
+
 	// TheSuperHackers @feature Mauller 21/06/2025 allow the system time and game time font size to be set, a size of zero disables them
 	Int m_systemTimeFontSize;
 	Int m_gameTimeFontSize;

@@ -937,6 +937,29 @@ Bool OptionPreferences::getRemasterShowLowFPS()
 	return FALSE;
 }
 
+AsciiString OptionPreferences::getRemasterRenderer()
+{
+	OptionPreferences::const_iterator it = find("RemasterRenderer");
+	if (it == end())
+		return AsciiString::TheEmptyString;
+
+	AsciiString renderer = it->second;
+	renderer.trim();
+	renderer.toLower();
+	return renderer;
+}
+
+AsciiString OptionPreferences::getRemasterD3D8Library()
+{
+	OptionPreferences::const_iterator it = find("RemasterD3D8Library");
+	if (it == end())
+		return AsciiString::TheEmptyString;
+
+	AsciiString path = it->second;
+	path.trim();
+	return path;
+}
+
 Int OptionPreferences::getRemasterMaxFPS()
 {
 	OptionPreferences::const_iterator it = find("RemasterMaxFPS");

@@ -89,6 +89,7 @@ static void drawFramerateBar();
 #include "WWLib/registry.h"
 #include "WW3D2/ww3d.h"
 #include "WW3D2/Renderer.h"
+#include "WW3D2/dx8wrapper.h"
 #include "WW3D2/predlod.h"
 #include "WW3D2/part_emt.h"
 #include "WW3D2/part_ldr.h"
@@ -418,6 +419,34 @@ static void updateStartupSplash()
 	}
 
 	finishStartupSplash();
+}
+
+// 0 Hour Remastered: hand the renderer selection (Options.ini RemasterRenderer / RemasterD3D8Library,
+// command line -renderer / -d3d8dll) to DX8Wrapper before WW3D::Init. With no setting, or "dx8",
+// nothing is set and DX8Wrapper loads System32's d3d8.dll exactly as Generals Online does.
+static void applyRemasterRendererSelection()
+{
+	DX8Wrapper_D3D8Library[0] = '\0';
+	DX8Wrapper_Direct3DCreate8Override = nullptr;
+
+	const AsciiString& renderer = TheGlobalData->m_remasterRenderer;
+	AsciiString library = TheGlobalData->m_remasterD3D8Library;
+
+	if (renderer == "dx11")
+	{
+		// The D3D8 to D3D11 wrapper (dgVoodoo2) kept in its own folder, see GameData\dx11\README.txt
+		if (library.isEmpty())
+			library = "dx11\\D3D8.dll";
+	}
+	else if (!renderer.isEmpty() && renderer != "dx8")
+	{
+		DEBUG_LOG(("Unknown RemasterRenderer '%s', using dx8", renderer.str()));
+	}
+
+	if (!library.isEmpty())
+	{
+		strlcpy(DX8Wrapper_D3D8Library, library.str(), sizeof(DX8Wrapper_D3D8Library));
+	}
 }
 
 // W3DDisplay::W3DDisplay =====================================================
@@ -868,6 +897,9 @@ void W3DDisplay::init()
 		{
 			SortingRendererClass::SetMinVertexBufferSize(1);
 		}
+
+		applyRemasterRendererSelection();
+
 		if (WW3D::Init( ApplicationHWnd ) != WW3D_ERROR_OK)
 			throw ERROR_INVALID_D3D;	//failed to initialize.  User probably doesn't have DX 8.1
 

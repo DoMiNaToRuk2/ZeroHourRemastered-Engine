@@ -1306,6 +1306,32 @@ Int parseRemasterShowLowFPS(char *args[], int num)
 	return 1;
 }
 
+//=============================================================================
+// 0 Hour Remastered: renderer selection (dx8 | dx11). Overrides Options.ini RemasterRenderer.
+Int parseRemasterRenderer(char *args[], int num)
+{
+	if (num > 1)
+	{
+		AsciiString renderer = args[1];
+		renderer.trim();
+		renderer.toLower();
+		TheWritableGlobalData->m_remasterRenderer = renderer;
+	}
+	return 2;
+}
+
+//=============================================================================
+// 0 Hour Remastered: load this d3d8.dll (relative to the game folder) instead of System32's.
+// Overrides Options.ini RemasterD3D8Library.
+Int parseRemasterD3D8Library(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterD3D8Library = args[1];
+	}
+	return 2;
+}
+
 // Initial Params are parsed before Windows Creation.
 // Note that except for TheGlobalData, no other global objects exist yet when these are parsed.
 static CommandLineParam paramsForStartup[] =
@@ -1383,6 +1409,10 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterFrameLog", parseRemasterFrameLog },
 	{ "-remasterPauseAtFrame", parseRemasterPauseAtFrame },
 	{ "-showLowFPS", parseRemasterShowLowFPS },
+
+	// 0 Hour Remastered: renderer selection (see docs\DX11_DESIGN.md). Default: the GO path (System32 d3d8.dll).
+	{ "-renderer", parseRemasterRenderer },
+	{ "-d3d8dll", parseRemasterD3D8Library },
 
 #if defined(RTS_DEBUG)
 	{ "-noaudio", parseNoAudio },
