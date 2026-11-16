@@ -646,6 +646,11 @@ void NativeDevice8::ApplyVertexConstants(DWORD fvf)
 			m_context->Unmap(m_vsConstants11, 0);
 			m_vsShadow.swap(m_vsBuild);
 		}
+		else
+		{
+			// The draw then uses the previous constants; the upload is retried on the next draw.
+			LogOnce("cb.vs.map", "Map of the vertex constant buffer failed; draws use stale vertex constants until it succeeds");
+		}
 	}
 }
 
@@ -799,6 +804,10 @@ void NativeDevice8::ApplyPixelState()
 			memcpy(mapped.pData, m_psBuild.data(), sizeof(FFPSConstants));
 			m_context->Unmap(m_psConstants11, 0);
 			m_psShadow.swap(m_psBuild);
+		}
+		else
+		{
+			LogOnce("cb.ps.map", "Map of the pixel constant buffer failed; draws use stale pixel constants until it succeeds");
 		}
 	}
 
@@ -1262,6 +1271,8 @@ HRESULT NativeDevice8::DrawIndexedPrimitive(D3DPRIMITIVETYPE PrimitiveType, UINT
 		const size_t first = (size_t)startIndex * (index32 ? 4 : 2);
 		if (first + (size_t)(primCount + 2) * (index32 ? 4 : 2) <= data.size())
 			DrawFan(primCount, data.data() + first, index32, 0, (INT)m_baseVertexIndex);
+		else
+			LogOnce("draw.fan.range", "an indexed triangle fan reads past the end of its index buffer; the draw is dropped");
 		return D3D_OK;
 	}
 	BindIndexBuffer(ib->Gpu().Buffer(), index32 ? DXGI_FORMAT_R32_UINT : DXGI_FORMAT_R16_UINT, 0);
