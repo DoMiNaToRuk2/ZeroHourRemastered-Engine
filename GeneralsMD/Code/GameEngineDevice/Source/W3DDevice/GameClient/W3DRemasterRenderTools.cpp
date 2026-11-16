@@ -142,7 +142,14 @@ Bool SaveBackBufferPNG(const char* pathname)
 		return FALSE;
 	}
 
-	SurfaceClass* copy = NEW_REF(SurfaceClass, (DX8Wrapper::_Create_DX8_Surface(desc.Width, desc.Height, desc.Format)));
+	IDirect3DSurface8* d3dCopy = DX8Wrapper::_Create_DX8_Surface(desc.Width, desc.Height, desc.Format);
+	if (d3dCopy == nullptr)
+	{
+		surface->Release_Ref();
+		return FALSE;
+	}
+	SurfaceClass* copy = NEW_REF(SurfaceClass, (d3dCopy));
+	d3dCopy->Release();	// SurfaceClass::Attach took its own reference
 	DX8Wrapper::_Copy_DX8_Rects(surface->Peek_D3D_Surface(), nullptr, 0, copy->Peek_D3D_Surface(), nullptr);
 	surface->Release_Ref();
 
