@@ -1309,6 +1309,19 @@ Int parseRemasterPauseAtFrame(char *args[], int num)
 }
 
 //=============================================================================
+// 0 Hour Remastered: testing aid for -remasterPauseAtFrame: where the camera looks when the game pauses
+// ("x,y,height" in world units, or "startN,height[,dx,dy]" for the map's Player_N_Start waypoint, moved by dx, dy).
+// Client only.
+Int parseRemasterPauseCamera(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterPauseCamera = args[1];
+	}
+	return 2;
+}
+
+//=============================================================================
 // 0 Hour Remastered: show the 1% low FPS in the render FPS counter. Overrides Options.ini RemasterShowLowFPS.
 Int parseRemasterShowLowFPS(char *args[], int num)
 {
@@ -1481,6 +1494,7 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-maxFPS", parseRemasterMaxFPS },
 	{ "-remasterFrameLog", parseRemasterFrameLog },
 	{ "-remasterPauseAtFrame", parseRemasterPauseAtFrame },
+	{ "-remasterPauseCamera", parseRemasterPauseCamera },
 	{ "-showLowFPS", parseRemasterShowLowFPS },
 
 	// 0 Hour Remastered: renderer selection (see docs\DX11_DESIGN.md). Default: the GO path (System32 d3d8.dll).

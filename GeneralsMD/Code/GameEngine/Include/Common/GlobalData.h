@@ -440,6 +440,7 @@ public:
 	Bool m_remasterShowLowFPS;	///< Options.ini RemasterShowLowFPS / -showLowFPS: show the 1% low FPS in the render FPS counter (default off)
 	AsciiString m_remasterFrameLogFile;	///< -remasterFrameLog <file>: once per second, log wall time, logic frame and render frames (testing aid)
 	UnsignedInt m_remasterPauseAtFrame;	///< -remasterPauseAtFrame <N>: pause the game once at logic frame N, for repeatable screenshots (testing aid, 0 = off)
+	AsciiString m_remasterPauseCamera;	///< -remasterPauseCamera <x,y,height | startN,height[,dx,dy]>: where -remasterPauseAtFrame points the camera instead of the map centre (testing aid)
 
 	// 0 Hour Remastered: renderer selection (client only, see docs\DX11_DESIGN.md). Empty / "dx8" = the GO path (System32 d3d8.dll).
 	AsciiString m_remasterRenderer;	///< Options.ini RemasterRenderer / -renderer: dx8 (default) | dx11 (the D3D8 to D3D11 wrapper DLL in dx11\) | d3d8proxy (D3D8on11 pass-through, testing) | d3d11native (D3D8on11 on D3D11, incomplete)

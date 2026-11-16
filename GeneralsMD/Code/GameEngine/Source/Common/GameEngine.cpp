@@ -1087,7 +1087,34 @@ void GameEngine::update()
 					centre.x = (extent.lo.x + extent.hi.x) * 0.5f;
 					centre.y = (extent.lo.y + extent.hi.y) * 0.5f;
 					centre.z = 0.0f;
+					// -remasterPauseCamera "x,y,height" or "startN,height": look there from that height instead (M6 close-ups).
+					// Only the camera moves; the logic is paused and never reads the view.
+					Real height = 0.0f;
+					const char* spec = TheGlobalData->m_remasterPauseCamera.str();
+					if (spec != nullptr && *spec != '\0')
+					{
+						Int start = 0;
+						Real x = 0.0f, y = 0.0f;
+						if (sscanf(spec, "start%d,%f,%f,%f", &start, &height, &x, &y) >= 1)
+						{
+							// "startN,height[,dx,dy]": the start waypoint, moved by dx, dy world units
+							AsciiString name;
+							name.format("Player_%d_Start", start);
+							if (Waypoint* way = TheTerrainLogic->getWaypointByName(name))
+							{
+								centre.x = way->getLocation()->x + x;
+								centre.y = way->getLocation()->y + y;
+							}
+						}
+						else if (sscanf(spec, "%f,%f,%f", &x, &y, &height) >= 2)
+						{
+							centre.x = x;
+							centre.y = y;
+						}
+					}
 					TheTacticalView->lookAt(&centre);
+					if (height > 0.0f)
+						TheTacticalView->setHeightAboveGround(height);
 				}
 			}
 		}

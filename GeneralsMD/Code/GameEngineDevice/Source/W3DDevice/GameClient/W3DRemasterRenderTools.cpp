@@ -330,6 +330,23 @@ void W3DRemaster_SelfTestIfRequested()
 
 void W3DRemaster_CaptureFrameIfRequested()
 {
+	// With -remasterPauseAtFrame N and -remasterCaptureDir: save <dir>\p<N>.png once, 90 draws after the pause, when the
+	// camera has moved (-remasterPauseCamera) and the view has settled (M6 close-ups).
+	if (TheGlobalData->m_remasterPauseAtFrame != 0 && TheGlobalData->m_remasterCaptureDir.isNotEmpty())
+	{
+		static UnsignedInt s_pausedDraws = 0;
+		static Bool s_pausedSaved = FALSE;
+		if (!s_pausedSaved && TheGameLogic != nullptr && TheGameLogic->isInGame() && TheGameLogic->isGamePaused()
+			&& TheGameLogic->getFrame() >= TheGlobalData->m_remasterPauseAtFrame && ++s_pausedDraws >= 90)
+		{
+			s_pausedSaved = TRUE;
+			CreateDirectory(TheGlobalData->m_remasterCaptureDir.str(), nullptr);
+			char pathname[_MAX_PATH];
+			snprintf(pathname, sizeof(pathname), "%s\\p%06u.png", TheGlobalData->m_remasterCaptureDir.str(), TheGlobalData->m_remasterPauseAtFrame);
+			SaveBackBufferPNG(pathname);
+		}
+	}
+
 	if (TheGlobalData->m_remasterCaptureFrames.isEmpty())
 		return;
 	if (!s_captureParsed)
