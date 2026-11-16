@@ -85,6 +85,9 @@ static inline void Value4(const D3DCOLORVALUE& c, float* out)
 	out[3] = c.a;
 }
 
+// D3DCAPS8.MaxActiveLights of the oracle device (RTX 4090, D3D8): 10. The game uses up to 4.
+static const UINT MAX_ACTIVE_LIGHTS = 10;
+
 // Constant buffer layouts: must match shaders/ff.hlsl
 struct FFLightConstants
 {
@@ -114,7 +117,7 @@ struct FFVSConstants
 	UINT flags[4];
 	UINT texCoord[8][4];
 	UINT texDims[8];
-	FFLightConstants lights[8];
+	FFLightConstants lights[MAX_ACTIVE_LIGHTS];
 	float fogParams[4];	///< start, end, density, 1 / (end - start)
 	UINT fogVS[4];	///< x: vertex fog formula (0 = factor from the specular alpha), y: range fog
 };
@@ -298,6 +301,10 @@ bool NativeDevice8::InitDrawing()
 	unsigned char defaults[DEFAULTS_SIZE] = {};
 	const DWORD white = 0xFFFFFFFF;
 	memcpy(defaults + DEFAULTS_DIFFUSE, &white, 4);
+	// Measured on D3D8 (M6 self-test): a vertex without a specular colour has specular (0, 0, 0, 1), so its fog factor
+	// (the specular alpha) is 1, no fog.
+	const DWORD opaqueBlack = 0xFF000000;
+	memcpy(defaults + DEFAULTS_SPECULAR, &opaqueBlack, 4);
 	D3D11_BUFFER_DESC dd = {};
 	dd.Usage = D3D11_USAGE_IMMUTABLE;
 	dd.BindFlags = D3D11_BIND_VERTEX_BUFFER;
@@ -613,24 +620,41 @@ void NativeDevice8::ApplyVertexConstants(DWORD fvf)
 
 	if (flags & VSF_LIGHTING)
 	{
+		for (D3DRENDERSTATETYPE s : { D3DRS_DIFFUSEMATERIALSOURCE, D3DRS_AMBIENTMATERIALSOURCE, D3DRS_SPECULARMATERIALSOURCE, D3DRS_EMISSIVEMATERIALSOURCE })
+			if (rs[s] > D3DMCS_COLOR2)
+			{
+				char key[48];
+				snprintf(key, sizeof(key), "lighting.materialsource.%d.%lu", (int)s, (unsigned long)rs[s]);
+				LogOnce(key, "material source render state %d = %lu is not a D3DMATERIALCOLORSOURCE; the material colour is used", (int)s, (unsigned long)rs[s]);
+			}
 		Value4(m_material.Diffuse, c.matDiffuse);
 		Value4(m_material.Ambient, c.matAmbient);
 		Value4(m_material.Specular, c.matSpecular);
 		Value4(m_material.Emissive, c.matEmissive);
 		c.matPower[0] = m_material.Power;
 		ColorToFloat4(rs[D3DRS_AMBIENT], c.globalAmbient);
-		if (rs[D3DRS_SPECULARENABLE])
-			LogOnce("lighting.specular", "specular lighting (D3DRS_SPECULARENABLE with lighting) is implemented but not yet compared with D3D8 (M6)");
 
 		UINT count = 0;
 		for (const auto& e : m_lightEnables)
 		{
-			if (!e.second || count >= 8)
+			if (!e.second)
 				continue;
+			if (count >= MAX_ACTIVE_LIGHTS)
+			{
+				LogOnce("lighting.toomany", "more than %u lights enabled (D3DCAPS8.MaxActiveLights); the extra lights are ignored", MAX_ACTIVE_LIGHTS);
+				break;
+			}
 			auto lit = m_lights.find(e.first);
 			if (lit == m_lights.end())
 				continue;
 			const D3DLIGHT8& l = lit->second;
+			if (l.Type != D3DLIGHT_POINT && l.Type != D3DLIGHT_SPOT && l.Type != D3DLIGHT_DIRECTIONAL)
+			{
+				char key[40];
+				snprintf(key, sizeof(key), "lighting.type.%d", (int)l.Type);
+				LogOnce(key, "light %lu has type %d, which is not a D3DLIGHTTYPE; the light is ignored", (unsigned long)e.first, (int)l.Type);
+				continue;
+			}
 			FFLightConstants& o = c.lights[count++];
 			Value4(l.Diffuse, o.diffuse);
 			Value4(l.Specular, o.specular);
@@ -661,8 +685,6 @@ void NativeDevice8::ApplyVertexConstants(DWORD fvf)
 			o.atten[3] = l.Falloff;
 			o.spot[0] = cosf(l.Theta * 0.5f);
 			o.spot[1] = cosf(l.Phi * 0.5f);
-			if (l.Type == D3DLIGHT_SPOT)
-				LogOnce("lighting.spot", "spot lights are implemented but not yet compared with D3D8 (M6)");
 		}
 		c.flags[2] = count;
 	}

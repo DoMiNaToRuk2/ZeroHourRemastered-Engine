@@ -44,7 +44,7 @@ cbuffer FFVSConstants : register(b0)
 	uint4 g_vsFlags;	// x: VSF_*, y: material sources (2 bits each: diffuse, ambient, specular, emissive), z: light count
 	uint4 g_texCoord[8];	// per stage: x: vertex texture coordinate set, y: texgen (0 passthru, 1 normal, 2 position, 3 reflection), z: transform on
 	uint4 g_texDims[2];	// components (1..4) of each vertex texture coordinate set, 0 when the set is not in the vertex
-	FFLight g_lights[8];
+	FFLight g_lights[10];	// D3DCAPS8.MaxActiveLights of the oracle device
 	float4 g_fogParams;	// fog start, end, density, 1 / (end - start)
 	uint4 g_fogVS;	// x: vertex fog formula (0: none, the factor is the specular alpha; 1 EXP, 2 EXP2, 3 LINEAR), y: range fog
 };
@@ -152,7 +152,8 @@ PSInput vs_main(VSInput input)
 	}
 
 	const float4 vertexDiffuse = (flags & VSF_HAS_DIFFUSE) != 0 ? input.diffuse : float4(1.0, 1.0, 1.0, 1.0);
-	const float4 vertexSpecular = (flags & VSF_HAS_SPECULAR) != 0 ? input.specular : float4(0.0, 0.0, 0.0, 0.0);
+	// D3D8 defaults (measured in the M6 self-test): diffuse white, specular (0, 0, 0, 1)
+	const float4 vertexSpecular = (flags & VSF_HAS_SPECULAR) != 0 ? input.specular : float4(0.0, 0.0, 0.0, 1.0);
 	float4 diffuse = vertexDiffuse;
 	float4 specular = vertexSpecular;
 
@@ -168,7 +169,7 @@ PSInput vs_main(VSInput input)
 		float3 diffuseSum = float3(0.0, 0.0, 0.0);
 		float3 specularSum = float3(0.0, 0.0, 0.0);
 		const float3 toEye = (flags & VSF_LOCALVIEWER) != 0 ? normalize(-viewPos) : float3(0.0, 0.0, -1.0);
-		const uint count = min(g_vsFlags.z, 8u);
+		const uint count = min(g_vsFlags.z, 10u);
 		for (uint i = 0; i < count; ++i)
 		{
 			const uint type = (uint)g_lights[i].position.w;
@@ -194,13 +195,15 @@ PSInput vs_main(VSInput input)
 				}
 				if (type == 2u)	// D3DLIGHT_SPOT
 				{
+					// Measured on D3D8 (M6 self-test): the factor ((rho - cos(phi/2)) / (cos(theta/2) - cos(phi/2)))^falloff
+					// is NOT clamped to 1 inside the inner cone, so the centre of a spot is brighter than the light's colour.
 					const float rho = dot(-toLight, g_lights[i].direction.xyz);
 					const float cosTheta = g_lights[i].spot.x;
 					const float cosPhi = g_lights[i].spot.y;
 					if (rho <= cosPhi)
 						attenuation = 0.0;
-					else if (rho < cosTheta)
-						attenuation *= pow(saturate((rho - cosPhi) / max(cosTheta - cosPhi, 1e-6)), g_lights[i].atten.w);
+					else
+						attenuation *= pow(max((rho - cosPhi) / max(cosTheta - cosPhi, 1e-6), 0.0), g_lights[i].atten.w);
 				}
 			}
 			ambientSum += g_lights[i].ambient.rgb * attenuation;
@@ -219,8 +222,17 @@ PSInput vs_main(VSInput input)
 		}
 		diffuse.rgb = saturate(ce.rgb + ca.rgb * (g_globalAmbient.rgb + ambientSum) + cd.rgb * diffuseSum);
 		diffuse.a = saturate(cd.a);
-		specular.rgb = saturate(cs.rgb * specularSum);
-		specular.a = saturate(cs.a);
+		if ((flags & VSF_SPECULAR) != 0)
+		{
+			specular.rgb = saturate(cs.rgb * specularSum);
+			specular.a = saturate(cs.a);
+		}
+		else
+		{
+			// Measured on D3D8 (M6 self-test): without SPECULARENABLE, lighting leaves the specular colour alone: the
+			// vertex specular passes through, or the default (0, 0, 0, 1) when the vertex has none.
+			specular = vertexSpecular;
+		}
 	}
 
 	o.diffuse = diffuse;

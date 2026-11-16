@@ -29,8 +29,10 @@
 //     coordinates, TEXCOORDINDEX;
 //   - fog: vertex fog (linear, range, exp), table fog (linear, exp2), fog from the specular alpha, table fog of
 //     pre-transformed vertices;
-//   - BUMPENVMAP and BUMPENVMAPLUMINANCE, cube textures.
-// Lighting is milestone M6 and not covered here.
+//   - BUMPENVMAP and BUMPENVMAPLUMINANCE, cube textures;
+//   - lighting (M6): directional, point and spot lights, up to 4 (and 8) lights together, every material source with
+//     and without COLORVERTEX, global and light ambient, emissive, specular with and without LOCALVIEWER,
+//     NORMALIZENORMALS with scaled normals, attenuation and range, lit vertices without a normal.
 //
 // D3D8 draws into a lockable render target; d3d11native into the back buffer (render targets are milestone M9) and
 // reads it with CopyRects. Every case covers whole pixels, so MSAA on the back buffer does not change the result.
@@ -139,6 +141,15 @@ private:
 	}
 	void QuadRhw(UINT w, UINT h, float u0, float v0, float u1, float v1, float zTop = 0.5f, float zBottom = 0.5f, bool sameFirstColors = false);
 	void Quad3D();
+	/// The plane of Quad3D as an n x n grid with varying normals and vertex colours, so per-vertex lighting is sampled
+	/// at many points. normalScale scales the normals (NORMALIZENORMALS tests); withNormal = false draws an FVF
+	/// without a normal.
+	void Grid3D(UINT n, float normalScale = 1.0f, bool withNormal = true);
+	/// One point per pixel of a 32 x 32 target, each with its own camera-space position (projecting to that pixel's
+	/// centre), normal (every direction, including ones facing away) and vertex colours. A point of size 1 takes
+	/// its vertex colour unchanged, so each pixel is one exact per-vertex lighting result. fvfVariant: 0 full,
+	/// 1 without specular colour, 2 without diffuse colour.
+	void Points3D(int fvfVariant = 0);
 	/// knownDifference: a measured, documented difference from D3D8; reported but not counted as a failure.
 	void Case(const std::string& name, UINT w, UINT h, const std::function<void()>& setup, const char* knownDifference = nullptr);
 	bool Capture(UINT w, UINT h, const std::function<void()>& setup, std::vector<DWORD>& pixels, std::string& error);
@@ -153,6 +164,7 @@ private:
 	D3DDISPLAYMODE m_mode = {};
 	UINT m_adapter = 0;
 	DWORD m_compareMask = 0xFFFFFFFF;
+	bool m_backBufferMsaa = false;	///< d3d11native: the back buffer the cases are read from is multisampled
 	IDirect3DTexture8* m_texA = nullptr;
 	IDirect3DTexture8* m_texB = nullptr;
 	IDirect3DTexture8* m_texMip = nullptr;
@@ -299,6 +311,151 @@ void DrawTests::Reset()
 	m_dev->SetPixelShader(0);
 	if (m_texMip)
 		m_texMip->SetLOD(0);
+
+	// Lighting (D3D8 defaults: material sources COLOR1 / COLOR2 / MATERIAL / MATERIAL, no lights enabled)
+	RS(D3DRS_AMBIENT, 0);
+	RS(D3DRS_DIFFUSEMATERIALSOURCE, D3DMCS_COLOR1);
+	RS(D3DRS_SPECULARMATERIALSOURCE, D3DMCS_COLOR2);
+	RS(D3DRS_AMBIENTMATERIALSOURCE, D3DMCS_MATERIAL);
+	RS(D3DRS_EMISSIVEMATERIALSOURCE, D3DMCS_MATERIAL);
+	for (DWORD i = 0; i < 8; ++i)
+		m_dev->LightEnable(i, FALSE);
+	D3DMATERIAL8 mat;
+	memset(&mat, 0, sizeof(mat));
+	m_dev->SetMaterial(&mat);
+}
+
+namespace
+{
+DWORD LerpColor(const DWORD c[4], float fx, float fy)
+{
+	DWORD out = 0;
+	for (int ch = 0; ch < 4; ++ch)
+	{
+		auto v = [&](DWORD col) { return (float)((col >> (8 * ch)) & 0xFF); };
+		const float top = v(c[0]) + (v(c[1]) - v(c[0])) * fx;
+		const float bottom = v(c[2]) + (v(c[3]) - v(c[2])) * fx;
+		const float r = top + (bottom - top) * fy;
+		out |= (DWORD)(r + 0.5f) << (8 * ch);
+	}
+	return out;
+}
+
+struct VertexNoNormal
+{
+	float x, y, z;
+	DWORD diffuse, specular;
+	float u0, v0, u1, v1;
+};
+const DWORD VNN_FVF = D3DFVF_XYZ | D3DFVF_DIFFUSE | D3DFVF_SPECULAR | D3DFVF_TEX2;
+}
+
+void DrawTests::Grid3D(UINT n, float normalScale, bool withNormal)
+{
+	D3DMATRIX proj;
+	memset(&proj, 0, sizeof(proj));
+	const float zn = 1.0f, zf = 100.0f;
+	proj._11 = 1.0f;
+	proj._22 = 1.0f;
+	proj._33 = zf / (zf - zn);
+	proj._34 = 1.0f;
+	proj._43 = -zn * zf / (zf - zn);
+	m_dev->SetTransform(D3DTS_PROJECTION, &proj);
+
+	// Only the middle of the plane is on screen (x, y within about +-z), so the grid spans -9..9.
+	std::vector<Vertex3D> v;
+	v.reserve((n + 1) * (n + 1));
+	for (UINT j = 0; j <= n; ++j)
+		for (UINT i = 0; i <= n; ++i)
+		{
+			const float fx = (float)i / n, fy = (float)j / n;
+			Vertex3D r;
+			r.x = -9.0f + 18.0f * fx;
+			r.y = 9.0f - 18.0f * fy;
+			r.z = 6.0f + 0.25f * r.y;
+			// A bumpy normal field facing the camera (-z), so the lights see a range of angles
+			const float nx = 0.6f * sinf(r.x * 0.45f), ny = 0.5f * cosf(r.y * 0.38f), nz = -1.0f;
+			const float len = sqrtf(nx * nx + ny * ny + nz * nz);
+			r.nx = normalScale * nx / len;
+			r.ny = normalScale * ny / len;
+			r.nz = normalScale * nz / len;
+			r.diffuse = LerpColor(DIFFUSE, fx, fy);
+			r.specular = LerpColor(SPECULAR, fx, fy);
+			r.u0 = fx;
+			r.v0 = fy;
+			r.u1 = 2 * fx;
+			r.v1 = 2 * fy;
+			v.push_back(r);
+		}
+	std::vector<WORD> idx;
+	idx.reserve(n * n * 6);
+	for (UINT j = 0; j < n; ++j)
+		for (UINT i = 0; i < n; ++i)
+		{
+			const WORD a = (WORD)(j * (n + 1) + i), b = (WORD)(a + 1), c = (WORD)(a + n + 1), d = (WORD)(c + 1);
+			idx.push_back(a); idx.push_back(b); idx.push_back(c);
+			idx.push_back(c); idx.push_back(b); idx.push_back(d);
+		}
+	if (withNormal)
+	{
+		m_dev->SetVertexShader(V3D_FVF);
+		m_dev->DrawIndexedPrimitiveUP(D3DPT_TRIANGLELIST, 0, (UINT)v.size(), (UINT)idx.size() / 3, idx.data(), D3DFMT_INDEX16, v.data(), sizeof(Vertex3D));
+	}
+	else
+	{
+		std::vector<VertexNoNormal> w;
+		w.reserve(v.size());
+		for (const Vertex3D& s : v)
+			w.push_back({ s.x, s.y, s.z, s.diffuse, s.specular, s.u0, s.v0, s.u1, s.v1 });
+		m_dev->SetVertexShader(VNN_FVF);
+		m_dev->DrawIndexedPrimitiveUP(D3DPT_TRIANGLELIST, 0, (UINT)w.size(), (UINT)idx.size() / 3, idx.data(), D3DFMT_INDEX16, w.data(), sizeof(VertexNoNormal));
+	}
+}
+
+void DrawTests::Points3D(int fvfVariant)
+{
+	D3DMATRIX proj;
+	memset(&proj, 0, sizeof(proj));
+	const float zn = 1.0f, zf = 100.0f;
+	proj._11 = 1.0f;
+	proj._22 = 1.0f;
+	proj._33 = zf / (zf - zn);
+	proj._34 = 1.0f;
+	proj._43 = -zn * zf / (zf - zn);
+	m_dev->SetTransform(D3DTS_PROJECTION, &proj);
+
+	DWORD fvf = D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_TEX2;
+	if (fvfVariant != 2)
+		fvf |= D3DFVF_DIFFUSE;
+	if (fvfVariant != 1)
+		fvf |= D3DFVF_SPECULAR;
+	std::vector<float> data;
+	const UINT size = 32;
+	for (UINT j = 0; j < size; ++j)
+		for (UINT i = 0; i < size; ++i)
+		{
+			// the pixel centre (D3D9: integer screen coordinates) in normalised device coordinates
+			const float ndcX = 2.0f * i / size - 1.0f, ndcY = 1.0f - 2.0f * j / size;
+			const float u = (i + 0.5f) / size * 2.0f - 1.0f, v = (j + 0.5f) / size * 2.0f - 1.0f;
+			const float z = 3.0f + 5.0f * ((i * 7 + j * 13) % 32) / 31.0f;
+			float nx = 1.6f * u, ny = -1.6f * v, nz = -(1.0f - 0.9f * (u * u + v * v));
+			const float len = sqrtf(nx * nx + ny * ny + nz * nz);
+			nx /= len; ny /= len; nz /= len;
+			const float fx = (float)i / (size - 1), fy = (float)j / (size - 1);
+			const DWORD d = LerpColor(DIFFUSE, fx, fy), s = LerpColor(SPECULAR, fx, fy);
+			auto push = [&](float f) { data.push_back(f); };
+			auto pushBits = [&](DWORD b) { float f; memcpy(&f, &b, 4); data.push_back(f); };
+			push(ndcX * z); push(ndcY * z); push(z);
+			push(nx); push(ny); push(nz);
+			if (fvf & D3DFVF_DIFFUSE)
+				pushBits(d);
+			if (fvf & D3DFVF_SPECULAR)
+				pushBits(s);
+			push(fx); push(fy); push(2 * fx); push(2 * fy);
+		}
+	const UINT stride = 4 * (6 + ((fvf & D3DFVF_DIFFUSE) ? 1 : 0) + ((fvf & D3DFVF_SPECULAR) ? 1 : 0) + 4);
+	m_dev->SetVertexShader(fvf);
+	m_dev->DrawPrimitiveUP(D3DPT_POINTLIST, size * size, data.data(), stride);
 }
 
 void DrawTests::Stage(DWORD s, DWORD cop, DWORD c1, DWORD c2, DWORD aop, DWORD a1, DWORD a2)
@@ -555,10 +712,12 @@ void DrawTests::Run()
 			bb->GetDesc(&desc);
 			bb->Release();
 		}
+		m_backBufferMsaa = desc.MultiSampleType >= D3DMULTISAMPLE_2_SAMPLES;
 		// An X8 back buffer has no alpha to compare
 		if (desc.Format != D3DFMT_A8R8G8B8)
 			m_compareMask = 0x00FFFFFF;
-		Line("drawtest.backbuffer", desc.Format == D3DFMT_A8R8G8B8 ? "A8R8G8B8" : "no alpha (alpha not compared)");
+		Line("drawtest.backbuffer", std::string(desc.Format == D3DFMT_A8R8G8B8 ? "A8R8G8B8" : "no alpha (alpha not compared)")
+			+ (m_backBufferMsaa ? ", multisampled (grid cases with interior edges are only compared strictly with AntiAliasing = 0)" : ", single-sampled"));
 	}
 	MakeTextures();
 	Line("drawtest.textures", std::string(m_texA && m_texB && m_texMip && m_texSmall ? "colour ok" : "colour MISSING")
@@ -978,6 +1137,488 @@ void DrawTests::Run()
 	bumpCase("bump_envmap_point", m_texBump, D3DTOP_BUMPENVMAP, D3DTEXF_POINT);
 	bumpCase("bump_envmap_linear", m_texBump, D3DTOP_BUMPENVMAP, D3DTEXF_LINEAR);
 	bumpCase("bump_envmap_luminance", m_texBumpL, D3DTOP_BUMPENVMAPLUMINANCE, D3DTEXF_LINEAR);
+
+	// --- Lighting (M6) on the tilted plane as a 12 x 12 grid (per-vertex lighting sampled at 169 vertices). Stage 0
+	// shows the lit diffuse colour; specular cases add the lit specular colour (SPECULARENABLE).
+	auto colorValue = [](float r, float g, float b, float a)
+	{
+		D3DCOLORVALUE c;
+		c.r = r; c.g = g; c.b = b; c.a = a;
+		return c;
+	};
+	auto setMaterial = [&](D3DCOLORVALUE diffuse, D3DCOLORVALUE ambient, D3DCOLORVALUE specular, D3DCOLORVALUE emissive, float power)
+	{
+		D3DMATERIAL8 m;
+		m.Diffuse = diffuse;
+		m.Ambient = ambient;
+		m.Specular = specular;
+		m.Emissive = emissive;
+		m.Power = power;
+		m_dev->SetMaterial(&m);
+	};
+	auto defaultMaterial = [&]()
+	{
+		setMaterial(colorValue(0.9f, 0.75f, 0.6f, 0.8f), colorValue(0.5f, 0.6f, 0.7f, 1.0f), colorValue(0.8f, 0.8f, 0.9f, 0.6f), colorValue(0.0f, 0.0f, 0.0f, 0.0f), 12.0f);
+	};
+	auto light = [&](DWORD /*index*/, D3DLIGHTTYPE type, D3DCOLORVALUE diffuse, float px, float py, float pz, float dx, float dy, float dz)
+	{
+		D3DLIGHT8 l;
+		memset(&l, 0, sizeof(l));
+		l.Type = type;
+		l.Diffuse = diffuse;
+		l.Specular = colorValue(1.0f, 0.95f, 0.8f, 1.0f);
+		l.Ambient = colorValue(0.0f, 0.0f, 0.0f, 0.0f);
+		l.Position.x = px; l.Position.y = py; l.Position.z = pz;
+		l.Direction.x = dx; l.Direction.y = dy; l.Direction.z = dz;
+		l.Range = 100.0f;
+		l.Attenuation0 = 1.0f;
+		l.Falloff = 1.0f;
+		l.Theta = 0.5f;
+		l.Phi = 1.0f;
+		return l;
+	};
+	auto setLight = [&](DWORD index, const D3DLIGHT8& l)
+	{
+		m_dev->SetLight(index, &l);
+		m_dev->LightEnable(index, TRUE);
+	};
+	auto sun = [&](DWORD index)
+	{
+		// like the game's in-game lights: directional, from above and the side
+		setLight(index, light(index, D3DLIGHT_DIRECTIONAL, colorValue(0.85f, 0.8f, 0.7f, 1.0f), 0, 0, 0, 0.4f, -0.3f, 0.85f));
+	};
+	// The grid has interior triangle edges, and the lit colour's gradient changes across them. On a multisampled back
+	// buffer the samples of a pixel on such an edge take the colours of both triangles (each evaluated at the pixel
+	// centre), while the D3D8 reference is drawn single-sampled: up to about 6 levels on steep gradients (specular,
+	// spot and range edges). Measured: with AntiAliasing = 0 every grid case matches D3D8 within 2. The exact
+	// per-vertex results are checked by the probe cases below, which have no interior edges.
+	const char* gridMsaa = m_backBufferMsaa ? "multisampled back buffer: interior grid edges; strict only with AntiAliasing = 0" : nullptr;
+	auto litCase = [&](const char* name, const std::function<void()>& states, UINT grid = 12, float normalScale = 1.0f, bool withNormal = true)
+	{
+		Case(name, 32, 32, [&]()
+		{
+			Stage(0, D3DTOP_SELECTARG1, D3DTA_DIFFUSE, D3DTA_DIFFUSE, D3DTOP_SELECTARG1, D3DTA_DIFFUSE, D3DTA_DIFFUSE);
+			RS(D3DRS_LIGHTING, TRUE);
+			RS(D3DRS_COLORVERTEX, FALSE);
+			defaultMaterial();
+			states();
+			if (grid)
+				Grid3D(grid, normalScale, withNormal);
+		}, grid ? gridMsaa : nullptr);
+	};
+
+	litCase("light_off_vertex_colour", [&]() { RS(D3DRS_LIGHTING, FALSE); });
+	litCase("light_none_ambient_emissive", [&]()
+	{
+		RS(D3DRS_AMBIENT, 0x00305070);
+		setMaterial(colorValue(0.9f, 0.75f, 0.6f, 0.8f), colorValue(0.5f, 0.6f, 0.7f, 1.0f), colorValue(0, 0, 0, 0), colorValue(0.2f, 0.1f, 0.05f, 0.5f), 0.0f);
+	});
+	litCase("light_directional", [&]() { sun(0); });
+	litCase("light_directional_global_ambient", [&]()
+	{
+		RS(D3DRS_AMBIENT, 0x00383228);
+		sun(0);
+	});
+	litCase("light_directional_unnormalized_dir", [&]()
+	{
+		setLight(0, light(0, D3DLIGHT_DIRECTIONAL, colorValue(0.9f, 0.9f, 0.9f, 1.0f), 0, 0, 0, 1.2f, -0.9f, 2.55f));
+	});
+	litCase("light_directional_light_ambient", [&]()
+	{
+		D3DLIGHT8 l = light(0, D3DLIGHT_DIRECTIONAL, colorValue(0.6f, 0.7f, 0.5f, 1.0f), 0, 0, 0, -0.3f, 0.2f, 0.9f);
+		l.Ambient = colorValue(0.25f, 0.2f, 0.3f, 1.0f);
+		setLight(0, l);
+	});
+	litCase("light_directional_colorvertex_game", [&]()
+	{
+		// the game's in-game setup: COLORVERTEX, diffuse and ambient from the vertex colour, global ambient
+		RS(D3DRS_COLORVERTEX, TRUE);
+		RS(D3DRS_DIFFUSEMATERIALSOURCE, D3DMCS_COLOR1);
+		RS(D3DRS_AMBIENTMATERIALSOURCE, D3DMCS_COLOR1);
+		RS(D3DRS_AMBIENT, 0x003A352C);
+		sun(0);
+		setLight(1, light(1, D3DLIGHT_DIRECTIONAL, colorValue(0.3f, 0.3f, 0.4f, 1.0f), 0, 0, 0, -0.6f, 0.5f, 0.4f));
+		setLight(2, light(2, D3DLIGHT_DIRECTIONAL, colorValue(0.2f, 0.25f, 0.2f, 1.0f), 0, 0, 0, 0.1f, 0.9f, 0.3f));
+	});
+	litCase("light_point", [&]()
+	{
+		D3DLIGHT8 l = light(0, D3DLIGHT_POINT, colorValue(1.0f, 0.9f, 0.7f, 1.0f), 2.0f, 1.0f, 2.0f, 0, 0, 0);
+		l.Attenuation0 = 0.2f;
+		l.Attenuation1 = 0.1f;
+		l.Attenuation2 = 0.02f;
+		l.Ambient = colorValue(0.1f, 0.05f, 0.0f, 1.0f);
+		setLight(0, l);
+	});
+	litCase("light_point_inverse_distance", [&]()
+	{
+		D3DLIGHT8 l = light(0, D3DLIGHT_POINT, colorValue(3.0f, 2.5f, 2.0f, 1.0f), -1.0f, -2.0f, 1.0f, 0, 0, 0);
+		l.Attenuation0 = 0.0f;
+		l.Attenuation1 = 1.0f;
+		setLight(0, l);
+	});
+	litCase("light_point_range", [&]()
+	{
+		// vertices farther than 6.5 from the light get nothing from it (diffuse and ambient)
+		D3DLIGHT8 l = light(0, D3DLIGHT_POINT, colorValue(1.0f, 1.0f, 1.0f, 1.0f), 0.0f, 0.0f, 1.0f, 0, 0, 0);
+		l.Range = 6.5f;
+		l.Ambient = colorValue(0.2f, 0.2f, 0.0f, 1.0f);
+		setLight(0, l);
+	});
+	litCase("light_spot", [&]()
+	{
+		D3DLIGHT8 l = light(0, D3DLIGHT_SPOT, colorValue(1.0f, 1.0f, 0.9f, 1.0f), 0.0f, 0.0f, 0.0f, 0.1f, 0.05f, 1.0f);
+		l.Theta = 0.6f;
+		l.Phi = 1.2f;
+		l.Falloff = 1.0f;
+		setLight(0, l);
+	});
+	litCase("light_spot_falloff", [&]()
+	{
+		D3DLIGHT8 l = light(0, D3DLIGHT_SPOT, colorValue(1.0f, 0.8f, 1.0f, 1.0f), 1.0f, -1.0f, 0.5f, -0.1f, 0.15f, 1.0f);
+		l.Theta = 0.3f;
+		l.Phi = 1.4f;
+		l.Falloff = 2.5f;
+		l.Attenuation0 = 0.5f;
+		l.Attenuation1 = 0.05f;
+		setLight(0, l);
+	});
+	litCase("light_four_mixed", [&]()
+	{
+		// the shell map's set: point lights and directional lights together
+		RS(D3DRS_AMBIENT, 0x00202020);
+		RS(D3DRS_COLORVERTEX, TRUE);
+		RS(D3DRS_DIFFUSEMATERIALSOURCE, D3DMCS_COLOR1);
+		sun(0);
+		D3DLIGHT8 p1 = light(1, D3DLIGHT_POINT, colorValue(0.8f, 0.3f, 0.1f, 1.0f), -3.0f, 2.0f, 3.0f, 0, 0, 0);
+		p1.Attenuation0 = 0.0f; p1.Attenuation1 = 0.0f; p1.Attenuation2 = 0.05f; p1.Range = 12.0f;
+		setLight(1, p1);
+		D3DLIGHT8 p2 = light(2, D3DLIGHT_POINT, colorValue(0.1f, 0.4f, 0.9f, 1.0f), 4.0f, -3.0f, 4.0f, 0, 0, 0);
+		p2.Attenuation0 = 0.3f; p2.Attenuation1 = 0.1f; p2.Range = 9.0f;
+		setLight(2, p2);
+		setLight(3, light(3, D3DLIGHT_DIRECTIONAL, colorValue(0.2f, 0.3f, 0.2f, 1.0f), 0, 0, 0, -0.5f, -0.5f, 0.7f));
+	});
+	litCase("light_eight", [&]()
+	{
+		for (DWORD i = 0; i < 8; ++i)
+		{
+			const float a = 0.8f * (float)i;
+			setLight(i, light(i, D3DLIGHT_DIRECTIONAL, colorValue(0.08f + 0.02f * i, 0.12f, 0.15f - 0.01f * i, 1.0f), 0, 0, 0, cosf(a) * 0.6f, sinf(a) * 0.6f, 0.8f));
+		}
+	});
+	litCase("light_sparse_indices", [&]()
+	{
+		// lights 1 and 5 enabled, 0 enabled then disabled
+		sun(0);
+		m_dev->LightEnable(0, FALSE);
+		setLight(1, light(1, D3DLIGHT_DIRECTIONAL, colorValue(0.7f, 0.5f, 0.3f, 1.0f), 0, 0, 0, 0.3f, 0.3f, 0.9f));
+		setLight(5, light(5, D3DLIGHT_DIRECTIONAL, colorValue(0.2f, 0.4f, 0.6f, 1.0f), 0, 0, 0, -0.3f, -0.3f, 0.9f));
+	});
+	// Material sources: every source with COLORVERTEX on, and the same states with COLORVERTEX off (sources ignored)
+	for (int colorVertex = 0; colorVertex < 2; ++colorVertex)
+	{
+		Case(colorVertex ? "light_sources_colorvertex" : "light_sources_no_colorvertex", 32, 32, [&]()
+		{
+			Stage(0, D3DTOP_ADD, D3DTA_DIFFUSE, D3DTA_SPECULAR, D3DTOP_SELECTARG1, D3DTA_DIFFUSE, D3DTA_DIFFUSE);
+			RS(D3DRS_LIGHTING, TRUE);
+			RS(D3DRS_COLORVERTEX, colorVertex ? TRUE : FALSE);
+			RS(D3DRS_SPECULARENABLE, TRUE);
+			RS(D3DRS_AMBIENT, 0x00404040);
+			RS(D3DRS_DIFFUSEMATERIALSOURCE, D3DMCS_COLOR2);
+			RS(D3DRS_AMBIENTMATERIALSOURCE, D3DMCS_COLOR1);
+			RS(D3DRS_SPECULARMATERIALSOURCE, D3DMCS_COLOR1);
+			RS(D3DRS_EMISSIVEMATERIALSOURCE, D3DMCS_COLOR2);
+			setMaterial(colorValue(0.5f, 0.5f, 0.5f, 0.5f), colorValue(0.2f, 0.3f, 0.4f, 1.0f), colorValue(0.6f, 0.6f, 0.6f, 0.4f), colorValue(0.05f, 0.1f, 0.0f, 0.0f), 6.0f);
+			sun(0);
+			Grid3D(12);
+		}, gridMsaa);
+	}
+	litCase("light_diffuse_alpha_source", [&]()
+	{
+		// the lit diffuse alpha (diffuse source alpha) shown as colour
+		Stage(0, D3DTOP_SELECTARG1, D3DTA_DIFFUSE | D3DTA_ALPHAREPLICATE, D3DTA_DIFFUSE, D3DTOP_SELECTARG1, D3DTA_DIFFUSE, D3DTA_DIFFUSE);
+		RS(D3DRS_COLORVERTEX, TRUE);
+		RS(D3DRS_DIFFUSEMATERIALSOURCE, D3DMCS_COLOR1);
+		sun(0);
+	});
+	litCase("light_specular_alpha", [&]()
+	{
+		// the lit specular alpha (specular source alpha), read through D3DTA_SPECULAR
+		Stage(0, D3DTOP_SELECTARG1, D3DTA_SPECULAR | D3DTA_ALPHAREPLICATE, D3DTA_DIFFUSE, D3DTOP_SELECTARG1, D3DTA_DIFFUSE, D3DTA_DIFFUSE);
+		RS(D3DRS_COLORVERTEX, TRUE);
+		RS(D3DRS_SPECULARMATERIALSOURCE, D3DMCS_COLOR2);
+		sun(0);
+	});
+	litCase("light_specular_alpha_material", [&]()
+	{
+		Stage(0, D3DTOP_SELECTARG1, D3DTA_SPECULAR | D3DTA_ALPHAREPLICATE, D3DTA_DIFFUSE, D3DTOP_SELECTARG1, D3DTA_DIFFUSE, D3DTA_DIFFUSE);
+		RS(D3DRS_SPECULARMATERIALSOURCE, D3DMCS_MATERIAL);
+		sun(0);
+	});
+	litCase("light_specular_off_reads_specular", [&]()
+	{
+		// SPECULARENABLE off: what D3DTA_SPECULAR reads after lighting
+		Stage(0, D3DTOP_SELECTARG1, D3DTA_SPECULAR, D3DTA_DIFFUSE, D3DTOP_SELECTARG1, D3DTA_DIFFUSE, D3DTA_DIFFUSE);
+		sun(0);
+	});
+	litCase("light_specular", [&]()
+	{
+		RS(D3DRS_SPECULARENABLE, TRUE);
+		sun(0);
+	});
+	litCase("light_specular_localviewer", [&]()
+	{
+		RS(D3DRS_SPECULARENABLE, TRUE);
+		RS(D3DRS_LOCALVIEWER, TRUE);
+		sun(0);
+	});
+	litCase("light_specular_point_localviewer", [&]()
+	{
+		RS(D3DRS_SPECULARENABLE, TRUE);
+		RS(D3DRS_LOCALVIEWER, TRUE);
+		D3DLIGHT8 l = light(0, D3DLIGHT_POINT, colorValue(0.7f, 0.7f, 0.7f, 1.0f), 1.0f, 0.5f, 2.5f, 0, 0, 0);
+		l.Attenuation0 = 0.5f;
+		l.Attenuation1 = 0.05f;
+		setLight(0, l);
+	});
+	litCase("light_specular_power_0", [&]()
+	{
+		RS(D3DRS_SPECULARENABLE, TRUE);
+		setMaterial(colorValue(0.9f, 0.75f, 0.6f, 0.8f), colorValue(0.5f, 0.6f, 0.7f, 1.0f), colorValue(0.3f, 0.2f, 0.1f, 0.6f), colorValue(0, 0, 0, 0), 0.0f);
+		sun(0);
+	});
+	litCase("light_specular_grazing", [&]()
+	{
+		// the light comes from behind the plane for part of the vertices (N.L < 0, N.H may be > 0)
+		RS(D3DRS_SPECULARENABLE, TRUE);
+		RS(D3DRS_LOCALVIEWER, TRUE);
+		setMaterial(colorValue(0.9f, 0.75f, 0.6f, 0.8f), colorValue(0.5f, 0.6f, 0.7f, 1.0f), colorValue(1.0f, 1.0f, 1.0f, 1.0f), colorValue(0, 0, 0, 0), 2.0f);
+		setLight(0, light(0, D3DLIGHT_DIRECTIONAL, colorValue(0.8f, 0.8f, 0.8f, 1.0f), 0, 0, 0, 0.98f, 0.0f, -0.2f));
+	});
+	// The world matrix scales by 2: the image is the same (the projection divides by z), but the transformed normals
+	// change length, and NORMALIZENORMALS brings them back to unit length.
+	auto scaleWorld = [&](float s)
+	{
+		D3DMATRIX w;
+		Identity(w);
+		w._11 = w._22 = w._33 = s;
+		m_dev->SetTransform(D3DTS_WORLD, &w);
+	};
+	litCase("light_world_scaled", [&]() { scaleWorld(2.0f); sun(0); });
+	litCase("light_world_scaled_normalize", [&]()
+	{
+		RS(D3DRS_NORMALIZENORMALS, TRUE);
+		scaleWorld(2.0f);
+		sun(0);
+	});
+	litCase("light_world_scaled_point", [&]()
+	{
+		scaleWorld(1.5f);
+		D3DLIGHT8 l = light(0, D3DLIGHT_POINT, colorValue(1.0f, 0.9f, 0.7f, 1.0f), 2.0f, 1.0f, 3.0f, 0, 0, 0);
+		l.Attenuation0 = 0.2f;
+		l.Attenuation1 = 0.08f;
+		setLight(0, l);
+	});
+	litCase("light_unnormalized_short_normals", [&]() { sun(0); }, 12, 0.6f);
+	litCase("light_normalize_short_normals", [&]()
+	{
+		RS(D3DRS_NORMALIZENORMALS, TRUE);
+		sun(0);
+	}, 12, 0.6f);
+	litCase("light_unnormalized_long_normals", [&]()
+	{
+		RS(D3DRS_AMBIENT, 0x00101010);
+		setLight(0, light(0, D3DLIGHT_DIRECTIONAL, colorValue(0.5f, 0.45f, 0.4f, 1.0f), 0, 0, 0, 0.4f, -0.3f, 0.85f));
+	}, 12, 1.5f);
+	litCase("light_rotated_view", [&]()
+	{
+		// a view rotation, so light directions and positions really go through the view transform
+		D3DMATRIX view;
+		Identity(view);
+		const float a = 0.3f, c = cosf(a), s = sinf(a);
+		view._11 = c; view._13 = -s; view._31 = s; view._33 = c;
+		view._41 = 1.5f; view._43 = -1.5f;
+		D3DMATRIX world;
+		Identity(world);
+		world._11 = c; world._13 = s; world._31 = -s; world._33 = c;	// the inverse rotation keeps the plane on screen
+		m_dev->SetTransform(D3DTS_VIEW, &view);
+		m_dev->SetTransform(D3DTS_WORLD, &world);
+		sun(0);
+		D3DLIGHT8 l = light(1, D3DLIGHT_POINT, colorValue(0.6f, 0.6f, 0.2f, 1.0f), 1.0f, 2.0f, 2.0f, 0, 0, 0);
+		l.Attenuation0 = 0.4f; l.Attenuation1 = 0.1f;
+		setLight(1, l);
+		RS(D3DRS_SPECULARENABLE, TRUE);
+	});
+	litCase("light_no_normal", [&]() { sun(0); RS(D3DRS_AMBIENT, 0x00402010); }, 12, 1.0f, false);
+	litCase("light_textured_modulate", [&]()
+	{
+		// lit diffuse times a texture, as the game draws its models
+		Stage(0, D3DTOP_MODULATE, D3DTA_TEXTURE, D3DTA_DIFFUSE, D3DTOP_MODULATE, D3DTA_TEXTURE, D3DTA_DIFFUSE);
+		m_dev->SetTexture(0, m_texA);
+		Filter(0, D3DTEXF_LINEAR, D3DTEXF_LINEAR, D3DTEXF_NONE);
+		RS(D3DRS_COLORVERTEX, TRUE);
+		RS(D3DRS_DIFFUSEMATERIALSOURCE, D3DMCS_COLOR1);
+		RS(D3DRS_AMBIENT, 0x00303030);
+		sun(0);
+	});
+	// Exact per-vertex probes: one point per pixel (Points3D), each pixel one lighting result
+	auto probeCase = [&](const char* name, const std::function<void()>& states, int variant = 0)
+	{
+		Case(name, 32, 32, [&]()
+		{
+			Stage(0, D3DTOP_SELECTARG1, D3DTA_DIFFUSE, D3DTA_DIFFUSE, D3DTOP_SELECTARG1, D3DTA_DIFFUSE, D3DTA_DIFFUSE);
+			RS(D3DRS_LIGHTING, TRUE);
+			RS(D3DRS_COLORVERTEX, FALSE);
+			defaultMaterial();
+			states();
+			Points3D(variant);
+		});
+	};
+	// specular only: the lit diffuse is black, so the pixel is the specular add
+	auto specularOnly = [&](float power)
+	{
+		RS(D3DRS_SPECULARENABLE, TRUE);
+		setMaterial(colorValue(0, 0, 0, 1.0f), colorValue(0, 0, 0, 1.0f), colorValue(1.0f, 1.0f, 1.0f, 1.0f), colorValue(0, 0, 0, 0), power);
+	};
+	auto readSpecular = [&](bool alpha)
+	{
+		Stage(0, D3DTOP_SELECTARG1, D3DTA_SPECULAR | (alpha ? D3DTA_ALPHAREPLICATE : 0), D3DTA_DIFFUSE, D3DTOP_SELECTARG1, D3DTA_DIFFUSE, D3DTA_DIFFUSE);
+	};
+	probeCase("probe_off", [&]() { RS(D3DRS_LIGHTING, FALSE); });
+	probeCase("probe_directional", [&]() { sun(0); });
+	probeCase("probe_directional_ambient_colorvertex", [&]()
+	{
+		RS(D3DRS_COLORVERTEX, TRUE);
+		RS(D3DRS_DIFFUSEMATERIALSOURCE, D3DMCS_COLOR1);
+		RS(D3DRS_AMBIENTMATERIALSOURCE, D3DMCS_COLOR1);
+		RS(D3DRS_AMBIENT, 0x003A352C);
+		sun(0);
+		setLight(1, light(1, D3DLIGHT_DIRECTIONAL, colorValue(0.3f, 0.3f, 0.4f, 1.0f), 0, 0, 0, -0.6f, 0.5f, 0.4f));
+	});
+	probeCase("probe_point_atten", [&]()
+	{
+		D3DLIGHT8 l = light(0, D3DLIGHT_POINT, colorValue(1.0f, 0.9f, 0.7f, 1.0f), 1.0f, 0.5f, 1.0f, 0, 0, 0);
+		l.Attenuation0 = 0.2f;
+		l.Attenuation1 = 0.1f;
+		l.Attenuation2 = 0.02f;
+		setLight(0, l);
+	});
+	probeCase("probe_point_range", [&]()
+	{
+		D3DLIGHT8 l = light(0, D3DLIGHT_POINT, colorValue(1.0f, 1.0f, 1.0f, 1.0f), 0.0f, 0.0f, 1.0f, 0, 0, 0);
+		l.Range = 5.0f;
+		l.Ambient = colorValue(0.2f, 0.2f, 0.0f, 1.0f);
+		setLight(0, l);
+	});
+	probeCase("probe_spot", [&]()
+	{
+		D3DLIGHT8 l = light(0, D3DLIGHT_SPOT, colorValue(1.0f, 1.0f, 0.9f, 1.0f), 0.0f, 0.0f, 0.0f, 0.1f, 0.05f, 1.0f);
+		l.Theta = 0.6f;
+		l.Phi = 1.2f;
+		l.Falloff = 1.0f;
+		setLight(0, l);
+	});
+	probeCase("probe_spot_falloff", [&]()
+	{
+		D3DLIGHT8 l = light(0, D3DLIGHT_SPOT, colorValue(1.0f, 0.8f, 1.0f, 1.0f), 0.0f, 0.0f, 0.0f, -0.1f, 0.15f, 1.0f);
+		l.Theta = 0.3f;
+		l.Phi = 1.4f;
+		l.Falloff = 2.5f;
+		setLight(0, l);
+	});
+	probeCase("probe_spot_falloff_half", [&]()
+	{
+		D3DLIGHT8 l = light(0, D3DLIGHT_SPOT, colorValue(1.0f, 1.0f, 1.0f, 1.0f), 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f);
+		l.Theta = 0.2f;
+		l.Phi = 1.6f;
+		l.Falloff = 0.5f;
+		setLight(0, l);
+	});
+	probeCase("probe_spec_dir", [&]() { specularOnly(12.0f); sun(0); });
+	probeCase("probe_spec_dir_power2", [&]() { specularOnly(2.0f); sun(0); });
+	probeCase("probe_spec_dir_power40", [&]() { specularOnly(40.0f); sun(0); });
+	probeCase("probe_spec_localviewer", [&]() { specularOnly(12.0f); RS(D3DRS_LOCALVIEWER, TRUE); sun(0); });
+	probeCase("probe_spec_point_localviewer", [&]()
+	{
+		specularOnly(8.0f);
+		RS(D3DRS_LOCALVIEWER, TRUE);
+		setLight(0, light(0, D3DLIGHT_POINT, colorValue(0.7f, 0.7f, 0.7f, 1.0f), 1.0f, 0.5f, 2.5f, 0, 0, 0));
+	});
+	probeCase("probe_spec_alpha_on_material", [&]()
+	{
+		specularOnly(12.0f);
+		readSpecular(true);
+		D3DLIGHT8 l = light(0, D3DLIGHT_DIRECTIONAL, colorValue(1, 1, 1, 1), 0, 0, 0, 0.4f, -0.3f, 0.85f);
+		l.Specular = colorValue(0, 0, 0, 0);
+		setLight(0, l);
+		setMaterial(colorValue(0, 0, 0, 1.0f), colorValue(0, 0, 0, 1.0f), colorValue(1.0f, 1.0f, 1.0f, 0.6f), colorValue(0, 0, 0, 0), 12.0f);
+		RS(D3DRS_SPECULARMATERIALSOURCE, D3DMCS_MATERIAL);
+	});
+	probeCase("probe_spec_alpha_on_color2", [&]()
+	{
+		specularOnly(12.0f);
+		readSpecular(true);
+		D3DLIGHT8 l = light(0, D3DLIGHT_DIRECTIONAL, colorValue(1, 1, 1, 1), 0, 0, 0, 0.4f, -0.3f, 0.85f);
+		l.Specular = colorValue(0, 0, 0, 0);
+		setLight(0, l);
+		RS(D3DRS_COLORVERTEX, TRUE);
+		RS(D3DRS_SPECULARMATERIALSOURCE, D3DMCS_COLOR2);
+	});
+	probeCase("probe_spec_off_rgb", [&]() { readSpecular(false); sun(0); });
+	probeCase("probe_spec_off_alpha", [&]() { readSpecular(true); sun(0); });
+	probeCase("probe_spec_off_rgb_no_specular_fvf", [&]() { readSpecular(false); sun(0); }, 1);
+	probeCase("probe_spec_off_alpha_no_specular_fvf", [&]() { readSpecular(true); sun(0); }, 1);
+	probeCase("probe_spec_on_no_specular_fvf", [&]() { specularOnly(12.0f); sun(0); }, 1);
+	probeCase("probe_diffuse_source_no_diffuse_fvf", [&]()
+	{
+		RS(D3DRS_COLORVERTEX, TRUE);
+		RS(D3DRS_DIFFUSEMATERIALSOURCE, D3DMCS_COLOR1);
+		sun(0);
+	}, 2);
+	probeCase("probe_off_no_diffuse_fvf", [&]() { RS(D3DRS_LIGHTING, FALSE); }, 2);
+	probeCase("probe_off_spec_no_specular_fvf", [&]() { RS(D3DRS_LIGHTING, FALSE); readSpecular(false); }, 1);
+	probeCase("probe_off_spec_alpha_no_specular_fvf", [&]() { RS(D3DRS_LIGHTING, FALSE); readSpecular(true); }, 1);
+	probeCase("probe_off_diffuse_alpha_no_diffuse_fvf", [&]()
+	{
+		RS(D3DRS_LIGHTING, FALSE);
+		Stage(0, D3DTOP_SELECTARG1, D3DTA_DIFFUSE | D3DTA_ALPHAREPLICATE, D3DTA_DIFFUSE, D3DTOP_SELECTARG1, D3DTA_DIFFUSE, D3DTA_DIFFUSE);
+	}, 2);
+	probeCase("probe_spec_on_alpha_no_specular_fvf", [&]()
+	{
+		// SPECULARENABLE with the specular source COLOR2 but no vertex specular: the material is used
+		specularOnly(12.0f);
+		readSpecular(true);
+		D3DLIGHT8 l = light(0, D3DLIGHT_DIRECTIONAL, colorValue(1, 1, 1, 1), 0, 0, 0, 0.4f, -0.3f, 0.85f);
+		l.Specular = colorValue(0, 0, 0, 0);
+		setLight(0, l);
+		setMaterial(colorValue(0, 0, 0, 1.0f), colorValue(0, 0, 0, 1.0f), colorValue(1.0f, 1.0f, 1.0f, 0.3f), colorValue(0, 0, 0, 0), 12.0f);
+		RS(D3DRS_COLORVERTEX, TRUE);
+		RS(D3DRS_SPECULARMATERIALSOURCE, D3DMCS_COLOR2);
+	}, 1);
+	probeCase("probe_ten_lights", [&]()
+	{
+		// D3DCAPS8.MaxActiveLights is 10 on the oracle device
+		for (DWORD i = 0; i < 10; ++i)
+		{
+			const float a = 0.63f * (float)i;
+			setLight(i, light(i, D3DLIGHT_DIRECTIONAL, colorValue(0.07f + 0.01f * i, 0.1f, 0.12f - 0.01f * i, 1.0f), 0, 0, 0, cosf(a) * 0.7f, sinf(a) * 0.7f, 0.7f));
+		}
+	});
+	probeCase("probe_spot_theta_equals_phi", [&]()
+	{
+		D3DLIGHT8 l = light(0, D3DLIGHT_SPOT, colorValue(1.0f, 1.0f, 1.0f, 1.0f), 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f);
+		l.Theta = 0.8f;
+		l.Phi = 0.8f;
+		setLight(0, l);
+	});
+
+	litCase("light_rhw_ignored", [&]()
+	{
+		// LIGHTING has no effect on pre-transformed vertices
+		sun(0);
+		RS(D3DRS_AMBIENT, 0x00FF00FF);
+		Stage(0, D3DTOP_SELECTARG1, D3DTA_DIFFUSE, D3DTA_DIFFUSE, D3DTOP_SELECTARG1, D3DTA_DIFFUSE, D3DTA_DIFFUSE);
+		QuadRhw(32, 32, 0.0f, 0.0f, 1.0f, 1.0f);
+	}, 0);
 
 	// --- Cube textures
 	if (m_cube)
