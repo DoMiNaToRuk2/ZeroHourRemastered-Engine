@@ -1607,6 +1607,17 @@ void TerrainShader2Stage::reset()
 
 void TerrainShader2Stage::updateCloud()
 {
+	// 0 Hour Remastered testing aid (-remasterLogicClouds, off by default): the offset is a function of the logic frame,
+	// so captures of two runs at the same logic frame show the same clouds (docs\DX11_DESIGN.md, gap G23).
+	if (W3DShaderManager::isRemasterLogicClouds() && TheGameLogic != nullptr)
+	{
+		const float seconds = (float)TheGameLogic->getFrame() / (float)LOGICFRAMES_PER_SECOND;
+		m_xOffset = m_xSlidePerSecond * seconds;
+		m_yOffset = m_ySlidePerSecond * seconds;
+		m_xOffset -= (Int)m_xOffset;
+		m_yOffset -= (Int)m_yOffset;
+		return;
+	}
 	const float frame_time = WW3D::Get_Logic_Frame_Time_Seconds();
 	m_xOffset += m_xSlidePerSecond * frame_time;
 	m_yOffset += m_ySlidePerSecond * frame_time;
@@ -2714,6 +2725,8 @@ void W3DShaderManager::shutdown()
 }
 
 //=============================================================================
+Bool W3DShaderManager::s_remasterLogicClouds = FALSE;
+
 void W3DShaderManager::updateCloud()
 {
 	terrainShader2Stage.updateCloud();

@@ -51,6 +51,8 @@
 #include "W3DDevice/GameClient/WorldHeightMap.h"
 #include "W3DDevice/GameClient/TileData.h"
 #include "Common/GlobalData.h"
+#include "GameLogic/GameLogic.h"
+#include "W3DDevice/GameClient/W3DShaderManager.h"
 #include "WW3D2/dx8wrapper.h"
 #include "d3dx8tex.h"
 
@@ -987,6 +989,17 @@ void CloudMapTerrainTextureClass::Apply(unsigned int stage)
 	if (m_yOffset > 1) m_yOffset -= 1;
 	if (m_xOffset < -1) m_xOffset += 1;
 	if (m_yOffset < -1) m_yOffset += 1;
+
+	// 0 Hour Remastered testing aid (-remasterLogicClouds, off by default): the offset follows the logic frame instead
+	// of the wall clock (docs\DX11_DESIGN.md, gap G23).
+	if (W3DShaderManager::isRemasterLogicClouds() && TheGameLogic != nullptr)
+	{
+		const float seconds = (float)TheGameLogic->getFrame() / (float)LOGICFRAMES_PER_SECOND;
+		m_xOffset = m_xSlidePerSecond * seconds;
+		m_yOffset = m_ySlidePerSecond * seconds;
+		m_xOffset -= (Int)m_xOffset;
+		m_yOffset -= (Int)m_yOffset;
+	}
 
 
 	D3DXMatrixTranslation(&offset, m_xOffset, m_yOffset,0);

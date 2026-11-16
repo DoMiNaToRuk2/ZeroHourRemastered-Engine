@@ -1322,6 +1322,15 @@ Int parseRemasterPauseCamera(char *args[], int num)
 }
 
 //=============================================================================
+// 0 Hour Remastered: testing aid, the terrain cloud shadows follow the logic frame (repeatable captures). Client only.
+// Used by W3DShaderManager / CloudMapTerrainTextureClass through W3DShaderManager::setRemasterLogicClouds.
+Int parseRemasterLogicClouds(char *args[], int num)
+{
+	TheWritableGlobalData->m_remasterLogicClouds = TRUE;
+	return 1;
+}
+
+//=============================================================================
 // 0 Hour Remastered: show the 1% low FPS in the render FPS counter. Overrides Options.ini RemasterShowLowFPS.
 Int parseRemasterShowLowFPS(char *args[], int num)
 {
@@ -1495,6 +1504,7 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterFrameLog", parseRemasterFrameLog },
 	{ "-remasterPauseAtFrame", parseRemasterPauseAtFrame },
 	{ "-remasterPauseCamera", parseRemasterPauseCamera },
+	{ "-remasterLogicClouds", parseRemasterLogicClouds },
 	{ "-showLowFPS", parseRemasterShowLowFPS },
 
 	// 0 Hour Remastered: renderer selection (see docs\DX11_DESIGN.md). Default: the GO path (System32 d3d8.dll).

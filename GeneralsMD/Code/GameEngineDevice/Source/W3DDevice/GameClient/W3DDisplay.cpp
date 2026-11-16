@@ -2120,6 +2120,9 @@ AGAIN:
 
 	WW3D::Update_Logic_Frame_Time(TheFramePacer->getLogicTimeStepMilliseconds());
 
+	// 0 Hour Remastered testing aid (-remasterLogicClouds), off unless the switch is given
+	W3DShaderManager::setRemasterLogicClouds(TheGlobalData->m_remasterLogicClouds);
+
 	// TheSuperHackers @info This binds the WW3D update to the logic update.
 	WW3D::Sync(TheGameLogic->hasUpdated());
 

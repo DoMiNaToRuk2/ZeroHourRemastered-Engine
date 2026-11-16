@@ -79,6 +79,11 @@ public:
 	static void init();	///<determine optimal shaders for current device.
 	static void shutdown();	///<release resources used by shaders
 	static void updateCloud();	///<update the cloud position once every render frame.
+	/// 0 Hour Remastered testing aid (-remasterLogicClouds): the cloud shadow position follows the logic frame instead of
+	/// the render frames since start, so two runs of a replay show the same clouds at the same logic frame. Off by default.
+	static void setRemasterLogicClouds(Bool on) { s_remasterLogicClouds = on; }
+	static Bool isRemasterLogicClouds() { return s_remasterLogicClouds; }
+	static Bool s_remasterLogicClouds;
 
 	static ChipsetType getChipset();	///<return current device chipset.
 	static GraphicsVenderID getCurrentVendor() {return m_currentVendor;}	///<return current card vendor.
