@@ -1,0 +1,1032 @@
+/*
+**	Command & Conquer Generals Zero Hour(tm)
+**	Copyright 2026 0 Hour Remastered contributors
+**
+**	This program is free software: you can redistribute it and/or modify
+**	it under the terms of the GNU General Public License as published by
+**	the Free Software Foundation, either version 3 of the License, or
+**	(at your option) any later version.
+**
+**	This program is distributed in the hope that it will be useful,
+**	but WITHOUT ANY WARRANTY; without even the implied warranty of
+**	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+**	GNU General Public License for more details.
+**
+**	You should have received a copy of the GNU General Public License
+**	along with this program.  If not, see <http://www.gnu.org/licenses/>.
+*/
+
+// D3D8on11 resource self-test (-d3d8on11SelfTest <report> [-d3d8on11SelfTestRef <dx8 report>]), milestone M3.
+//
+// Runs on whatever IDirect3DDevice8 the game created, so the same test runs on the real D3D8 runtime
+// (default renderer) and on d3d11native:
+//   1. every texture format the device supports: a pattern written into every level with full locks and one
+//      partial lock, read back through LockRect (CPU copy);
+//   2. d3d11native only: every level of the D3D11 copy read back and compared with what the upload path
+//      should have produced (format conversion, dirty rectangles, CopyRects, UpdateTexture, cube faces);
+//   3. every colour format point-sampled at its texel centres: on D3D8 with a fixed-function XYZRHW quad into a
+//      lockable render target, on d3d11native with Texture2D.Load; with a reference report from a D3D8 run the
+//      two are compared texel by texel. This is the DXT2 check of docs\DX11_DESIGN.md (W3DNext's black emblem):
+//      D3D8 must sample DXT2/DXT4 exactly as stored;
+//   4. vertex and index buffers, static and dynamic, with D3DLOCK_DISCARD / NOOVERWRITE / plain locks;
+//   5. d3d11native only: the number of D3D11 debug-layer errors and warnings (with -d3d11debug).
+// The report is a key = value text file; "result = pass" when every check passed.
+
+#include "D3D8on11.h"
+#include "d3d8on11_device.h"
+#include "d3d8on11_selftest.h"
+#include "d3d8on11_trace.h"
+
+#include "selftest_vs.h"
+#include "selftest_ps.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <map>
+#include <sstream>
+
+namespace d3d8on11
+{
+
+template <typename T>
+static void SafeRelease(T*& p)
+{
+	if (p)
+	{
+		p->Release();
+		p = nullptr;
+	}
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Native side (SelfTestAccess)
+
+bool NativeDevice8::ReadStaging(ID3D11Resource* resource, UINT subresource, UINT rowBytes, UINT rows, std::vector<unsigned char>& out, std::string& error)
+{
+	D3D11_RESOURCE_DIMENSION dim;
+	resource->GetType(&dim);
+	ID3D11Resource* staging = nullptr;
+	if (dim == D3D11_RESOURCE_DIMENSION_TEXTURE2D)
+	{
+		D3D11_TEXTURE2D_DESC td;
+		static_cast<ID3D11Texture2D*>(resource)->GetDesc(&td);
+		td.Usage = D3D11_USAGE_STAGING;
+		td.BindFlags = 0;
+		td.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+		td.MiscFlags = 0;
+		td.SampleDesc.Count = 1;
+		td.SampleDesc.Quality = 0;
+		ID3D11Texture2D* t = nullptr;
+		if (FAILED(m_device->CreateTexture2D(&td, nullptr, &t)))
+		{
+			error = "staging texture creation failed";
+			return false;
+		}
+		staging = t;
+		m_context->CopySubresourceRegion(staging, subresource, 0, 0, 0, resource, subresource, nullptr);
+	}
+	else if (dim == D3D11_RESOURCE_DIMENSION_BUFFER)
+	{
+		D3D11_BUFFER_DESC bd;
+		static_cast<ID3D11Buffer*>(resource)->GetDesc(&bd);
+		bd.Usage = D3D11_USAGE_STAGING;
+		bd.BindFlags = 0;
+		bd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+		bd.MiscFlags = 0;
+		ID3D11Buffer* b = nullptr;
+		if (FAILED(m_device->CreateBuffer(&bd, nullptr, &b)))
+		{
+			error = "staging buffer creation failed";
+			return false;
+		}
+		staging = b;
+		m_context->CopyResource(staging, resource);
+	}
+	else
+	{
+		error = "unsupported resource type";
+		return false;
+	}
+	D3D11_MAPPED_SUBRESOURCE mapped;
+	if (FAILED(m_context->Map(staging, subresource, D3D11_MAP_READ, 0, &mapped)))
+	{
+		staging->Release();
+		error = "Map of the staging copy failed";
+		return false;
+	}
+	out.resize((size_t)rowBytes * rows);
+	for (UINT r = 0; r < rows; ++r)
+		memcpy(out.data() + (size_t)r * rowBytes, (const unsigned char*)mapped.pData + (size_t)r * mapped.RowPitch, rowBytes);
+	m_context->Unmap(staging, subresource);
+	staging->Release();
+	return true;
+}
+
+bool NativeDevice8::ReadTextureLevel(IDirect3DBaseTexture8* texture, UINT face, UINT level, std::vector<unsigned char>& gpu,
+	std::vector<unsigned char>& expected, std::string& error)
+{
+	GpuTexture* t = GetGpuTexture(texture);
+	Surface8* s = t ? t->Surface(face, level) : nullptr;
+	if (!s || !s->Bits())
+	{
+		error = "not a texture level of this device";
+		return false;
+	}
+	ID3D11Texture2D* tex = t->Texture();
+	if (!tex)
+	{
+		error = "no D3D11 copy";
+		return false;
+	}
+	const GpuFormat& g = t->Gpu();
+	const UINT w = s->Desc().Width, h = s->Desc().Height;
+	UINT rowBytes, rows;
+	if (g.bytesPerBlock)
+	{
+		rowBytes = ((w + 3) / 4) * g.bytesPerBlock;
+		rows = (h + 3) / 4;
+	}
+	else
+	{
+		rowBytes = w * g.bytesPerPixel;
+		rows = h;
+	}
+	if (!ReadStaging(tex, s->Subresource(), rowBytes, rows, gpu, error))
+		return false;
+
+	if (g.conv == GpuConv::Copy)
+	{
+		expected.resize((size_t)rowBytes * rows);
+		for (UINT r = 0; r < rows; ++r)
+			memcpy(expected.data() + (size_t)r * rowBytes, s->Bits() + (size_t)r * s->Pitch(), rowBytes);
+		return true;
+	}
+	unsigned pitch = 0;
+	const RECT all = { 0, 0, (LONG)w, (LONG)h };
+	if (!ConvertRect(t->Format(), g, s->Bits(), s->Pitch(), w, h, all, expected, pitch) || pitch != rowBytes)
+	{
+		error = "conversion failed";
+		return false;
+	}
+	return true;
+}
+
+bool NativeDevice8::SampleTexture(IDirect3DTexture8* texture, std::vector<DWORD>& argb, std::string& error)
+{
+	GpuTexture* t = GetGpuTexture(texture);
+	Surface8* s = t ? t->Surface(0, 0) : nullptr;
+	ID3D11Texture2D* src = t ? t->Texture() : nullptr;
+	if (!s || !src)
+	{
+		error = "no D3D11 copy";
+		return false;
+	}
+	const UINT w = s->Desc().Width, h = s->Desc().Height;
+
+	ID3D11ShaderResourceView* srv = nullptr;
+	ID3D11Texture2D* rt = nullptr;
+	ID3D11RenderTargetView* rtv = nullptr;
+	ID3D11VertexShader* vs = nullptr;
+	ID3D11PixelShader* ps = nullptr;
+	bool ok = false;
+	do
+	{
+		D3D11_SHADER_RESOURCE_VIEW_DESC sd = {};
+		sd.Format = t->Gpu().dxgi;
+		sd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+		sd.Texture2D.MostDetailedMip = 0;
+		sd.Texture2D.MipLevels = 1;
+		if (FAILED(m_device->CreateShaderResourceView(src, &sd, &srv)))
+		{
+			error = "CreateShaderResourceView failed";
+			break;
+		}
+		D3D11_TEXTURE2D_DESC td = {};
+		td.Width = w;
+		td.Height = h;
+		td.MipLevels = 1;
+		td.ArraySize = 1;
+		td.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+		td.SampleDesc.Count = 1;
+		td.Usage = D3D11_USAGE_DEFAULT;
+		td.BindFlags = D3D11_BIND_RENDER_TARGET;
+		if (FAILED(m_device->CreateTexture2D(&td, nullptr, &rt)) || FAILED(m_device->CreateRenderTargetView(rt, nullptr, &rtv)))
+		{
+			error = "render target creation failed";
+			break;
+		}
+		if (FAILED(m_device->CreateVertexShader(g_selftest_vs, sizeof(g_selftest_vs), nullptr, &vs))
+			|| FAILED(m_device->CreatePixelShader(g_selftest_ps, sizeof(g_selftest_ps), nullptr, &ps)))
+		{
+			error = "shader creation failed";
+			break;
+		}
+		const float clear[4] = { 1.0f, 0.0f, 1.0f, 1.0f };
+		m_context->ClearRenderTargetView(rtv, clear);
+		m_context->IASetInputLayout(nullptr);
+		m_context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+		m_context->VSSetShader(vs, nullptr, 0);
+		m_context->PSSetShader(ps, nullptr, 0);
+		m_context->PSSetShaderResources(0, 1, &srv);
+		m_context->RSSetState(nullptr);
+		const D3D11_VIEWPORT vp = { 0.0f, 0.0f, (float)w, (float)h, 0.0f, 1.0f };
+		m_context->RSSetViewports(1, &vp);
+		m_context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFF);
+		m_context->OMSetDepthStencilState(nullptr, 0);
+		m_context->OMSetRenderTargets(1, &rtv, nullptr);
+		m_context->Draw(3, 0);
+
+		ID3D11ShaderResourceView* nullSrv = nullptr;
+		m_context->PSSetShaderResources(0, 1, &nullSrv);
+		m_context->VSSetShader(nullptr, nullptr, 0);
+		m_context->PSSetShader(nullptr, nullptr, 0);
+		m_context->OMSetRenderTargets(1, &m_sceneRTV, m_sceneDSV);
+
+		std::vector<unsigned char> bytes;
+		if (!ReadStaging(rt, 0, w * 4, h, bytes, error))
+			break;
+		argb.resize((size_t)w * h);
+		memcpy(argb.data(), bytes.data(), bytes.size());
+		ok = true;
+	} while (false);
+	SafeRelease(ps);
+	SafeRelease(vs);
+	SafeRelease(rtv);
+	SafeRelease(rt);
+	SafeRelease(srv);
+	return ok;
+}
+
+bool NativeDevice8::ReadBuffer(IDirect3DResource8* buffer, std::vector<unsigned char>& gpu, std::vector<unsigned char>& cpu, std::string& error)
+{
+	GpuBuffer* b = nullptr;
+	if (buffer && buffer->GetType() == D3DRTYPE_VERTEXBUFFER)
+		b = &static_cast<VertexBuffer8*>(static_cast<IDirect3DVertexBuffer8*>(buffer))->Gpu();
+	else if (buffer && buffer->GetType() == D3DRTYPE_INDEXBUFFER)
+		b = &static_cast<IndexBuffer8*>(static_cast<IDirect3DIndexBuffer8*>(buffer))->Gpu();
+	if (!b || !b->Buffer())
+	{
+		error = "no D3D11 buffer";
+		return false;
+	}
+	cpu = b->Data();
+	return ReadStaging(b->Buffer(), 0, (UINT)cpu.size(), 1, gpu, error);
+}
+
+std::string NativeDevice8::DescribeTexture(IDirect3DBaseTexture8* texture)
+{
+	GpuTexture* t = GetGpuTexture(texture);
+	if (!t)
+		return "?";
+	static const char* const convNames[] = { "none", "copy", "setalpha1555", "setalpha4444", "toBGRA8", "toSNORM16" };
+	char buf[64];
+	snprintf(buf, sizeof(buf), "DXGI %d %s", (int)t->Gpu().dxgi, convNames[(int)t->Gpu().conv]);
+	return buf;
+}
+
+void NativeDevice8::DebugCounts(unsigned long long& errors, unsigned long long& warnings)
+{
+	DrainDebugMessages();
+	errors = m_debugErrors;
+	warnings = m_debugWarnings;
+}
+
+// ---------------------------------------------------------------------------------------------------
+// The test (any IDirect3DDevice8)
+
+namespace
+{
+
+struct Report
+{
+	std::ostringstream text;
+	bool pass = true;
+	void Line(const std::string& key, const std::string& value) { text << key << " = " << value << "\n"; }
+	void Fail(const std::string& key, const std::string& value)
+	{
+		pass = false;
+		Line(key, "FAIL " + value);
+	}
+};
+
+void FillPattern(unsigned char* p, size_t n, unsigned seed)
+{
+	unsigned x = seed * 2654435761u + 12345u;
+	for (size_t i = 0; i < n; ++i)
+	{
+		x = x * 1664525u + 1013904223u;
+		p[i] = (unsigned char)(x >> 24);
+	}
+}
+
+std::string Hex(DWORD v)
+{
+	char buf[12];
+	snprintf(buf, sizeof(buf), "%08lX", (unsigned long)v);
+	return buf;
+}
+
+// Level images exactly as written (tight rows), to compare with what the device gives back.
+struct LevelImage
+{
+	UINT width = 0, height = 0;
+	UINT rowBytes = 0, rows = 0;
+	std::vector<unsigned char> bytes;
+};
+
+LevelImage MakeLevel(D3DFORMAT format, UINT w, UINT h)
+{
+	LevelImage img;
+	img.width = w;
+	img.height = h;
+	img.rowBytes = RowPitch(format, w);
+	img.rows = RowCount(format, h);
+	img.bytes.assign((size_t)img.rowBytes * img.rows, 0);
+	return img;
+}
+
+// Writes the image into a locked rectangle (rows of the image starting at (x, y) in pixels).
+void WriteRows(const D3DLOCKED_RECT& lr, D3DFORMAT format, const LevelImage& img, const RECT& r)
+{
+	FormatInfo info;
+	GetFormatInfo(format, info);
+	const bool bc = info.bytesPerBlock != 0;
+	const UINT row0 = bc ? r.top / 4 : r.top;
+	const UINT rows = bc ? (r.bottom - r.top + 3) / 4 : (r.bottom - r.top);
+	const UINT x0 = bc ? (r.left / 4) * info.bytesPerBlock : r.left * info.bytesPerPixel;
+	const UINT bytes = bc ? ((r.right - r.left + 3) / 4) * info.bytesPerBlock : (r.right - r.left) * info.bytesPerPixel;
+	for (UINT y = 0; y < rows; ++y)
+		memcpy((unsigned char*)lr.pBits + (size_t)y * lr.Pitch, img.bytes.data() + (size_t)(row0 + y) * img.rowBytes + x0, bytes);
+}
+
+bool ReadBack(IDirect3DSurface8* surface, const LevelImage& img, size_t& differing)
+{
+	D3DLOCKED_RECT lr;
+	if (FAILED(surface->LockRect(&lr, nullptr, D3DLOCK_READONLY)))
+		return false;
+	differing = 0;
+	for (UINT y = 0; y < img.rows; ++y)
+	{
+		const unsigned char* a = (const unsigned char*)lr.pBits + (size_t)y * lr.Pitch;
+		const unsigned char* b = img.bytes.data() + (size_t)y * img.rowBytes;
+		for (UINT x = 0; x < img.rowBytes; ++x)
+			differing += a[x] != b[x];
+	}
+	surface->UnlockRect();
+	return true;
+}
+
+bool IsBumpFormat(D3DFORMAT f)
+{
+	return f == D3DFMT_V8U8 || f == D3DFMT_L6V5U5 || f == D3DFMT_X8L8V8U8 || f == D3DFMT_Q8W8V8U8 || f == D3DFMT_V16U16 || f == D3DFMT_W11V11U10;
+}
+
+// D3D8 fixed-function point sampling of level 0: an XYZRHW quad over a lockable render target of the same size.
+bool SampleD3D8(IDirect3DDevice8* dev, IDirect3DTexture8* tex, UINT w, UINT h, std::vector<DWORD>& out, std::string& error)
+{
+	IDirect3DSurface8* rt = nullptr;
+	HRESULT hr = dev->CreateRenderTarget(w, h, D3DFMT_A8R8G8B8, D3DMULTISAMPLE_NONE, TRUE, &rt);
+	if (FAILED(hr))
+	{
+		error = "CreateRenderTarget failed";
+		return false;
+	}
+	IDirect3DSurface8* oldRT = nullptr;
+	IDirect3DSurface8* oldDS = nullptr;
+	dev->GetRenderTarget(&oldRT);
+	if (FAILED(dev->GetDepthStencilSurface(&oldDS)))
+		oldDS = nullptr;
+	dev->SetRenderTarget(rt, nullptr);
+	const D3DVIEWPORT8 vp = { 0, 0, w, h, 0.0f, 1.0f };
+	dev->SetViewport(&vp);
+
+	const DWORD rs[][2] =
+	{
+		{ D3DRS_LIGHTING, FALSE }, { D3DRS_ZENABLE, FALSE }, { D3DRS_ZWRITEENABLE, FALSE }, { D3DRS_ALPHABLENDENABLE, FALSE },
+		{ D3DRS_ALPHATESTENABLE, FALSE }, { D3DRS_CULLMODE, D3DCULL_NONE }, { D3DRS_FOGENABLE, FALSE }, { D3DRS_STENCILENABLE, FALSE },
+		{ D3DRS_SPECULARENABLE, FALSE }, { D3DRS_DITHERENABLE, FALSE }, { D3DRS_COLORWRITEENABLE, 0xF }, { D3DRS_FILLMODE, D3DFILL_SOLID },
+		{ D3DRS_SHADEMODE, D3DSHADE_GOURAUD }, { D3DRS_CLIPPING, TRUE },
+	};
+	for (const auto& s : rs)
+		dev->SetRenderState((D3DRENDERSTATETYPE)s[0], s[1]);
+	const DWORD tss[][2] =
+	{
+		{ D3DTSS_COLOROP, D3DTOP_SELECTARG1 }, { D3DTSS_COLORARG1, D3DTA_TEXTURE }, { D3DTSS_ALPHAOP, D3DTOP_SELECTARG1 },
+		{ D3DTSS_ALPHAARG1, D3DTA_TEXTURE }, { D3DTSS_MINFILTER, D3DTEXF_POINT }, { D3DTSS_MAGFILTER, D3DTEXF_POINT },
+		{ D3DTSS_MIPFILTER, D3DTEXF_NONE }, { D3DTSS_ADDRESSU, D3DTADDRESS_CLAMP }, { D3DTSS_ADDRESSV, D3DTADDRESS_CLAMP },
+		{ D3DTSS_TEXCOORDINDEX, 0 }, { D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE }, { D3DTSS_MAXMIPLEVEL, 0 },
+	};
+	for (const auto& s : tss)
+		dev->SetTextureStageState(0, (D3DTEXTURESTAGESTATETYPE)s[0], s[1]);
+	dev->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE);
+	dev->SetTextureStageState(1, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
+	dev->SetTexture(0, tex);
+	for (DWORD s = 1; s < 8; ++s)
+		dev->SetTexture(s, nullptr);
+	dev->SetPixelShader(0);
+	dev->SetVertexShader(D3DFVF_XYZRHW | D3DFVF_TEX1);
+
+	struct Vertex { float x, y, z, rhw, u, v; };
+	const float fw = (float)w, fh = (float)h;
+	const Vertex quad[4] =
+	{
+		{ -0.5f, -0.5f, 0.5f, 1.0f, 0.0f, 0.0f },
+		{ fw - 0.5f, -0.5f, 0.5f, 1.0f, 1.0f, 0.0f },
+		{ -0.5f, fh - 0.5f, 0.5f, 1.0f, 0.0f, 1.0f },
+		{ fw - 0.5f, fh - 0.5f, 0.5f, 1.0f, 1.0f, 1.0f },
+	};
+	dev->Clear(0, nullptr, D3DCLEAR_TARGET, 0xFFFF00FF, 1.0f, 0);
+	dev->BeginScene();
+	hr = dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, quad, sizeof(Vertex));
+	dev->EndScene();
+	dev->SetTexture(0, nullptr);
+
+	bool ok = false;
+	D3DLOCKED_RECT lr;
+	if (FAILED(hr))
+		error = "DrawPrimitiveUP failed";
+	else if (FAILED(rt->LockRect(&lr, nullptr, D3DLOCK_READONLY)))
+		error = "LockRect of the render target failed";
+	else
+	{
+		out.resize((size_t)w * h);
+		for (UINT y = 0; y < h; ++y)
+			memcpy(out.data() + (size_t)y * w, (const unsigned char*)lr.pBits + (size_t)y * lr.Pitch, w * 4);
+		rt->UnlockRect();
+		ok = true;
+	}
+	dev->SetRenderTarget(oldRT, oldDS);
+	SafeRelease(oldRT);
+	SafeRelease(oldDS);
+	rt->Release();
+	return ok;
+}
+
+class SelfTest
+{
+public:
+	SelfTest(IDirect3DDevice8* device, const char* referenceFile)
+		: m_dev(device)
+	{
+		void* p = nullptr;
+		if (SUCCEEDED(device->QueryInterface(IID_D3D8on11SelfTestAccess, &p)))
+			m_native = static_cast<SelfTestAccess*>(p);
+		device->GetDirect3D(&m_d3d);
+		D3DDEVICE_CREATION_PARAMETERS cp = {};
+		device->GetCreationParameters(&cp);
+		m_adapter = cp.AdapterOrdinal;
+		m_d3d->GetAdapterDisplayMode(m_adapter, &m_mode);
+		if (referenceFile && *referenceFile)
+			LoadReference(referenceFile);
+	}
+	~SelfTest() { SafeRelease(m_d3d); }
+
+	int Run(const char* reportFile);
+
+private:
+	bool Supported(D3DFORMAT f, D3DRESOURCETYPE type)
+	{
+		return SUCCEEDED(m_d3d->CheckDeviceFormat(m_adapter, D3DDEVTYPE_HAL, m_mode.Format, 0, type, f));
+	}
+	void LoadReference(const char* file);
+	/// Patterns depend only on the test name, so a test the device rejects does not shift the others.
+	void Seed(const std::string& name)
+	{
+		m_seed = 2166136261u;
+		for (char c : name)
+			m_seed = (m_seed ^ (unsigned char)c) * 16777619u;
+	}
+	void TestTexture(const std::string& name, D3DFORMAT f, UINT w, UINT h, UINT levels, bool partial, bool expectRejected = false);
+	void TestCopyRects(const std::string& name, D3DFORMAT f, D3DPOOL pool);
+	void TestUpdateTexture(const std::string& name, D3DFORMAT f);
+	void TestCube(const std::string& name, D3DFORMAT f);
+	void TestBuffer(const std::string& name, bool index, bool dynamic);
+	void CheckGpuLevels(const std::string& name, IDirect3DBaseTexture8* tex, UINT faces, UINT levels);
+	void Sample(const std::string& name, IDirect3DTexture8* tex, D3DFORMAT f, UINT w, UINT h);
+
+	IDirect3DDevice8* m_dev;
+	IDirect3D8* m_d3d = nullptr;
+	SelfTestAccess* m_native = nullptr;
+	UINT m_adapter = 0;
+	D3DDISPLAYMODE m_mode = {};
+	Report m_report;
+	std::map<std::string, std::string> m_reference;	///< sample.<name> -> value from a D3D8 report
+	bool m_haveReference = false;
+	unsigned m_seed = 1;
+};
+
+void SelfTest::LoadReference(const char* file)
+{
+	FILE* f = fopen(file, "r");
+	if (!f)
+	{
+		m_report.Fail("reference", std::string("cannot open ") + file);
+		return;
+	}
+	std::string line;
+	char buf[4096];
+	while (fgets(buf, sizeof(buf), f))
+	{
+		line += buf;
+		if (line.empty() || line.back() != '\n')
+			continue;	// long line, keep reading
+		line.pop_back();
+		const size_t eq = line.find(" = ");
+		if (line.compare(0, 7, "sample.") == 0 && eq != std::string::npos)
+			m_reference[line.substr(0, eq)] = line.substr(eq + 3);
+		if (line == "renderer = d3d8")
+			m_haveReference = true;
+		line.clear();
+	}
+	fclose(f);
+	if (!m_haveReference)
+		m_report.Fail("reference", std::string(file) + " is not a report from the D3D8 renderer");
+}
+
+void SelfTest::CheckGpuLevels(const std::string& name, IDirect3DBaseTexture8* tex, UINT faces, UINT levels)
+{
+	if (!m_native)
+		return;
+	m_report.Line("test." + name + ".gpuformat", m_native->DescribeTexture(tex));
+	for (UINT f = 0; f < faces; ++f)
+		for (UINT l = 0; l < levels; ++l)
+		{
+			std::vector<unsigned char> gpu, expected;
+			std::string error;
+			if (!m_native->ReadTextureLevel(tex, f, l, gpu, expected, error))
+			{
+				m_report.Fail("test." + name + ".gpu", "face " + std::to_string(f) + " level " + std::to_string(l) + ": " + error);
+				return;
+			}
+			size_t diff = 0;
+			for (size_t i = 0; i < gpu.size() && i < expected.size(); ++i)
+				diff += gpu[i] != expected[i];
+			if (diff || gpu.size() != expected.size())
+			{
+				m_report.Fail("test." + name + ".gpu", "face " + std::to_string(f) + " level " + std::to_string(l) + ": " + std::to_string(diff) + " of "
+					+ std::to_string(expected.size()) + " bytes differ");
+				return;
+			}
+		}
+	m_report.Line("test." + name + ".gpu", "pass (" + std::to_string(faces * levels) + " subresources)");
+}
+
+void SelfTest::Sample(const std::string& name, IDirect3DTexture8* tex, D3DFORMAT f, UINT w, UINT h)
+{
+	if (IsBumpFormat(f))
+		return;	// signed formats are not colours; covered by the GPU byte check
+	std::vector<DWORD> texels;
+	std::string error;
+	const bool ok = m_native ? m_native->SampleTexture(tex, texels, error) : SampleD3D8(m_dev, tex, w, h, texels, error);
+	if (!ok)
+	{
+		m_report.Fail("sample." + name, error);
+		return;
+	}
+	std::string value = std::to_string(w) + "x" + std::to_string(h);
+	for (DWORD t : texels)
+		value += " " + Hex(t);
+	m_report.Line("sample." + name, value);
+
+	if (!m_haveReference)
+		return;
+	auto it = m_reference.find("sample." + name);
+	if (it == m_reference.end())
+	{
+		m_report.Line("compare." + name, "not in the reference");
+		return;
+	}
+	std::istringstream ref(it->second);
+	std::string size;
+	ref >> size;
+	size_t differing = 0, count = 0;
+	int maxDiff = 0;
+	std::string first;
+	for (size_t i = 0; i < texels.size(); ++i)
+	{
+		std::string hex;
+		if (!(ref >> hex))
+			break;
+		++count;
+		const DWORD r = (DWORD)strtoul(hex.c_str(), nullptr, 16);
+		if (r == texels[i])
+			continue;
+		++differing;
+		for (int c = 0; c < 4; ++c)
+		{
+			const int d = abs((int)((r >> (8 * c)) & 0xFF) - (int)((texels[i] >> (8 * c)) & 0xFF));
+			maxDiff = d > maxDiff ? d : maxDiff;
+		}
+		if (first.empty())
+			first = "texel " + std::to_string(i) + " D3D8 " + hex + " D3D11 " + Hex(texels[i]);
+	}
+	if (count != texels.size() || size != std::to_string(w) + "x" + std::to_string(h))
+		m_report.Fail("compare." + name, "size differs from the reference");
+	else if (differing)
+		m_report.Fail("compare." + name, std::to_string(differing) + " of " + std::to_string(count) + " texels differ, max channel diff "
+			+ std::to_string(maxDiff) + " (first: " + first + ")");
+	else
+		m_report.Line("compare." + name, "identical to D3D8 (" + std::to_string(count) + " texels)");
+}
+
+void SelfTest::TestTexture(const std::string& name, D3DFORMAT f, UINT w, UINT h, UINT levels, bool partial, bool expectRejected)
+{
+	Seed(name);
+	if (!Supported(f, D3DRTYPE_TEXTURE))
+	{
+		m_report.Line("test." + name, "skipped (the device does not support it)");
+		return;
+	}
+	IDirect3DTexture8* tex = nullptr;
+	const HRESULT hr = m_dev->CreateTexture(w, h, levels, 0, f, D3DPOOL_MANAGED, &tex);
+	if (FAILED(hr) || !tex)
+	{
+		char buf[32];
+		snprintf(buf, sizeof(buf), "hr 0x%08lX", (unsigned long)hr);
+		if (expectRejected)
+			m_report.Line("test." + name + ".create", std::string("rejected as by D3D8, ") + buf);
+		else
+			m_report.Fail("test." + name + ".create", buf);
+		return;
+	}
+	if (expectRejected)
+	{
+		m_report.Fail("test." + name + ".create", "accepted, but D3D8 refuses it");
+		tex->Release();
+		return;
+	}
+	const UINT count = tex->GetLevelCount();
+	std::vector<LevelImage> images;
+	for (UINT l = 0; l < count; ++l)
+	{
+		D3DSURFACE_DESC d;
+		tex->GetLevelDesc(l, &d);
+		LevelImage img = MakeLevel(f, d.Width, d.Height);
+		FillPattern(img.bytes.data(), img.bytes.size(), ++m_seed);
+		D3DLOCKED_RECT lr;
+		if (FAILED(tex->LockRect(l, &lr, nullptr, 0)))
+		{
+			m_report.Fail("test." + name + ".lock", "level " + std::to_string(l));
+			tex->Release();
+			return;
+		}
+		WriteRows(lr, f, img, RECT{ 0, 0, (LONG)d.Width, (LONG)d.Height });
+		tex->UnlockRect(l);
+		images.push_back(img);
+	}
+	if (partial && w >= 16 && h >= 8)
+	{
+		// A second write into a block-aligned sub-rectangle of level 0 (dirty-rectangle upload).
+		const RECT r = { 4, 4, 12, 8 };
+		LevelImage& img = images[0];
+		LevelImage patch = img;
+		FillPattern(patch.bytes.data(), patch.bytes.size(), ++m_seed);
+		FormatInfo info;
+		GetFormatInfo(f, info);
+		const bool bc = info.bytesPerBlock != 0;
+		const UINT row0 = bc ? 1 : 4, rows = bc ? 1 : 4;
+		const UINT x0 = bc ? info.bytesPerBlock : 4 * info.bytesPerPixel, bytes = bc ? 2 * info.bytesPerBlock : 8 * info.bytesPerPixel;
+		for (UINT y = row0; y < row0 + rows; ++y)
+			memcpy(img.bytes.data() + (size_t)y * img.rowBytes + x0, patch.bytes.data() + (size_t)y * img.rowBytes + x0, bytes);
+		D3DLOCKED_RECT lr;
+		if (SUCCEEDED(tex->LockRect(0, &lr, &r, 0)))
+		{
+			WriteRows(lr, f, img, r);
+			tex->UnlockRect(0);
+		}
+		else
+		{
+			m_report.Fail("test." + name + ".lockrect", "partial lock failed");
+		}
+	}
+
+	size_t differing = 0, total = 0;
+	bool readOk = true;
+	for (UINT l = 0; l < count; ++l)
+	{
+		IDirect3DSurface8* s = nullptr;
+		size_t d = 0;
+		if (FAILED(tex->GetSurfaceLevel(l, &s)) || !ReadBack(s, images[l], d))
+			readOk = false;
+		SafeRelease(s);
+		differing += d;
+		total += images[l].bytes.size();
+	}
+	if (!readOk || differing)
+		m_report.Fail("test." + name + ".cpu", std::to_string(differing) + " of " + std::to_string(total) + " bytes differ");
+	else
+		m_report.Line("test." + name + ".cpu", "pass (" + std::to_string(count) + " levels)");
+
+	CheckGpuLevels(name, tex, 1, count);
+	Sample(name, tex, f, w, h);
+	tex->Release();
+}
+
+void SelfTest::TestCopyRects(const std::string& name, D3DFORMAT f, D3DPOOL pool)
+{
+	Seed(name);
+	// The text renderer and the shroud fill textures from image surfaces with CopyRects.
+	if (!Supported(f, D3DRTYPE_TEXTURE))
+	{
+		m_report.Line("test." + name, "skipped (the device does not support it)");
+		return;
+	}
+	const UINT w = 32, h = 16;
+	IDirect3DSurface8* image = nullptr;
+	IDirect3DTexture8* tex = nullptr;
+	IDirect3DSurface8* level = nullptr;
+	if (FAILED(m_dev->CreateImageSurface(w, h, f, &image)) || FAILED(m_dev->CreateTexture(w, h, 1, 0, f, pool, &tex))
+		|| FAILED(tex->GetSurfaceLevel(0, &level)))
+	{
+		m_report.Fail("test." + name + ".create", "image surface or texture");
+		SafeRelease(level);
+		SafeRelease(tex);
+		SafeRelease(image);
+		return;
+	}
+	LevelImage img = MakeLevel(f, w, h);
+	FillPattern(img.bytes.data(), img.bytes.size(), ++m_seed);
+	D3DLOCKED_RECT lr;
+	image->LockRect(&lr, nullptr, 0);
+	WriteRows(lr, f, img, RECT{ 0, 0, (LONG)w, (LONG)h });
+	image->UnlockRect();
+	// Whole surface, then a sub-rectangle moved to another place.
+	HRESULT hr = m_dev->CopyRects(image, nullptr, 0, level, nullptr);
+	const RECT src = { 2, 3, 10, 9 };
+	const POINT dst = { 20, 8 };
+	if (SUCCEEDED(hr))
+		hr = m_dev->CopyRects(image, &src, 1, level, &dst);
+	if (FAILED(hr))
+		m_report.Fail("test." + name + ".copyrects", "CopyRects failed");
+	FormatInfo info;
+	GetFormatInfo(f, info);
+	LevelImage expected = img;
+	for (LONG y = 0; y < src.bottom - src.top; ++y)
+		memcpy(expected.bytes.data() + (size_t)(dst.y + y) * expected.rowBytes + dst.x * info.bytesPerPixel,
+			img.bytes.data() + (size_t)(src.top + y) * img.rowBytes + src.left * info.bytesPerPixel, (src.right - src.left) * info.bytesPerPixel);
+	size_t differing = 0;
+	if (pool == D3DPOOL_DEFAULT)
+	{
+		// D3D8 cannot lock a DEFAULT-pool texture; d3d11native must refuse it the same way.
+		D3DLOCKED_RECT probe;
+		if (SUCCEEDED(level->LockRect(&probe, nullptr, D3DLOCK_READONLY)))
+		{
+			level->UnlockRect();
+			m_report.Fail("test." + name + ".lock", "LockRect on a DEFAULT-pool texture succeeded (D3D8 refuses it)");
+		}
+		else
+		{
+			m_report.Line("test." + name + ".lock", "refused (DEFAULT pool)");
+		}
+	}
+	else if (!ReadBack(level, expected, differing) || differing)
+		m_report.Fail("test." + name + ".cpu", std::to_string(differing) + " bytes differ");
+	else
+		m_report.Line("test." + name + ".cpu", "pass");
+	CheckGpuLevels(name, tex, 1, 1);
+	Sample(name, tex, f, w, h);
+	SafeRelease(level);
+	SafeRelease(tex);
+	SafeRelease(image);
+}
+
+void SelfTest::TestUpdateTexture(const std::string& name, D3DFORMAT f)
+{
+	Seed(name);
+	if (!Supported(f, D3DRTYPE_TEXTURE))
+	{
+		m_report.Line("test." + name, "skipped (the device does not support it)");
+		return;
+	}
+	const UINT w = 16, h = 16;
+	IDirect3DTexture8* sys = nullptr;
+	IDirect3DTexture8* tex = nullptr;
+	if (FAILED(m_dev->CreateTexture(w, h, 1, 0, f, D3DPOOL_SYSTEMMEM, &sys)) || FAILED(m_dev->CreateTexture(w, h, 1, 0, f, D3DPOOL_DEFAULT, &tex)))
+	{
+		m_report.Fail("test." + name + ".create", "textures");
+		SafeRelease(tex);
+		SafeRelease(sys);
+		return;
+	}
+	LevelImage img = MakeLevel(f, w, h);
+	FillPattern(img.bytes.data(), img.bytes.size(), ++m_seed);
+	D3DLOCKED_RECT lr;
+	sys->LockRect(0, &lr, nullptr, 0);
+	WriteRows(lr, f, img, RECT{ 0, 0, (LONG)w, (LONG)h });
+	sys->UnlockRect(0);
+	if (FAILED(m_dev->UpdateTexture(sys, tex)))
+		m_report.Fail("test." + name + ".update", "UpdateTexture failed");
+	else
+		m_report.Line("test." + name + ".update", "pass");
+	CheckGpuLevels(name, tex, 1, 1);
+	Sample(name, tex, f, w, h);
+	SafeRelease(tex);
+	SafeRelease(sys);
+}
+
+void SelfTest::TestCube(const std::string& name, D3DFORMAT f)
+{
+	Seed(name);
+	if (!Supported(f, D3DRTYPE_CUBETEXTURE))
+	{
+		m_report.Line("test." + name, "skipped (the device does not support it)");
+		return;
+	}
+	IDirect3DCubeTexture8* cube = nullptr;
+	if (FAILED(m_dev->CreateCubeTexture(8, 0, 0, f, D3DPOOL_MANAGED, &cube)) || !cube)
+	{
+		m_report.Fail("test." + name + ".create", "CreateCubeTexture failed");
+		return;
+	}
+	const UINT levels = cube->GetLevelCount();
+	size_t differing = 0;
+	for (UINT face = 0; face < 6; ++face)
+		for (UINT l = 0; l < levels; ++l)
+		{
+			D3DSURFACE_DESC d;
+			cube->GetLevelDesc(l, &d);
+			LevelImage img = MakeLevel(f, d.Width, d.Height);
+			FillPattern(img.bytes.data(), img.bytes.size(), ++m_seed);
+			D3DLOCKED_RECT lr;
+			if (FAILED(cube->LockRect((D3DCUBEMAP_FACES)face, l, &lr, nullptr, 0)))
+			{
+				m_report.Fail("test." + name + ".lock", "face " + std::to_string(face));
+				cube->Release();
+				return;
+			}
+			WriteRows(lr, f, img, RECT{ 0, 0, (LONG)d.Width, (LONG)d.Height });
+			cube->UnlockRect((D3DCUBEMAP_FACES)face, l);
+			IDirect3DSurface8* s = nullptr;
+			size_t dd = 0;
+			if (SUCCEEDED(cube->GetCubeMapSurface((D3DCUBEMAP_FACES)face, l, &s)) && ReadBack(s, img, dd))
+				differing += dd;
+			else
+				++differing;
+			SafeRelease(s);
+		}
+	if (differing)
+		m_report.Fail("test." + name + ".cpu", std::to_string(differing) + " bytes differ");
+	else
+		m_report.Line("test." + name + ".cpu", "pass (6 faces x " + std::to_string(levels) + " levels)");
+	CheckGpuLevels(name, cube, 6, levels);
+	cube->Release();
+}
+
+void SelfTest::TestBuffer(const std::string& name, bool index, bool dynamic)
+{
+	Seed(name);
+	const UINT size = 1024;
+	const DWORD usage = dynamic ? (D3DUSAGE_WRITEONLY | D3DUSAGE_DYNAMIC) : 0;
+	const D3DPOOL pool = dynamic ? D3DPOOL_DEFAULT : D3DPOOL_MANAGED;
+	IDirect3DVertexBuffer8* vb = nullptr;
+	IDirect3DIndexBuffer8* ib = nullptr;
+	HRESULT hr = index ? m_dev->CreateIndexBuffer(size, usage, D3DFMT_INDEX16, pool, &ib) : m_dev->CreateVertexBuffer(size, usage, 0, pool, &vb);
+	if (FAILED(hr))
+	{
+		m_report.Fail("buffer." + name + ".create", "failed");
+		return;
+	}
+	auto lock = [&](UINT offset, UINT bytes, DWORD flags, BYTE** p) { return index ? ib->Lock(offset, bytes, p, flags) : vb->Lock(offset, bytes, p, flags); };
+	auto unlock = [&]() { return index ? ib->Unlock() : vb->Unlock(); };
+	std::vector<unsigned char> expected(size, 0);
+	auto write = [&](UINT offset, UINT bytes, DWORD flags)
+	{
+		std::vector<unsigned char> data(bytes);
+		FillPattern(data.data(), bytes, ++m_seed);
+		BYTE* p = nullptr;
+		if (FAILED(lock(offset, bytes, flags, &p)))
+			return false;
+		memcpy(p, data.data(), bytes);
+		memcpy(expected.data() + offset, data.data(), bytes);
+		unlock();
+		return true;
+	};
+	IDirect3DResource8* res = index ? static_cast<IDirect3DResource8*>(ib) : static_cast<IDirect3DResource8*>(vb);
+	auto checkGpu = [&](UINT bytes, const char* step)
+	{
+		if (!m_native)
+			return;
+		std::vector<unsigned char> gpu, cpu;
+		std::string error;
+		if (!m_native->ReadBuffer(res, gpu, cpu, error))
+		{
+			m_report.Fail("buffer." + name + ".gpu." + step, error);
+			return;
+		}
+		size_t diff = 0;
+		for (UINT i = 0; i < bytes; ++i)
+			diff += gpu[i] != expected[i];
+		if (diff)
+			m_report.Fail("buffer." + name + ".gpu." + step, std::to_string(diff) + " of " + std::to_string(bytes) + " bytes differ");
+		else
+			m_report.Line("buffer." + name + ".gpu." + step, "pass (" + std::to_string(bytes) + " bytes)");
+	};
+
+	bool ok;
+	if (dynamic)
+	{
+		// The pattern of the dynamic vertex/index buffers in dx8vertexbuffer.cpp: DISCARD at 0, then NOOVERWRITE appends.
+		ok = write(0, 256, D3DLOCK_DISCARD) && write(256, 256, D3DLOCK_NOOVERWRITE);
+		checkGpu(512, "discard+nooverwrite");
+		ok = ok && write(512, 100, 0);	// plain lock keeps the contents
+		checkGpu(size, "plain");
+		ok = ok && write(0, 128, D3DLOCK_DISCARD);
+		checkGpu(128, "rediscard");
+	}
+	else
+	{
+		ok = write(0, size, 0) && write(256, 128, 0);
+		checkGpu(size, "partial");
+		// CPU read-back of a static buffer
+		BYTE* p = nullptr;
+		size_t diff = 0;
+		if (SUCCEEDED(lock(0, 0, D3DLOCK_READONLY, &p)))
+		{
+			for (UINT i = 0; i < size; ++i)
+				diff += p[i] != expected[i];
+			unlock();
+		}
+		else
+		{
+			diff = size;
+		}
+		if (diff)
+			m_report.Fail("buffer." + name + ".cpu", std::to_string(diff) + " bytes differ");
+		else
+			m_report.Line("buffer." + name + ".cpu", "pass");
+	}
+	if (!ok)
+		m_report.Fail("buffer." + name + ".lock", "a lock failed");
+	SafeRelease(vb);
+	SafeRelease(ib);
+}
+
+int SelfTest::Run(const char* reportFile)
+{
+	m_report.Line("renderer", m_native ? "d3d11native" : "d3d8");
+	if (m_haveReference)
+		m_report.Line("reference", "loaded (" + std::to_string(m_reference.size()) + " samples)");
+
+	// Every format the game creates or can create (docs\DX11_DESIGN.md 3.5, docs\D3D8_COVERAGE.md); full mip chains
+	// of 16x16 plus one partial lock.
+	const D3DFORMAT formats[] =
+	{
+		D3DFMT_A8R8G8B8, D3DFMT_X8R8G8B8, D3DFMT_R5G6B5, D3DFMT_X1R5G5B5, D3DFMT_A1R5G5B5, D3DFMT_A4R4G4B4, D3DFMT_X4R4G4B4,
+		D3DFMT_R8G8B8, D3DFMT_R3G3B2, D3DFMT_A8R3G3B2, D3DFMT_A8, D3DFMT_L8, D3DFMT_A8L8, D3DFMT_A4L4,
+		D3DFMT_V8U8, D3DFMT_L6V5U5, D3DFMT_X8L8V8U8, D3DFMT_Q8W8V8U8, D3DFMT_V16U16,
+		D3DFMT_DXT1, D3DFMT_DXT2, D3DFMT_DXT3, D3DFMT_DXT4, D3DFMT_DXT5,
+	};
+	for (D3DFORMAT f : formats)
+		TestTexture(FormatName(f), f, 16, 16, 0, true);
+	// Non-square, and block-compressed textures smaller than a block (decoded on upload by d3d11native).
+	TestTexture("A4R4G4B4_64x8", D3DFMT_A4R4G4B4, 64, 8, 1, false);
+	TestTexture("DXT1_2x2", D3DFMT_DXT1, 2, 2, 1, false, true);
+	TestTexture("DXT2_8x4", D3DFMT_DXT2, 8, 4, 0, false);
+	TestTexture("DXT5_4x4", D3DFMT_DXT5, 4, 4, 0, false);
+	TestCopyRects("copyrects_A4R4G4B4_managed", D3DFMT_A4R4G4B4, D3DPOOL_MANAGED);
+	TestCopyRects("copyrects_R5G6B5_default", D3DFMT_R5G6B5, D3DPOOL_DEFAULT);
+	TestUpdateTexture("updatetexture_A8R8G8B8", D3DFMT_A8R8G8B8);
+	TestUpdateTexture("updatetexture_R5G6B5", D3DFMT_R5G6B5);
+	TestCube("cube_A8R8G8B8", D3DFMT_A8R8G8B8);
+	TestCube("cube_DXT5", D3DFMT_DXT5);
+	TestBuffer("vb_static", false, false);
+	TestBuffer("vb_dynamic", false, true);
+	TestBuffer("ib_static", true, false);
+	TestBuffer("ib_dynamic", true, true);
+
+	if (m_native)
+	{
+		unsigned long long errors = 0, warnings = 0;
+		m_native->DebugCounts(errors, warnings);
+		if (errors)
+			m_report.Fail("debug.errors", std::to_string(errors));
+		else
+			m_report.Line("debug.errors", "0");
+		m_report.Line("debug.warnings", std::to_string(warnings));
+		m_report.Line("stats", m_native->StatsLine());
+	}
+	m_report.Line("result", m_report.pass ? "pass" : "fail");
+
+	FILE* f = fopen(reportFile, "w");
+	if (f)
+	{
+		fputs("# D3D8on11 resource self-test (-d3d8on11SelfTest), docs\\DX11_DESIGN.md milestone M3\n", f);
+		fputs(m_report.text.str().c_str(), f);
+		fclose(f);
+	}
+	Log("D3D8on11: self-test %s, report %s", m_report.pass ? "passed" : "FAILED", reportFile);
+	return m_report.pass ? 0 : 1;
+}
+
+} // namespace
+
+} // namespace d3d8on11
+
+int D3D8on11_SelfTest(IDirect3DDevice8* device, const char* reportFile, const char* referenceFile)
+{
+	if (!device || !reportFile)
+		return 2;
+	d3d8on11::SelfTest test(device, referenceFile);
+	return test.Run(reportFile);
+}

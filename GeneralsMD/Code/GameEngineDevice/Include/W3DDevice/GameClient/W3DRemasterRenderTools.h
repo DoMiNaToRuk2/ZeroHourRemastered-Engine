@@ -25,6 +25,11 @@
 /// of the device that was just created.
 void W3DRemaster_DumpCapsIfRequested();
 
+/// -d3d8on11SelfTest <report> [-d3d8on11SelfTestRef <D3D8 report>]: runs the D3D8on11 resource self-test
+/// (milestone M3) on the device that was just created, under any renderer, writes the report and ends the
+/// process with exit code 0 (pass) or 1 (fail), because the test leaves the device in an arbitrary state.
+void W3DRemaster_SelfTestIfRequested();
+
 /// -remasterCaptureFrames <f1,f2,...> [-remasterCaptureDir <dir>]: saves the finished back buffer as
 /// <dir>\f<frame>.png the first time the logic frame reaches each listed frame. Call right before
 /// the frame is presented.

@@ -16,15 +16,258 @@
 **	along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-// D3D8on11 native renderer: CPU-side resources (textures, surfaces, vertex and index buffers).
-// They behave like D3D8 MANAGED / SYSTEMMEM resources: the memory is always lockable. Like D3D8, a
-// resource holds a reference to its device. GPU copies are added in milestone M3.
+// D3D8on11 native renderer: textures, cube textures, surfaces, vertex and index buffers (milestone M3).
+//
+// Every resource keeps a CPU copy that behaves like D3D8 managed / system memory (always lockable, what the
+// game and the statically linked D3DX8 read and write), plus a D3D11 copy for drawing:
+//   - textures: created on the first upload, in the DXGI format from ChooseGpuFormat; UnlockRect uploads only
+//     the rectangle that was locked (UpdateSubresource with a box), CopyRects / UpdateTexture / AddDirtyRect
+//     upload what they changed. Nothing is uploaded when a texture is bound, so unchanged textures cost nothing
+//     (W3DNext's re-upload-on-bind trap, docs\DX11_DESIGN.md). SYSTEMMEM textures have no GPU copy, as in D3D8.
+//   - buffers: see GpuBuffer in d3d8on11_native.h.
+// Like D3D8, a resource holds a reference to its device.
 
 #include "d3d8on11_device.h"
 #include "d3d8on11_trace.h"
 
+#include <stdio.h>
+#include <string.h>
+
 namespace d3d8on11
 {
+
+template <typename T>
+static void SafeRelease(T*& p)
+{
+	if (p)
+	{
+		p->Release();
+		p = nullptr;
+	}
+}
+
+static inline bool RectEmpty(const RECT& r)
+{
+	return r.right <= r.left || r.bottom <= r.top;
+}
+
+static void RectUnion(RECT& a, const RECT& b)
+{
+	if (RectEmpty(b))
+		return;
+	if (RectEmpty(a))
+	{
+		a = b;
+		return;
+	}
+	a.left = b.left < a.left ? b.left : a.left;
+	a.top = b.top < a.top ? b.top : a.top;
+	a.right = b.right > a.right ? b.right : a.right;
+	a.bottom = b.bottom > a.bottom ? b.bottom : a.bottom;
+}
+
+static UINT FullMipCount(UINT width, UINT height)
+{
+	UINT levels = 1;
+	while (width > 1 || height > 1)
+	{
+		width = width > 1 ? width / 2 : 1;
+		height = height > 1 ? height / 2 : 1;
+		++levels;
+	}
+	return levels;
+}
+
+// ---------------------------------------------------------------------------------------------------
+// GpuTexture
+
+void GpuTexture::Init(NativeDevice8* device, IUnknown* container, UINT width, UINT height, UINT levels, UINT faces, DWORD usage, D3DFORMAT format, D3DPOOL pool)
+{
+	m_device = device;
+	m_width = width;
+	m_height = height;
+	m_levels = levels == 0 ? FullMipCount(width, height) : levels;
+	m_faces = faces;
+	m_usage = usage;
+	m_format = format;
+	m_pool = pool;
+	m_gpu = ChooseGpuFormat(format, device->FormatCaps(), width, height);
+
+	FormatInfo info;
+	GetFormatInfo(format, info);
+	const bool cpu = !info.depth;	// depth textures (M9) have no CPU copy
+	if (m_gpu.conv == GpuConv::None && pool != D3DPOOL_SYSTEMMEM)
+	{
+		char key[64];
+		snprintf(key, sizeof(key), "texture.format.%s", FormatName(format));
+		LogOnce(key, "texture format %s (%d) has no D3D11 copy yet; it will not be drawn", FormatName(format), (int)format);
+		++device->Stats().gpuTextureFailures;
+	}
+
+	m_surfaces.reserve(m_levels * m_faces);
+	for (UINT f = 0; f < m_faces; ++f)
+	{
+		UINT w = width, h = height;
+		for (UINT l = 0; l < m_levels; ++l)
+		{
+			Surface8* s = new Surface8(device, container, w, h, format, usage, pool, D3DMULTISAMPLE_NONE, cpu);
+			s->SetOwner(this, f * m_levels + l);
+			m_surfaces.push_back(s);
+			w = w > 1 ? w / 2 : 1;
+			h = h > 1 ? h / 2 : 1;
+		}
+	}
+}
+
+void GpuTexture::Destroy()
+{
+	for (Surface8* s : m_surfaces)
+		delete s;
+	m_surfaces.clear();
+	SafeRelease(m_srv);
+	SafeRelease(m_texture);
+}
+
+bool GpuTexture::EnsureGpu()
+{
+	if (m_texture)
+		return true;
+	if (m_gpuFailed || !WantsGpuCopy())
+		return false;
+
+	D3D11_TEXTURE2D_DESC td = {};
+	td.Width = m_width;
+	td.Height = m_height;
+	td.MipLevels = m_levels;
+	td.ArraySize = m_faces;
+	td.Format = m_gpu.dxgi;
+	td.SampleDesc.Count = 1;
+	td.Usage = D3D11_USAGE_DEFAULT;
+	td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+	if (m_usage & D3DUSAGE_RENDERTARGET)
+		td.BindFlags |= D3D11_BIND_RENDER_TARGET;	// rendering into it comes with M9
+	if (m_faces == 6)
+		td.MiscFlags = D3D11_RESOURCE_MISC_TEXTURECUBE;
+	const HRESULT hr = m_device->D3D11Device()->CreateTexture2D(&td, nullptr, &m_texture);
+	if (FAILED(hr))
+	{
+		m_gpuFailed = true;
+		++m_device->Stats().gpuTextureFailures;
+		Log("D3D8on11: CreateTexture2D %ux%u levels=%u faces=%u %s (DXGI %d) failed (hr 0x%08lX)", m_width, m_height, m_levels, m_faces,
+			FormatName(m_format), (int)m_gpu.dxgi, (unsigned long)hr);
+		return false;
+	}
+	++m_device->Stats().gpuTextures;
+	return true;
+}
+
+ID3D11Texture2D* GpuTexture::Texture()
+{
+	EnsureGpu();
+	return m_texture;
+}
+
+ID3D11ShaderResourceView* GpuTexture::SRV()
+{
+	if (m_srv)
+		return m_srv;
+	if (!EnsureGpu())
+		return nullptr;
+	if (FAILED(m_device->D3D11Device()->CreateShaderResourceView(m_texture, nullptr, &m_srv)))
+	{
+		Log("D3D8on11: CreateShaderResourceView for %s failed", FormatName(m_format));
+		m_srv = nullptr;
+	}
+	return m_srv;
+}
+
+void GpuTexture::Upload(Surface8* surface, const RECT& rectIn)
+{
+	if (!WantsGpuCopy() || !surface->Bits())
+		return;
+	// A render target's contents live on the GPU (M9); the CPU copy must not overwrite them.
+	if (m_usage & D3DUSAGE_RENDERTARGET)
+	{
+		LogOnce("texture.upload.rendertarget", "write to a render-target texture through its CPU copy is not uploaded (render targets: M9)");
+		return;
+	}
+	if (!EnsureGpu())
+		return;
+
+	const D3DSURFACE_DESC& d = surface->Desc();
+	RECT r = rectIn;
+	r.left = r.left < 0 ? 0 : r.left;
+	r.top = r.top < 0 ? 0 : r.top;
+	r.right = (UINT)r.right > d.Width ? (LONG)d.Width : r.right;
+	r.bottom = (UINT)r.bottom > d.Height ? (LONG)d.Height : r.bottom;
+	if (RectEmpty(r))
+		return;
+
+	ID3D11DeviceContext* ctx = m_device->Context();
+	const UINT sub = surface->Subresource();	// face * levels + level, the D3D11 subresource order
+	ResourceStats& stats = m_device->Stats();
+	++stats.textureUploads;
+
+	if (m_gpu.conv == GpuConv::Copy && m_gpu.bytesPerBlock)
+	{
+		// Block-compressed: whole blocks. A box that reaches the edge of the level may end there.
+		const bool full = r.left == 0 && r.top == 0 && (UINT)r.right == d.Width && (UINT)r.bottom == d.Height;
+		D3D11_BOX box;
+		box.left = (UINT)r.left & ~3u;
+		box.top = (UINT)r.top & ~3u;
+		box.right = ((UINT)r.right + 3) & ~3u;
+		box.bottom = ((UINT)r.bottom + 3) & ~3u;
+		box.front = 0;
+		box.back = 1;
+		const UINT physW = (d.Width + 3) & ~3u;
+		const UINT physH = (d.Height + 3) & ~3u;
+		if (box.right > physW) box.right = physW;
+		if (box.bottom > physH) box.bottom = physH;
+		const unsigned char* src = surface->Bits() + (box.top / 4) * surface->Pitch() + (box.left / 4) * m_gpu.bytesPerBlock;
+		ctx->UpdateSubresource(m_texture, sub, full ? nullptr : &box, src, surface->Pitch(), 0);
+		stats.textureUploadBytes += (unsigned long long)((box.right - box.left) / 4) * m_gpu.bytesPerBlock * ((box.bottom - box.top) / 4);
+		return;
+	}
+
+	D3D11_BOX box = { (UINT)r.left, (UINT)r.top, 0, (UINT)r.right, (UINT)r.bottom, 1 };
+	if (m_gpu.conv == GpuConv::Copy)
+	{
+		FormatInfo info;
+		GetFormatInfo(m_format, info);
+		const unsigned char* src = surface->Bits() + r.top * surface->Pitch() + r.left * info.bytesPerPixel;
+		ctx->UpdateSubresource(m_texture, sub, &box, src, surface->Pitch(), 0);
+		stats.textureUploadBytes += (unsigned long long)(r.right - r.left) * info.bytesPerPixel * (r.bottom - r.top);
+		return;
+	}
+
+	unsigned pitch = 0;
+	if (!ConvertRect(m_format, m_gpu, surface->Bits(), surface->Pitch(), d.Width, d.Height, r, m_scratch, pitch))
+		return;
+	ctx->UpdateSubresource(m_texture, sub, &box, m_scratch.data(), pitch, 0);
+	++stats.convertedUploads;
+	stats.textureUploadBytes += m_scratch.size();
+}
+
+void GpuTexture::UploadAll()
+{
+	for (Surface8* s : m_surfaces)
+	{
+		const RECT all = { 0, 0, (LONG)s->Desc().Width, (LONG)s->Desc().Height };
+		Upload(s, all);
+	}
+}
+
+GpuTexture* GetGpuTexture(IDirect3DBaseTexture8* texture)
+{
+	if (!texture)
+		return nullptr;
+	switch (texture->GetType())
+	{
+	case D3DRTYPE_TEXTURE: return &static_cast<Texture8*>(static_cast<IDirect3DTexture8*>(texture))->Gpu();
+	case D3DRTYPE_CUBETEXTURE: return &static_cast<CubeTexture8*>(static_cast<IDirect3DCubeTexture8*>(texture))->Gpu();
+	default: return nullptr;
+	}
+}
 
 // ---------------------------------------------------------------------------------------------------
 // Texture8
@@ -33,31 +276,14 @@ Texture8::Texture8(NativeDevice8* device, UINT width, UINT height, UINT levels, 
 	: m_device(device)
 {
 	m_device->AddRef();
-	if (levels == 0)
-	{
-		levels = 1;
-		UINT w = width, h = height;
-		while (w > 1 || h > 1)
-		{
-			w = w > 1 ? w / 2 : 1;
-			h = h > 1 ? h / 2 : 1;
-			++levels;
-		}
-	}
-	UINT w = width, h = height;
-	for (UINT i = 0; i < levels; ++i)
-	{
-		m_levels.push_back(new Surface8(device, this, w, h, format, usage, pool, D3DMULTISAMPLE_NONE, true));
-		w = w > 1 ? w / 2 : 1;
-		h = h > 1 ? h / 2 : 1;
-	}
+	m_tex.Init(device, static_cast<IDirect3DTexture8*>(this), width, height, levels, 1, usage, format, pool);
 }
 
 Texture8::~Texture8()
 {
-	for (Surface8* s : m_levels)
-		delete s;
-	m_device->Release();
+	NativeDevice8* device = m_device;
+	m_tex.Destroy();	// GPU copies go before the device reference
+	device->Release();
 }
 
 HRESULT Texture8::QueryInterface(REFIID riid, void** ppvObj)
@@ -98,33 +324,155 @@ HRESULT Texture8::GetDevice(IDirect3DDevice8** ppDevice)
 
 HRESULT Texture8::GetLevelDesc(UINT Level, D3DSURFACE_DESC* pDesc)
 {
-	if (!pDesc || Level >= m_levels.size())
+	Surface8* s = m_tex.Surface(0, Level);
+	if (!pDesc || !s)
 		return D3DERR_INVALIDCALL;
-	*pDesc = m_levels[Level]->Desc();
+	*pDesc = s->Desc();
 	return D3D_OK;
 }
 
 HRESULT Texture8::GetSurfaceLevel(UINT Level, IDirect3DSurface8** ppSurfaceLevel)
 {
-	if (!ppSurfaceLevel || Level >= m_levels.size())
+	Surface8* s = m_tex.Surface(0, Level);
+	if (!ppSurfaceLevel || !s)
 		return D3DERR_INVALIDCALL;
-	m_levels[Level]->AddRef();
-	*ppSurfaceLevel = m_levels[Level];
+	s->AddRef();
+	*ppSurfaceLevel = s;
 	return D3D_OK;
 }
 
 HRESULT Texture8::LockRect(UINT Level, D3DLOCKED_RECT* pLockedRect, CONST RECT* pRect, DWORD Flags)
 {
-	if (Level >= m_levels.size())
+	Surface8* s = m_tex.Surface(0, Level);
+	if (!s)
 		return D3DERR_INVALIDCALL;
-	return m_levels[Level]->LockRect(pLockedRect, pRect, Flags);
+	return s->LockRect(pLockedRect, pRect, Flags);
 }
 
 HRESULT Texture8::UnlockRect(UINT Level)
 {
-	if (Level >= m_levels.size())
+	Surface8* s = m_tex.Surface(0, Level);
+	if (!s)
 		return D3DERR_INVALIDCALL;
-	return m_levels[Level]->UnlockRect();
+	return s->UnlockRect();
+}
+
+// D3D8: the rectangle is in level-0 coordinates and covers the matching area of every level.
+static void DirtyAllLevels(GpuTexture& tex, UINT face, CONST RECT* pDirtyRect)
+{
+	for (UINT l = 0; l < tex.Levels(); ++l)
+	{
+		Surface8* s = tex.Surface(face, l);
+		if (!pDirtyRect)
+		{
+			s->Changed(nullptr);
+			continue;
+		}
+		const RECT r = { pDirtyRect->left >> l, pDirtyRect->top >> l, (pDirtyRect->right + (1 << l) - 1) >> l, (pDirtyRect->bottom + (1 << l) - 1) >> l };
+		s->Changed(&r);
+	}
+}
+
+HRESULT Texture8::AddDirtyRect(CONST RECT* pDirtyRect)
+{
+	DirtyAllLevels(m_tex, 0, pDirtyRect);
+	return D3D_OK;
+}
+
+// ---------------------------------------------------------------------------------------------------
+// CubeTexture8
+
+CubeTexture8::CubeTexture8(NativeDevice8* device, UINT edge, UINT levels, DWORD usage, D3DFORMAT format, D3DPOOL pool)
+	: m_device(device)
+{
+	m_device->AddRef();
+	m_tex.Init(device, static_cast<IDirect3DCubeTexture8*>(this), edge, edge, levels, 6, usage, format, pool);
+}
+
+CubeTexture8::~CubeTexture8()
+{
+	NativeDevice8* device = m_device;
+	m_tex.Destroy();
+	device->Release();
+}
+
+HRESULT CubeTexture8::QueryInterface(REFIID riid, void** ppvObj)
+{
+	if (!ppvObj)
+		return E_POINTER;
+	if (riid == IID_IUnknown || riid == IID_IDirect3DResource8 || riid == IID_IDirect3DBaseTexture8 || riid == IID_IDirect3DCubeTexture8)
+	{
+		*ppvObj = static_cast<IDirect3DCubeTexture8*>(this);
+		AddRef();
+		return S_OK;
+	}
+	*ppvObj = nullptr;
+	return E_NOINTERFACE;
+}
+
+ULONG CubeTexture8::AddRef()
+{
+	return (ULONG)InterlockedIncrement(&m_ref);
+}
+
+ULONG CubeTexture8::Release()
+{
+	const LONG count = InterlockedDecrement(&m_ref);
+	if (count == 0)
+		delete this;
+	return (ULONG)count;
+}
+
+HRESULT CubeTexture8::GetDevice(IDirect3DDevice8** ppDevice)
+{
+	if (!ppDevice)
+		return D3DERR_INVALIDCALL;
+	m_device->AddRef();
+	*ppDevice = m_device;
+	return D3D_OK;
+}
+
+HRESULT CubeTexture8::GetLevelDesc(UINT Level, D3DSURFACE_DESC* pDesc)
+{
+	Surface8* s = m_tex.Surface(0, Level);
+	if (!pDesc || !s)
+		return D3DERR_INVALIDCALL;
+	*pDesc = s->Desc();
+	return D3D_OK;
+}
+
+HRESULT CubeTexture8::GetCubeMapSurface(D3DCUBEMAP_FACES FaceType, UINT Level, IDirect3DSurface8** ppCubeMapSurface)
+{
+	Surface8* s = m_tex.Surface((UINT)FaceType, Level);
+	if (!ppCubeMapSurface || !s)
+		return D3DERR_INVALIDCALL;
+	s->AddRef();
+	*ppCubeMapSurface = s;
+	return D3D_OK;
+}
+
+HRESULT CubeTexture8::LockRect(D3DCUBEMAP_FACES FaceType, UINT Level, D3DLOCKED_RECT* pLockedRect, CONST RECT* pRect, DWORD Flags)
+{
+	Surface8* s = m_tex.Surface((UINT)FaceType, Level);
+	if (!s)
+		return D3DERR_INVALIDCALL;
+	return s->LockRect(pLockedRect, pRect, Flags);
+}
+
+HRESULT CubeTexture8::UnlockRect(D3DCUBEMAP_FACES FaceType, UINT Level)
+{
+	Surface8* s = m_tex.Surface((UINT)FaceType, Level);
+	if (!s)
+		return D3DERR_INVALIDCALL;
+	return s->UnlockRect();
+}
+
+HRESULT CubeTexture8::AddDirtyRect(D3DCUBEMAP_FACES FaceType, CONST RECT* pDirtyRect)
+{
+	if ((UINT)FaceType >= 6)
+		return D3DERR_INVALIDCALL;
+	DirtyAllLevels(m_tex, (UINT)FaceType, pDirtyRect);
+	return D3D_OK;
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -229,6 +577,27 @@ HRESULT Surface8::GetDesc(D3DSURFACE_DESC* pDesc)
 	return D3D_OK;
 }
 
+void Surface8::AddDirty(const RECT* rect)
+{
+	RECT r = { 0, 0, (LONG)m_desc.Width, (LONG)m_desc.Height };
+	if (rect)
+		r = *rect;
+	RectUnion(m_dirty, r);
+}
+
+void Surface8::Changed(const RECT* rect)
+{
+	if (!m_owner)
+		return;
+	AddDirty(rect);
+	if (m_locks == 0 && !RectEmpty(m_dirty))
+	{
+		const RECT r = m_dirty;
+		m_dirty = RECT{};
+		m_owner->Upload(this, r);
+	}
+}
+
 HRESULT Surface8::LockRect(D3DLOCKED_RECT* pLockedRect, CONST RECT* pRect, DWORD Flags)
 {
 	if (!pLockedRect || m_bits.empty())
@@ -238,21 +607,193 @@ HRESULT Surface8::LockRect(D3DLOCKED_RECT* pLockedRect, CONST RECT* pRect, DWORD
 	unsigned int offset = 0;
 	if (pRect)
 	{
+		if (pRect->left < 0 || pRect->top < 0 || pRect->right <= pRect->left || pRect->bottom <= pRect->top
+			|| (UINT)pRect->right > m_desc.Width || (UINT)pRect->bottom > m_desc.Height)
+			return D3DERR_INVALIDCALL;
 		if (info.bytesPerBlock)
 			offset = (pRect->top / 4) * m_pitch + (pRect->left / 4) * info.bytesPerBlock;
 		else
 			offset = pRect->top * m_pitch + pRect->left * info.bytesPerPixel;
 	}
+	if (Flags & ~(D3DLOCK_READONLY | D3DLOCK_NO_DIRTY_UPDATE | D3DLOCK_NOSYSLOCK | D3DLOCK_DISCARD))
+	{
+		char key[48];
+		snprintf(key, sizeof(key), "surface.lockflags.0x%lX", (unsigned long)Flags);
+		LogOnce(key, "LockRect flags 0x%lX on a surface (handled as a plain lock)", (unsigned long)Flags);
+	}
+	// D3D8 refuses to lock a level of a DEFAULT-pool texture that is not DYNAMIC (checked by -d3d8on11SelfTest).
+	if (m_owner && m_desc.Pool == D3DPOOL_DEFAULT && !(m_desc.Usage & D3DUSAGE_DYNAMIC))
+	{
+		LogOnce("surface.lock.defaultpool", "LockRect on a DEFAULT-pool texture fails, as in D3D8");
+		return D3DERR_INVALIDCALL;
+	}
+	// D3D8: a read-only lock changes nothing; D3DLOCK_NO_DIRTY_UPDATE leaves the upload to AddDirtyRect.
+	if (m_owner && !(Flags & (D3DLOCK_READONLY | D3DLOCK_NO_DIRTY_UPDATE)))
+		AddDirty(pRect);
 	pLockedRect->Pitch = (INT)m_pitch;
 	pLockedRect->pBits = m_bits.data() + offset;
-	m_locked = true;
+	++m_locks;
 	return D3D_OK;
 }
 
 HRESULT Surface8::UnlockRect()
 {
-	m_locked = false;
+	if (m_locks == 0)
+		return D3DERR_INVALIDCALL;
+	if (--m_locks == 0 && m_owner && !RectEmpty(m_dirty))
+	{
+		const RECT r = m_dirty;
+		m_dirty = RECT{};
+		m_owner->Upload(this, r);
+	}
 	return D3D_OK;
+}
+
+// ---------------------------------------------------------------------------------------------------
+// GpuBuffer
+
+void GpuBuffer::Init(NativeDevice8* device, UINT length, DWORD usage, UINT bindFlags)
+{
+	m_device = device;
+	m_bind = bindFlags;
+	m_dynamic = (usage & D3DUSAGE_DYNAMIC) != 0;
+	m_data.assign(length, 0);
+	++device->Stats().buffersCreated;
+}
+
+void GpuBuffer::Destroy()
+{
+	SafeRelease(m_buffer);
+}
+
+bool GpuBuffer::EnsureGpu()
+{
+	if (m_buffer)
+		return true;
+	if (m_gpuFailed || m_data.empty())
+		return false;
+	D3D11_BUFFER_DESC bd = {};
+	bd.ByteWidth = (UINT)m_data.size();
+	bd.BindFlags = m_bind;
+	bd.Usage = m_dynamic ? D3D11_USAGE_DYNAMIC : D3D11_USAGE_DEFAULT;
+	bd.CPUAccessFlags = m_dynamic ? D3D11_CPU_ACCESS_WRITE : 0;
+	D3D11_SUBRESOURCE_DATA init = { m_data.data(), 0, 0 };
+	const HRESULT hr = m_device->D3D11Device()->CreateBuffer(&bd, &init, &m_buffer);
+	if (FAILED(hr))
+	{
+		m_gpuFailed = true;
+		++m_device->Stats().gpuBufferFailures;
+		Log("D3D8on11: CreateBuffer %u bytes (bind 0x%X, dynamic %d) failed (hr 0x%08lX)", bd.ByteWidth, m_bind, (int)m_dynamic, (unsigned long)hr);
+		return false;
+	}
+	ResourceStats& stats = m_device->Stats();
+	++stats.bufferUploads;
+	stats.bufferUploadBytes += m_data.size();
+	return true;
+}
+
+ID3D11Buffer* GpuBuffer::Buffer()
+{
+	EnsureGpu();
+	return m_buffer;
+}
+
+HRESULT GpuBuffer::Lock(UINT offset, UINT size, BYTE** ppbData, DWORD flags)
+{
+	if (!ppbData || offset > m_data.size())
+		return D3DERR_INVALIDCALL;
+	UINT end = size == 0 ? (UINT)m_data.size() : offset + size;
+	if (end > m_data.size())
+		end = (UINT)m_data.size();
+	if (flags & ~(D3DLOCK_READONLY | D3DLOCK_DISCARD | D3DLOCK_NOOVERWRITE | D3DLOCK_NOSYSLOCK))
+	{
+		char key[48];
+		snprintf(key, sizeof(key), "buffer.lockflags.0x%lX", (unsigned long)flags);
+		LogOnce(key, "buffer Lock flags 0x%lX (handled as a plain lock)", (unsigned long)flags);
+	}
+	if (!(flags & D3DLOCK_READONLY))
+	{
+		if (m_locks == 0 || m_lockEnd <= m_lockStart)
+		{
+			m_lockStart = offset;
+			m_lockEnd = end;
+			m_lockFlags = flags;
+		}
+		else
+		{
+			m_lockStart = offset < m_lockStart ? offset : m_lockStart;
+			m_lockEnd = end > m_lockEnd ? end : m_lockEnd;
+			// Nested writes: only keep a flag that every lock asked for.
+			m_lockFlags &= flags;
+		}
+	}
+	++m_locks;
+	*ppbData = m_data.data() + offset;
+	return D3D_OK;
+}
+
+HRESULT GpuBuffer::Unlock()
+{
+	if (m_locks == 0)
+		return D3DERR_INVALIDCALL;
+	if (--m_locks == 0 && m_lockEnd > m_lockStart)
+	{
+		Upload(m_lockStart, m_lockEnd, m_lockFlags);
+		m_lockStart = m_lockEnd = 0;
+	}
+	return D3D_OK;
+}
+
+void GpuBuffer::Upload(UINT start, UINT end, DWORD flags)
+{
+	if (!m_buffer)
+	{
+		EnsureGpu();	// created with the whole CPU copy as initial data
+		return;
+	}
+	ID3D11DeviceContext* ctx = m_device->Context();
+	ResourceStats& stats = m_device->Stats();
+	++stats.bufferUploads;
+	if (!m_dynamic)
+	{
+		const D3D11_BOX box = { start, 0, 0, end, 1, 1 };
+		ctx->UpdateSubresource(m_buffer, 0, &box, m_data.data() + start, 0, 0);
+		stats.bufferUploadBytes += end - start;
+		stats.bufferUploadBytesByMode[0] += end - start;
+		++stats.bufferUploadsByMode[0];
+		return;
+	}
+	D3D11_MAPPED_SUBRESOURCE mapped;
+	if ((flags & D3DLOCK_NOOVERWRITE) && !(flags & D3DLOCK_DISCARD))
+	{
+		if (FAILED(ctx->Map(m_buffer, 0, D3D11_MAP_WRITE_NO_OVERWRITE, 0, &mapped)))
+			return;
+		memcpy((unsigned char*)mapped.pData + start, m_data.data() + start, end - start);
+		stats.bufferUploadBytes += end - start;
+		stats.bufferUploadBytesByMode[2] += end - start;
+		++stats.bufferUploadsByMode[2];
+	}
+	else if (flags & D3DLOCK_DISCARD)
+	{
+		// The rest of the buffer is undefined after a D3D8 discard, so only the written range is copied.
+		if (FAILED(ctx->Map(m_buffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
+			return;
+		memcpy((unsigned char*)mapped.pData + start, m_data.data() + start, end - start);
+		stats.bufferUploadBytes += end - start;
+		stats.bufferUploadBytesByMode[1] += end - start;
+		++stats.bufferUploadsByMode[1];
+	}
+	else
+	{
+		// A plain D3D8 lock keeps the contents: new storage with the whole CPU copy.
+		if (FAILED(ctx->Map(m_buffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
+			return;
+		memcpy(mapped.pData, m_data.data(), m_data.size());
+		stats.bufferUploadBytes += m_data.size();
+		stats.bufferUploadBytesByMode[3] += m_data.size();
+		++stats.bufferUploadsByMode[3];
+	}
+	ctx->Unmap(m_buffer, 0);
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -268,12 +809,14 @@ VertexBuffer8::VertexBuffer8(NativeDevice8* device, UINT length, DWORD usage, DW
 	m_desc.Pool = pool;
 	m_desc.Size = length;
 	m_desc.FVF = fvf;
-	m_data.assign(length, 0);
+	m_buffer.Init(device, length, usage, D3D11_BIND_VERTEX_BUFFER);
 }
 
 VertexBuffer8::~VertexBuffer8()
 {
-	m_device->Release();
+	NativeDevice8* device = m_device;
+	m_buffer.Destroy();
+	device->Release();
 }
 
 HRESULT VertexBuffer8::QueryInterface(REFIID riid, void** ppvObj)
@@ -314,10 +857,12 @@ HRESULT VertexBuffer8::GetDevice(IDirect3DDevice8** ppDevice)
 
 HRESULT VertexBuffer8::Lock(UINT OffsetToLock, UINT SizeToLock, BYTE** ppbData, DWORD Flags)
 {
-	if (!ppbData || OffsetToLock > m_data.size())
-		return D3DERR_INVALIDCALL;
-	*ppbData = m_data.data() + OffsetToLock;
-	return D3D_OK;
+	return m_buffer.Lock(OffsetToLock, SizeToLock, ppbData, Flags);
+}
+
+HRESULT VertexBuffer8::Unlock()
+{
+	return m_buffer.Unlock();
 }
 
 HRESULT VertexBuffer8::GetDesc(D3DVERTEXBUFFER_DESC* pDesc)
@@ -337,12 +882,14 @@ IndexBuffer8::IndexBuffer8(NativeDevice8* device, UINT length, DWORD usage, D3DF
 	m_desc.Usage = usage;
 	m_desc.Pool = pool;
 	m_desc.Size = length;
-	m_data.assign(length, 0);
+	m_buffer.Init(device, length, usage, D3D11_BIND_INDEX_BUFFER);
 }
 
 IndexBuffer8::~IndexBuffer8()
 {
-	m_device->Release();
+	NativeDevice8* device = m_device;
+	m_buffer.Destroy();
+	device->Release();
 }
 
 HRESULT IndexBuffer8::QueryInterface(REFIID riid, void** ppvObj)
@@ -383,10 +930,12 @@ HRESULT IndexBuffer8::GetDevice(IDirect3DDevice8** ppDevice)
 
 HRESULT IndexBuffer8::Lock(UINT OffsetToLock, UINT SizeToLock, BYTE** ppbData, DWORD Flags)
 {
-	if (!ppbData || OffsetToLock > m_data.size())
-		return D3DERR_INVALIDCALL;
-	*ppbData = m_data.data() + OffsetToLock;
-	return D3D_OK;
+	return m_buffer.Lock(OffsetToLock, SizeToLock, ppbData, Flags);
+}
+
+HRESULT IndexBuffer8::Unlock()
+{
+	return m_buffer.Unlock();
 }
 
 HRESULT IndexBuffer8::GetDesc(D3DINDEXBUFFER_DESC* pDesc)

@@ -1044,6 +1044,8 @@ void W3DDisplay::init()
 
 		// 0 Hour Remastered testing aid (-remasterDumpCaps), does nothing without the switch
 		W3DRemaster_DumpCapsIfRequested();
+		// 0 Hour Remastered testing aid (-d3d8on11SelfTest): runs the test and ends the process
+		W3DRemaster_SelfTestIfRequested();
 
 		//Check if level was never set and default to setting most suitable for system.
 		if (TheGameLODManager->getStaticLODLevel() == STATIC_GAME_LOD_UNKNOWN)

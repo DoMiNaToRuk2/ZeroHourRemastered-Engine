@@ -71,6 +71,10 @@ void TraceFlush();
 /// Writes a line to the D3D8on11 log (Config::logFile) and to OutputDebugString.
 void Log(const char* format, ...);
 
+/// Like Log, but only the first time a given key is seen; also noted in the trace ("unsupported" section).
+/// Used for every state, format or flag the native renderer does not handle, so nothing is silently wrong.
+void LogOnce(const char* key, const char* format, ...);
+
 /// FNV-1a 64 of a D3D8 shader token stream (ends with the 0x0000FFFF end token).
 unsigned long long HashShaderTokens(const DWORD* tokens, unsigned int* outTokenCount);
 

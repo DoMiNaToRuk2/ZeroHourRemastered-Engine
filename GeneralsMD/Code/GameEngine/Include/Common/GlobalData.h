@@ -447,6 +447,8 @@ public:
 	AsciiString m_remasterD3D8TraceFile;	///< -d3d8trace <file>: call statistics CSV of the D3D8on11 renderers (testing aid); d3d11native also writes <file>.log
 	Bool m_remasterD3D11Debug;	///< -d3d11debug: create the d3d11native device with the D3D11 debug layer (testing aid)
 	AsciiString m_remasterDumpCapsFile;	///< -remasterDumpCaps <file>: write the D3D8 caps oracle after device creation (testing aid)
+	AsciiString m_remasterSelfTestFile;	///< -d3d8on11SelfTest <file>: run the D3D8on11 resource self-test after device creation, write the report and exit (testing aid)
+	AsciiString m_remasterSelfTestReference;	///< -d3d8on11SelfTestRef <file>: D3D8 report the self-test compares its samples with
 	AsciiString m_remasterCaptureFrames;	///< -remasterCaptureFrames <f1,f2,...>: save the back buffer after these logic frames (testing aid)
 	AsciiString m_remasterCaptureDir;	///< -remasterCaptureDir <dir>: folder for -remasterCaptureFrames images (default UserData\Screenshots\Capture)
 

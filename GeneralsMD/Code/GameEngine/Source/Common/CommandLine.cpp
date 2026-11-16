@@ -1376,6 +1376,24 @@ Int parseRemasterD3D11Debug(char *args[], int num)
 	return 1;
 }
 
+Int parseRemasterSelfTest(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterSelfTestFile = args[1];
+	}
+	return 2;
+}
+
+Int parseRemasterSelfTestReference(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterSelfTestReference = args[1];
+	}
+	return 2;
+}
+
 // Initial Params are parsed before Windows Creation.
 // Note that except for TheGlobalData, no other global objects exist yet when these are parsed.
 static CommandLineParam paramsForStartup[] =
@@ -1462,6 +1480,8 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterCaptureDir", parseRemasterCaptureDir },
 	{ "-d3d8trace", parseRemasterD3D8Trace },
 	{ "-d3d11debug", parseRemasterD3D11Debug },
+	{ "-d3d8on11SelfTest", parseRemasterSelfTest },
+	{ "-d3d8on11SelfTestRef", parseRemasterSelfTestReference },
 
 #if defined(RTS_DEBUG)
 	{ "-noaudio", parseNoAudio },

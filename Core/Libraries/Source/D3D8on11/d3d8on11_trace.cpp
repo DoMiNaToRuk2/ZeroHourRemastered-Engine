@@ -23,6 +23,7 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <map>
+#include <set>
 #include <string>
 #include <utility>
 
@@ -327,6 +328,20 @@ void Log(const char* format, ...)
 			fflush(s_log);
 		}
 	}
+}
+
+void LogOnce(const char* key, const char* format, ...)
+{
+	static std::set<std::string>* s_seen = new std::set<std::string>;	// never freed: may be used during shutdown
+	if (!s_seen->insert(key).second)
+		return;
+	char buf[1024];
+	va_list args;
+	va_start(args, format);
+	vsnprintf(buf, sizeof(buf), format, args);
+	va_end(args);
+	Log("D3D8on11: %s (logged once)", buf);
+	TraceNote("unsupported", key, buf);
 }
 
 } // namespace d3d8on11

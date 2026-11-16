@@ -49,3 +49,10 @@ IDirect3D8* WINAPI D3D8on11_CreateNative(UINT sdkVersion);
 
 /// Writes the trace file now (if tracing). Safe to call at any time.
 void D3D8on11_FlushTrace();
+
+/// Milestone M3 testing aid (-d3d8on11SelfTest): creates, fills and reads back textures of every format, cube
+/// textures and buffers on the given device (System32 D3D8 or d3d11native) and point-samples each colour format.
+/// With referenceFile (a report written on the D3D8 renderer) the samples are compared texel by texel.
+/// Writes a key = value report and returns 0 when every check passed, 1 otherwise. Leaves the device in an
+/// arbitrary state, so the caller must not keep rendering with it.
+int D3D8on11_SelfTest(IDirect3DDevice8* device, const char* reportFile, const char* referenceFile);

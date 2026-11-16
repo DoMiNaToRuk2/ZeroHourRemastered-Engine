@@ -16,11 +16,14 @@
 **	along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-// D3D8on11 native renderer (-renderer d3d11native), milestone M2 skeleton:
-// IDirect3D8 on DXGI with the caps oracle, IDirect3DDevice8 on a D3D11 device with a flip-model swap chain,
-// an internal scene colour target (with the game's MSAA) and a D24S8 depth buffer, Clear / Present / Reset.
-// Resources are CPU-side only (lockable memory, CopyRects, UpdateTexture) so the game and D3DX8 run;
-// GPU upload (M3) and drawing (M4 onwards) are not implemented yet: draws are counted and skipped.
+// D3D8on11 native renderer (-renderer d3d11native):
+// M2: IDirect3D8 on DXGI with the caps oracle, IDirect3DDevice8 on a D3D11 device with a flip-model swap
+// chain, an internal scene colour target (with the game's MSAA) and a D24S8 depth buffer, Clear / Present / Reset.
+// M3: every resource keeps its D3D8 CPU copy (like the D3D8 managed pool) and gets a D3D11 copy: textures
+// and cube textures in the matching DXGI format (converted where none matches), uploaded per dirty rectangle
+// on UnlockRect / CopyRects / UpdateTexture; vertex and index buffers uploaded on Unlock (dynamic buffers
+// with Map DISCARD / NO_OVERWRITE following the D3D8 lock flags). Drawing (M4 onwards) is not implemented
+// yet: draws are counted and skipped.
 
 #pragma once
 
@@ -50,6 +53,60 @@ struct FormatInfo
 bool GetFormatInfo(D3DFORMAT format, FormatInfo& info);
 unsigned int RowPitch(D3DFORMAT format, unsigned int width);	///< bytes per row (per block row for DXT)
 unsigned int RowCount(D3DFORMAT format, unsigned int height);	///< rows (block rows for DXT)
+const char* FormatName(D3DFORMAT format);
+
+/// How the D3D8 bytes become the bytes of the D3D11 texture (d3d8on11_formats.cpp)
+enum class GpuConv : unsigned char
+{
+	None,	///< no GPU copy (unsupported or not implemented yet; logged once)
+	Copy,	///< bit-identical
+	SetAlpha1555,	///< X1R5G5B5 -> B5G5R5A1 with the alpha bit set
+	SetAlpha4444,	///< X4R4G4B4 -> B4G4R4A4 with the alpha nibble set
+	ToBGRA8,	///< converted to B8G8R8A8 with D3D8 sampling semantics
+	ToSNORM16,	///< bump formats with luminance -> R16G16B16A16_SNORM (u, v, l, 1)
+};
+
+struct GpuFormat
+{
+	DXGI_FORMAT dxgi = DXGI_FORMAT_UNKNOWN;
+	GpuConv conv = GpuConv::None;
+	unsigned int bytesPerPixel = 0;	///< of the DXGI format, 0 for block-compressed
+	unsigned int bytesPerBlock = 0;	///< of the DXGI format, BC only
+};
+
+/// Optional DXGI formats the device can sample (filled from CheckFormatSupport at device creation)
+struct GpuFormatCaps
+{
+	bool b5g6r5 = false;
+	bool b5g5r5a1 = false;
+	bool b4g4r4a4 = false;
+	bool a8 = false;
+};
+
+GpuFormat ChooseGpuFormat(D3DFORMAT format, const GpuFormatCaps& caps, UINT width, UINT height);
+
+/// Converts a rectangle (in pixels) of one D3D8 level into tightly packed rows of the DXGI format.
+/// Not used for GpuConv::Copy, which uploads the D3D8 bytes directly.
+bool ConvertRect(D3DFORMAT format, const GpuFormat& gpu, const unsigned char* srcLevel, unsigned srcPitch, UINT levelWidth, UINT levelHeight,
+	const RECT& rect, std::vector<unsigned char>& out, unsigned& outPitch);
+
+/// Counters reported when the device is released and by -d3d8on11SelfTest
+struct ResourceStats
+{
+	unsigned long long texturesCreated = 0;
+	unsigned long long textureCreateFailures = 0;	///< CreateTexture / CreateCubeTexture calls that failed
+	unsigned long long gpuTextures = 0;	///< D3D11 textures created
+	unsigned long long gpuTextureFailures = 0;	///< D3D11 texture creation failed, or a format without a GPU copy
+	unsigned long long textureUploads = 0;
+	unsigned long long textureUploadBytes = 0;
+	unsigned long long convertedUploads = 0;
+	unsigned long long buffersCreated = 0;
+	unsigned long long gpuBufferFailures = 0;
+	unsigned long long bufferUploads = 0;
+	unsigned long long bufferUploadBytes = 0;
+	unsigned long long bufferUploadBytesByMode[4] = {};	///< static (UpdateSubresource), DISCARD, NOOVERWRITE, plain lock of a dynamic buffer (whole copy)
+	unsigned long long bufferUploadsByMode[4] = {};
+};
 
 // ---------------------------------------------------------------------------------------------------
 // Caps oracle (recorded from the real D3D8 device, see tools\caps-oracle-to-inl.ps1)
@@ -73,9 +130,53 @@ private:
 };
 
 // ---------------------------------------------------------------------------------------------------
-// Resources (CPU side)
+// Resources
 
 class Surface8;
+
+/// The levels (and faces) of a texture and its D3D11 copy. Shared by Texture8 and CubeTexture8.
+class GpuTexture
+{
+public:
+	GpuTexture() = default;
+	~GpuTexture() { Destroy(); }
+	GpuTexture(const GpuTexture&) = delete;
+	GpuTexture& operator=(const GpuTexture&) = delete;
+	void Destroy();	///< deletes the levels and the D3D11 copy
+	void Init(NativeDevice8* device, IUnknown* container, UINT width, UINT height, UINT levels, UINT faces, DWORD usage, D3DFORMAT format, D3DPOOL pool);
+
+	UINT Levels() const { return m_levels; }
+	UINT Faces() const { return m_faces; }
+	D3DFORMAT Format() const { return m_format; }
+	D3DPOOL Pool() const { return m_pool; }
+	DWORD Usage() const { return m_usage; }
+	Surface8* Surface(UINT face, UINT level) const { return (face < m_faces && level < m_levels) ? m_surfaces[face * m_levels + level] : nullptr; }
+	const GpuFormat& Gpu() const { return m_gpu; }
+	bool WantsGpuCopy() const { return m_gpu.conv != GpuConv::None && m_pool != D3DPOOL_SYSTEMMEM; }
+
+	/// Uploads a rectangle (pixels) of one level from its CPU copy. Creates the D3D11 texture when needed.
+	void Upload(Surface8* surface, const RECT& rect);
+	void UploadAll();
+	ID3D11Texture2D* Texture();	///< null when there is no GPU copy
+	ID3D11ShaderResourceView* SRV();	///< all levels; null when there is no GPU copy
+
+private:
+	bool EnsureGpu();
+	NativeDevice8* m_device = nullptr;
+	std::vector<Surface8*> m_surfaces;	///< face-major: face * levels + level (D3D11 subresource order)
+	UINT m_width = 0, m_height = 0, m_levels = 0, m_faces = 1;
+	DWORD m_usage = 0;
+	D3DFORMAT m_format = D3DFMT_UNKNOWN;
+	D3DPOOL m_pool = D3DPOOL_MANAGED;
+	GpuFormat m_gpu;
+	ID3D11Texture2D* m_texture = nullptr;
+	ID3D11ShaderResourceView* m_srv = nullptr;
+	bool m_gpuFailed = false;
+	std::vector<unsigned char> m_scratch;
+};
+
+/// Returns the GpuTexture behind a texture created by the native device (2D or cube), else null.
+GpuTexture* GetGpuTexture(IDirect3DBaseTexture8* texture);
 
 class Texture8 final : public IDirect3DTexture8
 {
@@ -95,21 +196,58 @@ public:
 	STDMETHOD_(D3DRESOURCETYPE, GetType)() override { return D3DRTYPE_TEXTURE; }
 	STDMETHOD_(DWORD, SetLOD)(DWORD LODNew) override { DWORD old = m_lod; m_lod = LODNew; return old; }
 	STDMETHOD_(DWORD, GetLOD)() override { return m_lod; }
-	STDMETHOD_(DWORD, GetLevelCount)() override { return (DWORD)m_levels.size(); }
+	STDMETHOD_(DWORD, GetLevelCount)() override { return m_tex.Levels(); }
 	STDMETHOD(GetLevelDesc)(UINT Level, D3DSURFACE_DESC* pDesc) override;
 	STDMETHOD(GetSurfaceLevel)(UINT Level, IDirect3DSurface8** ppSurfaceLevel) override;
 	STDMETHOD(LockRect)(UINT Level, D3DLOCKED_RECT* pLockedRect, CONST RECT* pRect, DWORD Flags) override;
 	STDMETHOD(UnlockRect)(UINT Level) override;
-	STDMETHOD(AddDirtyRect)(CONST RECT* pDirtyRect) override { return D3D_OK; }
+	STDMETHOD(AddDirtyRect)(CONST RECT* pDirtyRect) override;
 
-	Surface8* Level(UINT level) { return level < m_levels.size() ? m_levels[level] : nullptr; }
+	Surface8* Level(UINT level) { return m_tex.Surface(0, level); }
+	GpuTexture& Gpu() { return m_tex; }
 	NativeDevice8* Device() const { return m_device; }
 
 private:
 	~Texture8();
 	LONG m_ref = 1;
 	NativeDevice8* m_device;
-	std::vector<Surface8*> m_levels;
+	GpuTexture m_tex;
+	DWORD m_priority = 0;
+	DWORD m_lod = 0;
+};
+
+class CubeTexture8 final : public IDirect3DCubeTexture8
+{
+public:
+	CubeTexture8(NativeDevice8* device, UINT edge, UINT levels, DWORD usage, D3DFORMAT format, D3DPOOL pool);
+
+	STDMETHOD(QueryInterface)(REFIID riid, void** ppvObj) override;
+	STDMETHOD_(ULONG, AddRef)() override;
+	STDMETHOD_(ULONG, Release)() override;
+	STDMETHOD(GetDevice)(IDirect3DDevice8** ppDevice) override;
+	STDMETHOD(SetPrivateData)(REFGUID refguid, CONST void* pData, DWORD SizeOfData, DWORD Flags) override { return D3DERR_INVALIDCALL; }
+	STDMETHOD(GetPrivateData)(REFGUID refguid, void* pData, DWORD* pSizeOfData) override { return D3DERR_NOTFOUND; }
+	STDMETHOD(FreePrivateData)(REFGUID refguid) override { return D3DERR_NOTFOUND; }
+	STDMETHOD_(DWORD, SetPriority)(DWORD PriorityNew) override { DWORD old = m_priority; m_priority = PriorityNew; return old; }
+	STDMETHOD_(DWORD, GetPriority)() override { return m_priority; }
+	STDMETHOD_(void, PreLoad)() override {}
+	STDMETHOD_(D3DRESOURCETYPE, GetType)() override { return D3DRTYPE_CUBETEXTURE; }
+	STDMETHOD_(DWORD, SetLOD)(DWORD LODNew) override { DWORD old = m_lod; m_lod = LODNew; return old; }
+	STDMETHOD_(DWORD, GetLOD)() override { return m_lod; }
+	STDMETHOD_(DWORD, GetLevelCount)() override { return m_tex.Levels(); }
+	STDMETHOD(GetLevelDesc)(UINT Level, D3DSURFACE_DESC* pDesc) override;
+	STDMETHOD(GetCubeMapSurface)(D3DCUBEMAP_FACES FaceType, UINT Level, IDirect3DSurface8** ppCubeMapSurface) override;
+	STDMETHOD(LockRect)(D3DCUBEMAP_FACES FaceType, UINT Level, D3DLOCKED_RECT* pLockedRect, CONST RECT* pRect, DWORD Flags) override;
+	STDMETHOD(UnlockRect)(D3DCUBEMAP_FACES FaceType, UINT Level) override;
+	STDMETHOD(AddDirtyRect)(D3DCUBEMAP_FACES FaceType, CONST RECT* pDirtyRect) override;
+
+	GpuTexture& Gpu() { return m_tex; }
+
+private:
+	~CubeTexture8();
+	LONG m_ref = 1;
+	NativeDevice8* m_device;
+	GpuTexture m_tex;
 	DWORD m_priority = 0;
 	DWORD m_lod = 0;
 };
@@ -140,16 +278,61 @@ public:
 	void Resize(UINT width, UINT height, D3DMULTISAMPLE_TYPE multiSample);	///< back buffer / depth buffer on Reset
 	void DestroyStandalone();	///< device-owned surfaces: delete when the device goes away
 
+	/// Level of a texture: the GpuTexture that uploads it and its D3D11 subresource index.
+	void SetOwner(GpuTexture* owner, UINT subresource) { m_owner = owner; m_subresource = subresource; }
+	GpuTexture* Owner() const { return m_owner; }
+	UINT Subresource() const { return m_subresource; }
+	/// Marks a rectangle as changed outside LockRect (CopyRects, UpdateTexture, AddDirtyRect) and uploads it.
+	void Changed(const RECT* rect);
+
 private:
-	friend class Texture8;
+	friend class GpuTexture;
 	~Surface8() = default;
+	void AddDirty(const RECT* rect);
 	LONG m_ref = 1;
 	NativeDevice8* m_device;
 	IUnknown* m_container;
+	GpuTexture* m_owner = nullptr;
+	UINT m_subresource = 0;
 	D3DSURFACE_DESC m_desc = {};
 	std::vector<unsigned char> m_bits;
 	unsigned int m_pitch = 0;
-	bool m_locked = false;
+	int m_locks = 0;
+	RECT m_dirty = {};	///< pending upload, empty when right <= left
+};
+
+/// CPU copy plus D3D11 buffer of a vertex or index buffer (shared by VertexBuffer8 and IndexBuffer8).
+/// The game always writes into the CPU copy; Unlock moves the written range to the GPU:
+/// DYNAMIC buffers with Map(WRITE_DISCARD) for D3DLOCK_DISCARD, Map(WRITE_NO_OVERWRITE) for D3DLOCK_NOOVERWRITE
+/// and a full copy with WRITE_DISCARD for a lock without either flag (D3D8 keeps the contents then);
+/// other buffers with UpdateSubresource of the written range.
+class GpuBuffer
+{
+public:
+	GpuBuffer() = default;
+	~GpuBuffer() { Destroy(); }
+	GpuBuffer(const GpuBuffer&) = delete;
+	GpuBuffer& operator=(const GpuBuffer&) = delete;
+	void Destroy();
+	void Init(NativeDevice8* device, UINT length, DWORD usage, UINT bindFlags);
+	HRESULT Lock(UINT offset, UINT size, BYTE** ppbData, DWORD flags);
+	HRESULT Unlock();
+	ID3D11Buffer* Buffer();	///< null if the D3D11 buffer could not be created
+	const std::vector<unsigned char>& Data() const { return m_data; }
+	bool Dynamic() const { return m_dynamic; }
+
+private:
+	bool EnsureGpu();
+	void Upload(UINT start, UINT end, DWORD flags);
+	NativeDevice8* m_device = nullptr;
+	std::vector<unsigned char> m_data;
+	ID3D11Buffer* m_buffer = nullptr;
+	UINT m_bind = 0;
+	bool m_dynamic = false;
+	bool m_gpuFailed = false;
+	int m_locks = 0;
+	UINT m_lockStart = 0, m_lockEnd = 0;
+	DWORD m_lockFlags = 0;
 };
 
 class VertexBuffer8 final : public IDirect3DVertexBuffer8
@@ -169,15 +352,17 @@ public:
 	STDMETHOD_(void, PreLoad)() override {}
 	STDMETHOD_(D3DRESOURCETYPE, GetType)() override { return D3DRTYPE_VERTEXBUFFER; }
 	STDMETHOD(Lock)(UINT OffsetToLock, UINT SizeToLock, BYTE** ppbData, DWORD Flags) override;
-	STDMETHOD(Unlock)() override { return D3D_OK; }
+	STDMETHOD(Unlock)() override;
 	STDMETHOD(GetDesc)(D3DVERTEXBUFFER_DESC* pDesc) override;
+
+	GpuBuffer& Gpu() { return m_buffer; }
 
 private:
 	~VertexBuffer8();
 	LONG m_ref = 1;
 	NativeDevice8* m_device;
 	D3DVERTEXBUFFER_DESC m_desc = {};
-	std::vector<unsigned char> m_data;
+	GpuBuffer m_buffer;
 };
 
 class IndexBuffer8 final : public IDirect3DIndexBuffer8
@@ -197,15 +382,17 @@ public:
 	STDMETHOD_(void, PreLoad)() override {}
 	STDMETHOD_(D3DRESOURCETYPE, GetType)() override { return D3DRTYPE_INDEXBUFFER; }
 	STDMETHOD(Lock)(UINT OffsetToLock, UINT SizeToLock, BYTE** ppbData, DWORD Flags) override;
-	STDMETHOD(Unlock)() override { return D3D_OK; }
+	STDMETHOD(Unlock)() override;
 	STDMETHOD(GetDesc)(D3DINDEXBUFFER_DESC* pDesc) override;
+
+	GpuBuffer& Gpu() { return m_buffer; }
 
 private:
 	~IndexBuffer8();
 	LONG m_ref = 1;
 	NativeDevice8* m_device;
 	D3DINDEXBUFFER_DESC m_desc = {};
-	std::vector<unsigned char> m_data;
+	GpuBuffer m_buffer;
 };
 
 // ---------------------------------------------------------------------------------------------------

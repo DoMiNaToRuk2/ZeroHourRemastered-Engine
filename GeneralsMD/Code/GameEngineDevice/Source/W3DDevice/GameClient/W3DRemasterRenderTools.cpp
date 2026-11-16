@@ -25,6 +25,9 @@
 #include "WW3D2/dx8wrapper.h"
 #include "WW3D2/surfaceclass.h"
 #include <stb_image_write.h>
+#if RTS_REMASTER_D3D11
+#include "D3D8on11.h"
+#endif
 
 #include <stdio.h>
 #include <algorithm>
@@ -305,6 +308,24 @@ void W3DRemaster_DumpCapsIfRequested()
 		}
 
 	fclose(f);
+}
+
+void W3DRemaster_SelfTestIfRequested()
+{
+	if (TheGlobalData->m_remasterSelfTestFile.isEmpty())
+		return;
+	UINT result = 2;
+#if RTS_REMASTER_D3D11
+	IDirect3DDevice8* device = DX8Wrapper::_Get_D3D_Device8();
+	if (device != nullptr)
+	{
+		const char* reference = TheGlobalData->m_remasterSelfTestReference.isEmpty() ? nullptr : TheGlobalData->m_remasterSelfTestReference.str();
+		result = (UINT)D3D8on11_SelfTest(device, TheGlobalData->m_remasterSelfTestFile.str(), reference);
+	}
+	D3D8on11_FlushTrace();
+#endif
+	// The test changed device state behind DX8Wrapper's caches, so the game must not continue.
+	::TerminateProcess(::GetCurrentProcess(), result);
 }
 
 void W3DRemaster_CaptureFrameIfRequested()

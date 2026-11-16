@@ -16,13 +16,13 @@
 **	along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-// D3D8on11 native renderer: IDirect3DDevice8 on Direct3D 11, milestone M2 skeleton.
+// D3D8on11 native renderer: IDirect3DDevice8 on Direct3D 11 (milestones M2 and M3).
 //
 // Implemented: device and flip-model swap chain on the game window, the scene colour target (B8G8R8A8
 // with the game's MSAA) and its D24S8 depth buffer, Clear, Present (resolve + present), Reset (resize),
-// TestCooperativeLevel, the full state shadow behind every Get* method, CPU-side resources, CopyRects and
-// UpdateTexture between CPU surfaces, shader handles, and the D3D11 debug layer (-d3d11debug).
-// Not yet: GPU textures/buffers (M3), drawing (M4+): draw calls are counted and skipped.
+// TestCooperativeLevel, the full state shadow behind every Get* method, resources with CPU and D3D11 copies
+// (d3d8on11_resources.cpp), CopyRects and UpdateTexture, shader handles, and the D3D11 debug layer (-d3d11debug).
+// Not yet: drawing (M4+): draw calls are counted and skipped; render targets other than the back buffer (M9).
 
 #include "d3d8on11_device.h"
 #include "d3d8on11_trace.h"
@@ -86,6 +86,9 @@ NativeDevice8::~NativeDevice8()
 		m_presents, m_skippedDraws, m_debugErrors, m_debugWarnings);
 	Log("D3D8on11: device released: %s", buf);
 	TraceNote("device", "summary", buf);
+	const std::string stats = StatsLine();
+	Log("D3D8on11: resources: %s", stats.c_str());
+	TraceNote("device", "resources", stats.c_str());
 	TraceFlush();
 
 	ReleaseSizeDependent();
@@ -169,6 +172,7 @@ HRESULT NativeDevice8::Init(ID3D11Device* device, ID3D11DeviceContext* context, 
 		return hr;
 
 	SetDefaultStates();
+	DetectFormatCaps();
 
 	char buf[200];
 	snprintf(buf, sizeof(buf), "%ux%u fmt=%d msaa=%d windowed=%d autodepth=%d depthfmt=%d behavior=0x%lX",
@@ -310,6 +314,39 @@ void NativeDevice8::SetDefaultStates()
 	m_material = D3DMATERIAL8{};
 }
 
+void NativeDevice8::DetectFormatCaps()
+{
+	// The 16-bit DXGI formats are optional for sampling on feature level 11_0 (they need WDDM 1.2).
+	auto sampleable = [&](DXGI_FORMAT f)
+	{
+		UINT support = 0;
+		const UINT need = D3D11_FORMAT_SUPPORT_TEXTURE2D | D3D11_FORMAT_SUPPORT_SHADER_SAMPLE | D3D11_FORMAT_SUPPORT_SHADER_LOAD | D3D11_FORMAT_SUPPORT_MIP;
+		return SUCCEEDED(m_device->CheckFormatSupport(f, &support)) && (support & need) == need;
+	};
+	m_formatCaps.b5g6r5 = sampleable(DXGI_FORMAT_B5G6R5_UNORM);
+	m_formatCaps.b5g5r5a1 = sampleable(DXGI_FORMAT_B5G5R5A1_UNORM);
+	m_formatCaps.b4g4r4a4 = sampleable(DXGI_FORMAT_B4G4R4A4_UNORM);
+	m_formatCaps.a8 = sampleable(DXGI_FORMAT_A8_UNORM);
+	char buf[128];
+	snprintf(buf, sizeof(buf), "B5G6R5=%d B5G5R5A1=%d B4G4R4A4=%d A8=%d", (int)m_formatCaps.b5g6r5, (int)m_formatCaps.b5g5r5a1,
+		(int)m_formatCaps.b4g4r4a4, (int)m_formatCaps.a8);
+	Log("D3D8on11: sampleable optional formats: %s", buf);
+	TraceNote("device", "formats", buf);
+}
+
+std::string NativeDevice8::StatsLine()
+{
+	const ResourceStats& s = m_stats;
+	char buf[768];
+	snprintf(buf, sizeof(buf),
+		"textures created %llu, create failures %llu, D3D11 textures %llu, D3D11 texture failures %llu, texture uploads %llu (%llu converted, %llu bytes), "
+		"buffers %llu, D3D11 buffer failures %llu, buffer uploads %llu (%llu bytes; static %llu/%llu, discard %llu/%llu, nooverwrite %llu/%llu, plain dynamic %llu/%llu)",
+		s.texturesCreated, s.textureCreateFailures, s.gpuTextures, s.gpuTextureFailures, s.textureUploads, s.convertedUploads, s.textureUploadBytes,
+		s.buffersCreated, s.gpuBufferFailures, s.bufferUploads, s.bufferUploadBytes, s.bufferUploadsByMode[0], s.bufferUploadBytesByMode[0],
+		s.bufferUploadsByMode[1], s.bufferUploadBytesByMode[1], s.bufferUploadsByMode[2], s.bufferUploadBytesByMode[2], s.bufferUploadsByMode[3], s.bufferUploadBytesByMode[3]);
+	return buf;
+}
+
 void NativeDevice8::DrainDebugMessages()
 {
 	if (!m_infoQueue)
@@ -359,6 +396,11 @@ HRESULT NativeDevice8::QueryInterface(REFIID riid, void** ppvObj)
 	{
 		*ppvObj = static_cast<IDirect3DDevice8*>(this);
 		AddRef();
+		return S_OK;
+	}
+	if (riid == IID_D3D8on11SelfTestAccess)
+	{
+		*ppvObj = static_cast<SelfTestAccess*>(this);	// not reference counted, see d3d8on11_selftest.h
 		return S_OK;
 	}
 	*ppvObj = nullptr;
@@ -521,6 +563,14 @@ HRESULT NativeDevice8::Present(CONST RECT* pSourceRect, CONST RECT* pDestRect, H
 	m_context->OMSetRenderTargets(1, &m_sceneRTV, m_sceneDSV);
 	++m_presents;
 	DrainDebugMessages();
+	if (TraceEnabled() && (m_presents % 600) == 0)
+	{
+		// The trace is rewritten every 600 presents; keep the counters in it current for runs that are killed.
+		TraceNote("device", "resources", StatsLine().c_str());
+		char buf[64];
+		snprintf(buf, sizeof(buf), "%llu errors, %llu warnings", m_debugErrors, m_debugWarnings);
+		TraceNote("device", "debuglayer.counts", buf);
+	}
 	TracePresent();
 	if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET)
 	{
@@ -573,23 +623,59 @@ HRESULT NativeDevice8::CreateTexture(UINT Width, UINT Height, UINT Levels, DWORD
 	TraceResource("Texture", Format, Usage, Pool, Width, Height, Levels);
 	FormatInfo info;
 	if (!ppTexture || Width == 0 || Height == 0 || !GetFormatInfo(Format, info))
+	{
+		char key[48];
+		snprintf(key, sizeof(key), "CreateTexture.format.%d", (int)Format);
+		LogOnce(key, "CreateTexture %ux%u with format %s (%d) fails (unknown format or size 0)", Width, Height, FormatName(Format), (int)Format);
+		++m_stats.textureCreateFailures;
 		return D3DERR_INVALIDCALL;
+	}
+	if (info.bytesPerBlock && ((Width % 4) != 0 || (Height % 4) != 0))
+	{
+		// The real D3D8 runtime refuses this too (-d3d8on11SelfTest, DXT1 2x2: D3DERR_INVALIDCALL).
+		LogOnce("CreateTexture.dxtsize", "CreateTexture %ux%u %s fails: block-compressed sizes must be multiples of 4, as in D3D8", Width, Height, FormatName(Format));
+		++m_stats.textureCreateFailures;
+		return D3DERR_INVALIDCALL;
+	}
+	if (Usage & ~(D3DUSAGE_RENDERTARGET | D3DUSAGE_DEPTHSTENCIL | D3DUSAGE_DYNAMIC))
+	{
+		char key[48];
+		snprintf(key, sizeof(key), "CreateTexture.usage.0x%lX", (unsigned long)Usage);
+		LogOnce(key, "CreateTexture usage 0x%lX is not handled specially", (unsigned long)Usage);
+	}
 	*ppTexture = new Texture8(this, Width, Height, Levels, Usage, Format, Pool);
+	++m_stats.texturesCreated;
 	return D3D_OK;
 }
 
 HRESULT NativeDevice8::CreateVolumeTexture(UINT Width, UINT Height, UINT Depth, UINT Levels, DWORD Usage, D3DFORMAT Format, D3DPOOL Pool, IDirect3DVolumeTexture8** ppVolumeTexture)
 {
 	TraceCall(M_Dev_CreateVolumeTexture);
-	Unimplemented(M_Dev_CreateVolumeTexture);
+	TraceResource("VolumeTexture", Format, Usage, Pool, Width, Height, Levels);
+	// Not seen in any trace (docs\D3D8_COVERAGE.md); the game treats the failure as a missing texture.
+	LogOnce("CreateVolumeTexture", "CreateVolumeTexture %ux%ux%u %s is not implemented; the call fails", Width, Height, Depth, FormatName(Format));
+	++m_stats.textureCreateFailures;
+	if (ppVolumeTexture)
+		*ppVolumeTexture = nullptr;
 	return D3DERR_NOTAVAILABLE;
 }
 
 HRESULT NativeDevice8::CreateCubeTexture(UINT EdgeLength, UINT Levels, DWORD Usage, D3DFORMAT Format, D3DPOOL Pool, IDirect3DCubeTexture8** ppCubeTexture)
 {
 	TraceCall(M_Dev_CreateCubeTexture);
-	Unimplemented(M_Dev_CreateCubeTexture);
-	return D3DERR_NOTAVAILABLE;
+	TraceResource("CubeTexture", Format, Usage, Pool, EdgeLength, EdgeLength, Levels);
+	FormatInfo info;
+	if (!ppCubeTexture || EdgeLength == 0 || !GetFormatInfo(Format, info) || info.depth || (info.bytesPerBlock && (EdgeLength % 4) != 0))
+	{
+		char key[48];
+		snprintf(key, sizeof(key), "CreateCubeTexture.format.%d", (int)Format);
+		LogOnce(key, "CreateCubeTexture %u with format %s (%d) fails", EdgeLength, FormatName(Format), (int)Format);
+		++m_stats.textureCreateFailures;
+		return D3DERR_INVALIDCALL;
+	}
+	*ppCubeTexture = new CubeTexture8(this, EdgeLength, Levels, Usage, Format, Pool);
+	++m_stats.texturesCreated;
+	return D3D_OK;
 }
 
 HRESULT NativeDevice8::CreateVertexBuffer(UINT Length, DWORD Usage, DWORD FVF, D3DPOOL Pool, IDirect3DVertexBuffer8** ppVertexBuffer)
@@ -673,6 +759,9 @@ static HRESULT CopySurfaceRect(Surface8* src, const RECT& srcRect, Surface8* dst
 			memcpy(dst->Bits() + (dstPoint.y + r) * dst->Pitch() + dstPoint.x * info.bytesPerPixel,
 				src->Bits() + (srcRect.top + r) * src->Pitch() + srcRect.left * info.bytesPerPixel, bytes);
 	}
+	// A texture level uploads the copied rectangle to its D3D11 copy.
+	const RECT changed = { dstPoint.x, dstPoint.y, dstPoint.x + w, dstPoint.y + h };
+	dst->Changed(&changed);
 	return D3D_OK;
 }
 
@@ -708,17 +797,28 @@ HRESULT NativeDevice8::CopyRects(IDirect3DSurface8* pSourceSurface, CONST RECT* 
 HRESULT NativeDevice8::UpdateTexture(IDirect3DBaseTexture8* pSourceTexture, IDirect3DBaseTexture8* pDestinationTexture)
 {
 	TraceCall(M_Dev_UpdateTexture);
-	if (!pSourceTexture || !pDestinationTexture || pSourceTexture->GetType() != D3DRTYPE_TEXTURE || pDestinationTexture->GetType() != D3DRTYPE_TEXTURE)
-		return D3DERR_INVALIDCALL;
-	Texture8* src = static_cast<Texture8*>(static_cast<IDirect3DTexture8*>(pSourceTexture));
-	Texture8* dst = static_cast<Texture8*>(static_cast<IDirect3DTexture8*>(pDestinationTexture));
-	const DWORD levels = src->GetLevelCount() < dst->GetLevelCount() ? src->GetLevelCount() : dst->GetLevelCount();
-	for (DWORD l = 0; l < levels; ++l)
+	GpuTexture* src = GetGpuTexture(pSourceTexture);
+	GpuTexture* dst = GetGpuTexture(pDestinationTexture);
+	if (!src || !dst || pSourceTexture->GetType() != pDestinationTexture->GetType() || src->Format() != dst->Format())
 	{
-		Surface8* s = src->Level(l);
-		const RECT all = { 0, 0, (LONG)s->Desc().Width, (LONG)s->Desc().Height };
-		CopySurfaceRect(s, all, dst->Level(l), POINT{ 0, 0 });
+		LogOnce("UpdateTexture.invalid", "UpdateTexture between different texture types or formats fails");
+		return D3DERR_INVALIDCALL;
 	}
+	// D3D8 copies the source's dirty regions; copying every level is a superset with the same result.
+	// A source with more levels than the destination starts at the level of the destination's size.
+	UINT first = 0;
+	while (first < src->Levels() && src->Surface(0, first)->Desc().Width > dst->Surface(0, 0)->Desc().Width)
+		++first;
+	for (UINT f = 0; f < src->Faces(); ++f)
+		for (UINT l = 0; l < dst->Levels() && first + l < src->Levels(); ++l)
+		{
+			Surface8* s = src->Surface(f, first + l);
+			Surface8* d = dst->Surface(f, l);
+			const RECT all = { 0, 0, (LONG)s->Desc().Width, (LONG)s->Desc().Height };
+			if (s->Desc().Width != d->Desc().Width || s->Desc().Height != d->Desc().Height)
+				continue;
+			CopySurfaceRect(s, all, d, POINT{ 0, 0 });
+		}
 	return D3D_OK;
 }
 

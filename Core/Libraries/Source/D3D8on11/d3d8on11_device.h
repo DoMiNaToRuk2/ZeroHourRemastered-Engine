@@ -21,6 +21,7 @@
 #pragma once
 
 #include "d3d8on11_native.h"
+#include "d3d8on11_selftest.h"
 #include "d3d8on11_trace.h"
 
 #include <set>
@@ -28,7 +29,7 @@
 namespace d3d8on11
 {
 
-class NativeDevice8 final : public IDirect3DDevice8
+class NativeDevice8 final : public IDirect3DDevice8, public SelfTestAccess
 {
 public:
 	NativeDevice8(NativeDirect3D8* parent, UINT adapter, HWND focusWindow, DWORD behaviorFlags);
@@ -137,13 +138,30 @@ public:
 
 	NativeDirect3D8* Parent() const { return m_parent; }
 
+	// Used by the resources (d3d8on11_resources.cpp)
+	ID3D11Device* D3D11Device() const { return m_device; }
+	ID3D11DeviceContext* Context() const { return m_context; }
+	const GpuFormatCaps& FormatCaps() const { return m_formatCaps; }
+	ResourceStats& Stats() { return m_stats; }
+
+	// SelfTestAccess (-d3d8on11SelfTest)
+	bool ReadTextureLevel(IDirect3DBaseTexture8* texture, UINT face, UINT level, std::vector<unsigned char>& gpu,
+		std::vector<unsigned char>& expected, std::string& error) override;
+	bool SampleTexture(IDirect3DTexture8* texture, std::vector<DWORD>& argb, std::string& error) override;
+	bool ReadBuffer(IDirect3DResource8* buffer, std::vector<unsigned char>& gpu, std::vector<unsigned char>& cpu, std::string& error) override;
+	std::string DescribeTexture(IDirect3DBaseTexture8* texture) override;
+	void DebugCounts(unsigned long long& errors, unsigned long long& warnings) override;
+	std::string StatsLine() override;
+
 private:
 	~NativeDevice8();
 	HRESULT CreateSizeDependent();
 	void ReleaseSizeDependent();
 	void SetDefaultStates();
+	void DetectFormatCaps();
 	void DrainDebugMessages();
 	void Unimplemented(Method m);
+	bool ReadStaging(ID3D11Resource* resource, UINT subresource, UINT rowBytes, UINT rows, std::vector<unsigned char>& out, std::string& error);
 
 	LONG m_ref = 1;
 	NativeDirect3D8* m_parent;
@@ -199,6 +217,9 @@ private:
 	DWORD m_nextVertexShader = 1;
 	DWORD m_nextPixelShader = 1;
 	DWORD m_nextStateBlock = 1;
+
+	GpuFormatCaps m_formatCaps;
+	ResourceStats m_stats;
 
 	// Diagnostics
 	unsigned long long m_presents = 0;

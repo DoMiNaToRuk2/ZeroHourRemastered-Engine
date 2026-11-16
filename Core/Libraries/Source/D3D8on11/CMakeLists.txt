@@ -5,19 +5,51 @@ set(D3D8ON11_SRC
     d3d8on11_d3d.cpp
     d3d8on11_device.cpp
     d3d8on11_device.h
+    d3d8on11_formats.cpp
     d3d8on11_methods.inl
     d3d8on11_native.h
     d3d8on11_oracle.cpp
     d3d8on11_oracle_default.inl
     d3d8on11_proxy.cpp
     d3d8on11_resources.cpp
+    d3d8on11_selftest.cpp
+    d3d8on11_selftest.h
     d3d8on11_trace.cpp
     d3d8on11_trace.h
 )
 
+# HLSL is compiled at build time with the Windows SDK's fxc into headers (shader model 4.0), so the game
+# needs no run-time shader compiler.
+set(D3D8ON11_SHADER_OUT ${CMAKE_CURRENT_BINARY_DIR}/shaders)
+file(TO_CMAKE_PATH "$ENV{WindowsSdkVerBinPath}" D3D8ON11_SDK_BIN)
+find_program(D3D8ON11_FXC fxc.exe
+    PATHS "${D3D8ON11_SDK_BIN}/x86" "C:/Program Files (x86)/Windows Kits/10/bin/10.0.26100.0/x86"
+    NO_DEFAULT_PATH)
+if(NOT D3D8ON11_FXC)
+    find_program(D3D8ON11_FXC fxc.exe REQUIRED)
+endif()
+
+set(D3D8ON11_SHADER_HEADERS)
+function(d3d8on11_shader source entry profile variable)
+    set(output ${D3D8ON11_SHADER_OUT}/${variable}.h)
+    add_custom_command(
+        OUTPUT ${output}
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${D3D8ON11_SHADER_OUT}
+        COMMAND ${D3D8ON11_FXC} /nologo /O3 /WX /Qstrip_reflect /Qstrip_debug /T ${profile} /E ${entry} /Vn g_${variable} /Fh ${output} ${CMAKE_CURRENT_SOURCE_DIR}/${source}
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/${source}
+        COMMENT "fxc ${source} ${entry} (${profile})"
+        VERBATIM)
+    set(D3D8ON11_SHADER_HEADERS ${D3D8ON11_SHADER_HEADERS} ${output} PARENT_SCOPE)
+endfunction()
+
+d3d8on11_shader(shaders/selftest.hlsl vs_main vs_4_0 selftest_vs)
+d3d8on11_shader(shaders/selftest.hlsl ps_main ps_4_0 selftest_ps)
+
 add_library(d3d8on11 STATIC)
-target_sources(d3d8on11 PRIVATE ${D3D8ON11_SRC})
+target_sources(d3d8on11 PRIVATE ${D3D8ON11_SRC} ${D3D8ON11_SHADER_HEADERS} shaders/selftest.hlsl)
+set_source_files_properties(shaders/selftest.hlsl PROPERTIES HEADER_FILE_ONLY TRUE)
 target_include_directories(d3d8on11 PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(d3d8on11 PRIVATE ${D3D8ON11_SHADER_OUT})
 # d3d8.h and the IID_IDirect3D8 / IID_IDirect3DDevice8 GUIDs come from the DX8 SDK target.
 # d3d11.dll and dxgi.dll are loaded at run time (no import libraries), so the default renderer never loads them.
 target_link_libraries(d3d8on11 PUBLIC d3d8lib)
