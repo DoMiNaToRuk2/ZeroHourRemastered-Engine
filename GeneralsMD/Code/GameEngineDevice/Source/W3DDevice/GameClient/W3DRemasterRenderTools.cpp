@@ -1,0 +1,338 @@
+/*
+**	Command & Conquer Generals Zero Hour(tm)
+**	Copyright 2026 0 Hour Remastered contributors
+**
+**	This program is free software: you can redistribute it and/or modify
+**	it under the terms of the GNU General Public License as published by
+**	the Free Software Foundation, either version 3 of the License, or
+**	(at your option) any later version.
+**
+**	This program is distributed in the hope that it will be useful,
+**	but WITHOUT ANY WARRANTY; without even the implied warranty of
+**	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+**	GNU General Public License for more details.
+**
+**	You should have received a copy of the GNU General Public License
+**	along with this program.  If not, see <http://www.gnu.org/licenses/>.
+*/
+
+// 0 Hour Remastered: testing aids for renderer work (docs\DX11_DESIGN.md, milestone M0).
+
+#include "W3DDevice/GameClient/W3DRemasterRenderTools.h"
+
+#include "Common/GlobalData.h"
+#include "GameLogic/GameLogic.h"
+#include "WW3D2/dx8wrapper.h"
+#include "WW3D2/surfaceclass.h"
+#include <stb_image_write.h>
+
+#include <stdio.h>
+#include <algorithm>
+#include <vector>
+
+namespace
+{
+
+struct FormatName
+{
+	D3DFORMAT format;
+	const char* name;
+};
+
+// Every format the game can create or query (docs\DX11_DESIGN.md section 3.5) plus the common depth formats.
+const FormatName s_formats[] =
+{
+	{ D3DFMT_A8R8G8B8, "A8R8G8B8" }, { D3DFMT_X8R8G8B8, "X8R8G8B8" }, { D3DFMT_R8G8B8, "R8G8B8" },
+	{ D3DFMT_R5G6B5, "R5G6B5" }, { D3DFMT_X1R5G5B5, "X1R5G5B5" }, { D3DFMT_A1R5G5B5, "A1R5G5B5" },
+	{ D3DFMT_A4R4G4B4, "A4R4G4B4" }, { D3DFMT_X4R4G4B4, "X4R4G4B4" }, { D3DFMT_R3G3B2, "R3G3B2" },
+	{ D3DFMT_A8R3G3B2, "A8R3G3B2" }, { D3DFMT_A8, "A8" }, { D3DFMT_L8, "L8" }, { D3DFMT_A8L8, "A8L8" },
+	{ D3DFMT_A4L4, "A4L4" }, { D3DFMT_P8, "P8" }, { D3DFMT_A8P8, "A8P8" },
+	{ D3DFMT_V8U8, "V8U8(U8V8)" }, { D3DFMT_L6V5U5, "L6V5U5" }, { D3DFMT_X8L8V8U8, "X8L8V8U8" },
+	{ D3DFMT_Q8W8V8U8, "Q8W8V8U8" }, { D3DFMT_V16U16, "V16U16" }, { D3DFMT_W11V11U10, "W11V11U10" },
+	{ D3DFMT_DXT1, "DXT1" }, { D3DFMT_DXT2, "DXT2" }, { D3DFMT_DXT3, "DXT3" }, { D3DFMT_DXT4, "DXT4" }, { D3DFMT_DXT5, "DXT5" },
+	{ D3DFMT_D16_LOCKABLE, "D16_LOCKABLE" }, { D3DFMT_D32, "D32" }, { D3DFMT_D15S1, "D15S1" }, { D3DFMT_D24S8, "D24S8" },
+	{ D3DFMT_D16, "D16" }, { D3DFMT_D24X8, "D24X8" }, { D3DFMT_D24X4S4, "D24X4S4" },
+	{ D3DFMT_INDEX16, "INDEX16" }, { D3DFMT_INDEX32, "INDEX32" },
+};
+
+const char* FormatToName(D3DFORMAT f)
+{
+	for (const FormatName& n : s_formats)
+		if (n.format == f)
+			return n.name;
+	static char buf[16];
+	snprintf(buf, sizeof(buf), "%d", (int)f);
+	return buf;
+}
+
+void DumpIdentifier(FILE* f, const char* prefix, const D3DADAPTER_IDENTIFIER8& id)
+{
+	fprintf(f, "%s.Driver = %s\n", prefix, id.Driver);
+	fprintf(f, "%s.Description = %s\n", prefix, id.Description);
+	fprintf(f, "%s.DriverVersion = %lu.%lu.%lu.%lu\n", prefix,
+		(unsigned long)HIWORD(id.DriverVersion.HighPart), (unsigned long)LOWORD(id.DriverVersion.HighPart),
+		(unsigned long)HIWORD(id.DriverVersion.LowPart), (unsigned long)LOWORD(id.DriverVersion.LowPart));
+	fprintf(f, "%s.VendorId = 0x%04lX\n", prefix, (unsigned long)id.VendorId);
+	fprintf(f, "%s.DeviceId = 0x%04lX\n", prefix, (unsigned long)id.DeviceId);
+	fprintf(f, "%s.SubSysId = 0x%08lX\n", prefix, (unsigned long)id.SubSysId);
+	fprintf(f, "%s.Revision = 0x%lX\n", prefix, (unsigned long)id.Revision);
+	fprintf(f, "%s.WHQLLevel = %lu\n", prefix, (unsigned long)id.WHQLLevel);
+}
+
+void DumpCaps(FILE* f, const D3DCAPS8& c)
+{
+#define CAP_HEX(name) fprintf(f, "caps." #name " = 0x%08lX\n", (unsigned long)c.name)
+#define CAP_UINT(name) fprintf(f, "caps." #name " = %lu\n", (unsigned long)c.name)
+#define CAP_FLOAT(name) fprintf(f, "caps." #name " = %.9g\n", (double)c.name)
+	CAP_UINT(DeviceType); CAP_UINT(AdapterOrdinal);
+	CAP_HEX(Caps); CAP_HEX(Caps2); CAP_HEX(Caps3); CAP_HEX(PresentationIntervals); CAP_HEX(CursorCaps); CAP_HEX(DevCaps);
+	CAP_HEX(PrimitiveMiscCaps); CAP_HEX(RasterCaps); CAP_HEX(ZCmpCaps); CAP_HEX(SrcBlendCaps); CAP_HEX(DestBlendCaps);
+	CAP_HEX(AlphaCmpCaps); CAP_HEX(ShadeCaps); CAP_HEX(TextureCaps); CAP_HEX(TextureFilterCaps); CAP_HEX(CubeTextureFilterCaps);
+	CAP_HEX(VolumeTextureFilterCaps); CAP_HEX(TextureAddressCaps); CAP_HEX(VolumeTextureAddressCaps); CAP_HEX(LineCaps);
+	CAP_UINT(MaxTextureWidth); CAP_UINT(MaxTextureHeight); CAP_UINT(MaxVolumeExtent); CAP_UINT(MaxTextureRepeat);
+	CAP_UINT(MaxTextureAspectRatio); CAP_UINT(MaxAnisotropy); CAP_FLOAT(MaxVertexW);
+	CAP_FLOAT(GuardBandLeft); CAP_FLOAT(GuardBandTop); CAP_FLOAT(GuardBandRight); CAP_FLOAT(GuardBandBottom); CAP_FLOAT(ExtentsAdjust);
+	CAP_HEX(StencilCaps); CAP_HEX(FVFCaps); CAP_HEX(TextureOpCaps); CAP_UINT(MaxTextureBlendStages); CAP_UINT(MaxSimultaneousTextures);
+	CAP_HEX(VertexProcessingCaps); CAP_UINT(MaxActiveLights); CAP_UINT(MaxUserClipPlanes); CAP_UINT(MaxVertexBlendMatrices);
+	CAP_UINT(MaxVertexBlendMatrixIndex); CAP_FLOAT(MaxPointSize); CAP_UINT(MaxPrimitiveCount); CAP_UINT(MaxVertexIndex);
+	CAP_UINT(MaxStreams); CAP_UINT(MaxStreamStride); CAP_HEX(VertexShaderVersion); CAP_UINT(MaxVertexShaderConst);
+	CAP_HEX(PixelShaderVersion); CAP_FLOAT(MaxPixelShaderValue);
+#undef CAP_HEX
+#undef CAP_UINT
+#undef CAP_FLOAT
+}
+
+std::vector<UnsignedInt> s_captureFrames;
+size_t s_captureNext = 0;
+Bool s_captureParsed = FALSE;
+
+void ParseCaptureFrames()
+{
+	s_captureParsed = TRUE;
+	const char* p = TheGlobalData->m_remasterCaptureFrames.str();
+	while (p && *p)
+	{
+		char* end = nullptr;
+		const unsigned long v = strtoul(p, &end, 10);
+		if (end == p)
+		{
+			++p;
+			continue;
+		}
+		if (v > 0)
+			s_captureFrames.push_back((UnsignedInt)v);
+		p = end;
+	}
+	std::sort(s_captureFrames.begin(), s_captureFrames.end());
+	s_captureFrames.erase(std::unique(s_captureFrames.begin(), s_captureFrames.end()), s_captureFrames.end());
+}
+
+Bool SaveBackBufferPNG(const char* pathname)
+{
+	SurfaceClass* surface = DX8Wrapper::_Get_DX8_Back_Buffer();
+	if (surface == nullptr)
+		return FALSE;
+	SurfaceClass::SurfaceDescription desc;
+	surface->Get_Description(desc);
+	const Bool is32Bit = desc.Format == WW3D_FORMAT_A8R8G8B8 || desc.Format == WW3D_FORMAT_X8R8G8B8;
+	const Bool is16Bit = desc.Format == WW3D_FORMAT_R5G6B5;
+	if (!is32Bit && !is16Bit)
+	{
+		surface->Release_Ref();
+		return FALSE;
+	}
+
+	SurfaceClass* copy = NEW_REF(SurfaceClass, (DX8Wrapper::_Create_DX8_Surface(desc.Width, desc.Height, desc.Format)));
+	DX8Wrapper::_Copy_DX8_Rects(surface->Peek_D3D_Surface(), nullptr, 0, copy->Peek_D3D_Surface(), nullptr);
+	surface->Release_Ref();
+
+	int pitch = 0;
+	const unsigned char* bits = static_cast<const unsigned char*>(copy->Lock(&pitch));
+	if (bits == nullptr)
+	{
+		copy->Release_Ref();
+		return FALSE;
+	}
+
+	std::vector<unsigned char> rgb(3 * desc.Width * desc.Height);
+	for (unsigned int y = 0; y < desc.Height; ++y)
+	{
+		for (unsigned int x = 0; x < desc.Width; ++x)
+		{
+			unsigned char* dst = &rgb[3 * (x + y * desc.Width)];
+			if (is32Bit)
+			{
+				const unsigned int argb = reinterpret_cast<const unsigned int*>(bits + y * pitch)[x];
+				dst[0] = (unsigned char)(argb >> 16);
+				dst[1] = (unsigned char)(argb >> 8);
+				dst[2] = (unsigned char)(argb);
+			}
+			else
+			{
+				const unsigned short c = reinterpret_cast<const unsigned short*>(bits + y * pitch)[x];
+				dst[0] = (unsigned char)((c & 0xF800) >> 8);
+				dst[1] = (unsigned char)((c & 0x07E0) >> 3);
+				dst[2] = (unsigned char)((c & 0x001F) << 3);
+			}
+		}
+	}
+	copy->Unlock();
+	copy->Release_Ref();
+
+	return stbi_write_png(pathname, desc.Width, desc.Height, 3, rgb.data(), desc.Width * 3) != 0;
+}
+
+} // namespace
+
+void W3DRemaster_DumpCapsIfRequested()
+{
+	if (TheGlobalData->m_remasterDumpCapsFile.isEmpty())
+		return;
+
+	IDirect3D8* d3d = DX8Wrapper::_Get_D3D8();
+	IDirect3DDevice8* device = DX8Wrapper::_Get_D3D_Device8();
+	if (d3d == nullptr || device == nullptr)
+		return;
+
+	FILE* f = fopen(TheGlobalData->m_remasterDumpCapsFile.str(), "w");
+	if (f == nullptr)
+		return;
+
+	fprintf(f, "# 0 Hour Remastered D3D8 caps oracle (-remasterDumpCaps). key = value, one per line.\n");
+
+	D3DDEVICE_CREATION_PARAMETERS cp;
+	memset(&cp, 0, sizeof(cp));
+	device->GetCreationParameters(&cp);
+	const UINT adapter = cp.AdapterOrdinal;
+	fprintf(f, "device.AdapterOrdinal = %u\n", adapter);
+	fprintf(f, "device.DeviceType = %d\n", (int)cp.DeviceType);
+	fprintf(f, "device.BehaviorFlags = 0x%08lX\n", (unsigned long)cp.BehaviorFlags);
+	fprintf(f, "device.AvailableTextureMem = %u\n", device->GetAvailableTextureMem());
+
+	const UINT adapterCount = d3d->GetAdapterCount();
+	fprintf(f, "adapters.Count = %u\n", adapterCount);
+	for (UINT a = 0; a < adapterCount; ++a)
+	{
+		D3DADAPTER_IDENTIFIER8 id;
+		memset(&id, 0, sizeof(id));
+		if (SUCCEEDED(d3d->GetAdapterIdentifier(a, 0, &id)))
+		{
+			char prefix[32];
+			snprintf(prefix, sizeof(prefix), "adapter%u", a);
+			DumpIdentifier(f, prefix, id);
+		}
+	}
+
+	D3DDISPLAYMODE dm;
+	memset(&dm, 0, sizeof(dm));
+	d3d->GetAdapterDisplayMode(adapter, &dm);
+	fprintf(f, "displaymode = %ux%u@%u %s\n", dm.Width, dm.Height, dm.RefreshRate, FormatToName(dm.Format));
+	const UINT modeCount = d3d->GetAdapterModeCount(adapter);
+	fprintf(f, "modes.Count = %u\n", modeCount);
+	for (UINT m = 0; m < modeCount; ++m)
+	{
+		D3DDISPLAYMODE mode;
+		if (SUCCEEDED(d3d->EnumAdapterModes(adapter, m, &mode)))
+			fprintf(f, "mode%u = %ux%u@%u %s\n", m, mode.Width, mode.Height, mode.RefreshRate, FormatToName(mode.Format));
+	}
+
+	D3DCAPS8 caps;
+	memset(&caps, 0, sizeof(caps));
+	if (SUCCEEDED(device->GetDeviceCaps(&caps)))
+		DumpCaps(f, caps);
+
+	// CheckDeviceFormat matrix against the current display format
+	struct UsageName { DWORD usage; const char* name; };
+	const UsageName usages[] =
+	{
+		{ 0, "none" }, { D3DUSAGE_RENDERTARGET, "RENDERTARGET" }, { D3DUSAGE_DEPTHSTENCIL, "DEPTHSTENCIL" }, { D3DUSAGE_DYNAMIC, "DYNAMIC" },
+	};
+	struct TypeName { D3DRESOURCETYPE type; const char* name; };
+	const TypeName types[] =
+	{
+		{ D3DRTYPE_SURFACE, "SURFACE" }, { D3DRTYPE_TEXTURE, "TEXTURE" }, { D3DRTYPE_CUBETEXTURE, "CUBETEXTURE" }, { D3DRTYPE_VOLUMETEXTURE, "VOLUMETEXTURE" },
+	};
+	for (const FormatName& fmt : s_formats)
+	{
+		if (fmt.format == D3DFMT_INDEX16 || fmt.format == D3DFMT_INDEX32)
+			continue;
+		for (const TypeName& t : types)
+			for (const UsageName& u : usages)
+			{
+				const HRESULT hr = d3d->CheckDeviceFormat(adapter, D3DDEVTYPE_HAL, dm.Format, u.usage, t.type, fmt.format);
+				fprintf(f, "format.%s.%s.%s = %s\n", fmt.name, t.name, u.name, SUCCEEDED(hr) ? "yes" : "no");
+			}
+	}
+
+	// MSAA support for the back buffer and depth formats
+	const D3DFORMAT msaaFormats[] = { D3DFMT_X8R8G8B8, D3DFMT_A8R8G8B8, D3DFMT_R5G6B5, D3DFMT_D24S8, D3DFMT_D24X8, D3DFMT_D16, D3DFMT_D32 };
+	for (D3DFORMAT fmt : msaaFormats)
+		for (int windowed = 0; windowed <= 1; ++windowed)
+		{
+			fprintf(f, "msaa.%s.%s =", FormatToName(fmt), windowed ? "windowed" : "fullscreen");
+			for (int samples = 2; samples <= 16; ++samples)
+				if (SUCCEEDED(d3d->CheckDeviceMultiSampleType(adapter, D3DDEVTYPE_HAL, fmt, windowed, (D3DMULTISAMPLE_TYPE)samples)))
+					fprintf(f, " %d", samples);
+			fprintf(f, "\n");
+		}
+
+	// Depth/stencil formats that match each render target format
+	const D3DFORMAT rtFormats[] = { D3DFMT_X8R8G8B8, D3DFMT_A8R8G8B8, D3DFMT_R5G6B5 };
+	const D3DFORMAT dsFormats[] = { D3DFMT_D16, D3DFMT_D15S1, D3DFMT_D24X8, D3DFMT_D24S8, D3DFMT_D24X4S4, D3DFMT_D32 };
+	for (D3DFORMAT rt : rtFormats)
+	{
+		fprintf(f, "depthmatch.%s =", FormatToName(rt));
+		for (D3DFORMAT ds : dsFormats)
+			if (SUCCEEDED(d3d->CheckDepthStencilMatch(adapter, D3DDEVTYPE_HAL, dm.Format, rt, ds)))
+				fprintf(f, " %s", FormatToName(ds));
+		fprintf(f, "\n");
+	}
+
+	// Back buffer formats the device type supports
+	for (D3DFORMAT rt : rtFormats)
+		for (int windowed = 0; windowed <= 1; ++windowed)
+		{
+			const D3DFORMAT display = windowed ? dm.Format : rt;
+			fprintf(f, "devicetype.%s.%s = %s\n", FormatToName(rt), windowed ? "windowed" : "fullscreen",
+				SUCCEEDED(d3d->CheckDeviceType(adapter, D3DDEVTYPE_HAL, display, rt, windowed)) ? "yes" : "no");
+		}
+
+	fclose(f);
+}
+
+void W3DRemaster_CaptureFrameIfRequested()
+{
+	if (TheGlobalData->m_remasterCaptureFrames.isEmpty())
+		return;
+	if (!s_captureParsed)
+		ParseCaptureFrames();
+	if (s_captureNext >= s_captureFrames.size())
+		return;
+	if (TheGameLogic == nullptr || !TheGameLogic->isInGame())
+		return;
+
+	const UnsignedInt frame = TheGameLogic->getFrame();
+	if (frame < s_captureFrames[s_captureNext])
+		return;
+
+	AsciiString dir = TheGlobalData->m_remasterCaptureDir;
+	if (dir.isEmpty())
+	{
+		dir = TheGlobalData->getPath_UserData();
+		dir.concat("Screenshots\\");
+		CreateDirectory(dir.str(), nullptr);
+		dir.concat("Capture");
+	}
+	CreateDirectory(dir.str(), nullptr);
+
+	// Name the file after the requested frame; note the real frame if the logic skipped past it.
+	char pathname[_MAX_PATH];
+	if (frame == s_captureFrames[s_captureNext])
+		snprintf(pathname, sizeof(pathname), "%s\\f%06u.png", dir.str(), s_captureFrames[s_captureNext]);
+	else
+		snprintf(pathname, sizeof(pathname), "%s\\f%06u_at%06u.png", dir.str(), s_captureFrames[s_captureNext], frame);
+	SaveBackBufferPNG(pathname);
+
+	while (s_captureNext < s_captureFrames.size() && s_captureFrames[s_captureNext] <= frame)
+		++s_captureNext;
+}

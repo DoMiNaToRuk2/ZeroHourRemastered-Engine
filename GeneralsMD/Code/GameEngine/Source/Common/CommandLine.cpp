@@ -1332,6 +1332,35 @@ Int parseRemasterD3D8Library(char *args[], int num)
 	return 2;
 }
 
+//=============================================================================
+// 0 Hour Remastered testing aids for renderer work (see docs\DX11_DESIGN.md, milestone M0).
+Int parseRemasterDumpCaps(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterDumpCapsFile = args[1];
+	}
+	return 2;
+}
+
+Int parseRemasterCaptureFrames(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterCaptureFrames = args[1];
+	}
+	return 2;
+}
+
+Int parseRemasterCaptureDir(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterCaptureDir = args[1];
+	}
+	return 2;
+}
+
 // Initial Params are parsed before Windows Creation.
 // Note that except for TheGlobalData, no other global objects exist yet when these are parsed.
 static CommandLineParam paramsForStartup[] =
@@ -1413,6 +1442,9 @@ static CommandLineParam paramsForEngineInit[] =
 	// 0 Hour Remastered: renderer selection (see docs\DX11_DESIGN.md). Default: the GO path (System32 d3d8.dll).
 	{ "-renderer", parseRemasterRenderer },
 	{ "-d3d8dll", parseRemasterD3D8Library },
+	{ "-remasterDumpCaps", parseRemasterDumpCaps },
+	{ "-remasterCaptureFrames", parseRemasterCaptureFrames },
+	{ "-remasterCaptureDir", parseRemasterCaptureDir },
 
 #if defined(RTS_DEBUG)
 	{ "-noaudio", parseNoAudio },

@@ -90,6 +90,7 @@ static void drawFramerateBar();
 #include "WW3D2/ww3d.h"
 #include "WW3D2/Renderer.h"
 #include "WW3D2/dx8wrapper.h"
+#include "W3DDevice/GameClient/W3DRemasterRenderTools.h"
 #include "WW3D2/predlod.h"
 #include "WW3D2/part_emt.h"
 #include "WW3D2/part_ldr.h"
@@ -1009,6 +1010,9 @@ void W3DDisplay::init()
 			DEBUG_CRASH( ("Unable to set render device") );
 			return;
 		}
+
+		// 0 Hour Remastered testing aid (-remasterDumpCaps), does nothing without the switch
+		W3DRemaster_DumpCapsIfRequested();
 
 		//Check if level was never set and default to setting most suitable for system.
 		if (TheGameLODManager->getStaticLODLevel() == STATIC_GAME_LOD_UNKNOWN)
@@ -2239,6 +2243,9 @@ AGAIN:
 					m_profilerFrameCapture->Capture(getWidth(), getHeight());
 				}
 #endif
+				// 0 Hour Remastered testing aid (-remasterCaptureFrames), does nothing without the switch
+				W3DRemaster_CaptureFrameIfRequested();
+
 				// render is all done!
 				WW3D::End_Render();
 			}
