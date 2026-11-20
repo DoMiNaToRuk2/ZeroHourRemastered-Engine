@@ -937,6 +937,18 @@ Bool OptionPreferences::getRemasterShowLowFPS()
 	return FALSE;
 }
 
+Bool OptionPreferences::getRemasterVSync()
+{
+	OptionPreferences::const_iterator it = find("RemasterVSync");
+	if (it == end())
+		return FALSE;
+
+	if (stricmp(it->second.str(), "yes") == 0) {
+		return TRUE;
+	}
+	return FALSE;
+}
+
 AsciiString OptionPreferences::getRemasterRenderer()
 {
 	OptionPreferences::const_iterator it = find("RemasterRenderer");

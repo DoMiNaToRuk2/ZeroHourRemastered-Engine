@@ -601,7 +601,7 @@ ID3D11Texture2D* NativeDevice8::SingleSampled(Surface8* s, UINT& subresource)
 			return nullptr;
 	}
 	// The same gamma-correct resolve as the back buffer's (NVIDIA's D3D8 driver default, M4)
-	m_context->ResolveSubresource(m_resolveScratch, 0, tex, 0, td.Format == DXGI_FORMAT_B8G8R8A8_TYPELESS ? DXGI_FORMAT_B8G8R8A8_UNORM_SRGB : td.Format);
+	m_context->ResolveSubresource(m_resolveScratch, 0, tex, 0, td.Format == DXGI_FORMAT_B8G8R8A8_TYPELESS ? ResolveFormat() : td.Format);
 	return m_resolveScratch;
 }
 

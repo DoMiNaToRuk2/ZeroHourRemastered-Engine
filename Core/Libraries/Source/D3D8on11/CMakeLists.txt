@@ -1,5 +1,5 @@
 # 0 Hour Remastered: D3D8on11, an opt-in in-process implementation of the Direct3D 8 interfaces
-# (docs\DX11_DESIGN.md). Only used when the game selects -renderer d3d8proxy / d3d11native.
+# (docs\DX11_DESIGN.md). Only used when the game selects -renderer dx11 (alias d3d11native) / d3d8proxy.
 set(D3D8ON11_SRC
     D3D8on11.h
     d3d8on11_d3d.cpp
@@ -54,6 +54,9 @@ d3d8on11_shader(shaders/selftest.hlsl ps_main ps_4_0 selftest_ps)
 # M9: copies between render targets of different DXGI formats
 d3d8on11_shader(shaders/blit.hlsl vs_main vs_4_0 blit_vs)
 d3d8on11_shader(shaders/blit.hlsl ps_main ps_4_0 blit_ps)
+# M10: the D3D8 gamma ramp, applied when the frame is copied to the swap chain in fullscreen
+d3d8on11_shader(shaders/gamma.hlsl vs_main vs_4_0 gamma_vs)
+d3d8on11_shader(shaders/gamma.hlsl ps_main ps_4_0 gamma_ps)
 d3d8on11_shader(shaders/ff.hlsl vs_main vs_4_0 ff_vs)
 d3d8on11_shader(shaders/ff.hlsl ps_main ps_4_0 ff_ps)
 # M7: point sizes / point sprites and D3DRS_WRAPn
@@ -68,8 +71,8 @@ d3d8on11_shader(shaders/legacy.hlsl vs_trees vs_4_0 legacy_vs_trees)
 d3d8on11_shader(shaders/legacy.hlsl vs_wave vs_4_0 legacy_vs_wave)
 
 add_library(d3d8on11 STATIC)
-target_sources(d3d8on11 PRIVATE ${D3D8ON11_SRC} ${D3D8ON11_SHADER_HEADERS} shaders/selftest.hlsl shaders/ff.hlsl shaders/legacy.hlsl shaders/blit.hlsl)
-set_source_files_properties(shaders/selftest.hlsl shaders/ff.hlsl shaders/legacy.hlsl shaders/blit.hlsl PROPERTIES HEADER_FILE_ONLY TRUE)
+target_sources(d3d8on11 PRIVATE ${D3D8ON11_SRC} ${D3D8ON11_SHADER_HEADERS} shaders/selftest.hlsl shaders/ff.hlsl shaders/legacy.hlsl shaders/blit.hlsl shaders/gamma.hlsl)
+set_source_files_properties(shaders/selftest.hlsl shaders/ff.hlsl shaders/legacy.hlsl shaders/blit.hlsl shaders/gamma.hlsl PROPERTIES HEADER_FILE_ONLY TRUE)
 target_include_directories(d3d8on11 PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_include_directories(d3d8on11 PRIVATE ${D3D8ON11_SHADER_OUT})
 # d3d8.h and the IID_IDirect3D8 / IID_IDirect3DDevice8 GUIDs come from the DX8 SDK target.

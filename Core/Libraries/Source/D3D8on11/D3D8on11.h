@@ -40,6 +40,9 @@ struct D3D8on11Config
 	bool noTearing;	///< d3d11native: never present with DXGI_PRESENT_ALLOW_TEARING (testing aid; G25 behaviour)
 	const char* forceFail;	///< d3d11native: testing aid (-d3d11ForceFail), this stage fails: create, featurelevel, device, swapchain, createdevice
 	int forceDeviceLost;	///< d3d11native: testing aid (-d3d11ForceDeviceLost N), present N acts as if the device were removed; 0 = off
+	bool warp;	///< d3d11native: render on WARP (-d3d11Warp, testing aid for a non-NVIDIA device)
+	int adapterIndex;	///< d3d11native: render on this DXGI adapter (-d3d11Adapter n); -1 = the high-performance GPU (IDXGIFactory6)
+	bool vsync;	///< d3d11native: present on the vertical blank (Options.ini RemasterVSync); off = what this PC's D3D8 does (G26)
 };
 
 /// Must be called before one of the create functions. The strings are copied.

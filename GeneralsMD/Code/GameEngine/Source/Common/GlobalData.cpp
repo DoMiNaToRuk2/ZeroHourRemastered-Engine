@@ -1007,6 +1007,7 @@ GlobalData::GlobalData()
 	m_remasterSmoothMotion = FALSE;
 	m_remasterMaxFPS = 60;
 	m_remasterShowLowFPS = FALSE;
+	m_remasterVSync = FALSE;
 	m_remasterPauseAtFrame = 0;
 	m_remasterLogicClouds = FALSE;
 	m_remasterLogicSnow = FALSE;
@@ -1018,6 +1019,8 @@ GlobalData::GlobalData()
 	m_remasterD3D11NoTearing = FALSE;
 	m_remasterD3D11ForceFail.clear();
 	m_remasterD3D11ForceDeviceLost = 0;
+	m_remasterD3D11Warp = FALSE;
+	m_remasterD3D11Adapter = -1;
 	m_systemTimeFontSize = 8;
 	m_gameTimeFontSize = 8;
 	m_playerInfoListFontSize = 8;
@@ -1340,6 +1343,7 @@ void GlobalData::parseGameDataDefinition( INI* ini )
 	TheWritableGlobalData->m_remasterSmoothMotion = optionPref.getRemasterSmoothMotion();
 	TheWritableGlobalData->m_remasterMaxFPS = optionPref.getRemasterMaxFPS();
 	TheWritableGlobalData->m_remasterShowLowFPS = optionPref.getRemasterShowLowFPS();
+	TheWritableGlobalData->m_remasterVSync = optionPref.getRemasterVSync();
 	TheWritableGlobalData->m_remasterRenderer = optionPref.getRemasterRenderer();
 	TheWritableGlobalData->m_remasterD3D8Library = optionPref.getRemasterD3D8Library();
 	TheWritableGlobalData->m_systemTimeFontSize = optionPref.getSystemTimeFontSize();

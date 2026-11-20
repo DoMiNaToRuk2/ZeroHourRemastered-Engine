@@ -1370,6 +1370,13 @@ Int parseRemasterPauseScreenshot(char *args[], int num)
 }
 
 //=============================================================================
+// 0 Hour Remastered: the native DX11 renderer waits for the vertical blank. Overrides Options.ini RemasterVSync.
+Int parseRemasterVSync(char *args[], int num)
+{
+	TheWritableGlobalData->m_remasterVSync = TRUE;
+	return 1;
+}
+
 // 0 Hour Remastered: show the 1% low FPS in the render FPS counter. Overrides Options.ini RemasterShowLowFPS.
 Int parseRemasterShowLowFPS(char *args[], int num)
 {
@@ -1470,6 +1477,23 @@ Int parseRemasterD3D11NoTearing(char *args[], int num)
 {
 	TheWritableGlobalData->m_remasterD3D11NoTearing = TRUE;
 	return 1;
+}
+
+// -d3d11Warp / -d3d11Adapter <n>: the GPU the native renderer draws on (testing aids; default: the high-performance GPU)
+Int parseRemasterD3D11Warp(char *args[], int num)
+{
+	TheWritableGlobalData->m_remasterD3D11Warp = TRUE;
+	return 1;
+}
+
+Int parseRemasterD3D11Adapter(char *args[], int num)
+{
+	if (num > 1)
+	{
+		const Int n = atoi(args[1]);
+		TheWritableGlobalData->m_remasterD3D11Adapter = n >= 0 ? n : -1;
+	}
+	return 2;
 }
 
 // -d3d11ForceDeviceLost <n>: testing aid for device loss (R8): present n of the native renderer acts as if the device were removed
@@ -1598,6 +1622,7 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterPauseScreenshot", parseRemasterPauseScreenshot },
 	{ "-remasterPauseSmudge", parseRemasterPauseSmudge },
 	{ "-showLowFPS", parseRemasterShowLowFPS },
+	{ "-remasterVSync", parseRemasterVSync },
 
 	// 0 Hour Remastered: renderer selection (see docs\DX11_DESIGN.md). Default: the GO path (System32 d3d8.dll).
 	{ "-renderer", parseRemasterRenderer },
@@ -1612,6 +1637,8 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-d3d11NoTearing", parseRemasterD3D11NoTearing },
 	{ "-d3d11ForceFail", parseRemasterD3D11ForceFail },
 	{ "-d3d11ForceDeviceLost", parseRemasterD3D11ForceDeviceLost },
+	{ "-d3d11Warp", parseRemasterD3D11Warp },
+	{ "-d3d11Adapter", parseRemasterD3D11Adapter },
 	{ "-d3d8on11SelfTest", parseRemasterSelfTest },
 	{ "-d3d8on11SelfTestRef", parseRemasterSelfTestReference },
 

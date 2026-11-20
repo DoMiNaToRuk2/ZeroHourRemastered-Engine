@@ -483,6 +483,10 @@ public:
 	HRESULT CreateD3D11Device(UINT adapter, ID3D11Device** device, ID3D11DeviceContext** context);
 	/// DXGI_FEATURE_PRESENT_ALLOW_TEARING (IDXGIFactory5): windowed flip-model presents may skip the refresh (G25)
 	bool TearingSupported() const { return m_tearingSupported; }
+	/// M10: the GPU that renders every D3D8 adapter (ChooseRenderAdapter) and what its D3D11 device supports
+	const DXGI_ADAPTER_DESC1& RenderAdapterDesc() const { return m_renderDesc; }
+	/// The MSAA resolve can average in sRGB space (the NVIDIA D3D8 driver's gamma-correct resolve, gap G15)
+	bool SrgbResolve() const { return m_srgbResolve; }
 
 private:
 	~NativeDirect3D8();
@@ -492,6 +496,15 @@ private:
 	IDXGIFactory1* m_factory;
 	bool m_tearingSupported = false;
 	std::vector<AdapterOutput> m_adapters;
+	bool ChooseRenderAdapter();
+	bool ProbeRenderDevice();
+	bool DeviceSupportsSamples(D3DFORMAT format, D3DMULTISAMPLE_TYPE type) const;
+	IDXGIAdapter1* m_renderAdapter = nullptr;	///< M10: the GPU that renders (high-performance GPU, -d3d11Adapter or -d3d11Warp)
+	DXGI_ADAPTER_DESC1 m_renderDesc = {};
+	LARGE_INTEGER m_renderUmd = {};
+	bool m_colorSamples[17] = {};	///< M10: B8G8R8A8 render targets with n samples are supported by the render device
+	bool m_depthSamples[17] = {};	///< and D24S8 depth buffers
+	bool m_srgbResolve = true;
 	CapsOracle m_oracle;
 };
 

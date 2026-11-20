@@ -46,6 +46,9 @@ struct Config
 	bool noTearing = false;
 	std::string forceFail;	///< -d3d11ForceFail <stage> (testing aid for the automatic DX8 fallback)
 	int forceDeviceLost = 0;	///< -d3d11ForceDeviceLost <present>: that present acts as if the device were removed (testing aid)
+	bool warp = false;	///< -d3d11Warp: render on the WARP software rasteriser (testing aid for a non-NVIDIA device)
+	int adapterIndex = -1;	///< -d3d11Adapter <n>: render on DXGI adapter n (IDXGIFactory1::EnumAdapters1 order); -1 = the high-performance GPU
+	bool vsync = false;	///< RemasterVSync / -remasterVSync: present on the vertical blank (G26, G27)
 };
 
 Config& GetConfig();

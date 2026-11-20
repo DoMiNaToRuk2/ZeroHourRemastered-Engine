@@ -377,6 +377,9 @@ void D3D8on11_Configure(const D3D8on11Config& config)
 	s_config.noTearing = config.noTearing;
 	s_config.forceFail = config.forceFail ? config.forceFail : "";
 	s_config.forceDeviceLost = config.forceDeviceLost;
+	s_config.warp = config.warp;
+	s_config.adapterIndex = config.adapterIndex;
+	s_config.vsync = config.vsync;
 	if (!s_config.traceFile.empty() && !s_trace)
 		s_trace = new TraceData;
 }

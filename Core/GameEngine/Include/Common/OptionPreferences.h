@@ -127,6 +127,7 @@ public:
 	Int getRemasterMaxFPS(); ///< 0 Hour Remastered: RemasterMaxFPS = n (default 60, 0 = uncapped, otherwise at least 60)
 	static Int clampRemasterMaxFPS(Int fps); ///< 0 = uncapped, else clamped to [60, 1000]
 	Bool getRemasterShowLowFPS(); ///< 0 Hour Remastered: RemasterShowLowFPS = yes/no (default no)
+	Bool getRemasterVSync(); ///< 0 Hour Remastered: RemasterVSync = yes/no (default no): the native DX11 renderer waits for the refresh
 	AsciiString getRemasterRenderer(); ///< 0 Hour Remastered: RemasterRenderer = DX8 (default) | DX11 (native D3D8on11) | DGVOODOO, returned lower case
 	AsciiString getRemasterD3D8Library(); ///< 0 Hour Remastered: RemasterD3D8Library = <d3d8.dll path, relative to the game folder> (default empty)
 	Int getSystemTimeFontSize();

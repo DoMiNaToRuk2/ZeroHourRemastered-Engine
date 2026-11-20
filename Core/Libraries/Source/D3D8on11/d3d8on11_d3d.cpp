@@ -25,6 +25,8 @@
 #include "d3d8on11_trace.h"
 
 #include <algorithm>
+#include <dxgi1_6.h>
+#include <string.h>
 
 namespace d3d8on11
 {
@@ -55,6 +57,7 @@ NativeDirect3D8::~NativeDirect3D8()
 		if (a.adapter)
 			a.adapter->Release();
 	}
+	SafeReleaseCom(m_renderAdapter);
 	if (m_factory)
 		m_factory->Release();
 	// d3d11.dll / dxgi.dll stay loaded: D3D11 objects may still be released after this interface.
@@ -130,8 +133,102 @@ bool NativeDirect3D8::Init()
 		return false;
 	}
 
-	// Automatic DX8 fallback: find out now, before the game sees this IDirect3D8, whether a feature level 11_0 device can
-	// be created at all (no device is created: both output pointers are null).
+	if (!ChooseRenderAdapter())
+		return false;
+	return ProbeRenderDevice();
+}
+
+static void AdapterName(const DXGI_ADAPTER_DESC1& desc, char* name, int size)
+{
+	WideCharToMultiByte(CP_ACP, 0, desc.Description, -1, name, size, nullptr, nullptr);
+}
+
+// M10 GPU selection. Every D3D8 adapter (one per display output, primary first, like D3D8) renders on one GPU:
+// - by default the high-performance GPU (IDXGIFactory6::EnumAdapterByGpuPreference), so a PC with an integrated and a
+//   discrete GPU renders on the discrete one even when a monitor hangs off the integrated one (DXGI presents across
+//   adapters). On a PC whose primary display is on the discrete GPU (this one: RTX 4090, plus the CPU's Radeon) that is
+//   the same GPU D3D8 uses (the primary display's adapter). Without IDXGIFactory6 (before Windows 10 1803): the GPU of
+//   the primary display, as D3D8.
+// - -d3d11Adapter <n>: DXGI adapter n (EnumAdapters1 order), -d3d11Warp: the WARP software rasteriser (testing aids).
+// The adapter identifier the game reads (W3DShaderManager::getChipset, the release log) is this GPU's.
+bool NativeDirect3D8::ChooseRenderAdapter()
+{
+	IDXGIAdapter1* chosen = nullptr;
+	const char* how = "";
+	if (GetConfig().warp)
+	{
+		IDXGIFactory4* factory4 = nullptr;
+		if (SUCCEEDED(m_factory->QueryInterface(__uuidof(IDXGIFactory4), (void**)&factory4)))
+		{
+			factory4->EnumWarpAdapter(__uuidof(IDXGIAdapter1), (void**)&chosen);
+			factory4->Release();
+		}
+		how = "WARP (-d3d11Warp)";
+	}
+	else if (GetConfig().adapterIndex >= 0)
+	{
+		if (m_factory->EnumAdapters1((UINT)GetConfig().adapterIndex, &chosen) == DXGI_ERROR_NOT_FOUND)
+			chosen = nullptr;
+		how = "-d3d11Adapter";
+	}
+	else
+	{
+		IDXGIFactory6* factory6 = nullptr;
+		if (SUCCEEDED(m_factory->QueryInterface(__uuidof(IDXGIFactory6), (void**)&factory6)))
+		{
+			IDXGIAdapter1* a = nullptr;
+			for (UINT i = 0; factory6->EnumAdapterByGpuPreference(i, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, __uuidof(IDXGIAdapter1), (void**)&a) != DXGI_ERROR_NOT_FOUND; ++i)
+			{
+				DXGI_ADAPTER_DESC1 desc;
+				a->GetDesc1(&desc);
+				if (!(desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE))
+				{
+					chosen = a;
+					break;
+				}
+				a->Release();
+			}
+			factory6->Release();
+			how = "the high-performance GPU (IDXGIFactory6::EnumAdapterByGpuPreference)";
+		}
+		if (!chosen)
+		{
+			chosen = m_adapters[0].adapter;
+			chosen->AddRef();
+			how = "the GPU of the primary display";
+		}
+	}
+	if (!chosen)
+	{
+		Fail("the requested render adapter (%s) does not exist", how);
+		return false;
+	}
+	m_renderAdapter = chosen;
+	m_renderAdapter->GetDesc1(&m_renderDesc);
+	m_renderAdapter->CheckInterfaceSupport(__uuidof(IDXGIDevice), &m_renderUmd);
+
+	char name[128];
+	AdapterName(m_renderDesc, name, sizeof(name));
+	char buf[384];
+	snprintf(buf, sizeof(buf), "%s (vendor 0x%04X, device 0x%04X, %u MB dedicated video memory), chosen as %s; D3D8 adapters (display outputs): %u",
+		name, m_renderDesc.VendorId, m_renderDesc.DeviceId, (unsigned)(m_renderDesc.DedicatedVideoMemory >> 20), how, (unsigned)m_adapters.size());
+	Log("D3D8on11: render adapter %s", buf);
+	TraceNote("device", "adapter", buf);
+	for (size_t i = 0; i < m_adapters.size(); ++i)
+	{
+		char out[128], gpu[128];
+		WideCharToMultiByte(CP_ACP, 0, m_adapters[i].outputDesc.DeviceName, -1, out, sizeof(out), nullptr, nullptr);
+		AdapterName(m_adapters[i].adapterDesc, gpu, sizeof(gpu));
+		Log("D3D8on11: D3D8 adapter %u = output %s of %s", (unsigned)i, out, gpu);
+	}
+	return true;
+}
+
+// Automatic DX8 fallback: find out now, before the game sees this IDirect3D8, whether a feature level 11_0 device can be
+// made on the render adapter, and read what it supports for the caps that depend on the GPU (MSAA sample counts, the
+// gamma-correct resolve). The probe device is released again; CreateDevice makes the real one.
+bool NativeDirect3D8::ProbeRenderDevice()
+{
 	typedef HRESULT(WINAPI * CreateFn)(IDXGIAdapter*, D3D_DRIVER_TYPE, HMODULE, UINT, const D3D_FEATURE_LEVEL*, UINT, UINT,
 		ID3D11Device**, D3D_FEATURE_LEVEL*, ID3D11DeviceContext**);
 	CreateFn create = (CreateFn)GetProcAddress(m_d3d11, "D3D11CreateDevice");
@@ -140,32 +237,66 @@ bool NativeDirect3D8::Init()
 		Fail("d3d11.dll has no D3D11CreateDevice");
 		return false;
 	}
+	char name[128];
+	AdapterName(m_renderDesc, name, sizeof(name));
 	const D3D_FEATURE_LEVEL levels[] = { D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0,
 		D3D_FEATURE_LEVEL_9_3, D3D_FEATURE_LEVEL_9_2, D3D_FEATURE_LEVEL_9_1 };
 	D3D_FEATURE_LEVEL got = (D3D_FEATURE_LEVEL)0;
-	HRESULT hr = create(m_adapters[0].adapter, D3D_DRIVER_TYPE_UNKNOWN, nullptr, 0, levels, (UINT)(sizeof(levels) / sizeof(levels[0])),
-		D3D11_SDK_VERSION, nullptr, &got, nullptr);
+	ID3D11Device* device = nullptr;
+	HRESULT hr = create(m_renderAdapter, D3D_DRIVER_TYPE_UNKNOWN, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, levels,
+		(UINT)(sizeof(levels) / sizeof(levels[0])), D3D11_SDK_VERSION, &device, &got, nullptr);
 	if (ForceFail("featurelevel"))
 	{
 		got = D3D_FEATURE_LEVEL_10_1;
 		Log("D3D8on11: -d3d11ForceFail featurelevel: the adapter is treated as feature level 10_1");
 	}
-	char name[128];
-	WideCharToMultiByte(CP_ACP, 0, m_adapters[0].adapterDesc.Description, -1, name, sizeof(name), nullptr, nullptr);
-	if (FAILED(hr))
+	if (FAILED(hr) || !device)
 	{
+		SafeReleaseCom(device);
 		Fail("no Direct3D 11 device can be created on %s (D3D11CreateDevice hr 0x%08lX)", name, (unsigned long)hr);
 		return false;
 	}
 	if (got < D3D_FEATURE_LEVEL_11_0)
 	{
+		device->Release();
 		Fail("%s supports Direct3D feature level %u_%u; the native renderer needs 11_0", name, ((unsigned)got >> 12) & 0xF, ((unsigned)got >> 8) & 0xF);
 		return false;
 	}
-	Log("D3D8on11: render adapter %s, feature level %u_%u available", name, ((unsigned)got >> 12) & 0xF, ((unsigned)got >> 8) & 0xF);
+	// MSAA: CheckDeviceMultiSampleType reports a sample count only when the caps oracle (this PC's D3D8) and this GPU's
+	// D3D11 device both have it for the back buffer and the depth buffer, so on another GPU the game turns MSAA down
+	// itself instead of the native device quietly drawing single-sampled.
+	char samples[96] = "";
+	for (UINT n = 2; n <= 16; ++n)
+	{
+		UINT q = 0;
+		m_colorSamples[n] = SUCCEEDED(device->CheckMultisampleQualityLevels(DXGI_FORMAT_B8G8R8A8_UNORM, n, &q)) && q > 0;
+		q = 0;
+		m_depthSamples[n] = SUCCEEDED(device->CheckMultisampleQualityLevels(DXGI_FORMAT_D24_UNORM_S8_UINT, n, &q)) && q > 0;
+		if (m_colorSamples[n] && m_depthSamples[n])
+		{
+			char one[8];
+			snprintf(one, sizeof(one), "%s%u", samples[0] ? "," : "", n);
+			strncat(samples, one, sizeof(samples) - strlen(samples) - 1);
+		}
+	}
+	UINT support = 0;
+	m_srgbResolve = SUCCEEDED(device->CheckFormatSupport(DXGI_FORMAT_B8G8R8A8_UNORM_SRGB, &support)) && (support & D3D11_FORMAT_SUPPORT_MULTISAMPLE_RESOLVE) != 0;
+	device->Release();
+	Log("D3D8on11: %s: feature level %u_%u, MSAA sample counts %s, gamma-correct (sRGB) resolve %s", name, ((unsigned)got >> 12) & 0xF,
+		((unsigned)got >> 8) & 0xF, samples[0] ? samples : "none", m_srgbResolve ? "yes" : "no (linear resolve)");
 	return true;
 }
 
+bool NativeDirect3D8::DeviceSupportsSamples(D3DFORMAT format, D3DMULTISAMPLE_TYPE type) const
+{
+	if (type < D3DMULTISAMPLE_2_SAMPLES)
+		return true;
+	if ((UINT)type > 16)
+		return false;
+	FormatInfo info;
+	const bool depth = GetFormatInfo(format, info) && info.depth;
+	return depth ? m_depthSamples[type] : m_colorSamples[type];
+}
 HRESULT NativeDirect3D8::QueryInterface(REFIID riid, void** ppvObj)
 {
 	if (!ppvObj)
@@ -210,13 +341,15 @@ HRESULT NativeDirect3D8::GetAdapterIdentifier(UINT Adapter, DWORD Flags, D3DADAP
 		return D3DERR_INVALIDCALL;
 	memset(pIdentifier, 0, sizeof(*pIdentifier));
 	strcpy(pIdentifier->Driver, "d3d8on11");
-	WideCharToMultiByte(CP_ACP, 0, a->adapterDesc.Description, -1, pIdentifier->Description, MAX_DEVICE_IDENTIFIER_STRING, nullptr, nullptr);
-	pIdentifier->DriverVersion = a->umdVersion;
-	pIdentifier->VendorId = a->adapterDesc.VendorId;
-	pIdentifier->DeviceId = a->adapterDesc.DeviceId;
-	pIdentifier->SubSysId = a->adapterDesc.SubSysId;
-	pIdentifier->Revision = a->adapterDesc.Revision;
-	memcpy(&pIdentifier->DeviceIdentifier, &a->adapterDesc.AdapterLuid, sizeof(a->adapterDesc.AdapterLuid));
+	// M10: the GPU that renders (ChooseRenderAdapter), which is what the game's chipset detection should see.
+	const DXGI_ADAPTER_DESC1& d = m_renderDesc;
+	WideCharToMultiByte(CP_ACP, 0, d.Description, -1, pIdentifier->Description, MAX_DEVICE_IDENTIFIER_STRING, nullptr, nullptr);
+	pIdentifier->DriverVersion = m_renderUmd;
+	pIdentifier->VendorId = d.VendorId;
+	pIdentifier->DeviceId = d.DeviceId;
+	pIdentifier->SubSysId = d.SubSysId;
+	pIdentifier->Revision = d.Revision;
+	memcpy(&pIdentifier->DeviceIdentifier, &d.AdapterLuid, sizeof(d.AdapterLuid));
 	pIdentifier->WHQLLevel = 1;
 	return D3D_OK;
 }
@@ -276,7 +409,7 @@ HRESULT NativeDirect3D8::CheckDeviceMultiSampleType(UINT Adapter, D3DDEVTYPE Dev
 	TraceCall(M_D3D_CheckDeviceMultiSampleType);
 	if (!this->Adapter(Adapter) || DeviceType != D3DDEVTYPE_HAL)
 		return D3DERR_NOTAVAILABLE;
-	return m_oracle.CheckMultiSample(SurfaceFormat, Windowed, MultiSampleType) ? D3D_OK : D3DERR_NOTAVAILABLE;
+	return (m_oracle.CheckMultiSample(SurfaceFormat, Windowed, MultiSampleType) && DeviceSupportsSamples(SurfaceFormat, MultiSampleType)) ? D3D_OK : D3DERR_NOTAVAILABLE;
 }
 
 HRESULT NativeDirect3D8::CheckDepthStencilMatch(UINT Adapter, D3DDEVTYPE DeviceType, D3DFORMAT AdapterFormat, D3DFORMAT RenderTargetFormat, D3DFORMAT DepthStencilFormat)
@@ -309,8 +442,7 @@ HRESULT NativeDirect3D8::CreateD3D11Device(UINT adapter, ID3D11Device** ppDevice
 {
 	*ppDevice = nullptr;
 	*ppContext = nullptr;
-	const AdapterOutput* a = this->Adapter(adapter);
-	if (!a)
+	if (!this->Adapter(adapter) || !m_renderAdapter)
 		return D3DERR_INVALIDCALL;
 	typedef HRESULT(WINAPI * CreateFn)(IDXGIAdapter*, D3D_DRIVER_TYPE, HMODULE, UINT, const D3D_FEATURE_LEVEL*, UINT, UINT,
 		ID3D11Device**, D3D_FEATURE_LEVEL*, ID3D11DeviceContext**);
@@ -326,12 +458,12 @@ HRESULT NativeDirect3D8::CreateD3D11Device(UINT adapter, ID3D11Device** ppDevice
 	HRESULT hr = E_FAIL;
 	if (GetConfig().debugLayer)
 	{
-		hr = create(a->adapter, D3D_DRIVER_TYPE_UNKNOWN, nullptr, flags | D3D11_CREATE_DEVICE_DEBUG, levels, 1, D3D11_SDK_VERSION, &device, &got, &context);
+		hr = create(m_renderAdapter, D3D_DRIVER_TYPE_UNKNOWN, nullptr, flags | D3D11_CREATE_DEVICE_DEBUG, levels, 1, D3D11_SDK_VERSION, &device, &got, &context);
 		if (FAILED(hr))
 			Log("D3D8on11: debug layer not available (hr 0x%08lX), creating the device without it", (unsigned long)hr);
 	}
 	if (!device)
-		hr = create(a->adapter, D3D_DRIVER_TYPE_UNKNOWN, nullptr, flags, levels, 1, D3D11_SDK_VERSION, &device, &got, &context);
+		hr = create(m_renderAdapter, D3D_DRIVER_TYPE_UNKNOWN, nullptr, flags, levels, 1, D3D11_SDK_VERSION, &device, &got, &context);
 	if (ForceFail("device"))
 	{
 		SafeReleaseCom(context);

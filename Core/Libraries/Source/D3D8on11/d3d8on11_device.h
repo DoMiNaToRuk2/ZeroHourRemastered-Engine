@@ -256,6 +256,9 @@ private:
 	bool DrawFan(UINT primitiveCount, const void* indices, bool index32, UINT firstVertex, INT baseVertex);
 	const D3DMATRIX& Transform(DWORD state) const;
 	void ResolveScene();
+	/// The view format of the MSAA resolve of a B8G8R8A8 target: sRGB (gamma-correct, as NVIDIA's D3D8 driver resolves,
+	/// G15) when the GPU supports it, else UNORM (linear; logged once).
+	DXGI_FORMAT ResolveFormat();
 
 	// M9 render targets (d3d8on11_targets.cpp)
 	/// Binds the D3D8 render target and depth surface (m_renderTarget, m_depthStencil) to the context: their views, or a
@@ -288,6 +291,9 @@ private:
 	HRESULT CreateSizeDependent();
 	void ReleaseSizeDependent();
 	void ChoosePresentMode();
+	void PlaceFullscreenWindow();	///< M10: fullscreen window geometry as D3D8's exclusive mode gives it
+	bool ApplyGamma(ID3D11Texture2D* frame);	///< M10: the frame into the swap chain through the D3D8 gamma ramp
+	void ReleaseGamma();
 	void WriteProfile();
 	void SetDefaultStates();
 	void DetectFormatCaps();
@@ -385,6 +391,15 @@ private:
 	float m_vsConstants[96][4] = {};
 	float m_psConstants[8][4] = {};
 	D3DGAMMARAMP m_gamma = {};
+	bool m_gammaActive = false;	///< M10: the ramp is not the identity (applied in fullscreen, as D3D8 does)
+	bool m_gammaDirty = true;	///< the ramp texture must be uploaded again
+	ID3D11VertexShader* m_gammaVS = nullptr;
+	ID3D11PixelShader* m_gammaPS = nullptr;
+	ID3D11Texture2D* m_gammaRamp = nullptr;	///< 256 x 3 R16_UNORM
+	ID3D11ShaderResourceView* m_gammaRampSRV = nullptr;
+	ID3D11RenderTargetView* m_swapRTV = nullptr;	///< size-dependent
+	ID3D11ShaderResourceView* m_gammaSourceSRV = nullptr;	///< size-dependent: the frame Present copies
+	unsigned long long m_gammaPresents = 0;
 	BOOL m_cursorVisible = FALSE;
 	UINT m_currentPalette = 0;
 

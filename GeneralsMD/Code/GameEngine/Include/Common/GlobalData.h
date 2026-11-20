@@ -437,6 +437,7 @@ public:
 	// Client-side only: the logic stays 60 Hz, the render rate is capped by m_remasterMaxFPS (0 = uncapped).
 	Bool m_remasterSmoothMotion;
 	Int m_remasterMaxFPS;
+	Bool m_remasterVSync;	///< Options.ini RemasterVSync / -remasterVSync: the native DX11 renderer presents on the vertical blank in a window and in fullscreen (default off: DX8's behaviour on this PC)
 	Bool m_remasterShowLowFPS;	///< Options.ini RemasterShowLowFPS / -showLowFPS: show the 1% low FPS in the render FPS counter (default off)
 	AsciiString m_remasterFrameLogFile;	///< -remasterFrameLog <file>: once per second, log wall time, logic frame and render frames (testing aid)
 	UnsignedInt m_remasterPauseAtFrame;	///< -remasterPauseAtFrame <N>: pause the game once at logic frame N, for repeatable screenshots (testing aid, 0 = off)
@@ -457,6 +458,8 @@ public:
 	Bool m_remasterD3D11NoTearing;	///< -d3d11NoTearing: d3d11native presents without DXGI_PRESENT_ALLOW_TEARING (testing aid, the G25 behaviour)
 	Int m_remasterD3D11ForceDeviceLost;	///< -d3d11ForceDeviceLost <n>: the native renderer's present n acts as if the D3D11 device were removed, so the game's lost-device and Reset path runs (testing aid)
 	AsciiString m_remasterD3D11ForceFail;	///< -d3d11ForceFail <stage>: the native renderer fails at that stage (create, featurelevel, device, swapchain, createdevice), to test the automatic DX8 fallback (testing aid)
+	Bool m_remasterD3D11Warp;	///< -d3d11Warp: the native renderer draws on the WARP software rasteriser (testing aid for a non-NVIDIA device)
+	Int m_remasterD3D11Adapter;	///< -d3d11Adapter <n>: the native renderer draws on DXGI adapter n; -1 (default) = the high-performance GPU
 	AsciiString m_remasterDumpCapsFile;	///< -remasterDumpCaps <file>: write the D3D8 caps oracle after device creation (testing aid)
 	AsciiString m_remasterSelfTestFile;	///< -d3d8on11SelfTest <file>: run the D3D8on11 resource self-test after device creation, write the report and exit (testing aid)
 	AsciiString m_remasterSelfTestReference;	///< -d3d8on11SelfTestRef <file>: D3D8 report the self-test compares its samples with

@@ -1776,12 +1776,21 @@ HRESULT NativeDevice8::DrawIndexedPrimitiveUP(D3DPRIMITIVETYPE PrimitiveType, UI
 // ---------------------------------------------------------------------------------------------------
 // MSAA resolve of the back buffer (Present, and reads and copies of the back buffer in d3d8on11_targets.cpp)
 
+DXGI_FORMAT NativeDevice8::ResolveFormat()
+{
+	if (m_parent->SrgbResolve())
+		return DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
+	LogOnce("resolve.linear", "this GPU cannot resolve B8G8R8A8_UNORM_SRGB; MSAA is resolved linearly (anti-aliased edges differ from NVIDIA's D3D8 by a few levels)");
+	return DXGI_FORMAT_B8G8R8A8_UNORM;
+}
+
 void NativeDevice8::ResolveScene()
 {
 	// NVIDIA's D3D8/D3D9 driver resolves MSAA gamma-correctly by default ("gamma correct antialiasing"): measured on the
 	// menu frames, a half-covered 0xA8 line over 0x09 resolves to 0x7B, which is the sRGB-space average (a linear
-	// average gives 0x58). Resolving through an sRGB view does the same.
-	m_context->ResolveSubresource(m_sceneResolved, 0, m_sceneColor, 0, DXGI_FORMAT_B8G8R8A8_UNORM_SRGB);
+	// average gives 0x58). Resolving through an sRGB view does the same. M10: a GPU that cannot resolve sRGB resolves
+	// linearly (logged once). The other vendors' D3D8 resolves were never measured (gap G15).
+	m_context->ResolveSubresource(m_sceneResolved, 0, m_sceneColor, 0, ResolveFormat());
 }
 
 } // namespace d3d8on11

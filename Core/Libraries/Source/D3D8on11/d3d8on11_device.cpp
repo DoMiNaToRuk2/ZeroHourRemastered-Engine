@@ -29,6 +29,9 @@
 #include "d3d8on11_device.h"
 #include "d3d8on11_trace.h"
 
+#include "gamma_vs.h"
+#include "gamma_ps.h"
+
 #include <d3d11_1.h>
 #include <stdio.h>
 #include <string.h>
@@ -116,6 +119,7 @@ NativeDevice8::~NativeDevice8()
 	ReleaseDrawing();
 	ReleaseTargets();
 	ReleaseSizeDependent();
+	ReleaseGamma();
 	if (m_frameLatencyWait)
 	{
 		CloseHandle(m_frameLatencyWait);
@@ -223,6 +227,7 @@ HRESULT NativeDevice8::Init(ID3D11Device* device, ID3D11DeviceContext* context, 
 	HRESULT hr = CreateSwapChain();
 	if (FAILED(hr))
 		return hr;
+	PlaceFullscreenWindow();
 	m_profile.enabled = !GetConfig().profileFile.empty();
 	ChoosePresentMode();
 
@@ -354,6 +359,8 @@ void NativeDevice8::ReleaseSizeDependent()
 	m_targetDSV = nullptr;
 	m_targetResource = m_targetDepthResource = nullptr;
 	SafeRelease(m_frontCopy);
+	SafeRelease(m_swapRTV);
+	SafeRelease(m_gammaSourceSRV);
 	SafeRelease(m_sceneDSV);
 	SafeRelease(m_sceneDepth);
 	SafeRelease(m_sceneRTV);
@@ -608,6 +615,7 @@ HRESULT NativeDevice8::RecreateDevice()
 	ReleaseDrawing();
 	ReleaseTargets();
 	ReleaseSizeDependent();
+	ReleaseGamma();
 	if (m_frameLatencyWait)
 	{
 		CloseHandle(m_frameLatencyWait);
@@ -775,6 +783,7 @@ HRESULT NativeDevice8::Reset(D3DPRESENT_PARAMETERS* pPresentationParameters)
 	memset(m_textureStageStates, 0, sizeof(m_textureStageStates));
 	SetDefaultStates();
 	ChoosePresentMode();	// DX8Wrapper::Set_Swap_Interval changes the interval through Reset
+	PlaceFullscreenWindow();
 
 	char buf[96];
 	snprintf(buf, sizeof(buf), "%ux%u msaa=%d windowed=%d", m_pp.BackBufferWidth, m_pp.BackBufferHeight, (int)m_pp.MultiSampleType, (int)m_pp.Windowed);
@@ -795,10 +804,25 @@ HRESULT NativeDevice8::Reset(D3DPRESENT_PARAMETERS* pPresentationParameters)
 //   becomes the SyncInterval, and IMMEDIATE becomes SyncInterval 0 with tearing.
 // - The game (DX8Wrapper) uses DEFAULT; Set_Swap_Interval would change it through Reset.
 // -d3d11NoTearing drops the flag (the behaviour before the fix, for comparisons).
+// M10 (gaps G26, G27), decided to match what players see with DX8 on this PC: its D3D8 ignores the presentation interval
+// in exclusive fullscreen (a D3D8 test program presents 5500-5700 times a second with DEFAULT, ONE or IMMEDIATE; section
+// 0.6 of docs\DX11_DESIGN.md), so DX8 fullscreen runs uncapped and may tear. Fullscreen therefore presents like the
+// window: SyncInterval 0 with tearing, and smooth mode keeps its 60 logic frames a second (a refresh-paced present costs
+// logic frames, section 0.6). A window that covers its whole monitor (G27) is flipped independently and may tear the same
+// way, where D3D8's windowed blit would not; it keeps the uncapped rate like DX8. RemasterVSync = yes (-remasterVSync)
+// waits for the refresh instead: the D3D8 interval in fullscreen (DEFAULT and ONE = 1), SyncInterval 1 in a window.
 void NativeDevice8::ChoosePresentMode()
 {
 	UINT interval = 0;	// 0 = immediate
-	if (!m_pp.Windowed)
+	if (!GetConfig().vsync)
+	{
+		interval = 0;
+	}
+	else if (m_pp.Windowed)
+	{
+		interval = 1;
+	}
+	else
 	{
 		switch (m_pp.FullScreen_PresentationInterval)
 		{
@@ -819,13 +843,35 @@ void NativeDevice8::ChoosePresentMode()
 	m_presentFlags = (interval == 0 && (m_swapChainFlags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING) && !GetConfig().noTearing)
 		? DXGI_PRESENT_ALLOW_TEARING : 0;
 
-	char buf[160];
-	snprintf(buf, sizeof(buf), "windowed=%d interval=0x%lX -> SyncInterval %u, flags 0x%X (tearing %s), maximum frame latency %u",
-		(int)m_pp.Windowed, (unsigned long)m_pp.FullScreen_PresentationInterval, m_syncInterval, m_presentFlags,
+	char buf[224];
+	snprintf(buf, sizeof(buf), "windowed=%d interval=0x%lX vsync=%d -> SyncInterval %u, flags 0x%X (tearing %s), maximum frame latency %u",
+		(int)m_pp.Windowed, (unsigned long)m_pp.FullScreen_PresentationInterval, (int)GetConfig().vsync, m_syncInterval, m_presentFlags,
 		(m_swapChainFlags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING) ? (GetConfig().noTearing ? "supported, off" : "supported") : "not supported",
 		m_frameLatency);
 	Log("D3D8on11: present mode: %s", buf);
 	TraceNote("device", "presentmode", buf);
+}
+
+// M10: fullscreen (Windowed = FALSE). D3D8's exclusive mode makes the device window topmost and sizes it to the display
+// mode at the monitor's origin. The native renderer stays borderless at the desktop's display mode (section 5.2 of
+// docs\DX11_DESIGN.md), so the window gets the back buffer's size at the origin of the D3D8 adapter's monitor. When that is
+// the monitor's own size (a fullscreen resolution equal to the desktop's) it covers the monitor exactly as D3D8 does; a
+// smaller resolution, for which D3D8 would change the display mode, leaves the rest of the monitor uncovered (logged).
+void NativeDevice8::PlaceFullscreenWindow()
+{
+	const AdapterOutput* a = m_parent->Adapter(m_adapter);
+	if (m_pp.Windowed || !a || !m_deviceWindow)
+		return;
+	const RECT& mon = a->outputDesc.DesktopCoordinates;
+	SetWindowPos(m_deviceWindow, HWND_TOPMOST, mon.left, mon.top, (int)m_pp.BackBufferWidth, (int)m_pp.BackBufferHeight, SWP_SHOWWINDOW);
+	const LONG mw = mon.right - mon.left, mh = mon.bottom - mon.top;
+	char buf[160];
+	snprintf(buf, sizeof(buf), "%ux%u at %ld,%ld on a %ldx%ld monitor", m_pp.BackBufferWidth, m_pp.BackBufferHeight, mon.left, mon.top, mw, mh);
+	Log("D3D8on11: fullscreen window %s", buf);
+	TraceNote("device", "fullscreenwindow", buf);
+	if ((LONG)m_pp.BackBufferWidth != mw || (LONG)m_pp.BackBufferHeight != mh)
+		LogOnce("fullscreen.size", "fullscreen %ux%u differs from the monitor's %ldx%ld: D3D8 would change the display mode; the native renderer does not, so the window covers part of the monitor",
+			m_pp.BackBufferWidth, m_pp.BackBufferHeight, mw, mh);
 }
 
 // -d3d11Profile <file>: one CSV row per 600 presents and one at release, with cumulative values. The CPU time per
@@ -868,15 +914,15 @@ HRESULT NativeDevice8::Present(CONST RECT* pSourceRect, CONST RECT* pDestRect, H
 	}
 	{
 		ProfileScope prof(m_profile, PROF_PRESENT_COPY);
+		ID3D11Texture2D* frame = m_sceneColor;
 		if (m_sampleCount > 1)
 		{
 			ResolveScene();
-			m_context->CopyResource(m_swapBuffer, m_sceneResolved);
+			frame = m_sceneResolved;
 		}
-		else
-		{
-			m_context->CopyResource(m_swapBuffer, m_sceneColor);
-		}
+		// M10: D3D8 applies the gamma ramp in fullscreen only; a window shows the frame as it is.
+		if (m_pp.Windowed || !m_gammaActive || !ApplyGamma(frame))
+			m_context->CopyResource(m_swapBuffer, frame);
 		// M9: GetFrontBuffer reads the last presented frame; kept only once the game has asked for it.
 		if (m_frontCopy)
 			m_context->CopyResource(m_frontCopy, m_swapBuffer);
@@ -972,8 +1018,113 @@ HRESULT NativeDevice8::GetRasterStatus(D3DRASTER_STATUS* pRasterStatus)
 void NativeDevice8::SetGammaRamp(DWORD Flags, CONST D3DGAMMARAMP* pRamp)
 {
 	TraceCall(M_Dev_SetGammaRamp);
-	if (pRamp)
-		m_gamma = *pRamp;
+	if (!pRamp)
+		return;
+	// D3D8 keeps the ramp in the display hardware and uses it only in fullscreen (a windowed device ignores it; the game
+	// itself never sets it in a window, W3DDisplay::setGamma). The native renderer applies it in Present (ApplyGamma).
+	// D3DSGR_CALIBRATE would run a colour calibrator if one were installed; none is, so it is ignored.
+	m_gamma = *pRamp;
+	m_gammaDirty = true;
+	m_gammaActive = false;
+	for (int i = 0; i < 256 && !m_gammaActive; ++i)
+	{
+		const WORD identity = (WORD)(i * 257);
+		m_gammaActive = m_gamma.red[i] != identity || m_gamma.green[i] != identity || m_gamma.blue[i] != identity;
+	}
+	char buf[160];
+	snprintf(buf, sizeof(buf), "flags 0x%lX, %s, entries 0/128/255 = %u/%u/%u (red)", (unsigned long)Flags,
+		m_gammaActive ? "not the identity" : "identity", m_gamma.red[0], m_gamma.red[128], m_gamma.red[255]);
+	Log("D3D8on11: SetGammaRamp %s (applied in fullscreen only, as D3D8)", buf);
+	TraceNote("device", "gammaramp", buf);
+}
+
+// M10: the frame goes into the swap chain through the gamma ramp (a full-screen triangle with shaders/gamma.hlsl), instead
+// of CopyResource. Only in fullscreen with a ramp that is not the identity, which is when D3D8's display hardware applies
+// it. False when something could not be created (the frame is then copied without the ramp; logged once).
+bool NativeDevice8::ApplyGamma(ID3D11Texture2D* frame)
+{
+	if (!m_gammaPS)
+	{
+		if (FAILED(m_device->CreateVertexShader(g_gamma_vs, sizeof(g_gamma_vs), nullptr, &m_gammaVS))
+			|| FAILED(m_device->CreatePixelShader(g_gamma_ps, sizeof(g_gamma_ps), nullptr, &m_gammaPS)))
+		{
+			LogOnce("gamma.shaders", "the gamma ramp shaders could not be created; the ramp is not applied");
+			ReleaseGamma();
+			return false;
+		}
+	}
+	if (!m_gammaRamp)
+	{
+		D3D11_TEXTURE2D_DESC td = {};
+		td.Width = 256;
+		td.Height = 3;
+		td.MipLevels = 1;
+		td.ArraySize = 1;
+		td.Format = DXGI_FORMAT_R16_UNORM;
+		td.SampleDesc.Count = 1;
+		td.Usage = D3D11_USAGE_DEFAULT;
+		td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+		if (FAILED(m_device->CreateTexture2D(&td, nullptr, &m_gammaRamp)) || FAILED(m_device->CreateShaderResourceView(m_gammaRamp, nullptr, &m_gammaRampSRV)))
+		{
+			LogOnce("gamma.ramp", "the gamma ramp texture could not be created; the ramp is not applied");
+			return false;
+		}
+		m_gammaDirty = true;
+	}
+	if (m_gammaDirty)
+	{
+		WORD rows[3][256];
+		memcpy(rows[0], m_gamma.red, sizeof(rows[0]));
+		memcpy(rows[1], m_gamma.green, sizeof(rows[1]));
+		memcpy(rows[2], m_gamma.blue, sizeof(rows[2]));
+		m_context->UpdateSubresource(m_gammaRamp, 0, nullptr, rows, sizeof(rows[0]), 0);
+		m_gammaDirty = false;
+	}
+	if (!m_swapRTV && FAILED(m_device->CreateRenderTargetView(m_swapBuffer, nullptr, &m_swapRTV)))
+	{
+		LogOnce("gamma.rtv", "no render target view of the swap chain; the gamma ramp is not applied");
+		return false;
+	}
+	if (!m_gammaSourceSRV)
+	{
+		D3D11_SHADER_RESOURCE_VIEW_DESC sd = {};
+		sd.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+		sd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+		sd.Texture2D.MipLevels = 1;
+		if (FAILED(m_device->CreateShaderResourceView(frame, &sd, &m_gammaSourceSRV)))
+		{
+			LogOnce("gamma.srv", "no shader view of the frame; the gamma ramp is not applied");
+			return false;
+		}
+	}
+	const D3D11_VIEWPORT vp = { 0.0f, 0.0f, (float)m_pp.BackBufferWidth, (float)m_pp.BackBufferHeight, 0.0f, 1.0f };
+	m_context->IASetInputLayout(nullptr);
+	m_context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+	m_context->VSSetShader(m_gammaVS, nullptr, 0);
+	m_context->GSSetShader(nullptr, nullptr, 0);
+	m_context->PSSetShader(m_gammaPS, nullptr, 0);
+	ID3D11ShaderResourceView* srvs[2] = { m_gammaSourceSRV, m_gammaRampSRV };
+	m_context->PSSetShaderResources(0, 2, srvs);
+	m_context->RSSetState(nullptr);
+	m_context->RSSetViewports(1, &vp);
+	m_context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFF);
+	m_context->OMSetDepthStencilState(nullptr, 0);
+	m_context->OMSetRenderTargets(1, &m_swapRTV, nullptr);
+	m_context->Draw(3, 0);
+	ID3D11ShaderResourceView* nulls[2] = {};
+	m_context->PSSetShaderResources(0, 2, nulls);
+	InvalidateBoundState();
+	++m_gammaPresents;
+	return true;
+}
+
+void NativeDevice8::ReleaseGamma()
+{
+	SafeRelease(m_gammaVS);
+	SafeRelease(m_gammaPS);
+	SafeRelease(m_gammaRampSRV);
+	SafeRelease(m_gammaRamp);
+	m_gammaDirty = true;
 }
 
 void NativeDevice8::GetGammaRamp(D3DGAMMARAMP* pRamp)

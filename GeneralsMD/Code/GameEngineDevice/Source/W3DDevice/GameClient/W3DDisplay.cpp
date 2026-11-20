@@ -503,6 +503,9 @@ static void applyRemasterRendererSelection()
 		config.noTearing = TheGlobalData->m_remasterD3D11NoTearing ? true : false;
 		config.forceFail = TheGlobalData->m_remasterD3D11ForceFail.isEmpty() ? nullptr : TheGlobalData->m_remasterD3D11ForceFail.str();
 		config.forceDeviceLost = TheGlobalData->m_remasterD3D11ForceDeviceLost;
+		config.warp = TheGlobalData->m_remasterD3D11Warp ? true : false;
+		config.adapterIndex = TheGlobalData->m_remasterD3D11Adapter;
+		config.vsync = TheGlobalData->m_remasterVSync ? true : false;
 		D3D8on11_Configure(config);
 		DX8Wrapper_Direct3DCreate8Override = D3D8on11_CreateNative;
 		DX8Wrapper_RendererError = D3D8on11_LastError;
