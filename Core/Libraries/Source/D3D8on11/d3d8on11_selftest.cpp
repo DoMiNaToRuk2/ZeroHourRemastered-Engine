@@ -227,6 +227,7 @@ bool NativeDevice8::SampleTexture(IDirect3DTexture8* texture, std::vector<DWORD>
 		m_context->IASetInputLayout(nullptr);
 		m_context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 		m_context->VSSetShader(vs, nullptr, 0);
+		m_context->GSSetShader(nullptr, nullptr, 0);	// M7: the draw path may have left a geometry shader bound
 		m_context->PSSetShader(ps, nullptr, 0);
 		m_context->PSSetShaderResources(0, 1, &srv);
 		m_context->RSSetState(nullptr);

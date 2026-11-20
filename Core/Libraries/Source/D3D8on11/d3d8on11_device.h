@@ -205,6 +205,7 @@ private:
 		ID3D11SamplerState* sampler[8];
 		D3D11_VIEWPORT viewport;
 		ID3D11VertexShader* vs;
+		ID3D11GeometryShader* gs;
 		ID3D11PixelShader* ps;
 		bool depthBound;
 		bool valid;	///< false: everything is rebound on the next draw
@@ -228,13 +229,15 @@ private:
 	void Skip(DrawSkip reason);
 	ID3D11InputLayout* InputLayout(DWORD fvf);
 	void ApplyVertexConstants(DWORD fvf);
-	void ApplyPixelState(int legacyTextures);	///< legacyTextures >= 0: a D3D8 pixel shader port samples stages 0..n-1
+	/// legacyTextures >= 0: a D3D8 pixel shader port samples stages 0..n-1; pointSprite: a point list with POINTSPRITEENABLE
+	void ApplyPixelState(int legacyTextures, bool pointSprite);
 	LegacyShader* FindLegacyShader(bool pixel, DWORD handle);	///< null when the handle is not in the registry
 	void ForgetLegacyShader(bool pixel, DWORD handle);
 	void ReleaseLegacyShaders();
 	void UploadLegacyConstants(bool vertex);
 	ID3D11InputLayout* DeclarationLayout(DWORD handle, const BYTE* code, SIZE_T size);
-	void ApplyOutputState();
+	void ApplyOutputState(bool points);	///< points: point lists are never culled (they are drawn as quads by gs_point)
+	UINT StageWrapMask(UINT stage) const;	///< D3DRS_WRAPn of the stage's texture coordinate set
 	ID3D11SamplerState* Sampler(const SamplerKey& key);
 	bool RingAppend(RingBuffer& ring, const void* data, UINT bytes, UINT align, UINT& offset);
 	void BindVertexBuffer(ID3D11Buffer* vb, UINT stride, UINT offset);
@@ -330,6 +333,8 @@ private:
 	// Drawing (d3d8on11_draw.cpp)
 	ID3D11VertexShader* m_ffVS = nullptr;
 	ID3D11PixelShader* m_ffPS = nullptr;
+	ID3D11GeometryShader* m_ffGSPoint = nullptr;	///< M7: point sizes and point sprites
+	ID3D11GeometryShader* m_ffGSWrap = nullptr;	///< M7: D3DRS_WRAPn
 	ID3D11Buffer* m_vsConstants11 = nullptr;
 	ID3D11Buffer* m_psConstants11 = nullptr;
 	ID3D11Buffer* m_vertexDefaults = nullptr;
@@ -363,6 +368,10 @@ private:
 	unsigned long long m_draws = 0;
 	unsigned long long m_skips[SKIP_COUNT] = {};
 	unsigned long long m_pixelShaderFallbackDraws = 0;	///< draws with a D3D8 pixel shader done with fixed function (M8)
+	unsigned long long m_pointDraws = 0;	///< M7: point lists drawn through the point geometry shader
+	unsigned long long m_wrapDraws = 0;	///< M7: draws through the D3DRS_WRAPn geometry shader
+	unsigned long long m_biasDraws = 0;	///< M7: draws with D3DRS_ZBIAS
+	unsigned long long m_clipPlaneDraws = 0;	///< M7: draws with user clip planes
 	unsigned long long m_skippedDraws = 0;
 	unsigned long long m_debugErrors = 0;
 	unsigned long long m_debugWarnings = 0;

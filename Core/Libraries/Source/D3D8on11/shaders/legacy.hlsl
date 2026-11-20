@@ -25,7 +25,8 @@ float4 Tex(uint s, PSInput input)
 
 float4 V0(PSInput input)
 {
-	return (g_psFlags.w & PSF_FLAT) != 0 ? input.diffuseFlat : input.diffuse;
+	// PSF_SPRITE (M7): diffuseFlat holds the point sprite's square, and a point has one colour anyway
+	return (g_psFlags.w & (PSF_FLAT | PSF_SPRITE)) == PSF_FLAT ? input.diffuseFlat : input.diffuse;
 }
 
 // 917FA22BD1875279 terrain.pso: tex t0 | tex t1 | lrp r0, v0.a, t1, t0 | mul r0, r0, v0

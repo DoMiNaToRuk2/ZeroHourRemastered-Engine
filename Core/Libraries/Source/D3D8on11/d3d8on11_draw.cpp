@@ -32,9 +32,15 @@
 // MAXMIPLEVEL, and a stage that reads a missing texture ends the cascade.
 // The game's D3D8 shaders are drawn with HLSL ports from the legacy shader registry (d3d8on11_legacy.cpp).
 //
+// M7 (each rule measured on D3D8 with the draw self-test): ZBIAS as a constant plus slope-scaled depth bias, user clip
+// planes (SV_ClipDistance), point sizes and point sprites (geometry shader gs_point, sprite coordinates computed in the
+// pixel shader), D3DRS_WRAPn (geometry shader gs_wrap). Stencil and COLORWRITEENABLE were mapped in M4 and are now
+// compared with D3D8 as well.
+//
 // Not handled yet (each is logged once when the game uses it): shaders not in the registry (pixel shader draws
 // fall back to the fixed-function stages, vertex shader draws are skipped), render targets other than the
-// back buffer (M9), ZBIAS, clip planes, point sprites and WRAPn (M7), PREMODULATE (not in this device's caps).
+// back buffer (M9), point sizes, wrapping and clip planes with a ported D3D8 vertex shader, PREMODULATE (not in this
+// device's caps).
 //
 // The fixed-function formulas follow the Direct3D 8/9 documentation; no code is taken from d3d8to11 (MIT) or
 // W3DNext (GPL-3).
@@ -48,6 +54,8 @@
 
 #include "ff_vs.h"
 #include "ff_ps.h"
+#include "ff_gs_point.h"
+#include "ff_gs_wrap.h"
 
 namespace d3d8on11
 {
@@ -120,6 +128,12 @@ struct FFVSConstants
 	FFLightConstants lights[MAX_ACTIVE_LIGHTS];
 	float fogParams[4];	///< start, end, density, 1 / (end - start)
 	UINT fogVS[4];	///< x: vertex fog formula (0 = factor from the specular alpha), y: range fog
+	// M7
+	float clipPlanes[8][4];	///< user clip planes in view space
+	float pointParams[4];	///< POINTSIZE, POINTSIZE_MIN, min(POINTSIZE_MAX, MaxPointSize), viewport height
+	float pointScale[4];	///< POINTSCALE_A, B, C
+	UINT pointFlags[4];	///< x: POINTSCALEENABLE, y: POINTSPRITEENABLE, z: CLIPPLANEENABLE mask
+	UINT wrap[8];	///< per stage: D3DRS_WRAPn of the stage's coordinate set
 };
 static_assert(sizeof(FFVSConstants) % 16 == 0, "constant buffer size");
 
@@ -149,8 +163,10 @@ enum : UINT
 	VSF_COLORVERTEX = 32,
 	VSF_HAS_DIFFUSE = 64,
 	VSF_HAS_SPECULAR = 128,
+	VSF_HAS_PSIZE = 256,
 	PSF_SPECULAR_ADD = 1,
 	PSF_FLAT = 2,
+	PSF_SPRITE = 4,	///< M7: point sprite coordinates from the pixel position (gs_point puts the square in diffuseFlat)
 	STAGE_NONE = 0,
 	STAGE_2D = 1,
 	STAGE_CUBE = 2,
@@ -234,6 +250,49 @@ static void NormalMatrix(const D3DMATRIX& m, float* out16)
 	out16[15] = 1.0f;
 }
 
+// General 4x4 inverse (Gauss-Jordan with partial pivoting, in double). False when the matrix is singular.
+static bool InvertMatrix(const D3DMATRIX& m, double inv[4][4])
+{
+	double a[4][8];
+	for (int i = 0; i < 4; ++i)
+		for (int j = 0; j < 4; ++j)
+		{
+			a[i][j] = m.m[i][j];
+			a[i][j + 4] = i == j ? 1.0 : 0.0;
+		}
+	for (int col = 0; col < 4; ++col)
+	{
+		int pivot = col;
+		for (int r = col + 1; r < 4; ++r)
+			if (fabs(a[r][col]) > fabs(a[pivot][col]))
+				pivot = r;
+		if (fabs(a[pivot][col]) < 1e-30)
+			return false;
+		if (pivot != col)
+			for (int j = 0; j < 8; ++j)
+			{
+				const double t = a[col][j];
+				a[col][j] = a[pivot][j];
+				a[pivot][j] = t;
+			}
+		const double d = a[col][col];
+		for (int j = 0; j < 8; ++j)
+			a[col][j] /= d;
+		for (int r = 0; r < 4; ++r)
+		{
+			if (r == col || a[r][col] == 0.0)
+				continue;
+			const double f = a[r][col];
+			for (int j = 0; j < 8; ++j)
+				a[r][j] -= f * a[col][j];
+		}
+	}
+	for (int i = 0; i < 4; ++i)
+		for (int j = 0; j < 4; ++j)
+			inv[i][j] = a[i][j + 4];
+	return true;
+}
+
 static UINT VertexCount(D3DPRIMITIVETYPE type, UINT primitives)
 {
 	switch (type)
@@ -272,7 +331,9 @@ bool NativeDevice8::InitDrawing()
 {
 	m_drawReady = false;
 	if (FAILED(m_device->CreateVertexShader(g_ff_vs, sizeof(g_ff_vs), nullptr, &m_ffVS))
-		|| FAILED(m_device->CreatePixelShader(g_ff_ps, sizeof(g_ff_ps), nullptr, &m_ffPS)))
+		|| FAILED(m_device->CreatePixelShader(g_ff_ps, sizeof(g_ff_ps), nullptr, &m_ffPS))
+		|| FAILED(m_device->CreateGeometryShader(g_ff_gs_point, sizeof(g_ff_gs_point), nullptr, &m_ffGSPoint))
+		|| FAILED(m_device->CreateGeometryShader(g_ff_gs_wrap, sizeof(g_ff_gs_wrap), nullptr, &m_ffGSWrap)))
 	{
 		Log("D3D8on11: creating the fixed-function shaders failed; nothing will be drawn");
 		return false;
@@ -381,6 +442,8 @@ void NativeDevice8::ReleaseDrawing()
 	ReleaseLegacyShaders();
 	SafeRelease(m_ffVS);
 	SafeRelease(m_ffPS);
+	SafeRelease(m_ffGSPoint);
+	SafeRelease(m_ffGSWrap);
 	SafeRelease(m_defaultSampler);
 	m_drawReady = false;
 	InvalidateBoundState();
@@ -428,6 +491,14 @@ void NativeDevice8::NoteRenderState(DWORD state, DWORD value)
 	case D3DRS_DIFFUSEMATERIALSOURCE: case D3DRS_SPECULARMATERIALSOURCE: case D3DRS_AMBIENTMATERIALSOURCE:
 	case D3DRS_EMISSIVEMATERIALSOURCE: case D3DRS_MULTISAMPLEMASK: case D3DRS_COLORWRITEENABLE: case D3DRS_BLENDOP:
 	case D3DRS_FOGENABLE: case D3DRS_FOGCOLOR: case D3DRS_FOGSTART: case D3DRS_FOGEND: case D3DRS_FOGDENSITY: case D3DRS_RANGEFOGENABLE:
+	// M7
+	case D3DRS_CLIPPLANEENABLE: case D3DRS_POINTSPRITEENABLE: case D3DRS_POINTSCALEENABLE:
+	case D3DRS_WRAP0: case D3DRS_WRAP1: case D3DRS_WRAP2: case D3DRS_WRAP3: case D3DRS_WRAP4: case D3DRS_WRAP5: case D3DRS_WRAP6: case D3DRS_WRAP7:
+		return;
+	case D3DRS_ZBIAS:
+		if (value > 16)
+			LogOnce("rs.ZBIAS.range", "D3DRS_ZBIAS = %lu is above the D3D8 range 0..16; applied as given", (unsigned long)value);
+		return;
 	// No effect on what is drawn here (lines are 1 pixel, no patches, no dithering on 32-bit targets, D3D11 always clips,
 	// software vertex processing is the same as hardware here, MSAA follows the target).
 	case D3DRS_LASTPIXEL: case D3DRS_DITHERENABLE: case D3DRS_CLIPPING: case D3DRS_SOFTWAREVERTEXPROCESSING:
@@ -446,13 +517,12 @@ void NativeDevice8::NoteRenderState(DWORD state, DWORD value)
 	default:
 		break;
 	}
-	// Everything else is not implemented yet (ZBIAS, WRAPn, clip planes, point sprites: M7; vertex blending, line patterns,
-	// edge antialiasing: never seen). Their D3D8 default is 0.
+	// Everything else is not implemented (vertex blending, line patterns, edge antialiasing, W buffering: never seen).
+	// Their D3D8 default is 0.
 	if (value == 0)
 		return;
 	snprintf(key, sizeof(key), "rs.%lu", (unsigned long)state);
-	LogOnce(key, "render state %lu = 0x%lX is not implemented yet (ZBIAS, WRAPn, clip planes, point sprites: M7)",
-		(unsigned long)state, (unsigned long)value);
+	LogOnce(key, "render state %lu = 0x%lX is not implemented", (unsigned long)state, (unsigned long)value);
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -513,7 +583,14 @@ ID3D11InputLayout* NativeDevice8::InputLayout(DWORD fvf)
 		add("NORMAL", 0, DXGI_FORMAT_R32G32B32_FLOAT, 1, DEFAULTS_NORMAL);
 	}
 	if (fvf & D3DFVF_PSIZE)
-		offset += 4;	// point size: point sprites are M7
+	{
+		add("PSIZE", 0, DXGI_FORMAT_R32_FLOAT, 0, offset);
+		offset += 4;
+	}
+	else
+	{
+		add("PSIZE", 0, DXGI_FORMAT_R32_FLOAT, 1, DEFAULTS_NORMAL);	// unused: D3DRS_POINTSIZE applies
+	}
 	if (fvf & D3DFVF_DIFFUSE)
 	{
 		add("COLOR", 0, DXGI_FORMAT_B8G8R8A8_UNORM, 0, offset);
@@ -615,6 +692,8 @@ void NativeDevice8::ApplyVertexConstants(DWORD fvf)
 		flags |= VSF_HAS_DIFFUSE;
 	if (fvf & D3DFVF_SPECULAR)
 		flags |= VSF_HAS_SPECULAR;
+	if (fvf & D3DFVF_PSIZE)
+		flags |= VSF_HAS_PSIZE;
 	c.flags[0] = flags;
 	c.flags[1] = (rs[D3DRS_DIFFUSEMATERIALSOURCE] & 3) | ((rs[D3DRS_AMBIENTMATERIALSOURCE] & 3) << 2)
 		| ((rs[D3DRS_SPECULARMATERIALSOURCE] & 3) << 4) | ((rs[D3DRS_EMISSIVEMATERIALSOURCE] & 3) << 6);
@@ -745,6 +824,53 @@ void NativeDevice8::ApplyVertexConstants(DWORD fvf)
 		c.fogVS[1] = rs[D3DRS_RANGEFOGENABLE] ? 1 : 0;
 	}
 
+	// M7: user clip planes. D3D8 fixed-function planes are in world space; the shader tests view-space positions, so each
+	// plane P becomes inverse(view) * P (row vectors: p_world = p_view * inverse(view)). D3D8 does not clip pre-transformed
+	// vertices with them, and D3DRS_CLIPPING = FALSE does not turn them off (both measured in the self-test).
+	const DWORD planes = rhw ? 0 : (rs[D3DRS_CLIPPLANEENABLE] & 0xFF);
+	if (planes)
+	{
+		double inv[4][4];
+		if (InvertMatrix(view, inv))
+		{
+			for (UINT p = 0; p < 8; ++p)
+			{
+				if (!(planes & (1u << p)))
+					continue;
+				const float* w = m_clipPlanes[p];
+				for (int i = 0; i < 4; ++i)
+					c.clipPlanes[p][i] = (float)(inv[i][0] * w[0] + inv[i][1] * w[1] + inv[i][2] * w[2] + inv[i][3] * w[3]);
+			}
+			c.pointFlags[2] = planes;
+		}
+		else
+		{
+			LogOnce("clip.view", "the view matrix cannot be inverted; user clip planes are ignored for such draws");
+		}
+	}
+
+	// M7: point size (used by gs_point for point lists)
+	{
+		const float maxPoint = m_parent->Oracle().Caps().MaxPointSize;
+		float maxSize = BitsFloat(rs[D3DRS_POINTSIZE_MAX]);
+		if (!(maxSize <= maxPoint))
+			maxSize = maxPoint;
+		c.pointParams[0] = BitsFloat(rs[D3DRS_POINTSIZE]);
+		c.pointParams[1] = BitsFloat(rs[D3DRS_POINTSIZE_MIN]);
+		c.pointParams[2] = maxSize;
+		c.pointParams[3] = (float)m_viewport.Height;
+		c.pointScale[0] = BitsFloat(rs[D3DRS_POINTSCALE_A]);
+		c.pointScale[1] = BitsFloat(rs[D3DRS_POINTSCALE_B]);
+		c.pointScale[2] = BitsFloat(rs[D3DRS_POINTSCALE_C]);
+		c.pointFlags[0] = rs[D3DRS_POINTSCALEENABLE] ? 1 : 0;
+		c.pointFlags[1] = rs[D3DRS_POINTSPRITEENABLE] ? 1 : 0;
+	}
+
+	// M7: D3DRS_WRAPn applies to texture coordinate set n of the vertex, so a stage gets the WRAPn of the set its
+	// TEXCOORDINDEX selects (measured: stage 0 with TEXCOORDINDEX 1 wraps with WRAP1, not WRAP0).
+	for (UINT s = 0; s < 8; ++s)
+		c.wrap[s] = StageWrapMask(s);
+
 	if (memcmp(m_vsBuild.data(), m_vsShadow.data(), sizeof(FFVSConstants)) != 0)
 	{
 		D3D11_MAPPED_SUBRESOURCE mapped;
@@ -761,6 +887,12 @@ void NativeDevice8::ApplyVertexConstants(DWORD fvf)
 			LogOnce("cb.vs.map", "Map of the vertex constant buffer failed; draws use stale vertex constants until it succeeds");
 		}
 	}
+}
+
+UINT NativeDevice8::StageWrapMask(UINT stage) const
+{
+	const DWORD set = m_textureStageStates[stage][D3DTSS_TEXCOORDINDEX] & 0xFFFF;
+	return set < 8 ? (UINT)(m_renderStates[D3DRS_WRAP0 + set] & 0xF) : 0u;
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -845,7 +977,7 @@ static void NoteStageOps(const DWORD* t, UINT* colorOp, UINT* alphaOp, UINT* sta
 	}
 }
 
-void NativeDevice8::ApplyPixelState(int legacyTextures)
+void NativeDevice8::ApplyPixelState(int legacyTextures, bool pointSprite)
 {
 	ProfileScope prof(m_profile, PROF_PIXEL_STATE);
 	FFPSConstants& c = *reinterpret_cast<FFPSConstants*>(m_psBuild.data());
@@ -958,7 +1090,8 @@ void NativeDevice8::ApplyPixelState(int legacyTextures)
 	if (rs[D3DRS_ALPHATESTENABLE] && rs[D3DRS_ALPHAFUNC] != D3DCMP_ALWAYS)
 		c.flags[1] = rs[D3DRS_ALPHAFUNC] >= D3DCMP_NEVER && rs[D3DRS_ALPHAFUNC] <= D3DCMP_ALWAYS ? rs[D3DRS_ALPHAFUNC] : 0;
 	c.flags[2] = rs[D3DRS_ALPHAREF] & 0xFF;
-	c.flags[3] = (rs[D3DRS_SPECULARENABLE] ? PSF_SPECULAR_ADD : 0) | (rs[D3DRS_SHADEMODE] == D3DSHADE_FLAT ? PSF_FLAT : 0);
+	c.flags[3] = (rs[D3DRS_SPECULARENABLE] ? PSF_SPECULAR_ADD : 0) | (rs[D3DRS_SHADEMODE] == D3DSHADE_FLAT ? PSF_FLAT : 0)
+		| (pointSprite ? PSF_SPRITE : 0);
 	for (int i = 0; i < 4; ++i)
 		c.missingTexture[i] = MISSING_TEXTURE[i];
 
@@ -1048,7 +1181,7 @@ static D3D11_BLEND BlendFactor(DWORD b)
 	return D3D11_BLEND_ONE;
 }
 
-void NativeDevice8::ApplyOutputState()
+void NativeDevice8::ApplyOutputState(bool points)
 {
 	ProfileScope prof(m_profile, PROF_OUTPUT_STATE);
 	const DWORD* rs = m_renderStates;
@@ -1166,10 +1299,17 @@ void NativeDevice8::ApplyOutputState()
 		m_bound.depthBound = depthBound;
 	}
 
-	// Rasteriser: D3DCULL_CCW culls counter-clockwise triangles, D3D11's default front face is clockwise.
-	const DWORD cull = rs[D3DRS_CULLMODE];
+	// Rasteriser: D3DCULL_CCW culls counter-clockwise triangles, D3D11's default front face is clockwise. Points are never
+	// culled (gs_point draws them as quads).
+	const DWORD cull = points ? (DWORD)D3DCULL_NONE : rs[D3DRS_CULLMODE];
 	const DWORD fill = rs[D3DRS_FILLMODE] == D3DFILL_WIREFRAME ? 1u : 0u;
-	const unsigned long long rasterKey = (cull & 3) | (fill << 2);
+	// D3DRS_ZBIAS (M7, measured in the self-test on this PC's D3D8 driver): a ZBIAS of n moves the depth towards the
+	// viewer by n units of the 24-bit depth buffer plus n / 4 times the polygon's depth slope max(|dz/dx|, |dz/dy|) per
+	// pixel, which is D3D11's DepthBias = -n and SlopeScaledDepthBias = -n / 4 (no clamp).
+	const DWORD zbias = rs[D3DRS_ZBIAS] & 0xFF;
+	if (zbias)
+		++m_biasDraws;
+	const unsigned long long rasterKey = (cull & 3) | (fill << 2) | ((unsigned long long)zbias << 3);
 	ID3D11RasterizerState* rasterState = nullptr;
 	auto rit = m_rasterStates.find(rasterKey);
 	if (rit != m_rasterStates.end())
@@ -1184,6 +1324,9 @@ void NativeDevice8::ApplyOutputState()
 		rd.FrontCounterClockwise = FALSE;
 		rd.DepthClipEnable = TRUE;
 		rd.MultisampleEnable = TRUE;
+		rd.DepthBias = -(INT)zbias;
+		rd.SlopeScaledDepthBias = -0.25f * (float)zbias;
+		rd.DepthBiasClamp = 0.0f;
 		if (FAILED(m_device->CreateRasterizerState(&rd, &rasterState)))
 		{
 			Log("D3D8on11: CreateRasterizerState failed");
@@ -1265,6 +1408,7 @@ bool NativeDevice8::PrepareDraw(D3DPRIMITIVETYPE type, UINT primitiveCount)
 		ID3D11Buffer* psBuffers[2] = { m_psConstants11, m_psLegacyConstants11 };
 		m_context->VSSetConstantBuffers(0, 2, vsBuffers);
 		m_context->PSSetConstantBuffers(0, 2, psBuffers);
+		m_context->GSSetConstantBuffers(0, 1, &m_vsConstants11);	// the geometry shaders read the vertex constants
 		const UINT stride = DEFAULTS_SIZE, offset = 0;
 		m_context->IASetVertexBuffers(1, 1, &m_vertexDefaults, &stride, &offset);
 		m_bound.vb = nullptr;	// stream 0 and the index buffer are bound by the draw call after this
@@ -1300,6 +1444,41 @@ bool NativeDevice8::PrepareDraw(D3DPRIMITIVETYPE type, UINT primitiveCount)
 	}
 	if (legacyVS || legacyPS)
 		++m_legacyDraws;
+
+	// M7: geometry shaders for point lists (sizes and sprites, gs_point) and for D3DRS_WRAPn on triangles (gs_wrap). They
+	// read the fixed-function vertex shader's output, so a ported D3D8 vertex shader draws without them (logged).
+	ID3D11GeometryShader* gs = nullptr;
+	if (type == D3DPT_POINTLIST)
+	{
+		gs = m_ffGSPoint;
+	}
+	else if (type >= D3DPT_TRIANGLELIST)
+	{
+		for (UINT s = 0; s < 8 && !gs; ++s)
+			if (StageWrapMask(s))
+				gs = m_ffGSWrap;
+	}
+	if (legacyVS)
+	{
+		if (gs)
+			LogOnce("draw.gs.legacyvs", "a point list or D3DRS_WRAPn with a ported D3D8 vertex shader is drawn without point sizes / wrapping");
+		if (m_renderStates[D3DRS_CLIPPLANEENABLE] & 0xFF)
+			LogOnce("draw.clip.legacyvs", "user clip planes with a ported D3D8 vertex shader are ignored");
+		gs = nullptr;
+	}
+	else if ((m_renderStates[D3DRS_CLIPPLANEENABLE] & 0xFF) && (fvf & D3DFVF_POSITION_MASK) != D3DFVF_XYZRHW)
+	{
+		++m_clipPlaneDraws;
+	}
+	if (gs == m_ffGSPoint && gs)
+		++m_pointDraws;
+	else if (gs)
+		++m_wrapDraws;
+	if (!m_bound.valid || m_bound.gs != gs)
+	{
+		m_context->GSSetShader(gs, nullptr, 0);
+		m_bound.gs = gs;
+	}
 	SetTopology(Topology(type));
 
 	D3D11_VIEWPORT vp;
@@ -1319,8 +1498,8 @@ bool NativeDevice8::PrepareDraw(D3DPRIMITIVETYPE type, UINT primitiveCount)
 	ApplyVertexConstants(legacyVS ? (DWORD)D3DFVF_XYZ : fvf);
 	if (legacyVS)
 		UploadLegacyConstants(true);
-	ApplyOutputState();
-	ApplyPixelState(legacyPS ? (int)legacyPS->entry->textures : -1);
+	ApplyOutputState(type == D3DPT_POINTLIST);
+	ApplyPixelState(legacyPS ? (int)legacyPS->entry->textures : -1, gs == m_ffGSPoint && gs && m_renderStates[D3DRS_POINTSPRITEENABLE]);
 	if (legacyPS)
 		UploadLegacyConstants(false);
 	m_bound.valid = true;

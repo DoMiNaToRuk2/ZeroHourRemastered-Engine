@@ -26,6 +26,7 @@ struct FFLight
 #define VSF_COLORVERTEX 32u
 #define VSF_HAS_DIFFUSE 64u
 #define VSF_HAS_SPECULAR 128u
+#define VSF_HAS_PSIZE 256u
 
 cbuffer FFVSConstants : register(b0)
 {
@@ -47,6 +48,12 @@ cbuffer FFVSConstants : register(b0)
 	FFLight g_lights[10];	// D3DCAPS8.MaxActiveLights of the oracle device
 	float4 g_fogParams;	// fog start, end, density, 1 / (end - start)
 	uint4 g_fogVS;	// x: vertex fog formula (0: none, the factor is the specular alpha; 1 EXP, 2 EXP2, 3 LINEAR), y: range fog
+	// M7
+	float4 g_clipPlanes[8];	// user clip planes in view space (D3D8 fixed function: given in world space); enabled ones only
+	float4 g_pointParams;	// D3DRS_POINTSIZE, POINTSIZE_MIN, POINTSIZE_MAX (and D3DCAPS8.MaxPointSize), viewport height
+	float4 g_pointScale;	// D3DRS_POINTSCALE_A, B, C
+	uint4 g_pointFlags;	// x: POINTSCALEENABLE, y: POINTSPRITEENABLE, z: clip plane mask (D3DRS_CLIPPLANEENABLE)
+	uint4 g_wrap[2];	// per stage: D3DRS_WRAPn of the stage's texture coordinate set (D3DWRAPCOORD_0..3 = u, v, w, q)
 };
 
 struct VSInput
@@ -63,6 +70,7 @@ struct VSInput
 	float4 tc5 : TEXCOORD5;
 	float4 tc6 : TEXCOORD6;
 	float4 tc7 : TEXCOORD7;
+	float4 psize : PSIZE;	// D3DFVF_PSIZE (x); 0 when the FVF has none
 };
 
 struct PSInput
@@ -72,8 +80,19 @@ struct PSInput
 	float4 specular : COLOR1;
 	nointerpolation float4 diffuseFlat : COLOR2;	// D3DSHADE_FLAT: the first vertex, as in D3D8
 	nointerpolation float4 specularFlat : COLOR3;
-	float4 fog : FOGCOORD;	// x: vertex fog factor (1 = no fog), y: eye depth (clip w, or 1 / rhw) for pixel fog
+	float4 fog : FOGCOORD;	// x: vertex fog factor (1 = no fog), y: eye depth (clip w, or 1 / rhw) for pixel fog;
+	                      	// M7: z point size in pixels and w 1 for pre-transformed vertices (read by gs_point only)
 	float4 tc[8] : TEXCOORD0;
+};
+
+// What the fixed-function vertex shader writes: the pixel shader's inputs, then (M7) the user clip distances. The extra
+// elements follow the pixel shader's, so every pixel shader (fixed function and the legacy ports) still matches the
+// vertex shader's output signature (shader model 4 allows 16 outputs: 13 + 2).
+struct VSOutput
+{
+	PSInput ps;
+	float4 clip0 : SV_ClipDistance0;	// user clip planes 0..3 (1 when disabled)
+	float4 clip1 : SV_ClipDistance1;	// planes 4..7
 };
 
 // D3DFOGMODE: 1 EXP, 2 EXP2, 3 LINEAR (Direct3D 8 fog formulas). params: start, end, density, 1 / (end - start).
@@ -117,7 +136,7 @@ float4 ExpandTexCoord(float4 raw, uint dims)
 	return float4(0.0, 0.0, 0.0, 0.0);
 }
 
-PSInput vs_main(VSInput input)
+VSOutput vs_main(VSInput input)
 {
 	PSInput o;
 	const uint flags = g_vsFlags.x;
@@ -280,7 +299,113 @@ PSInput vs_main(VSInput input)
 			c = mul(c, g_texMatrix[s]);
 		o.tc[s] = c;
 	}
-	return o;
+
+	VSOutput r;
+	r.ps = o;
+
+	// Point size (M7, measured in the self-test): D3DRS_POINTSIZE or the vertex's D3DFVF_PSIZE; with POINTSCALEENABLE and
+	// untransformed vertices it is viewport height * size * sqrt(1 / (A + B d + C d^2)) with d the camera-space distance;
+	// then clamped to POINTSIZE_MIN .. POINTSIZE_MAX (and D3DCAPS8.MaxPointSize). Pre-transformed points are never scaled.
+	const bool rhw = (flags & VSF_RHW) != 0;
+	float size = (flags & VSF_HAS_PSIZE) != 0 ? input.psize.x : g_pointParams.x;
+	if (g_pointFlags.x != 0u && !rhw)
+	{
+		const float d = length(viewPos);
+		const float q = g_pointScale.x + g_pointScale.y * d + g_pointScale.z * d * d;
+		size = q > 0.0 ? g_pointParams.w * size * sqrt(1.0 / q) : g_pointParams.z;
+	}
+	size = clamp(size, g_pointParams.y, g_pointParams.z);
+	r.ps.fog.z = size;
+	r.ps.fog.w = rhw ? 1.0 : 0.0;
+
+	// User clip planes (D3DRS_CLIPPLANEENABLE): fixed-function planes are in world space (here moved to view space);
+	// D3D8 does not clip pre-transformed vertices with them, and D3DRS_CLIPPING = FALSE does not turn them off.
+	float dist[8];
+	const uint planes = rhw ? 0u : g_pointFlags.z;
+	[unroll] for (uint p = 0; p < 8; ++p)
+		dist[p] = (planes & (1u << p)) != 0 ? dot(float4(viewPos, 1.0), g_clipPlanes[p]) : 1.0;
+	r.clip0 = float4(dist[0], dist[1], dist[2], dist[3]);
+	r.clip1 = float4(dist[4], dist[5], dist[6], dist[7]);
+	return r;
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Geometry shaders (M7): point sprites / point sizes, and D3DRS_WRAPn. Bound only for the draws that need them.
+
+uint StageWrap(uint s)
+{
+	const uint4 w = g_wrap[s >> 2];
+	const uint i = s & 3u;
+	return i == 0u ? w.x : (i == 1u ? w.y : (i == 2u ? w.z : w.w));
+}
+
+// D3D8 draws a point of size s as the screen-aligned square [x - s/2, x + s/2] x [y - s/2, y + s/2] around the vertex
+// (with the D3D9 pixel centres; measured: the same coverage as a quad with the top-left rule), whether point sprites
+// are on or not. With D3DRS_POINTSPRITEENABLE every stage's coordinates run from (0, 0) at the top left to (1, 1) at the
+// bottom right; otherwise the whole square has the vertex's values. A point is not culled by its centre: the parts
+// inside the viewport are drawn.
+[maxvertexcount(4)]
+void gs_point(point VSOutput input[1], inout TriangleStream<VSOutput> stream)
+{
+	VSOutput v = input[0];
+	const float size = v.ps.fog.z;
+	const float4 p = v.ps.position;
+	// half the size in clip space: (size / 2) pixels * (2 / viewport size) * w
+	const float hx = size * 0.5 * g_rhwScale.x * p.w;
+	const float hy = size * 0.5 * g_rhwScale.y * p.w;	// g_rhwScale.y is negative: +hy moves down
+	// Point sprites: the pixel shader computes each stage's coordinates from its pixel position (StageCoord), as the
+	// D3D8 driver does: interpolating 0..1 across the quad is not exact where a coordinate falls on a texel edge (a size
+	// 5 sprite's centre pixel must sample u = 0.5 exactly). The top-left corner of the square in D3D11 pixel
+	// coordinates: the centre is X + (ndc.x + 1) * W / 2, Y + (1 - ndc.y) * H / 2 (the half-pixel offset is in p).
+	float4 sprite = float4(0.0, 0.0, 0.0, 0.0);
+	if (g_pointFlags.y != 0u && p.w != 0.0)
+	{
+		const float cx = g_rhwScale.z + (p.x / p.w + 1.0) / g_rhwScale.x;
+		const float cy = g_rhwScale.w + (p.y / p.w - 1.0) / g_rhwScale.y;
+		sprite = float4(cx - 0.5 * size, cy - 0.5 * size, size, 1.0);
+	}
+	[unroll] for (uint c = 0; c < 4; ++c)
+	{
+		const float sx = (c & 1u) != 0 ? 1.0 : -1.0;
+		const float sy = (c & 2u) != 0 ? 1.0 : -1.0;
+		VSOutput o = v;
+		o.ps.position = float4(p.x + sx * hx, p.y + sy * hy, p.z, p.w);
+		if (v.ps.fog.w != 0.0)
+			o.ps.position.z = clamp(p.z, 0.0, p.w);	// pre-transformed points are drawn whatever their z (measured)
+		if (sprite.w != 0.0)
+			o.ps.diffuseFlat = sprite;	// PSF_SPRITE: the pixel shader reads the square from here (a point has one colour)
+		stream.Append(o);
+	}
+}
+
+// D3DRS_WRAPn: wrapped coordinates are interpolated the short way round a circle of circumference 1. Measured on D3D8
+// (self-test wrap cases): a wrapped component of the second and third vertex that differs from the first vertex's by
+// 0.5 or more is moved by exactly 1 towards it, once (0.75 -> 0.25 becomes 0.75 -> 1.25, and 1.75 -> 0.25 becomes
+// 1.75 -> 1.25, not 1.75 -> 2.25).
+[maxvertexcount(3)]
+void gs_wrap(triangle VSOutput input[3], inout TriangleStream<VSOutput> stream)
+{
+	VSOutput v[3];
+	v[0] = input[0];
+	v[1] = input[1];
+	v[2] = input[2];
+	[unroll] for (uint s = 0; s < 8; ++s)
+	{
+		const uint w = StageWrap(s);
+		if (w != 0u)
+		{
+			[unroll] for (uint k = 1; k < 3; ++k)
+			{
+				const float4 d = v[k].ps.tc[s] - v[0].ps.tc[s];
+				const float4 shift = (float4)(d >= 0.5) - (float4)(d <= -0.5);
+				const float4 mask = float4((w & 1u) != 0 ? 1.0 : 0.0, (w & 2u) != 0 ? 1.0 : 0.0, (w & 4u) != 0 ? 1.0 : 0.0, (w & 8u) != 0 ? 1.0 : 0.0);
+				v[k].ps.tc[s] -= shift * mask;
+			}
+		}
+	}
+	stream.Append(v[0]);
+	stream.Append(v[1]);
+	stream.Append(v[2]);
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -289,6 +414,7 @@ PSInput vs_main(VSInput input)
 // g_psFlags.w
 #define PSF_SPECULAR_ADD 1u
 #define PSF_FLAT 2u
+#define PSF_SPRITE 4u	// M7: a point list with D3DRS_POINTSPRITEENABLE; diffuseFlat holds the square (gs_point)
 
 // g_stage[s].y: what is bound to the stage
 #define STAGE_NONE 0u
@@ -421,6 +547,10 @@ float4 FinishPixel(float4 current, PSInput input);
 // transformed component).
 float3 StageCoord(uint i, PSInput input)
 {
+	// M7 point sprites (D3DRS_POINTSPRITEENABLE): every stage gets (0, 0) at the top left of the square to (1, 1) at the
+	// bottom right, computed from the pixel centre like the D3D8 driver does
+	if ((g_psFlags.w & PSF_SPRITE) != 0)
+		return float3((input.position.xy - input.diffuseFlat.xy) / input.diffuseFlat.z, 0.0);
 	float3 c = input.tc[i].xyz;
 	const uint projected = g_stage[i].z;
 	if (projected != 0u)
@@ -433,7 +563,7 @@ float3 StageCoord(uint i, PSInput input)
 
 float4 ps_main(PSInput input) : SV_Target
 {
-	const bool flat = (g_psFlags.w & PSF_FLAT) != 0;
+	const bool flat = (g_psFlags.w & (PSF_FLAT | PSF_SPRITE)) == PSF_FLAT;
 	const float4 diffuse = flat ? input.diffuseFlat : input.diffuse;
 	const float4 specular = flat ? input.specularFlat : input.specular;
 

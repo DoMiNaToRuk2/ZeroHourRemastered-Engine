@@ -52,6 +52,9 @@ d3d8on11_shader(shaders/selftest.hlsl vs_main vs_4_0 selftest_vs)
 d3d8on11_shader(shaders/selftest.hlsl ps_main ps_4_0 selftest_ps)
 d3d8on11_shader(shaders/ff.hlsl vs_main vs_4_0 ff_vs)
 d3d8on11_shader(shaders/ff.hlsl ps_main ps_4_0 ff_ps)
+# M7: point sizes / point sprites and D3DRS_WRAPn
+d3d8on11_shader(shaders/ff.hlsl gs_point gs_4_0 ff_gs_point)
+d3d8on11_shader(shaders/ff.hlsl gs_wrap gs_4_0 ff_gs_wrap)
 # Ports of the game's D3D8 shaders (legacy shader registry, d3d8on11_legacy.cpp)
 foreach(entry ps_terrain ps_terrainnoise ps_terrainnoise2 ps_roadnoise2 ps_fterrain ps_fterrain0 ps_fterrainnoise ps_fterrainnoise2
         ps_trees ps_water_63222F72 ps_water_BD029646 ps_water_DFFC98B0)

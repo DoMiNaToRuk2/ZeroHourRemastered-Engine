@@ -107,6 +107,11 @@ const DWORD MAX_LIGHT_INDEX = 10;
 // below MSAA_GRID_MIN_WITHIN2_PCT still fails instead of passing as a known difference.
 const char* const MSAA_GRID_NOTE = "multisampled back buffer: interior grid edges; strict only with AntiAliasing = 0";
 const int MSAA_GRID_MAX_DIFF = 12;
+// M7: cases whose primitive edges pass through pixel centres (points, clip planes, wrapped triangles) or whose result depends
+// on per-sample depth (the ZBIAS slope cases). On a multisampled back buffer the edge pixels are partly covered, so they are
+// only compared strictly with AntiAliasing = 0; with MSAA they must still have MSAA_EDGE_MIN_WITHIN2_PCT within 2.
+const char* const MSAA_EDGE_NOTE = "multisampled back buffer: partly covered edge pixels and per-sample depth; strict only with AntiAliasing = 0";
+const double MSAA_EDGE_MIN_WITHIN2_PCT = 60.0;
 const double MSAA_GRID_MIN_WITHIN2_PCT = 95.0;
 
 void Identity(D3DMATRIX& m)
@@ -161,9 +166,22 @@ private:
 	/// 1 without specular colour, 2 without diffuse colour.
 	void Points3D(int fvfVariant = 0);
 	/// knownDifference: a measured, documented difference from D3D8; reported but not counted as a failure.
-	void Case(const std::string& name, UINT w, UINT h, const std::function<void()>& setup, const char* knownDifference = nullptr);
+	/// analyse: called with the captured pixels (M7: writes drawinfo.* lines, such as the measured ZBIAS offset).
+	void Case(const std::string& name, UINT w, UINT h, const std::function<void()>& setup, const char* knownDifference = nullptr,
+		const std::function<void(const std::vector<DWORD>&)>& analyse = nullptr);
 	bool Capture(UINT w, UINT h, const std::function<void()>& setup, std::vector<DWORD>& pixels, std::string& error);
 	void Compare(const std::string& name, UINT w, UINT h, const std::vector<DWORD>& pixels, const char* knownDifference);
+
+	// M7: stencil, ZBIAS, COLORWRITEENABLE, clip planes, point sprites, WRAPn (d3d8on11_selftest_draw.cpp, RunM7)
+	struct ColorRect { float x0, y0, x1, y1, zTop, zBottom; DWORD color; };
+	void RunM7(const D3DCAPS8& caps);
+	/// Pre-transformed rectangles covering pixels [x0, x1) x [y0, y1), colour from the diffuse (stage 0 SELECTARG1).
+	void DrawRects(const std::vector<ColorRect>& rects);
+	/// Writes the 8-bit stencil value of every pixel of w x h into the red channel (additive blend of one pass per
+	/// bit, STENCILFUNC EQUAL with STENCILMASK = STENCILREF = the bit) on a target cleared to black.
+	void ReadStencil(UINT w, UINT h);
+	void PerspectiveProjection();
+	bool m_depth = false;	///< D3D8: the case's render target gets a D24S8 depth/stencil surface; both renderers clear it
 
 	IDirect3DDevice8* m_dev;
 	bool m_native;
@@ -284,6 +302,14 @@ void DrawTests::Reset()
 		{ D3DRS_FILLMODE, D3DFILL_SOLID }, { D3DRS_SHADEMODE, D3DSHADE_GOURAUD }, { D3DRS_CLIPPING, TRUE }, { D3DRS_TEXTUREFACTOR, TFACTOR },
 		{ D3DRS_NORMALIZENORMALS, FALSE }, { D3DRS_LOCALVIEWER, FALSE }, { D3DRS_COLORVERTEX, TRUE }, { D3DRS_ZBIAS, 0 }, { D3DRS_WRAP0, 0 },
 		{ D3DRS_WRAP1, 0 },
+		// M7 (the D3D8 defaults)
+		{ D3DRS_ZFUNC, D3DCMP_LESSEQUAL }, { D3DRS_STENCILFUNC, D3DCMP_ALWAYS }, { D3DRS_STENCILFAIL, D3DSTENCILOP_KEEP },
+		{ D3DRS_STENCILZFAIL, D3DSTENCILOP_KEEP }, { D3DRS_STENCILPASS, D3DSTENCILOP_KEEP }, { D3DRS_STENCILREF, 0 },
+		{ D3DRS_STENCILMASK, 0xFFFFFFFF }, { D3DRS_STENCILWRITEMASK, 0xFFFFFFFF }, { D3DRS_CLIPPLANEENABLE, 0 },
+		{ D3DRS_POINTSPRITEENABLE, FALSE }, { D3DRS_POINTSCALEENABLE, FALSE }, { D3DRS_POINTSIZE, FloatBits(1.0f) },
+		{ D3DRS_POINTSIZE_MIN, FloatBits(0.0f) }, { D3DRS_POINTSIZE_MAX, FloatBits(64.0f) }, { D3DRS_POINTSCALE_A, FloatBits(1.0f) },
+		{ D3DRS_POINTSCALE_B, FloatBits(0.0f) }, { D3DRS_POINTSCALE_C, FloatBits(0.0f) }, { D3DRS_WRAP2, 0 }, { D3DRS_WRAP3, 0 },
+		{ D3DRS_WRAP4, 0 }, { D3DRS_WRAP5, 0 }, { D3DRS_WRAP6, 0 }, { D3DRS_WRAP7, 0 },
 	};
 	for (const auto& s : rs)
 		RS((D3DRENDERSTATETYPE)s[0], s[1]);
@@ -543,6 +569,7 @@ void DrawTests::Quad3D()
 bool DrawTests::Capture(UINT w, UINT h, const std::function<void()>& setup, std::vector<DWORD>& pixels, std::string& error)
 {
 	IDirect3DSurface8* rt = nullptr;
+	IDirect3DSurface8* ds = nullptr;
 	IDirect3DSurface8* oldRT = nullptr;
 	IDirect3DSurface8* oldDS = nullptr;
 	if (!m_native)
@@ -552,15 +579,36 @@ bool DrawTests::Capture(UINT w, UINT h, const std::function<void()>& setup, std:
 			error = "CreateRenderTarget failed";
 			return false;
 		}
+		if (m_depth && FAILED(m_dev->CreateDepthStencilSurface(w, h, D3DFMT_D24S8, D3DMULTISAMPLE_NONE, &ds)))
+		{
+			Release(rt);
+			error = "CreateDepthStencilSurface failed";
+			return false;
+		}
 		m_dev->GetRenderTarget(&oldRT);
 		if (FAILED(m_dev->GetDepthStencilSurface(&oldDS)))
 			oldDS = nullptr;
-		m_dev->SetRenderTarget(rt, nullptr);
+		m_dev->SetRenderTarget(rt, ds);
+	}
+	else if (m_depth)
+	{
+		// d3d11native draws into the back buffer with its automatic D24S8 surface: clear all of it (the viewport of a
+		// depth clear must cover the target there, gap G18)
+		IDirect3DSurface8* bb = nullptr;
+		D3DSURFACE_DESC desc = {};
+		if (SUCCEEDED(m_dev->GetBackBuffer(0, D3DBACKBUFFER_TYPE_MONO, &bb)))
+		{
+			bb->GetDesc(&desc);
+			bb->Release();
+		}
+		const D3DVIEWPORT8 full = { 0, 0, desc.Width, desc.Height, 0.0f, 1.0f };
+		m_dev->SetViewport(&full);
+		m_dev->Clear(0, nullptr, D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL, 0, 1.0f, 0);
 	}
 	const D3DVIEWPORT8 vp = { 0, 0, w, h, 0.0f, 1.0f };
 	m_dev->SetViewport(&vp);
 	Reset();
-	m_dev->Clear(0, nullptr, D3DCLEAR_TARGET, CLEAR_COLOR, 1.0f, 0);
+	m_dev->Clear(0, nullptr, D3DCLEAR_TARGET | (m_depth && !m_native ? D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL : 0), CLEAR_COLOR, 1.0f, 0);
 	m_dev->BeginScene();
 	setup();
 	m_dev->EndScene();
@@ -585,6 +633,7 @@ bool DrawTests::Capture(UINT w, UINT h, const std::function<void()>& setup, std:
 		m_dev->SetRenderTarget(oldRT, oldDS);
 		Release(oldRT);
 		Release(oldDS);
+		Release(ds);
 		Release(rt);
 	}
 	else
@@ -668,7 +717,8 @@ void DrawTests::Compare(const std::string& name, UINT w, UINT h, const std::vect
 		100.0 * within1 / (count ? count : 1), 100.0 * within2 / (count ? count : 1), maxDiff);
 	const bool pass = count == pixels.size() && within2 == count;
 	const bool withinKnownBound = count == pixels.size()
-		&& (knownDifference != MSAA_GRID_NOTE || (maxDiff <= MSAA_GRID_MAX_DIFF && 100.0 * within2 >= MSAA_GRID_MIN_WITHIN2_PCT * count));
+		&& (knownDifference != MSAA_GRID_NOTE || (maxDiff <= MSAA_GRID_MAX_DIFF && 100.0 * within2 >= MSAA_GRID_MIN_WITHIN2_PCT * count))
+		&& (knownDifference != MSAA_EDGE_NOTE || 100.0 * within2 >= MSAA_EDGE_MIN_WITHIN2_PCT * count);
 	if (pass)
 	{
 		++m_matched;
@@ -686,7 +736,8 @@ void DrawTests::Compare(const std::string& name, UINT w, UINT h, const std::vect
 	}
 }
 
-void DrawTests::Case(const std::string& name, UINT w, UINT h, const std::function<void()>& setup, const char* knownDifference)
+void DrawTests::Case(const std::string& name, UINT w, UINT h, const std::function<void()>& setup, const char* knownDifference,
+	const std::function<void(const std::vector<DWORD>&)>& analyse)
 {
 	++m_cases;
 	std::vector<DWORD> pixels;
@@ -702,6 +753,8 @@ void DrawTests::Case(const std::string& name, UINT w, UINT h, const std::functio
 	for (DWORD p : pixels)
 		value += " " + Hex8(p);
 	Line("draw." + name, value);
+	if (analyse)
+		analyse(pixels);
 	Compare(name, w, h, pixels, knownDifference);
 }
 
@@ -1658,9 +1711,963 @@ void DrawTests::Run()
 		Line("draw.cube", "skipped: no cube texture");
 	}
 
+	RunM7(caps);
+
 	Line("drawtest.cases", std::to_string(m_cases) + (m_haveReference ? ", " + std::to_string(m_matched) + " match D3D8 within 2, " + std::to_string(m_known)
 		+ " known differences, " + std::to_string(m_failed) + " differ" : ""), m_failed != 0);
 	Release(m_d3d);
+}
+
+// ---------------------------------------------------------------------------------------------------
+// M7: stencil, ZBIAS, COLORWRITEENABLE, clip planes, point sprites, WRAPn
+
+namespace
+{
+struct ColorVertexRhw { float x, y, z, rhw; DWORD diffuse; };
+const DWORD COLOR_RHW_FVF = D3DFVF_XYZRHW | D3DFVF_DIFFUSE;
+struct PointRhw { float x, y, z, rhw; DWORD diffuse; float u, v; };
+const DWORD POINT_RHW_FVF = D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_TEX1;
+struct ColorVertex3D { float x, y, z; DWORD diffuse; float u, v; };
+const DWORD COLOR_3D_FVF = D3DFVF_XYZ | D3DFVF_DIFFUSE | D3DFVF_TEX1;
+struct PointSize3D { float x, y, z, size; DWORD diffuse; float u, v; };
+const DWORD POINT_PSIZE_FVF = D3DFVF_XYZ | D3DFVF_PSIZE | D3DFVF_DIFFUSE | D3DFVF_TEX1;
+const double DEPTH_UNIT = 1.0 / 16777216.0;	///< 2^-24, one step of a 24-bit depth buffer
+
+std::string HexName(DWORD v)
+{
+	char buf[12];
+	snprintf(buf, sizeof(buf), "%lX", (unsigned long)v);
+	return buf;
+}
+
+void MatrixRows(D3DMATRIX& m, const float* rows16)
+{
+	memcpy(&m, rows16, sizeof(m));
+}
+}
+
+void DrawTests::PerspectiveProjection()
+{
+	D3DMATRIX proj;
+	memset(&proj, 0, sizeof(proj));
+	const float zn = 1.0f, zf = 100.0f;
+	proj._11 = 1.0f;
+	proj._22 = 1.0f;
+	proj._33 = zf / (zf - zn);
+	proj._34 = 1.0f;
+	proj._43 = -zn * zf / (zf - zn);
+	m_dev->SetTransform(D3DTS_PROJECTION, &proj);
+}
+
+void DrawTests::DrawRects(const std::vector<ColorRect>& rects)
+{
+	if (rects.empty())
+		return;
+	std::vector<ColorVertexRhw> v;
+	v.reserve(rects.size() * 6);
+	for (const ColorRect& r : rects)
+	{
+		// D3D9 pixel centres are at integers, so pixel x covers [x - 0.5, x + 0.5)
+		const float l = r.x0 - 0.5f, t = r.y0 - 0.5f, rr = r.x1 - 0.5f, b = r.y1 - 0.5f;
+		const ColorVertexRhw tl = { l, t, r.zTop, 1.0f, r.color }, tr = { rr, t, r.zTop, 1.0f, r.color };
+		const ColorVertexRhw bl = { l, b, r.zBottom, 1.0f, r.color }, br = { rr, b, r.zBottom, 1.0f, r.color };
+		v.push_back(tl);
+		v.push_back(tr);
+		v.push_back(bl);
+		v.push_back(bl);
+		v.push_back(tr);
+		v.push_back(br);
+	}
+	m_dev->SetVertexShader(COLOR_RHW_FVF);
+	m_dev->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)rects.size() * 2, v.data(), sizeof(ColorVertexRhw));
+}
+
+void DrawTests::ReadStencil(UINT w, UINT h)
+{
+	Stage(0, D3DTOP_SELECTARG1, D3DTA_DIFFUSE, D3DTA_DIFFUSE, D3DTOP_SELECTARG1, D3DTA_DIFFUSE, D3DTA_DIFFUSE);
+	RS(D3DRS_ZENABLE, D3DZB_FALSE);
+	RS(D3DRS_ZWRITEENABLE, FALSE);
+	RS(D3DRS_COLORWRITEENABLE, 0xF);
+	RS(D3DRS_ALPHABLENDENABLE, TRUE);
+	RS(D3DRS_SRCBLEND, D3DBLEND_ONE);
+	RS(D3DRS_DESTBLEND, D3DBLEND_ONE);
+	RS(D3DRS_BLENDOP, D3DBLENDOP_ADD);
+	RS(D3DRS_STENCILENABLE, TRUE);
+	RS(D3DRS_STENCILFUNC, D3DCMP_EQUAL);
+	RS(D3DRS_STENCILFAIL, D3DSTENCILOP_KEEP);
+	RS(D3DRS_STENCILZFAIL, D3DSTENCILOP_KEEP);
+	RS(D3DRS_STENCILPASS, D3DSTENCILOP_KEEP);
+	RS(D3DRS_STENCILWRITEMASK, 0);
+	for (DWORD b = 0; b < 8; ++b)
+	{
+		RS(D3DRS_STENCILMASK, 1u << b);
+		RS(D3DRS_STENCILREF, 1u << b);
+		DrawRects({ { 0.0f, 0.0f, (float)w, (float)h, 0.5f, 0.5f, (1u << b) << 16 } });
+	}
+	RS(D3DRS_STENCILENABLE, FALSE);
+	RS(D3DRS_ALPHABLENDENABLE, FALSE);
+}
+
+void DrawTests::RunM7(const D3DCAPS8& caps)
+{
+	const char* edgeMsaa = m_backBufferMsaa ? MSAA_EDGE_NOTE : nullptr;
+	auto diffuseOnly = [&]()
+	{
+		Stage(0, D3DTOP_SELECTARG1, D3DTA_DIFFUSE, D3DTA_DIFFUSE, D3DTOP_SELECTARG1, D3DTA_DIFFUSE, D3DTA_DIFFUSE);
+	};
+	auto setTransform = [&](D3DTRANSFORMSTATETYPE t, const float* rows16)
+	{
+		D3DMATRIX m;
+		MatrixRows(m, rows16);
+		m_dev->SetTransform(t, &m);
+	};
+
+	// --- ZBIAS (G12). D3D8 has only an integer bias (0..16); the game uses 7 and 8 (decals, water tracks, scene
+	// passes). Measured on D3D8: a reference rectangle at depth z0 is written, then 1-pixel rectangles at z0 + k * 4^row
+	// units of 2^-24 are drawn with the bias and LESSEQUAL; the passing columns of each row give the offset.
+	m_depth = true;
+	if (!(caps.RasterCaps & D3DPRASTERCAPS_ZBIAS))
+	{
+		Line("draw.zbias", "skipped: no D3DPRASTERCAPS_ZBIAS");
+	}
+	else
+	{
+		auto zbiasCase = [&](DWORD bias, float z0)
+		{
+			char name[48];
+			snprintf(name, sizeof(name), "zbias_%lu_z%02d", (unsigned long)bias, (int)(z0 * 100.0f + 0.5f));
+			const std::string caseName = name;
+			Case(caseName, 256, 8, [&]()
+			{
+				diffuseOnly();
+				RS(D3DRS_ZENABLE, D3DZB_TRUE);
+				RS(D3DRS_ZWRITEENABLE, TRUE);
+				RS(D3DRS_ZFUNC, D3DCMP_ALWAYS);
+				DrawRects({ { 0.0f, 0.0f, 256.0f, 8.0f, z0, z0, 0xFF202020 } });
+				RS(D3DRS_ZWRITEENABLE, FALSE);
+				RS(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
+				RS(D3DRS_ZBIAS, bias);
+				std::vector<ColorRect> rects;
+				for (UINT r = 0; r < 8; ++r)
+				{
+					const double scale = (double)(1u << (2 * r)) * DEPTH_UNIT;
+					for (UINT k = 0; k < 256; ++k)
+					{
+						const double z = z0 + k * scale;
+						if (z > 0.999)
+							break;
+						rects.push_back({ (float)k, (float)r, (float)(k + 1), (float)(r + 1), (float)z, (float)z, 0xFFFFFFFF });
+					}
+				}
+				DrawRects(rects);
+			}, nullptr, [&](const std::vector<DWORD>& px)
+			{
+				std::string rows;
+				std::string estimate;
+				for (UINT r = 0; r < 8; ++r)
+				{
+					UINT n = 0;
+					while (n < 256 && (px[r * 256 + n] & 0x00FFFFFF) == 0x00FFFFFF)
+						++n;
+					rows += " " + std::to_string(n);
+					if (estimate.empty() && n < 256)
+					{
+						const double s = (double)(1u << (2 * r));
+						char buf[96];
+						if (n == 0)
+							snprintf(buf, sizeof(buf), "; offset < 0 (even k = 0 fails)");
+						else
+							snprintf(buf, sizeof(buf), "; offset in [%.0f, %.0f) units of 2^-24", (n - 1) * s, n * s);
+						estimate = buf;
+					}
+				}
+				Line("drawinfo." + caseName, "passing columns per row (row r steps 4^r units):" + rows + estimate);
+			});
+		};
+		zbiasCase(0, 0.5f);
+		zbiasCase(1, 0.5f);
+		zbiasCase(7, 0.5f);
+		zbiasCase(8, 0.5f);
+		zbiasCase(16, 0.5f);
+		zbiasCase(8, 0.1f);
+		zbiasCase(8, 0.9f);
+
+		// Slope: each pixel of a row is a 1x1 rectangle whose depth changes by slope[row] per pixel (in y, in x, or in
+		// both), the reference and the biased rectangles alike; columns step geometrically (1.06^k units). A slope-scaled
+		// bias moves the boundary on the steep rows.
+		auto gradRects = [&](std::vector<ColorVertexRhw>& v, float x, float y, double z, float gx, float gy, DWORD color)
+		{
+			auto at = [&](float dx, float dy) { return ColorVertexRhw{ x + dx, y + dy, (float)(z + gx * dx + gy * dy), 1.0f, color }; };
+			// pixel (x, y) covers [x - 0.5, x + 0.5)
+			const ColorVertexRhw tl = at(-0.5f, -0.5f), tr = at(0.5f, -0.5f), bl = at(-0.5f, 0.5f), br = at(0.5f, 0.5f);
+			v.push_back(tl); v.push_back(tr); v.push_back(bl);
+			v.push_back(bl); v.push_back(tr); v.push_back(br);
+		};
+		auto zbiasSlopeCase = [&](DWORD bias, int mode)
+		{
+			static const char* const modes[3] = { "", "_x", "_xy" };
+			const std::string caseName = "zbias_slope_" + std::to_string(bias) + modes[mode];
+			static const float slopes[8] = { 0.0f, 1e-5f, 1e-4f, 1e-3f, 3e-3f, 1e-2f, 3e-2f, 1e-1f };
+			auto delta = [](UINT k) { return k == 0 ? 0.0 : DEPTH_UNIT * pow(1.06, (double)(k - 1)); };
+			Case(caseName, 256, 8, [&]()
+			{
+				diffuseOnly();
+				RS(D3DRS_ZENABLE, D3DZB_TRUE);
+				RS(D3DRS_ZWRITEENABLE, TRUE);
+				RS(D3DRS_ZFUNC, D3DCMP_ALWAYS);
+				const double zc = 0.5;
+				std::vector<ColorVertexRhw> ref, biased;
+				for (UINT r = 0; r < 8; ++r)
+				{
+					const float gx = mode >= 1 ? slopes[r] : 0.0f, gy = mode != 1 ? slopes[r] : 0.0f;
+					for (UINT k = 0; k < 256; ++k)
+					{
+						gradRects(ref, (float)k, (float)r, zc, gx, gy, 0xFF202020);
+						const double z = zc + delta(k);
+						if (z + slopes[r] <= 0.999)
+							gradRects(biased, (float)k, (float)r, z, gx, gy, 0xFFFFFFFF);
+					}
+				}
+				m_dev->SetVertexShader(COLOR_RHW_FVF);
+				m_dev->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)ref.size() / 3, ref.data(), sizeof(ColorVertexRhw));
+				RS(D3DRS_ZWRITEENABLE, FALSE);
+				RS(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
+				RS(D3DRS_ZBIAS, bias);
+				m_dev->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)biased.size() / 3, biased.data(), sizeof(ColorVertexRhw));
+			}, edgeMsaa, [&](const std::vector<DWORD>& px)
+			{
+				std::string rows;
+				for (UINT r = 0; r < 8; ++r)
+				{
+					UINT n = 0;
+					while (n < 256 && (px[r * 256 + n] & 0x00FFFFFF) == 0x00FFFFFF)
+						++n;
+					char buf[64];
+					if (n == 0)
+						snprintf(buf, sizeof(buf), " [%g: <0]", slopes[r]);
+					else
+						snprintf(buf, sizeof(buf), " [%g: %.0f..%.0f]", slopes[r], delta(n - 1) / DEPTH_UNIT, delta(n) / DEPTH_UNIT);
+					rows += buf;
+				}
+				Line("drawinfo." + caseName, "per-pixel slope: offset range in units of 2^-24:" + rows);
+			});
+		};
+		zbiasSlopeCase(0, 0);
+		zbiasSlopeCase(1, 0);
+		zbiasSlopeCase(4, 0);
+		zbiasSlopeCase(8, 0);
+		zbiasSlopeCase(16, 0);
+		zbiasSlopeCase(8, 1);
+		zbiasSlopeCase(8, 2);
+
+		// Decals: the same plane drawn twice, the second time with the bias (what the game does for decals and the
+		// scene's ZBIAS 7 / 8 passes). With LESS a working bias makes every pixel of the second plane pass.
+		auto plane = [&](DWORD color, float zBase, float tilt, float yMin, float yMax, float xHalf)
+		{
+			const ColorVertex3D q[4] =
+			{
+				{ -xHalf, yMax, zBase + tilt * yMax, color, 0.0f, 0.0f }, { xHalf, yMax, zBase + tilt * yMax, color, 1.0f, 0.0f },
+				{ -xHalf, yMin, zBase + tilt * yMin, color, 0.0f, 1.0f }, { xHalf, yMin, zBase + tilt * yMin, color, 1.0f, 1.0f },
+			};
+			m_dev->SetVertexShader(COLOR_3D_FVF);
+			m_dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, q, sizeof(ColorVertex3D));
+		};
+		auto decalCase = [&](const char* name, DWORD bias, DWORD zfunc, bool grazing)
+		{
+			Case(name, 32, 32, [&]()
+			{
+				diffuseOnly();
+				PerspectiveProjection();
+				RS(D3DRS_ZENABLE, D3DZB_TRUE);
+				RS(D3DRS_ZWRITEENABLE, TRUE);
+				RS(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
+				if (grazing)
+					plane(0xFF3060A0, 10.0f, 0.8f, -11.0f, 60.0f, 80.0f);
+				else
+					plane(0xFF3060A0, 6.0f, 0.25f, -11.0f, 11.0f, 12.0f);
+				RS(D3DRS_ZWRITEENABLE, FALSE);
+				RS(D3DRS_ZFUNC, zfunc);
+				RS(D3DRS_ZBIAS, bias);
+				if (grazing)
+					plane(0xFFE0C040, 10.0f, 0.8f, -11.0f, 60.0f, 80.0f);
+				else
+					plane(0xFFE0C040, 6.0f, 0.25f, -11.0f, 11.0f, 12.0f);
+			});
+		};
+		decalCase("zbias_decal_0_lessequal", 0, D3DCMP_LESSEQUAL, false);
+		decalCase("zbias_decal_8_less", 8, D3DCMP_LESS, false);
+		decalCase("zbias_decal_8_less_grazing", 8, D3DCMP_LESS, true);
+		decalCase("zbias_decal_7_lessequal_grazing", 7, D3DCMP_LESSEQUAL, true);
+		decalCase("zbias_decal_1_less_grazing", 1, D3DCMP_LESS, true);
+	}
+
+	// --- Stencil. The shadow volumes use INCR / DECRSAT with GREATEREQUAL and LESSEQUAL tests; the campaign's
+	// occlusion passes use REPLACE with references 0x20..0xC0 and 0x80808080 / 0xFFFFFFFF, masks 0xC0, 0xE0,
+	// 0xFFFFFF1F, 0xFFFFFF3F, the write mask 0x80, and NEVER / EQUAL / LESS (docs\D3D8_COVERAGE.md). Stencil values are
+	// read back as colour with ReadStencil, so every case compares the exact 8-bit values.
+	static const DWORD initVals[6] = { 0x00, 0x01, 0x7F, 0x80, 0xFE, 0xFF };
+	auto setStencilRows = [&](UINT width)
+	{
+		RS(D3DRS_ZENABLE, D3DZB_FALSE);
+		RS(D3DRS_COLORWRITEENABLE, 0);
+		RS(D3DRS_STENCILENABLE, TRUE);
+		RS(D3DRS_STENCILFUNC, D3DCMP_ALWAYS);
+		RS(D3DRS_STENCILFAIL, D3DSTENCILOP_KEEP);
+		RS(D3DRS_STENCILZFAIL, D3DSTENCILOP_KEEP);
+		RS(D3DRS_STENCILPASS, D3DSTENCILOP_REPLACE);
+		RS(D3DRS_STENCILMASK, 0xFFFFFFFF);
+		RS(D3DRS_STENCILWRITEMASK, 0xFFFFFFFF);
+		for (UINT i = 0; i < 6; ++i)
+		{
+			RS(D3DRS_STENCILREF, initVals[i]);
+			DrawRects({ { 0.0f, (float)(4 * i), (float)width, (float)(4 * i + 4), 0.5f, 0.5f, 0 } });
+		}
+	};
+	auto opsCase = [&](const char* name, int where, DWORD ref, DWORD writeMask)
+	{
+		// Columns: the 8 stencil operations; rows: the initial values. where: 0 pass, 1 stencil fail, 2 depth fail
+		Case(name, 32, 24, [&]()
+		{
+			diffuseOnly();
+			m_dev->Clear(0, nullptr, D3DCLEAR_TARGET, 0, 1.0f, 0);
+			setStencilRows(32);
+			RS(D3DRS_STENCILREF, ref);
+			RS(D3DRS_STENCILWRITEMASK, writeMask);
+			if (where == 2)
+			{
+				RS(D3DRS_ZENABLE, D3DZB_TRUE);
+				RS(D3DRS_ZWRITEENABLE, FALSE);
+				RS(D3DRS_ZFUNC, D3DCMP_NEVER);
+			}
+			for (DWORD op = D3DSTENCILOP_KEEP; op <= D3DSTENCILOP_DECR; ++op)
+			{
+				RS(D3DRS_STENCILFUNC, where == 1 ? D3DCMP_NEVER : D3DCMP_ALWAYS);
+				RS(D3DRS_STENCILFAIL, where == 1 ? op : D3DSTENCILOP_KEEP);
+				RS(D3DRS_STENCILZFAIL, where == 2 ? op : D3DSTENCILOP_KEEP);
+				RS(D3DRS_STENCILPASS, where == 0 ? op : D3DSTENCILOP_KEEP);
+				DrawRects({ { (float)((op - 1) * 4), 0.0f, (float)(op * 4), 24.0f, 0.5f, 0.5f, 0 } });
+			}
+			RS(D3DRS_ZENABLE, D3DZB_FALSE);
+			ReadStencil(32, 24);
+		});
+	};
+	opsCase("stencil_ops_pass", 0, 0x5A, 0xFFFFFFFF);
+	opsCase("stencil_ops_fail", 1, 0x5A, 0xFFFFFFFF);
+	opsCase("stencil_ops_zfail", 2, 0x5A, 0xFFFFFFFF);
+	opsCase("stencil_ops_writemask80", 0, 0xFFFFFFFF, 0x80);
+	opsCase("stencil_ops_writemask0F_refC3", 0, 0xC3, 0x0F);
+	opsCase("stencil_ops_ref_wide", 0, 0xFFFFFF5A, 0xFFFFFFFF);
+
+	auto funcsCase = [&](const char* name, DWORD ref, DWORD mask)
+	{
+		// Columns: the 8 compare functions; rows: the initial values. White where the test passes.
+		Case(name, 32, 24, [&]()
+		{
+			diffuseOnly();
+			m_dev->Clear(0, nullptr, D3DCLEAR_TARGET, 0, 1.0f, 0);
+			setStencilRows(32);
+			RS(D3DRS_COLORWRITEENABLE, 0xF);
+			RS(D3DRS_STENCILPASS, D3DSTENCILOP_KEEP);
+			RS(D3DRS_STENCILREF, ref);
+			RS(D3DRS_STENCILMASK, mask);
+			for (DWORD f = D3DCMP_NEVER; f <= D3DCMP_ALWAYS; ++f)
+			{
+				RS(D3DRS_STENCILFUNC, f);
+				DrawRects({ { (float)((f - 1) * 4), 0.0f, (float)(f * 4), 24.0f, 0.5f, 0.5f, 0xFFFFFFFF } });
+			}
+			RS(D3DRS_STENCILENABLE, FALSE);
+		});
+	};
+	funcsCase("stencil_funcs_ref80", 0x80, 0xFFFFFFFF);
+	funcsCase("stencil_funcs_ref80808080_maskC0", 0x80808080, 0xC0);
+	funcsCase("stencil_funcs_ref20_maskE0", 0x20, 0xE0);
+	funcsCase("stencil_funcs_refFFFFFFFF_maskFFFFFF1F", 0xFFFFFFFF, 0xFFFFFF1F);
+	funcsCase("stencil_funcs_refA0_maskFFFFFF3F", 0xA0, 0xFFFFFF3F);
+	funcsCase("stencil_funcs_ref40_mask0", 0x40, 0);
+
+	Case("stencil_clear", 16, 16, [&]()
+	{
+		diffuseOnly();
+		m_dev->Clear(0, nullptr, D3DCLEAR_TARGET, 0, 1.0f, 0);
+		if (m_native)
+		{
+			// the native back buffer's depth clear must cover the whole target (G18)
+			IDirect3DSurface8* bb = nullptr;
+			D3DSURFACE_DESC desc = {};
+			if (SUCCEEDED(m_dev->GetBackBuffer(0, D3DBACKBUFFER_TYPE_MONO, &bb)))
+			{
+				bb->GetDesc(&desc);
+				bb->Release();
+			}
+			const D3DVIEWPORT8 full = { 0, 0, desc.Width, desc.Height, 0.0f, 1.0f };
+			m_dev->SetViewport(&full);
+			m_dev->Clear(0, nullptr, D3DCLEAR_STENCIL, 0, 1.0f, 0x1A5);
+			const D3DVIEWPORT8 vp = { 0, 0, 16, 16, 0.0f, 1.0f };
+			m_dev->SetViewport(&vp);
+		}
+		else
+		{
+			m_dev->Clear(0, nullptr, D3DCLEAR_STENCIL, 0, 1.0f, 0x1A5);
+		}
+		ReadStencil(16, 16);
+	});
+
+	// The campaign's occlusion sequence (W3DScene.cpp): player colours REPLACE idx << 3, a NEVER / FAIL REPLACE pass,
+	// the occluder MSB (write mask 0x80, reference 0xFFFFFFFF), then the occluded pass (reference 0x80808080, LESS,
+	// ZFAIL and PASS REPLACE, FAIL ZERO) on top of depth written by the first passes.
+	Case("stencil_occluder_sequence", 32, 32, [&]()
+	{
+		diffuseOnly();
+		m_dev->Clear(0, nullptr, D3DCLEAR_TARGET, 0, 1.0f, 0);
+		RS(D3DRS_ZENABLE, D3DZB_TRUE);
+		RS(D3DRS_ZWRITEENABLE, TRUE);
+		RS(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
+		RS(D3DRS_COLORWRITEENABLE, 0);
+		RS(D3DRS_STENCILENABLE, TRUE);
+		RS(D3DRS_STENCILMASK, 0xFFFFFFFF);
+		RS(D3DRS_STENCILWRITEMASK, 0xFFFFFFFF);
+		RS(D3DRS_STENCILFUNC, D3DCMP_ALWAYS);
+		RS(D3DRS_STENCILZFAIL, D3DSTENCILOP_KEEP);
+		RS(D3DRS_STENCILFAIL, D3DSTENCILOP_KEEP);
+		RS(D3DRS_STENCILPASS, D3DSTENCILOP_REPLACE);
+		for (DWORD idx = 1; idx <= 3; ++idx)
+		{
+			RS(D3DRS_STENCILREF, idx << 3);
+			DrawRects({ { (float)((idx - 1) * 8), 0.0f, (float)(idx * 8), 32.0f, 0.5f, 0.5f, 0 } });
+		}
+		RS(D3DRS_STENCILFUNC, D3DCMP_NEVER);
+		RS(D3DRS_STENCILFAIL, D3DSTENCILOP_REPLACE);
+		RS(D3DRS_STENCILREF, 4u << 3);
+		DrawRects({ { 24.0f, 0.0f, 32.0f, 16.0f, 0.5f, 0.5f, 0 } });
+		RS(D3DRS_STENCILFAIL, D3DSTENCILOP_KEEP);
+		RS(D3DRS_STENCILFUNC, D3DCMP_ALWAYS);
+		RS(D3DRS_STENCILREF, 0xFFFFFFFF);
+		RS(D3DRS_STENCILWRITEMASK, 0x80);
+		DrawRects({ { 0.0f, 8.0f, 32.0f, 24.0f, 0.3f, 0.3f, 0 } });
+		RS(D3DRS_ZWRITEENABLE, FALSE);
+		RS(D3DRS_STENCILREF, 0x80808080);
+		RS(D3DRS_STENCILMASK, 0xF8);
+		RS(D3DRS_STENCILWRITEMASK, 0xFFFFFFFF);
+		RS(D3DRS_STENCILFUNC, D3DCMP_LESS);
+		RS(D3DRS_STENCILZFAIL, D3DSTENCILOP_REPLACE);
+		RS(D3DRS_STENCILPASS, D3DSTENCILOP_REPLACE);
+		RS(D3DRS_STENCILFAIL, D3DSTENCILOP_ZERO);
+		DrawRects({ { 4.0f, 4.0f, 28.0f, 28.0f, 0.4f, 0.4f, 0 } });
+		ReadStencil(32, 32);
+	});
+
+	// A stencil shadow volume as W3DVolumetricShadow draws it: a box crossing a plane, CULL CW pass INCR and CULL CCW
+	// pass DECRSAT (GREATEREQUAL 0x80808080 with a mask, colour writes off, LESSEQUAL depth without writes), then a
+	// full-screen darkening quad where the stencil is >= 1 (LESSEQUAL 1, DESTCOLOR / ZERO). Edges are diagonal, so
+	// with a multisampled back buffer this is a bounded known difference.
+	Case("stencil_shadow_volume", 32, 32, [&]()
+	{
+		diffuseOnly();
+		PerspectiveProjection();
+		RS(D3DRS_ZENABLE, D3DZB_TRUE);
+		RS(D3DRS_ZWRITEENABLE, TRUE);
+		RS(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
+		const ColorVertex3D ground[4] =
+		{
+			{ -12.0f, 11.0f, 6.0f + 0.25f * 11.0f, DIFFUSE[0], 0, 0 }, { 12.0f, 11.0f, 6.0f + 0.25f * 11.0f, DIFFUSE[1], 1, 0 },
+			{ -12.0f, -11.0f, 6.0f - 0.25f * 11.0f, DIFFUSE[2], 0, 1 }, { 12.0f, -11.0f, 6.0f - 0.25f * 11.0f, DIFFUSE[3], 1, 1 },
+		};
+		m_dev->SetVertexShader(COLOR_3D_FVF);
+		m_dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, ground, sizeof(ColorVertex3D));
+
+		// The box: half size 1.6, rotated 30 degrees about y and 20 about x, centred on the plane (world matrix)
+		std::vector<ColorVertex3D> box;
+		const float h = 1.6f;
+		const float faces[6][2][3] = // outward normal, up vector
+		{
+			{ { 0, 0, -1 }, { 0, 1, 0 } }, { { 0, 0, 1 }, { 0, 1, 0 } }, { { -1, 0, 0 }, { 0, 1, 0 } },
+			{ { 1, 0, 0 }, { 0, 1, 0 } }, { { 0, -1, 0 }, { 0, 0, 1 } }, { { 0, 1, 0 }, { 0, 0, 1 } },
+		};
+		for (const auto& f : faces)
+		{
+			const float* n = f[0];
+			const float* v = f[1];
+			// u = cross(v, -n)
+			const float u[3] = { v[1] * -n[2] - v[2] * -n[1], v[2] * -n[0] - v[0] * -n[2], v[0] * -n[1] - v[1] * -n[0] };
+			auto corner = [&](float su, float sv)
+			{
+				ColorVertex3D c;
+				c.x = (n[0] + su * u[0] + sv * v[0]) * h;
+				c.y = (n[1] + su * u[1] + sv * v[1]) * h;
+				c.z = (n[2] + su * u[2] + sv * v[2]) * h;
+				c.diffuse = 0xFFFFFFFF;
+				c.u = c.v = 0.0f;
+				return c;
+			};
+			const ColorVertex3D tl = corner(-1, 1), tr = corner(1, 1), bl = corner(-1, -1), br = corner(1, -1);
+			box.push_back(tl); box.push_back(tr); box.push_back(bl);
+			box.push_back(bl); box.push_back(tr); box.push_back(br);
+		}
+		const float cy = cosf(0.52f), sy = sinf(0.52f), cx = cosf(0.35f), sx = sinf(0.35f);
+		// rows: rotate about y, then about x, then translate to (0.3, -0.2, 6 - 0.05)
+		const float world[16] =
+		{
+			cy, sy * sx, -sy * cx, 0,
+			0, cx, sx, 0,
+			sy, -cy * sx, cy * cx, 0,
+			0.3f, -0.2f, 5.95f, 1,
+		};
+		setTransform(D3DTS_WORLD, world);
+		RS(D3DRS_ZWRITEENABLE, FALSE);
+		RS(D3DRS_COLORWRITEENABLE, 0);
+		RS(D3DRS_STENCILENABLE, TRUE);
+		RS(D3DRS_STENCILFUNC, D3DCMP_GREATEREQUAL);
+		RS(D3DRS_STENCILREF, 0x80808080);
+		RS(D3DRS_STENCILMASK, 0xC0);
+		RS(D3DRS_STENCILWRITEMASK, 0xFFFFFFFF);
+		RS(D3DRS_STENCILZFAIL, D3DSTENCILOP_KEEP);
+		RS(D3DRS_STENCILFAIL, D3DSTENCILOP_KEEP);
+		RS(D3DRS_STENCILPASS, D3DSTENCILOP_INCR);
+		RS(D3DRS_CULLMODE, D3DCULL_CW);
+		m_dev->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)box.size() / 3, box.data(), sizeof(ColorVertex3D));
+		RS(D3DRS_STENCILPASS, D3DSTENCILOP_DECRSAT);
+		RS(D3DRS_CULLMODE, D3DCULL_CCW);
+		m_dev->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)box.size() / 3, box.data(), sizeof(ColorVertex3D));
+		RS(D3DRS_CULLMODE, D3DCULL_NONE);
+		D3DMATRIX id;
+		Identity(id);
+		m_dev->SetTransform(D3DTS_WORLD, &id);
+		// darken where stencil >= 1
+		RS(D3DRS_COLORWRITEENABLE, 0xF);
+		RS(D3DRS_ZFUNC, D3DCMP_ALWAYS);
+		RS(D3DRS_STENCILFUNC, D3DCMP_LESSEQUAL);
+		RS(D3DRS_STENCILREF, 1);
+		RS(D3DRS_STENCILMASK, 0x3F);
+		RS(D3DRS_STENCILPASS, D3DSTENCILOP_KEEP);
+		RS(D3DRS_ALPHABLENDENABLE, TRUE);
+		RS(D3DRS_SRCBLEND, D3DBLEND_DESTCOLOR);
+		RS(D3DRS_DESTBLEND, D3DBLEND_ZERO);
+		DrawRects({ { 0.0f, 0.0f, 32.0f, 32.0f, 0.5f, 0.5f, 0xFF606878 } });
+		RS(D3DRS_ALPHABLENDENABLE, FALSE);
+		RS(D3DRS_STENCILENABLE, FALSE);
+	}, edgeMsaa);
+	m_depth = false;
+
+	// --- COLORWRITEENABLE (0, 7 and 8 in the traces)
+	if (!(caps.PrimitiveMiscCaps & D3DPMISCCAPS_COLORWRITEENABLE))
+	{
+		Line("draw.colorwrite", "skipped: no D3DPMISCCAPS_COLORWRITEENABLE");
+	}
+	else
+	{
+		static const DWORD writeMasks[] = { 0x0, 0x1, 0x2, 0x4, 0x7, 0x8, 0xA, 0xF };
+		for (DWORD m : writeMasks)
+		{
+			Case("colorwrite_" + HexName(m), 16, 16, [&]()
+			{
+				Stage(0, D3DTOP_MODULATE, D3DTA_TEXTURE, D3DTA_DIFFUSE, D3DTOP_MODULATE, D3DTA_TEXTURE, D3DTA_DIFFUSE);
+				m_dev->SetTexture(0, m_texA);
+				RS(D3DRS_COLORWRITEENABLE, m);
+				QuadRhw(16, 16, 0.0f, 0.0f, 1.0f, 1.0f);
+			});
+		}
+		for (DWORD m : { 0x7u, 0x8u })
+		{
+			Case("colorwrite_" + HexName(m) + "_blend", 16, 16, [&]()
+			{
+				Stage(0, D3DTOP_MODULATE, D3DTA_TEXTURE, D3DTA_DIFFUSE, D3DTOP_MODULATE, D3DTA_TEXTURE, D3DTA_DIFFUSE);
+				m_dev->SetTexture(0, m_texA);
+				RS(D3DRS_ALPHABLENDENABLE, TRUE);
+				RS(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
+				RS(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+				RS(D3DRS_COLORWRITEENABLE, m);
+				QuadRhw(16, 16, 0.0f, 0.0f, 1.0f, 1.0f);
+			});
+		}
+	}
+
+	// --- User clip planes (D3D8 fixed function: planes in world space). Vertical / horizontal planes through the eye
+	// are placed so the clipped edge falls on a pixel boundary (screen x = 20.5 and y = 12.5), which keeps the result
+	// exact on a multisampled back buffer too.
+	if (caps.MaxUserClipPlanes == 0)
+	{
+		Line("draw.clipplane", "skipped: MaxUserClipPlanes = 0");
+	}
+	else
+	{
+		const float cv = 20.5f / 16.0f - 1.0f;	// x / z = cv  ->  screen x 20.5 of 32
+		const float ch = 1.0f - 12.5f / 16.0f;	// y / z = ch  ->  screen y 12.5 of 32
+		auto wall = [&]()
+		{
+			PerspectiveProjection();
+			const ColorVertex3D q[4] =
+			{
+				{ -8.0f, 8.0f, 5.0f, DIFFUSE[0], 0, 0 }, { 8.0f, 8.0f, 5.0f, DIFFUSE[1], 1, 0 },
+				{ -8.0f, -8.0f, 5.0f, DIFFUSE[2], 0, 1 }, { 8.0f, -8.0f, 5.0f, DIFFUSE[3], 1, 1 },
+			};
+			m_dev->SetVertexShader(COLOR_3D_FVF);
+			m_dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, q, sizeof(ColorVertex3D));
+		};
+		auto clipCase = [&](const char* name, const std::function<void()>& states, const char* known = nullptr)
+		{
+			Case(name, 32, 32, [&]()
+			{
+				diffuseOnly();
+				states();
+				wall();
+			}, known);
+		};
+		const float vertical[4] = { 1.0f, 0.0f, -cv, 0.0f };	// keeps x >= cv z (the right part)
+		const float horizontal[4] = { 0.0f, -1.0f, ch, 0.0f };	// keeps y <= ch z (the lower part)
+		clipCase("clip_plane_vertical", [&]()
+		{
+			m_dev->SetClipPlane(0, vertical);
+			RS(D3DRS_CLIPPLANEENABLE, D3DCLIPPLANE0);
+		});
+		clipCase("clip_plane_world_space", [&]()
+		{
+			// world: x - 0.5, view: x + 1. A world-space plane through the same screen line is (1, 0, -cv, 1).
+			const float world[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -0.5f, 0, 0, 1 };
+			const float view[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 1.0f, 0, 0, 1 };
+			setTransform(D3DTS_WORLD, world);
+			setTransform(D3DTS_VIEW, view);
+			const float p[4] = { 1.0f, 0.0f, -cv, 1.0f };
+			m_dev->SetClipPlane(0, p);
+			RS(D3DRS_CLIPPLANEENABLE, D3DCLIPPLANE0);
+		});
+		clipCase("clip_plane_view_rotated", [&]()
+		{
+			// view: y_view = x_world, x_view = -y_world, so the world plane x >= cv z becomes the screen row boundary
+			const float view[16] = { 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
+			setTransform(D3DTS_VIEW, view);
+			const float p[4] = { 1.0f, 0.0f, -(1.0f - 11.5f / 16.0f), 0.0f };
+			m_dev->SetClipPlane(0, p);
+			RS(D3DRS_CLIPPLANEENABLE, D3DCLIPPLANE0);
+		});
+		clipCase("clip_plane_two", [&]()
+		{
+			m_dev->SetClipPlane(0, vertical);
+			m_dev->SetClipPlane(3, horizontal);
+			RS(D3DRS_CLIPPLANEENABLE, D3DCLIPPLANE0 | D3DCLIPPLANE3);
+		});
+		clipCase("clip_plane_index5", [&]()
+		{
+			m_dev->SetClipPlane(5, horizontal);
+			RS(D3DRS_CLIPPLANEENABLE, D3DCLIPPLANE5);
+		});
+		clipCase("clip_plane_set_not_enabled", [&]()
+		{
+			m_dev->SetClipPlane(0, vertical);
+			m_dev->SetClipPlane(1, horizontal);
+			RS(D3DRS_CLIPPLANEENABLE, 0);
+		});
+		clipCase("clip_plane_clipping_off", [&]()
+		{
+			m_dev->SetClipPlane(0, vertical);
+			RS(D3DRS_CLIPPLANEENABLE, D3DCLIPPLANE0);
+			RS(D3DRS_CLIPPING, FALSE);
+		});
+		clipCase("clip_plane_diagonal", [&]()
+		{
+			const float p[4] = { 1.0f, 0.7f, -0.1f, 0.0f };
+			m_dev->SetClipPlane(2, p);
+			RS(D3DRS_CLIPPLANEENABLE, D3DCLIPPLANE2);
+		}, edgeMsaa);
+		Case("clip_plane_rhw", 32, 32, [&]()
+		{
+			// Pre-transformed vertices with a plane enabled (D3D8 fixed function: planes are in world space)
+			diffuseOnly();
+			const float p[4] = { 1.0f, 0.0f, 0.0f, -12.0f };
+			m_dev->SetClipPlane(0, p);
+			RS(D3DRS_CLIPPLANEENABLE, D3DCLIPPLANE0);
+			QuadRhw(32, 32, 0.0f, 0.0f, 1.0f, 1.0f);
+		});
+	}
+
+	// --- Point sprites (W3DSnow: POINTSPRITEENABLE, POINTSCALEENABLE with A = B = 0, C = 1, POINTSIZE, MIN, MAX)
+	const bool spriteCaps = caps.MaxPointSize > 1.0f;
+	if (!spriteCaps)
+	{
+		Line("draw.pointsprite", "skipped: MaxPointSize <= 1");
+	}
+	else
+	{
+		auto rhwPoints = [&](float zDepth)
+		{
+			std::vector<PointRhw> pts;
+			static const float offs[4] = { 0.0f, 0.5f, 0.25f, 0.75f };
+			for (UINT j = 0; j < 4; ++j)
+				for (UINT i = 0; i < 4; ++i)
+				{
+					const float fx = (float)i / 3, fy = (float)j / 3;
+					PointRhw p;
+					p.x = 4.0f + 8.0f * i + offs[i];
+					p.y = 4.0f + 8.0f * j + offs[j];
+					p.z = zDepth;
+					p.rhw = 1.0f;
+					p.diffuse = LerpColor(DIFFUSE, fx, fy);
+					p.u = 0.1f + 0.05f * i;
+					p.v = 0.2f + 0.05f * j;
+					pts.push_back(p);
+				}
+			m_dev->SetVertexShader(POINT_RHW_FVF);
+			m_dev->DrawPrimitiveUP(D3DPT_POINTLIST, (UINT)pts.size(), pts.data(), sizeof(PointRhw));
+		};
+		auto points3D = [&](bool withSize)
+		{
+			PerspectiveProjection();
+			std::vector<PointSize3D> pts;
+			for (UINT i = 0; i < 16; ++i)
+			{
+				const float z = 2.0f + 0.9f * i;
+				PointSize3D p;
+				p.x = ((float)(i % 4) - 1.5f) * 0.42f * z + 0.013f * i;
+				p.y = ((float)(i / 4) - 1.5f) * 0.42f * z - 0.021f * i;
+				p.z = z;
+				p.size = 2.0f + 0.7f * i;
+				p.diffuse = LerpColor(DIFFUSE, (i % 4) / 3.0f, (i / 4) / 3.0f);
+				p.u = 0.3f;
+				p.v = 0.6f;
+				pts.push_back(p);
+			}
+			if (withSize)
+			{
+				m_dev->SetVertexShader(POINT_PSIZE_FVF);
+				m_dev->DrawPrimitiveUP(D3DPT_POINTLIST, (UINT)pts.size(), pts.data(), sizeof(PointSize3D));
+			}
+			else
+			{
+				std::vector<ColorVertex3D> p3;
+				for (const PointSize3D& p : pts)
+					p3.push_back({ p.x, p.y, p.z, p.diffuse, p.u, p.v });
+				m_dev->SetVertexShader(COLOR_3D_FVF);
+				m_dev->DrawPrimitiveUP(D3DPT_POINTLIST, (UINT)p3.size(), p3.data(), sizeof(ColorVertex3D));
+			}
+		};
+		auto texStage = [&]()
+		{
+			Stage(0, D3DTOP_MODULATE, D3DTA_TEXTURE, D3DTA_DIFFUSE, D3DTOP_MODULATE, D3DTA_TEXTURE, D3DTA_DIFFUSE);
+			m_dev->SetTexture(0, m_texA);
+		};
+		// Sprites off: a point of size s is an s x s square with the vertex colour and texture coordinates
+		struct SizeCase { const char* name; float size; bool partial; };
+		const SizeCase sizes[] =
+		{
+			{ "point_size_2_rhw", 2.0f, false }, { "point_size_3_rhw", 3.0f, false }, { "point_size_4_rhw", 4.0f, false },
+			{ "point_size_6_rhw", 6.0f, false }, { "point_size_0_5_rhw", 0.5f, true }, { "point_size_1_5_rhw", 1.5f, true },
+			{ "point_size_4_5_rhw", 4.5f, true },
+		};
+		for (const SizeCase& s : sizes)
+		{
+			Case(s.name, 32, 32, [&]()
+			{
+				texStage();
+				RS(D3DRS_POINTSIZE, FloatBits(s.size));
+				rhwPoints(0.5f);
+			}, edgeMsaa);
+		}
+		Case("point_sprite_8_rhw", 32, 32, [&]()
+		{
+			texStage();
+			RS(D3DRS_POINTSPRITEENABLE, TRUE);
+			RS(D3DRS_POINTSIZE, FloatBits(8.0f));
+			rhwPoints(0.5f);
+		}, edgeMsaa);
+		Case("point_sprite_5_rhw", 32, 32, [&]()
+		{
+			texStage();
+			RS(D3DRS_POINTSPRITEENABLE, TRUE);
+			RS(D3DRS_POINTSIZE, FloatBits(5.0f));
+			rhwPoints(0.5f);
+		}, edgeMsaa);
+		Case("point_sprite_8_rhw_linear_stage1", 32, 32, [&]()
+		{
+			// sprite coordinates on two stages, bilinear
+			texStage();
+			Filter(0, D3DTEXF_LINEAR, D3DTEXF_LINEAR, D3DTEXF_NONE);
+			Stage(1, D3DTOP_ADDSIGNED, D3DTA_TEXTURE, D3DTA_CURRENT, D3DTOP_SELECTARG2, D3DTA_TEXTURE, D3DTA_CURRENT);
+			m_dev->SetTexture(1, m_texB);
+			RS(D3DRS_POINTSPRITEENABLE, TRUE);
+			RS(D3DRS_POINTSIZE, FloatBits(8.0f));
+			rhwPoints(0.5f);
+		}, edgeMsaa);
+		Case("point_scale_rhw", 32, 32, [&]()
+		{
+			texStage();
+			RS(D3DRS_POINTSPRITEENABLE, TRUE);
+			RS(D3DRS_POINTSCALEENABLE, TRUE);
+			RS(D3DRS_POINTSCALE_A, FloatBits(0.0f));
+			RS(D3DRS_POINTSCALE_B, FloatBits(0.0f));
+			RS(D3DRS_POINTSCALE_C, FloatBits(1.0f));
+			RS(D3DRS_POINTSIZE, FloatBits(4.0f));
+			rhwPoints(0.5f);
+		}, edgeMsaa);
+		Case("point_sprite_scale_snow", 32, 32, [&]()
+		{
+			// The snow states: size = viewport height * POINTSIZE / distance
+			texStage();
+			RS(D3DRS_POINTSPRITEENABLE, TRUE);
+			RS(D3DRS_POINTSCALEENABLE, TRUE);
+			RS(D3DRS_POINTSIZE, FloatBits(1.0f));
+			RS(D3DRS_POINTSIZE_MIN, FloatBits(0.0f));
+			RS(D3DRS_POINTSIZE_MAX, FloatBits(64.0f));
+			RS(D3DRS_POINTSCALE_A, FloatBits(0.0f));
+			RS(D3DRS_POINTSCALE_B, FloatBits(0.0f));
+			RS(D3DRS_POINTSCALE_C, FloatBits(1.0f));
+			points3D(false);
+		}, edgeMsaa);
+		Case("point_sprite_scale_abc_clamped", 32, 32, [&]()
+		{
+			texStage();
+			RS(D3DRS_POINTSPRITEENABLE, TRUE);
+			RS(D3DRS_POINTSCALEENABLE, TRUE);
+			RS(D3DRS_POINTSIZE, FloatBits(12.0f));
+			RS(D3DRS_POINTSIZE_MIN, FloatBits(2.0f));
+			RS(D3DRS_POINTSIZE_MAX, FloatBits(9.0f));
+			RS(D3DRS_POINTSCALE_A, FloatBits(0.5f));
+			RS(D3DRS_POINTSCALE_B, FloatBits(0.2f));
+			RS(D3DRS_POINTSCALE_C, FloatBits(0.05f));
+			points3D(false);
+		}, edgeMsaa);
+		if (caps.FVFCaps & D3DFVFCAPS_PSIZE)
+		{
+			Case("point_sprite_psize_fvf", 32, 32, [&]()
+			{
+				texStage();
+				RS(D3DRS_POINTSPRITEENABLE, TRUE);
+				points3D(true);
+			}, edgeMsaa);
+			Case("point_psize_fvf_scaled", 32, 32, [&]()
+			{
+				texStage();
+				RS(D3DRS_POINTSPRITEENABLE, TRUE);
+				RS(D3DRS_POINTSCALEENABLE, TRUE);
+				RS(D3DRS_POINTSCALE_A, FloatBits(0.0f));
+				RS(D3DRS_POINTSCALE_B, FloatBits(0.0f));
+				RS(D3DRS_POINTSCALE_C, FloatBits(1.0f));
+				points3D(true);
+			}, edgeMsaa);
+		}
+		Case("point_sprite_offscreen", 32, 32, [&]()
+		{
+			// Points whose centre is outside the viewport, or just inside it, and one with z = 1.5: D3D8 draws all of them
+			// (the parts inside the viewport). The positions are 0.3 pixel off the grid: with the centre on a pixel edge
+			// outside the viewport, D3D8's first sprite row and column sample u = v = 0 as a hair below 0 (texel 15
+			// with WRAP addressing), which d3d11native computes exactly (texel 0); measured, not reproduced.
+			texStage();
+			RS(D3DRS_POINTSPRITEENABLE, TRUE);
+			RS(D3DRS_POINTSIZE, FloatBits(10.0f));
+			const PointRhw pts[6] =
+			{
+				{ -1.7f, 10.3f, 0.5f, 1.0f, DIFFUSE[0], 0, 0 }, { 1.3f, 20.3f, 0.5f, 1.0f, DIFFUSE[1], 0, 0 },
+				{ 33.3f, 6.3f, 0.5f, 1.0f, DIFFUSE[2], 0, 0 }, { 16.3f, -2.7f, 0.5f, 1.0f, DIFFUSE[3], 0, 0 },
+				{ 30.3f, 30.3f, 0.5f, 1.0f, DIFFUSE[0], 0, 0 }, { 16.3f, 16.3f, 1.5f, 1.0f, DIFFUSE[1], 0, 0 },
+			};
+			m_dev->SetVertexShader(POINT_RHW_FVF);
+			m_dev->DrawPrimitiveUP(D3DPT_POINTLIST, 6, pts, sizeof(PointRhw));
+		}, edgeMsaa);
+		Case("point_sprite_snow_blend", 32, 32, [&]()
+		{
+			// The snow pass: alpha blending (the preset alpha shader) over the clear colour
+			texStage();
+			RS(D3DRS_ALPHABLENDENABLE, TRUE);
+			RS(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
+			RS(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+			RS(D3DRS_POINTSPRITEENABLE, TRUE);
+			RS(D3DRS_POINTSCALEENABLE, TRUE);
+			RS(D3DRS_POINTSIZE, FloatBits(1.0f));
+			RS(D3DRS_POINTSIZE_MAX, FloatBits(64.0f));
+			RS(D3DRS_POINTSCALE_A, FloatBits(0.0f));
+			RS(D3DRS_POINTSCALE_B, FloatBits(0.0f));
+			RS(D3DRS_POINTSCALE_C, FloatBits(1.0f));
+			points3D(false);
+		}, edgeMsaa);
+	}
+
+	// --- WRAPn (W3DWater's bump-mapped water: WRAP0 = U | V). With wrapping, texture coordinates are interpolated the
+	// short way round: 0.75 -> 0.25 goes through 1.0. Which coordinate set a WRAPn applies to is measured with
+	// TEXCOORDINDEX 1.
+	auto quadUV = [&](float uL, float uR, float vT, float vB)
+	{
+		const float fw = 31.5f, fh = 31.5f;
+		const RhwVertex quad[4] =
+		{
+			{ -0.5f, -0.5f, 0.5f, 1.0f, DIFFUSE[0], SPECULAR[0], uL, vT, uL, vT },
+			{ fw, -0.5f, 0.5f, 1.0f, DIFFUSE[1], SPECULAR[1], uR, vT, uR, vT },
+			{ -0.5f, fh, 0.5f, 1.0f, DIFFUSE[2], SPECULAR[2], uL, vB, uL, vB },
+			{ fw, fh, 0.5f, 1.0f, DIFFUSE[3], SPECULAR[3], uR, vB, uR, vB },
+		};
+		m_dev->SetVertexShader(RHW_FVF);
+		m_dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, quad, sizeof(RhwVertex));
+	};
+	auto wrapCase = [&](const char* name, DWORD wrapState, DWORD wrapValue, DWORD tci, float uL, float uR, float vT, float vB, bool linear)
+	{
+		Case(name, 32, 32, [&]()
+		{
+			Stage(0, D3DTOP_SELECTARG1, D3DTA_TEXTURE, D3DTA_DIFFUSE, D3DTOP_SELECTARG1, D3DTA_TEXTURE, D3DTA_DIFFUSE);
+			m_dev->SetTexture(0, m_texA);
+			if (linear)
+				Filter(0, D3DTEXF_LINEAR, D3DTEXF_LINEAR, D3DTEXF_NONE);
+			TSS(0, D3DTSS_TEXCOORDINDEX, tci);
+			if (wrapState)
+				RS((D3DRENDERSTATETYPE)wrapState, wrapValue);
+			quadUV(uL, uR, vT, vB);
+		});
+	};
+	wrapCase("wrap_none", 0, 0, 0, 0.75f, 0.25f, 0.0f, 1.0f, false);
+	wrapCase("wrap0_u", D3DRS_WRAP0, D3DWRAP_U, 0, 0.75f, 0.25f, 0.0f, 1.0f, false);
+	wrapCase("wrap0_v", D3DRS_WRAP0, D3DWRAP_V, 0, 0.0f, 1.0f, 0.8f, 0.3f, false);
+	wrapCase("wrap0_uv", D3DRS_WRAP0, D3DWRAP_U | D3DWRAP_V, 0, 0.75f, 0.25f, 0.8f, 0.3f, false);
+	wrapCase("wrap0_u_short_way_inside", D3DRS_WRAP0, D3DWRAP_U, 0, 0.3f, 0.6f, 0.0f, 1.0f, false);
+	wrapCase("wrap0_u_beyond_one", D3DRS_WRAP0, D3DWRAP_U, 0, 1.75f, 0.25f, 0.0f, 1.0f, false);
+	wrapCase("wrap1_texcoordindex1", D3DRS_WRAP1, D3DWRAP_U, 1, 0.75f, 0.25f, 0.0f, 1.0f, false);
+	wrapCase("wrap0_texcoordindex1", D3DRS_WRAP0, D3DWRAP_U, 1, 0.75f, 0.25f, 0.0f, 1.0f, false);
+	wrapCase("wrap0_uv_linear", D3DRS_WRAP0, D3DWRAP_U | D3DWRAP_V, 0, 0.75f, 0.25f, 0.8f, 0.3f, true);
+	Case("wrap0_ambiguous", 32, 32, [&]()
+	{
+		// u = 0.1 / 0.5 / 0.9 on one triangle: no shortest way for all three edges
+		Stage(0, D3DTOP_SELECTARG1, D3DTA_TEXTURE, D3DTA_DIFFUSE, D3DTOP_SELECTARG1, D3DTA_TEXTURE, D3DTA_DIFFUSE);
+		m_dev->SetTexture(0, m_texA);
+		RS(D3DRS_WRAP0, D3DWRAP_U);
+		const RhwVertex tri[6] =
+		{
+			{ -0.5f, -0.5f, 0.5f, 1.0f, DIFFUSE[0], SPECULAR[0], 0.1f, 0.0f, 0, 0 },
+			{ 31.5f, -0.5f, 0.5f, 1.0f, DIFFUSE[1], SPECULAR[1], 0.5f, 0.0f, 0, 0 },
+			{ -0.5f, 31.5f, 0.5f, 1.0f, DIFFUSE[2], SPECULAR[2], 0.9f, 1.0f, 0, 0 },
+			{ -0.5f, 31.5f, 0.5f, 1.0f, DIFFUSE[2], SPECULAR[2], 0.9f, 1.0f, 0, 0 },
+			{ 31.5f, -0.5f, 0.5f, 1.0f, DIFFUSE[1], SPECULAR[1], 0.5f, 0.0f, 0, 0 },
+			{ 31.5f, 31.5f, 0.5f, 1.0f, DIFFUSE[3], SPECULAR[3], 0.05f, 1.0f, 0, 0 },
+		};
+		m_dev->SetVertexShader(RHW_FVF);
+		m_dev->DrawPrimitiveUP(D3DPT_TRIANGLELIST, 2, tri, sizeof(RhwVertex));
+	}, edgeMsaa);
+	Case("wrap0_strip", 32, 32, [&]()
+	{
+		// A strip of 6 triangles alternating across the wrap (the odd triangles have the other winding)
+		Stage(0, D3DTOP_SELECTARG1, D3DTA_TEXTURE, D3DTA_DIFFUSE, D3DTOP_SELECTARG1, D3DTA_TEXTURE, D3DTA_DIFFUSE);
+		m_dev->SetTexture(0, m_texA);
+		RS(D3DRS_WRAP0, D3DWRAP_U);
+		RhwVertex s[8];
+		for (UINT i = 0; i < 8; ++i)
+		{
+			const float x = -0.5f + 32.0f * (float)(i / 2) / 3.0f;
+			const float y = (i & 1) ? 31.5f : -0.5f;
+			const float u = (i / 2) % 2 ? 0.2f : 0.85f;
+			s[i] = { x, y, 0.5f, 1.0f, DIFFUSE[i & 3], SPECULAR[i & 3], u + ((i & 1) ? 0.1f : 0.0f), (i & 1) ? 1.0f : 0.0f, 0, 0 };
+		}
+		m_dev->SetVertexShader(RHW_FVF);
+		m_dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 6, s, sizeof(RhwVertex));
+	}, edgeMsaa);
+	Case("wrap0_3d", 32, 32, [&]()
+	{
+		// Perspective plane with wrapped coordinates (the water is a 3D mesh)
+		Stage(0, D3DTOP_SELECTARG1, D3DTA_TEXTURE, D3DTA_DIFFUSE, D3DTOP_SELECTARG1, D3DTA_TEXTURE, D3DTA_DIFFUSE);
+		m_dev->SetTexture(0, m_texA);
+		RS(D3DRS_WRAP0, D3DWRAP_U | D3DWRAP_V);
+		PerspectiveProjection();
+		const ColorVertex3D q[4] =
+		{
+			{ -10.0f, 10.0f, 8.5f, DIFFUSE[0], 0.8f, 0.9f }, { 10.0f, 10.0f, 8.5f, DIFFUSE[1], 0.3f, 0.9f },
+			{ -10.0f, -10.0f, 3.5f, DIFFUSE[2], 0.8f, 0.15f }, { 10.0f, -10.0f, 3.5f, DIFFUSE[3], 0.3f, 0.15f },
+		};
+		m_dev->SetVertexShader(COLOR_3D_FVF);
+		m_dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, q, sizeof(ColorVertex3D));
+	});
 }
 
 } // namespace
