@@ -158,6 +158,9 @@ public:
 	const GpuFormatCaps& FormatCaps() const { return m_formatCaps; }
 	ResourceStats& Stats() { return m_stats; }
 	Profiler& Profile() { return m_profile; }
+	/// Device loss: incremented each time a new D3D11 device replaces a lost one; resources rebuild their D3D11 copies
+	/// when theirs were made under another generation (GpuTexture::EnsureGpu, GpuBuffer::EnsureGpu, Surface8).
+	unsigned Generation() const { return m_generation; }
 	// M9: LockRect of surfaces that live on the GPU (lockable render targets, d3d8on11_targets.cpp)
 	HRESULT LockGpuSurface(Surface8* s, std::vector<unsigned char>& bits, D3DLOCKED_RECT* locked, const RECT* rect, DWORD flags, int& locks, DWORD& lockFlags);
 	HRESULT UnlockGpuSurface(Surface8* s, std::vector<unsigned char>& bits, int& locks, DWORD lockFlags);
@@ -278,6 +281,10 @@ private:
 	void NoteShaderCreated(bool pixel, DWORD handle);	///< legacy shader registry (d3d8on11_legacy.cpp)
 
 	~NativeDevice8();
+	void AttachDevice(ID3D11Device* device, ID3D11DeviceContext* context);
+	HRESULT CreateSwapChain();
+	void NoteDeviceLost(HRESULT hr, const char* where);
+	HRESULT RecreateDevice();
 	HRESULT CreateSizeDependent();
 	void ReleaseSizeDependent();
 	void ChoosePresentMode();
@@ -309,6 +316,13 @@ private:
 	UINT m_frameLatency = 1;
 	unsigned long long m_frameWaitTimeouts = 0;
 	unsigned long long m_occludedPresents = 0;
+	// Device loss (R8, see TestCooperativeLevel)
+	bool m_lost = false;	///< the D3D11 device was removed or reset: D3DERR_DEVICELOST / DEVICENOTRESET until Reset
+	bool m_forcedLoss = false;	///< the loss was simulated by -d3d11ForceDeviceLost
+	unsigned m_generation = 1;
+	unsigned long long m_deviceLosses = 0;
+	unsigned long long m_lostPresents = 0;
+	unsigned long long m_lostDraws = 0;
 	Profiler m_profile;
 	ID3D11Texture2D* m_swapBuffer = nullptr;
 	ID3D11Texture2D* m_sceneColor = nullptr;	///< game's back buffer (with the game's MSAA)

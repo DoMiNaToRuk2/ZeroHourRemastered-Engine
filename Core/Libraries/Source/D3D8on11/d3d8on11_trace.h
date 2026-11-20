@@ -45,6 +45,7 @@ struct Config
 	int frameLatency = 0;	///< 0 = default
 	bool noTearing = false;
 	std::string forceFail;	///< -d3d11ForceFail <stage> (testing aid for the automatic DX8 fallback)
+	int forceDeviceLost = 0;	///< -d3d11ForceDeviceLost <present>: that present acts as if the device were removed (testing aid)
 };
 
 Config& GetConfig();

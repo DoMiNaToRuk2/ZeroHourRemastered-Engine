@@ -106,8 +106,9 @@ NativeDevice8::~NativeDevice8()
 	TraceNote("device", "resources", stats.c_str());
 	TraceFlush();
 
-	snprintf(buf, sizeof(buf), "SyncInterval %u, flags 0x%X, maximum frame latency %u, %llu occluded presents, %llu frame latency wait timeouts",
-		m_syncInterval, m_presentFlags, m_frameLatency, m_occludedPresents, m_frameWaitTimeouts);
+	snprintf(buf, sizeof(buf), "SyncInterval %u, flags 0x%X, maximum frame latency %u, %llu occluded presents, %llu frame latency wait timeouts, "
+		"%llu device losses, %llu presents and %llu draws dropped while lost",
+		m_syncInterval, m_presentFlags, m_frameLatency, m_occludedPresents, m_frameWaitTimeouts, m_deviceLosses, m_lostPresents, m_lostDraws);
 	Log("D3D8on11: presents: %s", buf);
 	TraceNote("device", "presents", buf);
 	WriteProfile();
@@ -133,35 +134,10 @@ NativeDevice8::~NativeDevice8()
 	m_parent->Release();
 }
 
-HRESULT NativeDevice8::Init(ID3D11Device* device, ID3D11DeviceContext* context, const D3DPRESENT_PARAMETERS& pp)
+// Flip-model swap chain on the game window. The game's own back buffer is the internal scene target, so MSAA and the
+// back buffer format do not constrain the swap chain. Also used by RecreateDevice after a device loss.
+HRESULT NativeDevice8::CreateSwapChain()
 {
-	m_device = device;
-	m_device->AddRef();
-	m_context = context;
-	m_context->AddRef();
-	m_pp = pp;
-	m_deviceWindow = pp.hDeviceWindow ? pp.hDeviceWindow : m_focusWindow;
-
-	if (SUCCEEDED(m_device->QueryInterface(__uuidof(ID3D11InfoQueue), (void**)&m_infoQueue)))
-	{
-		m_infoQueue->SetBreakOnSeverity(D3D11_MESSAGE_SEVERITY_CORRUPTION, FALSE);
-		m_infoQueue->SetBreakOnSeverity(D3D11_MESSAGE_SEVERITY_ERROR, FALSE);
-		Log("D3D8on11: D3D11 debug layer active");
-		TraceNote("device", "debuglayer", "active");
-	}
-
-	if (m_pp.BackBufferWidth == 0 || m_pp.BackBufferHeight == 0)
-	{
-		RECT rc;
-		GetClientRect(m_deviceWindow, &rc);
-		m_pp.BackBufferWidth = rc.right - rc.left;
-		m_pp.BackBufferHeight = rc.bottom - rc.top;
-	}
-	if (m_pp.BackBufferFormat == D3DFMT_UNKNOWN)
-		m_pp.BackBufferFormat = D3DFMT_X8R8G8B8;
-
-	// Flip-model swap chain on the game window. The game's own back buffer is the internal scene target,
-	// so MSAA and the back buffer format do not constrain the swap chain.
 	IDXGIFactory2* factory2 = nullptr;
 	if (FAILED(m_parent->Factory()->QueryInterface(__uuidof(IDXGIFactory2), (void**)&factory2)))
 	{
@@ -209,6 +185,44 @@ HRESULT NativeDevice8::Init(ID3D11Device* device, ID3D11DeviceContext* context, 
 	}
 	if (!m_frameLatencyWait)
 		Log("D3D8on11: no frame latency waitable object; the frame queue is left to DXGI");
+	return D3D_OK;
+}
+
+// The D3D11 device and its debug-layer queue (CreateDevice, and RecreateDevice after a device loss)
+void NativeDevice8::AttachDevice(ID3D11Device* device, ID3D11DeviceContext* context)
+{
+	m_device = device;
+	m_device->AddRef();
+	m_context = context;
+	m_context->AddRef();
+	if (SUCCEEDED(m_device->QueryInterface(__uuidof(ID3D11InfoQueue), (void**)&m_infoQueue)))
+	{
+		m_infoQueue->SetBreakOnSeverity(D3D11_MESSAGE_SEVERITY_CORRUPTION, FALSE);
+		m_infoQueue->SetBreakOnSeverity(D3D11_MESSAGE_SEVERITY_ERROR, FALSE);
+		Log("D3D8on11: D3D11 debug layer active");
+		TraceNote("device", "debuglayer", "active");
+	}
+}
+
+HRESULT NativeDevice8::Init(ID3D11Device* device, ID3D11DeviceContext* context, const D3DPRESENT_PARAMETERS& pp)
+{
+	AttachDevice(device, context);
+	m_pp = pp;
+	m_deviceWindow = pp.hDeviceWindow ? pp.hDeviceWindow : m_focusWindow;
+
+	if (m_pp.BackBufferWidth == 0 || m_pp.BackBufferHeight == 0)
+	{
+		RECT rc;
+		GetClientRect(m_deviceWindow, &rc);
+		m_pp.BackBufferWidth = rc.right - rc.left;
+		m_pp.BackBufferHeight = rc.bottom - rc.top;
+	}
+	if (m_pp.BackBufferFormat == D3DFMT_UNKNOWN)
+		m_pp.BackBufferFormat = D3DFMT_X8R8G8B8;
+
+	HRESULT hr = CreateSwapChain();
+	if (FAILED(hr))
+		return hr;
 	m_profile.enabled = !GetConfig().profileFile.empty();
 	ChoosePresentMode();
 
@@ -439,10 +453,12 @@ std::string NativeDevice8::StatsLine()
 	char buf[768];
 	snprintf(buf, sizeof(buf),
 		"textures created %llu, create failures %llu, D3D11 textures %llu, D3D11 texture failures %llu, texture uploads %llu (%llu converted, %llu bytes), "
-		"buffers %llu, D3D11 buffer failures %llu, buffer uploads %llu (%llu bytes; static %llu/%llu, discard %llu/%llu, nooverwrite %llu/%llu, plain dynamic %llu/%llu)",
+		"buffers %llu, D3D11 buffer failures %llu, buffer uploads %llu (%llu bytes; static %llu/%llu, discard %llu/%llu, nooverwrite %llu/%llu, plain dynamic %llu/%llu), "
+		"rebuilt after device loss: %llu textures, %llu buffers",
 		s.texturesCreated, s.textureCreateFailures, s.gpuTextures, s.gpuTextureFailures, s.textureUploads, s.convertedUploads, s.textureUploadBytes,
 		s.buffersCreated, s.gpuBufferFailures, s.bufferUploads, s.bufferUploadBytes, s.bufferUploadsByMode[0], s.bufferUploadBytesByMode[0],
-		s.bufferUploadsByMode[1], s.bufferUploadBytesByMode[1], s.bufferUploadsByMode[2], s.bufferUploadBytesByMode[2], s.bufferUploadsByMode[3], s.bufferUploadBytesByMode[3]);
+		s.bufferUploadsByMode[1], s.bufferUploadBytesByMode[1], s.bufferUploadsByMode[2], s.bufferUploadBytesByMode[2], s.bufferUploadsByMode[3], s.bufferUploadBytesByMode[3],
+		s.texturesRebuilt, s.buffersRebuilt);
 	return buf;
 }
 
@@ -550,9 +566,89 @@ ULONG NativeDevice8::Release()
 // ---------------------------------------------------------------------------------------------------
 // Device, swap chain and frame
 
+// Device loss (risk R8). D3D8 games see a lost device as D3DERR_DEVICELOST from Present and then poll
+// TestCooperativeLevel until it says D3DERR_DEVICENOTRESET, release their DEFAULT-pool resources and call Reset; MANAGED
+// resources survive. A removed or reset D3D11 device (driver update, TDR, GPU removed) is mapped onto that: Present
+// returns D3DERR_DEVICELOST, TestCooperativeLevel D3DERR_DEVICENOTRESET (a new device can be made at once), draws and
+// presents are dropped meanwhile, and Reset creates a new D3D11 device and swap chain (RecreateDevice). Every texture and
+// buffer then rebuilds its D3D11 copy from its CPU copy the next time it is used (the device generation, see
+// GpuTexture::EnsureGpu), which is what D3D8's managed pool does. Render targets keep their size but lose their
+// contents, as D3D8's DEFAULT pool does.
 HRESULT NativeDevice8::TestCooperativeLevel()
 {
 	TraceCall(M_Dev_TestCooperativeLevel);
+	if (!m_lost && m_device)
+	{
+		const HRESULT reason = m_device->GetDeviceRemovedReason();
+		if (reason != S_OK)
+			NoteDeviceLost(reason, "TestCooperativeLevel");
+	}
+	return m_lost ? D3DERR_DEVICENOTRESET : D3D_OK;
+}
+
+void NativeDevice8::NoteDeviceLost(HRESULT hr, const char* where)
+{
+	if (m_lost)
+		return;
+	m_lost = true;
+	++m_deviceLosses;
+	const HRESULT reason = m_device ? m_device->GetDeviceRemovedReason() : E_FAIL;
+	char buf[200];
+	snprintf(buf, sizeof(buf), "device lost #%llu in %s at present %llu (hr 0x%08lX, GetDeviceRemovedReason 0x%08lX)%s",
+		m_deviceLosses, where, m_presents, (unsigned long)hr, (unsigned long)reason,
+		m_forcedLoss ? " (simulated by -d3d11ForceDeviceLost)" : "");
+	Log("D3D8on11: %s; D3DERR_DEVICELOST until the game calls Reset", buf);
+	TraceNote("device", "devicelost", buf);
+}
+
+// A new D3D11 device, context and swap chain on the same adapter and window after a device loss. The objects of the old
+// device are released first (a flip-model swap chain must be gone before another one is made for the window).
+HRESULT NativeDevice8::RecreateDevice()
+{
+	ReleaseDrawing();
+	ReleaseTargets();
+	ReleaseSizeDependent();
+	if (m_frameLatencyWait)
+	{
+		CloseHandle(m_frameLatencyWait);
+		m_frameLatencyWait = nullptr;
+	}
+	SafeRelease(m_swapChain);
+	if (m_context)
+	{
+		m_context->ClearState();
+		m_context->Flush();
+	}
+	DrainDebugMessages();
+	SafeRelease(m_infoQueue);
+	SafeRelease(m_context);
+	SafeRelease(m_device);
+
+	ID3D11Device* device = nullptr;
+	ID3D11DeviceContext* context = nullptr;
+	HRESULT hr = m_parent->CreateD3D11Device(m_adapter, &device, &context);
+	if (FAILED(hr))
+	{
+		Log("D3D8on11: a new Direct3D 11 device cannot be created yet after the device loss (hr 0x%08lX); Reset fails and the game tries again", (unsigned long)hr);
+		return D3DERR_DEVICELOST;
+	}
+	AttachDevice(device, context);
+	device->Release();
+	context->Release();
+	hr = CreateSwapChain();
+	if (FAILED(hr))
+	{
+		Log("D3D8on11: the swap chain cannot be created again after the device loss (hr 0x%08lX)", (unsigned long)hr);
+		return D3DERR_DEVICELOST;
+	}
+	++m_generation;	// every texture, buffer and render target surface rebuilds its D3D11 copy when next used
+	m_lost = false;
+	m_forcedLoss = false;
+	DetectFormatCaps();
+	if (!InitDrawing())
+		Log("D3D8on11: draw path set-up failed after the device loss; draws are skipped");
+	Log("D3D8on11: new Direct3D 11 device after device loss #%llu (generation %u)", m_deviceLosses, m_generation);
+	TraceNote("device", "devicerecreated", "yes");
 	return D3D_OK;
 }
 
@@ -634,6 +730,12 @@ HRESULT NativeDevice8::Reset(D3DPRESENT_PARAMETERS* pPresentationParameters)
 	TraceCall(M_Dev_Reset);
 	if (!pPresentationParameters)
 		return D3DERR_INVALIDCALL;
+	if (m_lost)
+	{
+		const HRESULT lost = RecreateDevice();
+		if (FAILED(lost))
+			return lost;
+	}
 	ReleaseSizeDependent();
 	ReleaseTargets();
 	m_pp = *pPresentationParameters;
@@ -758,6 +860,12 @@ void NativeDevice8::WriteProfile()
 HRESULT NativeDevice8::Present(CONST RECT* pSourceRect, CONST RECT* pDestRect, HWND hDestWindowOverride, CONST RGNDATA* pDirtyRegion)
 {
 	TraceCall(M_Dev_Present);
+	if (m_lost)
+	{
+		// Nothing is shown until the game has called Reset (TestCooperativeLevel says D3DERR_DEVICENOTRESET).
+		++m_lostPresents;
+		return D3DERR_DEVICELOST;
+	}
 	{
 		ProfileScope prof(m_profile, PROF_PRESENT_COPY);
 		if (m_sampleCount > 1)
@@ -784,7 +892,21 @@ HRESULT NativeDevice8::Present(CONST RECT* pSourceRect, CONST RECT* pDestRect, H
 	m_context->OMSetRenderTargets(1, &m_targetRTV, m_targetDSV);
 	InvalidateBoundState();
 	++m_presents;
-	if (m_frameLatencyWait)
+	// Testing aid (-d3d11ForceDeviceLost N): present N behaves as if the GPU had been removed. Everything after that is
+	// the real path: the game's Reset makes a new D3D11 device and every resource is rebuilt from its CPU copy.
+	if (GetConfig().forceDeviceLost > 0 && m_presents == (unsigned long long)GetConfig().forceDeviceLost && SUCCEEDED(hr))
+	{
+		m_forcedLoss = true;
+		hr = DXGI_ERROR_DEVICE_REMOVED;
+	}
+	if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET)
+	{
+		// R8: no wait on the frame latency object after a failed present (nothing was queued, it would time out).
+		NoteDeviceLost(hr, "Present");
+		TracePresent();
+		return D3DERR_DEVICELOST;
+	}
+	if (m_frameLatencyWait && SUCCEEDED(hr))
 	{
 		// Before the game reads input and builds the next frame: at most m_frameLatency presented frames may still be
 		// queued. The waitable object starts with that many slots and gets one back per frame DXGI retires; waiting after
@@ -822,11 +944,8 @@ HRESULT NativeDevice8::Present(CONST RECT* pSourceRect, CONST RECT* pDestRect, H
 		TraceNote("device", "targets", buf);
 	}
 	TracePresent();
-	if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET)
-	{
-		Log("D3D8on11: device removed (hr 0x%08lX, reason 0x%08lX)", (unsigned long)hr, (unsigned long)m_device->GetDeviceRemovedReason());
-		return D3DERR_DEVICELOST;
-	}
+	if (FAILED(hr))
+		LogOnce("present.failed", "IDXGISwapChain::Present failed (hr 0x%08lX); the frame was not shown", (unsigned long)hr);
 	return D3D_OK;
 }
 

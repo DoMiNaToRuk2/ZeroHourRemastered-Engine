@@ -39,6 +39,7 @@ struct D3D8on11Config
 	int frameLatency;	///< d3d11native: maximum queued frames (IDXGISwapChain2::SetMaximumFrameLatency); 0 = default (1)
 	bool noTearing;	///< d3d11native: never present with DXGI_PRESENT_ALLOW_TEARING (testing aid; G25 behaviour)
 	const char* forceFail;	///< d3d11native: testing aid (-d3d11ForceFail), this stage fails: create, featurelevel, device, swapchain, createdevice
+	int forceDeviceLost;	///< d3d11native: testing aid (-d3d11ForceDeviceLost N), present N acts as if the device were removed; 0 = off
 };
 
 /// Must be called before one of the create functions. The strings are copied.

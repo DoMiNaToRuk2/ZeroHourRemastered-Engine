@@ -376,6 +376,7 @@ void D3D8on11_Configure(const D3D8on11Config& config)
 	s_config.frameLatency = config.frameLatency;
 	s_config.noTearing = config.noTearing;
 	s_config.forceFail = config.forceFail ? config.forceFail : "";
+	s_config.forceDeviceLost = config.forceDeviceLost;
 	if (!s_config.traceFile.empty() && !s_trace)
 		s_trace = new TraceData;
 }

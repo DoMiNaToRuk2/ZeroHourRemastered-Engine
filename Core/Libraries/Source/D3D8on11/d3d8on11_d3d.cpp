@@ -305,16 +305,13 @@ HMONITOR NativeDirect3D8::GetAdapterMonitor(UINT Adapter)
 	return a ? a->outputDesc.Monitor : nullptr;
 }
 
-HRESULT NativeDirect3D8::CreateDevice(UINT Adapter, D3DDEVTYPE DeviceType, HWND hFocusWindow, DWORD BehaviorFlags, D3DPRESENT_PARAMETERS* pPresentationParameters, IDirect3DDevice8** ppReturnedDeviceInterface)
+HRESULT NativeDirect3D8::CreateD3D11Device(UINT adapter, ID3D11Device** ppDevice, ID3D11DeviceContext** ppContext)
 {
-	TraceCall(M_D3D_CreateDevice);
-	if (!ppReturnedDeviceInterface || !pPresentationParameters || DeviceType != D3DDEVTYPE_HAL)
-		return D3DERR_INVALIDCALL;
-	*ppReturnedDeviceInterface = nullptr;
-	const AdapterOutput* a = this->Adapter(Adapter);
+	*ppDevice = nullptr;
+	*ppContext = nullptr;
+	const AdapterOutput* a = this->Adapter(adapter);
 	if (!a)
 		return D3DERR_INVALIDCALL;
-
 	typedef HRESULT(WINAPI * CreateFn)(IDXGIAdapter*, D3D_DRIVER_TYPE, HMODULE, UINT, const D3D_FEATURE_LEVEL*, UINT, UINT,
 		ID3D11Device**, D3D_FEATURE_LEVEL*, ID3D11DeviceContext**);
 	CreateFn create = (CreateFn)GetProcAddress(m_d3d11, "D3D11CreateDevice");
@@ -344,9 +341,30 @@ HRESULT NativeDirect3D8::CreateDevice(UINT Adapter, D3DDEVTYPE DeviceType, HWND 
 	}
 	if (FAILED(hr) || !device)
 	{
+		SafeReleaseCom(context);
+		SafeReleaseCom(device);
 		Fail("D3D11CreateDevice failed (hr 0x%08lX)", (unsigned long)hr);
-		return D3DERR_NOTAVAILABLE;
+		return FAILED(hr) ? hr : E_FAIL;
 	}
+	*ppDevice = device;
+	*ppContext = context;
+	return S_OK;
+}
+
+HRESULT NativeDirect3D8::CreateDevice(UINT Adapter, D3DDEVTYPE DeviceType, HWND hFocusWindow, DWORD BehaviorFlags, D3DPRESENT_PARAMETERS* pPresentationParameters, IDirect3DDevice8** ppReturnedDeviceInterface)
+{
+	TraceCall(M_D3D_CreateDevice);
+	if (!ppReturnedDeviceInterface || !pPresentationParameters || DeviceType != D3DDEVTYPE_HAL)
+		return D3DERR_INVALIDCALL;
+	*ppReturnedDeviceInterface = nullptr;
+	if (!this->Adapter(Adapter))
+		return D3DERR_INVALIDCALL;
+
+	ID3D11Device* device = nullptr;
+	ID3D11DeviceContext* context = nullptr;
+	HRESULT hr = CreateD3D11Device(Adapter, &device, &context);
+	if (FAILED(hr))
+		return D3DERR_NOTAVAILABLE;
 
 	NativeDevice8* dev = new NativeDevice8(this, Adapter, hFocusWindow, BehaviorFlags);
 	hr = dev->Init(device, context, *pPresentationParameters);
@@ -360,7 +378,6 @@ HRESULT NativeDirect3D8::CreateDevice(UINT Adapter, D3DDEVTYPE DeviceType, HWND 
 	*ppReturnedDeviceInterface = dev;
 	return D3D_OK;
 }
-
 } // namespace d3d8on11
 
 IDirect3D8* WINAPI D3D8on11_CreateNative(UINT sdkVersion)

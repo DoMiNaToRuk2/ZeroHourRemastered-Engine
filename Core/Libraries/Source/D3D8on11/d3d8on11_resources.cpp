@@ -130,6 +130,20 @@ void GpuTexture::Destroy()
 
 bool GpuTexture::EnsureGpu()
 {
+	// Device loss (NativeDevice8::RecreateDevice): a copy made on the old D3D11 device is dropped and made again on the
+	// new one; a texture with a CPU copy uploads all of it (D3D8's managed pool restores itself the same way), a
+	// render-target or depth texture starts empty (D3D8's DEFAULT pool loses its contents).
+	bool rebuild = false;
+	if (m_generation != m_device->Generation())
+	{
+		rebuild = m_texture != nullptr;
+		SafeRelease(m_srv);
+		SafeRelease(m_texture);
+		for (Surface8* s : m_surfaces)
+			s->ReleaseGpu();	// a level's render-target / depth-stencil views
+		m_gpuFailed = false;
+		m_generation = m_device->Generation();
+	}
 	if (m_texture)
 		return true;
 	if (m_gpuFailed || !WantsGpuCopy())
@@ -160,6 +174,12 @@ bool GpuTexture::EnsureGpu()
 		return false;
 	}
 	++m_device->Stats().gpuTextures;
+	if (rebuild)
+	{
+		++m_device->Stats().texturesRebuilt;
+		if (!GpuOnly())
+			UploadAll();
+	}
 	return true;
 }
 
@@ -171,10 +191,12 @@ ID3D11Texture2D* GpuTexture::Texture()
 
 ID3D11ShaderResourceView* GpuTexture::SRV()
 {
-	if (m_srv)
+	if (m_srv && m_generation == m_device->Generation())
 		return m_srv;
 	if (!EnsureGpu())
 		return nullptr;
+	if (m_srv)
+		return m_srv;
 	D3D11_SHADER_RESOURCE_VIEW_DESC* desc = nullptr;
 	D3D11_SHADER_RESOURCE_VIEW_DESC depthDesc = {};
 	if (m_gpu.conv == GpuConv::Depth)
@@ -691,6 +713,15 @@ void GpuBuffer::Destroy()
 
 bool GpuBuffer::EnsureGpu()
 {
+	// Device loss: a buffer made on the old D3D11 device is made again from the whole CPU copy (see GpuTexture::EnsureGpu).
+	if (m_generation != m_device->Generation())
+	{
+		if (m_buffer)
+			++m_device->Stats().buffersRebuilt;
+		SafeRelease(m_buffer);
+		m_gpuFailed = false;
+		m_generation = m_device->Generation();
+	}
 	if (m_buffer)
 		return true;
 	if (m_gpuFailed || m_data.empty())
@@ -770,9 +801,9 @@ HRESULT GpuBuffer::Unlock()
 void GpuBuffer::Upload(UINT start, UINT end, DWORD flags)
 {
 	ProfileScope prof(m_device->Profile(), PROF_BUFFER_UPLOAD);
-	if (!m_buffer)
+	if (!m_buffer || m_generation != m_device->Generation())
 	{
-		EnsureGpu();	// created with the whole CPU copy as initial data
+		EnsureGpu();	// created with the whole CPU copy as initial data (also after a device loss)
 		return;
 	}
 	ID3D11DeviceContext* ctx = m_device->Context();

@@ -88,11 +88,30 @@ ID3D11Texture2D* Surface8::GpuTexture2D()
 {
 	if (m_owner)
 		return m_owner->Texture();
+	CheckGeneration();
 	return m_texture;
+}
+
+// Device loss (NativeDevice8::RecreateDevice): a stand-alone render target or depth surface still alive makes its D3D11
+// texture again, empty, as D3D8's DEFAULT pool loses its contents. Levels of textures are handled by their GpuTexture.
+void Surface8::CheckGeneration()
+{
+	if (m_external || m_owner || m_gpuGeneration == m_device->Generation())
+		return;
+	m_gpuGeneration = m_device->Generation();
+	if (m_texture)
+	{
+		ReleaseGpu();
+		CreateStandalone(m_samples, m_lockable);
+	}
 }
 
 ID3D11RenderTargetView* Surface8::RTV()
 {
+	if (m_owner)
+		m_owner->Texture();	// device loss: makes the texture again and drops this level's stale views
+	else
+		CheckGeneration();
 	if (m_rtv || m_external)
 		return m_rtv;
 	if (!(m_desc.Usage & D3DUSAGE_RENDERTARGET) || IsDepth())
@@ -138,6 +157,10 @@ ID3D11RenderTargetView* Surface8::RTV()
 
 ID3D11DepthStencilView* Surface8::DSV()
 {
+	if (m_owner)
+		m_owner->Texture();	// device loss, see RTV
+	else
+		CheckGeneration();
 	if (m_dsv || m_external)
 		return m_dsv;
 	DXGI_FORMAT typeless, dsv, srv;
@@ -193,6 +216,7 @@ void Surface8::ReleaseGpu()
 bool Surface8::CreateStandalone(UINT samples, bool lockable)
 {
 	ID3D11Device* device = m_device->D3D11Device();
+	m_gpuGeneration = m_device->Generation();
 	m_lockable = lockable;
 	m_samples = samples > 1 ? samples : 1;
 	D3D11_TEXTURE2D_DESC td = {};
@@ -464,6 +488,8 @@ HRESULT NativeDevice8::GetDepthStencilSurface(IDirect3DSurface8** ppZStencilSurf
 HRESULT NativeDevice8::Clear(DWORD Count, CONST D3DRECT* pRects, DWORD Flags, D3DCOLOR Color, float Z, DWORD Stencil)
 {
 	TraceCall(M_Dev_Clear);
+	if (m_lost)
+		return D3D_OK;	// device loss: nothing is drawn until Reset (see TestCooperativeLevel)
 	// D3D8 refuses a depth or stencil clear without a depth surface (and a stencil clear of a format without stencil),
 	// and then clears nothing, not even the colour (measured: rt_clear_z_without_depth).
 	if (Flags & (D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL))

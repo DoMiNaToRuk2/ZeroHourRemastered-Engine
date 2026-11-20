@@ -114,6 +114,8 @@ struct ResourceStats
 	unsigned long long bufferUploadBytes = 0;
 	unsigned long long bufferUploadBytesByMode[4] = {};	///< static (UpdateSubresource), DISCARD, NOOVERWRITE, plain lock of a dynamic buffer (whole copy)
 	unsigned long long bufferUploadsByMode[4] = {};
+	unsigned long long texturesRebuilt = 0;	///< D3D11 textures made again after a device loss
+	unsigned long long buffersRebuilt = 0;	///< D3D11 buffers made again after a device loss
 };
 
 // ---------------------------------------------------------------------------------------------------
@@ -182,6 +184,7 @@ private:
 	ID3D11Texture2D* m_texture = nullptr;
 	ID3D11ShaderResourceView* m_srv = nullptr;
 	bool m_gpuFailed = false;
+	unsigned m_generation = 0;	///< NativeDevice8::Generation() the D3D11 copy was made under (device loss)
 	std::vector<unsigned char> m_scratch;
 };
 
@@ -316,6 +319,7 @@ private:
 	~Surface8();
 	void AddDirty(const RECT* rect);
 	void ReleaseGpu();
+	void CheckGeneration();	///< device loss: a stand-alone surface makes its D3D11 texture again (contents lost, like D3D8's DEFAULT pool)
 	LONG m_ref = 1;
 	NativeDevice8* m_device;
 	IUnknown* m_container;
@@ -330,6 +334,7 @@ private:
 	bool m_gpu = false;	///< contents on the GPU only (no CPU copy)
 	bool m_external = false;	///< views and texture belong to the device (back buffer, automatic depth)
 	bool m_lockable = false;	///< CreateRenderTarget(Lockable = TRUE): LockRect reads the GPU contents back
+	unsigned m_gpuGeneration = 0;	///< stand-alone surfaces: NativeDevice8::Generation() of m_texture
 	UINT m_samples = 1;
 	ID3D11Texture2D* m_texture = nullptr;	///< stand-alone surfaces: owned; external: the device's
 	ID3D11RenderTargetView* m_rtv = nullptr;	///< owned unless external
@@ -364,6 +369,7 @@ private:
 	NativeDevice8* m_device = nullptr;
 	std::vector<unsigned char> m_data;
 	ID3D11Buffer* m_buffer = nullptr;
+	unsigned m_generation = 0;	///< NativeDevice8::Generation() the D3D11 buffer was made under (device loss)
 	UINT m_bind = 0;
 	bool m_dynamic = false;
 	bool m_gpuFailed = false;
@@ -473,6 +479,8 @@ public:
 	const AdapterOutput* Adapter(UINT index) const { return index < m_adapters.size() ? &m_adapters[index] : nullptr; }
 	HMODULE D3D11Module() const { return m_d3d11; }
 	IDXGIFactory1* Factory() const { return m_factory; }
+	/// The D3D11 device for a D3D8 adapter (feature level 11_0; the debug layer with -d3d11debug). Also used after a device loss.
+	HRESULT CreateD3D11Device(UINT adapter, ID3D11Device** device, ID3D11DeviceContext** context);
 	/// DXGI_FEATURE_PRESENT_ALLOW_TEARING (IDXGIFactory5): windowed flip-model presents may skip the refresh (G25)
 	bool TearingSupported() const { return m_tearingSupported; }
 

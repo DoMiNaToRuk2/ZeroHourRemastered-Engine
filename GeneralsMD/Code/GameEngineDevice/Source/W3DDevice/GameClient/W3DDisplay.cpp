@@ -502,6 +502,7 @@ static void applyRemasterRendererSelection()
 		config.frameLatency = TheGlobalData->m_remasterD3D11FrameLatency;
 		config.noTearing = TheGlobalData->m_remasterD3D11NoTearing ? true : false;
 		config.forceFail = TheGlobalData->m_remasterD3D11ForceFail.isEmpty() ? nullptr : TheGlobalData->m_remasterD3D11ForceFail.str();
+		config.forceDeviceLost = TheGlobalData->m_remasterD3D11ForceDeviceLost;
 		D3D8on11_Configure(config);
 		DX8Wrapper_Direct3DCreate8Override = D3D8on11_CreateNative;
 		DX8Wrapper_RendererError = D3D8on11_LastError;

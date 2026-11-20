@@ -806,6 +806,11 @@ bool DX8Wrapper::Reset_Device(bool reload_assets)
 		}
 		Invalidate_Cached_Render_States();
 		Set_Default_Global_Render_States();
+		// 0 Hour Remastered: Reset puts every texture stage state back to its default, including D3DTSS_MAXANISOTROPY (1),
+		// which is set only once at start-up (TextureFilterClass::_Init_Filters). Without this, anisotropic filtering was off
+		// after any Reset (a resolution change, a lost fullscreen device) on every renderer.
+		if (TextureFilterClass::_Is_Min_Filter_Anisotropic())
+			TextureFilterClass::_Set_Max_Anisotropy((TextureFilterClass::AnisotropicFilterMode)WW3D::Get_Anisotropy_Level());
 		SHD_INIT_SHADERS;
 		WWDEBUG_SAY(("Device reset completed"));
 		return true;

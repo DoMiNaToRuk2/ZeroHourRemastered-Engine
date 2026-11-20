@@ -1472,6 +1472,17 @@ Int parseRemasterD3D11NoTearing(char *args[], int num)
 	return 1;
 }
 
+// -d3d11ForceDeviceLost <n>: testing aid for device loss (R8): present n of the native renderer acts as if the device were removed
+Int parseRemasterD3D11ForceDeviceLost(char *args[], int num)
+{
+	if (num > 1)
+	{
+		const Int n = atoi(args[1]);
+		TheWritableGlobalData->m_remasterD3D11ForceDeviceLost = n > 0 ? n : 0;
+	}
+	return 2;
+}
+
 // -d3d11ForceFail <stage>: testing aid for the automatic DX8 fallback (create, featurelevel, device, swapchain, createdevice)
 Int parseRemasterD3D11ForceFail(char *args[], int num)
 {
@@ -1600,6 +1611,7 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-d3d11FrameLatency", parseRemasterD3D11FrameLatency },
 	{ "-d3d11NoTearing", parseRemasterD3D11NoTearing },
 	{ "-d3d11ForceFail", parseRemasterD3D11ForceFail },
+	{ "-d3d11ForceDeviceLost", parseRemasterD3D11ForceDeviceLost },
 	{ "-d3d8on11SelfTest", parseRemasterSelfTest },
 	{ "-d3d8on11SelfTestRef", parseRemasterSelfTestReference },
 

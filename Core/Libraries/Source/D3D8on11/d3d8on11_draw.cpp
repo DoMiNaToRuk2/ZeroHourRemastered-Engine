@@ -1357,6 +1357,11 @@ void NativeDevice8::ApplyOutputState(bool points)
 bool NativeDevice8::PrepareDraw(D3DPRIMITIVETYPE type, UINT primitiveCount)
 {
 	ProfileScope prof(m_profile, PROF_PREPARE);
+	if (m_lost)
+	{
+		++m_lostDraws;	// device loss: draws are dropped until Reset (see TestCooperativeLevel)
+		return false;
+	}
 	if (!m_drawReady || primitiveCount == 0 || VertexCount(type, primitiveCount) == 0)
 	{
 		Skip(SKIP_NOT_READY);
