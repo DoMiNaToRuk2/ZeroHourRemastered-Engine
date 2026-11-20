@@ -24,6 +24,8 @@
 // on UnlockRect / CopyRects / UpdateTexture; vertex and index buffers uploaded on Unlock (dynamic buffers
 // with Map DISCARD / NO_OVERWRITE following the D3D8 lock flags).
 // M4: drawing with fixed-function emulation in shaders (d3d8on11_draw.cpp, shaders/ff.hlsl).
+// M9: render-target and depth textures and surfaces live on the GPU only; SetRenderTarget, Clear, CopyRects between any
+// surfaces, LockRect of lockable render targets, GetFrontBuffer (d3d8on11_targets.cpp).
 
 #pragma once
 
@@ -65,7 +67,12 @@ enum class GpuConv : unsigned char
 	SetAlpha4444,	///< X4R4G4B4 -> B4G4R4A4 with the alpha nibble set
 	ToBGRA8,	///< converted to B8G8R8A8 with D3D8 sampling semantics
 	ToSNORM16,	///< bump formats with luminance -> R16G16B16A16_SNORM (u, v, l, 1)
+	Depth,	///< M9: depth formats; a typeless texture with a depth-stencil view, no CPU copy (DepthFormats)
 };
+
+/// M9: the DXGI formats of a D3D8 depth format: the texture (typeless), its depth-stencil view and its shader view.
+/// False for formats that are not depth formats.
+bool DepthFormats(D3DFORMAT format, DXGI_FORMAT& typeless, DXGI_FORMAT& dsv, DXGI_FORMAT& srv);
 
 struct GpuFormat
 {
@@ -154,6 +161,8 @@ public:
 	Surface8* Surface(UINT face, UINT level) const { return (face < m_faces && level < m_levels) ? m_surfaces[face * m_levels + level] : nullptr; }
 	const GpuFormat& Gpu() const { return m_gpu; }
 	bool WantsGpuCopy() const { return m_gpu.conv != GpuConv::None && m_pool != D3DPOOL_SYSTEMMEM; }
+	/// M9: render-target and depth textures keep their contents only on the GPU (no CPU copy, like D3D8's DEFAULT pool)
+	bool GpuOnly() const { return (m_usage & (D3DUSAGE_RENDERTARGET | D3DUSAGE_DEPTHSTENCIL)) != 0 || m_gpu.conv == GpuConv::Depth; }
 
 	/// Uploads a rectangle (pixels) of one level from its CPU copy. Creates the D3D11 texture when needed.
 	void Upload(Surface8* surface, const RECT& rect);
@@ -286,10 +295,27 @@ public:
 	/// Marks a rectangle as changed outside LockRect (CopyRects, UpdateTexture, AddDirtyRect) and uploads it.
 	void Changed(const RECT* rect);
 
+	// M9: surfaces whose contents live only on the GPU: the back buffer and the automatic depth buffer (views owned by
+	// the device), levels of render-target and depth textures (the owner's D3D11 texture), and the stand-alone surfaces
+	// of CreateRenderTarget / CreateDepthStencilSurface (their own D3D11 texture). See d3d8on11_targets.cpp.
+	bool IsGpu() const { return m_gpu; }
+	bool IsDepth() const;
+	UINT Samples() const { return m_samples; }
+	ID3D11Texture2D* GpuTexture2D();	///< the D3D11 texture that holds the contents (null if none could be created)
+	UINT GpuSubresource() const { return m_owner ? m_subresource : 0; }
+	ID3D11RenderTargetView* RTV();	///< colour surfaces with D3DUSAGE_RENDERTARGET (created on first use)
+	ID3D11DepthStencilView* DSV();	///< depth surfaces (created on first use)
+	/// Back buffer and automatic depth buffer: the device's scene targets (not owned; set again after Reset).
+	void SetExternal(ID3D11Texture2D* texture, ID3D11RenderTargetView* rtv, ID3D11DepthStencilView* dsv, UINT samples);
+	/// CreateRenderTarget / CreateDepthStencilSurface: creates the surface's own D3D11 texture.
+	bool CreateStandalone(UINT samples, bool lockable);
+	bool Lockable() const { return m_lockable; }
+
 private:
 	friend class GpuTexture;
-	~Surface8() = default;
+	~Surface8();
 	void AddDirty(const RECT* rect);
+	void ReleaseGpu();
 	LONG m_ref = 1;
 	NativeDevice8* m_device;
 	IUnknown* m_container;
@@ -300,6 +326,16 @@ private:
 	unsigned int m_pitch = 0;
 	int m_locks = 0;
 	RECT m_dirty = {};	///< pending upload, empty when right <= left
+	// M9 (d3d8on11_targets.cpp)
+	bool m_gpu = false;	///< contents on the GPU only (no CPU copy)
+	bool m_external = false;	///< views and texture belong to the device (back buffer, automatic depth)
+	bool m_lockable = false;	///< CreateRenderTarget(Lockable = TRUE): LockRect reads the GPU contents back
+	UINT m_samples = 1;
+	ID3D11Texture2D* m_texture = nullptr;	///< stand-alone surfaces: owned; external: the device's
+	ID3D11RenderTargetView* m_rtv = nullptr;	///< owned unless external
+	ID3D11DepthStencilView* m_dsv = nullptr;	///< owned unless external
+	std::vector<unsigned char> m_lockBits;	///< LockRect of a lockable GPU surface
+	DWORD m_lockFlags = 0;
 };
 
 /// CPU copy plus D3D11 buffer of a vertex or index buffer (shared by VertexBuffer8 and IndexBuffer8).

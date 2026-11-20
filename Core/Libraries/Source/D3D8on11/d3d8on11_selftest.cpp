@@ -242,7 +242,7 @@ bool NativeDevice8::SampleTexture(IDirect3DTexture8* texture, std::vector<DWORD>
 		m_context->PSSetShaderResources(0, 1, &nullSrv);
 		m_context->VSSetShader(nullptr, nullptr, 0);
 		m_context->PSSetShader(nullptr, nullptr, 0);
-		m_context->OMSetRenderTargets(1, &m_sceneRTV, m_sceneDSV);
+		m_context->OMSetRenderTargets(1, &m_targetRTV, m_targetDSV);
 		InvalidateBoundState();	// the draw path rebinds its state on the next draw
 
 		std::vector<unsigned char> bytes;

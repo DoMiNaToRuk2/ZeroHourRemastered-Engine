@@ -7,7 +7,7 @@
 // ps.1.1 rules used here: tN = the texture of stage N at the stage's (projected) coordinates; v0 / v1 = diffuse /
 // specular; c0..c7 = SetPixelShaderConstant (clamped as measured on D3D8 when they are uploaded, M8 / G21, see
 // UploadLegacyConstants); registers are not clamped inside the program (this device's MaxPixelShaderValue is 65504);
-// the output r0 is clamped to 0..1, then alpha test and fog apply (FinishPixel).
+// the output r0.a is clamped and alpha-tested, then r0.rgb gets fog and only then is clamped to 0..1 (FinishPixel, M8).
 // lrp d, s0, s1, s2 = s0 * s1 + (1 - s0) * s2; texbem tN, tM samples stage N at its coordinates plus
 // BUMPENVMAT(N) * tM.xy.
 

@@ -1035,6 +1035,16 @@ void NativeDevice8::ApplyPixelState(int legacyTextures, bool pointSprite)
 				LogOnce("texture.nosrv", "a texture without a D3D11 copy (format %s, pool %d) is bound; the stage counts as having no texture",
 					gpu ? FormatName(gpu->Format()) : "?", gpu ? (int)gpu->Pool() : -1);
 			}
+			else if (gpu->Texture() == m_targetResource || gpu->Texture() == m_targetDepthResource)
+			{
+				// M9: D3D8 leaves sampling the texture that is being drawn into undefined; D3D11 would unbind one of the two.
+				LogOnce("texture.istarget", "a stage samples the texture that is the current render target or depth surface; the stage counts as having no texture");
+				srv = nullptr;
+			}
+			else if (gpu->Gpu().conv == GpuConv::Depth)
+			{
+				LogOnce("texture.depth", "a depth texture is sampled: D3D11 returns the depth value, NVIDIA's D3D8 driver a shadow comparison");
+			}
 		}
 		if (!srv)
 		{
@@ -1202,7 +1212,7 @@ void NativeDevice8::ApplyOutputState(bool points)
 		LogOnce("rs.blendfactor", "blend factors %lu / %lu are not D3D8 values; drawn with ONE", (unsigned long)src, (unsigned long)dst);
 	const DWORD op = (rs[D3DRS_BLENDOP] >= D3DBLENDOP_ADD && rs[D3DRS_BLENDOP] <= D3DBLENDOP_MAX) ? rs[D3DRS_BLENDOP] : D3DBLENDOP_ADD;
 	DWORD writeMask = rs[D3DRS_COLORWRITEENABLE] & 0xF;
-	if (m_pp.BackBufferFormat == D3DFMT_X8R8G8B8)
+	if (m_targetNoAlpha)
 		writeMask &= 0x7;	// an X8 back buffer has no alpha: keep it at 1 (the clear writes 1), as D3D8 reads it
 	const bool blend = rs[D3DRS_ALPHABLENDENABLE] != 0;
 	const unsigned long long blendKey = (blend ? 1ull : 0ull) | ((unsigned long long)(src & 0xF) << 1) | ((unsigned long long)(dst & 0xF) << 5)
@@ -1241,9 +1251,8 @@ void NativeDevice8::ApplyOutputState(bool points)
 	}
 
 	// Depth and stencil (D3DCMPFUNC and D3DSTENCILOP values equal the D3D11 ones)
-	const bool depthBound = m_depthStencil == m_autoDepth && m_sceneDSV != nullptr;
-	if (m_depthStencil && m_depthStencil != m_autoDepth)
-		LogOnce("depth.surface", "a depth surface other than the automatic one is bound; drawn without depth (M9)");
+	// M9: the depth surface BindTargets bound for the current render target (the D3D8 one, or a substitute)
+	const bool depthBound = m_targetDSV != nullptr;
 	const bool zEnable = depthBound && rs[D3DRS_ZENABLE] != D3DZB_FALSE;
 	const bool stencil = depthBound && rs[D3DRS_STENCILENABLE] != 0;
 	auto cmp = [](DWORD f) { return (f >= D3DCMP_NEVER && f <= D3DCMP_ALWAYS) ? f : (DWORD)D3DCMP_ALWAYS; };
@@ -1293,10 +1302,11 @@ void NativeDevice8::ApplyOutputState(bool points)
 		m_bound.depth = ds;
 		m_bound.stencilRef = stencilRef;
 	}
-	if (!m_bound.valid || m_bound.depthBound != depthBound)
+	if (!m_bound.valid || m_bound.rtv != m_targetRTV || m_bound.dsv != m_targetDSV)
 	{
-		m_context->OMSetRenderTargets(1, &m_sceneRTV, depthBound ? m_sceneDSV : nullptr);
-		m_bound.depthBound = depthBound;
+		m_context->OMSetRenderTargets(1, &m_targetRTV, m_targetDSV);
+		m_bound.rtv = m_targetRTV;
+		m_bound.dsv = m_targetDSV;
 	}
 
 	// Rasteriser: D3DCULL_CCW culls counter-clockwise triangles, D3D11's default front face is clockwise. Points are never
@@ -1352,9 +1362,11 @@ bool NativeDevice8::PrepareDraw(D3DPRIMITIVETYPE type, UINT primitiveCount)
 		Skip(SKIP_NOT_READY);
 		return false;
 	}
-	if (m_renderTarget != m_backBuffer)
+	if (!m_targetRTV)
 	{
-		LogOnce("draw.rendertarget", "drawing into a render target other than the back buffer is not implemented yet (M9); those draws are skipped");
+		// M9: render targets are bound by BindTargets; a target without a D3D11 view (its texture could not be created,
+		// logged there) cannot be drawn into.
+		LogOnce("draw.rendertarget", "the render target has no D3D11 view; its draws are skipped");
 		Skip(SKIP_RENDER_TARGET);
 		return false;
 	}
@@ -1507,6 +1519,8 @@ bool NativeDevice8::PrepareDraw(D3DPRIMITIVETYPE type, UINT primitiveCount)
 	}
 	m_bound.valid = true;
 	++m_draws;
+	if (m_renderTarget != m_backBuffer)
+		++m_targetDraws;
 	return true;
 }
 
@@ -1755,7 +1769,7 @@ HRESULT NativeDevice8::DrawIndexedPrimitiveUP(D3DPRIMITIVETYPE PrimitiveType, UI
 }
 
 // ---------------------------------------------------------------------------------------------------
-// Back buffer read-back (CopyRects from the back buffer: frame captures, screenshots)
+// MSAA resolve of the back buffer (Present, and reads and copies of the back buffer in d3d8on11_targets.cpp)
 
 void NativeDevice8::ResolveScene()
 {
@@ -1765,14 +1779,4 @@ void NativeDevice8::ResolveScene()
 	m_context->ResolveSubresource(m_sceneResolved, 0, m_sceneColor, 0, DXGI_FORMAT_B8G8R8A8_UNORM_SRGB);
 }
 
-bool NativeDevice8::ReadBackBuffer(std::vector<unsigned char>& bgra, std::string& error)
-{
-	ID3D11Texture2D* source = m_sceneColor;
-	if (m_sampleCount > 1)
-	{
-		ResolveScene();
-		source = m_sceneResolved;
-	}
-	return ReadStaging(source, 0, m_pp.BackBufferWidth * 4, m_pp.BackBufferHeight, bgra, error);
-}
 } // namespace d3d8on11

@@ -158,6 +158,9 @@ public:
 	const GpuFormatCaps& FormatCaps() const { return m_formatCaps; }
 	ResourceStats& Stats() { return m_stats; }
 	Profiler& Profile() { return m_profile; }
+	// M9: LockRect of surfaces that live on the GPU (lockable render targets, d3d8on11_targets.cpp)
+	HRESULT LockGpuSurface(Surface8* s, std::vector<unsigned char>& bits, D3DLOCKED_RECT* locked, const RECT* rect, DWORD flags, int& locks, DWORD& lockFlags);
+	HRESULT UnlockGpuSurface(Surface8* s, std::vector<unsigned char>& bits, int& locks, DWORD lockFlags);
 
 	// SelfTestAccess (-d3d8on11SelfTest)
 	bool ReadTextureLevel(IDirect3DBaseTexture8* texture, UINT face, UINT level, std::vector<unsigned char>& gpu,
@@ -208,7 +211,8 @@ private:
 		ID3D11VertexShader* vs;
 		ID3D11GeometryShader* gs;
 		ID3D11PixelShader* ps;
-		bool depthBound;
+		ID3D11RenderTargetView* rtv;	///< M9: the bound targets (BindTargets chooses them)
+		ID3D11DepthStencilView* dsv;
 		bool valid;	///< false: everything is rebound on the next draw
 	};
 	/// A D3D8 shader handle whose token stream is in the legacy shader registry (d3d8on11_legacy.cpp). The D3D11 objects
@@ -248,8 +252,28 @@ private:
 	void SetTopology(D3D11_PRIMITIVE_TOPOLOGY topology);
 	bool DrawFan(UINT primitiveCount, const void* indices, bool index32, UINT firstVertex, INT baseVertex);
 	const D3DMATRIX& Transform(DWORD state) const;
-	bool ReadBackBuffer(std::vector<unsigned char>& bgra, std::string& error);
 	void ResolveScene();
+
+	// M9 render targets (d3d8on11_targets.cpp)
+	/// Binds the D3D8 render target and depth surface (m_renderTarget, m_depthStencil) to the context: their views, or a
+	/// substitute depth buffer when D3D11 cannot pair the two (sizes or sample counts differ, see SetRenderTarget).
+	void BindTargets();
+	/// A depth buffer of the render target's size and sample count that stands in for a larger D3D8 depth surface.
+	ID3D11DepthStencilView* SubstituteDepth(Surface8* depth, UINT width, UINT height, UINT samples);
+	void ReleaseTargets();	///< substitutes, blit objects and resolve scratch (device release and Reset)
+	/// The single-sampled D3D11 texture holding a surface's contents: the surface itself, or a resolved copy (MSAA,
+	/// gamma-correct like the D3D8 driver's back buffer resolve). Null when the surface has no GPU contents.
+	ID3D11Texture2D* SingleSampled(Surface8* s, UINT& subresource);
+	/// Reads a GPU surface (resolved) into tightly packed rows of its D3D8 format.
+	bool ReadSurface(Surface8* s, std::vector<unsigned char>& bytes, std::string& error);
+	/// GPU to GPU copy of one rectangle (CopyRects): CopySubresourceRegion when the DXGI formats are copy-compatible,
+	/// else a point-exact draw (shaders/blit.hlsl).
+	HRESULT CopyGpuRect(ID3D11Texture2D* src, UINT srcSub, const RECT& rect, Surface8* dst, POINT point);
+	/// CPU rows (D3D8 format) into a GPU surface.
+	HRESULT WriteGpuRect(const unsigned char* bits, UINT pitch, const RECT& rect, Surface8* dst, POINT point);
+	bool BlitRect(ID3D11Texture2D* src, UINT srcSub, const RECT& rect, ID3D11RenderTargetView* dst, POINT point);
+	/// D3D8 copies between surfaces of one format, and of the same size for every rectangle.
+	HRESULT CopyRectsImpl(Surface8* src, CONST RECT* rects, UINT count, Surface8* dst, CONST POINT* points);
 	void NoteRenderState(DWORD state, DWORD value);
 	void NoteShaderCreated(bool pixel, DWORD handle);	///< legacy shader registry (d3d8on11_legacy.cpp)
 
@@ -298,6 +322,34 @@ private:
 	Surface8* m_autoDepth = nullptr;	///< device-owned D3D8 view of the scene depth buffer
 	Surface8* m_renderTarget = nullptr;	///< current (AddRef'd)
 	Surface8* m_depthStencil = nullptr;	///< current (AddRef'd), may be null
+
+	// M9: what BindTargets bound for m_renderTarget / m_depthStencil
+	ID3D11RenderTargetView* m_targetRTV = nullptr;	///< not owned
+	ID3D11DepthStencilView* m_targetDSV = nullptr;	///< not owned (the surface's, or a substitute)
+	ID3D11Resource* m_targetResource = nullptr;	///< the render target's texture (a texture bound to a stage that is also the target reads nothing)
+	ID3D11Resource* m_targetDepthResource = nullptr;
+	UINT m_targetWidth = 0, m_targetHeight = 0;
+	bool m_targetNoAlpha = false;	///< the back buffer is X8R8G8B8 and is the target: alpha writes are masked
+	struct SubstituteDepthBuffer
+	{
+		UINT width, height, samples;
+		DXGI_FORMAT typeless, dsvFormat;
+		ID3D11Texture2D* texture;
+		ID3D11DepthStencilView* dsv;
+	};
+	std::vector<SubstituteDepthBuffer> m_substitutes;
+	ID3D11Texture2D* m_resolveScratch = nullptr;	///< MSAA render-target surfaces resolved for reads and copies
+	ID3D11VertexShader* m_blitVS = nullptr;
+	ID3D11PixelShader* m_blitPS = nullptr;
+	ID3D11Buffer* m_blitConstants = nullptr;
+	ID3D11Texture2D* m_frontCopy = nullptr;	///< GetFrontBuffer: the last presented frame (kept once GetFrontBuffer was called)
+	unsigned long long m_targetDraws = 0;	///< draws into a render target other than the back buffer
+	unsigned long long m_targetChanges = 0;	///< SetRenderTarget calls that changed the colour target
+	unsigned long long m_depthSubstitutions = 0;	///< SetRenderTarget pairs bound with a substitute depth buffer
+	unsigned long long m_gpuCopies = 0;	///< CopyRects rectangles GPU to GPU
+	unsigned long long m_gpuReads = 0;	///< CopyRects / LockRect reads of GPU surfaces
+	unsigned long long m_gpuWrites = 0;	///< CopyRects / UpdateTexture writes from the CPU into GPU surfaces
+	unsigned long long m_targetFailures = 0;	///< SetRenderTarget calls refused like D3D8 refuses them
 
 	// State shadow (returned by the Get* methods exactly as set)
 	DWORD m_renderStates[256] = {};

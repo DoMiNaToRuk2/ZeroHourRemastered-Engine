@@ -34,8 +34,9 @@
 //     and without COLORVERTEX, global and light ambient, emissive, specular with and without LOCALVIEWER,
 //     NORMALIZENORMALS with scaled normals, attenuation and range, lit vertices without a normal.
 //
-// D3D8 draws into a lockable render target; d3d11native into the back buffer (render targets are milestone M9) and
-// reads it with CopyRects. Every case covers whole pixels, so MSAA on the back buffer does not change the result.
+// D3D8 draws into a lockable render target. d3d11native draws into the back buffer and reads it with CopyRects when the back
+// buffer is single-sampled; since M9 it draws into a lockable render target like D3D8 when the back buffer is multisampled
+// (and always for the M9 render-target cases, RunM9), so every case is compared strictly at every MSAA level.
 
 #include "d3d8on11_selftest.h"
 #include "d3d8on11_trace.h"
@@ -189,6 +190,11 @@ private:
 	void ReadStencil(UINT w, UINT h);
 	void PerspectiveProjection();
 	bool m_depth = false;	///< D3D8: the case's render target gets a D24S8 depth/stencil surface; both renderers clear it
+
+	// M9: render targets (RunM9). Its cases are captured the D3D8 way on both renderers (a lockable render target,
+	// read with LockRect), so d3d11native runs exactly the D3D8 call sequence.
+	void RunM9(const D3DCAPS8& caps);
+	bool m_rtCapture = false;
 
 	IDirect3DDevice8* m_dev;
 	bool m_native;
@@ -579,7 +585,8 @@ bool DrawTests::Capture(UINT w, UINT h, const std::function<void()>& setup, std:
 	IDirect3DSurface8* ds = nullptr;
 	IDirect3DSurface8* oldRT = nullptr;
 	IDirect3DSurface8* oldDS = nullptr;
-	if (!m_native)
+	const bool viaRenderTarget = !m_native || m_rtCapture;
+	if (viaRenderTarget)
 	{
 		if (FAILED(m_dev->CreateRenderTarget(w, h, D3DFMT_A8R8G8B8, D3DMULTISAMPLE_NONE, TRUE, &rt)))
 		{
@@ -615,7 +622,7 @@ bool DrawTests::Capture(UINT w, UINT h, const std::function<void()>& setup, std:
 	const D3DVIEWPORT8 vp = { 0, 0, w, h, 0.0f, 1.0f };
 	m_dev->SetViewport(&vp);
 	Reset();
-	m_dev->Clear(0, nullptr, D3DCLEAR_TARGET | (m_depth && !m_native ? D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL : 0), CLEAR_COLOR, 1.0f, 0);
+	m_dev->Clear(0, nullptr, D3DCLEAR_TARGET | (m_depth && viaRenderTarget ? D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL : 0), CLEAR_COLOR, 1.0f, 0);
 	m_dev->BeginScene();
 	setup();
 	m_dev->EndScene();
@@ -623,7 +630,7 @@ bool DrawTests::Capture(UINT w, UINT h, const std::function<void()>& setup, std:
 
 	bool ok = false;
 	pixels.assign((size_t)w * h, 0);
-	if (!m_native)
+	if (viaRenderTarget)
 	{
 		D3DLOCKED_RECT lr;
 		if (SUCCEEDED(rt->LockRect(&lr, nullptr, D3DLOCK_READONLY)))
@@ -784,12 +791,18 @@ void DrawTests::Run()
 			bb->GetDesc(&desc);
 			bb->Release();
 		}
-		m_backBufferMsaa = desc.MultiSampleType >= D3DMULTISAMPLE_2_SAMPLES;
+		// M9: with a multisampled back buffer every case is drawn into a single-sampled lockable render target, as on
+		// D3D8, so the cases are compared strictly at every MSAA level (before M9 they were drawn into the multisampled back
+		// buffer and partly covered edge pixels were bounded known differences). Without MSAA the cases still use the back
+		// buffer, which keeps its CopyRects read covered.
+		const bool backBufferMsaa = desc.MultiSampleType >= D3DMULTISAMPLE_2_SAMPLES;
+		m_rtCapture = backBufferMsaa;
+		m_backBufferMsaa = false;
 		// An X8 back buffer has no alpha to compare
-		if (desc.Format != D3DFMT_A8R8G8B8)
+		if (desc.Format != D3DFMT_A8R8G8B8 && !m_rtCapture)
 			m_compareMask = 0x00FFFFFF;
-		Line("drawtest.backbuffer", std::string(desc.Format == D3DFMT_A8R8G8B8 ? "A8R8G8B8" : "no alpha (alpha not compared)")
-			+ (m_backBufferMsaa ? ", multisampled (grid cases with interior edges are only compared strictly with AntiAliasing = 0)" : ", single-sampled"));
+		Line("drawtest.backbuffer", std::string(desc.Format == D3DFMT_A8R8G8B8 ? "A8R8G8B8" : "no alpha")
+			+ (backBufferMsaa ? ", multisampled: the cases are drawn into a single-sampled render target as on D3D8 (M9)" : ", single-sampled: the cases are drawn into the back buffer"));
 	}
 	MakeTextures();
 	Line("drawtest.textures", std::string(m_texA && m_texB && m_texMip && m_texSmall ? "colour ok" : "colour MISSING")
@@ -1720,6 +1733,7 @@ void DrawTests::Run()
 
 	RunM7(caps);
 	RunM8(caps);
+	RunM9(caps);
 
 	Line("drawtest.cases", std::to_string(m_cases) + (m_haveReference ? ", " + std::to_string(m_matched) + " match D3D8 within 2, " + std::to_string(m_known)
 		+ " known differences, " + std::to_string(m_failed) + " differ" : ""), m_failed != 0);
@@ -3168,6 +3182,595 @@ void DrawTests::RunM8(const D3DCAPS8& caps)
 		else
 			m_dev->DeletePixelShader(it->second);
 	}
+}
+
+// ---------------------------------------------------------------------------------------------------
+// M9: render targets. Every case draws into render-target textures or surfaces with the call sequences the game uses
+// (W3DShaderManager's screen filters, texproject / W3DProjectedShadow, W3DWater's mirror, W3DSmudge's back buffer copy,
+// screenshots) and some it does not, then shows the result in the captured target. drawinfo.rt_* lines print what
+// D3D8 returned where the rules are in question (refusals, the viewport after SetRenderTarget).
+
+void DrawTests::RunM9(const D3DCAPS8& caps)
+{
+	const UINT W = 32, H = 32;
+	const bool rtCapture = m_rtCapture;
+	m_rtCapture = true;
+	IDirect3DSurface8* autoDepth = nullptr;
+	IDirect3DSurface8* backBuffer = nullptr;
+	if (FAILED(m_dev->GetDepthStencilSurface(&autoDepth)))
+		autoDepth = nullptr;
+	m_dev->GetBackBuffer(0, D3DBACKBUFFER_TYPE_MONO, &backBuffer);
+	D3DSURFACE_DESC bbDesc = {}, adDesc = {};
+	if (backBuffer)
+		backBuffer->GetDesc(&bbDesc);
+	if (autoDepth)
+		autoDepth->GetDesc(&adDesc);
+	Line("drawinfo.rt_device", "back buffer " + std::to_string(bbDesc.Width) + "x" + std::to_string(bbDesc.Height) + " format " + std::to_string((int)bbDesc.Format)
+		+ " msaa " + std::to_string((int)bbDesc.MultiSampleType) + ", automatic depth " + std::to_string(adDesc.Width) + "x" + std::to_string(adDesc.Height)
+		+ " format " + std::to_string((int)adDesc.Format) + " msaa " + std::to_string((int)adDesc.MultiSampleType));
+
+	struct Saved { IDirect3DSurface8* rt = nullptr; IDirect3DSurface8* ds = nullptr; };
+	auto hrText = [](HRESULT hr) { return SUCCEEDED(hr) ? std::string("ok") : "failed " + Hex8((DWORD)hr); };
+	auto rtSupported = [&](D3DFORMAT f)
+	{
+		return m_d3d && SUCCEEDED(m_d3d->CheckDeviceFormat(m_adapter, D3DDEVTYPE_HAL, m_mode.Format, D3DUSAGE_RENDERTARGET, D3DRTYPE_TEXTURE, f));
+	};
+	auto makeRT = [&](UINT w, UINT h, D3DFORMAT f, IDirect3DSurface8** level) -> IDirect3DTexture8*
+	{
+		IDirect3DTexture8* t = nullptr;
+		if (FAILED(m_dev->CreateTexture(w, h, 1, D3DUSAGE_RENDERTARGET, f, D3DPOOL_DEFAULT, &t)))
+			return nullptr;
+		if (level && FAILED(t->GetSurfaceLevel(0, level)))
+		{
+			Release(t);
+			return nullptr;
+		}
+		return t;
+	};
+	auto save = [&](Saved& s)
+	{
+		m_dev->GetRenderTarget(&s.rt);
+		if (FAILED(m_dev->GetDepthStencilSurface(&s.ds)))
+			s.ds = nullptr;
+	};
+	auto viewport = [&](DWORD x, DWORD y, DWORD w, DWORD h)
+	{
+		const D3DVIEWPORT8 vp = { x, y, w, h, 0.0f, 1.0f };
+		m_dev->SetViewport(&vp);
+	};
+	auto restore = [&](Saved& s)
+	{
+		m_dev->SetRenderTarget(s.rt, s.ds);
+		Release(s.rt);
+		Release(s.ds);
+		viewport(0, 0, W, H);
+	};
+	// A texture over w x h pixels of the current target, point-sampled, colour and alpha unchanged
+	auto showTexture = [&](IDirect3DBaseTexture8* tex, UINT w, UINT h)
+	{
+		Stage(0, D3DTOP_SELECTARG1, D3DTA_TEXTURE, D3DTA_DIFFUSE, D3DTOP_SELECTARG1, D3DTA_TEXTURE, D3DTA_DIFFUSE);
+		Stage(1, D3DTOP_DISABLE, D3DTA_TEXTURE, D3DTA_CURRENT, D3DTOP_DISABLE, D3DTA_TEXTURE, D3DTA_CURRENT);
+		Filter(0, D3DTEXF_POINT, D3DTEXF_POINT, D3DTEXF_NONE);
+		RS(D3DRS_ALPHABLENDENABLE, FALSE);
+		RS(D3DRS_ZENABLE, D3DZB_FALSE);
+		RS(D3DRS_ZWRITEENABLE, FALSE);
+		m_dev->SetTexture(0, tex);
+		QuadRhw(w, h, 0.0f, 0.0f, 1.0f, 1.0f);
+		m_dev->SetTexture(0, nullptr);
+	};
+	// What is drawn into a target: a textured quad blended over the clear colour, then two rectangles
+	auto scene = [&](UINT w, UINT h)
+	{
+		Stage(0, D3DTOP_MODULATE, D3DTA_TEXTURE, D3DTA_DIFFUSE, D3DTOP_MODULATE, D3DTA_TEXTURE, D3DTA_DIFFUSE);
+		RS(D3DRS_ALPHABLENDENABLE, TRUE);
+		RS(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
+		RS(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+		m_dev->SetTexture(0, m_texA);
+		QuadRhw(w, h, 0.0f, 0.0f, 1.0f, 1.0f);
+		m_dev->SetTexture(0, nullptr);
+		RS(D3DRS_ALPHABLENDENABLE, FALSE);
+		Stage(0, D3DTOP_SELECTARG1, D3DTA_DIFFUSE, D3DTA_DIFFUSE, D3DTOP_SELECTARG1, D3DTA_DIFFUSE, D3DTA_DIFFUSE);
+		DrawRects({ { 2, 2, 10, 9, 0.5f, 0.5f, 0xFF20E040 }, { (float)w - 12, (float)h - 10, (float)w - 3, (float)h - 2, 0.5f, 0.5f, 0x80E02060 } });
+	};
+	// Three rectangles that overlap in depth: the nearer one wins where the depth buffer works
+	auto depthScene = [&]()
+	{
+		Stage(0, D3DTOP_SELECTARG1, D3DTA_DIFFUSE, D3DTA_DIFFUSE, D3DTOP_SELECTARG1, D3DTA_DIFFUSE, D3DTA_DIFFUSE);
+		RS(D3DRS_ZENABLE, D3DZB_TRUE);
+		RS(D3DRS_ZWRITEENABLE, TRUE);
+		RS(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
+		DrawRects({ { 4, 4, 24, 24, 0.3f, 0.3f, 0xFFE04020 } });
+		DrawRects({ { 8, 8, 30, 30, 0.6f, 0.6f, 0xFF2040E0 } });
+		DrawRects({ { 0, 14, 32, 18, 0.1f, 0.9f, 0xFF20E020 } });
+		RS(D3DRS_ZENABLE, D3DZB_FALSE);
+		RS(D3DRS_ZWRITEENABLE, FALSE);
+	};
+
+	// --- Render-target textures of every format this device can render into: clear, draw, sample
+	struct Fmt { D3DFORMAT format; const char* name; };
+	const Fmt formats[] = { { D3DFMT_A8R8G8B8, "A8R8G8B8" }, { D3DFMT_X8R8G8B8, "X8R8G8B8" }, { D3DFMT_R5G6B5, "R5G6B5" },
+		{ D3DFMT_A1R5G5B5, "A1R5G5B5" }, { D3DFMT_A4R4G4B4, "A4R4G4B4" }, { D3DFMT_X1R5G5B5, "X1R5G5B5" } };
+	for (const Fmt& f : formats)
+	{
+		const std::string name = std::string("rt_texture_") + f.name;
+		if (!rtSupported(f.format))
+		{
+			Line("draw." + name, "skipped: not a render-target texture format of this device");
+			continue;
+		}
+		const D3DFORMAT format = f.format;
+		Case(name, W, H, [&, format]()
+		{
+			IDirect3DSurface8* level = nullptr;
+			IDirect3DTexture8* tex = makeRT(W, H, format, &level);
+			if (!tex)
+				return;
+			Saved saved;
+			save(saved);
+			m_dev->SetRenderTarget(level, nullptr);
+			viewport(0, 0, W, H);
+			m_dev->Clear(0, nullptr, D3DCLEAR_TARGET, 0x80402010, 1.0f, 0);
+			scene(W, H);
+			restore(saved);
+			showTexture(tex, W, H);
+			Release(level);
+			Release(tex);
+		});
+	}
+
+	// --- Depth surfaces with a render-target texture: the same size, larger (D3D11 needs a substitute), smaller
+	struct DepthCase { const char* name; UINT w, h; };
+	const DepthCase depthCases[] = { { "rt_depth_same", 32, 32 }, { "rt_depth_larger", 64, 48 }, { "rt_depth_smaller", 16, 32 } };
+	for (const DepthCase& dc : depthCases)
+	{
+		const DepthCase d = dc;
+		Case(d.name, W, H, [&, d]()
+		{
+			IDirect3DSurface8* level = nullptr;
+			IDirect3DTexture8* tex = makeRT(W, H, D3DFMT_A8R8G8B8, &level);
+			IDirect3DSurface8* ds = nullptr;
+			const HRESULT hrDs = m_dev->CreateDepthStencilSurface(d.w, d.h, D3DFMT_D24S8, D3DMULTISAMPLE_NONE, &ds);
+			if (!tex || FAILED(hrDs))
+			{
+				Line(std::string("drawinfo.") + d.name, "creation failed: " + hrText(hrDs));
+				Release(level);
+				Release(tex);
+				return;
+			}
+			Saved saved;
+			save(saved);
+			const HRESULT hr = m_dev->SetRenderTarget(level, ds);
+			Line(std::string("drawinfo.") + d.name, "SetRenderTarget(32x32 texture, " + std::to_string(d.w) + "x" + std::to_string(d.h) + " D24S8): " + hrText(hr));
+			viewport(0, 0, W, H);
+			m_dev->Clear(0, nullptr, D3DCLEAR_TARGET | (SUCCEEDED(hr) ? D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL : 0), 0xFF303030, 1.0f, 0);
+			depthScene();
+			if (SUCCEEDED(hr))
+			{
+				restore(saved);
+				showTexture(tex, W, H);
+			}
+			else
+			{
+				Release(saved.rt);
+				Release(saved.ds);
+			}
+			Release(ds);
+			Release(level);
+			Release(tex);
+		});
+	}
+
+	// --- A render-target texture with the device's automatic depth surface, as W3DWater's mirror and texproject (projected
+	// shadows) do through DX8Wrapper::Set_Render_Target(surface, true). Without MSAA the depth surface is larger than the
+	// texture; with MSAA the two have different multisample types.
+	Case("rt_depth_auto", W, H, [&]()
+	{
+		IDirect3DSurface8* level = nullptr;
+		IDirect3DTexture8* tex = makeRT(W, H, D3DFMT_A8R8G8B8, &level);
+		if (!tex || !autoDepth)
+		{
+			Release(level);
+			Release(tex);
+			return;
+		}
+		Saved saved;
+		save(saved);
+		const HRESULT hr = m_dev->SetRenderTarget(level, autoDepth);
+		Line("drawinfo.rt_depth_auto", "SetRenderTarget(32x32 texture, automatic depth msaa " + std::to_string((int)adDesc.MultiSampleType) + "): " + hrText(hr));
+		viewport(0, 0, W, H);
+		m_dev->Clear(0, nullptr, D3DCLEAR_TARGET | (SUCCEEDED(hr) ? D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL : 0), SUCCEEDED(hr) ? 0xFF303030 : 0xFF00FF00, 1.0f, 0);
+		if (SUCCEEDED(hr))
+		{
+			depthScene();
+			restore(saved);
+			showTexture(tex, W, H);
+		}
+		else
+		{
+			Release(saved.rt);
+			Release(saved.ds);
+		}
+		Release(level);
+		Release(tex);
+	});
+
+	// --- The viewport after SetRenderTarget: a small viewport is set before each switch, then Clear clears "the viewport"
+	Case("rt_viewport_reset", W, H, [&]()
+	{
+		IDirect3DSurface8* level = nullptr;
+		IDirect3DTexture8* tex = makeRT(W, H, D3DFMT_A8R8G8B8, &level);
+		if (!tex)
+			return;
+		Saved saved;
+		save(saved);
+		viewport(4, 4, 8, 8);
+		m_dev->SetRenderTarget(level, nullptr);
+		D3DVIEWPORT8 vp = {};
+		m_dev->GetViewport(&vp);
+		Line("drawinfo.rt_viewport_reset", "after SetRenderTarget(texture): viewport " + std::to_string(vp.X) + "," + std::to_string(vp.Y) + " "
+			+ std::to_string(vp.Width) + "x" + std::to_string(vp.Height));
+		m_dev->Clear(0, nullptr, D3DCLEAR_TARGET, 0xFFC04080, 1.0f, 0);
+		viewport(6, 2, 10, 20);
+		m_dev->SetRenderTarget(saved.rt, saved.ds);
+		Release(saved.rt);
+		Release(saved.ds);
+		m_dev->Clear(0, nullptr, D3DCLEAR_TARGET, 0xFF2080C0, 1.0f, 0);
+		viewport(0, 0, 16, 32);
+		showTexture(tex, 16, 32);
+		viewport(0, 0, W, H);
+		Release(level);
+		Release(tex);
+	});
+
+	// --- SetRenderTarget(nullptr, ...) keeps the current target
+	Case("rt_null_keeps_target", W, H, [&]()
+	{
+		IDirect3DSurface8* level = nullptr;
+		IDirect3DTexture8* tex = makeRT(W, H, D3DFMT_A8R8G8B8, &level);
+		if (!tex)
+			return;
+		Saved saved;
+		save(saved);
+		m_dev->SetRenderTarget(level, nullptr);
+		viewport(0, 0, W, H);
+		m_dev->Clear(0, nullptr, D3DCLEAR_TARGET, 0xFF102030, 1.0f, 0);
+		const HRESULT hr = m_dev->SetRenderTarget(nullptr, nullptr);
+		IDirect3DSurface8* current = nullptr;
+		m_dev->GetRenderTarget(&current);
+		Line("drawinfo.rt_null_keeps_target", "SetRenderTarget(null, null): " + hrText(hr) + ", the target is " + (current == level ? "kept" : "changed"));
+		Release(current);
+		viewport(0, 0, W, H);
+		m_dev->Clear(0, nullptr, D3DCLEAR_TARGET, 0xFFC08040, 1.0f, 0);
+		restore(saved);
+		viewport(0, 0, W, H / 2);
+		showTexture(tex, W, H / 2);
+		viewport(0, 0, W, H);
+		Release(level);
+		Release(tex);
+	});
+
+	// --- Clear with D3DCLEAR_ZBUFFER while no depth surface is bound (does D3D8 still clear the colour?)
+	Case("rt_clear_z_without_depth", W, H, [&]()
+	{
+		IDirect3DSurface8* level = nullptr;
+		IDirect3DTexture8* tex = makeRT(W, H, D3DFMT_A8R8G8B8, &level);
+		if (!tex)
+			return;
+		Saved saved;
+		save(saved);
+		m_dev->SetRenderTarget(level, nullptr);
+		viewport(0, 0, W, H);
+		m_dev->Clear(0, nullptr, D3DCLEAR_TARGET, 0xFF102030, 1.0f, 0);
+		const HRESULT hr = m_dev->Clear(0, nullptr, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, 0xFF80C040, 1.0f, 0);
+		Line("drawinfo.rt_clear_z_without_depth", "Clear(TARGET | ZBUFFER) without a depth surface: " + hrText(hr));
+		restore(saved);
+		showTexture(tex, W, H);
+		Release(level);
+		Release(tex);
+	});
+
+	// --- Clear of a rectangle list and of a partial viewport in a render-target texture
+	Case("rt_clear_rects", W, H, [&]()
+	{
+		IDirect3DSurface8* level = nullptr;
+		IDirect3DTexture8* tex = makeRT(W, H, D3DFMT_A8R8G8B8, &level);
+		if (!tex)
+			return;
+		Saved saved;
+		save(saved);
+		m_dev->SetRenderTarget(level, nullptr);
+		viewport(0, 0, W, H);
+		m_dev->Clear(0, nullptr, D3DCLEAR_TARGET, 0xFF102030, 1.0f, 0);
+		const D3DRECT rects[2] = { { 1, 1, 9, 30 }, { 20, 3, 40, 12 } };
+		viewport(0, 0, 24, 28);
+		m_dev->Clear(2, rects, D3DCLEAR_TARGET, 0x80F0A020, 1.0f, 0);
+		viewport(14, 16, 12, 12);
+		m_dev->Clear(0, nullptr, D3DCLEAR_TARGET, 0xFF2020F0, 1.0f, 0);
+		restore(saved);
+		showTexture(tex, W, H);
+		Release(level);
+		Release(tex);
+	});
+
+	// --- CopyRects from the current render target into a render-target texture (GPU to GPU)
+	Case("rt_copyrects_target_to_texture", W, H, [&]()
+	{
+		scene(W, H);
+		IDirect3DSurface8* current = nullptr;
+		m_dev->GetRenderTarget(&current);
+		D3DSURFACE_DESC cd = {};
+		current->GetDesc(&cd);
+		IDirect3DSurface8* level = nullptr;
+		IDirect3DTexture8* tex = makeRT(W, H, cd.Format, &level);
+		if (tex)
+		{
+			Saved saved;
+			save(saved);
+			m_dev->SetRenderTarget(level, nullptr);
+			viewport(0, 0, W, H);
+			m_dev->Clear(0, nullptr, D3DCLEAR_TARGET, 0xFF000080, 1.0f, 0);
+			restore(saved);
+			const RECT r = { 4, 4, 20, 22 };
+			const POINT p = { 10, 6 };
+			const HRESULT hr = m_dev->CopyRects(current, &r, 1, level, &p);
+			Line("drawinfo.rt_copyrects_target_to_texture", "CopyRects(render target -> render-target texture): " + hrText(hr));
+			m_dev->Clear(0, nullptr, D3DCLEAR_TARGET, 0xFF404040, 1.0f, 0);
+			showTexture(tex, W, H);
+		}
+		Release(level);
+		Release(tex);
+		Release(current);
+	});
+
+	// --- The smudge path (W3DSmudge): CopyRects from the back buffer (multisampled with MSAA, resolved) into a
+	// render-target texture of the back buffer's format. The back buffer gets a pattern of whole pixels first.
+	Case("rt_copyrects_backbuffer_to_texture", W, H, [&]()
+	{
+		if (!backBuffer)
+			return;
+		IDirect3DSurface8* level = nullptr;
+		IDirect3DTexture8* tex = makeRT(W, H, bbDesc.Format, &level);
+		if (!tex)
+			return;
+		Saved saved;
+		save(saved);
+		m_dev->SetRenderTarget(backBuffer, autoDepth);
+		viewport(0, 0, W, H);
+		m_dev->Clear(0, nullptr, D3DCLEAR_TARGET, 0xFF000000, 1.0f, 0);
+		showTexture(m_texA, W, H);
+		Stage(0, D3DTOP_SELECTARG1, D3DTA_DIFFUSE, D3DTA_DIFFUSE, D3DTOP_SELECTARG1, D3DTA_DIFFUSE, D3DTA_DIFFUSE);
+		DrawRects({ { 3, 5, 13, 11, 0.5f, 0.5f, 0xFF40E0C0 }, { 18, 20, 31, 29, 0.5f, 0.5f, 0xFFF04010 } });
+		const RECT r = { 0, 0, (LONG)W, (LONG)H };
+		const POINT p = { 0, 0 };
+		const HRESULT hr = m_dev->CopyRects(backBuffer, &r, 1, level, &p);
+		Line("drawinfo.rt_copyrects_backbuffer_to_texture", "CopyRects(back buffer format " + std::to_string((int)bbDesc.Format) + " -> render-target texture): " + hrText(hr));
+		restore(saved);
+		m_dev->Clear(0, nullptr, D3DCLEAR_TARGET, 0xFF404040, 1.0f, 0);
+		showTexture(tex, W, H);
+		Release(level);
+		Release(tex);
+	});
+
+	// --- CopyRects from a render-target texture into an image surface (GPU to CPU), shown through a managed texture
+	Case("rt_copyrects_texture_to_image", W, H, [&]()
+	{
+		IDirect3DSurface8* level = nullptr;
+		IDirect3DTexture8* tex = makeRT(W, H, D3DFMT_A8R8G8B8, &level);
+		IDirect3DSurface8* image = nullptr;
+		IDirect3DTexture8* shown = nullptr;
+		if (tex && SUCCEEDED(m_dev->CreateImageSurface(W, H, D3DFMT_A8R8G8B8, &image))
+			&& SUCCEEDED(m_dev->CreateTexture(W, H, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &shown)))
+		{
+			Saved saved;
+			save(saved);
+			m_dev->SetRenderTarget(level, nullptr);
+			viewport(0, 0, W, H);
+			m_dev->Clear(0, nullptr, D3DCLEAR_TARGET, 0x80402010, 1.0f, 0);
+			scene(W, H);
+			restore(saved);
+			const HRESULT hr = m_dev->CopyRects(level, nullptr, 0, image, nullptr);
+			Line("drawinfo.rt_copyrects_texture_to_image", "CopyRects(render-target texture -> image surface): " + hrText(hr));
+			D3DLOCKED_RECT src, dst;
+			if (SUCCEEDED(image->LockRect(&src, nullptr, D3DLOCK_READONLY)))
+			{
+				if (SUCCEEDED(shown->LockRect(0, &dst, nullptr, 0)))
+				{
+					for (UINT y = 0; y < H; ++y)
+						memcpy((unsigned char*)dst.pBits + (size_t)y * dst.Pitch, (const unsigned char*)src.pBits + (size_t)y * src.Pitch, W * 4);
+					shown->UnlockRect(0);
+				}
+				image->UnlockRect();
+			}
+			showTexture(shown, W, H);
+		}
+		Release(shown);
+		Release(image);
+		Release(level);
+		Release(tex);
+	});
+
+	// --- CopyRects from an image surface into a render-target texture (CPU to GPU), and UpdateTexture into one
+	Case("rt_copyrects_image_to_texture", W, H, [&]()
+	{
+		IDirect3DSurface8* level = nullptr;
+		IDirect3DTexture8* tex = makeRT(W, H, D3DFMT_A8R8G8B8, &level);
+		IDirect3DSurface8* image = nullptr;
+		if (tex && SUCCEEDED(m_dev->CreateImageSurface(W, H, D3DFMT_A8R8G8B8, &image)))
+		{
+			Saved saved;
+			save(saved);
+			m_dev->SetRenderTarget(level, nullptr);
+			viewport(0, 0, W, H);
+			m_dev->Clear(0, nullptr, D3DCLEAR_TARGET, 0xFF102030, 1.0f, 0);
+			restore(saved);
+			D3DLOCKED_RECT lr;
+			if (SUCCEEDED(image->LockRect(&lr, nullptr, 0)))
+			{
+				for (UINT y = 0; y < H; ++y)
+					for (UINT x = 0; x < W; ++x)
+						((DWORD*)((unsigned char*)lr.pBits + (size_t)y * lr.Pitch))[x] = 0xFF000000 | (x * 8 << 16) | (y * 8 << 8) | ((x ^ y) * 8 & 0xFF);
+				image->UnlockRect();
+			}
+			const RECT r = { 2, 3, 26, 20 };
+			const POINT p = { 5, 9 };
+			const HRESULT hr = m_dev->CopyRects(image, &r, 1, level, &p);
+			Line("drawinfo.rt_copyrects_image_to_texture", "CopyRects(image surface -> render-target texture): " + hrText(hr));
+			showTexture(tex, W, H);
+		}
+		Release(image);
+		Release(level);
+		Release(tex);
+	});
+	Case("rt_updatetexture", W, H, [&]()
+	{
+		IDirect3DTexture8* tex = makeRT(W, H, D3DFMT_A8R8G8B8, nullptr);
+		IDirect3DTexture8* sys = nullptr;
+		if (tex && SUCCEEDED(m_dev->CreateTexture(W, H, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, &sys)))
+		{
+			D3DLOCKED_RECT lr;
+			if (SUCCEEDED(sys->LockRect(0, &lr, nullptr, 0)))
+			{
+				for (UINT y = 0; y < H; ++y)
+					for (UINT x = 0; x < W; ++x)
+						((DWORD*)((unsigned char*)lr.pBits + (size_t)y * lr.Pitch))[x] = 0xC0000000 | (((x + y) * 6) << 16) | ((255 - x * 7) << 8) | (y * 7);
+				sys->UnlockRect(0);
+			}
+			const HRESULT hr = m_dev->UpdateTexture(sys, tex);
+			Line("drawinfo.rt_updatetexture", "UpdateTexture(system memory -> render-target texture): " + hrText(hr));
+			showTexture(tex, W, H);
+		}
+		Release(sys);
+		Release(tex);
+	});
+
+	// --- LockRect: a render target created lockable reads back (the capture of every M9 case does that), one created
+	// without Lockable must fail
+	Case("rt_lock_not_lockable", W, H, [&]()
+	{
+		IDirect3DSurface8* rt = nullptr;
+		HRESULT hr = m_dev->CreateRenderTarget(W, H, D3DFMT_A8R8G8B8, D3DMULTISAMPLE_NONE, FALSE, &rt);
+		if (SUCCEEDED(hr))
+		{
+			D3DLOCKED_RECT lr;
+			hr = rt->LockRect(&lr, nullptr, D3DLOCK_READONLY);
+			if (SUCCEEDED(hr))
+				rt->UnlockRect();
+		}
+		Line("drawinfo.rt_lock_not_lockable", "LockRect of a render target created with Lockable = FALSE: " + hrText(hr));
+		m_dev->Clear(0, nullptr, D3DCLEAR_TARGET, SUCCEEDED(hr) ? 0xFFFF0000 : 0xFF00FF00, 1.0f, 0);
+		Release(rt);
+	});
+
+	// --- A multisampled render target (with a multisampled depth surface) copied into a texture: the MSAA resolve
+	if (m_d3d && SUCCEEDED(m_d3d->CheckDeviceMultiSampleType(m_adapter, D3DDEVTYPE_HAL, D3DFMT_A8R8G8B8, TRUE, D3DMULTISAMPLE_4_SAMPLES)))
+	{
+		Case("rt_msaa_surface", W, H, [&]()
+		{
+			IDirect3DSurface8* rt = nullptr;
+			IDirect3DSurface8* ds = nullptr;
+			IDirect3DSurface8* level = nullptr;
+			IDirect3DTexture8* tex = makeRT(W, H, D3DFMT_A8R8G8B8, &level);
+			const HRESULT hrRt = m_dev->CreateRenderTarget(W, H, D3DFMT_A8R8G8B8, D3DMULTISAMPLE_4_SAMPLES, FALSE, &rt);
+			const HRESULT hrDs = m_dev->CreateDepthStencilSurface(W, H, D3DFMT_D24S8, D3DMULTISAMPLE_4_SAMPLES, &ds);
+			if (tex && SUCCEEDED(hrRt) && SUCCEEDED(hrDs))
+			{
+				Saved saved;
+				save(saved);
+				const HRESULT hrSet = m_dev->SetRenderTarget(rt, ds);
+				viewport(0, 0, W, H);
+				m_dev->Clear(0, nullptr, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL, 0xFF303030, 1.0f, 0);
+				depthScene();
+				// A triangle whose long edge crosses pixels: partly covered pixels are resolved
+				Stage(0, D3DTOP_SELECTARG1, D3DTA_DIFFUSE, D3DTA_DIFFUSE, D3DTOP_SELECTARG1, D3DTA_DIFFUSE, D3DTA_DIFFUSE);
+				const ColorVertexRhw tri[3] = { { 1.0f, 30.0f, 0.5f, 1.0f, 0xFFF0F0F0 }, { 30.0f, 2.0f, 0.5f, 1.0f, 0xFFF0F0F0 }, { 30.0f, 30.0f, 0.5f, 1.0f, 0xFFF0F0F0 } };
+				m_dev->SetVertexShader(COLOR_RHW_FVF);
+				m_dev->DrawPrimitiveUP(D3DPT_TRIANGLELIST, 1, tri, sizeof(ColorVertexRhw));
+				const HRESULT hrCopy = m_dev->CopyRects(rt, nullptr, 0, level, nullptr);
+				Line("drawinfo.rt_msaa_surface", "SetRenderTarget(4-sample surface, 4-sample depth): " + hrText(hrSet) + ", CopyRects(4-sample surface -> texture): " + hrText(hrCopy));
+				restore(saved);
+				showTexture(tex, W, H);
+			}
+			else
+			{
+				Line("drawinfo.rt_msaa_surface", "creation failed: render target " + hrText(hrRt) + ", depth " + hrText(hrDs));
+			}
+			Release(ds);
+			Release(rt);
+			Release(level);
+			Release(tex);
+		});
+	}
+
+	// --- W3DShaderManager's screen filters (black and white, motion blur): the scene goes into a texture of the target's
+	// size with the target's own depth surface, then the texture is drawn back over the target
+	m_depth = true;
+	Case("rt_screen_filter", W, H, [&]()
+	{
+		IDirect3DSurface8* level = nullptr;
+		IDirect3DTexture8* tex = makeRT(W, H, D3DFMT_A8R8G8B8, &level);
+		if (!tex)
+			return;
+		Saved saved;
+		save(saved);
+		const HRESULT hr = m_dev->SetRenderTarget(level, saved.ds);
+		Line("drawinfo.rt_screen_filter", "SetRenderTarget(texture, the target's depth surface): " + hrText(hr));
+		viewport(0, 0, W, H);
+		m_dev->Clear(0, nullptr, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, 0xFF000000, 1.0f, 0);
+		depthScene();
+		scene(W, H);
+		restore(saved);
+		Stage(0, D3DTOP_MODULATE, D3DTA_TEXTURE, D3DTA_TFACTOR, D3DTOP_SELECTARG1, D3DTA_TEXTURE, D3DTA_TFACTOR);
+		Filter(0, D3DTEXF_LINEAR, D3DTEXF_LINEAR, D3DTEXF_NONE);
+		m_dev->SetTexture(0, tex);
+		QuadRhw(W, H, 0.0f, 0.0f, 1.0f, 1.0f);
+		m_dev->SetTexture(0, nullptr);
+		Release(level);
+		Release(tex);
+	});
+	m_depth = false;
+
+	// --- texproject / W3DProjectedShadow: a larger A8R8G8B8 target with the automatic depth surface, cleared white,
+	// shapes drawn black, then the texture filtered down and multiplied over a textured background
+	Case("rt_projected_shadow", W, H, [&]()
+	{
+		IDirect3DSurface8* level = nullptr;
+		IDirect3DTexture8* tex = makeRT(64, 64, D3DFMT_A8R8G8B8, &level);
+		if (!tex)
+			return;
+		showTexture(m_texB, W, H);
+		Saved saved;
+		save(saved);
+		const HRESULT hr = m_dev->SetRenderTarget(level, autoDepth);
+		Line("drawinfo.rt_projected_shadow", "SetRenderTarget(64x64 texture, automatic depth): " + hrText(hr));
+		if (SUCCEEDED(hr))
+		{
+			viewport(0, 0, 64, 64);
+			m_dev->Clear(0, nullptr, D3DCLEAR_TARGET, 0xFFFFFFFF, 1.0f, 0);
+			Stage(0, D3DTOP_SELECTARG1, D3DTA_DIFFUSE, D3DTA_DIFFUSE, D3DTOP_SELECTARG1, D3DTA_DIFFUSE, D3DTA_DIFFUSE);
+			DrawRects({ { 8, 10, 40, 30, 0.5f, 0.5f, 0xFF000000 }, { 30, 36, 60, 58, 0.5f, 0.5f, 0xFF404040 } });
+			restore(saved);
+		}
+		else
+		{
+			Release(saved.rt);
+			Release(saved.ds);
+		}
+		Stage(0, D3DTOP_SELECTARG1, D3DTA_TEXTURE, D3DTA_DIFFUSE, D3DTOP_SELECTARG1, D3DTA_TEXTURE, D3DTA_DIFFUSE);
+		Filter(0, D3DTEXF_LINEAR, D3DTEXF_LINEAR, D3DTEXF_NONE);
+		RS(D3DRS_ALPHABLENDENABLE, TRUE);
+		RS(D3DRS_SRCBLEND, D3DBLEND_ZERO);
+		RS(D3DRS_DESTBLEND, D3DBLEND_SRCCOLOR);
+		m_dev->SetTexture(0, tex);
+		QuadRhw(W, H, 0.0f, 0.0f, 1.0f, 1.0f);
+		m_dev->SetTexture(0, nullptr);
+		RS(D3DRS_ALPHABLENDENABLE, FALSE);
+		Release(level);
+		Release(tex);
+	});
+
+	m_rtCapture = rtCapture;
+	Release(backBuffer);
+	Release(autoDepth);
 }
 
 } // namespace

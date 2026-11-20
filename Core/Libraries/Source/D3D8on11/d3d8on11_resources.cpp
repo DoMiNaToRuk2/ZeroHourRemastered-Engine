@@ -93,9 +93,9 @@ void GpuTexture::Init(NativeDevice8* device, IUnknown* container, UINT width, UI
 	m_pool = pool;
 	m_gpu = ChooseGpuFormat(format, device->FormatCaps(), width, height);
 
-	FormatInfo info;
-	GetFormatInfo(format, info);
-	const bool cpu = !info.depth;	// depth textures (M9) have no CPU copy
+	// M9: render-target and depth textures have no CPU copy; what is drawn into them lives on the GPU, and D3D8 cannot
+	// lock them either (DEFAULT pool).
+	const bool cpu = !GpuOnly();
 	if (m_gpu.conv == GpuConv::None && pool != D3DPOOL_SYSTEMMEM)
 	{
 		char key[64];
@@ -144,8 +144,10 @@ bool GpuTexture::EnsureGpu()
 	td.SampleDesc.Count = 1;
 	td.Usage = D3D11_USAGE_DEFAULT;
 	td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-	if (m_usage & D3DUSAGE_RENDERTARGET)
-		td.BindFlags |= D3D11_BIND_RENDER_TARGET;	// rendering into it comes with M9
+	if (m_gpu.conv == GpuConv::Depth)
+		td.BindFlags |= D3D11_BIND_DEPTH_STENCIL;	// M9: depth textures (render-to-texture with a depth texture)
+	else if (m_usage & D3DUSAGE_RENDERTARGET)
+		td.BindFlags |= D3D11_BIND_RENDER_TARGET;	// M9: render-target textures
 	if (m_faces == 6)
 		td.MiscFlags = D3D11_RESOURCE_MISC_TEXTURECUBE;
 	const HRESULT hr = m_device->D3D11Device()->CreateTexture2D(&td, nullptr, &m_texture);
@@ -173,7 +175,19 @@ ID3D11ShaderResourceView* GpuTexture::SRV()
 		return m_srv;
 	if (!EnsureGpu())
 		return nullptr;
-	if (FAILED(m_device->D3D11Device()->CreateShaderResourceView(m_texture, nullptr, &m_srv)))
+	D3D11_SHADER_RESOURCE_VIEW_DESC* desc = nullptr;
+	D3D11_SHADER_RESOURCE_VIEW_DESC depthDesc = {};
+	if (m_gpu.conv == GpuConv::Depth)
+	{
+		// A typeless depth texture needs an explicit view format. NVIDIA's D3D8 driver samples depth textures with a
+		// shadow comparison; D3D11 returns the depth (logged once by the draw path when it happens; never seen in game).
+		DXGI_FORMAT typeless, dsv;
+		DepthFormats(m_format, typeless, dsv, depthDesc.Format);
+		depthDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+		depthDesc.Texture2D.MipLevels = m_levels;
+		desc = &depthDesc;
+	}
+	if (FAILED(m_device->D3D11Device()->CreateShaderResourceView(m_texture, desc, &m_srv)))
 	{
 		Log("D3D8on11: CreateShaderResourceView for %s failed", FormatName(m_format));
 		m_srv = nullptr;
@@ -186,12 +200,8 @@ void GpuTexture::Upload(Surface8* surface, const RECT& rectIn)
 	if (!WantsGpuCopy() || !surface->Bits())
 		return;
 	ProfileScope prof(m_device->Profile(), PROF_TEXTURE_UPLOAD);
-	// A render target's contents live on the GPU (M9); the CPU copy must not overwrite them.
-	if (m_usage & D3DUSAGE_RENDERTARGET)
-	{
-		LogOnce("texture.upload.rendertarget", "write to a render-target texture through its CPU copy is not uploaded (render targets: M9)");
-		return;
-	}
+	// Render-target and depth textures have no CPU copy (Bits() is null above); CopyRects and UpdateTexture write
+	// them on the GPU (d3d8on11_targets.cpp).
 	if (!EnsureGpu())
 		return;
 
@@ -498,6 +508,13 @@ Surface8::Surface8(NativeDevice8* device, IUnknown* container, UINT width, UINT 
 	m_desc.Size = m_pitch * RowCount(format, height);
 	if (cpu)
 		m_bits.assign(m_desc.Size, 0);
+	m_gpu = !cpu;
+	m_samples = multiSample >= D3DMULTISAMPLE_2_SAMPLES ? (UINT)multiSample : 1;
+}
+
+Surface8::~Surface8()
+{
+	ReleaseGpu();
 }
 
 void Surface8::Resize(UINT width, UINT height, D3DMULTISAMPLE_TYPE multiSample)
@@ -505,6 +522,7 @@ void Surface8::Resize(UINT width, UINT height, D3DMULTISAMPLE_TYPE multiSample)
 	m_desc.Width = width;
 	m_desc.Height = height;
 	m_desc.MultiSampleType = multiSample;
+	m_samples = multiSample >= D3DMULTISAMPLE_2_SAMPLES ? (UINT)multiSample : 1;
 	m_pitch = RowPitch(m_desc.Format, width);
 	m_desc.Size = m_pitch * RowCount(m_desc.Format, height);
 	if (!m_bits.empty())
@@ -601,6 +619,8 @@ void Surface8::Changed(const RECT* rect)
 
 HRESULT Surface8::LockRect(D3DLOCKED_RECT* pLockedRect, CONST RECT* pRect, DWORD Flags)
 {
+	if (pLockedRect && m_gpu)
+		return m_device->LockGpuSurface(this, m_lockBits, pLockedRect, pRect, Flags, m_locks, m_lockFlags);	// M9
 	if (!pLockedRect || m_bits.empty())
 		return D3DERR_INVALIDCALL;
 	FormatInfo info;
@@ -641,6 +661,8 @@ HRESULT Surface8::UnlockRect()
 {
 	if (m_locks == 0)
 		return D3DERR_INVALIDCALL;
+	if (m_gpu)
+		return m_device->UnlockGpuSurface(this, m_lockBits, m_locks, m_lockFlags);	// M9
 	if (--m_locks == 0 && m_owner && !RectEmpty(m_dirty))
 	{
 		const RECT r = m_dirty;

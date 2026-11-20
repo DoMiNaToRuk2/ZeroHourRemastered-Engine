@@ -24,7 +24,7 @@
 // (d3d8on11_resources.cpp), CopyRects and UpdateTexture, shader handles, and the D3D11 debug layer (-d3d11debug).
 // Present follows D3D8's presentation interval with tearing and a bounded frame queue (ChoosePresentMode, gap G25);
 // -d3d11Profile times the draw and present paths (d3d8on11_profile.h, gap G17).
-// The draw path (M4) is in d3d8on11_draw.cpp. Not yet: render targets other than the back buffer (M9).
+// The draw path (M4) is in d3d8on11_draw.cpp; render targets, depth surfaces and GPU copies (M9) in d3d8on11_targets.cpp.
 
 #include "d3d8on11_device.h"
 #include "d3d8on11_trace.h"
@@ -78,13 +78,16 @@ NativeDevice8::~NativeDevice8()
 	if (m_depthStencil && m_depthStencil != m_backBuffer && m_depthStencil != m_autoDepth)
 		m_depthStencil->Release();
 	m_renderTarget = m_depthStencil = nullptr;
+	m_targetRTV = nullptr;
+	m_targetDSV = nullptr;
 	if (m_backBuffer)
 		m_backBuffer->DestroyStandalone();
 	if (m_autoDepth)
 		m_autoDepth->DestroyStandalone();
+	m_backBuffer = m_autoDepth = nullptr;
 
 	DrainDebugMessages();
-	char buf[768];
+	char buf[1024];
 	snprintf(buf, sizeof(buf), "%llu presents, %llu draws, %llu draws skipped (not ready %llu, render target %llu, vertex shader %llu, "
 		"no stream %llu, no indices %llu, viewport %llu), %llu draws with ported D3D8 shaders (%llu sampling a stage without a texture), %llu pixel-shader draws done with fixed function, "
 		"%llu point draws, %llu wrapped draws, %llu biased draws, %llu clip-plane draws, %llu debug errors, %llu debug warnings",
@@ -93,6 +96,11 @@ NativeDevice8::~NativeDevice8()
 		m_pointDraws, m_wrapDraws, m_biasDraws, m_clipPlaneDraws, m_debugErrors, m_debugWarnings);
 	Log("D3D8on11: device released: %s", buf);
 	TraceNote("device", "summary", buf);
+	snprintf(buf, sizeof(buf), "%llu render target changes, %llu draws into render targets, %llu depth substitutions, %llu refused SetRenderTarget, "
+		"%llu GPU copies, %llu GPU reads, %llu GPU writes", m_targetChanges, m_targetDraws, m_depthSubstitutions, m_targetFailures,
+		m_gpuCopies, m_gpuReads, m_gpuWrites);
+	Log("D3D8on11: render targets: %s", buf);
+	TraceNote("device", "targets", buf);
 	const std::string stats = StatsLine();
 	Log("D3D8on11: resources: %s", stats.c_str());
 	TraceNote("device", "resources", stats.c_str());
@@ -105,6 +113,7 @@ NativeDevice8::~NativeDevice8()
 	WriteProfile();
 
 	ReleaseDrawing();
+	ReleaseTargets();
 	ReleaseSizeDependent();
 	if (m_frameLatencyWait)
 	{
@@ -288,7 +297,11 @@ HRESULT NativeDevice8::CreateSizeDependent()
 			return D3DERR_OUTOFVIDEOMEMORY;
 	}
 
-	m_context->OMSetRenderTargets(1, &m_sceneRTV, m_sceneDSV);
+	// M9: the D3D8 back buffer and automatic depth surface are views of the scene targets.
+	m_backBuffer->SetExternal(m_sceneColor, m_sceneRTV, nullptr, m_sampleCount);
+	if (m_autoDepth)
+		m_autoDepth->SetExternal(m_sceneDepth, nullptr, m_sceneDSV, m_sampleCount);
+	BindTargets();
 	m_viewport.X = 0;
 	m_viewport.Y = 0;
 	m_viewport.Width = m_pp.BackBufferWidth;
@@ -302,6 +315,14 @@ void NativeDevice8::ReleaseSizeDependent()
 {
 	if (m_context)
 		m_context->OMSetRenderTargets(0, nullptr, nullptr);
+	if (m_backBuffer)
+		m_backBuffer->SetExternal(nullptr, nullptr, nullptr, 1);
+	if (m_autoDepth)
+		m_autoDepth->SetExternal(nullptr, nullptr, nullptr, 1);
+	m_targetRTV = nullptr;
+	m_targetDSV = nullptr;
+	m_targetResource = m_targetDepthResource = nullptr;
+	SafeRelease(m_frontCopy);
 	SafeRelease(m_sceneDSV);
 	SafeRelease(m_sceneDepth);
 	SafeRelease(m_sceneRTV);
@@ -597,6 +618,7 @@ HRESULT NativeDevice8::Reset(D3DPRESENT_PARAMETERS* pPresentationParameters)
 	if (!pPresentationParameters)
 		return D3DERR_INVALIDCALL;
 	ReleaseSizeDependent();
+	ReleaseTargets();
 	m_pp = *pPresentationParameters;
 	if (m_pp.hDeviceWindow)
 		m_deviceWindow = m_pp.hDeviceWindow;
@@ -730,6 +752,9 @@ HRESULT NativeDevice8::Present(CONST RECT* pSourceRect, CONST RECT* pDestRect, H
 		{
 			m_context->CopyResource(m_swapBuffer, m_sceneColor);
 		}
+		// M9: GetFrontBuffer reads the last presented frame; kept only once the game has asked for it.
+		if (m_frontCopy)
+			m_context->CopyResource(m_frontCopy, m_swapBuffer);
 	}
 	HRESULT hr;
 	{
@@ -738,8 +763,8 @@ HRESULT NativeDevice8::Present(CONST RECT* pSourceRect, CONST RECT* pDestRect, H
 	}
 	if (hr == DXGI_STATUS_OCCLUDED)
 		++m_occludedPresents;
-	// Flip model unbinds the back buffer; the scene target stays bound.
-	m_context->OMSetRenderTargets(1, &m_sceneRTV, m_sceneDSV);
+	// Flip model unbinds the swap chain's buffer; the current D3D8 targets stay bound (M9: they may be a texture).
+	m_context->OMSetRenderTargets(1, &m_targetRTV, m_targetDSV);
 	InvalidateBoundState();
 	++m_presents;
 	if (m_frameLatencyWait)
@@ -771,9 +796,13 @@ HRESULT NativeDevice8::Present(CONST RECT* pSourceRect, CONST RECT* pDestRect, H
 	{
 		// The trace is rewritten every 600 presents; keep the counters in it current for runs that are killed.
 		TraceNote("device", "resources", StatsLine().c_str());
-		char buf[64];
+		char buf[256];
 		snprintf(buf, sizeof(buf), "%llu errors, %llu warnings", m_debugErrors, m_debugWarnings);
 		TraceNote("device", "debuglayer.counts", buf);
+		snprintf(buf, sizeof(buf), "%llu render target changes, %llu draws into render targets, %llu depth substitutions, %llu refused SetRenderTarget, "
+			"%llu GPU copies, %llu GPU reads, %llu GPU writes", m_targetChanges, m_targetDraws, m_depthSubstitutions, m_targetFailures,
+			m_gpuCopies, m_gpuReads, m_gpuWrites);
+		TraceNote("device", "targets", buf);
 	}
 	TracePresent();
 	if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET)
@@ -841,6 +870,14 @@ HRESULT NativeDevice8::CreateTexture(UINT Width, UINT Height, UINT Levels, DWORD
 		++m_stats.textureCreateFailures;
 		return D3DERR_INVALIDCALL;
 	}
+	// M9: render-target and depth textures exist only in the DEFAULT pool, and a depth texture needs a depth format
+	if (((Usage & (D3DUSAGE_RENDERTARGET | D3DUSAGE_DEPTHSTENCIL)) && Pool != D3DPOOL_DEFAULT)
+		|| ((Usage & D3DUSAGE_DEPTHSTENCIL) != 0) != info.depth || ((Usage & D3DUSAGE_RENDERTARGET) && info.bytesPerBlock))
+	{
+		LogOnce("CreateTexture.rt.invalid", "CreateTexture with usage 0x%lX, format %s and pool %d fails, as in D3D8", (unsigned long)Usage, FormatName(Format), (int)Pool);
+		++m_stats.textureCreateFailures;
+		return D3DERR_INVALIDCALL;
+	}
 	if (Usage & ~(D3DUSAGE_RENDERTARGET | D3DUSAGE_DEPTHSTENCIL | D3DUSAGE_DYNAMIC))
 	{
 		char key[48];
@@ -902,28 +939,6 @@ HRESULT NativeDevice8::CreateIndexBuffer(UINT Length, DWORD Usage, D3DFORMAT For
 	return D3D_OK;
 }
 
-HRESULT NativeDevice8::CreateRenderTarget(UINT Width, UINT Height, D3DFORMAT Format, D3DMULTISAMPLE_TYPE MultiSample, BOOL Lockable, IDirect3DSurface8** ppSurface)
-{
-	TraceCall(M_Dev_CreateRenderTarget);
-	TraceResource("RenderTargetSurface", Format, (DWORD)MultiSample, D3DPOOL_DEFAULT, Width, Height, 1);
-	FormatInfo info;
-	if (!ppSurface || !GetFormatInfo(Format, info))
-		return D3DERR_INVALIDCALL;
-	*ppSurface = new Surface8(this, nullptr, Width, Height, Format, D3DUSAGE_RENDERTARGET, D3DPOOL_DEFAULT, MultiSample, true);
-	return D3D_OK;
-}
-
-HRESULT NativeDevice8::CreateDepthStencilSurface(UINT Width, UINT Height, D3DFORMAT Format, D3DMULTISAMPLE_TYPE MultiSample, IDirect3DSurface8** ppSurface)
-{
-	TraceCall(M_Dev_CreateDepthStencilSurface);
-	TraceResource("DepthStencilSurface", Format, (DWORD)MultiSample, D3DPOOL_DEFAULT, Width, Height, 1);
-	FormatInfo info;
-	if (!ppSurface || !GetFormatInfo(Format, info))
-		return D3DERR_INVALIDCALL;
-	*ppSurface = new Surface8(this, nullptr, Width, Height, Format, D3DUSAGE_DEPTHSTENCIL, D3DPOOL_DEFAULT, MultiSample, false);
-	return D3D_OK;
-}
-
 HRESULT NativeDevice8::CreateImageSurface(UINT Width, UINT Height, D3DFORMAT Format, IDirect3DSurface8** ppSurface)
 {
 	TraceCall(M_Dev_CreateImageSurface);
@@ -932,174 +947,6 @@ HRESULT NativeDevice8::CreateImageSurface(UINT Width, UINT Height, D3DFORMAT For
 	if (!ppSurface || Width == 0 || Height == 0 || !GetFormatInfo(Format, info))
 		return D3DERR_INVALIDCALL;
 	*ppSurface = new Surface8(this, nullptr, Width, Height, Format, 0, D3DPOOL_SYSTEMMEM, D3DMULTISAMPLE_NONE, true);
-	return D3D_OK;
-}
-
-static HRESULT CopyBitsRect(const D3DSURFACE_DESC& sd, const unsigned char* srcBits, UINT srcPitch, const RECT& srcRect, Surface8* dst, POINT dstPoint)
-{
-	const D3DSURFACE_DESC& dd = dst->Desc();
-	if (sd.Format != dd.Format || !srcBits || !dst->Bits())
-		return D3DERR_INVALIDCALL;
-	FormatInfo info;
-	GetFormatInfo(sd.Format, info);
-	const LONG w = srcRect.right - srcRect.left;
-	const LONG h = srcRect.bottom - srcRect.top;
-	if (w <= 0 || h <= 0 || srcRect.left < 0 || srcRect.top < 0 || (UINT)srcRect.right > sd.Width || (UINT)srcRect.bottom > sd.Height
-		|| dstPoint.x < 0 || dstPoint.y < 0 || (UINT)(dstPoint.x + w) > dd.Width || (UINT)(dstPoint.y + h) > dd.Height)
-		return D3DERR_INVALIDCALL;
-	if (info.bytesPerBlock)
-	{
-		const UINT rows = (h + 3) / 4;
-		const UINT bytes = ((w + 3) / 4) * info.bytesPerBlock;
-		for (UINT r = 0; r < rows; ++r)
-			memcpy(dst->Bits() + (dstPoint.y / 4 + r) * dst->Pitch() + (dstPoint.x / 4) * info.bytesPerBlock,
-				srcBits + (srcRect.top / 4 + r) * srcPitch + (srcRect.left / 4) * info.bytesPerBlock, bytes);
-	}
-	else
-	{
-		const UINT bytes = w * info.bytesPerPixel;
-		for (LONG r = 0; r < h; ++r)
-			memcpy(dst->Bits() + (dstPoint.y + r) * dst->Pitch() + dstPoint.x * info.bytesPerPixel,
-				srcBits + (srcRect.top + r) * srcPitch + srcRect.left * info.bytesPerPixel, bytes);
-	}
-	// A texture level uploads the copied rectangle to its D3D11 copy.
-	const RECT changed = { dstPoint.x, dstPoint.y, dstPoint.x + w, dstPoint.y + h };
-	dst->Changed(&changed);
-	return D3D_OK;
-}
-static HRESULT CopySurfaceRect(Surface8* src, const RECT& srcRect, Surface8* dst, POINT dstPoint)
-{
-	return CopyBitsRect(src->Desc(), src->Bits(), src->Pitch(), srcRect, dst, dstPoint);
-}
-
-static HRESULT CopyRectList(const D3DSURFACE_DESC& sd, const unsigned char* bits, UINT pitch, CONST RECT* rects, UINT count, Surface8* dst, CONST POINT* points)
-{
-	if (count == 0 || !rects)
-	{
-		const RECT all = { 0, 0, (LONG)sd.Width, (LONG)sd.Height };
-		return CopyBitsRect(sd, bits, pitch, all, dst, POINT{ 0, 0 });
-	}
-	for (UINT i = 0; i < count; ++i)
-	{
-		const POINT p = points ? points[i] : POINT{ rects[i].left, rects[i].top };
-		const HRESULT hr = CopyBitsRect(sd, bits, pitch, rects[i], dst, p);
-		if (FAILED(hr))
-			return hr;
-	}
-	return D3D_OK;
-}
-
-HRESULT NativeDevice8::CopyRects(IDirect3DSurface8* pSourceSurface, CONST RECT* pSourceRectsArray, UINT cRects, IDirect3DSurface8* pDestinationSurface, CONST POINT* pDestPointsArray)
-{
-	TraceCall(M_Dev_CopyRects);
-	Surface8* src = static_cast<Surface8*>(pSourceSurface);
-	Surface8* dst = static_cast<Surface8*>(pDestinationSurface);
-	if (!src || !dst)
-		return D3DERR_INVALIDCALL;
-	if (!src->Bits())
-	{
-		const D3DFORMAT f = src->Desc().Format;
-		if (src != m_backBuffer || !dst->Bits() || dst->Desc().Format != f || (f != D3DFMT_A8R8G8B8 && f != D3DFMT_X8R8G8B8))
-		{
-			// Other GPU-only sources (render targets) come with M9.
-			Unimplemented(M_Dev_CopyRects);
-			return D3D_OK;
-		}
-		// The back buffer (frame captures, screenshots): resolved and read back, then copied like a CPU surface.
-		// The scene target is B8G8R8A8, the same bytes as A8R8G8B8 / X8R8G8B8.
-		std::vector<unsigned char> bgra;
-		std::string error;
-		const bool ok = ReadBackBuffer(bgra, error);
-		InvalidateBoundState();
-		if (!ok)
-		{
-			LogOnce("CopyRects.backbuffer", "CopyRects from the back buffer failed: %s", error.c_str());
-			return D3DERR_INVALIDCALL;
-		}
-		return CopyRectList(src->Desc(), bgra.data(), src->Desc().Width * 4, pSourceRectsArray, cRects, dst, pDestPointsArray);
-	}
-	return CopyRectList(src->Desc(), src->Bits(), src->Pitch(), pSourceRectsArray, cRects, dst, pDestPointsArray);
-}
-
-HRESULT NativeDevice8::UpdateTexture(IDirect3DBaseTexture8* pSourceTexture, IDirect3DBaseTexture8* pDestinationTexture)
-{
-	TraceCall(M_Dev_UpdateTexture);
-	GpuTexture* src = GetGpuTexture(pSourceTexture);
-	GpuTexture* dst = GetGpuTexture(pDestinationTexture);
-	if (!src || !dst || pSourceTexture->GetType() != pDestinationTexture->GetType() || src->Format() != dst->Format())
-	{
-		LogOnce("UpdateTexture.invalid", "UpdateTexture between different texture types or formats fails");
-		return D3DERR_INVALIDCALL;
-	}
-	// D3D8 copies the source's dirty regions; copying every level is a superset with the same result.
-	// A source with more levels than the destination starts at the level of the destination's size.
-	UINT first = 0;
-	while (first < src->Levels() && src->Surface(0, first)->Desc().Width > dst->Surface(0, 0)->Desc().Width)
-		++first;
-	for (UINT f = 0; f < src->Faces(); ++f)
-		for (UINT l = 0; l < dst->Levels() && first + l < src->Levels(); ++l)
-		{
-			Surface8* s = src->Surface(f, first + l);
-			Surface8* d = dst->Surface(f, l);
-			const RECT all = { 0, 0, (LONG)s->Desc().Width, (LONG)s->Desc().Height };
-			if (s->Desc().Width != d->Desc().Width || s->Desc().Height != d->Desc().Height)
-				continue;
-			CopySurfaceRect(s, all, d, POINT{ 0, 0 });
-		}
-	return D3D_OK;
-}
-
-HRESULT NativeDevice8::GetFrontBuffer(IDirect3DSurface8* pDestSurface)
-{
-	TraceCall(M_Dev_GetFrontBuffer);
-	Unimplemented(M_Dev_GetFrontBuffer);
-	return D3D_OK;
-}
-
-HRESULT NativeDevice8::SetRenderTarget(IDirect3DSurface8* pRenderTarget, IDirect3DSurface8* pNewZStencil)
-{
-	TraceCall(M_Dev_SetRenderTarget);
-	Surface8* rt = static_cast<Surface8*>(pRenderTarget);
-	Surface8* ds = static_cast<Surface8*>(pNewZStencil);
-	auto deviceOwned = [&](Surface8* s) { return s == m_backBuffer || s == m_autoDepth; };
-	if (rt)
-	{
-		if (!deviceOwned(rt))
-			rt->AddRef();
-		if (m_renderTarget && !deviceOwned(m_renderTarget))
-			m_renderTarget->Release();
-		m_renderTarget = rt;
-	}
-	// D3D8: a null depth surface unbinds depth.
-	if (ds && !deviceOwned(ds))
-		ds->AddRef();
-	if (m_depthStencil && !deviceOwned(m_depthStencil))
-		m_depthStencil->Release();
-	m_depthStencil = ds;
-	if (m_renderTarget != m_backBuffer)
-		Unimplemented(M_Dev_SetRenderTarget);	// render-to-texture comes with M9
-	return D3D_OK;
-}
-
-HRESULT NativeDevice8::GetRenderTarget(IDirect3DSurface8** ppRenderTarget)
-{
-	TraceCall(M_Dev_GetRenderTarget);
-	if (!ppRenderTarget || !m_renderTarget)
-		return D3DERR_INVALIDCALL;
-	m_renderTarget->AddRef();
-	*ppRenderTarget = m_renderTarget;
-	return D3D_OK;
-}
-
-HRESULT NativeDevice8::GetDepthStencilSurface(IDirect3DSurface8** ppZStencilSurface)
-{
-	TraceCall(M_Dev_GetDepthStencilSurface);
-	if (!ppZStencilSurface)
-		return D3DERR_INVALIDCALL;
-	*ppZStencilSurface = m_depthStencil;
-	if (!m_depthStencil)
-		return D3DERR_NOTFOUND;
-	m_depthStencil->AddRef();
 	return D3D_OK;
 }
 
@@ -1112,65 +959,6 @@ HRESULT NativeDevice8::BeginScene()
 HRESULT NativeDevice8::EndScene()
 {
 	TraceCall(M_Dev_EndScene);
-	return D3D_OK;
-}
-
-HRESULT NativeDevice8::Clear(DWORD Count, CONST D3DRECT* pRects, DWORD Flags, D3DCOLOR Color, float Z, DWORD Stencil)
-{
-	TraceCall(M_Dev_Clear);
-	if (m_renderTarget != m_backBuffer)
-		return D3D_OK;	// render-to-texture targets come with M9
-
-	// D3D8 clears the viewport (or the given rectangles inside it).
-	const bool fullViewport = m_viewport.X == 0 && m_viewport.Y == 0 && m_viewport.Width >= m_pp.BackBufferWidth && m_viewport.Height >= m_pp.BackBufferHeight;
-	if (Flags & D3DCLEAR_TARGET)
-	{
-		const float c[4] = { ((Color >> 16) & 0xFF) / 255.0f, ((Color >> 8) & 0xFF) / 255.0f, (Color & 0xFF) / 255.0f, ((Color >> 24) & 0xFF) / 255.0f };
-		if (fullViewport && Count == 0)
-		{
-			m_context->ClearRenderTargetView(m_sceneRTV, c);
-		}
-		else
-		{
-			ID3D11DeviceContext1* ctx1 = nullptr;
-			if (SUCCEEDED(m_context->QueryInterface(__uuidof(ID3D11DeviceContext1), (void**)&ctx1)))
-			{
-				const D3D11_RECT vp = { (LONG)m_viewport.X, (LONG)m_viewport.Y, (LONG)(m_viewport.X + m_viewport.Width), (LONG)(m_viewport.Y + m_viewport.Height) };
-				if (Count == 0 || !pRects)
-				{
-					ctx1->ClearView(m_sceneRTV, c, &vp, 1);
-				}
-				else
-				{
-					std::vector<D3D11_RECT> rects;
-					for (DWORD i = 0; i < Count; ++i)
-					{
-						D3D11_RECT r = { pRects[i].x1, pRects[i].y1, pRects[i].x2, pRects[i].y2 };
-						r.left = r.left > vp.left ? r.left : vp.left;
-						r.top = r.top > vp.top ? r.top : vp.top;
-						r.right = r.right < vp.right ? r.right : vp.right;
-						r.bottom = r.bottom < vp.bottom ? r.bottom : vp.bottom;
-						if (r.right > r.left && r.bottom > r.top)
-							rects.push_back(r);
-					}
-					if (!rects.empty())
-						ctx1->ClearView(m_sceneRTV, c, rects.data(), (UINT)rects.size());
-				}
-				ctx1->Release();
-			}
-		}
-	}
-	if ((Flags & (D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL)) && m_sceneDSV && m_depthStencil == m_autoDepth)
-	{
-		if (!fullViewport || Count != 0)
-			Unimplemented(M_Dev_Clear);	// partial depth clears need a draw; clear all for now (logged, never seen)
-		UINT f = 0;
-		if (Flags & D3DCLEAR_ZBUFFER)
-			f |= D3D11_CLEAR_DEPTH;
-		if (Flags & D3DCLEAR_STENCIL)
-			f |= D3D11_CLEAR_STENCIL;
-		m_context->ClearDepthStencilView(m_sceneDSV, f, Z, (UINT8)Stencil);
-	}
 	return D3D_OK;
 }
 

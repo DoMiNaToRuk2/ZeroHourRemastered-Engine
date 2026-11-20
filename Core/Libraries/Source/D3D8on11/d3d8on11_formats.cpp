@@ -103,9 +103,41 @@ GpuFormat ChooseGpuFormat(D3DFORMAT format, const GpuFormatCaps& caps, UINT widt
 		}
 		break;
 	default:
-		break;	// P8, A8P8, W11V11U10, depth formats ...: no GPU copy (logged by the caller)
+	{
+		// M9: depth textures (D3DUSAGE_DEPTHSTENCIL) get a typeless D3D11 texture with a depth-stencil view.
+		DXGI_FORMAT typeless, dsv, srv;
+		if (DepthFormats(format, typeless, dsv, srv))
+			set(typeless, GpuConv::Depth, 0);
+		break;	// P8, A8P8, W11V11U10 ...: no GPU copy (logged by the caller)
+	}
 	}
 	return g;
+}
+
+bool DepthFormats(D3DFORMAT format, DXGI_FORMAT& typeless, DXGI_FORMAT& dsv, DXGI_FORMAT& srv)
+{
+	switch (format)
+	{
+	case D3DFMT_D24S8: case D3DFMT_D24X8: case D3DFMT_D24X4S4: case D3DFMT_D15S1:
+		// D15S1 and D24X4S4 keep their stencil bits in the 8-bit stencil of D24S8 (logged by the caller where it matters)
+		typeless = DXGI_FORMAT_R24G8_TYPELESS;
+		dsv = DXGI_FORMAT_D24_UNORM_S8_UINT;
+		srv = DXGI_FORMAT_R24_UNORM_X8_TYPELESS;
+		return true;
+	case D3DFMT_D16: case D3DFMT_D16_LOCKABLE:
+		typeless = DXGI_FORMAT_R16_TYPELESS;
+		dsv = DXGI_FORMAT_D16_UNORM;
+		srv = DXGI_FORMAT_R16_UNORM;
+		return true;
+	case D3DFMT_D32:
+		// D3D11 has no 32-bit integer depth; a float depth buffer has at least 24 bits of precision over 0..1
+		typeless = DXGI_FORMAT_R32_TYPELESS;
+		dsv = DXGI_FORMAT_D32_FLOAT;
+		srv = DXGI_FORMAT_R32_FLOAT;
+		return true;
+	default:
+		return false;
+	}
 }
 
 // ---------------------------------------------------------------------------------------------------
