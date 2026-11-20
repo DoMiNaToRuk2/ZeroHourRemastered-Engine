@@ -442,6 +442,7 @@ public:
 	UnsignedInt m_remasterPauseAtFrame;	///< -remasterPauseAtFrame <N>: pause the game once at logic frame N, for repeatable screenshots (testing aid, 0 = off)
 	AsciiString m_remasterPauseCamera;	///< -remasterPauseCamera <x,y,height | startN,height[,dx,dy]>: where -remasterPauseAtFrame points the camera instead of the map centre (testing aid)
 	Bool m_remasterLogicClouds;	///< -remasterLogicClouds: the terrain cloud shadows follow the logic frame instead of the render frames/wall clock, for repeatable captures (testing aid, default off)
+	Bool m_remasterLogicSnow;	///< -remasterLogicSnow: the snow flakes follow the logic frame instead of the client updates, for repeatable captures (testing aid, default off)
 
 	// 0 Hour Remastered: renderer selection (client only, see docs\DX11_DESIGN.md). Empty / "dx8" = the GO path (System32 d3d8.dll).
 	AsciiString m_remasterRenderer;	///< Options.ini RemasterRenderer / -renderer: dx8 (default) | dx11 (the D3D8 to D3D11 wrapper DLL in dx11\) | d3d8proxy (D3D8on11 pass-through, testing) | d3d11native (D3D8on11 on D3D11, incomplete)

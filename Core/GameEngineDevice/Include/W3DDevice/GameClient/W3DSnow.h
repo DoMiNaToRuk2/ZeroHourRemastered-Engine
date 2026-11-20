@@ -45,6 +45,11 @@ class W3DSnowManager : public SnowManager
 	void	ReleaseResources();
 	Bool	ReAcquireResources();
 
+	/// 0 Hour Remastered testing aid (-remasterLogicSnow, off by default): the snow flakes' fall follows the logic frame
+	/// instead of the number of client updates, so captures of two runs at the same logic frame show the same flakes.
+	static void setRemasterLogicSnow(Bool on) { s_remasterLogicSnow = on; }
+	static Bool s_remasterLogicSnow;
+
  private:
 	DX8IndexBufferClass	*m_indexBuffer;
 	TextureClass *m_snowTexture;

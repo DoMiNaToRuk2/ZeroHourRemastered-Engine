@@ -1009,6 +1009,7 @@ GlobalData::GlobalData()
 	m_remasterShowLowFPS = FALSE;
 	m_remasterPauseAtFrame = 0;
 	m_remasterLogicClouds = FALSE;
+	m_remasterLogicSnow = FALSE;
 	m_remasterD3D11Debug = FALSE;
 	m_remasterD3D11FrameLatency = 0;
 	m_remasterD3D11NoTearing = FALSE;

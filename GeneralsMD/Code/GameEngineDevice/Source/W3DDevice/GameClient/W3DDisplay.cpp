@@ -81,6 +81,7 @@ static void drawFramerateBar();
 #include "W3DDevice/GameClient/W3DWater.h"
 #include "W3DDevice/GameClient/W3DVideoBuffer.h"
 #include "W3DDevice/GameClient/W3DShaderManager.h"
+#include "W3DDevice/GameClient/W3DSnow.h"
 #include "W3DDevice/GameClient/W3DDebugDisplay.h"
 #include "W3DDevice/GameClient/W3DProjectedShadow.h"
 #include "W3DDevice/GameClient/W3DScreenshot.h"
@@ -2125,6 +2126,8 @@ AGAIN:
 
 	// 0 Hour Remastered testing aid (-remasterLogicClouds), off unless the switch is given
 	W3DShaderManager::setRemasterLogicClouds(TheGlobalData->m_remasterLogicClouds);
+	// 0 Hour Remastered testing aid (-remasterLogicSnow), off unless the switch is given
+	W3DSnowManager::setRemasterLogicSnow(TheGlobalData->m_remasterLogicSnow);
 
 	// TheSuperHackers @info This binds the WW3D update to the logic update.
 	WW3D::Sync(TheGameLogic->hasUpdated());

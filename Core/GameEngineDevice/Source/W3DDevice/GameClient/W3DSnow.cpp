@@ -26,6 +26,7 @@
 #include "WW3D2/rinfo.h"
 #include "WW3D2/camera.h"
 #include "WW3D2/assetmgr.h"
+#include "GameLogic/GameLogic.h"
 
 
 
@@ -155,8 +156,19 @@ void W3DSnowManager::reset()
 	SnowManager::reset();
 }
 
+Bool W3DSnowManager::s_remasterLogicSnow = FALSE;
+
 void W3DSnowManager::update()
 {
+	// 0 Hour Remastered testing aid (-remasterLogicSnow, off by default): the time is a function of the logic frame, so
+	// paused captures of two runs at the same logic frame show the same snow (docs\DX11_DESIGN.md, M7).
+	if (s_remasterLogicSnow && TheGameLogic != nullptr)
+	{
+		m_time = (Real)TheGameLogic->getFrame() / (Real)LOGICFRAMES_PER_SECOND;
+		m_time = fmod(m_time, m_fullTimePeriod);
+		return;
+	}
+
 	// TheSuperHackers @tweak The snow render update is now decoupled from the logic step.
 	m_time += WW3D::Get_Logic_Frame_Time_Seconds();
 

@@ -1331,6 +1331,15 @@ Int parseRemasterLogicClouds(char *args[], int num)
 }
 
 //=============================================================================
+// 0 Hour Remastered: testing aid, the snow flakes follow the logic frame (repeatable captures of snow maps, M7). Client only.
+// Used by W3DSnowManager::update through W3DSnowManager::setRemasterLogicSnow.
+Int parseRemasterLogicSnow(char *args[], int num)
+{
+	TheWritableGlobalData->m_remasterLogicSnow = TRUE;
+	return 1;
+}
+
+//=============================================================================
 // 0 Hour Remastered: show the 1% low FPS in the render FPS counter. Overrides Options.ini RemasterShowLowFPS.
 Int parseRemasterShowLowFPS(char *args[], int num)
 {
@@ -1530,6 +1539,7 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterPauseAtFrame", parseRemasterPauseAtFrame },
 	{ "-remasterPauseCamera", parseRemasterPauseCamera },
 	{ "-remasterLogicClouds", parseRemasterLogicClouds },
+	{ "-remasterLogicSnow", parseRemasterLogicSnow },
 	{ "-showLowFPS", parseRemasterShowLowFPS },
 
 	// 0 Hour Remastered: renderer selection (see docs\DX11_DESIGN.md). Default: the GO path (System32 d3d8.dll).
