@@ -554,7 +554,12 @@ static void saveOptions()
 
 	//-------------------------------------------------------------------------------------------------
 	// antialiasing
-  GadgetComboBoxGetSelectedPos(comboBoxAntiAliasing, &index);
+	// 0 Hour Remastered: the anti-aliasing combo box is hidden in OptionsMenu.wnd. If a layout has none at all, index
+	// would keep the position of the previous combo box and Accept would write that as AntiAliasing. Without the combo
+	// box the existing AntiAliasing value and m_antiAliasLevel are kept.
+	index = -1;
+	if (comboBoxAntiAliasing != nullptr)
+		GadgetComboBoxGetSelectedPos(comboBoxAntiAliasing, &index);
   if( index >= 0 )
   {
 		Int mode = WW3D::MULTISAMPLE_MODE_NONE;
@@ -1204,7 +1209,15 @@ void OptionsMenuInit( WindowLayout *layout, void *userData )
 	}
 
 	// populate anti aliasing modes
+#if RTS_REMASTER_PORTABLE
+	// 0 Hour Remastered: read the key without operator[], which inserts an empty AntiAliasing value when Options.ini has
+	// none. getAntiAliasing() below then read that empty value as 0, the hidden anti-aliasing combo box was set to off,
+	// and Accept wrote AntiAliasing = 0 (MSAA off) although the game was running with the default 4x.
+	OptionPreferences::const_iterator itAntiAliasing = pref->find("AntiAliasing");
+	AsciiString selectedAliasingMode = (itAntiAliasing != pref->end()) ? itAntiAliasing->second : AsciiString();
+#else
 	AsciiString selectedAliasingMode = (*pref)["AntiAliasing"];
+#endif
 	GadgetComboBoxReset(comboBoxAntiAliasing);
 	AsciiString temp;
 	Int i=0;
