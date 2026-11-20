@@ -30,6 +30,7 @@
 #include <d3d8.h>
 #include <d3d11.h>
 #include <dxgi1_2.h>
+#include <dxgi1_5.h>
 
 #include <map>
 #include <string>
@@ -436,6 +437,8 @@ public:
 	const AdapterOutput* Adapter(UINT index) const { return index < m_adapters.size() ? &m_adapters[index] : nullptr; }
 	HMODULE D3D11Module() const { return m_d3d11; }
 	IDXGIFactory1* Factory() const { return m_factory; }
+	/// DXGI_FEATURE_PRESENT_ALLOW_TEARING (IDXGIFactory5): windowed flip-model presents may skip the refresh (G25)
+	bool TearingSupported() const { return m_tearingSupported; }
 
 private:
 	~NativeDirect3D8();
@@ -443,6 +446,7 @@ private:
 	HMODULE m_d3d11;
 	HMODULE m_dxgi;
 	IDXGIFactory1* m_factory;
+	bool m_tearingSupported = false;
 	std::vector<AdapterOutput> m_adapters;
 	CapsOracle m_oracle;
 };

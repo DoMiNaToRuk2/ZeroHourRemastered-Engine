@@ -12,6 +12,7 @@ set(D3D8ON11_SRC
     d3d8on11_native.h
     d3d8on11_oracle.cpp
     d3d8on11_oracle_default.inl
+    d3d8on11_profile.h
     d3d8on11_proxy.cpp
     d3d8on11_resources.cpp
     d3d8on11_selftest.cpp

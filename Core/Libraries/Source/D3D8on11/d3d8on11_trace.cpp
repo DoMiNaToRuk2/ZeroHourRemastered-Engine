@@ -353,6 +353,9 @@ void D3D8on11_Configure(const D3D8on11Config& config)
 	s_config.oracleFile = config.oracleFile ? config.oracleFile : "";
 	s_config.logFile = config.logFile ? config.logFile : "";
 	s_config.debugLayer = config.debugLayer;
+	s_config.profileFile = config.profileFile ? config.profileFile : "";
+	s_config.frameLatency = config.frameLatency;
+	s_config.noTearing = config.noTearing;
 	if (!s_config.traceFile.empty() && !s_trace)
 		s_trace = new TraceData;
 }

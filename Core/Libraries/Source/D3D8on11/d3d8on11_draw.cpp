@@ -570,6 +570,7 @@ ID3D11InputLayout* NativeDevice8::InputLayout(DWORD fvf)
 
 void NativeDevice8::ApplyVertexConstants(DWORD fvf)
 {
+	ProfileScope prof(m_profile, PROF_VS_CONSTANTS);
 	FFVSConstants& c = *reinterpret_cast<FFVSConstants*>(m_vsBuild.data());
 	memset(&c, 0, sizeof(c));
 	const DWORD* rs = m_renderStates;
@@ -752,6 +753,7 @@ void NativeDevice8::ApplyVertexConstants(DWORD fvf)
 			memcpy(mapped.pData, m_vsBuild.data(), sizeof(FFVSConstants));
 			m_context->Unmap(m_vsConstants11, 0);
 			m_vsShadow.swap(m_vsBuild);
+			++m_profile.vsUploads;
 		}
 		else
 		{
@@ -845,6 +847,7 @@ static void NoteStageOps(const DWORD* t, UINT* colorOp, UINT* alphaOp, UINT* sta
 
 void NativeDevice8::ApplyPixelState(int legacyTextures)
 {
+	ProfileScope prof(m_profile, PROF_PIXEL_STATE);
 	FFPSConstants& c = *reinterpret_cast<FFPSConstants*>(m_psBuild.data());
 	memset(&c, 0, sizeof(c));
 	const DWORD* rs = m_renderStates;
@@ -993,6 +996,7 @@ void NativeDevice8::ApplyPixelState(int legacyTextures)
 			memcpy(mapped.pData, m_psBuild.data(), sizeof(FFPSConstants));
 			m_context->Unmap(m_psConstants11, 0);
 			m_psShadow.swap(m_psBuild);
+			++m_profile.psUploads;
 		}
 		else
 		{
@@ -1046,6 +1050,7 @@ static D3D11_BLEND BlendFactor(DWORD b)
 
 void NativeDevice8::ApplyOutputState()
 {
+	ProfileScope prof(m_profile, PROF_OUTPUT_STATE);
 	const DWORD* rs = m_renderStates;
 
 	// Blend
@@ -1198,6 +1203,7 @@ void NativeDevice8::ApplyOutputState()
 
 bool NativeDevice8::PrepareDraw(D3DPRIMITIVETYPE type, UINT primitiveCount)
 {
+	ProfileScope prof(m_profile, PROF_PREPARE);
 	if (!m_drawReady || primitiveCount == 0 || VertexCount(type, primitiveCount) == 0)
 	{
 		Skip(SKIP_NOT_READY);
@@ -1446,6 +1452,7 @@ bool NativeDevice8::DrawFan(UINT primitiveCount, const void* indices, bool index
 
 HRESULT NativeDevice8::DrawPrimitive(D3DPRIMITIVETYPE PrimitiveType, UINT StartVertex, UINT PrimitiveCount)
 {
+	ProfileScope prof(m_profile, PROF_DRAW);
 	TraceCall(M_Dev_DrawPrimitive);
 	TraceDraw(M_Dev_DrawPrimitive, PrimitiveType, PrimitiveCount);
 	VertexBuffer8* vb = static_cast<VertexBuffer8*>(m_streams[0]);
@@ -1471,6 +1478,7 @@ HRESULT NativeDevice8::DrawPrimitive(D3DPRIMITIVETYPE PrimitiveType, UINT StartV
 
 HRESULT NativeDevice8::DrawIndexedPrimitive(D3DPRIMITIVETYPE PrimitiveType, UINT minIndex, UINT NumVertices, UINT startIndex, UINT primCount)
 {
+	ProfileScope prof(m_profile, PROF_DRAW);
 	TraceCall(M_Dev_DrawIndexedPrimitive);
 	TraceDraw(M_Dev_DrawIndexedPrimitive, PrimitiveType, primCount);
 	VertexBuffer8* vb = static_cast<VertexBuffer8*>(m_streams[0]);
@@ -1506,6 +1514,7 @@ HRESULT NativeDevice8::DrawIndexedPrimitive(D3DPRIMITIVETYPE PrimitiveType, UINT
 
 HRESULT NativeDevice8::DrawPrimitiveUP(D3DPRIMITIVETYPE PrimitiveType, UINT PrimitiveCount, CONST void* pVertexStreamZeroData, UINT VertexStreamZeroStride)
 {
+	ProfileScope prof(m_profile, PROF_DRAW);
 	TraceCall(M_Dev_DrawPrimitiveUP);
 	TraceDraw(M_Dev_DrawPrimitiveUP, PrimitiveType, PrimitiveCount);
 	const UINT vertices = VertexCount(PrimitiveType, PrimitiveCount);
@@ -1529,6 +1538,7 @@ HRESULT NativeDevice8::DrawPrimitiveUP(D3DPRIMITIVETYPE PrimitiveType, UINT Prim
 
 HRESULT NativeDevice8::DrawIndexedPrimitiveUP(D3DPRIMITIVETYPE PrimitiveType, UINT MinVertexIndex, UINT NumVertexIndices, UINT PrimitiveCount, CONST void* pIndexData, D3DFORMAT IndexDataFormat, CONST void* pVertexStreamZeroData, UINT VertexStreamZeroStride)
 {
+	ProfileScope prof(m_profile, PROF_DRAW);
 	TraceCall(M_Dev_DrawIndexedPrimitiveUP);
 	TraceDraw(M_Dev_DrawIndexedPrimitiveUP, PrimitiveType, PrimitiveCount);
 	const UINT indices = VertexCount(PrimitiveType, PrimitiveCount);

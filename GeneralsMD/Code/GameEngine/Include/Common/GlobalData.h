@@ -448,6 +448,9 @@ public:
 	AsciiString m_remasterD3D8Library;	///< Options.ini RemasterD3D8Library / -d3d8dll: d3d8.dll to load instead of System32's (relative to the game folder)
 	AsciiString m_remasterD3D8TraceFile;	///< -d3d8trace <file>: call statistics CSV of the D3D8on11 renderers (testing aid); d3d11native also writes <file>.log
 	Bool m_remasterD3D11Debug;	///< -d3d11debug: create the d3d11native device with the D3D11 debug layer (testing aid)
+	AsciiString m_remasterD3D11ProfileFile;	///< -d3d11Profile <file>: d3d11native CPU time per draw/present section, CSV (testing aid)
+	Int m_remasterD3D11FrameLatency;	///< -d3d11FrameLatency <n>: d3d11native maximum queued frames (0 = default 1; testing aid)
+	Bool m_remasterD3D11NoTearing;	///< -d3d11NoTearing: d3d11native presents without DXGI_PRESENT_ALLOW_TEARING (testing aid, the G25 behaviour)
 	AsciiString m_remasterDumpCapsFile;	///< -remasterDumpCaps <file>: write the D3D8 caps oracle after device creation (testing aid)
 	AsciiString m_remasterSelfTestFile;	///< -d3d8on11SelfTest <file>: run the D3D8on11 resource self-test after device creation, write the report and exit (testing aid)
 	AsciiString m_remasterSelfTestReference;	///< -d3d8on11SelfTestRef <file>: D3D8 report the self-test compares its samples with

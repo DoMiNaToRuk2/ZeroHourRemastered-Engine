@@ -1010,6 +1010,8 @@ GlobalData::GlobalData()
 	m_remasterPauseAtFrame = 0;
 	m_remasterLogicClouds = FALSE;
 	m_remasterD3D11Debug = FALSE;
+	m_remasterD3D11FrameLatency = 0;
+	m_remasterD3D11NoTearing = FALSE;
 	m_systemTimeFontSize = 8;
 	m_gameTimeFontSize = 8;
 	m_playerInfoListFontSize = 8;

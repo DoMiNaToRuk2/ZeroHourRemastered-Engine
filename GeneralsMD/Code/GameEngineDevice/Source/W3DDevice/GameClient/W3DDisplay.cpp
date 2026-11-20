@@ -465,6 +465,9 @@ static void applyRemasterRendererSelection()
 			config.logFile = s_logFile.str();
 		}
 		config.debugLayer = TheGlobalData->m_remasterD3D11Debug ? true : false;
+		config.profileFile = TheGlobalData->m_remasterD3D11ProfileFile.isEmpty() ? nullptr : TheGlobalData->m_remasterD3D11ProfileFile.str();
+		config.frameLatency = TheGlobalData->m_remasterD3D11FrameLatency;
+		config.noTearing = TheGlobalData->m_remasterD3D11NoTearing ? true : false;
 		D3D8on11_Configure(config);
 		DX8Wrapper_Direct3DCreate8Override = D3D8on11_CreateNative;
 		return;

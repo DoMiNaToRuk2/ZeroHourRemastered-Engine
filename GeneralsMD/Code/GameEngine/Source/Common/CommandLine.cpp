@@ -1408,6 +1408,31 @@ Int parseRemasterD3D11Debug(char *args[], int num)
 	return 1;
 }
 
+Int parseRemasterD3D11Profile(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterD3D11ProfileFile = args[1];
+	}
+	return 2;
+}
+
+Int parseRemasterD3D11FrameLatency(char *args[], int num)
+{
+	if (num > 1)
+	{
+		Int n = atoi(args[1]);
+		TheWritableGlobalData->m_remasterD3D11FrameLatency = (n < 0) ? 0 : (n > 16 ? 16 : n);
+	}
+	return 2;
+}
+
+Int parseRemasterD3D11NoTearing(char *args[], int num)
+{
+	TheWritableGlobalData->m_remasterD3D11NoTearing = TRUE;
+	return 1;
+}
+
 Int parseRemasterSelfTest(char *args[], int num)
 {
 	if (num > 1)
@@ -1515,6 +1540,9 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterCaptureDir", parseRemasterCaptureDir },
 	{ "-d3d8trace", parseRemasterD3D8Trace },
 	{ "-d3d11debug", parseRemasterD3D11Debug },
+	{ "-d3d11Profile", parseRemasterD3D11Profile },
+	{ "-d3d11FrameLatency", parseRemasterD3D11FrameLatency },
+	{ "-d3d11NoTearing", parseRemasterD3D11NoTearing },
 	{ "-d3d8on11SelfTest", parseRemasterSelfTest },
 	{ "-d3d8on11SelfTestRef", parseRemasterSelfTestReference },
 

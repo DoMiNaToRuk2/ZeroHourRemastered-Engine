@@ -40,7 +40,10 @@ struct Config
 	std::string traceFile;
 	std::string oracleFile;
 	std::string logFile;
+	std::string profileFile;
 	bool debugLayer = false;
+	int frameLatency = 0;	///< 0 = default
+	bool noTearing = false;
 };
 
 Config& GetConfig();

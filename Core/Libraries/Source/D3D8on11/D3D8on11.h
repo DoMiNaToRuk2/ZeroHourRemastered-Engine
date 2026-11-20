@@ -35,6 +35,9 @@ struct D3D8on11Config
 	const char* oracleFile;	///< caps oracle written by -remasterDumpCaps; d3d11native reports these caps (nullptr = built-in)
 	bool debugLayer;	///< d3d11native: create the device with D3D11_CREATE_DEVICE_DEBUG and log its messages
 	const char* logFile;	///< d3d11native: log of unimplemented calls and debug-layer messages (nullptr = off)
+	const char* profileFile;	///< d3d11native: CPU time per draw/present section, rewritten every 600 presents (nullptr = off)
+	int frameLatency;	///< d3d11native: maximum queued frames (IDXGISwapChain2::SetMaximumFrameLatency); 0 = default (1)
+	bool noTearing;	///< d3d11native: never present with DXGI_PRESENT_ALLOW_TEARING (testing aid; G25 behaviour)
 };
 
 /// Must be called before one of the create functions. The strings are copied.

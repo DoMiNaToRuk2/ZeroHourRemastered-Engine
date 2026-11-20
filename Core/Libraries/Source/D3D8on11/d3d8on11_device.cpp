@@ -22,12 +22,15 @@
 // with the game's MSAA) and its D24S8 depth buffer, Clear, Present (resolve + present), Reset (resize),
 // TestCooperativeLevel, the full state shadow behind every Get* method, resources with CPU and D3D11 copies
 // (d3d8on11_resources.cpp), CopyRects and UpdateTexture, shader handles, and the D3D11 debug layer (-d3d11debug).
+// Present follows D3D8's presentation interval with tearing and a bounded frame queue (ChoosePresentMode, gap G25);
+// -d3d11Profile times the draw and present paths (d3d8on11_profile.h, gap G17).
 // The draw path (M4) is in d3d8on11_draw.cpp. Not yet: render targets other than the back buffer (M9).
 
 #include "d3d8on11_device.h"
 #include "d3d8on11_trace.h"
 
 #include <d3d11_1.h>
+#include <stdio.h>
 #include <string.h>
 
 namespace d3d8on11
@@ -94,8 +97,19 @@ NativeDevice8::~NativeDevice8()
 	TraceNote("device", "resources", stats.c_str());
 	TraceFlush();
 
+	snprintf(buf, sizeof(buf), "SyncInterval %u, flags 0x%X, maximum frame latency %u, %llu occluded presents, %llu frame latency wait timeouts",
+		m_syncInterval, m_presentFlags, m_frameLatency, m_occludedPresents, m_frameWaitTimeouts);
+	Log("D3D8on11: presents: %s", buf);
+	TraceNote("device", "presents", buf);
+	WriteProfile();
+
 	ReleaseDrawing();
 	ReleaseSizeDependent();
+	if (m_frameLatencyWait)
+	{
+		CloseHandle(m_frameLatencyWait);
+		m_frameLatencyWait = nullptr;
+	}
 	SafeRelease(m_swapChain);
 	if (m_context)
 	{
@@ -154,6 +168,12 @@ HRESULT NativeDevice8::Init(ID3D11Device* device, ID3D11DeviceContext* context, 
 	sd.Scaling = DXGI_SCALING_STRETCH;
 	sd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
 	sd.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
+	// G25: ALLOW_TEARING lets a present skip the refresh (SyncInterval 0), which D3D8's windowed presents always do.
+	// The waitable object bounds the queued frames, so input lag stays at or below D3D8's (ChoosePresentMode).
+	m_swapChainFlags = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
+	if (m_parent->TearingSupported())
+		m_swapChainFlags |= DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
+	sd.Flags = m_swapChainFlags;
 	HRESULT hr = factory2->CreateSwapChainForHwnd(m_device, m_deviceWindow, &sd, nullptr, nullptr, &m_swapChain);
 	if (SUCCEEDED(hr))
 		factory2->MakeWindowAssociation(m_deviceWindow, DXGI_MWA_NO_ALT_ENTER | DXGI_MWA_NO_WINDOW_CHANGES);
@@ -163,6 +183,20 @@ HRESULT NativeDevice8::Init(ID3D11Device* device, ID3D11DeviceContext* context, 
 		Log("D3D8on11: CreateSwapChainForHwnd failed (hr 0x%08lX)", (unsigned long)hr);
 		return D3DERR_NOTAVAILABLE;
 	}
+	m_frameLatency = GetConfig().frameLatency > 0 ? (UINT)GetConfig().frameLatency : 1;
+	if (m_frameLatency > DXGI_MAX_SWAP_CHAIN_BUFFERS)
+		m_frameLatency = DXGI_MAX_SWAP_CHAIN_BUFFERS;
+	IDXGISwapChain2* swapChain2 = nullptr;
+	if (SUCCEEDED(m_swapChain->QueryInterface(__uuidof(IDXGISwapChain2), (void**)&swapChain2)))
+	{
+		swapChain2->SetMaximumFrameLatency(m_frameLatency);
+		m_frameLatencyWait = swapChain2->GetFrameLatencyWaitableObject();
+		swapChain2->Release();
+	}
+	if (!m_frameLatencyWait)
+		Log("D3D8on11: no frame latency waitable object; the frame queue is left to DXGI");
+	m_profile.enabled = !GetConfig().profileFile.empty();
+	ChoosePresentMode();
 
 	m_backBuffer = new Surface8(this, static_cast<IDirect3DDevice8*>(this), m_pp.BackBufferWidth, m_pp.BackBufferHeight,
 		m_pp.BackBufferFormat, D3DUSAGE_RENDERTARGET, D3DPOOL_DEFAULT, m_pp.MultiSampleType, false);
@@ -575,7 +609,7 @@ HRESULT NativeDevice8::Reset(D3DPRESENT_PARAMETERS* pPresentationParameters)
 	m_context->ClearState();
 	m_context->Flush();
 	InvalidateBoundState();
-	HRESULT hr = m_swapChain->ResizeBuffers(0, m_pp.BackBufferWidth, m_pp.BackBufferHeight, DXGI_FORMAT_UNKNOWN, 0);
+	HRESULT hr = m_swapChain->ResizeBuffers(0, m_pp.BackBufferWidth, m_pp.BackBufferHeight, DXGI_FORMAT_UNKNOWN, m_swapChainFlags);
 	if (FAILED(hr))
 	{
 		Log("D3D8on11: ResizeBuffers failed (hr 0x%08lX)", (unsigned long)hr);
@@ -598,6 +632,7 @@ HRESULT NativeDevice8::Reset(D3DPRESENT_PARAMETERS* pPresentationParameters)
 	memset(m_renderStates, 0, sizeof(m_renderStates));
 	memset(m_textureStageStates, 0, sizeof(m_textureStageStates));
 	SetDefaultStates();
+	ChoosePresentMode();	// DX8Wrapper::Set_Swap_Interval changes the interval through Reset
 
 	char buf[96];
 	snprintf(buf, sizeof(buf), "%ux%u msaa=%d windowed=%d", m_pp.BackBufferWidth, m_pp.BackBufferHeight, (int)m_pp.MultiSampleType, (int)m_pp.Windowed);
@@ -606,23 +641,130 @@ HRESULT NativeDevice8::Reset(D3DPRESENT_PARAMETERS* pPresentationParameters)
 	return D3D_OK;
 }
 
+// Present semantics of D3D8, mapped onto the flip-model swap chain (gap G25):
+// - A windowed D3D8 device presents with a blit that never waits for the vertical blank (FullScreen_PresentationInterval
+//   must be DEFAULT there). DWM composes the window, so nothing tears. Here: SyncInterval 0 with DXGI_PRESENT_ALLOW_TEARING
+//   when the system supports it. Without the flag DWM paces a windowed flip-model chain to the refresh rate, which is
+//   what held d3d11native to 60 FPS (G25); with 3 buffers it still stops at 2 frames per refresh. While DWM composes the
+//   window the flag does not make it tear. A window that covers its whole monitor can be flipped independently and then
+//   tears like D3D8 fullscreen with D3DPRESENT_INTERVAL_IMMEDIATE, where D3D8's windowed blit would drop frames instead.
+// - A fullscreen D3D8 device waits for 1 (DEFAULT, ONE), 2, 3 or 4 refreshes; IMMEDIATE presents at once and may tear.
+//   The swap chain here is a borderless window in fullscreen too (section 5.2 of docs\DX11_DESIGN.md), so the interval
+//   becomes the SyncInterval, and IMMEDIATE becomes SyncInterval 0 with tearing.
+// - The game (DX8Wrapper) uses DEFAULT; Set_Swap_Interval would change it through Reset.
+// -d3d11NoTearing drops the flag (the behaviour before the fix, for comparisons).
+void NativeDevice8::ChoosePresentMode()
+{
+	UINT interval = 0;	// 0 = immediate
+	if (!m_pp.Windowed)
+	{
+		switch (m_pp.FullScreen_PresentationInterval)
+		{
+		case D3DPRESENT_INTERVAL_DEFAULT:
+		case D3DPRESENT_INTERVAL_ONE: interval = 1; break;
+		case D3DPRESENT_INTERVAL_TWO: interval = 2; break;
+		case D3DPRESENT_INTERVAL_THREE: interval = 3; break;
+		case D3DPRESENT_INTERVAL_FOUR: interval = 4; break;
+		case D3DPRESENT_INTERVAL_IMMEDIATE: interval = 0; break;
+		default:
+			LogOnce("present.interval", "FullScreen_PresentationInterval 0x%lX is not a D3D8 value; presenting with SyncInterval 1",
+				(unsigned long)m_pp.FullScreen_PresentationInterval);
+			interval = 1;
+			break;
+		}
+	}
+	m_syncInterval = interval;
+	m_presentFlags = (interval == 0 && (m_swapChainFlags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING) && !GetConfig().noTearing)
+		? DXGI_PRESENT_ALLOW_TEARING : 0;
+
+	char buf[160];
+	snprintf(buf, sizeof(buf), "windowed=%d interval=0x%lX -> SyncInterval %u, flags 0x%X (tearing %s), maximum frame latency %u",
+		(int)m_pp.Windowed, (unsigned long)m_pp.FullScreen_PresentationInterval, m_syncInterval, m_presentFlags,
+		(m_swapChainFlags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING) ? (GetConfig().noTearing ? "supported, off" : "supported") : "not supported",
+		m_frameLatency);
+	Log("D3D8on11: present mode: %s", buf);
+	TraceNote("device", "presentmode", buf);
+}
+
+// -d3d11Profile <file>: one CSV row per 600 presents and one at release, with cumulative values. The CPU time per
+// section in a window is the difference of two rows (tools: see tests\README.md).
+void NativeDevice8::WriteProfile()
+{
+	const std::string& file = GetConfig().profileFile;
+	if (!m_profile.enabled || file.empty())
+		return;
+	FILE* f = fopen(file.c_str(), m_profile.fileStarted ? "ab" : "wb");
+	if (!f)
+		return;
+	LARGE_INTEGER freq;
+	QueryPerformanceFrequency(&freq);
+	const double toMs = 1000.0 / (double)freq.QuadPart;
+	if (!m_profile.fileStarted)
+	{
+		fprintf(f, "seconds,presents,draws,vsuploads,psuploads");
+		for (int s = 0; s < PROF_COUNT; ++s)
+			fprintf(f, ",%s_ms,%s_calls", ProfileSectionName(s), ProfileSectionName(s));
+		fprintf(f, "\r\n");
+		m_profile.fileStarted = true;
+	}
+	const double seconds = m_profile.first.QuadPart ? (double)(m_profile.last.QuadPart - m_profile.first.QuadPart) / (double)freq.QuadPart : 0.0;
+	fprintf(f, "%.3f,%llu,%llu,%llu,%llu", seconds, m_presents, m_draws, m_profile.vsUploads, m_profile.psUploads);
+	for (int s = 0; s < PROF_COUNT; ++s)
+		fprintf(f, ",%.3f,%llu", (double)m_profile.ticks[s] * toMs, m_profile.calls[s]);
+	fprintf(f, "\r\n");
+	fclose(f);
+}
+
 HRESULT NativeDevice8::Present(CONST RECT* pSourceRect, CONST RECT* pDestRect, HWND hDestWindowOverride, CONST RGNDATA* pDirtyRegion)
 {
 	TraceCall(M_Dev_Present);
-	if (m_sampleCount > 1)
 	{
-		ResolveScene();
-		m_context->CopyResource(m_swapBuffer, m_sceneResolved);
+		ProfileScope prof(m_profile, PROF_PRESENT_COPY);
+		if (m_sampleCount > 1)
+		{
+			ResolveScene();
+			m_context->CopyResource(m_swapBuffer, m_sceneResolved);
+		}
+		else
+		{
+			m_context->CopyResource(m_swapBuffer, m_sceneColor);
+		}
 	}
-	else
+	HRESULT hr;
 	{
-		m_context->CopyResource(m_swapBuffer, m_sceneColor);
+		ProfileScope prof(m_profile, PROF_PRESENT);
+		hr = m_swapChain->Present(m_syncInterval, m_presentFlags);
 	}
-	const HRESULT hr = m_swapChain->Present(0, 0);
+	if (hr == DXGI_STATUS_OCCLUDED)
+		++m_occludedPresents;
 	// Flip model unbinds the back buffer; the scene target stays bound.
 	m_context->OMSetRenderTargets(1, &m_sceneRTV, m_sceneDSV);
 	InvalidateBoundState();
 	++m_presents;
+	if (m_frameLatencyWait)
+	{
+		// Before the game reads input and builds the next frame: at most m_frameLatency presented frames may still be
+		// queued. The waitable object starts with that many slots and gets one back per frame DXGI retires; waiting after
+		// each present (not before the first frame) keeps one frame of CPU/GPU overlap.
+		ProfileScope prof(m_profile, PROF_PRESENT_WAIT);
+		if (WaitForSingleObjectEx(m_frameLatencyWait, 1000, TRUE) == WAIT_TIMEOUT)
+		{
+			++m_frameWaitTimeouts;
+			LogOnce("present.wait.timeout", "the frame latency waitable object was not signalled within 1 s (counted in the release summary)");
+		}
+	}
+	if (m_profile.enabled)
+	{
+		LARGE_INTEGER now;
+		QueryPerformanceCounter(&now);
+		if (m_profile.frames == 0 && m_profile.first.QuadPart == 0)
+			m_profile.first = now;
+		else
+			++m_profile.frames;
+		m_profile.last = now;
+		if ((m_presents % 600) == 0)
+			WriteProfile();
+	}
 	DrainDebugMessages();
 	if (TraceEnabled() && (m_presents % 600) == 0)
 	{

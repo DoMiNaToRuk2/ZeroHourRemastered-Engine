@@ -21,6 +21,7 @@
 #pragma once
 
 #include "d3d8on11_native.h"
+#include "d3d8on11_profile.h"
 #include "d3d8on11_selftest.h"
 #include "d3d8on11_trace.h"
 
@@ -155,6 +156,7 @@ public:
 	ID3D11DeviceContext* Context() const { return m_context; }
 	const GpuFormatCaps& FormatCaps() const { return m_formatCaps; }
 	ResourceStats& Stats() { return m_stats; }
+	Profiler& Profile() { return m_profile; }
 
 	// SelfTestAccess (-d3d8on11SelfTest)
 	bool ReadTextureLevel(IDirect3DBaseTexture8* texture, UINT face, UINT level, std::vector<unsigned char>& gpu,
@@ -248,6 +250,8 @@ private:
 	~NativeDevice8();
 	HRESULT CreateSizeDependent();
 	void ReleaseSizeDependent();
+	void ChoosePresentMode();
+	void WriteProfile();
 	void SetDefaultStates();
 	void DetectFormatCaps();
 	void DrainDebugMessages();
@@ -267,6 +271,15 @@ private:
 	ID3D11DeviceContext* m_context = nullptr;
 	ID3D11InfoQueue* m_infoQueue = nullptr;
 	IDXGISwapChain1* m_swapChain = nullptr;
+	// Present semantics (G25), from the D3D8 present parameters: see ChoosePresentMode
+	UINT m_swapChainFlags = 0;	///< DXGI_SWAP_CHAIN_FLAG_*, the same at creation and in ResizeBuffers
+	UINT m_syncInterval = 0;	///< IDXGISwapChain::Present SyncInterval
+	UINT m_presentFlags = 0;	///< IDXGISwapChain::Present Flags (DXGI_PRESENT_ALLOW_TEARING or 0)
+	HANDLE m_frameLatencyWait = nullptr;	///< IDXGISwapChain2::GetFrameLatencyWaitableObject (owned)
+	UINT m_frameLatency = 1;
+	unsigned long long m_frameWaitTimeouts = 0;
+	unsigned long long m_occludedPresents = 0;
+	Profiler m_profile;
 	ID3D11Texture2D* m_swapBuffer = nullptr;
 	ID3D11Texture2D* m_sceneColor = nullptr;	///< game's back buffer (with the game's MSAA)
 	ID3D11RenderTargetView* m_sceneRTV = nullptr;

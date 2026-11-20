@@ -185,6 +185,7 @@ void GpuTexture::Upload(Surface8* surface, const RECT& rectIn)
 {
 	if (!WantsGpuCopy() || !surface->Bits())
 		return;
+	ProfileScope prof(m_device->Profile(), PROF_TEXTURE_UPLOAD);
 	// A render target's contents live on the GPU (M9); the CPU copy must not overwrite them.
 	if (m_usage & D3DUSAGE_RENDERTARGET)
 	{
@@ -746,6 +747,7 @@ HRESULT GpuBuffer::Unlock()
 
 void GpuBuffer::Upload(UINT start, UINT end, DWORD flags)
 {
+	ProfileScope prof(m_device->Profile(), PROF_BUFFER_UPLOAD);
 	if (!m_buffer)
 	{
 		EnsureGpu();	// created with the whole CPU copy as initial data

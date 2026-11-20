@@ -54,6 +54,19 @@ bool NativeDirect3D8::Init()
 {
 	m_oracle.Load(GetConfig().oracleFile.c_str());
 
+	// G25: without tearing support a windowed flip-model swap chain is paced to the display refresh by DWM, while
+	// D3D8's windowed (blt) presents never wait for it.
+	IDXGIFactory5* factory5 = nullptr;
+	if (SUCCEEDED(m_factory->QueryInterface(__uuidof(IDXGIFactory5), (void**)&factory5)))
+	{
+		BOOL allow = FALSE;
+		if (SUCCEEDED(factory5->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING, &allow, sizeof(allow))))
+			m_tearingSupported = allow != FALSE;
+		factory5->Release();
+	}
+	Log("D3D8on11: DXGI tearing support: %s", m_tearingSupported ? "yes" : "no");
+	TraceNote("device", "tearing", m_tearingSupported ? "supported" : "not supported");
+
 	IDXGIAdapter1* adapter = nullptr;
 	for (UINT a = 0; m_factory->EnumAdapters1(a, &adapter) != DXGI_ERROR_NOT_FOUND; ++a)
 	{
