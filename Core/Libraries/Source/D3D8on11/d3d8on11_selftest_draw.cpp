@@ -99,6 +99,16 @@ const DWORD TFACTOR = 0x9060A0C0;
 const DWORD CLEAR_COLOR = 0x3C5A7896;
 const DWORD FOG_COLOR = 0x00406080;
 
+// D3DCAPS8.MaxActiveLights of the oracle device; the cases enable light indices up to 9 (probe_ten_lights)
+const DWORD MAX_LIGHT_INDEX = 10;
+
+// Known difference of the lit grid cases on a multisampled back buffer (see litCase). It is bounded: the measured
+// difference is at most 6 levels with at least 97.36% of the pixels within 2, so a case beyond MSAA_GRID_MAX_DIFF or
+// below MSAA_GRID_MIN_WITHIN2_PCT still fails instead of passing as a known difference.
+const char* const MSAA_GRID_NOTE = "multisampled back buffer: interior grid edges; strict only with AntiAliasing = 0";
+const int MSAA_GRID_MAX_DIFF = 12;
+const double MSAA_GRID_MIN_WITHIN2_PCT = 95.0;
+
 void Identity(D3DMATRIX& m)
 {
 	memset(&m, 0, sizeof(m));
@@ -318,7 +328,7 @@ void DrawTests::Reset()
 	RS(D3DRS_SPECULARMATERIALSOURCE, D3DMCS_COLOR2);
 	RS(D3DRS_AMBIENTMATERIALSOURCE, D3DMCS_MATERIAL);
 	RS(D3DRS_EMISSIVEMATERIALSOURCE, D3DMCS_MATERIAL);
-	for (DWORD i = 0; i < 8; ++i)
+	for (DWORD i = 0; i < MAX_LIGHT_INDEX; ++i)
 		m_dev->LightEnable(i, FALSE);
 	D3DMATERIAL8 mat;
 	memset(&mat, 0, sizeof(mat));
@@ -657,12 +667,14 @@ void DrawTests::Compare(const std::string& name, UINT w, UINT h, const std::vect
 	snprintf(buf, sizeof(buf), "%zu px: %.2f%% exact, %.2f%% within 1, %.2f%% within 2, max %d", count, 100.0 * exact / (count ? count : 1),
 		100.0 * within1 / (count ? count : 1), 100.0 * within2 / (count ? count : 1), maxDiff);
 	const bool pass = count == pixels.size() && within2 == count;
+	const bool withinKnownBound = count == pixels.size()
+		&& (knownDifference != MSAA_GRID_NOTE || (maxDiff <= MSAA_GRID_MAX_DIFF && 100.0 * within2 >= MSAA_GRID_MIN_WITHIN2_PCT * count));
 	if (pass)
 	{
 		++m_matched;
 		Line("drawcmp." + name, std::string("match ") + buf);
 	}
-	else if (knownDifference)
+	else if (knownDifference && withinKnownBound)
 	{
 		++m_known;
 		Line("drawcmp." + name, std::string("known difference (") + knownDifference + ") " + buf + first);
@@ -1192,7 +1204,7 @@ void DrawTests::Run()
 	// centre), while the D3D8 reference is drawn single-sampled: up to about 6 levels on steep gradients (specular,
 	// spot and range edges). Measured: with AntiAliasing = 0 every grid case matches D3D8 within 2. The exact
 	// per-vertex results are checked by the probe cases below, which have no interior edges.
-	const char* gridMsaa = m_backBufferMsaa ? "multisampled back buffer: interior grid edges; strict only with AntiAliasing = 0" : nullptr;
+	const char* gridMsaa = m_backBufferMsaa ? MSAA_GRID_NOTE : nullptr;
 	auto litCase = [&](const char* name, const std::function<void()>& states, UINT grid = 12, float normalScale = 1.0f, bool withNormal = true)
 	{
 		Case(name, 32, 32, [&]()
