@@ -22,6 +22,7 @@
 #include <float.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include <string.h>
 #include <map>
 #include <set>
 #include <string>
@@ -38,6 +39,7 @@ static const char* const s_methodNames[M_COUNT] =
 };
 
 static Config s_config;
+static std::string* s_lastError = new std::string;	// never freed: read during start-up and shutdown
 
 struct TraceData
 {
@@ -330,6 +332,23 @@ void Log(const char* format, ...)
 	}
 }
 
+bool ForceFail(const char* stage)
+{
+	return !s_config.forceFail.empty() && _stricmp(s_config.forceFail.c_str(), stage) == 0;
+}
+
+void Fail(const char* format, ...)
+{
+	char buf[512];
+	va_list args;
+	va_start(args, format);
+	vsnprintf(buf, sizeof(buf), format, args);
+	va_end(args);
+	*s_lastError = buf;
+	Log("D3D8on11: %s", buf);
+	TraceNote("device", "failure", buf);
+}
+
 void LogOnce(const char* key, const char* format, ...)
 {
 	static std::set<std::string>* s_seen = new std::set<std::string>;	// never freed: may be used during shutdown
@@ -356,8 +375,14 @@ void D3D8on11_Configure(const D3D8on11Config& config)
 	s_config.profileFile = config.profileFile ? config.profileFile : "";
 	s_config.frameLatency = config.frameLatency;
 	s_config.noTearing = config.noTearing;
+	s_config.forceFail = config.forceFail ? config.forceFail : "";
 	if (!s_config.traceFile.empty() && !s_trace)
 		s_trace = new TraceData;
+}
+
+const char* D3D8on11_LastError()
+{
+	return d3d8on11::s_lastError->c_str();
 }
 
 void D3D8on11_FlushTrace()

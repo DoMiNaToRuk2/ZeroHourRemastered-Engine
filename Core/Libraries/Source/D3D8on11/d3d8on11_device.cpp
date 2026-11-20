@@ -165,7 +165,7 @@ HRESULT NativeDevice8::Init(ID3D11Device* device, ID3D11DeviceContext* context, 
 	IDXGIFactory2* factory2 = nullptr;
 	if (FAILED(m_parent->Factory()->QueryInterface(__uuidof(IDXGIFactory2), (void**)&factory2)))
 	{
-		Log("D3D8on11: IDXGIFactory2 not available");
+		Fail("IDXGIFactory2 not available (DXGI 1.2 is needed for the flip-model swap chain)");
 		return D3DERR_NOTAVAILABLE;
 	}
 	DXGI_SWAP_CHAIN_DESC1 sd = {};
@@ -184,13 +184,17 @@ HRESULT NativeDevice8::Init(ID3D11Device* device, ID3D11DeviceContext* context, 
 	if (m_parent->TearingSupported())
 		m_swapChainFlags |= DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
 	sd.Flags = m_swapChainFlags;
-	HRESULT hr = factory2->CreateSwapChainForHwnd(m_device, m_deviceWindow, &sd, nullptr, nullptr, &m_swapChain);
+	HRESULT hr = DXGI_ERROR_UNSUPPORTED;
+	if (ForceFail("swapchain"))
+		Log("D3D8on11: -d3d11ForceFail swapchain: CreateSwapChainForHwnd is not called and treated as failed");
+	else
+		hr = factory2->CreateSwapChainForHwnd(m_device, m_deviceWindow, &sd, nullptr, nullptr, &m_swapChain);
 	if (SUCCEEDED(hr))
 		factory2->MakeWindowAssociation(m_deviceWindow, DXGI_MWA_NO_ALT_ENTER | DXGI_MWA_NO_WINDOW_CHANGES);
 	factory2->Release();
 	if (FAILED(hr))
 	{
-		Log("D3D8on11: CreateSwapChainForHwnd failed (hr 0x%08lX)", (unsigned long)hr);
+		Fail("CreateSwapChainForHwnd failed (hr 0x%08lX)", (unsigned long)hr);
 		return D3DERR_NOTAVAILABLE;
 	}
 	m_frameLatency = GetConfig().frameLatency > 0 ? (UINT)GetConfig().frameLatency : 1;
@@ -218,12 +222,25 @@ HRESULT NativeDevice8::Init(ID3D11Device* device, ID3D11DeviceContext* context, 
 
 	hr = CreateSizeDependent();
 	if (FAILED(hr))
+	{
+		Fail("creating the %ux%u scene targets failed (hr 0x%08lX)", m_pp.BackBufferWidth, m_pp.BackBufferHeight, (unsigned long)hr);
 		return hr;
+	}
 
 	SetDefaultStates();
 	DetectFormatCaps();
 	if (!InitDrawing())
-		Log("D3D8on11: draw path set-up failed; draws are skipped");
+	{
+		// Automatic DX8 fallback: a device that cannot draw is no use; D3D8 draws.
+		Fail("creating the fixed-function shaders and draw buffers failed");
+		return D3DERR_NOTAVAILABLE;
+	}
+	if (ForceFail("createdevice"))
+	{
+		// Everything above was created, so this also checks that a half-made device is released cleanly before D3D8 starts.
+		Fail("CreateDevice failed after the device, swap chain and scene targets were created (forced by -d3d11ForceFail createdevice)");
+		return D3DERR_OUTOFVIDEOMEMORY;
+	}
 
 	char buf[200];
 	snprintf(buf, sizeof(buf), "%ux%u fmt=%d msaa=%d windowed=%d autodepth=%d depthfmt=%d behavior=0x%lX",

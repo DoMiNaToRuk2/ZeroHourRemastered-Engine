@@ -75,6 +75,14 @@
 typedef IDirect3D8* (WINAPI* DX8Wrapper_Direct3DCreate8Type) (UINT SDKVersion);
 extern char DX8Wrapper_D3D8Library[MAX_PATH];	///< d3d8.dll to load by path (relative paths are relative to the exe folder); empty = System32
 extern DX8Wrapper_Direct3DCreate8Type DX8Wrapper_Direct3DCreate8Override;	///< in-process IDirect3D8 implementation; null = load a DLL
+typedef const char* (*DX8Wrapper_RendererErrorType) ();
+extern DX8Wrapper_RendererErrorType DX8Wrapper_RendererError;	///< optional: why the selected renderer failed (for the fallback line)
+/*
+** 0 Hour Remastered: automatic DX8 fallback. When the selected renderer (the in-process override or a d3d8.dll by path)
+** cannot create its IDirect3D8 or its device, DX8Wrapper releases it, loads System32's d3d8.dll (the GO path) and carries
+** on in the same launch. The reason is kept here (empty when no fallback happened) for the game's log.
+*/
+extern char DX8Wrapper_RendererFallbackReason[512];
 
 const unsigned MAX_TEXTURE_STAGES=8;
 const unsigned MAX_VERTEX_STREAMS=2;
@@ -580,6 +588,8 @@ protected:
 
 	static bool	Create_Device();
 	static void Release_Device();
+	static bool Create_D3D_Interface();	///< 0 Hour Remastered: Direct3DCreate8 of the selected renderer, else System32's
+	static bool Fall_Back_To_System_D3D8(const char* reason);	///< 0 Hour Remastered: automatic DX8 fallback (see above)
 
 	static void Reset_Statistics();
 	static void Enumerate_Devices();

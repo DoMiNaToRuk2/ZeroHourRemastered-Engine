@@ -223,7 +223,7 @@ target_link_libraries(z_gameenginedevice PUBLIC
     z_gameengine
 )
 
-# 0 Hour Remastered: opt-in D3D8on11 renderers (-renderer d3d8proxy / d3d11native)
+# 0 Hour Remastered: opt-in D3D8on11 renderers (-renderer dx11 / d3d8proxy)
 if(RTS_BUILD_OPTION_REMASTER_D3D11)
     target_link_libraries(z_gameenginedevice PRIVATE d3d8on11)
     target_compile_definitions(z_gameenginedevice PRIVATE RTS_REMASTER_D3D11=1)

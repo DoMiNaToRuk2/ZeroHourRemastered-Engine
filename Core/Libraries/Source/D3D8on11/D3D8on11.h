@@ -38,6 +38,7 @@ struct D3D8on11Config
 	const char* profileFile;	///< d3d11native: CPU time per draw/present section, rewritten every 600 presents (nullptr = off)
 	int frameLatency;	///< d3d11native: maximum queued frames (IDXGISwapChain2::SetMaximumFrameLatency); 0 = default (1)
 	bool noTearing;	///< d3d11native: never present with DXGI_PRESENT_ALLOW_TEARING (testing aid; G25 behaviour)
+	const char* forceFail;	///< d3d11native: testing aid (-d3d11ForceFail), this stage fails: create, featurelevel, device, swapchain, createdevice
 };
 
 /// Must be called before one of the create functions. The strings are copied.
@@ -49,6 +50,10 @@ IDirect3D8* WINAPI D3D8on11_CreateProxy(UINT sdkVersion);
 /// Milestone M2: Direct3D 11 implementation (skeleton: clears and presents, draws are skipped).
 /// Signature of Direct3DCreate8. Loads d3d11.dll and dxgi.dll from System32 only when called.
 IDirect3D8* WINAPI D3D8on11_CreateNative(UINT sdkVersion);
+
+/// Why the native renderer could not be created (D3D8on11_CreateNative returned null, or CreateDevice failed); empty
+/// when nothing failed. DX8Wrapper puts it into the automatic DX8 fallback's log line.
+const char* D3D8on11_LastError();
 
 /// Writes the trace file now (if tracing). Safe to call at any time.
 void D3D8on11_FlushTrace();

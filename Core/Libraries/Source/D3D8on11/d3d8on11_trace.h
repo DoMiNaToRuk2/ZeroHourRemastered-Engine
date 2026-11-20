@@ -44,9 +44,16 @@ struct Config
 	bool debugLayer = false;
 	int frameLatency = 0;	///< 0 = default
 	bool noTearing = false;
+	std::string forceFail;	///< -d3d11ForceFail <stage> (testing aid for the automatic DX8 fallback)
 };
 
 Config& GetConfig();
+
+/// -d3d11ForceFail: true when the testing aid names this stage (create, featurelevel, device, swapchain, createdevice).
+bool ForceFail(const char* stage);
+
+/// Records why the native renderer cannot be created (D3D8on11_LastError), and logs it like Log.
+void Fail(const char* format, ...);
 
 bool TraceEnabled();
 

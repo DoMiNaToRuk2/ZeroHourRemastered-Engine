@@ -186,6 +186,9 @@ HINSTANCE D3D8Lib = nullptr;
 // 0 Hour Remastered: renderer selection (see dx8wrapper.h). Both empty = the GO path below.
 char DX8Wrapper_D3D8Library[MAX_PATH] = "";
 DX8Wrapper_Direct3DCreate8Type DX8Wrapper_Direct3DCreate8Override = nullptr;
+DX8Wrapper_RendererErrorType DX8Wrapper_RendererError = nullptr;
+char DX8Wrapper_RendererFallbackReason[512] = "";
+static HRESULT LastCreateDeviceResult = D3D_OK;
 
 // 0 Hour Remastered: load a d3d8.dll by path. A relative path is relative to the exe folder.
 // The DLL's own dependencies resolve from its folder and System32 only, never from the game folder.
@@ -217,6 +220,117 @@ static HINSTANCE Load_D3D8_Library_From_Path(const char* path)
 	OutputDebugStringA(msg);
 	WWDEBUG_SAY(("%s", msg));
 	return lib;
+}
+
+// 0 Hour Remastered: a renderer other than System32's d3d8.dll is selected (see dx8wrapper.h)
+static bool Remaster_Renderer_Selected()
+{
+	return DX8Wrapper_Direct3DCreate8Override != nullptr || DX8Wrapper_D3D8Library[0] != '\0';
+}
+
+// 0 Hour Remastered: records why the selected renderer is not used and selects the System32 path (the GO path).
+static void Remaster_Note_Fallback(const char* reason)
+{
+	strlcpy(DX8Wrapper_RendererFallbackReason, reason, sizeof(DX8Wrapper_RendererFallbackReason));
+	char msg[sizeof(DX8Wrapper_RendererFallbackReason) + 96];
+	snprintf(msg, sizeof(msg), "0 Hour Remastered: renderer fallback to DX8 (System32 d3d8.dll): %s\n", reason);
+	OutputDebugStringA(msg);
+	WWDEBUG_SAY(("%s", msg));
+	DX8Wrapper_Direct3DCreate8Override = nullptr;
+	DX8Wrapper_D3D8Library[0] = '\0';
+}
+
+// 0 Hour Remastered: creates D3DInterface with the selected renderer: the in-process override, a d3d8.dll by path, or
+// (none selected) System32's d3d8.dll exactly as Generals Online does. A d3d8.dll by path that cannot be loaded falls
+// back to System32 here (noted as a fallback).
+bool DX8Wrapper::Create_D3D_Interface()
+{
+	Direct3DCreate8Ptr = nullptr;
+	if (DX8Wrapper_Direct3DCreate8Override != nullptr)
+	{
+		// 0 Hour Remastered: in-process renderer (opt-in, see docs\DX11_DESIGN.md)
+		Direct3DCreate8Ptr = DX8Wrapper_Direct3DCreate8Override;
+	}
+	else
+	{
+		// 0 Hour Remastered: opt-in d3d8.dll by path (RemasterRenderer = DGVOODOO / RemasterD3D8Library)
+		if (DX8Wrapper_D3D8Library[0] != '\0')
+		{
+			char reason[MAX_PATH + 96];
+			D3D8Lib = Load_D3D8_Library_From_Path(DX8Wrapper_D3D8Library);
+			if (D3D8Lib == nullptr)
+			{
+				snprintf(reason, sizeof(reason), "d3d8 library '%s' could not be loaded", DX8Wrapper_D3D8Library);
+				Remaster_Note_Fallback(reason);
+			}
+			else if (GetProcAddress(D3D8Lib, "Direct3DCreate8") == nullptr)
+			{
+				snprintf(reason, sizeof(reason), "d3d8 library '%s' has no Direct3DCreate8", DX8Wrapper_D3D8Library);
+				FreeLibrary(D3D8Lib);
+				D3D8Lib = nullptr;
+				Remaster_Note_Fallback(reason);
+			}
+		}
+
+		if (D3D8Lib == nullptr)
+		{
+#if defined(GENERALS_ONLINE)
+#if !(defined(RTS_REMASTER_PORTABLE) && RTS_REMASTER_PORTABLE)
+			// 0 Hour Remastered: not in the portable build. This would load any DLL of that name from the
+			// game folder into the process; renderers are chosen explicitly instead (see docs\DX11_DESIGN.md).
+			LoadLibrary("dxwrapper_go.dll");
+#endif
+			D3D8Lib = LoadLibraryEx("D3D8.DLL", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32); // dont load the local hooked d3d8
+#else
+			D3D8Lib = LoadLibrary("D3D8.DLL");
+#endif
+		}
+
+		if (D3D8Lib == nullptr) return false;	// Return false at this point if init failed
+
+		Direct3DCreate8Ptr = (Direct3DCreate8Type)GetProcAddress(D3D8Lib, "Direct3DCreate8");
+	}
+	if (Direct3DCreate8Ptr == nullptr) return false;
+
+	/*
+	** Create the D3D interface object
+	*/
+	WWDEBUG_SAY(("Create Direct3D8"));
+	{
+		// TheSuperHackers @bugfix xezon 13/06/2025 Front load the system dbghelp.dll to prevent
+		// the graphics driver from potentially loading the old game dbghelp.dll and then crashing the game process.
+		DbgHelpGuard dbgHelpGuard;
+
+		D3DInterface = Direct3DCreate8Ptr(D3D_SDK_VERSION);		// TODO: handle failure cases...
+	}
+	return D3DInterface != nullptr;
+}
+
+// 0 Hour Remastered: automatic DX8 fallback. Releases the selected renderer's IDirect3D8 (no device exists yet, so no
+// game resource does either), loads System32's d3d8.dll and, once DX8Wrapper is initialised, enumerates its adapters
+// again, so the caller can repeat what failed on the GO path.
+bool DX8Wrapper::Fall_Back_To_System_D3D8(const char* reason)
+{
+	WWASSERT(D3DDevice == nullptr);
+	Remaster_Note_Fallback(reason);
+	if (D3DInterface)
+	{
+		D3DInterface->Release();
+		D3DInterface = nullptr;
+	}
+	if (D3D8Lib)
+	{
+		FreeLibrary(D3D8Lib);
+		D3D8Lib = nullptr;
+	}
+	_RenderDeviceNameTable.Clear();
+	_RenderDeviceShortNameTable.Clear();
+	_RenderDeviceDescriptionTable.Clear();
+	if (!Create_D3D_Interface())
+		return false;
+	if (IsInitted)
+		Enumerate_Devices();
+	return true;
 }
 
 DX8_CleanupHook* DX8Wrapper::m_pCleanupHook = nullptr;
@@ -328,58 +442,17 @@ bool DX8Wrapper::Init(void* hwnd, bool lite)
 	Invalidate_Cached_Render_States();
 
 	if (!lite) {
-		if (DX8Wrapper_Direct3DCreate8Override != nullptr)
+		if (!Create_D3D_Interface())
 		{
-			// 0 Hour Remastered: in-process renderer (opt-in, see docs\DX11_DESIGN.md)
-			Direct3DCreate8Ptr = DX8Wrapper_Direct3DCreate8Override;
-		}
-		else
-		{
-			// 0 Hour Remastered: opt-in d3d8.dll by path (RemasterRenderer = DX11 / RemasterD3D8Library)
-			if (DX8Wrapper_D3D8Library[0] != '\0')
-			{
-				D3D8Lib = Load_D3D8_Library_From_Path(DX8Wrapper_D3D8Library);
-				if (D3D8Lib != nullptr && GetProcAddress(D3D8Lib, "Direct3DCreate8") == nullptr)
-				{
-					OutputDebugStringA("0 Hour Remastered: d3d8 library has no Direct3DCreate8, falling back to System32 d3d8.dll\n");
-					FreeLibrary(D3D8Lib);
-					D3D8Lib = nullptr;
-				}
-			}
-
-			if (D3D8Lib == nullptr)
-			{
-#if defined(GENERALS_ONLINE)
-#if !(defined(RTS_REMASTER_PORTABLE) && RTS_REMASTER_PORTABLE)
-				// 0 Hour Remastered: not in the portable build. This would load any DLL of that name from the
-				// game folder into the process; renderers are chosen explicitly instead (see docs\DX11_DESIGN.md).
-				LoadLibrary("dxwrapper_go.dll");
-#endif
-				D3D8Lib = LoadLibraryEx("D3D8.DLL", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32); // dont load the local hooked d3d8
-#else
-				D3D8Lib = LoadLibrary("D3D8.DLL");
-#endif
-			}
-
-			if (D3D8Lib == nullptr) return false;	// Return false at this point if init failed
-
-			Direct3DCreate8Ptr = (Direct3DCreate8Type)GetProcAddress(D3D8Lib, "Direct3DCreate8");
-		}
-		if (Direct3DCreate8Ptr == nullptr) return false;
-
-		/*
-		** Create the D3D interface object
-		*/
-		WWDEBUG_SAY(("Create Direct3D8"));
-		{
-			// TheSuperHackers @bugfix xezon 13/06/2025 Front load the system dbghelp.dll to prevent
-			// the graphics driver from potentially loading the old game dbghelp.dll and then crashing the game process.
-			DbgHelpGuard dbgHelpGuard;
-
-			D3DInterface = Direct3DCreate8Ptr(D3D_SDK_VERSION);		// TODO: handle failure cases...
-		}
-		if (D3DInterface == nullptr) {
-			return(false);
+			// 0 Hour Remastered: automatic DX8 fallback when the selected renderer cannot create its IDirect3D8
+			if (!Remaster_Renderer_Selected())
+				return false;
+			char reason[sizeof(DX8Wrapper_RendererFallbackReason)];
+			const char* detail = DX8Wrapper_RendererError ? DX8Wrapper_RendererError() : "";
+			snprintf(reason, sizeof(reason), "Direct3DCreate8 of the selected renderer failed%s%s",
+				(detail && detail[0]) ? ": " : "", detail ? detail : "");
+			if (!Fall_Back_To_System_D3D8(reason))
+				return false;
 		}
 		IsInitted = true;
 
@@ -625,6 +698,7 @@ bool DX8Wrapper::Create_Device()
 		&_PresentParameters,
 		&D3DDevice
 	);
+	LastCreateDeviceResult = hr;
 
 	if (FAILED(hr))
 	{
@@ -648,6 +722,7 @@ bool DX8Wrapper::Create_Device()
 				&_PresentParameters,
 				&D3DDevice
 			);
+			LastCreateDeviceResult = hr;
 
 			if (FAILED(hr))
 			{
@@ -1036,6 +1111,7 @@ bool DX8Wrapper::Set_Render_Device(int dev, int width, int height, int bits, int
 	bool resize_window, bool reset_device, bool restore_assets)
 {
 	WWASSERT(IsInitted);
+	const D3DMULTISAMPLE_TYPE requestedMultiSample = MultiSampleAntiAliasing;	// 0 Hour Remastered: for the DX8 fallback
 	WWASSERT(dev >= -1);
 	WWASSERT(dev < _RenderDeviceNameTable.Count());
 
@@ -1225,7 +1301,28 @@ bool DX8Wrapper::Set_Render_Device(int dev, int width, int height, int bits, int
 		ret = Reset_Device(restore_assets);	//reset device without restoring data - we're likely switching out of the app.
 	}
 	else
+	{
 		ret = Create_Device();
+
+		// 0 Hour Remastered: automatic DX8 fallback when the selected renderer cannot create its device (for D3D8on11: no
+		// usable D3D11 device, swap chain or scene targets). No device-dependent state exists yet, so the System32 path
+		// can start over with the same settings.
+		if (!ret && Remaster_Renderer_Selected())
+		{
+			char reason[sizeof(DX8Wrapper_RendererFallbackReason)];
+			const char* detail = DX8Wrapper_RendererError ? DX8Wrapper_RendererError() : "";
+			snprintf(reason, sizeof(reason), "CreateDevice of the selected renderer failed (hr 0x%08lX)%s%s",
+				(unsigned long)LastCreateDeviceResult, (detail && detail[0]) ? ": " : "", detail ? detail : "");
+			if (Fall_Back_To_System_D3D8(reason) && _RenderDeviceNameTable.Count() > 0)
+			{
+				MultiSampleAntiAliasing = requestedMultiSample;
+				if (CurRenderDevice >= _RenderDeviceNameTable.Count())
+					CurRenderDevice = 0;
+				return Set_Render_Device(dev < _RenderDeviceNameTable.Count() ? dev : 0, width, height, bits, windowed,
+					resize_window, reset_device, restore_assets);
+			}
+		}
+	}
 
 	WWDEBUG_SAY(("Reset/Create_Device done, reset_device=%d, restore_assets=%d", reset_device, restore_assets));
 

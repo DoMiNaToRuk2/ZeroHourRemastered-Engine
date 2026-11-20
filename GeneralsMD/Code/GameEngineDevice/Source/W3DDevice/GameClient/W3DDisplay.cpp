@@ -95,6 +95,7 @@ static void drawFramerateBar();
 #if RTS_REMASTER_D3D11
 #include "D3D8on11.h"
 #endif
+#include "GameNetwork/GeneralsOnline/NGMP_include.h"	// 0 Hour Remastered: NetworkLog, the release log (renderer line)
 #include "WW3D2/predlod.h"
 #include "WW3D2/part_emt.h"
 #include "WW3D2/part_ldr.h"
@@ -426,18 +427,49 @@ static void updateStartupSplash()
 	finishStartupSplash();
 }
 
+// 0 Hour Remastered: the renderer names (Options.ini RemasterRenderer, command line -renderer), lower case:
+//   dx8      : System32's d3d8.dll, exactly the Generals Online path (also "", "d3d8")
+//   dx11     : the native Direct3D 11 renderer, D3D8on11 (also the older names "d3d11native", "native", "d3d11")
+//   dgvoodoo : the dgVoodoo2 D3D8-to-D3D11 wrapper in GameData\dx11 (the quick path; also "dgvoodoo2")
+//   d3d8proxy: D3D8on11 pass-through proxy around System32's d3d8.dll (testing aid)
+// Anything else is logged and runs as dx8.
+static AsciiString canonicalRemasterRenderer(const AsciiString& name)
+{
+	if (name.isEmpty() || name == "dx8" || name == "d3d8")
+		return "dx8";
+	if (name == "dx11" || name == "d3d11native" || name == "native" || name == "d3d11")
+		return "dx11";
+	if (name == "dgvoodoo" || name == "dgvoodoo2")
+		return "dgvoodoo";
+	if (name == "d3d8proxy")
+		return "d3d8proxy";
+	return AsciiString::TheEmptyString;
+}
+
+static AsciiString s_remasterRendererInUse;	// for the log line after the device is created
+
 // 0 Hour Remastered: hand the renderer selection (Options.ini RemasterRenderer / RemasterD3D8Library,
 // command line -renderer / -d3d8dll) to DX8Wrapper before WW3D::Init. With no setting, or "dx8",
-// nothing is set and DX8Wrapper loads System32's d3d8.dll exactly as Generals Online does.
+// nothing is set and DX8Wrapper loads System32's d3d8.dll exactly as Generals Online does. If the selected
+// renderer cannot be created, DX8Wrapper falls back to that path by itself (DX8Wrapper_RendererFallbackReason).
 static void applyRemasterRendererSelection()
 {
 	DX8Wrapper_D3D8Library[0] = '\0';
 	DX8Wrapper_Direct3DCreate8Override = nullptr;
+	DX8Wrapper_RendererError = nullptr;
+	DX8Wrapper_RendererFallbackReason[0] = '\0';
 
-	const AsciiString& renderer = TheGlobalData->m_remasterRenderer;
+	AsciiString renderer = canonicalRemasterRenderer(TheGlobalData->m_remasterRenderer);
 	AsciiString library = TheGlobalData->m_remasterD3D8Library;
+	if (renderer.isEmpty())
+	{
+		DEBUG_LOG(("Unknown RemasterRenderer '%s', using dx8", TheGlobalData->m_remasterRenderer.str()));
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer: unknown RemasterRenderer '%s', using DX8", TheGlobalData->m_remasterRenderer.str());
+		renderer = "dx8";
+	}
+	s_remasterRendererInUse = renderer;
 
-	if (renderer == "dx11")
+	if (renderer == "dgvoodoo")
 	{
 		// The D3D8 to D3D11 wrapper (dgVoodoo2) kept in its own folder, see GameData\dx11\README.txt
 		if (library.isEmpty())
@@ -453,9 +485,9 @@ static void applyRemasterRendererSelection()
 		DX8Wrapper_Direct3DCreate8Override = D3D8on11_CreateProxy;
 		return;
 	}
-	else if (renderer == "d3d11native")
+	else if (renderer == "dx11")
 	{
-		// D3D8on11 milestone M2 onwards: Direct3D 11 implementation. Incomplete (draws are skipped), testing only.
+		// D3D8on11 (M2 onwards): IDirect3D8 / IDirect3DDevice8 on Direct3D 11. Falls back to dx8 if it cannot be created.
 		static AsciiString s_logFile;
 		D3D8on11Config config = {};
 		if (!TheGlobalData->m_remasterD3D8TraceFile.isEmpty())
@@ -469,20 +501,44 @@ static void applyRemasterRendererSelection()
 		config.profileFile = TheGlobalData->m_remasterD3D11ProfileFile.isEmpty() ? nullptr : TheGlobalData->m_remasterD3D11ProfileFile.str();
 		config.frameLatency = TheGlobalData->m_remasterD3D11FrameLatency;
 		config.noTearing = TheGlobalData->m_remasterD3D11NoTearing ? true : false;
+		config.forceFail = TheGlobalData->m_remasterD3D11ForceFail.isEmpty() ? nullptr : TheGlobalData->m_remasterD3D11ForceFail.str();
 		D3D8on11_Configure(config);
 		DX8Wrapper_Direct3DCreate8Override = D3D8on11_CreateNative;
+		DX8Wrapper_RendererError = D3D8on11_LastError;
 		return;
 	}
-#endif
-	else if (!renderer.isEmpty() && renderer != "dx8")
+#else
+	else if (renderer == "dx11" || renderer == "d3d8proxy")
 	{
-		DEBUG_LOG(("Unknown RemasterRenderer '%s', using dx8", renderer.str()));
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer: %s is not part of this build, using DX8", renderer.str());
+		s_remasterRendererInUse = "dx8";
 	}
+#endif
 
 	if (!library.isEmpty())
 	{
 		strlcpy(DX8Wrapper_D3D8Library, library.str(), sizeof(DX8Wrapper_D3D8Library));
 	}
+}
+
+// 0 Hour Remastered: one line in the game's release log (UserData\GeneralsOnlineData\GeneralsOnline.log) that says which
+// renderer draws and on which adapter, or that the selected one could not be created and the game fell back to DX8.
+static void logRemasterRendererInUse()
+{
+	const D3DADAPTER_IDENTIFIER8& id = DX8Wrapper::Get_Current_Adapter_Identifier();
+	const char* name = s_remasterRendererInUse == "dx11" ? "DX11 (native Direct3D 11, D3D8on11)"
+		: s_remasterRendererInUse == "dgvoodoo" ? "dgVoodoo2 (GameData\\dx11)"
+		: s_remasterRendererInUse == "d3d8proxy" ? "D3D8on11 proxy (testing)"
+		: (DX8Wrapper_D3D8Library[0] != '\0' ? DX8Wrapper_D3D8Library : "DX8 (System32 d3d8.dll)");
+	if (DX8Wrapper_RendererFallbackReason[0] != '\0')
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer: %s could not be used, fell back to DX8 (System32 d3d8.dll) on %s. Reason: %s",
+			name, id.Description, DX8Wrapper_RendererFallbackReason);
+		s_remasterRendererInUse = "dx8";
+		return;
+	}
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer: %s on %s (vendor 0x%04lX, device 0x%04lX)", name, id.Description,
+		(unsigned long)id.VendorId, (unsigned long)id.DeviceId);
 }
 
 // W3DDisplay::W3DDisplay =====================================================
@@ -1045,6 +1101,9 @@ void W3DDisplay::init()
 			DEBUG_CRASH( ("Unable to set render device") );
 			return;
 		}
+
+		// 0 Hour Remastered: which renderer draws (or why the selected one fell back to DX8), in the release log
+		logRemasterRendererInUse();
 
 		// 0 Hour Remastered testing aid (-remasterDumpCaps), does nothing without the switch
 		W3DRemaster_DumpCapsIfRequested();

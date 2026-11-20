@@ -1378,7 +1378,7 @@ Int parseRemasterShowLowFPS(char *args[], int num)
 }
 
 //=============================================================================
-// 0 Hour Remastered: renderer selection (dx8 | dx11). Overrides Options.ini RemasterRenderer.
+// 0 Hour Remastered: renderer selection (dx8 | dx11 | dgvoodoo; aliases in W3DDisplay.cpp). Overrides Options.ini RemasterRenderer.
 Int parseRemasterRenderer(char *args[], int num)
 {
 	if (num > 1)
@@ -1470,6 +1470,19 @@ Int parseRemasterD3D11NoTearing(char *args[], int num)
 {
 	TheWritableGlobalData->m_remasterD3D11NoTearing = TRUE;
 	return 1;
+}
+
+// -d3d11ForceFail <stage>: testing aid for the automatic DX8 fallback (create, featurelevel, device, swapchain, createdevice)
+Int parseRemasterD3D11ForceFail(char *args[], int num)
+{
+	if (num > 1)
+	{
+		AsciiString stage = args[1];
+		stage.trim();
+		stage.toLower();
+		TheWritableGlobalData->m_remasterD3D11ForceFail = stage;
+	}
+	return 2;
 }
 
 Int parseRemasterSelfTest(char *args[], int num)
@@ -1586,6 +1599,7 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-d3d11Profile", parseRemasterD3D11Profile },
 	{ "-d3d11FrameLatency", parseRemasterD3D11FrameLatency },
 	{ "-d3d11NoTearing", parseRemasterD3D11NoTearing },
+	{ "-d3d11ForceFail", parseRemasterD3D11ForceFail },
 	{ "-d3d8on11SelfTest", parseRemasterSelfTest },
 	{ "-d3d8on11SelfTestRef", parseRemasterSelfTestReference },
 

@@ -29,6 +29,16 @@
 namespace d3d8on11
 {
 
+template <typename T>
+static void SafeReleaseCom(T*& p)
+{
+	if (p)
+	{
+		p->Release();
+		p = nullptr;
+	}
+}
+
 NativeDirect3D8::NativeDirect3D8(HMODULE d3d11, HMODULE dxgi, IDXGIFactory1* factory)
 	: m_d3d11(d3d11)
 	, m_dxgi(dxgi)
@@ -114,7 +124,46 @@ bool NativeDirect3D8::Init()
 		adapter->Release();
 	}
 	Log("D3D8on11: %u adapter outputs", (unsigned)m_adapters.size());
-	return !m_adapters.empty();
+	if (m_adapters.empty())
+	{
+		Fail("no DXGI adapter with a display output");
+		return false;
+	}
+
+	// Automatic DX8 fallback: find out now, before the game sees this IDirect3D8, whether a feature level 11_0 device can
+	// be created at all (no device is created: both output pointers are null).
+	typedef HRESULT(WINAPI * CreateFn)(IDXGIAdapter*, D3D_DRIVER_TYPE, HMODULE, UINT, const D3D_FEATURE_LEVEL*, UINT, UINT,
+		ID3D11Device**, D3D_FEATURE_LEVEL*, ID3D11DeviceContext**);
+	CreateFn create = (CreateFn)GetProcAddress(m_d3d11, "D3D11CreateDevice");
+	if (!create)
+	{
+		Fail("d3d11.dll has no D3D11CreateDevice");
+		return false;
+	}
+	const D3D_FEATURE_LEVEL levels[] = { D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0,
+		D3D_FEATURE_LEVEL_9_3, D3D_FEATURE_LEVEL_9_2, D3D_FEATURE_LEVEL_9_1 };
+	D3D_FEATURE_LEVEL got = (D3D_FEATURE_LEVEL)0;
+	HRESULT hr = create(m_adapters[0].adapter, D3D_DRIVER_TYPE_UNKNOWN, nullptr, 0, levels, (UINT)(sizeof(levels) / sizeof(levels[0])),
+		D3D11_SDK_VERSION, nullptr, &got, nullptr);
+	if (ForceFail("featurelevel"))
+	{
+		got = D3D_FEATURE_LEVEL_10_1;
+		Log("D3D8on11: -d3d11ForceFail featurelevel: the adapter is treated as feature level 10_1");
+	}
+	char name[128];
+	WideCharToMultiByte(CP_ACP, 0, m_adapters[0].adapterDesc.Description, -1, name, sizeof(name), nullptr, nullptr);
+	if (FAILED(hr))
+	{
+		Fail("no Direct3D 11 device can be created on %s (D3D11CreateDevice hr 0x%08lX)", name, (unsigned long)hr);
+		return false;
+	}
+	if (got < D3D_FEATURE_LEVEL_11_0)
+	{
+		Fail("%s supports Direct3D feature level %u_%u; the native renderer needs 11_0", name, ((unsigned)got >> 12) & 0xF, ((unsigned)got >> 8) & 0xF);
+		return false;
+	}
+	Log("D3D8on11: render adapter %s, feature level %u_%u available", name, ((unsigned)got >> 12) & 0xF, ((unsigned)got >> 8) & 0xF);
+	return true;
 }
 
 HRESULT NativeDirect3D8::QueryInterface(REFIID riid, void** ppvObj)
@@ -286,9 +335,16 @@ HRESULT NativeDirect3D8::CreateDevice(UINT Adapter, D3DDEVTYPE DeviceType, HWND 
 	}
 	if (!device)
 		hr = create(a->adapter, D3D_DRIVER_TYPE_UNKNOWN, nullptr, flags, levels, 1, D3D11_SDK_VERSION, &device, &got, &context);
+	if (ForceFail("device"))
+	{
+		SafeReleaseCom(context);
+		SafeReleaseCom(device);
+		hr = DXGI_ERROR_UNSUPPORTED;
+		Log("D3D8on11: -d3d11ForceFail device: D3D11CreateDevice is treated as failed");
+	}
 	if (FAILED(hr) || !device)
 	{
-		Log("D3D8on11: D3D11CreateDevice failed (hr 0x%08lX)", (unsigned long)hr);
+		Fail("D3D11CreateDevice failed (hr 0x%08lX)", (unsigned long)hr);
 		return D3DERR_NOTAVAILABLE;
 	}
 
@@ -310,11 +366,16 @@ HRESULT NativeDirect3D8::CreateDevice(UINT Adapter, D3DDEVTYPE DeviceType, HWND 
 IDirect3D8* WINAPI D3D8on11_CreateNative(UINT sdkVersion)
 {
 	using namespace d3d8on11;
+	if (ForceFail("create"))
+	{
+		Fail("Direct3DCreate8 failed (forced by -d3d11ForceFail create, as if d3d11.dll were missing)");
+		return nullptr;
+	}
 	HMODULE d3d11 = LoadLibraryExA("d3d11.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
 	HMODULE dxgi = LoadLibraryExA("dxgi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
 	if (!d3d11 || !dxgi)
 	{
-		Log("D3D8on11: d3d11.dll or dxgi.dll not found");
+		Fail("d3d11.dll or dxgi.dll not found");
 		return nullptr;
 	}
 	typedef HRESULT(WINAPI * FactoryFn)(REFIID, void**);
@@ -322,7 +383,7 @@ IDirect3D8* WINAPI D3D8on11_CreateNative(UINT sdkVersion)
 	IDXGIFactory1* factory = nullptr;
 	if (!createFactory || FAILED(createFactory(__uuidof(IDXGIFactory1), (void**)&factory)))
 	{
-		Log("D3D8on11: CreateDXGIFactory1 failed");
+		Fail("CreateDXGIFactory1 failed");
 		return nullptr;
 	}
 	NativeDirect3D8* d3d = new NativeDirect3D8(d3d11, dxgi, factory);
