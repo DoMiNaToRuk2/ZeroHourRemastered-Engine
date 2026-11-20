@@ -43,13 +43,23 @@
 #include "legacy_ps_water_BD029646.h"
 #include "legacy_ps_water_DFFC98B0.h"
 #include "legacy_vs_trees.h"
+#include "legacy_ps_monochrome.h"
+#include "legacy_ps_wave.h"
+#include "legacy_ps_swizzle.h"
+#include "legacy_vs_wave.h"
 
 namespace d3d8on11
 {
 
-#define LEGACY_PS(hash, name, symbol, textures) { hash, name, false, symbol, sizeof(symbol), textures }
-#define LEGACY_VS(hash, name, symbol) { hash, name, true, symbol, sizeof(symbol), 0 }
+// ps.1.x constants: D3D8 clamps c0..c7 to [-1, 1] where the shader reads them (measured in the M8 self-test,
+// shader_*_constrange cases), so the ports get them clamped when they are uploaded.
+#define LEGACY_PS(hash, name, symbol, textures) { hash, name, false, symbol, sizeof(symbol), textures, true }
+#define LEGACY_VS(hash, name, symbol) { hash, name, true, symbol, sizeof(symbol), 0, false }
 
+// Every D3D8 shader program the game's code can create (docs\DX11_DESIGN.md 3.4): the shader files loaded by
+// W3DShaderManager::LoadAndCreateD3DShader, the strings W3DWater and W3DProfilerFrameCapture assemble with
+// D3DXAssembleShader, and the vertex shaders with their D3DVSD declarations. The data also has invmonochrome.pso,
+// motionblur.pso and MotionBlur.vso, which no code loads.
 static const LegacyEntry s_registry[] =
 {
 	LEGACY_PS(0x917FA22BD1875279ull, "terrain.pso", g_legacy_ps_terrain, 2),
@@ -65,6 +75,11 @@ static const LegacyEntry s_registry[] =
 	LEGACY_PS(0xBD0296462C2BEE74ull, "W3DWater ps BD029646 (texbem)", g_legacy_ps_water_BD029646, 3),
 	LEGACY_PS(0xDFFC98B068DE7A82ull, "W3DWater ps DFFC98B0", g_legacy_ps_water_DFFC98B0, 4),
 	LEGACY_VS(0xED7AAC208626763Full, "Trees.vso", g_legacy_vs_trees),
+	// M8
+	LEGACY_PS(0x65083492B92C2DFFull, "monochrome.pso", g_legacy_ps_monochrome, 1),
+	LEGACY_PS(0x0E701EF314493A7Aull, "wave.pso", g_legacy_ps_wave, 2),
+	LEGACY_VS(0x6BCD228644A4BD8Eull, "wave.vso", g_legacy_vs_wave),
+	LEGACY_PS(0xC839D73D72705429ull, "W3DProfilerFrameCapture swizzle (ps.1.4)", g_legacy_ps_swizzle, 1),
 };
 
 #undef LEGACY_PS
@@ -279,20 +294,64 @@ void NativeDevice8::ReleaseLegacyShaders()
 		}
 }
 
-void NativeDevice8::UploadLegacyConstants(bool vertex)
+const char* LegacyRegistryName(unsigned long long hash, bool vertex)
+{
+	const LegacyEntry* e = FindEntry(hash, vertex);
+	return e ? e->name : nullptr;
+}
+
+void NativeDevice8::NoteUnboundStages(LegacyShader& shader)
+{
+	// M8: a port samples every stage its D3D8 program reads; a stage without a texture reads UNBOUND_STAGE
+	// (shaders/legacy.hlsl, the value D3D8 gives). The game never does this in the traces, so log it once per stage.
+	bool any = false;
+	for (UINT s = 0; s < shader.entry->textures && s < 8; ++s)
+	{
+		if (m_textures[s])
+			continue;
+		any = true;
+		if (!(shader.unboundLogged & (1u << s)))
+		{
+			shader.unboundLogged |= 1u << s;
+			char key[96];
+			snprintf(key, sizeof(key), "legacy.unbound.%s.%u", shader.entry->name, s);
+			LogOnce(key, "pixel shader port %s samples stage %u, which has no texture (it reads what D3D8 reads there)", shader.entry->name, s);
+		}
+	}
+	if (any)
+		++m_legacyUnboundDraws;
+}
+
+void NativeDevice8::UploadLegacyConstants(bool vertex, bool clampPixelConstants)
 {
 	bool& dirty = vertex ? m_vsConstantsDirty : m_psConstantsDirty;
+	if (!vertex && m_psConstantsClamped != clampPixelConstants)
+		dirty = true;
 	if (!dirty)
 		return;
 	ID3D11Buffer* buffer = vertex ? m_vsLegacyConstants11 : m_psLegacyConstants11;
 	const void* data = vertex ? (const void*)m_vsConstants : (const void*)m_psConstants;
 	const size_t bytes = vertex ? sizeof(m_vsConstants) : sizeof(m_psConstants);
+	float clamped[8][4];
+	if (!vertex && clampPixelConstants)
+	{
+		// ps.1.x: constants are clamped to [-1, 1] when the shader reads them (G21, measured on D3D8)
+		for (int r = 0; r < 8; ++r)
+			for (int i = 0; i < 4; ++i)
+			{
+				const float v = m_psConstants[r][i];
+				clamped[r][i] = v < -1.0f ? -1.0f : (v > 1.0f ? 1.0f : v);
+			}
+		data = clamped;
+	}
 	D3D11_MAPPED_SUBRESOURCE mapped;
 	if (buffer && SUCCEEDED(m_context->Map(buffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
 	{
 		memcpy(mapped.pData, data, bytes);
 		m_context->Unmap(buffer, 0);
 		dirty = false;
+		if (!vertex)
+			m_psConstantsClamped = clampPixelConstants;
 	}
 	else
 	{

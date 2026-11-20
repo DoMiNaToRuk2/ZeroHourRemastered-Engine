@@ -1501,7 +1501,10 @@ bool NativeDevice8::PrepareDraw(D3DPRIMITIVETYPE type, UINT primitiveCount)
 	ApplyOutputState(type == D3DPT_POINTLIST);
 	ApplyPixelState(legacyPS ? (int)legacyPS->entry->textures : -1, gs == m_ffGSPoint && gs && m_renderStates[D3DRS_POINTSPRITEENABLE]);
 	if (legacyPS)
-		UploadLegacyConstants(false);
+	{
+		UploadLegacyConstants(false, legacyPS->entry->clampConstants);
+		NoteUnboundStages(*legacyPS);
+	}
 	m_bound.valid = true;
 	++m_draws;
 	return true;

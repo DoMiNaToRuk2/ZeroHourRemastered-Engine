@@ -38,7 +38,9 @@
 // reads it with CopyRects. Every case covers whole pixels, so MSAA on the back buffer does not change the result.
 
 #include "d3d8on11_selftest.h"
+#include "d3d8on11_trace.h"
 
+#include <d3dx8core.h>
 #include <functional>
 #include <math.h>
 #include <sstream>
@@ -175,6 +177,11 @@ private:
 	// M7: stencil, ZBIAS, COLORWRITEENABLE, clip planes, point sprites, WRAPn (d3d8on11_selftest_draw.cpp, RunM7)
 	struct ColorRect { float x0, y0, x1, y1, zTop, zBottom; DWORD color; };
 	void RunM7(const D3DCAPS8& caps);
+
+	// M8: the game's D3D8 shader programs against the legacy shader registry's ports (RunM8)
+	void RunM8(const D3DCAPS8& caps);
+	/// Pre-transformed quad over w x h pixels with diffuse, specular and four texture coordinate sets (SHADER_UV)
+	void ShaderQuad(UINT w, UINT h);
 	/// Pre-transformed rectangles covering pixels [x0, x1) x [y0, y1), colour from the diffuse (stage 0 SELECTARG1).
 	void DrawRects(const std::vector<ColorRect>& rects);
 	/// Writes the 8-bit stencil value of every pixel of w x h into the red channel (additive blend of one pass per
@@ -1712,6 +1719,7 @@ void DrawTests::Run()
 	}
 
 	RunM7(caps);
+	RunM8(caps);
 
 	Line("drawtest.cases", std::to_string(m_cases) + (m_haveReference ? ", " + std::to_string(m_matched) + " match D3D8 within 2, " + std::to_string(m_known)
 		+ " known differences, " + std::to_string(m_failed) + " differ" : ""), m_failed != 0);
@@ -2668,6 +2676,498 @@ void DrawTests::RunM7(const D3DCAPS8& caps)
 		m_dev->SetVertexShader(COLOR_3D_FVF);
 		m_dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, q, sizeof(ColorVertex3D));
 	});
+}
+
+// ---------------------------------------------------------------------------------------------------
+// M8: every D3D8 shader program the game's code can create, from the game's own token streams (the shader files the
+// game hands over, and the W3DWater / profiler strings assembled with D3DX8 like the game does), drawn on D3D8 and on
+// d3d11native with the same textures, vertices and constants. The ports are selected by the registry, so these cases
+// also prove the hashes.
+
+namespace
+{
+struct ShaderVertex
+{
+	float x, y, z, rhw;
+	DWORD diffuse, specular;
+	float uv[4][2];
+};
+const DWORD SHADER_RHW_FVF = D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_SPECULAR | D3DFVF_TEX4;
+
+/// u0, v0, u1, v1 of the four coordinate sets over the quad; no pixel centre falls on a texel edge of the stage textures
+const float SHADER_UV[4][4] = { { 0.0f, 0.0f, 1.0f, 1.0f }, { 0.1f, 0.05f, 2.1f, 1.55f }, { -0.3f, 0.2f, 1.7f, 2.7f }, { 0.0f, 0.0f, 0.5f, 0.5f } };
+
+// The strings W3DWater.cpp assembles (copied character for character: the continuation lines carry their tabs); the
+// cases check that they give the hashes the game creates.
+const char* const RIVER_WATER_PS = "ps.1.1\n "
+	"\t\t\ttex t0 \n"
+	"\t\t\ttex t1\t\n"
+	"\t\t\ttex t2\t\n"
+	"\t\t\ttex t3\n"
+	"\t\t\tmul r0.rgb, v0, t0 ; blend vertex color into t0. \n"
+	"\t\t\tmov r0.a, t0 ; keep vertex alpha from fading the base water. \n"
+	"\t\t\tmul r1, t1, t2 ; mul\n"
+	"\t\t\tadd r1.rgb, r1, t3\n"
+	"\t\t\tmul r1.rgb, r1, v0.a\n"
+	"\t\t\t+mul r0.a, r0, t3\n"
+	"\t\t\tadd r0.rgb, r0, r1\n";
+const char* const BUMP_WATER_PS = "ps.1.1\n "
+	"\t\t\ttex t0 \n"
+	"\t\t\ttex t1\t\n"
+	"\t\t\ttexbem t2, t1 ; use t1 as env map adjustment on t2.\n"
+	"\t\t\tmul r0,v0,t0 ; blend vertex color into t0. \n"
+	"\t\t\tmul r1.rgb,t2,c0 ; reduce t2 (environment mapped reflection) by constant\n"
+	"\t\t\tadd r0.rgb, r0, r1";
+const char* const TRAPEZOID_WATER_PS = "ps.1.1\n "
+	"\t\t\ttex t0 ;get water texture\n"
+	"\t\t\ttex t1 ;get white highlights on black background\n"
+	"\t\t\ttex t2 ;get white highlights with more tiling\n"
+	"\t\t\ttex t3\t; get black shroud \n"
+	"\t\t\tmul r0,v0,t0 ; blend vertex color and alpha into base texture. \n"
+	"\t\t\tmad r0.rgb, t1, t2, r0\t; blend sparkles and noise \n"
+	"\t\t\tmul r0.rgb, r0, t3 ; blend in black shroud \n"
+	"\t\t\t;\n";
+// W3DProfilerFrameCapture.cpp (PROFILER_ENABLED builds only)
+const char* const SWIZZLE_PS =
+	"ps.1.4\n"
+	"texld r0, t0\n"
+	"mov r1.a, r0.r\n"
+	"mov r2.a, r0.g\n"
+	"mov r3.a, r0.b\n"
+	"mul r0.rgb, r3.a, c0\n"
+	"mad r0.rgb, r2.a, c1, r0\n"
+	"mad r0.rgb, r1.a, c2, r0\n";
+
+struct GameShader
+{
+	const char* name;	///< case name part
+	const char* file;	///< shader file handed over by the game (D3D8on11_SelfTestShaderFile), or nullptr
+	const char* source;	///< assembled with D3DXAssembleShader, or nullptr
+	bool vertex;
+	unsigned long long traced;	///< the hash the game created in the M1-M7 traces (0: never created there)
+	DWORD textures;	///< pixel shaders: stages sampled
+};
+
+const GameShader GAME_SHADERS[] =
+{
+	{ "terrain", "terrain.pso", nullptr, false, 0x917FA22BD1875279ull, 2 },
+	{ "terrainnoise", "terrainnoise.pso", nullptr, false, 0xFC4B1CC02AE4C67Aull, 3 },
+	{ "terrainnoise2", "terrainnoise2.pso", nullptr, false, 0x8486A35F8E380A89ull, 4 },
+	{ "roadnoise2", "roadnoise2.pso", nullptr, false, 0xC87A4458147F757Aull, 3 },
+	{ "fterrain", "fterrain.pso", nullptr, false, 0xBCCB4C19FEB86699ull, 2 },
+	{ "fterrain0", "fterrain0.pso", nullptr, false, 0xDF24BBFCC57B6DCCull, 2 },
+	{ "fterrainnoise", "fterrainnoise.pso", nullptr, false, 0xAD3436FB9BBB8A0Aull, 3 },
+	{ "fterrainnoise2", "fterrainnoise2.pso", nullptr, false, 0xD5970FCD1836A819ull, 4 },
+	{ "trees", "Trees.pso", nullptr, false, 0x6647B04FD7453096ull, 1 },
+	{ "monochrome", "monochrome.pso", nullptr, false, 0, 1 },
+	{ "wave", "wave.pso", nullptr, false, 0, 2 },
+	{ "riverwater", nullptr, RIVER_WATER_PS, false, 0x63222F72D4D2BDFFull, 4 },
+	{ "bumpwater", nullptr, BUMP_WATER_PS, false, 0xBD0296462C2BEE74ull, 3 },
+	{ "trapezoidwater", nullptr, TRAPEZOID_WATER_PS, false, 0xDFFC98B068DE7A82ull, 4 },
+	{ "swizzle", nullptr, SWIZZLE_PS, false, 0, 1 },
+	{ "trees_vs", "Trees.vso", nullptr, true, 0xED7AAC208626763Full, 0 },
+	{ "wave_vs", "wave.vso", nullptr, true, 0, 0 },
+};
+
+// The game's vertex shader declarations (W3DTreeBuffer.cpp, W3DWater.cpp)
+const DWORD TREE_DECLARATION[] =
+{
+	D3DVSD_STREAM(0), D3DVSD_REG(0, D3DVSDT_FLOAT3), D3DVSD_REG(1, D3DVSDT_FLOAT3), D3DVSD_REG(2, D3DVSDT_D3DCOLOR),
+	D3DVSD_REG(7, D3DVSDT_FLOAT2), D3DVSD_END()
+};
+const DWORD WAVE_DECLARATION[] =
+{
+	D3DVSD_STREAM(0), D3DVSD_REG(0, D3DVSDT_FLOAT3), D3DVSD_REG(1, D3DVSDT_D3DCOLOR), D3DVSD_REG(2, D3DVSDT_FLOAT2), D3DVSD_END()
+};
+struct TreeVertex { float x, y, z; float sway, scale, baseZ; DWORD diffuse; float u, v; };
+struct WaveVertex { float x, y, z; DWORD diffuse; float u, v; };
+
+std::string Hex16(unsigned long long v)
+{
+	char buf[20];
+	snprintf(buf, sizeof(buf), "%016llX", v);
+	return buf;
+}
+}
+
+void DrawTests::ShaderQuad(UINT w, UINT h)
+{
+	const float fw = (float)w - 0.5f, fh = (float)h - 0.5f;
+	const float xs[4] = { -0.5f, fw, -0.5f, fw }, ys[4] = { -0.5f, -0.5f, fh, fh };
+	ShaderVertex q[4];
+	for (int i = 0; i < 4; ++i)
+	{
+		q[i].x = xs[i];
+		q[i].y = ys[i];
+		q[i].z = 0.5f;
+		q[i].rhw = 1.0f;
+		q[i].diffuse = DIFFUSE[i];
+		q[i].specular = SPECULAR[i];
+		const bool right = (i & 1) != 0, bottom = i >= 2;
+		for (int s = 0; s < 4; ++s)
+		{
+			q[i].uv[s][0] = right ? SHADER_UV[s][2] : SHADER_UV[s][0];
+			q[i].uv[s][1] = bottom ? SHADER_UV[s][3] : SHADER_UV[s][1];
+		}
+	}
+	m_dev->SetVertexShader(SHADER_RHW_FVF);
+	m_dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, q, sizeof(ShaderVertex));
+}
+
+void DrawTests::RunM8(const D3DCAPS8& caps)
+{
+	// --- Create every program from the game's token stream and check its hash against the registry
+	std::map<std::string, DWORD> handles;
+	for (const GameShader& g : GAME_SHADERS)
+	{
+		const std::string key = std::string("drawinfo.shader.") + g.name;
+		std::vector<DWORD> tokens;
+		if (g.file)
+		{
+			const std::vector<DWORD>* file = SelfTestShaderFile(g.file);
+			if (!file)
+			{
+				++m_failed;
+				Line(key, std::string("FAIL the game did not hand over ") + g.file, true);
+				continue;
+			}
+			tokens = *file;
+		}
+		else
+		{
+			ID3DXBuffer* code = nullptr;
+			if (FAILED(D3DXAssembleShader(g.source, (UINT)strlen(g.source), 0, nullptr, &code, nullptr)) || !code)
+			{
+				++m_failed;
+				Line(key, "FAIL D3DXAssembleShader failed", true);
+				continue;
+			}
+			tokens.assign(code->GetBufferSize() / 4, 0);
+			memcpy(tokens.data(), code->GetBufferPointer(), tokens.size() * 4);
+			code->Release();
+		}
+		tokens.push_back(0x0000FFFF);	// a guard for the hash scan; the stream has its own end token
+		unsigned int count = 0;
+		const unsigned long long hash = HashShaderTokens(tokens.data(), &count);
+		const char* port = LegacyRegistryName(hash, g.vertex);
+		std::string info = "hash " + Hex16(hash) + ", " + std::to_string(count) + " tokens, version " + Hex8(tokens[0]);
+		bool bad = false;
+		if (g.traced && g.traced != hash)
+		{
+			info += ", the game's traces have " + Hex16(g.traced);
+			bad = true;
+		}
+		info += port ? std::string(", port: ") + port : std::string(", NOT IN THE REGISTRY");
+		bad = bad || !port;
+		if ((tokens[0] & 0xFFFF) > (g.vertex ? (caps.VertexShaderVersion & 0xFFFF) : (caps.PixelShaderVersion & 0xFFFF)))
+		{
+			Line(key, info + ", skipped: the device does not support this shader version");
+			continue;
+		}
+		DWORD handle = 0;
+		const HRESULT hr = g.vertex
+			? m_dev->CreateVertexShader(strcmp(g.name, "trees_vs") == 0 ? TREE_DECLARATION : WAVE_DECLARATION, tokens.data(), &handle, 0)
+			: m_dev->CreatePixelShader(tokens.data(), &handle);
+		if (FAILED(hr))
+		{
+			info += ", Create" + std::string(g.vertex ? "Vertex" : "Pixel") + "Shader failed (hr " + Hex8((DWORD)hr) + ")";
+			bad = true;
+		}
+		else
+		{
+			handles[g.name] = handle;
+		}
+		if (bad)
+			++m_failed;
+		Line(key, (bad ? "FAIL " : "") + info, bad);
+	}
+	auto has = [&](const char* name) { return handles.count(name) != 0; };
+
+	IDirect3DTexture8* stageTex[4] = { m_texA, m_texB, m_texSmall, m_texMip };
+	auto bindStages = [&](DWORD n, DWORD filter)
+	{
+		for (DWORD s = 0; s < n; ++s)
+		{
+			m_dev->SetTexture(s, stageTex[s]);
+			Filter(s, filter, filter, D3DTEXF_NONE);
+		}
+	};
+	auto constants = [&](const float (*c)[4], DWORD count)
+	{
+		m_dev->SetPixelShaderConstant(0, c, count);
+	};
+	// The constants the game uses (Trees: 0.5 or 1 overbright; bump water: REFLECTION_FACTOR; monochrome: luminance,
+	// filter colour and fade) and some that are not 0..1 (G21).
+	const float c0to2[3][4] = { { 0.3f, 0.59f, 0.11f, 1.0f }, { 1.0f, 0.9f, 0.7f, 1.0f }, { 0.6f, 0.45f, 0.8f, 0.7f } };
+	const float wide[3][4] = { { 1.75f, -0.5f, 0.6f, 2.0f }, { 2.0f, 1.5f, -1.25f, -1.5f }, { 0.5f, 1.5f, -0.25f, 3.0f } };
+	auto bump = [&](DWORD s, float m00, float m01, float m10, float m11)
+	{
+		TSS(s, D3DTSS_BUMPENVMAT00, FloatBits(m00));
+		TSS(s, D3DTSS_BUMPENVMAT01, FloatBits(m01));
+		TSS(s, D3DTSS_BUMPENVMAT10, FloatBits(m10));
+		TSS(s, D3DTSS_BUMPENVMAT11, FloatBits(m11));
+	};
+
+	// --- Pixel shaders on a pre-transformed quad, point and linear sampling
+	for (const GameShader& g : GAME_SHADERS)
+	{
+		if (g.vertex || !has(g.name))
+			continue;
+		const DWORD ps = handles[g.name];
+		const bool waveBump = strcmp(g.name, "wave") == 0, waterBump = strcmp(g.name, "bumpwater") == 0;
+		for (DWORD filter : { (DWORD)D3DTEXF_POINT, (DWORD)D3DTEXF_LINEAR })
+		{
+			Case(std::string("shader_") + g.name + (filter == D3DTEXF_POINT ? "_point" : "_linear"), 32, 32, [&]()
+			{
+				bindStages(g.textures, filter);
+				if (waveBump)
+				{
+					// tex t0 (bump map) | texbem t1, t0
+					m_dev->SetTexture(0, m_texBump);
+					m_dev->SetTexture(1, m_texA);
+					bump(1, 0.06f, 0.02f, -0.03f, 0.05f);
+				}
+				else if (waterBump)
+				{
+					// tex t1 (bump map) | texbem t2, t1
+					m_dev->SetTexture(1, m_texBump);
+					m_dev->SetTexture(2, m_texB);
+					bump(2, 0.06f, 0.02f, -0.03f, 0.05f);
+				}
+				constants(c0to2, 3);
+				m_dev->SetPixelShader(ps);
+				ShaderQuad(32, 32);
+			});
+		}
+	}
+
+	// --- Constants outside 0..1 (G21: ps.1.x clamps them to [-1, 1])
+	for (const char* name : { "trees", "monochrome", "bumpwater", "swizzle" })
+	{
+		if (!has(name))
+			continue;
+		const GameShader* g = nullptr;
+		for (const GameShader& s : GAME_SHADERS)
+			if (strcmp(s.name, name) == 0)
+				g = &s;
+		Case(std::string("shader_") + name + "_constrange", 32, 32, [&]()
+		{
+			bindStages(g->textures, D3DTEXF_POINT);
+			if (strcmp(name, "bumpwater") == 0)
+			{
+				m_dev->SetTexture(1, m_texBump);
+				m_dev->SetTexture(2, m_texB);
+				bump(2, 0.06f, 0.02f, -0.03f, 0.05f);
+			}
+			constants(wide, 3);
+			m_dev->SetPixelShader(handles[name]);
+			ShaderQuad(32, 32);
+		});
+	}
+
+	// --- A stage the program samples without a texture
+	struct Unbound { const char* name; DWORD stage; };
+	for (const Unbound& u : { Unbound{ "fterrain0", 1 }, Unbound{ "terrain", 1 }, Unbound{ "trapezoidwater", 3 }, Unbound{ "monochrome", 0 } })
+	{
+		if (!has(u.name))
+			continue;
+		const GameShader* g = nullptr;
+		for (const GameShader& s : GAME_SHADERS)
+			if (strcmp(s.name, u.name) == 0)
+				g = &s;
+		Case(std::string("shader_") + u.name + "_unbound" + std::to_string(u.stage), 32, 32, [&]()
+		{
+			bindStages(g->textures, D3DTEXF_POINT);
+			m_dev->SetTexture(u.stage, nullptr);
+			constants(c0to2, 3);
+			m_dev->SetPixelShader(handles[u.name]);
+			ShaderQuad(32, 32);
+		});
+	}
+
+	// --- Alpha test and fog after the program (D3D8 applies both to a ps.1.x result)
+	if (has("terrain"))
+		Case("shader_terrain_alphatest", 32, 32, [&]()
+		{
+			bindStages(2, D3DTEXF_POINT);
+			RS(D3DRS_ALPHATESTENABLE, TRUE);
+			RS(D3DRS_ALPHAFUNC, D3DCMP_GREATEREQUAL);
+			RS(D3DRS_ALPHAREF, 0x60);
+			m_dev->SetPixelShader(handles["terrain"]);
+			ShaderQuad(32, 32);
+		});
+	if (has("trapezoidwater"))
+		Case("shader_trapezoidwater_fog", 32, 32, [&]()
+		{
+			// pre-transformed vertices without a fog formula: the fog factor is the specular alpha
+			bindStages(4, D3DTEXF_LINEAR);
+			RS(D3DRS_FOGENABLE, TRUE);
+			m_dev->SetPixelShader(handles["trapezoidwater"]);
+			ShaderQuad(32, 32);
+		});
+	if (has("roadnoise2"))
+		Case("shader_roadnoise2_blend", 32, 32, [&]()
+		{
+			bindStages(3, D3DTEXF_LINEAR);
+			RS(D3DRS_ALPHABLENDENABLE, TRUE);
+			RS(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
+			RS(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+			m_dev->SetPixelShader(handles["roadnoise2"]);
+			ShaderQuad(32, 32);
+		});
+
+	// --- terrainnoise2 as the game draws it: 3D vertices, stage 2 with camera-space position texgen and a COUNT2
+	// texture transform (the cloud shadows), stage 3 with coordinate set 1
+	if (has("terrainnoise2"))
+		Case("shader_terrainnoise2_3d", 32, 32, [&]()
+		{
+			bindStages(4, D3DTEXF_LINEAR);
+			TSS(2, D3DTSS_TEXCOORDINDEX, D3DTSS_TCI_CAMERASPACEPOSITION | 0);
+			TSS(2, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_COUNT2);
+			D3DMATRIX t;
+			Identity(t);
+			t._11 = 0.08f;
+			t._22 = -0.06f;
+			t._41 = 0.3f;
+			t._42 = 0.45f;
+			m_dev->SetTransform(D3DTS_TEXTURE2, &t);
+			TSS(3, D3DTSS_TEXCOORDINDEX, 1);
+			m_dev->SetPixelShader(handles["terrainnoise2"]);
+			Quad3D();
+		});
+
+	// --- Vertex shaders: a grid larger than the view (so no outer edge is drawn), perspective in c4..c7 / c2..c5
+	const char* gridMsaa = m_backBufferMsaa ? MSAA_GRID_NOTE : nullptr;
+	const UINT n = 6;
+	std::vector<WORD> idx;
+	for (UINT j = 0; j < n; ++j)
+		for (UINT i = 0; i < n; ++i)
+		{
+			const WORD a = (WORD)(j * (n + 1) + i), b = (WORD)(a + 1), c = (WORD)(a + n + 1), d = (WORD)(c + 1);
+			idx.push_back(a); idx.push_back(b); idx.push_back(c);
+			idx.push_back(c); idx.push_back(b); idx.push_back(d);
+		}
+	const float zn = 1.0f, zf = 100.0f;
+	// columns of the row-vector projection (x, y, z, 1) * P: clip = (x, y, z * zf / (zf - zn) - zn * zf / (zf - zn), z)
+	const float projColumns[4][4] = { { 1, 0, 0, 0 }, { 0, 1, 0, 0 }, { 0, 0, zf / (zf - zn), -zn * zf / (zf - zn) }, { 0, 0, 1, 0 } };
+	auto gridPoint = [&](UINT i, UINT j, float& x, float& y, float& z, float& fx, float& fy)
+	{
+		fx = (float)i / n;
+		fy = (float)j / n;
+		x = -9.0f + 18.0f * fx;
+		y = 9.0f - 18.0f * fy;
+		z = 6.0f + 0.25f * y;
+	};
+	auto treeGrid = [&]()
+	{
+		std::vector<TreeVertex> v;
+		for (UINT j = 0; j <= n; ++j)
+			for (UINT i = 0; i <= n; ++i)
+			{
+				TreeVertex t;
+				float fx, fy;
+				gridPoint(i, j, t.x, t.y, t.z, fx, fy);
+				t.sway = (float)((i + 2 * j) % 3);	// c8 (no sway), c9, c10
+				t.scale = 0.55f + 0.75f * fx;	// colour scale above 1 on the right (oD0 saturates)
+				t.baseZ = 4.5f + 0.5f * fy;
+				t.diffuse = LerpColor(DIFFUSE, fx, fy);
+				t.u = fx * 1.3f + 0.05f;
+				t.v = fy * 1.1f + 0.02f;
+				v.push_back(t);
+			}
+		const float sway[3][4] = { { 0, 0, 0, 0 }, { 0.15f, -0.1f, 0.05f, 0 }, { -0.2f, 0.05f, 0, 0 } };
+		m_dev->SetVertexShaderConstant(4, projColumns, 4);
+		m_dev->SetVertexShaderConstant(8, sway, 3);
+		const float shroud[2][4] = { { 2.0f, -1.0f, 0.0f, 0.0f }, { 0.05f, 0.07f, 1.0f, 1.0f } };
+		m_dev->SetVertexShaderConstant(32, shroud, 2);
+		m_dev->SetVertexShader(handles["trees_vs"]);
+		m_dev->DrawIndexedPrimitiveUP(D3DPT_TRIANGLELIST, 0, (UINT)v.size(), (UINT)idx.size() / 3, idx.data(), D3DFMT_INDEX16, v.data(), sizeof(TreeVertex));
+		m_dev->SetVertexShader(D3DFVF_XYZ);
+	};
+	auto waveGrid = [&]()
+	{
+		std::vector<WaveVertex> v;
+		for (UINT j = 0; j <= n; ++j)
+			for (UINT i = 0; i <= n; ++i)
+			{
+				WaveVertex w;
+				float fx, fy;
+				gridPoint(i, j, w.x, w.y, w.z, fx, fy);
+				w.diffuse = LerpColor(DIFFUSE, fx, 1.0f - fy);
+				w.u = 2.0f * fx + 0.03f;
+				w.v = 1.5f * fy + 0.01f;
+				v.push_back(w);
+			}
+		m_dev->SetVertexShaderConstant(2, projColumns, 4);
+		const float scaleOffset[4] = { 0.5f, -0.5f, 0.5f, 0.5f };	// clip space to the screen as texture coordinates
+		m_dev->SetVertexShaderConstant(6, scaleOffset, 1);
+		m_dev->SetVertexShader(handles["wave_vs"]);
+		m_dev->DrawIndexedPrimitiveUP(D3DPT_TRIANGLELIST, 0, (UINT)v.size(), (UINT)idx.size() / 3, idx.data(), D3DFMT_INDEX16, v.data(), sizeof(WaveVertex));
+		m_dev->SetVertexShader(D3DFVF_XYZ);
+	};
+	if (has("trees_vs"))
+	{
+		// As the game draws trees: the vertex shader with the fixed-function stages (texture * diffuse, then the shroud)
+		Case("shader_trees_vs_ff", 32, 32, [&]()
+		{
+			Stage(0, D3DTOP_MODULATE, D3DTA_TEXTURE, D3DTA_DIFFUSE, D3DTOP_MODULATE, D3DTA_TEXTURE, D3DTA_DIFFUSE);
+			Stage(1, D3DTOP_MODULATE, D3DTA_TEXTURE, D3DTA_CURRENT, D3DTOP_SELECTARG2, D3DTA_TEXTURE, D3DTA_CURRENT);
+			m_dev->SetTexture(0, m_texA);
+			m_dev->SetTexture(1, m_texSmall);
+			Filter(0, D3DTEXF_LINEAR, D3DTEXF_LINEAR, D3DTEXF_NONE);
+			Filter(1, D3DTEXF_LINEAR, D3DTEXF_LINEAR, D3DTEXF_NONE);
+			treeGrid();
+		}, gridMsaa);
+		if (has("trees"))
+			Case("shader_trees_vs_ps", 32, 32, [&]()
+			{
+				m_dev->SetTexture(0, m_texA);
+				Filter(0, D3DTEXF_LINEAR, D3DTEXF_LINEAR, D3DTEXF_NONE);
+				const float overbright[2][4] = { { 0, 0, 0, 0 }, { 0.5f, 0.5f, 0.5f, 0.5f } };
+				m_dev->SetPixelShaderConstant(0, overbright, 2);
+				m_dev->SetPixelShader(handles["trees"]);
+				treeGrid();
+			}, gridMsaa);
+	}
+	if (has("wave_vs"))
+	{
+		Case("shader_wave_vs_ff", 32, 32, [&]()
+		{
+			Stage(0, D3DTOP_MODULATE, D3DTA_TEXTURE, D3DTA_DIFFUSE, D3DTOP_SELECTARG2, D3DTA_TEXTURE, D3DTA_DIFFUSE);
+			Stage(1, D3DTOP_MODULATE, D3DTA_TEXTURE, D3DTA_CURRENT, D3DTOP_SELECTARG2, D3DTA_TEXTURE, D3DTA_CURRENT);
+			m_dev->SetTexture(0, m_texA);
+			m_dev->SetTexture(1, m_texB);
+			Filter(0, D3DTEXF_LINEAR, D3DTEXF_LINEAR, D3DTEXF_NONE);
+			Filter(1, D3DTEXF_LINEAR, D3DTEXF_LINEAR, D3DTEXF_NONE);
+			waveGrid();
+		}, gridMsaa);
+		if (has("wave"))
+			Case("shader_wave_vs_ps", 32, 32, [&]()
+			{
+				// As W3DWater's WATER_TYPE_2_PVSHADER draws it: the bump map on stage 0, the reflection on stage 1 at the
+				// projected coordinates, perturbed by BUMPENVMAT of stage 1
+				m_dev->SetTexture(0, m_texBump);
+				m_dev->SetTexture(1, m_texB);
+				Filter(0, D3DTEXF_LINEAR, D3DTEXF_LINEAR, D3DTEXF_NONE);
+				Filter(1, D3DTEXF_LINEAR, D3DTEXF_LINEAR, D3DTEXF_NONE);
+				bump(1, 0.05f, 0.0f, 0.0f, 0.05f);
+				m_dev->SetPixelShader(handles["wave"]);
+				waveGrid();
+			}, gridMsaa);
+	}
+
+	m_dev->SetPixelShader(0);
+	m_dev->SetVertexShader(D3DFVF_XYZ);
+	for (const GameShader& g : GAME_SHADERS)
+	{
+		auto it = handles.find(g.name);
+		if (it == handles.end())
+			continue;
+		if (g.vertex)
+			m_dev->DeleteVertexShader(it->second);
+		else
+			m_dev->DeletePixelShader(it->second);
+	}
 }
 
 } // namespace

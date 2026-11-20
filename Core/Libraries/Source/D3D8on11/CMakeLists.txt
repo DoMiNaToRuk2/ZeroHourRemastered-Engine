@@ -57,10 +57,11 @@ d3d8on11_shader(shaders/ff.hlsl gs_point gs_4_0 ff_gs_point)
 d3d8on11_shader(shaders/ff.hlsl gs_wrap gs_4_0 ff_gs_wrap)
 # Ports of the game's D3D8 shaders (legacy shader registry, d3d8on11_legacy.cpp)
 foreach(entry ps_terrain ps_terrainnoise ps_terrainnoise2 ps_roadnoise2 ps_fterrain ps_fterrain0 ps_fterrainnoise ps_fterrainnoise2
-        ps_trees ps_water_63222F72 ps_water_BD029646 ps_water_DFFC98B0)
+        ps_trees ps_water_63222F72 ps_water_BD029646 ps_water_DFFC98B0 ps_monochrome ps_wave ps_swizzle)
     d3d8on11_shader(shaders/legacy.hlsl ${entry} ps_4_0 legacy_${entry})
 endforeach()
 d3d8on11_shader(shaders/legacy.hlsl vs_trees vs_4_0 legacy_vs_trees)
+d3d8on11_shader(shaders/legacy.hlsl vs_wave vs_4_0 legacy_vs_wave)
 
 add_library(d3d8on11 STATIC)
 target_sources(d3d8on11 PRIVATE ${D3D8ON11_SRC} ${D3D8ON11_SHADER_HEADERS} shaders/selftest.hlsl shaders/ff.hlsl shaders/legacy.hlsl)

@@ -5,8 +5,9 @@
 // in W3DWater.cpp), and the instructions are copied from the disassembly of the token stream the game creates.
 //
 // ps.1.1 rules used here: tN = the texture of stage N at the stage's (projected) coordinates; v0 / v1 = diffuse /
-// specular; c0..c7 = SetPixelShaderConstant; registers are not clamped inside the program (this device's
-// MaxPixelShaderValue is 65504); the output r0 is clamped to 0..1, then alpha test and fog apply (FinishPixel).
+// specular; c0..c7 = SetPixelShaderConstant (clamped as measured on D3D8 when they are uploaded, M8 / G21, see
+// UploadLegacyConstants); registers are not clamped inside the program (this device's MaxPixelShaderValue is 65504);
+// the output r0 is clamped to 0..1, then alpha test and fog apply (FinishPixel).
 // lrp d, s0, s1, s2 = s0 * s1 + (1 - s0) * s2; texbem tN, tM samples stage N at its coordinates plus
 // BUMPENVMAT(N) * tM.xy.
 
@@ -17,10 +18,33 @@ cbuffer LegacyPSConstants : register(b1)
 	float4 c[8];
 };
 
+// M8: what a ps.1.x texture instruction reads from a stage without a texture: white, (1, 1, 1, 1), measured on D3D8 in the
+// self-test (shader_*_unbound cases; the fixed-function stages end the cascade there instead, G16). D3D11 would read
+// (0, 0, 0, 0) from the empty slot.
+static const float4 UNBOUND_STAGE = float4(1.0, 1.0, 1.0, 1.0);
+
+float4 SampleOrUnbound(uint s, float2 uv, float2 dx, float2 dy)
+{
+	float4 r = UNBOUND_STAGE;
+	[branch] if (g_stage[s].y != STAGE_NONE)
+		r = SampleStage(s, uv, dx, dy);
+	return r;
+}
+
 float4 Tex(uint s, PSInput input)
 {
 	const float2 uv = StageCoord(s, input).xy;
-	return SampleStage(s, uv, ddx(uv), ddy(uv));
+	return SampleOrUnbound(s, uv, ddx(uv), ddy(uv));
+}
+
+// texbem tN, tM: stage N at its coordinates plus BUMPENVMAT(N) * tM.xy (the gradients are those of the unperturbed
+// coordinates, as the fixed-function BUMPENVMAP path does)
+float4 TexBem(uint s, float4 bump, PSInput input)
+{
+	const float4 m = g_bumpMat[s];
+	const float2 uv = StageCoord(s, input).xy;
+	const float2 uvBumped = uv + float2(m.x * bump.x + m.z * bump.y, m.y * bump.x + m.w * bump.y);
+	return SampleOrUnbound(s, uvBumped, ddx(uv), ddy(uv));
 }
 
 float4 V0(PSInput input)
@@ -149,10 +173,7 @@ float4 ps_water_BD029646(PSInput input) : SV_Target
 {
 	const float4 v0 = V0(input);
 	const float4 t0 = Tex(0, input), t1 = Tex(1, input);
-	const float4 m = g_bumpMat[2];
-	const float2 uv = StageCoord(2, input).xy;
-	const float2 uvBumped = uv + float2(m.x * t1.x + m.z * t1.y, m.y * t1.x + m.w * t1.y);
-	const float4 t2 = SampleStage(2, uvBumped, ddx(uv), ddy(uv));
+	const float4 t2 = TexBem(2, t1, input);
 	float4 r0, r1;
 	r0 = v0 * t0;
 	r1.rgb = t2.rgb * c[0].rgb;
@@ -169,6 +190,41 @@ float4 ps_water_DFFC98B0(PSInput input) : SV_Target
 	float4 r0 = v0 * t0;
 	r0.rgb = t1.rgb * t2.rgb + r0.rgb;
 	r0.rgb = r0.rgb * t3.rgb;
+	return FinishPixel(r0, input);
+}
+
+// 65083492B92C2DFF monochrome.pso (W3DShaderManager, ScreenBWFilter: the black-and-white screen filter; created only when
+// the screen render texture exists, i.e. without MSAA): tex t0 | dp3 r1, t0, c0 | mul r1, r1, c1 | lrp r0, c2, r1, t0.
+// dp3 writes its result to all four channels.
+float4 ps_monochrome(PSInput input) : SV_Target
+{
+	const float4 t0 = Tex(0, input);
+	float4 r1 = dot(t0.rgb, c[0].rgb).xxxx;
+	r1 = r1 * c[1];
+	const float4 r0 = c[2] * r1 + (1.0 - c[2]) * t0;
+	return FinishPixel(r0, input);
+}
+
+// 0E701EF314493A7A wave.pso (W3DWater, WATER_TYPE_2_PVSHADER; GameData.ini has WaterType = 0, so the game never creates
+// it): tex t0 | texbem t1, t0 | mul r0, t1, v0
+float4 ps_wave(PSInput input) : SV_Target
+{
+	const float4 v0 = V0(input);
+	const float4 t0 = Tex(0, input);
+	const float4 t1 = TexBem(1, t0, input);
+	return FinishPixel(t1 * v0, input);
+}
+
+// W3DProfilerFrameCapture swizzle shader (ps.1.4, assembled at run time; only in builds with PROFILER_ENABLED):
+// texld r0, t0 | mov r1.a, r0.r | mov r2.a, r0.g | mov r3.a, r0.b | mul r0.rgb, r3.a, c0 | mad r0.rgb, r2.a, c1, r0 |
+// mad r0.rgb, r1.a, c2, r0 (r0.a keeps the texture's alpha)
+float4 ps_swizzle(PSInput input) : SV_Target
+{
+	float4 r0 = Tex(0, input);
+	const float r1a = r0.r, r2a = r0.g, r3a = r0.b;
+	r0.rgb = r3a * c[0].rgb;
+	r0.rgb = r2a * c[1].rgb + r0.rgb;
+	r0.rgb = r1a * c[2].rgb + r0.rgb;
 	return FinishPixel(r0, input);
 }
 
@@ -215,6 +271,38 @@ PSInput vs_trees(TreeInput input)
 	r1 = input.v0 + vc[32];
 	o.tc[0] = input.v7;
 	o.tc[1] = r1 * vc[33];
+	[unroll] for (uint i = 2; i < 8; ++i)
+		o.tc[i] = float4(0.0, 0.0, 0.0, 1.0);
+	return o;
+}
+
+struct WaveInput
+{
+	float4 v0 : V0;	// position (FLOAT3)
+	float4 v1 : V1;	// diffuse (D3DCOLOR)
+	float4 v2 : V2;	// bump map texture coordinates (FLOAT2)
+};
+
+// 6BCD228644A4BD8E wave.vso (W3DWater, WATER_TYPE_2_PVSHADER, never created with this game data): dp4 r0.x..w, v0, c2..c5 |
+// mov oPos, r0 | rcp r1.w, r0.w | mul r1.xy, r0.xyyy, r1.w | mad oT1.xy, r1.xyyy, c6.xyyy, c6.zwww | mov oT0, v2 | mov oD0, v1.
+// oT1.zw are not written (0, 1 here; only .xy are read by wave.pso's texbem).
+PSInput vs_wave(WaveInput input)
+{
+	PSInput o;
+	const float4 r0 = float4(dot(input.v0, vc[2]), dot(input.v0, vc[3]), dot(input.v0, vc[4]), dot(input.v0, vc[5]));
+	float4 pos = r0;
+	pos.xy += g_pixelOffset.xy * r0.w;	// D3D9 pixel centres, as in vs_main
+	o.position = pos;
+	const float rw = 1.0 / r0.w;
+	const float2 r1 = r0.xy * rw;
+	const float4 d0 = saturate(input.v1);
+	o.diffuse = d0;
+	o.diffuseFlat = d0;
+	o.specular = float4(0.0, 0.0, 0.0, 0.0);
+	o.specularFlat = o.specular;
+	o.fog = float4(1.0, r0.w, 0.0, 0.0);	// oFog is not written: no vertex fog
+	o.tc[0] = input.v2;
+	o.tc[1] = float4(r1 * vc[6].xy + vc[6].zw, 0.0, 1.0);
 	[unroll] for (uint i = 2; i < 8; ++i)
 		o.tc[i] = float4(0.0, 0.0, 0.0, 1.0);
 	return o;

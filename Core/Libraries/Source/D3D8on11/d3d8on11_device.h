@@ -40,6 +40,7 @@ struct LegacyEntry
 	const BYTE* code;	///< D3D11 bytecode of the HLSL port (shaders/legacy.hlsl)
 	SIZE_T size;
 	UINT textures;	///< pixel shaders: stages 0..textures-1 are sampled
+	bool clampConstants;	///< pixel shaders: ps.1.x clamps c0..c7 to [-1, 1] (measured on D3D8, M8 / G21)
 };
 
 class NativeDevice8 final : public IDirect3DDevice8, public SelfTestAccess
@@ -219,6 +220,7 @@ private:
 		ID3D11PixelShader* ps = nullptr;
 		ID3D11InputLayout* layout = nullptr;	///< vertex shaders: from the D3DVSD declaration
 		bool failed = false;
+		UINT unboundLogged = 0;	///< pixel shaders: stages already logged as sampled without a texture (M8)
 	};
 	enum DrawSkip { SKIP_NOT_READY, SKIP_RENDER_TARGET, SKIP_VERTEX_SHADER, SKIP_NO_STREAM, SKIP_NO_INDICES, SKIP_VIEWPORT, SKIP_COUNT };
 
@@ -234,7 +236,8 @@ private:
 	LegacyShader* FindLegacyShader(bool pixel, DWORD handle);	///< null when the handle is not in the registry
 	void ForgetLegacyShader(bool pixel, DWORD handle);
 	void ReleaseLegacyShaders();
-	void UploadLegacyConstants(bool vertex);
+	void UploadLegacyConstants(bool vertex, bool clampPixelConstants = false);
+	void NoteUnboundStages(LegacyShader& shader);	///< M8: logs (once per stage) and counts ports that sample a stage without a texture
 	ID3D11InputLayout* DeclarationLayout(DWORD handle, const BYTE* code, SIZE_T size);
 	void ApplyOutputState(bool points);	///< points: point lists are never culled (they are drawn as quads by gs_point)
 	UINT StageWrapMask(UINT stage) const;	///< D3DRS_WRAPn of the stage's texture coordinate set
@@ -360,7 +363,9 @@ private:
 	ID3D11Buffer* m_psLegacyConstants11 = nullptr;	///< c0..c7 (slot b1)
 	bool m_vsConstantsDirty = true;
 	bool m_psConstantsDirty = true;
+	bool m_psConstantsClamped = false;	///< the uploaded pixel constants were clamped (M8)
 	unsigned long long m_legacyDraws = 0;	///< draws with a ported D3D8 vertex or pixel shader
+	unsigned long long m_legacyUnboundDraws = 0;	///< draws whose pixel shader port samples a stage without a texture (M8)
 	std::vector<unsigned char> m_fanScratch;
 
 	// Diagnostics

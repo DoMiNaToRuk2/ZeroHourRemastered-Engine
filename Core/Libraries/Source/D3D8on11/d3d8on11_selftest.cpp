@@ -1039,7 +1039,28 @@ int SelfTest::Run(const char* reportFile)
 
 } // namespace
 
+static std::map<std::string, std::vector<DWORD>>& ShaderFiles()
+{
+	static std::map<std::string, std::vector<DWORD>> files;
+	return files;
+}
+
+const std::vector<DWORD>* SelfTestShaderFile(const std::string& name)
+{
+	auto it = ShaderFiles().find(name);
+	return it == ShaderFiles().end() ? nullptr : &it->second;
+}
+
 } // namespace d3d8on11
+
+void D3D8on11_SelfTestShaderFile(const char* name, const void* data, unsigned bytes)
+{
+	if (!name || !data || bytes < 4)
+		return;
+	std::vector<DWORD>& tokens = d3d8on11::ShaderFiles()[name];
+	tokens.assign(bytes / 4, 0);
+	memcpy(tokens.data(), data, (bytes / 4) * 4);
+}
 
 int D3D8on11_SelfTest(IDirect3DDevice8* device, const char* reportFile, const char* referenceFile)
 {

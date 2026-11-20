@@ -84,12 +84,12 @@ NativeDevice8::~NativeDevice8()
 		m_autoDepth->DestroyStandalone();
 
 	DrainDebugMessages();
-	char buf[512];
+	char buf[768];
 	snprintf(buf, sizeof(buf), "%llu presents, %llu draws, %llu draws skipped (not ready %llu, render target %llu, vertex shader %llu, "
-		"no stream %llu, no indices %llu, viewport %llu), %llu draws with ported D3D8 shaders, %llu pixel-shader draws done with fixed function, "
+		"no stream %llu, no indices %llu, viewport %llu), %llu draws with ported D3D8 shaders (%llu sampling a stage without a texture), %llu pixel-shader draws done with fixed function, "
 		"%llu point draws, %llu wrapped draws, %llu biased draws, %llu clip-plane draws, %llu debug errors, %llu debug warnings",
 		m_presents, m_draws, m_skippedDraws, m_skips[SKIP_NOT_READY], m_skips[SKIP_RENDER_TARGET], m_skips[SKIP_VERTEX_SHADER],
-		m_skips[SKIP_NO_STREAM], m_skips[SKIP_NO_INDICES], m_skips[SKIP_VIEWPORT], m_legacyDraws, m_pixelShaderFallbackDraws,
+		m_skips[SKIP_NO_STREAM], m_skips[SKIP_NO_INDICES], m_skips[SKIP_VIEWPORT], m_legacyDraws, m_legacyUnboundDraws, m_pixelShaderFallbackDraws,
 		m_pointDraws, m_wrapDraws, m_biasDraws, m_clipPlaneDraws, m_debugErrors, m_debugWarnings);
 	Log("D3D8on11: device released: %s", buf);
 	TraceNote("device", "summary", buf);

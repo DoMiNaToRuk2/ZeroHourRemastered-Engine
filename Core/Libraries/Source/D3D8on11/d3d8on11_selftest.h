@@ -73,4 +73,10 @@ struct DrawTestLine
 void RunDrawTests(IDirect3DDevice8* device, bool native, const std::map<std::string, std::string>& reference, bool haveReference,
 	std::vector<DrawTestLine>& out);
 
+/// M8: the port the legacy shader registry has for a D3D8 token-stream hash (d3d8on11_legacy.cpp), or nullptr.
+const char* LegacyRegistryName(unsigned long long hash, bool vertex);
+
+/// M8: a shader file the game handed to D3D8on11_SelfTestShaderFile (the token stream as loaded), or nullptr.
+const std::vector<DWORD>* SelfTestShaderFile(const std::string& name);
+
 } // namespace d3d8on11

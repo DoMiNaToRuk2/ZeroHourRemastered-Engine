@@ -20,6 +20,8 @@
 
 #include "W3DDevice/GameClient/W3DRemasterRenderTools.h"
 
+#include "Common/File.h"
+#include "Common/FileSystem.h"
 #include "Common/GlobalData.h"
 #include "GameLogic/GameLogic.h"
 #include "WW3D2/dx8wrapper.h"
@@ -319,6 +321,25 @@ void W3DRemaster_SelfTestIfRequested()
 	IDirect3DDevice8* device = DX8Wrapper::_Get_D3D_Device8();
 	if (device != nullptr)
 	{
+		// M8: the shader cases run the game's own D3D8 shader files, read the way W3DShaderManager::LoadAndCreateD3DShader
+		// reads them (the W3DWater and profiler shaders are assembled from their strings by the self-test itself).
+		static const char* const shaderFiles[] =
+		{
+			"terrain.pso", "terrainnoise.pso", "terrainnoise2.pso", "roadnoise2.pso", "fterrain.pso", "fterrain0.pso",
+			"fterrainnoise.pso", "fterrainnoise2.pso", "Trees.pso", "Trees.vso", "monochrome.pso", "wave.pso", "wave.vso",
+		};
+		for (const char* name : shaderFiles)
+		{
+			AsciiString path("shaders\\");
+			path.concat(name);
+			File* file = TheFileSystem ? TheFileSystem->openFile(path.str(), File::READ | File::BINARY) : nullptr;
+			if (file == nullptr)
+				continue;
+			std::vector<char> data(file->size());
+			if (!data.empty() && file->read(data.data(), (Int)data.size()) == (Int)data.size())
+				D3D8on11_SelfTestShaderFile(name, data.data(), (unsigned)data.size());
+			file->close();
+		}
 		const char* reference = TheGlobalData->m_remasterSelfTestReference.isEmpty() ? nullptr : TheGlobalData->m_remasterSelfTestReference.str();
 		result = (UINT)D3D8on11_SelfTest(device, TheGlobalData->m_remasterSelfTestFile.str(), reference);
 	}

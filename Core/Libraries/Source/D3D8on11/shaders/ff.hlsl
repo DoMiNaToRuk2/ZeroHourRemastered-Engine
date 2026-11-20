@@ -649,7 +649,9 @@ float4 ps_main(PSInput input) : SV_Target
 // alpha test, then fog. D3D8 applies both to the output of ps.1.x shaders as well.
 float4 FinishPixel(float4 current, PSInput input)
 {
-	current = saturate(current);
+	// M8: D3D8 fogs a ps.1.x result before clamping it (shader_trapezoidwater_fog: an r0.rgb above 1 stays above 1 until
+	// after the fog blend), so the colour is clamped at the end. The fixed-function cascade is already within 0..1.
+	current.a = saturate(current.a);
 	const uint func = g_psFlags.y;
 	if (func != 0u)
 	{
@@ -681,5 +683,5 @@ float4 FinishPixel(float4 current, PSInput input)
 			f = FogFactor(g_fogPS.y, g_fogPS.z != 0u ? input.fog.y : input.position.z, g_fogParamsPS);
 		current.rgb = lerp(g_fogColor.rgb, current.rgb, saturate(f));
 	}
-	return current;
+	return saturate(current);
 }

@@ -59,3 +59,8 @@ void D3D8on11_FlushTrace();
 /// Writes a key = value report and returns 0 when every check passed, 1 otherwise. Leaves the device in an
 /// arbitrary state, so the caller must not keep rendering with it.
 int D3D8on11_SelfTest(IDirect3DDevice8* device, const char* reportFile, const char* referenceFile);
+
+/// Milestone M8 testing aid: before D3D8on11_SelfTest the game hands over each of its D3D8 shader files as it loads them
+/// (W3DShaderManager::LoadAndCreateD3DShader), so the shader cases of the self-test run the real token streams.
+/// name is the file name without the folder ("terrain.pso"). The data is copied.
+void D3D8on11_SelfTestShaderFile(const char* name, const void* data, unsigned bytes);
