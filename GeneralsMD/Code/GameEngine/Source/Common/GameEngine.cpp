@@ -1112,6 +1112,13 @@ void GameEngine::update()
 							centre.y = y;
 						}
 					}
+					// With -remasterPauseCamera: the view settles towards the desired zoom and moves its pivot to the ground
+					// in steps of CameraAdjustSpeed times the frame-time ratio, and stops within a threshold, so the settled
+					// camera depended on the frame times and two runs differed by a fraction of a pixel everywhere. A factor
+					// >= 1 makes every step complete, so the settled view is the same in every run. Testing aid only (the
+					// game stays paused); without the switch nothing changes.
+					if (spec != nullptr && *spec != '\0')
+						TheWritableGlobalData->m_cameraAdjustSpeed = 1000.0f;
 					TheTacticalView->lookAt(&centre);
 					if (height > 0.0f)
 						TheTacticalView->setHeightAboveGround(height);
