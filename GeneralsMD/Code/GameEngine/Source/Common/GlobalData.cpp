@@ -1010,6 +1010,9 @@ GlobalData::GlobalData()
 	m_remasterPauseAtFrame = 0;
 	m_remasterLogicClouds = FALSE;
 	m_remasterLogicSnow = FALSE;
+	m_remasterViewFilter.clear();
+	m_remasterPauseScreenshot = FALSE;
+	m_remasterPauseSmudge = FALSE;
 	m_remasterD3D11Debug = FALSE;
 	m_remasterD3D11FrameLatency = 0;
 	m_remasterD3D11NoTearing = FALSE;

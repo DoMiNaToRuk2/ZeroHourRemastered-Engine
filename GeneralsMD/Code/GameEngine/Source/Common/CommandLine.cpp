@@ -1340,6 +1340,36 @@ Int parseRemasterLogicSnow(char *args[], int num)
 }
 
 //=============================================================================
+// 0 Hour Remastered: testing aid for -remasterPauseAtFrame (M9 render targets): the screen filter turned on at the pause
+// (bw, red or green; the filters render the scene into a texture and need AntiAliasing = 0). Client only.
+Int parseRemasterViewFilter(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterViewFilter = args[1];
+	}
+	return 2;
+}
+
+//=============================================================================
+// 0 Hour Remastered: testing aid for -remasterPauseAtFrame (M9): 30 logic frames before the pause, start a heat-haze
+// (smudge) emitter where the paused camera will look, so the back buffer copy of W3DSmudgeManager is on screen. Client only.
+Int parseRemasterPauseSmudge(char *args[], int num)
+{
+	TheWritableGlobalData->m_remasterPauseSmudge = TRUE;
+	return 1;
+}
+
+//=============================================================================
+// 0 Hour Remastered: testing aid for -remasterPauseAtFrame with -remasterCaptureDir (M9): also take a PNG screenshot through
+// the screenshot key's code (TheDisplay->takeScreenShot) when p<N>.png is saved. Client only.
+Int parseRemasterPauseScreenshot(char *args[], int num)
+{
+	TheWritableGlobalData->m_remasterPauseScreenshot = TRUE;
+	return 1;
+}
+
+//=============================================================================
 // 0 Hour Remastered: show the 1% low FPS in the render FPS counter. Overrides Options.ini RemasterShowLowFPS.
 Int parseRemasterShowLowFPS(char *args[], int num)
 {
@@ -1540,6 +1570,9 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterPauseCamera", parseRemasterPauseCamera },
 	{ "-remasterLogicClouds", parseRemasterLogicClouds },
 	{ "-remasterLogicSnow", parseRemasterLogicSnow },
+	{ "-remasterViewFilter", parseRemasterViewFilter },
+	{ "-remasterPauseScreenshot", parseRemasterPauseScreenshot },
+	{ "-remasterPauseSmudge", parseRemasterPauseSmudge },
 	{ "-showLowFPS", parseRemasterShowLowFPS },
 
 	// 0 Hour Remastered: renderer selection (see docs\DX11_DESIGN.md). Default: the GO path (System32 d3d8.dll).

@@ -23,6 +23,7 @@
 #include "Common/File.h"
 #include "Common/FileSystem.h"
 #include "Common/GlobalData.h"
+#include "GameClient/Display.h"
 #include "GameLogic/GameLogic.h"
 #include "WW3D2/dx8wrapper.h"
 #include "WW3D2/surfaceclass.h"
@@ -365,6 +366,10 @@ void W3DRemaster_CaptureFrameIfRequested()
 			char pathname[_MAX_PATH];
 			snprintf(pathname, sizeof(pathname), "%s\\p%06u.png", TheGlobalData->m_remasterCaptureDir.str(), TheGlobalData->m_remasterPauseAtFrame);
 			SaveBackBufferPNG(pathname);
+			// -remasterPauseScreenshot (M9): the same frame through the screenshot key's code (MSG_META_TAKE_SCREENSHOT_PNG);
+			// the file goes to UserData\Screenshots\sshot_<time>.png.
+			if (TheGlobalData->m_remasterPauseScreenshot && TheDisplay != nullptr)
+				TheDisplay->takeScreenShot(SCREENSHOT_PNG);
 		}
 	}
 

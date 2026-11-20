@@ -443,6 +443,9 @@ public:
 	AsciiString m_remasterPauseCamera;	///< -remasterPauseCamera <x,y,height | startN,height[,dx,dy]>: where -remasterPauseAtFrame points the camera instead of the map centre (testing aid)
 	Bool m_remasterLogicClouds;	///< -remasterLogicClouds: the terrain cloud shadows follow the logic frame instead of the render frames/wall clock, for repeatable captures (testing aid, default off)
 	Bool m_remasterLogicSnow;	///< -remasterLogicSnow: the snow flakes follow the logic frame instead of the client updates, for repeatable captures (testing aid, default off)
+	AsciiString m_remasterViewFilter;	///< -remasterViewFilter <bw|red|green>: turns on that screen filter when -remasterPauseAtFrame pauses (testing aid for render targets, M9, default off)
+	Bool m_remasterPauseSmudge;	///< -remasterPauseSmudge: with -remasterPauseAtFrame, starts a heat-haze (smudge) emitter where the paused camera looks, 30 frames before the pause (testing aid, M9, default off)
+	Bool m_remasterPauseScreenshot;	///< -remasterPauseScreenshot: with -remasterPauseAtFrame and -remasterCaptureDir, also takes a PNG screenshot the way the screenshot key does (testing aid, M9, default off)
 
 	// 0 Hour Remastered: renderer selection (client only, see docs\DX11_DESIGN.md). Empty / "dx8" = the GO path (System32 d3d8.dll).
 	AsciiString m_remasterRenderer;	///< Options.ini RemasterRenderer / -renderer: dx8 (default) | dx11 (the D3D8 to D3D11 wrapper DLL in dx11\) | d3d8proxy (D3D8on11 pass-through, testing) | d3d11native (D3D8on11 on D3D11, incomplete)

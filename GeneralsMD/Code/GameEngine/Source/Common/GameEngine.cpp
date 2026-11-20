@@ -102,6 +102,7 @@
 #include "GameClient/Drawable.h"
 #include "GameClient/GUICallbacks.h"
 #include "GameClient/View.h"
+#include "GameClient/CommandXlat.h"
 
 #include "GameNetwork/NetworkInterface.h"
 #include "GameNetwork/WOLBrowser/WebBrowser.h"
@@ -990,6 +991,39 @@ extern NGMPGame* TheNGMPGame;
 
 static void writeRemasterFrameLog();
 
+/// 0 Hour Remastered testing aid: where -remasterPauseAtFrame points the camera. The map centre, or -remasterPauseCamera
+/// "x,y,height" / "startN,height[,dx,dy]" (the start waypoint, moved by dx, dy world units). Reads the terrain logic only.
+static void remasterPauseCentre(Coord3D& centre, Real& height)
+{
+	Region3D extent;
+	TheTerrainLogic->getExtent(&extent);
+	centre.x = (extent.lo.x + extent.hi.x) * 0.5f;
+	centre.y = (extent.lo.y + extent.hi.y) * 0.5f;
+	centre.z = 0.0f;
+	height = 0.0f;
+	const char* spec = TheGlobalData->m_remasterPauseCamera.str();
+	if (spec != nullptr && *spec != '\0')
+	{
+		Int start = 0;
+		Real x = 0.0f, y = 0.0f;
+		if (sscanf(spec, "start%d,%f,%f,%f", &start, &height, &x, &y) >= 1)
+		{
+			AsciiString name;
+			name.format("Player_%d_Start", start);
+			if (Waypoint* way = TheTerrainLogic->getWaypointByName(name))
+			{
+				centre.x = way->getLocation()->x + x;
+				centre.y = way->getLocation()->y + y;
+			}
+		}
+		else if (sscanf(spec, "%f,%f,%f", &x, &y, &height) >= 2)
+		{
+			centre.x = x;
+			centre.y = y;
+		}
+	}
+}
+
 /// -----------------------------------------------------------------------------------------------
 DECLARE_PERF_TIMER(GameEngine_update)
 
@@ -1074,6 +1108,29 @@ void GameEngine::update()
 		// the camera on the map, so that screenshots of two builds show the same simulation state and view.
 		if (TheGlobalData->m_remasterPauseAtFrame != 0)
 		{
+			// -remasterPauseSmudge (M9): 30 logic frames before the pause, a heat-haze emitter (the microwave tank's
+			// MicrowaveEmitter, whose particles are drawn by W3DSmudgeManager from a copy of the back buffer) is started where
+			// the paused camera will look. Its system and particle lifetimes are made endless, so it is still on screen at the
+			// capture. Client only: particle systems are client objects and the logic never reads them.
+			static Bool s_smudgeStarted = FALSE;
+			if (TheGlobalData->m_remasterPauseSmudge && !s_smudgeStarted && TheGameLogic->isInGame() && TheParticleSystemManager != nullptr
+				&& TheTerrainLogic != nullptr && TheGameLogic->getFrame() + 30 >= TheGlobalData->m_remasterPauseAtFrame)
+			{
+				s_smudgeStarted = TRUE;
+				Coord3D centre;
+				Real height;
+				remasterPauseCentre(centre, height);
+				if (const ParticleSystemTemplate* tmpl = TheParticleSystemManager->findTemplate("MicrowaveEmitter"))
+				{
+					if (ParticleSystem* sys = TheParticleSystemManager->createParticleSystem(tmpl))
+					{
+						centre.z = TheTerrainLogic->getGroundHeight(centre.x, centre.y) + 10.0f;
+						sys->setPosition(&centre);
+						sys->setSystemLifetime(1000000);	// frames; 0 would stop a system whose template has a lifetime
+						sys->setLifetimeRange(100000.0f, 100000.0f);
+					}
+				}
+			}
 			static Bool s_pausedAtFrame = FALSE;
 			if (!s_pausedAtFrame && TheGameLogic->isInGame() && TheGameLogic->getFrame() >= TheGlobalData->m_remasterPauseAtFrame)
 			{
@@ -1081,47 +1138,39 @@ void GameEngine::update()
 				TheGameLogic->setGamePaused(TRUE);
 				if (TheTacticalView != nullptr && TheTerrainLogic != nullptr)
 				{
-					Region3D extent;
-					TheTerrainLogic->getExtent(&extent);
 					Coord3D centre;
-					centre.x = (extent.lo.x + extent.hi.x) * 0.5f;
-					centre.y = (extent.lo.y + extent.hi.y) * 0.5f;
-					centre.z = 0.0f;
-					// -remasterPauseCamera "x,y,height" or "startN,height": look there from that height instead (M6 close-ups).
-					// Only the camera moves; the logic is paused and never reads the view.
-					Real height = 0.0f;
-					const char* spec = TheGlobalData->m_remasterPauseCamera.str();
-					if (spec != nullptr && *spec != '\0')
-					{
-						Int start = 0;
-						Real x = 0.0f, y = 0.0f;
-						if (sscanf(spec, "start%d,%f,%f,%f", &start, &height, &x, &y) >= 1)
-						{
-							// "startN,height[,dx,dy]": the start waypoint, moved by dx, dy world units
-							AsciiString name;
-							name.format("Player_%d_Start", start);
-							if (Waypoint* way = TheTerrainLogic->getWaypointByName(name))
-							{
-								centre.x = way->getLocation()->x + x;
-								centre.y = way->getLocation()->y + y;
-							}
-						}
-						else if (sscanf(spec, "%f,%f,%f", &x, &y, &height) >= 2)
-						{
-							centre.x = x;
-							centre.y = y;
-						}
-					}
+					Real height;
+					remasterPauseCentre(centre, height);
 					// With -remasterPauseCamera: the view settles towards the desired zoom and moves its pivot to the ground
 					// in steps of CameraAdjustSpeed times the frame-time ratio, and stops within a threshold, so the settled
 					// camera depended on the frame times and two runs differed by a fraction of a pixel everywhere. A factor
 					// >= 1 makes every step complete, so the settled view is the same in every run. Testing aid only (the
 					// game stays paused); without the switch nothing changes.
+					const char* spec = TheGlobalData->m_remasterPauseCamera.str();
 					if (spec != nullptr && *spec != '\0')
 						TheWritableGlobalData->m_cameraAdjustSpeed = 1000.0f;
 					TheTacticalView->lookAt(&centre);
 					if (height > 0.0f)
 						TheTacticalView->setHeightAboveGround(height);
+				}
+				// -remasterViewFilter bw|red|green (M9): turn that screen filter on, as the script action / demo keys do. The filters
+				// render the scene into a texture and exist only with AntiAliasing = 0. Client only; the logic is paused.
+				const char* filter = TheGlobalData->m_remasterViewFilter.str();
+				if (TheTacticalView != nullptr && filter != nullptr && *filter != '\0')
+				{
+					FilterModes mode = FM_NULL_MODE;
+					if (stricmp(filter, "bw") == 0)
+						mode = FM_VIEW_BW_BLACK_AND_WHITE;
+					else if (stricmp(filter, "red") == 0)
+						mode = FM_VIEW_BW_RED_AND_WHITE;
+					else if (stricmp(filter, "green") == 0)
+						mode = FM_VIEW_BW_GREEN_AND_WHITE;
+					if (mode != FM_NULL_MODE)
+					{
+						TheTacticalView->setViewFilterMode(mode);
+						TheTacticalView->setViewFilter(FT_VIEW_BW_FILTER);
+						TheTacticalView->setFadeParameters(30, 1);
+					}
 				}
 			}
 		}
