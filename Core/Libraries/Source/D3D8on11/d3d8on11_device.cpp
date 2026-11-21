@@ -117,6 +117,11 @@ NativeDevice8::~NativeDevice8()
 		m_focusMinimizes);
 	Log("D3D8on11: presents: %s", buf);
 	TraceNote("device", "presents", buf);
+	if (m_profile.enabled && m_context)
+	{
+		EndGpuFrame();
+		PollGpuFrames(true);
+	}
 	WriteProfile();
 
 	ReleaseDrawing();
@@ -939,15 +944,197 @@ void NativeDevice8::WriteProfile()
 		fprintf(f, "seconds,presents,draws,vsuploads,psuploads");
 		for (int s = 0; s < PROF_COUNT; ++s)
 			fprintf(f, ",%s_ms,%s_calls", ProfileSectionName(s), ProfileSectionName(s));
-		fprintf(f, ",vsskips,psskips,outskips,bufuploadbytes,texpoolhits\r\n");	// M10b
+		fprintf(f, ",vsskips,psskips,outskips,bufuploadbytes,texpoolhits");	// M10b
+		fprintf(f, ",gpu_ms,gpu_frames,gpu_max_ms,gpu_disjoint,vs_invocations,gs_invocations,ps_invocations,ia_primitives,raster_primitives\r\n");
 		m_profile.fileStarted = true;
 	}
 	const double seconds = m_profile.first.QuadPart ? (double)(m_profile.last.QuadPart - m_profile.first.QuadPart) / (double)freq.QuadPart : 0.0;
 	fprintf(f, "%.3f,%llu,%llu,%llu,%llu", seconds, m_presents, m_draws, m_profile.vsUploads, m_profile.psUploads);
 	for (int s = 0; s < PROF_COUNT; ++s)
 		fprintf(f, ",%.3f,%llu", (double)m_profile.ticks[s] * toMs, m_profile.calls[s]);
-	fprintf(f, ",%llu,%llu,%llu,%llu,%llu\r\n", m_vsSkips, m_psSkips, m_outSkips, m_stats.bufferUploadBytes, m_texturePoolHits);
+	fprintf(f, ",%llu,%llu,%llu,%llu,%llu", m_vsSkips, m_psSkips, m_outSkips, m_stats.bufferUploadBytes, m_texturePoolHits);
+	fprintf(f, ",%.3f,%llu,%.3f,%llu,%llu,%llu,%llu,%llu,%llu\r\n", m_profile.gpuMs, m_profile.gpuFrames, m_profile.gpuMaxMs, m_profile.gpuDisjoint,
+		m_profile.vsInvocations, m_profile.gsInvocations, m_profile.psInvocations, m_profile.iaPrimitives, m_profile.rasterPrimitives);
 	fclose(f);
+
+	// M10b (G45): frames that took 8 ms or more from present to present, with the D3D8on11 sections inside them
+	if (!m_profile.slow.empty() || !m_profile.slowStarted)
+	{
+		const std::string slowFile = file + ".slow.csv";
+		FILE* sf = fopen(slowFile.c_str(), m_profile.slowStarted ? "ab" : "wb");
+		if (sf)
+		{
+			if (!m_profile.slowStarted)
+			{
+				fprintf(sf, "present,frame_ms,draws");
+				for (int s = 0; s < PROF_COUNT; ++s)
+					fprintf(sf, ",%s_ms,%s_calls,%s_max_ms", ProfileSectionName(s), ProfileSectionName(s), ProfileSectionName(s));
+				fprintf(sf, ",buf_static_bytes,buf_static_calls,buf_discard_bytes,buf_discard_calls,buf_nooverwrite_bytes,buf_nooverwrite_calls,"
+					"buf_plain_bytes,buf_plain_calls,tex_bytes\r\n");
+				m_profile.slowStarted = true;
+			}
+			fwrite(m_profile.slow.data(), 1, m_profile.slow.size(), sf);
+			fclose(sf);
+		}
+		m_profile.slow.clear();
+	}
+}
+
+// M10b (-d3d11Profile, G44): the GPU time of each frame from the first command after a present to the end of the next
+// present's copy (timestamp queries; it includes any idle time inside the frame, so it is an upper bound when the CPU
+// is the limit), and the pipeline statistics of the frame. Read back without stalling, a few frames later.
+void NativeDevice8::BeginGpuFrame()
+{
+	if (!m_profile.enabled || !m_device || m_lost || m_gpuTimerOpen >= 0)
+		return;
+	GpuTimer& t = m_gpuTimers[m_gpuTimerNext];
+	if (t.pending)
+		PollGpuFrames(false);
+	if (t.pending)
+	{
+		// Not back after GPU_TIMERS frames: dropped (counted)
+		t.pending = false;
+		++m_profile.gpuDisjoint;
+	}
+	if (!t.disjoint)
+	{
+		D3D11_QUERY_DESC qd = {};
+		qd.Query = D3D11_QUERY_TIMESTAMP_DISJOINT;
+		m_device->CreateQuery(&qd, &t.disjoint);
+		qd.Query = D3D11_QUERY_TIMESTAMP;
+		m_device->CreateQuery(&qd, &t.begin);
+		m_device->CreateQuery(&qd, &t.end);
+		qd.Query = D3D11_QUERY_PIPELINE_STATISTICS;
+		m_device->CreateQuery(&qd, &t.stats);
+		if (!t.disjoint || !t.begin || !t.end || !t.stats)
+			return;
+	}
+	m_context->Begin(t.disjoint);
+	m_context->End(t.begin);
+	m_context->Begin(t.stats);
+	t.open = true;
+	m_gpuTimerOpen = m_gpuTimerNext;
+	m_gpuTimerNext = (m_gpuTimerNext + 1) % GPU_TIMERS;
+}
+
+void NativeDevice8::EndGpuFrame()
+{
+	if (m_gpuTimerOpen < 0)
+		return;
+	GpuTimer& t = m_gpuTimers[m_gpuTimerOpen];
+	m_context->End(t.end);
+	m_context->End(t.stats);
+	m_context->End(t.disjoint);
+	t.open = false;
+	t.pending = true;
+	m_gpuTimerOpen = -1;
+}
+
+void NativeDevice8::PollGpuFrames(bool wait)
+{
+	for (int i = 0; i < GPU_TIMERS; ++i)
+	{
+		GpuTimer& t = m_gpuTimers[i];
+		if (!t.pending)
+			continue;
+		D3D11_QUERY_DATA_TIMESTAMP_DISJOINT dj = {};
+		UINT64 t0 = 0, t1 = 0;
+		D3D11_QUERY_DATA_PIPELINE_STATISTICS ps = {};
+		const UINT flags = wait ? 0 : D3D11_ASYNC_GETDATA_DONOTFLUSH;
+		int spins = wait ? 1000 : 1;
+		HRESULT hr = S_FALSE;
+		while (spins-- > 0 && (hr = m_context->GetData(t.disjoint, &dj, sizeof(dj), flags)) == S_FALSE)
+			Sleep(0);
+		if (hr != S_OK || m_context->GetData(t.begin, &t0, sizeof(t0), flags) != S_OK || m_context->GetData(t.end, &t1, sizeof(t1), flags) != S_OK
+			|| m_context->GetData(t.stats, &ps, sizeof(ps), flags) != S_OK)
+		{
+			if (wait)
+			{
+				t.pending = false;
+				++m_profile.gpuDisjoint;
+			}
+			continue;
+		}
+		t.pending = false;
+		if (dj.Disjoint || dj.Frequency == 0 || t1 < t0)
+		{
+			++m_profile.gpuDisjoint;
+			continue;
+		}
+		const double ms = (double)(t1 - t0) * 1000.0 / (double)dj.Frequency;
+		m_profile.gpuMs += ms;
+		if (ms > m_profile.gpuMaxMs)
+			m_profile.gpuMaxMs = ms;
+		++m_profile.gpuFrames;
+		m_profile.vsInvocations += ps.VSInvocations;
+		m_profile.gsInvocations += ps.GSInvocations;
+		m_profile.psInvocations += ps.PSInvocations;
+		m_profile.iaPrimitives += ps.IAPrimitives;
+		m_profile.rasterPrimitives += ps.CPrimitives;
+	}
+}
+
+void NativeDevice8::ReleaseGpuTimers()
+{
+	for (GpuTimer& t : m_gpuTimers)
+	{
+		SafeRelease(t.disjoint);
+		SafeRelease(t.begin);
+		SafeRelease(t.end);
+		SafeRelease(t.stats);
+		t.open = t.pending = false;
+	}
+	m_gpuTimerOpen = -1;
+}
+
+// At the end of each present (-d3d11Profile): a frame of 8 ms or more (present to present) is noted in the slow-frame
+// file with what each D3D8on11 section took inside it; then the per-frame figures start again.
+void NativeDevice8::NoteProfileFrame()
+{
+	LARGE_INTEGER now, freq;
+	QueryPerformanceCounter(&now);
+	QueryPerformanceFrequency(&freq);
+	const double toMs = 1000.0 / (double)freq.QuadPart;
+	if (m_profile.frameStart.QuadPart)
+	{
+		const double frameMs = (double)(now.QuadPart - m_profile.frameStart.QuadPart) * toMs;
+		if (frameMs >= 8.0)
+		{
+			char buf[96];
+			snprintf(buf, sizeof(buf), "%llu,%.3f,%llu", m_presents, frameMs, m_draws - m_profile.frameDraws0);
+			m_profile.slow += buf;
+			for (int s = 0; s < PROF_COUNT; ++s)
+			{
+				snprintf(buf, sizeof(buf), ",%.3f,%llu,%.3f", (double)(m_profile.ticks[s] - m_profile.frameTicks0[s]) * toMs,
+					m_profile.calls[s] - m_profile.frameCalls0[s], (double)m_profile.frameMax[s] * toMs);
+				m_profile.slow += buf;
+			}
+			for (int m = 0; m < 4; ++m)
+			{
+				snprintf(buf, sizeof(buf), ",%llu,%llu", m_stats.bufferUploadBytesByMode[m] - m_profile.frameBufBytes0[m],
+					m_stats.bufferUploadsByMode[m] - m_profile.frameBufCalls0[m]);
+				m_profile.slow += buf;
+			}
+			snprintf(buf, sizeof(buf), ",%llu\r\n", m_stats.textureUploadBytes - m_profile.frameTexBytes0);
+			m_profile.slow += buf;
+		}
+	}
+	for (int m = 0; m < 4; ++m)
+	{
+		m_profile.frameBufBytes0[m] = m_stats.bufferUploadBytesByMode[m];
+		m_profile.frameBufCalls0[m] = m_stats.bufferUploadsByMode[m];
+	}
+	m_profile.frameTexBytes0 = m_stats.textureUploadBytes;
+	for (int s = 0; s < PROF_COUNT; ++s)
+	{
+		m_profile.frameTicks0[s] = m_profile.ticks[s];
+		m_profile.frameCalls0[s] = m_profile.calls[s];
+		m_profile.frameMax[s] = 0;
+	}
+	m_profile.frameDraws0 = m_draws;
+	PollGpuFrames(false);
+	BeginGpuFrame();
+	QueryPerformanceCounter(&m_profile.frameStart);
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -1026,6 +1213,7 @@ HRESULT NativeDevice8::Present(CONST RECT* pSourceRect, CONST RECT* pDestRect, H
 		if (m_frontCopy)
 			m_context->CopyResource(m_frontCopy, m_swapBuffer);
 	}
+	EndGpuFrame();
 	HRESULT hr;
 	{
 		ProfileScope prof(m_profile, PROF_PRESENT);
@@ -1072,6 +1260,7 @@ HRESULT NativeDevice8::Present(CONST RECT* pSourceRect, CONST RECT* pDestRect, H
 		else
 			++m_profile.frames;
 		m_profile.last = now;
+		NoteProfileFrame();
 		if ((m_presents % 600) == 0)
 			WriteProfile();
 	}

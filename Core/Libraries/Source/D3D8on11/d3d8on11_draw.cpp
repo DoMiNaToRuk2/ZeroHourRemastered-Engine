@@ -420,6 +420,7 @@ void NativeDevice8::ReleaseDrawing()
 {
 	if (m_context)
 		m_context->ClearState();
+	ReleaseGpuTimers();
 	ReleaseTexturePool();
 	for (auto& it : m_inputLayouts)
 		SafeRelease(it.second);
@@ -655,7 +656,11 @@ ID3D11InputLayout* NativeDevice8::InputLayout(DWORD fvf)
 	}
 
 	ID3D11InputLayout* layout = nullptr;
-	const HRESULT hr = m_device->CreateInputLayout(el.data(), (UINT)el.size(), g_ff_vs, sizeof(g_ff_vs), &layout);
+	HRESULT hr;
+	{
+		ProfileScope prof(m_profile, PROF_STATE_CREATE);
+		hr = m_device->CreateInputLayout(el.data(), (UINT)el.size(), g_ff_vs, sizeof(g_ff_vs), &layout);
+	}
 	if (FAILED(hr))
 	{
 		Log("D3D8on11: CreateInputLayout for FVF 0x%lX failed (hr 0x%08lX)", (unsigned long)fvf, (unsigned long)hr);
@@ -1013,7 +1018,12 @@ ID3D11SamplerState* NativeDevice8::Sampler(const SamplerKey& key)
 	sd.MaxLOD = key.mip == D3DTEXF_NONE ? (float)key.minLod : D3D11_FLOAT32_MAX;
 
 	ID3D11SamplerState* s = nullptr;
-	if (FAILED(m_device->CreateSamplerState(&sd, &s)))
+	HRESULT createResult;
+	{
+		ProfileScope prof(m_profile, PROF_STATE_CREATE);
+		createResult = m_device->CreateSamplerState(&sd, &s);
+	}
+	if (FAILED(createResult))
 	{
 		Log("D3D8on11: CreateSamplerState failed");
 		s = nullptr;
@@ -1339,7 +1349,12 @@ void NativeDevice8::ApplyOutputState(bool points)
 		t.DestBlendAlpha = AlphaBlendFactor(t.DestBlend);
 		t.BlendOpAlpha = t.BlendOp;
 		t.RenderTargetWriteMask = (UINT8)writeMask;	// D3DCOLORWRITEENABLE bits equal D3D11_COLOR_WRITE_ENABLE bits
-		if (FAILED(m_device->CreateBlendState(&bd, &bs)))
+		HRESULT createResult;
+		{
+			ProfileScope prof(m_profile, PROF_STATE_CREATE);
+			createResult = m_device->CreateBlendState(&bd, &bs);
+		}
+		if (FAILED(createResult))
 		{
 			Log("D3D8on11: CreateBlendState failed (key 0x%llX)", blendKey);
 			bs = nullptr;
@@ -1392,7 +1407,12 @@ void NativeDevice8::ApplyOutputState(bool points)
 		dd.FrontFace.StencilPassOp = (D3D11_STENCIL_OP)sop(rs[D3DRS_STENCILPASS]);
 		dd.FrontFace.StencilFunc = (D3D11_COMPARISON_FUNC)cmp(rs[D3DRS_STENCILFUNC]);
 		dd.BackFace = dd.FrontFace;	// D3D8 has one-sided stencil
-		if (FAILED(m_device->CreateDepthStencilState(&dd, &ds)))
+		HRESULT createResult;
+		{
+			ProfileScope prof(m_profile, PROF_STATE_CREATE);
+			createResult = m_device->CreateDepthStencilState(&dd, &ds);
+		}
+		if (FAILED(createResult))
 		{
 			Log("D3D8on11: CreateDepthStencilState failed (key 0x%llX)", depthKey);
 			ds = nullptr;
@@ -1441,7 +1461,12 @@ void NativeDevice8::ApplyOutputState(bool points)
 		rd.DepthBias = -(INT)zbias;
 		rd.SlopeScaledDepthBias = -0.25f * (float)zbias;
 		rd.DepthBiasClamp = 0.0f;
-		if (FAILED(m_device->CreateRasterizerState(&rd, &rasterState)))
+		HRESULT createResult;
+		{
+			ProfileScope prof(m_profile, PROF_STATE_CREATE);
+			createResult = m_device->CreateRasterizerState(&rd, &rasterState);
+		}
+		if (FAILED(createResult))
 		{
 			Log("D3D8on11: CreateRasterizerState failed");
 			rasterState = nullptr;

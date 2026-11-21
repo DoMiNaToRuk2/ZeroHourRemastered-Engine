@@ -230,7 +230,12 @@ ID3D11ShaderResourceView* GpuTexture::SRV()
 		depthDesc.Texture2D.MipLevels = m_levels;
 		desc = &depthDesc;
 	}
-	if (FAILED(m_device->D3D11Device()->CreateShaderResourceView(m_texture, desc, &m_srv)))
+	HRESULT hr;
+	{
+		ProfileScope prof(m_device->Profile(), PROF_STATE_CREATE);
+		hr = m_device->D3D11Device()->CreateShaderResourceView(m_texture, desc, &m_srv);
+	}
+	if (FAILED(hr))
 	{
 		Log("D3D8on11: CreateShaderResourceView for %s failed", FormatName(m_format));
 		m_srv = nullptr;
@@ -783,7 +788,11 @@ bool GpuBuffer::EnsureGpu()
 	bd.Usage = m_dynamic ? D3D11_USAGE_DYNAMIC : D3D11_USAGE_DEFAULT;
 	bd.CPUAccessFlags = m_dynamic ? D3D11_CPU_ACCESS_WRITE : 0;
 	D3D11_SUBRESOURCE_DATA init = { m_data.data(), 0, 0 };
-	const HRESULT hr = m_device->D3D11Device()->CreateBuffer(&bd, &init, &m_buffer);
+	HRESULT hr;
+	{
+		ProfileScope prof(m_device->Profile(), PROF_BUFFER_CREATE);
+		hr = m_device->D3D11Device()->CreateBuffer(&bd, &init, &m_buffer);
+	}
 	if (FAILED(hr))
 	{
 		m_gpuFailed = true;

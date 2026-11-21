@@ -22,6 +22,7 @@
 #pragma once
 
 #include <windows.h>
+#include <string>
 
 namespace d3d8on11
 {
@@ -40,6 +41,8 @@ enum ProfileSection
 	PROF_PRESENT_WAIT,	///< Present: wait on the frame latency object
 	PROF_TEXTURE_CREATE,	///< M10b: CreateTexture2D of a texture's D3D11 copy (inside texupload when the first upload makes it)
 	PROF_TARGETS,	///< M10b: SetRenderTarget, Clear, CopyRects, UpdateTexture, GetFrontBuffer, LockRect/UnlockRect of GPU surfaces
+	PROF_BUFFER_CREATE,	///< M10b: CreateBuffer of a vertex/index buffer's D3D11 copy (inside bufupload or draw)
+	PROF_STATE_CREATE,	///< M10b: input layouts, blend/depth/rasterizer/sampler states, shader resource views, legacy shader objects
 	PROF_COUNT
 };
 
@@ -54,13 +57,30 @@ struct Profiler
 	LARGE_INTEGER last = {};	///< latest present
 	unsigned long long frames = 0;	///< presents since the first one
 	bool fileStarted = false;	///< the profile file was truncated and got its header
+	// M10b (G45): per-frame figures for the slow-frame file (<file>.slow.csv)
+	unsigned long long frameTicks0[PROF_COUNT] = {};	///< ticks at the end of the previous present
+	unsigned long long frameCalls0[PROF_COUNT] = {};
+	unsigned long long frameMax[PROF_COUNT] = {};	///< the longest single call of each section in this frame
+	unsigned long long frameDraws0 = 0;
+	unsigned long long frameBufBytes0[4] = {};	///< ResourceStats::bufferUploadBytesByMode at the start of the frame
+	unsigned long long frameBufCalls0[4] = {};
+	unsigned long long frameTexBytes0 = 0;
+	LARGE_INTEGER frameStart = {};	///< end of the previous present
+	std::string slow;	///< lines not yet written
+	bool slowStarted = false;
+	// M10b (G44): GPU time per frame (timestamp queries) and pipeline statistics
+	double gpuMs = 0.0;	///< sum over the frames read back
+	double gpuMaxMs = 0.0;
+	unsigned long long gpuFrames = 0;
+	unsigned long long gpuDisjoint = 0;	///< frames whose timestamps were unreliable or not read back in time
+	unsigned long long vsInvocations = 0, psInvocations = 0, gsInvocations = 0, iaPrimitives = 0, rasterPrimitives = 0;
 };
 
 /// Column names of the profile file, in ProfileSection order
 inline const char* ProfileSectionName(int s)
 {
 	static const char* const names[PROF_COUNT] = { "draw", "prepare", "vsconst", "output", "pixel", "bufupload", "texupload",
-		"presentcopy", "present", "presentwait", "texcreate", "targets" };
+		"presentcopy", "present", "presentwait", "texcreate", "targets", "bufcreate", "statecreate" };
 	return (s >= 0 && s < PROF_COUNT) ? names[s] : "?";
 }
 
@@ -80,8 +100,11 @@ public:
 		{
 			LARGE_INTEGER t;
 			QueryPerformanceCounter(&t);
-			m_p->ticks[m_s] += (unsigned long long)(t.QuadPart - m_t0.QuadPart);
+			const unsigned long long d = (unsigned long long)(t.QuadPart - m_t0.QuadPart);
+			m_p->ticks[m_s] += d;
 			++m_p->calls[m_s];
+			if (d > m_p->frameMax[m_s])
+				m_p->frameMax[m_s] = d;
 		}
 	}
 

@@ -310,6 +310,12 @@ private:
 	bool ApplyGamma(ID3D11Texture2D* frame);	///< M10: the frame into the swap chain through the D3D8 gamma ramp
 	void ReleaseGamma();
 	void WriteProfile();
+	/// M10b (-d3d11Profile): GPU time per frame (timestamps) and pipeline statistics, and the slow-frame file
+	void BeginGpuFrame();
+	void EndGpuFrame();
+	void PollGpuFrames(bool wait);
+	void ReleaseGpuTimers();
+	void NoteProfileFrame();
 	void SetDefaultStates();
 	void DetectFormatCaps();
 	void DrainDebugMessages();
@@ -349,6 +355,19 @@ private:
 	bool m_minimizedOnFocusLoss = false;	///< minimised by TrackFullscreenFocus; placed again when it has the focus again
 	unsigned long long m_focusMinimizes = 0;
 	Profiler m_profile;
+	struct GpuTimer
+	{
+		ID3D11Query* disjoint = nullptr;
+		ID3D11Query* begin = nullptr;
+		ID3D11Query* end = nullptr;
+		ID3D11Query* stats = nullptr;
+		bool open = false;	///< begun, not yet ended
+		bool pending = false;	///< ended, not yet read back
+	};
+	static const int GPU_TIMERS = 8;
+	GpuTimer m_gpuTimers[GPU_TIMERS];
+	int m_gpuTimerNext = 0;
+	int m_gpuTimerOpen = -1;
 	ID3D11Texture2D* m_swapBuffer = nullptr;
 	ID3D11Texture2D* m_sceneColor = nullptr;	///< game's back buffer (with the game's MSAA)
 	ID3D11RenderTargetView* m_sceneRTV = nullptr;
