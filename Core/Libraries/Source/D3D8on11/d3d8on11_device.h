@@ -292,6 +292,7 @@ private:
 	void ReleaseSizeDependent();
 	void ChoosePresentMode();
 	void PlaceFullscreenWindow();	///< M10: fullscreen window geometry as D3D8's exclusive mode gives it
+	void TrackFullscreenFocus();	///< M10: minimise the fullscreen window when it loses the focus, as D3D8's exclusive mode does
 	bool ApplyGamma(ID3D11Texture2D* frame);	///< M10: the frame into the swap chain through the D3D8 gamma ramp
 	void ReleaseGamma();
 	void WriteProfile();
@@ -329,6 +330,10 @@ private:
 	unsigned long long m_deviceLosses = 0;
 	unsigned long long m_lostPresents = 0;
 	unsigned long long m_lostDraws = 0;
+	// Fullscreen focus (TrackFullscreenFocus)
+	bool m_hadFocus = false;	///< the fullscreen window was the foreground window at the last present
+	bool m_minimizedOnFocusLoss = false;	///< minimised by TrackFullscreenFocus; placed again when it has the focus again
+	unsigned long long m_focusMinimizes = 0;
 	Profiler m_profile;
 	ID3D11Texture2D* m_swapBuffer = nullptr;
 	ID3D11Texture2D* m_sceneColor = nullptr;	///< game's back buffer (with the game's MSAA)

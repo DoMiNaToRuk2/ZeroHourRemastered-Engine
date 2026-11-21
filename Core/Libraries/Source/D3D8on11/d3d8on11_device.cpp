@@ -110,8 +110,9 @@ NativeDevice8::~NativeDevice8()
 	TraceFlush();
 
 	snprintf(buf, sizeof(buf), "SyncInterval %u, flags 0x%X, maximum frame latency %u, %llu occluded presents, %llu frame latency wait timeouts, "
-		"%llu device losses, %llu presents and %llu draws dropped while lost",
-		m_syncInterval, m_presentFlags, m_frameLatency, m_occludedPresents, m_frameWaitTimeouts, m_deviceLosses, m_lostPresents, m_lostDraws);
+		"%llu device losses, %llu presents and %llu draws dropped while lost, %llu fullscreen focus-loss minimises",
+		m_syncInterval, m_presentFlags, m_frameLatency, m_occludedPresents, m_frameWaitTimeouts, m_deviceLosses, m_lostPresents, m_lostDraws,
+		m_focusMinimizes);
 	Log("D3D8on11: presents: %s", buf);
 	TraceNote("device", "presents", buf);
 	WriteProfile();
@@ -874,6 +875,44 @@ void NativeDevice8::PlaceFullscreenWindow()
 			m_pp.BackBufferWidth, m_pp.BackBufferHeight, mw, mh);
 }
 
+// M10 (found in the independent verification of M10a): D3D8's exclusive mode minimises the device window when it loses the
+// focus (Alt+Tab, a click on another monitor), and the player brings the game back from the taskbar. The native fullscreen
+// window is topmost (PlaceFullscreenWindow), so without this it stayed on top of the program the player had switched to.
+// Checked once per present: only a change from "had the focus" to "lost it" minimises (a game started in the background is
+// left alone), and getting the focus back after such a minimise places the window again.
+void NativeDevice8::TrackFullscreenFocus()
+{
+	if (m_pp.Windowed || !m_deviceWindow)
+	{
+		m_hadFocus = false;
+		m_minimizedOnFocusLoss = false;
+		return;
+	}
+	const HWND fg = GetForegroundWindow();
+	const bool focus = fg != nullptr && (fg == m_deviceWindow || fg == m_focusWindow || fg == GetAncestor(m_deviceWindow, GA_ROOT));
+	if (focus)
+	{
+		if (m_minimizedOnFocusLoss && !IsIconic(m_deviceWindow))
+		{
+			m_minimizedOnFocusLoss = false;
+			PlaceFullscreenWindow();
+		}
+		m_hadFocus = true;
+		return;
+	}
+	if (m_hadFocus)
+	{
+		m_hadFocus = false;
+		if (!IsIconic(m_deviceWindow))
+		{
+			ShowWindow(m_deviceWindow, SW_SHOWMINNOACTIVE);
+			m_minimizedOnFocusLoss = true;
+			++m_focusMinimizes;
+			Log("D3D8on11: the fullscreen window lost the focus at present %llu and was minimised, as D3D8 does", m_presents);
+		}
+	}
+}
+
 // -d3d11Profile <file>: one CSV row per 600 presents and one at release, with cumulative values. The CPU time per
 // section in a window is the difference of two rows (tools: see tests\README.md).
 void NativeDevice8::WriteProfile()
@@ -912,6 +951,7 @@ HRESULT NativeDevice8::Present(CONST RECT* pSourceRect, CONST RECT* pDestRect, H
 		++m_lostPresents;
 		return D3DERR_DEVICELOST;
 	}
+	TrackFullscreenFocus();
 	{
 		ProfileScope prof(m_profile, PROF_PRESENT_COPY);
 		ID3D11Texture2D* frame = m_sceneColor;
