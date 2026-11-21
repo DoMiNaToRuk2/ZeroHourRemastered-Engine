@@ -1209,7 +1209,8 @@ void GameEngine::update()
 /// and the render rate of GO mode and smooth mode.
 /// M10b: also writes the time of every render update, in microseconds, one per line, to <file>.frametimes, and the number
 /// of lines written so far as column 11 of the per-second line, so that tools\frame-rate.ps1 can compute frame-time
-/// percentiles (1% and 0.1% low FPS) for any window of seconds. Column 12 is 1 while the replay fast mode is on.
+/// percentiles (1% and 0.1% low FPS) for any window of seconds. Column 12 is 1 while the replay fast mode is on; columns
+/// 13 to 15 are the particles, particle systems and particles drawn (client state, which follows the frame timing).
 extern UnsignedInt TheRemasterInterpolatedDrawCount; // Drawable.cpp
 
 static void writeRemasterFrameLog()
@@ -1244,7 +1245,7 @@ static void writeRemasterFrameLog()
 		QueryPerformanceFrequency(&s_freq);
 		QueryPerformanceCounter(&s_start);
 		s_previous = s_start;
-		fprintf(s_file, "# seconds logicFrame renderUpdates smooth maxRenderFps inGame paused particleClock phaseBetweenUpdates interpolatedDraws frameTimesWritten fastForward\n");
+		fprintf(s_file, "# seconds logicFrame renderUpdates smooth maxRenderFps inGame paused particleClock phaseBetweenUpdates interpolatedDraws frameTimesWritten fastForward particles particleSystems onScreenParticles\n");
 	}
 
 	++s_renderUpdates;
@@ -1271,7 +1272,7 @@ static void writeRemasterFrameLog()
 #else
 		const UnsignedInt particleClock = TheGameClient->getFrame();
 #endif
-		fprintf(s_file, "%.3f %u %u %d %d %d %d %u %u %u %u %d\n",
+		fprintf(s_file, "%.3f %u %u %d %d %d %d %u %u %u %u %d %u %u %d\n",
 			seconds,
 			TheGameLogic->getFrame(),
 			s_renderUpdates,
@@ -1283,7 +1284,10 @@ static void writeRemasterFrameLog()
 			s_phaseBetween,
 			TheRemasterInterpolatedDrawCount,
 			s_timesWritten,
-			TheGlobalData->m_TiVOFastMode ? 1 : 0);
+			TheGlobalData->m_TiVOFastMode ? 1 : 0,
+			TheParticleSystemManager ? TheParticleSystemManager->getParticleCount() : 0u,
+			TheParticleSystemManager ? TheParticleSystemManager->getParticleSystemCount() : 0u,
+			TheParticleSystemManager ? TheParticleSystemManager->getOnScreenParticleCount() : 0);
 		fflush(s_file);
 		if (s_times != nullptr)
 			fflush(s_times);
