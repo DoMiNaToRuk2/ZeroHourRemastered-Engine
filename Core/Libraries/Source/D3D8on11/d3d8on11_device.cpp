@@ -162,7 +162,11 @@ HRESULT NativeDevice8::CreateSwapChain()
 	sd.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
 	sd.SampleDesc.Count = 1;
 	sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-	sd.BufferCount = 2;
+	// M10b (G46): three buffers. A windowed flip-model swap chain is composed by DWM, which holds the buffer it last
+	// composed until its next composition; with two, a frame whose copy needed that buffer waited for DWM, and when another
+	// program loaded the GPU (DWM's composition waits for the GPU too) such waits stretched frames to 20-70 ms (1% low 52
+	// FPS at smooth 144 against DX8's 102). Three keep a free buffer.
+	sd.BufferCount = 3;
 	sd.Scaling = DXGI_SCALING_STRETCH;
 	sd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
 	sd.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
