@@ -67,6 +67,8 @@ NativeDevice8::NativeDevice8(NativeDirect3D8* parent, UINT adapter, HWND focusWi
 	m_parent->AddRef();
 	for (int i = 0; i < 256; ++i)
 		m_gamma.red[i] = m_gamma.green[i] = m_gamma.blue[i] = (WORD)(i * 257);
+	for (DWORD i = 0; i < TRANSFORM_SLOTS; ++i)
+		m_transformArray[i] = s_identity;
 }
 
 NativeDevice8::~NativeDevice8()
@@ -345,6 +347,7 @@ HRESULT NativeDevice8::CreateSizeDependent()
 	m_viewport.Height = m_pp.BackBufferHeight;
 	m_viewport.MinZ = 0.0f;
 	m_viewport.MaxZ = 1.0f;
+	TouchAllState();
 	return D3D_OK;
 }
 
@@ -373,6 +376,7 @@ void NativeDevice8::ReleaseSizeDependent()
 void NativeDevice8::SetDefaultStates()
 {
 	// D3D8 default render states (the values the real runtime reports before the game sets anything)
+	TouchAllState();
 	DWORD* rs = m_renderStates;
 	rs[D3DRS_ZENABLE] = m_pp.EnableAutoDepthStencil ? D3DZB_TRUE : D3DZB_FALSE;
 	rs[D3DRS_FILLMODE] = D3DFILL_SOLID;
@@ -931,15 +935,66 @@ void NativeDevice8::WriteProfile()
 		fprintf(f, "seconds,presents,draws,vsuploads,psuploads");
 		for (int s = 0; s < PROF_COUNT; ++s)
 			fprintf(f, ",%s_ms,%s_calls", ProfileSectionName(s), ProfileSectionName(s));
-		fprintf(f, "\r\n");
+		fprintf(f, ",vsskips,psskips,outskips,bufuploadbytes,texpoolhits\r\n");	// M10b
 		m_profile.fileStarted = true;
 	}
 	const double seconds = m_profile.first.QuadPart ? (double)(m_profile.last.QuadPart - m_profile.first.QuadPart) / (double)freq.QuadPart : 0.0;
 	fprintf(f, "%.3f,%llu,%llu,%llu,%llu", seconds, m_presents, m_draws, m_profile.vsUploads, m_profile.psUploads);
 	for (int s = 0; s < PROF_COUNT; ++s)
 		fprintf(f, ",%.3f,%llu", (double)m_profile.ticks[s] * toMs, m_profile.calls[s]);
-	fprintf(f, "\r\n");
+	fprintf(f, ",%llu,%llu,%llu,%llu,%llu\r\n", m_vsSkips, m_psSkips, m_outSkips, m_stats.bufferUploadBytes, m_texturePoolHits);
 	fclose(f);
+}
+
+// ---------------------------------------------------------------------------------------------------
+// M10b: pool of the D3D11 copies of freed plain textures (G17: CreateTexture2D took 12 us, twice per frame in game)
+
+static const size_t TEXTURE_POOL_MAX = 64;
+
+static bool SameTextureDesc(const D3D11_TEXTURE2D_DESC& a, const D3D11_TEXTURE2D_DESC& b)
+{
+	return memcmp(&a, &b, sizeof(a)) == 0;
+}
+
+bool NativeDevice8::TakePooledTexture(const D3D11_TEXTURE2D_DESC& desc, ID3D11Texture2D** texture, ID3D11ShaderResourceView** srv)
+{
+	for (size_t i = m_texturePool.size(); i-- > 0;)
+	{
+		if (SameTextureDesc(m_texturePool[i].desc, desc))
+		{
+			*texture = m_texturePool[i].texture;
+			*srv = m_texturePool[i].srv;
+			m_texturePool.erase(m_texturePool.begin() + i);
+			++m_texturePoolHits;
+			return true;
+		}
+	}
+	return false;
+}
+
+bool NativeDevice8::ReturnPooledTexture(const D3D11_TEXTURE2D_DESC& desc, ID3D11Texture2D* texture, ID3D11ShaderResourceView* srv)
+{
+	if (!m_device || m_lost || desc.BindFlags != D3D11_BIND_SHADER_RESOURCE || desc.MiscFlags != 0 || desc.ArraySize != 1
+		|| desc.Usage != D3D11_USAGE_DEFAULT || desc.Width > 512 || desc.Height > 512)
+		return false;
+	if (m_texturePool.size() >= TEXTURE_POOL_MAX)
+	{
+		SafeRelease(m_texturePool.front().srv);
+		SafeRelease(m_texturePool.front().texture);
+		m_texturePool.erase(m_texturePool.begin());
+	}
+	m_texturePool.push_back(PooledTexture{ desc, texture, srv });
+	return true;
+}
+
+void NativeDevice8::ReleaseTexturePool()
+{
+	for (PooledTexture& p : m_texturePool)
+	{
+		SafeRelease(p.srv);
+		SafeRelease(p.texture);
+	}
+	m_texturePool.clear();
 }
 
 HRESULT NativeDevice8::Present(CONST RECT* pSourceRect, CONST RECT* pDestRect, HWND hDestWindowOverride, CONST RGNDATA* pDirtyRegion)
@@ -1297,7 +1352,14 @@ HRESULT NativeDevice8::SetTransform(D3DTRANSFORMSTATETYPE State, CONST D3DMATRIX
 	TraceCall(M_Dev_SetTransform);
 	if (!pMatrix)
 		return D3DERR_INVALIDCALL;
-	m_transforms[(DWORD)State] = *pMatrix;
+	D3DMATRIX& slot = TransformSlot((DWORD)State);
+	if (memcmp(&slot, pMatrix, sizeof(D3DMATRIX)) != 0)
+	{
+		slot = *pMatrix;
+		TouchVertexState();
+		if (State == D3DTS_PROJECTION)
+			TouchPixelState();	// table fog: eye depth or z (ApplyPixelState)
+	}
 	return D3D_OK;
 }
 
@@ -1306,8 +1368,7 @@ HRESULT NativeDevice8::GetTransform(D3DTRANSFORMSTATETYPE State, D3DMATRIX* pMat
 	TraceCall(M_Dev_GetTransform);
 	if (!pMatrix)
 		return D3DERR_INVALIDCALL;
-	auto it = m_transforms.find((DWORD)State);
-	*pMatrix = it != m_transforms.end() ? it->second : s_identity;
+	*pMatrix = Transform((DWORD)State);
 	return D3D_OK;
 }
 
@@ -1322,7 +1383,8 @@ HRESULT NativeDevice8::MultiplyTransform(D3DTRANSFORMSTATETYPE State, CONST D3DM
 	for (int i = 0; i < 4; ++i)
 		for (int j = 0; j < 4; ++j)
 			r.m[i][j] = pMatrix->m[i][0] * a.m[0][j] + pMatrix->m[i][1] * a.m[1][j] + pMatrix->m[i][2] * a.m[2][j] + pMatrix->m[i][3] * a.m[3][j];
-	m_transforms[(DWORD)State] = r;
+	TransformSlot((DWORD)State) = r;
+	TouchAllState();
 	return D3D_OK;
 }
 
@@ -1331,7 +1393,11 @@ HRESULT NativeDevice8::SetViewport(CONST D3DVIEWPORT8* pViewport)
 	TraceCall(M_Dev_SetViewport);
 	if (!pViewport)
 		return D3DERR_INVALIDCALL;
-	m_viewport = *pViewport;
+	if (memcmp(&m_viewport, pViewport, sizeof(m_viewport)) != 0)
+	{
+		m_viewport = *pViewport;
+		TouchVertexState();
+	}
 	return D3D_OK;
 }
 
@@ -1349,7 +1415,11 @@ HRESULT NativeDevice8::SetMaterial(CONST D3DMATERIAL8* pMaterial)
 	TraceCall(M_Dev_SetMaterial);
 	if (!pMaterial)
 		return D3DERR_INVALIDCALL;
-	m_material = *pMaterial;
+	if (memcmp(&m_material, pMaterial, sizeof(m_material)) != 0)
+	{
+		m_material = *pMaterial;
+		TouchVertexState();
+	}
 	return D3D_OK;
 }
 
@@ -1368,6 +1438,8 @@ HRESULT NativeDevice8::SetLight(DWORD Index, CONST D3DLIGHT8* pLight)
 	if (!pLight)
 		return D3DERR_INVALIDCALL;
 	m_lights[Index] = *pLight;
+	++m_lightSerial;
+	TouchVertexState();
 	return D3D_OK;
 }
 
@@ -1394,6 +1466,8 @@ HRESULT NativeDevice8::LightEnable(DWORD Index, BOOL Enable)
 		m_lights[Index] = l;
 	}
 	m_lightEnables[Index] = Enable ? TRUE : FALSE;
+	++m_lightSerial;
+	TouchVertexState();
 	return D3D_OK;
 }
 
@@ -1413,6 +1487,7 @@ HRESULT NativeDevice8::SetClipPlane(DWORD Index, CONST float* pPlane)
 	if (!pPlane || Index >= 8)
 		return D3DERR_INVALIDCALL;
 	memcpy(m_clipPlanes[Index], pPlane, sizeof(m_clipPlanes[Index]));
+	TouchVertexState();
 	return D3D_OK;
 }
 
@@ -1432,7 +1507,10 @@ HRESULT NativeDevice8::SetRenderState(D3DRENDERSTATETYPE State, DWORD Value)
 	if ((DWORD)State >= 256)
 		return D3DERR_INVALIDCALL;
 	if (m_renderStates[State] != Value)
+	{
 		NoteRenderState(State, Value);
+		TouchAllState();
+	}
 	m_renderStates[State] = Value;
 	return D3D_OK;
 }
@@ -1526,6 +1604,8 @@ HRESULT NativeDevice8::SetTexture(DWORD Stage, IDirect3DBaseTexture8* pTexture)
 		pTexture->AddRef();
 	if (m_textures[Stage])
 		m_textures[Stage]->Release();
+	if (m_textures[Stage] != pTexture)
+		TouchPixelState();
 	m_textures[Stage] = pTexture;
 	return D3D_OK;
 }
@@ -1545,7 +1625,14 @@ HRESULT NativeDevice8::SetTextureStageState(DWORD Stage, D3DTEXTURESTAGESTATETYP
 	TraceTextureStageState(Stage, Type, Value);
 	if (Stage >= 8 || (DWORD)Type >= 32)
 		return D3DERR_INVALIDCALL;
-	m_textureStageStates[Stage][Type] = Value;
+	if (m_textureStageStates[Stage][Type] != Value)
+	{
+		m_textureStageStates[Stage][Type] = Value;
+		TouchPixelState();
+		// The vertex constants read the coordinate set and texture transform of each stage (ApplyVertexConstants)
+		if (Type == D3DTSS_TEXCOORDINDEX || Type == D3DTSS_TEXTURETRANSFORMFLAGS)
+			TouchVertexState();
+	}
 	return D3D_OK;
 }
 
@@ -1631,6 +1718,8 @@ HRESULT NativeDevice8::SetVertexShader(DWORD Handle)
 {
 	TraceCall(M_Dev_SetVertexShader);
 	TraceVertexShader(Handle);
+	if (m_vertexShader != Handle)
+		TouchPixelState();	// table fog reads whether the vertices are pre-transformed (ApplyPixelState)
 	m_vertexShader = Handle;
 	return D3D_OK;
 }

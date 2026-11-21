@@ -161,6 +161,17 @@ public:
 	/// Device loss: incremented each time a new D3D11 device replaces a lost one; resources rebuild their D3D11 copies
 	/// when theirs were made under another generation (GpuTexture::EnsureGpu, GpuBuffer::EnsureGpu, Surface8).
 	unsigned Generation() const { return m_generation; }
+	/// M10b (G17): the inputs of the vertex constants, the pixel state or the output state changed, so the next draw builds
+	/// them again; a draw whose inputs did not change since the last build skips the builder (its result would be the same).
+	void TouchVertexState() { ++m_vsSerial; }
+	void TouchPixelState() { ++m_psSerial; }
+	void TouchAllState() { ++m_vsSerial; ++m_psSerial; ++m_outSerial; }
+	/// M10b: D3D11 copies of freed plain textures (shader resource only, one face, at most 512 x 512), reused for a new
+	/// texture of the same description. Take: true and the pool's references when one matches. Return: true when the pool
+	/// took the references (false: the caller releases them).
+	bool TakePooledTexture(const D3D11_TEXTURE2D_DESC& desc, ID3D11Texture2D** texture, ID3D11ShaderResourceView** srv);
+	bool ReturnPooledTexture(const D3D11_TEXTURE2D_DESC& desc, ID3D11Texture2D* texture, ID3D11ShaderResourceView* srv);
+	void ReleaseTexturePool();
 	// M9: LockRect of surfaces that live on the GPU (lockable render targets, d3d8on11_targets.cpp)
 	HRESULT LockGpuSurface(Surface8* s, std::vector<unsigned char>& bits, D3DLOCKED_RECT* locked, const RECT* rect, DWORD flags, int& locks, DWORD& lockFlags);
 	HRESULT UnlockGpuSurface(Surface8* s, std::vector<unsigned char>& bits, int& locks, DWORD lockFlags);
@@ -238,6 +249,8 @@ private:
 	void Skip(DrawSkip reason);
 	ID3D11InputLayout* InputLayout(DWORD fvf);
 	void ApplyVertexConstants(DWORD fvf);
+	UINT BuildLights(const D3DMATRIX& view, void* outLights);	///< FFLightConstants[MAX_ACTIVE_LIGHTS] (d3d8on11_draw.cpp)
+	void BuildRestOfVertexConstants(void* constants, DWORD fvf, bool rhw, const D3DMATRIX& view);	///< FFVSConstants
 	/// legacyTextures >= 0: a D3D8 pixel shader port samples stages 0..n-1; pointSprite: a point list with POINTSPRITEENABLE
 	void ApplyPixelState(int legacyTextures, bool pointSprite);
 	LegacyShader* FindLegacyShader(bool pixel, DWORD handle);	///< null when the handle is not in the registry
@@ -255,6 +268,7 @@ private:
 	void SetTopology(D3D11_PRIMITIVE_TOPOLOGY topology);
 	bool DrawFan(UINT primitiveCount, const void* indices, bool index32, UINT firstVertex, INT baseVertex);
 	const D3DMATRIX& Transform(DWORD state) const;
+	D3DMATRIX& TransformSlot(DWORD state);	///< M10b: storage of a transform (identity until set)
 	void ResolveScene();
 	/// The view format of the MSAA resolve of a B8G8R8A8 target: sRGB (gamma-correct, as NVIDIA's D3D8 driver resolves,
 	/// G15) when the GPU supports it, else UNORM (linear; logged once).
@@ -379,6 +393,10 @@ private:
 	// State shadow (returned by the Get* methods exactly as set)
 	DWORD m_renderStates[256] = {};
 	DWORD m_textureStageStates[8][32] = {};
+	/// M10b: D3DTS_VIEW .. D3DTS_WORLDMATRIX(255) in a flat array (a std::map lookup per transform per draw was a G17
+	/// hotspot); other values in the map. All start as the identity, which Get/Transform return for a transform never set.
+	static const DWORD TRANSFORM_SLOTS = 512;
+	D3DMATRIX m_transformArray[TRANSFORM_SLOTS];
 	std::map<DWORD, D3DMATRIX> m_transforms;
 	D3DVIEWPORT8 m_viewport = {};
 	D3DMATERIAL8 m_material = {};
@@ -434,6 +452,32 @@ private:
 	std::vector<unsigned char> m_psShadow;	///< last FFPSConstants uploaded
 	std::vector<unsigned char> m_vsBuild;
 	std::vector<unsigned char> m_psBuild;
+	// M10b (G17): skipping builders whose inputs did not change (TouchVertexState and the others), and caches of results
+	unsigned long long m_vsSerial = 1, m_psSerial = 1, m_outSerial = 1;
+	unsigned long long m_vsBuiltSerial = 0, m_psBuiltSerial = 0, m_outBuiltSerial = 0;	///< 0: build on the next draw
+	DWORD m_vsBuiltFvf = 0;
+	int m_psBuiltLegacyTextures = 0;
+	bool m_psBuiltPointSprite = false;
+	bool m_outBuiltPoints = false;
+	unsigned long long m_lightSerial = 1;	///< SetLight / LightEnable
+	unsigned long long m_lightCacheSerial = 0;	///< 0: not built
+	D3DMATRIX m_lightCacheView = {};
+	UINT m_lightCacheCount = 0;
+	std::vector<unsigned char> m_lightCache;	///< FFLightConstants[MAX_ACTIVE_LIGHTS] in view space
+	bool m_matrixCacheValid = false;
+	D3DMATRIX m_matrixCacheIn[3] = {};	///< world, view, projection the products below were made from
+	float m_matrixCacheOut[3][16] = {};	///< world * view * projection, world * view, normal matrix
+	DWORD m_lastLayoutFvf = 0;
+	ID3D11InputLayout* m_lastLayout = nullptr;	///< InputLayout(m_lastLayoutFvf), null: no entry
+	unsigned long long m_vsSkips = 0, m_psSkips = 0, m_outSkips = 0;	///< draws that skipped the builder (profile)
+	struct PooledTexture
+	{
+		D3D11_TEXTURE2D_DESC desc;
+		ID3D11Texture2D* texture;
+		ID3D11ShaderResourceView* srv;
+	};
+	std::vector<PooledTexture> m_texturePool;	///< oldest first
+	unsigned long long m_texturePoolHits = 0;
 	std::map<DWORD, ID3D11InputLayout*> m_inputLayouts;
 	std::map<unsigned long long, ID3D11BlendState*> m_blendStates;
 	std::map<unsigned long long, ID3D11DepthStencilState*> m_depthStates;

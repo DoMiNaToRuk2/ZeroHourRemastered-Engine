@@ -169,6 +169,7 @@ public:
 	/// Uploads a rectangle (pixels) of one level from its CPU copy. Creates the D3D11 texture when needed.
 	void Upload(Surface8* surface, const RECT& rect);
 	void UploadAll();
+	void UploadRect(Surface8* surface, const RECT& rect);	///< Upload without its profile section (M10b)
 	ID3D11Texture2D* Texture();	///< null when there is no GPU copy
 	ID3D11ShaderResourceView* SRV();	///< all levels; null when there is no GPU copy
 
@@ -183,6 +184,7 @@ private:
 	GpuFormat m_gpu;
 	ID3D11Texture2D* m_texture = nullptr;
 	ID3D11ShaderResourceView* m_srv = nullptr;
+	D3D11_TEXTURE2D_DESC m_desc = {};	///< of m_texture (M10b: the key of the device's texture pool)
 	bool m_gpuFailed = false;
 	unsigned m_generation = 0;	///< NativeDevice8::Generation() the D3D11 copy was made under (device loss)
 	std::vector<unsigned char> m_scratch;
@@ -207,7 +209,7 @@ public:
 	STDMETHOD_(DWORD, GetPriority)() override { return m_priority; }
 	STDMETHOD_(void, PreLoad)() override {}
 	STDMETHOD_(D3DRESOURCETYPE, GetType)() override { return D3DRTYPE_TEXTURE; }
-	STDMETHOD_(DWORD, SetLOD)(DWORD LODNew) override { if (m_tex.Pool() != D3DPOOL_MANAGED) return 0; DWORD old = m_lod; m_lod = LODNew; return old; }	///< managed textures only, as in D3D8
+	STDMETHOD_(DWORD, SetLOD)(DWORD LODNew) override;	///< managed textures only, as in D3D8
 	STDMETHOD_(DWORD, GetLOD)() override { return m_lod; }
 	STDMETHOD_(DWORD, GetLevelCount)() override { return m_tex.Levels(); }
 	STDMETHOD(GetLevelDesc)(UINT Level, D3DSURFACE_DESC* pDesc) override;
@@ -245,7 +247,7 @@ public:
 	STDMETHOD_(DWORD, GetPriority)() override { return m_priority; }
 	STDMETHOD_(void, PreLoad)() override {}
 	STDMETHOD_(D3DRESOURCETYPE, GetType)() override { return D3DRTYPE_CUBETEXTURE; }
-	STDMETHOD_(DWORD, SetLOD)(DWORD LODNew) override { if (m_tex.Pool() != D3DPOOL_MANAGED) return 0; DWORD old = m_lod; m_lod = LODNew; return old; }	///< managed textures only, as in D3D8
+	STDMETHOD_(DWORD, SetLOD)(DWORD LODNew) override;	///< managed textures only, as in D3D8
 	STDMETHOD_(DWORD, GetLOD)() override { return m_lod; }
 	STDMETHOD_(DWORD, GetLevelCount)() override { return m_tex.Levels(); }
 	STDMETHOD(GetLevelDesc)(UINT Level, D3DSURFACE_DESC* pDesc) override;

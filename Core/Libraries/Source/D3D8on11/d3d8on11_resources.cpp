@@ -124,6 +124,14 @@ void GpuTexture::Destroy()
 	for (Surface8* s : m_surfaces)
 		delete s;
 	m_surfaces.clear();
+	// M10b: a plain texture's D3D11 copy goes back to the device's pool, so the next texture of the same description (the
+	// text renderer makes and frees several every frame) does not have to create one.
+	if (m_texture && m_srv && m_device && m_generation == m_device->Generation()
+		&& m_device->ReturnPooledTexture(m_desc, m_texture, m_srv))
+	{
+		m_texture = nullptr;
+		m_srv = nullptr;
+	}
 	SafeRelease(m_srv);
 	SafeRelease(m_texture);
 }
@@ -164,7 +172,20 @@ bool GpuTexture::EnsureGpu()
 		td.BindFlags |= D3D11_BIND_RENDER_TARGET;	// M9: render-target textures
 	if (m_faces == 6)
 		td.MiscFlags = D3D11_RESOURCE_MISC_TEXTURECUBE;
-	const HRESULT hr = m_device->D3D11Device()->CreateTexture2D(&td, nullptr, &m_texture);
+	m_desc = td;
+	if (!rebuild && m_device->TakePooledTexture(td, &m_texture, &m_srv))
+	{
+		// M10b: a pooled copy holds an earlier texture's texels; this texture's are its CPU copy (zero where never
+		// written, as a new D3D11 texture starts), so all of it is uploaded first.
+		if (!GpuOnly())
+			UploadAll();
+		return true;
+	}
+	HRESULT hr;
+	{
+		ProfileScope prof(m_device->Profile(), PROF_TEXTURE_CREATE);
+		hr = m_device->D3D11Device()->CreateTexture2D(&td, nullptr, &m_texture);
+	}
 	if (FAILED(hr))
 	{
 		m_gpuFailed = true;
@@ -217,11 +238,18 @@ ID3D11ShaderResourceView* GpuTexture::SRV()
 	return m_srv;
 }
 
-void GpuTexture::Upload(Surface8* surface, const RECT& rectIn)
+void GpuTexture::Upload(Surface8* surface, const RECT& rect)
 {
 	if (!WantsGpuCopy() || !surface->Bits())
 		return;
 	ProfileScope prof(m_device->Profile(), PROF_TEXTURE_UPLOAD);
+	UploadRect(surface, rect);
+}
+
+void GpuTexture::UploadRect(Surface8* surface, const RECT& rectIn)
+{
+	if (!WantsGpuCopy() || !surface->Bits())
+		return;
 	// Render-target and depth textures have no CPU copy (Bits() is null above); CopyRects and UpdateTexture write
 	// them on the GPU (d3d8on11_targets.cpp).
 	if (!EnsureGpu())
@@ -286,7 +314,7 @@ void GpuTexture::UploadAll()
 	for (Surface8* s : m_surfaces)
 	{
 		const RECT all = { 0, 0, (LONG)s->Desc().Width, (LONG)s->Desc().Height };
-		Upload(s, all);
+		UploadRect(s, all);
 	}
 }
 
@@ -317,6 +345,29 @@ Texture8::~Texture8()
 	NativeDevice8* device = m_device;
 	m_tex.Destroy();	// GPU copies go before the device reference
 	device->Release();
+}
+
+// M10b: a changed LOD changes the sampler of the stages that use the texture, so the next draw builds the pixel state again.
+DWORD Texture8::SetLOD(DWORD LODNew)
+{
+	if (m_tex.Pool() != D3DPOOL_MANAGED)
+		return 0;
+	const DWORD old = m_lod;
+	m_lod = LODNew;
+	if (old != LODNew)
+		m_device->TouchPixelState();
+	return old;
+}
+
+DWORD CubeTexture8::SetLOD(DWORD LODNew)
+{
+	if (m_tex.Pool() != D3DPOOL_MANAGED)
+		return 0;
+	const DWORD old = m_lod;
+	m_lod = LODNew;
+	if (old != LODNew)
+		m_device->TouchPixelState();
+	return old;
 }
 
 HRESULT Texture8::QueryInterface(REFIID riid, void** ppvObj)

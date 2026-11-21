@@ -407,6 +407,10 @@ bool NativeDevice8::InitDrawing()
 	m_psBuild.assign(sizeof(FFPSConstants), 0);
 	m_vsShadow[0] ^= 1;	// force the first upload
 	m_psShadow[0] ^= 1;
+	m_lastLayout = nullptr;
+	m_matrixCacheValid = false;
+	m_lightCacheSerial = 0;
+	m_vsBuiltSerial = m_psBuiltSerial = m_outBuiltSerial = 0;	// build everything on the first draw
 	InvalidateBoundState();
 	m_drawReady = true;
 	return true;
@@ -416,9 +420,14 @@ void NativeDevice8::ReleaseDrawing()
 {
 	if (m_context)
 		m_context->ClearState();
+	ReleaseTexturePool();
 	for (auto& it : m_inputLayouts)
 		SafeRelease(it.second);
 	m_inputLayouts.clear();
+	m_lastLayout = nullptr;
+	m_matrixCacheValid = false;
+	m_lightCacheSerial = 0;
+	m_vsBuiltSerial = m_psBuiltSerial = m_outBuiltSerial = 0;
 	for (auto& it : m_blendStates)
 		SafeRelease(it.second);
 	m_blendStates.clear();
@@ -458,8 +467,21 @@ void NativeDevice8::Skip(DrawSkip reason)
 const D3DMATRIX& NativeDevice8::Transform(DWORD state) const
 {
 	static const D3DMATRIX identity = { { { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 } } };
+	if (state < TRANSFORM_SLOTS)
+		return m_transformArray[state];
 	auto it = m_transforms.find(state);
 	return it != m_transforms.end() ? it->second : identity;
+}
+
+D3DMATRIX& NativeDevice8::TransformSlot(DWORD state)
+{
+	static const D3DMATRIX identity = { { { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 } } };
+	if (state < TRANSFORM_SLOTS)
+		return m_transformArray[state];
+	auto it = m_transforms.find(state);
+	if (it == m_transforms.end())
+		it = m_transforms.emplace(state, identity).first;
+	return it->second;
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -530,9 +552,16 @@ void NativeDevice8::NoteRenderState(DWORD state, DWORD value)
 
 ID3D11InputLayout* NativeDevice8::InputLayout(DWORD fvf)
 {
+	// M10b: most draws use the FVF of the draw before
+	if (m_lastLayout && m_lastLayoutFvf == fvf)
+		return m_lastLayout;
 	auto it = m_inputLayouts.find(fvf);
 	if (it != m_inputLayouts.end())
+	{
+		m_lastLayoutFvf = fvf;
+		m_lastLayout = it->second;
 		return it->second;
+	}
 
 	std::vector<D3D11_INPUT_ELEMENT_DESC> el;
 	auto add = [&](const char* semantic, UINT index, DXGI_FORMAT format, UINT slot, UINT offset)
@@ -648,6 +677,14 @@ ID3D11InputLayout* NativeDevice8::InputLayout(DWORD fvf)
 void NativeDevice8::ApplyVertexConstants(DWORD fvf)
 {
 	ProfileScope prof(m_profile, PROF_VS_CONSTANTS);
+	// M10b (G17): nothing this builder reads changed since the last build for the same FVF, so the constants it would
+	// build are the ones already uploaded (TouchVertexState lists the inputs).
+	if (m_vsBuiltSerial == m_vsSerial && m_vsBuiltFvf == fvf)
+	{
+		++m_vsSkips;
+		return;
+	}
+	const unsigned long long serial = m_vsSerial;
 	FFVSConstants& c = *reinterpret_cast<FFVSConstants*>(m_vsBuild.data());
 	memset(&c, 0, sizeof(c));
 	const DWORD* rs = m_renderStates;
@@ -656,12 +693,25 @@ void NativeDevice8::ApplyVertexConstants(DWORD fvf)
 	const D3DMATRIX& world = Transform(D3DTS_WORLD);
 	const D3DMATRIX& view = Transform(D3DTS_VIEW);
 	const D3DMATRIX& proj = Transform(D3DTS_PROJECTION);
-	D3DMATRIX worldView, wvp;
-	MatMul(world, view, worldView);
-	MatMul(worldView, proj, wvp);
-	memcpy(c.wvp, &wvp, 64);
-	memcpy(c.worldView, &worldView, 64);
-	NormalMatrix(worldView, c.normalMatrix);
+	// M10b: the products are kept while world, view and projection stay the same (same inputs, same order of operations,
+	// so the same bits).
+	if (!m_matrixCacheValid || memcmp(&m_matrixCacheIn[0], &world, 64) != 0 || memcmp(&m_matrixCacheIn[1], &view, 64) != 0
+		|| memcmp(&m_matrixCacheIn[2], &proj, 64) != 0)
+	{
+		D3DMATRIX worldView, wvp;
+		MatMul(world, view, worldView);
+		MatMul(worldView, proj, wvp);
+		memcpy(m_matrixCacheOut[0], &wvp, 64);
+		memcpy(m_matrixCacheOut[1], &worldView, 64);
+		NormalMatrix(worldView, m_matrixCacheOut[2]);
+		m_matrixCacheIn[0] = world;
+		m_matrixCacheIn[1] = view;
+		m_matrixCacheIn[2] = proj;
+		m_matrixCacheValid = true;
+	}
+	memcpy(c.wvp, m_matrixCacheOut[0], 64);
+	memcpy(c.worldView, m_matrixCacheOut[1], 64);
+	memcpy(c.normalMatrix, m_matrixCacheOut[2], 64);
 
 	const float vw = m_viewport.Width ? (float)m_viewport.Width : 1.0f;
 	const float vh = m_viewport.Height ? (float)m_viewport.Height : 1.0f;
@@ -714,6 +764,44 @@ void NativeDevice8::ApplyVertexConstants(DWORD fvf)
 		c.matPower[0] = m_material.Power;
 		ColorToFloat4(rs[D3DRS_AMBIENT], c.globalAmbient);
 
+		// M10b: the lights in view space are kept while no light, no light enable and the view stay the same.
+		if (m_lightCacheSerial != m_lightSerial || memcmp(&m_lightCacheView, &view, 64) != 0)
+		{
+			m_lightCache.assign(sizeof(c.lights), 0);
+			m_lightCacheCount = BuildLights(view, reinterpret_cast<FFLightConstants*>(m_lightCache.data()));
+			m_lightCacheSerial = m_lightSerial;
+			m_lightCacheView = view;
+		}
+		memcpy(c.lights, m_lightCache.data(), sizeof(c.lights));
+		c.flags[2] = m_lightCacheCount;
+	}
+	BuildRestOfVertexConstants(&c, fvf, rhw, view);
+	if (memcmp(m_vsBuild.data(), m_vsShadow.data(), sizeof(FFVSConstants)) != 0)
+	{
+		D3D11_MAPPED_SUBRESOURCE mapped;
+		if (SUCCEEDED(m_context->Map(m_vsConstants11, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
+		{
+			memcpy(mapped.pData, m_vsBuild.data(), sizeof(FFVSConstants));
+			m_context->Unmap(m_vsConstants11, 0);
+			m_vsShadow.swap(m_vsBuild);
+			++m_profile.vsUploads;
+		}
+		else
+		{
+			// The draw then uses the previous constants; the upload is retried on the next draw.
+			LogOnce("cb.vs.map", "Map of the vertex constant buffer failed; draws use stale vertex constants until it succeeds");
+			return;
+		}
+	}
+	m_vsBuiltSerial = serial;
+	m_vsBuiltFvf = fvf;
+}
+
+// The enabled lights (in the order of their indices, at most MAX_ACTIVE_LIGHTS) in view space; returns their number.
+UINT NativeDevice8::BuildLights(const D3DMATRIX& view, void* outLights)
+{
+	FFLightConstants* lights = static_cast<FFLightConstants*>(outLights);
+	{
 		UINT count = 0;
 		for (const auto& e : m_lightEnables)
 		{
@@ -735,7 +823,7 @@ void NativeDevice8::ApplyVertexConstants(DWORD fvf)
 				LogOnce(key, "light %lu has type %d, which is not a D3DLIGHTTYPE; the light is ignored", (unsigned long)e.first, (int)l.Type);
 				continue;
 			}
-			FFLightConstants& o = c.lights[count++];
+			FFLightConstants& o = lights[count++];
 			Value4(l.Diffuse, o.diffuse);
 			Value4(l.Specular, o.specular);
 			Value4(l.Ambient, o.ambient);
@@ -766,8 +854,16 @@ void NativeDevice8::ApplyVertexConstants(DWORD fvf)
 			o.spot[0] = cosf(l.Theta * 0.5f);
 			o.spot[1] = cosf(l.Phi * 0.5f);
 		}
-		c.flags[2] = count;
+		return count;
 	}
+}
+
+// Everything of the vertex constants after the matrices and the lights (texture coordinates, fog, clip planes, point
+// sizes, WRAPn).
+void NativeDevice8::BuildRestOfVertexConstants(void* constants, DWORD fvf, bool rhw, const D3DMATRIX& view)
+{
+	FFVSConstants& c = *static_cast<FFVSConstants*>(constants);
+	const DWORD* rs = m_renderStates;
 
 	// Texture coordinates: source set, texgen and transform per stage
 	const UINT sets = (fvf & D3DFVF_TEXCOUNT_MASK) >> D3DFVF_TEXCOUNT_SHIFT;
@@ -870,23 +966,6 @@ void NativeDevice8::ApplyVertexConstants(DWORD fvf)
 	// TEXCOORDINDEX selects (measured: stage 0 with TEXCOORDINDEX 1 wraps with WRAP1, not WRAP0).
 	for (UINT s = 0; s < 8; ++s)
 		c.wrap[s] = StageWrapMask(s);
-
-	if (memcmp(m_vsBuild.data(), m_vsShadow.data(), sizeof(FFVSConstants)) != 0)
-	{
-		D3D11_MAPPED_SUBRESOURCE mapped;
-		if (SUCCEEDED(m_context->Map(m_vsConstants11, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
-		{
-			memcpy(mapped.pData, m_vsBuild.data(), sizeof(FFVSConstants));
-			m_context->Unmap(m_vsConstants11, 0);
-			m_vsShadow.swap(m_vsBuild);
-			++m_profile.vsUploads;
-		}
-		else
-		{
-			// The draw then uses the previous constants; the upload is retried on the next draw.
-			LogOnce("cb.vs.map", "Map of the vertex constant buffer failed; draws use stale vertex constants until it succeeds");
-		}
-	}
 }
 
 UINT NativeDevice8::StageWrapMask(UINT stage) const
@@ -980,6 +1059,15 @@ static void NoteStageOps(const DWORD* t, UINT* colorOp, UINT* alphaOp, UINT* sta
 void NativeDevice8::ApplyPixelState(int legacyTextures, bool pointSprite)
 {
 	ProfileScope prof(m_profile, PROF_PIXEL_STATE);
+	// M10b (G17): nothing this builder reads changed since the last build (TouchPixelState lists the inputs), and what it
+	// bound is still bound (m_bound.valid: Present, target changes and other passes clear it), so the result is the same.
+	if (m_bound.valid && m_psBuiltSerial == m_psSerial && m_psBuiltLegacyTextures == legacyTextures && m_psBuiltPointSprite == pointSprite)
+	{
+		++m_psSkips;
+		return;
+	}
+	const unsigned long long serial = m_psSerial;
+	bool uploaded = true;
 	FFPSConstants& c = *reinterpret_cast<FFPSConstants*>(m_psBuild.data());
 	memset(&c, 0, sizeof(c));
 	const DWORD* rs = m_renderStates;
@@ -1144,6 +1232,7 @@ void NativeDevice8::ApplyPixelState(int legacyTextures, bool pointSprite)
 		else
 		{
 			LogOnce("cb.ps.map", "Map of the pixel constant buffer failed; draws use stale pixel constants until it succeeds");
+			uploaded = false;
 		}
 	}
 
@@ -1164,6 +1253,12 @@ void NativeDevice8::ApplyPixelState(int legacyTextures, bool pointSprite)
 			m_context->PSSetSamplers(s, 1, &samplers[s]);
 			m_bound.sampler[s] = samplers[s];
 		}
+	}
+	if (uploaded)
+	{
+		m_psBuiltSerial = serial;
+		m_psBuiltLegacyTextures = legacyTextures;
+		m_psBuiltPointSprite = pointSprite;
 	}
 }
 
@@ -1195,6 +1290,15 @@ void NativeDevice8::ApplyOutputState(bool points)
 {
 	ProfileScope prof(m_profile, PROF_OUTPUT_STATE);
 	const DWORD* rs = m_renderStates;
+	// M10b (G17): no render state and no target changed since the last build, and its states are still bound.
+	if (m_bound.valid && m_outBuiltSerial == m_outSerial && m_outBuiltPoints == points)
+	{
+		++m_outSkips;
+		if (rs[D3DRS_ZBIAS] & 0xFF)
+			++m_biasDraws;
+		return;
+	}
+	const unsigned long long serial = m_outSerial;
 
 	// Blend
 	DWORD src = rs[D3DRS_SRCBLEND], dst = rs[D3DRS_DESTBLEND];
@@ -1349,6 +1453,8 @@ void NativeDevice8::ApplyOutputState(bool points)
 		m_context->RSSetState(rasterState);
 		m_bound.raster = rasterState;
 	}
+	m_outBuiltSerial = serial;
+	m_outBuiltPoints = points;
 }
 
 // ---------------------------------------------------------------------------------------------------

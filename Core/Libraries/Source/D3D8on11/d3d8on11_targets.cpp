@@ -384,6 +384,7 @@ void NativeDevice8::BindTargets()
 		m_context->OMSetRenderTargets(1, &m_targetRTV, m_targetDSV);
 	}
 	InvalidateBoundState();
+	TouchAllState();	// M10b: the target decides alpha writes, the depth state and which texture counts as missing
 }
 
 void NativeDevice8::ReleaseTargets()
@@ -405,6 +406,7 @@ void NativeDevice8::ReleaseTargets()
 
 HRESULT NativeDevice8::SetRenderTarget(IDirect3DSurface8* pRenderTarget, IDirect3DSurface8* pNewZStencil)
 {
+	ProfileScope prof(m_profile, PROF_TARGETS);
 	TraceCall(M_Dev_SetRenderTarget);
 	// D3D8: a null render target keeps the current one; a null depth surface binds no depth.
 	Surface8* rt = pRenderTarget ? static_cast<Surface8*>(pRenderTarget) : m_renderTarget;
@@ -487,6 +489,7 @@ HRESULT NativeDevice8::GetDepthStencilSurface(IDirect3DSurface8** ppZStencilSurf
 
 HRESULT NativeDevice8::Clear(DWORD Count, CONST D3DRECT* pRects, DWORD Flags, D3DCOLOR Color, float Z, DWORD Stencil)
 {
+	ProfileScope prof(m_profile, PROF_TARGETS);
 	TraceCall(M_Dev_Clear);
 	if (m_lost)
 		return D3D_OK;	// device loss: nothing is drawn until Reset (see TestCooperativeLevel)
@@ -897,6 +900,7 @@ HRESULT NativeDevice8::CopyRectsImpl(Surface8* src, CONST RECT* rects, UINT coun
 
 HRESULT NativeDevice8::CopyRects(IDirect3DSurface8* pSourceSurface, CONST RECT* pSourceRectsArray, UINT cRects, IDirect3DSurface8* pDestinationSurface, CONST POINT* pDestPointsArray)
 {
+	ProfileScope prof(m_profile, PROF_TARGETS);
 	TraceCall(M_Dev_CopyRects);
 	Surface8* src = static_cast<Surface8*>(pSourceSurface);
 	Surface8* dst = static_cast<Surface8*>(pDestinationSurface);
@@ -907,6 +911,7 @@ HRESULT NativeDevice8::CopyRects(IDirect3DSurface8* pSourceSurface, CONST RECT* 
 
 HRESULT NativeDevice8::UpdateTexture(IDirect3DBaseTexture8* pSourceTexture, IDirect3DBaseTexture8* pDestinationTexture)
 {
+	ProfileScope prof(m_profile, PROF_TARGETS);
 	TraceCall(M_Dev_UpdateTexture);
 	GpuTexture* src = GetGpuTexture(pSourceTexture);
 	GpuTexture* dst = GetGpuTexture(pDestinationTexture);
@@ -934,6 +939,7 @@ HRESULT NativeDevice8::UpdateTexture(IDirect3DBaseTexture8* pSourceTexture, IDir
 
 HRESULT NativeDevice8::GetFrontBuffer(IDirect3DSurface8* pDestSurface)
 {
+	ProfileScope prof(m_profile, PROF_TARGETS);
 	TraceCall(M_Dev_GetFrontBuffer);
 	Surface8* dst = static_cast<Surface8*>(pDestSurface);
 	if (!dst || dst->IsGpu() || dst->Desc().Format != D3DFMT_A8R8G8B8 || !dst->Bits())
@@ -1008,6 +1014,7 @@ HRESULT NativeDevice8::GetFrontBuffer(IDirect3DSurface8* pDestSurface)
 
 HRESULT NativeDevice8::LockGpuSurface(Surface8* s, std::vector<unsigned char>& bits, D3DLOCKED_RECT* locked, const RECT* rect, DWORD flags, int& locks, DWORD& lockFlags)
 {
+	ProfileScope prof(m_profile, PROF_TARGETS);
 	const bool lockableBackBuffer = s == m_backBuffer && (m_pp.Flags & D3DPRESENTFLAG_LOCKABLE_BACKBUFFER) != 0;
 	if (locks > 0 || (!s->Lockable() && !lockableBackBuffer) || s->Samples() > 1 || s->IsDepth())
 	{
@@ -1035,6 +1042,7 @@ HRESULT NativeDevice8::LockGpuSurface(Surface8* s, std::vector<unsigned char>& b
 
 HRESULT NativeDevice8::UnlockGpuSurface(Surface8* s, std::vector<unsigned char>& bits, int& locks, DWORD lockFlags)
 {
+	ProfileScope prof(m_profile, PROF_TARGETS);
 	if (locks <= 0)
 		return D3DERR_INVALIDCALL;
 	--locks;

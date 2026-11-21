@@ -38,6 +38,8 @@ enum ProfileSection
 	PROF_PRESENT_COPY,	///< Present: MSAA resolve and copy to the swap chain buffer
 	PROF_PRESENT,	///< Present: IDXGISwapChain::Present
 	PROF_PRESENT_WAIT,	///< Present: wait on the frame latency object
+	PROF_TEXTURE_CREATE,	///< M10b: CreateTexture2D of a texture's D3D11 copy (inside texupload when the first upload makes it)
+	PROF_TARGETS,	///< M10b: SetRenderTarget, Clear, CopyRects, UpdateTexture, GetFrontBuffer, LockRect/UnlockRect of GPU surfaces
 	PROF_COUNT
 };
 
@@ -58,7 +60,7 @@ struct Profiler
 inline const char* ProfileSectionName(int s)
 {
 	static const char* const names[PROF_COUNT] = { "draw", "prepare", "vsconst", "output", "pixel", "bufupload", "texupload",
-		"presentcopy", "present", "presentwait" };
+		"presentcopy", "present", "presentwait", "texcreate", "targets" };
 	return (s >= 0 && s < PROF_COUNT) ? names[s] : "?";
 }
 
