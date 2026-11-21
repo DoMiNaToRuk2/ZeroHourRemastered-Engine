@@ -1296,6 +1296,19 @@ Int parseRemasterFrameLog(char *args[], int num)
 }
 
 //=============================================================================
+// 0 Hour Remastered: testing aid (M10b), plays a replay in its fast mode (the F key) up to the given logic frame, then at
+// normal speed, so that late-game frame rates can be measured without waiting for the whole replay.
+Int parseRemasterFastForwardTo(char *args[], int num)
+{
+	if (num > 1)
+	{
+		const Int frame = atoi(args[1]);
+		TheWritableGlobalData->m_remasterFastForwardTo = frame > 0 ? (UnsignedInt)frame : 0;
+	}
+	return 2;
+}
+
+//=============================================================================
 // 0 Hour Remastered: testing aid, pauses the game once at the given logic frame so that two builds
 // can be screenshotted at exactly the same simulation state.
 Int parseRemasterPauseAtFrame(char *args[], int num)
@@ -1614,6 +1627,7 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-smoothMotion", parseSmoothMotion },
 	{ "-maxFPS", parseRemasterMaxFPS },
 	{ "-remasterFrameLog", parseRemasterFrameLog },
+	{ "-remasterFastForwardTo", parseRemasterFastForwardTo },
 	{ "-remasterPauseAtFrame", parseRemasterPauseAtFrame },
 	{ "-remasterPauseCamera", parseRemasterPauseCamera },
 	{ "-remasterLogicClouds", parseRemasterLogicClouds },

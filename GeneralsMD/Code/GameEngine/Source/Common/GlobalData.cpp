@@ -1008,6 +1008,7 @@ GlobalData::GlobalData()
 	m_remasterMaxFPS = 60;
 	m_remasterShowLowFPS = FALSE;
 	m_remasterVSync = FALSE;
+	m_remasterFastForwardTo = 0;
 	m_remasterPauseAtFrame = 0;
 	m_remasterLogicClouds = FALSE;
 	m_remasterLogicSnow = FALSE;

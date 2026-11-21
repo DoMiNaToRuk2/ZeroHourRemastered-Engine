@@ -1084,6 +1084,27 @@ void GameEngine::update()
 			}
 		}
 
+		// 0 Hour Remastered testing aid (-remasterFastForwardTo <N>, M10b): in a replay, use the replay's own fast mode (the F
+		// key: the logic runs as fast as the PC allows, the display draws every 30th frame) until logic frame N, then turn it
+		// off once, so late-game frame rates can be measured without waiting for the whole replay. The fast mode is the
+		// game's own feature; it changes how often the logic is stepped, never what a step does (the replay's CRCs check it).
+		if (TheGlobalData->m_remasterFastForwardTo != 0 && TheGameLogic->isInReplayGame() && TheGameLogic->isInGame())
+		{
+			static Bool s_fastForwardDone = FALSE;
+			if (!s_fastForwardDone)
+			{
+				if (TheGameLogic->getFrame() >= TheGlobalData->m_remasterFastForwardTo)
+				{
+					s_fastForwardDone = TRUE;
+					TheWritableGlobalData->m_TiVOFastMode = FALSE;
+				}
+				else
+				{
+					TheWritableGlobalData->m_TiVOFastMode = TRUE;
+				}
+			}
+		}
+
 		// TheSuperHackers @info Ignores frozen time because the script engine needs updating in the logic update regardless.
 		const Bool canUpdateLogic = canUpdateGameLogic(FramePacer::IgnoreFrozenTime);
 		if (canUpdateLogic)
@@ -1186,17 +1207,23 @@ void GameEngine::update()
 /// 0 Hour Remastered testing aid (-remasterFrameLog <file>): once per wall-clock second, writes the
 /// wall time, the logic frame and the number of render updates, to compare the real-time game speed
 /// and the render rate of GO mode and smooth mode.
+/// M10b: also writes the time of every render update, in microseconds, one per line, to <file>.frametimes, and the number
+/// of lines written so far as column 11 of the per-second line, so that tools\frame-rate.ps1 can compute frame-time
+/// percentiles (1% and 0.1% low FPS) for any window of seconds. Column 12 is 1 while the replay fast mode is on.
 extern UnsignedInt TheRemasterInterpolatedDrawCount; // Drawable.cpp
 
 static void writeRemasterFrameLog()
 {
 	static FILE* s_file = nullptr;
+	static FILE* s_times = nullptr;
 	static UnsignedInt s_phaseBetween = 0;
 	static Bool s_failed = FALSE;
 	static LARGE_INTEGER s_freq;
 	static LARGE_INTEGER s_start;
+	static LARGE_INTEGER s_previous;
 	static Real s_lastLogSeconds = 0.0f;
 	static UnsignedInt s_renderUpdates = 0;
+	static UnsignedInt s_timesWritten = 0;
 
 	if (s_failed)
 		return;
@@ -1209,9 +1236,15 @@ static void writeRemasterFrameLog()
 			s_failed = TRUE;
 			return;
 		}
+		AsciiString timesName = TheGlobalData->m_remasterFrameLogFile;
+		timesName.concat(".frametimes");
+		s_times = fopen(timesName.str(), "w");
+		if (s_times != nullptr)
+			setvbuf(s_times, nullptr, _IOFBF, 1 << 16);
 		QueryPerformanceFrequency(&s_freq);
 		QueryPerformanceCounter(&s_start);
-		fprintf(s_file, "# seconds logicFrame renderUpdates smooth maxRenderFps inGame paused particleClock phaseBetweenUpdates interpolatedDraws\n");
+		s_previous = s_start;
+		fprintf(s_file, "# seconds logicFrame renderUpdates smooth maxRenderFps inGame paused particleClock phaseBetweenUpdates interpolatedDraws frameTimesWritten fastForward\n");
 	}
 
 	++s_renderUpdates;
@@ -1221,6 +1254,14 @@ static void writeRemasterFrameLog()
 	LARGE_INTEGER now;
 	QueryPerformanceCounter(&now);
 	const Real seconds = (Real)((double)(now.QuadPart - s_start.QuadPart) / (double)s_freq.QuadPart);
+	if (s_times != nullptr)
+	{
+		// The time since the previous render update (the first line: since the log was opened)
+		const double us = (double)(now.QuadPart - s_previous.QuadPart) * 1000000.0 / (double)s_freq.QuadPart;
+		fprintf(s_times, "%u\n", (unsigned)(us + 0.5));
+		++s_timesWritten;
+	}
+	s_previous = now;
 
 	if (seconds - s_lastLogSeconds >= 1.0f)
 	{
@@ -1230,7 +1271,7 @@ static void writeRemasterFrameLog()
 #else
 		const UnsignedInt particleClock = TheGameClient->getFrame();
 #endif
-		fprintf(s_file, "%.3f %u %u %d %d %d %d %u %u %u\n",
+		fprintf(s_file, "%.3f %u %u %d %d %d %d %u %u %u %u %d\n",
 			seconds,
 			TheGameLogic->getFrame(),
 			s_renderUpdates,
@@ -1240,8 +1281,12 @@ static void writeRemasterFrameLog()
 			TheGameLogic->isGamePaused() ? 1 : 0,
 			particleClock,
 			s_phaseBetween,
-			TheRemasterInterpolatedDrawCount);
+			TheRemasterInterpolatedDrawCount,
+			s_timesWritten,
+			TheGlobalData->m_TiVOFastMode ? 1 : 0);
 		fflush(s_file);
+		if (s_times != nullptr)
+			fflush(s_times);
 		s_lastLogSeconds = seconds;
 		s_renderUpdates = 0;
 		s_phaseBetween = 0;

@@ -440,6 +440,7 @@ public:
 	Bool m_remasterVSync;	///< Options.ini RemasterVSync / -remasterVSync: the native DX11 renderer presents on the vertical blank in a window and in fullscreen (default off: DX8's behaviour on this PC)
 	Bool m_remasterShowLowFPS;	///< Options.ini RemasterShowLowFPS / -showLowFPS: show the 1% low FPS in the render FPS counter (default off)
 	AsciiString m_remasterFrameLogFile;	///< -remasterFrameLog <file>: once per second, log wall time, logic frame and render frames (testing aid)
+	UnsignedInt m_remasterFastForwardTo;	///< -remasterFastForwardTo <N>: in a replay, run the replay's fast mode (the F key) until logic frame N, then normal speed (testing aid for late-game frame rates, M10b, 0 = off)
 	UnsignedInt m_remasterPauseAtFrame;	///< -remasterPauseAtFrame <N>: pause the game once at logic frame N, for repeatable screenshots (testing aid, 0 = off)
 	AsciiString m_remasterPauseCamera;	///< -remasterPauseCamera <x,y,height | startN,height[,dx,dy]>: where -remasterPauseAtFrame points the camera instead of the map centre (testing aid)
 	Bool m_remasterLogicClouds;	///< -remasterLogicClouds: the terrain cloud shadows follow the logic frame instead of the render frames/wall clock, for repeatable captures (testing aid, default off)
