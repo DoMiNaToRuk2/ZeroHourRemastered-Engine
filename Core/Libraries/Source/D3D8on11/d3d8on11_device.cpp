@@ -949,7 +949,7 @@ void NativeDevice8::WriteProfile()
 		for (int s = 0; s < PROF_COUNT; ++s)
 			fprintf(f, ",%s_ms,%s_calls", ProfileSectionName(s), ProfileSectionName(s));
 		fprintf(f, ",vsskips,psskips,outskips,bufuploadbytes,texpoolhits");	// M10b
-		fprintf(f, ",gpu_ms,gpu_frames,gpu_max_ms,gpu_disjoint,vs_invocations,gs_invocations,ps_invocations,ia_primitives,raster_primitives\r\n");
+		fprintf(f, ",gpu_ms,gpu_frames,gpu_max_ms,gpu_disjoint,vs_invocations,gs_invocations,ps_invocations,ia_primitives,raster_primitives,vsmatuploads\r\n");
 		m_profile.fileStarted = true;
 	}
 	const double seconds = m_profile.first.QuadPart ? (double)(m_profile.last.QuadPart - m_profile.first.QuadPart) / (double)freq.QuadPart : 0.0;
@@ -957,8 +957,9 @@ void NativeDevice8::WriteProfile()
 	for (int s = 0; s < PROF_COUNT; ++s)
 		fprintf(f, ",%.3f,%llu", (double)m_profile.ticks[s] * toMs, m_profile.calls[s]);
 	fprintf(f, ",%llu,%llu,%llu,%llu,%llu", m_vsSkips, m_psSkips, m_outSkips, m_stats.bufferUploadBytes, m_texturePoolHits);
-	fprintf(f, ",%.3f,%llu,%.3f,%llu,%llu,%llu,%llu,%llu,%llu\r\n", m_profile.gpuMs, m_profile.gpuFrames, m_profile.gpuMaxMs, m_profile.gpuDisjoint,
-		m_profile.vsInvocations, m_profile.gsInvocations, m_profile.psInvocations, m_profile.iaPrimitives, m_profile.rasterPrimitives);
+	fprintf(f, ",%.3f,%llu,%.3f,%llu,%llu,%llu,%llu,%llu,%llu,%llu\r\n", m_profile.gpuMs, m_profile.gpuFrames, m_profile.gpuMaxMs, m_profile.gpuDisjoint,
+		m_profile.vsInvocations, m_profile.gsInvocations, m_profile.psInvocations, m_profile.iaPrimitives, m_profile.rasterPrimitives,
+		m_profile.vsMatrixUploads);
 	fclose(f);
 
 	// M10b (G45): frames that took 8 ms or more from present to present, with the D3D8on11 sections inside them
@@ -1553,7 +1554,11 @@ HRESULT NativeDevice8::SetTransform(D3DTRANSFORMSTATETYPE State, CONST D3DMATRIX
 	if (memcmp(&slot, pMatrix, sizeof(D3DMATRIX)) != 0)
 	{
 		slot = *pMatrix;
-		TouchVertexState();
+		// M10b (G17): the world matrix feeds only the per-object matrices (ApplyVertexMatrices)
+		if (State == D3DTS_WORLD)
+			++m_worldSerial;
+		else
+			TouchVertexState();
 		if (State == D3DTS_PROJECTION)
 			TouchPixelState();	// table fog: eye depth or z (ApplyPixelState)
 	}

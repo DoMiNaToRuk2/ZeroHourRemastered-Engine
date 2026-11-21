@@ -59,6 +59,9 @@ d3d8on11_shader(shaders/gamma.hlsl vs_main vs_4_0 gamma_vs)
 d3d8on11_shader(shaders/gamma.hlsl ps_main ps_4_0 gamma_ps)
 d3d8on11_shader(shaders/ff.hlsl vs_main vs_4_0 ff_vs)
 d3d8on11_shader(shaders/ff.hlsl ps_main ps_4_0 ff_ps)
+# M10b (G44): the same pixel shader for draws with at most one or two active texture stages
+d3d8on11_shader(shaders/ff.hlsl ps_main1 ps_4_0 ff_ps1)
+d3d8on11_shader(shaders/ff.hlsl ps_main2 ps_4_0 ff_ps2)
 # M7: point sizes / point sprites and D3DRS_WRAPn
 d3d8on11_shader(shaders/ff.hlsl gs_point gs_4_0 ff_gs_point)
 d3d8on11_shader(shaders/ff.hlsl gs_wrap gs_4_0 ff_gs_wrap)

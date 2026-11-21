@@ -54,6 +54,8 @@
 
 #include "ff_vs.h"
 #include "ff_ps.h"
+#include "ff_ps1.h"
+#include "ff_ps2.h"
 #include "ff_gs_point.h"
 #include "ff_gs_wrap.h"
 
@@ -108,11 +110,17 @@ struct FFLightConstants
 	float spot[4];
 };
 
-struct FFVSConstants
+/// M10b (G17): slot b2, rebuilt when D3DTS_WORLD (or view, projection) changes
+struct FFVSMatrices
 {
 	float wvp[16];
 	float worldView[16];
 	float normalMatrix[16];
+};
+static_assert(sizeof(FFVSMatrices) == 192, "constant buffer size");
+
+struct FFVSConstants
+{
 	float texMatrix[8][16];
 	float rhwScale[4];
 	float pixelOffset[4];
@@ -332,6 +340,8 @@ bool NativeDevice8::InitDrawing()
 	m_drawReady = false;
 	if (FAILED(m_device->CreateVertexShader(g_ff_vs, sizeof(g_ff_vs), nullptr, &m_ffVS))
 		|| FAILED(m_device->CreatePixelShader(g_ff_ps, sizeof(g_ff_ps), nullptr, &m_ffPS))
+		|| FAILED(m_device->CreatePixelShader(g_ff_ps1, sizeof(g_ff_ps1), nullptr, &m_ffPS1))
+		|| FAILED(m_device->CreatePixelShader(g_ff_ps2, sizeof(g_ff_ps2), nullptr, &m_ffPS2))
 		|| FAILED(m_device->CreateGeometryShader(g_ff_gs_point, sizeof(g_ff_gs_point), nullptr, &m_ffGSPoint))
 		|| FAILED(m_device->CreateGeometryShader(g_ff_gs_wrap, sizeof(g_ff_gs_wrap), nullptr, &m_ffGSWrap)))
 	{
@@ -345,6 +355,9 @@ bool NativeDevice8::InitDrawing()
 	bd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
 	bd.ByteWidth = sizeof(FFVSConstants);
 	if (FAILED(m_device->CreateBuffer(&bd, nullptr, &m_vsConstants11)))
+		return false;
+	bd.ByteWidth = sizeof(FFVSMatrices);
+	if (FAILED(m_device->CreateBuffer(&bd, nullptr, &m_vsMatrices11)))
 		return false;
 	bd.ByteWidth = sizeof(FFPSConstants);
 	if (FAILED(m_device->CreateBuffer(&bd, nullptr, &m_psConstants11)))
@@ -407,6 +420,9 @@ bool NativeDevice8::InitDrawing()
 	m_psBuild.assign(sizeof(FFPSConstants), 0);
 	m_vsShadow[0] ^= 1;	// force the first upload
 	m_psShadow[0] ^= 1;
+	memset(m_matShadow, 0, sizeof(m_matShadow));
+	m_matShadowValid = false;
+	m_matBuiltWorldSerial = m_matBuiltVsSerial = 0;
 	m_lastLayout = nullptr;
 	m_matrixCacheValid = false;
 	m_lightCacheSerial = 0;
@@ -429,6 +445,8 @@ void NativeDevice8::ReleaseDrawing()
 	m_matrixCacheValid = false;
 	m_lightCacheSerial = 0;
 	m_vsBuiltSerial = m_psBuiltSerial = m_outBuiltSerial = 0;
+	m_matBuiltWorldSerial = m_matBuiltVsSerial = 0;
+	m_matShadowValid = false;
 	for (auto& it : m_blendStates)
 		SafeRelease(it.second);
 	m_blendStates.clear();
@@ -446,12 +464,15 @@ void NativeDevice8::ReleaseDrawing()
 	SafeRelease(m_ringIB.buffer);
 	SafeRelease(m_vertexDefaults);
 	SafeRelease(m_vsConstants11);
+	SafeRelease(m_vsMatrices11);
 	SafeRelease(m_psConstants11);
 	SafeRelease(m_vsLegacyConstants11);
 	SafeRelease(m_psLegacyConstants11);
 	ReleaseLegacyShaders();
 	SafeRelease(m_ffVS);
 	SafeRelease(m_ffPS);
+	SafeRelease(m_ffPS1);
+	SafeRelease(m_ffPS2);
 	SafeRelease(m_ffGSPoint);
 	SafeRelease(m_ffGSWrap);
 	SafeRelease(m_defaultSampler);
@@ -679,22 +700,12 @@ ID3D11InputLayout* NativeDevice8::InputLayout(DWORD fvf)
 // ---------------------------------------------------------------------------------------------------
 // Vertex stage constants
 
-void NativeDevice8::ApplyVertexConstants(DWORD fvf)
+void NativeDevice8::ApplyVertexMatrices()
 {
-	ProfileScope prof(m_profile, PROF_VS_CONSTANTS);
-	// M10b (G17): nothing this builder reads changed since the last build for the same FVF, so the constants it would
-	// build are the ones already uploaded (TouchVertexState lists the inputs).
-	if (m_vsBuiltSerial == m_vsSerial && m_vsBuiltFvf == fvf)
-	{
-		++m_vsSkips;
+	// M10b (G17): world * view * projection, world * view and the normal matrix (slot b2). D3DTS_WORLD changes for almost
+	// every object and feeds only these, so it bumps m_worldSerial and leaves the rest of the vertex constants alone.
+	if (m_matBuiltWorldSerial == m_worldSerial && m_matBuiltVsSerial == m_vsSerial)
 		return;
-	}
-	const unsigned long long serial = m_vsSerial;
-	FFVSConstants& c = *reinterpret_cast<FFVSConstants*>(m_vsBuild.data());
-	memset(&c, 0, sizeof(c));
-	const DWORD* rs = m_renderStates;
-	const bool rhw = (fvf & D3DFVF_POSITION_MASK) == D3DFVF_XYZRHW;
-
 	const D3DMATRIX& world = Transform(D3DTS_WORLD);
 	const D3DMATRIX& view = Transform(D3DTS_VIEW);
 	const D3DMATRIX& proj = Transform(D3DTS_PROJECTION);
@@ -714,9 +725,42 @@ void NativeDevice8::ApplyVertexConstants(DWORD fvf)
 		m_matrixCacheIn[2] = proj;
 		m_matrixCacheValid = true;
 	}
-	memcpy(c.wvp, m_matrixCacheOut[0], 64);
-	memcpy(c.worldView, m_matrixCacheOut[1], 64);
-	memcpy(c.normalMatrix, m_matrixCacheOut[2], 64);
+	static_assert(sizeof(m_matShadow) == sizeof(FFVSMatrices), "matrix shadow");
+	if (!m_matShadowValid || memcmp(m_matShadow, m_matrixCacheOut, sizeof(m_matShadow)) != 0)
+	{
+		D3D11_MAPPED_SUBRESOURCE mapped;
+		if (FAILED(m_context->Map(m_vsMatrices11, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
+		{
+			LogOnce("cb.vsmat.map", "Map of the vertex matrix constant buffer failed; draws use stale matrices until it succeeds");
+			return;
+		}
+		memcpy(mapped.pData, m_matrixCacheOut, sizeof(m_matShadow));
+		m_context->Unmap(m_vsMatrices11, 0);
+		memcpy(m_matShadow, m_matrixCacheOut, sizeof(m_matShadow));
+		m_matShadowValid = true;
+		++m_profile.vsMatrixUploads;
+	}
+	m_matBuiltWorldSerial = m_worldSerial;
+	m_matBuiltVsSerial = m_vsSerial;
+}
+
+void NativeDevice8::ApplyVertexConstants(DWORD fvf)
+{
+	ProfileScope prof(m_profile, PROF_VS_CONSTANTS);
+	ApplyVertexMatrices();
+	// M10b (G17): nothing this builder reads changed since the last build for the same FVF, so the constants it would
+	// build are the ones already uploaded (TouchVertexState lists the inputs; D3DTS_WORLD only feeds the matrices).
+	if (m_vsBuiltSerial == m_vsSerial && m_vsBuiltFvf == fvf)
+	{
+		++m_vsSkips;
+		return;
+	}
+	const unsigned long long serial = m_vsSerial;
+	FFVSConstants& c = *reinterpret_cast<FFVSConstants*>(m_vsBuild.data());
+	memset(&c, 0, sizeof(c));
+	const DWORD* rs = m_renderStates;
+	const bool rhw = (fvf & D3DFVF_POSITION_MASK) == D3DFVF_XYZRHW;
+	const D3DMATRIX& view = Transform(D3DTS_VIEW);
 
 	const float vw = m_viewport.Width ? (float)m_viewport.Width : 1.0f;
 	const float vh = m_viewport.Height ? (float)m_viewport.Height : 1.0f;
@@ -1195,6 +1239,7 @@ void NativeDevice8::ApplyPixelState(int legacyTextures, bool pointSprite)
 
 	ColorToFloat4(rs[D3DRS_TEXTUREFACTOR], c.tfactor);
 	c.flags[0] = stages;
+	m_psStages = stages;
 	if (rs[D3DRS_ALPHATESTENABLE] && rs[D3DRS_ALPHAFUNC] != D3DCMP_ALWAYS)
 		c.flags[1] = rs[D3DRS_ALPHAFUNC] >= D3DCMP_NEVER && rs[D3DRS_ALPHAFUNC] <= D3DCMP_ALWAYS ? rs[D3DRS_ALPHAFUNC] : 0;
 	c.flags[2] = rs[D3DRS_ALPHAREF] & 0xFF;
@@ -1552,9 +1597,9 @@ bool NativeDevice8::PrepareDraw(D3DPRIMITIVETYPE type, UINT primitiveCount)
 
 	if (!m_bound.valid)
 	{
-		ID3D11Buffer* vsBuffers[2] = { m_vsConstants11, m_vsLegacyConstants11 };
+		ID3D11Buffer* vsBuffers[3] = { m_vsConstants11, m_vsLegacyConstants11, m_vsMatrices11 };
 		ID3D11Buffer* psBuffers[2] = { m_psConstants11, m_psLegacyConstants11 };
-		m_context->VSSetConstantBuffers(0, 2, vsBuffers);
+		m_context->VSSetConstantBuffers(0, 3, vsBuffers);
 		m_context->PSSetConstantBuffers(0, 2, psBuffers);
 		m_context->GSSetConstantBuffers(0, 1, &m_vsConstants11);	// the geometry shaders read the vertex constants
 		const UINT stride = DEFAULTS_SIZE, offset = 0;
@@ -1579,16 +1624,10 @@ bool NativeDevice8::PrepareDraw(D3DPRIMITIVETYPE type, UINT primitiveCount)
 		m_bound.layout = layout;
 	}
 	ID3D11VertexShader* vs = legacyVS ? legacyVS->vs : m_ffVS;
-	ID3D11PixelShader* ps = legacyPS ? legacyPS->ps : m_ffPS;
 	if (!m_bound.valid || m_bound.vs != vs)
 	{
 		m_context->VSSetShader(vs, nullptr, 0);
 		m_bound.vs = vs;
-	}
-	if (!m_bound.valid || m_bound.ps != ps)
-	{
-		m_context->PSSetShader(ps, nullptr, 0);
-		m_bound.ps = ps;
 	}
 	if (legacyVS || legacyPS)
 		++m_legacyDraws;
@@ -1648,6 +1687,13 @@ bool NativeDevice8::PrepareDraw(D3DPRIMITIVETYPE type, UINT primitiveCount)
 		UploadLegacyConstants(true);
 	ApplyOutputState(type == D3DPT_POINTLIST);
 	ApplyPixelState(legacyPS ? (int)legacyPS->entry->textures : -1, gs == m_ffGSPoint && gs && m_renderStates[D3DRS_POINTSPRITEENABLE]);
+	// M10b (G44): the fixed-function pixel shader variant for the number of active stages ApplyPixelState found
+	ID3D11PixelShader* ps = legacyPS ? legacyPS->ps : (m_psStages <= 1 ? m_ffPS1 : (m_psStages == 2 ? m_ffPS2 : m_ffPS));
+	if (!m_bound.valid || m_bound.ps != ps)
+	{
+		m_context->PSSetShader(ps, nullptr, 0);
+		m_bound.ps = ps;
+	}
 	if (legacyPS)
 	{
 		UploadLegacyConstants(false, legacyPS->entry->clampConstants);

@@ -4,7 +4,7 @@
 // The formulas follow the Direct3D 8/9 documentation (fixed-function vertex processing, lighting and texture
 // blending); no code is taken from d3d8to11 or W3DNext.
 //
-// The constant buffer layouts must match d3d8on11_draw.cpp (FFVSConstants / FFPSConstants).
+// The constant buffer layouts must match d3d8on11_draw.cpp (FFVSMatrices / FFVSConstants / FFPSConstants).
 
 struct FFLight
 {
@@ -28,11 +28,17 @@ struct FFLight
 #define VSF_HAS_SPECULAR 128u
 #define VSF_HAS_PSIZE 256u
 
-cbuffer FFVSConstants : register(b0)
+// M10b (G17): the matrices that change with every object (D3DTS_WORLD) are a separate, small constant buffer, so a draw
+// that only moved the world matrix uploads 192 bytes instead of rebuilding and uploading all of FFVSConstants.
+cbuffer FFVSMatrices : register(b2)
 {
 	row_major float4x4 g_wvp;	// world * view * projection
 	row_major float4x4 g_worldView;
 	row_major float4x4 g_normalMatrix;	// inverse transpose of world * view (3x3 used)
+};
+
+cbuffer FFVSConstants : register(b0)
+{
 	row_major float4x4 g_texMatrix[8];
 	float4 g_rhwScale;	// 2 / viewport width, -2 / viewport height, viewport x, viewport y
 	float4 g_pixelOffset;	// 1 / viewport width, -1 / viewport height (D3D9 pixel centres), min z, 1 / (max z - min z)
@@ -561,7 +567,10 @@ float3 StageCoord(uint i, PSInput input)
 	return c;
 }
 
-float4 ps_main(PSInput input) : SV_Target
+// M10b (G44): the cascade for at most maxStages stages (a literal, so the loops below unroll to that many). ps_main runs
+// all 8; ps_main1 and ps_main2 are the same code for draws with at most one or two active stages (most of the game's
+// draws), which then neither interpolate nor differentiate the coordinates of the stages they cannot use.
+float4 PixelMain(PSInput input, const uint maxStages)
 {
 	const bool flat = (g_psFlags.w & (PSF_FLAT | PSF_SPRITE)) == PSF_FLAT;
 	const float4 diffuse = flat ? input.diffuseFlat : input.diffuse;
@@ -570,7 +579,7 @@ float4 ps_main(PSInput input) : SV_Target
 	float3 uv[8];
 	float3 dx[8];
 	float3 dy[8];
-	[unroll] for (uint i = 0; i < 8; ++i)
+	[unroll] for (uint i = 0; i < maxStages; ++i)
 	{
 		const float3 c = StageCoord(i, input);
 		uv[i] = c;
@@ -585,7 +594,7 @@ float4 ps_main(PSInput input) : SV_Target
 	float2 bumpOffset = float2(0.0, 0.0);
 	float bumpLuminance = 1.0;
 	const uint stages = g_psFlags.x;
-	[unroll] for (uint s = 0; s < 8; ++s)
+	[unroll] for (uint s = 0; s < maxStages; ++s)
 	{
 		[branch] if (s < stages)
 		{
@@ -643,6 +652,21 @@ float4 ps_main(PSInput input) : SV_Target
 	if ((g_psFlags.w & PSF_SPECULAR_ADD) != 0)
 		current.rgb = saturate(current.rgb + specular.rgb);
 	return FinishPixel(current, input);
+}
+
+float4 ps_main(PSInput input) : SV_Target
+{
+	return PixelMain(input, 8u);
+}
+
+float4 ps_main1(PSInput input) : SV_Target
+{
+	return PixelMain(input, 1u);
+}
+
+float4 ps_main2(PSInput input) : SV_Target
+{
+	return PixelMain(input, 2u);
 }
 
 // The output stage shared by the fixed-function pixel shader and the D3D8 pixel shader ports (legacy.hlsl):

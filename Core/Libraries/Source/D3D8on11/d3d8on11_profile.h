@@ -53,6 +53,7 @@ struct Profiler
 	unsigned long long calls[PROF_COUNT] = {};
 	unsigned long long vsUploads = 0;	///< vertex constant buffer uploads (constants changed since the previous draw)
 	unsigned long long psUploads = 0;	///< pixel constant buffer uploads
+	unsigned long long vsMatrixUploads = 0;	///< M10b: FFVSMatrices uploads
 	LARGE_INTEGER first = {};	///< first present
 	LARGE_INTEGER last = {};	///< latest present
 	unsigned long long frames = 0;	///< presents since the first one

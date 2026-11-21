@@ -165,7 +165,7 @@ public:
 	/// them again; a draw whose inputs did not change since the last build skips the builder (its result would be the same).
 	void TouchVertexState() { ++m_vsSerial; }
 	void TouchPixelState() { ++m_psSerial; }
-	void TouchAllState() { ++m_vsSerial; ++m_psSerial; ++m_outSerial; }
+	void TouchAllState() { ++m_vsSerial; ++m_psSerial; ++m_outSerial; ++m_worldSerial; }
 	/// M10b: D3D11 copies of freed plain textures (shader resource only, one face, at most 512 x 512), reused for a new
 	/// texture of the same description. Take: true and the pool's references when one matches. Return: true when the pool
 	/// took the references (false: the caller releases them).
@@ -249,6 +249,7 @@ private:
 	void Skip(DrawSkip reason);
 	ID3D11InputLayout* InputLayout(DWORD fvf);
 	void ApplyVertexConstants(DWORD fvf);
+	void ApplyVertexMatrices();	///< M10b: FFVSMatrices (slot b2), see m_worldSerial
 	UINT BuildLights(const D3DMATRIX& view, void* outLights);	///< FFLightConstants[MAX_ACTIVE_LIGHTS] (d3d8on11_draw.cpp)
 	void BuildRestOfVertexConstants(void* constants, DWORD fvf, bool rhw, const D3DMATRIX& view);	///< FFVSConstants
 	/// legacyTextures >= 0: a D3D8 pixel shader port samples stages 0..n-1; pointSprite: a point list with POINTSPRITEENABLE
@@ -459,9 +460,13 @@ private:
 	// Drawing (d3d8on11_draw.cpp)
 	ID3D11VertexShader* m_ffVS = nullptr;
 	ID3D11PixelShader* m_ffPS = nullptr;
+	ID3D11PixelShader* m_ffPS1 = nullptr;	///< M10b (G44): ps_main1, at most one active stage
+	ID3D11PixelShader* m_ffPS2 = nullptr;	///< ps_main2, at most two
+	UINT m_psStages = 8;	///< active stages of the last ApplyPixelState build (FFPSConstants flags.x)
 	ID3D11GeometryShader* m_ffGSPoint = nullptr;	///< M7: point sizes and point sprites
 	ID3D11GeometryShader* m_ffGSWrap = nullptr;	///< M7: D3DRS_WRAPn
 	ID3D11Buffer* m_vsConstants11 = nullptr;
+	ID3D11Buffer* m_vsMatrices11 = nullptr;	///< M10b: FFVSMatrices, slot b2
 	ID3D11Buffer* m_psConstants11 = nullptr;
 	ID3D11Buffer* m_vertexDefaults = nullptr;
 	ID3D11SamplerState* m_defaultSampler = nullptr;	///< bound to sampler slots no stage uses	///< slot 1: values for the vertex elements an FVF does not have
@@ -473,6 +478,10 @@ private:
 	std::vector<unsigned char> m_psBuild;
 	// M10b (G17): skipping builders whose inputs did not change (TouchVertexState and the others), and caches of results
 	unsigned long long m_vsSerial = 1, m_psSerial = 1, m_outSerial = 1;
+	unsigned long long m_worldSerial = 1;	///< D3DTS_WORLD (feeds only FFVSMatrices)
+	unsigned long long m_matBuiltWorldSerial = 0, m_matBuiltVsSerial = 0;	///< FFVSMatrices built for these serials (0: build)
+	float m_matShadow[3][16] = {};	///< last FFVSMatrices uploaded
+	bool m_matShadowValid = false;
 	unsigned long long m_vsBuiltSerial = 0, m_psBuiltSerial = 0, m_outBuiltSerial = 0;	///< 0: build on the next draw
 	DWORD m_vsBuiltFvf = 0;
 	int m_psBuiltLegacyTextures = 0;
