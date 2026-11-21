@@ -181,10 +181,17 @@ bool GpuTexture::EnsureGpu()
 			UploadAll();
 		return true;
 	}
+	// M10b (G45): a texture with a CPU copy is made with all of it as initial data, when it is first needed (a draw, a
+	// copy, a read), like D3D8's managed pool fills its video-memory copy on first use. Unlocks before that only change the
+	// CPU copy. One CreateTexture2D with data replaces a create and an UpdateSubresource per level; texels the game never
+	// wrote are the CPU copy's zeros instead of whatever the new D3D11 memory held.
+	std::vector<D3D11_SUBRESOURCE_DATA> init;
+	std::vector<std::vector<unsigned char>> converted;
+	const bool withData = !GpuOnly() && InitialData(init, converted);
 	HRESULT hr;
 	{
 		ProfileScope prof(m_device->Profile(), PROF_TEXTURE_CREATE);
-		hr = m_device->D3D11Device()->CreateTexture2D(&td, nullptr, &m_texture);
+		hr = m_device->D3D11Device()->CreateTexture2D(&td, withData ? init.data() : nullptr, &m_texture);
 	}
 	if (FAILED(hr))
 	{
@@ -196,10 +203,44 @@ bool GpuTexture::EnsureGpu()
 	}
 	++m_device->Stats().gpuTextures;
 	if (rebuild)
-	{
 		++m_device->Stats().texturesRebuilt;
-		if (!GpuOnly())
-			UploadAll();
+	if (!GpuOnly() && !withData)
+		UploadAll();
+	return true;
+}
+
+bool GpuTexture::InitialData(std::vector<D3D11_SUBRESOURCE_DATA>& init, std::vector<std::vector<unsigned char>>& converted)
+{
+	init.resize(m_surfaces.size());
+	if (m_gpu.conv != GpuConv::Copy)
+		converted.resize(m_surfaces.size());
+	ResourceStats& stats = m_device->Stats();
+	for (size_t i = 0; i < m_surfaces.size(); ++i)
+	{
+		Surface8* s = m_surfaces[i];
+		if (!s->Bits())
+			return false;
+		const D3DSURFACE_DESC& d = s->Desc();
+		if (m_gpu.conv == GpuConv::Copy)
+		{
+			init[i].pSysMem = s->Bits();
+			init[i].SysMemPitch = s->Pitch();
+			init[i].SysMemSlicePitch = 0;
+			stats.textureUploadBytes += (unsigned long long)s->Pitch() * (m_gpu.bytesPerBlock ? (d.Height + 3) / 4 : d.Height);
+		}
+		else
+		{
+			const RECT all = { 0, 0, (LONG)d.Width, (LONG)d.Height };
+			unsigned pitch = 0;
+			if (!ConvertRect(m_format, m_gpu, s->Bits(), s->Pitch(), d.Width, d.Height, all, converted[i], pitch))
+				return false;
+			init[i].pSysMem = converted[i].data();
+			init[i].SysMemPitch = pitch;
+			init[i].SysMemSlicePitch = 0;
+			++stats.convertedUploads;
+			stats.textureUploadBytes += converted[i].size();
+		}
+		++stats.textureUploads;
 	}
 	return true;
 }
@@ -257,7 +298,9 @@ void GpuTexture::UploadRect(Surface8* surface, const RECT& rectIn)
 		return;
 	// Render-target and depth textures have no CPU copy (Bits() is null above); CopyRects and UpdateTexture write
 	// them on the GPU (d3d8on11_targets.cpp).
-	if (!EnsureGpu())
+	// M10b (G45): before its D3D11 copy exists (or after a device loss) only the CPU copy changes; EnsureGpu makes the
+	// D3D11 copy from all of it when the texture is first needed.
+	if (!m_texture || m_generation != m_device->Generation())
 		return;
 
 	const D3DSURFACE_DESC& d = surface->Desc();

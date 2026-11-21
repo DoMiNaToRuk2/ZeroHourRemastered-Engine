@@ -166,7 +166,8 @@ public:
 	/// M9: render-target and depth textures keep their contents only on the GPU (no CPU copy, like D3D8's DEFAULT pool)
 	bool GpuOnly() const { return (m_usage & (D3DUSAGE_RENDERTARGET | D3DUSAGE_DEPTHSTENCIL)) != 0 || m_gpu.conv == GpuConv::Depth; }
 
-	/// Uploads a rectangle (pixels) of one level from its CPU copy. Creates the D3D11 texture when needed.
+	/// Uploads a rectangle (pixels) of one level from its CPU copy into the D3D11 copy, if that exists (M10b: it is made from
+	/// the whole CPU copy when the texture is first needed).
 	void Upload(Surface8* surface, const RECT& rect);
 	void UploadAll();
 	void UploadRect(Surface8* surface, const RECT& rect);	///< Upload without its profile section (M10b)
@@ -175,6 +176,8 @@ public:
 
 private:
 	bool EnsureGpu();
+	/// M10b: every level's CPU copy (converted to the D3D11 format) as CreateTexture2D initial data; false: some level has none
+	bool InitialData(std::vector<D3D11_SUBRESOURCE_DATA>& init, std::vector<std::vector<unsigned char>>& converted);
 	NativeDevice8* m_device = nullptr;
 	std::vector<Surface8*> m_surfaces;	///< face-major: face * levels + level (D3D11 subresource order)
 	UINT m_width = 0, m_height = 0, m_levels = 0, m_faces = 1;
