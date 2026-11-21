@@ -455,7 +455,7 @@ public:
 	AsciiString m_remasterD3D8TraceFile;	///< -d3d8trace <file>: call statistics CSV of the D3D8on11 renderers (testing aid); d3d11native also writes <file>.log
 	Bool m_remasterD3D11Debug;	///< -d3d11debug: create the d3d11native device with the D3D11 debug layer (testing aid)
 	AsciiString m_remasterD3D11ProfileFile;	///< -d3d11Profile <file>: d3d11native CPU time per draw/present section, CSV (testing aid)
-	Int m_remasterD3D11FrameLatency;	///< -d3d11FrameLatency <n>: d3d11native maximum queued frames (0 = default 1; testing aid)
+	Int m_remasterD3D11FrameLatency;	///< -d3d11FrameLatency <n>: d3d11native maximum queued frames (0 = default: 3 since M10b; testing aid)
 	Bool m_remasterD3D11NoTearing;	///< -d3d11NoTearing: d3d11native presents without DXGI_PRESENT_ALLOW_TEARING (testing aid, the G25 behaviour)
 	Int m_remasterD3D11ForceDeviceLost;	///< -d3d11ForceDeviceLost <n>: the native renderer's present n acts as if the D3D11 device were removed, so the game's lost-device and Reset path runs (testing aid)
 	AsciiString m_remasterD3D11ForceFail;	///< -d3d11ForceFail <stage>: the native renderer fails at that stage (create, featurelevel, device, swapchain, createdevice), to test the automatic DX8 fallback (testing aid)

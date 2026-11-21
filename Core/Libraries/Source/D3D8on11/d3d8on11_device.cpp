@@ -180,7 +180,11 @@ HRESULT NativeDevice8::CreateSwapChain()
 		Fail("CreateSwapChainForHwnd failed (hr 0x%08lX)", (unsigned long)hr);
 		return D3DERR_NOTAVAILABLE;
 	}
-	m_frameLatency = GetConfig().frameLatency > 0 ? (UINT)GetConfig().frameLatency : 1;
+	// M10b (G28): three queued frames by default, the queue NVIDIA's D3D8 driver allows, so the input lag stays at or below
+	// DX8's. With one (the G25 choice) every frame waited for the previous one to be retired, and the 1% low FPS fell below
+	// DX8's on Golden Oasis (887 against 993-1001) while three gave 1410-1431; when the GPU keeps up (any capped rate on this
+	// PC) the queue stays empty and nothing changes. -d3d11FrameLatency 1 keeps the old behaviour.
+	m_frameLatency = GetConfig().frameLatency > 0 ? (UINT)GetConfig().frameLatency : 3;
 	if (m_frameLatency > DXGI_MAX_SWAP_CHAIN_BUFFERS)
 		m_frameLatency = DXGI_MAX_SWAP_CHAIN_BUFFERS;
 	IDXGISwapChain2* swapChain2 = nullptr;

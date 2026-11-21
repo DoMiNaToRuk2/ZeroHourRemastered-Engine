@@ -36,7 +36,7 @@ struct D3D8on11Config
 	bool debugLayer;	///< d3d11native: create the device with D3D11_CREATE_DEVICE_DEBUG and log its messages
 	const char* logFile;	///< d3d11native: log of unimplemented calls and debug-layer messages (nullptr = off)
 	const char* profileFile;	///< d3d11native: CPU time per draw/present section, rewritten every 600 presents (nullptr = off)
-	int frameLatency;	///< d3d11native: maximum queued frames (IDXGISwapChain2::SetMaximumFrameLatency); 0 = default (1)
+	int frameLatency;	///< d3d11native: maximum queued frames (IDXGISwapChain2::SetMaximumFrameLatency); 0 = default (3 since M10b)
 	bool noTearing;	///< d3d11native: never present with DXGI_PRESENT_ALLOW_TEARING (testing aid; G25 behaviour)
 	const char* forceFail;	///< d3d11native: testing aid (-d3d11ForceFail), this stage fails: create, featurelevel, device, swapchain, createdevice
 	int forceDeviceLost;	///< d3d11native: testing aid (-d3d11ForceDeviceLost N), present N acts as if the device were removed; 0 = off
