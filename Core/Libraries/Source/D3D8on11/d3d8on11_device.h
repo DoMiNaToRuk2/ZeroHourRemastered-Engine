@@ -307,6 +307,7 @@ private:
 	void ReleaseSizeDependent();
 	void ChoosePresentMode();
 	void WaitFrameLatency();	///< waits on the frame latency object (after Present, or at BeginScene with -d3d11LatencyWaitAtBeginScene)
+	UINT SwapBufferCount(bool flipModel, bool windowed) const;	///< G46: 8 in a window, 3 in fullscreen (flip model), 1 (copy model)
 	void PlaceFullscreenWindow();	///< M10: fullscreen window geometry as D3D8's exclusive mode gives it
 	void TrackFullscreenFocus();	///< M10: minimise the fullscreen window when it loses the focus, as D3D8's exclusive mode does
 	bool ApplyGamma(ID3D11Texture2D* frame);	///< M10: the frame into the swap chain through the D3D8 gamma ramp

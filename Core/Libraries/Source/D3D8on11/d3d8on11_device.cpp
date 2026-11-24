@@ -167,7 +167,7 @@ HRESULT NativeDevice8::CreateSwapChain()
 	// M10b (G46): three buffers. A windowed flip-model swap chain is composed by DWM, which holds the buffer it last
 	// composed until its next composition; with two, a frame whose copy needed that buffer waited for DWM, and when another
 	// program loaded the GPU (DWM's composition waits for the GPU too) such waits stretched frames to 20-70 ms (1% low 52
-	// FPS at smooth 144 against DX8's 102). Three keep a free buffer.
+	// FPS at smooth 144 against DX8's 102). Three keep a free buffer; since section 0.26 a window has eight (SwapBufferCount).
 	// G46 testing aids: -d3d11SwapBuffers n sets the count, -d3d11SwapModel copy|sequential makes a window use a
 	// copy-model swap chain (the blit D3D8's windowed present does); fullscreen always flips.
 	const int model = GetConfig().swapModel;
@@ -177,15 +177,8 @@ HRESULT NativeDevice8::CreateSwapChain()
 	else if (m_pp.Windowed && model == 3)
 		m_swapEffect = DXGI_SWAP_EFFECT_SEQUENTIAL;
 	const bool flipModel = (m_swapEffect == DXGI_SWAP_EFFECT_FLIP_DISCARD);
-	UINT buffers = flipModel ? 3 : 1;
-	if (GetConfig().swapBuffers > 0)
-		buffers = (UINT)GetConfig().swapBuffers;
-	if (flipModel && buffers < 2)
-		buffers = 2;
-	if (buffers > DXGI_MAX_SWAP_CHAIN_BUFFERS)
-		buffers = DXGI_MAX_SWAP_CHAIN_BUFFERS;
-	m_swapBufferCount = buffers;
-	sd.BufferCount = buffers;
+	m_swapBufferCount = SwapBufferCount(flipModel, m_pp.Windowed != FALSE);
+	sd.BufferCount = m_swapBufferCount;
 	sd.Scaling = DXGI_SCALING_STRETCH;
 	sd.SwapEffect = m_swapEffect;
 	sd.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
@@ -247,6 +240,26 @@ HRESULT NativeDevice8::CreateSwapChain()
 	Log("D3D8on11: swap chain: %s, %u buffers, flags 0x%X", flipModel ? "flip model (FLIP_DISCARD)"
 		: (m_swapEffect == DXGI_SWAP_EFFECT_SEQUENTIAL ? "copy model (SEQUENTIAL)" : "copy model (DISCARD)"), m_swapBufferCount, m_swapChainFlags);
 	return D3D_OK;
+}
+
+// M10b (G46, section 0.26 of docs\DX11_DESIGN.md): eight buffers for a windowed flip-model swap chain, three in
+// fullscreen. In a window DWM composes the chain at every refresh and holds buffers while it does; with three, about one
+// present per composition (31 a second at 2,800 FPS on Golden Oasis) waited ~0.6 ms inside IDXGISwapChain::Present, which
+// set the 1% and 0.1% low FPS (0.85-0.88 x DX8's). Measured over six alternating rounds (1% / 0.1% low against DX8):
+// 4 buffers 1.15 / 1.07, 6 buffers 1.62 / 1.61, 8 buffers 1.69 / 1.79 (a copy-model swap chain 1.66 / 1.74). Only queued
+// presents that DWM drops use the extra buffers: the frame latency (SetMaximumFrameLatency, 3) and so the input lag are
+// unchanged. Fullscreen is flipped without composition and never waited (section 0.23), so it keeps three.
+// -d3d11SwapBuffers n overrides both.
+UINT NativeDevice8::SwapBufferCount(bool flipModel, bool windowed) const
+{
+	UINT buffers = flipModel ? (windowed ? 8 : 3) : 1;
+	if (GetConfig().swapBuffers > 0)
+		buffers = (UINT)GetConfig().swapBuffers;
+	if (flipModel && buffers < 2)
+		buffers = 2;
+	if (buffers > DXGI_MAX_SWAP_CHAIN_BUFFERS)
+		buffers = DXGI_MAX_SWAP_CHAIN_BUFFERS;
+	return buffers;
 }
 
 // The D3D11 device and its debug-layer queue (CreateDevice, and RecreateDevice after a device loss)
@@ -839,12 +852,17 @@ HRESULT NativeDevice8::Reset(D3DPRESENT_PARAMETERS* pPresentationParameters)
 	}
 	else
 	{
-		hr = m_swapChain->ResizeBuffers(0, m_pp.BackBufferWidth, m_pp.BackBufferHeight, DXGI_FORMAT_UNKNOWN, m_swapChainFlags);
+		// G46: a window and fullscreen have different buffer counts (SwapBufferCount)
+		const UINT buffers = SwapBufferCount(m_swapEffect == DXGI_SWAP_EFFECT_FLIP_DISCARD, m_pp.Windowed != FALSE);
+		hr = m_swapChain->ResizeBuffers(buffers, m_pp.BackBufferWidth, m_pp.BackBufferHeight, DXGI_FORMAT_UNKNOWN, m_swapChainFlags);
 		if (FAILED(hr))
 		{
 			Log("D3D8on11: ResizeBuffers failed (hr 0x%08lX)", (unsigned long)hr);
 			return D3DERR_INVALIDCALL;
 		}
+		if (buffers != m_swapBufferCount)
+			Log("D3D8on11: swap chain: %u buffers (was %u)", buffers, m_swapBufferCount);
+		m_swapBufferCount = buffers;
 	}
 	m_backBuffer->Resize(m_pp.BackBufferWidth, m_pp.BackBufferHeight, m_pp.MultiSampleType);
 	if (m_autoDepth)
