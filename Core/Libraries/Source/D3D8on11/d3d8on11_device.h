@@ -311,6 +311,7 @@ private:
 	bool ApplyGamma(ID3D11Texture2D* frame);	///< M10: the frame into the swap chain through the D3D8 gamma ramp
 	void ReleaseGamma();
 	void WriteProfile();
+	void CloseProfile();
 	/// M10b (-d3d11Profile): GPU time per frame (timestamps) and pipeline statistics, and the slow-frame file
 	void BeginGpuFrame();
 	void EndGpuFrame();

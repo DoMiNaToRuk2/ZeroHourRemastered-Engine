@@ -33,6 +33,7 @@
 #include "gamma_ps.h"
 
 #include <d3d11_1.h>
+#include <intrin.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -123,6 +124,7 @@ NativeDevice8::~NativeDevice8()
 		PollGpuFrames(true);
 	}
 	WriteProfile();
+	CloseProfile();
 
 	ReleaseDrawing();
 	ReleaseTargets();
@@ -937,7 +939,9 @@ void NativeDevice8::WriteProfile()
 	const std::string& file = GetConfig().profileFile;
 	if (!m_profile.enabled || file.empty())
 		return;
-	FILE* f = fopen(file.c_str(), m_profile.fileStarted ? "ab" : "wb");
+	if (!m_profile.file)
+		m_profile.file = fopen(file.c_str(), m_profile.fileStarted ? "ab" : "wb");
+	FILE* f = m_profile.file;
 	if (!f)
 		return;
 	LARGE_INTEGER freq;
@@ -960,13 +964,17 @@ void NativeDevice8::WriteProfile()
 	fprintf(f, ",%.3f,%llu,%.3f,%llu,%llu,%llu,%llu,%llu,%llu,%llu\r\n", m_profile.gpuMs, m_profile.gpuFrames, m_profile.gpuMaxMs, m_profile.gpuDisjoint,
 		m_profile.vsInvocations, m_profile.gsInvocations, m_profile.psInvocations, m_profile.iaPrimitives, m_profile.rasterPrimitives,
 		m_profile.vsMatrixUploads);
-	fclose(f);
+	fflush(f);
 
 	// M10b (G45): frames that took 8 ms or more from present to present, with the D3D8on11 sections inside them
 	if (!m_profile.slow.empty() || !m_profile.slowStarted)
 	{
-		const std::string slowFile = file + ".slow.csv";
-		FILE* sf = fopen(slowFile.c_str(), m_profile.slowStarted ? "ab" : "wb");
+		if (!m_profile.slowFile)
+		{
+			const std::string slowFile = file + ".slow.csv";
+			m_profile.slowFile = fopen(slowFile.c_str(), m_profile.slowStarted ? "ab" : "wb");
+		}
+		FILE* sf = m_profile.slowFile;
 		if (sf)
 		{
 			if (!m_profile.slowStarted)
@@ -975,13 +983,31 @@ void NativeDevice8::WriteProfile()
 				for (int s = 0; s < PROF_COUNT; ++s)
 					fprintf(sf, ",%s_ms,%s_calls,%s_max_ms", ProfileSectionName(s), ProfileSectionName(s), ProfileSectionName(s));
 				fprintf(sf, ",buf_static_bytes,buf_static_calls,buf_discard_bytes,buf_discard_calls,buf_nooverwrite_bytes,buf_nooverwrite_calls,"
-					"buf_plain_bytes,buf_plain_calls,tex_bytes\r\n");
+					"buf_plain_bytes,buf_plain_calls,tex_bytes");
+				// M10b (G46): wall time from the previous present to the frame's first BeginScene (the game's logic, input and
+				// frame limiter run there), and the CPU time of the render thread and of the process's other threads
+				// (driver worker, audio, ...) during the frame; a frame much longer than its render-thread CPU time waited.
+				fprintf(sf, ",before_scene_ms,render_thread_cpu_ms,other_threads_cpu_ms\r\n");
 				m_profile.slowStarted = true;
 			}
 			fwrite(m_profile.slow.data(), 1, m_profile.slow.size(), sf);
-			fclose(sf);
+			fflush(sf);
 		}
 		m_profile.slow.clear();
+	}
+}
+
+void NativeDevice8::CloseProfile()
+{
+	if (m_profile.file)
+	{
+		fclose(m_profile.file);
+		m_profile.file = nullptr;
+	}
+	if (m_profile.slowFile)
+	{
+		fclose(m_profile.slowFile);
+		m_profile.slowFile = nullptr;
 	}
 }
 
@@ -1100,6 +1126,18 @@ void NativeDevice8::NoteProfileFrame()
 	QueryPerformanceCounter(&now);
 	QueryPerformanceFrequency(&freq);
 	const double toMs = 1000.0 / (double)freq.QuadPart;
+	// G46: CPU time of the render thread and of the whole process in this frame. Both counters are in TSC cycles, which
+	// are calibrated against QueryPerformanceCounter over the run.
+	ULONG64 threadCycles = 0, processCycles = 0;
+	QueryThreadCycleTime(GetCurrentThread(), &threadCycles);
+	QueryProcessCycleTime(GetCurrentProcess(), &processCycles);
+	const unsigned long long tsc = __rdtsc();
+	if (m_profile.calTsc == 0)
+	{
+		m_profile.calTsc = tsc;
+		m_profile.calQpc = now;
+		m_profile.renderThread = GetCurrentThreadId();
+	}
 	if (m_profile.frameStart.QuadPart)
 	{
 		const double frameMs = (double)(now.QuadPart - m_profile.frameStart.QuadPart) * toMs;
@@ -1120,10 +1158,19 @@ void NativeDevice8::NoteProfileFrame()
 					m_stats.bufferUploadsByMode[m] - m_profile.frameBufCalls0[m]);
 				m_profile.slow += buf;
 			}
-			snprintf(buf, sizeof(buf), ",%llu\r\n", m_stats.textureUploadBytes - m_profile.frameTexBytes0);
+			const double calMs = (double)(now.QuadPart - m_profile.calQpc.QuadPart) * toMs;
+			const double cyclesPerMs = calMs > 100.0 ? (double)(tsc - m_profile.calTsc) / calMs : 0.0;
+			const double beforeScene = m_profile.sceneStart.QuadPart ? (double)(m_profile.sceneStart.QuadPart - m_profile.frameStart.QuadPart) * toMs : -1.0;
+			const unsigned long long thr = threadCycles - m_profile.frameThreadCycles0;
+			const unsigned long long proc = processCycles - m_profile.frameProcessCycles0;
+			snprintf(buf, sizeof(buf), ",%llu,%.3f,%.3f,%.3f\r\n", m_stats.textureUploadBytes - m_profile.frameTexBytes0, beforeScene,
+				cyclesPerMs > 0.0 ? (double)thr / cyclesPerMs : -1.0, cyclesPerMs > 0.0 && proc >= thr ? (double)(proc - thr) / cyclesPerMs : -1.0);
 			m_profile.slow += buf;
 		}
 	}
+	m_profile.frameThreadCycles0 = threadCycles;
+	m_profile.frameProcessCycles0 = processCycles;
+	m_profile.sceneStart.QuadPart = 0;
 	for (int m = 0; m < 4; ++m)
 	{
 		m_profile.frameBufBytes0[m] = m_stats.bufferUploadBytesByMode[m];
@@ -1533,6 +1580,8 @@ HRESULT NativeDevice8::CreateImageSurface(UINT Width, UINT Height, D3DFORMAT For
 HRESULT NativeDevice8::BeginScene()
 {
 	TraceCall(M_Dev_BeginScene);
+	if (m_profile.enabled && m_profile.sceneStart.QuadPart == 0)
+		QueryPerformanceCounter(&m_profile.sceneStart);
 	return D3D_OK;
 }
 

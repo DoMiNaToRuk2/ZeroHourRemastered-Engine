@@ -22,6 +22,7 @@
 #pragma once
 
 #include <windows.h>
+#include <stdio.h>
 #include <string>
 
 namespace d3d8on11
@@ -69,6 +70,16 @@ struct Profiler
 	LARGE_INTEGER frameStart = {};	///< end of the previous present
 	std::string slow;	///< lines not yet written
 	bool slowStarted = false;
+	// M10b (G46): the files stay open (opening and closing them every 600 presents took up to 190 ms on a loaded PC and
+	// made slow frames of its own), and each slow frame says where its time went outside D3D8on11
+	FILE* file = nullptr;	///< the profile file
+	FILE* slowFile = nullptr;	///< <file>.slow.csv
+	LARGE_INTEGER sceneStart = {};	///< the frame's first BeginScene (0 until then)
+	unsigned long long frameThreadCycles0 = 0;	///< QueryThreadCycleTime of the render thread at the start of the frame
+	unsigned long long frameProcessCycles0 = 0;	///< QueryProcessCycleTime at the start of the frame
+	LARGE_INTEGER calQpc = {};	///< calibration of the cycle counter against QueryPerformanceCounter
+	unsigned long long calTsc = 0;
+	unsigned long renderThread = 0;	///< the thread that presents
 	// M10b (G44): GPU time per frame (timestamp queries) and pipeline statistics
 	double gpuMs = 0.0;	///< sum over the frames read back
 	double gpuMaxMs = 0.0;
