@@ -1492,6 +1492,51 @@ Int parseRemasterD3D11NoTearing(char *args[], int num)
 	return 1;
 }
 
+// G46 testing aids: the native renderer's swap chain (buffer count, windowed swap effect, where the frame latency wait is)
+Int parseRemasterD3D11SwapBuffers(char *args[], int num)
+{
+	if (num > 1)
+	{
+		const Int n = atoi(args[1]);
+		TheWritableGlobalData->m_remasterD3D11SwapBuffers = (n < 0) ? 0 : (n > 16 ? 16 : n);
+	}
+	return 2;
+}
+
+Int parseRemasterD3D11SwapModel(char *args[], int num)
+{
+	if (num > 1)
+	{
+		AsciiString model = args[1];
+		model.toLower();
+		if (model == "flip")
+			TheWritableGlobalData->m_remasterD3D11SwapModel = 1;
+		else if (model == "copy" || model == "discard")
+			TheWritableGlobalData->m_remasterD3D11SwapModel = 2;
+		else if (model == "sequential")
+			TheWritableGlobalData->m_remasterD3D11SwapModel = 3;
+		else
+			TheWritableGlobalData->m_remasterD3D11SwapModel = 0;
+	}
+	return 2;
+}
+
+Int parseRemasterD3D11LatencyWaitAtBeginScene(char *args[], int num)
+{
+	TheWritableGlobalData->m_remasterD3D11LatencyWaitAtBeginScene = TRUE;
+	return 1;
+}
+
+Int parseRemasterD3D11ProfileSlowMs(char *args[], int num)
+{
+	if (num > 1)
+	{
+		const Real ms = (Real)atof(args[1]);
+		TheWritableGlobalData->m_remasterD3D11ProfileSlowMs = ms > 0.0f ? ms : 0.0f;
+	}
+	return 2;
+}
+
 // -d3d11Warp / -d3d11Adapter <n>: the GPU the native renderer draws on (testing aids; default: the high-performance GPU)
 Int parseRemasterD3D11Warp(char *args[], int num)
 {
@@ -1649,6 +1694,10 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-d3d11Profile", parseRemasterD3D11Profile },
 	{ "-d3d11FrameLatency", parseRemasterD3D11FrameLatency },
 	{ "-d3d11NoTearing", parseRemasterD3D11NoTearing },
+	{ "-d3d11SwapBuffers", parseRemasterD3D11SwapBuffers },
+	{ "-d3d11SwapModel", parseRemasterD3D11SwapModel },
+	{ "-d3d11LatencyWaitAtBeginScene", parseRemasterD3D11LatencyWaitAtBeginScene },
+	{ "-d3d11ProfileSlowMs", parseRemasterD3D11ProfileSlowMs },
 	{ "-d3d11ForceFail", parseRemasterD3D11ForceFail },
 	{ "-d3d11ForceDeviceLost", parseRemasterD3D11ForceDeviceLost },
 	{ "-d3d11Warp", parseRemasterD3D11Warp },

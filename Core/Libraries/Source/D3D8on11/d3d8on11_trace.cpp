@@ -380,6 +380,10 @@ void D3D8on11_Configure(const D3D8on11Config& config)
 	s_config.warp = config.warp;
 	s_config.adapterIndex = config.adapterIndex;
 	s_config.vsync = config.vsync;
+	s_config.swapBuffers = config.swapBuffers;
+	s_config.swapModel = config.swapModel;
+	s_config.latencyWaitAtBeginScene = config.latencyWaitAtBeginScene;
+	s_config.profileSlowMs = config.profileSlowMs;
 	if (!s_config.traceFile.empty() && !s_trace)
 		s_trace = new TraceData;
 }

@@ -306,6 +306,7 @@ private:
 	HRESULT CreateSizeDependent();
 	void ReleaseSizeDependent();
 	void ChoosePresentMode();
+	void WaitFrameLatency();	///< waits on the frame latency object (after Present, or at BeginScene with -d3d11LatencyWaitAtBeginScene)
 	void PlaceFullscreenWindow();	///< M10: fullscreen window geometry as D3D8's exclusive mode gives it
 	void TrackFullscreenFocus();	///< M10: minimise the fullscreen window when it loses the focus, as D3D8's exclusive mode does
 	bool ApplyGamma(ID3D11Texture2D* frame);	///< M10: the frame into the swap chain through the D3D8 gamma ramp
@@ -343,6 +344,9 @@ private:
 	UINT m_presentFlags = 0;	///< IDXGISwapChain::Present Flags (DXGI_PRESENT_ALLOW_TEARING or 0)
 	HANDLE m_frameLatencyWait = nullptr;	///< IDXGISwapChain2::GetFrameLatencyWaitableObject (owned)
 	UINT m_frameLatency = 1;
+	DXGI_SWAP_EFFECT m_swapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;	///< the swap chain's effect (G46: copy model in a window, see CreateSwapChain)
+	UINT m_swapBufferCount = 0;	///< the swap chain's buffer count
+	bool m_latencyWaitPending = false;	///< -d3d11LatencyWaitAtBeginScene: Present left the frame latency wait to the next BeginScene
 	unsigned long long m_frameWaitTimeouts = 0;
 	unsigned long long m_occludedPresents = 0;
 	// Device loss (R8, see TestCooperativeLevel)

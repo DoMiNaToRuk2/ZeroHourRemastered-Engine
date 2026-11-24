@@ -43,6 +43,10 @@ struct D3D8on11Config
 	bool warp;	///< d3d11native: render on WARP (-d3d11Warp, testing aid for a non-NVIDIA device)
 	int adapterIndex;	///< d3d11native: render on this DXGI adapter (-d3d11Adapter n); -1 = the high-performance GPU (IDXGIFactory6)
 	bool vsync;	///< d3d11native: present on the vertical blank (Options.ini RemasterVSync); off = what this PC's D3D8 does (G26)
+	int swapBuffers;	///< d3d11native: swap-chain buffer count (-d3d11SwapBuffers n, testing aid); 0 = default
+	int swapModel;	///< d3d11native: windowed swap effect (-d3d11SwapModel, testing aid): 0 = default, 1 = flip, 2 = copy DISCARD, 3 = copy SEQUENTIAL
+	bool latencyWaitAtBeginScene;	///< d3d11native: wait on the frame latency object at the next BeginScene, not after Present (testing aid)
+	double profileSlowMs;	///< d3d11native: -d3d11Profile's slow-frame threshold in ms (-d3d11ProfileSlowMs); 0 = 8 ms
 };
 
 /// Must be called before one of the create functions. The strings are copied.

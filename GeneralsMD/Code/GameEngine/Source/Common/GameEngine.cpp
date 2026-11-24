@@ -1024,6 +1024,23 @@ static void remasterPauseCentre(Coord3D& centre, Real& height)
 	}
 }
 
+// 0 Hour Remastered testing aid (M10b, G46): with -remasterFrameLog and -d3d11Profile, the time of the client update
+// (render and present) and of the logic step of every frame, written next to the frame times as <log>.parts. Timing only.
+static Bool s_remasterFramePartsChecked = FALSE;
+static Bool s_remasterFrameParts = FALSE;
+static LONGLONG s_remasterClientTicks = 0;
+static LONGLONG s_remasterLogicTicks = 0;
+
+static Bool remasterFramePartsOn()
+{
+	if (!s_remasterFramePartsChecked)
+	{
+		s_remasterFramePartsChecked = TRUE;
+		s_remasterFrameParts = !TheGlobalData->m_remasterFrameLogFile.isEmpty() && !TheGlobalData->m_remasterD3D11ProfileFile.isEmpty();
+	}
+	return s_remasterFrameParts;
+}
+
 /// -----------------------------------------------------------------------------------------------
 DECLARE_PERF_TIMER(GameEngine_update)
 
@@ -1056,7 +1073,18 @@ void GameEngine::update()
 			/// @todo Move audio init, update, etc, into GameClient update
 
 			TheAudio->UPDATE();
-			TheGameClient->UPDATE();
+			if (remasterFramePartsOn())
+			{
+				LARGE_INTEGER a, b;
+				QueryPerformanceCounter(&a);
+				TheGameClient->UPDATE();
+				QueryPerformanceCounter(&b);
+				s_remasterClientTicks = b.QuadPart - a.QuadPart;
+			}
+			else
+			{
+				TheGameClient->UPDATE();
+			}
 			TheMessageStream->propagateMessages();
 
             if (TheNetwork != nullptr)
@@ -1107,9 +1135,21 @@ void GameEngine::update()
 
 		// TheSuperHackers @info Ignores frozen time because the script engine needs updating in the logic update regardless.
 		const Bool canUpdateLogic = canUpdateGameLogic(FramePacer::IgnoreFrozenTime);
+		s_remasterLogicTicks = 0;
 		if (canUpdateLogic)
 		{
-			TheGameLogic->UPDATE();
+			if (remasterFramePartsOn())
+			{
+				LARGE_INTEGER a, b;
+				QueryPerformanceCounter(&a);
+				TheGameLogic->UPDATE();
+				QueryPerformanceCounter(&b);
+				s_remasterLogicTicks = b.QuadPart - a.QuadPart;
+			}
+			else
+			{
+				TheGameLogic->UPDATE();
+			}
 
 			if (!TheFramePacer->isTimeFrozen())
 			{
@@ -1261,6 +1301,27 @@ static void writeRemasterFrameLog()
 		const double us = (double)(now.QuadPart - s_previous.QuadPart) * 1000000.0 / (double)s_freq.QuadPart;
 		fprintf(s_times, "%u\n", (unsigned)(us + 0.5));
 		++s_timesWritten;
+		// -remasterFrameLog with -d3d11Profile: "<frame us> <client update us> <logic step us>" per frame (G46 testing aid)
+		static FILE* s_parts = nullptr;
+		static Bool s_partsTried = FALSE;
+		if (!s_partsTried)
+		{
+			s_partsTried = TRUE;
+			if (remasterFramePartsOn())
+			{
+				AsciiString partsName = TheGlobalData->m_remasterFrameLogFile;
+				partsName.concat(".parts");
+				s_parts = fopen(partsName.str(), "w");
+				if (s_parts != nullptr)
+					setvbuf(s_parts, nullptr, _IOFBF, 1 << 16);
+			}
+		}
+		if (s_parts != nullptr)
+		{
+			const double toUs = 1000000.0 / (double)s_freq.QuadPart;
+			fprintf(s_parts, "%u %u %u\n", (unsigned)(us + 0.5), (unsigned)((double)s_remasterClientTicks * toUs + 0.5),
+				(unsigned)((double)s_remasterLogicTicks * toUs + 0.5));
+		}
 	}
 	s_previous = now;
 

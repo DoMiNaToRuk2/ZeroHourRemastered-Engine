@@ -49,6 +49,10 @@ struct Config
 	bool warp = false;	///< -d3d11Warp: render on the WARP software rasteriser (testing aid for a non-NVIDIA device)
 	int adapterIndex = -1;	///< -d3d11Adapter <n>: render on DXGI adapter n (IDXGIFactory1::EnumAdapters1 order); -1 = the high-performance GPU
 	bool vsync = false;	///< RemasterVSync / -remasterVSync: present on the vertical blank (G26, G27)
+	int swapBuffers = 0;	///< -d3d11SwapBuffers <n>: swap-chain buffers (0 = default)
+	int swapModel = 0;	///< -d3d11SwapModel flip|copy|sequential: the windowed swap effect (0 = default)
+	bool latencyWaitAtBeginScene = false;	///< -d3d11LatencyWaitAtBeginScene: the frame latency wait moves to the next BeginScene
+	double profileSlowMs = 0.0;	///< -d3d11ProfileSlowMs <ms>: -d3d11Profile's slow-frame threshold (0 = 8 ms)
 };
 
 Config& GetConfig();

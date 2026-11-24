@@ -168,21 +168,49 @@ HRESULT NativeDevice8::CreateSwapChain()
 	// composed until its next composition; with two, a frame whose copy needed that buffer waited for DWM, and when another
 	// program loaded the GPU (DWM's composition waits for the GPU too) such waits stretched frames to 20-70 ms (1% low 52
 	// FPS at smooth 144 against DX8's 102). Three keep a free buffer.
-	sd.BufferCount = 3;
+	// G46 testing aids: -d3d11SwapBuffers n sets the count, -d3d11SwapModel copy|sequential makes a window use a
+	// copy-model swap chain (the blit D3D8's windowed present does); fullscreen always flips.
+	const int model = GetConfig().swapModel;
+	m_swapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+	if (m_pp.Windowed && model == 2)
+		m_swapEffect = DXGI_SWAP_EFFECT_DISCARD;
+	else if (m_pp.Windowed && model == 3)
+		m_swapEffect = DXGI_SWAP_EFFECT_SEQUENTIAL;
+	const bool flipModel = (m_swapEffect == DXGI_SWAP_EFFECT_FLIP_DISCARD);
+	UINT buffers = flipModel ? 3 : 1;
+	if (GetConfig().swapBuffers > 0)
+		buffers = (UINT)GetConfig().swapBuffers;
+	if (flipModel && buffers < 2)
+		buffers = 2;
+	if (buffers > DXGI_MAX_SWAP_CHAIN_BUFFERS)
+		buffers = DXGI_MAX_SWAP_CHAIN_BUFFERS;
+	m_swapBufferCount = buffers;
+	sd.BufferCount = buffers;
 	sd.Scaling = DXGI_SCALING_STRETCH;
-	sd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+	sd.SwapEffect = m_swapEffect;
 	sd.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
 	// G25: ALLOW_TEARING lets a present skip the refresh (SyncInterval 0), which D3D8's windowed presents always do.
 	// The waitable object bounds the queued frames, so input lag stays at or below D3D8's (ChoosePresentMode).
+	// The copy model never waits for the refresh with SyncInterval 0 and takes no tearing flag.
 	m_swapChainFlags = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
-	if (m_parent->TearingSupported())
+	if (flipModel && m_parent->TearingSupported())
 		m_swapChainFlags |= DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
 	sd.Flags = m_swapChainFlags;
 	HRESULT hr = DXGI_ERROR_UNSUPPORTED;
 	if (ForceFail("swapchain"))
 		Log("D3D8on11: -d3d11ForceFail swapchain: CreateSwapChainForHwnd is not called and treated as failed");
 	else
+	{
 		hr = factory2->CreateSwapChainForHwnd(m_device, m_deviceWindow, &sd, nullptr, nullptr, &m_swapChain);
+		if (FAILED(hr) && !flipModel)
+		{
+			// The waitable object may need the flip model; the copy model then bounds its queue through IDXGIDevice1.
+			Log("D3D8on11: copy-model swap chain with a frame latency waitable object failed (hr 0x%08lX); trying without", (unsigned long)hr);
+			m_swapChainFlags = 0;
+			sd.Flags = 0;
+			hr = factory2->CreateSwapChainForHwnd(m_device, m_deviceWindow, &sd, nullptr, nullptr, &m_swapChain);
+		}
+	}
 	if (SUCCEEDED(hr))
 		factory2->MakeWindowAssociation(m_deviceWindow, DXGI_MWA_NO_ALT_ENTER | DXGI_MWA_NO_WINDOW_CHANGES);
 	factory2->Release();
@@ -199,14 +227,25 @@ HRESULT NativeDevice8::CreateSwapChain()
 	if (m_frameLatency > DXGI_MAX_SWAP_CHAIN_BUFFERS)
 		m_frameLatency = DXGI_MAX_SWAP_CHAIN_BUFFERS;
 	IDXGISwapChain2* swapChain2 = nullptr;
-	if (SUCCEEDED(m_swapChain->QueryInterface(__uuidof(IDXGISwapChain2), (void**)&swapChain2)))
+	if ((m_swapChainFlags & DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT)
+		&& SUCCEEDED(m_swapChain->QueryInterface(__uuidof(IDXGISwapChain2), (void**)&swapChain2)))
 	{
 		swapChain2->SetMaximumFrameLatency(m_frameLatency);
 		m_frameLatencyWait = swapChain2->GetFrameLatencyWaitableObject();
 		swapChain2->Release();
 	}
 	if (!m_frameLatencyWait)
-		Log("D3D8on11: no frame latency waitable object; the frame queue is left to DXGI");
+	{
+		IDXGIDevice1* dxgiDevice1 = nullptr;
+		if (SUCCEEDED(m_device->QueryInterface(__uuidof(IDXGIDevice1), (void**)&dxgiDevice1)))
+		{
+			dxgiDevice1->SetMaximumFrameLatency(m_frameLatency);
+			dxgiDevice1->Release();
+		}
+		Log("D3D8on11: no frame latency waitable object; the queue is bounded by IDXGIDevice1::SetMaximumFrameLatency(%u)", m_frameLatency);
+	}
+	Log("D3D8on11: swap chain: %s, %u buffers, flags 0x%X", flipModel ? "flip model (FLIP_DISCARD)"
+		: (m_swapEffect == DXGI_SWAP_EFFECT_SEQUENTIAL ? "copy model (SEQUENTIAL)" : "copy model (DISCARD)"), m_swapBufferCount, m_swapChainFlags);
 	return D3D_OK;
 }
 
@@ -779,11 +818,33 @@ HRESULT NativeDevice8::Reset(D3DPRESENT_PARAMETERS* pPresentationParameters)
 	m_context->ClearState();
 	m_context->Flush();
 	InvalidateBoundState();
-	HRESULT hr = m_swapChain->ResizeBuffers(0, m_pp.BackBufferWidth, m_pp.BackBufferHeight, DXGI_FORMAT_UNKNOWN, m_swapChainFlags);
-	if (FAILED(hr))
+	HRESULT hr;
+	const int model = GetConfig().swapModel;
+	const bool wantCopy = m_pp.Windowed && (model == 2 || model == 3);
+	if (wantCopy != (m_swapEffect != DXGI_SWAP_EFFECT_FLIP_DISCARD))
 	{
-		Log("D3D8on11: ResizeBuffers failed (hr 0x%08lX)", (unsigned long)hr);
-		return D3DERR_INVALIDCALL;
+		// -d3d11SwapModel copy|sequential: windowed and fullscreen use different swap effects, which ResizeBuffers cannot
+		// change, so the swap chain is made again (the old one must be gone before another is made for the window).
+		m_latencyWaitPending = false;
+		if (m_frameLatencyWait)
+		{
+			CloseHandle(m_frameLatencyWait);
+			m_frameLatencyWait = nullptr;
+		}
+		SafeRelease(m_swapChain);
+		m_context->Flush();
+		hr = CreateSwapChain();
+		if (FAILED(hr))
+			return D3DERR_INVALIDCALL;
+	}
+	else
+	{
+		hr = m_swapChain->ResizeBuffers(0, m_pp.BackBufferWidth, m_pp.BackBufferHeight, DXGI_FORMAT_UNKNOWN, m_swapChainFlags);
+		if (FAILED(hr))
+		{
+			Log("D3D8on11: ResizeBuffers failed (hr 0x%08lX)", (unsigned long)hr);
+			return D3DERR_INVALIDCALL;
+		}
 	}
 	m_backBuffer->Resize(m_pp.BackBufferWidth, m_pp.BackBufferHeight, m_pp.MultiSampleType);
 	if (m_autoDepth)
@@ -1141,7 +1202,9 @@ void NativeDevice8::NoteProfileFrame()
 	if (m_profile.frameStart.QuadPart)
 	{
 		const double frameMs = (double)(now.QuadPart - m_profile.frameStart.QuadPart) * toMs;
-		if (frameMs >= 8.0)
+		// -d3d11ProfileSlowMs: a lower threshold shows the 1-1.5 ms tail frames of uncapped runs (G46)
+		const double slowMs = GetConfig().profileSlowMs > 0.0 ? GetConfig().profileSlowMs : 8.0;
+		if (frameMs >= slowMs)
 		{
 			char buf[96];
 			snprintf(buf, sizeof(buf), "%llu,%.3f,%llu", m_presents, frameMs, m_draws - m_profile.frameDraws0);
@@ -1296,12 +1359,11 @@ HRESULT NativeDevice8::Present(CONST RECT* pSourceRect, CONST RECT* pDestRect, H
 		// Before the game reads input and builds the next frame: at most m_frameLatency presented frames may still be
 		// queued. The waitable object starts with that many slots and gets one back per frame DXGI retires; waiting after
 		// each present (not before the first frame) keeps one frame of CPU/GPU overlap.
-		ProfileScope prof(m_profile, PROF_PRESENT_WAIT);
-		if (WaitForSingleObjectEx(m_frameLatencyWait, 1000, TRUE) == WAIT_TIMEOUT)
-		{
-			++m_frameWaitTimeouts;
-			LogOnce("present.wait.timeout", "the frame latency waitable object was not signalled within 1 s (counted in the release summary)");
-		}
+		// -d3d11LatencyWaitAtBeginScene (G46 testing aid) moves the wait to the next frame's first BeginScene.
+		if (GetConfig().latencyWaitAtBeginScene)
+			m_latencyWaitPending = true;
+		else
+			WaitFrameLatency();
 	}
 	if (m_profile.enabled)
 	{
@@ -1582,7 +1644,23 @@ HRESULT NativeDevice8::BeginScene()
 	TraceCall(M_Dev_BeginScene);
 	if (m_profile.enabled && m_profile.sceneStart.QuadPart == 0)
 		QueryPerformanceCounter(&m_profile.sceneStart);
+	if (m_latencyWaitPending)
+	{
+		m_latencyWaitPending = false;
+		if (m_frameLatencyWait && !m_lost)
+			WaitFrameLatency();
+	}
 	return D3D_OK;
+}
+
+void NativeDevice8::WaitFrameLatency()
+{
+	ProfileScope prof(m_profile, PROF_PRESENT_WAIT);
+	if (WaitForSingleObjectEx(m_frameLatencyWait, 1000, TRUE) == WAIT_TIMEOUT)
+	{
+		++m_frameWaitTimeouts;
+		LogOnce("present.wait.timeout", "the frame latency waitable object was not signalled within 1 s (counted in the release summary)");
+	}
 }
 
 HRESULT NativeDevice8::EndScene()

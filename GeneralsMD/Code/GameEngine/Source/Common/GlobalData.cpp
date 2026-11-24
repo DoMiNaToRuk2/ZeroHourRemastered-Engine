@@ -1018,6 +1018,10 @@ GlobalData::GlobalData()
 	m_remasterD3D11Debug = FALSE;
 	m_remasterD3D11FrameLatency = 0;
 	m_remasterD3D11NoTearing = FALSE;
+	m_remasterD3D11SwapBuffers = 0;
+	m_remasterD3D11SwapModel = 0;
+	m_remasterD3D11LatencyWaitAtBeginScene = FALSE;
+	m_remasterD3D11ProfileSlowMs = 0.0f;
 	m_remasterD3D11ForceFail.clear();
 	m_remasterD3D11ForceDeviceLost = 0;
 	m_remasterD3D11Warp = FALSE;

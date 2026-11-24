@@ -506,6 +506,10 @@ static void applyRemasterRendererSelection()
 		config.warp = TheGlobalData->m_remasterD3D11Warp ? true : false;
 		config.adapterIndex = TheGlobalData->m_remasterD3D11Adapter;
 		config.vsync = TheGlobalData->m_remasterVSync ? true : false;
+		config.swapBuffers = TheGlobalData->m_remasterD3D11SwapBuffers;
+		config.swapModel = TheGlobalData->m_remasterD3D11SwapModel;
+		config.latencyWaitAtBeginScene = TheGlobalData->m_remasterD3D11LatencyWaitAtBeginScene ? true : false;
+		config.profileSlowMs = TheGlobalData->m_remasterD3D11ProfileSlowMs;
 		D3D8on11_Configure(config);
 		DX8Wrapper_Direct3DCreate8Override = D3D8on11_CreateNative;
 		DX8Wrapper_RendererError = D3D8on11_LastError;
