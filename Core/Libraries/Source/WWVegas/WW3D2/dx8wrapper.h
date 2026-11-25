@@ -83,6 +83,13 @@ extern DX8Wrapper_RendererErrorType DX8Wrapper_RendererError;	///< optional: why
 ** on in the same launch. The reason is kept here (empty when no fallback happened) for the game's log.
 */
 extern char DX8Wrapper_RendererFallbackReason[512];
+/*
+** 0 Hour Remastered (W1, renderer features): called with the device after every successful Create_Device (created = true)
+** and before Release_Device releases it (created = false). The game asks the device for the native renderer's extension
+** interface there, once per device; null = no hook. It must not change any device state.
+*/
+typedef void (*DX8Wrapper_DeviceHookType) (IDirect3DDevice8* device, bool created);
+extern DX8Wrapper_DeviceHookType DX8Wrapper_DeviceHook;
 
 const unsigned MAX_TEXTURE_STAGES=8;
 const unsigned MAX_VERTEX_STREAMS=2;

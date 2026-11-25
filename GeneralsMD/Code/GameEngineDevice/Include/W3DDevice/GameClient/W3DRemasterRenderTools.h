@@ -34,3 +34,42 @@ void W3DRemaster_SelfTestIfRequested();
 /// <dir>\f<frame>.png the first time the logic frame reaches each listed frame. Call right before
 /// the frame is presented.
 void W3DRemaster_CaptureFrameIfRequested();
+
+// ---------------------------------------------------------------------------------------------------
+// W1 (PLAN.md "Next phase", docs\DX11_DESIGN.md section 5.6): the native renderer's extension interface and the pass
+// markers. With DX8, dgVoodoo, the proxy or after the automatic DX8 fallback the device has no extension: every marker is
+// one test of a null pointer, and one release-log line says the renderer features are off.
+
+/// The passes, in the values of RemasterPass (D3D8on11Ext.h; checked there at compile time).
+enum W3DRemasterPass
+{
+	W3DREMASTER_PASS_WORLD = 0,	///< W3DDisplay::draw: drawViews() (the tactical view's 3D world, also the shell map)
+	W3DREMASTER_PASS_TERRAIN,	///< RTS3DScene::Customized_Render: the height map
+	W3DREMASTER_PASS_OPAQUE,	///< RTS3DScene::Flush: shadow decals, opaque meshes, occluded objects, trees, stencil shadows
+	W3DREMASTER_PASS_WATER,	///< RTS3DScene::Flush: the static sort lists (water)
+	W3DREMASTER_PASS_TRANSLUCENT,	///< RTS3DScene::Flush: translucent meshes without per-polygon sorting
+	W3DREMASTER_PASS_PARTICLES,	///< RTS3DScene::Flush: particles, heat-haze smudges, the sorted translucent polygons
+};
+
+/// Installed as DX8Wrapper_DeviceHook by W3DDisplay::init: asks each new device once for the extension and writes the
+/// "Renderer features:" line to the release log.
+void W3DRemaster_InstallDeviceHook();
+
+/// Begin (true) or end (false) a pass; nothing at all without the extension.
+void W3DRemaster_MarkPass(W3DRemasterPass pass, bool begin);
+
+/// true when the device is the native renderer (the extension is there).
+bool W3DRemaster_HasRendererExtension();
+
+/// Begins a pass for the lifetime of the object.
+class W3DRemasterPassScope
+{
+public:
+	explicit W3DRemasterPassScope(W3DRemasterPass pass) : m_pass(pass) { W3DRemaster_MarkPass(pass, true); }
+	~W3DRemasterPassScope() { W3DRemaster_MarkPass(m_pass, false); }
+
+private:
+	W3DRemasterPassScope(const W3DRemasterPassScope&);
+	W3DRemasterPassScope& operator=(const W3DRemasterPassScope&);
+	W3DRemasterPass m_pass;
+};

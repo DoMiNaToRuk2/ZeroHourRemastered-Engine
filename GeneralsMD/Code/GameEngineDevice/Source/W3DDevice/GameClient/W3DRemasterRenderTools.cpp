@@ -31,7 +31,9 @@
 #include <stb_image_write.h>
 #if RTS_REMASTER_D3D11
 #include "D3D8on11.h"
+#include "D3D8on11Ext.h"
 #endif
+#include "GameNetwork/GeneralsOnline/NGMP_include.h"	// NetworkLog, the release log (W1's "Renderer features:" line)
 
 #include <stdio.h>
 #include <algorithm>
@@ -428,4 +430,66 @@ void W3DRemaster_CaptureFrameIfRequested()
 
 	while (s_captureNext < s_captureFrames.size() && s_captureFrames[s_captureNext] <= frame)
 		++s_captureNext;
+}
+
+// ---------------------------------------------------------------------------------------------------
+// W1: the native renderer's extension interface and the pass markers (see W3DRemasterRenderTools.h)
+
+#if RTS_REMASTER_D3D11
+static_assert((int)W3DREMASTER_PASS_WORLD == (int)REMASTER_PASS_WORLD && (int)W3DREMASTER_PASS_TERRAIN == (int)REMASTER_PASS_TERRAIN
+	&& (int)W3DREMASTER_PASS_OPAQUE == (int)REMASTER_PASS_OPAQUE && (int)W3DREMASTER_PASS_WATER == (int)REMASTER_PASS_WATER
+	&& (int)W3DREMASTER_PASS_TRANSLUCENT == (int)REMASTER_PASS_TRANSLUCENT && (int)W3DREMASTER_PASS_PARTICLES == (int)REMASTER_PASS_PARTICLES
+	&& (int)REMASTER_PASS_COUNT == 6, "W3DRemasterPass must match RemasterPass (D3D8on11Ext.h)");
+
+/// The extension of the current device, or null (DX8, dgVoodoo, the proxy, the automatic fallback, no device).
+static IRemasterD3D11Ext* s_rendererExt = nullptr;
+#endif
+
+static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
+{
+#if RTS_REMASTER_D3D11
+	if (!created)
+	{
+		s_rendererExt = nullptr;
+		return;
+	}
+	void* p = nullptr;
+	const HRESULT hr = device ? device->QueryInterface(IID_IRemasterD3D11Ext, &p) : E_POINTER;
+	s_rendererExt = SUCCEEDED(hr) ? static_cast<IRemasterD3D11Ext*>(p) : nullptr;
+	if (s_rendererExt)
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: the native renderer's extension is available (version %u); every feature is off by default",
+			s_rendererExt->Version());
+	else
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: off, this renderer has no extension interface (QueryInterface hr 0x%08lX)",
+			(unsigned long)hr);
+#else
+	(void)device;
+	if (created)
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: off, this build has no native renderer");
+#endif
+}
+
+void W3DRemaster_InstallDeviceHook()
+{
+	DX8Wrapper_DeviceHook = W3DRemaster_DeviceHook;
+}
+
+void W3DRemaster_MarkPass(W3DRemasterPass pass, bool begin)
+{
+#if RTS_REMASTER_D3D11
+	if (s_rendererExt)
+		s_rendererExt->MarkPass((RemasterPass)pass, begin ? TRUE : FALSE);
+#else
+	(void)pass;
+	(void)begin;
+#endif
+}
+
+bool W3DRemaster_HasRendererExtension()
+{
+#if RTS_REMASTER_D3D11
+	return s_rendererExt != nullptr;
+#else
+	return false;
+#endif
 }

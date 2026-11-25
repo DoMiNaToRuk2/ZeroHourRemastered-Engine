@@ -188,6 +188,7 @@ char DX8Wrapper_D3D8Library[MAX_PATH] = "";
 DX8Wrapper_Direct3DCreate8Type DX8Wrapper_Direct3DCreate8Override = nullptr;
 DX8Wrapper_RendererErrorType DX8Wrapper_RendererError = nullptr;
 char DX8Wrapper_RendererFallbackReason[512] = "";
+DX8Wrapper_DeviceHookType DX8Wrapper_DeviceHook = nullptr;	// W1, see dx8wrapper.h
 static HRESULT LastCreateDeviceResult = D3D_OK;
 
 // 0 Hour Remastered: load a d3d8.dll by path. A relative path is relative to the exe folder.
@@ -741,6 +742,9 @@ bool DX8Wrapper::Create_Device()
 	** Initialize all subsystems
 	*/
 	Do_Onetime_Device_Dependent_Inits();
+	// 0 Hour Remastered (W1): the game asks the new device for the native renderer's extension (no device state changes)
+	if (DX8Wrapper_DeviceHook)
+		DX8Wrapper_DeviceHook(D3DDevice, true);
 	return true;
 }
 
@@ -822,6 +826,9 @@ bool DX8Wrapper::Reset_Device(bool reload_assets)
 void DX8Wrapper::Release_Device()
 {
 	if (D3DDevice) {
+		// 0 Hour Remastered (W1): the game forgets the device's extension before the device goes
+		if (DX8Wrapper_DeviceHook)
+			DX8Wrapper_DeviceHook(D3DDevice, false);
 
 		for (int a = 0;a < MAX_TEXTURE_STAGES;++a)
 		{	//release references to any textures that were used in last rendering call

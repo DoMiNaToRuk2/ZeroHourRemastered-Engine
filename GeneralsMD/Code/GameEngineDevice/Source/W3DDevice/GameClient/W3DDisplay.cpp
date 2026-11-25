@@ -1013,6 +1013,8 @@ void W3DDisplay::init()
 		}
 
 		applyRemasterRendererSelection();
+		// 0 Hour Remastered (W1): each new device is asked once for the native renderer's extension (pass markers)
+		W3DRemaster_InstallDeviceHook();
 
 		if (WW3D::Init( ApplicationHWnd ) != WW3D_ERROR_OK)
 			throw ERROR_INVALID_D3D;	//failed to initialize.  User probably doesn't have DX 8.1
@@ -2287,7 +2289,10 @@ AGAIN:
 					Debug_Statistics::Record_DX8_Polys_And_Vertices(numRenderTargetPolygons,numRenderTargetVertices,ShaderClass::_PresetOpaqueShader);
 
 				// draw all views of the world
+				// 0 Hour Remastered (W1): the World pass marker for the native renderer (nothing without its extension)
+				W3DRemaster_MarkPass(W3DREMASTER_PASS_WORLD, true);
 				drawViews();
+				W3DRemaster_MarkPass(W3DREMASTER_PASS_WORLD, false);
 
 				// draw the user interface
 				TheInGameUI->DRAW();

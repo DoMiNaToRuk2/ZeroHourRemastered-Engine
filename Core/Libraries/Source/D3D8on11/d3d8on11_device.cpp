@@ -119,6 +119,7 @@ NativeDevice8::~NativeDevice8()
 		m_focusMinimizes, m_modeChanges);
 	Log("D3D8on11: presents: %s", buf);
 	TraceNote("device", "presents", buf);
+	LogPassSummary();	// W1
 	if (m_profile.enabled && m_context)
 	{
 		EndGpuFrame();
@@ -301,6 +302,7 @@ HRESULT NativeDevice8::Init(ID3D11Device* device, ID3D11DeviceContext* context, 
 	ApplyFullscreenMode();
 	PlaceFullscreenWindow();
 	m_profile.enabled = !GetConfig().profileFile.empty();
+	m_passLog = !GetConfig().logFile.empty();	// W1: the pass sequence goes into the -d3d8trace log
 	ChoosePresentMode();
 
 	m_backBuffer = new Surface8(this, static_cast<IDirect3DDevice8*>(this), m_pp.BackBufferWidth, m_pp.BackBufferHeight,
@@ -649,6 +651,13 @@ HRESULT NativeDevice8::QueryInterface(REFIID riid, void** ppvObj)
 	if (riid == IID_D3D8on11SelfTestAccess)
 	{
 		*ppvObj = static_cast<SelfTestAccess*>(this);	// not reference counted, see d3d8on11_selftest.h
+		return S_OK;
+	}
+	if (riid == IID_IRemasterD3D11Ext)
+	{
+		// W1: the private extension interface (D3D8on11Ext.h); not reference counted, valid while this device lives
+		*ppvObj = static_cast<IRemasterD3D11Ext*>(this);
+		++m_extQueries;
 		return S_OK;
 	}
 	*ppvObj = nullptr;
@@ -1479,6 +1488,7 @@ void NativeDevice8::ReleaseTexturePool()
 HRESULT NativeDevice8::Present(CONST RECT* pSourceRect, CONST RECT* pDestRect, HWND hDestWindowOverride, CONST RGNDATA* pDirtyRegion)
 {
 	TraceCall(M_Dev_Present);
+	NotePassFrame();	// W1: a present ends the frame's pass sequence
 	if (m_lost)
 	{
 		// Nothing is shown until the game has called Reset (TestCooperativeLevel says D3DERR_DEVICENOTRESET).

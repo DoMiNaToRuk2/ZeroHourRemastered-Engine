@@ -56,6 +56,9 @@ public:
 
 	/// Resource counters (ResourceStats) as one line.
 	virtual std::string StatsLine() = 0;
+
+	/// W1: turns the pass-sequence log off while the self-test times the pass markers (on again with true).
+	virtual void SetPassLogging(bool on) = 0;
 };
 
 /// One line of the draw self-test report (d3d8on11_selftest_draw.cpp, milestone M5).

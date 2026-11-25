@@ -21,6 +21,7 @@
 #pragma once
 
 #include "d3d8on11_native.h"
+#include "D3D8on11Ext.h"
 #include "d3d8on11_profile.h"
 #include "d3d8on11_selftest.h"
 #include "d3d8on11_trace.h"
@@ -43,7 +44,7 @@ struct LegacyEntry
 	bool clampConstants;	///< pixel shaders: ps.1.x clamps c0..c7 to [-1, 1] (measured on D3D8, M8 / G21)
 };
 
-class NativeDevice8 final : public IDirect3DDevice8, public SelfTestAccess
+class NativeDevice8 final : public IDirect3DDevice8, public SelfTestAccess, public IRemasterD3D11Ext
 {
 public:
 	NativeDevice8(NativeDirect3D8* parent, UINT adapter, HWND focusWindow, DWORD behaviorFlags);
@@ -184,8 +185,25 @@ public:
 	std::string DescribeTexture(IDirect3DBaseTexture8* texture) override;
 	void DebugCounts(unsigned long long& errors, unsigned long long& warnings) override;
 	std::string StatsLine() override;
+	void SetPassLogging(bool on) override { m_passLogSuspended = !on; }
+
+	// W1: IRemasterD3D11Ext (D3D8on11Ext.h; d3d8on11_ext.cpp)
+	UINT STDMETHODCALLTYPE Version() override;
+	ID3D11Device* STDMETHODCALLTYPE GetDevice() override;
+	ID3D11DeviceContext* STDMETHODCALLTYPE GetContext() override;
+	void STDMETHODCALLTYPE MarkPass(RemasterPass pass, BOOL begin) override;
+	BOOL STDMETHODCALLTYPE GetPassState(RemasterPassState* state) override;
+	BOOL STDMETHODCALLTYPE SetPostSettings(const RemasterPostSettings* settings) override;
+	BOOL STDMETHODCALLTYPE BeginNativeDraw() override;
+	void STDMETHODCALLTYPE EndNativeDraw() override;
 
 private:
+	// W1: pass markers (d3d8on11_ext.cpp)
+	void NotePassFrame();	///< Present: closes the frame's pass sequence (counts, the -d3d8trace log line)
+	void NotePassTargetChange();	///< SetRenderTarget changed the colour target
+	void NotePassBackBufferRead();	///< a CopyRects or LockRect read of the back buffer
+	void NotePassEvent(const char* token);	///< appends to the frame's sequence (only while the log is on)
+	void LogPassSummary();	///< device release
 	// Drawing: fixed-function emulation and D3D11 state caches (d3d8on11_draw.cpp, milestone M4)
 	struct RingBuffer
 	{
@@ -554,6 +572,34 @@ private:
 	unsigned long long m_debugWarnings = 0;
 	std::set<int> m_unimplementedLogged;
 	std::map<int, unsigned long long> m_debugMessageCounts;	///< per D3D11 message ID
+
+	// W1: pass markers and the extension (d3d8on11_ext.cpp)
+	UINT m_passOpen = 0;	///< bit per RemasterPass begun and not yet ended
+	int m_passStack[REMASTER_PASS_COUNT] = {};	///< open passes, innermost last
+	int m_passDepth = 0;
+	bool m_passWorldOnBackBuffer = false;
+	UINT m_passWorldTargetChanges = 0;	///< this frame
+	UINT m_passWorldBackBufferReads = 0;	///< this frame
+	bool m_passLog = false;	///< -d3d8trace: the frame's pass sequence goes to the log
+	bool m_passLogSuspended = false;	///< self-test timing (SetPassLogging)
+	std::string m_passSeq;	///< this frame's sequence (log only)
+	std::string m_passSeqPrev;	///< the sequence of the frames since m_passSeqFirst
+	unsigned long long m_passSeqFirst = 0;	///< first present of the run of frames with m_passSeqPrev
+	unsigned long long m_passSeqLines = 0;	///< sequence lines written (capped)
+	unsigned long long m_passSeqChanges = 0;	///< frames whose sequence differed from the previous frame's
+	unsigned long long m_passBegins[REMASTER_PASS_COUNT] = {};
+	unsigned long long m_passFramesWithWorld = 0;
+	unsigned long long m_passFramesWorldToTexture = 0;	///< frames whose WORLD drew into a render-target texture at some point
+	unsigned long long m_passWorldTargetChangesTotal = 0;
+	unsigned long long m_passWorldBackBufferReadsTotal = 0;
+	unsigned long long m_passMismatches = 0;	///< an end without its begin, a begin of an open pass, passes left open at a present
+	unsigned long long m_passMarkerCalls = 0;
+	bool m_passWorldTextureThisFrame = false;
+	bool m_passWorldSeenThisFrame = false;
+	RemasterPostSettings m_postSettings = {};
+	bool m_nativeDrawActive = false;
+	unsigned long long m_nativeDraws = 0;	///< BeginNativeDraw / EndNativeDraw pairs
+	unsigned long long m_extQueries = 0;	///< QueryInterface(IID_IRemasterD3D11Ext)
 };
 
 } // namespace d3d8on11

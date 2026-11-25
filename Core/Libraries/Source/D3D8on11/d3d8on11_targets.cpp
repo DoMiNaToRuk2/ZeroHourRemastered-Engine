@@ -445,6 +445,7 @@ HRESULT NativeDevice8::SetRenderTarget(IDirect3DSurface8* pRenderTarget, IDirect
 		if (m_renderTarget && !deviceOwned(m_renderTarget))
 			m_renderTarget->Release();
 		m_renderTarget = rt;
+		NotePassTargetChange();	// W1
 	}
 	if (ds != m_depthStencil)
 	{
@@ -906,6 +907,8 @@ HRESULT NativeDevice8::CopyRects(IDirect3DSurface8* pSourceSurface, CONST RECT* 
 	Surface8* dst = static_cast<Surface8*>(pDestinationSurface);
 	if (!src || !dst)
 		return D3DERR_INVALIDCALL;
+	if (src == m_backBuffer)
+		NotePassBackBufferRead();	// W1: the heat haze's copy, the screenshot and capture reads
 	return CopyRectsImpl(src, pSourceRectsArray, cRects, dst, pDestPointsArray);
 }
 
@@ -1037,6 +1040,8 @@ HRESULT NativeDevice8::LockGpuSurface(Surface8* s, std::vector<unsigned char>& b
 	locked->pBits = bits.data() + (rect ? rect->top * pitch + rect->left * info.bytesPerPixel : 0);
 	++locks;
 	lockFlags = flags;
+	if (s == m_backBuffer)
+		NotePassBackBufferRead();	// W1
 	return D3D_OK;
 }
 

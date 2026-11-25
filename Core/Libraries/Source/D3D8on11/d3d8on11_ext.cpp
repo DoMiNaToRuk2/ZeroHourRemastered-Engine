@@ -1,0 +1,305 @@
+/*
+**	Command & Conquer Generals Zero Hour(tm)
+**	Copyright 2026 0 Hour Remastered contributors
+**
+**	This program is free software: you can redistribute it and/or modify
+**	it under the terms of the GNU General Public License as published by
+**	the Free Software Foundation, either version 3 of the License, or
+**	(at your option) any later version.
+**
+**	This program is distributed in the hope that it will be useful,
+**	but WITHOUT ANY WARRANTY; without even the implied warranty of
+**	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+**	GNU General Public License for more details.
+**
+**	You should have received a copy of the GNU General Public License
+**	along with this program.  If not, see <http://www.gnu.org/licenses/>.
+*/
+
+// D3D8on11 native renderer: the private extension interface IRemasterD3D11Ext and the pass markers (W1, D3D8on11Ext.h,
+// docs\DX11_DESIGN.md section 5.6).
+//
+// The markers only record: which passes are open, whether the world pass started on the back buffer, how often the
+// colour target changed and the back buffer was read inside it (a screen filter's render-to-texture, the heat haze's
+// CopyRects), and per frame counts. Nothing they do reaches the D3D11 context, so the picture is the same with or
+// without them. With -d3d8trace the log gets the pass sequence of every frame, one line per run of frames with the same
+// sequence ("passes, presents a-b"), and a summary at device release.
+
+#include "d3d8on11_device.h"
+#include "d3d8on11_trace.h"
+
+#include <stdio.h>
+#include <string.h>
+
+namespace d3d8on11
+{
+
+namespace
+{
+
+const char* const s_passNames[REMASTER_PASS_COUNT] = { "World", "Terrain", "Opaque", "Water", "Translucent", "Particles" };
+
+/// Sequence lines written to the log at most (each is one run of frames with the same sequence)
+const unsigned long long MAX_PASS_SEQUENCE_LINES = 5000;
+
+} // namespace
+
+// ---------------------------------------------------------------------------------------------------
+// IRemasterD3D11Ext
+
+UINT NativeDevice8::Version()
+{
+	return REMASTER_D3D11_EXT_VERSION;
+}
+
+ID3D11Device* NativeDevice8::GetDevice()
+{
+	return m_device;
+}
+
+ID3D11DeviceContext* NativeDevice8::GetContext()
+{
+	return m_context;
+}
+
+void NativeDevice8::MarkPass(RemasterPass pass, BOOL begin)
+{
+	ProfileScope prof(m_profile, PROF_PASS_MARK);
+	++m_passMarkerCalls;
+	if ((unsigned)pass >= (unsigned)REMASTER_PASS_COUNT)
+	{
+		++m_passMismatches;
+		LogOnce("pass.unknown", "MarkPass with an unknown pass %d (ignored)", (int)pass);
+		return;
+	}
+	const UINT bit = 1u << pass;
+	if (begin)
+	{
+		if (m_passOpen & bit)
+		{
+			++m_passMismatches;
+			LogOnce("pass.reopen", "MarkPass: %s begun while it is open (ignored; counted as a mismatch) at present %llu", s_passNames[pass], m_presents);
+			return;
+		}
+		m_passOpen |= bit;
+		m_passStack[m_passDepth++] = pass;	// each pass is open at most once, so the depth stays below REMASTER_PASS_COUNT
+		++m_passBegins[pass];
+		const bool onBackBuffer = m_renderTarget == m_backBuffer;
+		if (pass == REMASTER_PASS_WORLD)
+		{
+			m_passWorldOnBackBuffer = onBackBuffer;
+			m_passWorldSeenThisFrame = true;
+			if (!onBackBuffer)
+				m_passWorldTextureThisFrame = true;
+		}
+		else if (!(m_passOpen & (1u << REMASTER_PASS_WORLD)))
+		{
+			LogOnce("pass.outsideworld", "MarkPass: %s begun outside the World pass at present %llu (a scene drawn outside W3DDisplay::draw's views)",
+				s_passNames[pass], m_presents);
+		}
+		if (m_passLog && !m_passLogSuspended)
+		{
+			m_passSeq += s_passNames[pass];
+			m_passSeq += onBackBuffer ? "{ " : "{(texture) ";
+		}
+		return;
+	}
+	if (!(m_passOpen & bit))
+	{
+		++m_passMismatches;
+		LogOnce("pass.endwithoutbegin", "MarkPass: %s ended without being begun (ignored; counted as a mismatch) at present %llu", s_passNames[pass], m_presents);
+		return;
+	}
+	if (m_passStack[m_passDepth - 1] != (int)pass)
+	{
+		++m_passMismatches;
+		LogOnce("pass.nesting", "MarkPass: %s ended while %s, begun inside it, is still open (counted as a mismatch) at present %llu",
+			s_passNames[pass], s_passNames[m_passStack[m_passDepth - 1]], m_presents);
+	}
+	for (int i = 0; i < m_passDepth; ++i)
+	{
+		if (m_passStack[i] == (int)pass)
+		{
+			for (int j = i; j + 1 < m_passDepth; ++j)
+				m_passStack[j] = m_passStack[j + 1];
+			--m_passDepth;
+			break;
+		}
+	}
+	m_passOpen &= ~bit;
+	if (m_passLog && !m_passLogSuspended)
+		m_passSeq += "} ";
+}
+
+BOOL NativeDevice8::GetPassState(RemasterPassState* state)
+{
+	if (!state || state->size != sizeof(RemasterPassState))
+		return FALSE;
+	state->openPasses = m_passOpen;
+	state->innermost = m_passDepth > 0 ? m_passStack[m_passDepth - 1] : -1;
+	state->worldOnBackBuffer = (m_passOpen & (1u << REMASTER_PASS_WORLD)) && m_passWorldOnBackBuffer ? TRUE : FALSE;
+	state->targetIsBackBuffer = m_renderTarget == m_backBuffer ? TRUE : FALSE;
+	state->worldTargetChanges = m_passWorldTargetChanges;
+	state->worldBackBufferReads = m_passWorldBackBufferReads;
+	state->frame = m_presents;
+	return TRUE;
+}
+
+BOOL NativeDevice8::SetPostSettings(const RemasterPostSettings* settings)
+{
+	if (!settings || settings->size != sizeof(RemasterPostSettings))
+		return FALSE;
+	if (memcmp(settings, &m_postSettings, sizeof(RemasterPostSettings)) != 0)
+	{
+		// W1: stored only; no post-processing exists yet (F1 onwards), so nothing that is drawn changes.
+		Log("D3D8on11: post settings: postAA %u (stored; no post-processing pass exists yet)", settings->postAA);
+		m_postSettings = *settings;
+	}
+	return TRUE;
+}
+
+BOOL NativeDevice8::BeginNativeDraw()
+{
+	if (m_nativeDrawActive)
+	{
+		LogOnce("nativedraw.nested", "BeginNativeDraw inside another BeginNativeDraw is refused");
+		return FALSE;
+	}
+	if (m_lost || !m_drawReady || !m_context)
+		return FALSE;
+	m_nativeDrawActive = true;
+	// A D3D8 draw before EndNativeDraw (a caller error) then binds the renderer's whole state again too.
+	InvalidateBoundState();
+	return TRUE;
+}
+
+void NativeDevice8::EndNativeDraw()
+{
+	if (!m_nativeDrawActive)
+	{
+		LogOnce("nativedraw.endwithoutbegin", "EndNativeDraw without BeginNativeDraw (ignored)");
+		return;
+	}
+	m_nativeDrawActive = false;
+	++m_nativeDraws;
+	// The D3D8 draw path binds its state lazily and keeps what it bound in m_bound; after a native draw that cache no
+	// longer describes the context. Invalidating it makes the next D3D8 draw bind everything again (input layout, vertex
+	// defaults, constant buffers, shaders, topology, viewport, blend/depth/raster states, textures and samplers, targets).
+	// What the D3D8 path never sets is put back to the defaults it relies on: no texture bound outside its stages, no
+	// hull/domain/compute shader, no stream output, no scissor rectangles, no predicate.
+	ID3D11ShaderResourceView* nullViews[D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT] = {};
+	m_context->PSSetShaderResources(0, D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT, nullViews);
+	m_context->VSSetShaderResources(0, D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT, nullViews);
+	m_context->GSSetShaderResources(0, D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT, nullViews);
+	m_context->HSSetShader(nullptr, nullptr, 0);
+	m_context->DSSetShader(nullptr, nullptr, 0);
+	m_context->CSSetShader(nullptr, nullptr, 0);
+	m_context->SOSetTargets(0, nullptr, nullptr);
+	m_context->RSSetScissorRects(0, nullptr);
+	m_context->SetPredication(nullptr, FALSE);
+	m_context->OMSetRenderTargets(1, &m_targetRTV, m_targetDSV);
+	InvalidateBoundState();
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Pass bookkeeping
+
+void NativeDevice8::NotePassEvent(const char* token)
+{
+	if (m_passLog && !m_passLogSuspended)
+	{
+		m_passSeq += token;
+		m_passSeq += ' ';
+	}
+}
+
+void NativeDevice8::NotePassTargetChange()
+{
+	if (m_passOpen & (1u << REMASTER_PASS_WORLD))
+	{
+		++m_passWorldTargetChanges;
+		if (m_renderTarget != m_backBuffer)
+			m_passWorldTextureThisFrame = true;
+	}
+	if (m_passLog && !m_passLogSuspended)
+		NotePassEvent(m_renderTarget == m_backBuffer ? "target:backbuffer" : "target:texture");
+}
+
+void NativeDevice8::NotePassBackBufferRead()
+{
+	if (m_passOpen & (1u << REMASTER_PASS_WORLD))
+		++m_passWorldBackBufferReads;
+	if (m_passLog && !m_passLogSuspended)
+		NotePassEvent("backbuffer-read");
+}
+
+void NativeDevice8::NotePassFrame()
+{
+	if (m_passOpen)
+	{
+		++m_passMismatches;
+		char open[96] = "";
+		for (int i = 0; i < m_passDepth; ++i)
+		{
+			strncat(open, s_passNames[m_passStack[i]], sizeof(open) - strlen(open) - 2);
+			strncat(open, " ", sizeof(open) - strlen(open) - 1);
+		}
+		LogOnce("pass.openatpresent", "Present with passes still open (%s) at present %llu (closed; counted as a mismatch)", open, m_presents);
+		NotePassEvent("(open-at-present)");
+		m_passOpen = 0;
+		m_passDepth = 0;
+	}
+	if (m_passWorldSeenThisFrame)
+		++m_passFramesWithWorld;
+	if (m_passWorldTextureThisFrame)
+		++m_passFramesWorldToTexture;
+	m_passWorldTargetChangesTotal += m_passWorldTargetChanges;
+	m_passWorldBackBufferReadsTotal += m_passWorldBackBufferReads;
+	m_passWorldSeenThisFrame = false;
+	m_passWorldTextureThisFrame = false;
+	m_passWorldTargetChanges = 0;
+	m_passWorldBackBufferReads = 0;
+
+	if (!m_passLog || m_passLogSuspended)
+		return;
+	// One log line per run of frames with the same sequence, written when the run ends (and at device release), so the
+	// log gives the sequence of every frame without a line per frame.
+	if (m_passSeq.empty())
+		m_passSeq = "(no passes)";
+	if (m_presents == 0 || m_passSeq != m_passSeqPrev)
+	{
+		if (m_presents > m_passSeqFirst)	// (presents dropped while the device is lost do not count)
+		{
+			++m_passSeqChanges;
+			if (m_passSeqLines < MAX_PASS_SEQUENCE_LINES)
+			{
+				++m_passSeqLines;
+				Log("D3D8on11: passes, presents %llu-%llu (%llu frames): %s", m_passSeqFirst, m_presents - 1, m_presents - m_passSeqFirst, m_passSeqPrev.c_str());
+				if (m_passSeqLines == MAX_PASS_SEQUENCE_LINES)
+					Log("D3D8on11: passes: %llu sequence lines written; later runs are only counted", MAX_PASS_SEQUENCE_LINES);
+			}
+		}
+		m_passSeqPrev.swap(m_passSeq);
+		m_passSeqFirst = m_presents;
+	}
+	m_passSeq.clear();
+}
+
+void NativeDevice8::LogPassSummary()
+{
+	if (m_passLog && m_presents > m_passSeqFirst && m_passSeqLines < MAX_PASS_SEQUENCE_LINES)
+		Log("D3D8on11: passes, presents %llu-%llu (%llu frames): %s", m_passSeqFirst, m_presents - 1, m_presents - m_passSeqFirst,
+			m_passSeqPrev.empty() ? "(no passes)" : m_passSeqPrev.c_str());
+	char buf[768];
+	snprintf(buf, sizeof(buf), "%llu marker calls, begins: World %llu, Terrain %llu, Opaque %llu, Water %llu, Translucent %llu, Particles %llu; "
+		"%llu frames with World (%llu drew the world into a texture), %llu target changes and %llu back-buffer reads inside World, "
+		"%llu mismatches, %llu sequence changes; extension: %llu queries, %llu native draws, post settings postAA %u",
+		m_passMarkerCalls, m_passBegins[REMASTER_PASS_WORLD], m_passBegins[REMASTER_PASS_TERRAIN], m_passBegins[REMASTER_PASS_OPAQUE],
+		m_passBegins[REMASTER_PASS_WATER], m_passBegins[REMASTER_PASS_TRANSLUCENT], m_passBegins[REMASTER_PASS_PARTICLES],
+		m_passFramesWithWorld, m_passFramesWorldToTexture, m_passWorldTargetChangesTotal, m_passWorldBackBufferReadsTotal,
+		m_passMismatches, m_passSeqChanges, m_extQueries, m_nativeDraws, m_postSettings.postAA);
+	Log("D3D8on11: pass markers: %s", buf);
+	TraceNote("device", "passes", buf);
+}
+
+} // namespace d3d8on11

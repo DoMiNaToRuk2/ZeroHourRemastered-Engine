@@ -44,6 +44,7 @@ enum ProfileSection
 	PROF_TARGETS,	///< M10b: SetRenderTarget, Clear, CopyRects, UpdateTexture, GetFrontBuffer, LockRect/UnlockRect of GPU surfaces
 	PROF_BUFFER_CREATE,	///< M10b: CreateBuffer of a vertex/index buffer's D3D11 copy (inside bufupload or draw)
 	PROF_STATE_CREATE,	///< M10b: input layouts, blend/depth/rasterizer/sampler states, shader resource views, legacy shader objects
+	PROF_PASS_MARK,	///< W1: IRemasterD3D11Ext::MarkPass (the pass markers)
 	PROF_COUNT
 };
 
@@ -92,7 +93,7 @@ struct Profiler
 inline const char* ProfileSectionName(int s)
 {
 	static const char* const names[PROF_COUNT] = { "draw", "prepare", "vsconst", "output", "pixel", "bufupload", "texupload",
-		"presentcopy", "present", "presentwait", "texcreate", "targets", "bufcreate", "statecreate" };
+		"presentcopy", "present", "presentwait", "texcreate", "targets", "bufcreate", "statecreate", "passmark" };
 	return (s >= 0 && s < PROF_COUNT) ? names[s] : "?";
 }
 

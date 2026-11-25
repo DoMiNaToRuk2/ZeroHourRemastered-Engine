@@ -2,10 +2,12 @@
 # (docs\DX11_DESIGN.md). Only used when the game selects -renderer dx11 (alias d3d11native) / d3d8proxy.
 set(D3D8ON11_SRC
     D3D8on11.h
+    D3D8on11Ext.h
     d3d8on11_d3d.cpp
     d3d8on11_device.cpp
     d3d8on11_device.h
     d3d8on11_draw.cpp
+    d3d8on11_ext.cpp
     d3d8on11_formats.cpp
     d3d8on11_legacy.cpp
     d3d8on11_methods.inl

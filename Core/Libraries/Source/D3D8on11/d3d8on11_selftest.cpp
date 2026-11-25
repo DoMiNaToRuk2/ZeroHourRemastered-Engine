@@ -29,7 +29,9 @@
 //      two are compared texel by texel. This is the DXT2 check of docs\DX11_DESIGN.md (W3DNext's black emblem):
 //      D3D8 must sample DXT2/DXT4 exactly as stored;
 //   4. vertex and index buffers, static and dynamic, with D3DLOCK_DISCARD / NOOVERWRITE / plain locks;
-//   5. d3d11native only: the number of D3D11 debug-layer errors and warnings (with -d3d11debug).
+//   5. d3d11native only: the number of D3D11 debug-layer errors and warnings (with -d3d11debug);
+//   6. (W1) the extension interface IRemasterD3D11Ext: refused with E_NOINTERFACE on D3D8; on d3d11native the pass state,
+//      the cost of the pass markers, the post settings, and D3D8 drawing after a native draw (ext.* lines).
 // The report is a key = value text file; "result = pass" when every check passed.
 
 #include "D3D8on11.h"
@@ -43,6 +45,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <algorithm>
 #include <map>
 #include <sstream>
 
@@ -465,6 +468,237 @@ bool SampleD3D8(IDirect3DDevice8* dev, IDirect3DTexture8* tex, UINT w, UINT h, s
 	return ok;
 }
 
+// W1: what a native draw between BeginNativeDraw and EndNativeDraw may leave behind in the context: its own render target,
+// viewport, a blend state that writes nothing, front culling with a 1x1 scissor rectangle, a depth test that always fails,
+// a texture and a sampler in slot 0, no shaders, no input layout, a point-list topology, no buffers.
+bool NativeJunk(IRemasterD3D11Ext* ext, std::string& error)
+{
+	ID3D11Device* d = ext->GetDevice();
+	ID3D11DeviceContext* c = ext->GetContext();
+	if (!d || !c)
+	{
+		error = "GetDevice / GetContext returned null";
+		return false;
+	}
+	D3D11_TEXTURE2D_DESC td = {};
+	td.Width = td.Height = 16;
+	td.MipLevels = td.ArraySize = 1;
+	td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+	td.SampleDesc.Count = 1;
+	td.Usage = D3D11_USAGE_DEFAULT;
+	td.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+	ID3D11Texture2D* target = nullptr;
+	ID3D11Texture2D* source = nullptr;
+	ID3D11RenderTargetView* rtv = nullptr;
+	ID3D11ShaderResourceView* srv = nullptr;
+	ID3D11BlendState* bs = nullptr;
+	ID3D11RasterizerState* rs = nullptr;
+	ID3D11DepthStencilState* ds = nullptr;
+	ID3D11SamplerState* ss = nullptr;
+	bool ok = SUCCEEDED(d->CreateTexture2D(&td, nullptr, &target)) && SUCCEEDED(d->CreateTexture2D(&td, nullptr, &source))
+		&& SUCCEEDED(d->CreateRenderTargetView(target, nullptr, &rtv)) && SUCCEEDED(d->CreateShaderResourceView(source, nullptr, &srv));
+	D3D11_BLEND_DESC bd = {};
+	bd.RenderTarget[0].BlendEnable = TRUE;
+	bd.RenderTarget[0].SrcBlend = D3D11_BLEND_ZERO;
+	bd.RenderTarget[0].DestBlend = D3D11_BLEND_ONE;
+	bd.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
+	bd.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ZERO;
+	bd.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ONE;
+	bd.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+	bd.RenderTarget[0].RenderTargetWriteMask = 0;
+	D3D11_RASTERIZER_DESC rd = {};
+	rd.FillMode = D3D11_FILL_WIREFRAME;
+	rd.CullMode = D3D11_CULL_FRONT;
+	rd.ScissorEnable = TRUE;
+	rd.DepthClipEnable = TRUE;
+	D3D11_DEPTH_STENCIL_DESC dd = {};
+	dd.DepthEnable = TRUE;
+	dd.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL;
+	dd.DepthFunc = D3D11_COMPARISON_NEVER;
+	D3D11_SAMPLER_DESC sd = {};
+	sd.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+	sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_MIRROR;
+	sd.ComparisonFunc = D3D11_COMPARISON_NEVER;
+	sd.MaxLOD = D3D11_FLOAT32_MAX;
+	ok = ok && SUCCEEDED(d->CreateBlendState(&bd, &bs)) && SUCCEEDED(d->CreateRasterizerState(&rd, &rs))
+		&& SUCCEEDED(d->CreateDepthStencilState(&dd, &ds)) && SUCCEEDED(d->CreateSamplerState(&sd, &ss));
+	if (ok)
+	{
+		const float green[4] = { 0.0f, 1.0f, 0.0f, 1.0f };
+		c->ClearRenderTargetView(rtv, green);
+		c->OMSetRenderTargets(1, &rtv, nullptr);
+		const D3D11_VIEWPORT vp = { 3.0f, 5.0f, 1.0f, 1.0f, 0.25f, 0.5f };
+		c->RSSetViewports(1, &vp);
+		const D3D11_RECT scissor = { 0, 0, 1, 1 };
+		c->RSSetScissorRects(1, &scissor);
+		c->RSSetState(rs);
+		const float factor[4] = { 0.5f, 0.5f, 0.5f, 0.5f };
+		c->OMSetBlendState(bs, factor, 0x1);
+		c->OMSetDepthStencilState(ds, 7);
+		c->PSSetShaderResources(0, 1, &srv);
+		c->PSSetSamplers(0, 1, &ss);
+		c->VSSetShader(nullptr, nullptr, 0);
+		c->GSSetShader(nullptr, nullptr, 0);
+		c->PSSetShader(nullptr, nullptr, 0);
+		c->IASetInputLayout(nullptr);
+		c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_POINTLIST);
+		ID3D11Buffer* nullBuffer[2] = {};
+		const UINT zeros[2] = {};
+		c->IASetVertexBuffers(0, 2, nullBuffer, zeros, zeros);
+		c->IASetIndexBuffer(nullptr, DXGI_FORMAT_R32_UINT, 0);
+		c->VSSetConstantBuffers(0, 2, nullBuffer);
+		c->PSSetConstantBuffers(0, 2, nullBuffer);
+		c->GSSetConstantBuffers(0, 1, nullBuffer);
+	}
+	else
+	{
+		error = "creating the native objects failed";
+	}
+	SafeRelease(target);
+	SafeRelease(source);
+	SafeRelease(rtv);
+	SafeRelease(srv);
+	SafeRelease(bs);
+	SafeRelease(rs);
+	SafeRelease(ds);
+	SafeRelease(ss);
+	return ok;
+}
+
+// W1: two D3D8 quads into a lockable render target (a blended colour quad, then a textured quad); with ext, a native draw
+// that leaves junk in the context (NativeJunk) runs between them inside BeginNativeDraw / EndNativeDraw. The second quad
+// must come out the same either way.
+bool DrawAroundNativeDraw(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, std::vector<DWORD>& out, std::string& error)
+{
+	const UINT w = 64, h = 64;
+	IDirect3DSurface8* rt = nullptr;
+	IDirect3DTexture8* tex = nullptr;
+	if (FAILED(dev->CreateRenderTarget(w, h, D3DFMT_A8R8G8B8, D3DMULTISAMPLE_NONE, TRUE, &rt)))
+	{
+		error = "CreateRenderTarget failed";
+		return false;
+	}
+	if (FAILED(dev->CreateTexture(4, 4, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &tex)))
+	{
+		rt->Release();
+		error = "CreateTexture failed";
+		return false;
+	}
+	D3DLOCKED_RECT lr;
+	if (SUCCEEDED(tex->LockRect(0, &lr, nullptr, 0)))
+	{
+		for (UINT y = 0; y < 4; ++y)
+			for (UINT x = 0; x < 4; ++x)
+				((DWORD*)((unsigned char*)lr.pBits + y * lr.Pitch))[x] = ((x + y) & 1) ? 0xFFF0C020 : 0x8020A0F0;
+		tex->UnlockRect(0);
+	}
+	IDirect3DSurface8* oldRT = nullptr;
+	IDirect3DSurface8* oldDS = nullptr;
+	dev->GetRenderTarget(&oldRT);
+	if (FAILED(dev->GetDepthStencilSurface(&oldDS)))
+		oldDS = nullptr;
+	dev->SetRenderTarget(rt, nullptr);
+	const D3DVIEWPORT8 vp = { 0, 0, w, h, 0.0f, 1.0f };
+	dev->SetViewport(&vp);
+	const DWORD rs[][2] =
+	{
+		{ D3DRS_LIGHTING, FALSE }, { D3DRS_ZENABLE, FALSE }, { D3DRS_ZWRITEENABLE, FALSE }, { D3DRS_ALPHABLENDENABLE, TRUE },
+		{ D3DRS_SRCBLEND, D3DBLEND_SRCALPHA }, { D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA }, { D3DRS_ALPHATESTENABLE, FALSE },
+		{ D3DRS_CULLMODE, D3DCULL_NONE }, { D3DRS_FOGENABLE, FALSE }, { D3DRS_STENCILENABLE, FALSE }, { D3DRS_SPECULARENABLE, FALSE },
+		{ D3DRS_DITHERENABLE, FALSE }, { D3DRS_COLORWRITEENABLE, 0xF }, { D3DRS_FILLMODE, D3DFILL_SOLID }, { D3DRS_SHADEMODE, D3DSHADE_GOURAUD },
+		{ D3DRS_CLIPPING, TRUE }, { D3DRS_WRAP0, 0 }, { D3DRS_CLIPPLANEENABLE, 0 }, { D3DRS_ZBIAS, 0 }, { D3DRS_POINTSPRITEENABLE, FALSE },
+	};
+	for (const auto& s : rs)
+		dev->SetRenderState((D3DRENDERSTATETYPE)s[0], s[1]);
+	const DWORD tss[][2] =
+	{
+		{ D3DTSS_COLOROP, D3DTOP_MODULATE }, { D3DTSS_COLORARG1, D3DTA_TEXTURE }, { D3DTSS_COLORARG2, D3DTA_DIFFUSE },
+		{ D3DTSS_ALPHAOP, D3DTOP_MODULATE }, { D3DTSS_ALPHAARG1, D3DTA_TEXTURE }, { D3DTSS_ALPHAARG2, D3DTA_DIFFUSE },
+		{ D3DTSS_MINFILTER, D3DTEXF_POINT }, { D3DTSS_MAGFILTER, D3DTEXF_POINT }, { D3DTSS_MIPFILTER, D3DTEXF_NONE },
+		{ D3DTSS_ADDRESSU, D3DTADDRESS_WRAP }, { D3DTSS_ADDRESSV, D3DTADDRESS_WRAP }, { D3DTSS_TEXCOORDINDEX, 0 },
+		{ D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE }, { D3DTSS_MAXMIPLEVEL, 0 },
+	};
+	for (const auto& s : tss)
+		dev->SetTextureStageState(0, (D3DTEXTURESTAGESTATETYPE)s[0], s[1]);
+	dev->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE);
+	dev->SetTextureStageState(1, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
+	for (DWORD s = 0; s < 8; ++s)
+		dev->SetTexture(s, nullptr);
+	dev->SetPixelShader(0);
+	dev->Clear(0, nullptr, D3DCLEAR_TARGET, 0xFF203040, 1.0f, 0);
+	dev->BeginScene();
+
+	// Quad 1: diffuse only (stage 0 without a texture reads white), blended
+	struct ColorVertex { float x, y, z, rhw; DWORD c; };
+	const ColorVertex quad1[4] =
+	{
+		{ 4.0f, 4.0f, 0.5f, 1.0f, 0x80FF4000 }, { 44.0f, 4.0f, 0.5f, 1.0f, 0x80FF4000 },
+		{ 4.0f, 44.0f, 0.5f, 1.0f, 0x8040FF00 }, { 44.0f, 44.0f, 0.5f, 1.0f, 0x8040FF00 },
+	};
+	dev->SetVertexShader(D3DFVF_XYZRHW | D3DFVF_DIFFUSE);
+	HRESULT hr = dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, quad1, sizeof(ColorVertex));
+
+	bool ok = SUCCEEDED(hr);
+	if (ok && ext)
+	{
+		if (!ext->BeginNativeDraw())
+		{
+			error = "BeginNativeDraw refused";
+			ok = false;
+		}
+		else
+		{
+			ok = NativeJunk(ext, error);
+			if (ok && ext->BeginNativeDraw())
+			{
+				error = "a nested BeginNativeDraw was not refused";
+				ok = false;
+			}
+			ext->EndNativeDraw();
+		}
+	}
+
+	// Quad 2: textured, modulated with the diffuse colour, blended over quad 1
+	struct TexVertex { float x, y, z, rhw; DWORD c; float u, v; };
+	const TexVertex quad2[4] =
+	{
+		{ 20.0f, 20.0f, 0.5f, 1.0f, 0xC0FFFFFF, 0.0f, 0.0f }, { 60.0f, 20.0f, 0.5f, 1.0f, 0xC0FFFFFF, 2.0f, 0.0f },
+		{ 20.0f, 60.0f, 0.5f, 1.0f, 0xC0A0A0FF, 0.0f, 2.0f }, { 60.0f, 60.0f, 0.5f, 1.0f, 0xC0A0A0FF, 2.0f, 2.0f },
+	};
+	if (ok)
+	{
+		dev->SetTexture(0, tex);
+		dev->SetVertexShader(D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_TEX1);
+		hr = dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, quad2, sizeof(TexVertex));
+		ok = SUCCEEDED(hr);
+		if (!ok)
+			error = "DrawPrimitiveUP failed";
+	}
+	dev->EndScene();
+	dev->SetTexture(0, nullptr);
+	if (ok)
+	{
+		if (FAILED(rt->LockRect(&lr, nullptr, D3DLOCK_READONLY)))
+		{
+			error = "LockRect of the render target failed";
+			ok = false;
+		}
+		else
+		{
+			out.resize((size_t)w * h);
+			for (UINT y = 0; y < h; ++y)
+				memcpy(out.data() + (size_t)y * w, (const unsigned char*)lr.pBits + (size_t)y * lr.Pitch, w * 4);
+			rt->UnlockRect();
+		}
+	}
+	dev->SetRenderTarget(oldRT, oldDS);
+	SafeRelease(oldRT);
+	SafeRelease(oldDS);
+	tex->Release();
+	rt->Release();
+	return ok;
+}
+
 class SelfTest
 {
 public:
@@ -506,6 +740,7 @@ private:
 	void TestBuffer(const std::string& name, bool index, bool dynamic);
 	void CheckGpuLevels(const std::string& name, IDirect3DBaseTexture8* tex, UINT faces, UINT levels);
 	void Sample(const std::string& name, IDirect3DTexture8* tex, D3DFORMAT f, UINT w, UINT h);
+	void TestExtension();	///< W1: IRemasterD3D11Ext (ext.* lines)
 
 	IDirect3DDevice8* m_dev;
 	IDirect3D8* m_d3d = nullptr;
@@ -964,6 +1199,136 @@ void SelfTest::TestBuffer(const std::string& name, bool index, bool dynamic)
 	SafeRelease(ib);
 }
 
+void SelfTest::TestExtension()
+{
+	// W1: the extension interface is there on the native renderer only. On D3D8 (and the proxy, dgVoodoo, a fallback) the
+	// QueryInterface must fail cleanly, so every renderer feature turns itself off there.
+	void* p = nullptr;
+	const HRESULT hr = m_dev->QueryInterface(IID_IRemasterD3D11Ext, &p);
+	char buf[256];
+	if (FAILED(hr) || !p)
+	{
+		snprintf(buf, sizeof(buf), "no (QueryInterface hr 0x%08lX, pointer %s)", (unsigned long)hr, p ? "set" : "null");
+		if (m_native)
+			m_report.Fail("ext.available", buf);
+		else if (hr != E_NOINTERFACE || p)
+			m_report.Fail("ext.available", std::string(buf) + ", expected E_NOINTERFACE and null");
+		else
+			m_report.Line("ext.available", buf);
+		return;
+	}
+	if (!m_native)
+	{
+		m_report.Fail("ext.available", "yes on a device that is not the native renderer");
+		return;
+	}
+	IRemasterD3D11Ext* ext = static_cast<IRemasterD3D11Ext*>(p);
+	snprintf(buf, sizeof(buf), "yes, version %u", ext->Version());
+	if (ext->Version() != REMASTER_D3D11_EXT_VERSION)
+		m_report.Fail("ext.available", buf);
+	else
+		m_report.Line("ext.available", buf);
+	if (!ext->GetDevice() || !ext->GetContext())
+		m_report.Fail("ext.device", "GetDevice or GetContext returned null");
+	else
+		m_report.Line("ext.device", "device and context");
+
+	// Pass markers: the state follows begin / end and the nesting
+	RemasterPassState st = {};
+	st.size = sizeof(st);
+	ext->MarkPass(REMASTER_PASS_WORLD, TRUE);
+	ext->MarkPass(REMASTER_PASS_OPAQUE, TRUE);
+	const BOOL got1 = ext->GetPassState(&st);
+	const RemasterPassState inside = st;
+	ext->MarkPass(REMASTER_PASS_OPAQUE, FALSE);
+	ext->MarkPass(REMASTER_PASS_WORLD, FALSE);
+	const BOOL got2 = ext->GetPassState(&st);
+	RemasterPassState wrong = {};
+	wrong.size = sizeof(wrong) + 4;
+	const BOOL gotWrong = ext->GetPassState(&wrong);
+	const UINT expectOpen = (1u << REMASTER_PASS_WORLD) | (1u << REMASTER_PASS_OPAQUE);
+	snprintf(buf, sizeof(buf), "inside World+Opaque: open 0x%X innermost %d worldOnBackBuffer %d targetIsBackBuffer %d; after: open 0x%X innermost %d; bad size %s",
+		inside.openPasses, inside.innermost, (int)inside.worldOnBackBuffer, (int)inside.targetIsBackBuffer, st.openPasses, st.innermost,
+		gotWrong ? "accepted" : "refused");
+	if (!got1 || !got2 || gotWrong || inside.openPasses != expectOpen || inside.innermost != REMASTER_PASS_OPAQUE || !inside.worldOnBackBuffer
+		|| !inside.targetIsBackBuffer || st.openPasses != 0 || st.innermost != -1)
+		m_report.Fail("ext.passstate", buf);
+	else
+		m_report.Line("ext.passstate", buf);
+
+	// The cost of the markers: one frame of the game has six begin / end pairs (World around five passes) = 12 calls.
+	m_native->SetPassLogging(false);
+	const int frames = 200000;
+	LARGE_INTEGER f, t0, t1;
+	QueryPerformanceFrequency(&f);
+	QueryPerformanceCounter(&t0);
+	for (int i = 0; i < frames; ++i)
+	{
+		ext->MarkPass(REMASTER_PASS_WORLD, TRUE);
+		for (int pass = REMASTER_PASS_TERRAIN; pass < REMASTER_PASS_COUNT; ++pass)
+		{
+			ext->MarkPass((RemasterPass)pass, TRUE);
+			ext->MarkPass((RemasterPass)pass, FALSE);
+		}
+		ext->MarkPass(REMASTER_PASS_WORLD, FALSE);
+	}
+	QueryPerformanceCounter(&t1);
+	m_native->SetPassLogging(true);
+	const double ns = 1e9 * (double)(t1.QuadPart - t0.QuadPart) / (double)f.QuadPart;
+	const double perCall = ns / (frames * 12.0);
+	snprintf(buf, sizeof(buf), "%.1f ns per call, %.3f us per frame of 12 calls (%d frames timed, log off)", perCall, perCall * 12.0 / 1000.0, frames);
+	if (perCall * 12.0 / 1000.0 >= 5.0)
+		m_report.Fail("ext.markpass_cost", buf);
+	else
+		m_report.Line("ext.markpass_cost", buf);
+
+	// Post settings: stored, size checked
+	RemasterPostSettings ps = {};
+	ps.size = sizeof(ps);
+	RemasterPostSettings psWrong = {};
+	psWrong.size = 8;
+	const BOOL psOk = ext->SetPostSettings(&ps);
+	const BOOL psBad = ext->SetPostSettings(&psWrong);
+	if (!psOk || psBad)
+		m_report.Fail("ext.postsettings", psOk ? "a wrong size was accepted" : "refused");
+	else
+		m_report.Line("ext.postsettings", "stored (a wrong size is refused)");
+
+	// BeginNativeDraw / EndNativeDraw: D3D8 drawing after a native draw that changed every context state is unchanged
+	std::vector<DWORD> plain, around;
+	std::string error;
+	if (!DrawAroundNativeDraw(m_dev, nullptr, plain, error) || !DrawAroundNativeDraw(m_dev, ext, around, error))
+	{
+		m_report.Fail("ext.nativedraw", error);
+		return;
+	}
+	size_t differing = 0;
+	DWORD maxDiff = 0;
+	for (size_t i = 0; i < plain.size() && i < around.size(); ++i)
+	{
+		if (plain[i] != around[i])
+		{
+			++differing;
+			for (int s = 0; s < 32; s += 8)
+			{
+				const int a = (int)((plain[i] >> s) & 0xFF), b = (int)((around[i] >> s) & 0xFF);
+				maxDiff = (DWORD)std::max<int>((int)maxDiff, abs(a - b));
+			}
+		}
+	}
+	// The case must draw something: the textured quad covers (50, 50), the colour quad (10, 10), both over the clear colour.
+	const bool drew = plain.size() == 64 * 64 && plain[50 * 64 + 50] != 0xFF203040 && plain[10 * 64 + 10] != 0xFF203040
+		&& plain[30 * 64 + 30] != plain[50 * 64 + 50];
+	snprintf(buf, sizeof(buf), "%s (%u pixels, %u differ, max %lu; colour quad %08lX, textured quad %08lX, overlap %08lX)",
+		differing == 0 && drew ? "identical" : "DIFFERENT", (unsigned)plain.size(), (unsigned)differing, (unsigned long)maxDiff,
+		plain.empty() ? 0ul : (unsigned long)plain[10 * 64 + 10], plain.empty() ? 0ul : (unsigned long)plain[50 * 64 + 50],
+		plain.empty() ? 0ul : (unsigned long)plain[30 * 64 + 30]);
+	if (differing || !drew || plain.size() != around.size())
+		m_report.Fail("ext.nativedraw_restore", buf);
+	else
+		m_report.Line("ext.nativedraw_restore", buf);
+}
+
 int SelfTest::Run(const char* reportFile)
 {
 	m_report.Line("renderer", m_native ? "d3d11native" : "d3d8");
@@ -1012,6 +1377,8 @@ int SelfTest::Run(const char* reportFile)
 			m_report.Line(l.key, l.value);
 		}
 	}
+
+	TestExtension();
 
 	if (m_native)
 	{

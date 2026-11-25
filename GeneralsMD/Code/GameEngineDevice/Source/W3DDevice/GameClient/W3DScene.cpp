@@ -54,6 +54,7 @@
 #include "W3DDevice/GameClient/W3DStatusCircle.h"
 #include "W3DDevice/GameClient/W3DCustomScene.h"
 #include "W3DDevice/GameClient/W3DShroud.h"
+#include "W3DDevice/GameClient/W3DRemasterRenderTools.h"	// 0 Hour Remastered (W1): pass markers
 #include "WW3D2/camera.h"
 #include "WW3D2/dx8renderer.h"
 #include "WW3D2/sortingrenderer.h"
@@ -850,6 +851,10 @@ void RTS3DScene::Flush(RenderInfoClass & rinfo)
 	// shadow draw calls. Originally just drawing shadows for trees would not properly prepare shadows.
 	PrepareShadows();
 
+	// 0 Hour Remastered (W1): pass markers for the native renderer's features (nothing without its extension).
+	// Opaque: shadow decals, opaque meshes, occluded objects, shader meshes, trees, stencil shadows.
+	W3DRemaster_MarkPass(W3DREMASTER_PASS_OPAQUE, true);
+
 	//don't draw shadows in this mode because they interfere with destination alpha or are invisible (wireframe)
 	if (m_customPassMode == SCENE_PASS_DEFAULT && Get_Extra_Pass_Polygon_Mode() == EXTRA_PASS_DISABLE)
 		DoShadows(rinfo, false);	//draw all non-stencil shadows (decals) since they fall under other objects.
@@ -874,13 +879,20 @@ void RTS3DScene::Flush(RenderInfoClass & rinfo)
 	if (m_customPassMode == SCENE_PASS_DEFAULT && Get_Extra_Pass_Polygon_Mode() == EXTRA_PASS_DISABLE)
 		DoShadows(rinfo, true);	//draw all stencil shadows
 
-	WW3D::Render_And_Clear_Static_Sort_Lists(rinfo);	//draws things like water
+	W3DRemaster_MarkPass(W3DREMASTER_PASS_OPAQUE, false);
 
+	W3DRemaster_MarkPass(W3DREMASTER_PASS_WATER, true);
+	WW3D::Render_And_Clear_Static_Sort_Lists(rinfo);	//draws things like water
+	W3DRemaster_MarkPass(W3DREMASTER_PASS_WATER, false);
+
+	W3DRemaster_MarkPass(W3DREMASTER_PASS_TRANSLUCENT, true);
 	if (m_customPassMode == SCENE_PASS_DEFAULT && Get_Extra_Pass_Polygon_Mode() == EXTRA_PASS_DISABLE)
 		flushTranslucentObjects(rinfo);	//draw all translucent meshes which don't need per-polygon sorting.
+	W3DRemaster_MarkPass(W3DREMASTER_PASS_TRANSLUCENT, false);
 
 	{
 		//USE_PERF_TIMER(translucentRender)
+		W3DRemasterPassScope particlesPass(W3DREMASTER_PASS_PARTICLES);	// 0 Hour Remastered (W1)
 
 		//don't draw transparent in this mode because they interfere with destination alpha
 		if (m_customPassMode == SCENE_PASS_DEFAULT && Get_Extra_Pass_Polygon_Mode() == EXTRA_PASS_DISABLE)
@@ -1142,6 +1154,8 @@ void RTS3DScene::Customized_Render( RenderInfoClass &rinfo )
 	//terrain needs to be rendered first
 	if (terrainObject)	// Don't check visibility - terrain is always visible. jba.
 	{
+		// 0 Hour Remastered (W1): the Terrain pass marker for the native renderer (nothing without its extension)
+		W3DRemasterPassScope terrainPass(W3DREMASTER_PASS_TERRAIN);
 		robj=terrainObject;
 		rinfo.light_environment = nullptr;		// Terrain is self lit.
 		rinfo.Camera.Set_User_Data(this);	//pass the scene to terrain via user data.
