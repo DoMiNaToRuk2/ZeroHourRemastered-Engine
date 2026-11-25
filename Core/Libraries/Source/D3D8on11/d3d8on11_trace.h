@@ -53,6 +53,7 @@ struct Config
 	int swapModel = 0;	///< -d3d11SwapModel flip|copy|sequential: the windowed swap effect (0 = default)
 	bool latencyWaitAtBeginScene = false;	///< -d3d11LatencyWaitAtBeginScene: the frame latency wait moves to the next BeginScene
 	double profileSlowMs = 0.0;	///< -d3d11ProfileSlowMs <ms>: -d3d11Profile's slow-frame threshold (0 = 8 ms)
+	int msaaQuality = -1;	///< -d3d11MsaaQuality <n>: MSAA quality level of the scene targets (-1 = D3D11_STANDARD_MULTISAMPLE_PATTERN; testing aid, G20)
 };
 
 Config& GetConfig();

@@ -24,6 +24,7 @@
 #include "Common/FileSystem.h"
 #include "Common/GlobalData.h"
 #include "GameClient/Display.h"
+#include "GameClient/View.h"
 #include "GameLogic/GameLogic.h"
 #include "WW3D2/dx8wrapper.h"
 #include "WW3D2/surfaceclass.h"
@@ -350,6 +351,25 @@ void W3DRemaster_SelfTestIfRequested()
 	::TerminateProcess(::GetCurrentProcess(), result);
 }
 
+// M10c: next to each captured image, one line in <dir>\camera.txt with the tactical view's camera (where it looks, zoom,
+// pitch, angle, height above ground), so captures whose view should be the same can be checked for it (the unpaused
+// camera settles in frame-time-dependent steps unless -remasterSettleCamera is given). Reads the view only.
+static void LogCaptureCamera(const char* dir, const char* image, UnsignedInt frame)
+{
+	if (TheTacticalView == nullptr)
+		return;
+	char pathname[_MAX_PATH];
+	snprintf(pathname, sizeof(pathname), "%s\\camera.txt", dir);
+	if (FILE* f = fopen(pathname, "a"))
+	{
+		const Coord3D& pos = TheTacticalView->getPosition();
+		fprintf(f, "%s frame=%u pos=%.5f,%.5f,%.5f zoom=%.7f pitch=%.7f angle=%.7f height=%.5f settle=%d\n", image, frame,
+			pos.x, pos.y, pos.z, TheTacticalView->getZoom(), TheTacticalView->getPitch(), TheTacticalView->getAngle(),
+			TheTacticalView->getHeightAboveGround(), TheGlobalData->m_remasterSettleCamera ? 1 : 0);
+		fclose(f);
+	}
+}
+
 void W3DRemaster_CaptureFrameIfRequested()
 {
 	// With -remasterPauseAtFrame N and -remasterCaptureDir: save <dir>\p<N>.png once, 90 draws after the pause, when the
@@ -366,6 +386,7 @@ void W3DRemaster_CaptureFrameIfRequested()
 			char pathname[_MAX_PATH];
 			snprintf(pathname, sizeof(pathname), "%s\\p%06u.png", TheGlobalData->m_remasterCaptureDir.str(), TheGlobalData->m_remasterPauseAtFrame);
 			SaveBackBufferPNG(pathname);
+			LogCaptureCamera(TheGlobalData->m_remasterCaptureDir.str(), strrchr(pathname, '\\') + 1, TheGameLogic->getFrame());
 			// -remasterPauseScreenshot (M9): the same frame through the screenshot key's code (MSG_META_TAKE_SCREENSHOT_PNG);
 			// the file goes to UserData\Screenshots\sshot_<time>.png.
 			if (TheGlobalData->m_remasterPauseScreenshot && TheDisplay != nullptr)
@@ -403,6 +424,7 @@ void W3DRemaster_CaptureFrameIfRequested()
 	else
 		snprintf(pathname, sizeof(pathname), "%s\\f%06u_at%06u.png", dir.str(), s_captureFrames[s_captureNext], frame);
 	SaveBackBufferPNG(pathname);
+	LogCaptureCamera(dir.str(), strrchr(pathname, '\\') + 1, frame);
 
 	while (s_captureNext < s_captureFrames.size() && s_captureFrames[s_captureNext] <= frame)
 		++s_captureNext;

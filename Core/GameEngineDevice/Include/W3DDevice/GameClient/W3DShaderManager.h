@@ -84,6 +84,12 @@ public:
 	static void setRemasterLogicClouds(Bool on) { s_remasterLogicClouds = on; }
 	static Bool isRemasterLogicClouds() { return s_remasterLogicClouds; }
 	static Bool s_remasterLogicClouds;
+	/// 0 Hour Remastered testing aid (-remasterLogicWater, M10c): the water animation (river flow, bump-map frame, sky
+	/// scroll) follows the logic frame instead of the render updates' frame times / the wall clock, so two runs show the
+	/// same water at the same logic frame (and a paused game keeps it still). Off by default.
+	static void setRemasterLogicWater(Bool on) { s_remasterLogicWater = on; }
+	static Bool isRemasterLogicWater() { return s_remasterLogicWater; }
+	static Bool s_remasterLogicWater;
 
 	static ChipsetType getChipset();	///<return current device chipset.
 	static GraphicsVenderID getCurrentVendor() {return m_currentVendor;}	///<return current card vendor.

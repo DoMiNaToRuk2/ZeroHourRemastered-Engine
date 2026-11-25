@@ -797,6 +797,27 @@ void GameClient::update()
 			m_frameLegacyLast = m_frameLegacy;
 		}
 	}
+	else if (TheGlobalData->m_remasterLogicParticles)
+	{
+		// 0 Hour Remastered testing aid (-remasterLogicParticles, M10c): in GO mode the particle clock steps once per two
+		// logic frames (on passing an even logic frame), the rate GO's wall-clock algorithm gives at a steady 60 FPS, so two
+		// runs and both renderers reach the same particle states at the same logic frame, and a paused game keeps them
+		// still. Off by default; GO's own algorithm below is unchanged.
+		static UnsignedInt s_remasterParticleLastHalfFrame = 0;
+		int64_t currTime = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::utc_clock::now().time_since_epoch()).count();
+		m_LegacyFrameEndLastFrame = currTime;
+		m_legacyFrameMSAccured = 0;
+		const UnsignedInt halfFrame = TheGameLogic->getFrame() / 2;
+		if (!freezeTime && halfFrame != s_remasterParticleLastHalfFrame)
+		{
+			s_remasterParticleLastHalfFrame = halfFrame;
+			m_frameLegacy++;
+		}
+		else
+		{
+			m_frameLegacyLast = m_frameLegacy;
+		}
+	}
 	else
 	{
 	int64_t currTime = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::utc_clock::now().time_since_epoch()).count();

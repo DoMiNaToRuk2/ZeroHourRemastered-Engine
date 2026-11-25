@@ -1353,6 +1353,34 @@ Int parseRemasterLogicSnow(char *args[], int num)
 }
 
 //=============================================================================
+// 0 Hour Remastered: testing aid (M10c), the camera's zoom and ground pivot settle in complete steps during a game, so
+// unpaused captures (-remasterCaptureFrames) come to rest at the same view on every run and renderer. Client only: the
+// settle steps (W3DView::zoomCameraToDesiredHeight / movePivotToGround) move only the camera.
+Int parseRemasterSettleCamera(char *args[], int num)
+{
+	TheWritableGlobalData->m_remasterSettleCamera = TRUE;
+	return 1;
+}
+
+//=============================================================================
+// 0 Hour Remastered: testing aid (M10c), the water animation follows the logic frame (repeatable captures of water, G23).
+// Client only. Used by WaterRenderObjClass through W3DShaderManager::setRemasterLogicWater.
+Int parseRemasterLogicWater(char *args[], int num)
+{
+	TheWritableGlobalData->m_remasterLogicWater = TRUE;
+	return 1;
+}
+
+//=============================================================================
+// 0 Hour Remastered: testing aid (M10c), in GO mode the client particle clock steps on every 2nd logic frame like smooth
+// mode instead of on the wall clock (repeatable captures of particles, G24/G29). Client only (GameClient::update).
+Int parseRemasterLogicParticles(char *args[], int num)
+{
+	TheWritableGlobalData->m_remasterLogicParticles = TRUE;
+	return 1;
+}
+
+//=============================================================================
 // 0 Hour Remastered: testing aid (M10c renderer coverage traces): -remasterStartMission <campaign>,<n> starts mission n
 // (1 = the first) of that campaign (Campaign.ini name, for example USA, GLA, China) at Normal difficulty once the main menu
 // is up, the way the score screen's Continue button starts the next mission (GameEngine::update), so campaign missions
@@ -1541,6 +1569,17 @@ Int parseRemasterD3D11LatencyWaitAtBeginScene(char *args[], int num)
 	return 1;
 }
 
+// G20 testing aid: the MSAA quality level of the native renderer's scene targets (-1 = the standard sample pattern)
+Int parseRemasterD3D11MsaaQuality(char *args[], int num)
+{
+	if (num > 1)
+	{
+		const Int q = atoi(args[1]);
+		TheWritableGlobalData->m_remasterD3D11MsaaQuality = (q < -1) ? -1 : (q > 64 ? 64 : q);
+	}
+	return 2;
+}
+
 Int parseRemasterD3D11ProfileSlowMs(char *args[], int num)
 {
 	if (num > 1)
@@ -1691,6 +1730,9 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterPauseCamera", parseRemasterPauseCamera },
 	{ "-remasterLogicClouds", parseRemasterLogicClouds },
 	{ "-remasterLogicSnow", parseRemasterLogicSnow },
+	{ "-remasterSettleCamera", parseRemasterSettleCamera },
+	{ "-remasterLogicWater", parseRemasterLogicWater },
+	{ "-remasterLogicParticles", parseRemasterLogicParticles },
 	{ "-remasterStartMission", parseRemasterStartMission },
 	{ "-remasterViewFilter", parseRemasterViewFilter },
 	{ "-remasterPauseScreenshot", parseRemasterPauseScreenshot },
@@ -1712,6 +1754,7 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-d3d11SwapBuffers", parseRemasterD3D11SwapBuffers },
 	{ "-d3d11SwapModel", parseRemasterD3D11SwapModel },
 	{ "-d3d11LatencyWaitAtBeginScene", parseRemasterD3D11LatencyWaitAtBeginScene },
+	{ "-d3d11MsaaQuality", parseRemasterD3D11MsaaQuality },
 	{ "-d3d11ProfileSlowMs", parseRemasterD3D11ProfileSlowMs },
 	{ "-d3d11ForceFail", parseRemasterD3D11ForceFail },
 	{ "-d3d11ForceDeviceLost", parseRemasterD3D11ForceDeviceLost },

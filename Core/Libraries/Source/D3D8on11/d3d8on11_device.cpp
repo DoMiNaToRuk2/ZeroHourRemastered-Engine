@@ -342,6 +342,30 @@ HRESULT NativeDevice8::Init(ID3D11Device* device, ID3D11DeviceContext* context, 
 	return D3D_OK;
 }
 
+UINT MsaaQuality(ID3D11Device* device, UINT samples)
+{
+	if (samples <= 1)
+		return 0;
+	const int wanted = GetConfig().msaaQuality;
+	if (wanted < 0 || device == nullptr)
+		return (UINT)D3D11_STANDARD_MULTISAMPLE_PATTERN;
+	UINT colorLevels = 0, depthLevels = 0;
+	if (FAILED(device->CheckMultisampleQualityLevels(DXGI_FORMAT_B8G8R8A8_UNORM, samples, &colorLevels)))
+		colorLevels = 0;
+	if (FAILED(device->CheckMultisampleQualityLevels(DXGI_FORMAT_D24_UNORM_S8_UINT, samples, &depthLevels)))
+		depthLevels = 0;
+	const UINT levels = colorLevels < depthLevels ? colorLevels : depthLevels;
+	if ((UINT)wanted >= levels)
+	{
+		LogOnce("msaa.quality.unsupported", "-d3d11MsaaQuality %d: %u samples offer %u colour and %u depth quality levels; using the standard pattern",
+			wanted, samples, colorLevels, depthLevels);
+		return (UINT)D3D11_STANDARD_MULTISAMPLE_PATTERN;
+	}
+	LogOnce("msaa.quality", "-d3d11MsaaQuality %d: %u samples, quality level %d of %u colour / %u depth levels",
+		wanted, samples, wanted, colorLevels, depthLevels);
+	return (UINT)wanted;
+}
+
 HRESULT NativeDevice8::CreateSizeDependent()
 {
 	HRESULT hr = m_swapChain->GetBuffer(0, __uuidof(ID3D11Texture2D), (void**)&m_swapBuffer);
@@ -365,7 +389,7 @@ HRESULT NativeDevice8::CreateSizeDependent()
 	td.Format = m_sampleCount > 1 ? DXGI_FORMAT_B8G8R8A8_TYPELESS : DXGI_FORMAT_B8G8R8A8_UNORM;
 	td.SampleDesc.Count = m_sampleCount;
 	// The standard sample positions (the D3D9-era rotated grid), as the D3D8 driver uses for its MSAA back buffer.
-	td.SampleDesc.Quality = m_sampleCount > 1 ? (UINT)D3D11_STANDARD_MULTISAMPLE_PATTERN : 0;
+	td.SampleDesc.Quality = MsaaQuality(m_device, m_sampleCount);
 	td.Usage = D3D11_USAGE_DEFAULT;
 	td.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
 	hr = m_device->CreateTexture2D(&td, nullptr, &m_sceneColor);
@@ -391,7 +415,7 @@ HRESULT NativeDevice8::CreateSizeDependent()
 
 	if (m_autoDepth)
 	{
-		td.SampleDesc.Quality = m_sampleCount > 1 ? (UINT)D3D11_STANDARD_MULTISAMPLE_PATTERN : 0;
+		td.SampleDesc.Quality = MsaaQuality(m_device, m_sampleCount);
 		td.Format = DXGI_FORMAT_R24G8_TYPELESS;
 		td.BindFlags = D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE;
 		hr = m_device->CreateTexture2D(&td, nullptr, &m_sceneDepth);

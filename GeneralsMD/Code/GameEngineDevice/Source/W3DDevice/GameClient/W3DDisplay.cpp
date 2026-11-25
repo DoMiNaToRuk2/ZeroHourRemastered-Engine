@@ -510,6 +510,7 @@ static void applyRemasterRendererSelection()
 		config.swapModel = TheGlobalData->m_remasterD3D11SwapModel;
 		config.latencyWaitAtBeginScene = TheGlobalData->m_remasterD3D11LatencyWaitAtBeginScene ? true : false;
 		config.profileSlowMs = TheGlobalData->m_remasterD3D11ProfileSlowMs;
+		config.msaaQuality = TheGlobalData->m_remasterD3D11MsaaQuality;
 		D3D8on11_Configure(config);
 		DX8Wrapper_Direct3DCreate8Override = D3D8on11_CreateNative;
 		DX8Wrapper_RendererError = D3D8on11_LastError;
@@ -2193,6 +2194,8 @@ AGAIN:
 
 	// 0 Hour Remastered testing aid (-remasterLogicClouds), off unless the switch is given
 	W3DShaderManager::setRemasterLogicClouds(TheGlobalData->m_remasterLogicClouds);
+	// 0 Hour Remastered testing aid (-remasterLogicWater, M10c), off unless the switch is given
+	W3DShaderManager::setRemasterLogicWater(TheGlobalData->m_remasterLogicWater);
 	// 0 Hour Remastered testing aid (-remasterLogicSnow), off unless the switch is given
 	W3DSnowManager::setRemasterLogicSnow(TheGlobalData->m_remasterLogicSnow);
 

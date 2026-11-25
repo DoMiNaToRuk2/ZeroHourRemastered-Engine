@@ -1167,6 +1167,14 @@ void GameEngine::update()
 			updateSmoothLogicFramePhase();
 		}
 
+		// 0 Hour Remastered testing aid (-remasterSettleCamera, M10c): the camera's zoom and ground pivot settle in steps of
+		// CameraAdjustSpeed times the frame-time ratio and stop within a threshold (W3DView::zoomCameraToDesiredHeight and
+		// movePivotToGround), so an unpaused view comes to rest at a position that depends on the frame times, and two runs
+		// or renderers differ by a fraction of a pixel everywhere. A factor >= 1 makes every step complete, as
+		// -remasterPauseCamera does at the pause. Only the camera moves (no logic reads it); without the switch nothing changes.
+		if (TheGlobalData->m_remasterSettleCamera && TheGlobalData->m_cameraAdjustSpeed != 1000.0f)
+			TheWritableGlobalData->m_cameraAdjustSpeed = 1000.0f;
+
 		// 0 Hour Remastered testing aid (-remasterPauseAtFrame <N>): pause once at logic frame N and centre
 		// the camera on the map, so that screenshots of two builds show the same simulation state and view.
 		if (TheGlobalData->m_remasterPauseAtFrame != 0)

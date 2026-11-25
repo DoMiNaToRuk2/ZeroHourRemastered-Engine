@@ -384,6 +384,7 @@ void D3D8on11_Configure(const D3D8on11Config& config)
 	s_config.swapModel = config.swapModel;
 	s_config.latencyWaitAtBeginScene = config.latencyWaitAtBeginScene;
 	s_config.profileSlowMs = config.profileSlowMs;
+	s_config.msaaQuality = config.msaaQuality;
 	if (!s_config.traceFile.empty() && !s_trace)
 		s_trace = new TraceData;
 }

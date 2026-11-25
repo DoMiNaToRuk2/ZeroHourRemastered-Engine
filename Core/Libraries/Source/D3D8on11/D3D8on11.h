@@ -47,6 +47,7 @@ struct D3D8on11Config
 	int swapModel;	///< d3d11native: windowed swap effect (-d3d11SwapModel, testing aid): 0 = default, 1 = flip, 2 = copy DISCARD, 3 = copy SEQUENTIAL
 	bool latencyWaitAtBeginScene;	///< d3d11native: wait on the frame latency object at the next BeginScene, not after Present (testing aid)
 	double profileSlowMs;	///< d3d11native: -d3d11Profile's slow-frame threshold in ms (-d3d11ProfileSlowMs); 0 = 8 ms
+	int msaaQuality;	///< d3d11native: MSAA quality level of the scene targets (-d3d11MsaaQuality n, testing aid, G20); -1 = the standard sample pattern
 };
 
 /// Must be called before one of the create functions. The strings are copied.

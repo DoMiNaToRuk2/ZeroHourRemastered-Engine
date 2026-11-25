@@ -1240,6 +1240,21 @@ void WaterRenderObjClass::update()
 	{
 		constexpr const Real MagicOffset = 0.0125f * 33 / 5000; ///< the work of top Munkees; do not question it
 
+		if (W3DShaderManager::isRemasterLogicWater() && TheGameLogic != nullptr)
+		{
+			// 0 Hour Remastered testing aid (-remasterLogicWater, M10c): the phase is a function of the logic frame (one
+			// full step per logic frame, what the steps below add up to at 60 FPS), so two runs and both renderers show
+			// the same water at the same logic frame. Off by default; the render-update steps below are unchanged.
+			const UnsignedInt frame = TheGameLogic->getFrame();
+			m_riverVOrigin = 0.002f * (Real)frame;
+			const Real x = (Real)(MagicOffset * (Real)frame);
+			const Real y = (Real)(2 * MagicOffset * (Real)frame);
+			m_riverXOffset = x - (Int)x;
+			m_riverYOffset = y - (Int)y;
+			m_fBumpFrame = (Real)(frame % NUM_BUMP_FRAMES);
+		}
+		else
+		{
 		m_riverVOrigin += 0.002f * timeScale;
 		m_riverXOffset += (Real)(MagicOffset * timeScale);
 		m_riverYOffset += (Real)(2 * MagicOffset * timeScale);
@@ -1251,6 +1266,7 @@ void WaterRenderObjClass::update()
 		m_fBumpFrame += timeScale;
 		if (m_fBumpFrame >= NUM_BUMP_FRAMES)
 			m_fBumpFrame = 0.0f;
+		}
 
 		// for vertex animated water we need to update the vector field
 		if( m_doWaterGrid && m_meshInMotion == TRUE )
@@ -2065,6 +2081,15 @@ void WaterRenderObjClass::renderSky()
 
 	timeDiff=timeNow-m_LastUpdateTime;
 	m_LastUpdateTime=timeNow;
+
+	// 0 Hour Remastered testing aid (-remasterLogicWater, M10c): the sky scrolls with the logic frame, not the wall clock
+	if (W3DShaderManager::isRemasterLogicWater() && TheGameLogic != nullptr)
+	{
+		const Real ms = (Real)TheGameLogic->getFrame() * MSEC_PER_LOGICFRAME_REAL;
+		m_uOffset = ms * setting->uScrollPerMs * setting->skyTexelsPerUnit;
+		m_vOffset = ms * setting->vScrollPerMs * setting->skyTexelsPerUnit;
+		timeDiff = 0;
+	}
 
 	m_uOffset += timeDiff * setting->uScrollPerMs * setting->skyTexelsPerUnit;
 	m_vOffset += timeDiff * setting->vScrollPerMs * setting->skyTexelsPerUnit;

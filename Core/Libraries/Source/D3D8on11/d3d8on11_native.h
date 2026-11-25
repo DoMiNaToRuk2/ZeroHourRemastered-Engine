@@ -74,6 +74,11 @@ enum class GpuConv : unsigned char
 /// False for formats that are not depth formats.
 bool DepthFormats(D3DFORMAT format, DXGI_FORMAT& typeless, DXGI_FORMAT& dsv, DXGI_FORMAT& srv);
 
+/// The MSAA quality level of every multisampled target (scene colour and depth, render-target surfaces, substitute depth
+/// buffers; they must all match): D3D11_STANDARD_MULTISAMPLE_PATTERN, or the testing aid -d3d11MsaaQuality n (G20) when
+/// the device offers that level for both the colour and the depth format. 0 for a single sample.
+UINT MsaaQuality(ID3D11Device* device, UINT samples);
+
 struct GpuFormat
 {
 	DXGI_FORMAT dxgi = DXGI_FORMAT_UNKNOWN;

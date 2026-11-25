@@ -2726,6 +2726,7 @@ void W3DShaderManager::shutdown()
 
 //=============================================================================
 Bool W3DShaderManager::s_remasterLogicClouds = FALSE;
+Bool W3DShaderManager::s_remasterLogicWater = FALSE;
 
 void W3DShaderManager::updateCloud()
 {

@@ -248,7 +248,7 @@ bool Surface8::CreateStandalone(UINT samples, bool lockable)
 		m_samples = 1;
 	}
 	td.SampleDesc.Count = m_samples;
-	td.SampleDesc.Quality = m_samples > 1 ? (UINT)D3D11_STANDARD_MULTISAMPLE_PATTERN : 0;
+	td.SampleDesc.Quality = MsaaQuality(device, m_samples);
 	if (FAILED(device->CreateTexture2D(&td, nullptr, &m_texture)))
 	{
 		Log("D3D8on11: CreateTexture2D for a %ux%u %s surface (%u samples) failed", m_desc.Width, m_desc.Height, FormatName(m_desc.Format), m_samples);
@@ -328,7 +328,7 @@ ID3D11DepthStencilView* NativeDevice8::SubstituteDepth(Surface8* depth, UINT wid
 	td.ArraySize = 1;
 	td.Format = typeless;
 	td.SampleDesc.Count = samples;
-	td.SampleDesc.Quality = samples > 1 ? (UINT)D3D11_STANDARD_MULTISAMPLE_PATTERN : 0;
+	td.SampleDesc.Quality = MsaaQuality(m_device, samples);
 	td.Usage = D3D11_USAGE_DEFAULT;
 	td.BindFlags = D3D11_BIND_DEPTH_STENCIL;
 	D3D11_DEPTH_STENCIL_VIEW_DESC dd = {};

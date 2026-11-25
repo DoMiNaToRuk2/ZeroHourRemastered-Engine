@@ -1012,6 +1012,9 @@ GlobalData::GlobalData()
 	m_remasterPauseAtFrame = 0;
 	m_remasterLogicClouds = FALSE;
 	m_remasterLogicSnow = FALSE;
+	m_remasterSettleCamera = FALSE;
+	m_remasterLogicWater = FALSE;
+	m_remasterLogicParticles = FALSE;
 	m_remasterViewFilter.clear();
 	m_remasterStartMission.clear();
 	m_remasterPauseScreenshot = FALSE;
@@ -1021,6 +1024,7 @@ GlobalData::GlobalData()
 	m_remasterD3D11NoTearing = FALSE;
 	m_remasterD3D11SwapBuffers = 0;
 	m_remasterD3D11SwapModel = 0;
+	m_remasterD3D11MsaaQuality = -1;
 	m_remasterD3D11LatencyWaitAtBeginScene = FALSE;
 	m_remasterD3D11ProfileSlowMs = 0.0f;
 	m_remasterD3D11ForceFail.clear();
