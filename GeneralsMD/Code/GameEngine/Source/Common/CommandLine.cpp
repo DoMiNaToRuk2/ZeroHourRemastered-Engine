@@ -1353,6 +1353,20 @@ Int parseRemasterLogicSnow(char *args[], int num)
 }
 
 //=============================================================================
+// 0 Hour Remastered: testing aid (M10c renderer coverage traces): -remasterStartMission <campaign>,<n> starts mission n
+// (1 = the first) of that campaign (Campaign.ini name, for example USA, GLA, China) at Normal difficulty once the main menu
+// is up, the way the score screen's Continue button starts the next mission (GameEngine::update), so campaign missions
+// after the first, with their briefing movies, can be traced; the release menus start only mission 1. Client only.
+Int parseRemasterStartMission(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterStartMission = args[1];
+	}
+	return 2;
+}
+
+//=============================================================================
 // 0 Hour Remastered: testing aid for -remasterPauseAtFrame (M9 render targets): the screen filter turned on at the pause
 // (bw, red or green; the filters render the scene into a texture and need AntiAliasing = 0). Client only.
 Int parseRemasterViewFilter(char *args[], int num)
@@ -1677,6 +1691,7 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterPauseCamera", parseRemasterPauseCamera },
 	{ "-remasterLogicClouds", parseRemasterLogicClouds },
 	{ "-remasterLogicSnow", parseRemasterLogicSnow },
+	{ "-remasterStartMission", parseRemasterStartMission },
 	{ "-remasterViewFilter", parseRemasterViewFilter },
 	{ "-remasterPauseScreenshot", parseRemasterPauseScreenshot },
 	{ "-remasterPauseSmudge", parseRemasterPauseSmudge },

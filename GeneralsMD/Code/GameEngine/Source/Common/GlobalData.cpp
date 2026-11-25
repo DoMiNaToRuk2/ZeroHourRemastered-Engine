@@ -1013,6 +1013,7 @@ GlobalData::GlobalData()
 	m_remasterLogicClouds = FALSE;
 	m_remasterLogicSnow = FALSE;
 	m_remasterViewFilter.clear();
+	m_remasterStartMission.clear();
 	m_remasterPauseScreenshot = FALSE;
 	m_remasterPauseSmudge = FALSE;
 	m_remasterD3D11Debug = FALSE;

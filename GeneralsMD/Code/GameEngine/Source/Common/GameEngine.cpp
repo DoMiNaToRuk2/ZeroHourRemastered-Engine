@@ -1026,6 +1026,8 @@ static void remasterPauseCentre(Coord3D& centre, Real& height)
 
 // 0 Hour Remastered testing aid (M10b, G46): with -remasterFrameLog and -d3d11Profile, the time of the client update
 // (render and present) and of the logic step of every frame, written next to the frame times as <log>.parts. Timing only.
+extern Bool remasterStartCampaignMission(const char* campaign, Int number);	// MainMenu.cpp (-remasterStartMission)
+
 static Bool s_remasterFramePartsChecked = FALSE;
 static Bool s_remasterFrameParts = FALSE;
 static LONGLONG s_remasterClientTicks = 0;
@@ -1233,6 +1235,26 @@ void GameEngine::update()
 						TheTacticalView->setFadeParameters(30, 1);
 					}
 				}
+			}
+		}
+
+		// 0 Hour Remastered testing aid (-remasterStartMission <campaign>,<n>, M10c): once the main menu is up and idle (from 120
+		// updates on, tried every update), start mission n (1 = the first) of that campaign at Normal difficulty through the main menu's own path (as
+		// choosing a campaign and a difficulty does: the fade, the loading screen with the mission's briefing movie, then the
+		// mission), so campaign missions after the first can be traced; the release menus start only mission 1. Client only;
+		// without the switch nothing happens.
+		if (TheGlobalData->m_remasterStartMission.isNotEmpty())
+		{
+			static Bool s_missionStarted = FALSE;
+			static Int s_shellUpdates = 0;
+			if (!s_missionStarted && TheShell != nullptr && TheShell->isShellActive() && !TheGameLogic->isInGame() && ++s_shellUpdates >= 120)
+			{
+				char campaign[64] = {};
+				Int number = 1;
+				sscanf(TheGlobalData->m_remasterStartMission.str(), "%63[^,],%d", campaign, &number);
+				// tried every update until the menu takes it (it refuses while its intro runs); given up after a minute
+				if (remasterStartCampaignMission(campaign, number) || s_shellUpdates > 3600)
+					s_missionStarted = TRUE;
 			}
 		}
 

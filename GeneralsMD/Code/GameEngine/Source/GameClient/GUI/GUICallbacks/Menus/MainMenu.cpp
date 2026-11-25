@@ -301,6 +301,27 @@ void prepareCampaignGame(GameDifficulty diff)
 	setupGameStart(TheCampaignManager->getCurrentMap(), diff );
 }
 
+// 0 Hour Remastered testing aid (-remasterStartMission <campaign>,<n>, M10c; called from GameEngine::update once the main
+// menu is up): selects mission n (1 = the first) of the campaign and starts it at Normal difficulty exactly as choosing a
+// campaign and a difficulty in this menu does (prepareCampaignGame), so later missions, with their briefing movies, can be
+// traced. Returns FALSE (and does nothing) until this menu has been initialised (the game's intro screens come first, and
+// MainMenuInit resets what a start sets) and while it is still coming up or busy (its own transitions would cancel the
+// start's fade), or if the campaign or mission does not exist.
+Bool remasterStartCampaignMission(const char* campaign, Int number)
+{
+	if (parentMainMenu == nullptr || justEntered || campaignSelected || startGame || dontAllowTransitions || buttonPushed || TheCampaignManager == nullptr
+		|| !TheShell->isAnimFinished() || !TheTransitionHandler->isFinished())
+		return FALSE;
+	TheCampaignManager->setCampaign(AsciiString(campaign));
+	for (Int i = 1; i < number && TheCampaignManager->getCurrentMission() != nullptr; ++i)
+		TheCampaignManager->gotoNextMission();
+	if (TheCampaignManager->getCurrentMission() == nullptr)
+		return FALSE;
+	campaignSelected = TRUE;
+	prepareCampaignGame(DIFFICULTY_NORMAL);
+	return TRUE;
+}
+
 static void doGameStart()
 {
 	startGame = FALSE;

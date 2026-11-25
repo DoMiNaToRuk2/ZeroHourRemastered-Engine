@@ -446,6 +446,7 @@ public:
 	Bool m_remasterLogicClouds;	///< -remasterLogicClouds: the terrain cloud shadows follow the logic frame instead of the render frames/wall clock, for repeatable captures (testing aid, default off)
 	Bool m_remasterLogicSnow;	///< -remasterLogicSnow: the snow flakes follow the logic frame instead of the client updates, for repeatable captures (testing aid, default off)
 	AsciiString m_remasterViewFilter;	///< -remasterViewFilter <bw|red|green>: turns on that screen filter when -remasterPauseAtFrame pauses (testing aid for render targets, M9, default off)
+	AsciiString m_remasterStartMission;	///< -remasterStartMission <campaign>,<n>: starts mission n of that campaign from the main menu (testing aid for coverage traces, M10c, default off)
 	Bool m_remasterPauseSmudge;	///< -remasterPauseSmudge: with -remasterPauseAtFrame, starts a heat-haze (smudge) emitter where the paused camera looks, 30 frames before the pause (testing aid, M9, default off)
 	Bool m_remasterPauseScreenshot;	///< -remasterPauseScreenshot: with -remasterPauseAtFrame and -remasterCaptureDir, also takes a PNG screenshot the way the screenshot key does (testing aid, M9, default off)
 
