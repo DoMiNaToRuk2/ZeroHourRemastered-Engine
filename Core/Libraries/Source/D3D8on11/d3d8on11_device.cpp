@@ -74,6 +74,7 @@ NativeDevice8::NativeDevice8(NativeDirect3D8* parent, UINT adapter, HWND focusWi
 
 NativeDevice8::~NativeDevice8()
 {
+	RestoreDisplayMode();	// G40: D3D8 puts the desktop's mode back when its fullscreen device goes
 	for (int i = 0; i < 8; ++i)
 		SafeRelease(m_textures[i]);
 	for (int i = 0; i < 16; ++i)
@@ -113,9 +114,9 @@ NativeDevice8::~NativeDevice8()
 	TraceFlush();
 
 	snprintf(buf, sizeof(buf), "SyncInterval %u, flags 0x%X, maximum frame latency %u, %llu occluded presents, %llu frame latency wait timeouts, "
-		"%llu device losses, %llu presents and %llu draws dropped while lost, %llu fullscreen focus-loss minimises",
+		"%llu device losses, %llu presents and %llu draws dropped while lost, %llu fullscreen focus-loss minimises, %llu display mode changes",
 		m_syncInterval, m_presentFlags, m_frameLatency, m_occludedPresents, m_frameWaitTimeouts, m_deviceLosses, m_lostPresents, m_lostDraws,
-		m_focusMinimizes);
+		m_focusMinimizes, m_modeChanges);
 	Log("D3D8on11: presents: %s", buf);
 	TraceNote("device", "presents", buf);
 	if (m_profile.enabled && m_context)
@@ -297,6 +298,7 @@ HRESULT NativeDevice8::Init(ID3D11Device* device, ID3D11DeviceContext* context, 
 	HRESULT hr = CreateSwapChain();
 	if (FAILED(hr))
 		return hr;
+	ApplyFullscreenMode();
 	PlaceFullscreenWindow();
 	m_profile.enabled = !GetConfig().profileFile.empty();
 	ChoosePresentMode();
@@ -882,6 +884,7 @@ HRESULT NativeDevice8::Reset(D3DPRESENT_PARAMETERS* pPresentationParameters)
 	memset(m_textureStageStates, 0, sizeof(m_textureStageStates));
 	SetDefaultStates();
 	ChoosePresentMode();	// DX8Wrapper::Set_Swap_Interval changes the interval through Reset
+	ApplyFullscreenMode();	// G40: a window puts the desktop's mode back, fullscreen sets the back buffer's
 	PlaceFullscreenWindow();
 
 	char buf[96];
@@ -951,17 +954,137 @@ void NativeDevice8::ChoosePresentMode()
 	TraceNote("device", "presentmode", buf);
 }
 
-// M10: fullscreen (Windowed = FALSE). D3D8's exclusive mode makes the device window topmost and sizes it to the display
-// mode at the monitor's origin. The native renderer stays borderless at the desktop's display mode (section 5.2 of
-// docs\DX11_DESIGN.md), so the window gets the back buffer's size at the origin of the D3D8 adapter's monitor. When that is
-// the monitor's own size (a fullscreen resolution equal to the desktop's) it covers the monitor exactly as D3D8 does; a
-// smaller resolution, for which D3D8 would change the display mode, leaves the rest of the monitor uncovered (logged).
-void NativeDevice8::PlaceFullscreenWindow()
+// G40 (M10c): the D3D8 adapter's monitor rectangle in its current display mode (after ApplyFullscreenMode the monitor is
+// smaller than DXGI_OUTPUT_DESC::DesktopCoordinates, which was read when the adapters were enumerated).
+bool NativeDevice8::CurrentMonitorRect(RECT& rc) const
 {
 	const AdapterOutput* a = m_parent->Adapter(m_adapter);
-	if (m_pp.Windowed || !a || !m_deviceWindow)
+	if (!a)
+		return false;
+	rc = a->outputDesc.DesktopCoordinates;
+	DEVMODEW cur = {};
+	cur.dmSize = sizeof(cur);
+	if (EnumDisplaySettingsW(a->outputDesc.DeviceName, ENUM_CURRENT_SETTINGS, &cur) && (cur.dmFields & DM_POSITION)
+		&& cur.dmPelsWidth > 0 && cur.dmPelsHeight > 0)
+	{
+		rc.left = cur.dmPosition.x;
+		rc.top = cur.dmPosition.y;
+		rc.right = rc.left + (LONG)cur.dmPelsWidth;
+		rc.bottom = rc.top + (LONG)cur.dmPelsHeight;
+	}
+	return true;
+}
+
+// G40 (M10c): D3D8's exclusive mode sets the display mode to the back buffer's size (D3DPRESENT_RATE_DEFAULT: the
+// driver's default refresh rate) and puts the desktop's mode back when the device window loses the focus, when the device
+// goes back to a window or is released, and when the process ends. The native renderer keeps its flip-model swap chain in a
+// borderless window (DXGI's own exclusive mode would refuse the tearing presents of G26 and handle Alt+Tab itself, which
+// MakeWindowAssociation turns off), so it changes the mode itself with ChangeDisplaySettingsEx(CDS_FULLSCREEN): a temporary
+// change of this output only, never written to the registry, which Windows also undoes when the process ends (a crash or a
+// kill included). At the desktop's own size nothing is changed (as before). RestoreDisplayMode puts the registry's mode back.
+void NativeDevice8::ApplyFullscreenMode()
+{
+	const AdapterOutput* a = m_parent->Adapter(m_adapter);
+	if (m_pp.Windowed || !a)
+	{
+		RestoreDisplayMode();
 		return;
-	const RECT& mon = a->outputDesc.DesktopCoordinates;
+	}
+	const WCHAR* name = a->outputDesc.DeviceName;
+	DEVMODEW reg = {};
+	reg.dmSize = sizeof(reg);
+	if (!EnumDisplaySettingsW(name, ENUM_REGISTRY_SETTINGS, &reg))
+		return;
+	const DWORD w = m_pp.BackBufferWidth, h = m_pp.BackBufferHeight;
+	if (reg.dmPelsWidth == w && reg.dmPelsHeight == h)
+	{
+		RestoreDisplayMode();	// the desktop's size: the desktop's mode, as before G40
+		return;
+	}
+	DEVMODEW cur = {};
+	cur.dmSize = sizeof(cur);
+	if (m_modeChanged && EnumDisplaySettingsW(name, ENUM_CURRENT_SETTINGS, &cur) && cur.dmPelsWidth == w && cur.dmPelsHeight == h)
+		return;	// already set (Reset with the same size)
+
+	// The mode: the back buffer's size at 32 bits per pixel, the driver's default scaling. Refresh rate (the game asks for
+	// D3DPRESENT_RATE_DEFAULT): the desktop's if this size has it, else the highest one below it, else the lowest one above
+	// it. On this PC D3D8 sets 1280x720 and 1600x900 at 60 Hz on a 60 Hz desktop whose monitor offers 50-240 Hz at those
+	// sizes, and so does this (section 0.28 of docs\DX11_DESIGN.md).
+	DEVMODEW best = {};
+	bool found = false;
+	for (DWORD i = 0;; ++i)
+	{
+		DEVMODEW dm = {};
+		dm.dmSize = sizeof(dm);
+		if (!EnumDisplaySettingsW(name, i, &dm))
+			break;
+		if (dm.dmPelsWidth != w || dm.dmPelsHeight != h || dm.dmBitsPerPel != 32)
+			continue;
+		if ((dm.dmFields & DM_DISPLAYFIXEDOUTPUT) && dm.dmDisplayFixedOutput != DMDFO_DEFAULT)
+			continue;
+		const DWORD want = reg.dmDisplayFrequency;
+		bool better = !found;
+		if (found)
+		{
+			const DWORD f = dm.dmDisplayFrequency, b = best.dmDisplayFrequency;
+			if (b == want)
+				better = false;
+			else if (f == want)
+				better = true;
+			else if (f < want && (b > want || f > b))
+				better = true;
+			else if (f > want && b > want && f < b)
+				better = true;
+		}
+		if (better)
+		{
+			best = dm;
+			found = true;
+		}
+	}
+	if (!found)
+	{
+		LogOnce("fullscreen.nomode", "no %ux%u 32-bit display mode on %ls; the fullscreen window covers part of the monitor", w, h, name);
+		return;
+	}
+	best.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL | DM_DISPLAYFREQUENCY;
+	const LONG r = ChangeDisplaySettingsExW(name, &best, nullptr, CDS_FULLSCREEN, nullptr);
+	if (r != DISP_CHANGE_SUCCESSFUL)
+	{
+		Log("D3D8on11: display mode %ux%u at %lu Hz on %ls failed (ChangeDisplaySettingsEx %ld); the fullscreen window covers part of the monitor",
+			w, h, (unsigned long)best.dmDisplayFrequency, name, r);
+		return;
+	}
+	m_modeChanged = true;
+	wcsncpy_s(m_modeDevice, name, _TRUNCATE);
+	++m_modeChanges;
+	char buf[160];
+	snprintf(buf, sizeof(buf), "%ls %ux%u at %lu Hz (desktop %lux%lu at %lu Hz)", name, w, h, (unsigned long)best.dmDisplayFrequency,
+		(unsigned long)reg.dmPelsWidth, (unsigned long)reg.dmPelsHeight, (unsigned long)reg.dmDisplayFrequency);
+	Log("D3D8on11: display mode set: %s", buf);
+	TraceNote("device", "displaymode", buf);
+}
+
+void NativeDevice8::RestoreDisplayMode()
+{
+	if (!m_modeChanged)
+		return;
+	m_modeChanged = false;
+	const LONG r = ChangeDisplaySettingsExW(m_modeDevice, nullptr, nullptr, 0, nullptr);
+	Log("D3D8on11: display mode of %ls restored to the desktop's (ChangeDisplaySettingsEx %ld)", m_modeDevice, r);
+	TraceNote("device", "displaymode", "restored");
+}
+
+// M10: fullscreen (Windowed = FALSE). D3D8's exclusive mode makes the device window topmost and sizes it to the display
+// mode at the monitor's origin. The native renderer keeps a borderless window (section 5.2 of docs\DX11_DESIGN.md): it
+// gets the back buffer's size at the origin of the D3D8 adapter's monitor, which since G40 (ApplyFullscreenMode) is in a
+// display mode of that size, so the window covers the monitor exactly as D3D8's does. If the mode could not be set, the
+// rest of the monitor shows the desktop (logged).
+void NativeDevice8::PlaceFullscreenWindow()
+{
+	RECT mon;
+	if (m_pp.Windowed || !m_deviceWindow || !CurrentMonitorRect(mon))
+		return;
 	SetWindowPos(m_deviceWindow, HWND_TOPMOST, mon.left, mon.top, (int)m_pp.BackBufferWidth, (int)m_pp.BackBufferHeight, SWP_SHOWWINDOW);
 	const LONG mw = mon.right - mon.left, mh = mon.bottom - mon.top;
 	char buf[160];
@@ -969,7 +1092,7 @@ void NativeDevice8::PlaceFullscreenWindow()
 	Log("D3D8on11: fullscreen window %s", buf);
 	TraceNote("device", "fullscreenwindow", buf);
 	if ((LONG)m_pp.BackBufferWidth != mw || (LONG)m_pp.BackBufferHeight != mh)
-		LogOnce("fullscreen.size", "fullscreen %ux%u differs from the monitor's %ldx%ld: D3D8 would change the display mode; the native renderer does not, so the window covers part of the monitor",
+		LogOnce("fullscreen.size", "fullscreen %ux%u differs from the monitor's %ldx%ld (the display mode could not be set); the window covers part of the monitor",
 			m_pp.BackBufferWidth, m_pp.BackBufferHeight, mw, mh);
 }
 
@@ -984,15 +1107,18 @@ void NativeDevice8::TrackFullscreenFocus()
 	{
 		m_hadFocus = false;
 		m_minimizedOnFocusLoss = false;
+		m_modeRestoredOnFocusLoss = false;
 		return;
 	}
 	const HWND fg = GetForegroundWindow();
 	const bool focus = fg != nullptr && (fg == m_deviceWindow || fg == m_focusWindow || fg == GetAncestor(m_deviceWindow, GA_ROOT));
 	if (focus)
 	{
-		if (m_minimizedOnFocusLoss && !IsIconic(m_deviceWindow))
+		if ((m_minimizedOnFocusLoss || m_modeRestoredOnFocusLoss) && !IsIconic(m_deviceWindow))
 		{
 			m_minimizedOnFocusLoss = false;
+			m_modeRestoredOnFocusLoss = false;
+			ApplyFullscreenMode();	// G40: the game's mode again, as D3D8 sets it when its window is activated
 			PlaceFullscreenWindow();
 		}
 		m_hadFocus = true;
@@ -1007,6 +1133,11 @@ void NativeDevice8::TrackFullscreenFocus()
 			m_minimizedOnFocusLoss = true;
 			++m_focusMinimizes;
 			Log("D3D8on11: the fullscreen window lost the focus at present %llu and was minimised, as D3D8 does", m_presents);
+		}
+		if (m_modeChanged)
+		{
+			RestoreDisplayMode();	// G40: the desktop's mode while another program has the focus, as with D3D8
+			m_modeRestoredOnFocusLoss = true;
 		}
 	}
 }

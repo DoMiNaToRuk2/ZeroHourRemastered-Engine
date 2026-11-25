@@ -310,6 +310,9 @@ private:
 	UINT SwapBufferCount(bool flipModel, bool windowed) const;	///< G46: 8 in a window, 3 in fullscreen (flip model), 1 (copy model)
 	void PlaceFullscreenWindow();	///< M10: fullscreen window geometry as D3D8's exclusive mode gives it
 	void TrackFullscreenFocus();	///< M10: minimise the fullscreen window when it loses the focus, as D3D8's exclusive mode does
+	void ApplyFullscreenMode();	///< G40 (M10c): fullscreen at another size than the desktop's changes the display mode, as D3D8 does
+	void RestoreDisplayMode();	///< G40 (M10c): puts the desktop's display mode back (window, focus loss, release)
+	bool CurrentMonitorRect(RECT& rc) const;	///< G40: the D3D8 adapter's monitor in its current display mode
 	bool ApplyGamma(ID3D11Texture2D* frame);	///< M10: the frame into the swap chain through the D3D8 gamma ramp
 	void ReleaseGamma();
 	void WriteProfile();
@@ -361,6 +364,11 @@ private:
 	bool m_hadFocus = false;	///< the fullscreen window was the foreground window at the last present
 	bool m_minimizedOnFocusLoss = false;	///< minimised by TrackFullscreenFocus; placed again when it has the focus again
 	unsigned long long m_focusMinimizes = 0;
+	// G40: display mode changed by ApplyFullscreenMode (CDS_FULLSCREEN: temporary, never written to the registry)
+	bool m_modeChanged = false;
+	bool m_modeRestoredOnFocusLoss = false;	///< TrackFullscreenFocus put the desktop's mode back; set again with the focus
+	WCHAR m_modeDevice[32] = {};	///< the output whose mode was changed (DXGI_OUTPUT_DESC::DeviceName)
+	unsigned long long m_modeChanges = 0;
 	Profiler m_profile;
 	struct GpuTimer
 	{
