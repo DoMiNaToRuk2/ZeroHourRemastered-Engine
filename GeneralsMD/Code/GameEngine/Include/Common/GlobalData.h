@@ -454,7 +454,7 @@ public:
 	Bool m_remasterPauseScreenshot;	///< -remasterPauseScreenshot: with -remasterPauseAtFrame and -remasterCaptureDir, also takes a PNG screenshot the way the screenshot key does (testing aid, M9, default off)
 
 	// 0 Hour Remastered: renderer selection (client only, see docs\DX11_DESIGN.md). Empty / "dx8" = the GO path (System32 d3d8.dll).
-	AsciiString m_remasterRenderer;	///< Options.ini RemasterRenderer / -renderer: dx8 (default) | dx11 (native D3D8on11 on Direct3D 11; alias d3d11native) | dgvoodoo (the dgVoodoo2 wrapper DLL in dx11\) | d3d8proxy (D3D8on11 pass-through, testing)
+	AsciiString m_remasterRenderer;	///< Options.ini RemasterRenderer / -renderer: empty = dx11 (the default since M10d) | dx8 (System32 d3d8.dll, the GO path) | dx11 (native D3D8on11 on Direct3D 11; alias d3d11native) | dgvoodoo (the dgVoodoo2 wrapper DLL in dx11\) | d3d8proxy (D3D8on11 pass-through, testing)
 	AsciiString m_remasterD3D8Library;	///< Options.ini RemasterD3D8Library / -d3d8dll: d3d8.dll to load instead of System32's (relative to the game folder)
 	AsciiString m_remasterD3D8TraceFile;	///< -d3d8trace <file>: call statistics CSV of the D3D8on11 renderers (testing aid); d3d11native also writes <file>.log
 	Bool m_remasterD3D11Debug;	///< -d3d11debug: create the d3d11native device with the D3D11 debug layer (testing aid)

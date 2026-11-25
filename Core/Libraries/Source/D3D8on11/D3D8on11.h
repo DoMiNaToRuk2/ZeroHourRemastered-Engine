@@ -17,10 +17,11 @@
 */
 
 // D3D8on11: an in-process implementation of the Direct3D 8 COM interfaces (see docs\DX11_DESIGN.md).
-// Nothing in this library is used unless the game selects it (RemasterRenderer / -renderer).
+// The game selects it with RemasterRenderer / -renderer; since M10d the native renderer is the default when neither
+// is given (RemasterRenderer = DX8 / -renderer dx8 runs System32's d3d8.dll, and a failed native device falls back to it).
 //
 //   d3d8proxy   : pass-through proxy around System32's d3d8.dll that records call statistics (milestone M1)
-//   d3d11native : IDirect3D8 / IDirect3DDevice8 implemented on Direct3D 11 (milestone M2 onwards, incomplete)
+//   d3d11native : IDirect3D8 / IDirect3DDevice8 implemented on Direct3D 11 (milestones M2-M10; "dx11" in the settings)
 //
 // The library never touches the x87 control word or MXCSR itself. d3d11.dll and dxgi.dll are loaded
 // dynamically, so a process that does not select d3d11native never loads them.

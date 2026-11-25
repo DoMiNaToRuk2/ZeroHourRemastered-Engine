@@ -428,14 +428,22 @@ static void updateStartupSplash()
 }
 
 // 0 Hour Remastered: the renderer names (Options.ini RemasterRenderer, command line -renderer), lower case:
-//   dx8      : System32's d3d8.dll, exactly the Generals Online path (also "", "d3d8")
-//   dx11     : the native Direct3D 11 renderer, D3D8on11 (also the older names "d3d11native", "native", "d3d11")
+//   dx11     : the native Direct3D 11 renderer, D3D8on11 (also the older names "d3d11native", "native", "d3d11").
+//              The default since M10d when neither the key nor the switch is given (and no RemasterD3D8Library /
+//              -d3d8dll is set); if it cannot be created the game falls back to dx8 in the same launch.
+//   dx8      : System32's d3d8.dll, exactly the Generals Online path (also "d3d8")
 //   dgvoodoo : the dgVoodoo2 D3D8-to-D3D11 wrapper in GameData\dx11 (the quick path; also "dgvoodoo2")
 //   d3d8proxy: D3D8on11 pass-through proxy around System32's d3d8.dll (testing aid)
 // Anything else is logged and runs as dx8.
+#if RTS_REMASTER_D3D11
+static const char* const REMASTER_DEFAULT_RENDERER = "dx11";
+#else
+static const char* const REMASTER_DEFAULT_RENDERER = "dx8";
+#endif
+
 static AsciiString canonicalRemasterRenderer(const AsciiString& name)
 {
-	if (name.isEmpty() || name == "dx8" || name == "d3d8")
+	if (name == "dx8" || name == "d3d8")
 		return "dx8";
 	if (name == "dx11" || name == "d3d11native" || name == "native" || name == "d3d11")
 		return "dx11";
@@ -449,8 +457,9 @@ static AsciiString canonicalRemasterRenderer(const AsciiString& name)
 static AsciiString s_remasterRendererInUse;	// for the log line after the device is created
 
 // 0 Hour Remastered: hand the renderer selection (Options.ini RemasterRenderer / RemasterD3D8Library,
-// command line -renderer / -d3d8dll) to DX8Wrapper before WW3D::Init. With no setting, or "dx8",
-// nothing is set and DX8Wrapper loads System32's d3d8.dll exactly as Generals Online does. If the selected
+// command line -renderer / -d3d8dll) to DX8Wrapper before WW3D::Init. With no setting the native DX11 renderer
+// is used (REMASTER_DEFAULT_RENDERER); a RemasterD3D8Library / -d3d8dll without a renderer loads that DLL as before.
+// With "dx8" nothing is set and DX8Wrapper loads System32's d3d8.dll exactly as Generals Online does. If the selected
 // renderer cannot be created, DX8Wrapper falls back to that path by itself (DX8Wrapper_RendererFallbackReason).
 static void applyRemasterRendererSelection()
 {
@@ -459,8 +468,12 @@ static void applyRemasterRendererSelection()
 	DX8Wrapper_RendererError = nullptr;
 	DX8Wrapper_RendererFallbackReason[0] = '\0';
 
-	AsciiString renderer = canonicalRemasterRenderer(TheGlobalData->m_remasterRenderer);
 	AsciiString library = TheGlobalData->m_remasterD3D8Library;
+	AsciiString renderer;
+	if (TheGlobalData->m_remasterRenderer.isEmpty())
+		renderer = library.isEmpty() ? REMASTER_DEFAULT_RENDERER : "dx8";	// a d3d8.dll by path replaces System32's
+	else
+		renderer = canonicalRemasterRenderer(TheGlobalData->m_remasterRenderer);
 	if (renderer.isEmpty())
 	{
 		DEBUG_LOG(("Unknown RemasterRenderer '%s', using dx8", TheGlobalData->m_remasterRenderer.str()));
