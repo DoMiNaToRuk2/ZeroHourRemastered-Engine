@@ -1814,7 +1814,7 @@ void SelfTest::TestWorldTarget(IRemasterD3D11Ext* ext)
 	}
 	// HDR world target, neutral tonemap, exposure 1: identical except where the additive pair went above 1 and was then
 	// blended over (34..47 x 34..61, and its copy through the heat haze at 98..111 x 34..61): the float target keeps
-	// 0xC0/255 * 2 = 1.506 there, so 50% black over it gives 0.753 (191 or 192) instead of 0.498 (127).
+	// (0x20 + 2 * 0xC0) / 255 = 1.631 there (the clear colour's red plus the pair), so 50% black over it gives 0.8125 (207) instead of 0.498 (127).
 	{
 		const std::vector<RECT> range = { { 34, 34, 48, 62 }, { 98, 34, 112, 62 } };
 		const std::vector<RECT> none;
@@ -1824,12 +1824,12 @@ void SelfTest::TestWorldTarget(IRemasterD3D11Ext* ext)
 		const size_t d3all = CountDiff(off.final, hdr.final, 128, none, m5), d4 = CountDiff(off.front, hdr.front, sw, none, m4);
 		const int ldrV = (int)(px(off.final, 128, 40, 50) >> 16), hdrV = (int)(px(hdr.final, 128, 40, 50) >> 16);
 		const int readV = (int)(px(hdr.capture, 128, 40, 50) >> 16), hazeV = (int)(px(hdr.final, 128, 64 + 40, 50) >> 16);
-		const bool rangeOk = abs(hdrV - 192) <= 2 && abs(readV - 192) <= 2 && abs(hazeV - 192) <= 2 && abs(ldrV - 127) <= 1;
+		const bool rangeOk = abs(hdrV - 207) <= 2 && abs(readV - 207) <= 2 && abs(hazeV - 207) <= 2 && abs(ldrV - 127) <= 1;
 		const bool infoOk = hdr.inside.active && hdr.inside.format == (UINT)DXGI_FORMAT_R16G16B16A16_FLOAT && hdr.after.color && !hdr.after.active;
 		// The front buffer is the presented final picture: it differs from the back buffer's in the range rectangles only.
 		const bool okHdr = d1 + d2 + d3 == 0 && d4 == d3all && rangeOk && infoOk;
 		snprintf(buf, sizeof(buf), "%s (outside the range rectangles pixels differing: heat-haze read %u, capture read %u, final %u (max %lu); front buffer %u = the final's %u; "
-			"50%% black over the additive pair: back buffer %d, HDR %d (191-192), read inside World %d, through the heat haze %d; format %u)",
+			"50%% black over the additive pair: back buffer %d, HDR %d (207), read inside World %d, through the heat haze %d; format %u)",
 			okHdr ? "pass" : "FAIL", (unsigned)d1, (unsigned)d2, (unsigned)d3, (unsigned long)(std::max)((std::max)(m1, m2), m3), (unsigned)d4, (unsigned)d3all,
 			ldrV, hdrV, readV, hazeV, hdr.inside.format);
 		if (okHdr)
@@ -1844,10 +1844,10 @@ void SelfTest::TestWorldTarget(IRemasterD3D11Ext* ext)
 		const size_t d2 = CountDiff(hdr.capture, hdrHalf.capture, 128, none, m2);
 		const DWORD a = px(hdrHalf.final, 128, 16, 50), pre = px(hdrHalf.final, 128, 20, 26);
 		const int sat = (int)(px(hdrHalf.final, 128, 55, 50) >> 16);
-		// quad A 0xE08020 -> 0x704010; the pre-world quad 0x806040 -> 0x403020; the additive pair 1.506 -> 0.753 = 192
-		const bool okHalf = d2 == 0 && NearRgb(a, 0x704010, 1) && NearRgb(pre, 0x403020, 1) && abs(sat - 192) <= 2;
+		// quad A 0xE08020 -> 0x704010; the pre-world quad 0x806040 -> 0x403020; the clear colour plus the additive pair 1.631 -> 0.816 = 208 (red)
+		const bool okHalf = d2 == 0 && NearRgb(a, 0x704010, 1) && NearRgb(pre, 0x403020, 1) && abs(sat - 208) <= 2;
 		snprintf(buf, sizeof(buf), "%s (capture read inside World as at exposure 1: %u px differ; written at World's end: quad A %06lX (704010), "
-			"pre-world %06lX (403020), additive pair %d (192))", okHalf ? "pass" : "FAIL", (unsigned)d2, (unsigned long)a, (unsigned long)pre, sat);
+			"pre-world %06lX (403020), additive pair %d (208))", okHalf ? "pass" : "FAIL", (unsigned)d2, (unsigned long)a, (unsigned long)pre, sat);
 		if (okHalf)
 			m_report.Line("rt_world.exposure", buf);
 		else
