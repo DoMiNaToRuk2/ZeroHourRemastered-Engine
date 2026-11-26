@@ -524,9 +524,13 @@ HRESULT NativeDevice8::Clear(DWORD Count, CONST D3DRECT* pRects, DWORD Flags, D3
 		if (fullViewport && (Count == 0 || !pRects))
 		{
 			m_context->ClearRenderTargetView(m_targetRTV, c);
+			if (m_renderTarget == m_backBuffer && m_targetRTV == m_sceneRTV)
+				NoteBackBufferClear(true, c);	// W3
 		}
 		else
 		{
+			if (m_renderTarget == m_backBuffer && m_targetRTV == m_sceneRTV)
+				NoteBackBufferClear(false, c);	// W3
 			ID3D11DeviceContext1* ctx1 = nullptr;
 			if (SUCCEEDED(m_context->QueryInterface(__uuidof(ID3D11DeviceContext1), (void**)&ctx1)))
 			{

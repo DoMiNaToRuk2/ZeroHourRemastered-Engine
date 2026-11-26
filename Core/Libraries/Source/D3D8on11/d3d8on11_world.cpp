@@ -272,8 +272,18 @@ void NativeDevice8::BeginWorldTarget()
 		++m_worldSkipNotReady;
 		return;
 	}
-	// What was drawn into the back buffer before the world (a clear, a video frame) stays under it.
-	WorldBlit(m_sceneColorSRV, m_worldRTV, WORLD_BLIT_COPY, nullptr);
+	// What was drawn into the back buffer before the world stays under it. In the game the frame's first call
+	// (WW3D::Begin_Render) clears the back buffer and nothing else writes it before WORLD: then the world target is cleared
+	// with the same colour (the same values as the copy would give, without reading the back buffer).
+	if (m_bbClearValid && BackBufferWriteSignature() == m_bbClearSignature)
+	{
+		m_context->ClearRenderTargetView(m_worldRTV, m_bbClearColor);
+		++m_worldClearedBegins;
+	}
+	else
+	{
+		WorldBlit(m_sceneColorSRV, m_worldRTV, WORLD_BLIT_COPY, nullptr);
+	}
 	m_worldActive = true;
 	++m_worldPasses;
 	BindTargets();	// the back buffer is the target: the world target is bound in its place
@@ -298,6 +308,7 @@ void NativeDevice8::EndWorldTarget(const char* why)
 	{
 		const bool range = m_debugView == REMASTER_DEBUG_VIEW_HDR && m_worldFormat == DXGI_FORMAT_R16G16B16A16_FLOAT;
 		WorldBlit(m_worldSRV, m_sceneRTV, range ? WORLD_BLIT_RANGE : WORLD_BLIT_TONEMAP, nullptr);
+		++m_worldBlitWrites;
 		if (range)
 			++m_worldRangeViews;
 		NotePassEvent(range ? "world-resolve(hdr-view)" : "world-resolve");
@@ -321,6 +332,7 @@ void NativeDevice8::SyncBackBufferFromWorld()
 	if (!m_worldActive || m_lost || !m_context)
 		return;
 	WorldBlit(m_worldSRV, m_sceneRTV, WORLD_BLIT_COPY, nullptr);
+	++m_worldBlitWrites;
 	++m_worldBackBufferReads;
 	NotePassEvent("world-read");
 	LogOnce("world.read", "world target: the back buffer was read inside the World pass (present %llu); it got the world target's 8-bit picture first",
@@ -344,6 +356,17 @@ void NativeDevice8::AfterBackBufferWrite(const RECT& rect)
 		m_presents);
 }
 
+void NativeDevice8::NoteBackBufferClear(bool full, const float color[4])
+{
+	// Only the default path's cost: a few stores per Clear of the back buffer.
+	m_bbClearValid = full;
+	if (full)
+	{
+		memcpy(m_bbClearColor, color, sizeof(m_bbClearColor));
+		m_bbClearSignature = BackBufferWriteSignature();
+	}
+}
+
 void NativeDevice8::ReleaseWorldTarget()
 {
 	if (m_worldActive)
@@ -359,7 +382,8 @@ void NativeDevice8::ReleaseWorldTarget()
 	SafeRelease(m_worldPS);
 	SafeRelease(m_worldPSMS);
 	SafeRelease(m_worldConstants);
-	m_worldFailed = false;	// a new size or device tries again
+	m_worldFailed = false;
+	m_bbClearValid = false;	// a new back buffer holds nothing known	// a new size or device tries again
 }
 
 void NativeDevice8::LogWorldTargetSummary()
@@ -367,10 +391,12 @@ void NativeDevice8::LogWorldTargetSummary()
 	if (m_worldSettings.target == REMASTER_WORLD_TARGET_BACKBUFFER && !m_worldPasses)
 		return;
 	char buf[512];
-	snprintf(buf, sizeof(buf), "%s, exposure %g: %llu World passes drawn into it, %llu back-buffer reads and %llu writes converted, %llu hdr debug views; "
+	snprintf(buf, sizeof(buf), "%s, exposure %g: %llu World passes drawn into it (%llu began with a clear of the world target, the others with a copy "
+		"of the back buffer), %llu back-buffer reads and %llu writes converted, %llu hdr debug views; "
 		"skipped: %llu World passes begun on another target, %llu not ready; %llu ended early",
 		s_targetNames[m_worldSettings.target < (UINT)REMASTER_WORLD_TARGET_COUNT ? m_worldSettings.target : 0], m_worldSettings.exposure,
-		m_worldPasses, m_worldBackBufferReads, m_worldBackBufferWrites, m_worldRangeViews, m_worldSkipNotBackBuffer, m_worldSkipNotReady, m_worldEndedEarly);
+		m_worldPasses, m_worldClearedBegins, m_worldBackBufferReads, m_worldBackBufferWrites, m_worldRangeViews, m_worldSkipNotBackBuffer,
+		m_worldSkipNotReady, m_worldEndedEarly);
 	Log("D3D8on11: world target: %s", buf);
 	TraceNote("device", "worldtarget", buf);
 }

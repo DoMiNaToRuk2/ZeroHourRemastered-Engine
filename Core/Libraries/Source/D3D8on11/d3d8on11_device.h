@@ -236,6 +236,15 @@ private:
 	void AfterBackBufferWrite(const RECT& rect);
 	void ReleaseWorldTarget();	///< size-dependent and device objects (ReleaseSizeDependent)
 	void ReleaseWorldColor();	///< the world target itself (its memory), when the settings go back to the back buffer
+	/// The sum of the counters of everything that writes into the back buffer apart from Clear (draws, copies, writes, native
+	/// draws, the debug view, the world target's blits, the device generation): unchanged since a full Clear of the back
+	/// buffer means the back buffer still holds only the clear colour, so WORLD's begin clears the world target with it
+	/// instead of copying the back buffer (the same values, one full-screen pass less).
+	unsigned long long BackBufferWriteSignature() const
+	{
+		return m_draws + m_gpuCopies + m_gpuWrites + m_nativeDraws + m_depthDebugDraws + m_worldBlitWrites + m_generation;
+	}
+	void NoteBackBufferClear(bool full, const float color[4]);	///< Clear of the back buffer itself (d3d8on11_targets.cpp)
 	void LogWorldTargetSummary();	///< device release
 	// W1: pass markers (d3d8on11_ext.cpp)
 	void NotePassFrame();	///< Present: closes the frame's pass sequence (counts, the -d3d8trace log line)
@@ -692,6 +701,11 @@ private:
 	unsigned long long m_worldEndedEarly = 0;	///< ended by a Present with WORLD open, or by a Reset / device loss
 	unsigned long long m_worldRangeViews = 0;	///< WORLD ends shown as the hdr debug view
 	bool m_worldLoggedFirst = false;
+	unsigned long long m_worldBlitWrites = 0;	///< conversion blits that wrote the back buffer (sync, WORLD end)
+	unsigned long long m_worldClearedBegins = 0;	///< WORLD begins that cleared the world target instead of copying the back buffer
+	bool m_bbClearValid = false;	///< the back buffer held only m_bbClearColor when m_bbClearSignature was taken
+	float m_bbClearColor[4] = {};
+	unsigned long long m_bbClearSignature = 0;
 };
 
 } // namespace d3d8on11
