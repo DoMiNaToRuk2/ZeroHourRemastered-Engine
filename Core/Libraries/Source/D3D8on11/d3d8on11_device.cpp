@@ -120,6 +120,7 @@ NativeDevice8::~NativeDevice8()
 	Log("D3D8on11: presents: %s", buf);
 	TraceNote("device", "presents", buf);
 	LogPassSummary();	// W1
+	LogSceneDepthSummary();	// W2
 	if (m_profile.enabled && m_context)
 	{
 		EndGpuFrame();
@@ -460,6 +461,7 @@ void NativeDevice8::ReleaseSizeDependent()
 	SafeRelease(m_frontCopy);
 	SafeRelease(m_swapRTV);
 	SafeRelease(m_gammaSourceSRV);
+	ReleaseSceneDepth();	// W2: made again on first use after a Reset or a device loss
 	SafeRelease(m_sceneDSV);
 	SafeRelease(m_sceneDepth);
 	SafeRelease(m_sceneRTV);

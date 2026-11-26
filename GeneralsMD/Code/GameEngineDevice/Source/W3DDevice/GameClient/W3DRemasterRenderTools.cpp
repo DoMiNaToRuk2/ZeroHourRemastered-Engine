@@ -443,6 +443,41 @@ static_assert((int)W3DREMASTER_PASS_WORLD == (int)REMASTER_PASS_WORLD && (int)W3
 
 /// The extension of the current device, or null (DX8, dgVoodoo, the proxy, the automatic fallback, no device).
 static IRemasterD3D11Ext* s_rendererExt = nullptr;
+
+/// W2 testing aids: -remasterDebugView <depth> and -remasterSceneDepth, handed to each new device's extension. Without the
+/// extension (DX8, dgVoodoo, the proxy, the automatic fallback) they are off, with one release-log line.
+static void W3DRemaster_ApplyRendererTestAids()
+{
+	const AsciiString& name = TheGlobalData->m_remasterDebugView;
+	const bool sceneDepth = TheGlobalData->m_remasterSceneDepth ? true : false;
+	UINT view = REMASTER_DEBUG_VIEW_OFF;
+	if (!name.isEmpty())
+	{
+		if (name.compareNoCase("depth") == 0)
+			view = REMASTER_DEBUG_VIEW_DEPTH;
+		else if (name.compareNoCase("off") != 0 && name.compareNoCase("none") != 0)
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterDebugView '%s' (known: depth); off", name.str());
+	}
+	if (view == REMASTER_DEBUG_VIEW_OFF && !sceneDepth)
+		return;
+	if (!s_rendererExt || s_rendererExt->Version() < 2)
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: %s%s%s needs the native renderer's extension (version 2); off",
+			view != REMASTER_DEBUG_VIEW_OFF ? "-remasterDebugView " : "", view != REMASTER_DEBUG_VIEW_OFF ? name.str() : "",
+			sceneDepth ? (view != REMASTER_DEBUG_VIEW_OFF ? " with -remasterSceneDepth" : "-remasterSceneDepth") : "");
+		return;
+	}
+	if (sceneDepth)
+	{
+		s_rendererExt->RequestSceneDepth(TRUE);
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: the scene depth is made every frame without being shown (-remasterSceneDepth, testing aid)");
+	}
+	if (view != REMASTER_DEBUG_VIEW_OFF)
+	{
+		s_rendererExt->SetDebugView(view);
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: debug view %s (-remasterDebugView, testing aid)", name.str());
+	}
+}
 #endif
 
 static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
@@ -462,10 +497,13 @@ static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
 	else
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: off, this renderer has no extension interface (QueryInterface hr 0x%08lX)",
 			(unsigned long)hr);
+	W3DRemaster_ApplyRendererTestAids();
 #else
 	(void)device;
 	if (created)
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: off, this build has no native renderer");
+	if (created && (!TheGlobalData->m_remasterDebugView.isEmpty() || TheGlobalData->m_remasterSceneDepth))
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterDebugView / -remasterSceneDepth need the native renderer; off");
 #endif
 }
 

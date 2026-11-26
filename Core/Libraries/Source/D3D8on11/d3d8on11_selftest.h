@@ -59,6 +59,9 @@ public:
 
 	/// W1: turns the pass-sequence log off while the self-test times the pass markers (on again with true).
 	virtual void SetPassLogging(bool on) = 0;
+
+	/// W2: reads the scene depth the last OPAQUE end produced (IRemasterD3D11Ext::GetSceneDepth's linearDepth), row by row.
+	virtual bool ReadSceneDepth(std::vector<float>& linear, UINT& width, UINT& height, std::string& error) = 0;
 };
 
 /// One line of the draw self-test report (d3d8on11_selftest_draw.cpp, milestone M5).

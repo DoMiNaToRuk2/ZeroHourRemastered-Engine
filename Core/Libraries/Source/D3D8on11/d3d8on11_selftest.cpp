@@ -31,7 +31,9 @@
 //   4. vertex and index buffers, static and dynamic, with D3DLOCK_DISCARD / NOOVERWRITE / plain locks;
 //   5. d3d11native only: the number of D3D11 debug-layer errors and warnings (with -d3d11debug);
 //   6. (W1) the extension interface IRemasterD3D11Ext: refused with E_NOINTERFACE on D3D8; on d3d11native the pass state,
-//      the cost of the pass markers, the post settings, and D3D8 drawing after a native draw (ext.* lines).
+//      the cost of the pass markers, the post settings, and D3D8 drawing after a native draw (ext.* lines);
+//   7. (W2) the scene depth: two quads at known view-space depths drawn with the back buffer's depth buffer inside
+//      World + Opaque, then the linear depth read back (ext.scenedepth*; also at MSAA 4/8 when the back buffer has it).
 // The report is a key = value text file; "result = pass" when every check passed.
 
 #include "D3D8on11.h"
@@ -42,6 +44,7 @@
 #include "selftest_vs.h"
 #include "selftest_ps.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -741,6 +744,7 @@ private:
 	void CheckGpuLevels(const std::string& name, IDirect3DBaseTexture8* tex, UINT faces, UINT levels);
 	void Sample(const std::string& name, IDirect3DTexture8* tex, D3DFORMAT f, UINT w, UINT h);
 	void TestExtension();	///< W1: IRemasterD3D11Ext (ext.* lines)
+	void TestSceneDepth(IRemasterD3D11Ext* ext);	///< W2: RequestSceneDepth / GetSceneDepth (ext.scenedepth* lines)
 
 	IDirect3DDevice8* m_dev;
 	IDirect3D8* m_d3d = nullptr;
@@ -1327,6 +1331,172 @@ void SelfTest::TestExtension()
 		m_report.Fail("ext.nativedraw_restore", buf);
 	else
 		m_report.Line("ext.nativedraw_restore", buf);
+
+	TestSceneDepth(ext);
+}
+
+// W2: draws one frame's World + Opaque into the back buffer and its automatic depth buffer: quad A at view-space depth zA
+// over the left half of the screen, quad B at zB over x 50..75% and y 25..75%, nothing on the right quarter. Projection:
+// perspective, near 10, far 1000, 90 degrees, so x and y in view space at depth z map to x/z and y/z in NDC.
+static bool DrawDepthScene(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, float zA, float zB, std::string& error)
+{
+	IDirect3DSurface8* bb = nullptr;
+	IDirect3DSurface8* ds = nullptr;
+	if (FAILED(dev->GetBackBuffer(0, D3DBACKBUFFER_TYPE_MONO, &bb)) || FAILED(dev->GetDepthStencilSurface(&ds)) || !ds)
+	{
+		SafeRelease(bb);
+		SafeRelease(ds);
+		error = "no back buffer or automatic depth buffer";
+		return false;
+	}
+	D3DSURFACE_DESC bd;
+	bb->GetDesc(&bd);
+	dev->SetRenderTarget(bb, ds);
+	const D3DVIEWPORT8 vp = { 0, 0, bd.Width, bd.Height, 0.0f, 1.0f };
+	dev->SetViewport(&vp);
+	D3DMATRIX identity = {};
+	identity._11 = identity._22 = identity._33 = identity._44 = 1.0f;
+	const float zn = 10.0f, zf = 1000.0f;
+	D3DMATRIX proj = {};
+	proj._11 = 1.0f;
+	proj._22 = 1.0f;
+	proj._33 = zf / (zf - zn);
+	proj._34 = 1.0f;
+	proj._43 = -zn * zf / (zf - zn);
+	dev->SetTransform(D3DTS_WORLD, &identity);
+	dev->SetTransform(D3DTS_VIEW, &identity);
+	dev->SetTransform(D3DTS_PROJECTION, &proj);
+	const DWORD rs[][2] =
+	{
+		{ D3DRS_LIGHTING, FALSE }, { D3DRS_ZENABLE, D3DZB_TRUE }, { D3DRS_ZWRITEENABLE, TRUE }, { D3DRS_ZFUNC, D3DCMP_LESSEQUAL },
+		{ D3DRS_ALPHABLENDENABLE, FALSE }, { D3DRS_ALPHATESTENABLE, FALSE }, { D3DRS_CULLMODE, D3DCULL_NONE }, { D3DRS_FOGENABLE, FALSE },
+		{ D3DRS_STENCILENABLE, FALSE }, { D3DRS_COLORWRITEENABLE, 0xF }, { D3DRS_ZBIAS, 0 }, { D3DRS_CLIPPLANEENABLE, 0 },
+		{ D3DRS_SPECULARENABLE, FALSE }, { D3DRS_POINTSPRITEENABLE, FALSE },
+	};
+	for (const auto& s : rs)
+		dev->SetRenderState((D3DRENDERSTATETYPE)s[0], s[1]);
+	dev->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
+	dev->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_DIFFUSE);
+	dev->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
+	dev->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_DIFFUSE);
+	dev->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE);
+	dev->SetTextureStageState(1, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
+	dev->SetTexture(0, nullptr);
+	dev->SetPixelShader(0);
+	dev->SetVertexShader(D3DFVF_XYZ | D3DFVF_DIFFUSE);
+	dev->Clear(0, nullptr, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, 0xFF000000, 1.0f, 0);
+	struct V { float x, y, z; DWORD c; };
+	const V a[4] = { { -zA, -zA, zA, 0xFFFF0000 }, { 0.0f, -zA, zA, 0xFFFF0000 }, { -zA, zA, zA, 0xFFFF0000 }, { 0.0f, zA, zA, 0xFFFF0000 } };
+	const float h = 0.5f * zB;
+	const V b[4] = { { 0.0f, -h, zB, 0xFF00FF00 }, { h, -h, zB, 0xFF00FF00 }, { 0.0f, h, zB, 0xFF00FF00 }, { h, h, zB, 0xFF00FF00 } };
+	dev->BeginScene();
+	ext->MarkPass(REMASTER_PASS_WORLD, TRUE);
+	ext->MarkPass(REMASTER_PASS_OPAQUE, TRUE);
+	const HRESULT hr1 = dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, a, sizeof(V));
+	const HRESULT hr2 = dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, b, sizeof(V));
+	ext->MarkPass(REMASTER_PASS_OPAQUE, FALSE);
+	ext->MarkPass(REMASTER_PASS_WORLD, FALSE);
+	dev->EndScene();
+	dev->SetTransform(D3DTS_PROJECTION, &identity);
+	SafeRelease(bb);
+	SafeRelease(ds);
+	if (FAILED(hr1) || FAILED(hr2))
+	{
+		error = "DrawPrimitiveUP failed";
+		return false;
+	}
+	return true;
+}
+
+void SelfTest::TestSceneDepth(IRemasterD3D11Ext* ext)
+{
+	char buf[512];
+	// Without a request nothing is made.
+	RemasterSceneDepth sd = {};
+	sd.size = sizeof(sd);
+	std::string error;
+	if (!DrawDepthScene(m_dev, ext, 100.0f, 400.0f, error))
+	{
+		m_report.Fail("ext.scenedepth", error);
+		return;
+	}
+	const BOOL got0 = ext->GetSceneDepth(&sd);
+	if (!got0 || sd.valid || sd.linearDepth)
+	{
+		snprintf(buf, sizeof(buf), "without a request: GetSceneDepth %d, valid %d, linearDepth %s (expected nothing)", (int)got0, (int)sd.valid,
+			sd.linearDepth ? "set" : "null");
+		m_report.Fail("ext.scenedepth_off", buf);
+	}
+	else
+	{
+		m_report.Line("ext.scenedepth_off", "without a request nothing is made (valid 0, no views)");
+	}
+
+	// Requested: the linear depth of the two quads and of the empty quarter.
+	ext->RequestSceneDepth(TRUE);
+	const bool drew = DrawDepthScene(m_dev, ext, 100.0f, 400.0f, error);
+	RemasterSceneDepth wrong = {};
+	wrong.size = sizeof(wrong) - 4;
+	const BOOL gotWrong = ext->GetSceneDepth(&wrong);
+	const BOOL got1 = ext->GetSceneDepth(&sd);
+	std::vector<float> lin;
+	UINT w = 0, h = 0;
+	if (!drew || !got1 || !m_native->ReadSceneDepth(lin, w, h, error))
+	{
+		ext->RequestSceneDepth(FALSE);
+		m_report.Fail("ext.scenedepth", drew && got1 ? error : (drew ? "GetSceneDepth refused" : error));
+		return;
+	}
+	auto at = [&](float fx, float fy) { return lin[(size_t)(fy * h) * w + (size_t)(fx * w)]; };
+	const float a = at(0.25f, 0.5f), b = at(0.625f, 0.5f), far1 = at(0.875f, 0.5f), far2 = at(0.625f, 0.1f);
+	// The quads' interiors, over a grid: the largest error against the exact depth.
+	float maxErrA = 0.0f, maxErrB = 0.0f;
+	for (int j = 1; j < 8; ++j)
+		for (int i = 1; i < 8; ++i)
+		{
+			maxErrA = (std::max)(maxErrA, fabsf(at(0.02f + 0.46f * i / 8.0f, 0.02f + 0.96f * j / 8.0f) - 100.0f));
+			maxErrB = (std::max)(maxErrB, fabsf(at(0.51f + 0.23f * i / 8.0f, 0.26f + 0.48f * j / 8.0f) - 400.0f));
+		}
+	const bool ok = sd.valid && sd.linearDepth && sd.rawDepth && sd.width == w && sd.height == h && !gotWrong
+		&& fabsf(sd.nearZ - 10.0f) < 0.01f && fabsf(sd.farZ - 1000.0f) < 0.5f
+		&& maxErrA < 0.05f && maxErrB < 0.2f && fabsf(far1 - 1000.0f) < 0.5f && fabsf(far2 - 1000.0f) < 0.5f;
+	snprintf(buf, sizeof(buf), "%s (%ux%u, %u sample(s); A %.4f (100), B %.4f (400), empty %.2f / %.2f (1000); max error A %.4f, B %.4f; "
+		"near %.4f far %.2f; valid %d, raw view %s, bad size %s)",
+		ok ? "pass" : "FAIL", w, h, sd.samples, a, b, far1, far2, maxErrA, maxErrB, sd.nearZ, sd.farZ, (int)sd.valid,
+		sd.rawDepth ? "yes" : "no", gotWrong ? "accepted" : "refused");
+	if (ok)
+		m_report.Line("ext.scenedepth", buf);
+	else
+		m_report.Fail("ext.scenedepth", buf);
+
+	// Released: another scene changes nothing any more (the last linear depth stays as it was).
+	ext->RequestSceneDepth(FALSE);
+	if (!DrawDepthScene(m_dev, ext, 200.0f, 300.0f, error))
+	{
+		m_report.Fail("ext.scenedepth_release", error);
+		return;
+	}
+	std::vector<float> lin2;
+	if (!m_native->ReadSceneDepth(lin2, w, h, error))
+	{
+		m_report.Fail("ext.scenedepth_release", error);
+		return;
+	}
+	const bool same = lin2 == lin;
+	snprintf(buf, sizeof(buf), "%s after the request was released (a scene at 200/300 left the linear depth at %.4f / %.4f)",
+		same ? "nothing made" : "MADE", lin2[(size_t)(h / 2) * w + w / 4], lin2[(size_t)(h / 2) * w + (w * 5) / 8]);
+	if (same)
+		m_report.Line("ext.scenedepth_release", buf);
+	else
+		m_report.Fail("ext.scenedepth_release", buf);
+
+	// SetDebugView refuses unknown values and accepts off.
+	const BOOL dvBad = ext->SetDebugView(99);
+	const BOOL dvOff = ext->SetDebugView(REMASTER_DEBUG_VIEW_OFF);
+	if (dvBad || !dvOff)
+		m_report.Fail("ext.debugview", "SetDebugView accepted an unknown view or refused off");
+	else
+		m_report.Line("ext.debugview", "unknown view refused, off accepted");
 }
 
 int SelfTest::Run(const char* reportFile)

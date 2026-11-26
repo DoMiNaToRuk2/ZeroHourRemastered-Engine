@@ -64,13 +64,25 @@ ID3D11DeviceContext* NativeDevice8::GetContext()
 
 void NativeDevice8::MarkPass(RemasterPass pass, BOOL begin)
 {
-	ProfileScope prof(m_profile, PROF_PASS_MARK);
+	bool accepted;
+	{
+		ProfileScope prof(m_profile, PROF_PASS_MARK);
+		accepted = RecordPass(pass, begin);
+	}
+	// W2: the scene depth is made at the end of OPAQUE (and shown at the end of WORLD) only while something wants it; with
+	// nothing wanting it this is the only extra work of a marker.
+	if (accepted && SceneDepthWanted())
+		SceneDepthAtMarker(pass, begin);
+}
+
+bool NativeDevice8::RecordPass(RemasterPass pass, BOOL begin)
+{
 	++m_passMarkerCalls;
 	if ((unsigned)pass >= (unsigned)REMASTER_PASS_COUNT)
 	{
 		++m_passMismatches;
 		LogOnce("pass.unknown", "MarkPass with an unknown pass %d (ignored)", (int)pass);
-		return;
+		return false;
 	}
 	const UINT bit = 1u << pass;
 	if (begin)
@@ -79,7 +91,7 @@ void NativeDevice8::MarkPass(RemasterPass pass, BOOL begin)
 		{
 			++m_passMismatches;
 			LogOnce("pass.reopen", "MarkPass: %s begun while it is open (ignored; counted as a mismatch) at present %llu", s_passNames[pass], m_presents);
-			return;
+			return false;
 		}
 		m_passOpen |= bit;
 		m_passStack[m_passDepth++] = pass;	// each pass is open at most once, so the depth stays below REMASTER_PASS_COUNT
@@ -102,13 +114,13 @@ void NativeDevice8::MarkPass(RemasterPass pass, BOOL begin)
 			m_passSeq += s_passNames[pass];
 			m_passSeq += onBackBuffer ? "{ " : "{(texture) ";
 		}
-		return;
+		return true;
 	}
 	if (!(m_passOpen & bit))
 	{
 		++m_passMismatches;
 		LogOnce("pass.endwithoutbegin", "MarkPass: %s ended without being begun (ignored; counted as a mismatch) at present %llu", s_passNames[pass], m_presents);
-		return;
+		return false;
 	}
 	if (m_passStack[m_passDepth - 1] != (int)pass)
 	{
@@ -129,6 +141,7 @@ void NativeDevice8::MarkPass(RemasterPass pass, BOOL begin)
 	m_passOpen &= ~bit;
 	if (m_passLog && !m_passLogSuspended)
 		m_passSeq += "} ";
+	return true;
 }
 
 BOOL NativeDevice8::GetPassState(RemasterPassState* state)

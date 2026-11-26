@@ -451,6 +451,8 @@ public:
 	AsciiString m_remasterViewFilter;	///< -remasterViewFilter <bw|red|green>: turns on that screen filter when -remasterPauseAtFrame pauses (testing aid for render targets, M9, default off)
 	AsciiString m_remasterStartMission;	///< -remasterStartMission <campaign>,<n>: starts mission n of that campaign from the main menu (testing aid for coverage traces, M10c, default off)
 	Bool m_remasterPauseSmudge;	///< -remasterPauseSmudge: with -remasterPauseAtFrame, starts a heat-haze (smudge) emitter where the paused camera looks, 30 frames before the pause (testing aid, M9, default off)
+	AsciiString m_remasterDebugView;	///< -remasterDebugView <depth>: the native renderer draws that intermediate buffer over the world (testing aid, W2, default off; needs the native renderer's extension)
+	Bool m_remasterSceneDepth;	///< -remasterSceneDepth: the native renderer makes the readable scene depth every frame without showing it (testing aid for its cost and for identity, W2, default off)
 	Bool m_remasterPauseScreenshot;	///< -remasterPauseScreenshot: with -remasterPauseAtFrame and -remasterCaptureDir, also takes a PNG screenshot the way the screenshot key does (testing aid, M9, default off)
 
 	// 0 Hour Remastered: renderer selection (client only, see docs\DX11_DESIGN.md). Empty / "dx8" = the GO path (System32 d3d8.dll).

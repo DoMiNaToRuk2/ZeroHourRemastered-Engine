@@ -35,12 +35,14 @@
 
 struct ID3D11Device;
 struct ID3D11DeviceContext;
+struct ID3D11ShaderResourceView;
 
 // {A3C1E5F2-7B4D-4C8E-9F10-2D6B8E4A1C37}
 static const GUID IID_IRemasterD3D11Ext = { 0xa3c1e5f2, 0x7b4d, 0x4c8e, { 0x9f, 0x10, 0x2d, 0x6b, 0x8e, 0x4a, 0x1c, 0x37 } };
 
 /// The interface version. A caller that needs more than it was built against checks Version().
-#define REMASTER_D3D11_EXT_VERSION 1
+/// 1: W1 (markers, native draws). 2: W2 (readable scene depth: RequestSceneDepth, GetSceneDepth, SetDebugView).
+#define REMASTER_D3D11_EXT_VERSION 2
 
 /// The passes of a frame. WORLD is the 3D world of the tactical view (W3DDisplay::draw's drawViews(); also the menus' shell
 /// map); the UI, mouse, videos and letterbox follow it outside any pass. The others nest inside WORLD in this order (from
@@ -81,6 +83,39 @@ struct RemasterPostSettings
 	UINT reserved[6];	///< zero
 };
 
+/// W2: the scene depth (GetSceneDepth). The renderer makes it only while at least one caller has requested it
+/// (RequestSceneDepth) or a debug view needs it; otherwise nothing at all is done and the picture is unchanged.
+///
+/// At the end of every OPAQUE pass inside WORLD whose depth target is the scene's depth buffer (the back buffer's automatic
+/// depth/stencil, also when a screen filter draws the world into a texture), the depth buffer is converted into a single-
+/// sample R32_FLOAT texture of view-space depth: with MSAA the closest of the pixel's samples (Texture2DMS), linearised with
+/// the D3D8 projection and viewport that were current when OPAQUE began (the camera is applied inside the world pass, so
+/// WORLD's begin is too early). Pixels no geometry covered hold the far plane. Terrain, opaque meshes, trees and shadow
+/// decals are in it; water, translucent meshes and particles (drawn after OPAQUE) are not.
+struct RemasterSceneDepth
+{
+	UINT size;	///< sizeof(RemasterSceneDepth), set by the caller
+	BOOL valid;	///< linearDepth was written in the current frame (frame == the present count)
+	unsigned long long frame;	///< the frame (presents so far) linearDepth was last written in
+	ID3D11ShaderResourceView* linearDepth;	///< R32_FLOAT, single sample, width x height: view-space depth in world units
+	ID3D11ShaderResourceView* rawDepth;	///< R24_UNORM_X8_TYPELESS view of the scene depth buffer itself (Texture2DMS when
+	                                   	///< samples > 1); it cannot be read while the buffer is bound as the depth target
+	UINT width, height, samples;
+	float nearZ, farZ;	///< view-space depth of the projection's near and far planes
+	float projection[16];	///< the D3D8 projection (row-major, D3DMATRIX order) the linearisation used
+	float viewportMinZ, viewportMaxZ;	///< the D3D8 viewport's depth range it used
+};
+
+/// W2: the debug views (SetDebugView; testing aid -remasterDebugView). They draw over the world at the end of WORLD, so the
+/// UI stays on top.
+enum RemasterDebugView
+{
+	REMASTER_DEBUG_VIEW_OFF = 0,
+	REMASTER_DEBUG_VIEW_DEPTH = 1,	///< the scene depth: near light, far dark (middle grey = the depth at the screen centre), a line every 50 units,
+	                              	///< pixels at the far plane (no geometry) dark blue
+	REMASTER_DEBUG_VIEW_COUNT
+};
+
 class IRemasterD3D11Ext
 {
 public:
@@ -103,4 +138,14 @@ public:
 	/// must not draw) while the device is lost or not ready, or inside another BeginNativeDraw.
 	virtual BOOL STDMETHODCALLTYPE BeginNativeDraw() = 0;
 	virtual void STDMETHODCALLTYPE EndNativeDraw() = 0;
+
+	// Version 2 (W2)
+	/// A feature that needs the scene depth requests it once (TRUE) and lets it go (FALSE) when it is turned off; the
+	/// requests are counted. Without a request (and without a debug view) the renderer does nothing extra.
+	virtual void STDMETHODCALLTYPE RequestSceneDepth(BOOL on) = 0;
+	/// Fills depth (depth->size must be set); false if the size is unknown. The views are not AddRef'd and stay valid
+	/// until the next Reset or device loss; depth->valid says whether this frame's OPAQUE pass has produced linearDepth.
+	virtual BOOL STDMETHODCALLTYPE GetSceneDepth(RemasterSceneDepth* depth) = 0;
+	/// Sets the debug view (RemasterDebugView); false for an unknown value (the view is then off).
+	virtual BOOL STDMETHODCALLTYPE SetDebugView(UINT view) = 0;
 };

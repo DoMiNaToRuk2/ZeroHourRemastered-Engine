@@ -1425,6 +1425,28 @@ Int parseRemasterPauseScreenshot(char *args[], int num)
 }
 
 //=============================================================================
+// 0 Hour Remastered: testing aid (W2, PLAN.md "Next phase"): -remasterDebugView depth makes the native renderer draw the
+// readable scene depth over the world (near light, far dark), so the intermediate buffers of the renderer features can be
+// inspected. Client only; on DX8 and after the automatic fallback it is off (one release-log line).
+Int parseRemasterDebugView(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterDebugView = args[1];
+	}
+	return 2;
+}
+
+//=============================================================================
+// 0 Hour Remastered: testing aid (W2): the native renderer makes the readable scene depth every frame without showing it,
+// to measure its cost and to show that it changes nothing that is drawn. Client only.
+Int parseRemasterSceneDepth(char *args[], int num)
+{
+	TheWritableGlobalData->m_remasterSceneDepth = TRUE;
+	return 1;
+}
+
+//=============================================================================
 // 0 Hour Remastered: the native DX11 renderer waits for the vertical blank. Overrides Options.ini RemasterVSync.
 Int parseRemasterVSync(char *args[], int num)
 {
@@ -1737,6 +1759,8 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterViewFilter", parseRemasterViewFilter },
 	{ "-remasterPauseScreenshot", parseRemasterPauseScreenshot },
 	{ "-remasterPauseSmudge", parseRemasterPauseSmudge },
+	{ "-remasterDebugView", parseRemasterDebugView },
+	{ "-remasterSceneDepth", parseRemasterSceneDepth },
 	{ "-showLowFPS", parseRemasterShowLowFPS },
 	{ "-remasterVSync", parseRemasterVSync },
 

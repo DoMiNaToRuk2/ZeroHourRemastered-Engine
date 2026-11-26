@@ -196,8 +196,26 @@ public:
 	BOOL STDMETHODCALLTYPE SetPostSettings(const RemasterPostSettings* settings) override;
 	BOOL STDMETHODCALLTYPE BeginNativeDraw() override;
 	void STDMETHODCALLTYPE EndNativeDraw() override;
+	// W2: the scene depth and the debug views (d3d8on11_depth.cpp)
+	void STDMETHODCALLTYPE RequestSceneDepth(BOOL on) override;
+	BOOL STDMETHODCALLTYPE GetSceneDepth(RemasterSceneDepth* depth) override;
+	BOOL STDMETHODCALLTYPE SetDebugView(UINT view) override;
+	// SelfTestAccess (W2)
+	bool ReadSceneDepth(std::vector<float>& linear, UINT& width, UINT& height, std::string& error) override;
 
 private:
+	/// W1: the bookkeeping of MarkPass; false when the call was refused (a mismatch), so nothing else may follow it
+	bool RecordPass(RemasterPass pass, BOOL begin);
+	// W2: scene depth (d3d8on11_depth.cpp)
+	bool SceneDepthWanted() const { return m_depthRequests != 0 || m_debugView == REMASTER_DEBUG_VIEW_DEPTH; }
+	void SceneDepthAtMarker(RemasterPass pass, BOOL begin);	///< called by MarkPass after an accepted marker while SceneDepthWanted()
+	void ResolveSceneDepth();	///< the end of OPAQUE: the scene depth into m_linearDepth
+	void DrawDebugView();	///< the end of WORLD: the debug view over the world
+	bool EnsureSceneDepthObjects();	///< false (logged once) when an object cannot be created
+	void BindDepthPass(ID3D11PixelShader* ps, ID3D11ShaderResourceView* srv, UINT srvSlot, ID3D11RenderTargetView* rtv);	///< common state of the two passes
+	void EndDepthPass(UINT srvSlot);	///< puts the D3D8 targets back and makes the next D3D8 draw bind its state again
+	void ReleaseSceneDepth();	///< size-dependent and device objects (ReleaseSizeDependent)
+	void LogSceneDepthSummary();	///< device release
 	// W1: pass markers (d3d8on11_ext.cpp)
 	void NotePassFrame();	///< Present: closes the frame's pass sequence (counts, the -d3d8trace log line)
 	void NotePassTargetChange();	///< SetRenderTarget changed the colour target
@@ -600,6 +618,35 @@ private:
 	bool m_nativeDrawActive = false;
 	unsigned long long m_nativeDraws = 0;	///< BeginNativeDraw / EndNativeDraw pairs
 	unsigned long long m_extQueries = 0;	///< QueryInterface(IID_IRemasterD3D11Ext)
+
+	// W2: scene depth (d3d8on11_depth.cpp). Every object is made on first use, so nothing exists unless it is wanted.
+	UINT m_depthRequests = 0;	///< RequestSceneDepth(TRUE) minus RequestSceneDepth(FALSE)
+	UINT m_debugView = REMASTER_DEBUG_VIEW_OFF;
+	bool m_depthFailed = false;	///< an object could not be created: the scene depth stays off (logged once)
+	ID3D11ShaderResourceView* m_sceneDepthSRV = nullptr;	///< size-dependent: R24_UNORM_X8_TYPELESS view of m_sceneDepth
+	ID3D11Texture2D* m_linearDepth = nullptr;	///< size-dependent: R32_FLOAT view-space depth, single sample
+	ID3D11RenderTargetView* m_linearDepthRTV = nullptr;
+	ID3D11ShaderResourceView* m_linearDepthSRV = nullptr;
+	ID3D11VertexShader* m_depthVS = nullptr;
+	ID3D11PixelShader* m_depthResolvePS = nullptr;	///< single sample
+	ID3D11PixelShader* m_depthResolveMSPS = nullptr;	///< MSAA: the closest sample
+	ID3D11PixelShader* m_debugDepthPS = nullptr;
+	ID3D11Buffer* m_depthConstants = nullptr;
+	D3DMATRIX m_depthProjection = {};	///< captured when OPAQUE began
+	D3DVIEWPORT8 m_depthViewport = {};	///< captured when OPAQUE began
+	bool m_depthCaptured = false;	///< m_depthProjection belongs to the open OPAQUE pass
+	D3DMATRIX m_depthWorldProjection = {};	///< the projection when WORLD began (only compared, for the log)
+	unsigned long long m_depthFrame = ~0ull;	///< the present count of the last resolve
+	float m_depthNear = 0.0f, m_depthFar = 0.0f;
+	unsigned long long m_depthResolves = 0;
+	unsigned long long m_depthDebugDraws = 0;
+	unsigned long long m_depthSkipNoWorld = 0;	///< OPAQUE ended outside WORLD
+	unsigned long long m_depthSkipOtherTarget = 0;	///< the depth target was not the scene's depth buffer
+	unsigned long long m_depthSkipNotReady = 0;	///< lost, not ready, inside a native draw, or an object failed
+	unsigned long long m_depthDebugSkips = 0;	///< WORLD ended without this frame's depth, or not on the back buffer
+	unsigned long long m_depthProjectionChangedInOpaque = 0;	///< the projection at OPAQUE's end differed from its begin
+	unsigned long long m_depthProjectionWorldDiffers = 0;	///< the projection at OPAQUE's begin differed from WORLD's begin
+	bool m_depthLoggedFirst = false;
 };
 
 } // namespace d3d8on11
