@@ -1771,7 +1771,7 @@ void SelfTest::TestWorldTarget(IRemasterD3D11Ext* ext)
 
 	// The LDR target first, so the first GetFrontBuffer of the process (which reads the scene) is the one inside its World.
 	const UINT sw = m_mode.Width, sh = m_mode.Height;
-	WorldSceneResult off, ldr, hdr, hdrHalf, hdrSample, ldrAverage;
+	WorldSceneResult off, ldr, hdr, hdrHalf, hdrAverage, ldrAverage;
 	std::string error;
 	s.target = REMASTER_WORLD_TARGET_LDR;
 	bool ok = DrawWorldScene(m_dev, ext, s, sw, sh, ldr, error);
@@ -1782,8 +1782,8 @@ void SelfTest::TestWorldTarget(IRemasterD3D11Ext* ext)
 	s.exposure = 0.5f;
 	ok = ok && DrawWorldScene(m_dev, ext, s, sw, sh, hdrHalf, error);
 	s.exposure = 1.0f;
-	s.resolve = REMASTER_WORLD_RESOLVE_PER_SAMPLE;
-	ok = ok && DrawWorldScene(m_dev, ext, s, sw, sh, hdrSample, error);
+	s.resolve = REMASTER_WORLD_RESOLVE_AVERAGE;
+	ok = ok && DrawWorldScene(m_dev, ext, s, sw, sh, hdrAverage, error);
 	s.target = REMASTER_WORLD_TARGET_LDR;
 	s.resolve = REMASTER_WORLD_RESOLVE_AVERAGE;
 	ok = ok && DrawWorldScene(m_dev, ext, s, sw, sh, ldrAverage, error);
@@ -1835,16 +1835,16 @@ void SelfTest::TestWorldTarget(IRemasterD3D11Ext* ext)
 		const std::vector<RECT> range = { { 34, 34, 48, 62 }, { 98, 34, 112, 62 } };
 		const std::vector<RECT> none;
 		DWORD m1, m2, m3, m4, m5;
-		const size_t d1 = CountDiff(off.haze, hdr.haze, 64, range, m1, 1), d2 = CountDiff(off.capture, hdr.capture, 128, range, m2, 1);
-		const size_t d3 = CountDiff(off.final, hdr.final, 128, range, m3, 1);
-		const size_t d3all = CountDiff(off.final, hdr.final, 128, none, m5, 1), d4 = CountDiff(off.front, hdr.front, sw, none, m4, 1);
+		const size_t d1 = CountDiff(off.haze, hdr.haze, 64, range, m1), d2 = CountDiff(off.capture, hdr.capture, 128, range, m2);
+		const size_t d3 = CountDiff(off.final, hdr.final, 128, range, m3);
+		const size_t d3all = CountDiff(off.final, hdr.final, 128, none, m5), d4 = CountDiff(off.front, hdr.front, sw, none, m4);
 		const int ldrV = (int)(px(off.final, 128, 40, 50) >> 16), hdrV = (int)(px(hdr.final, 128, 40, 50) >> 16);
 		const int readV = (int)(px(hdr.capture, 128, 40, 50) >> 16), hazeV = (int)(px(hdr.final, 128, 64 + 40, 50) >> 16);
 		const bool rangeOk = abs(hdrV - 207) <= 2 && abs(readV - 207) <= 2 && abs(hazeV - 207) <= 2 && abs(ldrV - 127) <= 1;
 		const bool infoOk = hdr.inside.active && hdr.inside.format == (UINT)DXGI_FORMAT_R16G16B16A16_FLOAT && hdr.after.color && !hdr.after.active;
 		// The front buffer is the presented final picture: it differs from the back buffer's in the range rectangles only.
 		const bool okHdr = d1 + d2 + d3 == 0 && d4 == d3all && rangeOk && infoOk;
-		snprintf(buf, sizeof(buf), "%s (outside the range rectangles pixels differing by more than 1: heat-haze read %u, capture read %u, final %u (max %lu); front buffer %u = the final's %u; "
+		snprintf(buf, sizeof(buf), "%s (outside the range rectangles pixels differing: heat-haze read %u, capture read %u, final %u (max %lu); front buffer %u = the final's %u; "
 			"50%% black over the additive pair: back buffer %d, HDR %d (207), read inside World %d, through the heat haze %d; format %u)",
 			okHdr ? "pass" : "FAIL", (unsigned)d1, (unsigned)d2, (unsigned)d3, (unsigned long)(std::max)((std::max)(m1, m2), m3), (unsigned)d4, (unsigned)d3all,
 			ldrV, hdrV, readV, hazeV, hdr.inside.format);
@@ -1870,13 +1870,13 @@ void SelfTest::TestWorldTarget(IRemasterD3D11Ext* ext)
 			m_report.Fail("rt_world.exposure", buf);
 	}
 	// The slanted edge (x 30..39, y 3..28). Without MSAA every way gives the same pixels. With MSAA the HDR target's samples,
-	// averaged (the default), must give the back buffer's edge within 2; the report also shows them written one by one
-	// (the back buffer's gamma-correct resolve) and the LDR target's samples averaged.
+	// written one by one (the default), must give the back buffer's edge within 2 (its gamma-correct resolve sees the same
+	// samples); the report also shows them averaged (testing aid) and the LDR target's samples averaged.
 	{
 		const std::vector<RECT> outside = { { 0, 0, 30, 64 }, { 40, 0, 128, 64 }, { 30, 0, 40, 3 }, { 30, 29, 40, 64 } };
 		DWORD mAvg, mSample, mLdrAvg;
-		const size_t dAvg = CountDiff(off.final, hdr.final, 128, outside, mAvg, 2);
-		const size_t dSample = CountDiff(off.final, hdrSample.final, 128, outside, mSample, 2);
+		const size_t dSample = CountDiff(off.final, hdr.final, 128, outside, mSample, 2);
+		const size_t dAvg = CountDiff(off.final, hdrAverage.final, 128, outside, mAvg, 2);
 		const size_t dLdrAvg = CountDiff(off.final, ldrAverage.final, 128, outside, mLdrAvg, 1);
 		size_t edge = 0;
 		for (UINT y = 3; y < 29; ++y)
@@ -1893,10 +1893,10 @@ void SelfTest::TestWorldTarget(IRemasterD3D11Ext* ext)
 			bb->Release();
 		}
 		const bool msaa = bd.MultiSampleType >= D3DMULTISAMPLE_2_SAMPLES;
-		const bool okEdge = dAvg == 0 && (msaa || (dSample == 0 && dLdrAvg == 0 && mAvg == 0)) && hdrSample.inside.active && ldrAverage.inside.active;
-		snprintf(buf, sizeof(buf), "%s (%d sample(s); %u edge pixels in the back buffer's picture; against it: HDR averaged %u px beyond 2 (max %lu), "
-			"HDR one by one %u px beyond 2 (max %lu), LDR averaged %u px beyond 1 (max %lu))", okEdge ? "pass" : "FAIL", msaa ? (int)bd.MultiSampleType : 1,
-			(unsigned)edge, (unsigned)dAvg, (unsigned long)mAvg, (unsigned)dSample, (unsigned long)mSample, (unsigned)dLdrAvg, (unsigned long)mLdrAvg);
+		const bool okEdge = dSample == 0 && (msaa || (dAvg == 0 && dLdrAvg == 0 && mAvg == 0)) && hdrAverage.inside.active && ldrAverage.inside.active;
+		snprintf(buf, sizeof(buf), "%s (%d sample(s); %u edge pixels in the back buffer's picture; against it: HDR one by one (the default) %u px beyond 2 (max %lu), "
+			"HDR averaged %u px beyond 2 (max %lu), LDR averaged %u px beyond 1 (max %lu))", okEdge ? "pass" : "FAIL", msaa ? (int)bd.MultiSampleType : 1,
+			(unsigned)edge, (unsigned)dSample, (unsigned long)mSample, (unsigned)dAvg, (unsigned long)mAvg, (unsigned)dLdrAvg, (unsigned long)mLdrAvg);
 		if (okEdge)
 			m_report.Line("rt_world.msaa_edge", buf);
 		else

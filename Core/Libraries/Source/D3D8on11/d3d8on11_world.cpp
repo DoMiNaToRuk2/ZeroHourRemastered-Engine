@@ -227,9 +227,7 @@ bool NativeDevice8::WorldAverages() const
 {
 	if (m_sampleCount <= 1)
 		return false;
-	if (m_worldSettings.resolve == REMASTER_WORLD_RESOLVE_AUTO)
-		return m_worldFormat == DXGI_FORMAT_R16G16B16A16_FLOAT;
-	return m_worldSettings.resolve == REMASTER_WORLD_RESOLVE_AVERAGE;
+	return m_worldSettings.resolve == REMASTER_WORLD_RESOLVE_AVERAGE;	// AUTO = each sample by itself
 }
 
 void NativeDevice8::WorldBlit(ID3D11ShaderResourceView* src, ID3D11RenderTargetView* dst, UINT mode, const RECT* rect, bool average)

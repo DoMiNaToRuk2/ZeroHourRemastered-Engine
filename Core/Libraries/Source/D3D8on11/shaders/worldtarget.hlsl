@@ -74,9 +74,9 @@ float4 ps_copy_ms(float4 position : SV_Position, uint sampleIndex : SV_SampleInd
 	return Convert(g_sourceMS.Load(int2(position.xy), sampleIndex));
 }
 
-// With MSAA, once per pixel: the plain average of the pixel's converted samples (each clamped as an 8-bit sample would be),
-// written into all of its samples. An 8-bit world's object edges come out of the back buffer's resolve as this average on
-// this GPU (section 0.39); the float target's samples written one by one would get the gamma-correct resolve instead.
+// With MSAA, once per pixel (testing aid -remasterWorldResolve average): the plain average of the pixel's converted samples
+// (each clamped as an 8-bit sample would be), written into all of its samples. The default writes each sample by itself,
+// which the back buffer's gamma-correct resolve then treats as it treats an 8-bit world (section 0.39).
 float4 ps_average_ms(float4 position : SV_Position) : SV_Target
 {
 	const int2 p = int2(position.xy);
