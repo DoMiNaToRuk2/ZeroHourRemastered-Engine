@@ -1447,6 +1447,40 @@ Int parseRemasterSceneDepth(char *args[], int num)
 }
 
 //=============================================================================
+// 0 Hour Remastered (W3, PLAN.md "Next phase"): the native renderer draws the world into a float (HDR) target, written to the
+// back buffer through the neutral tonemap before the UI. Overrides Options.ini RemasterHDR. Client only; on DX8 and after
+// the automatic fallback it is off (one release-log line).
+Int parseRemasterHDR(char *args[], int num)
+{
+	TheWritableGlobalData->m_remasterHDR = TRUE;
+	return 1;
+}
+
+//=============================================================================
+// 0 Hour Remastered: testing aid (W3): -remasterWorldTarget backbuffer|ldr|hdr chooses the native renderer's world target
+// regardless of RemasterHDR (ldr: a separate B8G8R8A8 target that must give the identical picture). Client only.
+Int parseRemasterWorldTarget(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterWorldTarget = args[1];
+	}
+	return 2;
+}
+
+//=============================================================================
+// 0 Hour Remastered: testing aid (W3): -remasterExposure <f> multiplies the world's colour when a separate world target is
+// written to the back buffer (default 1). Client only.
+Int parseRemasterExposure(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterExposure = (Real)atof(args[1]);
+	}
+	return 2;
+}
+
+//=============================================================================
 // 0 Hour Remastered: the native DX11 renderer waits for the vertical blank. Overrides Options.ini RemasterVSync.
 Int parseRemasterVSync(char *args[], int num)
 {
@@ -1761,6 +1795,9 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterPauseSmudge", parseRemasterPauseSmudge },
 	{ "-remasterDebugView", parseRemasterDebugView },
 	{ "-remasterSceneDepth", parseRemasterSceneDepth },
+	{ "-remasterHDR", parseRemasterHDR },
+	{ "-remasterWorldTarget", parseRemasterWorldTarget },
+	{ "-remasterExposure", parseRemasterExposure },
 	{ "-showLowFPS", parseRemasterShowLowFPS },
 	{ "-remasterVSync", parseRemasterVSync },
 

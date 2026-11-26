@@ -356,6 +356,12 @@ void NativeDevice8::BindTargets()
 	Surface8* ds = m_depthStencil;
 	m_targetRTV = rt ? rt->RTV() : nullptr;
 	m_targetResource = rt ? rt->GpuTexture2D() : nullptr;
+	if (rt == m_backBuffer && m_worldActive && m_worldRTV)
+	{
+		// W3: inside WORLD the back buffer is the world target (d3d8on11_world.cpp)
+		m_targetRTV = m_worldRTV;
+		m_targetResource = m_worldColor;
+	}
 	m_targetWidth = rt ? rt->Desc().Width : 0;
 	m_targetHeight = rt ? rt->Desc().Height : 0;
 	m_targetNoAlpha = rt == m_backBuffer && m_pp.BackBufferFormat == D3DFMT_X8R8G8B8;
@@ -571,6 +577,10 @@ ID3D11Texture2D* NativeDevice8::SingleSampled(Surface8* s, UINT& subresource)
 	subresource = 0;
 	if (s == m_backBuffer)
 	{
+		// W3: inside WORLD with a world target, the back buffer gets the world's 8-bit picture first (the one conversion
+		// blit every back-buffer read goes through: CopyRects, LockRect, the first GetFrontBuffer).
+		if (m_worldActive)
+			SyncBackBufferFromWorld();
 		if (m_sampleCount > 1)
 		{
 			ResolveScene();
@@ -714,6 +724,11 @@ HRESULT NativeDevice8::CopyGpuRect(ID3D11Texture2D* src, UINT srcSub, const RECT
 	}
 	++m_gpuCopies;
 	LogOnce("gpucopy.first", "first GPU-to-GPU copy (%ldx%ld into %s) at present %llu", rect.right - rect.left, rect.bottom - rect.top, FormatName(dst->Desc().Format), m_presents);
+	// W3: a copy into the back buffer inside WORLD with a world target goes into the back buffer, then into the world target.
+	const bool worldWrite = dst == m_backBuffer && m_worldActive;
+	if (worldWrite)
+		BeforeBackBufferWrite();
+	const RECT written = { point.x, point.y, point.x + rect.right - rect.left, point.y + rect.bottom - rect.top };
 	D3D11_TEXTURE2D_DESC sd, dd;
 	src->GetDesc(&sd);
 	dstTex->GetDesc(&dd);
@@ -721,6 +736,8 @@ HRESULT NativeDevice8::CopyGpuRect(ID3D11Texture2D* src, UINT srcSub, const RECT
 	{
 		const D3D11_BOX box = { (UINT)rect.left, (UINT)rect.top, 0, (UINT)rect.right, (UINT)rect.bottom, 1 };
 		m_context->CopySubresourceRegion(dstTex, dstSub, (UINT)point.x, (UINT)point.y, 0, src, srcSub, &box);
+		if (worldWrite)
+			AfterBackBufferWrite(written);
 		return D3D_OK;
 	}
 	// The same D3D8 format in two DXGI formats (the X8R8G8B8 back buffer is B8G8R8A8, an X8R8G8B8 texture B8G8R8X8)
@@ -730,6 +747,8 @@ HRESULT NativeDevice8::CopyGpuRect(ID3D11Texture2D* src, UINT srcSub, const RECT
 		LogOnce("CopyRects.blit", "CopyRects between surfaces of different DXGI formats into a surface without a render-target view is dropped");
 		return D3D_OK;
 	}
+	if (worldWrite)
+		AfterBackBufferWrite(written);
 	return D3D_OK;
 }
 
@@ -761,11 +780,18 @@ HRESULT NativeDevice8::WriteGpuRect(const unsigned char* bits, UINT pitch, const
 		return D3DERR_INVALIDCALL;
 	++m_gpuWrites;
 	const D3D11_BOX box = { (UINT)point.x, (UINT)point.y, 0, (UINT)(point.x + rect.right - rect.left), (UINT)(point.y + rect.bottom - rect.top), 1 };
+	// W3: a write into the back buffer inside WORLD with a world target goes into the back buffer, then into the world target.
+	const bool worldWrite = dst == m_backBuffer && m_worldActive;
+	const RECT written = { (LONG)box.left, (LONG)box.top, (LONG)box.right, (LONG)box.bottom };
+	if (worldWrite)
+		BeforeBackBufferWrite();
 	if (g.conv == GpuConv::Copy)
 	{
 		FormatInfo info;
 		GetFormatInfo(d.Format, info);
 		m_context->UpdateSubresource(dstTex, dst->GpuSubresource(), &box, bits + rect.top * pitch + rect.left * info.bytesPerPixel, pitch, 0);
+		if (worldWrite)
+			AfterBackBufferWrite(written);
 		return D3D_OK;
 	}
 	std::vector<unsigned char> converted;
@@ -774,6 +800,8 @@ HRESULT NativeDevice8::WriteGpuRect(const unsigned char* bits, UINT pitch, const
 	if (!ConvertRect(d.Format, g, bits, pitch, (UINT)rect.right, (UINT)rect.bottom, rect, converted, outPitch))
 		return D3DERR_INVALIDCALL;
 	m_context->UpdateSubresource(dstTex, dst->GpuSubresource(), &box, converted.data(), outPitch, 0);
+	if (worldWrite)
+		AfterBackBufferWrite(written);
 	return D3D_OK;
 }
 

@@ -200,6 +200,9 @@ public:
 	void STDMETHODCALLTYPE RequestSceneDepth(BOOL on) override;
 	BOOL STDMETHODCALLTYPE GetSceneDepth(RemasterSceneDepth* depth) override;
 	BOOL STDMETHODCALLTYPE SetDebugView(UINT view) override;
+	// W3: the world target (d3d8on11_world.cpp)
+	BOOL STDMETHODCALLTYPE SetWorldSettings(const RemasterWorldSettings* settings) override;
+	BOOL STDMETHODCALLTYPE GetWorldInfo(RemasterWorldInfo* info) override;
 	// SelfTestAccess (W2)
 	bool ReadSceneDepth(std::vector<float>& linear, UINT& width, UINT& height, std::string& error) override;
 
@@ -216,6 +219,24 @@ private:
 	void EndDepthPass(UINT srvSlot);	///< puts the D3D8 targets back and makes the next D3D8 draw bind its state again
 	void ReleaseSceneDepth();	///< size-dependent and device objects (ReleaseSizeDependent)
 	void LogSceneDepthSummary();	///< device release
+	// W3: the world target (d3d8on11_world.cpp)
+	void WorldTargetAtMarker(BOOL begin);	///< MarkPass(WORLD): begin draws the world into the world target, end writes it back
+	void BeginWorldTarget();
+	void EndWorldTarget(const char* why);	///< why: null at WORLD's end, else the reason it is ended early (logged once)
+	bool EnsureWorldObjects();	///< false (logged once) when an object cannot be created
+	/// The one conversion blit between the back buffer and the world target (shaders/worldtarget.hlsl): per sample with MSAA;
+	/// rect null = the whole target. mode: WORLD_BLIT_COPY, WORLD_BLIT_TONEMAP (exposure and tonemap) or WORLD_BLIT_RANGE.
+	void WorldBlit(ID3D11ShaderResourceView* src, ID3D11RenderTargetView* dst, UINT mode, const RECT* rect);
+	/// A D3D8 read of the back buffer while WORLD is drawn into the world target: the back buffer gets the world target's
+	/// 8-bit picture first (SingleSampled calls it).
+	void SyncBackBufferFromWorld();
+	/// A D3D8 write into the back buffer while WORLD is drawn into the world target: before (the rest of the back buffer is
+	/// the world's picture) and after it (the written rectangle goes into the world target).
+	void BeforeBackBufferWrite();
+	void AfterBackBufferWrite(const RECT& rect);
+	void ReleaseWorldTarget();	///< size-dependent and device objects (ReleaseSizeDependent)
+	void ReleaseWorldColor();	///< the world target itself (its memory), when the settings go back to the back buffer
+	void LogWorldTargetSummary();	///< device release
 	// W1: pass markers (d3d8on11_ext.cpp)
 	void NotePassFrame();	///< Present: closes the frame's pass sequence (counts, the -d3d8trace log line)
 	void NotePassTargetChange();	///< SetRenderTarget changed the colour target
@@ -647,6 +668,30 @@ private:
 	unsigned long long m_depthProjectionChangedInOpaque = 0;	///< the projection at OPAQUE's end differed from its begin
 	unsigned long long m_depthProjectionWorldDiffers = 0;	///< the projection at OPAQUE's begin differed from WORLD's begin
 	bool m_depthLoggedFirst = false;
+
+	// W3: the world target (d3d8on11_world.cpp). Nothing is made unless the settings ask for a separate target.
+	RemasterWorldSettings m_worldSettings = { sizeof(RemasterWorldSettings), REMASTER_WORLD_TARGET_BACKBUFFER, REMASTER_TONEMAP_NEUTRAL, 1.0f, {} };
+	bool m_worldActive = false;	///< WORLD is open and the back buffer is redirected to m_worldColor (BindTargets)
+	bool m_worldFailed = false;	///< an object could not be created: the world stays on the back buffer (logged once)
+	UINT m_worldTargetInUse = REMASTER_WORLD_TARGET_BACKBUFFER;	///< the target of the last WORLD pass that used one (GetWorldInfo)
+	DXGI_FORMAT m_worldFormat = DXGI_FORMAT_UNKNOWN;	///< the format m_worldColor was made with
+	ID3D11Texture2D* m_worldColor = nullptr;	///< size-dependent: the world target (m_sampleCount samples, the scene's quality)
+	ID3D11RenderTargetView* m_worldRTV = nullptr;
+	ID3D11ShaderResourceView* m_worldSRV = nullptr;
+	ID3D11ShaderResourceView* m_sceneColorSRV = nullptr;	///< size-dependent: B8G8R8A8_UNORM view of the back buffer (m_sceneColor)
+	ID3D11VertexShader* m_worldVS = nullptr;
+	ID3D11PixelShader* m_worldPS = nullptr;	///< single sample
+	ID3D11PixelShader* m_worldPSMS = nullptr;	///< MSAA: runs per sample
+	ID3D11Buffer* m_worldConstants = nullptr;
+	float m_worldConstantsShadow[4] = { -1.0f, -1.0f, -1.0f, -1.0f };	///< last uploaded (exposure, mode, samples, 0)
+	unsigned long long m_worldPasses = 0;	///< WORLD passes drawn into the world target
+	unsigned long long m_worldBackBufferReads = 0;	///< reads of the back buffer converted from the world target
+	unsigned long long m_worldBackBufferWrites = 0;	///< writes into the back buffer copied into the world target
+	unsigned long long m_worldSkipNotBackBuffer = 0;	///< WORLD began on another target (not redirected)
+	unsigned long long m_worldSkipNotReady = 0;	///< lost, not ready, inside a native draw, or an object failed
+	unsigned long long m_worldEndedEarly = 0;	///< ended by a Present with WORLD open, or by a Reset / device loss
+	unsigned long long m_worldRangeViews = 0;	///< WORLD ends shown as the hdr debug view
+	bool m_worldLoggedFirst = false;
 };
 
 } // namespace d3d8on11

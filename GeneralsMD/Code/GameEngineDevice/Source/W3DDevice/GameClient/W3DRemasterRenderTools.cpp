@@ -455,16 +455,19 @@ static void W3DRemaster_ApplyRendererTestAids()
 	{
 		if (name.compareNoCase("depth") == 0)
 			view = REMASTER_DEBUG_VIEW_DEPTH;
+		else if (name.compareNoCase("hdr") == 0)
+			view = REMASTER_DEBUG_VIEW_HDR;
 		else if (name.compareNoCase("off") != 0 && name.compareNoCase("none") != 0)
-			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterDebugView '%s' (known: depth); off", name.str());
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterDebugView '%s' (known: depth, hdr); off", name.str());
 	}
 	if (view == REMASTER_DEBUG_VIEW_OFF && !sceneDepth)
 		return;
-	if (!s_rendererExt || s_rendererExt->Version() < 2)
+	const UINT needed = view == REMASTER_DEBUG_VIEW_HDR ? 3 : 2;
+	if (!s_rendererExt || s_rendererExt->Version() < needed)
 	{
-		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: %s%s%s needs the native renderer's extension (version 2); off",
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: %s%s%s needs the native renderer's extension (version %u); off",
 			view != REMASTER_DEBUG_VIEW_OFF ? "-remasterDebugView " : "", view != REMASTER_DEBUG_VIEW_OFF ? name.str() : "",
-			sceneDepth ? (view != REMASTER_DEBUG_VIEW_OFF ? " with -remasterSceneDepth" : "-remasterSceneDepth") : "");
+			sceneDepth ? (view != REMASTER_DEBUG_VIEW_OFF ? " with -remasterSceneDepth" : "-remasterSceneDepth") : "", needed);
 		return;
 	}
 	if (sceneDepth)
@@ -477,6 +480,56 @@ static void W3DRemaster_ApplyRendererTestAids()
 		s_rendererExt->SetDebugView(view);
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: debug view %s (-remasterDebugView, testing aid)", name.str());
 	}
+}
+
+/// W3: the world target. RemasterHDR (Options.ini) / -remasterHDR draws the world into a float target that is written to the
+/// back buffer through the neutral tonemap before the UI; the testing aids -remasterWorldTarget and -remasterExposure override
+/// it. Without the extension (DX8, dgVoodoo, the proxy, the automatic fallback) the feature is off, with one release-log line.
+static void W3DRemaster_ApplyWorldTarget()
+{
+	UINT target = TheGlobalData->m_remasterHDR ? REMASTER_WORLD_TARGET_HDR : REMASTER_WORLD_TARGET_BACKBUFFER;
+	const AsciiString& name = TheGlobalData->m_remasterWorldTarget;
+	const char* source = TheGlobalData->m_remasterHDR ? "RemasterHDR" : "";
+	if (!name.isEmpty())
+	{
+		if (name.compareNoCase("backbuffer") == 0 || name.compareNoCase("off") == 0)
+			target = REMASTER_WORLD_TARGET_BACKBUFFER;
+		else if (name.compareNoCase("ldr") == 0)
+			target = REMASTER_WORLD_TARGET_LDR;
+		else if (name.compareNoCase("hdr") == 0)
+			target = REMASTER_WORLD_TARGET_HDR;
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterWorldTarget '%s' (known: backbuffer, ldr, hdr); ignored", name.str());
+		source = "-remasterWorldTarget, testing aid";
+	}
+	Real exposure = TheGlobalData->m_remasterExposure;
+	if (!(exposure > 0.0f && exposure < 1000.0f))
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterExposure %g is out of range (0..1000); 1 is used", (double)exposure);
+		exposure = 1.0f;
+	}
+	if (target == REMASTER_WORLD_TARGET_BACKBUFFER)
+	{
+		if (exposure != 1.0f)
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterExposure needs a world target (RemasterHDR or -remasterWorldTarget); ignored");
+		return;
+	}
+	if (!s_rendererExt || s_rendererExt->Version() < 3)
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: the %s world target (%s) needs the native renderer's extension (version 3); off",
+			target == REMASTER_WORLD_TARGET_HDR ? "HDR" : "LDR", source);
+		return;
+	}
+	RemasterWorldSettings settings = {};
+	settings.size = sizeof(settings);
+	settings.target = target;
+	settings.tonemap = REMASTER_TONEMAP_NEUTRAL;
+	settings.exposure = exposure;
+	if (s_rendererExt->SetWorldSettings(&settings))
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: the world is drawn into the %s world target (%s), neutral tonemap, exposure %g",
+			target == REMASTER_WORLD_TARGET_HDR ? "HDR (R16G16B16A16_FLOAT)" : "LDR (B8G8R8A8)", source, (double)exposure);
+	else
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: the world target settings were refused; off");
 }
 #endif
 
@@ -498,12 +551,15 @@ static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: off, this renderer has no extension interface (QueryInterface hr 0x%08lX)",
 			(unsigned long)hr);
 	W3DRemaster_ApplyRendererTestAids();
+	W3DRemaster_ApplyWorldTarget();
 #else
 	(void)device;
 	if (created)
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: off, this build has no native renderer");
 	if (created && (!TheGlobalData->m_remasterDebugView.isEmpty() || TheGlobalData->m_remasterSceneDepth))
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterDebugView / -remasterSceneDepth need the native renderer; off");
+	if (created && (TheGlobalData->m_remasterHDR || !TheGlobalData->m_remasterWorldTarget.isEmpty()))
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterHDR / -remasterWorldTarget need the native renderer; off");
 #endif
 }
 

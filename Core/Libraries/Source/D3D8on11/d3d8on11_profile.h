@@ -46,6 +46,7 @@ enum ProfileSection
 	PROF_STATE_CREATE,	///< M10b: input layouts, blend/depth/rasterizer/sampler states, shader resource views, legacy shader objects
 	PROF_PASS_MARK,	///< W1: IRemasterD3D11Ext::MarkPass (the pass markers; the scene depth passes are timed apart)
 	PROF_SCENE_DEPTH,	///< W2: the scene depth resolve at the end of OPAQUE and the debug view at the end of WORLD (only while wanted)
+	PROF_WORLD_TARGET,	///< W3: the world target's copy at WORLD begin and its tonemap pass at WORLD end (only with a separate target)
 	PROF_COUNT
 };
 
@@ -94,7 +95,7 @@ struct Profiler
 inline const char* ProfileSectionName(int s)
 {
 	static const char* const names[PROF_COUNT] = { "draw", "prepare", "vsconst", "output", "pixel", "bufupload", "texupload",
-		"presentcopy", "present", "presentwait", "texcreate", "targets", "bufcreate", "statecreate", "passmark", "scenedepth" };
+		"presentcopy", "present", "presentwait", "texcreate", "targets", "bufcreate", "statecreate", "passmark", "scenedepth", "worldtarget" };
 	return (s >= 0 && s < PROF_COUNT) ? names[s] : "?";
 }
 

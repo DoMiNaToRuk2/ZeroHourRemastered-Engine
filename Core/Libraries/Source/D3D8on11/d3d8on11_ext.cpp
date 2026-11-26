@@ -73,6 +73,12 @@ void NativeDevice8::MarkPass(RemasterPass pass, BOOL begin)
 	// nothing wanting it this is the only extra work of a marker.
 	if (accepted && SceneDepthWanted())
 		SceneDepthAtMarker(pass, begin);
+	// W3: the world target. With the default settings (the back buffer) this test is all a marker does more.
+	if (accepted && pass == REMASTER_PASS_WORLD && (m_worldActive || m_worldSettings.target != REMASTER_WORLD_TARGET_BACKBUFFER))
+	{
+		ProfileScope prof(m_profile, PROF_WORLD_TARGET);
+		WorldTargetAtMarker(begin);
+	}
 }
 
 bool NativeDevice8::RecordPass(RemasterPass pass, BOOL begin)

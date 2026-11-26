@@ -26,6 +26,7 @@ set(D3D8ON11_SRC
     d3d8on11_targets.cpp
     d3d8on11_trace.cpp
     d3d8on11_trace.h
+    d3d8on11_world.cpp
 )
 
 # HLSL is compiled at build time with the Windows SDK's fxc into headers (shader model 4.0), so the game
@@ -66,6 +67,10 @@ d3d8on11_shader(shaders/scenedepth.hlsl vs_main vs_4_0 scenedepth_vs)
 d3d8on11_shader(shaders/scenedepth.hlsl ps_resolve ps_4_0 scenedepth_resolve_ps)
 d3d8on11_shader(shaders/scenedepth.hlsl ps_resolve_ms ps_5_0 scenedepth_resolve_ms_ps)
 d3d8on11_shader(shaders/scenedepth.hlsl ps_debug_depth ps_4_0 scenedepth_debug_ps)
+# W3: the conversion blit between the back buffer and the world target (per sample with MSAA: SV_SampleIndex needs 4.1+)
+d3d8on11_shader(shaders/worldtarget.hlsl vs_main vs_4_0 worldtarget_vs)
+d3d8on11_shader(shaders/worldtarget.hlsl ps_copy ps_4_0 worldtarget_ps)
+d3d8on11_shader(shaders/worldtarget.hlsl ps_copy_ms ps_5_0 worldtarget_ms_ps)
 d3d8on11_shader(shaders/ff.hlsl vs_main vs_4_0 ff_vs)
 d3d8on11_shader(shaders/ff.hlsl ps_main ps_4_0 ff_ps)
 # M10b (G44): the same pixel shader for draws with at most one or two active texture stages
@@ -83,8 +88,8 @@ d3d8on11_shader(shaders/legacy.hlsl vs_trees vs_4_0 legacy_vs_trees)
 d3d8on11_shader(shaders/legacy.hlsl vs_wave vs_4_0 legacy_vs_wave)
 
 add_library(d3d8on11 STATIC)
-target_sources(d3d8on11 PRIVATE ${D3D8ON11_SRC} ${D3D8ON11_SHADER_HEADERS} shaders/selftest.hlsl shaders/ff.hlsl shaders/legacy.hlsl shaders/blit.hlsl shaders/gamma.hlsl shaders/scenedepth.hlsl)
-set_source_files_properties(shaders/selftest.hlsl shaders/ff.hlsl shaders/legacy.hlsl shaders/blit.hlsl shaders/gamma.hlsl shaders/scenedepth.hlsl PROPERTIES HEADER_FILE_ONLY TRUE)
+target_sources(d3d8on11 PRIVATE ${D3D8ON11_SRC} ${D3D8ON11_SHADER_HEADERS} shaders/selftest.hlsl shaders/ff.hlsl shaders/legacy.hlsl shaders/blit.hlsl shaders/gamma.hlsl shaders/scenedepth.hlsl shaders/worldtarget.hlsl)
+set_source_files_properties(shaders/selftest.hlsl shaders/ff.hlsl shaders/legacy.hlsl shaders/blit.hlsl shaders/gamma.hlsl shaders/scenedepth.hlsl shaders/worldtarget.hlsl PROPERTIES HEADER_FILE_ONLY TRUE)
 target_include_directories(d3d8on11 PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_include_directories(d3d8on11 PRIVATE ${D3D8ON11_SHADER_OUT})
 # d3d8.h and the IID_IDirect3D8 / IID_IDirect3DDevice8 GUIDs come from the DX8 SDK target.

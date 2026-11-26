@@ -125,7 +125,7 @@ BOOL NativeDevice8::GetSceneDepth(RemasterSceneDepth* depth)
 
 BOOL NativeDevice8::SetDebugView(UINT view)
 {
-	static const char* const names[REMASTER_DEBUG_VIEW_COUNT] = { "off", "depth" };
+	static const char* const names[REMASTER_DEBUG_VIEW_COUNT] = { "off", "depth", "hdr" };
 	if (view >= (UINT)REMASTER_DEBUG_VIEW_COUNT)
 	{
 		LogOnce("debugview.unknown", "SetDebugView(%u): unknown view; the debug view is off", view);
@@ -133,7 +133,7 @@ BOOL NativeDevice8::SetDebugView(UINT view)
 		return FALSE;
 	}
 	if (view != m_debugView)
-		Log("D3D8on11: debug view %s", names[view]);
+		Log("D3D8on11: debug view %s%s", names[view], view == REMASTER_DEBUG_VIEW_HDR ? " (shown only while the world is drawn into the HDR world target)" : "");
 	m_debugView = view;
 	return TRUE;
 }

@@ -42,7 +42,8 @@ static const GUID IID_IRemasterD3D11Ext = { 0xa3c1e5f2, 0x7b4d, 0x4c8e, { 0x9f, 
 
 /// The interface version. A caller that needs more than it was built against checks Version().
 /// 1: W1 (markers, native draws). 2: W2 (readable scene depth: RequestSceneDepth, GetSceneDepth, SetDebugView).
-#define REMASTER_D3D11_EXT_VERSION 2
+/// 3: W3 (the world target: SetWorldSettings, GetWorldInfo; the hdr debug view).
+#define REMASTER_D3D11_EXT_VERSION 3
 
 /// The passes of a frame. WORLD is the 3D world of the tactical view (W3DDisplay::draw's drawViews(); also the menus' shell
 /// map); the UI, mouse, videos and letterbox follow it outside any pass. The others nest inside WORLD in this order (from
@@ -113,7 +114,60 @@ enum RemasterDebugView
 	REMASTER_DEBUG_VIEW_OFF = 0,
 	REMASTER_DEBUG_VIEW_DEPTH = 1,	///< the scene depth: near light, far dark (middle grey = the depth at the screen centre), a line every 50 units,
 	                              	///< pixels at the far plane (no geometry) dark blue
+	REMASTER_DEBUG_VIEW_HDR = 2,	///< W3: the range of the HDR world target instead of the tonemapped world: pixels whose channels are all at most 1
+	                            	///< in grey at half their brightness, pixels with a channel above 1 from red (just above) through orange and
+	                            	///< yellow to white (8 and more); only with the HDR world target (RemasterHDR)
 	REMASTER_DEBUG_VIEW_COUNT
+};
+
+/// W3: what the world (the WORLD pass) is drawn into (SetWorldSettings).
+///
+/// With BACKBUFFER (the default) the world is drawn into the back buffer itself, exactly as before W3. Otherwise, when WORLD
+/// begins on the back buffer, the back buffer's contents are copied into a separate world target of the same size and
+/// multisample count (sharing the scene's depth buffer), every D3D8 draw and clear of "the back buffer" inside WORLD goes
+/// into that target, and when WORLD ends it is written back to the back buffer through the tonemap; the UI is then drawn
+/// over it at its exact original pixels. Every D3D8 read of the back buffer while WORLD is drawn into the world target
+/// (the heat haze's CopyRects, GetBackBuffer + LockRect or CopyRects for screenshots and frame captures, the first
+/// GetFrontBuffer) first gets an 8-bit picture of the world target through one conversion blit (values above 1 clamped),
+/// and a D3D8 write into the back buffer then is copied into the world target, so they see and change what they would see
+/// and change without it. A world drawn into a texture (a screen filter's render-to-texture) stays in that texture.
+enum RemasterWorldTarget
+{
+	REMASTER_WORLD_TARGET_BACKBUFFER = 0,	///< the back buffer itself (the default; nothing changes)
+	REMASTER_WORLD_TARGET_LDR = 1,	///< a separate B8G8R8A8 target (testing aid: must give the same picture as BACKBUFFER)
+	REMASTER_WORLD_TARGET_HDR = 2,	///< a separate R16G16B16A16_FLOAT target (RemasterHDR): colours above 1 survive until WORLD ends
+	REMASTER_WORLD_TARGET_COUNT
+};
+
+/// W3: how the world target is written to the back buffer when WORLD ends (after the exposure).
+enum RemasterTonemap
+{
+	REMASTER_TONEMAP_NEUTRAL = 0,	///< none: the colour is clamped to 0..1, as the 8-bit back buffer clamps it (the classic picture)
+	REMASTER_TONEMAP_COUNT
+};
+
+/// W3: the world target's settings (SetWorldSettings). They take effect at the next WORLD begin.
+struct RemasterWorldSettings
+{
+	UINT size;	///< sizeof(RemasterWorldSettings), set by the caller
+	UINT target;	///< RemasterWorldTarget
+	UINT tonemap;	///< RemasterTonemap
+	float exposure;	///< the world's colour is multiplied by this before the tonemap (1 = unchanged; > 0)
+	UINT reserved[4];	///< zero
+};
+
+/// W3: the world target as it is now (GetWorldInfo).
+struct RemasterWorldInfo
+{
+	UINT size;	///< sizeof(RemasterWorldInfo), set by the caller
+	UINT target;	///< the RemasterWorldTarget in use (BACKBUFFER also when a separate target could not be made)
+	BOOL active;	///< WORLD is open and is being drawn into the world target
+	ID3D11ShaderResourceView* color;	///< the world target (Texture2DMS when samples > 1), null with BACKBUFFER; not AddRef'd,
+	                                	///< valid until the next Reset or device loss; it cannot be read while it is bound
+	UINT format;	///< its DXGI_FORMAT (0 with BACKBUFFER)
+	UINT width, height, samples;
+	unsigned long long worldPasses;	///< WORLD passes drawn into the world target so far
+	unsigned long long backBufferReads;	///< back-buffer reads converted from the world target so far (heat haze, captures)
 };
 
 class IRemasterD3D11Ext
@@ -148,4 +202,12 @@ public:
 	virtual BOOL STDMETHODCALLTYPE GetSceneDepth(RemasterSceneDepth* depth) = 0;
 	/// Sets the debug view (RemasterDebugView); false for an unknown value (the view is then off).
 	virtual BOOL STDMETHODCALLTYPE SetDebugView(UINT view) = 0;
+
+	// Version 3 (W3)
+	/// Sets what the world is drawn into and how it reaches the back buffer (settings->size must be set); false if the size,
+	/// the target, the tonemap or the exposure is unknown or out of range (nothing is changed then). Takes effect at the
+	/// next WORLD begin; BACKBUFFER (the default) changes nothing that is drawn.
+	virtual BOOL STDMETHODCALLTYPE SetWorldSettings(const RemasterWorldSettings* settings) = 0;
+	/// Fills info (info->size must be set); false if the size is unknown.
+	virtual BOOL STDMETHODCALLTYPE GetWorldInfo(RemasterWorldInfo* info) = 0;
 };

@@ -949,6 +949,18 @@ Bool OptionPreferences::getRemasterVSync()
 	return FALSE;
 }
 
+Bool OptionPreferences::getRemasterHDR()
+{
+	OptionPreferences::const_iterator it = find("RemasterHDR");
+	if (it == end())
+		return FALSE;
+
+	if (stricmp(it->second.str(), "yes") == 0) {
+		return TRUE;
+	}
+	return FALSE;
+}
+
 AsciiString OptionPreferences::getRemasterRenderer()
 {
 	OptionPreferences::const_iterator it = find("RemasterRenderer");

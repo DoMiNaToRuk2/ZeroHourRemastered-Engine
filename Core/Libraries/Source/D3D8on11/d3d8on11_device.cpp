@@ -121,6 +121,7 @@ NativeDevice8::~NativeDevice8()
 	TraceNote("device", "presents", buf);
 	LogPassSummary();	// W1
 	LogSceneDepthSummary();	// W2
+	LogWorldTargetSummary();	// W3
 	if (m_profile.enabled && m_context)
 	{
 		EndGpuFrame();
@@ -462,6 +463,7 @@ void NativeDevice8::ReleaseSizeDependent()
 	SafeRelease(m_swapRTV);
 	SafeRelease(m_gammaSourceSRV);
 	ReleaseSceneDepth();	// W2: made again on first use after a Reset or a device loss
+	ReleaseWorldTarget();	// W3: the same
 	SafeRelease(m_sceneDSV);
 	SafeRelease(m_sceneDepth);
 	SafeRelease(m_sceneRTV);
@@ -1491,6 +1493,8 @@ HRESULT NativeDevice8::Present(CONST RECT* pSourceRect, CONST RECT* pDestRect, H
 {
 	TraceCall(M_Dev_Present);
 	NotePassFrame();	// W1: a present ends the frame's pass sequence
+	if (m_worldActive)
+		EndWorldTarget("a Present");	// W3: WORLD left open; the world target is written to the back buffer as at WORLD's end
 	if (m_lost)
 	{
 		// Nothing is shown until the game has called Reset (TestCooperativeLevel says D3DERR_DEVICENOTRESET).

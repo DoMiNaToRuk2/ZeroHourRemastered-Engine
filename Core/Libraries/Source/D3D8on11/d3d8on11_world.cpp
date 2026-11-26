@@ -1,0 +1,378 @@
+/*
+**	Command & Conquer Generals Zero Hour(tm)
+**	Copyright 2026 0 Hour Remastered contributors
+**
+**	This program is free software: you can redistribute it and/or modify
+**	it under the terms of the GNU General Public License as published by
+**	the Free Software Foundation, either version 3 of the License, or
+**	(at your option) any later version.
+**
+**	This program is distributed in the hope that it will be useful,
+**	but WITHOUT ANY WARRANTY; without even the implied warranty of
+**	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+**	GNU General Public License for more details.
+**
+**	You should have received a copy of the GNU General Public License
+**	along with this program.  If not, see <http://www.gnu.org/licenses/>.
+*/
+
+// D3D8on11 native renderer, W3 (PLAN.md "Next phase", docs\DX11_DESIGN.md section 5.6): the world target of
+// IRemasterD3D11Ext (D3D8on11Ext.h, SetWorldSettings / GetWorldInfo).
+//
+// With the default settings (REMASTER_WORLD_TARGET_BACKBUFFER) nothing here runs: the world is drawn into the back buffer as
+// before. With a separate target (LDR: B8G8R8A8, a testing aid that must give the same picture; HDR: R16G16B16A16_FLOAT,
+// RemasterHDR), when WORLD begins on the back buffer:
+//   - the back buffer is copied into the world target (what was drawn before the world stays under it),
+//   - BindTargets binds the world target wherever D3D8 binds the back buffer, so every draw and Clear of the back buffer
+//     inside WORLD goes into it (also when a screen filter switches to its texture and back),
+//   - a D3D8 read of the back buffer (SingleSampled: the heat haze's CopyRects, the capture and screenshot reads, the first
+//     GetFrontBuffer) first gets the world target's 8-bit picture through the conversion blit, so it reads what it would
+//     have read; a D3D8 write into the back buffer is copied into the world target afterwards,
+//   - when WORLD ends the world target is written to the back buffer through the exposure and the tonemap, and the UI is
+//     drawn over it at its exact original pixels.
+// The conversion blit (shaders/worldtarget.hlsl) runs per sample with MSAA, so the Present resolve is unchanged. Like the
+// W2 passes it binds what it needs, then puts the D3D8 targets back and invalidates the bound-state cache (m_bound).
+
+#include "d3d8on11_device.h"
+#include "d3d8on11_trace.h"
+
+#include "worldtarget_vs.h"
+#include "worldtarget_ps.h"
+#include "worldtarget_ms_ps.h"
+
+#include <stdio.h>
+#include <string.h>
+
+namespace d3d8on11
+{
+
+namespace
+{
+
+template <typename T>
+void SafeRelease(T*& p)
+{
+	if (p)
+	{
+		p->Release();
+		p = nullptr;
+	}
+}
+
+enum WorldBlitMode
+{
+	WORLD_BLIT_COPY = 0,
+	WORLD_BLIT_TONEMAP = 1,
+	WORLD_BLIT_RANGE = 2,
+};
+
+const char* const s_targetNames[REMASTER_WORLD_TARGET_COUNT] = { "back buffer", "LDR (B8G8R8A8)", "HDR (R16G16B16A16_FLOAT)" };
+
+} // namespace
+
+// ---------------------------------------------------------------------------------------------------
+// IRemasterD3D11Ext, version 3
+
+BOOL NativeDevice8::SetWorldSettings(const RemasterWorldSettings* settings)
+{
+	if (!settings || settings->size != sizeof(RemasterWorldSettings))
+		return FALSE;
+	if (settings->target >= (UINT)REMASTER_WORLD_TARGET_COUNT || settings->tonemap >= (UINT)REMASTER_TONEMAP_COUNT
+		|| !(settings->exposure > 0.0f && settings->exposure < 1000.0f))
+	{
+		LogOnce("world.settings.invalid", "SetWorldSettings: target %u, tonemap %u, exposure %g refused (unknown or out of range); the settings are unchanged",
+			settings->target, settings->tonemap, settings->exposure);
+		return FALSE;
+	}
+	if (settings->target != m_worldSettings.target || settings->tonemap != m_worldSettings.tonemap || settings->exposure != m_worldSettings.exposure)
+	{
+		Log("D3D8on11: world target: %s, tonemap neutral, exposure %g (from the next World pass)", s_targetNames[settings->target], settings->exposure);
+		m_worldSettings = *settings;
+		memset(m_worldSettings.reserved, 0, sizeof(m_worldSettings.reserved));
+		if (m_worldSettings.target != REMASTER_WORLD_TARGET_BACKBUFFER)
+			m_worldFailed = false;	// try again with the new target
+		else if (!m_worldActive)
+			ReleaseWorldColor();	// back to the back buffer: the target's memory is given back (inside WORLD: at its end)
+	}
+	return TRUE;
+}
+
+BOOL NativeDevice8::GetWorldInfo(RemasterWorldInfo* info)
+{
+	if (!info || info->size != sizeof(RemasterWorldInfo))
+		return FALSE;
+	memset(info, 0, sizeof(*info));
+	info->size = sizeof(RemasterWorldInfo);
+	const bool separate = m_worldColor && (m_worldActive || m_worldSettings.target != REMASTER_WORLD_TARGET_BACKBUFFER);
+	info->target = separate ? m_worldTargetInUse : REMASTER_WORLD_TARGET_BACKBUFFER;
+	info->active = m_worldActive ? TRUE : FALSE;
+	info->color = separate ? m_worldSRV : nullptr;
+	info->format = separate ? (UINT)m_worldFormat : 0;
+	info->width = m_pp.BackBufferWidth;
+	info->height = m_pp.BackBufferHeight;
+	info->samples = m_sampleCount;
+	info->worldPasses = m_worldPasses;
+	info->backBufferReads = m_worldBackBufferReads;
+	return TRUE;
+}
+
+// ---------------------------------------------------------------------------------------------------
+// The passes
+
+void NativeDevice8::WorldTargetAtMarker(BOOL begin)
+{
+	if (begin)
+	{
+		if (m_worldSettings.target != REMASTER_WORLD_TARGET_BACKBUFFER)
+			BeginWorldTarget();
+	}
+	else if (m_worldActive)
+	{
+		EndWorldTarget(nullptr);
+	}
+}
+
+bool NativeDevice8::EnsureWorldObjects()
+{
+	if (m_worldFailed)
+		return false;
+	const DXGI_FORMAT want = m_worldSettings.target == REMASTER_WORLD_TARGET_HDR ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_B8G8R8A8_UNORM;
+	if (m_worldColor && m_worldFormat != want)
+		ReleaseWorldColor();	// the settings changed between two frames: a target of the new format is made below
+	const char* what = nullptr;
+	HRESULT hr = S_OK;
+	if (!m_worldVS)
+	{
+		what = "shaders";
+		hr = m_device->CreateVertexShader(g_worldtarget_vs, sizeof(g_worldtarget_vs), nullptr, &m_worldVS);
+		if (SUCCEEDED(hr))
+			hr = m_device->CreatePixelShader(g_worldtarget_ps, sizeof(g_worldtarget_ps), nullptr, &m_worldPS);
+		if (SUCCEEDED(hr))
+			hr = m_device->CreatePixelShader(g_worldtarget_ms_ps, sizeof(g_worldtarget_ms_ps), nullptr, &m_worldPSMS);
+		if (SUCCEEDED(hr))
+		{
+			D3D11_BUFFER_DESC bd = {};
+			bd.ByteWidth = 16;
+			bd.Usage = D3D11_USAGE_DEFAULT;
+			bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+			what = "constant buffer";
+			hr = m_device->CreateBuffer(&bd, nullptr, &m_worldConstants);
+			for (float& f : m_worldConstantsShadow)
+				f = -1.0f;
+		}
+	}
+	if (SUCCEEDED(hr) && !m_sceneColorSRV && m_sceneColor)
+	{
+		D3D11_SHADER_RESOURCE_VIEW_DESC sd = {};
+		sd.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+		if (m_sampleCount > 1)
+		{
+			sd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2DMS;
+		}
+		else
+		{
+			sd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+			sd.Texture2D.MipLevels = 1;
+		}
+		what = "back buffer view";
+		hr = m_device->CreateShaderResourceView(m_sceneColor, &sd, &m_sceneColorSRV);
+	}
+	if (SUCCEEDED(hr) && !m_worldColor && m_sceneColor)
+	{
+		// The scene's size, sample count and quality, so the scene's depth buffer can be bound with it.
+		D3D11_TEXTURE2D_DESC sceneDesc;
+		m_sceneColor->GetDesc(&sceneDesc);
+		D3D11_TEXTURE2D_DESC td = sceneDesc;
+		td.Format = want;
+		td.MipLevels = 1;
+		td.ArraySize = 1;
+		td.Usage = D3D11_USAGE_DEFAULT;
+		td.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+		td.CPUAccessFlags = 0;
+		td.MiscFlags = 0;
+		what = want == DXGI_FORMAT_R16G16B16A16_FLOAT ? "R16G16B16A16_FLOAT world target" : "B8G8R8A8 world target";
+		hr = m_device->CreateTexture2D(&td, nullptr, &m_worldColor);
+		if (SUCCEEDED(hr))
+			hr = m_device->CreateRenderTargetView(m_worldColor, nullptr, &m_worldRTV);
+		if (SUCCEEDED(hr))
+			hr = m_device->CreateShaderResourceView(m_worldColor, nullptr, &m_worldSRV);
+		if (SUCCEEDED(hr))
+		{
+			m_worldFormat = want;
+			m_worldTargetInUse = m_worldSettings.target;
+			const double mb = (double)td.Width * td.Height * td.SampleDesc.Count * (want == DXGI_FORMAT_R16G16B16A16_FLOAT ? 8 : 4) / (1024.0 * 1024.0);
+			Log("D3D8on11: world target made: %ux%u %s, %u sample(s), %.1f MB", td.Width, td.Height,
+				want == DXGI_FORMAT_R16G16B16A16_FLOAT ? "R16G16B16A16_FLOAT" : "B8G8R8A8_UNORM", td.SampleDesc.Count, mb);
+		}
+	}
+	if (FAILED(hr) || !m_sceneColorSRV || !m_worldColor)
+	{
+		Log("D3D8on11: world target: the %s could not be created (hr 0x%08lX); the world is drawn into the back buffer",
+			what ? what : "world target", (unsigned long)hr);
+		TraceNote("unsupported", "worldtarget.create", what ? what : "world target");
+		ReleaseWorldTarget();
+		m_worldFailed = true;
+		return false;
+	}
+	return true;
+}
+
+void NativeDevice8::WorldBlit(ID3D11ShaderResourceView* src, ID3D11RenderTargetView* dst, UINT mode, const RECT* rect)
+{
+	const float c[4] = { m_worldSettings.exposure, (float)mode, (float)m_sampleCount, 0.0f };
+	if (memcmp(c, m_worldConstantsShadow, sizeof(c)) != 0)
+	{
+		m_context->UpdateSubresource(m_worldConstants, 0, nullptr, c, 0, 0);
+		memcpy(m_worldConstantsShadow, c, sizeof(c));
+	}
+	const bool ms = m_sampleCount > 1;
+	const UINT slot = ms ? 1 : 0;
+	ID3D11ShaderResourceView* nulls[16] = {};
+	m_context->PSSetShaderResources(0, 16, nulls);	// the destination may be bound as a texture of a stage
+	m_context->OMSetRenderTargets(1, &dst, nullptr);
+	D3D11_VIEWPORT vp = { 0.0f, 0.0f, (float)m_pp.BackBufferWidth, (float)m_pp.BackBufferHeight, 0.0f, 1.0f };
+	if (rect)
+	{
+		vp.TopLeftX = (float)rect->left;
+		vp.TopLeftY = (float)rect->top;
+		vp.Width = (float)(rect->right - rect->left);
+		vp.Height = (float)(rect->bottom - rect->top);
+	}
+	m_context->IASetInputLayout(nullptr);
+	m_context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+	m_context->VSSetShader(m_worldVS, nullptr, 0);
+	m_context->GSSetShader(nullptr, nullptr, 0);
+	m_context->PSSetShader(ms ? m_worldPSMS : m_worldPS, nullptr, 0);
+	m_context->PSSetConstantBuffers(0, 1, &m_worldConstants);
+	m_context->PSSetShaderResources(slot, 1, &src);
+	m_context->RSSetState(nullptr);
+	m_context->RSSetViewports(1, &vp);
+	m_context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFF);
+	m_context->OMSetDepthStencilState(nullptr, 0);
+	m_context->Draw(3, 0);
+	m_context->PSSetShaderResources(slot, 1, nulls);
+	m_context->OMSetRenderTargets(1, &m_targetRTV, m_targetDSV);
+	InvalidateBoundState();
+}
+
+void NativeDevice8::BeginWorldTarget()
+{
+	if (m_worldActive)
+		return;
+	if (m_renderTarget != m_backBuffer)
+	{
+		// The world began in a texture (a scene drawn outside W3DDisplay::draw's views): it stays there.
+		++m_worldSkipNotBackBuffer;
+		LogOnce("world.notbackbuffer", "world target: a World pass began on a render target other than the back buffer (present %llu); it is drawn there",
+			m_presents);
+		return;
+	}
+	if (m_lost || !m_drawReady || !m_context || m_nativeDrawActive || !m_sceneColor || !EnsureWorldObjects())
+	{
+		++m_worldSkipNotReady;
+		return;
+	}
+	// What was drawn into the back buffer before the world (a clear, a video frame) stays under it.
+	WorldBlit(m_sceneColorSRV, m_worldRTV, WORLD_BLIT_COPY, nullptr);
+	m_worldActive = true;
+	++m_worldPasses;
+	BindTargets();	// the back buffer is the target: the world target is bound in its place
+	NotePassEvent("world-target");
+	if (!m_worldLoggedFirst)
+	{
+		m_worldLoggedFirst = true;
+		Log("D3D8on11: world target: first World pass drawn into the %s target at present %llu (%ux%u, %u sample(s), exposure %g)",
+			s_targetNames[m_worldTargetInUse], m_presents, m_pp.BackBufferWidth, m_pp.BackBufferHeight, m_sampleCount, m_worldSettings.exposure);
+	}
+}
+
+void NativeDevice8::EndWorldTarget(const char* why)
+{
+	m_worldActive = false;
+	if (why)
+	{
+		++m_worldEndedEarly;
+		LogOnce("world.endedearly", "world target: ended by %s while the World pass was open (present %llu)", why, m_presents);
+	}
+	if (!m_lost && m_context && m_worldSRV && m_sceneRTV)
+	{
+		const bool range = m_debugView == REMASTER_DEBUG_VIEW_HDR && m_worldFormat == DXGI_FORMAT_R16G16B16A16_FLOAT;
+		WorldBlit(m_worldSRV, m_sceneRTV, range ? WORLD_BLIT_RANGE : WORLD_BLIT_TONEMAP, nullptr);
+		if (range)
+			++m_worldRangeViews;
+		NotePassEvent(range ? "world-resolve(hdr-view)" : "world-resolve");
+	}
+	if (m_context && m_renderTarget)
+		BindTargets();	// the back buffer itself again
+	if (m_worldSettings.target == REMASTER_WORLD_TARGET_BACKBUFFER)
+		ReleaseWorldColor();	// the settings went back to the back buffer inside WORLD
+}
+
+void NativeDevice8::ReleaseWorldColor()
+{
+	SafeRelease(m_worldSRV);
+	SafeRelease(m_worldRTV);
+	SafeRelease(m_worldColor);
+	m_worldFormat = DXGI_FORMAT_UNKNOWN;
+}
+
+void NativeDevice8::SyncBackBufferFromWorld()
+{
+	if (!m_worldActive || m_lost || !m_context)
+		return;
+	WorldBlit(m_worldSRV, m_sceneRTV, WORLD_BLIT_COPY, nullptr);
+	++m_worldBackBufferReads;
+	NotePassEvent("world-read");
+	LogOnce("world.read", "world target: the back buffer was read inside the World pass (present %llu); it got the world target's 8-bit picture first",
+		m_presents);
+}
+
+void NativeDevice8::BeforeBackBufferWrite()
+{
+	if (m_worldActive)
+		SyncBackBufferFromWorld();
+}
+
+void NativeDevice8::AfterBackBufferWrite(const RECT& rect)
+{
+	if (!m_worldActive || m_lost || !m_context)
+		return;
+	WorldBlit(m_sceneColorSRV, m_worldRTV, WORLD_BLIT_COPY, &rect);
+	++m_worldBackBufferWrites;
+	NotePassEvent("world-write");
+	LogOnce("world.write", "world target: the back buffer was written inside the World pass (present %llu); the rectangle was copied into the world target",
+		m_presents);
+}
+
+void NativeDevice8::ReleaseWorldTarget()
+{
+	if (m_worldActive)
+	{
+		// A Reset or a device loss inside WORLD: the rest of the world goes into the back buffer.
+		m_worldActive = false;
+		++m_worldEndedEarly;
+		LogOnce("world.released", "world target: released while the World pass was open (Reset or device loss)");
+	}
+	SafeRelease(m_sceneColorSRV);
+	ReleaseWorldColor();
+	SafeRelease(m_worldVS);
+	SafeRelease(m_worldPS);
+	SafeRelease(m_worldPSMS);
+	SafeRelease(m_worldConstants);
+	m_worldFailed = false;	// a new size or device tries again
+}
+
+void NativeDevice8::LogWorldTargetSummary()
+{
+	if (m_worldSettings.target == REMASTER_WORLD_TARGET_BACKBUFFER && !m_worldPasses)
+		return;
+	char buf[512];
+	snprintf(buf, sizeof(buf), "%s, exposure %g: %llu World passes drawn into it, %llu back-buffer reads and %llu writes converted, %llu hdr debug views; "
+		"skipped: %llu World passes begun on another target, %llu not ready; %llu ended early",
+		s_targetNames[m_worldSettings.target < (UINT)REMASTER_WORLD_TARGET_COUNT ? m_worldSettings.target : 0], m_worldSettings.exposure,
+		m_worldPasses, m_worldBackBufferReads, m_worldBackBufferWrites, m_worldRangeViews, m_worldSkipNotBackBuffer, m_worldSkipNotReady, m_worldEndedEarly);
+	Log("D3D8on11: world target: %s", buf);
+	TraceNote("device", "worldtarget", buf);
+}
+
+} // namespace d3d8on11

@@ -34,6 +34,9 @@
 //      the cost of the pass markers, the post settings, and D3D8 drawing after a native draw (ext.* lines);
 //   7. (W2) the scene depth: two quads at known view-space depths drawn with the back buffer's depth buffer inside
 //      World + Opaque, then the linear depth read back (ext.scenedepth*; also at MSAA 4/8 when the back buffer has it).
+//   8. (W3) the world target: one frame around a World pass with every kind of back-buffer reader (the heat haze's
+//      CopyRects, a capture read, GetFrontBuffer) and a write inside it, drawn into the back buffer, an LDR world target
+//      (must be identical), an HDR one (identical except where colours went above 1) and HDR at exposure 0.5 (rt_world.*).
 // The report is a key = value text file; "result = pass" when every check passed.
 
 #include "D3D8on11.h"
@@ -745,6 +748,7 @@ private:
 	void Sample(const std::string& name, IDirect3DTexture8* tex, D3DFORMAT f, UINT w, UINT h);
 	void TestExtension();	///< W1: IRemasterD3D11Ext (ext.* lines)
 	void TestSceneDepth(IRemasterD3D11Ext* ext);	///< W2: RequestSceneDepth / GetSceneDepth (ext.scenedepth* lines)
+	void TestWorldTarget(IRemasterD3D11Ext* ext);	///< W3: SetWorldSettings / GetWorldInfo and the back-buffer readers (rt_world.* lines)
 
 	IDirect3DDevice8* m_dev;
 	IDirect3D8* m_d3d = nullptr;
@@ -1333,6 +1337,7 @@ void SelfTest::TestExtension()
 		m_report.Line("ext.nativedraw_restore", buf);
 
 	TestSceneDepth(ext);
+	TestWorldTarget(ext);
 }
 
 // W2: draws one frame's World + Opaque into the back buffer and its automatic depth buffer: quad A at view-space depth zA
@@ -1497,6 +1502,357 @@ void SelfTest::TestSceneDepth(IRemasterD3D11Ext* ext)
 		m_report.Fail("ext.debugview", "SetDebugView accepted an unknown view or refused off");
 	else
 		m_report.Line("ext.debugview", "unknown view refused, off accepted");
+}
+
+
+// W3: one frame drawn around a World pass with the world target in the given settings, with every kind of back-buffer
+// reader and a writer inside it. Region of the back buffer used: x 0..127, y 0..63.
+//   before World: clear 0xFF203040, quad P 0xFF806040 at (2,2)-(30,30) (must stay under the world)
+//   inside World: a Clear of (40,2)-(60,20) 0xFF10C0E0; quad A 0xFFE08020 at (4,34)-(28,60); two additive quads 0xFFC0C0C0
+//     at (34,34)-(62,62) (1.506 in a float target, 1.0 in an 8-bit one), then black at 50% alpha over its left half
+//     (34,34)-(48,62); the heat haze's read (CopyRects of (0,0)-(64,64) into a render-target texture), that texture drawn
+//     at (64,0)-(128,64); a capture read (CopyRects of (0,0)-(128,64) into an image surface); a write (CopyRects of a
+//     16x16 image surface into the back buffer at (8,8); refused into a multisampled back buffer, as before W3); a
+//     GetFrontBuffer (the first one of the process reads the scene through the conversion)
+//   after World: the back buffer read again, Present, GetFrontBuffer (the presented frame).
+struct WorldSceneResult
+{
+	std::vector<DWORD> haze;	///< the heat haze's copy (64 x 64)
+	std::vector<DWORD> capture;	///< the capture read inside World (128 x 64)
+	std::vector<DWORD> final;	///< the back buffer after World (128 x 64)
+	std::vector<DWORD> front;	///< GetFrontBuffer after the Present (the whole adapter)
+	RemasterWorldInfo inside = {};	///< GetWorldInfo inside World
+	RemasterWorldInfo after = {};	///< and after it
+};
+
+static bool ReadImage(IDirect3DSurface8* s, UINT w, UINT h, std::vector<DWORD>& out)
+{
+	D3DLOCKED_RECT lr;
+	if (FAILED(s->LockRect(&lr, nullptr, D3DLOCK_READONLY)))
+		return false;
+	out.resize((size_t)w * h);
+	for (UINT y = 0; y < h; ++y)
+		memcpy(out.data() + (size_t)y * w, (const unsigned char*)lr.pBits + (size_t)y * lr.Pitch, w * 4);
+	s->UnlockRect();
+	return true;
+}
+
+static bool DrawWorldScene(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, const RemasterWorldSettings& settings, UINT screenW, UINT screenH,
+	WorldSceneResult& r, std::string& error)
+{
+	IDirect3DSurface8* bb = nullptr;
+	IDirect3DSurface8* ds = nullptr;
+	IDirect3DTexture8* hazeTex = nullptr;
+	IDirect3DSurface8* hazeLevel = nullptr;
+	IDirect3DSurface8* hazeImage = nullptr;
+	IDirect3DSurface8* capture = nullptr;
+	IDirect3DSurface8* finalImage = nullptr;
+	IDirect3DSurface8* pattern = nullptr;
+	IDirect3DSurface8* front = nullptr;
+	bool ok = false;
+	do
+	{
+		if (FAILED(dev->GetBackBuffer(0, D3DBACKBUFFER_TYPE_MONO, &bb)))
+		{
+			error = "GetBackBuffer failed";
+			break;
+		}
+		if (FAILED(dev->GetDepthStencilSurface(&ds)))
+			ds = nullptr;
+		D3DSURFACE_DESC bd;
+		bb->GetDesc(&bd);
+		if (bd.Width < 128 || bd.Height < 64)
+		{
+			error = "the back buffer is smaller than 128 x 64";
+			break;
+		}
+		if (FAILED(dev->CreateTexture(64, 64, 1, D3DUSAGE_RENDERTARGET, bd.Format, D3DPOOL_DEFAULT, &hazeTex)) || FAILED(hazeTex->GetSurfaceLevel(0, &hazeLevel))
+			|| FAILED(dev->CreateImageSurface(64, 64, bd.Format, &hazeImage)) || FAILED(dev->CreateImageSurface(128, 64, bd.Format, &capture))
+			|| FAILED(dev->CreateImageSurface(128, 64, bd.Format, &finalImage)) || FAILED(dev->CreateImageSurface(16, 16, bd.Format, &pattern))
+			|| FAILED(dev->CreateImageSurface(screenW, screenH, D3DFMT_A8R8G8B8, &front)))
+		{
+			error = "creating the surfaces failed";
+			break;
+		}
+		D3DLOCKED_RECT lr;
+		if (SUCCEEDED(pattern->LockRect(&lr, nullptr, 0)))
+		{
+			for (UINT y = 0; y < 16; ++y)
+				for (UINT x = 0; x < 16; ++x)
+					((DWORD*)((unsigned char*)lr.pBits + y * lr.Pitch))[x] = ((x ^ y) & 4) ? 0xFF30F070 : 0xFFF03070;
+			pattern->UnlockRect();
+		}
+		if (!ext->SetWorldSettings(&settings))
+		{
+			error = "SetWorldSettings refused";
+			break;
+		}
+		dev->SetRenderTarget(bb, ds);
+		const D3DVIEWPORT8 vp = { 0, 0, bd.Width, bd.Height, 0.0f, 1.0f };
+		dev->SetViewport(&vp);
+		const DWORD rs[][2] =
+		{
+			{ D3DRS_LIGHTING, FALSE }, { D3DRS_ZENABLE, FALSE }, { D3DRS_ZWRITEENABLE, FALSE }, { D3DRS_ALPHABLENDENABLE, FALSE },
+			{ D3DRS_ALPHATESTENABLE, FALSE }, { D3DRS_CULLMODE, D3DCULL_NONE }, { D3DRS_FOGENABLE, FALSE }, { D3DRS_STENCILENABLE, FALSE },
+			{ D3DRS_SPECULARENABLE, FALSE }, { D3DRS_DITHERENABLE, FALSE }, { D3DRS_COLORWRITEENABLE, 0xF }, { D3DRS_FILLMODE, D3DFILL_SOLID },
+			{ D3DRS_SHADEMODE, D3DSHADE_GOURAUD }, { D3DRS_CLIPPING, TRUE }, { D3DRS_WRAP0, 0 }, { D3DRS_CLIPPLANEENABLE, 0 }, { D3DRS_ZBIAS, 0 },
+			{ D3DRS_POINTSPRITEENABLE, FALSE },
+		};
+		for (const auto& s : rs)
+			dev->SetRenderState((D3DRENDERSTATETYPE)s[0], s[1]);
+		auto colourStage = [&]()
+		{
+			dev->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
+			dev->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_DIFFUSE);
+			dev->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
+			dev->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_DIFFUSE);
+			dev->SetTexture(0, nullptr);
+			dev->SetVertexShader(D3DFVF_XYZRHW | D3DFVF_DIFFUSE);
+		};
+		dev->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE);
+		dev->SetTextureStageState(1, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
+		dev->SetPixelShader(0);
+		struct CV { float x, y, z, rhw; DWORD c; };
+		auto quad = [&](float x0, float y0, float x1, float y1, DWORD c)
+		{
+			const CV v[4] = { { x0 - 0.5f, y0 - 0.5f, 0.5f, 1.0f, c }, { x1 - 0.5f, y0 - 0.5f, 0.5f, 1.0f, c },
+				{ x0 - 0.5f, y1 - 0.5f, 0.5f, 1.0f, c }, { x1 - 0.5f, y1 - 0.5f, 0.5f, 1.0f, c } };
+			return SUCCEEDED(dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, v, sizeof(CV)));
+		};
+		colourStage();
+		bool drew = true;
+		dev->Clear(0, nullptr, D3DCLEAR_TARGET, 0xFF203040, 1.0f, 0);
+		dev->BeginScene();
+		drew &= quad(2, 2, 30, 30, 0xFF806040);
+
+		ext->MarkPass(REMASTER_PASS_WORLD, TRUE);
+		r.inside.size = sizeof(r.inside);
+		ext->GetWorldInfo(&r.inside);
+		const D3DRECT cr = { 40, 2, 60, 20 };
+		dev->Clear(1, &cr, D3DCLEAR_TARGET, 0xFF10C0E0, 1.0f, 0);
+		drew &= quad(4, 34, 28, 60, 0xFFE08020);
+		dev->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+		dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_ONE);
+		dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);
+		drew &= quad(34, 34, 62, 62, 0xFFC0C0C0);
+		drew &= quad(34, 34, 62, 62, 0xFFC0C0C0);
+		dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
+		dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+		drew &= quad(34, 34, 48, 62, 0x80000000);
+		dev->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+		// The heat haze: the back buffer into a texture, which is then drawn into the world
+		const RECT hr = { 0, 0, 64, 64 };
+		const POINT p0 = { 0, 0 };
+		const bool hazeRead = SUCCEEDED(dev->CopyRects(bb, &hr, 1, hazeLevel, &p0));
+		dev->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
+		dev->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
+		dev->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
+		dev->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
+		dev->SetTextureStageState(0, D3DTSS_MINFILTER, D3DTEXF_POINT);
+		dev->SetTextureStageState(0, D3DTSS_MAGFILTER, D3DTEXF_POINT);
+		dev->SetTextureStageState(0, D3DTSS_MIPFILTER, D3DTEXF_NONE);
+		dev->SetTextureStageState(0, D3DTSS_ADDRESSU, D3DTADDRESS_CLAMP);
+		dev->SetTextureStageState(0, D3DTSS_ADDRESSV, D3DTADDRESS_CLAMP);
+		dev->SetTextureStageState(0, D3DTSS_TEXCOORDINDEX, 0);
+		dev->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
+		dev->SetTexture(0, hazeTex);
+		dev->SetVertexShader(D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_TEX1);
+		struct TV { float x, y, z, rhw; DWORD c; float u, v; };
+		const TV tq[4] = { { 63.5f, -0.5f, 0.5f, 1.0f, 0xFFFFFFFF, 0.0f, 0.0f }, { 127.5f, -0.5f, 0.5f, 1.0f, 0xFFFFFFFF, 1.0f, 0.0f },
+			{ 63.5f, 63.5f, 0.5f, 1.0f, 0xFFFFFFFF, 0.0f, 1.0f }, { 127.5f, 63.5f, 0.5f, 1.0f, 0xFFFFFFFF, 1.0f, 1.0f } };
+		drew &= SUCCEEDED(dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, tq, sizeof(TV)));
+		dev->SetTexture(0, nullptr);
+		colourStage();
+		// A capture read, a write, and GetFrontBuffer
+		const RECT cap = { 0, 0, 128, 64 };
+		const bool captureRead = SUCCEEDED(dev->CopyRects(bb, &cap, 1, capture, &p0));
+		const RECT pr = { 0, 0, 16, 16 };
+		const POINT pp = { 8, 8 };
+		dev->CopyRects(pattern, &pr, 1, bb, &pp);
+		dev->GetFrontBuffer(front);
+		ext->MarkPass(REMASTER_PASS_WORLD, FALSE);
+		dev->EndScene();
+		r.after.size = sizeof(r.after);
+		ext->GetWorldInfo(&r.after);
+
+		const bool finalRead = SUCCEEDED(dev->CopyRects(bb, &cap, 1, finalImage, &p0));
+		const bool hazeCopy = SUCCEEDED(dev->CopyRects(hazeLevel, nullptr, 0, hazeImage, nullptr));
+		dev->Present(nullptr, nullptr, nullptr, nullptr);
+		const bool frontRead = SUCCEEDED(dev->GetFrontBuffer(front));
+		if (!drew || !hazeRead || !captureRead || !finalRead || !hazeCopy || !frontRead)
+		{
+			error = !drew ? "a draw failed" : !hazeRead ? "the heat-haze CopyRects failed" : !captureRead ? "the capture CopyRects failed"
+				: !finalRead ? "the final CopyRects failed" : !hazeCopy ? "reading the heat-haze texture failed" : "GetFrontBuffer failed";
+			break;
+		}
+		ok = ReadImage(hazeImage, 64, 64, r.haze) && ReadImage(capture, 128, 64, r.capture) && ReadImage(finalImage, 128, 64, r.final)
+			&& ReadImage(front, screenW, screenH, r.front);
+		if (!ok)
+			error = "LockRect of an image surface failed";
+	} while (false);
+	RemasterWorldSettings off = { sizeof(RemasterWorldSettings), REMASTER_WORLD_TARGET_BACKBUFFER, REMASTER_TONEMAP_NEUTRAL, 1.0f, {} };
+	ext->SetWorldSettings(&off);
+	SafeRelease(front);
+	SafeRelease(pattern);
+	SafeRelease(finalImage);
+	SafeRelease(capture);
+	SafeRelease(hazeImage);
+	SafeRelease(hazeLevel);
+	SafeRelease(hazeTex);
+	SafeRelease(ds);
+	SafeRelease(bb);
+	return ok;
+}
+
+/// Pixels of a and b (w wide) that differ outside the rectangles in skip, and the largest channel difference.
+static size_t CountDiff(const std::vector<DWORD>& a, const std::vector<DWORD>& b, UINT w, const std::vector<RECT>& skip, DWORD& maxDiff)
+{
+	maxDiff = 0;
+	if (a.size() != b.size())
+		return a.size() + b.size();
+	size_t n = 0;
+	for (size_t i = 0; i < a.size(); ++i)
+	{
+		const LONG x = (LONG)(i % w), y = (LONG)(i / w);
+		bool skipped = false;
+		for (const RECT& r : skip)
+			skipped = skipped || (x >= r.left && x < r.right && y >= r.top && y < r.bottom);
+		if (skipped || a[i] == b[i])
+			continue;
+		++n;
+		for (int s = 0; s < 32; s += 8)
+		{
+			const int d = abs((int)((a[i] >> s) & 0xFF) - (int)((b[i] >> s) & 0xFF));
+			maxDiff = (DWORD)std::max<int>((int)maxDiff, d);
+		}
+	}
+	return n;
+}
+
+static bool NearRgb(DWORD c, DWORD e, int tolerance)
+{
+	for (int s = 0; s < 24; s += 8)
+		if (abs((int)((c >> s) & 0xFF) - (int)((e >> s) & 0xFF)) > tolerance)
+			return false;
+	return true;
+}
+
+void SelfTest::TestWorldTarget(IRemasterD3D11Ext* ext)
+{
+	char buf[768];
+	RemasterWorldSettings s = { sizeof(RemasterWorldSettings), REMASTER_WORLD_TARGET_BACKBUFFER, REMASTER_TONEMAP_NEUTRAL, 1.0f, {} };
+	// The settings and the info are size-checked; unknown targets and exposures out of range are refused.
+	RemasterWorldSettings bad = s;
+	bad.size = 8;
+	const BOOL badSize = ext->SetWorldSettings(&bad);
+	bad = s;
+	bad.target = REMASTER_WORLD_TARGET_COUNT;
+	const BOOL badTarget = ext->SetWorldSettings(&bad);
+	bad = s;
+	bad.exposure = 0.0f;
+	const BOOL badExposure = ext->SetWorldSettings(&bad);
+	RemasterWorldInfo wi = {};
+	wi.size = sizeof(wi) + 4;
+	const BOOL badInfo = ext->GetWorldInfo(&wi);
+	if (badSize || badTarget || badExposure || badInfo)
+		m_report.Fail("rt_world.settings", "a wrong size, target or exposure was accepted");
+	else
+		m_report.Line("rt_world.settings", "wrong size, unknown target, exposure 0 and a wrong info size refused");
+
+	// The LDR target first, so the first GetFrontBuffer of the process (which reads the scene) is the one inside its World.
+	const UINT sw = m_mode.Width, sh = m_mode.Height;
+	WorldSceneResult off, ldr, hdr, hdrHalf;
+	std::string error;
+	s.target = REMASTER_WORLD_TARGET_LDR;
+	bool ok = DrawWorldScene(m_dev, ext, s, sw, sh, ldr, error);
+	s.target = REMASTER_WORLD_TARGET_BACKBUFFER;
+	ok = ok && DrawWorldScene(m_dev, ext, s, sw, sh, off, error);
+	s.target = REMASTER_WORLD_TARGET_HDR;
+	ok = ok && DrawWorldScene(m_dev, ext, s, sw, sh, hdr, error);
+	s.exposure = 0.5f;
+	ok = ok && DrawWorldScene(m_dev, ext, s, sw, sh, hdrHalf, error);
+	if (!ok)
+	{
+		m_report.Fail("rt_world", error);
+		return;
+	}
+	auto px = [](const std::vector<DWORD>& img, UINT w, UINT x, UINT y) { return img[(size_t)y * w + x] & 0xFFFFFF; };
+
+	// The back buffer (the default): the case draws what it says, and nothing is made.
+	{
+		const DWORD pre = px(off.final, 128, 20, 26), clr = px(off.final, 128, 50, 10), a = px(off.final, 128, 16, 50);
+		const DWORD add = px(off.final, 128, 55, 50), over = px(off.final, 128, 40, 50), haze = px(off.final, 128, 64 + 16, 50);
+		const bool drew = pre == 0x806040 && clr == 0x10C0E0 && a == 0xE08020 && add == 0xFFFFFF && NearRgb(over, 0x7F7F7F, 1) && haze == 0xE08020;
+		const bool okOff = drew && off.after.target == REMASTER_WORLD_TARGET_BACKBUFFER && !off.inside.active && !off.after.color
+			&& off.after.worldPasses == off.inside.worldPasses;
+		snprintf(buf, sizeof(buf), "%s (pre-world %06lX, clear %06lX, quad A %06lX, additive pair %06lX, 50%% black over it %06lX, heat-haze copy %06lX; "
+			"info: target %u, active %d, color %s)", okOff ? "pass" : "FAIL", (unsigned long)pre, (unsigned long)clr, (unsigned long)a, (unsigned long)add,
+			(unsigned long)over, (unsigned long)haze, off.after.target, (int)off.inside.active, off.after.color ? "set" : "null");
+		if (okOff)
+			m_report.Line("rt_world.off", buf);
+		else
+			m_report.Fail("rt_world.off", buf);
+	}
+	// LDR world target: every reader, the write, the final picture and the front buffer identical to the back buffer's.
+	{
+		DWORD m1, m2, m3, m4;
+		const std::vector<RECT> none;
+		const size_t d1 = CountDiff(off.haze, ldr.haze, 64, none, m1), d2 = CountDiff(off.capture, ldr.capture, 128, none, m2);
+		const size_t d3 = CountDiff(off.final, ldr.final, 128, none, m3), d4 = CountDiff(off.front, ldr.front, sw, none, m4);
+		const unsigned long long reads = ldr.after.backBufferReads - ldr.inside.backBufferReads;
+		const bool infoOk = ldr.inside.active && ldr.inside.target == REMASTER_WORLD_TARGET_LDR && ldr.inside.format == (UINT)DXGI_FORMAT_B8G8R8A8_UNORM
+			&& !ldr.after.active && reads >= 2 && ldr.after.color && ldr.after.worldPasses == ldr.inside.worldPasses;
+		const bool same = d1 + d2 + d3 + d4 == 0;
+		snprintf(buf, sizeof(buf), "%s (pixels differing from the back buffer's: heat-haze read %u, capture read %u, final %u, front buffer %u of %ux%u; "
+			"max %lu; inside World: active %d, format %u; %llu reads converted)", same && infoOk ? "identical" : "DIFFERENT",
+			(unsigned)d1, (unsigned)d2, (unsigned)d3, (unsigned)d4, sw, sh, (unsigned long)(std::max)((std::max)(m1, m2), (std::max)(m3, m4)),
+			(int)ldr.inside.active, ldr.inside.format, reads);
+		if (same && infoOk)
+			m_report.Line("rt_world.ldr", buf);
+		else
+			m_report.Fail("rt_world.ldr", buf);
+	}
+	// HDR world target, neutral tonemap, exposure 1: identical except where the additive pair went above 1 and was then
+	// blended over (34..47 x 34..61, and its copy through the heat haze at 98..111 x 34..61): the float target keeps
+	// 0xC0/255 * 2 = 1.506 there, so 50% black over it gives 0.753 (191 or 192) instead of 0.498 (127).
+	{
+		const std::vector<RECT> range = { { 34, 34, 48, 62 }, { 98, 34, 112, 62 } };
+		const std::vector<RECT> none;
+		DWORD m1, m2, m3, m4, m5;
+		const size_t d1 = CountDiff(off.haze, hdr.haze, 64, range, m1), d2 = CountDiff(off.capture, hdr.capture, 128, range, m2);
+		const size_t d3 = CountDiff(off.final, hdr.final, 128, range, m3);
+		const size_t d3all = CountDiff(off.final, hdr.final, 128, none, m5), d4 = CountDiff(off.front, hdr.front, sw, none, m4);
+		const int ldrV = (int)(px(off.final, 128, 40, 50) >> 16), hdrV = (int)(px(hdr.final, 128, 40, 50) >> 16);
+		const int readV = (int)(px(hdr.capture, 128, 40, 50) >> 16), hazeV = (int)(px(hdr.final, 128, 64 + 40, 50) >> 16);
+		const bool rangeOk = abs(hdrV - 192) <= 2 && abs(readV - 192) <= 2 && abs(hazeV - 192) <= 2 && abs(ldrV - 127) <= 1;
+		const bool infoOk = hdr.inside.active && hdr.inside.format == (UINT)DXGI_FORMAT_R16G16B16A16_FLOAT && hdr.after.color && !hdr.after.active;
+		// The front buffer is the presented final picture: it differs from the back buffer's in the range rectangles only.
+		const bool okHdr = d1 + d2 + d3 == 0 && d4 == d3all && rangeOk && infoOk;
+		snprintf(buf, sizeof(buf), "%s (outside the range rectangles pixels differing: heat-haze read %u, capture read %u, final %u (max %lu); front buffer %u = the final's %u; "
+			"50%% black over the additive pair: back buffer %d, HDR %d (191-192), read inside World %d, through the heat haze %d; format %u)",
+			okHdr ? "pass" : "FAIL", (unsigned)d1, (unsigned)d2, (unsigned)d3, (unsigned long)(std::max)((std::max)(m1, m2), m3), (unsigned)d4, (unsigned)d3all,
+			ldrV, hdrV, readV, hazeV, hdr.inside.format);
+		if (okHdr)
+			m_report.Line("rt_world.hdr", buf);
+		else
+			m_report.Fail("rt_world.hdr", buf);
+	}
+	// HDR, exposure 0.5: the readers inside World see the world itself; only the picture written at World's end is halved.
+	{
+		const std::vector<RECT> none;
+		DWORD m2;
+		const size_t d2 = CountDiff(hdr.capture, hdrHalf.capture, 128, none, m2);
+		const DWORD a = px(hdrHalf.final, 128, 16, 50), pre = px(hdrHalf.final, 128, 20, 26);
+		const int sat = (int)(px(hdrHalf.final, 128, 55, 50) >> 16);
+		// quad A 0xE08020 -> 0x704010; the pre-world quad 0x806040 -> 0x403020; the additive pair 1.506 -> 0.753 = 192
+		const bool okHalf = d2 == 0 && NearRgb(a, 0x704010, 1) && NearRgb(pre, 0x403020, 1) && abs(sat - 192) <= 2;
+		snprintf(buf, sizeof(buf), "%s (capture read inside World as at exposure 1: %u px differ; written at World's end: quad A %06lX (704010), "
+			"pre-world %06lX (403020), additive pair %d (192))", okHalf ? "pass" : "FAIL", (unsigned)d2, (unsigned long)a, (unsigned long)pre, sat);
+		if (okHalf)
+			m_report.Line("rt_world.exposure", buf);
+		else
+			m_report.Fail("rt_world.exposure", buf);
+	}
 }
 
 int SelfTest::Run(const char* reportFile)
