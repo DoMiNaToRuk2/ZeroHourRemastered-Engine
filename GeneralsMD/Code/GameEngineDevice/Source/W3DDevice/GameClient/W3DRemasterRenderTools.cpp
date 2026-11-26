@@ -520,14 +520,27 @@ static void W3DRemaster_ApplyWorldTarget()
 			target == REMASTER_WORLD_TARGET_HDR ? "HDR" : "LDR", source);
 		return;
 	}
+	UINT resolve = REMASTER_WORLD_RESOLVE_AUTO;
+	const AsciiString& resolveName = TheGlobalData->m_remasterWorldResolve;
+	if (!resolveName.isEmpty())
+	{
+		if (resolveName.compareNoCase("sample") == 0)
+			resolve = REMASTER_WORLD_RESOLVE_PER_SAMPLE;
+		else if (resolveName.compareNoCase("average") == 0)
+			resolve = REMASTER_WORLD_RESOLVE_AVERAGE;
+		else if (resolveName.compareNoCase("auto") != 0)
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterWorldResolve '%s' (known: auto, sample, average); auto", resolveName.str());
+	}
 	RemasterWorldSettings settings = {};
 	settings.size = sizeof(settings);
 	settings.target = target;
 	settings.tonemap = REMASTER_TONEMAP_NEUTRAL;
 	settings.exposure = exposure;
+	settings.resolve = resolve;
 	if (s_rendererExt->SetWorldSettings(&settings))
-		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: the world is drawn into the %s world target (%s), neutral tonemap, exposure %g",
-			target == REMASTER_WORLD_TARGET_HDR ? "HDR (R16G16B16A16_FLOAT)" : "LDR (B8G8R8A8)", source, (double)exposure);
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: the world is drawn into the %s world target (%s), neutral tonemap, exposure %g, MSAA resolve %s",
+			target == REMASTER_WORLD_TARGET_HDR ? "HDR (R16G16B16A16_FLOAT)" : "LDR (B8G8R8A8)", source, (double)exposure,
+			resolve == REMASTER_WORLD_RESOLVE_AUTO ? "auto" : resolve == REMASTER_WORLD_RESOLVE_PER_SAMPLE ? "per sample" : "average");
 	else
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: the world target settings were refused; off");
 }

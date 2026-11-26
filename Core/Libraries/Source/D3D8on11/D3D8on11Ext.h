@@ -146,6 +146,22 @@ enum RemasterTonemap
 	REMASTER_TONEMAP_COUNT
 };
 
+/// W3: with MSAA, how the world target's samples reach the back buffer when it is written back (and when a reader inside
+/// WORLD gets its 8-bit picture).
+///
+/// Measured on this PC (RTX 4090, section 0.39): with an 8-bit target, the world's object edges come out of the back
+/// buffer's resolve as the plain (linear) average of the covered colours, the same on D3D8 and on the native renderer
+/// (a pixel with one of four samples at 159 and three at 8 shows 46), while the samples of the float target, written back
+/// one by one, go through the back buffer's gamma-correct resolve and show 84 there. AVERAGE writes the plain average of
+/// the pixel's tonemapped samples into all of its samples, which gives the 8-bit target's edges.
+enum RemasterWorldResolve
+{
+	REMASTER_WORLD_RESOLVE_AUTO = 0,	///< HDR: AVERAGE; LDR: PER_SAMPLE (the 8-bit target's samples are the back buffer's own)
+	REMASTER_WORLD_RESOLVE_PER_SAMPLE = 1,	///< every sample by itself (the back buffer's resolve then decides)
+	REMASTER_WORLD_RESOLVE_AVERAGE = 2,	///< the plain average of the pixel's samples, in all of them
+	REMASTER_WORLD_RESOLVE_COUNT
+};
+
 /// W3: the world target's settings (SetWorldSettings). They take effect at the next WORLD begin.
 struct RemasterWorldSettings
 {
@@ -153,7 +169,8 @@ struct RemasterWorldSettings
 	UINT target;	///< RemasterWorldTarget
 	UINT tonemap;	///< RemasterTonemap
 	float exposure;	///< the world's colour is multiplied by this before the tonemap (1 = unchanged; > 0)
-	UINT reserved[4];	///< zero
+	UINT resolve;	///< RemasterWorldResolve (0 = AUTO)
+	UINT reserved[3];	///< zero
 };
 
 /// W3: the world target as it is now (GetWorldInfo).

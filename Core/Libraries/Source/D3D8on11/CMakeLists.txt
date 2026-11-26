@@ -71,6 +71,7 @@ d3d8on11_shader(shaders/scenedepth.hlsl ps_debug_depth ps_4_0 scenedepth_debug_p
 d3d8on11_shader(shaders/worldtarget.hlsl vs_main vs_4_0 worldtarget_vs)
 d3d8on11_shader(shaders/worldtarget.hlsl ps_copy ps_4_0 worldtarget_ps)
 d3d8on11_shader(shaders/worldtarget.hlsl ps_copy_ms ps_5_0 worldtarget_ms_ps)
+d3d8on11_shader(shaders/worldtarget.hlsl ps_average_ms ps_5_0 worldtarget_avg_ps)
 d3d8on11_shader(shaders/ff.hlsl vs_main vs_4_0 ff_vs)
 d3d8on11_shader(shaders/ff.hlsl ps_main ps_4_0 ff_ps)
 # M10b (G44): the same pixel shader for draws with at most one or two active texture stages

@@ -1469,6 +1469,18 @@ Int parseRemasterWorldTarget(char *args[], int num)
 }
 
 //=============================================================================
+// 0 Hour Remastered: testing aid (W3): -remasterWorldResolve auto|sample|average chooses, with MSAA, whether the world
+// target's samples are written to the back buffer one by one or as the pixel's average. Client only.
+Int parseRemasterWorldResolve(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterWorldResolve = args[1];
+	}
+	return 2;
+}
+
+//=============================================================================
 // 0 Hour Remastered: testing aid (W3): -remasterExposure <f> multiplies the world's colour when a separate world target is
 // written to the back buffer (default 1). Client only.
 Int parseRemasterExposure(char *args[], int num)
@@ -1798,6 +1810,7 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterHDR", parseRemasterHDR },
 	{ "-remasterWorldTarget", parseRemasterWorldTarget },
 	{ "-remasterExposure", parseRemasterExposure },
+	{ "-remasterWorldResolve", parseRemasterWorldResolve },
 	{ "-showLowFPS", parseRemasterShowLowFPS },
 	{ "-remasterVSync", parseRemasterVSync },
 

@@ -39,6 +39,7 @@
 #include "worldtarget_vs.h"
 #include "worldtarget_ps.h"
 #include "worldtarget_ms_ps.h"
+#include "worldtarget_avg_ps.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -67,6 +68,7 @@ enum WorldBlitMode
 };
 
 const char* const s_targetNames[REMASTER_WORLD_TARGET_COUNT] = { "back buffer", "LDR (B8G8R8A8)", "HDR (R16G16B16A16_FLOAT)" };
+const char* const s_resolveNames[REMASTER_WORLD_RESOLVE_COUNT] = { "auto", "per sample", "average" };
 
 } // namespace
 
@@ -78,15 +80,17 @@ BOOL NativeDevice8::SetWorldSettings(const RemasterWorldSettings* settings)
 	if (!settings || settings->size != sizeof(RemasterWorldSettings))
 		return FALSE;
 	if (settings->target >= (UINT)REMASTER_WORLD_TARGET_COUNT || settings->tonemap >= (UINT)REMASTER_TONEMAP_COUNT
-		|| !(settings->exposure > 0.0f && settings->exposure < 1000.0f))
+		|| !(settings->exposure > 0.0f && settings->exposure < 1000.0f) || settings->resolve >= (UINT)REMASTER_WORLD_RESOLVE_COUNT)
 	{
-		LogOnce("world.settings.invalid", "SetWorldSettings: target %u, tonemap %u, exposure %g refused (unknown or out of range); the settings are unchanged",
-			settings->target, settings->tonemap, settings->exposure);
+		LogOnce("world.settings.invalid", "SetWorldSettings: target %u, tonemap %u, exposure %g, resolve %u refused (unknown or out of range); the settings are unchanged",
+			settings->target, settings->tonemap, settings->exposure, settings->resolve);
 		return FALSE;
 	}
-	if (settings->target != m_worldSettings.target || settings->tonemap != m_worldSettings.tonemap || settings->exposure != m_worldSettings.exposure)
+	if (settings->target != m_worldSettings.target || settings->tonemap != m_worldSettings.tonemap || settings->exposure != m_worldSettings.exposure
+		|| settings->resolve != m_worldSettings.resolve)
 	{
-		Log("D3D8on11: world target: %s, tonemap neutral, exposure %g (from the next World pass)", s_targetNames[settings->target], settings->exposure);
+		Log("D3D8on11: world target: %s, tonemap neutral, exposure %g, MSAA resolve %s (from the next World pass)", s_targetNames[settings->target],
+			settings->exposure, s_resolveNames[settings->resolve]);
 		m_worldSettings = *settings;
 		memset(m_worldSettings.reserved, 0, sizeof(m_worldSettings.reserved));
 		if (m_worldSettings.target != REMASTER_WORLD_TARGET_BACKBUFFER)
@@ -149,6 +153,8 @@ bool NativeDevice8::EnsureWorldObjects()
 			hr = m_device->CreatePixelShader(g_worldtarget_ps, sizeof(g_worldtarget_ps), nullptr, &m_worldPS);
 		if (SUCCEEDED(hr))
 			hr = m_device->CreatePixelShader(g_worldtarget_ms_ps, sizeof(g_worldtarget_ms_ps), nullptr, &m_worldPSMS);
+		if (SUCCEEDED(hr))
+			hr = m_device->CreatePixelShader(g_worldtarget_avg_ps, sizeof(g_worldtarget_avg_ps), nullptr, &m_worldPSAvg);
 		if (SUCCEEDED(hr))
 		{
 			D3D11_BUFFER_DESC bd = {};
@@ -217,7 +223,16 @@ bool NativeDevice8::EnsureWorldObjects()
 	return true;
 }
 
-void NativeDevice8::WorldBlit(ID3D11ShaderResourceView* src, ID3D11RenderTargetView* dst, UINT mode, const RECT* rect)
+bool NativeDevice8::WorldAverages() const
+{
+	if (m_sampleCount <= 1)
+		return false;
+	if (m_worldSettings.resolve == REMASTER_WORLD_RESOLVE_AUTO)
+		return m_worldFormat == DXGI_FORMAT_R16G16B16A16_FLOAT;
+	return m_worldSettings.resolve == REMASTER_WORLD_RESOLVE_AVERAGE;
+}
+
+void NativeDevice8::WorldBlit(ID3D11ShaderResourceView* src, ID3D11RenderTargetView* dst, UINT mode, const RECT* rect, bool average)
 {
 	const float c[4] = { m_worldSettings.exposure, (float)mode, (float)m_sampleCount, 0.0f };
 	if (memcmp(c, m_worldConstantsShadow, sizeof(c)) != 0)
@@ -242,7 +257,7 @@ void NativeDevice8::WorldBlit(ID3D11ShaderResourceView* src, ID3D11RenderTargetV
 	m_context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 	m_context->VSSetShader(m_worldVS, nullptr, 0);
 	m_context->GSSetShader(nullptr, nullptr, 0);
-	m_context->PSSetShader(ms ? m_worldPSMS : m_worldPS, nullptr, 0);
+	m_context->PSSetShader(ms ? (average ? m_worldPSAvg : m_worldPSMS) : m_worldPS, nullptr, 0);
 	m_context->PSSetConstantBuffers(0, 1, &m_worldConstants);
 	m_context->PSSetShaderResources(slot, 1, &src);
 	m_context->RSSetState(nullptr);
@@ -291,8 +306,9 @@ void NativeDevice8::BeginWorldTarget()
 	if (!m_worldLoggedFirst)
 	{
 		m_worldLoggedFirst = true;
-		Log("D3D8on11: world target: first World pass drawn into the %s target at present %llu (%ux%u, %u sample(s), exposure %g)",
-			s_targetNames[m_worldTargetInUse], m_presents, m_pp.BackBufferWidth, m_pp.BackBufferHeight, m_sampleCount, m_worldSettings.exposure);
+		Log("D3D8on11: world target: first World pass drawn into the %s target at present %llu (%ux%u, %u sample(s), exposure %g, samples written back %s)",
+			s_targetNames[m_worldTargetInUse], m_presents, m_pp.BackBufferWidth, m_pp.BackBufferHeight, m_sampleCount, m_worldSettings.exposure,
+			m_sampleCount <= 1 ? "-" : WorldAverages() ? "averaged" : "one by one");
 	}
 }
 
@@ -307,7 +323,7 @@ void NativeDevice8::EndWorldTarget(const char* why)
 	if (!m_lost && m_context && m_worldSRV && m_sceneRTV)
 	{
 		const bool range = m_debugView == REMASTER_DEBUG_VIEW_HDR && m_worldFormat == DXGI_FORMAT_R16G16B16A16_FLOAT;
-		WorldBlit(m_worldSRV, m_sceneRTV, range ? WORLD_BLIT_RANGE : WORLD_BLIT_TONEMAP, nullptr);
+		WorldBlit(m_worldSRV, m_sceneRTV, range ? WORLD_BLIT_RANGE : WORLD_BLIT_TONEMAP, nullptr, !range && WorldAverages());
 		++m_worldBlitWrites;
 		if (range)
 			++m_worldRangeViews;
@@ -331,7 +347,7 @@ void NativeDevice8::SyncBackBufferFromWorld()
 {
 	if (!m_worldActive || m_lost || !m_context)
 		return;
-	WorldBlit(m_worldSRV, m_sceneRTV, WORLD_BLIT_COPY, nullptr);
+	WorldBlit(m_worldSRV, m_sceneRTV, WORLD_BLIT_COPY, nullptr, WorldAverages());
 	++m_worldBlitWrites;
 	++m_worldBackBufferReads;
 	NotePassEvent("world-read");
@@ -381,6 +397,7 @@ void NativeDevice8::ReleaseWorldTarget()
 	SafeRelease(m_worldVS);
 	SafeRelease(m_worldPS);
 	SafeRelease(m_worldPSMS);
+	SafeRelease(m_worldPSAvg);
 	SafeRelease(m_worldConstants);
 	m_worldFailed = false;
 	m_bbClearValid = false;	// a new back buffer holds nothing known	// a new size or device tries again

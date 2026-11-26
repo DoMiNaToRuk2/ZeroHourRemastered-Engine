@@ -226,7 +226,8 @@ private:
 	bool EnsureWorldObjects();	///< false (logged once) when an object cannot be created
 	/// The one conversion blit between the back buffer and the world target (shaders/worldtarget.hlsl): per sample with MSAA;
 	/// rect null = the whole target. mode: WORLD_BLIT_COPY, WORLD_BLIT_TONEMAP (exposure and tonemap) or WORLD_BLIT_RANGE.
-	void WorldBlit(ID3D11ShaderResourceView* src, ID3D11RenderTargetView* dst, UINT mode, const RECT* rect);
+	void WorldBlit(ID3D11ShaderResourceView* src, ID3D11RenderTargetView* dst, UINT mode, const RECT* rect, bool average = false);
+	bool WorldAverages() const;	///< the world target's samples are averaged when they go to the back buffer (RemasterWorldResolve)
 	/// A D3D8 read of the back buffer while WORLD is drawn into the world target: the back buffer gets the world target's
 	/// 8-bit picture first (SingleSampled calls it).
 	void SyncBackBufferFromWorld();
@@ -679,7 +680,7 @@ private:
 	bool m_depthLoggedFirst = false;
 
 	// W3: the world target (d3d8on11_world.cpp). Nothing is made unless the settings ask for a separate target.
-	RemasterWorldSettings m_worldSettings = { sizeof(RemasterWorldSettings), REMASTER_WORLD_TARGET_BACKBUFFER, REMASTER_TONEMAP_NEUTRAL, 1.0f, {} };
+	RemasterWorldSettings m_worldSettings = { sizeof(RemasterWorldSettings), REMASTER_WORLD_TARGET_BACKBUFFER, REMASTER_TONEMAP_NEUTRAL, 1.0f, REMASTER_WORLD_RESOLVE_AUTO, {} };
 	bool m_worldActive = false;	///< WORLD is open and the back buffer is redirected to m_worldColor (BindTargets)
 	bool m_worldFailed = false;	///< an object could not be created: the world stays on the back buffer (logged once)
 	UINT m_worldTargetInUse = REMASTER_WORLD_TARGET_BACKBUFFER;	///< the target of the last WORLD pass that used one (GetWorldInfo)
@@ -691,6 +692,7 @@ private:
 	ID3D11VertexShader* m_worldVS = nullptr;
 	ID3D11PixelShader* m_worldPS = nullptr;	///< single sample
 	ID3D11PixelShader* m_worldPSMS = nullptr;	///< MSAA: runs per sample
+	ID3D11PixelShader* m_worldPSAvg = nullptr;	///< MSAA: the average of the pixel's samples
 	ID3D11Buffer* m_worldConstants = nullptr;
 	float m_worldConstantsShadow[4] = { -1.0f, -1.0f, -1.0f, -1.0f };	///< last uploaded (exposure, mode, samples, 0)
 	unsigned long long m_worldPasses = 0;	///< WORLD passes drawn into the world target

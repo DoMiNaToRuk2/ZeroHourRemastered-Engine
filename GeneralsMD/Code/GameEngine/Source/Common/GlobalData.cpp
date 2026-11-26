@@ -1022,6 +1022,7 @@ GlobalData::GlobalData()
 	m_remasterSceneDepth = FALSE;
 	m_remasterHDR = FALSE;
 	m_remasterWorldTarget.clear();
+	m_remasterWorldResolve.clear();
 	m_remasterExposure = 1.0f;
 	m_remasterPauseSmudge = FALSE;
 	m_remasterD3D11Debug = FALSE;

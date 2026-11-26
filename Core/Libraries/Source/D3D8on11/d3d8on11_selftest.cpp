@@ -1631,6 +1631,12 @@ static bool DrawWorldScene(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, const 
 		const D3DRECT cr = { 40, 2, 60, 20 };
 		dev->Clear(1, &cr, D3DCLEAR_TARGET, 0xFF10C0E0, 1.0f, 0);
 		drew &= quad(4, 34, 28, 60, 0xFFE08020);
+		{
+			// A bright triangle with a steep slanted edge over the clear colour (x 31..39, y 2..30): with MSAA its edge pixels
+			// are partly covered, so they show how the samples reach the back buffer (RemasterWorldResolve).
+			const CV t[3] = { { 30.5f, 1.5f, 0.5f, 1.0f, 0xFFF0F0F0 }, { 38.5f, 1.5f, 0.5f, 1.0f, 0xFFF0F0F0 }, { 30.5f, 29.5f, 0.5f, 1.0f, 0xFFF0F0F0 } };
+			drew &= SUCCEEDED(dev->DrawPrimitiveUP(D3DPT_TRIANGLELIST, 1, t, sizeof(CV)));
+		}
 		dev->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
 		dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_ONE);
 		dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);
@@ -1690,7 +1696,7 @@ static bool DrawWorldScene(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, const 
 		if (!ok)
 			error = "LockRect of an image surface failed";
 	} while (false);
-	RemasterWorldSettings off = { sizeof(RemasterWorldSettings), REMASTER_WORLD_TARGET_BACKBUFFER, REMASTER_TONEMAP_NEUTRAL, 1.0f, {} };
+	RemasterWorldSettings off = { sizeof(RemasterWorldSettings), REMASTER_WORLD_TARGET_BACKBUFFER, REMASTER_TONEMAP_NEUTRAL, 1.0f, REMASTER_WORLD_RESOLVE_AUTO, {} };
 	ext->SetWorldSettings(&off);
 	SafeRelease(front);
 	SafeRelease(pattern);
@@ -1704,8 +1710,9 @@ static bool DrawWorldScene(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, const 
 	return ok;
 }
 
-/// Pixels of a and b (w wide) that differ outside the rectangles in skip, and the largest channel difference.
-static size_t CountDiff(const std::vector<DWORD>& a, const std::vector<DWORD>& b, UINT w, const std::vector<RECT>& skip, DWORD& maxDiff)
+/// Pixels of a and b (w wide) that differ by more than tolerance outside the rectangles in skip, and the largest channel
+/// difference (of all pixels outside skip).
+static size_t CountDiff(const std::vector<DWORD>& a, const std::vector<DWORD>& b, UINT w, const std::vector<RECT>& skip, DWORD& maxDiff, int tolerance = 0)
 {
 	maxDiff = 0;
 	if (a.size() != b.size())
@@ -1719,12 +1726,12 @@ static size_t CountDiff(const std::vector<DWORD>& a, const std::vector<DWORD>& b
 			skipped = skipped || (x >= r.left && x < r.right && y >= r.top && y < r.bottom);
 		if (skipped || a[i] == b[i])
 			continue;
-		++n;
+		int worst = 0;
 		for (int s = 0; s < 32; s += 8)
-		{
-			const int d = abs((int)((a[i] >> s) & 0xFF) - (int)((b[i] >> s) & 0xFF));
-			maxDiff = (DWORD)std::max<int>((int)maxDiff, d);
-		}
+			worst = std::max<int>(worst, abs((int)((a[i] >> s) & 0xFF) - (int)((b[i] >> s) & 0xFF)));
+		maxDiff = (DWORD)std::max<int>((int)maxDiff, worst);
+		if (worst > tolerance)
+			++n;
 	}
 	return n;
 }
@@ -1740,7 +1747,7 @@ static bool NearRgb(DWORD c, DWORD e, int tolerance)
 void SelfTest::TestWorldTarget(IRemasterD3D11Ext* ext)
 {
 	char buf[768];
-	RemasterWorldSettings s = { sizeof(RemasterWorldSettings), REMASTER_WORLD_TARGET_BACKBUFFER, REMASTER_TONEMAP_NEUTRAL, 1.0f, {} };
+	RemasterWorldSettings s = { sizeof(RemasterWorldSettings), REMASTER_WORLD_TARGET_BACKBUFFER, REMASTER_TONEMAP_NEUTRAL, 1.0f, REMASTER_WORLD_RESOLVE_AUTO, {} };
 	// The settings and the info are size-checked; unknown targets and exposures out of range are refused.
 	RemasterWorldSettings bad = s;
 	bad.size = 8;
@@ -1751,17 +1758,20 @@ void SelfTest::TestWorldTarget(IRemasterD3D11Ext* ext)
 	bad = s;
 	bad.exposure = 0.0f;
 	const BOOL badExposure = ext->SetWorldSettings(&bad);
+	bad = s;
+	bad.resolve = REMASTER_WORLD_RESOLVE_COUNT;
+	const BOOL badResolve = ext->SetWorldSettings(&bad);
 	RemasterWorldInfo wi = {};
 	wi.size = sizeof(wi) + 4;
 	const BOOL badInfo = ext->GetWorldInfo(&wi);
-	if (badSize || badTarget || badExposure || badInfo)
-		m_report.Fail("rt_world.settings", "a wrong size, target or exposure was accepted");
+	if (badSize || badTarget || badExposure || badResolve || badInfo)
+		m_report.Fail("rt_world.settings", "a wrong size, target, exposure or resolve was accepted");
 	else
-		m_report.Line("rt_world.settings", "wrong size, unknown target, exposure 0 and a wrong info size refused");
+		m_report.Line("rt_world.settings", "wrong size, unknown target, exposure 0, unknown resolve and a wrong info size refused");
 
 	// The LDR target first, so the first GetFrontBuffer of the process (which reads the scene) is the one inside its World.
 	const UINT sw = m_mode.Width, sh = m_mode.Height;
-	WorldSceneResult off, ldr, hdr, hdrHalf;
+	WorldSceneResult off, ldr, hdr, hdrHalf, hdrSample, ldrAverage;
 	std::string error;
 	s.target = REMASTER_WORLD_TARGET_LDR;
 	bool ok = DrawWorldScene(m_dev, ext, s, sw, sh, ldr, error);
@@ -1771,6 +1781,12 @@ void SelfTest::TestWorldTarget(IRemasterD3D11Ext* ext)
 	ok = ok && DrawWorldScene(m_dev, ext, s, sw, sh, hdr, error);
 	s.exposure = 0.5f;
 	ok = ok && DrawWorldScene(m_dev, ext, s, sw, sh, hdrHalf, error);
+	s.exposure = 1.0f;
+	s.resolve = REMASTER_WORLD_RESOLVE_PER_SAMPLE;
+	ok = ok && DrawWorldScene(m_dev, ext, s, sw, sh, hdrSample, error);
+	s.target = REMASTER_WORLD_TARGET_LDR;
+	s.resolve = REMASTER_WORLD_RESOLVE_AVERAGE;
+	ok = ok && DrawWorldScene(m_dev, ext, s, sw, sh, ldrAverage, error);
 	if (!ok)
 	{
 		m_report.Fail("rt_world", error);
@@ -1819,16 +1835,16 @@ void SelfTest::TestWorldTarget(IRemasterD3D11Ext* ext)
 		const std::vector<RECT> range = { { 34, 34, 48, 62 }, { 98, 34, 112, 62 } };
 		const std::vector<RECT> none;
 		DWORD m1, m2, m3, m4, m5;
-		const size_t d1 = CountDiff(off.haze, hdr.haze, 64, range, m1), d2 = CountDiff(off.capture, hdr.capture, 128, range, m2);
-		const size_t d3 = CountDiff(off.final, hdr.final, 128, range, m3);
-		const size_t d3all = CountDiff(off.final, hdr.final, 128, none, m5), d4 = CountDiff(off.front, hdr.front, sw, none, m4);
+		const size_t d1 = CountDiff(off.haze, hdr.haze, 64, range, m1, 1), d2 = CountDiff(off.capture, hdr.capture, 128, range, m2, 1);
+		const size_t d3 = CountDiff(off.final, hdr.final, 128, range, m3, 1);
+		const size_t d3all = CountDiff(off.final, hdr.final, 128, none, m5, 1), d4 = CountDiff(off.front, hdr.front, sw, none, m4, 1);
 		const int ldrV = (int)(px(off.final, 128, 40, 50) >> 16), hdrV = (int)(px(hdr.final, 128, 40, 50) >> 16);
 		const int readV = (int)(px(hdr.capture, 128, 40, 50) >> 16), hazeV = (int)(px(hdr.final, 128, 64 + 40, 50) >> 16);
 		const bool rangeOk = abs(hdrV - 207) <= 2 && abs(readV - 207) <= 2 && abs(hazeV - 207) <= 2 && abs(ldrV - 127) <= 1;
 		const bool infoOk = hdr.inside.active && hdr.inside.format == (UINT)DXGI_FORMAT_R16G16B16A16_FLOAT && hdr.after.color && !hdr.after.active;
 		// The front buffer is the presented final picture: it differs from the back buffer's in the range rectangles only.
 		const bool okHdr = d1 + d2 + d3 == 0 && d4 == d3all && rangeOk && infoOk;
-		snprintf(buf, sizeof(buf), "%s (outside the range rectangles pixels differing: heat-haze read %u, capture read %u, final %u (max %lu); front buffer %u = the final's %u; "
+		snprintf(buf, sizeof(buf), "%s (outside the range rectangles pixels differing by more than 1: heat-haze read %u, capture read %u, final %u (max %lu); front buffer %u = the final's %u; "
 			"50%% black over the additive pair: back buffer %d, HDR %d (207), read inside World %d, through the heat haze %d; format %u)",
 			okHdr ? "pass" : "FAIL", (unsigned)d1, (unsigned)d2, (unsigned)d3, (unsigned long)(std::max)((std::max)(m1, m2), m3), (unsigned)d4, (unsigned)d3all,
 			ldrV, hdrV, readV, hazeV, hdr.inside.format);
@@ -1852,6 +1868,39 @@ void SelfTest::TestWorldTarget(IRemasterD3D11Ext* ext)
 			m_report.Line("rt_world.exposure", buf);
 		else
 			m_report.Fail("rt_world.exposure", buf);
+	}
+	// The slanted edge (x 30..39, y 3..28). Without MSAA every way gives the same pixels. With MSAA the HDR target's samples,
+	// averaged (the default), must give the back buffer's edge within 2; the report also shows them written one by one
+	// (the back buffer's gamma-correct resolve) and the LDR target's samples averaged.
+	{
+		const std::vector<RECT> outside = { { 0, 0, 30, 64 }, { 40, 0, 128, 64 }, { 30, 0, 40, 3 }, { 30, 29, 40, 64 } };
+		DWORD mAvg, mSample, mLdrAvg;
+		const size_t dAvg = CountDiff(off.final, hdr.final, 128, outside, mAvg, 2);
+		const size_t dSample = CountDiff(off.final, hdrSample.final, 128, outside, mSample, 2);
+		const size_t dLdrAvg = CountDiff(off.final, ldrAverage.final, 128, outside, mLdrAvg, 1);
+		size_t edge = 0;
+		for (UINT y = 3; y < 29; ++y)
+			for (UINT x = 30; x < 40; ++x)
+			{
+				const DWORD c = px(off.final, 128, x, y);
+				edge += c != 0xF0F0F0 && c != 0x203040 ? 1 : 0;
+			}
+		D3DSURFACE_DESC bd = {};
+		IDirect3DSurface8* bb = nullptr;
+		if (SUCCEEDED(m_dev->GetBackBuffer(0, D3DBACKBUFFER_TYPE_MONO, &bb)))
+		{
+			bb->GetDesc(&bd);
+			bb->Release();
+		}
+		const bool msaa = bd.MultiSampleType >= D3DMULTISAMPLE_2_SAMPLES;
+		const bool okEdge = dAvg == 0 && (msaa || (dSample == 0 && dLdrAvg == 0 && mAvg == 0)) && hdrSample.inside.active && ldrAverage.inside.active;
+		snprintf(buf, sizeof(buf), "%s (%d sample(s); %u edge pixels in the back buffer's picture; against it: HDR averaged %u px beyond 2 (max %lu), "
+			"HDR one by one %u px beyond 2 (max %lu), LDR averaged %u px beyond 1 (max %lu))", okEdge ? "pass" : "FAIL", msaa ? (int)bd.MultiSampleType : 1,
+			(unsigned)edge, (unsigned)dAvg, (unsigned long)mAvg, (unsigned)dSample, (unsigned long)mSample, (unsigned)dLdrAvg, (unsigned long)mLdrAvg);
+		if (okEdge)
+			m_report.Line("rt_world.msaa_edge", buf);
+		else
+			m_report.Fail("rt_world.msaa_edge", buf);
 	}
 }
 
