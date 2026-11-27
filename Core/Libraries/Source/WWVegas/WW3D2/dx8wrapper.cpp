@@ -754,6 +754,7 @@ bool DX8Wrapper::Reset_Device(bool reload_assets)
 	WWDEBUG_SAY(("Resetting device."));
 	DX8_THREAD_ASSERT();
 	if ((IsInitted) && (D3DDevice != nullptr)) {
+		TextureLoader::Remaster_Process_Loaded_Textures(true);	// 0 Hour Remastered (Phase 6 prerequisite 2)
 		// Release all non-MANAGED stuff
 		WW3D::_Invalidate_Textures();
 
@@ -828,6 +829,7 @@ void DX8Wrapper::Release_Device()
 {
 	if (D3DDevice) {
 		// 0 Hour Remastered (W1): the game forgets the device's extension before the device goes
+		TextureLoader::Remaster_Process_Loaded_Textures(true);	// Phase 6 prerequisite 2
 		if (DX8Wrapper_DeviceHook)
 			DX8Wrapper_DeviceHook(D3DDevice, false);
 

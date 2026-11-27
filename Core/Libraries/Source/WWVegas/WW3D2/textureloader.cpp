@@ -53,6 +53,7 @@
 #include "missingtexture.h"
 #include "WWLib/TARGA.h"
 #include <d3dx8tex.h>
+#include <vector>
 #include "WWDebug/wwmemlog.h"
 #include "formconv.h"
 #include "texturethumbnail.h"
@@ -331,6 +332,7 @@ void TextureLoader::Init()
 
 void TextureLoader::Deinit()
 {
+	Remaster_Process_Loaded_Textures(true);	// 0 Hour Remastered (Phase 6 prerequisite 2)
 	FastCriticalSectionClass::LockClass lock(_BackgroundCriticalSection);
 	_TextureLoadThread.Stop();
 
@@ -849,6 +851,8 @@ void TextureLoader::Update(void (*network_callback)())
 {
 	WWASSERT_PRINT(Is_DX8_Thread(), "TextureLoader::Update must be called from the main thread!");
 
+	Remaster_Process_Loaded_Textures(false);	// 0 Hour Remastered (Phase 6 prerequisite 2)
+
 	if (TextureLoadSuspended) {
 		return;
 	}
@@ -1240,15 +1244,33 @@ bool TextureLoadTaskClass::Load()
 
 // 0 Hour Remastered (Phase 6 prerequisite 2): a texture of the asset manager, loaded from its file, is loaded from its file
 // again after every Reset (DX8Wrapper::Reset_Device -> WW3D::_Invalidate_Textures), so the renderer need not keep a copy of
-// its texels for a lost device (see DX8Wrapper_TextureLoadedHook).
-static bool Remaster_Texture_Is_Reloadable(TextureBaseClass* texture)
+// its texels for a lost device (see DX8Wrapper_TextureLoadedHook). The asset manager puts a new texture into its hash only
+// after the TextureClass constructor has loaded it (thumbnails are off), so End_Load only notes each texture it loaded
+// from a file (its name and its D3D texture, referenced), and Remaster_Process_Loaded_Textures hands those that are then
+// the asset manager's texture of that name, with that very D3D texture, to the hook (on the next TextureLoader::Update).
+struct RemasterLoadedTexture
 {
-	if (texture == nullptr || texture->Get_Asset_Type() != TextureBaseClass::TEX_REGULAR || texture->Is_Procedural()
-		|| texture->Get_Pool() != TextureBaseClass::POOL_MANAGED || WW3DAssetManager::Get_Instance() == nullptr)
-		return false;
-	TextureClass* registered = nullptr;
-	return WW3DAssetManager::Get_Instance()->Texture_Hash().Get(texture->Get_Texture_Name(), registered)
-		&& registered == texture->As_TextureClass();
+	StringClass name;
+	IDirect3DBaseTexture8* texture;
+};
+static std::vector<RemasterLoadedTexture> Remaster_LoadedTextures;
+
+void TextureLoader::Remaster_Process_Loaded_Textures(bool discard)
+{
+	if (Remaster_LoadedTextures.empty())
+		return;
+	for (RemasterLoadedTexture& loaded : Remaster_LoadedTextures)
+	{
+		TextureClass* registered = nullptr;
+		if (!discard && DX8Wrapper_TextureLoadedHook != nullptr && WW3DAssetManager::Get_Instance() != nullptr
+			&& WW3DAssetManager::Get_Instance()->Texture_Hash().Get(loaded.name, registered) && registered != nullptr
+			&& registered->D3DTexture == loaded.texture)
+		{
+			DX8Wrapper_TextureLoadedHook(loaded.texture);
+		}
+		loaded.texture->Release();
+	}
+	Remaster_LoadedTextures.clear();
 }
 
 void TextureLoadTaskClass::End_Load()
@@ -1257,8 +1279,14 @@ void TextureLoadTaskClass::End_Load()
 
 	Unlock_Surfaces();
 	// 0 Hour Remastered (Phase 6 prerequisite 2)
-	if (DX8Wrapper_TextureLoadedHook != nullptr && D3DTexture != nullptr && Remaster_Texture_Is_Reloadable(Texture))
-		DX8Wrapper_TextureLoadedHook(D3DTexture);
+	if (DX8Wrapper_TextureLoadedHook != nullptr && D3DTexture != nullptr && Texture != nullptr
+		&& Texture->Get_Asset_Type() == TextureBaseClass::TEX_REGULAR && !Texture->Is_Procedural()
+		&& Texture->Get_Pool() == TextureBaseClass::POOL_MANAGED)
+	{
+		D3DTexture->AddRef();
+		RemasterLoadedTexture loaded = { Texture->Get_Texture_Name(), D3DTexture };
+		Remaster_LoadedTextures.push_back(loaded);
+	}
 	Apply(true);
 
 	State = STATE_LOAD_COMPLETE;

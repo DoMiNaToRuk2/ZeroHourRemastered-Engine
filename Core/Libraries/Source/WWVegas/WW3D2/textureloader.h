@@ -89,6 +89,10 @@ public:
 
 	static void Set_Texture_Inactive_Override_Time(int time_ms) {TextureInactiveOverrideTime = time_ms;}
 
+	// 0 Hour Remastered (Phase 6 prerequisite 2): hands the textures loaded from files since the last call that are now the
+	// asset manager's to DX8Wrapper_TextureLoadedHook (discard = true: only releases them; before a Reset or the device goes).
+	static void Remaster_Process_Loaded_Textures(bool discard);
+
 private:
 	static void Process_Foreground_Load			(TextureLoadTaskClass *task);
 	static void Process_Foreground_Thumbnail	(TextureLoadTaskClass *task);
