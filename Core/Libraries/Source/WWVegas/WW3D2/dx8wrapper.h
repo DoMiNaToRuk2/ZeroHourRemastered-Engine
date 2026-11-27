@@ -96,8 +96,9 @@ extern DX8Wrapper_DeviceHookType DX8Wrapper_DeviceHook;
 ** from its file: Reset_Device invalidates every texture of the asset manager (WW3D::_Invalidate_Textures), and each is
 ** loaded again when next used. The game sets the hook when the renderer may then drop the texture's CPU copy
 ** (IRemasterD3D11Ext::DropTextureCpuCopy, RemasterTextureCopies = Drop); null = no hook. It must not change the texture.
+** name is the asset manager's name of the texture (lower case).
 */
-typedef void (*DX8Wrapper_TextureLoadedHookType) (IDirect3DBaseTexture8* texture);
+typedef void (*DX8Wrapper_TextureLoadedHookType) (IDirect3DBaseTexture8* texture, const char* name);
 extern DX8Wrapper_TextureLoadedHookType DX8Wrapper_TextureLoadedHook;
 
 const unsigned MAX_TEXTURE_STAGES=8;

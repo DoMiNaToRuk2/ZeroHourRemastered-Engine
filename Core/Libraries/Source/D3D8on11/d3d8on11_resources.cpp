@@ -382,6 +382,14 @@ void GpuTexture::RestoreCpu()
 	stats.texCpuReadbackTicks += ticks;
 	if (ticks > stats.texCpuReadbackMaxTicks)
 		stats.texCpuReadbackMaxTicks = ticks;
+	if (stats.texCpuReadbacks <= 20)
+	{
+		LARGE_INTEGER f;
+		QueryPerformanceFrequency(&f);
+		Log("D3D8on11: texture CPU copy read back (%llu of at most 20 logged): %ux%u %s, %u levels, %.1f KB, %.2f ms, at present %llu",
+			stats.texCpuReadbacks, m_width, m_height, FormatName(m_format), m_levels, (double)m_cpuBytes / 1024.0,
+			(double)ticks * 1000.0 / (double)f.QuadPart, m_device->PresentCount());
+	}
 }
 
 BOOL NativeDevice8::DropTextureCpuCopy(IDirect3DBaseTexture8* texture)

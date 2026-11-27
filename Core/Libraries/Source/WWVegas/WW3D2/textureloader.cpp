@@ -1266,7 +1266,7 @@ void TextureLoader::Remaster_Process_Loaded_Textures(bool discard)
 			&& WW3DAssetManager::Get_Instance()->Texture_Hash().Get(loaded.name, registered) && registered != nullptr
 			&& registered->D3DTexture == loaded.texture)
 		{
-			DX8Wrapper_TextureLoadedHook(loaded.texture);
+			DX8Wrapper_TextureLoadedHook(loaded.texture, loaded.name.str());
 		}
 		loaded.texture->Release();
 	}

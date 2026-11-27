@@ -561,9 +561,18 @@ static void W3DRemaster_ApplyWorldTarget()
 
 #if RTS_REMASTER_D3D11
 /// Phase 6 prerequisite 2: the texture loader hands over each texture of the asset manager it loaded from a file
-/// (DX8Wrapper_TextureLoadedHook); the native renderer then frees its CPU copy once its D3D11 copy exists.
-static void W3DRemaster_TextureLoaded(IDirect3DBaseTexture8* texture)
+/// (DX8Wrapper_TextureLoadedHook); the native renderer then makes its D3D11 copy and frees its CPU copy. The house-colour
+/// textures ("ZHC...") keep theirs: W3DAssetManager::Recolor_Texture reads them (Get_Surface_Level + a lock) every time a
+/// unit needs them in a player colour it has not had yet, which happens during a game, and a dropped copy would then be read
+/// back from the GPU (a wait for the GPU of up to 6 ms in the suite replays, docs\DX11_DESIGN.md section 0.42).
+static unsigned s_textureCopiesKept = 0;
+static void W3DRemaster_TextureLoaded(IDirect3DBaseTexture8* texture, const char* name)
 {
+	if (name != nullptr && _strnicmp(name, "zhc", 3) == 0)
+	{
+		++s_textureCopiesKept;
+		return;
+	}
 	if (s_rendererExt)
 		s_rendererExt->DropTextureCpuCopy(texture);
 }
@@ -607,6 +616,8 @@ static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
 #if RTS_REMASTER_D3D11
 	if (!created)
 	{
+		if (DX8Wrapper_TextureLoadedHook != nullptr)
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: %u house-colour textures (ZHC...) kept their CPU copies", s_textureCopiesKept);
 		DX8Wrapper_TextureLoadedHook = nullptr;
 		s_rendererExt = nullptr;
 		return;
