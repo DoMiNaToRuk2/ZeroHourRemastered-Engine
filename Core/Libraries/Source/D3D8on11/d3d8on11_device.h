@@ -247,6 +247,14 @@ private:
 	}
 	void NoteBackBufferClear(bool full, const float color[4]);	///< Clear of the back buffer itself (d3d8on11_targets.cpp)
 	void LogWorldTargetSummary();	///< device release
+	// Testing aid -d3d11PixelHistory x,y (G53, d3d8on11_pixelhistory.cpp): off unless m_phEnabled
+	void PixelHistoryInit();	///< reads the switch (CreateDevice)
+	bool PixelHistoryEnsure();	///< false (logged once) when an object cannot be created
+	void PixelHistoryRelease();	///< size-dependent and device objects (ReleaseSizeDependent)
+	void PixelHistoryProbe();	///< copies the pixel's samples of the bound colour target, labelled with m_phPending
+	void PixelHistoryEvent(const char* label);	///< probe, then label becomes the pending event
+	void PixelHistoryDraw(D3DPRIMITIVETYPE type, UINT primitiveCount);	///< probe, then this draw (its states) is the pending event
+	void PixelHistoryPresent();	///< probe, read the frame's history back, log it when the frame repeats the one before
 	// W1: pass markers (d3d8on11_ext.cpp)
 	void NotePassFrame();	///< Present: closes the frame's pass sequence (counts, the -d3d8trace log line)
 	void NotePassTargetChange();	///< SetRenderTarget changed the colour target
@@ -706,6 +714,34 @@ private:
 	unsigned long long m_worldBlitWrites = 0;	///< conversion blits that wrote the back buffer (sync, WORLD end)
 	unsigned long long m_worldClearedBegins = 0;	///< WORLD begins that cleared the world target instead of copying the back buffer
 	bool m_bbClearValid = false;	///< the back buffer held only m_bbClearColor when m_bbClearSignature was taken
+	// -d3d11PixelHistory (d3d8on11_pixelhistory.cpp)
+	struct PixelHistoryEntry
+	{
+		char label[320];
+		char target;	///< 'B' back buffer, 'W' world target, 'T' a texture (not read)
+		float value[8][4];
+	};
+	bool m_phEnabled = false;
+	bool m_phFailed = false;
+	int m_phX = 0;
+	int m_phY = 0;
+	UINT m_phCount = 0;
+	UINT m_phLogs = 0;
+	bool m_phReadThisFrame = false;	///< the back buffer was read (NotePassBackBufferRead)
+	bool m_phWorldThisFrame = false;	///< a draw inside a pass marker
+	UINT m_phReadLogs = 0;
+	unsigned long long m_phLastHash = 0;
+	unsigned long long m_phLoggedHash = 0;
+	char m_phPending[320] = "frame start";
+	std::vector<PixelHistoryEntry> m_phEntries;
+	ID3D11VertexShader* m_phVS = nullptr;
+	ID3D11PixelShader* m_phPS = nullptr;
+	ID3D11PixelShader* m_phPSMS = nullptr;
+	ID3D11Buffer* m_phConstants = nullptr;
+	ID3D11Texture2D* m_phRT = nullptr;
+	ID3D11RenderTargetView* m_phRTV = nullptr;
+	ID3D11Texture2D* m_phStaging = nullptr;
+	ID3D11ShaderResourceView* m_phSceneSRV = nullptr;
 	float m_bbClearColor[4] = {};
 	unsigned long long m_bbClearSignature = 0;
 };

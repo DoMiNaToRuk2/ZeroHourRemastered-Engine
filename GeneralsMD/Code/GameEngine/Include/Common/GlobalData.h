@@ -468,6 +468,7 @@ public:
 	Int m_remasterD3D11FrameLatency;	///< -d3d11FrameLatency <n>: d3d11native maximum queued frames (0 = default: 3 since M10b; testing aid)
 	Bool m_remasterD3D11NoTearing;	///< -d3d11NoTearing: d3d11native presents without DXGI_PRESENT_ALLOW_TEARING (testing aid, the G25 behaviour)
 	Int m_remasterD3D11SwapBuffers;	///< -d3d11SwapBuffers <n>: d3d11native swap-chain buffers (0 = default; testing aid, G46)
+	AsciiString m_remasterD3D11PixelHistory;	///< -d3d11PixelHistory x,y: d3d11native testing aid (G53), that pixel's history through a settled frame into the -d3d8trace log
 	Int m_remasterD3D11MsaaQuality;	///< -d3d11MsaaQuality <n>: d3d11native MSAA quality level of the scene targets (-1 = default: D3D11_STANDARD_MULTISAMPLE_PATTERN; testing aid, G20)
 	Int m_remasterD3D11SwapModel;	///< -d3d11SwapModel flip|copy|sequential: d3d11native windowed swap effect (0 = default; testing aid, G46)
 	Bool m_remasterD3D11LatencyWaitAtBeginScene;	///< -d3d11LatencyWaitAtBeginScene: frame latency wait before rendering, not after Present (testing aid, G46)

@@ -305,6 +305,7 @@ HRESULT NativeDevice8::Init(ID3D11Device* device, ID3D11DeviceContext* context, 
 	PlaceFullscreenWindow();
 	m_profile.enabled = !GetConfig().profileFile.empty();
 	m_passLog = !GetConfig().logFile.empty();	// W1: the pass sequence goes into the -d3d8trace log
+	PixelHistoryInit();	// testing aid -d3d11PixelHistory (off unless given)
 	ChoosePresentMode();
 
 	m_backBuffer = new Surface8(this, static_cast<IDirect3DDevice8*>(this), m_pp.BackBufferWidth, m_pp.BackBufferHeight,
@@ -464,6 +465,7 @@ void NativeDevice8::ReleaseSizeDependent()
 	SafeRelease(m_gammaSourceSRV);
 	ReleaseSceneDepth();	// W2: made again on first use after a Reset or a device loss
 	ReleaseWorldTarget();	// W3: the same
+	PixelHistoryRelease();	// testing aid -d3d11PixelHistory: the same
 	SafeRelease(m_sceneDSV);
 	SafeRelease(m_sceneDepth);
 	SafeRelease(m_sceneRTV);
@@ -1502,6 +1504,8 @@ HRESULT NativeDevice8::Present(CONST RECT* pSourceRect, CONST RECT* pDestRect, H
 		return D3DERR_DEVICELOST;
 	}
 	TrackFullscreenFocus();
+	if (m_phEnabled)
+		PixelHistoryPresent();	// testing aid -d3d11PixelHistory
 	{
 		ProfileScope prof(m_profile, PROF_PRESENT_COPY);
 		ID3D11Texture2D* frame = m_sceneColor;

@@ -1637,6 +1637,14 @@ Int parseRemasterD3D11LatencyWaitAtBeginScene(char *args[], int num)
 	return 1;
 }
 
+// G53 testing aid: the history of one pixel (x,y) through a settled frame, written into the -d3d8trace log
+Int parseRemasterD3D11PixelHistory(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterD3D11PixelHistory = args[1];
+	return 2;
+}
+
 // G20 testing aid: the MSAA quality level of the native renderer's scene targets (-1 = the standard sample pattern)
 Int parseRemasterD3D11MsaaQuality(char *args[], int num)
 {
@@ -1829,6 +1837,7 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-d3d11SwapModel", parseRemasterD3D11SwapModel },
 	{ "-d3d11LatencyWaitAtBeginScene", parseRemasterD3D11LatencyWaitAtBeginScene },
 	{ "-d3d11MsaaQuality", parseRemasterD3D11MsaaQuality },
+	{ "-d3d11PixelHistory", parseRemasterD3D11PixelHistory },
 	{ "-d3d11ProfileSlowMs", parseRemasterD3D11ProfileSlowMs },
 	{ "-d3d11ForceFail", parseRemasterD3D11ForceFail },
 	{ "-d3d11ForceDeviceLost", parseRemasterD3D11ForceDeviceLost },

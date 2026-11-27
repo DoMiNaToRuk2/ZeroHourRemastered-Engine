@@ -246,6 +246,7 @@ void NativeDevice8::NotePassTargetChange()
 
 void NativeDevice8::NotePassBackBufferRead()
 {
+	m_phReadThisFrame = true;	// testing aid -d3d11PixelHistory: this frame's history is written
 	if (m_passOpen & (1u << REMASTER_PASS_WORLD))
 		++m_passWorldBackBufferReads;
 	if (m_passLog && !m_passLogSuspended)

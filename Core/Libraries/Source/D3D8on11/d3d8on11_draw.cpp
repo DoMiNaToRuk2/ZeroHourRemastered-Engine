@@ -1551,6 +1551,8 @@ bool NativeDevice8::PrepareDraw(D3DPRIMITIVETYPE type, UINT primitiveCount)
 		Skip(SKIP_RENDER_TARGET);
 		return false;
 	}
+	if (m_phEnabled)
+		PixelHistoryDraw(type, primitiveCount);	// testing aid -d3d11PixelHistory (rebinds: m_bound is invalidated)
 	const DWORD fvf = m_vertexShader;
 	LegacyShader* legacyVS = nullptr;
 	LegacyShader* legacyPS = nullptr;

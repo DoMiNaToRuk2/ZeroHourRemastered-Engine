@@ -352,6 +352,8 @@ ID3D11DepthStencilView* NativeDevice8::SubstituteDepth(Surface8* depth, UINT wid
 
 void NativeDevice8::BindTargets()
 {
+	if (m_phEnabled && m_context)
+		PixelHistoryEvent(m_worldActive ? "BindTargets (World open)" : "BindTargets");	// testing aid -d3d11PixelHistory
 	Surface8* rt = m_renderTarget;
 	Surface8* ds = m_depthStencil;
 	m_targetRTV = rt ? rt->RTV() : nullptr;
@@ -518,6 +520,12 @@ HRESULT NativeDevice8::Clear(DWORD Count, CONST D3DRECT* pRects, DWORD Flags, D3
 	vp.right = vp.right < tw ? vp.right : tw;
 	vp.bottom = vp.bottom < th ? vp.bottom : th;
 	const bool fullViewport = vp.left <= 0 && vp.top <= 0 && vp.right >= tw && vp.bottom >= th;
+	if (m_phEnabled)
+	{
+		char label[96];
+		snprintf(label, sizeof(label), "Clear flags %lX colour %08lX rects %lu", (unsigned long)Flags, (unsigned long)Color, (unsigned long)Count);
+		PixelHistoryEvent(label);	// testing aid -d3d11PixelHistory
+	}
 	if ((Flags & D3DCLEAR_TARGET) && m_targetRTV)
 	{
 		const float c[4] = { ((Color >> 16) & 0xFF) / 255.0f, ((Color >> 8) & 0xFF) / 255.0f, (Color & 0xFF) / 255.0f, ((Color >> 24) & 0xFF) / 255.0f };

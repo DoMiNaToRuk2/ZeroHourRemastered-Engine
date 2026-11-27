@@ -54,6 +54,7 @@ struct Config
 	bool latencyWaitAtBeginScene = false;	///< -d3d11LatencyWaitAtBeginScene: the frame latency wait moves to the next BeginScene
 	double profileSlowMs = 0.0;	///< -d3d11ProfileSlowMs <ms>: -d3d11Profile's slow-frame threshold (0 = 8 ms)
 	int msaaQuality = -1;	///< -d3d11MsaaQuality <n>: MSAA quality level of the scene targets (-1 = D3D11_STANDARD_MULTISAMPLE_PATTERN; testing aid, G20)
+	std::string pixelHistory;	///< -d3d11PixelHistory x,y: the pixel's history through a settled frame into the log (testing aid, G53)
 };
 
 Config& GetConfig();

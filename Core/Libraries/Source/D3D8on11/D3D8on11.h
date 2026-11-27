@@ -49,6 +49,7 @@ struct D3D8on11Config
 	bool latencyWaitAtBeginScene;	///< d3d11native: wait on the frame latency object at the next BeginScene, not after Present (testing aid)
 	double profileSlowMs;	///< d3d11native: -d3d11Profile's slow-frame threshold in ms (-d3d11ProfileSlowMs); 0 = 8 ms
 	int msaaQuality;	///< d3d11native: MSAA quality level of the scene targets (-d3d11MsaaQuality n, testing aid, G20); -1 = the standard sample pattern
+	const char* pixelHistory;	///< d3d11native: "x,y" (-d3d11PixelHistory, testing aid, G53): that pixel's history through a settled frame into the log; nullptr = off
 };
 
 /// Must be called before one of the create functions. The strings are copied.

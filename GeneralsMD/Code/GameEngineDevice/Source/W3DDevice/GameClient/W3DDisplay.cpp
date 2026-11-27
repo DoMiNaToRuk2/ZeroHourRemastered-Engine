@@ -524,6 +524,7 @@ static void applyRemasterRendererSelection()
 		config.latencyWaitAtBeginScene = TheGlobalData->m_remasterD3D11LatencyWaitAtBeginScene ? true : false;
 		config.profileSlowMs = TheGlobalData->m_remasterD3D11ProfileSlowMs;
 		config.msaaQuality = TheGlobalData->m_remasterD3D11MsaaQuality;
+		config.pixelHistory = TheGlobalData->m_remasterD3D11PixelHistory.isEmpty() ? nullptr : TheGlobalData->m_remasterD3D11PixelHistory.str();
 		D3D8on11_Configure(config);
 		DX8Wrapper_Direct3DCreate8Override = D3D8on11_CreateNative;
 		DX8Wrapper_RendererError = D3D8on11_LastError;
