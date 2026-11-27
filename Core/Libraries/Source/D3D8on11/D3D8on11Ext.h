@@ -244,8 +244,8 @@ public:
 	// Version 4 (Phase 6 prerequisite 2, docs\DX11_DESIGN.md section 0.42)
 	/// The caller can make this texture's contents again by itself after a device loss (W3D: a texture of the asset manager,
 	/// loaded from its file; DX8Wrapper::Reset_Device invalidates all of them, and each is loaded from its file again when next
-	/// used). The renderer then frees the texture's CPU copy (the D3D8 managed pool's system-memory copy) as soon as its D3D11
-	/// copy exists, so the texture's texels are held once instead of twice. Nothing drawn changes. A later LockRect, CopyRects
+	/// used). The renderer then makes the texture's D3D11 copy (if it has none yet) and frees its CPU copy (the D3D8 managed
+	/// pool's system-memory copy), so the texture's texels are held once instead of twice. Nothing drawn changes. A later LockRect, CopyRects
 	/// or UpdateTexture that reads or writes the texture first reads the D3D11 copy back into a new CPU copy (a staging copy,
 	/// as D3D8's managed pool allows), and the texture keeps it from then on. Returns false (and nothing changes) for a texture
 	/// whose CPU copy is kept: not a 2D texture of the managed pool, a dynamic one, or a format whose D3D11 copy is converted.

@@ -215,8 +215,8 @@ public:
 	ID3D11Texture2D* Texture();	///< null when there is no GPU copy
 	ID3D11ShaderResourceView* SRV();	///< all levels; null when there is no GPU copy
 
-	/// Phase 6 prerequisite 2 (IRemasterD3D11Ext::DropTextureCpuCopy): the game can reload this texture, so its CPU copy is
-	/// freed once the D3D11 copy exists (now, or when EnsureGpu makes it). False for a texture that keeps its CPU copy.
+	/// Phase 6 prerequisite 2 (IRemasterD3D11Ext::DropTextureCpuCopy): the game can reload this texture, so its D3D11 copy is
+	/// made now (if it has none) and its CPU copy freed. False for a texture that keeps its CPU copy.
 	bool AllowDropCpu();
 	bool CpuDropped() const { return m_cpuDropped; }
 	bool CpuPinned() const { return m_cpuPinned; }

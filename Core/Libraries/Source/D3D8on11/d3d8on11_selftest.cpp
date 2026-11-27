@@ -1472,8 +1472,8 @@ void SelfTest::TestTextureDrop(IRemasterD3D11Ext* ext)
 			tex->UnlockRect(l);
 		}
 		const BOOL accepted = ok ? ext->DropTextureCpuCopy(tex) : FALSE;
-		const int before = m_native->TextureCpuState(tex, false);	// no D3D11 copy yet: still held
-		const int after = m_native->TextureCpuState(tex, true);	// the D3D11 copy is made: dropped
+		const int before = m_native->TextureCpuState(tex, false);	// the call made the D3D11 copy and dropped the CPU copy
+		const int after = m_native->TextureCpuState(tex, true);	// still dropped when the D3D11 copy is used
 		// The D3D11 copy still holds the texels (sampled on the GPU against the original bytes is the upload test's job;
 		// here a read-back through a lock must give the original bytes of every level).
 		bool same = true;
@@ -1499,11 +1499,11 @@ void SelfTest::TestTextureDrop(IRemasterD3D11Ext* ext)
 			if (!m_native->ReadTextureLevel(tex, 0, l, gpu, expected, error) || gpu != expected)
 				gpuSame = false;
 		}
-		snprintf(buf, sizeof(buf), "%s %ux%u, %u levels: accepted %d, state before the D3D11 copy %d (0 held), after %d (1 dropped), "
+		snprintf(buf, sizeof(buf), "%s %ux%u, %u levels: accepted %d, state after the call %d (1 dropped), after a use %d (1 dropped), "
 			"locked again %d (2 read back and kept); read-back %s; D3D11 copy %s",
 			FormatName(c.format), c.width, c.height, levels, (int)accepted, before, after, kept, same ? "identical to the bytes written" : "DIFFERS",
 			gpuSame ? "equal to the CPU copy" : ("DIFFERS: " + error).c_str());
-		if (!ok || !accepted || before != 0 || after != 1 || kept != 2 || !same || !gpuSame)
+		if (!ok || !accepted || before != 1 || after != 1 || kept != 2 || !same || !gpuSame)
 			m_report.Fail(key, buf);
 		else
 			m_report.Line(key, buf);
@@ -1542,7 +1542,7 @@ void SelfTest::TestTextureDrop(IRemasterD3D11Ext* ext)
 			sys->UnlockRect();
 		}
 		const int kept = ok ? m_native->TextureCpuState(tex, false) : -1;
-		snprintf(buf, sizeof(buf), "accepted %d, after the D3D11 copy %d (1 dropped), CopyRects to a system-memory surface %s, then %d (2 kept)",
+		snprintf(buf, sizeof(buf), "accepted %d, then %d (1 dropped), CopyRects to a system-memory surface %s, then %d (2 kept)",
 			(int)accepted, after, same ? "identical to the bytes written" : "DIFFERS or failed", kept);
 		if (!ok || !accepted || after != 1 || !same || kept != 2)
 			m_report.Fail("ext.texdrop.copyrects", buf);

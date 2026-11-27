@@ -28,8 +28,8 @@
 // Like D3D8, a resource holds a reference to its device.
 //
 // Phase 6 prerequisite 2 (docs\DX11_DESIGN.md section 0.42): a texture the game can reload by itself
-// (IRemasterD3D11Ext::DropTextureCpuCopy; W3D marks the textures it loads from files) frees its CPU copy once its D3D11
-// copy exists. A later lock, CopyRects or UpdateTexture of it reads the D3D11 copy back first (RestoreCpu) and the texture
+// (IRemasterD3D11Ext::DropTextureCpuCopy; W3D marks the textures it loads from files) gets its D3D11 copy at once and
+// frees its CPU copy. A later lock, CopyRects or UpdateTexture of it reads the D3D11 copy back first (RestoreCpu) and the texture
 // keeps its CPU copy from then on. After a device loss the game loads such textures from their files again.
 
 #include "d3d8on11_device.h"
@@ -293,7 +293,13 @@ bool GpuTexture::AllowDropCpu()
 		m_dropWanted = true;
 		++m_device->Stats().texCpuMarked;
 	}
-	MaybeDropCpu();
+	// The D3D11 copy is made now rather than at the first draw: the game loads (preloads) far more textures than it draws
+	// (a Tournament Desert replay: about 650 textures with a CPU copy, about 155 D3D11 copies made by draws), and a texture
+	// never drawn would otherwise keep its CPU copy. EnsureGpu drops the CPU copy once the D3D11 copy holds the texels.
+	if (!m_texture || m_generation != m_device->Generation())
+		EnsureGpu();
+	else
+		MaybeDropCpu();
 	return true;
 }
 
