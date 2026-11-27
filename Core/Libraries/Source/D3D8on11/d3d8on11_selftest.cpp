@@ -1637,7 +1637,16 @@ static bool DrawWorldScene(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, const 
 			const CV t[3] = { { 30.5f, 1.5f, 0.5f, 1.0f, 0xFFF0F0F0 }, { 38.5f, 1.5f, 0.5f, 1.0f, 0xFFF0F0F0 }, { 30.5f, 29.5f, 0.5f, 1.0f, 0xFFF0F0F0 } };
 			drew &= SUCCEEDED(dev->DrawPrimitiveUP(D3DPT_TRIANGLELIST, 1, t, sizeof(CV)));
 		}
+		// G53 (section 0.40): two multiplies over the edge, as the stencil shadows' full-screen quad draws one: SRCBLEND =
+		// DESTCOLOR over its lower rows (y 18..29), which the 8-bit target evaluates from the pixel's average with MSAA,
+		// and DESTBLEND = SRCCOLOR over its upper rows (y 2..9), the same product with the factor from the source.
 		dev->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+		dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_DESTCOLOR);
+		dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ZERO);
+		drew &= quad(30, 18, 40, 30, 0xFFA0A0A0);
+		dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_ZERO);
+		dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_SRCCOLOR);
+		drew &= quad(30, 2, 40, 10, 0xFFA0A0A0);
 		dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_ONE);
 		dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);
 		drew &= quad(34, 34, 62, 62, 0xFFC0C0C0);
@@ -1760,18 +1769,21 @@ void SelfTest::TestWorldTarget(IRemasterD3D11Ext* ext)
 	const BOOL badExposure = ext->SetWorldSettings(&bad);
 	bad = s;
 	bad.resolve = REMASTER_WORLD_RESOLVE_COUNT;
-	const BOOL badResolve = ext->SetWorldSettings(&bad);
+	BOOL badResolve = ext->SetWorldSettings(&bad);
+	bad = s;
+	bad.destFactor = REMASTER_WORLD_DEST_FACTOR_COUNT;
+	badResolve = badResolve || ext->SetWorldSettings(&bad);
 	RemasterWorldInfo wi = {};
 	wi.size = sizeof(wi) + 4;
 	const BOOL badInfo = ext->GetWorldInfo(&wi);
 	if (badSize || badTarget || badExposure || badResolve || badInfo)
 		m_report.Fail("rt_world.settings", "a wrong size, target, exposure or resolve was accepted");
 	else
-		m_report.Line("rt_world.settings", "wrong size, unknown target, exposure 0, unknown resolve and a wrong info size refused");
+		m_report.Line("rt_world.settings", "wrong size, unknown target, exposure 0, unknown resolve, unknown destination factor and a wrong info size refused");
 
 	// The LDR target first, so the first GetFrontBuffer of the process (which reads the scene) is the one inside its World.
 	const UINT sw = m_mode.Width, sh = m_mode.Height;
-	WorldSceneResult off, ldr, hdr, hdrHalf, hdrAverage, ldrAverage;
+	WorldSceneResult off, ldr, hdr, hdrHalf, hdrAverage, ldrAverage, hdrDestSample;
 	std::string error;
 	s.target = REMASTER_WORLD_TARGET_LDR;
 	bool ok = DrawWorldScene(m_dev, ext, s, sw, sh, ldr, error);
@@ -1787,6 +1799,11 @@ void SelfTest::TestWorldTarget(IRemasterD3D11Ext* ext)
 	s.target = REMASTER_WORLD_TARGET_LDR;
 	s.resolve = REMASTER_WORLD_RESOLVE_AVERAGE;
 	ok = ok && DrawWorldScene(m_dev, ext, s, sw, sh, ldrAverage, error);
+	s.target = REMASTER_WORLD_TARGET_HDR;
+	s.resolve = REMASTER_WORLD_RESOLVE_AUTO;
+	s.destFactor = REMASTER_WORLD_DEST_FACTOR_SAMPLE;
+	ok = ok && DrawWorldScene(m_dev, ext, s, sw, sh, hdrDestSample, error);
+	s.destFactor = REMASTER_WORLD_DEST_FACTOR_AUTO;
 	if (!ok)
 	{
 		m_report.Fail("rt_world", error);
@@ -1831,8 +1848,9 @@ void SelfTest::TestWorldTarget(IRemasterD3D11Ext* ext)
 	// HDR world target, neutral tonemap, exposure 1: identical except where the additive pair went above 1 and was then
 	// blended over (34..47 x 34..61, and its copy through the heat haze at 98..111 x 34..61): the float target keeps
 	// (0x20 + 2 * 0xC0) / 255 = 1.631 there (the clear colour's red plus the pair), so 50% black over it gives 0.8125 (207) instead of 0.498 (127).
+	// The multiplied edge (30..39 x 0..31, its heat-haze copy at 94..103) is rt_world.msaa_edge's, within 2.
 	{
-		const std::vector<RECT> range = { { 34, 34, 48, 62 }, { 98, 34, 112, 62 } };
+		const std::vector<RECT> range = { { 34, 34, 48, 62 }, { 98, 34, 112, 62 }, { 30, 0, 40, 32 }, { 94, 0, 104, 32 } };
 		const std::vector<RECT> none;
 		DWORD m1, m2, m3, m4, m5;
 		const size_t d1 = CountDiff(off.haze, hdr.haze, 64, range, m1), d2 = CountDiff(off.capture, hdr.capture, 128, range, m2);
@@ -1878,8 +1896,8 @@ void SelfTest::TestWorldTarget(IRemasterD3D11Ext* ext)
 		const size_t dSample = CountDiff(off.final, hdr.final, 128, outside, mSample, 2);
 		const size_t dAvg = CountDiff(off.final, hdrAverage.final, 128, outside, mAvg, 2);
 		const size_t dLdrAvg = CountDiff(off.final, ldrAverage.final, 128, outside, mLdrAvg, 1);
-		size_t edge = 0;
-		for (UINT y = 3; y < 29; ++y)
+		size_t edge = 0;	// counted in the rows no multiply covers (y 10..17)
+		for (UINT y = 10; y < 18; ++y)
 			for (UINT x = 30; x < 40; ++x)
 			{
 				const DWORD c = px(off.final, 128, x, y);
@@ -1893,10 +1911,23 @@ void SelfTest::TestWorldTarget(IRemasterD3D11Ext* ext)
 			bb->Release();
 		}
 		const bool msaa = bd.MultiSampleType >= D3DMULTISAMPLE_2_SAMPLES;
-		const bool okEdge = dSample == 0 && (msaa || (dAvg == 0 && dLdrAvg == 0 && mAvg == 0)) && hdrAverage.inside.active && ldrAverage.inside.active;
-		snprintf(buf, sizeof(buf), "%s (%d sample(s); %u edge pixels in the back buffer's picture; against it: HDR one by one (the default) %u px beyond 2 (max %lu), "
-			"HDR averaged %u px beyond 2 (max %lu), LDR averaged %u px beyond 1 (max %lu))", okEdge ? "pass" : "FAIL", msaa ? (int)bd.MultiSampleType : 1,
-			(unsigned)edge, (unsigned)dSample, (unsigned long)mSample, (unsigned)dAvg, (unsigned long)mAvg, (unsigned)dLdrAvg, (unsigned long)mLdrAvg);
+		// G53: the rows under the SRCBLEND = DESTCOLOR multiply (y 18..28) and under the DESTBLEND = SRCCOLOR one (y 3..9), with
+		// the HDR target's blend left to the hardware (destination factor SAMPLE, testing aid): on this PC's 8-bit target the
+		// first reads the pixel's average with MSAA, the second each sample.
+		const std::vector<RECT> notDest = { { 0, 0, 30, 64 }, { 40, 0, 128, 64 }, { 30, 0, 40, 18 }, { 30, 29, 40, 64 } };
+		const std::vector<RECT> notSrc = { { 0, 0, 30, 64 }, { 40, 0, 128, 64 }, { 30, 0, 40, 3 }, { 30, 10, 40, 64 } };
+		DWORD mDestPixel, mDestSample, mSrcSample;
+		const size_t dDestPixel = CountDiff(off.final, hdr.final, 128, notDest, mDestPixel, 2);
+		const size_t dDestSample = CountDiff(off.final, hdrDestSample.final, 128, notDest, mDestSample, 2);
+		const size_t dSrcSample = CountDiff(off.final, hdrDestSample.final, 128, notSrc, mSrcSample, 2);
+		const bool okEdge = dSample == 0 && (msaa || (dAvg == 0 && dLdrAvg == 0 && mAvg == 0 && dDestSample == 0)) && hdrAverage.inside.active
+			&& ldrAverage.inside.active && hdrDestSample.inside.active;
+		snprintf(buf, sizeof(buf), "%s (%d sample(s); %u edge pixels in rows 10..17 of the back buffer's picture; against it: HDR one by one (the default) %u px beyond 2 (max %lu), "
+			"HDR averaged %u px beyond 2 (max %lu), LDR averaged %u px beyond 1 (max %lu); under SRCBLEND = DESTCOLOR: HDR from the pixel's average (the default) "
+			"%u px beyond 2 (max %lu), HDR per sample (testing aid) %u px beyond 2 (max %lu); under DESTBLEND = SRCCOLOR, HDR per sample: %u px beyond 2 (max %lu))",
+			okEdge ? "pass" : "FAIL", msaa ? (int)bd.MultiSampleType : 1,
+			(unsigned)edge, (unsigned)dSample, (unsigned long)mSample, (unsigned)dAvg, (unsigned long)mAvg, (unsigned)dLdrAvg, (unsigned long)mLdrAvg,
+			(unsigned)dDestPixel, (unsigned long)mDestPixel, (unsigned)dDestSample, (unsigned long)mDestSample, (unsigned)dSrcSample, (unsigned long)mSrcSample);
 		if (okEdge)
 			m_report.Line("rt_world.msaa_edge", buf);
 		else

@@ -69,6 +69,7 @@ enum WorldBlitMode
 
 const char* const s_targetNames[REMASTER_WORLD_TARGET_COUNT] = { "back buffer", "LDR (B8G8R8A8)", "HDR (R16G16B16A16_FLOAT)" };
 const char* const s_resolveNames[REMASTER_WORLD_RESOLVE_COUNT] = { "auto", "per sample", "average" };
+const char* const s_destFactorNames[REMASTER_WORLD_DEST_FACTOR_COUNT] = { "auto", "pixel", "sample" };
 
 } // namespace
 
@@ -80,17 +81,18 @@ BOOL NativeDevice8::SetWorldSettings(const RemasterWorldSettings* settings)
 	if (!settings || settings->size != sizeof(RemasterWorldSettings))
 		return FALSE;
 	if (settings->target >= (UINT)REMASTER_WORLD_TARGET_COUNT || settings->tonemap >= (UINT)REMASTER_TONEMAP_COUNT
-		|| !(settings->exposure > 0.0f && settings->exposure < 1000.0f) || settings->resolve >= (UINT)REMASTER_WORLD_RESOLVE_COUNT)
+		|| !(settings->exposure > 0.0f && settings->exposure < 1000.0f) || settings->resolve >= (UINT)REMASTER_WORLD_RESOLVE_COUNT
+		|| settings->destFactor >= (UINT)REMASTER_WORLD_DEST_FACTOR_COUNT)
 	{
-		LogOnce("world.settings.invalid", "SetWorldSettings: target %u, tonemap %u, exposure %g, resolve %u refused (unknown or out of range); the settings are unchanged",
-			settings->target, settings->tonemap, settings->exposure, settings->resolve);
+		LogOnce("world.settings.invalid", "SetWorldSettings: target %u, tonemap %u, exposure %g, resolve %u, dest factor %u refused (unknown or out of range); the settings are unchanged",
+			settings->target, settings->tonemap, settings->exposure, settings->resolve, settings->destFactor);
 		return FALSE;
 	}
 	if (settings->target != m_worldSettings.target || settings->tonemap != m_worldSettings.tonemap || settings->exposure != m_worldSettings.exposure
-		|| settings->resolve != m_worldSettings.resolve)
+		|| settings->resolve != m_worldSettings.resolve || settings->destFactor != m_worldSettings.destFactor)
 	{
-		Log("D3D8on11: world target: %s, tonemap neutral, exposure %g, MSAA resolve %s (from the next World pass)", s_targetNames[settings->target],
-			settings->exposure, s_resolveNames[settings->resolve]);
+		Log("D3D8on11: world target: %s, tonemap neutral, exposure %g, MSAA resolve %s, MSAA destination factor %s (from the next World pass)",
+			s_targetNames[settings->target], settings->exposure, s_resolveNames[settings->resolve], s_destFactorNames[settings->destFactor]);
 		m_worldSettings = *settings;
 		memset(m_worldSettings.reserved, 0, sizeof(m_worldSettings.reserved));
 		if (m_worldSettings.target != REMASTER_WORLD_TARGET_BACKBUFFER)
@@ -202,6 +204,18 @@ bool NativeDevice8::EnsureWorldObjects()
 			hr = m_device->CreateRenderTargetView(m_worldColor, nullptr, &m_worldRTV);
 		if (SUCCEEDED(hr))
 			hr = m_device->CreateShaderResourceView(m_worldColor, nullptr, &m_worldSRV);
+		if (SUCCEEDED(hr) && want == DXGI_FORMAT_R16G16B16A16_FLOAT && td.SampleDesc.Count > 1)
+		{
+			// G53: the pixels' average colour, read by a blend factor that reads the destination (WorldDestAverage)
+			D3D11_TEXTURE2D_DESC ad = td;
+			ad.SampleDesc.Count = 1;
+			ad.SampleDesc.Quality = 0;
+			ad.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+			what = "world target's average texture";
+			hr = m_device->CreateTexture2D(&ad, nullptr, &m_worldAverage);
+			if (SUCCEEDED(hr))
+				hr = m_device->CreateShaderResourceView(m_worldAverage, nullptr, &m_worldAverageSRV);
+		}
 		if (SUCCEEDED(hr))
 		{
 			m_worldFormat = want;
@@ -228,6 +242,41 @@ bool NativeDevice8::WorldAverages() const
 	if (m_sampleCount <= 1)
 		return false;
 	return m_worldSettings.resolve == REMASTER_WORLD_RESOLVE_AVERAGE;	// AUTO = each sample by itself
+}
+
+bool NativeDevice8::WorldDestAverage(bool blend, DWORD src, DWORD dst, DWORD op)
+{
+	// G53 (section 0.40): only while WORLD is drawn into the float target with MSAA. SRCBLEND = DESTCOLOR (the stencil
+	// shadows' full-screen multiply, the projected shadows, the custom edging) is drawn as the 8-bit target draws it: the
+	// destination colour of the factor is the pixel's average (resolved just before the draw) and the result goes into
+	// every covered sample. Other blends that read the destination colour as a factor are counted and drawn per sample.
+	if (!blend || !m_worldActive || m_targetRTV != m_worldRTV || !m_worldAverageSRV || m_sampleCount <= 1)
+		return false;
+	const bool readsDest = src == D3DBLEND_DESTCOLOR || src == D3DBLEND_INVDESTCOLOR || dst == D3DBLEND_DESTCOLOR || dst == D3DBLEND_INVDESTCOLOR;
+	if (!readsDest || m_worldSettings.destFactor == REMASTER_WORLD_DEST_FACTOR_SAMPLE)
+		return false;
+	if (src == D3DBLEND_DESTCOLOR && dst == D3DBLEND_ZERO && op == D3DBLENDOP_ADD)
+		return true;
+	++m_worldDestOtherDraws;
+	LogOnce("world.destfactor.other", "world target: a blend that reads the destination colour as a factor (src %lu, dest %lu, op %lu) is drawn per sample into the HDR world target",
+		(unsigned long)src, (unsigned long)dst, (unsigned long)op);
+	return false;
+}
+
+void NativeDevice8::WorldDestAverageBeforeDraw()
+{
+	// The world target's pixels averaged (a linear MSAA resolve of the float target) into the texture the pixel shader
+	// multiplies its colour with (ff.hlsl, PSF_DEST_AVERAGE); the draw itself is not blended.
+	m_context->ResolveSubresource(m_worldAverage, 0, m_worldColor, 0, DXGI_FORMAT_R16G16B16A16_FLOAT);
+	m_context->PSSetShaderResources(16, 1, &m_worldAverageSRV);
+	++m_worldDestAverageDraws;
+	if (!m_worldDestAverageLogged)
+	{
+		m_worldDestAverageLogged = true;
+		Log("D3D8on11: world target: a SRCBLEND = DESTCOLOR draw into the HDR world target uses the pixel's average colour, as the 8-bit target does (present %llu)",
+			m_presents);
+	}
+	NotePassEvent("world-destavg");
 }
 
 void NativeDevice8::WorldBlit(ID3D11ShaderResourceView* src, ID3D11RenderTargetView* dst, UINT mode, const RECT* rect, bool average)
@@ -335,6 +384,8 @@ void NativeDevice8::EndWorldTarget(const char* why)
 
 void NativeDevice8::ReleaseWorldColor()
 {
+	SafeRelease(m_worldAverageSRV);
+	SafeRelease(m_worldAverage);
 	SafeRelease(m_worldSRV);
 	SafeRelease(m_worldRTV);
 	SafeRelease(m_worldColor);
@@ -405,12 +456,14 @@ void NativeDevice8::LogWorldTargetSummary()
 {
 	if (m_worldSettings.target == REMASTER_WORLD_TARGET_BACKBUFFER && !m_worldPasses)
 		return;
-	char buf[512];
+	char buf[768];
 	snprintf(buf, sizeof(buf), "%s, exposure %g: %llu World passes drawn into it (%llu began with a clear of the world target, the others with a copy "
 		"of the back buffer), %llu back-buffer reads and %llu writes converted, %llu hdr debug views; "
+		"%llu SRCBLEND = DESTCOLOR draws from the pixel's average, %llu output states with another destination-factor blend drawn per sample; "
 		"skipped: %llu World passes begun on another target, %llu not ready; %llu ended early",
 		s_targetNames[m_worldSettings.target < (UINT)REMASTER_WORLD_TARGET_COUNT ? m_worldSettings.target : 0], m_worldSettings.exposure,
-		m_worldPasses, m_worldClearedBegins, m_worldBackBufferReads, m_worldBackBufferWrites, m_worldRangeViews, m_worldSkipNotBackBuffer,
+		m_worldPasses, m_worldClearedBegins, m_worldBackBufferReads, m_worldBackBufferWrites, m_worldRangeViews, m_worldDestAverageDraws,
+		m_worldDestOtherDraws, m_worldSkipNotBackBuffer,
 		m_worldSkipNotReady, m_worldEndedEarly);
 	Log("D3D8on11: world target: %s", buf);
 	TraceNote("device", "worldtarget", buf);

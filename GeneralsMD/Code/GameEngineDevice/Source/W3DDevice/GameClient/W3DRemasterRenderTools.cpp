@@ -531,16 +531,29 @@ static void W3DRemaster_ApplyWorldTarget()
 		else if (resolveName.compareNoCase("auto") != 0)
 			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterWorldResolve '%s' (known: auto, sample, average); auto", resolveName.str());
 	}
+	UINT destFactor = REMASTER_WORLD_DEST_FACTOR_AUTO;
+	const AsciiString& destName = TheGlobalData->m_remasterWorldDestFactor;
+	if (!destName.isEmpty())
+	{
+		if (destName.compareNoCase("pixel") == 0)
+			destFactor = REMASTER_WORLD_DEST_FACTOR_PIXEL;
+		else if (destName.compareNoCase("sample") == 0)
+			destFactor = REMASTER_WORLD_DEST_FACTOR_SAMPLE;
+		else if (destName.compareNoCase("auto") != 0)
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterWorldDestFactor '%s' (known: auto, pixel, sample); auto", destName.str());
+	}
 	RemasterWorldSettings settings = {};
 	settings.size = sizeof(settings);
 	settings.target = target;
 	settings.tonemap = REMASTER_TONEMAP_NEUTRAL;
 	settings.exposure = exposure;
 	settings.resolve = resolve;
+	settings.destFactor = destFactor;
 	if (s_rendererExt->SetWorldSettings(&settings))
-		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: the world is drawn into the %s world target (%s), neutral tonemap, exposure %g, MSAA resolve %s",
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: the world is drawn into the %s world target (%s), neutral tonemap, exposure %g, MSAA resolve %s, MSAA destination factor %s",
 			target == REMASTER_WORLD_TARGET_HDR ? "HDR (R16G16B16A16_FLOAT)" : "LDR (B8G8R8A8)", source, (double)exposure,
-			resolve == REMASTER_WORLD_RESOLVE_AUTO ? "auto" : resolve == REMASTER_WORLD_RESOLVE_PER_SAMPLE ? "per sample" : "average");
+			resolve == REMASTER_WORLD_RESOLVE_AUTO ? "auto" : resolve == REMASTER_WORLD_RESOLVE_PER_SAMPLE ? "per sample" : "average",
+			destFactor == REMASTER_WORLD_DEST_FACTOR_AUTO ? "auto" : destFactor == REMASTER_WORLD_DEST_FACTOR_PIXEL ? "pixel" : "sample");
 	else
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: the world target settings were refused; off");
 }

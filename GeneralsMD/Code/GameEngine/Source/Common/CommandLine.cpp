@@ -1480,6 +1480,18 @@ Int parseRemasterWorldResolve(char *args[], int num)
 	return 2;
 }
 
+// 0 Hour Remastered: testing aid (W3, G53): -remasterWorldDestFactor auto|pixel|sample chooses, with MSAA, whether a
+// SRCBLEND = DESTCOLOR blend into the HDR world target reads the pixel's average colour (as the 8-bit target does) or each
+// sample's own. Client only.
+Int parseRemasterWorldDestFactor(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterWorldDestFactor = args[1];
+	}
+	return 2;
+}
+
 //=============================================================================
 // 0 Hour Remastered: testing aid (W3): -remasterExposure <f> multiplies the world's colour when a separate world target is
 // written to the back buffer (default 1). Client only.
@@ -1819,6 +1831,7 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterWorldTarget", parseRemasterWorldTarget },
 	{ "-remasterExposure", parseRemasterExposure },
 	{ "-remasterWorldResolve", parseRemasterWorldResolve },
+	{ "-remasterWorldDestFactor", parseRemasterWorldDestFactor },
 	{ "-showLowFPS", parseRemasterShowLowFPS },
 	{ "-remasterVSync", parseRemasterVSync },
 

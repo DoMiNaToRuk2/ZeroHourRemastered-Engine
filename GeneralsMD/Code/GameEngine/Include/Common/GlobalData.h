@@ -455,6 +455,7 @@ public:
 	Bool m_remasterSceneDepth;	///< -remasterSceneDepth: the native renderer makes the readable scene depth every frame without showing it (testing aid for its cost and for identity, W2, default off)
 	Bool m_remasterHDR;	///< Options.ini RemasterHDR / -remasterHDR: the native renderer draws the world into an R16G16B16A16_FLOAT target, written to the back buffer through the neutral tonemap before the UI (W3, default off; needs the native renderer's extension)
 	AsciiString m_remasterWorldTarget;	///< -remasterWorldTarget <backbuffer|ldr|hdr>: the world target regardless of RemasterHDR (testing aid, W3; ldr = a separate B8G8R8A8 target that must give the identical picture)
+	AsciiString m_remasterWorldDestFactor;	///< -remasterWorldDestFactor <auto|pixel|sample>: with MSAA, what SRCBLEND = DESTCOLOR reads in the HDR world target (testing aid, G53, default auto = pixel)
 	AsciiString m_remasterWorldResolve;	///< -remasterWorldResolve <auto|sample|average>: with MSAA, how the world target's samples go to the back buffer (testing aid, W3, default auto)
 	Real m_remasterExposure;	///< -remasterExposure <f>: the exposure applied when a separate world target is written to the back buffer (testing aid, W3, default 1)
 	Bool m_remasterPauseScreenshot;	///< -remasterPauseScreenshot: with -remasterPauseAtFrame and -remasterCaptureDir, also takes a PNG screenshot the way the screenshot key does (testing aid, M9, default off)

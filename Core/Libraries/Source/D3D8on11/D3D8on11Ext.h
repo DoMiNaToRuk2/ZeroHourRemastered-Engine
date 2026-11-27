@@ -159,6 +159,20 @@ enum RemasterWorldResolve
 	REMASTER_WORLD_RESOLVE_COUNT
 };
 
+/// W3 (G53, section 0.40): with MSAA, what a blend factor that reads the destination colour (D3DBLEND_DESTCOLOR) sees in
+/// the HDR world target. Measured with -d3d11PixelHistory: the 8-bit target (the back buffer, the LDR world target, and
+/// NVIDIA's D3D8 driver) evaluates SRCBLEND = DESTCOLOR from the pixel's average colour and writes the one result into all
+/// samples of a covered pixel (the stencil shadows' full-screen multiply makes every object edge under a shadow one
+/// linearly mixed colour), while the float target blends each sample with its own colour. PIXEL draws such a blend into
+/// the float target from the pixel's average too (the classic picture); SAMPLE leaves it to the hardware (testing aid).
+enum RemasterWorldDestFactor
+{
+	REMASTER_WORLD_DEST_FACTOR_AUTO = 0,	///< PIXEL
+	REMASTER_WORLD_DEST_FACTOR_PIXEL = 1,	///< the pixel's average colour, as the 8-bit target
+	REMASTER_WORLD_DEST_FACTOR_SAMPLE = 2,	///< each sample's own colour (the float target's hardware blend; testing aid)
+	REMASTER_WORLD_DEST_FACTOR_COUNT
+};
+
 /// W3: the world target's settings (SetWorldSettings). They take effect at the next WORLD begin.
 struct RemasterWorldSettings
 {
@@ -167,7 +181,8 @@ struct RemasterWorldSettings
 	UINT tonemap;	///< RemasterTonemap
 	float exposure;	///< the world's colour is multiplied by this before the tonemap (1 = unchanged; > 0)
 	UINT resolve;	///< RemasterWorldResolve (0 = AUTO)
-	UINT reserved[3];	///< zero
+	UINT destFactor;	///< RemasterWorldDestFactor (0 = AUTO; was reserved before section 0.40, so callers that zero it get AUTO)
+	UINT reserved[2];	///< zero
 };
 
 /// W3: the world target as it is now (GetWorldInfo).

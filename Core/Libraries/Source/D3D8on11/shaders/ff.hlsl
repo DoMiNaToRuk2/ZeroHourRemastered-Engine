@@ -421,6 +421,7 @@ void gs_wrap(triangle VSOutput input[3], inout TriangleStream<VSOutput> stream)
 #define PSF_SPECULAR_ADD 1u
 #define PSF_FLAT 2u
 #define PSF_SPRITE 4u	// M7: a point list with D3DRS_POINTSPRITEENABLE; diffuseFlat holds the square (gs_point)
+#define PSF_DEST_AVERAGE 8u	// G53: SRCBLEND = DESTCOLOR into the HDR world target with MSAA, drawn unblended (d3d8on11_world.cpp)
 
 // g_stage[s].y: what is bound to the stage
 #define STAGE_NONE 0u
@@ -458,6 +459,7 @@ TextureCube<float4> g_cube4 : register(t12);
 TextureCube<float4> g_cube5 : register(t13);
 TextureCube<float4> g_cube6 : register(t14);
 TextureCube<float4> g_cube7 : register(t15);
+Texture2D<float4> g_destAverage : register(t16);	// G53: the HDR world target's pixels averaged (PSF_DEST_AVERAGE only)
 SamplerState g_samp0 : register(s0);
 SamplerState g_samp1 : register(s1);
 SamplerState g_samp2 : register(s2);
@@ -707,5 +709,10 @@ float4 FinishPixel(float4 current, PSInput input)
 			f = FogFactor(g_fogPS.y, g_fogPS.z != 0u ? input.fog.y : input.position.z, g_fogParamsPS);
 		current.rgb = lerp(g_fogColor.rgb, current.rgb, saturate(f));
 	}
-	return saturate(current);
+	current = saturate(current);
+	// G53: the blend SRCBLEND = DESTCOLOR, DESTBLEND = ZERO with the destination's colour of the pixel's average, as the
+	// 8-bit target evaluates it with MSAA (the float target's own blend would read each sample)
+	if ((g_psFlags.w & PSF_DEST_AVERAGE) != 0u)
+		current *= g_destAverage.Load(int3(int2(input.position.xy), 0));
+	return current;
 }

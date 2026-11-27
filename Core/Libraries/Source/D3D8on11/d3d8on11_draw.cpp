@@ -175,6 +175,7 @@ enum : UINT
 	PSF_SPECULAR_ADD = 1,
 	PSF_FLAT = 2,
 	PSF_SPRITE = 4,	///< M7: point sprite coordinates from the pixel position (gs_point puts the square in diffuseFlat)
+	PSF_DEST_AVERAGE = 8,	///< G53: the colour is multiplied by the pixel's average colour of the HDR world target (t16), unblended
 	STAGE_NONE = 0,
 	STAGE_2D = 1,
 	STAGE_CUBE = 2,
@@ -1115,7 +1116,8 @@ void NativeDevice8::ApplyPixelState(int legacyTextures, bool pointSprite)
 	ProfileScope prof(m_profile, PROF_PIXEL_STATE);
 	// M10b (G17): nothing this builder reads changed since the last build (TouchPixelState lists the inputs), and what it
 	// bound is still bound (m_bound.valid: Present, target changes and other passes clear it), so the result is the same.
-	if (m_bound.valid && m_psBuiltSerial == m_psSerial && m_psBuiltLegacyTextures == legacyTextures && m_psBuiltPointSprite == pointSprite)
+	if (m_bound.valid && m_psBuiltSerial == m_psSerial && m_psBuiltLegacyTextures == legacyTextures && m_psBuiltPointSprite == pointSprite
+		&& m_psBuiltDestAverage == m_outDestAverage)
 	{
 		++m_psSkips;
 		return;
@@ -1244,7 +1246,7 @@ void NativeDevice8::ApplyPixelState(int legacyTextures, bool pointSprite)
 		c.flags[1] = rs[D3DRS_ALPHAFUNC] >= D3DCMP_NEVER && rs[D3DRS_ALPHAFUNC] <= D3DCMP_ALWAYS ? rs[D3DRS_ALPHAFUNC] : 0;
 	c.flags[2] = rs[D3DRS_ALPHAREF] & 0xFF;
 	c.flags[3] = (rs[D3DRS_SPECULARENABLE] ? PSF_SPECULAR_ADD : 0) | (rs[D3DRS_SHADEMODE] == D3DSHADE_FLAT ? PSF_FLAT : 0)
-		| (pointSprite ? PSF_SPRITE : 0);
+		| (pointSprite ? PSF_SPRITE : 0) | (m_outDestAverage ? PSF_DEST_AVERAGE : 0);
 	for (int i = 0; i < 4; ++i)
 		c.missingTexture[i] = MISSING_TEXTURE[i];
 
@@ -1314,6 +1316,7 @@ void NativeDevice8::ApplyPixelState(int legacyTextures, bool pointSprite)
 		m_psBuiltSerial = serial;
 		m_psBuiltLegacyTextures = legacyTextures;
 		m_psBuiltPointSprite = pointSprite;
+		m_psBuiltDestAverage = m_outDestAverage;
 	}
 }
 
@@ -1373,7 +1376,11 @@ void NativeDevice8::ApplyOutputState(bool points)
 	DWORD writeMask = rs[D3DRS_COLORWRITEENABLE] & 0xF;
 	if (m_targetNoAlpha)
 		writeMask &= 0x7;	// an X8 back buffer has no alpha: keep it at 1 (the clear writes 1), as D3D8 reads it
-	const bool blend = rs[D3DRS_ALPHABLENDENABLE] != 0;
+	bool blend = rs[D3DRS_ALPHABLENDENABLE] != 0;
+	// G53: into the HDR world target with MSAA, SRCBLEND = DESTCOLOR is drawn unblended from the pixel's average colour
+	m_outDestAverage = m_worldActive && WorldDestAverage(blend, src, dst, op);
+	if (m_outDestAverage)
+		blend = false;
 	const unsigned long long blendKey = (blend ? 1ull : 0ull) | ((unsigned long long)(src & 0xF) << 1) | ((unsigned long long)(dst & 0xF) << 5)
 		| ((unsigned long long)op << 9) | ((unsigned long long)writeMask << 12);
 	ID3D11BlendState* bs = nullptr;
@@ -1701,6 +1708,8 @@ bool NativeDevice8::PrepareDraw(D3DPRIMITIVETYPE type, UINT primitiveCount)
 		UploadLegacyConstants(false, legacyPS->entry->clampConstants);
 		NoteUnboundStages(*legacyPS);
 	}
+	if (m_outDestAverage)
+		WorldDestAverageBeforeDraw();	// G53: the destination's pixel average, just before this draw
 	m_bound.valid = true;
 	++m_draws;
 	if (m_renderTarget != m_backBuffer)
