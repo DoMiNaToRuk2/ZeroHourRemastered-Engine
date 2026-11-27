@@ -184,6 +184,7 @@ public:
 	bool SampleTexture(IDirect3DTexture8* texture, std::vector<DWORD>& argb, std::string& error) override;
 	bool ReadBuffer(IDirect3DResource8* buffer, std::vector<unsigned char>& gpu, std::vector<unsigned char>& cpu, std::string& error) override;
 	std::string DescribeTexture(IDirect3DBaseTexture8* texture) override;
+	int TextureCpuState(IDirect3DBaseTexture8* texture, bool makeGpuCopy) override;	///< Phase 6 prerequisite 2
 	void DebugCounts(unsigned long long& errors, unsigned long long& warnings) override;
 	std::string StatsLine() override;
 	void NoteTextureMemory(bool log);	///< Phase 6 prerequisite 1: the textures' CPU copies (release summary, trace)
@@ -205,6 +206,8 @@ public:
 	// W3: the world target (d3d8on11_world.cpp)
 	BOOL STDMETHODCALLTYPE SetWorldSettings(const RemasterWorldSettings* settings) override;
 	BOOL STDMETHODCALLTYPE GetWorldInfo(RemasterWorldInfo* info) override;
+	// Phase 6 prerequisite 2: IRemasterD3D11Ext version 4 (d3d8on11_resources.cpp)
+	BOOL STDMETHODCALLTYPE DropTextureCpuCopy(IDirect3DBaseTexture8* texture) override;
 	// SelfTestAccess (W2)
 	bool ReadSceneDepth(std::vector<float>& linear, UINT& width, UINT& height, std::string& error) override;
 

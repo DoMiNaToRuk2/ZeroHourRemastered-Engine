@@ -285,6 +285,16 @@ bool NativeDevice8::ReadBuffer(IDirect3DResource8* buffer, std::vector<unsigned 
 	return ReadStaging(b->Buffer(), 0, (UINT)cpu.size(), 1, gpu, error);
 }
 
+int NativeDevice8::TextureCpuState(IDirect3DBaseTexture8* texture, bool makeGpuCopy)
+{
+	GpuTexture* t = GetGpuTexture(texture);
+	if (!t)
+		return -1;
+	if (makeGpuCopy)
+		t->Texture();
+	return t->CpuDropped() ? 1 : t->CpuPinned() ? 2 : 0;
+}
+
 std::string NativeDevice8::DescribeTexture(IDirect3DBaseTexture8* texture)
 {
 	GpuTexture* t = GetGpuTexture(texture);
@@ -749,6 +759,7 @@ private:
 	void TestExtension();	///< W1: IRemasterD3D11Ext (ext.* lines)
 	void TestSceneDepth(IRemasterD3D11Ext* ext);	///< W2: RequestSceneDepth / GetSceneDepth (ext.scenedepth* lines)
 	void TestWorldTarget(IRemasterD3D11Ext* ext);	///< W3: SetWorldSettings / GetWorldInfo and the back-buffer readers (rt_world.* lines)
+	void TestTextureDrop(IRemasterD3D11Ext* ext);	///< Phase 6 prerequisite 2: DropTextureCpuCopy (ext.texdrop* lines)
 
 	IDirect3DDevice8* m_dev;
 	IDirect3D8* m_d3d = nullptr;
@@ -1338,6 +1349,7 @@ void SelfTest::TestExtension()
 
 	TestSceneDepth(ext);
 	TestWorldTarget(ext);
+	TestTextureDrop(ext);
 }
 
 // W2: draws one frame's World + Opaque into the back buffer and its automatic depth buffer: quad A at view-space depth zA
@@ -1411,6 +1423,161 @@ static bool DrawDepthScene(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, float 
 		return false;
 	}
 	return true;
+}
+
+// Phase 6 prerequisite 2: a texture the game can reload gives up its CPU copy once its D3D11 copy exists; a later lock or
+// CopyRects reads the D3D11 copy back, byte for byte, and the texture keeps its copy from then on. Textures whose CPU copy
+// must stay (a converted format, a dynamic or default-pool texture, a cube texture) are refused.
+void SelfTest::TestTextureDrop(IRemasterD3D11Ext* ext)
+{
+	struct Case
+	{
+		const char* name;
+		D3DFORMAT format;
+		UINT width, height, levels;
+	};
+	const Case cases[] = { { "dxt1", D3DFMT_DXT1, 64, 32, 0 }, { "dxt5", D3DFMT_DXT5, 16, 16, 3 }, { "argb", D3DFMT_A8R8G8B8, 32, 16, 0 },
+		{ "r5g6b5", D3DFMT_R5G6B5, 8, 8, 2 } };
+	char buf[512];
+	for (const Case& c : cases)
+	{
+		const std::string key = std::string("ext.texdrop.") + c.name;
+		IDirect3DTexture8* tex = nullptr;
+		if (FAILED(m_dev->CreateTexture(c.width, c.height, c.levels, 0, c.format, D3DPOOL_MANAGED, &tex)) || !tex)
+		{
+			m_report.Fail(key, "CreateTexture failed");
+			continue;
+		}
+		// Every level gets its own byte pattern; the copies are kept to compare the read-back with.
+		const UINT levels = tex->GetLevelCount();
+		std::vector<std::vector<unsigned char>> orig(levels);
+		std::vector<UINT> pitches(levels), rows(levels);
+		bool ok = true;
+		for (UINT l = 0; l < levels && ok; ++l)
+		{
+			D3DSURFACE_DESC d;
+			tex->GetLevelDesc(l, &d);
+			D3DLOCKED_RECT lr;
+			if (FAILED(tex->LockRect(l, &lr, nullptr, 0)))
+			{
+				ok = false;
+				break;
+			}
+			pitches[l] = (UINT)lr.Pitch;
+			rows[l] = RowCount(c.format, d.Height);
+			orig[l].resize((size_t)pitches[l] * rows[l]);
+			for (size_t i = 0; i < orig[l].size(); ++i)
+				orig[l][i] = (unsigned char)((i * 131 + l * 29 + 7) ^ (i >> 5));
+			memcpy(lr.pBits, orig[l].data(), orig[l].size());
+			tex->UnlockRect(l);
+		}
+		const BOOL accepted = ok ? ext->DropTextureCpuCopy(tex) : FALSE;
+		const int before = m_native->TextureCpuState(tex, false);	// no D3D11 copy yet: still held
+		const int after = m_native->TextureCpuState(tex, true);	// the D3D11 copy is made: dropped
+		// The D3D11 copy still holds the texels (sampled on the GPU against the original bytes is the upload test's job;
+		// here a read-back through a lock must give the original bytes of every level).
+		bool same = true;
+		for (UINT l = 0; l < levels && ok; ++l)
+		{
+			D3DLOCKED_RECT lr;
+			if (FAILED(tex->LockRect(l, &lr, nullptr, D3DLOCK_READONLY)))
+			{
+				ok = false;
+				break;
+			}
+			if ((UINT)lr.Pitch != pitches[l] || memcmp(lr.pBits, orig[l].data(), orig[l].size()) != 0)
+				same = false;
+			tex->UnlockRect(l);
+		}
+		const int kept = m_native->TextureCpuState(tex, true);	// read back: keeps the copy, even with the D3D11 copy there
+		// The upload path still works on the read-back copy: the D3D11 copy equals the CPU copy level by level.
+		bool gpuSame = true;
+		std::string error;
+		for (UINT l = 0; l < levels && ok; ++l)
+		{
+			std::vector<unsigned char> gpu, expected;
+			if (!m_native->ReadTextureLevel(tex, 0, l, gpu, expected, error) || gpu != expected)
+				gpuSame = false;
+		}
+		snprintf(buf, sizeof(buf), "%s %ux%u, %u levels: accepted %d, state before the D3D11 copy %d (0 held), after %d (1 dropped), "
+			"locked again %d (2 read back and kept); read-back %s; D3D11 copy %s",
+			FormatName(c.format), c.width, c.height, levels, (int)accepted, before, after, kept, same ? "identical to the bytes written" : "DIFFERS",
+			gpuSame ? "equal to the CPU copy" : ("DIFFERS: " + error).c_str());
+		if (!ok || !accepted || before != 0 || after != 1 || kept != 2 || !same || !gpuSame)
+			m_report.Fail(key, buf);
+		else
+			m_report.Line(key, buf);
+		tex->Release();
+	}
+
+	// CopyRects from a dropped texture into a system-memory surface reads the D3D11 copy back too
+	{
+		IDirect3DTexture8* tex = nullptr;
+		IDirect3DSurface8* level = nullptr;
+		IDirect3DSurface8* sys = nullptr;
+		bool ok = SUCCEEDED(m_dev->CreateTexture(16, 16, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &tex))
+			&& SUCCEEDED(m_dev->CreateImageSurface(16, 16, D3DFMT_A8R8G8B8, &sys));
+		std::vector<unsigned char> orig(16 * 16 * 4);
+		for (size_t i = 0; i < orig.size(); ++i)
+			orig[i] = (unsigned char)(i * 7 + 3);
+		D3DLOCKED_RECT lr;
+		if (ok && SUCCEEDED(tex->LockRect(0, &lr, nullptr, 0)))
+		{
+			for (int r = 0; r < 16; ++r)
+				memcpy((unsigned char*)lr.pBits + r * lr.Pitch, orig.data() + r * 64, 64);
+			tex->UnlockRect(0);
+		}
+		else
+			ok = false;
+		const BOOL accepted = ok ? ext->DropTextureCpuCopy(tex) : FALSE;
+		const int after = ok ? m_native->TextureCpuState(tex, true) : -1;
+		bool same = false;
+		if (ok && SUCCEEDED(tex->GetSurfaceLevel(0, &level)) && SUCCEEDED(m_dev->CopyRects(level, nullptr, 0, sys, nullptr))
+			&& SUCCEEDED(sys->LockRect(&lr, nullptr, D3DLOCK_READONLY)))
+		{
+			same = true;
+			for (int r = 0; r < 16; ++r)
+				if (memcmp((unsigned char*)lr.pBits + r * lr.Pitch, orig.data() + r * 64, 64) != 0)
+					same = false;
+			sys->UnlockRect();
+		}
+		const int kept = ok ? m_native->TextureCpuState(tex, false) : -1;
+		snprintf(buf, sizeof(buf), "accepted %d, after the D3D11 copy %d (1 dropped), CopyRects to a system-memory surface %s, then %d (2 kept)",
+			(int)accepted, after, same ? "identical to the bytes written" : "DIFFERS or failed", kept);
+		if (!ok || !accepted || after != 1 || !same || kept != 2)
+			m_report.Fail("ext.texdrop.copyrects", buf);
+		else
+			m_report.Line("ext.texdrop.copyrects", buf);
+		SafeRelease(level);
+		SafeRelease(sys);
+		SafeRelease(tex);
+	}
+
+	// Refused: a converted format (A8L8), a dynamic default-pool texture, a cube texture; they keep their CPU copy.
+	{
+		IDirect3DTexture8* conv = nullptr;
+		IDirect3DTexture8* dyn = nullptr;
+		IDirect3DCubeTexture8* cube = nullptr;
+		const bool made = SUCCEEDED(m_dev->CreateTexture(16, 16, 1, 0, D3DFMT_A8L8, D3DPOOL_MANAGED, &conv))
+			&& SUCCEEDED(m_dev->CreateTexture(16, 16, 1, D3DUSAGE_DYNAMIC, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &dyn))
+			&& SUCCEEDED(m_dev->CreateCubeTexture(16, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &cube));
+		const BOOL a = made ? ext->DropTextureCpuCopy(conv) : TRUE;
+		const BOOL b = made ? ext->DropTextureCpuCopy(dyn) : TRUE;
+		const BOOL d = made ? ext->DropTextureCpuCopy(cube) : TRUE;
+		const BOOL n = ext->DropTextureCpuCopy(nullptr);
+		const int sa = made ? m_native->TextureCpuState(conv, true) : -1;
+		const int sb = made ? m_native->TextureCpuState(dyn, true) : -1;
+		const int sd = made ? m_native->TextureCpuState(cube, true) : -1;
+		snprintf(buf, sizeof(buf), "A8L8 %s (state %d), dynamic default pool %s (%d), cube %s (%d), null %s",
+			a ? "accepted" : "refused", sa, b ? "accepted" : "refused", sb, d ? "accepted" : "refused", sd, n ? "accepted" : "refused");
+		if (!made || a || b || d || n || sa != 0 || sb != 0 || sd != 0)
+			m_report.Fail("ext.texdrop.refused", buf);
+		else
+			m_report.Line("ext.texdrop.refused", buf);
+		SafeRelease(conv);
+		SafeRelease(dyn);
+		SafeRelease(cube);
+	}
 }
 
 void SelfTest::TestSceneDepth(IRemasterD3D11Ext* ext)

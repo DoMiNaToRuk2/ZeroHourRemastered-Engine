@@ -884,6 +884,11 @@ HRESULT NativeDevice8::CopyRectsImpl(Surface8* src, CONST RECT* rects, UINT coun
 	for (size_t i = 0; i < rs.size(); ++i)
 		if (!RectFits(sd, dd, rs[i], ps[i]))
 			return D3DERR_INVALIDCALL;
+	// Phase 6 prerequisite 2: a texture level whose CPU copy was dropped gets it back first (read, or partly written)
+	if (!src->IsGpu())
+		src->EnsureCpu();
+	if (!dst->IsGpu())
+		dst->EnsureCpu();
 
 	if (!src->IsGpu() && !dst->IsGpu())
 	{
@@ -985,7 +990,7 @@ HRESULT NativeDevice8::GetFrontBuffer(IDirect3DSurface8* pDestSurface)
 	ProfileScope prof(m_profile, PROF_TARGETS);
 	TraceCall(M_Dev_GetFrontBuffer);
 	Surface8* dst = static_cast<Surface8*>(pDestSurface);
-	if (!dst || dst->IsGpu() || dst->Desc().Format != D3DFMT_A8R8G8B8 || !dst->Bits())
+	if (!dst || dst->IsGpu() || dst->Desc().Format != D3DFMT_A8R8G8B8 || !dst->EnsureCpu())	// EnsureCpu: Phase 6 prerequisite 2
 		return D3DERR_INVALIDCALL;
 	if (!m_frontCopy)
 	{

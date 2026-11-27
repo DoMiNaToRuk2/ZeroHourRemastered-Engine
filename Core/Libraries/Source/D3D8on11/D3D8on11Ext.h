@@ -43,7 +43,8 @@ static const GUID IID_IRemasterD3D11Ext = { 0xa3c1e5f2, 0x7b4d, 0x4c8e, { 0x9f, 
 /// The interface version. A caller that needs more than it was built against checks Version().
 /// 1: W1 (markers, native draws). 2: W2 (readable scene depth: RequestSceneDepth, GetSceneDepth, SetDebugView).
 /// 3: W3 (the world target: SetWorldSettings, GetWorldInfo; the hdr debug view).
-#define REMASTER_D3D11_EXT_VERSION 3
+/// 4: Phase 6 prerequisite 2 (DropTextureCpuCopy: textures the game can reload give up their CPU copy).
+#define REMASTER_D3D11_EXT_VERSION 4
 
 /// The passes of a frame. WORLD is the 3D world of the tactical view (W3DDisplay::draw's drawViews(); also the menus' shell
 /// map); the UI, mouse, videos and letterbox follow it outside any pass. The others nest inside WORLD in this order (from
@@ -239,4 +240,14 @@ public:
 	virtual BOOL STDMETHODCALLTYPE SetWorldSettings(const RemasterWorldSettings* settings) = 0;
 	/// Fills info (info->size must be set); false if the size is unknown.
 	virtual BOOL STDMETHODCALLTYPE GetWorldInfo(RemasterWorldInfo* info) = 0;
+
+	// Version 4 (Phase 6 prerequisite 2, docs\DX11_DESIGN.md section 0.42)
+	/// The caller can make this texture's contents again by itself after a device loss (W3D: a texture of the asset manager,
+	/// loaded from its file; DX8Wrapper::Reset_Device invalidates all of them, and each is loaded from its file again when next
+	/// used). The renderer then frees the texture's CPU copy (the D3D8 managed pool's system-memory copy) as soon as its D3D11
+	/// copy exists, so the texture's texels are held once instead of twice. Nothing drawn changes. A later LockRect, CopyRects
+	/// or UpdateTexture that reads or writes the texture first reads the D3D11 copy back into a new CPU copy (a staging copy,
+	/// as D3D8's managed pool allows), and the texture keeps it from then on. Returns false (and nothing changes) for a texture
+	/// whose CPU copy is kept: not a 2D texture of the managed pool, a dynamic one, or a format whose D3D11 copy is converted.
+	virtual BOOL STDMETHODCALLTYPE DropTextureCpuCopy(IDirect3DBaseTexture8* texture) = 0;
 };

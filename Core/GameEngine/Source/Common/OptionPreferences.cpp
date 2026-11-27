@@ -961,6 +961,22 @@ Bool OptionPreferences::getRemasterHDR()
 	return FALSE;
 }
 
+// 0 Hour Remastered (Phase 6 prerequisite 2): RemasterTextureCopies = Drop (default) or Keep. Anything but "keep" (or "no")
+// means Drop.
+Bool OptionPreferences::getRemasterDropTextureCopies()
+{
+	OptionPreferences::const_iterator it = find("RemasterTextureCopies");
+	if (it == end())
+		return TRUE;
+
+	AsciiString value = it->second;
+	value.trim();
+	if (value.compareNoCase("keep") == 0 || value.compareNoCase("no") == 0) {
+		return FALSE;
+	}
+	return TRUE;
+}
+
 AsciiString OptionPreferences::getRemasterRenderer()
 {
 	OptionPreferences::const_iterator it = find("RemasterRenderer");

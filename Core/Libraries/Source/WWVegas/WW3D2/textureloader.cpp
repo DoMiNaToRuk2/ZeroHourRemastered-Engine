@@ -1238,11 +1238,27 @@ bool TextureLoadTaskClass::Load()
 }
 
 
+// 0 Hour Remastered (Phase 6 prerequisite 2): a texture of the asset manager, loaded from its file, is loaded from its file
+// again after every Reset (DX8Wrapper::Reset_Device -> WW3D::_Invalidate_Textures), so the renderer need not keep a copy of
+// its texels for a lost device (see DX8Wrapper_TextureLoadedHook).
+static bool Remaster_Texture_Is_Reloadable(TextureBaseClass* texture)
+{
+	if (texture == nullptr || texture->Get_Asset_Type() != TextureBaseClass::TEX_REGULAR || texture->Is_Procedural()
+		|| texture->Get_Pool() != TextureBaseClass::POOL_MANAGED || WW3DAssetManager::Get_Instance() == nullptr)
+		return false;
+	TextureClass* registered = nullptr;
+	return WW3DAssetManager::Get_Instance()->Texture_Hash().Get(texture->Get_Texture_Name(), registered)
+		&& registered == texture->As_TextureClass();
+}
+
 void TextureLoadTaskClass::End_Load()
 {
 	WWASSERT(TextureLoader::Is_DX8_Thread());
 
 	Unlock_Surfaces();
+	// 0 Hour Remastered (Phase 6 prerequisite 2)
+	if (DX8Wrapper_TextureLoadedHook != nullptr && D3DTexture != nullptr && Remaster_Texture_Is_Reloadable(Texture))
+		DX8Wrapper_TextureLoadedHook(D3DTexture);
 	Apply(true);
 
 	State = STATE_LOAD_COMPLETE;

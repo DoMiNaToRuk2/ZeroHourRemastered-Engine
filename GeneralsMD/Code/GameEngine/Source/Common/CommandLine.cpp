@@ -1480,6 +1480,18 @@ Int parseRemasterWorldResolve(char *args[], int num)
 	return 2;
 }
 
+// 0 Hour Remastered (Phase 6 prerequisite 2): -remasterTextureCopies drop|keep overrides Options.ini RemasterTextureCopies:
+// drop (the default) lets the native renderer free the CPU copy of each texture loaded from a file once its D3D11 copy
+// exists; keep keeps every copy, as before. Client only; on DX8 and after the automatic fallback it is off.
+Int parseRemasterTextureCopies(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterTextureCopies = args[1];
+	}
+	return 2;
+}
+
 // 0 Hour Remastered: testing aid (W3, G53): -remasterWorldDestFactor auto|pixel|sample chooses, with MSAA, whether a
 // SRCBLEND = DESTCOLOR blend into the HDR world target reads the pixel's average colour (as the 8-bit target does) or each
 // sample's own. Client only.
@@ -1832,6 +1844,7 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterExposure", parseRemasterExposure },
 	{ "-remasterWorldResolve", parseRemasterWorldResolve },
 	{ "-remasterWorldDestFactor", parseRemasterWorldDestFactor },
+	{ "-remasterTextureCopies", parseRemasterTextureCopies },
 	{ "-showLowFPS", parseRemasterShowLowFPS },
 	{ "-remasterVSync", parseRemasterVSync },
 

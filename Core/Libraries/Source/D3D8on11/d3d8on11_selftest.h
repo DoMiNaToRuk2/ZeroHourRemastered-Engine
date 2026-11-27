@@ -62,6 +62,11 @@ public:
 
 	/// W2: reads the scene depth the last OPAQUE end produced (IRemasterD3D11Ext::GetSceneDepth's linearDepth), row by row.
 	virtual bool ReadSceneDepth(std::vector<float>& linear, UINT& width, UINT& height, std::string& error) = 0;
+
+	/// Phase 6 prerequisite 2: the CPU copy of a texture of this device: -1 not one of its textures, 0 held, 1 dropped
+	/// (IRemasterD3D11Ext::DropTextureCpuCopy), 2 read back after a drop and kept. With makeGpuCopy the D3D11 copy is made
+	/// first (as the first draw with the texture makes it), which drops a CPU copy that may be dropped.
+	virtual int TextureCpuState(IDirect3DBaseTexture8* texture, bool makeGpuCopy) = 0;
 };
 
 /// One line of the draw self-test report (d3d8on11_selftest_draw.cpp, milestone M5).

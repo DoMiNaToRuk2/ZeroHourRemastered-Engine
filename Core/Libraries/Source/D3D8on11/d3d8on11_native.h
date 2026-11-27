@@ -215,6 +215,15 @@ public:
 	ID3D11Texture2D* Texture();	///< null when there is no GPU copy
 	ID3D11ShaderResourceView* SRV();	///< all levels; null when there is no GPU copy
 
+	/// Phase 6 prerequisite 2 (IRemasterD3D11Ext::DropTextureCpuCopy): the game can reload this texture, so its CPU copy is
+	/// freed once the D3D11 copy exists (now, or when EnsureGpu makes it). False for a texture that keeps its CPU copy.
+	bool AllowDropCpu();
+	bool CpuDropped() const { return m_cpuDropped; }
+	bool CpuPinned() const { return m_cpuPinned; }
+	/// Reads the D3D11 copy back into a new CPU copy (a lock, CopyRects or UpdateTexture of a dropped texture); the texture
+	/// keeps it from then on.
+	void RestoreCpu();
+
 private:
 	bool EnsureGpu();
 	/// M10b: every level's CPU copy (converted to the D3D11 format) as CreateTexture2D initial data; false: some level has none
@@ -237,6 +246,11 @@ private:
 	unsigned long long m_cpuBytes = 0;	///< the bytes of all levels' CPU copies (0 without a CPU copy)
 	unsigned char m_cpuPool = 0, m_cpuFormat = 0, m_cpuSize = 0;	///< its TEXCPU_POOLS / format / size slots
 	bool m_cpuCounted = false;	///< m_cpuBytes is in texCpu now
+	// Phase 6 prerequisite 2
+	void MaybeDropCpu();	///< frees the CPU copy when it is wanted and allowed and the D3D11 copy holds the texels
+	bool m_dropWanted = false;	///< DropTextureCpuCopy accepted this texture
+	bool m_cpuDropped = false;	///< the levels have no CPU copy now (Surface8::m_bits empty)
+	bool m_cpuPinned = false;	///< read back once: keeps its CPU copy from then on
 };
 
 /// Returns the GpuTexture behind a texture created by the native device (2D or cube), else null.
@@ -348,6 +362,9 @@ public:
 	UINT Subresource() const { return m_subresource; }
 	/// Marks a rectangle as changed outside LockRect (CopyRects, UpdateTexture, AddDirtyRect) and uploads it.
 	void Changed(const RECT* rect);
+	/// Phase 6 prerequisite 2: a level of a texture whose CPU copy was dropped gets it back from the D3D11 copy first. Call
+	/// before Bits() is read or written outside LockRect. False when the surface has no CPU copy (a GPU surface).
+	bool EnsureCpu();
 
 	// M9: surfaces whose contents live only on the GPU: the back buffer and the automatic depth buffer (views owned by
 	// the device), levels of render-target and depth textures (the owner's D3D11 texture), and the stand-alone surfaces

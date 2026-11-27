@@ -26,6 +26,11 @@
 //     (W3DNext's re-upload-on-bind trap, docs\DX11_DESIGN.md). SYSTEMMEM textures have no GPU copy, as in D3D8.
 //   - buffers: see GpuBuffer in d3d8on11_native.h.
 // Like D3D8, a resource holds a reference to its device.
+//
+// Phase 6 prerequisite 2 (docs\DX11_DESIGN.md section 0.42): a texture the game can reload by itself
+// (IRemasterD3D11Ext::DropTextureCpuCopy; W3D marks the textures it loads from files) frees its CPU copy once its D3D11
+// copy exists. A later lock, CopyRects or UpdateTexture of it reads the D3D11 copy back first (RestoreCpu) and the texture
+// keeps its CPU copy from then on. After a device loss the game loads such textures from their files again.
 
 #include "d3d8on11_device.h"
 #include "d3d8on11_trace.h"
@@ -170,6 +175,11 @@ void GpuTexture::CountCpu(int sign)
 void GpuTexture::Destroy()
 {
 	CountCpu(-1);
+	if (m_cpuDropped && m_device)
+	{
+		m_device->Stats().texCpuDroppedNow -= m_cpuBytes;
+		m_cpuDropped = false;
+	}
 	for (Surface8* s : m_surfaces)
 		delete s;
 	m_surfaces.clear();
@@ -205,6 +215,14 @@ bool GpuTexture::EnsureGpu()
 		return true;
 	if (m_gpuFailed || !WantsGpuCopy())
 		return false;
+	if (m_cpuDropped)
+	{
+		// Phase 6 prerequisite 2: the CPU copy was dropped and the D3D11 copy went with the lost device. The game reloads its
+		// textures from their files after a Reset (DX8Wrapper::Reset_Device invalidates every texture of the asset manager),
+		// so this texture should not be drawn again; if it is, it is drawn from an empty copy.
+		++m_device->Stats().texCpuLost;
+		LogOnce("texcpu.lost", "a texture whose CPU copy was dropped was used after a device loss without being reloaded; it is drawn empty (counted in the release summary)");
+	}
 
 	D3D11_TEXTURE2D_DESC td = {};
 	td.Width = m_width;
@@ -228,6 +246,7 @@ bool GpuTexture::EnsureGpu()
 		// written, as a new D3D11 texture starts), so all of it is uploaded first.
 		if (!GpuOnly())
 			UploadAll();
+		MaybeDropCpu();	// Phase 6 prerequisite 2
 		return true;
 	}
 	// M10b (G45): a texture with a CPU copy is made with all of it as initial data, when it is first needed (a draw, a
@@ -255,7 +274,114 @@ bool GpuTexture::EnsureGpu()
 		++m_device->Stats().texturesRebuilt;
 	if (!GpuOnly() && !withData)
 		UploadAll();
+	MaybeDropCpu();	// Phase 6 prerequisite 2
 	return true;
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Phase 6 prerequisite 2: dropping the CPU copy of textures the game can reload
+
+bool GpuTexture::AllowDropCpu()
+{
+	// Only a 2D texture of the managed pool that is not dynamic and whose D3D11 copy holds the very bytes of its D3D8 levels
+	// (GpuConv::Copy: DXT1-5, A8R8G8B8, X8R8G8B8 and the 16-bit formats the GPU samples directly), so a read-back gives the
+	// D3D8 bytes again.
+	if (m_pool != D3DPOOL_MANAGED || m_faces != 1 || GpuOnly() || (m_usage & D3DUSAGE_DYNAMIC) || m_gpu.conv != GpuConv::Copy || m_cpuBytes == 0)
+		return false;
+	if (!m_dropWanted)
+	{
+		m_dropWanted = true;
+		++m_device->Stats().texCpuMarked;
+	}
+	MaybeDropCpu();
+	return true;
+}
+
+void GpuTexture::MaybeDropCpu()
+{
+	if (!m_dropWanted || m_cpuDropped || m_cpuPinned || !m_texture || m_generation != m_device->Generation())
+		return;
+	// A level that is locked, or holds changes not uploaded yet (a lock with D3DLOCK_NO_DIRTY_UPDATE), keeps the copy.
+	for (Surface8* s : m_surfaces)
+		if (s->m_locks != 0 || !RectEmpty(s->m_dirty) || s->m_bits.empty())
+			return;
+	// CreateTexture2D and UpdateSubresource have taken their own copy of the data, so the CPU copy can go now.
+	for (Surface8* s : m_surfaces)
+		std::vector<unsigned char>().swap(s->m_bits);
+	CountCpu(-1);
+	m_cpuDropped = true;
+	ResourceStats& stats = m_device->Stats();
+	++stats.texCpuDrops;
+	stats.texCpuDroppedBytes += m_cpuBytes;
+	stats.texCpuDroppedNow += m_cpuBytes;
+	if (stats.texCpuDroppedNow > stats.texCpuDroppedPeak)
+		stats.texCpuDroppedPeak = stats.texCpuDroppedNow;
+}
+
+void GpuTexture::RestoreCpu()
+{
+	if (!m_cpuDropped)
+		return;
+	LARGE_INTEGER t0, t1;
+	QueryPerformanceCounter(&t0);
+	ResourceStats& stats = m_device->Stats();
+	for (Surface8* s : m_surfaces)
+		s->m_bits.assign(s->m_desc.Size, 0);
+	m_cpuDropped = false;
+	m_cpuPinned = true;	// a texture that is read or written again keeps its copy from then on
+	stats.texCpuDroppedNow -= m_cpuBytes;
+	CountCpu(+1);
+	++stats.texCpuReadbacks;
+	stats.texCpuReadbackBytes += m_cpuBytes;
+
+	bool ok = false;
+	if (m_texture && m_generation == m_device->Generation())
+	{
+		// The D3D11 copy holds the D3D8 bytes (GpuConv::Copy), so it is copied into a staging texture and read row by row.
+		D3D11_TEXTURE2D_DESC sd = m_desc;
+		sd.Usage = D3D11_USAGE_STAGING;
+		sd.BindFlags = 0;
+		sd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+		sd.MiscFlags = 0;
+		ID3D11Texture2D* staging = nullptr;
+		ID3D11DeviceContext* ctx = m_device->Context();
+		if (SUCCEEDED(m_device->D3D11Device()->CreateTexture2D(&sd, nullptr, &staging)))
+		{
+			ctx->CopyResource(staging, m_texture);
+			ok = true;
+			for (Surface8* s : m_surfaces)
+			{
+				D3D11_MAPPED_SUBRESOURCE mapped;
+				if (FAILED(ctx->Map(staging, s->m_subresource, D3D11_MAP_READ, 0, &mapped)))
+				{
+					ok = false;
+					continue;
+				}
+				const unsigned rows = RowCount(m_format, s->m_desc.Height);
+				const unsigned bytes = s->m_pitch < mapped.RowPitch ? s->m_pitch : mapped.RowPitch;
+				for (unsigned r = 0; r < rows; ++r)
+					memcpy(s->m_bits.data() + (size_t)r * s->m_pitch, (const unsigned char*)mapped.pData + (size_t)r * mapped.RowPitch, bytes);
+				ctx->Unmap(staging, s->m_subresource);
+			}
+			staging->Release();
+		}
+	}
+	if (!ok)
+	{
+		++stats.texCpuLost;
+		LogOnce("texcpu.readback", "a texture whose CPU copy was dropped could not be read back (no D3D11 copy after a device loss, or a staging copy failed); its new CPU copy is empty");
+	}
+	QueryPerformanceCounter(&t1);
+	const unsigned long long ticks = (unsigned long long)(t1.QuadPart - t0.QuadPart);
+	stats.texCpuReadbackTicks += ticks;
+	if (ticks > stats.texCpuReadbackMaxTicks)
+		stats.texCpuReadbackMaxTicks = ticks;
+}
+
+BOOL NativeDevice8::DropTextureCpuCopy(IDirect3DBaseTexture8* texture)
+{
+	GpuTexture* t = GetGpuTexture(texture);
+	return (t && t->AllowDropCpu()) ? TRUE : FALSE;
 }
 
 bool GpuTexture::InitialData(std::vector<D3D11_SUBRESOURCE_DATA>& init, std::vector<std::vector<unsigned char>>& converted)
@@ -774,6 +900,13 @@ void Surface8::AddDirty(const RECT* rect)
 	RectUnion(m_dirty, r);
 }
 
+bool Surface8::EnsureCpu()
+{
+	if (m_owner && m_owner->CpuDropped())
+		m_owner->RestoreCpu();
+	return !m_bits.empty();
+}
+
 void Surface8::Changed(const RECT* rect)
 {
 	if (!m_owner)
@@ -791,6 +924,8 @@ HRESULT Surface8::LockRect(D3DLOCKED_RECT* pLockedRect, CONST RECT* pRect, DWORD
 {
 	if (pLockedRect && m_gpu)
 		return m_device->LockGpuSurface(this, m_lockBits, pLockedRect, pRect, Flags, m_locks, m_lockFlags);	// M9
+	if (pLockedRect && m_owner && m_owner->CpuDropped())
+		m_owner->RestoreCpu();	// Phase 6 prerequisite 2: a dropped CPU copy comes back from the D3D11 copy
 	if (!pLockedRect || m_bits.empty())
 		return D3DERR_INVALIDCALL;
 	FormatInfo info;

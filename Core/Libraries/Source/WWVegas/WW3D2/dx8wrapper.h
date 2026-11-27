@@ -90,6 +90,15 @@ extern char DX8Wrapper_RendererFallbackReason[512];
 */
 typedef void (*DX8Wrapper_DeviceHookType) (IDirect3DDevice8* device, bool created);
 extern DX8Wrapper_DeviceHookType DX8Wrapper_DeviceHook;
+/*
+** 0 Hour Remastered (Phase 6 prerequisite 2): called by the texture loader on the DX8 thread with each texture it has just
+** loaded from a file for a texture of the asset manager, before the texture is applied. Such a texture can be made again
+** from its file: Reset_Device invalidates every texture of the asset manager (WW3D::_Invalidate_Textures), and each is
+** loaded again when next used. The game sets the hook when the renderer may then drop the texture's CPU copy
+** (IRemasterD3D11Ext::DropTextureCpuCopy, RemasterTextureCopies = Drop); null = no hook. It must not change the texture.
+*/
+typedef void (*DX8Wrapper_TextureLoadedHookType) (IDirect3DBaseTexture8* texture);
+extern DX8Wrapper_TextureLoadedHookType DX8Wrapper_TextureLoadedHook;
 
 const unsigned MAX_TEXTURE_STAGES=8;
 const unsigned MAX_VERTEX_STREAMS=2;

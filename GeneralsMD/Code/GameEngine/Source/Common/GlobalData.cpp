@@ -1021,6 +1021,8 @@ GlobalData::GlobalData()
 	m_remasterDebugView.clear();
 	m_remasterSceneDepth = FALSE;
 	m_remasterHDR = FALSE;
+	m_remasterDropTextureCopies = TRUE;
+	m_remasterTextureCopies.clear();
 	m_remasterWorldTarget.clear();
 	m_remasterWorldResolve.clear();
 	m_remasterWorldDestFactor.clear();
@@ -1362,6 +1364,7 @@ void GlobalData::parseGameDataDefinition( INI* ini )
 	TheWritableGlobalData->m_remasterShowLowFPS = optionPref.getRemasterShowLowFPS();
 	TheWritableGlobalData->m_remasterVSync = optionPref.getRemasterVSync();
 	TheWritableGlobalData->m_remasterHDR = optionPref.getRemasterHDR();
+	TheWritableGlobalData->m_remasterDropTextureCopies = optionPref.getRemasterDropTextureCopies();
 	TheWritableGlobalData->m_remasterRenderer = optionPref.getRemasterRenderer();
 	TheWritableGlobalData->m_remasterD3D8Library = optionPref.getRemasterD3D8Library();
 	TheWritableGlobalData->m_systemTimeFontSize = optionPref.getSystemTimeFontSize();

@@ -129,6 +129,7 @@ public:
 	Bool getRemasterShowLowFPS(); ///< 0 Hour Remastered: RemasterShowLowFPS = yes/no (default no)
 	Bool getRemasterVSync(); ///< 0 Hour Remastered: RemasterVSync = yes/no (default no): the native DX11 renderer waits for the refresh
 	Bool getRemasterHDR(); ///< 0 Hour Remastered: RemasterHDR = yes/no (default no): the native DX11 renderer draws the world into a float (HDR) target (W3)
+	Bool getRemasterDropTextureCopies(); ///< 0 Hour Remastered: RemasterTextureCopies = Drop/Keep (default Drop): the native DX11 renderer frees the CPU copy of textures loaded from files once their D3D11 copy exists (Phase 6 prerequisite 2)
 	AsciiString getRemasterRenderer(); ///< 0 Hour Remastered: RemasterRenderer = DX11 (native D3D8on11, the default when missing) | DX8 | DGVOODOO, returned lower case (empty when missing)
 	AsciiString getRemasterD3D8Library(); ///< 0 Hour Remastered: RemasterD3D8Library = <d3d8.dll path, relative to the game folder> (default empty)
 	Int getSystemTimeFontSize();

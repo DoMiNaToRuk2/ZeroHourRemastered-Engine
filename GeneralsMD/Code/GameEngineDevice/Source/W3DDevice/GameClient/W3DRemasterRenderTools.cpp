@@ -559,11 +559,55 @@ static void W3DRemaster_ApplyWorldTarget()
 }
 #endif
 
+#if RTS_REMASTER_D3D11
+/// Phase 6 prerequisite 2: the texture loader hands over each texture of the asset manager it loaded from a file
+/// (DX8Wrapper_TextureLoadedHook); the native renderer then frees its CPU copy once its D3D11 copy exists.
+static void W3DRemaster_TextureLoaded(IDirect3DBaseTexture8* texture)
+{
+	if (s_rendererExt)
+		s_rendererExt->DropTextureCpuCopy(texture);
+}
+
+/// Phase 6 prerequisite 2: RemasterTextureCopies (Options.ini, default Drop) / -remasterTextureCopies drop|keep. Without the
+/// extension (DX8, dgVoodoo, the proxy, the automatic fallback) it is off, with one release-log line.
+static void W3DRemaster_ApplyTextureCopies()
+{
+	DX8Wrapper_TextureLoadedHook = nullptr;
+	bool drop = TheGlobalData->m_remasterDropTextureCopies ? true : false;
+	const char* source = drop ? "RemasterTextureCopies = Drop, the default" : "RemasterTextureCopies = Keep";
+	const AsciiString& name = TheGlobalData->m_remasterTextureCopies;
+	if (!name.isEmpty())
+	{
+		if (name.compareNoCase("drop") == 0)
+			drop = true;
+		else if (name.compareNoCase("keep") == 0)
+			drop = false;
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterTextureCopies '%s' (known: drop, keep); ignored", name.str());
+		if (name.compareNoCase("drop") == 0 || name.compareNoCase("keep") == 0)
+			source = drop ? "-remasterTextureCopies drop" : "-remasterTextureCopies keep";
+	}
+	if (!drop)
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: textures keep their CPU copies (%s)", source);
+		return;
+	}
+	if (!s_rendererExt || s_rendererExt->Version() < 4)
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: dropping the textures' CPU copies (%s) needs the native renderer's extension (version 4); off", source);
+		return;
+	}
+	DX8Wrapper_TextureLoadedHook = W3DRemaster_TextureLoaded;
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: textures loaded from files give up their CPU copy once their D3D11 copy exists (%s)", source);
+}
+#endif
+
 static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
 {
 #if RTS_REMASTER_D3D11
 	if (!created)
 	{
+		DX8Wrapper_TextureLoadedHook = nullptr;
 		s_rendererExt = nullptr;
 		return;
 	}
@@ -578,6 +622,7 @@ static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
 			(unsigned long)hr);
 	W3DRemaster_ApplyRendererTestAids();
 	W3DRemaster_ApplyWorldTarget();
+	W3DRemaster_ApplyTextureCopies();
 #else
 	(void)device;
 	if (created)
