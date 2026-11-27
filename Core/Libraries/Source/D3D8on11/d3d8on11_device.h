@@ -158,6 +158,7 @@ public:
 	ID3D11DeviceContext* Context() const { return m_context; }
 	const GpuFormatCaps& FormatCaps() const { return m_formatCaps; }
 	ResourceStats& Stats() { return m_stats; }
+	unsigned long long PresentCount() const { return m_presents; }
 	Profiler& Profile() { return m_profile; }
 	/// Device loss: incremented each time a new D3D11 device replaces a lost one; resources rebuild their D3D11 copies
 	/// when theirs were made under another generation (GpuTexture::EnsureGpu, GpuBuffer::EnsureGpu, Surface8).
@@ -185,6 +186,7 @@ public:
 	std::string DescribeTexture(IDirect3DBaseTexture8* texture) override;
 	void DebugCounts(unsigned long long& errors, unsigned long long& warnings) override;
 	std::string StatsLine() override;
+	void NoteTextureMemory(bool log);	///< Phase 6 prerequisite 1: the textures' CPU copies (release summary, trace)
 	void SetPassLogging(bool on) override { m_passLogSuspended = !on; }
 
 	// W1: IRemasterD3D11Ext (D3D8on11Ext.h; d3d8on11_ext.cpp)

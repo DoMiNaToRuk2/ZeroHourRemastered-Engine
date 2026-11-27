@@ -117,10 +117,59 @@ void GpuTexture::Init(NativeDevice8* device, IUnknown* container, UINT width, UI
 			h = h > 1 ? h / 2 : 1;
 		}
 	}
+
+	// Phase 6 prerequisite 1: count the CPU copy
+	if (cpu)
+	{
+		for (Surface8* s : m_surfaces)
+			m_cpuBytes += s->Desc().Size;
+		m_cpuPool = (unsigned char)(pool == D3DPOOL_MANAGED ? 0 : pool == D3DPOOL_DEFAULT ? 1 : 2);
+		m_cpuFormat = (unsigned char)TexCpuFormatSlot(format);
+		m_cpuSize = (unsigned char)TexCpuSizeSlot(width, height);
+		CountCpu(+1);
+	}
+}
+
+// Phase 6 prerequisite 1: adds this texture's CPU copy to ResourceStats::texCpu (sign +1) or takes it away (-1). When the
+// managed pool's total reaches a new high, the whole breakdown is kept as texCpuPeak (a copy of two small tables).
+void GpuTexture::CountCpu(int sign)
+{
+	if (!m_device || m_cpuBytes == 0 || m_cpuCounted == (sign > 0))
+		return;
+	ResourceStats& stats = m_device->Stats();
+	TexCpuMemory& t = stats.texCpu;
+	if (sign > 0)
+	{
+		t.poolBytes[m_cpuPool] += m_cpuBytes;
+		++t.poolCount[m_cpuPool];
+		if (m_cpuPool == 0)
+		{
+			t.bytes[m_cpuFormat][m_cpuSize] += m_cpuBytes;
+			++t.count[m_cpuFormat][m_cpuSize];
+			if (t.poolBytes[0] > stats.texCpuPeak.poolBytes[0])
+			{
+				stats.texCpuPeak = t;
+				stats.texCpuPeakPresent = m_device->PresentCount();
+			}
+		}
+		m_cpuCounted = true;
+	}
+	else
+	{
+		t.poolBytes[m_cpuPool] -= m_cpuBytes;
+		--t.poolCount[m_cpuPool];
+		if (m_cpuPool == 0)
+		{
+			t.bytes[m_cpuFormat][m_cpuSize] -= m_cpuBytes;
+			--t.count[m_cpuFormat][m_cpuSize];
+		}
+		m_cpuCounted = false;
+	}
 }
 
 void GpuTexture::Destroy()
 {
+	CountCpu(-1);
 	for (Surface8* s : m_surfaces)
 		delete s;
 	m_surfaces.clear();

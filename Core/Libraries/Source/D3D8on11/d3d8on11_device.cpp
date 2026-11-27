@@ -111,6 +111,7 @@ NativeDevice8::~NativeDevice8()
 	const std::string stats = StatsLine();
 	Log("D3D8on11: resources: %s", stats.c_str());
 	TraceNote("device", "resources", stats.c_str());
+	NoteTextureMemory(true);	// Phase 6 prerequisite 1
 	TraceFlush();
 
 	snprintf(buf, sizeof(buf), "SyncInterval %u, flags 0x%X, maximum frame latency %u, %llu occluded presents, %llu frame latency wait timeouts, "
@@ -573,6 +574,70 @@ std::string NativeDevice8::StatsLine()
 		s.bufferUploadsByMode[1], s.bufferUploadBytesByMode[1], s.bufferUploadsByMode[2], s.bufferUploadBytesByMode[2], s.bufferUploadsByMode[3], s.bufferUploadBytesByMode[3],
 		s.texturesRebuilt, s.buffersRebuilt);
 	return buf;
+}
+
+// Phase 6 prerequisite 1 (docs\DX11_DESIGN.md section 0.42): the textures' CPU copies. At device release (log = true) two
+// lines go to the log and the trace; every 600 presents the trace gets them too, for runs that are killed.
+static double TicksToMs(unsigned long long ticks)
+{
+	LARGE_INTEGER freq;
+	QueryPerformanceFrequency(&freq);
+	return (double)ticks * 1000.0 / (double)freq.QuadPart;
+}
+
+static void AppendMB(std::string& out, const char* label, unsigned long long bytes, unsigned long long count)
+{
+	char buf[96];
+	snprintf(buf, sizeof(buf), "%s%s %.1f MB (%llu)", out.empty() ? "" : ", ", label, (double)bytes / 1048576.0, count);
+	out += buf;
+}
+
+void NativeDevice8::NoteTextureMemory(bool log)
+{
+	const ResourceStats& s = m_stats;
+	const TexCpuMemory& now = s.texCpu;
+	const TexCpuMemory& peak = s.texCpuPeak;
+	char buf[1024];
+	snprintf(buf, sizeof(buf), "managed %.1f MB in %llu textures (peak %.1f MB in %llu textures at present %llu), default (dynamic) %.1f MB in %llu, "
+		"system memory %.1f MB in %llu; dropped (IRemasterD3D11Ext::DropTextureCpuCopy): %llu textures marked, %llu copies dropped (%.1f MB), "
+		"%.1f MB not held now (peak %.1f MB), %llu read back (%.1f MB, %.2f ms, longest %.2f ms), %llu lost at a device loss without a reload",
+		(double)now.poolBytes[0] / 1048576.0, now.poolCount[0], (double)peak.poolBytes[0] / 1048576.0, peak.poolCount[0], s.texCpuPeakPresent,
+		(double)now.poolBytes[1] / 1048576.0, now.poolCount[1], (double)now.poolBytes[2] / 1048576.0, now.poolCount[2],
+		s.texCpuMarked, s.texCpuDrops, (double)s.texCpuDroppedBytes / 1048576.0, (double)s.texCpuDroppedNow / 1048576.0,
+		(double)s.texCpuDroppedPeak / 1048576.0, s.texCpuReadbacks, (double)s.texCpuReadbackBytes / 1048576.0,
+		TicksToMs(s.texCpuReadbackTicks), TicksToMs(s.texCpuReadbackMaxTicks), s.texCpuLost);
+	// The managed pool at its peak, by format and by size (the larger side of level 0)
+	std::string byFormat, bySize;
+	for (unsigned f = 0; f < TEXCPU_FORMATS; ++f)
+	{
+		unsigned long long bytes = 0, count = 0;
+		for (unsigned z = 0; z < TEXCPU_SIZES; ++z)
+		{
+			bytes += peak.bytes[f][z];
+			count += peak.count[f][z];
+		}
+		if (count)
+			AppendMB(byFormat, TexCpuFormatSlotName(f), bytes, count);
+	}
+	for (unsigned z = 0; z < TEXCPU_SIZES; ++z)
+	{
+		unsigned long long bytes = 0, count = 0;
+		for (unsigned f = 0; f < TEXCPU_FORMATS; ++f)
+		{
+			bytes += peak.bytes[f][z];
+			count += peak.count[f][z];
+		}
+		if (count)
+			AppendMB(bySize, TexCpuSizeSlotName(z), bytes, count);
+	}
+	const std::string breakdown = "by format: " + byFormat + "; by size: " + bySize;
+	if (log)
+	{
+		Log("D3D8on11: texture CPU copies: %s", buf);
+		Log("D3D8on11: texture CPU copies of the managed pool at its peak, %s", breakdown.c_str());
+	}
+	TraceNote("device", "texcpu", buf);
+	TraceNote("device", "texcpu.peak", breakdown.c_str());
 }
 
 void NativeDevice8::DrainDebugMessages()
@@ -1202,7 +1267,10 @@ void NativeDevice8::WriteProfile()
 		for (int s = 0; s < PROF_COUNT; ++s)
 			fprintf(f, ",%s_ms,%s_calls", ProfileSectionName(s), ProfileSectionName(s));
 		fprintf(f, ",vsskips,psskips,outskips,bufuploadbytes,texpoolhits");	// M10b
-		fprintf(f, ",gpu_ms,gpu_frames,gpu_max_ms,gpu_disjoint,vs_invocations,gs_invocations,ps_invocations,ia_primitives,raster_primitives,vsmatuploads\r\n");
+		fprintf(f, ",gpu_ms,gpu_frames,gpu_max_ms,gpu_disjoint,vs_invocations,gs_invocations,ps_invocations,ia_primitives,raster_primitives,vsmatuploads");
+		// Phase 6 prerequisites 1 and 2: the textures' CPU copies (bytes now by pool, the managed pool's peak, dropped copies)
+		fprintf(f, ",texcpu_managed_bytes,texcpu_default_bytes,texcpu_sysmem_bytes,texcpu_managed_peak_bytes,texcpu_dropped_now_bytes,"
+			"texcpu_drops,texcpu_readbacks\r\n");
 		m_profile.fileStarted = true;
 	}
 	const double seconds = m_profile.first.QuadPart ? (double)(m_profile.last.QuadPart - m_profile.first.QuadPart) / (double)freq.QuadPart : 0.0;
@@ -1210,9 +1278,11 @@ void NativeDevice8::WriteProfile()
 	for (int s = 0; s < PROF_COUNT; ++s)
 		fprintf(f, ",%.3f,%llu", (double)m_profile.ticks[s] * toMs, m_profile.calls[s]);
 	fprintf(f, ",%llu,%llu,%llu,%llu,%llu", m_vsSkips, m_psSkips, m_outSkips, m_stats.bufferUploadBytes, m_texturePoolHits);
-	fprintf(f, ",%.3f,%llu,%.3f,%llu,%llu,%llu,%llu,%llu,%llu,%llu\r\n", m_profile.gpuMs, m_profile.gpuFrames, m_profile.gpuMaxMs, m_profile.gpuDisjoint,
+	fprintf(f, ",%.3f,%llu,%.3f,%llu,%llu,%llu,%llu,%llu,%llu,%llu", m_profile.gpuMs, m_profile.gpuFrames, m_profile.gpuMaxMs, m_profile.gpuDisjoint,
 		m_profile.vsInvocations, m_profile.gsInvocations, m_profile.psInvocations, m_profile.iaPrimitives, m_profile.rasterPrimitives,
 		m_profile.vsMatrixUploads);
+	fprintf(f, ",%llu,%llu,%llu,%llu,%llu,%llu,%llu\r\n", m_stats.texCpu.poolBytes[0], m_stats.texCpu.poolBytes[1], m_stats.texCpu.poolBytes[2],
+		m_stats.texCpuPeak.poolBytes[0], m_stats.texCpuDroppedNow, m_stats.texCpuDrops, m_stats.texCpuReadbacks);
 	fflush(f);
 
 	// M10b (G45): frames that took 8 ms or more from present to present, with the D3D8on11 sections inside them
@@ -1576,6 +1646,7 @@ HRESULT NativeDevice8::Present(CONST RECT* pSourceRect, CONST RECT* pDestRect, H
 	{
 		// The trace is rewritten every 600 presents; keep the counters in it current for runs that are killed.
 		TraceNote("device", "resources", StatsLine().c_str());
+		NoteTextureMemory(false);	// Phase 6 prerequisite 1
 		char buf[256];
 		snprintf(buf, sizeof(buf), "%llu errors, %llu warnings", m_debugErrors, m_debugWarnings);
 		TraceNote("device", "debuglayer.counts", buf);

@@ -103,9 +103,45 @@ GpuFormat ChooseGpuFormat(D3DFORMAT format, const GpuFormatCaps& caps, UINT widt
 bool ConvertRect(D3DFORMAT format, const GpuFormat& gpu, const unsigned char* srcLevel, unsigned srcPitch, UINT levelWidth, UINT levelHeight,
 	const RECT& rect, std::vector<unsigned char>& out, unsigned& outPitch);
 
+/// Phase 6 prerequisite 1 (docs\DX11_DESIGN.md section 0.42): the bytes of the textures' CPU copies (the D3D8 levels the
+/// renderer keeps in memory, as D3D8's managed pool does), by pool, and for the managed pool by format and by size.
+enum
+{
+	TEXCPU_FORMATS = 18,	///< TexCpuFormatSlot: the formats the game uses, the last slot is "other"
+	TEXCPU_SIZES = 7,	///< TexCpuSizeSlot: the larger side of level 0: <=32, 64, 128, 256, 512, 1024, more
+	TEXCPU_POOLS = 3	///< 0 managed, 1 default (dynamic textures; render targets have no CPU copy), 2 system memory
+};
+struct TexCpuMemory
+{
+	unsigned long long bytes[TEXCPU_FORMATS][TEXCPU_SIZES] = {};	///< managed pool only
+	unsigned long long count[TEXCPU_FORMATS][TEXCPU_SIZES] = {};	///< managed pool only
+	unsigned long long poolBytes[TEXCPU_POOLS] = {};
+	unsigned long long poolCount[TEXCPU_POOLS] = {};
+};
+unsigned TexCpuFormatSlot(D3DFORMAT format);
+const char* TexCpuFormatSlotName(unsigned slot);
+unsigned TexCpuSizeSlot(UINT width, UINT height);
+const char* TexCpuSizeSlotName(unsigned slot);
+
 /// Counters reported when the device is released and by -d3d8on11SelfTest
 struct ResourceStats
 {
+	// Phase 6 prerequisite 1: textures' CPU copies now, and as they were when the managed pool's copies were largest
+	TexCpuMemory texCpu;
+	TexCpuMemory texCpuPeak;
+	unsigned long long texCpuPeakPresent = 0;	///< the present count when texCpuPeak was taken
+	// Phase 6 prerequisite 2: CPU copies dropped once the D3D11 copy existed (IRemasterD3D11Ext::DropTextureCpuCopy)
+	unsigned long long texCpuMarked = 0;	///< textures the game said it can reload (DropTextureCpuCopy calls accepted)
+	unsigned long long texCpuDrops = 0;	///< CPU copies freed
+	unsigned long long texCpuDroppedBytes = 0;	///< their bytes (cumulative)
+	unsigned long long texCpuDroppedNow = 0;	///< bytes of the copies dropped and not read back, of textures still alive
+	unsigned long long texCpuDroppedPeak = 0;	///< the largest texCpuDroppedNow
+	unsigned long long texCpuReadbacks = 0;	///< dropped copies read back from the D3D11 copy (a later LockRect, CopyRects, UpdateTexture)
+	unsigned long long texCpuReadbackBytes = 0;
+	unsigned long long texCpuReadbackTicks = 0;	///< QueryPerformanceCounter ticks spent in the read-backs
+	unsigned long long texCpuReadbackMaxTicks = 0;	///< the longest one
+	unsigned long long texCpuLost = 0;	///< dropped textures used after a device loss without the game reloading them (zeros)
+
 	unsigned long long texturesCreated = 0;
 	unsigned long long textureCreateFailures = 0;	///< CreateTexture / CreateCubeTexture calls that failed
 	unsigned long long gpuTextures = 0;	///< D3D11 textures created
@@ -196,6 +232,11 @@ private:
 	bool m_gpuFailed = false;
 	unsigned m_generation = 0;	///< NativeDevice8::Generation() the D3D11 copy was made under (device loss)
 	std::vector<unsigned char> m_scratch;
+	// Phase 6 prerequisite 1: this texture's share of ResourceStats::texCpu
+	void CountCpu(int sign);
+	unsigned long long m_cpuBytes = 0;	///< the bytes of all levels' CPU copies (0 without a CPU copy)
+	unsigned char m_cpuPool = 0, m_cpuFormat = 0, m_cpuSize = 0;	///< its TEXCPU_POOLS / format / size slots
+	bool m_cpuCounted = false;	///< m_cpuBytes is in texCpu now
 };
 
 /// Returns the GpuTexture behind a texture created by the native device (2D or cube), else null.

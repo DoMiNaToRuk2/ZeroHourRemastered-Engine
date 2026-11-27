@@ -297,4 +297,37 @@ const char* FormatName(D3DFORMAT format)
 	}
 }
 
+// Phase 6 prerequisite 1: the slots of TexCpuMemory (d3d8on11_native.h)
+static const D3DFORMAT s_texCpuFormats[TEXCPU_FORMATS - 1] = { D3DFMT_DXT1, D3DFMT_DXT2, D3DFMT_DXT3, D3DFMT_DXT4, D3DFMT_DXT5,
+	D3DFMT_A8R8G8B8, D3DFMT_X8R8G8B8, D3DFMT_R8G8B8, D3DFMT_R5G6B5, D3DFMT_A1R5G5B5, D3DFMT_X1R5G5B5, D3DFMT_A4R4G4B4,
+	D3DFMT_X4R4G4B4, D3DFMT_A8, D3DFMT_L8, D3DFMT_A8L8, D3DFMT_P8 };
+
+unsigned TexCpuFormatSlot(D3DFORMAT format)
+{
+	for (unsigned i = 0; i < TEXCPU_FORMATS - 1; ++i)
+		if (s_texCpuFormats[i] == format)
+			return i;
+	return TEXCPU_FORMATS - 1;
+}
+
+const char* TexCpuFormatSlotName(unsigned slot)
+{
+	return slot < TEXCPU_FORMATS - 1 ? FormatName(s_texCpuFormats[slot]) : "other";
+}
+
+unsigned TexCpuSizeSlot(UINT width, UINT height)
+{
+	const UINT side = width > height ? width : height;
+	unsigned slot = 0;
+	for (UINT limit = 32; slot < TEXCPU_SIZES - 1 && side > limit; limit *= 2)
+		++slot;
+	return slot;
+}
+
+const char* TexCpuSizeSlotName(unsigned slot)
+{
+	static const char* const names[TEXCPU_SIZES] = { "<=32", "64", "128", "256", "512", "1024", ">=2048" };
+	return slot < TEXCPU_SIZES ? names[slot] : "?";
+}
+
 } // namespace d3d8on11
