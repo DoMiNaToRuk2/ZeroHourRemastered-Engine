@@ -1025,7 +1025,6 @@ GlobalData::GlobalData()
 	m_remasterTextureCopies.clear();
 	m_remasterWorldTarget.clear();
 	m_remasterWorldResolve.clear();
-	m_remasterWorldDestFactor.clear();
 	m_remasterExposure = 1.0f;
 	m_remasterPauseSmudge = FALSE;
 	m_remasterD3D11Debug = FALSE;

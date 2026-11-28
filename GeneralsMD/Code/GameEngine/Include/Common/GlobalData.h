@@ -457,7 +457,6 @@ public:
 	Bool m_remasterDropTextureCopies;	///< Options.ini RemasterTextureCopies = Drop (default) / Keep: the native renderer frees the CPU copy of each texture the game loaded from a file once its D3D11 copy exists (Phase 6 prerequisite 2; needs the native renderer's extension version 4)
 	AsciiString m_remasterTextureCopies;	///< -remasterTextureCopies <drop|keep>: overrides RemasterTextureCopies (empty = the Options.ini value)
 	AsciiString m_remasterWorldTarget;	///< -remasterWorldTarget <backbuffer|ldr|hdr>: the world target regardless of RemasterHDR (testing aid, W3; ldr = a separate B8G8R8A8 target that must give the identical picture)
-	AsciiString m_remasterWorldDestFactor;	///< -remasterWorldDestFactor <auto|pixel|sample>: with MSAA, what SRCBLEND = DESTCOLOR reads in the HDR world target (testing aid, G53, default auto = pixel)
 	AsciiString m_remasterWorldResolve;	///< -remasterWorldResolve <auto|sample|average>: with MSAA, how the world target's samples go to the back buffer (testing aid, W3, default auto)
 	Real m_remasterExposure;	///< -remasterExposure <f>: the exposure applied when a separate world target is written to the back buffer (testing aid, W3, default 1)
 	Bool m_remasterPauseScreenshot;	///< -remasterPauseScreenshot: with -remasterPauseAtFrame and -remasterCaptureDir, also takes a PNG screenshot the way the screenshot key does (testing aid, M9, default off)

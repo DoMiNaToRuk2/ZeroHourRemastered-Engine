@@ -233,10 +233,6 @@ private:
 	/// rect null = the whole target. mode: WORLD_BLIT_COPY, WORLD_BLIT_TONEMAP (exposure and tonemap) or WORLD_BLIT_RANGE.
 	void WorldBlit(ID3D11ShaderResourceView* src, ID3D11RenderTargetView* dst, UINT mode, const RECT* rect, bool average = false);
 	bool WorldAverages() const;	///< the world target's samples are averaged when they go to the back buffer (RemasterWorldResolve)
-	/// G53: this blend (D3D8 factors and op) into the HDR world target with MSAA is drawn from the pixel's average colour
-	/// (RemasterWorldDestFactor): unblended, the pixel shader multiplies by m_worldAverage (PSF_DEST_AVERAGE)
-	bool WorldDestAverage(bool blend, DWORD src, DWORD dst, DWORD op);
-	void WorldDestAverageBeforeDraw();	///< resolves the world target into m_worldAverage and binds it (slot 16)
 	/// A D3D8 read of the back buffer while WORLD is drawn into the world target: the back buffer gets the world target's
 	/// 8-bit picture first (SingleSampled calls it).
 	void SyncBackBufferFromWorld();
@@ -705,13 +701,6 @@ private:
 	ID3D11Texture2D* m_worldColor = nullptr;	///< size-dependent: the world target (m_sampleCount samples, the scene's quality)
 	ID3D11RenderTargetView* m_worldRTV = nullptr;
 	ID3D11ShaderResourceView* m_worldSRV = nullptr;
-	ID3D11Texture2D* m_worldAverage = nullptr;	///< G53: single-sample, the HDR world target's pixels averaged (MSAA only)
-	ID3D11ShaderResourceView* m_worldAverageSRV = nullptr;
-	bool m_outDestAverage = false;	///< G53: the output state built for the current draw is WorldDestAverage's
-	bool m_psBuiltDestAverage = false;
-	bool m_worldDestAverageLogged = false;
-	unsigned long long m_worldDestAverageDraws = 0;	///< SRCBLEND = DESTCOLOR draws drawn from the pixel's average
-	unsigned long long m_worldDestOtherDraws = 0;	///< other destination-factor blends into the HDR target (per sample)
 	ID3D11ShaderResourceView* m_sceneColorSRV = nullptr;	///< size-dependent: B8G8R8A8_UNORM view of the back buffer (m_sceneColor)
 	ID3D11VertexShader* m_worldVS = nullptr;
 	ID3D11PixelShader* m_worldPS = nullptr;	///< single sample
