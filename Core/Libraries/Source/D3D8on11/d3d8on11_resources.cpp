@@ -142,7 +142,7 @@ void GpuTexture::CountCpu(int sign)
 	if (!m_device || m_cpuBytes == 0 || m_cpuCounted == (sign > 0))
 		return;
 	ResourceStats& stats = m_device->Stats();
-	TexCpuMemory& t = stats.texCpu;
+	TexCpuMemory& t = stats.TexCpu();
 	if (sign > 0)
 	{
 		t.poolBytes[m_cpuPool] += m_cpuBytes;
@@ -151,9 +151,9 @@ void GpuTexture::CountCpu(int sign)
 		{
 			t.bytes[m_cpuFormat][m_cpuSize] += m_cpuBytes;
 			++t.count[m_cpuFormat][m_cpuSize];
-			if (t.poolBytes[0] > stats.texCpuPeak.poolBytes[0])
+			if (t.poolBytes[0] > stats.TexCpuPeak().poolBytes[0])
 			{
-				stats.texCpuPeak = t;
+				stats.TexCpuPeak() = t;
 				stats.texCpuPeakPresent = m_device->PresentCount();
 			}
 		}

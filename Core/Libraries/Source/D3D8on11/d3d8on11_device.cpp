@@ -35,6 +35,7 @@
 #include <d3d11_1.h>
 #include <intrin.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 namespace d3d8on11
@@ -70,6 +71,59 @@ NativeDevice8::NativeDevice8(NativeDirect3D8* parent, UINT adapter, HWND focusWi
 		m_gamma.red[i] = m_gamma.green[i] = m_gamma.blue[i] = (WORD)(i * 257);
 	for (DWORD i = 0; i < TRANSFORM_SLOTS; ++i)
 		m_transformArray[i] = s_identity;
+}
+
+// G56 (W3a): see operator new in d3d8on11_device.h. Every device object has a 16-byte header before it: the allocation's
+// base and its kind (0 heap, 1 VirtualAlloc).
+int NativeDevice8::s_placementOffset = -1;
+
+static int DevicePlacementOffset()
+{
+	const char* cl = GetCommandLineA();
+	const char* k = cl ? strstr(cl, "-d3d11DeviceOffset ") : nullptr;
+	if (!k)
+		return -1;
+	const int v = atoi(k + 19);
+	return v < 0 ? -1 : (v & 4095 & ~15);
+}
+
+void* NativeDevice8::operator new(size_t size)
+{
+	const int offset = DevicePlacementOffset();
+	unsigned char* base = nullptr;
+	unsigned char* p = nullptr;
+	uintptr_t kind = 0;
+	if (offset >= 0)
+	{
+		base = static_cast<unsigned char*>(VirtualAlloc(nullptr, size + 8192, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
+		if (base)
+		{
+			p = base + 4096 + offset;	// VirtualAlloc returns a page-aligned (64 KB) base; the header fits in the page before
+			kind = 1;
+		}
+	}
+	if (!p)
+	{
+		base = static_cast<unsigned char*>(::operator new(size + 16));
+		p = base + 16;
+		kind = 0;
+	}
+	void** header = reinterpret_cast<void**>(p - 16);
+	header[0] = base;
+	header[1] = reinterpret_cast<void*>(kind);
+	s_placementOffset = kind ? offset : -1;
+	return p;
+}
+
+void NativeDevice8::operator delete(void* p)
+{
+	if (!p)
+		return;
+	void** header = reinterpret_cast<void**>(static_cast<unsigned char*>(p) - 16);
+	if (reinterpret_cast<uintptr_t>(header[1]) == 1)
+		VirtualFree(header[0], 0, MEM_RELEASE);
+	else
+		::operator delete(header[0]);
 }
 
 NativeDevice8::~NativeDevice8()
@@ -345,6 +399,9 @@ HRESULT NativeDevice8::Init(ID3D11Device* device, ID3D11DeviceContext* context, 
 		(int)m_pp.EnableAutoDepthStencil, (int)m_pp.AutoDepthStencilFormat, (unsigned long)m_behaviorFlags);
 	Log("D3D8on11: device created: %s", buf);
 	TraceNote("device", "CreateDevice", buf);
+	// G56 (W3a): where the device object lies (its address modulo 4096 decides the 4K aliasing of its members)
+	Log("D3D8on11: device object %u bytes at page offset %u (%s)", (unsigned)sizeof(NativeDevice8), (unsigned)((uintptr_t)this & 4095),
+		s_placementOffset >= 0 ? "placed by -d3d11DeviceOffset" : "heap");
 	return D3D_OK;
 }
 
@@ -595,8 +652,8 @@ static void AppendMB(std::string& out, const char* label, unsigned long long byt
 void NativeDevice8::NoteTextureMemory(bool log)
 {
 	const ResourceStats& s = m_stats;
-	const TexCpuMemory& now = s.texCpu;
-	const TexCpuMemory& peak = s.texCpuPeak;
+	const TexCpuMemory& now = s.TexCpu();
+	const TexCpuMemory& peak = s.TexCpuPeak();
 	char buf[1024];
 	snprintf(buf, sizeof(buf), "managed %.1f MB in %llu textures (peak %.1f MB in %llu textures at present %llu), default (dynamic) %.1f MB in %llu, "
 		"system memory %.1f MB in %llu; dropped (IRemasterD3D11Ext::DropTextureCpuCopy): %llu textures marked, %llu copies dropped (%.1f MB), "
@@ -1281,8 +1338,8 @@ void NativeDevice8::WriteProfile()
 	fprintf(f, ",%.3f,%llu,%.3f,%llu,%llu,%llu,%llu,%llu,%llu,%llu", m_profile.gpuMs, m_profile.gpuFrames, m_profile.gpuMaxMs, m_profile.gpuDisjoint,
 		m_profile.vsInvocations, m_profile.gsInvocations, m_profile.psInvocations, m_profile.iaPrimitives, m_profile.rasterPrimitives,
 		m_profile.vsMatrixUploads);
-	fprintf(f, ",%llu,%llu,%llu,%llu,%llu,%llu,%llu\r\n", m_stats.texCpu.poolBytes[0], m_stats.texCpu.poolBytes[1], m_stats.texCpu.poolBytes[2],
-		m_stats.texCpuPeak.poolBytes[0], m_stats.texCpuDroppedNow, m_stats.texCpuDrops, m_stats.texCpuReadbacks);
+	fprintf(f, ",%llu,%llu,%llu,%llu,%llu,%llu,%llu\r\n", m_stats.TexCpu().poolBytes[0], m_stats.TexCpu().poolBytes[1], m_stats.TexCpu().poolBytes[2],
+		m_stats.TexCpuPeak().poolBytes[0], m_stats.texCpuDroppedNow, m_stats.texCpuDrops, m_stats.texCpuReadbacks);
 	fflush(f);
 
 	// M10b (G45): frames that took 8 ms or more from present to present, with the D3D8on11 sections inside them
