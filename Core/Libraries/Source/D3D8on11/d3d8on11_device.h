@@ -48,9 +48,10 @@ class NativeDevice8 final : public IDirect3DDevice8, public SelfTestAccess, publ
 {
 public:
 	NativeDevice8(NativeDirect3D8* parent, UINT adapter, HWND focusWindow, DWORD behaviorFlags);
-	/// G56 (W3a): the device object's placement. By default it comes from the heap; the testing aid -d3d11DeviceOffset n
-	/// places it n bytes (0..4080, a multiple of 16) after the start of a page of its own, so its members' addresses modulo
-	/// 4096 (and so the CPU's 4K aliasing between them and other buffers) are the same in every run and every build.
+	/// G56 (W3a): the device object's placement. It lies at a fixed offset (DEFAULT_DEVICE_PAGE_OFFSET, d3d8on11_device.cpp)
+	/// after the start of a page of its own, so its members' addresses modulo 4096 (and so the CPU's 4K aliasing between them
+	/// and other buffers) are the same in every run instead of wherever the heap puts it; the testing aid -d3d11DeviceOffset n
+	/// places it at n (0..4092, a multiple of 4), -1 on the heap as before.
 	static void* operator new(size_t size);
 	static void operator delete(void* p);
 	static int s_placementOffset;	///< the offset used for the last device made (-1: the heap)

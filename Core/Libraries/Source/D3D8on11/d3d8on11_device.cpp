@@ -77,14 +77,20 @@ NativeDevice8::NativeDevice8(NativeDirect3D8* parent, UINT adapter, HWND focusWi
 // base and its kind (0 heap, 1 VirtualAlloc).
 int NativeDevice8::s_placementOffset = -1;
 
+// The default page offset: G56 (W3a, docs\DX11_DESIGN.md section 0.45). Measured with -d3d11Profile on the desert early
+// (every feature off): the device object's page offset alone moved the frame between 0.49 and 0.66 ms, and the heap gave
+// each build (and each run) another one. 4028 is where the heap put the object in the build of e8d0d0ed2, which ran as
+// fast as M10 (0.465 ms against 0.470); NativeDevice8's members up to and after m_stats have that build's offsets.
+static const int DEFAULT_DEVICE_PAGE_OFFSET = 4028;
+
 static int DevicePlacementOffset()
 {
 	const char* cl = GetCommandLineA();
 	const char* k = cl ? strstr(cl, "-d3d11DeviceOffset ") : nullptr;
 	if (!k)
-		return -1;
+		return DEFAULT_DEVICE_PAGE_OFFSET;
 	const int v = atoi(k + 19);
-	return v < 0 ? -1 : (v & 4095 & ~15);
+	return v < 0 ? -1 : (v & 4095 & ~3);	// -1: the heap, as before W3a; else a multiple of 4 (the game's heap gives 4 mod 8)
 }
 
 void* NativeDevice8::operator new(size_t size)
@@ -401,7 +407,7 @@ HRESULT NativeDevice8::Init(ID3D11Device* device, ID3D11DeviceContext* context, 
 	TraceNote("device", "CreateDevice", buf);
 	// G56 (W3a): where the device object lies (its address modulo 4096 decides the 4K aliasing of its members)
 	Log("D3D8on11: device object %u bytes at page offset %u (%s)", (unsigned)sizeof(NativeDevice8), (unsigned)((uintptr_t)this & 4095),
-		s_placementOffset >= 0 ? "placed by -d3d11DeviceOffset" : "heap");
+		s_placementOffset < 0 ? "heap, -d3d11DeviceOffset -1" : s_placementOffset == DEFAULT_DEVICE_PAGE_OFFSET ? "placed, the default" : "placed by -d3d11DeviceOffset");
 	return D3D_OK;
 }
 
