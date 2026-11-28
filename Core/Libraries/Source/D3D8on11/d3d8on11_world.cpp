@@ -188,23 +188,54 @@ bool NativeDevice8::EnsureWorldObjects()
 		// The scene's size, sample count and quality, so the scene's depth buffer can be bound with it.
 		D3D11_TEXTURE2D_DESC sceneDesc;
 		m_sceneColor->GetDesc(&sceneDesc);
+		// W3a: the 8-bit target is the back buffer's twin (the same description, typeless with MSAA, and the same views), so
+		// it is filled and written back with CopyResource: every sample, bit for bit, with no shader in between.
+		const bool twin = want == DXGI_FORMAT_B8G8R8A8_UNORM;
 		D3D11_TEXTURE2D_DESC td = sceneDesc;
-		td.Format = want;
-		td.MipLevels = 1;
-		td.ArraySize = 1;
-		td.Usage = D3D11_USAGE_DEFAULT;
-		td.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
-		td.CPUAccessFlags = 0;
-		td.MiscFlags = 0;
+		if (!twin)
+		{
+			td.Format = want;
+			td.MipLevels = 1;
+			td.ArraySize = 1;
+			td.Usage = D3D11_USAGE_DEFAULT;
+			td.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+			td.CPUAccessFlags = 0;
+			td.MiscFlags = 0;
+		}
 		what = want == DXGI_FORMAT_R16G16B16A16_FLOAT ? "R16G16B16A16_FLOAT world target" : "B8G8R8A8 world target";
 		hr = m_device->CreateTexture2D(&td, nullptr, &m_worldColor);
-		if (SUCCEEDED(hr))
-			hr = m_device->CreateRenderTargetView(m_worldColor, nullptr, &m_worldRTV);
-		if (SUCCEEDED(hr))
-			hr = m_device->CreateShaderResourceView(m_worldColor, nullptr, &m_worldSRV);
+		if (twin)
+		{
+			D3D11_RENDER_TARGET_VIEW_DESC rvd = {};
+			rvd.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+			rvd.ViewDimension = td.SampleDesc.Count > 1 ? D3D11_RTV_DIMENSION_TEXTURE2DMS : D3D11_RTV_DIMENSION_TEXTURE2D;
+			D3D11_SHADER_RESOURCE_VIEW_DESC svd = {};
+			svd.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+			if (td.SampleDesc.Count > 1)
+			{
+				svd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2DMS;
+			}
+			else
+			{
+				svd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+				svd.Texture2D.MipLevels = 1;
+			}
+			if (SUCCEEDED(hr))
+				hr = m_device->CreateRenderTargetView(m_worldColor, &rvd, &m_worldRTV);
+			if (SUCCEEDED(hr))
+				hr = m_device->CreateShaderResourceView(m_worldColor, &svd, &m_worldSRV);
+		}
+		else
+		{
+			if (SUCCEEDED(hr))
+				hr = m_device->CreateRenderTargetView(m_worldColor, nullptr, &m_worldRTV);
+			if (SUCCEEDED(hr))
+				hr = m_device->CreateShaderResourceView(m_worldColor, nullptr, &m_worldSRV);
+		}
 		if (SUCCEEDED(hr))
 		{
 			m_worldFormat = want;
+			m_worldTwin = twin;
 			m_worldTargetInUse = m_worldSettings.target;
 			const double mb = (double)td.Width * td.Height * td.SampleDesc.Count * (want == DXGI_FORMAT_R16G16B16A16_FLOAT ? 8 : 4) / (1024.0 * 1024.0);
 			Log("D3D8on11: world target made: %ux%u %s, %u sample(s), %.1f MB", td.Width, td.Height,
@@ -221,6 +252,19 @@ bool NativeDevice8::EnsureWorldObjects()
 		return false;
 	}
 	return true;
+}
+
+bool NativeDevice8::WorldCopiesExactly(UINT mode, bool average) const
+{
+	// W3a: between the back buffer and its 8-bit twin a copy, and a write-back at exposure 1 (the neutral tonemap is then
+	// the copy), are CopyResource; the HDR target, another exposure, the averaging aid and the hdr view use the shader.
+	return m_worldTwin && !average && (mode == WORLD_BLIT_COPY || (mode == WORLD_BLIT_TONEMAP && m_worldSettings.exposure == 1.0f));
+}
+
+void NativeDevice8::WorldCopy(ID3D11Texture2D* dst, ID3D11Texture2D* src)
+{
+	m_context->CopyResource(dst, src);	// the same description: every sample, bit for bit; nothing bound changes
+	++m_worldExactCopies;
 }
 
 bool NativeDevice8::WorldAverages() const
@@ -293,6 +337,10 @@ void NativeDevice8::BeginWorldTarget()
 		m_context->ClearRenderTargetView(m_worldRTV, m_bbClearColor);
 		++m_worldClearedBegins;
 	}
+	else if (WorldCopiesExactly(WORLD_BLIT_COPY, false))
+	{
+		WorldCopy(m_worldColor, m_sceneColor);
+	}
 	else
 	{
 		WorldBlit(m_sceneColorSRV, m_worldRTV, WORLD_BLIT_COPY, nullptr);
@@ -321,7 +369,12 @@ void NativeDevice8::EndWorldTarget(const char* why)
 	if (!m_lost && m_context && m_worldSRV && m_sceneRTV)
 	{
 		const bool range = m_debugView == REMASTER_DEBUG_VIEW_HDR && m_worldFormat == DXGI_FORMAT_R16G16B16A16_FLOAT;
-		WorldBlit(m_worldSRV, m_sceneRTV, range ? WORLD_BLIT_RANGE : WORLD_BLIT_TONEMAP, nullptr, !range && WorldAverages());
+		const UINT mode = range ? WORLD_BLIT_RANGE : WORLD_BLIT_TONEMAP;
+		const bool average = !range && WorldAverages();
+		if (WorldCopiesExactly(mode, average))
+			WorldCopy(m_sceneColor, m_worldColor);
+		else
+			WorldBlit(m_worldSRV, m_sceneRTV, mode, nullptr, average);
 		++m_worldBlitWrites;
 		if (range)
 			++m_worldRangeViews;
@@ -339,13 +392,17 @@ void NativeDevice8::ReleaseWorldColor()
 	SafeRelease(m_worldRTV);
 	SafeRelease(m_worldColor);
 	m_worldFormat = DXGI_FORMAT_UNKNOWN;
+	m_worldTwin = false;
 }
 
 void NativeDevice8::SyncBackBufferFromWorld()
 {
 	if (!m_worldActive || m_lost || !m_context)
 		return;
-	WorldBlit(m_worldSRV, m_sceneRTV, WORLD_BLIT_COPY, nullptr, WorldAverages());
+	if (WorldCopiesExactly(WORLD_BLIT_COPY, WorldAverages()))
+		WorldCopy(m_sceneColor, m_worldColor);
+	else
+		WorldBlit(m_worldSRV, m_sceneRTV, WORLD_BLIT_COPY, nullptr, WorldAverages());
 	++m_worldBlitWrites;
 	++m_worldBackBufferReads;
 	NotePassEvent("world-read");
@@ -363,7 +420,10 @@ void NativeDevice8::AfterBackBufferWrite(const RECT& rect)
 {
 	if (!m_worldActive || m_lost || !m_context)
 		return;
-	WorldBlit(m_sceneColorSRV, m_worldRTV, WORLD_BLIT_COPY, &rect);
+	if (WorldCopiesExactly(WORLD_BLIT_COPY, false))
+		WorldCopy(m_worldColor, m_sceneColor);	// the whole target: the rest of the back buffer is the world's picture (synced before the write)
+	else
+		WorldBlit(m_sceneColorSRV, m_worldRTV, WORLD_BLIT_COPY, &rect);
 	++m_worldBackBufferWrites;
 	NotePassEvent("world-write");
 	LogOnce("world.write", "world target: the back buffer was written inside the World pass (present %llu); the rectangle was copied into the world target",
@@ -405,12 +465,12 @@ void NativeDevice8::LogWorldTargetSummary()
 {
 	if (m_worldSettings.target == REMASTER_WORLD_TARGET_BACKBUFFER && !m_worldPasses)
 		return;
-	char buf[512];
+	char buf[640];
 	snprintf(buf, sizeof(buf), "%s, exposure %g: %llu World passes drawn into it (%llu began with a clear of the world target, the others with a copy "
-		"of the back buffer), %llu back-buffer reads and %llu writes converted, %llu hdr debug views; "
+		"of the back buffer), %llu back-buffer reads and %llu writes converted, %llu hdr debug views, %llu exact copies (8-bit twin); "
 		"skipped: %llu World passes begun on another target, %llu not ready; %llu ended early",
 		s_targetNames[m_worldSettings.target < (UINT)REMASTER_WORLD_TARGET_COUNT ? m_worldSettings.target : 0], m_worldSettings.exposure,
-		m_worldPasses, m_worldClearedBegins, m_worldBackBufferReads, m_worldBackBufferWrites, m_worldRangeViews, m_worldSkipNotBackBuffer,
+		m_worldPasses, m_worldClearedBegins, m_worldBackBufferReads, m_worldBackBufferWrites, m_worldRangeViews, m_worldExactCopies, m_worldSkipNotBackBuffer,
 		m_worldSkipNotReady, m_worldEndedEarly);
 	Log("D3D8on11: world target: %s", buf);
 	TraceNote("device", "worldtarget", buf);

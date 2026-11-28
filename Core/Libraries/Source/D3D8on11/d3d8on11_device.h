@@ -233,6 +233,9 @@ private:
 	/// rect null = the whole target. mode: WORLD_BLIT_COPY, WORLD_BLIT_TONEMAP (exposure and tonemap) or WORLD_BLIT_RANGE.
 	void WorldBlit(ID3D11ShaderResourceView* src, ID3D11RenderTargetView* dst, UINT mode, const RECT* rect, bool average = false);
 	bool WorldAverages() const;	///< the world target's samples are averaged when they go to the back buffer (RemasterWorldResolve)
+	/// W3a: this blit between the back buffer and the 8-bit twin target is a plain copy (CopyResource, bit for bit)
+	bool WorldCopiesExactly(UINT mode, bool average) const;
+	void WorldCopy(ID3D11Texture2D* dst, ID3D11Texture2D* src);	///< CopyResource between the back buffer and its twin
 	/// A D3D8 read of the back buffer while WORLD is drawn into the world target: the back buffer gets the world target's
 	/// 8-bit picture first (SingleSampled calls it).
 	void SyncBackBufferFromWorld();
@@ -698,6 +701,8 @@ private:
 	bool m_worldFailed = false;	///< an object could not be created: the world stays on the back buffer (logged once)
 	UINT m_worldTargetInUse = REMASTER_WORLD_TARGET_BACKBUFFER;	///< the target of the last WORLD pass that used one (GetWorldInfo)
 	DXGI_FORMAT m_worldFormat = DXGI_FORMAT_UNKNOWN;	///< the format m_worldColor was made with
+	bool m_worldTwin = false;	///< W3a: m_worldColor has the back buffer's description (the 8-bit target): copies are CopyResource
+	unsigned long long m_worldExactCopies = 0;	///< W3a: CopyResource copies between the back buffer and the twin
 	ID3D11Texture2D* m_worldColor = nullptr;	///< size-dependent: the world target (m_sampleCount samples, the scene's quality)
 	ID3D11RenderTargetView* m_worldRTV = nullptr;
 	ID3D11ShaderResourceView* m_worldSRV = nullptr;
