@@ -451,14 +451,6 @@ public:
 	AsciiString m_remasterViewFilter;	///< -remasterViewFilter <bw|red|green>: turns on that screen filter when -remasterPauseAtFrame pauses (testing aid for render targets, M9, default off)
 	AsciiString m_remasterStartMission;	///< -remasterStartMission <campaign>,<n>: starts mission n of that campaign from the main menu (testing aid for coverage traces, M10c, default off)
 	Bool m_remasterPauseSmudge;	///< -remasterPauseSmudge: with -remasterPauseAtFrame, starts a heat-haze (smudge) emitter where the paused camera looks, 30 frames before the pause (testing aid, M9, default off)
-	AsciiString m_remasterDebugView;	///< -remasterDebugView <depth>: the native renderer draws that intermediate buffer over the world (testing aid, W2, default off; needs the native renderer's extension)
-	Bool m_remasterSceneDepth;	///< -remasterSceneDepth: the native renderer makes the readable scene depth every frame without showing it (testing aid for its cost and for identity, W2, default off)
-	Bool m_remasterHDR;	///< Options.ini RemasterHDR / -remasterHDR: the native renderer draws the world into an R16G16B16A16_FLOAT target, written to the back buffer through the neutral tonemap before the UI (W3, default off; needs the native renderer's extension)
-	Bool m_remasterDropTextureCopies;	///< Options.ini RemasterTextureCopies = Drop (default) / Keep: the native renderer frees the CPU copy of each texture the game loaded from a file once its D3D11 copy exists (Phase 6 prerequisite 2; needs the native renderer's extension version 4)
-	AsciiString m_remasterTextureCopies;	///< -remasterTextureCopies <drop|keep>: overrides RemasterTextureCopies (empty = the Options.ini value)
-	AsciiString m_remasterWorldTarget;	///< -remasterWorldTarget <backbuffer|ldr|hdr>: the world target regardless of RemasterHDR (testing aid, W3; ldr = a separate B8G8R8A8 target that must give the identical picture)
-	AsciiString m_remasterWorldResolve;	///< -remasterWorldResolve <auto|sample|average>: with MSAA, how the world target's samples go to the back buffer (testing aid, W3, default auto)
-	Real m_remasterExposure;	///< -remasterExposure <f>: the exposure applied when a separate world target is written to the back buffer (testing aid, W3, default 1)
 	Bool m_remasterPauseScreenshot;	///< -remasterPauseScreenshot: with -remasterPauseAtFrame and -remasterCaptureDir, also takes a PNG screenshot the way the screenshot key does (testing aid, M9, default off)
 
 	// 0 Hour Remastered: renderer selection (client only, see docs\DX11_DESIGN.md). Empty / "dx8" = the GO path (System32 d3d8.dll).
@@ -470,7 +462,6 @@ public:
 	Int m_remasterD3D11FrameLatency;	///< -d3d11FrameLatency <n>: d3d11native maximum queued frames (0 = default: 3 since M10b; testing aid)
 	Bool m_remasterD3D11NoTearing;	///< -d3d11NoTearing: d3d11native presents without DXGI_PRESENT_ALLOW_TEARING (testing aid, the G25 behaviour)
 	Int m_remasterD3D11SwapBuffers;	///< -d3d11SwapBuffers <n>: d3d11native swap-chain buffers (0 = default; testing aid, G46)
-	AsciiString m_remasterD3D11PixelHistory;	///< -d3d11PixelHistory x,y: d3d11native testing aid (G53), that pixel's history through a settled frame into the -d3d8trace log
 	Int m_remasterD3D11MsaaQuality;	///< -d3d11MsaaQuality <n>: d3d11native MSAA quality level of the scene targets (-1 = default: D3D11_STANDARD_MULTISAMPLE_PATTERN; testing aid, G20)
 	Int m_remasterD3D11SwapModel;	///< -d3d11SwapModel flip|copy|sequential: d3d11native windowed swap effect (0 = default; testing aid, G46)
 	Bool m_remasterD3D11LatencyWaitAtBeginScene;	///< -d3d11LatencyWaitAtBeginScene: frame latency wait before rendering, not after Present (testing aid, G46)
@@ -650,6 +641,18 @@ public:
 	//-allAdvice feature
 	//Bool m_allAdvice;
 
+
+	// 0 Hour Remastered (W2, W3, Phase 6; G56, W3a): the renderer-feature fields come after every Generals Online field, so
+	// those keep the offsets they had in the M10 build.
+	AsciiString m_remasterDebugView;	///< -remasterDebugView <depth>: the native renderer draws that intermediate buffer over the world (testing aid, W2, default off; needs the native renderer's extension)
+	Bool m_remasterSceneDepth;	///< -remasterSceneDepth: the native renderer makes the readable scene depth every frame without showing it (testing aid for its cost and for identity, W2, default off)
+	Bool m_remasterHDR;	///< Options.ini RemasterHDR / -remasterHDR: the native renderer draws the world into an R16G16B16A16_FLOAT target, written to the back buffer through the neutral tonemap before the UI (W3, default off; needs the native renderer's extension)
+	Bool m_remasterDropTextureCopies;	///< Options.ini RemasterTextureCopies = Drop (default) / Keep: the native renderer frees the CPU copy of each texture the game loaded from a file once its D3D11 copy exists (Phase 6 prerequisite 2; needs the native renderer's extension version 4)
+	AsciiString m_remasterTextureCopies;	///< -remasterTextureCopies <drop|keep>: overrides RemasterTextureCopies (empty = the Options.ini value)
+	AsciiString m_remasterWorldTarget;	///< -remasterWorldTarget <backbuffer|ldr|hdr>: the world target regardless of RemasterHDR (testing aid, W3; ldr = a separate B8G8R8A8 target that must give the identical picture)
+	AsciiString m_remasterWorldResolve;	///< -remasterWorldResolve <auto|sample|average>: with MSAA, how the world target's samples go to the back buffer (testing aid, W3, default auto)
+	Real m_remasterExposure;	///< -remasterExposure <f>: the exposure applied when a separate world target is written to the back buffer (testing aid, W3, default 1)
+	AsciiString m_remasterD3D11PixelHistory;	///< -d3d11PixelHistory x,y: d3d11native testing aid (G53), that pixel's history through a settled frame into the -d3d8trace log
 
 	// the trailing '\' is included!
   const AsciiString &getPath_UserData() const { return m_userDataDir; }

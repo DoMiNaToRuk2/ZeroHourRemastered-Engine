@@ -164,6 +164,7 @@ public:
 	ID3D11DeviceContext* Context() const { return m_context; }
 	const GpuFormatCaps& FormatCaps() const { return m_formatCaps; }
 	ResourceStats& Stats() { return m_stats; }
+	TexCpuStats& TexStats() { return m_texStats; }	///< Phase 6 prerequisites 1-2 (G56: the device's last member)
 	unsigned long long PresentCount() const { return m_presents; }
 	Profiler& Profile() { return m_profile; }
 	/// Device loss: incremented each time a new D3D11 device replaces a lost one; resources rebuild their D3D11 copies
@@ -760,6 +761,8 @@ private:
 	ID3D11ShaderResourceView* m_phSceneSRV = nullptr;
 	float m_bbClearColor[4] = {};
 	unsigned long long m_bbClearSignature = 0;
+	// Phase 6 prerequisites 1-2: the textures' CPU copies. G56 (W3a): the last member, so nothing before it moves.
+	TexCpuStats m_texStats;
 };
 
 } // namespace d3d8on11

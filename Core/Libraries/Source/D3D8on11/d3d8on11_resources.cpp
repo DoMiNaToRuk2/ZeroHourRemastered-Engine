@@ -141,8 +141,8 @@ void GpuTexture::CountCpu(int sign)
 {
 	if (!m_device || m_cpuBytes == 0 || m_cpuCounted == (sign > 0))
 		return;
-	ResourceStats& stats = m_device->Stats();
-	TexCpuMemory& t = stats.TexCpu();
+	TexCpuStats& stats = m_device->TexStats();
+	TexCpuMemory& t = stats.texCpu;
 	if (sign > 0)
 	{
 		t.poolBytes[m_cpuPool] += m_cpuBytes;
@@ -151,9 +151,9 @@ void GpuTexture::CountCpu(int sign)
 		{
 			t.bytes[m_cpuFormat][m_cpuSize] += m_cpuBytes;
 			++t.count[m_cpuFormat][m_cpuSize];
-			if (t.poolBytes[0] > stats.TexCpuPeak().poolBytes[0])
+			if (t.poolBytes[0] > stats.texCpuPeak.poolBytes[0])
 			{
-				stats.TexCpuPeak() = t;
+				stats.texCpuPeak = t;
 				stats.texCpuPeakPresent = m_device->PresentCount();
 			}
 		}
@@ -177,7 +177,7 @@ void GpuTexture::Destroy()
 	CountCpu(-1);
 	if (m_cpuDropped && m_device)
 	{
-		m_device->Stats().texCpuDroppedNow -= m_cpuBytes;
+		m_device->TexStats().texCpuDroppedNow -= m_cpuBytes;
 		m_cpuDropped = false;
 	}
 	for (Surface8* s : m_surfaces)
@@ -220,7 +220,7 @@ bool GpuTexture::EnsureGpu()
 		// Phase 6 prerequisite 2: the CPU copy was dropped and the D3D11 copy went with the lost device. The game reloads its
 		// textures from their files after a Reset (DX8Wrapper::Reset_Device invalidates every texture of the asset manager),
 		// so this texture should not be drawn again; if it is, it is drawn from an empty copy.
-		++m_device->Stats().texCpuLost;
+		++m_device->TexStats().texCpuLost;
 		LogOnce("texcpu.lost", "a texture whose CPU copy was dropped was used after a device loss without being reloaded; it is drawn empty (counted in the release summary)");
 	}
 
@@ -291,7 +291,7 @@ bool GpuTexture::AllowDropCpu()
 	if (!m_dropWanted)
 	{
 		m_dropWanted = true;
-		++m_device->Stats().texCpuMarked;
+		++m_device->TexStats().texCpuMarked;
 	}
 	// The D3D11 copy is made now rather than at the first draw: the game loads (preloads) far more textures than it draws
 	// (a Tournament Desert replay: about 650 textures with a CPU copy, about 155 D3D11 copies made by draws), and a texture
@@ -316,7 +316,7 @@ void GpuTexture::MaybeDropCpu()
 		std::vector<unsigned char>().swap(s->m_bits);
 	CountCpu(-1);
 	m_cpuDropped = true;
-	ResourceStats& stats = m_device->Stats();
+	TexCpuStats& stats = m_device->TexStats();
 	++stats.texCpuDrops;
 	stats.texCpuDroppedBytes += m_cpuBytes;
 	stats.texCpuDroppedNow += m_cpuBytes;
@@ -330,7 +330,7 @@ void GpuTexture::RestoreCpu()
 		return;
 	LARGE_INTEGER t0, t1;
 	QueryPerformanceCounter(&t0);
-	ResourceStats& stats = m_device->Stats();
+	TexCpuStats& stats = m_device->TexStats();
 	for (Surface8* s : m_surfaces)
 		s->m_bits.assign(s->m_desc.Size, 0);
 	m_cpuDropped = false;

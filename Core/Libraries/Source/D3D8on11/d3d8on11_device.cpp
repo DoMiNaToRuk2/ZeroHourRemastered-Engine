@@ -651,9 +651,9 @@ static void AppendMB(std::string& out, const char* label, unsigned long long byt
 
 void NativeDevice8::NoteTextureMemory(bool log)
 {
-	const ResourceStats& s = m_stats;
-	const TexCpuMemory& now = s.TexCpu();
-	const TexCpuMemory& peak = s.TexCpuPeak();
+	const TexCpuStats& s = m_texStats;
+	const TexCpuMemory& now = s.texCpu;
+	const TexCpuMemory& peak = s.texCpuPeak;
 	char buf[1024];
 	snprintf(buf, sizeof(buf), "managed %.1f MB in %llu textures (peak %.1f MB in %llu textures at present %llu), default (dynamic) %.1f MB in %llu, "
 		"system memory %.1f MB in %llu; dropped (IRemasterD3D11Ext::DropTextureCpuCopy): %llu textures marked, %llu copies dropped (%.1f MB), "
@@ -1338,8 +1338,8 @@ void NativeDevice8::WriteProfile()
 	fprintf(f, ",%.3f,%llu,%.3f,%llu,%llu,%llu,%llu,%llu,%llu,%llu", m_profile.gpuMs, m_profile.gpuFrames, m_profile.gpuMaxMs, m_profile.gpuDisjoint,
 		m_profile.vsInvocations, m_profile.gsInvocations, m_profile.psInvocations, m_profile.iaPrimitives, m_profile.rasterPrimitives,
 		m_profile.vsMatrixUploads);
-	fprintf(f, ",%llu,%llu,%llu,%llu,%llu,%llu,%llu\r\n", m_stats.TexCpu().poolBytes[0], m_stats.TexCpu().poolBytes[1], m_stats.TexCpu().poolBytes[2],
-		m_stats.TexCpuPeak().poolBytes[0], m_stats.texCpuDroppedNow, m_stats.texCpuDrops, m_stats.texCpuReadbacks);
+	fprintf(f, ",%llu,%llu,%llu,%llu,%llu,%llu,%llu\r\n", m_texStats.texCpu.poolBytes[0], m_texStats.texCpu.poolBytes[1], m_texStats.texCpu.poolBytes[2],
+		m_texStats.texCpuPeak.poolBytes[0], m_texStats.texCpuDroppedNow, m_texStats.texCpuDrops, m_texStats.texCpuReadbacks);
 	fflush(f);
 
 	// M10b (G45): frames that took 8 ms or more from present to present, with the D3D8on11 sections inside them

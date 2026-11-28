@@ -35,7 +35,6 @@
 #include <dxgi1_5.h>
 
 #include <map>
-#include <memory>
 #include <string>
 #include <vector>
 
@@ -124,12 +123,28 @@ const char* TexCpuFormatSlotName(unsigned slot);
 unsigned TexCpuSizeSlot(UINT width, UINT height);
 const char* TexCpuSizeSlotName(unsigned slot);
 
-/// Counters reported when the device is released and by -d3d8on11SelfTest
-struct TexCpuTables
+/// Phase 6 prerequisites 1 and 2: the textures' CPU copies (NativeDevice8::TexStats). G56 (W3a): kept apart from
+/// ResourceStats, as the device's last member, so ResourceStats and every device member before it keep their M10 layout
+/// (the two 2 KB tables inside ResourceStats had moved the draw path's members by 4.2 KB).
+struct TexCpuStats
 {
-	TexCpuMemory now;	///< the textures' CPU copies now
-	TexCpuMemory peak;	///< as they were when the managed pool's copies were largest
+	TexCpuMemory texCpu;	///< the textures' CPU copies now
+	TexCpuMemory texCpuPeak;	///< as they were when the managed pool's copies were largest
+	unsigned long long texCpuPeakPresent = 0;	///< the present count when texCpuPeak was taken
+	// Phase 6 prerequisite 2: CPU copies dropped once the D3D11 copy existed (IRemasterD3D11Ext::DropTextureCpuCopy)
+	unsigned long long texCpuMarked = 0;	///< textures the game said it can reload (DropTextureCpuCopy calls accepted)
+	unsigned long long texCpuDrops = 0;	///< CPU copies freed
+	unsigned long long texCpuDroppedBytes = 0;	///< their bytes (cumulative)
+	unsigned long long texCpuDroppedNow = 0;	///< bytes of the copies dropped and not read back, of textures still alive
+	unsigned long long texCpuDroppedPeak = 0;	///< the largest texCpuDroppedNow
+	unsigned long long texCpuReadbacks = 0;	///< dropped copies read back from the D3D11 copy (a later LockRect, CopyRects, UpdateTexture)
+	unsigned long long texCpuReadbackBytes = 0;
+	unsigned long long texCpuReadbackTicks = 0;	///< QueryPerformanceCounter ticks spent in the read-backs
+	unsigned long long texCpuReadbackMaxTicks = 0;	///< the longest one
+	unsigned long long texCpuLost = 0;	///< dropped textures used after a device loss without the game reloading them (zeros)
 };
+
+/// Counters reported when the device is released and by -d3d8on11SelfTest
 struct ResourceStats
 {
 	unsigned long long texturesCreated = 0;
@@ -147,27 +162,6 @@ struct ResourceStats
 	unsigned long long bufferUploadsByMode[4] = {};
 	unsigned long long texturesRebuilt = 0;	///< D3D11 textures made again after a device loss
 	unsigned long long buffersRebuilt = 0;	///< D3D11 buffers made again after a device loss
-
-	// Phase 6 prerequisite 1: textures' CPU copies now and at the managed pool's peak. G56 (W3a): the two 2 KB tables
-	// live on the heap and the Phase 6 counters come after the M10 ones, so the device's hot members after m_stats keep
-	// their M10 offsets (within 16 bytes) instead of moving by 4.2 KB.
-	std::unique_ptr<TexCpuTables> texCpuTables = std::unique_ptr<TexCpuTables>(new TexCpuTables());
-	TexCpuMemory& TexCpu() { return texCpuTables->now; }
-	TexCpuMemory& TexCpuPeak() { return texCpuTables->peak; }
-	const TexCpuMemory& TexCpu() const { return texCpuTables->now; }
-	const TexCpuMemory& TexCpuPeak() const { return texCpuTables->peak; }
-	unsigned long long texCpuPeakPresent = 0;	///< the present count when texCpuPeak was taken
-	// Phase 6 prerequisite 2: CPU copies dropped once the D3D11 copy existed (IRemasterD3D11Ext::DropTextureCpuCopy)
-	unsigned long long texCpuMarked = 0;	///< textures the game said it can reload (DropTextureCpuCopy calls accepted)
-	unsigned long long texCpuDrops = 0;	///< CPU copies freed
-	unsigned long long texCpuDroppedBytes = 0;	///< their bytes (cumulative)
-	unsigned long long texCpuDroppedNow = 0;	///< bytes of the copies dropped and not read back, of textures still alive
-	unsigned long long texCpuDroppedPeak = 0;	///< the largest texCpuDroppedNow
-	unsigned long long texCpuReadbacks = 0;	///< dropped copies read back from the D3D11 copy (a later LockRect, CopyRects, UpdateTexture)
-	unsigned long long texCpuReadbackBytes = 0;
-	unsigned long long texCpuReadbackTicks = 0;	///< QueryPerformanceCounter ticks spent in the read-backs
-	unsigned long long texCpuReadbackMaxTicks = 0;	///< the longest one
-	unsigned long long texCpuLost = 0;	///< dropped textures used after a device loss without the game reloading them (zeros)
 };
 
 // ---------------------------------------------------------------------------------------------------
