@@ -246,6 +246,11 @@ private:
 	/// A D3D8 read of the back buffer while WORLD is drawn into the world target: the back buffer gets the world target's
 	/// 8-bit picture first (SingleSampled calls it).
 	void SyncBackBufferFromWorld();
+	/// W3b: inside WORLD with the 8-bit twin (exposure 1, samples one by one) a read of the back buffer reads the twin: the
+	/// texture to read (counted as a converted read), else null (then SyncBackBufferFromWorld applies).
+	ID3D11Texture2D* WorldTwinForRead();
+	/// W3b: at WORLD's end the twin and the back buffer change places (textures and views; the D3D8 back buffer's texture).
+	void SwapBackBufferWithTwin();
 	/// A D3D8 write into the back buffer while WORLD is drawn into the world target: before (the rest of the back buffer is
 	/// the world's picture) and after it (the written rectangle goes into the world target).
 	void BeforeBackBufferWrite();
@@ -266,6 +271,7 @@ private:
 	void PixelHistoryInit();	///< reads the switch (CreateDevice)
 	bool PixelHistoryEnsure();	///< false (logged once) when an object cannot be created
 	void PixelHistoryRelease();	///< size-dependent and device objects (ReleaseSizeDependent)
+	void PixelHistorySceneChanged();	///< W3b: the back buffer's texture changed (the twin's swap): its view is made again
 	void PixelHistoryProbe();	///< copies the pixel's samples of the bound colour target, labelled with m_phPending
 	void PixelHistoryEvent(const char* label);	///< probe, then label becomes the pending event
 	void PixelHistoryDraw(D3DPRIMITIVETYPE type, UINT primitiveCount);	///< probe, then this draw (its states) is the pending event
@@ -763,6 +769,10 @@ private:
 	unsigned long long m_bbClearSignature = 0;
 	// Phase 6 prerequisites 1-2: the textures' CPU copies. G56 (W3a): the last member, so nothing before it moves.
 	TexCpuStats m_texStats;
+	// W3b: the 8-bit twin's reads and swaps (after the last member of W3a, so nothing before them moves)
+	unsigned long long m_worldTwinReads = 0;
+	unsigned long long m_worldSwaps = 0;
+	unsigned long long m_coopCheckedPresent = ~0ull;	///< W3b: the present at which TestCooperativeLevel last asked GetDeviceRemovedReason
 };
 
 } // namespace d3d8on11

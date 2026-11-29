@@ -592,7 +592,19 @@ ID3D11Texture2D* NativeDevice8::SingleSampled(Surface8* s, UINT& subresource)
 		// W3: inside WORLD with a world target, the back buffer gets the world's 8-bit picture first (the one conversion
 		// blit every back-buffer read goes through: CopyRects, LockRect, the first GetFrontBuffer).
 		if (m_worldActive)
+		{
+			// W3b: the 8-bit twin is read itself (resolved like the back buffer), never through a copy into the back buffer
+			if (ID3D11Texture2D* twin = WorldTwinForRead())
+			{
+				if (m_sampleCount > 1)
+				{
+					m_context->ResolveSubresource(m_sceneResolved, 0, twin, 0, ResolveFormat());
+					return m_sceneResolved;
+				}
+				return twin;
+			}
 			SyncBackBufferFromWorld();
+		}
 		if (m_sampleCount > 1)
 		{
 			ResolveScene();

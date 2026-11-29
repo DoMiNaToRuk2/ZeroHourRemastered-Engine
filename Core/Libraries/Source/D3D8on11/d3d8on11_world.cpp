@@ -110,7 +110,9 @@ BOOL NativeDevice8::GetWorldInfo(RemasterWorldInfo* info)
 	const bool separate = m_worldColor && (m_worldActive || m_worldSettings.target != REMASTER_WORLD_TARGET_BACKBUFFER);
 	info->target = separate ? m_worldTargetInUse : REMASTER_WORLD_TARGET_BACKBUFFER;
 	info->active = m_worldActive ? TRUE : FALSE;
-	info->color = separate ? m_worldSRV : nullptr;
+	// W3b: the 8-bit twin changes places with the back buffer when WORLD ends, so outside WORLD the world's picture is the
+	// back buffer's (m_sceneColorSRV); inside WORLD it is the twin's.
+	info->color = separate ? ((m_worldTwin && !m_worldActive && m_sceneColorSRV) ? m_sceneColorSRV : m_worldSRV) : nullptr;
 	info->format = separate ? (UINT)m_worldFormat : 0;
 	info->width = m_pp.BackBufferWidth;
 	info->height = m_pp.BackBufferHeight;
@@ -372,7 +374,7 @@ void NativeDevice8::EndWorldTarget(const char* why)
 		const UINT mode = range ? WORLD_BLIT_RANGE : WORLD_BLIT_TONEMAP;
 		const bool average = !range && WorldAverages();
 		if (WorldCopiesExactly(mode, average))
-			WorldCopy(m_sceneColor, m_worldColor);
+			SwapBackBufferWithTwin();	// W3b: no copy; the twin, drawn into like the back buffer, becomes the back buffer
 		else
 			WorldBlit(m_worldSRV, m_sceneRTV, mode, nullptr, average);
 		++m_worldBlitWrites;
@@ -408,6 +410,43 @@ void NativeDevice8::SyncBackBufferFromWorld()
 	NotePassEvent("world-read");
 	LogOnce("world.read", "world target: the back buffer was read inside the World pass (present %llu); it got the world target's 8-bit picture first",
 		m_presents);
+}
+
+// W3b (docs\DX11_DESIGN.md section 0.47): with MSAA, NVIDIA's resolve of a target written by CopyResource can differ by one
+// level from the resolve of the same samples drawn into the target (the gamma-correct resolve of a pixel whose samples
+// are bit for bit the same: lake x 452 y 512, samples 21/33/21/21, resolves to 24 drawn and to 25 copied). So the twin is
+// never copied back and never read through the back buffer: a read inside WORLD resolves (or, without MSAA, copies from)
+// the twin itself, and at WORLD's end the twin and the back buffer change places (the textures, their views and the D3D8
+// back buffer's external texture), so the rest of the frame is drawn into, and Present resolves, the texture the world
+// was drawn into, exactly as the default draws and resolves its back buffer.
+ID3D11Texture2D* NativeDevice8::WorldTwinForRead()
+{
+	if (!m_worldActive || m_lost || !m_context || !WorldCopiesExactly(WORLD_BLIT_COPY, WorldAverages()))
+		return nullptr;
+	++m_worldBackBufferReads;
+	++m_worldTwinReads;
+	NotePassEvent("world-read");
+	LogOnce("world.read", "world target: the back buffer was read inside the World pass (present %llu); it was read from the 8-bit twin",
+		m_presents);
+	return m_worldColor;
+}
+
+void NativeDevice8::SwapBackBufferWithTwin()
+{
+	ID3D11Texture2D* color = m_sceneColor;
+	ID3D11RenderTargetView* rtv = m_sceneRTV;
+	ID3D11ShaderResourceView* srv = m_sceneColorSRV;
+	m_sceneColor = m_worldColor;
+	m_sceneRTV = m_worldRTV;
+	m_sceneColorSRV = m_worldSRV;
+	m_worldColor = color;
+	m_worldRTV = rtv;
+	m_worldSRV = srv;
+	m_backBuffer->SetExternal(m_sceneColor, m_sceneRTV, nullptr, m_sampleCount);
+	if (m_sampleCount <= 1)
+		SafeRelease(m_gammaSourceSRV);	// a view of the frame Present copies (the back buffer itself without MSAA): made again
+	PixelHistorySceneChanged();	// testing aid -d3d11PixelHistory: its view of the back buffer
+	++m_worldSwaps;
 }
 
 void NativeDevice8::BeforeBackBufferWrite()
@@ -465,13 +504,13 @@ void NativeDevice8::LogWorldTargetSummary()
 {
 	if (m_worldSettings.target == REMASTER_WORLD_TARGET_BACKBUFFER && !m_worldPasses)
 		return;
-	char buf[640];
+	char buf[768];
 	snprintf(buf, sizeof(buf), "%s, exposure %g: %llu World passes drawn into it (%llu began with a clear of the world target, the others with a copy "
-		"of the back buffer), %llu back-buffer reads and %llu writes converted, %llu hdr debug views, %llu exact copies (8-bit twin); "
-		"skipped: %llu World passes begun on another target, %llu not ready; %llu ended early",
+		"of the back buffer), %llu back-buffer reads and %llu writes converted, %llu hdr debug views, %llu exact copies, %llu reads from and %llu swaps "
+		"with the back buffer (8-bit twin); skipped: %llu World passes begun on another target, %llu not ready; %llu ended early",
 		s_targetNames[m_worldSettings.target < (UINT)REMASTER_WORLD_TARGET_COUNT ? m_worldSettings.target : 0], m_worldSettings.exposure,
-		m_worldPasses, m_worldClearedBegins, m_worldBackBufferReads, m_worldBackBufferWrites, m_worldRangeViews, m_worldExactCopies, m_worldSkipNotBackBuffer,
-		m_worldSkipNotReady, m_worldEndedEarly);
+		m_worldPasses, m_worldClearedBegins, m_worldBackBufferReads, m_worldBackBufferWrites, m_worldRangeViews, m_worldExactCopies, m_worldTwinReads,
+		m_worldSwaps, m_worldSkipNotBackBuffer, m_worldSkipNotReady, m_worldEndedEarly);
 	Log("D3D8on11: world target: %s", buf);
 	TraceNote("device", "worldtarget", buf);
 }

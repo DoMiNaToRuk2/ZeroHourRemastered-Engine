@@ -140,6 +140,30 @@ bool NativeDevice8::PixelHistoryEnsure()
 	return true;
 }
 
+void NativeDevice8::PixelHistorySceneChanged()
+{
+	if (!m_phSceneSRV)
+		return;
+	SafeRelease(m_phSceneSRV);
+	D3D11_SHADER_RESOURCE_VIEW_DESC sd = {};
+	sd.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+	if (m_sampleCount > 1)
+	{
+		sd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2DMS;
+	}
+	else
+	{
+		sd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+		sd.Texture2D.MipLevels = 1;
+	}
+	if (!m_sceneColor || FAILED(m_device->CreateShaderResourceView(m_sceneColor, &sd, &m_phSceneSRV)))
+	{
+		Log("D3D8on11: pixel history: the back buffer's view could not be made again; off");
+		PixelHistoryRelease();
+		m_phFailed = true;
+	}
+}
+
 void NativeDevice8::PixelHistoryRelease()
 {
 	SafeRelease(m_phVS);
