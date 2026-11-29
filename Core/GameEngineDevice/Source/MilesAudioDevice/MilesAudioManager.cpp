@@ -97,6 +97,11 @@ MilesAudioManager::MilesAudioManager() :
 	m_prefSpeaker(AsciiString::TheEmptyString)
 {
 	m_audioCache = NEW AudioFileCache;
+	// 0 Hour Remastered (W3b): nothing given to the listener yet
+	m_lastListenerOrientationValid = false;
+	m_lastListenerPositionValid = false;
+	for (int i = 0; i < 3; ++i)
+		m_lastListenerOrientation[i] = m_lastListenerPosition[i] = 0.0f;
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -765,6 +770,7 @@ void MilesAudioManager::playAudioEvent( AudioRequest* req )
 
 				if (sample3D) {
 					newPlaying->m_file = playSample3D(event, sample3D);
+					newPlaying->m_last3DPositionValid = false;	// 0 Hour Remastered (W3b): playSample3D gave Miles the position
 				}
 
 				if( !newPlaying->m_file )
@@ -1553,6 +1559,7 @@ void MilesAudioManager::notifyOfAudioCompletion( UnsignedInt handle, UnsignedInt
 		if (playing->m_audioEventRTS->getNextPlayPortion() != PP_Done) {
 			closeFile(playing->m_file);	// close it so as not to leak it.
 			playing->m_file = playSample3D(playing->m_audioEventRTS.Peek(), playing->m_3DSample);
+			playing->m_last3DPositionValid = false;	// 0 Hour Remastered (W3b): playSample3D gave Miles the position
 
 			// If we don't have a file now, then we should drop to the stopped status so that
 			// We correctly close this handle.
@@ -1771,6 +1778,8 @@ void MilesAudioManager::unselectProvider()
 	}
 	AIL_close_3D_listener(m_listener);
 	m_listener = nullptr;
+	m_lastListenerOrientationValid = false;	// 0 Hour Remastered (W3b)
+	m_lastListenerPositionValid = false;
 
 	AIL_close_3D_provider(m_provider3D[m_selectedProvider].id);
 	m_lastProvider = m_selectedProvider;
@@ -2338,7 +2347,15 @@ void MilesAudioManager::processPlayingList()
 					Real y = pos->y;
 					Real z = pos->z;
 					DEBUG_ASSERTCRASH(playing->m_3DSample, ("3D Sample is not expected to be null"));
-					AIL_set_3D_position( playing->m_3DSample, x, y, z );
+					// 0 Hour Remastered (W3b): Miles is given the position only when it is not the one it has (bit for bit),
+					// so Miles' state is the same as when it is given every frame, without its mutex every frame.
+					const Real p[3] = { x, y, z };
+					if (!playing->m_last3DPositionValid || memcmp(p, playing->m_last3DPosition, sizeof(p)) != 0)
+					{
+						AIL_set_3D_position( playing->m_3DSample, x, y, z );
+						memcpy(playing->m_last3DPosition, p, sizeof(p));
+						playing->m_last3DPositionValid = true;
+					}
 				}
 			}
 		}
@@ -2601,12 +2618,26 @@ void MilesAudioManager::closeAnySamplesUsingFile( const void *fileToClose )
 void MilesAudioManager::setDeviceListenerPosition()
 {
 	if (m_listener) {
-		AIL_set_3D_orientation(m_listener, m_listenerOrientation.x, m_listenerOrientation.y, m_listenerOrientation.z, 0, 0, -1);
+		// 0 Hour Remastered (W3b): each value is given to Miles only when it is not the one Miles has (bit for bit), so Miles'
+		// state is the same as when both are given every frame, without taking Miles' mutex twice a frame.
+		const Real o[3] = { m_listenerOrientation.x, m_listenerOrientation.y, m_listenerOrientation.z };
+		if (!m_lastListenerOrientationValid || memcmp(o, m_lastListenerOrientation, sizeof(o)) != 0)
+		{
+			AIL_set_3D_orientation(m_listener, m_listenerOrientation.x, m_listenerOrientation.y, m_listenerOrientation.z, 0, 0, -1);
+			memcpy(m_lastListenerOrientation, o, sizeof(o));
+			m_lastListenerOrientationValid = true;
+		}
 
 		Real x = m_listenerPosition.x;
 		Real y = m_listenerPosition.y;
 		Real z = m_listenerPosition.z;
-		AIL_set_3D_position( m_listener, x, y, z );
+		const Real p[3] = { x, y, z };
+		if (!m_lastListenerPositionValid || memcmp(p, m_lastListenerPosition, sizeof(p)) != 0)
+		{
+			AIL_set_3D_position( m_listener, x, y, z );
+			memcpy(m_lastListenerPosition, p, sizeof(p));
+			m_lastListenerPositionValid = true;
+		}
 	}
 }
 
@@ -2722,6 +2753,7 @@ Bool MilesAudioManager::startNextLoop( PlayingAudio *playing )
 
 		if (playing->m_type == PAT_3DSample) {
 			playing->m_file = playSample3D(playing->m_audioEventRTS.Peek(), playing->m_3DSample);
+			playing->m_last3DPositionValid = false;	// 0 Hour Remastered (W3b): playSample3D gave Miles the position
 		} else {
 			playing->m_file = playSample(playing->m_audioEventRTS.Peek(), playing->m_sample);
 		}
@@ -2827,6 +2859,8 @@ void MilesAudioManager::createListener()
 	}
 
 	m_listener = AIL_open_3D_listener(m_provider3D[m_selectedProvider].id);
+	m_lastListenerOrientationValid = false;	// 0 Hour Remastered (W3b): a new listener has nothing given yet
+	m_lastListenerPositionValid = false;
 	// initial listener position will be (0, 0, 0)
 }
 

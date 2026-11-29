@@ -70,6 +70,10 @@ struct PlayingAudio
 	Bool m_fade;
 	volatile Bool m_rerequestOnNextUpdate;
 	volatile Bool m_requestStop; // Let the audio finish but stop looping if it is looping
+	// 0 Hour Remastered (W3b): the position last given to Miles for this 3D sample (AIL_set_3D_position), so an unchanged
+	// position is not given again every frame (each Miles call takes Miles' mutex, two system calls). Main thread only.
+	Real m_last3DPosition[3];
+	Bool m_last3DPositionValid;
 
 	PlayingAudio()
 		: m_sample(nullptr)
@@ -81,7 +85,10 @@ struct PlayingAudio
 		, m_fade(false)
 		, m_rerequestOnNextUpdate(false)
 		, m_requestStop(false)
-	{}
+		, m_last3DPositionValid(false)
+	{
+		m_last3DPosition[0] = m_last3DPosition[1] = m_last3DPosition[2] = 0.0f;
+	}
 
 	Bool isPlaying() const
 	{
@@ -307,6 +314,11 @@ class MilesAudioManager : public AudioManager
 
 		HDIGDRIVER m_digitalHandle;
 		H3DPOBJECT m_listener;
+		// 0 Hour Remastered (W3b): the listener orientation and position last given to Miles (see setDeviceListenerPosition)
+		Real m_lastListenerOrientation[3];
+		Real m_lastListenerPosition[3];
+		Bool m_lastListenerOrientationValid;
+		Bool m_lastListenerPositionValid;
 		HPROVIDER m_delayFilter;
 
 		// This is a list of all handles that are forcibly played. They always play as UI sounds.
