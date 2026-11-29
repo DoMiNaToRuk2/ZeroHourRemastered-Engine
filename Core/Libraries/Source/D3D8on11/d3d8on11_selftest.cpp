@@ -760,6 +760,7 @@ private:
 	void TestSceneDepth(IRemasterD3D11Ext* ext);	///< W2: RequestSceneDepth / GetSceneDepth (ext.scenedepth* lines)
 	void TestWorldTarget(IRemasterD3D11Ext* ext);	///< W3: SetWorldSettings / GetWorldInfo and the back-buffer readers (rt_world.* lines)
 	void TestTextureDrop(IRemasterD3D11Ext* ext);	///< Phase 6 prerequisite 2: DropTextureCpuCopy (ext.texdrop* lines)
+	void TestPostAA(IRemasterD3D11Ext* ext);	///< F1: SetPostSettings.postAA / WorldSceneDone (ext.postaa* lines)
 
 	IDirect3DDevice8* m_dev;
 	IDirect3D8* m_d3d = nullptr;
@@ -1350,6 +1351,7 @@ void SelfTest::TestExtension()
 	TestSceneDepth(ext);
 	TestWorldTarget(ext);
 	TestTextureDrop(ext);
+	TestPostAA(ext);
 }
 
 // W2: draws one frame's World + Opaque into the back buffer and its automatic depth buffer: quad A at view-space depth zA
@@ -2069,6 +2071,231 @@ void SelfTest::TestWorldTarget(IRemasterD3D11Ext* ext)
 		else
 			m_report.Fail("rt_world.msaa_edge", buf);
 	}
+}
+
+// F1: one frame drawn into the back buffer with post-process anti-aliasing postAA, the top-left 128 x 64 read back:
+//   inside World, the scene: the clear colour, a bright triangle with a steep slanted edge (x 31..39, y 2..30), a flat quad
+//     (x 4..28, y 4..28), a one-pixel line (x 44..60, y 20) and a quad with a shallow slanted top edge (x 2..62, from y 40 at
+//     the left to y 46 at the right, down to y 62): its staircase is what post-AA smooths;
+//   then WorldSceneDone (if sceneDone), then still inside World an "overlay" quad (x 70..100, y 4..14; the game's health
+//   bars and floating text are drawn here), and after World a "UI" quad with a one-pixel frame (x 70..110, y 30..60).
+static bool DrawPostScene(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, UINT postAA, bool sceneDone, std::vector<DWORD>& out, std::string& error)
+{
+	IDirect3DSurface8* bb = nullptr;
+	IDirect3DSurface8* ds = nullptr;
+	IDirect3DSurface8* image = nullptr;
+	bool ok = false;
+	do
+	{
+		if (FAILED(dev->GetBackBuffer(0, D3DBACKBUFFER_TYPE_MONO, &bb)))
+		{
+			error = "GetBackBuffer failed";
+			break;
+		}
+		if (FAILED(dev->GetDepthStencilSurface(&ds)))
+			ds = nullptr;
+		D3DSURFACE_DESC bd;
+		bb->GetDesc(&bd);
+		if (bd.Width < 128 || bd.Height < 64)
+		{
+			error = "the back buffer is smaller than 128 x 64";
+			break;
+		}
+		if (FAILED(dev->CreateImageSurface(128, 64, bd.Format, &image)))
+		{
+			error = "creating the image surface failed";
+			break;
+		}
+		RemasterPostSettings ps = {};
+		ps.size = sizeof(ps);
+		ps.postAA = postAA;
+		if (!ext->SetPostSettings(&ps))
+		{
+			error = "SetPostSettings refused";
+			break;
+		}
+		dev->SetRenderTarget(bb, ds);
+		const D3DVIEWPORT8 vp = { 0, 0, bd.Width, bd.Height, 0.0f, 1.0f };
+		dev->SetViewport(&vp);
+		const DWORD rs[][2] =
+		{
+			{ D3DRS_LIGHTING, FALSE }, { D3DRS_ZENABLE, FALSE }, { D3DRS_ZWRITEENABLE, FALSE }, { D3DRS_ALPHABLENDENABLE, FALSE },
+			{ D3DRS_ALPHATESTENABLE, FALSE }, { D3DRS_CULLMODE, D3DCULL_NONE }, { D3DRS_FOGENABLE, FALSE }, { D3DRS_STENCILENABLE, FALSE },
+			{ D3DRS_SPECULARENABLE, FALSE }, { D3DRS_DITHERENABLE, FALSE }, { D3DRS_COLORWRITEENABLE, 0xF }, { D3DRS_FILLMODE, D3DFILL_SOLID },
+			{ D3DRS_SHADEMODE, D3DSHADE_GOURAUD }, { D3DRS_CLIPPING, TRUE }, { D3DRS_WRAP0, 0 }, { D3DRS_CLIPPLANEENABLE, 0 }, { D3DRS_ZBIAS, 0 },
+			{ D3DRS_POINTSPRITEENABLE, FALSE },
+		};
+		for (const auto& s : rs)
+			dev->SetRenderState((D3DRENDERSTATETYPE)s[0], s[1]);
+		dev->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
+		dev->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_DIFFUSE);
+		dev->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
+		dev->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_DIFFUSE);
+		dev->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE);
+		dev->SetTextureStageState(1, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
+		dev->SetTexture(0, nullptr);
+		dev->SetPixelShader(0);
+		dev->SetVertexShader(D3DFVF_XYZRHW | D3DFVF_DIFFUSE);
+		struct CV { float x, y, z, rhw; DWORD c; };
+		auto quad = [&](float x0, float y0, float x1, float y1, DWORD c)
+		{
+			const CV v[4] = { { x0 - 0.5f, y0 - 0.5f, 0.5f, 1.0f, c }, { x1 - 0.5f, y0 - 0.5f, 0.5f, 1.0f, c },
+				{ x0 - 0.5f, y1 - 0.5f, 0.5f, 1.0f, c }, { x1 - 0.5f, y1 - 0.5f, 0.5f, 1.0f, c } };
+			return SUCCEEDED(dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, v, sizeof(CV)));
+		};
+		bool drew = true;
+		dev->Clear(0, nullptr, D3DCLEAR_TARGET, 0xFF203040, 1.0f, 0);
+		dev->BeginScene();
+		ext->MarkPass(REMASTER_PASS_WORLD, TRUE);
+		{
+			const CV t[3] = { { 30.5f, 1.5f, 0.5f, 1.0f, 0xFFF0F0F0 }, { 38.5f, 1.5f, 0.5f, 1.0f, 0xFFF0F0F0 }, { 30.5f, 29.5f, 0.5f, 1.0f, 0xFFF0F0F0 } };
+			drew &= SUCCEEDED(dev->DrawPrimitiveUP(D3DPT_TRIANGLELIST, 1, t, sizeof(CV)));
+		}
+		drew &= quad(4, 4, 28, 28, 0xFF806040);
+		drew &= quad(44, 20, 60, 21, 0xFFF0E0A0);
+		{
+			const CV s[4] = { { 1.5f, 39.5f, 0.5f, 1.0f, 0xFFE8C060 }, { 61.5f, 45.5f, 0.5f, 1.0f, 0xFFE8C060 },
+				{ 1.5f, 61.5f, 0.5f, 1.0f, 0xFFE8C060 }, { 61.5f, 61.5f, 0.5f, 1.0f, 0xFFE8C060 } };
+			drew &= SUCCEEDED(dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, s, sizeof(CV)));
+		}
+		if (sceneDone)
+			ext->WorldSceneDone();
+		drew &= quad(70, 4, 100, 14, 0xFF20E040);
+		ext->MarkPass(REMASTER_PASS_WORLD, FALSE);
+		drew &= quad(70, 30, 110, 60, 0xFFE0E0E0);
+		drew &= quad(71, 31, 109, 59, 0xFF101010);
+		drew &= quad(74, 40, 106, 41, 0xFFFFFFFF);
+		dev->EndScene();
+		const RECT cap = { 0, 0, 128, 64 };
+		const POINT p0 = { 0, 0 };
+		const bool read = SUCCEEDED(dev->CopyRects(bb, &cap, 1, image, &p0));
+		if (!drew || !read)
+		{
+			error = !drew ? "a draw failed" : "the CopyRects of the back buffer failed";
+			break;
+		}
+		ok = ReadImage(image, 128, 64, out);
+		if (!ok)
+			error = "LockRect of the image surface failed";
+	} while (false);
+	RemasterPostSettings off = {};
+	off.size = sizeof(off);
+	ext->SetPostSettings(&off);
+	SafeRelease(image);
+	SafeRelease(ds);
+	SafeRelease(bb);
+	return ok;
+}
+
+void SelfTest::TestPostAA(IRemasterD3D11Ext* ext)
+{
+	char buf[768];
+	RemasterPostSettings bad = {};
+	bad.size = sizeof(bad);
+	bad.postAA = REMASTER_POST_AA_COUNT;
+	const BOOL badMode = ext->SetPostSettings(&bad);
+	if (badMode)
+	{
+		m_report.Fail("ext.postaa.settings", "an unknown postAA was accepted");
+		RemasterPostSettings off = {};
+		off.size = sizeof(off);
+		ext->SetPostSettings(&off);
+	}
+	else
+	{
+		m_report.Line("ext.postaa.settings", "an unknown postAA is refused");
+	}
+
+	std::vector<DWORD> plain, off, fxaa, smaa;
+	std::string error;
+	bool ok = DrawPostScene(m_dev, ext, REMASTER_POST_AA_OFF, false, plain, error);
+	ok = ok && DrawPostScene(m_dev, ext, REMASTER_POST_AA_OFF, true, off, error);
+	ok = ok && DrawPostScene(m_dev, ext, REMASTER_POST_AA_FXAA, true, fxaa, error);
+	ok = ok && DrawPostScene(m_dev, ext, REMASTER_POST_AA_SMAA, true, smaa, error);
+	if (!ok)
+	{
+		m_report.Fail("ext.postaa", error);
+		return;
+	}
+	IDirect3DSurface8* bb = nullptr;
+	D3DSURFACE_DESC bd = {};
+	if (SUCCEEDED(m_dev->GetBackBuffer(0, D3DBACKBUFFER_TYPE_MONO, &bb)))
+	{
+		bb->GetDesc(&bd);
+		bb->Release();
+	}
+	const bool msaa = bd.MultiSampleType >= D3DMULTISAMPLE_2_SAMPLES;
+	const int samples = msaa ? (int)bd.MultiSampleType : 1;
+
+	// Off: WorldSceneDone changes nothing, and the case draws what it says.
+	{
+		DWORD maxDiff = 0;
+		const size_t n = CountDiff(plain, off, 128, std::vector<RECT>(), maxDiff);
+		auto px = [&](UINT x, UINT y) { return off[(size_t)y * 128 + x] & 0xFFFFFF; };
+		const bool drew = px(16, 16) == 0x806040 && px(31, 4) == 0xF0F0F0 && px(52, 20) == 0xF0E0A0 && px(30, 55) == 0xE8C060 && px(85, 9) == 0x20E040
+			&& px(90, 50) == 0x101010 && px(90, 40) == 0xFFFFFF && px(50, 30) == 0x203040;
+		snprintf(buf, sizeof(buf), "%s (%d sample(s): %u px differ from a frame without WorldSceneDone, max %lu; the case draws %s)", n == 0 && drew ? "identical" : "DIFFERENT",
+			samples, (unsigned)n, (unsigned long)maxDiff, drew ? "what it says" : "something else");
+		if (n || !drew)
+			m_report.Fail("ext.postaa.off", buf);
+		else
+			m_report.Line("ext.postaa.off", buf);
+	}
+
+	// FXAA and SMAA against off: no pixel of the overlay, the UI or the background around them (x >= 64) changes; every pixel
+	// that changes has a neighbour (3 x 3) of another colour in the picture without post-AA (no smearing of flat areas); the
+	// shallow edge's staircase is smoothed (without MSAA it must be: its pixels change).
+	auto check = [&](const char* key, const std::vector<DWORD>& img)
+	{
+		size_t changed = 0, changedUi = 0, changedFlat = 0, changedShallow = 0, changedLine = 0;
+		int maxDiff = 0, maxLine = 0;
+		for (UINT y = 0; y < 64; ++y)
+		{
+			for (UINT x = 0; x < 128; ++x)
+			{
+				const DWORD a = off[(size_t)y * 128 + x], b = img[(size_t)y * 128 + x];
+				if ((a & 0xFFFFFF) == (b & 0xFFFFFF))
+					continue;
+				++changed;
+				int worst = 0;
+				for (int s = 0; s < 24; s += 8)
+					worst = std::max<int>(worst, abs((int)((a >> s) & 0xFF) - (int)((b >> s) & 0xFF)));
+				maxDiff = std::max<int>(maxDiff, worst);
+				if (x >= 64)
+					++changedUi;
+				bool flat = true;
+				for (int dy = -1; dy <= 1 && flat; ++dy)
+				{
+					for (int dx = -1; dx <= 1 && flat; ++dx)
+					{
+						const int nx = (int)x + dx, ny = (int)y + dy;
+						if (nx < 0 || ny < 0 || nx >= 128 || ny >= 64)
+							continue;
+						flat = (off[(size_t)ny * 128 + nx] & 0xFFFFFF) == (a & 0xFFFFFF);
+					}
+				}
+				if (flat)
+					++changedFlat;
+				if (x >= 2 && x < 62 && y >= 38 && y < 48)
+					++changedShallow;
+				if (x >= 42 && x < 62 && y >= 18 && y < 23)
+				{
+					++changedLine;
+					maxLine = std::max<int>(maxLine, worst);
+				}
+			}
+		}
+		const bool pass = changedUi == 0 && changedFlat == 0 && (msaa || changedShallow > 0);
+		snprintf(buf, sizeof(buf), "%s (%d sample(s): %u px changed, max %d; overlay and UI region %u px; changed without a differing neighbour %u px; "
+			"the shallow edge %u px; the one-pixel line %u px, max %d)", pass ? "pass" : "FAIL", samples, (unsigned)changed, maxDiff, (unsigned)changedUi,
+			(unsigned)changedFlat, (unsigned)changedShallow, (unsigned)changedLine, maxLine);
+		if (pass)
+			m_report.Line(key, buf);
+		else
+			m_report.Fail(key, buf);
+	};
+	check("ext.postaa.fxaa", fxaa);
+	check("ext.postaa.smaa", smaa);
 }
 
 int SelfTest::Run(const char* reportFile)

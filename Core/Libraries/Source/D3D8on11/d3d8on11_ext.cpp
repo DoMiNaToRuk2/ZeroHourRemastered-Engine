@@ -168,11 +168,21 @@ BOOL NativeDevice8::SetPostSettings(const RemasterPostSettings* settings)
 {
 	if (!settings || settings->size != sizeof(RemasterPostSettings))
 		return FALSE;
+	if (settings->postAA >= (UINT)REMASTER_POST_AA_COUNT)
+	{
+		LogOnce("post.settings.invalid", "SetPostSettings: postAA %u refused (unknown); the settings are unchanged", settings->postAA);
+		return FALSE;
+	}
 	if (memcmp(settings, &m_postSettings, sizeof(RemasterPostSettings)) != 0)
 	{
-		// W1: stored only; no post-processing exists yet (F1 onwards), so nothing that is drawn changes.
-		Log("D3D8on11: post settings: postAA %u (stored; no post-processing pass exists yet)", settings->postAA);
+		// F1: applied from the next WorldSceneDone (d3d8on11_post.cpp); off gives the objects' memory back.
+		static const char* const names[REMASTER_POST_AA_COUNT] = { "off", "FXAA", "SMAA" };
+		Log("D3D8on11: post settings: post-process anti-aliasing %s (from the next WORLD pass)", names[settings->postAA]);
 		m_postSettings = *settings;
+		memset(m_postSettings.reserved, 0, sizeof(m_postSettings.reserved));
+		m_postFailed = false;	// try again with the new setting
+		if (m_postSettings.postAA == REMASTER_POST_AA_OFF)
+			ReleasePostChain();
 	}
 	return TRUE;
 }

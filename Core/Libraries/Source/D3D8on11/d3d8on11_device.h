@@ -215,6 +215,8 @@ public:
 	BOOL STDMETHODCALLTYPE GetWorldInfo(RemasterWorldInfo* info) override;
 	// Phase 6 prerequisite 2: IRemasterD3D11Ext version 4 (d3d8on11_resources.cpp)
 	BOOL STDMETHODCALLTYPE DropTextureCpuCopy(IDirect3DBaseTexture8* texture) override;
+	// F1: IRemasterD3D11Ext version 5, the post chain (d3d8on11_post.cpp)
+	void STDMETHODCALLTYPE WorldSceneDone() override;
 	// SelfTestAccess (W2)
 	bool ReadSceneDepth(std::vector<float>& linear, UINT& width, UINT& height, std::string& error) override;
 
@@ -263,10 +265,16 @@ private:
 	/// instead of copying the back buffer (the same values, one full-screen pass less).
 	unsigned long long BackBufferWriteSignature() const
 	{
-		return m_draws + m_gpuCopies + m_gpuWrites + m_nativeDraws + m_depthDebugDraws + m_worldBlitWrites + m_generation;
+		return m_draws + m_gpuCopies + m_gpuWrites + m_nativeDraws + m_depthDebugDraws + m_worldBlitWrites + m_generation + m_postWrites;
 	}
 	void NoteBackBufferClear(bool full, const float color[4]);	///< Clear of the back buffer itself (d3d8on11_targets.cpp)
 	void LogWorldTargetSummary();	///< device release
+	// F1: the post chain (d3d8on11_post.cpp). Nothing is made or run while m_postSettings.postAA is off.
+	bool EnsurePostObjects(UINT postAA);	///< false (logged once) when an object cannot be created
+	/// One full-screen pass of the post chain: the shader resources from slot 0 (count of them) into rtv
+	void PostPass(ID3D11PixelShader* ps, ID3D11ShaderResourceView* const* srvs, UINT count, ID3D11RenderTargetView* rtv);
+	void ReleasePostChain();	///< size-dependent and device objects (ReleaseSizeDependent)
+	void LogPostSummary();	///< device release
 	// Testing aid -d3d11PixelHistory x,y (G53, d3d8on11_pixelhistory.cpp): off unless m_phEnabled
 	void PixelHistoryInit();	///< reads the switch (CreateDevice)
 	bool PixelHistoryEnsure();	///< false (logged once) when an object cannot be created
@@ -773,6 +781,39 @@ private:
 	unsigned long long m_worldTwinReads = 0;
 	unsigned long long m_worldSwaps = 0;
 	unsigned long long m_coopCheckedPresent = ~0ull;	///< W3b: the present at which TestCooperativeLevel last asked GetDeviceRemovedReason
+	// F1: the post chain (d3d8on11_post.cpp; after the last member of W3b, so nothing before it moves). Nothing is made while
+	// m_postSettings.postAA is off; everything is released with the size-dependent objects and made again on first use.
+	unsigned long long m_postWrites = 0;	///< post chains that wrote the back buffer (or the twin); part of BackBufferWriteSignature
+	unsigned long long m_postWorldPass = ~0ull;	///< m_passBegins[WORLD] of the WORLD pass the chain last ran in (once per pass)
+	unsigned long long m_postRuns[REMASTER_POST_AA_COUNT] = {};	///< chains run, per mode
+	unsigned long long m_postSkipOutsideWorld = 0;	///< WorldSceneDone outside WORLD
+	unsigned long long m_postSkipRepeat = 0;	///< a second WorldSceneDone in the same WORLD pass (another view)
+	unsigned long long m_postSkipNotBackBuffer = 0;	///< the render target was a texture (a screen filter still drawing into it)
+	unsigned long long m_postSkipNotReady = 0;	///< lost, not ready, inside a native draw, or an object failed
+	unsigned long long m_postSkipHdr = 0;	///< the HDR world target was in use (F3)
+	bool m_postFailed = false;	///< an object could not be created: the chain is off until the next Reset (logged once)
+	bool m_postLoggedFirst = false;
+	ID3D11VertexShader* m_postVS = nullptr;
+	ID3D11PixelShader* m_postFxaaPS = nullptr;
+	ID3D11PixelShader* m_smaaEdgesPS = nullptr;
+	ID3D11PixelShader* m_smaaWeightsPS = nullptr;
+	ID3D11PixelShader* m_smaaBlendPS = nullptr;
+	ID3D11Buffer* m_postConstants = nullptr;
+	float m_postConstantsShadow[8] = { -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f };	///< last uploaded
+	ID3D11SamplerState* m_postLinear = nullptr;	///< bilinear, clamp (s0)
+	ID3D11SamplerState* m_postPoint = nullptr;	///< point, clamp (s1)
+	ID3D11Texture2D* m_smaaArea = nullptr;	///< SMAA's AreaTex (R8G8, 160 x 560, immutable)
+	ID3D11ShaderResourceView* m_smaaAreaSRV = nullptr;
+	ID3D11Texture2D* m_smaaSearch = nullptr;	///< SMAA's SearchTex (R8, 64 x 16, immutable)
+	ID3D11ShaderResourceView* m_smaaSearchSRV = nullptr;
+	ID3D11Texture2D* m_postInput = nullptr;	///< size-dependent: the world's picture, single sample (B8G8R8A8_TYPELESS)
+	ID3D11ShaderResourceView* m_postInputSRV = nullptr;	///< B8G8R8A8_UNORM view
+	ID3D11Texture2D* m_smaaEdges = nullptr;	///< size-dependent: SMAA's edges (R8G8_UNORM)
+	ID3D11RenderTargetView* m_smaaEdgesRTV = nullptr;
+	ID3D11ShaderResourceView* m_smaaEdgesSRV = nullptr;
+	ID3D11Texture2D* m_smaaBlend = nullptr;	///< size-dependent: SMAA's blending weights (R8G8B8A8_UNORM)
+	ID3D11RenderTargetView* m_smaaBlendRTV = nullptr;
+	ID3D11ShaderResourceView* m_smaaBlendSRV = nullptr;
 };
 
 } // namespace d3d8on11

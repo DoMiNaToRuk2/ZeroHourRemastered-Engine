@@ -992,6 +992,24 @@ Bool OptionPreferences::getRemasterCpuSetsCores()
 	return TRUE;
 }
 
+// 0 Hour Remastered (F1): RemasterPostAA = Off (default), FXAA or SMAA. Anything else means Off.
+Int OptionPreferences::getRemasterPostAA()
+{
+	OptionPreferences::const_iterator it = find("RemasterPostAA");
+	if (it == end())
+		return 0;
+
+	AsciiString value = it->second;
+	value.trim();
+	if (value.compareNoCase("fxaa") == 0) {
+		return 1;
+	}
+	if (value.compareNoCase("smaa") == 0) {
+		return 2;
+	}
+	return 0;
+}
+
 AsciiString OptionPreferences::getRemasterRenderer()
 {
 	OptionPreferences::const_iterator it = find("RemasterRenderer");

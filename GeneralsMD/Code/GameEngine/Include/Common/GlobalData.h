@@ -655,6 +655,8 @@ public:
 	AsciiString m_remasterD3D11PixelHistory;	///< -d3d11PixelHistory x,y: d3d11native testing aid (G53), that pixel's history through a settled frame into the -d3d8trace log
 	Bool m_remasterCpuSetsCores;	///< Options.ini RemasterCpuSets = Cores (default) / All: with the native renderer the game's threads use one logical processor per physical core, so the main thread and the driver's thread never share a core (W3b, G56)
 	AsciiString m_remasterCpuSets;	///< -remasterCpuSets <cores|all>: overrides RemasterCpuSets (empty = the Options.ini value)
+	Int m_remasterPostAA;	///< Options.ini RemasterPostAA = Off (default) / FXAA / SMAA (0 / 1 / 2): the native renderer anti-aliases the world's picture before the UI is drawn (F1; needs the native renderer's extension version 5; MSAA unchanged)
+	AsciiString m_remasterPostAASwitch;	///< -remasterPostAA <off|fxaa|smaa>: overrides RemasterPostAA (empty = the Options.ini value)
 
 	// the trailing '\' is included!
   const AsciiString &getPath_UserData() const { return m_userDataDir; }

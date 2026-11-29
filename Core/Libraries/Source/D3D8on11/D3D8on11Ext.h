@@ -44,7 +44,8 @@ static const GUID IID_IRemasterD3D11Ext = { 0xa3c1e5f2, 0x7b4d, 0x4c8e, { 0x9f, 
 /// 1: W1 (markers, native draws). 2: W2 (readable scene depth: RequestSceneDepth, GetSceneDepth, SetDebugView).
 /// 3: W3 (the world target: SetWorldSettings, GetWorldInfo; the hdr debug view).
 /// 4: Phase 6 prerequisite 2 (DropTextureCpuCopy: textures the game can reload give up their CPU copy).
-#define REMASTER_D3D11_EXT_VERSION 4
+/// 5: F1 (the post chain: RemasterPostSettings.postAA = RemasterPostAA, WorldSceneDone).
+#define REMASTER_D3D11_EXT_VERSION 5
 
 /// The passes of a frame. WORLD is the 3D world of the tactical view (W3DDisplay::draw's drawViews(); also the menus' shell
 /// map); the UI, mouse, videos and letterbox follow it outside any pass. The others nest inside WORLD in this order (from
@@ -76,12 +77,24 @@ struct RemasterPassState
 	unsigned long long frame;	///< presents so far (the frame the markers belong to)
 };
 
-/// Settings of the post-processing chain (F1 onwards). Version 1 holds no setting that changes the picture yet: the
-/// renderer stores it and logs a change, nothing else (W1).
+/// F1: the post-process anti-aliasing of the world (RemasterPostSettings.postAA).
+enum RemasterPostAA
+{
+	REMASTER_POST_AA_OFF = 0,	///< nothing (the default; nothing that is drawn changes)
+	REMASTER_POST_AA_FXAA = 1,	///< our own FXAA-style filter (shaders/post.hlsl): one full-screen pass
+	REMASTER_POST_AA_SMAA = 2,	///< SMAA 1x, the reference's high preset (shaders/smaa.hlsl, MIT): three full-screen passes
+	REMASTER_POST_AA_COUNT
+};
+
+/// Settings of the post-processing chain (SetPostSettings). Until version 4 the renderer only stored them (W1). From
+/// version 5 (F1) postAA is applied: when the game reports the world's 3D scene complete (WorldSceneDone), the world's
+/// picture in the back buffer (resolved first with MSAA) is anti-aliased and written back over it, before the drawables'
+/// icon UI, the floating text and the UI are drawn, so those stay exactly as they are. MSAA is unchanged and combines
+/// with it. With postAA = OFF nothing is made and nothing that is drawn changes.
 struct RemasterPostSettings
 {
 	UINT size;	///< sizeof(RemasterPostSettings), set by the caller
-	UINT postAA;	///< F1 (not yet implemented): 0 = off
+	UINT postAA;	///< RemasterPostAA (0 = off); an unknown value is refused
 	UINT reserved[6];	///< zero
 };
 
@@ -235,4 +248,13 @@ public:
 	/// as D3D8's managed pool allows), and the texture keeps it from then on. Returns false (and nothing changes) for a texture
 	/// whose CPU copy is kept: not a 2D texture of the managed pool, a dynamic one, or a format whose D3D11 copy is converted.
 	virtual BOOL STDMETHODCALLTYPE DropTextureCpuCopy(IDirect3DBaseTexture8* texture) = 0;
+
+	// Version 5 (F1, docs\DX11_DESIGN.md section 0.49)
+	/// The game calls this inside WORLD once the 3D scene of the view is complete in the back buffer (W3DView::draw: after
+	/// the scene, a screen filter's composite and its second scene pass; before the drawables' icon UI (health bars,
+	/// veterancy, ...), their floating text, the view's 2D scene and the UI). With RemasterPostSettings.postAA set, the
+	/// post chain runs here: once per WORLD pass, only while the back buffer (or the 8-bit world twin) is the render target;
+	/// with an HDR world target it is skipped (logged once; F3). It draws through the D3D11 context and then makes the next
+	/// D3D8 draw bind its whole state again, as EndNativeDraw does. With postAA off it does nothing.
+	virtual void STDMETHODCALLTYPE WorldSceneDone() = 0;
 };

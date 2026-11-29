@@ -177,6 +177,7 @@ NativeDevice8::~NativeDevice8()
 	LogPassSummary();	// W1
 	LogSceneDepthSummary();	// W2
 	LogWorldTargetSummary();	// W3
+	LogPostSummary();	// F1
 	if (m_profile.enabled && m_context)
 	{
 		EndGpuFrame();
@@ -523,6 +524,7 @@ void NativeDevice8::ReleaseSizeDependent()
 	SafeRelease(m_gammaSourceSRV);
 	ReleaseSceneDepth();	// W2: made again on first use after a Reset or a device loss
 	ReleaseWorldTarget();	// W3: the same
+	ReleasePostChain();	// F1: the same
 	PixelHistoryRelease();	// testing aid -d3d11PixelHistory: the same
 	SafeRelease(m_sceneDSV);
 	SafeRelease(m_sceneDepth);

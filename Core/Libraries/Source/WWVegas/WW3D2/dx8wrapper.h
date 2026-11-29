@@ -100,6 +100,14 @@ extern DX8Wrapper_DeviceHookType DX8Wrapper_DeviceHook;
 */
 typedef void (*DX8Wrapper_TextureLoadedHookType) (IDirect3DBaseTexture8* texture, const char* name);
 extern DX8Wrapper_TextureLoadedHookType DX8Wrapper_TextureLoadedHook;
+/*
+** 0 Hour Remastered (F1, RemasterPostAA): called by W3DView::draw once the view's 3D scene is complete in the back buffer
+** (after a screen filter has put its picture there), before the drawables' icon UI, their floating text and the view's 2D
+** scene are drawn over it. The game sets it only while the native renderer's post-process anti-aliasing is on, so the
+** world is anti-aliased before anything of the UI is drawn (IRemasterD3D11Ext::WorldSceneDone); null = no hook.
+*/
+typedef void (*DX8Wrapper_WorldSceneDoneHookType) ();
+extern DX8Wrapper_WorldSceneDoneHookType DX8Wrapper_WorldSceneDoneHook;
 
 const unsigned MAX_TEXTURE_STAGES=8;
 const unsigned MAX_VERTEX_STREAMS=2;

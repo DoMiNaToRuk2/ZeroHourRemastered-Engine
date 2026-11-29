@@ -1504,6 +1504,18 @@ Int parseRemasterCpuSets(char *args[], int num)
 	return 2;
 }
 
+// 0 Hour Remastered (F1): -remasterPostAA off|fxaa|smaa overrides Options.ini RemasterPostAA: the native renderer
+// anti-aliases the world's picture before the UI is drawn (off, the default, changes nothing). Client only; on DX8 and
+// after the automatic fallback it is off.
+Int parseRemasterPostAA(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterPostAASwitch = args[1];
+	}
+	return 2;
+}
+
 //=============================================================================
 // 0 Hour Remastered: testing aid (W3): -remasterExposure <f> multiplies the world's colour when a separate world target is
 // written to the back buffer (default 1). Client only.
@@ -1845,6 +1857,7 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterWorldResolve", parseRemasterWorldResolve },
 	{ "-remasterTextureCopies", parseRemasterTextureCopies },
 	{ "-remasterCpuSets", parseRemasterCpuSets },
+	{ "-remasterPostAA", parseRemasterPostAA },
 	{ "-showLowFPS", parseRemasterShowLowFPS },
 	{ "-remasterVSync", parseRemasterVSync },
 

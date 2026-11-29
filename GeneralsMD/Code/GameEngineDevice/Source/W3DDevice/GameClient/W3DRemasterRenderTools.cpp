@@ -708,6 +708,64 @@ static void W3DRemaster_ApplyCpuSets()
 	NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: the game's threads use one logical processor per core (%u of %u logical processors; %s)",
 		(unsigned)ids.size(), total, source);
 }
+
+/// F1: W3DView::draw reports the view's 3D scene complete (DX8Wrapper_WorldSceneDoneHook, set only while post-AA is on).
+static void W3DRemaster_WorldSceneDone()
+{
+	if (s_rendererExt)
+		s_rendererExt->WorldSceneDone();
+}
+
+/// F1 (docs\DX11_DESIGN.md section 0.49): RemasterPostAA (Options.ini, default Off) / -remasterPostAA off|fxaa|smaa. The
+/// native renderer anti-aliases the world's picture once its 3D scene is complete, before the drawables' icon UI, the
+/// floating text and the UI are drawn, so those stay sharp; MSAA is unchanged and combines with it. Off (the default) sets
+/// nothing: the hook stays null. Without the extension (DX8, dgVoodoo, the proxy, the automatic fallback) and with the
+/// HDR world target it is off, with one release-log line.
+static void W3DRemaster_ApplyPostAA()
+{
+	DX8Wrapper_WorldSceneDoneHook = nullptr;
+	Int aa = TheGlobalData->m_remasterPostAA;
+	const char* source = "RemasterPostAA";
+	const AsciiString& name = TheGlobalData->m_remasterPostAASwitch;
+	if (!name.isEmpty())
+	{
+		if (name.compareNoCase("off") == 0 || name.compareNoCase("none") == 0)
+			aa = REMASTER_POST_AA_OFF;
+		else if (name.compareNoCase("fxaa") == 0)
+			aa = REMASTER_POST_AA_FXAA;
+		else if (name.compareNoCase("smaa") == 0)
+			aa = REMASTER_POST_AA_SMAA;
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterPostAA '%s' (known: off, fxaa, smaa); ignored", name.str());
+		if (name.compareNoCase("off") == 0 || name.compareNoCase("none") == 0 || name.compareNoCase("fxaa") == 0 || name.compareNoCase("smaa") == 0)
+			source = "-remasterPostAA";
+	}
+	if (aa <= REMASTER_POST_AA_OFF || aa >= REMASTER_POST_AA_COUNT)
+		return;
+	const char* const aaName = aa == REMASTER_POST_AA_FXAA ? "FXAA" : "SMAA";
+	if (!s_rendererExt || s_rendererExt->Version() < 5)
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: post-process anti-aliasing %s (%s) needs the native renderer's extension (version 5); off",
+			aaName, source);
+		return;
+	}
+	if (TheGlobalData->m_remasterHDR || TheGlobalData->m_remasterWorldTarget.compareNoCase("hdr") == 0)
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: post-process anti-aliasing %s (%s) does not run on the HDR world target yet (F3); off",
+			aaName, source);
+		return;
+	}
+	RemasterPostSettings settings = {};
+	settings.size = sizeof(settings);
+	settings.postAA = (UINT)aa;
+	if (!s_rendererExt->SetPostSettings(&settings))
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: the post-process anti-aliasing settings were refused; off");
+		return;
+	}
+	DX8Wrapper_WorldSceneDoneHook = W3DRemaster_WorldSceneDone;
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: post-process anti-aliasing %s on the world before the UI (%s)", aaName, source);
+}
 #endif
 
 static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
@@ -718,6 +776,7 @@ static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
 		if (DX8Wrapper_TextureLoadedHook != nullptr)
 			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: %u house-colour textures (ZHC...) kept their CPU copies", s_textureCopiesKept);
 		DX8Wrapper_TextureLoadedHook = nullptr;
+		DX8Wrapper_WorldSceneDoneHook = nullptr;	// F1
 		s_rendererExt = nullptr;
 		return;
 	}
@@ -734,6 +793,7 @@ static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
 	W3DRemaster_ApplyWorldTarget();
 	W3DRemaster_ApplyTextureCopies();
 	W3DRemaster_ApplyCpuSets();
+	W3DRemaster_ApplyPostAA();
 #else
 	(void)device;
 	if (created)
@@ -742,6 +802,8 @@ static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterDebugView / -remasterSceneDepth need the native renderer; off");
 	if (created && (TheGlobalData->m_remasterHDR || !TheGlobalData->m_remasterWorldTarget.isEmpty()))
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterHDR / -remasterWorldTarget need the native renderer; off");
+	if (created && (TheGlobalData->m_remasterPostAA != 0 || !TheGlobalData->m_remasterPostAASwitch.isEmpty()))
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterPostAA / -remasterPostAA need the native renderer; off");
 #endif
 }
 

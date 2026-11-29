@@ -91,6 +91,7 @@
 #include "W3DDevice/GameClient/W3DCustomScene.h"
 
 #include "WW3D2/dx8renderer.h"
+#include "WW3D2/dx8wrapper.h"
 #include "WW3D2/light.h"
 #include "WW3D2/predlod.h"
 #include "WW3D2/ww3d.h"
@@ -1996,6 +1997,11 @@ void W3DView::draw()
 		Coord2D deltaScroll;
 		W3DShaderManager::filterPostRender(m_viewFilter, m_viewFilterMode, deltaScroll, doExtraRender);
 	}
+
+	// 0 Hour Remastered (F1, RemasterPostAA): the 3D scene is complete in the back buffer; the native renderer's post-process
+	// anti-aliasing runs here, before the drawables' icon UI, their floating text and the 2D scene (null hook = nothing).
+	if (DX8Wrapper_WorldSceneDoneHook)
+		DX8Wrapper_WorldSceneDoneHook();
 
 	if( TheGlobalData->m_debugAI )
 	{
