@@ -1492,6 +1492,18 @@ Int parseRemasterTextureCopies(char *args[], int num)
 	return 2;
 }
 
+// 0 Hour Remastered (W3b, G56): -remasterCpuSets cores|all overrides Options.ini RemasterCpuSets: cores (the default) lets
+// the game's threads use one logical processor per physical core with the native renderer; all leaves every logical
+// processor to Windows, as before. Client only; on DX8 and after the automatic fallback it is off.
+Int parseRemasterCpuSets(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterCpuSets = args[1];
+	}
+	return 2;
+}
+
 //=============================================================================
 // 0 Hour Remastered: testing aid (W3): -remasterExposure <f> multiplies the world's colour when a separate world target is
 // written to the back buffer (default 1). Client only.
@@ -1832,6 +1844,7 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterExposure", parseRemasterExposure },
 	{ "-remasterWorldResolve", parseRemasterWorldResolve },
 	{ "-remasterTextureCopies", parseRemasterTextureCopies },
+	{ "-remasterCpuSets", parseRemasterCpuSets },
 	{ "-showLowFPS", parseRemasterShowLowFPS },
 	{ "-remasterVSync", parseRemasterVSync },
 

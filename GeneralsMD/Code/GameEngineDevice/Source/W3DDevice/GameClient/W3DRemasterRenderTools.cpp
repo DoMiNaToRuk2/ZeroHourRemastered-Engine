@@ -596,6 +596,118 @@ static void W3DRemaster_ApplyTextureCopies()
 	DX8Wrapper_TextureLoadedHook = W3DRemaster_TextureLoaded;
 	NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: textures loaded from files give up their CPU copy once their D3D11 copy exists (%s)", source);
 }
+
+/// W3b (G56, docs\DX11_DESIGN.md section 0.47): RemasterCpuSets (Options.ini, default Cores) / -remasterCpuSets cores|all.
+/// Uncapped, the game has two busy threads: its main thread and the display driver's submission thread. Windows keeps both
+/// on the best-rated cores and in some runs puts them on the two logical processors of one core, where the main thread
+/// waits about a quarter of each frame (2,150 against 2,550 FPS on the desert early). With Cores the process's default CPU
+/// sets are one logical processor per physical core (SetProcessDefaultCpuSets, Windows 10 and later), so two of the game's
+/// threads never share a core; the other processes keep every logical processor. Nothing else changes: no thread priority,
+/// no affinity, no logic. Off without the native renderer's extension (one release-log line), on a system without SMT (one
+/// logical processor per core already) and before Windows 10 (the functions are looked up, not linked).
+static void W3DRemaster_ApplyCpuSets()
+{
+	bool cores = TheGlobalData->m_remasterCpuSetsCores ? true : false;
+	const char* source = cores ? "RemasterCpuSets = Cores, the default" : "RemasterCpuSets = All";
+	const AsciiString& name = TheGlobalData->m_remasterCpuSets;
+	if (!name.isEmpty())
+	{
+		if (name.compareNoCase("cores") == 0)
+			cores = true;
+		else if (name.compareNoCase("all") == 0)
+			cores = false;
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterCpuSets '%s' (known: cores, all); ignored", name.str());
+		if (name.compareNoCase("cores") == 0 || name.compareNoCase("all") == 0)
+			source = cores ? "-remasterCpuSets cores" : "-remasterCpuSets all";
+	}
+	if (!cores)
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: the game's threads may use every logical processor (%s)", source);
+		return;
+	}
+	if (!s_rendererExt)
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: one logical processor per core (%s) needs the native renderer's extension; off", source);
+		return;
+	}
+	typedef BOOL (WINAPI *GetSystemCpuSetInformationFn)(void* information, ULONG bufferLength, PULONG returnedLength, HANDLE process, ULONG flags);
+	typedef BOOL (WINAPI *SetProcessDefaultCpuSetsFn)(HANDLE process, const ULONG* cpuSetIds, ULONG cpuSetIdCount);
+	HMODULE kernel = GetModuleHandleA("kernel32.dll");
+	GetSystemCpuSetInformationFn getInfo = kernel ? (GetSystemCpuSetInformationFn)GetProcAddress(kernel, "GetSystemCpuSetInformation") : nullptr;
+	SetProcessDefaultCpuSetsFn setDefault = kernel ? (SetProcessDefaultCpuSetsFn)GetProcAddress(kernel, "SetProcessDefaultCpuSets") : nullptr;
+	if (!getInfo || !setDefault)
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: one logical processor per core (%s): this Windows has no CPU sets; off", source);
+		return;
+	}
+	ULONG length = 0;
+	getInfo(nullptr, 0, &length, GetCurrentProcess(), 0);
+	std::vector<unsigned char> buffer(length);
+	if (length == 0 || !getInfo(buffer.data(), length, &length, GetCurrentProcess(), 0))
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: one logical processor per core (%s): GetSystemCpuSetInformation failed (%lu); off",
+			source, (unsigned long)GetLastError());
+		return;
+	}
+	// SYSTEM_CPU_SET_INFORMATION (winnt.h): Size (DWORD), Type (0 = CpuSetInformation), then Id (DWORD), Group (WORD),
+	// LogicalProcessorIndex, CoreIndex (BYTE). For each core (group and core index) the logical processor with the lowest index.
+	struct Chosen { WORD group; BYTE core; BYTE logical; ULONG id; };
+	std::vector<Chosen> chosen;
+	unsigned total = 0;
+	for (ULONG offset = 0; offset + 16 <= length; )
+	{
+		const unsigned char* e = buffer.data() + offset;
+		const DWORD size = *reinterpret_cast<const DWORD*>(e);
+		if (size < 16 || offset + size > length)
+			break;
+		if (*reinterpret_cast<const DWORD*>(e + 4) == 0)
+		{
+			const ULONG id = *reinterpret_cast<const DWORD*>(e + 8);
+			const WORD group = *reinterpret_cast<const WORD*>(e + 12);
+			const BYTE logical = e[14];
+			const BYTE core = e[15];
+			++total;
+			bool found = false;
+			for (Chosen& c : chosen)
+			{
+				if (c.group == group && c.core == core)
+				{
+					if (logical < c.logical)
+					{
+						c.logical = logical;
+						c.id = id;
+					}
+					found = true;
+					break;
+				}
+			}
+			if (!found)
+			{
+				const Chosen c = { group, core, logical, id };
+				chosen.push_back(c);
+			}
+		}
+		offset += size;
+	}
+	if (chosen.empty() || chosen.size() == total)
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: one logical processor per core (%s): %u logical processors on %u cores, nothing to do",
+			source, total, (unsigned)chosen.size());
+		return;
+	}
+	std::vector<ULONG> ids;
+	for (const Chosen& c : chosen)
+		ids.push_back(c.id);
+	if (!setDefault(GetCurrentProcess(), ids.data(), (ULONG)ids.size()))
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: one logical processor per core (%s): SetProcessDefaultCpuSets failed (%lu); off",
+			source, (unsigned long)GetLastError());
+		return;
+	}
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: the game's threads use one logical processor per core (%u of %u logical processors; %s)",
+		(unsigned)ids.size(), total, source);
+}
 #endif
 
 static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
@@ -621,6 +733,7 @@ static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
 	W3DRemaster_ApplyRendererTestAids();
 	W3DRemaster_ApplyWorldTarget();
 	W3DRemaster_ApplyTextureCopies();
+	W3DRemaster_ApplyCpuSets();
 #else
 	(void)device;
 	if (created)

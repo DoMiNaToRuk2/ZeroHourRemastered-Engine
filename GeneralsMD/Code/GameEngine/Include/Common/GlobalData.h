@@ -653,6 +653,8 @@ public:
 	AsciiString m_remasterWorldResolve;	///< -remasterWorldResolve <auto|sample|average>: with MSAA, how the world target's samples go to the back buffer (testing aid, W3, default auto)
 	Real m_remasterExposure;	///< -remasterExposure <f>: the exposure applied when a separate world target is written to the back buffer (testing aid, W3, default 1)
 	AsciiString m_remasterD3D11PixelHistory;	///< -d3d11PixelHistory x,y: d3d11native testing aid (G53), that pixel's history through a settled frame into the -d3d8trace log
+	Bool m_remasterCpuSetsCores;	///< Options.ini RemasterCpuSets = Cores (default) / All: with the native renderer the game's threads use one logical processor per physical core, so the main thread and the driver's thread never share a core (W3b, G56)
+	AsciiString m_remasterCpuSets;	///< -remasterCpuSets <cores|all>: overrides RemasterCpuSets (empty = the Options.ini value)
 
 	// the trailing '\' is included!
   const AsciiString &getPath_UserData() const { return m_userDataDir; }

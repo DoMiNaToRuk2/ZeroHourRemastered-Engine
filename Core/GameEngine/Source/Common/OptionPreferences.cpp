@@ -977,6 +977,21 @@ Bool OptionPreferences::getRemasterDropTextureCopies()
 	return TRUE;
 }
 
+// 0 Hour Remastered (W3b, G56): RemasterCpuSets = Cores (default) or All. Anything but "all" (or "no") means Cores.
+Bool OptionPreferences::getRemasterCpuSetsCores()
+{
+	OptionPreferences::const_iterator it = find("RemasterCpuSets");
+	if (it == end())
+		return TRUE;
+
+	AsciiString value = it->second;
+	value.trim();
+	if (value.compareNoCase("all") == 0 || value.compareNoCase("no") == 0) {
+		return FALSE;
+	}
+	return TRUE;
+}
+
 AsciiString OptionPreferences::getRemasterRenderer()
 {
 	OptionPreferences::const_iterator it = find("RemasterRenderer");
