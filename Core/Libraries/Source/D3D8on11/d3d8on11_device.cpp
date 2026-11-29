@@ -819,8 +819,11 @@ ULONG NativeDevice8::Release()
 HRESULT NativeDevice8::TestCooperativeLevel()
 {
 	TraceCall(M_Dev_TestCooperativeLevel);
-	if (!m_lost && m_device)
+	// W3b (G56): GetDeviceRemovedReason is a system call and the game asks three times a frame; asking once per present is
+	// enough (Present itself reports a removed device as D3DERR_DEVICELOST at once).
+	if (!m_lost && m_device && m_coopCheckedPresent != m_presents)
 	{
+		m_coopCheckedPresent = m_presents;
 		const HRESULT reason = m_device->GetDeviceRemovedReason();
 		if (reason != S_OK)
 			NoteDeviceLost(reason, "TestCooperativeLevel");
@@ -834,6 +837,7 @@ void NativeDevice8::NoteDeviceLost(HRESULT hr, const char* where)
 		return;
 	m_lost = true;
 	++m_deviceLosses;
+	m_coopCheckedPresent = ~0ull;	// W3b: after the loss the new device is asked again at the first TestCooperativeLevel
 	const HRESULT reason = m_device ? m_device->GetDeviceRemovedReason() : E_FAIL;
 	char buf[200];
 	snprintf(buf, sizeof(buf), "device lost #%llu in %s at present %llu (hr 0x%08lX, GetDeviceRemovedReason 0x%08lX)%s",
@@ -1210,6 +1214,8 @@ void NativeDevice8::ApplyFullscreenMode()
 	}
 	best.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL | DM_DISPLAYFREQUENCY;
 	const LONG r = ChangeDisplaySettingsExW(name, &best, nullptr, CDS_FULLSCREEN, nullptr);
+	if (m_parent)
+		m_parent->InvalidateDisplayModes();	// W3b: GetAdapterDisplayMode reads the new mode
 	if (r != DISP_CHANGE_SUCCESSFUL)
 	{
 		Log("D3D8on11: display mode %ux%u at %lu Hz on %ls failed (ChangeDisplaySettingsEx %ld); the fullscreen window covers part of the monitor",
@@ -1232,6 +1238,8 @@ void NativeDevice8::RestoreDisplayMode()
 		return;
 	m_modeChanged = false;
 	const LONG r = ChangeDisplaySettingsExW(m_modeDevice, nullptr, nullptr, 0, nullptr);
+	if (m_parent)
+		m_parent->InvalidateDisplayModes();	// W3b: GetAdapterDisplayMode reads the desktop's mode again
 	Log("D3D8on11: display mode of %ls restored to the desktop's (ChangeDisplaySettingsEx %ld)", m_modeDevice, r);
 	TraceNote("device", "displaymode", "restored");
 }

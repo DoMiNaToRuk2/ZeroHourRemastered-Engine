@@ -515,6 +515,9 @@ private:
 // ---------------------------------------------------------------------------------------------------
 // IDirect3D8 on DXGI
 
+/// W3b (G56): how long GetAdapterDisplayMode keeps the display mode it read (AdapterOutput::cachedMode)
+static const ULONGLONG kDisplayModeCacheMs = 250;
+
 struct AdapterOutput
 {
 	IDXGIAdapter1* adapter = nullptr;
@@ -523,6 +526,12 @@ struct AdapterOutput
 	DXGI_OUTPUT_DESC outputDesc = {};
 	LARGE_INTEGER umdVersion = {};
 	std::vector<D3DDISPLAYMODE> modes;
+	// W3b (G56): GetAdapterDisplayMode's last answer (EnumDisplaySettings is a system call of about 10 us, and D3DX asks for
+	// the display mode on every surface load, several times a frame), kept for kDisplayModeCacheMs or until the device changes
+	// the display mode itself (NativeDirect3D8::InvalidateDisplayModes)
+	D3DDISPLAYMODE cachedMode = {};
+	ULONGLONG cachedModeTick = 0;
+	bool cachedModeValid = false;
 };
 
 class NativeDirect3D8 final : public IDirect3D8
@@ -560,6 +569,8 @@ public:
 	const DXGI_ADAPTER_DESC1& RenderAdapterDesc() const { return m_renderDesc; }
 	/// The MSAA resolve can average in sRGB space (the NVIDIA D3D8 driver's gamma-correct resolve, gap G15)
 	bool SrgbResolve() const { return m_srgbResolve; }
+	/// W3b: the display mode changed (the device's ChangeDisplaySettingsEx): GetAdapterDisplayMode asks Windows again
+	void InvalidateDisplayModes();
 
 private:
 	~NativeDirect3D8();

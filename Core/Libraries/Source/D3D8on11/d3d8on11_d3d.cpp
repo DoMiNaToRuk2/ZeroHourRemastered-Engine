@@ -374,18 +374,37 @@ HRESULT NativeDirect3D8::EnumAdapterModes(UINT Adapter, UINT Mode, D3DDISPLAYMOD
 HRESULT NativeDirect3D8::GetAdapterDisplayMode(UINT Adapter, D3DDISPLAYMODE* pMode)
 {
 	TraceCall(M_D3D_GetAdapterDisplayMode);
-	const AdapterOutput* a = this->Adapter(Adapter);
-	if (!a || !pMode)
+	if (Adapter >= m_adapters.size() || !pMode)
 		return D3DERR_INVALIDCALL;
-	DEVMODEW dm = {};
-	dm.dmSize = sizeof(dm);
-	if (!EnumDisplaySettingsW(a->outputDesc.DeviceName, ENUM_CURRENT_SETTINGS, &dm))
-		return D3DERR_INVALIDCALL;
-	pMode->Width = dm.dmPelsWidth;
-	pMode->Height = dm.dmPelsHeight;
-	pMode->RefreshRate = dm.dmDisplayFrequency;
-	pMode->Format = D3DFMT_X8R8G8B8;
+	AdapterOutput& a = m_adapters[Adapter];
+	// W3b (G56): D3DX's surface loads ask for the display mode several times a frame (the radar and the 2D layer), and
+	// EnumDisplaySettings is a system call (2% of the main thread at 2,400 FPS). The answer is kept for a quarter of a second,
+	// and asked again at once after the device changes the display mode itself (InvalidateDisplayModes).
+	const ULONGLONG now = GetTickCount64();
+	if (!a.cachedModeValid || now - a.cachedModeTick >= kDisplayModeCacheMs)
+	{
+		DEVMODEW dm = {};
+		dm.dmSize = sizeof(dm);
+		if (!EnumDisplaySettingsW(a.outputDesc.DeviceName, ENUM_CURRENT_SETTINGS, &dm))
+		{
+			a.cachedModeValid = false;
+			return D3DERR_INVALIDCALL;
+		}
+		a.cachedMode.Width = dm.dmPelsWidth;
+		a.cachedMode.Height = dm.dmPelsHeight;
+		a.cachedMode.RefreshRate = dm.dmDisplayFrequency;
+		a.cachedMode.Format = D3DFMT_X8R8G8B8;
+		a.cachedModeTick = now;
+		a.cachedModeValid = true;
+	}
+	*pMode = a.cachedMode;
 	return D3D_OK;
+}
+
+void NativeDirect3D8::InvalidateDisplayModes()
+{
+	for (AdapterOutput& a : m_adapters)
+		a.cachedModeValid = false;
 }
 
 HRESULT NativeDirect3D8::CheckDeviceType(UINT Adapter, D3DDEVTYPE CheckType, D3DFORMAT DisplayFormat, D3DFORMAT BackBufferFormat, BOOL Windowed)
