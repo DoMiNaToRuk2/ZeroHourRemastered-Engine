@@ -1494,7 +1494,15 @@ void NativeDevice8::ApplyOutputState(bool points)
 	const DWORD zbias = rs[D3DRS_ZBIAS] & 0xFF;
 	if (zbias)
 		++m_biasDraws;
-	const unsigned long long rasterKey = (cull & 3) | (fill << 2) | ((unsigned long long)zbias << 3);
+	// W4: in the scaled world a polygon's depth slope per pixel is 1 / s of its slope per back-buffer pixel, so the slope part
+	// is multiplied by s to move the depth by the same amount as at the back buffer's size (decals keep their margin).
+	float slopeScale = 1.0f;
+	if (zbias && m_targetScaled)
+		slopeScale = (float)m_worldScaledWidth / (float)m_pp.BackBufferWidth;
+	DWORD slopeBits = 0;
+	if (slopeScale != 1.0f)
+		memcpy(&slopeBits, &slopeScale, sizeof(slopeBits));
+	const unsigned long long rasterKey = (cull & 3) | (fill << 2) | ((unsigned long long)zbias << 3) | ((unsigned long long)slopeBits << 32);
 	ID3D11RasterizerState* rasterState = nullptr;
 	auto rit = m_rasterStates.find(rasterKey);
 	if (rit != m_rasterStates.end())
@@ -1510,7 +1518,7 @@ void NativeDevice8::ApplyOutputState(bool points)
 		rd.DepthClipEnable = TRUE;
 		rd.MultisampleEnable = TRUE;
 		rd.DepthBias = -(INT)zbias;
-		rd.SlopeScaledDepthBias = -0.25f * (float)zbias;
+		rd.SlopeScaledDepthBias = -0.25f * (float)zbias * slopeScale;
 		rd.DepthBiasClamp = 0.0f;
 		HRESULT createResult;
 		{
