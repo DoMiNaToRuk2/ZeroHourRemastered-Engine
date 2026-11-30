@@ -2312,6 +2312,207 @@ void SelfTest::TestPostAA(IRemasterD3D11Ext* ext)
 	check("ext.postaa.smaa", smaa);
 }
 
+// W4 (G59, G61): one World pass with a textured point sprite and a render-to-texture through a render-target texture of the
+// back buffer's size (as the screen filters draw), and the same drawn directly. The 128 x 128 frame:
+//   x 0..63, y 0..63: a point sprite of size 32 at (32, 32) (D3D8 pixel centres) with a 2 x 2 texture (point sampling, wrap):
+//     its four quadrants 16 x 16 pixels each of one texel;
+//   x 64..127, y 0..63: the render-target texture's x 0..63, y 0..63 drawn over the back buffer (point sampling at the texel
+//     centres): in the texture, over its clear colour, the steep bright triangle (x 31..38, y 2..29) and a flat quad;
+//   x 64..127, y 64..127: the same clear colour, triangle and quad drawn directly into the back buffer.
+// texRead: the texture's x 0..63, y 0..63 read back (CopyRects) after the World pass.
+struct ScaleTwinSceneResult
+{
+	std::vector<DWORD> final;	///< 128 x 128 of the back buffer after World (RGB)
+	std::vector<DWORD> texRead;	///< 64 x 64 of the render-target texture (RGB)
+};
+
+static bool DrawScaleTwinScene(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, const RemasterWorldSettings& settings, ScaleTwinSceneResult& r,
+	std::string& error)
+{
+	IDirect3DSurface8* bb = nullptr;
+	IDirect3DSurface8* ds = nullptr;
+	IDirect3DTexture8* spriteTex = nullptr;
+	IDirect3DTexture8* rtTex = nullptr;
+	IDirect3DSurface8* rtLevel = nullptr;
+	IDirect3DSurface8* finalImage = nullptr;
+	IDirect3DSurface8* texImage = nullptr;
+	bool ok = false;
+	do
+	{
+		if (FAILED(dev->GetBackBuffer(0, D3DBACKBUFFER_TYPE_MONO, &bb)))
+		{
+			error = "GetBackBuffer failed";
+			break;
+		}
+		if (FAILED(dev->GetDepthStencilSurface(&ds)))
+			ds = nullptr;
+		D3DSURFACE_DESC bd;
+		bb->GetDesc(&bd);
+		if (bd.Width < 128 || bd.Height < 128)
+		{
+			error = "the back buffer is smaller than 128 x 128";
+			break;
+		}
+		if (FAILED(dev->CreateTexture(2, 2, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &spriteTex))
+			|| FAILED(dev->CreateTexture(bd.Width, bd.Height, 1, D3DUSAGE_RENDERTARGET, bd.Format, D3DPOOL_DEFAULT, &rtTex))
+			|| FAILED(rtTex->GetSurfaceLevel(0, &rtLevel)) || FAILED(dev->CreateImageSurface(128, 128, bd.Format, &finalImage))
+			|| FAILED(dev->CreateImageSurface(64, 64, bd.Format, &texImage)))
+		{
+			error = "creating the textures or surfaces failed";
+			break;
+		}
+		D3DLOCKED_RECT lr;
+		if (FAILED(spriteTex->LockRect(0, &lr, nullptr, 0)))
+		{
+			error = "LockRect of the sprite texture failed";
+			break;
+		}
+		((DWORD*)lr.pBits)[0] = 0xFFE03020;
+		((DWORD*)lr.pBits)[1] = 0xFF20E030;
+		((DWORD*)((unsigned char*)lr.pBits + lr.Pitch))[0] = 0xFF3020E0;
+		((DWORD*)((unsigned char*)lr.pBits + lr.Pitch))[1] = 0xFFE0E0E0;
+		spriteTex->UnlockRect(0);
+		if (!ext->SetWorldSettings(&settings))
+		{
+			error = "SetWorldSettings refused";
+			break;
+		}
+		dev->SetRenderTarget(bb, ds);
+		const D3DVIEWPORT8 vp = { 0, 0, bd.Width, bd.Height, 0.0f, 1.0f };
+		dev->SetViewport(&vp);
+		const float pointSize = 32.0f, pointMin = 1.0f, pointMax = 64.0f;
+		DWORD pointSizeBits, pointMinBits, pointMaxBits;
+		memcpy(&pointSizeBits, &pointSize, 4);
+		memcpy(&pointMinBits, &pointMin, 4);
+		memcpy(&pointMaxBits, &pointMax, 4);
+		const DWORD rs[][2] =
+		{
+			{ D3DRS_LIGHTING, FALSE }, { D3DRS_ZENABLE, FALSE }, { D3DRS_ZWRITEENABLE, FALSE }, { D3DRS_ALPHABLENDENABLE, FALSE },
+			{ D3DRS_ALPHATESTENABLE, FALSE }, { D3DRS_CULLMODE, D3DCULL_NONE }, { D3DRS_FOGENABLE, FALSE }, { D3DRS_STENCILENABLE, FALSE },
+			{ D3DRS_SPECULARENABLE, FALSE }, { D3DRS_DITHERENABLE, FALSE }, { D3DRS_COLORWRITEENABLE, 0xF }, { D3DRS_FILLMODE, D3DFILL_SOLID },
+			{ D3DRS_SHADEMODE, D3DSHADE_GOURAUD }, { D3DRS_CLIPPING, TRUE }, { D3DRS_WRAP0, 0 }, { D3DRS_CLIPPLANEENABLE, 0 }, { D3DRS_ZBIAS, 0 },
+			{ D3DRS_POINTSPRITEENABLE, FALSE }, { D3DRS_POINTSCALEENABLE, FALSE }, { D3DRS_POINTSIZE, pointSizeBits },
+			{ D3DRS_POINTSIZE_MIN, pointMinBits }, { D3DRS_POINTSIZE_MAX, pointMaxBits },
+		};
+		for (const auto& s : rs)
+			dev->SetRenderState((D3DRENDERSTATETYPE)s[0], s[1]);
+		auto colourStage = [&]()
+		{
+			dev->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
+			dev->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_DIFFUSE);
+			dev->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
+			dev->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_DIFFUSE);
+			dev->SetTexture(0, nullptr);
+			dev->SetVertexShader(D3DFVF_XYZRHW | D3DFVF_DIFFUSE);
+		};
+		auto textureStage = [&](IDirect3DBaseTexture8* tex, DWORD address)
+		{
+			dev->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
+			dev->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
+			dev->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
+			dev->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
+			dev->SetTextureStageState(0, D3DTSS_MINFILTER, D3DTEXF_POINT);
+			dev->SetTextureStageState(0, D3DTSS_MAGFILTER, D3DTEXF_POINT);
+			dev->SetTextureStageState(0, D3DTSS_MIPFILTER, D3DTEXF_NONE);
+			dev->SetTextureStageState(0, D3DTSS_ADDRESSU, address);
+			dev->SetTextureStageState(0, D3DTSS_ADDRESSV, address);
+			dev->SetTextureStageState(0, D3DTSS_TEXCOORDINDEX, 0);
+			dev->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
+			dev->SetTexture(0, tex);
+		};
+		dev->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE);
+		dev->SetTextureStageState(1, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
+		dev->SetPixelShader(0);
+		struct CV { float x, y, z, rhw; DWORD c; };
+		auto quad = [&](float x0, float y0, float x1, float y1, DWORD c)
+		{
+			const CV v[4] = { { x0 - 0.5f, y0 - 0.5f, 0.5f, 1.0f, c }, { x1 - 0.5f, y0 - 0.5f, 0.5f, 1.0f, c },
+				{ x0 - 0.5f, y1 - 0.5f, 0.5f, 1.0f, c }, { x1 - 0.5f, y1 - 0.5f, 0.5f, 1.0f, c } };
+			return SUCCEEDED(dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, v, sizeof(CV)));
+		};
+		auto picture = [&](float ox, float oy)
+		{
+			bool drew = quad(ox + 4, oy + 34, ox + 28, oy + 60, 0xFF806040);
+			const CV t[3] = { { ox + 30.5f, oy + 1.5f, 0.5f, 1.0f, 0xFFF0F0F0 }, { ox + 38.5f, oy + 1.5f, 0.5f, 1.0f, 0xFFF0F0F0 },
+				{ ox + 30.5f, oy + 29.5f, 0.5f, 1.0f, 0xFFF0F0F0 } };
+			return drew && SUCCEEDED(dev->DrawPrimitiveUP(D3DPT_TRIANGLELIST, 1, t, sizeof(CV)));
+		};
+		colourStage();
+		bool drew = true;
+		dev->Clear(0, nullptr, D3DCLEAR_TARGET, 0xFF203040, 1.0f, 0);
+		dev->BeginScene();
+		ext->MarkPass(REMASTER_PASS_WORLD, TRUE);
+		// The point sprite
+		textureStage(spriteTex, D3DTADDRESS_WRAP);
+		dev->SetRenderState(D3DRS_POINTSPRITEENABLE, TRUE);
+		{
+			const CV p = { 32.0f, 32.0f, 0.5f, 1.0f, 0xFFFFFFFF };
+			drew &= SUCCEEDED(dev->DrawPrimitiveUP(D3DPT_POINTLIST, 1, &p, sizeof(CV)));
+		}
+		dev->SetRenderState(D3DRS_POINTSPRITEENABLE, FALSE);
+		// Render to the texture (no depth: it has one sample), then the texture over the back buffer
+		colourStage();
+		dev->SetRenderTarget(rtLevel, nullptr);
+		dev->Clear(0, nullptr, D3DCLEAR_TARGET, 0xFF102030, 1.0f, 0);
+		drew &= picture(0.0f, 0.0f);
+		dev->SetRenderTarget(bb, ds);
+		dev->SetViewport(&vp);
+		textureStage(rtTex, D3DTADDRESS_CLAMP);
+		dev->SetVertexShader(D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_TEX1);
+		struct TV { float x, y, z, rhw; DWORD c; float u, v; };
+		const float u1 = 64.0f / (float)bd.Width, v1 = 64.0f / (float)bd.Height;
+		const TV tq[4] = { { 63.5f, -0.5f, 0.5f, 1.0f, 0xFFFFFFFF, 0.0f, 0.0f }, { 127.5f, -0.5f, 0.5f, 1.0f, 0xFFFFFFFF, u1, 0.0f },
+			{ 63.5f, 63.5f, 0.5f, 1.0f, 0xFFFFFFFF, 0.0f, v1 }, { 127.5f, 63.5f, 0.5f, 1.0f, 0xFFFFFFFF, u1, v1 } };
+		drew &= SUCCEEDED(dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, tq, sizeof(TV)));
+		// The same picture drawn directly
+		colourStage();
+		drew &= quad(64, 64, 128, 128, 0xFF102030);
+		drew &= picture(64.0f, 64.0f);
+		ext->MarkPass(REMASTER_PASS_WORLD, FALSE);
+		dev->EndScene();
+		const RECT cap = { 0, 0, 128, 128 };
+		const RECT texCap = { 0, 0, 64, 64 };
+		const POINT p0 = { 0, 0 };
+		const bool finalRead = SUCCEEDED(dev->CopyRects(bb, &cap, 1, finalImage, &p0));
+		const bool texRead = SUCCEEDED(dev->CopyRects(rtLevel, &texCap, 1, texImage, &p0));
+		if (!drew || !finalRead || !texRead)
+		{
+			error = !drew ? "a draw failed" : !finalRead ? "the CopyRects of the back buffer failed" : "the CopyRects of the render-target texture failed";
+			break;
+		}
+		ok = ReadImage(finalImage, 128, 128, r.final) && ReadImage(texImage, 64, 64, r.texRead);
+		if (!ok)
+			error = "LockRect of an image surface failed";
+		for (DWORD& c : r.final)
+			c &= 0xFFFFFF;
+		for (DWORD& c : r.texRead)
+			c &= 0xFFFFFF;
+	} while (false);
+	dev->SetTexture(0, nullptr);
+	RemasterWorldSettings off = { sizeof(RemasterWorldSettings), REMASTER_WORLD_TARGET_BACKBUFFER, REMASTER_TONEMAP_NEUTRAL, 1.0f, REMASTER_WORLD_RESOLVE_AUTO, {} };
+	ext->SetWorldSettings(&off);
+	if (bb)
+		dev->SetRenderTarget(bb, ds);
+	SafeRelease(texImage);
+	SafeRelease(finalImage);
+	SafeRelease(rtLevel);
+	SafeRelease(rtTex);
+	SafeRelease(spriteTex);
+	SafeRelease(ds);
+	SafeRelease(bb);
+	return ok;
+}
+
+/// The w x h block at (x, y) of an image w0 wide
+static std::vector<DWORD> Crop(const std::vector<DWORD>& img, UINT w0, UINT x, UINT y, UINT w, UINT h)
+{
+	std::vector<DWORD> out((size_t)w * h);
+	for (UINT j = 0; j < h; ++j)
+		for (UINT i = 0; i < w; ++i)
+			out[(size_t)j * w + i] = img[(size_t)(y + j) * w0 + x + i];
+	return out;
+}
+
 // W4: render scale (RemasterWorldSettings.renderScale, docs\DX11_DESIGN.md section 0.50).
 //   ext.renderscale.settings: out-of-range scales and biases, and a scale with the HDR target or an exposure, are refused.
 //   ext.renderscale.state: inside a scaled World GetViewport returns the D3D8 viewport, GetWorldInfo the scaled size.
@@ -2485,6 +2686,68 @@ void SelfTest::TestRenderScale(IRemasterD3D11Ext* ext)
 			m_report.Line("ext.renderscale.ui", buf);
 		else
 			m_report.Fail("ext.renderscale.ui", buf);
+	}
+	{
+		// G61: a point sprite's texture coordinates in the scaled world (its square in the target's pixels); G59: a render-target
+		// texture of the back buffer's size drawn into inside the scaled world has the scaled world's resolution.
+		ScaleTwinSceneResult t1, t2, t15;
+		ok = DrawScaleTwinScene(m_dev, ext, off, t1, error);
+		ok = ok && DrawScaleTwinScene(m_dev, ext, s2, t2, error);
+		ok = ok && DrawScaleTwinScene(m_dev, ext, s15, t15, error);
+		if (!ok)
+		{
+			m_report.Fail("ext.renderscale.sprite", error);
+			return;
+		}
+		// The sprite (x, y 0..63): every pixel off its outer edges (16, 48) and the texel boundary (32) the same as at s = 1, where
+		// a scaled pixel covers part of a window pixel; at s = 1 the four quadrants are the texture's four texels.
+		const std::vector<RECT> spriteSkip = { { 64, 0, 128, 128 }, { 0, 64, 64, 128 }, { 15, 0, 18, 64 }, { 31, 0, 34, 64 }, { 47, 0, 50, 64 },
+			{ 0, 15, 64, 18 }, { 0, 31, 64, 34 }, { 0, 47, 64, 50 } };
+		DWORD mS2, mS15, mAll;
+		const size_t dS2 = CountDiff(t1.final, t2.final, 128, spriteSkip, mS2), dS15 = CountDiff(t1.final, t15.final, 128, spriteSkip, mS15);
+		const std::vector<RECT> spriteOnly = { { 64, 0, 128, 128 }, { 0, 64, 64, 128 } };
+		const size_t dAll = CountDiff(t1.final, t2.final, 128, spriteOnly, mAll);
+		const bool quadrants = px(t1.final, 128, 24, 24) == 0xE03020 && px(t1.final, 128, 40, 24) == 0x20E030 && px(t1.final, 128, 24, 40) == 0x3020E0
+			&& px(t1.final, 128, 40, 40) == 0xE0E0E0 && px(t2.final, 128, 40, 24) == 0x20E030 && px(t2.final, 128, 24, 40) == 0x3020E0;
+		const bool pass = dS2 == 0 && dS15 == 0 && quadrants;
+		snprintf(buf, sizeof(buf), "%s (%d sample(s); a 32-pixel point sprite of a 2 x 2 texture: off its edges and texel boundary %u px differ from s = 1 at "
+			"s = 2 (max %lu), %u at s = 1.5 (max %lu); with them %u px at s = 2 (max %lu); quadrants at s = 1 %06lX %06lX %06lX %06lX, at s = 2 %06lX %06lX "
+			"%06lX %06lX)", pass ? "pass" : "FAIL", samples, (unsigned)dS2, (unsigned long)mS2, (unsigned)dS15, (unsigned long)mS15, (unsigned)dAll,
+			(unsigned long)mAll, (unsigned long)px(t1.final, 128, 24, 24), (unsigned long)px(t1.final, 128, 40, 24), (unsigned long)px(t1.final, 128, 24, 40),
+			(unsigned long)px(t1.final, 128, 40, 40), (unsigned long)px(t2.final, 128, 24, 24), (unsigned long)px(t2.final, 128, 40, 24),
+			(unsigned long)px(t2.final, 128, 24, 40), (unsigned long)px(t2.final, 128, 40, 40));
+		if (pass)
+			m_report.Line("ext.renderscale.sprite", buf);
+		else
+			m_report.Fail("ext.renderscale.sprite", buf);
+
+		// The render-target texture: its picture over the back buffer (x 64..127, y 0..63) against the same drawn directly (y 64..127)
+		auto viaTexture = [&](const ScaleTwinSceneResult& r) { return Crop(r.final, 128, 64, 0, 64, 64); };
+		auto direct = [&](const ScaleTwinSceneResult& r) { return Crop(r.final, 128, 64, 64, 64, 64); };
+		const std::vector<RECT> triEdge = { { 29, 0, 41, 31 } };
+		DWORD m1, m2, m15, mE, mR1, mR2, mR15, mF;
+		// Without MSAA the texture's picture is the direct one at every scale (the texture is drawn at the scaled world's size);
+		// with MSAA the back buffer's edges are multisampled and the texture's are not, so only the flat pixels compare.
+		const std::vector<RECT>& cmpSkip = msaa ? triEdge : none;
+		const size_t d1 = CountDiff(viaTexture(t1), direct(t1), 64, cmpSkip, m1), d2 = CountDiff(viaTexture(t2), direct(t2), 64, cmpSkip, m2);
+		const size_t d15 = CountDiff(viaTexture(t15), direct(t15), 64, cmpSkip, m15);
+		// At s = 2 the texture's triangle edge is supersampled: it differs from s = 1's, and the flat pixels do not
+		const size_t edge2 = CountDiff(viaTexture(t1), viaTexture(t2), 64, none, mE), flat2 = CountDiff(viaTexture(t1), viaTexture(t2), 64, triEdge, mF);
+		// The texture read back after World is the picture it showed (its twin downsampled into it)
+		const size_t r1 = CountDiff(t1.texRead, viaTexture(t1), 64, none, mR1, 1), r2 = CountDiff(t2.texRead, viaTexture(t2), 64, none, mR2, 1);
+		const size_t r15 = CountDiff(t15.texRead, viaTexture(t15), 64, none, mR15, 1);
+		const bool drewRtt = px(t1.final, 128, 64 + 50, 2) == 0x102030 && px(t1.final, 128, 64 + 32, 4) == 0xF0F0F0 && px(t1.final, 128, 64 + 10, 40) == 0x806040;
+		const bool passRtt = d1 == 0 && d2 == 0 && d15 == 0 && edge2 > 0 && flat2 == 0 && r1 == 0 && r2 == 0 && r15 == 0 && drewRtt;
+		snprintf(buf, sizeof(buf), "%s (%d sample(s); the texture's picture against the same drawn directly, %s: %u / %u / %u px differ at s = 1 / 2 / 1.5 "
+			"(max %lu / %lu / %lu); at s = 2 against s = 1: the triangle's edge %u px changed (max %lu), elsewhere %u px; the texture read back after World "
+			"against its picture: %u / %u / %u px differ by more than 1 (max %lu / %lu / %lu); drawn %d)", passRtt ? "pass" : "FAIL", samples,
+			msaa ? "off the triangle's edge" : "everywhere", (unsigned)d1, (unsigned)d2, (unsigned)d15, (unsigned long)m1, (unsigned long)m2, (unsigned long)m15,
+			(unsigned)edge2, (unsigned long)mE, (unsigned)flat2, (unsigned)r1, (unsigned)r2, (unsigned)r15, (unsigned long)mR1, (unsigned long)mR2,
+			(unsigned long)mR15, (int)drewRtt);
+		if (passRtt)
+			m_report.Line("ext.renderscale.rtt", buf);
+		else
+			m_report.Fail("ext.renderscale.rtt", buf);
 	}
 }
 

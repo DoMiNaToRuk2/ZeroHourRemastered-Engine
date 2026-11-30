@@ -284,6 +284,24 @@ private:
 	/// The scaled world's first pixel column / row of the back buffer's column / row v (the one whose centre lies in it)
 	LONG ScaledEdgeX(LONG v) const;
 	LONG ScaledEdgeY(LONG v) const;
+	// W4 (G59): the scale twins of render-target textures of the back buffer's size (GpuTexture::ScaleTwin)
+	/// The texture behind s when it gets a twin here: a level-0 colour render target of the back buffer's size, one sample,
+	/// while the scaled world is in effect; else null
+	GpuTexture* ScaleTwinCandidate(Surface8* s) const;
+	/// Makes the twin at the scaled world's size when it has none (or another size); false (logged once) when it cannot
+	bool ScaleTwinEnsure(GpuTexture* g, Surface8* level);
+	/// The twin becomes the target in the texture's place: made, and filled from the texture when it does not hold its contents
+	bool ScaleTwinBind(GpuTexture* g, Surface8* level);
+	/// Before the texture's own copy is read or written: the twin downsampled into it when it is older
+	void ScaleTwinRead(Surface8* s);
+	/// After a write into the texture's own copy (rectangles of it): the written pixels into the twin, nearest
+	void ScaleTwinAfterWrite(Surface8* s, const std::vector<RECT>& rects, const std::vector<POINT>& points);
+	/// The texture is drawn into at its own size again: downsampled when older, the twin no longer holds its contents
+	void ScaleTwinRetire(Surface8* s);
+	/// The heat haze's CopyRects of the back buffer inside the scaled world: the twin gets the scaled world's pixels
+	void ScaleTwinFromWorld(GpuTexture* g, Surface8* level, const std::vector<RECT>& rects, const std::vector<POINT>& points);
+	void ScaleTwinDown(GpuTexture* g, Surface8* level);	///< the twin into the texture's own copy (area-weighted, as the world's)
+	void ScaleTwinUp(GpuTexture* g, const RECT* rect);	///< the texture's own copy (rect: one rectangle of it) into the twin, nearest
 	// F1: the post chain (d3d8on11_post.cpp). Nothing is made or run while m_postSettings.postAA is off.
 	bool EnsurePostObjects(UINT postAA);	///< false (logged once) when an object cannot be created
 	/// One full-screen pass of the post chain: the shader resources from slot 0 (count of them) into rtv
@@ -851,6 +869,13 @@ private:
 	unsigned long long m_worldScaleUps = 0;	///< upsamples of the back buffer into the scaled world (WORLD's begin, writes)
 	unsigned long long m_worldScaleSceneEnds = 0;	///< scaled worlds ended by WorldSceneDone (the others by WORLD's end or a Present)
 	unsigned long long m_worldScaleDepthAfterDraws = 0;	///< scaled worlds whose depth began with the last Clear's values although draws came after it
+	// W4 (G59): scale twins of render-target textures (counted for the release summary)
+	unsigned long long m_scaleTwinMade = 0;	///< twins made
+	unsigned long long m_scaleTwinBinds = 0;	///< twins bound as the target in their texture's place
+	unsigned long long m_scaleTwinFromWorld = 0;	///< copies of the back buffer into a texture that took the scaled world's pixels
+	unsigned long long m_scaleTwinDowns = 0;	///< twins downsampled into their texture's own copy
+	unsigned long long m_scaleTwinUps = 0;	///< textures' own copies upsampled into their twin
+	unsigned long long m_scaleTwinSamples = 0;	///< pixel-state builds that sampled a twin in its texture's place
 };
 
 } // namespace d3d8on11

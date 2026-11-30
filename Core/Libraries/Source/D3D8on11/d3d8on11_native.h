@@ -229,6 +229,22 @@ public:
 	/// keeps it from then on.
 	void RestoreCpu();
 
+	/// W4 (render scale, d3d8on11_world.cpp): a render-target texture of the back buffer's size that is drawn into, or gets a
+	/// copy of the back buffer, inside the scaled world (the screen filter's and the heat haze's) gets a twin of the scaled
+	/// world's size, which holds its contents from then on: it is sampled in its place, drawn into inside the scaled world, and
+	/// downsampled into the texture's own D3D11 copy before that is read or drawn into at its own size.
+	struct ScaleTwin
+	{
+		ID3D11Texture2D* texture = nullptr;
+		ID3D11RenderTargetView* rtv = nullptr;
+		ID3D11ShaderResourceView* srv = nullptr;
+		UINT width = 0, height = 0;
+		bool current = false;	///< the twin holds the texture's contents
+		bool levelStale = false;	///< current, and the texture's own D3D11 copy is older (a read downsamples first)
+	};
+	ScaleTwin& Twin() { return m_twin; }
+	void ReleaseTwin();	///< the texture's own copy keeps what it holds (the caller downsamples first when it must)
+
 private:
 	bool EnsureGpu();
 	/// M10b: every level's CPU copy (converted to the D3D11 format) as CreateTexture2D initial data; false: some level has none
@@ -256,6 +272,8 @@ private:
 	bool m_dropWanted = false;	///< DropTextureCpuCopy accepted this texture
 	bool m_cpuDropped = false;	///< the levels have no CPU copy now (Surface8::m_bits empty)
 	bool m_cpuPinned = false;	///< read back once: keeps its CPU copy from then on
+	// W4
+	ScaleTwin m_twin;
 };
 
 /// Returns the GpuTexture behind a texture created by the native device (2D or cube), else null.

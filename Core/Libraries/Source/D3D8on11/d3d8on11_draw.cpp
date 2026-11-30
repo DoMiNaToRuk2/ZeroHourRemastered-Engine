@@ -139,8 +139,8 @@ struct FFVSConstants
 	// M7
 	float clipPlanes[8][4];	///< user clip planes in view space
 	float pointParams[4];	///< POINTSIZE, POINTSIZE_MIN, min(POINTSIZE_MAX, MaxPointSize), viewport height
-	float pointScale[4];	///< POINTSCALE_A, B, C
-	UINT pointFlags[4];	///< x: POINTSCALEENABLE, y: POINTSPRITEENABLE, z: CLIPPLANEENABLE mask
+	float pointScale[4];	///< POINTSCALE_A, B, C; w: W4 the target's horizontal scale (1 outside the scaled world)
+	UINT pointFlags[4];	///< x: POINTSCALEENABLE, y: POINTSPRITEENABLE, z: CLIPPLANEENABLE mask; w: W4 the vertical scale (float bits)
 	UINT wrap[8];	///< per stage: D3DRS_WRAPn of the stage's coordinate set
 };
 static_assert(sizeof(FFVSConstants) % 16 == 0, "constant buffer size");
@@ -1009,6 +1009,16 @@ void NativeDevice8::BuildRestOfVertexConstants(void* constants, DWORD fvf, bool 
 		c.pointScale[2] = BitsFloat(rs[D3DRS_POINTSCALE_C]);
 		c.pointFlags[0] = rs[D3DRS_POINTSCALEENABLE] ? 1 : 0;
 		c.pointFlags[1] = rs[D3DRS_POINTSPRITEENABLE] ? 1 : 0;
+		// W4: the target's scale (1 outside the scaled world): gs_point gives a point sprite's square in the target's pixels,
+		// which the pixel shader's coordinates (SV_Position) are in. BindTargets touches this state when the scale changes.
+		float targetScale[2] = { 1.0f, 1.0f };
+		if (m_targetScaled)
+		{
+			targetScale[0] = (float)((double)m_worldScaledWidth / m_pp.BackBufferWidth);
+			targetScale[1] = (float)((double)m_worldScaledHeight / m_pp.BackBufferHeight);
+		}
+		c.pointScale[3] = targetScale[0];
+		memcpy(&c.pointFlags[3], &targetScale[1], sizeof(float));
 	}
 
 	// M7: D3DRS_WRAPn applies to texture coordinate set n of the vertex, so a stage gets the WRAPn of the set its
@@ -1171,13 +1181,19 @@ void NativeDevice8::ApplyPixelState(int legacyTextures, bool pointSprite)
 		else if (tex)
 		{
 			gpu = GetGpuTexture(tex);
-			srv = gpu ? gpu->SRV() : nullptr;
+			srv = gpu ? gpu->SRV() : nullptr;	// (a twin made on a lost device is released here)
+			const bool twin = srv && gpu->Twin().current;	// W4 (G59): the twin of the scaled world's size holds its contents
+			if (twin)
+			{
+				srv = gpu->Twin().srv;
+				++m_scaleTwinSamples;
+			}
 			if (!srv)
 			{
 				LogOnce("texture.nosrv", "a texture without a D3D11 copy (format %s, pool %d) is bound; the stage counts as having no texture",
 					gpu ? FormatName(gpu->Format()) : "?", gpu ? (int)gpu->Pool() : -1);
 			}
-			else if (gpu->Texture() == m_targetResource || gpu->Texture() == m_targetDepthResource)
+			else if ((twin ? gpu->Twin().texture : gpu->Texture()) == m_targetResource || gpu->Texture() == m_targetDepthResource)
 			{
 				// M9: D3D8 leaves sampling the texture that is being drawn into undefined; D3D11 would unbind one of the two.
 				LogOnce("texture.istarget", "a stage samples the texture that is the current render target or depth surface; the stage counts as having no texture");

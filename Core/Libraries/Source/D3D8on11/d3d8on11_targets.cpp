@@ -356,9 +356,16 @@ void NativeDevice8::BindTargets()
 		PixelHistoryEvent(m_worldActive ? "BindTargets (World open)" : "BindTargets");	// testing aid -d3d11PixelHistory
 	Surface8* rt = m_renderTarget;
 	Surface8* ds = m_depthStencil;
-	m_targetRTV = rt ? rt->RTV() : nullptr;
-	m_targetResource = rt ? rt->GpuTexture2D() : nullptr;
-	bool scaled = false;
+	// W4 (G59): inside the scaled world a render-target texture of the back buffer's size is drawn into its twin of the scaled
+	// world's size; drawn into at its own size, it gets the twin's picture first (d3d8on11_world.cpp)
+	GpuTexture* twinOf = ScaleTwinCandidate(rt);
+	if (twinOf && !ScaleTwinBind(twinOf, rt))
+		twinOf = nullptr;
+	if (!twinOf && rt && rt->Owner() && rt->Owner()->Twin().current)
+		ScaleTwinRetire(rt);
+	m_targetRTV = twinOf ? twinOf->Twin().rtv : rt ? rt->RTV() : nullptr;
+	m_targetResource = twinOf ? twinOf->Twin().texture : rt ? rt->GpuTexture2D() : nullptr;
+	bool scaled = twinOf != nullptr;
 	if (rt == m_backBuffer && m_worldActive && m_worldRTV)
 	{
 		// W3: inside WORLD the back buffer is the world target (d3d8on11_world.cpp)
@@ -376,7 +383,7 @@ void NativeDevice8::BindTargets()
 	{
 		// W4: the automatic depth surface is the scaled world's depth buffer; any other depth surface gets a substitute of
 		// the scaled size (D3D11 binds only targets of one size)
-		if (ds == m_autoDepth && m_worldDSV)
+		if (ds == m_autoDepth && m_worldDSV && rt->Samples() == m_sampleCount)	// a twin has one sample
 		{
 			m_targetDSV = m_worldDSV;
 			m_targetDepthResource = m_worldDepth;
@@ -653,6 +660,7 @@ ID3D11Texture2D* NativeDevice8::SingleSampled(Surface8* s, UINT& subresource)
 		}
 		return m_sceneColor;
 	}
+	ScaleTwinRead(s);	// W4 (G59): a texture whose twin holds a newer picture gets it first
 	ID3D11Texture2D* tex = s->GpuTexture2D();
 	if (!tex)
 		return nullptr;
@@ -975,12 +983,14 @@ HRESULT NativeDevice8::CopyRectsImpl(Surface8* src, CONST RECT* rects, UINT coun
 	}
 	if (!src->IsGpu() && dst->IsGpu())
 	{
+		ScaleTwinRead(dst);	// W4 (G59): a partial write keeps the rest of the twin's newer picture
 		for (size_t i = 0; i < rs.size(); ++i)
 		{
 			const HRESULT hr = WriteGpuRect(src->Bits(), src->Pitch(), rs[i], dst, ps[i]);
 			if (FAILED(hr))
 				return hr;
 		}
+		ScaleTwinAfterWrite(dst, rs, ps);
 		return D3D_OK;
 	}
 	// GPU to GPU (the smudge background copy of the back buffer, render target to render target)
@@ -988,13 +998,72 @@ HRESULT NativeDevice8::CopyRectsImpl(Surface8* src, CONST RECT* rects, UINT coun
 	ID3D11Texture2D* tex = SingleSampled(src, sub);
 	if (!tex)
 		return D3DERR_INVALIDCALL;
+	ScaleTwinRead(dst);	// W4 (G59)
 	for (size_t i = 0; i < rs.size(); ++i)
 	{
 		const HRESULT hr = CopyGpuRect(tex, sub, rs[i], dst, ps[i]);
 		if (FAILED(hr))
 			return hr;
 	}
+	// W4 (G59): the heat haze's copy of the back buffer inside the scaled world: the texture's twin gets the scaled world's own
+	// pixels (SingleSampled above made the scaled world's single-sample picture); another write goes into a twin nearest
+	if (src == m_backBuffer && m_worldActive && m_worldScaled)
+	{
+		if (GpuTexture* g = ScaleTwinCandidate(dst))
+		{
+			ScaleTwinFromWorld(g, dst, rs, ps);
+			return D3D_OK;
+		}
+	}
+	ScaleTwinAfterWrite(dst, rs, ps);
 	return D3D_OK;
+}
+
+void NativeDevice8::ScaleTwinFromWorld(GpuTexture* g, Surface8* level, const std::vector<RECT>& rects, const std::vector<POINT>& points)
+{
+	ID3D11Texture2D* world = m_sampleCount > 1 ? m_worldResolved : m_worldColor;	// resolved by the downsample of the read
+	if (!world || !ScaleTwinEnsure(g, level))
+	{
+		ScaleTwinAfterWrite(level, rects, points);
+		return;
+	}
+	GpuTexture::ScaleTwin& t = g->Twin();
+	const bool wasCurrent = t.current;
+	if (!wasCurrent)
+	{
+		// Copied rectangles that leave parts of the texture out: those parts from the texture's own copy (nearest)
+		const RECT& r0 = rects[0];
+		const bool all = rects.size() == 1 && points[0].x == 0 && points[0].y == 0 && r0.left == 0 && r0.top == 0
+			&& r0.right == (LONG)level->Desc().Width && r0.bottom == (LONG)level->Desc().Height;
+		if (!all)
+			ScaleTwinUp(g, nullptr);
+	}
+	D3D11_TEXTURE2D_DESC wd, td;
+	world->GetDesc(&wd);
+	t.texture->GetDesc(&td);
+	const bool sameFamily = CopyFamily(wd.Format) == CopyFamily(td.Format);
+	for (size_t i = 0; i < rects.size(); ++i)
+	{
+		// The scaled pixels whose centres lie in the rectangle, at the scaled pixels of the destination point
+		const RECT sr = { ScaledEdgeX(rects[i].left), ScaledEdgeY(rects[i].top), ScaledEdgeX(rects[i].right), ScaledEdgeY(rects[i].bottom) };
+		const POINT dp = { ScaledEdgeX(points[i].x), ScaledEdgeY(points[i].y) };
+		if (sr.right <= sr.left || sr.bottom <= sr.top || dp.x + (sr.right - sr.left) > (LONG)t.width || dp.y + (sr.bottom - sr.top) > (LONG)t.height)
+			continue;
+		if (sameFamily)
+		{
+			const D3D11_BOX box = { (UINT)sr.left, (UINT)sr.top, 0, (UINT)sr.right, (UINT)sr.bottom, 1 };
+			m_context->CopySubresourceRegion(t.texture, 0, (UINT)dp.x, (UINT)dp.y, 0, world, 0, &box);
+		}
+		else
+		{
+			BlitRect(world, 0, sr, t.rtv, dp);	// the same picture in another DXGI format (an X8R8G8B8 texture)
+		}
+	}
+	if (!wasCurrent)
+		TouchAllState();	// the stages sample the twin from now on
+	t.current = true;
+	t.levelStale = false;	// the texture's own copy got the downsampled picture above
+	++m_scaleTwinFromWorld;
 }
 
 HRESULT NativeDevice8::CopyRects(IDirect3DSurface8* pSourceSurface, CONST RECT* pSourceRectsArray, UINT cRects, IDirect3DSurface8* pDestinationSurface, CONST POINT* pDestPointsArray)

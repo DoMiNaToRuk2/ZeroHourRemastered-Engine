@@ -57,8 +57,8 @@ cbuffer FFVSConstants : register(b0)
 	// M7
 	float4 g_clipPlanes[8];	// user clip planes in view space (D3D8 fixed function: given in world space); enabled ones only
 	float4 g_pointParams;	// D3DRS_POINTSIZE, POINTSIZE_MIN, POINTSIZE_MAX (and D3DCAPS8.MaxPointSize), viewport height
-	float4 g_pointScale;	// D3DRS_POINTSCALE_A, B, C
-	uint4 g_pointFlags;	// x: POINTSCALEENABLE, y: POINTSPRITEENABLE, z: clip plane mask (D3DRS_CLIPPLANEENABLE)
+	float4 g_pointScale;	// D3DRS_POINTSCALE_A, B, C; w: W4 the target's horizontal scale (1, or the render scale's in the scaled world)
+	uint4 g_pointFlags;	// x: POINTSCALEENABLE, y: POINTSPRITEENABLE, z: clip plane mask (D3DRS_CLIPPLANEENABLE); w: W4 the vertical scale (float bits)
 	uint4 g_wrap[2];	// per stage: D3DRS_WRAPn of the stage's texture coordinate set (D3DWRAPCOORD_0..3 = u, v, w, q)
 };
 
@@ -363,12 +363,17 @@ void gs_point(point VSOutput input[1], inout TriangleStream<VSOutput> stream)
 	// D3D8 driver does: interpolating 0..1 across the quad is not exact where a coordinate falls on a texel edge (a size
 	// 5 sprite's centre pixel must sample u = 0.5 exactly). The top-left corner of the square in D3D11 pixel
 	// coordinates: the centre is X + (ndc.x + 1) * W / 2, Y + (1 - ndc.y) * H / 2 (the half-pixel offset is in p).
+	// W4: in the scaled world (render scale) the D3D11 viewport is s x the D3D8 one, so SV_Position is in scaled pixels; the
+	// square is given in the same pixels (x, y: its top-left corner; z, w: its width and height), at s = 1 exactly the D3D8 one.
 	float4 sprite = float4(0.0, 0.0, 0.0, 0.0);
+	bool isSprite = false;
 	if (g_pointFlags.y != 0u && p.w != 0.0)
 	{
 		const float cx = g_rhwScale.z + (p.x / p.w + 1.0) / g_rhwScale.x;
 		const float cy = g_rhwScale.w + (p.y / p.w - 1.0) / g_rhwScale.y;
-		sprite = float4(cx - 0.5 * size, cy - 0.5 * size, size, 1.0);
+		const float2 targetScale = float2(g_pointScale.w, asfloat(g_pointFlags.w));
+		sprite = float4((cx - 0.5 * size) * targetScale.x, (cy - 0.5 * size) * targetScale.y, size * targetScale.x, size * targetScale.y);
+		isSprite = true;
 	}
 	[unroll] for (uint c = 0; c < 4; ++c)
 	{
@@ -378,7 +383,7 @@ void gs_point(point VSOutput input[1], inout TriangleStream<VSOutput> stream)
 		o.ps.position = float4(p.x + sx * hx, p.y + sy * hy, p.z, p.w);
 		if (v.ps.fog.w != 0.0)
 			o.ps.position.z = clamp(p.z, 0.0, p.w);	// pre-transformed points are drawn whatever their z (measured)
-		if (sprite.w != 0.0)
+		if (isSprite)
 			o.ps.diffuseFlat = sprite;	// PSF_SPRITE: the pixel shader reads the square from here (a point has one colour)
 		stream.Append(o);
 	}
@@ -556,7 +561,7 @@ float3 StageCoord(uint i, PSInput input)
 	// M7 point sprites (D3DRS_POINTSPRITEENABLE): every stage gets (0, 0) at the top left of the square to (1, 1) at the
 	// bottom right, computed from the pixel centre like the D3D8 driver does
 	if ((g_psFlags.w & PSF_SPRITE) != 0)
-		return float3((input.position.xy - input.diffuseFlat.xy) / input.diffuseFlat.z, 0.0);
+		return float3((input.position.xy - input.diffuseFlat.xy) / input.diffuseFlat.zw, 0.0);	// W4: zw the square's size in target pixels
 	float3 c = input.tc[i].xyz;
 	const uint projected = g_stage[i].z;
 	if (projected != 0u)

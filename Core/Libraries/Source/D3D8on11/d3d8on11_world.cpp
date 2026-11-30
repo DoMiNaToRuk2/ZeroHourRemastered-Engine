@@ -607,8 +607,10 @@ void NativeDevice8::LogWorldTargetSummary()
 	{
 		snprintf(buf, sizeof(buf), "render scale %g (mip LOD bias %g): %llu World passes drawn into the scaled world, %llu downsamples into the back buffer "
 			"(%llu scaled worlds ended at the scene's end, the others at the World pass's end or a Present), %llu upsamples of the back buffer into it; "
-			"%llu began with the depth Clear's values after draws", m_worldSettings.renderScale, m_worldSettings.lodBias, m_worldScaledPasses, m_worldScaleDowns,
-			m_worldScaleSceneEnds, m_worldScaleUps, m_worldScaleDepthAfterDraws);
+			"%llu began with the depth Clear's values after draws; render-target textures of the back buffer's size: %llu twins made, %llu bound, %llu "
+			"copies of the scaled world into them, %llu downsampled, %llu upsampled, %llu pixel states sampling them", m_worldSettings.renderScale,
+			m_worldSettings.lodBias, m_worldScaledPasses, m_worldScaleDowns, m_worldScaleSceneEnds, m_worldScaleUps, m_worldScaleDepthAfterDraws,
+			m_scaleTwinMade, m_scaleTwinBinds, m_scaleTwinFromWorld, m_scaleTwinDowns, m_scaleTwinUps, m_scaleTwinSamples);
 		Log("D3D8on11: world target: %s", buf);
 		TraceNote("device", "renderscale", buf);
 	}
@@ -624,7 +626,9 @@ void NativeDevice8::LogWorldTargetSummary()
 // adds lodBias to every stage's mip LOD bias. The vertex constants keep the D3D8 viewport: XYZRHW positions, point sizes and
 // the D3D8 half-pixel offset are converted to clip space with it, so at the scaled viewport a D3D8 position u lands on
 // s * (u + 0.5) of the scaled target, which is the centre of the same picture position (the scaled pixels of back-buffer
-// pixel i are those whose centres lie in [i, i + 1) x s). GetViewport and every surface keep their D3D8 values.
+// pixel i are those whose centres lie in [i, i + 1) x s). GetViewport and every surface keep their D3D8 values. Only a point
+// sprite's texture coordinates, which the pixel shader computes from its pixel position, need the scale itself (G61,
+// section 0.52: gs_point gives the sprite's square in the target's pixels, FFVSConstants pointScale.w / pointFlags.w).
 
 LONG NativeDevice8::ScaledEdgeX(LONG v) const
 {
@@ -791,6 +795,178 @@ void NativeDevice8::RenderScaleUp(const RECT* rect)
 	}
 	RenderScalePass(ms ? m_rsUpMSPS : m_rsUpPS, m_sceneColorSRV, ms ? 1 : 0, m_worldRTV, vp, c);
 	++m_worldScaleUps;
+}
+
+// ---------------------------------------------------------------------------------------------------
+// W4 (G59, docs\DX11_DESIGN.md section 0.52): scale twins of render-target textures of the back buffer's size
+//
+// The screen filters (W3DShaderManager: the black-and-white and motion-blur filters) draw the world into a render-target
+// texture of the back buffer's size and then draw that texture over the back buffer; the heat haze (W3DSmudge) copies the
+// back buffer into such a texture and draws parts of it back. Inside the scaled world those textures would hold a 1x picture
+// that the scaled world then upsamples, softer than the world around it. So while the scaled world is in effect such a
+// texture gets a twin of the scaled world's size (GpuTexture::ScaleTwin): BindTargets binds the twin in its place (scaled
+// like the world: viewport, Clear rectangles, LOD bias, ZBIAS, point sprites; its depth the scaled world's), the heat
+// haze's CopyRects of the back buffer gives the twin the scaled world's own pixels, and every draw samples the twin in the
+// texture's place. The texture's own D3D11 copy gets the twin's picture (the world's area-weighted downsample) before it is
+// read (CopyRects, UpdateTexture) or drawn into at its own size; a write into it goes into the twin as well (nearest). With
+// the render scale off nothing here runs: ScaleTwinCandidate is null and no texture has a twin.
+
+GpuTexture* NativeDevice8::ScaleTwinCandidate(Surface8* s) const
+{
+	if (!m_worldScaled || !m_worldActive || !m_worldRTV || !s || s == m_backBuffer)
+		return nullptr;
+	GpuTexture* g = s->Owner();
+	if (!g || g->Faces() != 1 || g->Levels() != 1 || !(g->Usage() & D3DUSAGE_RENDERTARGET) || g->Gpu().conv == GpuConv::Depth || s->Samples() > 1
+		|| s->Desc().Width != m_pp.BackBufferWidth || s->Desc().Height != m_pp.BackBufferHeight)
+		return nullptr;
+	return g;
+}
+
+bool NativeDevice8::ScaleTwinEnsure(GpuTexture* g, Surface8* level)
+{
+	if (!m_rsDownPS || !m_rsUpPS || !m_worldVS || !g->Texture())	// Texture(): a twin of a lost device is released here
+		return false;
+	GpuTexture::ScaleTwin& t = g->Twin();
+	if (t.texture && (t.width != m_worldScaledWidth || t.height != m_worldScaledHeight))
+	{
+		// The render scale or the size changed: the old twin's picture goes into the texture first
+		if (t.current)
+			ScaleTwinRetire(level);
+		g->ReleaseTwin();
+	}
+	if (t.texture)
+		return true;
+	D3D11_TEXTURE2D_DESC td;
+	g->Texture()->GetDesc(&td);
+	td.Width = m_worldScaledWidth;
+	td.Height = m_worldScaledHeight;
+	td.MipLevels = 1;
+	td.ArraySize = 1;
+	td.SampleDesc.Count = 1;
+	td.SampleDesc.Quality = 0;
+	td.Usage = D3D11_USAGE_DEFAULT;
+	td.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+	td.CPUAccessFlags = 0;
+	td.MiscFlags = 0;
+	D3D11_RENDER_TARGET_VIEW_DESC rvd = {};
+	rvd.Format = g->Gpu().dxgi;
+	rvd.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
+	D3D11_SHADER_RESOURCE_VIEW_DESC svd = {};
+	svd.Format = g->Gpu().dxgi;
+	svd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+	svd.Texture2D.MipLevels = 1;
+	HRESULT hr = m_device->CreateTexture2D(&td, nullptr, &t.texture);
+	if (SUCCEEDED(hr))
+		hr = m_device->CreateRenderTargetView(t.texture, &rvd, &t.rtv);
+	if (SUCCEEDED(hr))
+		hr = m_device->CreateShaderResourceView(t.texture, &svd, &t.srv);
+	if (FAILED(hr))
+	{
+		g->ReleaseTwin();
+		LogOnce("renderscale.twin.failed", "render scale: making a %ux%u %s twin of a render-target texture failed (0x%08lX); it is drawn at its own size",
+			m_worldScaledWidth, m_worldScaledHeight, FormatName(g->Format()), (unsigned long)hr);
+		return false;
+	}
+	t.width = m_worldScaledWidth;
+	t.height = m_worldScaledHeight;
+	++m_scaleTwinMade;
+	LogOnce("renderscale.twin", "render scale: a render-target texture of the back buffer's size (%s; the screen filter's or the heat haze's) is drawn "
+		"and sampled at %ux%u inside the scaled world (present %llu)", FormatName(g->Format()), t.width, t.height, m_presents);
+	return true;
+}
+
+bool NativeDevice8::ScaleTwinBind(GpuTexture* g, Surface8* level)
+{
+	if (!ScaleTwinEnsure(g, level))
+		return false;
+	GpuTexture::ScaleTwin& t = g->Twin();
+	if (!t.current)
+	{
+		ScaleTwinUp(g, nullptr);	// what the texture holds (the motion-blur filter draws over the last frame)
+		t.current = true;
+	}
+	t.levelStale = true;	// drawn into from now on
+	++m_scaleTwinBinds;
+	return true;
+}
+
+void NativeDevice8::ScaleTwinRead(Surface8* s)
+{
+	GpuTexture* g = s ? s->Owner() : nullptr;
+	if (!g || !g->Twin().current || !g->Twin().levelStale)
+		return;
+	ScaleTwinDown(g, s);
+	// While the twin is the target, later draws make the texture's copy older again
+	g->Twin().levelStale = m_targetResource == g->Twin().texture;
+}
+
+void NativeDevice8::ScaleTwinAfterWrite(Surface8* s, const std::vector<RECT>& rects, const std::vector<POINT>& points)
+{
+	GpuTexture* g = s ? s->Owner() : nullptr;
+	if (!g || !g->Twin().current)
+		return;
+	for (size_t i = 0; i < rects.size(); ++i)
+	{
+		const RECT written = { points[i].x, points[i].y, points[i].x + rects[i].right - rects[i].left, points[i].y + rects[i].bottom - rects[i].top };
+		ScaleTwinUp(g, &written);
+	}
+}
+
+void NativeDevice8::ScaleTwinRetire(Surface8* s)
+{
+	GpuTexture* g = s ? s->Owner() : nullptr;
+	if (!g || !g->Twin().current)
+		return;
+	if (g->Twin().levelStale)
+		ScaleTwinDown(g, s);
+	g->Twin().current = false;
+	g->Twin().levelStale = false;
+	TouchAllState();	// the stages sample the texture's own copy again
+}
+
+void NativeDevice8::ScaleTwinDown(GpuTexture* g, Surface8* level)
+{
+	GpuTexture::ScaleTwin& t = g->Twin();
+	ID3D11RenderTargetView* dst = level->RTV();
+	if (!dst || !t.srv || !m_rsDownPS || !m_worldVS || m_lost || !m_context)
+	{
+		LogOnce("renderscale.twin.down", "render scale: a render-target texture's twin could not be downsampled into it; it keeps its older picture");
+		t.levelStale = false;
+		return;
+	}
+	const float w = (float)level->Desc().Width, h = (float)level->Desc().Height;
+	const float sx = (float)t.width / w, sy = (float)t.height / h;
+	const float c[8] = { sx, sy, 1.0f / sx, 1.0f / sy, (float)t.width, (float)t.height, m_parent->SrgbResolve() ? 1.0f : 0.0f, 0.0f };
+	const D3D11_VIEWPORT vp = { 0.0f, 0.0f, w, h, 0.0f, 1.0f };
+	RenderScalePass(m_rsDownPS, t.srv, 0, dst, vp, c);
+	t.levelStale = false;
+	++m_scaleTwinDowns;
+}
+
+void NativeDevice8::ScaleTwinUp(GpuTexture* g, const RECT* rect)
+{
+	GpuTexture::ScaleTwin& t = g->Twin();
+	ID3D11ShaderResourceView* src = g->SRV();
+	if (!src || !t.rtv || !m_rsUpPS || !m_worldVS || m_lost || !m_context)
+		return;
+	const UINT w = g->Surface(0, 0)->Desc().Width, h = g->Surface(0, 0)->Desc().Height;
+	const float sx = (float)t.width / (float)w, sy = (float)t.height / (float)h;
+	const float c[8] = { sx, sy, 1.0f / sx, 1.0f / sy, (float)w, (float)h, 0.0f, 0.0f };
+	D3D11_VIEWPORT vp = { 0.0f, 0.0f, (float)t.width, (float)t.height, 0.0f, 1.0f };
+	if (rect)
+	{
+		// The twin's pixels whose centres lie in the rectangle (the ones the nearest lookup maps into it)
+		const LONG l = (LONG)ceil((double)rect->left * t.width / w - 0.5), r = (LONG)ceil((double)rect->right * t.width / w - 0.5);
+		const LONG tp = (LONG)ceil((double)rect->top * t.height / h - 0.5), b = (LONG)ceil((double)rect->bottom * t.height / h - 0.5);
+		if (r <= l || b <= tp)
+			return;
+		vp.TopLeftX = (float)l;
+		vp.TopLeftY = (float)tp;
+		vp.Width = (float)(r - l);
+		vp.Height = (float)(b - tp);
+	}
+	RenderScalePass(m_rsUpPS, src, 0, t.rtv, vp, c);
+	++m_scaleTwinUps;
 }
 
 } // namespace d3d8on11

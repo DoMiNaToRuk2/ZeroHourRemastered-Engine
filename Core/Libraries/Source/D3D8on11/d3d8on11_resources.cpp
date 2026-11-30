@@ -180,6 +180,7 @@ void GpuTexture::Destroy()
 		m_device->TexStats().texCpuDroppedNow -= m_cpuBytes;
 		m_cpuDropped = false;
 	}
+	ReleaseTwin();	// W4
 	for (Surface8* s : m_surfaces)
 		delete s;
 	m_surfaces.clear();
@@ -195,6 +196,14 @@ void GpuTexture::Destroy()
 	SafeRelease(m_texture);
 }
 
+void GpuTexture::ReleaseTwin()
+{
+	SafeRelease(m_twin.srv);
+	SafeRelease(m_twin.rtv);
+	SafeRelease(m_twin.texture);
+	m_twin = ScaleTwin();
+}
+
 bool GpuTexture::EnsureGpu()
 {
 	// Device loss (NativeDevice8::RecreateDevice): a copy made on the old D3D11 device is dropped and made again on the
@@ -206,6 +215,7 @@ bool GpuTexture::EnsureGpu()
 		rebuild = m_texture != nullptr;
 		SafeRelease(m_srv);
 		SafeRelease(m_texture);
+		ReleaseTwin();	// W4: made on the old device (its contents are lost with the texture's)
 		for (Surface8* s : m_surfaces)
 			s->ReleaseGpu();	// a level's render-target / depth-stencil views
 		m_gpuFailed = false;
