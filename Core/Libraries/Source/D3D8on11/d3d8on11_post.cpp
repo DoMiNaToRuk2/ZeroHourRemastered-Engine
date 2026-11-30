@@ -79,6 +79,15 @@ const float kFxaaSubpixel = 0.25f;
 
 void NativeDevice8::WorldSceneDone()
 {
+	// W4: the view's 3D scene is complete. A scaled world (render scale) ends here: it is downsampled into the back buffer,
+	// so the drawables' icon UI, the floating text, the 2D scene and the UI that follow are drawn at the back buffer's size
+	// and pixels, and the post chain below works on the downsampled picture.
+	if (m_worldActive && m_worldScaled)
+	{
+		ProfileScope prof(m_profile, PROF_WORLD_TARGET);
+		++m_worldScaleSceneEnds;
+		EndWorldTarget(nullptr);
+	}
 	const UINT aa = m_postSettings.postAA;
 	if (aa == REMASTER_POST_AA_OFF || aa >= (UINT)REMASTER_POST_AA_COUNT)
 		return;

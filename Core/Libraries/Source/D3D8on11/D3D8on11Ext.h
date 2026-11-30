@@ -45,7 +45,8 @@ static const GUID IID_IRemasterD3D11Ext = { 0xa3c1e5f2, 0x7b4d, 0x4c8e, { 0x9f, 
 /// 3: W3 (the world target: SetWorldSettings, GetWorldInfo; the hdr debug view).
 /// 4: Phase 6 prerequisite 2 (DropTextureCpuCopy: textures the game can reload give up their CPU copy).
 /// 5: F1 (the post chain: RemasterPostSettings.postAA = RemasterPostAA, WorldSceneDone).
-#define REMASTER_D3D11_EXT_VERSION 5
+/// 6: W4 (render scale: RemasterWorldSettings.renderScale and lodBias; WorldSceneDone ends the scaled world).
+#define REMASTER_D3D11_EXT_VERSION 6
 
 /// The passes of a frame. WORLD is the 3D world of the tactical view (W3DDisplay::draw's drawViews(); also the menus' shell
 /// map); the UI, mouse, videos and letterbox follow it outside any pass. The others nest inside WORLD in this order (from
@@ -174,6 +175,18 @@ enum RemasterWorldResolve
 };
 
 /// W3: the world target's settings (SetWorldSettings). They take effect at the next WORLD begin.
+///
+/// W4 (version 6, docs\DX11_DESIGN.md section 0.50): renderScale above 1 draws the world's 3D scene into an 8-bit target of
+/// renderScale x the back buffer's size (rounded to whole pixels; the back buffer's sample count and the scene's MSAA
+/// quality, with its own depth/stencil buffer), whatever the target is (BACKBUFFER or LDR; HDR with a render scale is
+/// refused for now, F3). While it is bound in the back buffer's place the renderer scales the D3D11 viewport and the Clear
+/// rectangles (XYZRHW vertices, point sizes and the D3D8 half-pixel offset are converted with the D3D8 viewport, so they land
+/// on the same picture positions at the larger size) and adds lodBias to every texture stage's mip LOD bias. The D3D8 state
+/// the game sets and reads back (GetViewport, the surfaces' sizes) is never scaled. The scaled world is downsampled into the
+/// back buffer (an area-weighted box filter, averaged in linear light where the GPU resolves MSAA gamma-correctly) when the
+/// 3D scene is complete (WorldSceneDone), or when WORLD ends if that never came; what is drawn after it (the drawables'
+/// icon UI, floating text, the UI, the mouse) is drawn at its original size and pixels. A read of the back buffer inside the
+/// scaled world gets the downsampled picture first; a write into it is upsampled (nearest) into the scaled world.
 struct RemasterWorldSettings
 {
 	UINT size;	///< sizeof(RemasterWorldSettings), set by the caller
@@ -181,7 +194,10 @@ struct RemasterWorldSettings
 	UINT tonemap;	///< RemasterTonemap
 	float exposure;	///< the world's colour is multiplied by this before the tonemap (1 = unchanged; > 0)
 	UINT resolve;	///< RemasterWorldResolve (0 = AUTO)
-	UINT reserved[3];	///< zero
+	float renderScale;	///< version 6 (W4): 0 or 1 = off (the default); 1 < s <= 2 = the world drawn at s x the back buffer's size
+	float lodBias;	///< version 6 (W4): added to every texture stage's mip LOD bias while the scaled world is bound (-4..4; the
+	              	///< game passes -log2(renderScale) unless the testing aid -remasterRenderScaleLodBias says otherwise)
+	UINT reserved[1];	///< zero
 };
 
 /// W3: the world target as it is now (GetWorldInfo).
@@ -193,7 +209,7 @@ struct RemasterWorldInfo
 	ID3D11ShaderResourceView* color;	///< the world target (Texture2DMS when samples > 1), null with BACKBUFFER; not AddRef'd,
 	                                	///< valid until the next Reset or device loss; it cannot be read while it is bound
 	UINT format;	///< its DXGI_FORMAT (0 with BACKBUFFER)
-	UINT width, height, samples;
+	UINT width, height, samples;	///< the world target's size (W4: renderScale x the back buffer's with a render scale)
 	unsigned long long worldPasses;	///< WORLD passes drawn into the world target so far
 	unsigned long long backBufferReads;	///< back-buffer reads converted from the world target so far (heat haze, captures)
 };
@@ -256,5 +272,7 @@ public:
 	/// post chain runs here: once per WORLD pass, only while the back buffer (or the 8-bit world twin) is the render target;
 	/// with an HDR world target it is skipped (logged once; F3). It draws through the D3D11 context and then makes the next
 	/// D3D8 draw bind its whole state again, as EndNativeDraw does. With postAA off it does nothing.
+	/// Version 6 (W4): with a render scale the scaled world is downsampled into the back buffer here first (before the post
+	/// chain), so everything the game draws after this call is drawn at the back buffer's size.
 	virtual void STDMETHODCALLTYPE WorldSceneDone() = 0;
 };

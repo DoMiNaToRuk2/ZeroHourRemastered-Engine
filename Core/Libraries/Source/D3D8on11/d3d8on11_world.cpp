@@ -40,6 +40,11 @@
 #include "worldtarget_ps.h"
 #include "worldtarget_ms_ps.h"
 #include "worldtarget_avg_ps.h"
+#include "renderscale_down_ps.h"
+#include "renderscale_up_ps.h"
+#include "renderscale_up_ms_ps.h"
+
+#include <math.h>
 
 #include <stdio.h>
 #include <string.h>
@@ -79,21 +84,33 @@ BOOL NativeDevice8::SetWorldSettings(const RemasterWorldSettings* settings)
 {
 	if (!settings || settings->size != sizeof(RemasterWorldSettings))
 		return FALSE;
+	// W4: the render scale is off (0 or 1) or 1..2; with it the world is an 8-bit target (HDR with a render scale waits for F3),
+	// written at exposure 1.
+	const float scale = settings->renderScale;
+	const bool scaleKnown = scale == 0.0f || (scale >= 1.0f && scale <= 2.0f);
+	const bool scaled = scaleKnown && scale > 1.0f;
 	if (settings->target >= (UINT)REMASTER_WORLD_TARGET_COUNT || settings->tonemap >= (UINT)REMASTER_TONEMAP_COUNT
-		|| !(settings->exposure > 0.0f && settings->exposure < 1000.0f) || settings->resolve >= (UINT)REMASTER_WORLD_RESOLVE_COUNT)
+		|| !(settings->exposure > 0.0f && settings->exposure < 1000.0f) || settings->resolve >= (UINT)REMASTER_WORLD_RESOLVE_COUNT
+		|| !scaleKnown || !(settings->lodBias >= -4.0f && settings->lodBias <= 4.0f)
+		|| (scaled && (settings->target == REMASTER_WORLD_TARGET_HDR || settings->exposure != 1.0f)))
 	{
-		LogOnce("world.settings.invalid", "SetWorldSettings: target %u, tonemap %u, exposure %g, resolve %u refused (unknown or out of range); the settings are unchanged",
-			settings->target, settings->tonemap, settings->exposure, settings->resolve);
+		LogOnce("world.settings.invalid", "SetWorldSettings: target %u, tonemap %u, exposure %g, resolve %u, render scale %g, LOD bias %g refused (unknown, out of "
+			"range, or a render scale with the HDR target or an exposure); the settings are unchanged",
+			settings->target, settings->tonemap, settings->exposure, settings->resolve, settings->renderScale, settings->lodBias);
 		return FALSE;
 	}
+	const float renderScale = scaled ? scale : 0.0f;
+	const float lodBias = scaled ? settings->lodBias : 0.0f;
 	if (settings->target != m_worldSettings.target || settings->tonemap != m_worldSettings.tonemap || settings->exposure != m_worldSettings.exposure
-		|| settings->resolve != m_worldSettings.resolve)
+		|| settings->resolve != m_worldSettings.resolve || renderScale != m_worldSettings.renderScale || lodBias != m_worldSettings.lodBias)
 	{
-		Log("D3D8on11: world target: %s, tonemap neutral, exposure %g, MSAA resolve %s (from the next World pass)", s_targetNames[settings->target],
-			settings->exposure, s_resolveNames[settings->resolve]);
+		Log("D3D8on11: world target: %s, tonemap neutral, exposure %g, MSAA resolve %s, render scale %s%g (mip LOD bias %g) (from the next World pass)",
+			s_targetNames[settings->target], settings->exposure, s_resolveNames[settings->resolve], scaled ? "" : "off, ", scaled ? renderScale : 1.0f, lodBias);
 		m_worldSettings = *settings;
+		m_worldSettings.renderScale = renderScale;
+		m_worldSettings.lodBias = lodBias;
 		memset(m_worldSettings.reserved, 0, sizeof(m_worldSettings.reserved));
-		if (m_worldSettings.target != REMASTER_WORLD_TARGET_BACKBUFFER)
+		if (WorldTargetWanted())
 			m_worldFailed = false;	// try again with the new target
 		else if (!m_worldActive)
 			ReleaseWorldColor();	// back to the back buffer: the target's memory is given back (inside WORLD: at its end)
@@ -107,15 +124,15 @@ BOOL NativeDevice8::GetWorldInfo(RemasterWorldInfo* info)
 		return FALSE;
 	memset(info, 0, sizeof(*info));
 	info->size = sizeof(RemasterWorldInfo);
-	const bool separate = m_worldColor && (m_worldActive || m_worldSettings.target != REMASTER_WORLD_TARGET_BACKBUFFER);
+	const bool separate = m_worldColor && (m_worldActive || WorldTargetWanted());
 	info->target = separate ? m_worldTargetInUse : REMASTER_WORLD_TARGET_BACKBUFFER;
 	info->active = m_worldActive ? TRUE : FALSE;
 	// W3b: the 8-bit twin changes places with the back buffer when WORLD ends, so outside WORLD the world's picture is the
 	// back buffer's (m_sceneColorSRV); inside WORLD it is the twin's.
 	info->color = separate ? ((m_worldTwin && !m_worldActive && m_sceneColorSRV) ? m_sceneColorSRV : m_worldSRV) : nullptr;
 	info->format = separate ? (UINT)m_worldFormat : 0;
-	info->width = m_pp.BackBufferWidth;
-	info->height = m_pp.BackBufferHeight;
+	info->width = separate && m_worldScaled ? m_worldScaledWidth : m_pp.BackBufferWidth;	// W4: the scaled world's size
+	info->height = separate && m_worldScaled ? m_worldScaledHeight : m_pp.BackBufferHeight;
 	info->samples = m_sampleCount;
 	info->worldPasses = m_worldPasses;
 	info->backBufferReads = m_worldBackBufferReads;
@@ -129,7 +146,7 @@ void NativeDevice8::WorldTargetAtMarker(BOOL begin)
 {
 	if (begin)
 	{
-		if (m_worldSettings.target != REMASTER_WORLD_TARGET_BACKBUFFER)
+		if (WorldTargetWanted())
 			BeginWorldTarget();
 	}
 	else if (m_worldActive)
@@ -143,8 +160,16 @@ bool NativeDevice8::EnsureWorldObjects()
 	if (m_worldFailed)
 		return false;
 	const DXGI_FORMAT want = m_worldSettings.target == REMASTER_WORLD_TARGET_HDR ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_B8G8R8A8_UNORM;
-	if (m_worldColor && m_worldFormat != want)
-		ReleaseWorldColor();	// the settings changed between two frames: a target of the new format is made below
+	// W4: with a render scale the world is an 8-bit target of renderScale x the back buffer (SetWorldSettings refuses HDR with it)
+	const bool scaled = m_worldSettings.renderScale > 1.0f && want == DXGI_FORMAT_B8G8R8A8_UNORM;
+	UINT scaledWidth = 0, scaledHeight = 0;
+	if (scaled)
+	{
+		scaledWidth = (UINT)floor((double)m_pp.BackBufferWidth * m_worldSettings.renderScale + 0.5);
+		scaledHeight = (UINT)floor((double)m_pp.BackBufferHeight * m_worldSettings.renderScale + 0.5);
+	}
+	if (m_worldColor && (m_worldFormat != want || m_worldScaled != scaled || (scaled && (m_worldScaledWidth != scaledWidth || m_worldScaledHeight != scaledHeight))))
+		ReleaseWorldColor();	// the settings changed between two frames: a target of the new format or size is made below
 	const char* what = nullptr;
 	HRESULT hr = S_OK;
 	if (!m_worldVS)
@@ -169,6 +194,26 @@ bool NativeDevice8::EnsureWorldObjects()
 				f = -1.0f;
 		}
 	}
+	if (SUCCEEDED(hr) && scaled && !m_rsDownPS)
+	{
+		what = "render-scale shaders";
+		hr = m_device->CreatePixelShader(g_renderscale_down_ps, sizeof(g_renderscale_down_ps), nullptr, &m_rsDownPS);
+		if (SUCCEEDED(hr))
+			hr = m_device->CreatePixelShader(g_renderscale_up_ps, sizeof(g_renderscale_up_ps), nullptr, &m_rsUpPS);
+		if (SUCCEEDED(hr))
+			hr = m_device->CreatePixelShader(g_renderscale_up_ms_ps, sizeof(g_renderscale_up_ms_ps), nullptr, &m_rsUpMSPS);
+		if (SUCCEEDED(hr))
+		{
+			D3D11_BUFFER_DESC bd = {};
+			bd.ByteWidth = 32;
+			bd.Usage = D3D11_USAGE_DEFAULT;
+			bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+			what = "render-scale constant buffer";
+			hr = m_device->CreateBuffer(&bd, nullptr, &m_rsConstants);
+			for (float& f : m_rsConstantsShadow)
+				f = -1.0f;
+		}
+	}
 	if (SUCCEEDED(hr) && !m_sceneColorSRV && m_sceneColor)
 	{
 		D3D11_SHADER_RESOURCE_VIEW_DESC sd = {};
@@ -185,7 +230,11 @@ bool NativeDevice8::EnsureWorldObjects()
 		what = "back buffer view";
 		hr = m_device->CreateShaderResourceView(m_sceneColor, &sd, &m_sceneColorSRV);
 	}
-	if (SUCCEEDED(hr) && !m_worldColor && m_sceneColor)
+	if (SUCCEEDED(hr) && !m_worldColor && m_sceneColor && scaled)
+	{
+		hr = CreateScaledWorld(scaledWidth, scaledHeight, what);
+	}
+	else if (SUCCEEDED(hr) && !m_worldColor && m_sceneColor)
 	{
 		// The scene's size, sample count and quality, so the scene's depth buffer can be bound with it.
 		D3D11_TEXTURE2D_DESC sceneDesc;
@@ -339,6 +388,10 @@ void NativeDevice8::BeginWorldTarget()
 		m_context->ClearRenderTargetView(m_worldRTV, m_bbClearColor);
 		++m_worldClearedBegins;
 	}
+	else if (m_worldScaled)
+	{
+		RenderScaleUp(nullptr);	// W4: what was drawn before the world, each back-buffer pixel over the scaled pixels it covers
+	}
 	else if (WorldCopiesExactly(WORLD_BLIT_COPY, false))
 	{
 		WorldCopy(m_worldColor, m_sceneColor);
@@ -347,16 +400,31 @@ void NativeDevice8::BeginWorldTarget()
 	{
 		WorldBlit(m_sceneColorSRV, m_worldRTV, WORLD_BLIT_COPY, nullptr);
 	}
+	if (m_worldScaled)
+	{
+		// W4: the scaled world has its own depth/stencil buffer. In the game the frame's first call (WW3D::Begin_Render) clears
+		// the automatic depth buffer and nothing draws before WORLD, so it starts with that Clear's values (counted when draws
+		// came after the Clear: their depth is not carried over).
+		m_context->ClearDepthStencilView(m_worldDSV, D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, m_adClearZ, (UINT8)m_adClearStencil);
+		if (BackBufferWriteSignature() != m_adClearSignature)
+		{
+			++m_worldScaleDepthAfterDraws;
+			LogOnce("world.scaled.depth", "render scale: draws came between the last Clear of the depth buffer and the World pass (present %llu); the scaled "
+				"world's depth starts with that Clear's values", m_presents);
+		}
+		++m_worldScaledPasses;
+	}
 	m_worldActive = true;
 	++m_worldPasses;
 	BindTargets();	// the back buffer is the target: the world target is bound in its place
-	NotePassEvent("world-target");
+	NotePassEvent(m_worldScaled ? "world-target(scaled)" : "world-target");
 	if (!m_worldLoggedFirst)
 	{
 		m_worldLoggedFirst = true;
 		Log("D3D8on11: world target: first World pass drawn into the %s target at present %llu (%ux%u, %u sample(s), exposure %g, samples written back %s)",
-			s_targetNames[m_worldTargetInUse], m_presents, m_pp.BackBufferWidth, m_pp.BackBufferHeight, m_sampleCount, m_worldSettings.exposure,
-			m_sampleCount <= 1 ? "-" : WorldAverages() ? "averaged" : "one by one");
+			m_worldScaled ? "scaled 8-bit (render scale)" : s_targetNames[m_worldTargetInUse], m_presents, m_worldScaled ? m_worldScaledWidth : m_pp.BackBufferWidth,
+			m_worldScaled ? m_worldScaledHeight : m_pp.BackBufferHeight, m_sampleCount, m_worldSettings.exposure,
+			m_worldScaled ? "downsampled" : m_sampleCount <= 1 ? "-" : WorldAverages() ? "averaged" : "one by one");
 	}
 }
 
@@ -368,7 +436,13 @@ void NativeDevice8::EndWorldTarget(const char* why)
 		++m_worldEndedEarly;
 		LogOnce("world.endedearly", "world target: ended by %s while the World pass was open (present %llu)", why, m_presents);
 	}
-	if (!m_lost && m_context && m_worldSRV && m_sceneRTV)
+	if (!m_lost && m_context && m_worldSRV && m_sceneRTV && m_worldScaled)
+	{
+		RenderScaleDown();	// W4: the scaled world into the back buffer
+		++m_worldBlitWrites;
+		NotePassEvent("world-downsample");
+	}
+	else if (!m_lost && m_context && m_worldSRV && m_sceneRTV)
 	{
 		const bool range = m_debugView == REMASTER_DEBUG_VIEW_HDR && m_worldFormat == DXGI_FORMAT_R16G16B16A16_FLOAT;
 		const UINT mode = range ? WORLD_BLIT_RANGE : WORLD_BLIT_TONEMAP;
@@ -384,7 +458,7 @@ void NativeDevice8::EndWorldTarget(const char* why)
 	}
 	if (m_context && m_renderTarget)
 		BindTargets();	// the back buffer itself again
-	if (m_worldSettings.target == REMASTER_WORLD_TARGET_BACKBUFFER)
+	if (!WorldTargetWanted())
 		ReleaseWorldColor();	// the settings went back to the back buffer inside WORLD
 }
 
@@ -395,13 +469,22 @@ void NativeDevice8::ReleaseWorldColor()
 	SafeRelease(m_worldColor);
 	m_worldFormat = DXGI_FORMAT_UNKNOWN;
 	m_worldTwin = false;
+	// W4: the scaled world's own objects
+	SafeRelease(m_worldDownSRV);
+	SafeRelease(m_worldResolved);
+	SafeRelease(m_worldDSV);
+	SafeRelease(m_worldDepth);
+	m_worldScaled = false;
+	m_worldScaledWidth = m_worldScaledHeight = 0;
 }
 
 void NativeDevice8::SyncBackBufferFromWorld()
 {
 	if (!m_worldActive || m_lost || !m_context)
 		return;
-	if (WorldCopiesExactly(WORLD_BLIT_COPY, WorldAverages()))
+	if (m_worldScaled)
+		RenderScaleDown();	// W4: the reader gets the picture the scene's end would give
+	else if (WorldCopiesExactly(WORLD_BLIT_COPY, WorldAverages()))
 		WorldCopy(m_sceneColor, m_worldColor);
 	else
 		WorldBlit(m_worldSRV, m_sceneRTV, WORLD_BLIT_COPY, nullptr, WorldAverages());
@@ -459,7 +542,9 @@ void NativeDevice8::AfterBackBufferWrite(const RECT& rect)
 {
 	if (!m_worldActive || m_lost || !m_context)
 		return;
-	if (WorldCopiesExactly(WORLD_BLIT_COPY, false))
+	if (m_worldScaled)
+		RenderScaleUp(&rect);	// W4: the written rectangle, each back-buffer pixel over the scaled pixels it covers
+	else if (WorldCopiesExactly(WORLD_BLIT_COPY, false))
 		WorldCopy(m_worldColor, m_sceneColor);	// the whole target: the rest of the back buffer is the world's picture (synced before the write)
 	else
 		WorldBlit(m_sceneColorSRV, m_worldRTV, WORLD_BLIT_COPY, &rect);
@@ -496,6 +581,11 @@ void NativeDevice8::ReleaseWorldTarget()
 	SafeRelease(m_worldPSMS);
 	SafeRelease(m_worldPSAvg);
 	SafeRelease(m_worldConstants);
+	SafeRelease(m_rsDownPS);	// W4
+	SafeRelease(m_rsUpPS);
+	SafeRelease(m_rsUpMSPS);
+	SafeRelease(m_rsConstants);
+	m_targetScaled = false;
 	m_worldFailed = false;
 	m_bbClearValid = false;	// a new back buffer holds nothing known	// a new size or device tries again
 }
@@ -513,6 +603,194 @@ void NativeDevice8::LogWorldTargetSummary()
 		m_worldSwaps, m_worldSkipNotBackBuffer, m_worldSkipNotReady, m_worldEndedEarly);
 	Log("D3D8on11: world target: %s", buf);
 	TraceNote("device", "worldtarget", buf);
+	if (m_worldSettings.renderScale > 1.0f || m_worldScaledPasses)
+	{
+		snprintf(buf, sizeof(buf), "render scale %g (mip LOD bias %g): %llu World passes drawn into the scaled world, %llu downsamples into the back buffer "
+			"(%llu scaled worlds ended at the scene's end, the others at the World pass's end or a Present), %llu upsamples of the back buffer into it; "
+			"%llu began with the depth Clear's values after draws", m_worldSettings.renderScale, m_worldSettings.lodBias, m_worldScaledPasses, m_worldScaleDowns,
+			m_worldScaleSceneEnds, m_worldScaleUps, m_worldScaleDepthAfterDraws);
+		Log("D3D8on11: world target: %s", buf);
+		TraceNote("device", "renderscale", buf);
+	}
+}
+
+// ---------------------------------------------------------------------------------------------------
+// W4: render scale (PLAN.md "Next phase" W4, docs\DX11_DESIGN.md section 0.50)
+//
+// With RemasterWorldSettings.renderScale s above 1 the world target is an 8-bit target of s x the back buffer (rounded to
+// whole pixels) with the back buffer's sample count and MSAA quality and its own depth/stencil buffer. BindTargets binds it
+// (and its depth buffer for the automatic depth surface) wherever D3D8 binds the back buffer inside WORLD and sets
+// m_targetScaled; while that is set PrepareDraw scales the D3D11 viewport, Clear scales its rectangles and ApplyPixelState
+// adds lodBias to every stage's mip LOD bias. The vertex constants keep the D3D8 viewport: XYZRHW positions, point sizes and
+// the D3D8 half-pixel offset are converted to clip space with it, so at the scaled viewport a D3D8 position u lands on
+// s * (u + 0.5) of the scaled target, which is the centre of the same picture position (the scaled pixels of back-buffer
+// pixel i are those whose centres lie in [i, i + 1) x s). GetViewport and every surface keep their D3D8 values.
+
+LONG NativeDevice8::ScaledEdgeX(LONG v) const
+{
+	return (LONG)ceil((double)v * m_worldScaledWidth / m_pp.BackBufferWidth - 0.5);
+}
+
+LONG NativeDevice8::ScaledEdgeY(LONG v) const
+{
+	return (LONG)ceil((double)v * m_worldScaledHeight / m_pp.BackBufferHeight - 0.5);
+}
+
+HRESULT NativeDevice8::CreateScaledWorld(UINT width, UINT height, const char*& what)
+{
+	D3D11_TEXTURE2D_DESC sceneDesc;
+	m_sceneColor->GetDesc(&sceneDesc);
+	if (width > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION || height > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION || width < 1 || height < 1)
+	{
+		what = "scaled world target (larger than 16384 pixels)";
+		return E_INVALIDARG;
+	}
+	const bool ms = sceneDesc.SampleDesc.Count > 1;
+	D3D11_TEXTURE2D_DESC td = {};
+	td.Width = width;
+	td.Height = height;
+	td.MipLevels = 1;
+	td.ArraySize = 1;
+	td.Format = DXGI_FORMAT_B8G8R8A8_TYPELESS;	// UNORM views; with MSAA the resolve goes through the Present resolve's view (ResolveFormat)
+	td.SampleDesc = sceneDesc.SampleDesc;	// the back buffer's sample count and quality (its sample pattern)
+	td.Usage = D3D11_USAGE_DEFAULT;
+	td.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+	what = "scaled world target";
+	HRESULT hr = m_device->CreateTexture2D(&td, nullptr, &m_worldColor);
+	D3D11_RENDER_TARGET_VIEW_DESC rvd = {};
+	rvd.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+	rvd.ViewDimension = ms ? D3D11_RTV_DIMENSION_TEXTURE2DMS : D3D11_RTV_DIMENSION_TEXTURE2D;
+	D3D11_SHADER_RESOURCE_VIEW_DESC svd = {};
+	svd.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+	if (ms)
+	{
+		svd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2DMS;
+	}
+	else
+	{
+		svd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+		svd.Texture2D.MipLevels = 1;
+	}
+	if (SUCCEEDED(hr))
+		hr = m_device->CreateRenderTargetView(m_worldColor, &rvd, &m_worldRTV);
+	if (SUCCEEDED(hr))
+		hr = m_device->CreateShaderResourceView(m_worldColor, &svd, &m_worldSRV);
+	if (SUCCEEDED(hr))
+	{
+		// The downsample reads one sample per pixel: with MSAA the resolved copy (the same resolve as Present's), else the
+		// scaled world itself.
+		D3D11_SHADER_RESOURCE_VIEW_DESC dvd = {};
+		dvd.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+		dvd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+		dvd.Texture2D.MipLevels = 1;
+		if (ms)
+		{
+			D3D11_TEXTURE2D_DESC rd = td;
+			rd.SampleDesc.Count = 1;
+			rd.SampleDesc.Quality = 0;
+			rd.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+			what = "scaled world's resolve target";
+			hr = m_device->CreateTexture2D(&rd, nullptr, &m_worldResolved);
+			if (SUCCEEDED(hr))
+				hr = m_device->CreateShaderResourceView(m_worldResolved, &dvd, &m_worldDownSRV);
+		}
+		else
+		{
+			hr = m_device->CreateShaderResourceView(m_worldColor, &dvd, &m_worldDownSRV);
+		}
+	}
+	if (SUCCEEDED(hr))
+	{
+		D3D11_TEXTURE2D_DESC dd = td;
+		dd.Format = DXGI_FORMAT_R24G8_TYPELESS;
+		dd.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+		what = "scaled world's depth buffer";
+		hr = m_device->CreateTexture2D(&dd, nullptr, &m_worldDepth);
+		if (SUCCEEDED(hr))
+		{
+			D3D11_DEPTH_STENCIL_VIEW_DESC dsv = {};
+			dsv.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
+			dsv.ViewDimension = ms ? D3D11_DSV_DIMENSION_TEXTURE2DMS : D3D11_DSV_DIMENSION_TEXTURE2D;
+			hr = m_device->CreateDepthStencilView(m_worldDepth, &dsv, &m_worldDSV);
+		}
+	}
+	if (FAILED(hr))
+		return hr;
+	m_worldFormat = DXGI_FORMAT_B8G8R8A8_UNORM;
+	m_worldTwin = false;
+	m_worldScaled = true;
+	m_worldScaledWidth = width;
+	m_worldScaledHeight = height;
+	m_worldTargetInUse = m_worldSettings.target;
+	const double mb = (double)width * height * td.SampleDesc.Count * 8 / (1024.0 * 1024.0) + (ms ? (double)width * height * 4 / (1024.0 * 1024.0) : 0.0);
+	Log("D3D8on11: world target made: %ux%u B8G8R8A8_UNORM + D24S8, %u sample(s), render scale %g of %ux%u, mip LOD bias %g, %.1f MB", width, height,
+		td.SampleDesc.Count, m_worldSettings.renderScale, m_pp.BackBufferWidth, m_pp.BackBufferHeight, m_worldSettings.lodBias, mb);
+	return S_OK;
+}
+
+void NativeDevice8::RenderScalePass(ID3D11PixelShader* ps, ID3D11ShaderResourceView* src, UINT slot, ID3D11RenderTargetView* dst, const D3D11_VIEWPORT& vp,
+	const float constants[8])
+{
+	if (memcmp(constants, m_rsConstantsShadow, sizeof(m_rsConstantsShadow)) != 0)
+	{
+		m_context->UpdateSubresource(m_rsConstants, 0, nullptr, constants, 0, 0);
+		memcpy(m_rsConstantsShadow, constants, sizeof(m_rsConstantsShadow));
+	}
+	ID3D11ShaderResourceView* nulls[16] = {};
+	m_context->PSSetShaderResources(0, 16, nulls);	// the destination may be bound as a texture of a stage
+	m_context->OMSetRenderTargets(1, &dst, nullptr);
+	m_context->IASetInputLayout(nullptr);
+	m_context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+	m_context->VSSetShader(m_worldVS, nullptr, 0);
+	m_context->GSSetShader(nullptr, nullptr, 0);
+	m_context->PSSetShader(ps, nullptr, 0);
+	m_context->PSSetConstantBuffers(0, 1, &m_rsConstants);
+	m_context->PSSetShaderResources(slot, 1, &src);
+	m_context->RSSetState(nullptr);
+	m_context->RSSetViewports(1, &vp);
+	m_context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFF);
+	m_context->OMSetDepthStencilState(nullptr, 0);
+	m_context->Draw(3, 0);
+	m_context->PSSetShaderResources(slot, 1, nulls);
+	m_context->OMSetRenderTargets(1, &m_targetRTV, m_targetDSV);
+	InvalidateBoundState();
+}
+
+void NativeDevice8::RenderScaleDown()
+{
+	if (!m_worldScaled || !m_worldDownSRV || !m_sceneRTV || !m_rsDownPS)
+		return;
+	if (m_sampleCount > 1)
+		m_context->ResolveSubresource(m_worldResolved, 0, m_worldColor, 0, ResolveFormat());
+	const float sx = (float)m_worldScaledWidth / (float)m_pp.BackBufferWidth, sy = (float)m_worldScaledHeight / (float)m_pp.BackBufferHeight;
+	// Averaged in linear light when the MSAA resolve is gamma-correct (G15), so supersampled edges look like MSAA's.
+	const float c[8] = { sx, sy, 1.0f / sx, 1.0f / sy, (float)m_worldScaledWidth, (float)m_worldScaledHeight, m_parent->SrgbResolve() ? 1.0f : 0.0f, 0.0f };
+	const D3D11_VIEWPORT vp = { 0.0f, 0.0f, (float)m_pp.BackBufferWidth, (float)m_pp.BackBufferHeight, 0.0f, 1.0f };
+	RenderScalePass(m_rsDownPS, m_worldDownSRV, 0, m_sceneRTV, vp, c);
+	++m_worldScaleDowns;
+}
+
+void NativeDevice8::RenderScaleUp(const RECT* rect)
+{
+	if (!m_worldScaled || !m_sceneColorSRV || !m_worldRTV || !m_rsUpPS)
+		return;
+	const bool ms = m_sampleCount > 1;
+	const float sx = (float)m_worldScaledWidth / (float)m_pp.BackBufferWidth, sy = (float)m_worldScaledHeight / (float)m_pp.BackBufferHeight;
+	const float c[8] = { sx, sy, 1.0f / sx, 1.0f / sy, (float)m_pp.BackBufferWidth, (float)m_pp.BackBufferHeight, 0.0f, 0.0f };
+	D3D11_VIEWPORT vp = { 0.0f, 0.0f, (float)m_worldScaledWidth, (float)m_worldScaledHeight, 0.0f, 1.0f };
+	if (rect)
+	{
+		// The scaled pixels whose centres lie in the rectangle (the ones the nearest lookup maps into it)
+		const LONG l = ScaledEdgeX(rect->left), t = ScaledEdgeY(rect->top), r = ScaledEdgeX(rect->right), b = ScaledEdgeY(rect->bottom);
+		if (r <= l || b <= t)
+			return;
+		vp.TopLeftX = (float)l;
+		vp.TopLeftY = (float)t;
+		vp.Width = (float)(r - l);
+		vp.Height = (float)(b - t);
+	}
+	RenderScalePass(ms ? m_rsUpMSPS : m_rsUpPS, m_sceneColorSRV, ms ? 1 : 0, m_worldRTV, vp, c);
+	++m_worldScaleUps;
 }
 
 } // namespace d3d8on11

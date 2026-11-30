@@ -1228,6 +1228,12 @@ void NativeDevice8::ApplyPixelState(int legacyTextures, bool pointSprite)
 			minLod = gpu->Levels() - 1;
 		key.minLod = minLod;
 		key.lodBias = t[D3DTSS_MIPMAPLODBIAS];
+		if (m_targetScaled)
+		{
+			// W4: the scaled world adds its mip LOD bias (RemasterWorldSettings.lodBias) to the stage's
+			const float bias = BitsFloat(key.lodBias) + m_worldSettings.lodBias;
+			memcpy(&key.lodBias, &bias, sizeof(bias));
+		}
 		key.border = t[D3DTSS_BORDERCOLOR];
 		if (!m_lastSampler[s] || !(m_lastSamplerKey[s] == key))
 		{
@@ -1677,6 +1683,16 @@ bool NativeDevice8::PrepareDraw(D3DPRIMITIVETYPE type, UINT primitiveCount)
 	vp.Height = (float)m_viewport.Height;
 	vp.MinDepth = m_viewport.MinZ < 0.0f ? 0.0f : (m_viewport.MinZ > 1.0f ? 1.0f : m_viewport.MinZ);
 	vp.MaxDepth = m_viewport.MaxZ < vp.MinDepth ? vp.MinDepth : (m_viewport.MaxZ > 1.0f ? 1.0f : m_viewport.MaxZ);
+	if (m_targetScaled)
+	{
+		// W4: the scaled world. Only the D3D11 viewport grows; the vertex constants keep the D3D8 viewport, so XYZRHW
+		// positions, point sizes and the half-pixel offset keep their place in the picture (d3d8on11_world.cpp).
+		const double sx = (double)m_worldScaledWidth / m_pp.BackBufferWidth, sy = (double)m_worldScaledHeight / m_pp.BackBufferHeight;
+		vp.TopLeftX = (float)(m_viewport.X * sx);
+		vp.TopLeftY = (float)(m_viewport.Y * sy);
+		vp.Width = (float)(m_viewport.Width * sx);
+		vp.Height = (float)(m_viewport.Height * sy);
+	}
 	if (!m_bound.valid || memcmp(&vp, &m_bound.viewport, sizeof(vp)) != 0)
 	{
 		m_context->RSSetViewports(1, &vp);

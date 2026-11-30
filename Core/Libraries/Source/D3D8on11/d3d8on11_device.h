@@ -269,6 +269,21 @@ private:
 	}
 	void NoteBackBufferClear(bool full, const float color[4]);	///< Clear of the back buffer itself (d3d8on11_targets.cpp)
 	void LogWorldTargetSummary();	///< device release
+	// W4: render scale (d3d8on11_world.cpp)
+	/// A separate world target is wanted: the settings ask for one (LDR, HDR) or for a render scale
+	bool WorldTargetWanted() const { return m_worldSettings.target != REMASTER_WORLD_TARGET_BACKBUFFER || m_worldSettings.renderScale > 1.0f; }
+	/// Makes the scaled world (colour, depth/stencil, the MSAA resolve and the downsample's view) at width x height
+	HRESULT CreateScaledWorld(UINT width, UINT height, const char*& what);
+	/// The scaled world into the back buffer (resolve with MSAA, then the area-weighted downsample)
+	void RenderScaleDown();
+	/// The back buffer (rect: one rectangle of it, null = all) into the scaled world (nearest, sample by sample with MSAA)
+	void RenderScaleUp(const RECT* rect);
+	/// One full-screen pass of the render-scale shaders into dst, limited to the viewport rectangle
+	void RenderScalePass(ID3D11PixelShader* ps, ID3D11ShaderResourceView* src, UINT slot, ID3D11RenderTargetView* dst, const D3D11_VIEWPORT& vp,
+		const float constants[8]);
+	/// The scaled world's first pixel column / row of the back buffer's column / row v (the one whose centre lies in it)
+	LONG ScaledEdgeX(LONG v) const;
+	LONG ScaledEdgeY(LONG v) const;
 	// F1: the post chain (d3d8on11_post.cpp). Nothing is made or run while m_postSettings.postAA is off.
 	bool EnsurePostObjects(UINT postAA);	///< false (logged once) when an object cannot be created
 	/// One full-screen pass of the post chain: the shader resources from slot 0 (count of them) into rtv
@@ -814,6 +829,28 @@ private:
 	ID3D11Texture2D* m_smaaBlend = nullptr;	///< size-dependent: SMAA's blending weights (R8G8B8A8_UNORM)
 	ID3D11RenderTargetView* m_smaaBlendRTV = nullptr;
 	ID3D11ShaderResourceView* m_smaaBlendSRV = nullptr;
+	// W4: render scale (d3d8on11_world.cpp; after the last member of F1, so nothing before it moves). Nothing is made while
+	// m_worldSettings.renderScale is off; everything is released with the size-dependent objects and made again on first use.
+	bool m_worldScaled = false;	///< m_worldColor is the scaled world (renderScale x the back buffer, its own depth/stencil)
+	bool m_targetScaled = false;	///< BindTargets bound the scaled world: viewports, Clear rectangles and the mip LOD bias are scaled
+	UINT m_worldScaledWidth = 0, m_worldScaledHeight = 0;	///< the scaled world's size
+	ID3D11Texture2D* m_worldDepth = nullptr;	///< size-dependent: the scaled world's depth/stencil (D24S8, the scene's samples)
+	ID3D11DepthStencilView* m_worldDSV = nullptr;
+	ID3D11Texture2D* m_worldResolved = nullptr;	///< MSAA: the scaled world resolved (single sample, B8G8R8A8_TYPELESS)
+	ID3D11ShaderResourceView* m_worldDownSRV = nullptr;	///< the downsample's input (m_worldResolved with MSAA, else m_worldColor), UNORM
+	ID3D11PixelShader* m_rsDownPS = nullptr;
+	ID3D11PixelShader* m_rsUpPS = nullptr;
+	ID3D11PixelShader* m_rsUpMSPS = nullptr;
+	ID3D11Buffer* m_rsConstants = nullptr;
+	float m_rsConstantsShadow[8] = { -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f };	///< last uploaded
+	float m_adClearZ = 1.0f;	///< the last depth value a full Clear of the automatic depth buffer wrote (the scaled world's depth starts with it)
+	DWORD m_adClearStencil = 0;	///< and the last stencil value
+	unsigned long long m_adClearSignature = ~0ull;	///< BackBufferWriteSignature() at that Clear
+	unsigned long long m_worldScaledPasses = 0;	///< WORLD passes drawn into the scaled world
+	unsigned long long m_worldScaleDowns = 0;	///< downsamples into the back buffer (the scene's end, reads inside the scaled world)
+	unsigned long long m_worldScaleUps = 0;	///< upsamples of the back buffer into the scaled world (WORLD's begin, writes)
+	unsigned long long m_worldScaleSceneEnds = 0;	///< scaled worlds ended by WorldSceneDone (the others by WORLD's end or a Present)
+	unsigned long long m_worldScaleDepthAfterDraws = 0;	///< scaled worlds whose depth began with the last Clear's values although draws came after it
 };
 
 } // namespace d3d8on11

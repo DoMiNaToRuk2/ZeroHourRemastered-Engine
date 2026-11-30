@@ -657,6 +657,9 @@ public:
 	AsciiString m_remasterCpuSets;	///< -remasterCpuSets <cores|all>: overrides RemasterCpuSets (empty = the Options.ini value)
 	Int m_remasterPostAA;	///< Options.ini RemasterPostAA = Off (default) / FXAA / SMAA (0 / 1 / 2): the native renderer anti-aliases the world's picture before the UI is drawn (F1; needs the native renderer's extension version 5; MSAA unchanged)
 	AsciiString m_remasterPostAASwitch;	///< -remasterPostAA <off|fxaa|smaa>: overrides RemasterPostAA (empty = the Options.ini value)
+	Real m_remasterRenderScale;	///< Options.ini RemasterRenderScale = 1.0 (default, off) .. 2.0: the native renderer draws the world's 3D scene at that multiple of the window size and downsamples it before the UI (W4; needs the native renderer's extension version 6)
+	AsciiString m_remasterRenderScaleSwitch;	///< -remasterRenderScale <s>: overrides RemasterRenderScale (empty = the Options.ini value)
+	AsciiString m_remasterRenderScaleLodBias;	///< -remasterRenderScaleLodBias <b>: testing aid (W4), the mip LOD bias of the scaled world (empty = -log2(scale))
 
 	// the trailing '\' is included!
   const AsciiString &getPath_UserData() const { return m_userDataDir; }

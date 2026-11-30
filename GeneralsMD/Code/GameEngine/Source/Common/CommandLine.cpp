@@ -1516,6 +1516,29 @@ Int parseRemasterPostAA(char *args[], int num)
 	return 2;
 }
 
+// 0 Hour Remastered (W4): -remasterRenderScale <s> overrides Options.ini RemasterRenderScale (1.0 = off .. 2.0): the native
+// renderer draws the world's 3D scene at s x the window size and downsamples it before the UI. Client only; on DX8 and after
+// the automatic fallback it is off.
+Int parseRemasterRenderScale(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterRenderScaleSwitch = args[1];
+	}
+	return 2;
+}
+
+// 0 Hour Remastered: testing aid (W4): -remasterRenderScaleLodBias <b> sets the mip LOD bias of the scaled world (default
+// -log2(s)). Client only.
+Int parseRemasterRenderScaleLodBias(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterRenderScaleLodBias = args[1];
+	}
+	return 2;
+}
+
 //=============================================================================
 // 0 Hour Remastered: testing aid (W3): -remasterExposure <f> multiplies the world's colour when a separate world target is
 // written to the back buffer (default 1). Client only.
@@ -1858,6 +1881,8 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterTextureCopies", parseRemasterTextureCopies },
 	{ "-remasterCpuSets", parseRemasterCpuSets },
 	{ "-remasterPostAA", parseRemasterPostAA },
+	{ "-remasterRenderScale", parseRemasterRenderScale },
+	{ "-remasterRenderScaleLodBias", parseRemasterRenderScaleLodBias },
 	{ "-showLowFPS", parseRemasterShowLowFPS },
 	{ "-remasterVSync", parseRemasterVSync },
 

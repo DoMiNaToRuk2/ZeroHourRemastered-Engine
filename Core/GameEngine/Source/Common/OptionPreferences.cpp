@@ -1010,6 +1010,23 @@ Int OptionPreferences::getRemasterPostAA()
 	return 0;
 }
 
+// 0 Hour Remastered (W4/F2): RemasterRenderScale = 1.0 (default, off) .. 2.0: the native DX11 renderer draws the world's 3D
+// scene at that multiple of the window size and downsamples it before the UI (supersampling). A value below 1 or one that
+// is not a number means 1.0, above 2 means 2.0.
+Real OptionPreferences::getRemasterRenderScale()
+{
+	OptionPreferences::const_iterator it = find("RemasterRenderScale");
+	if (it == end())
+		return 1.0f;
+
+	Real scale = (Real) atof(it->second.str());
+	if (!(scale >= 1.0f))
+		return 1.0f;
+	if (scale > 2.0f)
+		return 2.0f;
+	return scale;
+}
+
 AsciiString OptionPreferences::getRemasterRenderer()
 {
 	OptionPreferences::const_iterator it = find("RemasterRenderer");

@@ -36,6 +36,7 @@
 #include "GameNetwork/GeneralsOnline/NGMP_include.h"	// NetworkLog, the release log (W1's "Renderer features:" line)
 
 #include <stdio.h>
+#include <math.h>
 #include <algorithm>
 #include <vector>
 
@@ -482,11 +483,18 @@ static void W3DRemaster_ApplyRendererTestAids()
 	}
 }
 
+static bool s_renderScaleOn = false;	///< W4: the native renderer draws the world scaled (W3DRemaster_DeviceHook sets the WorldSceneDone hook for it)
+
 /// W3: the world target. RemasterHDR (Options.ini) / -remasterHDR draws the world into a float target that is written to the
 /// back buffer through the neutral tonemap before the UI; the testing aids -remasterWorldTarget and -remasterExposure override
 /// it. Without the extension (DX8, dgVoodoo, the proxy, the automatic fallback) the feature is off, with one release-log line.
+/// W4 (docs\DX11_DESIGN.md section 0.50): RemasterRenderScale (Options.ini, 1.0 = off .. 2.0) / -remasterRenderScale draws the
+/// world's 3D scene at that multiple of the window size; it is downsampled where the scene is complete (WorldSceneDone), so the
+/// health bars, floating text, the UI and the mouse are drawn at their original pixels, and the game's own coordinates
+/// (viewport, mouse picking) never see the scale. Its mip LOD bias is -log2(scale) (testing aid -remasterRenderScaleLodBias).
 static void W3DRemaster_ApplyWorldTarget()
 {
+	s_renderScaleOn = false;
 	UINT target = TheGlobalData->m_remasterHDR ? REMASTER_WORLD_TARGET_HDR : REMASTER_WORLD_TARGET_BACKBUFFER;
 	const AsciiString& name = TheGlobalData->m_remasterWorldTarget;
 	const char* source = TheGlobalData->m_remasterHDR ? "RemasterHDR" : "";
@@ -508,16 +516,72 @@ static void W3DRemaster_ApplyWorldTarget()
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterExposure %g is out of range (0..1000); 1 is used", (double)exposure);
 		exposure = 1.0f;
 	}
-	if (target == REMASTER_WORLD_TARGET_BACKBUFFER)
+	// W4: the render scale and its mip LOD bias
+	Real scale = TheGlobalData->m_remasterRenderScale;
+	const char* scaleSource = "RemasterRenderScale";
+	const AsciiString& scaleName = TheGlobalData->m_remasterRenderScaleSwitch;
+	if (!scaleName.isEmpty())
+	{
+		const Real v = (Real)atof(scaleName.str());
+		if (v >= 1.0f && v <= 2.0f)
+		{
+			scale = v;
+			scaleSource = "-remasterRenderScale";
+		}
+		else
+		{
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterRenderScale '%s' is out of range (1.0..2.0); ignored", scaleName.str());
+		}
+	}
+	if (!(scale >= 1.0f && scale <= 2.0f))
+		scale = 1.0f;
+	bool scaleOn = scale > 1.0f;
+	Real lodBias = scaleOn ? (Real)(-log((double)scale) / log(2.0)) : 0.0f;
+	const char* biasSource = "-log2 of the scale";
+	const AsciiString& biasName = TheGlobalData->m_remasterRenderScaleLodBias;
+	if (!biasName.isEmpty())
+	{
+		const Real b = (Real)atof(biasName.str());
+		if (!scaleOn)
+		{
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterRenderScaleLodBias needs a render scale above 1; ignored");
+		}
+		else if (b >= -4.0f && b <= 4.0f)
+		{
+			lodBias = b;
+			biasSource = "-remasterRenderScaleLodBias, testing aid";
+		}
+		else
+		{
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterRenderScaleLodBias '%s' is out of range (-4..4); -log2 of the scale is used",
+				biasName.str());
+		}
+	}
+	if (scaleOn && target == REMASTER_WORLD_TARGET_HDR)
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: render scale %g (%s) does not run with the HDR world target yet (F3); off", (double)scale,
+			scaleSource);
+		scaleOn = false;
+	}
+	if (scaleOn && exposure != 1.0f)
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterExposure is not applied with a render scale; ignored");
+		exposure = 1.0f;
+	}
+	if (target == REMASTER_WORLD_TARGET_BACKBUFFER && !scaleOn)
 	{
 		if (exposure != 1.0f)
 			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterExposure needs a world target (RemasterHDR or -remasterWorldTarget); ignored");
 		return;
 	}
-	if (!s_rendererExt || s_rendererExt->Version() < 3)
+	if (!s_rendererExt || s_rendererExt->Version() < (scaleOn ? 6u : 3u))
 	{
-		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: the %s world target (%s) needs the native renderer's extension (version 3); off",
-			target == REMASTER_WORLD_TARGET_HDR ? "HDR" : "LDR", source);
+		if (target != REMASTER_WORLD_TARGET_BACKBUFFER)
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: the %s world target (%s) needs the native renderer's extension (version 3); off",
+				target == REMASTER_WORLD_TARGET_HDR ? "HDR" : "LDR", source);
+		if (scaleOn)
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: render scale %g (%s) needs the native renderer's extension (version 6); off", (double)scale,
+				scaleSource);
 		return;
 	}
 	UINT resolve = REMASTER_WORLD_RESOLVE_AUTO;
@@ -537,12 +601,25 @@ static void W3DRemaster_ApplyWorldTarget()
 	settings.tonemap = REMASTER_TONEMAP_NEUTRAL;
 	settings.exposure = exposure;
 	settings.resolve = resolve;
+	settings.renderScale = scaleOn ? (float)scale : 0.0f;
+	settings.lodBias = scaleOn ? (float)lodBias : 0.0f;
 	if (s_rendererExt->SetWorldSettings(&settings))
-		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: the world is drawn into the %s world target (%s), neutral tonemap, exposure %g, MSAA resolve %s",
-			target == REMASTER_WORLD_TARGET_HDR ? "HDR (R16G16B16A16_FLOAT)" : "LDR (B8G8R8A8)", source, (double)exposure,
-			resolve == REMASTER_WORLD_RESOLVE_AUTO ? "auto" : resolve == REMASTER_WORLD_RESOLVE_PER_SAMPLE ? "per sample" : "average");
+	{
+		if (target != REMASTER_WORLD_TARGET_BACKBUFFER)
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: the world is drawn into the %s world target (%s), neutral tonemap, exposure %g, MSAA resolve %s",
+				target == REMASTER_WORLD_TARGET_HDR ? "HDR (R16G16B16A16_FLOAT)" : "LDR (B8G8R8A8)", source, (double)exposure,
+				resolve == REMASTER_WORLD_RESOLVE_AUTO ? "auto" : resolve == REMASTER_WORLD_RESOLVE_PER_SAMPLE ? "per sample" : "average");
+		if (scaleOn)
+		{
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: render scale %g (%s): the world's 3D scene is drawn at %g x the window size and downsampled "
+				"before the UI, mip LOD bias %g (%s)", (double)scale, scaleSource, (double)scale, (double)lodBias, biasSource);
+			s_renderScaleOn = true;
+		}
+	}
 	else
+	{
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: the world target settings were refused; off");
+	}
 }
 #endif
 
@@ -794,6 +871,8 @@ static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
 	W3DRemaster_ApplyTextureCopies();
 	W3DRemaster_ApplyCpuSets();
 	W3DRemaster_ApplyPostAA();
+	if (s_renderScaleOn)
+		DX8Wrapper_WorldSceneDoneHook = W3DRemaster_WorldSceneDone;	// W4: the scaled world ends where the view's 3D scene is complete
 #else
 	(void)device;
 	if (created)
@@ -804,6 +883,8 @@ static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterHDR / -remasterWorldTarget need the native renderer; off");
 	if (created && (TheGlobalData->m_remasterPostAA != 0 || !TheGlobalData->m_remasterPostAASwitch.isEmpty()))
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterPostAA / -remasterPostAA need the native renderer; off");
+	if (created && (TheGlobalData->m_remasterRenderScale > 1.0f || !TheGlobalData->m_remasterRenderScaleSwitch.isEmpty()))
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterRenderScale / -remasterRenderScale need the native renderer; off");
 #endif
 }
 

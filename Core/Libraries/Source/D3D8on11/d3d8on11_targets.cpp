@@ -358,18 +358,36 @@ void NativeDevice8::BindTargets()
 	Surface8* ds = m_depthStencil;
 	m_targetRTV = rt ? rt->RTV() : nullptr;
 	m_targetResource = rt ? rt->GpuTexture2D() : nullptr;
+	bool scaled = false;
 	if (rt == m_backBuffer && m_worldActive && m_worldRTV)
 	{
 		// W3: inside WORLD the back buffer is the world target (d3d8on11_world.cpp)
 		m_targetRTV = m_worldRTV;
 		m_targetResource = m_worldColor;
+		scaled = m_worldScaled;	// W4: the scaled world (its own depth buffer; viewports, Clear rectangles and the LOD bias scaled)
 	}
-	m_targetWidth = rt ? rt->Desc().Width : 0;
+	m_targetScaled = scaled;
+	m_targetWidth = rt ? rt->Desc().Width : 0;	// the D3D8 sizes (Clear clips to them; W4 scales the result)
 	m_targetHeight = rt ? rt->Desc().Height : 0;
 	m_targetNoAlpha = rt == m_backBuffer && m_pp.BackBufferFormat == D3DFMT_X8R8G8B8;
 	m_targetDSV = nullptr;
 	m_targetDepthResource = nullptr;
-	if (ds && rt)
+	if (ds && rt && scaled)
+	{
+		// W4: the automatic depth surface is the scaled world's depth buffer; any other depth surface gets a substitute of
+		// the scaled size (D3D11 binds only targets of one size)
+		if (ds == m_autoDepth && m_worldDSV)
+		{
+			m_targetDSV = m_worldDSV;
+			m_targetDepthResource = m_worldDepth;
+		}
+		else
+		{
+			m_targetDSV = SubstituteDepth(ds, m_worldScaledWidth, m_worldScaledHeight, rt->Samples());
+			++m_depthSubstitutions;
+		}
+	}
+	else if (ds && rt)
 	{
 		const UINT samples = rt->Samples();
 		if (ds->Desc().Width == m_targetWidth && ds->Desc().Height == m_targetHeight && ds->Samples() == samples)
@@ -520,6 +538,17 @@ HRESULT NativeDevice8::Clear(DWORD Count, CONST D3DRECT* pRects, DWORD Flags, D3
 	vp.right = vp.right < tw ? vp.right : tw;
 	vp.bottom = vp.bottom < th ? vp.bottom : th;
 	const bool fullViewport = vp.left <= 0 && vp.top <= 0 && vp.right >= tw && vp.bottom >= th;
+	// W4: in the scaled world a rectangle covers the scaled pixels whose centres lie in it
+	auto scaleRect = [&](D3D11_RECT& r)
+	{
+		if (m_targetScaled)
+		{
+			r.left = ScaledEdgeX(r.left);
+			r.top = ScaledEdgeY(r.top);
+			r.right = ScaledEdgeX(r.right);
+			r.bottom = ScaledEdgeY(r.bottom);
+		}
+	};
 	if (m_phEnabled)
 	{
 		char label[96];
@@ -544,8 +573,10 @@ HRESULT NativeDevice8::Clear(DWORD Count, CONST D3DRECT* pRects, DWORD Flags, D3
 			{
 				if (Count == 0 || !pRects)
 				{
-					if (vp.right > vp.left && vp.bottom > vp.top)
-						ctx1->ClearView(m_targetRTV, c, &vp, 1);
+					D3D11_RECT r = vp;
+					scaleRect(r);
+					if (r.right > r.left && r.bottom > r.top)
+						ctx1->ClearView(m_targetRTV, c, &r, 1);
 				}
 				else
 				{
@@ -557,6 +588,7 @@ HRESULT NativeDevice8::Clear(DWORD Count, CONST D3DRECT* pRects, DWORD Flags, D3
 						r.top = r.top > vp.top ? r.top : vp.top;
 						r.right = r.right < vp.right ? r.right : vp.right;
 						r.bottom = r.bottom < vp.bottom ? r.bottom : vp.bottom;
+						scaleRect(r);
 						if (r.right > r.left && r.bottom > r.top)
 							rects.push_back(r);
 					}
@@ -577,6 +609,15 @@ HRESULT NativeDevice8::Clear(DWORD Count, CONST D3DRECT* pRects, DWORD Flags, D3
 		if (Flags & D3DCLEAR_STENCIL)
 			f |= D3D11_CLEAR_STENCIL;
 		m_context->ClearDepthStencilView(m_targetDSV, f, Z, (UINT8)Stencil);
+		if (m_targetDSV == m_sceneDSV)
+		{
+			// W4: the values the scaled world's depth buffer starts with (a few stores per Clear of the depth buffer)
+			if (Flags & D3DCLEAR_ZBUFFER)
+				m_adClearZ = Z;
+			if (Flags & D3DCLEAR_STENCIL)
+				m_adClearStencil = Stencil;
+			m_adClearSignature = BackBufferWriteSignature();
+		}
 	}
 	return D3D_OK;
 }

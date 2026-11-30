@@ -1027,6 +1027,9 @@ GlobalData::GlobalData()
 	m_remasterCpuSets.clear();
 	m_remasterPostAA = 0;
 	m_remasterPostAASwitch.clear();
+	m_remasterRenderScale = 1.0f;
+	m_remasterRenderScaleSwitch.clear();
+	m_remasterRenderScaleLodBias.clear();
 	m_remasterWorldTarget.clear();
 	m_remasterWorldResolve.clear();
 	m_remasterExposure = 1.0f;
@@ -1370,6 +1373,7 @@ void GlobalData::parseGameDataDefinition( INI* ini )
 	TheWritableGlobalData->m_remasterDropTextureCopies = optionPref.getRemasterDropTextureCopies();
 	TheWritableGlobalData->m_remasterCpuSetsCores = optionPref.getRemasterCpuSetsCores();
 	TheWritableGlobalData->m_remasterPostAA = optionPref.getRemasterPostAA();
+	TheWritableGlobalData->m_remasterRenderScale = optionPref.getRemasterRenderScale();
 	TheWritableGlobalData->m_remasterRenderer = optionPref.getRemasterRenderer();
 	TheWritableGlobalData->m_remasterD3D8Library = optionPref.getRemasterD3D8Library();
 	TheWritableGlobalData->m_systemTimeFontSize = optionPref.getSystemTimeFontSize();

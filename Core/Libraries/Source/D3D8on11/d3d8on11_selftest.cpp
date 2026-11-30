@@ -52,6 +52,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <algorithm>
+#include <limits>
 #include <map>
 #include <sstream>
 
@@ -761,6 +762,7 @@ private:
 	void TestWorldTarget(IRemasterD3D11Ext* ext);	///< W3: SetWorldSettings / GetWorldInfo and the back-buffer readers (rt_world.* lines)
 	void TestTextureDrop(IRemasterD3D11Ext* ext);	///< Phase 6 prerequisite 2: DropTextureCpuCopy (ext.texdrop* lines)
 	void TestPostAA(IRemasterD3D11Ext* ext);	///< F1: SetPostSettings.postAA / WorldSceneDone (ext.postaa* lines)
+	void TestRenderScale(IRemasterD3D11Ext* ext);	///< W4: RemasterWorldSettings.renderScale (ext.renderscale* lines)
 
 	IDirect3DDevice8* m_dev;
 	IDirect3D8* m_d3d = nullptr;
@@ -1352,6 +1354,7 @@ void SelfTest::TestExtension()
 	TestWorldTarget(ext);
 	TestTextureDrop(ext);
 	TestPostAA(ext);
+	TestRenderScale(ext);
 }
 
 // W2: draws one frame's World + Opaque into the back buffer and its automatic depth buffer: quad A at view-space depth zA
@@ -2079,7 +2082,8 @@ void SelfTest::TestWorldTarget(IRemasterD3D11Ext* ext)
 //     the left to y 46 at the right, down to y 62): its staircase is what post-AA smooths;
 //   then WorldSceneDone (if sceneDone), then still inside World an "overlay" quad (x 70..100, y 4..14; the game's health
 //   bars and floating text are drawn here), and after World a "UI" quad with a one-pixel frame (x 70..110, y 30..60).
-static bool DrawPostScene(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, UINT postAA, bool sceneDone, std::vector<DWORD>& out, std::string& error)
+static bool DrawPostScene(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, UINT postAA, bool sceneDone, std::vector<DWORD>& out, std::string& error,
+	const RemasterWorldSettings* world = nullptr)
 {
 	IDirect3DSurface8* bb = nullptr;
 	IDirect3DSurface8* ds = nullptr;
@@ -2112,6 +2116,11 @@ static bool DrawPostScene(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, UINT po
 		if (!ext->SetPostSettings(&ps))
 		{
 			error = "SetPostSettings refused";
+			break;
+		}
+		if (world && !ext->SetWorldSettings(world))
+		{
+			error = "SetWorldSettings refused";
 			break;
 		}
 		dev->SetRenderTarget(bb, ds);
@@ -2181,6 +2190,11 @@ static bool DrawPostScene(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, UINT po
 	RemasterPostSettings off = {};
 	off.size = sizeof(off);
 	ext->SetPostSettings(&off);
+	if (world)
+	{
+		const RemasterWorldSettings worldOff = { sizeof(RemasterWorldSettings), REMASTER_WORLD_TARGET_BACKBUFFER, REMASTER_TONEMAP_NEUTRAL, 1.0f, REMASTER_WORLD_RESOLVE_AUTO };
+		ext->SetWorldSettings(&worldOff);
+	}
 	SafeRelease(image);
 	SafeRelease(ds);
 	SafeRelease(bb);
@@ -2296,6 +2310,182 @@ void SelfTest::TestPostAA(IRemasterD3D11Ext* ext)
 	};
 	check("ext.postaa.fxaa", fxaa);
 	check("ext.postaa.smaa", smaa);
+}
+
+// W4: render scale (RemasterWorldSettings.renderScale, docs\DX11_DESIGN.md section 0.50).
+//   ext.renderscale.settings: out-of-range scales and biases, and a scale with the HDR target or an exposure, are refused.
+//   ext.renderscale.state: inside a scaled World GetViewport returns the D3D8 viewport, GetWorldInfo the scaled size.
+//   ext.renderscale.s2 / s15: rt_world's frame (DrawWorldScene: a pre-world quad, a Clear rectangle, quads, additive and
+//     alpha blending, the heat haze's back-buffer copy drawn back with point sampling, a capture read, a write, GetFrontBuffer)
+//     at s = 2 and 1.5 against the back buffer. At 2 every pixel off the steep triangle's edge must be identical (the 2 x 2
+//     box of identical pixels gives the pixel back) in the readers, the final picture and the front buffer; the edge is
+//     supersampled. At 1.5 (pixel edges fall inside scaled pixels) the flat areas must be identical.
+//   ext.renderscale.ui: ext.postaa's frame at s = 2 with WorldSceneDone: the overlay drawn after it inside World and the UI
+//     drawn after World (x >= 64), the flat quad and the one-pixel line identical to s = 1; only the slanted edges change.
+void SelfTest::TestRenderScale(IRemasterD3D11Ext* ext)
+{
+	char buf[768];
+	const RemasterWorldSettings off = { sizeof(RemasterWorldSettings), REMASTER_WORLD_TARGET_BACKBUFFER, REMASTER_TONEMAP_NEUTRAL, 1.0f, REMASTER_WORLD_RESOLVE_AUTO };
+	{
+		RemasterWorldSettings bad = off;
+		const float nan = std::numeric_limits<float>::quiet_NaN();
+		int accepted = 0;
+		bad.renderScale = 0.5f;
+		accepted += ext->SetWorldSettings(&bad) ? 1 : 0;
+		bad.renderScale = 2.5f;
+		accepted += ext->SetWorldSettings(&bad) ? 1 : 0;
+		bad.renderScale = nan;
+		accepted += ext->SetWorldSettings(&bad) ? 1 : 0;
+		bad.renderScale = 2.0f;
+		bad.lodBias = 5.0f;
+		accepted += ext->SetWorldSettings(&bad) ? 1 : 0;
+		bad.lodBias = -1.0f;
+		bad.target = REMASTER_WORLD_TARGET_HDR;
+		accepted += ext->SetWorldSettings(&bad) ? 1 : 0;
+		bad.target = REMASTER_WORLD_TARGET_BACKBUFFER;
+		bad.exposure = 0.5f;
+		accepted += ext->SetWorldSettings(&bad) ? 1 : 0;
+		ext->SetWorldSettings(&off);
+		if (accepted)
+			m_report.Fail("ext.renderscale.settings", std::to_string(accepted) + " of 6 wrong settings accepted");
+		else
+			m_report.Line("ext.renderscale.settings", "scale 0.5, 2.5, NaN, LOD bias 5, a scale with the HDR target and with exposure 0.5 refused");
+	}
+
+	IDirect3DSurface8* bb = nullptr;
+	D3DSURFACE_DESC bd = {};
+	if (FAILED(m_dev->GetBackBuffer(0, D3DBACKBUFFER_TYPE_MONO, &bb)))
+	{
+		m_report.Fail("ext.renderscale", "GetBackBuffer failed");
+		return;
+	}
+	bb->GetDesc(&bd);
+	const bool msaa = bd.MultiSampleType >= D3DMULTISAMPLE_2_SAMPLES;
+	const int samples = msaa ? (int)bd.MultiSampleType : 1;
+	RemasterWorldSettings s2 = off;
+	s2.renderScale = 2.0f;
+	s2.lodBias = -1.0f;
+	RemasterWorldSettings s15 = off;
+	s15.renderScale = 1.5f;
+	s15.lodBias = -0.585f;
+
+	// The D3D8 state the game reads back is never scaled; the world target is.
+	{
+		IDirect3DSurface8* ds = nullptr;
+		if (FAILED(m_dev->GetDepthStencilSurface(&ds)))
+			ds = nullptr;
+		ext->SetWorldSettings(&s2);
+		m_dev->SetRenderTarget(bb, ds);
+		const D3DVIEWPORT8 vp = { 10, 20, 100, 50, 0.25f, 0.75f };
+		m_dev->SetViewport(&vp);
+		m_dev->BeginScene();
+		ext->MarkPass(REMASTER_PASS_WORLD, TRUE);
+		D3DVIEWPORT8 got = {};
+		m_dev->GetViewport(&got);
+		RemasterWorldInfo wi = {};
+		wi.size = sizeof(wi);
+		ext->GetWorldInfo(&wi);
+		ext->WorldSceneDone();
+		RemasterWorldInfo after = {};
+		after.size = sizeof(after);
+		ext->GetWorldInfo(&after);
+		ext->MarkPass(REMASTER_PASS_WORLD, FALSE);
+		m_dev->EndScene();
+		ext->SetWorldSettings(&off);
+		const D3DVIEWPORT8 full = { 0, 0, bd.Width, bd.Height, 0.0f, 1.0f };
+		m_dev->SetViewport(&full);
+		SafeRelease(ds);
+		const bool vpOk = memcmp(&got, &vp, sizeof(vp)) == 0;
+		const bool infoOk = wi.active && wi.width == bd.Width * 2 && wi.height == bd.Height * 2 && wi.samples == (UINT)samples && !after.active;
+		snprintf(buf, sizeof(buf), "%s (inside the scaled World GetViewport %lu,%lu %lux%lu z %g..%g; the world %ux%u, %u sample(s), active %d, after WorldSceneDone active %d)",
+			vpOk && infoOk ? "pass" : "FAIL", (unsigned long)got.X, (unsigned long)got.Y, (unsigned long)got.Width, (unsigned long)got.Height, got.MinZ, got.MaxZ,
+			wi.width, wi.height, wi.samples, (int)wi.active, (int)after.active);
+		if (vpOk && infoOk)
+			m_report.Line("ext.renderscale.state", buf);
+		else
+			m_report.Fail("ext.renderscale.state", buf);
+	}
+	SafeRelease(bb);
+
+	const UINT sw = m_mode.Width, sh = m_mode.Height;
+	WorldSceneResult plain, r2, r15;
+	std::string error;
+	bool ok = DrawWorldScene(m_dev, ext, off, sw, sh, plain, error);
+	ok = ok && DrawWorldScene(m_dev, ext, s2, sw, sh, r2, error);
+	ok = ok && DrawWorldScene(m_dev, ext, s15, sw, sh, r15, error);
+	if (!ok)
+	{
+		m_report.Fail("ext.renderscale", error);
+		return;
+	}
+	auto px = [](const std::vector<DWORD>& img, UINT w, UINT x, UINT y) { return img[(size_t)y * w + x] & 0xFFFFFF; };
+	// The steep triangle (x 31..38, y 2..29) and its copy through the heat haze (64 px to the right)
+	const std::vector<RECT> edge = { { 29, 0, 41, 31 }, { 93, 0, 105, 31 } };
+	const std::vector<RECT> none;
+	{
+		DWORD m1, m2, m3, m4, mEdge;
+		const size_t d1 = CountDiff(plain.haze, r2.haze, 64, edge, m1), d2 = CountDiff(plain.capture, r2.capture, 128, edge, m2);
+		const size_t d3 = CountDiff(plain.final, r2.final, 128, edge, m3), d4 = CountDiff(plain.front, r2.front, sw, none, m4);
+		const size_t d3all = CountDiff(plain.final, r2.final, 128, none, mEdge);
+		const bool infoOk = r2.inside.active && r2.inside.width == 2 * bd.Width && r2.inside.height == 2 * bd.Height
+			&& r2.after.backBufferReads - r2.inside.backBufferReads >= 2 && !r2.after.active;
+		// Without MSAA the supersampled edge must differ from the 1x edge
+		const bool pass = d1 + d2 + d3 == 0 && d4 == d3all && infoOk && (msaa || d3all > 0);
+		snprintf(buf, sizeof(buf), "%s (%d sample(s); off the triangle's edge pixels differing from s = 1: heat-haze read %u, capture read %u, final %u (max %lu); "
+			"the edge %u px (max %lu); front buffer %u = the final's %u; the world %ux%u, %llu reads converted)", pass ? "pass" : "FAIL", samples, (unsigned)d1,
+			(unsigned)d2, (unsigned)d3, (unsigned long)(std::max)((std::max)(m1, m2), m3), (unsigned)d3all, (unsigned long)mEdge, (unsigned)d4, (unsigned)d3all,
+			r2.inside.width, r2.inside.height, r2.after.backBufferReads - r2.inside.backBufferReads);
+		if (pass)
+			m_report.Line("ext.renderscale.s2", buf);
+		else
+			m_report.Fail("ext.renderscale.s2", buf);
+	}
+	{
+		// Interior points: the pre-world quad, the Clear rectangle, quad A, the additive pair, 50% black over it, the heat haze's
+		// copy, the written pattern, and the same points in the capture read inside World.
+		const UINT pts[][2] = { { 20, 26 }, { 50, 10 }, { 16, 50 }, { 55, 50 }, { 40, 50 }, { 64 + 16, 50 }, { 10, 10 }, { 13, 13 } };
+		int bad = 0;
+		for (const auto& p : pts)
+		{
+			bad += px(plain.final, 128, p[0], p[1]) != px(r15.final, 128, p[0], p[1]) ? 1 : 0;
+			if (p[0] < 64)
+				bad += px(plain.haze, 64, p[0], p[1]) != px(r15.haze, 64, p[0], p[1]) ? 1 : 0;
+		}
+		DWORD m3;
+		const size_t d3 = CountDiff(plain.final, r15.final, 128, none, m3);
+		const bool sizeOk = r15.inside.active && r15.inside.width == (UINT)floor(bd.Width * 1.5 + 0.5) && r15.inside.height == (UINT)floor(bd.Height * 1.5 + 0.5);
+		const bool pass = bad == 0 && sizeOk;
+		snprintf(buf, sizeof(buf), "%s (%d sample(s); %d of 14 interior points differ from s = 1; %u px of the frame differ (max %lu: edges that fall inside scaled pixels); "
+			"the world %ux%u)", pass ? "pass" : "FAIL", samples, bad, (unsigned)d3, (unsigned long)m3, r15.inside.width, r15.inside.height);
+		if (pass)
+			m_report.Line("ext.renderscale.s15", buf);
+		else
+			m_report.Fail("ext.renderscale.s15", buf);
+	}
+	{
+		std::vector<DWORD> uiOff, uiS2;
+		ok = DrawPostScene(m_dev, ext, REMASTER_POST_AA_OFF, true, uiOff, error);
+		ok = ok && DrawPostScene(m_dev, ext, REMASTER_POST_AA_OFF, true, uiS2, error, &s2);
+		if (!ok)
+		{
+			m_report.Fail("ext.renderscale.ui", error);
+			return;
+		}
+		// The steep triangle (x 31..38, y 2..29) and the shallow edge (y 39..46) are the slanted edges
+		const std::vector<RECT> slanted = { { 29, 0, 41, 31 }, { 0, 37, 64, 49 } };
+		const std::vector<RECT> world = { { 0, 0, 64, 64 } };
+		DWORD mRest, mUi, mAll;
+		const size_t rest = CountDiff(uiOff, uiS2, 128, slanted, mRest), ui = CountDiff(uiOff, uiS2, 128, world, mUi);
+		const size_t all = CountDiff(uiOff, uiS2, 128, none, mAll);
+		const bool pass = rest == 0 && ui == 0 && (msaa || all > 0);
+		snprintf(buf, sizeof(buf), "%s (%d sample(s): the overlay after WorldSceneDone and the UI after World (x >= 64) %u px differ; off the slanted edges %u px "
+			"(the flat quad, the one-pixel line, the clear colour); the slanted edges %u px changed (max %lu))", pass ? "pass" : "FAIL", samples, (unsigned)ui,
+			(unsigned)rest, (unsigned)all, (unsigned long)mAll);
+		if (pass)
+			m_report.Line("ext.renderscale.ui", buf);
+		else
+			m_report.Fail("ext.renderscale.ui", buf);
+	}
 }
 
 int SelfTest::Run(const char* reportFile)
