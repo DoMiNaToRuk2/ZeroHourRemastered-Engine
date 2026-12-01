@@ -1539,6 +1539,17 @@ Int parseRemasterRenderScaleLodBias(char *args[], int num)
 	return 2;
 }
 
+// 0 Hour Remastered: testing aid (F2): -remasterRenderScaleSharpen <x> sets the strength of the sharpen after the scaled world's
+// downsample (0..1; 0 = the plain area-weighted box; default min(0.3, 0.4 x (2 - s))). Client only.
+Int parseRemasterRenderScaleSharpen(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterRenderScaleSharpen = args[1];
+	}
+	return 2;
+}
+
 //=============================================================================
 // 0 Hour Remastered: testing aid (W3): -remasterExposure <f> multiplies the world's colour when a separate world target is
 // written to the back buffer (default 1). Client only.
@@ -1883,6 +1894,7 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterPostAA", parseRemasterPostAA },
 	{ "-remasterRenderScale", parseRemasterRenderScale },
 	{ "-remasterRenderScaleLodBias", parseRemasterRenderScaleLodBias },
+	{ "-remasterRenderScaleSharpen", parseRemasterRenderScaleSharpen },
 	{ "-showLowFPS", parseRemasterShowLowFPS },
 	{ "-remasterVSync", parseRemasterVSync },
 

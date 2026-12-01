@@ -24,6 +24,11 @@
 //     scaled pixels; at s = 2 exactly 2 x 2), averaged in linear light when the GPU resolves MSAA gamma-correctly (as
 //     NVIDIA's D3D8 driver resolves the back buffer), so an edge is smoothed the way MSAA smooths it. With MSAA the scaled
 //     world is resolved first (the same resolve as Present's) and the result is written into every sample of the pixel.
+//     F2 (docs\DX11_DESIGN.md section 0.54): with g_size.w > 0 (RemasterWorldSettings.sharpen, the game asks for it at
+//     fractional scales such as 1.5, where the box mixes neighbouring window pixels' content and the world is softer than at
+//     2, G63) the averages of the pixel and its four neighbours are followed by a contrast-adaptive sharpen of that strength
+//     (our own, in the encoded colour; a flat neighbourhood stays exactly flat, the gain falls where the pixel is close to
+//     black or white, so edges get no halo). With g_size.w = 0 (s = 2, the twins) it is the plain box above, unchanged.
 //   ps_up / ps_up_ms: the back buffer into the scaled world (WORLD's begin when the back buffer holds more than its clear
 //     colour, and a D3D8 write into the back buffer inside the scaled world): every scaled pixel takes the back-buffer pixel
 //     its centre lies in (nearest), with MSAA sample by sample.
@@ -32,7 +37,7 @@
 cbuffer RenderScaleConstants : register(b0)
 {
 	float4 g_scale;	// x, y: the scaled size / the back buffer's size; z, w: their reciprocals
-	float4 g_size;	// x, y: the source's size in pixels; z: 1 = average in linear light (sRGB); w: unused
+	float4 g_size;	// x, y: the source's size in pixels; z: 1 = average in linear light (sRGB); w: ps_down's sharpen (0 = none, F2)
 };
 
 Texture2D<float4> g_source : register(t0);	// single sample
@@ -52,15 +57,15 @@ float3 ToSrgb(float3 l)
 	return float3(l.r <= 0.0031308 ? lo.r : hi.r, l.g <= 0.0031308 ? lo.g : hi.g, l.b <= 0.0031308 ? lo.b : hi.b);
 }
 
-float4 ps_down(float4 position : SV_Position) : SV_Target
+// The area-weighted average of the source pixels destination pixel p covers (in linear light with srgb), not yet encoded.
+float4 BoxAverage(int2 pi, bool srgb)
 {
 	// The destination pixel p covers [p, p + 1) x g_scale of the source: at most 3 source pixels per axis for s <= 2.
-	const float2 p = floor(position.xy);
+	const float2 p = (float2)pi;
 	const float2 a = p * g_scale.xy;
 	const float2 b = (p + 1.0) * g_scale.xy;
 	const int2 i0 = (int2)floor(a);
 	const int2 last = (int2)g_size.xy - 1;
-	const bool srgb = g_size.z > 0.5;
 	float4 sum = 0.0;
 	float weights = 0.0;
 	[unroll] for (int y = 0; y < 3; ++y)
@@ -82,10 +87,37 @@ float4 ps_down(float4 position : SV_Position) : SV_Target
 			}
 		}
 	}
-	float4 r = weights > 0.0 ? sum / weights : float4(0.0, 0.0, 0.0, 0.0);
+	return weights > 0.0 ? sum / weights : float4(0.0, 0.0, 0.0, 0.0);
+}
+
+float4 BoxEncoded(int2 pi, bool srgb)
+{
+	float4 r = BoxAverage(pi, srgb);
 	if (srgb)
 		r.rgb = ToSrgb(saturate(r.rgb));
 	return r;
+}
+
+float4 ps_down(float4 position : SV_Position) : SV_Target
+{
+	const bool srgb = g_size.z > 0.5;
+	const int2 p = (int2)floor(position.xy);
+	const float4 c = BoxEncoded(p, srgb);
+	const float sharpen = g_size.w;
+	if (!(sharpen > 0.0))
+		return c;
+	// F2: the four neighbours (clamped to the destination, whose size is the source's / g_scale), then the sharpen
+	const int2 last = (int2)floor(g_size.xy * g_scale.zw + 0.5) - 1;
+	const float3 n = BoxEncoded(int2(p.x, max(p.y - 1, 0)), srgb).rgb;
+	const float3 s = BoxEncoded(int2(p.x, min(p.y + 1, last.y)), srgb).rgb;
+	const float3 w = BoxEncoded(int2(max(p.x - 1, 0), p.y), srgb).rgb;
+	const float3 e = BoxEncoded(int2(min(p.x + 1, last.x), p.y), srgb).rgb;
+	const float3 mn = min(c.rgb, min(min(n, s), min(w, e)));
+	const float3 mx = max(c.rgb, max(max(n, s), max(w, e)));
+	const float3 amp = sqrt(saturate(min(mn, 1.0 - mx) / max(mx, 1.0e-5)));
+	const float3 wgt = -amp * (sharpen * 0.25);
+	const float3 r = (c.rgb + wgt * (n + s + w + e)) / (1.0 + 4.0 * wgt);
+	return float4(saturate(r), c.a);
 }
 
 float4 ps_up(float4 position : SV_Position) : SV_Target

@@ -91,25 +91,28 @@ BOOL NativeDevice8::SetWorldSettings(const RemasterWorldSettings* settings)
 	const bool scaled = scaleKnown && scale > 1.0f;
 	if (settings->target >= (UINT)REMASTER_WORLD_TARGET_COUNT || settings->tonemap >= (UINT)REMASTER_TONEMAP_COUNT
 		|| !(settings->exposure > 0.0f && settings->exposure < 1000.0f) || settings->resolve >= (UINT)REMASTER_WORLD_RESOLVE_COUNT
-		|| !scaleKnown || !(settings->lodBias >= -4.0f && settings->lodBias <= 4.0f)
+		|| !scaleKnown || !(settings->lodBias >= -4.0f && settings->lodBias <= 4.0f) || !(settings->sharpen >= 0.0f && settings->sharpen <= 1.0f)
 		|| (scaled && (settings->target == REMASTER_WORLD_TARGET_HDR || settings->exposure != 1.0f)))
 	{
-		LogOnce("world.settings.invalid", "SetWorldSettings: target %u, tonemap %u, exposure %g, resolve %u, render scale %g, LOD bias %g refused (unknown, out of "
-			"range, or a render scale with the HDR target or an exposure); the settings are unchanged",
-			settings->target, settings->tonemap, settings->exposure, settings->resolve, settings->renderScale, settings->lodBias);
+		LogOnce("world.settings.invalid", "SetWorldSettings: target %u, tonemap %u, exposure %g, resolve %u, render scale %g, LOD bias %g, sharpen %g refused "
+			"(unknown, out of range, or a render scale with the HDR target or an exposure); the settings are unchanged",
+			settings->target, settings->tonemap, settings->exposure, settings->resolve, settings->renderScale, settings->lodBias, settings->sharpen);
 		return FALSE;
 	}
 	const float renderScale = scaled ? scale : 0.0f;
 	const float lodBias = scaled ? settings->lodBias : 0.0f;
+	const float sharpen = scaled ? settings->sharpen : 0.0f;	// F2
 	if (settings->target != m_worldSettings.target || settings->tonemap != m_worldSettings.tonemap || settings->exposure != m_worldSettings.exposure
-		|| settings->resolve != m_worldSettings.resolve || renderScale != m_worldSettings.renderScale || lodBias != m_worldSettings.lodBias)
+		|| settings->resolve != m_worldSettings.resolve || renderScale != m_worldSettings.renderScale || lodBias != m_worldSettings.lodBias
+		|| sharpen != m_worldSettings.sharpen)
 	{
-		Log("D3D8on11: world target: %s, tonemap neutral, exposure %g, MSAA resolve %s, render scale %s%g (mip LOD bias %g) (from the next World pass)",
-			s_targetNames[settings->target], settings->exposure, s_resolveNames[settings->resolve], scaled ? "" : "off, ", scaled ? renderScale : 1.0f, lodBias);
+		Log("D3D8on11: world target: %s, tonemap neutral, exposure %g, MSAA resolve %s, render scale %s%g (mip LOD bias %g, downsample sharpen %g) (from the next "
+			"World pass)", s_targetNames[settings->target], settings->exposure, s_resolveNames[settings->resolve], scaled ? "" : "off, ", scaled ? renderScale : 1.0f,
+			lodBias, sharpen);
 		m_worldSettings = *settings;
 		m_worldSettings.renderScale = renderScale;
 		m_worldSettings.lodBias = lodBias;
-		memset(m_worldSettings.reserved, 0, sizeof(m_worldSettings.reserved));
+		m_worldSettings.sharpen = sharpen;
 		if (WorldTargetWanted())
 			m_worldFailed = false;	// try again with the new target
 		else if (!m_worldActive)
@@ -767,8 +770,10 @@ void NativeDevice8::RenderScaleDown()
 	if (m_sampleCount > 1)
 		m_context->ResolveSubresource(m_worldResolved, 0, m_worldColor, 0, ResolveFormat());
 	const float sx = (float)m_worldScaledWidth / (float)m_pp.BackBufferWidth, sy = (float)m_worldScaledHeight / (float)m_pp.BackBufferHeight;
-	// Averaged in linear light when the MSAA resolve is gamma-correct (G15), so supersampled edges look like MSAA's.
-	const float c[8] = { sx, sy, 1.0f / sx, 1.0f / sy, (float)m_worldScaledWidth, (float)m_worldScaledHeight, m_parent->SrgbResolve() ? 1.0f : 0.0f, 0.0f };
+	// Averaged in linear light when the MSAA resolve is gamma-correct (G15), so supersampled edges look like MSAA's. F2: at a
+	// fractional scale the game asks for a contrast-adaptive sharpen after the average (RemasterWorldSettings.sharpen; 0 = none).
+	const float c[8] = { sx, sy, 1.0f / sx, 1.0f / sy, (float)m_worldScaledWidth, (float)m_worldScaledHeight, m_parent->SrgbResolve() ? 1.0f : 0.0f,
+		m_worldSettings.sharpen };
 	const D3D11_VIEWPORT vp = { 0.0f, 0.0f, (float)m_pp.BackBufferWidth, (float)m_pp.BackBufferHeight, 0.0f, 1.0f };
 	RenderScalePass(m_rsDownPS, m_worldDownSRV, 0, m_sceneRTV, vp, c);
 	++m_worldScaleDowns;

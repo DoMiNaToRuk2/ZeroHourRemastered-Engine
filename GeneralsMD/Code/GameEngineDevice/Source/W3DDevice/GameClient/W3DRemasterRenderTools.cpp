@@ -492,6 +492,9 @@ static bool s_renderScaleOn = false;	///< W4: the native renderer draws the worl
 /// world's 3D scene at that multiple of the window size; it is downsampled where the scene is complete (WorldSceneDone), so the
 /// health bars, floating text, the UI and the mouse are drawn at their original pixels, and the game's own coordinates
 /// (viewport, mouse picking) never see the scale. Its mip LOD bias is -log2(scale) (testing aid -remasterRenderScaleLodBias).
+/// F2 (section 0.54): at a fractional scale the box downsample mixes neighbouring window pixels and is softer than at 2 (G63),
+/// so the downsample is followed by a contrast-adaptive sharpen of min(0.3, 0.4 x (2 - scale)): 0.2 at 1.5, none at 2
+/// (extension version 7; testing aid -remasterRenderScaleSharpen <0..1>, 0 = W4's plain box).
 static void W3DRemaster_ApplyWorldTarget()
 {
 	s_renderScaleOn = false;
@@ -557,6 +560,32 @@ static void W3DRemaster_ApplyWorldTarget()
 				biasName.str());
 		}
 	}
+	// F2: the downsample's sharpen
+	Real sharpen = scaleOn ? (Real)(0.4 * (2.0 - (double)scale)) : 0.0f;
+	if (sharpen > 0.3f)
+		sharpen = 0.3f;
+	if (sharpen < 0.0f)
+		sharpen = 0.0f;
+	const char* sharpenSource = "min(0.3, 0.4 x (2 - scale))";
+	const AsciiString& sharpenName = TheGlobalData->m_remasterRenderScaleSharpen;
+	if (!sharpenName.isEmpty())
+	{
+		const Real v = (Real)atof(sharpenName.str());
+		if (!scaleOn)
+		{
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterRenderScaleSharpen needs a render scale above 1; ignored");
+		}
+		else if (v >= 0.0f && v <= 1.0f)
+		{
+			sharpen = v;
+			sharpenSource = "-remasterRenderScaleSharpen, testing aid";
+		}
+		else
+		{
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterRenderScaleSharpen '%s' is out of range (0..1); the default is used",
+				sharpenName.str());
+		}
+	}
 	if (scaleOn && target == REMASTER_WORLD_TARGET_HDR)
 	{
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: render scale %g (%s) does not run with the HDR world target yet (F3); off", (double)scale,
@@ -603,6 +632,14 @@ static void W3DRemaster_ApplyWorldTarget()
 	settings.resolve = resolve;
 	settings.renderScale = scaleOn ? (float)scale : 0.0f;
 	settings.lodBias = scaleOn ? (float)lodBias : 0.0f;
+	// F2: the sharpen needs version 7 (an older extension keeps the plain box)
+	if (scaleOn && sharpen > 0.0f && s_rendererExt->Version() < 7u)
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: the render scale's sharpen needs the native renderer's extension (version 7); the plain "
+			"downsample is used");
+		sharpen = 0.0f;
+	}
+	settings.sharpen = scaleOn ? (float)sharpen : 0.0f;
 	if (s_rendererExt->SetWorldSettings(&settings))
 	{
 		if (target != REMASTER_WORLD_TARGET_BACKBUFFER)
@@ -612,7 +649,8 @@ static void W3DRemaster_ApplyWorldTarget()
 		if (scaleOn)
 		{
 			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: render scale %g (%s): the world's 3D scene is drawn at %g x the window size and downsampled "
-				"before the UI, mip LOD bias %g (%s)", (double)scale, scaleSource, (double)scale, (double)lodBias, biasSource);
+				"before the UI, mip LOD bias %g (%s), sharpen %g (%s)", (double)scale, scaleSource, (double)scale, (double)lodBias, biasSource, (double)sharpen,
+				sharpenSource);
 			s_renderScaleOn = true;
 		}
 	}

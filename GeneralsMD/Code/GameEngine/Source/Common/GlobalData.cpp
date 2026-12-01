@@ -1030,6 +1030,7 @@ GlobalData::GlobalData()
 	m_remasterRenderScale = 1.0f;
 	m_remasterRenderScaleSwitch.clear();
 	m_remasterRenderScaleLodBias.clear();
+	m_remasterRenderScaleSharpen.clear();
 	m_remasterWorldTarget.clear();
 	m_remasterWorldResolve.clear();
 	m_remasterExposure = 1.0f;

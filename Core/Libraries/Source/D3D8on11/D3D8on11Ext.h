@@ -46,7 +46,8 @@ static const GUID IID_IRemasterD3D11Ext = { 0xa3c1e5f2, 0x7b4d, 0x4c8e, { 0x9f, 
 /// 4: Phase 6 prerequisite 2 (DropTextureCpuCopy: textures the game can reload give up their CPU copy).
 /// 5: F1 (the post chain: RemasterPostSettings.postAA = RemasterPostAA, WorldSceneDone).
 /// 6: W4 (render scale: RemasterWorldSettings.renderScale and lodBias; WorldSceneDone ends the scaled world).
-#define REMASTER_D3D11_EXT_VERSION 6
+/// 7: F2 (RemasterWorldSettings.sharpen: the scaled world's downsample sharpened at fractional scales).
+#define REMASTER_D3D11_EXT_VERSION 7
 
 /// The passes of a frame. WORLD is the 3D world of the tactical view (W3DDisplay::draw's drawViews(); also the menus' shell
 /// map); the UI, mouse, videos and letterbox follow it outside any pass. The others nest inside WORLD in this order (from
@@ -197,7 +198,11 @@ struct RemasterWorldSettings
 	float renderScale;	///< version 6 (W4): 0 or 1 = off (the default); 1 < s <= 2 = the world drawn at s x the back buffer's size
 	float lodBias;	///< version 6 (W4): added to every texture stage's mip LOD bias while the scaled world is bound (-4..4; the
 	              	///< game passes -log2(renderScale) unless the testing aid -remasterRenderScaleLodBias says otherwise)
-	UINT reserved[1];	///< zero
+	float sharpen;	///< version 7 (F2): 0 (the default) = the plain area-weighted downsample; 0 < x <= 1 = the downsample at the scene's
+	              	///< end (and for a read of the back buffer inside the scaled world) followed by a contrast-adaptive sharpen of
+	              	///< that strength (each window pixel against its four neighbours, in the encoded colour; a flat area stays
+	              	///< exactly flat). The game passes min(0.3, 0.4 x (2 - renderScale)): 0.2 at 1.5, 0 at 2 (docs\DX11_DESIGN.md
+	              	///< section 0.54). Ignored (stored as 0) without a render scale.
 };
 
 /// W3: the world target as it is now (GetWorldInfo).

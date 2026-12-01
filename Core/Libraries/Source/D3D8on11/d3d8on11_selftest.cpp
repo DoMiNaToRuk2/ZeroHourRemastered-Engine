@@ -2521,6 +2521,9 @@ static std::vector<DWORD> Crop(const std::vector<DWORD>& img, UINT w0, UINT x, U
 //     at s = 2 and 1.5 against the back buffer. At 2 every pixel off the steep triangle's edge must be identical (the 2 x 2
 //     box of identical pixels gives the pixel back) in the readers, the final picture and the front buffer; the edge is
 //     supersampled. At 1.5 (pixel edges fall inside scaled pixels) the flat areas must be identical.
+//   ext.renderscale.sharpen (F2): a sharpen of -0.1, 1.5 or NaN is refused; rt_world's frame at s = 1.5 with sharpen 0.2 (the
+//     game's value there): the 14 interior points identical to s = 1 (a flat area stays flat), the edges changed against the
+//     plain box.
 //   ext.renderscale.ui: ext.postaa's frame at s = 2 with WorldSceneDone: the overlay drawn after it inside World and the UI
 //     drawn after World (x >= 64), the flat quad and the one-pixel line identical to s = 1; only the slanted edges change.
 void SelfTest::TestRenderScale(IRemasterD3D11Ext* ext)
@@ -2662,6 +2665,44 @@ void SelfTest::TestRenderScale(IRemasterD3D11Ext* ext)
 			m_report.Line("ext.renderscale.s15", buf);
 		else
 			m_report.Fail("ext.renderscale.s15", buf);
+	}
+	{
+		// F2: the downsample's sharpen (RemasterWorldSettings.sharpen)
+		RemasterWorldSettings wrong = s15;
+		int accepted = 0;
+		wrong.sharpen = -0.1f;
+		accepted += ext->SetWorldSettings(&wrong) ? 1 : 0;
+		wrong.sharpen = 1.5f;
+		accepted += ext->SetWorldSettings(&wrong) ? 1 : 0;
+		wrong.sharpen = std::numeric_limits<float>::quiet_NaN();
+		accepted += ext->SetWorldSettings(&wrong) ? 1 : 0;
+		ext->SetWorldSettings(&off);
+		RemasterWorldSettings sharp = s15;
+		sharp.sharpen = 0.2f;
+		WorldSceneResult rs;
+		if (!DrawWorldScene(m_dev, ext, sharp, sw, sh, rs, error))
+		{
+			m_report.Fail("ext.renderscale.sharpen", error);
+			return;
+		}
+		const UINT pts[][2] = { { 20, 26 }, { 50, 10 }, { 16, 50 }, { 55, 50 }, { 40, 50 }, { 64 + 16, 50 }, { 10, 10 }, { 13, 13 } };
+		int moved = 0;
+		for (const auto& p : pts)
+		{
+			moved += px(plain.final, 128, p[0], p[1]) != px(rs.final, 128, p[0], p[1]) ? 1 : 0;
+			if (p[0] < 64)
+				moved += px(plain.haze, 64, p[0], p[1]) != px(rs.haze, 64, p[0], p[1]) ? 1 : 0;
+		}
+		DWORD mBox, mPlain;
+		const size_t vsBox = CountDiff(r15.final, rs.final, 128, none, mBox), vsPlain = CountDiff(plain.final, rs.final, 128, none, mPlain);
+		const bool pass = accepted == 0 && moved == 0 && vsBox > 0;
+		snprintf(buf, sizeof(buf), "%s (%d sample(s); %d of 3 wrong sharpen values accepted; s = 1.5 with sharpen 0.2: %d of 14 interior points differ from s = 1; "
+			"%u px changed against the plain box (max %lu), %u px differ from s = 1 (max %lu))", pass ? "pass" : "FAIL", samples, accepted, moved, (unsigned)vsBox,
+			(unsigned long)mBox, (unsigned)vsPlain, (unsigned long)mPlain);
+		if (pass)
+			m_report.Line("ext.renderscale.sharpen", buf);
+		else
+			m_report.Fail("ext.renderscale.sharpen", buf);
 	}
 	{
 		std::vector<DWORD> uiOff, uiS2;
