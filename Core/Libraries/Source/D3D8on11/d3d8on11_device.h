@@ -219,6 +219,8 @@ public:
 	void STDMETHODCALLTYPE WorldSceneDone() override;
 	// SelfTestAccess (W2)
 	bool ReadSceneDepth(std::vector<float>& linear, UINT& width, UINT& height, std::string& error) override;
+	// SelfTestAccess (W3c, G53; d3d8on11_pixelhistory.cpp)
+	bool ReadTargetSamples(UINT x, UINT y, UINT width, UINT height, std::vector<float>& rgba, UINT& samples, std::string& error) override;
 
 private:
 	/// W1: the bookkeeping of MarkPass; false when the call was refused (a mismatch), so nothing else may follow it
@@ -257,6 +259,13 @@ private:
 	/// the world's picture) and after it (the written rectangle goes into the world target).
 	void BeforeBackBufferWrite();
 	void AfterBackBufferWrite(const RECT& rect);
+	/// W3c (G53): the output state being built (D3D8 blend, depth and stencil writes) draws into the HDR world target with MSAA
+	/// and the 8-bit target's rule applies to it (RemasterWorldMsaaBlend PIXEL): ApplyOutputState sets m_outMsaaBlend from it
+	bool WorldMsaaBlendWanted(bool blend, DWORD src, DWORD dst, DWORD op, bool stencilTest, bool depthWrites, bool stencilWrites, bool points);
+	/// W3c (G53): after such a draw, the same primitives twice more (shaders/worldtarget.hlsl): every pixel the draw covered fully
+	/// (inside it, depth and stencil passed in every sample) is set to the average of its samples, as the 8-bit target
+	/// blends it; partly covered pixels keep their per-sample blend
+	void WorldMsaaBlendAfterDraw(bool indexed, UINT count, UINT start, INT baseVertex);
 	void ReleaseWorldTarget();	///< size-dependent and device objects (ReleaseSizeDependent)
 	void ReleaseWorldColor();	///< the world target itself (its memory), when the settings go back to the back buffer
 	/// The sum of the counters of everything that writes into the back buffer apart from Clear (draws, copies, writes, native
@@ -876,6 +885,23 @@ private:
 	unsigned long long m_scaleTwinDowns = 0;	///< twins downsampled into their texture's own copy
 	unsigned long long m_scaleTwinUps = 0;	///< textures' own copies upsampled into their twin
 	unsigned long long m_scaleTwinSamples = 0;	///< pixel-state builds that sampled a twin in its texture's place
+	// W3c (G53, docs\DX11_DESIGN.md section 0.57; d3d8on11_world.cpp; after the last member of W4, so nothing before it moves).
+	// Nothing here runs unless WORLD is drawn into the HDR world target with MSAA.
+	bool m_outMsaaBlend = false;	///< the output state built last blends into the HDR world target with the 8-bit rule (PIXEL)
+	UINT m_outMsaaWriteMask = 0xF;	///< its colour write mask (the fix-up pass writes the same channels)
+	int m_msaaBlendOverride = -1;	///< -d3d11MsaaBlend auto|pixel|sample|all (testing aid): replaces AUTO; -1 not read yet, -2 not given, -3 not understood
+	ID3D11Texture2D* m_worldAverage = nullptr;	///< size-dependent: single sample, the HDR world target's pixels averaged (MSAA only)
+	ID3D11ShaderResourceView* m_worldAverageSRV = nullptr;
+	ID3D11PixelShader* m_msaaBlendPS = nullptr;	///< a fully covered pixel gets its average (shaders/worldtarget.hlsl ps_msaablend)
+	ID3D11PixelShader* m_msaaCoverPS = nullptr;	///< 1 into every sample the draw's primitives cover and pass (ps_msaacover)
+	ID3D11Texture2D* m_msaaCover = nullptr;	///< size-dependent: R8_UNORM, the world target's samples: the samples a draw covers
+	ID3D11RenderTargetView* m_msaaCoverRTV = nullptr;
+	ID3D11Texture2D* m_msaaCoverResolved = nullptr;	///< single sample: 1 where every sample of the pixel was covered
+	ID3D11ShaderResourceView* m_msaaCoverSRV = nullptr;
+	ID3D11BlendState* m_msaaBlendStates[16] = {};	///< unblended, by colour write mask
+	unsigned long long m_msaaBlendDraws = 0;	///< draws followed by the fix-up pass
+	unsigned long long m_msaaBlendSkipped = 0;	///< blends into the HDR target with MSAA left per sample (not linear, writes depth/stencil, a fan)
+	bool m_msaaBlendLogged = false;
 };
 
 } // namespace d3d8on11

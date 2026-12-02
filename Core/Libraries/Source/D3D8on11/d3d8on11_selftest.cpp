@@ -37,6 +37,8 @@
 //   8. (W3) the world target: one frame around a World pass with every kind of back-buffer reader (the heat haze's
 //      CopyRects, a capture read, GetFrontBuffer) and a write inside it, drawn into the back buffer, an LDR world target
 //      (must be identical), an HDR one (identical except where colours went above 1) and HDR at exposure 0.5 (rt_world.*).
+//   9. (W3c, G53) how a blended draw treats MSAA pixels on the 8-bit back buffer, and the HDR world target's copy of that
+//      rule (rt_world.blendrule*).
 // The report is a key = value text file; "result = pass" when every check passed.
 
 #include "D3D8on11.h"
@@ -760,6 +762,7 @@ private:
 	void TestExtension();	///< W1: IRemasterD3D11Ext (ext.* lines)
 	void TestSceneDepth(IRemasterD3D11Ext* ext);	///< W2: RequestSceneDepth / GetSceneDepth (ext.scenedepth* lines)
 	void TestWorldTarget(IRemasterD3D11Ext* ext);	///< W3: SetWorldSettings / GetWorldInfo and the back-buffer readers (rt_world.* lines)
+	void TestBlendRule(IRemasterD3D11Ext* ext);	///< W3c (G53): the MSAA blend rule of the 8-bit and the HDR target (rt_world.blendrule* lines)
 	void TestTextureDrop(IRemasterD3D11Ext* ext);	///< Phase 6 prerequisite 2: DropTextureCpuCopy (ext.texdrop* lines)
 	void TestPostAA(IRemasterD3D11Ext* ext);	///< F1: SetPostSettings.postAA / WorldSceneDone (ext.postaa* lines)
 	void TestRenderScale(IRemasterD3D11Ext* ext);	///< W4: RemasterWorldSettings.renderScale (ext.renderscale* lines)
@@ -1352,6 +1355,7 @@ void SelfTest::TestExtension()
 
 	TestSceneDepth(ext);
 	TestWorldTarget(ext);
+	TestBlendRule(ext);
 	TestTextureDrop(ext);
 	TestPostAA(ext);
 	TestRenderScale(ext);
@@ -2074,6 +2078,367 @@ void SelfTest::TestWorldTarget(IRemasterD3D11Ext* ext)
 		else
 			m_report.Fail("rt_world.msaa_edge", buf);
 	}
+}
+
+// W3c (G53, docs\DX11_DESIGN.md section 0.57): how a blended draw treats MSAA pixels, measured on the 8-bit back buffer, and
+// the HDR world target's copy of that rule (RemasterWorldSettings.msaaBlend). One frame per case: over the clear colour two
+// colour triangles with slanted edges (x 0..63, y 0..63: pixels with mixed samples), for the "stencil" shape a stencil-only
+// triangle whose slanted edges cross them (stencil 1 inside), then the case's draw over the whole 64 x 64 square ("stencil":
+// a quad with STENCILFUNC EQUAL 1; "full": the quad, no stencil; "edge": a triangle with a slanted edge, no stencil). Every
+// sample of the square is read before and after that draw (SelfTestAccess::ReadTargetSamples). The "mask" case (unblended,
+// green) shows which samples each shape's draw writes.
+namespace
+{
+
+struct BlendRuleCase
+{
+	const char* name;
+	DWORD src, dst;	///< 0: unblended
+	DWORD color;
+};
+
+const BlendRuleCase kBlendRuleCases[] =
+{
+	{ "mask", 0, 0, 0xFF00FF00 },
+	{ "destcolor_zero", D3DBLEND_DESTCOLOR, D3DBLEND_ZERO, 0xFFA0A0A0 },	// the stencil shadows' full-screen multiply
+	{ "zero_srccolor", D3DBLEND_ZERO, D3DBLEND_SRCCOLOR, 0xFFA0A0A0 },
+	{ "srcalpha_invsrcalpha", D3DBLEND_SRCALPHA, D3DBLEND_INVSRCALPHA, 0x80406080 },
+	{ "one_one", D3DBLEND_ONE, D3DBLEND_ONE, 0xFF101010 },
+	{ "destcolor_srccolor", D3DBLEND_DESTCOLOR, D3DBLEND_SRCCOLOR, 0xFF606060 },
+};
+const char* const kBlendRuleShapes[3] = { "stencil", "full", "edge" };
+const UINT kBlendRuleSize = 64;
+
+bool HasStencil(D3DFORMAT f)
+{
+	return f == D3DFMT_D24S8 || f == D3DFMT_D24X4S4 || f == D3DFMT_D15S1;
+}
+
+/// One channel of a D3D8 blend (values 0..1; the alpha of the source is sa)
+float BlendRuleChannel(DWORD src, DWORD dst, float s, float sa, float d)
+{
+	auto factor = [&](DWORD f) -> float
+	{
+		switch (f)
+		{
+		case D3DBLEND_ZERO: return 0.0f;
+		case D3DBLEND_ONE: return 1.0f;
+		case D3DBLEND_SRCCOLOR: return s;
+		case D3DBLEND_INVSRCCOLOR: return 1.0f - s;
+		case D3DBLEND_SRCALPHA: return sa;
+		case D3DBLEND_INVSRCALPHA: return 1.0f - sa;
+		case D3DBLEND_DESTCOLOR: return d;
+		case D3DBLEND_INVDESTCOLOR: return 1.0f - d;
+		default: return 1.0f;
+		}
+	};
+	if (!src)
+		return s;
+	const float r = s * factor(src) + d * factor(dst);
+	return r < 0.0f ? 0.0f : (r > 1.0f ? 1.0f : r);
+}
+
+} // namespace
+
+static bool DrawBlendRuleScene(IDirect3DDevice8* dev, SelfTestAccess* native, IRemasterD3D11Ext* ext, const RemasterWorldSettings* world,
+	const BlendRuleCase& c, int shape, std::vector<float>& before, std::vector<float>& after, UINT& samples, std::string& error)
+{
+	IDirect3DSurface8* bb = nullptr;
+	IDirect3DSurface8* ds = nullptr;
+	bool ok = false;
+	do
+	{
+		if (FAILED(dev->GetBackBuffer(0, D3DBACKBUFFER_TYPE_MONO, &bb)) || FAILED(dev->GetDepthStencilSurface(&ds)) || !ds)
+		{
+			error = "GetBackBuffer or GetDepthStencilSurface failed";
+			break;
+		}
+		D3DSURFACE_DESC dd;
+		ds->GetDesc(&dd);
+		const bool stencil = HasStencil(dd.Format);
+		if (shape == 0 && !stencil)
+		{
+			error = "the depth buffer has no stencil";
+			break;
+		}
+		if (world && !ext->SetWorldSettings(world))
+		{
+			error = "SetWorldSettings refused";
+			break;
+		}
+		dev->SetRenderTarget(bb, ds);
+		D3DSURFACE_DESC bd;
+		bb->GetDesc(&bd);
+		const D3DVIEWPORT8 vp = { 0, 0, bd.Width, bd.Height, 0.0f, 1.0f };
+		dev->SetViewport(&vp);
+		const DWORD rs[][2] =
+		{
+			{ D3DRS_LIGHTING, FALSE }, { D3DRS_ZENABLE, FALSE }, { D3DRS_ZWRITEENABLE, FALSE }, { D3DRS_ALPHABLENDENABLE, FALSE },
+			{ D3DRS_ALPHATESTENABLE, FALSE }, { D3DRS_CULLMODE, D3DCULL_NONE }, { D3DRS_FOGENABLE, FALSE }, { D3DRS_STENCILENABLE, FALSE },
+			{ D3DRS_SPECULARENABLE, FALSE }, { D3DRS_DITHERENABLE, FALSE }, { D3DRS_COLORWRITEENABLE, 0xF }, { D3DRS_FILLMODE, D3DFILL_SOLID },
+			{ D3DRS_SHADEMODE, D3DSHADE_GOURAUD }, { D3DRS_CLIPPING, TRUE }, { D3DRS_WRAP0, 0 }, { D3DRS_CLIPPLANEENABLE, 0 }, { D3DRS_ZBIAS, 0 },
+			{ D3DRS_POINTSPRITEENABLE, FALSE }, { D3DRS_BLENDOP, D3DBLENDOP_ADD }, { D3DRS_MULTISAMPLEMASK, 0xFFFFFFFF },
+			{ D3DRS_STENCILFAIL, D3DSTENCILOP_KEEP }, { D3DRS_STENCILZFAIL, D3DSTENCILOP_KEEP }, { D3DRS_STENCILPASS, D3DSTENCILOP_KEEP },
+			{ D3DRS_STENCILMASK, 0xFF }, { D3DRS_STENCILWRITEMASK, 0xFF },
+		};
+		for (const auto& s : rs)
+			dev->SetRenderState((D3DRENDERSTATETYPE)s[0], s[1]);
+		dev->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
+		dev->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_DIFFUSE);
+		dev->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
+		dev->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_DIFFUSE);
+		dev->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE);
+		dev->SetTextureStageState(1, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
+		dev->SetTexture(0, nullptr);
+		dev->SetPixelShader(0);
+		dev->SetVertexShader(D3DFVF_XYZRHW | D3DFVF_DIFFUSE);
+		struct CV { float x, y, z, rhw; DWORD c; };
+		auto tri = [&](float x0, float y0, float x1, float y1, float x2, float y2, DWORD col)
+		{
+			const CV v[3] = { { x0, y0, 0.5f, 1.0f, col }, { x1, y1, 0.5f, 1.0f, col }, { x2, y2, 0.5f, 1.0f, col } };
+			return SUCCEEDED(dev->DrawPrimitiveUP(D3DPT_TRIANGLELIST, 1, v, sizeof(CV)));
+		};
+		bool drew = true;
+		dev->BeginScene();
+		if (world)
+			ext->MarkPass(REMASTER_PASS_WORLD, TRUE);
+		dev->Clear(0, nullptr, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER | (stencil ? D3DCLEAR_STENCIL : 0), 0xFF203040, 1.0f, 0);
+		drew &= tri(-1.0f, -1.0f, 40.3f, -1.0f, 17.7f, 65.0f, 0xFFE0B070);
+		drew &= tri(30.2f, -1.0f, 66.0f, -1.0f, 66.0f, 45.6f, 0xFF3060E0);
+		if (shape == 0)
+		{
+			dev->SetRenderState(D3DRS_STENCILENABLE, TRUE);
+			dev->SetRenderState(D3DRS_STENCILFUNC, D3DCMP_ALWAYS);
+			dev->SetRenderState(D3DRS_STENCILPASS, D3DSTENCILOP_REPLACE);
+			dev->SetRenderState(D3DRS_STENCILREF, 1);
+			dev->SetRenderState(D3DRS_COLORWRITEENABLE, 0);
+			drew &= tri(-1.0f, 6.4f, 66.0f, 21.7f, -1.0f, 59.3f, 0xFFFFFFFF);
+			dev->SetRenderState(D3DRS_COLORWRITEENABLE, 0xF);
+			dev->SetRenderState(D3DRS_STENCILPASS, D3DSTENCILOP_KEEP);
+			dev->SetRenderState(D3DRS_STENCILFUNC, D3DCMP_EQUAL);
+		}
+		const bool readBefore = native->ReadTargetSamples(0, 0, kBlendRuleSize, kBlendRuleSize, before, samples, error);
+		dev->SetRenderState(D3DRS_ALPHABLENDENABLE, c.src ? TRUE : FALSE);
+		if (c.src)
+		{
+			dev->SetRenderState(D3DRS_SRCBLEND, c.src);
+			dev->SetRenderState(D3DRS_DESTBLEND, c.dst);
+		}
+		if (shape == 2)
+		{
+			drew &= tri(-0.5f, -0.5f, 80.0f, -0.5f, -0.5f, 50.3f, c.color);
+		}
+		else
+		{
+			const float e = (float)kBlendRuleSize - 0.5f;
+			const CV q[4] = { { -0.5f, -0.5f, 0.5f, 1.0f, c.color }, { e, -0.5f, 0.5f, 1.0f, c.color }, { -0.5f, e, 0.5f, 1.0f, c.color },
+				{ e, e, 0.5f, 1.0f, c.color } };
+			drew &= SUCCEEDED(dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, q, sizeof(CV)));
+		}
+		const bool readAfter = readBefore && native->ReadTargetSamples(0, 0, kBlendRuleSize, kBlendRuleSize, after, samples, error);
+		dev->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+		dev->SetRenderState(D3DRS_STENCILENABLE, FALSE);
+		if (world)
+			ext->MarkPass(REMASTER_PASS_WORLD, FALSE);
+		dev->EndScene();
+		dev->Present(nullptr, nullptr, nullptr, nullptr);
+		if (!drew)
+			error = "a draw failed";
+		ok = drew && readBefore && readAfter;
+	} while (false);
+	RemasterWorldSettings off = { sizeof(RemasterWorldSettings), REMASTER_WORLD_TARGET_BACKBUFFER, REMASTER_TONEMAP_NEUTRAL, 1.0f, REMASTER_WORLD_RESOLVE_AUTO, {} };
+	if (world)
+		ext->SetWorldSettings(&off);
+	SafeRelease(ds);
+	SafeRelease(bb);
+	return ok;
+}
+
+void SelfTest::TestBlendRule(IRemasterD3D11Ext* ext)
+{
+	if (!m_native)
+		return;
+	char buf[2048];
+	const UINT P = kBlendRuleSize * kBlendRuleSize;
+	const int caseCount = (int)(sizeof(kBlendRuleCases) / sizeof(kBlendRuleCases[0]));
+	RemasterWorldSettings bad = { sizeof(RemasterWorldSettings), REMASTER_WORLD_TARGET_HDR, REMASTER_TONEMAP_NEUTRAL, 1.0f, REMASTER_WORLD_RESOLVE_AUTO, {} };
+	bad.msaaBlend = REMASTER_WORLD_MSAA_BLEND_COUNT;
+	if (ext->SetWorldSettings(&bad))
+		m_report.Fail("rt_world.blendrule.settings", "an unknown MSAA blend was accepted");
+	size_t hdrPixelBad = 0, hdrAllBad = 0, hdrSampleBad = 0, oddPixels = 0;
+	bool any = false, rulePass = true;
+	UINT samplesSeen = 1;
+	for (int shape = 0; shape < 3; ++shape)
+	{
+		std::vector<float> maskBefore, maskAfter;
+		UINT samples = 1;
+		std::string error;
+		if (!DrawBlendRuleScene(m_dev, m_native, ext, nullptr, kBlendRuleCases[0], shape, maskBefore, maskAfter, samples, error))
+		{
+			m_report.Line(std::string("rt_world.blendrule.") + kBlendRuleShapes[shape], "not run: " + error);
+			continue;
+		}
+		samplesSeen = samples;
+		// pass[p * samples + s]: the shape's draw writes that sample (green)
+		std::vector<unsigned char> pass((size_t)P * samples);
+		for (size_t i = 0; i < pass.size(); ++i)
+			pass[i] = maskAfter[i * 4 + 1] > 0.9f && maskAfter[i * 4 + 0] < 0.1f && maskAfter[i * 4 + 2] < 0.1f ? 1 : 0;
+		for (int ci = 1; ci < caseCount; ++ci)
+		{
+			const BlendRuleCase& c = kBlendRuleCases[ci];
+			std::vector<float> before, after, hb, ha, sb, sa, lb, la;
+			RemasterWorldSettings hdr = { sizeof(RemasterWorldSettings), REMASTER_WORLD_TARGET_HDR, REMASTER_TONEMAP_NEUTRAL, 1.0f, REMASTER_WORLD_RESOLVE_AUTO, {} };
+			hdr.msaaBlend = REMASTER_WORLD_MSAA_BLEND_PIXEL;
+			RemasterWorldSettings hdrSample = hdr;
+			hdrSample.msaaBlend = REMASTER_WORLD_MSAA_BLEND_SAMPLE;
+			RemasterWorldSettings hdrAll = hdr;
+			hdrAll.msaaBlend = REMASTER_WORLD_MSAA_BLEND_ALL;
+			UINT s1 = 1, s2 = 1, s3 = 1, s4 = 1;
+			const std::string key = std::string("rt_world.blendrule.") + c.name + "." + kBlendRuleShapes[shape];
+			if (!DrawBlendRuleScene(m_dev, m_native, ext, nullptr, c, shape, before, after, s1, error)
+				|| !DrawBlendRuleScene(m_dev, m_native, ext, &hdr, c, shape, hb, ha, s2, error)
+				|| !DrawBlendRuleScene(m_dev, m_native, ext, &hdrSample, c, shape, sb, sa, s3, error)
+				|| !DrawBlendRuleScene(m_dev, m_native, ext, &hdrAll, c, shape, lb, la, s4, error) || s1 != samples || s2 != samples || s3 != samples || s4 != samples)
+			{
+				m_report.Line(key, "not run: " + error);
+				continue;
+			}
+			any = true;
+			const float sr = ((c.color >> 16) & 0xFF) / 255.0f, sg = ((c.color >> 8) & 0xFF) / 255.0f, sbl = (c.color & 0xFF) / 255.0f;
+			const float salpha = ((c.color >> 24) & 0xFF) / 255.0f;
+			const float srcRgb[3] = { sr, sg, sbl };
+			// The 8-bit target against three models, by the number k of written samples of the pixel: P each sample by itself,
+			// A the pixel's average (of all samples) as the destination, AP the average of the written samples.
+			unsigned hist[9][4] = {};
+			unsigned agree = 0, examples = 0;
+			std::string odd;
+			for (UINT p = 0; p < P; ++p)
+			{
+				UINT k = 0;
+				for (UINT s = 0; s < samples; ++s)
+					k += pass[(size_t)p * samples + s];
+				if (!k)
+					continue;
+				float avgAll[3] = {}, avgPass[3] = {};
+				for (UINT s = 0; s < samples; ++s)
+					for (int ch = 0; ch < 3; ++ch)
+					{
+						const float v = before[((size_t)p * samples + s) * 4 + ch];
+						avgAll[ch] += v / samples;
+						if (pass[(size_t)p * samples + s])
+							avgPass[ch] += v / k;
+					}
+				float worstPA = 0.0f, errP = 0.0f, errA = 0.0f, errAP = 0.0f;
+				for (UINT s = 0; s < samples; ++s)
+				{
+					const bool w = pass[(size_t)p * samples + s] != 0;
+					for (int ch = 0; ch < 3; ++ch)
+					{
+						const float b = before[((size_t)p * samples + s) * 4 + ch];
+						const float a = after[((size_t)p * samples + s) * 4 + ch];
+						const float mP = w ? BlendRuleChannel(c.src, c.dst, srcRgb[ch], salpha, b) : b;
+						const float mA = w ? BlendRuleChannel(c.src, c.dst, srcRgb[ch], salpha, avgAll[ch]) : b;
+						const float mAP = w ? BlendRuleChannel(c.src, c.dst, srcRgb[ch], salpha, avgPass[ch]) : b;
+						worstPA = (std::max)(worstPA, fabsf(mP - mA) * 255.0f);
+						errP = (std::max)(errP, fabsf(a - mP) * 255.0f);
+						errA = (std::max)(errA, fabsf(a - mA) * 255.0f);
+						errAP = (std::max)(errAP, fabsf(a - mAP) * 255.0f);
+					}
+				}
+				if (worstPA <= 2.0f)
+				{
+					++agree;
+					continue;
+				}
+				const bool mp = errP <= 1.5f, ma = errA <= 1.5f, map = errAP <= 1.5f;
+				hist[k][0] += mp;
+				hist[k][1] += ma;
+				hist[k][2] += map;
+				hist[k][3] += !mp && !ma && !map;
+				// examples: no model fits, or a fully written pixel blended sample by sample
+				if (((!mp && !ma && !map) || (k == samples && mp && !ma)) && examples < 3)
+				{
+					++examples;
+					char e[512];
+					int n = snprintf(e, sizeof(e), " | %s (%u,%u) k=%u:", mp ? "per sample" : "none", p % kBlendRuleSize, p / kBlendRuleSize, k);
+					for (UINT s = 0; s < samples && n < (int)sizeof(e) - 40; ++s)
+					{
+						const float* b = &before[((size_t)p * samples + s) * 4];
+						const float* a = &after[((size_t)p * samples + s) * 4];
+						n += snprintf(e + n, sizeof(e) - n, " %s%.0f,%.0f,%.0f>%.0f,%.0f,%.0f", pass[(size_t)p * samples + s] ? "*" : "", b[0] * 255, b[1] * 255,
+							b[2] * 255, a[0] * 255, a[1] * 255, a[2] * 255);
+					}
+					odd += e;
+				}
+			}
+			int n = snprintf(buf, sizeof(buf), "%u sample(s), 8-bit back buffer:", samples);
+			for (UINT k = 1; k <= samples && k < 9; ++k)
+				if (hist[k][0] + hist[k][1] + hist[k][2] + hist[k][3])
+					n += snprintf(buf + n, sizeof(buf) - n, " k=%u: per sample %u, average %u, average of written %u, none %u;", k, hist[k][0], hist[k][1], hist[k][2],
+						hist[k][3]);
+			n += snprintf(buf + n, sizeof(buf) - n, " %u written pixels where the models agree", agree);
+			// The HDR target (the 8-bit rule, and per sample) against the 8-bit target's samples after the draw
+			auto compare = [&](const std::vector<float>& x, float& worst, std::string* detail)
+			{
+				size_t bad = 0;
+				worst = 0.0f;
+				for (UINT p = 0; p < P; ++p)
+				{
+					float w = 0.0f;
+					UINT k = 0;
+					for (UINT s = 0; s < samples; ++s)
+					{
+						k += pass[(size_t)p * samples + s];
+						for (int ch = 0; ch < 3; ++ch)
+							w = (std::max)(w, fabsf(x[((size_t)p * samples + s) * 4 + ch] - after[((size_t)p * samples + s) * 4 + ch]) * 255.0f);
+					}
+					worst = (std::max)(worst, w);
+					if (w > 2.0f && detail && bad < 2)
+					{
+						char e[512];
+						int n = snprintf(e, sizeof(e), " | HDR (%u,%u) k=%u 8-bit>HDR:", p % kBlendRuleSize, p / kBlendRuleSize, k);
+						for (UINT s = 0; s < samples && n < (int)sizeof(e) - 40; ++s)
+						{
+							const float* a = &after[((size_t)p * samples + s) * 4];
+							const float* h = &x[((size_t)p * samples + s) * 4];
+							n += snprintf(e + n, sizeof(e) - n, " %s%.0f,%.0f,%.0f>%.0f,%.0f,%.0f", pass[(size_t)p * samples + s] ? "*" : "", a[0] * 255, a[1] * 255,
+								a[2] * 255, h[0] * 255, h[1] * 255, h[2] * 255);
+						}
+						*detail += e;
+					}
+					bad += w > 2.0f ? 1 : 0;
+				}
+				return bad;
+			};
+			float wPixel = 0.0f, wSample = 0.0f, wAll = 0.0f;
+			const size_t bAll = compare(la, wAll, &odd), bPixel = compare(ha, wPixel, nullptr), bSample = compare(sa, wSample, nullptr);
+			hdrPixelBad += bPixel;
+			hdrAllBad += bAll;
+			hdrSampleBad += bSample;
+			// The rule holds when the HDR target with it (ALL) differs from the 8-bit target only in the fully written pixels
+			// this GPU's 8-bit target blends sample by sample (a few on triangle edges, odd pixels below), and PIXEL (the
+			// default AUTO) is ALL for the stencil-tested blends and multiplies and the hardware's per-sample blend otherwise.
+			const UINT odds = samples > 1 && samples < 9 ? hist[samples][0] : 0;
+			oddPixels += odds;
+			const bool multiplies = shape == 0 || c.src == D3DBLEND_DESTCOLOR || c.dst == D3DBLEND_DESTCOLOR || (c.src == D3DBLEND_ZERO && c.dst == D3DBLEND_SRCCOLOR);
+			const bool ok = bAll <= odds && (multiplies ? bPixel == bAll : bPixel == bSample);
+			rulePass &= ok;
+			snprintf(buf + n, sizeof(buf) - n, "; HDR target against it (pixels with a sample beyond 2): 8-bit rule on every blend (ALL) %u (max %.1f), "
+				"the default (PIXEL, %s) %u (max %.1f), per sample (SAMPLE) %u (max %.1f): %s%s", (unsigned)bAll, wAll,
+				multiplies ? "the rule" : "per sample", (unsigned)bPixel, wPixel, (unsigned)bSample, wSample, ok ? "pass" : "DIFFERENT", odd.c_str());
+			if (ok)
+				m_report.Line(key, buf);
+			else
+				m_report.Fail(key, buf);
+		}
+	}
+	snprintf(buf, sizeof(buf), "%s (%u sample(s); every case and shape, pixels beyond 2 of the 8-bit target: HDR with the 8-bit rule on every blend %u "
+		"(the 8-bit target's own odd per-sample pixels %u), the default %u, per sample %u)", !any ? "not run" : rulePass ? "pass" : "DIFFERENT", samplesSeen,
+		(unsigned)hdrAllBad, (unsigned)oddPixels, (unsigned)hdrPixelBad, (unsigned)hdrSampleBad);
+	if (!any || rulePass)
+		m_report.Line("rt_world.blendrule", buf);
+	else
+		m_report.Fail("rt_world.blendrule", buf);
 }
 
 // F1: one frame drawn into the back buffer with post-process anti-aliasing postAA, the top-left 128 x 64 read back:

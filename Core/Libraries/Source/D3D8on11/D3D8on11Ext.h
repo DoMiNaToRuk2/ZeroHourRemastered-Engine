@@ -47,7 +47,8 @@ static const GUID IID_IRemasterD3D11Ext = { 0xa3c1e5f2, 0x7b4d, 0x4c8e, { 0x9f, 
 /// 5: F1 (the post chain: RemasterPostSettings.postAA = RemasterPostAA, WorldSceneDone).
 /// 6: W4 (render scale: RemasterWorldSettings.renderScale and lodBias; WorldSceneDone ends the scaled world).
 /// 7: F2 (RemasterWorldSettings.sharpen: the scaled world's downsample sharpened at fractional scales).
-#define REMASTER_D3D11_EXT_VERSION 7
+/// 8: W3c/G53 (RemasterWorldSettings.msaaBlend: with MSAA the HDR world target's blends follow the 8-bit target's rule).
+#define REMASTER_D3D11_EXT_VERSION 8
 
 /// The passes of a frame. WORLD is the 3D world of the tactical view (W3DDisplay::draw's drawViews(); also the menus' shell
 /// map); the UI, mouse, videos and letterbox follow it outside any pass. The others nest inside WORLD in this order (from
@@ -175,6 +176,26 @@ enum RemasterWorldResolve
 	REMASTER_WORLD_RESOLVE_COUNT
 };
 
+/// W3c (G53, version 8, docs\DX11_DESIGN.md section 0.57): with MSAA, how a blended draw into the HDR world target treats a
+/// pixel whose samples it covers all (every sample inside the primitive and passing the depth and stencil tests). Measured
+/// with the self-test (rt_world.blendrule): the 8-bit target (the back buffer, the LDR twin, NVIDIA's D3D8 driver) blends
+/// such a pixel once, with the average of its samples as the destination, and writes the one result into all of them; a
+/// pixel the draw covers only partly is blended sample by sample. The float target blends every sample by itself. For a
+/// blend that is linear in the destination the average of the per-sample results is the result of the average, so after
+/// such a draw every pixel it covered fully is set to its own average (two more passes of the draw's primitives). On this
+/// PC's GPU a few fully covered pixels on triangle edges (about one in ten) are still blended sample by sample by the 8-bit
+/// target; which ones is not visible to an application, so those stay different.
+enum RemasterWorldMsaaBlend
+{
+	REMASTER_WORLD_MSAA_BLEND_AUTO = 0,	///< PIXEL
+	REMASTER_WORLD_MSAA_BLEND_PIXEL = 1,	///< the 8-bit rule for the stencil-tested blends and the multiplies (a DESTCOLOR /
+	                                    	///< INVDESTCOLOR factor, or ZERO with SRCCOLOR / INVSRCCOLOR: the stencil shadows, the
+	                                    	///< shroud, projected shadows); the many small blends (particles, alpha) per sample
+	REMASTER_WORLD_MSAA_BLEND_SAMPLE = 2,	///< every sample by itself (the float target's own blend, section 0.39; testing aid)
+	REMASTER_WORLD_MSAA_BLEND_ALL = 3,	///< the 8-bit rule for every blend linear in the destination (testing aid: its cost)
+	REMASTER_WORLD_MSAA_BLEND_COUNT
+};
+
 /// W3: the world target's settings (SetWorldSettings). They take effect at the next WORLD begin.
 ///
 /// W4 (version 6, docs\DX11_DESIGN.md section 0.50): renderScale above 1 draws the world's 3D scene into an 8-bit target of
@@ -204,6 +225,7 @@ struct RemasterWorldSettings
 	              	///< against its four neighbours, in the encoded colour; a flat area stays
 	              	///< exactly flat). The game passes min(0.3, 0.4 x (2 - renderScale)): 0.2 at 1.5, 0 at 2 (docs\DX11_DESIGN.md
 	              	///< section 0.54). Ignored (stored as 0) without a render scale.
+	UINT msaaBlend;	///< version 8 (G53): RemasterWorldMsaaBlend (0 = AUTO); only the HDR world target with MSAA uses it
 };
 
 /// W3: the world target as it is now (GetWorldInfo).

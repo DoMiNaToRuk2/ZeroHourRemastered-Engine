@@ -89,3 +89,27 @@ float4 ps_average_ms(float4 position : SV_Position) : SV_Target
 	}
 	return sum / (float)samples;
 }
+
+// W3c (G53, d3d8on11_world.cpp WorldMsaaBlendAfterDraw): with MSAA, after a blended D3D8 draw into the HDR world target the
+// same primitives are drawn twice more, with the draw's vertex shader, viewport, rasteriser and depth/stencil state (the draw
+// writes neither depth nor stencil, so the tests give the same result). ps_msaacover writes 1 into every sample that passes
+// them, in a cleared R8 target of the same sample count; its linear resolve is then 1 exactly where the draw covered every
+// sample of the pixel. ps_msaablend, unblended into the world target, gives such a pixel the average of its samples after
+// the draw (the world target's linear resolve, t16): the 8-bit target blends a fully covered pixel once, from the average
+// of its samples, and for a blend that is linear in the destination that is the average of the per-sample results. Partly
+// covered pixels are discarded, so they keep the hardware's per-sample blend, as on the 8-bit target.
+Texture2D<float4> g_average : register(t16);
+Texture2D<float> g_cover : register(t17);
+
+float4 ps_msaacover(float4 position : SV_Position) : SV_Target
+{
+	return float4(1.0, 1.0, 1.0, 1.0);
+}
+
+float4 ps_msaablend(float4 position : SV_Position) : SV_Target
+{
+	const int3 p = int3(int2(position.xy), 0);
+	if (g_cover.Load(p) < 0.999)
+		discard;
+	return g_average.Load(p);
+}

@@ -1486,6 +1486,17 @@ void NativeDevice8::ApplyOutputState(bool points)
 		}
 		m_depthStates[depthKey] = ds;
 	}
+	// W3c (G53): into the HDR world target with MSAA a blend gets the 8-bit target's rule (d3d8on11_world.cpp); with every key
+	// at its default WORLD is never drawn into a separate target, so this is one test
+	m_outMsaaBlend = false;
+	if (m_worldActive)
+	{
+		const bool stencilWrites = stencil && (rs[D3DRS_STENCILWRITEMASK] & 0xFF) != 0
+			&& (sop(rs[D3DRS_STENCILFAIL]) != D3DSTENCILOP_KEEP || sop(rs[D3DRS_STENCILZFAIL]) != D3DSTENCILOP_KEEP || sop(rs[D3DRS_STENCILPASS]) != D3DSTENCILOP_KEEP);
+		m_outMsaaBlend = WorldMsaaBlendWanted(blend, src, dst, op, stencil, zEnable && rs[D3DRS_ZWRITEENABLE] != 0, stencilWrites, points)
+			&& (sampleMask & ((1u << m_sampleCount) - 1u)) == ((1u << m_sampleCount) - 1u);
+		m_outMsaaWriteMask = writeMask;
+	}
 	const UINT stencilRef = rs[D3DRS_STENCILREF] & 0xFF;
 	if (!m_bound.valid || m_bound.depth != ds || m_bound.stencilRef != stencilRef)
 	{
@@ -1888,10 +1899,14 @@ HRESULT NativeDevice8::DrawPrimitive(D3DPRIMITIVETYPE PrimitiveType, UINT StartV
 	{
 		const bool index32 = StartVertex + PrimitiveCount + 2 > 0xFFFF;
 		DrawFan(PrimitiveCount, nullptr, index32, StartVertex, 0);
+		if (m_outMsaaBlend)
+			++m_msaaBlendSkipped;	// W3c: a fan stays per sample
 	}
 	else
 	{
 		m_context->Draw(VertexCount(PrimitiveType, PrimitiveCount), StartVertex);
+		if (m_outMsaaBlend)
+			WorldMsaaBlendAfterDraw(false, VertexCount(PrimitiveType, PrimitiveCount), StartVertex, 0);	// W3c (G53)
 	}
 	return D3D_OK;
 }
@@ -1922,13 +1937,19 @@ HRESULT NativeDevice8::DrawIndexedPrimitive(D3DPRIMITIVETYPE PrimitiveType, UINT
 		const std::vector<unsigned char>& data = ib->Gpu().Data();
 		const size_t first = (size_t)startIndex * (index32 ? 4 : 2);
 		if (first + (size_t)(primCount + 2) * (index32 ? 4 : 2) <= data.size())
+		{
 			DrawFan(primCount, data.data() + first, index32, 0, (INT)m_baseVertexIndex);
+			if (m_outMsaaBlend)
+				++m_msaaBlendSkipped;	// W3c: a fan stays per sample
+		}
 		else
 			LogOnce("draw.fan.range", "an indexed triangle fan reads past the end of its index buffer; the draw is dropped");
 		return D3D_OK;
 	}
 	BindIndexBuffer(ib->Gpu().Buffer(), index32 ? DXGI_FORMAT_R32_UINT : DXGI_FORMAT_R16_UINT, 0);
 	m_context->DrawIndexed(VertexCount(PrimitiveType, primCount), startIndex, (INT)m_baseVertexIndex);
+	if (m_outMsaaBlend)
+		WorldMsaaBlendAfterDraw(true, VertexCount(PrimitiveType, primCount), startIndex, (INT)m_baseVertexIndex);	// W3c (G53)
 	return D3D_OK;
 }
 
@@ -1945,9 +1966,17 @@ HRESULT NativeDevice8::DrawPrimitiveUP(D3DPRIMITIVETYPE PrimitiveType, UINT Prim
 		{
 			BindVertexBuffer(m_ringVB.buffer, VertexStreamZeroStride, offset);
 			if (PrimitiveType == D3DPT_TRIANGLEFAN)
+			{
 				DrawFan(PrimitiveCount, nullptr, vertices > 0xFFFF, 0, 0);
+				if (m_outMsaaBlend)
+					++m_msaaBlendSkipped;	// W3c: a fan stays per sample
+			}
 			else
+			{
 				m_context->Draw(vertices, 0);
+				if (m_outMsaaBlend)
+					WorldMsaaBlendAfterDraw(false, vertices, 0, 0);	// W3c (G53)
+			}
 		}
 	}
 	// D3D8: DrawPrimitiveUP leaves stream 0 unset
@@ -1973,6 +2002,8 @@ HRESULT NativeDevice8::DrawIndexedPrimitiveUP(D3DPRIMITIVETYPE PrimitiveType, UI
 			if (PrimitiveType == D3DPT_TRIANGLEFAN)
 			{
 				DrawFan(PrimitiveCount, pIndexData, index32, 0, 0);
+				if (m_outMsaaBlend)
+					++m_msaaBlendSkipped;	// W3c: a fan stays per sample
 			}
 			else
 			{
@@ -1982,6 +2013,8 @@ HRESULT NativeDevice8::DrawIndexedPrimitiveUP(D3DPRIMITIVETYPE PrimitiveType, UI
 				{
 					BindIndexBuffer(m_ringIB.buffer, index32 ? DXGI_FORMAT_R32_UINT : DXGI_FORMAT_R16_UINT, 0);
 					m_context->DrawIndexed(indices, ibOffset / size, 0);
+					if (m_outMsaaBlend)
+						WorldMsaaBlendAfterDraw(true, indices, ibOffset / size, 0);	// W3c (G53)
 				}
 			}
 		}

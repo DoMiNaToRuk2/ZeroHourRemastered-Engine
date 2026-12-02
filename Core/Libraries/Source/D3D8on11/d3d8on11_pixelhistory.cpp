@@ -341,4 +341,72 @@ void NativeDevice8::PixelHistoryPresent()
 	}
 }
 
+// W3c (G53): SelfTestAccess::ReadTargetSamples, the self-test's reader of every sample of a rectangle of the colour target
+// bound now (rt_world.blendrule). It reuses this aid's objects: one column of the float texture per pixel.
+bool NativeDevice8::ReadTargetSamples(UINT x, UINT y, UINT width, UINT height, std::vector<float>& rgba, UINT& samples, std::string& error)
+{
+	if (m_lost || !m_context || !width || !height || (size_t)width * height > PH_MAX)
+	{
+		error = "no device, or the rectangle is empty or larger than 8192 pixels";
+		return false;
+	}
+	if (!PixelHistoryEnsure())
+	{
+		error = "the pixel-history objects could not be created";
+		return false;
+	}
+	ID3D11ShaderResourceView* src = nullptr;
+	if (m_targetRTV && m_targetRTV == m_sceneRTV)
+		src = m_phSceneSRV;
+	else if (m_targetRTV && m_targetRTV == m_worldRTV && m_worldSRV)
+		src = m_worldSRV;
+	if (!src)
+	{
+		error = "the bound colour target is neither the back buffer nor the world target";
+		return false;
+	}
+	const bool ms = m_sampleCount > 1;
+	samples = ms ? (m_sampleCount < PH_ROWS ? m_sampleCount : PH_ROWS) : 1;
+	const UINT slot = ms ? 1 : 0;
+	ID3D11ShaderResourceView* nulls[16] = {};
+	m_context->PSSetShaderResources(0, 16, nulls);
+	m_context->OMSetRenderTargets(1, &m_phRTV, nullptr);
+	m_context->IASetInputLayout(nullptr);
+	m_context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+	m_context->VSSetShader(m_phVS, nullptr, 0);
+	m_context->GSSetShader(nullptr, nullptr, 0);
+	m_context->PSSetShader(ms ? m_phPSMS : m_phPS, nullptr, 0);
+	m_context->PSSetConstantBuffers(0, 1, &m_phConstants);
+	m_context->PSSetShaderResources(slot, 1, &src);
+	m_context->RSSetState(nullptr);
+	m_context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFF);
+	m_context->OMSetDepthStencilState(nullptr, 0);
+	for (UINT i = 0; i < width * height; ++i)
+	{
+		const int c[4] = { (int)(x + i % width), (int)(y + i / width), (int)m_sampleCount, 0 };
+		m_context->UpdateSubresource(m_phConstants, 0, nullptr, c, 0, 0);
+		const D3D11_VIEWPORT vp = { (float)i, 0.0f, 1.0f, (float)PH_ROWS, 0.0f, 1.0f };
+		m_context->RSSetViewports(1, &vp);
+		m_context->Draw(3, 0);
+	}
+	const int c0[4] = { m_phX, m_phY, (int)m_sampleCount, 0 };	// the aid's own pixel again
+	m_context->UpdateSubresource(m_phConstants, 0, nullptr, c0, 0, 0);
+	m_context->PSSetShaderResources(slot, 1, nulls);
+	m_context->OMSetRenderTargets(1, &m_targetRTV, m_targetDSV);
+	InvalidateBoundState();
+	m_context->CopyResource(m_phStaging, m_phRT);
+	D3D11_MAPPED_SUBRESOURCE map;
+	if (FAILED(m_context->Map(m_phStaging, 0, D3D11_MAP_READ, 0, &map)))
+	{
+		error = "Map of the staging texture failed";
+		return false;
+	}
+	rgba.assign((size_t)width * height * samples * 4, 0.0f);
+	for (UINT i = 0; i < width * height; ++i)
+		for (UINT s = 0; s < samples; ++s)
+			memcpy(&rgba[((size_t)i * samples + s) * 4], (const float*)((const unsigned char*)map.pData + s * map.RowPitch) + i * 4, sizeof(float) * 4);
+	m_context->Unmap(m_phStaging, 0);
+	return true;
+}
+
 } // namespace d3d8on11

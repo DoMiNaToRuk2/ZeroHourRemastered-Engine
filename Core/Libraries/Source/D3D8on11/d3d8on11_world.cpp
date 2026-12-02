@@ -40,6 +40,8 @@
 #include "worldtarget_ps.h"
 #include "worldtarget_ms_ps.h"
 #include "worldtarget_avg_ps.h"
+#include "worldtarget_msaablend_ps.h"
+#include "worldtarget_msaacover_ps.h"
 #include "renderscale_down_ps.h"
 #include "renderscale_up_ps.h"
 #include "renderscale_up_ms_ps.h"
@@ -74,6 +76,25 @@ enum WorldBlitMode
 
 const char* const s_targetNames[REMASTER_WORLD_TARGET_COUNT] = { "back buffer", "LDR (B8G8R8A8)", "HDR (R16G16B16A16_FLOAT)" };
 const char* const s_resolveNames[REMASTER_WORLD_RESOLVE_COUNT] = { "auto", "per sample", "average" };
+const char* const s_msaaBlendNames[REMASTER_WORLD_MSAA_BLEND_COUNT] = { "auto", "pixel", "sample", "all" };
+
+/// W3c (G53): -d3d11MsaaBlend auto|pixel|sample|all (testing aid, read from the command line like -d3d11DeviceOffset): replaces
+/// RemasterWorldSettings.msaaBlend AUTO; -2 when not given, -3 when not understood.
+int MsaaBlendOverride()
+{
+	const char* cl = GetCommandLineA();
+	const char* k = cl ? strstr(cl, "-d3d11MsaaBlend ") : nullptr;
+	if (!k)
+		return -2;
+	k += 16;
+	for (int i = 0; i < (int)REMASTER_WORLD_MSAA_BLEND_COUNT; ++i)
+	{
+		const size_t n = strlen(s_msaaBlendNames[i]);
+		if (_strnicmp(k, s_msaaBlendNames[i], n) == 0 && (k[n] == 0 || k[n] == ' ' || k[n] == '"'))
+			return i;
+	}
+	return -3;
+}
 
 } // namespace
 
@@ -92,23 +113,33 @@ BOOL NativeDevice8::SetWorldSettings(const RemasterWorldSettings* settings)
 	if (settings->target >= (UINT)REMASTER_WORLD_TARGET_COUNT || settings->tonemap >= (UINT)REMASTER_TONEMAP_COUNT
 		|| !(settings->exposure > 0.0f && settings->exposure < 1000.0f) || settings->resolve >= (UINT)REMASTER_WORLD_RESOLVE_COUNT
 		|| !scaleKnown || !(settings->lodBias >= -4.0f && settings->lodBias <= 4.0f) || !(settings->sharpen >= 0.0f && settings->sharpen <= 1.0f)
-		|| (scaled && (settings->target == REMASTER_WORLD_TARGET_HDR || settings->exposure != 1.0f)))
+		|| settings->msaaBlend >= (UINT)REMASTER_WORLD_MSAA_BLEND_COUNT || (scaled && (settings->target == REMASTER_WORLD_TARGET_HDR || settings->exposure != 1.0f)))
 	{
-		LogOnce("world.settings.invalid", "SetWorldSettings: target %u, tonemap %u, exposure %g, resolve %u, render scale %g, LOD bias %g, sharpen %g refused "
-			"(unknown, out of range, or a render scale with the HDR target or an exposure); the settings are unchanged",
-			settings->target, settings->tonemap, settings->exposure, settings->resolve, settings->renderScale, settings->lodBias, settings->sharpen);
+		LogOnce("world.settings.invalid", "SetWorldSettings: target %u, tonemap %u, exposure %g, resolve %u, render scale %g, LOD bias %g, sharpen %g, MSAA blend %u "
+			"refused (unknown, out of range, or a render scale with the HDR target or an exposure); the settings are unchanged",
+			settings->target, settings->tonemap, settings->exposure, settings->resolve, settings->renderScale, settings->lodBias, settings->sharpen,
+			settings->msaaBlend);
 		return FALSE;
 	}
 	const float renderScale = scaled ? scale : 0.0f;
 	const float lodBias = scaled ? settings->lodBias : 0.0f;
 	const float sharpen = scaled ? settings->sharpen : 0.0f;	// F2
+	if (m_msaaBlendOverride == -1)
+	{
+		m_msaaBlendOverride = MsaaBlendOverride();	// W3c: read once
+		if (m_msaaBlendOverride >= 0)
+			Log("D3D8on11: -d3d11MsaaBlend %s (testing aid): with MSAA the HDR world target's blends %s", s_msaaBlendNames[m_msaaBlendOverride],
+				m_msaaBlendOverride == REMASTER_WORLD_MSAA_BLEND_SAMPLE ? "are left to the hardware, sample by sample" : "follow the 8-bit target's rule");
+		else if (m_msaaBlendOverride == -3)
+			Log("D3D8on11: -d3d11MsaaBlend not understood (auto, pixel, sample or all); ignored");
+	}
 	if (settings->target != m_worldSettings.target || settings->tonemap != m_worldSettings.tonemap || settings->exposure != m_worldSettings.exposure
 		|| settings->resolve != m_worldSettings.resolve || renderScale != m_worldSettings.renderScale || lodBias != m_worldSettings.lodBias
-		|| sharpen != m_worldSettings.sharpen)
+		|| sharpen != m_worldSettings.sharpen || settings->msaaBlend != m_worldSettings.msaaBlend)
 	{
-		Log("D3D8on11: world target: %s, tonemap neutral, exposure %g, MSAA resolve %s, render scale %s%g (mip LOD bias %g, downsample sharpen %g) (from the next "
-			"World pass)", s_targetNames[settings->target], settings->exposure, s_resolveNames[settings->resolve], scaled ? "" : "off, ", scaled ? renderScale : 1.0f,
-			lodBias, sharpen);
+		Log("D3D8on11: world target: %s, tonemap neutral, exposure %g, MSAA resolve %s, MSAA blend %s, render scale %s%g (mip LOD bias %g, downsample sharpen %g) "
+			"(from the next World pass)", s_targetNames[settings->target], settings->exposure, s_resolveNames[settings->resolve], s_msaaBlendNames[settings->msaaBlend],
+			scaled ? "" : "off, ", scaled ? renderScale : 1.0f, lodBias, sharpen);
 		m_worldSettings = *settings;
 		m_worldSettings.renderScale = renderScale;
 		m_worldSettings.lodBias = lodBias;
@@ -285,6 +316,43 @@ bool NativeDevice8::EnsureWorldObjects()
 				hr = m_device->CreateRenderTargetView(m_worldColor, nullptr, &m_worldRTV);
 			if (SUCCEEDED(hr))
 				hr = m_device->CreateShaderResourceView(m_worldColor, nullptr, &m_worldSRV);
+			if (SUCCEEDED(hr) && td.SampleDesc.Count > 1)
+			{
+				// W3c (G53): the pixels' average after a blended draw (WorldMsaaBlendAfterDraw) and the fix-up shader
+				D3D11_TEXTURE2D_DESC ad = td;
+				ad.SampleDesc.Count = 1;
+				ad.SampleDesc.Quality = 0;
+				ad.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+				what = "world target's average texture";
+				hr = m_device->CreateTexture2D(&ad, nullptr, &m_worldAverage);
+				if (SUCCEEDED(hr))
+					hr = m_device->CreateShaderResourceView(m_worldAverage, nullptr, &m_worldAverageSRV);
+				if (SUCCEEDED(hr))
+				{
+					// the samples a draw covers (R8, the target's samples) and their resolve
+					D3D11_TEXTURE2D_DESC cd = td;
+					cd.Format = DXGI_FORMAT_R8_UNORM;
+					cd.BindFlags = D3D11_BIND_RENDER_TARGET;
+					what = "world target's coverage texture";
+					hr = m_device->CreateTexture2D(&cd, nullptr, &m_msaaCover);
+					if (SUCCEEDED(hr))
+						hr = m_device->CreateRenderTargetView(m_msaaCover, nullptr, &m_msaaCoverRTV);
+					cd.SampleDesc.Count = 1;
+					cd.SampleDesc.Quality = 0;
+					cd.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+					if (SUCCEEDED(hr))
+						hr = m_device->CreateTexture2D(&cd, nullptr, &m_msaaCoverResolved);
+					if (SUCCEEDED(hr))
+						hr = m_device->CreateShaderResourceView(m_msaaCoverResolved, nullptr, &m_msaaCoverSRV);
+				}
+				if (SUCCEEDED(hr) && !m_msaaBlendPS)
+				{
+					what = "MSAA blend shaders";
+					hr = m_device->CreatePixelShader(g_worldtarget_msaablend_ps, sizeof(g_worldtarget_msaablend_ps), nullptr, &m_msaaBlendPS);
+					if (SUCCEEDED(hr))
+						hr = m_device->CreatePixelShader(g_worldtarget_msaacover_ps, sizeof(g_worldtarget_msaacover_ps), nullptr, &m_msaaCoverPS);
+				}
+			}
 		}
 		if (SUCCEEDED(hr))
 		{
@@ -465,8 +533,113 @@ void NativeDevice8::EndWorldTarget(const char* why)
 		ReleaseWorldColor();	// the settings went back to the back buffer inside WORLD
 }
 
+// ---------------------------------------------------------------------------------------------------
+// W3c (G53, docs\DX11_DESIGN.md section 0.57): with MSAA the 8-bit target (the back buffer, the LDR twin and NVIDIA's D3D8
+// driver) blends a pixel that a draw covers fully (every sample inside the primitive and passing the depth and stencil tests)
+// once, with the average of its samples as the destination, and writes that one result into all of them; a partly covered
+// pixel is blended sample by sample (the self-test's rt_world.blendrule measures it; in game the stencil shadows'
+// full-screen multiply makes every object edge under a shadow one mixed colour). The float target blends each sample by
+// itself. For a blend that is linear in the destination the average of the per-sample results is the result of the
+// average, so the HDR target gets the 8-bit rule by drawing the same primitives twice more right after the draw: first
+// into a cleared R8 target of the same samples with the draw's depth and stencil tests (its resolve is 1 where every sample
+// of a pixel passed; SV_Coverage does not see the stencil test on every driver), then into the world target, unblended,
+// with a shader that sets each such pixel to its own average (the linear resolve of the target) and leaves the others.
+
+bool NativeDevice8::WorldMsaaBlendWanted(bool blend, DWORD src, DWORD dst, DWORD op, bool stencilTest, bool depthWrites, bool stencilWrites, bool points)
+{
+	if (!blend || m_targetRTV != m_worldRTV || m_worldFormat != DXGI_FORMAT_R16G16B16A16_FLOAT || m_sampleCount <= 1 || !m_worldAverageSRV || !m_msaaBlendPS
+		|| !m_msaaCoverPS || !m_msaaCoverRTV)
+		return false;
+	UINT mode = m_worldSettings.msaaBlend;
+	if (mode == REMASTER_WORLD_MSAA_BLEND_AUTO && m_msaaBlendOverride >= 0)
+		mode = (UINT)m_msaaBlendOverride;
+	if (mode == REMASTER_WORLD_MSAA_BLEND_SAMPLE)
+		return false;
+	// AUTO / PIXEL: the stencil-tested blends and the multiplies (the stencil shadows' full-screen quad, the shroud and projected
+	// shadows), few per frame and large, where the 8-bit rule changes every object edge under them; the many small blends
+	// (particles, alpha) keep the hardware's per-sample blend for speed. ALL (testing aid): every linear blend.
+	const bool multiplies = stencilTest || src == D3DBLEND_DESTCOLOR || src == D3DBLEND_INVDESTCOLOR || dst == D3DBLEND_DESTCOLOR
+		|| dst == D3DBLEND_INVDESTCOLOR || (src == D3DBLEND_ZERO && (dst == D3DBLEND_SRCCOLOR || dst == D3DBLEND_INVSRCCOLOR));
+	if (mode != REMASTER_WORLD_MSAA_BLEND_ALL && !multiplies)
+		return false;
+	auto readsDest = [](DWORD f) { return f == D3DBLEND_DESTCOLOR || f == D3DBLEND_INVDESTCOLOR || f == D3DBLEND_DESTALPHA || f == D3DBLEND_INVDESTALPHA
+		|| f == D3DBLEND_SRCALPHASAT; };
+	const bool linear = op != D3DBLENDOP_MIN && op != D3DBLENDOP_MAX && !(readsDest(src) && readsDest(dst)) && dst != D3DBLEND_SRCALPHASAT;
+	if (!linear || depthWrites || stencilWrites || points)
+	{
+		++m_msaaBlendSkipped;
+		LogOnce("world.msaablend.skipped", "world target: a blend into the HDR target with MSAA (src %lu, dest %lu, op %lu, depth writes %d, stencil writes %d, "
+			"points %d) is left to the hardware, sample by sample", (unsigned long)src, (unsigned long)dst, (unsigned long)op, (int)depthWrites,
+			(int)stencilWrites, (int)points);
+		return false;
+	}
+	return true;
+}
+
+void NativeDevice8::WorldMsaaBlendAfterDraw(bool indexed, UINT count, UINT start, INT baseVertex)
+{
+	// Unblended states by colour write mask: the draw's mask for the fix-up, red only (0x1) for the coverage pass
+	for (UINT mask : { m_outMsaaWriteMask & 0xFu, 0x1u })
+	{
+		if (m_msaaBlendStates[mask])
+			continue;
+		D3D11_BLEND_DESC bd = {};
+		bd.RenderTarget[0].BlendEnable = FALSE;
+		bd.RenderTarget[0].RenderTargetWriteMask = (UINT8)mask;
+		if (FAILED(m_device->CreateBlendState(&bd, &m_msaaBlendStates[mask])))
+		{
+			m_msaaBlendStates[mask] = nullptr;
+			LogOnce("world.msaablend.state", "world target: the MSAA blend fix-up's blend state could not be created; blends stay per sample");
+			return;
+		}
+	}
+	ID3D11BlendState* bs = m_msaaBlendStates[m_outMsaaWriteMask & 0xF];
+	// The input, vertex and geometry shaders, viewport, rasteriser and depth/stencil state (and its reference) stay the draw's.
+	// 1. The samples the draw covered: 1 into a cleared R8 target of the same samples, with the same tests; its linear resolve
+	//    is 1 where every sample of the pixel was covered.
+	const float zero[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+	m_context->ClearRenderTargetView(m_msaaCoverRTV, zero);
+	m_context->OMSetRenderTargets(1, &m_msaaCoverRTV, m_targetDSV);
+	m_context->OMSetBlendState(m_msaaBlendStates[0x1], nullptr, m_bound.sampleMask);
+	m_context->PSSetShader(m_msaaCoverPS, nullptr, 0);
+	if (indexed)
+		m_context->DrawIndexed(count, start, baseVertex);
+	else
+		m_context->Draw(count, start);
+	m_context->ResolveSubresource(m_msaaCoverResolved, 0, m_msaaCover, 0, DXGI_FORMAT_R8_UNORM);
+	// 2. The draw's own result averaged per pixel, written unblended into the pixels the draw covered fully.
+	m_context->ResolveSubresource(m_worldAverage, 0, m_worldColor, 0, DXGI_FORMAT_R16G16B16A16_FLOAT);
+	m_context->OMSetRenderTargets(1, &m_targetRTV, m_targetDSV);
+	m_context->PSSetShader(m_msaaBlendPS, nullptr, 0);
+	ID3D11ShaderResourceView* views[2] = { m_worldAverageSRV, m_msaaCoverSRV };
+	m_context->PSSetShaderResources(16, 2, views);
+	m_context->OMSetBlendState(bs, nullptr, m_bound.sampleMask);
+	if (indexed)
+		m_context->DrawIndexed(count, start, baseVertex);
+	else
+		m_context->Draw(count, start);
+	ID3D11ShaderResourceView* none[2] = {};
+	m_context->PSSetShaderResources(16, 2, none);
+	m_context->PSSetShader(m_bound.ps, nullptr, 0);
+	m_context->OMSetBlendState(m_bound.blend, nullptr, m_bound.sampleMask);
+	++m_msaaBlendDraws;
+	NotePassEvent("world-msaablend");
+	if (!m_msaaBlendLogged)
+	{
+		m_msaaBlendLogged = true;
+		Log("D3D8on11: world target: first blended draw into the HDR target with the 8-bit target's MSAA rule (fully covered pixels from their average) "
+			"at present %llu", m_presents);
+	}
+}
+
 void NativeDevice8::ReleaseWorldColor()
 {
+	SafeRelease(m_worldAverageSRV);	// W3c
+	SafeRelease(m_worldAverage);
+	SafeRelease(m_msaaCoverSRV);
+	SafeRelease(m_msaaCoverResolved);
+	SafeRelease(m_msaaCoverRTV);
+	SafeRelease(m_msaaCover);
 	SafeRelease(m_worldSRV);
 	SafeRelease(m_worldRTV);
 	SafeRelease(m_worldColor);
@@ -584,6 +757,11 @@ void NativeDevice8::ReleaseWorldTarget()
 	SafeRelease(m_worldPSMS);
 	SafeRelease(m_worldPSAvg);
 	SafeRelease(m_worldConstants);
+	SafeRelease(m_msaaBlendPS);	// W3c
+	SafeRelease(m_msaaCoverPS);
+	for (ID3D11BlendState*& b : m_msaaBlendStates)
+		SafeRelease(b);
+	m_outMsaaBlend = false;
 	SafeRelease(m_rsDownPS);	// W4
 	SafeRelease(m_rsUpPS);
 	SafeRelease(m_rsUpMSPS);
@@ -606,6 +784,15 @@ void NativeDevice8::LogWorldTargetSummary()
 		m_worldSwaps, m_worldSkipNotBackBuffer, m_worldSkipNotReady, m_worldEndedEarly);
 	Log("D3D8on11: world target: %s", buf);
 	TraceNote("device", "worldtarget", buf);
+	if (m_worldSettings.target == REMASTER_WORLD_TARGET_HDR || m_msaaBlendDraws || m_msaaBlendSkipped)
+	{
+		snprintf(buf, sizeof(buf), "MSAA blend %s%s: %llu blended draws into the HDR target followed by the fix-up pass (fully covered pixels set to their "
+			"average, as the 8-bit target blends them), %llu output states left per sample (not linear in the destination, writing depth or stencil, "
+			"a point list or a fan)", s_msaaBlendNames[m_worldSettings.msaaBlend < (UINT)REMASTER_WORLD_MSAA_BLEND_COUNT ? m_worldSettings.msaaBlend : 0],
+			m_msaaBlendOverride >= 0 ? " (-d3d11MsaaBlend)" : "", m_msaaBlendDraws, m_msaaBlendSkipped);
+		Log("D3D8on11: world target: %s", buf);
+		TraceNote("device", "msaablend", buf);
+	}
 	if (m_worldSettings.renderScale > 1.0f || m_worldScaledPasses)
 	{
 		snprintf(buf, sizeof(buf), "render scale %g (mip LOD bias %g): %llu World passes drawn into the scaled world, %llu downsamples into the back buffer "

@@ -67,6 +67,10 @@ public:
 	/// (IRemasterD3D11Ext::DropTextureCpuCopy), 2 read back after a drop and kept. With makeGpuCopy the D3D11 copy is made
 	/// first (as the first draw with the texture makes it), which drops a CPU copy that may be dropped.
 	virtual int TextureCpuState(IDirect3DBaseTexture8* texture, bool makeGpuCopy) = 0;
+
+	/// W3c (G53): every sample of a rectangle (at most 8192 pixels) of the colour target bound now (the back buffer, or the
+	/// world target inside WORLD), as RGBA floats: rgba[((y * width + x) * samples + s) * 4 + c]. 8-bit targets read 0..1.
+	virtual bool ReadTargetSamples(UINT x, UINT y, UINT width, UINT height, std::vector<float>& rgba, UINT& samples, std::string& error) = 0;
 };
 
 /// One line of the draw self-test report (d3d8on11_selftest_draw.cpp, milestone M5).

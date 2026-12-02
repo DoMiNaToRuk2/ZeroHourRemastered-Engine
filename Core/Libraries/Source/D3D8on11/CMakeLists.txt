@@ -75,6 +75,8 @@ d3d8on11_shader(shaders/worldtarget.hlsl vs_main vs_4_0 worldtarget_vs)
 d3d8on11_shader(shaders/worldtarget.hlsl ps_copy ps_4_0 worldtarget_ps)
 d3d8on11_shader(shaders/worldtarget.hlsl ps_copy_ms ps_5_0 worldtarget_ms_ps)
 d3d8on11_shader(shaders/worldtarget.hlsl ps_average_ms ps_5_0 worldtarget_avg_ps)
+d3d8on11_shader(shaders/worldtarget.hlsl ps_msaacover ps_4_0 worldtarget_msaacover_ps)
+d3d8on11_shader(shaders/worldtarget.hlsl ps_msaablend ps_4_0 worldtarget_msaablend_ps)
 # Testing aid -d3d11PixelHistory (G53): every sample of one pixel of the colour target
 d3d8on11_shader(shaders/pixelhistory.hlsl ps_probe ps_4_0 pixelhistory_ps)
 d3d8on11_shader(shaders/pixelhistory.hlsl ps_probe_ms ps_5_0 pixelhistory_ms_ps)
