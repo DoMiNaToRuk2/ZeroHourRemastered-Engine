@@ -115,7 +115,9 @@ float4 ps_down(float4 position : SV_Position) : SV_Target
 	const float3 mn = min(c.rgb, min(min(n, s), min(w, e)));
 	const float3 mx = max(c.rgb, max(max(n, s), max(w, e)));
 	const float3 amp = sqrt(saturate(min(mn, 1.0 - mx) / max(mx, 1.0e-5)));
-	const float3 wgt = -amp * (sharpen * 0.25);
+	// Each neighbour's weight is at most 0.2 (strengths above 0.8 act as 0.8): at 0.25 the divisor below reaches 0 where amp is 1
+	// (a flat neighbourhood darker than mid-grey: 0 / 0) and near it the gain explodes into black and white specks.
+	const float3 wgt = -amp * (min(sharpen, 0.8) * 0.25);
 	const float3 r = (c.rgb + wgt * (n + s + w + e)) / (1.0 + 4.0 * wgt);
 	return float4(saturate(r), c.a);
 }

@@ -200,7 +200,8 @@ struct RemasterWorldSettings
 	              	///< game passes -log2(renderScale) unless the testing aid -remasterRenderScaleLodBias says otherwise)
 	float sharpen;	///< version 7 (F2): 0 (the default) = the plain area-weighted downsample; 0 < x <= 1 = the downsample at the scene's
 	              	///< end (and for a read of the back buffer inside the scaled world) followed by a contrast-adaptive sharpen of
-	              	///< that strength (each window pixel against its four neighbours, in the encoded colour; a flat area stays
+	              	///< that strength (above 0.8 it acts as 0.8, where each neighbour's weight reaches 0.2; each window pixel
+	              	///< against its four neighbours, in the encoded colour; a flat area stays
 	              	///< exactly flat). The game passes min(0.3, 0.4 x (2 - renderScale)): 0.2 at 1.5, 0 at 2 (docs\DX11_DESIGN.md
 	              	///< section 0.54). Ignored (stored as 0) without a render scale.
 };
