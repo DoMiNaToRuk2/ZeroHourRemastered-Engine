@@ -2267,6 +2267,7 @@ void SelfTest::TestBlendRule(IRemasterD3D11Ext* ext)
 		m_report.Fail("rt_world.blendrule.settings", "an unknown MSAA blend was accepted");
 	size_t hdrPixelBad = 0, hdrAllBad = 0, hdrSampleBad = 0, oddPixels = 0;
 	bool any = false, rulePass = true;
+	m_native->MsaaAverageCheck(true, nullptr);	// G64 chunk 2: every fix-up below compares its area average with ResolveSubresource's
 	UINT samplesSeen = 1;
 	for (int shape = 0; shape < 3; ++shape)
 	{
@@ -2431,6 +2432,25 @@ void SelfTest::TestBlendRule(IRemasterD3D11Ext* ext)
 			else
 				m_report.Fail(key, buf);
 		}
+	}
+	// G64 chunk 2: the fix-up's area average (a shader's sum of the FP16 samples, stored as FP16) against the hardware's
+	// FP16 resolve, on every pixel a fix-up above wrote: bit-identical, or at most 1 FP16 ULP on a few pixels
+	unsigned long long avg[5] = {};
+	m_native->MsaaAverageCheck(false, avg);
+	if (samplesSeen > 1 && any)
+	{
+		const bool avgOk = avg[0] > 0 && avg[3] == 0 && avg[2] * 100 <= avg[0];
+		snprintf(buf, sizeof(buf), "%s (%u sample(s): %llu fully covered pixels with differing samples written by the fix-ups; against ResolveSubresource's "
+			"FP16 average: %llu bit-identical, %llu within 1 FP16 ULP, %llu more (largest %llu ULP); pass: none more than 1 ULP, at most 1%% at 1 ULP)",
+			avgOk ? "pass" : "DIFFERENT", samplesSeen, avg[0], avg[1], avg[2], avg[3], avg[4]);
+		if (avgOk)
+			m_report.Line("rt_world.blendrule.average", buf);
+		else
+			m_report.Fail("rt_world.blendrule.average", buf);
+	}
+	else
+	{
+		m_report.Line("rt_world.blendrule.average", "not run (no MSAA)");
 	}
 	snprintf(buf, sizeof(buf), "%s (%u sample(s); every case and shape, pixels beyond 2 of the 8-bit target: HDR with the 8-bit rule on every blend %u "
 		"(the 8-bit target's own odd per-sample pixels %u), the default %u, per sample %u)", !any ? "not run" : rulePass ? "pass" : "DIFFERENT", samplesSeen,

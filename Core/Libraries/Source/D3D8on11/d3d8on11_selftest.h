@@ -71,6 +71,11 @@ public:
 	/// W3c (G53): every sample of a rectangle (at most 8192 pixels) of the colour target bound now (the back buffer, or the
 	/// world target inside WORLD), as RGBA floats: rgba[((y * width + x) * samples + s) * 4 + c]. 8-bit targets read 0..1.
 	virtual bool ReadTargetSamples(UINT x, UINT y, UINT width, UINT height, std::vector<float>& rgba, UINT& samples, std::string& error) = 0;
+
+	/// G64 chunk 2: on (true) every later MSAA blend fix-up compares its area average (pass 2's scratch, where it is valid) with
+	/// ResolveSubresource's FP16 average of the same pixels; off (false) stops and returns the counts: pixels compared,
+	/// bit-identical, within 1 FP16 ULP (not identical), more than 1 ULP, the largest ULP distance.
+	virtual void MsaaAverageCheck(bool on, unsigned long long counts[5]) = 0;
 };
 
 /// One line of the draw self-test report (d3d8on11_selftest_draw.cpp, milestone M5).

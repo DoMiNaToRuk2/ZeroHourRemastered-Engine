@@ -221,6 +221,8 @@ public:
 	bool ReadSceneDepth(std::vector<float>& linear, UINT& width, UINT& height, std::string& error) override;
 	// SelfTestAccess (W3c, G53; d3d8on11_pixelhistory.cpp)
 	bool ReadTargetSamples(UINT x, UINT y, UINT width, UINT height, std::vector<float>& rgba, UINT& samples, std::string& error) override;
+	// SelfTestAccess (G64 chunk 2; d3d8on11_world.cpp)
+	void MsaaAverageCheck(bool on, unsigned long long counts[5]) override;
 
 private:
 	/// W1: the bookkeeping of MarkPass; false when the call was refused (a mismatch), so nothing else may follow it
@@ -890,17 +892,35 @@ private:
 	bool m_outMsaaBlend = false;	///< the output state built last blends into the HDR world target with the 8-bit rule (PIXEL)
 	UINT m_outMsaaWriteMask = 0xF;	///< its colour write mask (the fix-up pass writes the same channels)
 	int m_msaaBlendOverride = -1;	///< -d3d11MsaaBlend auto|pixel|sample|all (testing aid): replaces AUTO; -1 not read yet, -2 not given, -3 not understood
-	ID3D11Texture2D* m_worldAverage = nullptr;	///< size-dependent: single sample, the HDR world target's pixels averaged (MSAA only)
+	// G64 chunk 2 (docs\DX11_DESIGN.md section 0.60): the fix-up follows the draw's area. A coverage stamp (a per-fix-up ID in
+	// an R8_UINT target of the world's samples, cleared only when the ID wraps, at World begin and when made), the samples'
+	// average written into a single-sample scratch target only where the draw covered every sample (with the ID into a
+	// single-sample "valid" target), and the write-back of that scratch where valid holds the ID.
+	ID3D11Texture2D* m_worldAverage = nullptr;	///< size-dependent: single sample RGBA16F, the fully covered pixels' averages (scratch)
 	ID3D11ShaderResourceView* m_worldAverageSRV = nullptr;
-	ID3D11PixelShader* m_msaaBlendPS = nullptr;	///< a fully covered pixel gets its average (shaders/worldtarget.hlsl ps_msaablend)
-	ID3D11PixelShader* m_msaaCoverPS = nullptr;	///< 1 into every sample the draw's primitives cover and pass (ps_msaacover)
-	ID3D11Texture2D* m_msaaCover = nullptr;	///< size-dependent: R8_UNORM, the world target's samples: the samples a draw covers
+	ID3D11RenderTargetView* m_worldAverageRTV = nullptr;
+	ID3D11PixelShader* m_msaaBlendPS = nullptr;	///< pass 3: valid == ID: the scratch's average into the world target (ps_msaablend)
+	ID3D11PixelShader* m_msaaCoverPS = nullptr;	///< pass 1: the ID into every sample the draw's primitives cover and pass (ps_msaacover)
+	ID3D11PixelShader* m_msaaAveragePS = nullptr;	///< pass 2: every stamp == ID and the samples differ: their average (ps_msaaaverage)
+	ID3D11Texture2D* m_msaaCover = nullptr;	///< size-dependent: R8_UINT, the world target's samples: the ID of the fix-up that covered each
 	ID3D11RenderTargetView* m_msaaCoverRTV = nullptr;
-	ID3D11Texture2D* m_msaaCoverResolved = nullptr;	///< single sample: 1 where every sample of the pixel was covered
-	ID3D11ShaderResourceView* m_msaaCoverSRV = nullptr;
+	ID3D11ShaderResourceView* m_msaaCoverSRV = nullptr;	///< Texture2DMS<uint>
+	ID3D11Texture2D* m_msaaValid = nullptr;	///< size-dependent: single sample R8_UINT, the ID where pass 2 wrote the scratch
+	ID3D11RenderTargetView* m_msaaValidRTV = nullptr;
+	ID3D11ShaderResourceView* m_msaaValidSRV = nullptr;
+	ID3D11Buffer* m_msaaStampConstants = nullptr;	///< dynamic, PS b5: (ID, sample count, 0, 0)
+	UINT m_msaaStampId = 0;	///< the last ID written; 0: the stamps must be cleared before the next fix-up
+	bool m_msaaStatesReady = false;	///< the 16 unblended states below were made (EnsureWorldObjects)
 	ID3D11BlendState* m_msaaBlendStates[16] = {};	///< unblended, by colour write mask
 	unsigned long long m_msaaBlendDraws = 0;	///< draws followed by the fix-up pass
 	unsigned long long m_msaaBlendSkipped = 0;	///< blends into the HDR target with MSAA left per sample (not linear, writes depth/stencil, a fan)
+	unsigned long long m_msaaStampClears = 0;	///< clears of the stamps (World begin with a fix-up, ID wrap)
+	// self-test (rt_world.blendrule.average): pass 2's average against ResolveSubresource's, after every fix-up while on
+	bool m_msaaAverageCheck = false;
+	unsigned long long m_msaaAverageCounts[5] = {};	///< pixels compared, bit-identical, at most 1 FP16 ULP, more, the largest ULP distance
+	ID3D11Texture2D* m_msaaCheckResolved = nullptr;
+	ID3D11Texture2D* m_msaaCheckStaging[3] = {};	///< the resolve, the scratch, valid
+	void MsaaAverageCheckAfterPass2();
 	bool m_msaaBlendLogged = false;
 };
 

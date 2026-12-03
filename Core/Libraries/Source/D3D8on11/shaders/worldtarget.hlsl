@@ -91,25 +91,96 @@ float4 ps_average_ms(float4 position : SV_Position) : SV_Target
 }
 
 // W3c (G53, d3d8on11_world.cpp WorldMsaaBlendAfterDraw): with MSAA, after a blended D3D8 draw into the HDR world target the
-// same primitives are drawn twice more, with the draw's vertex shader, viewport, rasteriser and depth/stencil state (the draw
-// writes neither depth nor stencil, so the tests give the same result). ps_msaacover writes 1 into every sample that passes
-// them, in a cleared R8 target of the same sample count; its linear resolve is then 1 exactly where the draw covered every
-// sample of the pixel. ps_msaablend, unblended into the world target, gives such a pixel the average of its samples after
-// the draw (the world target's linear resolve, t16): the 8-bit target blends a fully covered pixel once, from the average
-// of its samples, and for a blend that is linear in the destination that is the average of the per-sample results. Partly
-// covered pixels are discarded, so they keep the hardware's per-sample blend, as on the 8-bit target.
-Texture2D<float4> g_average : register(t16);
-Texture2D<float> g_cover : register(t17);
-
-float4 ps_msaacover(float4 position : SV_Position) : SV_Target
+// 8-bit target's rule is applied: a pixel whose samples all pass the draw (coverage, depth, stencil) gets the average of its
+// samples after the draw (for a blend that is linear in the destination that is the 8-bit target's single blend from the
+// pixels' average); partly covered pixels keep the hardware's per-sample blend. G64 chunk 2 (docs\DX11_DESIGN.md section
+// 0.60): three more draws of the same primitives, with the draw's vertex shader, viewport and rasteriser, whose cost follows
+// the draw's area:
+//   1. ps_msaacover, with the draw's depth/stencil state (the draw writes neither), writes this fix-up's ID (1..255) into
+//      every sample it covers of an R8_UINT target of the world's samples (cleared only when the ID wraps and at World
+//      begin), so "every sample of the pixel holds the ID" is "the draw covered and passed every sample";
+//   2. ps_msaaaverage, single-sample, no depth buffer, into the scratch (RGBA16F) and "valid" (R8_UINT) targets: where every
+//      stamp holds the ID and the world target's samples are not all bit-identical, their plain average and the ID; else
+//      discard (identical samples already are their average);
+//   3. ps_msaablend, unblended into the world target with the draw's depth/stencil state and write mask: where valid holds
+//      the ID, the scratch's average into the covered samples; else discard (a pixel whose centre pass 2 missed, a gap or a
+//      T-junction in the mesh, stays per sample rather than taking stale scratch).
+cbuffer MsaaStamp : register(b5)
 {
-	return float4(1.0, 1.0, 1.0, 1.0);
+	uint4 g_stamp;	// x: this fix-up's ID (1..255), y: the world target's sample count
+};
+
+Texture2DMS<uint> g_stamps : register(t16);	// pass 2
+Texture2DMS<float4> g_worldMS : register(t17);	// pass 2
+Texture2D<float4> g_scratch : register(t18);	// pass 3
+Texture2D<uint> g_valid : register(t19);	// pass 3
+
+uint ps_msaacover(float4 position : SV_Position) : SV_Target
+{
+	return g_stamp.x;
+}
+
+// x rounded to the nearest FP16 value (a tie to the larger magnitude), whatever f32tof16's own rounding: from the FP16
+// value at or next to x and its neighbour away from zero, the closer one.
+float4 NearestHalf(float4 x)
+{
+	const uint4 h = f32tof16(x);
+	const float4 a = f16tof32(h);
+	const float4 b = f16tof32(h + 1);	// the next FP16 magnitude (same sign)
+	const float4 c = f16tof32(h - 1);
+	float4 r = a;
+	r = abs(b - x) <= abs(r - x) ? b : r;
+	r = abs(c - x) < abs(r - x) ? c : r;
+	return r;
+}
+
+struct MsaaAverageOut
+{
+	float4 average : SV_Target0;
+	uint valid : SV_Target1;
+};
+
+MsaaAverageOut ps_msaaaverage(float4 position : SV_Position)
+{
+	const int2 p = int2(position.xy);
+	const uint id = g_stamp.x;
+	const uint n = g_stamp.y;
+	bool covered = true;
+	for (uint i = 0; i < n; ++i)
+	{
+		if (g_stamps.Load(p, i) != id)
+		{
+			covered = false;
+			break;
+		}
+	}
+	if (!covered)
+		discard;
+	const float4 first = g_worldMS.Load(p, 0);
+	const uint4 firstBits = asuint(first);
+	float4 sum = first;
+	bool same = true;
+	for (uint j = 1; j < n; ++j)
+	{
+		const float4 v = g_worldMS.Load(p, j);
+		same = same && all(asuint(v) == firstBits);
+		sum += v;
+	}
+	if (same)
+		discard;
+	MsaaAverageOut o;
+	// Rounded to the nearest FP16 value here, as ResolveSubresource rounds: on this GPU the target's own float32 -> float16
+	// conversion truncates (1 FP16 ULP below the resolve on 1,556 of 2,292 self-test pixels at MSAA 4), and so does
+	// f32tof16 (the same 1,556); with NearestHalf all 2,292 are bit-identical (rt_world.blendrule.average).
+	o.average = NearestHalf(sum / (float)n);
+	o.valid = id;
+	return o;
 }
 
 float4 ps_msaablend(float4 position : SV_Position) : SV_Target
 {
 	const int3 p = int3(int2(position.xy), 0);
-	if (g_cover.Load(p) < 0.999)
+	if (g_valid.Load(p) != g_stamp.x)
 		discard;
-	return g_average.Load(p);
+	return g_scratch.Load(p);
 }

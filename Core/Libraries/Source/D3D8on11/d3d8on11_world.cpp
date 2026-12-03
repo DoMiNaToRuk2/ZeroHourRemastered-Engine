@@ -42,11 +42,13 @@
 #include "worldtarget_avg_ps.h"
 #include "worldtarget_msaablend_ps.h"
 #include "worldtarget_msaacover_ps.h"
+#include "worldtarget_msaaaverage_ps.h"
 #include "renderscale_down_ps.h"
 #include "renderscale_up_ps.h"
 #include "renderscale_up_ms_ps.h"
 
 #include <math.h>
+#include <stdlib.h>
 
 #include <stdio.h>
 #include <string.h>
@@ -316,34 +318,43 @@ bool NativeDevice8::EnsureWorldObjects()
 				hr = m_device->CreateRenderTargetView(m_worldColor, nullptr, &m_worldRTV);
 			if (SUCCEEDED(hr))
 				hr = m_device->CreateShaderResourceView(m_worldColor, nullptr, &m_worldSRV);
-			if (SUCCEEDED(hr) && td.SampleDesc.Count > 1)
+			if (SUCCEEDED(hr) && td.SampleDesc.Count > 1 && want == DXGI_FORMAT_R16G16B16A16_FLOAT)
 			{
-				// W3c (G53): the pixels' average after a blended draw (WorldMsaaBlendAfterDraw) and the fix-up shader
+				// W3c (G53) / G64 chunk 2: the MSAA blend fix-up's targets (HDR only; WorldMsaaBlendWanted needs them): the
+				// single-sample scratch of averages, the coverage stamps (R8_UINT, the world's samples) and the "valid" stamps
 				D3D11_TEXTURE2D_DESC ad = td;
 				ad.SampleDesc.Count = 1;
 				ad.SampleDesc.Quality = 0;
-				ad.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+				ad.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
 				what = "world target's average texture";
 				hr = m_device->CreateTexture2D(&ad, nullptr, &m_worldAverage);
 				if (SUCCEEDED(hr))
 					hr = m_device->CreateShaderResourceView(m_worldAverage, nullptr, &m_worldAverageSRV);
 				if (SUCCEEDED(hr))
+					hr = m_device->CreateRenderTargetView(m_worldAverage, nullptr, &m_worldAverageRTV);
+				if (SUCCEEDED(hr))
 				{
-					// the samples a draw covers (R8, the target's samples) and their resolve
 					D3D11_TEXTURE2D_DESC cd = td;
-					cd.Format = DXGI_FORMAT_R8_UNORM;
-					cd.BindFlags = D3D11_BIND_RENDER_TARGET;
+					cd.Format = DXGI_FORMAT_R8_UINT;
+					cd.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
 					what = "world target's coverage texture";
 					hr = m_device->CreateTexture2D(&cd, nullptr, &m_msaaCover);
 					if (SUCCEEDED(hr))
 						hr = m_device->CreateRenderTargetView(m_msaaCover, nullptr, &m_msaaCoverRTV);
+					if (SUCCEEDED(hr))
+						hr = m_device->CreateShaderResourceView(m_msaaCover, nullptr, &m_msaaCoverSRV);
 					cd.SampleDesc.Count = 1;
 					cd.SampleDesc.Quality = 0;
-					cd.BindFlags = D3D11_BIND_SHADER_RESOURCE;
 					if (SUCCEEDED(hr))
-						hr = m_device->CreateTexture2D(&cd, nullptr, &m_msaaCoverResolved);
+					{
+						what = "world target's valid texture";
+						hr = m_device->CreateTexture2D(&cd, nullptr, &m_msaaValid);
+					}
 					if (SUCCEEDED(hr))
-						hr = m_device->CreateShaderResourceView(m_msaaCoverResolved, nullptr, &m_msaaCoverSRV);
+						hr = m_device->CreateRenderTargetView(m_msaaValid, nullptr, &m_msaaValidRTV);
+					if (SUCCEEDED(hr))
+						hr = m_device->CreateShaderResourceView(m_msaaValid, nullptr, &m_msaaValidSRV);
+					m_msaaStampId = 0;	// new stamps: cleared before the first fix-up
 				}
 				if (SUCCEEDED(hr) && !m_msaaBlendPS)
 				{
@@ -351,6 +362,33 @@ bool NativeDevice8::EnsureWorldObjects()
 					hr = m_device->CreatePixelShader(g_worldtarget_msaablend_ps, sizeof(g_worldtarget_msaablend_ps), nullptr, &m_msaaBlendPS);
 					if (SUCCEEDED(hr))
 						hr = m_device->CreatePixelShader(g_worldtarget_msaacover_ps, sizeof(g_worldtarget_msaacover_ps), nullptr, &m_msaaCoverPS);
+					if (SUCCEEDED(hr))
+						hr = m_device->CreatePixelShader(g_worldtarget_msaaaverage_ps, sizeof(g_worldtarget_msaaaverage_ps), nullptr, &m_msaaAveragePS);
+					if (SUCCEEDED(hr))
+					{
+						D3D11_BUFFER_DESC bd = {};
+						bd.ByteWidth = 16;
+						bd.Usage = D3D11_USAGE_DYNAMIC;
+						bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+						bd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+						what = "MSAA blend constant buffer";
+						hr = m_device->CreateBuffer(&bd, nullptr, &m_msaaStampConstants);
+					}
+				}
+				if (SUCCEEDED(hr) && !m_msaaStatesReady)
+				{
+					// unblended, one per colour write mask: 0x1 for the stamps, 0xF for pass 2, the draw's mask for pass 3
+					what = "MSAA blend states";
+					for (UINT mask = 0; mask < 16 && SUCCEEDED(hr); ++mask)
+					{
+						if (m_msaaBlendStates[mask])
+							continue;
+						D3D11_BLEND_DESC bd = {};
+						bd.RenderTarget[0].BlendEnable = FALSE;
+						bd.RenderTarget[0].RenderTargetWriteMask = (UINT8)mask;
+						hr = m_device->CreateBlendState(&bd, &m_msaaBlendStates[mask]);
+					}
+					m_msaaStatesReady = SUCCEEDED(hr);
 				}
 			}
 		}
@@ -486,6 +524,7 @@ void NativeDevice8::BeginWorldTarget()
 		++m_worldScaledPasses;
 	}
 	m_worldActive = true;
+	m_msaaStampId = 0;	// G64 chunk 2: the stamps are cleared before this World pass's first MSAA blend fix-up
 	++m_worldPasses;
 	BindTargets();	// the back buffer is the target: the world target is bound in its place
 	NotePassEvent(m_worldScaled ? "world-target(scaled)" : "world-target");
@@ -547,8 +586,8 @@ void NativeDevice8::EndWorldTarget(const char* why)
 
 bool NativeDevice8::WorldMsaaBlendWanted(bool blend, DWORD src, DWORD dst, DWORD op, bool stencilTest, bool depthWrites, bool stencilWrites, bool points)
 {
-	if (!blend || m_targetRTV != m_worldRTV || m_worldFormat != DXGI_FORMAT_R16G16B16A16_FLOAT || m_sampleCount <= 1 || !m_worldAverageSRV || !m_msaaBlendPS
-		|| !m_msaaCoverPS || !m_msaaCoverRTV)
+	if (!blend || m_targetRTV != m_worldRTV || m_worldFormat != DXGI_FORMAT_R16G16B16A16_FLOAT || m_sampleCount <= 1 || !m_worldAverageRTV || !m_msaaBlendPS
+		|| !m_msaaCoverPS || !m_msaaAveragePS || !m_msaaCoverSRV || !m_msaaValidSRV || !m_msaaStampConstants || !m_msaaStatesReady)
 		return false;
 	UINT mode = m_worldSettings.msaaBlend;
 	if (mode == REMASTER_WORLD_MSAA_BLEND_AUTO && m_msaaBlendOverride >= 0)
@@ -578,27 +617,30 @@ bool NativeDevice8::WorldMsaaBlendWanted(bool blend, DWORD src, DWORD dst, DWORD
 
 void NativeDevice8::WorldMsaaBlendAfterDraw(bool indexed, UINT count, UINT start, INT baseVertex)
 {
-	// Unblended states by colour write mask: the draw's mask for the fix-up, red only (0x1) for the coverage pass
-	for (UINT mask : { m_outMsaaWriteMask & 0xFu, 0x1u })
+	// G64 chunk 2 (docs\DX11_DESIGN.md section 0.60): the input, vertex and geometry shaders, viewport and rasteriser stay the
+	// draw's in all three passes, so each costs about the draw's own area (shaders/worldtarget.hlsl).
+	// This fix-up's ID; the stamps are cleared when the IDs wrap (and at World begin, when made), so an ID is unique among
+	// the stamps since their last clear.
+	if (m_msaaStampId == 0 || m_msaaStampId >= 255)
 	{
-		if (m_msaaBlendStates[mask])
-			continue;
-		D3D11_BLEND_DESC bd = {};
-		bd.RenderTarget[0].BlendEnable = FALSE;
-		bd.RenderTarget[0].RenderTargetWriteMask = (UINT8)mask;
-		if (FAILED(m_device->CreateBlendState(&bd, &m_msaaBlendStates[mask])))
-		{
-			m_msaaBlendStates[mask] = nullptr;
-			LogOnce("world.msaablend.state", "world target: the MSAA blend fix-up's blend state could not be created; blends stay per sample");
-			return;
-		}
+		const float zero[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+		m_context->ClearRenderTargetView(m_msaaCoverRTV, zero);
+		m_context->ClearRenderTargetView(m_msaaValidRTV, zero);
+		m_msaaStampId = 0;
+		++m_msaaStampClears;
 	}
-	ID3D11BlendState* bs = m_msaaBlendStates[m_outMsaaWriteMask & 0xF];
-	// The input, vertex and geometry shaders, viewport, rasteriser and depth/stencil state (and its reference) stay the draw's.
-	// 1. The samples the draw covered: 1 into a cleared R8 target of the same samples, with the same tests; its linear resolve
-	//    is 1 where every sample of the pixel was covered.
-	const float zero[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
-	m_context->ClearRenderTargetView(m_msaaCoverRTV, zero);
+	const UINT id = ++m_msaaStampId;
+	D3D11_MAPPED_SUBRESOURCE mapped;
+	if (FAILED(m_context->Map(m_msaaStampConstants, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
+	{
+		LogOnce("world.msaablend.map", "world target: the MSAA blend fix-up's constants could not be written; that draw stays per sample");
+		return;
+	}
+	const UINT stamp[4] = { id, m_sampleCount, 0, 0 };
+	memcpy(mapped.pData, stamp, sizeof(stamp));
+	m_context->Unmap(m_msaaStampConstants, 0);
+	m_context->PSSetConstantBuffers(5, 1, &m_msaaStampConstants);
+	// 1. The ID into every sample the draw covers and passes (its depth/stencil state and reference; it writes neither).
 	m_context->OMSetRenderTargets(1, &m_msaaCoverRTV, m_targetDSV);
 	m_context->OMSetBlendState(m_msaaBlendStates[0x1], nullptr, m_bound.sampleMask);
 	m_context->PSSetShader(m_msaaCoverPS, nullptr, 0);
@@ -606,20 +648,33 @@ void NativeDevice8::WorldMsaaBlendAfterDraw(bool indexed, UINT count, UINT start
 		m_context->DrawIndexed(count, start, baseVertex);
 	else
 		m_context->Draw(count, start);
-	m_context->ResolveSubresource(m_msaaCoverResolved, 0, m_msaaCover, 0, DXGI_FORMAT_R8_UNORM);
-	// 2. The draw's own result averaged per pixel, written unblended into the pixels the draw covered fully.
-	m_context->ResolveSubresource(m_worldAverage, 0, m_worldColor, 0, DXGI_FORMAT_R16G16B16A16_FLOAT);
-	m_context->OMSetRenderTargets(1, &m_targetRTV, m_targetDSV);
-	m_context->PSSetShader(m_msaaBlendPS, nullptr, 0);
-	ID3D11ShaderResourceView* views[2] = { m_worldAverageSRV, m_msaaCoverSRV };
-	m_context->PSSetShaderResources(16, 2, views);
-	m_context->OMSetBlendState(bs, nullptr, m_bound.sampleMask);
+	// 2. Single sample, no depth buffer (the stamps hold the tests' result): where every stamp is the ID and the samples
+	//    differ, their average into the scratch and the ID into "valid".
+	ID3D11RenderTargetView* scratch[2] = { m_worldAverageRTV, m_msaaValidRTV };
+	m_context->OMSetRenderTargets(2, scratch, nullptr);
+	ID3D11ShaderResourceView* reads[2] = { m_msaaCoverSRV, m_worldSRV };
+	m_context->PSSetShaderResources(16, 2, reads);
+	m_context->OMSetBlendState(m_msaaBlendStates[0xF], nullptr, m_bound.sampleMask);
+	m_context->PSSetShader(m_msaaAveragePS, nullptr, 0);
 	if (indexed)
 		m_context->DrawIndexed(count, start, baseVertex);
 	else
 		m_context->Draw(count, start);
+	if (m_msaaAverageCheck)
+		MsaaAverageCheckAfterPass2();	// self-test only
+	// 3. Unblended into the world target with the draw's tests and write mask: the scratch where "valid" is the ID.
 	ID3D11ShaderResourceView* none[2] = {};
-	m_context->PSSetShaderResources(16, 2, none);
+	m_context->PSSetShaderResources(16, 2, none);	// the world target and the stamps, before they are bound as targets again
+	m_context->OMSetRenderTargets(1, &m_targetRTV, m_targetDSV);
+	ID3D11ShaderResourceView* results[2] = { m_worldAverageSRV, m_msaaValidSRV };
+	m_context->PSSetShaderResources(18, 2, results);
+	m_context->PSSetShader(m_msaaBlendPS, nullptr, 0);
+	m_context->OMSetBlendState(m_msaaBlendStates[m_outMsaaWriteMask & 0xF], nullptr, m_bound.sampleMask);
+	if (indexed)
+		m_context->DrawIndexed(count, start, baseVertex);
+	else
+		m_context->Draw(count, start);
+	m_context->PSSetShaderResources(18, 2, none);	// the scratch and "valid", before the next fix-up's pass 2 binds them as targets
 	m_context->PSSetShader(m_bound.ps, nullptr, 0);
 	m_context->OMSetBlendState(m_bound.blend, nullptr, m_bound.sampleMask);
 	++m_msaaBlendDraws;
@@ -632,14 +687,89 @@ void NativeDevice8::WorldMsaaBlendAfterDraw(bool indexed, UINT count, UINT start
 	}
 }
 
+// Self-test (rt_world.blendrule.average): pass 2's scratch against ResolveSubresource's FP16 average of the world target
+// (unchanged by pass 2), on the pixels "valid" marks with this fix-up's ID. Reads back and waits: testing only.
+void NativeDevice8::MsaaAverageCheckAfterPass2()
+{
+	D3D11_TEXTURE2D_DESC ad;
+	m_worldAverage->GetDesc(&ad);
+	if (!m_msaaCheckResolved)
+	{
+		D3D11_TEXTURE2D_DESC d = ad;
+		d.BindFlags = 0;
+		if (FAILED(m_device->CreateTexture2D(&d, nullptr, &m_msaaCheckResolved)))
+			return;
+		d.Usage = D3D11_USAGE_STAGING;
+		d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+		for (int i = 0; i < 3; ++i)
+		{
+			d.Format = i == 2 ? DXGI_FORMAT_R8_UINT : ad.Format;
+			if (FAILED(m_device->CreateTexture2D(&d, nullptr, &m_msaaCheckStaging[i])))
+				return;
+		}
+	}
+	m_context->ResolveSubresource(m_msaaCheckResolved, 0, m_worldColor, 0, DXGI_FORMAT_R16G16B16A16_FLOAT);
+	m_context->CopyResource(m_msaaCheckStaging[0], m_msaaCheckResolved);
+	m_context->CopyResource(m_msaaCheckStaging[1], m_worldAverage);
+	m_context->CopyResource(m_msaaCheckStaging[2], m_msaaValid);
+	D3D11_MAPPED_SUBRESOURCE m[3];
+	int mapped = 0;
+	for (; mapped < 3; ++mapped)
+		if (FAILED(m_context->Map(m_msaaCheckStaging[mapped], 0, D3D11_MAP_READ, 0, &m[mapped])))
+			break;
+	if (mapped == 3)
+	{
+		auto ordered = [](unsigned short h) { return (h & 0x8000) ? -(int)(h & 0x7FFF) : (int)h; };
+		for (UINT y = 0; y < ad.Height; ++y)
+		{
+			const unsigned short* r = (const unsigned short*)((const unsigned char*)m[0].pData + (size_t)y * m[0].RowPitch);
+			const unsigned short* a = (const unsigned short*)((const unsigned char*)m[1].pData + (size_t)y * m[1].RowPitch);
+			const unsigned char* v = (const unsigned char*)m[2].pData + (size_t)y * m[2].RowPitch;
+			for (UINT x = 0; x < ad.Width; ++x)
+			{
+				if (v[x] != m_msaaStampId)
+					continue;
+				int worst = 0;
+				for (int c = 0; c < 4; ++c)
+				{
+					const int d = abs(ordered(r[x * 4 + c]) - ordered(a[x * 4 + c]));
+					worst = d > worst ? d : worst;
+				}
+				++m_msaaAverageCounts[0];
+				++m_msaaAverageCounts[worst == 0 ? 1 : worst == 1 ? 2 : 3];
+				if ((unsigned long long)worst > m_msaaAverageCounts[4])
+					m_msaaAverageCounts[4] = (unsigned long long)worst;
+			}
+		}
+	}
+	for (int i = 0; i < mapped; ++i)
+		m_context->Unmap(m_msaaCheckStaging[i], 0);
+}
+
+void NativeDevice8::MsaaAverageCheck(bool on, unsigned long long counts[5])
+{
+	if (counts)
+		memcpy(counts, m_msaaAverageCounts, sizeof(m_msaaAverageCounts));
+	if (on)
+		memset(m_msaaAverageCounts, 0, sizeof(m_msaaAverageCounts));
+	m_msaaAverageCheck = on;
+}
+
 void NativeDevice8::ReleaseWorldColor()
 {
-	SafeRelease(m_worldAverageSRV);	// W3c
+	SafeRelease(m_worldAverageSRV);	// W3c, G64 chunk 2
+	SafeRelease(m_worldAverageRTV);
 	SafeRelease(m_worldAverage);
 	SafeRelease(m_msaaCoverSRV);
-	SafeRelease(m_msaaCoverResolved);
 	SafeRelease(m_msaaCoverRTV);
 	SafeRelease(m_msaaCover);
+	SafeRelease(m_msaaValidSRV);
+	SafeRelease(m_msaaValidRTV);
+	SafeRelease(m_msaaValid);
+	m_msaaStampId = 0;
+	SafeRelease(m_msaaCheckResolved);	// self-test
+	for (ID3D11Texture2D*& t : m_msaaCheckStaging)
+		SafeRelease(t);
 	SafeRelease(m_worldSRV);
 	SafeRelease(m_worldRTV);
 	SafeRelease(m_worldColor);
@@ -759,8 +889,11 @@ void NativeDevice8::ReleaseWorldTarget()
 	SafeRelease(m_worldConstants);
 	SafeRelease(m_msaaBlendPS);	// W3c
 	SafeRelease(m_msaaCoverPS);
+	SafeRelease(m_msaaAveragePS);	// G64 chunk 2
+	SafeRelease(m_msaaStampConstants);
 	for (ID3D11BlendState*& b : m_msaaBlendStates)
 		SafeRelease(b);
+	m_msaaStatesReady = false;
 	m_outMsaaBlend = false;
 	SafeRelease(m_rsDownPS);	// W4
 	SafeRelease(m_rsUpPS);
@@ -788,8 +921,8 @@ void NativeDevice8::LogWorldTargetSummary()
 	{
 		snprintf(buf, sizeof(buf), "MSAA blend %s%s: %llu blended draws into the HDR target followed by the fix-up pass (fully covered pixels set to their "
 			"average, as the 8-bit target blends them), %llu output states left per sample (not linear in the destination, writing depth or stencil, "
-			"a point list or a fan)", s_msaaBlendNames[m_worldSettings.msaaBlend < (UINT)REMASTER_WORLD_MSAA_BLEND_COUNT ? m_worldSettings.msaaBlend : 0],
-			m_msaaBlendOverride >= 0 ? " (-d3d11MsaaBlend)" : "", m_msaaBlendDraws, m_msaaBlendSkipped);
+			"a point list or a fan), %llu clears of the coverage stamps", s_msaaBlendNames[m_worldSettings.msaaBlend < (UINT)REMASTER_WORLD_MSAA_BLEND_COUNT ? m_worldSettings.msaaBlend : 0],
+			m_msaaBlendOverride >= 0 ? " (-d3d11MsaaBlend)" : "", m_msaaBlendDraws, m_msaaBlendSkipped, m_msaaStampClears);
 		Log("D3D8on11: world target: %s", buf);
 		TraceNote("device", "msaablend", buf);
 	}
