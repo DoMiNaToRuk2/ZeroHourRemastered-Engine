@@ -1031,6 +1031,12 @@ GlobalData::GlobalData()
 	m_remasterRenderScaleSwitch.clear();
 	m_remasterRenderScaleLodBias.clear();
 	m_remasterRenderScaleSharpen.clear();
+	m_remasterTonemap = 0;
+	m_remasterTonemapSwitch.clear();
+	m_remasterTonemapStrength = 1.0f;
+	m_remasterTonemapStrengthSwitch.clear();
+	m_remasterTonemapKnee.clear();
+	m_remasterTonemapWhite.clear();
 	m_remasterWorldTarget.clear();
 	m_remasterWorldResolve.clear();
 	m_remasterExposure = 1.0f;
@@ -1375,6 +1381,8 @@ void GlobalData::parseGameDataDefinition( INI* ini )
 	TheWritableGlobalData->m_remasterCpuSetsCores = optionPref.getRemasterCpuSetsCores();
 	TheWritableGlobalData->m_remasterPostAA = optionPref.getRemasterPostAA();
 	TheWritableGlobalData->m_remasterRenderScale = optionPref.getRemasterRenderScale();
+	TheWritableGlobalData->m_remasterTonemap = optionPref.getRemasterTonemap();
+	TheWritableGlobalData->m_remasterTonemapStrength = optionPref.getRemasterTonemapStrength();
 	TheWritableGlobalData->m_remasterRenderer = optionPref.getRemasterRenderer();
 	TheWritableGlobalData->m_remasterD3D8Library = optionPref.getRemasterD3D8Library();
 	TheWritableGlobalData->m_systemTimeFontSize = optionPref.getSystemTimeFontSize();

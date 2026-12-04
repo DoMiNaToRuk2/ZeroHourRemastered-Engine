@@ -217,6 +217,8 @@ public:
 	BOOL STDMETHODCALLTYPE DropTextureCpuCopy(IDirect3DBaseTexture8* texture) override;
 	// F1: IRemasterD3D11Ext version 5, the post chain (d3d8on11_post.cpp)
 	void STDMETHODCALLTYPE WorldSceneDone() override;
+	// F3 chunk 2: IRemasterD3D11Ext version 9, the HDR settings (d3d8on11_hdr.cpp)
+	BOOL STDMETHODCALLTYPE SetHdrSettings(const RemasterHdrSettings* settings) override;
 	// SelfTestAccess (W2)
 	bool ReadSceneDepth(std::vector<float>& linear, UINT& width, UINT& height, std::string& error) override;
 	// SelfTestAccess (W3c, G53; d3d8on11_pixelhistory.cpp)
@@ -293,7 +295,7 @@ private:
 	/// A separate world target is wanted: the settings ask for one (LDR, HDR) or for a render scale
 	bool WorldTargetWanted() const { return m_worldSettings.target != REMASTER_WORLD_TARGET_BACKBUFFER || m_worldSettings.renderScale > 1.0f; }
 	/// Makes the scaled world (colour, depth/stencil, the MSAA resolve and the downsample's view) at width x height
-	HRESULT CreateScaledWorld(UINT width, UINT height, const char*& what);
+	HRESULT CreateScaledWorld(UINT width, UINT height, DXGI_FORMAT format, const char*& what);
 	/// The scaled world into the back buffer (resolve with MSAA, then the area-weighted downsample)
 	void RenderScaleDown();
 	/// The back buffer (rect: one rectangle of it, null = all) into the scaled world (nearest, sample by sample with MSAA)
@@ -967,6 +969,42 @@ private:
 	bool EnsureMsaaOverlapObjects();
 	void MsaaOverlapCount(UINT first, UINT last);
 	void ReleaseMsaaRunObjects();
+	// F3 chunk 2 (docs\DX11_DESIGN.md sections 0.64 and 0.65; d3d8on11_hdr.cpp; after the last member of G64 chunk 3, so nothing
+	// before it moves). Nothing here runs unless RemasterWorldSettings.tonemap is a curve (not NEUTRAL) with the HDR world target.
+	/// The HDR world target is in use and its write-back is a curve (it ends at WorldSceneDone, not at WORLD's end)
+	bool HdrCurveActive() const { return m_worldFormat == DXGI_FORMAT_R16G16B16A16_FLOAT && m_worldSettings.tonemap != REMASTER_TONEMAP_NEUTRAL; }
+	/// The HDR world (scaled or not) through the curve (or the hdr debug view) into the back buffer, every sample
+	void HdrWriteBack();
+	/// The scaled HDR world downsampled into dst (a 1x target: the float intermediate, or the back buffer for a reader)
+	void HdrScaleDown(ID3D11RenderTargetView* dst);
+	/// One full-screen pass of shaders/hdrpost.hlsl: src in slot (0 single sample, 1 multisampled) into dst over vp
+	void HdrPass(ID3D11PixelShader* ps, ID3D11ShaderResourceView* src, UINT slot, ID3D11RenderTargetView* dst, const D3D11_VIEWPORT& vp,
+		const float constants[16]);
+	bool EnsureHdrObjects(bool scaled);	///< false (logged once) when an object cannot be created
+	void ReleaseHdr();	///< size-dependent and device objects (ReleaseSizeDependent, with the world target)
+	void LogHdrSummary();	///< device release
+	RemasterHdrSettings m_hdrSettings = { sizeof(RemasterHdrSettings), 1.0f, 0.85f, 2.5f, 0, 0.0f, 1.0f, 0.5f, 0, {} };
+	ID3D11PixelShader* m_hdrTonemapPS = nullptr;	///< ps_tonemap: a single-sample source (the 1x intermediate of a scaled world)
+	ID3D11PixelShader* m_hdrTonemapMSPS = nullptr;	///< ps_tonemap_ms: the multisampled world target, sample by sample
+	ID3D11PixelShader* m_hdrResolvePS = nullptr;	///< ps_resolve_ms: the scaled multisampled world resolved (in linear light with an sRGB resolve)
+	ID3D11PixelShader* m_hdrDownPS = nullptr;	///< ps_down: the area-weighted downsample of the scaled world, unclamped, sharpen limited
+	ID3D11Buffer* m_hdrConstants = nullptr;	///< 64 bytes (shaders/hdrpost.hlsl HdrConstants)
+	float m_hdrConstantsShadow[16] = {};	///< last uploaded (-1 = none)
+	ID3D11Texture2D* m_hdrInter = nullptr;	///< size-dependent: the scaled world's 1x picture (R16G16B16A16_FLOAT, single sample)
+	ID3D11RenderTargetView* m_hdrInterRTV = nullptr;
+	ID3D11ShaderResourceView* m_hdrInterSRV = nullptr;
+	ID3D11RenderTargetView* m_worldResolvedRTV = nullptr;	///< the scaled HDR world's resolve target (m_worldResolved, float) as a target
+	bool m_hdrFailed = false;	///< an object could not be made: the plain write-back until the next Reset
+	bool m_hdrEndAtSceneDone = false;	///< WorldSceneDone is ending the world (not WORLD's end or a Present)
+	unsigned long long m_hdrWriteBacks = 0;	///< HDR worlds written back through a curve (or the hdr view with a curve)
+	unsigned long long m_hdrAtSceneDone = 0;	///< of them at WorldSceneDone
+	unsigned long long m_hdrFallbacks = 0;	///< of them at WORLD's end, a Present or a Reset (no WorldSceneDone came)
+	unsigned long long m_hdrScaled = 0;	///< of them from a scaled world (downsampled into the intermediate first)
+	unsigned long long m_hdrRangeViews = 0;	///< of them as the hdr debug view
+	unsigned long long m_hdrRepeat = 0;	///< WorldSceneDone again in a World pass whose HDR world already ended (a second view: back buffer)
+	unsigned long long m_hdrEndedPass = ~0ull;	///< m_passBegins[WORLD] of the pass whose HDR world ended at WorldSceneDone
+	unsigned long long m_hdrSettingsRefused = 0;
+	bool m_hdrLoggedFirst = false;
 };
 
 } // namespace d3d8on11

@@ -81,6 +81,7 @@ enum WorldBlitMode
 const char* const s_targetNames[REMASTER_WORLD_TARGET_COUNT] = { "back buffer", "LDR (B8G8R8A8)", "HDR (R16G16B16A16_FLOAT)" };
 const char* const s_resolveNames[REMASTER_WORLD_RESOLVE_COUNT] = { "auto", "per sample", "average" };
 const char* const s_msaaBlendNames[REMASTER_WORLD_MSAA_BLEND_COUNT] = { "auto", "pixel", "sample", "all" };
+const char* const s_tonemapNames[REMASTER_TONEMAP_COUNT] = { "neutral", "clamp", "ACES", "ACES full (filmic)", "hue" };
 
 /// W3c (G53): -d3d11MsaaBlend auto|pixel|sample|all (testing aid, read from the command line like -d3d11DeviceOffset): replaces
 /// RemasterWorldSettings.msaaBlend AUTO; -2 when not given, -3 when not understood.
@@ -124,18 +125,22 @@ BOOL NativeDevice8::SetWorldSettings(const RemasterWorldSettings* settings)
 {
 	if (!settings || settings->size != sizeof(RemasterWorldSettings))
 		return FALSE;
-	// W4: the render scale is off (0 or 1) or 1..2; with it the world is an 8-bit target (HDR with a render scale waits for F3),
-	// written at exposure 1.
+	// W4: the render scale is off (0 or 1) or 1..2; with it the world is an 8-bit target written at exposure 1. F3 chunk 2: or,
+	// with a curve (tonemap not NEUTRAL), a float target (HDR); HDR with a render scale and the neutral write-back at WORLD's
+	// end stays refused. A curve needs the HDR target.
 	const float scale = settings->renderScale;
 	const bool scaleKnown = scale == 0.0f || (scale >= 1.0f && scale <= 2.0f);
 	const bool scaled = scaleKnown && scale > 1.0f;
+	const bool curve = settings->tonemap != REMASTER_TONEMAP_NEUTRAL;
 	if (settings->target >= (UINT)REMASTER_WORLD_TARGET_COUNT || settings->tonemap >= (UINT)REMASTER_TONEMAP_COUNT
 		|| !(settings->exposure > 0.0f && settings->exposure < 1000.0f) || settings->resolve >= (UINT)REMASTER_WORLD_RESOLVE_COUNT
 		|| !scaleKnown || !(settings->lodBias >= -4.0f && settings->lodBias <= 4.0f) || !(settings->sharpen >= 0.0f && settings->sharpen <= 1.0f)
-		|| settings->msaaBlend >= (UINT)REMASTER_WORLD_MSAA_BLEND_COUNT || (scaled && (settings->target == REMASTER_WORLD_TARGET_HDR || settings->exposure != 1.0f)))
+		|| settings->msaaBlend >= (UINT)REMASTER_WORLD_MSAA_BLEND_COUNT || (curve && settings->target != REMASTER_WORLD_TARGET_HDR)
+		|| (scaled && ((settings->target == REMASTER_WORLD_TARGET_HDR && !curve) || settings->exposure != 1.0f)))
 	{
 		LogOnce("world.settings.invalid", "SetWorldSettings: target %u, tonemap %u, exposure %g, resolve %u, render scale %g, LOD bias %g, sharpen %g, MSAA blend %u "
-			"refused (unknown, out of range, or a render scale with the HDR target or an exposure); the settings are unchanged",
+			"refused (unknown, out of range, a curve without the HDR target, or a render scale with an exposure or with the HDR target and no curve); the "
+			"settings are unchanged",
 			settings->target, settings->tonemap, settings->exposure, settings->resolve, settings->renderScale, settings->lodBias, settings->sharpen,
 			settings->msaaBlend);
 		return FALSE;
@@ -171,8 +176,9 @@ BOOL NativeDevice8::SetWorldSettings(const RemasterWorldSettings* settings)
 		|| settings->resolve != m_worldSettings.resolve || renderScale != m_worldSettings.renderScale || lodBias != m_worldSettings.lodBias
 		|| sharpen != m_worldSettings.sharpen || settings->msaaBlend != m_worldSettings.msaaBlend)
 	{
-		Log("D3D8on11: world target: %s, tonemap neutral, exposure %g, MSAA resolve %s, MSAA blend %s, render scale %s%g (mip LOD bias %g, downsample sharpen %g) "
-			"(from the next World pass)", s_targetNames[settings->target], settings->exposure, s_resolveNames[settings->resolve], s_msaaBlendNames[settings->msaaBlend],
+		Log("D3D8on11: world target: %s, tonemap %s, exposure %g, MSAA resolve %s, MSAA blend %s, render scale %s%g (mip LOD bias %g, downsample sharpen %g) "
+			"(from the next World pass)", s_targetNames[settings->target], s_tonemapNames[settings->tonemap], settings->exposure, s_resolveNames[settings->resolve],
+			s_msaaBlendNames[settings->msaaBlend],
 			scaled ? "" : "off, ", scaled ? renderScale : 1.0f, lodBias, sharpen);
 		m_worldSettings = *settings;
 		m_worldSettings.renderScale = renderScale;
@@ -228,8 +234,9 @@ bool NativeDevice8::EnsureWorldObjects()
 	if (m_worldFailed)
 		return false;
 	const DXGI_FORMAT want = m_worldSettings.target == REMASTER_WORLD_TARGET_HDR ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_B8G8R8A8_UNORM;
-	// W4: with a render scale the world is an 8-bit target of renderScale x the back buffer (SetWorldSettings refuses HDR with it)
-	const bool scaled = m_worldSettings.renderScale > 1.0f && want == DXGI_FORMAT_B8G8R8A8_UNORM;
+	// W4: with a render scale the world is a target of renderScale x the back buffer (8-bit; F3 chunk 2: float with a curve, which
+	// SetWorldSettings requires for HDR with a render scale)
+	const bool scaled = m_worldSettings.renderScale > 1.0f && (want == DXGI_FORMAT_B8G8R8A8_UNORM || m_worldSettings.tonemap != REMASTER_TONEMAP_NEUTRAL);
 	UINT scaledWidth = 0, scaledHeight = 0;
 	if (scaled)
 	{
@@ -300,7 +307,7 @@ bool NativeDevice8::EnsureWorldObjects()
 	}
 	if (SUCCEEDED(hr) && !m_worldColor && m_sceneColor && scaled)
 	{
-		hr = CreateScaledWorld(scaledWidth, scaledHeight, what);
+		hr = CreateScaledWorld(scaledWidth, scaledHeight, want, what);
 	}
 	else if (SUCCEEDED(hr) && !m_worldColor && m_sceneColor)
 	{
@@ -594,7 +601,13 @@ void NativeDevice8::EndWorldTarget(const char* why)
 		++m_worldEndedEarly;
 		LogOnce("world.endedearly", "world target: ended by %s while the World pass was open (present %llu)", why, m_presents);
 	}
-	if (!m_lost && m_context && m_worldSRV && m_sceneRTV && m_worldScaled)
+	if (!m_lost && m_context && m_worldSRV && m_sceneRTV && HdrCurveActive())
+	{
+		HdrWriteBack();	// F3 chunk 2: the HDR world (scaled or not) through the curve into the back buffer (d3d8on11_hdr.cpp)
+		++m_worldBlitWrites;
+		NotePassEvent(m_hdrEndAtSceneDone ? "hdr-resolve(scene-done)" : "hdr-resolve(world-end)");
+	}
+	else if (!m_lost && m_context && m_worldSRV && m_sceneRTV && m_worldScaled)
 	{
 		RenderScaleDown();	// W4: the scaled world into the back buffer
 		++m_worldBlitWrites;
@@ -1062,6 +1075,10 @@ void NativeDevice8::ReleaseWorldColor()
 	m_worldTwin = false;
 	// W4: the scaled world's own objects
 	SafeRelease(m_worldDownSRV);
+	SafeRelease(m_worldResolvedRTV);	// F3 chunk 2: the scaled HDR world's
+	SafeRelease(m_hdrInterSRV);
+	SafeRelease(m_hdrInterRTV);
+	SafeRelease(m_hdrInter);
 	SafeRelease(m_worldResolved);
 	SafeRelease(m_worldDSV);
 	SafeRelease(m_worldDepth);
@@ -1190,6 +1207,7 @@ void NativeDevice8::ReleaseWorldTarget()
 	SafeRelease(m_rsUpPS);
 	SafeRelease(m_rsUpMSPS);
 	SafeRelease(m_rsConstants);
+	ReleaseHdr();	// F3 chunk 2
 	m_targetScaled = false;
 	m_worldFailed = false;
 	m_bbClearValid = false;	// a new back buffer holds nothing known	// a new size or device tries again
@@ -1260,8 +1278,10 @@ LONG NativeDevice8::ScaledEdgeY(LONG v) const
 	return (LONG)ceil((double)v * m_worldScaledHeight / m_pp.BackBufferHeight - 0.5);
 }
 
-HRESULT NativeDevice8::CreateScaledWorld(UINT width, UINT height, const char*& what)
+HRESULT NativeDevice8::CreateScaledWorld(UINT width, UINT height, DXGI_FORMAT format, const char*& what)
 {
+	// F3 chunk 2: R16G16B16A16_FLOAT with the HDR target and a curve (its resolve and downsample: shaders/hdrpost.hlsl)
+	const bool hdr = format == DXGI_FORMAT_R16G16B16A16_FLOAT;
 	D3D11_TEXTURE2D_DESC sceneDesc;
 	m_sceneColor->GetDesc(&sceneDesc);
 	if (width > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION || height > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION || width < 1 || height < 1)
@@ -1275,17 +1295,17 @@ HRESULT NativeDevice8::CreateScaledWorld(UINT width, UINT height, const char*& w
 	td.Height = height;
 	td.MipLevels = 1;
 	td.ArraySize = 1;
-	td.Format = DXGI_FORMAT_B8G8R8A8_TYPELESS;	// UNORM views; with MSAA the resolve goes through the Present resolve's view (ResolveFormat)
+	td.Format = hdr ? format : DXGI_FORMAT_B8G8R8A8_TYPELESS;	// UNORM views; with MSAA the resolve goes through the Present resolve's view (ResolveFormat)
 	td.SampleDesc = sceneDesc.SampleDesc;	// the back buffer's sample count and quality (its sample pattern)
 	td.Usage = D3D11_USAGE_DEFAULT;
 	td.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
 	what = "scaled world target";
 	HRESULT hr = m_device->CreateTexture2D(&td, nullptr, &m_worldColor);
 	D3D11_RENDER_TARGET_VIEW_DESC rvd = {};
-	rvd.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+	rvd.Format = hdr ? format : DXGI_FORMAT_B8G8R8A8_UNORM;
 	rvd.ViewDimension = ms ? D3D11_RTV_DIMENSION_TEXTURE2DMS : D3D11_RTV_DIMENSION_TEXTURE2D;
 	D3D11_SHADER_RESOURCE_VIEW_DESC svd = {};
-	svd.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+	svd.Format = rvd.Format;
 	if (ms)
 	{
 		svd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2DMS;
@@ -1304,7 +1324,7 @@ HRESULT NativeDevice8::CreateScaledWorld(UINT width, UINT height, const char*& w
 		// The downsample reads one sample per pixel: with MSAA the resolved copy (the same resolve as Present's), else the
 		// scaled world itself.
 		D3D11_SHADER_RESOURCE_VIEW_DESC dvd = {};
-		dvd.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+		dvd.Format = rvd.Format;
 		dvd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
 		dvd.Texture2D.MipLevels = 1;
 		if (ms)
@@ -1312,11 +1332,13 @@ HRESULT NativeDevice8::CreateScaledWorld(UINT width, UINT height, const char*& w
 			D3D11_TEXTURE2D_DESC rd = td;
 			rd.SampleDesc.Count = 1;
 			rd.SampleDesc.Quality = 0;
-			rd.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+			rd.BindFlags = D3D11_BIND_SHADER_RESOURCE | (hdr ? D3D11_BIND_RENDER_TARGET : 0);	// HDR: written by hdrpost.hlsl ps_resolve_ms
 			what = "scaled world's resolve target";
 			hr = m_device->CreateTexture2D(&rd, nullptr, &m_worldResolved);
 			if (SUCCEEDED(hr))
 				hr = m_device->CreateShaderResourceView(m_worldResolved, &dvd, &m_worldDownSRV);
+			if (SUCCEEDED(hr) && hdr)
+				hr = m_device->CreateRenderTargetView(m_worldResolved, nullptr, &m_worldResolvedRTV);
 		}
 		else
 		{
@@ -1340,15 +1362,16 @@ HRESULT NativeDevice8::CreateScaledWorld(UINT width, UINT height, const char*& w
 	}
 	if (FAILED(hr))
 		return hr;
-	m_worldFormat = DXGI_FORMAT_B8G8R8A8_UNORM;
+	m_worldFormat = hdr ? format : DXGI_FORMAT_B8G8R8A8_UNORM;
 	m_worldTwin = false;
 	m_worldScaled = true;
 	m_worldScaledWidth = width;
 	m_worldScaledHeight = height;
 	m_worldTargetInUse = m_worldSettings.target;
-	const double mb = (double)width * height * td.SampleDesc.Count * 8 / (1024.0 * 1024.0) + (ms ? (double)width * height * 4 / (1024.0 * 1024.0) : 0.0);
-	Log("D3D8on11: world target made: %ux%u B8G8R8A8_UNORM + D24S8, %u sample(s), render scale %g of %ux%u, mip LOD bias %g, %.1f MB", width, height,
-		td.SampleDesc.Count, m_worldSettings.renderScale, m_pp.BackBufferWidth, m_pp.BackBufferHeight, m_worldSettings.lodBias, mb);
+	const double px = hdr ? 8.0 : 4.0;
+	const double mb = (double)width * height * td.SampleDesc.Count * (px + 4.0) / (1024.0 * 1024.0) + (ms ? (double)width * height * px / (1024.0 * 1024.0) : 0.0);
+	Log("D3D8on11: world target made: %ux%u %s + D24S8, %u sample(s), render scale %g of %ux%u, mip LOD bias %g, %.1f MB", width, height,
+		hdr ? "R16G16B16A16_FLOAT" : "B8G8R8A8_UNORM", td.SampleDesc.Count, m_worldSettings.renderScale, m_pp.BackBufferWidth, m_pp.BackBufferHeight, m_worldSettings.lodBias, mb);
 	return S_OK;
 }
 
@@ -1382,6 +1405,11 @@ void NativeDevice8::RenderScalePass(ID3D11PixelShader* ps, ID3D11ShaderResourceV
 
 void NativeDevice8::RenderScaleDown()
 {
+	if (m_worldScaled && m_worldFormat == DXGI_FORMAT_R16G16B16A16_FLOAT)
+	{
+		HdrScaleDown(m_sceneRTV);	// F3 chunk 2: the float scaled world into the 8-bit back buffer (a reader inside World: no curve, clamped)
+		return;
+	}
 	if (!m_worldScaled || !m_worldDownSRV || !m_sceneRTV || !m_rsDownPS)
 		return;
 	if (m_sampleCount > 1)

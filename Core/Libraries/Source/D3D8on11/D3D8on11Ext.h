@@ -48,7 +48,9 @@ static const GUID IID_IRemasterD3D11Ext = { 0xa3c1e5f2, 0x7b4d, 0x4c8e, { 0x9f, 
 /// 6: W4 (render scale: RemasterWorldSettings.renderScale and lodBias; WorldSceneDone ends the scaled world).
 /// 7: F2 (RemasterWorldSettings.sharpen: the scaled world's downsample sharpened at fractional scales).
 /// 8: W3c/G53 (RemasterWorldSettings.msaaBlend: with MSAA the HDR world target's blends follow the 8-bit target's rule).
-#define REMASTER_D3D11_EXT_VERSION 8
+/// 9: F3 chunk 2 (tone mapping: the RemasterTonemap curves, RemasterHdrSettings / SetHdrSettings appended at the end; with a
+///    curve the HDR world is written back at WorldSceneDone; the HDR world target with post-AA and with a render scale).
+#define REMASTER_D3D11_EXT_VERSION 9
 
 /// The passes of a frame. WORLD is the 3D world of the tactical view (W3DDisplay::draw's drawViews(); also the menus' shell
 /// map); the UI, mouse, videos and letterbox follow it outside any pass. The others nest inside WORLD in this order (from
@@ -157,9 +159,23 @@ enum RemasterWorldTarget
 };
 
 /// W3: how the world target is written to the back buffer when WORLD ends (after the exposure).
+/// F3 (version 9, docs\DX11_DESIGN.md sections 0.64 and 0.65): every value but NEUTRAL is a curve of the HDR world target
+/// (REMASTER_WORLD_TARGET_HDR only; refused with another target). With a curve the HDR world is written back where the game
+/// reports the 3D scene complete (WorldSceneDone), so the drawables' health bars, floating text and everything after them are
+/// drawn into the 8-bit back buffer untouched; when WorldSceneDone never comes, WORLD's end writes it back (counted, logged
+/// once). NEUTRAL keeps W3's write-back at WORLD's end (RemasterHDR alone, unchanged). The curves work on the encoded colour
+/// the game blends in, per channel, then RemasterHdrSettings.tonemapStrength blends the plain clamp (0) with the curve (1).
 enum RemasterTonemap
 {
 	REMASTER_TONEMAP_NEUTRAL = 0,	///< none: the colour is clamped to 0..1, as the 8-bit back buffer clamps it (the classic picture)
+	REMASTER_TONEMAP_CLAMP = 1,	///< the plain clamp, written back at WorldSceneDone (the "moved but neutral" case; also what the
+	                           	///< game uses for the HDR world target with post-AA or a render scale and no curve)
+	REMASTER_TONEMAP_ACES = 2,	///< classic-anchored: the identity up to the knee K (bit for bit the classic value), above it a
+	                          	///< shoulder that maps [K, W] (W = the white point) onto [K, 1] with slope 1 at K (the extended
+	                          	///< Reinhard curve in units of 1 - K); W and above give 1, as the 8-bit clip did
+	REMASTER_TONEMAP_ACES_FULL = 3,	///< testing aid: the filmic ACES fit (Narkowicz 2015) in linear light (sRGB decoded and
+	                               	///< encoded again), exposure matched so mid-grey 0.18 stays 0.18; darker shadows, richer colour
+	REMASTER_TONEMAP_HUE = 4,	///< testing aid: ACES's shoulder on the largest channel, the ratios of the channels kept
 	REMASTER_TONEMAP_COUNT
 };
 
@@ -201,7 +217,8 @@ enum RemasterWorldMsaaBlend
 /// W4 (version 6, docs\DX11_DESIGN.md section 0.50): renderScale above 1 draws the world's 3D scene into an 8-bit target of
 /// renderScale x the back buffer's size (rounded to whole pixels; the back buffer's sample count and the scene's MSAA
 /// quality, with its own depth/stencil buffer), whatever the target is (BACKBUFFER or LDR; HDR with a render scale is
-/// refused for now, F3). While it is bound in the back buffer's place the renderer scales the D3D11 viewport and the Clear
+/// refused, except with a curve (F3, version 9: an R16G16B16A16_FLOAT scaled world, downsampled into a 1x float intermediate
+/// that the curve writes back; at every scale and sample count, its memory measured in docs\DX11_DESIGN.md section 0.65)). While it is bound in the back buffer's place the renderer scales the D3D11 viewport and the Clear
 /// rectangles (XYZRHW vertices, point sizes and the D3D8 half-pixel offset are converted with the D3D8 viewport, so they land
 /// on the same picture positions at the larger size) and adds lodBias to every texture stage's mip LOD bias. The D3D8 state
 /// the game sets and reads back (GetViewport, the surfaces' sizes) is never scaled. The scaled world is downsampled into the
@@ -226,6 +243,22 @@ struct RemasterWorldSettings
 	              	///< exactly flat). The game passes min(0.3, 0.4 x (2 - renderScale)): 0.2 at 1.5, 0 at 2 (docs\DX11_DESIGN.md
 	              	///< section 0.54). Ignored (stored as 0) without a render scale.
 	UINT msaaBlend;	///< version 8 (G53): RemasterWorldMsaaBlend (0 = AUTO); only the HDR world target with MSAA uses it
+};
+
+/// F3 (version 9, SetHdrSettings): the settings of the curve (and, from F3 chunk 3, the bloom) of the HDR world target. They
+/// take effect at the next write-back. The defaults (until the game sets them): strength 1, knee 0.85, white point 2.5, no bloom.
+struct RemasterHdrSettings
+{
+	UINT size;	///< sizeof(RemasterHdrSettings), set by the caller
+	float tonemapStrength;	///< 0..1: the plain clamp (0) blended with the curve (1)
+	float knee;	///< REMASTER_TONEMAP_ACES / HUE: the knee K, 0.5..0.99 (the curve is the identity up to it)
+	float whitePoint;	///< REMASTER_TONEMAP_ACES / HUE: the white point W, above 1 and up to 64 (W and above map to 1)
+	UINT bloom;	///< F3 chunk 3; 0 (refused otherwise in version 9)
+	float bloomStrength;	///< F3 chunk 3; ignored in version 9
+	float bloomThreshold;	///< F3 chunk 3; ignored in version 9
+	float bloomKnee;	///< F3 chunk 3; ignored in version 9
+	UINT bloomLevels;	///< F3 chunk 3; ignored in version 9
+	UINT reserved[4];	///< zero
 };
 
 /// W3: the world target as it is now (GetWorldInfo).
@@ -298,9 +331,16 @@ public:
 	/// the scene, a screen filter's composite and its second scene pass; before the drawables' icon UI (health bars,
 	/// veterancy, ...), their floating text, the view's 2D scene and the UI). With RemasterPostSettings.postAA set, the
 	/// post chain runs here: once per WORLD pass, only while the back buffer (or the 8-bit world twin) is the render target;
-	/// with an HDR world target it is skipped (logged once; F3). It draws through the D3D11 context and then makes the next
+	/// with an HDR world target written back at WORLD's end (RemasterHDR alone, tonemap NEUTRAL) it is skipped (logged once). It draws through the D3D11 context and then makes the next
 	/// D3D8 draw bind its whole state again, as EndNativeDraw does. With postAA off it does nothing.
 	/// Version 6 (W4): with a render scale the scaled world is downsampled into the back buffer here first (before the post
 	/// chain), so everything the game draws after this call is drawn at the back buffer's size.
 	virtual void STDMETHODCALLTYPE WorldSceneDone() = 0;
+
+	// Version 9 (F3 chunk 2, docs\DX11_DESIGN.md section 0.65). Appended: call it only when Version() >= 9 (an older renderer's
+	// vtable ends above). Version 9's WorldSceneDone also ends the HDR world target when RemasterWorldSettings.tonemap is a
+	// curve (before the post chain, which then runs on the curve's 8-bit picture).
+	/// Stores the HDR settings (settings->size must be set); false (nothing changed, logged once) for a wrong size, a value
+	/// out of range or a bloom (chunk 3).
+	virtual BOOL STDMETHODCALLTYPE SetHdrSettings(const RemasterHdrSettings* settings) = 0;
 };

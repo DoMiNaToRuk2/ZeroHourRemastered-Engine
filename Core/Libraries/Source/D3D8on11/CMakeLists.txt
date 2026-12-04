@@ -10,6 +10,7 @@ set(D3D8ON11_SRC
     d3d8on11_draw.cpp
     d3d8on11_ext.cpp
     d3d8on11_formats.cpp
+    d3d8on11_hdr.cpp
     d3d8on11_legacy.cpp
     d3d8on11_methods.inl
     d3d8on11_native.h
@@ -94,6 +95,11 @@ d3d8on11_shader(shaders/smaa.hlsl ps_blend ps_4_0 smaa_blend_ps)
 d3d8on11_shader(shaders/renderscale.hlsl ps_down ps_4_0 renderscale_down_ps)
 d3d8on11_shader(shaders/renderscale.hlsl ps_up ps_4_0 renderscale_up_ps)
 d3d8on11_shader(shaders/renderscale.hlsl ps_up_ms ps_5_0 renderscale_up_ms_ps)
+# F3 chunk 2: the HDR world's write-back through a tone curve, and the float scaled world's resolve and downsample
+d3d8on11_shader(shaders/hdrpost.hlsl ps_tonemap ps_4_0 hdrpost_tonemap_ps)
+d3d8on11_shader(shaders/hdrpost.hlsl ps_tonemap_ms ps_5_0 hdrpost_tonemap_ms_ps)
+d3d8on11_shader(shaders/hdrpost.hlsl ps_resolve_ms ps_5_0 hdrpost_resolve_ms_ps)
+d3d8on11_shader(shaders/hdrpost.hlsl ps_down ps_4_0 hdrpost_down_ps)
 d3d8on11_shader(shaders/ff.hlsl vs_main vs_4_0 ff_vs)
 d3d8on11_shader(shaders/ff.hlsl ps_main ps_4_0 ff_ps)
 # M10b (G44): the same pixel shader for draws with at most one or two active texture stages
@@ -111,8 +117,8 @@ d3d8on11_shader(shaders/legacy.hlsl vs_trees vs_4_0 legacy_vs_trees)
 d3d8on11_shader(shaders/legacy.hlsl vs_wave vs_4_0 legacy_vs_wave)
 
 add_library(d3d8on11 STATIC)
-target_sources(d3d8on11 PRIVATE ${D3D8ON11_SRC} ${D3D8ON11_SHADER_HEADERS} shaders/selftest.hlsl shaders/ff.hlsl shaders/legacy.hlsl shaders/blit.hlsl shaders/gamma.hlsl shaders/scenedepth.hlsl shaders/worldtarget.hlsl shaders/pixelhistory.hlsl shaders/post.hlsl shaders/smaa.hlsl shaders/renderscale.hlsl)
-set_source_files_properties(shaders/selftest.hlsl shaders/ff.hlsl shaders/legacy.hlsl shaders/blit.hlsl shaders/gamma.hlsl shaders/scenedepth.hlsl shaders/worldtarget.hlsl shaders/pixelhistory.hlsl shaders/post.hlsl shaders/smaa.hlsl shaders/renderscale.hlsl PROPERTIES HEADER_FILE_ONLY TRUE)
+target_sources(d3d8on11 PRIVATE ${D3D8ON11_SRC} ${D3D8ON11_SHADER_HEADERS} shaders/selftest.hlsl shaders/ff.hlsl shaders/legacy.hlsl shaders/blit.hlsl shaders/gamma.hlsl shaders/scenedepth.hlsl shaders/worldtarget.hlsl shaders/pixelhistory.hlsl shaders/post.hlsl shaders/smaa.hlsl shaders/renderscale.hlsl shaders/hdrpost.hlsl)
+set_source_files_properties(shaders/selftest.hlsl shaders/ff.hlsl shaders/legacy.hlsl shaders/blit.hlsl shaders/gamma.hlsl shaders/scenedepth.hlsl shaders/worldtarget.hlsl shaders/pixelhistory.hlsl shaders/post.hlsl shaders/smaa.hlsl shaders/renderscale.hlsl shaders/hdrpost.hlsl PROPERTIES HEADER_FILE_ONLY TRUE)
 target_include_directories(d3d8on11 PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_include_directories(d3d8on11 PRIVATE ${D3D8ON11_SHADER_OUT})
 # d3d8.h and the IID_IDirect3D8 / IID_IDirect3DDevice8 GUIDs come from the DX8 SDK target.

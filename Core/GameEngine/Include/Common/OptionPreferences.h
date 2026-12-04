@@ -130,6 +130,8 @@ public:
 	Bool getRemasterVSync(); ///< 0 Hour Remastered: RemasterVSync = yes/no (default no): the native DX11 renderer waits for the refresh
 	Bool getRemasterHDR(); ///< 0 Hour Remastered: RemasterHDR = yes/no (default no): the native DX11 renderer draws the world into a float (HDR) target (W3)
 	Int getRemasterPostAA(); ///< 0 Hour Remastered: RemasterPostAA = Off/FXAA/SMAA (default Off; 0/1/2): the native DX11 renderer anti-aliases the world before the UI (F1)
+	Int getRemasterTonemap(); ///< 0 Hour Remastered: RemasterTonemap = Off/ACES (default Off; 0/1): the native DX11 renderer tone-maps the HDR world before the UI (F3)
+	Real getRemasterTonemapStrength(); ///< 0 Hour Remastered: RemasterTonemapStrength = 0..1 (default 1): the curve blended with the plain clamp (F3)
 	Real getRemasterRenderScale(); ///< 0 Hour Remastered: RemasterRenderScale = 1.0..2.0 (default 1.0 = off): the native DX11 renderer draws the world's 3D scene at that multiple of the window size and downsamples it before the UI (W4/F2)
 	Bool getRemasterCpuSetsCores(); ///< 0 Hour Remastered: RemasterCpuSets = Cores/All (default Cores): with the native renderer the game's threads use one logical processor per physical core (W3b, G56)
 	Bool getRemasterDropTextureCopies(); ///< 0 Hour Remastered: RemasterTextureCopies = Drop/Keep (default Drop): the native DX11 renderer frees the CPU copy of textures loaded from files once their D3D11 copy exists (Phase 6 prerequisite 2)

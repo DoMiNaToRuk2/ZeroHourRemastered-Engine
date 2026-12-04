@@ -83,11 +83,21 @@ void NativeDevice8::WorldSceneDone()
 	// W4: the view's 3D scene is complete. A scaled world (render scale) ends here: it is downsampled into the back buffer,
 	// so the drawables' icon UI, the floating text, the 2D scene and the UI that follow are drawn at the back buffer's size
 	// and pixels, and the post chain below works on the downsampled picture.
-	if (m_worldActive && m_worldScaled)
+	// F3 chunk 2: so does an HDR world written back through a curve (d3d8on11_hdr.cpp): the curve applies to the 3D scene only.
+	if (m_worldActive && (m_worldScaled || HdrCurveActive()))
 	{
 		ProfileScope prof(m_profile, PROF_WORLD_TARGET);
-		++m_worldScaleSceneEnds;
+		if (m_worldScaled)
+			++m_worldScaleSceneEnds;
+		m_hdrEndAtSceneDone = true;
 		EndWorldTarget(nullptr);
+		m_hdrEndAtSceneDone = false;
+	}
+	else if (!m_worldActive && m_hdrEndedPass == m_passBegins[REMASTER_PASS_WORLD] && (m_passOpen & (1u << REMASTER_PASS_WORLD)))
+	{
+		++m_hdrRepeat;	// a second view in the same World pass: its scene was drawn into the back buffer (8-bit, no curve)
+		LogOnce("hdr.repeat", "HDR: a second WorldSceneDone in one World pass at present %llu (the HDR world had ended; that view was drawn into the back buffer)",
+			m_presents);
 	}
 	const UINT aa = m_postSettings.postAA;
 	if (aa == REMASTER_POST_AA_OFF || aa >= (UINT)REMASTER_POST_AA_COUNT)
@@ -115,7 +125,8 @@ void NativeDevice8::WorldSceneDone()
 	if (m_worldActive && !m_worldTwin)
 	{
 		++m_postSkipHdr;
-		LogOnce("post.hdr", "post chain: the HDR world target is in use (present %llu); post-process anti-aliasing needs the 8-bit world (F3), skipped",
+		LogOnce("post.hdr", "post chain: the HDR world target is written back at the World pass's end (tonemap neutral, present %llu); post-process "
+			"anti-aliasing needs a curve (F3: RemasterTonemap, or the clamp the game sets with post-AA), skipped",
 			m_presents);
 		return;
 	}

@@ -178,6 +178,7 @@ NativeDevice8::~NativeDevice8()
 	LogSceneDepthSummary();	// W2
 	LogWorldTargetSummary();	// W3
 	LogPostSummary();	// F1
+	LogHdrSummary();	// F3 chunk 2
 	if (m_profile.enabled && m_context)
 	{
 		EndGpuFrame();

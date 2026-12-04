@@ -24,6 +24,7 @@
 #include "Common/FileSystem.h"
 #include "Common/GlobalData.h"
 #include "GameClient/Display.h"
+#include "GameClient/Shell.h"
 #include "GameClient/View.h"
 #include "GameLogic/GameLogic.h"
 #include "WW3D2/dx8wrapper.h"
@@ -484,6 +485,40 @@ static void W3DRemaster_ApplyRendererTestAids()
 }
 
 static bool s_renderScaleOn = false;	///< W4: the native renderer draws the world scaled (W3DRemaster_DeviceHook sets the WorldSceneDone hook for it)
+// F3 chunk 2: the HDR world's write-back through a curve at WorldSceneDone (W3DRemaster_DeviceHook sets the hook for it)
+static bool s_f3On = false;	///< a curve (RemasterTonemap, or the clamp for HDR with post-AA or a render scale) is set
+static UINT s_f3Variant = 0;	///< the RemasterTonemap set for the game (REMASTER_TONEMAP_*)
+static UINT s_f3Current = 0;	///< the one the renderer has now (the clamp while the shell map is shown)
+#if RTS_REMASTER_D3D11
+static RemasterWorldSettings s_f3Settings = {};	///< the world settings set with it
+#endif
+
+/// F1: the post-AA request (RemasterPostAA / -remasterPostAA), read as W3DRemaster_ApplyPostAA reads it (no log)
+static Int W3DRemaster_PostAAWanted()
+{
+	Int aa = TheGlobalData->m_remasterPostAA;
+	const AsciiString& name = TheGlobalData->m_remasterPostAASwitch;
+	if (name.compareNoCase("off") == 0 || name.compareNoCase("none") == 0)
+		aa = 0;
+	else if (name.compareNoCase("fxaa") == 0)
+		aa = 1;
+	else if (name.compareNoCase("smaa") == 0)
+		aa = 2;
+	return aa >= 1 && aa <= 2 ? aa : 0;
+}
+
+/// F3 chunk 2: a testing aid's number (-remasterTonemapKnee and the like): true and v when it is a number in [lo, hi]
+static bool W3DRemaster_ParseReal(const AsciiString& text, Real lo, Real hi, bool loOpen, Real& v)
+{
+	if (text.isEmpty())
+		return false;
+	char* end = nullptr;
+	const double d = strtod(text.str(), &end);
+	if (end == text.str() || !(d == d) || d > (double)hi || d < (double)lo || (loOpen && d == (double)lo))
+		return false;
+	v = (Real)d;
+	return true;
+}
 
 /// W3: the world target. RemasterHDR (Options.ini) / -remasterHDR draws the world into a float target that is written to the
 /// back buffer through the neutral tonemap before the UI; the testing aids -remasterWorldTarget and -remasterExposure override
@@ -495,9 +530,59 @@ static bool s_renderScaleOn = false;	///< W4: the native renderer draws the worl
 /// F2 (section 0.54): at a fractional scale the box downsample mixes neighbouring window pixels and is softer than at 2 (G63),
 /// so the downsample is followed by a contrast-adaptive sharpen of min(0.3, 0.4 x (2 - scale)): 0.2 at 1.5, none at 2
 /// (extension version 7; testing aid -remasterRenderScaleSharpen <0..1>, 0 = W4's plain box).
+/// F3 chunk 2 (docs\DX11_DESIGN.md sections 0.64 and 0.65): RemasterTonemap = Off (default) | ACES / -remasterTonemap
+/// off|neutral|clamp|aces|acesfull|hue (clamp, acesfull, hue: testing aids) implies the HDR world target and has the renderer
+/// write the HDR world back through the curve where the view's 3D scene is complete (WorldSceneDone), so the health bars, the
+/// floating text, the UI and the mouse are drawn untouched; RemasterTonemapStrength (0..1, default 1) blends it with the
+/// plain clamp; testing aids -remasterTonemapKnee and -remasterTonemapWhite. The HDR world target with post-AA or a render
+/// scale and no curve is written back the same way through the plain clamp. While the shell map is shown behind the menus
+/// the clamp is used (the menus stay classic). Needs the native renderer's extension version 9 (else off, one line).
 static void W3DRemaster_ApplyWorldTarget()
 {
 	s_renderScaleOn = false;
+	s_f3On = false;
+	s_f3Variant = s_f3Current = 0;
+	const UINT extVersion = s_rendererExt ? s_rendererExt->Version() : 0u;
+	// F3: the curve
+	UINT tonemap = TheGlobalData->m_remasterTonemap == 1 ? (UINT)REMASTER_TONEMAP_ACES : (UINT)REMASTER_TONEMAP_NEUTRAL;
+	const char* tonemapSource = "RemasterTonemap";
+	const AsciiString& tonemapName = TheGlobalData->m_remasterTonemapSwitch;
+	if (!tonemapName.isEmpty())
+	{
+		static const char* const names[] = { "neutral", "clamp", "aces", "acesfull", "hue" };
+		int found = tonemapName.compareNoCase("off") == 0 ? 0 : -1;
+		for (int i = 0; i < 5 && found < 0; ++i)
+			if (tonemapName.compareNoCase(names[i]) == 0)
+				found = i;
+		if (found >= 0)
+		{
+			tonemap = (UINT)found;
+			tonemapSource = found == REMASTER_TONEMAP_ACES || found == REMASTER_TONEMAP_NEUTRAL ? "-remasterTonemap" : "-remasterTonemap, testing aid";
+		}
+		else
+		{
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterTonemap '%s' (known: off, neutral, clamp, aces, acesfull, hue); ignored",
+				tonemapName.str());
+		}
+	}
+	Real strength = TheGlobalData->m_remasterTonemapStrength;
+	if (!(strength >= 0.0f && strength <= 1.0f))
+		strength = 1.0f;
+	if (!TheGlobalData->m_remasterTonemapStrengthSwitch.isEmpty() && !W3DRemaster_ParseReal(TheGlobalData->m_remasterTonemapStrengthSwitch, 0.0f, 1.0f, false, strength))
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterTonemapStrength '%s' is out of range (0..1); ignored",
+			TheGlobalData->m_remasterTonemapStrengthSwitch.str());
+	Real knee = 0.85f, white = 2.5f;
+	if (!TheGlobalData->m_remasterTonemapKnee.isEmpty() && !W3DRemaster_ParseReal(TheGlobalData->m_remasterTonemapKnee, 0.5f, 0.99f, false, knee))
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterTonemapKnee '%s' is out of range (0.5..0.99); 0.85 is used",
+			TheGlobalData->m_remasterTonemapKnee.str());
+	if (!TheGlobalData->m_remasterTonemapWhite.isEmpty() && !W3DRemaster_ParseReal(TheGlobalData->m_remasterTonemapWhite, 1.0f, 64.0f, true, white))
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterTonemapWhite '%s' is out of range (above 1, up to 64); 2.5 is used",
+			TheGlobalData->m_remasterTonemapWhite.str());
+	if (tonemap != REMASTER_TONEMAP_NEUTRAL && extVersion < 9u)
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterTonemap / RemasterBloom need the native renderer's extension (version 9); off");
+		tonemap = REMASTER_TONEMAP_NEUTRAL;
+	}
 	UINT target = TheGlobalData->m_remasterHDR ? REMASTER_WORLD_TARGET_HDR : REMASTER_WORLD_TARGET_BACKBUFFER;
 	const AsciiString& name = TheGlobalData->m_remasterWorldTarget;
 	const char* source = TheGlobalData->m_remasterHDR ? "RemasterHDR" : "";
@@ -512,6 +597,14 @@ static void W3DRemaster_ApplyWorldTarget()
 		else
 			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterWorldTarget '%s' (known: backbuffer, ldr, hdr); ignored", name.str());
 		source = "-remasterWorldTarget, testing aid";
+	}
+	if (tonemap != REMASTER_TONEMAP_NEUTRAL && target != REMASTER_WORLD_TARGET_HDR)
+	{
+		// F3: the curve implies the HDR world target
+		if (!name.isEmpty())
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterWorldTarget '%s' is replaced by the HDR world target (the tone curve needs it)", name.str());
+		target = REMASTER_WORLD_TARGET_HDR;
+		source = tonemapSource;
 	}
 	Real exposure = TheGlobalData->m_remasterExposure;
 	if (!(exposure > 0.0f && exposure < 1000.0f))
@@ -586,10 +679,19 @@ static void W3DRemaster_ApplyWorldTarget()
 				sharpenName.str());
 		}
 	}
-	if (scaleOn && target == REMASTER_WORLD_TARGET_HDR)
+	const Int postAA = W3DRemaster_PostAAWanted();
+	if (target == REMASTER_WORLD_TARGET_HDR && tonemap == REMASTER_TONEMAP_NEUTRAL && (scaleOn || postAA) && extVersion >= 9u)
 	{
-		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: render scale %g (%s) does not run with the HDR world target yet (F3); off", (double)scale,
-			scaleSource);
+		// F3 chunk 2: the HDR world then ends where the 3D scene is complete, written back through the plain clamp
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: the HDR world target with %s%s%s is written back at the scene's end through the plain clamp",
+			scaleOn ? "a render scale" : "", scaleOn && postAA ? " and " : "", postAA ? "post-process anti-aliasing" : "");
+		tonemap = REMASTER_TONEMAP_CLAMP;
+		tonemapSource = scaleOn ? "the HDR world target with a render scale" : "the HDR world target with post-AA";
+	}
+	if (scaleOn && target == REMASTER_WORLD_TARGET_HDR && tonemap == REMASTER_TONEMAP_NEUTRAL)
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: render scale %g (%s) with the HDR world target needs the native renderer's extension (version 9); off",
+			(double)scale, scaleSource);
 		scaleOn = false;
 	}
 	if (scaleOn && exposure != 1.0f)
@@ -627,7 +729,7 @@ static void W3DRemaster_ApplyWorldTarget()
 	RemasterWorldSettings settings = {};
 	settings.size = sizeof(settings);
 	settings.target = target;
-	settings.tonemap = REMASTER_TONEMAP_NEUTRAL;
+	settings.tonemap = tonemap;
 	settings.exposure = exposure;
 	settings.resolve = resolve;
 	settings.renderScale = scaleOn ? (float)scale : 0.0f;
@@ -640,12 +742,45 @@ static void W3DRemaster_ApplyWorldTarget()
 		sharpen = 0.0f;
 	}
 	settings.sharpen = scaleOn ? (float)sharpen : 0.0f;
-	if (s_rendererExt->SetWorldSettings(&settings))
+	if (tonemap != REMASTER_TONEMAP_NEUTRAL)
 	{
+		RemasterHdrSettings hdr = {};
+		hdr.size = sizeof(hdr);
+		hdr.tonemapStrength = (float)strength;
+		hdr.knee = (float)knee;
+		hdr.whitePoint = (float)white;
+		if (!s_rendererExt->SetHdrSettings(&hdr))
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: the HDR settings were refused; the renderer's defaults are used");
+	}
+	bool accepted = s_rendererExt->SetWorldSettings(&settings) ? true : false;
+	if (!accepted && scaleOn && target == REMASTER_WORLD_TARGET_HDR)
+	{
+		// F3 chunk 2: should the renderer refuse the float scaled world (it accepts every scale and sample count since its memory was
+		// measured, docs\DX11_DESIGN.md section 0.65), the tone mapping goes on without the render scale
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: render scale %g with the HDR world target was refused at this anti-aliasing; the render scale is off",
+			(double)scale);
+		scaleOn = false;
+		settings.renderScale = 0.0f;
+		settings.lodBias = 0.0f;
+		settings.sharpen = 0.0f;
+		accepted = s_rendererExt->SetWorldSettings(&settings) ? true : false;
+	}
+	if (accepted)
+	{
+		static const char* const tonemapNames[] = { "neutral tonemap", "the plain clamp at the scene's end", "the ACES curve at the scene's end",
+			"the filmic ACES fit at the scene's end", "the hue-keeping curve at the scene's end" };
 		if (target != REMASTER_WORLD_TARGET_BACKBUFFER)
-			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: the world is drawn into the %s world target (%s), neutral tonemap, exposure %g, MSAA resolve %s",
-				target == REMASTER_WORLD_TARGET_HDR ? "HDR (R16G16B16A16_FLOAT)" : "LDR (B8G8R8A8)", source, (double)exposure,
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: the world is drawn into the %s world target (%s), %s, exposure %g, MSAA resolve %s",
+				target == REMASTER_WORLD_TARGET_HDR ? "HDR (R16G16B16A16_FLOAT)" : "LDR (B8G8R8A8)", source, tonemapNames[tonemap < 5 ? tonemap : 0], (double)exposure,
 				resolve == REMASTER_WORLD_RESOLVE_AUTO ? "auto" : resolve == REMASTER_WORLD_RESOLVE_PER_SAMPLE ? "per sample" : "average");
+		if (tonemap != REMASTER_TONEMAP_NEUTRAL)
+		{
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: tone mapping (%s): curve strength %g, knee %g, white point %g; the 3D world only, the UI is "
+				"drawn after it untouched; the shell map behind the menus keeps the plain clamp", tonemapSource, (double)strength, (double)knee, (double)white);
+			s_f3On = true;
+			s_f3Variant = s_f3Current = tonemap;
+			s_f3Settings = settings;
+		}
 		if (scaleOn)
 		{
 			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: render scale %g (%s): the world's 3D scene is drawn at %g x the window size and downsampled "
@@ -824,11 +959,25 @@ static void W3DRemaster_ApplyCpuSets()
 		(unsigned)ids.size(), total, source);
 }
 
-/// F1: W3DView::draw reports the view's 3D scene complete (DX8Wrapper_WorldSceneDoneHook, set only while post-AA is on).
+/// F1: W3DView::draw reports the view's 3D scene complete (DX8Wrapper_WorldSceneDoneHook, set only while post-AA, a render scale
+/// or F3's curve is on). F3 chunk 2: while the shell map is shown behind the menus the curve is replaced by the plain clamp
+/// (the menus stay classic until the user decides otherwise); the change takes effect at this write-back.
 static void W3DRemaster_WorldSceneDone()
 {
-	if (s_rendererExt)
-		s_rendererExt->WorldSceneDone();
+	if (!s_rendererExt)
+		return;
+	if (s_f3On)
+	{
+		const UINT want = (TheShell != nullptr && TheShell->isShellActive()) ? (UINT)REMASTER_TONEMAP_CLAMP : s_f3Variant;
+		if (want != s_f3Current)
+		{
+			RemasterWorldSettings settings = s_f3Settings;
+			settings.tonemap = want;
+			if (s_rendererExt->SetWorldSettings(&settings))
+				s_f3Current = want;
+		}
+	}
+	s_rendererExt->WorldSceneDone();
 }
 
 /// F1 (docs\DX11_DESIGN.md section 0.49): RemasterPostAA (Options.ini, default Off) / -remasterPostAA off|fxaa|smaa. The
@@ -864,10 +1013,10 @@ static void W3DRemaster_ApplyPostAA()
 			aaName, source);
 		return;
 	}
-	if (TheGlobalData->m_remasterHDR || TheGlobalData->m_remasterWorldTarget.compareNoCase("hdr") == 0)
+	if ((TheGlobalData->m_remasterHDR || TheGlobalData->m_remasterWorldTarget.compareNoCase("hdr") == 0) && !s_f3On)
 	{
-		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: post-process anti-aliasing %s (%s) does not run on the HDR world target yet (F3); off",
-			aaName, source);
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: post-process anti-aliasing %s (%s) on the HDR world target needs the native renderer's "
+			"extension (version 9); off", aaName, source);
 		return;
 	}
 	RemasterPostSettings settings = {};
@@ -892,6 +1041,7 @@ static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
 			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: %u house-colour textures (ZHC...) kept their CPU copies", s_textureCopiesKept);
 		DX8Wrapper_TextureLoadedHook = nullptr;
 		DX8Wrapper_WorldSceneDoneHook = nullptr;	// F1
+		s_f3On = false;	// F3 chunk 2
 		s_rendererExt = nullptr;
 		return;
 	}
@@ -909,8 +1059,8 @@ static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
 	W3DRemaster_ApplyTextureCopies();
 	W3DRemaster_ApplyCpuSets();
 	W3DRemaster_ApplyPostAA();
-	if (s_renderScaleOn)
-		DX8Wrapper_WorldSceneDoneHook = W3DRemaster_WorldSceneDone;	// W4: the scaled world ends where the view's 3D scene is complete
+	if (s_renderScaleOn || s_f3On)
+		DX8Wrapper_WorldSceneDoneHook = W3DRemaster_WorldSceneDone;	// W4 / F3: the scaled or tone-mapped world ends where the view's 3D scene is complete
 #else
 	(void)device;
 	if (created)
@@ -923,6 +1073,8 @@ static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterPostAA / -remasterPostAA need the native renderer; off");
 	if (created && (TheGlobalData->m_remasterRenderScale > 1.0f || !TheGlobalData->m_remasterRenderScaleSwitch.isEmpty()))
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterRenderScale / -remasterRenderScale need the native renderer; off");
+	if (created && (TheGlobalData->m_remasterTonemap != 0 || !TheGlobalData->m_remasterTonemapSwitch.isEmpty()))
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterTonemap / RemasterBloom need the native renderer's extension (version 9); off");
 #endif
 }
 

@@ -767,6 +767,7 @@ private:
 	void TestTextureDrop(IRemasterD3D11Ext* ext);	///< Phase 6 prerequisite 2: DropTextureCpuCopy (ext.texdrop* lines)
 	void TestPostAA(IRemasterD3D11Ext* ext);	///< F1: SetPostSettings.postAA / WorldSceneDone (ext.postaa* lines)
 	void TestRenderScale(IRemasterD3D11Ext* ext);	///< W4: RemasterWorldSettings.renderScale (ext.renderscale* lines)
+	void TestTonemap(IRemasterD3D11Ext* ext);	///< F3 chunk 2: RemasterWorldSettings.tonemap, SetHdrSettings (ext.hdr.settings, ext.tonemap.* lines)
 
 	IDirect3DDevice8* m_dev;
 	IDirect3D8* m_d3d = nullptr;
@@ -1360,6 +1361,8 @@ void SelfTest::TestExtension()
 	TestTextureDrop(ext);
 	TestPostAA(ext);
 	TestRenderScale(ext);
+	if (ext->Version() >= 9)
+		TestTonemap(ext);
 }
 
 // W2: draws one frame's World + Opaque into the back buffer and its automatic depth buffer: quad A at view-space depth zA
@@ -3303,6 +3306,298 @@ void SelfTest::TestRenderScale(IRemasterD3D11Ext* ext)
 			m_report.Line("ext.renderscale.rtt", buf);
 		else
 			m_report.Fail("ext.renderscale.rtt", buf);
+	}
+}
+
+// F3 chunk 2 (docs\DX11_DESIGN.md sections 0.64 and 0.65): one frame of grey ramps drawn into the world (the HDR world target
+// with a curve), read back after the frame (128 x 24, RGB). Six rows of 4 pixels: row r runs from L = 0.5 + 0.5 r on the left to
+// L + 0.5 on the right (0.5 / 128 = 1 / 256 per pixel, less than one 8-bit level), made of n = ceil(L + 0.5) additive draws of
+// a horizontal gradient (each at most 1), so the float target holds 0.5 .. 3.5 over the six rows. WorldSceneDone ends the
+// scene; nothing is drawn after it.
+static bool DrawRampScene(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, const RemasterWorldSettings& world, const RemasterHdrSettings& hdr,
+	std::vector<DWORD>& out, std::string& error)
+{
+	IDirect3DSurface8* bb = nullptr;
+	IDirect3DSurface8* ds = nullptr;
+	IDirect3DSurface8* image = nullptr;
+	bool ok = false;
+	do
+	{
+		if (FAILED(dev->GetBackBuffer(0, D3DBACKBUFFER_TYPE_MONO, &bb)))
+		{
+			error = "GetBackBuffer failed";
+			break;
+		}
+		if (FAILED(dev->GetDepthStencilSurface(&ds)))
+			ds = nullptr;
+		D3DSURFACE_DESC bd;
+		bb->GetDesc(&bd);
+		if (bd.Width < 128 || bd.Height < 64 || FAILED(dev->CreateImageSurface(128, 24, bd.Format, &image)))
+		{
+			error = "the back buffer is smaller than 128 x 64, or creating the image surface failed";
+			break;
+		}
+		if (!ext->SetHdrSettings(&hdr) || !ext->SetWorldSettings(&world))
+		{
+			error = "SetHdrSettings or SetWorldSettings refused";
+			break;
+		}
+		dev->SetRenderTarget(bb, ds);
+		const D3DVIEWPORT8 vp = { 0, 0, bd.Width, bd.Height, 0.0f, 1.0f };
+		dev->SetViewport(&vp);
+		const DWORD rs[][2] =
+		{
+			{ D3DRS_LIGHTING, FALSE }, { D3DRS_ZENABLE, FALSE }, { D3DRS_ZWRITEENABLE, FALSE }, { D3DRS_ALPHABLENDENABLE, FALSE },
+			{ D3DRS_ALPHATESTENABLE, FALSE }, { D3DRS_CULLMODE, D3DCULL_NONE }, { D3DRS_FOGENABLE, FALSE }, { D3DRS_STENCILENABLE, FALSE },
+			{ D3DRS_SPECULARENABLE, FALSE }, { D3DRS_DITHERENABLE, FALSE }, { D3DRS_COLORWRITEENABLE, 0xF }, { D3DRS_FILLMODE, D3DFILL_SOLID },
+			{ D3DRS_SHADEMODE, D3DSHADE_GOURAUD }, { D3DRS_CLIPPING, TRUE }, { D3DRS_WRAP0, 0 }, { D3DRS_CLIPPLANEENABLE, 0 }, { D3DRS_ZBIAS, 0 },
+			{ D3DRS_POINTSPRITEENABLE, FALSE },
+		};
+		for (const auto& s : rs)
+			dev->SetRenderState((D3DRENDERSTATETYPE)s[0], s[1]);
+		dev->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
+		dev->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_DIFFUSE);
+		dev->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
+		dev->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_DIFFUSE);
+		dev->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE);
+		dev->SetTextureStageState(1, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
+		dev->SetTexture(0, nullptr);
+		dev->SetPixelShader(0);
+		dev->SetVertexShader(D3DFVF_XYZRHW | D3DFVF_DIFFUSE);
+		struct CV { float x, y, z, rhw; DWORD c; };
+		auto grey = [](double v) { const DWORD g = (DWORD)floor(v * 255.0 + 0.5); return 0xFF000000u | (g << 16) | (g << 8) | g; };
+		bool drew = true;
+		dev->Clear(0, nullptr, D3DCLEAR_TARGET, 0xFF000000, 1.0f, 0);
+		dev->BeginScene();
+		ext->MarkPass(REMASTER_PASS_WORLD, TRUE);
+		for (int r = 0; r < 6; ++r)
+		{
+			const double lo = 0.5 + 0.5 * r, hi = lo + 0.5;
+			const int n = (int)ceil(hi);
+			const float y0 = (float)(r * 4) - 0.5f, y1 = y0 + 4.0f;
+			const CV v[4] = { { -0.5f, y0, 0.5f, 1.0f, grey(lo / n) }, { 127.5f, y0, 0.5f, 1.0f, grey(hi / n) },
+				{ -0.5f, y1, 0.5f, 1.0f, grey(lo / n) }, { 127.5f, y1, 0.5f, 1.0f, grey(hi / n) } };
+			for (int i = 0; i < n; ++i)
+			{
+				dev->SetRenderState(D3DRS_ALPHABLENDENABLE, i > 0 ? TRUE : FALSE);
+				dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_ONE);
+				dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);
+				drew &= SUCCEEDED(dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, v, sizeof(CV)));
+			}
+		}
+		dev->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+		ext->WorldSceneDone();
+		ext->MarkPass(REMASTER_PASS_WORLD, FALSE);
+		dev->EndScene();
+		const RECT cap = { 0, 0, 128, 24 };
+		const POINT p0 = { 0, 0 };
+		const bool read = SUCCEEDED(dev->CopyRects(bb, &cap, 1, image, &p0));
+		if (!drew || !read)
+		{
+			error = !drew ? "a draw failed" : "the CopyRects of the back buffer failed";
+			break;
+		}
+		ok = ReadImage(image, 128, 24, out);
+		if (!ok)
+			error = "LockRect of the image surface failed";
+		for (DWORD& c : out)
+			c &= 0xFFFFFF;
+	} while (false);
+	const RemasterWorldSettings off = { sizeof(RemasterWorldSettings), REMASTER_WORLD_TARGET_BACKBUFFER, REMASTER_TONEMAP_NEUTRAL, 1.0f, REMASTER_WORLD_RESOLVE_AUTO };
+	ext->SetWorldSettings(&off);
+	const RemasterHdrSettings hdrDefault = { sizeof(RemasterHdrSettings), 1.0f, 0.85f, 2.5f };
+	ext->SetHdrSettings(&hdrDefault);
+	SafeRelease(image);
+	SafeRelease(ds);
+	SafeRelease(bb);
+	return ok;
+}
+
+// F3 chunk 2: tone mapping (RemasterWorldSettings.tonemap, RemasterHdrSettings; extension version 9).
+//   ext.hdr.settings: a wrong size, a strength, knee or white point out of range, NaN, a bloom and a reserved value are refused;
+//     a curve with the 8-bit target and HDR with a render scale and no curve too; the frame drawn after them uses the defaults.
+//   ext.tonemap.off: ext.postaa's frame with the HDR target and the neutral tonemap: WorldSceneDone changes nothing (0 px against
+//     the same frame without it, i.e. rt_world.hdr's write-back at World's end).
+//   ext.tonemap.aces: the ramp frame (DrawRampScene) through ACES (K 0.85, W 2.5) against the plain clamp at WorldSceneDone:
+//     every pixel the clamp shows below K identical; along the ramp monotone, no step above 1 level, below 255 up to
+//     W - 0.3 and 255 above W, C1 at K (the 8 pixels after K gain within 2 levels of the 8 before); strength 0 identical to the clamp everywhere.
+//   ext.tonemap.ui: ext.postaa's frame with ACES (and with the clamp) and WorldSceneDone: the overlay drawn after it inside World
+//     and the UI drawn after World (x >= 64) identical to the frame without the HDR target (0 px).
+void SelfTest::TestTonemap(IRemasterD3D11Ext* ext)
+{
+	char buf[768];
+	const RemasterWorldSettings off = { sizeof(RemasterWorldSettings), REMASTER_WORLD_TARGET_BACKBUFFER, REMASTER_TONEMAP_NEUTRAL, 1.0f, REMASTER_WORLD_RESOLVE_AUTO };
+	RemasterWorldSettings hdrNeutral = off;
+	hdrNeutral.target = REMASTER_WORLD_TARGET_HDR;
+	RemasterWorldSettings clamp = hdrNeutral;
+	clamp.tonemap = REMASTER_TONEMAP_CLAMP;
+	RemasterWorldSettings aces = hdrNeutral;
+	aces.tonemap = REMASTER_TONEMAP_ACES;
+	const RemasterHdrSettings hdrDefault = { sizeof(RemasterHdrSettings), 1.0f, 0.85f, 2.5f };
+	{
+		const float nan = std::numeric_limits<float>::quiet_NaN();
+		int accepted = 0;
+		RemasterHdrSettings bad = hdrDefault;
+		bad.size = 8;
+		accepted += ext->SetHdrSettings(&bad) ? 1 : 0;
+		bad = hdrDefault;
+		bad.tonemapStrength = 1.5f;
+		accepted += ext->SetHdrSettings(&bad) ? 1 : 0;
+		bad = hdrDefault;
+		bad.tonemapStrength = nan;
+		accepted += ext->SetHdrSettings(&bad) ? 1 : 0;
+		bad = hdrDefault;
+		bad.knee = 0.3f;
+		accepted += ext->SetHdrSettings(&bad) ? 1 : 0;
+		bad = hdrDefault;
+		bad.whitePoint = 1.0f;
+		accepted += ext->SetHdrSettings(&bad) ? 1 : 0;
+		bad = hdrDefault;
+		bad.bloom = 1;
+		accepted += ext->SetHdrSettings(&bad) ? 1 : 0;
+		bad = hdrDefault;
+		bad.reserved[2] = 7;
+		accepted += ext->SetHdrSettings(&bad) ? 1 : 0;
+		RemasterWorldSettings wrong = aces;
+		wrong.target = REMASTER_WORLD_TARGET_LDR;
+		accepted += ext->SetWorldSettings(&wrong) ? 1 : 0;
+		wrong = hdrNeutral;
+		wrong.renderScale = 2.0f;
+		wrong.lodBias = -1.0f;
+		accepted += ext->SetWorldSettings(&wrong) ? 1 : 0;
+		wrong.tonemap = REMASTER_TONEMAP_COUNT;
+		accepted += ext->SetWorldSettings(&wrong) ? 1 : 0;
+		const BOOL goodOk = ext->SetHdrSettings(&hdrDefault);
+		ext->SetWorldSettings(&off);
+		if (accepted || !goodOk)
+			m_report.Fail("ext.hdr.settings", std::to_string(accepted) + " of 10 wrong settings accepted" + (goodOk ? "" : "; the defaults refused"));
+		else
+			m_report.Line("ext.hdr.settings", "wrong size, strength 1.5 and NaN, knee 0.3, white point 1, a bloom, a reserved value, a curve with the LDR target, "
+				"HDR with a render scale and no curve and an unknown tonemap refused; the defaults accepted");
+	}
+
+	IDirect3DSurface8* bb = nullptr;
+	D3DSURFACE_DESC bd = {};
+	if (SUCCEEDED(m_dev->GetBackBuffer(0, D3DBACKBUFFER_TYPE_MONO, &bb)))
+	{
+		bb->GetDesc(&bd);
+		bb->Release();
+	}
+	const bool msaa = bd.MultiSampleType >= D3DMULTISAMPLE_2_SAMPLES;
+	const int samples = msaa ? (int)bd.MultiSampleType : 1;
+	std::string error;
+	const std::vector<RECT> none;
+	{
+		std::vector<DWORD> plain, done;
+		bool ok = DrawPostScene(m_dev, ext, REMASTER_POST_AA_OFF, false, plain, error, &hdrNeutral);
+		ok = ok && DrawPostScene(m_dev, ext, REMASTER_POST_AA_OFF, true, done, error, &hdrNeutral);
+		if (!ok)
+		{
+			m_report.Fail("ext.tonemap.off", error);
+			return;
+		}
+		DWORD m = 0;
+		const size_t n = CountDiff(plain, done, 128, none, m);
+		snprintf(buf, sizeof(buf), "%s (%d sample(s): the HDR target with the neutral tonemap, WorldSceneDone against none: %u px differ, max %lu)",
+			n == 0 ? "identical" : "DIFFERENT", samples, (unsigned)n, (unsigned long)m);
+		if (n == 0)
+			m_report.Line("ext.tonemap.off", buf);
+		else
+			m_report.Fail("ext.tonemap.off", buf);
+	}
+	{
+		std::vector<DWORD> rc, ra, r0;
+		RemasterHdrSettings zero = hdrDefault;
+		zero.tonemapStrength = 0.0f;
+		bool ok = DrawRampScene(m_dev, ext, clamp, hdrDefault, rc, error);
+		ok = ok && DrawRampScene(m_dev, ext, aces, hdrDefault, ra, error);
+		ok = ok && DrawRampScene(m_dev, ext, aces, zero, r0, error);
+		if (!ok)
+		{
+			m_report.Fail("ext.tonemap.aces", error);
+			return;
+		}
+		const double k = 0.85, w = 2.5;
+		const int kLevel = (int)floor(k * 255.0);	// 216
+		size_t belowKDiff = 0, nonMono = 0, bigSteps = 0, whiteEarly = 0, notWhiteLate = 0, notGrey = 0;
+		int prevLast = -1, kIndex = -1;
+		std::vector<int> seq;	// the ramp's output (red) in order of the input
+		for (int r = 0; r < 6; ++r)
+		{
+			const int y = r * 4 + 2;
+			for (int x = 0; x < 128; ++x)
+			{
+				const DWORD c = rc[(size_t)y * 128 + x], a = ra[(size_t)y * 128 + x];
+				const int cl = (int)(c & 0xFF), av = (int)(a & 0xFF);
+				if (((a >> 16) & 0xFF) != (a & 0xFF) || ((a >> 8) & 0xFF) != (a & 0xFF))
+					++notGrey;
+				if (cl < kLevel && a != c)
+					++belowKDiff;
+				const double v = 0.5 + 0.5 * r + 0.5 * (x + 0.5) / 128.0;	// the input, within the vertex colours' 8-bit rounding
+				if (v < w - 0.3 && av >= 255)
+					++whiteEarly;
+				if (v > w + 0.03 && av != 255)
+					++notWhiteLate;
+				if (kIndex < 0 && cl >= kLevel)
+					kIndex = (int)seq.size();
+				if (x > 0)
+				{
+					const int prev = seq.back();
+					nonMono += av < prev ? 1 : 0;
+					bigSteps += av - prev > 1 ? 1 : 0;
+				}
+				else if (prevLast >= 0 && av < prevLast - 1)
+				{
+					++nonMono;	// across rows the vertex colours' rounding allows one level
+				}
+				seq.push_back(av);
+			}
+			prevLast = seq.back();
+		}
+		int gainBefore = 0, gainAfter = 0;
+		if (kIndex >= 8 && kIndex + 8 < (int)seq.size())
+		{
+			gainBefore = seq[kIndex] - seq[kIndex - 8];
+			gainAfter = seq[kIndex + 8] - seq[kIndex];
+		}
+		DWORD m0 = 0;
+		const size_t zeroDiff = CountDiff(rc, r0, 128, none, m0);
+		const bool c1 = kIndex >= 8 && gainAfter >= gainBefore - 2 && gainAfter > 0;
+		const bool pass = belowKDiff == 0 && nonMono == 0 && bigSteps == 0 && whiteEarly == 0 && notWhiteLate == 0 && notGrey == 0 && c1 && zeroDiff == 0;
+		snprintf(buf, sizeof(buf), "%s (%d sample(s); ramp 0.5..3.5, K 0.85, W 2.5: below K %u px differ from the clamp; along the ramp %u decreases, %u steps "
+			"above 1 level, %u px white below W - 0.3, %u not white above W, %u not grey; at K (%d) 8 px gain %d before, %d after; at 1.0 %d, 1.5 %d, 2.0 %d; "
+			"strength 0 against the clamp %u px)", pass ? "pass" : "FAIL", samples, (unsigned)belowKDiff, (unsigned)nonMono, (unsigned)bigSteps,
+			(unsigned)whiteEarly, (unsigned)notWhiteLate, (unsigned)notGrey, kIndex >= 0 && kIndex < (int)seq.size() ? seq[kIndex] : -1, gainBefore, gainAfter,
+			seq.size() > 127 ? seq[127] : -1, seq.size() > 255 ? seq[255] : -1, seq.size() > 383 ? seq[383] : -1, (unsigned)zeroDiff);
+		if (pass)
+			m_report.Line("ext.tonemap.aces", buf);
+		else
+			m_report.Fail("ext.tonemap.aces", buf);
+	}
+	{
+		std::vector<DWORD> plain, withAces, withClamp, fallback;
+		bool ok = DrawPostScene(m_dev, ext, REMASTER_POST_AA_OFF, true, plain, error);
+		ok = ok && ext->SetHdrSettings(&hdrDefault);
+		ok = ok && DrawPostScene(m_dev, ext, REMASTER_POST_AA_OFF, true, withAces, error, &aces);
+		ok = ok && DrawPostScene(m_dev, ext, REMASTER_POST_AA_OFF, true, withClamp, error, &clamp);
+		ok = ok && DrawPostScene(m_dev, ext, REMASTER_POST_AA_OFF, false, fallback, error, &aces);
+		if (!ok)
+		{
+			m_report.Fail("ext.tonemap.ui", error.empty() ? std::string("SetHdrSettings refused") : error);
+			return;
+		}
+		const std::vector<RECT> world = { { 0, 0, 64, 64 } };
+		DWORD mA, mC, mSA, mF;
+		const size_t uiA = CountDiff(plain, withAces, 128, world, mA), uiC = CountDiff(plain, withClamp, 128, world, mC);
+		const size_t sceneA = CountDiff(plain, withAces, 128, none, mSA), overlayF = CountDiff(plain, fallback, 128, world, mF);
+		const bool pass = uiA == 0 && uiC == 0;
+		snprintf(buf, sizeof(buf), "%s (%d sample(s): the overlay after WorldSceneDone and the UI after World (x >= 64) differ from the frame without the HDR "
+			"target by %u px with ACES, %u px with the clamp; the scene %u px changed by ACES (max %lu); without WorldSceneDone (World's end) the overlay %u px)",
+			pass ? "pass" : "FAIL", samples, (unsigned)uiA, (unsigned)uiC, (unsigned)sceneA, (unsigned long)mSA, (unsigned)overlayF);
+		if (pass)
+			m_report.Line("ext.tonemap.ui", buf);
+		else
+			m_report.Fail("ext.tonemap.ui", buf);
 	}
 }
 

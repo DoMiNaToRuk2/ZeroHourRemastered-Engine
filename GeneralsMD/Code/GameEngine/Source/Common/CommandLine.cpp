@@ -1550,6 +1550,50 @@ Int parseRemasterRenderScaleSharpen(char *args[], int num)
 	return 2;
 }
 
+// 0 Hour Remastered (F3 chunk 2): -remasterTonemap off|neutral|clamp|aces|acesfull|hue overrides Options.ini RemasterTonemap:
+// the native renderer draws the world into its HDR target and writes it back through the tone curve where the 3D scene is
+// complete, before any UI (clamp, acesfull and hue are testing aids). Client only; on DX8 and after the automatic fallback it
+// is off.
+Int parseRemasterTonemap(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterTonemapSwitch = args[1];
+	}
+	return 2;
+}
+
+// 0 Hour Remastered (F3 chunk 2): -remasterTonemapStrength <0..1> overrides Options.ini RemasterTonemapStrength. Client only.
+Int parseRemasterTonemapStrength(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterTonemapStrengthSwitch = args[1];
+	}
+	return 2;
+}
+
+// 0 Hour Remastered: testing aid (F3 chunk 2): -remasterTonemapKnee <K> sets the curve's knee (0.5..0.99, default 0.85). Client only.
+Int parseRemasterTonemapKnee(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterTonemapKnee = args[1];
+	}
+	return 2;
+}
+
+// 0 Hour Remastered: testing aid (F3 chunk 2): -remasterTonemapWhite <W> sets the curve's white point (above 1 up to 64, default
+// 2.5). Client only.
+Int parseRemasterTonemapWhite(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterTonemapWhite = args[1];
+	}
+	return 2;
+}
+
 //=============================================================================
 // 0 Hour Remastered: testing aid (W3): -remasterExposure <f> multiplies the world's colour when a separate world target is
 // written to the back buffer (default 1). Client only.
@@ -1895,6 +1939,10 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterRenderScale", parseRemasterRenderScale },
 	{ "-remasterRenderScaleLodBias", parseRemasterRenderScaleLodBias },
 	{ "-remasterRenderScaleSharpen", parseRemasterRenderScaleSharpen },
+	{ "-remasterTonemap", parseRemasterTonemap },
+	{ "-remasterTonemapStrength", parseRemasterTonemapStrength },
+	{ "-remasterTonemapKnee", parseRemasterTonemapKnee },
+	{ "-remasterTonemapWhite", parseRemasterTonemapWhite },
 	{ "-showLowFPS", parseRemasterShowLowFPS },
 	{ "-remasterVSync", parseRemasterVSync },
 

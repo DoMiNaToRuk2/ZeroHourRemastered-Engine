@@ -1010,6 +1010,44 @@ Int OptionPreferences::getRemasterPostAA()
 	return 0;
 }
 
+// 0 Hour Remastered (F3 chunk 2): RemasterTonemap = Off (default) or ACES. Anything else means Off.
+Int OptionPreferences::getRemasterTonemap()
+{
+	OptionPreferences::const_iterator it = find("RemasterTonemap");
+	if (it == end())
+		return 0;
+
+	AsciiString value = it->second;
+	value.trim();
+	if (value.compareNoCase("aces") == 0) {
+		return 1;
+	}
+	return 0;
+}
+
+// 0 Hour Remastered (F3 chunk 2): RemasterTonemapStrength = 0..1 (default 1): the plain clamp (0) blended with the curve (1).
+// A value that is not a number means 1, below 0 means 0, above 1 means 1.
+Real OptionPreferences::getRemasterTonemapStrength()
+{
+	OptionPreferences::const_iterator it = find("RemasterTonemapStrength");
+	if (it == end())
+		return 1.0f;
+
+	AsciiString value = it->second;
+	value.trim();
+	if (value.isEmpty())
+		return 1.0f;
+	char* endp = nullptr;
+	const double v = strtod(value.str(), &endp);
+	if (endp == value.str() || !(v == v))
+		return 1.0f;
+	if (v < 0.0)
+		return 0.0f;
+	if (v > 1.0)
+		return 1.0f;
+	return (Real)v;
+}
+
 // 0 Hour Remastered (W4/F2): RemasterRenderScale = 1.0 (default, off) .. 2.0: the native DX11 renderer draws the world's 3D
 // scene at that multiple of the window size and downsamples it before the UI (supersampling). A value below 1 or one that
 // is not a number means 1.0, above 2 means 2.0.

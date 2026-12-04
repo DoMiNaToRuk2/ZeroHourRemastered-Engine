@@ -661,6 +661,13 @@ public:
 	AsciiString m_remasterRenderScaleSwitch;	///< -remasterRenderScale <s>: overrides RemasterRenderScale (empty = the Options.ini value)
 	AsciiString m_remasterRenderScaleLodBias;	///< -remasterRenderScaleLodBias <b>: testing aid (W4), the mip LOD bias of the scaled world (empty = -log2(scale))
 	AsciiString m_remasterRenderScaleSharpen;	///< -remasterRenderScaleSharpen <x>: testing aid (F2), the downsample's sharpen 0..1 (empty = min(0.3, 0.4 x (2 - scale)))
+	// F3 chunk 2 (tone mapping; after the last remaster member, G56)
+	Int m_remasterTonemap;	///< Options.ini RemasterTonemap = Off (default) / ACES (0 / 1): the native renderer draws the world into the HDR target and writes it back through the tone curve where the 3D scene is complete, before any UI (F3; needs the native renderer's extension version 9)
+	AsciiString m_remasterTonemapSwitch;	///< -remasterTonemap <off|neutral|clamp|aces|acesfull|hue>: overrides RemasterTonemap (clamp, acesfull and hue are testing aids; empty = the Options.ini value)
+	Real m_remasterTonemapStrength;	///< Options.ini RemasterTonemapStrength = 0..1 (default 1): the plain clamp (0) blended with the curve (1)
+	AsciiString m_remasterTonemapStrengthSwitch;	///< -remasterTonemapStrength <0..1>: overrides RemasterTonemapStrength (empty = the Options.ini value)
+	AsciiString m_remasterTonemapKnee;	///< -remasterTonemapKnee <0.5..0.99>: testing aid (F3), the curve's knee K (empty = 0.85)
+	AsciiString m_remasterTonemapWhite;	///< -remasterTonemapWhite <W>: testing aid (F3), the curve's white point, above 1 up to 64 (empty = 2.5)
 
 	// the trailing '\' is included!
   const AsciiString &getPath_UserData() const { return m_userDataDir; }
