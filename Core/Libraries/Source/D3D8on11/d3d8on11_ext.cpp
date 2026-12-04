@@ -64,6 +64,7 @@ ID3D11DeviceContext* NativeDevice8::GetContext()
 
 void NativeDevice8::MarkPass(RemasterPass pass, BOOL begin)
 {
+	MsaaRunClose();	// G64 chunk 3: a merged run never crosses a pass marker (the Opaque multiply after the terrain overlaps it)
 	bool accepted;
 	{
 		ProfileScope prof(m_profile, PROF_PASS_MARK);
@@ -190,6 +191,7 @@ BOOL NativeDevice8::SetPostSettings(const RemasterPostSettings* settings)
 
 BOOL NativeDevice8::BeginNativeDraw()
 {
+	MsaaRunClose();	// G64 chunk 3
 	if (m_nativeDrawActive)
 	{
 		LogOnce("nativedraw.nested", "BeginNativeDraw inside another BeginNativeDraw is refused");

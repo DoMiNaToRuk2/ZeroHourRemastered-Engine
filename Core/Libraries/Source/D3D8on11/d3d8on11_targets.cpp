@@ -352,6 +352,7 @@ ID3D11DepthStencilView* NativeDevice8::SubstituteDepth(Surface8* depth, UINT wid
 
 void NativeDevice8::BindTargets()
 {
+	MsaaRunClose();	// G64 chunk 3
 	if (m_phEnabled && m_context)
 		PixelHistoryEvent(m_worldActive ? "BindTargets (World open)" : "BindTargets");	// testing aid -d3d11PixelHistory
 	Surface8* rt = m_renderTarget;
@@ -523,6 +524,7 @@ HRESULT NativeDevice8::GetDepthStencilSurface(IDirect3DSurface8** ppZStencilSurf
 
 HRESULT NativeDevice8::Clear(DWORD Count, CONST D3DRECT* pRects, DWORD Flags, D3DCOLOR Color, float Z, DWORD Stencil)
 {
+	MsaaRunClose();	// G64 chunk 3
 	ProfileScope prof(m_profile, PROF_TARGETS);
 	TraceCall(M_Dev_Clear);
 	if (m_lost)
@@ -918,6 +920,7 @@ static HRESULT CopyBitsRect(const D3DSURFACE_DESC& sd, const unsigned char* srcB
 
 HRESULT NativeDevice8::CopyRectsImpl(Surface8* src, CONST RECT* rects, UINT count, Surface8* dst, CONST POINT* points)
 {
+	MsaaRunClose();	// G64 chunk 3: a read or write of the world target sees the run finished
 	const D3DSURFACE_DESC& sd = src->Desc();
 	const D3DSURFACE_DESC& dd = dst->Desc();
 	if (sd.Format != dd.Format)
@@ -1109,6 +1112,7 @@ HRESULT NativeDevice8::UpdateTexture(IDirect3DBaseTexture8* pSourceTexture, IDir
 
 HRESULT NativeDevice8::GetFrontBuffer(IDirect3DSurface8* pDestSurface)
 {
+	MsaaRunClose();	// G64 chunk 3
 	ProfileScope prof(m_profile, PROF_TARGETS);
 	TraceCall(M_Dev_GetFrontBuffer);
 	Surface8* dst = static_cast<Surface8*>(pDestSurface);
@@ -1184,6 +1188,7 @@ HRESULT NativeDevice8::GetFrontBuffer(IDirect3DSurface8* pDestSurface)
 
 HRESULT NativeDevice8::LockGpuSurface(Surface8* s, std::vector<unsigned char>& bits, D3DLOCKED_RECT* locked, const RECT* rect, DWORD flags, int& locks, DWORD& lockFlags)
 {
+	MsaaRunClose();	// G64 chunk 3
 	ProfileScope prof(m_profile, PROF_TARGETS);
 	const bool lockableBackBuffer = s == m_backBuffer && (m_pp.Flags & D3DPRESENTFLAG_LOCKABLE_BACKBUFFER) != 0;
 	if (locks > 0 || (!s->Lockable() && !lockableBackBuffer) || s->Samples() > 1 || s->IsDepth())
@@ -1214,6 +1219,7 @@ HRESULT NativeDevice8::LockGpuSurface(Surface8* s, std::vector<unsigned char>& b
 
 HRESULT NativeDevice8::UnlockGpuSurface(Surface8* s, std::vector<unsigned char>& bits, int& locks, DWORD lockFlags)
 {
+	MsaaRunClose();	// G64 chunk 3
 	ProfileScope prof(m_profile, PROF_TARGETS);
 	if (locks <= 0)
 		return D3DERR_INVALIDCALL;

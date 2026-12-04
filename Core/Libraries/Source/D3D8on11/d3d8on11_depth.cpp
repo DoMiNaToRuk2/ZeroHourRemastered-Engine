@@ -125,6 +125,7 @@ BOOL NativeDevice8::GetSceneDepth(RemasterSceneDepth* depth)
 
 BOOL NativeDevice8::SetDebugView(UINT view)
 {
+	MsaaRunClose();	// G64 chunk 3
 	static const char* const names[REMASTER_DEBUG_VIEW_COUNT] = { "off", "depth", "hdr" };
 	if (view >= (UINT)REMASTER_DEBUG_VIEW_COUNT)
 	{

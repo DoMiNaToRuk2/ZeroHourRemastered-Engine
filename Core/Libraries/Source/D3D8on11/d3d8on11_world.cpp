@@ -43,6 +43,8 @@
 #include "worldtarget_msaablend_ps.h"
 #include "worldtarget_msaacover_ps.h"
 #include "worldtarget_msaaaverage_ps.h"
+#include "worldtarget_msaacovercount_ps.h"
+#include "worldtarget_msaaoverlap_ps.h"
 #include "renderscale_down_ps.h"
 #include "renderscale_up_ps.h"
 #include "renderscale_up_ms_ps.h"
@@ -98,6 +100,21 @@ int MsaaBlendOverride()
 	return -3;
 }
 
+/// G64 chunk 3: -d3d11MsaaMerge on|off (testing aid; default on): 1 on, 0 off, -2 not given, -3 not understood.
+int MsaaMergeOverride()
+{
+	const char* cl = GetCommandLineA();
+	const char* k = cl ? strstr(cl, "-d3d11MsaaMerge ") : nullptr;
+	if (!k)
+		return -2;
+	k += 16;
+	if (_strnicmp(k, "on", 2) == 0 && (k[2] == 0 || k[2] == ' ' || k[2] == '"'))
+		return 1;
+	if (_strnicmp(k, "off", 3) == 0 && (k[3] == 0 || k[3] == ' ' || k[3] == '"'))
+		return 0;
+	return -3;
+}
+
 } // namespace
 
 // ---------------------------------------------------------------------------------------------------
@@ -135,6 +152,21 @@ BOOL NativeDevice8::SetWorldSettings(const RemasterWorldSettings* settings)
 		else if (m_msaaBlendOverride == -3)
 			Log("D3D8on11: -d3d11MsaaBlend not understood (auto, pixel, sample or all); ignored");
 	}
+	if (m_msaaMerge == -1)
+	{
+		// G64 chunk 3 (testing aids, read once): merging the Terrain pass's fix-ups (default on), and the overlap count
+		const int merge = MsaaMergeOverride();
+		m_msaaMerge = merge == 0 ? 0 : 1;
+		if (merge >= 0)
+			Log("D3D8on11: -d3d11MsaaMerge %s (testing aid): the Terrain pass's MSAA blend fix-ups are %s", merge ? "on" : "off", merge ? "merged into runs" : "drawn one by one");
+		else if (merge == -3)
+			Log("D3D8on11: -d3d11MsaaMerge not understood (on or off); ignored");
+		const char* cl = GetCommandLineA();
+		m_msaaOverlapCheck = cl && strstr(cl, "-d3d11MsaaOverlap") != nullptr;
+		if (m_msaaOverlapCheck)
+			Log("D3D8on11: -d3d11MsaaOverlap (testing aid): every merged run of MSAA blend fix-ups counts the samples two of its draws wrote (reads back and waits)");
+	}
+	MsaaRunClose();	// G64 chunk 3: the blend mode or the target may change
 	if (settings->target != m_worldSettings.target || settings->tonemap != m_worldSettings.tonemap || settings->exposure != m_worldSettings.exposure
 		|| settings->resolve != m_worldSettings.resolve || renderScale != m_worldSettings.renderScale || lodBias != m_worldSettings.lodBias
 		|| sharpen != m_worldSettings.sharpen || settings->msaaBlend != m_worldSettings.msaaBlend)
@@ -355,6 +387,20 @@ bool NativeDevice8::EnsureWorldObjects()
 					if (SUCCEEDED(hr))
 						hr = m_device->CreateShaderResourceView(m_msaaValid, nullptr, &m_msaaValidSRV);
 					m_msaaStampId = 0;	// new stamps: cleared before the first fix-up
+					// G64 chunk 3: one immutable constant buffer per ID (id, sample count, id, id), so a fix-up binds its ID
+					// instead of writing it (no Map per fix-up)
+					for (UINT id = 1; id < 256 && SUCCEEDED(hr); ++id)
+					{
+						const UINT c[4] = { id, td.SampleDesc.Count, id, id };
+						D3D11_BUFFER_DESC bd = {};
+						bd.ByteWidth = sizeof(c);
+						bd.Usage = D3D11_USAGE_IMMUTABLE;
+						bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+						D3D11_SUBRESOURCE_DATA init = { c, 0, 0 };
+						what = "MSAA blend ID constants";
+						hr = m_device->CreateBuffer(&bd, &init, &m_msaaIdConstants[id]);
+					}
+					m_msaaIdsReady = SUCCEEDED(hr);
 				}
 				if (SUCCEEDED(hr) && !m_msaaBlendPS)
 				{
@@ -474,6 +520,7 @@ void NativeDevice8::WorldBlit(ID3D11ShaderResourceView* src, ID3D11RenderTargetV
 
 void NativeDevice8::BeginWorldTarget()
 {
+	MsaaRunClose();	// G64 chunk 3 (none is open outside World)
 	if (m_worldActive)
 		return;
 	if (m_renderTarget != m_backBuffer)
@@ -540,6 +587,7 @@ void NativeDevice8::BeginWorldTarget()
 
 void NativeDevice8::EndWorldTarget(const char* why)
 {
+	MsaaRunClose();	// G64 chunk 3: the run's passes 2 and 3 before the world is written back
 	m_worldActive = false;
 	if (why)
 	{
@@ -587,7 +635,7 @@ void NativeDevice8::EndWorldTarget(const char* why)
 bool NativeDevice8::WorldMsaaBlendWanted(bool blend, DWORD src, DWORD dst, DWORD op, bool stencilTest, bool depthWrites, bool stencilWrites, bool points)
 {
 	if (!blend || m_targetRTV != m_worldRTV || m_worldFormat != DXGI_FORMAT_R16G16B16A16_FLOAT || m_sampleCount <= 1 || !m_worldAverageRTV || !m_msaaBlendPS
-		|| !m_msaaCoverPS || !m_msaaAveragePS || !m_msaaCoverSRV || !m_msaaValidSRV || !m_msaaStampConstants || !m_msaaStatesReady)
+		|| !m_msaaCoverPS || !m_msaaAveragePS || !m_msaaCoverSRV || !m_msaaValidSRV || !m_msaaStampConstants || !m_msaaStatesReady || !m_msaaIdsReady)
 		return false;
 	UINT mode = m_worldSettings.msaaBlend;
 	if (mode == REMASTER_WORLD_MSAA_BLEND_AUTO && m_msaaBlendOverride >= 0)
@@ -619,10 +667,14 @@ void NativeDevice8::WorldMsaaBlendAfterDraw(bool indexed, UINT count, UINT start
 {
 	// G64 chunk 2 (docs\DX11_DESIGN.md section 0.60): the input, vertex and geometry shaders, viewport and rasteriser stay the
 	// draw's in all three passes, so each costs about the draw's own area (shaders/worldtarget.hlsl).
+	// G64 chunk 3 (section 0.61): inside the Terrain pass only pass 1 runs here; the draw joins the open run or opens one,
+	// whose passes 2 and 3 run once when it is closed (MsaaRunFlush).
+	const bool merge = MsaaMergeHere();
 	// This fix-up's ID; the stamps are cleared when the IDs wrap (and at World begin, when made), so an ID is unique among
-	// the stamps since their last clear.
+	// the stamps since their last clear. A run is never open here with ID 255 (MsaaRunBeforeDraw closed it).
 	if (m_msaaStampId == 0 || m_msaaStampId >= 255)
 	{
+		MsaaRunClose();
 		const float zero[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 		m_context->ClearRenderTargetView(m_msaaCoverRTV, zero);
 		m_context->ClearRenderTargetView(m_msaaValidRTV, zero);
@@ -630,51 +682,73 @@ void NativeDevice8::WorldMsaaBlendAfterDraw(bool indexed, UINT count, UINT start
 		++m_msaaStampClears;
 	}
 	const UINT id = ++m_msaaStampId;
-	D3D11_MAPPED_SUBRESOURCE mapped;
-	if (FAILED(m_context->Map(m_msaaStampConstants, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
-	{
-		LogOnce("world.msaablend.map", "world target: the MSAA blend fix-up's constants could not be written; that draw stays per sample");
-		return;
-	}
-	const UINT stamp[4] = { id, m_sampleCount, 0, 0 };
-	memcpy(mapped.pData, stamp, sizeof(stamp));
-	m_context->Unmap(m_msaaStampConstants, 0);
-	m_context->PSSetConstantBuffers(5, 1, &m_msaaStampConstants);
+	m_context->PSSetConstantBuffers(5, 1, &m_msaaIdConstants[id]);	// (id, samples, id, id)
 	// 1. The ID into every sample the draw covers and passes (its depth/stencil state and reference; it writes neither).
-	m_context->OMSetRenderTargets(1, &m_msaaCoverRTV, m_targetDSV);
-	m_context->OMSetBlendState(m_msaaBlendStates[0x1], nullptr, m_bound.sampleMask);
-	m_context->PSSetShader(m_msaaCoverPS, nullptr, 0);
+	if (merge && m_msaaOverlapCheck && EnsureMsaaOverlapObjects())
+	{
+		// testing aid: and 1/255 more into the run's per-sample write count
+		if (!m_msaaRun.open)
+		{
+			const float zero[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+			m_context->ClearRenderTargetView(m_msaaCountRTV, zero);
+		}
+		ID3D11RenderTargetView* targets[2] = { m_msaaCoverRTV, m_msaaCountRTV };
+		m_context->OMSetRenderTargets(2, targets, m_targetDSV);
+		m_context->OMSetBlendState(m_msaaCountBlend, nullptr, m_bound.sampleMask);
+		m_context->PSSetShader(m_msaaCoverCountPS, nullptr, 0);
+	}
+	else
+	{
+		m_context->OMSetRenderTargets(1, &m_msaaCoverRTV, m_targetDSV);
+		m_context->OMSetBlendState(m_msaaBlendStates[0x1], nullptr, m_bound.sampleMask);
+		m_context->PSSetShader(m_msaaCoverPS, nullptr, 0);
+	}
 	if (indexed)
 		m_context->DrawIndexed(count, start, baseVertex);
 	else
 		m_context->Draw(count, start);
-	// 2. Single sample, no depth buffer (the stamps hold the tests' result): where every stamp is the ID and the samples
-	//    differ, their average into the scratch and the ID into "valid".
-	ID3D11RenderTargetView* scratch[2] = { m_worldAverageRTV, m_msaaValidRTV };
-	m_context->OMSetRenderTargets(2, scratch, nullptr);
-	ID3D11ShaderResourceView* reads[2] = { m_msaaCoverSRV, m_worldSRV };
-	m_context->PSSetShaderResources(16, 2, reads);
-	m_context->OMSetBlendState(m_msaaBlendStates[0xF], nullptr, m_bound.sampleMask);
-	m_context->PSSetShader(m_msaaAveragePS, nullptr, 0);
-	if (indexed)
-		m_context->DrawIndexed(count, start, baseVertex);
+	if (merge)
+	{
+		if (!m_msaaRun.open)
+		{
+			m_msaaRun.open = true;
+			m_msaaRun.first = id;
+			m_msaaRun.writeMask = m_outMsaaWriteMask & 0xF;
+			m_msaaRun.viewport = m_bound.viewport;
+		}
+		m_msaaRun.last = id;
+		m_context->OMSetRenderTargets(1, &m_targetRTV, m_targetDSV);
+	}
 	else
-		m_context->Draw(count, start);
-	if (m_msaaAverageCheck)
-		MsaaAverageCheckAfterPass2();	// self-test only
-	// 3. Unblended into the world target with the draw's tests and write mask: the scratch where "valid" is the ID.
-	ID3D11ShaderResourceView* none[2] = {};
-	m_context->PSSetShaderResources(16, 2, none);	// the world target and the stamps, before they are bound as targets again
-	m_context->OMSetRenderTargets(1, &m_targetRTV, m_targetDSV);
-	ID3D11ShaderResourceView* results[2] = { m_worldAverageSRV, m_msaaValidSRV };
-	m_context->PSSetShaderResources(18, 2, results);
-	m_context->PSSetShader(m_msaaBlendPS, nullptr, 0);
-	m_context->OMSetBlendState(m_msaaBlendStates[m_outMsaaWriteMask & 0xF], nullptr, m_bound.sampleMask);
-	if (indexed)
-		m_context->DrawIndexed(count, start, baseVertex);
-	else
-		m_context->Draw(count, start);
-	m_context->PSSetShaderResources(18, 2, none);	// the scratch and "valid", before the next fix-up's pass 2 binds them as targets
+	{
+		// 2. Single sample, no depth buffer (the stamps hold the tests' result): where every stamp is the ID and the samples
+		//    differ, their average into the scratch and the ID into "valid".
+		ID3D11RenderTargetView* scratch[2] = { m_worldAverageRTV, m_msaaValidRTV };
+		m_context->OMSetRenderTargets(2, scratch, nullptr);
+		ID3D11ShaderResourceView* reads[2] = { m_msaaCoverSRV, m_worldSRV };
+		m_context->PSSetShaderResources(16, 2, reads);
+		m_context->OMSetBlendState(m_msaaBlendStates[0xF], nullptr, m_bound.sampleMask);
+		m_context->PSSetShader(m_msaaAveragePS, nullptr, 0);
+		if (indexed)
+			m_context->DrawIndexed(count, start, baseVertex);
+		else
+			m_context->Draw(count, start);
+		if (m_msaaAverageCheck)
+			MsaaAverageCheckAfterPass2(id, id);	// self-test only
+		// 3. Unblended into the world target with the draw's tests and write mask: the scratch where "valid" is the ID.
+		ID3D11ShaderResourceView* none[2] = {};
+		m_context->PSSetShaderResources(16, 2, none);	// the world target and the stamps, before they are bound as targets again
+		m_context->OMSetRenderTargets(1, &m_targetRTV, m_targetDSV);
+		ID3D11ShaderResourceView* results[2] = { m_worldAverageSRV, m_msaaValidSRV };
+		m_context->PSSetShaderResources(18, 2, results);
+		m_context->PSSetShader(m_msaaBlendPS, nullptr, 0);
+		m_context->OMSetBlendState(m_msaaBlendStates[m_outMsaaWriteMask & 0xF], nullptr, m_bound.sampleMask);
+		if (indexed)
+			m_context->DrawIndexed(count, start, baseVertex);
+		else
+			m_context->Draw(count, start);
+		m_context->PSSetShaderResources(18, 2, none);	// the scratch and "valid", before the next fix-up's pass 2 binds them as targets
+	}
 	m_context->PSSetShader(m_bound.ps, nullptr, 0);
 	m_context->OMSetBlendState(m_bound.blend, nullptr, m_bound.sampleMask);
 	++m_msaaBlendDraws;
@@ -687,9 +761,210 @@ void NativeDevice8::WorldMsaaBlendAfterDraw(bool indexed, UINT count, UINT start
 	}
 }
 
+bool NativeDevice8::MsaaMergeHere() const
+{
+	if (m_msaaMerge == 0 || m_phEnabled || m_passDepth <= 0 || !(m_passOpen & (1u << REMASTER_PASS_WORLD)))
+		return false;
+	return m_passStack[m_passDepth - 1] == (int)REMASTER_PASS_TERRAIN;
+}
+
+void NativeDevice8::MsaaRunBeforeDrawSlow(bool fan)
+{
+	// The draw joins the open run only as one more fix-up of the Terrain pass with the run's write mask and viewport, and
+	// while an ID is left (the stamps are never cleared inside a run). Any other draw closes the run first: the run's
+	// passes 2 and 3 must see the world target as its draws left it.
+	const bool joins = !fan && m_outMsaaBlend && m_bound.valid && MsaaMergeHere() && m_msaaStampId < 255 && m_targetRTV == m_worldRTV
+		&& (m_outMsaaWriteMask & 0xF) == m_msaaRun.writeMask && memcmp(&m_bound.viewport, &m_msaaRun.viewport, sizeof(D3D11_VIEWPORT)) == 0;
+	if (!joins)
+		MsaaRunFlush();
+}
+
+void NativeDevice8::MsaaRunFlush()
+{
+	// G64 chunk 3: passes 2 and 3 of the run, once, over the run's viewport (a full-screen triangle, no depth buffer: the
+	// stamps carry every draw's coverage and depth/stencil result). Exact against one pass 2/3 per draw while no two draws of
+	// the run share a sample (each pixel is then fully stamped by at most one draw and its samples are as that draw left
+	// them); the testing aid -d3d11MsaaOverlap counts the shared samples.
+	const MsaaRun run = m_msaaRun;
+	m_msaaRun.open = false;
+	if (!run.open || m_lost || !m_context || !m_worldAverageRTV || !m_worldRTV || !m_worldSRV || !m_msaaStampConstants || !m_worldVS)
+		return;
+	D3D11_MAPPED_SUBRESOURCE mapped;
+	if (FAILED(m_context->Map(m_msaaStampConstants, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
+	{
+		LogOnce("world.msaablend.map", "world target: the MSAA blend fix-up's constants could not be written; that run stays per sample");
+		return;
+	}
+	const UINT range[4] = { run.first, m_sampleCount, run.first, run.last };
+	memcpy(mapped.pData, range, sizeof(range));
+	m_context->Unmap(m_msaaStampConstants, 0);
+	m_context->PSSetConstantBuffers(5, 1, &m_msaaStampConstants);
+	m_context->IASetInputLayout(nullptr);
+	m_context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+	m_context->VSSetShader(m_worldVS, nullptr, 0);
+	m_context->GSSetShader(nullptr, nullptr, 0);
+	m_context->RSSetState(nullptr);
+	m_context->RSSetViewports(1, &run.viewport);
+	if (m_msaaOverlapCheck && m_msaaCountSRV)
+		MsaaOverlapCount(run.first, run.last);	// testing aid
+	// 2. Where every stamp is the same ID of the run and the samples differ: their average into the scratch, the ID into valid.
+	ID3D11RenderTargetView* scratch[2] = { m_worldAverageRTV, m_msaaValidRTV };
+	m_context->OMSetRenderTargets(2, scratch, nullptr);
+	ID3D11ShaderResourceView* reads[2] = { m_msaaCoverSRV, m_worldSRV };
+	m_context->PSSetShaderResources(16, 2, reads);
+	m_context->OMSetBlendState(m_msaaBlendStates[0xF], nullptr, 0xFFFFFFFF);
+	m_context->PSSetShader(m_msaaAveragePS, nullptr, 0);
+	m_context->Draw(3, 0);
+	if (m_msaaAverageCheck)
+		MsaaAverageCheckAfterPass2(run.first, run.last);	// self-test only
+	// 3. The scratch into every sample of the pixels valid marks with an ID of the run, with the draws' write mask.
+	ID3D11ShaderResourceView* none[2] = {};
+	m_context->PSSetShaderResources(16, 2, none);
+	m_context->OMSetRenderTargets(1, &m_worldRTV, nullptr);
+	ID3D11ShaderResourceView* results[2] = { m_worldAverageSRV, m_msaaValidSRV };
+	m_context->PSSetShaderResources(18, 2, results);
+	m_context->PSSetShader(m_msaaBlendPS, nullptr, 0);
+	m_context->OMSetBlendState(m_msaaBlendStates[run.writeMask], nullptr, 0xFFFFFFFF);
+	m_context->Draw(3, 0);
+	m_context->PSSetShaderResources(18, 2, none);
+	const unsigned long long draws = run.last - run.first + 1;
+	++m_msaaRuns;
+	m_msaaRunDraws += draws;
+	if (draws > m_msaaRunLongest)
+		m_msaaRunLongest = draws;
+	if (draws == 1)
+		++m_msaaRunSingles;
+	NotePassEvent("world-msaablend-run");
+	// What the D3D8 path bound (m_bound) goes back, so a draw call that closed the run draws with its own state.
+	if (m_bound.valid)
+	{
+		m_context->OMSetRenderTargets(1, &m_bound.rtv, m_bound.dsv);
+		m_context->RSSetViewports(1, &m_bound.viewport);
+		m_context->IASetInputLayout(m_bound.layout);
+		m_context->IASetPrimitiveTopology(m_bound.topology);
+		m_context->VSSetShader(m_bound.vs, nullptr, 0);
+		m_context->GSSetShader(m_bound.gs, nullptr, 0);
+		m_context->RSSetState(m_bound.raster);
+		m_context->PSSetShader(m_bound.ps, nullptr, 0);
+		m_context->OMSetBlendState(m_bound.blend, nullptr, m_bound.sampleMask);
+	}
+	else
+	{
+		m_context->OMSetRenderTargets(1, &m_targetRTV, m_targetDSV);
+	}
+}
+
+bool NativeDevice8::EnsureMsaaOverlapObjects()
+{
+	if (m_msaaCountRTV && m_msaaOverlapStaging)
+		return true;
+	if (!m_msaaCover || !m_worldAverage)
+		return false;
+	HRESULT hr = S_OK;
+	if (!m_msaaCoverCountPS)
+		hr = m_device->CreatePixelShader(g_worldtarget_msaacovercount_ps, sizeof(g_worldtarget_msaacovercount_ps), nullptr, &m_msaaCoverCountPS);
+	if (SUCCEEDED(hr) && !m_msaaOverlapPS)
+		hr = m_device->CreatePixelShader(g_worldtarget_msaaoverlap_ps, sizeof(g_worldtarget_msaaoverlap_ps), nullptr, &m_msaaOverlapPS);
+	if (SUCCEEDED(hr) && !m_msaaCountBlend)
+	{
+		D3D11_BLEND_DESC bd = {};
+		bd.IndependentBlendEnable = TRUE;
+		bd.RenderTarget[0].BlendEnable = FALSE;
+		bd.RenderTarget[0].RenderTargetWriteMask = 0x1;
+		D3D11_RENDER_TARGET_BLEND_DESC& c = bd.RenderTarget[1];
+		c.BlendEnable = TRUE;
+		c.SrcBlend = D3D11_BLEND_ONE;
+		c.DestBlend = D3D11_BLEND_ONE;
+		c.BlendOp = D3D11_BLEND_OP_ADD;
+		c.SrcBlendAlpha = D3D11_BLEND_ONE;
+		c.DestBlendAlpha = D3D11_BLEND_ONE;
+		c.BlendOpAlpha = D3D11_BLEND_OP_ADD;
+		c.RenderTargetWriteMask = 0x1;
+		hr = m_device->CreateBlendState(&bd, &m_msaaCountBlend);
+	}
+	D3D11_TEXTURE2D_DESC cd;
+	m_msaaCover->GetDesc(&cd);
+	cd.Format = DXGI_FORMAT_R8_UNORM;
+	if (SUCCEEDED(hr) && !m_msaaCount)
+		hr = m_device->CreateTexture2D(&cd, nullptr, &m_msaaCount);
+	if (SUCCEEDED(hr) && !m_msaaCountRTV)
+		hr = m_device->CreateRenderTargetView(m_msaaCount, nullptr, &m_msaaCountRTV);
+	if (SUCCEEDED(hr) && !m_msaaCountSRV)
+		hr = m_device->CreateShaderResourceView(m_msaaCount, nullptr, &m_msaaCountSRV);
+	cd.Format = DXGI_FORMAT_R8_UINT;
+	cd.SampleDesc.Count = 1;
+	cd.SampleDesc.Quality = 0;
+	cd.BindFlags = D3D11_BIND_RENDER_TARGET;
+	if (SUCCEEDED(hr) && !m_msaaOverlap)
+		hr = m_device->CreateTexture2D(&cd, nullptr, &m_msaaOverlap);
+	if (SUCCEEDED(hr) && !m_msaaOverlapRTV)
+		hr = m_device->CreateRenderTargetView(m_msaaOverlap, nullptr, &m_msaaOverlapRTV);
+	cd.BindFlags = 0;
+	cd.Usage = D3D11_USAGE_STAGING;
+	cd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+	if (SUCCEEDED(hr) && !m_msaaOverlapStaging)
+		hr = m_device->CreateTexture2D(&cd, nullptr, &m_msaaOverlapStaging);
+	if (FAILED(hr))
+	{
+		LogOnce("world.msaaoverlap.create", "world target: the -d3d11MsaaOverlap objects could not be created (hr 0x%08lX); not counted", (unsigned long)hr);
+		m_msaaOverlapCheck = false;
+		return false;
+	}
+	return true;
+}
+
+void NativeDevice8::MsaaOverlapCount(UINT first, UINT last)
+{
+	// Testing aid: per pixel of the run's viewport the samples whose pass-1 write count is 2 or more, read back (waits).
+	const float zero[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+	m_context->ClearRenderTargetView(m_msaaOverlapRTV, zero);
+	m_context->OMSetRenderTargets(1, &m_msaaOverlapRTV, nullptr);
+	m_context->PSSetShaderResources(20, 1, &m_msaaCountSRV);
+	m_context->OMSetBlendState(m_msaaBlendStates[0xF], nullptr, 0xFFFFFFFF);
+	m_context->PSSetShader(m_msaaOverlapPS, nullptr, 0);
+	m_context->Draw(3, 0);
+	ID3D11ShaderResourceView* none = nullptr;
+	m_context->PSSetShaderResources(20, 1, &none);
+	m_context->OMSetRenderTargets(0, nullptr, nullptr);
+	m_context->CopyResource(m_msaaOverlapStaging, m_msaaOverlap);
+	D3D11_MAPPED_SUBRESOURCE m;
+	if (FAILED(m_context->Map(m_msaaOverlapStaging, 0, D3D11_MAP_READ, 0, &m)))
+		return;
+	D3D11_TEXTURE2D_DESC d;
+	m_msaaOverlapStaging->GetDesc(&d);
+	unsigned long long pixels = 0, samples = 0;
+	for (UINT y = 0; y < d.Height; ++y)
+	{
+		const unsigned char* r = (const unsigned char*)m.pData + (size_t)y * m.RowPitch;
+		for (UINT x = 0; x < d.Width; ++x)
+		{
+			pixels += r[x] ? 1 : 0;
+			samples += r[x];
+		}
+	}
+	m_context->Unmap(m_msaaOverlapStaging, 0);
+	++m_msaaOverlapRuns;
+	if (samples)
+	{
+		++m_msaaOverlapBadRuns;
+		LogOnce("world.msaaoverlap.found", "world target: -d3d11MsaaOverlap: a merged run of MSAA blend fix-ups (IDs %u..%u) has %llu samples in %llu pixels written by "
+			"two of its draws (present %llu)", first, last, samples, pixels, m_presents);
+	}
+	m_msaaOverlapPixels += pixels;
+	m_msaaOverlapSamples += samples;
+	if (m_presents >= m_msaaOverlapNextLog)
+	{
+		// the totals so far, about once a minute at 60 FPS (a run that is killed never writes the release summary)
+		m_msaaOverlapNextLog = m_presents + 3600;
+		Log("D3D8on11: -d3d11MsaaOverlap at present %llu: %llu runs (%llu fix-ups, longest %llu, %llu of one) checked, %llu with shared samples (%llu samples "
+			"in %llu pixels)", m_presents, m_msaaOverlapRuns, m_msaaRunDraws, m_msaaRunLongest, m_msaaRunSingles, m_msaaOverlapBadRuns, m_msaaOverlapSamples,
+			m_msaaOverlapPixels);
+	}
+}
+
 // Self-test (rt_world.blendrule.average): pass 2's scratch against ResolveSubresource's FP16 average of the world target
 // (unchanged by pass 2), on the pixels "valid" marks with this fix-up's ID. Reads back and waits: testing only.
-void NativeDevice8::MsaaAverageCheckAfterPass2()
+void NativeDevice8::MsaaAverageCheckAfterPass2(UINT first, UINT last)
 {
 	D3D11_TEXTURE2D_DESC ad;
 	m_worldAverage->GetDesc(&ad);
@@ -727,7 +1002,7 @@ void NativeDevice8::MsaaAverageCheckAfterPass2()
 			const unsigned char* v = (const unsigned char*)m[2].pData + (size_t)y * m[2].RowPitch;
 			for (UINT x = 0; x < ad.Width; ++x)
 			{
-				if (v[x] != m_msaaStampId)
+				if (v[x] < first || v[x] > last)
 					continue;
 				int worst = 0;
 				for (int c = 0; c < 4; ++c)
@@ -767,6 +1042,16 @@ void NativeDevice8::ReleaseWorldColor()
 	SafeRelease(m_msaaValidRTV);
 	SafeRelease(m_msaaValid);
 	m_msaaStampId = 0;
+	m_msaaRun.open = false;	// G64 chunk 3: its targets are gone (a resize, device loss or new settings)
+	for (ID3D11Buffer*& b : m_msaaIdConstants)
+		SafeRelease(b);
+	m_msaaIdsReady = false;
+	SafeRelease(m_msaaCountSRV);	// testing aid -d3d11MsaaOverlap
+	SafeRelease(m_msaaCountRTV);
+	SafeRelease(m_msaaCount);
+	SafeRelease(m_msaaOverlapRTV);
+	SafeRelease(m_msaaOverlap);
+	SafeRelease(m_msaaOverlapStaging);
 	SafeRelease(m_msaaCheckResolved);	// self-test
 	for (ID3D11Texture2D*& t : m_msaaCheckStaging)
 		SafeRelease(t);
@@ -786,6 +1071,7 @@ void NativeDevice8::ReleaseWorldColor()
 
 void NativeDevice8::SyncBackBufferFromWorld()
 {
+	MsaaRunClose();	// G64 chunk 3: a read of the world (or a write into it after this) sees the run finished
 	if (!m_worldActive || m_lost || !m_context)
 		return;
 	if (m_worldScaled)
@@ -810,6 +1096,7 @@ void NativeDevice8::SyncBackBufferFromWorld()
 // was drawn into, exactly as the default draws and resolves its back buffer.
 ID3D11Texture2D* NativeDevice8::WorldTwinForRead()
 {
+	MsaaRunClose();	// G64 chunk 3
 	if (!m_worldActive || m_lost || !m_context || !WorldCopiesExactly(WORLD_BLIT_COPY, WorldAverages()))
 		return nullptr;
 	++m_worldBackBufferReads;
@@ -846,6 +1133,7 @@ void NativeDevice8::BeforeBackBufferWrite()
 
 void NativeDevice8::AfterBackBufferWrite(const RECT& rect)
 {
+	MsaaRunClose();	// G64 chunk 3
 	if (!m_worldActive || m_lost || !m_context)
 		return;
 	if (m_worldScaled)
@@ -891,6 +1179,9 @@ void NativeDevice8::ReleaseWorldTarget()
 	SafeRelease(m_msaaCoverPS);
 	SafeRelease(m_msaaAveragePS);	// G64 chunk 2
 	SafeRelease(m_msaaStampConstants);
+	SafeRelease(m_msaaCoverCountPS);	// G64 chunk 3, testing aid
+	SafeRelease(m_msaaOverlapPS);
+	SafeRelease(m_msaaCountBlend);
 	for (ID3D11BlendState*& b : m_msaaBlendStates)
 		SafeRelease(b);
 	m_msaaStatesReady = false;
@@ -925,6 +1216,12 @@ void NativeDevice8::LogWorldTargetSummary()
 			m_msaaBlendOverride >= 0 ? " (-d3d11MsaaBlend)" : "", m_msaaBlendDraws, m_msaaBlendSkipped, m_msaaStampClears);
 		Log("D3D8on11: world target: %s", buf);
 		TraceNote("device", "msaablend", buf);
+		snprintf(buf, sizeof(buf), "MSAA blend runs (G64 chunk 3, merging %s): %llu runs of the Terrain pass's fix-ups with one pass 2/3 each, %llu fix-ups in "
+			"them (longest %llu, %llu runs of one); overlap check %s: %llu runs checked, %llu with samples written by two of their draws (%llu samples in "
+			"%llu pixels)", m_msaaMerge == 0 ? "off (-d3d11MsaaMerge)" : "on", m_msaaRuns, m_msaaRunDraws, m_msaaRunLongest, m_msaaRunSingles,
+			m_msaaOverlapCheck ? "on (-d3d11MsaaOverlap)" : "off", m_msaaOverlapRuns, m_msaaOverlapBadRuns, m_msaaOverlapSamples, m_msaaOverlapPixels);
+		Log("D3D8on11: world target: %s", buf);
+		TraceNote("device", "msaarun", buf);
 	}
 	if (m_worldSettings.renderScale > 1.0f || m_worldScaledPasses)
 	{

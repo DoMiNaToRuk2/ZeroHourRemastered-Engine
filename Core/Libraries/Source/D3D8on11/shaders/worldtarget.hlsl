@@ -105,15 +105,21 @@ float4 ps_average_ms(float4 position : SV_Position) : SV_Target
 //   3. ps_msaablend, unblended into the world target with the draw's depth/stencil state and write mask: where valid holds
 //      the ID, the scratch's average into the covered samples; else discard (a pixel whose centre pass 2 missed, a gap or a
 //      T-junction in the mesh, stays per sample rather than taking stale scratch).
+// G64 chunk 3: passes 2 and 3 accept the IDs z..w (one ID for a single fix-up); for a merged run of the Terrain pass they
+// are drawn once over the run's viewport, without the draws' primitives or depth buffer.
+// G64 chunk 3 (section 0.61): consecutive fix-ups of the Terrain pass are merged into a run. Pass 1 still runs once per
+// draw with its own ID; one full-viewport pass 2 and pass 3 then cover the run's IDs first..last (z..w). A single fix-up is
+// a run of one (z = w = x) drawn with the draw's own primitives as in chunk 2.
 cbuffer MsaaStamp : register(b5)
 {
-	uint4 g_stamp;	// x: this fix-up's ID (1..255), y: the world target's sample count
+	uint4 g_stamp;	// x: this draw's ID (1..255, pass 1), y: the world target's sample count, z..w: the IDs passes 2 and 3 accept
 };
 
 Texture2DMS<uint> g_stamps : register(t16);	// pass 2
 Texture2DMS<float4> g_worldMS : register(t17);	// pass 2
 Texture2D<float4> g_scratch : register(t18);	// pass 3
 Texture2D<uint> g_valid : register(t19);	// pass 3
+Texture2DMS<float> g_overlapCount : register(t20);	// testing aid -d3d11MsaaOverlap: the run's pass-1 writes per sample
 
 uint ps_msaacover(float4 position : SV_Position) : SV_Target
 {
@@ -143,17 +149,12 @@ struct MsaaAverageOut
 MsaaAverageOut ps_msaaaverage(float4 position : SV_Position)
 {
 	const int2 p = int2(position.xy);
-	const uint id = g_stamp.x;
 	const uint n = g_stamp.y;
-	bool covered = true;
-	for (uint i = 0; i < n; ++i)
-	{
-		if (g_stamps.Load(p, i) != id)
-		{
-			covered = false;
-			break;
-		}
-	}
+	// every stamp the same ID of the accepted range (the draw that covered and passed every sample of the pixel)
+	const uint id = g_stamps.Load(p, 0);
+	bool covered = id >= g_stamp.z && id <= g_stamp.w;
+	for (uint i = 1; i < n && covered; ++i)
+		covered = g_stamps.Load(p, i) == id;
 	if (!covered)
 		discard;
 	const float4 first = g_worldMS.Load(p, 0);
@@ -180,7 +181,35 @@ MsaaAverageOut ps_msaaaverage(float4 position : SV_Position)
 float4 ps_msaablend(float4 position : SV_Position) : SV_Target
 {
 	const int3 p = int3(int2(position.xy), 0);
-	if (g_valid.Load(p) != g_stamp.x)
+	const uint v = g_valid.Load(p);
+	if (v < g_stamp.z || v > g_stamp.w)
 		discard;
 	return g_scratch.Load(p);
+}
+
+// Testing aid -d3d11MsaaOverlap (G64 chunk 3): pass 1 of a merged run also adds 1/255 to an R8_UNORM target of the world's
+// samples (additive blend), so a sample written by two draws of the run holds 2/255 or more.
+struct MsaaCoverCountOut
+{
+	uint stamp : SV_Target0;
+	float count : SV_Target1;
+};
+
+MsaaCoverCountOut ps_msaacover_count(float4 position : SV_Position)
+{
+	MsaaCoverCountOut o;
+	o.stamp = g_stamp.x;
+	o.count = 1.0 / 255.0;
+	return o;
+}
+
+// ... and at the run's end, full viewport into a single-sample R8_UINT target: per pixel the number of samples two or more
+// draws of the run wrote (0 everywhere proves the merge exact for that run: no two of its draws share a sample).
+uint ps_msaaoverlap(float4 position : SV_Position) : SV_Target
+{
+	const int2 p = int2(position.xy);
+	uint twice = 0;
+	for (uint i = 0; i < g_stamp.y; ++i)
+		twice += g_overlapCount.Load(p, i) > 1.5 / 255.0 ? 1 : 0;
+	return twice;
 }

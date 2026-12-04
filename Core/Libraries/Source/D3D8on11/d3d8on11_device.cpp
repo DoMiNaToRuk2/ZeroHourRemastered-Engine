@@ -838,6 +838,7 @@ void NativeDevice8::NoteDeviceLost(HRESULT hr, const char* where)
 	if (m_lost)
 		return;
 	m_lost = true;
+	m_msaaRun.open = false;	// G64 chunk 3: dropped (the frame is lost)
 	++m_deviceLosses;
 	m_coopCheckedPresent = ~0ull;	// W3b: after the loss the new device is asked again at the first TestCooperativeLevel
 	const HRESULT reason = m_device ? m_device->GetDeviceRemovedReason() : E_FAIL;
@@ -976,6 +977,7 @@ HRESULT NativeDevice8::CreateAdditionalSwapChain(D3DPRESENT_PARAMETERS* pPresent
 
 HRESULT NativeDevice8::Reset(D3DPRESENT_PARAMETERS* pPresentationParameters)
 {
+	MsaaRunClose();	// G64 chunk 3
 	TraceCall(M_Dev_Reset);
 	if (!pPresentationParameters)
 		return D3DERR_INVALIDCALL;
@@ -1630,6 +1632,7 @@ void NativeDevice8::ReleaseTexturePool()
 
 HRESULT NativeDevice8::Present(CONST RECT* pSourceRect, CONST RECT* pDestRect, HWND hDestWindowOverride, CONST RGNDATA* pDirtyRegion)
 {
+	MsaaRunClose();	// G64 chunk 3
 	TraceCall(M_Dev_Present);
 	NotePassFrame();	// W1: a present ends the frame's pass sequence
 	if (m_worldActive)
@@ -1996,6 +1999,7 @@ void NativeDevice8::WaitFrameLatency()
 
 HRESULT NativeDevice8::EndScene()
 {
+	MsaaRunClose();	// G64 chunk 3
 	TraceCall(M_Dev_EndScene);
 	return D3D_OK;
 }

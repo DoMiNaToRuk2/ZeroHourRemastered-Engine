@@ -1895,6 +1895,7 @@ HRESULT NativeDevice8::DrawPrimitive(D3DPRIMITIVETYPE PrimitiveType, UINT StartV
 	if (!PrepareDraw(PrimitiveType, PrimitiveCount))
 		return D3D_OK;
 	BindVertexBuffer(vb->Gpu().Buffer(), m_streamStrides[0], 0);
+	MsaaRunBeforeDraw(PrimitiveType == D3DPT_TRIANGLEFAN);	// G64 chunk 3: closes the open run unless this draw joins it
 	if (PrimitiveType == D3DPT_TRIANGLEFAN)
 	{
 		const bool index32 = StartVertex + PrimitiveCount + 2 > 0xFFFF;
@@ -1932,6 +1933,7 @@ HRESULT NativeDevice8::DrawIndexedPrimitive(D3DPRIMITIVETYPE PrimitiveType, UINT
 		return D3D_OK;
 	BindVertexBuffer(vb->Gpu().Buffer(), m_streamStrides[0], 0);
 	const bool index32 = ib->Format() == D3DFMT_INDEX32;
+	MsaaRunBeforeDraw(PrimitiveType == D3DPT_TRIANGLEFAN);	// G64 chunk 3
 	if (PrimitiveType == D3DPT_TRIANGLEFAN)
 	{
 		const std::vector<unsigned char>& data = ib->Gpu().Data();
@@ -1965,6 +1967,7 @@ HRESULT NativeDevice8::DrawPrimitiveUP(D3DPRIMITIVETYPE PrimitiveType, UINT Prim
 		if (RingAppend(m_ringVB, pVertexStreamZeroData, vertices * VertexStreamZeroStride, 16, offset))
 		{
 			BindVertexBuffer(m_ringVB.buffer, VertexStreamZeroStride, offset);
+			MsaaRunBeforeDraw(PrimitiveType == D3DPT_TRIANGLEFAN);	// G64 chunk 3
 			if (PrimitiveType == D3DPT_TRIANGLEFAN)
 			{
 				DrawFan(PrimitiveCount, nullptr, vertices > 0xFFFF, 0, 0);
@@ -1999,6 +2002,7 @@ HRESULT NativeDevice8::DrawIndexedPrimitiveUP(D3DPRIMITIVETYPE PrimitiveType, UI
 		if (RingAppend(m_ringVB, pVertexStreamZeroData, vertexBytes, 16, vbOffset))
 		{
 			BindVertexBuffer(m_ringVB.buffer, VertexStreamZeroStride, vbOffset);
+			MsaaRunBeforeDraw(PrimitiveType == D3DPT_TRIANGLEFAN);	// G64 chunk 3
 			if (PrimitiveType == D3DPT_TRIANGLEFAN)
 			{
 				DrawFan(PrimitiveCount, pIndexData, index32, 0, 0);

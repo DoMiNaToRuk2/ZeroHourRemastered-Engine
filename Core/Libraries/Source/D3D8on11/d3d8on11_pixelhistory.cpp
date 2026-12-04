@@ -345,6 +345,7 @@ void NativeDevice8::PixelHistoryPresent()
 // bound now (rt_world.blendrule). It reuses this aid's objects: one column of the float texture per pixel.
 bool NativeDevice8::ReadTargetSamples(UINT x, UINT y, UINT width, UINT height, std::vector<float>& rgba, UINT& samples, std::string& error)
 {
+	MsaaRunClose();	// G64 chunk 3
 	if (m_lost || !m_context || !width || !height || (size_t)width * height > PH_MAX)
 	{
 		error = "no device, or the rectangle is empty or larger than 8192 pixels";

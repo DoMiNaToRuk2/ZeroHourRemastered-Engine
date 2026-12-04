@@ -268,6 +268,15 @@ private:
 	/// (inside it, depth and stencil passed in every sample) is set to the average of its samples, as the 8-bit target
 	/// blends it; partly covered pixels keep their per-sample blend
 	void WorldMsaaBlendAfterDraw(bool indexed, UINT count, UINT start, INT baseVertex);
+	/// G64 chunk 3 (docs\DX11_DESIGN.md section 0.61): consecutive fix-ups inside the Terrain pass form a run whose passes 2
+	/// and 3 are drawn once at its end. A draw call that does not join the open run closes it first (MsaaRunBeforeDraw, with
+	/// the draw's bound state put back); so does everything else that reads or writes the world target, changes the targets
+	/// or the pass, or presents (MsaaRunClose). Both are one test while no run is open.
+	void MsaaRunBeforeDraw(bool fan) { if (m_msaaRun.open) MsaaRunBeforeDrawSlow(fan); }
+	void MsaaRunClose() { if (m_msaaRun.open) MsaaRunFlush(); }
+	void MsaaRunBeforeDrawSlow(bool fan);
+	void MsaaRunFlush();	///< passes 2 and 3 of the open run, then the bound state (m_bound) put back
+	bool MsaaMergeHere() const;	///< a fix-up now may join a run: merging on, the Terrain pass innermost inside World
 	void ReleaseWorldTarget();	///< size-dependent and device objects (ReleaseSizeDependent)
 	void ReleaseWorldColor();	///< the world target itself (its memory), when the settings go back to the back buffer
 	/// The sum of the counters of everything that writes into the back buffer apart from Clear (draws, copies, writes, native
@@ -920,8 +929,44 @@ private:
 	unsigned long long m_msaaAverageCounts[5] = {};	///< pixels compared, bit-identical, at most 1 FP16 ULP, more, the largest ULP distance
 	ID3D11Texture2D* m_msaaCheckResolved = nullptr;
 	ID3D11Texture2D* m_msaaCheckStaging[3] = {};	///< the resolve, the scratch, valid
-	void MsaaAverageCheckAfterPass2();
+	void MsaaAverageCheckAfterPass2(UINT first, UINT last);
 	bool m_msaaBlendLogged = false;
+	// G64 chunk 3 (docs\DX11_DESIGN.md section 0.61; d3d8on11_world.cpp): merged runs of the Terrain pass's fix-ups, and the
+	// per-ID constants that replace the per-fix-up Map of m_msaaStampConstants (which now only carries a run's range).
+	ID3D11Buffer* m_msaaIdConstants[256] = {};	///< size-dependent, immutable, PS b5: (id, sample count, id, id) for id 1..255
+	bool m_msaaIdsReady = false;
+	struct MsaaRun
+	{
+		bool open;
+		UINT first, last;	///< the IDs of its draws
+		UINT writeMask;	///< the draws' colour write mask (pass 3 writes these channels)
+		D3D11_VIEWPORT viewport;	///< the draws' D3D11 viewport (passes 2 and 3 cover it)
+	};
+	MsaaRun m_msaaRun = {};
+	int m_msaaMerge = -1;	///< -d3d11MsaaMerge on|off (testing aid; default on): -1 not read yet, 0 off, 1 on
+	unsigned long long m_msaaRuns = 0;	///< merged runs drawn (passes 2 and 3 once each)
+	unsigned long long m_msaaRunDraws = 0;	///< fix-ups in them
+	unsigned long long m_msaaRunLongest = 0;
+	unsigned long long m_msaaRunSingles = 0;	///< runs of one draw
+	// testing aid -d3d11MsaaOverlap: every merged run counts the samples two or more of its draws wrote (reads back and waits)
+	bool m_msaaOverlapCheck = false;
+	ID3D11PixelShader* m_msaaCoverCountPS = nullptr;
+	ID3D11PixelShader* m_msaaOverlapPS = nullptr;
+	ID3D11BlendState* m_msaaCountBlend = nullptr;	///< RT0 unblended mask 0x1 (the stamps), RT1 ONE + ONE (the count)
+	ID3D11Texture2D* m_msaaCount = nullptr;	///< R8_UNORM, the world's samples
+	ID3D11RenderTargetView* m_msaaCountRTV = nullptr;
+	ID3D11ShaderResourceView* m_msaaCountSRV = nullptr;
+	ID3D11Texture2D* m_msaaOverlap = nullptr;	///< single sample R8_UINT: per pixel the samples shared by two draws of the run
+	ID3D11RenderTargetView* m_msaaOverlapRTV = nullptr;
+	ID3D11Texture2D* m_msaaOverlapStaging = nullptr;
+	unsigned long long m_msaaOverlapRuns = 0;	///< runs checked
+	unsigned long long m_msaaOverlapBadRuns = 0;	///< runs with a shared sample
+	unsigned long long m_msaaOverlapPixels = 0;	///< pixels with a shared sample
+	unsigned long long m_msaaOverlapSamples = 0;	///< shared samples
+	unsigned long long m_msaaOverlapNextLog = 0;	///< present of the next progress line
+	bool EnsureMsaaOverlapObjects();
+	void MsaaOverlapCount(UINT first, UINT last);
+	void ReleaseMsaaRunObjects();
 };
 
 } // namespace d3d8on11
