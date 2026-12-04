@@ -38,7 +38,8 @@
 //      CopyRects, a capture read, GetFrontBuffer) and a write inside it, drawn into the back buffer, an LDR world target
 //      (must be identical), an HDR one (identical except where colours went above 1) and HDR at exposure 0.5 (rt_world.*).
 //   9. (W3c, G53) how a blended draw treats MSAA pixels on the 8-bit back buffer, and the HDR world target's copy of that
-//      rule (rt_world.blendrule*).
+//      rule (rt_world.blendrule*); the fix-up's average against the hardware resolve, including averages exactly between two
+//      FP16 values (rt_world.blendrule.average*).
 // The report is a key = value text file; "result = pass" when every check passed.
 
 #include "D3D8on11.h"
@@ -2107,7 +2108,31 @@ const BlendRuleCase kBlendRuleCases[] =
 	{ "destcolor_srccolor", D3DBLEND_DESTCOLOR, D3DBLEND_SRCCOLOR, 0xFF606060 },
 };
 const char* const kBlendRuleShapes[3] = { "stencil", "full", "edge" };
+const int kBlendRuleMidpoint = 3;	///< G64 chunk 4: stripes instead of the two triangles, then the "full" quad (rt_world.blendrule.average.midpoint)
 const UINT kBlendRuleSize = 64;
+
+/// IEEE half (bits) to float, for the midpoint case
+float HalfBitsToFloat(unsigned h)
+{
+	const unsigned e = (h >> 10) & 0x1F, m = h & 0x3FF;
+	const float v = e ? ldexpf((float)(m | 0x400), (int)e - 25) : ldexpf((float)m, -24);
+	return (h & 0x8000) ? -v : v;
+}
+
+/// the largest non-negative finite half at or below x (x >= 0): its bits
+unsigned HalfBitsAtOrBelow(double x)
+{
+	unsigned lo = 0, hi = 0x7BFF;
+	while (lo < hi)
+	{
+		const unsigned mid = (lo + hi + 1) / 2;
+		if ((double)HalfBitsToFloat(mid) <= x)
+			lo = mid;
+		else
+			hi = mid - 1;
+	}
+	return lo;
+}
 
 bool HasStencil(D3DFORMAT f)
 {
@@ -2203,8 +2228,26 @@ static bool DrawBlendRuleScene(IDirect3DDevice8* dev, SelfTestAccess* native, IR
 		if (world)
 			ext->MarkPass(REMASTER_PASS_WORLD, TRUE);
 		dev->Clear(0, nullptr, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER | (stencil ? D3DCLEAR_STENCIL : 0), 0xFF203040, 1.0f, 0);
-		drew &= tri(-1.0f, -1.0f, 40.3f, -1.0f, 17.7f, 65.0f, 0xFFE0B070);
-		drew &= tri(30.2f, -1.0f, 66.0f, -1.0f, 66.0f, 45.6f, 0xFF3060E0);
+		if (shape == kBlendRuleMidpoint)
+		{
+			// G64 chunk 4: 16 stripes 2 px wide (period 4) in 8 bands of 8 rows, each stripe and band its own colour; the
+			// stripes' vertical edges run through pixel centres (x = 4i and 4i + 2), so their pixels hold two colours in
+			// about half of their samples each and many averages fall exactly between two FP16 values
+			for (int band = 0; band < 8; ++band)
+				for (int i = 0; i < 16; ++i)
+				{
+					const unsigned h = (unsigned)(band * 16 + i + 1) * 2654435761u;
+					const DWORD col = 0xFF000000 | ((h >> 8) & 0xFFFFFF);
+					const float x0 = 4.0f * i, x1 = x0 + 2.0f, y0 = 8.0f * band - 0.5f, y1 = y0 + 8.0f;
+					drew &= tri(x0, y0, x1, y0, x0, y1, col);
+					drew &= tri(x1, y0, x1, y1, x0, y1, col);
+				}
+		}
+		else
+		{
+			drew &= tri(-1.0f, -1.0f, 40.3f, -1.0f, 17.7f, 65.0f, 0xFFE0B070);
+			drew &= tri(30.2f, -1.0f, 66.0f, -1.0f, 66.0f, 45.6f, 0xFF3060E0);
+		}
 		if (shape == 0)
 		{
 			dev->SetRenderState(D3DRS_STENCILENABLE, TRUE);
@@ -2451,6 +2494,92 @@ void SelfTest::TestBlendRule(IRemasterD3D11Ext* ext)
 	else
 	{
 		m_report.Line("rt_world.blendrule.average", "not run (no MSAA)");
+	}
+	// G64 chunk 4: averages exactly halfway between two FP16 values. Stripes with edges through pixel centres (two colours
+	// in a pixel's samples), then a multiply by white (ZERO/SRCCOLOR, the value unchanged) over the whole square, so every
+	// pixel with differing samples is set to its average by the fix-up. Pass: there are such midpoints, including ties where
+	// rounding to even and rounding away from zero differ, and on every pixel the fix-up wrote its average is bit-identical
+	// to ResolveSubresource's (the hardware's tie rule, whichever it is, is the shader's).
+	if (samplesSeen > 1 && any)
+	{
+		const BlendRuleCase mid = { "midpoint", D3DBLEND_ZERO, D3DBLEND_SRCCOLOR, 0xFFFFFFFF };
+		RemasterWorldSettings hdr = { sizeof(RemasterWorldSettings), REMASTER_WORLD_TARGET_HDR, REMASTER_TONEMAP_NEUTRAL, 1.0f, REMASTER_WORLD_RESOLVE_AUTO, {} };
+		hdr.msaaBlend = REMASTER_WORLD_MSAA_BLEND_PIXEL;
+		std::vector<float> mb, ma;
+		UINT ms = 1;
+		std::string error;
+		m_native->MsaaAverageCheck(true, nullptr);
+		const bool drawn = DrawBlendRuleScene(m_dev, m_native, ext, &hdr, mid, kBlendRuleMidpoint, mb, ma, ms, error);
+		unsigned long long mc[5] = {};
+		m_native->MsaaAverageCheck(false, mc);
+		if (!drawn || ms != samplesSeen)
+		{
+			m_report.Fail("rt_world.blendrule.average.midpoint", "not run: " + (drawn ? std::string("the sample count changed") : error));
+		}
+		else
+		{
+			// per channel of a pixel with differing samples: the exact average (double) of its FP16 samples; a midpoint when
+			// it lies exactly between the FP16 values below and above it; "even" ties are those where the lower one has an
+			// even mantissa (rounding to even gives it, rounding away from zero the upper one)
+			unsigned long long mids = 0, evenTies = 0, evenUp = 0, evenDown = 0, oddUp = 0, oddDown = 0, other = 0, notUniform = 0;
+			for (UINT p = 0; p < P; ++p)
+			{
+				const float* b = &mb[(size_t)p * ms * 4];
+				const float* a = &ma[(size_t)p * ms * 4];
+				bool differ = false;
+				for (UINT s = 1; s < ms; ++s)
+					differ = differ || memcmp(b, b + s * 4, sizeof(float) * 4) != 0;
+				if (!differ)
+					continue;
+				for (UINT s = 1; s < ms; ++s)
+					notUniform += memcmp(a, a + s * 4, sizeof(float) * 4) != 0 ? 1 : 0;
+				for (int ch = 0; ch < 4; ++ch)
+				{
+					double sum = 0.0;
+					for (UINT s = 0; s < ms; ++s)
+						sum += b[s * 4 + ch];
+					const double avgc = sum / ms;
+					if (avgc <= 0.0)
+						continue;
+					const unsigned lo = HalfBitsAtOrBelow(avgc);
+					const double vlo = HalfBitsToFloat(lo), vhi = HalfBitsToFloat(lo + 1);
+					if (avgc == vlo || avgc * 2.0 != vlo + vhi)
+						continue;
+					++mids;
+					const bool up = a[ch] == (float)vhi, down = a[ch] == (float)vlo;
+					if (!up && !down)
+						++other;
+					if ((lo & 1) == 0)
+					{
+						++evenTies;
+						evenUp += up;
+						evenDown += down;
+					}
+					else
+					{
+						oddUp += up;
+						oddDown += down;
+					}
+				}
+			}
+			const unsigned long long oddTies = mids - evenTies;
+			const char* rule = !evenTies || !oddTies ? "unknown (no even or no odd tie)" : evenUp == evenTies && oddUp == oddTies ? "away from zero"
+				: evenDown == evenTies && oddUp == oddTies ? "to even" : "mixed";
+			const bool ok = evenTies > 0 && oddTies > 0 && other == 0 && notUniform == 0 && mc[0] > 0 && mc[1] == mc[0];
+			snprintf(buf, sizeof(buf), "%s (%u sample(s): %llu pixels with differing samples written by the fix-up, %llu bit-identical to ResolveSubresource's "
+				"FP16 average, %llu within 1 ULP, %llu more; %llu channel averages exactly between two FP16 values: %llu with an even lower value (%llu "
+				"rounded up, %llu down), %llu with an odd one (%llu up, %llu down), %llu neither; ties rounded %s; pixels not uniform after the fix-up %llu; "
+				"pass: midpoints with even and odd lower values, all bit-identical)", ok ? "pass" : "DIFFERENT", ms, mc[0], mc[1], mc[2], mc[3], mids, evenTies,
+				evenUp, evenDown, oddTies, oddUp, oddDown, other, rule, notUniform);
+			if (ok)
+				m_report.Line("rt_world.blendrule.average.midpoint", buf);
+			else
+				m_report.Fail("rt_world.blendrule.average.midpoint", buf);
+		}
+	}
+	else
+	{
+		m_report.Line("rt_world.blendrule.average.midpoint", "not run (no MSAA)");
 	}
 	snprintf(buf, sizeof(buf), "%s (%u sample(s); every case and shape, pixels beyond 2 of the 8-bit target: HDR with the 8-bit rule on every blend %u "
 		"(the 8-bit target's own odd per-sample pixels %u), the default %u, per sample %u)", !any ? "not run" : rulePass ? "pass" : "DIFFERENT", samplesSeen,

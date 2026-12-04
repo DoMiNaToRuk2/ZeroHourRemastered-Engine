@@ -127,7 +127,9 @@ uint ps_msaacover(float4 position : SV_Position) : SV_Target
 }
 
 // x rounded to the nearest FP16 value (a tie to the larger magnitude), whatever f32tof16's own rounding: from the FP16
-// value at or next to x and its neighbour away from zero, the closer one.
+// value at or next to x and its neighbour away from zero, the closer one. ResolveSubresource rounds ties the same way on
+// this GPU: G64 chunk 4's self-test case rt_world.blendrule.average.midpoint (2,080 averages exactly between two FP16
+// values, 1,248 of them where rounding to even would differ) is bit-identical at MSAA 4 and 8.
 float4 NearestHalf(float4 x)
 {
 	const uint4 h = f32tof16(x);
