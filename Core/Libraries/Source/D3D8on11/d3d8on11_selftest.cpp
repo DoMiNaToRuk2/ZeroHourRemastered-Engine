@@ -768,6 +768,7 @@ private:
 	void TestPostAA(IRemasterD3D11Ext* ext);	///< F1: SetPostSettings.postAA / WorldSceneDone (ext.postaa* lines)
 	void TestRenderScale(IRemasterD3D11Ext* ext);	///< W4: RemasterWorldSettings.renderScale (ext.renderscale* lines)
 	void TestTonemap(IRemasterD3D11Ext* ext);	///< F3 chunk 2: RemasterWorldSettings.tonemap, SetHdrSettings (ext.hdr.settings, ext.tonemap.* lines)
+	void TestBloom(IRemasterD3D11Ext* ext);	///< F3 chunk 3: RemasterHdrSettings.bloom (ext.bloom.* lines)
 
 	IDirect3DDevice8* m_dev;
 	IDirect3D8* m_d3d = nullptr;
@@ -1363,6 +1364,8 @@ void SelfTest::TestExtension()
 	TestRenderScale(ext);
 	if (ext->Version() >= 9)
 		TestTonemap(ext);
+	if (ext->Version() >= 10)
+		TestBloom(ext);
 }
 
 // W2: draws one frame's World + Opaque into the back buffer and its automatic depth buffer: quad A at view-space depth zA
@@ -3598,6 +3601,284 @@ void SelfTest::TestTonemap(IRemasterD3D11Ext* ext)
 			m_report.Line("ext.tonemap.ui", buf);
 		else
 			m_report.Fail("ext.tonemap.ui", buf);
+	}
+}
+
+// F3 chunk 3 (docs\DX11_DESIGN.md section 0.66): one frame for the bloom, read back after the frame (256 x 256, RGB). Cleared to
+// dark grey; in World: a quad at 0.9 (8..40 x 8..40, below the threshold 1) and a quad at 3.0 (three additive white draws;
+// 160..192 x 160..192); WorldSceneDone; an opaque overlay inside World after it (196..228 x 168..184); World ends; an opaque UI
+// quad after it (130..156 x 200..230).
+static const RECT kBloomHot = { 160, 160, 192, 192 };
+static const RECT kBloomOverlay = { 196, 168, 228, 184 };
+static const RECT kBloomUi = { 130, 200, 156, 230 };
+static bool DrawBloomScene(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, const RemasterWorldSettings& world, const RemasterHdrSettings& hdr,
+	std::vector<DWORD>& out, std::string& error)
+{
+	IDirect3DSurface8* bb = nullptr;
+	IDirect3DSurface8* ds = nullptr;
+	IDirect3DSurface8* image = nullptr;
+	bool ok = false;
+	do
+	{
+		if (FAILED(dev->GetBackBuffer(0, D3DBACKBUFFER_TYPE_MONO, &bb)))
+		{
+			error = "GetBackBuffer failed";
+			break;
+		}
+		if (FAILED(dev->GetDepthStencilSurface(&ds)))
+			ds = nullptr;
+		D3DSURFACE_DESC bd;
+		bb->GetDesc(&bd);
+		if (bd.Width < 256 || bd.Height < 256 || FAILED(dev->CreateImageSurface(256, 256, bd.Format, &image)))
+		{
+			error = "the back buffer is smaller than 256 x 256, or creating the image surface failed";
+			break;
+		}
+		if (!ext->SetHdrSettings(&hdr) || !ext->SetWorldSettings(&world))
+		{
+			error = "SetHdrSettings or SetWorldSettings refused";
+			break;
+		}
+		dev->SetRenderTarget(bb, ds);
+		const D3DVIEWPORT8 vp = { 0, 0, bd.Width, bd.Height, 0.0f, 1.0f };
+		dev->SetViewport(&vp);
+		const DWORD rs[][2] =
+		{
+			{ D3DRS_LIGHTING, FALSE }, { D3DRS_ZENABLE, FALSE }, { D3DRS_ZWRITEENABLE, FALSE }, { D3DRS_ALPHABLENDENABLE, FALSE },
+			{ D3DRS_ALPHATESTENABLE, FALSE }, { D3DRS_CULLMODE, D3DCULL_NONE }, { D3DRS_FOGENABLE, FALSE }, { D3DRS_STENCILENABLE, FALSE },
+			{ D3DRS_SPECULARENABLE, FALSE }, { D3DRS_DITHERENABLE, FALSE }, { D3DRS_COLORWRITEENABLE, 0xF }, { D3DRS_FILLMODE, D3DFILL_SOLID },
+			{ D3DRS_SHADEMODE, D3DSHADE_GOURAUD }, { D3DRS_CLIPPING, TRUE }, { D3DRS_WRAP0, 0 }, { D3DRS_CLIPPLANEENABLE, 0 }, { D3DRS_ZBIAS, 0 },
+			{ D3DRS_POINTSPRITEENABLE, FALSE },
+		};
+		for (const auto& r : rs)
+			dev->SetRenderState((D3DRENDERSTATETYPE)r[0], r[1]);
+		dev->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
+		dev->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_DIFFUSE);
+		dev->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
+		dev->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_DIFFUSE);
+		dev->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE);
+		dev->SetTextureStageState(1, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
+		dev->SetTexture(0, nullptr);
+		dev->SetPixelShader(0);
+		dev->SetVertexShader(D3DFVF_XYZRHW | D3DFVF_DIFFUSE);
+		struct CV { float x, y, z, rhw; DWORD c; };
+		auto quad = [&](const RECT& r, DWORD c)
+		{
+			const float x0 = (float)r.left - 0.5f, y0 = (float)r.top - 0.5f, x1 = (float)r.right - 0.5f, y1 = (float)r.bottom - 0.5f;
+			const CV v[4] = { { x0, y0, 0.5f, 1.0f, c }, { x1, y0, 0.5f, 1.0f, c }, { x0, y1, 0.5f, 1.0f, c }, { x1, y1, 0.5f, 1.0f, c } };
+			return SUCCEEDED(dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, v, sizeof(CV)));
+		};
+		bool drew = true;
+		dev->Clear(0, nullptr, D3DCLEAR_TARGET, 0xFF202020, 1.0f, 0);
+		dev->BeginScene();
+		ext->MarkPass(REMASTER_PASS_WORLD, TRUE);
+		const RECT dim = { 8, 8, 40, 40 };
+		drew &= quad(dim, 0xFFE6E6E6);	// 0.9
+		for (int i = 0; i < 3; ++i)
+		{
+			dev->SetRenderState(D3DRS_ALPHABLENDENABLE, i > 0 ? TRUE : FALSE);
+			dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_ONE);
+			dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);
+			drew &= quad(kBloomHot, 0xFFFFFFFF);
+		}
+		dev->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+		ext->WorldSceneDone();
+		drew &= quad(kBloomOverlay, 0xFF20E040);
+		ext->MarkPass(REMASTER_PASS_WORLD, FALSE);
+		drew &= quad(kBloomUi, 0xFF808080);
+		dev->EndScene();
+		const RECT cap = { 0, 0, 256, 256 };
+		const POINT p0 = { 0, 0 };
+		const bool read = SUCCEEDED(dev->CopyRects(bb, &cap, 1, image, &p0));
+		if (!drew || !read)
+		{
+			error = !drew ? "a draw failed" : "the CopyRects of the back buffer failed";
+			break;
+		}
+		ok = ReadImage(image, 256, 256, out);
+		if (!ok)
+			error = "LockRect of the image surface failed";
+		for (DWORD& c : out)
+			c &= 0xFFFFFF;
+	} while (false);
+	const RemasterWorldSettings off = { sizeof(RemasterWorldSettings), REMASTER_WORLD_TARGET_BACKBUFFER, REMASTER_TONEMAP_NEUTRAL, 1.0f, REMASTER_WORLD_RESOLVE_AUTO };
+	ext->SetWorldSettings(&off);
+	const RemasterHdrSettings hdrDefault = { sizeof(RemasterHdrSettings), 1.0f, 0.85f, 2.5f };
+	ext->SetHdrSettings(&hdrDefault);
+	SafeRelease(image);
+	SafeRelease(ds);
+	SafeRelease(bb);
+	return ok;
+}
+
+// F3 chunk 3: the bloom (RemasterHdrSettings.bloom; extension version 10).
+//   ext.bloom.settings: bloom 2, a strength 2.5 or NaN, a threshold 0.05, a knee 1.5, 2 and 8 levels refused; bloom 0 with any
+//     bloom fields and a bloom in range accepted.
+//   ext.bloom.off: DrawBloomScene with the clamp: bloom 1 at strength 0 against bloom 0 (0 px); the neutral write-back (World's
+//     end) with bloom 1 at strength 1 against bloom 0 (0 px: the bloom runs only with a curve).
+//   ext.bloom.on: the clamp with bloom 1 (strength 1, threshold 1, knee 0.5, 3 levels) against bloom 0: a halo around the 3.0
+//     quad (changed px within 16 px of it), 0 px changed farther than the 3-level pyramid's reach (48 px: prefilter and
+//     composite 4, the downsamples 4 + 8, the upsamples 8 + 16, 8 spare; the 0.9 quad lies beyond it), the overlay after
+//     WorldSceneDone and the UI after World 0 px; with 6 levels the halo reaches farther; ACES with the bloom: the overlay and
+//     the UI 0 px too.
+void SelfTest::TestBloom(IRemasterD3D11Ext* ext)
+{
+	char buf[768];
+	const RemasterHdrSettings hdrDefault = { sizeof(RemasterHdrSettings), 1.0f, 0.85f, 2.5f };
+	RemasterHdrSettings bloomOn = hdrDefault;
+	bloomOn.bloom = 1;
+	bloomOn.bloomStrength = 1.0f;
+	bloomOn.bloomThreshold = 1.0f;
+	bloomOn.bloomKnee = 0.5f;
+	bloomOn.bloomLevels = 3;
+	{
+		const float nan = std::numeric_limits<float>::quiet_NaN();
+		int accepted = 0;
+		RemasterHdrSettings bad = bloomOn;
+		bad.bloom = 2;
+		accepted += ext->SetHdrSettings(&bad) ? 1 : 0;
+		bad = bloomOn;
+		bad.bloomStrength = 2.5f;
+		accepted += ext->SetHdrSettings(&bad) ? 1 : 0;
+		bad = bloomOn;
+		bad.bloomStrength = nan;
+		accepted += ext->SetHdrSettings(&bad) ? 1 : 0;
+		bad = bloomOn;
+		bad.bloomThreshold = 0.05f;
+		accepted += ext->SetHdrSettings(&bad) ? 1 : 0;
+		bad = bloomOn;
+		bad.bloomKnee = 1.5f;
+		accepted += ext->SetHdrSettings(&bad) ? 1 : 0;
+		bad = bloomOn;
+		bad.bloomLevels = 2;
+		accepted += ext->SetHdrSettings(&bad) ? 1 : 0;
+		bad = bloomOn;
+		bad.bloomLevels = 8;
+		accepted += ext->SetHdrSettings(&bad) ? 1 : 0;
+		RemasterHdrSettings offAny = hdrDefault;
+		offAny.bloomStrength = 9.0f;
+		offAny.bloomLevels = 99;
+		const BOOL offOk = ext->SetHdrSettings(&offAny);
+		const BOOL onOk = ext->SetHdrSettings(&bloomOn);
+		ext->SetHdrSettings(&hdrDefault);
+		if (accepted || !offOk || !onOk)
+			m_report.Fail("ext.bloom.settings", std::to_string(accepted) + " of 7 wrong bloom settings accepted" + (offOk ? "" : "; bloom 0 with other fields refused")
+				+ (onOk ? "" : "; a bloom in range refused"));
+		else
+			m_report.Line("ext.bloom.settings", "bloom 2, strength 2.5 and NaN, threshold 0.05, knee 1.5, 2 and 8 levels refused; bloom 0 with any bloom fields and "
+				"a bloom in range accepted");
+	}
+
+	IDirect3DSurface8* bb = nullptr;
+	D3DSURFACE_DESC bd = {};
+	if (SUCCEEDED(m_dev->GetBackBuffer(0, D3DBACKBUFFER_TYPE_MONO, &bb)))
+	{
+		bb->GetDesc(&bd);
+		bb->Release();
+	}
+	const int samples = bd.MultiSampleType >= D3DMULTISAMPLE_2_SAMPLES ? (int)bd.MultiSampleType : 1;
+	const RemasterWorldSettings off = { sizeof(RemasterWorldSettings), REMASTER_WORLD_TARGET_BACKBUFFER, REMASTER_TONEMAP_NEUTRAL, 1.0f, REMASTER_WORLD_RESOLVE_AUTO };
+	RemasterWorldSettings hdrNeutral = off;
+	hdrNeutral.target = REMASTER_WORLD_TARGET_HDR;
+	RemasterWorldSettings clamp = hdrNeutral;
+	clamp.tonemap = REMASTER_TONEMAP_CLAMP;
+	RemasterWorldSettings aces = hdrNeutral;
+	aces.tonemap = REMASTER_TONEMAP_ACES;
+	std::string error;
+	const std::vector<RECT> none;
+	std::vector<DWORD> clampOff;
+	{
+		std::vector<DWORD> zero, neutralOff, neutralOn;
+		RemasterHdrSettings strength0 = bloomOn;
+		strength0.bloomStrength = 0.0f;
+		bool ok = DrawBloomScene(m_dev, ext, clamp, hdrDefault, clampOff, error);
+		ok = ok && DrawBloomScene(m_dev, ext, clamp, strength0, zero, error);
+		ok = ok && DrawBloomScene(m_dev, ext, hdrNeutral, hdrDefault, neutralOff, error);
+		ok = ok && DrawBloomScene(m_dev, ext, hdrNeutral, bloomOn, neutralOn, error);
+		if (!ok)
+		{
+			m_report.Fail("ext.bloom.off", error);
+			return;
+		}
+		DWORD m0 = 0, m1 = 0;
+		const size_t n0 = CountDiff(clampOff, zero, 256, none, m0), n1 = CountDiff(neutralOff, neutralOn, 256, none, m1);
+		snprintf(buf, sizeof(buf), "%s (%d sample(s): the clamp with the bloom at strength 0 against no bloom %u px, the neutral write-back with the bloom on "
+			"against no bloom %u px)", n0 == 0 && n1 == 0 ? "identical" : "DIFFERENT", samples, (unsigned)n0, (unsigned)n1);
+		if (n0 == 0 && n1 == 0)
+			m_report.Line("ext.bloom.off", buf);
+		else
+			m_report.Fail("ext.bloom.off", buf);
+	}
+	{
+		std::vector<DWORD> on, wide, acesOff, acesOn;
+		RemasterHdrSettings six = bloomOn;
+		six.bloomLevels = 6;
+		bool ok = DrawBloomScene(m_dev, ext, clamp, bloomOn, on, error);
+		ok = ok && DrawBloomScene(m_dev, ext, clamp, six, wide, error);
+		ok = ok && DrawBloomScene(m_dev, ext, aces, hdrDefault, acesOff, error);
+		ok = ok && DrawBloomScene(m_dev, ext, aces, bloomOn, acesOn, error);
+		if (!ok)
+		{
+			m_report.Fail("ext.bloom.on", error);
+			return;
+		}
+		// Chebyshev distance of a pixel from the hot quad (0 inside it)
+		auto dist = [](int x, int y)
+		{
+			const int dx = x < kBloomHot.left ? kBloomHot.left - x : x >= kBloomHot.right ? x - kBloomHot.right + 1 : 0;
+			const int dy = y < kBloomHot.top ? kBloomHot.top - y : y >= kBloomHot.bottom ? y - kBloomHot.bottom + 1 : 0;
+			return std::max<int>(dx, dy);
+		};
+		auto inside = [](const RECT& r, int x, int y) { return x >= r.left && x < r.right && y >= r.top && y < r.bottom; };
+		const int reach = 48;
+		size_t near16 = 0, beyond = 0, overlay = 0, ui = 0, wideBeyond = 0, acesOverlayUi = 0;
+		int farthest = 0, wideFarthest = 0, maxNear = 0;
+		for (int y = 0; y < 256; ++y)
+		{
+			for (int x = 0; x < 256; ++x)
+			{
+				const size_t i = (size_t)y * 256 + x;
+				const bool ov = inside(kBloomOverlay, x, y), u = inside(kBloomUi, x, y);
+				const int d = dist(x, y);
+				if (acesOn[i] != acesOff[i] && (ov || u))
+					++acesOverlayUi;
+				if (wide[i] != clampOff[i] && !ov && !u)
+				{
+					wideFarthest = std::max<int>(wideFarthest, d);
+					wideBeyond += d > reach ? 1 : 0;
+				}
+				if (on[i] == clampOff[i])
+					continue;
+				if (ov)
+				{
+					++overlay;
+					continue;
+				}
+				if (u)
+				{
+					++ui;
+					continue;
+				}
+				farthest = std::max<int>(farthest, d);
+				if (d > reach)
+					++beyond;
+				if (d > 0 && d <= 16)
+				{
+					++near16;
+					maxNear = std::max<int>(maxNear, (int)(on[i] & 0xFF) - (int)(clampOff[i] & 0xFF));
+				}
+			}
+		}
+		const bool pass = near16 > 0 && beyond == 0 && overlay == 0 && ui == 0 && acesOverlayUi == 0 && wideFarthest > farthest;
+		snprintf(buf, sizeof(buf), "%s (%d sample(s); the clamp, a 3.0 quad, strength 1, threshold 1, 3 levels: %u px changed within 16 px of it (up to +%d "
+			"levels), the farthest change %d px away, %u px beyond %d px (the 0.9 quad among them); the overlay after WorldSceneDone %u px, the UI after World "
+			"%u px; 6 levels: the farthest change %d px (%u px beyond %d); ACES with the bloom: the overlay and the UI %u px)", pass ? "pass" : "FAIL", samples,
+			(unsigned)near16, maxNear, farthest, (unsigned)beyond, reach, (unsigned)overlay, (unsigned)ui, wideFarthest, (unsigned)wideBeyond, reach,
+			(unsigned)acesOverlayUi);
+		if (pass)
+			m_report.Line("ext.bloom.on", buf);
+		else
+			m_report.Fail("ext.bloom.on", buf);
 	}
 }
 

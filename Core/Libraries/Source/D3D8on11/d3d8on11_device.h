@@ -979,7 +979,7 @@ private:
 	void HdrScaleDown(ID3D11RenderTargetView* dst);
 	/// One full-screen pass of shaders/hdrpost.hlsl: src in slot (0 single sample, 1 multisampled) into dst over vp
 	void HdrPass(ID3D11PixelShader* ps, ID3D11ShaderResourceView* src, UINT slot, ID3D11RenderTargetView* dst, const D3D11_VIEWPORT& vp,
-		const float constants[16]);
+		const float constants[16], ID3D11ShaderResourceView* bloom = nullptr, ID3D11BlendState* blend = nullptr, bool linear = false);
 	bool EnsureHdrObjects(bool scaled);	///< false (logged once) when an object cannot be created
 	void ReleaseHdr();	///< size-dependent and device objects (ReleaseSizeDependent, with the world target)
 	void LogHdrSummary();	///< device release
@@ -1005,6 +1005,34 @@ private:
 	unsigned long long m_hdrEndedPass = ~0ull;	///< m_passBegins[WORLD] of the pass whose HDR world ended at WorldSceneDone
 	unsigned long long m_hdrSettingsRefused = 0;
 	bool m_hdrLoggedFirst = false;
+	// F3 chunk 3 (docs\DX11_DESIGN.md section 0.66; d3d8on11_hdr.cpp; after the last member of F3 chunk 2, so nothing before it
+	// moves). Nothing here runs unless the curve is active (HdrCurveActive) and RemasterHdrSettings.bloom is 1 with a strength above 0.
+	static const UINT kBloomMaxLevels = 7;
+	/// The bloom runs at the next write-back: on, a strength above 0, and its objects not failed
+	bool BloomActive() const { return m_hdrSettings.bloom == 1 && m_hdrSettings.bloomStrength > 0.0f && !m_bloomFailed; }
+	UINT BloomLevels() const { return m_hdrSettings.bloomLevels >= 3 && m_hdrSettings.bloomLevels <= kBloomMaxLevels ? m_hdrSettings.bloomLevels : 6; }
+	/// The pyramid from src (the world: multisampled or the 1x intermediate); null (logged once, bloom off) on a failure. With
+	/// sourceOnly (the bloomsource view) only the prefilter runs.
+	ID3D11ShaderResourceView* BuildBloom(ID3D11ShaderResourceView* src, bool ms, bool sourceOnly);
+	bool EnsureBloomObjects();	///< false (logged once, m_bloomFailed) when an object cannot be created
+	void ReleaseBloom(bool device);	///< the pyramid (size-dependent); with device also the shaders and states, and a failure is forgotten
+	ID3D11PixelShader* m_bloomPrefilterPS = nullptr;
+	ID3D11PixelShader* m_bloomPrefilterMSPS = nullptr;
+	ID3D11PixelShader* m_bloomDownPS = nullptr;
+	ID3D11PixelShader* m_bloomUpPS = nullptr;
+	ID3D11PixelShader* m_bloomTonemapPS = nullptr;
+	ID3D11PixelShader* m_bloomTonemapMSPS = nullptr;
+	ID3D11SamplerState* m_bloomSampler = nullptr;	///< bilinear, clamped
+	ID3D11BlendState* m_bloomAdd = nullptr;	///< ONE + ONE (the upsample added into its level)
+	ID3D11Texture2D* m_bloomTex[kBloomMaxLevels] = {};	///< size-dependent: level i is the back buffer / 2^(i+1) (rounded up), R11G11B10_FLOAT
+	ID3D11RenderTargetView* m_bloomRTV[kBloomMaxLevels] = {};
+	ID3D11ShaderResourceView* m_bloomSRV[kBloomMaxLevels] = {};
+	UINT m_bloomWidth[kBloomMaxLevels] = {};
+	UINT m_bloomHeight[kBloomMaxLevels] = {};
+	bool m_bloomFailed = false;	///< an object could not be made: no bloom (the curve goes on) until the next Reset
+	unsigned long long m_bloomBuilds = 0;	///< write-backs with the bloom
+	unsigned long long m_bloomViews = 0;	///< of them as the bloom or bloomsource debug view
+	bool m_bloomLoggedFirst = false;
 };
 
 } // namespace d3d8on11

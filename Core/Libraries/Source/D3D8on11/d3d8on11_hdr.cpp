@@ -29,6 +29,13 @@
 // R16G16B16A16_FLOAT target of s x the back buffer: it is resolved (with MSAA, in linear light), downsampled (W4's box, F2's
 // sharpen limited to the neighbourhood) into a 1x float intermediate, and that is written back through the curve into every
 // sample. A reader of the back buffer inside WORLD gets the same downsample clamped to 8 bits (no curve), as with W3.
+//
+// F3 chunk 3 (docs\DX11_DESIGN.md section 0.66; extension version 10): the bloom. With RemasterHdrSettings.bloom 1 and a strength
+// above 0 the write-back first builds a pyramid from the world (scaled: from the 1x intermediate): a half-size R11G11B10_FLOAT
+// prefilter (thresholded, Karis-weighted, every sample of 2 x 2 pixels), a 13-tap downsample per further level, then a tent
+// upsample of each level added into the one above; level 0 is then added to every sample before the curve. Bloom off or a
+// strength of 0: none of it runs (the write-back is chunk 2's, byte for byte). Objects that cannot be made: logged once, no
+// bloom until the next Reset, the curve goes on.
 
 #include "d3d8on11_device.h"
 #include "d3d8on11_trace.h"
@@ -37,6 +44,12 @@
 #include "hdrpost_tonemap_ms_ps.h"
 #include "hdrpost_resolve_ms_ps.h"
 #include "hdrpost_down_ps.h"
+#include "hdrpost_bloom_prefilter_ps.h"
+#include "hdrpost_bloom_prefilter_ms_ps.h"
+#include "hdrpost_bloom_down_ps.h"
+#include "hdrpost_bloom_up_ps.h"
+#include "hdrpost_bloom_tonemap_ps.h"
+#include "hdrpost_bloom_tonemap_ms_ps.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -87,18 +100,31 @@ BOOL NativeDevice8::SetHdrSettings(const RemasterHdrSettings* settings)
 		return FALSE;
 	}
 	const bool reservedZero = !settings->reserved[0] && !settings->reserved[1] && !settings->reserved[2] && !settings->reserved[3];
+	// F3 chunk 3 (version 10): bloom 0 or 1; its fields are checked only when it is 1
+	const bool bloomOk = settings->bloom == 0 || (settings->bloom == 1 && settings->bloomStrength >= 0.0f && settings->bloomStrength <= 2.0f
+		&& settings->bloomThreshold >= 0.1f && settings->bloomThreshold <= 16.0f && settings->bloomKnee >= 0.0f && settings->bloomKnee <= 1.0f
+		&& (settings->bloomLevels == 0 || (settings->bloomLevels >= 3 && settings->bloomLevels <= kBloomMaxLevels)));
 	if (!(settings->tonemapStrength >= 0.0f && settings->tonemapStrength <= 1.0f) || !(settings->knee >= 0.5f && settings->knee <= 0.99f)
-		|| !(settings->whitePoint > 1.0f && settings->whitePoint <= 64.0f) || settings->bloom != 0 || !reservedZero)
+		|| !(settings->whitePoint > 1.0f && settings->whitePoint <= 64.0f) || !bloomOk || !reservedZero)
 	{
 		++m_hdrSettingsRefused;
-		LogOnce("hdr.settings.invalid", "SetHdrSettings: strength %g, knee %g, white point %g, bloom %u refused (out of range: strength 0..1, knee 0.5..0.99, "
-			"white point above 1 up to 64; bloom comes with F3 chunk 3); the settings are unchanged", settings->tonemapStrength, settings->knee,
-			settings->whitePoint, settings->bloom);
+		LogOnce("hdr.settings.invalid", "SetHdrSettings: strength %g, knee %g, white point %g, bloom %u (strength %g, threshold %g, knee %g, %u levels) refused "
+			"(out of range: strength 0..1, knee 0.5..0.99, white point above 1 up to 64; bloom 0 or 1 with a strength 0..2, a threshold 0.1..16, a knee 0..1 "
+			"and 0 or 3..7 levels); the settings are unchanged", settings->tonemapStrength, settings->knee, settings->whitePoint, settings->bloom,
+			settings->bloomStrength, settings->bloomThreshold, settings->bloomKnee, settings->bloomLevels);
 		return FALSE;
 	}
 	if (settings->tonemapStrength != m_hdrSettings.tonemapStrength || settings->knee != m_hdrSettings.knee || settings->whitePoint != m_hdrSettings.whitePoint)
 		Log("D3D8on11: HDR settings: curve strength %g, knee %g, white point %g (from the next write-back)", settings->tonemapStrength, settings->knee,
 			settings->whitePoint);
+	const bool bloomWas = m_hdrSettings.bloom == 1;
+	if (settings->bloom == 1 && (!bloomWas || settings->bloomStrength != m_hdrSettings.bloomStrength || settings->bloomThreshold != m_hdrSettings.bloomThreshold
+		|| settings->bloomKnee != m_hdrSettings.bloomKnee || settings->bloomLevels != m_hdrSettings.bloomLevels))
+		Log("D3D8on11: HDR settings: bloom on, strength %g, threshold %g, knee %g, %u levels%s (from the next write-back)", settings->bloomStrength,
+			settings->bloomThreshold, settings->bloomKnee, settings->bloomLevels ? settings->bloomLevels : 6u,
+			settings->bloomStrength > 0.0f ? "" : " (strength 0: its passes are not run)");
+	else if (settings->bloom != 1 && bloomWas)
+		Log("D3D8on11: HDR settings: bloom off (from the next write-back)");
 	m_hdrSettings = *settings;
 	return TRUE;
 }
@@ -168,7 +194,7 @@ bool NativeDevice8::EnsureHdrObjects(bool scaled)
 }
 
 void NativeDevice8::HdrPass(ID3D11PixelShader* ps, ID3D11ShaderResourceView* src, UINT slot, ID3D11RenderTargetView* dst, const D3D11_VIEWPORT& vp,
-	const float constants[16])
+	const float constants[16], ID3D11ShaderResourceView* bloom, ID3D11BlendState* blend, bool linear)
 {
 	if (memcmp(constants, m_hdrConstantsShadow, sizeof(m_hdrConstantsShadow)) != 0)
 	{
@@ -185,12 +211,18 @@ void NativeDevice8::HdrPass(ID3D11PixelShader* ps, ID3D11ShaderResourceView* src
 	m_context->PSSetShader(ps, nullptr, 0);
 	m_context->PSSetConstantBuffers(0, 1, &m_hdrConstants);
 	m_context->PSSetShaderResources(slot, 1, &src);
+	if (bloom)
+		m_context->PSSetShaderResources(2, 1, &bloom);	// F3 chunk 3: the bloom for the write-back
+	if (linear || bloom)
+		m_context->PSSetSamplers(0, 1, &m_bloomSampler);
 	m_context->RSSetState(nullptr);
 	m_context->RSSetViewports(1, &vp);
-	m_context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFF);
+	m_context->OMSetBlendState(blend, nullptr, 0xFFFFFFFF);
 	m_context->OMSetDepthStencilState(nullptr, 0);
 	m_context->Draw(3, 0);
 	m_context->PSSetShaderResources(slot, 1, nulls);
+	if (bloom)
+		m_context->PSSetShaderResources(2, 1, nulls);
 	m_context->OMSetRenderTargets(1, &m_targetRTV, m_targetDSV);
 	InvalidateBoundState();
 }
@@ -230,10 +262,27 @@ void NativeDevice8::HdrWriteBack()
 			ms = false;
 			++m_hdrScaled;
 		}
-		const float c[16] = { m_worldSettings.exposure, range ? 5.0f : VariantOf(m_worldSettings.tonemap), m_hdrSettings.tonemapStrength, m_hdrSettings.knee,
-			m_hdrSettings.whitePoint, kAcesFullExposure, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f };
 		const D3D11_VIEWPORT vp = { 0.0f, 0.0f, (float)m_pp.BackBufferWidth, (float)m_pp.BackBufferHeight, 0.0f, 1.0f };
-		HdrPass(ms ? m_hdrTonemapMSPS : m_hdrTonemapPS, src, ms ? 1 : 0, m_sceneRTV, vp, c);
+		// F3 chunk 3: the bloom (not with the hdr debug view; its failure leaves the curve alone)
+		const bool sourceView = m_debugView == REMASTER_DEBUG_VIEW_BLOOM_SOURCE;
+		ID3D11ShaderResourceView* bloom = !range && BloomActive() ? BuildBloom(src, ms, sourceView) : nullptr;
+		if (bloom)
+		{
+			const float view = sourceView ? 2.0f : m_debugView == REMASTER_DEBUG_VIEW_BLOOM ? 1.0f : 0.0f;
+			const float c[16] = { m_worldSettings.exposure, VariantOf(m_worldSettings.tonemap), m_hdrSettings.tonemapStrength, m_hdrSettings.knee,
+				m_hdrSettings.whitePoint, kAcesFullExposure, sourceView ? 1.0f : m_hdrSettings.bloomStrength / (float)BloomLevels(), view,
+				0.5f / (float)m_bloomWidth[0], 0.5f / (float)m_bloomHeight[0], 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
+			HdrPass(ms ? m_bloomTonemapMSPS : m_bloomTonemapPS, src, ms ? 1 : 0, m_sceneRTV, vp, c, bloom, nullptr, true);
+			++m_bloomBuilds;
+			if (view > 0.0f)
+				++m_bloomViews;
+		}
+		else
+		{
+			const float c[16] = { m_worldSettings.exposure, range ? 5.0f : VariantOf(m_worldSettings.tonemap), m_hdrSettings.tonemapStrength, m_hdrSettings.knee,
+				m_hdrSettings.whitePoint, kAcesFullExposure, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f };
+			HdrPass(ms ? m_hdrTonemapMSPS : m_hdrTonemapPS, src, ms ? 1 : 0, m_sceneRTV, vp, c);
+		}
 	}
 	else if (scaled)
 	{
@@ -268,8 +317,163 @@ void NativeDevice8::HdrWriteBack()
 	}
 }
 
+// ---------------------------------------------------------------------------------------------------
+// F3 chunk 3: the bloom
+
+bool NativeDevice8::EnsureBloomObjects()
+{
+	if (m_bloomFailed)
+		return false;
+	const char* what = nullptr;
+	HRESULT hr = S_OK;
+	if (!m_bloomPrefilterPS)
+	{
+		what = "shaders";
+		hr = m_device->CreatePixelShader(g_hdrpost_bloom_prefilter_ps, sizeof(g_hdrpost_bloom_prefilter_ps), nullptr, &m_bloomPrefilterPS);
+		if (SUCCEEDED(hr))
+			hr = m_device->CreatePixelShader(g_hdrpost_bloom_prefilter_ms_ps, sizeof(g_hdrpost_bloom_prefilter_ms_ps), nullptr, &m_bloomPrefilterMSPS);
+		if (SUCCEEDED(hr))
+			hr = m_device->CreatePixelShader(g_hdrpost_bloom_down_ps, sizeof(g_hdrpost_bloom_down_ps), nullptr, &m_bloomDownPS);
+		if (SUCCEEDED(hr))
+			hr = m_device->CreatePixelShader(g_hdrpost_bloom_up_ps, sizeof(g_hdrpost_bloom_up_ps), nullptr, &m_bloomUpPS);
+		if (SUCCEEDED(hr))
+			hr = m_device->CreatePixelShader(g_hdrpost_bloom_tonemap_ps, sizeof(g_hdrpost_bloom_tonemap_ps), nullptr, &m_bloomTonemapPS);
+		if (SUCCEEDED(hr))
+			hr = m_device->CreatePixelShader(g_hdrpost_bloom_tonemap_ms_ps, sizeof(g_hdrpost_bloom_tonemap_ms_ps), nullptr, &m_bloomTonemapMSPS);
+		if (SUCCEEDED(hr))
+		{
+			what = "sampler and blend states";
+			D3D11_SAMPLER_DESC sd = {};
+			sd.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+			sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+			sd.ComparisonFunc = D3D11_COMPARISON_NEVER;
+			sd.MaxLOD = D3D11_FLOAT32_MAX;
+			hr = m_device->CreateSamplerState(&sd, &m_bloomSampler);
+			if (SUCCEEDED(hr))
+			{
+				D3D11_BLEND_DESC bd = {};
+				bd.RenderTarget[0].BlendEnable = TRUE;
+				bd.RenderTarget[0].SrcBlend = D3D11_BLEND_ONE;
+				bd.RenderTarget[0].DestBlend = D3D11_BLEND_ONE;
+				bd.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
+				bd.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE;
+				bd.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ZERO;
+				bd.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+				bd.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+				hr = m_device->CreateBlendState(&bd, &m_bloomAdd);
+			}
+		}
+	}
+	const UINT w0 = (m_pp.BackBufferWidth + 1) / 2, h0 = (m_pp.BackBufferHeight + 1) / 2;
+	if (SUCCEEDED(hr) && m_bloomTex[0] && (m_bloomWidth[0] != w0 || m_bloomHeight[0] != h0))
+		ReleaseBloom(false);	// another size
+	if (SUCCEEDED(hr) && !m_bloomTex[0])
+	{
+		what = "R11G11B10_FLOAT pyramid";
+		UINT w = w0, h = h0;
+		double bytes = 0.0;
+		for (UINT i = 0; i < kBloomMaxLevels && SUCCEEDED(hr); ++i)
+		{
+			D3D11_TEXTURE2D_DESC td = {};
+			td.Width = w;
+			td.Height = h;
+			td.MipLevels = 1;
+			td.ArraySize = 1;
+			td.Format = DXGI_FORMAT_R11G11B10_FLOAT;
+			td.SampleDesc.Count = 1;
+			td.Usage = D3D11_USAGE_DEFAULT;
+			td.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+			hr = m_device->CreateTexture2D(&td, nullptr, &m_bloomTex[i]);
+			if (SUCCEEDED(hr))
+				hr = m_device->CreateRenderTargetView(m_bloomTex[i], nullptr, &m_bloomRTV[i]);
+			if (SUCCEEDED(hr))
+				hr = m_device->CreateShaderResourceView(m_bloomTex[i], nullptr, &m_bloomSRV[i]);
+			m_bloomWidth[i] = w;
+			m_bloomHeight[i] = h;
+			bytes += (double)w * h * 4.0;
+			w = (w + 1) / 2;
+			h = (h + 1) / 2;
+		}
+		if (SUCCEEDED(hr))
+			Log("D3D8on11: HDR: the bloom's pyramid made: %u levels from %ux%u to %ux%u R11G11B10_FLOAT, %.2f MB", kBloomMaxLevels, w0, h0,
+				m_bloomWidth[kBloomMaxLevels - 1], m_bloomHeight[kBloomMaxLevels - 1], bytes / (1024.0 * 1024.0));
+	}
+	if (FAILED(hr))
+	{
+		LogOnce("hdr.bloom.create", "HDR: the bloom's %s could not be created (hr 0x%08lX); no bloom until the next Reset, the tone curve continues",
+			what ? what : "objects", (unsigned long)hr);
+		TraceNote("unsupported", "hdr.bloom.create", what ? what : "objects");
+		ReleaseBloom(true);
+		m_bloomFailed = true;
+		return false;
+	}
+	return true;
+}
+
+ID3D11ShaderResourceView* NativeDevice8::BuildBloom(ID3D11ShaderResourceView* src, bool ms, bool sourceOnly)
+{
+	if (!src || !EnsureBloomObjects())
+		return nullptr;
+	const UINT levels = BloomLevels();
+	const float exposure = m_worldSettings.exposure, threshold = m_hdrSettings.bloomThreshold, knee = m_hdrSettings.bloomKnee * threshold;
+	auto viewport = [&](UINT i) { const D3D11_VIEWPORT v = { 0.0f, 0.0f, (float)m_bloomWidth[i], (float)m_bloomHeight[i], 0.0f, 1.0f }; return v; };
+	{
+		// the prefilter: level 0 from the world's 2 x 2 pixels x every sample
+		const float c[16] = { exposure, threshold, knee, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, (float)m_pp.BackBufferWidth,
+			(float)m_pp.BackBufferHeight, 0.0f, 0.0f };
+		HdrPass(ms ? m_bloomPrefilterMSPS : m_bloomPrefilterPS, src, ms ? 1 : 0, m_bloomRTV[0], viewport(0), c);
+	}
+	if (sourceOnly)
+		return m_bloomSRV[0];
+	for (UINT i = 1; i < levels; ++i)
+	{
+		// the 13-tap downsample of level i - 1
+		const float c[16] = { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f / (float)m_bloomWidth[i - 1], 1.0f / (float)m_bloomHeight[i - 1], 0.0f, 0.0f,
+			0.0f, 0.0f, 0.0f, 0.0f };
+		HdrPass(m_bloomDownPS, m_bloomSRV[i - 1], 0, m_bloomRTV[i], viewport(i), c, nullptr, nullptr, true);
+	}
+	for (UINT i = levels - 1; i-- > 0;)
+	{
+		// the tent of level i + 1 (already the sum of the levels below it) added into level i
+		const float c[16] = { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f / (float)m_bloomWidth[i + 1], 1.0f / (float)m_bloomHeight[i + 1], 0.0f, 0.0f,
+			0.0f, 0.0f, 0.0f, 0.0f };
+		HdrPass(m_bloomUpPS, m_bloomSRV[i + 1], 0, m_bloomRTV[i], viewport(i), c, nullptr, m_bloomAdd, true);
+	}
+	if (!m_bloomLoggedFirst)
+	{
+		m_bloomLoggedFirst = true;
+		Log("D3D8on11: HDR: first bloom at present %llu (strength %g, threshold %g, knee %g, %u levels, exposure %g; from %s%ux%u, %u sample(s))", m_presents,
+			m_hdrSettings.bloomStrength, threshold, m_hdrSettings.bloomKnee, levels, exposure, ms ? "the world target " : "a single-sample world ",
+			m_pp.BackBufferWidth, m_pp.BackBufferHeight, ms ? m_sampleCount : 1u);
+	}
+	return m_bloomSRV[0];
+}
+
+void NativeDevice8::ReleaseBloom(bool device)
+{
+	for (UINT i = 0; i < kBloomMaxLevels; ++i)
+	{
+		SafeRelease(m_bloomSRV[i]);
+		SafeRelease(m_bloomRTV[i]);
+		SafeRelease(m_bloomTex[i]);
+		m_bloomWidth[i] = m_bloomHeight[i] = 0;
+	}
+	if (!device)
+		return;
+	SafeRelease(m_bloomAdd);
+	SafeRelease(m_bloomSampler);
+	SafeRelease(m_bloomTonemapMSPS);
+	SafeRelease(m_bloomTonemapPS);
+	SafeRelease(m_bloomUpPS);
+	SafeRelease(m_bloomDownPS);
+	SafeRelease(m_bloomPrefilterMSPS);
+	SafeRelease(m_bloomPrefilterPS);
+	m_bloomFailed = false;	// a new size or device tries again
+}
+
 void NativeDevice8::ReleaseHdr()
 {
+	ReleaseBloom(true);	// F3 chunk 3
 	SafeRelease(m_hdrInterSRV);
 	SafeRelease(m_hdrInterRTV);
 	SafeRelease(m_hdrInter);
@@ -285,11 +489,14 @@ void NativeDevice8::LogHdrSummary()
 {
 	if (m_worldSettings.tonemap == REMASTER_TONEMAP_NEUTRAL && !m_hdrWriteBacks && !m_hdrSettingsRefused)
 		return;
-	char buf[640];
+	char buf[896];
 	snprintf(buf, sizeof(buf), "tonemap %u, strength %g, knee %g, white point %g: %llu HDR worlds written back through the curve (%llu at the scene's end, "
 		"%llu at the World pass's end or a Present, %llu from a scaled world, %llu as the hdr debug view); %llu WorldSceneDone after the world had "
-		"ended (a second view); %llu settings refused", m_worldSettings.tonemap, m_hdrSettings.tonemapStrength, m_hdrSettings.knee, m_hdrSettings.whitePoint,
-		m_hdrWriteBacks, m_hdrAtSceneDone, m_hdrFallbacks, m_hdrScaled, m_hdrRangeViews, m_hdrRepeat, m_hdrSettingsRefused);
+		"ended (a second view); %llu settings refused; bloom %u (strength %g, threshold %g, knee %g, %u levels): %llu write-backs with the bloom (%llu as "
+		"its debug views)%s", m_worldSettings.tonemap, m_hdrSettings.tonemapStrength, m_hdrSettings.knee, m_hdrSettings.whitePoint,
+		m_hdrWriteBacks, m_hdrAtSceneDone, m_hdrFallbacks, m_hdrScaled, m_hdrRangeViews, m_hdrRepeat, m_hdrSettingsRefused, m_hdrSettings.bloom,
+		m_hdrSettings.bloomStrength, m_hdrSettings.bloomThreshold, m_hdrSettings.bloomKnee, BloomLevels(), m_bloomBuilds, m_bloomViews,
+		m_bloomFailed ? ", its objects failed" : "");
 	Log("D3D8on11: HDR: %s", buf);
 	TraceNote("device", "hdr", buf);
 }

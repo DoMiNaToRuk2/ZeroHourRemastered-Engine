@@ -1048,6 +1048,55 @@ Real OptionPreferences::getRemasterTonemapStrength()
 	return (Real)v;
 }
 
+// 0 Hour Remastered (F3 chunk 3): RemasterBloom = Off (default) or On. Anything else means Off.
+Int OptionPreferences::getRemasterBloom()
+{
+	OptionPreferences::const_iterator it = find("RemasterBloom");
+	if (it == end())
+		return 0;
+
+	AsciiString value = it->second;
+	value.trim();
+	if (value.compareNoCase("on") == 0 || value.compareNoCase("yes") == 0) {
+		return 1;
+	}
+	return 0;
+}
+
+/// F3 chunk 3: a number key in [lo, hi]: not a number means def, below lo means lo, above hi means hi.
+static Real remasterRealKey(const OptionPreferences& prefs, const char* key, Real def, Real lo, Real hi)
+{
+	OptionPreferences::const_iterator it = prefs.find(key);
+	if (it == prefs.end())
+		return def;
+
+	AsciiString value = it->second;
+	value.trim();
+	if (value.isEmpty())
+		return def;
+	char* endp = nullptr;
+	const double v = strtod(value.str(), &endp);
+	if (endp == value.str() || !(v == v))
+		return def;
+	if (v < (double)lo)
+		return lo;
+	if (v > (double)hi)
+		return hi;
+	return (Real)v;
+}
+
+// 0 Hour Remastered (F3 chunk 3): RemasterBloomStrength = 0..2 (default 1; 0 = the bloom's passes are not run).
+Real OptionPreferences::getRemasterBloomStrength()
+{
+	return remasterRealKey(*this, "RemasterBloomStrength", 1.0f, 0.0f, 2.0f);
+}
+
+// 0 Hour Remastered (F3 chunk 3): RemasterBloomThreshold = 0.1..16 (default 1: only what the 8-bit world clipped glows).
+Real OptionPreferences::getRemasterBloomThreshold()
+{
+	return remasterRealKey(*this, "RemasterBloomThreshold", 1.0f, 0.1f, 16.0f);
+}
+
 // 0 Hour Remastered (W4/F2): RemasterRenderScale = 1.0 (default, off) .. 2.0: the native DX11 renderer draws the world's 3D
 // scene at that multiple of the window size and downsamples it before the UI (supersampling). A value below 1 or one that
 // is not a number means 1.0, above 2 means 2.0.

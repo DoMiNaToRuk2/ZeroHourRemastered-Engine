@@ -1594,6 +1594,59 @@ Int parseRemasterTonemapWhite(char *args[], int num)
 	return 2;
 }
 
+// 0 Hour Remastered (F3 chunk 3): -remasterBloom on|off overrides Options.ini RemasterBloom: the native renderer adds a glow of
+// the HDR world's values above the threshold before the curve, the 3D world only. Client only; on DX8 and after the automatic
+// fallback it is off.
+Int parseRemasterBloom(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterBloomSwitch = args[1];
+	}
+	return 2;
+}
+
+// 0 Hour Remastered (F3 chunk 3): -remasterBloomStrength <0..2> overrides RemasterBloomStrength. Client only.
+Int parseRemasterBloomStrength(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterBloomStrengthSwitch = args[1];
+	}
+	return 2;
+}
+
+// 0 Hour Remastered (F3 chunk 3): -remasterBloomThreshold <0.1..16> overrides RemasterBloomThreshold. Client only.
+Int parseRemasterBloomThreshold(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterBloomThresholdSwitch = args[1];
+	}
+	return 2;
+}
+
+// 0 Hour Remastered: testing aid (F3 chunk 3): -remasterBloomKnee <0..1> sets the bloom's soft start above the threshold, as a
+// fraction of it (default 0.5). Client only.
+Int parseRemasterBloomKnee(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterBloomKnee = args[1];
+	}
+	return 2;
+}
+
+// 0 Hour Remastered: testing aid (F3 chunk 3): -remasterBloomRadius <3..7> sets the bloom's number of levels (default 6). Client only.
+Int parseRemasterBloomRadius(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterBloomRadius = args[1];
+	}
+	return 2;
+}
+
 //=============================================================================
 // 0 Hour Remastered: testing aid (W3): -remasterExposure <f> multiplies the world's colour when a separate world target is
 // written to the back buffer (default 1). Client only.
@@ -1943,6 +1996,11 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterTonemapStrength", parseRemasterTonemapStrength },
 	{ "-remasterTonemapKnee", parseRemasterTonemapKnee },
 	{ "-remasterTonemapWhite", parseRemasterTonemapWhite },
+	{ "-remasterBloom", parseRemasterBloom },
+	{ "-remasterBloomStrength", parseRemasterBloomStrength },
+	{ "-remasterBloomThreshold", parseRemasterBloomThreshold },
+	{ "-remasterBloomKnee", parseRemasterBloomKnee },
+	{ "-remasterBloomRadius", parseRemasterBloomRadius },
 	{ "-showLowFPS", parseRemasterShowLowFPS },
 	{ "-remasterVSync", parseRemasterVSync },
 

@@ -586,7 +586,8 @@ void NativeDevice8::BeginWorldTarget()
 	{
 		m_worldLoggedFirst = true;
 		Log("D3D8on11: world target: first World pass drawn into the %s target at present %llu (%ux%u, %u sample(s), exposure %g, samples written back %s)",
-			m_worldScaled ? "scaled 8-bit (render scale)" : s_targetNames[m_worldTargetInUse], m_presents, m_worldScaled ? m_worldScaledWidth : m_pp.BackBufferWidth,
+			m_worldScaled ? (m_worldFormat == DXGI_FORMAT_R16G16B16A16_FLOAT ? "scaled HDR (R16G16B16A16_FLOAT, render scale)" : "scaled 8-bit (render scale)")
+				: s_targetNames[m_worldTargetInUse], m_presents, m_worldScaled ? m_worldScaledWidth : m_pp.BackBufferWidth,
 			m_worldScaled ? m_worldScaledHeight : m_pp.BackBufferHeight, m_sampleCount, m_worldSettings.exposure,
 			m_worldScaled ? "downsampled" : m_sampleCount <= 1 ? "-" : WorldAverages() ? "averaged" : "one by one");
 	}
@@ -1076,6 +1077,7 @@ void NativeDevice8::ReleaseWorldColor()
 	// W4: the scaled world's own objects
 	SafeRelease(m_worldDownSRV);
 	SafeRelease(m_worldResolvedRTV);	// F3 chunk 2: the scaled HDR world's
+	ReleaseBloom(false);	// F3 chunk 3: the bloom's pyramid (size-dependent)
 	SafeRelease(m_hdrInterSRV);
 	SafeRelease(m_hdrInterRTV);
 	SafeRelease(m_hdrInter);

@@ -29,6 +29,19 @@
 //     gamma-correct, as Present's and W4's are) and encoded again, unclamped, into a single-sample float target.
 //   ps_down: W4's area-weighted box of the scaled world (renderscale.hlsl) without the clamp, and F2's sharpen limited to
 //     the neighbourhood's minimum and maximum, so it never rings above 1 (values above 1 are not sharpened at all).
+// F3 chunk 3 (docs\DX11_DESIGN.md section 0.66), the bloom. Our own code after the method J. Jimenez published (SIGGRAPH 2014,
+// "Next Generation Post Processing in Call of Duty: Advanced Warfare": a 13-tap downsample, a Karis-weighted first
+// downsample, a 3 x 3 tent upsample); no third-party source was copied.
+//   ps_bloom_prefilter / _ms: one texel of the half-size R11G11B10_FLOAT level 0 from its 2 x 2 pixels x every sample of the
+//     world (the multisampled target itself; no full-size resolve): exposure applied, a soft threshold on the largest channel
+//     (Bright), each sample weighted 1 / (1 + luma) (Karis) so a single bright sample cannot dominate its texel (no 60 Hz
+//     flicker from sparks).
+//   ps_bloom_down: the next level, the 13 bilinear taps (the inner 2 x 2 box 0.5, the four overlapping corner boxes 0.125 each).
+//   ps_bloom_up: the 3 x 3 tent of the level below, added (blend ONE + ONE) into this level, so level 0 ends as the sum of
+//     every level, each blurred up.
+//   ps_bloom_tonemap / _ms: the write-back of ps_tonemap / _ms with the bloom (level 0, bilinear at the pixel's centre, the
+//     same for every sample of a pixel) added before the curve: Curve(exposure x hdr + bloom x strength / levels). With the
+//     debug views it shows the bloom (or the prefilter) instead.
 // The vertex shader is the world target's full-screen triangle (worldtarget.hlsl vs_main); the viewport limits it.
 
 cbuffer HdrConstants : register(b0)
@@ -41,6 +54,8 @@ cbuffer HdrConstants : register(b0)
 
 Texture2D<float4> g_source : register(t0);	// single sample
 Texture2DMS<float4> g_sourceMS : register(t1);	// multisampled
+Texture2D<float4> g_bloom : register(t2);	// F3 chunk 3: the bloom (level 0) for the write-back
+SamplerState g_linear : register(s0);	// F3 chunk 3: bilinear, clamped
 
 float3 ToLinear(float3 c)
 {
@@ -76,9 +91,10 @@ float3 AcesFit(float3 x)
 	return saturate(x * (2.51 * x + 0.03) / (x * (2.43 * x + 0.59) + 0.14));
 }
 
+float4 CurveOf(float3 x, float a);
+
 float4 Curve(float4 c)
 {
-	const float3 x = c.rgb * g_hdr0.x;
 	const float variant = g_hdr0.y;
 	if (variant > 4.5)
 	{
@@ -93,6 +109,13 @@ float4 Curve(float4 c)
 		const float t = saturate(log2(m) / 3.0);
 		return float4(1.0, saturate(2.0 * t), saturate(2.0 * t - 1.0), 1.0);
 	}
+	return CurveOf(c.rgb * g_hdr0.x, c.a);
+}
+
+// The curve of x (the exposed colour; F3 chunk 3: with the bloom added), blended with the plain clamp by the strength
+float4 CurveOf(float3 x, float a)
+{
+	const float variant = g_hdr0.y;
 	const float3 clamped = saturate(x);
 	float3 curve = clamped;
 	const float k = g_hdr0.w, w = g_hdr1.x;
@@ -110,7 +133,7 @@ float4 Curve(float4 c)
 	{
 		curve = float3(Shoulder(x.r, k, w), Shoulder(x.g, k, w), Shoulder(x.b, k, w));
 	}
-	return float4(clamped + g_hdr0.z * (curve - clamped), saturate(c.a));
+	return float4(clamped + g_hdr0.z * (curve - clamped), saturate(a));
 }
 
 float4 ps_tonemap(float4 position : SV_Position) : SV_Target
@@ -203,4 +226,116 @@ float4 ps_down(float4 position : SV_Position) : SV_Target
 	const float3 wgt = -amp * (min(sharpen, 0.8) * 0.25);
 	const float3 r = (c.rgb + wgt * (n + s + w + e)) / (1.0 + 4.0 * wgt);
 	return float4(clamp(r, mn, mx), c.a);
+}
+
+// ---------------------------------------------------------------------------------------------------
+// F3 chunk 3: the bloom. Constants per pass:
+//   prefilter: g_hdr0.x exposure, y threshold T, z the soft start's width (knee x T); g_size.xy the world's size
+//   down / up: g_scale.xy the texel size of the source level
+//   tonemap: g_hdr0 / g_hdr1.xy as ps_tonemap; g_hdr1.z the bloom's scale (strength / levels; 1 for the source view), w the
+//     view (0 the picture, 1 the bloom, 2 the prefilter); g_scale.xy 1 / (2 x level 0's size) (a pixel's centre in level 0)
+
+// The part of an exposed colour above the threshold: on the largest channel m, nothing up to T, a quadratic start over the
+// soft width k above T (C1), then m - T - k / 2; the colour scaled by it over m, so the bloom keeps the colour's hue.
+float3 Bright(float3 c)
+{
+	const float3 x = min(max(c * g_hdr0.x, 0.0), 256.0);	// 256: no infinity from an overflowed sample
+	const float m = max(x.r, max(x.g, x.b));
+	const float t = m - g_hdr0.y;
+	const float k = g_hdr0.z;
+	float part = 0.0;
+	if (t > 0.0)
+		part = t < k ? t * t / (2.0 * k) : t - 0.5 * k;
+	return x * (part / max(m, 1.0e-4));
+}
+
+float Luma(float3 c)
+{
+	return dot(c, float3(0.299, 0.587, 0.114));
+}
+
+float4 ps_bloom_prefilter(float4 position : SV_Position) : SV_Target
+{
+	const int2 p = int2(position.xy) * 2;
+	const int2 last = int2(g_size.xy) - 1;
+	float3 sum = 0.0;
+	float weights = 0.0;
+	[unroll] for (int i = 0; i < 4; ++i)
+	{
+		const float3 b = Bright(g_source.Load(int3(min(p + int2(i & 1, i >> 1), last), 0)).rgb);
+		const float w = 1.0 / (1.0 + Luma(b));
+		sum += b * w;
+		weights += w;
+	}
+	return float4(sum / weights, 1.0);
+}
+
+float4 ps_bloom_prefilter_ms(float4 position : SV_Position) : SV_Target
+{
+	uint w, h, n;
+	g_sourceMS.GetDimensions(w, h, n);
+	const int2 p = int2(position.xy) * 2;
+	const int2 last = int2(w, h) - 1;
+	float3 sum = 0.0;
+	float weights = 0.0;
+	[unroll] for (int i = 0; i < 4; ++i)
+	{
+		const int2 q = min(p + int2(i & 1, i >> 1), last);
+		for (uint s = 0; s < n; ++s)
+		{
+			const float3 b = Bright(g_sourceMS.Load(q, s).rgb);
+			const float wt = 1.0 / (1.0 + Luma(b));
+			sum += b * wt;
+			weights += wt;
+		}
+	}
+	return float4(sum / weights, 1.0);
+}
+
+float3 Tap(float2 uv)
+{
+	return g_source.SampleLevel(g_linear, uv, 0.0).rgb;
+}
+
+float4 ps_bloom_down(float4 position : SV_Position) : SV_Target
+{
+	// this texel's centre is the corner of 2 x 2 source texels: uv = 2 x position x the source's texel size
+	const float2 t = g_scale.xy;
+	const float2 uv = position.xy * 2.0 * t;
+	const float3 a = Tap(uv + t * float2(-2.0, -2.0)), b = Tap(uv + t * float2(0.0, -2.0)), c = Tap(uv + t * float2(2.0, -2.0));
+	const float3 d = Tap(uv + t * float2(-1.0, -1.0)), e = Tap(uv + t * float2(1.0, -1.0));
+	const float3 f = Tap(uv + t * float2(-2.0, 0.0)), g = Tap(uv), hh = Tap(uv + t * float2(2.0, 0.0));
+	const float3 i = Tap(uv + t * float2(-1.0, 1.0)), j = Tap(uv + t * float2(1.0, 1.0));
+	const float3 k = Tap(uv + t * float2(-2.0, 2.0)), l = Tap(uv + t * float2(0.0, 2.0)), m = Tap(uv + t * float2(2.0, 2.0));
+	const float3 r = (d + e + i + j) * (0.5 / 4.0) + ((a + b + f + g) + (b + c + g + hh) + (f + g + k + l) + (g + hh + l + m)) * (0.125 / 4.0);
+	return float4(r, 1.0);
+}
+
+float4 ps_bloom_up(float4 position : SV_Position) : SV_Target
+{
+	// this texel's centre in the level below: uv = position / 2 x that level's texel size
+	const float2 t = g_scale.xy;
+	const float2 uv = position.xy * 0.5 * t;
+	float3 r = Tap(uv) * 4.0;
+	r += (Tap(uv + float2(t.x, 0.0)) + Tap(uv - float2(t.x, 0.0)) + Tap(uv + float2(0.0, t.y)) + Tap(uv - float2(0.0, t.y))) * 2.0;
+	r += Tap(uv + t) + Tap(uv - t) + Tap(uv + float2(t.x, -t.y)) + Tap(uv + float2(-t.x, t.y));
+	return float4(r * (1.0 / 16.0), 1.0);
+}
+
+float4 BloomOut(float4 c, float2 position)
+{
+	const float3 b = g_bloom.SampleLevel(g_linear, position * g_scale.xy, 0.0).rgb * g_hdr1.z;
+	if (g_hdr1.w > 0.5)
+		return float4(saturate(b), 1.0);	// the debug views: the bloom (or the prefilter) alone
+	return CurveOf(c.rgb * g_hdr0.x + b, c.a);
+}
+
+float4 ps_bloom_tonemap(float4 position : SV_Position) : SV_Target
+{
+	return BloomOut(g_source.Load(int3(int2(position.xy), 0)), position.xy);
+}
+
+float4 ps_bloom_tonemap_ms(float4 position : SV_Position, uint sampleIndex : SV_SampleIndex) : SV_Target
+{
+	return BloomOut(g_sourceMS.Load(int2(position.xy), sampleIndex), position.xy);
 }

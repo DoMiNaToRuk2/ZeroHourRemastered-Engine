@@ -50,7 +50,8 @@ static const GUID IID_IRemasterD3D11Ext = { 0xa3c1e5f2, 0x7b4d, 0x4c8e, { 0x9f, 
 /// 8: W3c/G53 (RemasterWorldSettings.msaaBlend: with MSAA the HDR world target's blends follow the 8-bit target's rule).
 /// 9: F3 chunk 2 (tone mapping: the RemasterTonemap curves, RemasterHdrSettings / SetHdrSettings appended at the end; with a
 ///    curve the HDR world is written back at WorldSceneDone; the HDR world target with post-AA and with a render scale).
-#define REMASTER_D3D11_EXT_VERSION 9
+/// 10: F3 chunk 3 (bloom: RemasterHdrSettings.bloom and its fields accepted; the debug views BLOOM and BLOOM_SOURCE).
+#define REMASTER_D3D11_EXT_VERSION 10
 
 /// The passes of a frame. WORLD is the 3D world of the tactical view (W3DDisplay::draw's drawViews(); also the menus' shell
 /// map); the UI, mouse, videos and letterbox follow it outside any pass. The others nest inside WORLD in this order (from
@@ -136,6 +137,10 @@ enum RemasterDebugView
 	REMASTER_DEBUG_VIEW_HDR = 2,	///< W3: the range of the HDR world target instead of the tonemapped world: pixels whose channels are all at most 1
 	                            	///< in grey at half their brightness, pixels with a channel above 1 from red (just above) through orange and
 	                            	///< yellow to white (8 and more); only with the HDR world target (RemasterHDR)
+	REMASTER_DEBUG_VIEW_BLOOM = 3,	///< F3 chunk 3 (version 10): the bloom as it is added to the world (strength included), instead of the
+	                              	///< world; only while the bloom runs (RemasterHdrSettings.bloom with a strength above 0)
+	REMASTER_DEBUG_VIEW_BLOOM_SOURCE = 4,	///< F3 chunk 3 (version 10): the bloom's source (the thresholded half-size prefilter, before
+	                                     	///< the blur), instead of the world; only while the bloom runs
 	REMASTER_DEBUG_VIEW_COUNT
 };
 
@@ -245,19 +250,26 @@ struct RemasterWorldSettings
 	UINT msaaBlend;	///< version 8 (G53): RemasterWorldMsaaBlend (0 = AUTO); only the HDR world target with MSAA uses it
 };
 
-/// F3 (version 9, SetHdrSettings): the settings of the curve (and, from F3 chunk 3, the bloom) of the HDR world target. They
+/// F3 (version 9, SetHdrSettings): the settings of the curve (and, from version 10, the bloom) of the HDR world target. They
 /// take effect at the next write-back. The defaults (until the game sets them): strength 1, knee 0.85, white point 2.5, no bloom.
+/// Version 10 (F3 chunk 3, docs\DX11_DESIGN.md section 0.66): the bloom runs with a curve (RemasterWorldSettings.tonemap not
+/// NEUTRAL; the game sets CLAMP for a bloom without a curve) when bloom is 1 and bloomStrength is above 0; otherwise its passes
+/// are not run at all. It is built from the HDR world where the 3D scene is complete (before any UI): a half-size
+/// R11G11B10_FLOAT prefilter (each texel = 2 x 2 pixels x every sample, exposure applied, a soft threshold on the largest
+/// channel, Karis-weighted 1 / (1 + luma) against single-pixel sparks), bloomLevels levels in all (the prefilter and a 13-tap
+/// downsample per level), a 3 x 3 tent upsample added level by level, and it is added to every sample before the curve:
+/// out = Curve(exposure x hdr + bloomStrength x bloom / bloomLevels). The bloom fields are checked only when bloom is 1.
 struct RemasterHdrSettings
 {
 	UINT size;	///< sizeof(RemasterHdrSettings), set by the caller
 	float tonemapStrength;	///< 0..1: the plain clamp (0) blended with the curve (1)
 	float knee;	///< REMASTER_TONEMAP_ACES / HUE: the knee K, 0.5..0.99 (the curve is the identity up to it)
 	float whitePoint;	///< REMASTER_TONEMAP_ACES / HUE: the white point W, above 1 and up to 64 (W and above map to 1)
-	UINT bloom;	///< F3 chunk 3; 0 (refused otherwise in version 9)
-	float bloomStrength;	///< F3 chunk 3; ignored in version 9
-	float bloomThreshold;	///< F3 chunk 3; ignored in version 9
-	float bloomKnee;	///< F3 chunk 3; ignored in version 9
-	UINT bloomLevels;	///< F3 chunk 3; ignored in version 9
+	UINT bloom;	///< version 10: 0 = off, 1 = on (version 9 refused anything but 0)
+	float bloomStrength;	///< version 10: 0..2 (0 = the passes are not run)
+	float bloomThreshold;	///< version 10: 0.1..16, on the largest channel after the exposure (1 = only what the 8-bit target clipped)
+	float bloomKnee;	///< version 10: 0..1, the soft start above the threshold as a fraction of it (0 = hard: max - threshold)
+	UINT bloomLevels;	///< version 10: 3..7 levels (the radius; 0 = 6)
 	UINT reserved[4];	///< zero
 };
 
@@ -341,6 +353,6 @@ public:
 	// vtable ends above). Version 9's WorldSceneDone also ends the HDR world target when RemasterWorldSettings.tonemap is a
 	// curve (before the post chain, which then runs on the curve's 8-bit picture).
 	/// Stores the HDR settings (settings->size must be set); false (nothing changed, logged once) for a wrong size, a value
-	/// out of range or a bloom (chunk 3).
+	/// out of range or a bloom (chunk 3). Version 10 (F3 chunk 3): bloom 1 with its fields in range is accepted.
 	virtual BOOL STDMETHODCALLTYPE SetHdrSettings(const RemasterHdrSettings* settings) = 0;
 };

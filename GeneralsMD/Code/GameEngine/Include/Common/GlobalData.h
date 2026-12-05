@@ -668,6 +668,15 @@ public:
 	AsciiString m_remasterTonemapStrengthSwitch;	///< -remasterTonemapStrength <0..1>: overrides RemasterTonemapStrength (empty = the Options.ini value)
 	AsciiString m_remasterTonemapKnee;	///< -remasterTonemapKnee <0.5..0.99>: testing aid (F3), the curve's knee K (empty = 0.85)
 	AsciiString m_remasterTonemapWhite;	///< -remasterTonemapWhite <W>: testing aid (F3), the curve's white point, above 1 up to 64 (empty = 2.5)
+	// F3 chunk 3 (bloom; after the last remaster member, G56)
+	Int m_remasterBloom;	///< Options.ini RemasterBloom = Off (default) / On (0 / 1): the native renderer adds a glow of the HDR world's values above the threshold before the curve, the 3D world only (F3; needs the native renderer's extension version 10)
+	AsciiString m_remasterBloomSwitch;	///< -remasterBloom <on|off>: overrides RemasterBloom (empty = the Options.ini value)
+	Real m_remasterBloomStrength;	///< Options.ini RemasterBloomStrength = 0..2 (default 1; 0 = the bloom's passes are not run)
+	AsciiString m_remasterBloomStrengthSwitch;	///< -remasterBloomStrength <0..2>: overrides RemasterBloomStrength (empty = the Options.ini value)
+	Real m_remasterBloomThreshold;	///< Options.ini RemasterBloomThreshold = 0.1..16 (default 1 = only what the 8-bit world clipped glows)
+	AsciiString m_remasterBloomThresholdSwitch;	///< -remasterBloomThreshold <0.1..16>: overrides RemasterBloomThreshold (empty = the Options.ini value)
+	AsciiString m_remasterBloomKnee;	///< -remasterBloomKnee <0..1>: testing aid (F3), the soft start above the threshold as a fraction of it (empty = 0.5)
+	AsciiString m_remasterBloomRadius;	///< -remasterBloomRadius <3..7>: testing aid (F3), the bloom's levels (empty = 6)
 
 	// the trailing '\' is included!
   const AsciiString &getPath_UserData() const { return m_userDataDir; }

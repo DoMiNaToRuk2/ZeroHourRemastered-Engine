@@ -1037,6 +1037,14 @@ GlobalData::GlobalData()
 	m_remasterTonemapStrengthSwitch.clear();
 	m_remasterTonemapKnee.clear();
 	m_remasterTonemapWhite.clear();
+	m_remasterBloom = 0;
+	m_remasterBloomSwitch.clear();
+	m_remasterBloomStrength = 1.0f;
+	m_remasterBloomStrengthSwitch.clear();
+	m_remasterBloomThreshold = 1.0f;
+	m_remasterBloomThresholdSwitch.clear();
+	m_remasterBloomKnee.clear();
+	m_remasterBloomRadius.clear();
 	m_remasterWorldTarget.clear();
 	m_remasterWorldResolve.clear();
 	m_remasterExposure = 1.0f;
@@ -1383,6 +1391,9 @@ void GlobalData::parseGameDataDefinition( INI* ini )
 	TheWritableGlobalData->m_remasterRenderScale = optionPref.getRemasterRenderScale();
 	TheWritableGlobalData->m_remasterTonemap = optionPref.getRemasterTonemap();
 	TheWritableGlobalData->m_remasterTonemapStrength = optionPref.getRemasterTonemapStrength();
+	TheWritableGlobalData->m_remasterBloom = optionPref.getRemasterBloom();
+	TheWritableGlobalData->m_remasterBloomStrength = optionPref.getRemasterBloomStrength();
+	TheWritableGlobalData->m_remasterBloomThreshold = optionPref.getRemasterBloomThreshold();
 	TheWritableGlobalData->m_remasterRenderer = optionPref.getRemasterRenderer();
 	TheWritableGlobalData->m_remasterD3D8Library = optionPref.getRemasterD3D8Library();
 	TheWritableGlobalData->m_systemTimeFontSize = optionPref.getSystemTimeFontSize();

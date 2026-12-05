@@ -459,12 +459,16 @@ static void W3DRemaster_ApplyRendererTestAids()
 			view = REMASTER_DEBUG_VIEW_DEPTH;
 		else if (name.compareNoCase("hdr") == 0)
 			view = REMASTER_DEBUG_VIEW_HDR;
+		else if (name.compareNoCase("bloom") == 0)
+			view = REMASTER_DEBUG_VIEW_BLOOM;	// F3 chunk 3
+		else if (name.compareNoCase("bloomsource") == 0)
+			view = REMASTER_DEBUG_VIEW_BLOOM_SOURCE;	// F3 chunk 3
 		else if (name.compareNoCase("off") != 0 && name.compareNoCase("none") != 0)
-			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterDebugView '%s' (known: depth, hdr); off", name.str());
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterDebugView '%s' (known: depth, hdr, bloom, bloomsource); off", name.str());
 	}
 	if (view == REMASTER_DEBUG_VIEW_OFF && !sceneDepth)
 		return;
-	const UINT needed = view == REMASTER_DEBUG_VIEW_HDR ? 3 : 2;
+	const UINT needed = view >= REMASTER_DEBUG_VIEW_BLOOM ? 10 : view == REMASTER_DEBUG_VIEW_HDR ? 3 : 2;
 	if (!s_rendererExt || s_rendererExt->Version() < needed)
 	{
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: %s%s%s needs the native renderer's extension (version %u); off",
@@ -491,7 +495,9 @@ static UINT s_f3Variant = 0;	///< the RemasterTonemap set for the game (REMASTER
 static UINT s_f3Current = 0;	///< the one the renderer has now (the clamp while the shell map is shown)
 #if RTS_REMASTER_D3D11
 static RemasterWorldSettings s_f3Settings = {};	///< the world settings set with it
+static RemasterHdrSettings s_f3Hdr = {};	///< F3 chunk 3: the HDR settings set with it (the bloom)
 #endif
+static bool s_f3BloomCurrent = false;	///< F3 chunk 3: the renderer has the bloom on now (off while the shell map is shown)
 
 /// F1: the post-AA request (RemasterPostAA / -remasterPostAA), read as W3DRemaster_ApplyPostAA reads it (no log)
 static Int W3DRemaster_PostAAWanted()
@@ -537,11 +543,16 @@ static bool W3DRemaster_ParseReal(const AsciiString& text, Real lo, Real hi, boo
 /// plain clamp; testing aids -remasterTonemapKnee and -remasterTonemapWhite. The HDR world target with post-AA or a render
 /// scale and no curve is written back the same way through the plain clamp. While the shell map is shown behind the menus
 /// the clamp is used (the menus stay classic). Needs the native renderer's extension version 9 (else off, one line).
+/// F3 chunk 3 (section 0.66): RemasterBloom = Off (default) | On / -remasterBloom on|off adds a glow of the HDR world's values
+/// above RemasterBloomThreshold (default 1) at RemasterBloomStrength (0..2, default 1; 0 = no passes) before the curve, the 3D
+/// world only (testing aids -remasterBloomKnee 0..1, -remasterBloomRadius 3..7 levels); without a curve it runs with the plain
+/// clamp at the scene's end; off behind the menus. Needs the extension version 10 (else off, one line).
 static void W3DRemaster_ApplyWorldTarget()
 {
 	s_renderScaleOn = false;
 	s_f3On = false;
 	s_f3Variant = s_f3Current = 0;
+	s_f3BloomCurrent = false;
 	const UINT extVersion = s_rendererExt ? s_rendererExt->Version() : 0u;
 	// F3: the curve
 	UINT tonemap = TheGlobalData->m_remasterTonemap == 1 ? (UINT)REMASTER_TONEMAP_ACES : (UINT)REMASTER_TONEMAP_NEUTRAL;
@@ -578,10 +589,73 @@ static void W3DRemaster_ApplyWorldTarget()
 	if (!TheGlobalData->m_remasterTonemapWhite.isEmpty() && !W3DRemaster_ParseReal(TheGlobalData->m_remasterTonemapWhite, 1.0f, 64.0f, true, white))
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterTonemapWhite '%s' is out of range (above 1, up to 64); 2.5 is used",
 			TheGlobalData->m_remasterTonemapWhite.str());
-	if (tonemap != REMASTER_TONEMAP_NEUTRAL && extVersion < 9u)
+	// F3 chunk 3: the bloom
+	bool bloom = TheGlobalData->m_remasterBloom == 1;
+	const char* bloomSource = "RemasterBloom";
+	const AsciiString& bloomName = TheGlobalData->m_remasterBloomSwitch;
+	if (!bloomName.isEmpty())
 	{
-		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterTonemap / RemasterBloom need the native renderer's extension (version 9); off");
+		if (bloomName.compareNoCase("on") == 0 || bloomName.compareNoCase("yes") == 0)
+		{
+			bloom = true;
+			bloomSource = "-remasterBloom";
+		}
+		else if (bloomName.compareNoCase("off") == 0 || bloomName.compareNoCase("no") == 0)
+		{
+			bloom = false;
+		}
+		else
+		{
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterBloom '%s' (known: on, off); ignored", bloomName.str());
+		}
+	}
+	Real bloomStrength = TheGlobalData->m_remasterBloomStrength;
+	if (!(bloomStrength >= 0.0f && bloomStrength <= 2.0f))
+		bloomStrength = 1.0f;
+	if (!TheGlobalData->m_remasterBloomStrengthSwitch.isEmpty()
+		&& !W3DRemaster_ParseReal(TheGlobalData->m_remasterBloomStrengthSwitch, 0.0f, 2.0f, false, bloomStrength))
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterBloomStrength '%s' is out of range (0..2); ignored",
+			TheGlobalData->m_remasterBloomStrengthSwitch.str());
+	Real bloomThreshold = TheGlobalData->m_remasterBloomThreshold;
+	if (!(bloomThreshold >= 0.1f && bloomThreshold <= 16.0f))
+		bloomThreshold = 1.0f;
+	if (!TheGlobalData->m_remasterBloomThresholdSwitch.isEmpty()
+		&& !W3DRemaster_ParseReal(TheGlobalData->m_remasterBloomThresholdSwitch, 0.1f, 16.0f, false, bloomThreshold))
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterBloomThreshold '%s' is out of range (0.1..16); ignored",
+			TheGlobalData->m_remasterBloomThresholdSwitch.str());
+	Real bloomKnee = 0.5f, bloomRadius = 6.0f;
+	if (!TheGlobalData->m_remasterBloomKnee.isEmpty() && !W3DRemaster_ParseReal(TheGlobalData->m_remasterBloomKnee, 0.0f, 1.0f, false, bloomKnee))
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterBloomKnee '%s' is out of range (0..1); 0.5 is used",
+			TheGlobalData->m_remasterBloomKnee.str());
+	if (!TheGlobalData->m_remasterBloomRadius.isEmpty() && (!W3DRemaster_ParseReal(TheGlobalData->m_remasterBloomRadius, 3.0f, 7.0f, false, bloomRadius)
+		|| bloomRadius != (Real)(int)bloomRadius))
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterBloomRadius '%s' is not a whole number 3..7; 6 is used",
+			TheGlobalData->m_remasterBloomRadius.str());
+		bloomRadius = 6.0f;
+	}
+	if (bloom && !(bloomStrength > 0.0f))
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: bloom (%s) at strength 0: off (its passes are not run)", bloomSource);
+		bloom = false;
+	}
+	if ((tonemap != REMASTER_TONEMAP_NEUTRAL || bloom) && extVersion < 9u)
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterTonemap / RemasterBloom need the native renderer's extension (version %u); off",
+			bloom ? 10u : 9u);
 		tonemap = REMASTER_TONEMAP_NEUTRAL;
+		bloom = false;
+	}
+	if (bloom && extVersion < 10u)
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterBloom needs the native renderer's extension (version 10); off");
+		bloom = false;
+	}
+	if (bloom && tonemap == REMASTER_TONEMAP_NEUTRAL)
+	{
+		// F3 chunk 3: a bloom without a curve is added before the plain clamp at the scene's end
+		tonemap = REMASTER_TONEMAP_CLAMP;
+		tonemapSource = bloomSource;
 	}
 	UINT target = TheGlobalData->m_remasterHDR ? REMASTER_WORLD_TARGET_HDR : REMASTER_WORLD_TARGET_BACKBUFFER;
 	const AsciiString& name = TheGlobalData->m_remasterWorldTarget;
@@ -749,8 +823,20 @@ static void W3DRemaster_ApplyWorldTarget()
 		hdr.tonemapStrength = (float)strength;
 		hdr.knee = (float)knee;
 		hdr.whitePoint = (float)white;
+		if (bloom)
+		{
+			hdr.bloom = 1;	// F3 chunk 3
+			hdr.bloomStrength = (float)bloomStrength;
+			hdr.bloomThreshold = (float)bloomThreshold;
+			hdr.bloomKnee = (float)bloomKnee;
+			hdr.bloomLevels = (UINT)bloomRadius;
+		}
 		if (!s_rendererExt->SetHdrSettings(&hdr))
+		{
 			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: the HDR settings were refused; the renderer's defaults are used");
+			bloom = false;
+		}
+		s_f3Hdr = hdr;
 	}
 	bool accepted = s_rendererExt->SetWorldSettings(&settings) ? true : false;
 	if (!accepted && scaleOn && target == REMASTER_WORLD_TARGET_HDR)
@@ -780,6 +866,13 @@ static void W3DRemaster_ApplyWorldTarget()
 			s_f3On = true;
 			s_f3Variant = s_f3Current = tonemap;
 			s_f3Settings = settings;
+			if (bloom)
+			{
+				NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: bloom (%s): strength %g, threshold %g, knee %g, %d levels; added to the 3D world before "
+					"the curve, the UI is drawn after it untouched; off behind the menus", bloomSource, (double)bloomStrength, (double)bloomThreshold,
+					(double)bloomKnee, (int)bloomRadius);
+				s_f3BloomCurrent = true;
+			}
 		}
 		if (scaleOn)
 		{
@@ -968,13 +1061,23 @@ static void W3DRemaster_WorldSceneDone()
 		return;
 	if (s_f3On)
 	{
-		const UINT want = (TheShell != nullptr && TheShell->isShellActive()) ? (UINT)REMASTER_TONEMAP_CLAMP : s_f3Variant;
+		const bool shell = TheShell != nullptr && TheShell->isShellActive();
+		const UINT want = shell ? (UINT)REMASTER_TONEMAP_CLAMP : s_f3Variant;
 		if (want != s_f3Current)
 		{
 			RemasterWorldSettings settings = s_f3Settings;
 			settings.tonemap = want;
 			if (s_rendererExt->SetWorldSettings(&settings))
 				s_f3Current = want;
+		}
+		// F3 chunk 3: no bloom behind the menus
+		const bool bloomWant = !shell && s_f3Hdr.bloom == 1;
+		if (bloomWant != s_f3BloomCurrent)
+		{
+			RemasterHdrSettings hdr = s_f3Hdr;
+			hdr.bloom = bloomWant ? 1u : 0u;
+			if (s_rendererExt->SetHdrSettings(&hdr))
+				s_f3BloomCurrent = bloomWant;
 		}
 	}
 	s_rendererExt->WorldSceneDone();
@@ -1073,8 +1176,9 @@ static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterPostAA / -remasterPostAA need the native renderer; off");
 	if (created && (TheGlobalData->m_remasterRenderScale > 1.0f || !TheGlobalData->m_remasterRenderScaleSwitch.isEmpty()))
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterRenderScale / -remasterRenderScale need the native renderer; off");
-	if (created && (TheGlobalData->m_remasterTonemap != 0 || !TheGlobalData->m_remasterTonemapSwitch.isEmpty()))
-		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterTonemap / RemasterBloom need the native renderer's extension (version 9); off");
+	if (created && (TheGlobalData->m_remasterTonemap != 0 || !TheGlobalData->m_remasterTonemapSwitch.isEmpty() || TheGlobalData->m_remasterBloom != 0
+		|| !TheGlobalData->m_remasterBloomSwitch.isEmpty()))
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterTonemap / RemasterBloom need the native renderer's extension (version 10); off");
 #endif
 }
 
