@@ -835,6 +835,7 @@ static void W3DRemaster_ApplyWorldTarget()
 		{
 			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: the HDR settings were refused; the renderer's defaults are used");
 			bloom = false;
+			hdr.bloom = 0;	// F3 chunk 3 verification: WorldSceneDone then never asks for the refused bloom again each frame
 		}
 		s_f3Hdr = hdr;
 	}
