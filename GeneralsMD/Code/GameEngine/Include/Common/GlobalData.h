@@ -662,9 +662,9 @@ public:
 	AsciiString m_remasterRenderScaleLodBias;	///< -remasterRenderScaleLodBias <b>: testing aid (W4), the mip LOD bias of the scaled world (empty = -log2(scale))
 	AsciiString m_remasterRenderScaleSharpen;	///< -remasterRenderScaleSharpen <x>: testing aid (F2), the downsample's sharpen 0..1 (empty = min(0.3, 0.4 x (2 - scale)))
 	// F3 chunk 2 (tone mapping; after the last remaster member, G56)
-	Int m_remasterTonemap;	///< Options.ini RemasterTonemap = Off (default) / ACES (0 / 1): the native renderer draws the world into the HDR target and writes it back through the tone curve where the 3D scene is complete, before any UI (F3; needs the native renderer's extension version 9)
+	Int m_remasterTonemap;	///< Options.ini RemasterTonemap = Off (default) / ACES / Film (0 / 1 / 2; Film = the filmic fit with the user's look, F3 chunk 5): the native renderer draws the world into the HDR target and writes it back through the tone curve where the 3D scene is complete, before any UI (F3; needs the native renderer's extension version 9)
 	AsciiString m_remasterTonemapSwitch;	///< -remasterTonemap <off|neutral|clamp|aces|acesfull|hue>: overrides RemasterTonemap (clamp, acesfull and hue are testing aids; empty = the Options.ini value)
-	Real m_remasterTonemapStrength;	///< Options.ini RemasterTonemapStrength = 0..1 (default 1): the plain clamp (0) blended with the curve (1)
+	Real m_remasterTonemapStrength;	///< Options.ini RemasterTonemapStrength = 0..1: the plain clamp (0) blended with the curve (1); F3 chunk 5: -1 = absent, the curve's default (1 for ACES, 0.5 for Film)
 	AsciiString m_remasterTonemapStrengthSwitch;	///< -remasterTonemapStrength <0..1>: overrides RemasterTonemapStrength (empty = the Options.ini value)
 	AsciiString m_remasterTonemapKnee;	///< -remasterTonemapKnee <0.5..0.99>: testing aid (F3), the curve's knee K (empty = 0.85)
 	AsciiString m_remasterTonemapWhite;	///< -remasterTonemapWhite <W>: testing aid (F3), the curve's white point, above 1 up to 64 (empty = 2.5)
@@ -681,6 +681,10 @@ public:
 	AsciiString m_remasterFilmExposure;	///< -remasterFilmExposure <-2..2>: testing aid (F3), the filmic curve's (acesfull) exposure compensation in stops (empty = 0)
 	AsciiString m_remasterFilmToe;	///< -remasterFilmToe <0..1>: testing aid (F3), the filmic curve's (acesfull) toe lift, shadows keep more of their level (empty = 0)
 	AsciiString m_remasterBloomScatter;	///< -remasterBloomScatter <0.5..2>: testing aid (F3), the bloom's weight per coarser level (above 1 = a wider glow; empty = 1)
+	// F3 chunk 5 (the Options.ini keys of the tuning; after the last remaster member, G56)
+	Real m_remasterFilmExposureKey;	///< Options.ini RemasterFilmExposure = -2..2 stops (-1000 = absent: the curve's default, +0.3 with RemasterTonemap = Film, else 0); -remasterFilmExposure overrides it
+	Real m_remasterFilmToeKey;	///< Options.ini RemasterFilmToe = 0..1 (-1000 = absent: the curve's default, 0.75 with RemasterTonemap = Film, else 0); -remasterFilmToe overrides it
+	Real m_remasterBloomScatterKey;	///< Options.ini RemasterBloomScatter = 0.5..2 (default 1 = neutral); -remasterBloomScatter overrides it
 
 	// the trailing '\' is included!
   const AsciiString &getPath_UserData() const { return m_userDataDir; }

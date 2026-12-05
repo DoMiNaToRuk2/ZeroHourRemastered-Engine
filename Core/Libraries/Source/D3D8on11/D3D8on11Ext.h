@@ -180,7 +180,7 @@ enum RemasterTonemap
 	REMASTER_TONEMAP_ACES = 2,	///< classic-anchored: the identity up to the knee K (bit for bit the classic value), above it a
 	                          	///< shoulder that maps [K, W] (W = the white point) onto [K, 1] with slope 1 at K (the extended
 	                          	///< Reinhard curve in units of 1 - K); W and above give 1, as the 8-bit clip did
-	REMASTER_TONEMAP_ACES_FULL = 3,	///< testing aid: the filmic ACES fit (Narkowicz 2015) in linear light (sRGB decoded and
+	REMASTER_TONEMAP_ACES_FULL = 3,	///< the filmic ACES fit (F3 chunk 5: the shipped "Film" look with filmExposure / filmToe) (Narkowicz 2015) in linear light (sRGB decoded and
 	                               	///< encoded again), exposure matched so mid-grey 0.18 stays 0.18; darker shadows, richer colour
 	REMASTER_TONEMAP_HUE = 4,	///< testing aid: ACES's shoulder on the largest channel, the ratios of the channels kept
 	REMASTER_TONEMAP_COUNT

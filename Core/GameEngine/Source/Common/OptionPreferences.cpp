@@ -1010,7 +1010,8 @@ Int OptionPreferences::getRemasterPostAA()
 	return 0;
 }
 
-// 0 Hour Remastered (F3 chunk 2): RemasterTonemap = Off (default) or ACES. Anything else means Off.
+// 0 Hour Remastered (F3 chunk 2): RemasterTonemap = Off (default) or ACES; F3 chunk 5: or Film (also ACESFull): the filmic look the
+// user picked ("Film 0.5": with no other key, strength 0.5, toe 0.75, +0.3 stops). Anything else means Off.
 Int OptionPreferences::getRemasterTonemap()
 {
 	OptionPreferences::const_iterator it = find("RemasterTonemap");
@@ -1022,25 +1023,28 @@ Int OptionPreferences::getRemasterTonemap()
 	if (value.compareNoCase("aces") == 0) {
 		return 1;
 	}
+	if (value.compareNoCase("film") == 0 || value.compareNoCase("acesfull") == 0) {
+		return 2;
+	}
 	return 0;
 }
 
-// 0 Hour Remastered (F3 chunk 2): RemasterTonemapStrength = 0..1 (default 1): the plain clamp (0) blended with the curve (1).
-// A value that is not a number means 1, below 0 means 0, above 1 means 1.
+// 0 Hour Remastered (F3 chunk 2): RemasterTonemapStrength = 0..1: the plain clamp (0) blended with the curve (1). F3 chunk 5: absent,
+// empty or not a number = -1, the curve's default (1 for ACES, 0.5 for Film); below 0 means 0, above 1 means 1.
 Real OptionPreferences::getRemasterTonemapStrength()
 {
 	OptionPreferences::const_iterator it = find("RemasterTonemapStrength");
 	if (it == end())
-		return 1.0f;
+		return -1.0f;
 
 	AsciiString value = it->second;
 	value.trim();
 	if (value.isEmpty())
-		return 1.0f;
+		return -1.0f;
 	char* endp = nullptr;
 	const double v = strtod(value.str(), &endp);
 	if (endp == value.str() || !(v == v))
-		return 1.0f;
+		return -1.0f;
 	if (v < 0.0)
 		return 0.0f;
 	if (v > 1.0)
@@ -1095,6 +1099,27 @@ Real OptionPreferences::getRemasterBloomStrength()
 Real OptionPreferences::getRemasterBloomThreshold()
 {
 	return remasterRealKey(*this, "RemasterBloomThreshold", 1.0f, 0.1f, 16.0f);
+}
+
+// 0 Hour Remastered (F3 chunk 5): RemasterFilmExposure = -2..2 stops, the filmic curve's (Film) exposure; absent or not a number =
+// -1000, the curve's default (+0.3 for Film).
+Real OptionPreferences::getRemasterFilmExposure()
+{
+	return remasterRealKey(*this, "RemasterFilmExposure", -1000.0f, -2.0f, 2.0f);
+}
+
+// 0 Hour Remastered (F3 chunk 5): RemasterFilmToe = 0..1, the filmic curve's (Film) toe lift; absent or not a number = -1000, the
+// curve's default (0.75 for Film).
+Real OptionPreferences::getRemasterFilmToe()
+{
+	return remasterRealKey(*this, "RemasterFilmToe", -1000.0f, 0.0f, 1.0f);
+}
+
+// 0 Hour Remastered (F3 chunk 5): RemasterBloomScatter = 0.5..2 (default 1 = neutral): the bloom's weight per coarser level (above 1 =
+// a wider, softer glow at the same strength).
+Real OptionPreferences::getRemasterBloomScatter()
+{
+	return remasterRealKey(*this, "RemasterBloomScatter", 1.0f, 0.5f, 2.0f);
 }
 
 // 0 Hour Remastered (W4/F2): RemasterRenderScale = 1.0 (default, off) .. 2.0: the native DX11 renderer draws the world's 3D

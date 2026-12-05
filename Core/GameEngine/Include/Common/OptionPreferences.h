@@ -130,8 +130,11 @@ public:
 	Bool getRemasterVSync(); ///< 0 Hour Remastered: RemasterVSync = yes/no (default no): the native DX11 renderer waits for the refresh
 	Bool getRemasterHDR(); ///< 0 Hour Remastered: RemasterHDR = yes/no (default no): the native DX11 renderer draws the world into a float (HDR) target (W3)
 	Int getRemasterPostAA(); ///< 0 Hour Remastered: RemasterPostAA = Off/FXAA/SMAA (default Off; 0/1/2): the native DX11 renderer anti-aliases the world before the UI (F1)
-	Int getRemasterTonemap(); ///< 0 Hour Remastered: RemasterTonemap = Off/ACES (default Off; 0/1): the native DX11 renderer tone-maps the HDR world before the UI (F3)
-	Real getRemasterTonemapStrength(); ///< 0 Hour Remastered: RemasterTonemapStrength = 0..1 (default 1): the curve blended with the plain clamp (F3)
+	Int getRemasterTonemap(); ///< 0 Hour Remastered: RemasterTonemap = Off/ACES/Film (default Off; 0/1/2): the native DX11 renderer tone-maps the HDR world before the UI (F3; Film = the filmic look the user picked, "Film 0.5")
+	Real getRemasterTonemapStrength(); ///< 0 Hour Remastered: RemasterTonemapStrength = 0..1 (absent: -1 = the curve's default, 1 for ACES, 0.5 for Film): the curve blended with the plain clamp (F3)
+	Real getRemasterFilmExposure(); ///< 0 Hour Remastered: RemasterFilmExposure = -2..2 stops (absent: -1000 = the curve's default, +0.3 for Film): the filmic curve's exposure (F3 chunk 5)
+	Real getRemasterFilmToe(); ///< 0 Hour Remastered: RemasterFilmToe = 0..1 (absent: -1000 = the curve's default, 0.75 for Film): the filmic curve's toe lift (F3 chunk 5)
+	Real getRemasterBloomScatter(); ///< 0 Hour Remastered: RemasterBloomScatter = 0.5..2 (default 1 = neutral): the bloom's weight per coarser level (F3 chunk 5)
 	Int getRemasterBloom(); ///< 0 Hour Remastered: RemasterBloom = Off/On (default Off; 0/1): the native DX11 renderer adds a glow of the HDR world's bright values before the UI (F3)
 	Real getRemasterBloomStrength(); ///< 0 Hour Remastered: RemasterBloomStrength = 0..2 (default 1; 0 = no bloom passes) (F3)
 	Real getRemasterBloomThreshold(); ///< 0 Hour Remastered: RemasterBloomThreshold = 0.1..16 (default 1: only values the 8-bit world clipped) (F3)

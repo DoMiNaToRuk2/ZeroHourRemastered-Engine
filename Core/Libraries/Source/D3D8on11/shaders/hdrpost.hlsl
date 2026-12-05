@@ -32,8 +32,8 @@
 // F3 chunk 3 (docs\DX11_DESIGN.md section 0.66), the bloom. Our own code after the method J. Jimenez published (SIGGRAPH 2014,
 // "Next Generation Post Processing in Call of Duty: Advanced Warfare": a 13-tap downsample, a Karis-weighted first
 // downsample, a 3 x 3 tent upsample); no third-party source was copied.
-//   ps_bloom_prefilter / _ms: one texel of the half-size R11G11B10_FLOAT level 0 from its 2 x 2 pixels x every sample of the
-//     world (the multisampled target itself; no full-size resolve): exposure applied, a soft threshold on the largest channel
+//   ps_bloom_prefilter / _ms: one texel of the half-size R11G11B10_FLOAT level 0 from its 2 x 2 pixels (multisampled: one sample of
+//     each, a different one per pixel, F3 chunk 5; the multisampled target itself, no full-size resolve): exposure applied, a soft threshold on the largest channel
 //     (Bright), each sample weighted 1 / (1 + luma) (Karis) so a single bright sample cannot dominate its texel (no 60 Hz
 //     flicker from sparks).
 //   ps_bloom_down: the next level, the 13 bilinear taps (the inner 2 x 2 box 0.5, the four overlapping corner boxes 0.125 each).
@@ -282,6 +282,10 @@ float4 ps_bloom_prefilter(float4 position : SV_Position) : SV_Target
 	return float4(sum / weights, 1.0);
 }
 
+// F3 chunk 5 (section 0.68, the cost trim): one sample per pixel instead of every sample, a different one in each of the
+// 2 x 2 pixels (sample i x n / 4 of pixel i: at MSAA 4 the four sample positions once each, at MSAA 8 every second one), so the
+// texel still sees the pixels' spread of sample positions while reading a quarter (MSAA 4) or an eighth (MSAA 8) of the samples.
+// The bloom is a wide blur of this level, so the picture changes by a level or two at most (measured in section 0.68).
 float4 ps_bloom_prefilter_ms(float4 position : SV_Position) : SV_Target
 {
 	uint w, h, n;
@@ -293,13 +297,10 @@ float4 ps_bloom_prefilter_ms(float4 position : SV_Position) : SV_Target
 	[unroll] for (int i = 0; i < 4; ++i)
 	{
 		const int2 q = min(p + int2(i & 1, i >> 1), last);
-		for (uint s = 0; s < n; ++s)
-		{
-			const float3 b = Bright(g_sourceMS.Load(q, s).rgb);
-			const float wt = 1.0 / (1.0 + Luma(b));
-			sum += b * wt;
-			weights += wt;
-		}
+		const float3 b = Bright(g_sourceMS.Load(q, ((uint)i * n) / 4u).rgb);
+		const float wt = 1.0 / (1.0 + Luma(b));
+		sum += b * wt;
+		weights += wt;
 	}
 	return float4(sum / weights, 1.0);
 }

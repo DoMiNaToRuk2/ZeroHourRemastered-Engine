@@ -542,14 +542,15 @@ void NativeDevice8::LogHdrSummary()
 {
 	if (m_worldSettings.tonemap == REMASTER_TONEMAP_NEUTRAL && !m_hdrWriteBacks && !m_hdrSettingsRefused)
 		return;
-	char buf[896];
-	snprintf(buf, sizeof(buf), "tonemap %u, strength %g, knee %g, white point %g: %llu HDR worlds written back through the curve (%llu at the scene's end, "
-		"%llu at the World pass's end or a Present, %llu from a scaled world, %llu as the hdr debug view); %llu WorldSceneDone after the world had "
-		"ended (a second view); %llu settings refused; bloom %u (strength %g, threshold %g, knee %g, %u levels): %llu write-backs with the bloom (%llu as "
-		"its debug views)%s", m_worldSettings.tonemap, m_hdrSettings.tonemapStrength, m_hdrSettings.knee, m_hdrSettings.whitePoint,
-		m_hdrWriteBacks, m_hdrAtSceneDone, m_hdrFallbacks, m_hdrScaled, m_hdrRangeViews, m_hdrRepeat, m_hdrSettingsRefused, m_hdrSettings.bloom,
-		m_hdrSettings.bloomStrength, m_hdrSettings.bloomThreshold, m_hdrSettings.bloomKnee, BloomLevels(), m_bloomBuilds, m_bloomViews,
-		m_bloomFailed ? ", its objects failed" : "");
+	char buf[1024];
+	snprintf(buf, sizeof(buf), "tonemap %u, strength %g, knee %g, white point %g, film exposure %+g stops, film toe %g: %llu HDR worlds written back "
+		"through the curve (%llu at the scene's end, %llu at the World pass's end or a Present, %llu from a scaled world, %llu as the hdr debug view); "
+		"%llu WorldSceneDone after the world had ended (a second view); %llu settings refused; bloom %u (strength %g, threshold %g, knee %g, %u levels, "
+		"scatter %g): %llu write-backs with the bloom (%llu as its debug views)%s", m_worldSettings.tonemap, m_hdrSettings.tonemapStrength,
+		m_hdrSettings.knee, m_hdrSettings.whitePoint, m_hdrSettings.filmExposure, m_hdrSettings.filmToe, m_hdrWriteBacks, m_hdrAtSceneDone,
+		m_hdrFallbacks, m_hdrScaled, m_hdrRangeViews, m_hdrRepeat, m_hdrSettingsRefused, m_hdrSettings.bloom, m_hdrSettings.bloomStrength,
+		m_hdrSettings.bloomThreshold, m_hdrSettings.bloomKnee, BloomLevels(), BloomScatter(), m_bloomBuilds, m_bloomViews,
+		m_bloomFailed ? ", its objects failed" : "");	// F3 chunk 5: the tuning fields too
 	Log("D3D8on11: HDR: %s", buf);
 	TraceNote("device", "hdr", buf);
 }

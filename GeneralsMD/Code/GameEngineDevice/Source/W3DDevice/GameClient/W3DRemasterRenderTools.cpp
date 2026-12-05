@@ -555,7 +555,11 @@ static void W3DRemaster_ApplyWorldTarget()
 	s_f3BloomCurrent = false;
 	const UINT extVersion = s_rendererExt ? s_rendererExt->Version() : 0u;
 	// F3: the curve
-	UINT tonemap = TheGlobalData->m_remasterTonemap == 1 ? (UINT)REMASTER_TONEMAP_ACES : (UINT)REMASTER_TONEMAP_NEUTRAL;
+	// F3 chunk 5 (section 0.68): RemasterTonemap = Film (or ACESFull) / -remasterTonemap film is the filmic fit with the look the user
+	// picked ("Film 0.5") as the defaults of its strength, toe and exposure; -remasterTonemap acesfull stays the bare testing aid
+	UINT tonemap = TheGlobalData->m_remasterTonemap == 1 ? (UINT)REMASTER_TONEMAP_ACES
+		: TheGlobalData->m_remasterTonemap == 2 ? (UINT)REMASTER_TONEMAP_ACES_FULL : (UINT)REMASTER_TONEMAP_NEUTRAL;
+	bool filmLook = TheGlobalData->m_remasterTonemap == 2;
 	const char* tonemapSource = "RemasterTonemap";
 	const AsciiString& tonemapName = TheGlobalData->m_remasterTonemapSwitch;
 	if (!tonemapName.isEmpty())
@@ -565,20 +569,24 @@ static void W3DRemaster_ApplyWorldTarget()
 		for (int i = 0; i < 5 && found < 0; ++i)
 			if (tonemapName.compareNoCase(names[i]) == 0)
 				found = i;
+		const bool film = found < 0 && tonemapName.compareNoCase("film") == 0;
+		if (film)
+			found = REMASTER_TONEMAP_ACES_FULL;
 		if (found >= 0)
 		{
 			tonemap = (UINT)found;
-			tonemapSource = found == REMASTER_TONEMAP_ACES || found == REMASTER_TONEMAP_NEUTRAL ? "-remasterTonemap" : "-remasterTonemap, testing aid";
+			filmLook = film;
+			tonemapSource = film || found == REMASTER_TONEMAP_ACES || found == REMASTER_TONEMAP_NEUTRAL ? "-remasterTonemap" : "-remasterTonemap, testing aid";
 		}
 		else
 		{
-			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterTonemap '%s' (known: off, neutral, clamp, aces, acesfull, hue); ignored",
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterTonemap '%s' (known: off, neutral, aces, film, clamp, acesfull, hue); ignored",
 				tonemapName.str());
 		}
 	}
 	Real strength = TheGlobalData->m_remasterTonemapStrength;
 	if (!(strength >= 0.0f && strength <= 1.0f))
-		strength = 1.0f;
+		strength = filmLook ? 0.5f : 1.0f;	// F3 chunk 5: absent = the curve's default
 	if (!TheGlobalData->m_remasterTonemapStrengthSwitch.isEmpty() && !W3DRemaster_ParseReal(TheGlobalData->m_remasterTonemapStrengthSwitch, 0.0f, 1.0f, false, strength))
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterTonemapStrength '%s' is out of range (0..1); ignored",
 			TheGlobalData->m_remasterTonemapStrengthSwitch.str());
@@ -635,7 +643,14 @@ static void W3DRemaster_ApplyWorldTarget()
 		bloomRadius = 6.0f;
 	}
 	// F3 chunk 4 (section 0.67): tuning aids, 0 / 1 = chunk 3's picture
-	Real filmExposure = 0.0f, filmToe = 0.0f, bloomScatter = 1.0f;
+	// F3 chunk 5: their Options.ini keys; absent = the curve's default (the film look: +0.3 stops, toe 0.75; otherwise 0 / 0)
+	Real filmExposure = filmLook ? 0.3f : 0.0f, filmToe = filmLook ? 0.75f : 0.0f, bloomScatter = 1.0f;
+	if (TheGlobalData->m_remasterFilmExposureKey >= -2.0f && TheGlobalData->m_remasterFilmExposureKey <= 2.0f)
+		filmExposure = TheGlobalData->m_remasterFilmExposureKey;
+	if (TheGlobalData->m_remasterFilmToeKey >= 0.0f && TheGlobalData->m_remasterFilmToeKey <= 1.0f)
+		filmToe = TheGlobalData->m_remasterFilmToeKey;
+	if (TheGlobalData->m_remasterBloomScatterKey >= 0.5f && TheGlobalData->m_remasterBloomScatterKey <= 2.0f)
+		bloomScatter = TheGlobalData->m_remasterBloomScatterKey;
 	if (!TheGlobalData->m_remasterFilmExposure.isEmpty() && !W3DRemaster_ParseReal(TheGlobalData->m_remasterFilmExposure, -2.0f, 2.0f, false, filmExposure))
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterFilmExposure '%s' is out of range (-2..2 stops); 0 is used",
 			TheGlobalData->m_remasterFilmExposure.str());
@@ -649,8 +664,8 @@ static void W3DRemaster_ApplyWorldTarget()
 	{
 		// without the extension (DX8, the fallback) the line below about RemasterTonemap / RemasterBloom is the only one
 		if (extVersion >= 9u)
-			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterFilmExposure / -remasterFilmToe / -remasterBloomScatter need the native renderer's "
-				"extension (version 11); ignored");
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterFilmExposure / RemasterFilmToe / RemasterBloomScatter (and the film look's "
+				"defaults) need the native renderer's extension (version 11); ignored");
 		filmExposure = filmToe = 0.0f;
 		bloomScatter = 1.0f;
 	}
@@ -888,8 +903,8 @@ static void W3DRemaster_ApplyWorldTarget()
 			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: tone mapping (%s): curve strength %g, knee %g, white point %g; the 3D world only, the UI is "
 				"drawn after it untouched; the shell map behind the menus keeps the plain clamp", tonemapSource, (double)strength, (double)knee, (double)white);
 			if (filmExposure != 0.0f || filmToe != 0.0f)
-				NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: the filmic curve's exposure %+g stops, toe %g (testing aids; acesfull only)",
-					(double)filmExposure, (double)filmToe);
+				NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: the filmic curve's exposure %+g stops, toe %g (%s; the filmic curve only)",
+					(double)filmExposure, (double)filmToe, filmLook ? "the film look, RemasterFilmExposure / RemasterFilmToe" : "RemasterFilmExposure / RemasterFilmToe");
 			s_f3On = true;
 			s_f3Variant = s_f3Current = tonemap;
 			s_f3Settings = settings;
@@ -899,7 +914,7 @@ static void W3DRemaster_ApplyWorldTarget()
 					"the curve, the UI is drawn after it untouched; off behind the menus", bloomSource, (double)bloomStrength, (double)bloomThreshold,
 					(double)bloomKnee, (int)bloomRadius);
 				if (bloomScatter != 1.0f)
-					NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: bloom scatter %g (-remasterBloomScatter, testing aid)", (double)bloomScatter);
+					NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: bloom scatter %g (RemasterBloomScatter)", (double)bloomScatter);
 				s_f3BloomCurrent = true;
 			}
 		}
