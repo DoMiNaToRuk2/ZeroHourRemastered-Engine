@@ -3459,7 +3459,7 @@ void SelfTest::TestTonemap(IRemasterD3D11Ext* ext)
 		bad.bloom = 1;
 		accepted += ext->SetHdrSettings(&bad) ? 1 : 0;
 		bad = hdrDefault;
-		bad.reserved[2] = 7;
+		bad.reserved[0] = 7;
 		accepted += ext->SetHdrSettings(&bad) ? 1 : 0;
 		RemasterWorldSettings wrong = aces;
 		wrong.target = REMASTER_WORLD_TARGET_LDR;
@@ -3767,6 +3767,32 @@ void SelfTest::TestBloom(IRemasterD3D11Ext* ext)
 		else
 			m_report.Line("ext.bloom.settings", "bloom 2, strength 2.5 and NaN, threshold 0.05, knee 1.5, 2 and 8 levels refused; bloom 0 with any bloom fields and "
 				"a bloom in range accepted");
+	}
+	{
+		// F3 chunk 4 (version 11): the film controls and the bloom's scatter
+		const float nan = std::numeric_limits<float>::quiet_NaN();
+		const float wrong[8][3] = { { 2.5f, 0.0f, 0.0f }, { -3.0f, 0.0f, 0.0f }, { nan, 0.0f, 0.0f }, { 0.0f, 1.5f, 0.0f }, { 0.0f, -0.1f, 0.0f },
+			{ 0.0f, 0.0f, 0.3f }, { 0.0f, 0.0f, 2.5f }, { 0.0f, 0.0f, nan } };
+		int accepted = 0;
+		for (const auto& w : wrong)
+		{
+			RemasterHdrSettings bad = bloomOn;
+			bad.filmExposure = w[0];
+			bad.filmToe = w[1];
+			bad.bloomScatter = w[2];
+			accepted += ext->SetHdrSettings(&bad) ? 1 : 0;
+		}
+		RemasterHdrSettings tuned = bloomOn;
+		tuned.filmExposure = 0.25f;
+		tuned.filmToe = 0.5f;
+		tuned.bloomScatter = 1.5f;
+		const BOOL tunedOk = ext->SetHdrSettings(&tuned);
+		ext->SetHdrSettings(&hdrDefault);
+		if (accepted || !tunedOk)
+			m_report.Fail("ext.hdr.tuning", std::to_string(accepted) + " of 8 wrong tuning settings accepted" + (tunedOk ? "" : "; settings in range refused"));
+		else
+			m_report.Line("ext.hdr.tuning", "film exposure 2.5, -3 and NaN, film toe 1.5 and -0.1, bloom scatter 0.3, 2.5 and NaN refused; exposure 0.25, toe 0.5 "
+				"and scatter 1.5 accepted");
 	}
 
 	IDirect3DSurface8* bb = nullptr;

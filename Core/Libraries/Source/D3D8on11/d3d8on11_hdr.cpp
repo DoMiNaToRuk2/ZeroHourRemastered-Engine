@@ -36,6 +36,10 @@
 // upsample of each level added into the one above; level 0 is then added to every sample before the curve. Bloom off or a
 // strength of 0: none of it runs (the write-back is chunk 2's, byte for byte). Objects that cannot be made: logged once, no
 // bloom until the next Reset, the curve goes on.
+//
+// F3 chunk 4 (docs\DX11_DESIGN.md section 0.67; extension version 11): tuning controls, each 0 = version 10's picture.
+// filmExposure (stops) and filmToe shape the filmic fit (ACES_FULL) so a partial filmic look can keep the classic average
+// brightness and shadow detail; bloomScatter weights each coarser level of the bloom against the one above it (a wider glow).
 
 #include "d3d8on11_device.h"
 #include "d3d8on11_trace.h"
@@ -74,6 +78,28 @@ void SafeRelease(T*& p)
 /// The filmic fit's exposure: ACES_fit(0.18 x this) = 0.18 (mid-grey kept), solved once for Narkowicz's five constants
 const float kAcesFullExposure = 0.72317f;
 
+/// F3 chunk 4: Narkowicz's fit x (2.51 x + b) / (x (2.43 x + 0.59) + 0.14) with its linear term b (0.03 in the fit)
+float AcesFitOf(float x, float b)
+{
+	const float v = x * (2.51f * x + b) / (x * (2.43f * x + 0.59f) + 0.14f);
+	return v < 0.0f ? 0.0f : v > 1.0f ? 1.0f : v;
+}
+
+/// F3 chunk 4: the exposure m with AcesFitOf(0.18 m, b) = 0.18 (mid-grey kept), by bisection (the fit is increasing)
+float AcesMidGreyExposure(float b)
+{
+	float lo = 0.01f, hi = 10.0f;
+	for (int i = 0; i < 60; ++i)
+	{
+		const float m = 0.5f * (lo + hi);
+		if (AcesFitOf(0.18f * m, b) < 0.18f)
+			lo = m;
+		else
+			hi = m;
+	}
+	return 0.5f * (lo + hi);
+}
+
 /// shaders/hdrpost.hlsl's variant numbers (g_hdr0.y) for RemasterTonemap; 5 = the hdr debug view
 float VariantOf(UINT tonemap)
 {
@@ -99,19 +125,25 @@ BOOL NativeDevice8::SetHdrSettings(const RemasterHdrSettings* settings)
 		LogOnce("hdr.settings.size", "SetHdrSettings: a wrong size was refused; the settings are unchanged");
 		return FALSE;
 	}
-	const bool reservedZero = !settings->reserved[0] && !settings->reserved[1] && !settings->reserved[2] && !settings->reserved[3];
+	const bool reservedZero = !settings->reserved[0];	// F3 chunk 4: one reserved field left
 	// F3 chunk 3 (version 10): bloom 0 or 1; its fields are checked only when it is 1
 	const bool bloomOk = settings->bloom == 0 || (settings->bloom == 1 && settings->bloomStrength >= 0.0f && settings->bloomStrength <= 2.0f
 		&& settings->bloomThreshold >= 0.1f && settings->bloomThreshold <= 16.0f && settings->bloomKnee >= 0.0f && settings->bloomKnee <= 1.0f
 		&& (settings->bloomLevels == 0 || (settings->bloomLevels >= 3 && settings->bloomLevels <= kBloomMaxLevels)));
+	// F3 chunk 4 (version 11): the film controls and the bloom's scatter, 0 = version 10's picture; checked whatever bloom is
+	const bool tuningOk = settings->filmExposure >= -2.0f && settings->filmExposure <= 2.0f && settings->filmToe >= 0.0f && settings->filmToe <= 1.0f
+		&& (settings->bloomScatter == 0.0f || (settings->bloomScatter >= 0.5f && settings->bloomScatter <= 2.0f));
 	if (!(settings->tonemapStrength >= 0.0f && settings->tonemapStrength <= 1.0f) || !(settings->knee >= 0.5f && settings->knee <= 0.99f)
-		|| !(settings->whitePoint > 1.0f && settings->whitePoint <= 64.0f) || !bloomOk || !reservedZero)
+		|| !(settings->whitePoint > 1.0f && settings->whitePoint <= 64.0f) || !bloomOk || !tuningOk || !reservedZero)
 	{
 		++m_hdrSettingsRefused;
 		LogOnce("hdr.settings.invalid", "SetHdrSettings: strength %g, knee %g, white point %g, bloom %u (strength %g, threshold %g, knee %g, %u levels) refused "
 			"(out of range: strength 0..1, knee 0.5..0.99, white point above 1 up to 64; bloom 0 or 1 with a strength 0..2, a threshold 0.1..16, a knee 0..1 "
 			"and 0 or 3..7 levels); the settings are unchanged", settings->tonemapStrength, settings->knee, settings->whitePoint, settings->bloom,
 			settings->bloomStrength, settings->bloomThreshold, settings->bloomKnee, settings->bloomLevels);
+		if (!tuningOk)
+			LogOnce("hdr.settings.tuning", "SetHdrSettings: film exposure %g, film toe %g, bloom scatter %g refused (out of range: exposure -2..2 stops, "
+				"toe 0..1, scatter 0 or 0.5..2); the settings are unchanged", settings->filmExposure, settings->filmToe, settings->bloomScatter);
 		return FALSE;
 	}
 	if (settings->tonemapStrength != m_hdrSettings.tonemapStrength || settings->knee != m_hdrSettings.knee || settings->whitePoint != m_hdrSettings.whitePoint)
@@ -125,7 +157,15 @@ BOOL NativeDevice8::SetHdrSettings(const RemasterHdrSettings* settings)
 			settings->bloomStrength > 0.0f ? "" : " (strength 0: its passes are not run)");
 	else if (settings->bloom != 1 && bloomWas)
 		Log("D3D8on11: HDR settings: bloom off (from the next write-back)");
+	if (settings->filmExposure != m_hdrSettings.filmExposure || settings->filmToe != m_hdrSettings.filmToe || settings->bloomScatter != m_hdrSettings.bloomScatter)
+		Log("D3D8on11: HDR settings: film exposure %+g stops, film toe %g, bloom scatter %g (from the next write-back)", settings->filmExposure,
+			settings->filmToe, settings->bloomScatter > 0.0f ? settings->bloomScatter : 1.0f);
 	m_hdrSettings = *settings;
+	// F3 chunk 4: the filmic fit's constants (both 0 = the shader keeps version 10's fit and exposure)
+	m_filmToeLinear = m_hdrSettings.filmToe > 0.0f ? 0.03f + m_hdrSettings.filmToe * (0.14f - 0.03f) : 0.0f;
+	m_filmFitExposure = 0.0f;
+	if (m_hdrSettings.filmToe > 0.0f || m_hdrSettings.filmExposure != 0.0f)
+		m_filmFitExposure = (m_hdrSettings.filmToe > 0.0f ? AcesMidGreyExposure(m_filmToeLinear) : kAcesFullExposure) * powf(2.0f, m_hdrSettings.filmExposure);
 	return TRUE;
 }
 
@@ -263,6 +303,7 @@ void NativeDevice8::HdrWriteBack()
 			++m_hdrScaled;
 		}
 		const D3D11_VIEWPORT vp = { 0.0f, 0.0f, (float)m_pp.BackBufferWidth, (float)m_pp.BackBufferHeight, 0.0f, 1.0f };
+		const float filmExposure = m_filmFitExposure > 0.0f ? m_filmFitExposure : kAcesFullExposure;	// F3 chunk 4
 		// F3 chunk 3: the bloom (not with the hdr debug view; its failure leaves the curve alone)
 		const bool sourceView = m_debugView == REMASTER_DEBUG_VIEW_BLOOM_SOURCE;
 		ID3D11ShaderResourceView* bloom = !range && BloomActive() ? BuildBloom(src, ms, sourceView) : nullptr;
@@ -270,8 +311,8 @@ void NativeDevice8::HdrWriteBack()
 		{
 			const float view = sourceView ? 2.0f : m_debugView == REMASTER_DEBUG_VIEW_BLOOM ? 1.0f : 0.0f;
 			const float c[16] = { m_worldSettings.exposure, VariantOf(m_worldSettings.tonemap), m_hdrSettings.tonemapStrength, m_hdrSettings.knee,
-				m_hdrSettings.whitePoint, kAcesFullExposure, sourceView ? 1.0f : m_hdrSettings.bloomStrength / (float)BloomLevels(), view,
-				0.5f / (float)m_bloomWidth[0], 0.5f / (float)m_bloomHeight[0], 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
+				m_hdrSettings.whitePoint, filmExposure, sourceView ? 1.0f : m_hdrSettings.bloomStrength / BloomWeightSum(), view,
+				0.5f / (float)m_bloomWidth[0], 0.5f / (float)m_bloomHeight[0], 0.0f, 0.0f, m_filmToeLinear, 0.0f, 0.0f, 0.0f };
 			HdrPass(ms ? m_bloomTonemapMSPS : m_bloomTonemapPS, src, ms ? 1 : 0, m_sceneRTV, vp, c, bloom, nullptr, true);
 			++m_bloomBuilds;
 			if (view > 0.0f)
@@ -280,7 +321,7 @@ void NativeDevice8::HdrWriteBack()
 		else
 		{
 			const float c[16] = { m_worldSettings.exposure, range ? 5.0f : VariantOf(m_worldSettings.tonemap), m_hdrSettings.tonemapStrength, m_hdrSettings.knee,
-				m_hdrSettings.whitePoint, kAcesFullExposure, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f };
+				m_hdrSettings.whitePoint, filmExposure, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f, m_filmToeLinear, 0.0f, 0.0f, 0.0f };
 			HdrPass(ms ? m_hdrTonemapMSPS : m_hdrTonemapPS, src, ms ? 1 : 0, m_sceneRTV, vp, c);
 		}
 	}
@@ -434,8 +475,8 @@ ID3D11ShaderResourceView* NativeDevice8::BuildBloom(ID3D11ShaderResourceView* sr
 	}
 	for (UINT i = levels - 1; i-- > 0;)
 	{
-		// the tent of level i + 1 (already the sum of the levels below it) added into level i
-		const float c[16] = { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f / (float)m_bloomWidth[i + 1], 1.0f / (float)m_bloomHeight[i + 1], 0.0f, 0.0f,
+		// the tent of level i + 1 (already the sum of the levels below it) added into level i, weighted by the scatter (F3 chunk 4)
+		const float c[16] = { BloomScatter(), 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f / (float)m_bloomWidth[i + 1], 1.0f / (float)m_bloomHeight[i + 1], 0.0f, 0.0f,
 			0.0f, 0.0f, 0.0f, 0.0f };
 		HdrPass(m_bloomUpPS, m_bloomSRV[i + 1], 0, m_bloomRTV[i], viewport(i), c, nullptr, m_bloomAdd, true);
 	}
@@ -447,6 +488,18 @@ ID3D11ShaderResourceView* NativeDevice8::BuildBloom(ID3D11ShaderResourceView* sr
 			m_pp.BackBufferWidth, m_pp.BackBufferHeight, ms ? m_sampleCount : 1u);
 	}
 	return m_bloomSRV[0];
+}
+
+float NativeDevice8::BloomWeightSum() const
+{
+	const float s = BloomScatter();
+	float sum = 0.0f, w = 1.0f;
+	for (UINT i = 0, n = BloomLevels(); i < n; ++i)
+	{
+		sum += w;
+		w *= s;
+	}
+	return sum;
 }
 
 void NativeDevice8::ReleaseBloom(bool device)

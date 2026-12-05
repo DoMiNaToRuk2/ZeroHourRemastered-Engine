@@ -1647,6 +1647,35 @@ Int parseRemasterBloomRadius(char *args[], int num)
 	return 2;
 }
 
+// 0 Hour Remastered: testing aids (F3 chunk 4, tuning): -remasterFilmExposure <-2..2> (stops) and -remasterFilmToe <0..1> shape
+// the filmic curve (-remasterTonemap acesfull); -remasterBloomScatter <0.5..2> weights the bloom's coarser levels. Client only.
+Int parseRemasterFilmExposure(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterFilmExposure = args[1];
+	}
+	return 2;
+}
+
+Int parseRemasterFilmToe(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterFilmToe = args[1];
+	}
+	return 2;
+}
+
+Int parseRemasterBloomScatter(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterBloomScatter = args[1];
+	}
+	return 2;
+}
+
 //=============================================================================
 // 0 Hour Remastered: testing aid (W3): -remasterExposure <f> multiplies the world's colour when a separate world target is
 // written to the back buffer (default 1). Client only.
@@ -2001,6 +2030,9 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterBloomThreshold", parseRemasterBloomThreshold },
 	{ "-remasterBloomKnee", parseRemasterBloomKnee },
 	{ "-remasterBloomRadius", parseRemasterBloomRadius },
+	{ "-remasterFilmExposure", parseRemasterFilmExposure },
+	{ "-remasterFilmToe", parseRemasterFilmToe },
+	{ "-remasterBloomScatter", parseRemasterBloomScatter },
 	{ "-showLowFPS", parseRemasterShowLowFPS },
 	{ "-remasterVSync", parseRemasterVSync },
 

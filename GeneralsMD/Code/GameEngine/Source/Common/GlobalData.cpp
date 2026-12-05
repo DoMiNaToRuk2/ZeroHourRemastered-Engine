@@ -1045,6 +1045,9 @@ GlobalData::GlobalData()
 	m_remasterBloomThresholdSwitch.clear();
 	m_remasterBloomKnee.clear();
 	m_remasterBloomRadius.clear();
+	m_remasterFilmExposure.clear();
+	m_remasterFilmToe.clear();
+	m_remasterBloomScatter.clear();
 	m_remasterWorldTarget.clear();
 	m_remasterWorldResolve.clear();
 	m_remasterExposure = 1.0f;

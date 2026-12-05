@@ -51,7 +51,9 @@ static const GUID IID_IRemasterD3D11Ext = { 0xa3c1e5f2, 0x7b4d, 0x4c8e, { 0x9f, 
 /// 9: F3 chunk 2 (tone mapping: the RemasterTonemap curves, RemasterHdrSettings / SetHdrSettings appended at the end; with a
 ///    curve the HDR world is written back at WorldSceneDone; the HDR world target with post-AA and with a render scale).
 /// 10: F3 chunk 3 (bloom: RemasterHdrSettings.bloom and its fields accepted; the debug views BLOOM and BLOOM_SOURCE).
-#define REMASTER_D3D11_EXT_VERSION 10
+/// 11: F3 chunk 4 (tuning: RemasterHdrSettings.filmExposure, filmToe and bloomScatter in three former reserved fields; 0 = as
+///     version 10, so a caller that leaves them 0 gets version 10's picture).
+#define REMASTER_D3D11_EXT_VERSION 11
 
 /// The passes of a frame. WORLD is the 3D world of the tactical view (W3DDisplay::draw's drawViews(); also the menus' shell
 /// map); the UI, mouse, videos and letterbox follow it outside any pass. The others nest inside WORLD in this order (from
@@ -270,7 +272,15 @@ struct RemasterHdrSettings
 	float bloomThreshold;	///< version 10: 0.1..16, on the largest channel after the exposure (1 = only what the 8-bit target clipped)
 	float bloomKnee;	///< version 10: 0..1, the soft start above the threshold as a fraction of it (0 = hard: max - threshold)
 	UINT bloomLevels;	///< version 10: 3..7 levels (the radius; 0 = 6)
-	UINT reserved[4];	///< zero
+	// Version 11 (F3 chunk 4, docs\DX11_DESIGN.md section 0.67): three former reserved fields; 0 = version 10's picture (a version
+	// 10 renderer refuses anything but 0 in them). Checked whatever bloom is.
+	float filmExposure;	///< REMASTER_TONEMAP_ACES_FULL: an exposure compensation in stops, -2..2, applied in linear light before the
+	                   	///< filmic fit (0 = the mid-grey-matched exposure of version 9)
+	float filmToe;	///< REMASTER_TONEMAP_ACES_FULL: 0..1, lifts the fit's toe (the fit's linear term moved from 0.03 towards 0.14, its
+	              	///< exposure solved again so mid-grey stays put): shadows and dark mid-tones keep more of the classic level (0 = the fit)
+	float bloomScatter;	///< bloom: 0 (= 1) or 0.5..2, the weight of each coarser level against the one above it in the upsample (level k
+	                   	///< counts scatter^k; above 1 = a wider, softer glow); the composite divides by the sum of the weights
+	UINT reserved[1];	///< zero
 };
 
 /// W3: the world target as it is now (GetWorldInfo).
@@ -353,6 +363,7 @@ public:
 	// vtable ends above). Version 9's WorldSceneDone also ends the HDR world target when RemasterWorldSettings.tonemap is a
 	// curve (before the post chain, which then runs on the curve's 8-bit picture).
 	/// Stores the HDR settings (settings->size must be set); false (nothing changed, logged once) for a wrong size, a value
-	/// out of range or a bloom (chunk 3). Version 10 (F3 chunk 3): bloom 1 with its fields in range is accepted.
+	/// out of range or a bloom (chunk 3). Version 10 (F3 chunk 3): bloom 1 with its fields in range is accepted. Version 11
+	/// (F3 chunk 4): filmExposure, filmToe and bloomScatter in range are accepted (a version 10 renderer refuses them unless 0).
 	virtual BOOL STDMETHODCALLTYPE SetHdrSettings(const RemasterHdrSettings* settings) = 0;
 };

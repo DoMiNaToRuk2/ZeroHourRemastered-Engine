@@ -983,7 +983,7 @@ private:
 	bool EnsureHdrObjects(bool scaled);	///< false (logged once) when an object cannot be created
 	void ReleaseHdr();	///< size-dependent and device objects (ReleaseSizeDependent, with the world target)
 	void LogHdrSummary();	///< device release
-	RemasterHdrSettings m_hdrSettings = { sizeof(RemasterHdrSettings), 1.0f, 0.85f, 2.5f, 0, 0.0f, 1.0f, 0.5f, 0, {} };
+	RemasterHdrSettings m_hdrSettings = { sizeof(RemasterHdrSettings), 1.0f, 0.85f, 2.5f, 0, 0.0f, 1.0f, 0.5f, 0, 0.0f, 0.0f, 0.0f, {} };
 	ID3D11PixelShader* m_hdrTonemapPS = nullptr;	///< ps_tonemap: a single-sample source (the 1x intermediate of a scaled world)
 	ID3D11PixelShader* m_hdrTonemapMSPS = nullptr;	///< ps_tonemap_ms: the multisampled world target, sample by sample
 	ID3D11PixelShader* m_hdrResolvePS = nullptr;	///< ps_resolve_ms: the scaled multisampled world resolved (in linear light with an sRGB resolve)
@@ -1033,6 +1033,14 @@ private:
 	unsigned long long m_bloomBuilds = 0;	///< write-backs with the bloom
 	unsigned long long m_bloomViews = 0;	///< of them as the bloom or bloomsource debug view
 	bool m_bloomLoggedFirst = false;
+	// F3 chunk 4 (docs\DX11_DESIGN.md section 0.67; after the last member of F3 chunk 3). Set by SetHdrSettings from
+	// RemasterHdrSettings.filmExposure / filmToe / bloomScatter; at 0 (their default) everything is version 10's.
+	float m_filmFitExposure = 0.0f;	///< the filmic fit's exposure (shaders/hdrpost.hlsl g_hdr1.y); 0 = version 10's mid-grey-matched one
+	float m_filmToeLinear = 0.0f;	///< the fit's linear term with a toe (g_size.x of the write-back); 0 = the fit's own (no toe)
+	/// The bloom's upsample weight per level (bloomScatter; 0 = 1)
+	float BloomScatter() const { return m_hdrSettings.bloomScatter > 0.0f ? m_hdrSettings.bloomScatter : 1.0f; }
+	/// The sum of the levels' weights, scatter^k for k = 0 .. levels - 1 (= the number of levels at scatter 1)
+	float BloomWeightSum() const;
 };
 
 } // namespace d3d8on11

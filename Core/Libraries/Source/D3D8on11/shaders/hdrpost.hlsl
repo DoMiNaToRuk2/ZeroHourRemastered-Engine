@@ -42,6 +42,8 @@
 //   ps_bloom_tonemap / _ms: the write-back of ps_tonemap / _ms with the bloom (level 0, bilinear at the pixel's centre, the
 //     same for every sample of a pixel) added before the curve: Curve(exposure x hdr + bloom x strength / levels). With the
 //     debug views it shows the bloom (or the prefilter) instead.
+// F3 chunk 4 (docs\DX11_DESIGN.md section 0.67): ps_bloom_up weights the coarser level by the scatter (g_hdr0.x; 1 = chunk 3), and
+// the filmic fit can take a raised linear term (a toe, g_size.x; 0 = the fit's own) with its exposure solved again on the CPU.
 // The vertex shader is the world target's full-screen triangle (worldtarget.hlsl vs_main); the viewport limits it.
 
 cbuffer HdrConstants : register(b0)
@@ -50,6 +52,7 @@ cbuffer HdrConstants : register(b0)
 	float4 g_hdr1;	// x: white point W, y: the filmic fit's exposure (mid-grey kept), z, w: unused
 	float4 g_scale;	// ps_down: x, y: the scaled size / the destination's; z, w: their reciprocals
 	float4 g_size;	// ps_down: x, y: the source's size; z: 1 = average in linear light (sRGB); w: the sharpen (0 = none)
+	              	// write-backs (F3 chunk 4): x: the filmic fit's linear term with a toe (0 = the fit's own)
 };
 
 Texture2D<float4> g_source : register(t0);	// single sample
@@ -91,6 +94,12 @@ float3 AcesFit(float3 x)
 	return saturate(x * (2.51 * x + 0.03) / (x * (2.43 * x + 0.59) + 0.14));
 }
 
+// F3 chunk 4: the fit with its linear term b raised (a toe: shadows keep more of their level)
+float3 AcesFitToe(float3 x, float b)
+{
+	return saturate(x * (2.51 * x + b) / (x * (2.43 * x + 0.59) + 0.14));
+}
+
 float4 CurveOf(float3 x, float a);
 
 float4 Curve(float4 c)
@@ -127,7 +136,10 @@ float4 CurveOf(float3 x, float a)
 	}
 	else if (variant > 2.5)
 	{
-		curve = ToSrgb(AcesFit(ToLinear(max(x, 0.0)) * g_hdr1.y));
+		if (g_size.x > 0.0)
+			curve = ToSrgb(AcesFitToe(ToLinear(max(x, 0.0)) * g_hdr1.y, g_size.x));	// F3 chunk 4: with a toe
+		else
+			curve = ToSrgb(AcesFit(ToLinear(max(x, 0.0)) * g_hdr1.y));
 	}
 	else if (variant > 1.5)
 	{
@@ -319,7 +331,7 @@ float4 ps_bloom_up(float4 position : SV_Position) : SV_Target
 	float3 r = Tap(uv) * 4.0;
 	r += (Tap(uv + float2(t.x, 0.0)) + Tap(uv - float2(t.x, 0.0)) + Tap(uv + float2(0.0, t.y)) + Tap(uv - float2(0.0, t.y))) * 2.0;
 	r += Tap(uv + t) + Tap(uv - t) + Tap(uv + float2(t.x, -t.y)) + Tap(uv + float2(-t.x, t.y));
-	return float4(r * (1.0 / 16.0), 1.0);
+	return float4(r * (1.0 / 16.0) * g_hdr0.x, 1.0);	// F3 chunk 4: g_hdr0.x the scatter (1 = chunk 3's sum)
 }
 
 float4 BloomOut(float4 c, float2 position)

@@ -677,6 +677,10 @@ public:
 	AsciiString m_remasterBloomThresholdSwitch;	///< -remasterBloomThreshold <0.1..16>: overrides RemasterBloomThreshold (empty = the Options.ini value)
 	AsciiString m_remasterBloomKnee;	///< -remasterBloomKnee <0..1>: testing aid (F3), the soft start above the threshold as a fraction of it (empty = 0.5)
 	AsciiString m_remasterBloomRadius;	///< -remasterBloomRadius <3..7>: testing aid (F3), the bloom's levels (empty = 6)
+	// F3 chunk 4 (tuning; after the last remaster member, G56)
+	AsciiString m_remasterFilmExposure;	///< -remasterFilmExposure <-2..2>: testing aid (F3), the filmic curve's (acesfull) exposure compensation in stops (empty = 0)
+	AsciiString m_remasterFilmToe;	///< -remasterFilmToe <0..1>: testing aid (F3), the filmic curve's (acesfull) toe lift, shadows keep more of their level (empty = 0)
+	AsciiString m_remasterBloomScatter;	///< -remasterBloomScatter <0.5..2>: testing aid (F3), the bloom's weight per coarser level (above 1 = a wider glow; empty = 1)
 
 	// the trailing '\' is included!
   const AsciiString &getPath_UserData() const { return m_userDataDir; }

@@ -634,6 +634,26 @@ static void W3DRemaster_ApplyWorldTarget()
 			TheGlobalData->m_remasterBloomRadius.str());
 		bloomRadius = 6.0f;
 	}
+	// F3 chunk 4 (section 0.67): tuning aids, 0 / 1 = chunk 3's picture
+	Real filmExposure = 0.0f, filmToe = 0.0f, bloomScatter = 1.0f;
+	if (!TheGlobalData->m_remasterFilmExposure.isEmpty() && !W3DRemaster_ParseReal(TheGlobalData->m_remasterFilmExposure, -2.0f, 2.0f, false, filmExposure))
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterFilmExposure '%s' is out of range (-2..2 stops); 0 is used",
+			TheGlobalData->m_remasterFilmExposure.str());
+	if (!TheGlobalData->m_remasterFilmToe.isEmpty() && !W3DRemaster_ParseReal(TheGlobalData->m_remasterFilmToe, 0.0f, 1.0f, false, filmToe))
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterFilmToe '%s' is out of range (0..1); 0 is used",
+			TheGlobalData->m_remasterFilmToe.str());
+	if (!TheGlobalData->m_remasterBloomScatter.isEmpty() && !W3DRemaster_ParseReal(TheGlobalData->m_remasterBloomScatter, 0.5f, 2.0f, false, bloomScatter))
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterBloomScatter '%s' is out of range (0.5..2); 1 is used",
+			TheGlobalData->m_remasterBloomScatter.str());
+	if ((filmExposure != 0.0f || filmToe != 0.0f || bloomScatter != 1.0f) && extVersion < 11u)
+	{
+		// without the extension (DX8, the fallback) the line below about RemasterTonemap / RemasterBloom is the only one
+		if (extVersion >= 9u)
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterFilmExposure / -remasterFilmToe / -remasterBloomScatter need the native renderer's "
+				"extension (version 11); ignored");
+		filmExposure = filmToe = 0.0f;
+		bloomScatter = 1.0f;
+	}
 	if (bloom && !(bloomStrength > 0.0f))
 	{
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: bloom (%s) at strength 0: off (its passes are not run)", bloomSource);
@@ -823,6 +843,8 @@ static void W3DRemaster_ApplyWorldTarget()
 		hdr.tonemapStrength = (float)strength;
 		hdr.knee = (float)knee;
 		hdr.whitePoint = (float)white;
+		hdr.filmExposure = (float)filmExposure;	// F3 chunk 4 (0 = chunk 3's)
+		hdr.filmToe = (float)filmToe;
 		if (bloom)
 		{
 			hdr.bloom = 1;	// F3 chunk 3
@@ -830,6 +852,7 @@ static void W3DRemaster_ApplyWorldTarget()
 			hdr.bloomThreshold = (float)bloomThreshold;
 			hdr.bloomKnee = (float)bloomKnee;
 			hdr.bloomLevels = (UINT)bloomRadius;
+			hdr.bloomScatter = bloomScatter != 1.0f ? (float)bloomScatter : 0.0f;	// F3 chunk 4 (0 = 1)
 		}
 		if (!s_rendererExt->SetHdrSettings(&hdr))
 		{
@@ -864,6 +887,9 @@ static void W3DRemaster_ApplyWorldTarget()
 		{
 			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: tone mapping (%s): curve strength %g, knee %g, white point %g; the 3D world only, the UI is "
 				"drawn after it untouched; the shell map behind the menus keeps the plain clamp", tonemapSource, (double)strength, (double)knee, (double)white);
+			if (filmExposure != 0.0f || filmToe != 0.0f)
+				NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: the filmic curve's exposure %+g stops, toe %g (testing aids; acesfull only)",
+					(double)filmExposure, (double)filmToe);
 			s_f3On = true;
 			s_f3Variant = s_f3Current = tonemap;
 			s_f3Settings = settings;
@@ -872,6 +898,8 @@ static void W3DRemaster_ApplyWorldTarget()
 				NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: bloom (%s): strength %g, threshold %g, knee %g, %d levels; added to the 3D world before "
 					"the curve, the UI is drawn after it untouched; off behind the menus", bloomSource, (double)bloomStrength, (double)bloomThreshold,
 					(double)bloomKnee, (int)bloomRadius);
+				if (bloomScatter != 1.0f)
+					NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: bloom scatter %g (-remasterBloomScatter, testing aid)", (double)bloomScatter);
 				s_f3BloomCurrent = true;
 			}
 		}
