@@ -108,6 +108,12 @@ extern DX8Wrapper_TextureLoadedHookType DX8Wrapper_TextureLoadedHook;
 */
 typedef void (*DX8Wrapper_WorldSceneDoneHookType) ();
 extern DX8Wrapper_WorldSceneDoneHookType DX8Wrapper_WorldSceneDoneHook;
+/*
+** 0 Hour Remastered (W5/F5 chunk 2, RemasterShadows): true while the scene's Opaque pass is drawn with the native renderer's sun
+** shadow map, which replaces the classic stencil shadows and the shadow decals of units and trees (W3DShadow.cpp,
+** W3DProjectedShadow.cpp, W3DTreeBuffer.cpp leave them out). Client drawing only; false (the default) = everything classic.
+*/
+extern bool DX8Wrapper_ClassicShadowsReplaced;
 
 const unsigned MAX_TEXTURE_STAGES=8;
 const unsigned MAX_VERTEX_STREAMS=2;

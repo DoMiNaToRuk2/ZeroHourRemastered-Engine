@@ -1329,6 +1329,10 @@ Int W3DProjectedShadowManager::renderShadows(RenderInfoClass & rinfo)
 			{
 				if (shadow->m_type & SHADOW_DECAL)
 				{
+					// 0 Hour Remastered (W5/F5 chunk 2): the native renderer's shadow map replaces the units' shadow decals in this
+					// pass (the other decal kinds, which are not shadows, stay)
+					if (shadow->m_type == SHADOW_DECAL && DX8Wrapper_ClassicShadowsReplaced)
+						continue;
 					if (lastShadowDecalTexture == nullptr)
 						lastShadowDecalTexture=m_shadowList->m_shadowTexture[0];
 					if (lastShadowType == SHADOW_NONE)

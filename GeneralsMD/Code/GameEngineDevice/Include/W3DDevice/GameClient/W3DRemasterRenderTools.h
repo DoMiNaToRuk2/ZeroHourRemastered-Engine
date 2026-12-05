@@ -61,6 +61,14 @@ void W3DRemaster_MarkPass(W3DRemasterPass pass, bool begin);
 /// true when the device is the native renderer (the extension is there).
 bool W3DRemaster_HasRendererExtension();
 
+/// W5/F5 chunk 2 (RemasterShadows): called by RTS3DScene::Flush right after the Opaque pass begins. sunTowards is the direction
+/// from the ground towards the sun (the classic shadows' light), shadowColor the map's classic shadow colour (ARGB), minZ / maxZ
+/// the terrain's height range; sceneAllows is false where the classic shadows are not drawn either (custom pass modes). Sets
+/// DX8Wrapper_ClassicShadowsReplaced for this pass when the renderer's shadow map replaces the classic shadows (or when the
+/// testing aid -remasterShadowClassic off leaves every shadow out); W3DRemaster_ShadowPassEnd clears it.
+void W3DRemaster_ShadowPassBegin(bool sceneAllows, const float sunTowards[3], unsigned int shadowColor, float minZ, float maxZ);
+void W3DRemaster_ShadowPassEnd();
+
 /// Begins a pass for the lifetime of the object.
 class W3DRemasterPassScope
 {

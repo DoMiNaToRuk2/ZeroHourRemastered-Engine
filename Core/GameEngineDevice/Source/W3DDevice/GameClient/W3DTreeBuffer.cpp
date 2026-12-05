@@ -1523,7 +1523,8 @@ void W3DTreeBuffer::drawTrees(CameraClass* camera, RefRenderObjListIterator* pDy
 
 	Int curTree;
 	// Draw tree shadows.
-	if (m_shadow && TheW3DProjectedShadowManager && TheGlobalData->m_useShadowDecals) {
+	// 0 Hour Remastered (W5/F5 chunk 2): the native renderer's shadow map replaces the trees' round decals in this pass
+	if (m_shadow && TheW3DProjectedShadowManager && TheGlobalData->m_useShadowDecals && !DX8Wrapper_ClassicShadowsReplaced) {
 		for (curTree = 0; curTree < m_numTrees; curTree++) {
 			Int type = m_trees[curTree].treeType;
 			if (type < 0) { // deleted.

@@ -1122,6 +1122,46 @@ Real OptionPreferences::getRemasterBloomScatter()
 	return remasterRealKey(*this, "RemasterBloomScatter", 1.0f, 0.5f, 2.0f);
 }
 
+// 0 Hour Remastered (W5/F5 chunk 2): RemasterShadows = Off (default) / On: the native renderer's sun shadow map replaces the classic
+// stencil shadows and shadow decals in the 3D world (needs the native renderer's extension version 12; client only).
+Int OptionPreferences::getRemasterShadows()
+{
+	OptionPreferences::const_iterator it = find("RemasterShadows");
+	if (it == end())
+		return 0;
+
+	AsciiString value = it->second;
+	value.trim();
+	if (value.compareNoCase("on") == 0 || value.compareNoCase("yes") == 0) {
+		return 1;
+	}
+	return 0;
+}
+
+// 0 Hour Remastered (W5/F5 chunk 2): RemasterShadowQuality = Medium / High (default) / Ultra: the shadow map 2048 / 4096 / 8192 square.
+Int OptionPreferences::getRemasterShadowQuality()
+{
+	OptionPreferences::const_iterator it = find("RemasterShadowQuality");
+	if (it == end())
+		return 1;
+
+	AsciiString value = it->second;
+	value.trim();
+	if (value.compareNoCase("medium") == 0) {
+		return 0;
+	}
+	if (value.compareNoCase("ultra") == 0) {
+		return 2;
+	}
+	return 1;
+}
+
+// 0 Hour Remastered (W5/F5 chunk 2): RemasterShadowDarkness = 0..1.5 (default 1 = the map's classic shadow colour on sunlit flat ground).
+Real OptionPreferences::getRemasterShadowDarkness()
+{
+	return remasterRealKey(*this, "RemasterShadowDarkness", 1.0f, 0.0f, 1.5f);
+}
+
 // 0 Hour Remastered (W4/F2): RemasterRenderScale = 1.0 (default, off) .. 2.0: the native DX11 renderer draws the world's 3D
 // scene at that multiple of the window size and downsamples it before the UI (supersampling). A value below 1 or one that
 // is not a number means 1.0, above 2 means 2.0.

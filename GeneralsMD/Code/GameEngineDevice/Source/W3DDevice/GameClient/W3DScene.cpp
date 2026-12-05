@@ -855,6 +855,30 @@ void RTS3DScene::Flush(RenderInfoClass & rinfo)
 	// Opaque: shadow decals, opaque meshes, occluded objects, shader meshes, trees, stencil shadows.
 	W3DRemaster_MarkPass(W3DREMASTER_PASS_OPAQUE, true);
 
+	// 0 Hour Remastered (W5/F5 chunk 2, RemasterShadows): the native renderer's sun shadow map for this pass, from the classic
+	// shadows' light; where it is drawn the classic shadows it replaces are left out (DX8Wrapper_ClassicShadowsReplaced).
+	{
+		const Vector3 lightPos = TheW3DShadowManager ? TheW3DShadowManager->getLightPosWorld(0) : Vector3(0.0f, 0.0f, 1.0f);
+		const unsigned int shadowColor = TheW3DShadowManager ? TheW3DShadowManager->getShadowColor() : 0x7fa0a0a0;
+		const float minZ = TheTerrainRenderObject ? TheTerrainRenderObject->getMinHeight() : 0.0f;
+		const float maxZ = TheTerrainRenderObject ? TheTerrainRenderObject->getMaxHeight() : 0.0f;
+		// The classic volumes treat the sun as a point SUN_DISTANCE_FROM_GROUND (10000) away and aim each object's shadow
+		// from that point, so their direction drifts across the map by up to about 10 degrees; one sun direction aimed at
+		// the ground under the middle of the screen matches them where the player looks.
+		Vector3 ground = rinfo.Camera.Get_Position();
+		const Vector3 forward = -rinfo.Camera.Get_Transform().Get_Z_Vector();
+		const float groundZ = 0.5f * (minZ + maxZ);
+		if (forward.Z < -0.05f)
+			ground += forward * ((groundZ - ground.Z) / forward.Z);
+		ground.Z = groundZ;
+		Vector3 towards = lightPos - ground;
+		if (towards.Length2() < 1.0f)
+			towards = lightPos;
+		const float sunTowards[3] = { towards.X, towards.Y, towards.Z };
+		W3DRemaster_ShadowPassBegin(m_customPassMode == SCENE_PASS_DEFAULT && Get_Extra_Pass_Polygon_Mode() == EXTRA_PASS_DISABLE
+			&& TheTerrainRenderObject != nullptr, sunTowards, shadowColor, minZ, maxZ);
+	}
+
 	//don't draw shadows in this mode because they interfere with destination alpha or are invisible (wireframe)
 	if (m_customPassMode == SCENE_PASS_DEFAULT && Get_Extra_Pass_Polygon_Mode() == EXTRA_PASS_DISABLE)
 		DoShadows(rinfo, false);	//draw all non-stencil shadows (decals) since they fall under other objects.
@@ -879,6 +903,7 @@ void RTS3DScene::Flush(RenderInfoClass & rinfo)
 	if (m_customPassMode == SCENE_PASS_DEFAULT && Get_Extra_Pass_Polygon_Mode() == EXTRA_PASS_DISABLE)
 		DoShadows(rinfo, true);	//draw all stencil shadows
 
+	W3DRemaster_ShadowPassEnd();	// 0 Hour Remastered (W5/F5 chunk 2)
 	W3DRemaster_MarkPass(W3DREMASTER_PASS_OPAQUE, false);
 
 	W3DRemaster_MarkPass(W3DREMASTER_PASS_WATER, true);

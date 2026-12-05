@@ -769,6 +769,7 @@ private:
 	void TestRenderScale(IRemasterD3D11Ext* ext);	///< W4: RemasterWorldSettings.renderScale (ext.renderscale* lines)
 	void TestTonemap(IRemasterD3D11Ext* ext);	///< F3 chunk 2: RemasterWorldSettings.tonemap, SetHdrSettings (ext.hdr.settings, ext.tonemap.* lines)
 	void TestBloom(IRemasterD3D11Ext* ext);	///< F3 chunk 3: RemasterHdrSettings.bloom (ext.bloom.* lines)
+	void TestShadows(IRemasterD3D11Ext* ext);	///< W5/F5 chunk 2: SetShadowSettings / SetShadowFrame (ext.shadow.* lines)
 
 	IDirect3DDevice8* m_dev;
 	IDirect3D8* m_d3d = nullptr;
@@ -1366,6 +1367,8 @@ void SelfTest::TestExtension()
 		TestTonemap(ext);
 	if (ext->Version() >= 10)
 		TestBloom(ext);
+	if (ext->Version() >= 12)
+		TestShadows(ext);
 }
 
 // W2: draws one frame's World + Opaque into the back buffer and its automatic depth buffer: quad A at view-space depth zA
@@ -3721,6 +3724,242 @@ static bool DrawBloomScene(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, const 
 //     composite 4, the downsamples 4 + 8, the upsamples 8 + 16, 8 spare; the 0.9 quad lies beyond it), the overlay after
 //     WorldSceneDone and the UI after World 0 px; with 6 levels the halo reaches farther; ACES with the bloom: the overlay and
 //     the UI 0 px too.
+// W5/F5 chunk 2 (docs\DX11_DESIGN.md section 0.70): the sun shadow map. A camera 1000 units above the ground (world z up) looks
+// straight down (near 10, far 2000, 90 degrees); the ground (world z 0, grey 200) fills the screen and a caster quad 500 units
+// above it covers NDC -0.2..0.2. With the sun at 45 degrees from +x the caster's shadow lies on the ground at NDC x -0.6..-0.4,
+// y -0.1..0.1. Optionally the caster is alpha-tested with a texture whose left half is transparent. Returns the red channel of
+// the back buffer at the probes (NDC).
+static bool DrawShadowScene(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, bool alphaCaster, BOOL& armed, const float (*probes)[2], int probeCount,
+	int* red, std::string& error)
+{
+	IDirect3DSurface8* bb = nullptr;
+	IDirect3DSurface8* ds = nullptr;
+	IDirect3DSurface8* image = nullptr;
+	IDirect3DTexture8* tex = nullptr;
+	bool ok = false;
+	do
+	{
+		if (FAILED(dev->GetBackBuffer(0, D3DBACKBUFFER_TYPE_MONO, &bb)) || FAILED(dev->GetDepthStencilSurface(&ds)) || !ds)
+		{
+			error = "no back buffer or automatic depth buffer";
+			break;
+		}
+		D3DSURFACE_DESC bd;
+		bb->GetDesc(&bd);
+		if (FAILED(dev->CreateImageSurface(bd.Width, bd.Height, bd.Format, &image)))
+		{
+			error = "CreateImageSurface failed";
+			break;
+		}
+		if (alphaCaster)
+		{
+			if (FAILED(dev->CreateTexture(2, 1, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &tex)))
+			{
+				error = "CreateTexture failed";
+				break;
+			}
+			D3DLOCKED_RECT lr;
+			if (FAILED(tex->LockRect(0, &lr, nullptr, 0)))
+			{
+				error = "LockRect failed";
+				break;
+			}
+			((DWORD*)lr.pBits)[0] = 0x00FFFFFF;	// left: transparent
+			((DWORD*)lr.pBits)[1] = 0xFFFFFFFF;	// right: opaque
+			tex->UnlockRect(0);
+		}
+		dev->SetRenderTarget(bb, ds);
+		const D3DVIEWPORT8 vp = { 0, 0, bd.Width, bd.Height, 0.0f, 1.0f };
+		dev->SetViewport(&vp);
+		D3DMATRIX identity = {};
+		identity._11 = identity._22 = identity._33 = identity._44 = 1.0f;
+		D3DMATRIX view = identity;	// view = (x, y, 1000 - z)
+		view._33 = -1.0f;
+		view._43 = 1000.0f;
+		const float zn = 10.0f, zf = 2000.0f;
+		D3DMATRIX proj = {};
+		proj._11 = 1.0f;
+		proj._22 = 1.0f;
+		proj._33 = zf / (zf - zn);
+		proj._34 = 1.0f;
+		proj._43 = -zn * zf / (zf - zn);
+		dev->SetTransform(D3DTS_WORLD, &identity);
+		dev->SetTransform(D3DTS_VIEW, &view);
+		dev->SetTransform(D3DTS_PROJECTION, &proj);
+		const DWORD rs[][2] =
+		{
+			{ D3DRS_LIGHTING, FALSE }, { D3DRS_ZENABLE, D3DZB_TRUE }, { D3DRS_ZWRITEENABLE, TRUE }, { D3DRS_ZFUNC, D3DCMP_LESSEQUAL },
+			{ D3DRS_ALPHABLENDENABLE, FALSE }, { D3DRS_ALPHATESTENABLE, FALSE }, { D3DRS_CULLMODE, D3DCULL_NONE }, { D3DRS_FOGENABLE, FALSE },
+			{ D3DRS_STENCILENABLE, FALSE }, { D3DRS_COLORWRITEENABLE, 0xF }, { D3DRS_ZBIAS, 0 }, { D3DRS_CLIPPLANEENABLE, 0 },
+			{ D3DRS_SPECULARENABLE, FALSE }, { D3DRS_POINTSPRITEENABLE, FALSE },
+		};
+		for (const auto& s : rs)
+			dev->SetRenderState((D3DRENDERSTATETYPE)s[0], s[1]);
+		dev->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
+		dev->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_DIFFUSE);
+		dev->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
+		dev->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_DIFFUSE);
+		dev->SetTextureStageState(0, D3DTSS_TEXCOORDINDEX, 0);
+		dev->SetTextureStageState(0, D3DTSS_MINFILTER, D3DTEXF_POINT);
+		dev->SetTextureStageState(0, D3DTSS_MAGFILTER, D3DTEXF_POINT);
+		dev->SetTextureStageState(0, D3DTSS_MIPFILTER, D3DTEXF_NONE);
+		dev->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE);
+		dev->SetTextureStageState(1, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
+		dev->SetTexture(0, nullptr);
+		dev->SetPixelShader(0);
+		dev->SetVertexShader(D3DFVF_XYZ | D3DFVF_DIFFUSE | D3DFVF_TEX1);
+		dev->Clear(0, nullptr, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, 0xFF000000, 1.0f, 0);
+		struct V { float x, y, z; DWORD c; float u, v; };
+		const V ground[4] = { { -1000.0f, -1000.0f, 0.0f, 0xFFC8C8C8, 0.0f, 0.0f }, { 1000.0f, -1000.0f, 0.0f, 0xFFC8C8C8, 1.0f, 0.0f },
+			{ -1000.0f, 1000.0f, 0.0f, 0xFFC8C8C8, 0.0f, 1.0f }, { 1000.0f, 1000.0f, 0.0f, 0xFFC8C8C8, 1.0f, 1.0f } };
+		const V caster[4] = { { -100.0f, -100.0f, 500.0f, 0xFF4060FF, 0.0f, 0.0f }, { 100.0f, -100.0f, 500.0f, 0xFF4060FF, 1.0f, 0.0f },
+			{ -100.0f, 100.0f, 500.0f, 0xFF4060FF, 0.0f, 1.0f }, { 100.0f, 100.0f, 500.0f, 0xFF4060FF, 1.0f, 1.0f } };
+		RemasterShadowFrame frame = {};
+		frame.size = sizeof(frame);
+		frame.sunDirection[0] = 0.70710678f;
+		frame.sunDirection[2] = 0.70710678f;
+		frame.shadowColor[0] = frame.shadowColor[1] = frame.shadowColor[2] = 160.0f / 255.0f;
+		frame.groundMinZ = -1.0f;
+		frame.groundMaxZ = 0.0f;
+		frame.casterHeight = 600.0f;
+		dev->BeginScene();
+		ext->MarkPass(REMASTER_PASS_WORLD, TRUE);
+		ext->MarkPass(REMASTER_PASS_OPAQUE, TRUE);
+		armed = ext->SetShadowFrame(&frame);
+		HRESULT hr = dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, ground, sizeof(V));
+		if (alphaCaster)
+		{
+			dev->SetTexture(0, tex);
+			dev->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
+			dev->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
+			dev->SetRenderState(D3DRS_ALPHATESTENABLE, TRUE);
+			dev->SetRenderState(D3DRS_ALPHAFUNC, D3DCMP_GREATEREQUAL);
+			dev->SetRenderState(D3DRS_ALPHAREF, 128);
+		}
+		if (SUCCEEDED(hr))
+			hr = dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, caster, sizeof(V));
+		ext->MarkPass(REMASTER_PASS_OPAQUE, FALSE);
+		ext->MarkPass(REMASTER_PASS_WORLD, FALSE);
+		dev->EndScene();
+		dev->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
+		dev->SetTexture(0, nullptr);
+		dev->SetTransform(D3DTS_VIEW, &identity);
+		dev->SetTransform(D3DTS_PROJECTION, &identity);
+		if (FAILED(hr))
+		{
+			error = "DrawPrimitiveUP failed";
+			break;
+		}
+		std::vector<DWORD> pixels;
+		if (FAILED(dev->CopyRects(bb, nullptr, 0, image, nullptr)) || !ReadImage(image, bd.Width, bd.Height, pixels))
+		{
+			error = "reading the back buffer failed";
+			break;
+		}
+		for (int i = 0; i < probeCount; ++i)
+		{
+			const UINT px = (UINT)((probes[i][0] + 1.0f) * 0.5f * bd.Width), py = (UINT)((1.0f - probes[i][1]) * 0.5f * bd.Height);
+			red[i] = (int)((pixels[(size_t)py * bd.Width + px] >> 16) & 0xFF);
+		}
+		ok = true;
+	} while (false);
+	SafeRelease(tex);
+	SafeRelease(image);
+	SafeRelease(bb);
+	SafeRelease(ds);
+	return ok;
+}
+
+void SelfTest::TestShadows(IRemasterD3D11Ext* ext)
+{
+	char buf[768];
+	RemasterShadowSettings on = {};
+	on.size = sizeof(on);
+	on.enabled = 1;
+	on.mapSize = 2048;
+	on.darkness = 1.0f;
+	{
+		int accepted = 0;
+		RemasterShadowSettings bad = on;
+		bad.size -= 4;
+		accepted += ext->SetShadowSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.enabled = 2;
+		accepted += ext->SetShadowSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.mapSize = 3000;
+		accepted += ext->SetShadowSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.darkness = 2.0f;
+		accepted += ext->SetShadowSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.darkness = std::numeric_limits<float>::quiet_NaN();
+		accepted += ext->SetShadowSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.filter = 1;
+		accepted += ext->SetShadowSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.reserved[3] = 1;
+		accepted += ext->SetShadowSettings(&bad) ? 1 : 0;
+		RemasterShadowFrame wrong = {};
+		wrong.size = sizeof(wrong) + 4;
+		const BOOL frameOutside = ext->SetShadowFrame(&wrong);	// off, and outside any pass
+		snprintf(buf, sizeof(buf), "%d of 7 bad settings accepted, a frame while off %s", accepted, frameOutside ? "accepted" : "refused");
+		if (accepted || frameOutside)
+			m_report.Fail("ext.shadow.settings", buf);
+		else
+			m_report.Line("ext.shadow.settings", buf);
+	}
+	// probes: shadowed ground, lit ground (four sides), the caster's centre; alpha: the transparent half's shadow, the opaque half's
+	const float probes[8][2] = { { -0.5f, 0.0f }, { 0.5f, 0.0f }, { -0.5f, 0.5f }, { -0.75f, 0.0f }, { -0.3f, 0.0f }, { 0.0f, 0.0f }, { -0.55f, 0.0f }, { -0.45f, 0.0f } };
+	int off[8] = {}, shadowed[8] = {}, alpha[8] = {};
+	std::string error;
+	BOOL armedOff = FALSE, armedOn = FALSE, armedAlpha = FALSE;
+	bool ok = DrawShadowScene(m_dev, ext, false, armedOff, probes, 8, off, error);
+	if (ok && ext->SetShadowSettings(&on))
+	{
+		ok = DrawShadowScene(m_dev, ext, false, armedOn, probes, 8, shadowed, error);
+		ok = ok && DrawShadowScene(m_dev, ext, true, armedAlpha, probes, 8, alpha, error);
+	}
+	else if (ok)
+	{
+		ok = false;
+		error = "SetShadowSettings refused valid settings";
+	}
+	RemasterShadowSettings offSettings = {};
+	offSettings.size = sizeof(offSettings);
+	ext->SetShadowSettings(&offSettings);
+	if (!ok)
+	{
+		m_report.Fail("ext.shadow.caster", error);
+		return;
+	}
+	// Off: nothing armed, the picture is the plain one
+	const bool offOk = !armedOff && off[0] == 200 && off[1] == 200 && off[5] == 0x40;
+	snprintf(buf, sizeof(buf), "%s (armed %d; ground %d / %d, caster %d; expected 200 / 200, 64)", offOk ? "pass" : "FAIL", (int)armedOff, off[0], off[1], off[5]);
+	if (offOk)
+		m_report.Line("ext.shadow.off", buf);
+	else
+		m_report.Fail("ext.shadow.off", buf);
+	// On: the shadow where the 45-degree sun throws it (200 x 160 / 255 = 125.5), everything else exactly unchanged
+	const bool casterOk = armedOn && abs(shadowed[0] - 125) <= 3 && shadowed[1] == 200 && shadowed[2] == 200 && shadowed[3] == 200 && shadowed[4] == 200
+		&& shadowed[5] == 0x40;
+	snprintf(buf, sizeof(buf), "%s (armed %d; shadow %d (125 +-3); lit ground %d %d %d %d (200); caster %d (64))", casterOk ? "pass" : "FAIL", (int)armedOn,
+		shadowed[0], shadowed[1], shadowed[2], shadowed[3], shadowed[4], shadowed[5]);
+	if (casterOk)
+		m_report.Line("ext.shadow.caster", buf);
+	else
+		m_report.Fail("ext.shadow.caster", buf);
+	// Alpha-tested: only the opaque half casts
+	const bool alphaOk = armedAlpha && alpha[6] == 200 && abs(alpha[7] - 125) <= 3 && alpha[1] == 200;
+	snprintf(buf, sizeof(buf), "%s (armed %d; under the transparent half %d (200), under the opaque half %d (125 +-3), lit %d (200))", alphaOk ? "pass" : "FAIL",
+		(int)armedAlpha, alpha[6], alpha[7], alpha[1]);
+	if (alphaOk)
+		m_report.Line("ext.shadow.alpha", buf);
+	else
+		m_report.Fail("ext.shadow.alpha", buf);
+}
+
 void SelfTest::TestBloom(IRemasterD3D11Ext* ext)
 {
 	char buf[768];

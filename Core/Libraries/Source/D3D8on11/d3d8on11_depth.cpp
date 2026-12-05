@@ -126,7 +126,7 @@ BOOL NativeDevice8::GetSceneDepth(RemasterSceneDepth* depth)
 BOOL NativeDevice8::SetDebugView(UINT view)
 {
 	MsaaRunClose();	// G64 chunk 3
-	static const char* const names[REMASTER_DEBUG_VIEW_COUNT] = { "off", "depth", "hdr", "bloom", "bloomsource" };
+	static const char* const names[REMASTER_DEBUG_VIEW_COUNT] = { "off", "depth", "hdr", "bloom", "bloomsource", "shadow" };
 	if (view >= (UINT)REMASTER_DEBUG_VIEW_COUNT)
 	{
 		LogOnce("debugview.unknown", "SetDebugView(%u): unknown view; the debug view is off", view);
@@ -135,6 +135,7 @@ BOOL NativeDevice8::SetDebugView(UINT view)
 	}
 	if (view != m_debugView)
 		Log("D3D8on11: debug view %s%s", names[view], view == REMASTER_DEBUG_VIEW_HDR ? " (shown only while the world is drawn into the HDR world target)"
+			: view == REMASTER_DEBUG_VIEW_SHADOW ? " (shown only while the shadow map is applied)"
 			: view >= REMASTER_DEBUG_VIEW_BLOOM ? " (shown only while the bloom runs)" : "");
 	m_debugView = view;
 	return TRUE;

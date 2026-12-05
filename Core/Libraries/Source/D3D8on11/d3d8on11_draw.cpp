@@ -1674,6 +1674,7 @@ bool NativeDevice8::PrepareDraw(D3DPRIMITIVETYPE type, UINT primitiveCount)
 	}
 	if (legacyVS || legacyPS)
 		++m_legacyDraws;
+	m_drawLegacyVS = legacyVS;	// W5/F5 chunk 2: the shadow map's caster rule
 
 	// M7: geometry shaders for point lists (sizes and sprites, gs_point) and for D3DRS_WRAPn on triangles (gs_wrap). They
 	// read the fixed-function vertex shader's output, so a ported D3D8 vertex shader draws without them (logged).
@@ -1908,6 +1909,8 @@ HRESULT NativeDevice8::DrawPrimitive(D3DPRIMITIVETYPE PrimitiveType, UINT StartV
 		m_context->Draw(VertexCount(PrimitiveType, PrimitiveCount), StartVertex);
 		if (m_outMsaaBlend)
 			WorldMsaaBlendAfterDraw(false, VertexCount(PrimitiveType, PrimitiveCount), StartVertex, 0);	// W3c (G53)
+		if (m_shadowArmed)
+			ShadowCasterAfterDraw(PrimitiveType, false, VertexCount(PrimitiveType, PrimitiveCount), StartVertex, 0);	// W5/F5 chunk 2
 	}
 	return D3D_OK;
 }
@@ -1952,6 +1955,8 @@ HRESULT NativeDevice8::DrawIndexedPrimitive(D3DPRIMITIVETYPE PrimitiveType, UINT
 	m_context->DrawIndexed(VertexCount(PrimitiveType, primCount), startIndex, (INT)m_baseVertexIndex);
 	if (m_outMsaaBlend)
 		WorldMsaaBlendAfterDraw(true, VertexCount(PrimitiveType, primCount), startIndex, (INT)m_baseVertexIndex);	// W3c (G53)
+	if (m_shadowArmed)
+		ShadowCasterAfterDraw(PrimitiveType, true, VertexCount(PrimitiveType, primCount), startIndex, (INT)m_baseVertexIndex);	// W5/F5 chunk 2
 	return D3D_OK;
 }
 
@@ -1979,6 +1984,8 @@ HRESULT NativeDevice8::DrawPrimitiveUP(D3DPRIMITIVETYPE PrimitiveType, UINT Prim
 				m_context->Draw(vertices, 0);
 				if (m_outMsaaBlend)
 					WorldMsaaBlendAfterDraw(false, vertices, 0, 0);	// W3c (G53)
+				if (m_shadowArmed)
+					ShadowCasterAfterDraw(PrimitiveType, false, vertices, 0, 0);	// W5/F5 chunk 2
 			}
 		}
 	}
@@ -2019,6 +2026,8 @@ HRESULT NativeDevice8::DrawIndexedPrimitiveUP(D3DPRIMITIVETYPE PrimitiveType, UI
 					m_context->DrawIndexed(indices, ibOffset / size, 0);
 					if (m_outMsaaBlend)
 						WorldMsaaBlendAfterDraw(true, indices, ibOffset / size, 0);	// W3c (G53)
+					if (m_shadowArmed)
+						ShadowCasterAfterDraw(PrimitiveType, true, indices, ibOffset / size, 0);	// W5/F5 chunk 2
 				}
 			}
 		}

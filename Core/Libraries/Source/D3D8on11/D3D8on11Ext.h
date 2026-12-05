@@ -53,7 +53,9 @@ static const GUID IID_IRemasterD3D11Ext = { 0xa3c1e5f2, 0x7b4d, 0x4c8e, { 0x9f, 
 /// 10: F3 chunk 3 (bloom: RemasterHdrSettings.bloom and its fields accepted; the debug views BLOOM and BLOOM_SOURCE).
 /// 11: F3 chunk 4 (tuning: RemasterHdrSettings.filmExposure, filmToe and bloomScatter in three former reserved fields; 0 = as
 ///     version 10, so a caller that leaves them 0 gets version 10's picture).
-#define REMASTER_D3D11_EXT_VERSION 11
+/// 12: W5/F5 chunk 2 (sun shadow maps: RemasterShadowSettings / SetShadowSettings and RemasterShadowFrame / SetShadowFrame
+///     appended at the end; the debug view SHADOW).
+#define REMASTER_D3D11_EXT_VERSION 12
 
 /// The passes of a frame. WORLD is the 3D world of the tactical view (W3DDisplay::draw's drawViews(); also the menus' shell
 /// map); the UI, mouse, videos and letterbox follow it outside any pass. The others nest inside WORLD in this order (from
@@ -143,6 +145,8 @@ enum RemasterDebugView
 	                              	///< world; only while the bloom runs (RemasterHdrSettings.bloom with a strength above 0)
 	REMASTER_DEBUG_VIEW_BLOOM_SOURCE = 4,	///< F3 chunk 3 (version 10): the bloom's source (the thresholded half-size prefilter, before
 	                                     	///< the blur), instead of the world; only while the bloom runs
+	REMASTER_DEBUG_VIEW_SHADOW = 5,	///< W5/F5 chunk 2 (version 12): the shadow map's multiplier in grey instead of the world under it (white = lit),
+	                               	///< written where the shadows are applied (the end of OPAQUE), so water, effects and the UI are drawn over it
 	REMASTER_DEBUG_VIEW_COUNT
 };
 
@@ -297,6 +301,32 @@ struct RemasterWorldInfo
 	unsigned long long backBufferReads;	///< back-buffer reads converted from the world target so far (heat haze, captures)
 };
 
+/// W5/F5 (version 12, docs\DX11_DESIGN.md section 0.70): the sun shadow map's settings (SetShadowSettings). With enabled 0 (the
+/// default) nothing is recorded or drawn and SetShadowFrame refuses every frame, so the picture is the classic one.
+struct RemasterShadowSettings
+{
+	UINT size;	///< sizeof(RemasterShadowSettings), set by the caller
+	UINT enabled;	///< 0 = off, 1 = on
+	UINT mapSize;	///< the shadow map's width and height: 0 = 4096; else 1024, 2048, 4096 or 8192
+	float darkness;	///< 0..1.5: the shadow's strength against the map's classic shadow colour (1 = the classic darkening on sunlit flat ground)
+	float depthBias;	///< the receivers' depth bias along the light in world units, 0..16 (0 = the default 0.6)
+	float normalBias;	///< the receivers' offset along their normal in shadow-map texels, 0..8 (0 = the default 1.5)
+	float slopeBias;	///< the casters' slope-scaled depth bias, 0..16 (0 = the default 2)
+	UINT filter;	///< 0 = the 2 x 2 hardware comparison filter (chunk 2); anything else is refused
+	UINT reserved[8];	///< zero
+};
+
+/// W5/F5 (version 12): one frame's sun and fit (SetShadowFrame), given inside the OPAQUE pass of a WORLD pass, before its first draw.
+struct RemasterShadowFrame
+{
+	UINT size;	///< sizeof(RemasterShadowFrame), set by the caller
+	float sunDirection[3];	///< world space (z up), from the ground towards the sun; normalised by the renderer; z must be above 0
+	float shadowColor[3];	///< the map's classic shadow colour, 0..1 per channel: the multiplier of a shadowed sunlit flat surface at darkness 1
+	float groundMinZ, groundMaxZ;	///< the terrain's lowest and highest point (world units)
+	float casterHeight;	///< how far above groundMaxZ casters reach (0 = 200)
+	UINT reserved[6];	///< zero
+};
+
 class IRemasterD3D11Ext
 {
 public:
@@ -366,4 +396,16 @@ public:
 	/// out of range or a bloom (chunk 3). Version 10 (F3 chunk 3): bloom 1 with its fields in range is accepted. Version 11
 	/// (F3 chunk 4): filmExposure, filmToe and bloomScatter in range are accepted (a version 10 renderer refuses them unless 0).
 	virtual BOOL STDMETHODCALLTYPE SetHdrSettings(const RemasterHdrSettings* settings) = 0;
+
+	// Version 12 (W5/F5 chunk 2, docs\DX11_DESIGN.md section 0.70). Appended: call them only when Version() >= 12.
+	/// Stores the shadow settings (settings->size must be set); false (nothing changed, logged once) for a wrong size or a value
+	/// out of range. Takes effect at the next SetShadowFrame.
+	virtual BOOL STDMETHODCALLTYPE SetShadowSettings(const RemasterShadowSettings* settings) = 0;
+	/// Called once per OPAQUE pass inside WORLD, before its first draw. TRUE: from now until OPAQUE ends every opaque mesh and
+	/// alpha-tested tree drawn with the camera's view into the scene is also drawn depth-only from the sun into the shadow map, and
+	/// at OPAQUE's end the world drawn so far is darkened where the map says it is in shadow (water, translucent meshes,
+	/// particles and everything after OPAQUE are not); the caller then leaves out the classic shadows it replaces. FALSE (the
+	/// shadows off, a wrong size or value, not inside OPAQUE within WORLD, a depth target other than the scene's, a render
+	/// scale, the objects failed): nothing is drawn and the caller keeps its classic shadows for this pass.
+	virtual BOOL STDMETHODCALLTYPE SetShadowFrame(const RemasterShadowFrame* frame) = 0;
 };

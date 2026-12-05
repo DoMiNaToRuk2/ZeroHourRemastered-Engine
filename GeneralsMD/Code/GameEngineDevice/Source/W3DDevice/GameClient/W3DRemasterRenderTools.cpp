@@ -463,12 +463,14 @@ static void W3DRemaster_ApplyRendererTestAids()
 			view = REMASTER_DEBUG_VIEW_BLOOM;	// F3 chunk 3
 		else if (name.compareNoCase("bloomsource") == 0)
 			view = REMASTER_DEBUG_VIEW_BLOOM_SOURCE;	// F3 chunk 3
+		else if (name.compareNoCase("shadow") == 0)
+			view = REMASTER_DEBUG_VIEW_SHADOW;	// W5/F5 chunk 2
 		else if (name.compareNoCase("off") != 0 && name.compareNoCase("none") != 0)
-			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterDebugView '%s' (known: depth, hdr, bloom, bloomsource); off", name.str());
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterDebugView '%s' (known: depth, hdr, bloom, bloomsource, shadow); off", name.str());
 	}
 	if (view == REMASTER_DEBUG_VIEW_OFF && !sceneDepth)
 		return;
-	const UINT needed = view >= REMASTER_DEBUG_VIEW_BLOOM ? 10 : view == REMASTER_DEBUG_VIEW_HDR ? 3 : 2;
+	const UINT needed = view == REMASTER_DEBUG_VIEW_SHADOW ? 12 : view >= REMASTER_DEBUG_VIEW_BLOOM ? 10 : view == REMASTER_DEBUG_VIEW_HDR ? 3 : 2;
 	if (!s_rendererExt || s_rendererExt->Version() < needed)
 	{
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: %s%s%s needs the native renderer's extension (version %u); off",
@@ -1179,6 +1181,148 @@ static void W3DRemaster_ApplyPostAA()
 }
 #endif
 
+#if RTS_REMASTER_D3D11
+// W5/F5 chunk 2 (docs\DX11_DESIGN.md section 0.70): the sun shadow map
+static bool s_shadowsOn = false;	///< the renderer accepted RemasterShadows = On: each Opaque pass asks for the map
+static int s_shadowClassic = 0;	///< testing aid -remasterShadowClassic: 0 = replaced by the map, 1 = both, 2 = no shadows at all
+
+/// RemasterShadows (Options.ini, default Off) / -remasterShadows on|off, with RemasterShadowQuality and RemasterShadowDarkness. Without the
+/// extension version 12 (DX8, dgVoodoo, the proxy, the automatic fallback, an older renderer) it is off, with one release-log line.
+static void W3DRemaster_ApplyShadows()
+{
+	s_shadowsOn = false;
+	s_shadowClassic = 0;
+	DX8Wrapper_ClassicShadowsReplaced = false;
+	bool on = TheGlobalData->m_remasterShadows == 1;
+	const char* source = "RemasterShadows";
+	const AsciiString& name = TheGlobalData->m_remasterShadowsSwitch;
+	if (!name.isEmpty())
+	{
+		if (name.compareNoCase("on") == 0 || name.compareNoCase("yes") == 0)
+		{
+			on = true;
+			source = "-remasterShadows";
+		}
+		else if (name.compareNoCase("off") == 0 || name.compareNoCase("no") == 0)
+			on = false;
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterShadows '%s' (known: on, off); ignored", name.str());
+	}
+	const AsciiString& classic = TheGlobalData->m_remasterShadowClassic;
+	if (!classic.isEmpty())
+	{
+		if (classic.compareNoCase("both") == 0)
+			s_shadowClassic = 1;
+		else if (classic.compareNoCase("off") == 0 || classic.compareNoCase("none") == 0)
+			s_shadowClassic = 2;
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterShadowClassic '%s' (known: both, off); ignored", classic.str());
+	}
+	if (s_shadowClassic == 2)
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: no shadows at all: the shadow map off and the classic shadows left out (-remasterShadowClassic off, testing aid)");
+		return;
+	}
+	if (!on)
+		return;
+	if (!s_rendererExt || s_rendererExt->Version() < 12u)
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterShadows (%s) needs the native renderer's extension (version 12); off", source);
+		return;
+	}
+	Int quality = TheGlobalData->m_remasterShadowQuality;
+	const AsciiString& qualityName = TheGlobalData->m_remasterShadowQualitySwitch;
+	if (!qualityName.isEmpty())
+	{
+		if (qualityName.compareNoCase("medium") == 0)
+			quality = 0;
+		else if (qualityName.compareNoCase("high") == 0)
+			quality = 1;
+		else if (qualityName.compareNoCase("ultra") == 0)
+			quality = 2;
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterShadowQuality '%s' (known: medium, high, ultra); ignored", qualityName.str());
+	}
+	if (quality < 0 || quality > 2)
+		quality = 1;
+	Real darkness = TheGlobalData->m_remasterShadowDarknessKey;
+	if (!(darkness >= 0.0f && darkness <= 1.5f))
+		darkness = 1.0f;
+	if (!TheGlobalData->m_remasterShadowDarkness.isEmpty() && !W3DRemaster_ParseReal(TheGlobalData->m_remasterShadowDarkness, 0.0f, 1.5f, false, darkness))
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterShadowDarkness '%s' is out of range (0..1.5); ignored", TheGlobalData->m_remasterShadowDarkness.str());
+	RemasterShadowSettings settings = {};
+	settings.size = sizeof(settings);
+	settings.enabled = 1;
+	settings.mapSize = quality == 0 ? 2048u : quality == 2 ? 8192u : 4096u;
+	settings.darkness = (float)darkness;
+	const AsciiString& bias = TheGlobalData->m_remasterShadowBias;
+	if (!bias.isEmpty())
+	{
+		float b[3] = { 0.0f, 0.0f, 0.0f };
+		const int n = sscanf(bias.str(), "%f,%f,%f", &b[0], &b[1], &b[2]);
+		if (n >= 1 && b[0] >= 0.0f && b[0] <= 16.0f && b[1] >= 0.0f && b[1] <= 8.0f && b[2] >= 0.0f && b[2] <= 16.0f)
+		{
+			settings.depthBias = b[0];
+			settings.normalBias = b[1];
+			settings.slopeBias = b[2];
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: shadow biases %g / %g / %g (-remasterShadowBias, testing aid; 0 = the default)", (double)b[0],
+				(double)b[1], (double)b[2]);
+		}
+		else
+		{
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterShadowBias '%s' is not depth,normal,slope in range (0..16, 0..8, 0..16); ignored", bias.str());
+		}
+	}
+	if (!s_rendererExt->SetShadowSettings(&settings))
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: the shadow settings were refused; off");
+		return;
+	}
+	s_shadowsOn = true;
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: sun shadow map (%s): %ux%u, darkness %g; replaces the classic stencil shadows and shadow decals "
+		"in the 3D world%s; the shell map behind the menus keeps the classic shadows", source, settings.mapSize, settings.mapSize, (double)darkness,
+		s_shadowClassic == 1 ? " (-remasterShadowClassic both: the classic shadows are drawn as well, testing aid)" : "");
+}
+#endif
+
+void W3DRemaster_ShadowPassBegin(bool sceneAllows, const float sunTowards[3], unsigned int shadowColor, float minZ, float maxZ)
+{
+	DX8Wrapper_ClassicShadowsReplaced = false;
+#if RTS_REMASTER_D3D11
+	if (s_shadowClassic == 2)
+	{
+		DX8Wrapper_ClassicShadowsReplaced = true;	// testing aid: no shadows at all
+		return;
+	}
+	if (!s_shadowsOn || !s_rendererExt || !sceneAllows || (TheShell != nullptr && TheShell->isShellActive()))
+		return;
+	RemasterShadowFrame frame = {};
+	frame.size = sizeof(frame);
+	frame.sunDirection[0] = sunTowards[0];
+	frame.sunDirection[1] = sunTowards[1];
+	frame.sunDirection[2] = sunTowards[2];
+	frame.shadowColor[0] = (float)((shadowColor >> 16) & 0xFF) / 255.0f;
+	frame.shadowColor[1] = (float)((shadowColor >> 8) & 0xFF) / 255.0f;
+	frame.shadowColor[2] = (float)(shadowColor & 0xFF) / 255.0f;
+	frame.groundMinZ = minZ;
+	frame.groundMaxZ = maxZ;
+	frame.casterHeight = 0.0f;	// the renderer's default
+	if (s_rendererExt->SetShadowFrame(&frame) && s_shadowClassic == 0)
+		DX8Wrapper_ClassicShadowsReplaced = true;
+#else
+	(void)sceneAllows;
+	(void)sunTowards;
+	(void)shadowColor;
+	(void)minZ;
+	(void)maxZ;
+#endif
+}
+
+void W3DRemaster_ShadowPassEnd()
+{
+	DX8Wrapper_ClassicShadowsReplaced = false;
+}
+
 static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
 {
 #if RTS_REMASTER_D3D11
@@ -1189,6 +1333,8 @@ static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
 		DX8Wrapper_TextureLoadedHook = nullptr;
 		DX8Wrapper_WorldSceneDoneHook = nullptr;	// F1
 		s_f3On = false;	// F3 chunk 2
+		s_shadowsOn = false;	// W5/F5 chunk 2
+		DX8Wrapper_ClassicShadowsReplaced = false;
 		s_rendererExt = nullptr;
 		return;
 	}
@@ -1206,6 +1352,7 @@ static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
 	W3DRemaster_ApplyTextureCopies();
 	W3DRemaster_ApplyCpuSets();
 	W3DRemaster_ApplyPostAA();
+	W3DRemaster_ApplyShadows();	// W5/F5 chunk 2
 	if (s_renderScaleOn || s_f3On)
 		DX8Wrapper_WorldSceneDoneHook = W3DRemaster_WorldSceneDone;	// W4 / F3: the scaled or tone-mapped world ends where the view's 3D scene is complete
 #else
@@ -1223,6 +1370,8 @@ static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
 	if (created && (TheGlobalData->m_remasterTonemap != 0 || !TheGlobalData->m_remasterTonemapSwitch.isEmpty() || TheGlobalData->m_remasterBloom != 0
 		|| !TheGlobalData->m_remasterBloomSwitch.isEmpty()))
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterTonemap / RemasterBloom need the native renderer's extension (version 10); off");
+	if (created && (TheGlobalData->m_remasterShadows != 0 || TheGlobalData->m_remasterShadowsSwitch.compareNoCase("on") == 0))
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterShadows needs the native renderer's extension (version 12); off");
 #endif
 }
 

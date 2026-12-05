@@ -1676,6 +1676,54 @@ Int parseRemasterBloomScatter(char *args[], int num)
 	return 2;
 }
 
+// 0 Hour Remastered (W5/F5 chunk 2): -remasterShadows <on|off> overrides RemasterShadows; -remasterShadowQuality <medium|high|ultra>
+// and -remasterShadowDarkness <0..1.5> override their keys; testing aids -remasterShadowClassic <both|off> and
+// -remasterShadowBias <depth,normal,slope>. Client only.
+Int parseRemasterShadows(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterShadowsSwitch = args[1];
+	}
+	return 2;
+}
+
+Int parseRemasterShadowQuality(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterShadowQualitySwitch = args[1];
+	}
+	return 2;
+}
+
+Int parseRemasterShadowDarkness(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterShadowDarkness = args[1];
+	}
+	return 2;
+}
+
+Int parseRemasterShadowClassic(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterShadowClassic = args[1];
+	}
+	return 2;
+}
+
+Int parseRemasterShadowBias(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterShadowBias = args[1];
+	}
+	return 2;
+}
+
 //=============================================================================
 // 0 Hour Remastered: testing aid (W3): -remasterExposure <f> multiplies the world's colour when a separate world target is
 // written to the back buffer (default 1). Client only.
@@ -2033,6 +2081,11 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterFilmExposure", parseRemasterFilmExposure },
 	{ "-remasterFilmToe", parseRemasterFilmToe },
 	{ "-remasterBloomScatter", parseRemasterBloomScatter },
+	{ "-remasterShadows", parseRemasterShadows },
+	{ "-remasterShadowQuality", parseRemasterShadowQuality },
+	{ "-remasterShadowDarkness", parseRemasterShadowDarkness },
+	{ "-remasterShadowClassic", parseRemasterShadowClassic },
+	{ "-remasterShadowBias", parseRemasterShadowBias },
 	{ "-showLowFPS", parseRemasterShowLowFPS },
 	{ "-remasterVSync", parseRemasterVSync },
 

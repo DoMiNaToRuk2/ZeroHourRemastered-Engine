@@ -685,6 +685,15 @@ public:
 	Real m_remasterFilmExposureKey;	///< Options.ini RemasterFilmExposure = -2..2 stops (-1000 = absent: the curve's default, +0.3 with RemasterTonemap = Film, else 0); -remasterFilmExposure overrides it
 	Real m_remasterFilmToeKey;	///< Options.ini RemasterFilmToe = 0..1 (-1000 = absent: the curve's default, 0.75 with RemasterTonemap = Film, else 0); -remasterFilmToe overrides it
 	Real m_remasterBloomScatterKey;	///< Options.ini RemasterBloomScatter = 0.5..2 (default 1 = neutral); -remasterBloomScatter overrides it
+	// W5/F5 chunk 2 (the sun shadow map; after the last remaster member, G56)
+	Int m_remasterShadows;	///< Options.ini RemasterShadows = Off (default) / On (0 / 1): the native renderer draws real sun shadows from a shadow map instead of the classic stencil volumes and shadow decals, the 3D world only (W5/F5; needs the native renderer's extension version 12)
+	AsciiString m_remasterShadowsSwitch;	///< -remasterShadows <on|off>: overrides RemasterShadows (empty = the Options.ini value)
+	Int m_remasterShadowQuality;	///< Options.ini RemasterShadowQuality = Medium / High (default) / Ultra (0 / 1 / 2): the shadow map 2048 / 4096 / 8192 texels square
+	AsciiString m_remasterShadowQualitySwitch;	///< -remasterShadowQuality <medium|high|ultra>: overrides RemasterShadowQuality
+	Real m_remasterShadowDarknessKey;	///< Options.ini RemasterShadowDarkness = 0..1.5 (default 1 = the map's classic shadow colour on sunlit flat ground)
+	AsciiString m_remasterShadowDarkness;	///< -remasterShadowDarkness <0..1.5>: overrides RemasterShadowDarkness
+	AsciiString m_remasterShadowClassic;	///< -remasterShadowClassic <both|off>: testing aid (W5/F5): both = the classic shadows drawn as well as the map (alignment checks); off = no shadows at all (the map off and the classic ones left out)
+	AsciiString m_remasterShadowBias;	///< -remasterShadowBias <depth,normal,slope>: testing aid (W5/F5), the biases in world units / texels / slope (empty or 0 = the renderer's defaults 0.6 / 1.5 / 2)
 
 	// the trailing '\' is included!
   const AsciiString &getPath_UserData() const { return m_userDataDir; }

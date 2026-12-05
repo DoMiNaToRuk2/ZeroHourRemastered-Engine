@@ -1051,6 +1051,14 @@ GlobalData::GlobalData()
 	m_remasterFilmExposureKey = -1000.0f;
 	m_remasterFilmToeKey = -1000.0f;
 	m_remasterBloomScatterKey = 1.0f;
+	m_remasterShadows = 0;	// W5/F5 chunk 2
+	m_remasterShadowsSwitch.clear();
+	m_remasterShadowQuality = 1;
+	m_remasterShadowQualitySwitch.clear();
+	m_remasterShadowDarknessKey = 1.0f;
+	m_remasterShadowDarkness.clear();
+	m_remasterShadowClassic.clear();
+	m_remasterShadowBias.clear();
 	m_remasterWorldTarget.clear();
 	m_remasterWorldResolve.clear();
 	m_remasterExposure = 1.0f;
@@ -1403,6 +1411,9 @@ void GlobalData::parseGameDataDefinition( INI* ini )
 	TheWritableGlobalData->m_remasterFilmExposureKey = optionPref.getRemasterFilmExposure();
 	TheWritableGlobalData->m_remasterFilmToeKey = optionPref.getRemasterFilmToe();
 	TheWritableGlobalData->m_remasterBloomScatterKey = optionPref.getRemasterBloomScatter();
+	TheWritableGlobalData->m_remasterShadows = optionPref.getRemasterShadows();	// W5/F5 chunk 2
+	TheWritableGlobalData->m_remasterShadowQuality = optionPref.getRemasterShadowQuality();
+	TheWritableGlobalData->m_remasterShadowDarknessKey = optionPref.getRemasterShadowDarkness();
 	TheWritableGlobalData->m_remasterRenderer = optionPref.getRemasterRenderer();
 	TheWritableGlobalData->m_remasterD3D8Library = optionPref.getRemasterD3D8Library();
 	TheWritableGlobalData->m_systemTimeFontSize = optionPref.getSystemTimeFontSize();

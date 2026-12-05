@@ -72,6 +72,12 @@ void NativeDevice8::MarkPass(RemasterPass pass, BOOL begin)
 	}
 	// W2: the scene depth is made at the end of OPAQUE (and shown at the end of WORLD) only while something wants it; with
 	// nothing wanting it this is the only extra work of a marker.
+	// W5/F5 chunk 2: an armed shadow map is applied at OPAQUE's end, and with the shadows on TERRAIN's end copies the depth;
+	// with the shadows off these tests are all a marker does more.
+	if (accepted && m_shadowArmed)
+		ShadowAtMarker(pass, begin);
+	else if (accepted && pass == REMASTER_PASS_TERRAIN && !begin && m_shadowSettings.enabled && !m_shadowFailed)
+		ShadowTerrainAtMarker();
 	if (accepted && SceneDepthWanted())
 		SceneDepthAtMarker(pass, begin);
 	// W3: the world target (W4: or the scaled world). With the default settings (the back buffer) this test is all a marker

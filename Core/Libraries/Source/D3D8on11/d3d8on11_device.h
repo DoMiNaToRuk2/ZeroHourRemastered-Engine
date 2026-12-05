@@ -219,6 +219,9 @@ public:
 	void STDMETHODCALLTYPE WorldSceneDone() override;
 	// F3 chunk 2: IRemasterD3D11Ext version 9, the HDR settings (d3d8on11_hdr.cpp)
 	BOOL STDMETHODCALLTYPE SetHdrSettings(const RemasterHdrSettings* settings) override;
+	// W5/F5 chunk 2: IRemasterD3D11Ext version 12, the sun shadow map (d3d8on11_shadow.cpp)
+	BOOL STDMETHODCALLTYPE SetShadowSettings(const RemasterShadowSettings* settings) override;
+	BOOL STDMETHODCALLTYPE SetShadowFrame(const RemasterShadowFrame* frame) override;
 	// SelfTestAccess (W2)
 	bool ReadSceneDepth(std::vector<float>& linear, UINT& width, UINT& height, std::string& error) override;
 	// SelfTestAccess (W3c, G53; d3d8on11_pixelhistory.cpp)
@@ -1041,6 +1044,59 @@ private:
 	float BloomScatter() const { return m_hdrSettings.bloomScatter > 0.0f ? m_hdrSettings.bloomScatter : 1.0f; }
 	/// The sum of the levels' weights, scatter^k for k = 0 .. levels - 1 (= the number of levels at scatter 1)
 	float BloomWeightSum() const;
+
+	// W5/F5 chunk 2 (docs\DX11_DESIGN.md section 0.70; after the last member of F3 chunk 4): the sun shadow map
+	// (d3d8on11_shadow.cpp). Nothing here runs unless SetShadowSettings turned it on and SetShadowFrame armed an OPAQUE pass.
+	void ShadowAtMarker(RemasterPass pass, BOOL begin);	///< MarkPass: OPAQUE's end applies an armed map; any other end disarms
+	/// After a D3D8 draw while armed: a caster (opaque or alpha-tested, depth-writing, the camera's view) is drawn again into the map
+	void ShadowCasterAfterDraw(D3DPRIMITIVETYPE type, bool indexed, UINT count, UINT start, INT baseVertex);
+	bool EnsureShadowObjects();	///< false (logged once, the feature off until the next Reset) when an object cannot be made
+	void ShadowApply();	///< OPAQUE's end: the receivers' multiply into the world drawn so far
+	void ReleaseShadow();	///< size-dependent and device objects (ReleaseSizeDependent)
+	void LogShadowSummary();	///< device release
+	RemasterShadowSettings m_shadowSettings = {};	///< enabled 0 until the game turns it on
+	bool m_shadowArmed = false;	///< SetShadowFrame accepted this OPAQUE pass: casters are recorded until it ends
+	bool m_shadowFailed = false;	///< an object could not be made: off until the next Reset (logged once)
+	bool m_shadowLoggedFirst = false;
+	LegacyShader* m_drawLegacyVS = nullptr;	///< PrepareDraw: the draw's ported vertex shader (null = fixed function)
+	ID3D11Texture2D* m_shadowMap = nullptr;	///< R32_TYPELESS, mapSize x mapSize
+	ID3D11DepthStencilView* m_shadowDSV = nullptr;
+	ID3D11ShaderResourceView* m_shadowSRV = nullptr;
+	UINT m_shadowMapSize = 0;
+	ID3D11ShaderResourceView* m_shadowDepthSRV = nullptr;	///< the scene's depth buffer read as R24_UNORM_X8 (Texture2DMS with MSAA)
+	ID3D11VertexShader* m_shadowCasterVS = nullptr;	///< fixed-function casters (the game's input layouts)
+	ID3D11VertexShader* m_shadowTreeVS = nullptr;	///< Trees.vso casters (the same sway)
+	ID3D11PixelShader* m_shadowAlphaPS = nullptr;	///< alpha-tested casters (stage 0's texture and the alpha test)
+	ID3D11VertexShader* m_shadowFullVS = nullptr;	///< the full-screen triangle of the multiply
+	ID3D11PixelShader* m_shadowApplyPS = nullptr;
+	ID3D11PixelShader* m_shadowApplyMSPS = nullptr;	///< per sample, the multisampled scene depth
+	ID3D11Buffer* m_shadowCasterCB = nullptr;	///< dynamic: world x light view-projection, the alpha test
+	ID3D11Buffer* m_shadowApplyCB = nullptr;
+	ID3D11RasterizerState* m_shadowCasterRS = nullptr;	///< no culling, slope-scaled bias, no depth clip
+	ID3D11DepthStencilState* m_shadowCasterDS = nullptr;
+	ID3D11SamplerState* m_shadowCmpSampler = nullptr;	///< LESS_EQUAL comparison, bilinear (the 2 x 2 PCF)
+	ID3D11BlendState* m_shadowMultiply = nullptr;	///< DESTCOLOR x src, the destination's alpha kept
+	float m_shadowLight[16] = {};	///< world -> light clip (row-major, D3DMATRIX order)
+	float m_shadowInvViewProj[16] = {};	///< the camera's NDC -> world at the arming
+	float m_shadowCamera[3] = {};	///< the camera's world position
+	float m_shadowSun[3] = {};
+	float m_shadowShade[3] = {};	///< darkness x (1 - the shadow colour)
+	float m_shadowZScale = 0.0f;	///< light clip z per world unit
+	float m_shadowTexelWorld = 0.0f;	///< the larger world size of one map texel
+	D3DMATRIX m_shadowView = {};	///< the camera's view at the arming: casters must be drawn with it
+	D3DVIEWPORT8 m_shadowViewport = {};
+	unsigned long long m_shadowCasterWorldSerial = ~0ull;	///< the world serial and alpha key the caster constants were built for
+	unsigned long long m_shadowCasterKey = ~0ull;
+	unsigned long long m_shadowFrames = 0, m_shadowApplies = 0, m_shadowRefused = 0, m_shadowSettingsRefused = 0;
+	unsigned long long m_shadowCasters = 0, m_shadowAlphaCasters = 0, m_shadowTreeCasters = 0;
+	unsigned long long m_shadowSkipState = 0, m_shadowSkipBlend = 0, m_shadowSkipShader = 0, m_shadowSkipView = 0, m_shadowSkipType = 0, m_shadowSkipTarget = 0;
+	unsigned long long m_shadowApplySkipped = 0;
+	void ShadowTerrainAtMarker();	///< TERRAIN's end: a copy of the depth so far (the terrain's), so the receivers know terrain from objects
+	ID3D11Texture2D* m_shadowTerrainDepth = nullptr;	///< the same description as m_sceneDepth, shader resource only
+	ID3D11ShaderResourceView* m_shadowTerrainSRV = nullptr;
+	bool m_shadowTerrainValid = false;	///< copied since the last apply
+	bool m_shadowTerrainFailed = false;	///< the copy could not be made: not tried again until the next Reset
+	unsigned long long m_shadowTerrainCopies = 0;
 };
 
 } // namespace d3d8on11

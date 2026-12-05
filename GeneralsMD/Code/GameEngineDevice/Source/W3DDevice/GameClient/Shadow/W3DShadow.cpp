@@ -84,7 +84,8 @@ void DoShadows(RenderInfoClass & rinfo, Bool stencilPass)
 				projectionCount=TheW3DProjectedShadowManager->renderShadows(rinfo);
 	}
 
-	if (stencilPass == TRUE && TheW3DVolumetricShadowManager)
+	// 0 Hour Remastered (W5/F5 chunk 2): the native renderer's shadow map replaces the stencil volumes in this pass
+	if (stencilPass == TRUE && TheW3DVolumetricShadowManager && !DX8Wrapper_ClassicShadowsReplaced)
 	{
 
 //		TheW3DShadowManager->loadTerrainShadows();

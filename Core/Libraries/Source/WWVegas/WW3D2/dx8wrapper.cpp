@@ -191,6 +191,7 @@ char DX8Wrapper_RendererFallbackReason[512] = "";
 DX8Wrapper_DeviceHookType DX8Wrapper_DeviceHook = nullptr;	// W1, see dx8wrapper.h
 DX8Wrapper_TextureLoadedHookType DX8Wrapper_TextureLoadedHook = nullptr;	// Phase 6 prerequisite 2, see dx8wrapper.h
 DX8Wrapper_WorldSceneDoneHookType DX8Wrapper_WorldSceneDoneHook = nullptr;	// F1, see dx8wrapper.h
+bool DX8Wrapper_ClassicShadowsReplaced = false;	// W5/F5 chunk 2, see dx8wrapper.h
 static HRESULT LastCreateDeviceResult = D3D_OK;
 
 // 0 Hour Remastered: load a d3d8.dll by path. A relative path is relative to the exe folder.
