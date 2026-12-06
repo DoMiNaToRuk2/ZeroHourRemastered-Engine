@@ -138,6 +138,7 @@ public:
 	Int getRemasterShadows(); ///< 0 Hour Remastered: RemasterShadows = Off (default) / On: the sun shadow map instead of the classic shadows (W5/F5)
 	Int getRemasterShadowQuality(); ///< 0 Hour Remastered: RemasterShadowQuality = Medium / High (default) / Ultra (0 / 1 / 2): the shadow map's size (W5/F5)
 	Real getRemasterShadowDarkness(); ///< 0 Hour Remastered: RemasterShadowDarkness = 0..1.5 (default 1): the shadow map's strength (W5/F5)
+	Real getRemasterShadowSoftness(); ///< 0 Hour Remastered: RemasterShadowSoftness = 0..2 (default 1): the shadow map's penumbra scale (W5/F5 chunk 3)
 	Int getRemasterBloom(); ///< 0 Hour Remastered: RemasterBloom = Off/On (default Off; 0/1): the native DX11 renderer adds a glow of the HDR world's bright values before the UI (F3)
 	Real getRemasterBloomStrength(); ///< 0 Hour Remastered: RemasterBloomStrength = 0..2 (default 1; 0 = no bloom passes) (F3)
 	Real getRemasterBloomThreshold(); ///< 0 Hour Remastered: RemasterBloomThreshold = 0.1..16 (default 1: only values the 8-bit world clipped) (F3)

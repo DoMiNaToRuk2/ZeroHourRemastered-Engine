@@ -694,6 +694,12 @@ public:
 	AsciiString m_remasterShadowDarkness;	///< -remasterShadowDarkness <0..1.5>: overrides RemasterShadowDarkness
 	AsciiString m_remasterShadowClassic;	///< -remasterShadowClassic <both|off>: testing aid (W5/F5): both = the classic shadows drawn as well as the map (alignment checks); off = no shadows at all (the map off and the classic ones left out)
 	AsciiString m_remasterShadowBias;	///< -remasterShadowBias <depth,normal,slope>: testing aid (W5/F5), the biases in world units / texels / slope (empty or 0 = the renderer's defaults 0.6 / 1.5 / 2)
+	// W5/F5 chunk 3 (soft and stable shadows; after the last remaster member, G56)
+	Real m_remasterShadowSoftnessKey;	///< Options.ini RemasterShadowSoftness = 0..2 (default 1): the penumbra's scale (0 = a thin anti-aliased edge)
+	AsciiString m_remasterShadowSoftness;	///< -remasterShadowSoftness <0..2>: overrides RemasterShadowSoftness
+	AsciiString m_remasterShadowFilter;	///< -remasterShadowFilter <soft|pcf|hard>: testing aid (W5/F5), the shadow edge filter (default soft, contact-hardening)
+	AsciiString m_remasterShadowFit;	///< -remasterShadowFit <stable|chunk2>: testing aid (W5/F5), chunk2 = chunk 2's unsnapped orthographic fit with hard edges (the shimmer comparison)
+	AsciiString m_remasterShadowFitOffset;	///< -remasterShadowFitOffset <dx,dy>: testing aid (W5/F5), world units added to the shadow map's placement only (the shimmer test)
 
 	// the trailing '\' is included!
   const AsciiString &getPath_UserData() const { return m_userDataDir; }

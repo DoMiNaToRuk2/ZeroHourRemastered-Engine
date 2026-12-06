@@ -1081,7 +1081,6 @@ private:
 	float m_shadowCamera[3] = {};	///< the camera's world position
 	float m_shadowSun[3] = {};
 	float m_shadowShade[3] = {};	///< darkness x (1 - the shadow colour)
-	float m_shadowZScale = 0.0f;	///< light clip z per world unit
 	float m_shadowTexelWorld = 0.0f;	///< the larger world size of one map texel
 	D3DMATRIX m_shadowView = {};	///< the camera's view at the arming: casters must be drawn with it
 	D3DVIEWPORT8 m_shadowViewport = {};
@@ -1097,6 +1096,35 @@ private:
 	bool m_shadowTerrainValid = false;	///< copied since the last apply
 	bool m_shadowTerrainFailed = false;	///< the copy could not be made: not tried again until the next Reset
 	unsigned long long m_shadowTerrainCopies = 0;
+	// W5/F5 chunk 3 (docs\DX11_DESIGN.md section 0.71): soft and stable shadows
+	ID3D11PixelShader* m_shadowApplyPxMSPS = nullptr;	///< MSAA: once per pixel where its samples lie on one surface
+	ID3D11SamplerState* m_shadowPointSampler = nullptr;	///< the blocker search's Gather
+	ID3D11PixelShader* m_shadowMinPS = nullptr;	///< the smallest depth of each 16 x 16 texel tile of the map
+	ID3D11Texture2D* m_shadowMinMap = nullptr;	///< (map size / 16)^2 R32F: the receivers skip the filter where no tile nearby holds a caster
+	ID3D11RenderTargetView* m_shadowMinRTV = nullptr;
+	ID3D11ShaderResourceView* m_shadowMinSRV = nullptr;
+	ID3D11Texture2D* m_shadowMinMid = nullptr;	///< (map size / 4)^2 R32F: the tile minimum's first step
+	ID3D11RenderTargetView* m_shadowMinMidRTV = nullptr;
+	ID3D11ShaderResourceView* m_shadowMinMidSRV = nullptr;
+	bool m_shadowPointSun = false;	///< the stable fit (the point sun's ground-plane projection); false = chunk 2's orthographic box
+	float m_shadowSunPoint[3] = {};
+	float m_shadowConv[3] = {};	///< a, the box's top z, the sun's z (map depth = a (top - z) / (sunZ - z))
+	float m_shadowDepthPerHeight = 0.0f;	///< map depth per world unit of height (at the ground plane)
+	float m_shadowEdgeInfinity = 0.0f;
+	float m_shadowGridOrigin[2] = {};	///< the map's first texel in world texels, mod 1024	///< the camera's viewport depth at infinity (0 = not a perspective projection)
+	double m_shadowFitExtent = 0.0;	///< the light box's size on the ground plane (a multiple of 64, kept while the view fits it)
+	unsigned long long m_shadowFitChanges = 0;	///< times the box's size changed after its first frame
+	void ShadowGpuTimer(bool begin);	///< -d3d11Profile: GPU timestamps around the receivers' pass
+	void ReleaseShadowGpuTimers();
+	static const int SHADOW_GPU_TIMERS = 4;
+	ID3D11Query* m_shadowGpuBegin[SHADOW_GPU_TIMERS] = {};
+	ID3D11Query* m_shadowGpuEnd[SHADOW_GPU_TIMERS] = {};
+	bool m_shadowGpuPending[SHADOW_GPU_TIMERS] = {};
+	int m_shadowGpuNext = 0;
+	bool m_shadowGpuOpen = false;
+	double m_shadowGpuMs = 0.0;	///< the receivers' pass, summed
+	unsigned long long m_shadowGpuSamples = 0;
+	unsigned long long m_gpuFrequency = 0;	///< the GPU timestamp frequency from the frame timers (-d3d11Profile)
 };
 
 } // namespace d3d8on11

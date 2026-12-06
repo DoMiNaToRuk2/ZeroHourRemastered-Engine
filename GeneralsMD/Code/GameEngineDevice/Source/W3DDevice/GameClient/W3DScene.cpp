@@ -875,8 +875,50 @@ void RTS3DScene::Flush(RenderInfoClass & rinfo)
 		if (towards.Length2() < 1.0f)
 			towards = lightPos;
 		const float sunTowards[3] = { towards.X, towards.Y, towards.Z };
+		// W5/F5 chunk 3: the renderer projects from the classic point sun itself, so each shadow points away from it as its
+		// classic volume does, and the map's grid stays fixed in the world while the camera moves
+		const float sunPosition[3] = { lightPos.X, lightPos.Y, lightPos.Z };
+		// W5/F5 chunk 3: the shadow map is fitted to the terrain heights under the view, not the whole map's (a mountain
+		// elsewhere on the map would make the box, and so every texel, larger): the heights on a 24 x 24 grid over the view's
+		// footprint on the map's lowest plane (read only, client side; only while the shadow map is on)
+		float fitMinZ = minZ, fitMaxZ = maxZ;
+		if (W3DRemaster_ShadowsWanted() && TheTerrainRenderObject != nullptr)
+		{
+			const Vector3* corners = rinfo.Camera.Get_Frustum_Corners();
+			Real x0 = 1e30f, x1 = -1e30f, y0 = 1e30f, y1 = -1e30f;
+			for (Int i = 0; i < 4; ++i)
+			{
+				Vector3 nearPoint = corners[i], farPoint = corners[i + 4];
+				if (nearPoint.Z > minZ && farPoint.Z < minZ)
+					farPoint = nearPoint + (farPoint - nearPoint) * ((nearPoint.Z - minZ) / (nearPoint.Z - farPoint.Z));
+				const Vector3 ends[2] = { nearPoint, farPoint };
+				for (Int k = 0; k < 2; ++k)
+				{
+					x0 = ends[k].X < x0 ? ends[k].X : x0;
+					x1 = ends[k].X > x1 ? ends[k].X : x1;
+					y0 = ends[k].Y < y0 ? ends[k].Y : y0;
+					y1 = ends[k].Y > y1 ? ends[k].Y : y1;
+				}
+			}
+			Real lo = 1e30f, hi = -1e30f;
+			const Int steps = 24;
+			for (Int j = 0; j <= steps; ++j)
+				for (Int i = 0; i <= steps; ++i)
+				{
+					const Real h = TheTerrainRenderObject->getHeightMapHeight(x0 + (x1 - x0) * i / steps, y0 + (y1 - y0) * j / steps, nullptr);
+					lo = h < lo ? h : lo;
+					hi = h > hi ? h : hi;
+				}
+			if (lo <= hi)
+			{
+				fitMinZ = lo - 4.0f > minZ ? lo - 4.0f : minZ;
+				fitMaxZ = hi + 4.0f < maxZ ? hi + 4.0f : maxZ;
+				if (fitMaxZ < fitMinZ)
+					fitMaxZ = fitMinZ;
+			}
+		}
 		W3DRemaster_ShadowPassBegin(m_customPassMode == SCENE_PASS_DEFAULT && Get_Extra_Pass_Polygon_Mode() == EXTRA_PASS_DISABLE
-			&& TheTerrainRenderObject != nullptr, sunTowards, shadowColor, minZ, maxZ);
+			&& TheTerrainRenderObject != nullptr, sunTowards, sunPosition, shadowColor, fitMinZ, fitMaxZ);
 	}
 
 	//don't draw shadows in this mode because they interfere with destination alpha or are invisible (wireframe)

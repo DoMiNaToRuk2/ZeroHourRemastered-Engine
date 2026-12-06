@@ -1367,7 +1367,7 @@ void SelfTest::TestExtension()
 		TestTonemap(ext);
 	if (ext->Version() >= 10)
 		TestBloom(ext);
-	if (ext->Version() >= 12)
+	if (ext->Version() >= 13)
 		TestShadows(ext);
 }
 
@@ -3730,7 +3730,7 @@ static bool DrawBloomScene(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, const 
 // y -0.1..0.1. Optionally the caster is alpha-tested with a texture whose left half is transparent. Returns the red channel of
 // the back buffer at the probes (NDC).
 static bool DrawShadowScene(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, bool alphaCaster, BOOL& armed, const float (*probes)[2], int probeCount,
-	int* red, std::string& error)
+	int* red, std::string& error, std::vector<DWORD>* image0 = nullptr)
 {
 	IDirect3DSurface8* bb = nullptr;
 	IDirect3DSurface8* ds = nullptr;
@@ -3861,6 +3861,8 @@ static bool DrawShadowScene(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, bool 
 			const UINT px = (UINT)((probes[i][0] + 1.0f) * 0.5f * bd.Width), py = (UINT)((1.0f - probes[i][1]) * 0.5f * bd.Height);
 			red[i] = (int)((pixels[(size_t)py * bd.Width + px] >> 16) & 0xFF);
 		}
+		if (image0)
+			image0->swap(pixels);
 		ok = true;
 	} while (false);
 	SafeRelease(tex);
@@ -3878,6 +3880,7 @@ void SelfTest::TestShadows(IRemasterD3D11Ext* ext)
 	on.enabled = 1;
 	on.mapSize = 2048;
 	on.darkness = 1.0f;
+	on.softness = 1.0f;	// version 13: the soft filter (0) at the game's default softness
 	{
 		int accepted = 0;
 		RemasterShadowSettings bad = on;
@@ -3896,15 +3899,24 @@ void SelfTest::TestShadows(IRemasterD3D11Ext* ext)
 		bad.darkness = std::numeric_limits<float>::quiet_NaN();
 		accepted += ext->SetShadowSettings(&bad) ? 1 : 0;
 		bad = on;
-		bad.filter = 1;
+		bad.filter = 3;
 		accepted += ext->SetShadowSettings(&bad) ? 1 : 0;
 		bad = on;
 		bad.reserved[3] = 1;
 		accepted += ext->SetShadowSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.softness = 2.5f;	// version 13
+		accepted += ext->SetShadowSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.fit = 2;
+		accepted += ext->SetShadowSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.fitOffset[1] = 100.0f;
+		accepted += ext->SetShadowSettings(&bad) ? 1 : 0;
 		RemasterShadowFrame wrong = {};
 		wrong.size = sizeof(wrong) + 4;
 		const BOOL frameOutside = ext->SetShadowFrame(&wrong);	// off, and outside any pass
-		snprintf(buf, sizeof(buf), "%d of 7 bad settings accepted, a frame while off %s", accepted, frameOutside ? "accepted" : "refused");
+		snprintf(buf, sizeof(buf), "%d of 10 bad settings accepted, a frame while off %s", accepted, frameOutside ? "accepted" : "refused");
 		if (accepted || frameOutside)
 			m_report.Fail("ext.shadow.settings", buf);
 		else
@@ -3958,6 +3970,94 @@ void SelfTest::TestShadows(IRemasterD3D11Ext* ext)
 		m_report.Line("ext.shadow.alpha", buf);
 	else
 		m_report.Fail("ext.shadow.alpha", buf);
+
+	// W5/F5 chunk 3. Soft: across the shadow's right edge (x -0.42 .. -0.38 in steps of 0.0025, about one pixel at 800 wide)
+	// the soft filter gives at least 2 values between shadow and light (130..195) and the hard one at most 1; 30 units on
+	// either side of the edge both are fully shadowed / lit (at softness 2 the penumbra of a caster 500 units up reaches 5
+	// units either side of the edge).
+	const int edgeCount = 19;
+	float edgeProbes[edgeCount][2] = {};
+	for (int i = 0; i < 17; ++i)
+	{
+		edgeProbes[i][0] = -0.42f + 0.0025f * i;
+		edgeProbes[i][1] = 0.0f;
+	}
+	edgeProbes[17][0] = -0.43f;
+	edgeProbes[18][0] = -0.37f;
+	int soft[edgeCount] = {}, hard[edgeCount] = {};
+	BOOL armedSoft = FALSE, armedHard = FALSE;
+	RemasterShadowSettings softSettings = on;
+	softSettings.softness = 2.0f;
+	RemasterShadowSettings hardSettings = on;
+	hardSettings.filter = 2;
+	bool softOk = ext->SetShadowSettings(&softSettings) && DrawShadowScene(m_dev, ext, false, armedSoft, edgeProbes, edgeCount, soft, error)
+		&& ext->SetShadowSettings(&hardSettings) && DrawShadowScene(m_dev, ext, false, armedHard, edgeProbes, edgeCount, hard, error);
+	int softMid = 0, hardMid = 0;
+	std::string profile;
+	for (int i = 0; i < 17; ++i)
+	{
+		softMid += soft[i] >= 130 && soft[i] <= 195 ? 1 : 0;
+		hardMid += hard[i] >= 130 && hard[i] <= 195 ? 1 : 0;
+		char item[24];
+		snprintf(item, sizeof(item), "%s%d/%d", i ? " " : "", soft[i], hard[i]);
+		profile += item;
+	}
+	const bool softPass = softOk && armedSoft && armedHard && softMid >= 2 && hardMid <= 1 && abs(soft[17] - 125) <= 3 && abs(hard[17] - 125) <= 3
+		&& soft[18] == 200 && hard[18] == 200;
+	snprintf(buf, sizeof(buf), "%s (across the edge, soft/hard: %s; between shadow and light: soft %d (>= 2), hard %d (<= 1); 30 inside: %d / %d (125 +-3); "
+		"30 outside: %d / %d (200))%s%s", softPass ? "pass" : "FAIL", profile.c_str(), softMid, hardMid, soft[17], hard[17], soft[18], hard[18],
+		softOk ? "" : "; ", softOk ? "" : error.c_str());
+	if (softPass)
+		m_report.Line("ext.shadow.soft", buf);
+	else
+		m_report.Fail("ext.shadow.soft", buf);
+
+	// Stable: moving the fit by a few units (not whole texels) moves the stable box by whole texels only, so the picture stays
+	// (at most 2 levels on a few pixels from float rounding); chunk 2's fit, refitted without snapping, changes the edges.
+	std::vector<DWORD> base, moved, base2, moved2;
+	int unused[1] = {};
+	const float centre[1][2] = { { 0.0f, 0.0f } };
+	BOOL a1 = FALSE, a2 = FALSE, a3 = FALSE, a4 = FALSE;
+	RemasterShadowSettings shifted = on;
+	shifted.fitOffset[0] = 3.3f;
+	shifted.fitOffset[1] = -2.7f;
+	RemasterShadowSettings chunk2 = on;
+	chunk2.fit = 1;
+	RemasterShadowSettings chunk2Shifted = chunk2;
+	chunk2Shifted.fitOffset[0] = 0.33f;
+	chunk2Shifted.fitOffset[1] = -0.27f;
+	bool stableOk = ext->SetShadowSettings(&on) && DrawShadowScene(m_dev, ext, false, a1, centre, 1, unused, error, &base)
+		&& ext->SetShadowSettings(&shifted) && DrawShadowScene(m_dev, ext, false, a2, centre, 1, unused, error, &moved)
+		&& ext->SetShadowSettings(&chunk2) && DrawShadowScene(m_dev, ext, false, a3, centre, 1, unused, error, &base2)
+		&& ext->SetShadowSettings(&chunk2Shifted) && DrawShadowScene(m_dev, ext, false, a4, centre, 1, unused, error, &moved2);
+	ext->SetShadowSettings(&offSettings);
+	int changed = 0, maxDiff = 0, changed2 = 0;
+	if (stableOk && base.size() == moved.size() && base2.size() == moved2.size() && base.size() == base2.size())
+	{
+		for (size_t i = 0; i < base.size(); ++i)
+		{
+			int d = 0;
+			for (int c = 0; c < 24; c += 8)
+			{
+				const int e = abs((int)((base[i] >> c) & 0xFF) - (int)((moved[i] >> c) & 0xFF));
+				d = e > d ? e : d;
+			}
+			changed += d > 2 ? 1 : 0;
+			maxDiff = d > maxDiff ? d : maxDiff;
+			changed2 += (base2[i] & 0xFFFFFF) != (moved2[i] & 0xFFFFFF) ? 1 : 0;
+		}
+	}
+	else
+	{
+		stableOk = false;
+	}
+	const bool stablePass = stableOk && a1 && a2 && a3 && a4 && changed == 0 && changed2 > 0;
+	snprintf(buf, sizeof(buf), "%s (fit moved 3.3, -2.7 units: %d px changed by more than 2 levels, max %d (0 expected); chunk 2's fit moved 0.33, -0.27: %d px changed (> 0))%s%s",
+		stablePass ? "pass" : "FAIL", changed, maxDiff, changed2, stableOk ? "" : "; ", stableOk ? "" : error.c_str());
+	if (stablePass)
+		m_report.Line("ext.shadow.stable", buf);
+	else
+		m_report.Fail("ext.shadow.stable", buf);
 }
 
 void SelfTest::TestBloom(IRemasterD3D11Ext* ext)

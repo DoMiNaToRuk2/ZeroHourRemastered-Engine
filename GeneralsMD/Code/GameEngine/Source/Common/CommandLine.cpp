@@ -1724,6 +1724,44 @@ Int parseRemasterShadowBias(char *args[], int num)
 	return 2;
 }
 
+// 0 Hour Remastered (W5/F5 chunk 3): -remasterShadowSoftness <0..2> overrides RemasterShadowSoftness; testing aids
+// -remasterShadowFilter <soft|pcf|hard>, -remasterShadowFit <stable|chunk2> and -remasterShadowFitOffset <dx,dy>. Client only.
+Int parseRemasterShadowSoftness(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterShadowSoftness = args[1];
+	}
+	return 2;
+}
+
+Int parseRemasterShadowFilter(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterShadowFilter = args[1];
+	}
+	return 2;
+}
+
+Int parseRemasterShadowFit(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterShadowFit = args[1];
+	}
+	return 2;
+}
+
+Int parseRemasterShadowFitOffset(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterShadowFitOffset = args[1];
+	}
+	return 2;
+}
+
 //=============================================================================
 // 0 Hour Remastered: testing aid (W3): -remasterExposure <f> multiplies the world's colour when a separate world target is
 // written to the back buffer (default 1). Client only.
@@ -2086,6 +2124,10 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterShadowDarkness", parseRemasterShadowDarkness },
 	{ "-remasterShadowClassic", parseRemasterShadowClassic },
 	{ "-remasterShadowBias", parseRemasterShadowBias },
+	{ "-remasterShadowSoftness", parseRemasterShadowSoftness },
+	{ "-remasterShadowFilter", parseRemasterShadowFilter },
+	{ "-remasterShadowFit", parseRemasterShadowFit },
+	{ "-remasterShadowFitOffset", parseRemasterShadowFitOffset },
 	{ "-showLowFPS", parseRemasterShowLowFPS },
 	{ "-remasterVSync", parseRemasterVSync },
 

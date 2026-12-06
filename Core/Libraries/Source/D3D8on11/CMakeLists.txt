@@ -113,8 +113,11 @@ d3d8on11_shader(shaders/shadow.hlsl vs_caster vs_4_0 shadow_caster_vs)
 d3d8on11_shader(shaders/shadow.hlsl vs_caster_trees vs_4_0 shadow_caster_trees_vs)
 d3d8on11_shader(shaders/shadow.hlsl ps_caster_alpha ps_4_0 shadow_caster_alpha_ps)
 d3d8on11_shader(shaders/shadow.hlsl vs_full vs_4_0 shadow_full_vs)
-d3d8on11_shader(shaders/shadow.hlsl ps_apply ps_4_0 shadow_apply_ps)
+d3d8on11_shader(shaders/shadow.hlsl ps_apply ps_5_0 shadow_apply_ps)
 d3d8on11_shader(shaders/shadow.hlsl ps_apply_ms ps_5_0 shadow_apply_ms_ps)
+# W5/F5 chunk 3: MSAA pixels whose samples lie on one surface, once per pixel
+d3d8on11_shader(shaders/shadow.hlsl ps_apply_px_ms ps_5_0 shadow_apply_px_ms_ps)
+d3d8on11_shader(shaders/shadow.hlsl ps_shadow_min ps_5_0 shadow_min_ps)
 d3d8on11_shader(shaders/ff.hlsl vs_main vs_4_0 ff_vs)
 d3d8on11_shader(shaders/ff.hlsl ps_main ps_4_0 ff_ps)
 # M10b (G44): the same pixel shader for draws with at most one or two active texture stages

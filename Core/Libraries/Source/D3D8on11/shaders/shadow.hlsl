@@ -16,7 +16,7 @@
 **	along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-// D3D8on11 W5/F5 chunk 2 (docs\DX11_DESIGN.md section 0.70): the sun shadow map.
+// D3D8on11 W5/F5 chunks 2 and 3 (docs\DX11_DESIGN.md sections 0.70, 0.71): the sun shadow map.
 //
 // Casters: right after the game draws an opaque (or alpha-tested) mesh inside OPAQUE, the same primitives are drawn again
 // depth-only into the shadow map with the light's orthographic view-projection (vs_caster for the fixed-function input
@@ -130,18 +130,40 @@ void ps_caster_alpha(CasterOutput input)
 }
 
 // ---------------------------------------------------------------------------------------------------
-// The receivers
+// The receivers (W5/F5 chunk 3: soft and stable; docs\DX11_DESIGN.md section 0.71)
+//
+// The light is the classic shadows' point sun (g_flags.z 1): the map holds its central projection onto the ground plane, so
+// its texel grid is fixed in the world and every object's shadow points away from the same point as its classic volume.
+// The chunk 2 fit (an orthographic box, g_flags.z 0) stays as a testing aid with the hard filter.
+//
+// Filters (g_flags.y): 0 soft, contact-hardening (a blocker search gives the average height of what shadows the receiver
+// above it; the penumbra's radius grows with that height x the sun's cotangent, so an edge is sharp where an object meets
+// the ground and soft at the end of a long shadow); 1 pcf (a fixed radius); 2 hard (chunk 2's 2 x 2 comparison). The taps lie
+// on a Vogel disk turned by a hash of the receiver's map texel: fixed in the world, so nothing crawls when the camera pans
+// and captures stay repeatable. Each tap's reference depth follows the receiver's plane (receiver-plane depth bias), so
+// sloped receivers do not shadow themselves inside a wide kernel.
+//
+// MSAA: ps_apply_px_ms runs once per pixel where all samples lie on one surface (most of the screen) and writes every sample;
+// ps_apply_edge_ms runs per sample only where they do not (silhouettes). The two use the same edge test, so each pixel is
+// multiplied exactly once.
 
 cbuffer ApplyConstants : register(b0)
 {
 	row_major float4x4 g_invViewProj;	// the camera's NDC -> world (homogeneous)
-	row_major float4x4 g_light;	// world -> light clip (x, y -1..1, z 0..1)
+	row_major float4x4 g_light;	// world -> light clip (x, y -1..1, z / w 0..1)
 	float4 g_vp;	// the D3D8 viewport: x, y, 2 / width, 2 / height
 	float4 g_depthMap;	// x: viewport MinZ, y: 1 / (MaxZ - MinZ), zw: the half-pixel offset the vertex stage adds in NDC
 	float4 g_camera;	// xyz: the camera's world position, w: 1 = the shadow debug view
-	float4 g_sun;	// xyz: towards the sun, w: the normal offset in world units
-	float4 g_shade;	// xyz: darkness x (1 - the shadow colour), w: the depth bias in light clip units
-	float4 g_flags;	// x: 1 = t3 / t4 hold the depth at the terrain pass's end
+	float4 g_sun;	// xyz: towards the sun (the directional fit), w: the normal offset in world units
+	float4 g_shade;	// xyz: darkness x (1 - the shadow colour), w: the depth bias in world units along the light
+	float4 g_flags;	// x: 1 = t3 / t4 hold the depth at the terrain pass's end, y: the filter (0 soft, 1 pcf, 2 hard), z: 1 = point sun
+	float4 g_lightPos;	// xyz: the point sun
+	float4 g_soft;	// x: penumbra radius per world unit of (height difference x cot elevation), y / z: the radius's minimum / maximum
+	              	// in map texels, w: the pcf filter's radius in texels
+	float4 g_map;	// x: the map's size, y: 1 / size, z: a texel's world size on the ground plane, w: map depth per world unit of height
+	float4 g_conv;	// x: a, y: the box's top z, z: the sun's z (depth = a (top - z) / (sunZ - z)), w: unused
+	float4 g_edge;	// x: the viewport depth at infinity (MinZ + proj._33 (MaxZ - MinZ)), y: the relative depth step that makes an MSAA
+	              	// edge (0 = any step), zw: the map's first texel in world texels (mod 1024), so the filter's rotation follows the world
 };
 
 Texture2D<float> g_shadowMap : register(t0);
@@ -150,6 +172,47 @@ Texture2D<float> g_sceneDepth : register(t2);
 Texture2DMS<float> g_terrainDepthMS : register(t3);
 Texture2D<float> g_terrainDepth : register(t4);
 SamplerComparisonState g_shadowCmp : register(s0);
+SamplerState g_shadowPoint : register(s1);
+Texture2D<float> g_shadowMinMap : register(t5);	// the smallest depth of each kMinTile x kMinTile texel tile of the map
+
+static const uint kMinTile = 16;
+
+/// The tile minimum (W5/F5 chunk 3, speed) in two steps of 4 x 4 (the map, then the result of the first step, bound as
+/// t0): one pixel per 4 x 4 texels of t0, 4 Gathers
+float ps_shadow_min(float4 position : SV_Position) : SV_Target
+{
+	float w = 0.0, h = 0.0;
+	g_shadowMap.GetDimensions(w, h);
+	const float2 base = floor(position.xy) * 4.0, inv = float2(1.0 / w, 1.0 / h);
+	// at the corner between texels (x, y) and (x + 1, y + 1) Gather returns exactly those four
+	const float4 a = g_shadowMap.GatherRed(g_shadowPoint, (base + float2(1.0, 1.0)) * inv);
+	const float4 b = g_shadowMap.GatherRed(g_shadowPoint, (base + float2(3.0, 1.0)) * inv);
+	const float4 c = g_shadowMap.GatherRed(g_shadowPoint, (base + float2(1.0, 3.0)) * inv);
+	const float4 d = g_shadowMap.GatherRed(g_shadowPoint, (base + float2(3.0, 3.0)) * inv);
+	const float4 m = min(min(a, b), min(c, d));
+	return min(min(m.x, m.y), min(m.z, m.w));
+}
+
+/// True when no map texel within rTexels of uv (as Gather and the bilinear compare read them) lies below refMax: every tap
+/// of the filter then finds the receiver lit, so the filter's result is exactly 1
+bool NothingBelow(float2 uv, float rTexels, float refMax)
+{
+	const float2 t = uv * g_map.x;
+	const int last = (int)(g_map.x / kMinTile + 0.5) - 1;
+	const int2 lo = clamp((int2)floor((t - rTexels) / kMinTile), 0, last);
+	const int2 hi = clamp((int2)floor((t + rTexels) / kMinTile), 0, last);
+	[loop]
+	for (int y = lo.y; y <= hi.y; ++y)
+	{
+		[loop]
+		for (int x = lo.x; x <= hi.x; ++x)
+		{
+			if (g_shadowMinMap.Load(int3(x, y, 0)) < refMax)
+				return false;
+		}
+	}
+	return true;
+}
 
 float4 vs_full(uint id : SV_VertexID) : SV_Position
 {
@@ -165,25 +228,123 @@ float3 WorldOf(float2 pixel, float d)
 	return w.xyz / w.w;
 }
 
+/// world -> (map u, map v, map depth)
+float3 MapOf(float3 world)
+{
+	const float4 l = mul(float4(world, 1.0), g_light);
+	const float3 c = l.xyz / l.w;
+	return float3(c.xy * float2(0.5, -0.5) + 0.5, c.z);
+}
+
+float3 TowardsSun(float3 world)
+{
+	return g_flags.z > 0.5 ? normalize(g_lightPos.xyz - world) : g_sun.xyz;
+}
+
+static const uint kSearchTaps = 16;
+static const uint kSoftTaps = 24;
+static const uint kPcfTaps = 16;
+
+/// The i-th of n points of a Vogel (golden angle) disk, turned by rot (cos, sin); power 0.5 = even density, 1.5 = denser
+/// near the centre (the blocker search: small casters near the receiver are found first)
+float2 Vogel(uint i, uint n, float2 rot, float power)
+{
+	const float r = pow((i + 0.5) / n, power);
+	const float a = i * 2.39996323;
+	const float2 v = float2(cos(a), sin(a)) * r;
+	return float2(v.x * rot.x - v.y * rot.y, v.x * rot.y + v.y * rot.x);
+}
+
+/// The lit fraction (1 lit .. 0 shadowed) of a receiver at world with the normal n
+float ShadowLit(float3 world, float3 n)
+{
+	const float3 toSun = TowardsSun(world);
+	const float3 q = world + n * g_sun.w + toSun * g_shade.w;	// normal offset and depth bias (towards the sun)
+	const float3 m = MapOf(q);
+	if (!(all(m.xy > 0.0) && all(m.xy < 1.0) && m.z < 1.0))
+		return 1.0;
+	const uint filter = (uint)(g_flags.y + 0.5);
+	if (filter == 2)
+		return g_shadowMap.SampleCmpLevelZero(g_shadowCmp, m.xy, m.z);
+
+	// The receiver's plane in map space: depth per map uv (clamped where the plane is nearly edge-on to the sun)
+	float3 t1 = abs(n.z) < 0.9 ? cross(n, float3(0.0, 0.0, 1.0)) : cross(n, float3(1.0, 0.0, 0.0));
+	t1 = normalize(t1);
+	const float3 t2 = cross(n, t1);
+	const float3 m1 = MapOf(q + t1 * g_map.z) - m, m2 = MapOf(q + t2 * g_map.z) - m;
+	const float det = m1.x * m2.y - m2.x * m1.y;
+	float2 grad = abs(det) > 1e-14 ? float2(m2.y * m1.z - m1.y * m2.z, m1.x * m2.z - m2.x * m1.z) / det : float2(0.0, 0.0);
+	const float gradMax = 2.0 * g_map.w * g_map.z * g_map.x;	// at most 2 units of height per unit on the ground plane
+	const float gl = length(grad);
+	grad = gl > gradMax ? grad * (gradMax / gl) : grad;
+
+	// A fixed rotation per world texel of the ground-plane grid: the pattern stays put in the world when the box moves
+	const float2 texel = fmod(floor(m.xy * g_map.x) + g_edge.zw, 1024.0);
+	const float angle = 6.2831853 * frac(52.9829189 * frac(dot(texel, float2(0.06711056, 0.00583715))));
+	const float2 rot = float2(cos(angle), sin(angle));
+
+	float radius = g_soft.w;
+	if (filter == 0)
+	{
+		const float cotE = g_flags.z > 0.5 ? length(g_lightPos.xy - q.xy) / max(g_lightPos.z - q.z, 1.0) : length(g_sun.xy) / max(g_sun.z, 1e-3);
+		const float search = clamp(g_soft.x * max(g_conv.y - q.z, 0.0) * cotE / g_map.z, g_soft.y, g_soft.z);
+		// the taps reach search texels (plus Gather's second texel); their references at most |grad| x that far above m.z
+		if (NothingBelow(m.xy, search + 1.0, m.z + length(grad) * (search + 1.0) * g_map.y))
+			return 1.0;
+		float sum = 0.0, count = 0.0;
+		[loop]
+		for (uint i = 0; i < kSearchTaps; ++i)
+		{
+			const float2 o = Vogel(i, kSearchTaps, rot, 1.5) * search;
+			const float4 d4 = g_shadowMap.GatherRed(g_shadowPoint, m.xy + o * g_map.y);
+			const float ref = m.z + dot(grad, o * g_map.y);
+			const float4 b = (d4 < ref && d4 < 1.0) ? 1.0 : 0.0;	// the cleared map (1) never blocks
+			sum += dot(b, d4);
+			count += dot(b, 1.0);
+		}
+		if (count < 0.5)
+			return 1.0;	// nothing above this receiver: lit
+		const float db = sum / count;
+		float heightAbove = 0.0;
+		if (g_flags.z > 0.5)
+		{
+			const float zb = (g_conv.x * g_conv.y - db * g_conv.z) / (g_conv.x - db);	// the blockers' average height
+			heightAbove = max(zb - q.z, 0.0);
+		}
+		else
+		{
+			heightAbove = max(m.z - db, 0.0) / max(g_map.w, 1e-9);
+		}
+		radius = clamp(g_soft.x * heightAbove * cotE / g_map.z, g_soft.y, g_soft.z);
+	}
+	else if (NothingBelow(m.xy, radius + 1.0, m.z + length(grad) * (radius + 1.0) * g_map.y))
+		return 1.0;
+
+	const uint taps = filter == 0 ? kSoftTaps : kPcfTaps;
+	float lit = 0.0;
+	[loop]
+	for (uint k = 0; k < taps; ++k)
+	{
+		const float2 o = Vogel(k, taps, rot, 0.5) * radius;
+		lit += g_shadowMap.SampleCmpLevelZero(g_shadowCmp, m.xy + o * g_map.y, min(m.z + dot(grad, o * g_map.y), 0.99999));
+	}
+	return lit / taps;
+}
+
 float4 Shade(float3 world, float3 dx, float3 dy, float d, bool terrain)
 {
+	if (d >= 1.0)
+		return float4(1.0, 1.0, 1.0, 1.0);	// no geometry (the far plane)
 	float3 n = cross(dy, dx);
 	const float len = length(n);
 	n = len > 1e-12 ? n / len : float3(0.0, 0.0, 1.0);
 	n = dot(n, g_camera.xyz - world) < 0.0 ? -n : n;
-	const float ndl = dot(n, g_sun.xyz);
+	const float ndl = dot(n, TowardsSun(world));
 	// Faces turned away from the sun are in shadow, as inside the classic volumes; the terrain's are left to its own smooth
 	// lighting (its faces would show as hard triangles)
 	const float ramp = saturate(ndl * 5.0);
-	const float3 p = world + n * g_sun.w;
-	const float4 lc = mul(float4(p, 1.0), g_light);
-	const float2 uv = lc.xy * float2(0.5, -0.5) + 0.5;
-	float lit = 1.0;
-	if (all(uv > 0.0) && all(uv < 1.0) && lc.z < 1.0)
-		lit = g_shadowMap.SampleCmpLevelZero(g_shadowCmp, uv, lc.z - g_shade.w);
+	const float lit = (terrain || ramp > 0.0) ? ShadowLit(world, n) : 0.0;
 	const float s = terrain ? (1.0 - lit) * ramp : 1.0 - lit * ramp;
-	if (d >= 1.0)
-		return float4(1.0, 1.0, 1.0, 1.0);	// no geometry (the far plane)
 	if (g_camera.w > 0.5)
 	{
 		const float g = 1.0 - s * 0.6;
@@ -212,15 +373,48 @@ float4 ps_apply(float4 position : SV_Position) : SV_Target
 	return Shade(world, dx, dy, d, terrain);
 }
 
+/// Sample s of pixel px, at the sample's own position
+float4 ShadeSample(int2 px, uint s)
+{
+	const float2 pos = float2(px) + 0.5 + g_sceneDepthMS.GetSamplePosition(s);
+	const float d = g_sceneDepthMS.Load(px, s);
+	const float dl = g_sceneDepthMS.Load(px - int2(1, 0), s), dr = g_sceneDepthMS.Load(px + int2(1, 0), s);
+	const float du = g_sceneDepthMS.Load(px - int2(0, 1), s), dd = g_sceneDepthMS.Load(px + int2(0, 1), s);
+	const float3 world = WorldOf(pos, d);
+	const float3 dx = Pick(world, d, WorldOf(pos - float2(1.0, 0.0), dl), dl, WorldOf(pos + float2(1.0, 0.0), dr), dr);
+	const float3 dy = Pick(world, d, WorldOf(pos - float2(0.0, 1.0), du), du, WorldOf(pos + float2(0.0, 1.0), dd), dd);
+	const bool terrain = g_flags.x > 0.5 && g_terrainDepthMS.Load(px, s) == d;
+	return Shade(world, dx, dy, d, terrain);
+}
+
+/// The samples of px lie on more than one surface: their depths differ by more than the relative step g_edge.y (measured
+/// against the distance to the depth at infinity, which is proportional to 1 / view distance)
+bool IsEdge(int2 px)
+{
+	uint w, h, count;
+	g_sceneDepthMS.GetDimensions(w, h, count);
+	float lo = 1.0, hi = 0.0;
+	for (uint s = 0; s < count; ++s)
+	{
+		const float d = g_sceneDepthMS.Load(px, s);
+		lo = min(lo, d);
+		hi = max(hi, d);
+	}
+	return hi - lo > g_edge.y * max(g_edge.x - lo, 1e-7);
+}
+
+float4 ps_apply_px_ms(float4 position : SV_Position) : SV_Target
+{
+	const int2 px = int2(position.xy);
+	if (IsEdge(px))
+		discard;
+	return ShadeSample(px, 0);
+}
+
 float4 ps_apply_ms(float4 position : SV_Position, uint sampleIndex : SV_SampleIndex) : SV_Target
 {
 	const int2 px = int2(position.xy);
-	const float d = g_sceneDepthMS.Load(px, sampleIndex);	// per sample: the sample's own depth and position
-	const float dl = g_sceneDepthMS.Load(px - int2(1, 0), sampleIndex), dr = g_sceneDepthMS.Load(px + int2(1, 0), sampleIndex);
-	const float du = g_sceneDepthMS.Load(px - int2(0, 1), sampleIndex), dd = g_sceneDepthMS.Load(px + int2(0, 1), sampleIndex);
-	const float3 world = WorldOf(position.xy, d);
-	const float3 dx = Pick(world, d, WorldOf(position.xy - float2(1.0, 0.0), dl), dl, WorldOf(position.xy + float2(1.0, 0.0), dr), dr);
-	const float3 dy = Pick(world, d, WorldOf(position.xy - float2(0.0, 1.0), du), du, WorldOf(position.xy + float2(0.0, 1.0), dd), dd);
-	const bool terrain = g_flags.x > 0.5 && g_terrainDepthMS.Load(px, sampleIndex) == d;
-	return Shade(world, dx, dy, d, terrain);
+	if (!IsEdge(px))
+		discard;
+	return ShadeSample(px, sampleIndex);
 }

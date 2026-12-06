@@ -470,7 +470,7 @@ static void W3DRemaster_ApplyRendererTestAids()
 	}
 	if (view == REMASTER_DEBUG_VIEW_OFF && !sceneDepth)
 		return;
-	const UINT needed = view == REMASTER_DEBUG_VIEW_SHADOW ? 12 : view >= REMASTER_DEBUG_VIEW_BLOOM ? 10 : view == REMASTER_DEBUG_VIEW_HDR ? 3 : 2;
+	const UINT needed = view == REMASTER_DEBUG_VIEW_SHADOW ? 13 : view >= REMASTER_DEBUG_VIEW_BLOOM ? 10 : view == REMASTER_DEBUG_VIEW_HDR ? 3 : 2;
 	if (!s_rendererExt || s_rendererExt->Version() < needed)
 	{
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: %s%s%s needs the native renderer's extension (version %u); off",
@@ -1225,9 +1225,9 @@ static void W3DRemaster_ApplyShadows()
 	}
 	if (!on)
 		return;
-	if (!s_rendererExt || s_rendererExt->Version() < 12u)
+	if (!s_rendererExt || s_rendererExt->Version() < 13u)
 	{
-		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterShadows (%s) needs the native renderer's extension (version 12); off", source);
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterShadows (%s) needs the native renderer's extension (version 13); off", source);
 		return;
 	}
 	Int quality = TheGlobalData->m_remasterShadowQuality;
@@ -1250,11 +1250,62 @@ static void W3DRemaster_ApplyShadows()
 		darkness = 1.0f;
 	if (!TheGlobalData->m_remasterShadowDarkness.isEmpty() && !W3DRemaster_ParseReal(TheGlobalData->m_remasterShadowDarkness, 0.0f, 1.5f, false, darkness))
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterShadowDarkness '%s' is out of range (0..1.5); ignored", TheGlobalData->m_remasterShadowDarkness.str());
+	// W5/F5 chunk 3: the softness key and the testing aids for the filter and the fit
+	Real softness = TheGlobalData->m_remasterShadowSoftnessKey;
+	if (!(softness >= 0.0f && softness <= 2.0f))
+		softness = 1.0f;
+	if (!TheGlobalData->m_remasterShadowSoftness.isEmpty() && !W3DRemaster_ParseReal(TheGlobalData->m_remasterShadowSoftness, 0.0f, 2.0f, false, softness))
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterShadowSoftness '%s' is out of range (0..2); ignored", TheGlobalData->m_remasterShadowSoftness.str());
+	UINT filter = 0;
+	const AsciiString& filterName = TheGlobalData->m_remasterShadowFilter;
+	if (!filterName.isEmpty())
+	{
+		if (filterName.compareNoCase("soft") == 0 || filterName.compareNoCase("pcss") == 0)
+			filter = 0;
+		else if (filterName.compareNoCase("pcf") == 0)
+			filter = 1;
+		else if (filterName.compareNoCase("hard") == 0)
+			filter = 2;
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterShadowFilter '%s' (known: soft, pcf, hard); ignored", filterName.str());
+	}
+	UINT fit = 0;
+	const AsciiString& fitName = TheGlobalData->m_remasterShadowFit;
+	if (!fitName.isEmpty())
+	{
+		if (fitName.compareNoCase("stable") == 0)
+			fit = 0;
+		else if (fitName.compareNoCase("chunk2") == 0)
+			fit = 1;
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterShadowFit '%s' (known: stable, chunk2); ignored", fitName.str());
+	}
+	float fitOffset[2] = { 0.0f, 0.0f };
+	const AsciiString& offsetText = TheGlobalData->m_remasterShadowFitOffset;
+	if (!offsetText.isEmpty())
+	{
+		float o[2] = { 0.0f, 0.0f };
+		if (sscanf(offsetText.str(), "%f,%f", &o[0], &o[1]) == 2 && o[0] >= -64.0f && o[0] <= 64.0f && o[1] >= -64.0f && o[1] <= 64.0f)
+		{
+			fitOffset[0] = o[0];
+			fitOffset[1] = o[1];
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: shadow fit offset %g, %g units (-remasterShadowFitOffset, testing aid)", (double)o[0], (double)o[1]);
+		}
+		else
+		{
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterShadowFitOffset '%s' is not dx,dy in range (-64..64); ignored", offsetText.str());
+		}
+	}
 	RemasterShadowSettings settings = {};
 	settings.size = sizeof(settings);
 	settings.enabled = 1;
 	settings.mapSize = quality == 0 ? 2048u : quality == 2 ? 8192u : 4096u;
 	settings.darkness = (float)darkness;
+	settings.softness = (float)softness;
+	settings.filter = filter;
+	settings.fit = fit;
+	settings.fitOffset[0] = fitOffset[0];
+	settings.fitOffset[1] = fitOffset[1];
 	const AsciiString& bias = TheGlobalData->m_remasterShadowBias;
 	if (!bias.isEmpty())
 	{
@@ -1279,13 +1330,24 @@ static void W3DRemaster_ApplyShadows()
 		return;
 	}
 	s_shadowsOn = true;
-	NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: sun shadow map (%s): %ux%u, darkness %g; replaces the classic stencil shadows and shadow decals "
-		"in the 3D world%s; the shell map behind the menus keeps the classic shadows", source, settings.mapSize, settings.mapSize, (double)darkness,
+	static const char* const filterNames[3] = { "soft", "pcf", "hard" };
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: sun shadow map (%s): %ux%u, darkness %g, softness %g, filter %s, fit %s; replaces the classic stencil "
+		"shadows and shadow decals in the 3D world%s; the shell map behind the menus keeps the classic shadows", source, settings.mapSize, settings.mapSize,
+		(double)darkness, (double)softness, fit == 1 ? "hard" : filterNames[filter], fit == 1 ? "chunk2 (testing aid)" : "stable",
 		s_shadowClassic == 1 ? " (-remasterShadowClassic both: the classic shadows are drawn as well, testing aid)" : "");
 }
 #endif
 
-void W3DRemaster_ShadowPassBegin(bool sceneAllows, const float sunTowards[3], unsigned int shadowColor, float minZ, float maxZ)
+bool W3DRemaster_ShadowsWanted()
+{
+#if RTS_REMASTER_D3D11
+	return s_shadowsOn && s_rendererExt != nullptr && !(TheShell != nullptr && TheShell->isShellActive());
+#else
+	return false;
+#endif
+}
+
+void W3DRemaster_ShadowPassBegin(bool sceneAllows, const float sunTowards[3], const float sunPosition[3], unsigned int shadowColor, float minZ, float maxZ)
 {
 	DX8Wrapper_ClassicShadowsReplaced = false;
 #if RTS_REMASTER_D3D11
@@ -1307,11 +1369,15 @@ void W3DRemaster_ShadowPassBegin(bool sceneAllows, const float sunTowards[3], un
 	frame.groundMinZ = minZ;
 	frame.groundMaxZ = maxZ;
 	frame.casterHeight = 0.0f;	// the renderer's default
+	frame.sunPosition[0] = sunPosition[0];	// W5/F5 chunk 3: the classic point sun
+	frame.sunPosition[1] = sunPosition[1];
+	frame.sunPosition[2] = sunPosition[2];
 	if (s_rendererExt->SetShadowFrame(&frame) && s_shadowClassic == 0)
 		DX8Wrapper_ClassicShadowsReplaced = true;
 #else
 	(void)sceneAllows;
 	(void)sunTowards;
+	(void)sunPosition;
 	(void)shadowColor;
 	(void)minZ;
 	(void)maxZ;
@@ -1371,7 +1437,7 @@ static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
 		|| !TheGlobalData->m_remasterBloomSwitch.isEmpty()))
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterTonemap / RemasterBloom need the native renderer's extension (version 10); off");
 	if (created && (TheGlobalData->m_remasterShadows != 0 || TheGlobalData->m_remasterShadowsSwitch.compareNoCase("on") == 0))
-		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterShadows needs the native renderer's extension (version 12); off");
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterShadows needs the native renderer's extension (version 13); off");
 #endif
 }
 

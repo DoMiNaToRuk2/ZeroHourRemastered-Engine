@@ -47,6 +47,8 @@
 #include "shadow_full_vs.h"
 #include "shadow_apply_ps.h"
 #include "shadow_apply_ms_ps.h"
+#include "shadow_apply_px_ms_ps.h"
+#include "shadow_min_ps.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -73,6 +75,15 @@ const float kDefaultNormalBias = 1.5f;	///< shadow-map texels along the receiver
 const float kDefaultSlopeBias = 2.0f;	///< the casters' slope-scaled depth bias
 const float kDefaultCasterHeight = 200.0f;
 const unsigned long long kTreesVsoHash = 0xED7AAC208626763Full;	///< Trees.vso (d3d8on11_legacy.cpp)
+// W5/F5 chunk 3: soft and stable
+const double kPenumbraPerHeight = 0.005;	///< the penumbra's radius per world unit of (blocker height above the receiver x cot elevation) at softness 1
+const double kMaxPenumbraWorld = 3.0;	///< the largest penumbra radius in world units at softness 1 (scaled by the softness, at most 2x)
+const double kPcfRadiusWorld = 1.5;	///< filter 1 (pcf): the fixed radius in world units at softness 1
+const double kMinRadiusTexels = 0.5;	///< the smallest filter radius in map texels (with the bilinear comparison: an anti-aliased edge about 2 texels wide)
+const double kDirectionalSunDistance = 1.0e6;	///< a sun given only by its direction (sunPosition all 0) sits this far from the origin
+const double kFitReceiverHeight = 60.0;	///< the stable fit covers receivers up to this far above the terrain under the view
+const double kFitStep = 64.0;	///< the light box's size is a multiple of this (world units on the ground plane), with hysteresis
+const float kEdgeStep = 0.005f;	///< MSAA: a pixel whose sample depths differ by more than this fraction of the view distance is shaded per sample
 
 struct CasterConstants
 {
@@ -89,7 +100,13 @@ struct ApplyConstants
 	float camera[4];
 	float sun[4];
 	float shade[4];
-	float flags[4];	// x: 1 = the terrain's depth was copied (t3 / t4): the terrain is not shadowed where it faces away from the sun
+	float flags[4];	// x: 1 = the terrain's depth was copied (t3 / t4): the terrain is not shadowed where it faces away from the sun;
+	               	// y: the filter (0 soft, 1 pcf, 2 hard); z: 1 = the point sun's ground-plane projection, 0 = chunk 2's orthographic box
+	float lightPos[4];	// xyz: the point sun
+	float soft[4];	// x: penumbra radius per world unit of (height above x cot elevation); y / z: min / max radius in texels; w: pcf radius in texels
+	float map[4];	// x: size, y: 1 / size, z: a texel's world size on the ground plane, w: map depth per world unit of height
+	float conv[4];	// x: a, y: the box's top z, z: the sun's z (depth = a (top - z) / (sunZ - z))
+	float edge[4];	// x: the viewport depth at infinity, y: the relative MSAA edge step (0 = every pixel per sample)
 };
 
 void Mul(const double a[16], const double b[16], double out[16])
@@ -194,21 +211,30 @@ BOOL NativeDevice8::SetShadowSettings(const RemasterShadowSettings* settings)
 		reservedZero = reservedZero && r == 0;
 	const UINT size = settings->mapSize;
 	const bool sizeOk = size == 0 || size == 1024 || size == 2048 || size == 4096 || size == 8192;
+	const bool offsetOk = settings->fitOffset[0] >= -64.0f && settings->fitOffset[0] <= 64.0f && settings->fitOffset[1] >= -64.0f && settings->fitOffset[1] <= 64.0f;
 	if (settings->enabled > 1 || !sizeOk || !(settings->darkness >= 0.0f && settings->darkness <= 1.5f) || !(settings->depthBias >= 0.0f && settings->depthBias <= 16.0f)
-		|| !(settings->normalBias >= 0.0f && settings->normalBias <= 8.0f) || !(settings->slopeBias >= 0.0f && settings->slopeBias <= 16.0f) || settings->filter != 0
-		|| !reservedZero)
+		|| !(settings->normalBias >= 0.0f && settings->normalBias <= 8.0f) || !(settings->slopeBias >= 0.0f && settings->slopeBias <= 16.0f) || settings->filter > 2
+		|| !(settings->softness >= 0.0f && settings->softness <= 2.0f) || settings->fit > 1 || !offsetOk || !reservedZero)
 	{
 		++m_shadowSettingsRefused;
-		LogOnce("shadow.settings.invalid", "SetShadowSettings: enabled %u, map %u, darkness %g, bias %g / %g / %g, filter %u refused (out of range: enabled 0 or 1, "
-			"map 0 / 1024 / 2048 / 4096 / 8192, darkness 0..1.5, depth bias 0..16, normal bias 0..8, slope bias 0..16, filter 0, reserved 0); the settings are unchanged",
-			settings->enabled, settings->mapSize, settings->darkness, settings->depthBias, settings->normalBias, settings->slopeBias, settings->filter);
+		LogOnce("shadow.settings.invalid", "SetShadowSettings: enabled %u, map %u, darkness %g, bias %g / %g / %g, filter %u, softness %g, fit %u, offset %g, %g refused "
+			"(out of range: enabled 0 or 1, map 0 / 1024 / 2048 / 4096 / 8192, darkness 0..1.5, depth bias 0..16, normal bias 0..8, slope bias 0..16, filter 0..2, "
+			"softness 0..2, fit 0 or 1, offset -64..64, reserved 0); the settings are unchanged", settings->enabled, settings->mapSize, settings->darkness,
+			settings->depthBias, settings->normalBias, settings->slopeBias, settings->filter, settings->softness, settings->fit, settings->fitOffset[0],
+			settings->fitOffset[1]);
 		return FALSE;
 	}
-	if (settings->enabled != m_shadowSettings.enabled || settings->mapSize != m_shadowSettings.mapSize || settings->darkness != m_shadowSettings.darkness
-		|| settings->depthBias != m_shadowSettings.depthBias || settings->normalBias != m_shadowSettings.normalBias || settings->slopeBias != m_shadowSettings.slopeBias)
-		Log("D3D8on11: shadow settings: %s, map %u, darkness %g, depth bias %g, normal bias %g texels, slope bias %g", settings->enabled ? "on" : "off",
-			size ? size : 4096u, settings->darkness, settings->depthBias > 0.0f ? settings->depthBias : kDefaultDepthBias,
-			settings->normalBias > 0.0f ? settings->normalBias : kDefaultNormalBias, settings->slopeBias > 0.0f ? settings->slopeBias : kDefaultSlopeBias);
+	if (memcmp(settings, &m_shadowSettings, sizeof(RemasterShadowSettings)) != 0)
+	{
+		static const char* const filters[3] = { "soft (contact-hardening)", "pcf", "hard" };
+		Log("D3D8on11: shadow settings: %s, map %u, darkness %g, depth bias %g, normal bias %g texels, slope bias %g, filter %s, softness %g, fit %s, "
+			"fit offset %g, %g", settings->enabled ? "on" : "off", size ? size : 4096u, settings->darkness,
+			settings->depthBias > 0.0f ? settings->depthBias : kDefaultDepthBias, settings->normalBias > 0.0f ? settings->normalBias : kDefaultNormalBias,
+			settings->slopeBias > 0.0f ? settings->slopeBias : kDefaultSlopeBias, settings->fit == 1 ? "hard (the chunk 2 fit)" : filters[settings->filter],
+			settings->softness, settings->fit == 1 ? "chunk 2 (orthographic, refitted every frame)" : "stable (point sun, ground plane, snapped)",
+			settings->fitOffset[0], settings->fitOffset[1]);
+		m_shadowFitExtent = 0.0;	// the box's size is chosen afresh
+	}
 	const bool rasterChanged = settings->slopeBias != m_shadowSettings.slopeBias;
 	m_shadowSettings = *settings;
 	if (rasterChanged)
@@ -270,6 +296,10 @@ BOOL NativeDevice8::SetShadowFrame(const RemasterShadowFrame* frame)
 	// The part of the frustum between the terrain's lowest point and the casters' top: its 12 edges clipped to that slab
 	const double zLo = (double)frame->groundMinZ - 2.0;
 	const double zHi = (double)frame->groundMaxZ + (frame->casterHeight > 0.0f ? (double)frame->casterHeight : (double)kDefaultCasterHeight);
+	// W5/F5 chunk 3: the stable fit covers the receivers the camera can see up to kFitReceiverHeight above the terrain (units,
+	// walls, most roofs); casters up to zHi still cast (the map's depth range), and a taller receiver whose shadow point lies
+	// beyond the box is lit. Chunk 2's fit keeps the whole slab.
+	const double zClip = m_shadowSettings.fit == 1 ? zHi : (double)frame->groundMaxZ + kFitReceiverHeight;
 	V3 corner[8];
 	for (int i = 0; i < 8; ++i)
 		corner[i] = Unproject(inv, (i & 1) ? 1.0 : -1.0, (i & 2) ? 1.0 : -1.0, (i & 4) ? 1.0 : 0.0);
@@ -283,12 +313,12 @@ BOOL NativeDevice8::SetShadowFrame(const RemasterShadowFrame* frame)
 		const double dz = b.z - a.z;
 		if (fabs(dz) < 1e-9)
 		{
-			if (a.z < zLo || a.z > zHi)
+			if (a.z < zLo || a.z > zClip)
 				continue;
 		}
 		else
 		{
-			double ta = (zLo - a.z) / dz, tb = (zHi - a.z) / dz;
+			double ta = (zLo - a.z) / dz, tb = (zClip - a.z) / dz;
 			if (ta > tb)
 			{
 				const double t = ta;
@@ -306,46 +336,132 @@ BOOL NativeDevice8::SetShadowFrame(const RemasterShadowFrame* frame)
 	if (count < 3)
 	{
 		++m_shadowRefused;
-		LogOnce("shadow.frame.empty", "SetShadowFrame: the camera sees nothing between heights %g and %g (present %llu); the classic shadows stay", zLo, zHi, m_presents);
+		LogOnce("shadow.frame.empty", "SetShadowFrame: the camera sees nothing between heights %g and %g (present %llu); the classic shadows stay", zLo, zClip, m_presents);
 		return FALSE;
 	}
 
-	// The light's basis: f from the sun towards the ground, r and u across it
 	const V3 sun = Normalised({ frame->sunDirection[0], frame->sunDirection[1], frame->sunDirection[2] });
-	const V3 f = { -sun.x, -sun.y, -sun.z };
-	const V3 upRef = fabs(f.z) > 0.99 ? V3{ 1.0, 0.0, 0.0 } : V3{ 0.0, 0.0, 1.0 };
-	const V3 r = Normalised(Cross(upRef, f));
-	const V3 u = Cross(f, r);
-	double x0 = 1e30, x1 = -1e30, y0 = 1e30, y1 = -1e30, z0 = 1e30, z1 = -1e30;
-	for (int i = 0; i < count; ++i)
+	const double softness = m_shadowSettings.softness;
+	double light[16] = {};
+	double texelWorld = 0.0, extentX = 0.0, extentY = 0.0, extentZ = 0.0, depthPerHeight = 0.0;
+	V3 sunPoint = { 0.0, 0.0, 0.0 };
+	const bool chunk2Fit = m_shadowSettings.fit == 1;
+	if (chunk2Fit)
 	{
-		const double x = Dot(points[i], r), y = Dot(points[i], u), z = Dot(points[i], f);
-		x0 = x < x0 ? x : x0;
-		x1 = x > x1 ? x : x1;
-		y0 = y < y0 ? y : y0;
-		y1 = y > y1 ? y : y1;
-		z0 = z < z0 ? z : z0;
-		z1 = z > z1 ? z : z1;
+		// Testing aid (fit 1): chunk 2's orthographic box, refitted to the frustum every frame without snapping
+		const V3 f = { -sun.x, -sun.y, -sun.z };
+		const V3 upRef = fabs(f.z) > 0.99 ? V3{ 1.0, 0.0, 0.0 } : V3{ 0.0, 0.0, 1.0 };
+		const V3 r = Normalised(Cross(upRef, f));
+		const V3 u = Cross(f, r);
+		double x0 = 1e30, x1 = -1e30, y0 = 1e30, y1 = -1e30, z0 = 1e30, z1 = -1e30;
+		for (int i = 0; i < count; ++i)
+		{
+			const double x = Dot(points[i], r), y = Dot(points[i], u), z = Dot(points[i], f);
+			x0 = x < x0 ? x : x0;
+			x1 = x > x1 ? x : x1;
+			y0 = y < y0 ? y : y0;
+			y1 = y > y1 ? y : y1;
+			z0 = z < z0 ? z : z0;
+			z1 = z > z1 ? z : z1;
+		}
+		x0 += (double)m_shadowSettings.fitOffset[0] - 2.0;
+		x1 += (double)m_shadowSettings.fitOffset[0] + 2.0;
+		y0 += (double)m_shadowSettings.fitOffset[1] - 2.0;
+		y1 += (double)m_shadowSettings.fitOffset[1] + 2.0;
+		z0 -= 10.0;
+		z1 += 10.0;
+		const double sx = 2.0 / (x1 - x0), sy = 2.0 / (y1 - y0), sz = 1.0 / (z1 - z0);
+		const double ortho[16] =
+		{
+			sx * r.x, sy * u.x, sz * f.x, 0.0,
+			sx * r.y, sy * u.y, sz * f.y, 0.0,
+			sx * r.z, sy * u.z, sz * f.z, 0.0,
+			-sx * x0 - 1.0, -sy * y0 - 1.0, -sz * z0, 1.0,
+		};
+		memcpy(light, ortho, sizeof(light));
+		extentX = x1 - x0;
+		extentY = y1 - y0;
+		extentZ = z1 - z0;
+		texelWorld = (extentX > extentY ? extentX : extentY) / (double)m_shadowMapSize;
+		depthPerHeight = sz * sun.z;
+		m_shadowGridOrigin[0] = m_shadowGridOrigin[1] = 0.0f;
 	}
-	x0 -= 2.0;
-	x1 += 2.0;
-	y0 -= 2.0;
-	y1 += 2.0;
-	z0 -= 10.0;
-	z1 += 10.0;
-	const double sx = 2.0 / (x1 - x0), sy = 2.0 / (y1 - y0), sz = 1.0 / (z1 - z0);
-	const double light[16] =
+	else
 	{
-		sx * r.x, sy * u.x, sz * f.x, 0.0,
-		sx * r.y, sy * u.y, sz * f.y, 0.0,
-		sx * r.z, sy * u.z, sz * f.z, 0.0,
-		-sx * x0 - 1.0, -sy * y0 - 1.0, -sz * z0, 1.0,
-	};
+		// The stable fit (W5/F5 chunk 3). The sun is the classic shadows' point light, so every object's shadow points away
+		// from the same point as its classic volume. The map holds the central projection from that point onto the ground
+		// plane z = zRef: a point P lands at q = L + (P - L) (L.z - zRef) / (L.z - P.z), which is where its shadow falls on
+		// that plane, so the map's texel grid is a grid on the ground, fixed in the world, with texels of one size everywhere
+		// on it. The box around the camera's view is snapped to whole texels, and its size to steps of kFitStep with
+		// hysteresis, so panning moves the box by whole texels only and a texel always covers the same piece of the world.
+		sunPoint = { frame->sunPosition[0], frame->sunPosition[1], frame->sunPosition[2] };
+		if (Dot(sunPoint, sunPoint) <= 0.0)
+			sunPoint = { sun.x * kDirectionalSunDistance, sun.y * kDirectionalSunDistance, sun.z * kDirectionalSunDistance };
+		else if (!(sunPoint.z > zHi + 50.0))
+		{
+			LogOnce("shadow.frame.sunlow", "SetShadowFrame: the sun point (%g, %g, %g) is not above the casters' top %g; a sun far along the direction is used",
+				sunPoint.x, sunPoint.y, sunPoint.z, zHi);
+			sunPoint = { sun.x * kDirectionalSunDistance, sun.y * kDirectionalSunDistance, sun.z * kDirectionalSunDistance };
+		}
+		const double zRef = zLo;
+		const double planeDist = sunPoint.z - zRef;
+		double qx0 = 1e30, qx1 = -1e30, qy0 = 1e30, qy1 = -1e30;
+		for (int i = 0; i < count; ++i)
+		{
+			const double k = planeDist / (sunPoint.z - points[i].z);
+			const double qx = sunPoint.x + (points[i].x - sunPoint.x) * k, qy = sunPoint.y + (points[i].y - sunPoint.y) * k;
+			qx0 = qx < qx0 ? qx : qx0;
+			qx1 = qx > qx1 ? qx : qx1;
+			qy0 = qy < qy0 ? qy : qy0;
+			qy1 = qy > qy1 ? qy : qy1;
+		}
+		const double range = (qx1 - qx0) > (qy1 - qy0) ? (qx1 - qx0) : (qy1 - qy0);
+		const double margin = 2.0 * (kMaxPenumbraWorld * (softness > 1.0 ? softness : 1.0) + 8.0);	// the filter's reach and a few texels
+		const double need = range + margin;
+		double extent = m_shadowFitExtent;
+		if (!(extent > 0.0 && need <= extent && need >= extent * 0.8))
+		{
+			extent = ceil(need / kFitStep) * kFitStep;
+			if (m_shadowFitExtent > 0.0)
+				++m_shadowFitChanges;
+			m_shadowFitExtent = extent;
+		}
+		texelWorld = extent / (double)m_shadowMapSize;
+		const double cx = floor(((qx0 + qx1) * 0.5 + (double)m_shadowSettings.fitOffset[0]) / texelWorld + 0.5) * texelWorld;
+		const double cy = floor(((qy0 + qy1) * 0.5 + (double)m_shadowSettings.fitOffset[1]) / texelWorld + 0.5) * texelWorld;
+		const double h = extent * 0.5;
+		const double zTop = zHi + 10.0, zBottom = zLo - 20.0;
+		const double a = (sunPoint.z - zBottom) / (zTop - zBottom);
+		// clip x = (D x + (cx - Lx) z + Lx zRef - cx Lz) / h, y likewise, z = a (zTop - z), w = Lz - z: x / w and y / w are
+		// (q - c) / h, z / w runs from 0 at the box's top to 1 at its bottom along every ray from the sun
+		const double persp[16] =
+		{
+			planeDist / h, 0.0, 0.0, 0.0,
+			0.0, planeDist / h, 0.0, 0.0,
+			(cx - sunPoint.x) / h, (cy - sunPoint.y) / h, -a, -1.0,
+			(sunPoint.x * zRef - cx * sunPoint.z) / h, (sunPoint.y * zRef - cy * sunPoint.z) / h, a * zTop, sunPoint.z,
+		};
+		memcpy(light, persp, sizeof(light));
+		extentX = extentY = extent;
+		extentZ = zTop - zBottom;
+		depthPerHeight = a * (sunPoint.z - zTop) / (planeDist * planeDist);
+		// the map's first texel in world texels, mod 1024 (the filter's rotation is hashed from the world texel)
+		const double ox = fmod(floor((cx - h) / texelWorld + 0.5), 1024.0), oy = fmod(floor(-(cy + h) / texelWorld + 0.5), 1024.0);
+		m_shadowGridOrigin[0] = (float)(ox < 0.0 ? ox + 1024.0 : ox);
+		m_shadowGridOrigin[1] = (float)(oy < 0.0 ? oy + 1024.0 : oy);
+		m_shadowConv[0] = (float)a;
+		m_shadowConv[1] = (float)zTop;
+		m_shadowConv[2] = (float)sunPoint.z;
+	}
 	for (int i = 0; i < 16; ++i)
 	{
 		m_shadowLight[i] = (float)light[i];
 		m_shadowInvViewProj[i] = (float)inv[i];
 	}
+	m_shadowPointSun = !chunk2Fit;
+	m_shadowSunPoint[0] = (float)sunPoint.x;
+	m_shadowSunPoint[1] = (float)sunPoint.y;
+	m_shadowSunPoint[2] = (float)sunPoint.z;
 	m_shadowCamera[0] = (float)camera.x;
 	m_shadowCamera[1] = (float)camera.y;
 	m_shadowCamera[2] = (float)camera.z;
@@ -359,9 +475,9 @@ BOOL NativeDevice8::SetShadowFrame(const RemasterShadowFrame* frame)
 		float shade = darkness * (1.0f - col);
 		m_shadowShade[c] = shade > 1.0f ? 1.0f : shade;
 	}
-	m_shadowZScale = (float)sz;
-	const double wx = x1 - x0, wy = y1 - y0;
-	m_shadowTexelWorld = (float)((wx > wy ? wx : wy) / (double)m_shadowMapSize);
+	m_shadowDepthPerHeight = (float)depthPerHeight;
+	m_shadowTexelWorld = (float)texelWorld;
+	m_shadowEdgeInfinity = proj._34 != 0.0f ? m_viewport.MinZ + proj._33 * (m_viewport.MaxZ - m_viewport.MinZ) : 0.0f;
 	m_shadowView = view;
 	m_shadowViewport = m_viewport;
 	m_shadowCasterWorldSerial = ~0ull;
@@ -374,9 +490,10 @@ BOOL NativeDevice8::SetShadowFrame(const RemasterShadowFrame* frame)
 	if (!m_shadowLoggedFirst)
 	{
 		m_shadowLoggedFirst = true;
-		Log("D3D8on11: shadow map: first frame at present %llu: %ux%u, light box %.1f x %.1f x %.1f units (%.3f units per texel), sun (%.3f, %.3f, %.3f), "
-			"heights %.1f..%.1f, camera (%.1f, %.1f, %.1f), %u sample(s)", m_presents, m_shadowMapSize, m_shadowMapSize, wx, wy, z1 - z0, m_shadowTexelWorld,
-			sun.x, sun.y, sun.z, zLo, zHi, camera.x, camera.y, camera.z, m_sampleCount);
+		Log("D3D8on11: shadow map: first frame at present %llu: %ux%u, %s, light box %.1f x %.1f x %.1f units (%.3f units per texel), sun (%.3f, %.3f, %.3f), "
+			"sun point (%.1f, %.1f, %.1f), heights %.1f..%.1f, camera (%.1f, %.1f, %.1f), %u sample(s)", m_presents, m_shadowMapSize, m_shadowMapSize,
+			chunk2Fit ? "the chunk 2 fit" : "the stable fit", extentX, extentY, extentZ, m_shadowTexelWorld, sun.x, sun.y, sun.z, sunPoint.x, sunPoint.y,
+			sunPoint.z, zLo, zClip, camera.x, camera.y, camera.z, m_sampleCount);
 	}
 	return TRUE;
 }
@@ -419,6 +536,10 @@ bool NativeDevice8::EnsureShadowObjects()
 		if (SUCCEEDED(hr))
 			hr = m_device->CreatePixelShader(g_shadow_apply_ms_ps, sizeof(g_shadow_apply_ms_ps), nullptr, &m_shadowApplyMSPS);
 		if (SUCCEEDED(hr))
+			hr = m_device->CreatePixelShader(g_shadow_apply_px_ms_ps, sizeof(g_shadow_apply_px_ms_ps), nullptr, &m_shadowApplyPxMSPS);
+		if (SUCCEEDED(hr))
+			hr = m_device->CreatePixelShader(g_shadow_min_ps, sizeof(g_shadow_min_ps), nullptr, &m_shadowMinPS);
+		if (SUCCEEDED(hr))
 		{
 			what = "constant buffers";
 			D3D11_BUFFER_DESC bd = {};
@@ -451,6 +572,15 @@ bool NativeDevice8::EnsureShadowObjects()
 				sd.ComparisonFunc = D3D11_COMPARISON_LESS_EQUAL;
 				sd.MaxLOD = D3D11_FLOAT32_MAX;
 				hr = m_device->CreateSamplerState(&sd, &m_shadowCmpSampler);
+				if (SUCCEEDED(hr))
+				{
+					D3D11_SAMPLER_DESC pd = {};
+					pd.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
+					pd.AddressU = pd.AddressV = pd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+					pd.ComparisonFunc = D3D11_COMPARISON_NEVER;
+					pd.MaxLOD = D3D11_FLOAT32_MAX;
+					hr = m_device->CreateSamplerState(&pd, &m_shadowPointSampler);	// the blocker search's Gather
+				}
 			}
 			if (SUCCEEDED(hr))
 			{
@@ -482,6 +612,12 @@ bool NativeDevice8::EnsureShadowObjects()
 	const UINT size = m_shadowSettings.mapSize ? m_shadowSettings.mapSize : 4096u;
 	if (SUCCEEDED(hr) && m_shadowMap && m_shadowMapSize != size)
 	{
+		SafeRelease(m_shadowMinMidSRV);
+		SafeRelease(m_shadowMinMidRTV);
+		SafeRelease(m_shadowMinMid);
+		SafeRelease(m_shadowMinSRV);
+		SafeRelease(m_shadowMinRTV);
+		SafeRelease(m_shadowMinMap);
 		SafeRelease(m_shadowSRV);
 		SafeRelease(m_shadowDSV);
 		SafeRelease(m_shadowMap);
@@ -512,6 +648,27 @@ bool NativeDevice8::EnsureShadowObjects()
 			sd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
 			sd.Texture2D.MipLevels = 1;
 			hr = m_device->CreateShaderResourceView(m_shadowMap, &sd, &m_shadowSRV);
+		}
+		if (SUCCEEDED(hr))
+		{
+			// W5/F5 chunk 3: the tile minimum (kMinTile in shaders/shadow.hlsl is 16; the map sizes are multiples of 16)
+			what = "shadow map's tile minimum";
+			D3D11_TEXTURE2D_DESC md = td;
+			md.Width = md.Height = size / 16;
+			md.Format = DXGI_FORMAT_R32_FLOAT;
+			md.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+			hr = m_device->CreateTexture2D(&md, nullptr, &m_shadowMinMap);
+			if (SUCCEEDED(hr))
+				hr = m_device->CreateRenderTargetView(m_shadowMinMap, nullptr, &m_shadowMinRTV);
+			if (SUCCEEDED(hr))
+				hr = m_device->CreateShaderResourceView(m_shadowMinMap, nullptr, &m_shadowMinSRV);
+			md.Width = md.Height = size / 4;
+			if (SUCCEEDED(hr))
+				hr = m_device->CreateTexture2D(&md, nullptr, &m_shadowMinMid);
+			if (SUCCEEDED(hr))
+				hr = m_device->CreateRenderTargetView(m_shadowMinMid, nullptr, &m_shadowMinMidRTV);
+			if (SUCCEEDED(hr))
+				hr = m_device->CreateShaderResourceView(m_shadowMinMid, nullptr, &m_shadowMinMidSRV);
 		}
 		if (SUCCEEDED(hr))
 		{
@@ -742,36 +899,142 @@ void NativeDevice8::ShadowApply()
 	c.shade[1] = m_shadowShade[1];
 	c.shade[2] = m_shadowShade[2];
 	c.flags[0] = m_shadowTerrainValid && m_shadowTerrainSRV ? 1.0f : 0.0f;
-	c.shade[3] = (m_shadowSettings.depthBias > 0.0f ? m_shadowSettings.depthBias : kDefaultDepthBias) * m_shadowZScale;
+	c.shade[3] = m_shadowSettings.depthBias > 0.0f ? m_shadowSettings.depthBias : kDefaultDepthBias;	// world units towards the sun
+	const UINT filter = m_shadowSettings.fit == 1 ? 2u : m_shadowSettings.filter;
+	c.flags[1] = (float)filter;
+	c.flags[2] = m_shadowPointSun ? 1.0f : 0.0f;
+	c.lightPos[0] = m_shadowSunPoint[0];
+	c.lightPos[1] = m_shadowSunPoint[1];
+	c.lightPos[2] = m_shadowSunPoint[2];
+	const double texel = m_shadowTexelWorld > 0.0f ? (double)m_shadowTexelWorld : 1.0;
+	const double softness = m_shadowSettings.softness;
+	c.soft[0] = (float)(kPenumbraPerHeight * softness);
+	c.soft[1] = (float)kMinRadiusTexels;
+	const double maxRadius = kMaxPenumbraWorld * softness / texel;
+	c.soft[2] = (float)(maxRadius > kMinRadiusTexels ? maxRadius : kMinRadiusTexels);
+	const double pcfRadius = kPcfRadiusWorld * softness / texel;
+	c.soft[3] = (float)(pcfRadius > kMinRadiusTexels ? pcfRadius : kMinRadiusTexels);
+	c.map[0] = (float)m_shadowMapSize;
+	c.map[1] = 1.0f / (float)m_shadowMapSize;
+	c.map[2] = m_shadowTexelWorld;
+	c.map[3] = m_shadowDepthPerHeight;
+	c.conv[0] = m_shadowConv[0];
+	c.conv[1] = m_shadowConv[1];
+	c.conv[2] = m_shadowConv[2];
+	c.edge[0] = m_shadowEdgeInfinity;
+	c.edge[1] = m_shadowEdgeInfinity != 0.0f ? kEdgeStep : 0.0f;
+	c.edge[2] = m_shadowGridOrigin[0];
+	c.edge[3] = m_shadowGridOrigin[1];
 	m_context->UpdateSubresource(m_shadowApplyCB, 0, nullptr, &c, 0, 0);
 
 	const bool ms = m_sampleCount > 1;
 	ID3D11ShaderResourceView* nulls[16] = {};
 	m_context->PSSetShaderResources(0, 16, nulls);
-	m_context->OMSetRenderTargets(1, &m_targetRTV, nullptr);	// the depth buffer is read below
-	const D3D11_VIEWPORT vp = { (float)v.X, (float)v.Y, vw, vh, 0.0f, 1.0f };
+	ID3D11SamplerState* samplers[2] = { m_shadowCmpSampler, m_shadowPointSampler };
 	m_context->IASetInputLayout(nullptr);
 	m_context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 	m_context->VSSetShader(m_shadowFullVS, nullptr, 0);
 	m_context->GSSetShader(nullptr, nullptr, 0);
-	m_context->PSSetShader(ms ? m_shadowApplyMSPS : m_shadowApplyPS, nullptr, 0);
 	m_context->PSSetConstantBuffers(0, 1, &m_shadowApplyCB);
-	ID3D11ShaderResourceView* terrain = c.flags[0] > 0.5f ? m_shadowTerrainSRV : nullptr;
-	ID3D11ShaderResourceView* srvs[5] = { m_shadowSRV, ms ? m_shadowDepthSRV : nullptr, ms ? nullptr : m_shadowDepthSRV,
-		ms ? terrain : nullptr, ms ? nullptr : terrain };
-	m_context->PSSetShaderResources(0, 5, srvs);
-	m_context->PSSetSamplers(0, 1, &m_shadowCmpSampler);
+	m_context->PSSetSamplers(0, 2, samplers);
 	m_context->RSSetState(nullptr);
+	m_context->OMSetDepthStencilState(nullptr, 0);
+	ShadowGpuTimer(true);
+	// W5/F5 chunk 3 (speed): the smallest depth of each 16 x 16 texel tile; where no tile under a receiver's filter holds a
+	// depth below its reference, the receiver is lit and skips the filter (the same result, most of the screen)
+	m_context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFF);
+	m_context->PSSetShader(m_shadowMinPS, nullptr, 0);
+	for (UINT step = 0; step < 2; ++step)	// 4 x 4 twice: size / 4, then size / 16
+	{
+		const float minSize = (float)(m_shadowMapSize / (step ? 16u : 4u));
+		const D3D11_VIEWPORT minVp = { 0.0f, 0.0f, minSize, minSize, 0.0f, 1.0f };
+		m_context->OMSetRenderTargets(1, step ? &m_shadowMinRTV : &m_shadowMinMidRTV, nullptr);
+		m_context->RSSetViewports(1, &minVp);
+		m_context->PSSetShaderResources(0, 1, step ? &m_shadowMinMidSRV : &m_shadowSRV);
+		m_context->Draw(3, 0);
+		m_context->PSSetShaderResources(0, 1, nulls);
+	}
+	m_context->OMSetRenderTargets(1, &m_targetRTV, nullptr);	// the depth buffer is read below
+	const D3D11_VIEWPORT vp = { (float)v.X, (float)v.Y, vw, vh, 0.0f, 1.0f };
+	m_context->PSSetShader(ms ? m_shadowApplyPxMSPS : m_shadowApplyPS, nullptr, 0);
+	ID3D11ShaderResourceView* terrain = c.flags[0] > 0.5f ? m_shadowTerrainSRV : nullptr;
+	ID3D11ShaderResourceView* srvs[6] = { m_shadowSRV, ms ? m_shadowDepthSRV : nullptr, ms ? nullptr : m_shadowDepthSRV,
+		ms ? terrain : nullptr, ms ? nullptr : terrain, m_shadowMinSRV };
+	m_context->PSSetShaderResources(0, 6, srvs);
 	m_context->RSSetViewports(1, &vp);
 	m_context->OMSetBlendState(debugView ? nullptr : m_shadowMultiply, nullptr, 0xFFFFFFFF);
-	m_context->OMSetDepthStencilState(nullptr, 0);
 	m_context->Draw(3, 0);
-	m_context->PSSetShaderResources(0, 5, nulls);
+	if (ms)
+	{
+		// W5/F5 chunk 3: the pixels whose samples lie on more than one surface, per sample (the first draw left them out)
+		m_context->PSSetShader(m_shadowApplyMSPS, nullptr, 0);
+		m_context->Draw(3, 0);
+	}
+	ShadowGpuTimer(false);
+	m_context->PSSetShaderResources(0, 6, nulls);
 	m_shadowTerrainValid = false;
 	m_context->OMSetRenderTargets(1, &m_targetRTV, m_targetDSV);
 	InvalidateBoundState();
 	++m_shadowApplies;
 	NotePassEvent("shadow-apply");
+}
+
+// -d3d11Profile (W5/F5 chunk 3): two timestamps around the receivers' pass, read back a few applies later without waiting;
+// the frequency comes from the frame timers' disjoint query (the pass lies inside their frame)
+void NativeDevice8::ShadowGpuTimer(bool begin)
+{
+	if (!m_profile.enabled || !m_device || !m_context)
+		return;
+	if (begin)
+	{
+		for (int i = 0; i < SHADOW_GPU_TIMERS; ++i)
+		{
+			if (!m_shadowGpuPending[i])
+				continue;
+			UINT64 t0 = 0, t1 = 0;
+			if (m_context->GetData(m_shadowGpuBegin[i], &t0, sizeof(t0), D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK
+				|| m_context->GetData(m_shadowGpuEnd[i], &t1, sizeof(t1), D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK)
+				continue;
+			m_shadowGpuPending[i] = false;
+			if (m_gpuFrequency && t1 >= t0)
+			{
+				m_shadowGpuMs += (double)(t1 - t0) * 1000.0 / (double)m_gpuFrequency;
+				++m_shadowGpuSamples;
+			}
+		}
+		const int k = m_shadowGpuNext;
+		if (!m_shadowGpuBegin[k])
+		{
+			D3D11_QUERY_DESC qd = {};
+			qd.Query = D3D11_QUERY_TIMESTAMP;
+			m_device->CreateQuery(&qd, &m_shadowGpuBegin[k]);
+			m_device->CreateQuery(&qd, &m_shadowGpuEnd[k]);
+		}
+		if (!m_shadowGpuBegin[k] || !m_shadowGpuEnd[k])
+			return;
+		m_shadowGpuPending[k] = false;	// not back after SHADOW_GPU_TIMERS applies: dropped
+		m_context->End(m_shadowGpuBegin[k]);
+		m_shadowGpuOpen = true;
+		return;
+	}
+	if (!m_shadowGpuOpen)
+		return;
+	const int k = m_shadowGpuNext;
+	m_context->End(m_shadowGpuEnd[k]);
+	m_shadowGpuPending[k] = true;
+	m_shadowGpuOpen = false;
+	m_shadowGpuNext = (k + 1) % SHADOW_GPU_TIMERS;
+}
+
+void NativeDevice8::ReleaseShadowGpuTimers()
+{
+	for (int i = 0; i < SHADOW_GPU_TIMERS; ++i)
+	{
+		SafeRelease(m_shadowGpuBegin[i]);
+		SafeRelease(m_shadowGpuEnd[i]);
+		m_shadowGpuPending[i] = false;
+	}
+	m_shadowGpuOpen = false;
 }
 
 void NativeDevice8::ReleaseShadow()
@@ -782,6 +1045,12 @@ void NativeDevice8::ReleaseShadow()
 	SafeRelease(m_shadowTerrainDepth);
 	m_shadowTerrainValid = false;
 	m_shadowTerrainFailed = false;
+	SafeRelease(m_shadowMinMidSRV);
+	SafeRelease(m_shadowMinMidRTV);
+	SafeRelease(m_shadowMinMid);
+	SafeRelease(m_shadowMinSRV);
+	SafeRelease(m_shadowMinRTV);
+	SafeRelease(m_shadowMinMap);
 	SafeRelease(m_shadowSRV);
 	SafeRelease(m_shadowDSV);
 	SafeRelease(m_shadowMap);
@@ -792,6 +1061,11 @@ void NativeDevice8::ReleaseShadow()
 	SafeRelease(m_shadowFullVS);
 	SafeRelease(m_shadowApplyPS);
 	SafeRelease(m_shadowApplyMSPS);
+	SafeRelease(m_shadowApplyPxMSPS);
+	SafeRelease(m_shadowMinPS);
+	SafeRelease(m_shadowPointSampler);
+	ReleaseShadowGpuTimers();
+	m_shadowFitExtent = 0.0;
 	SafeRelease(m_shadowCasterCB);
 	SafeRelease(m_shadowApplyCB);
 	SafeRelease(m_shadowCasterRS);
@@ -808,9 +1082,11 @@ void NativeDevice8::LogShadowSummary()
 	char buf[1024];
 	snprintf(buf, sizeof(buf), "%s, map %u: %llu frames armed, %llu applied (%llu skipped), %llu refused; %llu caster draws (%llu alpha-tested, %llu trees); "
 		"left out: %llu by depth/colour state, %llu blended, %llu other vertex shaders or XYZRHW, %llu other views, %llu not triangles, %llu other targets; "
-		"%llu terrain depth copies; %llu settings refused%s", m_shadowSettings.enabled ? "on" : "off", m_shadowMapSize, m_shadowFrames, m_shadowApplies, m_shadowApplySkipped,
+		"%llu terrain depth copies; %llu settings refused; the light box's size changed %llu times (now %.0f units); receivers' pass GPU %.4f ms (%llu timed)%s",
+		m_shadowSettings.enabled ? "on" : "off", m_shadowMapSize, m_shadowFrames, m_shadowApplies, m_shadowApplySkipped,
 		m_shadowRefused, m_shadowCasters, m_shadowAlphaCasters, m_shadowTreeCasters, m_shadowSkipState, m_shadowSkipBlend, m_shadowSkipShader,
-		m_shadowSkipView, m_shadowSkipType, m_shadowSkipTarget, m_shadowTerrainCopies, m_shadowSettingsRefused, m_shadowFailed ? ", its objects failed" : "");
+		m_shadowSkipView, m_shadowSkipType, m_shadowSkipTarget, m_shadowTerrainCopies, m_shadowSettingsRefused, m_shadowFitChanges, m_shadowFitExtent,
+		m_shadowGpuSamples ? m_shadowGpuMs / (double)m_shadowGpuSamples : 0.0, m_shadowGpuSamples, m_shadowFailed ? ", its objects failed" : "");
 	Log("D3D8on11: shadow map: %s", buf);
 	TraceNote("device", "shadow", buf);
 }

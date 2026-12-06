@@ -1059,6 +1059,11 @@ GlobalData::GlobalData()
 	m_remasterShadowDarkness.clear();
 	m_remasterShadowClassic.clear();
 	m_remasterShadowBias.clear();
+	m_remasterShadowSoftnessKey = 1.0f;	// W5/F5 chunk 3
+	m_remasterShadowSoftness.clear();
+	m_remasterShadowFilter.clear();
+	m_remasterShadowFit.clear();
+	m_remasterShadowFitOffset.clear();
 	m_remasterWorldTarget.clear();
 	m_remasterWorldResolve.clear();
 	m_remasterExposure = 1.0f;
@@ -1414,6 +1419,7 @@ void GlobalData::parseGameDataDefinition( INI* ini )
 	TheWritableGlobalData->m_remasterShadows = optionPref.getRemasterShadows();	// W5/F5 chunk 2
 	TheWritableGlobalData->m_remasterShadowQuality = optionPref.getRemasterShadowQuality();
 	TheWritableGlobalData->m_remasterShadowDarknessKey = optionPref.getRemasterShadowDarkness();
+	TheWritableGlobalData->m_remasterShadowSoftnessKey = optionPref.getRemasterShadowSoftness();	// W5/F5 chunk 3
 	TheWritableGlobalData->m_remasterRenderer = optionPref.getRemasterRenderer();
 	TheWritableGlobalData->m_remasterD3D8Library = optionPref.getRemasterD3D8Library();
 	TheWritableGlobalData->m_systemTimeFontSize = optionPref.getSystemTimeFontSize();

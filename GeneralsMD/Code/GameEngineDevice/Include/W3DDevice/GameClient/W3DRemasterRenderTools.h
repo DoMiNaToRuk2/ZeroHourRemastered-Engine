@@ -66,7 +66,9 @@ bool W3DRemaster_HasRendererExtension();
 /// the terrain's height range; sceneAllows is false where the classic shadows are not drawn either (custom pass modes). Sets
 /// DX8Wrapper_ClassicShadowsReplaced for this pass when the renderer's shadow map replaces the classic shadows (or when the
 /// testing aid -remasterShadowClassic off leaves every shadow out); W3DRemaster_ShadowPassEnd clears it.
-void W3DRemaster_ShadowPassBegin(bool sceneAllows, const float sunTowards[3], unsigned int shadowColor, float minZ, float maxZ);
+/// W5/F5 chunk 3: true while the sun shadow map is on and the shell is not active (the scene then fits the map to the view's terrain)
+bool W3DRemaster_ShadowsWanted();
+void W3DRemaster_ShadowPassBegin(bool sceneAllows, const float sunTowards[3], const float sunPosition[3], unsigned int shadowColor, float minZ, float maxZ);
 void W3DRemaster_ShadowPassEnd();
 
 /// Begins a pass for the lifetime of the object.

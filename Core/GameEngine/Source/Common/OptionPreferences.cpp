@@ -1162,6 +1162,13 @@ Real OptionPreferences::getRemasterShadowDarkness()
 	return remasterRealKey(*this, "RemasterShadowDarkness", 1.0f, 0.0f, 1.5f);
 }
 
+// 0 Hour Remastered (W5/F5 chunk 3): RemasterShadowSoftness = 0..2 (default 1): the penumbra's scale; 0 = a thin anti-aliased edge,
+// 1 = soft at the end of long shadows and sharp where objects meet the ground (contact-hardening), 2 = twice as soft.
+Real OptionPreferences::getRemasterShadowSoftness()
+{
+	return remasterRealKey(*this, "RemasterShadowSoftness", 1.0f, 0.0f, 2.0f);
+}
+
 // 0 Hour Remastered (W4/F2): RemasterRenderScale = 1.0 (default, off) .. 2.0: the native DX11 renderer draws the world's 3D
 // scene at that multiple of the window size and downsamples it before the UI (supersampling). A value below 1 or one that
 // is not a number means 1.0, above 2 means 2.0.

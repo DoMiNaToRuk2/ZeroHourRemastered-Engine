@@ -1483,6 +1483,7 @@ void NativeDevice8::PollGpuFrames(bool wait)
 			++m_profile.gpuDisjoint;
 			continue;
 		}
+		m_gpuFrequency = dj.Frequency;	// W5/F5 chunk 3: the shadow pass's timestamps
 		const double ms = (double)(t1 - t0) * 1000.0 / (double)dj.Frequency;
 		m_profile.gpuMs += ms;
 		if (ms > m_profile.gpuMaxMs)

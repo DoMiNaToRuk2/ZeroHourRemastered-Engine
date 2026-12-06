@@ -55,7 +55,9 @@ static const GUID IID_IRemasterD3D11Ext = { 0xa3c1e5f2, 0x7b4d, 0x4c8e, { 0x9f, 
 ///     version 10, so a caller that leaves them 0 gets version 10's picture).
 /// 12: W5/F5 chunk 2 (sun shadow maps: RemasterShadowSettings / SetShadowSettings and RemasterShadowFrame / SetShadowFrame
 ///     appended at the end; the debug view SHADOW).
-#define REMASTER_D3D11_EXT_VERSION 12
+/// 13: W5/F5 chunk 3 (soft and stable shadows: RemasterShadowSettings.filter 0 / 1 / 2 = soft / pcf / hard, softness, fit and
+///     fitOffset, and RemasterShadowFrame.sunPosition, in former reserved fields; a version 12 renderer refuses them).
+#define REMASTER_D3D11_EXT_VERSION 13
 
 /// The passes of a frame. WORLD is the 3D world of the tactical view (W3DDisplay::draw's drawViews(); also the menus' shell
 /// map); the UI, mouse, videos and letterbox follow it outside any pass. The others nest inside WORLD in this order (from
@@ -312,8 +314,15 @@ struct RemasterShadowSettings
 	float depthBias;	///< the receivers' depth bias along the light in world units, 0..16 (0 = the default 0.6)
 	float normalBias;	///< the receivers' offset along their normal in shadow-map texels, 0..8 (0 = the default 1.5)
 	float slopeBias;	///< the casters' slope-scaled depth bias, 0..16 (0 = the default 2)
-	UINT filter;	///< 0 = the 2 x 2 hardware comparison filter (chunk 2); anything else is refused
-	UINT reserved[8];	///< zero
+	UINT filter;	///< version 13: 0 = soft (contact-hardening: sharp where an object meets the ground, softer with the distance from its
+	            	///< caster), 1 = pcf (a fixed soft edge), 2 = hard (chunk 2's 2 x 2 hardware comparison filter); anything else is refused
+	float softness;	///< version 13: 0..2, the penumbra's scale (0 = a one-texel anti-aliased edge; the game's default 1)
+	UINT fit;	///< version 13: 0 = stable (the classic point sun's projection onto the ground plane, its texel grid fixed in the world,
+	         	///< the box snapped to whole texels and its size to steps); 1 = chunk 2's fit (testing aid: an orthographic box
+	         	///< refitted every frame without snapping, and the hard filter)
+	float fitOffset[2];	///< version 13, testing aid: world units added to the fit's placement only (the shimmer test: with fit 0 the picture
+	                   	///< must not change); 0 normally, each -64..64
+	UINT reserved[4];	///< zero
 };
 
 /// W5/F5 (version 12): one frame's sun and fit (SetShadowFrame), given inside the OPAQUE pass of a WORLD pass, before its first draw.
@@ -324,7 +333,10 @@ struct RemasterShadowFrame
 	float shadowColor[3];	///< the map's classic shadow colour, 0..1 per channel: the multiplier of a shadowed sunlit flat surface at darkness 1
 	float groundMinZ, groundMaxZ;	///< the terrain's lowest and highest point (world units)
 	float casterHeight;	///< how far above groundMaxZ casters reach (0 = 200)
-	UINT reserved[6];	///< zero
+	float sunPosition[3];	///< version 13: the classic shadows' sun, a point (W3DShadowManager's LightPosWorld, 10000 units away), so each
+	                     	///< object's shadow points away from it as its classic volume does; all 0 = a sun infinitely far along sunDirection.
+	                     	///< Must lie above groundMaxZ + casterHeight
+	UINT reserved[3];	///< zero
 };
 
 class IRemasterD3D11Ext
