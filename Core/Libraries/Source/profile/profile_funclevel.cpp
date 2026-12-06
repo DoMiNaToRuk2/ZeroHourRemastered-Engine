@@ -40,6 +40,7 @@ static int TLSIndex=-1;
 // our own fast critical section
 static ProfileFastCS cs;
 
+#if defined(_M_IX86) && !defined(REMASTER_PORTABLE_ASM)
 // Unfortunately VC 6 doesn't support _pleave (or _pexit) so
 // we have to come up with our own type of implementation here...
 static void __declspec(naked) _pleave()
@@ -127,6 +128,12 @@ extern "C" void __declspec(naked) __cdecl _penter()
     ret
   }
 }
+#else
+// 0 Hour Remastered (x64 prep): x64 MSVC has no inline or naked asm, so the /Gh hooks above cannot be
+// written here. Function-level tracing (RTS_PROFILE_LEGACY builds compiled with /Gh only; the game build
+// uses neither) would need _penter/_pexit in a separate MASM file. Without them no ProfileFuncLevelTracer
+// is ever created and the function-level profile simply stays empty; everything else in this file works.
+#endif
 
 ProfileFuncLevelTracer *ProfileFuncLevelTracer::head=nullptr;
 bool ProfileFuncLevelTracer::shuttingDown=false;

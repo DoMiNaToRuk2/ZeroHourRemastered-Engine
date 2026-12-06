@@ -32,6 +32,7 @@
 #include <windows.h>
 #include "WWLib/stringex.h"
 #include <imagehlp.h>
+#include "WWLib/stackcapture.h"	// 0 Hour Remastered (x64 prep): portable register capture
 
 // Definitions to allow run-time linking to the dbghelp.dll functions.
 
@@ -335,7 +336,7 @@ bool DebugStackwalk::IsOldDbghelp()
   return g_oldDbghelp;
 }
 
-int DebugStackwalk::StackWalk(Signature &sig, struct _CONTEXT *ctx)
+REMASTER_CAPTURE_NOINLINE int DebugStackwalk::StackWalk(Signature &sig, struct _CONTEXT *ctx)
 {
   InitDbghelp();
 
@@ -363,8 +364,9 @@ int DebugStackwalk::StackWalk(Signature &sig, struct _CONTEXT *ctx)
   else
   {
     // walk stack back using current call chain
-	  unsigned long reg_eip, reg_ebp, reg_esp;
-#if defined(_MSC_VER)
+	  // 0 Hour Remastered (x64 prep): ULONG_PTR is 'unsigned long' on x86 (same type as before) and 64-bit on x64.
+	  ULONG_PTR reg_eip, reg_ebp, reg_esp;
+#if defined(_MSC_VER) && defined(_M_IX86) && !defined(REMASTER_PORTABLE_ASM)
 	  __asm
     {
     here:
@@ -373,7 +375,7 @@ int DebugStackwalk::StackWalk(Signature &sig, struct _CONTEXT *ctx)
 		  mov	reg_ebp,ebp
 		  mov	reg_esp,esp
 	  };
-#elif (defined(__GNUC__) || defined(__clang__)) && (defined(__i386__) || defined(_M_IX86))
+#elif (defined(__GNUC__) || defined(__clang__)) && (defined(__i386__) || defined(_M_IX86)) && !defined(REMASTER_PORTABLE_ASM)
 	  __asm__ __volatile__ (
 		  "call 1f\n\t"
 		  "1: pop %0\n\t"
@@ -381,6 +383,10 @@ int DebugStackwalk::StackWalk(Signature &sig, struct _CONTEXT *ctx)
 		  "mov %%esp, %2"
 		  : "=r" (reg_eip), "=r" (reg_ebp), "=r" (reg_esp)
 	  );
+#elif defined(_WIN32)
+	  // 0 Hour Remastered (x64 prep): portable register capture, no inline asm (WWLib/stackcapture.h). It stores
+	  // this function's own PC, EBP/RBP and ESP/RSP: the same start point for the walk as the asm above.
+	  REMASTER_CAPTURE_REGS(reg_eip, reg_ebp, reg_esp);
 #else
 #error "Unsupported compiler or architecture for register capture"
 #endif

@@ -32,12 +32,14 @@
 #include "Common/Debug.h"
 
 #include "WWLib/DbgHelpLoader.h"
+#include "WWLib/stackcapture.h"	// 0 Hour Remastered (x64 prep): portable register capture
 
 //*****************************************************************************
 //	Prototypes
 //*****************************************************************************
 BOOL InitSymbolInfo();
-void MakeStackTrace(DWORD myeip,DWORD myesp,DWORD myebp, int skipFrames, void (*callback)(const char*));
+// 0 Hour Remastered (x64 prep): DWORD_PTR is the same type as DWORD on x86 and 64-bit on x64.
+void MakeStackTrace(DWORD_PTR myeip,DWORD_PTR myesp,DWORD_PTR myebp, int skipFrames, void (*callback)(const char*));
 void GetFunctionDetails(void *pointer, char*name, char*filename, unsigned int* linenumber, unsigned int* address);
 void WriteStackLine(void*address, void (*callback)(const char*));
 
@@ -57,7 +59,7 @@ void StackDumpDefaultHandler(const char*line)
 
 //*****************************************************************************
 //*****************************************************************************
-void StackDump(void (*callback)(const char*))
+REMASTER_CAPTURE_NOINLINE void StackDump(void (*callback)(const char*))
 {
 	if (callback == nullptr)
 	{
@@ -67,9 +69,9 @@ void StackDump(void (*callback)(const char*))
 	if (!InitSymbolInfo())
 		return;
 
-	DWORD myeip,myesp,myebp;
+	DWORD_PTR myeip,myesp,myebp;
 
-#if defined(_MSC_VER)
+#if defined(_MSC_VER) && defined(_M_IX86) && !defined(REMASTER_PORTABLE_ASM)
 _asm
 {
 MYEIP1:
@@ -80,7 +82,7 @@ MYEIP1:
  mov eax, ebp
  mov dword ptr [myebp] , eax
 }
-#elif (defined(__GNUC__) || defined(__clang__)) && (defined(__i386__) || defined(_M_IX86))
+#elif (defined(__GNUC__) || defined(__clang__)) && (defined(__i386__) || defined(_M_IX86)) && !defined(REMASTER_PORTABLE_ASM)
 	// GCC/Clang inline assembly for x86-32
 	__asm__ __volatile__(
 		"call 1f\n\t"
@@ -91,6 +93,10 @@ MYEIP1:
 		:
 		: "memory"
 	);
+#elif defined(_WIN32)
+	// 0 Hour Remastered (x64 prep): portable register capture, no inline asm (WWLib/stackcapture.h). It stores
+	// this function's own PC, EBP/RBP and ESP/RSP: the same start point for the walk as the asm above.
+	REMASTER_CAPTURE_REGS(myeip, myebp, myesp);
 #else
 	#error "Unsupported compiler or architecture for register capture"
 #endif
@@ -170,7 +176,7 @@ BOOL InitSymbolInfo()
 
 //*****************************************************************************
 //*****************************************************************************
-void MakeStackTrace(DWORD myeip,DWORD myesp,DWORD myebp, int skipFrames, void (*callback)(const char*))
+void MakeStackTrace(DWORD_PTR myeip,DWORD_PTR myesp,DWORD_PTR myebp, int skipFrames, void (*callback)(const char*))
 {
 STACKFRAME      stack_frame;
 BOOL            b_ret = TRUE;
@@ -314,7 +320,7 @@ void GetFunctionDetails(void *pointer, char*name, char*filename, unsigned int* l
 //*****************************************************************************
 // Gets last x addresses from the stack
 //*****************************************************************************
-void FillStackAddresses(void**addresses, unsigned int count, unsigned int skip)
+REMASTER_CAPTURE_NOINLINE void FillStackAddresses(void**addresses, unsigned int count, unsigned int skip)
 {
 	if (!InitSymbolInfo())
 		return;
@@ -328,8 +334,8 @@ void FillStackAddresses(void**addresses, unsigned int count, unsigned int skip)
     memset(&gsContext, 0, sizeof(CONTEXT));
     gsContext.ContextFlags = CONTEXT_FULL;
 
-	DWORD myeip,myesp,myebp;
-#if defined(_MSC_VER)
+	DWORD_PTR myeip,myesp,myebp;
+#if defined(_MSC_VER) && defined(_M_IX86) && !defined(REMASTER_PORTABLE_ASM)
 _asm
 {
 MYEIP2:
@@ -341,7 +347,7 @@ MYEIP2:
  mov dword ptr [myebp] , eax
  xor eax,eax
 }
-#elif (defined(__GNUC__) || defined(__clang__)) && (defined(__i386__) || defined(_M_IX86))
+#elif (defined(__GNUC__) || defined(__clang__)) && (defined(__i386__) || defined(_M_IX86)) && !defined(REMASTER_PORTABLE_ASM)
 	// GCC/Clang inline assembly for x86-32
 	__asm__ __volatile__(
 		"call 1f\n\t"
@@ -353,6 +359,10 @@ MYEIP2:
 		:
 		: "eax", "memory"
 	);
+#elif defined(_WIN32)
+	// 0 Hour Remastered (x64 prep): portable register capture, no inline asm (WWLib/stackcapture.h). It stores
+	// this function's own PC, EBP/RBP and ESP/RSP: the same start point for the walk as the asm above.
+	REMASTER_CAPTURE_REGS(myeip, myebp, myesp);
 #else
 	#error "Unsupported compiler or architecture for register capture"
 #endif

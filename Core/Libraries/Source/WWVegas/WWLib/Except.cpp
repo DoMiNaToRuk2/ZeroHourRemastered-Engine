@@ -61,6 +61,7 @@
 #include "WWDebug/wwdebug.h"
 #include "WWDebug/wwmemlog.h"
 #include "mutex.h"
+#include "stackcapture.h"	// 0 Hour Remastered (x64 prep): portable register capture
 
 #include	<conio.h>
 #include	<imagehlp.h>
@@ -1305,7 +1306,7 @@ bool Lookup_Symbol(void *code_ptr, char *symbol, int &displacement)
  * HISTORY:                                                                                    *
  *   6/12/2001 11:57AM ST : Created                                                            *
  *=============================================================================================*/
-int Stack_Walk(unsigned long *return_addresses, int num_addresses, CONTEXT *context)
+REMASTER_CAPTURE_NOINLINE int Stack_Walk(unsigned long *return_addresses, int num_addresses, CONTEXT *context)
 {
 	static HINSTANCE _imagehelp = (HINSTANCE) -1;
 
@@ -1330,9 +1331,10 @@ int Stack_Walk(unsigned long *return_addresses, int num_addresses, CONTEXT *cont
 	STACKFRAME stack_frame;
 	memset(&stack_frame, 0, sizeof(stack_frame));
 
-	unsigned long reg_eip, reg_ebp, reg_esp;
+	// 0 Hour Remastered (x64 prep): ULONG_PTR is 'unsigned long' on x86 (same type as before) and 64-bit on x64.
+	ULONG_PTR reg_eip, reg_ebp, reg_esp;
 
-#if defined(_MSC_VER)
+#if defined(_MSC_VER) && defined(_M_IX86) && !defined(REMASTER_PORTABLE_ASM)
 	__asm {
 here:
 		lea	eax,here
@@ -1340,7 +1342,7 @@ here:
 		mov	reg_ebp,ebp
 		mov	reg_esp,esp
 	}
-#elif (defined(__GNUC__) || defined(__clang__)) && (defined(__i386__) || defined(_M_IX86))
+#elif (defined(__GNUC__) || defined(__clang__)) && (defined(__i386__) || defined(_M_IX86)) && !defined(REMASTER_PORTABLE_ASM)
 	__asm__ __volatile__ (
 		"call 1f\n\t"
 		"1: pop %0\n\t"
@@ -1348,6 +1350,10 @@ here:
 		"mov %%esp, %2"
 		: "=r" (reg_eip), "=r" (reg_ebp), "=r" (reg_esp)
 	);
+#elif defined(_WIN32)
+	// 0 Hour Remastered (x64 prep): portable register capture, no inline asm (WWLib/stackcapture.h). It stores
+	// this function's own PC, EBP/RBP and ESP/RSP, the same start point for the walk as the asm above.
+	REMASTER_CAPTURE_REGS(reg_eip, reg_ebp, reg_esp);
 #else
 #error "Unsupported compiler or architecture for register capture"
 #endif
