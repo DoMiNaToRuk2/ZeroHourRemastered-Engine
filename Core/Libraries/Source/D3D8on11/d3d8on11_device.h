@@ -1110,8 +1110,8 @@ private:
 	float m_shadowSunPoint[3] = {};
 	float m_shadowConv[3] = {};	///< a, the box's top z, the sun's z (map depth = a (top - z) / (sunZ - z))
 	float m_shadowDepthPerHeight = 0.0f;	///< map depth per world unit of height (at the ground plane)
-	float m_shadowEdgeInfinity = 0.0f;
-	float m_shadowGridOrigin[2] = {};	///< the map's first texel in world texels, mod 1024	///< the camera's viewport depth at infinity (0 = not a perspective projection)
+	float m_shadowEdgeInfinity = 0.0f;	///< the camera's viewport depth at infinity (0 = not a perspective projection)
+	float m_shadowGridOrigin[2] = {};	///< the map's first texel in world texels, mod 1024
 	double m_shadowFitExtent = 0.0;	///< the light box's size on the ground plane (a multiple of 64, kept while the view fits it)
 	unsigned long long m_shadowFitChanges = 0;	///< times the box's size changed after its first frame
 	void ShadowGpuTimer(bool begin);	///< -d3d11Profile: GPU timestamps around the receivers' pass

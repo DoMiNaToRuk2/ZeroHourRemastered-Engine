@@ -144,7 +144,7 @@ void ps_caster_alpha(CasterOutput input)
 // sloped receivers do not shadow themselves inside a wide kernel.
 //
 // MSAA: ps_apply_px_ms runs once per pixel where all samples lie on one surface (most of the screen) and writes every sample;
-// ps_apply_edge_ms runs per sample only where they do not (silhouettes). The two use the same edge test, so each pixel is
+// ps_apply_ms runs per sample only where they do not (silhouettes). The two use the same edge test, so each pixel is
 // multiplied exactly once.
 
 cbuffer ApplyConstants : register(b0)
