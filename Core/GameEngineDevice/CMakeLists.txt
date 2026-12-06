@@ -237,10 +237,17 @@ if(RTS_BUILD_OPTION_FFMPEG)
     find_package(FFMPEG REQUIRED)
 
     if(FFMPEG_FOUND)
+        # 0 Hour Remastered (Phase 5 chunk 4): LGPL DLLs only; the player is chosen at run time
+        # (FFmpegVideoPlayer::createSelectedPlayer), movie sound goes through XAudio2 (FFmpegMovieAudio).
+        include(${CMAKE_SOURCE_DIR}/cmake/ffmpeg-lgpl.cmake)
+        rts_check_ffmpeg_lgpl()
+
         target_sources(corei_gameenginedevice_private INTERFACE
             Include/VideoDevice/FFmpeg/FFmpegFile.h
+            Include/VideoDevice/FFmpeg/FFmpegMovieAudio.h
             Include/VideoDevice/FFmpeg/FFmpegVideoPlayer.h
             Source/VideoDevice/FFmpeg/FFmpegFile.cpp
+            Source/VideoDevice/FFmpeg/FFmpegMovieAudio.cpp
             Source/VideoDevice/FFmpeg/FFmpegVideoPlayer.cpp
         )
         target_include_directories(corei_gameenginedevice_private INTERFACE ${FFMPEG_INCLUDE_DIRS})

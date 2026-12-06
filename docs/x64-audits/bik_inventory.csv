@@ -1,0 +1,71 @@
+file,bytes,rev,hdr_frames,width,height,fps,fps_val,secs,keyframes,vflags,hdr_audio_tracks,hdr_audio,ff_vcodec,ff_pix_fmt,ff_nb_read_packets,ff_v_duration_ts,ff_audio,upstream_frameCount,decoded_video_frames,decoded_audio_frames,decode_errors
+Data/English/Movies/Comp_AirGen_000.bik,346496,BIKi,13,400,324,15/1,15.0,0.867,1,0x00000000,0,,binkvideo,yuv420p,13,13,,13,13,,none
+Data/English/Movies/Comp_AirGen_inv_000.bik,151536,BIKi,13,400,324,30/1,30.0,0.433,1,0x00000000,0,,binkvideo,yuv420p,13,13,,12,13,,none
+Data/English/Movies/Comp_BossGen_000.bik,346964,BIKi,13,400,324,15/1,15.0,0.867,1,0x00000000,0,,binkvideo,yuv420p,13,13,,13,13,,none
+Data/English/Movies/Comp_BossGen_inv_000.bik,346988,BIKi,13,400,324,15/1,15.0,0.867,1,0x00000000,0,,binkvideo,yuv420p,13,13,,13,13,,none
+Data/English/Movies/Comp_DemolGen_000.bik,346204,BIKi,13,400,324,15/1,15.0,0.867,1,0x00000000,0,,binkvideo,yuv420p,13,13,,13,13,,none
+Data/English/Movies/Comp_DemolGen_inv_000.bik,346196,BIKi,13,400,324,15/1,15.0,0.867,1,0x00000000,0,,binkvideo,yuv420p,13,13,,13,13,,none
+Data/English/Movies/Comp_InfantryGen_000.bik,346660,BIKi,13,400,324,15/1,15.0,0.867,1,0x00000000,0,,binkvideo,yuv420p,13,13,,13,13,,none
+Data/English/Movies/Comp_InfantryGen_inv_000.bik,346644,BIKi,13,400,324,15/1,15.0,0.867,1,0x00000000,0,,binkvideo,yuv420p,13,13,,13,13,,none
+Data/English/Movies/Comp_LaserGen_000.bik,346720,BIKi,13,400,324,15/1,15.0,0.867,1,0x00000000,0,,binkvideo,yuv420p,13,13,,13,13,,none
+Data/English/Movies/Comp_LaserGen_inv_000.bik,152152,BIKi,13,400,324,30/1,30.0,0.433,1,0x00000000,0,,binkvideo,yuv420p,13,13,,12,13,,none
+Data/English/Movies/Comp_NukeGen_000.bik,346788,BIKi,13,400,324,15/1,15.0,0.867,1,0x00000000,0,,binkvideo,yuv420p,13,13,,13,13,,none
+Data/English/Movies/Comp_NukeGen_inv_000.bik,346844,BIKi,13,400,324,15/1,15.0,0.867,1,0x00000000,0,,binkvideo,yuv420p,13,13,,13,13,,none
+Data/English/Movies/Comp_StealthGen_000.bik,346780,BIKi,13,400,324,15/1,15.0,0.867,1,0x00000000,0,,binkvideo,yuv420p,13,13,,13,13,,none
+Data/English/Movies/Comp_StealthGen_inv_000.bik,346576,BIKi,13,400,324,15/1,15.0,0.867,1,0x00000000,0,,binkvideo,yuv420p,13,13,,13,13,,none
+Data/English/Movies/Comp_SuperGen_000.bik,346716,BIKi,13,400,324,15/1,15.0,0.867,1,0x00000000,0,,binkvideo,yuv420p,13,13,,13,13,,none
+Data/English/Movies/Comp_SuperGen_inv_000.bik,346760,BIKi,13,400,324,15/1,15.0,0.867,1,0x00000000,0,,binkvideo,yuv420p,13,13,,13,13,,none
+Data/English/Movies/Comp_TankGen_000.bik,346692,BIKi,13,400,324,15/1,15.0,0.867,1,0x00000000,0,,binkvideo,yuv420p,13,13,,13,13,,none
+Data/English/Movies/Comp_TankGen_inv_000.bik,346824,BIKi,13,400,324,15/1,15.0,0.867,1,0x00000000,0,,binkvideo,yuv420p,13,13,,13,13,,none
+Data/English/Movies/Comp_ThraxGen_000.bik,346192,BIKi,13,400,324,15/1,15.0,0.867,1,0x00000000,0,,binkvideo,yuv420p,13,13,,13,13,,none
+Data/English/Movies/Comp_ThraxGen_inv_000.bik,346212,BIKi,13,400,324,15/1,15.0,0.867,1,0x00000000,0,,binkvideo,yuv420p,13,13,,13,13,,none
+Data/English/Movies/EA_LOGO.BIK,1596884,BIKi,96,720,486,143856/4795,30.0013,3.2,1,0x00000000,1,48000Hz stereo DCT,binkvideo,yuv420p,96,96,binkaudio_dct 48000Hz ch2 fltp pkts62,96,96,80,none
+Data/English/Movies/EA_LOGO640.BIK,839924,BIKi,96,640,480,30/1,30.0,3.2,1,0x00000000,1,48000Hz stereo DCT,binkvideo,yuv420p,96,96,binkaudio_dct 48000Hz ch2 fltp pkts62,96,96,80,none
+Data/English/Movies/MD_China01_0.bik,18455164,BIKi,1538,800,600,30/1,30.0,51.267,1,0x00000000,1,44100Hz stereo DCT,binkvideo,yuv420p,1538,1538,binkaudio_dct 44100Hz ch2 fltp pkts1161,1538,1538,1178,none
+Data/English/Movies/MD_China02_0.bik,13208784,BIKi,1097,800,600,30/1,30.0,36.567,1,0x00000000,1,44100Hz stereo DCT,binkvideo,yuv420p,1097,1097,binkaudio_dct 44100Hz ch2 fltp pkts823,1097,1097,840,none
+Data/English/Movies/MD_China03_0.bik,14858580,BIKi,1241,800,600,30/1,30.0,41.367,1,0x00000000,1,44100Hz stereo DCT,binkvideo,yuv420p,1241,1241,binkaudio_dct 44100Hz ch2 fltp pkts934,1241,1241,951,none
+Data/English/Movies/MD_China04_0.bik,16527788,BIKi,1380,800,600,30/1,30.0,46.0,1,0x00000000,1,44100Hz stereo DCT,binkvideo,yuv420p,1380,1380,binkaudio_dct 44100Hz ch2 fltp pkts1040,1380,1380,1057,none
+Data/English/Movies/MD_China05_0.bik,15937612,BIKi,1324,800,600,30/1,30.0,44.133,1,0x00000000,1,44100Hz stereo DCT,binkvideo,yuv420p,1324,1324,binkaudio_dct 44100Hz ch2 fltp pkts997,1323,1324,1014,none
+Data/English/Movies/MD_GLA01_0.bik,15523480,BIKi,1293,800,600,30/1,30.0,43.1,1,0x00000000,1,44100Hz stereo DCT,binkvideo,yuv420p,1293,1293,binkaudio_dct 44100Hz ch2 fltp pkts973,1293,1293,990,none
+Data/English/Movies/MD_GLA02_0.bik,13984196,BIKi,1163,800,600,30/1,30.0,38.767,1,0x00000000,1,44100Hz stereo DCT,binkvideo,yuv420p,1163,1163,binkaudio_dct 44100Hz ch2 fltp pkts874,1163,1163,891,none
+Data/English/Movies/MD_GLA03_0.bik,15558184,BIKi,1288,800,600,30/1,30.0,42.933,1,0x00000000,1,44100Hz stereo DCT,binkvideo,yuv420p,1288,1288,binkaudio_dct 44100Hz ch2 fltp pkts970,1287,1288,987,none
+Data/English/Movies/MD_GLA04_0.bik,13278492,BIKi,1102,800,600,30/1,30.0,36.733,1,0x00000000,1,44100Hz stereo DCT,binkvideo,yuv420p,1102,1102,binkaudio_dct 44100Hz ch2 fltp pkts827,1101,1102,844,none
+Data/English/Movies/MD_GLA05_0.bik,18456064,BIKi,1533,800,600,30/1,30.0,51.1,1,0x00000000,1,44100Hz stereo DCT,binkvideo,yuv420p,1533,1533,binkaudio_dct 44100Hz ch2 fltp pkts1157,1533,1533,1174,none
+Data/English/Movies/MD_USA01_0.bik,23077588,BIKi,1919,800,600,30/1,30.0,63.967,1,0x00000000,1,44100Hz stereo DCT,binkvideo,yuv420p,1919,1919,binkaudio_dct 44100Hz ch2 fltp pkts1453,1919,1919,1470,none
+Data/English/Movies/MD_USA02_0.bik,15983780,BIKi,1328,800,600,30/1,30.0,44.267,1,0x00000000,1,44100Hz stereo DCT,binkvideo,yuv420p,1328,1328,binkaudio_dct 44100Hz ch2 fltp pkts1000,1328,1328,1017,none
+Data/English/Movies/MD_USA03_0.bik,13706924,BIKi,1141,800,600,30/1,30.0,38.033,1,0x00000000,1,44100Hz stereo DCT,binkvideo,yuv420p,1141,1141,binkaudio_dct 44100Hz ch2 fltp pkts857,1140,1141,874,none
+Data/English/Movies/MD_USA04_0.bik,16062316,BIKi,1335,800,600,30/1,30.0,44.5,1,0x00000000,1,44100Hz stereo DCT,binkvideo,yuv420p,1335,1335,binkaudio_dct 44100Hz ch2 fltp pkts1006,1335,1335,1023,none
+Data/English/Movies/MD_USA05_0.bik,20291044,BIKi,1678,800,600,30/1,30.0,55.933,1,0x00000000,1,44100Hz stereo DCT,binkvideo,yuv420p,1678,1678,binkaudio_dct 44100Hz ch2 fltp pkts1268,1677,1678,1285,none
+Data/English/Movies/sizzle_review.bik,23891876,BIKi,1961,800,600,30/1,30.0,65.367,1,0x00000000,1,44100Hz stereo DCT,binkvideo,yuv420p,1961,1961,binkaudio_dct 44100Hz ch2 fltp pkts1485,1961,1961,1502,none
+Data/English/Movies/sizzle_review640.bik,17220424,BIKi,1961,640,480,30/1,30.0,65.367,1,0x00000000,1,44100Hz stereo DCT,binkvideo,yuv420p,1961,1961,binkaudio_dct 44100Hz ch2 fltp pkts1485,1961,1961,1502,none
+Data/Movies/GC_Background.bik,149700,BIKi,180,800,600,30/1,30.0,6.0,1,0x00000000,1,44100Hz stereo DCT,binkvideo,yuv420p,180,180,binkaudio_dct 44100Hz ch2 fltp pkts121,180,180,138,none
+Data/Movies/VS_small.bik,310128,BIKi,71,96,120,30/1,30.0,2.367,1,0x00000000,0,,binkvideo,yuv420p,71,71,,71,71,,none
+ZH_Generals/Data/Movies/CHINA_end.bik,21096880,BIKi,1587,800,600,30/1,30.0,52.9,1,0x00000000,1,44100Hz stereo DCT,binkvideo,yuv420p,1587,1587,binkaudio_dct 44100Hz ch2 fltp pkts1199,1587,1587,1216,none
+ZH_Generals/Data/Movies/CHINA_end640.bik,16030972,BIKi,1587,640,480,30/1,30.0,52.9,1,0x00000000,1,44100Hz stereo DCT,binkvideo,yuv420p,1587,1587,binkaudio_dct 44100Hz ch2 fltp pkts1199,1587,1587,1216,none
+ZH_Generals/Data/Movies/China01_Final_00s.bik,9462664,BIKi,800,800,600,30/1,30.0,26.667,1,0x00000000,1,44100Hz stereo DCT,binkvideo,yuv420p,800,800,binkaudio_dct 44100Hz ch2 fltp pkts596,800,800,613,none
+ZH_Generals/Data/Movies/China02_Final_00s.bik,9416184,BIKi,800,800,600,30/1,30.0,26.667,1,0x00000000,1,44100Hz stereo DCT,binkvideo,yuv420p,800,800,binkaudio_dct 44100Hz ch2 fltp pkts596,800,800,613,none
+ZH_Generals/Data/Movies/China03_Final_00s.bik,9466800,BIKi,800,800,600,30/1,30.0,26.667,1,0x00000000,1,44100Hz stereo DCT,binkvideo,yuv420p,800,800,binkaudio_dct 44100Hz ch2 fltp pkts596,800,800,613,none
+ZH_Generals/Data/Movies/China04_Final_00s.bik,9304904,BIKi,800,800,600,30/1,30.0,26.667,1,0x00000000,1,44100Hz stereo DCT,binkvideo,yuv420p,800,800,binkaudio_dct 44100Hz ch2 fltp pkts596,800,800,613,none
+ZH_Generals/Data/Movies/China05_Final_00s.bik,9434164,BIKi,800,800,600,30/1,30.0,26.667,1,0x00000000,1,44100Hz stereo DCT,binkvideo,yuv420p,800,800,binkaudio_dct 44100Hz ch2 fltp pkts596,800,800,613,none
+ZH_Generals/Data/Movies/China06_Final_00s.bik,9484312,BIKi,800,800,600,30/1,30.0,26.667,1,0x00000000,1,44100Hz stereo DCT,binkvideo,yuv420p,800,800,binkaudio_dct 44100Hz ch2 fltp pkts596,800,800,613,none
+ZH_Generals/Data/Movies/China07_Final_00s.bik,9480224,BIKi,800,800,600,30/1,30.0,26.667,1,0x00000000,1,44100Hz stereo DCT,binkvideo,yuv420p,800,800,binkaudio_dct 44100Hz ch2 fltp pkts596,800,800,613,none
+ZH_Generals/Data/Movies/GLA01_Final_00s.bik,9380716,BIKi,800,800,600,30/1,30.0,26.667,1,0x00000000,1,44100Hz stereo DCT,binkvideo,yuv420p,800,800,binkaudio_dct 44100Hz ch2 fltp pkts596,800,800,613,none
+ZH_Generals/Data/Movies/GLA02_Final_00s.bik,9434596,BIKi,800,800,600,30/1,30.0,26.667,1,0x00000000,1,44100Hz stereo DCT,binkvideo,yuv420p,800,800,binkaudio_dct 44100Hz ch2 fltp pkts596,800,800,613,none
+ZH_Generals/Data/Movies/GLA03_Final_00s.bik,9366612,BIKi,800,800,600,30/1,30.0,26.667,1,0x00000000,1,44100Hz stereo DCT,binkvideo,yuv420p,800,800,binkaudio_dct 44100Hz ch2 fltp pkts596,800,800,613,none
+ZH_Generals/Data/Movies/GLA04_Final_00s.bik,9479028,BIKi,800,800,600,30/1,30.0,26.667,1,0x00000000,1,44100Hz stereo DCT,binkvideo,yuv420p,800,800,binkaudio_dct 44100Hz ch2 fltp pkts596,800,800,613,none
+ZH_Generals/Data/Movies/GLA05_Final_00s.bik,9476400,BIKi,800,800,600,30/1,30.0,26.667,1,0x00000000,1,44100Hz stereo DCT,binkvideo,yuv420p,800,800,binkaudio_dct 44100Hz ch2 fltp pkts596,800,800,613,none
+ZH_Generals/Data/Movies/GLA06_Final_00s.bik,9380596,BIKi,800,800,600,30/1,30.0,26.667,1,0x00000000,1,44100Hz stereo DCT,binkvideo,yuv420p,800,800,binkaudio_dct 44100Hz ch2 fltp pkts596,800,800,613,none
+ZH_Generals/Data/Movies/GLA07_Final_00s.bik,9314264,BIKi,800,800,600,30/1,30.0,26.667,1,0x00000000,1,44100Hz stereo DCT,binkvideo,yuv420p,800,800,binkaudio_dct 44100Hz ch2 fltp pkts596,800,800,613,none
+ZH_Generals/Data/Movies/GLA08_Final_00s.bik,9454488,BIKi,800,800,600,30/1,30.0,26.667,1,0x00000000,1,44100Hz stereo DCT,binkvideo,yuv420p,800,800,binkaudio_dct 44100Hz ch2 fltp pkts596,800,800,613,none
+ZH_Generals/Data/Movies/GLA_end.bik,18464604,BIKi,1435,800,600,30/1,30.0,47.833,1,0x00000000,1,44100Hz stereo DCT,binkvideo,yuv420p,1435,1435,binkaudio_dct 44100Hz ch2 fltp pkts1082,1434,1435,1099,none
+ZH_Generals/Data/Movies/GLA_end640.bik,14030116,BIKi,1435,640,480,30/1,30.0,47.833,1,0x00000000,1,44100Hz stereo DCT,binkvideo,yuv420p,1435,1435,binkaudio_dct 44100Hz ch2 fltp pkts1082,1434,1435,1099,none
+ZH_Generals/Data/Movies/Training_Final_00s.bik,9497308,BIKi,800,800,600,30/1,30.0,26.667,1,0x00000000,1,44100Hz stereo DCT,binkvideo,yuv420p,800,800,binkaudio_dct 44100Hz ch2 fltp pkts596,800,800,613,none
+ZH_Generals/Data/Movies/USA01_Final_00s.bik,9440016,BIKi,800,800,600,30/1,30.0,26.667,1,0x00000000,1,44100Hz stereo DCT,binkvideo,yuv420p,800,800,binkaudio_dct 44100Hz ch2 fltp pkts596,800,800,613,none
+ZH_Generals/Data/Movies/USA02_Final_00s.bik,9484920,BIKi,800,800,600,30/1,30.0,26.667,1,0x00000000,1,44100Hz stereo DCT,binkvideo,yuv420p,800,800,binkaudio_dct 44100Hz ch2 fltp pkts596,800,800,613,none
+ZH_Generals/Data/Movies/USA03_Final_00s.bik,9358748,BIKi,800,800,600,30/1,30.0,26.667,1,0x00000000,1,44100Hz stereo DCT,binkvideo,yuv420p,800,800,binkaudio_dct 44100Hz ch2 fltp pkts596,800,800,613,none
+ZH_Generals/Data/Movies/USA04_Final_00s.bik,9416664,BIKi,800,800,600,30/1,30.0,26.667,1,0x00000000,1,44100Hz stereo DCT,binkvideo,yuv420p,800,800,binkaudio_dct 44100Hz ch2 fltp pkts596,800,800,613,none
+ZH_Generals/Data/Movies/USA06_Final_00s.bik,9258892,BIKi,800,800,600,30/1,30.0,26.667,1,0x00000000,1,44100Hz stereo DCT,binkvideo,yuv420p,800,800,binkaudio_dct 44100Hz ch2 fltp pkts596,800,800,613,none
+ZH_Generals/Data/Movies/USA07_Final_00s.bik,9466124,BIKi,800,800,600,30/1,30.0,26.667,1,0x00000000,1,44100Hz stereo DCT,binkvideo,yuv420p,800,800,binkaudio_dct 44100Hz ch2 fltp pkts596,800,800,613,none
+ZH_Generals/Data/Movies/USA08_Final_00s.bik,9420052,BIKi,800,800,600,30/1,30.0,26.667,1,0x00000000,1,44100Hz stereo DCT,binkvideo,yuv420p,800,800,binkaudio_dct 44100Hz ch2 fltp pkts596,800,800,613,none
+ZH_Generals/Data/Movies/USA_end.bik,20857148,BIKi,1587,800,600,30/1,30.0,52.9,1,0x00000000,1,44100Hz stereo DCT,binkvideo,yuv420p,1587,1587,binkaudio_dct 44100Hz ch2 fltp pkts1199,1587,1587,1216,none
+ZH_Generals/Data/Movies/USA_end640.bik,15464260,BIKi,1587,640,480,30/1,30.0,52.9,1,0x00000000,1,44100Hz stereo DCT,binkvideo,yuv420p,1587,1587,binkaudio_dct 44100Hz ch2 fltp pkts1199,1587,1587,1216,none
