@@ -476,6 +476,7 @@ void OpenALAudioManager::reset()
 void OpenALAudioManager::update()
 {
 	AudioManager::update();
+	releasePlayingAudioAfterCallbacks(FALSE);	// 0 Hour Remastered (OpenAL)
 	setDeviceListenerPosition();
 	processRequestList();
 	processPlayingList();
@@ -1079,12 +1080,46 @@ void OpenALAudioManager::releasePlayingAudio( PlayingAudio *playing )
 	DEBUG_ASSERTCRASH(playing->m_status == PS_Stopped, ("PlayingAudio must be stopped by now"));
 	DEBUG_ASSERTCRASH(playing->m_type == PAT_INVALID, ("PlayingAudio must be invalidated by now"));
 
+	// 0 Hour Remastered (OpenAL): the shim runs end callbacks without its lock and never waits for one (Miles makes
+	// the main thread wait). A callback that was already running when this audio's handle was taken away may still
+	// be reading it (it is revoked: its calls on the handle do nothing), so it is kept until that callback returns.
+	const U32 callbacksStarted = AIL_shim_callbacks_started();
+	if ((S32)(AIL_shim_callbacks_finished() - callbacksStarted) < 0) {
+		m_releasedDuringCallback.push_back(std::make_pair(playing, callbacksStarted));
+		return;
+	}
+
 	if (playing->m_file) {
 		closeFile(playing->m_file);
 		playing->m_file = nullptr;
 	}
 
 	delete playing;
+}
+
+//-------------------------------------------------------------------------------------------------
+// 0 Hour Remastered (OpenAL): frees the PlayingAudio kept by releasePlayingAudio once the end callbacks that were
+// running then have returned (all of them when force is set: the shim has shut down). Main thread.
+void OpenALAudioManager::releasePlayingAudioAfterCallbacks( Bool force )
+{
+	if (m_releasedDuringCallback.empty()) {
+		return;
+	}
+	const U32 callbacksFinished = AIL_shim_callbacks_finished();
+	std::list<std::pair<PlayingAudio *, U32> >::iterator it = m_releasedDuringCallback.begin();
+	while (it != m_releasedDuringCallback.end()) {
+		if (force || (S32)(callbacksFinished - it->second) >= 0) {
+			PlayingAudio *playing = it->first;
+			it = m_releasedDuringCallback.erase(it);
+			if (playing->m_file) {
+				closeFile(playing->m_file);	// the file the callback may have opened for it
+				playing->m_file = nullptr;
+			}
+			delete playing;
+		} else {
+			++it;
+		}
+	}
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -1467,6 +1502,7 @@ void OpenALAudioManager::closeDevice()
 	freeAllMilesHandles();
 	unselectProvider();
 	AIL_shutdown();
+	releasePlayingAudioAfterCallbacks(TRUE);	// 0 Hour Remastered (OpenAL): the service thread has stopped
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -1523,6 +1559,9 @@ void OpenALAudioManager::notifyOfAudioCompletion( uintptr_t handle, UnsignedInt 
 {
 	PlayingAudio *playing = findPlayingAudioFrom(handle, flags);
 	if (!playing) {
+		if (AIL_shim_in_revoked_callback()) {
+			return;	// 0 Hour Remastered (OpenAL): the main thread released it while this callback was starting
+		}
 		DEBUG_CRASH(("Audio has completed playing, but we can't seem to find it. - jkmcd"));
 		return;
 	}

@@ -219,6 +219,16 @@ S32 AIL_decompress_ADPCM(const AILSOUNDINFO *info, void **outImage, U32 *outSize
 S32 AIL_shim_load_PCM(const AILSOUNDINFO *info, void **outImage);
 void AIL_mem_free_lock(void *ptr);
 
+/// 0 Hour Remastered: end callbacks run on the shim's service thread without its lock. One the main thread takes
+/// the handle away from while it runs is revoked (its later calls on that handle do nothing) rather than waited
+/// for. These serials let the manager keep a PlayingAudio alive until every callback that was running when it
+/// was released has returned: safe to delete once (S32)(AIL_shim_callbacks_finished() - started) >= 0, where
+/// started is AIL_shim_callbacks_started() read after the release.
+U32 AIL_shim_callbacks_started();
+U32 AIL_shim_callbacks_finished();
+/// True inside an end callback whose handle the main thread has taken away meanwhile.
+bool AIL_shim_in_revoked_callback();
+
 } // namespace OpenALAudio
 
 #pragma pop_macro("AIL_3D_71_SPEAKER")

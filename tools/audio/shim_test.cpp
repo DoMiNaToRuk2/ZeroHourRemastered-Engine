@@ -69,6 +69,24 @@ static void AILCALLBACK onSample(HSAMPLE) { InterlockedIncrement(&g_sampleDone);
 static void AILCALLBACK on3D(H3DSAMPLE) { InterlockedIncrement(&g_3dDone); }
 static void AILCALLBACK onStream(HSTREAM) { InterlockedIncrement(&g_streamDone); }
 
+// A callback that waits for the main thread, then does what the manager's notifyOfAudioCompletion does for the next
+// loop or portion (init, callback, file, start) on its own handle.
+static HANDLE g_cbEntered = nullptr;
+static HANDLE g_cbGo = nullptr;
+static void *g_cbSound = nullptr;
+static volatile LONG g_cbRevokedSeen = -1;
+static volatile LONG g_cbSetFile = -1;
+static void AILCALLBACK onSampleRestart(HSAMPLE s)
+{
+	SetEvent(g_cbEntered);
+	WaitForSingleObject(g_cbGo, 5000);
+	g_cbRevokedSeen = AIL_shim_in_revoked_callback() ? 1 : 0;
+	AIL_init_sample(s);
+	AIL_register_EOS_callback(s, onSample);
+	g_cbSetFile = AIL_set_sample_file(s, g_cbSound, 0);
+	AIL_start_sample(s);
+}
+
 static std::vector<char> readFile(const std::string &rel)
 {
 	std::vector<char> data;
@@ -272,6 +290,47 @@ int main(int argc, char **argv)
 		AIL_start_sample(s2d);
 		t = waitFor(&g_sampleDone, 2, 10000);
 		check(g_sampleDone == 2, "after a held sound is freed, the voice plays the next file normally");
+
+		// 7. a callback already running when the main thread takes its handle away (the manager's releaseMilesHandles)
+		// is revoked, not waited for: its calls on that handle do nothing. Control: unrevoked, it restarts the sound.
+		g_cbEntered = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+		g_cbGo = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+		g_cbSound = stereo;
+		for (int revoke = 0; revoke < 2; ++revoke) {
+			const LONG done = g_sampleDone;
+			g_cbRevokedSeen = -1;
+			g_cbSetFile = -1;
+			AIL_init_sample(s2d);
+			AIL_register_EOS_callback(s2d, onSampleRestart);
+			AIL_set_sample_file(s2d, stereo, 0);
+			AIL_start_sample(s2d);
+			const bool entered = WaitForSingleObject(g_cbEntered, 10000) == WAIT_OBJECT_0;
+			const U32 started = AIL_shim_callbacks_started();
+			check(entered && (S32)(AIL_shim_callbacks_finished() - started) < 0, "the end callback is running (serials show it)");
+			if (revoke)
+				AIL_register_EOS_callback(s2d, nullptr); // returns at once: nothing waits for the callback
+			SetEvent(g_cbGo);
+			const DWORD t0 = GetTickCount();
+			while ((S32)(AIL_shim_callbacks_finished() - started) < 0 && GetTickCount() - t0 < 5000)
+				Sleep(1);
+			check((S32)(AIL_shim_callbacks_finished() - started) >= 0, "the callback's serial is finished after it returns");
+			waitFor(&g_sampleDone, done + 1, (DWORD)len2d + 400);
+			if (revoke) {
+				check(g_cbRevokedSeen == 1 && g_cbSetFile == 0 && g_sampleDone == done,
+					"revoked callback: AIL_shim_in_revoked_callback, its file and start on the handle are dropped");
+			} else {
+				check(g_cbRevokedSeen == 0 && g_cbSetFile == 1 && g_sampleDone == done + 1,
+					"unrevoked callback restarts its own handle (next loop) and that ends normally");
+			}
+		}
+		CloseHandle(g_cbEntered);
+		CloseHandle(g_cbGo);
+
+		// 8. a freed sound is refused by a voice (the cache can free a file a callback has just opened)
+		void *gone = loadSound(pcmMono, ch);
+		AIL_mem_free_lock(gone);
+		AIL_init_sample(s2d);
+		check(AIL_set_sample_file(s2d, gone, 0) == 0, "AIL_set_sample_file refuses a sound the cache has freed");
 
 		AIL_mem_free_lock(stereo);
 		AIL_mem_free_lock(adpcm);

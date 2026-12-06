@@ -253,7 +253,11 @@ endif()
 # 0 Hour Remastered (Phase 5 chunk 3): the OpenAL Soft audio back end (Miles stays the default; Options.ini
 # "RemasterAudio = OpenAL" picks this one). OpenAL32.dll is loaded at run time, so only its headers are needed here.
 if(RTS_BUILD_OPTION_OPENAL)
-    find_path(OPENAL_SOFT_INCLUDE_DIR NAMES AL/alext.h PATH_SUFFIXES include REQUIRED)
+    if(RTS_OPENAL_SOFT_DIR)
+        find_path(OPENAL_SOFT_INCLUDE_DIR NAMES AL/alext.h PATHS "${RTS_OPENAL_SOFT_DIR}" PATH_SUFFIXES include NO_DEFAULT_PATH REQUIRED)
+    else()
+        find_path(OPENAL_SOFT_INCLUDE_DIR NAMES AL/alext.h PATH_SUFFIXES include REQUIRED)
+    endif()
     target_sources(corei_gameenginedevice_private INTERFACE
         Include/OpenALAudioDevice/AudioFileFormat.h
         Include/OpenALAudioDevice/OpenALAudioManager.h

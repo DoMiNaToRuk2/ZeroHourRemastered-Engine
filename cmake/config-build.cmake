@@ -17,6 +17,11 @@ option(RTS_BUILD_OPTION_FFMPEG "Enable FFmpeg support" OFF)
 # "RemasterAudio = OpenAL" (Miles stays the default). Needs the vcpkg feature "openal" (the root CMakeLists adds it);
 # MP3 music and speech need RTS_BUILD_OPTION_FFMPEG too. OFF, so the shipped build is unchanged.
 option(RTS_BUILD_OPTION_OPENAL "0 Hour Remastered: OpenAL Soft audio back end (chosen in Options.ini)" OFF)
+# Where OpenAL Soft comes from: a prefix with include/AL, bin/OpenAL32.dll and share/ (made by
+# tools/audio/openal-soft/build-openal-soft.bat, which links it as a DLL). Empty: the vcpkg manifest feature "openal" in
+# VCPKG_INSTALLED_DIR, which needs a triplet that links openal-soft dynamically (the x64 one does; the shipped x86
+# triplet does not, and changing it would change every package's ABI hash, so 32-bit builds use this path).
+set(RTS_OPENAL_SOFT_DIR "" CACHE PATH "0 Hour Remastered: OpenAL Soft prefix (include, bin, share); empty = vcpkg manifest feature")
 
 # 0 Hour Remastered options (client/platform only - never gameplay).
 # PORTABLE: data next to the exe (Zero Hour) + ZH_Generals subfolder (Generals base data), user data in

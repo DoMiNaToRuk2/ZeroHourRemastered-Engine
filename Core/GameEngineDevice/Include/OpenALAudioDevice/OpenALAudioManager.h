@@ -286,6 +286,7 @@ class OpenALAudioManager : public AudioManager
 		PlayingAudio *allocatePlayingAudio();
 		void releaseMilesHandles( PlayingAudio *playing );
 		void releasePlayingAudio( PlayingAudio *playing );
+		void releasePlayingAudioAfterCallbacks( Bool force );	// 0 Hour Remastered (OpenAL)
 		void stopPlayingAudio( PlayingAudio *playing );
 		void rerequestPlayingAudio( PlayingAudio *playing );
 		void rerequestPlayingAudioWhenSignalled( PlayingAudio *playing );
@@ -354,6 +355,8 @@ class OpenALAudioManager : public AudioManager
 
 		AudioFileCache *m_audioCache;
 		PlayingAudio *m_binkHandle;
+		// 0 Hour Remastered (OpenAL): released while an end callback ran; freed once callbacks up to the serial returned.
+		std::list<std::pair<PlayingAudio *, U32> > m_releasedDuringCallback;
 		UnsignedInt m_num2DSamples;
 		UnsignedInt m_num3DSamples;
 		UnsignedInt m_numStreams;

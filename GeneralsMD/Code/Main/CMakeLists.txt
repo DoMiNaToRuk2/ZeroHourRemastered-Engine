@@ -131,13 +131,18 @@ if(WIN32)
 
 	# 0 Hour Remastered (Phase 5 chunk 3): OpenAL Soft (LGPL) stays a separate DLL next to the game, loaded at run time.
 	if(RTS_BUILD_OPTION_OPENAL)
-		find_file(OPENAL_SOFT_DLL NAMES OpenAL32.dll PATHS "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/bin" NO_DEFAULT_PATH)
+		if(RTS_OPENAL_SOFT_DIR)
+			set(OPENAL_SOFT_PREFIX "${RTS_OPENAL_SOFT_DIR}")
+		else()
+			set(OPENAL_SOFT_PREFIX "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}")
+		endif()
+		find_file(OPENAL_SOFT_DLL NAMES OpenAL32.dll PATHS "${OPENAL_SOFT_PREFIX}/bin" NO_DEFAULT_PATH)
 		if(OPENAL_SOFT_DLL)
 			add_custom_command(TARGET z_generals POST_BUILD
 				COMMAND ${CMAKE_COMMAND} -E copy_if_different "${OPENAL_SOFT_DLL}" "$<TARGET_FILE_DIR:z_generals>/OpenAL32.dll"
 			)
 			# The LGPL text (and the MIT text of {fmt}, linked into the DLL) go next to the DLL, as THIRD_PARTY.md says.
-			set(OPENAL_SOFT_SHARE "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/share")
+			set(OPENAL_SOFT_SHARE "${OPENAL_SOFT_PREFIX}/share")
 			if(EXISTS "${OPENAL_SOFT_SHARE}/openal-soft/copyright")
 				add_custom_command(TARGET z_generals POST_BUILD
 					COMMAND ${CMAKE_COMMAND} -E copy_if_different "${OPENAL_SOFT_SHARE}/openal-soft/copyright" "$<TARGET_FILE_DIR:z_generals>/OpenAL32-LICENSE.txt"
@@ -149,7 +154,7 @@ if(WIN32)
 				)
 			endif()
 		else()
-			message(WARNING "RTS_BUILD_OPTION_OPENAL: OpenAL32.dll not found in vcpkg's bin folder; the game will fall back to Miles.")
+			message(WARNING "RTS_BUILD_OPTION_OPENAL: OpenAL32.dll not found in ${OPENAL_SOFT_PREFIX}/bin; the game will fall back to Miles.")
 		endif()
 	endif()
 

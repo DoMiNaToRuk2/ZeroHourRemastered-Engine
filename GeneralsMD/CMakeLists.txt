@@ -53,15 +53,20 @@ if(RTS_INSTALL_PREFIX_ZEROHOUR)
         install(FILES "${DISCORD_RPC_DIR}/discord-rpc.dll" DESTINATION "${RTS_INSTALL_PREFIX_ZEROHOUR}")
         install(FILES "${DISCORD_RPC_DIR}/LICENSE.txt" DESTINATION "${RTS_INSTALL_PREFIX_ZEROHOUR}" RENAME discord-rpc-LICENSE.txt)
         # 0 Hour Remastered (Phase 5 chunk 3): OpenAL Soft's DLL (LGPL, see THIRD_PARTY.md) with the OpenAL back end.
-        if(RTS_BUILD_OPTION_OPENAL AND EXISTS "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/bin/OpenAL32.dll")
-            install(FILES "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/bin/OpenAL32.dll" DESTINATION "${RTS_INSTALL_PREFIX_ZEROHOUR}")
+        if(RTS_OPENAL_SOFT_DIR)
+            set(OPENAL_SOFT_INSTALL_PREFIX "${RTS_OPENAL_SOFT_DIR}")
+        else()
+            set(OPENAL_SOFT_INSTALL_PREFIX "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}")
+        endif()
+        if(RTS_BUILD_OPTION_OPENAL AND EXISTS "${OPENAL_SOFT_INSTALL_PREFIX}/bin/OpenAL32.dll")
+            install(FILES "${OPENAL_SOFT_INSTALL_PREFIX}/bin/OpenAL32.dll" DESTINATION "${RTS_INSTALL_PREFIX_ZEROHOUR}")
             # Its licence texts ship next to it: OpenAL Soft (LGPL) and {fmt} (MIT, linked into the DLL).
-            if(EXISTS "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/share/openal-soft/copyright")
-                install(FILES "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/share/openal-soft/copyright"
+            if(EXISTS "${OPENAL_SOFT_INSTALL_PREFIX}/share/openal-soft/copyright")
+                install(FILES "${OPENAL_SOFT_INSTALL_PREFIX}/share/openal-soft/copyright"
                     DESTINATION "${RTS_INSTALL_PREFIX_ZEROHOUR}" RENAME OpenAL32-LICENSE.txt)
             endif()
-            if(EXISTS "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/share/fmt/copyright")
-                install(FILES "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/share/fmt/copyright"
+            if(EXISTS "${OPENAL_SOFT_INSTALL_PREFIX}/share/fmt/copyright")
+                install(FILES "${OPENAL_SOFT_INSTALL_PREFIX}/share/fmt/copyright"
                     DESTINATION "${RTS_INSTALL_PREFIX_ZEROHOUR}" RENAME OpenAL32-fmt-LICENSE.txt)
             endif()
         endif()

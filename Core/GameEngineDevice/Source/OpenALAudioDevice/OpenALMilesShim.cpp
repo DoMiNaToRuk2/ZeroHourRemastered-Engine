@@ -27,6 +27,14 @@
 //   runs WITHOUT the shim's lock held (Miles holds its own mutex), so a main thread that holds the file cache's
 //   mutex and stops a sample can never deadlock against a callback that opens a file. A callback is dropped if
 //   the handle was restarted, re-registered or released after the end was seen (generation check).
+//   A callback that is already running when the main thread takes its handle away (removes its callback or
+//   releases it, as the manager's releaseMilesHandles does) is "revoked" instead of waited for: every later call
+//   it makes on that handle does nothing, so it cannot restart a sound on a handle that is back in the manager's
+//   free pool. The manager keeps the PlayingAudio such a callback may still be reading alive until the callback
+//   has returned (AIL_shim_callbacks_started / _finished). Nothing ever waits for a callback, so there is no
+//   deadlock with the file cache's mutex.
+// - Sound objects freed by the cache (AIL_mem_free_lock) are only marked dead; the service thread deletes them under
+//   the shim lock after detaching every voice, and handles check that a sound object is still alive before use.
 // - AIL_stop_sample / AIL_resume_sample are pause / resume, as in Miles; a stopped sample does not complete.
 // - Volume: linear gain, as Miles 6's float volume. 2-D sounds and streams are played as direct stereo: a mono file
 //   is duplicated to both channels at the given volume (A/B: Miles' centre pan law; MONO_2D_GAIN tunes it).
@@ -358,13 +366,21 @@ struct ShimState
 	std::vector<ShimStream *> closedStreams;
 	std::set<ShimQuickAudio *> quickAudios;
 	std::set<ShimSound *> liveSounds;
-	std::vector<ALuint> deadBuffers;
+	std::vector<ShimSound *> deadSounds; // freed by the cache; deleted under the shim lock (graveLock guards the list)
+	bool deferSoundDeletes;              // device running: freed sounds go to deadSounds (graveLock)
 
 	Shim3DObject listener;
 	bool listenerOpen;
 
 	HANDLE thread;
 	HANDLE stopEvent;
+	DWORD serviceThreadId;
+
+	// The end callback the service thread is running now (shim lock guards these).
+	const void *cbHandle;        // its HSAMPLE / H3DSAMPLE / HSTREAM, or null
+	bool cbRevoked;              // the main thread took the handle away meanwhile
+	volatile LONG cbStarted;     // serial of the last callback started
+	volatile LONG cbFinished;    // serial of the last callback finished
 
 	HMODULE dsoundModule;
 	IDirectSound *directSound;
@@ -391,6 +407,21 @@ struct ShimLock
 static bool running()
 {
 	return g.started && g.context != nullptr;
+}
+
+/// Shim lock held. A thread other than the service thread is taking this handle away (callback removed, handle
+/// released or stream closed): an end callback for it that is running now must not touch the handle any more.
+static void revokeRunningCallback(const void *handle)
+{
+	if (handle && handle == g.cbHandle && GetCurrentThreadId() != g.serviceThreadId)
+		g.cbRevoked = true;
+}
+
+/// Shim lock held. True for a call the service thread makes, from a revoked end callback, on that callback's own
+/// handle: the call is dropped (the handle may already belong to another sound).
+static bool droppedForRevokedCallback(const void *handle)
+{
+	return g.cbRevoked && handle == g.cbHandle && GetCurrentThreadId() == g.serviceThreadId;
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -836,10 +867,18 @@ static StreamDecoder *createDecoder(ShimStream *s)
 //-------------------------------------------------------------------------------------------------
 // Sounds (the cache's file images)
 //-------------------------------------------------------------------------------------------------
+/// Shim lock held. Only a sound the cache has not freed is accepted (a freed one stays allocated until the service
+/// thread deletes it under the shim lock, so the result can be used until the lock is released).
 static ShimSound *toSound(const void *image)
 {
 	ShimSound *s = (ShimSound *)image;
-	if (!s || s->magic != SOUND_MAGIC)
+	if (!s)
+		return nullptr;
+	initLocks();
+	EnterCriticalSection(&g.graveLock);
+	const bool live = g.liveSounds.count(s) != 0;
+	LeaveCriticalSection(&g.graveLock);
+	if (!live || s->magic != SOUND_MAGIC)
 		return nullptr;
 	return s;
 }
@@ -972,46 +1011,80 @@ S32 AIL_shim_load_PCM(const AILSOUNDINFO *info, void **outImage)
 
 void AIL_mem_free_lock(void *ptr)
 {
-	ShimSound *s = toSound(ptr);
-	if (!s)
+	if (!ptr)
 		return;
 	initLocks();
-	// Leaf lock only: the cache calls this with its own mutex held. The buffers are deleted later by the service
-	// thread (or at shut-down), after any voice still holding them lets go.
+	// Leaf lock only: the cache calls this with its own mutex held. While the device runs, the sound is only
+	// marked dead; the service thread (or shut-down) deletes it and its buffers under the shim lock, after any
+	// voice still holding it lets go, so a voice call that is using it under the shim lock right now stays safe.
+	ShimSound *s = (ShimSound *)ptr;
+	bool deleteNow = false;
 	EnterCriticalSection(&g.graveLock);
-	g.liveSounds.erase(s);
-	if (s->bufferNative)
-		g.deadBuffers.push_back(s->bufferNative);
-	if (s->buffer2D)
-		g.deadBuffers.push_back(s->buffer2D);
+	if (g.liveSounds.erase(s) != 0) {
+		if (g.deferSoundDeletes)
+			g.deadSounds.push_back(s);
+		else
+			deleteNow = true; // no device: no voice or buffer can refer to it
+	}
 	LeaveCriticalSection(&g.graveLock);
-	s->magic = 0;
-	delete s;
+	if (deleteNow) {
+		s->magic = 0;
+		delete s;
+	}
 }
 
-/// Detaches and deletes freed sounds' buffers. Shim lock held.
+U32 AIL_shim_callbacks_started()
+{
+	return (U32)InterlockedCompareExchange(&g.cbStarted, 0, 0);
+}
+
+U32 AIL_shim_callbacks_finished()
+{
+	return (U32)InterlockedCompareExchange(&g.cbFinished, 0, 0);
+}
+
+bool AIL_shim_in_revoked_callback()
+{
+	if (!g.locksReady)
+		return false;
+	ShimLock lock;
+	return g.cbRevoked && g.cbHandle != nullptr && GetCurrentThreadId() == g.serviceThreadId;
+}
+
+/// Detaches every voice from freed sounds, then deletes their buffers and the sounds. Shim lock held.
 static void processDeadBuffers()
 {
-	std::vector<ALuint> dead;
+	std::vector<ShimSound *> dead;
 	EnterCriticalSection(&g.graveLock);
-	dead.swap(g.deadBuffers);
+	dead.swap(g.deadSounds);
 	LeaveCriticalSection(&g.graveLock);
-	if (dead.empty() || !running())
+	if (dead.empty())
 		return;
 	for (size_t i = 0; i < dead.size(); ++i) {
+		ShimSound *s = dead[i];
 		for (size_t k = 0; k < g.voices.size(); ++k) {
 			Voice *v = g.voices[k];
-			if (v->attached == dead[i]) {
-				al.alSourceStop(v->source);
-				al.alSourcei(v->source, AL_BUFFER, 0);
+			if (v->sound == s || (v->attached != 0 && (v->attached == s->bufferNative || v->attached == s->buffer2D))) {
+				if (running()) {
+					al.alSourceStop(v->source);
+					al.alSourcei(v->source, AL_BUFFER, 0);
+				}
 				v->attached = 0;
 				v->sound = nullptr;
 				v->started = false;
 			}
 		}
+		if (running()) {
+			if (s->bufferNative)
+				al.alDeleteBuffers(1, &s->bufferNative);
+			if (s->buffer2D)
+				al.alDeleteBuffers(1, &s->buffer2D);
+		}
+		s->magic = 0;
+		delete s;
 	}
-	al.alDeleteBuffers((ALsizei)dead.size(), dead.data());
-	al.alGetError();
+	if (running())
+		al.alGetError();
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -1365,6 +1438,12 @@ static void serviceTick()
 			} else if (p.stream->alive && p.stream->generation == p.generation && !p.stream->started) {
 				cb = (void *)p.stream->callback;
 			}
+			if (cb) {
+				// From here on the main thread revokes this callback instead of it acting on a handle taken away.
+				g.cbHandle = p.handle;
+				g.cbRevoked = false;
+				InterlockedIncrement(&g.cbStarted);
+			}
 		}
 		if (!cb)
 			continue;
@@ -1374,6 +1453,12 @@ static void serviceTick()
 			((AIL3DSAMPLECB)cb)((H3DSAMPLE)p.handle);
 		else
 			((AILSAMPLECB)cb)((HSAMPLE)p.handle);
+		{
+			ShimLock lock;
+			g.cbHandle = nullptr;
+			g.cbRevoked = false;
+			InterlockedExchange(&g.cbFinished, g.cbStarted);
+		}
 	}
 }
 
@@ -1459,8 +1544,12 @@ int AIL_quick_startup(int useDigital, int useMidi, U32 outputRate, int outputBit
 	al.alListenerfv(AL_ORIENTATION, orientation);
 
 	g.started = true;
+	EnterCriticalSection(&g.graveLock);
+	g.deferSoundDeletes = true;
+	LeaveCriticalSection(&g.graveLock);
 	g.stopEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-	g.thread = CreateThread(nullptr, 0, serviceThreadMain, nullptr, 0, nullptr);
+	g.serviceThreadId = 0;
+	g.thread = CreateThread(nullptr, 0, serviceThreadMain, nullptr, 0, &g.serviceThreadId); // runs once we unlock
 	if (g.thread)
 		SetThreadPriority(g.thread, THREAD_PRIORITY_HIGHEST); // short work every 5 ms; must not starve behind the game
 	return 1;
@@ -1494,6 +1583,7 @@ void AIL_shutdown()
 		CloseHandle(g.thread);
 		g.thread = nullptr;
 	}
+	g.serviceThreadId = 0;
 	if (g.stopEvent) {
 		CloseHandle(g.stopEvent);
 		g.stopEvent = nullptr;
@@ -1527,7 +1617,8 @@ void AIL_shutdown()
 				al.alDeleteFilters(1, &v->filter);
 		}
 		processDeadBuffers();
-		// Sounds still in the manager's cache lose their buffers (the cache frees them later).
+		// Sounds still in the manager's cache lose their buffers (the cache frees them later, deleted at once
+		// from now on).
 		EnterCriticalSection(&g.graveLock);
 		for (std::set<ShimSound *>::iterator it = g.liveSounds.begin(); it != g.liveSounds.end(); ++it) {
 			if ((*it)->bufferNative)
@@ -1537,8 +1628,18 @@ void AIL_shutdown()
 			(*it)->bufferNative = 0;
 			(*it)->buffer2D = 0;
 		}
-		g.deadBuffers.clear();
+		g.deferSoundDeletes = false;
+		std::vector<ShimSound *> late;
+		late.swap(g.deadSounds); // freed after processDeadBuffers took the list
 		LeaveCriticalSection(&g.graveLock);
+		for (size_t i = 0; i < late.size(); ++i) {
+			if (late[i]->bufferNative)
+				al.alDeleteBuffers(1, &late[i]->bufferNative);
+			if (late[i]->buffer2D)
+				al.alDeleteBuffers(1, &late[i]->buffer2D);
+			late[i]->magic = 0;
+			delete late[i];
+		}
 		al.alGetError();
 		al.alcMakeContextCurrent(nullptr);
 		al.alcDestroyContext(g.context);
@@ -1714,6 +1815,8 @@ void AIL_set_3D_position(H3DPOBJECT obj, F32 x, F32 y, F32 z)
 	if (obj->isListener) {
 		al.alListener3f(AL_POSITION, x, y, z);
 	} else {
+		if (droppedForRevokedCallback(obj))
+			return;
 		Voice *v = voiceOf3D(obj);
 		al.alSource3f(v->source, AL_POSITION, x, y, z);
 	}
@@ -1761,6 +1864,9 @@ void AIL_release_sample_handle(HSAMPLE s)
 	if (!v)
 		return;
 	ShimLock lock;
+	revokeRunningCallback(s);
+	if (droppedForRevokedCallback(s))
+		return;
 	if (running())
 		voiceStopAndDetach(v);
 	v->callback = nullptr;
@@ -1774,6 +1880,8 @@ void AIL_init_sample(HSAMPLE s)
 	if (!v)
 		return;
 	ShimLock lock;
+	if (droppedForRevokedCallback(s))
+		return;
 	if (!running())
 		return;
 	voiceStopAndDetach(v);
@@ -1805,6 +1913,10 @@ AILSAMPLECB AIL_register_EOS_callback(HSAMPLE s, AILSAMPLECB cb)
 	if (!v)
 		return nullptr;
 	ShimLock lock;
+	if (!cb)
+		revokeRunningCallback(s);
+	if (droppedForRevokedCallback(s))
+		return nullptr;
 	AILSAMPLECB old = (AILSAMPLECB)v->callback;
 	v->callback = (void *)cb;
 	if (!cb)
@@ -1818,6 +1930,8 @@ S32 AIL_set_sample_file(HSAMPLE s, const void *fileImage, S32)
 	if (!v)
 		return 0;
 	ShimLock lock;
+	if (droppedForRevokedCallback(s))
+		return 0;
 	if (!running())
 		return 0;
 	return voiceSetFile(v, fileImage) ? 1 : 0;
@@ -1829,6 +1943,8 @@ void AIL_start_sample(HSAMPLE s)
 	if (!v)
 		return;
 	ShimLock lock;
+	if (droppedForRevokedCallback(s))
+		return;
 	if (running())
 		voiceStart(v);
 }
@@ -1839,6 +1955,8 @@ void AIL_stop_sample(HSAMPLE s)
 	if (!v)
 		return;
 	ShimLock lock;
+	if (droppedForRevokedCallback(s))
+		return;
 	if (running())
 		voicePause(v);
 }
@@ -1849,6 +1967,8 @@ void AIL_resume_sample(HSAMPLE s)
 	if (!v)
 		return;
 	ShimLock lock;
+	if (droppedForRevokedCallback(s))
+		return;
 	if (running())
 		voiceResume(v);
 }
@@ -1859,6 +1979,8 @@ void AIL_set_sample_volume_pan(HSAMPLE s, F32 volume, F32 pan)
 	if (!v)
 		return;
 	ShimLock lock;
+	if (droppedForRevokedCallback(s))
+		return;
 	v->volume = volume;
 	v->pan = pan;
 	if (running())
@@ -1890,6 +2012,8 @@ void AIL_set_sample_playback_rate(HSAMPLE s, S32 rate)
 	if (!v)
 		return;
 	ShimLock lock;
+	if (droppedForRevokedCallback(s))
+		return;
 	v->rate = rate;
 	if (running())
 		applyPitch(v);
@@ -1945,6 +2069,9 @@ void AIL_release_3D_sample_handle(H3DSAMPLE s)
 	if (!v)
 		return;
 	ShimLock lock;
+	revokeRunningCallback(s);
+	if (droppedForRevokedCallback(s))
+		return;
 	if (running())
 		voiceStopAndDetach(v);
 	v->callback = nullptr;
@@ -1971,6 +2098,10 @@ AIL3DSAMPLECB AIL_register_3D_EOS_callback(H3DSAMPLE s, AIL3DSAMPLECB cb)
 	if (!v)
 		return nullptr;
 	ShimLock lock;
+	if (!cb)
+		revokeRunningCallback(s);
+	if (droppedForRevokedCallback(s))
+		return nullptr;
 	AIL3DSAMPLECB old = (AIL3DSAMPLECB)v->callback;
 	v->callback = (void *)cb;
 	if (!cb)
@@ -1984,6 +2115,8 @@ S32 AIL_set_3D_sample_file(H3DSAMPLE s, const void *fileImage)
 	if (!v)
 		return 0;
 	ShimLock lock;
+	if (droppedForRevokedCallback(s))
+		return 0;
 	if (!running())
 		return 0;
 	return voiceSetFile(v, fileImage) ? 1 : 0;
@@ -1995,6 +2128,8 @@ void AIL_start_3D_sample(H3DSAMPLE s)
 	if (!v)
 		return;
 	ShimLock lock;
+	if (droppedForRevokedCallback(s))
+		return;
 	if (running())
 		voiceStart(v);
 }
@@ -2005,6 +2140,8 @@ void AIL_stop_3D_sample(H3DSAMPLE s)
 	if (!v)
 		return;
 	ShimLock lock;
+	if (droppedForRevokedCallback(s))
+		return;
 	if (running())
 		voicePause(v);
 }
@@ -2015,6 +2152,8 @@ void AIL_resume_3D_sample(H3DSAMPLE s)
 	if (!v)
 		return;
 	ShimLock lock;
+	if (droppedForRevokedCallback(s))
+		return;
 	if (running())
 		voiceResume(v);
 }
@@ -2025,6 +2164,8 @@ void AIL_set_3D_sample_volume(H3DSAMPLE s, F32 volume)
 	if (!v)
 		return;
 	ShimLock lock;
+	if (droppedForRevokedCallback(s))
+		return;
 	v->volume = volume;
 	if (running())
 		applyGain(v);
@@ -2045,6 +2186,8 @@ void AIL_set_3D_sample_playback_rate(H3DSAMPLE s, S32 rate)
 	if (!v)
 		return;
 	ShimLock lock;
+	if (droppedForRevokedCallback(s))
+		return;
 	v->rate = rate;
 	if (running())
 		applyPitch(v);
@@ -2056,6 +2199,8 @@ void AIL_set_3D_sample_distances(H3DSAMPLE s, F32 maxDist, F32 minDist)
 	if (!v)
 		return;
 	ShimLock lock;
+	if (droppedForRevokedCallback(s))
+		return;
 	v->maxDist = maxDist;
 	v->minDist = minDist;
 }
@@ -2066,6 +2211,8 @@ void AIL_set_3D_sample_occlusion(H3DSAMPLE s, F32 occlusion)
 	if (!v)
 		return;
 	ShimLock lock;
+	if (droppedForRevokedCallback(s))
+		return;
 	v->occlusion = occlusion;
 	if (running())
 		applyOcclusion(v);
@@ -2132,6 +2279,9 @@ void AIL_close_stream(HSTREAM s)
 	if (!s)
 		return;
 	ShimLock lock;
+	revokeRunningCallback(s);
+	if (droppedForRevokedCallback(s))
+		return;
 	std::vector<ShimStream *>::iterator it = std::find(g.streams.begin(), g.streams.end(), s);
 	if (it == g.streams.end())
 		return;
@@ -2155,6 +2305,8 @@ void AIL_start_stream(HSTREAM s)
 	if (!s)
 		return;
 	ShimLock lock;
+	if (droppedForRevokedCallback(s))
+		return;
 	if (!s->alive || !running())
 		return;
 	++s->generation;
@@ -2198,6 +2350,8 @@ void AIL_pause_stream(HSTREAM s, S32 onOff)
 	if (!s)
 		return;
 	ShimLock lock;
+	if (droppedForRevokedCallback(s))
+		return;
 	if (!s->alive || !s->started || !running())
 		return;
 	if (onOff) {
@@ -2224,6 +2378,10 @@ AILSTREAMCB AIL_register_stream_callback(HSTREAM s, AILSTREAMCB cb)
 	if (!s)
 		return nullptr;
 	ShimLock lock;
+	if (!cb)
+		revokeRunningCallback(s);
+	if (droppedForRevokedCallback(s))
+		return nullptr;
 	AILSTREAMCB old = s->callback;
 	s->callback = cb;
 	if (!cb)
@@ -2236,6 +2394,8 @@ void AIL_set_stream_volume_pan(HSTREAM s, F32 volume, F32 pan)
 	if (!s)
 		return;
 	ShimLock lock;
+	if (droppedForRevokedCallback(s))
+		return;
 	s->volume = volume;
 	s->pan = pan;
 	if (running())
@@ -2256,6 +2416,8 @@ void AIL_set_stream_loop_count(HSTREAM s, S32 count)
 	if (!s)
 		return;
 	ShimLock lock;
+	if (droppedForRevokedCallback(s))
+		return;
 	s->loopCount = count;
 	s->decodeLoops = count;
 }
