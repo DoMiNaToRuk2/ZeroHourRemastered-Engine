@@ -33,5 +33,11 @@
         "default-features": false,
         "features": [ "backend", "transport" ]
       }
-    ]
+    ],
+    "features": {
+      "openal": {
+        "description": "0 Hour Remastered: OpenAL Soft audio back end (RTS_BUILD_OPTION_OPENAL)",
+        "dependencies": [ "openal-soft" ]
+      }
+    }
   }

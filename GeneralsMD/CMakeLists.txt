@@ -52,6 +52,10 @@ if(RTS_INSTALL_PREFIX_ZEROHOUR)
         set(DISCORD_RPC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Code/GameEngine/Source/GameNetwork/GeneralsOnline/Vendor/DiscordRPC")
         install(FILES "${DISCORD_RPC_DIR}/discord-rpc.dll" DESTINATION "${RTS_INSTALL_PREFIX_ZEROHOUR}")
         install(FILES "${DISCORD_RPC_DIR}/LICENSE.txt" DESTINATION "${RTS_INSTALL_PREFIX_ZEROHOUR}" RENAME discord-rpc-LICENSE.txt)
+        # 0 Hour Remastered (Phase 5 chunk 3): OpenAL Soft's DLL (LGPL, see THIRD_PARTY.md) with the OpenAL back end.
+        if(RTS_BUILD_OPTION_OPENAL AND EXISTS "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/bin/OpenAL32.dll")
+            install(FILES "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/bin/OpenAL32.dll" DESTINATION "${RTS_INSTALL_PREFIX_ZEROHOUR}")
+        endif()
     endif()
 
     if(TARGET z_worldbuilder)

@@ -249,3 +249,22 @@ if(RTS_BUILD_OPTION_FFMPEG)
         target_compile_definitions(corei_gameenginedevice_public INTERFACE RTS_HAS_FFMPEG)
     endif()
 endif()
+
+# 0 Hour Remastered (Phase 5 chunk 3): the OpenAL Soft audio back end (Miles stays the default; Options.ini
+# "RemasterAudio = OpenAL" picks this one). OpenAL32.dll is loaded at run time, so only its headers are needed here.
+if(RTS_BUILD_OPTION_OPENAL)
+    find_path(OPENAL_SOFT_INCLUDE_DIR NAMES AL/alext.h PATH_SUFFIXES include REQUIRED)
+    target_sources(corei_gameenginedevice_private INTERFACE
+        Include/OpenALAudioDevice/AudioFileFormat.h
+        Include/OpenALAudioDevice/OpenALAudioManager.h
+        Include/OpenALAudioDevice/OpenALMilesShim.h
+        Source/OpenALAudioDevice/AudioFileFormat.cpp
+        Source/OpenALAudioDevice/OpenALAudioManager.cpp
+        Source/OpenALAudioDevice/OpenALMilesShim.cpp
+    )
+    target_include_directories(corei_gameenginedevice_private INTERFACE ${OPENAL_SOFT_INCLUDE_DIR})
+    target_compile_definitions(corei_gameenginedevice_public INTERFACE RTS_HAS_OPENAL)
+    if(NOT RTS_BUILD_OPTION_FFMPEG)
+        message(WARNING "RTS_BUILD_OPTION_OPENAL without RTS_BUILD_OPTION_FFMPEG: MP3 music and speech play as silence (of the right length).")
+    endif()
+endif()

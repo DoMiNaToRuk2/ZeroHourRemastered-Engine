@@ -13,6 +13,10 @@ set_property(CACHE RTS_BUILD_OPTION_PGO PROPERTY STRINGS OFF GENERATE USE)
 set(RTS_PGO_FILE "${CMAKE_BINARY_DIR}/genzh.pgd" CACHE FILEPATH "MSVC PGO database path.")
 option(RTS_BUILD_OPTION_VC6_FULL_DEBUG "Build VC6 with full debug info." OFF)
 option(RTS_BUILD_OPTION_FFMPEG "Enable FFmpeg support" OFF)
+# 0 Hour Remastered (Phase 5 chunk 3): the OpenAL Soft audio back end, built in but only used when Options.ini has
+# "RemasterAudio = OpenAL" (Miles stays the default). Needs the vcpkg feature "openal" (the root CMakeLists adds it);
+# MP3 music and speech need RTS_BUILD_OPTION_FFMPEG too. OFF, so the shipped build is unchanged.
+option(RTS_BUILD_OPTION_OPENAL "0 Hour Remastered: OpenAL Soft audio back end (chosen in Options.ini)" OFF)
 
 # 0 Hour Remastered options (client/platform only - never gameplay).
 # PORTABLE: data next to the exe (Zero Hour) + ZH_Generals subfolder (Generals base data), user data in
@@ -91,6 +95,7 @@ elseif(MSVC AND NOT "${RTS_BUILD_OPTION_PGO}" STREQUAL "OFF" AND NOT IS_VS6_BUIL
 endif()
 add_feature_info(Vc6FullDebug RTS_BUILD_OPTION_VC6_FULL_DEBUG "Building VC6 with full debug info")
 add_feature_info(FFmpegSupport RTS_BUILD_OPTION_FFMPEG "Building with FFmpeg support")
+add_feature_info(OpenALSupport RTS_BUILD_OPTION_OPENAL "Building with the OpenAL Soft audio back end")
 
 set(RTS_BUILD_OUTPUT_SUFFIX "" CACHE STRING "Suffix appended to output names of installable targets")
 

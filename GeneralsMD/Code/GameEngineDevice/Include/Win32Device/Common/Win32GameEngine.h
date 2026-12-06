@@ -37,6 +37,9 @@
 #include "GameLogic/GameLogic.h"
 #include "GameNetwork/NetworkInterface.h"
 #include "MilesAudioDevice/MilesAudioManager.h"
+#ifdef RTS_HAS_OPENAL
+#include "OpenALAudioDevice/OpenALAudioManager.h"
+#endif
 #include "Win32Device/Common/Win32BIGFileSystem.h"
 #include "Win32Device/Common/Win32LocalFileSystem.h"
 #include "W3DDevice/Common/W3DModuleFactory.h"
@@ -111,6 +114,12 @@ inline Radar *Win32GameEngine::createRadar(Bool dummy)
 inline WebBrowser *Win32GameEngine::createWebBrowser() { return NEW CComObject<W3DWebBrowser>; }
 inline AudioManager *Win32GameEngine::createAudioManager(Bool dummy)
 {
+#ifdef RTS_HAS_OPENAL
+	// 0 Hour Remastered (Phase 5 chunk 3): OpenAL Soft back end, only when Options.ini asks for it ("RemasterAudio = OpenAL")
+	// and OpenAL32.dll loads; Miles otherwise.
+	if (AudioManager *openAL = OpenALAudio::createOpenALAudioManagerIfSelected(dummy))
+		return openAL;
+#endif
 	if (dummy)
 		return NEW MilesAudioManagerDummy;
 	return NEW MilesAudioManager;

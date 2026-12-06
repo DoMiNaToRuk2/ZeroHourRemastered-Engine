@@ -129,6 +129,18 @@ if(WIN32)
 			"$<TARGET_FILE_DIR:z_generals>/discord-rpc-LICENSE.txt"
 	)
 
+	# 0 Hour Remastered (Phase 5 chunk 3): OpenAL Soft (LGPL) stays a separate DLL next to the game, loaded at run time.
+	if(RTS_BUILD_OPTION_OPENAL)
+		find_file(OPENAL_SOFT_DLL NAMES OpenAL32.dll PATHS "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/bin" NO_DEFAULT_PATH)
+		if(OPENAL_SOFT_DLL)
+			add_custom_command(TARGET z_generals POST_BUILD
+				COMMAND ${CMAKE_COMMAND} -E copy_if_different "${OPENAL_SOFT_DLL}" "$<TARGET_FILE_DIR:z_generals>/OpenAL32.dll"
+			)
+		else()
+			message(WARNING "RTS_BUILD_OPTION_OPENAL: OpenAL32.dll not found in vcpkg's bin folder; the game will fall back to Miles.")
+		endif()
+	endif()
+
 	if(EXISTS "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/tools/sentry-native/crashpad_handler.exe")
 		# sentry's crashpad backend is an out-of-process watcher: it needs its
 		# own executable next to the game, at the default handler path sentry
