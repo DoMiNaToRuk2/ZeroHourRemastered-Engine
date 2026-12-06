@@ -55,20 +55,29 @@ Files: `Core/GameEngineDevice/Source/VideoDevice/FFmpeg/FFmpegFile.cpp`, `FFmpeg
   key keeps Bink. Read once when the game client is created (`FFmpegVideoPlayer::createSelectedPlayer`). Phase 8's
   launcher is the place to turn it on.
 - 64-bit: FFmpeg always (no 64-bit Bink); if the FFmpeg DLLs are not LGPL builds, no movies play (`NullVideoPlayer`).
-- The FFmpeg DLLs are normal (not delay-loaded) imports. A 32-bit exe built with the option needs them next to it to
-  start at all, even when it plays movies through Bink. The normal 32-bit build (option OFF) does not import them.
+- The FFmpeg DLLs are delay-loaded (`/DELAYLOAD`, `Core/GameEngineDevice/CMakeLists.txt`, since 2026-12-07). The first
+  FFmpeg call is `FFmpegVideoPlayer::librariesAreLGPL`, made only when FFmpeg is picked; it catches a missing DLL or a
+  missing export (another FFmpeg version) and answers "no FFmpeg", so the 32-bit exe keeps Bink and the 64-bit exe plays
+  no movies instead of failing to start. The normal 32-bit build (option OFF) does not import them at all.
+- Any other FFmpeg user in the same exe must ask `FFmpegVideoPlayer::librariesAreLGPL()` before its first FFmpeg call
+  (merge note for `media-audio`: the OpenAL shim's MP3 decoder calls libavcodec directly under `RTS_HAS_FFMPEG`; with
+  delay-loading it must check this first and fall back to its "no FFmpeg" path, or a missing DLL crashes there).
 
 ## 3. Licence: LGPL DLLs only
 
 - `vcpkg.json` feature `ffmpeg` asks for `ffmpeg` with `default-features: false` and only `avcodec`, `avformat`,
   `swresample`, `swscale` (plus `avutil`, always built). No `gpl`, `nonfree` (and no `avdevice`/`avfilter`, which are not
   needed).
-- DLLs: the x64 triplet (`triplets/x64-windows-static-md.cmake`) already links `ffmpeg` dynamically. For the 32-bit test
-  build a new triplet `triplets/x86-windows-static-md-ffmpeg.cmake` (= the normal 32-bit triplet + `ffmpeg` dynamic) is used
-  by the new preset `win32-vcpkg-ffmpeg`, so the normal 32-bit build's libraries keep their vcpkg hashes and are never
-  rebuilt. **Note:** `tools\build-go.bat` copies the root `tools\triplets` over vcpkg's overlay folder; a 32-bit FFmpeg
-  build through that script needs `x86-windows-static-md-ffmpeg.cmake` copied into `tools\triplets` too (root repo, not
-  done here). The preset alone works with `cmake --preset win32-vcpkg-ffmpeg` (it uses the repo's `triplets` folder).
+- DLLs: for the 32-bit test build a new triplet `triplets/x86-windows-static-md-ffmpeg.cmake` (= the normal 32-bit
+  triplet + `ffmpeg` dynamic) is used by the new preset `win32-vcpkg-ffmpeg`, so the normal 32-bit build's libraries keep
+  their vcpkg hashes and are never rebuilt (the variant builds its own copies once). The x64 triplet lives on branch `x64`
+  and must link `ffmpeg` dynamically too.
+- Build it with `tools\build-ffmpeg-variant.bat configure|build <work dir>` (this branch): it uses the root
+  `tools\triplets` base triplet (deps with MSVC 14.51, as `build-go.bat`) plus the FFmpeg triplet, the variant's own
+  `VCPKG_INSTALLED_DIR` in `<work dir>\installed` (no spaces: FFmpeg's build cannot handle them) and the build folder
+  `build\win32-vcpkg-ffmpeg` of the worktree. A POST_BUILD step copies the five FFmpeg DLLs and `FFmpeg-LICENSE.txt`
+  next to the exe; `cmake --install` puts them in the preset's install folder inside the build tree. `tools\build-go.bat`
+  (the shipped build) is untouched and keeps FFmpeg off.
 - Configure-time check (`cmake/ffmpeg-lgpl.cmake`): stops if vcpkg's status shows the `gpl` or `nonfree` feature for the
   triplet, or if no `avcodec-*.dll` exists (static FFmpeg).
 - Run-time check (`FFmpegVideoPlayer::librariesAreLGPL`): every loaded library's `*_license()` must start with "LGPL";
@@ -121,34 +130,48 @@ small stand-ins for the engine headers, and drives them with the game's own call
 ## 5. For chunk 3 (OpenAL Soft)
 
 `FFmpegMovieAudio_SetFactory(factory)` lets the OpenAL manager supply the movie sound output (a `MovieAudioOutput`: open
-rate/channels, queue float samples, frames pending, flush, gain, service). Its `getHandleForBink` should keep reserving one
-2D voice and return non-null while movie sound is allowed (as Miles does), and `releaseHandleForBink` should free it.
-Without a factory, XAudio2 is used, which works with either audio manager.
+rate/channels, queue float samples, frames pending, flush, gain, service). Without a factory, XAudio2 is used, which
+works with either audio manager.
 
-## 6. Tests that need the game (not run here: the game belongs to the other workflow)
+Checked on `media-audio` (e89f6438a): `OpenALAudioManager::getHandleForBink` reserves one 2D voice exactly as Miles does
+and returns the shim's own DirectSound object (`AIL_get_DirectSound_info`), so it is non-null whenever movie sound is
+allowed and FFmpeg movies keep their sound on x64 with no change there. Merge note: see section 2 (the shim's MP3
+decoder must call `FFmpegVideoPlayer::librariesAreLGPL()` before its first FFmpeg call).
 
-Build `win32-vcpkg-ffmpeg`, set `RemasterVideo = FFmpeg`, unless noted.
+Alt-tab: on focus loss `WinMain` calls `TheAudio->muteAudio`, which sets the speech volume to 0; the Miles manager then
+calls `TheVideoPlayer->setVolume(0)`, so FFmpeg movies drop to the same 1 % gain Bink movies get. Same code path for both
+players; only the level itself is checked in the game (test 7).
 
-1. **Intro**: EA logo and sizzle play to the end with sound, in step; ESC skips; the game continues to the shell map.
-   Repeat at 640x480 (the `*640` movies).
-2. **Campaign load screens**: start USA 1, China 1, GLA 1 (and one more of each, especially China 5, GLA 3, GLA 4, USA 3,
-   USA 5, whose old count was wrong): the briefing movie plays to its end with sound and the map loads. No hang. The
-   briefing voice (Miles) still plays.
-3. **Generals Challenge load screen**: portraits (15 and 30 fps ones), `VS_small` and the background stop on their last
-   frame and the screen finishes.
-4. **Min-spec path**: force `TheGameLODManager->didMemPass()` false (debug) and check the challenge load screen shows
-   the last movie frame and continues.
-5. **Score screen** movie after a campaign mission that has one: plays and ends.
-6. **In-game script movies** (`InGameUI::playMovie` / cameo), if a mission uses them: play once and close.
-7. **Picture**: native captures of the same frames with Bink and with FFmpeg (EA logo frame 48, `MD_China01_0` frame 769,
-   a portrait) and the per-pixel difference. Decides `kMovieSourceFullRange` in `FFmpegVideoPlayer.cpp` (limited range
-   now) and checks the user's movie-frame tolerance. Also the 16-bit buffer path (forced R5G6B5).
-8. **Sound**: loopback recording of a briefing with Bink and with FFmpeg: level (Bink's volume 32768 = gain 1 assumed
-   linear), left/right, sync with the lips, nothing cut at the end that Bink kept.
-9. **Speech slider** during a briefing: movie volume follows live; at 0 the movie is nearly silent as with Bink.
-10. **Sound off** (`-noaudio` or audio disabled in options): movies play silently, no error.
-11. **Alt-tab / minimise** during a long movie: picture and sound continue or resume in step (Bink's sound may mute when
-    unfocused; compare).
-12. **CRC**: autotest 10/10 and a GO replay with `RemasterVideo = FFmpeg`, CRCs identical to the Bink build.
-13. **x64** (after chunk 1): every movie above on the 64-bit exe.
-14. **Debug build** with FFmpeg ON compiles and runs (debug logging uses `av_get_pix_fmt_name`, now included).
+## 6. Tests that need the game (game track only)
+
+Everything else is checked without the game: the build, the delay-load and missing-DLL fallback (harness `select` from
+a folder without the DLLs), frame counts, frame order, loops, goto, pacing, stalls, buffer formats, volume formula and
+sound-off behaviour on all 70 movies (harness, section 4). The shipped build has FFmpeg off and does not compile any of
+this code, so it needs no test of its own beyond `check-frozen`.
+
+Set-up: `tools\build-ffmpeg-variant.bat build <work dir>` gives `build\win32-vcpkg-ffmpeg\GeneralsMD\Release\0HourRemastered.exe`
+with `avcodec-*.dll`, `avformat-*.dll`, `avutil-*.dll`, `swresample-*.dll`, `swscale-*.dll` and `FFmpeg-LICENSE.txt`
+next to it. Copy all of them into GameData under a test name (for example `0HourRemastered_ffv.exe`; the DLL names
+must stay as they are), add `RemasterVideo = FFmpeg` to the test Options.ini, and remove the copies afterwards. The
+shipped `0HourRemastered.exe` does not load these DLLs.
+
+1. **Start-up and choice** (one launch each, to the main menu): (a) the test exe with the key but WITHOUT the DLLs next
+   to it starts and plays the intro through Bink; (b) with the DLLs and no key: Bink; (c) with the DLLs and the key:
+   FFmpeg. Which player runs shows in the loaded modules: `tasklist /m avcodec*` lists the test exe only in (c).
+2. **Intro**: EA logo and sizzle play to the end with sound in step; ESC skips; the shell map comes up.
+3. **Campaign load screens**: USA 1 and GLA 4 (GLA 4's old frame count was one short): the briefing plays to its end
+   with sound and the map loads, no hang; the Miles briefing voice still plays.
+4. **Generals Challenge load screen** (portraits at 15 and 30 fps, `VS_small`, the background): stops on the last frame
+   and the screen finishes. Also the **score screen** movie after one campaign mission that has one.
+5. **Picture A/B**: the same frames with Bink and with FFmpeg (EA logo frame 48, `MD_China01_0` frame 769, one
+   portrait), per-pixel difference. Decides `kMovieSourceFullRange` in `FFmpegVideoPlayer.cpp` (limited range now).
+6. **Sound A/B**: loopback recording of one briefing with Bink and with FFmpeg: level (Bink's 32768 = gain 1 assumed
+   linear), left/right, lip sync, nothing cut at the end.
+7. **Speech slider and alt-tab** during a briefing: the movie volume follows the slider live; alt-tab makes it as quiet
+   as Bink does and it comes back on return; `-noaudio`: movies play silently.
+8. **One logic check** (policy: the change touches files outside the renderer): autotest once with the test exe and
+   `RemasterVideo = FFmpeg`, CRCs identical to the shipped exe. Video cannot reach game logic, so once is enough.
+
+Not needed on this PC (kept for reference): the 16-bit video buffer path (only used when `didMemPass()` fails or on a
+GeForce2, `W3DDisplay.cpp:3235`; the harness checks its channel order), the min-spec `frameGoto` path (harness `goto`),
+in-game script movies (same stream calls as the window videos), x64 (the `x64` track's own tests).
