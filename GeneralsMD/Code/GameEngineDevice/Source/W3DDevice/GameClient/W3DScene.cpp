@@ -708,8 +708,11 @@ void RTS3DScene::remasterConsiderShadowCaster(RenderObjClass *robj, CameraClass 
 {
 	if (m_remasterNumShadowCasters >= REMASTER_MAX_SHADOW_CASTERS)
 		return;
+	// W5/F5 chunk 4 verification: models only (meshes and their LOD containers). Lines, lasers, particle buffers, spheres, rings and
+	// other effects are translucent and never cast, and they defer their draws (the sorting renderer, the static sort lists) past
+	// the cast-only batch, so drawing them again here would draw them a second time into the picture.
 	const int classId = robj->Class_ID();
-	if (classId == RenderObjClass::CLASSID_IMAGE3D || classId == RenderObjClass::CLASSID_TILEMAP)
+	if (classId != RenderObjClass::CLASSID_MESH && classId != RenderObjClass::CLASSID_HLOD && classId != RenderObjClass::CLASSID_DISTLOD)
 		return;
 	const DrawableInfo *drawInfo = (const DrawableInfo *)robj->Get_User_Data();
 	Drawable *draw = drawInfo ? drawInfo->m_drawable : nullptr;
