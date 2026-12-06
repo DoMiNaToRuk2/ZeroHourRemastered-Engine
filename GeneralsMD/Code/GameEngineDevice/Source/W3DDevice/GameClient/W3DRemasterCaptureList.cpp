@@ -104,6 +104,12 @@ struct HookInstaller
 };
 HookInstaller s_hookInstaller;
 
+std::string s_logText;	///< log lines not yet written (see Log)
+
+/// Adds a line to capturelist.log. The lines are written by FlushLog only after a picture is saved (or at the end), never
+/// in the update that pauses or resumes: a file write there makes that update longer than in a launch with
+/// -remasterPauseAtFrame, and the wall-clock length of an update feeds the next draw's tree sway and water steps
+/// (FramePacer::getActualLogicTimeScaleOverFpsRatio), so the first picture of a pause could differ by a level.
 void Log(const char* format, ...)
 {
 	char text[1024];
@@ -111,15 +117,21 @@ void Log(const char* format, ...)
 	va_start(args, format);
 	vsnprintf(text, sizeof(text), format, args);
 	va_end(args);
-	if (!s_dir.empty())
+	s_logText += text;
+	s_logText += "\n";
+}
+
+void FlushLog()
+{
+	if (s_dir.empty() || s_logText.empty())
+		return;
+	const std::string path = s_dir + "\\capturelist.log";
+	if (FILE* f = fopen(path.c_str(), "a"))
 	{
-		const std::string path = s_dir + "\\capturelist.log";
-		if (FILE* f = fopen(path.c_str(), "a"))
-		{
-			fprintf(f, "%s\n", text);
-			fclose(f);
-		}
+		fputs(s_logText.c_str(), f);
+		fclose(f);
 	}
+	s_logText.clear();
 }
 
 /// Creates the folder and every missing folder above it.
@@ -141,6 +153,7 @@ std::string FolderOf(const std::string& path)
 
 void WriteDone(const char* status)
 {
+	FlushLog();
 	if (s_dir.empty())
 		return;
 	const std::string path = s_dir + "\\capturelist.done";
@@ -500,6 +513,7 @@ void SaveCurrentView()
 	}
 	Log("view %s frame %u (logic %u) camera %s debug %s draws %u: %s", view.name.c_str(), view.frame, frame,
 		view.camera.empty() ? "centre" : view.camera.c_str(), view.hasDebug ? view.debug.c_str() : "-", s_draws, ok ? "saved" : "FAILED");
+	FlushLog();	// paused, right after the PNG write (the -remasterPauseAtFrame path writes its PNG at the same point)
 	s_viewSaved = true;
 }
 

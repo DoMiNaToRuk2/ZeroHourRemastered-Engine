@@ -39,6 +39,12 @@
 // see the same world. Before a later frame the animations' time state, the camera and the terrain window are put back as
 // they were at the pause, <release> draws are made at the original camera and the game resumes. After the last view the
 // game stays paused and writes <folder>\capturelist.done; the runner ends it. <folder>\capturelist.log lists each picture.
+//
+// Validated (2026-12-06, docs\DX11_DESIGN.md section 0.75): the FIRST view of every pause, also after earlier pauses of the
+// same launch, is identical (0 px) to a -remasterPauseAtFrame launch. A FURTHER view of the same pause is not: the update
+// after the pause is the only non-halted draw (tree sway, water and the W3D clock step there, at the first view's camera),
+// and the shadow map keeps state from the earlier view, so tools\capture-multi.ps1 gives every view of a frame its own
+// launch and chains only one view per frame.
 
 #pragma once
 
