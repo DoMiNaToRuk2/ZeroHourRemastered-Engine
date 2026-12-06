@@ -43,6 +43,15 @@
 // (hills, cliffs, bridges); the length scales the sun's horizontal distance about the ground under the screen's centre; the
 // physical model darkens by the light the sun no longer adds (from the frame's ambient and diffuse); SetShadowCasterMode marks
 // draws that do not cast (infantry that keep their decal) and draws that only cast (objects just off screen).
+//
+// W5/F5 chunk 5 (version 15, docs\DX11_DESIGN.md section 0.73): SetShadowLights gives the frame's dynamic point lights (fires,
+// explosions); the receivers take away only the sun's share of a pixel's light, so ground lit by a fire is not darkened. The
+// physical model darkens by one luminance in the hue of the map's shadow colour, gives the faces turned away from the sun the
+// classic volumes' darkening and darkens at least kMinPhysicalDarkening on dim maps; lit faces are never changed.
+//
+// W5/F5 chunk 5 gates (section 0.74): the light additive OPAQUE draws add (glows, burning decals) is kept unshadowed (the mask,
+// ShadowMaskAfterDraw), additive draws never cast, the physical model takes the sun's light from the game's own sun (the length
+// moves the shadows only), and a sun that is not a finite number or lies too close to the horizon is refused.
 
 #include "d3d8on11_device.h"
 #include "d3d8on11_trace.h"
@@ -88,6 +97,8 @@ const double kPcfRadiusWorld = 1.5;	///< filter 1 (pcf): the fixed radius in wor
 const double kMinRadiusTexels = 0.5;	///< the smallest filter radius in map texels (with the bilinear comparison: an anti-aliased edge about 2 texels wide)
 const double kDirectionalSunDistance = 1.0e6;	///< a sun given only by its direction (sunPosition all 0) sits this far from the origin
 const double kFitReceiverHeight = 60.0;	///< the stable fit covers receivers up to this far above the terrain under the view
+const double kMinPhysicalDarkening = 0.25;	///< W5/F5 chunk 5: the physical model darkens a fully shadowed surface by at least this
+                                         	///< luminance fraction (dim and moonlit maps, where the sun adds little), scaled by the sun's share
 const double kFitStep = 64.0;	///< the light box's size is a multiple of this (world units on the ground plane), with hysteresis
 const float kEdgeStep = 0.005f;	///< MSAA: a pixel whose sample depths differ by more than this fraction of the view distance is shaded per sample
 
@@ -116,7 +127,18 @@ struct ApplyConstants
 	float phys[4];	// W5/F5 chunk 4: xyz the terrain's shadowed / lit ratio (flat ground), w 1 = the physical model
 	float ambient[4];	// xyz the ambient light, w the darkness (physical model)
 	float diffuse[4];	// xyz the sun's diffuse light
+	float tint[4];	// W5/F5 chunk 5: xyz 1 - the map's shadow colour, w its luminance
+	float extra[4];	// W5/F5 chunk 5: x the dynamic lights' count, y the physical model's minimum darkening, z the flat ground's N.L
+	float lightA[REMASTER_SHADOW_MAX_LIGHTS][4];	// xyz position, w inner range
+	float lightB[REMASTER_SHADOW_MAX_LIGHTS][4];	// xyz diffuse, w outer range
+	float lightC[REMASTER_SHADOW_MAX_LIGHTS][4];	// xyz ambient
+	float realSun[4];	// W5/F5 chunk 5 gates: xyz towards the game's sun without the length (the physical model's N.L), w 1 = t6 / t7 hold the mask
 };
+
+bool Finite(float v)
+{
+	return v == v && v > -1.0e30f && v < 1.0e30f;
+}
 
 void Mul(const double a[16], const double b[16], double out[16])
 {
@@ -279,6 +301,10 @@ BOOL NativeDevice8::SetShadowFrame(const RemasterShadowFrame* frame)
 		why = "a render scale (not supported yet)";
 	else if (!(frame->sunDirection[2] > 0.0f) || !(frame->groundMaxZ >= frame->groundMinZ))
 		why = "the sun is below the horizon or the height range is empty";
+	else if (!Finite(frame->sunDirection[0]) || !Finite(frame->sunDirection[1]) || !Finite(frame->sunDirection[2]) || !Finite(frame->sunPosition[0])
+		|| !Finite(frame->sunPosition[1]) || !Finite(frame->sunPosition[2]) || !Finite(frame->groundMinZ) || !Finite(frame->groundMaxZ)
+		|| !Finite(frame->casterHeight))
+		why = "a sun or height that is not a finite number";	// W5/F5 chunk 5 gates
 	if (why)
 	{
 		++m_shadowRefused;
@@ -433,6 +459,15 @@ BOOL NativeDevice8::SetShadowFrame(const RemasterShadowFrame* frame)
 				sunPoint.x, sunPoint.y, sunPoint.z, zHi);
 			sunPoint = { sun.x * kDirectionalSunDistance, sun.y * kDirectionalSunDistance, sun.z * kDirectionalSunDistance };
 		}
+		if (!(sunPoint.z > zHi + 50.0))
+		{
+			// W5/F5 chunk 5 gates: a sun only just above the horizon (far along its direction still not above the casters' top)
+			// would divide by about 0 below
+			++m_shadowRefused;
+			LogOnce("shadow.frame.sunflat", "SetShadowFrame: the sun is too close to the horizon (sun point z %g, casters' top %g; present %llu); the classic "
+				"shadows stay", sunPoint.z, zHi, m_presents);
+			return FALSE;
+		}
 		const double zRef = zLo;
 		const double planeDist = sunPoint.z - zRef;
 		double qx0 = 1e30, qx1 = -1e30, qy0 = 1e30, qy1 = -1e30;
@@ -508,7 +543,12 @@ BOOL NativeDevice8::SetShadowFrame(const RemasterShadowFrame* frame)
 	// W5/F5 chunk 4: the physical model. A shadowed pixel keeps the light the sun does not add: on flat ground (the terrain)
 	// A / (A + D sin(elevation)) per channel; objects use their own N.L in the shader
 	m_shadowPhysical[3] = m_shadowSettings.model == 1 ? 1.0f : 0.0f;
-	const double sinE = sun.z;	// the sun's elevation over the ground under the screen's centre (with the length applied)
+	// W5/F5 chunk 5 gates: the light the sun adds comes from the game's own sun (the length moves the shadows, not the light)
+	const V3 realSun = Normalised({ frame->sunDirection[0], frame->sunDirection[1], frame->sunDirection[2] });
+	m_shadowRealSun[0] = (float)realSun.x;
+	m_shadowRealSun[1] = (float)realSun.y;
+	m_shadowRealSun[2] = (float)realSun.z;
+	const double sinE = realSun.z;	// the sun's elevation over the ground under the screen's centre (without the length)
 	for (int c = 0; c < 3; ++c)
 	{
 		const int shift = 16 - 8 * c;
@@ -528,6 +568,16 @@ BOOL NativeDevice8::SetShadowFrame(const RemasterShadowFrame* frame)
 	m_shadowCasterKey = ~0ull;
 
 	m_context->ClearDepthStencilView(m_shadowDSV, D3D11_CLEAR_DEPTH, 1.0f, 0);
+	m_shadowLightCount = 0;	// W5/F5 chunk 5: SetShadowLights gives this frame's
+	m_shadowTint[3] = 0.0f;
+	for (int c = 0; c < 3; ++c)
+	{
+		const float col = frame->shadowColor[c] < 0.0f ? 0.0f : frame->shadowColor[c] > 1.0f ? 1.0f : frame->shadowColor[c];
+		m_shadowTint[c] = 1.0f - col;
+	}
+	m_shadowTint[3] = 0.2126f * m_shadowTint[0] + 0.7152f * m_shadowTint[1] + 0.0722f * m_shadowTint[2];
+	m_shadowSinElevation = (float)(sinE > 0.0 ? sinE : 0.0);
+	m_shadowMaskUsed = false;	// W5/F5 chunk 5 gates: cleared at this frame's first additive draw
 	m_shadowArmed = true;
 	++m_shadowFrames;
 	NotePassEvent("shadow-frame");
@@ -573,6 +623,47 @@ BOOL NativeDevice8::SetShadowCasterMode(UINT mode)
 	}
 	m_shadowCasterMode = mode;
 	ShadowCasterTargetRestore();
+	return TRUE;
+}
+
+// W5/F5 chunk 5 (version 15): the armed frame's dynamic point lights. Their light is not the sun's, so the receivers take away
+// only the sun's share of a pixel's light (shaders/shadow.hlsl DynamicLight).
+BOOL NativeDevice8::SetShadowLights(const RemasterShadowLight* lights, UINT count)
+{
+	const char* why = nullptr;
+	if (!m_shadowArmed)
+		why = "no frame is armed";
+	else if (count > REMASTER_SHADOW_MAX_LIGHTS)
+		why = "more lights than REMASTER_SHADOW_MAX_LIGHTS";
+	else if (count && !lights)
+		why = "no lights given";
+	else
+	{
+		for (UINT i = 0; i < count && !why; ++i)
+		{
+			const RemasterShadowLight& l = lights[i];
+			bool ok = l.innerRange >= 0.0f && l.outerRange > l.innerRange && l.outerRange <= 100000.0f;
+			for (int k = 0; k < 3; ++k)
+				ok = ok && l.position[k] >= -1.0e6f && l.position[k] <= 1.0e6f && l.diffuse[k] >= 0.0f && l.diffuse[k] <= 8.0f && l.ambient[k] >= 0.0f
+					&& l.ambient[k] <= 8.0f;
+			if (!ok)
+				why = "a range, position or colour out of range (or NaN)";
+		}
+	}
+	if (why)
+	{
+		++m_shadowLightsRefused;
+		LogOnce("shadow.lights", "SetShadowLights: %u light(s) refused (%s); the frame keeps the lights it had", count, why);
+		return FALSE;
+	}
+	for (UINT i = 0; i < count; ++i)
+		m_shadowLights[i] = lights[i];
+	m_shadowLightCount = count;
+	if (count)
+	{
+		++m_shadowLightFrames;
+		m_shadowLightsGiven += count;
+	}
 	return TRUE;
 }
 
@@ -786,6 +877,8 @@ void NativeDevice8::ShadowCasterAfterDraw(D3DPRIMITIVETYPE type, bool indexed, U
 	const bool terrainPass = top == (int)REMASTER_PASS_TERRAIN;
 	if (!(top == (int)REMASTER_PASS_OPAQUE || (terrainPass && m_shadowTerrainCasts)))
 		return;
+	if (top == (int)REMASTER_PASS_OPAQUE && m_shadowCasterMode != 2u)
+		ShadowMaskAfterDraw(indexed, count, start, baseVertex);	// W5/F5 chunk 5 gates: the light an additive draw adds keeps it
 	if (m_shadowCasterMode == 1u)
 	{
 		++m_shadowNoCast;
@@ -808,6 +901,12 @@ void NativeDevice8::ShadowCasterAfterDraw(D3DPRIMITIVETYPE type, bool indexed, U
 	if (rs[D3DRS_ALPHABLENDENABLE] && !alphaTest)
 	{
 		++m_shadowSkipBlend;
+		return;
+	}
+	if (rs[D3DRS_ALPHABLENDENABLE] && rs[D3DRS_DESTBLEND] == D3DBLEND_ONE && rs[D3DRS_SRCBLEND] != D3DBLEND_BOTHSRCALPHA
+		&& rs[D3DRS_SRCBLEND] != D3DBLEND_BOTHINVSRCALPHA)
+	{
+		++m_shadowSkipAdditive;	// W5/F5 chunk 5 gates: an additive draw (a glow, a flame) never casts, even when alpha-tested
 		return;
 	}
 	if (m_targetDepthResource != (ID3D11Resource*)m_sceneDepth || m_targetScaled)
@@ -910,6 +1009,130 @@ void NativeDevice8::ShadowCasterAfterDraw(D3DPRIMITIVETYPE type, bool indexed, U
 		++m_shadowAlphaCasters;
 	if (tree)
 		++m_shadowTreeCasters;
+}
+
+// W5/F5 chunk 5 gates (docs\DX11_DESIGN.md section 0.74): the shadow multiplies the world drawn so far at OPAQUE's end, so the
+// light an additive draw (a glow, a burning decal, a lit window) added before it would be darkened with the surface under it. Each
+// additive OPAQUE draw is drawn again, with its own shaders and coverage, into the mask: the light it added (its source factor,
+// added up, RGB). The receivers keep that share of the pixel unshadowed (shaders/shadow.hlsl Masked). Draws that write depth keep
+// their own test as LESS_EQUAL, so the repeat passes where the draw did; the repeat writes no depth and no stencil.
+bool NativeDevice8::EnsureShadowMask()
+{
+	if (m_shadowMaskFailed || !m_sceneDepth)
+		return false;
+	D3D11_TEXTURE2D_DESC dd = {};
+	m_sceneDepth->GetDesc(&dd);
+	if (m_shadowMask && (m_shadowMaskWidth != dd.Width || m_shadowMaskHeight != dd.Height || m_shadowMaskSamples != dd.SampleDesc.Count))
+	{
+		SafeRelease(m_shadowMaskSRV);
+		SafeRelease(m_shadowMaskRTV);
+		SafeRelease(m_shadowMask);
+	}
+	if (m_shadowMask)
+		return true;
+	D3D11_TEXTURE2D_DESC td = {};
+	td.Width = dd.Width;
+	td.Height = dd.Height;
+	td.MipLevels = 1;
+	td.ArraySize = 1;
+	td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+	td.SampleDesc = dd.SampleDesc;
+	td.Usage = D3D11_USAGE_DEFAULT;
+	td.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+	HRESULT hr = m_device->CreateTexture2D(&td, nullptr, &m_shadowMask);
+	if (SUCCEEDED(hr))
+		hr = m_device->CreateRenderTargetView(m_shadowMask, nullptr, &m_shadowMaskRTV);
+	if (SUCCEEDED(hr))
+		hr = m_device->CreateShaderResourceView(m_shadowMask, nullptr, &m_shadowMaskSRV);
+	if (FAILED(hr))
+	{
+		LogOnce("shadow.mask", "shadow map: the additive draws' mask could not be made (hr 0x%08lX); additive draws are shadowed with the surface under them",
+			(unsigned long)hr);
+		SafeRelease(m_shadowMaskSRV);
+		SafeRelease(m_shadowMaskRTV);
+		SafeRelease(m_shadowMask);
+		m_shadowMaskFailed = true;
+		return false;
+	}
+	m_shadowMaskWidth = dd.Width;
+	m_shadowMaskHeight = dd.Height;
+	m_shadowMaskSamples = dd.SampleDesc.Count;
+	return true;
+}
+
+void NativeDevice8::ShadowMaskAfterDraw(bool indexed, UINT count, UINT start, INT baseVertex)
+{
+	const DWORD* rs = m_renderStates;
+	if (!rs[D3DRS_ALPHABLENDENABLE] || rs[D3DRS_DESTBLEND] != D3DBLEND_ONE || !(rs[D3DRS_COLORWRITEENABLE] & 0x7))
+		return;
+	const DWORD op = rs[D3DRS_BLENDOP];
+	if (op != D3DBLENDOP_ADD && op != D3DBLENDOP_MAX && (op >= D3DBLENDOP_ADD && op <= D3DBLENDOP_MAX))
+		return;	// subtract: takes light away
+	DWORD src = rs[D3DRS_SRCBLEND];
+	if (src == D3DBLEND_ZERO || src == D3DBLEND_BOTHSRCALPHA || src == D3DBLEND_BOTHINVSRCALPHA)
+		return;	// nothing added, or the BOTH factors (which replace the destination's factor: not additive)
+	if (!(src == D3DBLEND_SRCCOLOR || src == D3DBLEND_INVSRCCOLOR || src == D3DBLEND_SRCALPHA || src == D3DBLEND_INVSRCALPHA))
+		src = D3DBLEND_ONE;	// the destination's factors would read the mask: counted as ONE (the mask can only keep more light)
+	if (m_targetDepthResource != (ID3D11Resource*)m_sceneDepth || m_targetScaled || !m_targetRTV || !EnsureShadowMask())
+		return;
+	ID3D11BlendState*& bs = m_shadowMaskBlend[src & 0xF];
+	if (!bs)
+	{
+		D3D11_BLEND_DESC bd = {};
+		D3D11_RENDER_TARGET_BLEND_DESC& t = bd.RenderTarget[0];
+		t.BlendEnable = TRUE;
+		t.SrcBlend = (D3D11_BLEND)src;	// D3DBLEND 1..11 equal D3D11_BLEND ZERO..SRC_ALPHA_SAT
+		t.DestBlend = D3D11_BLEND_ONE;
+		t.BlendOp = D3D11_BLEND_OP_ADD;
+		t.SrcBlendAlpha = D3D11_BLEND_ZERO;
+		t.DestBlendAlpha = D3D11_BLEND_ONE;
+		t.BlendOpAlpha = D3D11_BLEND_OP_ADD;
+		t.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_RED | D3D11_COLOR_WRITE_ENABLE_GREEN | D3D11_COLOR_WRITE_ENABLE_BLUE;
+		if (FAILED(m_device->CreateBlendState(&bd, &bs)))
+			bs = nullptr;
+	}
+	const bool zTest = m_targetDSV != nullptr && rs[D3DRS_ZENABLE] != D3DZB_FALSE;
+	DWORD func = rs[D3DRS_ZFUNC];
+	if (!(func >= D3DCMP_NEVER && func <= D3DCMP_ALWAYS))
+		func = D3DCMP_ALWAYS;
+	if (func == D3DCMP_LESS)
+		func = D3DCMP_LESSEQUAL;
+	else if (func == D3DCMP_GREATER)
+		func = D3DCMP_GREATEREQUAL;
+	const UINT dsIndex = zTest ? (UINT)func : 0u;
+	ID3D11DepthStencilState*& ds = m_shadowMaskDepth[dsIndex];
+	if (!ds)
+	{
+		D3D11_DEPTH_STENCIL_DESC dd = {};
+		dd.DepthEnable = dsIndex ? TRUE : FALSE;
+		dd.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;
+		dd.DepthFunc = dsIndex ? (D3D11_COMPARISON_FUNC)dsIndex : D3D11_COMPARISON_ALWAYS;	// D3DCMPFUNC values equal the D3D11 ones
+		dd.StencilEnable = FALSE;
+		if (FAILED(m_device->CreateDepthStencilState(&dd, &ds)))
+			ds = nullptr;
+	}
+	if (!bs || !ds)
+	{
+		LogOnce("shadow.mask.state", "shadow map: a state of the additive draws' mask could not be made; that draw is shadowed with the surface under it");
+		return;
+	}
+	if (!m_shadowMaskUsed)
+	{
+		const float zero[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+		m_context->ClearRenderTargetView(m_shadowMaskRTV, zero);
+		m_shadowMaskUsed = true;
+	}
+	m_context->OMSetRenderTargets(1, &m_shadowMaskRTV, m_targetDSV);
+	m_context->OMSetBlendState(bs, nullptr, m_bound.sampleMask);
+	m_context->OMSetDepthStencilState(ds, 0);
+	if (indexed)
+		m_context->DrawIndexed(count, start, baseVertex);
+	else
+		m_context->Draw(count, start);
+	m_context->OMSetRenderTargets(1, &m_targetRTV, m_targetDSV);
+	m_context->OMSetBlendState(m_bound.blend, nullptr, m_bound.sampleMask);
+	m_context->OMSetDepthStencilState(m_bound.depth, m_bound.stencilRef);
+	++m_shadowMaskDraws;
 }
 
 // TERRAIN's end (only with the shadows on): the depth buffer then holds the terrain alone. The receivers compare it with
@@ -1029,6 +1252,29 @@ void NativeDevice8::ShadowApply()
 		c.diffuse[k] = m_shadowDiffuse[k];
 	}
 	c.ambient[3] = m_shadowSettings.darkness;
+	// W5/F5 chunk 5: the shadow colour's hue, the minimum darkening, the dynamic lights
+	for (int k = 0; k < 4; ++k)
+		c.tint[k] = m_shadowTint[k];
+	c.extra[0] = (float)m_shadowLightCount;
+	c.extra[1] = (float)kMinPhysicalDarkening;
+	c.extra[2] = m_shadowSinElevation;
+	for (UINT i = 0; i < m_shadowLightCount; ++i)
+	{
+		const RemasterShadowLight& l = m_shadowLights[i];
+		for (int k = 0; k < 3; ++k)
+		{
+			c.lightA[i][k] = l.position[k];
+			c.lightB[i][k] = l.diffuse[k];
+			c.lightC[i][k] = l.ambient[k];
+		}
+		c.lightA[i][3] = l.innerRange;
+		c.lightB[i][3] = l.outerRange;
+	}
+	// W5/F5 chunk 5 gates: the game's own sun (the physical model's light), the additive draws' mask
+	for (int k = 0; k < 3; ++k)
+		c.realSun[k] = m_shadowRealSun[k];
+	const bool mask = m_shadowMaskUsed && m_shadowMaskSRV != nullptr && m_shadowMaskSamples == m_sampleCount;
+	c.realSun[3] = mask ? 1.0f : 0.0f;
 	m_context->UpdateSubresource(m_shadowApplyCB, 0, nullptr, &c, 0, 0);
 
 	const bool ms = m_sampleCount > 1;
@@ -1062,9 +1308,10 @@ void NativeDevice8::ShadowApply()
 	const D3D11_VIEWPORT vp = { (float)v.X, (float)v.Y, vw, vh, 0.0f, 1.0f };
 	m_context->PSSetShader(ms ? m_shadowApplyPxMSPS : m_shadowApplyPS, nullptr, 0);
 	ID3D11ShaderResourceView* terrain = c.flags[0] > 0.5f ? m_shadowTerrainSRV : nullptr;
-	ID3D11ShaderResourceView* srvs[6] = { m_shadowSRV, ms ? m_shadowDepthSRV : nullptr, ms ? nullptr : m_shadowDepthSRV,
-		ms ? terrain : nullptr, ms ? nullptr : terrain, m_shadowMinSRV };
-	m_context->PSSetShaderResources(0, 6, srvs);
+	ID3D11ShaderResourceView* maskSRV = mask ? m_shadowMaskSRV : nullptr;
+	ID3D11ShaderResourceView* srvs[8] = { m_shadowSRV, ms ? m_shadowDepthSRV : nullptr, ms ? nullptr : m_shadowDepthSRV,
+		ms ? terrain : nullptr, ms ? nullptr : terrain, m_shadowMinSRV, ms ? maskSRV : nullptr, ms ? nullptr : maskSRV };
+	m_context->PSSetShaderResources(0, 8, srvs);
 	m_context->RSSetViewports(1, &vp);
 	m_context->OMSetBlendState(debugView ? nullptr : m_shadowMultiply, nullptr, 0xFFFFFFFF);
 	m_context->Draw(3, 0);
@@ -1075,7 +1322,8 @@ void NativeDevice8::ShadowApply()
 		m_context->Draw(3, 0);
 	}
 	ShadowGpuTimer(false);
-	m_context->PSSetShaderResources(0, 6, nulls);
+	m_context->PSSetShaderResources(0, 8, nulls);
+	m_shadowMaskUsed = false;
 	m_shadowTerrainValid = false;
 	m_context->OMSetRenderTargets(1, &m_targetRTV, m_targetDSV);
 	InvalidateBoundState();
@@ -1144,6 +1392,17 @@ void NativeDevice8::ReleaseShadowGpuTimers()
 void NativeDevice8::ReleaseShadow()
 {
 	m_shadowArmed = false;
+	m_shadowCasterTargetBound = false;	// W5/F5 chunk 5 gates (the game keeps its own caster mode; it returns it to 0 at each pass's end)
+	SafeRelease(m_shadowMaskSRV);
+	SafeRelease(m_shadowMaskRTV);
+	SafeRelease(m_shadowMask);
+	m_shadowMaskWidth = m_shadowMaskHeight = m_shadowMaskSamples = 0;
+	m_shadowMaskFailed = false;
+	m_shadowMaskUsed = false;
+	for (ID3D11BlendState*& b : m_shadowMaskBlend)
+		SafeRelease(b);
+	for (ID3D11DepthStencilState*& d : m_shadowMaskDepth)
+		SafeRelease(d);
 	SafeRelease(m_shadowDepthSRV);
 	SafeRelease(m_shadowTerrainSRV);
 	SafeRelease(m_shadowTerrainDepth);
@@ -1183,17 +1442,19 @@ void NativeDevice8::LogShadowSummary()
 {
 	if (!m_shadowSettings.enabled && !m_shadowFrames && !m_shadowSettingsRefused)
 		return;
-	char buf[1536];
+	char buf[2048];
 	snprintf(buf, sizeof(buf), "%s, map %u: %llu frames armed, %llu applied (%llu skipped), %llu refused; %llu caster draws (%llu alpha-tested, %llu trees); "
 		"left out: %llu by depth/colour state, %llu blended, %llu other vertex shaders or XYZRHW, %llu other views, %llu not triangles, %llu other targets; "
 		"%llu terrain depth copies; %llu settings refused; the light box's size changed %llu times (now %.0f units); receivers' pass GPU %.4f ms (%llu timed)%s; "
-		"chunk 4: %llu terrain-pass casters, %llu cast-only draws, %llu no-cast draws, model %s, length %g, terrain %s",
+		"chunk 4: %llu terrain-pass casters, %llu cast-only draws, %llu no-cast draws, model %s, length %g, terrain %s; chunk 5: %llu frames with "
+		"dynamic lights (%llu lights), %llu light lists refused; gates: %llu additive draws into the mask, %llu additive draws kept from casting",
 		m_shadowSettings.enabled ? "on" : "off", m_shadowMapSize, m_shadowFrames, m_shadowApplies, m_shadowApplySkipped,
 		m_shadowRefused, m_shadowCasters, m_shadowAlphaCasters, m_shadowTreeCasters, m_shadowSkipState, m_shadowSkipBlend, m_shadowSkipShader,
 		m_shadowSkipView, m_shadowSkipType, m_shadowSkipTarget, m_shadowTerrainCopies, m_shadowSettingsRefused, m_shadowFitChanges, m_shadowFitExtent,
 		m_shadowGpuSamples ? m_shadowGpuMs / (double)m_shadowGpuSamples : 0.0, m_shadowGpuSamples, m_shadowFailed ? ", its objects failed" : "",
 		m_shadowTerrainCasters, m_shadowCastOnly, m_shadowNoCast, m_shadowSettings.model ? "physical" : "classic",
-		m_shadowSettings.length > 0.0f ? (double)m_shadowSettings.length : 1.0, m_shadowSettings.terrain ? "casts" : "off");
+		m_shadowSettings.length > 0.0f ? (double)m_shadowSettings.length : 1.0, m_shadowSettings.terrain ? "casts" : "off", m_shadowLightFrames,
+		m_shadowLightsGiven, m_shadowLightsRefused, m_shadowMaskDraws, m_shadowSkipAdditive);
 	Log("D3D8on11: shadow map: %s", buf);
 	TraceNote("device", "shadow", buf);
 }

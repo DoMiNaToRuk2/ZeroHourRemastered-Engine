@@ -3738,6 +3738,11 @@ struct ShadowSceneOptions
 	UINT casterMode = REMASTER_SHADOW_CAST;
 	UINT ambient = 0, diffuse = 0;
 	BOOL modeAccepted = FALSE;	///< out: SetShadowCasterMode's answer
+	const RemasterShadowLight* lights = nullptr;	///< W5/F5 chunk 5: SetShadowLights after the frame (lightCount of them)
+	UINT lightCount = 0;
+	BOOL lightsAccepted = FALSE;	///< out: SetShadowLights's answer
+	bool glow = false;	///< W5/F5 chunk 5 gates: an additive quad (ONE / ONE, +32 grey, no depth write) 0.5 above the ground at x -700..-300, y -200..200
+	bool additiveCaster = false;	///< the caster drawn additive (ONE / ONE) and alpha-tested (with alphaCaster)
 };
 
 static bool DrawShadowScene(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, bool alphaCaster, BOOL& armed, const float (*probes)[2], int probeCount,
@@ -3843,6 +3848,8 @@ static bool DrawShadowScene(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, bool 
 		ext->MarkPass(REMASTER_PASS_WORLD, TRUE);
 		ext->MarkPass(terrainPass ? REMASTER_PASS_TERRAIN : REMASTER_PASS_OPAQUE, TRUE);
 		armed = ext->SetShadowFrame(&frame);
+		if (options && options->lights)
+			options->lightsAccepted = ext->SetShadowLights(options->lights, options->lightCount);
 		HRESULT hr = dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, ground, sizeof(V));
 		if (alphaCaster)
 		{
@@ -3855,10 +3862,34 @@ static bool DrawShadowScene(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, bool 
 		}
 		if (options && options->casterMode != REMASTER_SHADOW_CAST)
 			options->modeAccepted = ext->SetShadowCasterMode(options->casterMode);
+		if (options && options->additiveCaster)
+		{
+			dev->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+			dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_ONE);
+			dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);
+		}
 		if (SUCCEEDED(hr))
 			hr = dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, caster, sizeof(V));
 		if (options && options->casterMode != REMASTER_SHADOW_CAST)
 			ext->SetShadowCasterMode(REMASTER_SHADOW_CAST);
+		if (options && options->glow && SUCCEEDED(hr))
+		{
+			const V glow[4] = { { -700.0f, -200.0f, 0.5f, 0xFF202020, 0.0f, 0.0f }, { -300.0f, -200.0f, 0.5f, 0xFF202020, 1.0f, 0.0f },
+				{ -700.0f, 200.0f, 0.5f, 0xFF202020, 0.0f, 1.0f }, { -300.0f, 200.0f, 0.5f, 0xFF202020, 1.0f, 1.0f } };
+			dev->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
+			dev->SetTexture(0, nullptr);
+			dev->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
+			dev->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_DIFFUSE);
+			dev->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+			dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_ONE);
+			dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);
+			dev->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
+			hr = dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, glow, sizeof(V));
+			dev->SetRenderState(D3DRS_ZWRITEENABLE, TRUE);
+		}
+		dev->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+		dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_ONE);
+		dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ZERO);
 		if (terrainPass)
 		{
 			ext->MarkPass(REMASTER_PASS_TERRAIN, FALSE);
@@ -4206,6 +4237,79 @@ void SelfTest::TestShadowsChunk4(IRemasterD3D11Ext* ext, const RemasterShadowSet
 			m_report.Line("ext.shadow.castermode", buf);
 		else
 			m_report.Fail("ext.shadow.castermode", buf);
+	}
+
+	// W5/F5 chunk 5 (docs\DX11_DESIGN.md section 0.73): a dynamic light over the shadow (ambient 1, full within 100 units of
+	// (-500, 0, 50)) keeps its light there: the sun's share of the light is (0.2 + 0.707) / (1.2 + 0.707) = 0.476. Physical
+	// (ambient 0.2, sun 1): 200 x (0.2 + 1) / 1.907 = 126; classic: 200 x (1 - 0.476 x (1 - 160/255)) = 165; the lit side
+	// unchanged. Refused: lights without an armed frame, 17 lights, a NaN range.
+	{
+		RemasterShadowLight fire = {};
+		fire.position[0] = -500.0f;
+		fire.position[2] = 50.0f;
+		fire.innerRange = 100.0f;
+		fire.outerRange = 200.0f;
+		fire.ambient[0] = fire.ambient[1] = fire.ambient[2] = 1.0f;
+		int physLit[8] = {}, classicLit[8] = {};
+		BOOL a1 = FALSE, a2 = FALSE;
+		RemasterShadowSettings phys = on;
+		phys.model = 1;
+		ShadowSceneOptions o1, o2;
+		o1.ambient = 0x333333;
+		o1.diffuse = 0xFFFFFF;
+		o1.lights = &fire;
+		o1.lightCount = 1;
+		o2 = o1;
+		const BOOL unarmed = ext->SetShadowLights(&fire, 1);
+		const bool ok = ext->SetShadowSettings(&phys) && DrawShadowScene(m_dev, ext, false, a1, probes, 8, physLit, error, nullptr, &o1)
+			&& ext->SetShadowSettings(&on) && DrawShadowScene(m_dev, ext, false, a2, probes, 8, classicLit, error, nullptr, &o2);
+		RemasterShadowLight many[REMASTER_SHADOW_MAX_LIGHTS + 1] = {};
+		for (RemasterShadowLight& l : many)
+			l = fire;
+		RemasterShadowLight nan = fire;
+		volatile float zero = 0.0f;
+		nan.outerRange = zero / zero;
+		ShadowSceneOptions o3, o4;
+		o3.lights = many;
+		o3.lightCount = REMASTER_SHADOW_MAX_LIGHTS + 1;
+		o4.lights = &nan;
+		o4.lightCount = 1;
+		int scratch[8] = {};
+		BOOL a3 = FALSE, a4 = FALSE;
+		const bool ok2 = DrawShadowScene(m_dev, ext, false, a3, probes, 8, scratch, error, nullptr, &o3)
+			&& DrawShadowScene(m_dev, ext, false, a4, probes, 8, scratch, error, nullptr, &o4);
+		ext->SetShadowSettings(&offSettings);
+		const bool pass = ok && ok2 && a1 && a2 && a3 && a4 && o1.lightsAccepted && o2.lightsAccepted && !unarmed && !o3.lightsAccepted
+			&& !o4.lightsAccepted && abs(physLit[0] - 126) <= 4 && abs(classicLit[0] - 165) <= 3 && physLit[1] == 200 && classicLit[1] == 200;
+		snprintf(buf, sizeof(buf), "%s (a light over the shadow: physical %d (126 +-4), classic %d (165 +-3); lit %d %d (200); unarmed %s, 17 lights %s, "
+			"a NaN range %s)%s%s", pass ? "pass" : "FAIL", physLit[0], classicLit[0], physLit[1], classicLit[1], unarmed ? "accepted" : "refused",
+			o3.lightsAccepted ? "accepted" : "refused", o4.lightsAccepted ? "accepted" : "refused", (ok && ok2) ? "" : "; ", (ok && ok2) ? "" : error.c_str());
+		if (pass)
+			m_report.Line("ext.shadow.lights", buf);
+		else
+			m_report.Fail("ext.shadow.lights", buf);
+	}
+
+	// W5/F5 chunk 5 gates (docs\DX11_DESIGN.md section 0.74): an additive glow (+32) drawn over the shadow in OPAQUE keeps its light:
+	// (200 + 32) x lerp(160/255, 1, 32/255) = 156 (exactly 125.5 + 32 = 157.5; without the mask 146); lit ground outside the glow 200.
+	// An additive, alpha-tested caster casts nothing.
+	{
+		int glowLit[8] = {}, addLit[8] = {};
+		BOOL a1 = FALSE, a2 = FALSE;
+		ShadowSceneOptions og, oa;
+		og.glow = true;
+		oa.additiveCaster = true;
+		const bool ok = ext->SetShadowSettings(&on) && DrawShadowScene(m_dev, ext, false, a1, probes, 8, glowLit, error, nullptr, &og)
+			&& DrawShadowScene(m_dev, ext, true, a2, probes, 8, addLit, error, nullptr, &oa);
+		ext->SetShadowSettings(&offSettings);
+		const bool pass = ok && a1 && a2 && abs(glowLit[0] - 156) <= 3 && glowLit[1] == 200 && glowLit[3] == 200 && addLit[0] == 200 && addLit[6] == 200
+			&& addLit[7] == 200;
+		snprintf(buf, sizeof(buf), "%s (a glow over the shadow: %d (156 +-3; 146 without the mask), lit %d %d (200); under an additive caster: %d %d %d "
+			"(200, no shadow))%s%s", pass ? "pass" : "FAIL", glowLit[0], glowLit[1], glowLit[3], addLit[0], addLit[6], addLit[7], ok ? "" : "; ", ok ? "" : error.c_str());
+		if (pass)
+			m_report.Line("ext.shadow.glow", buf);
+		else
+			m_report.Fail("ext.shadow.glow", buf);
 	}
 }
 

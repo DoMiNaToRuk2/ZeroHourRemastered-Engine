@@ -1171,33 +1171,54 @@ static Real remasterStrictRealKey(const char* text, Real def, Real lo, Real hi)
 }
 
 // 0 Hour Remastered (W5/F5 chunk 2): RemasterShadowDarkness = 0..1.5 (default 1 = the map's classic shadow colour on sunlit flat ground).
-// W5/F5 chunk 4: or Physical, optionally followed by a strength 0..1.5 (default 1): the physical model; anything not understood = 1.
-Real OptionPreferences::getRemasterShadowDarkness()
+// W5/F5 chunk 4: or Physical, optionally followed by a strength 0..1.5 (default 1): the physical model. W5/F5 chunk 5: anything not
+// understood (text after "Physical" that is not a strength in range, such as "Physicalxyz") is the default: classic, 1.
+static void remasterShadowDarknessKey(const OptionPreferences& prefs, Int& model, Real& darkness)
 {
-	OptionPreferences::const_iterator it = find("RemasterShadowDarkness");
-	if (it == end())
-		return 1.0f;
+	model = 0;
+	darkness = 1.0f;
+	OptionPreferences::const_iterator it = prefs.find("RemasterShadowDarkness");
+	if (it == prefs.end())
+		return;
 	AsciiString value = it->second;
 	value.trim();
 	const char* text = value.str();
+	Int m = 0;
 	if (strnicmp(text, "physical", 8) == 0)
 	{
+		m = 1;
 		text += 8;
 		while (*text == ' ' || *text == '\t' || *text == ',' || *text == ':')
 			++text;
+		if (*text == 0)
+		{
+			model = 1;
+			return;
+		}
 	}
-	return remasterStrictRealKey(text, 1.0f, 0.0f, 1.5f);
+	const Real bad = -1.0f;
+	const Real v = remasterStrictRealKey(text, bad, 0.0f, 1.5f);
+	if (v == bad)
+		return;
+	model = m;
+	darkness = v;
+}
+
+Real OptionPreferences::getRemasterShadowDarkness()
+{
+	Int model = 0;
+	Real darkness = 1.0f;
+	remasterShadowDarknessKey(*this, model, darkness);
+	return darkness;
 }
 
 // 0 Hour Remastered (W5/F5 chunk 4): RemasterShadowDarkness = Physical [strength]: the physical model (1), else the classic one (0).
 Int OptionPreferences::getRemasterShadowModel()
 {
-	OptionPreferences::const_iterator it = find("RemasterShadowDarkness");
-	if (it == end())
-		return 0;
-	AsciiString value = it->second;
-	value.trim();
-	return strnicmp(value.str(), "physical", 8) == 0 ? 1 : 0;
+	Int model = 0;
+	Real darkness = 1.0f;
+	remasterShadowDarknessKey(*this, model, darkness);
+	return model;
 }
 
 // 0 Hour Remastered (W5/F5 chunk 4): RemasterShadowLength = 0.5..2 (default 1 = the map's sun): the shadows' length, render only; anything

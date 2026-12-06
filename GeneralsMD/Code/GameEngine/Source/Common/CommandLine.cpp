@@ -1801,6 +1801,18 @@ Int parseRemasterShadowOffscreen(char *args[], int num)
 	return 2;
 }
 
+// 0 Hour Remastered testing aid (W5/F5 chunk 5): -remasterPauseSelect <n>: at the -remasterPauseAtFrame pause, select up to n units
+// on screen (client-side selection only), so captures show their health bars
+Int parseRemasterPauseSelect(char *args[], int num)
+{
+	if (num > 1)
+	{
+		const int n = atoi(args[1]);
+		TheWritableGlobalData->m_remasterPauseSelect = n > 0 ? (n < 200 ? n : 200) : 0;
+	}
+	return 2;
+}
+
 //=============================================================================
 // 0 Hour Remastered: testing aid (W3): -remasterExposure <f> multiplies the world's colour when a separate world target is
 // written to the back buffer (default 1). Client only.
@@ -2171,6 +2183,7 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterShadowInfantryDecals", parseRemasterShadowInfantryDecals },
 	{ "-remasterShadowTerrain", parseRemasterShadowTerrain },
 	{ "-remasterShadowOffscreen", parseRemasterShadowOffscreen },
+	{ "-remasterPauseSelect", parseRemasterPauseSelect },
 	{ "-showLowFPS", parseRemasterShowLowFPS },
 	{ "-remasterVSync", parseRemasterVSync },
 

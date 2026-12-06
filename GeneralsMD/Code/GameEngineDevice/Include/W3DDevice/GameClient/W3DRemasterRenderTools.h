@@ -73,6 +73,17 @@ bool W3DRemaster_ShadowsWanted();
 void W3DRemaster_ShadowPassBegin(bool sceneAllows, const float sunTowards[3], const float sunPosition[3], unsigned int shadowColor, float minZ, float maxZ,
 	unsigned int ambient, unsigned int diffuse);
 void W3DRemaster_ShadowPassEnd();
+/// W5/F5 chunk 5: one of the frame's dynamic point lights (W3DDynamicLight: full within innerRange, none beyond outerRange)
+struct W3DRemasterShadowLight
+{
+	float position[3];
+	float innerRange, outerRange;
+	float diffuse[3];
+	float ambient[3];
+};
+/// W5/F5 chunk 5: the armed frame's dynamic point lights (fires, explosions; at most 16 are used): the shadow never takes away the
+/// light they add. Nothing happens without an armed frame.
+void W3DRemaster_ShadowLights(const W3DRemasterShadowLight* lights, int count);
 /// W5/F5 chunk 4: true while the map is on and objects just off screen should cast into the view (lengthScale: RemasterShadowLength)
 bool W3DRemaster_ShadowOffscreenWanted(float* lengthScale);
 /// W5/F5 chunk 4: RemasterShadowInfantryDecals = On with the map on: infantry keep their decal (and cast no map shadow)

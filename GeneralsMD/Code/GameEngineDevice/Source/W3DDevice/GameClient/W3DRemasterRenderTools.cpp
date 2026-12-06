@@ -28,7 +28,8 @@
 #include "GameClient/DrawableInfo.h"
 #include "GameClient/Shell.h"
 #include "GameClient/View.h"
-#include "GameLogic/GameLogic.h"
+#include "GameLogic/GameLogic.h"	// (also brings GENERALS_ONLINE_HIGH_FPS_SERVER, which GameLOD.h's members depend on)
+#include "Common/GameLOD.h"	// W5/F5 chunk 5 gates: Generals Online's quality reduction (read only)
 #include "WW3D2/dx8wrapper.h"
 #include "WW3D2/mesh.h"	// W5/F5 chunk 4: the mesh renderer's shadow hook
 #include "WW3D2/surfaceclass.h"
@@ -527,6 +528,10 @@ static bool W3DRemaster_ParseReal(const AsciiString& text, Real lo, Real hi, boo
 	const double d = strtod(text.str(), &end);
 	if (end == text.str() || !(d == d) || d > (double)hi || d < (double)lo || (loOpen && d == (double)lo))
 		return false;
+	while (*end == ' ' || *end == '\t')
+		++end;
+	if (*end != 0)
+		return false;	// W5/F5 chunk 5 gates: text after the number ("0.5xyz") is refused, as the Options.ini keys refuse it
 	v = (Real)d;
 	return true;
 }
@@ -1274,9 +1279,9 @@ static void W3DRemaster_ApplyShadows()
 	}
 	if (!on)
 		return;
-	if (!s_rendererExt || s_rendererExt->Version() < 14u)
+	if (!s_rendererExt || s_rendererExt->Version() < 15u)
 	{
-		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterShadows (%s) needs the native renderer's extension (version 14); off", source);
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterShadows (%s) needs the native renderer's extension (version 15); off", source);
 		return;
 	}
 	Int quality = TheGlobalData->m_remasterShadowQuality;
@@ -1307,7 +1312,7 @@ static void W3DRemaster_ApplyShadows()
 		{
 			switchModel = 1;
 			text += 8;
-			while (*text == ' ' || *text == ',' || *text == ':')
+			while (*text == ' ' || *text == '\t' || *text == ',' || *text == ':')
 				++text;
 		}
 		Real v = 1.0f;
@@ -1438,10 +1443,24 @@ static void W3DRemaster_ApplyShadows()
 }
 #endif
 
+/// W5/F5 chunk 5 gates: the Options menu's 3D Shadows box (m_useShadowVolumes, read only: game logic reads it too) still turns the
+/// shadows off; Generals Online's short quality reduction while the frame rate is low (GameLODManager) does not, since the shadow
+/// map costs little and the shadows would blink off and on in a battle.
+static bool W3DRemaster_ShadowOptionAllows()
+{
+	if (TheGlobalData == nullptr || TheGlobalData->m_useShadowVolumes)
+		return true;
+#if defined(GENERALS_ONLINE_HIGH_FPS_SERVER)
+	if (TheGameLODManager != nullptr && TheGameLODManager->isQualityReduced())
+		return true;
+#endif
+	return false;
+}
+
 bool W3DRemaster_ShadowsWanted()
 {
 #if RTS_REMASTER_D3D11
-	return s_shadowsOn && s_rendererExt != nullptr && !(TheShell != nullptr && TheShell->isShellActive());
+	return s_shadowsOn && s_rendererExt != nullptr && !(TheShell != nullptr && TheShell->isShellActive()) && W3DRemaster_ShadowOptionAllows();
 #else
 	return false;
 #endif
@@ -1512,7 +1531,7 @@ void W3DRemaster_ShadowPassBegin(bool sceneAllows, const float sunTowards[3], co
 		DX8Wrapper_ClassicShadowsReplaced = true;	// testing aid: no shadows at all
 		return;
 	}
-	if (!s_shadowsOn || !s_rendererExt || !sceneAllows || (TheShell != nullptr && TheShell->isShellActive()))
+	if (!s_shadowsOn || !s_rendererExt || !sceneAllows || (TheShell != nullptr && TheShell->isShellActive()) || !W3DRemaster_ShadowOptionAllows())
 		return;
 	RemasterShadowFrame frame = {};
 	frame.size = sizeof(frame);
@@ -1545,6 +1564,35 @@ void W3DRemaster_ShadowPassBegin(bool sceneAllows, const float sunTowards[3], co
 	(void)shadowColor;
 	(void)minZ;
 	(void)maxZ;
+#endif
+}
+
+void W3DRemaster_ShadowLights(const W3DRemasterShadowLight* lights, int count)
+{
+#if RTS_REMASTER_D3D11
+	if (!s_shadowFrameArmed || !s_rendererExt || count < 0 || (count > 0 && lights == nullptr))
+		return;
+	RemasterShadowLight out[REMASTER_SHADOW_MAX_LIGHTS] = {};
+	UINT n = 0;
+	for (int i = 0; i < count && n < REMASTER_SHADOW_MAX_LIGHTS; ++i)
+	{
+		const W3DRemasterShadowLight& l = lights[i];
+		if (!(l.innerRange >= 0.0f && l.outerRange > l.innerRange && l.outerRange <= 100000.0f))
+			continue;
+		RemasterShadowLight& o = out[n++];
+		for (int k = 0; k < 3; ++k)
+		{
+			o.position[k] = l.position[k];
+			o.diffuse[k] = l.diffuse[k] > 0.0f ? (l.diffuse[k] < 8.0f ? l.diffuse[k] : 8.0f) : 0.0f;	// NaN gives 0
+			o.ambient[k] = l.ambient[k] > 0.0f ? (l.ambient[k] < 8.0f ? l.ambient[k] : 8.0f) : 0.0f;
+		}
+		o.innerRange = l.innerRange;
+		o.outerRange = l.outerRange;
+	}
+	s_rendererExt->SetShadowLights(out, n);
+#else
+	(void)lights;
+	(void)count;
 #endif
 }
 

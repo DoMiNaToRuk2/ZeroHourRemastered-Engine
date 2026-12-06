@@ -102,6 +102,8 @@
 #include "GameClient/Drawable.h"
 #include "GameClient/GUICallbacks.h"
 #include "GameClient/View.h"
+#include "GameClient/InGameUI.h"	// 0 Hour Remastered (W5/F5 chunk 5): -remasterPauseSelect
+#include "GameLogic/Object.h"	// 0 Hour Remastered (W5/F5 chunk 5): -remasterPauseSelect
 #include "GameClient/CommandXlat.h"
 
 #include "GameNetwork/NetworkInterface.h"
@@ -1242,6 +1244,31 @@ void GameEngine::update()
 						TheTacticalView->setViewFilter(FT_VIEW_BW_FILTER);
 						TheTacticalView->setFadeParameters(30, 1);
 					}
+				}
+			}
+		}
+
+		// 0 Hour Remastered testing aid (-remasterPauseSelect <n>, W5/F5 chunk 5): 10 updates after the -remasterPauseAtFrame pause (the
+		// paused camera has been drawn by then), select up to n units on screen through InGameUI (the client's selection: health bars;
+		// no message reaches the logic, which is paused), so the shadow captures can show that bars stay unshadowed.
+		if (TheGlobalData->m_remasterPauseSelect > 0 && TheGlobalData->m_remasterPauseAtFrame != 0 && TheGameLogic->isInGame()
+			&& TheGameLogic->getFrame() >= TheGlobalData->m_remasterPauseAtFrame && TheInGameUI != nullptr && TheTacticalView != nullptr
+			&& TheGameClient != nullptr)
+		{
+			static Int s_selectUpdates = 0;
+			if (s_selectUpdates < 10 && ++s_selectUpdates == 10)
+			{
+				Int left = TheGlobalData->m_remasterPauseSelect;
+				for (Drawable* draw = TheGameClient->firstDrawable(); draw != nullptr && left > 0; draw = draw->getNextDrawable())
+				{
+					const Object* obj = draw->getObject();
+					if (obj == nullptr || obj->isEffectivelyDead() || !obj->isSelectable() || obj->isKindOf(KINDOF_STRUCTURE))
+						continue;
+					ICoord2D screen;
+					if (!TheTacticalView->worldToScreen(draw->getPosition(), &screen))
+						continue;
+					TheInGameUI->selectDrawable(draw);
+					--left;
 				}
 			}
 		}

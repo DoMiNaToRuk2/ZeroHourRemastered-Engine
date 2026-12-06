@@ -60,7 +60,10 @@ static const GUID IID_IRemasterD3D11Ext = { 0xa3c1e5f2, 0x7b4d, 0x4c8e, { 0x9f, 
 /// 14: W5/F5 chunk 4 (tuning: RemasterShadowSettings.model (physical darkness), length, terrain; RemasterShadowFrame.ambient and
 ///     diffuse, in former reserved fields; SetShadowFrame also inside TERRAIN (the terrain's depth copy only for an armed frame);
 ///     SetShadowCasterMode appended at the end: draws that do not cast, and draws that only cast).
-#define REMASTER_D3D11_EXT_VERSION 14
+/// 15: W5/F5 chunk 5 (SetShadowLights appended at the end: the frame's dynamic point lights (fires, explosions), whose light the
+///     shadow never removes; the physical model keeps the map's shadow colour's hue, shadows the faces turned away from the sun as
+///     the classic volumes do, and keeps a minimum strength on dim maps).
+#define REMASTER_D3D11_EXT_VERSION 15
 
 /// The passes of a frame. WORLD is the 3D world of the tactical view (W3DDisplay::draw's drawViews(); also the menus' shell
 /// map); the UI, mouse, videos and letterbox follow it outside any pass. The others nest inside WORLD in this order (from
@@ -358,6 +361,19 @@ enum RemasterShadowCasterMode
 	                              	///< can reach into the view)
 };
 
+/// W5/F5 chunk 5 (version 15): one dynamic point light of the frame (SetShadowLights), as the terrain's dynamic lighting uses it
+/// (W3DDynamicLight): full strength within innerRange, fading linearly to nothing at outerRange.
+struct RemasterShadowLight
+{
+	float position[3];	///< world space
+	float innerRange, outerRange;	///< world units; outerRange > innerRange >= 0
+	float diffuse[3];	///< 0..8 per channel (x N.L)
+	float ambient[3];	///< 0..8 per channel
+};
+
+/// W5/F5 chunk 5 (version 15): the most lights SetShadowLights takes.
+#define REMASTER_SHADOW_MAX_LIGHTS 16
+
 class IRemasterD3D11Ext
 {
 public:
@@ -446,4 +462,11 @@ public:
 	/// Sets how the following draws take part in the shadow map (RemasterShadowCasterMode) until the next call; false (nothing
 	/// changed) for an unknown value. CAST_ONLY draws are never drawn into the render target (with or without an armed frame).
 	virtual BOOL STDMETHODCALLTYPE SetShadowCasterMode(UINT mode) = 0;
+
+	// Version 15 (W5/F5 chunk 5, docs\DX11_DESIGN.md section 0.73). Appended: call it only when Version() >= 15.
+	/// The armed frame's dynamic point lights (fires, explosions; at most REMASTER_SHADOW_MAX_LIGHTS), given after SetShadowFrame
+	/// accepted the frame and before OPAQUE ends: the shadow darkens a pixel only by the share of its light the sun gives, so
+	/// ground and objects lit by a fire are not darkened by the sun's shadow. SetShadowFrame clears them. False (nothing
+	/// changed, logged once) without an armed frame, for more than the maximum, or a value out of range or NaN.
+	virtual BOOL STDMETHODCALLTYPE SetShadowLights(const RemasterShadowLight* lights, UINT count) = 0;
 };
