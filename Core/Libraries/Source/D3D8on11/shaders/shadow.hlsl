@@ -164,6 +164,9 @@ cbuffer ApplyConstants : register(b0)
 	float4 g_conv;	// x: a, y: the box's top z, z: the sun's z (depth = a (top - z) / (sunZ - z)), w: unused
 	float4 g_edge;	// x: the viewport depth at infinity (MinZ + proj._33 (MaxZ - MinZ)), y: the relative depth step that makes an MSAA
 	              	// edge (0 = any step), zw: the map's first texel in world texels (mod 1024), so the filter's rotation follows the world
+	float4 g_phys;	// W5/F5 chunk 4: xyz the terrain's shadowed / lit ratio A / (A + D sin(elevation)), w 1 = the physical model
+	float4 g_ambient;	// xyz the ambient light A, w the darkness (physical model)
+	float4 g_diffuse;	// xyz the sun's diffuse light D
 };
 
 Texture2D<float> g_shadowMap : register(t0);
@@ -349,6 +352,22 @@ float4 Shade(float3 world, float3 dx, float3 dy, float d, bool terrain)
 	{
 		const float g = 1.0 - s * 0.6;
 		return float4(g, g, g, 1.0);
+	}
+	if (g_phys.w > 0.5)
+	{
+		// W5/F5 chunk 4, the physical model: a shadowed pixel keeps the light the sun does not add, (A + D lit N.L) / (A + D N.L)
+		// per channel. The terrain uses the flat ground's ratio (its faces would show as facets); faces of objects turned away
+		// from the sun receive no sun light and are left as the game lit them.
+		float3 ratio;
+		if (terrain)
+			ratio = 1.0 - s * (1.0 - g_phys.xyz);
+		else
+		{
+			const float l = saturate(ndl);
+			const float3 full = g_ambient.xyz + g_diffuse.xyz * l;
+			ratio = (g_ambient.xyz + g_diffuse.xyz * (lit * l)) / max(full, 1e-4);
+		}
+		return float4(saturate(1.0 - g_ambient.w * (1.0 - ratio)), 1.0);
 	}
 	return float4(1.0 - s * g_shade.xyz, 1.0);
 }

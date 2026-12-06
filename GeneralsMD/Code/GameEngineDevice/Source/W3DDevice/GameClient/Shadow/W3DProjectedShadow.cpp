@@ -45,6 +45,7 @@
 #include "WW3D2/texproject.h"
 #include "WW3D2/dx8renderer.h"
 #include "Lib/BaseType.h"
+#include "W3DDevice/GameClient/W3DRemasterRenderTools.h"	// 0 Hour Remastered (W5/F5 chunk 4)
 #include "W3DDevice/GameClient/HeightMap.h"
 #include "d3dx8math.h"
 #include "Common/GlobalData.h"
@@ -1331,7 +1332,8 @@ Int W3DProjectedShadowManager::renderShadows(RenderInfoClass & rinfo)
 				{
 					// 0 Hour Remastered (W5/F5 chunk 2): the native renderer's shadow map replaces the units' shadow decals in this
 					// pass (the other decal kinds, which are not shadows, stay)
-					if (shadow->m_type == SHADOW_DECAL && DX8Wrapper_ClassicShadowsReplaced)
+					// W5/F5 chunk 4: infantry keep theirs with RemasterShadowInfantryDecals = On
+					if (shadow->m_type == SHADOW_DECAL && DX8Wrapper_ClassicShadowsReplaced && !W3DRemaster_ShadowKeepsDecal(shadow->m_robj))
 						continue;
 					if (lastShadowDecalTexture == nullptr)
 						lastShadowDecalTexture=m_shadowList->m_shadowTexture[0];

@@ -57,7 +57,10 @@ static const GUID IID_IRemasterD3D11Ext = { 0xa3c1e5f2, 0x7b4d, 0x4c8e, { 0x9f, 
 ///     appended at the end; the debug view SHADOW).
 /// 13: W5/F5 chunk 3 (soft and stable shadows: RemasterShadowSettings.filter 0 / 1 / 2 = soft / pcf / hard, softness, fit and
 ///     fitOffset, and RemasterShadowFrame.sunPosition, in former reserved fields; a version 12 renderer refuses them).
-#define REMASTER_D3D11_EXT_VERSION 13
+/// 14: W5/F5 chunk 4 (tuning: RemasterShadowSettings.model (physical darkness), length, terrain; RemasterShadowFrame.ambient and
+///     diffuse, in former reserved fields; SetShadowFrame also inside TERRAIN (the terrain's depth copy only for an armed frame);
+///     SetShadowCasterMode appended at the end: draws that do not cast, and draws that only cast).
+#define REMASTER_D3D11_EXT_VERSION 14
 
 /// The passes of a frame. WORLD is the 3D world of the tactical view (W3DDisplay::draw's drawViews(); also the menus' shell
 /// map); the UI, mouse, videos and letterbox follow it outside any pass. The others nest inside WORLD in this order (from
@@ -322,7 +325,12 @@ struct RemasterShadowSettings
 	         	///< refitted every frame without snapping, and the hard filter)
 	float fitOffset[2];	///< version 13, testing aid: world units added to the fit's placement only (the shimmer test: with fit 0 the picture
 	                   	///< must not change); 0 normally, each -64..64
-	UINT reserved[4];	///< zero
+	UINT model;	///< version 14: 0 = classic (a shadowed pixel x (1 - darkness (1 - the map's shadow colour))); 1 = physical (x 1 - darkness
+	           	///< (1 - (A + D (1 - s) N.L) / (A + D N.L)) per channel, from RemasterShadowFrame.ambient and diffuse; the terrain with a flat N.L)
+	float length;	///< version 14: 0.5..2, the shadows' length (the sun's horizontal distance scaled about the ground under the screen's
+	             	///< centre; 0 = 1, the map's sun); render only, the game's light is not changed
+	UINT terrain;	///< version 14: 1 = the terrain (every caster-like draw of the TERRAIN pass of an armed frame) casts too; 0 = it does not
+	UINT reserved[1];	///< zero
 };
 
 /// W5/F5 (version 12): one frame's sun and fit (SetShadowFrame), given inside the OPAQUE pass of a WORLD pass, before its first draw.
@@ -336,7 +344,18 @@ struct RemasterShadowFrame
 	float sunPosition[3];	///< version 13: the classic shadows' sun, a point (W3DShadowManager's LightPosWorld, 10000 units away), so each
 	                     	///< object's shadow points away from it as its classic volume does; all 0 = a sun infinitely far along sunDirection.
 	                     	///< Must lie above groundMaxZ + casterHeight
-	UINT reserved[3];	///< zero
+	UINT ambient;	///< version 14: the objects' ambient light, 0x00RRGGBB (the physical model; 0 with model 0)
+	UINT diffuse;	///< version 14: the sun's diffuse light, 0x00RRGGBB (the physical model; 0 with model 0)
+	UINT reserved[1];	///< zero
+};
+
+/// W5/F5 chunk 4 (version 14): SetShadowCasterMode's values.
+enum RemasterShadowCasterMode
+{
+	REMASTER_SHADOW_CAST = 0,	///< the default: drawn, and cast while a frame is armed (if the draw qualifies)
+	REMASTER_SHADOW_NO_CAST = 1,	///< drawn, never cast (infantry that keep their classic decal)
+	REMASTER_SHADOW_CAST_ONLY = 2,	///< never drawn into the target; cast while a frame is armed (objects just off screen whose shadow
+	                              	///< can reach into the view)
 };
 
 class IRemasterD3D11Ext
@@ -419,5 +438,12 @@ public:
 	/// particles and everything after OPAQUE are not); the caller then leaves out the classic shadows it replaces. FALSE (the
 	/// shadows off, a wrong size or value, not inside OPAQUE within WORLD, a depth target other than the scene's, a render
 	/// scale, the objects failed): nothing is drawn and the caller keeps its classic shadows for this pass.
+	/// Version 14: also accepted inside TERRAIN (within WORLD); the frame then stays armed through OPAQUE (the map is applied at
+	/// OPAQUE's end), TERRAIN's end copies the terrain's depth, and with RemasterShadowSettings.terrain the TERRAIN pass's draws cast too.
 	virtual BOOL STDMETHODCALLTYPE SetShadowFrame(const RemasterShadowFrame* frame) = 0;
+
+	// Version 14 (W5/F5 chunk 4, docs\DX11_DESIGN.md section 0.72). Appended: call it only when Version() >= 14.
+	/// Sets how the following draws take part in the shadow map (RemasterShadowCasterMode) until the next call; false (nothing
+	/// changed) for an unknown value. CAST_ONLY draws are never drawn into the render target (with or without an armed frame).
+	virtual BOOL STDMETHODCALLTYPE SetShadowCasterMode(UINT mode) = 0;
 };

@@ -68,8 +68,22 @@ bool W3DRemaster_HasRendererExtension();
 /// testing aid -remasterShadowClassic off leaves every shadow out); W3DRemaster_ShadowPassEnd clears it.
 /// W5/F5 chunk 3: true while the sun shadow map is on and the shell is not active (the scene then fits the map to the view's terrain)
 bool W3DRemaster_ShadowsWanted();
-void W3DRemaster_ShadowPassBegin(bool sceneAllows, const float sunTowards[3], const float sunPosition[3], unsigned int shadowColor, float minZ, float maxZ);
+/// W5/F5 chunk 4: called at the Terrain pass's begin (so the terrain can cast and its depth is copied only for an armed frame);
+/// ambient / diffuse are the objects' lights (0x00RRGGBB) for the physical model.
+void W3DRemaster_ShadowPassBegin(bool sceneAllows, const float sunTowards[3], const float sunPosition[3], unsigned int shadowColor, float minZ, float maxZ,
+	unsigned int ambient, unsigned int diffuse);
 void W3DRemaster_ShadowPassEnd();
+/// W5/F5 chunk 4: true while the map is on and objects just off screen should cast into the view (lengthScale: RemasterShadowLength)
+bool W3DRemaster_ShadowOffscreenWanted(float* lengthScale);
+/// W5/F5 chunk 4: RemasterShadowInfantryDecals = On with the map on: infantry keep their decal (and cast no map shadow)
+bool W3DRemaster_ShadowInfantryDecalsKept();
+/// W5/F5 chunk 4: true when this render object's classic shadow decal stays with the map on (infantry with RemasterShadowInfantryDecals)
+class RenderObjClass;
+bool W3DRemaster_ShadowKeepsDecal(RenderObjClass* robj);
+/// W5/F5 chunk 4: between these the draws only cast into the armed shadow map and are never drawn into the picture (the scene's
+/// objects just off screen); Begin returns false (and nothing is to be drawn) when no frame is armed
+bool W3DRemaster_ShadowCastOnlyBegin();
+void W3DRemaster_ShadowCastOnlyEnd();
 
 /// Begins a pass for the lifetime of the object.
 class W3DRemasterPassScope

@@ -1745,6 +1745,10 @@ void DX8TextureCategoryClass::Render()
 
 		SNAPSHOT_SAY(("mesh = %s",mesh->Get_Name()));
 
+		// 0 Hour Remastered (W5/F5 chunk 4): the game tells the native renderer whether this mesh casts into the shadow map
+		if (DX8Wrapper_ShadowMeshHook != nullptr)
+			DX8Wrapper_ShadowMeshHook(mesh);
+
 		#ifdef WWDEBUG
 		// Debug rendering: if it exists, expose prelighting on this mesh by disabling all base textures.
 		if (WW3D::Expose_Prelit()) {
@@ -1870,6 +1874,8 @@ void DX8TextureCategoryClass::Render()
 		if (!DX8RendererDebugger::Is_Enabled() || !mesh->Is_Disabled_By_Debugger()) {
 
 		if ((!!mesh->Peek_Model()->Get_Flag(MeshGeometryClass::SORT)) && WW3D::Is_Sorting_Enabled()) {
+			// 0 Hour Remastered (W5/F5 chunk 4): a cast-only mesh that is sorted (translucent) never casts: left out
+			if (!DX8Wrapper_ShadowCastOnly)
 			renderer->Render_Sorted(mesh->Get_Base_Vertex_Offset(),mesh->Get_Bounding_Sphere());
 		} else {
 			//non-transparent mesh that will be rendered immediately.  Okay to adjust the shader/material
@@ -1951,6 +1957,9 @@ void DX8TextureCategoryClass::Render()
 		delete prt;
 		prt = next_prt;
 	}
+
+	if (DX8Wrapper_ShadowMeshHook != nullptr)
+		DX8Wrapper_ShadowMeshHook(nullptr);	// 0 Hour Remastered (W5/F5 chunk 4): back to the default for the draws that follow
 
 	if (!renderTasksRemaining)
 	{

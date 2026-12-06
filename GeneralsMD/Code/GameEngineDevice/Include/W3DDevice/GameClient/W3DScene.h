@@ -137,6 +137,18 @@ protected:
 	Int m_numNonOccluderOrOccludee;
 
 	CameraClass *m_camera;
+
+	// 0 Hour Remastered (W5/F5 chunk 4, RemasterShadows): objects whose shadow can reach into the view though the camera does not
+	// draw them (off screen, or cut by the screen's edge): rendered again in the Opaque pass as shadow-map casters only, never
+	// into the picture (W3DRemaster_ShadowCastOnlyBegin). Collected by Visibility_Check only while the shadow map is on.
+	enum { REMASTER_MAX_SHADOW_CASTERS = 1024 };
+	RenderObjClass *m_remasterShadowCasters[REMASTER_MAX_SHADOW_CASTERS];
+	bool m_remasterShadowCasterCut[REMASTER_MAX_SHADOW_CASTERS];	///< the screen's edge cuts it (only its culled meshes are cast)
+	Int m_remasterNumShadowCasters;
+	void remasterBeginShadowFrame(RenderInfoClass &rinfo);	///< the Terrain pass's begin: the shadow map's frame
+	void remasterConsiderShadowCaster(RenderObjClass *robj, CameraClass *camera, bool onScreen, const Vector3 &sun, Real lengthScale, bool infantryDecals);
+	void remasterRenderShadowCasters(RenderInfoClass &rinfo);	///< the Opaque pass: the collected casters, cast only
+	void remasterReleaseShadowCasters();
 };
 
 //-----------------------------------------------------------------------------

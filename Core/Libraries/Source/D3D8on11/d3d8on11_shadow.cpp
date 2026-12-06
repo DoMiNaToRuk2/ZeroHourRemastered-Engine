@@ -37,6 +37,12 @@
 //      scene depth: water, translucent meshes, particles, the drawables' icon UI and the UI come later and are never darkened.
 // The game leaves out the classic shadows the map replaces (the stencil volumes and the shadow decals of units and trees) only
 // when SetShadowFrame returned TRUE.
+//
+// W5/F5 chunk 4 (version 14, docs\DX11_DESIGN.md section 0.72): the game arms the frame at TERRAIN's begin, so the terrain's
+// depth is copied at TERRAIN's end only for an armed frame, and with RemasterShadowSettings.terrain the TERRAIN pass's draws cast
+// (hills, cliffs, bridges); the length scales the sun's horizontal distance about the ground under the screen's centre; the
+// physical model darkens by the light the sun no longer adds (from the frame's ambient and diffuse); SetShadowCasterMode marks
+// draws that do not cast (infantry that keep their decal) and draws that only cast (objects just off screen).
 
 #include "d3d8on11_device.h"
 #include "d3d8on11_trace.h"
@@ -107,6 +113,9 @@ struct ApplyConstants
 	float map[4];	// x: size, y: 1 / size, z: a texel's world size on the ground plane, w: map depth per world unit of height
 	float conv[4];	// x: a, y: the box's top z, z: the sun's z (depth = a (top - z) / (sunZ - z))
 	float edge[4];	// x: the viewport depth at infinity, y: the relative MSAA edge step (0 = every pixel per sample)
+	float phys[4];	// W5/F5 chunk 4: xyz the terrain's shadowed / lit ratio (flat ground), w 1 = the physical model
+	float ambient[4];	// xyz the ambient light, w the darkness (physical model)
+	float diffuse[4];	// xyz the sun's diffuse light
 };
 
 void Mul(const double a[16], const double b[16], double out[16])
@@ -212,23 +221,26 @@ BOOL NativeDevice8::SetShadowSettings(const RemasterShadowSettings* settings)
 	const UINT size = settings->mapSize;
 	const bool sizeOk = size == 0 || size == 1024 || size == 2048 || size == 4096 || size == 8192;
 	const bool offsetOk = settings->fitOffset[0] >= -64.0f && settings->fitOffset[0] <= 64.0f && settings->fitOffset[1] >= -64.0f && settings->fitOffset[1] <= 64.0f;
+	const bool lengthOk = settings->length == 0.0f || (settings->length >= 0.5f && settings->length <= 2.0f);	// version 14 (NaN fails both)
 	if (settings->enabled > 1 || !sizeOk || !(settings->darkness >= 0.0f && settings->darkness <= 1.5f) || !(settings->depthBias >= 0.0f && settings->depthBias <= 16.0f)
 		|| !(settings->normalBias >= 0.0f && settings->normalBias <= 8.0f) || !(settings->slopeBias >= 0.0f && settings->slopeBias <= 16.0f) || settings->filter > 2
-		|| !(settings->softness >= 0.0f && settings->softness <= 2.0f) || settings->fit > 1 || !offsetOk || !reservedZero)
+		|| !(settings->softness >= 0.0f && settings->softness <= 2.0f) || settings->fit > 1 || !offsetOk || !reservedZero || settings->model > 1 || !lengthOk
+		|| settings->terrain > 1)
 	{
 		++m_shadowSettingsRefused;
-		LogOnce("shadow.settings.invalid", "SetShadowSettings: enabled %u, map %u, darkness %g, bias %g / %g / %g, filter %u, softness %g, fit %u, offset %g, %g refused "
-			"(out of range: enabled 0 or 1, map 0 / 1024 / 2048 / 4096 / 8192, darkness 0..1.5, depth bias 0..16, normal bias 0..8, slope bias 0..16, filter 0..2, "
-			"softness 0..2, fit 0 or 1, offset -64..64, reserved 0); the settings are unchanged", settings->enabled, settings->mapSize, settings->darkness,
-			settings->depthBias, settings->normalBias, settings->slopeBias, settings->filter, settings->softness, settings->fit, settings->fitOffset[0],
-			settings->fitOffset[1]);
+		LogOnce("shadow.settings.invalid", "SetShadowSettings: enabled %u, map %u, darkness %g, bias %g / %g / %g, filter %u, softness %g, fit %u, offset %g, %g, model %u, "
+			"length %g, terrain %u refused (out of range: enabled 0 or 1, map 0 / 1024 / 2048 / 4096 / 8192, darkness 0..1.5, depth bias 0..16, normal bias 0..8, "
+			"slope bias 0..16, filter 0..2, softness 0..2, fit 0 or 1, offset -64..64, model 0 or 1, length 0 or 0.5..2, terrain 0 or 1, reserved 0); the settings are "
+			"unchanged", settings->enabled, settings->mapSize, settings->darkness, settings->depthBias, settings->normalBias, settings->slopeBias, settings->filter,
+			settings->softness, settings->fit, settings->fitOffset[0], settings->fitOffset[1], settings->model, settings->length, settings->terrain);
 		return FALSE;
 	}
 	if (memcmp(settings, &m_shadowSettings, sizeof(RemasterShadowSettings)) != 0)
 	{
 		static const char* const filters[3] = { "soft (contact-hardening)", "pcf", "hard" };
-		Log("D3D8on11: shadow settings: %s, map %u, darkness %g, depth bias %g, normal bias %g texels, slope bias %g, filter %s, softness %g, fit %s, "
-			"fit offset %g, %g", settings->enabled ? "on" : "off", size ? size : 4096u, settings->darkness,
+		Log("D3D8on11: shadow settings: %s, map %u, darkness %g (%s), length %g, terrain %s, depth bias %g, normal bias %g texels, slope bias %g, filter %s, "
+			"softness %g, fit %s, fit offset %g, %g", settings->enabled ? "on" : "off", size ? size : 4096u, settings->darkness, settings->model ? "physical" : "classic",
+			settings->length > 0.0f ? settings->length : 1.0f, settings->terrain ? "casts" : "does not cast",
 			settings->depthBias > 0.0f ? settings->depthBias : kDefaultDepthBias, settings->normalBias > 0.0f ? settings->normalBias : kDefaultNormalBias,
 			settings->slopeBias > 0.0f ? settings->slopeBias : kDefaultSlopeBias, settings->fit == 1 ? "hard (the chunk 2 fit)" : filters[settings->filter],
 			settings->softness, settings->fit == 1 ? "chunk 2 (orthographic, refitted every frame)" : "stable (point sun, ground plane, snapped)",
@@ -258,8 +270,9 @@ BOOL NativeDevice8::SetShadowFrame(const RemasterShadowFrame* frame)
 	const char* why = nullptr;
 	if (m_lost || !m_drawReady || !m_context || m_nativeDrawActive)
 		why = "the device is not ready";
-	else if (!(m_passOpen & (1u << REMASTER_PASS_WORLD)) || m_passDepth <= 0 || m_passStack[m_passDepth - 1] != (int)REMASTER_PASS_OPAQUE)
-		why = "not inside an Opaque pass of the World pass";
+	else if (!(m_passOpen & (1u << REMASTER_PASS_WORLD)) || m_passDepth <= 0
+		|| (m_passStack[m_passDepth - 1] != (int)REMASTER_PASS_OPAQUE && m_passStack[m_passDepth - 1] != (int)REMASTER_PASS_TERRAIN))
+		why = "not inside a Terrain or Opaque pass of the World pass";
 	else if (!m_sceneDepth || m_targetDepthResource != (ID3D11Resource*)m_sceneDepth)
 		why = "the depth target is not the scene's depth buffer";
 	else if (m_targetScaled)
@@ -340,7 +353,9 @@ BOOL NativeDevice8::SetShadowFrame(const RemasterShadowFrame* frame)
 		return FALSE;
 	}
 
-	const V3 sun = Normalised({ frame->sunDirection[0], frame->sunDirection[1], frame->sunDirection[2] });
+	// W5/F5 chunk 4: the length scales the sun's horizontal component (render only; the game's light is unchanged)
+	const double lengthScale = m_shadowSettings.length > 0.0f ? (double)m_shadowSettings.length : 1.0;
+	const V3 sun = Normalised({ frame->sunDirection[0] * lengthScale, frame->sunDirection[1] * lengthScale, frame->sunDirection[2] });
 	const double softness = m_shadowSettings.softness;
 	double light[16] = {};
 	double texelWorld = 0.0, extentX = 0.0, extentY = 0.0, extentZ = 0.0, depthPerHeight = 0.0;
@@ -395,6 +410,21 @@ BOOL NativeDevice8::SetShadowFrame(const RemasterShadowFrame* frame)
 		// on it. The box around the camera's view is snapped to whole texels, and its size to steps of kFitStep with
 		// hysteresis, so panning moves the box by whole texels only and a texel always covers the same piece of the world.
 		sunPoint = { frame->sunPosition[0], frame->sunPosition[1], frame->sunPosition[2] };
+		if (Dot(sunPoint, sunPoint) > 0.0 && lengthScale != 1.0)
+		{
+			// W5/F5 chunk 4: the point sun's horizontal distance scaled about the ground under the screen's centre (where the
+			// game aims sunDirection), so the shadows there are lengthScale times as long and keep their direction
+			const V3 nearC = Unproject(inv, 0.0, 0.0, 0.0), farC = Unproject(inv, 0.0, 0.0, 1.0);
+			const double gz = 0.5 * ((double)frame->groundMinZ + (double)frame->groundMaxZ);
+			V3 g = camera;
+			if (farC.z < nearC.z - 1e-6 && nearC.z > gz)
+			{
+				const double t = (nearC.z - gz) / (nearC.z - farC.z);
+				g = { nearC.x + (farC.x - nearC.x) * t, nearC.y + (farC.y - nearC.y) * t, gz };
+			}
+			sunPoint.x = g.x + (sunPoint.x - g.x) * lengthScale;
+			sunPoint.y = g.y + (sunPoint.y - g.y) * lengthScale;
+		}
 		if (Dot(sunPoint, sunPoint) <= 0.0)
 			sunPoint = { sun.x * kDirectionalSunDistance, sun.y * kDirectionalSunDistance, sun.z * kDirectionalSunDistance };
 		else if (!(sunPoint.z > zHi + 50.0))
@@ -475,6 +505,20 @@ BOOL NativeDevice8::SetShadowFrame(const RemasterShadowFrame* frame)
 		float shade = darkness * (1.0f - col);
 		m_shadowShade[c] = shade > 1.0f ? 1.0f : shade;
 	}
+	// W5/F5 chunk 4: the physical model. A shadowed pixel keeps the light the sun does not add: on flat ground (the terrain)
+	// A / (A + D sin(elevation)) per channel; objects use their own N.L in the shader
+	m_shadowPhysical[3] = m_shadowSettings.model == 1 ? 1.0f : 0.0f;
+	const double sinE = sun.z;	// the sun's elevation over the ground under the screen's centre (with the length applied)
+	for (int c = 0; c < 3; ++c)
+	{
+		const int shift = 16 - 8 * c;
+		m_shadowAmbient[c] = (float)((frame->ambient >> shift) & 0xFF) / 255.0f;
+		m_shadowDiffuse[c] = (float)((frame->diffuse >> shift) & 0xFF) / 255.0f;
+		const double lit = (double)m_shadowAmbient[c] + (double)m_shadowDiffuse[c] * (sinE > 0.0 ? sinE : 0.0);
+		m_shadowPhysical[c] = lit > 1e-6 ? (float)((double)m_shadowAmbient[c] / lit) : 1.0f;
+	}
+	m_shadowTerrainCasts = m_shadowSettings.terrain != 0;
+	m_shadowTerrainValid = false;	// chunk 4: copied at this frame's TERRAIN end (armed at TERRAIN's begin), else not at all
 	m_shadowDepthPerHeight = (float)depthPerHeight;
 	m_shadowTexelWorld = (float)texelWorld;
 	m_shadowEdgeInfinity = proj._34 != 0.0f ? m_viewport.MinZ + proj._33 * (m_viewport.MaxZ - m_viewport.MinZ) : 0.0f;
@@ -511,8 +555,38 @@ void NativeDevice8::ShadowAtMarker(RemasterPass pass, BOOL begin)
 		m_shadowArmed = false;
 		return;
 	}
+	if (pass == REMASTER_PASS_TERRAIN && !begin)
+	{
+		ShadowTerrainAtMarker();	// chunk 4: armed at TERRAIN's begin; the frame stays armed until OPAQUE ends
+		return;
+	}
 	if (!begin)
 		m_shadowArmed = false;	// another pass ended first (a mismatch): nothing is applied
+}
+
+BOOL NativeDevice8::SetShadowCasterMode(UINT mode)
+{
+	if (mode > 2u)
+	{
+		LogOnce("shadow.castermode", "SetShadowCasterMode: an unknown mode %u was refused; the mode is unchanged", mode);
+		return FALSE;
+	}
+	m_shadowCasterMode = mode;
+	ShadowCasterTargetRestore();
+	return TRUE;
+}
+
+// W5/F5 chunk 4: a run of cast-only draws keeps the shadow map bound between its draws (one target switch per run instead of two
+// per draw); the scene's target and viewport come back here, when the mode changes, at a pass marker and before the receivers.
+void NativeDevice8::ShadowCasterTargetRestore()
+{
+	if (!m_shadowCasterTargetBound)
+		return;
+	m_shadowCasterTargetBound = false;
+	if (!m_context)
+		return;
+	m_context->OMSetRenderTargets(1, &m_targetRTV, m_targetDSV);
+	m_context->RSSetViewports(1, &m_bound.viewport);
 }
 
 bool NativeDevice8::EnsureShadowObjects()
@@ -706,6 +780,17 @@ bool NativeDevice8::EnsureShadowObjects()
 
 void NativeDevice8::ShadowCasterAfterDraw(D3DPRIMITIVETYPE type, bool indexed, UINT count, UINT start, INT baseVertex)
 {
+	// W5/F5 chunk 4: casters come from OPAQUE, and from TERRAIN when the terrain casts (the frame is armed at TERRAIN's begin;
+	// draws between the two passes never cast, as in chunk 3); a NO_CAST draw never casts
+	const int top = m_passDepth > 0 ? m_passStack[m_passDepth - 1] : -1;
+	const bool terrainPass = top == (int)REMASTER_PASS_TERRAIN;
+	if (!(top == (int)REMASTER_PASS_OPAQUE || (terrainPass && m_shadowTerrainCasts)))
+		return;
+	if (m_shadowCasterMode == 1u)
+	{
+		++m_shadowNoCast;
+		return;
+	}
 	if (type != D3DPT_TRIANGLELIST && type != D3DPT_TRIANGLESTRIP)
 	{
 		++m_shadowSkipType;
@@ -780,7 +865,8 @@ void NativeDevice8::ShadowCasterAfterDraw(D3DPRIMITIVETYPE type, bool indexed, U
 	}
 
 	const D3D11_VIEWPORT vp = { 0.0f, 0.0f, (float)m_shadowMapSize, (float)m_shadowMapSize, 0.0f, 1.0f };
-	m_context->OMSetRenderTargets(0, nullptr, m_shadowDSV);
+	if (!m_shadowCasterTargetBound)
+		m_context->OMSetRenderTargets(0, nullptr, m_shadowDSV);
 	m_context->RSSetViewports(1, &vp);
 	m_context->RSSetState(m_shadowCasterRS);
 	m_context->OMSetDepthStencilState(m_shadowCasterDS, 0);
@@ -801,9 +887,16 @@ void NativeDevice8::ShadowCasterAfterDraw(D3DPRIMITIVETYPE type, bool indexed, U
 		m_context->DrawIndexed(count, start, baseVertex);
 	else
 		m_context->Draw(count, start);
-	// The draw's own state back
-	m_context->OMSetRenderTargets(1, &m_targetRTV, m_targetDSV);
-	m_context->RSSetViewports(1, &m_bound.viewport);
+	// The draw's own state back (a cast-only run keeps the shadow map bound: ShadowCasterTargetRestore)
+	if (m_shadowCasterMode == 2u)
+	{
+		m_shadowCasterTargetBound = true;
+	}
+	else
+	{
+		m_context->OMSetRenderTargets(1, &m_targetRTV, m_targetDSV);
+		m_context->RSSetViewports(1, &m_bound.viewport);
+	}
 	m_context->RSSetState(m_bound.raster);
 	m_context->OMSetDepthStencilState(m_bound.depth, m_bound.stencilRef);
 	m_context->VSSetShader(m_bound.vs, nullptr, 0);
@@ -811,6 +904,8 @@ void NativeDevice8::ShadowCasterAfterDraw(D3DPRIMITIVETYPE type, bool indexed, U
 		m_context->GSSetShader(m_bound.gs, nullptr, 0);
 	m_context->PSSetShader(m_bound.ps, nullptr, 0);
 	++m_shadowCasters;
+	if (terrainPass)
+		++m_shadowTerrainCasters;
 	if (alphaTest)
 		++m_shadowAlphaCasters;
 	if (tree)
@@ -866,6 +961,7 @@ void NativeDevice8::ShadowTerrainAtMarker()
 
 void NativeDevice8::ShadowApply()
 {
+	ShadowCasterTargetRestore();	// W5/F5 chunk 4
 	if (m_lost || !m_context || m_nativeDrawActive || !m_targetRTV || m_targetDepthResource != (ID3D11Resource*)m_sceneDepth || m_targetScaled || !m_shadowDepthSRV)
 	{
 		++m_shadowApplySkipped;
@@ -925,6 +1021,14 @@ void NativeDevice8::ShadowApply()
 	c.edge[1] = m_shadowEdgeInfinity != 0.0f ? kEdgeStep : 0.0f;
 	c.edge[2] = m_shadowGridOrigin[0];
 	c.edge[3] = m_shadowGridOrigin[1];
+	for (int k = 0; k < 4; ++k)
+		c.phys[k] = m_shadowPhysical[k];	// W5/F5 chunk 4
+	for (int k = 0; k < 3; ++k)
+	{
+		c.ambient[k] = m_shadowAmbient[k];
+		c.diffuse[k] = m_shadowDiffuse[k];
+	}
+	c.ambient[3] = m_shadowSettings.darkness;
 	m_context->UpdateSubresource(m_shadowApplyCB, 0, nullptr, &c, 0, 0);
 
 	const bool ms = m_sampleCount > 1;
@@ -1079,14 +1183,17 @@ void NativeDevice8::LogShadowSummary()
 {
 	if (!m_shadowSettings.enabled && !m_shadowFrames && !m_shadowSettingsRefused)
 		return;
-	char buf[1024];
+	char buf[1536];
 	snprintf(buf, sizeof(buf), "%s, map %u: %llu frames armed, %llu applied (%llu skipped), %llu refused; %llu caster draws (%llu alpha-tested, %llu trees); "
 		"left out: %llu by depth/colour state, %llu blended, %llu other vertex shaders or XYZRHW, %llu other views, %llu not triangles, %llu other targets; "
-		"%llu terrain depth copies; %llu settings refused; the light box's size changed %llu times (now %.0f units); receivers' pass GPU %.4f ms (%llu timed)%s",
+		"%llu terrain depth copies; %llu settings refused; the light box's size changed %llu times (now %.0f units); receivers' pass GPU %.4f ms (%llu timed)%s; "
+		"chunk 4: %llu terrain-pass casters, %llu cast-only draws, %llu no-cast draws, model %s, length %g, terrain %s",
 		m_shadowSettings.enabled ? "on" : "off", m_shadowMapSize, m_shadowFrames, m_shadowApplies, m_shadowApplySkipped,
 		m_shadowRefused, m_shadowCasters, m_shadowAlphaCasters, m_shadowTreeCasters, m_shadowSkipState, m_shadowSkipBlend, m_shadowSkipShader,
 		m_shadowSkipView, m_shadowSkipType, m_shadowSkipTarget, m_shadowTerrainCopies, m_shadowSettingsRefused, m_shadowFitChanges, m_shadowFitExtent,
-		m_shadowGpuSamples ? m_shadowGpuMs / (double)m_shadowGpuSamples : 0.0, m_shadowGpuSamples, m_shadowFailed ? ", its objects failed" : "");
+		m_shadowGpuSamples ? m_shadowGpuMs / (double)m_shadowGpuSamples : 0.0, m_shadowGpuSamples, m_shadowFailed ? ", its objects failed" : "",
+		m_shadowTerrainCasters, m_shadowCastOnly, m_shadowNoCast, m_shadowSettings.model ? "physical" : "classic",
+		m_shadowSettings.length > 0.0f ? (double)m_shadowSettings.length : 1.0, m_shadowSettings.terrain ? "casts" : "off");
 	Log("D3D8on11: shadow map: %s", buf);
 	TraceNote("device", "shadow", buf);
 }

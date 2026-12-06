@@ -65,6 +65,7 @@ ID3D11DeviceContext* NativeDevice8::GetContext()
 void NativeDevice8::MarkPass(RemasterPass pass, BOOL begin)
 {
 	MsaaRunClose();	// G64 chunk 3: a merged run never crosses a pass marker (the Opaque multiply after the terrain overlaps it)
+	ShadowCasterTargetRestore();	// W5/F5 chunk 4: nor does a cast-only run's shadow map binding
 	bool accepted;
 	{
 		ProfileScope prof(m_profile, PROF_PASS_MARK);
@@ -72,12 +73,11 @@ void NativeDevice8::MarkPass(RemasterPass pass, BOOL begin)
 	}
 	// W2: the scene depth is made at the end of OPAQUE (and shown at the end of WORLD) only while something wants it; with
 	// nothing wanting it this is the only extra work of a marker.
-	// W5/F5 chunk 2: an armed shadow map is applied at OPAQUE's end, and with the shadows on TERRAIN's end copies the depth;
-	// with the shadows off these tests are all a marker does more.
+	// W5/F5 chunk 2: an armed shadow map is applied at OPAQUE's end; chunk 4: TERRAIN's end copies the depth only for a frame
+	// armed at TERRAIN's begin (a refused frame, the shell map, costs nothing). With the shadows off this test is all a marker
+	// does more.
 	if (accepted && m_shadowArmed)
 		ShadowAtMarker(pass, begin);
-	else if (accepted && pass == REMASTER_PASS_TERRAIN && !begin && m_shadowSettings.enabled && !m_shadowFailed)
-		ShadowTerrainAtMarker();
 	if (accepted && SceneDepthWanted())
 		SceneDepthAtMarker(pass, begin);
 	// W3: the world target (W4: or the scaled world). With the default settings (the back buffer) this test is all a marker

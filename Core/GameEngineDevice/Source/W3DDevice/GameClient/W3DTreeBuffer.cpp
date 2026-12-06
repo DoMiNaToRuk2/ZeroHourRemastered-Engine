@@ -310,6 +310,10 @@ void W3DTreeBuffer::cull(const CameraClass* camera)
 	for (curTree = 0; curTree < m_numTrees; curTree++) {
 		Bool doKey = false;	// We calculate the key when a tree becomes visible.
 		Bool visible = !camera->Cull_Sphere(m_trees[curTree].bounds);
+		// 0 Hour Remastered (W5/F5 chunk 4): with the shadow map's off-screen casters on, a tree just off screen whose shadow can
+		// reach into the view is drawn too (no pixel of it is in the view; it casts into the shadow map)
+		if (!visible && DX8Wrapper_ShadowReachHook != nullptr && DX8Wrapper_ShadowReachHook(m_trees[curTree].bounds, camera))
+			visible = true;
 		if (visible != m_trees[curTree].visible) {
 			m_trees[curTree].visible = visible;
 			m_anythingChanged = true;

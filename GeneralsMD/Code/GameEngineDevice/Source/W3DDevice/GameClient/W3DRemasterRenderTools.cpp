@@ -24,10 +24,13 @@
 #include "Common/FileSystem.h"
 #include "Common/GlobalData.h"
 #include "GameClient/Display.h"
+#include "GameClient/Drawable.h"	// W5/F5 chunk 4: infantry (RemasterShadowInfantryDecals)
+#include "GameClient/DrawableInfo.h"
 #include "GameClient/Shell.h"
 #include "GameClient/View.h"
 #include "GameLogic/GameLogic.h"
 #include "WW3D2/dx8wrapper.h"
+#include "WW3D2/mesh.h"	// W5/F5 chunk 4: the mesh renderer's shadow hook
 #include "WW3D2/surfaceclass.h"
 #include <stb_image_write.h>
 #if RTS_REMASTER_D3D11
@@ -1185,6 +1188,44 @@ static void W3DRemaster_ApplyPostAA()
 // W5/F5 chunk 2 (docs\DX11_DESIGN.md section 0.70): the sun shadow map
 static bool s_shadowsOn = false;	///< the renderer accepted RemasterShadows = On: each Opaque pass asks for the map
 static int s_shadowClassic = 0;	///< testing aid -remasterShadowClassic: 0 = replaced by the map, 1 = both, 2 = no shadows at all
+// W5/F5 chunk 4 (docs\DX11_DESIGN.md section 0.72)
+static bool s_shadowInfantryDecals = false;	///< RemasterShadowInfantryDecals = On: infantry keep their decal and cast no map shadow
+static bool s_shadowOffscreen = true;	///< objects just off screen cast into the view (testing aid -remasterShadowOffscreen off)
+static float s_shadowLength = 1.0f;	///< RemasterShadowLength (the off-screen sweep uses it)
+static bool s_shadowFrameArmed = false;	///< this pass's SetShadowFrame was accepted (from the Terrain pass's begin to Opaque's end)
+static UINT s_shadowCasterMode = 0;	///< the mode last sent to the renderer (SetShadowCasterMode)
+static UINT s_shadowBatchMode = 0;	///< the mode of the draws outside the infantry meshes (2 inside the cast-only batch)
+
+static bool W3DRemaster_IsInfantryRobj(RenderObjClass* robj)
+{
+	if (robj == nullptr)
+		return false;
+	while (robj->Get_Container() != nullptr)
+		robj = robj->Get_Container();
+	const DrawableInfo* info = static_cast<const DrawableInfo*>(robj->Get_User_Data());
+	return info != nullptr && info->m_drawable != nullptr && info->m_drawable->isKindOf(KINDOF_INFANTRY);
+}
+
+static void W3DRemaster_SetCasterMode(UINT mode)
+{
+	if (mode != s_shadowCasterMode && s_rendererExt != nullptr)
+	{
+		s_rendererExt->SetShadowCasterMode(mode);
+		s_shadowCasterMode = mode;
+	}
+}
+
+/// The mesh renderer's hook (installed only with RemasterShadowInfantryDecals = On): an infantry mesh does not cast while a frame is
+/// armed; null (after a texture category's meshes) = back to the default
+static void W3DRemaster_ShadowMeshHook(MeshClass* mesh)
+{
+	if (!s_shadowFrameArmed)
+		return;
+	UINT mode = s_shadowBatchMode;
+	if (mesh != nullptr && mode == 0 && W3DRemaster_IsInfantryRobj(mesh))
+		mode = 1;
+	W3DRemaster_SetCasterMode(mode);
+}
 
 /// RemasterShadows (Options.ini, default Off) / -remasterShadows on|off, with RemasterShadowQuality and RemasterShadowDarkness. Without the
 /// extension version 12 (DX8, dgVoodoo, the proxy, the automatic fallback, an older renderer) it is off, with one release-log line.
@@ -1193,6 +1234,14 @@ static void W3DRemaster_ApplyShadows()
 	s_shadowsOn = false;
 	s_shadowClassic = 0;
 	DX8Wrapper_ClassicShadowsReplaced = false;
+	DX8Wrapper_ShadowCastOnly = false;	// W5/F5 chunk 4
+	DX8Wrapper_ShadowMeshHook = nullptr;
+	s_shadowInfantryDecals = false;
+	s_shadowOffscreen = true;
+	s_shadowLength = 1.0f;
+	s_shadowFrameArmed = false;
+	s_shadowCasterMode = 0;
+	s_shadowBatchMode = 0;
 	bool on = TheGlobalData->m_remasterShadows == 1;
 	const char* source = "RemasterShadows";
 	const AsciiString& name = TheGlobalData->m_remasterShadowsSwitch;
@@ -1225,9 +1274,9 @@ static void W3DRemaster_ApplyShadows()
 	}
 	if (!on)
 		return;
-	if (!s_rendererExt || s_rendererExt->Version() < 13u)
+	if (!s_rendererExt || s_rendererExt->Version() < 14u)
 	{
-		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterShadows (%s) needs the native renderer's extension (version 13); off", source);
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterShadows (%s) needs the native renderer's extension (version 14); off", source);
 		return;
 	}
 	Int quality = TheGlobalData->m_remasterShadowQuality;
@@ -1248,8 +1297,50 @@ static void W3DRemaster_ApplyShadows()
 	Real darkness = TheGlobalData->m_remasterShadowDarknessKey;
 	if (!(darkness >= 0.0f && darkness <= 1.5f))
 		darkness = 1.0f;
-	if (!TheGlobalData->m_remasterShadowDarkness.isEmpty() && !W3DRemaster_ParseReal(TheGlobalData->m_remasterShadowDarkness, 0.0f, 1.5f, false, darkness))
-		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterShadowDarkness '%s' is out of range (0..1.5); ignored", TheGlobalData->m_remasterShadowDarkness.str());
+	// W5/F5 chunk 4: "Physical [strength]" picks the physical model
+	UINT model = TheGlobalData->m_remasterShadowModelKey == 1 ? 1u : 0u;
+	if (!TheGlobalData->m_remasterShadowDarkness.isEmpty())
+	{
+		const char* text = TheGlobalData->m_remasterShadowDarkness.str();
+		UINT switchModel = 0;
+		if (strnicmp(text, "physical", 8) == 0)
+		{
+			switchModel = 1;
+			text += 8;
+			while (*text == ' ' || *text == ',' || *text == ':')
+				++text;
+		}
+		Real v = 1.0f;
+		if (*text == 0 || W3DRemaster_ParseReal(AsciiString(text), 0.0f, 1.5f, false, v))
+		{
+			darkness = v;
+			model = switchModel;
+		}
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterShadowDarkness '%s' is not 0..1.5 or physical [0..1.5]; ignored", TheGlobalData->m_remasterShadowDarkness.str());
+	}
+	// W5/F5 chunk 4: the length, the infantry decals, the terrain, the off-screen casters (testing aid)
+	Real length = TheGlobalData->m_remasterShadowLengthKey;
+	if (!(length >= 0.5f && length <= 2.0f))
+		length = 1.0f;
+	if (!TheGlobalData->m_remasterShadowLength.isEmpty() && !W3DRemaster_ParseReal(TheGlobalData->m_remasterShadowLength, 0.5f, 2.0f, false, length))
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterShadowLength '%s' is out of range (0.5..2); ignored", TheGlobalData->m_remasterShadowLength.str());
+	bool infantryDecals = TheGlobalData->m_remasterShadowInfantryDecalsKey == 1;
+	bool terrain = TheGlobalData->m_remasterShadowTerrainKey == 1;
+	struct OnOffSwitch { const AsciiString* text; bool* value; const char* name; };
+	const OnOffSwitch switches[3] = { { &TheGlobalData->m_remasterShadowInfantryDecals, &infantryDecals, "-remasterShadowInfantryDecals" },
+		{ &TheGlobalData->m_remasterShadowTerrain, &terrain, "-remasterShadowTerrain" }, { &TheGlobalData->m_remasterShadowOffscreen, &s_shadowOffscreen, "-remasterShadowOffscreen" } };
+	for (const OnOffSwitch& sw : switches)
+	{
+		if (sw.text->isEmpty())
+			continue;
+		if (sw.text->compareNoCase("on") == 0 || sw.text->compareNoCase("yes") == 0)
+			*sw.value = true;
+		else if (sw.text->compareNoCase("off") == 0 || sw.text->compareNoCase("no") == 0)
+			*sw.value = false;
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown %s '%s' (known: on, off); ignored", sw.name, sw.text->str());
+	}
 	// W5/F5 chunk 3: the softness key and the testing aids for the filter and the fit
 	Real softness = TheGlobalData->m_remasterShadowSoftnessKey;
 	if (!(softness >= 0.0f && softness <= 2.0f))
@@ -1306,6 +1397,9 @@ static void W3DRemaster_ApplyShadows()
 	settings.fit = fit;
 	settings.fitOffset[0] = fitOffset[0];
 	settings.fitOffset[1] = fitOffset[1];
+	settings.model = model;	// W5/F5 chunk 4
+	settings.length = (float)length;
+	settings.terrain = terrain ? 1u : 0u;
 	const AsciiString& bias = TheGlobalData->m_remasterShadowBias;
 	if (!bias.isEmpty())
 	{
@@ -1330,10 +1424,16 @@ static void W3DRemaster_ApplyShadows()
 		return;
 	}
 	s_shadowsOn = true;
+	s_shadowInfantryDecals = infantryDecals;	// W5/F5 chunk 4
+	s_shadowLength = (float)length;
+	if (infantryDecals)
+		DX8Wrapper_ShadowMeshHook = W3DRemaster_ShadowMeshHook;
 	static const char* const filterNames[3] = { "soft", "pcf", "hard" };
-	NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: sun shadow map (%s): %ux%u, darkness %g, softness %g, filter %s, fit %s; replaces the classic stencil "
-		"shadows and shadow decals in the 3D world%s; the shell map behind the menus keeps the classic shadows", source, settings.mapSize, settings.mapSize,
-		(double)darkness, (double)softness, fit == 1 ? "hard" : filterNames[filter], fit == 1 ? "chunk2 (testing aid)" : "stable",
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: sun shadow map (%s): %ux%u, darkness %g (%s), softness %g, length %g, terrain %s, infantry %s, "
+		"off-screen casters %s, filter %s, fit %s; replaces the classic stencil shadows and shadow decals in the 3D world%s; the shell map behind the menus keeps "
+		"the classic shadows", source, settings.mapSize, settings.mapSize, (double)darkness, model ? "physical" : "classic", (double)softness, (double)length,
+		terrain ? "casts" : "does not cast", infantryDecals ? "keep their decals" : "cast real shadows", s_shadowOffscreen ? "on" : "off (testing aid)",
+		fit == 1 ? "hard" : filterNames[filter], fit == 1 ? "chunk2 (testing aid)" : "stable",
 		s_shadowClassic == 1 ? " (-remasterShadowClassic both: the classic shadows are drawn as well, testing aid)" : "");
 }
 #endif
@@ -1347,10 +1447,66 @@ bool W3DRemaster_ShadowsWanted()
 #endif
 }
 
-void W3DRemaster_ShadowPassBegin(bool sceneAllows, const float sunTowards[3], const float sunPosition[3], unsigned int shadowColor, float minZ, float maxZ)
+bool W3DRemaster_ShadowOffscreenWanted(float* lengthScale)
+{
+#if RTS_REMASTER_D3D11
+	if (lengthScale != nullptr)
+		*lengthScale = s_shadowLength;
+	return s_shadowOffscreen && s_shadowClassic == 0 && W3DRemaster_ShadowsWanted();
+#else
+	(void)lengthScale;
+	return false;
+#endif
+}
+
+bool W3DRemaster_ShadowInfantryDecalsKept()
+{
+#if RTS_REMASTER_D3D11
+	return s_shadowsOn && s_shadowInfantryDecals;
+#else
+	return false;
+#endif
+}
+
+bool W3DRemaster_ShadowKeepsDecal(RenderObjClass* robj)
+{
+#if RTS_REMASTER_D3D11
+	return s_shadowsOn && s_shadowInfantryDecals && W3DRemaster_IsInfantryRobj(robj);
+#else
+	(void)robj;
+	return false;
+#endif
+}
+
+bool W3DRemaster_ShadowCastOnlyBegin()
+{
+#if RTS_REMASTER_D3D11
+	if (!s_shadowFrameArmed || s_rendererExt == nullptr)
+		return false;
+	DX8Wrapper_ShadowCastOnly = true;
+	s_shadowBatchMode = 2;
+	W3DRemaster_SetCasterMode(2);
+	return true;
+#else
+	return false;
+#endif
+}
+
+void W3DRemaster_ShadowCastOnlyEnd()
+{
+#if RTS_REMASTER_D3D11
+	DX8Wrapper_ShadowCastOnly = false;
+	s_shadowBatchMode = 0;
+	W3DRemaster_SetCasterMode(0);
+#endif
+}
+
+void W3DRemaster_ShadowPassBegin(bool sceneAllows, const float sunTowards[3], const float sunPosition[3], unsigned int shadowColor, float minZ, float maxZ,
+	unsigned int ambient, unsigned int diffuse)
 {
 	DX8Wrapper_ClassicShadowsReplaced = false;
 #if RTS_REMASTER_D3D11
+	s_shadowFrameArmed = false;
 	if (s_shadowClassic == 2)
 	{
 		DX8Wrapper_ClassicShadowsReplaced = true;	// testing aid: no shadows at all
@@ -1372,9 +1528,17 @@ void W3DRemaster_ShadowPassBegin(bool sceneAllows, const float sunTowards[3], co
 	frame.sunPosition[0] = sunPosition[0];	// W5/F5 chunk 3: the classic point sun
 	frame.sunPosition[1] = sunPosition[1];
 	frame.sunPosition[2] = sunPosition[2];
-	if (s_rendererExt->SetShadowFrame(&frame) && s_shadowClassic == 0)
-		DX8Wrapper_ClassicShadowsReplaced = true;
+	frame.ambient = ambient & 0xFFFFFFu;	// W5/F5 chunk 4: the physical model's lights
+	frame.diffuse = diffuse & 0xFFFFFFu;
+	if (s_rendererExt->SetShadowFrame(&frame))
+	{
+		s_shadowFrameArmed = true;
+		if (s_shadowClassic == 0)
+			DX8Wrapper_ClassicShadowsReplaced = true;
+	}
 #else
+	(void)ambient;
+	(void)diffuse;
 	(void)sceneAllows;
 	(void)sunTowards;
 	(void)sunPosition;
@@ -1387,6 +1551,12 @@ void W3DRemaster_ShadowPassBegin(bool sceneAllows, const float sunTowards[3], co
 void W3DRemaster_ShadowPassEnd()
 {
 	DX8Wrapper_ClassicShadowsReplaced = false;
+#if RTS_REMASTER_D3D11
+	s_shadowFrameArmed = false;	// W5/F5 chunk 4
+	DX8Wrapper_ShadowCastOnly = false;
+	s_shadowBatchMode = 0;
+	W3DRemaster_SetCasterMode(0);
+#endif
 }
 
 static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
@@ -1401,6 +1571,12 @@ static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
 		s_f3On = false;	// F3 chunk 2
 		s_shadowsOn = false;	// W5/F5 chunk 2
 		DX8Wrapper_ClassicShadowsReplaced = false;
+		DX8Wrapper_ShadowCastOnly = false;	// W5/F5 chunk 4
+		DX8Wrapper_ShadowMeshHook = nullptr;
+		DX8Wrapper_ShadowReachHook = nullptr;
+		s_shadowFrameArmed = false;
+		s_shadowCasterMode = 0;
+		s_shadowBatchMode = 0;
 		s_rendererExt = nullptr;
 		return;
 	}
@@ -1437,7 +1613,7 @@ static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
 		|| !TheGlobalData->m_remasterBloomSwitch.isEmpty()))
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterTonemap / RemasterBloom need the native renderer's extension (version 10); off");
 	if (created && (TheGlobalData->m_remasterShadows != 0 || TheGlobalData->m_remasterShadowsSwitch.compareNoCase("on") == 0))
-		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterShadows needs the native renderer's extension (version 13); off");
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterShadows needs the native renderer's extension (version 14); off");
 #endif
 }
 

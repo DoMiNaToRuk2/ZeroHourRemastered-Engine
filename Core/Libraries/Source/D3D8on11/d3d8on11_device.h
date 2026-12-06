@@ -222,6 +222,8 @@ public:
 	// W5/F5 chunk 2: IRemasterD3D11Ext version 12, the sun shadow map (d3d8on11_shadow.cpp)
 	BOOL STDMETHODCALLTYPE SetShadowSettings(const RemasterShadowSettings* settings) override;
 	BOOL STDMETHODCALLTYPE SetShadowFrame(const RemasterShadowFrame* frame) override;
+	// W5/F5 chunk 4: IRemasterD3D11Ext version 14 (d3d8on11_shadow.cpp)
+	BOOL STDMETHODCALLTYPE SetShadowCasterMode(UINT mode) override;
 	// SelfTestAccess (W2)
 	bool ReadSceneDepth(std::vector<float>& linear, UINT& width, UINT& height, std::string& error) override;
 	// SelfTestAccess (W3c, G53; d3d8on11_pixelhistory.cpp)
@@ -278,7 +280,7 @@ private:
 	/// the draw's bound state put back); so does everything else that reads or writes the world target, changes the targets
 	/// or the pass, or presents (MsaaRunClose). Both are one test while no run is open.
 	void MsaaRunBeforeDraw(bool fan) { if (m_msaaRun.open) MsaaRunBeforeDrawSlow(fan); }
-	void MsaaRunClose() { if (m_msaaRun.open) MsaaRunFlush(); }
+	void MsaaRunClose() { if (m_shadowCasterTargetBound) ShadowCasterTargetRestore(); if (m_msaaRun.open) MsaaRunFlush(); }	// W5/F5 chunk 4: and a cast-only run's shadow map binding (every target change, copy, clear and present comes here first)
 	void MsaaRunBeforeDrawSlow(bool fan);
 	void MsaaRunFlush();	///< passes 2 and 3 of the open run, then the bound state (m_bound) put back
 	bool MsaaMergeHere() const;	///< a fix-up now may join a run: merging on, the Terrain pass innermost inside World
@@ -1050,6 +1052,7 @@ private:
 	void ShadowAtMarker(RemasterPass pass, BOOL begin);	///< MarkPass: OPAQUE's end applies an armed map; any other end disarms
 	/// After a D3D8 draw while armed: a caster (opaque or alpha-tested, depth-writing, the camera's view) is drawn again into the map
 	void ShadowCasterAfterDraw(D3DPRIMITIVETYPE type, bool indexed, UINT count, UINT start, INT baseVertex);
+	void ShadowCasterTargetRestore();	///< W5/F5 chunk 4: the scene target back after a cast-only run
 	bool EnsureShadowObjects();	///< false (logged once, the feature off until the next Reset) when an object cannot be made
 	void ShadowApply();	///< OPAQUE's end: the receivers' multiply into the world drawn so far
 	void ReleaseShadow();	///< size-dependent and device objects (ReleaseSizeDependent)
@@ -1125,6 +1128,24 @@ private:
 	double m_shadowGpuMs = 0.0;	///< the receivers' pass, summed
 	unsigned long long m_shadowGpuSamples = 0;
 	unsigned long long m_gpuFrequency = 0;	///< the GPU timestamp frequency from the frame timers (-d3d11Profile)
+	// W5/F5 chunk 4 (docs\DX11_DESIGN.md section 0.72; after the last member of chunk 3): tuning
+	UINT m_shadowCasterMode = 0;	///< SetShadowCasterMode (RemasterShadowCasterMode)
+	bool m_shadowCasterTargetBound = false;	///< chunk 4: a cast-only run left the shadow map bound (restored on leaving the mode)
+	bool m_shadowTerrainCasts = false;	///< this armed frame's TERRAIN draws cast (RemasterShadowSettings.terrain)
+	float m_shadowPhysical[4] = {};	///< the physical model: xyz the ambient / (ambient + diffuse x the flat ground's N.L) per channel, w 1 = on
+	float m_shadowAmbient[3] = {};	///< the physical model: the ambient light per channel (0..1)
+	float m_shadowDiffuse[3] = {};	///< the physical model: the sun's diffuse light per channel (0..1)
+	unsigned long long m_shadowCastOnly = 0, m_shadowNoCast = 0, m_shadowTerrainCasters = 0;	///< draws (summary line)
+	/// A CAST_ONLY draw: the caster pass only (if armed and the draw qualifies), nothing into the target. True = the caller skips its draw.
+	bool ShadowCastOnly(D3DPRIMITIVETYPE type, bool indexed, UINT count, UINT start, INT baseVertex)
+	{
+		if (m_shadowCasterMode != 2u)
+			return false;
+		++m_shadowCastOnly;
+		if (m_shadowArmed)
+			ShadowCasterAfterDraw(type, indexed, count, start, baseVertex);
+		return true;
+	}
 };
 
 } // namespace d3d8on11

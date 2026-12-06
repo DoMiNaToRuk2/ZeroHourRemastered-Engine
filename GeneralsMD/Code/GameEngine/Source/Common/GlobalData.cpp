@@ -1064,6 +1064,14 @@ GlobalData::GlobalData()
 	m_remasterShadowFilter.clear();
 	m_remasterShadowFit.clear();
 	m_remasterShadowFitOffset.clear();
+	m_remasterShadowModelKey = 0;	// W5/F5 chunk 4
+	m_remasterShadowLengthKey = 1.0f;
+	m_remasterShadowLength.clear();
+	m_remasterShadowInfantryDecalsKey = 0;
+	m_remasterShadowInfantryDecals.clear();
+	m_remasterShadowTerrainKey = 0;
+	m_remasterShadowTerrain.clear();
+	m_remasterShadowOffscreen.clear();
 	m_remasterWorldTarget.clear();
 	m_remasterWorldResolve.clear();
 	m_remasterExposure = 1.0f;
@@ -1420,6 +1428,10 @@ void GlobalData::parseGameDataDefinition( INI* ini )
 	TheWritableGlobalData->m_remasterShadowQuality = optionPref.getRemasterShadowQuality();
 	TheWritableGlobalData->m_remasterShadowDarknessKey = optionPref.getRemasterShadowDarkness();
 	TheWritableGlobalData->m_remasterShadowSoftnessKey = optionPref.getRemasterShadowSoftness();	// W5/F5 chunk 3
+	TheWritableGlobalData->m_remasterShadowModelKey = optionPref.getRemasterShadowModel();	// W5/F5 chunk 4
+	TheWritableGlobalData->m_remasterShadowLengthKey = optionPref.getRemasterShadowLength();
+	TheWritableGlobalData->m_remasterShadowInfantryDecalsKey = optionPref.getRemasterShadowInfantryDecals();
+	TheWritableGlobalData->m_remasterShadowTerrainKey = optionPref.getRemasterShadowTerrain();
 	TheWritableGlobalData->m_remasterRenderer = optionPref.getRemasterRenderer();
 	TheWritableGlobalData->m_remasterD3D8Library = optionPref.getRemasterD3D8Library();
 	TheWritableGlobalData->m_systemTimeFontSize = optionPref.getSystemTimeFontSize();

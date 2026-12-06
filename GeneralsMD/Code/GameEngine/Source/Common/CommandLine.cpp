@@ -1762,6 +1762,45 @@ Int parseRemasterShadowFitOffset(char *args[], int num)
 	return 2;
 }
 
+// 0 Hour Remastered (W5/F5 chunk 4): -remasterShadowLength <0.5..2>, -remasterShadowInfantryDecals <on|off> and
+// -remasterShadowTerrain <on|off> override their keys; testing aid -remasterShadowOffscreen <on|off> (objects just off screen cast
+// into the view; default on). Client only.
+Int parseRemasterShadowLength(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterShadowLength = args[1];
+	}
+	return 2;
+}
+
+Int parseRemasterShadowInfantryDecals(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterShadowInfantryDecals = args[1];
+	}
+	return 2;
+}
+
+Int parseRemasterShadowTerrain(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterShadowTerrain = args[1];
+	}
+	return 2;
+}
+
+Int parseRemasterShadowOffscreen(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterShadowOffscreen = args[1];
+	}
+	return 2;
+}
+
 //=============================================================================
 // 0 Hour Remastered: testing aid (W3): -remasterExposure <f> multiplies the world's colour when a separate world target is
 // written to the back buffer (default 1). Client only.
@@ -2128,6 +2167,10 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterShadowFilter", parseRemasterShadowFilter },
 	{ "-remasterShadowFit", parseRemasterShadowFit },
 	{ "-remasterShadowFitOffset", parseRemasterShadowFitOffset },
+	{ "-remasterShadowLength", parseRemasterShadowLength },
+	{ "-remasterShadowInfantryDecals", parseRemasterShadowInfantryDecals },
+	{ "-remasterShadowTerrain", parseRemasterShadowTerrain },
+	{ "-remasterShadowOffscreen", parseRemasterShadowOffscreen },
 	{ "-showLowFPS", parseRemasterShowLowFPS },
 	{ "-remasterVSync", parseRemasterVSync },
 

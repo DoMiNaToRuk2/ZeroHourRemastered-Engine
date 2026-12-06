@@ -114,6 +114,35 @@ extern DX8Wrapper_WorldSceneDoneHookType DX8Wrapper_WorldSceneDoneHook;
 ** W3DProjectedShadow.cpp, W3DTreeBuffer.cpp leave them out). Client drawing only; false (the default) = everything classic.
 */
 extern bool DX8Wrapper_ClassicShadowsReplaced;
+/*
+** 0 Hour Remastered (W5/F5 chunk 4): true only while the game renders the objects just off screen whose shadows can reach into
+** the view, as shadow-map casters that the native renderer never draws into the picture: MeshClass::Render then skips its camera
+** frustum test and leaves out meshes with a sort level, and the mesh renderer leaves out sorted (translucent) meshes (they never
+** cast). False (the default) = everything classic.
+*/
+extern bool DX8Wrapper_ShadowCastOnly;
+/*
+** 0 Hour Remastered (W5/F5 chunk 4): with DX8Wrapper_ShadowCastOnly, true while the object being cast is one the screen's edge cuts:
+** MeshClass::Render then takes only its meshes outside the camera's frustum (the others were drawn and cast already).
+*/
+extern bool DX8Wrapper_ShadowCastOnlyCulledMeshes;
+/*
+** 0 Hour Remastered (W5/F5 chunk 4): called by the mesh renderer before each mesh's draws (DX8TextureCategoryClass::Render) and with
+** null after them, while the game wants to tell the native renderer which meshes cast into the shadow map (infantry that keep their
+** classic decal do not); null (the default) = no call.
+*/
+class MeshClass;
+typedef void (*DX8Wrapper_ShadowMeshHookType) (MeshClass* mesh);
+extern DX8Wrapper_ShadowMeshHookType DX8Wrapper_ShadowMeshHook;
+/*
+** 0 Hour Remastered (W5/F5 chunk 4): while the shadow map's off-screen casters are on, W3DTreeBuffer asks this for each tree the
+** camera does not see: true = its shadow can reach into the view, so it is drawn too (outside the view it adds no pixel; the
+** native renderer casts it). Null (the default) = no call.
+*/
+class SphereClass;
+class CameraClass;
+typedef bool (*DX8Wrapper_ShadowReachHookType) (const SphereClass& sphere, const CameraClass* camera);
+extern DX8Wrapper_ShadowReachHookType DX8Wrapper_ShadowReachHook;
 
 const unsigned MAX_TEXTURE_STAGES=8;
 const unsigned MAX_VERTEX_STREAMS=2;

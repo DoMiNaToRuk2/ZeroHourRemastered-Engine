@@ -700,6 +700,15 @@ public:
 	AsciiString m_remasterShadowFilter;	///< -remasterShadowFilter <soft|pcf|hard>: testing aid (W5/F5), the shadow edge filter (default soft, contact-hardening)
 	AsciiString m_remasterShadowFit;	///< -remasterShadowFit <stable|chunk2>: testing aid (W5/F5), chunk2 = chunk 2's unsnapped orthographic fit with hard edges (the shimmer comparison)
 	AsciiString m_remasterShadowFitOffset;	///< -remasterShadowFitOffset <dx,dy>: testing aid (W5/F5), world units added to the shadow map's placement only (the shimmer test)
+	// W5/F5 chunk 4 (tuning; after the last remaster member, G56)
+	Int m_remasterShadowModelKey;	///< Options.ini RemasterShadowDarkness = Physical [0..1.5]: 1 = the physical model (the light the sun no longer adds); 0 = classic (a number)
+	Real m_remasterShadowLengthKey;	///< Options.ini RemasterShadowLength = 0.5..2 (default 1 = the map's sun): the shadows' length, render only
+	AsciiString m_remasterShadowLength;	///< -remasterShadowLength <0.5..2>: overrides RemasterShadowLength
+	Int m_remasterShadowInfantryDecalsKey;	///< Options.ini RemasterShadowInfantryDecals = Off (default) / On: infantry keep their classic round decal and cast no map shadow
+	AsciiString m_remasterShadowInfantryDecals;	///< -remasterShadowInfantryDecals <on|off>: overrides RemasterShadowInfantryDecals
+	Int m_remasterShadowTerrainKey;	///< Options.ini RemasterShadowTerrain = Off (default) / On: the terrain (hills, cliffs) casts shadows too
+	AsciiString m_remasterShadowTerrain;	///< -remasterShadowTerrain <on|off>: overrides RemasterShadowTerrain
+	AsciiString m_remasterShadowOffscreen;	///< -remasterShadowOffscreen <on|off>: testing aid (W5/F5), objects just off screen cast into the view (default on)
 
 	// the trailing '\' is included!
   const AsciiString &getPath_UserData() const { return m_userDataDir; }

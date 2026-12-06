@@ -119,6 +119,7 @@
 #include "WW3D2/visrasterizer.h"
 #include "WWDebug/wwmemlog.h"
 #include "WW3D2/dx8rendererdebugger.h"
+#include "WW3D2/dx8wrapper.h"	// 0 Hour Remastered (W5/F5 chunk 4): DX8Wrapper_ShadowCastOnly
 #include <WWDebug/wwprofile.h>
 
 static unsigned MeshDebugIdCount;
@@ -667,6 +668,11 @@ void MeshClass::Render(RenderInfoClass & rinfo)
 	// of rendering it.
 	unsigned int sort_level = (unsigned int)Model->Get_Sort_Level();
 
+	// 0 Hour Remastered (W5/F5 chunk 4): while the game renders shadow-map casters just off screen (never drawn into the picture),
+	// meshes with a sort level (translucent) are left out and the camera's frustum test below is skipped
+	if (DX8Wrapper_ShadowCastOnly && sort_level != SORT_LEVEL_NONE)
+		return;
+
 	if (WW3D::Are_Static_Sort_Lists_Enabled() && sort_level != SORT_LEVEL_NONE) {
 
 		Set_Lighting_Environment(rinfo.light_environment);
@@ -689,8 +695,10 @@ void MeshClass::Render(RenderInfoClass & rinfo)
 
 		const FrustumClass & frustum=rinfo.Camera.Get_Frustum();
 
-		if (	Model->Get_Flag(MeshGeometryClass::SKIN) ||
-				CollisionMath::Overlap_Test(frustum,Get_Bounding_Box())!=CollisionMath::OUTSIDE )
+		// 0 Hour Remastered (W5/F5 chunk 4): while casting objects just off screen every mesh is taken; for an object the screen's
+		// edge cuts, only the meshes the camera left out (the others, and its skins, were drawn and cast already)
+		const bool inView = Model->Get_Flag(MeshGeometryClass::SKIN) || CollisionMath::Overlap_Test(frustum,Get_Bounding_Box())!=CollisionMath::OUTSIDE;
+		if (	DX8Wrapper_ShadowCastOnly ? (!DX8Wrapper_ShadowCastOnlyCulledMeshes || !inView) : inView )
 		{
 			bool rendered_something = false;
 

@@ -1156,10 +1156,84 @@ Int OptionPreferences::getRemasterShadowQuality()
 	return 1;
 }
 
+// 0 Hour Remastered (W5/F5 chunk 4): a number in lo..hi, else (absent, empty, not a number, NaN, out of range) the default.
+static Real remasterStrictRealKey(const char* text, Real def, Real lo, Real hi)
+{
+	if (text == nullptr || *text == 0)
+		return def;
+	char* endp = nullptr;
+	const double v = strtod(text, &endp);
+	if (endp == text || !(v == v) || v < (double)lo || v > (double)hi)
+		return def;
+	while (*endp == ' ' || *endp == '\t')
+		++endp;
+	return *endp == 0 ? (Real)v : def;
+}
+
 // 0 Hour Remastered (W5/F5 chunk 2): RemasterShadowDarkness = 0..1.5 (default 1 = the map's classic shadow colour on sunlit flat ground).
+// W5/F5 chunk 4: or Physical, optionally followed by a strength 0..1.5 (default 1): the physical model; anything not understood = 1.
 Real OptionPreferences::getRemasterShadowDarkness()
 {
-	return remasterRealKey(*this, "RemasterShadowDarkness", 1.0f, 0.0f, 1.5f);
+	OptionPreferences::const_iterator it = find("RemasterShadowDarkness");
+	if (it == end())
+		return 1.0f;
+	AsciiString value = it->second;
+	value.trim();
+	const char* text = value.str();
+	if (strnicmp(text, "physical", 8) == 0)
+	{
+		text += 8;
+		while (*text == ' ' || *text == '\t' || *text == ',' || *text == ':')
+			++text;
+	}
+	return remasterStrictRealKey(text, 1.0f, 0.0f, 1.5f);
+}
+
+// 0 Hour Remastered (W5/F5 chunk 4): RemasterShadowDarkness = Physical [strength]: the physical model (1), else the classic one (0).
+Int OptionPreferences::getRemasterShadowModel()
+{
+	OptionPreferences::const_iterator it = find("RemasterShadowDarkness");
+	if (it == end())
+		return 0;
+	AsciiString value = it->second;
+	value.trim();
+	return strnicmp(value.str(), "physical", 8) == 0 ? 1 : 0;
+}
+
+// 0 Hour Remastered (W5/F5 chunk 4): RemasterShadowLength = 0.5..2 (default 1 = the map's sun): the shadows' length, render only; anything
+// not understood or out of range = 1.
+Real OptionPreferences::getRemasterShadowLength()
+{
+	OptionPreferences::const_iterator it = find("RemasterShadowLength");
+	if (it == end())
+		return 1.0f;
+	AsciiString value = it->second;
+	value.trim();
+	return remasterStrictRealKey(value.str(), 1.0f, 0.5f, 2.0f);
+}
+
+// 0 Hour Remastered (W5/F5 chunk 4): an Off (default) / On key; anything but On / Yes is Off.
+static Int remasterOnOffKey(const OptionPreferences& prefs, const char* key)
+{
+	OptionPreferences::const_iterator it = prefs.find(key);
+	if (it == prefs.end())
+		return 0;
+	AsciiString value = it->second;
+	value.trim();
+	return (value.compareNoCase("on") == 0 || value.compareNoCase("yes") == 0) ? 1 : 0;
+}
+
+// 0 Hour Remastered (W5/F5 chunk 4): RemasterShadowInfantryDecals = Off (default) / On: with the shadow map on, infantry keep their classic
+// round decal and cast no map shadow.
+Int OptionPreferences::getRemasterShadowInfantryDecals()
+{
+	return remasterOnOffKey(*this, "RemasterShadowInfantryDecals");
+}
+
+// 0 Hour Remastered (W5/F5 chunk 4): RemasterShadowTerrain = Off (default) / On: with the shadow map on, hills and cliffs cast shadows too.
+Int OptionPreferences::getRemasterShadowTerrain()
+{
+	return remasterOnOffKey(*this, "RemasterShadowTerrain");
 }
 
 // 0 Hour Remastered (W5/F5 chunk 3): RemasterShadowSoftness = 0..2 (default 1): the penumbra's scale; 0 = a thin anti-aliased edge,

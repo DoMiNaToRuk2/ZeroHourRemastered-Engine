@@ -1509,6 +1509,7 @@ void NativeDevice8::ApplyOutputState(bool points)
 		m_context->OMSetRenderTargets(1, &m_targetRTV, m_targetDSV);
 		m_bound.rtv = m_targetRTV;
 		m_bound.dsv = m_targetDSV;
+		m_shadowCasterTargetBound = false;	// W5/F5 chunk 4: the shadow map of a cast-only run is no longer bound
 	}
 
 	// Rasteriser: D3DCULL_CCW culls counter-clockwise triangles, D3D11's default front face is clockwise. Points are never
@@ -1896,6 +1897,8 @@ HRESULT NativeDevice8::DrawPrimitive(D3DPRIMITIVETYPE PrimitiveType, UINT StartV
 	if (!PrepareDraw(PrimitiveType, PrimitiveCount))
 		return D3D_OK;
 	BindVertexBuffer(vb->Gpu().Buffer(), m_streamStrides[0], 0);
+	if (m_shadowCasterMode == 2u && ShadowCastOnly(PrimitiveType, false, VertexCount(PrimitiveType, PrimitiveCount), StartVertex, 0))
+		return D3D_OK;	// W5/F5 chunk 4: a cast-only draw (nothing into the target)
 	MsaaRunBeforeDraw(PrimitiveType == D3DPT_TRIANGLEFAN);	// G64 chunk 3: closes the open run unless this draw joins it
 	if (PrimitiveType == D3DPT_TRIANGLEFAN)
 	{
@@ -1936,6 +1939,14 @@ HRESULT NativeDevice8::DrawIndexedPrimitive(D3DPRIMITIVETYPE PrimitiveType, UINT
 		return D3D_OK;
 	BindVertexBuffer(vb->Gpu().Buffer(), m_streamStrides[0], 0);
 	const bool index32 = ib->Format() == D3DFMT_INDEX32;
+	if (m_shadowCasterMode == 2u)
+	{
+		// W5/F5 chunk 4: a cast-only draw (nothing into the target)
+		if (PrimitiveType != D3DPT_TRIANGLEFAN)
+			BindIndexBuffer(ib->Gpu().Buffer(), index32 ? DXGI_FORMAT_R32_UINT : DXGI_FORMAT_R16_UINT, 0);
+		ShadowCastOnly(PrimitiveType, true, VertexCount(PrimitiveType, primCount), startIndex, (INT)m_baseVertexIndex);
+		return D3D_OK;
+	}
 	MsaaRunBeforeDraw(PrimitiveType == D3DPT_TRIANGLEFAN);	// G64 chunk 3
 	if (PrimitiveType == D3DPT_TRIANGLEFAN)
 	{
@@ -1972,6 +1983,12 @@ HRESULT NativeDevice8::DrawPrimitiveUP(D3DPRIMITIVETYPE PrimitiveType, UINT Prim
 		if (RingAppend(m_ringVB, pVertexStreamZeroData, vertices * VertexStreamZeroStride, 16, offset))
 		{
 			BindVertexBuffer(m_ringVB.buffer, VertexStreamZeroStride, offset);
+			if (m_shadowCasterMode == 2u && ShadowCastOnly(PrimitiveType, false, vertices, 0, 0))
+			{
+				// W5/F5 chunk 4: a cast-only draw (nothing into the target)
+			}
+			else
+			{
 			MsaaRunBeforeDraw(PrimitiveType == D3DPT_TRIANGLEFAN);	// G64 chunk 3
 			if (PrimitiveType == D3DPT_TRIANGLEFAN)
 			{
@@ -1986,6 +2003,7 @@ HRESULT NativeDevice8::DrawPrimitiveUP(D3DPRIMITIVETYPE PrimitiveType, UINT Prim
 					WorldMsaaBlendAfterDraw(false, vertices, 0, 0);	// W3c (G53)
 				if (m_shadowArmed)
 					ShadowCasterAfterDraw(PrimitiveType, false, vertices, 0, 0);	// W5/F5 chunk 2
+			}
 			}
 		}
 	}
@@ -2009,6 +2027,23 @@ HRESULT NativeDevice8::DrawIndexedPrimitiveUP(D3DPRIMITIVETYPE PrimitiveType, UI
 		if (RingAppend(m_ringVB, pVertexStreamZeroData, vertexBytes, 16, vbOffset))
 		{
 			BindVertexBuffer(m_ringVB.buffer, VertexStreamZeroStride, vbOffset);
+			if (m_shadowCasterMode == 2u && PrimitiveType == D3DPT_TRIANGLEFAN)
+			{
+				ShadowCastOnly(PrimitiveType, true, indices, 0, 0);	// W5/F5 chunk 4: a cast-only fan: nothing (fans never cast)
+			}
+			else if (m_shadowCasterMode == 2u)
+			{
+				// W5/F5 chunk 4: a cast-only draw (nothing into the target)
+				UINT ibOffset = 0;
+				const UINT size = index32 ? 4 : 2;
+				if (RingAppend(m_ringIB, pIndexData, indices * size, 4, ibOffset))
+				{
+					BindIndexBuffer(m_ringIB.buffer, index32 ? DXGI_FORMAT_R32_UINT : DXGI_FORMAT_R16_UINT, 0);
+					ShadowCastOnly(PrimitiveType, true, indices, ibOffset / size, 0);
+				}
+			}
+			else
+			{
 			MsaaRunBeforeDraw(PrimitiveType == D3DPT_TRIANGLEFAN);	// G64 chunk 3
 			if (PrimitiveType == D3DPT_TRIANGLEFAN)
 			{
@@ -2029,6 +2064,7 @@ HRESULT NativeDevice8::DrawIndexedPrimitiveUP(D3DPRIMITIVETYPE PrimitiveType, UI
 					if (m_shadowArmed)
 						ShadowCasterAfterDraw(PrimitiveType, true, indices, ibOffset / size, 0);	// W5/F5 chunk 2
 				}
+			}
 			}
 		}
 	}

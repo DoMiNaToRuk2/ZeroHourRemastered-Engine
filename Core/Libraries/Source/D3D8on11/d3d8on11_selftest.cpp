@@ -770,6 +770,7 @@ private:
 	void TestTonemap(IRemasterD3D11Ext* ext);	///< F3 chunk 2: RemasterWorldSettings.tonemap, SetHdrSettings (ext.hdr.settings, ext.tonemap.* lines)
 	void TestBloom(IRemasterD3D11Ext* ext);	///< F3 chunk 3: RemasterHdrSettings.bloom (ext.bloom.* lines)
 	void TestShadows(IRemasterD3D11Ext* ext);	///< W5/F5 chunk 2: SetShadowSettings / SetShadowFrame (ext.shadow.* lines)
+	void TestShadowsChunk4(IRemasterD3D11Ext* ext, const RemasterShadowSettings& on);	///< W5/F5 chunk 4: darkness, length, terrain, caster modes
 
 	IDirect3DDevice8* m_dev;
 	IDirect3D8* m_d3d = nullptr;
@@ -3729,8 +3730,18 @@ static bool DrawBloomScene(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, const 
 // above it covers NDC -0.2..0.2. With the sun at 45 degrees from +x the caster's shadow lies on the ground at NDC x -0.6..-0.4,
 // y -0.1..0.1. Optionally the caster is alpha-tested with a texture whose left half is transparent. Returns the red channel of
 // the back buffer at the probes (NDC).
+// W5/F5 chunk 4: options draw the ground and the caster inside a TERRAIN pass (armed at its begin) instead of the OPAQUE one,
+// draw the caster in a caster mode (SetShadowCasterMode), and give the frame's ambient and diffuse light (the physical model).
+struct ShadowSceneOptions
+{
+	bool terrainPass = false;
+	UINT casterMode = REMASTER_SHADOW_CAST;
+	UINT ambient = 0, diffuse = 0;
+	BOOL modeAccepted = FALSE;	///< out: SetShadowCasterMode's answer
+};
+
 static bool DrawShadowScene(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, bool alphaCaster, BOOL& armed, const float (*probes)[2], int probeCount,
-	int* red, std::string& error, std::vector<DWORD>* image0 = nullptr)
+	int* red, std::string& error, std::vector<DWORD>* image0 = nullptr, ShadowSceneOptions* options = nullptr)
 {
 	IDirect3DSurface8* bb = nullptr;
 	IDirect3DSurface8* ds = nullptr;
@@ -3822,9 +3833,15 @@ static bool DrawShadowScene(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, bool 
 		frame.groundMinZ = -1.0f;
 		frame.groundMaxZ = 0.0f;
 		frame.casterHeight = 600.0f;
+		const bool terrainPass = options && options->terrainPass;
+		if (options)
+		{
+			frame.ambient = options->ambient;
+			frame.diffuse = options->diffuse;
+		}
 		dev->BeginScene();
 		ext->MarkPass(REMASTER_PASS_WORLD, TRUE);
-		ext->MarkPass(REMASTER_PASS_OPAQUE, TRUE);
+		ext->MarkPass(terrainPass ? REMASTER_PASS_TERRAIN : REMASTER_PASS_OPAQUE, TRUE);
 		armed = ext->SetShadowFrame(&frame);
 		HRESULT hr = dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, ground, sizeof(V));
 		if (alphaCaster)
@@ -3836,8 +3853,17 @@ static bool DrawShadowScene(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, bool 
 			dev->SetRenderState(D3DRS_ALPHAFUNC, D3DCMP_GREATEREQUAL);
 			dev->SetRenderState(D3DRS_ALPHAREF, 128);
 		}
+		if (options && options->casterMode != REMASTER_SHADOW_CAST)
+			options->modeAccepted = ext->SetShadowCasterMode(options->casterMode);
 		if (SUCCEEDED(hr))
 			hr = dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, caster, sizeof(V));
+		if (options && options->casterMode != REMASTER_SHADOW_CAST)
+			ext->SetShadowCasterMode(REMASTER_SHADOW_CAST);
+		if (terrainPass)
+		{
+			ext->MarkPass(REMASTER_PASS_TERRAIN, FALSE);
+			ext->MarkPass(REMASTER_PASS_OPAQUE, TRUE);
+		}
 		ext->MarkPass(REMASTER_PASS_OPAQUE, FALSE);
 		ext->MarkPass(REMASTER_PASS_WORLD, FALSE);
 		dev->EndScene();
@@ -3902,7 +3928,7 @@ void SelfTest::TestShadows(IRemasterD3D11Ext* ext)
 		bad.filter = 3;
 		accepted += ext->SetShadowSettings(&bad) ? 1 : 0;
 		bad = on;
-		bad.reserved[3] = 1;
+		bad.reserved[0] = 1;
 		accepted += ext->SetShadowSettings(&bad) ? 1 : 0;
 		bad = on;
 		bad.softness = 2.5f;	// version 13
@@ -3913,10 +3939,22 @@ void SelfTest::TestShadows(IRemasterD3D11Ext* ext)
 		bad = on;
 		bad.fitOffset[1] = 100.0f;
 		accepted += ext->SetShadowSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.model = 2;	// version 14
+		accepted += ext->SetShadowSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.length = 0.3f;
+		accepted += ext->SetShadowSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.length = std::numeric_limits<float>::quiet_NaN();
+		accepted += ext->SetShadowSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.terrain = 2;
+		accepted += ext->SetShadowSettings(&bad) ? 1 : 0;
 		RemasterShadowFrame wrong = {};
 		wrong.size = sizeof(wrong) + 4;
 		const BOOL frameOutside = ext->SetShadowFrame(&wrong);	// off, and outside any pass
-		snprintf(buf, sizeof(buf), "%d of 10 bad settings accepted, a frame while off %s", accepted, frameOutside ? "accepted" : "refused");
+		snprintf(buf, sizeof(buf), "%d of 14 bad settings accepted, a frame while off %s", accepted, frameOutside ? "accepted" : "refused");
 		if (accepted || frameOutside)
 			m_report.Fail("ext.shadow.settings", buf);
 		else
@@ -4058,6 +4096,117 @@ void SelfTest::TestShadows(IRemasterD3D11Ext* ext)
 		m_report.Line("ext.shadow.stable", buf);
 	else
 		m_report.Fail("ext.shadow.stable", buf);
+
+	TestShadowsChunk4(ext, on);
+}
+
+// W5/F5 chunk 4 (docs\DX11_DESIGN.md section 0.72): darkness, the physical model, length, terrain casting and the caster modes,
+// on chunk 2's scene (probes: 0 = the shadow's centre -0.5, 1 = lit 0.5, 5 = the caster's centre).
+void SelfTest::TestShadowsChunk4(IRemasterD3D11Ext* ext, const RemasterShadowSettings& on)
+{
+	char buf[768];
+	std::string error;
+	RemasterShadowSettings offSettings = {};
+	offSettings.size = sizeof(offSettings);
+	const float probes[8][2] = { { -0.5f, 0.0f }, { 0.5f, 0.0f }, { -0.3f, 0.0f }, { -0.75f, 0.0f }, { -0.25f, 0.0f }, { 0.0f, 0.0f }, { -0.55f, 0.0f }, { -0.45f, 0.0f } };
+
+	// Darkness: 200 x (1 - d (1 - 160/255)): 0.75 -> 144, 1.25 -> 107; physical (ambient 0.2, sun 1, 45 degrees): 200 x 0.2 / (0.2 +
+	// 0.707) = 44, the same on an object (its N.L from the depth) and on the terrain (the flat N.L)
+	{
+		int d75[8] = {}, d125[8] = {}, physObj[8] = {}, physTer[8] = {};
+		BOOL a1 = FALSE, a2 = FALSE, a3 = FALSE, a4 = FALSE;
+		RemasterShadowSettings s75 = on, s125 = on, phys = on;
+		s75.darkness = 0.75f;
+		s125.darkness = 1.25f;
+		phys.model = 1;
+		phys.terrain = 1;
+		ShadowSceneOptions light;
+		light.ambient = 0x333333;
+		light.diffuse = 0xFFFFFF;
+		ShadowSceneOptions lightTerrain = light;
+		lightTerrain.terrainPass = true;
+		const bool ok = ext->SetShadowSettings(&s75) && DrawShadowScene(m_dev, ext, false, a1, probes, 8, d75, error)
+			&& ext->SetShadowSettings(&s125) && DrawShadowScene(m_dev, ext, false, a2, probes, 8, d125, error)
+			&& ext->SetShadowSettings(&phys) && DrawShadowScene(m_dev, ext, false, a3, probes, 8, physObj, error, nullptr, &light)
+			&& DrawShadowScene(m_dev, ext, false, a4, probes, 8, physTer, error, nullptr, &lightTerrain);
+		ext->SetShadowSettings(&offSettings);
+		const bool pass = ok && a1 && a2 && a3 && a4 && abs(d75[0] - 144) <= 3 && abs(d125[0] - 107) <= 3 && abs(physObj[0] - 44) <= 4
+			&& abs(physTer[0] - 44) <= 4 && d75[1] == 200 && d125[1] == 200 && physObj[1] == 200 && physTer[1] == 200 && physObj[5] == 0x40;
+		snprintf(buf, sizeof(buf), "%s (shadow at darkness 0.75: %d (144 +-3), 1.25: %d (107 +-3); physical on an object %d, on the terrain %d (44 +-4); "
+			"lit %d %d %d %d (200))%s%s", pass ? "pass" : "FAIL", d75[0], d125[0], physObj[0], physTer[0], d75[1], d125[1], physObj[1], physTer[1],
+			ok ? "" : "; ", ok ? "" : error.c_str());
+		if (pass)
+			m_report.Line("ext.shadow.darkness", buf);
+		else
+			m_report.Fail("ext.shadow.darkness", buf);
+	}
+
+	// Length: the shadow lies length x 500 units from the caster: at 0.5 over -0.35..-0.15 (probe -0.3 dark, -0.5 lit), at 1.5
+	// over -0.85..-0.65 (probe -0.75 dark, -0.5 lit); the caster unchanged
+	{
+		int half[8] = {}, longer[8] = {};
+		BOOL a1 = FALSE, a2 = FALSE;
+		RemasterShadowSettings shortS = on, longS = on;
+		shortS.length = 0.5f;
+		longS.length = 1.5f;
+		const bool ok = ext->SetShadowSettings(&shortS) && DrawShadowScene(m_dev, ext, false, a1, probes, 8, half, error)
+			&& ext->SetShadowSettings(&longS) && DrawShadowScene(m_dev, ext, false, a2, probes, 8, longer, error);
+		ext->SetShadowSettings(&offSettings);
+		const bool pass = ok && a1 && a2 && abs(half[2] - 125) <= 3 && half[0] == 200 && abs(longer[3] - 125) <= 3 && longer[0] == 200
+			&& half[5] == 0x40 && longer[5] == 0x40;
+		snprintf(buf, sizeof(buf), "%s (length 0.5: at -0.3 %d (125 +-3), at -0.5 %d (200); length 1.5: at -0.75 %d (125 +-3), at -0.5 %d (200); "
+			"caster %d %d (64))%s%s", pass ? "pass" : "FAIL", half[2], half[0], longer[3], longer[0], half[5], longer[5], ok ? "" : "; ", ok ? "" : error.c_str());
+		if (pass)
+			m_report.Line("ext.shadow.length", buf);
+		else
+			m_report.Fail("ext.shadow.length", buf);
+	}
+
+	// Terrain: the caster drawn in the TERRAIN pass casts only with terrain 1; the frame is armed at the TERRAIN pass's begin
+	{
+		int noTerrain[8] = {}, withTerrain[8] = {};
+		BOOL a1 = FALSE, a2 = FALSE;
+		RemasterShadowSettings terrainOn = on;
+		terrainOn.terrain = 1;
+		ShadowSceneOptions inTerrain;
+		inTerrain.terrainPass = true;
+		const bool ok = ext->SetShadowSettings(&on) && DrawShadowScene(m_dev, ext, false, a1, probes, 8, noTerrain, error, nullptr, &inTerrain)
+			&& ext->SetShadowSettings(&terrainOn) && DrawShadowScene(m_dev, ext, false, a2, probes, 8, withTerrain, error, nullptr, &inTerrain);
+		ext->SetShadowSettings(&offSettings);
+		const bool pass = ok && a1 && a2 && noTerrain[0] == 200 && abs(withTerrain[0] - 125) <= 3 && withTerrain[1] == 200 && noTerrain[5] == 0x40
+			&& withTerrain[5] == 0x40;
+		snprintf(buf, sizeof(buf), "%s (armed in the terrain pass %d %d; the terrain caster's shadow with terrain 0: %d (200), with terrain 1: %d (125 +-3); "
+			"lit %d (200); caster %d %d (64))%s%s", pass ? "pass" : "FAIL", (int)a1, (int)a2, noTerrain[0], withTerrain[0], withTerrain[1], noTerrain[5],
+			withTerrain[5], ok ? "" : "; ", ok ? "" : error.c_str());
+		if (pass)
+			m_report.Line("ext.shadow.terrain", buf);
+		else
+			m_report.Fail("ext.shadow.terrain", buf);
+	}
+
+	// Caster modes: no-cast draws the caster without its shadow; cast-only casts without drawing it (the ground under it shows);
+	// an unknown mode is refused
+	{
+		int noCast[8] = {}, castOnly[8] = {};
+		BOOL a1 = FALSE, a2 = FALSE;
+		ShadowSceneOptions m1, m2;
+		m1.casterMode = REMASTER_SHADOW_NO_CAST;
+		m2.casterMode = REMASTER_SHADOW_CAST_ONLY;
+		const bool ok = ext->SetShadowSettings(&on) && DrawShadowScene(m_dev, ext, false, a1, probes, 8, noCast, error, nullptr, &m1)
+			&& DrawShadowScene(m_dev, ext, false, a2, probes, 8, castOnly, error, nullptr, &m2);
+		const BOOL unknown = ext->SetShadowCasterMode(3);
+		ext->SetShadowCasterMode(REMASTER_SHADOW_CAST);
+		ext->SetShadowSettings(&offSettings);
+		const bool pass = ok && a1 && a2 && m1.modeAccepted && m2.modeAccepted && !unknown && noCast[0] == 200 && noCast[5] == 0x40
+			&& abs(castOnly[0] - 125) <= 3 && castOnly[5] == 200 && castOnly[1] == 200;
+		snprintf(buf, sizeof(buf), "%s (no-cast: shadow %d (200), caster %d (64); cast-only: shadow %d (125 +-3), under the caster %d (200, not drawn), "
+			"lit %d (200); mode 3 %s)%s%s", pass ? "pass" : "FAIL", noCast[0], noCast[5], castOnly[0], castOnly[5], castOnly[1],
+			unknown ? "accepted" : "refused", ok ? "" : "; ", ok ? "" : error.c_str());
+		if (pass)
+			m_report.Line("ext.shadow.castermode", buf);
+		else
+			m_report.Fail("ext.shadow.castermode", buf);
+	}
 }
 
 void SelfTest::TestBloom(IRemasterD3D11Ext* ext)

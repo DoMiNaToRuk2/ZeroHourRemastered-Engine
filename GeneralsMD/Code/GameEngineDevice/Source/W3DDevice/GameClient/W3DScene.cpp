@@ -56,6 +56,7 @@
 #include "W3DDevice/GameClient/W3DShroud.h"
 #include "W3DDevice/GameClient/W3DRemasterRenderTools.h"	// 0 Hour Remastered (W1): pass markers
 #include "WW3D2/camera.h"
+#include "WWMath/colmath.h"	// 0 Hour Remastered (W5/F5 chunk 4): CollisionMath::Overlap_Test
 #include "WW3D2/dx8renderer.h"
 #include "WW3D2/sortingrenderer.h"
 #include "WW3D2/dx8wrapper.h"
@@ -94,6 +95,7 @@ RTS3DScene::RTS3DScene()
 {
 	setName("RTS3DScene");
 	m_drawTerrainOnly = false;
+	m_remasterNumShadowCasters = 0;	// 0 Hour Remastered (W5/F5 chunk 4)
 	m_numGlobalLights=0;
 	Int i=0;
 	for (; i<LightEnvironmentClass::MAX_LIGHTS; i++)
@@ -208,6 +210,7 @@ RTS3DScene::RTS3DScene()
 //=============================================================================
 RTS3DScene::~RTS3DScene()
 {
+	remasterReleaseShadowCasters();	// 0 Hour Remastered (W5/F5 chunk 4)
 	Int i=0;
 	for (; i<LightEnvironmentClass::MAX_LIGHTS; i++)
 	{
@@ -389,6 +392,11 @@ Bool RTS3DScene::castRay(RayCollisionTestClass & raytest, Bool testAll, Int coll
 	return hit;
 }
 
+// 0 Hour Remastered (W5/F5 chunk 4): the sun and the length of the main view's last visibility check, for the trees just off screen
+static Vector3 s_remasterShadowSun(0.0f, 0.0f, 1.0f);
+static Real s_remasterShadowLength = 1.0f;
+static bool remasterShadowReachHook(const SphereClass &sphere, const CameraClass *camera);
+
 //=============================================================================
 // RTS3DScene::Visibility_Check
 //=============================================================================
@@ -419,6 +427,7 @@ void RTS3DScene::Visibility_Check(CameraClass * camera)
 	{
 		//we are rendering reflections
 		///@todo: Have better flag to detect reflection pass
+		DX8Wrapper_ShadowReachHook = nullptr;	// 0 Hour Remastered (W5/F5 chunk 4): no off-screen tree casters in a reflection
 
 		// Loop over all top-level RenderObjects in this scene. If the bounding sphere is not in front
 		// of all the frustum planes, it is invisible.
@@ -452,6 +461,18 @@ void RTS3DScene::Visibility_Check(CameraClass * camera)
 	}
 	else
 	{
+		// 0 Hour Remastered (W5/F5 chunk 4, RemasterShadows): with the shadow map on, objects the camera does not draw but whose
+		// shadow can reach into the view are collected as shadow-map casters (client drawing only; nothing here changes what the
+		// camera draws, and with the map off nothing is collected)
+		remasterReleaseShadowCasters();
+		Real shadowLength = 1.0f;
+		const bool shadowCasters = W3DRemaster_ShadowOffscreenWanted(&shadowLength) && m_customPassMode == SCENE_PASS_DEFAULT
+			&& Get_Extra_Pass_Polygon_Mode() == EXTRA_PASS_DISABLE && TheTerrainRenderObject != nullptr && TheW3DShadowManager != nullptr;
+		const Vector3 shadowSun = shadowCasters ? TheW3DShadowManager->getLightPosWorld(0) : Vector3(0.0f, 0.0f, 1.0f);
+		const bool shadowInfantryDecals = W3DRemaster_ShadowInfantryDecalsKept();
+		s_remasterShadowSun = shadowSun;
+		s_remasterShadowLength = shadowLength;
+		DX8Wrapper_ShadowReachHook = shadowCasters ? remasterShadowReachHook : nullptr;	// the trees just off screen (W3DTreeBuffer)
 
 		// Loop over all top-level RenderObjects in this scene. If the bounding sphere is not in front
 		// of all the frustum planes, it is invisible.
@@ -466,6 +487,15 @@ void RTS3DScene::Visibility_Check(CameraClass * camera)
 			} else {
 
 				bool isVisible=!camera->Cull_Sphere(robj->Get_Bounding_Sphere());
+				if (shadowCasters)
+				{
+					// off screen: its shadow may still reach into the view; cut by the screen's edge: its meshes outside the
+					// view are not drawn (MeshClass::Render's frustum test), so those are cast on their own
+					if (!isVisible)
+						remasterConsiderShadowCaster(robj, camera, false, shadowSun, shadowLength, shadowInfantryDecals);
+					else if (CollisionMath::Overlap_Test(camera->Get_Frustum(), robj->Get_Bounding_Sphere()) != CollisionMath::INSIDE)
+						remasterConsiderShadowCaster(robj, camera, true, shadowSun, shadowLength, shadowInfantryDecals);
+				}
 
 				if (isVisible)
 				{
@@ -536,6 +566,205 @@ void RTS3DScene::Visibility_Check(CameraClass * camera)
 	}
 
    Visibility_Checked = true;
+}
+
+//=============================================================================
+// 0 Hour Remastered (W5/F5 chunks 2-4, RemasterShadows): the native renderer's sun shadow map
+//=============================================================================
+/** Called at the Terrain pass's begin (chunk 4; chunks 2-3 at the Opaque pass's begin): the frame of the shadow map for this pass,
+  * from the classic shadows' light. Where the renderer accepts it the classic shadows it replaces are left out until the Opaque
+  * pass ends (DX8Wrapper_ClassicShadowsReplaced), the terrain can cast (RemasterShadowTerrain) and its depth is copied only then. */
+//=============================================================================
+/** W5/F5 chunk 4: true when the shadow of sphere (an object the camera does not see) can reach into the camera's view: the sphere
+  * swept along its shadow, away from the classic point sun, as far as the sun throws the sphere's top (scaled by the length key,
+  * at most 600 units), meets the camera's frustum. Read-only use of the height map. */
+static bool remasterShadowReachesView(const SphereClass &sphere, const CameraClass *camera, const Vector3 &sun, Real lengthScale)
+{
+	const Vector3 &c = sphere.Center;
+	const Real r = sphere.Radius > 1.0f ? sphere.Radius : 1.0f;
+	const Real top = c.Z + r;
+	if (sun.Z <= top + 1.0f || TheTerrainRenderObject == nullptr)
+		return false;
+	const Real ground = TheTerrainRenderObject->getHeightMapHeight(c.X, c.Y, nullptr);
+	const Real height = top - ground;
+	if (height <= 0.0f)
+		return false;
+	Real dx = c.X - sun.X, dy = c.Y - sun.Y;
+	const Real dist = sqrtf(dx * dx + dy * dy);
+	if (dist < 1.0f)
+		return false;
+	dx /= dist;
+	dy /= dist;
+	Real len = height * dist / (sun.Z - top) * lengthScale;
+	len = len < 600.0f ? len : 600.0f;
+	// a quick test first: one sphere around the whole sweep
+	const SphereClass all(Vector3(c.X + dx * len * 0.5f, c.Y + dy * len * 0.5f, (c.Z + ground) * 0.5f), r + len * 0.5f + fabsf(c.Z - ground) * 0.5f);
+	if (camera->Cull_Sphere(all))
+		return false;
+	Int steps = (Int)(len / r) + 1;
+	steps = steps < 8 ? steps : 8;
+	for (Int k = 1; k <= steps; ++k)
+	{
+		const Real u = (Real)k / (Real)steps;
+		const SphereClass s(Vector3(c.X + dx * len * u, c.Y + dy * len * u, c.Z + (ground - c.Z) * u), r);
+		if (!camera->Cull_Sphere(s))
+			return true;
+	}
+	return false;
+}
+
+static bool remasterShadowReachHook(const SphereClass &sphere, const CameraClass *camera)
+{
+	return remasterShadowReachesView(sphere, camera, s_remasterShadowSun, s_remasterShadowLength);
+}
+
+//=============================================================================
+void RTS3DScene::remasterBeginShadowFrame(RenderInfoClass &rinfo)
+{
+	const Vector3 lightPos = TheW3DShadowManager ? TheW3DShadowManager->getLightPosWorld(0) : Vector3(0.0f, 0.0f, 1.0f);
+	const unsigned int shadowColor = TheW3DShadowManager ? TheW3DShadowManager->getShadowColor() : 0x7fa0a0a0;
+	const float minZ = TheTerrainRenderObject ? TheTerrainRenderObject->getMinHeight() : 0.0f;
+	const float maxZ = TheTerrainRenderObject ? TheTerrainRenderObject->getMaxHeight() : 0.0f;
+	// The classic volumes treat the sun as a point SUN_DISTANCE_FROM_GROUND (10000) away and aim each object's shadow
+	// from that point, so their direction drifts across the map by up to about 10 degrees; one sun direction aimed at
+	// the ground under the middle of the screen matches them where the player looks.
+	Vector3 ground = rinfo.Camera.Get_Position();
+	const Vector3 forward = -rinfo.Camera.Get_Transform().Get_Z_Vector();
+	const float groundZ = 0.5f * (minZ + maxZ);
+	if (forward.Z < -0.05f)
+		ground += forward * ((groundZ - ground.Z) / forward.Z);
+	ground.Z = groundZ;
+	Vector3 towards = lightPos - ground;
+	if (towards.Length2() < 1.0f)
+		towards = lightPos;
+	const float sunTowards[3] = { towards.X, towards.Y, towards.Z };
+	// W5/F5 chunk 3: the renderer projects from the classic point sun itself, so each shadow points away from it as its
+	// classic volume does, and the map's grid stays fixed in the world while the camera moves
+	const float sunPosition[3] = { lightPos.X, lightPos.Y, lightPos.Z };
+	// W5/F5 chunk 3: the shadow map is fitted to the terrain heights under the view, not the whole map's (a mountain
+	// elsewhere on the map would make the box, and so every texel, larger): the heights on a 24 x 24 grid over the view's
+	// footprint on the map's lowest plane (read only, client side; only while the shadow map is on)
+	float fitMinZ = minZ, fitMaxZ = maxZ;
+	if (W3DRemaster_ShadowsWanted() && TheTerrainRenderObject != nullptr)
+	{
+		const Vector3* corners = rinfo.Camera.Get_Frustum_Corners();
+		Real x0 = 1e30f, x1 = -1e30f, y0 = 1e30f, y1 = -1e30f;
+		for (Int i = 0; i < 4; ++i)
+		{
+			Vector3 nearPoint = corners[i], farPoint = corners[i + 4];
+			if (nearPoint.Z > minZ && farPoint.Z < minZ)
+				farPoint = nearPoint + (farPoint - nearPoint) * ((nearPoint.Z - minZ) / (nearPoint.Z - farPoint.Z));
+			const Vector3 ends[2] = { nearPoint, farPoint };
+			for (Int k = 0; k < 2; ++k)
+			{
+				x0 = ends[k].X < x0 ? ends[k].X : x0;
+				x1 = ends[k].X > x1 ? ends[k].X : x1;
+				y0 = ends[k].Y < y0 ? ends[k].Y : y0;
+				y1 = ends[k].Y > y1 ? ends[k].Y : y1;
+			}
+		}
+		Real lo = 1e30f, hi = -1e30f;
+		const Int steps = 24;
+		for (Int j = 0; j <= steps; ++j)
+			for (Int i = 0; i <= steps; ++i)
+			{
+				const Real h = TheTerrainRenderObject->getHeightMapHeight(x0 + (x1 - x0) * i / steps, y0 + (y1 - y0) * j / steps, nullptr);
+				lo = h < lo ? h : lo;
+				hi = h > hi ? h : hi;
+			}
+		if (lo <= hi)
+		{
+			fitMinZ = lo - 4.0f > minZ ? lo - 4.0f : minZ;
+			fitMaxZ = hi + 4.0f < maxZ ? hi + 4.0f : maxZ;
+			if (fitMaxZ < fitMinZ)
+				fitMaxZ = fitMinZ;
+		}
+	}
+	// W5/F5 chunk 4: at the Terrain pass's begin the camera's view is still pending inside DX8Wrapper (it reaches the device at the
+	// first draw), so the renderer would see the previous draw's view: hand it over now (only while the shadow map is on; the
+	// next draw sets the same matrix again)
+	if (W3DRemaster_ShadowsWanted())
+	{
+		Matrix4x4 view;
+		DX8Wrapper::Get_Transform(D3DTS_VIEW, view);
+		DX8Wrapper::_Set_DX8_Transform(D3DTS_VIEW, To_D3DMATRIX(view));
+	}
+	// W5/F5 chunk 4: the objects' lights for the physical model (the scene's ambient and the sun's diffuse, as objects are lit)
+	const Vector3 ambient = Get_Ambient_Light();
+	Vector3 diffuse(1.0f, 1.0f, 1.0f);
+	if (m_numGlobalLights > 0 && m_globalLight[0] != nullptr)
+		m_globalLight[0]->Get_Diffuse(&diffuse);
+	W3DRemaster_ShadowPassBegin(m_customPassMode == SCENE_PASS_DEFAULT && Get_Extra_Pass_Polygon_Mode() == EXTRA_PASS_DISABLE
+		&& TheTerrainRenderObject != nullptr && !ShaderClass::Is_Backface_Culling_Inverted(), sunTowards, sunPosition, shadowColor, fitMinZ, fitMaxZ,
+		DX8Wrapper::Convert_Color(ambient, 0.0f) & 0xFFFFFFu, DX8Wrapper::Convert_Color(diffuse, 0.0f) & 0xFFFFFFu);
+}
+
+/** W5/F5 chunk 4: collects robj (not drawn by the camera, or cut by the screen's edge when onScreen) as a shadow-map caster when
+  * its shadow can reach into the view: its bounding sphere swept along its shadow (away from the classic point sun, as far as
+  * the sun throws the top of the sphere, at most 600 units) meets the camera's frustum. Hidden, fully shrouded and translucent
+  * objects never cast (the same rules as the camera's), nor infantry that keep their decal. Read-only use of the drawables
+  * and the height map; nothing the camera draws changes. */
+void RTS3DScene::remasterConsiderShadowCaster(RenderObjClass *robj, CameraClass *camera, bool onScreen, const Vector3 &sun, Real lengthScale, bool infantryDecals)
+{
+	if (m_remasterNumShadowCasters >= REMASTER_MAX_SHADOW_CASTERS)
+		return;
+	const int classId = robj->Class_ID();
+	if (classId == RenderObjClass::CLASSID_IMAGE3D || classId == RenderObjClass::CLASSID_TILEMAP)
+		return;
+	const DrawableInfo *drawInfo = (const DrawableInfo *)robj->Get_User_Data();
+	Drawable *draw = drawInfo ? drawInfo->m_drawable : nullptr;
+	if (draw != nullptr)
+	{
+		if (draw->isDrawableEffectivelyHidden() || draw->getFullyObscuredByShroud() || draw->getEffectiveOpacity() != 1.0f)
+			return;
+		if (infantryDecals && draw->isKindOf(KINDOF_INFANTRY))
+			return;
+	}
+	if (!onScreen && !remasterShadowReachesView(robj->Get_Bounding_Sphere(), camera, sun, lengthScale))
+		return;
+	robj->Add_Ref();
+	m_remasterShadowCasterCut[m_remasterNumShadowCasters] = onScreen;
+	m_remasterShadowCasters[m_remasterNumShadowCasters++] = robj;
+}
+
+/** W5/F5 chunk 4: in the Opaque pass, after the scene's opaque meshes: the collected objects drawn into the shadow map only (the
+  * renderer never draws them into the picture; their translucent meshes are left out; an off-screen object's meshes are not culled
+  * against the camera, an edge-cut object's only those the camera left out). Their visible flags are put back exactly afterwards. Nothing when the renderer has no armed frame. */
+void RTS3DScene::remasterRenderShadowCasters(RenderInfoClass &rinfo)
+{
+	if (m_remasterNumShadowCasters <= 0)
+		return;
+	if (W3DRemaster_ShadowCastOnlyBegin())
+	{
+		LightEnvironmentClass *lightEnv = rinfo.light_environment;
+		rinfo.light_environment = nullptr;	// depth only: the lights do not matter
+		static int visible[REMASTER_MAX_SHADOW_CASTERS];
+		for (Int i = 0; i < m_remasterNumShadowCasters; ++i)
+		{
+			RenderObjClass *robj = m_remasterShadowCasters[i];
+			visible[i] = robj->Is_Visible();
+			if (robj->Peek_Scene() != this)
+				continue;
+			robj->Set_Visible(true);
+			DX8Wrapper_ShadowCastOnlyCulledMeshes = m_remasterShadowCasterCut[i];
+			robj->Render(rinfo);
+		}
+		DX8Wrapper_ShadowCastOnlyCulledMeshes = false;
+		TheDX8MeshRenderer.Flush();
+		SHD_FLUSH;
+		for (Int i = 0; i < m_remasterNumShadowCasters; ++i)
+			m_remasterShadowCasters[i]->Set_Visible(visible[i]);
+		rinfo.light_environment = lightEnv;
+		W3DRemaster_ShadowCastOnlyEnd();
+	}
+	remasterReleaseShadowCasters();
+}
+
+void RTS3DScene::remasterReleaseShadowCasters()
+{
+	for (Int i = 0; i < m_remasterNumShadowCasters; ++i)
+		REF_PTR_RELEASE(m_remasterShadowCasters[i]);
+	m_remasterNumShadowCasters = 0;
 }
 
 //============================================================================
@@ -855,77 +1084,16 @@ void RTS3DScene::Flush(RenderInfoClass & rinfo)
 	// Opaque: shadow decals, opaque meshes, occluded objects, shader meshes, trees, stencil shadows.
 	W3DRemaster_MarkPass(W3DREMASTER_PASS_OPAQUE, true);
 
-	// 0 Hour Remastered (W5/F5 chunk 2, RemasterShadows): the native renderer's sun shadow map for this pass, from the classic
-	// shadows' light; where it is drawn the classic shadows it replaces are left out (DX8Wrapper_ClassicShadowsReplaced).
-	{
-		const Vector3 lightPos = TheW3DShadowManager ? TheW3DShadowManager->getLightPosWorld(0) : Vector3(0.0f, 0.0f, 1.0f);
-		const unsigned int shadowColor = TheW3DShadowManager ? TheW3DShadowManager->getShadowColor() : 0x7fa0a0a0;
-		const float minZ = TheTerrainRenderObject ? TheTerrainRenderObject->getMinHeight() : 0.0f;
-		const float maxZ = TheTerrainRenderObject ? TheTerrainRenderObject->getMaxHeight() : 0.0f;
-		// The classic volumes treat the sun as a point SUN_DISTANCE_FROM_GROUND (10000) away and aim each object's shadow
-		// from that point, so their direction drifts across the map by up to about 10 degrees; one sun direction aimed at
-		// the ground under the middle of the screen matches them where the player looks.
-		Vector3 ground = rinfo.Camera.Get_Position();
-		const Vector3 forward = -rinfo.Camera.Get_Transform().Get_Z_Vector();
-		const float groundZ = 0.5f * (minZ + maxZ);
-		if (forward.Z < -0.05f)
-			ground += forward * ((groundZ - ground.Z) / forward.Z);
-		ground.Z = groundZ;
-		Vector3 towards = lightPos - ground;
-		if (towards.Length2() < 1.0f)
-			towards = lightPos;
-		const float sunTowards[3] = { towards.X, towards.Y, towards.Z };
-		// W5/F5 chunk 3: the renderer projects from the classic point sun itself, so each shadow points away from it as its
-		// classic volume does, and the map's grid stays fixed in the world while the camera moves
-		const float sunPosition[3] = { lightPos.X, lightPos.Y, lightPos.Z };
-		// W5/F5 chunk 3: the shadow map is fitted to the terrain heights under the view, not the whole map's (a mountain
-		// elsewhere on the map would make the box, and so every texel, larger): the heights on a 24 x 24 grid over the view's
-		// footprint on the map's lowest plane (read only, client side; only while the shadow map is on)
-		float fitMinZ = minZ, fitMaxZ = maxZ;
-		if (W3DRemaster_ShadowsWanted() && TheTerrainRenderObject != nullptr)
-		{
-			const Vector3* corners = rinfo.Camera.Get_Frustum_Corners();
-			Real x0 = 1e30f, x1 = -1e30f, y0 = 1e30f, y1 = -1e30f;
-			for (Int i = 0; i < 4; ++i)
-			{
-				Vector3 nearPoint = corners[i], farPoint = corners[i + 4];
-				if (nearPoint.Z > minZ && farPoint.Z < minZ)
-					farPoint = nearPoint + (farPoint - nearPoint) * ((nearPoint.Z - minZ) / (nearPoint.Z - farPoint.Z));
-				const Vector3 ends[2] = { nearPoint, farPoint };
-				for (Int k = 0; k < 2; ++k)
-				{
-					x0 = ends[k].X < x0 ? ends[k].X : x0;
-					x1 = ends[k].X > x1 ? ends[k].X : x1;
-					y0 = ends[k].Y < y0 ? ends[k].Y : y0;
-					y1 = ends[k].Y > y1 ? ends[k].Y : y1;
-				}
-			}
-			Real lo = 1e30f, hi = -1e30f;
-			const Int steps = 24;
-			for (Int j = 0; j <= steps; ++j)
-				for (Int i = 0; i <= steps; ++i)
-				{
-					const Real h = TheTerrainRenderObject->getHeightMapHeight(x0 + (x1 - x0) * i / steps, y0 + (y1 - y0) * j / steps, nullptr);
-					lo = h < lo ? h : lo;
-					hi = h > hi ? h : hi;
-				}
-			if (lo <= hi)
-			{
-				fitMinZ = lo - 4.0f > minZ ? lo - 4.0f : minZ;
-				fitMaxZ = hi + 4.0f < maxZ ? hi + 4.0f : maxZ;
-				if (fitMaxZ < fitMinZ)
-					fitMaxZ = fitMinZ;
-			}
-		}
-		W3DRemaster_ShadowPassBegin(m_customPassMode == SCENE_PASS_DEFAULT && Get_Extra_Pass_Polygon_Mode() == EXTRA_PASS_DISABLE
-			&& TheTerrainRenderObject != nullptr, sunTowards, sunPosition, shadowColor, fitMinZ, fitMaxZ);
-	}
+	// 0 Hour Remastered (W5/F5 chunk 4): the sun shadow map's frame is armed at the Terrain pass's begin (remasterBeginShadowFrame)
 
 	//don't draw shadows in this mode because they interfere with destination alpha or are invisible (wireframe)
 	if (m_customPassMode == SCENE_PASS_DEFAULT && Get_Extra_Pass_Polygon_Mode() == EXTRA_PASS_DISABLE)
 		DoShadows(rinfo, false);	//draw all non-stencil shadows (decals) since they fall under other objects.
 
 	TheDX8MeshRenderer.Flush();	//draw all non-translucent objects.
+
+	// 0 Hour Remastered (W5/F5 chunk 4): objects just off screen whose shadow reaches into the view, into the shadow map only
+	remasterRenderShadowCasters(rinfo);
 
 	//draw all non-translucent objects which were separated because they are hidden and need custom rendering.
 #ifdef USE_NON_STENCIL_OCCLUSION
@@ -1223,6 +1391,7 @@ void RTS3DScene::Customized_Render( RenderInfoClass &rinfo )
 	{
 		// 0 Hour Remastered (W1): the Terrain pass marker for the native renderer (nothing without its extension)
 		W3DRemasterPassScope terrainPass(W3DREMASTER_PASS_TERRAIN);
+		remasterBeginShadowFrame(rinfo);	// 0 Hour Remastered (W5/F5 chunk 4): the sun shadow map's frame, so the terrain can cast
 		robj=terrainObject;
 		rinfo.light_environment = nullptr;		// Terrain is self lit.
 		rinfo.Camera.Set_User_Data(this);	//pass the scene to terrain via user data.
