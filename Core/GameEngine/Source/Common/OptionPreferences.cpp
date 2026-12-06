@@ -1288,6 +1288,48 @@ Real OptionPreferences::getRemasterShadowSoftness()
 	return remasterRealKey(*this, "RemasterShadowSoftness", 1.0f, 0.0f, 2.0f);
 }
 
+// 0 Hour Remastered (F4 chunk 2): RemasterSSAO = Off (default) / Low / High: the native renderer's screen-space ambient occlusion
+// (needs the native renderer's extension version 17; client only). Anything not understood is Off.
+Int OptionPreferences::getRemasterSSAO()
+{
+	OptionPreferences::const_iterator it = find("RemasterSSAO");
+	if (it == end())
+		return 0;
+
+	AsciiString value = it->second;
+	value.trim();
+	if (value.compareNoCase("low") == 0) {
+		return 1;
+	}
+	if (value.compareNoCase("high") == 0 || value.compareNoCase("on") == 0) {
+		return 2;
+	}
+	return 0;
+}
+
+// 0 Hour Remastered (F4 chunk 2): RemasterSSAOStrength = 0..2 (default 1); anything not understood or out of range is the default.
+Real OptionPreferences::getRemasterSSAOStrength()
+{
+	OptionPreferences::const_iterator it = find("RemasterSSAOStrength");
+	if (it == end())
+		return 1.0f;
+	AsciiString value = it->second;
+	value.trim();
+	return remasterStrictRealKey(value.str(), 1.0f, 0.0f, 2.0f);
+}
+
+// 0 Hour Remastered (F4 chunk 2): RemasterSSAORadius = 4..32 world units (default 12): the occlusion's reach; anything not understood
+// or out of range is the default.
+Real OptionPreferences::getRemasterSSAORadius()
+{
+	OptionPreferences::const_iterator it = find("RemasterSSAORadius");
+	if (it == end())
+		return 12.0f;
+	AsciiString value = it->second;
+	value.trim();
+	return remasterStrictRealKey(value.str(), 12.0f, 4.0f, 32.0f);
+}
+
 // 0 Hour Remastered (W4/F2): RemasterRenderScale = 1.0 (default, off) .. 2.0: the native DX11 renderer draws the world's 3D
 // scene at that multiple of the window size and downsamples it before the UI (supersampling). A value below 1 or one that
 // is not a number means 1.0, above 2 means 2.0.

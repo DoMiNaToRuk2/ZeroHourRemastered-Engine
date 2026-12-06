@@ -1923,6 +1923,8 @@ HRESULT NativeDevice8::DrawPrimitive(D3DPRIMITIVETYPE PrimitiveType, UINT StartV
 			WorldMsaaBlendAfterDraw(false, VertexCount(PrimitiveType, PrimitiveCount), StartVertex, 0);	// W3c (G53)
 		if (m_shadowArmed)
 			ShadowCasterAfterDraw(PrimitiveType, false, VertexCount(PrimitiveType, PrimitiveCount), StartVertex, 0);	// W5/F5 chunk 2
+		if (m_aoArmed)
+			AoAfterDraw(false, VertexCount(PrimitiveType, PrimitiveCount), StartVertex, 0);	// F4 chunk 2
 	}
 	return D3D_OK;
 }
@@ -1977,6 +1979,8 @@ HRESULT NativeDevice8::DrawIndexedPrimitive(D3DPRIMITIVETYPE PrimitiveType, UINT
 		WorldMsaaBlendAfterDraw(true, VertexCount(PrimitiveType, primCount), startIndex, (INT)m_baseVertexIndex);	// W3c (G53)
 	if (m_shadowArmed)
 		ShadowCasterAfterDraw(PrimitiveType, true, VertexCount(PrimitiveType, primCount), startIndex, (INT)m_baseVertexIndex);	// W5/F5 chunk 2
+	if (m_aoArmed)
+		AoAfterDraw(true, VertexCount(PrimitiveType, primCount), startIndex, (INT)m_baseVertexIndex);	// F4 chunk 2
 	return D3D_OK;
 }
 
@@ -2012,6 +2016,8 @@ HRESULT NativeDevice8::DrawPrimitiveUP(D3DPRIMITIVETYPE PrimitiveType, UINT Prim
 					WorldMsaaBlendAfterDraw(false, vertices, 0, 0);	// W3c (G53)
 				if (m_shadowArmed)
 					ShadowCasterAfterDraw(PrimitiveType, false, vertices, 0, 0);	// W5/F5 chunk 2
+				if (m_aoArmed)
+					AoAfterDraw(false, vertices, 0, 0);	// F4 chunk 2
 			}
 			}
 		}
@@ -2072,6 +2078,8 @@ HRESULT NativeDevice8::DrawIndexedPrimitiveUP(D3DPRIMITIVETYPE PrimitiveType, UI
 						WorldMsaaBlendAfterDraw(true, indices, ibOffset / size, 0);	// W3c (G53)
 					if (m_shadowArmed)
 						ShadowCasterAfterDraw(PrimitiveType, true, indices, ibOffset / size, 0);	// W5/F5 chunk 2
+					if (m_aoArmed)
+						AoAfterDraw(true, indices, ibOffset / size, 0);	// F4 chunk 2
 				}
 			}
 			}

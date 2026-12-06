@@ -732,6 +732,8 @@ void RTS3DScene::remasterBeginShadowFrame(RenderInfoClass &rinfo)
 	}
 	W3DRemaster_ShadowPassBegin(sceneAllows, sunTowards, sunPosition, shadowColor, fitMinZ, fitMaxZ, DX8Wrapper::Convert_Color(ambient, 0.0f) & 0xFFFFFFu,
 		DX8Wrapper::Convert_Color(diffuse, 0.0f) & 0xFFFFFFu);
+	// 0 Hour Remastered (F4 chunk 2): the ambient occlusion's frame, with the same sun and lights (nothing while RemasterSSAO is off)
+	W3DRemaster_AoPassBegin(sceneAllows, sunTowards, DX8Wrapper::Convert_Color(ambient, 0.0f) & 0xFFFFFFu, DX8Wrapper::Convert_Color(diffuse, 0.0f) & 0xFFFFFFu);
 	// W5/F5 chunk 5: the dynamic point lights that reach the view (fires, explosions): the shadow never takes their light away.
 	// Read only (the lights are client objects); only while the shadow map is on.
 	if (wanted)

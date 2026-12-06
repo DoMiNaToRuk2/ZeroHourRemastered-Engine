@@ -473,12 +473,17 @@ static void W3DRemaster_ApplyRendererTestAids()
 			view = REMASTER_DEBUG_VIEW_SOFT_DEPTH;	// F6
 		else if (name.compareNoCase("softfade") == 0)
 			view = REMASTER_DEBUG_VIEW_SOFT_FADE;	// F6
+		else if (name.compareNoCase("ao") == 0)
+			view = REMASTER_DEBUG_VIEW_AO;	// F4 chunk 2
+		else if (name.compareNoCase("aoraw") == 0)
+			view = REMASTER_DEBUG_VIEW_AO_RAW;	// F4 chunk 2
 		else if (name.compareNoCase("off") != 0 && name.compareNoCase("none") != 0)
-			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterDebugView '%s' (known: depth, hdr, bloom, bloomsource, shadow, softdepth, softfade); off", name.str());
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterDebugView '%s' (known: depth, hdr, bloom, bloomsource, shadow, softdepth, softfade, ao, aoraw); off", name.str());
 	}
 	if (view == REMASTER_DEBUG_VIEW_OFF && !sceneDepth)
 		return;
-	const UINT needed = view >= REMASTER_DEBUG_VIEW_SOFT_DEPTH ? 16 : view == REMASTER_DEBUG_VIEW_SHADOW ? 13 : view >= REMASTER_DEBUG_VIEW_BLOOM ? 10 : view == REMASTER_DEBUG_VIEW_HDR ? 3 : 2;
+	const UINT needed = view >= REMASTER_DEBUG_VIEW_AO ? 17 : view >= REMASTER_DEBUG_VIEW_SOFT_DEPTH ? 16 : view == REMASTER_DEBUG_VIEW_SHADOW ? 13 : view >= REMASTER_DEBUG_VIEW_BLOOM ? 10
+		: view == REMASTER_DEBUG_VIEW_HDR ? 3 : 2;
 	if (!s_rendererExt || s_rendererExt->Version() < needed)
 	{
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: %s%s%s needs the native renderer's extension (version %u); off",
@@ -1445,6 +1450,162 @@ static void W3DRemaster_ApplyShadows()
 		fit == 1 ? "hard" : filterNames[filter], fit == 1 ? "chunk2 (testing aid)" : "stable",
 		s_shadowClassic == 1 ? " (-remasterShadowClassic both: the classic shadows are drawn as well, testing aid)" : "");
 }
+
+// ---------------------------------------------------------------------------------------------------
+// F4 chunk 2 (the F4 plan, docs\plans\F4-SSAO.md): screen-space ambient occlusion
+static bool s_aoOn = false;	///< the renderer accepted RemasterSSAO: each tactical World pass arms a frame at its Terrain pass's begin
+
+/// A testing aid's whole number in [lo, hi]: true and v when it is one
+static bool W3DRemaster_ParseUInt(const AsciiString& text, UINT lo, UINT hi, UINT& v)
+{
+	if (text.isEmpty())
+		return false;
+	char* endp = nullptr;
+	const long n = strtol(text.str(), &endp, 10);
+	if (endp == text.str() || *endp != 0 || n < (long)lo || n > (long)hi)
+		return false;
+	v = (UINT)n;
+	return true;
+}
+
+/// RemasterSSAO (Options.ini, default Off) = Low | High / -remasterSSAO off|low|high, with RemasterSSAOStrength (0..2, default 1) and
+/// RemasterSSAORadius (4..32 world units, default 12) and their switches; testing aids -remasterSSAOModel multiply|ambient,
+/// -remasterSSAOSlices, -remasterSSAOSteps, -remasterSSAOFalloff, -remasterSSAOThickness, -remasterSSAODenoise, -remasterSSAOTerrain and
+/// -remasterSSAOEdges. Without the extension version 17 (DX8, dgVoodoo, the proxy, the automatic fallback, an older renderer) it is
+/// off, with one release-log line. The shell map behind the menus stays classic.
+static void W3DRemaster_ApplySSAO()
+{
+	s_aoOn = false;
+	Int level = TheGlobalData->m_remasterSSAO;
+	const char* source = "RemasterSSAO";
+	const AsciiString& name = TheGlobalData->m_remasterSSAOSwitch;
+	if (!name.isEmpty())
+	{
+		if (name.compareNoCase("off") == 0 || name.compareNoCase("no") == 0)
+			level = 0;
+		else if (name.compareNoCase("low") == 0)
+		{
+			level = 1;
+			source = "-remasterSSAO";
+		}
+		else if (name.compareNoCase("high") == 0 || name.compareNoCase("on") == 0)
+		{
+			level = 2;
+			source = "-remasterSSAO";
+		}
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterSSAO '%s' (known: off, low, high); ignored", name.str());
+	}
+	if (level != 1 && level != 2)
+		return;
+	if (!s_rendererExt || s_rendererExt->Version() < 17u)
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterSSAO (%s) needs the native renderer's extension (version 17); off", source);
+		return;
+	}
+	RemasterAoSettings settings = {};
+	settings.size = sizeof(settings);
+	settings.enabled = 1;
+	settings.quality = level == 2 ? (UINT)REMASTER_AO_HIGH : (UINT)REMASTER_AO_LOW;
+	Real strength = TheGlobalData->m_remasterSSAOStrengthKey;
+	if (!(strength >= 0.0f && strength <= 2.0f))
+		strength = 1.0f;
+	Real v = 0.0f;
+	if (!TheGlobalData->m_remasterSSAOStrength.isEmpty())
+	{
+		if (W3DRemaster_ParseReal(TheGlobalData->m_remasterSSAOStrength, 0.0f, 2.0f, false, v))
+			strength = v;
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterSSAOStrength '%s' is not 0..2; ignored", TheGlobalData->m_remasterSSAOStrength.str());
+	}
+	Real radius = TheGlobalData->m_remasterSSAORadiusKey;
+	if (!(radius >= 4.0f && radius <= 32.0f))
+		radius = 12.0f;
+	if (!TheGlobalData->m_remasterSSAORadius.isEmpty())
+	{
+		if (W3DRemaster_ParseReal(TheGlobalData->m_remasterSSAORadius, 4.0f, 32.0f, false, v))
+			radius = v;
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterSSAORadius '%s' is not 4..32; ignored", TheGlobalData->m_remasterSSAORadius.str());
+	}
+	settings.strength = (float)strength;
+	settings.radius = (float)radius;
+	settings.falloff = 0.4f;
+	settings.thickness = 0.0f;
+	settings.model = REMASTER_AO_MULTIPLY;	// chunk 2; the ambient model with the shadows' lit term is chunk 3's
+	settings.denoise = 1;
+	const AsciiString& model = TheGlobalData->m_remasterSSAOModel;
+	if (!model.isEmpty())
+	{
+		if (model.compareNoCase("ambient") == 0)
+			settings.model = REMASTER_AO_AMBIENT;
+		else if (model.compareNoCase("multiply") != 0)
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterSSAOModel '%s' (known: multiply, ambient); ignored", model.str());
+	}
+	UINT n = 0;
+	if (!TheGlobalData->m_remasterSSAOSlices.isEmpty())
+	{
+		if (W3DRemaster_ParseUInt(TheGlobalData->m_remasterSSAOSlices, 1, 8, n))
+			settings.slices = n;
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterSSAOSlices '%s' is not 1..8; ignored", TheGlobalData->m_remasterSSAOSlices.str());
+	}
+	if (!TheGlobalData->m_remasterSSAOSteps.isEmpty())
+	{
+		if (W3DRemaster_ParseUInt(TheGlobalData->m_remasterSSAOSteps, 1, 16, n))
+			settings.steps = n;
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterSSAOSteps '%s' is not 1..16; ignored", TheGlobalData->m_remasterSSAOSteps.str());
+	}
+	if (!TheGlobalData->m_remasterSSAODenoise.isEmpty())
+	{
+		if (W3DRemaster_ParseUInt(TheGlobalData->m_remasterSSAODenoise, 0, 2, n))
+			settings.denoise = n;
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterSSAODenoise '%s' is not 0..2; ignored", TheGlobalData->m_remasterSSAODenoise.str());
+	}
+	if (!TheGlobalData->m_remasterSSAOFalloff.isEmpty())
+	{
+		if (W3DRemaster_ParseReal(TheGlobalData->m_remasterSSAOFalloff, 0.0f, 1.0f, false, v))
+			settings.falloff = (float)v;
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterSSAOFalloff '%s' is not 0..1; ignored", TheGlobalData->m_remasterSSAOFalloff.str());
+	}
+	if (!TheGlobalData->m_remasterSSAOThickness.isEmpty())
+	{
+		if (W3DRemaster_ParseReal(TheGlobalData->m_remasterSSAOThickness, 0.0f, 1000.0f, false, v) && (v == 0.0f || v >= 1.0f))
+			settings.thickness = (float)v;
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterSSAOThickness '%s' is not 0 or 1..1000; ignored", TheGlobalData->m_remasterSSAOThickness.str());
+	}
+	const AsciiString& terrain = TheGlobalData->m_remasterSSAOTerrain;
+	if (!terrain.isEmpty())
+	{
+		if (terrain.compareNoCase("off") == 0 || terrain.compareNoCase("no") == 0)
+			settings.flags |= REMASTER_AO_FLAG_NO_TERRAIN;
+		else if (terrain.compareNoCase("on") != 0 && terrain.compareNoCase("yes") != 0)
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterSSAOTerrain '%s' (known: on, off); ignored", terrain.str());
+	}
+	const AsciiString& edges = TheGlobalData->m_remasterSSAOEdges;
+	if (!edges.isEmpty())
+	{
+		if (edges.compareNoCase("pixel") == 0)
+			settings.flags |= REMASTER_AO_FLAG_PIXEL_EDGES;
+		else if (edges.compareNoCase("sample") != 0)
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterSSAOEdges '%s' (known: sample, pixel); ignored", edges.str());
+	}
+	if (!s_rendererExt->SetAoSettings(&settings))
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: the ambient occlusion's settings were refused; off");
+		return;
+	}
+	s_aoOn = true;
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: screen-space ambient occlusion (%s): %s, strength %g, radius %g, falloff %g, thickness %g, "
+		"model %s, slices %u, steps %u, denoise %u, terrain %s, MSAA edges %s; the 3D world only, the shell map behind the menus stays classic", source,
+		level == 2 ? "high" : "low", (double)settings.strength, (double)settings.radius, (double)settings.falloff, (double)settings.thickness,
+		settings.model == REMASTER_AO_AMBIENT ? "ambient" : "multiply", settings.slices, settings.steps, settings.denoise,
+		(settings.flags & REMASTER_AO_FLAG_NO_TERRAIN) ? "off (testing aid)" : "on", (settings.flags & REMASTER_AO_FLAG_PIXEL_EDGES) ? "per pixel (testing aid)" : "per sample");
+}
 #endif
 
 #if RTS_REMASTER_D3D11
@@ -1582,6 +1743,27 @@ static void W3DRemaster_ApplySoftParticles()
 		(double)settings.glowFloor);
 }
 #endif
+
+void W3DRemaster_AoPassBegin(bool sceneAllows, const float sunTowards[3], unsigned int ambient, unsigned int diffuse)
+{
+#if RTS_REMASTER_D3D11
+	if (!s_aoOn || !s_rendererExt || !sceneAllows || (TheShell != nullptr && TheShell->isShellActive()))
+		return;
+	RemasterAoFrame frame = {};
+	frame.size = sizeof(frame);
+	frame.sunDirection[0] = sunTowards[0];
+	frame.sunDirection[1] = sunTowards[1];
+	frame.sunDirection[2] = sunTowards[2];
+	frame.ambient = ambient & 0xFFFFFFu;
+	frame.diffuse = diffuse & 0xFFFFFFu;
+	s_rendererExt->SetAoFrame(&frame);
+#else
+	(void)sceneAllows;
+	(void)sunTowards;
+	(void)ambient;
+	(void)diffuse;
+#endif
+}
 
 /// W5/F5 chunk 5 gates: the Options menu's 3D Shadows box (m_useShadowVolumes, read only: game logic reads it too) still turns the
 /// shadows off; Generals Online's short quality reduction while the frame rate is low (GameLODManager) does not, since the shadow
@@ -1758,6 +1940,7 @@ static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
 		DX8Wrapper_WorldSceneDoneHook = nullptr;	// F1
 		s_f3On = false;	// F3 chunk 2
 		s_shadowsOn = false;	// W5/F5 chunk 2
+		s_aoOn = false;	// F4 chunk 2
 		DX8Wrapper_ClassicShadowsReplaced = false;
 		DX8Wrapper_ShadowCastOnly = false;	// W5/F5 chunk 4
 		DX8Wrapper_ShadowMeshHook = nullptr;
@@ -1788,6 +1971,7 @@ static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
 	W3DRemaster_ApplyPostAA();
 	W3DRemaster_ApplyShadows();	// W5/F5 chunk 2
 	W3DRemaster_ApplySoftParticles();	// F6
+	W3DRemaster_ApplySSAO();	// F4 chunk 2
 	if (s_renderScaleOn || s_f3On)
 		DX8Wrapper_WorldSceneDoneHook = W3DRemaster_WorldSceneDone;	// W4 / F3: the scaled or tone-mapped world ends where the view's 3D scene is complete
 #else
@@ -1809,6 +1993,9 @@ static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterShadows needs the native renderer's extension (version 14); off");
 	if (created && (TheGlobalData->m_remasterSoftParticles != 0 || TheGlobalData->m_remasterSoftParticlesSwitch.compareNoCase("on") == 0))
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterSoftParticles needs the native renderer's extension (version 16); off");
+	if (created && (TheGlobalData->m_remasterSSAO != 0 || TheGlobalData->m_remasterSSAOSwitch.compareNoCase("low") == 0
+		|| TheGlobalData->m_remasterSSAOSwitch.compareNoCase("high") == 0 || TheGlobalData->m_remasterSSAOSwitch.compareNoCase("on") == 0))
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterSSAO needs the native renderer's extension (version 17); off");
 #endif
 }
 

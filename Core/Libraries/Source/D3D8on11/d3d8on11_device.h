@@ -229,6 +229,9 @@ public:
 	BOOL STDMETHODCALLTYPE SetSoftParticleSettings(const RemasterSoftParticleSettings* settings) override;
 	BOOL STDMETHODCALLTYPE SetSoftParticleFrame(BOOL armed) override;
 	BOOL STDMETHODCALLTYPE SetSoftParticleClass(UINT cls) override;
+	// F4 chunk 2: IRemasterD3D11Ext version 17, the ambient occlusion (d3d8on11_ao.cpp)
+	BOOL STDMETHODCALLTYPE SetAoSettings(const RemasterAoSettings* settings) override;
+	BOOL STDMETHODCALLTYPE SetAoFrame(const RemasterAoFrame* frame) override;
 	// SelfTestAccess (W2)
 	bool ReadSceneDepth(std::vector<float>& linear, UINT& width, UINT& height, std::string& error) override;
 	// SelfTestAccess (W3c, G53; d3d8on11_pixelhistory.cpp)
@@ -1208,6 +1211,53 @@ private:
 	void SoftAtMarker(RemasterPass pass, BOOL begin);	///< MarkPass: PARTICLES' end disarms; WORLD's end draws the depth debug view
 	void ReleaseSoft();	///< size-dependent and device objects (ReleaseSizeDependent)
 	void LogSoftSummary();	///< device release
+
+	// F4 chunk 2 (the F4 plan; after the last member above): screen-space ambient occlusion (d3d8on11_ao.cpp). Nothing here runs unless
+	// SetAoSettings turned it on and SetAoFrame armed a WORLD pass; with it off a marker and a draw do one more flag test each.
+	void AoAtMarker(RemasterPass pass, BOOL begin, bool maskUsed, bool terrainValid);	///< MarkPass while armed: OPAQUE's end applies it
+	void AoAfterDraw(bool indexed, UINT count, UINT start, INT baseVertex);	///< an OPAQUE draw of an armed frame: the keep masks
+	void AoOverlayAfterDraw(bool indexed, UINT count, UINT start, INT baseVertex);	///< a depth-less overlay again into the keep mask
+	bool EnsureAoObjects();	///< false (logged once, the feature off until the next Reset) when an object cannot be made
+	bool EnsureAoTargets();	///< the size- and quality-dependent targets
+	void AoApply(bool maskUsed, bool terrainValid);	///< OPAQUE's end: the passes and the multiply into the world drawn so far
+	void ReleaseAo();	///< size-dependent and device objects (ReleaseSizeDependent)
+	void LogAoSummary();	///< device release
+	RemasterAoSettings m_aoSettings = {};	///< enabled 0 until the game turns it on
+	bool m_aoArmed = false;	///< SetAoFrame accepted this WORLD pass: applied at OPAQUE's end
+	bool m_aoFailed = false;	///< an object could not be made: off until the next Reset (logged once)
+	bool m_aoCaptured = false;	///< the camera of the armed frame was taken (OPAQUE's begin, or SetAoFrame inside OPAQUE)
+	bool m_aoLoggedFirst = false;
+	D3DMATRIX m_aoProj = {};	///< the projection and view at OPAQUE's begin (the camera is applied inside WORLD)
+	D3DMATRIX m_aoView = {};
+	D3DVIEWPORT8 m_aoViewport = {};
+	float m_aoSun[3] = {};	///< world space, towards the sun (normalised; 0 = none)
+	float m_aoAmbient[3] = {}, m_aoDiffuse[3] = {};	///< the frame's lights, 0..1 per channel
+	ID3D11VertexShader* m_aoVS = nullptr;	///< the full-screen triangle
+	ID3D11PixelShader* m_aoDepthPS = nullptr;	///< the prefilter: view-space depth (closest sample)
+	ID3D11PixelShader* m_aoDepthMSPS = nullptr;
+	ID3D11PixelShader* m_aoMainPS = nullptr;	///< the horizon search
+	ID3D11PixelShader* m_aoDenoisePS = nullptr;
+	ID3D11PixelShader* m_aoApplyPS = nullptr;	///< the multiply without MSAA
+	ID3D11PixelShader* m_aoApplyPxMSPS = nullptr;	///< MSAA: once per pixel where its samples lie on one surface
+	ID3D11PixelShader* m_aoApplyMSPS = nullptr;	///< MSAA: per sample on edge pixels
+	ID3D11Buffer* m_aoCB = nullptr;
+	ID3D11BlendState* m_aoMultiply = nullptr;	///< DESTCOLOR x src, the destination's alpha kept
+	ID3D11BlendState* m_aoKeepBlend = nullptr;	///< ZERO / ZERO into the keep mask's red channel
+	ID3D11ShaderResourceView* m_aoDepthSRV = nullptr;	///< the scene's depth buffer read as R24_UNORM_X8 (Texture2DMS with MSAA)
+	ID3D11Texture2D* m_aoLinear = nullptr;	///< R32_FLOAT, full size: view-space depth (closest sample)
+	ID3D11RenderTargetView* m_aoLinearRTV = nullptr;
+	ID3D11ShaderResourceView* m_aoLinearSRV = nullptr;
+	ID3D11Texture2D* m_aoTex[3] = {};	///< R8_UNORM at the occlusion's resolution: the raw term, then the denoise's two targets
+	ID3D11RenderTargetView* m_aoRTV[3] = {};
+	ID3D11ShaderResourceView* m_aoSRV[3] = {};
+	ID3D11Texture2D* m_aoKeep = nullptr;	///< R8_UNORM, the scene depth's size and samples: 0 where a depth-less overlay was drawn
+	ID3D11RenderTargetView* m_aoKeepRTV = nullptr;
+	ID3D11ShaderResourceView* m_aoKeepSRV = nullptr;
+	bool m_aoKeepUsed = false;	///< this armed frame drew into the keep mask (cleared to 1 at the first such draw)
+	bool m_aoKeepFailed = false;
+	UINT m_aoWidth = 0, m_aoHeight = 0, m_aoFullWidth = 0, m_aoFullHeight = 0, m_aoSamples = 0, m_aoQuality = ~0u;
+	unsigned long long m_aoFrames = 0, m_aoApplies = 0, m_aoRefused = 0, m_aoSettingsRefused = 0, m_aoApplySkipped = 0;
+	unsigned long long m_aoKeepDraws = 0, m_aoKeepSkipped = 0, m_aoMaskFrames = 0, m_aoTerrainFrames = 0;
 };
 
 } // namespace d3d8on11

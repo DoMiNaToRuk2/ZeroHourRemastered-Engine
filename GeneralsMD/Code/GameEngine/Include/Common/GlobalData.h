@@ -722,6 +722,21 @@ public:
 	AsciiString m_remasterSoftParticlesCurve;	///< -remasterSoftParticlesCurve <linear|smooth|contrast>: testing aid (F6), the fade's shape (empty = smooth)
 	AsciiString m_remasterSoftParticlesDepth;	///< -remasterSoftParticlesDepth <minmax|closest|farthest>: testing aid (F6), the MSAA depth rule (empty = minmax)
 	AsciiString m_remasterSoftParticlesRange;	///< -remasterSoftParticlesRange <min,max>: testing aid (F6), the shortest and longest fade lengths in world units (empty = 1,40)
+	// F4 chunk 2 (screen-space ambient occlusion; after the last remaster member, G56)
+	Int m_remasterSSAO;	///< Options.ini RemasterSSAO = Off (default) / Low / High (0 / 1 / 2): the native renderer darkens the 3D world's corners, contacts and crevices by their ambient occlusion (F4; needs the native renderer's extension version 17)
+	AsciiString m_remasterSSAOSwitch;	///< -remasterSSAO <off|low|high>: overrides RemasterSSAO (empty = the Options.ini value)
+	Real m_remasterSSAOStrengthKey;	///< Options.ini RemasterSSAOStrength = 0..2 (default 1)
+	AsciiString m_remasterSSAOStrength;	///< -remasterSSAOStrength <0..2>: overrides RemasterSSAOStrength
+	Real m_remasterSSAORadiusKey;	///< Options.ini RemasterSSAORadius = 4..32 world units (default 12): the occlusion's reach
+	AsciiString m_remasterSSAORadius;	///< -remasterSSAORadius <4..32>: overrides RemasterSSAORadius
+	AsciiString m_remasterSSAOModel;	///< -remasterSSAOModel <multiply|ambient>: testing aid (F4), how the occlusion is applied (default multiply in chunk 2)
+	AsciiString m_remasterSSAOSlices;	///< -remasterSSAOSlices <1..8>: testing aid (F4), directions per pixel (empty = the quality's)
+	AsciiString m_remasterSSAOSteps;	///< -remasterSSAOSteps <1..16>: testing aid (F4), samples per side of each direction (empty = the quality's)
+	AsciiString m_remasterSSAOFalloff;	///< -remasterSSAOFalloff <0..1>: testing aid (F4), the share of the radius over which distant occluders fade (default 0.4)
+	AsciiString m_remasterSSAOThickness;	///< -remasterSSAOThickness <0|1..1000>: testing aid (F4), occluders more than this in front of the receiver count less (0 = off, the default)
+	AsciiString m_remasterSSAODenoise;	///< -remasterSSAODenoise <0|1|2>: testing aid (F4), passes of the depth-aware filter (default 1)
+	AsciiString m_remasterSSAOTerrain;	///< -remasterSSAOTerrain <on|off>: testing aid (F4), whether the terrain receives the occlusion (default on)
+	AsciiString m_remasterSSAOEdges;	///< -remasterSSAOEdges <sample|pixel>: testing aid (F4), MSAA edges per sample (default) or the pixel's value in every sample
 
 	// the trailing '\' is included!
   const AsciiString &getPath_UserData() const { return m_userDataDir; }

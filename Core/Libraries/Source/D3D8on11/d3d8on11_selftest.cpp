@@ -772,6 +772,7 @@ private:
 	void TestShadows(IRemasterD3D11Ext* ext);	///< W5/F5 chunk 2: SetShadowSettings / SetShadowFrame (ext.shadow.* lines)
 	void TestShadowsChunk4(IRemasterD3D11Ext* ext, const RemasterShadowSettings& on);	///< W5/F5 chunk 4: darkness, length, terrain, caster modes
 	void TestSoftParticles(IRemasterD3D11Ext* ext);	///< F6: SetSoftParticleSettings / SetSoftParticleFrame / SetSoftParticleClass (ext.soft.* lines)
+	void TestAo(IRemasterD3D11Ext* ext);	///< F4 chunk 2: SetAoSettings / SetAoFrame (ext.ao.* lines)
 
 	IDirect3DDevice8* m_dev;
 	IDirect3D8* m_d3d = nullptr;
@@ -1373,6 +1374,8 @@ void SelfTest::TestExtension()
 		TestShadows(ext);
 	if (ext->Version() >= 16)
 		TestSoftParticles(ext);
+	if (ext->Version() >= 17)
+		TestAo(ext);
 }
 
 // W2: draws one frame's World + Opaque into the back buffer and its automatic depth buffer: quad A at view-space depth zA
@@ -4927,6 +4930,282 @@ int SelfTest::Run(const char* reportFile)
 }
 
 } // namespace
+
+// F4 chunk 2 (the F4 plan): screen-space ambient occlusion. The shadows' camera (1000 units above the ground, looking straight down,
+// near 10, far 2000, 90 degrees); the ground (world z 0, grey 200) fills the screen. Optionally a platform (grey 64, x and y -100..100)
+// at the given height (0 = none) and a depth-less overlay (grey 128, no depth test or write: the player-colour fill's kind) over
+// NDC x 0.106..0.13, y -0.05..0.05, drawn after it. Returns the whole picture (the back buffer, resolved).
+static bool DrawAoScene(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, float platformHeight, bool overlay, BOOL& armed, std::vector<DWORD>& pixels,
+	UINT& width, UINT& height, std::string& error)
+{
+	IDirect3DSurface8* bb = nullptr;
+	IDirect3DSurface8* ds = nullptr;
+	IDirect3DSurface8* image = nullptr;
+	bool ok = false;
+	do
+	{
+		if (FAILED(dev->GetBackBuffer(0, D3DBACKBUFFER_TYPE_MONO, &bb)) || FAILED(dev->GetDepthStencilSurface(&ds)) || !ds)
+		{
+			error = "no back buffer or automatic depth buffer";
+			break;
+		}
+		D3DSURFACE_DESC bd;
+		bb->GetDesc(&bd);
+		width = bd.Width;
+		height = bd.Height;
+		if (FAILED(dev->CreateImageSurface(bd.Width, bd.Height, bd.Format, &image)))
+		{
+			error = "CreateImageSurface failed";
+			break;
+		}
+		dev->SetRenderTarget(bb, ds);
+		const D3DVIEWPORT8 vp = { 0, 0, bd.Width, bd.Height, 0.0f, 1.0f };
+		dev->SetViewport(&vp);
+		D3DMATRIX identity = {};
+		identity._11 = identity._22 = identity._33 = identity._44 = 1.0f;
+		D3DMATRIX view = identity;	// view = (x, y, 1000 - z)
+		view._33 = -1.0f;
+		view._43 = 1000.0f;
+		const float zn = 10.0f, zf = 2000.0f;
+		D3DMATRIX proj = {};
+		proj._11 = 1.0f;
+		proj._22 = 1.0f;
+		proj._33 = zf / (zf - zn);
+		proj._34 = 1.0f;
+		proj._43 = -zn * zf / (zf - zn);
+		dev->SetTransform(D3DTS_WORLD, &identity);
+		dev->SetTransform(D3DTS_VIEW, &view);
+		dev->SetTransform(D3DTS_PROJECTION, &proj);
+		const DWORD rs[][2] =
+		{
+			{ D3DRS_LIGHTING, FALSE }, { D3DRS_ZENABLE, D3DZB_TRUE }, { D3DRS_ZWRITEENABLE, TRUE }, { D3DRS_ZFUNC, D3DCMP_LESSEQUAL },
+			{ D3DRS_ALPHABLENDENABLE, FALSE }, { D3DRS_ALPHATESTENABLE, FALSE }, { D3DRS_CULLMODE, D3DCULL_NONE }, { D3DRS_FOGENABLE, FALSE },
+			{ D3DRS_STENCILENABLE, FALSE }, { D3DRS_COLORWRITEENABLE, 0xF }, { D3DRS_ZBIAS, 0 }, { D3DRS_CLIPPLANEENABLE, 0 },
+			{ D3DRS_SPECULARENABLE, FALSE }, { D3DRS_POINTSPRITEENABLE, FALSE },
+		};
+		for (const auto& s : rs)
+			dev->SetRenderState((D3DRENDERSTATETYPE)s[0], s[1]);
+		dev->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
+		dev->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_DIFFUSE);
+		dev->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
+		dev->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_DIFFUSE);
+		dev->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE);
+		dev->SetTextureStageState(1, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
+		dev->SetTexture(0, nullptr);
+		dev->SetPixelShader(0);
+		dev->SetVertexShader(D3DFVF_XYZ | D3DFVF_DIFFUSE);
+		dev->Clear(0, nullptr, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, 0xFF000000, 1.0f, 0);
+		struct V { float x, y, z; DWORD c; };
+		const V ground[4] = { { -1000.0f, -1000.0f, 0.0f, 0xFFC8C8C8 }, { 1000.0f, -1000.0f, 0.0f, 0xFFC8C8C8 }, { -1000.0f, 1000.0f, 0.0f, 0xFFC8C8C8 },
+			{ 1000.0f, 1000.0f, 0.0f, 0xFFC8C8C8 } };
+		const float h = platformHeight;
+		const V platform[4] = { { -100.0f, -100.0f, h, 0xFF404040 }, { 100.0f, -100.0f, h, 0xFF404040 }, { -100.0f, 100.0f, h, 0xFF404040 },
+			{ 100.0f, 100.0f, h, 0xFF404040 } };
+		// the overlay in screen space at the ground's depth (NDC x 0.106..0.13 = world x 106..130 at view depth 1000)
+		const V fill[4] = { { 106.0f, -50.0f, 0.0f, 0xFF808080 }, { 130.0f, -50.0f, 0.0f, 0xFF808080 }, { 106.0f, 50.0f, 0.0f, 0xFF808080 },
+			{ 130.0f, 50.0f, 0.0f, 0xFF808080 } };
+		RemasterAoFrame frame = {};
+		frame.size = sizeof(frame);
+		frame.sunDirection[0] = 0.70710678f;
+		frame.sunDirection[2] = 0.70710678f;
+		frame.ambient = 0x00606060;
+		frame.diffuse = 0x00A0A0A0;
+		dev->BeginScene();
+		ext->MarkPass(REMASTER_PASS_WORLD, TRUE);
+		ext->MarkPass(REMASTER_PASS_OPAQUE, TRUE);
+		armed = ext->SetAoFrame(&frame);
+		HRESULT hr = dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, ground, sizeof(V));
+		if (SUCCEEDED(hr) && h > 0.0f)
+			hr = dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, platform, sizeof(V));
+		if (SUCCEEDED(hr) && overlay)
+		{
+			dev->SetRenderState(D3DRS_ZENABLE, D3DZB_FALSE);
+			dev->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
+			hr = dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, fill, sizeof(V));
+			dev->SetRenderState(D3DRS_ZENABLE, D3DZB_TRUE);
+			dev->SetRenderState(D3DRS_ZWRITEENABLE, TRUE);
+		}
+		ext->MarkPass(REMASTER_PASS_OPAQUE, FALSE);
+		ext->MarkPass(REMASTER_PASS_WORLD, FALSE);
+		dev->EndScene();
+		dev->SetTransform(D3DTS_VIEW, &identity);
+		dev->SetTransform(D3DTS_PROJECTION, &identity);
+		if (FAILED(hr))
+		{
+			error = "DrawPrimitiveUP failed";
+			break;
+		}
+		if (FAILED(dev->CopyRects(bb, nullptr, 0, image, nullptr)) || !ReadImage(image, bd.Width, bd.Height, pixels))
+		{
+			error = "reading the back buffer failed";
+			break;
+		}
+		ok = true;
+	} while (false);
+	SafeRelease(image);
+	SafeRelease(bb);
+	SafeRelease(ds);
+	return ok;
+}
+
+/// The red channel at NDC (x, y)
+static int RedAt(const std::vector<DWORD>& pixels, UINT width, UINT height, float x, float y)
+{
+	UINT px = (UINT)((x + 1.0f) * 0.5f * width), py = (UINT)((1.0f - y) * 0.5f * height);
+	px = px < width ? px : width - 1;
+	py = py < height ? py : height - 1;
+	return pixels.empty() ? -1 : (int)((pixels[(size_t)py * width + px] >> 16) & 0xFF);
+}
+
+/// Pixels whose colour differs (RGB)
+static int ChangedPixels(const std::vector<DWORD>& a, const std::vector<DWORD>& b)
+{
+	if (a.size() != b.size())
+		return -1;
+	int n = 0;
+	for (size_t i = 0; i < a.size(); ++i)
+		n += (a[i] & 0xFFFFFF) != (b[i] & 0xFFFFFF) ? 1 : 0;
+	return n;
+}
+
+void SelfTest::TestAo(IRemasterD3D11Ext* ext)
+{
+	char buf[768];
+	RemasterAoSettings on = {};
+	on.size = sizeof(on);
+	on.enabled = 1;
+	on.quality = REMASTER_AO_HIGH;
+	on.strength = 1.0f;
+	on.radius = 64.0f;
+	on.falloff = 0.4f;
+	on.denoise = 1;
+	{
+		int accepted = 0;
+		RemasterAoSettings bad = on;
+		bad.size -= 4;
+		accepted += ext->SetAoSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.enabled = 2;
+		accepted += ext->SetAoSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.quality = 2;
+		accepted += ext->SetAoSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.strength = 2.5f;
+		accepted += ext->SetAoSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.strength = std::numeric_limits<float>::quiet_NaN();
+		accepted += ext->SetAoSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.radius = 1.0f;
+		accepted += ext->SetAoSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.radius = std::numeric_limits<float>::quiet_NaN();
+		accepted += ext->SetAoSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.falloff = 1.5f;
+		accepted += ext->SetAoSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.thickness = 0.5f;
+		accepted += ext->SetAoSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.model = 2;
+		accepted += ext->SetAoSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.slices = 9;
+		accepted += ext->SetAoSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.steps = 17;
+		accepted += ext->SetAoSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.denoise = 3;
+		accepted += ext->SetAoSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.flags = 4;
+		accepted += ext->SetAoSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.reserved[2] = 1;
+		accepted += ext->SetAoSettings(&bad) ? 1 : 0;
+		RemasterAoFrame frame = {};
+		frame.size = sizeof(frame);
+		frame.sunDirection[2] = 1.0f;
+		const BOOL frameOff = ext->SetAoFrame(&frame);	// off (never turned on yet)
+		snprintf(buf, sizeof(buf), "%d of 15 bad settings accepted, a frame while off %s", accepted, frameOff ? "accepted" : "refused");
+		if (accepted || frameOff)
+			m_report.Fail("ext.ao.settings", buf);
+		else
+			m_report.Line("ext.ao.settings", buf);
+	}
+	RemasterAoSettings offSettings = {};
+	offSettings.size = sizeof(offSettings);
+	std::string error;
+	std::vector<DWORD> offFlat, offStep, offHalo, offOverlay, onFlat, onStep, onHalo, onOverlay, lowStep;
+	UINT w = 0, h = 0;
+	BOOL aOff = TRUE, a1 = FALSE, a2 = FALSE, a3 = FALSE, a4 = FALSE, a5 = FALSE, unused = FALSE;
+	bool ok = DrawAoScene(m_dev, ext, 0.0f, false, aOff, offFlat, w, h, error) && DrawAoScene(m_dev, ext, 30.0f, false, unused, offStep, w, h, error)
+		&& DrawAoScene(m_dev, ext, 300.0f, false, unused, offHalo, w, h, error) && DrawAoScene(m_dev, ext, 30.0f, true, unused, offOverlay, w, h, error);
+	if (ok && ext->SetAoSettings(&on))
+	{
+		ok = DrawAoScene(m_dev, ext, 0.0f, false, a1, onFlat, w, h, error) && DrawAoScene(m_dev, ext, 30.0f, false, a2, onStep, w, h, error)
+			&& DrawAoScene(m_dev, ext, 300.0f, false, a3, onHalo, w, h, error) && DrawAoScene(m_dev, ext, 30.0f, true, a4, onOverlay, w, h, error);
+		RemasterAoSettings low = on;
+		low.quality = REMASTER_AO_LOW;
+		ok = ok && ext->SetAoSettings(&low) && DrawAoScene(m_dev, ext, 30.0f, false, a5, lowStep, w, h, error);
+	}
+	else if (ok)
+	{
+		ok = false;
+		error = "SetAoSettings refused valid settings";
+	}
+	ext->SetAoSettings(&offSettings);
+	if (!ok)
+	{
+		m_report.Fail("ext.ao.off", error);
+		return;
+	}
+	// Off: nothing armed; the picture is the plain one
+	const int offGround = RedAt(offFlat, w, h, 0.5f, 0.0f);
+	const bool offOk = !aOff && offGround == 200;
+	snprintf(buf, sizeof(buf), "%s (armed %d; ground %d, expected 200)", offOk ? "pass" : "FAIL", (int)aOff, offGround);
+	if (offOk)
+		m_report.Line("ext.ao.off", buf);
+	else
+		m_report.Fail("ext.ao.off", buf);
+	// Flat ground alone: the multiplier is exactly 1 everywhere
+	const int flatChanged = ChangedPixels(offFlat, onFlat);
+	snprintf(buf, sizeof(buf), "%s (armed %d; %d px changed, 0 expected)", a1 && flatChanged == 0 ? "pass" : "FAIL", (int)a1, flatChanged);
+	if (a1 && flatChanged == 0)
+		m_report.Line("ext.ao.flat", buf);
+	else
+		m_report.Fail("ext.ao.flat", buf);
+	// A platform 30 units up: the ground next to its edge darkens, less further out, none beyond the radius; its flat top unchanged
+	const int nearV = RedAt(onStep, w, h, 0.115f, 0.0f), midV = RedAt(onStep, w, h, 0.16f, 0.0f), farV = RedAt(onStep, w, h, 0.5f, 0.0f);
+	const int top = RedAt(onStep, w, h, 0.0f, 0.0f), lowNear = RedAt(lowStep, w, h, 0.115f, 0.0f), lowFar = RedAt(lowStep, w, h, 0.5f, 0.0f);
+	const bool contactOk = a2 && a5 && nearV <= 196 && nearV <= midV && midV <= 200 && farV == 200 && top == 64 && lowNear <= 196 && lowFar == 200;
+	snprintf(buf, sizeof(buf), "%s (armed %d; ground 15 units from the edge %d (<= 196), 60 units %d (between), 400 units %d (200); the top %d (64); "
+		"low: 15 units %d (<= 196), 400 units %d (200))", contactOk ? "pass" : "FAIL", (int)a2, nearV, midV, farV, top, lowNear, lowFar);
+	if (contactOk)
+		m_report.Line("ext.ao.contact", buf);
+	else
+		m_report.Fail("ext.ao.contact", buf);
+	// A platform 300 units up (far beyond the radius): nothing changes, no dark halo around its outline
+	const int haloChanged = ChangedPixels(offHalo, onHalo);
+	snprintf(buf, sizeof(buf), "%s (armed %d; %d px changed, 0 expected)", a3 && haloChanged == 0 ? "pass" : "FAIL", (int)a3, haloChanged);
+	if (a3 && haloChanged == 0)
+		m_report.Line("ext.ao.halo", buf);
+	else
+		m_report.Fail("ext.ao.halo", buf);
+	// A depth-less overlay over the darkened ground keeps its colour
+	const int fillOff = RedAt(offOverlay, w, h, 0.115f, 0.0f), fillOn = RedAt(onOverlay, w, h, 0.115f, 0.0f);
+	const int stepOn = RedAt(onStep, w, h, 0.115f, 0.0f);
+	const bool overlayOk = a4 && fillOff == 128 && fillOn == 128 && stepOn <= 196;
+	snprintf(buf, sizeof(buf), "%s (armed %d; the overlay %d with the occlusion, %d without (128); the ground under it without the overlay %d (<= 196))",
+		overlayOk ? "pass" : "FAIL", (int)a4, fillOn, fillOff, stepOn);
+	if (overlayOk)
+		m_report.Line("ext.ao.overlay", buf);
+	else
+		m_report.Fail("ext.ao.overlay", buf);
+}
 
 static std::map<std::string, std::vector<DWORD>>& ShaderFiles()
 {
