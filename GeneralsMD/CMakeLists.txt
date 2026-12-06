@@ -13,30 +13,18 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
 # Add main build targets
 add_subdirectory(Code)
 
-# If we are building on windows for windows, try and get the game install path from the registry.
-if("${CMAKE_HOST_SYSTEM}" MATCHES "Windows" AND "${CMAKE_SYSTEM}" MATCHES "Windows")
-    include(${CMAKE_SOURCE_DIR}/cmake/registry.cmake)
-
-    # Check the EA App/CD registry path
-    fetch_registry_value(
-        "HKEY_LOCAL_MACHINE/SOFTWARE/Electronic Arts/EA Games/Command and Conquer Generals Zero Hour"
-        "InstallPath"
-        RTS_INSTALL_PREFIX_ZEROHOUR
-        "Zero Hour install path from registry")
-
-    # Check the "First Decade" registry path
-    fetch_registry_value(
-        "HKEY_LOCAL_MACHINE/SOFTWARE/Electronic Arts/EA Games/Command and Conquer The First Decade"
-        "zh_folder"
-        RTS_INSTALL_PREFIX_ZEROHOUR
-        "Zero Hour install path from registry")
-
-    # Check the Steam registry path
-    fetch_registry_value(
-        "HKEY_LOCAL_MACHINE/SOFTWARE/Electronic Arts/EA Games/ZeroHour"
-        "installPath"
-        RTS_INSTALL_PREFIX_ZEROHOUR
-        "Zero Hour install path from registry")
+# 0 Hour Remastered: never install into the retail/Steam Zero Hour folder. The upstream registry lookup that
+# pointed the install step at the retail install is removed, and any install prefix outside this source tree
+# (for example a value cached by an older configure) is ignored, so 'cmake --install' can only write inside
+# the project. (User decision 2026-12-06.)
+if(RTS_INSTALL_PREFIX_ZEROHOUR)
+    get_filename_component(_rts_zh_prefix "${RTS_INSTALL_PREFIX_ZEROHOUR}" ABSOLUTE)
+    cmake_path(IS_PREFIX CMAKE_SOURCE_DIR "${_rts_zh_prefix}" NORMALIZE _rts_zh_prefix_inside)
+    if(NOT _rts_zh_prefix_inside)
+        message(WARNING "RTS_INSTALL_PREFIX_ZEROHOUR (${RTS_INSTALL_PREFIX_ZEROHOUR}) is outside the source tree; install rules disabled to protect the retail Zero Hour install.")
+        unset(RTS_INSTALL_PREFIX_ZEROHOUR)
+        unset(RTS_INSTALL_PREFIX_ZEROHOUR CACHE)
+    endif()
 endif()
 
 if(RTS_INSTALL_PREFIX_ZEROHOUR)

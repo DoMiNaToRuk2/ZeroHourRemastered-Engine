@@ -352,3 +352,5 @@ time, with no `-d3d11Profile` game running.
 
 ## User approval (2026-12-06)
 The user approved the frozen-path change to Core/Libraries/Source/WWVegas/WWMath/wwmath.h (64-bit fallbacks only, bit-identical to the 32-bit x87 asm; new WWLib/x87compat.h), applied from docs/frozen-proposals/wwmath_x64_asm.patch. check-frozen on branch x64 must allow exactly this wwmath.h change. The setFPMode x64-debug patch and the other open questions are not yet approved.
+
+Also approved by the user (2026-12-06): (1) OpenAL Soft replaces Miles and (2) FFmpeg replaces Bink, both LGPL as dynamic DLLs, with THIRD_PARTY.md entries; (3) a small picture tolerance for movie frames only (every other picture stays at tolerance 0); (4) one-time read-only measurement of copies of the game's audio and movie files (lengths, ffprobe, A/B recordings); (5) with sound off, audio lengths stay 0 ms as in Generals Online; (6) the install step can never write to the retail/Steam folder (registry lookup removed, any prefix outside the source tree ignored; also to be ported to branch remaster after W5/F5 chunk 5). Not approved (skipped): the setFPMode x64-debug patch.
