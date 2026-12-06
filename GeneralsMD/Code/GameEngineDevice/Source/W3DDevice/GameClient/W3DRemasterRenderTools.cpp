@@ -1274,9 +1274,9 @@ static void W3DRemaster_ApplyShadows()
 	}
 	if (!on)
 		return;
-	if (!s_rendererExt || s_rendererExt->Version() < 14u)
+	if (!s_rendererExt || s_rendererExt->Version() < 15u)
 	{
-		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterShadows (%s) needs the native renderer's extension (version 14); off", source);
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterShadows (%s) needs the native renderer's extension (version 15); off", source);
 		return;
 	}
 	Int quality = TheGlobalData->m_remasterShadowQuality;
@@ -1545,6 +1545,35 @@ void W3DRemaster_ShadowPassBegin(bool sceneAllows, const float sunTowards[3], co
 	(void)shadowColor;
 	(void)minZ;
 	(void)maxZ;
+#endif
+}
+
+void W3DRemaster_ShadowLights(const W3DRemasterShadowLight* lights, int count)
+{
+#if RTS_REMASTER_D3D11
+	if (!s_shadowFrameArmed || !s_rendererExt || count < 0 || (count > 0 && lights == nullptr))
+		return;
+	RemasterShadowLight out[REMASTER_SHADOW_MAX_LIGHTS] = {};
+	UINT n = 0;
+	for (int i = 0; i < count && n < REMASTER_SHADOW_MAX_LIGHTS; ++i)
+	{
+		const W3DRemasterShadowLight& l = lights[i];
+		if (!(l.innerRange >= 0.0f && l.outerRange > l.innerRange && l.outerRange <= 100000.0f))
+			continue;
+		RemasterShadowLight& o = out[n++];
+		for (int k = 0; k < 3; ++k)
+		{
+			o.position[k] = l.position[k];
+			o.diffuse[k] = l.diffuse[k] > 0.0f ? (l.diffuse[k] < 8.0f ? l.diffuse[k] : 8.0f) : 0.0f;	// NaN gives 0
+			o.ambient[k] = l.ambient[k] > 0.0f ? (l.ambient[k] < 8.0f ? l.ambient[k] : 8.0f) : 0.0f;
+		}
+		o.innerRange = l.innerRange;
+		o.outerRange = l.outerRange;
+	}
+	s_rendererExt->SetShadowLights(out, n);
+#else
+	(void)lights;
+	(void)count;
 #endif
 }
 

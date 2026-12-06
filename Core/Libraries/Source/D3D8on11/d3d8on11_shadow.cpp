@@ -43,6 +43,11 @@
 // (hills, cliffs, bridges); the length scales the sun's horizontal distance about the ground under the screen's centre; the
 // physical model darkens by the light the sun no longer adds (from the frame's ambient and diffuse); SetShadowCasterMode marks
 // draws that do not cast (infantry that keep their decal) and draws that only cast (objects just off screen).
+//
+// W5/F5 chunk 5 (version 15, docs\DX11_DESIGN.md section 0.73): SetShadowLights gives the frame's dynamic point lights (fires,
+// explosions); the receivers take away only the sun's share of a pixel's light, so ground lit by a fire is not darkened. The
+// physical model darkens by one luminance in the hue of the map's shadow colour, gives the faces turned away from the sun the
+// classic volumes' darkening and darkens at least kMinPhysicalDarkening on dim maps; lit faces are never changed.
 
 #include "d3d8on11_device.h"
 #include "d3d8on11_trace.h"
@@ -88,6 +93,8 @@ const double kPcfRadiusWorld = 1.5;	///< filter 1 (pcf): the fixed radius in wor
 const double kMinRadiusTexels = 0.5;	///< the smallest filter radius in map texels (with the bilinear comparison: an anti-aliased edge about 2 texels wide)
 const double kDirectionalSunDistance = 1.0e6;	///< a sun given only by its direction (sunPosition all 0) sits this far from the origin
 const double kFitReceiverHeight = 60.0;	///< the stable fit covers receivers up to this far above the terrain under the view
+const double kMinPhysicalDarkening = 0.25;	///< W5/F5 chunk 5: the physical model darkens a fully shadowed surface by at least this
+                                         	///< luminance fraction (dim and moonlit maps, where the sun adds little), scaled by the sun's share
 const double kFitStep = 64.0;	///< the light box's size is a multiple of this (world units on the ground plane), with hysteresis
 const float kEdgeStep = 0.005f;	///< MSAA: a pixel whose sample depths differ by more than this fraction of the view distance is shaded per sample
 
@@ -116,6 +123,11 @@ struct ApplyConstants
 	float phys[4];	// W5/F5 chunk 4: xyz the terrain's shadowed / lit ratio (flat ground), w 1 = the physical model
 	float ambient[4];	// xyz the ambient light, w the darkness (physical model)
 	float diffuse[4];	// xyz the sun's diffuse light
+	float tint[4];	// W5/F5 chunk 5: xyz 1 - the map's shadow colour, w its luminance
+	float extra[4];	// W5/F5 chunk 5: x the dynamic lights' count, y the physical model's minimum darkening, z the flat ground's N.L
+	float lightA[REMASTER_SHADOW_MAX_LIGHTS][4];	// xyz position, w inner range
+	float lightB[REMASTER_SHADOW_MAX_LIGHTS][4];	// xyz diffuse, w outer range
+	float lightC[REMASTER_SHADOW_MAX_LIGHTS][4];	// xyz ambient
 };
 
 void Mul(const double a[16], const double b[16], double out[16])
@@ -528,6 +540,15 @@ BOOL NativeDevice8::SetShadowFrame(const RemasterShadowFrame* frame)
 	m_shadowCasterKey = ~0ull;
 
 	m_context->ClearDepthStencilView(m_shadowDSV, D3D11_CLEAR_DEPTH, 1.0f, 0);
+	m_shadowLightCount = 0;	// W5/F5 chunk 5: SetShadowLights gives this frame's
+	m_shadowTint[3] = 0.0f;
+	for (int c = 0; c < 3; ++c)
+	{
+		const float col = frame->shadowColor[c] < 0.0f ? 0.0f : frame->shadowColor[c] > 1.0f ? 1.0f : frame->shadowColor[c];
+		m_shadowTint[c] = 1.0f - col;
+	}
+	m_shadowTint[3] = 0.2126f * m_shadowTint[0] + 0.7152f * m_shadowTint[1] + 0.0722f * m_shadowTint[2];
+	m_shadowSinElevation = (float)(sinE > 0.0 ? sinE : 0.0);
 	m_shadowArmed = true;
 	++m_shadowFrames;
 	NotePassEvent("shadow-frame");
@@ -573,6 +594,47 @@ BOOL NativeDevice8::SetShadowCasterMode(UINT mode)
 	}
 	m_shadowCasterMode = mode;
 	ShadowCasterTargetRestore();
+	return TRUE;
+}
+
+// W5/F5 chunk 5 (version 15): the armed frame's dynamic point lights. Their light is not the sun's, so the receivers take away
+// only the sun's share of a pixel's light (shaders/shadow.hlsl DynamicLight).
+BOOL NativeDevice8::SetShadowLights(const RemasterShadowLight* lights, UINT count)
+{
+	const char* why = nullptr;
+	if (!m_shadowArmed)
+		why = "no frame is armed";
+	else if (count > REMASTER_SHADOW_MAX_LIGHTS)
+		why = "more lights than REMASTER_SHADOW_MAX_LIGHTS";
+	else if (count && !lights)
+		why = "no lights given";
+	else
+	{
+		for (UINT i = 0; i < count && !why; ++i)
+		{
+			const RemasterShadowLight& l = lights[i];
+			bool ok = l.innerRange >= 0.0f && l.outerRange > l.innerRange && l.outerRange <= 100000.0f;
+			for (int k = 0; k < 3; ++k)
+				ok = ok && l.position[k] >= -1.0e6f && l.position[k] <= 1.0e6f && l.diffuse[k] >= 0.0f && l.diffuse[k] <= 8.0f && l.ambient[k] >= 0.0f
+					&& l.ambient[k] <= 8.0f;
+			if (!ok)
+				why = "a range, position or colour out of range (or NaN)";
+		}
+	}
+	if (why)
+	{
+		++m_shadowLightsRefused;
+		LogOnce("shadow.lights", "SetShadowLights: %u light(s) refused (%s); the frame keeps the lights it had", count, why);
+		return FALSE;
+	}
+	for (UINT i = 0; i < count; ++i)
+		m_shadowLights[i] = lights[i];
+	m_shadowLightCount = count;
+	if (count)
+	{
+		++m_shadowLightFrames;
+		m_shadowLightsGiven += count;
+	}
 	return TRUE;
 }
 
@@ -1029,6 +1091,24 @@ void NativeDevice8::ShadowApply()
 		c.diffuse[k] = m_shadowDiffuse[k];
 	}
 	c.ambient[3] = m_shadowSettings.darkness;
+	// W5/F5 chunk 5: the shadow colour's hue, the minimum darkening, the dynamic lights
+	for (int k = 0; k < 4; ++k)
+		c.tint[k] = m_shadowTint[k];
+	c.extra[0] = (float)m_shadowLightCount;
+	c.extra[1] = (float)kMinPhysicalDarkening;
+	c.extra[2] = m_shadowSinElevation;
+	for (UINT i = 0; i < m_shadowLightCount; ++i)
+	{
+		const RemasterShadowLight& l = m_shadowLights[i];
+		for (int k = 0; k < 3; ++k)
+		{
+			c.lightA[i][k] = l.position[k];
+			c.lightB[i][k] = l.diffuse[k];
+			c.lightC[i][k] = l.ambient[k];
+		}
+		c.lightA[i][3] = l.innerRange;
+		c.lightB[i][3] = l.outerRange;
+	}
 	m_context->UpdateSubresource(m_shadowApplyCB, 0, nullptr, &c, 0, 0);
 
 	const bool ms = m_sampleCount > 1;
@@ -1187,13 +1267,15 @@ void NativeDevice8::LogShadowSummary()
 	snprintf(buf, sizeof(buf), "%s, map %u: %llu frames armed, %llu applied (%llu skipped), %llu refused; %llu caster draws (%llu alpha-tested, %llu trees); "
 		"left out: %llu by depth/colour state, %llu blended, %llu other vertex shaders or XYZRHW, %llu other views, %llu not triangles, %llu other targets; "
 		"%llu terrain depth copies; %llu settings refused; the light box's size changed %llu times (now %.0f units); receivers' pass GPU %.4f ms (%llu timed)%s; "
-		"chunk 4: %llu terrain-pass casters, %llu cast-only draws, %llu no-cast draws, model %s, length %g, terrain %s",
+		"chunk 4: %llu terrain-pass casters, %llu cast-only draws, %llu no-cast draws, model %s, length %g, terrain %s; chunk 5: %llu frames with "
+		"dynamic lights (%llu lights), %llu light lists refused",
 		m_shadowSettings.enabled ? "on" : "off", m_shadowMapSize, m_shadowFrames, m_shadowApplies, m_shadowApplySkipped,
 		m_shadowRefused, m_shadowCasters, m_shadowAlphaCasters, m_shadowTreeCasters, m_shadowSkipState, m_shadowSkipBlend, m_shadowSkipShader,
 		m_shadowSkipView, m_shadowSkipType, m_shadowSkipTarget, m_shadowTerrainCopies, m_shadowSettingsRefused, m_shadowFitChanges, m_shadowFitExtent,
 		m_shadowGpuSamples ? m_shadowGpuMs / (double)m_shadowGpuSamples : 0.0, m_shadowGpuSamples, m_shadowFailed ? ", its objects failed" : "",
 		m_shadowTerrainCasters, m_shadowCastOnly, m_shadowNoCast, m_shadowSettings.model ? "physical" : "classic",
-		m_shadowSettings.length > 0.0f ? (double)m_shadowSettings.length : 1.0, m_shadowSettings.terrain ? "casts" : "off");
+		m_shadowSettings.length > 0.0f ? (double)m_shadowSettings.length : 1.0, m_shadowSettings.terrain ? "casts" : "off", m_shadowLightFrames,
+		m_shadowLightsGiven, m_shadowLightsRefused);
 	Log("D3D8on11: shadow map: %s", buf);
 	TraceNote("device", "shadow", buf);
 }

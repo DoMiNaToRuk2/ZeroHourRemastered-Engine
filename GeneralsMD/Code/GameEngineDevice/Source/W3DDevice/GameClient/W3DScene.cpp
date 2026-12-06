@@ -601,12 +601,17 @@ static bool remasterShadowReachesView(const SphereClass &sphere, const CameraCla
 	const SphereClass all(Vector3(c.X + dx * len * 0.5f, c.Y + dy * len * 0.5f, (c.Z + ground) * 0.5f), r + len * 0.5f + fabsf(c.Z - ground) * 0.5f);
 	if (camera->Cull_Sphere(all))
 		return false;
+	// W5/F5 chunk 5: up to 16 spheres along the sweep, each widened by half the step between them, so together they cover the
+	// whole swept sphere (with at most 8 spheres of radius r, the long shadow of a small object could pass between them and
+	// come in late)
 	Int steps = (Int)(len / r) + 1;
-	steps = steps < 8 ? steps : 8;
+	steps = steps < 16 ? steps : 16;
+	const Real stepLen = sqrtf(len * len + (c.Z - ground) * (c.Z - ground)) / (Real)steps;
+	const Real rs = r + 0.5f * stepLen;
 	for (Int k = 1; k <= steps; ++k)
 	{
 		const Real u = (Real)k / (Real)steps;
-		const SphereClass s(Vector3(c.X + dx * len * u, c.Y + dy * len * u, c.Z + (ground - c.Z) * u), r);
+		const SphereClass s(Vector3(c.X + dx * len * u, c.Y + dy * len * u, c.Z + (ground - c.Z) * u), rs);
 		if (!camera->Cull_Sphere(s))
 			return true;
 	}
@@ -697,6 +702,43 @@ void RTS3DScene::remasterBeginShadowFrame(RenderInfoClass &rinfo)
 	W3DRemaster_ShadowPassBegin(m_customPassMode == SCENE_PASS_DEFAULT && Get_Extra_Pass_Polygon_Mode() == EXTRA_PASS_DISABLE
 		&& TheTerrainRenderObject != nullptr && !ShaderClass::Is_Backface_Culling_Inverted(), sunTowards, sunPosition, shadowColor, fitMinZ, fitMaxZ,
 		DX8Wrapper::Convert_Color(ambient, 0.0f) & 0xFFFFFFu, DX8Wrapper::Convert_Color(diffuse, 0.0f) & 0xFFFFFFu);
+	// W5/F5 chunk 5: the dynamic point lights that reach the view (fires, explosions): the shadow never takes their light away.
+	// Read only (the lights are client objects); only while the shadow map is on.
+	if (W3DRemaster_ShadowsWanted())
+	{
+		W3DRemasterShadowLight lights[16];
+		Int count = 0;
+		RefRenderObjListIterator it(&m_dynamicLightList);
+		for (it.First(); !it.Is_Done() && count < 16; it.Next())
+		{
+			W3DDynamicLight* light = (W3DDynamicLight*)it.Peek_Obj();
+			if (!light->isEnabled() || light->Get_Type() != LightClass::POINT)
+				continue;
+			double inner = 0.0, outer = 0.0;
+			light->Get_Far_Attenuation_Range(inner, outer);
+			if (inner < 0.1 || outer <= inner)
+				continue;	// as the terrain's dynamic lighting skips them
+			const Vector3 pos = light->Get_Position();
+			if (rinfo.Camera.Cull_Sphere(SphereClass(pos, (Real)outer)))
+				continue;
+			Vector3 lightDiffuse, lightAmbient;
+			light->Get_Diffuse(&lightDiffuse);
+			light->Get_Ambient(&lightAmbient);
+			W3DRemasterShadowLight& l = lights[count++];
+			l.position[0] = pos.X;
+			l.position[1] = pos.Y;
+			l.position[2] = pos.Z;
+			l.innerRange = (float)inner;
+			l.outerRange = (float)outer;
+			l.diffuse[0] = lightDiffuse.X;
+			l.diffuse[1] = lightDiffuse.Y;
+			l.diffuse[2] = lightDiffuse.Z;
+			l.ambient[0] = lightAmbient.X;
+			l.ambient[1] = lightAmbient.Y;
+			l.ambient[2] = lightAmbient.Z;
+		}
+		W3DRemaster_ShadowLights(lights, count);
+	}
 }
 
 /** W5/F5 chunk 4: collects robj (not drawn by the camera, or cut by the screen's edge when onScreen) as a shadow-map caster when

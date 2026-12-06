@@ -709,6 +709,7 @@ public:
 	Int m_remasterShadowTerrainKey;	///< Options.ini RemasterShadowTerrain = Off (default) / On: the terrain (hills, cliffs) casts shadows too
 	AsciiString m_remasterShadowTerrain;	///< -remasterShadowTerrain <on|off>: overrides RemasterShadowTerrain
 	AsciiString m_remasterShadowOffscreen;	///< -remasterShadowOffscreen <on|off>: testing aid (W5/F5), objects just off screen cast into the view (default on)
+	Int m_remasterPauseSelect;	///< -remasterPauseSelect <n>: testing aid (W5/F5 chunk 5), at the -remasterPauseAtFrame pause select up to n units on screen (0 = none)
 
 	// the trailing '\' is included!
   const AsciiString &getPath_UserData() const { return m_userDataDir; }

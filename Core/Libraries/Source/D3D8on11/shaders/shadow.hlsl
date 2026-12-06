@@ -27,6 +27,8 @@
 // position with the camera's inverse view-projection, looks it up in the map (2 x 2 hardware PCF) and multiplies the
 // world drawn so far by 1 - shade x (1 - lit x ramp(N.L)): faces turned away from the sun are shadowed, as the classic
 // volumes shadow them, apart from the terrain's (told from objects by the depth copied at the terrain pass's end).
+// W5/F5 chunk 5 (section 0.73): the frame's dynamic point lights (DynamicLight) keep their light; the physical model's hue and
+// minimum strength (Shade).
 
 cbuffer CasterConstants : register(b6)
 {
@@ -167,6 +169,11 @@ cbuffer ApplyConstants : register(b0)
 	float4 g_phys;	// W5/F5 chunk 4: xyz the terrain's shadowed / lit ratio A / (A + D sin(elevation)), w 1 = the physical model
 	float4 g_ambient;	// xyz the ambient light A, w the darkness (physical model)
 	float4 g_diffuse;	// xyz the sun's diffuse light D
+	float4 g_tint;	// W5/F5 chunk 5: xyz 1 - the map's shadow colour (the classic darkening's hue), w its luminance
+	float4 g_extra;	// W5/F5 chunk 5: x the dynamic lights' count, y the physical model's minimum darkening, z the flat ground's N.L
+	float4 g_lightA[16];	// W5/F5 chunk 5, the dynamic point lights: xyz the position, w the inner range
+	float4 g_lightB[16];	// xyz the diffuse light, w the outer range
+	float4 g_lightC[16];	// xyz the ambient light
 };
 
 Texture2D<float> g_shadowMap : register(t0);
@@ -334,6 +341,42 @@ float ShadowLit(float3 world, float3 n)
 	return lit / taps;
 }
 
+static const float3 kLuma = float3(0.2126, 0.7152, 0.0722);
+
+/// W5/F5 chunk 5: the light the frame's dynamic point lights (fires, explosions) add at world with the normal n, as the terrain's
+/// dynamic lighting adds it (HeightMapRenderObjClass::doTheDynamicLight: full within the inner range, fading to nothing at the
+/// outer one; diffuse x N.L plus ambient)
+float3 DynamicLight(float3 world, float3 n)
+{
+	float3 sum = float3(0.0, 0.0, 0.0);
+	const uint count = (uint)(g_extra.x + 0.5);
+	[loop]
+	for (uint i = 0; i < count; ++i)
+	{
+		const float3 v = g_lightA[i].xyz - world;
+		const float dist = length(v);
+		const float inner = g_lightA[i].w, outer = g_lightB[i].w;
+		if (dist >= outer)
+			continue;
+		const float f = saturate(1.0 - (dist - inner) / max(outer - inner, 1e-3));
+		const float ndl = dist > 1e-3 ? saturate(dot(v / dist, n)) : 1.0;
+		sum += f * (g_lightB[i].xyz * ndl + g_lightC[i].xyz);
+	}
+	return sum;
+}
+
+/// W5/F5 chunk 5: a multiplier of luminance L in the hue of the map's classic shadow colour C (as the classic volumes tint): 1 at
+/// L = 1, C itself at L = lum(C), and C's channel ratios (no stronger colour) below that; grey where C is (nearly) white
+float3 Tinted(float L)
+{
+	const float3 c = 1.0 - g_tint.xyz;
+	const float cl = 1.0 - g_tint.w;	// lum(C)
+	if (g_tint.w < 0.02 || cl < 0.02)
+		return float3(L, L, L);
+	const float w = saturate((1.0 - L) / g_tint.w);
+	return saturate(L * lerp(float3(1.0, 1.0, 1.0), c / cl, w));
+}
+
 float4 Shade(float3 world, float3 dx, float3 dy, float d, bool terrain)
 {
 	if (d >= 1.0)
@@ -348,28 +391,44 @@ float4 Shade(float3 world, float3 dx, float3 dy, float d, bool terrain)
 	const float ramp = saturate(ndl * 5.0);
 	const float lit = (terrain || ramp > 0.0) ? ShadowLit(world, n) : 0.0;
 	const float s = terrain ? (1.0 - lit) * ramp : 1.0 - lit * ramp;
+	// W5/F5 chunk 5: the light of the frame's dynamic point lights (a fire, an explosion) is not the sun's: the shadow takes away
+	// only the sun's share of the pixel's light (the flat ground's lighting A + D sin(elevation) against that plus the lights')
+	const float3 dyn = g_extra.x > 0.5 ? DynamicLight(world, n) : float3(0.0, 0.0, 0.0);
+	const float3 ground = g_ambient.xyz + g_diffuse.xyz * g_extra.z;
+	const float sunShare = g_extra.x > 0.5 ? dot(ground, kLuma) / max(dot(ground + dyn, kLuma), 1e-4) : 1.0;
 	if (g_camera.w > 0.5)
 	{
-		const float g = 1.0 - s * 0.6;
+		const float g = 1.0 - s * sunShare * 0.6;	// the debug view: the shadow's amount (chunk 5: less where dynamic lights shine)
 		return float4(g, g, g, 1.0);
 	}
 	if (g_phys.w > 0.5)
 	{
-		// W5/F5 chunk 4, the physical model: a shadowed pixel keeps the light the sun does not add, (A + D lit N.L) / (A + D N.L)
-		// per channel. The terrain uses the flat ground's ratio (its faces would show as facets); faces of objects turned away
-		// from the sun receive no sun light and are left as the game lit them.
-		float3 ratio;
+		// W5/F5 chunk 4, the physical model: a shadowed pixel keeps the light the sun does not add, (A + P + D lit N.L) / (A + P + D N.L)
+		// (P: the dynamic lights). Chunk 5: as one luminance in the hue of the map's classic shadow colour (a per-channel ratio
+		// tinted the shade green or grey where the map's art has it lavender), at least g_extra.y darker on a dim map (scaled by the
+		// sun's share), and on the faces of objects turned away from the sun the classic volumes' darkening, as the original game
+		// shadows them (the shadow side of a building keeps its look); lit faces are never changed. The terrain uses the flat
+		// ground's ratio (its faces would show as facets).
+		const float minDark = g_extra.y * sunShare;
+		float L;
 		if (terrain)
-			ratio = 1.0 - s * (1.0 - g_phys.xyz);
+		{
+			const float full = dot(ground + dyn, kLuma);
+			const float dark = max(1.0 - dot(g_ambient.xyz + dyn, kLuma) / max(full, 1e-4), minDark);
+			L = 1.0 - s * dark;
+		}
 		else
 		{
 			const float l = saturate(ndl);
-			const float3 full = g_ambient.xyz + g_diffuse.xyz * l;
-			ratio = (g_ambient.xyz + g_diffuse.xyz * (lit * l)) / max(full, 1e-4);
+			const float3 full = g_ambient.xyz + dyn + g_diffuse.xyz * l;
+			const float fullL = max(dot(full, kLuma), 1e-4);
+			const float front = max(1.0 - dot(g_ambient.xyz + dyn + g_diffuse.xyz * (lit * l), kLuma) / fullL, minDark * (1.0 - lit));
+			const float back = max(g_tint.w * sunShare, minDark);	// the classic darkening (darkness 1; the strength is applied below)
+			L = 1.0 - lerp(back, front, saturate(ndl * 10.0));
 		}
-		return float4(saturate(1.0 - g_ambient.w * (1.0 - ratio)), 1.0);
+		return float4(saturate(1.0 - g_ambient.w * (1.0 - Tinted(L))), 1.0);
 	}
-	return float4(1.0 - s * g_shade.xyz, 1.0);
+	return float4(1.0 - s * sunShare * g_shade.xyz, 1.0);
 }
 
 // The surface's slope from the neighbours on the side whose depth is closer to this pixel's, so a pixel on a silhouette

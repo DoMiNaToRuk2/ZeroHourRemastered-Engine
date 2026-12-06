@@ -224,6 +224,7 @@ public:
 	BOOL STDMETHODCALLTYPE SetShadowFrame(const RemasterShadowFrame* frame) override;
 	// W5/F5 chunk 4: IRemasterD3D11Ext version 14 (d3d8on11_shadow.cpp)
 	BOOL STDMETHODCALLTYPE SetShadowCasterMode(UINT mode) override;
+	BOOL STDMETHODCALLTYPE SetShadowLights(const RemasterShadowLight* lights, UINT count) override;	// version 15
 	// SelfTestAccess (W2)
 	bool ReadSceneDepth(std::vector<float>& linear, UINT& width, UINT& height, std::string& error) override;
 	// SelfTestAccess (W3c, G53; d3d8on11_pixelhistory.cpp)
@@ -1146,6 +1147,12 @@ private:
 			ShadowCasterAfterDraw(type, indexed, count, start, baseVertex);
 		return true;
 	}
+	// W5/F5 chunk 5 (docs\DX11_DESIGN.md section 0.73; after the last member of chunk 4): the frame's dynamic point lights
+	RemasterShadowLight m_shadowLights[REMASTER_SHADOW_MAX_LIGHTS] = {};	///< SetShadowLights; cleared by SetShadowFrame
+	UINT m_shadowLightCount = 0;
+	unsigned long long m_shadowLightFrames = 0, m_shadowLightsGiven = 0, m_shadowLightsRefused = 0;	///< summary line
+	float m_shadowTint[4] = {};	///< 1 - the frame's shadow colour (xyz), its luminance (w): the physical model's hue
+	float m_shadowSinElevation = 0.0f;	///< the flat ground's N.L (the sun's elevation over the ground under the screen's centre)
 };
 
 } // namespace d3d8on11
