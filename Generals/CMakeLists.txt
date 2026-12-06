@@ -13,30 +13,15 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
 # Add main build targets
 add_subdirectory(Code)
 
-# If we are building on windows for windows, try and get the game install path from the registry.
-if("${CMAKE_HOST_SYSTEM}" MATCHES "Windows" AND "${CMAKE_SYSTEM}" MATCHES "Windows")
-    include(${CMAKE_SOURCE_DIR}/cmake/registry.cmake)
-
-    # Check the EA App/CD registry path
-    fetch_registry_value(
-        "HKEY_LOCAL_MACHINE/SOFTWARE/Electronic Arts/EA Games/Generals"
-        "InstallPath"
-        RTS_INSTALL_PREFIX_GENERALS
-        "Generals install path from registry")
-
-    # Check the "First Decade" registry path
-    fetch_registry_value(
-        "HKEY_LOCAL_MACHINE/SOFTWARE/Electronic Arts/EA Games/Command and Conquer The First Decade"
-        "gr_folder"
-        RTS_INSTALL_PREFIX_GENERALS
-        "Generals install path from registry")
-
-    # Check the Steam registry path
-    fetch_registry_value(
-        "HKEY_LOCAL_MACHINE/SOFTWARE/Electronic Arts/EA Games/Generals"
-        "installPath"
-        RTS_INSTALL_PREFIX_GENERALS
-        "Generals install path from registry")
+# 0 Hour Remastered: never install into the retail/Steam Generals folder (see GeneralsMD/CMakeLists.txt).
+if(RTS_INSTALL_PREFIX_GENERALS)
+    get_filename_component(_rts_g_prefix "${RTS_INSTALL_PREFIX_GENERALS}" ABSOLUTE)
+    cmake_path(IS_PREFIX CMAKE_SOURCE_DIR "${_rts_g_prefix}" NORMALIZE _rts_g_prefix_inside)
+    if(NOT _rts_g_prefix_inside)
+        message(WARNING "RTS_INSTALL_PREFIX_GENERALS (${RTS_INSTALL_PREFIX_GENERALS}) is outside the source tree; install rules disabled to protect the retail Generals install.")
+        unset(RTS_INSTALL_PREFIX_GENERALS)
+        unset(RTS_INSTALL_PREFIX_GENERALS CACHE)
+    endif()
 endif()
 
 if(RTS_INSTALL_PREFIX_GENERALS)
