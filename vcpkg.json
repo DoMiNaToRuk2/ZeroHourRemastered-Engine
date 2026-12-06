@@ -14,7 +14,14 @@
     },
     "dependencies": [
       "zlib",
-      "ffmpeg",
+      {
+        "name": "ffmpeg",
+        "platform": "!x64"
+      },
+      {
+        "name": "openal-soft",
+        "platform": "x64"
+      },
       "stb",
       {
         "name": "curl",

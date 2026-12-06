@@ -24,3 +24,10 @@ set(VCPKG_DISABLE_COMPILER_TRACKING ON)
 if(PORT STREQUAL "gamenetworkingsockets")
     set(VCPKG_CMAKE_CONFIGURE_OPTIONS -DProtobuf_USE_STATIC_LIBS=ON)
 endif()
+
+# 0 Hour Remastered: build deps with the same MSVC toolset as the 32-bit triplet (root tools/triplets).
+set(VCPKG_PLATFORM_TOOLSET_VERSION 14.51)
+
+# The x64 game is built Release only (an x64 Debug build stops on the frozen setFPMode, X64_PLAN.md
+# section 3), so the libraries are built once, in release, which halves the dependency build time.
+set(VCPKG_BUILD_TYPE release)

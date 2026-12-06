@@ -74,6 +74,13 @@ if(MSVC AND NOT IS_VS6_BUILD)
     )
 endif()
 
+# 0 Hour Remastered x64 (Phase 5): state the floating-point model explicitly. /fp:precise is MSVC's default,
+# so this is a guard: the logic must never be built with /fp:fast or /fp:contract (fused multiply-adds would
+# change results against the 32-bit build and Generals Online).
+if(MSVC AND NOT IS_VS6_BUILD AND CMAKE_SIZEOF_VOID_P EQUAL 8)
+    target_compile_options(core_config INTERFACE /fp:precise)
+endif()
+
 if(NOT "${RTS_BUILD_OPTION_PGO}" MATCHES "^(OFF|GENERATE|USE)$")
     message(FATAL_ERROR "RTS_BUILD_OPTION_PGO must be OFF, GENERATE, or USE")
 elseif(MSVC AND NOT "${RTS_BUILD_OPTION_PGO}" STREQUAL "OFF" AND NOT IS_VS6_BUILD)

@@ -150,7 +150,11 @@ Bool GameSpyInfo::sendChat( UnicodeString message, Bool isAction, GameWindow *pl
 		// Get the selections (is this a private message?)
 		Int maxSel = GadgetListBoxGetMaxSelectedLength(playerListbox);
 		Int *selections;
+#ifdef _WIN64
+		GadgetListBoxGetSelectedArray(playerListbox, &selections);
+#else
 		GadgetListBoxGetSelected(playerListbox, (Int *)&selections);
+#endif
 
 		if (selections[0] == -1)
 		{	// Public message

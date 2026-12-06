@@ -9,6 +9,29 @@ else()
     set_target_properties(z_generals PROPERTIES OUTPUT_NAME "GeneralsOnlineZH${RTS_BUILD_OUTPUT_SUFFIX}")
 endif()
 
+if(MSVC AND CMAKE_SIZEOF_VOID_P EQUAL 8)
+    # 0 Hour Remastered x64: there is no x64 d3d8.lib/d3dx8.lib; d3d8lib (cmake/x64-deps.cmake) carries the
+    # DX8 headers, the Windows SDK's dinput8/dxguid and our d3dx8compat, and the Miles/Bink targets are
+    # our own no-op x64 libraries (never mss32.dll/binkw32.dll).
+    target_link_libraries(z_generals PRIVATE
+        binkstub
+        comctl32
+        core_debug
+        core_profile_legacy
+        d3d8lib
+        imm32
+        milesstub
+        vfw32
+        winmm
+        z_gameengine
+        z_gameenginedevice
+        zi_always
+        zhr_x64_crt_float
+    )
+    # The no-op Miles/Bink functions are declared dllimport by their SDK headers; the linker binds those
+    # imports to the static definitions (LNK4217/LNK4286 are the notes that it did so).
+    target_link_options(z_generals PRIVATE "/IGNORE:4217,4286")
+else()
 target_link_libraries(z_generals PRIVATE
     binkstub
     comctl32
@@ -26,6 +49,7 @@ target_link_libraries(z_generals PRIVATE
     z_gameenginedevice
     zi_always
 )
+endif()
 
 # TODO Originally referred to build host and user, replace with git info perhaps?
 file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/GeneratedVersion.h
@@ -120,6 +144,8 @@ if(MSVC AND NOT IS_VS6_BUILD)
 endif()
 
 if(WIN32)
+	# The bundled discord-rpc.dll is 32-bit (and only loaded by online builds); the x64 build does not copy it.
+	if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
 	add_custom_command(TARGET z_generals POST_BUILD
 		COMMAND ${CMAKE_COMMAND} -E copy_if_different
 			"${CMAKE_CURRENT_SOURCE_DIR}/../GameEngine/Source/GameNetwork/GeneralsOnline/Vendor/DiscordRPC/discord-rpc.dll"
@@ -128,6 +154,7 @@ if(WIN32)
 			"${CMAKE_CURRENT_SOURCE_DIR}/../GameEngine/Source/GameNetwork/GeneralsOnline/Vendor/DiscordRPC/LICENSE.txt"
 			"$<TARGET_FILE_DIR:z_generals>/discord-rpc-LICENSE.txt"
 	)
+	endif()
 
 	if(EXISTS "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/tools/sentry-native/crashpad_handler.exe")
 		# sentry's crashpad backend is an out-of-process watcher: it needs its

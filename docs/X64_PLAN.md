@@ -87,6 +87,70 @@ Acceptance:
 - `check-frozen.ps1` passes (apart from the approved wwmath patch, if applied).
 - The x86 objects of every touched TU still compare identical (`coffcmp.py`).
 
+#### Chunk 1 progress (2026-12-06 night run): the x64 exe compiles and links
+
+Done (branch x64, on top of remaster 9c68687ef):
+- `build/win64-vcpkg/GeneralsMD/Release/0HourRemastered64.exe` links with 0 errors (x64, about 18.6 MB).
+  It has **not been run yet** (the "starts, menu, skirmish" part of the acceptance is still open).
+- `dumpbin /imports`: no `mss32`, `binkw32` or `d3d8.dll`. The only float maths imports are `roundf` and
+  `lroundf` (exact functions). The other float maths goes through the double functions plus
+  `_set_FMA3_enable`.
+- Shared files changed for x64 (`GadgetListBox.cpp/.h`, `GameSpy/Chat.cpp`, `VCRuntimeCheck.cpp`, and the
+  `GadgetListBox.h` users, sampled by `ControlBar.cpp`): x86 Release objects compiled from the old and new
+  trees are identical (`coff_cmp.py`). For `VCRuntimeCheck.cpp` the only difference was the
+  anonymous-namespace hash, which comes from the file path; the new file compiled at the old path gives
+  an identical object. `GameSpyChat.cpp` is not in the x86 build. `check-frozen.ps1 -RepoPath go-x64`
+  fails only on the approved `wwmath.h`.
+- vcpkg: `ffmpeg` is `"platform": "!x64"` and `openal-soft` is `"platform": "x64"`, so the x86 plan is
+  unchanged. The x64 triplet is release-only (`VCPKG_BUILD_TYPE release`, toolset 14.51), so there is
+  no x64 Debug build yet. x64 libraries live in `go-x64/build/win64-vcpkg/vcpkg_installed`
+  (buildtrees in `%LOCALAPPDATA%\vcpkg\bt64`). FFmpeg is OFF on x64 (`-DRTS_BUILD_OPTION_FFMPEG=OFF`),
+  so there are no movies until chunk 4.
+- `cmake/x64-deps.cmake`: DX8, Miles and Bink SDK **headers only** (FetchContent with a
+  `SOURCE_SUBDIR` that does not exist, so the stub CMake files never run), `d3d8lib` = headers +
+  `d3dx8compat` + `dinput8`, `dxguid`, `legacy_stdio_definitions`.
+- Miles and Bink on x64: our own no-op libraries `zhr_miles_null` (99 `AIL_*` functions) and
+  `zhr_bink_null` in `Core/Libraries/Source/X64Compat`. `AIL_quick_startup` fails, so the game turns
+  sound off the same way it does on a PC with no sound device; `BinkOpen` returns null, so no movies.
+  The SDK headers declare the functions `dllimport`; the exe links with `/IGNORE:4217,4286`.
+- `d3dx8compat` (own code): matrix and vector maths, texture create/load/filter, cube and volume
+  textures, `D3DXCreateTextureFromFileExA` (DDS and TGA), `GetFVFVertexSize`, `GetErrorStringA`, and
+  `D3DXAssembleShader` as a table of the tokens the 32-bit D3DX made for the 4 constant shaders
+  (matched after removing comments and extra spaces; anything else returns `D3DERR_INVALIDCALL`).
+  Summation orders measured against the x86 `d3dx8.lib`: `D3DXVec4Transform` and `D3DXVec3Transform`
+  add in pairs, `(a+b)+(c+d)` (0 differences in 9 million cases; this matters for logic because
+  Bezier projectiles use it), `D3DXMatrixMultiply` adds left to right.
+- CRT float redirect: `CrtFloatX64.cpp` (OBJECT library, linked only into the x64 exe) defines
+  `sinf`, `cosf`, ... and their `__imp_` pointers as `(float)f((double)x)` and turns FMA3 off in
+  `#pragma init_seg(lib)`. `/fp:precise` is set for x64 in `cmake/config-build.cmake`.
+- `GadgetListBoxGetSelected` (about 40 callers): on x64 the `GLM_GET_SELECTION` message for a
+  multi-select list box wrote an 8-byte pointer into a 4-byte `Int`. Now, on x64 only, it writes the
+  same 4-byte value x86 writes unless the caller asks for the array through the new
+  `GadgetListBoxGetSelectedArray` (used by the two callers that want `Int*`: `GameSpy/Chat.cpp` and
+  `GameSpyChat.cpp`). All other callers pass `&Int`; the combo box list is never multi-select.
+- Other items: `VCRuntimeCheck.cpp` x64 redist link and text; the 32-bit `discord-rpc.dll` copy is
+  skipped on x64.
+
+Build commands used (the root `tools/build-go-x64.bat` is still to be added by the run that owns the
+root repo):
+```
+vcvarsall.bat x64 -vcvars_ver=14.52
+cd /d <go-x64 long path>        (the long path; CMake's gitinfo step breaks with the 8.3 path)
+cmake --preset win64-vcpkg "-DVCPKG_INSTALLED_DIR=<go-x64 8.3 path>\build\win64-vcpkg\vcpkg_installed" -DRTS_BUILD_OPTION_FFMPEG=OFF
+cmake --build build\win64-vcpkg --config Release --target z_generals -j 12
+```
+CMake warns that the install prefix is outside the source tree (8.3 path against long path), so
+install rules are off; that is harmless for now.
+
+Not done yet (later chunks):
+- Run the exe (main menu, skirmish, clean exit) - next step of chunk 1.
+- About 5,000 compiler warnings are not reviewed yet. Most are C4267 (size_t to int); the 108 C4311/C4302
+  and 62 C4312 pointer-truncation warnings must be checked before the determinism work (chunk 2).
+- `D3DXMatrixInverse` and the texture box/triangle filters are not yet proven bit-identical with the
+  32-bit D3DX (chunk 5 picture checks).
+- Audio file lengths with the null Miles (`getFileLengthMS`): must stay 0 ms as with sound off in
+  Generals Online; check in chunk 2/3.
+
 ### Chunk 2: logic determinism proof against the 32-bit build (about 32 h, range 25-40)
 
 Work:

@@ -44,7 +44,12 @@ namespace
 	};
 
 	// Latest supported v14 redistributable, covers every 14.x toolset including VS2026
+#ifdef _WIN64
+	// 0 Hour Remastered x64: the 64-bit game needs the x64 redistributable.
+	const wchar_t kRedistUrl[] = L"https://aka.ms/vc14/vc_redist.x64.exe";
+#else
 	const wchar_t kRedistUrl[] = L"https://aka.ms/vc14/vc_redist.x86.exe";
+#endif
 	const wchar_t kTitle[] = L"Generals Online";
 	const wchar_t kAttemptedEnv[] = L"GO_VCREDIST_ATTEMPTED";
 
@@ -172,7 +177,11 @@ namespace
 		{
 			return false;
 		}
+#ifdef _WIN64
+		swprintf_s(g_installer, L"%sGeneralsOnline_vc_redist.x64.exe", szTemp);
+#else
 		swprintf_s(g_installer, L"%sGeneralsOnline_vc_redist.x86.exe", szTemp);
+#endif
 		DeleteFileW(g_installer);
 
 		return SUCCEEDED(URLDownloadToFileW(nullptr, kRedistUrl, g_installer, 0, nullptr))
@@ -280,7 +289,11 @@ namespace
 		}
 
 		swprintf_s(g_message,
+#ifdef _WIN64
+			L"Generals Online needs the Microsoft Visual C++ Redistributable (x64) %u.%u.%u or newer.\n\n"
+#else
 			L"Generals Online needs the Microsoft Visual C++ Redistributable (x86) %u.%u.%u or newer.\n\n"
+#endif
 			L"%s\n\n"
 			L"Install it now? The official installer is downloaded from Microsoft, "
 			L"and the game restarts when it's done.",

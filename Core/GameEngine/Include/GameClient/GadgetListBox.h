@@ -97,6 +97,11 @@ extern Int GadgetListBoxAddEntryImage( GameWindow *listbox, const Image *image,
 extern void GadgetListBoxSetSelected( GameWindow *listbox, Int selectIndex );
 extern void GadgetListBoxSetSelected( GameWindow *listbox, const Int *selectList, Int selectCount = 1 );
 extern void GadgetListBoxGetSelected( GameWindow *listbox, Int *selectList );
+#ifdef _WIN64
+// 0 Hour Remastered x64: GLM_GET_SELECTION's mData1 for a caller whose buffer holds an Int* (see GadgetListBox.cpp).
+enum { GLM_GET_SELECTION_ARRAY = 1 };
+extern void GadgetListBoxGetSelectedArray( GameWindow *listbox, Int **selectList );
+#endif
 extern void GadgetListBoxReset( GameWindow *listbox );
 
 // Defers per-entry height/scrollbar recompute until End. Not nestable.

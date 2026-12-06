@@ -53,6 +53,9 @@ if((WIN32 OR "${CMAKE_SYSTEM}" MATCHES "Windows") AND ${CMAKE_SIZEOF_VOID_P} EQU
     include(cmake/miles.cmake)
     include(cmake/bink.cmake)
     include(cmake/dx8.cmake)
+elseif(WIN32 AND MSVC AND ${CMAKE_SIZEOF_VOID_P} EQUAL 8)
+    # 0 Hour Remastered x64 (Phase 5): headers-only stubs plus our own x64 replacements.
+    include(cmake/x64-deps.cmake)
 endif()
 
 # Define a dummy stlport target when not on VC6.
