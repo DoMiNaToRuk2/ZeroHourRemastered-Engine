@@ -1,0 +1,279 @@
+# Phase 5: the 64-bit (x64) build, remaining work
+
+Branch `x64` of the go-src repo (worktree `go-x64`), made from go-src `6641bfde0`. This file is the plan
+for the rest of Phase 5, written at the end of the prep run of 2026-12-06. Paths are relative to this
+worktree unless they say otherwise. "Frozen" means the path is listed in the root repo's
+`tools\frozen-paths.txt`; changing it needs the user's OK first.
+
+The goal (PLAN.md, "Phase 5: x64 and media"): a 64-bit exe whose logic gives the same results as the
+32-bit build and Generals Online. That means autotest CRCs identical to the 32-bit build, GO's 32-bit
+replays with no mismatch, saves that load, pictures identical, and performance at least equal. The
+32-bit build stays the reference until x64 passes every gate.
+
+The full audit notes this plan is based on are copied into `docs/x64-audits/` (`audit_asm.md`,
+`audit_ptr.md`, `audit_build.md`, `audit_media.md`, `inventory.md`), because the scratchpad they were
+written in can be wiped by a reboot. Their harnesses and logs are still only in the scratchpad
+(`...\scratchpad\phase9\X64\`, folders `asm_audit`, `asmtest`, `crtcheck`, `archcheck`, `shimcheck`,
+`ptrfix`).
+
+---
+
+## 1. What the prep run already did
+
+No full build, no configure, no game run, nothing downloaded, nothing pushed, go-src and the root repo
+untouched.
+
+| What | Result |
+|---|---|
+| Four read-only audits: inline asm and x87, pointer size, build system, audio/video | `docs/x64-audits/`. About 620 pointer-cast and 410 size_t warnings were sorted by hand; no pointer-size problem reaches logic, the CRC, replays or packets. |
+| Is the 32-bit build already SSE2? | Yes, but not because of `cmake/config-build.cmake:57` (that line is only in the `optimized` preset). MSVC 14.52 x86 defaults to `_M_IX86_FP == 2` and `/fp:precise`; the real `.obj` files use `movss`/`mulss`. |
+| Commit `31dc0aaa3` "Phase 5 x64 prep: portable replacements for the non-frozen inline asm" | New `Core/Libraries/Source/WWVegas/WWLib/stackcapture.h`; the register-capture asm in `WWLib/Except.cpp`, `debug/debug_stack.cpp`, `StackDump.cpp` (GeneralsMD and Generals), `_ReturnAddress()` and `__debugbreak()` in `debug/debug_debug.cpp`. The x86 objects are unchanged (`.text`, relocations and symbols identical for all 5 TUs). |
+| Commit `73d4db95f` "x64 prep: pointer-size fixes in non-frozen code, x64 CMake preset" | 23 files. `WindowMsgData` is `uintptr_t` (`Core/GameEngine/Include/GameClient/GameWindow.h`), which also fixes the cast in frozen `GameLogicDispatch.cpp:247` without editing it; a real x64 crash fixed in `GadgetListBox.cpp` (GLM_GET_SELECTION); audio handles, surface-lock pointer and thread handle made pointer-sized; 16-byte memory-pool alignment on x64 (`GameMemory.cpp`); crash reporting ported to StackWalk64 and the AMD64 CONTEXT; presets `win64-vcpkg` and `win64-vcpkg-debug`; overlay triplet `triplets/x64-windows-static-md.cmake`. 26 x86 objects compared byte for byte: 0 differ. |
+| The frozen `wwmath.h` x64 replacements | Written and proven as a proposal only (section 3). Not applied. |
+| This plan | The commit that adds this file and `docs/x64-audits/`. |
+
+---
+
+## 2. Remaining work in chunks
+
+Each chunk ends with a short report. Quick chunks use reduced checks; the full gate set runs in
+chunk 6. Hours are agent run time. Compiles and test runs that need a quiet PC (speed tests, the
+exhaustive 2^32 checks) are scheduled when no other workflow is measuring.
+
+Chunks 3 and 4 do not depend on chunk 1: the audio and video replacements are built into the
+**32-bit** build first, behind a switch, so they can be compared with Miles and Bink in the same exe
+and proven not to change the CRC. That takes the media work off the x64 critical path.
+
+### Chunk 1: the x64 build compiles, links and starts (about 24 h, range 20-30)
+
+Work:
+- `cmake/x64-deps.cmake` (new): the 64-bit branch that `CMakeLists.txt:52-56` lacks. It provides the
+  DX8, Miles and Bink **headers only**, an INTERFACE `d3d8lib` target for x64 (Windows SDK `dinput8`,
+  `dxguid`, `legacy_stdio_definitions`, the new `d3dx8compat`, no `/SAFESEH:NO`), and header-only
+  `milesstub`/`binkstub` with `RTS_HAS_MILES=0` / `RTS_HAS_BINK=0`. Replace the bare
+  `d3d8`/`d3dx8`/`dxguid` names in `GeneralsMD/Code/Main/CMakeLists.txt:12-28`.
+- Never link `mss32.dll` or `binkw32.dll` on x64 (the exe would load GameData's 32-bit copies and fail
+  with 0xC000007B). Until chunks 3 and 4 land, x64 uses the silent audio device and no movies.
+- `d3dx8compat` (new static library, client and render only): the 18 D3DX functions the game uses
+  (matrix maths, `D3DXCreateTexture`, `CreateTextureFromFileExA`, `LoadSurfaceFromSurface`,
+  `FilterTexture` box and triangle filters, `GetFVFVertexSize`, `GetErrorStringA`) plus
+  `D3DXAssembleShader` for the 5 constant shaders (`W3DWater.cpp:937,950,965`,
+  `W3DProfilerFrameCapture.cpp:80`, `d3d8on11_selftest_draw.cpp:2853`) as a table of tokens assembled
+  once by the 32-bit D3DX.
+- x64 float maths: one new non-frozen x64-only `.cpp` that sends the C runtime float functions
+  (`sinf`, `cosf`, `tanf`, `asinf`, `acosf`, `atanf`, `atan2f`, `expf`, `logf`, `log10f`, `powf`, ...)
+  to `(float)f((double)x)`, which is what the x86 header does (`corecrt_math.h:787-790` in Windows
+  Kits 10.0.26100.0). The build audit proposes defining the `__imp_` pointers; if the linker will not
+  take that cleanly, use a forced-include header and check the STL overloads separately. Call
+  `_set_FMA3_enable(0)` at start-up. Add an explicit `/fp:precise` for x64 and never use `/fp:fast`,
+  `/fp:contract` or `/arch:AVX2` on game code.
+- Apply the frozen `wwmath.h` patch (section 3) **only after the user's OK**. Without it the x64 build
+  still compiles, but its `Inv_Sqrt`, `Sin`, `Cos` and `Float_To_Long` give different bits.
+- Root `tools/build-go-x64.bat` (new; needs a root-repo commit, done by whichever run owns the root
+  repo then): `vcvarsall x64 -vcvars_ver=14.52`, preset `win64-vcpkg`,
+  `VCPKG_INSTALLED_DIR=%ZHR%\installed\<name>-x64` so the x86 libraries are never deleted, buildtrees
+  `bt64`.
+- Add `openal-soft` with `"platform": "x64"` to `vcpkg.json` (first download of a new library; see
+  section 4).
+- Small items: `VCRuntimeCheck.cpp:47,175,283` x64 redist link and text; skip the 32-bit
+  `discord-rpc.dll` copy (`GeneralsMD/Code/Main/CMakeLists.txt:122-130`) when offline or 64-bit;
+  `RTS_INSTALL_PREFIX_ZEROHOUR` stays inside the build folder (already in the preset).
+
+Acceptance:
+- `cmake --workflow --preset win64-vcpkg` builds `build/win64-vcpkg/GeneralsMD/Release/0HourRemastered64.exe`
+  with 0 errors; the 32-bit build still builds and its `installed` folder is untouched.
+- `dumpbin /imports`: no `mss32`, `binkw32`, `d3d8.dll`, and no float maths imports from ucrtbase.
+- The exe starts, reaches the main menu and a skirmish on the D3D8on11 renderer, and exits cleanly.
+- `check-frozen.ps1` passes (apart from the approved wwmath patch, if applied).
+- The x86 objects of every touched TU still compare identical (`coffcmp.py`).
+
+### Chunk 2: logic determinism proof against the 32-bit build (about 32 h, range 25-40)
+
+Work:
+- Run the exhaustive versions (all 2^32 inputs, stride 1) of `wwmath_test` for all six wwmath
+  functions, and of the CRT check for every float function the logic calls, x86 against x64. About
+  a minute each on 16 threads; needs a quiet PC.
+- `sin`, `cos`, `tan` through `(float)f((double)x)` match x86 only below about 2^27 (tan below 2^31).
+  Either log the argument ranges seen in the autotest and replays and prove they stay inside that
+  range, or write the self-contained `zh_*` maths layer (no CRT, no FMA) from `audit_asm.md` and
+  route the calls to it.
+- `atan2` (63 logic call sites, for example `Locomotor.cpp:1298,1637,1770`): the x86 build uses x87
+  `fpatan` at 64-bit precision. x64 `(float)atan2(double)` matched on 4M finite pairs; prove it on
+  billions of random pairs plus atan2 inputs logged from replays, or write the fpatan model from
+  `audit_asm.md`.
+- Extend `Core/GameEngine/Source/Common/Diagnostic/SimulationMathCrc.cpp` to every maths function used
+  by frozen logic, and compare its output on x86 and x64.
+- A 32-bit diagnostic tripwire: `_statusfp2` at the end of each logic frame, logging any x87 overflow,
+  underflow or invalid flag over the autotest and GO replays. 198 logic functions do x87 arithmetic on
+  x86 (float return values); they equal SSE only while no intermediate leaves float range.
+- Audio file length (this is CRC-relevant): the "speech complete" and "audio complete" script
+  conditions turn a file's length in ms into logic frames (`ScriptEngine.cpp:7362,7397` via
+  `GameAudio.cpp:948-964`). Make `getFileLengthMS` a plain file parser, write a 32-bit tool that records
+  Miles' value for every audio file once, and require a 100% match (ship the table if MP3 cannot be
+  matched by formula).
+- Exhaustive check on an Intel CPU if one is available (the fsin/fcos 66-bit-pi model is proven on
+  AMD Zen 4 only).
+
+Acceptance:
+- 0 mismatches in every exhaustive maths check, x86 against x64.
+- Autotest 10/10 on x64 with CRCs identical to the 32-bit build, frame by frame.
+- GO replays Gate A/B and the four suite replays on x64: no mismatch, identical score screens.
+- Saves: an x86 save loads on x64 and the reverse, with the logic CRC identical after the load (save
+  files are not byte-identical because `hash_map` iteration order differs; that is expected).
+- The tripwire logs no x87 exception flag over the autotest and the replays.
+
+### Chunk 3: OpenAL Soft audio (about 55 h, range 45-70)
+
+Work (design in `audit_media.md`):
+- Port `Core/GameEngineDevice/Source/MilesAudioDevice/MilesAudioManager.cpp` (71 distinct `AIL_*` calls)
+  to an `OpenALAudioManager` on a thin back end. Keep all game-side rules word for word (limits,
+  priorities, `getEffectiveVolume`, fades, `AudioFileCache`, random choices).
+- Small slot numbers instead of handles, a 5 ms service thread for end-of-sound, buffer-queue streaming,
+  own WAV and IMA ADPCM decoders, MP3 through FFmpeg or a public-domain decoder, the same pool sizes,
+  one 2D voice reserved for movie sound (as `:2958` does).
+- Build it into the 32-bit build behind a switch (`RTS_BUILD_OPTION_OPENAL`) and match Miles by
+  loopback A/B recordings: pan law, roll-off (`AL_INVERSE_DISTANCE_CLAMPED`), occlusion low-pass,
+  the centre level of 2D mono sounds, limiter against Miles' clipping, left/right (OpenAL up = 0,0,+1).
+- Load OpenAL Soft from the app's own folder, never a system `OpenAL32.dll`.
+
+Acceptance:
+- 32-bit with OpenAL switched on: autotest 10/10 and GO replays with CRCs identical to the Miles build.
+- A/B recordings within agreed level and position tolerances; EVA, speech, music next/previous, the
+  sliders and focus loss all behave as with Miles.
+- x64 plays the same sounds; the "music finished N times" condition keeps its meaning (it depends on
+  real playback time in GO too, so it cannot be made identical).
+
+### Chunk 4: FFmpeg video (about 22 h, range 18-30)
+
+Work: start from TheSuperHackers' FFmpeg player already in the tree and fix the bugs the media audit
+found:
+- movie sound never delivered (`FFmpegFile.cpp:260-261`);
+- frame count and index differ from Bink's, so load and score screens can hang (`FFmpegFile.cpp:364,372`,
+  `FFmpegVideoPlayer.cpp:529-534`);
+- looping menu videos do not loop; integer-ms timing on a wall clock that can jump (`:329,425-426`);
+- volume ignored (`FFmpegVideoPlayer.h:124`);
+- red and blue swapped on the 24-bit path (`FFmpegVideoPlayer.cpp:477`);
+- wrong seek maths and no seek callback (`FFmpegFile.cpp:81,273-279`).
+
+Decode the original `.bik` files; do not re-encode them. FFmpeg is linked as LGPL DLLs only, with no
+GPL or nonfree parts, listed in `THIRD_PARTY.md`.
+
+Acceptance:
+- Every movie plays to its last frame with sound, in sync, on 32-bit (switched on) and x64.
+- Load and score screens never hang; menu videos loop.
+- Movie frames match Bink captures within the tolerance the user agrees (section 4).
+- The CRC is unchanged with FFmpeg switched on (video cannot reach logic, but it is checked).
+
+### Chunk 5: D3D8on11 renderer, tools and packaging on x64 (about 12 h, range 8-16)
+
+Work:
+- The D3D8on11 shim already compiles for x64 with no pointer or size warnings (all 20 files). On x64 it
+  is the only renderer: Windows has no 64-bit `d3d8.dll`, so `RemasterRenderer = DX8/DGVOODOO` turns
+  into DX11 with one log line, and a missing D3D11 device gives a clear error instead of a fallback
+  (`dx8wrapper.cpp:260-299`).
+- The x64 DLLs (OpenAL Soft, FFmpeg) and their licence texts go in `GameData\x64\`, loaded through
+  `SetDefaultDllDirectories` + `AddDllDirectory` at the start of WinMain. New launcher
+  `Play Remastered (x64).bat` for `0HourRemastered64.exe`; `UserData` stays shared.
+- Root tool scripts: `-Exe` for `game-ui.ps1`, `gamma-test.ps1`, `trace-replays.ps1`; an x64 address
+  walk for `mem-high.ps1`; 64-bit PowerShell for the x64 case of `renderer-fallback-test.ps1`.
+- WorldBuilder and the MFC tools stay 32-bit.
+
+Acceptance:
+- The self-test passes on x64 as on 32-bit (MSAA 0/4/8).
+- `parity-check.ps1` and native captures: x64 identical to 32-bit at tolerance 0 with every feature off
+  and with every feature on (this is where `d3dx8compat`'s filters must match D3DX exactly).
+- The 32-bit and x64 builds sit side by side in `GameData` without DLL clashes.
+
+### Chunk 6: performance, full gates and install (about 12 h, range 10-16)
+
+Work: the M10b rule (`perf-campaign.ps1`, `perf-verdict.ps1`) x64 against 32-bit; the full gate set;
+install into `GameData` next to the 32-bit exe; update PLAN.md, `THIRD_PARTY.md` and the docs.
+
+Acceptance (PLAN.md's Phase 5 list, all of it):
+- `check-frozen.ps1` clean apart from changes the user approved.
+- Autotest 10/10 with CRCs identical to the 32-bit build; Gate A/B and the four suite replays with no
+  mismatch and identical score screens.
+- Saves load both ways; audio and video checked.
+- Pictures identical to 32-bit at tolerance 0, every feature off and on (movies under the agreed
+  exception).
+- Frame time at least equal to 32-bit (capped modes at their cap, lows not worse).
+- Memory: the x64 exe works above 4 GB (a run with a low-memory reservation above 4 GB).
+
+### Total remaining
+
+About **157 hours** (range about 125-200): 24 + 32 + 55 + 22 + 12 + 12. PLAN.md's earlier guess of
+60-90 hours did not include a full Miles port; audio alone is about a third of the total.
+
+---
+
+## 3. Frozen-path proposals (each needs the user's OK)
+
+Only one exists. It is in the scratchpad, not committed:
+`C:\Users\rich-\AppData\Local\Temp\claude\5a607069012edc82\159ad31b-5ec1-4295-bf83-981db48a18a2\scratchpad\phase9\X64\frozen-proposals\`
+
+| Proposal | Frozen file | Reason in one line |
+|---|---|---|
+| `wwmath_x64_asm.patch` (full copies of both files in `wwmath_x64\`) | `Core/Libraries/Source/WWVegas/WWMath/wwmath.h` (plus a new, non-frozen `Core/Libraries/Source/WWVegas/WWLib/x87compat.h`) | x64 cannot compile the x87 assembly in `Inv_Sqrt`, `Sin`, `Cos`, `Sqrt` and `Float_To_Long`, and the existing 64-bit fallbacks give different answers that would desync movement and weapons, so the patch replaces only those 64-bit fallbacks with code proven to give exactly the 32-bit bits; the 32-bit build is not changed. |
+
+Proof behind it: 0 mismatches against the verbatim asm on 346.7M inputs (Float_To_Long, Sqrt,
+Inv_Sqrt) and 154.8M inputs (Sin, Cos), and equal hashes over 33M inputs for the x86 asm, the x64
+replacement, and the patched header built for both. `git apply --check` passes on this branch. The
+exhaustive 2^32 run is still to do (chunk 2).
+
+Because the scratchpad can be wiped by a reboot, apply or move the patch soon after the user decides.
+If it is lost, it can be rebuilt from the design in `docs/x64-audits/audit_asm.md`.
+
+Not frozen changes, for the record: `setFPMode` in `GameLogic.cpp:201-224` needs **no** change (on x64
+`_controlfp` silently ignores the precision bits and still resets MXCSR). The `GameLogicDispatch.cpp:247`
+cast is fixed through the non-frozen `GameWindow.h` typedef. The CRT float redirect (chunk 1) goes in a
+new non-frozen file. If the user would rather fix the float CRT calls inside the frozen WWMath headers
+themselves, that would be a second proposal.
+
+---
+
+## 4. Decisions for the user
+
+1. **Apply the frozen `wwmath.h` patch** (section 3). Needed before any x64 CRC check.
+2. **Movie frames:** FFmpeg's decoding of `.bik` files cannot be bit-identical to Bink's. Accept a small
+   picture tolerance for movie frames only (every other picture stays at tolerance 0)?
+3. **New third-party libraries:** OpenAL Soft and FFmpeg (both LGPL, linked as DLLs, no GPL parts),
+   fetched through vcpkg for the x64 build, with `THIRD_PARTY.md` entries.
+4. **Reading game files for media tests:** a one-time 32-bit tool that records Miles' length for every
+   audio file in the game's `.big` files, `ffprobe` on copies of the `.bik` files, and A/B loopback
+   recordings of the 32-bit build.
+5. **Audio length with sound off:** GO returns 0 ms when audio is off. Keep that (identical to GO), or
+   always return the real length?
+6. **Compiler version:** the game is built with MSVC 14.52 (`tools\build-go.bat:17`) while its comment,
+   the vcpkg triplet and the project notes say 14.51. Plan: keep 14.52 for the game and 14.51 for the
+   libraries on both builds; correct the notes. Which is meant?
+7. **Install-prefix hazard in the 32-bit build** (exists today): the 32-bit CMake cache points
+   `RTS_INSTALL_PREFIX_ZEROHOUR` at the Steam Zero Hour folder, so an INSTALL target would copy files
+   there. The x64 preset already avoids it; set the same for `win32-vcpkg`?
+
+---
+
+## 5. Top risks
+
+1. **C runtime float maths (CRC).** x64's own `sinf`, `cosf`, `asinf`, `acosf`, `log10f`, `powf` and
+   others differ from x86 by 1 ulp on 0.01-6% of inputs. Missing a single call breaks GO replays.
+   Chunk 1 reroutes them; chunk 2 proves it exhaustively.
+2. **Large sine and cosine arguments.** Even `(float)sin((double)x)` differs from x86 on about 29% of
+   inputs above 2^27. Either the game never passes such values (to be measured) or a self-contained
+   maths layer is needed.
+3. **atan2 at x87 64-bit precision** in movement code (63 sites). Sampled data matches; the full proof is
+   still to do.
+4. **The system maths library differs by PC.** `ucrtbase.dll` is part of Windows and uses FMA3 code on
+   CPUs that have it. Both builds depend on it; `_set_FMA3_enable(0)` and, where needed, the
+   self-contained layer remove the dependency.
+5. **Audio length table (CRC).** 1 ms off on a file a script asks about can desync a replay.
+6. **x87 intermediate range.** 198 logic functions use x87 maths on x86; they equal SSE only while
+   nothing overflows or goes denormal. The tripwire checks the real data.
+7. **fsin/fcos model proven on AMD only.** Intel documents the same 66-bit pi, but it is untested here.
+8. **Pictures.** `d3dx8compat`'s texture filters must match D3DX exactly, or pictures change slightly.
+9. **Video hangs.** A wrong frame count makes load and score screens loop forever.
+10. **Sound matching.** Miles' positional sound has unknowns (pan law, centre level, roll-off, clipping);
+    differences are audible, not CRC.
+11. **Build hygiene.** A shared vcpkg `installed` folder would delete the x86 libraries; the x64 build must
+    never write into the Steam install. Both are handled by the new preset and script; keep them so.
+12. **Runtime-only checks still open.** The 16-byte memory-pool alignment and the x64 crash reporter
+    (StackWalk64 symbol setup) have only been compile-checked.
