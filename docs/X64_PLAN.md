@@ -220,11 +220,21 @@ Inv_Sqrt) and 154.8M inputs (Sin, Cos), and equal hashes over 33M inputs for the
 replacement, and the patched header built for both. `git apply --check` passes on this branch. The
 exhaustive 2^32 run is still to do (chunk 2).
 
+Review update (section 6): Float_To_Long(float), Sqrt and Inv_Sqrt are now proven over **all 2^32**
+inputs (asm against replacement on x86: 0 mismatches; x86 asm hash = x64 patched-header hash). Sin and Cos
+are still sampled, but more widely: 7 whole binades of both signs, 40M new random inputs and 55M floats
+near multiples of pi/2, all 0 mismatches and equal x86/x64 hashes. Their exhaustive run stays in chunk 2.
+
 Because the scratchpad can be wiped by a reboot, apply or move the patch soon after the user decides.
 If it is lost, it can be rebuilt from the design in `docs/x64-audits/audit_asm.md`.
 
-Not frozen changes, for the record: `setFPMode` in `GameLogic.cpp:201-224` needs **no** change (on x64
-`_controlfp` silently ignores the precision bits and still resets MXCSR). The `GameLogicDispatch.cpp:247`
+Not frozen changes, for the record: `setFPMode` in `GameLogic.cpp:201-224` needs **no** change for the
+Release build (on x64 the release CRT's `_controlfp` silently ignores the precision bits and still resets
+MXCSR). **Correction (review):** the x64 *debug* CRT (`/MDd`, the `win64-vcpkg-debug` preset) asserts on the
+same call (`ucrt\src\appcrt\tran\amd64\ieee.c(104): Assertion failed: (mask&~(_MCW_DN|_MCW_EM|_MCW_RC))==0`,
+reproduced with the exact setFPMode sequence; MXCSR still ends at 0x1F80). setFPMode runs every logic frame,
+so an x64 Debug build would stop on that assert each frame. Options: build x64 Release only, or a second
+frozen proposal that drops `_MCW_PC` from the mask when `_WIN64` is defined (no effect on x86). The `GameLogicDispatch.cpp:247`
 cast is fixed through the non-frozen `GameWindow.h` typedef. The CRT float redirect (chunk 1) goes in a
 new non-frozen file. If the user would rather fix the float CRT calls inside the frozen WWMath headers
 themselves, that would be a second proposal.
@@ -277,3 +287,65 @@ themselves, that would be a second proposal.
     never write into the Steam install. Both are handled by the new preset and script; keep them so.
 12. **Runtime-only checks still open.** The 16-byte memory-pool alignment and the x64 crash reporter
     (StackWalk64 symbol setup) have only been compile-checked.
+13. **x64 Debug build and setFPMode.** The x64 debug CRT asserts on the frozen `setFPMode` every frame
+    (section 3). Release is fine.
+14. **Multi-select list boxes on x64.** See section 6, item 4.
+
+---
+
+## 6. Independent review of the prep run (2026-12-06)
+
+A second agent re-checked branch `x64` (`6641bfde0..x64`) and the frozen proposal. Harnesses and logs:
+`...\scratchpad\phase9\X64\review\` (`rv_wwmath.cpp`, `rv_base.cpp`, `ctlfp_dbg.cpp`, `tu_build.py`,
+`coff_cmp.py`, `runall.log`, `runbase.log`). Every compile and run was at Idle priority, one compiler at a
+time, with no `-d3d11Profile` game running.
+
+1. **wwmath.h proposal, new inputs (MSVC 14.52, game flags, the real headers: unpatched `wwmath.h` on x86,
+   the patched copy on x64).** For each set, asm and replacement were compared one input at a time on x86,
+   and the x86 asm hash was compared with the x64 patched-header hash:
+   - Float_To_Long(float), Sqrt, Inv_Sqrt: **all 2^32 inputs**, 0 mismatches, equal hashes.
+   - Sin, Cos: the whole binades [0.5,1), [1,2), [2,4), [2^23,2^24), [2^27,2^28), [2^40,2^41) and
+     [2^62,2^63) with both signs (117M inputs each); 40M random bit patterns from a new seed; 55M floats
+     within 4 ulp of k*pi/2 (k up to 3M, plus sparse k up to 2^62); every float with 1 or 2 mantissa bits
+     set at every exponent; the last 2^20 floats below 2^63; k/4096 and k degrees in radians. 0 mismatches,
+     equal hashes. No input that differs was found.
+   - The x64 build ran the frozen `setFPMode` sequence (including `_MCW_PC`) with the release CRT without
+     trouble.
+2. **Logic float-to-int helpers outside wwmath.h, x86 against x64, all 2^32 inputs:** `REAL_TO_INT_FLOOR`
+   and `REAL_TO_INT_CEIL` (BaseType.h: `lroundf` plus `fast_float_floor`/`ceil`), `REAL_TO_INT`, `lroundf`
+   itself (including NaN, inf and out-of-range values) and the frozen `WWMath::Float_To_Int_Chop` and
+   `Float_To_Int_Floor`. All hashes are equal, so these need no x64 work. Add them to the
+   SimulationMathCrc extension in chunk 2 anyway, because the x64 CRT redirect in chunk 1 must not
+   change `lroundf`.
+3. **The 32-bit build is unchanged, checked independently.** The base tree (`git archive 6641bfde0`) and
+   go-x64 were compiled for x86 with go-src's own Release command line (no PCH; the PCH header was
+   force-included from the same tree). Every non-debug section, its relocations and the symbol table are
+   identical for GadgetListBox, GameMemory, GameLogicDispatch (frozen, via GameWindow.h), WWLib Except,
+   debug_stack, debug_debug, MilesAudioManager and GeneralsMD StackDump. A read of every changed line
+   found nothing that can reach a file format, a CRC input or an ordering on x86: every type swap is
+   to the same type on x86 (`uintptr_t`/`ULONG_PTR`/`DWORD_PTR` = `unsigned int`/`unsigned long`, the same
+   name mangling), and every other change is under `_WIN64`, `!_M_IX86` or `REMASTER_PORTABLE_ASM`.
+4. **New x64 hazard from the GadgetListBox fix (not on x86).** `GLM_GET_SELECTION` now writes 8 bytes for
+   a multi-select list (`GadgetListBox.cpp:1828`). Callers that pass the address of a 4-byte `Int` would
+   then have their stack overwritten on x64, if the list is multi-select. One caller looks suspicious:
+   `WOLLobbyMenu.cpp:1104-1105` passes `&selectedIndex` for `WOLCustomLobby.wnd:ListboxPlayers`, while the
+   older `GameSpy/Chat.cpp:152-153` treats the lobby player list as multi-select (it passes an `Int*`).
+   Whether the list is multi-select is set in the .wnd file in the game data, which this review did not
+   read. Chunk 1: check every `GadgetListBoxGetSelected` caller (about 40) against the list's MULTISELECT
+   flag. Where a caller passes `&Int` to a multi-select list, give it an `Int*` (the 32-bit build already
+   reads a pointer into that Int there, so it is a GO bug on x86 too, just without the overwrite).
+5. **x64 Debug: `setFPMode` asserts** (section 3). Second frozen proposal written:
+   `frozen-proposals\setfpmode_x64_debug.patch` (drops `_MCW_PC` on `_WIN64` only; `git apply --check`
+   passes). It is only needed if an x64 Debug build is wanted.
+6. **Preset against plan.** `win64-vcpkg` sets `RTS_BUILD_OPTION_FFMPEG=ON`, which builds the FFmpeg
+   video player that chunk 4 says can hang on load and score screens, while chunk 1 says "no movies"
+   until chunk 4. Chunk 1 must either use a null video player with FFMPEG OFF, or accept FFMPEG ON and
+   the known hang risk while it checks "reaches a skirmish".
+7. **Estimates.** Chunk 1 also rebuilds the whole vcpkg dependency set for x64 (GameNetworkingSockets with
+   abseil, protobuf and webrtc, curl with OpenSSL, sentry-native, FFmpeg as DLLs). That is a long
+   full-CPU job that needs a quiet PC and fetches sources the x86 build already fetched once. Allow 2-4
+   more hours there. The 157-hour total otherwise looks reasonable. Audio (chunk 3) is the biggest
+   uncertainty, as the plan says.
+8. **Doc fix.** `docs/x64-audits/audit_asm.md` section 2.1 said the AMD fsin/fcos "matched a correctly
+   rounded result". The later harness shows the 66-bit-pi model is needed on AMD too. A superseding note
+   was added there.

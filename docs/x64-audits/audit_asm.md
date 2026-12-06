@@ -76,6 +76,8 @@ Two inventory claims were re-checked. The 24 files that match `_asm`/`__asm` are
 
 The proposed frozen patch is `frozen-proposals\wwmath_x64_asm.patch` (13 insertions, 6 deletions). It changes only the non-x86 `#else` branches, so the 32-bit build compiles to the same code. It includes the new non-frozen `WWLib/x87compat.h` (draft in `asm_audit\proposed\x87compat.h`). It compiles on x86 and x64 with the 14.52 compiler (`proposed\check.bat`). `X87Compat::SinCR`/`CosCR` still have to be written (see section 4).
 
+**Superseded (review of 2026-12-06):** the Sin/Cos statements in the table above are out of date. SinCR/CosCR were written (they are in `frozen-proposals\wwmath_x64_asm.patch`), and the later harness showed that on this AMD Zen 4 PC fsin/fcos also reduce with the 66-bit pi: a true-pi (correctly rounded) model mismatches about 6.7% of a stride-31 sample (10.4M of 154.8M), while the 66-bit-pi model has 0 mismatches. The earlier "AMD matched a correctly rounded result" line was a comparison against the x86 CRT double cos, not against a true-pi reference, so it did not show that (a likely reason is that the x86 CRT itself agrees with the x87 on those inputs; not checked). The patch's model (66-bit pi, exact reduction) is the one to use.
+
 ### 2.2 Other active asm (not logic, not frozen). Plain replacements
 
 | File:line | What it does | x64 replacement |
