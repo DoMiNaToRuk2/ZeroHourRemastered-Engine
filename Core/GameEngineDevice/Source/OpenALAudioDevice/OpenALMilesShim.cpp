@@ -55,7 +55,8 @@
 // - Output: stereo, 44.1 kHz (AudioSettings.ini), HRTF off, no output limiter (Miles clips).
 // - Movies: AIL_get_DirectSound_info returns a DirectSound object of our own, so the 32-bit Bink player
 //   (BinkSoundUseDirectSound) keeps its sound; its speaker configuration also picks the provider, as with Miles.
-// - MP3 (music, most speech) is decoded with FFmpeg's libavcodec when the build has it (RTS_HAS_FFMPEG); without it,
+// - MP3 (music, most speech) is decoded with FFmpeg's libavcodec when the build has it (RTS_OPENAL_MP3, set with the OpenAL
+//   option whenever vcpkg's FFmpeg is found, or RTS_HAS_FFMPEG); without it,
 //   an MP3 stream plays silence for its Miles length, so completion timing stays the same.
 
 #include <windows.h>
@@ -78,7 +79,7 @@
 #include <AL/alext.h>
 #include <AL/efx.h>
 
-#ifdef RTS_HAS_FFMPEG
+#if defined(RTS_HAS_FFMPEG) || defined(RTS_OPENAL_MP3)
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavutil/channel_layout.h>
@@ -608,7 +609,7 @@ private:
 	size_t m_pendingPos;
 };
 
-#ifdef RTS_HAS_FFMPEG
+#if defined(RTS_HAS_FFMPEG) || defined(RTS_OPENAL_MP3)
 /// MPEG audio through libavcodec, fed from Miles' first frame (after any ID3 tag), with libavcodec's own parser.
 class Mp3StreamDecoder : public StreamDecoder
 {
@@ -851,7 +852,7 @@ static StreamDecoder *createDecoder(ShimStream *s)
 {
 	StreamDecoder *d = nullptr;
 	if (s->isMp3) {
-#ifdef RTS_HAS_FFMPEG
+#if defined(RTS_HAS_FFMPEG) || defined(RTS_OPENAL_MP3)
 		d = new Mp3StreamDecoder(s->io, s->mp3Start);
 #endif
 	} else {

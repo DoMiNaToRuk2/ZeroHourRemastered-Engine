@@ -268,7 +268,16 @@ if(RTS_BUILD_OPTION_OPENAL)
     )
     target_include_directories(corei_gameenginedevice_private INTERFACE ${OPENAL_SOFT_INCLUDE_DIR})
     target_compile_definitions(corei_gameenginedevice_public INTERFACE RTS_HAS_OPENAL)
-    if(NOT RTS_BUILD_OPTION_FFMPEG)
-        message(WARNING "RTS_BUILD_OPTION_OPENAL without RTS_BUILD_OPTION_FFMPEG: MP3 music and speech play as silence (of the right length).")
+    # MP3 music and speech are decoded with FFmpeg's libavcodec (vcpkg's ffmpeg, already a dependency of the game).
+    # RTS_OPENAL_MP3 only enables that in the audio back end; it does not switch movies to the FFmpeg video player
+    # the way RTS_BUILD_OPTION_FFMPEG does, so Bink keeps playing them.
+    find_package(FFMPEG)
+    if(FFMPEG_FOUND)
+        target_include_directories(corei_gameenginedevice_private INTERFACE ${FFMPEG_INCLUDE_DIRS})
+        target_link_directories(corei_gameenginedevice_private INTERFACE ${FFMPEG_LIBRARY_DIRS})
+        target_link_libraries(corei_gameenginedevice_private INTERFACE ${FFMPEG_LIBRARIES})
+        target_compile_definitions(corei_gameenginedevice_private INTERFACE RTS_OPENAL_MP3)
+    else()
+        message(WARNING "RTS_BUILD_OPTION_OPENAL without FFmpeg: MP3 music and speech play as silence (of the right length).")
     endif()
 endif()
