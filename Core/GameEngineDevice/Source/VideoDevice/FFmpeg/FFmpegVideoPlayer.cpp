@@ -63,6 +63,11 @@ extern "C" {
 
 #include <string.h>
 
+#if defined(RTS_FFMPEG_DELAYLOAD)
+#include <windows.h>
+#include <delayimp.h>
+#endif
+
 //----------------------------------------------------------------------------
 //         Defines
 //----------------------------------------------------------------------------
@@ -86,6 +91,33 @@ namespace
 	const double kMaxLagSeconds = 1.0;
 	// Sound that would come this late after the output ran dry is dropped so picture and sound stay together.
 	const double kAudioLateSeconds = 0.02;
+
+	// Reads the licence strings of the five FFmpeg libraries. The DLLs are delay-loaded (RTS_FFMPEG_DELAYLOAD), so
+	// these are the first FFmpeg calls and they load the DLLs; a missing DLL or a missing export (a different
+	// FFmpeg version) is caught here and means "no FFmpeg" instead of a crash. No C++ objects in this function:
+	// __try cannot be mixed with object unwinding.
+	Bool readFFmpegLicences(const char **licences)
+	{
+#if defined(RTS_FFMPEG_DELAYLOAD)
+		__try
+		{
+#endif
+			licences[0] = avutil_license();
+			licences[1] = avcodec_license();
+			licences[2] = avformat_license();
+			licences[3] = swscale_license();
+			licences[4] = swresample_license();
+			return true;
+#if defined(RTS_FFMPEG_DELAYLOAD)
+		}
+		__except (GetExceptionCode() == VcppException(ERROR_SEVERITY_ERROR, ERROR_MOD_NOT_FOUND)
+			|| GetExceptionCode() == VcppException(ERROR_SEVERITY_ERROR, ERROR_PROC_NOT_FOUND)
+			? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH)
+		{
+			return false;
+		}
+#endif
+	}
 
 	File *openMovieFile(const char *path)
 	{
@@ -322,7 +354,13 @@ Bool FFmpegVideoPlayer::librariesAreLGPL()
 	static Int s_checked = -1;
 	if (s_checked < 0)
 	{
-		const char *licenses[] = { avutil_license(), avcodec_license(), avformat_license(), swscale_license(), swresample_license() };
+		const char *licenses[5] = { nullptr, nullptr, nullptr, nullptr, nullptr };
+		if (!readFFmpegLicences(licenses))
+		{
+			DEBUG_LOG(("FFmpeg DLLs missing or from another FFmpeg version: FFmpeg video disabled"));
+			s_checked = 0;
+			return false;
+		}
 		Bool ok = true;
 		for (const char *license : licenses)
 		{
