@@ -254,5 +254,18 @@ if(RTS_BUILD_OPTION_FFMPEG)
         target_link_directories(corei_gameenginedevice_private INTERFACE ${FFMPEG_LIBRARY_DIRS})
         target_link_libraries(corei_gameenginedevice_private INTERFACE ${FFMPEG_LIBRARIES})
         target_compile_definitions(corei_gameenginedevice_public INTERFACE RTS_HAS_FFMPEG)
+
+        # 0 Hour Remastered: the FFmpeg DLLs are delay-loaded, so an exe built with this option still starts, and
+        # plays its movies through Bink, when the DLLs are missing. FFmpegVideoPlayer::librariesAreLGPL loads them
+        # (guarded) before the first other FFmpeg call; it is only reached when FFmpeg is picked.
+        rts_ffmpeg_dll_names(_rts_ffmpeg_dll_names _rts_ffmpeg_dll_paths)
+        if(MSVC AND _rts_ffmpeg_dll_names)
+            foreach(_rts_ffmpeg_dll IN LISTS _rts_ffmpeg_dll_names)
+                target_link_options(corei_gameenginedevice_private INTERFACE "/DELAYLOAD:${_rts_ffmpeg_dll}")
+            endforeach()
+            target_link_libraries(corei_gameenginedevice_private INTERFACE delayimp)
+            target_compile_definitions(corei_gameenginedevice_private INTERFACE RTS_FFMPEG_DELAYLOAD)
+        endif()
+        set(RTS_FFMPEG_DLL_PATHS "${_rts_ffmpeg_dll_paths}" CACHE INTERNAL "FFmpeg DLLs to copy next to the game exe")
     endif()
 endif()
