@@ -1814,6 +1814,20 @@ Int parseRemasterPauseSelect(char *args[], int num)
 }
 
 //=============================================================================
+// 0 Hour Remastered: testing aid (the multi-view capture runner, tools\capture-multi.ps1): -remasterCaptureList <file>. Once
+// the replay or map has loaded, the game pauses at each logic frame named in the file and saves every view listed for that
+// frame (camera, optional debug view) as a PNG, then resumes to the next frame; many pictures from one launch. Client only:
+// the logic is paused or untouched; without the switch nothing happens (W3DRemasterCaptureList.cpp).
+Int parseRemasterCaptureList(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterCaptureList = args[1];
+	}
+	return 2;
+}
+
+//=============================================================================
 // 0 Hour Remastered: testing aid (W3): -remasterExposure <f> multiplies the world's colour when a separate world target is
 // written to the back buffer (default 1). Client only.
 Int parseRemasterExposure(char *args[], int num)
@@ -2184,6 +2198,7 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterShadowTerrain", parseRemasterShadowTerrain },
 	{ "-remasterShadowOffscreen", parseRemasterShadowOffscreen },
 	{ "-remasterPauseSelect", parseRemasterPauseSelect },
+	{ "-remasterCaptureList", parseRemasterCaptureList },
 	{ "-showLowFPS", parseRemasterShowLowFPS },
 	{ "-remasterVSync", parseRemasterVSync },
 

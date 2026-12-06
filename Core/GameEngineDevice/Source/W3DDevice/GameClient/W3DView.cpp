@@ -3883,3 +3883,143 @@ void W3DView::updateTerrain()
 		it = nullptr;
 	}
 }
+
+//-------------------------------------------------------------------------------------------------
+// 0 Hour Remastered testing aid (-remasterCaptureList, W3DRemasterCaptureList.cpp): the camera's whole state. The list pauses
+// the game once per frame and shows several views of it; before each view after the first, and before the game resumes, the
+// camera is put back to the state it had when the game paused, so every view starts from the same camera state as a launch
+// of its own (the zoom and pivot settle from there exactly as they would). Reads and writes the camera only; without the
+// switch it is never called.
+//-------------------------------------------------------------------------------------------------
+void W3DView::remasterSaveCamera(RemasterCameraSnapshot& s) const
+{
+	s.valid = TRUE;
+	s.userControlLockedUntilFrame = m_userControlLockedUntilFrame;
+	s.isUserControlled = m_isUserControlled;
+	s.pos = m_pos;
+	s.angle = m_angle;
+	s.pitch = m_pitch;
+	s.maxHeightAboveGround = m_maxHeightAboveGround;
+	s.minHeightAboveGround = m_minHeightAboveGround;
+	s.zoom = m_zoom;
+	s.heightAboveGround = m_heightAboveGround;
+	s.zoomLimited = m_zoomLimited;
+	s.defaultAngle = m_defaultAngle;
+	s.defaultPitch = m_defaultPitch;
+	s.currentHeightAboveGround = m_currentHeightAboveGround;
+	s.terrainHeightAtPivot = m_terrainHeightAtPivot;
+	s.cameraLock = m_cameraLock;
+	s.cameraLockDrawable = m_cameraLockDrawable;
+	s.lockType = m_lockType;
+	s.lockDist = m_lockDist;
+	s.FOV = m_FOV;
+	s.mouseLocked = m_mouseLocked;
+	s.okToAdjustHeight = m_okToAdjustHeight;
+	s.snapImmediate = m_snapImmediate;
+	s.guardBandBias = m_guardBandBias;
+
+	s.shakeOffset = m_shakeOffset;
+	s.shakeAngleCos = m_shakeAngleCos;
+	s.shakeAngleSin = m_shakeAngleSin;
+	s.shakeIntensity = m_shakeIntensity;
+	s.shakerAngles = m_shakerAngles;
+	s.scriptedState = m_scriptedState;
+	s.rcInfo = m_rcInfo;
+	s.pcInfo = m_pcInfo;
+	s.zcInfo = m_zcInfo;
+	s.mcwpInfo = m_mcwpInfo;
+	s.cameraArrivedAtWaypointOnPathFlag = m_CameraArrivedAtWaypointOnPathFlag;
+	s.FXPitch = m_FXPitch;
+	s.freezeTimeForCameraMovement = m_freezeTimeForCameraMovement;
+	s.timeMultiplier = m_timeMultiplier;
+	s.lastScreenToTerrainValid = m_lastScreenToTerrainValid;
+	s.lastScreenToTerrainScreen = m_lastScreenToTerrainScreen;
+	s.lastScreenToTerrainWorld = m_lastScreenToTerrainWorld;
+	s.previousLookAtPosition = m_previousLookAtPosition;
+	s.scrollAmount = m_scrollAmount;
+	s.scrollAmountCutoffSqr = m_scrollAmountCutoffSqr;
+	s.defaultMaxHeightAboveGround = m_defaultMaxHeightAboveGround;
+#if PRESERVE_RETAIL_SCRIPTED_CAMERA
+	s.initialGroundLevel = m_initialGroundLevel;
+#endif
+	s.cameraAreaConstraints = m_cameraAreaConstraints;
+	s.cameraAreaConstraintsValid = m_cameraAreaConstraintsValid;
+	s.recalcCameraConstraintsAfterScrolling = m_recalcCameraConstraintsAfterScrolling;
+	s.recalcCamera = m_recalcCamera;
+	s.isCameraSlaved = m_isCameraSlaved;
+	s.useRealZoomCam = m_useRealZoomCam;
+
+	s.cameraTransform = m_3DCamera->Get_Transform();
+	m_3DCamera->Get_Clip_Planes(s.zNear, s.zFar);
+	m_3DCamera->Get_View_Plane(s.viewPlaneMin, s.viewPlaneMax);
+}
+
+void W3DView::remasterRestoreCamera(const RemasterCameraSnapshot& s)
+{
+	if (!s.valid)
+		return;
+	m_userControlLockedUntilFrame = s.userControlLockedUntilFrame;
+	m_isUserControlled = s.isUserControlled;
+	m_pos = s.pos;
+	m_angle = s.angle;
+	m_pitch = s.pitch;
+	m_maxHeightAboveGround = s.maxHeightAboveGround;
+	m_minHeightAboveGround = s.minHeightAboveGround;
+	m_zoom = s.zoom;
+	m_heightAboveGround = s.heightAboveGround;
+	m_zoomLimited = s.zoomLimited;
+	m_defaultAngle = s.defaultAngle;
+	m_defaultPitch = s.defaultPitch;
+	m_currentHeightAboveGround = s.currentHeightAboveGround;
+	m_terrainHeightAtPivot = s.terrainHeightAtPivot;
+	m_cameraLock = s.cameraLock;
+	m_cameraLockDrawable = s.cameraLockDrawable;
+	m_lockType = s.lockType;
+	m_lockDist = s.lockDist;
+	m_FOV = s.FOV;
+	m_mouseLocked = s.mouseLocked;
+	m_okToAdjustHeight = s.okToAdjustHeight;
+	m_snapImmediate = s.snapImmediate;
+	m_guardBandBias = s.guardBandBias;
+
+	m_shakeOffset = s.shakeOffset;
+	m_shakeAngleCos = s.shakeAngleCos;
+	m_shakeAngleSin = s.shakeAngleSin;
+	m_shakeIntensity = s.shakeIntensity;
+	m_shakerAngles = s.shakerAngles;
+	m_scriptedState = s.scriptedState;
+	m_rcInfo = s.rcInfo;
+	m_pcInfo = s.pcInfo;
+	m_zcInfo = s.zcInfo;
+	m_mcwpInfo = s.mcwpInfo;
+	m_CameraArrivedAtWaypointOnPathFlag = s.cameraArrivedAtWaypointOnPathFlag;
+	m_FXPitch = s.FXPitch;
+	m_freezeTimeForCameraMovement = s.freezeTimeForCameraMovement;
+	m_timeMultiplier = s.timeMultiplier;
+	m_lastScreenToTerrainValid = s.lastScreenToTerrainValid;
+	m_lastScreenToTerrainScreen = s.lastScreenToTerrainScreen;
+	m_lastScreenToTerrainWorld = s.lastScreenToTerrainWorld;
+	m_previousLookAtPosition = s.previousLookAtPosition;
+	m_scrollAmount = s.scrollAmount;
+	m_scrollAmountCutoffSqr = s.scrollAmountCutoffSqr;
+	m_defaultMaxHeightAboveGround = s.defaultMaxHeightAboveGround;
+#if PRESERVE_RETAIL_SCRIPTED_CAMERA
+	m_initialGroundLevel = s.initialGroundLevel;
+#endif
+	m_cameraAreaConstraints = s.cameraAreaConstraints;
+	m_cameraAreaConstraintsValid = s.cameraAreaConstraintsValid;
+	m_recalcCameraConstraintsAfterScrolling = s.recalcCameraConstraintsAfterScrolling;
+	m_recalcCamera = s.recalcCamera;
+	m_isCameraSlaved = s.isCameraSlaved;
+	m_useRealZoomCam = s.useRealZoomCam;
+
+	// The 3D camera as it was (Set_Transform alone: setCameraTransform would also move the terrain window, which the list
+	// puts back itself, W3DRemasterCaptureList.cpp).
+	m_3DCamera->Set_Transform(s.cameraTransform);
+	m_3DCamera->Set_Clip_Planes(s.zNear, s.zFar);
+	m_3DCamera->Set_View_Plane(s.viewPlaneMin, s.viewPlaneMax);
+
+	// the radar's view box follows the camera (as setCameraTransform tells it)
+	if (TheRadar)
+		TheRadar->notifyViewChanged();
+}

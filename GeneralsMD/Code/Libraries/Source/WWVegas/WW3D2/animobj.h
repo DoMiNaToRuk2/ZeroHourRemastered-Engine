@@ -120,6 +120,24 @@ public:
 	///when marked dirty.  DON'T USE THIS UNLESS YOU HAVE A GOOD REASON! -MW
 	void							Friend_Set_Hierarchy_Valid(bool onoff) const  	{ IsTreeValid = onoff; }
 
+	///0 Hour Remastered testing aid (-remasterCaptureList): a single animation's time state (frame, last sync time, ...), saved
+	///when the list pauses and put back before the game resumes, so showing a paused frame from other cameras does not change
+	///when an animation was last advanced (an object drawn only by the list's views would otherwise resume from that draw).
+	struct RemasterAnimSnapshot
+	{
+		int				MotionMode;
+		HAnimClass *	Motion;
+		float				Frame;
+		float				PrevFrame;
+		int				AnimMode;
+		int				LastSyncTime;
+		float				AnimDirection;
+		float				FrameRateMultiplier;
+		bool				TreeValid;
+	};
+	void							Remaster_Save_Anim(RemasterAnimSnapshot & s) const;
+	bool							Remaster_Restore_Anim(const RemasterAnimSnapshot & s);	///< false (nothing changed) if the animation itself changed
+
 protected:
 
 	// internally used to compute the current frame if the object is in ANIM_MODE_MANUAL

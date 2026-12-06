@@ -1689,3 +1689,41 @@ bool W3DRemaster_HasRendererExtension()
 	return false;
 #endif
 }
+
+// -remasterCaptureList (W3DRemasterCaptureList.cpp): the PNG writer of the captures above, and the debug view switched while the
+// game runs (the same values W3DRemaster_ApplyRendererTestAids sets at the device's creation). Testing aids; never called
+// without the switch.
+bool W3DRemaster_SaveBackBufferPNG(const char* pathname)
+{
+	return SaveBackBufferPNG(pathname) != FALSE;
+}
+
+int W3DRemaster_SetDebugViewByName(const char* name)
+{
+#if RTS_REMASTER_D3D11
+	UINT view = REMASTER_DEBUG_VIEW_OFF;
+	if (name != nullptr && *name != '\0' && stricmp(name, "off") != 0 && stricmp(name, "none") != 0)
+	{
+		if (stricmp(name, "depth") == 0)
+			view = REMASTER_DEBUG_VIEW_DEPTH;
+		else if (stricmp(name, "hdr") == 0)
+			view = REMASTER_DEBUG_VIEW_HDR;
+		else if (stricmp(name, "bloom") == 0)
+			view = REMASTER_DEBUG_VIEW_BLOOM;
+		else if (stricmp(name, "bloomsource") == 0)
+			view = REMASTER_DEBUG_VIEW_BLOOM_SOURCE;
+		else if (stricmp(name, "shadow") == 0)
+			view = REMASTER_DEBUG_VIEW_SHADOW;
+		else
+			return 0;
+	}
+	const UINT needed = view == REMASTER_DEBUG_VIEW_SHADOW ? 13 : view >= REMASTER_DEBUG_VIEW_BLOOM ? 10 : view == REMASTER_DEBUG_VIEW_HDR ? 3 : 2;
+	if (!s_rendererExt || s_rendererExt->Version() < needed)
+		return -1;
+	s_rendererExt->SetDebugView(view);
+	return 1;
+#else
+	(void)name;
+	return -1;
+#endif
+}

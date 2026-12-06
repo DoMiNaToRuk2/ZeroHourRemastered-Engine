@@ -1073,6 +1073,7 @@ GlobalData::GlobalData()
 	m_remasterShadowTerrain.clear();
 	m_remasterShadowOffscreen.clear();
 	m_remasterPauseSelect = 0;	// W5/F5 chunk 5
+	m_remasterCaptureList.clear();
 	m_remasterWorldTarget.clear();
 	m_remasterWorldResolve.clear();
 	m_remasterExposure = 1.0f;

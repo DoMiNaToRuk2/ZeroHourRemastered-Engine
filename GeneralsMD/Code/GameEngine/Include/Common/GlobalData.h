@@ -710,6 +710,7 @@ public:
 	AsciiString m_remasterShadowTerrain;	///< -remasterShadowTerrain <on|off>: overrides RemasterShadowTerrain
 	AsciiString m_remasterShadowOffscreen;	///< -remasterShadowOffscreen <on|off>: testing aid (W5/F5), objects just off screen cast into the view (default on)
 	Int m_remasterPauseSelect;	///< -remasterPauseSelect <n>: testing aid (W5/F5 chunk 5), at the -remasterPauseAtFrame pause select up to n units on screen (0 = none)
+	AsciiString m_remasterCaptureList;	///< -remasterCaptureList <file>: testing aid, after the replay or map has loaded, pause at each listed logic frame and capture every view listed for it into a PNG, one launch for many views (W3DRemasterCaptureList.cpp; default empty = off)
 
 	// the trailing '\' is included!
   const AsciiString &getPath_UserData() const { return m_userDataDir; }

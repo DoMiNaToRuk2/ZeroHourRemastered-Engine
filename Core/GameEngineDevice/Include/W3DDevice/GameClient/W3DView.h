@@ -254,6 +254,58 @@ public:
 
 	virtual void setGuardBandBias( const Coord2D *gb ) override { m_guardBandBias.x = gb->x; m_guardBandBias.y = gb->y; }
 
+	/// 0 Hour Remastered testing aid (-remasterCaptureList): the camera's whole state (the view's own values and the 3D camera's
+	/// transform, clip planes and view plane), saved when the list pauses and put back exactly before each further view and
+	/// before the game resumes, so a view is reached from the same camera state as in a launch of its own. Plain data only.
+	struct RemasterCameraSnapshot
+	{
+		Bool valid;
+		// View
+		UnsignedInt userControlLockedUntilFrame;
+		Bool isUserControlled;
+		Coord3D pos;
+		Real angle, pitch, maxHeightAboveGround, minHeightAboveGround, zoom, heightAboveGround;
+		Bool zoomLimited;
+		Real defaultAngle, defaultPitch, currentHeightAboveGround, terrainHeightAtPivot;
+		ObjectID cameraLock;
+		Drawable* cameraLockDrawable;
+		CameraLockType lockType;
+		Real lockDist, FOV;
+		Bool mouseLocked, okToAdjustHeight, snapImmediate;
+		Coord2D guardBandBias;
+		// W3DView
+		Coord2D shakeOffset;
+		Real shakeAngleCos, shakeAngleSin, shakeIntensity;
+		Vector3 shakerAngles;
+		ScriptedState scriptedState;
+		TRotateCameraInfo rcInfo;
+		TPitchCameraInfo pcInfo;
+		TZoomCameraInfo zcInfo;
+		TMoveAlongWaypointPathInfo mcwpInfo;
+		Bool cameraArrivedAtWaypointOnPathFlag;
+		Real FXPitch;
+		Bool freezeTimeForCameraMovement;
+		Int timeMultiplier;
+		Bool lastScreenToTerrainValid;
+		ICoord2D lastScreenToTerrainScreen;
+		Coord3D lastScreenToTerrainWorld;
+		Coord3D previousLookAtPosition;
+		Coord2D scrollAmount;
+		Real scrollAmountCutoffSqr, defaultMaxHeightAboveGround;
+#if PRESERVE_RETAIL_SCRIPTED_CAMERA
+		Real initialGroundLevel;
+#endif
+		Region2D cameraAreaConstraints;
+		Bool cameraAreaConstraintsValid, recalcCameraConstraintsAfterScrolling, recalcCamera;
+		Bool isCameraSlaved, useRealZoomCam;
+		// the 3D camera
+		Matrix3D cameraTransform;
+		Real zNear, zFar;
+		Vector2 viewPlaneMin, viewPlaneMax;
+	};
+	void remasterSaveCamera(RemasterCameraSnapshot& s) const;	///< testing aid (-remasterCaptureList): reads only
+	void remasterRestoreCamera(const RemasterCameraSnapshot& s);	///< testing aid (-remasterCaptureList): puts every saved value back
+
 private:
 
 	CameraClass *m_3DCamera;												///< camera representation for 3D scene

@@ -1126,4 +1126,48 @@ void Animatable3DObjClass::Set_HTree(HTreeClass * new_htree)
 }
 
 
+/***********************************************************************************************
+ * 0 Hour Remastered testing aid (-remasterCaptureList): a single animation's time state, saved *
+ * and put back (see animobj.h). Without the switch these are never called.                    *
+ *=============================================================================================*/
+void Animatable3DObjClass::Remaster_Save_Anim(RemasterAnimSnapshot & s) const
+{
+	s.MotionMode = CurMotionMode;
+	s.Motion = (CurMotionMode == SINGLE_ANIM) ? ModeAnim.Motion : nullptr;
+	s.Frame = ModeAnim.Frame;
+	s.PrevFrame = ModeAnim.PrevFrame;
+	s.AnimMode = ModeAnim.AnimMode;
+	s.LastSyncTime = ModeAnim.LastSyncTime;
+	s.AnimDirection = ModeAnim.animDirection;
+	s.FrameRateMultiplier = ModeAnim.frameRateMultiplier;
+	s.TreeValid = Is_Hierarchy_Valid();
+}
+
+bool Animatable3DObjClass::Remaster_Restore_Anim(const RemasterAnimSnapshot & s)
+{
+	// Only a single animation advances by itself (Single_Anim_Progress); the other modes are set by their owners.
+	if (CurMotionMode != SINGLE_ANIM || s.MotionMode != SINGLE_ANIM || ModeAnim.Motion != s.Motion || s.Motion == nullptr)
+		return false;
+
+	ModeAnim.Frame = s.Frame;
+	ModeAnim.AnimMode = s.AnimMode;
+	ModeAnim.LastSyncTime = s.LastSyncTime;
+	ModeAnim.animDirection = s.AnimDirection;
+	ModeAnim.frameRateMultiplier = s.FrameRateMultiplier;
+
+	if (s.TreeValid)
+	{
+		// The pose of the saved frame, without advancing it (manual mode for this one update) and without crossing a frame
+		// (PrevFrame = Frame, so no embedded sound is triggered); then the saved values back.
+		ModeAnim.AnimMode = ANIM_MODE_MANUAL;
+		ModeAnim.PrevFrame = s.Frame;
+		Update_Sub_Object_Transforms();
+		ModeAnim.AnimMode = s.AnimMode;
+		ModeAnim.Frame = s.Frame;
+	}
+	ModeAnim.PrevFrame = s.PrevFrame;
+	Set_Hierarchy_Valid(s.TreeValid);
+	return true;
+}
+
 // EOF - animobj.cpp

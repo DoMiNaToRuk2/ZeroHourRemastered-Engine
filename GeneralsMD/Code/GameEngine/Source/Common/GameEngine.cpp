@@ -1030,6 +1030,11 @@ static void remasterPauseCentre(Coord3D& centre, Real& height)
 // (render and present) and of the logic step of every frame, written next to the frame times as <log>.parts. Timing only.
 extern Bool remasterStartCampaignMission(const char* campaign, Int number);	// MainMenu.cpp (-remasterStartMission)
 
+/// 0 Hour Remastered testing aid (-remasterCaptureList): the multi-view capture's step, called once per update at the place where
+/// -remasterPauseAtFrame pauses (after the logic step), so a list's pause happens at exactly the same point. Set by the device
+/// side (W3DRemasterCaptureList.cpp) when its file is linked; null otherwise. Client only.
+void (*TheRemasterCaptureListHook)() = nullptr;
+
 static Bool s_remasterFramePartsChecked = FALSE;
 static Bool s_remasterFrameParts = FALSE;
 static LONGLONG s_remasterClientTicks = 0;
@@ -1272,6 +1277,12 @@ void GameEngine::update()
 				}
 			}
 		}
+
+		// 0 Hour Remastered testing aid (-remasterCaptureList <file>): pauses at each listed frame, moves the camera between the
+		// listed views and resumes, at the same point of the update as the -remasterPauseAtFrame pause above. Without the switch
+		// nothing happens.
+		if (TheRemasterCaptureListHook != nullptr && TheGlobalData->m_remasterCaptureList.isNotEmpty())
+			TheRemasterCaptureListHook();
 
 		// 0 Hour Remastered testing aid (-remasterStartMission <campaign>,<n>, M10c): once the main menu is up and idle (from 120
 		// updates on, tried every update), start mission n (1 = the first) of that campaign at Normal difficulty through the main menu's own path (as

@@ -85,6 +85,20 @@ public:
 
 	virtual int updateBlock(Int x0, Int y0, Int x1, Int y1, WorldHeightMap *pMap, RefRenderObjListIterator *pLightsIterator) override;
 
+	/// 0 Hour Remastered testing aid (-remasterCaptureList, W3DRemasterCaptureList.cpp): the visible terrain window (where the
+	/// drawn part of the map starts, its size, the ring offsets of the vertex buffers, the pending x scroll). Saved when the list
+	/// pauses; put back before each further view and before the game resumes, so the window moves to a view from the same state
+	/// as in a launch of its own (the window's new centre depends on the old one). The restore rebuilds every block for the
+	/// restored window at once (with the scene's lights, as updateCenter does). Without the switch it is never called.
+	struct RemasterTerrainWindow
+	{
+		Bool valid;
+		Int drawOrgX, drawOrgY, drawWidth, drawHeight, originX, originY;
+		Bool doXNextTime;
+	};
+	void remasterSaveWindow(RemasterTerrainWindow& w) const;
+	Bool remasterRestoreWindow(const RemasterTerrainWindow& w, RefRenderObjListIterator *pLightsIterator);	///< FALSE (nothing changed) when the window's size has changed since
+
 protected:
 	Int *m_extraBlendTilePositions;	///<array holding x,y tile positions of all extra blend tiles. (used for 3 textures per tile).
 	Int m_numExtraBlendTiles;		///<number of blend tiles in m_extraBlendTilePositions.
