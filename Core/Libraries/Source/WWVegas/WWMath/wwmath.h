@@ -40,6 +40,11 @@
 #include <math.h>
 #include <float.h>
 #include <assert.h>
+#if !(defined(_MSC_VER) && defined(_M_IX86))
+// 0 Hour Remastered x64: bit-exact models of the x87 code the 32-bit build runs (see WWLib/x87compat.h).
+#include <emmintrin.h>
+#include "WWLib/x87compat.h"
+#endif
 
 /*
 ** Some global constants.
@@ -328,7 +333,9 @@ WWINLINE long WWMath::Float_To_Long(float f)
 #else
 WWINLINE long WWMath::Float_To_Long(float f)
 {
-	return (long) f;
+	// fistp rounds with the current rounding mode (round-to-nearest-even after setFPMode); cvtss2si uses
+	// MXCSR.RC, which setFPMode sets the same way. (long)f would truncate instead.
+	return _mm_cvtss_si32(_mm_set_ss(f));
 }
 #endif
 
@@ -342,7 +349,7 @@ WWINLINE long WWMath::Float_To_Long(double f)
 	}
 	return retval;
 #else
-	return (long) f;
+	return _mm_cvtsd_si32(_mm_set_sd(f));
 #endif
 }
 
@@ -364,7 +371,7 @@ WWINLINE float WWMath::Cos(float val)
 #else
 WWINLINE float WWMath::Cos(float val)
 {
-	return cosf(val);
+	return X87Compat::Fcos(val);	// fcos then fstp float, including the |x| >= 2^63 and inf/NaN rules
 }
 #endif
 
@@ -386,7 +393,7 @@ WWINLINE float WWMath::Sin(float val)
 #else
 WWINLINE float WWMath::Sin(float val)
 {
-	return sinf(val);
+	return X87Compat::Fsin(val);	// fsin then fstp float, including the |x| >= 2^63 and inf/NaN rules
 }
 #endif
 
@@ -576,7 +583,7 @@ WWINLINE float WWMath::Sqrt(float val)
 #else
 WWINLINE float WWMath::Sqrt(float val)
 {
-	return (float)sqrt(val);
+	return _mm_cvtss_f32(_mm_sqrt_ss(_mm_set_ss(val)));	// == fsqrt + fstp float for every input
 }
 #endif
 
@@ -664,7 +671,7 @@ WWINLINE float WWMath::Inv_Sqrt(float a)
 #else
 WWINLINE float WWMath::Inv_Sqrt(float val)
 {
-	return 1.0f / (float)sqrt(val);
+	return X87Compat::Inv_Sqrt_PC24(val);	// same integer seed and steps, x87 PC_24 rounding emulated
 }
 #endif
 

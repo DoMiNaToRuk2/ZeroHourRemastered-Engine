@@ -349,3 +349,6 @@ time, with no `-d3d11Profile` game running.
 8. **Doc fix.** `docs/x64-audits/audit_asm.md` section 2.1 said the AMD fsin/fcos "matched a correctly
    rounded result". The later harness shows the 66-bit-pi model is needed on AMD too. A superseding note
    was added there.
+
+## User approval (2026-12-06)
+The user approved the frozen-path change to Core/Libraries/Source/WWVegas/WWMath/wwmath.h (64-bit fallbacks only, bit-identical to the 32-bit x87 asm; new WWLib/x87compat.h), applied from docs/frozen-proposals/wwmath_x64_asm.patch. check-frozen on branch x64 must allow exactly this wwmath.h change. The setFPMode x64-debug patch and the other open questions are not yet approved.

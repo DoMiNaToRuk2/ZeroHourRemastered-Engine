@@ -1,0 +1,28 @@
+Proposed change to a FROZEN file: GeneralsMD/Code/GameEngine/Source/GameLogic/System/GameLogic.cpp (setFPMode)
+Status: PROPOSAL ONLY (written by the Phase 5 review). Not applied, not committed. Needs the user's OK.
+Only needed if a 64-bit DEBUG build (/MDd, preset win64-vcpkg-debug) is wanted.
+
+Why (plain English)
+  setFPMode() asks for 24-bit x87 precision with _controlfp(newVal, _MCW_PC | _MCW_RC). x64 has no x87
+  precision setting. The release C runtime quietly ignores that part, but the debug C runtime stops with
+  "ieee.c(104): Assertion failed: (mask&~(_MCW_DN|_MCW_EM|_MCW_RC))==0" (reproduced by
+  scratchpad\phase9\X64\review\ctlfp_dbg.cpp). setFPMode runs every logic frame, so an x64 debug build would
+  stop on that assert every frame. The patch drops _MCW_PC from the mask on x64 only. The 32-bit build
+  preprocesses to exactly the same code. On x64 release the resulting MXCSR is 0x1F80 either way.
+
+--- a/GeneralsMD/Code/GameEngine/Source/GameLogic/System/GameLogic.cpp	2026-12-06 19:30:16.724589800 +0000
++++ b/GeneralsMD/Code/GameEngine/Source/GameLogic/System/GameLogic.cpp	2026-12-06 19:30:16.879218500 +0000
+@@ -217,7 +217,13 @@
+ 	//newVal = (newVal & ~_MCW_RC) | (_RC_CHOP & _MCW_RC);
+ 	newVal = (newVal & ~_MCW_PC) | (_PC_24 & _MCW_PC);
+ 
++#if defined(_WIN64)
++	// 0 Hour Remastered (x64): x64 has no x87 precision control and the debug CRT asserts on _MCW_PC;
++	// the release CRT ignores it, so dropping it changes nothing but the assert.
++	_controlfp(newVal, _MCW_RC);
++#else
+ 	_controlfp(newVal, _MCW_PC | _MCW_RC);
++#endif
+ 
+ 	unsigned int cw;
+ 	_controlfp_s(&cw, _MCW_EM, _MCW_EM);
