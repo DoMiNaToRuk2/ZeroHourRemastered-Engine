@@ -20,7 +20,7 @@
 //
 // Casters: right after the game draws an opaque (or alpha-tested) mesh inside OPAQUE, the same primitives are drawn again
 // depth-only into the shadow map with the light's orthographic view-projection (vs_caster for the fixed-function input
-// layouts, vs_caster_trees for Trees.vso's, with the same sway). Alpha-tested casters keep only the texels that ok the
+// layouts, vs_caster_trees for Trees.vso's, with the same sway). Alpha-tested casters keep only the texels that pass the
 // game's alpha test (stage 0's texture).
 //
 // Receivers: at OPAQUE's end one full-screen triangle (per sample with MSAA) reads the scene depth, rebuilds the world
