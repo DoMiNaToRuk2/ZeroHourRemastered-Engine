@@ -17,9 +17,9 @@
 */
 
 // FILE: OpenALAudioManager.h //////////////////////////////////////////////////////////////////////////
-// 0 Hour Remastered (Phase 5 chunk 3): the OpenAL Soft audio back end. This is OpenALAudioManager.h (by John K.
+// 0 Hour Remastered (Phase 5 chunk 3): the OpenAL Soft audio back end. This is MilesAudioManager.h (by John K.
 // McDonald, July 2002) with the Miles API replaced by OpenALMilesShim.h, all in namespace OpenALAudio so it can sit
-// next to the Miles manager in the same build. Keep it in step with OpenALAudioManager.h.
+// next to the Miles manager in the same build. Keep it in step with MilesAudioManager.h.
 
 #pragma once
 

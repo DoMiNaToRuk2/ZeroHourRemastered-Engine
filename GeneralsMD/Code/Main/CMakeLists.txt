@@ -136,6 +136,18 @@ if(WIN32)
 			add_custom_command(TARGET z_generals POST_BUILD
 				COMMAND ${CMAKE_COMMAND} -E copy_if_different "${OPENAL_SOFT_DLL}" "$<TARGET_FILE_DIR:z_generals>/OpenAL32.dll"
 			)
+			# The LGPL text (and the MIT text of {fmt}, linked into the DLL) go next to the DLL, as THIRD_PARTY.md says.
+			set(OPENAL_SOFT_SHARE "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/share")
+			if(EXISTS "${OPENAL_SOFT_SHARE}/openal-soft/copyright")
+				add_custom_command(TARGET z_generals POST_BUILD
+					COMMAND ${CMAKE_COMMAND} -E copy_if_different "${OPENAL_SOFT_SHARE}/openal-soft/copyright" "$<TARGET_FILE_DIR:z_generals>/OpenAL32-LICENSE.txt"
+				)
+			endif()
+			if(EXISTS "${OPENAL_SOFT_SHARE}/fmt/copyright")
+				add_custom_command(TARGET z_generals POST_BUILD
+					COMMAND ${CMAKE_COMMAND} -E copy_if_different "${OPENAL_SOFT_SHARE}/fmt/copyright" "$<TARGET_FILE_DIR:z_generals>/OpenAL32-fmt-LICENSE.txt"
+				)
+			endif()
 		else()
 			message(WARNING "RTS_BUILD_OPTION_OPENAL: OpenAL32.dll not found in vcpkg's bin folder; the game will fall back to Miles.")
 		endif()

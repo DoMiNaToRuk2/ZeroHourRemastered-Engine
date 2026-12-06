@@ -70,6 +70,20 @@ The shim, call by call (details in the comments of `OpenALMilesShim.cpp`):
 9. Movie sound with the 32-bit Bink player (DirectSound object), and with the x64 FFmpeg player once chunk 4 lands.
 10. The 32-bit build with `RemasterAudio = OpenAL`: autotest 10/10 and GO replays with CRCs identical to Miles.
 11. A missing `OpenAL32.dll` falls back to Miles; sound off gives 0 ms lengths.
+12. Stress (long skirmish with many short and looping sounds, map changes, alt-tab): no crash or stuck sound.
+
+## Known risk: end callbacks run without the shim's lock (review, 2026-12-06)
+
+Miles runs an end callback while holding its own lock, so a main-thread `AIL_register_EOS_callback(nullptr)` /
+`AIL_stop_sample` / `AIL_close_stream` (in `releaseMilesHandles`) waits for a callback already running, and only
+then does the manager erase and delete the `PlayingAudio`. The shim drops its lock before calling back (to avoid
+the cache-mutex deadlock Miles' design allows), so a callback that has passed its generation check can still be
+inside `notifyOfAudioCompletion` (finding the `PlayingAudio`, or `playSample` for the next loop or portion, which
+may read a file) while the main thread stops, erases and deletes that same `PlayingAudio`. The window is small,
+but the result is not only "a new sound cut short": it can be a use-after-free (a crash) or a sound restarted on
+a handle the manager has already put back in its free pool. A fix that keeps both safety properties would make
+the main thread's callback-removing calls wait for an in-flight callback on that same handle, except when the
+main thread holds the file cache's mutex (the deadlock case); that needs the user's decision and in-game testing.
 
 ## THIRD_PARTY.md entry (to add to the root `THIRD_PARTY.md`)
 
@@ -77,8 +91,8 @@ The shim, call by call (details in the comments of `OpenALMilesShim.cpp`):
 >
 > | Code | Version | Licence | How it is used |
 > |---|---|---|---|
-> | **OpenAL Soft** by Chris Robinson and contributors (`kcat/openal-soft`) | 1.25.2 (vcpkg port `openal-soft`) | **LGPL-2.0-or-later** (GNU Library GPL 2); portions **BSD-3-Clause** (Archontis Politis, Anis A. Hireche, Christopher Robinson: spherical-harmonic code) and a modified **PFFFT** (BSD-like, Julien Pommier / UCAR) | a separate `OpenAL32.dll` next to the game, loaded at run time by full path (`LoadLibraryEx`, no import library); never linked into the exe; the user can replace it. Only with `RTS_BUILD_OPTION_OPENAL` and `RemasterAudio = OpenAL`. Licence texts: vcpkg's `share/openal-soft/copyright`, to ship next to the DLL. |
-> | **{fmt}** (Victor Zverovich and contributors), inside `OpenAL32.dll` | 12.2.1 (vcpkg port `fmt`) | **MIT** | linked into OpenAL Soft's DLL by vcpkg (`001-devendor-fmt.patch`) |
+> | **OpenAL Soft** by Chris Robinson and contributors (`kcat/openal-soft`) | 1.25.2 (vcpkg port `openal-soft`) | **LGPL-2.0-or-later** (GNU Library GPL 2); portions **BSD-3-Clause** (Archontis Politis, Anis A. Hireche, Christopher Robinson: spherical-harmonic code) and a modified **PFFFT** (BSD-like, Julien Pommier / UCAR) | a separate `OpenAL32.dll` next to the game, loaded at run time by full path (`LoadLibraryEx`, no import library); never linked into the exe; the user can replace it. Only with `RTS_BUILD_OPTION_OPENAL` and `RemasterAudio = OpenAL`. Licence texts: vcpkg's `share/openal-soft/copyright`, shipped next to the DLL as `OpenAL32-LICENSE.txt` (build copy and install step). |
+> | **{fmt}** (Victor Zverovich and contributors), inside `OpenAL32.dll` | 12.2.1 (vcpkg port `fmt`) | **MIT** | linked into OpenAL Soft's DLL by vcpkg (`001-devendor-fmt.patch`); its licence ships as `OpenAL32-fmt-LICENSE.txt` |
 >
 > Built with MSVC toolset 14.51 for this one port (the triplets pin it: OpenAL Soft 1.25.2 does not compile with
 > 14.52, `alc.cpp:1784`). MP3 decoding in the back end uses FFmpeg's libavcodec, already a GO dependency

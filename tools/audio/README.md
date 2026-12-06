@@ -28,7 +28,7 @@ archives (`bigextract.py`), and Miles is run from copies of `mss32.dll` and `MSS
   file has more than 2 channels, and the shim plays such a file as mono (its length still matches).
 - `shim_test`, x86 (with FFmpeg) and x64 (without): all checks pass; the stream API gives Miles' length for all
   8,638 game files; samples and streams end 10-50 ms after their length (5 ms service thread plus OpenAL's mixing
-  period); the MP3 loop count falls after one pass (22,297 ms for a 22,304 ms track) and the stream ends after two.
+  period); the MP3 loop count falls after one pass and the stream ends after two (last x86 run: 22,313 ms and 44,563 ms for a 22,304 ms track; an earlier run gave 22,297 ms, as the decoded audio can be a few ms shorter than Miles' length).
 
 ## Rebuilding and re-running
 

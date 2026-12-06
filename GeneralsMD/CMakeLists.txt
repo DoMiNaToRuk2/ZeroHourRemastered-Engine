@@ -55,6 +55,15 @@ if(RTS_INSTALL_PREFIX_ZEROHOUR)
         # 0 Hour Remastered (Phase 5 chunk 3): OpenAL Soft's DLL (LGPL, see THIRD_PARTY.md) with the OpenAL back end.
         if(RTS_BUILD_OPTION_OPENAL AND EXISTS "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/bin/OpenAL32.dll")
             install(FILES "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/bin/OpenAL32.dll" DESTINATION "${RTS_INSTALL_PREFIX_ZEROHOUR}")
+            # Its licence texts ship next to it: OpenAL Soft (LGPL) and {fmt} (MIT, linked into the DLL).
+            if(EXISTS "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/share/openal-soft/copyright")
+                install(FILES "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/share/openal-soft/copyright"
+                    DESTINATION "${RTS_INSTALL_PREFIX_ZEROHOUR}" RENAME OpenAL32-LICENSE.txt)
+            endif()
+            if(EXISTS "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/share/fmt/copyright")
+                install(FILES "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/share/fmt/copyright"
+                    DESTINATION "${RTS_INSTALL_PREFIX_ZEROHOUR}" RENAME OpenAL32-fmt-LICENSE.txt)
+            endif()
         endif()
     endif()
 

@@ -38,12 +38,12 @@
 /*		7/18/2002 : Initial creation                                           */
 /*---------------------------------------------------------------------------*/
 
-// 0 Hour Remastered (Phase 5 chunk 3): OpenALAudioManager.cpp is OpenALAudioManager.cpp with the Miles Sound System
+// 0 Hour Remastered (Phase 5 chunk 3): OpenALAudioManager.cpp is MilesAudioManager.cpp with the Miles Sound System
 // calls served by OpenALMilesShim (OpenAL Soft) instead of mss32.dll. The game-side logic is kept line for line, so
 // voice limits, priorities, interrupts, loops, attack/sound/decay portions, fades, speech/music handling and the
 // file cache's size accounting behave as with Miles. The only changes (each marked "0 Hour Remastered (OpenAL)"):
 // the names, the namespace, the cache keeping its decoded sounds as shim objects, 64-bit-clean casts, and the
-// back-end selection at the end. Keep it in step with OpenALAudioManager.cpp.
+// back-end selection at the end. Keep it in step with MilesAudioManager.cpp.
 
 #include <dsound.h>
 #include "Lib/BaseType.h"
