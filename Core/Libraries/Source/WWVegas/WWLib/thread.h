@@ -91,6 +91,8 @@ protected:
 
 private:
 	static void __cdecl Internal_Thread_Function(void*);
-	volatile unsigned long handle;
+	// 0 Hour Remastered (x64 prep): holds the _beginthread() result (uintptr_t, a HANDLE). Same 32-bit width as the
+	// old unsigned long on the 32-bit build; 64-bit on x64.
+	volatile uintptr_t handle;
 	int thread_priority;
 };

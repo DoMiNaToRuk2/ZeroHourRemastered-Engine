@@ -919,8 +919,13 @@ Debug& Debug::operator<<(const void *ptr)
   (*this) << "ptr:";
   if (ptr)
   {
+#if defined(_WIN64)
+    char help[17];	// 0 Hour Remastered (x64 prep): 64-bit pointer, 16 hex digits
+    (*this) << "0x" << _ui64toa((unsigned __int64)ptr,help,16);
+#else
     char help[9];
     (*this) << "0x" << _ultoa((unsigned long)ptr,help,16);
+#endif
   }
   else
     (*this) << "null";
@@ -951,8 +956,13 @@ Debug& Debug::operator<<(const MemDump &dump)
   for (unsigned i=0;i<dump.m_numItems;i+=itemPerLine,cur+=itemPerLine*dump.m_bytePerItem)
   {
     // address
+#if defined(_WIN64)
+    char buf[17];	// 0 Hour Remastered (x64 prep): 64-bit address
+    sprintf(buf,"%016I64x",dump.m_absAddr?(unsigned __int64)cur:(unsigned __int64)(cur-dump.m_startPtr));
+#else
     char buf[9];
     sprintf(buf,"%08x",dump.m_absAddr?unsigned(cur):cur-dump.m_startPtr);
+#endif
     operator<<(buf);
 
     // items

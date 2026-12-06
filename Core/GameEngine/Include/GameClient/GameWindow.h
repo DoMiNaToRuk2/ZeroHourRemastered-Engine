@@ -56,6 +56,8 @@
 #include "GameClient/WinInstanceData.h"
 #include "GameClient/Color.h"
 
+#include <type_traits>
+
 ///////////////////////////////////////////////////////////////////////////////
 // FORWARD REFERENCES /////////////////////////////////////////////////////////
 ///////////////////////////////////////////////////////////////////////////////
@@ -73,7 +75,14 @@ enum { WIN_COLOR_UNDEFINED = GAME_COLOR_UNDEFINED };
 
 // WindowMsgData --------------------------------------------------------------
 //-----------------------------------------------------------------------------
-typedef UnsignedInt WindowMsgData;
+// 0 Hour Remastered (x64 prep): window messages carry pointers (GameWindow*, UnicodeString*, Bool*, ...) in
+// WindowMsgData, so it must be pointer-sized. uintptr_t is the same type as UnsignedInt (unsigned int) on the
+// 32-bit build, so that build is unchanged; on x64 it stops the pointers being cut to 32 bits.
+typedef uintptr_t WindowMsgData;
+static_assert(sizeof(WindowMsgData) == sizeof(void*), "WindowMsgData must hold a pointer");
+#if !defined(_WIN64)
+static_assert(std::is_same<WindowMsgData, UnsignedInt>::value, "32-bit build: WindowMsgData must stay UnsignedInt");
+#endif
 
 //-----------------------------------------------------------------------------
 enum WindowMsgHandledType CPP_11(: Int) { MSG_IGNORED, MSG_HANDLED };

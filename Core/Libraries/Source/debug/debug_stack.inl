@@ -31,6 +31,39 @@ DBGHELP(SymSetOptions,
         DWORD,
         (DWORD SymOptions))
 
+#if defined(_WIN64)
+
+// 0 Hour Remastered (x64 prep): the 64-bit dbghelp entry points. DBGHELP64 entries keep the short member name
+// (gDbg._StackWalk etc.) but load the exported "...64" function.
+
+DBGHELP64(StackWalk,
+        BOOL,
+        (DWORD MachineType, HANDLE hProcess, HANDLE hThread, LPSTACKFRAME64 StackFrame,
+        PVOID ContextRecord, PREAD_PROCESS_MEMORY_ROUTINE64 ReadMemoryRoutine,
+        PFUNCTION_TABLE_ACCESS_ROUTINE64 FunctionTableAccessRoutine,
+        PGET_MODULE_BASE_ROUTINE64 GetModuleBaseRoutine,
+        PTRANSLATE_ADDRESS_ROUTINE64 TranslateAddress))
+
+DBGHELP64(SymFunctionTableAccess,
+        PVOID,
+        (HANDLE hProcess, DWORD64 AddrBase))
+
+DBGHELP64(SymGetModuleBase,
+        DWORD64,
+        (HANDLE hProcess, DWORD64 dwAddr))
+
+DBGHELP64(SymGetSymFromAddr,
+        BOOL,
+        (HANDLE hProcess, DWORD64 Address, PDWORD64 Displacement,
+        PIMAGEHLP_SYMBOL64 Symbol))
+
+DBGHELP64(SymGetLineFromAddr,
+        BOOL,
+        (HANDLE hProcess, DWORD64 dwAddr, PDWORD pdwDisplacement,
+        PIMAGEHLP_LINE64 Line))
+
+#else
+
 DBGHELP(StackWalk,
         BOOL,
         (DWORD MachineType, HANDLE hProcess, HANDLE hThread, LPSTACKFRAME StackFrame,
@@ -56,6 +89,8 @@ DBGHELP(SymGetLineFromAddr,
         BOOL,
         (HANDLE hProcess, DWORD dwAddr, PDWORD pdwDisplacement,
         PIMAGEHLP_LINE Line))
+
+#endif
 
 // keep this always as last entry
 DBGHELP(SymCleanup,

@@ -108,7 +108,7 @@ MYEIP1:
 
 //*****************************************************************************
 //*****************************************************************************
-void StackDumpFromContext(DWORD eip,DWORD esp,DWORD ebp, void (*callback)(const char*))
+void StackDumpFromContext(DWORD_PTR eip,DWORD_PTR esp,DWORD_PTR ebp, void (*callback)(const char*))
 {
 	if (callback == nullptr)
 	{
@@ -194,6 +194,13 @@ stack_frame.AddrStack.Mode = AddrModeFlat;
 stack_frame.AddrStack.Offset = myesp;
 stack_frame.AddrFrame.Mode = AddrModeFlat;
 stack_frame.AddrFrame.Offset = myebp;
+#if defined(_WIN64)
+// 0 Hour Remastered (x64 prep): StackWalk64 on x64 unwinds through a CONTEXT (passed below through
+// REMASTER_STACKWALK_CONTEXT); the program counter and stack pointer are what the unwinder needs.
+gsContext.Rip = myeip;
+gsContext.Rsp = myesp;
+gsContext.Rbp = myebp;
+#endif
 {
 /*
     if(GetThreadContext(thread, &gsContext))
@@ -214,11 +221,11 @@ stack_frame.AddrFrame.Offset = myebp;
 			unsigned int skip = skipFrames;
 			while (b_ret&&skip)
 			{
-					b_ret = DbgHelpLoader::stackWalk(      IMAGE_FILE_MACHINE_I386,
+					b_ret = DbgHelpLoader::stackWalk(      REMASTER_STACKWALK_MACHINE,
 											process,
 											thread,
 											&stack_frame,
-											nullptr, //&gsContext,
+											REMASTER_STACKWALK_CONTEXT(&gsContext), // x86: nullptr, as before
 											nullptr,
 											DbgHelpLoader::symFunctionTableAccess,
 											DbgHelpLoader::symGetModuleBase,
@@ -230,11 +237,11 @@ stack_frame.AddrFrame.Offset = myebp;
 			while(b_ret&&skip)
 			{
 
-					b_ret = DbgHelpLoader::stackWalk(      IMAGE_FILE_MACHINE_I386,
+					b_ret = DbgHelpLoader::stackWalk(      REMASTER_STACKWALK_MACHINE,
 											process,
 											thread,
 											&stack_frame,
-											nullptr, //&gsContext,
+											REMASTER_STACKWALK_CONTEXT(&gsContext), // x86: nullptr, as before
 											nullptr,
 											DbgHelpLoader::symFunctionTableAccess,
 											DbgHelpLoader::symGetModuleBase,
@@ -273,7 +280,7 @@ void GetFunctionDetails(void *pointer, char*name, char*filename, unsigned int* l
 		*address = 0xFFFFFFFF;
 	}
 
-	ULONG displacement = 0;
+	DWORD_PTR displacement = 0;	// 0 Hour Remastered (x64 prep): same type as the old ULONG on x86, DWORD64 on x64
 
     HANDLE process = ::GetCurrentProcess();
 
@@ -284,7 +291,7 @@ void GetFunctionDetails(void *pointer, char*name, char*filename, unsigned int* l
     psymbol->SizeOfStruct = sizeof(symbol_buffer);
     psymbol->MaxNameLength = 512;
 
-	if (DbgHelpLoader::symGetSymFromAddr(process, (DWORD) pointer, &displacement, psymbol))
+	if (DbgHelpLoader::symGetSymFromAddr(process, (DWORD_PTR) pointer, &displacement, psymbol))
 	{
 		if (name)
 		{
@@ -298,7 +305,12 @@ void GetFunctionDetails(void *pointer, char*name, char*filename, unsigned int* l
 		memset(&line,0,sizeof(line));
 		line.SizeOfStruct = sizeof(line);
 
+#if defined(_WIN64)
+		DWORD lineDisplacement = 0;	// SymGetLineFromAddr64 keeps a 32-bit displacement
+		if (DbgHelpLoader::symGetLineFromAddr(process, (DWORD_PTR) pointer, &lineDisplacement, &line))
+#else
 		if (DbgHelpLoader::symGetLineFromAddr(process, (DWORD) pointer, &displacement, &line))
+#endif
 		{
 			if (filename)
 			{
@@ -373,6 +385,13 @@ stack_frame.AddrStack.Mode = AddrModeFlat;
 stack_frame.AddrStack.Offset = myesp;
 stack_frame.AddrFrame.Mode = AddrModeFlat;
 stack_frame.AddrFrame.Offset = myebp;
+#if defined(_WIN64)
+// 0 Hour Remastered (x64 prep): StackWalk64 on x64 unwinds through a CONTEXT (passed below through
+// REMASTER_STACKWALK_CONTEXT); the program counter and stack pointer are what the unwinder needs.
+gsContext.Rip = myeip;
+gsContext.Rsp = myesp;
+gsContext.Rbp = myebp;
+#endif
 
 {
 /*
@@ -393,11 +412,11 @@ stack_frame.AddrFrame.Offset = myebp;
 		// Skip some?
 		while (stillgoing&&skip)
 		{
-			stillgoing = DbgHelpLoader::stackWalk(IMAGE_FILE_MACHINE_I386,
+			stillgoing = DbgHelpLoader::stackWalk(REMASTER_STACKWALK_MACHINE,
 								process,
 								thread,
 								&stack_frame,
-								nullptr,	//&gsContext,
+								REMASTER_STACKWALK_CONTEXT(&gsContext),	// x86: nullptr, as before
 								nullptr,
 								DbgHelpLoader::symFunctionTableAccess,
 								DbgHelpLoader::symGetModuleBase,
@@ -407,11 +426,11 @@ stack_frame.AddrFrame.Offset = myebp;
 
 		while(stillgoing&&count)
 		{
-			stillgoing = DbgHelpLoader::stackWalk(IMAGE_FILE_MACHINE_I386,
+			stillgoing = DbgHelpLoader::stackWalk(REMASTER_STACKWALK_MACHINE,
 								process,
 								thread,
 								&stack_frame,
-								nullptr, //&gsContext,
+								REMASTER_STACKWALK_CONTEXT(&gsContext), // x86: nullptr, as before
 								nullptr,
 								DbgHelpLoader::symFunctionTableAccess,
 								DbgHelpLoader::symGetModuleBase,
@@ -554,7 +573,7 @@ void DumpExceptionInfo( unsigned int u, EXCEPTION_POINTERS* e_info )
 	** The following are set for access violation only
 	*/
 	int access_read_write=-1;
-	unsigned long access_address = 0;
+	ULONG_PTR access_address = 0;	// 0 Hour Remastered (x64 prep): same type as the old unsigned long on x86
 	AsciiString msg;
 
 // DOUBLE_DEBUG does a DEBUG_LOG, and concats to g_LastErrorDump.  jba.
@@ -589,6 +608,16 @@ void DumpExceptionInfo( unsigned int u, EXCEPTION_POINTERS* e_info )
 	*/
 	if ( e_info->ExceptionRecord->ExceptionCode == EXCEPTION_ACCESS_VIOLATION )
 	{
+#if defined(_WIN64)
+		if ( access_read_write )
+		{
+			DOUBLE_DEBUG( ("Access address:%016I64X was written to.", (unsigned __int64)access_address));
+		}
+		else
+		{
+			DOUBLE_DEBUG( ("Access address:%016I64X was read from.", (unsigned __int64)access_address));
+		}
+#else
 		if ( access_read_write )
 		{
 			DOUBLE_DEBUG( ("Access address:%08X was written to.", access_address));
@@ -597,10 +626,11 @@ void DumpExceptionInfo( unsigned int u, EXCEPTION_POINTERS* e_info )
 		{
 			DOUBLE_DEBUG( ("Access address:%08X was read from.", access_address));
 		}
+#endif
 	}
 
 	DOUBLE_DEBUG (("\nStack Dump:"));
-	StackDumpFromContext(context->Eip, context->Esp, context->Ebp, nullptr);
+	StackDumpFromContext(REMASTER_CTX_PC(context), REMASTER_CTX_SP(context), REMASTER_CTX_FP(context), nullptr);
 
 	DOUBLE_DEBUG (("\nDetails:"));
 
@@ -609,9 +639,18 @@ void DumpExceptionInfo( unsigned int u, EXCEPTION_POINTERS* e_info )
 	/*
 	** Dump the registers.
 	*/
+#if defined(_WIN64)
+	// 0 Hour Remastered (x64 prep): the x64 register set.
+	DOUBLE_DEBUG ( ( "Rip:%016I64X\tRsp:%016I64X\tRbp:%016I64X", context->Rip, context->Rsp, context->Rbp));
+	DOUBLE_DEBUG ( ( "Rax:%016I64X\tRbx:%016I64X\tRcx:%016I64X", context->Rax, context->Rbx, context->Rcx));
+	DOUBLE_DEBUG ( ( "Rdx:%016I64X\tRsi:%016I64X\tRdi:%016I64X", context->Rdx, context->Rsi, context->Rdi));
+	DOUBLE_DEBUG ( ( "R8:%016I64X\tR9:%016I64X\tR10:%016I64X\tR11:%016I64X", context->R8, context->R9, context->R10, context->R11));
+	DOUBLE_DEBUG ( ( "R12:%016I64X\tR13:%016I64X\tR14:%016I64X\tR15:%016I64X", context->R12, context->R13, context->R14, context->R15));
+#else
 	DOUBLE_DEBUG ( ( "Eip:%08X\tEsp:%08X\tEbp:%08X", context->Eip, context->Esp, context->Ebp));
 	DOUBLE_DEBUG ( ( "Eax:%08X\tEbx:%08X\tEcx:%08X", context->Eax, context->Ebx, context->Ecx));
 	DOUBLE_DEBUG ( ( "Edx:%08X\tEsi:%08X\tEdi:%08X", context->Edx, context->Esi, context->Edi));
+#endif
 	DOUBLE_DEBUG ( ( "EFlags:%08X ", context->EFlags));
 	DOUBLE_DEBUG ( ( "CS:%04x  SS:%04x  DS:%04x  ES:%04x  FS:%04x  GS:%04x", context->SegCs, context->SegSs, context->SegDs, context->SegEs, context->SegFs, context->SegGs));
 
@@ -620,9 +659,13 @@ void DumpExceptionInfo( unsigned int u, EXCEPTION_POINTERS* e_info )
 	*/
 	char scrap[512] = {};
 	DOUBLE_DEBUG ( ("EIP bytes dump..."));
+#if defined(_WIN64)
+	snprintf (scrap, ARRAY_SIZE(scrap), "\nBytes at CS:RIP (%016I64X)  : ", context->Rip);
+#else
 	wsprintf (scrap, "\nBytes at CS:EIP (%08X)  : ", context->Eip);
+#endif
 
-	unsigned char *eip_ptr = (unsigned char *) (context->Eip);
+	unsigned char *eip_ptr = (unsigned char *) (REMASTER_CTX_PC(context));
 	char bytestr[32];
 
 	for (int c = 0 ; c < 32 ; c++)

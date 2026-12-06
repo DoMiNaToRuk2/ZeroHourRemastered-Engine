@@ -30,33 +30,48 @@
 #include "debug.h"
 #include "debug_stack.h"
 #include <windows.h>
+#if defined(_WIN64)
+#include <stdio.h>	// sprintf for the 64-bit address formats (x64 only, so the 32-bit object stays the same)
+#endif
 #include "WWLib/stringex.h"
 #include <imagehlp.h>
 #include "WWLib/stackcapture.h"	// 0 Hour Remastered (x64 prep): portable register capture
 
+#if defined(_WIN64)
+// 0 Hour Remastered (x64 prep): dbghelp.h maps StackWalk to StackWalk64 on x64, which would rename the
+// DebugStackwalk::StackWalk member defined below. The dbghelp functions are only called through gDbg here.
+#undef StackWalk
+#endif
+
 // Definitions to allow run-time linking to the dbghelp.dll functions.
 
 #define DBGHELP(name,ret,par) typedef ret (WINAPI *name##Type) par;
+#define DBGHELP64(name,ret,par) typedef ret (WINAPI *name##Type) par;
 #include "debug_stack.inl"
+#undef DBGHELP64
 #undef DBGHELP
 
 #define DBGHELP(name,ret,par) name##Type _##name;
+#define DBGHELP64(name,ret,par) name##Type _##name;
 static union
 {
   struct
   {
 #include "debug_stack.inl"
   };
-  unsigned funcPtr[1];
+  uintptr_t funcPtr[1];	// 0 Hour Remastered (x64 prep): pointer-sized slots (unsigned int on x86, as before)
 } gDbg;
+#undef DBGHELP64
 #undef DBGHELP
 
 #define DBGHELP(name,ret,par) #name,
+#define DBGHELP64(name,ret,par) #name "64",
 static char const *const DebughelpFunctionNames[] =
 {
 #include "debug_stack.inl"
 	nullptr
 };
+#undef DBGHELP64
 #undef DBGHELP
 
 // local dbghelp.dll module handle
@@ -90,11 +105,11 @@ static void InitDbghelp()
     return;
 
   // Get function addresses
-  unsigned *funcptr=gDbg.funcPtr;
+  uintptr_t *funcptr=gDbg.funcPtr;
   unsigned k=0;
   for (;DebughelpFunctionNames[k];++k,++funcptr)
   {
-    *funcptr=(unsigned)GetProcAddress(g_dbghelp,DebughelpFunctionNames[k]);
+    *funcptr=(uintptr_t)GetProcAddress(g_dbghelp,DebughelpFunctionNames[k]);
     if (!*funcptr)
       break;
   }
@@ -110,7 +125,7 @@ static void InitDbghelp()
     gDbg._SymSetOptions(gDbg._SymGetOptions()|SYMOPT_DEFERRED_LOADS|SYMOPT_LOAD_LINES);
 
     // Init module
-    gDbg._SymInitialize((HANDLE)GetCurrentProcessId(),nullptr,TRUE);
+    gDbg._SymInitialize((HANDLE)(ULONG_PTR)GetCurrentProcessId(),nullptr,TRUE);
 
     // Check: are we using a newer version of dbghelp.dll?
     // (older versions have some serious issues.. err... bugs)
@@ -136,13 +151,13 @@ DebugStackwalk::Signature& DebugStackwalk::Signature::operator=(const Signature&
   return *this;
 }
 
-unsigned DebugStackwalk::Signature::GetAddress(int n) const
+DebugStackwalk::Address DebugStackwalk::Signature::GetAddress(int n) const
 {
   DFAIL_IF_MSG(n<0||n>=MAX_ADDR,n << "/" << MAX_ADDR) return 0;
   return m_addr[n];
 }
 
-void DebugStackwalk::Signature::GetSymbol(unsigned addr, char *buf, unsigned bufSize)
+void DebugStackwalk::Signature::GetSymbol(Address addr, char *buf, unsigned bufSize)
 {
   DFAIL_IF(!buf) return;
   DFAIL_IF(bufSize<64||bufSize>=0x80000000) return;
@@ -151,10 +166,14 @@ void DebugStackwalk::Signature::GetSymbol(unsigned addr, char *buf, unsigned buf
 
   char *bufEnd=buf+bufSize;
   *buf=0;
+#if defined(_WIN64)
+  buf+=sprintf(buf,"%016I64x",addr);
+#else
   buf+=wsprintf(buf,"%08x",addr);
+#endif
 
   // determine module
-  unsigned modBase=gDbg._SymGetModuleBase((HANDLE)GetCurrentProcessId(),addr);
+  Address modBase=gDbg._SymGetModuleBase((HANDLE)(ULONG_PTR)GetCurrentProcessId(),addr);
   if (!modBase)
 	{
 		strcpy(buf," (unknown module)");
@@ -178,36 +197,43 @@ void DebugStackwalk::Signature::GetSymbol(unsigned addr, char *buf, unsigned buf
   buf+=strlen(buf);
   if (bufEnd-buf<32)
     return;
-  buf+=wsprintf(buf,"+0x%x",addr-modBase);
+  buf+=wsprintf(buf,"+0x%x",(unsigned)(addr-modBase));
 
   // determine symbol
   PIMAGEHLP_SYMBOL symPtr=(PIMAGEHLP_SYMBOL)symbolBuffer;
   memset(symPtr,0,sizeof(symbolBuffer));
   symPtr->SizeOfStruct=sizeof(IMAGEHLP_SYMBOL);
   symPtr->MaxNameLength=sizeof(symbolBuffer)-sizeof(IMAGEHLP_SYMBOL);
-  DWORD displacement;
-  if (!gDbg._SymGetSymFromAddr((HANDLE)GetCurrentProcessId(),addr,&displacement,symPtr))
+  DWORD_PTR displacement;	// 0 Hour Remastered (x64 prep): DWORD on x86 (as before), DWORD64 on x64
+  if (!gDbg._SymGetSymFromAddr((HANDLE)(ULONG_PTR)GetCurrentProcessId(),addr,&displacement,symPtr))
     return;
   if ((unsigned int)(bufEnd-buf)<strlen(symPtr->Name)+16)
     return;
-  buf+=wsprintf(buf,", %s+0x%x",symPtr->Name,displacement);
+  buf+=wsprintf(buf,", %s+0x%x",symPtr->Name,(unsigned)displacement);
 
   // and line number
   IMAGEHLP_LINE line;
   memset(&line,0,sizeof(line));
   line.SizeOfStruct=sizeof(line);
-  if (!gDbg._SymGetLineFromAddr((HANDLE)GetCurrentProcessId(),addr,&displacement,&line))
+#if defined(_WIN64)
+  DWORD lineDisplacement;	// SymGetLineFromAddr64 keeps a 32-bit displacement
+  if (!gDbg._SymGetLineFromAddr((HANDLE)(ULONG_PTR)GetCurrentProcessId(),addr,&lineDisplacement,&line))
     return;
+  displacement=lineDisplacement;
+#else
+  if (!gDbg._SymGetLineFromAddr((HANDLE)(ULONG_PTR)GetCurrentProcessId(),addr,&displacement,&line))
+    return;
+#endif
 
   p=strrchr(line.FileName,'\\'); // use filename only, strip off path
   p=p?p+1:line.FileName;
 
   if ((unsigned int)(bufEnd-buf)<strlen(p)+16)
     return;
-  buf+=wsprintf(buf,", %s:%i+0x%x",p,line.LineNumber,displacement);
+  buf+=wsprintf(buf,", %s:%i+0x%x",p,line.LineNumber,(unsigned)displacement);
 }
 
-void DebugStackwalk::Signature::GetSymbol(unsigned addr,
+void DebugStackwalk::Signature::GetSymbol(Address addr,
                                           char *bufMod, unsigned sizeMod, unsigned *relMod,
                                           char *bufSym, unsigned sizeSym, unsigned *relSym,
                                           char *bufFile, unsigned sizeFile, unsigned *linePtr, unsigned *relLine)
@@ -228,7 +254,7 @@ void DebugStackwalk::Signature::GetSymbol(unsigned addr,
   DFAIL_IF(bufFile&&sizeFile<16) return;
 
   // determine module
-  unsigned modBase=gDbg._SymGetModuleBase((HANDLE)GetCurrentProcessId(),addr);
+  Address modBase=gDbg._SymGetModuleBase((HANDLE)(ULONG_PTR)GetCurrentProcessId(),addr);
   if (!modBase)
 	{
     if (bufMod)
@@ -258,7 +284,7 @@ void DebugStackwalk::Signature::GetSymbol(unsigned addr,
     strlcpy(bufMod,p,sizeMod);
   }
   if (relMod)
-    *relMod=addr-modBase;
+    *relMod=(unsigned)(addr-modBase);
 
   // determine symbol
   if (bufSym)
@@ -267,12 +293,12 @@ void DebugStackwalk::Signature::GetSymbol(unsigned addr,
     memset(symPtr,0,sizeof(symbolBuffer));
     symPtr->SizeOfStruct=sizeof(IMAGEHLP_SYMBOL);
     symPtr->MaxNameLength=sizeof(symbolBuffer)-sizeof(IMAGEHLP_SYMBOL);
-    DWORD displacement;
-    if (gDbg._SymGetSymFromAddr((HANDLE)GetCurrentProcessId(),addr,&displacement,symPtr))
+    DWORD_PTR displacement;	// 0 Hour Remastered (x64 prep): DWORD on x86 (as before), DWORD64 on x64
+    if (gDbg._SymGetSymFromAddr((HANDLE)(ULONG_PTR)GetCurrentProcessId(),addr,&displacement,symPtr))
     {
       strlcpy(bufSym,symPtr->Name,sizeSym);
       if (relSym)
-        *relSym=displacement;
+        *relSym=(unsigned)displacement;
     }
     else
       strcpy(bufSym,"(unknown)");
@@ -285,7 +311,7 @@ void DebugStackwalk::Signature::GetSymbol(unsigned addr,
     memset(&line,0,sizeof(line));
     line.SizeOfStruct=sizeof(line);
     DWORD displacement;
-    if (!gDbg._SymGetLineFromAddr((HANDLE)GetCurrentProcessId(),addr,&displacement,&line))
+    if (!gDbg._SymGetLineFromAddr((HANDLE)(ULONG_PTR)GetCurrentProcessId(),addr,&displacement,&line))
       strcpy(bufFile,"(unknown)");
     else
     {
@@ -354,12 +380,21 @@ REMASTER_CAPTURE_NOINLINE int DebugStackwalk::StackWalk(Signature &sig, struct _
 	stackFrame.AddrStack.Mode = AddrModeFlat;
 	stackFrame.AddrFrame.Mode = AddrModeFlat;
 
+#if defined(_WIN64)
+	// 0 Hour Remastered (x64 prep): StackWalk64 on x64 unwinds through a CONTEXT, which it updates, so it gets a copy.
+	CONTEXT walkCtx;
+	memset(&walkCtx,0,sizeof(walkCtx));
+#endif
+
 	// Use the context struct if it was provided.
 	if (ctx)
   {
-		stackFrame.AddrPC.Offset = ctx->Eip;
-		stackFrame.AddrStack.Offset = ctx->Esp;
-		stackFrame.AddrFrame.Offset = ctx->Ebp;
+		stackFrame.AddrPC.Offset = REMASTER_CTX_PC(ctx);
+		stackFrame.AddrStack.Offset = REMASTER_CTX_SP(ctx);
+		stackFrame.AddrFrame.Offset = REMASTER_CTX_FP(ctx);
+#if defined(_WIN64)
+		walkCtx=*ctx;
+#endif
 	}
   else
   {
@@ -393,13 +428,19 @@ REMASTER_CAPTURE_NOINLINE int DebugStackwalk::StackWalk(Signature &sig, struct _
 	  stackFrame.AddrPC.Offset = reg_eip;
 	  stackFrame.AddrStack.Offset = reg_esp;
 	  stackFrame.AddrFrame.Offset = reg_ebp;
+#if defined(_WIN64)
+	  walkCtx.ContextFlags = CONTEXT_CONTROL;
+	  walkCtx.Rip = reg_eip;
+	  walkCtx.Rsp = reg_esp;
+	  walkCtx.Rbp = reg_ebp;
+#endif
   }
 
 	// Walk the stack by the requested number of return address iterations.
   bool skipFirst=!ctx;
   while (sig.m_numAddr<Signature::MAX_ADDR&&
-		     gDbg._StackWalk(IMAGE_FILE_MACHINE_I386,GetCurrentProcess(),GetCurrentThread(),
-                         &stackFrame,nullptr,nullptr,gDbg._SymFunctionTableAccess,gDbg._SymGetModuleBase,nullptr))
+		     gDbg._StackWalk(REMASTER_STACKWALK_MACHINE,GetCurrentProcess(),GetCurrentThread(),
+                         &stackFrame,REMASTER_STACKWALK_CONTEXT(&walkCtx),nullptr,gDbg._SymFunctionTableAccess,gDbg._SymGetModuleBase,nullptr))
   {
     if (skipFirst)
       skipFirst=false;

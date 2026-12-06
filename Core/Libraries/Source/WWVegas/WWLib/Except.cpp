@@ -204,6 +204,24 @@ static struct ThreadListShutdownGuard
 ** Definitions to allow run-time linking to the Imagehlp.dll functions.
 **
 */
+#if defined(_WIN64)
+// 0 Hour Remastered (x64 prep): the 64-bit dbghelp entry points (64-bit addresses; dbghelp.h maps STACKFRAME,
+// IMAGEHLP_SYMBOL and the callback types to their 64-bit versions on x64).
+typedef BOOL  (WINAPI *SymCleanupType) (HANDLE hProcess);
+typedef BOOL  (WINAPI *SymGetSymFromAddrType) (HANDLE hProcess, DWORD64 Address, PDWORD64 Displacement, PIMAGEHLP_SYMBOL64 Symbol);
+typedef BOOL  (WINAPI *SymInitializeType) (HANDLE hProcess, LPSTR UserSearchPath, BOOL fInvadeProcess);
+typedef DWORD64 (WINAPI *SymLoadModuleType) (HANDLE hProcess, HANDLE hFile, LPSTR ImageName, LPSTR ModuleName, DWORD64 BaseOfDll, DWORD SizeOfDll);
+typedef DWORD (WINAPI *SymSetOptionsType) (DWORD SymOptions);
+typedef BOOL  (WINAPI *SymUnloadModuleType) (HANDLE hProcess, DWORD64 BaseOfDll);
+typedef BOOL  (WINAPI *StackWalkType) (DWORD MachineType, HANDLE hProcess, HANDLE hThread, LPSTACKFRAME64 StackFrame, LPVOID ContextRecord, PREAD_PROCESS_MEMORY_ROUTINE64 ReadMemoryRoutine, PFUNCTION_TABLE_ACCESS_ROUTINE64 FunctionTableAccessRoutine, PGET_MODULE_BASE_ROUTINE64 GetModuleBaseRoutine, PTRANSLATE_ADDRESS_ROUTINE64 TranslateAddress);
+typedef LPVOID (WINAPI *SymFunctionTableAccessType) (HANDLE hProcess, DWORD64 AddrBase);
+typedef DWORD64 (WINAPI *SymGetModuleBaseType) (HANDLE hProcess, DWORD64 dwAddr);
+// Format for a full address in the dump text, and a narrowing for 32-bit values printed with %08X.
+#define EXC_ADDR_FMT "%016I64X"
+#define EXC_ADDR_FMT_LC "%016I64x"
+#define EXC_STACK_FMT "%016I64X"
+#define EXC_U32(x) ((unsigned int)(x))
+#else
 typedef BOOL  (WINAPI *SymCleanupType) (HANDLE hProcess);
 typedef BOOL  (WINAPI *SymGetSymFromAddrType) (HANDLE hProcess, DWORD Address, LPDWORD Displacement, PIMAGEHLP_SYMBOL Symbol);
 typedef BOOL  (WINAPI *SymInitializeType) (HANDLE hProcess, LPSTR UserSearchPath, BOOL fInvadeProcess);
@@ -213,6 +231,12 @@ typedef BOOL  (WINAPI *SymUnloadModuleType) (HANDLE hProcess, DWORD BaseOfDll);
 typedef BOOL  (WINAPI *StackWalkType) (DWORD MachineType, HANDLE hProcess, HANDLE hThread, LPSTACKFRAME StackFrame, LPVOID ContextRecord, PREAD_PROCESS_MEMORY_ROUTINE ReadMemoryRoutine, PFUNCTION_TABLE_ACCESS_ROUTINE FunctionTableAccessRoutine, PGET_MODULE_BASE_ROUTINE GetModuleBaseRoutine, PTRANSLATE_ADDRESS_ROUTINE TranslateAddress);
 typedef LPVOID (WINAPI *SymFunctionTableAccessType) (HANDLE hProcess, DWORD AddrBase);
 typedef DWORD (WINAPI *SymGetModuleBaseType) (HANDLE hProcess, DWORD dwAddr);
+// 32-bit build: exactly the formats the code used before.
+#define EXC_ADDR_FMT "%08X"
+#define EXC_ADDR_FMT_LC "%08x"
+#define EXC_STACK_FMT "%08lX"
+#define EXC_U32(x) (x)
+#endif
 
 
 static SymCleanupType							_SymCleanup = nullptr;
@@ -227,6 +251,18 @@ static SymGetModuleBaseType				_SymGetModuleBase = nullptr;
 
 static char const *const ImagehelpFunctionNames[] =
 {
+#if defined(_WIN64)
+	// 0 Hour Remastered (x64 prep): same order as the function pointers above, 64-bit entry points.
+	"SymCleanup",
+	"SymGetSymFromAddr64",
+	"SymInitialize",
+	"SymLoadModule64",
+	"SymSetOptions",
+	"SymUnloadModule64",
+	"StackWalk64",
+	"SymFunctionTableAccess64",
+	"SymGetModuleBase64",
+#else
 	"SymCleanup",
 	"SymGetSymFromAddr",
 	"SymInitialize",
@@ -236,6 +272,7 @@ static char const *const ImagehelpFunctionNames[] =
 	"StackWalk",
 	"SymFunctionTableAccess",
 	"SymGetModuleBaseType",
+#endif
 	nullptr
 };
 
@@ -443,13 +480,14 @@ void Dump_Exception_Info(EXCEPTION_POINTERS *e_info)
 	if (imagehelp != nullptr) {
 		DebugString ("Exception Handler: Found IMAGEHLP.DLL - linking to required functions\n");
 		char const *function_name = nullptr;
-		unsigned long *fptr = (unsigned long*) &_SymCleanup;
+		// 0 Hour Remastered (x64 prep): pointer-sized slots (ULONG_PTR is unsigned long on x86, as before).
+		ULONG_PTR *fptr = (ULONG_PTR*) &_SymCleanup;
 		int count = 0;
 
 		do {
 			function_name = ImagehelpFunctionNames[count];
 			if (function_name) {
-				*fptr = (unsigned long) GetProcAddress(imagehelp, function_name);
+				*fptr = (ULONG_PTR) GetProcAddress(imagehelp, function_name);
 				fptr++;
 				count++;
 			}
@@ -485,7 +523,11 @@ void Dump_Exception_Info(EXCEPTION_POINTERS *e_info)
 		GetModuleFileName(nullptr, module_name, sizeof(module_name));
 
 		if (_SymLoadModule != nullptr) {
+#if defined(_WIN64)
+			symload = _SymLoadModule(GetCurrentProcess(), nullptr, module_name, nullptr, 0, 0) != 0;	// 64-bit base address
+#else
 			symload = _SymLoadModule(GetCurrentProcess(), nullptr, module_name, nullptr, 0, 0);
+#endif
 		}
 
 		if (!symload) {
@@ -496,7 +538,7 @@ void Dump_Exception_Info(EXCEPTION_POINTERS *e_info)
 
 
 	unsigned char symbol [256];
-	unsigned long displacement;
+	DWORD_PTR displacement;	// 0 Hour Remastered (x64 prep): unsigned long on x86 (as before), DWORD64 on x64
 	IMAGEHLP_SYMBOL *symptr = (IMAGEHLP_SYMBOL*)&symbol;
 
 	/*
@@ -508,7 +550,7 @@ void Dump_Exception_Info(EXCEPTION_POINTERS *e_info)
 	** The following are set for access violation only
 	*/
 	int access_read_write=-1;
-	unsigned long access_address = 0;
+	ULONG_PTR access_address = 0;	// 0 Hour Remastered (x64 prep): unsigned long on x86, as before
 
 	if (e_info->ExceptionRecord->ExceptionCode == EXCEPTION_ACCESS_VIOLATION) {
 		DebugString("Exception Handler: Exception is access violation\n");
@@ -535,7 +577,7 @@ void Dump_Exception_Info(EXCEPTION_POINTERS *e_info)
 	** For access violations, print out the violation address and if it was read or write.
 	*/
 	if (e_info->ExceptionRecord->ExceptionCode == EXCEPTION_ACCESS_VIOLATION) {
-		sprintf(scrap, "Access address:%08X ", access_address);
+		sprintf(scrap, "Access address:" EXC_ADDR_FMT " ", access_address);
 		Add_Txt(scrap);
 		if (access_read_write) {
 			Add_Txt("was written to.\r\n");
@@ -553,18 +595,18 @@ void Dump_Exception_Info(EXCEPTION_POINTERS *e_info)
 	symptr->SizeOfStruct = sizeof (IMAGEHLP_SYMBOL);
 	symptr->MaxNameLength = 256-sizeof (IMAGEHLP_SYMBOL);
 	symptr->Size = 0;
-	symptr->Address = context->Eip;
+	symptr->Address = REMASTER_CTX_PC(context);
 
-	if (!IsBadCodePtr((FARPROC)context->Eip)) {
-		if (_SymGetSymFromAddr != nullptr && _SymGetSymFromAddr (GetCurrentProcess(), context->Eip, &displacement, symptr)) {
-			snprintf(scrap, ARRAY_SIZE(scrap), "Exception occurred at %08X - %s + %08X\r\n",
-				context->Eip, symptr->Name, displacement);
+	if (!IsBadCodePtr((FARPROC)REMASTER_CTX_PC(context))) {
+		if (_SymGetSymFromAddr != nullptr && _SymGetSymFromAddr (GetCurrentProcess(), REMASTER_CTX_PC(context), &displacement, symptr)) {
+			snprintf(scrap, ARRAY_SIZE(scrap), "Exception occurred at " EXC_ADDR_FMT " - %s + %08X\r\n",
+				REMASTER_CTX_PC(context), symptr->Name, EXC_U32(displacement));
 		} else {
 			DebugString ("Exception Handler: Failed to get symbol for EIP\r\n");
 			if (_SymGetSymFromAddr != nullptr) {
 				DebugString ("Exception Handler: SymGetSymFromAddr failed with code %d - %s\n", GetLastError(), Last_Error_Text());
 			}
-			sprintf (scrap, "Exception occurred at %08X\r\n", context->Eip);
+			sprintf (scrap, "Exception occurred at " EXC_ADDR_FMT "\r\n", REMASTER_CTX_PC(context));
 		}
 	} else {
 		DebugString ("Exception Handler: context->Eip is bad code pointer\n");
@@ -578,12 +620,12 @@ void Dump_Exception_Info(EXCEPTION_POINTERS *e_info)
 	DebugString("Stack walk...\n");
 	Add_Txt("\r\n  Stack walk...\r\n");
 
-	unsigned long return_addresses[256];
+	ULONG_PTR return_addresses[256];	// 0 Hour Remastered (x64 prep): unsigned long on x86, as before
 	int num_addresses = Stack_Walk(return_addresses, 256, context);
 
 	if (num_addresses) {
 		for (int s=0 ; s<num_addresses ; s++) {
-			unsigned long temp_addr = return_addresses[s];
+			ULONG_PTR temp_addr = return_addresses[s];
 			displacement = 0;
 
 			for (int space = 0 ; space <= s ; space++) {
@@ -598,12 +640,12 @@ void Dump_Exception_Info(EXCEPTION_POINTERS *e_info)
 
 				if (_SymGetSymFromAddr != nullptr && _SymGetSymFromAddr (GetCurrentProcess(), temp_addr, &displacement, symptr)) {
 					char symbuf[256];
-					snprintf(symbuf, ARRAY_SIZE(symbuf), "%s + %08X\r\n", symptr->Name, displacement);
+					snprintf(symbuf, ARRAY_SIZE(symbuf), "%s + %08X\r\n", symptr->Name, EXC_U32(displacement));
 					Add_Txt(symbuf);
 				}
 			} else {
 				char symbuf[256];
-				sprintf(symbuf, "%08x\r\n", temp_addr);
+				sprintf(symbuf, EXC_ADDR_FMT_LC "\r\n", temp_addr);
 				Add_Txt(symbuf);
 			}
 		}
@@ -673,12 +715,26 @@ void Dump_Exception_Info(EXCEPTION_POINTERS *e_info)
 	/*
 	** Dump the registers.
 	*/
+#if defined(_WIN64)
+	// 0 Hour Remastered (x64 prep): the x64 register set.
+	sprintf(scrap, "Rip:%016I64X\tRsp:%016I64X\tRbp:%016I64X\r\n", context->Rip, context->Rsp, context->Rbp);
+	Add_Txt(scrap);
+	sprintf(scrap, "Rax:%016I64X\tRbx:%016I64X\tRcx:%016I64X\r\n", context->Rax, context->Rbx, context->Rcx);
+	Add_Txt(scrap);
+	sprintf(scrap, "Rdx:%016I64X\tRsi:%016I64X\tRdi:%016I64X\r\n", context->Rdx, context->Rsi, context->Rdi);
+	Add_Txt(scrap);
+	sprintf(scrap, "R8:%016I64X\tR9:%016I64X\tR10:%016I64X\tR11:%016I64X\r\n", context->R8, context->R9, context->R10, context->R11);
+	Add_Txt(scrap);
+	sprintf(scrap, "R12:%016I64X\tR13:%016I64X\tR14:%016I64X\tR15:%016I64X\r\n", context->R12, context->R13, context->R14, context->R15);
+	Add_Txt(scrap);
+#else
 	sprintf(scrap, "Eip:%08X\tEsp:%08X\tEbp:%08X\r\n", context->Eip, context->Esp, context->Ebp);
 	Add_Txt(scrap);
 	sprintf(scrap, "Eax:%08X\tEbx:%08X\tEcx:%08X\r\n", context->Eax, context->Ebx, context->Ecx);
 	Add_Txt(scrap);
 	sprintf(scrap, "Edx:%08X\tEsi:%08X\tEdi:%08X\r\n", context->Edx, context->Esi, context->Edi);
 	Add_Txt(scrap);
+#endif
 	sprintf(scrap, "EFlags:%08X \r\n", context->EFlags);
 	Add_Txt(scrap);
 	sprintf(scrap, "CS:%04x  SS:%04x  DS:%04x  ES:%04x  FS:%04x  GS:%04x\r\n", context->SegCs, context->SegSs, context->SegDs, context->SegEs, context->SegFs, context->SegGs);
@@ -689,6 +745,37 @@ void Dump_Exception_Info(EXCEPTION_POINTERS *e_info)
 	** Now the FP registers.
 	*/
 	Add_Txt("\r\nFloating point status\r\n");
+#if defined(_WIN64)
+	// 0 Hour Remastered (x64 prep): on x64 the x87 and SSE state is in FltSave (XMM_SAVE_AREA32). The eight x87
+	// registers are the first 10 bytes of each FloatRegisters entry; they are printed as raw bytes only.
+	sprintf(scrap, "     Control word: %08x\r\n", context->FltSave.ControlWord);
+	Add_Txt(scrap);
+	sprintf(scrap, "      Status word: %08x\r\n", context->FltSave.StatusWord);
+	Add_Txt(scrap);
+	sprintf(scrap, "         Tag word: %08x\r\n", context->FltSave.TagWord);
+	Add_Txt(scrap);
+	sprintf(scrap, "     Error Offset: %08x\r\n", context->FltSave.ErrorOffset);
+	Add_Txt(scrap);
+	sprintf(scrap, "   Error Selector: %08x\r\n", context->FltSave.ErrorSelector);
+	Add_Txt(scrap);
+	sprintf(scrap, "      Data Offset: %08x\r\n", context->FltSave.DataOffset);
+	Add_Txt(scrap);
+	sprintf(scrap, "    Data Selector: %08x\r\n", context->FltSave.DataSelector);
+	Add_Txt(scrap);
+	sprintf(scrap, "            MxCsr: %08x\r\n", context->FltSave.MxCsr);
+	Add_Txt(scrap);
+
+	for (int fp=0 ; fp<8 ; fp++) {
+		sprintf(scrap, "ST%d : ", fp);
+		Add_Txt(scrap);
+		const unsigned char *fp_bytes = (const unsigned char *)&context->FltSave.FloatRegisters[fp];
+		for (int b=0 ; b<10 ; b++) {
+			sprintf(scrap, "%02X", fp_bytes[b]);
+			Add_Txt(scrap);
+		}
+		Add_Txt("\r\n");
+	}
+#else
 	sprintf(scrap, "     Control word: %08x\r\n", context->FloatSave.ControlWord);
 	Add_Txt(scrap);
 	sprintf(scrap, "      Status word: %08x\r\n", context->FloatSave.StatusWord);
@@ -727,14 +814,15 @@ void Dump_Exception_Info(EXCEPTION_POINTERS *e_info)
 		sprintf(scrap, "   %+#.17e\r\n", fp_value);
 		Add_Txt(scrap);
 	}
+#endif
 
 	/*
 	** Dump the bytes at EIP. This will make it easier to match the crash address with later versions of the game.
 	*/
 	DebugString("EIP bytes dump...\n");
-	snprintf(scrap, ARRAY_SIZE(scrap), "\r\nBytes at CS:EIP (%08X)  : ", context->Eip);
+	snprintf(scrap, ARRAY_SIZE(scrap), "\r\nBytes at CS:EIP (" EXC_ADDR_FMT ")  : ", REMASTER_CTX_PC(context));
 
-	unsigned char *eip_ptr = (unsigned char *) (context->Eip);
+	unsigned char *eip_ptr = (unsigned char *) (REMASTER_CTX_PC(context));
 	char bytestr[32];
 
 	for (int c = 0 ; c < 32 ; c++) {
@@ -755,10 +843,10 @@ void Dump_Exception_Info(EXCEPTION_POINTERS *e_info)
 	*/
 	DebugString("Stack dump...\n");
 	Add_Txt("Stack dump (* indicates possible code address) :\r\n");
-	unsigned long *stackptr = (unsigned long*) context->Esp;
+	ULONG_PTR *stackptr = (ULONG_PTR*) REMASTER_CTX_SP(context);	// 0 Hour Remastered (x64 prep): unsigned long on x86, as before
 
 	for (int j=0 ; j<2048 ; j++) {
-		if (IsBadReadPtr(stackptr, 4)) {
+		if (IsBadReadPtr(stackptr, sizeof(*stackptr))) {
 			/*
 			** The stack contents cannot be read so just print up question marks.
 			*/
@@ -769,10 +857,10 @@ void Dump_Exception_Info(EXCEPTION_POINTERS *e_info)
 			** If this stack address is in our memory space then try to match it with a code symbol.
 			*/
 			if (IsBadCodePtr((FARPROC)*stackptr)) {
-				sprintf(scrap, "%p: %08lX ", static_cast<void*>(stackptr), *stackptr);
+				sprintf(scrap, "%p: " EXC_STACK_FMT " ", static_cast<void*>(stackptr), *stackptr);
 				strlcat(scrap, "DATA_PTR\r\n", ARRAY_SIZE(scrap));
 			} else {
-				sprintf(scrap, "%p: %08lX", static_cast<void*>(stackptr), *stackptr);
+				sprintf(scrap, "%p: " EXC_STACK_FMT, static_cast<void*>(stackptr), *stackptr);
 
 				if (symbols_available) {
 					symptr->SizeOfStruct = sizeof(symbol);
@@ -782,7 +870,7 @@ void Dump_Exception_Info(EXCEPTION_POINTERS *e_info)
 
 					if (_SymGetSymFromAddr != nullptr && _SymGetSymFromAddr (GetCurrentProcess(), *stackptr, &displacement, symptr)) {
 						char symbuf[256];
-						snprintf(symbuf, ARRAY_SIZE(symbuf), " - %s + %08X", symptr->Name, displacement);
+						snprintf(symbuf, ARRAY_SIZE(symbuf), " - %s + %08X", symptr->Name, EXC_U32(displacement));
 						strlcat(scrap, symbuf, ARRAY_SIZE(scrap));
 					}
 				} else {
@@ -1167,13 +1255,14 @@ void Load_Image_Helper()
 
 		if (ImageHelp != nullptr) {
 			char const *function_name = nullptr;
-			unsigned long *fptr = (unsigned long *) &_SymCleanup;
+			// 0 Hour Remastered (x64 prep): pointer-sized slots (ULONG_PTR is unsigned long on x86, as before).
+			ULONG_PTR *fptr = (ULONG_PTR *) &_SymCleanup;
 			int count = 0;
 
 			do {
 				function_name = ImagehelpFunctionNames[count];
 				if (function_name) {
-					*fptr = (unsigned long) GetProcAddress(ImageHelp, function_name);
+					*fptr = (ULONG_PTR) GetProcAddress(ImageHelp, function_name);
 					fptr++;
 					count++;
 				}
@@ -1200,7 +1289,11 @@ void Load_Image_Helper()
 			GetModuleFileName(nullptr, exe_name, sizeof(exe_name));
 
 			if (_SymLoadModule != nullptr) {
+#if defined(_WIN64)
+				symload = _SymLoadModule(GetCurrentProcess(), nullptr, exe_name, nullptr, 0, 0) != 0;	// 64-bit base address
+#else
 				symload = _SymLoadModule(GetCurrentProcess(), nullptr, exe_name, nullptr, 0, 0);
+#endif
 			}
 
 			if (symload) {
@@ -1271,12 +1364,19 @@ bool Lookup_Symbol(void *code_ptr, char *symbol, int &displacement)
 	symbol_struct_ptr->SizeOfStruct = sizeof (symbol_struct_buf);
 	symbol_struct_ptr->MaxNameLength = sizeof(symbol_struct_buf)-sizeof (IMAGEHLP_SYMBOL);
 	symbol_struct_ptr->Size = 0;
-	symbol_struct_ptr->Address = (unsigned long)code_ptr;
+	symbol_struct_ptr->Address = (ULONG_PTR)code_ptr;	// 0 Hour Remastered (x64 prep): was (unsigned long), same on x86
 
 	/*
 	** See if we have the symbol for that address.
 	*/
+#if defined(_WIN64)
+	DWORD64 displacement64 = 0;
+	const BOOL found = _SymGetSymFromAddr(GetCurrentProcess(), (DWORD64)code_ptr, &displacement64, symbol_struct_ptr);
+	displacement = (int)displacement64;
+	if (found) {
+#else
 	if (_SymGetSymFromAddr(GetCurrentProcess(), (unsigned long)code_ptr, (unsigned long *)&displacement, symbol_struct_ptr)) {
+#endif
 
 		/*
 		** Copy it back into the buffer provided.
@@ -1306,7 +1406,7 @@ bool Lookup_Symbol(void *code_ptr, char *symbol, int &displacement)
  * HISTORY:                                                                                    *
  *   6/12/2001 11:57AM ST : Created                                                            *
  *=============================================================================================*/
-REMASTER_CAPTURE_NOINLINE int Stack_Walk(unsigned long *return_addresses, int num_addresses, CONTEXT *context)
+REMASTER_CAPTURE_NOINLINE int Stack_Walk(ULONG_PTR *return_addresses, int num_addresses, CONTEXT *context)
 {
 	static HINSTANCE _imagehelp = (HINSTANCE) -1;
 
@@ -1369,10 +1469,24 @@ here:
 	** Use the context struct if it was provided.
 	*/
 	if (context) {
-		stack_frame.AddrPC.Offset = context->Eip;
-		stack_frame.AddrStack.Offset = context->Esp;
-		stack_frame.AddrFrame.Offset = context->Ebp;
+		stack_frame.AddrPC.Offset = REMASTER_CTX_PC(context);
+		stack_frame.AddrStack.Offset = REMASTER_CTX_SP(context);
+		stack_frame.AddrFrame.Offset = REMASTER_CTX_FP(context);
 	}
+
+#if defined(_WIN64)
+	// 0 Hour Remastered (x64 prep): StackWalk64 on x64 unwinds through a CONTEXT, which it updates, so it gets a copy.
+	CONTEXT walk_context;
+	memset(&walk_context, 0, sizeof(walk_context));
+	if (context) {
+		walk_context = *context;
+	} else {
+		walk_context.ContextFlags = CONTEXT_CONTROL;
+		walk_context.Rip = reg_eip;
+		walk_context.Rsp = reg_esp;
+		walk_context.Rbp = reg_ebp;
+	}
+#endif
 
 	int pointer_index = 0;
 
@@ -1380,7 +1494,7 @@ here:
 	** Walk the stack by the requested number of return address iterations.
 	*/
 	for (int i = 0; i < num_addresses + 1; i++) {
-		if (_StackWalk(IMAGE_FILE_MACHINE_I386, GetCurrentProcess(), GetCurrentThread(), &stack_frame, nullptr, nullptr, _SymFunctionTableAccess, _SymGetModuleBase, nullptr)) {
+		if (_StackWalk(REMASTER_STACKWALK_MACHINE, GetCurrentProcess(), GetCurrentThread(), &stack_frame, REMASTER_STACKWALK_CONTEXT(&walk_context), nullptr, _SymFunctionTableAccess, _SymGetModuleBase, nullptr)) {
 
 			/*
 			** First result will always be the return address we were called from.
@@ -1388,7 +1502,7 @@ here:
 			if (i==0 && context == nullptr) {
 				continue;
 			}
-			unsigned long return_address = stack_frame.AddrReturn.Offset;
+			ULONG_PTR return_address = stack_frame.AddrReturn.Offset;	// 0 Hour Remastered (x64 prep): unsigned long on x86
 			return_addresses[pointer_index++] = return_address;
 		} else {
 			break;

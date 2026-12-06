@@ -202,6 +202,44 @@
             }
         },
         {
+            "name": "win64-vcpkg",
+            "inherits": "default-vcpkg",
+            "hidden": false,
+            "displayName": "Windows 64bit VCPKG Release (0 Hour Remastered x64)",
+            "description": "0 Hour Remastered x64 build: build/win64-vcpkg/GeneralsMD/Release/0HourRemastered64.exe. Own vcpkg buildtrees (bt64) and an install prefix inside the build folder, so it never touches the 32-bit build or the Steam install. Start CMake from an x64 vcvars environment.",
+            "architecture": {
+                "value": "x64",
+                "strategy": "external"
+            },
+            "cacheVariables": {
+                "VCPKG_TARGET_TRIPLET": "x64-windows-static-md",
+                "VCPKG_INSTALL_OPTIONS": "--x-buildtrees-root=$env{LOCALAPPDATA}/vcpkg/bt64",
+                "RTS_FLAGS": "/W3",
+                "RTS_BUILD_OUTPUT_SUFFIX": "64",
+                "RTS_INSTALL_PREFIX_ZEROHOUR": "${sourceDir}/build/${presetName}/install",
+                "RTS_BUILD_OPTION_FFMPEG": "ON",
+                "RTS_BUILD_ZEROHOUR": "ON",
+                "RTS_BUILD_GENERALS": "OFF",
+                "RTS_BUILD_CORE_TOOLS": "OFF",
+                "RTS_BUILD_ZEROHOUR_TOOLS": "OFF",
+                "RTS_BUILD_CORE_EXTRAS": "OFF",
+                "RTS_BUILD_ZEROHOUR_EXTRAS": "OFF"
+            },
+            "vendor": {
+                "jetbrains.com/clion": {
+                    "toolchain": "Visual Studio"
+                }
+            }
+        },
+        {
+            "name": "win64-vcpkg-debug",
+            "inherits": "win64-vcpkg",
+            "displayName": "Windows 64bit VCPKG Debug (0 Hour Remastered x64)",
+            "cacheVariables": {
+                "RTS_BUILD_OPTION_DEBUG": "ON"
+            }
+        },
+        {
             "name": "unix",
             "inherits": "default-vcpkg",
             "hidden": false,
@@ -310,6 +348,20 @@
             "configurePreset": "win32-vcpkg-debug",
             "displayName": "Build Windows 32bit VCPKG Debug",
             "description": "Build Windows 32bit VCPKG Debug",
+            "configuration": "Debug"
+        },
+        {
+            "name": "win64-vcpkg",
+            "configurePreset": "win64-vcpkg",
+            "displayName": "Build Windows 64bit VCPKG Release",
+            "description": "Build Windows 64bit VCPKG Release",
+            "configuration": "Release"
+        },
+        {
+            "name": "win64-vcpkg-debug",
+            "configurePreset": "win64-vcpkg-debug",
+            "displayName": "Build Windows 64bit VCPKG Debug",
+            "description": "Build Windows 64bit VCPKG Debug",
             "configuration": "Debug"
         },
         {
@@ -500,6 +552,19 @@
                 {
                     "type": "build",
                     "name": "win32-vcpkg-debug"
+                }
+            ]
+        },
+        {
+            "name": "win64-vcpkg",
+            "steps": [
+                {
+                    "type": "configure",
+                    "name": "win64-vcpkg"
+                },
+                {
+                    "type": "build",
+                    "name": "win64-vcpkg"
                 }
             ]
         },

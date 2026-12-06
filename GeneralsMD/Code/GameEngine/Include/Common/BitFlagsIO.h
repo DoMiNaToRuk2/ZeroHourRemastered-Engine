@@ -215,6 +215,8 @@ void BitFlags<NUMBITS, TAG>::xfer(Xfer* xfer)
 
 		// just call the xfer implementation on the data values
 #if RETAIL_COMPATIBLE_CRC
+		// 0 Hour Remastered (x64 prep): sizeof( this ) is the pointer size, so this retail CRC would change on x64.
+		static_assert( sizeof( void* ) == 4, "RETAIL_COMPATIBLE_CRC BitFlags CRC depends on the pointer size" );
 		xfer->xferUser( this, sizeof( this ) );
 #else
 		xfer->xferUser( this, sizeof( *this ) );

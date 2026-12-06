@@ -43,6 +43,17 @@ class DebugStackwalk
 
 public:
 
+  /**
+    \brief A code address.
+
+    0 Hour Remastered (x64 prep): 'unsigned' on the 32-bit build (the type used before), 64-bit on x64.
+  */
+#if defined(_WIN64)
+  typedef unsigned __int64 Address;
+#else
+  typedef unsigned Address;
+#endif
+
   /// \brief a stack trace signature
   class Signature
   {
@@ -56,7 +67,7 @@ public:
     unsigned m_numAddr;
 
     /// addresses
-    unsigned m_addr[MAX_ADDR];
+    Address m_addr[MAX_ADDR];
 
   public:
     explicit Signature(): m_numAddr(0) {}
@@ -78,7 +89,7 @@ public:
       \param n index, 0..Size()-1
       \return signature address
     */
-    unsigned GetAddress(int n) const;
+    Address GetAddress(int n) const;
 
     /**
       \brief Strong ordering operator.
@@ -110,7 +121,7 @@ public:
       \param buf return buffer
       \param bufSize size of return buffer, minimum is 64 bytes (256 recommended)
     */
-    static void GetSymbol(unsigned addr, char *buf, unsigned bufSize);
+    static void GetSymbol(Address addr, char *buf, unsigned bufSize);
 
     /**
       \brief Determines symbol for given address.
@@ -127,7 +138,7 @@ public:
       \param line line number, may be nullptr
       \param relLine relative address within line, may be nullptr
     */
-    static void GetSymbol(unsigned addr,
+    static void GetSymbol(Address addr,
                           char *bufMod, unsigned sizeMod, unsigned *relMod,
                           char *bufSym, unsigned sizeSym, unsigned *relSym,
                           char *bufFile, unsigned sizeFile, unsigned *line, unsigned *relLine);

@@ -200,7 +200,9 @@ class AudioManager : public SubsystemInterface
 		virtual void *getDevice() = 0;
 
 		// Device Dependent notification functions
-		virtual void notifyOfAudioCompletion( UnsignedInt audioCompleted, UnsignedInt flags ) = 0;
+		// 0 Hour Remastered (x64 prep): the completed sample/stream handle is a pointer, so it is passed as uintptr_t
+		// (the same type as UnsignedInt on the 32-bit build; 64-bit on x64).
+		virtual void notifyOfAudioCompletion( uintptr_t audioCompleted, UnsignedInt flags ) = 0;
 
 		// Device Dependent enumerate providers functions. It is okay for there to be only 1 provider (Miles provides a maximum of 64.
 		virtual UnsignedInt getProviderCount() const = 0;

@@ -35,6 +35,29 @@
 #include <windows.h>
 #include <string.h>
 
+// 0 Hour Remastered (x64 prep): helpers shared by the stack walkers.
+//   REMASTER_CTX_PC/SP/FP(ctx)    program counter, stack pointer and frame pointer of a CONTEXT (Eip/Esp/Ebp on x86,
+//                                 Rip/Rsp/Rbp on x64).
+//   REMASTER_STACKWALK_MACHINE    the MachineType for StackWalk/StackWalk64.
+//   REMASTER_STACKWALK_CONTEXT(c) the ContextRecord argument: x86 StackWalk keeps passing nullptr as before, while
+//                                 x64 StackWalk64 needs a CONTEXT (which it updates as it unwinds).
+// On x86 these expand to exactly the expressions the code used before, so the 32-bit build does not change.
+#if defined(_M_X64) || defined(_M_AMD64) || defined(__x86_64__)
+#define REMASTER_CTX_PC(ctx) ((ctx)->Rip)
+#define REMASTER_CTX_SP(ctx) ((ctx)->Rsp)
+#define REMASTER_CTX_FP(ctx) ((ctx)->Rbp)
+#define REMASTER_STACKWALK_MACHINE IMAGE_FILE_MACHINE_AMD64
+#define REMASTER_STACKWALK_CONTEXT(ctxPtr) (ctxPtr)
+#elif defined(_M_IX86) || defined(__i386__)
+#define REMASTER_CTX_PC(ctx) ((ctx)->Eip)
+#define REMASTER_CTX_SP(ctx) ((ctx)->Esp)
+#define REMASTER_CTX_FP(ctx) ((ctx)->Ebp)
+#define REMASTER_STACKWALK_MACHINE IMAGE_FILE_MACHINE_I386
+#define REMASTER_STACKWALK_CONTEXT(ctxPtr) nullptr
+#else
+#error "Unsupported architecture for the stack walkers"
+#endif
+
 #if !(defined(_M_IX86) || defined(__i386__)) || defined(REMASTER_PORTABLE_ASM)
 
 #if defined(_MSC_VER) && defined(_M_IX86)

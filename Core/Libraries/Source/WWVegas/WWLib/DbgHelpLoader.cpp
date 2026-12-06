@@ -113,6 +113,17 @@ bool DbgHelpLoader::load()
 
 	Inst->m_symInitialize = reinterpret_cast<SymInitialize_t>(::GetProcAddress(Inst->m_dllModule, "SymInitialize"));
 	Inst->m_symCleanup = reinterpret_cast<SymCleanup_t>(::GetProcAddress(Inst->m_dllModule, "SymCleanup"));
+#if defined(_WIN64)
+	// 0 Hour Remastered (x64 prep): the 64-bit dbghelp entry points, matching the x64 typedefs in DbgHelpLoader.h.
+	Inst->m_symLoadModule = reinterpret_cast<SymLoadModule_t>(::GetProcAddress(Inst->m_dllModule, "SymLoadModule64"));
+	Inst->m_symUnloadModule = reinterpret_cast<SymUnloadModule_t>(::GetProcAddress(Inst->m_dllModule, "SymUnloadModule64"));
+	Inst->m_symGetModuleBase = reinterpret_cast<SymGetModuleBase_t>(::GetProcAddress(Inst->m_dllModule, "SymGetModuleBase64"));
+	Inst->m_symGetSymFromAddr = reinterpret_cast<SymGetSymFromAddr_t>(::GetProcAddress(Inst->m_dllModule, "SymGetSymFromAddr64"));
+	Inst->m_symGetLineFromAddr = reinterpret_cast<SymGetLineFromAddr_t>(::GetProcAddress(Inst->m_dllModule, "SymGetLineFromAddr64"));
+	Inst->m_symSetOptions = reinterpret_cast<SymSetOptions_t>(::GetProcAddress(Inst->m_dllModule, "SymSetOptions"));
+	Inst->m_symFunctionTableAccess = reinterpret_cast<SymFunctionTableAccess_t>(::GetProcAddress(Inst->m_dllModule, "SymFunctionTableAccess64"));
+	Inst->m_stackWalk = reinterpret_cast<StackWalk_t>(::GetProcAddress(Inst->m_dllModule, "StackWalk64"));
+#else
 	Inst->m_symLoadModule = reinterpret_cast<SymLoadModule_t>(::GetProcAddress(Inst->m_dllModule, "SymLoadModule"));
 	Inst->m_symUnloadModule = reinterpret_cast<SymUnloadModule_t>(::GetProcAddress(Inst->m_dllModule, "SymUnloadModule"));
 	Inst->m_symGetModuleBase = reinterpret_cast<SymGetModuleBase_t>(::GetProcAddress(Inst->m_dllModule, "SymGetModuleBase"));
@@ -121,6 +132,7 @@ bool DbgHelpLoader::load()
 	Inst->m_symSetOptions = reinterpret_cast<SymSetOptions_t>(::GetProcAddress(Inst->m_dllModule, "SymSetOptions"));
 	Inst->m_symFunctionTableAccess = reinterpret_cast<SymFunctionTableAccess_t>(::GetProcAddress(Inst->m_dllModule, "SymFunctionTableAccess"));
 	Inst->m_stackWalk = reinterpret_cast<StackWalk_t>(::GetProcAddress(Inst->m_dllModule, "StackWalk"));
+#endif
 #ifdef RTS_ENABLE_CRASHDUMP
 	Inst->m_miniDumpWriteDump = reinterpret_cast<MiniDumpWriteDump_t>(::GetProcAddress(Inst->m_dllModule, "MiniDumpWriteDump"));
 #endif
@@ -237,20 +249,24 @@ BOOL DbgHelpLoader::symLoadModule(
 	HANDLE hFile,
 	LPSTR ImageName,
 	LPSTR ModuleName,
-	DWORD BaseOfDll,
+	DWORD_PTR BaseOfDll,
 	DWORD SizeOfDll)
 {
 	CriticalSectionClass::LockClass lock(CriticalSection);
 
 	if (Inst != nullptr && Inst->m_symLoadModule)
+#if defined(_WIN64)
+		return Inst->m_symLoadModule(hProcess, hFile, ImageName, ModuleName, BaseOfDll, SizeOfDll) != 0;	// base address, may be above 4 GB
+#else
 		return Inst->m_symLoadModule(hProcess, hFile, ImageName, ModuleName, BaseOfDll, SizeOfDll);
+#endif
 
 	return FALSE;
 }
 
-DWORD DbgHelpLoader::symGetModuleBase(
+DWORD_PTR DbgHelpLoader::symGetModuleBase(
 	HANDLE hProcess,
-	DWORD dwAddr)
+	DWORD_PTR dwAddr)
 {
 	CriticalSectionClass::LockClass lock(CriticalSection);
 
@@ -262,7 +278,7 @@ DWORD DbgHelpLoader::symGetModuleBase(
 
 BOOL DbgHelpLoader::symUnloadModule(
 	HANDLE hProcess,
-	DWORD BaseOfDll)
+	DWORD_PTR BaseOfDll)
 {
 	CriticalSectionClass::LockClass lock(CriticalSection);
 
@@ -274,8 +290,8 @@ BOOL DbgHelpLoader::symUnloadModule(
 
 BOOL DbgHelpLoader::symGetSymFromAddr(
 	HANDLE hProcess,
-	DWORD Address,
-	LPDWORD Displacement,
+	DWORD_PTR Address,
+	DWORD_PTR* Displacement,
 	PIMAGEHLP_SYMBOL Symbol)
 {
 	CriticalSectionClass::LockClass lock(CriticalSection);
@@ -288,7 +304,7 @@ BOOL DbgHelpLoader::symGetSymFromAddr(
 
 BOOL DbgHelpLoader::symGetLineFromAddr(
 	HANDLE hProcess,
-	DWORD dwAddr,
+	DWORD_PTR dwAddr,
 	PDWORD pdwDisplacement,
 	PIMAGEHLP_LINE Line)
 {
@@ -313,7 +329,7 @@ DWORD DbgHelpLoader::symSetOptions(
 
 LPVOID DbgHelpLoader::symFunctionTableAccess(
 	HANDLE hProcess,
-	DWORD AddrBase)
+	DWORD_PTR AddrBase)
 {
 	CriticalSectionClass::LockClass lock(CriticalSection);
 

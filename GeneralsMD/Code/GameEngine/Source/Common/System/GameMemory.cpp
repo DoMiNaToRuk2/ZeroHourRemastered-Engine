@@ -134,7 +134,11 @@ DECLARE_PERF_TIMER(MemoryPoolInitFilling)
 
 #ifdef MEMORYPOOL_BOUNDINGWALL
 
+	#if defined(_WIN64)
+	#define WALLCOUNT (4)	// 0 Hour Remastered (x64 prep): 16 bytes, so the user data stays 16-byte aligned (see MEM_BOUND_ALIGNMENT)
+	#else
 	#define WALLCOUNT (2)	// default setting of 8 requires 4*4*2==32 extra bytes PER BLOCK
+	#endif
 	#define WALLSIZE	(WALLCOUNT * sizeof(Int))
 
 #endif
@@ -200,7 +204,19 @@ static Bool theMainInitFlag = false;
 // ----------------------------------------------------------------------------
 
 /// @todo srj -- make this work for 8
+#if defined(_WIN64)
+// 0 Hour Remastered (x64 prep): on x64, MSVC (and the SSE, 64-bit atomic and pointer members of game objects)
+// expect operator new to return 16-byte-aligned memory, and the global operator new comes here. So every pool
+// size, the block header (MemoryPoolSingleBlock, see MEMORYPOOL_MPSB_ALIGN) and the walls are kept multiples of
+// 16. The 32-bit build keeps the original 4-byte rounding, so its pool sizes and memory layout do not change.
+#define MEM_BOUND_ALIGNMENT 16
+#define MEMORYPOOL_MPSB_ALIGN alignas(16)
+#else
 #define MEM_BOUND_ALIGNMENT 4
+#define MEMORYPOOL_MPSB_ALIGN
+#endif
+/// GameMemoryInit.cpp rounds the pool block COUNTS (not sizes) up to a multiple of 4.
+#define MEM_COUNT_ALIGNMENT 4
 
 static Int roundUpMemBound(Int i);
 static void *sysAllocateDoNotZero(Int numBytes);
@@ -393,7 +409,7 @@ public:
 	Note also that we directly allocate/free these with sysAllocate/sysFree, so ctors/dtors
 	are never executed, nor would virtual functions work -- I know, it's a little evil.
 */
-class MemoryPoolSingleBlock
+class MEMORYPOOL_MPSB_ALIGN MemoryPoolSingleBlock
 {
 private:
 
@@ -461,6 +477,13 @@ public:
 #endif
 
 };
+// 0 Hour Remastered (x64 prep): the user data starts right after the header (and the leading wall), so that
+// offset must keep the MEM_BOUND_ALIGNMENT that the block start has.
+#ifdef MEMORYPOOL_BOUNDINGWALL
+static_assert((sizeof(MemoryPoolSingleBlock) + WALLSIZE) % MEM_BOUND_ALIGNMENT == 0, "pool user data would be misaligned");
+#else
+static_assert(sizeof(MemoryPoolSingleBlock) % MEM_BOUND_ALIGNMENT == 0, "pool user data would be misaligned");
+#endif
 // ----------------------------------------------------------------------------
 class MemoryPoolBlob
 {
@@ -1556,7 +1579,7 @@ MemoryPool::~MemoryPool()
 */
 MemoryPoolBlob* MemoryPool::createBlob(Int allocationCount)
 {
-	DEBUG_ASSERTCRASH(allocationCount > 0 && allocationCount%MEM_BOUND_ALIGNMENT==0, ("bad allocationCount (must be >0 and evenly divisible by %d)",MEM_BOUND_ALIGNMENT));
+	DEBUG_ASSERTCRASH(allocationCount > 0 && allocationCount%MEM_COUNT_ALIGNMENT==0, ("bad allocationCount (must be >0 and evenly divisible by %d)",MEM_COUNT_ALIGNMENT));
 
 	MemoryPoolBlob* blob = new (::sysAllocateDoNotZero(sizeof(MemoryPoolBlob))) MemoryPoolBlob;	// will throw on failure
 

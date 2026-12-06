@@ -1821,8 +1821,11 @@ WindowMsgHandledType GadgetListBoxSystem( GameWindow *window, UnsignedInt msg,
 		case GLM_GET_SELECTION:
 		{
 
+			// 0 Hour Remastered (x64 prep): a multi-select listbox hands back its selection array pointer (callers pass
+			// the address of an Int*, e.g. GameSpy/Chat.cpp). Store the whole pointer: storing it as an Int cut it to
+			// 32 bits on x64. Same 4-byte store on the 32-bit build.
 			if( list->multiSelect )
-				*(Int*)mData2 = (Int)list->selections;
+				*(Int**)mData2 = list->selections;
 			else
 				*(Int*)mData2 = list->selectPos;
 
