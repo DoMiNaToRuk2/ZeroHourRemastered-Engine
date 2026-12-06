@@ -16,8 +16,9 @@ section 4. Movie inventory: `docs/x64-audits/bik_inventory.csv`.
   number Bink itself reports). A damaged or short file can no longer stop the loop; it just keeps showing its last picture
   until the count is reached.
 - All 70 movies in the game folder (the 41 Zero Hour uses and 29 base-Generals ones) were measured on copies: all Bink 1,
-  one picture format, two sound formats. FFmpeg decodes every one of them to its last frame with no error, and a test
-  program running the real player code over all of them confirms the frame counts, the loops and the sound (section 4).
+  one picture format, two sound formats. FFmpeg decodes every one of them to its last frame with no error. A test
+  program runs the real player code with the game's call patterns; so far it has been run on a few small movies only
+  (section 4). The run over all 70 has not finished yet.
 - FFmpeg is used only as LGPL DLLs. The build refuses a GPL/nonfree or static FFmpeg, and the game itself refuses to use
   an FFmpeg whose DLLs say they are not LGPL.
 - Movie sound plays through XAudio2 (part of Windows), next to the game's sound, the way Bink played it next to Miles. The
@@ -54,6 +55,8 @@ Files: `Core/GameEngineDevice/Source/VideoDevice/FFmpeg/FFmpegFile.cpp`, `FFmpeg
   key keeps Bink. Read once when the game client is created (`FFmpegVideoPlayer::createSelectedPlayer`). Phase 8's
   launcher is the place to turn it on.
 - 64-bit: FFmpeg always (no 64-bit Bink); if the FFmpeg DLLs are not LGPL builds, no movies play (`NullVideoPlayer`).
+- The FFmpeg DLLs are normal (not delay-loaded) imports. A 32-bit exe built with the option needs them next to it to
+  start at all, even when it plays movies through Bink. The normal 32-bit build (option OFF) does not import them.
 
 ## 3. Licence: LGPL DLLs only
 
@@ -107,6 +110,13 @@ small stand-ins for the engine headers, and drives them with the game's own call
 - XAudio2 sound output: 1 s of silence drains in 1.03 s.
 - The full run over all 70 movies (load, loop, goto, pacing, a 1.5 s stall) was still running when this was committed;
   its output goes to `results.txt` in the harness folder. Any `FAIL` line there needs a look before the game tests.
+- Review (2026-12-06): the full run never wrote `results.txt`. The reviewer ran the harness on the small movies only
+  (`VS_small`, `Comp_AirGen_000`, `Comp_AirGen_inv_000`, `Comp_LaserGen_inv_000`, `EA_LOGO`) while the other workflow
+  had a speed test running: load, loop and goto all correct (EA_LOGO: 96 frames, 153600 samples at 48 kHz = 3.20 s,
+  both loop passes identical, goto reaches the last frame with its sound dropped). Note: the harness's `goto` mode
+  expects 2 audio flushes, so it prints `FAIL` for every silent movie (the portraits, `VS_small`, probably
+  `GC_Background`) even though the picture and frame index are right. Read those lines by `last_matches` and `index`,
+  or fix the check (flushes == 2 only when the movie has sound) before the full run.
 
 ## 5. For chunk 3 (OpenAL Soft)
 
