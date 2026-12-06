@@ -27,6 +27,8 @@
 // position with the camera's inverse view-projection, looks it up in the map (2 x 2 hardware PCF) and multiplies the
 // world drawn so far by 1 - shade x (1 - lit x ramp(N.L)): faces turned away from the sun are shadowed, as the classic
 // volumes shadow them, apart from the terrain's (told from objects by the depth copied at the terrain pass's end).
+// W5/F5 chunk 5 gates (section 0.74): the light of the OPAQUE pass's additive draws stays unshadowed (Masked); the physical
+// model's N.L uses the game's own sun (g_realSun), not the length-scaled one.
 // W5/F5 chunk 5 (section 0.73): the frame's dynamic point lights (DynamicLight) keep their light; the physical model's hue and
 // minimum strength (Shade).
 
@@ -174,6 +176,8 @@ cbuffer ApplyConstants : register(b0)
 	float4 g_lightA[16];	// W5/F5 chunk 5, the dynamic point lights: xyz the position, w the inner range
 	float4 g_lightB[16];	// xyz the diffuse light, w the outer range
 	float4 g_lightC[16];	// xyz the ambient light
+	float4 g_realSun;	// W5/F5 chunk 5 gates: xyz towards the game's sun without the length (the physical model's N.L), w 1 = t6 / t7 hold the
+	                 	// additive draws' mask
 };
 
 Texture2D<float> g_shadowMap : register(t0);
@@ -184,6 +188,8 @@ Texture2D<float> g_terrainDepth : register(t4);
 SamplerComparisonState g_shadowCmp : register(s0);
 SamplerState g_shadowPoint : register(s1);
 Texture2D<float> g_shadowMinMap : register(t5);	// the smallest depth of each kMinTile x kMinTile texel tile of the map
+Texture2DMS<float4> g_maskMS : register(t6);	// W5/F5 chunk 5 gates: the light the OPAQUE pass's additive draws added (RGB)
+Texture2D<float4> g_mask : register(t7);
 
 static const uint kMinTile = 16;
 
@@ -419,10 +425,12 @@ float4 Shade(float3 world, float3 dx, float3 dy, float d, bool terrain)
 		}
 		else
 		{
-			const float l = saturate(ndl);
-			const float3 full = g_ambient.xyz + dyn + g_diffuse.xyz * l;
-			const float fullL = max(dot(full, kLuma), 1e-4);
-			const float front = max(1.0 - dot(g_ambient.xyz + dyn + g_diffuse.xyz * (lit * l), kLuma) / fullL, minDark * (1.0 - lit));
+			// chunk 5 gates: the light the sun adds from the game's own sun (the length moves the shadow, not the light); a pixel with
+			// no light at all keeps its own (no ratio)
+			const float l = saturate(dot(n, g_realSun.xyz));
+			const float fullL = dot(g_ambient.xyz + dyn + g_diffuse.xyz * l, kLuma);
+			const float kept = fullL > 1e-4 ? dot(g_ambient.xyz + dyn + g_diffuse.xyz * (lit * l), kLuma) / fullL : 1.0;
+			const float front = max(1.0 - kept, minDark * (1.0 - lit));
 			const float back = max(g_tint.w * sunShare, minDark);	// the classic darkening (darkness 1; the strength is applied below)
 			L = 1.0 - lerp(back, front, saturate(ndl * 10.0));
 		}
@@ -438,6 +446,19 @@ float3 Pick(float3 world, float d, float3 wa, float da, float3 wb, float db)
 	return abs(da - d) < abs(db - d) ? world - wa : wb - world;
 }
 
+/// W5/F5 chunk 5 gates: the share m of the pixel's light that the OPAQUE pass's additive draws added (a glow, a burning decal) is
+/// not the sun's: it stays unshadowed. lerp(shade, 1, m) keeps a little less than the exact (base shade + add) / (base + add)
+/// wherever base + add <= 1, so it never brightens a pixel past its unshadowed value.
+float MaskValue(float4 v)
+{
+	return saturate(max(v.r, max(v.g, v.b)));
+}
+
+float4 Masked(float4 shade, float m)
+{
+	return float4(lerp(shade.rgb, float3(1.0, 1.0, 1.0), m), shade.a);
+}
+
 float4 ps_apply(float4 position : SV_Position) : SV_Target
 {
 	const int2 px = int2(position.xy);
@@ -448,7 +469,8 @@ float4 ps_apply(float4 position : SV_Position) : SV_Target
 	const float3 dx = Pick(world, d, WorldOf(position.xy - float2(1.0, 0.0), dl), dl, WorldOf(position.xy + float2(1.0, 0.0), dr), dr);
 	const float3 dy = Pick(world, d, WorldOf(position.xy - float2(0.0, 1.0), du), du, WorldOf(position.xy + float2(0.0, 1.0), dd), dd);
 	const bool terrain = g_flags.x > 0.5 && g_terrainDepth.Load(int3(px, 0)) == d;
-	return Shade(world, dx, dy, d, terrain);
+	const float m = g_realSun.w > 0.5 ? MaskValue(g_mask.Load(int3(px, 0))) : 0.0;
+	return Masked(Shade(world, dx, dy, d, terrain), m);
 }
 
 /// Sample s of pixel px, at the sample's own position
@@ -486,7 +508,16 @@ float4 ps_apply_px_ms(float4 position : SV_Position) : SV_Target
 	const int2 px = int2(position.xy);
 	if (IsEdge(px))
 		discard;
-	return ShadeSample(px, 0);
+	float m = 0.0;
+	if (g_realSun.w > 0.5)
+	{
+		uint w, h, count;
+		g_maskMS.GetDimensions(w, h, count);
+		for (uint s = 0; s < count; ++s)
+			m += MaskValue(g_maskMS.Load(px, s));
+		m /= (float)max(count, 1u);
+	}
+	return Masked(ShadeSample(px, 0), m);
 }
 
 float4 ps_apply_ms(float4 position : SV_Position, uint sampleIndex : SV_SampleIndex) : SV_Target
@@ -494,5 +525,6 @@ float4 ps_apply_ms(float4 position : SV_Position, uint sampleIndex : SV_SampleIn
 	const int2 px = int2(position.xy);
 	if (!IsEdge(px))
 		discard;
-	return ShadeSample(px, sampleIndex);
+	const float m = g_realSun.w > 0.5 ? MaskValue(g_maskMS.Load(px, sampleIndex)) : 0.0;
+	return Masked(ShadeSample(px, sampleIndex), m);
 }

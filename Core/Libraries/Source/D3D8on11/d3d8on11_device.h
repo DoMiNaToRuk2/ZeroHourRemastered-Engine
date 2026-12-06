@@ -1153,6 +1153,20 @@ private:
 	unsigned long long m_shadowLightFrames = 0, m_shadowLightsGiven = 0, m_shadowLightsRefused = 0;	///< summary line
 	float m_shadowTint[4] = {};	///< 1 - the frame's shadow colour (xyz), its luminance (w): the physical model's hue
 	float m_shadowSinElevation = 0.0f;	///< the flat ground's N.L (the sun's elevation over the ground under the screen's centre)
+	// W5/F5 chunk 5 gates (docs\DX11_DESIGN.md section 0.74; after the last member above): the additive draws' light mask, the
+	// game's own (unscaled) sun for the physical model's lighting
+	ID3D11Texture2D* m_shadowMask = nullptr;	///< RGBA8, the scene depth's size and sample count: the light additive draws add in OPAQUE
+	ID3D11RenderTargetView* m_shadowMaskRTV = nullptr;
+	ID3D11ShaderResourceView* m_shadowMaskSRV = nullptr;
+	UINT m_shadowMaskWidth = 0, m_shadowMaskHeight = 0, m_shadowMaskSamples = 0;
+	bool m_shadowMaskFailed = false;	///< creation failed (logged once); retried after the next Reset
+	bool m_shadowMaskUsed = false;	///< this armed frame drew into the mask (it is cleared at the first such draw)
+	ID3D11BlendState* m_shadowMaskBlend[16] = {};	///< by D3DBLEND source factor: src x factor + mask, RGB only
+	ID3D11DepthStencilState* m_shadowMaskDepth[9] = {};	///< by D3DCMPFUNC (0 = no depth test): the test only, no writes, no stencil
+	float m_shadowRealSun[3] = {};	///< towards the game's sun without the length (the physical model's N.L)
+	unsigned long long m_shadowMaskDraws = 0, m_shadowSkipAdditive = 0;	///< summary line
+	void ShadowMaskAfterDraw(bool indexed, UINT count, UINT start, INT baseVertex);	///< an additive OPAQUE draw again into the mask
+	bool EnsureShadowMask();
 };
 
 } // namespace d3d8on11

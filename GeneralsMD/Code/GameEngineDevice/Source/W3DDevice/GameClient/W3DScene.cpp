@@ -603,12 +603,12 @@ static bool remasterShadowReachesView(const SphereClass &sphere, const CameraCla
 		return false;
 	// W5/F5 chunk 5: up to 16 spheres along the sweep, each widened by half the step between them, so together they cover the
 	// whole swept sphere (with at most 8 spheres of radius r, the long shadow of a small object could pass between them and
-	// come in late)
+	// come in late). Chunk 5 gates: from the object's own centre (k = 0), so the first half step is covered too.
 	Int steps = (Int)(len / r) + 1;
 	steps = steps < 16 ? steps : 16;
 	const Real stepLen = sqrtf(len * len + (c.Z - ground) * (c.Z - ground)) / (Real)steps;
 	const Real rs = r + 0.5f * stepLen;
-	for (Int k = 1; k <= steps; ++k)
+	for (Int k = 0; k <= steps; ++k)
 	{
 		const Real u = (Real)k / (Real)steps;
 		const SphereClass s(Vector3(c.X + dx * len * u, c.Y + dy * len * u, c.Z + (ground - c.Z) * u), rs);
@@ -650,7 +650,11 @@ void RTS3DScene::remasterBeginShadowFrame(RenderInfoClass &rinfo)
 	// elsewhere on the map would make the box, and so every texel, larger): the heights on a 24 x 24 grid over the view's
 	// footprint on the map's lowest plane (read only, client side; only while the shadow map is on)
 	float fitMinZ = minZ, fitMaxZ = maxZ;
-	if (W3DRemaster_ShadowsWanted() && TheTerrainRenderObject != nullptr)
+	// W5/F5 chunk 5 gates: nothing more to do in a pass the shadow map never arms in (the water's mirror, custom passes)
+	const bool sceneAllows = m_customPassMode == SCENE_PASS_DEFAULT && Get_Extra_Pass_Polygon_Mode() == EXTRA_PASS_DISABLE
+		&& TheTerrainRenderObject != nullptr && !ShaderClass::Is_Backface_Culling_Inverted();
+	const bool wanted = sceneAllows && W3DRemaster_ShadowsWanted();
+	if (wanted)
 	{
 		const Vector3* corners = rinfo.Camera.Get_Frustum_Corners();
 		Real x0 = 1e30f, x1 = -1e30f, y0 = 1e30f, y1 = -1e30f;
@@ -688,23 +692,49 @@ void RTS3DScene::remasterBeginShadowFrame(RenderInfoClass &rinfo)
 	// W5/F5 chunk 4: at the Terrain pass's begin the camera's view is still pending inside DX8Wrapper (it reaches the device at the
 	// first draw), so the renderer would see the previous draw's view: hand it over now (only while the shadow map is on; the
 	// next draw sets the same matrix again)
-	if (W3DRemaster_ShadowsWanted())
+	if (wanted)
 	{
 		Matrix4x4 view;
 		DX8Wrapper::Get_Transform(D3DTS_VIEW, view);
 		DX8Wrapper::_Set_DX8_Transform(D3DTS_VIEW, To_D3DMATRIX(view));
 	}
-	// W5/F5 chunk 4: the objects' lights for the physical model (the scene's ambient and the sun's diffuse, as objects are lit)
-	const Vector3 ambient = Get_Ambient_Light();
+	// W5/F5 chunk 4: the objects' lights for the physical model (the scene's ambient and the sun's diffuse, as objects are lit).
+	// Chunk 5 gates: the other global lights (fill lights) are not the sun's, so their light on flat ground (their diffuse x their
+	// N.L with the ground's up) counts as ambient; and the pair is scaled into 0..1 together (Convert_Color does not clamp: a
+	// light above 1 would spill into the next channel), which keeps their ratio.
+	Vector3 ambient = Get_Ambient_Light();
 	Vector3 diffuse(1.0f, 1.0f, 1.0f);
 	if (m_numGlobalLights > 0 && m_globalLight[0] != nullptr)
 		m_globalLight[0]->Get_Diffuse(&diffuse);
-	W3DRemaster_ShadowPassBegin(m_customPassMode == SCENE_PASS_DEFAULT && Get_Extra_Pass_Polygon_Mode() == EXTRA_PASS_DISABLE
-		&& TheTerrainRenderObject != nullptr && !ShaderClass::Is_Backface_Culling_Inverted(), sunTowards, sunPosition, shadowColor, fitMinZ, fitMaxZ,
-		DX8Wrapper::Convert_Color(ambient, 0.0f) & 0xFFFFFFu, DX8Wrapper::Convert_Color(diffuse, 0.0f) & 0xFFFFFFu);
+	for (Int i = 1; i < m_numGlobalLights && i < LightEnvironmentClass::MAX_LIGHTS; ++i)
+	{
+		if (m_globalLight[i] == nullptr)
+			continue;
+		Vector3 fill;
+		m_globalLight[i]->Get_Diffuse(&fill);
+		Vector3 towardsFill = -m_globalLight[i]->Get_Transform().Get_Z_Vector();	// as LightEnvironmentClass lights with it
+		const Real len = towardsFill.Length();
+		const Real up = len > 1e-6f ? towardsFill.Z / len : 0.0f;
+		if (up > 0.0f)
+			ambient += fill * up;
+	}
+	Real largest = 1.0f;
+	for (Int k = 0; k < 3; ++k)
+	{
+		largest = ambient[k] > largest ? ambient[k] : largest;
+		largest = diffuse[k] > largest ? diffuse[k] : largest;
+	}
+	for (Int k = 0; k < 3; ++k)
+	{
+		const Real a = ambient[k] / largest, d = diffuse[k] / largest;
+		ambient[k] = a > 0.0f ? (a < 1.0f ? a : 1.0f) : 0.0f;	// NaN gives 0
+		diffuse[k] = d > 0.0f ? (d < 1.0f ? d : 1.0f) : 0.0f;
+	}
+	W3DRemaster_ShadowPassBegin(sceneAllows, sunTowards, sunPosition, shadowColor, fitMinZ, fitMaxZ, DX8Wrapper::Convert_Color(ambient, 0.0f) & 0xFFFFFFu,
+		DX8Wrapper::Convert_Color(diffuse, 0.0f) & 0xFFFFFFu);
 	// W5/F5 chunk 5: the dynamic point lights that reach the view (fires, explosions): the shadow never takes their light away.
 	// Read only (the lights are client objects); only while the shadow map is on.
-	if (W3DRemaster_ShadowsWanted())
+	if (wanted)
 	{
 		W3DRemasterShadowLight lights[16];
 		Int count = 0;
