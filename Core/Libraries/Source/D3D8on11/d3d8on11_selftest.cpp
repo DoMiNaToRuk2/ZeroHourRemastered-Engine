@@ -4755,8 +4755,50 @@ struct WaterSceneOptions
 	DWORD shroud = 0xFFFFFFFF;	///< stage 3's texture (the shroud)
 	DWORD sparkles = 0xFF000000;	///< stage 1's and 2's texture (the sparkles)
 	bool object = false;	///< a red quad under the water at z -50 (x -900..-600, y -200..200), drawn in OPAQUE
+	bool rh = false;	///< W3D's right-handed camera (view z = z - 1000, projection _34 = -1): the same picture
+	bool tilt = false;	///< a right-handed camera at (0, -1200, 600) looking at the origin (WaterTiltView; needs rh), a flat bed at z -100, the water to y 1500
+	bool wall = false;	///< tilt: a green wall (x -200..200, z 0..300) standing on the water at y 300, drawn in OPAQUE
 	BOOL armed = FALSE;	///< out
 };
+
+/// F8: the tilted water scene's right-handed view (W3D's convention: the camera looks down its -z), eye (0, -1200, 600), target
+/// the origin, world z up. Row vectors: view = world V.
+static D3DMATRIX WaterTiltView()
+{
+	const double ex = 0.0, ey = -1200.0, ez = 600.0;
+	double f[3] = { -ex, -ey, -ez };
+	const double fl = sqrt(f[0] * f[0] + f[1] * f[1] + f[2] * f[2]);
+	for (double& c : f)
+		c /= fl;
+	const double zx = -f[0], zy = -f[1], zz = -f[2];	// view z = backwards
+	// x = up x z (up = world z), normalised; y = z x x
+	double xx = -zy, xy = zx, xz = 0.0;
+	const double xl = sqrt(xx * xx + xy * xy);
+	xx /= xl;
+	xy /= xl;
+	const double yx = zy * xz - zz * xy, yy = zz * xx - zx * xz, yz = zx * xy - zy * xx;
+	D3DMATRIX v = {};
+	v._11 = (float)xx; v._21 = (float)xy; v._31 = (float)xz;
+	v._12 = (float)yx; v._22 = (float)yy; v._32 = (float)yz;
+	v._13 = (float)zx; v._23 = (float)zy; v._33 = (float)zz;
+	v._41 = (float)-(xx * ex + xy * ey + xz * ez);
+	v._42 = (float)-(yx * ex + yy * ey + yz * ez);
+	v._43 = (float)-(zx * ex + zy * ey + zz * ez);
+	v._44 = 1.0f;
+	return v;
+}
+
+/// F8: the pixel of a world point in the tilted scene (projection _11 = _22 = 1, right-handed)
+static void WaterTiltPixel(double x, double y, double z, UINT w, UINT h, double& px, double& py)
+{
+	const D3DMATRIX v = WaterTiltView();
+	const double vx = x * v._11 + y * v._21 + z * v._31 + v._41;
+	const double vy = x * v._12 + y * v._22 + z * v._32 + v._42;
+	const double vz = x * v._13 + y * v._23 + z * v._33 + v._43;
+	const double d = -vz;
+	px = (vx / d + 1.0) * 0.5 * w;
+	py = (1.0 - vy / d) * 0.5 * h;
+}
 
 static bool DrawWaterScene(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, DWORD waterPS, const RemasterWaterFrame& frame, WaterSceneOptions& o,
 	std::vector<DWORD>& out, UINT& width, UINT& height, std::string& error)
@@ -4802,16 +4844,18 @@ static bool DrawWaterScene(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, DWORD 
 		dev->SetViewport(&vp);
 		D3DMATRIX identity = {};
 		identity._11 = identity._22 = identity._33 = identity._44 = 1.0f;
-		D3DMATRIX view = identity;	// view = (x, y, 1000 - z)
-		view._33 = -1.0f;
-		view._43 = 1000.0f;
+		D3DMATRIX view = identity;	// view = (x, y, 1000 - z); right-handed: (x, y, z - 1000), visible z negative
+		view._33 = o.rh ? 1.0f : -1.0f;
+		view._43 = o.rh ? -1000.0f : 1000.0f;
 		const float zn = 10.0f, zf = 4000.0f;
 		D3DMATRIX proj = {};
 		proj._11 = 1.0f;
 		proj._22 = 1.0f;
-		proj._33 = zf / (zf - zn);
-		proj._34 = 1.0f;
+		proj._33 = (o.rh ? -zf : zf) / (zf - zn);
+		proj._34 = o.rh ? -1.0f : 1.0f;
 		proj._43 = -zn * zf / (zf - zn);
+		if (o.tilt)
+			view = WaterTiltView();
 		dev->SetTransform(D3DTS_WORLD, &identity);
 		dev->SetTransform(D3DTS_VIEW, &view);
 		dev->SetTransform(D3DTS_PROJECTION, &proj);
@@ -4839,14 +4883,19 @@ static bool DrawWaterScene(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, DWORD 
 		dev->Clear(0, nullptr, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, 0xFF000000, 1.0f, 0);
 		struct V { float x, y, z; DWORD c; float u, v; };
 		const DWORD g = o.ground;
-		const V ground[4] = { { -2000.0f, -2000.0f, -200.0f, g, 0.0f, 0.0f }, { 2000.0f, -2000.0f, 200.0f, g, 1.0f, 0.0f },
-			{ -2000.0f, 2000.0f, -200.0f, g, 0.0f, 1.0f }, { 2000.0f, 2000.0f, 200.0f, g, 1.0f, 1.0f } };
+		const float gz = o.tilt ? -100.0f : 200.0f, gz0 = o.tilt ? -100.0f : -200.0f;	// tilt: a flat bed 100 under the water
+		const V ground[4] = { { -2000.0f, -2000.0f, gz0, g, 0.0f, 0.0f }, { 2000.0f, -2000.0f, gz, g, 1.0f, 0.0f },
+			{ -2000.0f, 2000.0f, gz0, g, 0.0f, 1.0f }, { 2000.0f, 2000.0f, gz, g, 1.0f, 1.0f } };
+		const DWORD gw = 0xFF00FF00;	// tilt: a green wall standing on the water at y 300
+		const V wall[4] = { { -200.0f, 300.0f, 0.0f, gw, 0.0f, 0.0f }, { 200.0f, 300.0f, 0.0f, gw, 1.0f, 0.0f },
+			{ -200.0f, 300.0f, 300.0f, gw, 0.0f, 1.0f }, { 200.0f, 300.0f, 300.0f, gw, 1.0f, 1.0f } };
 		const DWORD r = 0xFFFF0000;
 		const V object[4] = { { -900.0f, -200.0f, -50.0f, r, 0.0f, 0.0f }, { -600.0f, -200.0f, -50.0f, r, 1.0f, 0.0f },
 			{ -900.0f, 200.0f, -50.0f, r, 0.0f, 1.0f }, { -600.0f, 200.0f, -50.0f, r, 1.0f, 1.0f } };
 		const DWORD w = o.water;
+		const float wy1 = o.tilt ? 1500.0f : 500.0f;
 		const V water[4] = { { -1000.0f, -500.0f, 0.0f, w, 0.0f, 0.0f }, { 1000.0f, -500.0f, 0.0f, w, 1.0f, 0.0f },
-			{ -1000.0f, 500.0f, 0.0f, w, 0.0f, 1.0f }, { 1000.0f, 500.0f, 0.0f, w, 1.0f, 1.0f } };
+			{ -1000.0f, wy1, 0.0f, w, 0.0f, 1.0f }, { 1000.0f, wy1, 0.0f, w, 1.0f, 1.0f } };
 		HRESULT hr = S_OK;
 		auto drawWater = [&]()
 		{
@@ -4880,6 +4929,8 @@ static bool DrawWaterScene(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, DWORD 
 		ext->MarkPass(REMASTER_PASS_OPAQUE, TRUE);
 		if (o.object && SUCCEEDED(hr))
 			hr = dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, object, sizeof(V));
+		if (o.wall && SUCCEEDED(hr))
+			hr = dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, wall, sizeof(V));
 		if (o.where == 1)
 			drawWater();
 		ext->MarkPass(REMASTER_PASS_OPAQUE, FALSE);
@@ -5106,6 +5157,75 @@ void SelfTest::TestWaterDraws(IRemasterD3D11Ext* ext, const RemasterWaterSetting
 			m_report.Line("ext.water.objects", buf);
 		else
 			m_report.Fail("ext.water.objects", buf);
+	}
+	// ext.water.rh: W3D's camera is right-handed (projection _34 = -1). The same scene seen through a right-handed view and
+	// projection is the same picture, so with every part on (depth, refraction, reflection, foam, glint, an object under the
+	// water) the water must come out the same as with the left-handed camera (reviewer pass 2: positions were mirrored).
+	if (ok)
+	{
+		std::vector<DWORD> lhImg, rhImg, classicImg;
+		WaterSceneOptions ol, orh, oc;
+		ol.object = orh.object = oc.object = true;
+		ol.sparkles = orh.sparkles = oc.sparkles = 0xFFFFFFFF;
+		orh.rh = oc.rh = true;
+		ok = ext->SetWaterSettings(&offSettings) && DrawWaterScene(m_dev, ext, ps, frame, oc, classicImg, w, h, error) && ext->SetWaterSettings(&on)
+			&& DrawWaterScene(m_dev, ext, ps, frame, ol, lhImg, w, h, error) && DrawWaterScene(m_dev, ext, ps, frame, orh, rhImg, w, h, error);
+		int maxDiff = 0, maxFromClassic = 0;
+		for (size_t i = 0; ok && i < lhImg.size(); ++i)
+		{
+			for (int c = 0; c < 3; ++c)
+			{
+				maxDiff = (std::max)(maxDiff, abs(Channel(lhImg[i], c) - Channel(rhImg[i], c)));
+				maxFromClassic = (std::max)(maxFromClassic, abs(Channel(rhImg[i], c) - Channel(classicImg[i], c)));
+			}
+		}
+		const bool pass = ok && ol.armed && orh.armed && maxDiff <= 2 && maxFromClassic >= 8;
+		snprintf(buf, sizeof(buf), "%s (armed %d %d; largest left- vs right-handed difference %d (<= 2), right-handed vs classic %d (>= 8: the new water drew))",
+			pass ? "pass" : "FAIL", (int)ol.armed, (int)orh.armed, maxDiff, maxFromClassic);
+		if (pass)
+			m_report.Line("ext.water.rh", buf);
+		else
+			m_report.Fail("ext.water.rh", buf);
+	}
+	// ext.water.reflect: a right-handed camera looking down at 27 degrees over flat water with a green wall standing on it
+	// (y 300, x -200..200, up to z 300). With only the reflection part, no waves, and the debug view waterreflect (the screen
+	// reflection times its confidence; dark magenta where the sky is used): the wall's mirror image below the water line (the
+	// pixel of (0, 300, -100)) is green; beside it (the pixel of (600, 300, -100)) the sky; and without the wall the mirror pixel is the sky too.
+	if (ok)
+	{
+		RemasterWaterSettings reflectOnly = on;
+		reflectOnly.parts = REMASTER_WATER_PART_REFLECTION;
+		reflectOnly.reflection = REMASTER_WATER_REFLECTION_SCREEN;
+		reflectOnly.waves = 0.0f;
+		std::vector<DWORD> withWall, noWall;
+		WaterSceneOptions ow, on0;
+		ow.rh = on0.rh = true;
+		ow.tilt = on0.tilt = true;
+		ow.wall = true;
+		ok = ext->SetWaterSettings(&reflectOnly) ? true : (error = "SetWaterSettings refused the reflection-only settings", false);
+		const BOOL viewOk = ok ? ext->SetDebugView(REMASTER_DEBUG_VIEW_WATER_REFLECT) : FALSE;
+		ok = ok && DrawWaterScene(m_dev, ext, ps, frame, ow, withWall, w, h, error) && DrawWaterScene(m_dev, ext, ps, frame, on0, noWall, w, h, error);
+		ext->SetDebugView(REMASTER_DEBUG_VIEW_OFF);
+		bool pass = ok && viewOk && ow.armed && on0.armed;
+		std::string detail;
+		if (ok)
+		{
+			double mx, my, sx, sy;
+			WaterTiltPixel(0.0, 300.0, -100.0, w, h, mx, my);
+			WaterTiltPixel(600.0, 300.0, -100.0, w, h, sx, sy);
+			const DWORD mirror = withWall[(size_t)my * w + (size_t)mx], beside = withWall[(size_t)sy * w + (size_t)sx];
+			const int greenNoWall = Channel(noWall[(size_t)my * w + (size_t)mx], 1);	// the same pixel without the wall: the sky
+			pass = pass && Channel(mirror, 1) >= 128 && Channel(mirror, 0) <= 40 && Channel(beside, 1) <= 8 && greenNoWall <= 8;
+			char part[320];
+			snprintf(part, sizeof(part), "mirror pixel (%d, %d): %d %d %d (green >= 128); beside (%d, %d): %d %d %d (green <= 8); the mirror pixel without the wall: green %d (<= 8)",
+				(int)mx, (int)my, Channel(mirror, 0), Channel(mirror, 1), Channel(mirror, 2), (int)sx, (int)sy, Channel(beside, 0), Channel(beside, 1), Channel(beside, 2), greenNoWall);
+			detail = part;
+		}
+		snprintf(buf, sizeof(buf), "%s (debug view %d, armed %d %d; %s)", pass ? "pass" : "FAIL", (int)viewOk, (int)ow.armed, (int)on0.armed, detail.c_str());
+		if (pass)
+			m_report.Line("ext.water.reflect", buf);
+		else
+			m_report.Fail("ext.water.reflect", buf);
 	}
 	ext->SetWaterSettings(&offSettings);
 	m_dev->DeletePixelShader(ps);

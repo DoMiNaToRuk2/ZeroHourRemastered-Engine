@@ -590,28 +590,34 @@ void NativeDevice8::WaterBind(UINT kind)
 	const DWORD* rs = m_renderStates;
 	float c[80] = {};
 	static_assert(sizeof(c) == sizeof(m_waterUploaded), "the water constants' size");
-	// g_wProj, g_wViewport, g_wPixels
-	c[0] = p._11;
-	c[1] = p._22;
-	c[2] = p._31;
-	c[3] = p._32;
+	// g_wProj, g_wViewport, g_wPixels. The shader works in a "forward" view space: x and y as the view's, z the distance in
+	// front of the camera (the depths it reads are positive). W3D's camera is right-handed (_34 = -1: visible points have
+	// negative view z), the self-tests' is left-handed (_34 = +1): zSign is the view z of a point 1 in front, and the inverse
+	// view's z column below is multiplied by it, so forward -> world is one matrix either way. P31 / P32 get the same sign.
+	const float zSign = p._34 < 0.0f ? -1.0f : 1.0f;
+	const float wScale = fabsf(p._34);	// clip w = wScale x the distance (_44 = 0 for a perspective projection)
+	c[0] = p._11 / wScale;
+	c[1] = p._22 / wScale;
+	c[2] = zSign * p._31 / wScale;
+	c[3] = zSign * p._32 / wScale;
 	const float vw = m_viewport.Width ? (float)m_viewport.Width : 1.0f, vh = m_viewport.Height ? (float)m_viewport.Height : 1.0f;
 	c[4] = (float)m_viewport.X;
 	c[5] = (float)m_viewport.Y;
 	c[6] = 1.0f / vw;
 	c[7] = 1.0f / vh;
-	c[8] = p._22 * vh * 0.5f;
+	c[8] = c[1] * vh * 0.5f;
 	c[9] = (float)m_pp.BackBufferWidth;
 	c[10] = (float)m_pp.BackBufferHeight;
 	const bool hdr = m_waterColorFormat == DXGI_FORMAT_R16G16B16A16_FLOAT || m_waterColorFormat == DXGI_FORMAT_R32G32B32A32_FLOAT
 		|| m_waterColorFormat == DXGI_FORMAT_R11G11B10_FLOAT;
 	c[11] = hdr ? 4.0f : 1.0f;
-	// g_wInvView0..2: the view is a rotation and a translation (row vectors: view = world R + T), so world = (view - T) R^T
+	// g_wInvView0..2: the view is a rotation and a translation (row vectors: view = world R + T), so world = (view - T) R^T;
+	// the z column takes zSign (the shader's z is the forward distance)
 	for (int j = 0; j < 3; ++j)
 	{
 		c[12 + j * 4 + 0] = v.m[j][0];
 		c[12 + j * 4 + 1] = v.m[j][1];
-		c[12 + j * 4 + 2] = v.m[j][2];
+		c[12 + j * 4 + 2] = v.m[j][2] * zSign;
 		c[12 + j * 4 + 3] = -(v.m[3][0] * v.m[j][0] + v.m[3][1] * v.m[j][1] + v.m[3][2] * v.m[j][2]);
 	}
 	// g_wSun: towards the sun

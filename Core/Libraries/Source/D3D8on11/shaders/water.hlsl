@@ -69,6 +69,9 @@ static const uint WPART_SPARKLES = 16u;
 static const uint WPART_FOAM = 32u;
 static const uint WPART_SHADOW = 64u;
 
+/// pixel + distance in front of the camera -> "forward" view space: the view's x and y, z = the distance (positive for any
+/// visible point, whichever way the camera's view z points: WaterBind folds W3D's right-handed z into g_wProj.zw and the
+/// inverse view's z column, so WaterToWorld and WaterPixelOf take this space as it is)
 float3 WaterViewPos(float2 pix, float z)
 {
 	const float2 ndc = float2((pix.x - g_wViewport.x) * g_wViewport.z * 2.0 - 1.0, 1.0 - (pix.y - g_wViewport.y) * g_wViewport.w * 2.0);
@@ -396,6 +399,7 @@ float4 WaterPixel(PSInput input, const uint kind)
 		if (g_wMode.w > 0u)
 		{
 			const float3 Rs = reflect(I, normalize(float3(-slope * 0.35, 1.0)));
+			// world -> forward view space (the transpose of the inverse view's rotation, z column already signed)
 			const float3 Rv = Rs.x * g_wInvView0.xyz + Rs.y * g_wInvView1.xyz + Rs.z * g_wInvView2.xyz;
 			const float4 ssr = WaterScreenReflect(surfaceV, Rv, surfaceW.z, g_wMode.w);
 			reflected = lerp(reflected, ssr.rgb, ssr.a);	// the copy is already fogged and shrouded
