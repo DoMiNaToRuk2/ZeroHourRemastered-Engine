@@ -35,6 +35,8 @@
 #include "WW3D2/surfaceclass.h"
 #include "Common/MapObject.h"	// F7 chunk 3: MAP_XY_FACTOR (the terrain atlas's texel size in world units)
 #include "W3DDevice/GameClient/TileData.h"	// F7 chunk 3: TILE_PIXEL_EXTENT
+#include "W3DDevice/GameClient/WorldHeightMap.h"	// F7 chunk 3c: WorldHeightMap_TerrainAtlasHook
+#include "WW3D2/texture.h"
 #include <stb_image_write.h>
 #if RTS_REMASTER_D3D11
 #include "D3D8on11.h"
@@ -1749,6 +1751,233 @@ static void W3DRemaster_LinkRecoloredNormalMap(IDirect3DBaseTexture8* texture, c
 	W3DRemaster_LinkNormalMapFrom(texture, name, true);
 }
 
+/// F7 chunk 3c: a DDS normal map (as W3DRemaster_LoadNormalDds reads: DXT5nm or 32-bit) decoded to X, Y codes (0..255, 128 = 0) of its
+/// first level; false for anything else.
+static bool W3DRemaster_ReadNormalXY(const char* path, std::vector<unsigned char>& xy, UINT& width, UINT& height)
+{
+	FILE* fp = fopen(path, "rb");
+	if (!fp)
+		return false;
+	std::vector<unsigned char> data;
+	fseek(fp, 0, SEEK_END);
+	const long size = ftell(fp);
+	fseek(fp, 0, SEEK_SET);
+	if (size > 128 && size < 256L * 1024L * 1024L)
+	{
+		data.resize((size_t)size);
+		if (fread(&data[0], 1, data.size(), fp) != data.size())
+			data.clear();
+	}
+	fclose(fp);
+	if (data.size() < 128 || memcmp(&data[0], "DDS ", 4) != 0)
+		return false;
+	auto u32 = [&data](size_t o) { DWORD v; memcpy(&v, &data[o], 4); return v; };
+	height = u32(12);
+	width = u32(16);
+	const DWORD pfFlags = u32(80), fourCC = u32(84), bits = u32(88), rMask = u32(92);
+	if (width == 0 || height == 0 || width > 8192 || height > 8192)
+		return false;
+	xy.assign((size_t)width * height * 2, 128);
+	if ((pfFlags & 0x4) != 0 && fourCC == MAKEFOURCC('D', 'X', 'T', '5'))
+	{
+		// BC3: X in the alpha block, Y in the colour block's green (always the four-colour mode in BC3)
+		const UINT bw = (width + 3) / 4, bh = (height + 3) / 4;
+		if (128 + (size_t)bw * bh * 16 > data.size())
+			return false;
+		for (UINT by = 0; by < bh; ++by)
+			for (UINT bx = 0; bx < bw; ++bx)
+			{
+				const unsigned char* b = &data[128 + ((size_t)by * bw + bx) * 16];
+				int a[8];
+				a[0] = b[0];
+				a[1] = b[1];
+				if (a[0] > a[1])
+					for (int i = 1; i < 7; ++i)
+						a[i + 1] = ((7 - i) * a[0] + i * a[1]) / 7;
+				else
+				{
+					for (int i = 1; i < 5; ++i)
+						a[i + 1] = ((5 - i) * a[0] + i * a[1]) / 5;
+					a[6] = 0;
+					a[7] = 255;
+				}
+				unsigned long long ai = 0;
+				for (int i = 0; i < 6; ++i)
+					ai |= (unsigned long long)b[2 + i] << (8 * i);
+				const unsigned c0 = b[8] | (b[9] << 8), c1 = b[10] | (b[11] << 8);
+				int g[4];
+				g[0] = (int)((c0 >> 5) & 63);
+				g[1] = (int)((c1 >> 5) & 63);
+				g[0] = (g[0] << 2) | (g[0] >> 4);
+				g[1] = (g[1] << 2) | (g[1] >> 4);
+				g[2] = (2 * g[0] + g[1]) / 3;
+				g[3] = (g[0] + 2 * g[1]) / 3;
+				const DWORD ci = (DWORD)b[12] | ((DWORD)b[13] << 8) | ((DWORD)b[14] << 16) | ((DWORD)b[15] << 24);
+				for (UINT py = 0; py < 4; ++py)
+					for (UINT px = 0; px < 4; ++px)
+					{
+						const UINT x = bx * 4 + px, y = by * 4 + py;
+						if (x >= width || y >= height)
+							continue;
+						const UINT k = py * 4 + px;
+						unsigned char* o = &xy[((size_t)y * width + x) * 2];
+						o[0] = (unsigned char)a[(ai >> (3 * k)) & 7];
+						o[1] = (unsigned char)g[(ci >> (2 * k)) & 3];
+					}
+			}
+		return true;
+	}
+	if ((pfFlags & 0x40) != 0 && bits == 32 && rMask == 0x00FF0000)
+	{
+		if (128 + (size_t)width * height * 4 > data.size())
+			return false;
+		for (size_t i = 0; i < (size_t)width * height; ++i)
+		{
+			xy[i * 2] = data[128 + i * 4 + 2];	// red (BGRA in memory)
+			xy[i * 2 + 1] = data[128 + i * 4 + 1];	// green
+		}
+		return true;
+	}
+	return false;
+}
+
+/// F7 chunk 3c: the terrain atlas was made (WorldHeightMap::getTerrainTexture). With -remasterNormalMapDir, a normal atlas of the
+/// same size and layout is built from <dir>\terrain\<terrain texture base>_nrm.dds (else <dir>\...) (our own HD texture output, packed by
+/// tools\hdtex\nrm_pack.py) and linked to it, so the terrain twins sample it at the tile and blend tile coordinates. Classes
+/// without a file stay flat (the derived source does not apply to a linked atlas: flat there means classic).
+static void W3DRemaster_TerrainAtlasMade(TextureClass* atlas, Int numClasses, const WorldHeightMapAtlasClass* classes)
+{
+	if (!s_nmOn || !s_nmTerrain || s_nmDir.isEmpty() || !s_rendererExt || atlas == nullptr || classes == nullptr)
+		return;
+	IDirect3DTexture8* d3d = atlas->Peek_D3D_Texture();
+	D3DSURFACE_DESC desc;
+	if (d3d == nullptr || FAILED(d3d->GetLevelDesc(0, &desc)) || desc.Width < 256 || desc.Height < 64 || desc.Width > 4096 || desc.Height > 4096)
+		return;
+	const UINT W = desc.Width, H = desc.Height;
+	std::vector<unsigned char> atlasXY((size_t)W * H * 2, 128);
+	unsigned found = 0, missing = 0;
+	for (Int c = 0; c < numClasses; ++c)
+	{
+		const WorldHeightMapAtlasClass& k = classes[c];
+		if (k.texture == nullptr || k.widthInTiles <= 0 || k.position.x <= 0)
+			continue;
+		std::string base(k.texture);
+		const size_t slash = base.find_last_of("\\/");
+		if (slash != std::string::npos)
+			base = base.substr(slash + 1);
+		const size_t dot = base.find_last_of('.');
+		if (dot != std::string::npos)
+			base = base.substr(0, dot);
+		std::transform(base.begin(), base.end(), base.begin(), [](char ch) { return (char)tolower((unsigned char)ch); });
+		std::vector<unsigned char> src;
+		UINT sw = 0, sh = 0;
+		// <dir>\terrain\ first (a terrain TGA and a model's texture can share a base name), then <dir>
+		const std::string path = std::string(s_nmDir.str()) + "\\terrain\\" + base + "_nrm.dds";
+		const std::string path2 = std::string(s_nmDir.str()) + "\\" + base + "_nrm.dds";
+		if (!W3DRemaster_ReadNormalXY(path.c_str(), src, sw, sh) && !W3DRemaster_ReadNormalXY(path2.c_str(), src, sw, sh))
+		{
+			++missing;
+			continue;
+		}
+		++found;
+		const Int side = k.widthInTiles * TILE_PIXEL_EXTENT;
+		const Int pad = 4;	// TILE_OFFSET / 2: the colour atlas repeats each class's edge this far
+		for (Int y = -pad; y < side + pad; ++y)
+		{
+			const Int ay = k.position.y + y;
+			if (ay < 0 || ay >= (Int)H)
+				continue;
+			const Int cy = std::min(std::max(y, 0), side - 1);
+			const Int imageRow = k.topLeftOrigin ? side - 1 - cy : cy;	// a top-down TGA's block is its image flipped
+			for (Int x = -pad; x < side + pad; ++x)
+			{
+				const Int ax = k.position.x + x;
+				if (ax < 0 || ax >= (Int)W)
+					continue;
+				const Int cx = std::min(std::max(x, 0), side - 1);
+				// box filter of the source over this atlas pixel's footprint
+				const UINT x0 = (UINT)((unsigned long long)cx * sw / side), x1 = std::max(x0 + 1, (UINT)((unsigned long long)(cx + 1) * sw / side));
+				const UINT y0 = (UINT)((unsigned long long)imageRow * sh / side), y1 = std::max(y0 + 1, (UINT)((unsigned long long)(imageRow + 1) * sh / side));
+				unsigned sumX = 0, sumY = 0, n = 0;
+				for (UINT sy = y0; sy < y1 && sy < sh; ++sy)
+					for (UINT sx = x0; sx < x1 && sx < sw; ++sx)
+					{
+						const unsigned char* p = &src[((size_t)sy * sw + sx) * 2];
+						sumX += p[0];
+						sumY += p[1];
+						++n;
+					}
+				if (n == 0)
+					continue;
+				int nx = (int)((sumX + n / 2) / n), ny = (int)((sumY + n / 2) / n);
+				if (k.topLeftOrigin)
+					ny = 256 - ny > 255 ? 255 : 256 - ny;	// mirrored in v: the slope along v changes sign (128 stays 128)
+				unsigned char* o = &atlasXY[((size_t)ay * W + ax) * 2];
+				o[0] = (unsigned char)nx;
+				o[1] = (unsigned char)ny;
+			}
+		}
+	}
+	if (found == 0)
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: terrain normal atlas: none of %u terrain textures has a normal map in '%s'; the terrain uses the derived source",
+			missing, s_nmDir.str());
+		return;
+	}
+	// A8R8G8B8 with a full mip chain (each level a 2 x 2 box of the one above), X in red, Y in green
+	IDirect3DDevice8* device = DX8Wrapper::_Get_D3D_Device8();
+	IDirect3DTexture8* normal = nullptr;
+	if (device == nullptr || FAILED(device->CreateTexture(W, H, 0, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &normal)) || normal == nullptr)
+		return;
+	std::vector<unsigned char> level = atlasXY;
+	UINT lw = W, lh = H;
+	const UINT levels = normal->GetLevelCount();
+	for (UINT l = 0; l < levels; ++l)
+	{
+		D3DLOCKED_RECT lr;
+		if (FAILED(normal->LockRect(l, &lr, nullptr, 0)))
+			break;
+		for (UINT y = 0; y < lh; ++y)
+		{
+			DWORD* row = (DWORD*)((unsigned char*)lr.pBits + (size_t)y * lr.Pitch);
+			for (UINT x = 0; x < lw; ++x)
+			{
+				const unsigned char* p = &level[((size_t)y * lw + x) * 2];
+				row[x] = 0xFF0000FFu | ((DWORD)p[0] << 16) | ((DWORD)p[1] << 8);
+			}
+		}
+		normal->UnlockRect(l);
+		if (lw == 1 && lh == 1)
+			break;
+		const UINT nw = std::max(1u, lw / 2), nh = std::max(1u, lh / 2);
+		std::vector<unsigned char> next((size_t)nw * nh * 2);
+		for (UINT y = 0; y < nh; ++y)
+			for (UINT x = 0; x < nw; ++x)
+				for (int ch = 0; ch < 2; ++ch)
+				{
+					unsigned sum = 0, n = 0;
+					for (UINT dy = 0; dy < 2; ++dy)
+						for (UINT dx = 0; dx < 2; ++dx)
+						{
+							const UINT sx = std::min(x * 2 + dx, lw - 1), sy = std::min(y * 2 + dy, lh - 1);
+							sum += level[((size_t)sy * lw + sx) * 2 + ch];
+							++n;
+						}
+					next[((size_t)y * nw + x) * 2 + ch] = (unsigned char)((sum + n / 2) / n);
+				}
+		level.swap(next);
+		lw = nw;
+		lh = nh;
+	}
+	if (s_rendererExt->SetCompanionTextures(d3d, normal))
+	{
+		s_rendererExt->DropTextureCpuCopy(normal);
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: terrain normal atlas %ux%u linked (%u terrain textures with a normal map from '%s', %u without: flat)",
+			W, H, found, s_nmDir.str(), missing);
+	}
+	normal->Release();	// the atlas references it now
+}
+
 /// F7 chunk 3b: the roads and 3-way blend tiles bracket their draws with this (DX8Wrapper_NormalMapTerrainClassHook)
 static void W3DRemaster_NormalMapTerrainClass(unsigned cls)
 {
@@ -1762,6 +1991,7 @@ static void W3DRemaster_ApplyNormalMaps()
 	s_nmTerrain = false;
 	W3DAssetManager_RecolorHook = nullptr;
 	DX8Wrapper_NormalMapTerrainClassHook = nullptr;
+	WorldHeightMap_TerrainAtlasHook = nullptr;
 	W3DRemaster_ReleaseNormalMapCache();
 	bool enabled = TheGlobalData->m_remasterNormalMaps == 1;
 	const char* source = "RemasterNormalMaps";
@@ -1841,6 +2071,8 @@ static void W3DRemaster_ApplyNormalMaps()
 	s_nmTerrain = terrain;
 	if (terrain)
 		DX8Wrapper_NormalMapTerrainClassHook = W3DRemaster_NormalMapTerrainClass;	// 3b: roads and 3-way blend tiles
+	if (terrain && !s_nmDir.isEmpty())
+		WorldHeightMap_TerrainAtlasHook = W3DRemaster_TerrainAtlasMade;	// 3c: the terrain's normal atlas from our own HD output
 	if (!s_nmDir.isEmpty())
 	{
 		// The loader's hook links them (set here as well when the CPU copies are kept: it then only links)
@@ -2045,6 +2277,7 @@ static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
 		W3DAssetManager_RecolorHook = nullptr;
 		W3DRemaster_ReleaseNormalMapCache();	// before the device goes
 		DX8Wrapper_NormalMapTerrainClassHook = nullptr;
+		WorldHeightMap_TerrainAtlasHook = nullptr;
 		s_softClassSent = 0;
 		DX8Wrapper_SoftParticleClassHook = nullptr;
 		DX8Wrapper_SoftParticleClass = 0;

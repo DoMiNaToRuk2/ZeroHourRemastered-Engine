@@ -210,7 +210,7 @@ ID3D11PixelShader* NativeDevice8::NmTerrainShader(D3DPRIMITIVETYPE type, DWORD f
 	// the roadnoise2.pso port or the fixed-function stages, opaque or alpha-blended.
 	*ff = false;
 	m_nmDrawDetailFF = false;
-	m_nmDrawCompanion = 0;	// the terrain has no linked normal maps yet (the atlas's own reader: a later chunk)
+	m_nmDrawCompanion = 0;
 	m_nmDrawCompanionSRV = nullptr;
 	int k = -1;
 	if (legacyPS && legacyPS->entry)
@@ -230,6 +230,7 @@ ID3D11PixelShader* NativeDevice8::NmTerrainShader(D3DPRIMITIVETYPE type, DWORD f
 			return nullptr;
 		}
 		++m_nmTerrainDraws;
+		NmPickCompanion();	// 3c: the normal atlas linked to the colour atlas
 		return m_nmTerrainPS[k];
 	}
 	if (m_nmTerrainClass != 1u)
@@ -248,6 +249,7 @@ ID3D11PixelShader* NativeDevice8::NmTerrainShader(D3DPRIMITIVETYPE type, DWORD f
 		return nullptr;
 	}
 	++m_nmDetailDraws;
+	NmPickCompanion();	// 3c: a road texture's own normal map
 	if (k == 3)
 		return m_nmTerrainPS[3];
 	*ff = true;
@@ -312,24 +314,28 @@ bool NativeDevice8::NmDrawWanted(D3DPRIMITIVETYPE type, DWORD fvf, bool legacy, 
 		++m_nmRefused[reason];
 		return false;
 	}
-	// The linked normal map (with companions on): its D3D11 view, and how its channels hold X and Y
-	m_nmDrawCompanion = 0;
-	m_nmDrawCompanionSRV = nullptr;
-	if (m_nmSettings.companions)
-	{
-		GpuTexture* d = GetGpuTexture(m_textures[0]);
-		IDirect3DBaseTexture8* normal = d ? d->NormalCompanion() : nullptr;
-		GpuTexture* n = normal ? GetGpuTexture(normal) : nullptr;
-		ID3D11ShaderResourceView* srv = n ? n->SRV() : nullptr;
-		if (srv)
-		{
-			m_nmDrawCompanion = n->Format() == D3DFMT_DXT5 ? 2u : 1u;
-			m_nmDrawCompanionSRV = srv;
-			++m_nmCompanionDraws;
-		}
-	}
+	NmPickCompanion();
 	++m_nmDraws;
 	return true;
+}
+
+void NativeDevice8::NmPickCompanion()
+{
+	// The linked normal map of stage 0's texture (with companions on): its D3D11 view, and how its channels hold X and Y
+	m_nmDrawCompanion = 0;
+	m_nmDrawCompanionSRV = nullptr;
+	if (!m_nmSettings.companions || !m_textures[0] || m_textures[0]->GetType() != D3DRTYPE_TEXTURE)
+		return;
+	GpuTexture* d = GetGpuTexture(m_textures[0]);
+	IDirect3DBaseTexture8* normal = d ? d->NormalCompanion() : nullptr;
+	GpuTexture* n = normal ? GetGpuTexture(normal) : nullptr;
+	ID3D11ShaderResourceView* srv = n ? n->SRV() : nullptr;
+	if (srv)
+	{
+		m_nmDrawCompanion = n->Format() == D3DFMT_DXT5 ? 2u : 1u;
+		m_nmDrawCompanionSRV = srv;
+		++m_nmCompanionDraws;
+	}
 }
 
 void NativeDevice8::NmBind()

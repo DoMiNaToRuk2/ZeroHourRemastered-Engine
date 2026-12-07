@@ -1235,6 +1235,7 @@ private:
 	/// PrepareDraw: true if this draw gets the normal-mapped twin (refusals counted by reason)
 	bool NmDrawWanted(D3DPRIMITIVETYPE type, DWORD fvf, bool legacy, bool geometryShader);
 	void NmBind();	///< PrepareDraw: b10 (the vertex constants), b11 and t24 for a twin draw
+	void NmPickCompanion();	///< the draw's linked normal map (stage 0's texture's companion; counted)
 	void NmAtMarker(RemasterPass pass, BOOL begin);	///< MarkPass: OPAQUE's end disarms
 	void ReleaseNormalMaps();	///< device objects (ReleaseSizeDependent)
 	void LogNormalMapSummary();	///< device release

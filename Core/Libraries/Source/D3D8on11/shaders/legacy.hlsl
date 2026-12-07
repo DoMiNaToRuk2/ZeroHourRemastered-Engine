@@ -116,7 +116,23 @@ float4 TerrainLitV0(VSOutputNM nm, bool blend, float texelWorld, out float3 np)
 	float ngLen;
 	const float3 ng = NmFacetNormal(viewPos, dp1, dp2, ngLen);
 	np = ng;
-	[branch] if (g_nmMode.x != 0u && ngLen > 1e-30 && g_stage[0].y == STAGE_2D)
+	[branch] if (g_nmMode.z != 0u && ngLen > 1e-30 && g_stage[0].y == STAGE_2D)
+	{
+		// F7 chunk 3c: the linked normal atlas (same layout as the colour atlas) at the tile's and the blend tile's coordinates,
+		// each through its own cotangent frame (tiles and blend tiles may be flipped or rotated), blended like the colour
+		const float3 n0 = NmCotangentPerturb(ng, dp1, dp2, dx0, dy0, NmTangentNormal(uv0, dx0, dy0));
+		float3 n = n0;
+		if (blend)
+		{
+			const float3 n1 = NmCotangentPerturb(ng, dp1, dp2, dx1, dy1, NmTangentNormal(uv1, dx1, dy1));
+			const float3 m = lerp(n0, n1, v0.a);
+			const float ml = dot(m, m);
+			n = ml > 1e-30 ? m * rsqrt(ml) : ng;
+		}
+		np = n;
+		v0.rgb = saturate(v0.rgb + NmTerrainLightDelta(np, ng));
+	}
+	else if (g_nmMode.x != 0u && ngLen > 1e-30 && g_stage[0].y == STAGE_2D)
 	{
 		uint w, h, levels;
 		g_tex0.GetDimensions(0, w, h, levels);

@@ -949,6 +949,23 @@ float3 NmSurfaceGradient(float3 ng, float3 dp1, float3 dp2, float hx, float hy)
 	return l > 1e-30 ? p * rsqrt(l) : ng;
 }
 
+// A tangent-space normal t (x along +u, y along +v, z out; from NmTangentNormal) turned into view space with the cotangent frame
+// of the derivatives of the position and of the texture coordinate (handedness included: mirrored and rotated layouts work).
+float3 NmCotangentPerturb(float3 ng, float3 dp1, float3 dp2, float2 duvdx, float2 duvdy, float3 t)
+{
+	if (t.x == 0.0 && t.y == 0.0)
+		return ng;
+	const float3 dp2perp = cross(dp2, ng);
+	const float3 dp1perp = cross(ng, dp1);
+	const float3 tu = dp2perp * duvdx.x + dp1perp * duvdy.x;
+	const float3 tv = dp2perp * duvdx.y + dp1perp * duvdy.y;
+	const float m = max(dot(tu, tu), dot(tv, tv));
+	if (m <= 1e-30)
+		return ng;
+	const float inv = rsqrt(m);
+	return normalize(tu * (inv * t.x) + tv * (inv * t.y) + ng * t.z);
+}
+
 // The terrain lights' delta: for each, diffuse x (sat(Np.L) - sat(Ng.L)) (0 where Np = Ng)
 float3 NmTerrainLightDelta(float3 np, float3 ng)
 {
@@ -994,7 +1011,7 @@ float4 PixelMainNM(VSOutputNM nm, const uint maxStages)
 		float ngLen;
 		const float3 ngT = NmFacetNormal(viewPos, dp1, dp2, ngLen);
 		np = ngT;
-		[branch] if (g_nmMode.x != 0u && ngLen > 1e-30 && g_stage[0].y == STAGE_2D)
+		[branch] if ((g_nmMode.x != 0u || g_nmMode.z != 0u) && ngLen > 1e-30 && g_stage[0].y == STAGE_2D)
 		{
 			uint w, h, levels;
 			g_tex0.GetDimensions(0, w, h, levels);
@@ -1006,7 +1023,8 @@ float4 PixelMainNM(VSOutputNM nm, const uint maxStages)
 			const float2 uv0 = uv[0].xy;
 			const float hx = (NmLuminance(uv0 + k * d0x, d0x, d0y) - NmLuminance(uv0 - k * d0x, d0x, d0y)) * scale;
 			const float hy = (NmLuminance(uv0 + k * d0y, d0x, d0y) - NmLuminance(uv0 - k * d0y, d0x, d0y)) * scale;
-			np = NmSurfaceGradient(ngT, dp1, dp2, hx, hy);
+			// F7 chunk 3c: a linked normal map (a road's own) is used as it is
+			np = g_nmMode.z != 0u ? NmCotangentPerturb(ngT, dp1, dp2, d0x, d0y, NmTangentNormal(uv0, d0x, d0y)) : NmSurfaceGradient(ngT, dp1, dp2, hx, hy);
 			diffuse.rgb = saturate(diffuse.rgb + NmTerrainLightDelta(np, ngT));
 		}
 	}
@@ -1018,22 +1036,7 @@ float4 PixelMainNM(VSOutputNM nm, const uint maxStages)
 		if (g_nmMode.x != 0u && g_stage[0].y == STAGE_2D && nlen > 0.0)
 		{
 			const float3 t = NmTangentNormal(uv[0].xy, dx[0].xy, dy[0].xy);
-			if (t.x != 0.0 || t.y != 0.0)
-			{
-				// Cotangent frame from the derivatives of the position and the texture coordinate (handedness included, so mirrored
-				// and flipped coordinates work)
-				const float3 dp2perp = cross(dp2, ng);
-				const float3 dp1perp = cross(ng, dp1);
-				const float3 tu = dp2perp * dx[0].x + dp1perp * dy[0].x;
-				const float3 tv = dp2perp * dx[0].y + dp1perp * dy[0].y;
-				const float m = max(dot(tu, tu), dot(tv, tv));
-				if (m > 1e-30)
-				{
-					const float inv = rsqrt(m);
-					const float3 p = tu * (inv * t.x) + tv * (inv * t.y) + ng * t.z;
-					np = normalize(p);
-				}
-			}
+			np = NmCotangentPerturb(ng, dp1, dp2, dx[0].xy, dy[0].xy, t);	// unchanged for a flat t
 		}
 		float3 delta = float3(0.0, 0.0, 0.0);
 		const uint count = min(n_vsFlags.z, 10u);

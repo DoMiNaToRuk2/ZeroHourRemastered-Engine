@@ -5330,6 +5330,47 @@ void SelfTest::TestNormalMapTerrain(IRemasterD3D11Ext* ext)
 		else
 			m_report.Fail("ext.normalmap.terraindetail", okFF ? buf : error.c_str());
 	}
+	// F7 chunk 3c (ext.normalmap.terrainatlas): a normal map linked to the terrain's atlas (the game's normal atlas): flat (128, 128)
+	// gives the port's picture whatever the source; tilted towards +u (red 224) and lit from +x: brighter at the centre
+	if (ok)
+	{
+		IDirect3DTexture8* flatMap = nullptr;
+		IDirect3DTexture8* tiltMap = nullptr;
+		bool okA = SUCCEEDED(m_dev->CreateTexture(4, 4, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &flatMap)) && SUCCEEDED(m_dev->CreateTexture(4, 4, 1, 0,
+			D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &tiltMap)) && flatMap && tiltMap;
+		for (int k = 0; okA && k < 2; ++k)
+		{
+			IDirect3DTexture8* t = k ? tiltMap : flatMap;
+			D3DLOCKED_RECT r;
+			okA = SUCCEEDED(t->LockRect(0, &r, nullptr, 0));
+			if (!okA)
+				break;
+			for (int y = 0; y < 4; ++y)
+				for (int x = 0; x < 4; ++x)
+					((DWORD*)((BYTE*)r.pBits + y * r.Pitch))[x] = k ? 0xFFE080FF : 0xFF8080FF;
+			t->UnlockRect(0);
+		}
+		RemasterNormalMapSettings linked = on;
+		linked.source = REMASTER_NM_SOURCE_DERIVED;
+		linked.companions = 1;
+		std::vector<DWORD> imgFlat, imgTilt;
+		BOOL af = FALSE, at = FALSE;
+		okA = okA && ext->SetNormalMapSettings(&linked) && ext->SetNormalMapTerrainLights(&lights) && ext->SetCompanionTextures(tex, flatMap)
+			&& DrawNmTerrainScene(m_dev, ext, tex, ps, true, af, imgFlat, w, h, error) && ext->SetCompanionTextures(tex, tiltMap)
+			&& DrawNmTerrainScene(m_dev, ext, tex, ps, true, at, imgTilt, w, h, error);
+		ext->SetCompanionTextures(tex, nullptr);
+		const size_t dA = okA ? NmDiffering(imgFlat, classic) : 0;
+		const int gt = okA ? (int)(imgTilt[centre] >> 8 & 0xFF) : 0;
+		const bool passA = okA && af && at && dA == 0 && gt > gClassic + 4;
+		snprintf(buf, sizeof(buf), "%s (linked flat atlas %zu px differ from the terrain port; tilted towards +u lit from +x: green %d, classic %d)",
+			passA ? "pass" : "FAIL", dA, gt, gClassic);
+		if (passA)
+			m_report.Line("ext.normalmap.terrainatlas", buf);
+		else
+			m_report.Fail("ext.normalmap.terrainatlas", okA ? buf : (error.empty() ? "creating or linking the test maps failed" : error.c_str()));
+		SafeRelease(flatMap);
+		SafeRelease(tiltMap);
+	}
 	ext->SetNormalMapSettings(&offSettings);
 	SafeRelease(tex);
 	if (ps)
