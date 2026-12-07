@@ -166,7 +166,13 @@ static bool loadOpenAL()
 	slash[1] = 0;
 	if (wcslen(path) + 16 >= MAX_PATH * 2)
 		return false;
+#if defined(_WIN64)
+	// 0 Hour Remastered (x64): the 64-bit DLL lives in GameData\x64, so it never clashes with a 32-bit OpenAL32.dll
+	// next to the 32-bit exe in the shared GameData folder.
+	wcscat_s(path, MAX_PATH * 2, L"x64\\OpenAL32.dll");
+#else
 	wcscat_s(path, MAX_PATH * 2, L"OpenAL32.dll");
+#endif
 	// Full path only: never a system-wide OpenAL32.dll (e.g. a hardware router) from the search path.
 	s_alModule = LoadLibraryExW(path, nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
 	if (!s_alModule)

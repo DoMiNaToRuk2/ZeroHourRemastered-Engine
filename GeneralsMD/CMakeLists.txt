@@ -47,23 +47,23 @@ if(RTS_INSTALL_PREFIX_ZEROHOUR)
             set(OPENAL_SOFT_INSTALL_PREFIX "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}")
         endif()
         if(RTS_BUILD_OPTION_OPENAL AND EXISTS "${OPENAL_SOFT_INSTALL_PREFIX}/bin/OpenAL32.dll")
-            install(FILES "${OPENAL_SOFT_INSTALL_PREFIX}/bin/OpenAL32.dll" DESTINATION "${RTS_INSTALL_PREFIX_ZEROHOUR}")
+            install(FILES "${OPENAL_SOFT_INSTALL_PREFIX}/bin/OpenAL32.dll" DESTINATION "${RTS_INSTALL_PREFIX_ZEROHOUR}/${RTS_MEDIA_DLL_DIR}")
             # Its licence texts ship next to it: OpenAL Soft (LGPL) and {fmt} (MIT, linked into the DLL).
             if(EXISTS "${OPENAL_SOFT_INSTALL_PREFIX}/share/openal-soft/copyright")
                 install(FILES "${OPENAL_SOFT_INSTALL_PREFIX}/share/openal-soft/copyright"
-                    DESTINATION "${RTS_INSTALL_PREFIX_ZEROHOUR}" RENAME OpenAL32-LICENSE.txt)
+                    DESTINATION "${RTS_INSTALL_PREFIX_ZEROHOUR}/${RTS_MEDIA_DLL_DIR}" RENAME OpenAL32-LICENSE.txt)
             endif()
             if(EXISTS "${OPENAL_SOFT_INSTALL_PREFIX}/share/fmt/copyright")
                 install(FILES "${OPENAL_SOFT_INSTALL_PREFIX}/share/fmt/copyright"
-                    DESTINATION "${RTS_INSTALL_PREFIX_ZEROHOUR}" RENAME OpenAL32-fmt-LICENSE.txt)
+                    DESTINATION "${RTS_INSTALL_PREFIX_ZEROHOUR}/${RTS_MEDIA_DLL_DIR}" RENAME OpenAL32-fmt-LICENSE.txt)
             endif()
         endif()
     endif()
     if(RTS_FFMPEG_DLL_PATHS)
         # 0 Hour Remastered: the LGPL FFmpeg DLLs of the FFmpeg video player and their licence (Main/CMakeLists.txt).
-        install(FILES ${RTS_FFMPEG_DLL_PATHS} DESTINATION "${RTS_INSTALL_PREFIX_ZEROHOUR}")
+        install(FILES ${RTS_FFMPEG_DLL_PATHS} DESTINATION "${RTS_INSTALL_PREFIX_ZEROHOUR}/${RTS_MEDIA_DLL_DIR}")
         install(FILES "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/share/ffmpeg/copyright"
-            DESTINATION "${RTS_INSTALL_PREFIX_ZEROHOUR}" RENAME FFmpeg-LICENSE.txt OPTIONAL)
+            DESTINATION "${RTS_INSTALL_PREFIX_ZEROHOUR}/${RTS_MEDIA_DLL_DIR}" RENAME FFmpeg-LICENSE.txt OPTIONAL)
     endif()
 
     if(TARGET z_worldbuilder)

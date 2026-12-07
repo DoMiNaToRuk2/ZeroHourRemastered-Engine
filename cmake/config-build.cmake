@@ -17,6 +17,14 @@ option(RTS_BUILD_OPTION_FFMPEG "Enable FFmpeg support" OFF)
 # "RemasterAudio = OpenAL" (Miles stays the default). Needs the vcpkg feature "openal" (the root CMakeLists adds it);
 # MP3 music and speech need RTS_BUILD_OPTION_FFMPEG too. OFF, so the shipped build is unchanged.
 option(RTS_BUILD_OPTION_OPENAL "0 Hour Remastered: OpenAL Soft audio back end (chosen in Options.ini)" OFF)
+# 0 Hour Remastered (Phase 5 chunk 5): where the LGPL media DLLs (OpenAL32.dll, FFmpeg) go next to the exe. The 64-bit
+# build puts them in an "x64" subfolder so they never clash with 32-bit DLLs of the same name in the shared GameData
+# folder (the game loads them from there: OpenALMilesShim, FFmpeg delay-load hook). 32-bit keeps them next to the exe.
+if(CMAKE_SIZEOF_VOID_P EQUAL 8)
+    set(RTS_MEDIA_DLL_DIR "x64")
+else()
+    set(RTS_MEDIA_DLL_DIR ".")
+endif()
 # Where OpenAL Soft comes from: a prefix with include/AL, bin/OpenAL32.dll and share/ (made by
 # tools/audio/openal-soft/build-openal-soft.bat, which links it as a DLL). Empty: the vcpkg manifest feature "openal" in
 # VCPKG_INSTALLED_DIR, which needs a triplet that links openal-soft dynamically (the x64 one does; the shipped x86

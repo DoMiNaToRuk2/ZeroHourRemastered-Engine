@@ -3441,6 +3441,7 @@ void OpenALAudioManager::dumpAllAssetsUsed()
 //-------------------------------------------------------------------------------------------------
 AudioManager *createOpenALAudioManagerIfSelected(Bool dummy)
 {
+#if !defined(_WIN64)
 	OptionPreferences pref;
 	OptionPreferences::const_iterator it = pref.find("RemasterAudio");
 	if (it == pref.end()) {
@@ -3451,6 +3452,10 @@ AudioManager *createOpenALAudioManagerIfSelected(Bool dummy)
 	if (value.compareNoCase("OpenAL") != 0) {
 		return nullptr;
 	}
+#else
+	// 0 Hour Remastered (x64): there is no 64-bit Miles, only the silent stub, so the 64-bit build always uses
+	// OpenAL Soft (GameData\x64\OpenAL32.dll); without it the game runs silent, as before chunk 3.
+#endif
 	if (!isOpenALAvailable()) {
 		DEBUG_LOG(("RemasterAudio = OpenAL, but OpenAL32.dll could not be loaded; using Miles."));
 		return nullptr;

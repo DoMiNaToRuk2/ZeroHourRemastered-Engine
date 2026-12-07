@@ -68,6 +68,38 @@ extern "C" {
 #include <delayimp.h>
 #endif
 
+#if defined(RTS_FFMPEG_DELAYLOAD) && defined(_WIN64)
+// 0 Hour Remastered (x64): the 64-bit FFmpeg DLLs live in GameData\x64 (next to the 64-bit OpenAL32.dll), so they
+// never clash with 32-bit FFmpeg DLLs of the same names next to a 32-bit exe in the shared GameData folder. The
+// delay-load helper asks this hook first; FFmpeg's own DLLs load each other from the same folder
+// (LOAD_WITH_ALTERED_SEARCH_PATH). Any other delay-loaded DLL (the MSVC runtime satellites) loads as before.
+static FARPROC WINAPI zhrMediaDelayLoadHook(unsigned dliNotify, PDelayLoadInfo pdli)
+{
+	if (dliNotify != dliNotePreLoadLibrary || pdli == nullptr || pdli->szDll == nullptr)
+		return nullptr;
+	const char *name = pdli->szDll;
+	if (_strnicmp(name, "av", 2) != 0 && _strnicmp(name, "sw", 2) != 0)
+		return nullptr;
+	wchar_t path[MAX_PATH * 2];
+	DWORD n = GetModuleFileNameW(nullptr, path, MAX_PATH * 2);
+	if (n == 0 || n >= MAX_PATH * 2)
+		return nullptr;
+	wchar_t *slash = wcsrchr(path, L'\\');
+	if (slash == nullptr)
+		return nullptr;
+	slash[1] = 0;
+	size_t len = wcslen(path);
+	if (wcscat_s(path, MAX_PATH * 2, L"x64\\") != 0)
+		return nullptr;
+	len += 4;
+	if (MultiByteToWideChar(CP_ACP, 0, name, -1, path + len, (int)(MAX_PATH * 2 - len)) == 0)
+		return nullptr;
+	return reinterpret_cast<FARPROC>(LoadLibraryExW(path, nullptr, LOAD_WITH_ALTERED_SEARCH_PATH));
+}
+extern "C" const PfnDliHook __pfnDliNotifyHook2 = zhrMediaDelayLoadHook;
+#endif
+
+
 //----------------------------------------------------------------------------
 //         Defines
 //----------------------------------------------------------------------------

@@ -156,6 +156,13 @@ if(WIN32)
 	)
 	endif()
 
+	# 0 Hour Remastered (Phase 5 chunk 5): the media DLL folder (x64 subfolder on 64-bit, see cmake/config-build.cmake).
+	if(RTS_BUILD_OPTION_OPENAL OR RTS_BUILD_OPTION_FFMPEG)
+		add_custom_command(TARGET z_generals POST_BUILD
+			COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:z_generals>/${RTS_MEDIA_DLL_DIR}"
+		)
+	endif()
+
 	# 0 Hour Remastered (Phase 5 chunk 3): OpenAL Soft (LGPL) stays a separate DLL next to the game, loaded at run time.
 	if(RTS_BUILD_OPTION_OPENAL)
 		if(RTS_OPENAL_SOFT_DIR)
@@ -166,18 +173,18 @@ if(WIN32)
 		find_file(OPENAL_SOFT_DLL NAMES OpenAL32.dll PATHS "${OPENAL_SOFT_PREFIX}/bin" NO_DEFAULT_PATH)
 		if(OPENAL_SOFT_DLL)
 			add_custom_command(TARGET z_generals POST_BUILD
-				COMMAND ${CMAKE_COMMAND} -E copy_if_different "${OPENAL_SOFT_DLL}" "$<TARGET_FILE_DIR:z_generals>/OpenAL32.dll"
+				COMMAND ${CMAKE_COMMAND} -E copy_if_different "${OPENAL_SOFT_DLL}" "$<TARGET_FILE_DIR:z_generals>/${RTS_MEDIA_DLL_DIR}/OpenAL32.dll"
 			)
 			# The LGPL text (and the MIT text of {fmt}, linked into the DLL) go next to the DLL, as THIRD_PARTY.md says.
 			set(OPENAL_SOFT_SHARE "${OPENAL_SOFT_PREFIX}/share")
 			if(EXISTS "${OPENAL_SOFT_SHARE}/openal-soft/copyright")
 				add_custom_command(TARGET z_generals POST_BUILD
-					COMMAND ${CMAKE_COMMAND} -E copy_if_different "${OPENAL_SOFT_SHARE}/openal-soft/copyright" "$<TARGET_FILE_DIR:z_generals>/OpenAL32-LICENSE.txt"
+					COMMAND ${CMAKE_COMMAND} -E copy_if_different "${OPENAL_SOFT_SHARE}/openal-soft/copyright" "$<TARGET_FILE_DIR:z_generals>/${RTS_MEDIA_DLL_DIR}/OpenAL32-LICENSE.txt"
 				)
 			endif()
 			if(EXISTS "${OPENAL_SOFT_SHARE}/fmt/copyright")
 				add_custom_command(TARGET z_generals POST_BUILD
-					COMMAND ${CMAKE_COMMAND} -E copy_if_different "${OPENAL_SOFT_SHARE}/fmt/copyright" "$<TARGET_FILE_DIR:z_generals>/OpenAL32-fmt-LICENSE.txt"
+					COMMAND ${CMAKE_COMMAND} -E copy_if_different "${OPENAL_SOFT_SHARE}/fmt/copyright" "$<TARGET_FILE_DIR:z_generals>/${RTS_MEDIA_DLL_DIR}/OpenAL32-fmt-LICENSE.txt"
 				)
 			endif()
 		else()
@@ -201,14 +208,14 @@ if(WIN32)
 	if(RTS_FFMPEG_DLL_PATHS)
 		foreach(_rts_ffmpeg_dll IN LISTS RTS_FFMPEG_DLL_PATHS)
 			add_custom_command(TARGET z_generals POST_BUILD
-				COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_rts_ffmpeg_dll}" "$<TARGET_FILE_DIR:z_generals>"
+				COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_rts_ffmpeg_dll}" "$<TARGET_FILE_DIR:z_generals>/${RTS_MEDIA_DLL_DIR}"
 			)
 		endforeach()
 		if(EXISTS "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/share/ffmpeg/copyright")
 			add_custom_command(TARGET z_generals POST_BUILD
 				COMMAND ${CMAKE_COMMAND} -E copy_if_different
 					"${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/share/ffmpeg/copyright"
-					"$<TARGET_FILE_DIR:z_generals>/FFmpeg-LICENSE.txt"
+					"$<TARGET_FILE_DIR:z_generals>/${RTS_MEDIA_DLL_DIR}/FFmpeg-LICENSE.txt"
 			)
 		endif()
 	endif()
