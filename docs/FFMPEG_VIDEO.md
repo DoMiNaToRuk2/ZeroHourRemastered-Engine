@@ -185,7 +185,7 @@ in-game script movies (same stream calls as the window videos), x64 (the `x64` t
 
 ## 7. Merge notes (for the game track)
 
-- Branch state: rebased onto `remaster` f0f3ea4d3 on 2026-12-07 (it was on top of `x64` before). It carries only the
+- Branch state: rebased onto `remaster` e187df132 on 2026-12-07 (it was on top of `x64` before); the variant builds there. It carries only the
   media work: no frozen file (`check-frozen` passes on the worktree), not the `wwmath.h` change, no x64 preset or
   triplet. The old line is kept as branch `media-video-prep-x64base`. x64 needs from here only the FFmpeg files; its
   `x64-windows-static-md` triplet must link `ffmpeg` dynamically and its preset must set `RTS_BUILD_OPTION_FFMPEG`.
