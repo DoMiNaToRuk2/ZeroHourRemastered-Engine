@@ -354,7 +354,9 @@ void NativeDevice8::AoOverlayAfterDraw(bool indexed, UINT count, UINT start, INT
 		m_aoKeepUsed = true;
 	}
 	m_context->OMSetRenderTargets(1, &m_aoKeepRTV, m_targetDSV);
-	m_context->OMSetBlendState(m_aoKeepBlend, nullptr, m_bound.sampleMask);
+	// an alpha-blended overlay drops the occlusion under it only as far as it covers it (its alpha), not over its transparent parts
+	const bool alphaKeep = rs[D3DRS_ALPHABLENDENABLE] && rs[D3DRS_DESTBLEND] == D3DBLEND_INVSRCALPHA;
+	m_context->OMSetBlendState(alphaKeep ? m_aoKeepBlendAlpha : m_aoKeepBlend, nullptr, m_bound.sampleMask);
 	if (indexed)
 		m_context->DrawIndexed(count, start, baseVertex);
 	else
@@ -415,6 +417,12 @@ bool NativeDevice8::EnsureAoObjects()
 			t.DestBlend = D3D11_BLEND_ZERO;
 			t.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_RED;
 			hr = m_device->CreateBlendState(&bd, &m_aoKeepBlend);
+		}
+		if (SUCCEEDED(hr))
+		{
+			t.SrcBlend = D3D11_BLEND_ZERO;
+			t.DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
+			hr = m_device->CreateBlendState(&bd, &m_aoKeepBlendAlpha);
 		}
 	}
 	if (FAILED(hr))
@@ -794,6 +802,7 @@ void NativeDevice8::ReleaseAo()
 	SafeRelease(m_aoCB);
 	SafeRelease(m_aoMultiply);
 	SafeRelease(m_aoKeepBlend);
+	SafeRelease(m_aoKeepBlendAlpha);
 	SafeRelease(m_aoDepthSRV);
 	SafeRelease(m_aoLinearSRV);
 	SafeRelease(m_aoLinearRTV);

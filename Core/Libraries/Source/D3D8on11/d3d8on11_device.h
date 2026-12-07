@@ -1244,6 +1244,7 @@ private:
 	ID3D11Buffer* m_aoCB = nullptr;
 	ID3D11BlendState* m_aoMultiply = nullptr;	///< DESTCOLOR x src, the destination's alpha kept
 	ID3D11BlendState* m_aoKeepBlend = nullptr;	///< ZERO / ZERO into the keep mask's red channel
+	ID3D11BlendState* m_aoKeepBlendAlpha = nullptr;	///< ZERO / INV_SRC_ALPHA: an alpha-blended overlay keeps (1 - its alpha) of the occlusion
 	ID3D11ShaderResourceView* m_aoDepthSRV = nullptr;	///< the scene's depth buffer read as R24_UNORM_X8 (Texture2DMS with MSAA)
 	ID3D11Texture2D* m_aoLinear = nullptr;	///< R32_FLOAT, full size: view-space depth (closest sample)
 	ID3D11RenderTargetView* m_aoLinearRTV = nullptr;

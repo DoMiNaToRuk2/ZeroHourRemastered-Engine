@@ -373,7 +373,7 @@ float ps_denoise(float4 position : SV_Position) : SV_Target
 float TermAt(float2 pos, float z)
 {
 	const float scale = g_ao2.z;
-	const float2 a = pos / scale - 0.5;
+	const float2 a = (pos - 0.5) / scale;	// texel q was computed at target pixel q * scale (centre q * scale + 0.5)
 	const int2 base = (int2)floor(a);
 	const float2 f = a - base;
 	const int2 last = int2(g_size.xy) - 1;

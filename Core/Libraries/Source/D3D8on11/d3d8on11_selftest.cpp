@@ -4935,7 +4935,7 @@ int SelfTest::Run(const char* reportFile)
 // near 10, far 2000, 90 degrees); the ground (world z 0, grey 200) fills the screen. Optionally a platform (grey 64, x and y -100..100)
 // at the given height (0 = none) and a depth-less overlay (grey 128, no depth test or write: the player-colour fill's kind) over
 // NDC x 0.106..0.13, y -0.05..0.05, drawn after it. Returns the whole picture (the back buffer, resolved).
-static bool DrawAoScene(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, float platformHeight, bool overlay, BOOL& armed, std::vector<DWORD>& pixels,
+static bool DrawAoScene(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, float platformHeight, int overlay, BOOL& armed, std::vector<DWORD>& pixels,
 	UINT& width, UINT& height, std::string& error)
 {
 	IDirect3DSurface8* bb = nullptr;
@@ -5002,8 +5002,9 @@ static bool DrawAoScene(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, float pla
 		const V platform[4] = { { -100.0f, -100.0f, h, 0xFF404040 }, { 100.0f, -100.0f, h, 0xFF404040 }, { -100.0f, 100.0f, h, 0xFF404040 },
 			{ 100.0f, 100.0f, h, 0xFF404040 } };
 		// the overlay in screen space at the ground's depth (NDC x 0.106..0.13 = world x 106..130 at view depth 1000)
-		const V fill[4] = { { 106.0f, -50.0f, 0.0f, 0xFF808080 }, { 130.0f, -50.0f, 0.0f, 0xFF808080 }, { 106.0f, 50.0f, 0.0f, 0xFF808080 },
-			{ 130.0f, 50.0f, 0.0f, 0xFF808080 } };
+		// overlay 1: opaque; 2: alpha-blended with alpha 0 (fully transparent: the occlusion under it must stay)
+		const DWORD fc = overlay == 2 ? 0x00808080 : 0xFF808080;
+		const V fill[4] = { { 106.0f, -50.0f, 0.0f, fc }, { 130.0f, -50.0f, 0.0f, fc }, { 106.0f, 50.0f, 0.0f, fc }, { 130.0f, 50.0f, 0.0f, fc } };
 		RemasterAoFrame frame = {};
 		frame.size = sizeof(frame);
 		frame.sunDirection[0] = 0.70710678f;
@@ -5021,7 +5022,14 @@ static bool DrawAoScene(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, float pla
 		{
 			dev->SetRenderState(D3DRS_ZENABLE, D3DZB_FALSE);
 			dev->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
+			if (overlay == 2)
+			{
+				dev->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+				dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
+				dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+			}
 			hr = dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, fill, sizeof(V));
+			dev->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
 			dev->SetRenderState(D3DRS_ZENABLE, D3DZB_TRUE);
 			dev->SetRenderState(D3DRS_ZWRITEENABLE, TRUE);
 		}
@@ -5145,15 +5153,16 @@ void SelfTest::TestAo(IRemasterD3D11Ext* ext)
 	RemasterAoSettings offSettings = {};
 	offSettings.size = sizeof(offSettings);
 	std::string error;
-	std::vector<DWORD> offFlat, offStep, offHalo, offOverlay, onFlat, onStep, onHalo, onOverlay, lowStep, ambStep, bounceStep, ambFlat;
+	std::vector<DWORD> offFlat, offStep, offHalo, offOverlay, onFlat, onStep, onHalo, onOverlay, onAlphaOverlay, lowStep, ambStep, bounceStep, ambFlat;
 	UINT w = 0, h = 0;
-	BOOL aOff = TRUE, a1 = FALSE, a2 = FALSE, a3 = FALSE, a4 = FALSE, a5 = FALSE, a6 = FALSE, a7 = FALSE, a8 = FALSE, unused = FALSE;
+	BOOL aOff = TRUE, a1 = FALSE, a2 = FALSE, a3 = FALSE, a4 = FALSE, a4b = FALSE, a5 = FALSE, a6 = FALSE, a7 = FALSE, a8 = FALSE, unused = FALSE;
 	bool ok = DrawAoScene(m_dev, ext, 0.0f, false, aOff, offFlat, w, h, error) && DrawAoScene(m_dev, ext, 30.0f, false, unused, offStep, w, h, error)
 		&& DrawAoScene(m_dev, ext, 300.0f, false, unused, offHalo, w, h, error) && DrawAoScene(m_dev, ext, 30.0f, true, unused, offOverlay, w, h, error);
 	if (ok && ext->SetAoSettings(&on))
 	{
 		ok = DrawAoScene(m_dev, ext, 0.0f, false, a1, onFlat, w, h, error) && DrawAoScene(m_dev, ext, 30.0f, false, a2, onStep, w, h, error)
-			&& DrawAoScene(m_dev, ext, 300.0f, false, a3, onHalo, w, h, error) && DrawAoScene(m_dev, ext, 30.0f, true, a4, onOverlay, w, h, error);
+			&& DrawAoScene(m_dev, ext, 300.0f, false, a3, onHalo, w, h, error) && DrawAoScene(m_dev, ext, 30.0f, true, a4, onOverlay, w, h, error)
+			&& DrawAoScene(m_dev, ext, 30.0f, 2, a4b, onAlphaOverlay, w, h, error);
 		RemasterAoSettings low = on;
 		low.quality = REMASTER_AO_LOW;
 		ok = ok && ext->SetAoSettings(&low) && DrawAoScene(m_dev, ext, 30.0f, false, a5, lowStep, w, h, error);
@@ -5213,9 +5222,12 @@ void SelfTest::TestAo(IRemasterD3D11Ext* ext)
 	// A depth-less overlay over the darkened ground keeps its colour
 	const int fillOff = RedAt(offOverlay, w, h, 0.115f, 0.0f), fillOn = RedAt(onOverlay, w, h, 0.115f, 0.0f);
 	const int stepOn = RedAt(onStep, w, h, 0.115f, 0.0f);
-	const bool overlayOk = a4 && fillOff == 128 && fillOn == 128 && stepOn <= 196;
-	snprintf(buf, sizeof(buf), "%s (armed %d; the overlay %d with the occlusion, %d without (128); the ground under it without the overlay %d (<= 196))",
-		overlayOk ? "pass" : "FAIL", (int)a4, fillOn, fillOff, stepOn);
+	// chunk 4: a fully transparent alpha-blended overlay keeps the occlusion under it (the keep mask follows its alpha)
+	const int alphaFill = RedAt(onAlphaOverlay, w, h, 0.115f, 0.0f);
+	const bool overlayOk = a4 && a4b && fillOff == 128 && fillOn == 128 && stepOn <= 196 && alphaFill == stepOn;
+	snprintf(buf, sizeof(buf), "%s (armed %d; the overlay %d with the occlusion, %d without (128); the ground under it without the overlay %d (<= 196); "
+		"under a transparent alpha-blended overlay %d (= %d))",
+		overlayOk ? "pass" : "FAIL", (int)a4, fillOn, fillOff, stepOn, alphaFill, stepOn);
 	if (overlayOk)
 		m_report.Line("ext.ao.overlay", buf);
 	else
