@@ -142,8 +142,33 @@ cmake --build build\win64-vcpkg --config Release --target z_generals -j 12
 CMake warns that the install prefix is outside the source tree (8.3 path against long path), so
 install rules are off; that is harmless for now.
 
+#### Chunk 1 first run (2026-12-07 08:32-08:36, exe built from 6d16e0262)
+
+The exe was copied into GameData as `0HourRemastered_x64test.exe` (with its pdb; no extra DLLs are
+needed: everything except system DLLs and the VC++ redist is linked statically) and run through
+`tools\capture-batch.ps1 -Jobs 1 -AntiAliasing 4` with `-renderer dx11`. Options*.ini and settings.json
+were unchanged afterwards; the test files were deleted.
+- **Starts and reaches the menu:** shell map run, 300 frames captured, 60 fps, log line
+  `Renderer: DX11 (native Direct3D 11, D3D8on11) on NVIDIA GeForce RTX 4090`, extension version 15.
+- **Plays a game:** replay `AutoTest\tournament_desert_s1.rep` (Tournament Desert, 2 Hard AIs) windowed
+  for 90 s (frames 1800 and 5400 captured), steady 60 fps, units, particles, control bar and minimap
+  working, no crash.
+- **Replay CRC check:** `-headless -replay "AutoTest\tournament_desert_s1.rep"` simulates the whole
+  10:00 game in 6-7 s with **no `CRC Mismatch`** (x64 logic matches the 32-bit replay for this game).
+- **Bug 1 - crash at exit (exit code 0xC0000005):** after the headless replay ends, a static destructor
+  reads freed memory: `dynamic atexit destructor for AutoPoolClass<MultiListNodeClass,256>::Allocator`
+  -> `ObjectPoolClass<MultiListNodeClass,256>::~ObjectPoolClass` (`WWLib/mempool.h:208`), called from
+  `ucrtbase!execute_onexit_table` (r9 = `feeefeee`, the block list was already freed). Static destruction
+  order / pool freed twice on x64; no Windows crash dump is written. Fix in the next chunk 1 run.
+- **Bug 2 - wrong textures:** most terrain, rock and tree textures draw as solid magenta/red (the
+  missing-texture colour); the UI, logo, some units and some trees are correct. Most likely the own
+  `d3dx8compat` texture loader (`D3DXCreateTextureFromFileExA`, DDS/TGA formats or mip handling) - check
+  which files fail first.
+- Sound off (null Miles) and no movies, as expected.
+
 Not done yet (later chunks):
-- Run the exe (main menu, skirmish, clean exit) - next step of chunk 1.
+- Fix the two first-run bugs above (exit crash, magenta textures), then repeat the run (main menu,
+  skirmish, clean exit) - rest of chunk 1.
 - About 5,000 compiler warnings are not reviewed yet. Most are C4267 (size_t to int); the 108 C4311/C4302
   and 62 C4312 pointer-truncation warnings must be checked before the determinism work (chunk 2).
 - `D3DXMatrixInverse` and the texture box/triangle filters are not yet proven bit-identical with the
