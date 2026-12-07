@@ -1257,6 +1257,30 @@ Int OptionPreferences::getRemasterShadowTerrain()
 	return remasterOnOffKey(*this, "RemasterShadowTerrain");
 }
 
+// 0 Hour Remastered (F6): RemasterSoftParticles = Off (default) / On: with the native renderer, smoke, dust, fire and other particles
+// fade out where they meet the terrain and models instead of being cut by a hard line. Anything else is Off.
+Int OptionPreferences::getRemasterSoftParticles()
+{
+	return remasterOnOffKey(*this, "RemasterSoftParticles");
+}
+
+// 0 Hour Remastered (F6): RemasterSoftParticlesFade = 0.05..4 (default 0.5): the fade length as a fraction of each particle's size.
+Real OptionPreferences::getRemasterSoftParticlesFade()
+{
+	return remasterRealKey(*this, "RemasterSoftParticlesFade", 0.5f, 0.05f, 4.0f);
+}
+
+// 0 Hour Remastered (F6): RemasterSoftParticlesStreaks = Off / On (default): missile and jet trails soften too. Only Off turns it off.
+Int OptionPreferences::getRemasterSoftParticlesStreaks()
+{
+	OptionPreferences::const_iterator it = find("RemasterSoftParticlesStreaks");
+	if (it == end())
+		return 1;
+	AsciiString value = it->second;
+	value.trim();
+	return (value.compareNoCase("off") == 0 || value.compareNoCase("no") == 0) ? 0 : 1;
+}
+
 // 0 Hour Remastered (W5/F5 chunk 3): RemasterShadowSoftness = 0..2 (default 1): the penumbra's scale; 0 = a thin anti-aliased edge,
 // 1 = soft at the end of long shadows and sharp where objects meet the ground (contact-hardening), 2 = twice as soft.
 Real OptionPreferences::getRemasterShadowSoftness()

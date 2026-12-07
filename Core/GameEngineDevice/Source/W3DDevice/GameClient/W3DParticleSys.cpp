@@ -35,6 +35,7 @@
 #include "W3DDevice/GameClient/W3DSmudge.h"
 #include "W3DDevice/GameClient/W3DSnow.h"
 #include "WW3D2/camera.h"
+#include "WW3D2/dx8wrapper.h"
 
 
 //------------------------------------------------------------------------------ Performance Timers
@@ -338,7 +339,10 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 
 
 			//RENDER STREAK!
+			// 0 Hour Remastered (F6): the streak's draws are marked as soft particles (client render flag only)
+			DX8Wrapper_SoftParticleClass = sys->getShaderType() != ParticleSystemInfo::ALPHA_TEST ? 2u : 0u;
 			m_streakLine->Render( rinfo );
+			DX8Wrapper_SoftParticleClass = 0;
 
 		}
 		else
@@ -378,12 +382,17 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 				m_pointGroup->Set_Point_Frame( 0 );
 
 				//RENDER IT!
+				// 0 Hour Remastered (F6): camera-facing, not alpha-tested draws are marked as soft particles (volume layers as their
+				// own class); ground-aligned ones (scorch rings, shock waves) stay classic. A client render flag only.
+				DX8Wrapper_SoftParticleClass = (sys->shouldBillboard() && sys->getShaderType() != ParticleSystemInfo::ALPHA_TEST)
+					? (sys->getVolumeParticleDepth() > 1 ? 3u : 1u) : 0u;
 				if( sys->getVolumeParticleDepth() > 1 )
 				{
 					m_pointGroup->RenderVolumeParticle( rinfo, sys->getVolumeParticleDepth() );
 				}
 				else
 					m_pointGroup->Render( rinfo );
+				DX8Wrapper_SoftParticleClass = 0;
 
 			}
 		}
@@ -474,7 +483,10 @@ void W3DParticleSystemManager::flushParticleBatch(RenderInfoClass& rinfo, Unsign
 		m_pointGroup->Set_Arrays(m_posBuffer, m_RGBABuffer, nullptr, m_sizeBuffer, m_angleBuffer, nullptr, pointCount);
 		m_pointGroup->Set_Billboard(m_batchBillboard);
 		m_pointGroup->Set_Point_Frame(0);
+		// 0 Hour Remastered (F6): camera-facing, not alpha-tested batches are marked as soft particles (client render flag only)
+		DX8Wrapper_SoftParticleClass = (m_batchBillboard && m_batchShaderType != ParticleSystemInfo::ALPHA_TEST) ? 1u : 0u;
 		m_pointGroup->Render(rinfo);
+		DX8Wrapper_SoftParticleClass = 0;
 
 		pointCount = 0;
 	}

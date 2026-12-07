@@ -714,3 +714,87 @@ float4 FinishPixel(float4 current, PSInput input)
 	}
 	return saturate(current);
 }
+
+// F6 (soft particles, docs\DX11_DESIGN.md section 0.76): the same pixel shader for the particle draws the game marks, with the
+// draw's output faded by the distance between the particle and the opaque scene behind it. The entry points above are not
+// changed (their bytecode stays the same); these run the same PixelMain and FinishPixel, then scale the result so the blend
+// leaves the pixel unchanged at f = 0 and gives exactly the classic result at f = 1. Constants and the depth are bound by
+// d3d8on11_soft.cpp (b7, t20) only for these draws.
+cbuffer FFSoftConstants : register(b7)
+{
+	float4 g_softParams;	// x: fade (a fraction of the size), y: shortest length, z: longest length, w: constant length (0 = size-aware)
+	float4 g_softView;	// x: world units per pixel per unit of depth, 2 / sqrt(P11 P22 W H); y: the streaks' length
+	uint4 g_softMode;	// x: blend kind (1 scale rgba, 2 scale alpha, 3 scale alpha, 4 lerp to 1, 5 lerp to 0.5); y: curve; z: depth rule;
+	                 	// w: the draw's class (1 billboard, 2 streak, 3 volume), bit 8 the fade debug view
+};
+
+Texture2D<float2> g_softDepth : register(t20);	// x: the closest of the pixel's samples, y: the farthest (view-space depth)
+
+float SoftFade(PSInput input)
+{
+	// The size before any branch or discard: a billboard quad lies at one view depth and spans texture coordinates 0..1 over
+	// its size, so the world units per texture unit at this pixel are its size (rotation-invariant: the area ratio).
+	const float2 uv = input.tc[0].xy;
+	const float2 du = ddx(uv);
+	const float2 dv = ddy(uv);
+	const float det = abs(du.x * dv.y - du.y * dv.x);
+	const float p = input.fog.y;
+	const float2 z = g_softDepth.Load(int3(int2(input.position.xy), 0));
+	const uint rule = g_softMode.z;
+	const float behind = rule == 1u ? z.x : (rule == 2u ? z.y : (p <= z.x ? z.x : z.y));
+	const uint cls = g_softMode.w & 0xFFu;
+	float d = g_softParams.w;
+	if (d <= 0.0)
+	{
+		const float size = det > 1e-20 ? p * g_softView.x * rsqrt(det) : g_softParams.z / max(g_softParams.x, 1e-6);
+		d = cls == 2u ? g_softView.y : clamp(g_softParams.x * size, g_softParams.y, g_softParams.z);
+	}
+	const float x = saturate((behind - p) / d);
+	const uint curve = g_softMode.y;
+	if (curve == 1u)
+		return x * x * (3.0 - 2.0 * x);
+	if (curve == 2u)
+		return x < 0.5 ? 2.0 * x * x : 1.0 - 2.0 * (1.0 - x) * (1.0 - x);
+	return x;
+}
+
+float4 SoftPixel(PSInput input, const uint maxStages)
+{
+	const float f = SoftFade(input);
+	float4 c = PixelMain(input, maxStages);
+	const uint kind = g_softMode.x;
+	if ((g_softMode.w & 0x100u) != 0u)
+	{
+		// Debug view softfade: red where the particle is faded away, green where it is at full strength.
+		const float3 m = float3(1.0 - f, f, 0.0);
+		if (kind == 1u)
+			return float4(m * max(c.r, max(c.g, c.b)), c.a);
+		if (kind == 2u || kind == 3u)
+			return float4(m, c.a);
+		return float4(lerp(float3(1.0, 1.0, 1.0), m, 0.5), 1.0);
+	}
+	if (kind == 1u)
+		return c * f;
+	if (kind == 2u || kind == 3u)
+		return float4(c.rgb, c.a * f);
+	if (kind == 4u)
+		return lerp(float4(1.0, 1.0, 1.0, 1.0), c, f);
+	if (kind == 5u)
+		return lerp(float4(0.5, 0.5, 0.5, 0.5), c, f);
+	return c;
+}
+
+float4 ps_main_soft(PSInput input) : SV_Target
+{
+	return SoftPixel(input, 8u);
+}
+
+float4 ps_main_soft1(PSInput input) : SV_Target
+{
+	return SoftPixel(input, 1u);
+}
+
+float4 ps_main_soft2(PSInput input) : SV_Target
+{
+	return SoftPixel(input, 2u);
+}

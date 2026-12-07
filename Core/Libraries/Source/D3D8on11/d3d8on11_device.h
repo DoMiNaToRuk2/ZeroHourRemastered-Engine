@@ -225,6 +225,10 @@ public:
 	// W5/F5 chunk 4: IRemasterD3D11Ext version 14 (d3d8on11_shadow.cpp)
 	BOOL STDMETHODCALLTYPE SetShadowCasterMode(UINT mode) override;
 	BOOL STDMETHODCALLTYPE SetShadowLights(const RemasterShadowLight* lights, UINT count) override;	// version 15
+	// F6: IRemasterD3D11Ext version 16, soft particles (d3d8on11_soft.cpp)
+	BOOL STDMETHODCALLTYPE SetSoftParticleSettings(const RemasterSoftParticleSettings* settings) override;
+	BOOL STDMETHODCALLTYPE SetSoftParticleFrame(BOOL armed) override;
+	BOOL STDMETHODCALLTYPE SetSoftParticleClass(UINT cls) override;
 	// SelfTestAccess (W2)
 	bool ReadSceneDepth(std::vector<float>& linear, UINT& width, UINT& height, std::string& error) override;
 	// SelfTestAccess (W3c, G53; d3d8on11_pixelhistory.cpp)
@@ -1167,6 +1171,43 @@ private:
 	unsigned long long m_shadowMaskDraws = 0, m_shadowSkipAdditive = 0;	///< summary line
 	void ShadowMaskAfterDraw(bool indexed, UINT count, UINT start, INT baseVertex);	///< an additive OPAQUE draw again into the mask
 	bool EnsureShadowMask();
+	// F6 (soft particles, docs\DX11_DESIGN.md section 0.76; after the last member above, G56) (d3d8on11_soft.cpp). Nothing here
+	// runs unless SetSoftParticleSettings turned it on and SetSoftParticleFrame armed a PARTICLES pass.
+	RemasterSoftParticleSettings m_softSettings = {};	///< enabled 0 = off (the default)
+	bool m_softArmed = false;	///< SetSoftParticleFrame accepted this PARTICLES pass (until it ends)
+	bool m_softResolved = false;	///< this armed pass's depth was made (at its first soft draw)
+	bool m_softFailed = false;	///< an object could not be created (logged once); retried after the next Reset
+	UINT m_softClass = 0;	///< SetSoftParticleClass
+	UINT m_softKind = 0;	///< the blend kind of the draw PrepareDraw found soft (0 = not soft)
+	ID3D11ShaderResourceView* m_softSceneSRV = nullptr;	///< the scene depth read as R24_UNORM_X8_TYPELESS (size-dependent)
+	ID3D11Texture2D* m_softDepth = nullptr;	///< R32G32_FLOAT, single sample, the back buffer's size: the closest / farthest view depth
+	ID3D11RenderTargetView* m_softDepthRTV = nullptr;
+	ID3D11ShaderResourceView* m_softDepthSRV = nullptr;
+	ID3D11VertexShader* m_softVS = nullptr;
+	ID3D11PixelShader* m_softResolvePS = nullptr;
+	ID3D11PixelShader* m_softResolveMSPS = nullptr;
+	ID3D11PixelShader* m_softDebugPS = nullptr;
+	ID3D11PixelShader* m_ffPSSoft = nullptr;	///< ps_main_soft (8 stages), ps_main_soft1, ps_main_soft2
+	ID3D11PixelShader* m_ffPSSoft1 = nullptr;
+	ID3D11PixelShader* m_ffPSSoft2 = nullptr;
+	ID3D11Buffer* m_softResolveConstants = nullptr;	///< b0 of the resolve and the debug view
+	ID3D11Buffer* m_softConstants = nullptr;	///< b7 of the soft pixel shaders
+	float m_softUploaded[12] = {};	///< what m_softConstants holds (uploaded only when it changes)
+	bool m_softUploadedValid = false;
+	float m_softViewScale = 0.0f;	///< 2 / sqrt(P11 P22 W H) of this pass's projection and viewport
+	unsigned long long m_softDepthFrame = ~0ull;	///< the present whose depth m_softDepth holds (the debug view)
+	float m_softNear = 0.0f, m_softFar = 0.0f;
+	unsigned long long m_softFrames = 0, m_softFramesRefused = 0, m_softDraws = 0, m_softResolves = 0;	///< summary line
+	unsigned long long m_softRefused[8] = {};	///< marked draws refused, by reason (SoftRefusal)
+	unsigned long long m_softDebugDraws = 0;
+	bool SoftEnsureObjects();	///< false (logged once) when an object cannot be created
+	void SoftResolve();	///< the min/max depth (at the first soft draw of an armed pass)
+	/// PrepareDraw: the blend kind (1..5) if this draw is softened (the depth is made first if needed), else 0
+	UINT SoftDrawKind(D3DPRIMITIVETYPE type, DWORD fvf, bool legacy);
+	void SoftBind(UINT kind);	///< PrepareDraw: b7 and t20 for a soft draw
+	void SoftAtMarker(RemasterPass pass, BOOL begin);	///< MarkPass: PARTICLES' end disarms; WORLD's end draws the depth debug view
+	void ReleaseSoft();	///< size-dependent and device objects (ReleaseSizeDependent)
+	void LogSoftSummary();	///< device release
 };
 
 } // namespace d3d8on11

@@ -1828,6 +1828,59 @@ Int parseRemasterCaptureList(char *args[], int num)
 }
 
 //=============================================================================
+// 0 Hour Remastered (F6, soft particles): -remasterSoftParticles <on|off|resolveonly> overrides RemasterSoftParticles;
+// -remasterSoftParticlesFade / -remasterSoftParticlesStreaks override their keys; -remasterSoftParticlesDistance, -Curve, -Depth
+// and -Range are testing aids. Client rendering only (W3DRemasterRenderTools.cpp).
+Int parseRemasterSoftParticles(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterSoftParticlesSwitch = args[1];
+	return 2;
+}
+
+Int parseRemasterSoftParticlesFade(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterSoftParticlesFade = args[1];
+	return 2;
+}
+
+Int parseRemasterSoftParticlesStreaks(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterSoftParticlesStreaks = args[1];
+	return 2;
+}
+
+Int parseRemasterSoftParticlesDistance(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterSoftParticlesDistance = args[1];
+	return 2;
+}
+
+Int parseRemasterSoftParticlesCurve(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterSoftParticlesCurve = args[1];
+	return 2;
+}
+
+Int parseRemasterSoftParticlesDepth(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterSoftParticlesDepth = args[1];
+	return 2;
+}
+
+Int parseRemasterSoftParticlesRange(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterSoftParticlesRange = args[1];
+	return 2;
+}
+
+//=============================================================================
 // 0 Hour Remastered: testing aid (W3): -remasterExposure <f> multiplies the world's colour when a separate world target is
 // written to the back buffer (default 1). Client only.
 Int parseRemasterExposure(char *args[], int num)
@@ -2199,6 +2252,13 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterShadowOffscreen", parseRemasterShadowOffscreen },
 	{ "-remasterPauseSelect", parseRemasterPauseSelect },
 	{ "-remasterCaptureList", parseRemasterCaptureList },
+	{ "-remasterSoftParticles", parseRemasterSoftParticles },
+	{ "-remasterSoftParticlesFade", parseRemasterSoftParticlesFade },
+	{ "-remasterSoftParticlesStreaks", parseRemasterSoftParticlesStreaks },
+	{ "-remasterSoftParticlesDistance", parseRemasterSoftParticlesDistance },
+	{ "-remasterSoftParticlesCurve", parseRemasterSoftParticlesCurve },
+	{ "-remasterSoftParticlesDepth", parseRemasterSoftParticlesDepth },
+	{ "-remasterSoftParticlesRange", parseRemasterSoftParticlesRange },
 	{ "-showLowFPS", parseRemasterShowLowFPS },
 	{ "-remasterVSync", parseRemasterVSync },
 

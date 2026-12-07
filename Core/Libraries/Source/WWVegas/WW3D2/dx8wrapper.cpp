@@ -196,6 +196,8 @@ bool DX8Wrapper_ShadowCastOnly = false;	// W5/F5 chunk 4, see dx8wrapper.h
 bool DX8Wrapper_ShadowCastOnlyCulledMeshes = false;	// W5/F5 chunk 4
 DX8Wrapper_ShadowMeshHookType DX8Wrapper_ShadowMeshHook = nullptr;	// W5/F5 chunk 4, see dx8wrapper.h
 DX8Wrapper_ShadowReachHookType DX8Wrapper_ShadowReachHook = nullptr;	// 0 Hour Remastered (W5/F5 chunk 4)
+unsigned DX8Wrapper_SoftParticleClass = 0;	// 0 Hour Remastered (F6), see dx8wrapper.h
+DX8Wrapper_SoftParticleClassHookType DX8Wrapper_SoftParticleClassHook = nullptr;
 static HRESULT LastCreateDeviceResult = D3D_OK;
 
 // 0 Hour Remastered: load a d3d8.dll by path. A relative path is relative to the exe folder.
@@ -2258,6 +2260,8 @@ void DX8Wrapper::Draw(
 	SNAPSHOT_SAY(("DX8 - draw"));
 
 	Apply_Render_State_Changes();
+	if (DX8Wrapper_SoftParticleClassHook != nullptr)
+		DX8Wrapper_SoftParticleClassHook(DX8Wrapper_SoftParticleClass);	// 0 Hour Remastered (F6)
 
 	// Debug feature to disable triangle drawing...
 	if (!_Is_Triangle_Draw_Enabled()) return;
