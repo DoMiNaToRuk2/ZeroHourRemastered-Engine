@@ -423,7 +423,7 @@ Game jobs queued (exe staged in tests\x64stage\media):
   version now uses the x87 models X87Compat::Fcos/Fsin (already proven for WWMath) instead of the CRT. For
   |angle| >= 2^63, fsincos does not reduce the angle: d3dx8.lib stores the angle as the cosine and an x87-stack-underflow
   NaN as the sine, and the x64 version copies that. Checked by `tools\x64\rotzcheck` (new) on all 2^32 angles in game
-  FPU mode (24-bit precision): RESULT_PC24. Spot checks (every 4099th angle) at 53- and 64-bit precision: 0 differences.
+  FPU mode (24-bit precision): 0 differences in 4,294,967,296 angles. Spot checks (every 4099th angle) at 53- and 64-bit precision: 0 differences.
   `d3dxcheck` (4.2M finite cases per function) now gives the same hash on x86 and x64 for all 8 functions, RotationZ
   included. That removes the one known picture difference (pointgr.cpp particle rotation).
 - `d3dxcheck.cpp` builds again: its x86 self-check of the reverted D3DX8CompatInverse.h only runs if that header exists.
