@@ -363,6 +363,50 @@ Acceptance (PLAN.md's Phase 5 list, all of it):
 - Frame time at least equal to 32-bit (capped modes at their cap, lows not worse).
 - Memory: the x64 exe works above 4 GB (a run with a low-memory reservation above 4 GB).
 
+#### Chunks 3-6 progress (2026-12-07 evening; go-x64 5bec6e849..63a0fe020, root f1d8300..958c279)
+
+Merged into x64: x64-c5 (exact D3DX Inverse and blits, reviewed clean), media-audio (OpenAL Soft back end) and
+media-video (FFmpeg player). Merge conflicts only in CMakeLists.txt, CMakePresets.json and vcpkg.json: both media
+libraries are now vcpkg manifest features (`openal`, `ffmpeg`), and the win64-vcpkg preset turns both on.
+
+What the 64-bit build does now:
+- Audio: always OpenAL Soft (no 64-bit Miles). Without the DLL it stays silent, as before.
+- Movies: always FFmpeg (no 64-bit Bink), LGPL DLLs only (checked at configure time and at run time).
+- DLLs: the 64-bit OpenAL32.dll, avcodec-63, avformat-63, avutil-61, swresample-7 and swscale-10, with their licence
+  texts, go in `GameData\x64` (`RTS_MEDIA_DLL_DIR`). The exe stays in GameData as `0HourRemastered64.exe`, because
+  portable mode reads the game data from the exe's folder. OpenAL is loaded by full path; FFmpeg is delay-loaded
+  through a hook that looks in `x64\`. 32-bit DLL placement is unchanged.
+- Renderer: always D3D8on11. A DX8/DGVOODOO/d3d8proxy choice or a d3d8 library in the shared Options.ini is logged
+  and ignored. If D3D11 cannot start, the release log says why before the usual Direct3D error box.
+- `-remasterReserveLowMemory 4096` reserves everything below 4 GB, so the game must run entirely above 4 GB.
+
+Build:
+- `VCPKG_INSTALLED_DIR=%LOCALAPPDATA%\zhr\installed\x64`: FFmpeg's build cannot take the space in the project path.
+- Dependencies are built with MSVC 14.51 (the x64 triplet already pins it; OpenAL Soft 1.25.2 does not compile with
+  the 14.52 STL). The game is built with 14.52.
+- Root `tools\build-go-x64.bat` updated.
+
+Offline checks:
+- A test exe with the same delay-load hook finds all five FFmpeg DLLs only in `x64\`. All five report "LGPL
+  version 2.1 or later", and the exe fails cleanly when they are missing. `x64\OpenAL32.dll` loads.
+- dumpbin: FFmpeg is delay-loaded only; there is no mss32, binkw32 or d3d8 import and no CRT float maths import.
+- Audio lengths: the shared AudioFileFormat code already matched Miles on x64, 9,327 of 9,327 (docs\OPENAL_AUDIO.md).
+- Packaging: `make-release.ps1 -X64Dir <Release>` puts `0HourRemastered64.exe` in GameData and the DLLs in
+  `GameData\x64`; `check-release.ps1` passes.
+
+Tools:
+- `check-frozen.ps1` now accepts the approved wwmath.h, as an exact blob only.
+- `replay-compare.ps1` refuses Steam and Documents folders.
+- `tools\x64\wav-level.py` measures loopback recordings.
+- `d3d8on11-selftest.ps1 -NativeExe` runs the x64 native test against the 32-bit DX8 reference.
+
+Game jobs queued (exe staged in tests\x64stage\media):
+- 06 x64-media-run: autotest; autotest running entirely above 4 GB; sound, music, speech and movies with loopback
+  recordings.
+- 08 x64-perf: x64 against 32-bit, perf-campaign and verdict.
+- 09 x64-pictures: self-test at MSAA 0/4/8; pictures x86 against x64 at tolerance 0, with the Classic and Remastered
+  presets.
+
 ### Total remaining
 
 About **157 hours** (range about 125-200): 24 + 32 + 55 + 22 + 12 + 12. PLAN.md's earlier guess of
