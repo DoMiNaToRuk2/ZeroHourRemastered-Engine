@@ -493,3 +493,10 @@ time, with no `-d3d11Profile` game running.
 The user approved the frozen-path change to Core/Libraries/Source/WWVegas/WWMath/wwmath.h (64-bit fallbacks only, bit-identical to the 32-bit x87 asm; new WWLib/x87compat.h), applied from docs/frozen-proposals/wwmath_x64_asm.patch. check-frozen on branch x64 must allow exactly this wwmath.h change. The setFPMode x64-debug patch and the other open questions are not yet approved.
 
 Also approved by the user (2026-12-06): (1) OpenAL Soft replaces Miles and (2) FFmpeg replaces Bink, both LGPL as dynamic DLLs, with THIRD_PARTY.md entries; (3) a small picture tolerance for movie frames only (every other picture stays at tolerance 0); (4) one-time read-only measurement of copies of the game's audio and movie files (lengths, ffprobe, A/B recordings); (5) with sound off, audio lengths stay 0 ms as in Generals Online; (6) the install step can never write to the retail/Steam folder (registry lookup removed, any prefix outside the source tree ignored; also to be ported to branch remaster after W5/F5 chunk 5). Not approved (skipped): the setFPMode x64-debug patch.
+
+### Chunk 1 skirmish from the menu (2026-12-07, done by hand with desktop control)
+
+- Exe from commit `63b0ac140`, launched `-win -xres 1600 -yres 900 -renderer dx11`.
+- Main menu > Solo Play > Skirmish, Alpine Assault (2), user vs Easy Army, $10000. Played 2:06: built 2 dozers and a Cold Fusion Reactor, steady 60 fps, terrain, units and UI correct.
+- Quit with Esc > Exit Game > Yes > score screen > Exit > Main Menu > Exit Game. The process closed by itself, with no crash dump written. **Chunk 1 acceptance is complete.**
+- Seen: the Solo Play submenu shows a button labelled `MISSING: 'GUI:CustomMission'`. It is not in the engine source, so it comes from the data files. Still to check whether the 32-bit installed exe shows the same label (likely data, not x64).
