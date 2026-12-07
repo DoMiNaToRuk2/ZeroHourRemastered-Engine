@@ -1270,6 +1270,38 @@ Real OptionPreferences::getRemasterSoftParticlesFade()
 	return remasterRealKey(*this, "RemasterSoftParticlesFade", 0.5f, 0.05f, 4.0f);
 }
 
+// 0 Hour Remastered (F8): RemasterWater = Off (default) / On: with the native renderer the water gets depth colour, ripples,
+// refraction, a sky reflection and a sun glint. "Enhanced" is accepted for On and "Classic" for Off; anything else is Off.
+Int OptionPreferences::getRemasterWater()
+{
+	OptionPreferences::const_iterator it = find("RemasterWater");
+	if (it == end())
+		return 0;
+	AsciiString value = it->second;
+	value.trim();
+	if (value.compareNoCase("enhanced") == 0)
+		return 1;
+	return remasterOnOffKey(*this, "RemasterWater");
+}
+
+// 0 Hour Remastered (F8): RemasterWaterClarity = 0..2 (default 1): how far one sees into the water (0 = opaque at once).
+Real OptionPreferences::getRemasterWaterClarity()
+{
+	return remasterRealKey(*this, "RemasterWaterClarity", 1.0f, 0.0f, 2.0f);
+}
+
+// 0 Hour Remastered (F8): RemasterWaterWaves = 0..2 (default 1): ripple strength and refraction wobble (0 = a flat mirror).
+Real OptionPreferences::getRemasterWaterWaves()
+{
+	return remasterRealKey(*this, "RemasterWaterWaves", 1.0f, 0.0f, 2.0f);
+}
+
+// 0 Hour Remastered (F8): RemasterWaterReflectionStrength = 0..2 (default 1 = the physical Fresnel term).
+Real OptionPreferences::getRemasterWaterReflectionStrength()
+{
+	return remasterRealKey(*this, "RemasterWaterReflectionStrength", 1.0f, 0.0f, 2.0f);
+}
+
 // 0 Hour Remastered (F6): RemasterSoftParticlesStreaks = Off / On (default): missile and jet trails soften too. Only Off turns it off.
 Int OptionPreferences::getRemasterSoftParticlesStreaks()
 {

@@ -2048,7 +2048,9 @@ void WaterRenderObjClass::renderWater()
 
 					if ( TheGlobalData->m_featherWater )
 					{
-						for (int r = 0; r < TheGlobalData->m_featherWater; ++r)
+						// 0 Hour Remastered (F8): with the new water the depth gives the soft edge, so only the first layer is drawn
+						const int layers = DX8Wrapper_WaterArmed ? 1 : TheGlobalData->m_featherWater;
+						for (int r = 0; r < layers; ++r)
 						{
 							drawTrapezoidWater(points);
 							points[0].Z += (FEATHER_THICKNESS/TheGlobalData->m_featherWater);
@@ -2948,7 +2950,11 @@ void WaterRenderObjClass::drawRiverWater(PolygonTrigger *pTrig)
 	if (wireframeForDebug) {
 		DX8Wrapper::_Get_D3D_Device8()->SetRenderState(D3DRS_FILLMODE,D3DFILL_WIREFRAME);
 	}
+	if (DX8Wrapper_WaterDrawHook != nullptr)
+		DX8Wrapper_WaterDrawHook(2, m_riverVOrigin, (unsigned long)diffuse);	// 0 Hour Remastered (F8): the new water's river
 	DX8Wrapper::Draw_Triangles(	0,rectangleCount*2, 0,	(rectangleCount+1)*2);
+	if (DX8Wrapper_WaterDrawHook != nullptr)
+		DX8Wrapper_WaterDrawHook(0, m_riverVOrigin, 0);
 	if (wireframeForDebug) {
 		DX8Wrapper::_Get_D3D_Device8()->SetRenderState(D3DRS_FILLMODE,D3DFILL_SOLID);
 	}
@@ -3326,7 +3332,11 @@ void WaterRenderObjClass::drawTrapezoidWater(Vector3 points[4])
 //		}
 //#endif // FEATHER_WATER
 //#endif //WAVY_WATER
+		if (DX8Wrapper_WaterDrawHook != nullptr)
+			DX8Wrapper_WaterDrawHook(1, m_riverVOrigin, (unsigned long)diffuse);	// 0 Hour Remastered (F8): the new water's standing water
 		DX8Wrapper::Draw_Triangles(	0,rectangleCount*2, 0,	(rectangleCount+1)*2);//lorenzen thinks this is where to itereate the soft shoreline effect
+		if (DX8Wrapper_WaterDrawHook != nullptr)
+			DX8Wrapper_WaterDrawHook(0, m_riverVOrigin, 0);
 	}
 
 

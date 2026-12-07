@@ -83,6 +83,9 @@ void NativeDevice8::MarkPass(RemasterPass pass, BOOL begin)
 	// F6: PARTICLES' end disarms the soft particles; WORLD's end draws their depth's debug view. Off, this test is all.
 	if (accepted && (m_softArmed || m_debugView == REMASTER_DEBUG_VIEW_SOFT_DEPTH))
 		SoftAtMarker(pass, begin);
+	// F8: TERRAIN's end keeps the terrain-only depth of an armed frame; WATER's and WORLD's end disarm. Off, this test is all.
+	if (accepted && m_waterArmed)
+		WaterAtMarker(pass, begin);
 	// W3: the world target (W4: or the scaled world). With the default settings (the back buffer) this test is all a marker
 	// does more.
 	if (accepted && pass == REMASTER_PASS_WORLD && (m_worldActive || WorldTargetWanted()))

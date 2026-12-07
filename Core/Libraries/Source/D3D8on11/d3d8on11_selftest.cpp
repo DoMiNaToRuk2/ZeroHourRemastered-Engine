@@ -771,6 +771,7 @@ private:
 	void TestBloom(IRemasterD3D11Ext* ext);	///< F3 chunk 3: RemasterHdrSettings.bloom (ext.bloom.* lines)
 	void TestShadows(IRemasterD3D11Ext* ext);	///< W5/F5 chunk 2: SetShadowSettings / SetShadowFrame (ext.shadow.* lines)
 	void TestShadowsChunk4(IRemasterD3D11Ext* ext, const RemasterShadowSettings& on);	///< W5/F5 chunk 4: darkness, length, terrain, caster modes
+	void TestWater(IRemasterD3D11Ext* ext);	///< F8: SetWaterSettings / SetWaterFrame / SetWaterDraw (ext.water.settings)
 	void TestSoftParticles(IRemasterD3D11Ext* ext);	///< F6: SetSoftParticleSettings / SetSoftParticleFrame / SetSoftParticleClass (ext.soft.* lines)
 
 	IDirect3DDevice8* m_dev;
@@ -1373,6 +1374,8 @@ void SelfTest::TestExtension()
 		TestShadows(ext);
 	if (ext->Version() >= 16)
 		TestSoftParticles(ext);
+	if (ext->Version() >= 19)
+		TestWater(ext);
 }
 
 // W2: draws one frame's World + Opaque into the back buffer and its automatic depth buffer: quad A at view-space depth zA
@@ -4662,6 +4665,64 @@ void SelfTest::TestSoftParticles(IRemasterD3D11Ext* ext)
 	ext->SetSoftParticleSettings(&offSettings);
 	if (!ok)
 		m_report.Fail("ext.soft", error);
+}
+
+// F8 (chunk 2): bad water settings and frames are refused and change nothing; the settings end off.
+void SelfTest::TestWater(IRemasterD3D11Ext* ext)
+{
+	char buf[512];
+	RemasterWaterSettings on = {};
+	on.size = sizeof(on);
+	on.enabled = 1;
+	on.reflectionStrength = 1.0f;
+	on.clarity = 1.0f;
+	on.waves = 1.0f;
+	on.parts = REMASTER_WATER_PART_ALL;
+	RemasterWaterSettings offSettings = on;
+	offSettings.enabled = 0;
+	int accepted = 0;
+	RemasterWaterSettings bad = on;
+	bad.size -= 4;
+	accepted += ext->SetWaterSettings(&bad) ? 1 : 0;
+	bad = on;
+	bad.enabled = 2;
+	accepted += ext->SetWaterSettings(&bad) ? 1 : 0;
+	bad = on;
+	bad.clarity = 2.5f;
+	accepted += ext->SetWaterSettings(&bad) ? 1 : 0;
+	bad = on;
+	bad.waves = std::numeric_limits<float>::quiet_NaN();
+	accepted += ext->SetWaterSettings(&bad) ? 1 : 0;
+	bad = on;
+	bad.reflectionStrength = -0.1f;
+	accepted += ext->SetWaterSettings(&bad) ? 1 : 0;
+	bad = on;
+	bad.parts = 0x40;
+	accepted += ext->SetWaterSettings(&bad) ? 1 : 0;
+	bad = on;
+	bad.reserved[3] = 1;
+	accepted += ext->SetWaterSettings(&bad) ? 1 : 0;
+	RemasterWaterFrame frame = {};
+	frame.size = sizeof(frame);
+	frame.sunDirection[2] = -1.0f;
+	frame.sunColor[0] = frame.sunColor[1] = frame.sunColor[2] = 1.0f;
+	frame.ambient[0] = frame.ambient[1] = frame.ambient[2] = 0.3f;
+	frame.shoreDepth = 3.0f;
+	frame.minOpacity = 1.0f;
+	const BOOL offFrame = ext->SetWaterFrame(&frame);	// the settings are off
+	const BOOL onOk = ext->SetWaterSettings(&on);
+	const BOOL outsideFrame = ext->SetWaterFrame(&frame);	// on, but outside any pass
+	const BOOL nullFrame = ext->SetWaterFrame(nullptr);
+	const BOOL kindBad = ext->SetWaterDraw(3, 0.0f, 0);
+	const BOOL kindOk = ext->SetWaterDraw(REMASTER_WATER_DRAW_NONE, 0.0f, 0);
+	const BOOL offOk = ext->SetWaterSettings(&offSettings);
+	snprintf(buf, sizeof(buf), "%d of 7 bad settings accepted, a frame while off %s, on %s, a frame outside Terrain %s, a null frame %s, kind 3 %s, kind 0 %s, off %s",
+		accepted, offFrame ? "accepted" : "refused", onOk ? "accepted" : "refused", outsideFrame ? "accepted" : "refused", nullFrame ? "accepted" : "refused",
+		kindBad ? "accepted" : "refused", kindOk ? "accepted" : "refused", offOk ? "accepted" : "refused");
+	if (accepted || offFrame || !onOk || outsideFrame || nullFrame || kindBad || !kindOk || !offOk)
+		m_report.Fail("ext.water.settings", buf);
+	else
+		m_report.Line("ext.water.settings", buf);
 }
 
 void SelfTest::TestBloom(IRemasterD3D11Ext* ext)

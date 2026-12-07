@@ -1,0 +1,665 @@
+/*
+**	Command & Conquer Generals Zero Hour(tm)
+**	Copyright 2026 0 Hour Remastered contributors
+**
+**	This program is free software: you can redistribute it and/or modify
+**	it under the terms of the GNU General Public License as published by
+**	the Free Software Foundation, either version 3 of the License, or
+**	(at your option) any later version.
+**
+**	This program is distributed in the hope that it will be useful,
+**	but WITHOUT ANY WARRANTY; without even the implied warranty of
+**	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+**	GNU General Public License for more details.
+**
+**	You should have received a copy of the GNU General Public License
+**	along with this program.  If not, see <http://www.gnu.org/licenses/>.
+*/
+
+
+// D3D8on11 native renderer, F8 (water, docs\plans\F8-water.md, chunk 2): the game's own water draws are shaded with depth
+// colour, ripples, refraction, a Fresnel sky reflection, a sun glint and a soft shore edge.
+//
+// The game arms a frame at the TERRAIN pass's begin (SetWaterFrame) when its map has water, and marks its standing-water and
+// river draws (SetWaterDraw). At TERRAIN's end the depth buffer (the terrain alone) is copied. At the first marked draw of the
+// WATER pass that qualifies (WaterDrawKind), the scene's depth and that copy become one R32G32 view-depth texture, and the
+// target drawn so far is copied (resolved with MSAA). The draw then gets ps_water_trapezoid or ps_water_river
+// (shaders\water.hlsl) and a blend state that writes the shader's final colour (rgb; the target's alpha, the classic soft-edge
+// opacity, is kept). Everything else of the draw is the game's own: vertices, the fixed-function vertex shader, textures,
+// depth test, culling and the shroud.
+//
+// With the settings off (the default) SetWaterFrame refuses every frame, so MarkPass and PrepareDraw each test one flag and the
+// picture is the classic one by construction.
+
+#include "d3d8on11_device.h"
+#include "d3d8on11_trace.h"
+
+#include "water_vs.h"
+#include "water_resolve_ps.h"
+#include "water_resolve_ms_ps.h"
+#include "water_trapezoid_ps.h"
+#include "water_river_ps.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+namespace d3d8on11
+{
+
+namespace
+{
+
+template <typename T>
+void SafeRelease(T*& p)
+{
+	if (p)
+	{
+		p->Release();
+		p = nullptr;
+	}
+}
+
+/// t21, t22 and b8 are free in the water pixel shaders (t0-t15 the stages, t16-t19 W3c's fix-up, t20 and b7 F6's soft particles).
+const UINT WATER_DEPTH_SLOT = 21;
+const UINT WATER_COLOR_SLOT = 22;
+const UINT WATER_CONSTANT_SLOT = 8;
+
+/// The classic pixel shaders of the marked draws (d3d8on11_legacy.cpp's registry)
+const unsigned long long WATER_PS_TRAPEZOID = 0xDFFC98B068DE7A82ull;
+const unsigned long long WATER_PS_RIVER = 0x63222F72D4D2BDFFull;
+
+/// Reasons a marked draw keeps the classic shading (summary line)
+enum WaterRefusal
+{
+	WATER_REFUSE_PASS = 0,	///< not drawn inside WATER (the innermost pass)
+	WATER_REFUSE_SHADER,	///< not the classic water pixel shader of its kind (or a ported vertex shader)
+	WATER_REFUSE_TARGET,	///< another depth buffer or render target, or the scaled world
+	WATER_REFUSE_TERRAIN,	///< no terrain-only depth for this frame
+	WATER_REFUSE_PREPARE,	///< the depth or colour copy could not be made
+	WATER_REFUSE_COUNT
+};
+const char* const s_waterRefusalNames[WATER_REFUSE_COUNT] = { "outside Water", "shader", "other target", "no terrain depth", "no copies" };
+
+struct WaterResolveConstants
+{
+	float proj[4];	///< _33, _34, _43, _44
+	float viewport[4];	///< MinZ, 1 / (MaxZ - MinZ), samples, 0
+};
+
+bool InRange(float v, float lo, float hi)
+{
+	return v >= lo && v <= hi;	// false for NaN
+}
+
+} // namespace
+
+// ---------------------------------------------------------------------------------------------------
+// IRemasterD3D11Ext, version 19
+
+BOOL NativeDevice8::SetWaterSettings(const RemasterWaterSettings* settings)
+{
+	if (!settings || settings->size != sizeof(RemasterWaterSettings))
+	{
+		LogOnce("water.settings.size", "SetWaterSettings: wrong size %u (expected %u); the settings are unchanged", settings ? settings->size : 0u,
+			(unsigned)sizeof(RemasterWaterSettings));
+		return FALSE;
+	}
+	const RemasterWaterSettings& s = *settings;
+	bool reservedZero = true;
+	for (UINT r : s.reserved)
+		reservedZero = reservedZero && r == 0;
+	const bool ok = s.enabled <= 1u && InRange(s.reflectionStrength, 0.0f, 2.0f) && InRange(s.clarity, 0.0f, 2.0f) && InRange(s.waves, 0.0f, 2.0f)
+		&& (s.parts & ~(UINT)REMASTER_WATER_PART_ALL) == 0 && reservedZero;
+	if (!ok)
+	{
+		LogOnce("water.settings.invalid", "SetWaterSettings: refused (enabled %u, reflection %g, clarity %g, waves %g, parts 0x%X); the settings are unchanged",
+			s.enabled, (double)s.reflectionStrength, (double)s.clarity, (double)s.waves, s.parts);
+		return FALSE;
+	}
+	if (memcmp(&s, &m_waterSettings, sizeof(s)) != 0)
+	{
+		Log("D3D8on11: water: %s, reflection %g, clarity %g, waves %g, parts%s%s%s%s%s", s.enabled ? "on" : "off", (double)s.reflectionStrength,
+			(double)s.clarity, (double)s.waves, (s.parts & REMASTER_WATER_PART_DEPTH) ? " depth" : "", (s.parts & REMASTER_WATER_PART_REFRACTION) ? " refraction" : "",
+			(s.parts & REMASTER_WATER_PART_REFLECTION) ? " reflection" : "", (s.parts & REMASTER_WATER_PART_SPECULAR) ? " specular" : "",
+			(s.parts & REMASTER_WATER_PART_SPARKLES) ? " sparkles" : "");
+		m_waterSettings = s;
+		m_waterUploadedValid = false;
+	}
+	if (!s.enabled)
+		m_waterArmed = false;
+	return TRUE;
+}
+
+BOOL NativeDevice8::SetWaterFrame(const RemasterWaterFrame* frame)
+{
+	m_waterArmed = false;
+	m_waterTerrainValid = false;
+	m_waterPrepared = false;
+	if (!frame)
+		return FALSE;
+	if (!m_waterSettings.enabled || m_waterFailed)
+	{
+		++m_waterFramesRefused;
+		return FALSE;
+	}
+	if (frame->size != sizeof(RemasterWaterFrame))
+	{
+		++m_waterFramesRefused;
+		LogOnce("water.frame.size", "SetWaterFrame: wrong size %u (expected %u); classic water", frame->size, (unsigned)sizeof(RemasterWaterFrame));
+		return FALSE;
+	}
+	const RemasterWaterFrame& f = *frame;
+	bool ok = InRange(f.shoreDepth, 0.0f, 1000.0f) && InRange(f.minOpacity, 0.0f, 1.0f) && f.additive <= 1u && f.featherLayers <= 5u;
+	float sunLength = 0.0f;
+	for (int i = 0; i < 3; ++i)
+	{
+		ok = ok && InRange(f.sunDirection[i], -1.01f, 1.01f) && InRange(f.sunColor[i], 0.0f, 2.0f) && InRange(f.ambient[i], 0.0f, 2.0f);
+		sunLength += f.sunDirection[i] * f.sunDirection[i];
+	}
+	for (UINT r : f.reserved)
+		ok = ok && r == 0;
+	ok = ok && InRange(sunLength, 0.81f, 1.21f);
+	if (!ok)
+	{
+		++m_waterFramesRefused;
+		LogOnce("water.frame.invalid", "SetWaterFrame: a value out of range (present %llu: sun %g %g %g, shore depth %g, min opacity %g, feather %u); classic water",
+			m_presents, (double)f.sunDirection[0], (double)f.sunDirection[1], (double)f.sunDirection[2], (double)f.shoreDepth, (double)f.minOpacity, f.featherLayers);
+		return FALSE;
+	}
+	if (!(m_passOpen & (1u << REMASTER_PASS_WORLD)) || m_passDepth == 0 || m_passStack[m_passDepth - 1] != (int)REMASTER_PASS_TERRAIN)
+	{
+		++m_waterFramesRefused;
+		LogOnce("water.frame.pass", "SetWaterFrame outside a Terrain pass inside World (present %llu); classic water in it", m_presents);
+		return FALSE;
+	}
+	if (m_lost || !m_drawReady || !m_context || m_nativeDrawActive)
+	{
+		++m_waterFramesRefused;
+		return FALSE;
+	}
+	if (m_targetScaled)
+	{
+		++m_waterFramesRefused;
+		LogOnce("water.frame.scaled", "water: the render scale (scaled world) is not supported yet; classic water while it is on");
+		return FALSE;
+	}
+	m_waterFrame = f;
+	m_waterArmed = true;
+	++m_waterFrames;
+	return TRUE;
+}
+
+BOOL NativeDevice8::SetWaterDraw(UINT kind, float clock, DWORD shade)
+{
+	if (kind >= (UINT)REMASTER_WATER_DRAW_KIND_COUNT)
+	{
+		LogOnce("water.kind", "SetWaterDraw(%u): unknown kind (ignored)", kind);
+		return FALSE;
+	}
+	m_waterDrawKind = kind;
+	m_waterClock = (clock == clock) ? clock : 0.0f;	// NaN: 0
+	m_waterShade = shade;
+	return TRUE;
+}
+
+// ---------------------------------------------------------------------------------------------------
+// The passes and the draws
+
+void NativeDevice8::WaterAtMarker(RemasterPass pass, BOOL begin)
+{
+	// Only called while armed.
+	if (begin)
+	{
+		if (pass == REMASTER_PASS_WATER)
+			m_waterPrepared = false;
+		return;
+	}
+	if (pass == REMASTER_PASS_TERRAIN)
+	{
+		// The depth buffer holds the terrain alone: kept for the visibility clamp (objects under the water).
+		m_waterTerrainValid = false;
+		if (m_lost || !m_context || m_nativeDrawActive || !m_sceneDepth || m_targetDepthResource != (ID3D11Resource*)m_sceneDepth || m_targetScaled)
+		{
+			m_waterArmed = false;
+			return;
+		}
+		if (!m_waterTerrainDepth)
+		{
+			D3D11_TEXTURE2D_DESC td = {};
+			m_sceneDepth->GetDesc(&td);
+			td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+			td.Usage = D3D11_USAGE_DEFAULT;
+			td.CPUAccessFlags = 0;
+			td.MiscFlags = 0;
+			HRESULT hr = m_device->CreateTexture2D(&td, nullptr, &m_waterTerrainDepth);
+			if (SUCCEEDED(hr))
+			{
+				D3D11_SHADER_RESOURCE_VIEW_DESC sd = {};
+				sd.Format = DXGI_FORMAT_R24_UNORM_X8_TYPELESS;
+				if (td.SampleDesc.Count > 1)
+					sd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2DMS;
+				else
+				{
+					sd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+					sd.Texture2D.MipLevels = 1;
+				}
+				hr = m_device->CreateShaderResourceView(m_waterTerrainDepth, &sd, &m_waterTerrainSRV);
+			}
+			if (FAILED(hr) || !m_waterTerrainSRV)
+			{
+				Log("D3D8on11: water: the terrain depth copy could not be made (hr 0x%08lX); classic water until the next Reset", (unsigned long)hr);
+				TraceNote("unsupported", "water.create", "terrain depth");
+				SafeRelease(m_waterTerrainSRV);
+				SafeRelease(m_waterTerrainDepth);
+				m_waterFailed = true;
+				m_waterArmed = false;
+				return;
+			}
+		}
+		ID3D11ShaderResourceView* none[2] = { nullptr, nullptr };
+		m_context->PSSetShaderResources(WATER_DEPTH_SLOT, 2, none);
+		m_context->CopyResource(m_waterTerrainDepth, m_sceneDepth);
+		m_waterTerrainValid = true;
+		++m_waterTerrainCopies;
+		return;
+	}
+	if (pass == REMASTER_PASS_WATER || pass == REMASTER_PASS_WORLD)
+	{
+		if (m_waterPrepared && m_context)
+		{
+			ID3D11ShaderResourceView* none[2] = { nullptr, nullptr };
+			m_context->PSSetShaderResources(WATER_DEPTH_SLOT, 2, none);
+		}
+		m_waterArmed = false;
+		m_waterPrepared = false;
+		m_waterTerrainValid = false;
+	}
+}
+
+UINT NativeDevice8::WaterDrawKind(const LegacyShader* legacyPS)
+{
+	// Only called while armed with a kind set (PrepareDraw tests both first).
+	UINT reason = WATER_REFUSE_COUNT;
+	const UINT kind = m_waterDrawKind;
+	if (m_passDepth == 0 || m_passStack[m_passDepth - 1] != (int)REMASTER_PASS_WATER || m_nativeDrawActive)
+		reason = WATER_REFUSE_PASS;
+	else if (!legacyPS || !legacyPS->entry || legacyPS->entry->hash != (kind == REMASTER_WATER_DRAW_RIVER ? WATER_PS_RIVER : WATER_PS_TRAPEZOID))
+		reason = WATER_REFUSE_SHADER;
+	else if (!m_sceneDepth || m_targetDepthResource != (ID3D11Resource*)m_sceneDepth || m_targetScaled || !m_targetDSV || !m_targetRTV)
+		reason = WATER_REFUSE_TARGET;
+	else if (!m_waterTerrainValid)
+		reason = WATER_REFUSE_TERRAIN;
+	else if (!m_waterPrepared && !WaterPrepare())
+		reason = WATER_REFUSE_PREPARE;
+	if (reason != WATER_REFUSE_COUNT)
+	{
+		++m_waterRefused[reason];
+		return 0;
+	}
+	++m_waterDraws;
+	return kind;
+}
+
+bool NativeDevice8::WaterEnsureObjects()
+{
+	if (m_waterFailed)
+		return false;
+	const char* what = nullptr;
+	HRESULT hr = S_OK;
+	if (!m_waterVS)
+	{
+		what = "shaders";
+		hr = m_device->CreateVertexShader(g_water_vs, sizeof(g_water_vs), nullptr, &m_waterVS);
+		if (SUCCEEDED(hr))
+			hr = m_device->CreatePixelShader(g_water_resolve_ps, sizeof(g_water_resolve_ps), nullptr, &m_waterResolvePS);
+		if (SUCCEEDED(hr))
+			hr = m_device->CreatePixelShader(g_water_resolve_ms_ps, sizeof(g_water_resolve_ms_ps), nullptr, &m_waterResolveMSPS);
+		if (SUCCEEDED(hr))
+			hr = m_device->CreatePixelShader(g_water_trapezoid_ps, sizeof(g_water_trapezoid_ps), nullptr, &m_waterPS[0]);
+		if (SUCCEEDED(hr))
+			hr = m_device->CreatePixelShader(g_water_river_ps, sizeof(g_water_river_ps), nullptr, &m_waterPS[1]);
+		if (SUCCEEDED(hr))
+		{
+			what = "constant buffers";
+			D3D11_BUFFER_DESC bd = {};
+			bd.ByteWidth = sizeof(WaterResolveConstants);
+			bd.Usage = D3D11_USAGE_DEFAULT;
+			bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+			hr = m_device->CreateBuffer(&bd, nullptr, &m_waterResolveConstants);
+			if (SUCCEEDED(hr))
+			{
+				bd.ByteWidth = sizeof(m_waterUploaded);
+				hr = m_device->CreateBuffer(&bd, nullptr, &m_waterConstants);
+			}
+			m_waterUploadedValid = false;
+		}
+		if (SUCCEEDED(hr))
+		{
+			what = "blend state";
+			D3D11_BLEND_DESC bd = {};
+			bd.RenderTarget[0].BlendEnable = FALSE;
+			bd.RenderTarget[0].SrcBlend = D3D11_BLEND_ONE;
+			bd.RenderTarget[0].DestBlend = D3D11_BLEND_ZERO;
+			bd.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
+			bd.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE;
+			bd.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ZERO;
+			bd.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+			bd.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_RED | D3D11_COLOR_WRITE_ENABLE_GREEN | D3D11_COLOR_WRITE_ENABLE_BLUE;
+			hr = m_device->CreateBlendState(&bd, &m_waterBlend);
+		}
+	}
+	if (SUCCEEDED(hr) && !m_waterSceneSRV && m_sceneDepth)
+	{
+		D3D11_SHADER_RESOURCE_VIEW_DESC sd = {};
+		sd.Format = DXGI_FORMAT_R24_UNORM_X8_TYPELESS;
+		if (m_sampleCount > 1)
+			sd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2DMS;
+		else
+		{
+			sd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+			sd.Texture2D.MipLevels = 1;
+		}
+		what = "depth view";
+		hr = m_device->CreateShaderResourceView(m_sceneDepth, &sd, &m_waterSceneSRV);
+	}
+	if (SUCCEEDED(hr) && !m_waterDepth)
+	{
+		D3D11_TEXTURE2D_DESC td = {};
+		td.Width = m_pp.BackBufferWidth;
+		td.Height = m_pp.BackBufferHeight;
+		td.MipLevels = 1;
+		td.ArraySize = 1;
+		td.Format = DXGI_FORMAT_R32G32_FLOAT;
+		td.SampleDesc.Count = 1;
+		td.Usage = D3D11_USAGE_DEFAULT;
+		td.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+		what = "depth texture";
+		hr = m_device->CreateTexture2D(&td, nullptr, &m_waterDepth);
+		if (SUCCEEDED(hr))
+			hr = m_device->CreateRenderTargetView(m_waterDepth, nullptr, &m_waterDepthRTV);
+		if (SUCCEEDED(hr))
+			hr = m_device->CreateShaderResourceView(m_waterDepth, nullptr, &m_waterDepthSRV);
+	}
+	if (FAILED(hr) || !m_waterSceneSRV)
+	{
+		Log("D3D8on11: water: the %s could not be created (hr 0x%08lX%s); classic water until the next Reset", what ? what : "depth view", (unsigned long)hr,
+			m_sceneDepth ? "" : ", no automatic depth buffer");
+		TraceNote("unsupported", "water.create", what ? what : "depth view");
+		ReleaseWater();
+		m_waterFailed = true;
+		return false;
+	}
+	return true;
+}
+
+bool NativeDevice8::WaterPrepare()
+{
+	if (!WaterEnsureObjects())
+		return false;
+	MsaaRunClose();
+	const D3DMATRIX& p = Transform(D3DTS_PROJECTION);
+	if (p._34 == 0.0f || p._11 == 0.0f || p._22 == 0.0f)
+	{
+		LogOnce("water.projection", "water: the projection is not a perspective one at the first water draw (present %llu); classic water in that pass", m_presents);
+		return false;
+	}
+
+	// 1. The colour drawn so far: the target's texture, single sample (resolved as Present resolves it with MSAA).
+	ID3D11Resource* resource = nullptr;
+	m_targetRTV->GetResource(&resource);
+	ID3D11Texture2D* target = nullptr;
+	if (resource)
+	{
+		resource->QueryInterface(__uuidof(ID3D11Texture2D), (void**)&target);
+		resource->Release();
+	}
+	if (!target)
+	{
+		LogOnce("water.target", "water: the render target is not a 2D texture (present %llu); classic water in that pass", m_presents);
+		return false;
+	}
+	D3D11_TEXTURE2D_DESC td = {};
+	target->GetDesc(&td);
+	DXGI_FORMAT viewFormat = td.Format;
+	DXGI_FORMAT resolveFormat = td.Format;
+	if (td.Format == DXGI_FORMAT_B8G8R8A8_TYPELESS)
+	{
+		viewFormat = DXGI_FORMAT_B8G8R8A8_UNORM;
+		resolveFormat = ResolveFormat();
+	}
+	else if (td.Format == DXGI_FORMAT_R8G8B8A8_TYPELESS)
+	{
+		viewFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
+		resolveFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
+	}
+	else if (td.Format == DXGI_FORMAT_R16G16B16A16_TYPELESS)
+	{
+		viewFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;
+		resolveFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;
+	}
+	ID3D11ShaderResourceView* none[2] = { nullptr, nullptr };
+	m_context->PSSetShaderResources(WATER_DEPTH_SLOT, 2, none);
+	if (m_waterColor)
+	{
+		D3D11_TEXTURE2D_DESC cd = {};
+		m_waterColor->GetDesc(&cd);
+		if (cd.Width != td.Width || cd.Height != td.Height || cd.Format != td.Format)
+		{
+			SafeRelease(m_waterColorSRV);
+			SafeRelease(m_waterColor);
+		}
+	}
+	if (!m_waterColor)
+	{
+		D3D11_TEXTURE2D_DESC cd = td;
+		cd.MipLevels = 1;
+		cd.ArraySize = 1;
+		cd.SampleDesc.Count = 1;
+		cd.SampleDesc.Quality = 0;
+		cd.Usage = D3D11_USAGE_DEFAULT;
+		cd.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+		cd.CPUAccessFlags = 0;
+		cd.MiscFlags = 0;
+		HRESULT hr = m_device->CreateTexture2D(&cd, nullptr, &m_waterColor);
+		if (SUCCEEDED(hr))
+		{
+			D3D11_SHADER_RESOURCE_VIEW_DESC sd = {};
+			sd.Format = viewFormat;
+			sd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+			sd.Texture2D.MipLevels = 1;
+			hr = m_device->CreateShaderResourceView(m_waterColor, &sd, &m_waterColorSRV);
+		}
+		if (FAILED(hr) || !m_waterColorSRV)
+		{
+			LogOnce("water.color", "water: the colour copy (%ux%u, format %u) could not be made (hr 0x%08lX); classic water while it fails", td.Width, td.Height,
+				(unsigned)td.Format, (unsigned long)hr);
+			SafeRelease(m_waterColorSRV);
+			SafeRelease(m_waterColor);
+			target->Release();
+			return false;
+		}
+		m_waterColorFormat = viewFormat;
+	}
+	if (td.SampleDesc.Count > 1)
+		m_context->ResolveSubresource(m_waterColor, 0, target, 0, resolveFormat);
+	else
+		m_context->CopyResource(m_waterColor, target);
+	target->Release();
+
+	// 2. The scene's and the terrain's closest view depth.
+	WaterResolveConstants c = {};
+	c.proj[0] = p._33;
+	c.proj[1] = p._34;
+	c.proj[2] = p._43;
+	c.proj[3] = p._44;
+	m_waterProj[0] = p._33;
+	m_waterProj[1] = p._34;
+	m_waterProj[2] = p._43;
+	m_waterProj[3] = p._44;
+	const float minZ = m_viewport.MinZ, maxZ = m_viewport.MaxZ;
+	c.viewport[0] = minZ;
+	c.viewport[1] = maxZ > minZ ? 1.0f / (maxZ - minZ) : 1.0f;
+	c.viewport[2] = (float)m_sampleCount;
+	m_context->UpdateSubresource(m_waterResolveConstants, 0, nullptr, &c, 0, 0);
+	m_context->OMSetRenderTargets(1, &m_waterDepthRTV, nullptr);
+	const D3D11_VIEWPORT vp = { 0.0f, 0.0f, (float)m_pp.BackBufferWidth, (float)m_pp.BackBufferHeight, 0.0f, 1.0f };
+	const bool ms = m_sampleCount > 1;
+	ID3D11ShaderResourceView* depths[2] = { m_waterSceneSRV, m_waterTerrainSRV };
+	const UINT slot = ms ? 0 : 2;
+	m_context->IASetInputLayout(nullptr);
+	m_context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+	m_context->VSSetShader(m_waterVS, nullptr, 0);
+	m_context->GSSetShader(nullptr, nullptr, 0);
+	m_context->PSSetShader(ms ? m_waterResolveMSPS : m_waterResolvePS, nullptr, 0);
+	m_context->PSSetConstantBuffers(0, 1, &m_waterResolveConstants);
+	m_context->PSSetShaderResources(slot, 2, depths);
+	m_context->RSSetState(nullptr);
+	m_context->RSSetViewports(1, &vp);
+	m_context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFF);
+	m_context->OMSetDepthStencilState(nullptr, 0);
+	m_context->Draw(3, 0);
+	m_context->PSSetShaderResources(slot, 2, none);
+	m_context->OMSetRenderTargets(1, &m_targetRTV, m_targetDSV);
+	InvalidateBoundState();
+
+	m_waterPrepared = true;
+	++m_waterPreps;
+	NotePassEvent("water-prepare");
+	if (m_waterPreps == 1)
+		Log("D3D8on11: water: first copies at present %llu: %ux%u, %u sample(s), colour format %u", m_presents, td.Width, td.Height, m_sampleCount,
+			(unsigned)td.Format);
+	return true;
+}
+
+void NativeDevice8::WaterBind(UINT kind)
+{
+	const D3DMATRIX& p = Transform(D3DTS_PROJECTION);
+	const D3DMATRIX& v = Transform(D3DTS_VIEW);
+	const DWORD* rs = m_renderStates;
+	float c[48] = {};
+	// g_wProj, g_wViewport, g_wPixels
+	c[0] = p._11;
+	c[1] = p._22;
+	c[2] = p._31;
+	c[3] = p._32;
+	const float vw = m_viewport.Width ? (float)m_viewport.Width : 1.0f, vh = m_viewport.Height ? (float)m_viewport.Height : 1.0f;
+	c[4] = (float)m_viewport.X;
+	c[5] = (float)m_viewport.Y;
+	c[6] = 1.0f / vw;
+	c[7] = 1.0f / vh;
+	c[8] = p._22 * vh * 0.5f;
+	c[9] = (float)m_pp.BackBufferWidth;
+	c[10] = (float)m_pp.BackBufferHeight;
+	const bool hdr = m_waterColorFormat == DXGI_FORMAT_R16G16B16A16_FLOAT || m_waterColorFormat == DXGI_FORMAT_R32G32B32A32_FLOAT
+		|| m_waterColorFormat == DXGI_FORMAT_R11G11B10_FLOAT;
+	c[11] = hdr ? 4.0f : 1.0f;
+	// g_wInvView0..2: the view is a rotation and a translation (row vectors: view = world R + T), so world = (view - T) R^T
+	for (int j = 0; j < 3; ++j)
+	{
+		c[12 + j * 4 + 0] = v.m[j][0];
+		c[12 + j * 4 + 1] = v.m[j][1];
+		c[12 + j * 4 + 2] = v.m[j][2];
+		c[12 + j * 4 + 3] = -(v.m[3][0] * v.m[j][0] + v.m[3][1] * v.m[j][1] + v.m[3][2] * v.m[j][2]);
+	}
+	// g_wSun: towards the sun
+	const float* d = m_waterFrame.sunDirection;
+	const float len = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+	const float inv = len > 0.0f ? 1.0f / len : 0.0f;
+	c[24] = -d[0] * inv;
+	c[25] = -d[1] * inv;
+	c[26] = -d[2] * inv;
+	c[27] = c[26] > 0.0f ? 1.0f : 0.0f;
+	c[28] = m_waterFrame.sunColor[0];
+	c[29] = m_waterFrame.sunColor[1];
+	c[30] = m_waterFrame.sunColor[2];
+	c[31] = m_waterSettings.reflectionStrength;
+	c[32] = m_waterFrame.ambient[0];
+	c[33] = m_waterFrame.ambient[1];
+	c[34] = m_waterFrame.ambient[2];
+	c[35] = m_waterSettings.clarity;
+	c[36] = m_waterSettings.waves;
+	c[37] = (float)fmod((double)m_waterClock * 16.0, 4096.0);	// the clock in about seconds (0.002 per logic frame at 30 frames a second)
+	c[38] = (float)(m_waterFrame.featherLayers ? m_waterFrame.featherLayers : 1u);
+	c[39] = 0.0f;
+	// g_wMode: the classic blend of this draw
+	UINT mode = 0;
+	const DWORD src = rs[D3DRS_SRCBLEND], dst = rs[D3DRS_DESTBLEND];
+	if (rs[D3DRS_ALPHABLENDENABLE])
+	{
+		if (src == D3DBLEND_DESTALPHA)
+			mode = dst == D3DBLEND_ONE ? 3u : 1u;
+		else if (dst == D3DBLEND_ONE)
+			mode = 2u;
+	}
+	const UINT modeWords[4] = { mode, m_waterSettings.parts, kind, 0u };
+	memcpy(&c[40], modeWords, sizeof(modeWords));
+	// g_wShade (A8R8G8B8)
+	c[44] = (float)((m_waterShade >> 16) & 0xFF) / 255.0f;
+	c[45] = (float)((m_waterShade >> 8) & 0xFF) / 255.0f;
+	c[46] = (float)(m_waterShade & 0xFF) / 255.0f;
+	c[47] = (float)((m_waterShade >> 24) & 0xFF) / 255.0f;
+	if (!m_waterUploadedValid || memcmp(c, m_waterUploaded, sizeof(c)) != 0)
+	{
+		m_context->UpdateSubresource(m_waterConstants, 0, nullptr, c, 0, 0);
+		memcpy(m_waterUploaded, c, sizeof(c));
+		m_waterUploadedValid = true;
+	}
+	m_context->PSSetConstantBuffers(WATER_CONSTANT_SLOT, 1, &m_waterConstants);
+	ID3D11ShaderResourceView* views[2] = { m_waterDepthSRV, m_waterColorSRV };
+	m_context->PSSetShaderResources(WATER_DEPTH_SLOT, 2, views);
+	// The shader writes the final colour: no blend, rgb only (the alpha, the classic soft edge's opacity, is kept)
+	const UINT sampleMask = rs[D3DRS_MULTISAMPLEMASK];
+	m_context->OMSetBlendState(m_waterBlend, nullptr, sampleMask);
+	m_bound.blend = m_waterBlend;
+	m_bound.sampleMask = sampleMask;
+}
+
+void NativeDevice8::ReleaseWater()
+{
+	SafeRelease(m_waterTerrainSRV);
+	SafeRelease(m_waterTerrainDepth);
+	SafeRelease(m_waterSceneSRV);
+	SafeRelease(m_waterDepthSRV);
+	SafeRelease(m_waterDepthRTV);
+	SafeRelease(m_waterDepth);
+	SafeRelease(m_waterColorSRV);
+	SafeRelease(m_waterColor);
+	SafeRelease(m_waterVS);
+	SafeRelease(m_waterResolvePS);
+	SafeRelease(m_waterResolveMSPS);
+	SafeRelease(m_waterPS[0]);
+	SafeRelease(m_waterPS[1]);
+	SafeRelease(m_waterBlend);
+	SafeRelease(m_waterSampler);
+	SafeRelease(m_waterResolveConstants);
+	SafeRelease(m_waterConstants);
+	m_waterColorFormat = DXGI_FORMAT_UNKNOWN;
+	m_waterUploadedValid = false;
+	m_waterArmed = false;
+	m_waterPrepared = false;
+	m_waterTerrainValid = false;
+	m_waterFailed = false;	// a new size or device tries again
+}
+
+void NativeDevice8::LogWaterSummary()
+{
+	if (!m_waterSettings.enabled && !m_waterFrames && !m_waterFramesRefused)
+		return;
+	char refused[512] = "";
+	for (int i = 0; i < WATER_REFUSE_COUNT; ++i)
+	{
+		if (!m_waterRefused[i])
+			continue;
+		char part[64];
+		snprintf(part, sizeof(part), "%s%s %llu", refused[0] ? ", " : "", s_waterRefusalNames[i], m_waterRefused[i]);
+		strncat(refused, part, sizeof(refused) - strlen(refused) - 1);
+	}
+	char buf[768];
+	snprintf(buf, sizeof(buf), "%llu armed frames (%llu refused), %llu terrain depth copies, %llu preparations, %llu water draws; marked draws kept classic: %s",
+		m_waterFrames, m_waterFramesRefused, m_waterTerrainCopies, m_waterPreps, m_waterDraws, refused[0] ? refused : "none");
+	Log("D3D8on11: water: %s", buf);
+	TraceNote("device", "water", buf);
+}
+
+} // namespace d3d8on11

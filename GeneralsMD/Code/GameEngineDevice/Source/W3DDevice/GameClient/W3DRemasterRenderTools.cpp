@@ -27,6 +27,8 @@
 #include "GameClient/Drawable.h"	// W5/F5 chunk 4: infantry (RemasterShadowInfantryDecals)
 #include "GameClient/DrawableInfo.h"
 #include "GameClient/Shell.h"
+#include "GameClient/Water.h"	// F8: TheWaterTransparency (read only)
+#include "GameLogic/PolygonTrigger.h"	// F8: whether the map has water (read only)
 #include "GameClient/View.h"
 #include "GameLogic/GameLogic.h"	// (also brings GENERALS_ONLINE_HIGH_FPS_SERVER, which GameLOD.h's members depend on)
 #include "Common/GameLOD.h"	// W5/F5 chunk 5 gates: Generals Online's quality reduction (read only)
@@ -42,6 +44,7 @@
 
 #include <stdio.h>
 #include <math.h>
+#include <string.h>
 #include <algorithm>
 #include <vector>
 
@@ -1583,6 +1586,154 @@ static void W3DRemaster_ApplySoftParticles()
 }
 #endif
 
+#if RTS_REMASTER_D3D11
+// F8 (water, docs\plans\F8-water.md, chunk 2): RemasterWater = Off (default) | On / -remasterWater on|off. The game marks its
+// standing-water and river draws (W3DWater.cpp, through DX8Wrapper_WaterDrawHook) and arms each scene's frame at the TERRAIN
+// pass's begin when the map has water; the native renderer shades the marked draws with depth colour, ripples, refraction, a
+// sky reflection and a sun glint. The hook is set only while the feature is on, so with it off nothing new runs. The shell map
+// behind the menus stays classic. Needs the extension version 19 (else off, one line).
+static bool s_waterOn = false;	///< the renderer accepted the water settings
+
+static void W3DRemaster_WaterDrawHook(unsigned kind, float clock, unsigned long shade)
+{
+	if (s_rendererExt != nullptr)
+		s_rendererExt->SetWaterDraw(kind, clock, (DWORD)shade);
+}
+
+static void W3DRemaster_ApplyWater()
+{
+	s_waterOn = false;
+	DX8Wrapper_WaterDrawHook = nullptr;
+	DX8Wrapper_WaterArmed = false;
+	UINT enabled = TheGlobalData->m_remasterWater == 1 ? 1u : 0u;
+	const char* source = "RemasterWater";
+	const AsciiString& name = TheGlobalData->m_remasterWaterSwitch;
+	if (!name.isEmpty())
+	{
+		source = "-remasterWater";
+		if (name.compareNoCase("on") == 0 || name.compareNoCase("yes") == 0 || name.compareNoCase("enhanced") == 0)
+			enabled = 1;
+		else if (name.compareNoCase("off") == 0 || name.compareNoCase("no") == 0 || name.compareNoCase("classic") == 0)
+			enabled = 0;
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterWater '%s' (known: on, off); ignored", name.str());
+	}
+	if (!enabled)
+		return;
+	if (!s_rendererExt || s_rendererExt->Version() < 19u)
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterWater (%s) needs the native renderer's extension (version 19); off", source);
+		return;
+	}
+	Real clarity = TheGlobalData->m_remasterWaterClarityKey;
+	Real waves = TheGlobalData->m_remasterWaterWavesKey;
+	Real reflection = TheGlobalData->m_remasterWaterReflectionKey;
+	if (!(clarity >= 0.0f && clarity <= 2.0f))
+		clarity = 1.0f;
+	if (!(waves >= 0.0f && waves <= 2.0f))
+		waves = 1.0f;
+	if (!(reflection >= 0.0f && reflection <= 2.0f))
+		reflection = 1.0f;
+	if (!TheGlobalData->m_remasterWaterClarity.isEmpty() && !W3DRemaster_ParseReal(TheGlobalData->m_remasterWaterClarity, 0.0f, 2.0f, false, clarity))
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterWaterClarity '%s' is out of range (0..2); ignored", TheGlobalData->m_remasterWaterClarity.str());
+	if (!TheGlobalData->m_remasterWaterWaves.isEmpty() && !W3DRemaster_ParseReal(TheGlobalData->m_remasterWaterWaves, 0.0f, 2.0f, false, waves))
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterWaterWaves '%s' is out of range (0..2); ignored", TheGlobalData->m_remasterWaterWaves.str());
+	if (!TheGlobalData->m_remasterWaterReflection.isEmpty() && !W3DRemaster_ParseReal(TheGlobalData->m_remasterWaterReflection, 0.0f, 2.0f, false, reflection))
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterWaterReflectionStrength '%s' is out of range (0..2); ignored",
+			TheGlobalData->m_remasterWaterReflection.str());
+	UINT parts = REMASTER_WATER_PART_ALL;
+	const AsciiString& partList = TheGlobalData->m_remasterWaterParts;
+	if (!partList.isEmpty())
+	{
+		parts = 0;
+		char buf[256];
+		strncpy(buf, partList.str(), sizeof(buf) - 1);
+		buf[sizeof(buf) - 1] = '\0';
+		for (char* tok = strtok(buf, ",;+ "); tok != nullptr; tok = strtok(nullptr, ",;+ "))
+		{
+			if (stricmp(tok, "depth") == 0)
+				parts |= REMASTER_WATER_PART_DEPTH;
+			else if (stricmp(tok, "refraction") == 0)
+				parts |= REMASTER_WATER_PART_REFRACTION;
+			else if (stricmp(tok, "reflection") == 0)
+				parts |= REMASTER_WATER_PART_REFLECTION;
+			else if (stricmp(tok, "specular") == 0)
+				parts |= REMASTER_WATER_PART_SPECULAR;
+			else if (stricmp(tok, "sparkles") == 0)
+				parts |= REMASTER_WATER_PART_SPARKLES;
+			else if (stricmp(tok, "all") == 0)
+				parts |= REMASTER_WATER_PART_ALL;
+			else if (stricmp(tok, "none") != 0)
+				NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterWaterParts part '%s' (known: depth, refraction, reflection, specular, sparkles, all, none); ignored", tok);
+		}
+	}
+	RemasterWaterSettings settings = {};
+	settings.size = sizeof(settings);
+	settings.enabled = 1;
+	settings.reflectionStrength = (float)reflection;
+	settings.clarity = (float)clarity;
+	settings.waves = (float)waves;
+	settings.parts = parts;
+	if (!s_rendererExt->SetWaterSettings(&settings))
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: the water settings were refused; off");
+		return;
+	}
+	s_waterOn = true;
+	DX8Wrapper_WaterDrawHook = W3DRemaster_WaterDrawHook;
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: water (%s): clarity %g, waves %g, reflection %g, parts 0x%X; the water grid, water tracks "
+		"and the shell map behind the menus stay classic", source, (double)clarity, (double)waves, (double)reflection, parts);
+}
+
+/// F8: whether the loaded map has a water area (standing water or a river) the water object draws.
+static bool W3DRemaster_MapHasWater()
+{
+	for (PolygonTrigger* trigger = PolygonTrigger::getFirstPolygonTrigger(); trigger != nullptr; trigger = trigger->getNext())
+		if (trigger->isWaterArea() && trigger->getNumPoints() > 2)
+			return true;
+	return false;
+}
+
+static float W3DRemaster_Clamp(float v, float lo, float hi)
+{
+	return v >= lo ? (v <= hi ? v : hi) : lo;	// NaN: lo
+}
+
+/// F8: arms this scene's water at the TERRAIN pass's begin (the frame's light and the map's water settings).
+static void W3DRemaster_ArmWater()
+{
+	DX8Wrapper_WaterArmed = false;
+	if (!s_waterOn || s_rendererExt == nullptr || (TheShell != nullptr && TheShell->isShellActive()) || !W3DRemaster_MapHasWater())
+		return;
+	RemasterWaterFrame frame = {};
+	frame.size = sizeof(frame);
+	const Coord3D& d = TheGlobalData->m_terrainLightPos[0];
+	const float len = sqrtf(d.x * d.x + d.y * d.y + d.z * d.z);
+	if (len > 1e-4f)
+	{
+		frame.sunDirection[0] = d.x / len;
+		frame.sunDirection[1] = d.y / len;
+		frame.sunDirection[2] = d.z / len;
+	}
+	else
+		frame.sunDirection[2] = -1.0f;
+	const RGBColor& sun = TheGlobalData->m_terrainDiffuse[0];
+	const RGBColor& ambient = TheGlobalData->m_terrainAmbient[0];
+	frame.sunColor[0] = W3DRemaster_Clamp(sun.red, 0.0f, 2.0f);
+	frame.sunColor[1] = W3DRemaster_Clamp(sun.green, 0.0f, 2.0f);
+	frame.sunColor[2] = W3DRemaster_Clamp(sun.blue, 0.0f, 2.0f);
+	frame.ambient[0] = W3DRemaster_Clamp(ambient.red, 0.0f, 2.0f);
+	frame.ambient[1] = W3DRemaster_Clamp(ambient.green, 0.0f, 2.0f);
+	frame.ambient[2] = W3DRemaster_Clamp(ambient.blue, 0.0f, 2.0f);
+	frame.shoreDepth = W3DRemaster_Clamp(TheWaterTransparency->m_transparentWaterDepth, 0.0f, 1000.0f);
+	frame.minOpacity = W3DRemaster_Clamp(TheWaterTransparency->m_minWaterOpacity, 0.0f, 1.0f);
+	frame.additive = TheWaterTransparency->m_additiveBlend ? 1u : 0u;
+	const Int feather = TheGlobalData->m_featherWater;
+	frame.featherLayers = feather > 0 ? (UINT)(feather < 5 ? feather : 5) : 0u;
+	DX8Wrapper_WaterArmed = s_rendererExt->SetWaterFrame(&frame) != FALSE;
+}
+#endif
+
 /// W5/F5 chunk 5 gates: the Options menu's 3D Shadows box (m_useShadowVolumes, read only: game logic reads it too) still turns the
 /// shadows off; Generals Online's short quality reduction while the frame rate is low (GameLODManager) does not, since the shadow
 /// map costs little and the shadows would blink off and on in a battle.
@@ -1769,6 +1920,9 @@ static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
 		s_softClassSent = 0;
 		DX8Wrapper_SoftParticleClassHook = nullptr;
 		DX8Wrapper_SoftParticleClass = 0;
+		s_waterOn = false;	// F8
+		DX8Wrapper_WaterDrawHook = nullptr;
+		DX8Wrapper_WaterArmed = false;
 		s_rendererExt = nullptr;
 		return;
 	}
@@ -1788,6 +1942,7 @@ static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
 	W3DRemaster_ApplyPostAA();
 	W3DRemaster_ApplyShadows();	// W5/F5 chunk 2
 	W3DRemaster_ApplySoftParticles();	// F6
+	W3DRemaster_ApplyWater();	// F8
 	if (s_renderScaleOn || s_f3On)
 		DX8Wrapper_WorldSceneDoneHook = W3DRemaster_WorldSceneDone;	// W4 / F3: the scaled or tone-mapped world ends where the view's 3D scene is complete
 #else
@@ -1809,6 +1964,8 @@ static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterShadows needs the native renderer's extension (version 14); off");
 	if (created && (TheGlobalData->m_remasterSoftParticles != 0 || TheGlobalData->m_remasterSoftParticlesSwitch.compareNoCase("on") == 0))
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterSoftParticles needs the native renderer's extension (version 16); off");
+	if (created && (TheGlobalData->m_remasterWater != 0 || TheGlobalData->m_remasterWaterSwitch.compareNoCase("on") == 0))
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterWater needs the native renderer's extension (version 19); off");
 #endif
 }
 
@@ -1826,6 +1983,14 @@ void W3DRemaster_MarkPass(W3DRemasterPass pass, bool begin)
 		// F6: each scene's PARTICLES pass is armed for the soft particles (not behind the menus: the shell map stays classic)
 		if (s_softOn && begin && pass == W3DREMASTER_PASS_PARTICLES && !(TheShell != nullptr && TheShell->isShellActive()))
 			s_rendererExt->SetSoftParticleFrame(TRUE);
+		// F8: each scene's frame is armed for the new water at TERRAIN's begin; WATER's and WORLD's end disarm it
+		if (s_waterOn)
+		{
+			if (begin && pass == W3DREMASTER_PASS_TERRAIN)
+				W3DRemaster_ArmWater();
+			else if (!begin && (pass == W3DREMASTER_PASS_WATER || pass == W3DREMASTER_PASS_WORLD))
+				DX8Wrapper_WaterArmed = false;
+		}
 	}
 #else
 	(void)pass;

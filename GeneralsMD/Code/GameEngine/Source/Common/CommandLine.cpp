@@ -1881,6 +1881,45 @@ Int parseRemasterSoftParticlesRange(char *args[], int num)
 }
 
 //=============================================================================
+// 0 Hour Remastered (F8, water): -remasterWater <on|off> overrides RemasterWater; -remasterWaterClarity, -remasterWaterWaves and
+// -remasterWaterReflectionStrength override their keys; -remasterWaterParts <list> is a testing aid. Client rendering only
+// (W3DRemasterRenderTools.cpp).
+Int parseRemasterWater(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterWaterSwitch = args[1];
+	return 2;
+}
+
+Int parseRemasterWaterClarity(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterWaterClarity = args[1];
+	return 2;
+}
+
+Int parseRemasterWaterWaves(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterWaterWaves = args[1];
+	return 2;
+}
+
+Int parseRemasterWaterReflectionStrength(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterWaterReflection = args[1];
+	return 2;
+}
+
+Int parseRemasterWaterParts(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterWaterParts = args[1];
+	return 2;
+}
+
+//=============================================================================
 // 0 Hour Remastered: testing aid (W3): -remasterExposure <f> multiplies the world's colour when a separate world target is
 // written to the back buffer (default 1). Client only.
 Int parseRemasterExposure(char *args[], int num)
@@ -2259,6 +2298,11 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterSoftParticlesCurve", parseRemasterSoftParticlesCurve },
 	{ "-remasterSoftParticlesDepth", parseRemasterSoftParticlesDepth },
 	{ "-remasterSoftParticlesRange", parseRemasterSoftParticlesRange },
+	{ "-remasterWater", parseRemasterWater },
+	{ "-remasterWaterClarity", parseRemasterWaterClarity },
+	{ "-remasterWaterWaves", parseRemasterWaterWaves },
+	{ "-remasterWaterReflectionStrength", parseRemasterWaterReflectionStrength },
+	{ "-remasterWaterParts", parseRemasterWaterParts },
 	{ "-showLowFPS", parseRemasterShowLowFPS },
 	{ "-remasterVSync", parseRemasterVSync },
 
