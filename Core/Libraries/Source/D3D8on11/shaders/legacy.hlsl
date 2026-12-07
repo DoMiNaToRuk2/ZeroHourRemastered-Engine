@@ -95,9 +95,12 @@ float4 ps_terrainnoise2(PSInput input) : SV_Target
 // height field, differenced in screen space one atlas texel or more apart and turned into a normal by the surface gradient
 // (no tangent frame, so flipped and rotated tiles and the blend tile need nothing). With the flat source (or no lights) the
 // delta is skipped and the pixel is the port's. Ports above unchanged: their bytecode stays the same.
-float NmTerrainHeight(float2 uv0, float2 uv1, float2 dx0, float2 dy0, float2 dx1, float2 dy1, float a)
+// blend is a literal at every call site, so the road port (blend false) compiles without the t1 samples.
+float NmTerrainHeight(float2 uv0, float2 uv1, float2 dx0, float2 dy0, float2 dx1, float2 dy1, float a, bool blend)
 {
 	const float4 c0 = SampleOrUnbound(0, uv0, dx0, dy0);
+	if (!blend)
+		return dot(c0.rgb, float3(0.299, 0.587, 0.114));
 	const float4 c1 = SampleOrUnbound(1, uv1, dx1, dy1);
 	return dot(a * c1.rgb + (1.0 - a) * c0.rgb, float3(0.299, 0.587, 0.114));
 }
@@ -141,8 +144,8 @@ float4 TerrainLitV0(VSOutputNM nm, bool blend, float texelWorld, out float3 np)
 		const float tw = texelWorld > 0.0 ? texelWorld : 0.5 * (length(dp1) + length(dp2)) / max(texels, 1e-6);
 		const float scale = g_nmParams.x * g_nmParams.y * tw / (2.0 * k);
 		const float a = blend ? v0.a : 0.0;
-		const float hx = (NmTerrainHeight(uv0 + k * dx0, uv1 + k * dx1, dx0, dy0, dx1, dy1, a) - NmTerrainHeight(uv0 - k * dx0, uv1 - k * dx1, dx0, dy0, dx1, dy1, a)) * scale;
-		const float hy = (NmTerrainHeight(uv0 + k * dy0, uv1 + k * dy1, dx0, dy0, dx1, dy1, a) - NmTerrainHeight(uv0 - k * dy0, uv1 - k * dy1, dx0, dy0, dx1, dy1, a)) * scale;
+		const float hx = (NmTerrainHeight(uv0 + k * dx0, uv1 + k * dx1, dx0, dy0, dx1, dy1, a, blend) - NmTerrainHeight(uv0 - k * dx0, uv1 - k * dx1, dx0, dy0, dx1, dy1, a, blend)) * scale;
+		const float hy = (NmTerrainHeight(uv0 + k * dy0, uv1 + k * dy1, dx0, dy0, dx1, dy1, a, blend) - NmTerrainHeight(uv0 - k * dy0, uv1 - k * dy1, dx0, dy0, dx1, dy1, a, blend)) * scale;
 		np = NmSurfaceGradient(ng, dp1, dp2, hx, hy);
 		v0.rgb = saturate(v0.rgb + NmTerrainLightDelta(np, ng));
 	}
