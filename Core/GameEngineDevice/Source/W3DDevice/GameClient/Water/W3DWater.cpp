@@ -1347,6 +1347,33 @@ void WaterRenderObjClass::update()
 
 //-------------------------------------------------------------------------------------------------
 //-------------------------------------------------------------------------------------------------
+// 0 Hour Remastered (F8 chunk 3b): see W3DWater.h
+Bool WaterRenderObjClass::getRemasterSky(TextureClass*& texture, Real& texelsPerUnit, Real& uScrollPerMs, Real& vScrollPerMs, UnsignedInt& meanDiffuse)
+{
+	if (m_tod < 0 || m_tod >= TIME_OF_DAY_COUNT)
+		return FALSE;
+	const Setting& s = m_settings[m_tod];
+	if (s.skyTexture == nullptr)
+		return FALSE;
+	if (!s.skyTexture->Is_Initialized())
+		s.skyTexture->Init();
+	texture = s.skyTexture;
+	texelsPerUnit = s.skyTexelsPerUnit;
+	uScrollPerMs = s.uScrollPerMs;
+	vScrollPerMs = s.vScrollPerMs;
+	const DWORD corners[4] = { s.vertex00Diffuse, s.vertex10Diffuse, s.vertex11Diffuse, s.vertex01Diffuse };
+	UnsignedInt mean = 0;
+	for (Int shift = 0; shift <= 16; shift += 8)
+	{
+		UnsignedInt sum = 0;
+		for (Int i = 0; i < 4; ++i)
+			sum += (corners[i] >> shift) & 0xFF;
+		mean |= ((sum + 2) / 4) << shift;
+	}
+	meanDiffuse = mean;
+	return TRUE;
+}
+
 void WaterRenderObjClass::replaceSkyboxTexture(const AsciiString& oldTexName, const AsciiString& newTextName)
 {
 	W3DAssetManager* assetManager = ((W3DAssetManager*)W3DAssetManager::Get_Instance());

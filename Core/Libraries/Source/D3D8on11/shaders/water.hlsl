@@ -50,13 +50,16 @@ cbuffer WaterConstants : register(b8)
 	row_major float4x4 g_wLight;	// chunk 3: world -> F5's light clip (valid when g_wShadow.x > 0)
 	float4 g_wShadow;	// x: 1 if the shadow map is bound, y: bias towards the sun (world units), z: 1 / map size, w: unused
 	float4 g_wShadowShade;	// rgb: F5's darkness x (1 - the shadow colour)
-	float4 g_wSpare;	// x: chunk 3b's debug view (0 the picture, 1 depth, 2 reflection, 3 foam)
+	float4 g_wSpare;	// x: chunk 3b's debug view (0 the picture, 1 depth, 2 reflection, 3 foam), yzw: the sky plane's tint
+	float4 g_wSky;	// chunk 3b: the sky plane: x texture coordinates per world unit (0 = none: the gradient), yz scroll per second, w height
 };
 
 Texture2D<float2> g_waterDepth : register(t21);	// x: the scene's closest view depth, y: the terrain's
 Texture2D<float4> g_waterColor : register(t22);	// the world drawn so far (single sample)
 Texture2D<float> g_waterShadowMap : register(t23);	// chunk 3: F5's shadow map (when g_wShadow.x > 0)
 SamplerComparisonState g_waterShadowCmp : register(s8);
+Texture2D<float4> g_waterSky : register(t25);	// chunk 3b: the map's sky plane (the classic reflected cloud layer)
+SamplerState g_waterSkySampler : register(s9);
 
 static const uint WPART_DEPTH = 1u;
 static const uint WPART_REFRACTION = 2u;
@@ -212,6 +215,20 @@ float4 WaterScreenReflect(float3 startV, float3 dirV, float surfaceZWorld, const
 	const float farFade = 1.0 - smoothstep(0.7, 1.0, hitS);
 	const float towards = saturate(1.0 + dirV.z * 1.5);
 	return float4(g_waterColor.Load(int3(hp, 0)).rgb, edgeFade * farFade * towards);
+}
+
+/// chunk 3b: the sky seen along R (world, z up) from a surface point: the map's sky plane where the ray meets it g_wSky.w
+/// above the surface (scrolling with the water's clock, tinted like the classic sky plane), faded into the gradient towards
+/// the horizon where the plane's texture would stretch. Without a sky plane: the gradient.
+float3 WaterSky(float3 surfaceW, float3 R, float3 gradient, float t)
+{
+	if (g_wSky.x <= 0.0)
+		return gradient;
+	const float rz = max(R.z, 0.05);
+	const float2 hit = surfaceW.xy + R.xy * (g_wSky.w / rz);
+	const float2 uv = hit * g_wSky.x + g_wSky.yz * t;
+	const float3 plane = g_waterSky.Sample(g_waterSkySampler, uv).rgb * g_wSpare.yzw;
+	return lerp(gradient, plane, smoothstep(0.05, 0.35, R.z));
 }
 
 float WaterFog(PSInput input)
@@ -373,7 +390,7 @@ float4 WaterPixel(PSInput input, const uint kind)
 		const float f = (0.02 + 0.98 * pow(1.0 - cosTheta, 5.0)) * g_wSunColor.w;
 		const float3 light = g_wAmbient.rgb + 0.5 * g_wSunColor.rgb;
 		const float3 sky = lerp(light * float3(0.85, 0.90, 1.0), light * float3(0.50, 0.66, 1.0), saturate(R.z));
-		float3 reflected = lerp(g_fogColor.rgb, sky * shroud, fog);
+		float3 reflected = lerp(g_fogColor.rgb, WaterSky(surfaceW, R, sky, g_wParams.y) * shroud, fog);
 		// chunk 3: what is on screen above the water (trees, buildings, units, the far bank), the sky where nothing is found.
 		// A calmer normal than the glint's keeps the reflected picture from breaking up.
 		if (g_wMode.w > 0u)

@@ -506,6 +506,20 @@ struct RemasterWaterFrame
 	UINT reserved[3];	///< zero
 };
 
+/// F8 chunk 3b (version 19): the map's sky plane for the reflection (SetWaterSky): the classic reflected cloud layer of the time
+/// of day (W3DWater's sky texture, its density, scroll and corner colours). Reflected rays that find nothing on screen read it
+/// where they meet a plane `height` above the surface, faded into the sky gradient towards the horizon.
+struct RemasterWaterSky
+{
+	UINT size;	///< sizeof(RemasterWaterSky), set by the caller
+	IDirect3DBaseTexture8* texture;	///< a 2D texture of this device; the game keeps it alive while the frame is armed (not referenced)
+	float texelsPerUnit;	///< texture coordinates per world unit (0..1]
+	float scroll[2];	///< texture coordinates per second (u, v; -10..10)
+	float height;	///< the plane's height above the water (world units, 10..10000)
+	float tint[3];	///< the classic sky plane's mean corner colour (0..1)
+	UINT reserved[2];	///< zero
+};
+
 class IRemasterD3D11Ext
 {
 public:
@@ -628,4 +642,8 @@ public:
 	/// phase) and the classic shade the draw's vertex colours were made from (A8R8G8B8, before the river's shroud). False
 	/// (nothing changed) for an unknown kind. Costs nothing but a store; draws outside an armed WATER pass are never changed.
 	virtual BOOL STDMETHODCALLTYPE SetWaterDraw(UINT kind, float clock, DWORD shade) = 0;
+	/// F8 chunk 3b: the sky plane of the armed frame (after SetWaterFrame returned TRUE; until WATER's or WORLD's end). False
+	/// (the sky gradient is used) for a wrong size, a value out of range, a texture that is not a 2D texture of this device, or
+	/// no armed frame. Null = the gradient.
+	virtual BOOL STDMETHODCALLTYPE SetWaterSky(const RemasterWaterSky* sky) = 0;
 };

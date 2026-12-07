@@ -4729,11 +4729,12 @@ void SelfTest::TestWater(IRemasterD3D11Ext* ext)
 	const BOOL nullFrame = ext->SetWaterFrame(nullptr);
 	const BOOL kindBad = ext->SetWaterDraw(3, 0.0f, 0);
 	const BOOL kindOk = ext->SetWaterDraw(REMASTER_WATER_DRAW_NONE, 0.0f, 0);
+	const BOOL skyUnarmed = ext->SetWaterSky(nullptr);	// chunk 3b: no armed frame
 	const BOOL offOk = ext->SetWaterSettings(&offSettings);
-	snprintf(buf, sizeof(buf), "%d of 10 bad settings accepted, a frame while off %s, on %s, a frame outside Terrain %s, a null frame %s, kind 3 %s, kind 0 %s, off %s",
+	snprintf(buf, sizeof(buf), "%d of 10 bad settings accepted, a frame while off %s, on %s, a frame outside Terrain %s, a null frame %s, kind 3 %s, kind 0 %s, a sky without a frame %s, off %s",
 		accepted, offFrame ? "accepted" : "refused", onOk ? "accepted" : "refused", outsideFrame ? "accepted" : "refused", nullFrame ? "accepted" : "refused",
-		kindBad ? "accepted" : "refused", kindOk ? "accepted" : "refused", offOk ? "accepted" : "refused");
-	if (accepted || offFrame || !onOk || outsideFrame || nullFrame || kindBad || !kindOk || !offOk)
+		kindBad ? "accepted" : "refused", kindOk ? "accepted" : "refused", skyUnarmed ? "accepted" : "refused", offOk ? "accepted" : "refused");
+	if (accepted || offFrame || !onOk || outsideFrame || nullFrame || kindBad || !kindOk || skyUnarmed || !offOk)
 		m_report.Fail("ext.water.settings", buf);
 	else
 		m_report.Line("ext.water.settings", buf);

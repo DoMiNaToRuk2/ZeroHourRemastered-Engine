@@ -66,6 +66,8 @@ const UINT WATER_COLOR_SLOT = 22;
 const UINT WATER_CONSTANT_SLOT = 8;
 const UINT WATER_SHADOW_SLOT = 23;	///< chunk 3: F5's shadow map (t23) and its comparison sampler (s8)
 const UINT WATER_SAMPLER_SLOT = 8;
+const UINT WATER_SKY_SLOT = 25;	///< chunk 3b: the sky plane's texture (t25; t24 is F7's) and its sampler (s9)
+const UINT WATER_SKY_SAMPLER_SLOT = 9;
 
 /// The classic pixel shaders of the marked draws (d3d8on11_legacy.cpp's registry)
 const unsigned long long WATER_PS_TRAPEZOID = 0xDFFC98B068DE7A82ull;
@@ -142,6 +144,7 @@ BOOL NativeDevice8::SetWaterFrame(const RemasterWaterFrame* frame)
 	m_waterArmed = false;
 	m_waterTerrainValid = false;
 	m_waterPrepared = false;
+	m_waterSky.texture = nullptr;	// chunk 3b: SetWaterSky follows an accepted frame
 	if (!frame)
 		return FALSE;
 	if (!m_waterSettings.enabled || m_waterFailed)
@@ -207,6 +210,36 @@ BOOL NativeDevice8::SetWaterDraw(UINT kind, float clock, DWORD shade)
 	m_waterDrawKind = kind;
 	m_waterClock = (clock == clock) ? clock : 0.0f;	// NaN: 0
 	m_waterShade = shade;
+	return TRUE;
+}
+
+BOOL NativeDevice8::SetWaterSky(const RemasterWaterSky* sky)
+{
+	m_waterSky.texture = nullptr;
+	if (!m_waterArmed)
+		return FALSE;
+	if (!sky)
+		return TRUE;
+	if (sky->size != sizeof(RemasterWaterSky))
+	{
+		LogOnce("water.sky.size", "SetWaterSky: wrong size %u (expected %u); the sky gradient", sky->size, (unsigned)sizeof(RemasterWaterSky));
+		return FALSE;
+	}
+	const RemasterWaterSky& s = *sky;
+	bool ok = s.texture != nullptr && s.texelsPerUnit > 0.0f && s.texelsPerUnit <= 1.0f && InRange(s.scroll[0], -10.0f, 10.0f)
+		&& InRange(s.scroll[1], -10.0f, 10.0f) && InRange(s.height, 10.0f, 10000.0f) && s.reserved[0] == 0 && s.reserved[1] == 0;
+	for (int i = 0; i < 3; ++i)
+		ok = ok && InRange(s.tint[i], 0.0f, 1.0f);
+	if (ok && s.texture->GetType() != D3DRTYPE_TEXTURE)
+		ok = false;
+	GpuTexture* gpu = ok ? GetGpuTexture(s.texture) : nullptr;
+	if (!gpu || gpu->Faces() != 1)
+	{
+		LogOnce("water.sky.invalid", "SetWaterSky: refused (texture %p, density %g, scroll %g %g, height %g); the sky gradient", (void*)s.texture,
+			(double)s.texelsPerUnit, (double)s.scroll[0], (double)s.scroll[1], (double)s.height);
+		return FALSE;
+	}
+	m_waterSky = s;
 	return TRUE;
 }
 
@@ -281,6 +314,7 @@ void NativeDevice8::WaterAtMarker(RemasterPass pass, BOOL begin)
 		m_waterArmed = false;
 		m_waterPrepared = false;
 		m_waterTerrainValid = false;
+		m_waterSky.texture = nullptr;
 	}
 }
 
@@ -354,6 +388,16 @@ bool NativeDevice8::WaterEnsureObjects()
 			bd.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
 			bd.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_RED | D3D11_COLOR_WRITE_ENABLE_GREEN | D3D11_COLOR_WRITE_ENABLE_BLUE;
 			hr = m_device->CreateBlendState(&bd, &m_waterBlend);
+		}
+		if (SUCCEEDED(hr))
+		{
+			what = "sampler";	// chunk 3b: the sky plane (linear, wrapped, mipmapped)
+			D3D11_SAMPLER_DESC sd = {};
+			sd.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+			sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_WRAP;
+			sd.ComparisonFunc = D3D11_COMPARISON_NEVER;
+			sd.MaxLOD = D3D11_FLOAT32_MAX;
+			hr = m_device->CreateSamplerState(&sd, &m_waterSampler);
 		}
 	}
 	if (SUCCEEDED(hr) && !m_waterSceneSRV && m_sceneDepth)
@@ -610,6 +654,23 @@ void NativeDevice8::WaterBind(UINT kind)
 	// chunk 3b: g_wSpare.x, the water debug view (1 depth, 2 reflection, 3 foam; 0 = the picture)
 	c[72] = m_debugView >= REMASTER_DEBUG_VIEW_WATER_DEPTH && m_debugView <= REMASTER_DEBUG_VIEW_WATER_FOAM
 		? (float)(m_debugView - REMASTER_DEBUG_VIEW_WATER_DEPTH + 1) : 0.0f;
+	// chunk 3b: the sky plane (g_wSpare.yzw its tint, g_wSky: density (0 = the gradient), scroll per second, height)
+	ID3D11ShaderResourceView* skySRV = nullptr;
+	if (m_waterSky.texture && (m_waterSettings.parts & REMASTER_WATER_PART_REFLECTION))
+	{
+		GpuTexture* gpu = GetGpuTexture(m_waterSky.texture);
+		skySRV = gpu ? gpu->SRV() : nullptr;
+	}
+	if (skySRV)
+	{
+		c[73] = m_waterSky.tint[0];
+		c[74] = m_waterSky.tint[1];
+		c[75] = m_waterSky.tint[2];
+		c[76] = m_waterSky.texelsPerUnit;
+		c[77] = m_waterSky.scroll[0];
+		c[78] = m_waterSky.scroll[1];
+		c[79] = m_waterSky.height;
+	}
 	// g_wMode: the classic blend of this draw
 	UINT mode = 0;
 	const DWORD src = rs[D3DRS_SRCBLEND], dst = rs[D3DRS_DESTBLEND];
@@ -638,6 +699,11 @@ void NativeDevice8::WaterBind(UINT kind)
 	m_context->PSSetShaderResources(WATER_DEPTH_SLOT, 3, views);
 	if (m_waterShadowBound)
 		m_context->PSSetSamplers(WATER_SAMPLER_SLOT, 1, &m_shadowCmpSampler);
+	if (skySRV)
+	{
+		m_context->PSSetShaderResources(WATER_SKY_SLOT, 1, &skySRV);
+		m_context->PSSetSamplers(WATER_SKY_SAMPLER_SLOT, 1, &m_waterSampler);
+	}
 	// The shader writes the final colour: no blend, rgb only (the alpha, the classic soft edge's opacity, is kept)
 	const UINT sampleMask = rs[D3DRS_MULTISAMPLEMASK];
 	m_context->OMSetBlendState(m_waterBlend, nullptr, sampleMask);

@@ -124,6 +124,11 @@ public:
 
 	void replaceSkyboxTexture(const AsciiString& oldTexName, const AsciiString& newTextName);
 
+	/// 0 Hour Remastered (F8 chunk 3b): the current time of day's sky plane (the classic reflected cloud layer), read only: its
+	/// texture (loaded if it was not yet), texture coordinates per world unit, scroll per millisecond and its corners' mean colour.
+	/// False when there is none.
+	Bool getRemasterSky(TextureClass*& texture, Real& texelsPerUnit, Real& uScrollPerMs, Real& vScrollPerMs, UnsignedInt& meanDiffuse);
+
 protected:
 	DX8IndexBufferClass			*m_indexBuffer;	///<indices defining quad
 	SceneClass							*m_parentScene;	///<scene to be reflected

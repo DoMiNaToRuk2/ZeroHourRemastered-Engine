@@ -33,6 +33,8 @@
 #include "GameLogic/GameLogic.h"	// (also brings GENERALS_ONLINE_HIGH_FPS_SERVER, which GameLOD.h's members depend on)
 #include "Common/GameLOD.h"	// W5/F5 chunk 5 gates: Generals Online's quality reduction (read only)
 #include "WW3D2/camera.h"	// F8 chunk 3: the water's frustum test
+#include "WW3D2/texture.h"	// F8 chunk 3b: the sky plane's texture
+#include "W3DDevice/GameClient/W3DWater.h"	// F8 chunk 3b: the sky plane (TheWaterRenderObj, read only)
 #include "WW3D2/dx8wrapper.h"
 #include "WW3D2/mesh.h"	// W5/F5 chunk 4: the mesh renderer's shadow hook
 #include "WW3D2/surfaceclass.h"
@@ -1815,6 +1817,25 @@ static void W3DRemaster_ArmWater(const CameraClass& camera, bool sceneAllows)
 	const Int feather = TheGlobalData->m_featherWater;
 	frame.featherLayers = feather > 0 ? (UINT)(feather < 5 ? feather : 5) : 0u;
 	DX8Wrapper_WaterArmed = s_rendererExt->SetWaterFrame(&frame) != FALSE;
+	// chunk 3b: the time of day's sky plane (the classic reflected cloud layer) for the reflection where nothing is found on screen
+	TextureClass* skyTexture = nullptr;
+	Real texelsPerUnit = 0.0f, uPerMs = 0.0f, vPerMs = 0.0f;
+	UnsignedInt mean = 0;
+	if (DX8Wrapper_WaterArmed && TheWaterRenderObj != nullptr && TheWaterRenderObj->getRemasterSky(skyTexture, texelsPerUnit, uPerMs, vPerMs, mean)
+		&& skyTexture->Peek_D3D_Base_Texture() != nullptr && texelsPerUnit > 0.0f && texelsPerUnit <= 1.0f)
+	{
+		RemasterWaterSky sky = {};
+		sky.size = sizeof(sky);
+		sky.texture = skyTexture->Peek_D3D_Base_Texture();
+		sky.texelsPerUnit = texelsPerUnit;
+		sky.scroll[0] = W3DRemaster_Clamp(uPerMs * texelsPerUnit * 1000.0f, -10.0f, 10.0f);
+		sky.scroll[1] = W3DRemaster_Clamp(vPerMs * texelsPerUnit * 1000.0f, -10.0f, 10.0f);
+		sky.height = 400.0f;
+		sky.tint[0] = (float)((mean >> 16) & 0xFF) / 255.0f;
+		sky.tint[1] = (float)((mean >> 8) & 0xFF) / 255.0f;
+		sky.tint[2] = (float)(mean & 0xFF) / 255.0f;
+		s_rendererExt->SetWaterSky(&sky);
+	}
 }
 #endif
 
