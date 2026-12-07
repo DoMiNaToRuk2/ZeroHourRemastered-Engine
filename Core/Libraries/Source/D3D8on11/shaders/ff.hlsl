@@ -802,3 +802,271 @@ float4 ps_main_soft2(PSInput input) : SV_Target
 {
 	return SoftPixel(input, 2u);
 }
+
+// F7 chunk 2 (normal maps on units and buildings, docs\plans\F7-normalmaps.md): a twin of the fixed-function shaders for the lit,
+// textured, opaque mesh draws of an armed OPAQUE pass. The entry points above are not changed (their bytecode stays the same).
+// vs_main_nm runs vs_main unchanged and adds the view-space position, the view-space normal and the material's diffuse colour
+// (shader model 5: more than 16 outputs). The pixel twins run the same cascade as PixelMain with one change: the diffuse colour
+// gets a lighting delta, for each light diffuse x attenuation x (sat(Np.L) - sat(Ng.L)) x the material's diffuse, where Ng is
+// the smooth geometric normal and Np the normal-mapped one. With a flat normal Np is Ng and the delta is exactly 0, so the pixel
+// is the classic one. The tangent frame comes from screen-space derivatives (no tangents in any vertex format). The normal is
+// derived from the stage-0 texture's luminance as a height field (source "derived"), a fixed dome pattern ("bumps", orientation
+// checks) or flat ("flat", the proof that the twins change nothing). Constants: b8 the vertex constants (FFVSConstants), b9 F7's.
+
+struct VSOutputNM
+{
+	PSInput ps;
+	float4 clip0 : SV_ClipDistance0;
+	float4 clip1 : SV_ClipDistance1;
+	float4 nmPosition : NMPOSITION;	// view space (xyz)
+	float4 nmNormal : NMNORMAL;	// view space, as vs_main computes it (xyz)
+	float4 nmDiffuse : NMDIFFUSE;	// the material's diffuse colour (D3DRS_DIFFUSEMATERIALSOURCE)
+};
+
+VSOutputNM vs_main_nm(VSInput input)
+{
+	const VSOutput c = vs_main(input);
+	VSOutputNM r;
+	r.ps = c.ps;
+	r.clip0 = c.clip0;
+	r.clip1 = c.clip1;
+	const uint flags = g_vsFlags.x;
+	const float4 pos = float4(input.position.xyz, 1.0);
+	r.nmPosition = float4(mul(pos, g_worldView).xyz, 1.0);
+	r.nmNormal = float4(mul(input.normal.xyz, (float3x3)g_normalMatrix), 0.0);
+	const float4 vertexDiffuse = (flags & VSF_HAS_DIFFUSE) != 0 ? input.diffuse : float4(1.0, 1.0, 1.0, 1.0);
+	const float4 vertexSpecular = (flags & VSF_HAS_SPECULAR) != 0 ? input.specular : float4(0.0, 0.0, 0.0, 1.0);
+	r.nmDiffuse = MaterialColor(g_vsFlags.y & 3u, g_matDiffuse, vertexDiffuse, vertexSpecular);
+	return r;
+}
+
+// The vertex constants again, for the pixel twins (the same buffer as b0 of the vertex shader, bound at b8 for these draws only;
+// the layout must match FFVSConstants up to the lights).
+cbuffer FFVSConstantsNM : register(b8)
+{
+	row_major float4x4 n_texMatrix[8];
+	float4 n_rhwScale;
+	float4 n_pixelOffset;
+	float4 n_matDiffuse;
+	float4 n_matAmbient;
+	float4 n_matSpecular;
+	float4 n_matEmissive;
+	float4 n_globalAmbient;
+	float4 n_matPower;
+	uint4 n_vsFlags;
+	uint4 n_texCoord[8];
+	uint4 n_texDims[2];
+	FFLight n_lights[10];
+};
+
+cbuffer FFNormalMapConstants : register(b9)
+{
+	float4 g_nmParams;	// x: strength (scales the tangent-space slope), y: the derived source's height scale, z: +1 or -1 (green flip)
+	uint4 g_nmMode;	// x: source (0 flat, 1 derived, 2 bumps), y: debug view (0 off, 1 normals, 2 coverage)
+};
+
+float NmLuminance(float2 uv, float2 dx, float2 dy)
+{
+	return dot(g_tex0.SampleGrad(g_samp0, uv, dx, dy).rgb, float3(0.299, 0.587, 0.114));
+}
+
+// The tangent-space normal (x along +u, y along +v, z out of the surface); (0, 0, 1) is flat.
+float3 NmTangentNormal(float2 uv, float2 dx, float2 dy)
+{
+	const uint source = g_nmMode.x;
+	float2 slope = float2(0.0, 0.0);
+	if (source == 1u)
+	{
+		// The luminance as a height field: central differences one screen pixel's footprint apart (at least one texel), so the
+		// slope is filtered like the texture and does not shimmer at a distance. The slope is per unit of texture coordinate,
+		// scaled to a 256-texel reference so a texture's detail looks the same whatever its size.
+		uint w, h, levels;
+		g_tex0.GetDimensions(0, w, h, levels);
+		const float texel = 1.0 / max((float)max(w, h), 1.0);
+		const float e = max(texel, max(length(dx), length(dy)));
+		const float hu = NmLuminance(uv + float2(e, 0.0), dx, dy) - NmLuminance(uv - float2(e, 0.0), dx, dy);
+		const float hv = NmLuminance(uv + float2(0.0, e), dx, dy) - NmLuminance(uv - float2(0.0, e), dx, dy);
+		slope = -float2(hu, hv) / (2.0 * e) * (g_nmParams.y / 256.0);
+	}
+	else if (source == 2u)
+	{
+		// Bumps: 8 x 8 domes per texture (orientation checks: the lit side of each dome faces the light).
+		const float2 f = frac(uv * 8.0) - 0.5;
+		const float r2 = dot(f, f);
+		if (r2 < 0.16)
+			slope = f / max(sqrt(0.16 - r2), 0.08);
+	}
+	slope *= g_nmParams.x;
+	slope.y *= g_nmParams.z;
+	return float3(slope, 1.0);
+}
+
+float4 PixelMainNM(VSOutputNM nm, const uint maxStages)
+{
+	const PSInput input = nm.ps;
+	const bool flat = (g_psFlags.w & (PSF_FLAT | PSF_SPRITE)) == PSF_FLAT;
+	float4 diffuse = flat ? input.diffuseFlat : input.diffuse;
+	const float4 specular = flat ? input.specularFlat : input.specular;
+
+	float3 uv[8];
+	float3 dx[8];
+	float3 dy[8];
+	[unroll] for (uint i = 0; i < maxStages; ++i)
+	{
+		const float3 c = StageCoord(i, input);
+		uv[i] = c;
+		dx[i] = ddx(c);
+		dy[i] = ddy(c);
+	}
+
+	// The lighting delta (before any branch: derivatives)
+	const float3 viewPos = nm.nmPosition.xyz;
+	const float3 dp1 = ddx(viewPos);
+	const float3 dp2 = ddy(viewPos);
+	const float nlen = dot(nm.nmNormal.xyz, nm.nmNormal.xyz);
+	const float3 ng = nlen > 0.0 ? nm.nmNormal.xyz * rsqrt(nlen) : float3(0.0, 0.0, 0.0);
+	float3 np = ng;
+	if (g_nmMode.x != 0u && g_stage[0].y == STAGE_2D && nlen > 0.0)
+	{
+		const float3 t = NmTangentNormal(uv[0].xy, dx[0].xy, dy[0].xy);
+		if (t.x != 0.0 || t.y != 0.0)
+		{
+			// Cotangent frame from the derivatives of the position and the texture coordinate (handedness included, so mirrored
+			// and flipped coordinates work)
+			const float3 dp2perp = cross(dp2, ng);
+			const float3 dp1perp = cross(ng, dp1);
+			const float3 tu = dp2perp * dx[0].x + dp1perp * dy[0].x;
+			const float3 tv = dp2perp * dx[0].y + dp1perp * dy[0].y;
+			const float m = max(dot(tu, tu), dot(tv, tv));
+			if (m > 1e-30)
+			{
+				const float inv = rsqrt(m);
+				const float3 p = tu * (inv * t.x) + tv * (inv * t.y) + ng;
+				np = normalize(p);
+			}
+		}
+	}
+	float3 delta = float3(0.0, 0.0, 0.0);
+	const uint count = min(n_vsFlags.z, 10u);
+	for (uint l = 0; l < count; ++l)
+	{
+		const uint type = (uint)n_lights[l].position.w;
+		float3 toLight;
+		float attenuation = 1.0;
+		if (type == 3u)
+		{
+			toLight = -n_lights[l].direction.xyz;
+		}
+		else
+		{
+			const float3 d = n_lights[l].position.xyz - viewPos;
+			const float distance = length(d);
+			toLight = distance > 0.0 ? d / distance : float3(0.0, 0.0, 0.0);
+			if (distance > n_lights[l].direction.w)
+			{
+				attenuation = 0.0;
+			}
+			else
+			{
+				const float a = n_lights[l].atten.x + n_lights[l].atten.y * distance + n_lights[l].atten.z * distance * distance;
+				attenuation = a > 0.0 ? 1.0 / a : 1.0;
+			}
+			if (type == 2u)
+			{
+				const float rho = dot(-toLight, n_lights[l].direction.xyz);
+				const float cosTheta = n_lights[l].spot.x;
+				const float cosPhi = n_lights[l].spot.y;
+				if (rho <= cosPhi)
+					attenuation = 0.0;
+				else
+					attenuation *= pow(max((rho - cosPhi) / max(cosTheta - cosPhi, 1e-6), 0.0), n_lights[l].atten.w);
+			}
+		}
+		delta += n_lights[l].diffuse.rgb * (attenuation * (saturate(dot(np, toLight)) - saturate(dot(ng, toLight))));
+	}
+	diffuse.rgb = saturate(diffuse.rgb + nm.nmDiffuse.rgb * delta);
+
+	if (g_nmMode.y == 1u)
+		return float4(np * 0.5 + 0.5, 1.0);	// debug view normals: the view-space normal as colour
+
+	float4 current = diffuse;
+	float4 temp = float4(0.0, 0.0, 0.0, 0.0);
+	float2 bumpOffset = float2(0.0, 0.0);
+	float bumpLuminance = 1.0;
+	const uint stages = g_psFlags.x;
+	[unroll] for (uint s = 0; s < maxStages; ++s)
+	{
+		[branch] if (s < stages)
+		{
+			const uint4 co = g_colorOp[s];
+			const uint4 ao = g_alphaOp[s];
+			float4 tex = g_missingTexture;
+			const uint kind = g_stage[s].y;
+			if (kind == STAGE_2D)
+				tex = SampleStage(s, uv[s].xy + bumpOffset, dx[s].xy, dy[s].xy);
+			else if (kind == STAGE_CUBE)
+				tex = SampleCube(s, uv[s], dx[s], dy[s]);
+			tex.rgb *= bumpLuminance;
+			bumpOffset = float2(0.0, 0.0);
+			bumpLuminance = 1.0;
+
+			float4 result;
+			const bool bump = co.x == 22u || co.x == 23u;
+			if (bump)
+			{
+				const float4 m = g_bumpMat[s];
+				bumpOffset = float2(m.x * tex.x + m.z * tex.y, m.y * tex.x + m.w * tex.y);
+				if (co.x == 23u)
+					bumpLuminance = saturate(tex.z * g_bumpLum[s].x + g_bumpLum[s].y);
+				result = current;
+			}
+			else
+			{
+				const float4 c1 = Argument(co.y, current, diffuse, specular, tex, temp);
+				const float4 c2 = Argument(co.z, current, diffuse, specular, tex, temp);
+				const float4 c0 = Argument(co.w, current, diffuse, specular, tex, temp);
+				result = saturate(Operation(co.x, c1, c2, c0, diffuse, tex, current));
+			}
+			if (co.x != 24u)
+			{
+				if (ao.x == 1u)
+				{
+					result.a = current.a;
+				}
+				else
+				{
+					const float4 a1 = Argument(ao.y, current, diffuse, specular, tex, temp);
+					const float4 a2 = Argument(ao.z, current, diffuse, specular, tex, temp);
+					const float4 a0 = Argument(ao.w, current, diffuse, specular, tex, temp);
+					result.a = (ao.x == 22u || ao.x == 23u) ? current.a : saturate(Operation(ao.x, a1.aaaa, a2.aaaa, a0.aaaa, diffuse, tex, current).a);
+				}
+			}
+			if (g_stage[s].x == 5u)
+				temp = result;
+			else
+				current = result;
+		}
+	}
+
+	if ((g_psFlags.w & PSF_SPECULAR_ADD) != 0)
+		current.rgb = saturate(current.rgb + specular.rgb);
+	float4 o = FinishPixel(current, input);
+	if (g_nmMode.y == 2u)
+		o.rgb = lerp(o.rgb, float3(0.1, 0.9, 0.1), 0.45);	// debug view nmcoverage: the twins' draws tinted green
+	return o;
+}
+
+float4 ps_main_nm(VSOutputNM input) : SV_Target
+{
+	return PixelMainNM(input, 8u);
+}
+
+float4 ps_main_nm1(VSOutputNM input) : SV_Target
+{
+	return PixelMainNM(input, 1u);
+}
+
+float4 ps_main_nm2(VSOutputNM input) : SV_Target
+{
+	return PixelMainNM(input, 2u);
+}

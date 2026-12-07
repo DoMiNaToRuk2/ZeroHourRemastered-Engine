@@ -1671,6 +1671,21 @@ bool NativeDevice8::PrepareDraw(D3DPRIMITIVETYPE type, UINT primitiveCount)
 		m_bound.layout = layout;
 	}
 	ID3D11VertexShader* vs = legacyVS ? legacyVS->vs : m_ffVS;
+	// F7 chunk 2: a lit, textured, opaque mesh draw of an armed OPAQUE pass gets the normal-mapped twin (vs_main_nm, ps_main_nm*).
+	// Off, this is the only test.
+	bool nmDraw = false;
+	if (m_nmArmed)
+	{
+		bool wrap = false;
+		for (UINT s = 0; s < 8 && !wrap; ++s)
+			wrap = StageWrapMask(s) != 0;
+		nmDraw = NmDrawWanted(type, fvf, legacyVS != nullptr || legacyPS != nullptr, wrap);
+		if (nmDraw)
+		{
+			vs = m_nmVS;
+			m_nmPrimitives += primitiveCount;
+		}
+	}
 	if (!m_bound.valid || m_bound.vs != vs)
 	{
 		m_context->VSSetShader(vs, nullptr, 0);
@@ -1752,6 +1767,12 @@ bool NativeDevice8::PrepareDraw(D3DPRIMITIVETYPE type, UINT primitiveCount)
 		// F6: the same cascade, faded by the distance to the scene behind the particle (b7, t20)
 		ps = m_psStages <= 1 ? m_ffPSSoft1 : (m_psStages == 2 ? m_ffPSSoft2 : m_ffPSSoft);
 		SoftBind(softKind);
+	}
+	if (nmDraw)
+	{
+		// F7 chunk 2: the same cascade with the per-pixel lighting delta (b8 the vertex constants, b9)
+		ps = m_psStages <= 1 ? m_nmPS1 : (m_psStages == 2 ? m_nmPS2 : m_nmPS);
+		NmBind();
 	}
 	if (!m_bound.valid || m_bound.ps != ps)
 	{

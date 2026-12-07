@@ -1084,6 +1084,13 @@ GlobalData::GlobalData()
 	m_remasterSoftParticlesCurve.clear();
 	m_remasterSoftParticlesDepth.clear();
 	m_remasterSoftParticlesRange.clear();
+	m_remasterNormalMaps = 0;	// F7 chunk 2
+	m_remasterNormalMapsSwitch.clear();
+	m_remasterNormalMapStrengthKey = 1.0f;
+	m_remasterNormalMapStrength.clear();
+	m_remasterNormalMapTest.clear();
+	m_remasterNormalMapScale.clear();
+	m_remasterNormalMapFlipY = FALSE;
 	m_remasterWorldTarget.clear();
 	m_remasterWorldResolve.clear();
 	m_remasterExposure = 1.0f;
@@ -1447,6 +1454,8 @@ void GlobalData::parseGameDataDefinition( INI* ini )
 	TheWritableGlobalData->m_remasterSoftParticles = optionPref.getRemasterSoftParticles();	// F6
 	TheWritableGlobalData->m_remasterSoftParticlesFadeKey = optionPref.getRemasterSoftParticlesFade();
 	TheWritableGlobalData->m_remasterSoftParticlesStreaksKey = optionPref.getRemasterSoftParticlesStreaks();
+	TheWritableGlobalData->m_remasterNormalMaps = optionPref.getRemasterNormalMaps();	// F7 chunk 2
+	TheWritableGlobalData->m_remasterNormalMapStrengthKey = optionPref.getRemasterNormalMapStrength();
 	TheWritableGlobalData->m_remasterRenderer = optionPref.getRemasterRenderer();
 	TheWritableGlobalData->m_remasterD3D8Library = optionPref.getRemasterD3D8Library();
 	TheWritableGlobalData->m_systemTimeFontSize = optionPref.getSystemTimeFontSize();

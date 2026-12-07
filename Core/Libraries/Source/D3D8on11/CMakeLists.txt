@@ -33,6 +33,7 @@ set(D3D8ON11_SRC
     d3d8on11_world.cpp
     d3d8on11_shadow.cpp
     d3d8on11_soft.cpp
+    d3d8on11_normalmap.cpp
 )
 
 # HLSL is compiled at build time with the Windows SDK's fxc into headers (shader model 4.0), so the game
@@ -127,6 +128,11 @@ d3d8on11_shader(shaders/softparticle.hlsl ps_debug ps_4_0 softparticle_debug_ps)
 d3d8on11_shader(shaders/ff.hlsl ps_main_soft ps_4_0 ff_ps_soft)
 d3d8on11_shader(shaders/ff.hlsl ps_main_soft1 ps_4_0 ff_ps_soft1)
 d3d8on11_shader(shaders/ff.hlsl ps_main_soft2 ps_4_0 ff_ps_soft2)
+# F7 chunk 2: normal maps on units and buildings (the fixed-function twins; shader model 5 for the extra interpolants)
+d3d8on11_shader(shaders/ff.hlsl vs_main_nm vs_5_0 ff_vs_nm)
+d3d8on11_shader(shaders/ff.hlsl ps_main_nm ps_5_0 ff_ps_nm)
+d3d8on11_shader(shaders/ff.hlsl ps_main_nm1 ps_5_0 ff_ps_nm1)
+d3d8on11_shader(shaders/ff.hlsl ps_main_nm2 ps_5_0 ff_ps_nm2)
 d3d8on11_shader(shaders/ff.hlsl vs_main vs_4_0 ff_vs)
 d3d8on11_shader(shaders/ff.hlsl ps_main ps_4_0 ff_ps)
 # M10b (G44): the same pixel shader for draws with at most one or two active texture stages

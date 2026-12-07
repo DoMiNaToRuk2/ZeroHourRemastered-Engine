@@ -65,7 +65,11 @@ static const GUID IID_IRemasterD3D11Ext = { 0xa3c1e5f2, 0x7b4d, 0x4c8e, { 0x9f, 
 ///     the classic volumes do, and keeps a minimum strength on dim maps).
 /// 16: F6 (soft particles: RemasterSoftParticleSettings / SetSoftParticleSettings, SetSoftParticleFrame and SetSoftParticleClass
 ///     appended at the end; the debug views SOFT_DEPTH and SOFT_FADE (6 and 7)).
-#define REMASTER_D3D11_EXT_VERSION 16
+/// 17: F4 (ambient occlusion; on its own branch f4-ssao, merged before F7: its methods come before version 18's in the vtable).
+/// 18: F7 chunk 2 (normal maps on units and buildings: RemasterNormalMapSettings / SetNormalMapSettings and SetNormalMapFrame
+///     appended at the end; the debug views NORMALS and NM_COVERAGE (10 and 11; 8 and 9 are F4's)). On the f7-normalmaps branch
+///     before the F4 merge there are no version 17 methods; nothing on this branch calls them.
+#define REMASTER_D3D11_EXT_VERSION 18
 
 /// The passes of a frame. WORLD is the 3D world of the tactical view (W3DDisplay::draw's drawViews(); also the menus' shell
 /// map); the UI, mouse, videos and letterbox follow it outside any pass. The others nest inside WORLD in this order (from
@@ -162,6 +166,9 @@ enum RemasterDebugView
 	                                   	///< only in frames with a soft particle draw
 	REMASTER_DEBUG_VIEW_SOFT_FADE = 7,	///< F6 (version 16): soft particle draws output their fade instead of their colour (red where faded
 	                                  	///< away, green where at full strength), in their own blend
+	// 8 and 9: F4's AO and AO_RAW (version 17, branch f4-ssao)
+	REMASTER_DEBUG_VIEW_NORMALS = 10,	///< F7 chunk 2 (version 18): the normal-mapped draws output their view-space normal as colour
+	REMASTER_DEBUG_VIEW_NM_COVERAGE = 11,	///< F7 chunk 2 (version 18): the normal-mapped draws tinted green (every other draw classic)
 	REMASTER_DEBUG_VIEW_COUNT
 };
 
@@ -437,6 +444,35 @@ struct RemasterSoftParticleSettings
 	UINT reserved[3];	///< zero
 };
 
+/// F7 (version 18): where the normal-mapped draws take their normal from (RemasterNormalMapSettings.source).
+enum RemasterNormalMapSource
+{
+	REMASTER_NM_SOURCE_FLAT = 0,	///< testing aid: (0, 0, 1) everywhere; the twins run and the picture is the classic one (the delta is exactly 0)
+	REMASTER_NM_SOURCE_DERIVED = 1,	///< the stage-0 texture's own luminance as a height field (generated per pixel, nothing loaded)
+	REMASTER_NM_SOURCE_BUMPS = 2,	///< testing aid: a fixed pattern of 8 x 8 domes per texture (orientation checks)
+	REMASTER_NM_SOURCE_COUNT
+};
+
+/// F7 (version 18): the normal maps' settings (SetNormalMapSettings). With enabled 0 (the default) nothing is made or changed and
+/// SetNormalMapFrame refuses every pass, so the picture is the classic one.
+///
+/// While an OPAQUE pass is armed (SetNormalMapFrame), each draw into the world that uses the fixed-function vertex path with
+/// untransformed, lit vertices that carry a normal, a 2D texture on stage 0 with its coordinates straight from the vertex, no
+/// blending, no geometry shader (point lists, D3DRS_WRAPn) and a triangle topology is drawn with a twin of the fixed-function
+/// shaders (vs_main_nm, ps_main_nm*) that adds a per-pixel lighting delta to the vertex-lit diffuse colour: for each light,
+/// diffuse x attenuation x (sat(Np.L) - sat(Ng.L)) x the material's diffuse, where Ng is the interpolated geometric normal and Np
+/// the normal-mapped one (tangent frame from screen-space derivatives). A flat normal gives exactly the classic pixel.
+struct RemasterNormalMapSettings
+{
+	UINT size;	///< sizeof(RemasterNormalMapSettings), set by the caller
+	UINT enabled;	///< 0 = off, 1 = on
+	UINT source;	///< RemasterNormalMapSource
+	float strength;	///< 0..4: scales the tangent-space slope (1 = as made)
+	float derivedScale;	///< 0..64: the derived source's height scale (slope per unit of luminance over 1/256 of the texture)
+	UINT flipY;	///< 0 = DirectX green convention (+Y = +v), 1 = flipped (testing aid)
+	UINT reserved[4];	///< zero
+};
+
 class IRemasterD3D11Ext
 {
 public:
@@ -544,4 +580,15 @@ public:
 	/// The class (RemasterSoftParticleClass) of the following draws until the next call; false (nothing changed) for an unknown
 	/// class. Costs nothing but a store; draws outside an armed pass are never softened.
 	virtual BOOL STDMETHODCALLTYPE SetSoftParticleClass(UINT cls) = 0;
+
+	// Version 17: F4's methods (branch f4-ssao) go here when it is merged.
+
+	// Version 18 (F7 chunk 2, normal maps, docs\plans\F7-normalmaps.md). Appended: call them only when Version() >= 18.
+	/// Stores the normal maps' settings (settings->size must be set); false (nothing changed, logged once) for a wrong size or a
+	/// value out of range or NaN. Takes effect at the next SetNormalMapFrame.
+	virtual BOOL STDMETHODCALLTYPE SetNormalMapSettings(const RemasterNormalMapSettings* settings) = 0;
+	/// Called once per OPAQUE pass inside WORLD, before its first draw. TRUE (armed): until OPAQUE ends, the qualifying draws are
+	/// normal-mapped. FALSE (off, armed FALSE, not inside OPAQUE within WORLD, the device not ready): nothing changes in that pass.
+	/// OPAQUE's end disarms it.
+	virtual BOOL STDMETHODCALLTYPE SetNormalMapFrame(BOOL armed) = 0;
 };

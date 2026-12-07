@@ -772,6 +772,7 @@ private:
 	void TestShadows(IRemasterD3D11Ext* ext);	///< W5/F5 chunk 2: SetShadowSettings / SetShadowFrame (ext.shadow.* lines)
 	void TestShadowsChunk4(IRemasterD3D11Ext* ext, const RemasterShadowSettings& on);	///< W5/F5 chunk 4: darkness, length, terrain, caster modes
 	void TestSoftParticles(IRemasterD3D11Ext* ext);	///< F6: SetSoftParticleSettings / SetSoftParticleFrame / SetSoftParticleClass (ext.soft.* lines)
+	void TestNormalMaps(IRemasterD3D11Ext* ext);	///< F7 chunk 2: SetNormalMapSettings / SetNormalMapFrame (ext.normalmap.* lines)
 
 	IDirect3DDevice8* m_dev;
 	IDirect3D8* m_d3d = nullptr;
@@ -1373,6 +1374,8 @@ void SelfTest::TestExtension()
 		TestShadows(ext);
 	if (ext->Version() >= 16)
 		TestSoftParticles(ext);
+	if (ext->Version() >= 18)
+		TestNormalMaps(ext);
 }
 
 // W2: draws one frame's World + Opaque into the back buffer and its automatic depth buffer: quad A at view-space depth zA
@@ -4662,6 +4665,361 @@ void SelfTest::TestSoftParticles(IRemasterD3D11Ext* ext)
 	ext->SetSoftParticleSettings(&offSettings);
 	if (!ok)
 		m_report.Fail("ext.soft", error);
+}
+
+// F7 chunk 2: one frame of World + Opaque with a lit, textured quad facing the camera (view space: x right, y up, the quad at
+// depth 1000 over x, y in -800..800, u = (x + 800) / 1600 or mirrored, v = (800 - y) / 1600), lit by a directional light from +x
+// and the front (and, with `pointLight`, a point light and a spot light in front of it). Stage 0 modulates the texture with
+// the diffuse colour; with `twoStages` stage 1 modulates by TFACTOR (white). The normal maps are armed in OPAQUE if `arm`.
+struct NmSceneOptions
+{
+	bool arm = true;
+	bool mirrorU = false;
+	bool pointLight = false;
+	bool twoStages = false;
+	BOOL armed = FALSE;	///< out: SetNormalMapFrame's answer
+};
+
+static bool DrawNmScene(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, IDirect3DTexture8* tex, NmSceneOptions& o, std::vector<DWORD>& pixels, UINT& w, UINT& h,
+	std::string& error)
+{
+	bool ok = false;
+	IDirect3DSurface8* bb = nullptr;
+	IDirect3DSurface8* ds = nullptr;
+	IDirect3DSurface8* image = nullptr;
+	do
+	{
+		if (FAILED(dev->GetBackBuffer(0, D3DBACKBUFFER_TYPE_MONO, &bb)) || FAILED(dev->GetDepthStencilSurface(&ds)) || !ds)
+		{
+			error = "no back buffer or automatic depth buffer";
+			break;
+		}
+		D3DSURFACE_DESC bd;
+		bb->GetDesc(&bd);
+		w = bd.Width;
+		h = bd.Height;
+		if (FAILED(dev->CreateImageSurface(bd.Width, bd.Height, bd.Format, &image)))
+		{
+			error = "CreateImageSurface failed";
+			break;
+		}
+		dev->SetRenderTarget(bb, ds);
+		const D3DVIEWPORT8 vp = { 0, 0, bd.Width, bd.Height, 0.0f, 1.0f };
+		dev->SetViewport(&vp);
+		D3DMATRIX identity = {};
+		identity._11 = identity._22 = identity._33 = identity._44 = 1.0f;
+		const float zn = 10.0f, zf = 4000.0f;
+		D3DMATRIX proj = {};
+		proj._11 = 1.0f;
+		proj._22 = 1.0f;
+		proj._33 = zf / (zf - zn);
+		proj._34 = 1.0f;
+		proj._43 = -zn * zf / (zf - zn);
+		dev->SetTransform(D3DTS_WORLD, &identity);
+		dev->SetTransform(D3DTS_VIEW, &identity);
+		dev->SetTransform(D3DTS_PROJECTION, &proj);
+		const DWORD rs[][2] =
+		{
+			{ D3DRS_LIGHTING, TRUE }, { D3DRS_ZENABLE, D3DZB_TRUE }, { D3DRS_ZWRITEENABLE, TRUE }, { D3DRS_ZFUNC, D3DCMP_LESSEQUAL },
+			{ D3DRS_ALPHABLENDENABLE, FALSE }, { D3DRS_ALPHATESTENABLE, FALSE }, { D3DRS_CULLMODE, D3DCULL_NONE }, { D3DRS_FOGENABLE, FALSE },
+			{ D3DRS_STENCILENABLE, FALSE }, { D3DRS_COLORWRITEENABLE, 0xF }, { D3DRS_ZBIAS, 0 }, { D3DRS_CLIPPLANEENABLE, 0 },
+			{ D3DRS_SPECULARENABLE, FALSE }, { D3DRS_POINTSPRITEENABLE, FALSE }, { D3DRS_BLENDOP, D3DBLENDOP_ADD }, { D3DRS_AMBIENT, 0xFF202020 },
+			{ D3DRS_COLORVERTEX, TRUE }, { D3DRS_DIFFUSEMATERIALSOURCE, D3DMCS_COLOR1 }, { D3DRS_AMBIENTMATERIALSOURCE, D3DMCS_MATERIAL },
+			{ D3DRS_NORMALIZENORMALS, TRUE }, { D3DRS_TEXTUREFACTOR, 0xFFFFFFFF }, { D3DRS_WRAP0, 0 },
+		};
+		for (const auto& s : rs)
+			dev->SetRenderState((D3DRENDERSTATETYPE)s[0], s[1]);
+		D3DMATERIAL8 m = {};
+		m.Diffuse.r = m.Diffuse.g = m.Diffuse.b = m.Diffuse.a = 1.0f;
+		m.Ambient.r = m.Ambient.g = m.Ambient.b = m.Ambient.a = 1.0f;
+		dev->SetMaterial(&m);
+		D3DLIGHT8 sun = {};
+		sun.Type = D3DLIGHT_DIRECTIONAL;
+		sun.Diffuse.r = sun.Diffuse.g = sun.Diffuse.b = sun.Diffuse.a = 1.0f;
+		sun.Direction.x = -0.70710678f;	// travels towards -x and +z (into the screen): lights the quad from +x and the front
+		sun.Direction.z = 0.70710678f;
+		dev->SetLight(0, &sun);
+		dev->LightEnable(0, TRUE);
+		D3DLIGHT8 point = {};
+		point.Type = D3DLIGHT_POINT;
+		point.Diffuse.r = point.Diffuse.g = 0.3f;
+		point.Diffuse.b = 0.2f;
+		point.Position.x = -300.0f;
+		point.Position.z = 700.0f;
+		point.Range = 2000.0f;
+		point.Attenuation0 = 1.0f;
+		point.Attenuation1 = 0.0005f;
+		dev->SetLight(1, &point);
+		D3DLIGHT8 spot = point;
+		spot.Type = D3DLIGHT_SPOT;
+		spot.Position.x = 300.0f;
+		spot.Direction.z = 1.0f;
+		spot.Theta = 0.6f;
+		spot.Phi = 1.2f;
+		spot.Falloff = 1.0f;
+		dev->SetLight(2, &spot);
+		dev->LightEnable(1, o.pointLight ? TRUE : FALSE);
+		dev->LightEnable(2, o.pointLight ? TRUE : FALSE);
+		dev->SetTexture(0, tex);
+		dev->SetTexture(1, nullptr);
+		dev->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_MODULATE);
+		dev->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
+		dev->SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_DIFFUSE);
+		dev->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
+		dev->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_DIFFUSE);
+		dev->SetTextureStageState(0, D3DTSS_TEXCOORDINDEX, 0);
+		dev->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
+		dev->SetTextureStageState(0, D3DTSS_MINFILTER, D3DTEXF_POINT);
+		dev->SetTextureStageState(0, D3DTSS_MAGFILTER, D3DTEXF_POINT);
+		dev->SetTextureStageState(0, D3DTSS_MIPFILTER, D3DTEXF_NONE);
+		dev->SetTextureStageState(0, D3DTSS_ADDRESSU, D3DTADDRESS_WRAP);
+		dev->SetTextureStageState(0, D3DTSS_ADDRESSV, D3DTADDRESS_WRAP);
+		dev->SetTextureStageState(1, D3DTSS_COLOROP, o.twoStages ? D3DTOP_MODULATE : D3DTOP_DISABLE);
+		dev->SetTextureStageState(1, D3DTSS_COLORARG1, D3DTA_CURRENT);
+		dev->SetTextureStageState(1, D3DTSS_COLORARG2, D3DTA_TFACTOR);
+		dev->SetTextureStageState(1, D3DTSS_ALPHAOP, o.twoStages ? D3DTOP_SELECTARG1 : D3DTOP_DISABLE);
+		dev->SetTextureStageState(1, D3DTSS_ALPHAARG1, D3DTA_CURRENT);
+		dev->SetPixelShader(0);
+		dev->SetVertexShader(D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_DIFFUSE | D3DFVF_TEX1);
+		dev->Clear(0, nullptr, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, 0xFF000000, 1.0f, 0);
+		struct V { float x, y, z, nx, ny, nz; DWORD c; float u, v; };
+		const float u0 = o.mirrorU ? 1.0f : 0.0f, u1 = o.mirrorU ? 0.0f : 1.0f;
+		const DWORD c = 0xFF909090;
+		const V quad[4] = { { -800.0f, 800.0f, 1000.0f, 0.0f, 0.0f, -1.0f, c, u0, 0.0f }, { 800.0f, 800.0f, 1000.0f, 0.0f, 0.0f, -1.0f, c, u1, 0.0f },
+			{ -800.0f, -800.0f, 1000.0f, 0.0f, 0.0f, -1.0f, c, u0, 1.0f }, { 800.0f, -800.0f, 1000.0f, 0.0f, 0.0f, -1.0f, c, u1, 1.0f } };
+		dev->BeginScene();
+		ext->MarkPass(REMASTER_PASS_WORLD, TRUE);
+		ext->MarkPass(REMASTER_PASS_OPAQUE, TRUE);
+		o.armed = o.arm ? ext->SetNormalMapFrame(TRUE) : FALSE;
+		HRESULT hr = dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, quad, sizeof(V));
+		ext->MarkPass(REMASTER_PASS_OPAQUE, FALSE);
+		ext->MarkPass(REMASTER_PASS_WORLD, FALSE);
+		dev->EndScene();
+		dev->SetTransform(D3DTS_PROJECTION, &identity);
+		dev->SetRenderState(D3DRS_LIGHTING, FALSE);
+		dev->SetRenderState(D3DRS_AMBIENT, 0);
+		dev->SetRenderState(D3DRS_NORMALIZENORMALS, FALSE);
+		for (DWORD l = 0; l < 3; ++l)
+			dev->LightEnable(l, FALSE);
+		dev->SetTexture(0, nullptr);
+		dev->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
+		dev->SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_CURRENT);
+		dev->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE);
+		dev->SetTextureStageState(1, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
+		if (FAILED(hr))
+		{
+			error = "DrawPrimitiveUP failed";
+			break;
+		}
+		if (FAILED(dev->CopyRects(bb, nullptr, 0, image, nullptr)) || !ReadImage(image, bd.Width, bd.Height, pixels))
+		{
+			error = "reading the back buffer failed";
+			break;
+		}
+		ok = true;
+	} while (false);
+	SafeRelease(image);
+	SafeRelease(bb);
+	SafeRelease(ds);
+	return ok;
+}
+
+static size_t NmDiffering(const std::vector<DWORD>& a, const std::vector<DWORD>& b)
+{
+	if (a.size() != b.size())
+		return (size_t)-1;
+	size_t n = 0;
+	for (size_t i = 0; i < a.size(); ++i)
+		n += (a[i] & 0xFFFFFF) != (b[i] & 0xFFFFFF) ? 1 : 0;
+	return n;
+}
+
+void SelfTest::TestNormalMaps(IRemasterD3D11Ext* ext)
+{
+	char buf[1024];
+	RemasterNormalMapSettings on = {};
+	on.size = sizeof(on);
+	on.enabled = 1;
+	on.source = REMASTER_NM_SOURCE_FLAT;
+	on.strength = 1.0f;
+	on.derivedScale = 8.0f;
+	RemasterNormalMapSettings offSettings = on;
+	offSettings.enabled = 0;
+	{
+		int accepted = 0;
+		RemasterNormalMapSettings bad = on;
+		bad.size -= 4;
+		accepted += ext->SetNormalMapSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.enabled = 2;
+		accepted += ext->SetNormalMapSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.source = REMASTER_NM_SOURCE_COUNT;
+		accepted += ext->SetNormalMapSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.strength = 5.0f;
+		accepted += ext->SetNormalMapSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.strength = std::numeric_limits<float>::quiet_NaN();
+		accepted += ext->SetNormalMapSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.derivedScale = 100.0f;
+		accepted += ext->SetNormalMapSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.flipY = 2;
+		accepted += ext->SetNormalMapSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.reserved[3] = 1;
+		accepted += ext->SetNormalMapSettings(&bad) ? 1 : 0;
+		const BOOL frameOff = ext->SetNormalMapFrame(TRUE);	// off, and outside any pass
+		snprintf(buf, sizeof(buf), "%d of 8 bad settings accepted, a frame while off %s", accepted, frameOff ? "accepted" : "refused");
+		if (accepted || frameOff)
+			m_report.Fail("ext.normalmap.settings", buf);
+		else
+			m_report.Line("ext.normalmap.settings", buf);
+	}
+	// A 64 x 64 texture: white on the left half, vertical stripes of 4 texels (white / grey) on the right half (the derived source)
+	IDirect3DTexture8* tex = nullptr;
+	std::string error;
+	bool ok = SUCCEEDED(m_dev->CreateTexture(64, 64, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &tex)) && tex;
+	if (!ok)
+		error = "CreateTexture failed";
+	D3DLOCKED_RECT lr;
+	if (ok && SUCCEEDED(tex->LockRect(0, &lr, nullptr, 0)))
+	{
+		for (int y = 0; y < 64; ++y)
+		{
+			DWORD* row = (DWORD*)((BYTE*)lr.pBits + y * lr.Pitch);
+			for (int x = 0; x < 64; ++x)
+				row[x] = (x < 32 || ((x / 4) & 1) == 0) ? 0xFFFFFFFF : 0xFF808080;
+		}
+		tex->UnlockRect(0);
+	}
+	else if (ok)
+	{
+		ok = false;
+		error = "LockRect failed";
+	}
+	UINT w = 0, h = 0;
+	// Classic pictures (the settings off): one stage with the sun, two stages with the sun, point and spot lights; and mirrored
+	std::vector<DWORD> classic1, classic2, classicMirror;
+	NmSceneOptions c1, c2, cm;
+	c2.pointLight = true;
+	c2.twoStages = true;
+	cm.mirrorU = true;
+	if (ok)
+		ok = ext->SetNormalMapSettings(&offSettings) ? true : (error = "SetNormalMapSettings refused off", false);
+	if (ok)
+		ok = DrawNmScene(m_dev, ext, tex, c1, classic1, w, h, error) && DrawNmScene(m_dev, ext, tex, c2, classic2, w, h, error)
+			&& DrawNmScene(m_dev, ext, tex, cm, classicMirror, w, h, error);
+	if (ok && (c1.armed || c2.armed || cm.armed))
+	{
+		ok = false;
+		error = "a frame was armed with the settings off";
+	}
+	// ext.normalmap.unarmed: on (bumps), the pass not armed: the classic picture
+	if (ok)
+	{
+		RemasterNormalMapSettings bumps = on;
+		bumps.source = REMASTER_NM_SOURCE_BUMPS;
+		std::vector<DWORD> img;
+		NmSceneOptions o;
+		o.arm = false;
+		ok = ext->SetNormalMapSettings(&bumps) && DrawNmScene(m_dev, ext, tex, o, img, w, h, error);
+		const size_t diff = ok ? NmDiffering(img, classic1) : 0;
+		snprintf(buf, sizeof(buf), "%s (on, bumps, pass not armed: %zu px differ from the classic picture)", ok && diff == 0 ? "pass" : "FAIL", diff);
+		if (ok && diff == 0)
+			m_report.Line("ext.normalmap.unarmed", buf);
+		else
+			m_report.Fail("ext.normalmap.unarmed", buf);
+	}
+	// ext.normalmap.flat: the twins run with a flat normal: 0 px against the classic picture (one stage, the sun; two stages, the
+	// sun, a point and a spot light)
+	if (ok)
+	{
+		std::vector<DWORD> img1, img2;
+		NmSceneOptions o1, o2;
+		o2.pointLight = true;
+		o2.twoStages = true;
+		ok = ext->SetNormalMapSettings(&on) && DrawNmScene(m_dev, ext, tex, o1, img1, w, h, error) && DrawNmScene(m_dev, ext, tex, o2, img2, w, h, error);
+		const size_t d1 = ok ? NmDiffering(img1, classic1) : 0, d2 = ok ? NmDiffering(img2, classic2) : 0;
+		const bool pass = ok && o1.armed && o2.armed && d1 == 0 && d2 == 0;
+		snprintf(buf, sizeof(buf), "%s (flat source, armed %d %d: %zu px and %zu px (two stages, point and spot lights) differ from the classic pictures)",
+			pass ? "pass" : "FAIL", (int)o1.armed, (int)o2.armed, d1, d2);
+		if (pass)
+			m_report.Line("ext.normalmap.flat", buf);
+		else
+			m_report.Fail("ext.normalmap.flat", buf);
+	}
+	// ext.normalmap.orient: bumps (8 x 8 domes per texture), the sun from +x: the right side of each dome is brighter than the
+	// classic picture, the left side darker; the same with the texture coordinates mirrored (the frame's handedness)
+	if (ok)
+	{
+		RemasterNormalMapSettings bumps = on;
+		bumps.source = REMASTER_NM_SOURCE_BUMPS;
+		ok = ext->SetNormalMapSettings(&bumps) ? true : (error = "SetNormalMapSettings refused bumps", false);
+		bool pass = ok;
+		std::string detail;
+		for (int k = 0; ok && k < 2; ++k)
+		{
+			NmSceneOptions o;
+			o.mirrorU = k == 1;
+			std::vector<DWORD> img;
+			ok = DrawNmScene(m_dev, ext, tex, o, img, w, h, error);
+			if (!ok)
+				break;
+			const std::vector<DWORD>& ref = k == 0 ? classic1 : classicMirror;
+			// Dome 2 (counted from the left, on the white half) of row 4: centre x = -800 + 1600 * 2.5 / 8 = -300, y = 800 - 1600 * 4.5 / 8 = -100
+			// (view depth 1000, so ndc = world / 1000); the probes 0.25 of a dome (50 units) left and right of the centre
+			const int py = (int)((1.0 - (-0.1)) * 0.5 * h);
+			const int pl = (int)((-0.35 + 1.0) * 0.5 * w), pr = (int)((-0.25 + 1.0) * 0.5 * w);
+			const int gl = (int)(img[(size_t)py * w + pl] >> 8 & 0xFF), gr = (int)(img[(size_t)py * w + pr] >> 8 & 0xFF);
+			const int cl = (int)(ref[(size_t)py * w + pl] >> 8 & 0xFF), cr = (int)(ref[(size_t)py * w + pr] >> 8 & 0xFF);
+			const bool good = o.armed && gr > cr + 4 && gl < cl - 4;
+			pass = pass && good;
+			char part[160];
+			snprintf(part, sizeof(part), "%s%s: left %d (classic %d), right %d (classic %d)", k ? "; " : "", k ? "mirrored" : "plain", gl, cl, gr, cr);
+			detail += part;
+		}
+		pass = pass && ok;
+		snprintf(buf, sizeof(buf), "%s (bumps, sun from +x, green: %s)", pass ? "pass" : "FAIL", detail.c_str());
+		if (pass)
+			m_report.Line("ext.normalmap.orient", buf);
+		else
+			m_report.Fail("ext.normalmap.orient", buf);
+	}
+	// ext.normalmap.derived: the luminance as a height: the plain white half is unchanged, the striped half gains relief
+	if (ok)
+	{
+		RemasterNormalMapSettings derived = on;
+		derived.source = REMASTER_NM_SOURCE_DERIVED;
+		std::vector<DWORD> img;
+		NmSceneOptions o;
+		ok = ext->SetNormalMapSettings(&derived) && DrawNmScene(m_dev, ext, tex, o, img, w, h, error);
+		size_t left = 0, right = 0;
+		for (UINT y = h / 8; ok && y < h * 7 / 8; ++y)
+			for (UINT x = w / 8; x < w * 7 / 8; ++x)
+			{
+				const size_t i = (size_t)y * w + x;
+				if ((img[i] & 0xFFFFFF) == (classic1[i] & 0xFFFFFF))
+					continue;
+				// the quad's x = 0 (u = 0.5) is the screen's centre; one texel's slack around it
+				if (x + w / 64 < w / 2)
+					++left;
+				else if (x > w / 2 + w / 64)
+					++right;
+			}
+		const bool pass = ok && o.armed && left == 0 && right > 0;
+		snprintf(buf, sizeof(buf), "%s (derived: %zu px differ on the plain half, %zu px on the striped half)", pass ? "pass" : "FAIL", left, right);
+		if (pass)
+			m_report.Line("ext.normalmap.derived", buf);
+		else
+			m_report.Fail("ext.normalmap.derived", buf);
+	}
+	ext->SetNormalMapSettings(&offSettings);
+	SafeRelease(tex);
+	if (!ok)
+		m_report.Fail("ext.normalmap", error);
 }
 
 void SelfTest::TestBloom(IRemasterD3D11Ext* ext)

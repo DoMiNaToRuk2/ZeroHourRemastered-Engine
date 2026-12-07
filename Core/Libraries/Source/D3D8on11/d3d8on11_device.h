@@ -229,6 +229,9 @@ public:
 	BOOL STDMETHODCALLTYPE SetSoftParticleSettings(const RemasterSoftParticleSettings* settings) override;
 	BOOL STDMETHODCALLTYPE SetSoftParticleFrame(BOOL armed) override;
 	BOOL STDMETHODCALLTYPE SetSoftParticleClass(UINT cls) override;
+	// F7 chunk 2: IRemasterD3D11Ext version 18, normal maps on units and buildings (d3d8on11_normalmap.cpp)
+	BOOL STDMETHODCALLTYPE SetNormalMapSettings(const RemasterNormalMapSettings* settings) override;
+	BOOL STDMETHODCALLTYPE SetNormalMapFrame(BOOL armed) override;
 	// SelfTestAccess (W2)
 	bool ReadSceneDepth(std::vector<float>& linear, UINT& width, UINT& height, std::string& error) override;
 	// SelfTestAccess (W3c, G53; d3d8on11_pixelhistory.cpp)
@@ -1208,6 +1211,27 @@ private:
 	void SoftAtMarker(RemasterPass pass, BOOL begin);	///< MarkPass: PARTICLES' end disarms; WORLD's end draws the depth debug view
 	void ReleaseSoft();	///< size-dependent and device objects (ReleaseSizeDependent)
 	void LogSoftSummary();	///< device release
+	// F7 chunk 2 (normal maps on units and buildings, docs\plans\F7-normalmaps.md; after the last member above, G56)
+	// (d3d8on11_normalmap.cpp). Nothing here runs unless SetNormalMapSettings turned it on and SetNormalMapFrame armed an OPAQUE pass.
+	RemasterNormalMapSettings m_nmSettings = {};	///< enabled 0 = off (the default)
+	bool m_nmArmed = false;	///< SetNormalMapFrame accepted this OPAQUE pass (until it ends)
+	bool m_nmFailed = false;	///< an object could not be created (logged once); retried after the next Reset
+	ID3D11VertexShader* m_nmVS = nullptr;	///< vs_main_nm
+	ID3D11PixelShader* m_nmPS = nullptr;	///< ps_main_nm (8 stages), ps_main_nm1, ps_main_nm2
+	ID3D11PixelShader* m_nmPS1 = nullptr;
+	ID3D11PixelShader* m_nmPS2 = nullptr;
+	ID3D11Buffer* m_nmConstants = nullptr;	///< b9 of the pixel twins
+	float m_nmUploaded[8] = {};	///< what m_nmConstants holds (uploaded only when it changes)
+	bool m_nmUploadedValid = false;
+	unsigned long long m_nmFrames = 0, m_nmFramesRefused = 0, m_nmDraws = 0, m_nmPrimitives = 0;	///< summary line
+	unsigned long long m_nmRefused[8] = {};	///< OPAQUE draws not normal-mapped, by reason (NmRefusal)
+	bool NmEnsureObjects();	///< false (logged once) when an object cannot be created
+	/// PrepareDraw: true if this draw gets the normal-mapped twin (refusals counted by reason)
+	bool NmDrawWanted(D3DPRIMITIVETYPE type, DWORD fvf, bool legacy, bool geometryShader);
+	void NmBind();	///< PrepareDraw: b8 (the vertex constants) and b9 for a twin draw
+	void NmAtMarker(RemasterPass pass, BOOL begin);	///< MarkPass: OPAQUE's end disarms
+	void ReleaseNormalMaps();	///< device objects (ReleaseSizeDependent)
+	void LogNormalMapSummary();	///< device release
 };
 
 } // namespace d3d8on11

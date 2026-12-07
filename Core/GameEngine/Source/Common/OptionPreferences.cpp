@@ -1270,6 +1270,19 @@ Real OptionPreferences::getRemasterSoftParticlesFade()
 	return remasterRealKey(*this, "RemasterSoftParticlesFade", 0.5f, 0.05f, 4.0f);
 }
 
+// 0 Hour Remastered (F7 chunk 2): RemasterNormalMaps = Off (default) / On: with the native renderer, units and buildings are lit per
+// pixel with normal maps derived from their own textures (bricks, panels, rivets catch the light). Anything else is Off.
+Int OptionPreferences::getRemasterNormalMaps()
+{
+	return remasterOnOffKey(*this, "RemasterNormalMaps");
+}
+
+// 0 Hour Remastered (F7 chunk 2): RemasterNormalMapStrength = 0..2 (default 1): scales the normal maps' slope.
+Real OptionPreferences::getRemasterNormalMapStrength()
+{
+	return remasterRealKey(*this, "RemasterNormalMapStrength", 1.0f, 0.0f, 2.0f);
+}
+
 // 0 Hour Remastered (F6): RemasterSoftParticlesStreaks = Off / On (default): missile and jet trails soften too. Only Off turns it off.
 Int OptionPreferences::getRemasterSoftParticlesStreaks()
 {

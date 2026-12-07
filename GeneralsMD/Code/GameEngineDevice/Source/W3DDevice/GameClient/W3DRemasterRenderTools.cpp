@@ -473,12 +473,16 @@ static void W3DRemaster_ApplyRendererTestAids()
 			view = REMASTER_DEBUG_VIEW_SOFT_DEPTH;	// F6
 		else if (name.compareNoCase("softfade") == 0)
 			view = REMASTER_DEBUG_VIEW_SOFT_FADE;	// F6
+		else if (name.compareNoCase("normals") == 0)
+			view = REMASTER_DEBUG_VIEW_NORMALS;	// F7 chunk 2
+		else if (name.compareNoCase("nmcoverage") == 0)
+			view = REMASTER_DEBUG_VIEW_NM_COVERAGE;	// F7 chunk 2
 		else if (name.compareNoCase("off") != 0 && name.compareNoCase("none") != 0)
-			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterDebugView '%s' (known: depth, hdr, bloom, bloomsource, shadow, softdepth, softfade); off", name.str());
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterDebugView '%s' (known: depth, hdr, bloom, bloomsource, shadow, softdepth, softfade, normals, nmcoverage); off", name.str());
 	}
 	if (view == REMASTER_DEBUG_VIEW_OFF && !sceneDepth)
 		return;
-	const UINT needed = view >= REMASTER_DEBUG_VIEW_SOFT_DEPTH ? 16 : view == REMASTER_DEBUG_VIEW_SHADOW ? 13 : view >= REMASTER_DEBUG_VIEW_BLOOM ? 10 : view == REMASTER_DEBUG_VIEW_HDR ? 3 : 2;
+	const UINT needed = view >= REMASTER_DEBUG_VIEW_NORMALS ? 18 : view >= REMASTER_DEBUG_VIEW_SOFT_DEPTH ? 16 : view == REMASTER_DEBUG_VIEW_SHADOW ? 13 : view >= REMASTER_DEBUG_VIEW_BLOOM ? 10 : view == REMASTER_DEBUG_VIEW_HDR ? 3 : 2;
 	if (!s_rendererExt || s_rendererExt->Version() < needed)
 	{
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: %s%s%s needs the native renderer's extension (version %u); off",
@@ -1583,6 +1587,83 @@ static void W3DRemaster_ApplySoftParticles()
 }
 #endif
 
+#if RTS_REMASTER_D3D11
+// F7 chunk 2 (normal maps on units and buildings, docs\plans\F7-normalmaps.md): RemasterNormalMaps = Off (default) | On /
+// -remasterNormalMaps on|off, RemasterNormalMapStrength (0..2, default 1). The game arms each scene's OPAQUE pass; the native renderer
+// draws the lit, textured, opaque mesh draws there with a twin of its shaders that lights them per pixel with a normal derived from
+// their own texture (its luminance as a height field: nothing is loaded). Testing aids: -remasterNormalMapTest flat|bumps|derived,
+// -remasterNormalMapScale, -remasterNormalMapFlipY. The shell map behind the menus stays classic. Needs the extension version 18.
+static bool s_nmOn = false;	///< the renderer accepted the normal map settings
+
+static void W3DRemaster_ApplyNormalMaps()
+{
+	s_nmOn = false;
+	bool enabled = TheGlobalData->m_remasterNormalMaps == 1;
+	const char* source = "RemasterNormalMaps";
+	const AsciiString& name = TheGlobalData->m_remasterNormalMapsSwitch;
+	if (!name.isEmpty())
+	{
+		source = "-remasterNormalMaps";
+		if (name.compareNoCase("on") == 0 || name.compareNoCase("yes") == 0)
+			enabled = true;
+		else if (name.compareNoCase("off") == 0 || name.compareNoCase("no") == 0)
+			enabled = false;
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterNormalMaps '%s' (known: on, off); ignored", name.str());
+	}
+	if (!enabled)
+		return;
+	if (!s_rendererExt || s_rendererExt->Version() < 18u)
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterNormalMaps (%s) needs the native renderer's extension (version 18); off", source);
+		return;
+	}
+	Real strength = TheGlobalData->m_remasterNormalMapStrengthKey;
+	if (!(strength >= 0.0f && strength <= 2.0f))
+		strength = 1.0f;
+	if (!TheGlobalData->m_remasterNormalMapStrength.isEmpty() && !W3DRemaster_ParseReal(TheGlobalData->m_remasterNormalMapStrength, 0.0f, 2.0f, false, strength))
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterNormalMapStrength '%s' is out of range (0..2); ignored", TheGlobalData->m_remasterNormalMapStrength.str());
+	RemasterNormalMapSettings settings = {};
+	settings.size = sizeof(settings);
+	settings.enabled = 1;
+	settings.source = REMASTER_NM_SOURCE_DERIVED;
+	settings.strength = (float)strength;
+	settings.derivedScale = 8.0f;
+	settings.flipY = TheGlobalData->m_remasterNormalMapFlipY ? 1u : 0u;
+	const AsciiString& test = TheGlobalData->m_remasterNormalMapTest;
+	if (!test.isEmpty())
+	{
+		if (test.compareNoCase("flat") == 0)
+			settings.source = REMASTER_NM_SOURCE_FLAT;
+		else if (test.compareNoCase("bumps") == 0)
+			settings.source = REMASTER_NM_SOURCE_BUMPS;
+		else if (test.compareNoCase("derived") == 0)
+			settings.source = REMASTER_NM_SOURCE_DERIVED;
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterNormalMapTest '%s' (known: flat, bumps, derived); ignored", test.str());
+	}
+	const AsciiString& scale = TheGlobalData->m_remasterNormalMapScale;
+	if (!scale.isEmpty())
+	{
+		Real s = 0.0f;
+		if (W3DRemaster_ParseReal(scale, 0.0f, 64.0f, false, s))
+			settings.derivedScale = (float)s;
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterNormalMapScale '%s' is out of range (0..64); ignored", scale.str());
+	}
+	if (!s_rendererExt->SetNormalMapSettings(&settings))
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: the normal map settings were refused; off");
+		return;
+	}
+	s_nmOn = true;
+	static const char* const sources[3] = { "flat (testing aid: the classic picture through the new shaders)", "derived from each texture", "bumps (testing aid)" };
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: normal maps (%s): %s, strength %g, height scale %g%s; lit, textured, opaque models only (terrain, "
+		"water, effects and the UI stay classic); the shell map behind the menus stays classic", source, sources[settings.source], (double)strength,
+		(double)settings.derivedScale, settings.flipY ? ", green flipped (testing aid)" : "");
+}
+#endif
+
 /// W5/F5 chunk 5 gates: the Options menu's 3D Shadows box (m_useShadowVolumes, read only: game logic reads it too) still turns the
 /// shadows off; Generals Online's short quality reduction while the frame rate is low (GameLODManager) does not, since the shadow
 /// map costs little and the shadows would blink off and on in a battle.
@@ -1766,6 +1847,7 @@ static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
 		s_shadowCasterMode = 0;
 		s_shadowBatchMode = 0;
 		s_softOn = false;	// F6
+		s_nmOn = false;	// F7 chunk 2
 		s_softClassSent = 0;
 		DX8Wrapper_SoftParticleClassHook = nullptr;
 		DX8Wrapper_SoftParticleClass = 0;
@@ -1788,6 +1870,7 @@ static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
 	W3DRemaster_ApplyPostAA();
 	W3DRemaster_ApplyShadows();	// W5/F5 chunk 2
 	W3DRemaster_ApplySoftParticles();	// F6
+	W3DRemaster_ApplyNormalMaps();	// F7 chunk 2
 	if (s_renderScaleOn || s_f3On)
 		DX8Wrapper_WorldSceneDoneHook = W3DRemaster_WorldSceneDone;	// W4 / F3: the scaled or tone-mapped world ends where the view's 3D scene is complete
 #else
@@ -1809,6 +1892,8 @@ static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterShadows needs the native renderer's extension (version 14); off");
 	if (created && (TheGlobalData->m_remasterSoftParticles != 0 || TheGlobalData->m_remasterSoftParticlesSwitch.compareNoCase("on") == 0))
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterSoftParticles needs the native renderer's extension (version 16); off");
+	if (created && (TheGlobalData->m_remasterNormalMaps != 0 || TheGlobalData->m_remasterNormalMapsSwitch.compareNoCase("on") == 0))
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterNormalMaps needs the native renderer's extension (version 18); off");
 #endif
 }
 
@@ -1826,6 +1911,9 @@ void W3DRemaster_MarkPass(W3DRemasterPass pass, bool begin)
 		// F6: each scene's PARTICLES pass is armed for the soft particles (not behind the menus: the shell map stays classic)
 		if (s_softOn && begin && pass == W3DREMASTER_PASS_PARTICLES && !(TheShell != nullptr && TheShell->isShellActive()))
 			s_rendererExt->SetSoftParticleFrame(TRUE);
+		// F7 chunk 2: each scene's OPAQUE pass is armed for the normal maps (not behind the menus: the shell map stays classic)
+		if (s_nmOn && begin && pass == W3DREMASTER_PASS_OPAQUE && !(TheShell != nullptr && TheShell->isShellActive()))
+			s_rendererExt->SetNormalMapFrame(TRUE);
 	}
 #else
 	(void)pass;
@@ -1870,10 +1958,14 @@ int W3DRemaster_SetDebugViewByName(const char* name)
 			view = REMASTER_DEBUG_VIEW_SOFT_DEPTH;	// F6
 		else if (stricmp(name, "softfade") == 0)
 			view = REMASTER_DEBUG_VIEW_SOFT_FADE;	// F6
+		else if (stricmp(name, "normals") == 0)
+			view = REMASTER_DEBUG_VIEW_NORMALS;	// F7 chunk 2
+		else if (stricmp(name, "nmcoverage") == 0)
+			view = REMASTER_DEBUG_VIEW_NM_COVERAGE;	// F7 chunk 2
 		else
 			return 0;
 	}
-	const UINT needed = view >= REMASTER_DEBUG_VIEW_SOFT_DEPTH ? 16 : view == REMASTER_DEBUG_VIEW_SHADOW ? 13 : view >= REMASTER_DEBUG_VIEW_BLOOM ? 10 : view == REMASTER_DEBUG_VIEW_HDR ? 3 : 2;
+	const UINT needed = view >= REMASTER_DEBUG_VIEW_NORMALS ? 18 : view >= REMASTER_DEBUG_VIEW_SOFT_DEPTH ? 16 : view == REMASTER_DEBUG_VIEW_SHADOW ? 13 : view >= REMASTER_DEBUG_VIEW_BLOOM ? 10 : view == REMASTER_DEBUG_VIEW_HDR ? 3 : 2;
 	if (!s_rendererExt || s_rendererExt->Version() < needed)
 		return -1;
 	s_rendererExt->SetDebugView(view);

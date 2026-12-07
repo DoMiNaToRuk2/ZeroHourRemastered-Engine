@@ -722,6 +722,14 @@ public:
 	AsciiString m_remasterSoftParticlesCurve;	///< -remasterSoftParticlesCurve <linear|smooth|contrast>: testing aid (F6), the fade's shape (empty = smooth)
 	AsciiString m_remasterSoftParticlesDepth;	///< -remasterSoftParticlesDepth <minmax|closest|farthest>: testing aid (F6), the MSAA depth rule (empty = minmax)
 	AsciiString m_remasterSoftParticlesRange;	///< -remasterSoftParticlesRange <min,max>: testing aid (F6), the shortest and longest fade lengths in world units (empty = 1,40)
+	// F7 chunk 2 (normal maps on units and buildings; after the last remaster member, G56)
+	Int m_remasterNormalMaps;	///< Options.ini RemasterNormalMaps = Off (default) / On (0 / 1): the native renderer lights units and buildings per pixel with normal maps derived from their own textures, the 3D world only (F7; needs the native renderer's extension version 18)
+	AsciiString m_remasterNormalMapsSwitch;	///< -remasterNormalMaps <on|off>: overrides RemasterNormalMaps
+	Real m_remasterNormalMapStrengthKey;	///< Options.ini RemasterNormalMapStrength = 0..2 (default 1): scales the normal maps' slope
+	AsciiString m_remasterNormalMapStrength;	///< -remasterNormalMapStrength <0..2>: overrides RemasterNormalMapStrength
+	AsciiString m_remasterNormalMapTest;	///< -remasterNormalMapTest <flat|bumps|derived>: testing aid (F7), where the normal comes from (empty = derived)
+	AsciiString m_remasterNormalMapScale;	///< -remasterNormalMapScale <0..64>: testing aid (F7), the derived normals' height scale (empty = 8)
+	Bool m_remasterNormalMapFlipY;	///< -remasterNormalMapFlipY: testing aid (F7), the green convention flipped
 
 	// the trailing '\' is included!
   const AsciiString &getPath_UserData() const { return m_userDataDir; }
