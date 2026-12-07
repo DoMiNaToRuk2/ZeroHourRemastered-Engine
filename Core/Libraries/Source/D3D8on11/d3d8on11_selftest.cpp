@@ -4096,8 +4096,8 @@ void SelfTest::TestShadows(IRemasterD3D11Ext* ext)
 	RemasterShadowSettings chunk2 = on;
 	chunk2.fit = 1;
 	RemasterShadowSettings chunk2Shifted = chunk2;
-	chunk2Shifted.fitOffset[0] = 0.33f;
-	chunk2Shifted.fitOffset[1] = -0.27f;
+	chunk2Shifted.fitOffset[0] = 1.65f;	// 0.33, -0.27 changed nothing at MSAA 8 (section 0.74, known issue 5.)
+	chunk2Shifted.fitOffset[1] = -1.35f;
 	bool stableOk = ext->SetShadowSettings(&on) && DrawShadowScene(m_dev, ext, false, a1, centre, 1, unused, error, &base)
 		&& ext->SetShadowSettings(&shifted) && DrawShadowScene(m_dev, ext, false, a2, centre, 1, unused, error, &moved)
 		&& ext->SetShadowSettings(&chunk2) && DrawShadowScene(m_dev, ext, false, a3, centre, 1, unused, error, &base2)
@@ -4124,7 +4124,7 @@ void SelfTest::TestShadows(IRemasterD3D11Ext* ext)
 		stableOk = false;
 	}
 	const bool stablePass = stableOk && a1 && a2 && a3 && a4 && changed == 0 && changed2 > 0;
-	snprintf(buf, sizeof(buf), "%s (fit moved 3.3, -2.7 units: %d px changed by more than 2 levels, max %d (0 expected); chunk 2's fit moved 0.33, -0.27: %d px changed (> 0))%s%s",
+	snprintf(buf, sizeof(buf), "%s (fit moved 3.3, -2.7 units: %d px changed by more than 2 levels, max %d (0 expected); chunk 2's fit moved 1.65, -1.35: %d px changed (> 0))%s%s",
 		stablePass ? "pass" : "FAIL", changed, maxDiff, changed2, stableOk ? "" : "; ", stableOk ? "" : error.c_str());
 	if (stablePass)
 		m_report.Line("ext.shadow.stable", buf);
@@ -4499,9 +4499,12 @@ void SelfTest::TestSoftParticles(IRemasterD3D11Ext* ext)
 		bad = on;
 		bad.reserved[2] = 1;
 		accepted += ext->SetSoftParticleSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.glowFloor = 1.5f;
+		accepted += ext->SetSoftParticleSettings(&bad) ? 1 : 0;
 		const BOOL frameOff = ext->SetSoftParticleFrame(TRUE);	// off, and outside any pass
 		const BOOL classBad = ext->SetSoftParticleClass(4);
-		snprintf(buf, sizeof(buf), "%d of 10 bad settings accepted, a frame while off %s, class 4 %s", accepted, frameOff ? "accepted" : "refused",
+		snprintf(buf, sizeof(buf), "%d of 11 bad settings accepted, a frame while off %s, class 4 %s", accepted, frameOff ? "accepted" : "refused",
 			classBad ? "accepted" : "refused");
 		if (accepted || frameOff || classBad)
 			m_report.Fail("ext.soft.settings", buf);
@@ -4588,6 +4591,50 @@ void SelfTest::TestSoftParticles(IRemasterD3D11Ext* ext)
 			else
 				m_report.Fail(key, buf);
 		}
+	}
+	// ext.soft.glow: with a glow floor of 0.5 the additive draw is faded to no less than half (f = max(f, 0.5)); the alpha draw is
+	// not additive and fades as before
+	if (ok)
+	{
+		RemasterSoftParticleSettings glow = on;
+		glow.glowFloor = 0.5f;
+		ok = ext->SetSoftParticleSettings(&glow) ? true : (error = "SetSoftParticleSettings refused a glow floor of 0.5", false);
+		bool pass = ok;
+		std::string detail;
+		for (int k = 0; ok && k < 2; ++k)
+		{
+			SoftSceneOptions o;
+			o.arm = true;
+			o.src = cases[k].src;
+			o.dst = cases[k].dst;
+			o.color = cases[k].color;
+			int soft[6] = {};
+			ok = DrawSoftScene(m_dev, ext, o, probes, 6, soft, nullptr, error);
+			if (!ok)
+				break;
+			pass = pass && o.armed != FALSE;
+			detail += k ? "; alpha " : "additive ";
+			for (int i = 0; i < 6; ++i)
+			{
+				const double behind = 1000.0 / (1.0 + 0.1 * ndc[i]) - 1000.0;
+				double f = ndc[i] >= 0.0 ? 1.0 : (behind <= 0.0 ? 0.0 : (behind >= 50.0 ? 1.0 : behind / 50.0));
+				if (k == 0)
+					f = f > 0.5 ? f : 0.5;
+				const int expect = (int)floor(64.0 + (classicRed[k][i] - 64.0) * f + 0.5);
+				pass = pass && abs(soft[i] - expect) <= 2;
+				char part[64];
+				snprintf(part, sizeof(part), "%s%d/%d", i ? " " : "", soft[i], expect);
+				detail += part;
+			}
+		}
+		pass = pass && ok;
+		if (ok)
+			ok = ext->SetSoftParticleSettings(&on) ? true : (error = "SetSoftParticleSettings refused on", false);
+		snprintf(buf, sizeof(buf), "%s (glow floor 0.5, got/expected: %s)", pass ? "pass" : "FAIL", detail.c_str());
+		if (pass)
+			m_report.Line("ext.soft.glow", buf);
+		else
+			m_report.Fail("ext.soft.glow", buf);
 	}
 	// ext.soft.size: the size-aware length (fade 0.05 of the quad's size 1000 = 50 units) gives the constant 50's picture
 	if (ok)

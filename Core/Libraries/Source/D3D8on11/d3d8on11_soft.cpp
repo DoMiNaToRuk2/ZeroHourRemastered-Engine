@@ -124,12 +124,13 @@ BOOL NativeDevice8::SetSoftParticleSettings(const RemasterSoftParticleSettings* 
 	const bool ok = s.enabled <= 2u && InRange(s.fade, 0.05f, 4.0f) && InRange(s.minDistance, 0.1f, 100.0f) && InRange(s.maxDistance, s.minDistance, 400.0f)
 		&& (s.constDistance == 0.0f || InRange(s.constDistance, 0.1f, 400.0f)) && InRange(s.streakDistance, 0.1f, 400.0f)
 		&& s.curve < (UINT)REMASTER_SOFT_CURVE_COUNT && s.depthRule < (UINT)REMASTER_SOFT_DEPTH_RULE_COUNT
-		&& (s.classes & ~((1u << REMASTER_SOFT_BILLBOARD) | (1u << REMASTER_SOFT_STREAK) | (1u << REMASTER_SOFT_VOLUME))) == 0 && reservedZero;
+		&& (s.classes & ~((1u << REMASTER_SOFT_BILLBOARD) | (1u << REMASTER_SOFT_STREAK) | (1u << REMASTER_SOFT_VOLUME))) == 0 && InRange(s.glowFloor, 0.0f, 1.0f)
+		&& reservedZero;
 	if (!ok)
 	{
 		LogOnce("soft.settings.invalid", "SetSoftParticleSettings: refused (enabled %u, fade %g, distance %g..%g, constant %g, streaks %g, curve %u, depth rule %u, "
-			"classes 0x%X); the settings are unchanged", s.enabled, (double)s.fade, (double)s.minDistance, (double)s.maxDistance, (double)s.constDistance,
-			(double)s.streakDistance, s.curve, s.depthRule, s.classes);
+			"classes 0x%X, glow floor %g); the settings are unchanged", s.enabled, (double)s.fade, (double)s.minDistance, (double)s.maxDistance,
+			(double)s.constDistance, (double)s.streakDistance, s.curve, s.depthRule, s.classes, (double)s.glowFloor);
 		return FALSE;
 	}
 	if (memcmp(&s, &m_softSettings, sizeof(s)) != 0)
@@ -306,7 +307,7 @@ void NativeDevice8::SoftBind(UINT kind)
 	c[3] = m_softSettings.constDistance;
 	c[4] = m_softViewScale;
 	c[5] = m_softSettings.streakDistance;
-	c[6] = 0.0f;
+	c[6] = m_softSettings.glowFloor;
 	c[7] = 0.0f;
 	const UINT mode[4] = { kind, m_softSettings.curve, m_softSettings.depthRule,
 		m_softClass | (m_debugView == REMASTER_DEBUG_VIEW_SOFT_FADE ? 0x100u : 0u) };

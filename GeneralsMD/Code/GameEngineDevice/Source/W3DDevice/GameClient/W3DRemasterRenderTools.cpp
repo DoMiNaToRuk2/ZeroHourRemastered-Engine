@@ -1518,6 +1518,7 @@ static void W3DRemaster_ApplySoftParticles()
 	settings.curve = REMASTER_SOFT_CURVE_SMOOTH;
 	settings.depthRule = REMASTER_SOFT_DEPTH_MINMAX;
 	settings.classes = (1u << REMASTER_SOFT_BILLBOARD) | (1u << REMASTER_SOFT_VOLUME) | (streaks ? (1u << REMASTER_SOFT_STREAK) : 0u);
+	settings.glowFloor = 0.5f;	// F6 tuning (user's choice): additive glows keep at least half their strength (a light on a building wall)
 	// Testing aids
 	const AsciiString& distance = TheGlobalData->m_remasterSoftParticlesDistance;
 	if (!distance.isEmpty())
@@ -1574,10 +1575,11 @@ static void W3DRemaster_ApplySoftParticles()
 	DX8Wrapper_SoftParticleClassHook = W3DRemaster_SoftParticleClassHook;
 	static const char* const curves[3] = { "linear", "smooth", "contrast" };
 	static const char* const rules[3] = { "min/max", "closest (testing aid)", "farthest (testing aid)" };
-	NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: soft particles (%s)%s: fade %g of each particle's size (%g..%g units)%s, streaks %s, curve %s, MSAA depth %s; "
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: soft particles (%s)%s: fade %g of each particle's size (%g..%g units)%s, streaks %s, curve %s, MSAA depth %s, glows at least %g; "
 		"ground-aligned and alpha-tested particles, snow and heat haze stay classic; the shell map behind the menus stays classic", source,
 		enabled == 2 ? " resolveonly (testing aid: nothing is softened)" : "", (double)fade, (double)settings.minDistance, (double)settings.maxDistance,
-		settings.constDistance > 0.0f ? " (constant length, testing aid)" : "", streaks ? "soften" : "classic", curves[settings.curve], rules[settings.depthRule]);
+		settings.constDistance > 0.0f ? " (constant length, testing aid)" : "", streaks ? "soften" : "classic", curves[settings.curve], rules[settings.depthRule],
+		(double)settings.glowFloor);
 }
 #endif
 

@@ -723,7 +723,7 @@ float4 FinishPixel(float4 current, PSInput input)
 cbuffer FFSoftConstants : register(b7)
 {
 	float4 g_softParams;	// x: fade (a fraction of the size), y: shortest length, z: longest length, w: constant length (0 = size-aware)
-	float4 g_softView;	// x: world units per pixel per unit of depth, 2 / sqrt(P11 P22 W H); y: the streaks' length
+	float4 g_softView;	// x: world units per pixel per unit of depth, 2 / sqrt(P11 P22 W H); y: the streaks' length; z: the glow floor
 	uint4 g_softMode;	// x: blend kind (1 scale rgba, 2 scale alpha, 3 scale alpha, 4 lerp to 1, 5 lerp to 0.5); y: curve; z: depth rule;
 	                 	// w: the draw's class (1 billboard, 2 streak, 3 volume), bit 8 the fade debug view
 };
@@ -760,9 +760,13 @@ float SoftFade(PSInput input)
 
 float4 SoftPixel(PSInput input, const uint maxStages)
 {
-	const float f = SoftFade(input);
-	float4 c = PixelMain(input, maxStages);
 	const uint kind = g_softMode.x;
+	// Additive draws (glows, fire, sparks) keep at least the glow floor, so a glow sprite placed on or inside a model is not
+	// faded away (0 = no floor: the same as without it).
+	float f = SoftFade(input);
+	if (kind == 1u || kind == 3u)
+		f = max(f, g_softView.z);
+	float4 c = PixelMain(input, maxStages);
 	if ((g_softMode.w & 0x100u) != 0u)
 	{
 		// Debug view softfade: red where the particle is faded away, green where it is at full strength.

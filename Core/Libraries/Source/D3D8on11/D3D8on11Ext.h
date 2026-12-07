@@ -432,7 +432,9 @@ struct RemasterSoftParticleSettings
 	UINT curve;	///< RemasterSoftParticleCurve
 	UINT depthRule;	///< RemasterSoftParticleDepthRule
 	UINT classes;	///< bit (1 << class) for each class that is softened (0 = none)
-	UINT reserved[4];	///< zero
+	float glowFloor;	///< 0..1: the least strength an additive draw (additive, screen, additive alpha: glows, fire, sparks) is faded to,
+	                	///< f = max(f, glowFloor), so a glow sprite placed on or inside a model keeps at least that much (0 = no floor)
+	UINT reserved[3];	///< zero
 };
 
 class IRemasterD3D11Ext
