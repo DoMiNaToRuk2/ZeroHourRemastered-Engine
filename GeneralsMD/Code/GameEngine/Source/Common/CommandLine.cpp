@@ -1868,6 +1868,34 @@ Int parseRemasterCaptureList(char *args[], int num)
 }
 
 //=============================================================================
+// 0 Hour Remastered (Phase 6, HD textures): -remasterHDTextures <on|off> overrides RemasterHDTextures;
+// -remasterHDTexturesDir <folder> (testing aid) mounts *.hdbig and *.big from that folder instead of GameData\RemasterHD.
+// Read by ArchiveFileSystem::loadMods, which runs after the engine-init command line is parsed.
+Int parseRemasterHDTextures(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterHDTexturesSwitch = args[1];
+	return 2;
+}
+
+Int parseRemasterHDTexturesDir(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterHDTexturesDir = args[1];
+	return 2;
+}
+
+// -remasterHDTerrainScale <1|2|4>: scale of the terrain tile atlas (docs\HD_TEXTURES.md section 10). Default: 2 when the
+// HD archives brought Art\Terrain files, else 1 (classic). Forcing 2 or 4 without HD terrain files upsamples the originals
+// (testing aid for the atlas code).
+Int parseRemasterHDTerrainScale(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterHDTerrainScale = atoi(args[1]);
+	return 2;
+}
+
+//=============================================================================
 // 0 Hour Remastered (F6, soft particles): -remasterSoftParticles <on|off|resolveonly> overrides RemasterSoftParticles;
 // -remasterSoftParticlesFade / -remasterSoftParticlesStreaks override their keys; -remasterSoftParticlesDistance, -Curve, -Depth
 // and -Range are testing aids. Client rendering only (W3DRemasterRenderTools.cpp).
@@ -2301,6 +2329,9 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterPauseSelect", parseRemasterPauseSelect },
 	{ "-remasterCaptureList", parseRemasterCaptureList },
 	{ "-remasterSoftParticles", parseRemasterSoftParticles },
+	{ "-remasterHDTextures", parseRemasterHDTextures },
+	{ "-remasterHDTexturesDir", parseRemasterHDTexturesDir },
+	{ "-remasterHDTerrainScale", parseRemasterHDTerrainScale },
 	{ "-remasterSoftParticlesFade", parseRemasterSoftParticlesFade },
 	{ "-remasterSoftParticlesStreaks", parseRemasterSoftParticlesStreaks },
 	{ "-remasterSoftParticlesDistance", parseRemasterSoftParticlesDistance },

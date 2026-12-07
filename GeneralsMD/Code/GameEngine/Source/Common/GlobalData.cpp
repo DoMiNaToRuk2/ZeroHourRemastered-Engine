@@ -1075,6 +1075,12 @@ GlobalData::GlobalData()
 	m_remasterPauseSelect = 0;	// W5/F5 chunk 5
 	m_remasterCaptureList.clear();
 	m_remasterSoftParticles = 0;	// F6
+	m_remasterHDTextures = 0;	// Phase 6
+	m_remasterHDTexturesSwitch.clear();
+	m_remasterHDTexturesDir.clear();
+	m_remasterHDTexturesFiles = 0;
+	m_remasterHDTerrainFiles = 0;
+	m_remasterHDTerrainScale = 0;
 	m_remasterSoftParticlesSwitch.clear();
 	m_remasterSoftParticlesFadeKey = 0.5f;
 	m_remasterSoftParticlesFade.clear();
@@ -1445,6 +1451,7 @@ void GlobalData::parseGameDataDefinition( INI* ini )
 	TheWritableGlobalData->m_remasterShadowInfantryDecalsKey = optionPref.getRemasterShadowInfantryDecals();
 	TheWritableGlobalData->m_remasterShadowTerrainKey = optionPref.getRemasterShadowTerrain();
 	TheWritableGlobalData->m_remasterSoftParticles = optionPref.getRemasterSoftParticles();	// F6
+	TheWritableGlobalData->m_remasterHDTextures = optionPref.getRemasterHDTextures();	// Phase 6
 	TheWritableGlobalData->m_remasterSoftParticlesFadeKey = optionPref.getRemasterSoftParticlesFade();
 	TheWritableGlobalData->m_remasterSoftParticlesStreaksKey = optionPref.getRemasterSoftParticlesStreaks();
 	TheWritableGlobalData->m_remasterRenderer = optionPref.getRemasterRenderer();

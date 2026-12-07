@@ -1257,6 +1257,13 @@ Int OptionPreferences::getRemasterShadowTerrain()
 	return remasterOnOffKey(*this, "RemasterShadowTerrain");
 }
 
+// 0 Hour Remastered (Phase 6): RemasterHDTextures = Off (default) / On: mount GameData\RemasterHD\*.hdbig (HD model, effect and UI
+// textures) in front of retail and the Community Patch; only image files under Art\Textures are taken from them.
+Int OptionPreferences::getRemasterHDTextures()
+{
+	return remasterOnOffKey(*this, "RemasterHDTextures");
+}
+
 // 0 Hour Remastered (F6): RemasterSoftParticles = Off (default) / On: with the native renderer, smoke, dust, fire and other particles
 // fade out where they meet the terrain and models instead of being cut by a hard line. Anything else is Off.
 Int OptionPreferences::getRemasterSoftParticles()
