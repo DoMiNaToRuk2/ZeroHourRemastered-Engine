@@ -802,3 +802,27 @@ float4 ps_main_soft2(PSInput input) : SV_Target
 {
 	return SoftPixel(input, 2u);
 }
+
+// F9 (TAA, chunk 3h): the reactive mask for a fixed-function draw blended by its source alpha (a water wake, a decal, an effect):
+// the draw's own pixel (same stages, alpha test and all), its weight 0.5 scaled by how visible the pixel is, so the fully
+// transparent parts of a quad keep the normal history. Alpha 0.25 and above takes the full 0.5. Read by TaaReactiveAfterDraw only;
+// the entry points above are not changed.
+float ReactiveWeight(float4 c)
+{
+	return 0.5 * saturate(c.a * 4.0);
+}
+
+float ps_main_reactive(PSInput input) : SV_Target
+{
+	return ReactiveWeight(PixelMain(input, 8u));
+}
+
+float ps_main_reactive1(PSInput input) : SV_Target
+{
+	return ReactiveWeight(PixelMain(input, 1u));
+}
+
+float ps_main_reactive2(PSInput input) : SV_Target
+{
+	return ReactiveWeight(PixelMain(input, 2u));
+}

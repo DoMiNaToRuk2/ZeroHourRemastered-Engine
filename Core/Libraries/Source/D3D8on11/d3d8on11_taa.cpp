@@ -64,6 +64,9 @@
 #include "taa_velocity_trees_vs.h"
 #include "taa_reactive_ps.h"
 #include "taa_reactive_full_ps.h"
+#include "ff_ps_reactive.h"
+#include "ff_ps_reactive1.h"
+#include "ff_ps_reactive2.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -261,12 +264,16 @@ BOOL NativeDevice8::SetTaaFrame(UINT flags)
 	m_taaVelocityUsed = false;
 	m_taaReactiveUsed = false;
 	if (!m_taaSettings.enabled)
+	{
+		m_taaWasStill = false;
 		return FALSE;
+	}
 	if ((m_passOpen & (1u << REMASTER_PASS_WORLD)) && m_taaRanWorldPass == m_passBegins[REMASTER_PASS_WORLD])
 	{
 		// A second view in the same World pass: it is drawn classic, and the first view's history is kept
 		++m_taaRefused;
 		LogOnce("taa.frame.secondview", "TAA: a second Terrain pass in one World pass at present %llu (a second view); it is drawn classic (counted)", m_presents);
+		// m_taaWasStill is left as the first view set it this frame (clearing it would restart the reference aid every frame)
 		return FALSE;
 	}
 	const char* why = nullptr;
@@ -1292,6 +1299,12 @@ bool NativeDevice8::TaaEnsureReactive()
 	HRESULT hr = m_device->CreatePixelShader(g_taa_reactive_ps, sizeof(g_taa_reactive_ps), nullptr, &m_taaReactivePS);
 	if (SUCCEEDED(hr))
 		hr = m_device->CreatePixelShader(g_taa_reactive_full_ps, sizeof(g_taa_reactive_full_ps), nullptr, &m_taaReactiveFullPS);	// chunk 3g
+	if (SUCCEEDED(hr))	// chunk 3h
+		hr = m_device->CreatePixelShader(g_ff_ps_reactive, sizeof(g_ff_ps_reactive), nullptr, &m_taaReactiveFF[0]);
+	if (SUCCEEDED(hr))
+		hr = m_device->CreatePixelShader(g_ff_ps_reactive1, sizeof(g_ff_ps_reactive1), nullptr, &m_taaReactiveFF[1]);
+	if (SUCCEEDED(hr))
+		hr = m_device->CreatePixelShader(g_ff_ps_reactive2, sizeof(g_ff_ps_reactive2), nullptr, &m_taaReactiveFF[2]);
 	if (SUCCEEDED(hr))
 	{
 		what = "blend state";
@@ -1358,6 +1371,8 @@ void NativeDevice8::ReleaseTaaReactive()
 	SafeRelease(m_taaReactive);
 	SafeRelease(m_taaReactivePS);
 	SafeRelease(m_taaReactiveFullPS);
+	for (ID3D11PixelShader*& ps : m_taaReactiveFF)
+		SafeRelease(ps);
 	SafeRelease(m_taaReactiveMax);
 	SafeRelease(m_taaReactiveDS);
 	m_taaReactiveFailed = false;
@@ -1387,7 +1402,20 @@ bool NativeDevice8::TaaReactiveAfterDraw(D3DPRIMITIVETYPE type, bool indexed, UI
 	m_context->OMSetRenderTargets(1, &m_taaReactiveRTV, m_targetDSV);
 	m_context->OMSetDepthStencilState(m_taaReactiveDS, 0);
 	m_context->OMSetBlendState(m_taaReactiveMax, nullptr, 0xFFFFFFFF);
-	m_context->PSSetShader(full ? m_taaReactiveFullPS : m_taaReactivePS, nullptr, 0);
+	// Chunk 3h: a fixed-function draw blended by its source alpha (a wake, a decal, an effect) is weighted by its own pixel's alpha
+	// (its fully transparent parts keep the normal history); anything else (the legacy water shaders, additive or opaque draws)
+	// takes 0.5 over the whole draw
+	ID3D11PixelShader* ps = full ? m_taaReactiveFullPS : m_taaReactivePS;
+	if (!full && m_renderStates[D3DRS_ALPHABLENDENABLE] && m_renderStates[D3DRS_SRCBLEND] == D3DBLEND_SRCALPHA)
+	{
+		const int variant = m_bound.ps == m_ffPS ? 0 : (m_bound.ps == m_ffPS1 ? 1 : (m_bound.ps == m_ffPS2 ? 2 : -1));
+		if (variant >= 0)
+		{
+			ps = m_taaReactiveFF[variant];
+			++m_taaReactiveAlpha;
+		}
+	}
+	m_context->PSSetShader(ps, nullptr, 0);
 	if (indexed)
 		m_context->DrawIndexed(count, start, baseVertex);
 	else
@@ -1505,12 +1533,12 @@ void NativeDevice8::LogTaaSummary()
 	char buf[1408];
 	snprintf(buf, sizeof(buf), "%llu armed frames (%llu refused), %llu TAA passes, %llu skipped, %llu history resets, %llu cuts from the game, %llu camera jumps, "
 		"%llu still frames, %llu jittered draws; %llu mesh calls, %llu moving draws redrawn (%llu of them skins), %llu not (state or no copy), %llu skin draws, "
-		"skin arena peak %.2f MB (%llu overflows), %llu swaying tree draws redrawn, mesh table peak %llu; %llu water-pass draws marked reactive (%llu not), "
+		"skin arena peak %.2f MB (%llu overflows), %llu swaying tree draws redrawn, mesh table peak %llu; %llu water-pass draws marked reactive (%llu not), %llu reactive draws weighted by their alpha, "
 		"%llu decal draws checked (%llu moved or new, marked reactive), %llu skin draws without a previous frame marked reactive; point scene: %llu TAA passes "
 		"at WorldSceneDone, %llu effect draws marked reactive",
 		m_taaFrames, m_taaRefused, m_taaRuns, m_taaSkipped, m_taaResets, m_taaCuts, m_taaAutoCuts, m_taaStillFrames, m_taaJitteredDraws, m_taaObjectCalls, m_taaRedraws,
 		m_taaSkinRedraws, m_taaRedrawSkipped, m_taaSkinDraws, (double)m_taaArenaPeak / (1024.0 * 1024.0), m_taaArenaOverflows, m_taaTreeRedraws, m_taaObjectsPeak,
-		m_taaReactiveDraws, m_taaReactiveSkipped, m_taaDecalChecks, m_taaDecalReactive, m_taaSkinReactive, m_taaSceneRuns, m_taaSceneReactive);
+		m_taaReactiveDraws, m_taaReactiveSkipped, m_taaReactiveAlpha, m_taaDecalChecks, m_taaDecalReactive, m_taaSkinReactive, m_taaSceneRuns, m_taaSceneReactive);
 	Log("D3D8on11: TAA: %s", buf);
 	TraceNote("device", "taa", buf);
 }

@@ -1337,6 +1337,8 @@ private:
 	void ReleaseTaaReactive();
 	// F9 chunk 3g: moving decals and skins without history into the reactive mask
 	ID3D11PixelShader* m_taaReactiveFullPS = nullptr;	///< weight 1 (a skin without a previous frame)
+	ID3D11PixelShader* m_taaReactiveFF[3] = {};	///< chunk 3h: ff ps_main_reactive (8 / 1 / 2 stages): 0.5 scaled by the draw's own alpha
+	unsigned long long m_taaReactiveAlpha = 0;	///< summary: reactive draws weighted by their alpha
 	std::unordered_map<unsigned long long, unsigned long long> m_taaDecalHash[2];	///< [0] this frame, [1] the previous: decal key -> its vertices' hash
 	std::unordered_map<unsigned long long, UINT> m_taaDecalOrdinal;	///< this frame's draws per texture and position cell (the key's second half)
 	unsigned long long m_taaDecalFrame = 0;	///< m_taaFrames when m_taaDecalHash[0] was started

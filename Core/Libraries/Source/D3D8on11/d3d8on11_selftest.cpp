@@ -4683,6 +4683,7 @@ struct TaaSceneOptions
 	bool skin = false;	///< chunk 3b: drawn as a skin (world-space vertices moved by objectX, identity world, indexed from base vertex 4)
 	DWORD water = 0;	///< chunk 3f: non-zero: a "water" quad of this colour at view depth 950 (no z write), in the WATER pass
 	bool waterInOpaque = false;	///< chunk 3f: the same quad drawn at OPAQUE's end instead (not reactive: the control)
+	bool waterBlend = false;	///< chunk 3h: the water quad blended by its alpha (SRCALPHA, INVSRCALPHA; the alpha is the colour's)
 	DWORD decal = 0;	///< chunk 3g: non-zero: a blended "decal" quad of this colour in OPAQUE (no z write, from a vertex buffer)
 	bool decalByFactor = false;	///< chunk 3g: its colour from the texture factor, its vertices the same every frame (the control)
 	float viewX = 0.0f;	///< ext.taa.camera: the camera's x position (world units; the picture moves left as it grows)
@@ -4855,7 +4856,14 @@ static bool DrawTaaScene(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, TaaScene
 		{
 			dev->SetVertexShader(D3DFVF_XYZ | D3DFVF_DIFFUSE);
 			dev->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
+			if (o.waterBlend)
+			{
+				dev->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+				dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
+				dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+			}
 			hr = dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, water, sizeof(V));
+			dev->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
 			dev->SetRenderState(D3DRS_ZWRITEENABLE, TRUE);
 		};
 		if (SUCCEEDED(hr) && o.water && o.waterInOpaque)
@@ -5244,6 +5252,43 @@ void SelfTest::TestTaa(IRemasterD3D11Ext* ext)
 				m_report.Line("ext.taa.decal", buf);
 			else
 				m_report.Fail("ext.taa.decal", buf);
+		}
+	}
+	// ext.taa.reactivealpha (chunk 3h): the water quad blended by its alpha (SRCALPHA, INVSRCALPHA), seen in the reactive debug
+	// view (blue 0.4 + 0.6 x weight where marked, the world x 0.25 elsewhere). Alpha 255: marked 0.5 (blue about 178); alpha 0
+	// (invisible): not marked (the ground's 32 x 0.25 = 8), so a wake quad's transparent parts keep the normal history.
+	if (ok)
+	{
+		RemasterTaaSettings view = on;
+		view.debugView = REMASTER_TAA_DEBUG_REACTIVE;
+		ok = ext->SetTaaSettings(&view) ? true : (error = "SetTaaSettings refused the reactive view", false);
+		int blue[2] = {};
+		for (int run = 0; ok && run < 2; ++run)
+		{
+			std::vector<DWORD> img;
+			for (int f = 0; ok && f < 4; ++f)
+			{
+				TaaSceneOptions o = base;
+				o.cut = f == 0;
+				o.water = run == 0 ? 0xFF808080 : 0x00808080;
+				o.waterBlend = true;
+				ok = DrawTaaScene(m_dev, ext, o, img, w, h, error);
+			}
+			if (!ok)
+				break;
+			const UINT y = h / 2 + h / 16;
+			const UINT x = (UINT)((-450.0f / 950.0f + 1.0f) * 0.5f * (float)w);
+			blue[run] = (int)(img[(size_t)y * w + x] & 0xFF);
+		}
+		if (ok)
+		{
+			const bool pass = abs(blue[0] - 178) <= 6 && blue[1] <= 16;
+			snprintf(buf, sizeof(buf), "%s (reactive view, the water quad blended by its alpha: alpha 255 blue %d (marked 0.5: about 178), alpha 0 blue %d "
+				"(not marked: about 8))", pass ? "pass" : "FAIL", blue[0], blue[1]);
+			if (pass)
+				m_report.Line("ext.taa.reactivealpha", buf);
+			else
+				m_report.Fail("ext.taa.reactivealpha", buf);
 		}
 	}
 	// ext.taa.vanish (chunk 3): the clip off, the named object still for 12 frames, then not drawn. Its old place is ground in that
