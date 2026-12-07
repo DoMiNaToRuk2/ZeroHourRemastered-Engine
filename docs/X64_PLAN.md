@@ -199,9 +199,26 @@ destruction order:
   rebuild (both changes are x64-only in effect: an `#if defined(_WIN64)` and a pointer step that is 4 bytes
   on x86).
 
+#### Chunk 1 skirmish (2026-12-07 09:34-09:43): in-game AI run from the menu; skirmish clicks not possible
+
+- Exe from commit `63b0ac140` copied to GameData as `0HourRemastered_x64test.exe` (+pdb), launched
+  `-win -xres 1600 -yres 900 -renderer dx11`. The main menu came up. The menu clicks for a skirmish could not be
+  done: the desktop-control access request for the game window got no answer (user away), so no skirmish was
+  started and that instance was stopped from the outside (exit code -1 is from that stop, not a crash).
+- Fallback, same exe: `tools\capture-frames.ps1 -StartMission USA,1 -Frames 3600,7200 -Extra -renderer,dx11`.
+  The mission starts through the main menu's own campaign path (fade, loading screen, mission) and runs with the
+  AI enemy. Played 2:00 of game time at 60 fps (frame log: 7223 frames in 142 s, 60 fps steady); captures at
+  1:00 and 2:00 (base, tanks, infantry, smoke, terrain, trees, cloud shadows) draw correctly, no magenta. The
+  tool kills the game after the captures, so there is no menu exit and no exit code for this run (the clean exit,
+  code 0, was shown by the headless replay in the second run).
+- No new crash dumps (only the old `CrashMZ-20261201` one); no `ReleaseCrashInfo.txt` change. Sound off and no
+  movies as expected on x64. Test exe/pdb deleted, Options*.ini restored (2D2BBB11, no Instance06+), installed
+  exe 6C622D9D untouched.
+- Still open for chunk 1: a real skirmish (vs 1 Easy AI) started by hand from the menu and quit through the menu.
+
 Not done yet (later chunks):
 - First-run bugs fixed (see "Chunk 1 second run"); still open for chunk 1: a skirmish started from the
-  menu on x64.
+  menu on x64 (see "Chunk 1 skirmish": an AI mission ran 2 min fine; the menu clicks were not possible).
 - About 5,000 compiler warnings are not reviewed yet. Most are C4267 (size_t to int); the 108 C4311/C4302
   and 62 C4312 pointer-truncation warnings must be checked before the determinism work (chunk 2).
 - `D3DXMatrixInverse` and the texture box/triangle filters are not yet proven bit-identical with the
