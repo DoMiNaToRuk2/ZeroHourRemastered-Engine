@@ -4685,6 +4685,8 @@ struct TaaSceneOptions
 	bool waterInOpaque = false;	///< chunk 3f: the same quad drawn at OPAQUE's end instead (not reactive: the control)
 	DWORD decal = 0;	///< chunk 3g: non-zero: a blended "decal" quad of this colour in OPAQUE (no z write, from a vertex buffer)
 	bool decalByFactor = false;	///< chunk 3g: its colour from the texture factor, its vertices the same every frame (the control)
+	float viewX = 0.0f;	///< ext.taa.camera: the camera's x position (world units; the picture moves left as it grows)
+	DWORD groundAlpha = 0xFF;	///< ext.taa.alpha: the ground's vertex alpha (written to the target's alpha)
 	BOOL armed = FALSE;	///< out
 };
 
@@ -4718,6 +4720,7 @@ static bool DrawTaaScene(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, TaaScene
 		D3DMATRIX view = identity;	// view = (x, y, 1000 - z)
 		view._33 = -1.0f;
 		view._43 = 1000.0f;
+		view._41 = -o.viewX;
 		const float zn = 10.0f, zf = 4000.0f;
 		D3DMATRIX proj = {};
 		proj._11 = 1.0f;
@@ -4750,8 +4753,10 @@ static bool DrawTaaScene(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, TaaScene
 		struct V { float x, y, z; DWORD c; };
 		struct T { float x, y, z, rhw; DWORD c; };
 		// The view spans x, y in -1000..1000 at depth 1000 (P11 = P22 = 1)
-		const V ground[4] = { { -1000.0f, -1000.0f, 0.0f, 0xFF202020 }, { 1000.0f, -1000.0f, 0.0f, 0xFF202020 },
-			{ -1000.0f, 1000.0f, 0.0f, 0xFF202020 }, { 1000.0f, 1000.0f, 0.0f, 0xFF202020 } };
+		// The ground reaches past the view on both sides so a camera pan (ext.taa.camera) never shows its end
+		const DWORD gc = (o.groundAlpha << 24) | 0x202020u;
+		const V ground[4] = { { -2000.0f, -1000.0f, 0.0f, gc }, { 2000.0f, -1000.0f, 0.0f, gc },
+			{ -2000.0f, 1000.0f, 0.0f, gc }, { 2000.0f, 1000.0f, 0.0f, gc } };
 		const float ex = o.edgeNdc * 1000.0f;
 		const V bright[4] = { { -1000.0f, -500.0f, 1.0f, 0xFFE0E0E0 }, { ex, -500.0f, 1.0f, 0xFFE0E0E0 },
 			{ -1000.0f, 500.0f, 1.0f, 0xFFE0E0E0 }, { ex, 500.0f, 1.0f, 0xFFE0E0E0 } };
@@ -5212,6 +5217,157 @@ void SelfTest::TestTaa(IRemasterD3D11Ext* ext)
 				m_report.Line("ext.taa.decal", buf);
 			else
 				m_report.Fail("ext.taa.decal", buf);
+		}
+	}
+	// ext.taa.vanish (chunk 3): the clip off, the named object still for 12 frames, then not drawn. Its old place is ground in that
+	// same frame (the depth test throws the history away): 0 px over 2 levels against TAA off inside it (3 px in from its edges)
+	if (ok)
+	{
+		RemasterTaaSettings noClip = on;
+		noClip.clip = REMASTER_TAA_CLIP_OFF;
+		ok = ext->SetTaaSettings(&noClip) ? true : (error = "SetTaaSettings refused the clip off", false);
+		std::vector<DWORD> img;
+		for (int f = 0; ok && f < 13; ++f)
+		{
+			TaaSceneOptions o = base;
+			o.cut = f == 0;
+			o.object = f < 12;
+			ok = DrawTaaScene(m_dev, ext, o, img, w, h, error);
+		}
+		if (ok)
+		{
+			const float half = 200.0f / 900.0f;	// the object's half size in NDC
+			const UINT x0 = (UINT)((1.0f - half) * 0.5f * (float)w) + 3, x1 = (UINT)((1.0f + half) * 0.5f * (float)w) - 3;
+			const UINT y0 = (UINT)((1.0f - half) * 0.5f * (float)h) + 3, y1 = (UINT)((1.0f + half) * 0.5f * (float)h) - 3;
+			size_t n = 0, area = 0;
+			for (UINT yy = y0; yy < y1 && yy < h; ++yy)
+				for (UINT xx = x0; xx < x1 && xx < w; ++xx)
+				{
+					++area;
+					for (int s = 0; s < 24; s += 8)
+						if (abs((int)((img[(size_t)yy * w + xx] >> s) & 0xFF) - (int)((classic[(size_t)yy * w + xx] >> s) & 0xFF)) > 2)
+						{
+							++n;
+							break;
+						}
+				}
+			const bool pass = n == 0 && area > 0;
+			snprintf(buf, sizeof(buf), "%s (clip off, the object drawn 12 frames then gone: %zu of %zu px of its old place over 2 levels against TAA off)",
+				pass ? "pass" : "FAIL", n, area);
+			if (pass)
+				m_report.Line("ext.taa.vanish", buf);
+			else
+				m_report.Fail("ext.taa.vanish", buf);
+		}
+	}
+	// ext.taa.camera (chunk 3): the default clip, the camera panned 3.3 px a frame for 16 frames. The bright bar's edge (row h / 2)
+	// sits within 0.25 px of where it settles when the camera then stays still for 24 frames, and nothing trails: the pixels more
+	// than 1.5 px from the settled edge are within 8 levels of the bar (224) or the ground (32)
+	if (ok)
+	{
+		ok = ext->SetTaaSettings(&on) ? true : (error = "SetTaaSettings refused on", false);
+		const float step = 3.3f / (float)w * 2.0f * 1000.0f;	// 3.3 pixels at view depth 1000 (the bar is at 999)
+		const UINT y = h / 2;
+		// The edge's position in pixels: the first column darker than the middle grey, then the coverage summed around it
+		auto edgeOf = [&](const std::vector<DWORD>& v, float& pos) -> bool
+		{
+			auto red = [&](UINT px) { return (int)((v[(size_t)y * w + px] >> 16) & 0xFF); };
+			UINT xe = 0;
+			for (UINT x = w / 16; x < w / 2; ++x)
+				if (red(x) < (0x20 + 0xE0) / 2)
+				{
+					xe = x;
+					break;
+				}
+			if (xe < 10)
+				return false;
+			float sum = 0.0f;
+			for (UINT x = xe - 8; x < xe + 8; ++x)
+			{
+				float c = (float)(red(x) - 0x20) / (float)(0xE0 - 0x20);
+				sum += c < 0.0f ? 0.0f : (c > 1.0f ? 1.0f : c);
+			}
+			pos = (float)(xe - 8) + sum;
+			return true;
+		};
+		std::vector<DWORD> moving, settled, still;
+		const int panFrames = 16;
+		for (int f = 0; ok && f <= panFrames; ++f)
+		{
+			TaaSceneOptions o = base;
+			o.cut = f == 0;
+			o.viewX = step * (float)f;
+			ok = DrawTaaScene(m_dev, ext, o, moving, w, h, error);
+		}
+		for (int f = 0; ok && f < 24; ++f)
+		{
+			TaaSceneOptions o = base;
+			o.viewX = step * (float)panFrames;
+			ok = DrawTaaScene(m_dev, ext, o, settled, w, h, error);
+		}
+		if (ok)
+		{
+			TaaSceneOptions o = base;
+			o.arm = false;
+			o.viewX = step * (float)panFrames;
+			ok = DrawTaaScene(m_dev, ext, o, still, w, h, error);
+		}
+		float pm = 0.0f, ps = 0.0f, pc = 0.0f;
+		if (ok && (!edgeOf(moving, pm) || !edgeOf(settled, ps) || !edgeOf(still, pc)))
+		{
+			ok = false;
+			error = "ext.taa.camera: the bar's edge was not found";
+		}
+		if (ok)
+		{
+			int trail = 0;
+			for (int k = 2; k <= 6; ++k)
+			{
+				const int dark = (int)((moving[(size_t)y * w + (UINT)(ps + 1.5f) + (UINT)(k - 2)] >> 16) & 0xFF);
+				const int bright = (int)((moving[(size_t)y * w + (UINT)(ps - 1.5f) - (UINT)(k - 1)] >> 16) & 0xFF);
+				trail += abs(dark - 0x20) > 8 ? 1 : 0;
+				trail += abs(bright - 0xE0) > 8 ? 1 : 0;
+			}
+			const float err = fabsf(pm - ps);
+			const bool pass = err <= 0.25f && trail == 0;
+			snprintf(buf, sizeof(buf), "%s (a pan of 3.3 px a frame for %d frames: the edge at %.2f px moving, %.2f settled (off by %.2f px), TAA off %.2f; "
+				"%d of 10 px beyond 1.5 px of it off by more than 8 levels)", pass ? "pass" : "FAIL", panFrames, pm, ps, err, pc, trail);
+			if (pass)
+				m_report.Line("ext.taa.camera", buf);
+			else
+				m_report.Fail("ext.taa.camera", buf);
+		}
+	}
+	// ext.taa.alpha: the ground's alpha 0x60. After 24 armed frames the target's alpha is the same as with TAA off everywhere (the
+	// write-back writes RGB only). If the back buffer keeps no alpha the line says so (the test still compares)
+	if (ok)
+	{
+		ok = ext->SetTaaSettings(&on) ? true : (error = "SetTaaSettings refused on", false);
+		std::vector<DWORD> img, off;
+		TaaSceneOptions o0 = base;
+		o0.arm = false;
+		o0.groundAlpha = 0x60;
+		ok = ok && DrawTaaScene(m_dev, ext, o0, off, w, h, error);
+		for (int f = 0; ok && f < 24; ++f)
+		{
+			TaaSceneOptions o = base;
+			o.cut = f == 0;
+			o.groundAlpha = 0x60;
+			ok = DrawTaaScene(m_dev, ext, o, img, w, h, error);
+		}
+		if (ok)
+		{
+			size_t n = 0;
+			for (size_t i = 0; i < img.size() && i < off.size(); ++i)
+				n += (img[i] >> 24) != (off[i] >> 24) ? 1 : 0;
+			const UINT groundAlpha = off[(size_t)(h / 2 + h / 3) * w + w / 8] >> 24;
+			const bool pass = n == 0 && img.size() == off.size();
+			snprintf(buf, sizeof(buf), "%s (ground alpha 0x60: %zu px of alpha differ from TAA off; the ground's alpha read back 0x%02X%s)", pass ? "pass" : "FAIL", n,
+				groundAlpha, groundAlpha == 0x60 ? "" : " (the back buffer keeps no alpha here)");
+			if (pass)
+				m_report.Line("ext.taa.alpha", buf);
+			else
+				m_report.Fail("ext.taa.alpha", buf);
 		}
 	}
 	ext->SetTaaSettings(&offSettings);
