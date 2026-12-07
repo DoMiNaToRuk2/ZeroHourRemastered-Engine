@@ -471,7 +471,9 @@ enum RemasterTaaFrameFlags
 /// scene's depth buffer is moved by a sub-pixel jitter (a Halton(2,3) point; the first frame after a reset is not moved) through
 /// the D3D11 viewport only. At TRANSLUCENT's begin the world drawn so far (terrain, models, trees, shadows, water) is blended
 /// with the previous frames' history, reprojected with the depth and the previous frame's camera; history that was off screen
-/// or behind another surface is thrown away, and the rest is clipped to the current neighbourhood's colours. The result is
+/// or behind another surface is thrown away, and the rest is clipped to the current neighbourhood's colours. The WATER pass's
+/// draws (water animates in place, with no motion of its own) are marked reactive: their pixels take at least half of the new
+/// frame (chunk 3f). The result is
 /// written back into the world's target (colour only: alpha keeps the shore opacity). Translucent meshes, particles, the
 /// health bars, text and the UI are drawn after it without jitter. F1's post-process anti-aliasing is skipped in frames TAA ran
 /// (unless withPostAA). A render scale above 1, a world drawn into a texture (screen filters) and the shell map are refused.
@@ -496,6 +498,7 @@ enum RemasterTaaDebugView
 	REMASTER_TAA_DEBUG_NONE = 0,
 	REMASTER_TAA_DEBUG_VELOCITY = 1,	///< object motion as colour (red: x, green: y, 8 px = full), camera-only pixels as the world dimmed
 	REMASTER_TAA_DEBUG_AGE = 2,	///< the history's age as grey (white = 32 frames), red where the history was thrown away this frame
+	REMASTER_TAA_DEBUG_REACTIVE = 3,	///< chunk 3f: the reactive mask as blue (full = no history), the world dimmed elsewhere
 	REMASTER_TAA_DEBUG_COUNT
 };
 

@@ -40,6 +40,9 @@
 // instead of the camera's reprojection. Static meshes and the terrain cost nothing more. Skins (infantry, chunk 3b): each frame's
 // deformed vertices are copied on the GPU into an arena (TaaSkinCopy); the next frame's redraw reads its previous positions there. A camera jump (more than 20 degrees, a large move, a zoom of the field of
 // view) throws the history away even without the game's CUT flag.
+// Chunk 3f: the WATER pass's draws (water, its tracks, the lines and rings in that pass) are drawn again into a reactive target
+// (TaaReactiveAfterDraw: their own vertex stage, depth LESS_EQUAL, MAX blend); those pixels take at least half of the new frame,
+// so water that animates in place does not smear.
 //
 // With the settings off (the default) SetTaaFrame refuses every frame, so the whole cost is one test in MarkPass and one in
 // PrepareDraw, and the picture is the classic one by construction.
@@ -56,6 +59,7 @@
 #include "taa_velocity_ps.h"
 #include "taa_velocity_skin_vs.h"
 #include "taa_velocity_trees_vs.h"
+#include "taa_reactive_ps.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -223,7 +227,8 @@ BOOL NativeDevice8::SetTaaSettings(const RemasterTaaSettings* settings)
 		Log("D3D8on11: TAA: %s, stability %g (new frame weight %g), sharpen %g, jitter %s%u, clip %s (%g sigma), history %s%s%s", s.enabled ? "on" : "off",
 			(double)s.stability, (double)(0.2f - 0.15f * s.stability), (double)s.sharpen, s.jitter ? "Halton(2,3) x" : "off (testing aid) ", s.jitter,
 			s_taaClipNames[s.clip], (double)s.clipWidth, s_taaHistoryNames[s.history], s.withPostAA ? ", post-AA kept after TAA (testing aid)" : "",
-			s.debugView == REMASTER_TAA_DEBUG_VELOCITY ? ", debug view: velocity (testing aid)" : (s.debugView == REMASTER_TAA_DEBUG_AGE ? ", debug view: history age (testing aid)" : ""));
+			s.debugView == REMASTER_TAA_DEBUG_VELOCITY ? ", debug view: velocity (testing aid)" : (s.debugView == REMASTER_TAA_DEBUG_AGE ? ", debug view: history age (testing aid)"
+			: (s.debugView == REMASTER_TAA_DEBUG_REACTIVE ? ", debug view: reactive mask (testing aid)" : "")));
 		const bool wasOn = m_taaSettings.enabled != 0;
 		m_taaSettings = s;
 		if (!s.enabled && wasOn)
@@ -248,6 +253,7 @@ BOOL NativeDevice8::SetTaaFrame(UINT flags)
 	m_taaCaptured = false;
 	m_taaObjectSet = false;
 	m_taaVelocityUsed = false;
+	m_taaReactiveUsed = false;
 	if (!m_taaSettings.enabled)
 		return FALSE;
 	if ((m_passOpen & (1u << REMASTER_PASS_WORLD)) && m_taaRanWorldPass == m_passBegins[REMASTER_PASS_WORLD])
@@ -516,8 +522,8 @@ void NativeDevice8::TaaRun()
 		m_context->CopyResource(m_taaInput, source);
 
 	// The passes' common state
-	ID3D11ShaderResourceView* nulls[9] = {};
-	m_context->PSSetShaderResources(0, 9, nulls);
+	ID3D11ShaderResourceView* nulls[13] = {};
+	m_context->PSSetShaderResources(0, 13, nulls);
 	const D3D11_VIEWPORT full = { 0.0f, 0.0f, (float)m_pp.BackBufferWidth, (float)m_pp.BackBufferHeight, 0.0f, 1.0f };
 	m_context->IASetInputLayout(nullptr);
 	m_context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
@@ -532,14 +538,17 @@ void NativeDevice8::TaaRun()
 
 	// 2. The closest depth and (chunk 3) its sample's object motion (the depth buffer is unbound first, so it can be read; no
 	// velocity view when no moving mesh was redrawn this frame: every pixel then moves with the camera)
-	ID3D11RenderTargetView* const depthTargets[2] = { m_taaDepthRTV[cur], m_taaMotionRTV };
-	m_context->OMSetRenderTargets(2, depthTargets, nullptr);
+	// (chunk 3f: and the largest reactive weight of its samples; no reactive view when no WATER draw was marked)
+	ID3D11RenderTargetView* const depthTargets[3] = { m_taaDepthRTV[cur], m_taaMotionRTV, m_taaReactive1RTV };
+	m_context->OMSetRenderTargets(3, depthTargets, nullptr);
 	m_context->PSSetShader(ms ? m_taaDepthMSPS : m_taaDepthPS, nullptr, 0);
 	m_context->PSSetShaderResources(ms ? 4 : 5, 1, &m_taaSceneDepthSRV);
 	ID3D11ShaderResourceView* const velocity = m_taaVelocityUsed ? m_taaVelocitySRV : nullptr;
 	m_context->PSSetShaderResources(ms ? 6 : 7, 1, &velocity);
+	ID3D11ShaderResourceView* const reactive = m_taaReactiveUsed ? m_taaReactiveSRV : nullptr;
+	m_context->PSSetShaderResources(ms ? 10 : 11, 1, &reactive);
 	m_context->Draw(3, 0);
-	m_context->PSSetShaderResources(0, 9, nulls);
+	m_context->PSSetShaderResources(0, 13, nulls);
 
 	// 3. The blend into the new history
 	m_context->OMSetRenderTargets(1, &m_taaHistoryRTV[cur], nullptr);
@@ -547,8 +556,9 @@ void NativeDevice8::TaaRun()
 	m_context->PSSetShader(m_taaBlendPS, nullptr, 0);
 	m_context->PSSetShaderResources(0, 4, blendViews);
 	m_context->PSSetShaderResources(8, 1, &m_taaMotionSRV);
+	m_context->PSSetShaderResources(12, 1, &m_taaReactive1SRV);
 	m_context->Draw(3, 0);
-	m_context->PSSetShaderResources(0, 9, nulls);
+	m_context->PSSetShaderResources(0, 13, nulls);
 
 	// 4. The write-back into the world's target: colour only, inside the 3D view's viewport, every sample of each pixel
 	const D3D11_VIEWPORT view3d = { (float)v.X, (float)v.Y, c.viewport[2], c.viewport[3], 0.0f, 1.0f };
@@ -558,10 +568,11 @@ void NativeDevice8::TaaRun()
 	m_context->PSSetShader(m_taaWritePS, nullptr, 0);
 	m_context->PSSetShaderResources(3, 1, &m_taaHistorySRV[cur]);
 	m_context->PSSetShaderResources(8, 1, &m_taaMotionSRV);	// the debug views
+	m_context->PSSetShaderResources(12, 1, &m_taaReactive1SRV);
 	m_context->Draw(3, 0);
 
 	// The D3D8 state again (EndNativeDraw's rule)
-	m_context->PSSetShaderResources(0, 9, nulls);
+	m_context->PSSetShaderResources(0, 13, nulls);
 	m_context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFF);
 	m_context->OMSetRenderTargets(1, &m_targetRTV, m_targetDSV);
 	InvalidateBoundState();
@@ -569,6 +580,7 @@ void NativeDevice8::TaaRun()
 	// Kept for the next frame
 	memcpy(m_taaPrevViewProj, vp, sizeof(vp));
 	m_taaVelocityUsed = false;
+	m_taaReactiveUsed = false;
 	m_taaPrevProj = p;
 	m_taaPrevViewport = v;
 	const bool first = m_taaRuns == 0;
@@ -687,9 +699,18 @@ bool NativeDevice8::TaaEnsureObjects(DXGI_FORMAT inputFormat)
 			hr = m_device->CreateRenderTargetView(m_taaMotion, nullptr, &m_taaMotionRTV);
 		if (SUCCEEDED(hr))
 			hr = m_device->CreateShaderResourceView(m_taaMotion, nullptr, &m_taaMotionSRV);
+		if (SUCCEEDED(hr))
+		{
+			td.Format = DXGI_FORMAT_R8_UNORM;	// chunk 3f: the pixel's largest reactive weight
+			hr = m_device->CreateTexture2D(&td, nullptr, &m_taaReactive1);
+		}
+		if (SUCCEEDED(hr))
+			hr = m_device->CreateRenderTargetView(m_taaReactive1, nullptr, &m_taaReactive1RTV);
+		if (SUCCEEDED(hr))
+			hr = m_device->CreateShaderResourceView(m_taaReactive1, nullptr, &m_taaReactive1SRV);
 		m_taaHistoryValid = false;
 		if (SUCCEEDED(hr))
-			Log("D3D8on11: TAA: targets made: %ux%u, history 2 x R16G16B16A16_FLOAT, depth 2 x R32_FLOAT, motion R32_UINT", td.Width, td.Height);
+			Log("D3D8on11: TAA: targets made: %ux%u, history 2 x R16G16B16A16_FLOAT, depth 2 x R32_FLOAT, motion R32_UINT, reactive R8_UNORM", td.Width, td.Height);
 	}
 	if (SUCCEEDED(hr) && m_taaInputFormat != inputFormat)
 	{
@@ -735,6 +756,10 @@ bool NativeDevice8::TaaEnsureObjects(DXGI_FORMAT inputFormat)
 
 void NativeDevice8::ReleaseTaa()
 {
+	ReleaseTaaReactive();	// chunk 3f
+	SafeRelease(m_taaReactive1SRV);
+	SafeRelease(m_taaReactive1RTV);
+	SafeRelease(m_taaReactive1);
 	SafeRelease(m_taaMotionSRV);	// chunk 3
 	SafeRelease(m_taaMotionRTV);
 	SafeRelease(m_taaMotion);
@@ -857,6 +882,11 @@ void NativeDevice8::TaaObjectAfterDraw(D3DPRIMITIVETYPE type, bool indexed, UINT
 {
 	// Only OPAQUE draws of an armed frame before TAA (TERRAIN draws are the terrain: camera motion)
 	const int top = m_passDepth > 0 ? m_passStack[m_passDepth - 1] : -1;
+	if (m_taaJitterActive && top == (int)REMASTER_PASS_WATER)
+	{
+		TaaReactiveAfterDraw(type, indexed, count, start, baseVertex);	// chunk 3f
+		return;
+	}
 	if (!m_taaJitterActive || top != (int)REMASTER_PASS_OPAQUE)
 		return;
 	if (m_drawLegacyVS)
@@ -1140,16 +1170,133 @@ void NativeDevice8::TaaTreeAfterDraw(D3DPRIMITIVETYPE type, bool indexed, UINT c
 	++m_taaTreeRedraws;
 }
 
+// ---------------------------------------------------------------------------------------------------
+// Chunk 3f: the reactive mask
+
+bool NativeDevice8::TaaEnsureReactive()
+{
+	if (m_taaReactiveFailed)
+		return false;
+	if (m_taaReactiveRTV)
+		return true;
+	const char* what = "shader";
+	HRESULT hr = m_device->CreatePixelShader(g_taa_reactive_ps, sizeof(g_taa_reactive_ps), nullptr, &m_taaReactivePS);
+	if (SUCCEEDED(hr))
+	{
+		what = "blend state";
+		D3D11_BLEND_DESC bd = {};
+		bd.RenderTarget[0].BlendEnable = TRUE;
+		bd.RenderTarget[0].SrcBlend = D3D11_BLEND_ONE;
+		bd.RenderTarget[0].DestBlend = D3D11_BLEND_ONE;
+		bd.RenderTarget[0].BlendOp = D3D11_BLEND_OP_MAX;
+		bd.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE;
+		bd.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ONE;
+		bd.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_MAX;
+		bd.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+		hr = m_device->CreateBlendState(&bd, &m_taaReactiveMax);
+	}
+	if (SUCCEEDED(hr))
+	{
+		what = "depth state";
+		D3D11_DEPTH_STENCIL_DESC dd = {};
+		dd.DepthEnable = TRUE;
+		dd.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;
+		dd.DepthFunc = D3D11_COMPARISON_LESS_EQUAL;
+		hr = m_device->CreateDepthStencilState(&dd, &m_taaReactiveDS);
+	}
+	if (SUCCEEDED(hr))
+	{
+		what = "reactive target";
+		D3D11_TEXTURE2D_DESC dd = {};
+		m_sceneDepth->GetDesc(&dd);	// shares the scene's depth buffer: its size and samples
+		D3D11_TEXTURE2D_DESC td = {};
+		td.Width = dd.Width;
+		td.Height = dd.Height;
+		td.MipLevels = 1;
+		td.ArraySize = 1;
+		td.Format = DXGI_FORMAT_R8_UNORM;
+		td.SampleDesc = dd.SampleDesc;
+		td.Usage = D3D11_USAGE_DEFAULT;
+		td.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+		hr = m_device->CreateTexture2D(&td, nullptr, &m_taaReactive);
+		if (SUCCEEDED(hr))
+			hr = m_device->CreateRenderTargetView(m_taaReactive, nullptr, &m_taaReactiveRTV);
+		if (SUCCEEDED(hr))
+			hr = m_device->CreateShaderResourceView(m_taaReactive, nullptr, &m_taaReactiveSRV);
+		if (SUCCEEDED(hr))
+			Log("D3D8on11: TAA: reactive target made: %ux%u R8_UNORM, %u sample(s), %.1f MB", td.Width, td.Height, td.SampleDesc.Count,
+				(double)td.Width * td.Height * td.SampleDesc.Count / (1024.0 * 1024.0));
+	}
+	if (FAILED(hr))
+	{
+		LogOnce("taa.reactive.create", "TAA: the reactive %s could not be created (hr 0x%08lX); water keeps the normal history until the next Reset", what,
+			(unsigned long)hr);
+		TraceNote("unsupported", "taa.reactive.create", what);
+		ReleaseTaaReactive();
+		m_taaReactiveFailed = true;
+		return false;
+	}
+	return true;
+}
+
+void NativeDevice8::ReleaseTaaReactive()
+{
+	SafeRelease(m_taaReactiveSRV);
+	SafeRelease(m_taaReactiveRTV);
+	SafeRelease(m_taaReactive);
+	SafeRelease(m_taaReactivePS);
+	SafeRelease(m_taaReactiveMax);
+	SafeRelease(m_taaReactiveDS);
+	m_taaReactiveFailed = false;
+	m_taaReactiveUsed = false;
+}
+
+// A WATER pass draw (only while a frame is armed, before TAA) is drawn again into the reactive target: the same geometry, vertex
+// stage (fixed function, the legacy ports, the water's own), viewport with the jitter and rasteriser state, against the scene's
+// depth with LESS_EQUAL and no write (the water writes no depth; a draw that does wrote its own, which EQUAL passes), so only
+// what is visible is marked. Fans (never used by the water) are left out, counted.
+void NativeDevice8::TaaReactiveAfterDraw(D3DPRIMITIVETYPE type, bool indexed, UINT count, UINT start, INT baseVertex)
+{
+	if ((type != D3DPT_TRIANGLELIST && type != D3DPT_TRIANGLESTRIP) || !m_renderStates[D3DRS_ZENABLE] || m_renderTarget != m_backBuffer
+		|| m_targetDepthResource != (ID3D11Resource*)m_sceneDepth || !m_sceneDepth || m_targetScaled || !m_targetDSV)
+	{
+		++m_taaReactiveSkipped;
+		return;
+	}
+	if (!TaaEnsureReactive())
+		return;
+	if (!m_taaReactiveUsed)
+	{
+		const float zero[4] = {};
+		m_context->ClearRenderTargetView(m_taaReactiveRTV, zero);
+		m_taaReactiveUsed = true;
+	}
+	m_context->OMSetRenderTargets(1, &m_taaReactiveRTV, m_targetDSV);
+	m_context->OMSetDepthStencilState(m_taaReactiveDS, 0);
+	m_context->OMSetBlendState(m_taaReactiveMax, nullptr, 0xFFFFFFFF);
+	m_context->PSSetShader(m_taaReactivePS, nullptr, 0);
+	if (indexed)
+		m_context->DrawIndexed(count, start, baseVertex);
+	else
+		m_context->Draw(count, start);
+	m_context->OMSetRenderTargets(1, &m_targetRTV, m_targetDSV);
+	m_context->OMSetDepthStencilState(m_bound.depth, m_bound.stencilRef);
+	m_context->OMSetBlendState(m_bound.blend, nullptr, m_bound.sampleMask);
+	m_context->PSSetShader(m_bound.ps, nullptr, 0);
+	++m_taaReactiveDraws;
+}
+
 void NativeDevice8::LogTaaSummary()
 {
 	if (!m_taaSettings.enabled && !m_taaFrames && !m_taaRefused)
 		return;
-	char buf[768];
+	char buf[896];
 	snprintf(buf, sizeof(buf), "%llu armed frames (%llu refused), %llu TAA passes, %llu skipped, %llu history resets, %llu cuts from the game, %llu camera jumps, "
 		"%llu still frames, %llu jittered draws; %llu mesh calls, %llu moving draws redrawn (%llu of them skins), %llu not (state or no copy), %llu skin draws, "
-		"skin arena peak %.2f MB (%llu overflows), %llu swaying tree draws redrawn, mesh table peak %llu",
+		"skin arena peak %.2f MB (%llu overflows), %llu swaying tree draws redrawn, mesh table peak %llu; %llu water-pass draws marked reactive (%llu not)",
 		m_taaFrames, m_taaRefused, m_taaRuns, m_taaSkipped, m_taaResets, m_taaCuts, m_taaAutoCuts, m_taaStillFrames, m_taaJitteredDraws, m_taaObjectCalls, m_taaRedraws,
-		m_taaSkinRedraws, m_taaRedrawSkipped, m_taaSkinDraws, (double)m_taaArenaPeak / (1024.0 * 1024.0), m_taaArenaOverflows, m_taaTreeRedraws, m_taaObjectsPeak);
+		m_taaSkinRedraws, m_taaRedrawSkipped, m_taaSkinDraws, (double)m_taaArenaPeak / (1024.0 * 1024.0), m_taaArenaOverflows, m_taaTreeRedraws, m_taaObjectsPeak,
+		m_taaReactiveDraws, m_taaReactiveSkipped);
 	Log("D3D8on11: TAA: %s", buf);
 	TraceNote("device", "taa", buf);
 }

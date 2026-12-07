@@ -140,6 +140,12 @@ extern DX8Wrapper_ShadowMeshHookType DX8Wrapper_ShadowMeshHook;
 */
 extern DX8Wrapper_ShadowMeshHookType DX8Wrapper_TaaMeshHook;
 /*
+** 0 Hour Remastered (F9 chunk 3f): counts the tactical view's camera jumps (W3DView::lookAt: the game's start, a scripted cut,
+** the pause's centring). The game passes TAA a CUT flag when it changed since the last frame, so the history never blends two
+** unrelated pictures. Client only; nothing reads it unless TAA is on.
+*/
+extern unsigned DX8Wrapper_CameraCuts;
+/*
 ** 0 Hour Remastered (W5/F5 chunk 4): while the shadow map's off-screen casters are on, W3DTreeBuffer asks this for each tree the
 ** camera does not see: true = its shadow can reach into the view, so it is drawn too (outside the view it adds no pixel; the
 ** native renderer casts it). Null (the default) = no call.

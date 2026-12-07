@@ -4681,6 +4681,8 @@ struct TaaSceneOptions
 	float objectX = 0.0f;	///< its world translation (x)
 	bool objectId = true;	///< it is named with SetTaaObject (false: it moves with the camera only)
 	bool skin = false;	///< chunk 3b: drawn as a skin (world-space vertices moved by objectX, identity world, indexed from base vertex 4)
+	DWORD water = 0;	///< chunk 3f: non-zero: a "water" quad of this colour at view depth 950 (no z write), in the WATER pass
+	bool waterInOpaque = false;	///< chunk 3f: the same quad drawn at OPAQUE's end instead (not reactive: the control)
 	BOOL armed = FALSE;	///< out
 };
 
@@ -4837,7 +4839,26 @@ static bool DrawTaaScene(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, TaaScene
 			ext->SetTaaObject(nullptr);
 			dev->SetTransform(D3DTS_WORLD, &identity);
 		}
+		// Chunk 3f: the water quad, x -600..-300, y -200..200 at z = 50 (view depth 950), depth tested without a write
+		const V water[4] = { { -600.0f, -200.0f, 50.0f, o.water }, { -300.0f, -200.0f, 50.0f, o.water },
+			{ -600.0f, 200.0f, 50.0f, o.water }, { -300.0f, 200.0f, 50.0f, o.water } };
+		auto drawWater = [&]()
+		{
+			dev->SetVertexShader(D3DFVF_XYZ | D3DFVF_DIFFUSE);
+			dev->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
+			hr = dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, water, sizeof(V));
+			dev->SetRenderState(D3DRS_ZWRITEENABLE, TRUE);
+		};
+		if (SUCCEEDED(hr) && o.water && o.waterInOpaque)
+			drawWater();
 		ext->MarkPass(REMASTER_PASS_OPAQUE, FALSE);
+		if (o.water && !o.waterInOpaque)
+		{
+			ext->MarkPass(REMASTER_PASS_WATER, TRUE);
+			if (SUCCEEDED(hr))
+				drawWater();
+			ext->MarkPass(REMASTER_PASS_WATER, FALSE);
+		}
 		ext->MarkPass(REMASTER_PASS_TRANSLUCENT, TRUE);
 		ext->MarkPass(REMASTER_PASS_TRANSLUCENT, FALSE);
 		ext->MarkPass(REMASTER_PASS_PARTICLES, TRUE);
@@ -5076,6 +5097,45 @@ void SelfTest::TestTaa(IRemasterD3D11Ext* ext)
 				m_report.Line("ext.taa.skin", buf);
 			else
 				m_report.Fail("ext.taa.skin", buf);
+		}
+	}
+	// ext.taa.reactive (chunk 3f): the clip off, a quad that flickers between two greys every frame (64 / 192) for 24 frames. Drawn
+	// in the WATER pass (reactive, weight 0.5) the last frame (192) settles near 149; drawn at OPAQUE's end (not reactive, weight
+	// 0.125) near 132. The ground beside it is untouched by the mask.
+	if (ok)
+	{
+		RemasterTaaSettings noClip = on;
+		noClip.clip = REMASTER_TAA_CLIP_OFF;
+		ok = ext->SetTaaSettings(&noClip) ? true : (error = "SetTaaSettings refused the clip off", false);
+		int value[2] = {}, ground[2] = {};
+		for (int run = 0; ok && run < 2; ++run)
+		{
+			std::vector<DWORD> img;
+			for (int f = 0; ok && f < 24; ++f)
+			{
+				TaaSceneOptions o = base;
+				o.cut = f == 0;
+				o.water = (f & 1) ? 0xFFC0C0C0 : 0xFF404040;
+				o.waterInOpaque = run == 1;
+				ok = DrawTaaScene(m_dev, ext, o, img, w, h, error);
+			}
+			if (!ok)
+				break;
+			const UINT y = h / 2 + h / 16;
+			const UINT x = (UINT)((-450.0f / 950.0f + 1.0f) * 0.5f * (float)w);	// the quad's centre column
+			const UINT gx = (UINT)((-750.0f / 1000.0f + 1.0f) * 0.5f * (float)w);	// the ground left of it (the bright bar's rows end above)
+			value[run] = (int)((img[(size_t)y * w + x] >> 16) & 0xFF);
+			ground[run] = (int)((img[(size_t)(h / 2 + h / 3) * w + gx] >> 16) & 0xFF);
+		}
+		if (ok)
+		{
+			const bool pass = value[0] >= 140 && value[0] <= 165 && value[1] <= 138 && value[0] - value[1] >= 8 && abs(ground[0] - 0x20) <= 2 && abs(ground[1] - 0x20) <= 2;
+			snprintf(buf, sizeof(buf), "%s (clip off, a quad flickering 64/192, last frame 192: in the Water pass (reactive) %d (expected about 149), at Opaque's end "
+				"%d (about 132); ground %d / %d (32))", pass ? "pass" : "FAIL", value[0], value[1], ground[0], ground[1]);
+			if (pass)
+				m_report.Line("ext.taa.reactive", buf);
+			else
+				m_report.Fail("ext.taa.reactive", buf);
 		}
 	}
 	ext->SetTaaSettings(&offSettings);

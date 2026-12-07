@@ -196,6 +196,7 @@ bool DX8Wrapper_ShadowCastOnly = false;	// W5/F5 chunk 4, see dx8wrapper.h
 bool DX8Wrapper_ShadowCastOnlyCulledMeshes = false;	// W5/F5 chunk 4
 DX8Wrapper_ShadowMeshHookType DX8Wrapper_ShadowMeshHook = nullptr;	// W5/F5 chunk 4, see dx8wrapper.h
 DX8Wrapper_ShadowMeshHookType DX8Wrapper_TaaMeshHook = nullptr;	// F9 chunk 3, see dx8wrapper.h
+unsigned DX8Wrapper_CameraCuts = 0;	// F9 chunk 3f, see dx8wrapper.h
 DX8Wrapper_ShadowReachHookType DX8Wrapper_ShadowReachHook = nullptr;	// 0 Hour Remastered (W5/F5 chunk 4)
 unsigned DX8Wrapper_SoftParticleClass = 0;	// 0 Hour Remastered (F6), see dx8wrapper.h
 DX8Wrapper_SoftParticleClassHookType DX8Wrapper_SoftParticleClassHook = nullptr;

@@ -48,6 +48,9 @@ Texture2D<float> g_depth1 : register(t5);
 Texture2DMS<uint2> g_velocityMS : register(t6);	// chunk 3: the velocity target (depth tag, packed motion; 0 = none)
 Texture2D<uint2> g_velocity1 : register(t7);
 Texture2D<uint> g_motion : register(t8);	// ps_blend: the closest sample's packed motion (0 = camera motion)
+Texture2DMS<float> g_reactiveMS : register(t10);	// chunk 3f: the reactive target (the WATER pass's weights; null = none)
+Texture2D<float> g_reactiveIn1 : register(t11);
+Texture2D<float> g_reactive : register(t12);	// ps_blend / ps_write: the pixel's largest reactive weight
 
 Texture2D<float4> g_current : register(t0);
 Texture2D<float> g_curDepth : register(t1);
@@ -71,6 +74,7 @@ struct DepthOutput
 {
 	float depth : SV_Target0;
 	uint motion : SV_Target1;
+	float reactive : SV_Target2;	// chunk 3f: the largest reactive weight of the pixel's samples
 };
 
 uint MotionIfTagged(uint2 v, float d)
@@ -84,6 +88,7 @@ DepthOutput ps_depth(float4 position : SV_Position)
 	DepthOutput o;
 	o.depth = g_depth1.Load(p);
 	o.motion = MotionIfTagged(g_velocity1.Load(p), o.depth);
+	o.reactive = g_reactiveIn1.Load(p);
 	return o;
 }
 
@@ -92,6 +97,7 @@ DepthOutput ps_depth_ms(float4 position : SV_Position)
 	const int2 p = int2(position.xy);
 	const uint samples = (uint)g_params.w;
 	float d = g_depthMS.Load(p, 0);
+	float reactive = g_reactiveMS.Load(p, 0);
 	uint closest = 0u;
 	[unroll] for (uint i = 1; i < 8; ++i)
 	{
@@ -103,11 +109,13 @@ DepthOutput ps_depth_ms(float4 position : SV_Position)
 				d = s;
 				closest = i;
 			}
+			reactive = max(reactive, g_reactiveMS.Load(p, i));
 		}
 	}
 	DepthOutput o;
 	o.depth = d;
 	o.motion = MotionIfTagged(g_velocityMS.Load(p, closest), d);
+	o.reactive = reactive;
 	return o;
 }
 
@@ -227,6 +235,13 @@ uint2 ps_velocity(VelocityOutput input, uint sampleIndex : SV_SampleIndex) : SV_
 	// 1/32 pixel steps, +-1023 pixels, never 0 (0 = no object motion)
 	const float2 m = clamp(round(motion * 32.0), -32736.0, 32736.0) + 32768.0;
 	return uint2(asuint(input.position.z), (uint)m.x | ((uint)m.y << 16));
+}
+
+// Chunk 3f: a WATER pass draw again into the reactive target, with the draw's own vertex stage (no inputs, so it links with any
+// of them), depth LESS_EQUAL without a write and a MAX blend: the weight of the new frame its pixels take at least.
+float ps_reactive() : SV_Target
+{
+	return 0.5;
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -398,6 +413,9 @@ float4 ps_blend(float4 position : SV_Position) : SV_Target
 			const bool clipMoved = abs(h.x - sampled.x) > g_params3.z;
 			const float floorWeight = (g_params3.y > 0.5 && !clipMoved) ? g_params3.x : weight;
 			weight = max(floorWeight, 1.0 / (prevAge + 2.0));
+			// Chunk 3f: reactive pixels (water: it animates in place with no motion of its own) take at least their weight of the
+			// new frame, paused or not
+			weight = max(weight, g_reactive.Load(int3(p, 0)));
 			age = min(prevAge + 1.0, g_params3.w);
 			result = lerp(h, centre, weight);
 		}
@@ -436,6 +454,12 @@ float4 ps_write(float4 position : SV_Position) : SV_Target
 		}
 		else
 			r = c * 0.25;
+	}
+	else if (g_debug.x > 2.5)
+	{
+		// Chunk 3f: the reactive mask as blue (full = the new frame only), the world dimmed elsewhere
+		const float reactive = g_reactive.Load(int3(p, 0));
+		r = reactive > 0.0 ? float3(0.1, 0.2 + 0.3 * reactive, 0.4 + 0.6 * reactive) : c * 0.25;
 	}
 	else if (g_debug.x > 1.5)
 	{

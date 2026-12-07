@@ -1638,6 +1638,7 @@ static void W3DRemaster_ApplySoftParticles()
 // the menus stays classic. Needs the extension version 20 (else off, one line).
 static bool s_taaOn = false;	///< the renderer accepted the TAA settings
 static bool s_taaFrameArmed = false;	///< this scene's SetTaaFrame was accepted (from the Terrain pass's begin to Translucent's)
+static unsigned s_taaCameraCuts = 0;	///< chunk 3f: DX8Wrapper_CameraCuts at the last armed frame
 
 /// F9 chunk 3: the mesh renderer's hook (installed while TAA is on): names the mesh whose draws follow, so a moving one gets its
 /// own motion. Reads only what the renderer reads already (the mesh, its model, its flags).
@@ -1756,8 +1757,10 @@ static void W3DRemaster_ApplyTaa()
 			settings.debugView = REMASTER_TAA_DEBUG_VELOCITY;
 		else if (debug.compareNoCase("age") == 0)
 			settings.debugView = REMASTER_TAA_DEBUG_AGE;
+		else if (debug.compareNoCase("reactive") == 0)
+			settings.debugView = REMASTER_TAA_DEBUG_REACTIVE;	// chunk 3f
 		else
-			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterTaaDebug '%s' (known: velocity, age); ignored", debug.str());
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterTaaDebug '%s' (known: velocity, age, reactive); ignored", debug.str());
 	}
 	if (!s_rendererExt->SetTaaSettings(&settings))
 	{
@@ -2024,7 +2027,16 @@ void W3DRemaster_MarkPass(W3DRemasterPass pass, bool begin)
 			s_rendererExt->SetSoftParticleFrame(TRUE);
 		// F9: each scene's TERRAIN pass arms TAA (not behind the menus: the shell map stays classic)
 		if (s_taaOn && begin && pass == W3DREMASTER_PASS_TERRAIN && !(TheShell != nullptr && TheShell->isShellActive()))
-			s_taaFrameArmed = s_rendererExt->SetTaaFrame((TheGameLogic != nullptr && TheGameLogic->isInGame() && TheGameLogic->isGamePaused()) ? (UINT)REMASTER_TAA_FRAME_STILL : 0u) != FALSE;
+		{
+			// (chunk 3f: a camera jump since the last frame, W3DView::lookAt, is a CUT: the history is thrown away)
+			UINT flags = (TheGameLogic != nullptr && TheGameLogic->isInGame() && TheGameLogic->isGamePaused()) ? (UINT)REMASTER_TAA_FRAME_STILL : 0u;
+			if (DX8Wrapper_CameraCuts != s_taaCameraCuts)
+			{
+				s_taaCameraCuts = DX8Wrapper_CameraCuts;
+				flags |= (UINT)REMASTER_TAA_FRAME_CUT;
+			}
+			s_taaFrameArmed = s_rendererExt->SetTaaFrame(flags) != FALSE;
+		}
 		else if (s_taaFrameArmed && begin && (pass == W3DREMASTER_PASS_TRANSLUCENT || pass == W3DREMASTER_PASS_TERRAIN))
 			s_taaFrameArmed = false;	// chunk 3: TAA ran (or another scene's Terrain pass was not armed): no more mesh calls
 		if (s_taaFrameArmed && !begin && pass == W3DREMASTER_PASS_WORLD)

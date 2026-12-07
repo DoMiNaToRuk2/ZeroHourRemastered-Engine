@@ -139,6 +139,7 @@ d3d8on11_shader(shaders/taa.hlsl vs_velocity vs_4_0 taa_velocity_vs)
 d3d8on11_shader(shaders/taa.hlsl ps_velocity ps_5_0 taa_velocity_ps)
 d3d8on11_shader(shaders/taa.hlsl vs_velocity_skin vs_4_0 taa_velocity_skin_vs)
 d3d8on11_shader(shaders/taa.hlsl vs_velocity_trees vs_4_0 taa_velocity_trees_vs)
+d3d8on11_shader(shaders/taa.hlsl ps_reactive ps_4_0 taa_reactive_ps)
 d3d8on11_shader(shaders/ff.hlsl vs_main vs_4_0 ff_vs)
 d3d8on11_shader(shaders/ff.hlsl ps_main ps_4_0 ff_ps)
 # M10b (G44): the same pixel shader for draws with at most one or two active texture stages

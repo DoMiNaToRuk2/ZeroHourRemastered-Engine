@@ -1302,6 +1302,22 @@ private:
 	bool TaaEnsureArena();	///< false (logged once) when the arena cannot be created
 	void ReleaseTaaArena();
 	void TaaTreeAfterDraw(D3DPRIMITIVETYPE type, bool indexed, UINT count, UINT start, INT baseVertex);	///< chunk 3c: a swaying tree's redraw
+	// F9 chunk 3f: the reactive mask (the WATER pass's draws: their pixels keep less history)
+	ID3D11Texture2D* m_taaReactive = nullptr;	///< R8_UNORM, the scene depth's size and sample count (max-blended weights)
+	ID3D11RenderTargetView* m_taaReactiveRTV = nullptr;
+	ID3D11ShaderResourceView* m_taaReactiveSRV = nullptr;
+	ID3D11Texture2D* m_taaReactive1 = nullptr;	///< R8_UNORM single sample: the pixel's largest weight (the depth pass writes it)
+	ID3D11RenderTargetView* m_taaReactive1RTV = nullptr;
+	ID3D11ShaderResourceView* m_taaReactive1SRV = nullptr;
+	ID3D11PixelShader* m_taaReactivePS = nullptr;	///< no inputs (links with any vertex stage): the weight
+	ID3D11BlendState* m_taaReactiveMax = nullptr;	///< blend op MAX
+	ID3D11DepthStencilState* m_taaReactiveDS = nullptr;	///< depth LESS_EQUAL, no write, no stencil
+	bool m_taaReactiveFailed = false;	///< creation failed (logged once): no reactive mask until the next Reset
+	bool m_taaReactiveUsed = false;	///< this frame drew into the reactive target (it is cleared at the first such draw)
+	unsigned long long m_taaReactiveDraws = 0, m_taaReactiveSkipped = 0;	///< summary
+	bool TaaEnsureReactive();	///< false (logged once) when the reactive objects cannot be created
+	void TaaReactiveAfterDraw(D3DPRIMITIVETYPE type, bool indexed, UINT count, UINT start, INT baseVertex);	///< a WATER pass draw into the reactive target
+	void ReleaseTaaReactive();
 };
 
 } // namespace d3d8on11
