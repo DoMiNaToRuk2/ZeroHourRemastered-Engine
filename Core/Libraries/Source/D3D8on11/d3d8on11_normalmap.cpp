@@ -75,8 +75,8 @@ const UINT NM_VS_CONSTANT_SLOT = 10;
 const UINT NM_CONSTANT_SLOT = 11;
 /// t24 is free (t0-t15 stages, t16-t19 W3c's fix-up, t20 F6, t21-t23 F8's water): the draw's linked normal map
 const UINT NM_COMPANION_SLOT = 24;
-/// F7 chunk 4: t25, the draw's linked roughness map
-const UINT NM_ROUGH_SLOT = 25;
+/// F7 chunk 4: t26, the draw's linked roughness map (review pass 10: t25 is F8's sky plane, WATER_SKY_SLOT, on f8-water)
+const UINT NM_ROUGH_SLOT = 26;
 /// b11's size: params, mode; F7 chunk 3: three terrain light directions, three diffuse colours, (count, height per luminance)
 const UINT NM_CONSTANT_FLOATS = 36;
 
@@ -406,7 +406,7 @@ void NativeDevice8::NmBind()
 		c[33] = l.texelWorld;
 		mode[3] = m_nmDrawDetailFF ? 1u : 0u;	// PixelMainNM's terrain mode
 	}
-	c[35] = m_nmDrawRoughSRV ? 1.0f : 0.0f;	// F7 chunk 4: a roughness map at t25
+	c[35] = m_nmDrawRoughSRV ? 1.0f : 0.0f;	// F7 chunk 4: a roughness map at t26
 	memcpy(&c[4], mode, sizeof(mode));
 	if (!m_nmUploadedValid || memcmp(c, m_nmUploaded, sizeof(c)) != 0)
 	{

@@ -873,7 +873,7 @@ cbuffer FFNormalMapConstants : register(b11)
 };
 
 Texture2D<float4> g_nmTex : register(t24);
-Texture2D<float4> g_nmRough : register(t25);	// F7 chunk 4: red roughness, green metallic (g_nmTerrainParams.w = 1 when bound)
+Texture2D<float4> g_nmRough : register(t26);	// F7 chunk 4: red roughness, green metallic (g_nmTerrainParams.w = 1 when bound)
 
 // An 8-bit unsigned channel as a signed component: the code 128 is exactly 0 (so a flat map gives exactly the classic pixel)
 float NmSigned(float c)
@@ -1155,7 +1155,7 @@ float4 PixelMainNM(VSOutputNM nm, const uint maxStages)
 	[branch] if (g_nmParams.w > 0.0 && g_nmTerrainParams.w > 0.5 && g_nmMode.w == 0u && n_vsFlags.z > 0u && (uint)n_lights[0].position.w == 3u)
 	{
 		const float4 rm = g_nmRough.SampleGrad(g_samp0, uv[0].xy, dx[0].xy, dy[0].xy);
-		const float rough = clamp(rm.r, 0.04, 1.0);
+		const float rough = clamp(rm.r, 0.08, 1.0);	// review pass 10: 0.04 let D reach ~3000 on smooth metal (white sparkles)
 		const float metal = saturate(rm.g);
 		const float a = rough * rough;
 		const float kernel = dot(npDx, npDx) + dot(npDy, npDy);
@@ -1173,7 +1173,8 @@ float4 PixelMainNM(VSOutputNM nm, const uint maxStages)
 		const float3 base = g_tex0.SampleGrad(g_samp0, uv[0].xy, dx[0].xy, dy[0].xy).rgb;
 		const float3 F0 = lerp(float3(0.04, 0.04, 0.04), base, metal);
 		const float3 F = F0 + (1.0 - F0) * pow(1.0 - VdotH, 5.0);
-		const float3 spec = D * vis * F * NdotL * n_lights[0].diffuse.rgb * g_nmParams.w;
+		// at most 4x the sun's colour (times the strength) before the saturate, so a tiny highlight cannot blow out to white
+		const float3 spec = min(D * vis * F * NdotL, 4.0) * n_lights[0].diffuse.rgb * g_nmParams.w;
 		current.rgb = saturate(current.rgb + spec);
 	}
 	float4 o = FinishPixel(current, input);

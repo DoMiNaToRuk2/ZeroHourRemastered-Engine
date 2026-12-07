@@ -1617,12 +1617,39 @@ static unsigned s_nmLinked = 0, s_nmLoadFailed = 0;
 /// (after a Reset the textures are reloaded, and so are their normal maps) and replaces the entry; house-colour copies, made
 /// during a game, link the cached one instead of reading and creating it again (no hitch, no duplicate copies).
 static std::map<std::string, IDirect3DTexture8*> s_nmCache;
+static size_t s_nmCacheSwept = 0;	///< the cache's size after the last sweep (W3DRemaster_SweepNormalMapCache)
 static void W3DRemaster_ReleaseNormalMapCache()
 {
 	for (auto& e : s_nmCache)
 		if (e.second)
 			e.second->Release();
 	s_nmCache.clear();
+	s_nmCacheSwept = 0;
+}
+
+/// F7 (review pass 7 LOW): drops the cached normal / roughness maps no texture links any more (the cache holds their only
+/// reference: their textures were freed, e.g. with the last map's), so memory does not grow map after map. Run at each new map's
+/// terrain atlas and whenever the cache has grown by 64 entries since the last sweep.
+static void W3DRemaster_SweepNormalMapCache()
+{
+	for (auto it = s_nmCache.begin(); it != s_nmCache.end();)
+	{
+		IDirect3DTexture8* t = it->second;
+		if (t == nullptr)
+		{
+			it = s_nmCache.erase(it);
+			continue;
+		}
+		t->AddRef();
+		if (t->Release() == 1)
+		{
+			t->Release();
+			it = s_nmCache.erase(it);
+		}
+		else
+			++it;
+	}
+	s_nmCacheSwept = s_nmCache.size();
 }
 
 /// F7: reads a DDS normal map (DXT5, or 32-bit A8R8G8B8 / X8R8G8B8, with or without mip levels; our own HD texture output packed by
@@ -1753,6 +1780,8 @@ static void W3DRemaster_LinkCompanion(IDirect3DBaseTexture8* texture, const std:
 	if (slot)
 		slot->Release();
 	slot = normal;	// the cache keeps our reference (the texture holds its own)
+	if (s_nmCache.size() >= s_nmCacheSwept + 64)
+		W3DRemaster_SweepNormalMapCache();
 }
 
 static void W3DRemaster_LinkNormalMap(IDirect3DBaseTexture8* texture, const char* name)
@@ -1867,9 +1896,13 @@ static void W3DRemaster_TerrainAtlasMade(TextureClass* atlas, Int numClasses, co
 	D3DSURFACE_DESC desc;
 	if (d3d == nullptr || FAILED(d3d->GetLevelDesc(0, &desc)) || desc.Width < 256 || desc.Height < 64 || desc.Width > 4096 || desc.Height > 4096)
 		return;
+	W3DRemaster_SweepNormalMapCache();	// a new map: drop the last map's unused normal maps
 	const UINT W = desc.Width, H = desc.Height;
 	std::vector<unsigned char> atlasXY((size_t)W * H * 2, 128);
 	unsigned found = 0, missing = 0;
+	// review pass 9 LOW: classes that share a terrain texture decode its normal map once
+	struct Decoded { std::vector<unsigned char> xy; UINT w = 0, h = 0; bool ok = false; };
+	std::map<std::string, Decoded> decoded;
 	for (Int c = 0; c < numClasses; ++c)
 	{
 		const WorldHeightMapAtlasClass& k = classes[c];
@@ -1883,16 +1916,23 @@ static void W3DRemaster_TerrainAtlasMade(TextureClass* atlas, Int numClasses, co
 		if (dot != std::string::npos)
 			base = base.substr(0, dot);
 		std::transform(base.begin(), base.end(), base.begin(), [](char ch) { return (char)tolower((unsigned char)ch); });
-		std::vector<unsigned char> src;
-		UINT sw = 0, sh = 0;
-		// <dir>\terrain\ first (a terrain TGA and a model's texture can share a base name), then <dir>
-		const std::string path = std::string(s_nmDir.str()) + "\\terrain\\" + base + "_nrm.dds";
-		const std::string path2 = std::string(s_nmDir.str()) + "\\" + base + "_nrm.dds";
-		if (!W3DRemaster_ReadNormalXY(path.c_str(), src, sw, sh) && !W3DRemaster_ReadNormalXY(path2.c_str(), src, sw, sh))
+		auto dit = decoded.find(base);
+		if (dit == decoded.end())
+		{
+			Decoded d;
+			// <dir>\terrain\ first (a terrain TGA and a model's texture can share a base name), then <dir>
+			const std::string path = std::string(s_nmDir.str()) + "\\terrain\\" + base + "_nrm.dds";
+			const std::string path2 = std::string(s_nmDir.str()) + "\\" + base + "_nrm.dds";
+			d.ok = W3DRemaster_ReadNormalXY(path.c_str(), d.xy, d.w, d.h) || W3DRemaster_ReadNormalXY(path2.c_str(), d.xy, d.w, d.h);
+			dit = decoded.insert(std::make_pair(base, std::move(d))).first;
+		}
+		if (!dit->second.ok)
 		{
 			++missing;
 			continue;
 		}
+		const std::vector<unsigned char>& src = dit->second.xy;
+		const UINT sw = dit->second.w, sh = dit->second.h;
 		++found;
 		const Int side = k.widthInTiles * TILE_PIXEL_EXTENT;
 		const Int pad = 4;	// TILE_OFFSET / 2: the colour atlas repeats each class's edge this far
