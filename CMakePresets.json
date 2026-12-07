@@ -159,6 +159,24 @@
             }
         },
         {
+            "name": "win32-vcpkg-ffmpeg",
+            "inherits": "win32-vcpkg",
+            "displayName": "Windows 32bit VCPKG Release with the FFmpeg video player (0 Hour Remastered)",
+            "description": "32-bit build with Bink and FFmpeg side by side (Options.ini RemasterVideo = FFmpeg picks FFmpeg). FFmpeg is linked as LGPL DLLs through the x86-windows-static-md-ffmpeg triplet; own vcpkg buildtrees (bt32ff) and an install prefix inside the build folder, so it never touches the normal build or the Steam install.",
+            "cacheVariables": {
+                "VCPKG_TARGET_TRIPLET": "x86-windows-static-md-ffmpeg",
+                "VCPKG_INSTALL_OPTIONS": "--x-buildtrees-root=$env{LOCALAPPDATA}/vcpkg/bt32ff",
+                "RTS_INSTALL_PREFIX_ZEROHOUR": "${sourceDir}/build/${presetName}/install",
+                "RTS_BUILD_OPTION_FFMPEG": "ON",
+                "RTS_BUILD_ZEROHOUR": "ON",
+                "RTS_BUILD_GENERALS": "OFF",
+                "RTS_BUILD_CORE_TOOLS": "OFF",
+                "RTS_BUILD_ZEROHOUR_TOOLS": "OFF",
+                "RTS_BUILD_CORE_EXTRAS": "OFF",
+                "RTS_BUILD_ZEROHOUR_EXTRAS": "OFF"
+            }
+        },
+        {
             "name": "win32-vcpkg-profile",
             "inherits": "win32-vcpkg",
             "displayName": "Windows 32bit VCPKG Profile",
@@ -218,6 +236,7 @@
                 "RTS_BUILD_OUTPUT_SUFFIX": "64",
                 "RTS_INSTALL_PREFIX_ZEROHOUR": "${sourceDir}/build/${presetName}/install",
                 "RTS_BUILD_OPTION_FFMPEG": "ON",
+                "RTS_BUILD_OPTION_OPENAL": "ON",
                 "RTS_BUILD_ZEROHOUR": "ON",
                 "RTS_BUILD_GENERALS": "OFF",
                 "RTS_BUILD_CORE_TOOLS": "OFF",
@@ -363,6 +382,13 @@
             "displayName": "Build Windows 64bit VCPKG Debug",
             "description": "Build Windows 64bit VCPKG Debug",
             "configuration": "Debug"
+        },
+        {
+            "name": "win32-vcpkg-ffmpeg",
+            "configurePreset": "win32-vcpkg-ffmpeg",
+            "displayName": "Build Windows 32bit VCPKG Release with the FFmpeg video player",
+            "description": "Build Windows 32bit VCPKG Release with the FFmpeg video player",
+            "configuration": "Release"
         },
         {
             "name": "win32-vcpkg-optimized",

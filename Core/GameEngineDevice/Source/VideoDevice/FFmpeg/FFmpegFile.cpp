@@ -24,23 +24,36 @@
 
 //////// FFmpegFile.cpp ///////////////////////////
 // Stephan Vedder, April 2025
+// 0 Hour Remastered (Phase 5 chunk 4): reworked for exact Bink behaviour, see FFmpegFile.h and
+// docs/FFMPEG_VIDEO.md.
 /////////////////////////////////////////////////
 
 #include "VideoDevice/FFmpeg/FFmpegFile.h"
 #include "Common/File.h"
+
+#include <string.h>
 
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 }
 
+namespace
+{
+	void logAvError(const char *what, int result)
+	{
+		char errorBuffer[256];
+		av_strerror(result, errorBuffer, sizeof(errorBuffer));
+		DEBUG_LOG(("FFmpegFile: '%s' failed: %s", what, errorBuffer));
+	}
+
+	UnsignedInt readLE32(const UnsignedByte *p)
+	{
+		return (UnsignedInt)p[0] | ((UnsignedInt)p[1] << 8) | ((UnsignedInt)p[2] << 16) | ((UnsignedInt)p[3] << 24);
+	}
+}
 
 FFmpegFile::FFmpegFile() {}
-
-FFmpegFile::FFmpegFile(File *file)
-{
-	open(file);
-}
 
 FFmpegFile::~FFmpegFile()
 {
@@ -49,39 +62,93 @@ FFmpegFile::~FFmpegFile()
 
 Bool FFmpegFile::open(File *file)
 {
-	DEBUG_ASSERTCRASH(m_file == nullptr, ("already open"));
-	DEBUG_ASSERTCRASH(file != nullptr, ("null file pointer"));
-#if LOGGING_LEVEL != LOGLEVEL_NONE
-	av_log_set_level(AV_LOG_INFO);
-#endif
+	DEBUG_ASSERTCRASH(m_fmtCtx == nullptr, ("already open"));
+	if (file == nullptr)
+		return false;
 
-// This is required for FFmpeg older than 4.0 -> deprecated afterwards though
-#if LIBAVFORMAT_VERSION_MAJOR < 58
-	av_register_all();
-#endif
+	// Like BinkOpen(..., BINKPRELOADALL): the whole movie is read now, so playback never waits for the disk
+	// and rewinding (looping videos) is a memory seek.
+	const Int size = file->size();
+	if (size > 0) {
+		m_data.resize((size_t)size);
+		const Int bytesRead = file->read(m_data.data(), size);
+		if (bytesRead != size)
+			m_data.clear();
+	}
+	file->close();
 
-	m_file = file;
+	if (m_data.empty()) {
+		DEBUG_LOG(("FFmpegFile: could not read the movie file"));
+		return false;
+	}
 
-	// FFmpeg setup
+	readBinkHeader();
+
+	if (!openDemuxer()) {
+		close();
+		return false;
+	}
+
+	m_packet = av_packet_alloc();
+	if (m_packet == nullptr) {
+		close();
+		return false;
+	}
+
+	return true;
+}
+
+/**
+ * Frame count and frame rate exactly as Bink reports them: the header's frame count is HBINK::Frames.
+ * Bink 1 ("BIK") and Bink 2 ("KB2") share the layout of these fields.
+ */
+void FFmpegFile::readBinkHeader()
+{
+	m_numFrames = 0;
+	m_fpsNum = 0;
+	m_fpsDen = 0;
+
+	if (m_data.size() < 44)
+		return;
+
+	const UnsignedByte *h = m_data.data();
+	const Bool isBink = (h[0] == 'B' && h[1] == 'I' && h[2] == 'K') || (h[0] == 'K' && h[1] == 'B' && h[2] == '2');
+	if (!isBink)
+		return;
+
+	const UnsignedInt frames = readLE32(h + 8);
+	const UnsignedInt fpsNum = readLE32(h + 28);
+	const UnsignedInt fpsDen = readLE32(h + 32);
+	if (frames > 0 && frames < 0x7fffffff)
+		m_numFrames = (Int)frames;
+	if (fpsNum > 0 && fpsDen > 0 && fpsNum < 0x7fffffff && fpsDen < 0x7fffffff) {
+		m_fpsNum = (Int)fpsNum;
+		m_fpsDen = (Int)fpsDen;
+	}
+}
+
+Bool FFmpegFile::openDemuxer()
+{
+	m_readPos = 0;
+	m_draining = false;
+
 	m_fmtCtx = avformat_alloc_context();
-	if (!m_fmtCtx) {
-		DEBUG_LOG(("Failed to alloc AVFormatContext"));
-		close();
+	if (m_fmtCtx == nullptr) {
+		DEBUG_LOG(("FFmpegFile: failed to alloc AVFormatContext"));
 		return false;
 	}
 
-	constexpr size_t avio_ctx_buffer_size = 0x10000;
-	uint8_t *buffer = static_cast<uint8_t *>(av_malloc(avio_ctx_buffer_size));
+	constexpr int avioBufferSize = 0x10000;
+	UnsignedByte *buffer = static_cast<UnsignedByte *>(av_malloc(avioBufferSize));
 	if (buffer == nullptr) {
-		DEBUG_LOG(("Failed to alloc AVIOContextBuffer"));
-		close();
+		DEBUG_LOG(("FFmpegFile: failed to alloc the AVIO buffer"));
 		return false;
 	}
 
-	m_avioCtx = avio_alloc_context(buffer, avio_ctx_buffer_size, 0, file, &readPacket, nullptr, nullptr);
+	m_avioCtx = avio_alloc_context(buffer, avioBufferSize, 0, this, &readPacket, nullptr, &seekPacket);
 	if (m_avioCtx == nullptr) {
-		DEBUG_LOG(("Failed to alloc AVIOContext"));
-		close();
+		av_free(buffer);
+		DEBUG_LOG(("FFmpegFile: failed to alloc AVIOContext"));
 		return false;
 	}
 
@@ -90,301 +157,287 @@ Bool FFmpegFile::open(File *file)
 
 	int result = avformat_open_input(&m_fmtCtx, nullptr, nullptr, nullptr);
 	if (result < 0) {
-		char error_buffer[1024];
-		av_strerror(result, error_buffer, sizeof(error_buffer));
-		DEBUG_LOG(("Failed 'avformat_open_input': %s", error_buffer));
-		close();
+		// avformat_open_input frees the context on failure
+		logAvError("avformat_open_input", result);
 		return false;
 	}
 
 	result = avformat_find_stream_info(m_fmtCtx, nullptr);
 	if (result < 0) {
-		char error_buffer[1024];
-		av_strerror(result, error_buffer, sizeof(error_buffer));
-		DEBUG_LOG(("Failed 'avformat_find_stream_info': %s", error_buffer));
-		close();
+		logAvError("avformat_find_stream_info", result);
 		return false;
 	}
 
+	m_videoStream = -1;
+	m_audioStream = -1;
+	m_streams.clear();
 	m_streams.resize(m_fmtCtx->nb_streams);
-	for (unsigned int stream_idx = 0; stream_idx < m_fmtCtx->nb_streams; stream_idx++) {
-		AVStream *av_stream = m_fmtCtx->streams[stream_idx];
-		const AVCodec *input_codec = avcodec_find_decoder(av_stream->codecpar->codec_id);
-		if (input_codec == nullptr) {
-			DEBUG_LOG(("Codec not supported: '%s'", avcodec_get_name(av_stream->codecpar->codec_id)));
-			close();
-			return false;
+
+	for (unsigned int streamIndex = 0; streamIndex < m_fmtCtx->nb_streams; ++streamIndex) {
+		AVStream *avStream = m_fmtCtx->streams[streamIndex];
+		const int type = avStream->codecpar->codec_type;
+
+		// Decode the first video stream and the first audio stream only. Bink plays sound track 0 by default.
+		if (type == AVMEDIA_TYPE_VIDEO && m_videoStream >= 0)
+			continue;
+		if (type == AVMEDIA_TYPE_AUDIO && m_audioStream >= 0)
+			continue;
+		if (type != AVMEDIA_TYPE_VIDEO && type != AVMEDIA_TYPE_AUDIO)
+			continue;
+
+		const AVCodec *codec = avcodec_find_decoder(avStream->codecpar->codec_id);
+		if (codec == nullptr) {
+			DEBUG_LOG(("FFmpegFile: codec not supported: '%s'", avcodec_get_name(avStream->codecpar->codec_id)));
+			continue;
 		}
 
-		AVCodecContext *codec_ctx = avcodec_alloc_context3(input_codec);
-		if (codec_ctx == nullptr) {
-			DEBUG_LOG(("Could not allocate codec context"));
-			close();
-			return false;
-		}
+		AVCodecContext *codecCtx = avcodec_alloc_context3(codec);
+		if (codecCtx == nullptr)
+			continue;
 
-		result = avcodec_parameters_to_context(codec_ctx, av_stream->codecpar);
+		result = avcodec_parameters_to_context(codecCtx, avStream->codecpar);
+		if (result >= 0) {
+			// One decoding thread: these movies are small and the game's own threads must stay undisturbed.
+			codecCtx->thread_count = 1;
+			result = avcodec_open2(codecCtx, codec, nullptr);
+		}
 		if (result < 0) {
-			char error_buffer[1024];
-			av_strerror(result, error_buffer, sizeof(error_buffer));
-			DEBUG_LOG(("Failed 'avcodec_parameters_to_context': %s", error_buffer));
-			close();
-			return false;
+			logAvError("avcodec_open2", result);
+			avcodec_free_context(&codecCtx);
+			continue;
 		}
 
-		result = avcodec_open2(codec_ctx, input_codec, nullptr);
-		if (result < 0) {
-			char error_buffer[1024];
-			av_strerror(result, error_buffer, sizeof(error_buffer));
-			DEBUG_LOG(("Failed 'avcodec_open2': %s", error_buffer));
-			close();
-			return false;
-		}
-
-		FFmpegStream &output_stream = m_streams[stream_idx];
-		output_stream.codec_ctx = codec_ctx;
-		output_stream.codec = input_codec;
-		output_stream.stream_type = input_codec->type;
-		output_stream.stream_idx = stream_idx;
-		output_stream.frame = av_frame_alloc();
+		FFmpegStream &stream = m_streams[streamIndex];
+		stream.codec_ctx = codecCtx;
+		stream.stream_type = type;
+		stream.frame = av_frame_alloc();
+		if (type == AVMEDIA_TYPE_VIDEO)
+			m_videoStream = (Int)streamIndex;
+		else
+			m_audioStream = (Int)streamIndex;
 	}
 
-	m_packet = av_packet_alloc();
+	if (m_videoStream < 0) {
+		DEBUG_LOG(("FFmpegFile: no decodable video stream"));
+		return false;
+	}
 
+	// Not a Bink file (a mod's movie in another container): take the count and rate from the container.
+	AVStream *videoStream = m_fmtCtx->streams[m_videoStream];
+	if (m_fpsNum <= 0 || m_fpsDen <= 0) {
+		AVRational rate = videoStream->avg_frame_rate;
+		if (rate.num <= 0 || rate.den <= 0)
+			rate = videoStream->r_frame_rate;
+		if (rate.num <= 0 || rate.den <= 0)
+			rate = av_make_q(30, 1);
+		m_fpsNum = rate.num;
+		m_fpsDen = rate.den;
+	}
+	if (m_numFrames <= 0) {
+		Int64 frames = videoStream->nb_frames;
+		if (frames <= 0 && videoStream->duration > 0)
+			frames = av_rescale_q(videoStream->duration, videoStream->time_base, av_make_q(m_fpsDen, m_fpsNum));
+		if (frames <= 0 && m_fmtCtx->duration > 0)
+			frames = av_rescale_q(m_fmtCtx->duration, av_make_q(1, AV_TIME_BASE), av_make_q(m_fpsDen, m_fpsNum));
+		m_numFrames = (frames > 0 && frames < 0x7fffffff) ? (Int)frames : 1;
+	}
+
+	m_width = m_streams[m_videoStream].codec_ctx->width;
+	m_height = m_streams[m_videoStream].codec_ctx->height;
 	return true;
 }
 
-/**
- * Read an FFmpeg packet from file
- */
-int FFmpegFile::readPacket(void *opaque, uint8_t *buf, int buf_size)
+void FFmpegFile::closeDemuxer()
 {
-	File *file = static_cast<File *>(opaque);
-	const int read = file->read(buf, buf_size);
-
-	// Streaming protocol requires us to return real errors - when we read less equal 0 we're at EOF
-	if (read <= 0)
-		return AVERROR_EOF;
-
-	return read;
-}
-
-/**
- * close all the open FFmpeg handles for an open file.
- */
-void FFmpegFile::close()
-{
-	if (m_fmtCtx != nullptr) {
-		avformat_close_input(&m_fmtCtx);
-	}
-
-	for (auto &stream : m_streams) {
-		if (stream.codec_ctx != nullptr) {
+	for (FFmpegStream &stream : m_streams) {
+		if (stream.codec_ctx != nullptr)
 			avcodec_free_context(&stream.codec_ctx);
+		if (stream.frame != nullptr)
 			av_frame_free(&stream.frame);
-		}
 	}
 	m_streams.clear();
+
+	if (m_fmtCtx != nullptr)
+		avformat_close_input(&m_fmtCtx);
 
 	if (m_avioCtx != nullptr) {
 		av_freep(&m_avioCtx->buffer);
 		avio_context_free(&m_avioCtx);
 	}
 
-	if (m_packet != nullptr) {
-		av_packet_free(&m_packet);
+	m_videoStream = -1;
+	m_audioStream = -1;
+	m_draining = false;
+}
+
+/**
+ * Read from the in-memory file
+ */
+int FFmpegFile::readPacket(void *opaque, UnsignedByte *buf, int bufSize)
+{
+	FFmpegFile *self = static_cast<FFmpegFile *>(opaque);
+	const Int64 total = (Int64)self->m_data.size();
+	const Int64 left = total - self->m_readPos;
+	if (left <= 0 || bufSize <= 0)
+		return AVERROR_EOF;
+
+	const int count = (int)(left < (Int64)bufSize ? left : (Int64)bufSize);
+	memcpy(buf, self->m_data.data() + self->m_readPos, (size_t)count);
+	self->m_readPos += count;
+	return count;
+}
+
+Int64 FFmpegFile::seekPacket(void *opaque, Int64 offset, int whence)
+{
+	FFmpegFile *self = static_cast<FFmpegFile *>(opaque);
+	const Int64 total = (Int64)self->m_data.size();
+
+	switch (whence & ~AVSEEK_FORCE) {
+		case AVSEEK_SIZE: return total;
+		case SEEK_SET: break;
+		case SEEK_CUR: offset += self->m_readPos; break;
+		case SEEK_END: offset += total; break;
+		default: return -1;
 	}
 
-	if (m_file != nullptr) {
-		m_file->close();
-		m_file = nullptr;
+	if (offset < 0 || offset > total)
+		return -1;
+
+	self->m_readPos = offset;
+	return offset;
+}
+
+/**
+ * close all the open FFmpeg handles and free the file data.
+ */
+void FFmpegFile::close()
+{
+	closeDemuxer();
+
+	if (m_packet != nullptr)
+		av_packet_free(&m_packet);
+
+	m_data.clear();
+	m_data.shrink_to_fit();
+	m_readPos = 0;
+}
+
+Bool FFmpegFile::rewind()
+{
+	if (m_fmtCtx == nullptr && m_data.empty())
+		return false;
+
+	if (m_fmtCtx != nullptr && !m_draining) {
+		// The Bink demuxer can seek to its first frame; other demuxers to timestamp 0.
+		const int result = av_seek_frame(m_fmtCtx, m_videoStream, 0, AVSEEK_FLAG_BACKWARD);
+		if (result >= 0) {
+			for (FFmpegStream &stream : m_streams) {
+				if (stream.codec_ctx != nullptr)
+					avcodec_flush_buffers(stream.codec_ctx);
+			}
+			return true;
+		}
+		logAvError("av_seek_frame", result);
+	}
+
+	// Drained decoders cannot be flushed back into use reliably, and a failed seek leaves the demuxer in an
+	// unknown state: open the demuxer and the decoders again from memory.
+	closeDemuxer();
+	if (!openDemuxer()) {
+		closeDemuxer();
+		return false;
+	}
+	return true;
+}
+
+Bool FFmpegFile::drainDecoder(FFmpegStream &stream, Int streamIndex)
+{
+	for (;;) {
+		const int result = avcodec_receive_frame(stream.codec_ctx, stream.frame);
+		if (result == AVERROR(EAGAIN) || result == AVERROR_EOF)
+			return true;
+		if (result < 0) {
+			logAvError("avcodec_receive_frame", result);
+			return false;
+		}
+
+		if (m_frameCallback != nullptr)
+			m_frameCallback(stream.frame, streamIndex, stream.stream_type, m_userData);
+		av_frame_unref(stream.frame);
 	}
 }
 
 Bool FFmpegFile::decodePacket()
 {
-	DEBUG_ASSERTCRASH(m_fmtCtx != nullptr, ("null format context"));
-	DEBUG_ASSERTCRASH(m_packet != nullptr, ("null packet pointer"));
-
-	int result = av_read_frame(m_fmtCtx, m_packet);
-	if (result == AVERROR_EOF)
+	if (m_fmtCtx == nullptr || m_packet == nullptr)
 		return false;
 
-	const int stream_idx = m_packet->stream_index;
-	if (stream_idx < 0 || (size_t)stream_idx >= m_streams.size()) {
-		DEBUG_LOG(("Invalid stream index: %d (total streams: %zu)", stream_idx, m_streams.size()));
+	if (m_draining)
+		return false;
+
+	const int readResult = av_read_frame(m_fmtCtx, m_packet);
+	if (readResult < 0) {
+		if (readResult != AVERROR_EOF)
+			logAvError("av_read_frame", readResult);
+
+		// End of the file: drain what the decoders still hold (the Bink decoders hold nothing, others may).
+		m_draining = true;
+		for (size_t i = 0; i < m_streams.size(); ++i) {
+			FFmpegStream &stream = m_streams[i];
+			if (stream.codec_ctx == nullptr)
+				continue;
+			if (avcodec_send_packet(stream.codec_ctx, nullptr) >= 0)
+				drainDecoder(stream, (Int)i);
+		}
+		return false;
+	}
+
+	const Int streamIndex = m_packet->stream_index;
+	if (streamIndex < 0 || (size_t)streamIndex >= m_streams.size() || m_streams[streamIndex].codec_ctx == nullptr) {
 		av_packet_unref(m_packet);
 		return true;
 	}
 
-	auto &stream = m_streams[stream_idx];
-	AVCodecContext *codec_ctx = stream.codec_ctx;
-	if (codec_ctx == nullptr) {
-		DEBUG_LOG(("Null codec context for stream %d", stream_idx));
-		av_packet_unref(m_packet);
-		return true;
-	}
-
-	result = avcodec_send_packet(codec_ctx, m_packet);
-	// Check if we need more data
-	if (result == AVERROR(EAGAIN))
-		return true;
-
-	// Handle any other errors
-	if (result < 0) {
-		char error_buffer[1024];
-		av_strerror(result, error_buffer, sizeof(error_buffer));
-		DEBUG_LOG(("Failed 'avcodec_send_packet': %s", error_buffer));
-		av_packet_unref(m_packet);
-		return false;
+	FFmpegStream &stream = m_streams[streamIndex];
+	int result = avcodec_send_packet(stream.codec_ctx, m_packet);
+	if (result == AVERROR(EAGAIN)) {
+		// The decoder is full: take its frames, then send again.
+		drainDecoder(stream, streamIndex);
+		result = avcodec_send_packet(stream.codec_ctx, m_packet);
 	}
 	av_packet_unref(m_packet);
 
-	// Get all frames in this packet
-	while (result >= 0) {
-		result = avcodec_receive_frame(codec_ctx, stream.frame);
-
-		// Check if we need more data
-		if (result == AVERROR(EAGAIN))
-			return true;
-
-		// Handle any other errors
-		if (result < 0) {
-			char error_buffer[1024];
-			av_strerror(result, error_buffer, sizeof(error_buffer));
-			DEBUG_LOG(("Failed 'avcodec_receive_frame': %s", error_buffer));
-			return false;
-		}
-
-		// Validate the frame before passing to callback
-		if (stream.frame != nullptr && stream.frame->data[0] != nullptr && 
-			stream.frame->width > 0 && stream.frame->height > 0) {
-			if (m_frameCallback != nullptr) {
-				m_frameCallback(stream.frame, stream_idx, stream.stream_type, m_userData);
-			}
-		} else {
-			DEBUG_LOG(("Decoded frame has invalid data or dimensions"));
-		}
+	if (result < 0) {
+		// A damaged packet: skip it like Bink skips a bad frame, keep going.
+		logAvError("avcodec_send_packet", result);
+		return true;
 	}
 
+	drainDecoder(stream, streamIndex);
 	return true;
-}
-
-void FFmpegFile::seekFrame(int frame_idx)
-{
-	// Note: not tested, since not used ingame
-	for (const auto &stream : m_streams) {
-		Int64 timestamp = av_q2d(m_fmtCtx->streams[stream.stream_idx]->time_base) * frame_idx
-			* av_q2d(m_fmtCtx->streams[stream.stream_idx]->avg_frame_rate);
-		int result = av_seek_frame(m_fmtCtx, stream.stream_idx, timestamp, AVSEEK_FLAG_ANY);
-		if (result < 0) {
-			char error_buffer[1024];
-			av_strerror(result, error_buffer, sizeof(error_buffer));
-			DEBUG_LOG(("Failed 'av_seek_frame': %s", error_buffer));
-		}
-	}
-}
-
-Bool FFmpegFile::hasAudio() const
-{
-	const FFmpegStream *stream = findMatch(AVMEDIA_TYPE_AUDIO);
-	return stream != nullptr;
-}
-
-const FFmpegFile::FFmpegStream *FFmpegFile::findMatch(Int type) const
-{
-	for (auto &stream : m_streams) {
-		if (stream.stream_type == type)
-			return &stream;
-	}
-
-	return nullptr;
 }
 
 Int FFmpegFile::getNumChannels() const
 {
-	const FFmpegStream *stream = findMatch(AVMEDIA_TYPE_AUDIO);
-	if (stream == nullptr)
+	if (m_audioStream < 0)
 		return 0;
-
-	return stream->codec_ctx->ch_layout.nb_channels;
+	return m_streams[m_audioStream].codec_ctx->ch_layout.nb_channels;
 }
 
 Int FFmpegFile::getSampleRate() const
 {
-	const FFmpegStream *stream = findMatch(AVMEDIA_TYPE_AUDIO);
-	if (stream == nullptr)
+	if (m_audioStream < 0)
 		return 0;
-
-	return stream->codec_ctx->sample_rate;
+	return m_streams[m_audioStream].codec_ctx->sample_rate;
 }
 
-Int FFmpegFile::getBytesPerSample() const
+void FFmpegFile::getAudioTimeBase(Int &num, Int &den) const
 {
-	const FFmpegStream *stream = findMatch(AVMEDIA_TYPE_AUDIO);
-	if (stream == nullptr)
-		return 0;
-
-	return av_get_bytes_per_sample(stream->codec_ctx->sample_fmt);
+	num = 0;
+	den = 1;
+	if (m_audioStream < 0 || m_fmtCtx == nullptr)
+		return;
+	num = m_fmtCtx->streams[m_audioStream]->time_base.num;
+	den = m_fmtCtx->streams[m_audioStream]->time_base.den;
 }
 
-Int FFmpegFile::getSizeForSamples(Int numSamples) const
-{
-	const FFmpegStream *stream = findMatch(AVMEDIA_TYPE_AUDIO);
-	if (stream == nullptr)
-		return 0;
-
-	return av_samples_get_buffer_size(nullptr, stream->codec_ctx->ch_layout.nb_channels, numSamples, stream->codec_ctx->sample_fmt, 1);
-}
-
-Int FFmpegFile::getHeight() const
-{
-	const FFmpegStream *stream = findMatch(AVMEDIA_TYPE_VIDEO);
-	if (stream == nullptr)
-		return 0;
-
-	return stream->codec_ctx->height;
-}
-
-Int FFmpegFile::getWidth() const
-{
-	const FFmpegStream *stream = findMatch(AVMEDIA_TYPE_VIDEO);
-	if (stream == nullptr)
-		return 0;
-
-	return stream->codec_ctx->width;
-}
-
-Int FFmpegFile::getNumFrames() const
-{
-	const FFmpegStream *stream = findMatch(AVMEDIA_TYPE_VIDEO);
-	if (m_fmtCtx == nullptr || stream == nullptr || m_fmtCtx->streams[stream->stream_idx] == nullptr)
-		return 0;
-
-	return (m_fmtCtx->duration / (double)AV_TIME_BASE) * av_q2d(m_fmtCtx->streams[stream->stream_idx]->avg_frame_rate);
-}
-
-Int FFmpegFile::getCurrentFrame() const
-{
-	const FFmpegStream *stream = findMatch(AVMEDIA_TYPE_VIDEO);
-	if (stream == nullptr)
-		return 0;
-	return stream->codec_ctx->frame_num;
-}
-
-Int FFmpegFile::getPixelFormat() const
-{
-	const FFmpegStream *stream = findMatch(AVMEDIA_TYPE_VIDEO);
-	if (stream == nullptr)
-		return AV_PIX_FMT_NONE;
-
-	return stream->codec_ctx->pix_fmt;
-}
-
-UnsignedInt FFmpegFile::getFrameTime() const
-{
-	const FFmpegStream *stream = findMatch(AVMEDIA_TYPE_VIDEO);
-	if (stream == nullptr)
-		return 0u;
-	return 1000u / av_q2d(m_fmtCtx->streams[stream->stream_idx]->avg_frame_rate);
-}

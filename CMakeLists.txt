@@ -37,6 +37,12 @@ if(RTS_BUILD_OPTION_OPENAL AND NOT RTS_OPENAL_SOFT_DIR)
     list(APPEND VCPKG_MANIFEST_FEATURES "openal")
 endif()
 
+# 0 Hour Remastered (Phase 5 chunk 4): FFmpeg is only fetched for the FFmpeg video player, as the vcpkg.json
+# feature "ffmpeg" (LGPL parts only). vcpkg reads VCPKG_MANIFEST_FEATURES at the first project() call.
+if(RTS_BUILD_OPTION_FFMPEG)
+    list(APPEND VCPKG_MANIFEST_FEATURES "ffmpeg")
+endif()
+
 # Top level project, doesn't really affect anything.
 project(genzh LANGUAGES C CXX)
 

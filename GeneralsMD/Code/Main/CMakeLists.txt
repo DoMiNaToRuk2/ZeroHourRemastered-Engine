@@ -195,6 +195,23 @@ if(WIN32)
 				"$<TARGET_FILE_DIR:z_generals>/crashpad_handler.exe"
 		)
 	endif()
+
+	# 0 Hour Remastered: builds with the FFmpeg video player (RTS_BUILD_OPTION_FFMPEG) get the LGPL FFmpeg DLLs and
+	# their licence next to the exe. The DLLs are delay-loaded (Core/GameEngineDevice/CMakeLists.txt).
+	if(RTS_FFMPEG_DLL_PATHS)
+		foreach(_rts_ffmpeg_dll IN LISTS RTS_FFMPEG_DLL_PATHS)
+			add_custom_command(TARGET z_generals POST_BUILD
+				COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_rts_ffmpeg_dll}" "$<TARGET_FILE_DIR:z_generals>"
+			)
+		endforeach()
+		if(EXISTS "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/share/ffmpeg/copyright")
+			add_custom_command(TARGET z_generals POST_BUILD
+				COMMAND ${CMAKE_COMMAND} -E copy_if_different
+					"${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/share/ffmpeg/copyright"
+					"$<TARGET_FILE_DIR:z_generals>/FFmpeg-LICENSE.txt"
+			)
+		endif()
+	endif()
 endif()
 
 # RC files optional for MinGW builds

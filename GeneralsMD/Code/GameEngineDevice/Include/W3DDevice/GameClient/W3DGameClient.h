@@ -112,7 +112,9 @@ protected:
   /// Manager for display strings
 	virtual DisplayStringManager *createDisplayStringManager() override { return NEW W3DDisplayStringManager; }
 #ifdef RTS_HAS_FFMPEG
-	virtual VideoPlayerInterface *createVideoPlayer() { return NEW FFmpegVideoPlayer; }
+	// 0 Hour Remastered (Phase 5 chunk 4): 32-bit keeps Bink unless Options.ini says RemasterVideo = FFmpeg;
+	// 64-bit has no Bink and always uses FFmpeg. See FFmpegVideoPlayer::createSelectedPlayer.
+	virtual VideoPlayerInterface *createVideoPlayer() override { return FFmpegVideoPlayer::createSelectedPlayer(); }
 #else
 	virtual VideoPlayerInterface *createVideoPlayer() override { return NEW BinkVideoPlayer; }
 #endif
