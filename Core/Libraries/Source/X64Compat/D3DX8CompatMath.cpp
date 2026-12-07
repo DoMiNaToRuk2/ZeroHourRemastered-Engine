@@ -16,6 +16,7 @@
 #include <d3dx8.h>
 #include <math.h>
 #include <xmmintrin.h>
+#include "../WWVegas/WWLib/x87compat.h"
 
 extern "C" {
 
@@ -261,14 +262,28 @@ D3DXMATRIX* WINAPI D3DXMatrixTranslation(D3DXMATRIX* pOut, FLOAT x, FLOAT y, FLO
 	return pOut;
 }
 
+// d3dx8.lib uses the x87 fsincos here (any FPU precision gives the same result), so the cosine and sine are the
+// x87 models from x87compat.h (66-bit pi argument reduction, as the hardware does), not the CRT's cosf/sinf.
+// For |Angle| >= 2^63 fsincos leaves the angle in st(0) and pushes nothing: d3dx8.lib then stores the angle as
+// the cosine, and the next fstp underflows the x87 stack and stores the default NaN (0xFFC00000), which its
+// fchs turns into 0x7FC00000. Checked against the real x86 d3dx8.lib on all 2^32 angles (tools\x64\rotzcheck.cpp,
+// x87 precision 24, 53 and 64 bits): 0 differences. Only caller: pointgr.cpp (particle rendering).
 D3DXMATRIX* WINAPI D3DXMatrixRotationZ(D3DXMATRIX* pOut, FLOAT Angle)
 {
-	const float c = cosf(Angle);
-	const float s = sinf(Angle);
+	float c = X87Compat::Fcos(Angle);
+	float s = X87Compat::Fsin(Angle);
+	float negS = -s;
+	const uint32_t bits = X87Compat::FBits(Angle);
+	if ((bits & 0x7FFFFFFFu) >= 0x5F000000u && (bits & 0x7F800000u) != 0x7F800000u)
+	{
+		c = Angle;
+		s = X87Compat::BitsF(0xFFC00000u);
+		negS = X87Compat::BitsF(0x7FC00000u);
+	}
 	D3DXMatrixIdentity(pOut);
 	pOut->_11 = c;
 	pOut->_12 = s;
-	pOut->_21 = -s;
+	pOut->_21 = negS;
 	pOut->_22 = c;
 	return pOut;
 }

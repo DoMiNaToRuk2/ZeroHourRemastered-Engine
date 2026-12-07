@@ -898,7 +898,11 @@ static LONG WINAPI UnHandledExceptionFilter(struct _EXCEPTION_POINTERS* e_info)
 // 0 Hour Remastered testing aid for the large-address-aware exe: -remasterReserveLowMemory <MB> reserves up to
 // <MB> of the free address space below 2 GB (MEM_RESERVE + PAGE_NOACCESS, never committed, never released)
 // before the game allocates anything, so that later allocations land above 0x80000000. With a value of 2048 or
-// more every free region below 2 GB is taken. Off unless the switch is given; it does nothing else.
+// more every free region below 2 GB is taken. On the 64-bit exe the limit is 4 GB instead (value 4096 or more
+// takes everything below 0x100000000), so a pointer cut to 32 bits shows up at once. Memory that already lives
+// below the limit (the process and CRT heaps made at startup, early DLL allocations) cannot be moved, so small
+// blocks may still come from there: the log line also shows a 64-byte malloc probe and a 64-byte probe from the
+// process heap. Off unless the switch is given; it does nothing else.
 static void remasterReserveLowMemoryIfRequested()
 {
 	static const char kSwitch[] = "-remasterReserveLowMemory";
@@ -966,11 +970,20 @@ static void remasterReserveLowMemoryIfRequested()
 	}
 
 	void* probe = malloc(1024 * 1024);
-	char msg[256];
+	void* smallProbe = malloc(64);
+	HANDLE processHeap = GetProcessHeap();
+	void* heapProbe = HeapAlloc(processHeap, 0, 64);
+	char msg[384];
 	_snprintf_s(msg, sizeof(msg), _TRUNCATE,
-		"0 Hour Remastered: -remasterReserveLowMemory reserved %u MB below %u GB in %u regions; 1 MB malloc probe at 0x%08llX\n",
+		"0 Hour Remastered: -remasterReserveLowMemory reserved %u MB below %u GB in %u regions; "
+		"probes: 1 MB malloc 0x%08llX, 64 B malloc 0x%08llX, 64 B process heap 0x%08llX\n",
 		(unsigned int)(reserved / (1024u * 1024u)), (unsigned int)(limit >> 30), regions,
-		(unsigned long long)reinterpret_cast<uintptr_t>(probe));
+		(unsigned long long)reinterpret_cast<uintptr_t>(probe),
+		(unsigned long long)reinterpret_cast<uintptr_t>(smallProbe),
+		(unsigned long long)reinterpret_cast<uintptr_t>(heapProbe));
+	if (heapProbe != nullptr)
+		HeapFree(processHeap, 0, heapProbe);
+	free(smallProbe);
 	free(probe);
 	OutputDebugStringA(msg);
 	fputs(msg, stdout);

@@ -417,6 +417,22 @@ Game jobs queued (exe staged in tests\x64stage\media):
   `StealthUpdate::m_pulsePhase`, only sets the drawable's opacity (not in the CRC). So the maths input logs from job 05
   are expected to show no input in the differing ranges; they still decide it.
 
+#### Iteration 4 notes (2026-12-07 evening)
+
+- D3DXMatrixRotationZ is now bit-identical to the 32-bit d3dx8.lib. d3dx8.lib uses the x87 `fsincos`, so the x64
+  version now uses the x87 models X87Compat::Fcos/Fsin (already proven for WWMath) instead of the CRT. For
+  |angle| >= 2^63, fsincos does not reduce the angle: d3dx8.lib stores the angle as the cosine and an x87-stack-underflow
+  NaN as the sine, and the x64 version copies that. Checked by `tools\x64\rotzcheck` (new) on all 2^32 angles in game
+  FPU mode (24-bit precision): RESULT_PC24. Spot checks (every 4099th angle) at 53- and 64-bit precision: 0 differences.
+  `d3dxcheck` (4.2M finite cases per function) now gives the same hash on x86 and x64 for all 8 functions, RotationZ
+  included. That removes the one known picture difference (pointgr.cpp particle rotation).
+- `d3dxcheck.cpp` builds again: its x86 self-check of the reverted D3DX8CompatInverse.h only runs if that header exists.
+- `-remasterReserveLowMemory` (reviewer pass 9): the log line now also shows a 64-byte malloc probe and a 64-byte
+  process-heap probe, and the comment describes the 4 GB / 4096 case on x64. Judge "no 32-bit pointers" only on memory
+  allocated after the reservation (small blocks may still come from heaps made before it).
+- Branch x64-c5 has one later commit (ddaaea050) that is not merged: an earlier version of the x64 DLL folder and
+  DX11-only work. It is superseded by 576a6842f and ccef2a807 on x64; do not merge it.
+
 ### Total remaining
 
 About **157 hours** (range about 125-200): 24 + 32 + 55 + 22 + 12 + 12. PLAN.md's earlier guess of
