@@ -33,6 +33,7 @@ set(D3D8ON11_SRC
     d3d8on11_world.cpp
     d3d8on11_shadow.cpp
     d3d8on11_soft.cpp
+    d3d8on11_taa.cpp
 )
 
 # HLSL is compiled at build time with the Windows SDK's fxc into headers (shader model 4.0), so the game
@@ -127,6 +128,12 @@ d3d8on11_shader(shaders/softparticle.hlsl ps_debug ps_4_0 softparticle_debug_ps)
 d3d8on11_shader(shaders/ff.hlsl ps_main_soft ps_4_0 ff_ps_soft)
 d3d8on11_shader(shaders/ff.hlsl ps_main_soft1 ps_4_0 ff_ps_soft1)
 d3d8on11_shader(shaders/ff.hlsl ps_main_soft2 ps_4_0 ff_ps_soft2)
+# F9: temporal anti-aliasing (the closest depth, the blend, the write-back)
+d3d8on11_shader(shaders/taa.hlsl vs_main vs_4_0 taa_vs)
+d3d8on11_shader(shaders/taa.hlsl ps_depth ps_4_0 taa_depth_ps)
+d3d8on11_shader(shaders/taa.hlsl ps_depth_ms ps_5_0 taa_depth_ms_ps)
+d3d8on11_shader(shaders/taa.hlsl ps_blend ps_4_0 taa_blend_ps)
+d3d8on11_shader(shaders/taa.hlsl ps_write ps_4_0 taa_write_ps)
 d3d8on11_shader(shaders/ff.hlsl vs_main vs_4_0 ff_vs)
 d3d8on11_shader(shaders/ff.hlsl ps_main ps_4_0 ff_ps)
 # M10b (G44): the same pixel shader for draws with at most one or two active texture stages
@@ -144,8 +151,8 @@ d3d8on11_shader(shaders/legacy.hlsl vs_trees vs_4_0 legacy_vs_trees)
 d3d8on11_shader(shaders/legacy.hlsl vs_wave vs_4_0 legacy_vs_wave)
 
 add_library(d3d8on11 STATIC)
-target_sources(d3d8on11 PRIVATE ${D3D8ON11_SRC} ${D3D8ON11_SHADER_HEADERS} shaders/selftest.hlsl shaders/ff.hlsl shaders/legacy.hlsl shaders/blit.hlsl shaders/gamma.hlsl shaders/scenedepth.hlsl shaders/worldtarget.hlsl shaders/pixelhistory.hlsl shaders/post.hlsl shaders/smaa.hlsl shaders/renderscale.hlsl shaders/hdrpost.hlsl shaders/shadow.hlsl shaders/softparticle.hlsl)
-set_source_files_properties(shaders/selftest.hlsl shaders/ff.hlsl shaders/legacy.hlsl shaders/blit.hlsl shaders/gamma.hlsl shaders/scenedepth.hlsl shaders/worldtarget.hlsl shaders/pixelhistory.hlsl shaders/post.hlsl shaders/smaa.hlsl shaders/renderscale.hlsl shaders/hdrpost.hlsl shaders/shadow.hlsl shaders/softparticle.hlsl PROPERTIES HEADER_FILE_ONLY TRUE)
+target_sources(d3d8on11 PRIVATE ${D3D8ON11_SRC} ${D3D8ON11_SHADER_HEADERS} shaders/selftest.hlsl shaders/ff.hlsl shaders/legacy.hlsl shaders/blit.hlsl shaders/gamma.hlsl shaders/scenedepth.hlsl shaders/worldtarget.hlsl shaders/pixelhistory.hlsl shaders/post.hlsl shaders/smaa.hlsl shaders/renderscale.hlsl shaders/hdrpost.hlsl shaders/shadow.hlsl shaders/softparticle.hlsl shaders/taa.hlsl)
+set_source_files_properties(shaders/selftest.hlsl shaders/ff.hlsl shaders/legacy.hlsl shaders/blit.hlsl shaders/gamma.hlsl shaders/scenedepth.hlsl shaders/worldtarget.hlsl shaders/pixelhistory.hlsl shaders/post.hlsl shaders/smaa.hlsl shaders/renderscale.hlsl shaders/hdrpost.hlsl shaders/shadow.hlsl shaders/softparticle.hlsl shaders/taa.hlsl PROPERTIES HEADER_FILE_ONLY TRUE)
 target_include_directories(d3d8on11 PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_include_directories(d3d8on11 PRIVATE ${D3D8ON11_SHADER_OUT})
 # d3d8.h and the IID_IDirect3D8 / IID_IDirect3DDevice8 GUIDs come from the DX8 SDK target.

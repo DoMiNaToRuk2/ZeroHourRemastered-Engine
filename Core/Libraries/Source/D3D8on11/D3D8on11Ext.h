@@ -65,7 +65,9 @@ static const GUID IID_IRemasterD3D11Ext = { 0xa3c1e5f2, 0x7b4d, 0x4c8e, { 0x9f, 
 ///     the classic volumes do, and keeps a minimum strength on dim maps).
 /// 16: F6 (soft particles: RemasterSoftParticleSettings / SetSoftParticleSettings, SetSoftParticleFrame and SetSoftParticleClass
 ///     appended at the end; the debug views SOFT_DEPTH and SOFT_FADE (6 and 7)).
-#define REMASTER_D3D11_EXT_VERSION 16
+/// 17-19: F4, F7 and F8 (their own branches).
+/// 20: F9 (temporal anti-aliasing: RemasterTaaSettings / SetTaaSettings and SetTaaFrame appended at the end).
+#define REMASTER_D3D11_EXT_VERSION 20
 
 /// The passes of a frame. WORLD is the 3D world of the tactical view (W3DDisplay::draw's drawViews(); also the menus' shell
 /// map); the UI, mouse, videos and letterbox follow it outside any pass. The others nest inside WORLD in this order (from
@@ -437,6 +439,47 @@ struct RemasterSoftParticleSettings
 	UINT reserved[3];	///< zero
 };
 
+/// F9 (version 20): RemasterTaaSettings.clip, how the history is held to the current frame's neighbourhood.
+enum RemasterTaaClip
+{
+	REMASTER_TAA_CLIP_VARIANCE = 0,	///< towards the mean, onto mean +- clipWidth x sigma of the 3x3 neighbourhood (YCoCg)
+	REMASTER_TAA_CLIP_OFF = 1,	///< testing aid: no clip (ghosting shows)
+	REMASTER_TAA_CLIP_COUNT
+};
+
+/// F9 (version 20): RemasterTaaSettings.history, how the history is read at the reprojected place.
+enum RemasterTaaHistory
+{
+	REMASTER_TAA_HISTORY_CATMULL = 0,	///< 5-tap Catmull-Rom (sharper)
+	REMASTER_TAA_HISTORY_BILINEAR = 1,	///< testing aid: bilinear (softer in motion)
+	REMASTER_TAA_HISTORY_COUNT
+};
+
+/// F9 (version 20, docs\plans\F9-TAA.md): temporal anti-aliasing of the opaque world (SetTaaSettings). With enabled 0 (the
+/// default) nothing is made or changed, SetTaaFrame refuses every frame and the picture is the classic one.
+///
+/// While a frame is armed (SetTaaFrame at TERRAIN's begin), every projected draw (not XYZRHW) into the world's target with the
+/// scene's depth buffer is moved by a sub-pixel jitter (a Halton(2,3) point; the first frame after a reset is not moved) through
+/// the D3D11 viewport only. At TRANSLUCENT's begin the world drawn so far (terrain, models, trees, shadows, water) is blended
+/// with the previous frames' history, reprojected with the depth and the previous frame's camera; history that was off screen
+/// or behind another surface is thrown away, and the rest is clipped to the current neighbourhood's colours. The result is
+/// written back into the world's target (colour only: alpha keeps the shore opacity). Translucent meshes, particles, the
+/// health bars, text and the UI are drawn after it without jitter. F1's post-process anti-aliasing is skipped in frames TAA ran
+/// (unless withPostAA). A render scale above 1, a world drawn into a texture (screen filters) and the shell map are refused.
+struct RemasterTaaSettings
+{
+	UINT size;	///< sizeof(RemasterTaaSettings), set by the caller
+	UINT enabled;	///< 0 = off, 1 = on
+	float stability;	///< 0..1: how much history is kept; the new frame's weight is 0.2 at 0 down to 0.05 at 1
+	float sharpen;	///< 0..1: the sharpen of the written picture (0 = none); never fed back into the history
+	UINT jitter;	///< 0 = no jitter (temporal smoothing only, testing aid), 8 or 16 = the Halton(2,3) sequence's length
+	UINT clip;	///< RemasterTaaClip
+	UINT history;	///< RemasterTaaHistory
+	float clipWidth;	///< 0.5..4: the variance clip's width in standard deviations (1.25)
+	UINT withPostAA;	///< 1 = testing aid: F1's FXAA/SMAA still runs after TAA
+	UINT reserved[4];	///< zero
+};
+
 class IRemasterD3D11Ext
 {
 public:
@@ -544,4 +587,15 @@ public:
 	/// The class (RemasterSoftParticleClass) of the following draws until the next call; false (nothing changed) for an unknown
 	/// class. Costs nothing but a store; draws outside an armed pass are never softened.
 	virtual BOOL STDMETHODCALLTYPE SetSoftParticleClass(UINT cls) = 0;
+
+	// Version 20 (F9, temporal anti-aliasing, docs\plans\F9-TAA.md). Appended: call them only when Version() >= 20. (Versions 17-19
+	// belong to F4, F7 and F8 on their own branches; when those are merged their methods come before these, in version order.)
+	/// Stores the TAA settings (settings->size must be set); false (nothing changed, logged once) for a wrong size or a value out
+	/// of range or NaN. Off releases TAA's objects. Takes effect at the next SetTaaFrame.
+	virtual BOOL STDMETHODCALLTYPE SetTaaSettings(const RemasterTaaSettings* settings) = 0;
+	/// Called once per WORLD pass at TERRAIN's begin. TRUE (armed): this frame's projected world draws are jittered until
+	/// TRANSLUCENT begins, where TAA runs. cut = TRUE throws the history away first (a camera jump the game knows of). FALSE (off,
+	/// not inside TERRAIN within WORLD, the world drawn into a texture, a render scale, the device not ready): nothing is jittered
+	/// and the history is thrown away.
+	virtual BOOL STDMETHODCALLTYPE SetTaaFrame(BOOL cut) = 0;
 };

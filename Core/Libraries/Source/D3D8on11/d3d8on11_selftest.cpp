@@ -772,6 +772,7 @@ private:
 	void TestShadows(IRemasterD3D11Ext* ext);	///< W5/F5 chunk 2: SetShadowSettings / SetShadowFrame (ext.shadow.* lines)
 	void TestShadowsChunk4(IRemasterD3D11Ext* ext, const RemasterShadowSettings& on);	///< W5/F5 chunk 4: darkness, length, terrain, caster modes
 	void TestSoftParticles(IRemasterD3D11Ext* ext);	///< F6: SetSoftParticleSettings / SetSoftParticleFrame / SetSoftParticleClass (ext.soft.* lines)
+	void TestTaa(IRemasterD3D11Ext* ext);	///< F9: SetTaaSettings / SetTaaFrame (ext.taa.* lines)
 
 	IDirect3DDevice8* m_dev;
 	IDirect3D8* m_d3d = nullptr;
@@ -1373,6 +1374,8 @@ void SelfTest::TestExtension()
 		TestShadows(ext);
 	if (ext->Version() >= 16)
 		TestSoftParticles(ext);
+	if (ext->Version() >= 20)
+		TestTaa(ext);
 }
 
 // W2: draws one frame's World + Opaque into the back buffer and its automatic depth buffer: quad A at view-space depth zA
@@ -4662,6 +4665,299 @@ void SelfTest::TestSoftParticles(IRemasterD3D11Ext* ext)
 	ext->SetSoftParticleSettings(&offSettings);
 	if (!ok)
 		m_report.Fail("ext.soft", error);
+}
+
+// F9 (version 20): one frame of a static scene: a dark ground at view depth 1000 over the whole view, a bright quad on it from
+// the left edge to ndc x = edgeNdc (a vertical edge inside one pixel column), drawn in TERRAIN (where TAA arms) with the
+// perspective camera; an XYZRHW quad (a screen quad, never jittered) drawn inside TERRAIN too; empty OPAQUE, TRANSLUCENT and
+// PARTICLES passes (TAA runs at TRANSLUCENT's begin); and an XYZRHW overlay after WORLD (the UI). Returns the picture.
+struct TaaSceneOptions
+{
+	bool arm = false;	///< SetTaaFrame in TERRAIN
+	bool cut = false;	///< its cut flag
+	float edgeNdc = 0.0f;
+	BOOL armed = FALSE;	///< out
+};
+
+static bool DrawTaaScene(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, TaaSceneOptions& o, std::vector<DWORD>& out, UINT& w, UINT& h, std::string& error)
+{
+	IDirect3DSurface8* bb = nullptr;
+	IDirect3DSurface8* ds = nullptr;
+	IDirect3DSurface8* image = nullptr;
+	bool ok = false;
+	do
+	{
+		if (FAILED(dev->GetBackBuffer(0, D3DBACKBUFFER_TYPE_MONO, &bb)) || FAILED(dev->GetDepthStencilSurface(&ds)) || !ds)
+		{
+			error = "no back buffer or automatic depth buffer";
+			break;
+		}
+		D3DSURFACE_DESC bd;
+		bb->GetDesc(&bd);
+		w = bd.Width;
+		h = bd.Height;
+		if (FAILED(dev->CreateImageSurface(bd.Width, bd.Height, bd.Format, &image)))
+		{
+			error = "CreateImageSurface failed";
+			break;
+		}
+		dev->SetRenderTarget(bb, ds);
+		const D3DVIEWPORT8 vp = { 0, 0, bd.Width, bd.Height, 0.0f, 1.0f };
+		dev->SetViewport(&vp);
+		D3DMATRIX identity = {};
+		identity._11 = identity._22 = identity._33 = identity._44 = 1.0f;
+		D3DMATRIX view = identity;	// view = (x, y, 1000 - z)
+		view._33 = -1.0f;
+		view._43 = 1000.0f;
+		const float zn = 10.0f, zf = 4000.0f;
+		D3DMATRIX proj = {};
+		proj._11 = 1.0f;
+		proj._22 = 1.0f;
+		proj._33 = zf / (zf - zn);
+		proj._34 = 1.0f;
+		proj._43 = -zn * zf / (zf - zn);
+		dev->SetTransform(D3DTS_WORLD, &identity);
+		dev->SetTransform(D3DTS_VIEW, &view);
+		dev->SetTransform(D3DTS_PROJECTION, &proj);
+		const DWORD rs[][2] =
+		{
+			{ D3DRS_LIGHTING, FALSE }, { D3DRS_ZENABLE, D3DZB_TRUE }, { D3DRS_ZWRITEENABLE, TRUE }, { D3DRS_ZFUNC, D3DCMP_LESSEQUAL },
+			{ D3DRS_ALPHABLENDENABLE, FALSE }, { D3DRS_ALPHATESTENABLE, FALSE }, { D3DRS_CULLMODE, D3DCULL_NONE }, { D3DRS_FOGENABLE, FALSE },
+			{ D3DRS_STENCILENABLE, FALSE }, { D3DRS_COLORWRITEENABLE, 0xF }, { D3DRS_ZBIAS, 0 }, { D3DRS_CLIPPLANEENABLE, 0 },
+			{ D3DRS_SPECULARENABLE, FALSE }, { D3DRS_POINTSPRITEENABLE, FALSE }, { D3DRS_BLENDOP, D3DBLENDOP_ADD },
+		};
+		for (const auto& s : rs)
+			dev->SetRenderState((D3DRENDERSTATETYPE)s[0], s[1]);
+		dev->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
+		dev->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_DIFFUSE);
+		dev->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
+		dev->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_DIFFUSE);
+		dev->SetTextureStageState(0, D3DTSS_TEXCOORDINDEX, 0);
+		dev->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE);
+		dev->SetTextureStageState(1, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
+		dev->SetTexture(0, nullptr);
+		dev->SetPixelShader(0);
+		dev->Clear(0, nullptr, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, 0xFF000000, 1.0f, 0);
+		struct V { float x, y, z; DWORD c; };
+		struct T { float x, y, z, rhw; DWORD c; };
+		// The view spans x, y in -1000..1000 at depth 1000 (P11 = P22 = 1)
+		const V ground[4] = { { -1000.0f, -1000.0f, 0.0f, 0xFF202020 }, { 1000.0f, -1000.0f, 0.0f, 0xFF202020 },
+			{ -1000.0f, 1000.0f, 0.0f, 0xFF202020 }, { 1000.0f, 1000.0f, 0.0f, 0xFF202020 } };
+		const float ex = o.edgeNdc * 1000.0f;
+		const V bright[4] = { { -1000.0f, -500.0f, 1.0f, 0xFFE0E0E0 }, { ex, -500.0f, 1.0f, 0xFFE0E0E0 },
+			{ -1000.0f, 500.0f, 1.0f, 0xFFE0E0E0 }, { ex, 500.0f, 1.0f, 0xFFE0E0E0 } };
+		// A screen quad in the right half (pixels 3/4 w .. 3/4 w + 16, rows h/2 .. h/2 + 16) and the overlay below it
+		const float sx = (float)(bd.Width * 3 / 4), sy = (float)(bd.Height / 2);
+		const T screen[4] = { { sx, sy, 0.0f, 1.0f, 0xFF30C030 }, { sx + 16.0f, sy, 0.0f, 1.0f, 0xFF30C030 },
+			{ sx, sy + 16.0f, 0.0f, 1.0f, 0xFF30C030 }, { sx + 16.0f, sy + 16.0f, 0.0f, 1.0f, 0xFF30C030 } };
+		const T overlay[4] = { { sx, sy + 32.0f, 0.0f, 1.0f, 0xFFC03030 }, { sx + 16.0f, sy + 32.0f, 0.0f, 1.0f, 0xFFC03030 },
+			{ sx, sy + 48.0f, 0.0f, 1.0f, 0xFFC03030 }, { sx + 16.0f, sy + 48.0f, 0.0f, 1.0f, 0xFFC03030 } };
+		dev->BeginScene();
+		ext->MarkPass(REMASTER_PASS_WORLD, TRUE);
+		ext->MarkPass(REMASTER_PASS_TERRAIN, TRUE);
+		o.armed = o.arm ? ext->SetTaaFrame(o.cut ? TRUE : FALSE) : FALSE;
+		dev->SetVertexShader(D3DFVF_XYZ | D3DFVF_DIFFUSE);
+		HRESULT hr = dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, ground, sizeof(V));
+		dev->SetRenderState(D3DRS_ZFUNC, D3DCMP_ALWAYS);
+		if (SUCCEEDED(hr))
+			hr = dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, bright, sizeof(V));
+		dev->SetVertexShader(D3DFVF_XYZRHW | D3DFVF_DIFFUSE);
+		if (SUCCEEDED(hr))
+			hr = dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, screen, sizeof(T));
+		dev->SetRenderState(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
+		ext->MarkPass(REMASTER_PASS_TERRAIN, FALSE);
+		ext->MarkPass(REMASTER_PASS_OPAQUE, TRUE);
+		ext->MarkPass(REMASTER_PASS_OPAQUE, FALSE);
+		ext->MarkPass(REMASTER_PASS_TRANSLUCENT, TRUE);
+		ext->MarkPass(REMASTER_PASS_TRANSLUCENT, FALSE);
+		ext->MarkPass(REMASTER_PASS_PARTICLES, TRUE);
+		ext->MarkPass(REMASTER_PASS_PARTICLES, FALSE);
+		ext->MarkPass(REMASTER_PASS_WORLD, FALSE);
+		dev->SetRenderState(D3DRS_ZENABLE, D3DZB_FALSE);
+		if (SUCCEEDED(hr))
+			hr = dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, overlay, sizeof(T));
+		dev->SetRenderState(D3DRS_ZENABLE, D3DZB_TRUE);
+		dev->EndScene();
+		dev->SetTransform(D3DTS_VIEW, &identity);
+		dev->SetTransform(D3DTS_PROJECTION, &identity);
+		if (FAILED(hr))
+		{
+			error = "DrawPrimitiveUP failed";
+			break;
+		}
+		if (FAILED(dev->CopyRects(bb, nullptr, 0, image, nullptr)) || !ReadImage(image, bd.Width, bd.Height, out))
+		{
+			error = "reading the back buffer failed";
+			break;
+		}
+		ok = true;
+	} while (false);
+	SafeRelease(image);
+	SafeRelease(bb);
+	SafeRelease(ds);
+	return ok;
+}
+
+/// The number of pixels whose channels differ by more than tol between a and b (rows y0..y1 only when y1 > y0)
+static size_t TaaDiff(const std::vector<DWORD>& a, const std::vector<DWORD>& b, int tol, UINT w = 0, UINT y0 = 0, UINT y1 = 0)
+{
+	if (a.size() != b.size())
+		return a.size() > b.size() ? a.size() : b.size();
+	size_t n = 0;
+	const size_t from = y1 > y0 ? (size_t)y0 * w : 0, to = y1 > y0 ? (size_t)y1 * w : a.size();
+	for (size_t i = from; i < to && i < a.size(); ++i)
+	{
+		for (int s = 0; s < 24; s += 8)
+		{
+			if (abs((int)((a[i] >> s) & 0xFF) - (int)((b[i] >> s) & 0xFF)) > tol)
+			{
+				++n;
+				break;
+			}
+		}
+	}
+	return n;
+}
+
+void SelfTest::TestTaa(IRemasterD3D11Ext* ext)
+{
+	char buf[1024];
+	RemasterTaaSettings on = {};
+	on.size = sizeof(on);
+	on.enabled = 1;
+	on.stability = 0.5f;
+	on.sharpen = 0.0f;
+	on.jitter = 8;
+	on.clip = REMASTER_TAA_CLIP_VARIANCE;
+	on.history = REMASTER_TAA_HISTORY_CATMULL;
+	on.clipWidth = 1.25f;
+	RemasterTaaSettings offSettings = on;
+	offSettings.enabled = 0;
+	// ext.taa.settings
+	{
+		int accepted = 0;
+		RemasterTaaSettings bad = on;
+		bad.size -= 4;
+		accepted += ext->SetTaaSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.enabled = 2;
+		accepted += ext->SetTaaSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.stability = 1.5f;
+		accepted += ext->SetTaaSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.sharpen = std::numeric_limits<float>::quiet_NaN();
+		accepted += ext->SetTaaSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.jitter = 5;
+		accepted += ext->SetTaaSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.clip = (UINT)REMASTER_TAA_CLIP_COUNT;
+		accepted += ext->SetTaaSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.history = (UINT)REMASTER_TAA_HISTORY_COUNT;
+		accepted += ext->SetTaaSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.clipWidth = 0.25f;
+		accepted += ext->SetTaaSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.withPostAA = 2;
+		accepted += ext->SetTaaSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.reserved[3] = 1;
+		accepted += ext->SetTaaSettings(&bad) ? 1 : 0;
+		const BOOL offOk = ext->SetTaaSettings(&offSettings);
+		const BOOL frameOff = ext->SetTaaFrame(FALSE);	// off, and outside any pass
+		snprintf(buf, sizeof(buf), "%d of 10 bad settings accepted, off %s, a frame while off %s", accepted, offOk ? "accepted" : "refused", frameOff ? "accepted" : "refused");
+		if (accepted || !offOk || frameOff)
+			m_report.Fail("ext.taa.settings", buf);
+		else
+			m_report.Line("ext.taa.settings", buf);
+	}
+	std::string error;
+	UINT w = 0, h = 0;
+	std::vector<DWORD> classic;
+	TaaSceneOptions base;
+	base.arm = true;	// refused while off
+	bool ok = DrawTaaScene(m_dev, ext, base, classic, w, h, error);
+	const float edgePixel = (float)(w / 4) + 0.3f;	// the bright quad's edge, 0.3 into pixel column w / 4
+	base.edgeNdc = edgePixel / (float)w * 2.0f - 1.0f;
+	if (ok)
+		ok = DrawTaaScene(m_dev, ext, base, classic, w, h, error);
+	if (ok && base.armed)
+	{
+		ok = false;
+		error = "a frame was armed with TAA off";
+	}
+	// ext.taa.off: on, but not armed: the classic picture; armed with a cut (no jitter, no history): the classic picture too
+	if (ok)
+	{
+		std::vector<DWORD> notArmed, first;
+		TaaSceneOptions o1 = base;
+		o1.arm = false;
+		TaaSceneOptions o2 = base;
+		o2.cut = true;
+		ok = ext->SetTaaSettings(&on) ? true : (error = "SetTaaSettings refused on", false);
+		ok = ok && DrawTaaScene(m_dev, ext, o1, notArmed, w, h, error) && DrawTaaScene(m_dev, ext, o2, first, w, h, error);
+		const size_t d1 = ok ? TaaDiff(notArmed, classic, 0) : 0, d2 = ok ? TaaDiff(first, classic, 1) : 0;
+		const bool pass = ok && d1 == 0 && d2 == 0 && o2.armed;
+		snprintf(buf, sizeof(buf), "%s (on, not armed: %zu px differ; armed %d, first frame after a cut: %zu px over 1 level)", pass ? "pass" : "FAIL", d1, (int)o2.armed, d2);
+		if (pass)
+			m_report.Line("ext.taa.off", buf);
+		else if (ok)
+			m_report.Fail("ext.taa.off", buf);
+	}
+	// ext.taa.static: 24 armed frames of the still scene: the edge column converges to a coverage between the two colours, the
+	// columns two pixels away stay as they are, and the screen quad (drawn inside the jitter window) and the overlay after WORLD
+	// keep their pixels (ext.taa.ui)
+	if (ok)
+	{
+		std::vector<DWORD> img;
+		BOOL allArmed = TRUE;
+		for (int f = 0; ok && f < 24; ++f)
+		{
+			TaaSceneOptions o = base;
+			o.cut = f == 0;
+			ok = DrawTaaScene(m_dev, ext, o, img, w, h, error);
+			allArmed = allArmed && o.armed;
+		}
+		if (ok)
+		{
+			const UINT y = h / 2, x = w / 4;
+			auto red = [&](const std::vector<DWORD>& v, UINT px) { return (int)((v[(size_t)y * w + px] >> 16) & 0xFF); };
+			const int edge = red(img, x), edgeClassic = red(classic, x);
+			const int left = red(img, x - 2), right = red(img, x + 2), leftC = red(classic, x - 2), rightC = red(classic, x + 2);
+			// 0x20 dark, 0xE0 bright: the edge pixel is between them, well away from both
+			const bool between = edge > 0x20 + 24 && edge < 0xE0 - 24;
+			const bool sides = abs(left - leftC) <= 1 && abs(right - rightC) <= 1;
+			const bool pass = allArmed && between && sides;
+			snprintf(buf, sizeof(buf), "%s (edge column %u: %d after 24 frames, classic %d; 2 px left %d (classic %d), 2 px right %d (classic %d))", pass ? "pass" : "FAIL",
+				x, edge, edgeClassic, left, leftC, right, rightC);
+			if (pass)
+				m_report.Line("ext.taa.static", buf);
+			else
+				m_report.Fail("ext.taa.static", buf);
+			const UINT sy = h / 2, sx = w * 3 / 4;
+			size_t uiDiff = 0;
+			for (UINT yy = sy - 2; yy < sy + 52 && yy < h; ++yy)
+				for (UINT xx = sx - 2; xx < sx + 18 && xx < w; ++xx)
+					for (int s = 0; s < 24; s += 8)
+						if (abs((int)((img[(size_t)yy * w + xx] >> s) & 0xFF) - (int)((classic[(size_t)yy * w + xx] >> s) & 0xFF)) > 1)
+						{
+							++uiDiff;
+							break;
+						}
+			snprintf(buf, sizeof(buf), "%s (the screen quad inside the jitter window and the overlay after World: %zu px over 1 level against TAA off)",
+				uiDiff == 0 ? "pass" : "FAIL", uiDiff);
+			if (uiDiff == 0)
+				m_report.Line("ext.taa.ui", buf);
+			else
+				m_report.Fail("ext.taa.ui", buf);
+		}
+	}
+	ext->SetTaaSettings(&offSettings);
+	if (!ok)
+		m_report.Fail("ext.taa", error);
 }
 
 void SelfTest::TestBloom(IRemasterD3D11Ext* ext)

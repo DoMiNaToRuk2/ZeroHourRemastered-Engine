@@ -102,6 +102,12 @@ void NativeDevice8::WorldSceneDone()
 	const UINT aa = m_postSettings.postAA;
 	if (aa == REMASTER_POST_AA_OFF || aa >= (UINT)REMASTER_POST_AA_COUNT)
 		return;
+	// F9: TAA ran in this World pass; the post-process anti-aliasing is skipped (testing aid withPostAA keeps it)
+	if (m_taaRanWorldPass == m_passBegins[REMASTER_PASS_WORLD] && !m_taaSettings.withPostAA)
+	{
+		LogOnce("post.taa", "post chain: TAA ran in this World pass (present %llu); post-process anti-aliasing is skipped while TAA is on", m_presents);
+		return;
+	}
 	ProfileScope prof(m_profile, PROF_WORLD_TARGET);	// timed with the world target's passes ("worldtarget")
 	if (!(m_passOpen & (1u << REMASTER_PASS_WORLD)))
 	{

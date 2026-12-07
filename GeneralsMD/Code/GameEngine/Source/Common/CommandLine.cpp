@@ -1881,6 +1881,58 @@ Int parseRemasterSoftParticlesRange(char *args[], int num)
 }
 
 //=============================================================================
+// 0 Hour Remastered (F9, temporal anti-aliasing): -remasterTAA <on|off> overrides RemasterTAA; -remasterTaaStability and
+// -remasterTaaSharpen override their keys; -remasterTaaJitter, -remasterTaaClip, -remasterTaaHistory and -remasterTaaWithPostAA
+// are testing aids. Client rendering only (W3DRemasterRenderTools.cpp).
+Int parseRemasterTaa(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterTaaSwitch = args[1];
+	return 2;
+}
+
+Int parseRemasterTaaStability(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterTaaStability = args[1];
+	return 2;
+}
+
+Int parseRemasterTaaSharpen(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterTaaSharpen = args[1];
+	return 2;
+}
+
+Int parseRemasterTaaJitter(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterTaaJitter = args[1];
+	return 2;
+}
+
+Int parseRemasterTaaClip(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterTaaClip = args[1];
+	return 2;
+}
+
+Int parseRemasterTaaHistory(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterTaaHistory = args[1];
+	return 2;
+}
+
+Int parseRemasterTaaWithPostAA(char *args[], int num)
+{
+	TheWritableGlobalData->m_remasterTaaWithPostAA = TRUE;
+	return 1;
+}
+
+//=============================================================================
 // 0 Hour Remastered: testing aid (W3): -remasterExposure <f> multiplies the world's colour when a separate world target is
 // written to the back buffer (default 1). Client only.
 Int parseRemasterExposure(char *args[], int num)
@@ -2259,6 +2311,13 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterSoftParticlesCurve", parseRemasterSoftParticlesCurve },
 	{ "-remasterSoftParticlesDepth", parseRemasterSoftParticlesDepth },
 	{ "-remasterSoftParticlesRange", parseRemasterSoftParticlesRange },
+	{ "-remasterTAA", parseRemasterTaa },
+	{ "-remasterTaaStability", parseRemasterTaaStability },
+	{ "-remasterTaaSharpen", parseRemasterTaaSharpen },
+	{ "-remasterTaaJitter", parseRemasterTaaJitter },
+	{ "-remasterTaaClip", parseRemasterTaaClip },
+	{ "-remasterTaaHistory", parseRemasterTaaHistory },
+	{ "-remasterTaaWithPostAA", parseRemasterTaaWithPostAA },
 	{ "-showLowFPS", parseRemasterShowLowFPS },
 	{ "-remasterVSync", parseRemasterVSync },
 

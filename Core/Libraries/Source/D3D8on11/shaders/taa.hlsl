@@ -1,0 +1,256 @@
+/*
+**	Command & Conquer Generals Zero Hour(tm)
+**	Copyright 2026 0 Hour Remastered contributors
+**
+**	This program is free software: you can redistribute it and/or modify
+**	it under the terms of the GNU General Public License as published by
+**	the Free Software Foundation, either version 3 of the License, or
+**	(at your option) any later version.
+**
+**	This program is distributed in the hope that it will be useful,
+**	but WITHOUT ANY WARRANTY; without even the implied warranty of
+**	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+**	GNU General Public License for more details.
+**
+**	You should have received a copy of the GNU General Public License
+**	along with this program.  If not, see <http://www.gnu.org/licenses/>.
+*/
+
+
+// D3D8on11 F9 (temporal anti-aliasing, docs\plans\F9-TAA.md): our own TAA, written from the published methods (Halton jitter,
+// depth reprojection, neighbourhood clip in YCoCg, 5-tap Catmull-Rom history). It runs once per World pass at Translucent's
+// begin, on the opaque world (terrain, models, trees, shadows, water) drawn so far; effects, the health bars, text and the UI
+// are drawn after it and never enter the history.
+//
+//   ps_depth / ps_depth_ms: the closest device depth of each pixel (single-sample R32_FLOAT), kept for the next frame too.
+//   ps_blend: the camera reprojection (from the depth and the previous frame's view-projection), the disocclusion test,
+//             the clip and the blend; writes the new history (R16G16B16A16_FLOAT, in the blend space).
+//   ps_write: the history back into the world's target (RGB only; alpha keeps the shore opacity), with the sharpen.
+
+cbuffer TaaConstants : register(b0)
+{
+	float4 g_reproj[4];	// rows: previous clip = (dot(r0, v), dot(r1, v), dot(r2, v), dot(r3, v)), v = current NDC (x, y, z, 1)
+	float4 g_worldW;	// the homogeneous w of the current NDC's world point: dot(g_worldW, v)
+	float4 g_viewport;	// the 3D view's viewport in pixels: x, y, width, height
+	float4 g_jitter;	// xy: this frame's jitter in pixels; z: viewport MinZ; w: 1 / (MaxZ - MinZ)
+	float4 g_projPrev;	// the previous frame's projection: _33, _34, _43, _44
+	float4 g_params;	// x: the new frame's weight; y: 1 = the history is valid; z: 1 = the HDR world (blend in c / (1 + c)); w: samples
+	float4 g_params2;	// x: sharpen 0..1; y: clip width (sigma); z: 1 = the clip is off; w: 1 = bilinear history (testing aid)
+	float4 g_size;	// width, height, 1 / width, 1 / height (the back buffer)
+};
+
+Texture2DMS<float> g_depthMS : register(t4);
+Texture2D<float> g_depth1 : register(t5);
+
+Texture2D<float4> g_current : register(t0);
+Texture2D<float> g_curDepth : register(t1);
+Texture2D<float> g_prevDepth : register(t2);
+Texture2D<float4> g_history : register(t3);
+
+SamplerState g_linear : register(s0);
+
+float4 vs_main(uint id : SV_VertexID) : SV_Position
+{
+	const float2 uv = float2((id << 1) & 2, id & 2);
+	return float4(uv * float2(2.0, -2.0) + float2(-1.0, 1.0), 0.0, 1.0);
+}
+
+// ---------------------------------------------------------------------------------------------------
+// The closest depth
+
+float ps_depth(float4 position : SV_Position) : SV_Target
+{
+	return g_depth1.Load(int3(int2(position.xy), 0));
+}
+
+float ps_depth_ms(float4 position : SV_Position) : SV_Target
+{
+	const int2 p = int2(position.xy);
+	const uint samples = (uint)g_params.w;
+	float d = g_depthMS.Load(p, 0);
+	[unroll] for (uint i = 1; i < 8; ++i)
+	{
+		if (i < samples)
+			d = min(d, g_depthMS.Load(p, i));
+	}
+	return d;
+}
+
+// ---------------------------------------------------------------------------------------------------
+// The blend
+
+float3 ToBlend(float3 c)
+{
+	// The HDR world blends in a reversible tone space, so one bright sample cannot dominate an edge; the 8-bit world as is.
+	return g_params.z > 0.5 ? c / (1.0 + max(c, 0.0)) : c;
+}
+
+float3 FromBlend(float3 c)
+{
+	return g_params.z > 0.5 ? c / max(1.0 - c, 1.0 / 65504.0) : c;
+}
+
+float3 ToYCoCg(float3 c)
+{
+	return float3(dot(c, float3(0.25, 0.5, 0.25)), dot(c, float3(0.5, 0.0, -0.5)), dot(c, float3(-0.25, 0.5, -0.25)));
+}
+
+float3 FromYCoCg(float3 c)
+{
+	return float3(c.x + c.y - c.z, c.x + c.z, c.x - c.y - c.z);
+}
+
+float3 LoadCurrent(int2 p)
+{
+	p = clamp(p, int2(0, 0), int2(g_size.xy) - 1);
+	return ToBlend(g_current.Load(int3(p, 0)).rgb);
+}
+
+float LinearPrev(float d)
+{
+	const float ndc = (d - g_jitter.z) * g_jitter.w;
+	const float den = ndc * g_projPrev.y - g_projPrev.x;
+	return abs(den) > 1e-12 ? abs((g_projPrev.z - ndc * g_projPrev.w) / den) : 1e30;
+}
+
+// The history at uv with a 5-tap Catmull-Rom (four bilinear corners and the centre).
+float3 SampleHistoryBilinear(float2 uv)
+{
+	return g_history.SampleLevel(g_linear, uv, 0).rgb;
+}
+
+float3 SampleHistory(float2 uv)
+{
+	const float2 pos = uv * g_size.xy;
+	const float2 centre = floor(pos - 0.5) + 0.5;
+	const float2 f = pos - centre;
+	const float2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
+	const float2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
+	const float2 w2 = f * (0.5 + f * (2.0 - 1.5 * f));
+	const float2 w3 = f * f * (-0.5 + 0.5 * f);
+	const float2 w12 = w1 + w2;
+	const float2 t0 = (centre - 1.0) * g_size.zw;
+	const float2 t3 = (centre + 2.0) * g_size.zw;
+	const float2 t12 = (centre + w2 / w12) * g_size.zw;
+	float3 c = 0.0;
+	float wsum = 0.0;
+	float w;
+	w = w12.x * w0.y; c += g_history.SampleLevel(g_linear, float2(t12.x, t0.y), 0).rgb * w; wsum += w;
+	w = w0.x * w12.y; c += g_history.SampleLevel(g_linear, float2(t0.x, t12.y), 0).rgb * w; wsum += w;
+	w = w12.x * w12.y; c += g_history.SampleLevel(g_linear, float2(t12.x, t12.y), 0).rgb * w; wsum += w;
+	w = w3.x * w12.y; c += g_history.SampleLevel(g_linear, float2(t3.x, t12.y), 0).rgb * w; wsum += w;
+	w = w12.x * w3.y; c += g_history.SampleLevel(g_linear, float2(t12.x, t3.y), 0).rgb * w; wsum += w;
+	return max(c / max(wsum, 1e-4), 0.0);
+}
+
+// Clips the history towards the neighbourhood's mean, onto the box mean +- extent (YCoCg).
+float3 ClipToBox(float3 h, float3 mean, float3 extent)
+{
+	const float3 d = h - mean;
+	const float3 unit = abs(d / max(extent, 1e-5));
+	const float m = max(unit.x, max(unit.y, unit.z));
+	return m > 1.0 ? mean + d / m : h;
+}
+
+float4 ps_blend(float4 position : SV_Position) : SV_Target
+{
+	const int2 p = int2(position.xy);
+	// The 3x3 neighbourhood: its colour moments and its closest depth (whose vector moves the pixel, so edges move with the
+	// surface in front).
+	float3 m1 = 0.0, m2 = 0.0;
+	float3 centre = 0.0;
+	float closest = 2.0;
+	int2 closestAt = p;
+	[unroll] for (int y = -1; y <= 1; ++y)
+	{
+		[unroll] for (int x = -1; x <= 1; ++x)
+		{
+			const int2 q = p + int2(x, y);
+			const float3 c = ToYCoCg(LoadCurrent(q));
+			m1 += c;
+			m2 += c * c;
+			if (x == 0 && y == 0)
+				centre = c;
+			const float d = g_curDepth.Load(int3(clamp(q, int2(0, 0), int2(g_size.xy) - 1), 0));
+			if (d < closest)
+			{
+				closest = d;
+				closestAt = q;
+			}
+		}
+	}
+	const float3 mean = m1 / 9.0;
+	const float3 sigma = sqrt(max(m2 / 9.0 - mean * mean, 0.0));
+
+	float weight = g_params.x;
+	float3 result = centre;
+	if (g_params.y > 0.5)
+	{
+		// Camera reprojection of the closest pixel (its jittered position back to the unjittered view)
+		// (the vertex stage moves D3D8 geometry by D3D9's half pixel, (1 / width, -1 / height) in NDC: taken out here and put back
+		// below, as the shadow map's apply does)
+		const float2 pc = float2(closestAt) + 0.5 - g_jitter.xy;
+		const float2 halfPixel = float2(1.0 / g_viewport.z, -1.0 / g_viewport.w);
+		const float4 v = float4((pc.x - g_viewport.x) / g_viewport.z * 2.0 - 1.0 - halfPixel.x, 1.0 - (pc.y - g_viewport.y) / g_viewport.w * 2.0 - halfPixel.y,
+			(closest - g_jitter.z) * g_jitter.w, 1.0);
+		const float4 prevClip = float4(dot(g_reproj[0], v), dot(g_reproj[1], v), dot(g_reproj[2], v), dot(g_reproj[3], v));
+		const float ww = dot(g_worldW, v);
+		// (v x the inverse is the world point in homogeneous form, w = ww: the previous clip's true w is prevClip.w / ww)
+		const float prevW = abs(ww) > 1e-30 ? prevClip.w / ww : 0.0;
+		bool valid = prevW > 1e-6;
+		float2 prevPixel = 0.0;
+		if (valid)
+		{
+			const float2 ndc = prevClip.xy / prevClip.w + halfPixel;
+			const float2 prevAt = float2(g_viewport.x + (ndc.x + 1.0) * 0.5 * g_viewport.z, g_viewport.y + (1.0 - ndc.y) * 0.5 * g_viewport.w);
+			const float2 motion = prevAt - pc;
+			prevPixel = position.xy + motion;
+			valid = all(prevPixel >= g_viewport.xy) && all(prevPixel <= g_viewport.xy + g_viewport.zw);
+			if (valid)
+			{
+				// Disocclusion: the previous frame's depth around that place must hold this surface (1% plus half a unit)
+				const float expected = abs((prevW - g_projPrev.w) / max(abs(g_projPrev.y), 1e-12));
+				const int2 b = int2(floor(prevPixel - 0.5));
+				float best = 1e30;
+				[unroll] for (int j = 0; j < 4; ++j)
+				{
+					const int2 q = clamp(b + int2(j & 1, j >> 1), int2(0, 0), int2(g_size.xy) - 1);
+					best = min(best, abs(LinearPrev(g_prevDepth.Load(int3(q, 0))) - expected));
+				}
+				valid = best <= expected * 0.01 + 0.5;
+			}
+		}
+		if (valid)
+		{
+			const float2 uv = prevPixel * g_size.zw;
+			float3 h = ToYCoCg(g_params2.w > 0.5 ? SampleHistoryBilinear(uv) : SampleHistory(uv));
+			if (g_params2.z < 0.5)
+				h = ClipToBox(h, mean, sigma * g_params2.y + 1.0 / 1024.0);
+			result = lerp(h, centre, weight);
+		}
+	}
+	return float4(max(FromYCoCg(result), 0.0), 1.0);
+}
+
+// ---------------------------------------------------------------------------------------------------
+// The write-back (RGB only, the blend state's write mask keeps alpha)
+
+float4 ps_write(float4 position : SV_Position) : SV_Target
+{
+	const int2 p = int2(position.xy);
+	const int2 hi = int2(g_size.xy) - 1;
+	const float3 c = g_history.Load(int3(p, 0)).rgb;
+	float3 r = c;
+	if (g_params2.x > 0.0)
+	{
+		const float3 n = g_history.Load(int3(clamp(p + int2(0, -1), int2(0, 0), hi), 0)).rgb;
+		const float3 s = g_history.Load(int3(clamp(p + int2(0, 1), int2(0, 0), hi), 0)).rgb;
+		const float3 w = g_history.Load(int3(clamp(p + int2(-1, 0), int2(0, 0), hi), 0)).rgb;
+		const float3 e = g_history.Load(int3(clamp(p + int2(1, 0), int2(0, 0), hi), 0)).rgb;
+		const float3 lo = min(c, min(min(n, s), min(w, e)));
+		const float3 up = max(c, max(max(n, s), max(w, e)));
+		// A plain unsharp mask of the cross, scaled by the sharpen amount and clamped to the cross's range (no ringing)
+		r = clamp(c + (4.0 * c - n - s - w - e) * (0.25 * g_params2.x), lo, up);
+	}
+	return float4(FromBlend(r), 0.0);
+}

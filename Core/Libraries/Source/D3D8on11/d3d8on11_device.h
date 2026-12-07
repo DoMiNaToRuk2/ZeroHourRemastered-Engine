@@ -229,6 +229,9 @@ public:
 	BOOL STDMETHODCALLTYPE SetSoftParticleSettings(const RemasterSoftParticleSettings* settings) override;
 	BOOL STDMETHODCALLTYPE SetSoftParticleFrame(BOOL armed) override;
 	BOOL STDMETHODCALLTYPE SetSoftParticleClass(UINT cls) override;
+	// F9: IRemasterD3D11Ext version 20, temporal anti-aliasing (d3d8on11_taa.cpp)
+	BOOL STDMETHODCALLTYPE SetTaaSettings(const RemasterTaaSettings* settings) override;
+	BOOL STDMETHODCALLTYPE SetTaaFrame(BOOL cut) override;
 	// SelfTestAccess (W2)
 	bool ReadSceneDepth(std::vector<float>& linear, UINT& width, UINT& height, std::string& error) override;
 	// SelfTestAccess (W3c, G53; d3d8on11_pixelhistory.cpp)
@@ -1208,6 +1211,48 @@ private:
 	void SoftAtMarker(RemasterPass pass, BOOL begin);	///< MarkPass: PARTICLES' end disarms; WORLD's end draws the depth debug view
 	void ReleaseSoft();	///< size-dependent and device objects (ReleaseSizeDependent)
 	void LogSoftSummary();	///< device release
+	// F9 (temporal anti-aliasing, docs\plans\F9-TAA.md; after the last member above, G56) (d3d8on11_taa.cpp). Nothing here runs
+	// unless SetTaaSettings turned it on and SetTaaFrame armed a frame.
+	RemasterTaaSettings m_taaSettings = {};	///< enabled 0 = off (the default)
+	bool m_taaArmed = false;	///< SetTaaFrame accepted this frame (until TRANSLUCENT begins or WORLD ends)
+	bool m_taaJitterActive = false;	///< PrepareDraw moves projected world draws by m_taaJitter (while armed, before TAA)
+	bool m_taaCaptured = false;	///< OPAQUE's begin kept this frame's camera
+	bool m_taaHistoryValid = false;	///< the history and previous depth belong to the previous frame
+	bool m_taaFailed = false;	///< an object could not be created (logged once); retried after the next Reset
+	float m_taaJitter[2] = {};	///< this frame's jitter in pixels
+	UINT m_taaIndex = 0;	///< frames since the last history reset (the jitter sequence's position)
+	UINT m_taaCur = 0;	///< which of the two history / depth textures this frame writes
+	DXGI_FORMAT m_taaInputFormat = DXGI_FORMAT_UNKNOWN;	///< the format m_taaInput was made with
+	unsigned long long m_taaRanWorldPass = ~0ull;	///< the WORLD pass (m_passBegins) TAA last ran in (post-AA is skipped in it)
+	D3DMATRIX m_taaView = {}, m_taaProj = {};	///< this frame's camera (OPAQUE's begin)
+	D3DVIEWPORT8 m_taaViewport = {};
+	double m_taaPrevViewProj[16] = {};	///< the previous frame's view x projection (row vectors)
+	D3DMATRIX m_taaPrevProj = {};
+	D3DVIEWPORT8 m_taaPrevViewport = {};
+	ID3D11Texture2D* m_taaInput = nullptr;	///< single sample: the world as Present would resolve it
+	ID3D11ShaderResourceView* m_taaInputSRV = nullptr;
+	ID3D11Texture2D* m_taaHistory[2] = {};	///< R16G16B16A16_FLOAT, the back buffer's size (ping-pong)
+	ID3D11RenderTargetView* m_taaHistoryRTV[2] = {};
+	ID3D11ShaderResourceView* m_taaHistorySRV[2] = {};
+	ID3D11Texture2D* m_taaDepth[2] = {};	///< R32_FLOAT: the closest device depth (ping-pong)
+	ID3D11RenderTargetView* m_taaDepthRTV[2] = {};
+	ID3D11ShaderResourceView* m_taaDepthSRV[2] = {};
+	ID3D11ShaderResourceView* m_taaSceneDepthSRV = nullptr;	///< R24_UNORM_X8_TYPELESS view of m_sceneDepth
+	ID3D11VertexShader* m_taaVS = nullptr;
+	ID3D11PixelShader* m_taaDepthPS = nullptr;
+	ID3D11PixelShader* m_taaDepthMSPS = nullptr;
+	ID3D11PixelShader* m_taaBlendPS = nullptr;
+	ID3D11PixelShader* m_taaWritePS = nullptr;
+	ID3D11Buffer* m_taaConstants = nullptr;
+	ID3D11SamplerState* m_taaLinear = nullptr;
+	ID3D11BlendState* m_taaWriteRGB = nullptr;	///< no blending, RGB write mask
+	unsigned long long m_taaFrames = 0, m_taaRuns = 0, m_taaRefused = 0, m_taaResets = 0, m_taaCuts = 0, m_taaSkipped = 0, m_taaJitteredDraws = 0;	///< summary
+	bool TaaEnsureObjects(DXGI_FORMAT inputFormat);	///< false (logged once) when an object cannot be created
+	void TaaAtMarker(RemasterPass pass, BOOL begin);	///< MarkPass: OPAQUE's begin keeps the camera, TRANSLUCENT's begin runs TAA, WORLD's end disarms
+	void TaaRun();	///< the TAA pass
+	void TaaReset(const char* why);	///< throws the history away
+	void ReleaseTaa();	///< size-dependent and device objects (ReleaseSizeDependent)
+	void LogTaaSummary();	///< device release
 };
 
 } // namespace d3d8on11

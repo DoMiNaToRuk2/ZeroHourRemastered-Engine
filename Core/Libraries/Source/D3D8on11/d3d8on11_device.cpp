@@ -181,6 +181,7 @@ NativeDevice8::~NativeDevice8()
 	LogHdrSummary();	// F3 chunk 2
 	LogShadowSummary();	// W5/F5 chunk 2
 	LogSoftSummary();	// F6
+	LogTaaSummary();	// F9
 	if (m_profile.enabled && m_context)
 	{
 		EndGpuFrame();
@@ -528,6 +529,7 @@ void NativeDevice8::ReleaseSizeDependent()
 	ReleaseSceneDepth();	// W2: made again on first use after a Reset or a device loss
 	ReleaseShadow();	// W5/F5 chunk 2: the same
 	ReleaseSoft();	// F6: the same
+	ReleaseTaa();	// F9: the same (the history is thrown away)
 	ReleaseWorldTarget();	// W3: the same
 	ReleasePostChain();	// F1: the same
 	PixelHistoryRelease();	// testing aid -d3d11PixelHistory: the same

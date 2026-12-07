@@ -1583,6 +1583,104 @@ static void W3DRemaster_ApplySoftParticles()
 }
 #endif
 
+#if RTS_REMASTER_D3D11
+// F9 (temporal anti-aliasing, docs\plans\F9-TAA.md): RemasterTAA = Off (default) | On / -remasterTAA on|off,
+// RemasterTaaStability / -remasterTaaStability 0..1 (default 0.5), RemasterTaaSharpen / -remasterTaaSharpen 0..1 (default 0.25);
+// testing aids -remasterTaaJitter off|8|16, -remasterTaaClip variance|off, -remasterTaaHistory catmull|bilinear and
+// -remasterTaaWithPostAA. The game arms each scene's TERRAIN pass; the native renderer jitters the opaque world and blends it with
+// the previous frames at TRANSLUCENT's begin, so effects, health bars, text and the UI are never touched. The shell map behind
+// the menus stays classic. Needs the extension version 20 (else off, one line).
+static bool s_taaOn = false;	///< the renderer accepted the TAA settings
+
+static void W3DRemaster_ApplyTaa()
+{
+	s_taaOn = false;
+	bool enabled = TheGlobalData->m_remasterTaa == 1;
+	const char* source = "RemasterTAA";
+	const AsciiString& name = TheGlobalData->m_remasterTaaSwitch;
+	if (!name.isEmpty())
+	{
+		source = "-remasterTAA";
+		if (name.compareNoCase("on") == 0 || name.compareNoCase("yes") == 0)
+			enabled = true;
+		else if (name.compareNoCase("off") == 0 || name.compareNoCase("no") == 0)
+			enabled = false;
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterTAA '%s' (known: on, off); ignored", name.str());
+	}
+	if (!enabled)
+		return;
+	if (!s_rendererExt || s_rendererExt->Version() < 20u)
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterTAA (%s) needs the native renderer's extension (version 20); off", source);
+		return;
+	}
+	Real stability = TheGlobalData->m_remasterTaaStabilityKey;
+	if (!(stability >= 0.0f && stability <= 1.0f))
+		stability = 0.5f;
+	if (!TheGlobalData->m_remasterTaaStability.isEmpty() && !W3DRemaster_ParseReal(TheGlobalData->m_remasterTaaStability, 0.0f, 1.0f, false, stability))
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterTaaStability '%s' is out of range (0..1); ignored", TheGlobalData->m_remasterTaaStability.str());
+	Real sharpen = TheGlobalData->m_remasterTaaSharpenKey;
+	if (!(sharpen >= 0.0f && sharpen <= 1.0f))
+		sharpen = 0.25f;
+	if (!TheGlobalData->m_remasterTaaSharpen.isEmpty() && !W3DRemaster_ParseReal(TheGlobalData->m_remasterTaaSharpen, 0.0f, 1.0f, false, sharpen))
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterTaaSharpen '%s' is out of range (0..1); ignored", TheGlobalData->m_remasterTaaSharpen.str());
+	RemasterTaaSettings settings = {};
+	settings.size = sizeof(settings);
+	settings.enabled = 1;
+	settings.stability = (float)stability;
+	settings.sharpen = (float)sharpen;
+	settings.jitter = 8;
+	settings.clip = REMASTER_TAA_CLIP_VARIANCE;
+	settings.history = REMASTER_TAA_HISTORY_CATMULL;
+	settings.clipWidth = 1.25f;
+	// Testing aids
+	const AsciiString& jitter = TheGlobalData->m_remasterTaaJitter;
+	if (!jitter.isEmpty())
+	{
+		if (jitter.compareNoCase("off") == 0 || jitter.compareNoCase("0") == 0)
+			settings.jitter = 0;
+		else if (jitter.compareNoCase("8") == 0)
+			settings.jitter = 8;
+		else if (jitter.compareNoCase("16") == 0)
+			settings.jitter = 16;
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterTaaJitter '%s' (known: off, 8, 16); ignored", jitter.str());
+	}
+	const AsciiString& clip = TheGlobalData->m_remasterTaaClip;
+	if (!clip.isEmpty())
+	{
+		if (clip.compareNoCase("variance") == 0)
+			settings.clip = REMASTER_TAA_CLIP_VARIANCE;
+		else if (clip.compareNoCase("off") == 0)
+			settings.clip = REMASTER_TAA_CLIP_OFF;
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterTaaClip '%s' (known: variance, off); ignored", clip.str());
+	}
+	const AsciiString& history = TheGlobalData->m_remasterTaaHistory;
+	if (!history.isEmpty())
+	{
+		if (history.compareNoCase("catmull") == 0)
+			settings.history = REMASTER_TAA_HISTORY_CATMULL;
+		else if (history.compareNoCase("bilinear") == 0)
+			settings.history = REMASTER_TAA_HISTORY_BILINEAR;
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterTaaHistory '%s' (known: catmull, bilinear); ignored", history.str());
+	}
+	settings.withPostAA = TheGlobalData->m_remasterTaaWithPostAA ? 1u : 0u;
+	if (!s_rendererExt->SetTaaSettings(&settings))
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: the TAA settings were refused; off");
+		return;
+	}
+	s_taaOn = true;
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: TAA (%s): stability %g, sharpen %g, jitter %u%s%s%s; the opaque world only (effects, health bars, text "
+		"and the UI are drawn after it); a render scale and screen filters keep the classic frame; the shell map behind the menus stays classic", source,
+		(double)stability, (double)sharpen, settings.jitter, settings.clip == REMASTER_TAA_CLIP_OFF ? ", clip off (testing aid)" : "",
+		settings.history == REMASTER_TAA_HISTORY_BILINEAR ? ", bilinear history (testing aid)" : "", settings.withPostAA ? ", post-AA kept (testing aid)" : "");
+}
+#endif
+
 /// W5/F5 chunk 5 gates: the Options menu's 3D Shadows box (m_useShadowVolumes, read only: game logic reads it too) still turns the
 /// shadows off; Generals Online's short quality reduction while the frame rate is low (GameLODManager) does not, since the shadow
 /// map costs little and the shadows would blink off and on in a battle.
@@ -1769,6 +1867,7 @@ static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
 		s_softClassSent = 0;
 		DX8Wrapper_SoftParticleClassHook = nullptr;
 		DX8Wrapper_SoftParticleClass = 0;
+		s_taaOn = false;	// F9
 		s_rendererExt = nullptr;
 		return;
 	}
@@ -1788,6 +1887,7 @@ static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
 	W3DRemaster_ApplyPostAA();
 	W3DRemaster_ApplyShadows();	// W5/F5 chunk 2
 	W3DRemaster_ApplySoftParticles();	// F6
+	W3DRemaster_ApplyTaa();	// F9
 	if (s_renderScaleOn || s_f3On)
 		DX8Wrapper_WorldSceneDoneHook = W3DRemaster_WorldSceneDone;	// W4 / F3: the scaled or tone-mapped world ends where the view's 3D scene is complete
 #else
@@ -1809,6 +1909,8 @@ static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterShadows needs the native renderer's extension (version 14); off");
 	if (created && (TheGlobalData->m_remasterSoftParticles != 0 || TheGlobalData->m_remasterSoftParticlesSwitch.compareNoCase("on") == 0))
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterSoftParticles needs the native renderer's extension (version 16); off");
+	if (created && (TheGlobalData->m_remasterTaa != 0 || TheGlobalData->m_remasterTaaSwitch.compareNoCase("on") == 0))
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterTAA (-remasterTAA) needs the native renderer's extension (version 20); off");
 #endif
 }
 
@@ -1826,6 +1928,9 @@ void W3DRemaster_MarkPass(W3DRemasterPass pass, bool begin)
 		// F6: each scene's PARTICLES pass is armed for the soft particles (not behind the menus: the shell map stays classic)
 		if (s_softOn && begin && pass == W3DREMASTER_PASS_PARTICLES && !(TheShell != nullptr && TheShell->isShellActive()))
 			s_rendererExt->SetSoftParticleFrame(TRUE);
+		// F9: each scene's TERRAIN pass arms TAA (not behind the menus: the shell map stays classic)
+		if (s_taaOn && begin && pass == W3DREMASTER_PASS_TERRAIN && !(TheShell != nullptr && TheShell->isShellActive()))
+			s_rendererExt->SetTaaFrame(FALSE);
 	}
 #else
 	(void)pass;
