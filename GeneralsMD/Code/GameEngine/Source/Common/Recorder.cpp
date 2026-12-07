@@ -50,6 +50,9 @@
 #include "../NGMPGame.h"
 #include "../OnlineServices_Init.h"
 
+// 0 Hour Remastered (x64 chunk 2): set by -replayCRCLog <file>; see RecorderClass::handleCRCMessage.
+FILE *TheRemasterReplayCRCLog = nullptr;
+
 extern NGMPGame* TheNGMPGame;
 
 constexpr const char s_genrep[] = "GENREP";
@@ -1026,6 +1029,13 @@ void RecorderClass::handleCRCMessage(UnsignedInt newCRC, Int playerIndex, Bool f
 	if (samePlayer || (localPlayerIndex < 0))
 	{
 		UnsignedInt playbackCRC = m_crcInfo.readCRC();
+		// 0 Hour Remastered (x64 chunk 2): -replayCRCLog <file> writes every CRC check of a replay, so two builds
+		// can be compared check by check (tools/x64/replay-compare.ps1). Off unless the switch is given.
+		if (TheRemasterReplayCRCLog != nullptr)
+		{
+			fprintf(TheRemasterReplayCRCLog, "%u %08X %08X\n", TheGameLogic->getFrame() - m_crcInfo.GetQueueSize() - 1, playbackCRC, newCRC);
+			fflush(TheRemasterReplayCRCLog);
+		}
 		//DEBUG_LOG(("RecorderClass::handleCRCMessage() - Comparing CRCs of InGame:%8.8X Replay:%8.8X Frame:%d from Player %d",
 		//	playbackCRC, newCRC, TheGameLogic->getFrame()-m_crcInfo.GetQueueSize()-1, playerIndex));
 		if (TheGameLogic->getFrame() > 0 && newCRC != playbackCRC && !m_crcInfo.sawCRCMismatch())

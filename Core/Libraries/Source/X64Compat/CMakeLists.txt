@@ -21,6 +21,14 @@ target_link_libraries(zhr_bink_null PRIVATE zhr_bink_headers)
 # always takes precedence over ucrt.lib's imports (a static library member would only be searched).
 add_library(zhr_x64_crt_float OBJECT CrtFloatX64.cpp)
 
+# Diagnostic build only (Phase 5 chunk 2): log every input of the trig, atan2 and pow functions to
+# %ZHR_MATHLOG_DIR% at exit (MathInputLog.cpp). Never on for an exe that is shipped.
+option(RTS_X64_MATH_INPUT_LOG "x64 diagnostic: log maths function inputs (MathInputLog.cpp)" OFF)
+if(RTS_X64_MATH_INPUT_LOG)
+    target_sources(zhr_x64_crt_float PRIVATE MathInputLog.cpp)
+    target_compile_definitions(zhr_x64_crt_float PRIVATE ZHR_MATH_INPUT_LOG=1)
+endif()
+
 # Same code generation guards as the game: precise floating point, never contracted into FMA.
 foreach(_zhr_target d3dx8compat zhr_miles_null zhr_bink_null zhr_x64_crt_float)
     target_compile_options(${_zhr_target} PRIVATE /fp:precise /W3)

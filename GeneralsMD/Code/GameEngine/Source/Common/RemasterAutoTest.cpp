@@ -41,6 +41,7 @@
 #include "GameNetwork/GameInfo.h"
 
 #include <stdarg.h>
+#include "Common/Diagnostic/FpTripwire.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <string>
@@ -613,7 +614,9 @@ Int runAutoTest()
 	while (TheRecorder->isPlaybackInProgress())
 	{
 		const UnsignedInt before = TheGameLogic->getFrame();
+		FpTripwire::beforeLogicUpdate();
 		TheGameLogic->UPDATE();
+		FpTripwire::afterLogicUpdate(TheGameLogic->getFrame());
 		const UnsignedInt after = TheGameLogic->getFrame();
 
 		// The first update only processes MSG_NEW_GAME, the second one loads the map and runs frame 0.

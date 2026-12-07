@@ -32,6 +32,8 @@
 #include "Common/OptionPreferences.h"
 #include "Common/Recorder.h"
 #include "Common/RemasterAutoTest.h"
+#include "Common/Diagnostic/FpTripwire.h"
+#include "Common/Diagnostic/SimulationMathCrc.h"
 #include "Common/version.h"
 #include "GameClient/ClientInstance.h"
 #include "GameClient/TerrainVisual.h" // for TERRAIN_LOD_MIN definition
@@ -521,6 +523,44 @@ Int parseRemasterAutoTest(char *args[], int num)
 	}
 	printf("-remasterAutoTest requires a map name\n");
 	exit(2);
+}
+
+// 0 Hour Remastered (x64 chunk 2) diagnostics; all off unless given.
+extern FILE *TheRemasterReplayCRCLog;
+
+Int parseReplayCRCLog(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheRemasterReplayCRCLog = fopen(args[1], "w");
+		if (TheRemasterReplayCRCLog == nullptr)
+		{
+			printf("-replayCRCLog: cannot write %s\n", args[1]);
+			exit(2);
+		}
+		return 2;
+	}
+	return 1;
+}
+
+Int parseFpTripwire(char *args[], int num)
+{
+	if (num > 1)
+	{
+		FpTripwire::setOutput(args[1]);
+		return 2;
+	}
+	return 1;
+}
+
+Int parseSimMathCrcReport(char *args[], int num)
+{
+	if (num > 1)
+	{
+		SimulationMathCrc::requestReport(args[1]);
+		return 2;
+	}
+	return 1;
 }
 
 Int parseAutoTestListMaps(char *args[], int num)
@@ -2174,6 +2214,14 @@ static CommandLineParam paramsForStartup[] =
 	{ "-autoTestOut", parseAutoTestOut },
 	{ "-autoTestReplay", parseAutoTestReplay },
 	{ "-autoTestNoReplay", parseAutoTestNoReplay },
+
+	// 0 Hour Remastered (Phase 5, x64 chunk 2) diagnostics, all off by default:
+	// -replayCRCLog <file> writes every replay CRC check (frame, in-game CRC, replay CRC);
+	// -fpTripwire <file> records x87/SSE exception flags raised by each logic frame (written at exit);
+	// -simMathCrcReport <file> writes per-function maths hashes once the engine is up, then quits.
+	{ "-replayCRCLog", parseReplayCRCLog },
+	{ "-fpTripwire", parseFpTripwire },
+	{ "-simMathCrcReport", parseSimMathCrcReport },
 };
 
 // These Params are parsed during Engine Init before INI data is loaded

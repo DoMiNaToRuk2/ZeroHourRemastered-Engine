@@ -22,4 +22,12 @@ class SimulationMathCrc
 {
 public:
 	static UnsignedInt calculate();
+
+	// 0 Hour Remastered (Phase 5, x64 chunk 2): writes one hash per maths function that frozen logic calls
+	// (SimulationMathCases.h, sampled inputs), plus matrix, vector and D3DX results, so the x86 and x64
+	// builds can be compared line by line. Command line: -simMathCrcReport <file> (then the game quits).
+	// Returns false when the file cannot be written.
+	static Bool writeReport(const char *path);
+	static void requestReport(const char *path);	///< from the command line
+	static Bool runRequestedReport();				///< from the engine loop once the engine is up; TRUE if it ran
 };

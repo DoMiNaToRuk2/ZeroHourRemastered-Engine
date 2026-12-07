@@ -122,6 +122,8 @@
 #include "GameNetwork/GameSpyOverlay.h"
 #include <chrono>
 #include "WW3D2/ww3d.h"
+#include "Common/Diagnostic/FpTripwire.h"
+#include "Common/Diagnostic/SimulationMathCrc.h"
 
 static bool g_bTearDownGeneralsOnlineRequested = false;
 void TearDownGeneralsOnline()
@@ -1058,6 +1060,12 @@ DECLARE_PERF_TIMER(GameEngine_update)
  */
 void GameEngine::update()
 {
+	// 0 Hour Remastered (x64 chunk 2): -simMathCrcReport writes its report on the first update, then quits.
+	if (SimulationMathCrc::runRequestedReport())
+	{
+		setQuitting(TRUE);
+	}
+
 	USE_PERF_TIMER(GameEngine_update)
 	{
 		{
@@ -1151,13 +1159,17 @@ void GameEngine::update()
 			{
 				LARGE_INTEGER a, b;
 				QueryPerformanceCounter(&a);
+				FpTripwire::beforeLogicUpdate();
 				TheGameLogic->UPDATE();
+				FpTripwire::afterLogicUpdate(TheGameLogic->getFrame());
 				QueryPerformanceCounter(&b);
 				s_remasterLogicTicks = b.QuadPart - a.QuadPart;
 			}
 			else
 			{
+				FpTripwire::beforeLogicUpdate();
 				TheGameLogic->UPDATE();
+				FpTripwire::afterLogicUpdate(TheGameLogic->getFrame());
 			}
 
 			if (!TheFramePacer->isTimeFrozen())

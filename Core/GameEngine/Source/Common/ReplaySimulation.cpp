@@ -21,6 +21,7 @@
 #include "Common/ReplaySimulation.h"
 
 #include "Common/CRCDebug.h"
+#include "Common/Diagnostic/FpTripwire.h"
 #include "Common/GameEngine.h"
 #include "Common/GlobalData.h"
 #include "Common/LocalFileSystem.h"
@@ -101,7 +102,9 @@ int ReplaySimulation::simulateReplaysInThisProcess(const std::vector<AsciiString
 							realTimeSec/60, realTimeSec%60, gameTimeSec/60, gameTimeSec%60, totalTimeSec/60, totalTimeSec%60);
 					fflush(stdout);
 				}
+				FpTripwire::beforeLogicUpdate();
 				TheGameLogic->UPDATE();
+				FpTripwire::afterLogicUpdate(TheGameLogic->getFrame());
 				if (TheGlobalData->m_exportStats)
 					StatsExporterCollectSnapshot();
 				if (TheRecorder->sawCRCMismatch())

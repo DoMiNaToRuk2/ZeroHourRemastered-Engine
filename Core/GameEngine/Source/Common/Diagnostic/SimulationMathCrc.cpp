@@ -23,6 +23,10 @@
 #include "WWMath/matrix3d.h"
 #include "WWMath/wwmath.h"
 #include "GameLogic/FPUControl.h"
+#include "Common/Diagnostic/SimulationMathCases.h"
+#include "WWMath/vector3.h"
+#include <d3dx8math.h>
+#include <stdio.h>
 
 #include <math.h>
 
@@ -70,4 +74,136 @@ UnsignedInt SimulationMathCrc::calculate()
     xfer.close();
 
     return xfer.getCRC();
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// 0 Hour Remastered (Phase 5, x64 chunk 2): per-function report for the x86 / x64 comparison.
+
+namespace
+{
+const UnsignedInt kSamplesPerCase = 1u << 20;
+
+float sampleFloat(UnsignedInt i)
+{
+	return SimMath::bitsToFloat((uint32_t)SimMath::sampleInput(SimMath::KIND_F1, i));
+}
+
+// Matrix3D maths the logic uses for object transforms (multiply, inverse, rotations, vector transforms).
+void hashMatrixOps(SimMath::Hash &h)
+{
+	for (UnsignedInt i = 0; i < 65536; ++i)
+	{
+		const UnsignedInt b = i * 16;
+		Matrix3D m(true);
+		m.Rotate_Z(sampleFloat(b + 0));
+		m.Rotate_X(sampleFloat(b + 1) * 0.001f);
+		m.Rotate_Y(sampleFloat(b + 2) * 0.001f);
+		m.Set_Translation(Vector3((float)(i % 4000), (float)(i % 3000), (float)(i % 97)));
+		Matrix3D n(true);
+		n.Rotate_Z(sampleFloat(b + 3));
+		Matrix3D prod;
+		Matrix3D::Multiply(m, n, &prod);
+		Matrix3D inv;
+		prod.Get_Inverse(inv);
+		Vector3 v(sampleFloat(b + 4) * 0.01f, sampleFloat(b + 5) * 0.01f, sampleFloat(b + 6) * 0.01f);
+		Vector3 out;
+		Matrix3D::Transform_Vector(inv, v, &out);
+		const float len = out.Length();
+		Vector3 nrm = out;
+		nrm.Normalize();
+		const float vals[] = { prod[0][0], prod[0][1], prod[0][3], prod[1][2], prod[2][3], inv[0][0], inv[1][3],
+			inv[2][1], out.X, out.Y, out.Z, len, nrm.X, nrm.Y, nrm.Z, m.Get_Z_Rotation() };
+		for (int k = 0; k < (int)(sizeof(vals) / sizeof(vals[0])); ++k)
+			h.add((uint64_t)b + k, SimMath::floatToBits(vals[k]));
+	}
+}
+
+// D3DXVec4Transform with the Bezier basis (BezierSegment.cpp, logic) and with general matrices.
+void hashD3DX(SimMath::Hash &h)
+{
+	const D3DXMATRIX bez(-1, 3, -3, 1, 3, -6, 3, 0, -3, 3, 0, 0, 1, 0, 0, 0);
+	for (UnsignedInt i = 0; i < 65536; ++i)
+	{
+		const UnsignedInt b = i * 24;
+		const D3DXVECTOR4 v(sampleFloat(b), sampleFloat(b + 1), sampleFloat(b + 2), sampleFloat(b + 3));
+		const float t = (float)(i & 1023) / 1023.0f;
+		const D3DXVECTOR4 tv(t * t * t, t * t, t, 1);
+		D3DXMATRIX g;
+		for (int k = 0; k < 16; ++k)
+			g.m[k / 4][k % 4] = sampleFloat(b + 4 + k) * 0.001f;
+		D3DXVECTOR4 r1, r2, r3;
+		D3DXVec4Transform(&r1, &v, &bez);
+		D3DXVec4Transform(&r2, &tv, &bez);
+		D3DXVec4Transform(&r3, &v, &g);
+		const float vals[] = { r1.x, r1.y, r1.z, r1.w, r2.x, r2.y, r2.z, r2.w, r3.x, r3.y, r3.z, r3.w,
+			D3DXVec4Dot(&v, &r2) };
+		for (int k = 0; k < (int)(sizeof(vals) / sizeof(vals[0])); ++k)
+			h.add((uint64_t)b + k, SimMath::floatToBits(vals[k]));
+	}
+}
+} // namespace
+
+namespace
+{
+char s_requestedReport[1024] = "";
+}
+
+void SimulationMathCrc::requestReport(const char *path)
+{
+	strncpy(s_requestedReport, path, sizeof(s_requestedReport) - 1);
+	s_requestedReport[sizeof(s_requestedReport) - 1] = 0;
+}
+
+Bool SimulationMathCrc::runRequestedReport()
+{
+	if (s_requestedReport[0] == 0)
+		return FALSE;
+	writeReport(s_requestedReport);
+	s_requestedReport[0] = 0;
+	return TRUE;
+}
+
+Bool SimulationMathCrc::writeReport(const char *path)
+{
+	FILE *fp = fopen(path, "w");
+	if (fp == nullptr)
+		return FALSE;
+
+	setFPMode();
+
+#if defined(_WIN64)
+	fprintf(fp, "# SimulationMathCrc report, x64 build\n");
+#else
+	fprintf(fp, "# SimulationMathCrc report, x86 build\n");
+#endif
+	fprintf(fp, "# name kind samples hash\n");
+	// The table-based WWMath functions read tables that WWMath::Init fills when the engine starts.
+	fprintf(fp, "# fast_tables_initialised=%s\n", _FastSinTable[1] != 0.0f ? "yes" : "no");
+	for (int c = 0; c < SimMath::kNumCases; ++c)
+	{
+		const SimMath::Case &cs = SimMath::kCases[c];
+		SimMath::Hash h;
+		for (UnsignedInt i = 0; i < kSamplesPerCase; ++i)
+		{
+			const uint64_t in = SimMath::sampleInput(cs.kind, i);
+			h.add(in, cs.eval(in));
+		}
+		fprintf(fp, "%s %d %llu %016llX\n", cs.name, (int)cs.kind, (unsigned long long)h.n, (unsigned long long)h.h);
+	}
+
+	SimMath::Hash hm;
+	hashMatrixOps(hm);
+	fprintf(fp, "matrix3d - %llu %016llX\n", (unsigned long long)hm.n, (unsigned long long)hm.h);
+
+	SimMath::Hash hd;
+	hashD3DX(hd);
+	fprintf(fp, "d3dx_vec4_transform - %llu %016llX\n", (unsigned long long)hd.n, (unsigned long long)hd.h);
+
+	// The original TheSuperHackers check value as well.
+	fprintf(fp, "simulation_math_crc - 1 %08X\n", calculate());
+
+	_fpreset();
+	setFPMode();
+	fclose(fp);
+	return TRUE;
 }
