@@ -287,7 +287,10 @@ T * ObjectPoolClass<T,BLOCK_SIZE>::Allocate_Object_Memory()
 		*(void **)BlockListHead = tmp_block_head;
 
 		// Link the objects in the block into the free object list
-		FreeListHead = (T*)(BlockListHead + 1);
+		// 0 Hour Remastered (x64): the objects start after the block link, which is a pointer. The original
+		// (BlockListHead + 1) skips 4 bytes (uint32), so on x64 the first object overwrote the high half of the
+		// 8-byte link and the destructor followed a garbage pointer at exit. Same address as before on 32-bit.
+		FreeListHead = (T*)((void**)BlockListHead + 1);
 		for ( int i = 0; i < BLOCK_SIZE; i++ ) {
 			*(T**)(&(FreeListHead[i])) = &(FreeListHead[i+1]);	// link up the elements
 		}

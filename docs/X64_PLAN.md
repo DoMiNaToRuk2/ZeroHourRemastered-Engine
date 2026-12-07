@@ -166,9 +166,42 @@ were unchanged afterwards; the test files were deleted.
   which files fail first.
 - Sound off (null Miles) and no movies, as expected.
 
+#### Chunk 1 second run (2026-12-07 08:42-09:05): both first-run bugs fixed
+
+Both bugs were 64-bit layout bugs in the original code, not in `d3dx8compat` and not in the static
+destruction order:
+- **Magenta textures (Bug 2):** `LegacyDDSURFACEDESC2` (`GeneralsMD/.../WW3D2/ddsfile.h`) declares the DX7
+  `lpSurface` field as `void*`. On x64 that is 8 bytes plus 4 bytes of alignment, so the struct was 136 bytes
+  instead of the file's 124; `DDSFileClass` reads `sizeof` bytes and rejects the file when that is not the
+  header's `Size` (124), so **every DDS texture failed** and got the missing texture (0x7FFF00FF). The DDS files
+  that failed included `TSCloudMed`/`TSNoiseUrb` (the terrain cloud and noise stages multiply the terrain,
+  trees and rocks by magenta) and the building/rock textures. Fix: on `_WIN64` the field is `unsigned` (it is
+  never used); `static_assert(sizeof == 124)` on both builds. Found with a temporary log of the names given
+  the missing texture (962 lines before the fix, 1 after: `trstrtholecvr.tga`, probably absent from the
+  data as on 32-bit; not checked yet). The temporary log is not committed.
+- **Exit crash (Bug 1):** `ObjectPoolClass::Allocate_Object_Memory` (`WWLib/mempool.h`) writes the block
+  link as a pointer (`*(void**)BlockListHead`, 8 bytes on x64) but placed the first object at
+  `BlockListHead + 1` with `BlockListHead` a `uint32*`, i.e. 4 bytes further. On x64 the first object of each
+  block overwrote the high half of the link (the dump's next pointer was `445e1d3c00000000`), and the
+  destructor at exit followed it. Fix: the objects start at `(void**)BlockListHead + 1`. On 32-bit that is
+  the same address as before (4 bytes), so 32-bit behaviour is unchanged; on x64 the pool objects are now
+  also 8-byte aligned (they were 4-byte misaligned). `mempool.h` is not a frozen path. A first guess
+  (skipping `shutdownMemoryManager` on x64) did not stop the crash and was dropped: cdb showed the DMA
+  teardown is not what frees the blocks.
+- **Results, exe built from this commit's sources (`0HourRemastered_x64test.exe` in GameData, deleted
+  afterwards; `tools\capture-batch.ps1 -Jobs 1 -AntiAliasing 4`, `-renderer dx11`):** shell map menu run ok
+  (frame 300); Tournament Desert replay windowed 64 s, frame 3600 captured, 60 fps, terrain, cloud
+  shadows, trees, rocks and shadows draw correctly (no magenta); `-headless -replay
+  "AutoTest	ournament_desert_s1.rep"` simulates 10:00 in 6 s, no `CRC Mismatch`, **exit code 0** (was
+  0xC0000005; run twice). Options*.ini unchanged (2D2BBB11), installed exe 6C622D9D untouched,
+  `check-frozen.ps1 -RepoPath go-x64` fails only on the approved `wwmath.h`.
+- Not done in this run: a skirmish start from the menu (the replay covers a full game), and no 32-bit
+  rebuild (both changes are x64-only in effect: an `#if defined(_WIN64)` and a pointer step that is 4 bytes
+  on x86).
+
 Not done yet (later chunks):
-- Fix the two first-run bugs above (exit crash, magenta textures), then repeat the run (main menu,
-  skirmish, clean exit) - rest of chunk 1.
+- First-run bugs fixed (see "Chunk 1 second run"); still open for chunk 1: a skirmish started from the
+  menu on x64.
 - About 5,000 compiler warnings are not reviewed yet. Most are C4267 (size_t to int); the 108 C4311/C4302
   and 62 C4312 pointer-truncation warnings must be checked before the determinism work (chunk 2).
 - `D3DXMatrixInverse` and the texture box/triangle filters are not yet proven bit-identical with the
