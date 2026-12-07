@@ -1360,6 +1360,8 @@ HRESULT NativeDevice8::CreateScaledWorld(UINT width, UINT height, DXGI_FORMAT fo
 		const bool readable = SUCCEEDED(hr);
 		if (!readable)
 		{
+			// the typeless format is not allowed below feature level 10.0: retry with the plain depth format (the view format is the same)
+			dd.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
 			dd.BindFlags = D3D11_BIND_DEPTH_STENCIL;
 			hr = m_device->CreateTexture2D(&dd, nullptr, &m_worldDepth);
 		}
@@ -1383,7 +1385,7 @@ HRESULT NativeDevice8::CreateScaledWorld(UINT width, UINT height, DXGI_FORMAT fo
 			if (SUCCEEDED(hr) && (!readable || FAILED(m_device->CreateShaderResourceView(m_worldDepth, &dsrv, &m_worldDepthSRV))))
 			{
 				SafeRelease(m_worldDepthSRV);
-				LogOnce("world.depth.srv", "the scaled world's depth buffer cannot be read by shaders on this device; the shadow map and soft particles "
+				LogOnce("world.depth.srv", "the scaled world's depth buffer could not be made readable by shaders; the shadow map and soft particles "
 					"stay classic at a render scale");
 			}
 		}
