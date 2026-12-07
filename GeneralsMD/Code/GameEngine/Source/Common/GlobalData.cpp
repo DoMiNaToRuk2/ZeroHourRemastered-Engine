@@ -1095,6 +1095,8 @@ GlobalData::GlobalData()
 	m_remasterTaaHistory.clear();
 	m_remasterTaaWithPostAA = FALSE;
 	m_remasterTaaDebug.clear();
+	m_remasterRenderClock = 0;
+	m_remasterPausePan.clear();
 	m_remasterWorldTarget.clear();
 	m_remasterWorldResolve.clear();
 	m_remasterExposure = 1.0f;

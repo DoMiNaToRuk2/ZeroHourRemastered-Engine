@@ -379,6 +379,51 @@ static void LogCaptureCamera(const char* dir, const char* image, UnsignedInt fra
 	}
 }
 
+/// F9 testing aid (-remasterPausePan dx,dy[,frames]): with the pause's capture at paused draw 90, the camera scrolls by (dx, dy) in the
+/// keyboard scroll's units (W3DView::scrollBy, the same code path) after each of the draws 90 - frames .. 89, and every frame drawn
+/// after a scroll is saved as <dir>\p<N>_pan<k>.png with its camera line (k = 1..frames; k = frames is p<N>.png too). Only the client
+/// camera moves.
+static void W3DRemaster_PausePanStep(UnsignedInt pausedDraws)
+{
+	if (TheGlobalData->m_remasterPausePan.isEmpty() || TheTacticalView == nullptr)
+		return;
+	static Bool s_parsed = FALSE;
+	static Real s_dx = 0.0f, s_dy = 0.0f;
+	static Int s_frames = 0;
+	if (!s_parsed)
+	{
+		s_parsed = TRUE;
+		float dx = 0.0f, dy = 0.0f;
+		int frames = 8;
+		const int n = sscanf(TheGlobalData->m_remasterPausePan.str(), "%f,%f,%d", &dx, &dy, &frames);
+		if (n < 2 || frames < 1 || frames > 60)
+		{
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Remaster: -remasterPausePan '%s' not understood (dx,dy[,frames 1..60]); ignored", TheGlobalData->m_remasterPausePan.str());
+			return;
+		}
+		s_dx = dx;
+		s_dy = dy;
+		s_frames = frames;
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Remaster: -remasterPausePan: the paused camera scrolls by %g,%g for the %d frames before the capture", (double)dx, (double)dy, frames);
+	}
+	if (s_frames <= 0)
+		return;
+	const UnsignedInt first = 90u - (UnsignedInt)s_frames;
+	if (pausedDraws > first && pausedDraws <= 90u && TheGlobalData->m_remasterCaptureDir.isNotEmpty())
+	{
+		CreateDirectory(TheGlobalData->m_remasterCaptureDir.str(), nullptr);
+		char pathname[_MAX_PATH];
+		snprintf(pathname, sizeof(pathname), "%s\\p%06u_pan%02u.png", TheGlobalData->m_remasterCaptureDir.str(), TheGlobalData->m_remasterPauseAtFrame, pausedDraws - first);
+		SaveBackBufferPNG(pathname);
+		LogCaptureCamera(TheGlobalData->m_remasterCaptureDir.str(), strrchr(pathname, '\\') + 1, TheGameLogic->getFrame());
+	}
+	if (pausedDraws >= first && pausedDraws < 90u)
+	{
+		Coord2D delta = { s_dx, s_dy };
+		TheTacticalView->scrollBy(&delta);
+	}
+}
+
 void W3DRemaster_CaptureFrameIfRequested()
 {
 	// With -remasterPauseAtFrame N and -remasterCaptureDir: save <dir>\p<N>.png once, 90 draws after the pause, when the
@@ -388,7 +433,7 @@ void W3DRemaster_CaptureFrameIfRequested()
 		static UnsignedInt s_pausedDraws = 0;
 		static Bool s_pausedSaved = FALSE;
 		if (!s_pausedSaved && TheGameLogic != nullptr && TheGameLogic->isInGame() && TheGameLogic->isGamePaused()
-			&& TheGameLogic->getFrame() >= TheGlobalData->m_remasterPauseAtFrame && ++s_pausedDraws >= 90)
+			&& TheGameLogic->getFrame() >= TheGlobalData->m_remasterPauseAtFrame && (W3DRemaster_PausePanStep(s_pausedDraws + 1), ++s_pausedDraws >= 90))
 		{
 			s_pausedSaved = TRUE;
 			CreateDirectory(TheGlobalData->m_remasterCaptureDir.str(), nullptr);

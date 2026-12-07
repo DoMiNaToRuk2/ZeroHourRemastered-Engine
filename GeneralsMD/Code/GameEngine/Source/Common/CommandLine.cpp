@@ -1939,6 +1939,26 @@ Int parseRemasterTaaDebug(char *args[], int num)
 	return 2;
 }
 
+// F9 testing aids for repeatable motion: -remasterRenderClock <fps> (smooth mode's logic accumulator advances by exactly 1/fps per
+// render update: the logic runs as always, only when relative to drawing becomes fixed) and -remasterPausePan <dx,dy[,frames]>
+// (the paused camera scrolls before the capture). Never used in speed tests.
+Int parseRemasterRenderClock(char *args[], int num)
+{
+	if (num > 1)
+	{
+		const Int fps = atoi(args[1]);
+		TheWritableGlobalData->m_remasterRenderClock = (fps >= 10 && fps <= 1000) ? fps : 0;
+	}
+	return 2;
+}
+
+Int parseRemasterPausePan(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterPausePan = args[1];
+	return 2;
+}
+
 //=============================================================================
 // 0 Hour Remastered: testing aid (W3): -remasterExposure <f> multiplies the world's colour when a separate world target is
 // written to the back buffer (default 1). Client only.
@@ -2326,6 +2346,8 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterTaaHistory", parseRemasterTaaHistory },
 	{ "-remasterTaaWithPostAA", parseRemasterTaaWithPostAA },
 	{ "-remasterTaaDebug", parseRemasterTaaDebug },
+	{ "-remasterRenderClock", parseRemasterRenderClock },
+	{ "-remasterPausePan", parseRemasterPausePan },
 	{ "-showLowFPS", parseRemasterShowLowFPS },
 	{ "-remasterVSync", parseRemasterVSync },
 

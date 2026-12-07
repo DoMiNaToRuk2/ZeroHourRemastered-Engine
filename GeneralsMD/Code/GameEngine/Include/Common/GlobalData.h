@@ -734,6 +734,8 @@ public:
 	AsciiString m_remasterTaaHistory;	///< -remasterTaaHistory <catmull|bilinear>: testing aid (F9), the history filter (empty = catmull)
 	Bool m_remasterTaaWithPostAA;	///< -remasterTaaWithPostAA: testing aid (F9), F1's FXAA/SMAA still runs after TAA
 	AsciiString m_remasterTaaDebug;	///< -remasterTaaDebug <velocity|age>: testing aid (F9 chunk 3), a debug view of the motion or the history's age
+	Int m_remasterRenderClock;	///< -remasterRenderClock <fps>: testing aid (F9), smooth mode's logic accumulator adds exactly 1/fps per render update (0 = the measured time)
+	AsciiString m_remasterPausePan;	///< -remasterPausePan <dx,dy[,frames]>: testing aid (F9), after -remasterPauseAtFrame's pause the camera scrolls by dx,dy (keyboard scroll units) for the last frames (8) before the capture, each saved
 
 	// the trailing '\' is included!
   const AsciiString &getPath_UserData() const { return m_userDataDir; }
