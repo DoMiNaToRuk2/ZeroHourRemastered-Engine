@@ -231,6 +231,129 @@ void ArchiveFileSystem::loadIntoDirectoryTree(ArchiveFile *archiveFile, Bool ove
 	}
 }
 
+// 0 Hour Remastered (Phase 6, HD textures; docs\HD_TEXTURES.md section 6): is this archive path (lower case) an image file
+// the HD pack may replace? Only .dds and .tga under art\textures\ or data\<language>\art\textures\, so an HD archive can
+// never reach INI, maps, scripts, W3D models or anything else the logic reads.
+static Bool isRemasterHDTexturePath(const AsciiString& lowerPath)
+{
+	const char* s = lowerPath.str();
+	size_t len = strlen(s);
+	if (len < 5)
+		return FALSE;
+	const char* ext = s + len - 4;
+	if (strcmp(ext, ".dds") != 0 && strcmp(ext, ".tga") != 0)
+		return FALSE;
+	const char* rest = s;
+	if (strncmp(rest, "data\\", 5) == 0 || strncmp(rest, "data/", 5) == 0)
+	{
+		rest += 5;
+		const char* sep = strpbrk(rest, "\\/");
+		if (sep == nullptr || sep == rest)
+			return FALSE;
+		rest = sep + 1;
+	}
+	if (strncmp(rest, "art", 3) != 0 || (rest[3] != '\\' && rest[3] != '/'))
+		return FALSE;
+	rest += 4;
+	if (strncmp(rest, "textures", 8) != 0 || (rest[8] != '\\' && rest[8] != '/'))
+		return FALSE;
+	rest += 9;
+	// a plain file name directly in the textures folder (no sub folders, no "..")
+	return *rest != 0 && strpbrk(rest, "\\/") == nullptr && strstr(rest, "..") == nullptr;
+}
+
+Int ArchiveFileSystem::loadTexturesIntoDirectoryTree(ArchiveFile *archiveFile)
+{
+	FilenameList filenameList;
+	archiveFile->getFileListInDirectory("", "", "*", filenameList, TRUE);
+
+	Int taken = 0;
+	for (FilenameListIter it = filenameList.begin(); it != filenameList.end(); ++it)
+	{
+		AsciiString lower = *it;
+		lower.toLower();
+		if (!isRemasterHDTexturePath(lower))
+			continue;
+
+		// The same walk as loadIntoDirectoryTree with overwrite TRUE: the HD file goes in front of the same path in
+		// retail and the Community Patch.
+		ArchivedDirectoryInfo *dirInfo = &m_rootDirectory;
+		AsciiString path;
+		AsciiString token;
+		AsciiString tokenizer = lower;
+		Bool infoInPath = tokenizer.nextToken(&token, "\\/");
+		while (infoInPath && (!token.find('.') || tokenizer.find('.')))
+		{
+			path.concat(token);
+			path.concat('\\');
+			ArchivedDirectoryInfoMap::iterator tempiter = dirInfo->m_directories.find(token);
+			if (tempiter == dirInfo->m_directories.end())
+			{
+				dirInfo = &(dirInfo->m_directories[token]);
+				dirInfo->m_path = path;
+				dirInfo->m_directoryName = token;
+			}
+			else
+			{
+				dirInfo = &tempiter->second;
+			}
+			infoInPath = tokenizer.nextToken(&token, "\\/");
+		}
+
+		ArchivedFileLocationMap::iterator fileIt = dirInfo->m_files.find(token);
+		dirInfo->m_files.insert(fileIt, std::make_pair(token, archiveFile));
+		++taken;
+	}
+	return taken;
+}
+
+// 0 Hour Remastered (Phase 6): mount the HD texture archives when RemasterHDTextures (or -remasterHDTextures) is on.
+// Default folder GameData\RemasterHD, archives *.hdbig (BIG format with their own extension, so the game folder's
+// "*.big" scan never mounts them). -remasterHDTexturesDir <folder> (testing aid) takes *.hdbig and *.big from that
+// folder instead and turns the switch on unless -remasterHDTextures off is given. Off = nothing happens.
+Int ArchiveFileSystem::loadRemasterHDTextures()
+{
+	const AsciiString& sw = TheGlobalData->m_remasterHDTexturesSwitch;
+	Bool on = TheGlobalData->m_remasterHDTextures != 0;
+	AsciiString dir = "RemasterHD\\";
+	if (TheGlobalData->m_remasterHDTexturesDir.isNotEmpty())
+	{
+		on = TRUE;
+		dir = TheGlobalData->m_remasterHDTexturesDir;
+		if (!dir.endsWith("\\") && !dir.endsWith("/"))
+			dir.concat('\\');
+	}
+	if (sw.compareNoCase("on") == 0 || sw.compareNoCase("yes") == 0 || sw.compareNoCase("1") == 0)
+		on = TRUE;
+	else if (sw.compareNoCase("off") == 0 || sw.compareNoCase("no") == 0 || sw.compareNoCase("0") == 0)
+		on = FALSE;
+	if (!on)
+		return 0;
+
+	FilenameList archives;
+	TheLocalFileSystem->getFileListInDirectory(dir, "", "*.hdbig", archives, FALSE);
+	if (TheGlobalData->m_remasterHDTexturesDir.isNotEmpty())
+		TheLocalFileSystem->getFileListInDirectory(dir, "", "*.big", archives, FALSE);
+
+	Int total = 0;
+	for (FilenameListIter it = archives.begin(); it != archives.end(); ++it)
+	{
+		// FindFirstFile's 3-letter extension rule: "*.big" also matches "*.bigxyz"; take only the two real extensions.
+		if (!it->endsWithNoCase(".hdbig") && !it->endsWithNoCase(".big"))
+			continue;
+		if (m_archiveFileMap.find(*it) != m_archiveFileMap.end())
+			continue;
+		ArchiveFile *archiveFile = openArchiveFile(it->str());
+		if (archiveFile == nullptr)
+			continue;
+		Int taken = loadTexturesIntoDirectoryTree(archiveFile);
+		m_archiveFileMap[*it] = archiveFile;
+		total += taken;
+		DEBUG_LOG(("ArchiveFileSystem::loadRemasterHDTextures - %s: %d texture files mounted.", it->str(), taken));
+	}
+	return total;
+}
+
 void ArchiveFileSystem::loadMods()
 {
 #if defined(GENERALS_ONLINE) && defined(GENERALS_ONLINE_COMMUNITY_PATCH_CHANGES)
@@ -254,6 +377,10 @@ void ArchiveFileSystem::loadMods()
         NetworkLog(ELogVerbosity::LOG_RELEASE, "Loaded community patch (%s): %d", strBigPath.c_str(), bLoaded);
     }
 #endif
+
+	// 0 Hour Remastered (Phase 6): HD textures in front of retail and the Community Patch; -mod archives below still go in
+	// front of them.
+	TheWritableGlobalData->m_remasterHDTexturesFiles = loadRemasterHDTextures();
 
 	if (TheGlobalData->m_modBIG.isNotEmpty())
 	{

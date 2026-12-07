@@ -114,6 +114,12 @@ public:
 	ShaderClass *			Get_Shader() { return &Shader; }
 	static ShaderClass	Get_Default_Shader();
 
+	// 0 Hour Remastered (Phase 6): with HD textures mounted, UI pages (up to 2x their 2003 size) are loaded with a full mip
+	// chain and without texture reduction, so a page drawn smaller than its pixels does not shimmer. Off = MIP_LEVELS_1 as before.
+	static void	Set_HD_UI_Pages(bool on)					{ HDUIPages = on; }
+	static bool	Get_HD_UI_Pages()							{ return HDUIPages; }
+	static TextureClass *	Get_UI_Texture(const char * filename);
+
 	// Add Quad
 	void	Add_Quad( const Vector2 & v0, const Vector2 & v1, const Vector2 & v2, const Vector2 & v3, const RectClass & uv, unsigned long color = 0xFFFFFFFF  );
 	void	Add_Quad_Backfaced( const Vector2 & v0, const Vector2 & v1, const Vector2 & v2, const Vector2 & v3, const RectClass & uv, unsigned long color = 0xFFFFFFFF  );
@@ -176,6 +182,7 @@ protected:
 	float											ZValue;
 
 	static RectClass							ScreenResolution;
+	static bool									HDUIPages;
 
 	Vector2 Convert_Vert( const Vector2 & v );
 	void	  Convert_Vert( Vector2 & vert_out, const Vector2 & vert_in );

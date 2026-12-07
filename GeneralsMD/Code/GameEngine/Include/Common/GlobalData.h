@@ -721,6 +721,11 @@ public:
 	AsciiString m_remasterSoftParticlesDistance;	///< -remasterSoftParticlesDistance <units>: testing aid (F6), one constant fade length for every particle (empty = size-aware)
 	AsciiString m_remasterSoftParticlesCurve;	///< -remasterSoftParticlesCurve <linear|smooth|contrast>: testing aid (F6), the fade's shape (empty = smooth)
 	AsciiString m_remasterSoftParticlesDepth;	///< -remasterSoftParticlesDepth <minmax|closest|farthest>: testing aid (F6), the MSAA depth rule (empty = minmax)
+	// Phase 6 (HD textures; after the last remaster member)
+	Int m_remasterHDTextures;	///< Options.ini RemasterHDTextures = Off (default) / On (0 / 1): mount the HD texture archives (GameData\RemasterHD\*.hdbig) in front of retail and the Community Patch; image paths under Art\Textures only
+	AsciiString m_remasterHDTexturesSwitch;	///< -remasterHDTextures <on|off>: overrides RemasterHDTextures
+	AsciiString m_remasterHDTexturesDir;	///< -remasterHDTexturesDir <folder>: testing aid, mount *.hdbig and *.big from this folder instead of GameData\RemasterHD (implies on unless -remasterHDTextures off)
+	Int m_remasterHDTexturesFiles;	///< set by ArchiveFileSystem::loadMods: how many HD texture files were mounted (0 = HD textures off or no pack); the 2D renderer allows mips on UI pages when > 0
 	AsciiString m_remasterSoftParticlesRange;	///< -remasterSoftParticlesRange <min,max>: testing aid (F6), the shortest and longest fade lengths in world units (empty = 1,40)
 
 	// the trailing '\' is included!
