@@ -470,7 +470,8 @@ struct RemasterNormalMapSettings
 	float strength;	///< 0..4: scales the tangent-space slope (1 = as made)
 	float derivedScale;	///< 0..64: the derived source's height scale (slope per unit of luminance over 1/256 of the texture)
 	UINT flipY;	///< 0 = DirectX green convention (+Y = +v), 1 = flipped (testing aid)
-	UINT reserved[4];	///< zero
+	UINT companions;	///< 1 = a draw whose stage-0 texture has a linked normal map (SetCompanionTextures) uses it instead of source
+	UINT reserved[3];	///< zero
 };
 
 class IRemasterD3D11Ext
@@ -591,4 +592,9 @@ public:
 	/// normal-mapped. FALSE (off, armed FALSE, not inside OPAQUE within WORLD, the device not ready): nothing changes in that pass.
 	/// OPAQUE's end disarms it.
 	virtual BOOL STDMETHODCALLTYPE SetNormalMapFrame(BOOL armed) = 0;
+	/// Links a normal map to a 2D texture of this device (normal null unlinks). The normal map is a 2D texture of this device in
+	/// A8R8G8B8 / X8R8G8B8 (X in red, Y in green, 128 = 0) or DXT5 (DXT5nm: X in alpha, Y in green), DirectX convention (+Y = +v);
+	/// any size (it is sampled at the diffuse texture's coordinates). The diffuse texture references it until it is released or
+	/// relinked. False (nothing changed, logged once) for a texture that is not this device's 2D texture or another format.
+	virtual BOOL STDMETHODCALLTYPE SetCompanionTextures(IDirect3DBaseTexture8* diffuse, IDirect3DBaseTexture8* normal) = 0;
 };

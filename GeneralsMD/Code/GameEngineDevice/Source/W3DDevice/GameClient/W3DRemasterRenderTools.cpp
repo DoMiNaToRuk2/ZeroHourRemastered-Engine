@@ -44,6 +44,8 @@
 #include <math.h>
 #include <algorithm>
 #include <vector>
+#include <map>	// F7
+#include <string>
 
 namespace
 {
@@ -958,8 +960,14 @@ static void W3DRemaster_ApplyWorldTarget()
 /// unit needs them in a player colour it has not had yet, which happens during a game, and a dropped copy would then be read
 /// back from the GPU (a wait for the GPU of up to 6 ms in the suite replays, docs\DX11_DESIGN.md section 0.42).
 static unsigned s_textureCopiesKept = 0;
+static bool s_dropTextureCopies = false;	///< RemasterTextureCopies = Drop accepted (the hook may be set for F7 alone)
+static void W3DRemaster_LinkNormalMap(IDirect3DBaseTexture8* texture, const char* name);	// F7, below
+
 static void W3DRemaster_TextureLoaded(IDirect3DBaseTexture8* texture, const char* name)
 {
+	W3DRemaster_LinkNormalMap(texture, name);	// F7: before the copy is dropped (nothing here reads it)
+	if (!s_dropTextureCopies)
+		return;
 	if (name != nullptr && _strnicmp(name, "zhc", 3) == 0)
 	{
 		++s_textureCopiesKept;
@@ -974,6 +982,7 @@ static void W3DRemaster_TextureLoaded(IDirect3DBaseTexture8* texture, const char
 static void W3DRemaster_ApplyTextureCopies()
 {
 	DX8Wrapper_TextureLoadedHook = nullptr;
+	s_dropTextureCopies = false;
 	bool drop = TheGlobalData->m_remasterDropTextureCopies ? true : false;
 	const char* source = drop ? "RemasterTextureCopies = Drop, the default" : "RemasterTextureCopies = Keep";
 	const AsciiString& name = TheGlobalData->m_remasterTextureCopies;
@@ -999,6 +1008,7 @@ static void W3DRemaster_ApplyTextureCopies()
 		return;
 	}
 	DX8Wrapper_TextureLoadedHook = W3DRemaster_TextureLoaded;
+	s_dropTextureCopies = true;
 	NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: textures loaded from files give up their CPU copy once their D3D11 copy exists (%s)", source);
 }
 
@@ -1594,6 +1604,109 @@ static void W3DRemaster_ApplySoftParticles()
 // their own texture (its luminance as a height field: nothing is loaded). Testing aids: -remasterNormalMapTest flat|bumps|derived,
 // -remasterNormalMapScale, -remasterNormalMapFlipY. The shell map behind the menus stays classic. Needs the extension version 18.
 static bool s_nmOn = false;	///< the renderer accepted the normal map settings
+static AsciiString s_nmDir;	///< -remasterNormalMapDir: the folder of <texture>_nrm.dds files (empty = none linked)
+static std::map<std::string, bool> s_nmExists;	///< texture base name -> its _nrm.dds exists in s_nmDir (looked up once)
+static unsigned s_nmLinked = 0, s_nmLoadFailed = 0;
+
+/// F7: reads a DDS normal map (DXT5, or 32-bit A8R8G8B8 / X8R8G8B8, with or without mip levels; our own HD texture output packed by
+/// tools\hdtex\nrm_pack.py) into a new managed texture of the device; null (counted) for anything else.
+static IDirect3DTexture8* W3DRemaster_LoadNormalDds(const char* path)
+{
+	FILE* fp = fopen(path, "rb");
+	if (!fp)
+		return nullptr;
+	std::vector<unsigned char> data;
+	fseek(fp, 0, SEEK_END);
+	const long size = ftell(fp);
+	fseek(fp, 0, SEEK_SET);
+	if (size > 128 && size < 256L * 1024L * 1024L)
+	{
+		data.resize((size_t)size);
+		if (fread(&data[0], 1, data.size(), fp) != data.size())
+			data.clear();
+	}
+	fclose(fp);
+	if (data.size() < 128 || memcmp(&data[0], "DDS ", 4) != 0)
+		return nullptr;
+	auto u32 = [&data](size_t o) { DWORD v; memcpy(&v, &data[o], 4); return v; };
+	const UINT height = u32(12), width = u32(16);
+	UINT levels = u32(28);
+	const DWORD pfFlags = u32(80), fourCC = u32(84), bits = u32(88), rMask = u32(92), aMask = u32(104);
+	D3DFORMAT format = D3DFMT_UNKNOWN;
+	if ((pfFlags & 0x4) != 0 && fourCC == MAKEFOURCC('D', 'X', 'T', '5'))
+		format = D3DFMT_DXT5;
+	else if ((pfFlags & 0x40) != 0 && bits == 32 && rMask == 0x00FF0000)
+		format = aMask == 0xFF000000 ? D3DFMT_A8R8G8B8 : D3DFMT_X8R8G8B8;
+	if (format == D3DFMT_UNKNOWN || width == 0 || height == 0 || width > 8192 || height > 8192)
+		return nullptr;
+	if (levels == 0)
+		levels = 1;
+	IDirect3DDevice8* device = DX8Wrapper::_Get_D3D_Device8();
+	IDirect3DTexture8* texture = nullptr;
+	if (device == nullptr || FAILED(device->CreateTexture(width, height, levels, 0, format, D3DPOOL_MANAGED, &texture)) || texture == nullptr)
+		return nullptr;
+	size_t offset = 128;
+	const UINT made = texture->GetLevelCount();
+	for (UINT level = 0; level < made; ++level)
+	{
+		const UINT w = std::max(1u, width >> level), h = std::max(1u, height >> level);
+		const bool dxt = format == D3DFMT_DXT5;
+		const size_t rowBytes = dxt ? (size_t)((w + 3) / 4) * 16 : (size_t)w * 4;
+		const UINT rows = dxt ? (h + 3) / 4 : h;
+		D3DLOCKED_RECT lr;
+		if (offset + rowBytes * rows > data.size() || FAILED(texture->LockRect(level, &lr, nullptr, 0)))
+		{
+			texture->Release();
+			return nullptr;
+		}
+		for (UINT r = 0; r < rows; ++r)
+			memcpy((unsigned char*)lr.pBits + (size_t)r * lr.Pitch, &data[offset + r * rowBytes], rowBytes);
+		texture->UnlockRect(level);
+		offset += rowBytes * rows;
+	}
+	return texture;
+}
+
+/// F7: the texture loader's hook (W3DRemaster_TextureLoaded): with -remasterNormalMapDir, links <dir>\<texture base>_nrm.dds to the
+/// texture just loaded. After a Reset the textures are loaded again and linked again.
+static void W3DRemaster_LinkNormalMap(IDirect3DBaseTexture8* texture, const char* name)
+{
+	if (!s_nmOn || s_nmDir.isEmpty() || !s_rendererExt || texture == nullptr || name == nullptr || *name == '\0')
+		return;
+	std::string base(name);
+	const size_t slash = base.find_last_of("\\/");
+	if (slash != std::string::npos)
+		base = base.substr(slash + 1);
+	const size_t dot = base.find_last_of('.');
+	if (dot != std::string::npos)
+		base = base.substr(0, dot);
+	std::transform(base.begin(), base.end(), base.begin(), [](char c) { return (char)tolower((unsigned char)c); });
+	if (base.size() > 4 && base.compare(base.size() - 4, 4, "_nrm") == 0)
+		return;
+	const std::string path = std::string(s_nmDir.str()) + "\\" + base + "_nrm.dds";
+	auto it = s_nmExists.find(base);
+	if (it == s_nmExists.end())
+	{
+		const DWORD attributes = GetFileAttributesA(path.c_str());
+		it = s_nmExists.insert(std::make_pair(base, attributes != INVALID_FILE_ATTRIBUTES && !(attributes & FILE_ATTRIBUTE_DIRECTORY))).first;
+	}
+	if (!it->second)
+		return;
+	IDirect3DTexture8* normal = W3DRemaster_LoadNormalDds(path.c_str());
+	if (normal == nullptr)
+	{
+		if (s_nmLoadFailed++ < 8)
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: normal map '%s' could not be read (DXT5 or 32-bit RGB DDS expected); not linked", path.c_str());
+		it->second = false;
+		return;
+	}
+	if (s_rendererExt->SetCompanionTextures(texture, normal))
+	{
+		++s_nmLinked;
+		s_rendererExt->DropTextureCpuCopy(normal);	// reloaded with its texture after a Reset
+	}
+	normal->Release();	// the texture references it now
+}
 
 static void W3DRemaster_ApplyNormalMaps()
 {
@@ -1630,6 +1743,9 @@ static void W3DRemaster_ApplyNormalMaps()
 	settings.strength = (float)strength;
 	settings.derivedScale = 8.0f;
 	settings.flipY = TheGlobalData->m_remasterNormalMapFlipY ? 1u : 0u;
+	s_nmDir = TheGlobalData->m_remasterNormalMapDir;
+	s_nmExists.clear();
+	settings.companions = s_nmDir.isEmpty() ? 0u : 1u;
 	const AsciiString& test = TheGlobalData->m_remasterNormalMapTest;
 	if (!test.isEmpty())
 	{
@@ -1657,6 +1773,13 @@ static void W3DRemaster_ApplyNormalMaps()
 		return;
 	}
 	s_nmOn = true;
+	if (!s_nmDir.isEmpty())
+	{
+		// The loader's hook links them (set here as well when the CPU copies are kept: it then only links)
+		DX8Wrapper_TextureLoadedHook = W3DRemaster_TextureLoaded;
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: normal maps: <texture>_nrm.dds files are linked from '%s' (testing aid; textures without one use the %s source)",
+			s_nmDir.str(), settings.source == REMASTER_NM_SOURCE_DERIVED ? "derived" : "test");
+	}
 	static const char* const sources[3] = { "flat (testing aid: the classic picture through the new shaders)", "derived from each texture", "bumps (testing aid)" };
 	NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: normal maps (%s): %s, strength %g, height scale %g%s; lit, textured, opaque models only (terrain, "
 		"water, effects and the UI stay classic); the shell map behind the menus stays classic", source, sources[settings.source], (double)strength,

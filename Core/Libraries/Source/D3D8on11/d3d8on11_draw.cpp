@@ -1770,7 +1770,7 @@ bool NativeDevice8::PrepareDraw(D3DPRIMITIVETYPE type, UINT primitiveCount)
 	}
 	if (nmDraw)
 	{
-		// F7 chunk 2: the same cascade with the per-pixel lighting delta (b8 the vertex constants, b9)
+		// F7 chunk 2: the same cascade with the per-pixel lighting delta (b10 the vertex constants, b11, t24)
 		ps = m_psStages <= 1 ? m_nmPS1 : (m_psStages == 2 ? m_nmPS2 : m_nmPS);
 		NmBind();
 	}

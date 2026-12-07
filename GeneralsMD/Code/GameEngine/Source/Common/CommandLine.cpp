@@ -1912,6 +1912,13 @@ Int parseRemasterNormalMapScale(char *args[], int num)
 	return 2;
 }
 
+Int parseRemasterNormalMapDir(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterNormalMapDir = args[1];
+	return 2;
+}
+
 Int parseRemasterNormalMapFlipY(char *args[], int num)
 {
 	TheWritableGlobalData->m_remasterNormalMapFlipY = TRUE;
@@ -2302,6 +2309,7 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterNormalMapTest", parseRemasterNormalMapTest },
 	{ "-remasterNormalMapScale", parseRemasterNormalMapScale },
 	{ "-remasterNormalMapFlipY", parseRemasterNormalMapFlipY },
+	{ "-remasterNormalMapDir", parseRemasterNormalMapDir },
 	{ "-showLowFPS", parseRemasterShowLowFPS },
 	{ "-remasterVSync", parseRemasterVSync },
 

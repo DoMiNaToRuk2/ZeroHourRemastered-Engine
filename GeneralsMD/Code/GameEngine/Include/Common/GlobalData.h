@@ -730,6 +730,7 @@ public:
 	AsciiString m_remasterNormalMapTest;	///< -remasterNormalMapTest <flat|bumps|derived>: testing aid (F7), where the normal comes from (empty = derived)
 	AsciiString m_remasterNormalMapScale;	///< -remasterNormalMapScale <0..64>: testing aid (F7), the derived normals' height scale (empty = 8)
 	Bool m_remasterNormalMapFlipY;	///< -remasterNormalMapFlipY: testing aid (F7), the green convention flipped
+	AsciiString m_remasterNormalMapDir;	///< -remasterNormalMapDir <folder>: testing aid (F7), link <folder>\<texture>_nrm.dds to each texture loaded (outside GameData; empty = none)
 
 	// the trailing '\' is included!
   const AsciiString &getPath_UserData() const { return m_userDataDir; }

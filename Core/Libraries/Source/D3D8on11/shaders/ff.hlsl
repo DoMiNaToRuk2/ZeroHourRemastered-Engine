@@ -811,7 +811,7 @@ float4 ps_main_soft2(PSInput input) : SV_Target
 // the smooth geometric normal and Np the normal-mapped one. With a flat normal Np is Ng and the delta is exactly 0, so the pixel
 // is the classic one. The tangent frame comes from screen-space derivatives (no tangents in any vertex format). The normal is
 // derived from the stage-0 texture's luminance as a height field (source "derived"), a fixed dome pattern ("bumps", orientation
-// checks) or flat ("flat", the proof that the twins change nothing). Constants: b8 the vertex constants (FFVSConstants), b9 F7's.
+// checks) or flat ("flat", the proof that the twins change nothing). Constants: b10 the vertex constants (FFVSConstants), b11 F7's; t24 the linked normal map.
 
 struct VSOutputNM
 {
@@ -840,9 +840,9 @@ VSOutputNM vs_main_nm(VSInput input)
 	return r;
 }
 
-// The vertex constants again, for the pixel twins (the same buffer as b0 of the vertex shader, bound at b8 for these draws only;
+// The vertex constants again, for the pixel twins (the same buffer as b0 of the vertex shader, bound at b10 for these draws only;
 // the layout must match FFVSConstants up to the lights).
-cbuffer FFVSConstantsNM : register(b8)
+cbuffer FFVSConstantsNM : register(b10)
 {
 	row_major float4x4 n_texMatrix[8];
 	float4 n_rhwScale;
@@ -859,11 +859,20 @@ cbuffer FFVSConstantsNM : register(b8)
 	FFLight n_lights[10];
 };
 
-cbuffer FFNormalMapConstants : register(b9)
+cbuffer FFNormalMapConstants : register(b11)
 {
 	float4 g_nmParams;	// x: strength (scales the tangent-space slope), y: the derived source's height scale, z: +1 or -1 (green flip)
-	uint4 g_nmMode;	// x: source (0 flat, 1 derived, 2 bumps), y: debug view (0 off, 1 normals, 2 coverage)
+	uint4 g_nmMode;	// x: source (0 flat, 1 derived, 2 bumps), y: debug view (0 off, 1 normals, 2 coverage), z: the draw's linked
+	               	// normal map at t24 (0 none, 1 X, Y in red, green; 2 DXT5nm: X in alpha, Y in green)
 };
+
+Texture2D<float4> g_nmTex : register(t24);
+
+// An 8-bit unsigned channel as a signed component: the code 128 is exactly 0 (so a flat map gives exactly the classic pixel)
+float NmSigned(float c)
+{
+	return clamp((c * 255.0 - 128.0) / 127.0, -1.0, 1.0);
+}
 
 float NmLuminance(float2 uv, float2 dx, float2 dy)
 {
@@ -875,7 +884,17 @@ float3 NmTangentNormal(float2 uv, float2 dx, float2 dy)
 {
 	const uint source = g_nmMode.x;
 	float2 slope = float2(0.0, 0.0);
-	if (source == 1u)
+	float3 linked = float3(0.0, 0.0, 0.0);
+	if (g_nmMode.z != 0u)
+	{
+		// The linked normal map (made from our own HD texture output), sampled with stage 0's sampler at its coordinates
+		const float4 c = g_nmTex.SampleGrad(g_samp0, uv, dx, dy);
+		float2 n = g_nmMode.z == 2u ? float2(NmSigned(c.a), NmSigned(c.g)) : float2(NmSigned(c.r), NmSigned(c.g));
+		n *= g_nmParams.x;
+		n.y *= g_nmParams.z;
+		linked = float3(n, max(sqrt(saturate(1.0 - dot(n, n))), 0.05));
+	}
+	else if (source == 1u)
 	{
 		// The luminance as a height field: central differences one screen pixel's footprint apart (at least one texel), so the
 		// slope is filtered like the texture and does not shimmer at a distance. The slope is per unit of texture coordinate,
@@ -898,9 +917,11 @@ float3 NmTangentNormal(float2 uv, float2 dx, float2 dy)
 	}
 	slope *= g_nmParams.x;
 	slope.y *= g_nmParams.z;
-	return float3(slope, 1.0);
+	return g_nmMode.z != 0u ? linked : float3(slope, 1.0);
 }
 
+// The stage cascade below is a copy of PixelMain's, kept separate so the classic shaders' bytecode stays byte-identical. A fix to
+// PixelMain must be copied here too; ext.normalmap.flat (the twins with a flat normal: 0 px against the classic picture) catches a drift.
 float4 PixelMainNM(VSOutputNM nm, const uint maxStages)
 {
 	const PSInput input = nm.ps;
@@ -941,7 +962,7 @@ float4 PixelMainNM(VSOutputNM nm, const uint maxStages)
 			if (m > 1e-30)
 			{
 				const float inv = rsqrt(m);
-				const float3 p = tu * (inv * t.x) + tv * (inv * t.y) + ng;
+				const float3 p = tu * (inv * t.x) + tv * (inv * t.y) + ng * t.z;
 				np = normalize(p);
 			}
 		}

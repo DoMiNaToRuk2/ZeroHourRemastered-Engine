@@ -5016,6 +5016,55 @@ void SelfTest::TestNormalMaps(IRemasterD3D11Ext* ext)
 		else
 			m_report.Fail("ext.normalmap.derived", buf);
 	}
+	// ext.normalmap.companion: a linked flat normal map (128, 128) gives the classic picture; one tilted towards +u (red 224) lit
+	// from +x is brighter at the quad's centre; unlinked, the source (flat) again: classic
+	if (ok)
+	{
+		IDirect3DTexture8* flatMap = nullptr;
+		IDirect3DTexture8* tiltMap = nullptr;
+		ok = SUCCEEDED(m_dev->CreateTexture(4, 4, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &flatMap)) && SUCCEEDED(m_dev->CreateTexture(4, 4, 1, 0, D3DFMT_A8R8G8B8,
+			D3DPOOL_MANAGED, &tiltMap)) && flatMap && tiltMap;
+		for (int k = 0; ok && k < 2; ++k)
+		{
+			IDirect3DTexture8* t = k ? tiltMap : flatMap;
+			D3DLOCKED_RECT r;
+			ok = SUCCEEDED(t->LockRect(0, &r, nullptr, 0));
+			if (!ok)
+				break;
+			for (int y = 0; y < 4; ++y)
+				for (int x = 0; x < 4; ++x)
+					((DWORD*)((BYTE*)r.pBits + y * r.Pitch))[x] = k ? 0xFFE080FF : 0xFF8080FF;
+			t->UnlockRect(0);
+		}
+		if (!ok)
+			error = "creating the test normal maps failed";
+		RemasterNormalMapSettings linked = on;
+		linked.companions = 1;
+		std::vector<DWORD> imgFlat, imgTilt, imgUnlinked;
+		NmSceneOptions a, b, c;
+		bool badRefused = false;
+		if (ok)
+		{
+			badRefused = !ext->SetCompanionTextures(tex, tex) && !ext->SetCompanionTextures(nullptr, flatMap);
+			ok = ext->SetNormalMapSettings(&linked) && ext->SetCompanionTextures(tex, flatMap) && DrawNmScene(m_dev, ext, tex, a, imgFlat, w, h, error)
+				&& ext->SetCompanionTextures(tex, tiltMap) && DrawNmScene(m_dev, ext, tex, b, imgTilt, w, h, error)
+				&& ext->SetCompanionTextures(tex, nullptr) && DrawNmScene(m_dev, ext, tex, c, imgUnlinked, w, h, error);
+			if (!ok && error.empty())
+				error = "SetNormalMapSettings or SetCompanionTextures refused";
+		}
+		const size_t dFlat = ok ? NmDiffering(imgFlat, classic1) : 0, dUnlinked = ok ? NmDiffering(imgUnlinked, classic1) : 0;
+		const size_t centre = (size_t)(h / 2) * w + w / 2 - w / 8;	// x = -0.25 (white half), y = 0
+		const int gTilt = ok ? (int)(imgTilt[centre] >> 8 & 0xFF) : 0, gClassic = ok ? (int)(classic1[centre] >> 8 & 0xFF) : 0;
+		const bool pass = ok && badRefused && a.armed && b.armed && dFlat == 0 && dUnlinked == 0 && gTilt > gClassic + 4;
+		snprintf(buf, sizeof(buf), "%s (flat map %zu px differ; tilted map green %d against classic %d; unlinked %zu px differ; self-link and null diffuse %s)",
+			pass ? "pass" : "FAIL", dFlat, gTilt, gClassic, dUnlinked, badRefused ? "refused" : "ACCEPTED");
+		if (pass)
+			m_report.Line("ext.normalmap.companion", buf);
+		else
+			m_report.Fail("ext.normalmap.companion", buf);
+		SafeRelease(flatMap);
+		SafeRelease(tiltMap);
+	}
 	ext->SetNormalMapSettings(&offSettings);
 	SafeRelease(tex);
 	if (!ok)

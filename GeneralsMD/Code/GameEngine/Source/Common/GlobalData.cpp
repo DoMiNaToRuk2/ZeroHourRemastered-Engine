@@ -1091,6 +1091,7 @@ GlobalData::GlobalData()
 	m_remasterNormalMapTest.clear();
 	m_remasterNormalMapScale.clear();
 	m_remasterNormalMapFlipY = FALSE;
+	m_remasterNormalMapDir.clear();
 	m_remasterWorldTarget.clear();
 	m_remasterWorldResolve.clear();
 	m_remasterExposure = 1.0f;

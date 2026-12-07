@@ -232,6 +232,7 @@ public:
 	// F7 chunk 2: IRemasterD3D11Ext version 18, normal maps on units and buildings (d3d8on11_normalmap.cpp)
 	BOOL STDMETHODCALLTYPE SetNormalMapSettings(const RemasterNormalMapSettings* settings) override;
 	BOOL STDMETHODCALLTYPE SetNormalMapFrame(BOOL armed) override;
+	BOOL STDMETHODCALLTYPE SetCompanionTextures(IDirect3DBaseTexture8* diffuse, IDirect3DBaseTexture8* normal) override;
 	// SelfTestAccess (W2)
 	bool ReadSceneDepth(std::vector<float>& linear, UINT& width, UINT& height, std::string& error) override;
 	// SelfTestAccess (W3c, G53; d3d8on11_pixelhistory.cpp)
@@ -1220,15 +1221,18 @@ private:
 	ID3D11PixelShader* m_nmPS = nullptr;	///< ps_main_nm (8 stages), ps_main_nm1, ps_main_nm2
 	ID3D11PixelShader* m_nmPS1 = nullptr;
 	ID3D11PixelShader* m_nmPS2 = nullptr;
-	ID3D11Buffer* m_nmConstants = nullptr;	///< b9 of the pixel twins
+	ID3D11Buffer* m_nmConstants = nullptr;	///< b11 of the pixel twins
 	float m_nmUploaded[8] = {};	///< what m_nmConstants holds (uploaded only when it changes)
 	bool m_nmUploadedValid = false;
 	unsigned long long m_nmFrames = 0, m_nmFramesRefused = 0, m_nmDraws = 0, m_nmPrimitives = 0;	///< summary line
 	unsigned long long m_nmRefused[8] = {};	///< OPAQUE draws not normal-mapped, by reason (NmRefusal)
+	unsigned long long m_nmLinks = 0, m_nmCompanionDraws = 0;	///< SetCompanionTextures links; twin draws that used a linked normal map
+	UINT m_nmDrawCompanion = 0;	///< NmDrawWanted: 0 no linked normal map for this draw, 1 RG, 2 DXT5nm (alpha, green)
+	ID3D11ShaderResourceView* m_nmDrawCompanionSRV = nullptr;	///< its view (not referenced: the texture holds it)
 	bool NmEnsureObjects();	///< false (logged once) when an object cannot be created
 	/// PrepareDraw: true if this draw gets the normal-mapped twin (refusals counted by reason)
 	bool NmDrawWanted(D3DPRIMITIVETYPE type, DWORD fvf, bool legacy, bool geometryShader);
-	void NmBind();	///< PrepareDraw: b8 (the vertex constants) and b9 for a twin draw
+	void NmBind();	///< PrepareDraw: b10 (the vertex constants), b11 and t24 for a twin draw
 	void NmAtMarker(RemasterPass pass, BOOL begin);	///< MarkPass: OPAQUE's end disarms
 	void ReleaseNormalMaps();	///< device objects (ReleaseSizeDependent)
 	void LogNormalMapSummary();	///< device release

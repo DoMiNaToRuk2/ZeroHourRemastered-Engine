@@ -59,9 +59,11 @@ void SafeRelease(T*& p)
 	}
 }
 
-/// b8 and b9 are free in the fixed-function pixel shader (b0 its constants, b5 W3c's fix-up, b6 the shadow caster, b7 F6).
-const UINT NM_VS_CONSTANT_SLOT = 8;
-const UINT NM_CONSTANT_SLOT = 9;
+/// b10 and b11 are free in the fixed-function pixel shader (b0 its constants, b5 W3c's fix-up, b6 the shadow caster, b7 F6, b8 F8's water).
+const UINT NM_VS_CONSTANT_SLOT = 10;
+const UINT NM_CONSTANT_SLOT = 11;
+/// t24 is free (t0-t15 stages, t16-t19 W3c's fix-up, t20 F6, t21-t23 F8's water): the draw's linked normal map
+const UINT NM_COMPANION_SLOT = 24;
 
 /// Reasons an OPAQUE draw of an armed pass is not normal-mapped (summary line)
 enum NmRefusal
@@ -100,7 +102,7 @@ BOOL NativeDevice8::SetNormalMapSettings(const RemasterNormalMapSettings* settin
 	for (UINT r : s.reserved)
 		reservedZero = reservedZero && r == 0;
 	const bool ok = s.enabled <= 1u && s.source < (UINT)REMASTER_NM_SOURCE_COUNT && InRange(s.strength, 0.0f, 4.0f) && InRange(s.derivedScale, 0.0f, 64.0f)
-		&& s.flipY <= 1u && reservedZero;
+		&& s.flipY <= 1u && s.companions <= 1u && reservedZero;
 	if (!ok)
 	{
 		LogOnce("nm.settings.invalid", "SetNormalMapSettings: refused (enabled %u, source %u, strength %g, derived scale %g, flip %u); the settings are unchanged",
@@ -109,8 +111,8 @@ BOOL NativeDevice8::SetNormalMapSettings(const RemasterNormalMapSettings* settin
 	}
 	if (memcmp(&s, &m_nmSettings, sizeof(s)) != 0)
 	{
-		Log("D3D8on11: normal maps: %s, source %s, strength %g, derived height scale %g%s", s.enabled ? "on" : "off", s_nmSourceNames[s.source],
-			(double)s.strength, (double)s.derivedScale, s.flipY ? ", green flipped (testing aid)" : "");
+		Log("D3D8on11: normal maps: %s, source %s%s, strength %g, derived height scale %g%s", s.enabled ? "on" : "off", s_nmSourceNames[s.source],
+			s.companions ? " (linked normal maps first)" : "", (double)s.strength, (double)s.derivedScale, s.flipY ? ", green flipped (testing aid)" : "");
 		m_nmSettings = s;
 		m_nmUploadedValid = false;
 	}
@@ -142,6 +144,30 @@ BOOL NativeDevice8::SetNormalMapFrame(BOOL armed)
 	}
 	m_nmArmed = true;
 	++m_nmFrames;
+	return TRUE;
+}
+
+BOOL NativeDevice8::SetCompanionTextures(IDirect3DBaseTexture8* diffuse, IDirect3DBaseTexture8* normal)
+{
+	GpuTexture* d = (diffuse && diffuse->GetType() == D3DRTYPE_TEXTURE) ? GetGpuTexture(diffuse) : nullptr;
+	if (!d)
+	{
+		LogOnce("nm.link.diffuse", "SetCompanionTextures: the diffuse texture is not a 2D texture of this device; nothing linked");
+		return FALSE;
+	}
+	if (normal)
+	{
+		GpuTexture* n = normal->GetType() == D3DRTYPE_TEXTURE ? GetGpuTexture(normal) : nullptr;
+		const D3DFORMAT f = n ? n->Format() : D3DFMT_UNKNOWN;
+		if (!n || n == d || (f != D3DFMT_A8R8G8B8 && f != D3DFMT_X8R8G8B8 && f != D3DFMT_DXT5))
+		{
+			LogOnce("nm.link.normal", "SetCompanionTextures: the normal map is not a 2D A8R8G8B8, X8R8G8B8 or DXT5 texture of this device (format %d); nothing linked",
+				(int)f);
+			return FALSE;
+		}
+		++m_nmLinks;
+	}
+	d->SetNormalCompanion(normal);
 	return TRUE;
 }
 
@@ -178,6 +204,22 @@ bool NativeDevice8::NmDrawWanted(D3DPRIMITIVETYPE type, DWORD fvf, bool legacy, 
 		++m_nmRefused[reason];
 		return false;
 	}
+	// The linked normal map (with companions on): its D3D11 view, and how its channels hold X and Y
+	m_nmDrawCompanion = 0;
+	m_nmDrawCompanionSRV = nullptr;
+	if (m_nmSettings.companions)
+	{
+		GpuTexture* d = GetGpuTexture(m_textures[0]);
+		IDirect3DBaseTexture8* normal = d ? d->NormalCompanion() : nullptr;
+		GpuTexture* n = normal ? GetGpuTexture(normal) : nullptr;
+		ID3D11ShaderResourceView* srv = n ? n->SRV() : nullptr;
+		if (srv)
+		{
+			m_nmDrawCompanion = n->Format() == D3DFMT_DXT5 ? 2u : 1u;
+			m_nmDrawCompanionSRV = srv;
+			++m_nmCompanionDraws;
+		}
+	}
 	++m_nmDraws;
 	return true;
 }
@@ -190,7 +232,7 @@ void NativeDevice8::NmBind()
 	c[2] = m_nmSettings.flipY ? -1.0f : 1.0f;
 	c[3] = 0.0f;
 	const UINT mode[4] = { m_nmSettings.source,
-		m_debugView == REMASTER_DEBUG_VIEW_NORMALS ? 1u : (m_debugView == REMASTER_DEBUG_VIEW_NM_COVERAGE ? 2u : 0u), 0u, 0u };
+		m_debugView == REMASTER_DEBUG_VIEW_NORMALS ? 1u : (m_debugView == REMASTER_DEBUG_VIEW_NM_COVERAGE ? 2u : 0u), m_nmDrawCompanion, 0u };
 	memcpy(&c[4], mode, sizeof(mode));
 	if (!m_nmUploadedValid || memcmp(c, m_nmUploaded, sizeof(c)) != 0)
 	{
@@ -201,6 +243,8 @@ void NativeDevice8::NmBind()
 	// Rebound on every twin draw (never trusted from a cache: other passes bind their own constant buffers)
 	m_context->PSSetConstantBuffers(NM_VS_CONSTANT_SLOT, 1, &m_vsConstants11);
 	m_context->PSSetConstantBuffers(NM_CONSTANT_SLOT, 1, &m_nmConstants);
+	if (m_nmDrawCompanionSRV)
+		m_context->PSSetShaderResources(NM_COMPANION_SLOT, 1, &m_nmDrawCompanionSRV);
 }
 
 bool NativeDevice8::NmEnsureObjects()
@@ -261,8 +305,9 @@ void NativeDevice8::LogNormalMapSummary()
 		strncat(refused, part, sizeof(refused) - strlen(refused) - 1);
 	}
 	char buf[768];
-	snprintf(buf, sizeof(buf), "%llu armed passes (%llu refused), %llu normal-mapped draws (%llu primitives); draws of armed passes not normal-mapped: %s",
-		m_nmFrames, m_nmFramesRefused, m_nmDraws, m_nmPrimitives, refused[0] ? refused : "none");
+	snprintf(buf, sizeof(buf), "%llu armed passes (%llu refused), %llu normal-mapped draws (%llu primitives, %llu with a linked normal map; %llu links); "
+		"draws of armed passes not normal-mapped: %s", m_nmFrames, m_nmFramesRefused, m_nmDraws, m_nmPrimitives, m_nmCompanionDraws, m_nmLinks,
+		refused[0] ? refused : "none");
 	Log("D3D8on11: normal maps: %s", buf);
 	TraceNote("device", "normalmaps", buf);
 }

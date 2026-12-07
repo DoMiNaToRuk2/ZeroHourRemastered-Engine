@@ -172,8 +172,20 @@ void GpuTexture::CountCpu(int sign)
 	}
 }
 
+void GpuTexture::SetNormalCompanion(IDirect3DBaseTexture8* normal)
+{
+	if (normal == m_nmCompanion)
+		return;
+	if (normal)
+		normal->AddRef();
+	if (m_nmCompanion)
+		m_nmCompanion->Release();
+	m_nmCompanion = normal;
+}
+
 void GpuTexture::Destroy()
 {
+	SetNormalCompanion(nullptr);	// F7
 	CountCpu(-1);
 	if (m_cpuDropped && m_device)
 	{
