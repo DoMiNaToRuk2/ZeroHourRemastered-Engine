@@ -82,9 +82,9 @@ namespace
 	// docs/FFMPEG_VIDEO.md) decides whether Bink used the full range; switch this constant if it did.
 	const int kMovieSourceFullRange = 0;
 	// No scaling ever happens (the buffer is the movie's size); the flags only pick the chroma upsampling.
-	// swscale has full chroma interpolation for the 24/32-bit outputs only.
-	const int kMovieSwsFlags = SWS_BILINEAR | SWS_ACCURATE_RND;
-	const int kMovieSwsFlagsTrueColour = kMovieSwsFlags | SWS_FULL_CHR_H_INT;
+	// swscale has full chroma interpolation for the 24/32-bit outputs only, so the 16-bit buffers are filled from
+	// the same 32-bit conversion (see FFmpegVideoStream::frameRender) and show the same colours, cut to 5/6 bits.
+	const int kMovieSwsFlags = SWS_BILINEAR | SWS_ACCURATE_RND | SWS_FULL_CHR_H_INT;
 
 	// A stream more than this far behind its clock (the game stalled, the window was minimised) restarts its
 	// clock at the current frame instead of racing through the missed frames.
@@ -454,6 +454,7 @@ FFmpegVideoStream::~FFmpegVideoStream()
 	av_freep(&m_audioBuffer);
 	av_frame_free(&m_frame);
 	sws_freeContext(m_swsContext);
+	av_freep(&m_packBuffer);
 	delete m_ffmpegFile;
 }
 
@@ -708,15 +709,18 @@ void FFmpegVideoStream::frameRender( VideoBuffer *buffer )
 	if (copyWidth <= 0 || copyHeight <= 0)
 		return;
 
+	// 16-bit buffers: convert to 32-bit first (full chroma interpolation, as the 24/32-bit buffers get), then pack.
+	const Bool packTo16 = (bytesPerPixel == 2);
+	const AVPixelFormat swsFormat = packTo16 ? AV_PIX_FMT_BGRA : dstFormat;
 	const AVPixelFormat srcFormat = static_cast<AVPixelFormat>(m_frame->format);
 	if (m_swsContext == nullptr || m_swsWidth != copyWidth || m_swsHeight != copyHeight || m_swsSrcFormat != (Int)srcFormat
-		|| m_swsDstFormat != (Int)dstFormat) {
+		|| m_swsDstFormat != (Int)swsFormat) {
 		sws_freeContext(m_swsContext);
-		m_swsContext = sws_getContext(copyWidth, copyHeight, srcFormat, copyWidth, copyHeight, dstFormat,
-			bytesPerPixel >= 3 ? kMovieSwsFlagsTrueColour : kMovieSwsFlags, nullptr, nullptr, nullptr);
+		m_swsContext = sws_getContext(copyWidth, copyHeight, srcFormat, copyWidth, copyHeight, swsFormat,
+			kMovieSwsFlags, nullptr, nullptr, nullptr);
 		if (m_swsContext == nullptr) {
 			DEBUG_LOG(("FFmpegVideoStream: no conversion %dx%d %s -> %s", copyWidth, copyHeight,
-				av_get_pix_fmt_name(srcFormat), av_get_pix_fmt_name(dstFormat)));
+				av_get_pix_fmt_name(srcFormat), av_get_pix_fmt_name(swsFormat)));
 			return;
 		}
 		const int *coefficients = sws_getCoefficients(SWS_CS_ITU601);
@@ -724,7 +728,23 @@ void FFmpegVideoStream::frameRender( VideoBuffer *buffer )
 		m_swsWidth = copyWidth;
 		m_swsHeight = copyHeight;
 		m_swsSrcFormat = (Int)srcFormat;
-		m_swsDstFormat = (Int)dstFormat;
+		m_swsDstFormat = (Int)swsFormat;
+	}
+
+	if (packTo16) {
+		const Int packStride = copyWidth * 4;
+		const Int packBytes = packStride * copyHeight;
+		if (packBytes > m_packBufferBytes) {
+			av_freep(&m_packBuffer);
+			m_packBuffer = static_cast<UnsignedByte *>(av_malloc((size_t)packBytes));
+			m_packBufferBytes = m_packBuffer != nullptr ? packBytes : 0;
+			if (m_packBuffer == nullptr)
+				return;
+		}
+		UnsignedByte *packDst[4] = { m_packBuffer, nullptr, nullptr, nullptr };
+		int packDstStride[4] = { packStride, 0, 0, 0 };
+		if (sws_scale(m_swsContext, m_frame->data, m_frame->linesize, 0, copyHeight, packDst, packDstStride) < 0)
+			return;
 	}
 
 	UnsignedByte *memory = static_cast<UnsignedByte *>(buffer->lock());
@@ -733,11 +753,28 @@ void FFmpegVideoStream::frameRender( VideoBuffer *buffer )
 		return;
 	}
 
-	UnsignedByte *dst[4] = { memory + (size_t)y * buffer->pitch() + (size_t)x * bytesPerPixel, nullptr, nullptr, nullptr };
-	int dstStride[4] = { (int)buffer->pitch(), 0, 0, 0 };
-	const int result = sws_scale(m_swsContext, m_frame->data, m_frame->linesize, 0, copyHeight, dst, dstStride);
-	if (result < 0) {
-		DEBUG_LOG(("FFmpegVideoStream: sws_scale returned %d", result));
+	UnsignedByte *target = memory + (size_t)y * buffer->pitch() + (size_t)x * bytesPerPixel;
+	if (packTo16) {
+		// B,G,R,X to R5G6B5 or X1R5G5B5 (X written as 0), little endian as the D3D formats are.
+		const Bool is565 = (dstFormat == AV_PIX_FMT_RGB565LE);
+		for (Int row = 0; row < copyHeight; ++row) {
+			const UnsignedByte *src = m_packBuffer + (size_t)row * copyWidth * 4;
+			UnsignedByte *out = target + (size_t)row * buffer->pitch();
+			for (Int col = 0; col < copyWidth; ++col, src += 4, out += 2) {
+				const unsigned b = src[0], g = src[1], r = src[2];
+				const unsigned v = is565 ? (((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3))
+					: (((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3));
+				out[0] = (UnsignedByte)(v & 0xff);
+				out[1] = (UnsignedByte)(v >> 8);
+			}
+		}
+	} else {
+		UnsignedByte *dst[4] = { target, nullptr, nullptr, nullptr };
+		int dstStride[4] = { (int)buffer->pitch(), 0, 0, 0 };
+		const int result = sws_scale(m_swsContext, m_frame->data, m_frame->linesize, 0, copyHeight, dst, dstStride);
+		if (result < 0) {
+			DEBUG_LOG(("FFmpegVideoStream: sws_scale returned %d", result));
+		}
 	}
 	buffer->unlock();
 }

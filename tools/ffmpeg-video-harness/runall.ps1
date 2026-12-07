@@ -26,8 +26,11 @@ foreach ($m in $movies) {
 }
 foreach ($t in @('EA_LOGO', 'GC_Background', 'Comp_AirGen_inv_000', 'VS_small', 'MD_China01_0', 'sizzle_review640')) { Invoke-HarnessLine @($Root, 'goto', $t) }
 foreach ($t in @('EA_LOGO', 'VS_small', 'MD_China01_0')) { Invoke-HarnessLine @($Root, 'formats', $t) }
+# Timing runs at normal priority (a few seconds each): an idle process on a busy PC is starved.
+$env:HARNESS_NORMAL_PRIORITY = '1'
 foreach ($t in @('EA_LOGO', 'Comp_AirGen_000', 'Comp_AirGen_inv_000', 'VS_small')) { Invoke-HarnessLine @($Root, 'pace', $t) }
 Invoke-HarnessLine @($Root, 'stall', 'GC_Background')
+Remove-Item Env:HARNESS_NORMAL_PRIORITY
 Invoke-HarnessLine @($Root, 'loop', 'MD_GLA04_0')
 Invoke-HarnessLine @($Root, 'volume', 'EA_LOGO')
 Invoke-HarnessLine @($Root, 'silent', 'EA_LOGO')

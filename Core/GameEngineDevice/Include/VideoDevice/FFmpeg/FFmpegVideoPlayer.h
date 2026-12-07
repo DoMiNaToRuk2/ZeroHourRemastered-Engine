@@ -69,6 +69,8 @@ class FFmpegVideoStream : public VideoStream
 		Int				m_swsHeight = 0;
 		Int				m_swsSrcFormat = -1;
 		Int				m_swsDstFormat = -1;
+		UnsignedByte	*m_packBuffer = nullptr;		///< 32-bit picture packed into 16-bit buffers (R5G6B5, X1R5G5B5)
+		Int				m_packBufferBytes = 0;
 		Int				m_frameIndex = 0;				///< Zero based index of the current frame, as Bink's FrameNum - 1
 		Int				m_frameCount = 1;				///< Frames in the movie, as Bink's Frames
 		Int				m_decodedIndex = -1;			///< Frame index of m_frame in the current pass, -1 = none
