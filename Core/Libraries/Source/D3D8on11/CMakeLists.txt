@@ -136,7 +136,7 @@ d3d8on11_shader(shaders/taa.hlsl ps_blend ps_4_0 taa_blend_ps)
 d3d8on11_shader(shaders/taa.hlsl ps_write ps_4_0 taa_write_ps)
 # F9 chunk 3: a moving mesh's redraw into the velocity target
 d3d8on11_shader(shaders/taa.hlsl vs_velocity vs_4_0 taa_velocity_vs)
-d3d8on11_shader(shaders/taa.hlsl ps_velocity ps_4_0 taa_velocity_ps)
+d3d8on11_shader(shaders/taa.hlsl ps_velocity ps_5_0 taa_velocity_ps)
 d3d8on11_shader(shaders/taa.hlsl vs_velocity_skin vs_4_0 taa_velocity_skin_vs)
 d3d8on11_shader(shaders/taa.hlsl vs_velocity_trees vs_4_0 taa_velocity_trees_vs)
 d3d8on11_shader(shaders/ff.hlsl vs_main vs_4_0 ff_vs)

@@ -215,8 +215,12 @@ VelocityOutput vs_velocity_trees(TreeVelocityInput input)
 	return o;
 }
 
-uint2 ps_velocity(VelocityOutput input) : SV_Target
+// Runs once per sample (SV_SampleIndex): with MSAA the tag must be each sample's own depth, not the pixel centre's (a sloped
+// surface differs by more than the tag's tolerance across a pixel).
+uint2 ps_velocity(VelocityOutput input, uint sampleIndex : SV_SampleIndex) : SV_Target
 {
+	if (sampleIndex > 63u)
+		discard;	// never: makes the sample rate explicit
 	float2 motion = float2(-4096.0, -4096.0);	// behind the previous camera: off screen (history thrown away)
 	if (input.previous.w > 1e-6 && abs(input.current.w) > 1e-6)
 		motion = (input.previous.xy / input.previous.w - input.current.xy / input.current.w) * g_motionScale.xy;
