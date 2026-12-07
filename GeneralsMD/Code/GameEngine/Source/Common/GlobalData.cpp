@@ -1080,6 +1080,7 @@ GlobalData::GlobalData()
 	m_remasterHDTexturesDir.clear();
 	m_remasterHDTexturesFiles = 0;
 	m_remasterHDTerrainFiles = 0;
+	m_remasterHDTerrainFileScale = 0;
 	m_remasterHDTerrainScale = 0;
 	m_remasterSoftParticlesSwitch.clear();
 	m_remasterSoftParticlesFadeKey = 0.5f;
