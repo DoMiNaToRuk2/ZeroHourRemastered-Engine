@@ -127,7 +127,8 @@ BOOL NativeDevice8::SetDebugView(UINT view)
 {
 	MsaaRunClose();	// G64 chunk 3
 	static const char* const names[REMASTER_DEBUG_VIEW_COUNT] = { "off", "depth", "hdr", "bloom", "bloomsource", "shadow", "softdepth", "softfade",
-		"ao (F4)", "aoraw (F4)", "normals", "nmcoverage" };	// 8 and 9: F4's (branch f4-ssao), no effect here
+		"ao (F4)", "aoraw (F4)", "normals", "nmcoverage", "waterdepth (F8)", "waterreflect (F8)", "waterfoam (F8)", "nmspecular" };
+		// 8 and 9: F4's (branch f4-ssao), 12-14: F8's (branch f8-water), no effect here
 	if (view >= (UINT)REMASTER_DEBUG_VIEW_COUNT)
 	{
 		LogOnce("debugview.unknown", "SetDebugView(%u): unknown view; the debug view is off", view);
@@ -141,7 +142,8 @@ BOOL NativeDevice8::SetDebugView(UINT view)
 			: view == REMASTER_DEBUG_VIEW_SOFT_FADE ? " (soft particle draws show their fade)"
 			: view == REMASTER_DEBUG_VIEW_NORMALS ? " (normal-mapped draws show their view-space normal)"
 			: view == REMASTER_DEBUG_VIEW_NM_COVERAGE ? " (normal-mapped draws tinted green)"
-			: view == 8u || view == 9u ? " (F4's view: not on this branch)"
+			: view == REMASTER_DEBUG_VIEW_NM_SPECULAR ? " (normal-mapped draws show only their sun specular)"
+			: view == 8u || view == 9u || (view >= 12u && view <= 14u) ? " (another branch's view: not on this branch)"
 			: view >= REMASTER_DEBUG_VIEW_BLOOM ? " (shown only while the bloom runs)" : "");
 	m_debugView = view;
 	return TRUE;

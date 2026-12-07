@@ -483,8 +483,10 @@ static void W3DRemaster_ApplyRendererTestAids()
 			view = REMASTER_DEBUG_VIEW_NORMALS;	// F7 chunk 2
 		else if (name.compareNoCase("nmcoverage") == 0)
 			view = REMASTER_DEBUG_VIEW_NM_COVERAGE;	// F7 chunk 2
+		else if (name.compareNoCase("nmspecular") == 0)
+			view = REMASTER_DEBUG_VIEW_NM_SPECULAR;	// F7 chunk 5a
 		else if (name.compareNoCase("off") != 0 && name.compareNoCase("none") != 0)
-			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterDebugView '%s' (known: depth, hdr, bloom, bloomsource, shadow, softdepth, softfade, normals, nmcoverage); off", name.str());
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterDebugView '%s' (known: depth, hdr, bloom, bloomsource, shadow, softdepth, softfade, normals, nmcoverage, nmspecular); off", name.str());
 	}
 	if (view == REMASTER_DEBUG_VIEW_OFF && !sceneDepth)
 		return;
@@ -1609,6 +1611,9 @@ static void W3DRemaster_ApplySoftParticles()
 // -remasterNormalMapScale, -remasterNormalMapFlipY. The shell map behind the menus stays classic. Needs the extension version 18.
 static bool s_nmOn = false;	///< the renderer accepted the normal map settings
 static bool s_nmTerrain = false;	///< F7 chunk 3: the terrain too (RemasterNormalMapTerrain)
+/// F7 chunk 5a: the current map's terrain tile size in atlas pixels (from the atlas hook; TILE_PIXEL_EXTENT unless the HD terrain
+/// atlas is scaled), for the derived source's world height per texel
+static Int s_nmTerrainTileExtent = TILE_PIXEL_EXTENT;
 extern void (*W3DAssetManager_RecolorHook)(IDirect3DBaseTexture8* recolored, const char* sourceName);	// W3DAssetManager.cpp
 static AsciiString s_nmDir;	///< -remasterNormalMapDir: the folder of <texture>_nrm.dds files (empty = none linked)
 static std::map<std::string, bool> s_nmExists;	///< texture base name -> its _nrm.dds exists in s_nmDir (looked up once)
@@ -1890,12 +1895,25 @@ static bool W3DRemaster_ReadNormalXY(const char* path, std::vector<unsigned char
 /// without a file stay flat (the derived source does not apply to a linked atlas: flat there means classic).
 static void W3DRemaster_TerrainAtlasMade(TextureClass* atlas, Int numClasses, const WorldHeightMapAtlasClass* classes)
 {
+	// chunk 5a: the tile size is recorded for every map (also without a normal map folder: the derived source's scale needs it)
+	s_nmTerrainTileExtent = TILE_PIXEL_EXTENT;
+	if (classes != nullptr && numClasses > 0 && classes[0].tileExtent >= TILE_PIXEL_EXTENT && classes[0].tileExtent <= 4 * TILE_PIXEL_EXTENT)
+		s_nmTerrainTileExtent = classes[0].tileExtent;
 	if (!s_nmOn || !s_nmTerrain || s_nmDir.isEmpty() || !s_rendererExt || atlas == nullptr || classes == nullptr)
 		return;
 	IDirect3DTexture8* d3d = atlas->Peek_D3D_Texture();
 	D3DSURFACE_DESC desc;
-	if (d3d == nullptr || FAILED(d3d->GetLevelDesc(0, &desc)) || desc.Width < 256 || desc.Height < 64 || desc.Width > 4096 || desc.Height > 4096)
+#ifdef _WIN64
+	const UINT maxSide = 8192;	// chunk 5a: the 4x HD terrain atlas (hd-terrain); the CPU copies (~0.4 GB at 8192) fit in 64 bits
+#else
+	const UINT maxSide = 4096;	// 32 bits: an 8192 atlas's CPU copies would not fit beside the game
+#endif
+	if (d3d == nullptr || FAILED(d3d->GetLevelDesc(0, &desc)) || desc.Width < 256 || desc.Height < 64 || desc.Width > maxSide || desc.Height > maxSide)
+	{
+		if (d3d != nullptr)
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: terrain normal atlas: the terrain atlas's size is outside 256..%u; the terrain uses the derived source", maxSide);
 		return;
+	}
 	W3DRemaster_SweepNormalMapCache();	// a new map: drop the last map's unused normal maps
 	const UINT W = desc.Width, H = desc.Height;
 	std::vector<unsigned char> atlasXY((size_t)W * H * 2, 128);
@@ -1934,8 +1952,10 @@ static void W3DRemaster_TerrainAtlasMade(TextureClass* atlas, Int numClasses, co
 		const std::vector<unsigned char>& src = dit->second.xy;
 		const UINT sw = dit->second.w, sh = dit->second.h;
 		++found;
-		const Int side = k.widthInTiles * TILE_PIXEL_EXTENT;
-		const Int pad = 4;	// TILE_OFFSET / 2: the colour atlas repeats each class's edge this far
+		// chunk 5a: the tile size and edge border as the colour atlas has them (scaled with the HD terrain atlas)
+		const Int tileExtent = k.tileExtent > 0 ? k.tileExtent : TILE_PIXEL_EXTENT;
+		const Int side = k.widthInTiles * tileExtent;
+		const Int pad = k.border >= 0 ? k.border : 4;
 		for (Int y = -pad; y < side + pad; ++y)
 		{
 			const Int ay = k.position.y + y;
@@ -2134,8 +2154,8 @@ static void W3DRemaster_ApplyNormalMaps()
 	s_nmSpecular = specular > 0.0f && !s_nmDir.isEmpty();	// F7 chunk 4: link <texture>_rgh.dds too
 	if (terrain)
 		DX8Wrapper_NormalMapTerrainClassHook = W3DRemaster_NormalMapTerrainClass;	// 3b: roads and 3-way blend tiles
-	if (terrain && !s_nmDir.isEmpty())
-		WorldHeightMap_TerrainAtlasHook = W3DRemaster_TerrainAtlasMade;	// 3c: the terrain's normal atlas from our own HD output
+	if (terrain)
+		WorldHeightMap_TerrainAtlasHook = W3DRemaster_TerrainAtlasMade;	// 3c: the terrain's normal atlas from our own HD output (5a: and the tile size)
 	if (!s_nmDir.isEmpty())
 	{
 		// The loader's hook links them (set here as well when the CPU copies are kept: it then only links)
@@ -2433,7 +2453,7 @@ void W3DRemaster_MarkPass(W3DRemasterPass pass, bool begin)
 					lights.diffuse[i][0] = lights.diffuse[i][1] = lights.diffuse[i][2] = 0.0f;
 				}
 			}
-			lights.texelWorld = MAP_XY_FACTOR / (Real)TILE_PIXEL_EXTENT;
+			lights.texelWorld = MAP_XY_FACTOR / (Real)s_nmTerrainTileExtent;	// chunk 5a: one atlas texel's size in world units
 			if (s_rendererExt->SetNormalMapTerrainLights(&lights))
 				s_rendererExt->SetNormalMapFrame(TRUE);
 		}
@@ -2485,6 +2505,8 @@ int W3DRemaster_SetDebugViewByName(const char* name)
 			view = REMASTER_DEBUG_VIEW_NORMALS;	// F7 chunk 2
 		else if (stricmp(name, "nmcoverage") == 0)
 			view = REMASTER_DEBUG_VIEW_NM_COVERAGE;	// F7 chunk 2
+		else if (stricmp(name, "nmspecular") == 0)
+			view = REMASTER_DEBUG_VIEW_NM_SPECULAR;	// F7 chunk 5a
 		else
 			return 0;
 	}

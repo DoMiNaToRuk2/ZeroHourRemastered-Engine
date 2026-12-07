@@ -159,6 +159,8 @@ float4 TerrainNM(VSOutputNM nm, const uint extraStages)
 	const float4 v0 = TerrainLitV0(nm, true, g_nmTerrainParams.y, np);
 	if (g_nmMode.y == 1u)
 		return float4(np * 0.5 + 0.5, 1.0);	// debug view normals
+	if (g_nmMode.y == 3u)
+		return float4(0.0, 0.0, 0.0, 1.0);	// debug view nmspecular (chunk 5a): the terrain has no sun specular
 
 	const float4 t0 = Tex(0, input), t1 = Tex(1, input);
 	float4 r0 = v0.a * t1 + (1.0 - v0.a) * t0;
@@ -187,6 +189,8 @@ float4 ps_roadnoise2_nm(VSOutputNM nm) : SV_Target
 	const float4 v0 = TerrainLitV0(nm, false, 0.0, np);
 	if (g_nmMode.y == 1u)
 		return float4(np * 0.5 + 0.5, 1.0);
+	if (g_nmMode.y == 3u)
+		return float4(0.0, 0.0, 0.0, 1.0);	// debug view nmspecular
 	const float4 t0 = Tex(0, input), t1 = Tex(1, input), t2 = Tex(2, input);
 	float4 r0 = t0 * t1;
 	r0 = r0 * t2;

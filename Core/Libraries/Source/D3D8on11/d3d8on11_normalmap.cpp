@@ -384,7 +384,8 @@ void NativeDevice8::NmBind()
 	c[2] = m_nmSettings.flipY ? -1.0f : 1.0f;
 	c[3] = m_nmSettings.specular;	// F7 chunk 4
 	UINT mode[4] = { m_nmSettings.source,
-		m_debugView == REMASTER_DEBUG_VIEW_NORMALS ? 1u : (m_debugView == REMASTER_DEBUG_VIEW_NM_COVERAGE ? 2u : 0u), m_nmDrawCompanion, 0u };
+		m_debugView == REMASTER_DEBUG_VIEW_NORMALS ? 1u : m_debugView == REMASTER_DEBUG_VIEW_NM_COVERAGE ? 2u
+		: m_debugView == REMASTER_DEBUG_VIEW_NM_SPECULAR ? 3u : 0u, m_nmDrawCompanion, 0u };
 	if (m_nmTerrainPass)
 	{
 		// F7 chunk 3: the terrain lights in view space (towards the light, normalised; the view matrix is row-vector D3D style),

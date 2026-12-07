@@ -1149,6 +1149,7 @@ float4 PixelMainNM(VSOutputNM nm, const uint maxStages)
 
 	if ((g_psFlags.w & PSF_SPECULAR_ADD) != 0)
 		current.rgb = saturate(current.rgb + specular.rgb);
+	float3 specOut = float3(0.0, 0.0, 0.0);
 	// F7 chunk 4: the sun's specular (light 0 when it is directional) from the linked roughness map: GGX, height-correlated Smith
 	// visibility, Schlick Fresnel with F0 = lerp(0.04, the texture's colour, metallic); the roughness widened by the normal's
 	// change over the pixel (geometric specular anti-aliasing) so highlights do not shimmer while the camera moves
@@ -1176,7 +1177,10 @@ float4 PixelMainNM(VSOutputNM nm, const uint maxStages)
 		// at most 4x the sun's colour (times the strength) before the saturate, so a tiny highlight cannot blow out to white
 		const float3 spec = min(D * vis * F * NdotL, 4.0) * n_lights[0].diffuse.rgb * g_nmParams.w;
 		current.rgb = saturate(current.rgb + spec);
+		specOut = saturate(spec);
 	}
+	if (g_nmMode.y == 3u)
+		return float4(specOut, 1.0);	// debug view nmspecular (chunk 5a): only the sun specular (black without one)
 	float4 o = FinishPixel(current, input);
 	if (g_nmMode.y == 2u)
 		o.rgb = lerp(o.rgb, float3(0.1, 0.9, 0.1), 0.45);	// debug view nmcoverage: the twins' draws tinted green

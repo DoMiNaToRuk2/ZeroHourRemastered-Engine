@@ -71,7 +71,7 @@ static const GUID IID_IRemasterD3D11Ext = { 0xa3c1e5f2, 0x7b4d, 0x4c8e, { 0x9f, 
 ///     before the F4 merge there are no version 17 methods; nothing on this branch calls them. F7 chunk 3 (the terrain, before
 ///     version 18 lands): RemasterNormalMapSettings.terrain (was reserved[0]), SetNormalMapTerrainLights appended, SetNormalMapFrame
 ///     also arms TERRAIN; chunk 3b: SetNormalMapTerrainClass appended (roads, 3-way blend tiles); chunk 4:
-///     RemasterNormalMapSettings.specular (was reserved[0]), SetCompanionRoughness appended.
+///     RemasterNormalMapSettings.specular (was reserved[0]), SetCompanionRoughness appended; chunk 5a: the debug view NM_SPECULAR (15).
 #define REMASTER_D3D11_EXT_VERSION 18
 
 /// The passes of a frame. WORLD is the 3D world of the tactical view (W3DDisplay::draw's drawViews(); also the menus' shell
@@ -172,6 +172,8 @@ enum RemasterDebugView
 	// 8 and 9: F4's AO and AO_RAW (version 17, branch f4-ssao)
 	REMASTER_DEBUG_VIEW_NORMALS = 10,	///< F7 chunk 2 (version 18): the normal-mapped draws output their view-space normal as colour
 	REMASTER_DEBUG_VIEW_NM_COVERAGE = 11,	///< F7 chunk 2 (version 18): the normal-mapped draws tinted green (every other draw classic)
+	REMASTER_DEBUG_VIEW_NM_SPECULAR = 15,	///< F7 chunk 5a (version 18): the normal-mapped draws output only their sun specular (black
+						///< where none; 12-14 are F8's water views on f8-water)
 	REMASTER_DEBUG_VIEW_COUNT
 };
 

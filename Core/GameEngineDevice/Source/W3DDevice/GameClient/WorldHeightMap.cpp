@@ -2139,6 +2139,8 @@ TextureClass *WorldHeightMap::getTerrainTexture()
 				info.position = m_textureClasses[c].positionInTexture;
 				info.widthInTiles = m_textureClasses[c].width;
 				info.topLeftOrigin = false;
+				info.tileExtent = TILE_PIXEL_EXTENT;	// chunk 5a; at the hd-terrain merge: getTileExtent() and getTileOffset()/2
+				info.border = TILE_OFFSET/2;
 				TerrainType *terrain = TheTerrainTypes ? TheTerrainTypes->findTerrain(m_textureClasses[c].name) : nullptr;
 				if (terrain != nullptr) {
 					names.push_back(terrain->getTexture());
