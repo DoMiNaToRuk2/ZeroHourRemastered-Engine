@@ -261,6 +261,31 @@ Acceptance:
   files are not byte-identical because `hash_map` iteration order differs; that is expected).
 - The tripwire logs no x87 exception flag over the autotest and the replays.
 
+#### Chunk 2 progress (2026-12-07, commits ee9f1c619, 7144b7271; root 793e145, e44c2bd)
+
+Tools:
+- `-simMathCrcReport <file>` writes 1M samples for every maths function the logic uses.
+- `-fpTripwire <file>` records x87 exception flags on x86 for each logic frame.
+- `-replayCRCLog <file>` logs the CRC for each frame.
+- `RTS_X64_MATH_INPUT_LOG` (off by default) logs each unique CRT maths input.
+- `tools\x64\mathcheck.cpp`, `compare-mathcheck.ps1`, `replay-compare.ps1` and `d3dxcheck.cpp`.
+
+Offline results (exhaustive 2^32, x86 game flags against x64 with CrtFloatX64):
+- These are identical:
+  - every WWMath function.
+  - float CRT: asinf, acosf, atanf, expf, logf, log10f, sqrtf, coshf, tanhf, floorf, ceilf, lroundf.
+  - double CRT: sqrt, floor, ceil.
+  - float-rounded double CRT: asin/acos/atan.
+  - Over 2^26 pairs: atan2f, WWMath::Atan2 and float-rounded atan2.
+- These differ:
+  - sinf/cosf/tanf and their float-rounded double forms, for large arguments only (about 110 of 256 chunks, from chunk 72 upward).
+  - sinhf in 2 chunks.
+  - powf, fmodf and float-rounded pow differ only in the sign of NaN results.
+  - Double results of sin, cos, tan, asin, acos, atan, exp, log, log10, atan2 and pow differ by up to 1 ulp. This matters only where logic keeps a double.
+- Next step: job 05's maths input logs (`mathcheck logged`) decide whether the logic's real arguments ever reach the differing ranges. If they do, route those calls to a `zh_*` maths layer or fix the NaN sign.
+
+D3DX (d3dxcheck, 16.7M finite cases against the real x86 d3dx8.lib): the x64-c5 branch matches bit for bit on Inverse, Multiply, Transpose, Vec3Transform, Vec4Transform, Scaling and Translation. RotationZ differs: D3DX uses x87 `fsincos`. Its only caller is pointgr.cpp, which is particle rendering only.
+
 ### Chunk 3: OpenAL Soft audio (about 55 h, range 45-70)
 
 Work (design in `audit_media.md`):
