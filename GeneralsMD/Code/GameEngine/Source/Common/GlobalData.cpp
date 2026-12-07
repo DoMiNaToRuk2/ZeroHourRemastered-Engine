@@ -1099,6 +1099,7 @@ GlobalData::GlobalData()
 	m_remasterPausePan.clear();
 	m_remasterTaaMotion.clear();
 	m_remasterTaaReference.clear();
+	m_remasterTaaPoint.clear();
 	m_remasterWorldTarget.clear();
 	m_remasterWorldResolve.clear();
 	m_remasterExposure = 1.0f;

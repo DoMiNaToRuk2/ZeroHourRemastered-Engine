@@ -1219,6 +1219,7 @@ private:
 	bool m_taaArmed = false;	///< SetTaaFrame accepted this frame (until TRANSLUCENT begins or WORLD ends)
 	bool m_taaJitterActive = false;	///< PrepareDraw moves projected world draws by m_taaJitter (while armed, before TAA)
 	bool m_taaCaptured = false;	///< OPAQUE's begin kept this frame's camera
+	bool m_taaAfterTranslucent = false;	///< chunk 4 (point scene): TRANSLUCENT began in this armed frame; draws until WorldSceneDone are marked reactive
 	bool m_taaHistoryValid = false;	///< the history and previous depth belong to the previous frame
 	bool m_taaFailed = false;	///< an object could not be created (logged once); retried after the next Reset
 	bool m_taaStill = false;	///< SetTaaFrame's STILL flag for this frame
@@ -1254,6 +1255,7 @@ private:
 	bool TaaEnsureObjects(DXGI_FORMAT inputFormat);	///< false (logged once) when an object cannot be created
 	void TaaAtMarker(RemasterPass pass, BOOL begin);	///< MarkPass: OPAQUE's begin keeps the camera, TRANSLUCENT's begin runs TAA, WORLD's end disarms
 	void TaaRun();	///< the TAA pass
+	void TaaAtSceneDone();	///< chunk 4 boards (point scene): WorldSceneDone runs TAA while armed
 	void TaaReset(const char* why);	///< throws the history away
 	void ReleaseTaa();	///< size-dependent and device objects (ReleaseSizeDependent)
 	void LogTaaSummary();	///< device release
@@ -1326,6 +1328,7 @@ private:
 	std::unordered_map<const void*, UINT> m_taaDecalOrdinal;	///< this frame's draws per texture (the key's second half)
 	unsigned long long m_taaDecalFrame = 0;	///< m_taaFrames when m_taaDecalHash[0] was started
 	unsigned long long m_taaDecalChecks = 0, m_taaDecalReactive = 0, m_taaSkinReactive = 0;	///< summary
+	unsigned long long m_taaSceneReactive = 0, m_taaSceneRuns = 0;	///< summary (chunk 4, point scene): effect draws marked reactive, TAA passes at WorldSceneDone
 	void TaaDecalAfterDraw(D3DPRIMITIVETYPE type, bool indexed, UINT count, UINT start, INT baseVertex);	///< an OPAQUE decal draw: marked when its vertices changed
 };
 

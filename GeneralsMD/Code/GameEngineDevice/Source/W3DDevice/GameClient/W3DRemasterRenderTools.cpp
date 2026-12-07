@@ -1678,7 +1678,7 @@ static void W3DRemaster_ApplySoftParticles()
 // F9 (temporal anti-aliasing, docs\plans\F9-TAA.md): RemasterTAA = Off (default) | On / -remasterTAA on|off,
 // RemasterTaaStability / -remasterTaaStability 0..1 (default 0.5), RemasterTaaSharpen / -remasterTaaSharpen 0..1 (default 0.25);
 // testing aids -remasterTaaJitter off|8|16, -remasterTaaClip variance|aabb|off, -remasterTaaHistory catmull|bilinear,
-// -remasterTaaMotion camera|rigid|full, -remasterTaaReference <n> and -remasterTaaWithPostAA. The game arms each scene's TERRAIN pass; the native renderer jitters the opaque world and blends it with
+// -remasterTaaMotion camera|rigid|full, -remasterTaaReference <n>, -remasterTaaPoint opaque|scene and -remasterTaaWithPostAA. The game arms each scene's TERRAIN pass; the native renderer jitters the opaque world and blends it with
 // the previous frames at TRANSLUCENT's begin, so effects, health bars, text and the UI are never touched. The shell map behind
 // the menus stays classic. Needs the extension version 20 (else off, one line).
 static bool s_taaOn = false;	///< the renderer accepted the TAA settings
@@ -1818,6 +1818,16 @@ static void W3DRemaster_ApplyTaa()
 		else
 			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterTaaReference '%s' is out of range (2..256); ignored", reference.str());
 	}
+	const AsciiString& point = TheGlobalData->m_remasterTaaPoint;	// chunk 4 boards (approach B)
+	if (!point.isEmpty())
+	{
+		if (point.compareNoCase("opaque") == 0)
+			settings.point = REMASTER_TAA_POINT_OPAQUE;
+		else if (point.compareNoCase("scene") == 0)
+			settings.point = REMASTER_TAA_POINT_SCENE;
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterTaaPoint '%s' (known: opaque, scene); ignored", point.str());
+	}
 	settings.withPostAA = TheGlobalData->m_remasterTaaWithPostAA ? 1u : 0u;
 	const AsciiString& debug = TheGlobalData->m_remasterTaaDebug;	// chunk 3: testing aid
 	if (!debug.isEmpty())
@@ -1838,12 +1848,13 @@ static void W3DRemaster_ApplyTaa()
 	}
 	s_taaOn = true;
 	DX8Wrapper_TaaMeshHook = W3DRemaster_TaaMeshHook;	// chunk 3: moving meshes get their own motion
-	NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: TAA (%s): stability %g, sharpen %g, jitter %u%s%s%s%s%s; the opaque world only (effects, health bars, "
-		"text and the UI are drawn after it); a render scale and screen filters keep the classic frame; the shell map behind the menus stays classic", source,
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: TAA (%s): stability %g, sharpen %g, jitter %u%s%s%s%s%s; %s; a render scale and screen filters keep the classic frame; the shell map behind the menus stays classic", source,
 		(double)stability, (double)sharpen, settings.jitter, settings.clip == REMASTER_TAA_CLIP_OFF ? ", clip off (testing aid)" : (settings.clip == REMASTER_TAA_CLIP_AABB ? ", aabb clip (testing aid)" : ""),
 		settings.history == REMASTER_TAA_HISTORY_BILINEAR ? ", bilinear history (testing aid)" : "",
 		settings.motion == REMASTER_TAA_MOTION_CAMERA ? ", camera motion only (testing aid)" : (settings.motion == REMASTER_TAA_MOTION_RIGID ? ", camera and rigid meshes only (testing aid)" : ""),
-		settings.reference ? ", paused reference (testing aid)" : "", settings.withPostAA ? ", post-AA kept (testing aid)" : "");
+		settings.reference ? ", paused reference (testing aid)" : "", settings.withPostAA ? ", post-AA kept (testing aid)" : "",
+		settings.point == REMASTER_TAA_POINT_SCENE ? "the whole 3D scene, effects jittered and marked reactive (testing aid: -remasterTaaPoint scene; health bars, text "
+		"and the UI are drawn after it)" : "the opaque world only (effects, health bars, text and the UI are drawn after it)");
 }
 #endif
 

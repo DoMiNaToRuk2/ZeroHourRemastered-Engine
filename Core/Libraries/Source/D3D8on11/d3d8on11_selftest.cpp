@@ -4687,6 +4687,8 @@ struct TaaSceneOptions
 	bool decalByFactor = false;	///< chunk 3g: its colour from the texture factor, its vertices the same every frame (the control)
 	float viewX = 0.0f;	///< ext.taa.camera: the camera's x position (world units; the picture moves left as it grows)
 	DWORD groundAlpha = 0xFF;	///< ext.taa.alpha: the ground's vertex alpha (written to the target's alpha)
+	DWORD effect = 0;	///< ext.taa.point: non-zero: the water quad's place drawn in the TRANSLUCENT pass in this colour (no z write)
+	bool sceneDone = false;	///< ext.taa.point: WorldSceneDone after PARTICLES
 	BOOL armed = FALSE;	///< out
 };
 
@@ -4904,9 +4906,25 @@ static bool DrawTaaScene(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, TaaScene
 			ext->MarkPass(REMASTER_PASS_WATER, FALSE);
 		}
 		ext->MarkPass(REMASTER_PASS_TRANSLUCENT, TRUE);
+		if (SUCCEEDED(hr) && o.effect)
+		{
+			// ext.taa.point: an "effect" at the water quad's place, depth tested without a write
+			V effect[4];
+			for (int i = 0; i < 4; ++i)
+			{
+				effect[i] = water[i];
+				effect[i].c = o.effect;
+			}
+			dev->SetVertexShader(D3DFVF_XYZ | D3DFVF_DIFFUSE);
+			dev->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
+			hr = dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, effect, sizeof(V));
+			dev->SetRenderState(D3DRS_ZWRITEENABLE, TRUE);
+		}
 		ext->MarkPass(REMASTER_PASS_TRANSLUCENT, FALSE);
 		ext->MarkPass(REMASTER_PASS_PARTICLES, TRUE);
 		ext->MarkPass(REMASTER_PASS_PARTICLES, FALSE);
+		if (o.sceneDone)
+			ext->WorldSceneDone();
 		ext->MarkPass(REMASTER_PASS_WORLD, FALSE);
 		dev->SetRenderState(D3DRS_ZENABLE, D3DZB_FALSE);
 		if (SUCCEEDED(hr))
@@ -4999,7 +5017,7 @@ void SelfTest::TestTaa(IRemasterD3D11Ext* ext)
 		bad.withPostAA = 2;
 		accepted += ext->SetTaaSettings(&bad) ? 1 : 0;
 		bad = on;
-		bad.reserved[0] = 1;
+		bad.point = (UINT)REMASTER_TAA_POINT_COUNT;
 		accepted += ext->SetTaaSettings(&bad) ? 1 : 0;
 		bad = on;
 		bad.motion = (UINT)REMASTER_TAA_MOTION_COUNT;
@@ -5454,6 +5472,51 @@ void SelfTest::TestTaa(IRemasterD3D11Ext* ext)
 				m_report.Line("ext.taa.aids", buf);
 			else
 				m_report.Fail("ext.taa.aids", buf);
+		}
+	}
+	// ext.taa.point (chunk 4 board aid, approach B): the clip off, an effect quad in the TRANSLUCENT pass flickering 64/192 for 24
+	// frames. Point scene with WorldSceneDone: it is jittered, marked reactive (0.5) and blended at WorldSceneDone, the last frame
+	// (192) near 149 as ext.taa.reactive's water; point opaque (A): drawn after TAA, exactly 192; point scene without WorldSceneDone:
+	// the World pass ends unblended (skipped, classic), exactly 192. The ground beside it is unchanged in all three.
+	if (ok)
+	{
+		int value[3] = {}, ground[3] = {};
+		for (int run = 0; ok && run < 3; ++run)
+		{
+			RemasterTaaSettings sp = on;
+			sp.clip = REMASTER_TAA_CLIP_OFF;
+			sp.point = run == 1 ? REMASTER_TAA_POINT_OPAQUE : REMASTER_TAA_POINT_SCENE;
+			ok = ext->SetTaaSettings(&sp) ? true : (error = "SetTaaSettings refused point", false);
+			std::vector<DWORD> img;
+			for (int f = 0; ok && f < 24; ++f)
+			{
+				TaaSceneOptions o = base;
+				o.cut = f == 0;
+				o.effect = (f & 1) ? 0xFFC0C0C0 : 0xFF404040;
+				o.sceneDone = run != 2;
+				ok = DrawTaaScene(m_dev, ext, o, img, w, h, error);
+			}
+			if (!ok)
+				break;
+			const UINT y = h / 2 + h / 16;
+			const UINT x = (UINT)((-450.0f / 950.0f + 1.0f) * 0.5f * (float)w);
+			const UINT gx = (UINT)((-750.0f / 1000.0f + 1.0f) * 0.5f * (float)w);
+			value[run] = (int)((img[(size_t)y * w + x] >> 16) & 0xFF);
+			ground[run] = (int)((img[(size_t)(h / 2 + h / 3) * w + gx] >> 16) & 0xFF);
+		}
+		if (ok)
+		{
+			bool groundOk = true;
+			for (int g : ground)
+				groundOk = groundOk && abs(g - 0x20) <= 2;
+			const bool pass = value[0] >= 140 && value[0] <= 165 && abs(value[1] - 0xC0) <= 1 && abs(value[2] - 0xC0) <= 1 && groundOk;
+			snprintf(buf, sizeof(buf), "%s (clip off, a Translucent-pass quad flickering 64/192, last frame 192: point scene %d (expected about 149), point opaque %d "
+				"(192), point scene without WorldSceneDone %d (192, unblended); ground %d / %d / %d (32))", pass ? "pass" : "FAIL", value[0], value[1], value[2],
+				ground[0], ground[1], ground[2]);
+			if (pass)
+				m_report.Line("ext.taa.point", buf);
+			else
+				m_report.Fail("ext.taa.point", buf);
 		}
 	}
 	ext->SetTaaSettings(&offSettings);

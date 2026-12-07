@@ -197,6 +197,7 @@ struct VelocityConstants
 
 const char* const s_taaClipNames[REMASTER_TAA_CLIP_COUNT] = { "variance", "off (testing aid)", "aabb (testing aid)" };
 const char* const s_taaMotionNames[REMASTER_TAA_MOTION_COUNT] = { "full", "camera only (testing aid)", "camera and rigid meshes (testing aid)" };
+const char* const s_taaPointNames[REMASTER_TAA_POINT_COUNT] = { "Translucent's begin", "WorldSceneDone, effects jittered and reactive (testing aid)" };
 const char* const s_taaHistoryNames[REMASTER_TAA_HISTORY_COUNT] = { "Catmull-Rom", "bilinear (testing aid)" };
 const unsigned long long kTaaTreesVsoHash = 0xED7AAC208626763Full;	///< Trees.vso (d3d8on11_legacy.cpp; d3d8on11_shadow.cpp kTreesVsoHash)
 
@@ -214,25 +215,22 @@ BOOL NativeDevice8::SetTaaSettings(const RemasterTaaSettings* settings)
 		return FALSE;
 	}
 	const RemasterTaaSettings& s = *settings;
-	bool reservedZero = true;
-	for (UINT r : s.reserved)
-		reservedZero = reservedZero && r == 0;
 	const bool ok = s.enabled <= 1u && InRange(s.stability, 0.0f, 1.0f) && InRange(s.sharpen, 0.0f, 1.0f) && (s.jitter == 0 || s.jitter == 8 || s.jitter == 16)
 		&& s.clip < (UINT)REMASTER_TAA_CLIP_COUNT && s.history < (UINT)REMASTER_TAA_HISTORY_COUNT && InRange(s.clipWidth, 0.5f, 4.0f) && s.withPostAA <= 1u
 		&& s.debugView < (UINT)REMASTER_TAA_DEBUG_COUNT && s.motion < (UINT)REMASTER_TAA_MOTION_COUNT && (s.reference == 0 || (s.reference >= 2 && s.reference <= 256))
-		&& reservedZero;
+		&& s.point < (UINT)REMASTER_TAA_POINT_COUNT;
 	if (!ok)
 	{
 		LogOnce("taa.settings.invalid", "SetTaaSettings: refused (enabled %u, stability %g, sharpen %g, jitter %u, clip %u, history %u, clip width %g, post-AA %u, "
-			"debug %u, motion %u, reference %u); the settings are unchanged", s.enabled, (double)s.stability, (double)s.sharpen, s.jitter, s.clip, s.history,
-			(double)s.clipWidth, s.withPostAA, s.debugView, s.motion, s.reference);
+			"debug %u, motion %u, reference %u, point %u); the settings are unchanged", s.enabled, (double)s.stability, (double)s.sharpen, s.jitter, s.clip, s.history,
+			(double)s.clipWidth, s.withPostAA, s.debugView, s.motion, s.reference, s.point);
 		return FALSE;
 	}
 	if (memcmp(&s, &m_taaSettings, sizeof(s)) != 0)
 	{
-		Log("D3D8on11: TAA: %s, stability %g (new frame weight %g), sharpen %g, jitter %s%u, clip %s (%g sigma), history %s, motion %s%s%s%s", s.enabled ? "on" : "off",
+		Log("D3D8on11: TAA: %s, stability %g (new frame weight %g), sharpen %g, jitter %s%u, clip %s (%g sigma), history %s, motion %s, at %s%s%s%s", s.enabled ? "on" : "off",
 			(double)s.stability, (double)(0.2f - 0.15f * s.stability), (double)s.sharpen, s.jitter ? "Halton(2,3) x" : "off (testing aid) ", s.jitter,
-			s_taaClipNames[s.clip], (double)s.clipWidth, s_taaHistoryNames[s.history], s_taaMotionNames[s.motion],
+			s_taaClipNames[s.clip], (double)s.clipWidth, s_taaHistoryNames[s.history], s_taaMotionNames[s.motion], s_taaPointNames[s.point],
 			s.reference ? ", paused reference: an equal average of the first frames (testing aid)" : "", s.withPostAA ? ", post-AA kept after TAA (testing aid)" : "",
 			s.debugView == REMASTER_TAA_DEBUG_VELOCITY ? ", debug view: velocity (testing aid)" : (s.debugView == REMASTER_TAA_DEBUG_AGE ? ", debug view: history age (testing aid)"
 			: (s.debugView == REMASTER_TAA_DEBUG_REACTIVE ? ", debug view: reactive mask (testing aid)" : "")));
@@ -258,6 +256,7 @@ BOOL NativeDevice8::SetTaaFrame(UINT flags)
 	m_taaStill = false;
 	m_taaJitterActive = false;
 	m_taaCaptured = false;
+	m_taaAfterTranslucent = false;
 	m_taaObjectSet = false;
 	m_taaVelocityUsed = false;
 	m_taaReactiveUsed = false;
@@ -371,6 +370,13 @@ void NativeDevice8::TaaAtMarker(RemasterPass pass, BOOL begin)
 		m_taaCaptured = true;
 		return;
 	}
+	if (pass == REMASTER_PASS_TRANSLUCENT && begin && m_taaSettings.point == (UINT)REMASTER_TAA_POINT_SCENE)
+	{
+		// Chunk 4 boards (approach B): the jitter goes on through the effects; TAA runs at WorldSceneDone (TaaAtSceneDone)
+		m_taaAfterTranslucent = true;
+		m_taaObjectSet = false;
+		return;
+	}
 	if (pass == REMASTER_PASS_TRANSLUCENT && begin)
 	{
 		m_taaJitterActive = false;
@@ -384,14 +390,38 @@ void NativeDevice8::TaaAtMarker(RemasterPass pass, BOOL begin)
 	}
 	if (pass == REMASTER_PASS_WORLD && !begin)
 	{
-		// The World pass ended without a Translucent pass: nothing was blended, and the history no longer matches.
+		// The World pass ended without a Translucent pass (point scene: without WorldSceneDone): nothing was blended, and the
+		// history no longer matches.
 		++m_taaSkipped;
-		LogOnce("taa.notranslucent", "TAA: a World pass ended without a Translucent pass at present %llu; the history starts again (counted)", m_presents);
+		if (m_taaSettings.point == (UINT)REMASTER_TAA_POINT_SCENE)
+			LogOnce("taa.noscenedone", "TAA: a World pass ended without WorldSceneDone at present %llu (point scene); the history starts again (counted)", m_presents);
+		else
+			LogOnce("taa.notranslucent", "TAA: a World pass ended without a Translucent pass at present %llu; the history starts again (counted)", m_presents);
 		TaaReset(nullptr);
 		m_taaArmed = false;
 		m_taaJitterActive = false;
 		m_taaObjectSet = false;
+		m_taaAfterTranslucent = false;
 	}
+}
+
+// Chunk 4 boards (approach B, -remasterTaaPoint scene): TAA at WorldSceneDone, before the HDR curve, bloom and a render scale's
+// end; everything drawn since TERRAIN's begin (effects included) was jittered, and the effects were marked reactive.
+void NativeDevice8::TaaAtSceneDone()
+{
+	if (!m_taaArmed || m_taaSettings.point != (UINT)REMASTER_TAA_POINT_SCENE || !(m_passOpen & (1u << REMASTER_PASS_WORLD)))
+		return;
+	m_taaJitterActive = false;
+	m_taaObjectSet = false;
+	m_taaAfterTranslucent = false;
+	const unsigned long long runs = m_taaRuns;
+	{
+		ProfileScope prof(m_profile, PROF_WORLD_TARGET);
+		TaaRun();
+	}
+	if (m_taaRuns != runs)
+		++m_taaSceneRuns;
+	m_taaArmed = false;
 }
 
 void NativeDevice8::TaaReset(const char* why)
@@ -408,11 +438,11 @@ void NativeDevice8::TaaRun()
 {
 	const char* why = nullptr;
 	if (!m_taaCaptured)
-		why = "no Opaque pass before Translucent";
+		why = "no Opaque pass before Translucent (or WorldSceneDone)";
 	else if (m_lost || !m_drawReady || !m_context || m_nativeDrawActive)
 		why = "the device is not ready";
 	else if (m_renderTarget != m_backBuffer || !m_sceneDepth || m_targetDepthResource != (ID3D11Resource*)m_sceneDepth || m_targetScaled)
-		why = "another target at Translucent's begin";
+		why = "another target at Translucent's begin (or WorldSceneDone)";
 	const D3DMATRIX& p = m_taaProj;
 	if (!why && p._34 == 0.0f)
 		why = "the projection is not a perspective one";
@@ -916,6 +946,15 @@ void NativeDevice8::TaaObjectAfterDraw(D3DPRIMITIVETYPE type, bool indexed, UINT
 			++m_taaReactiveDraws;
 		return;
 	}
+	if (m_taaJitterActive && m_taaAfterTranslucent)
+	{
+		// Chunk 4 boards (point scene): translucent meshes, particles, smoke, fire and the rest until WorldSceneDone have no motion
+		// of their own and step at the particle clock: their pixels take at least half of the new frame (the whole quad: the
+		// mask has no texture alpha)
+		if (full && TaaReactiveAfterDraw(type, indexed, count, start, baseVertex))
+			++m_taaSceneReactive;
+		return;
+	}
 	if (!m_taaJitterActive || top != (int)REMASTER_PASS_OPAQUE)
 		return;
 	if (m_drawLegacyVS)
@@ -1416,14 +1455,15 @@ void NativeDevice8::LogTaaSummary()
 {
 	if (!m_taaSettings.enabled && !m_taaFrames && !m_taaRefused)
 		return;
-	char buf[1280];
+	char buf[1408];
 	snprintf(buf, sizeof(buf), "%llu armed frames (%llu refused), %llu TAA passes, %llu skipped, %llu history resets, %llu cuts from the game, %llu camera jumps, "
 		"%llu still frames, %llu jittered draws; %llu mesh calls, %llu moving draws redrawn (%llu of them skins), %llu not (state or no copy), %llu skin draws, "
 		"skin arena peak %.2f MB (%llu overflows), %llu swaying tree draws redrawn, mesh table peak %llu; %llu water-pass draws marked reactive (%llu not), "
-		"%llu decal draws checked (%llu moved or new, marked reactive), %llu skin draws without a previous frame marked reactive",
+		"%llu decal draws checked (%llu moved or new, marked reactive), %llu skin draws without a previous frame marked reactive; point scene: %llu TAA passes "
+		"at WorldSceneDone, %llu effect draws marked reactive",
 		m_taaFrames, m_taaRefused, m_taaRuns, m_taaSkipped, m_taaResets, m_taaCuts, m_taaAutoCuts, m_taaStillFrames, m_taaJitteredDraws, m_taaObjectCalls, m_taaRedraws,
 		m_taaSkinRedraws, m_taaRedrawSkipped, m_taaSkinDraws, (double)m_taaArenaPeak / (1024.0 * 1024.0), m_taaArenaOverflows, m_taaTreeRedraws, m_taaObjectsPeak,
-		m_taaReactiveDraws, m_taaReactiveSkipped, m_taaDecalChecks, m_taaDecalReactive, m_taaSkinReactive);
+		m_taaReactiveDraws, m_taaReactiveSkipped, m_taaDecalChecks, m_taaDecalReactive, m_taaSkinReactive, m_taaSceneRuns, m_taaSceneReactive);
 	Log("D3D8on11: TAA: %s", buf);
 	TraceNote("device", "taa", buf);
 }

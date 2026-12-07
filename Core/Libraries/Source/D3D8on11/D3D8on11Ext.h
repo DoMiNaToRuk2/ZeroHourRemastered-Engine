@@ -493,7 +493,15 @@ struct RemasterTaaSettings
 	UINT motion;	///< testing aid (chunk 4 boards): RemasterTaaMotion (0 = full, the default)
 	UINT reference;	///< testing aid: 0 = off; 2..256: in still frames (the game paused, the camera still) an equal average of the first n
 					///< jittered frames after a reset (Halton(2,3) x n, clip off, no still floor): the supersampled reference
-	UINT reserved[1];	///< zero
+	UINT point;	///< testing aid (chunk 4 boards): RemasterTaaPoint, where TAA runs (0 = at TRANSLUCENT's begin, the default)
+};
+
+/// F9 chunk 4 (version 20): RemasterTaaSettings.point, where in the frame TAA runs (testing aid for the boards, plan 2.B).
+enum RemasterTaaPoint
+{
+	REMASTER_TAA_POINT_OPAQUE = 0,	///< approach A: at TRANSLUCENT's begin; effects are drawn after it without jitter
+	REMASTER_TAA_POINT_SCENE = 1,	///< approach B: at WorldSceneDone; translucents and particles are jittered too and marked reactive (0.5)
+	REMASTER_TAA_POINT_COUNT
 };
 
 /// F9 chunk 4 (version 20): RemasterTaaSettings.motion, which motion TAA follows (testing aid for the boards).
