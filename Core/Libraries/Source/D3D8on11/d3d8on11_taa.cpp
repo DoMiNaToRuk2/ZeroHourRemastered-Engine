@@ -1453,11 +1453,19 @@ void NativeDevice8::TaaDecalAfterDraw(D3DPRIMITIVETYPE type, bool indexed, UINT 
 		m_taaDecalFrame = m_taaFrames;
 	}
 	const std::vector<unsigned char>& vd = vb->Gpu().Data();
-	unsigned long long h = 1469598103934665603ull;	// FNV-1a
+	unsigned long long h = 1469598103934665603ull;	// FNV-1a style, 8 bytes a step (review INFO: per byte was slow on big batches)
 	auto mix = [&h](const void* p, size_t n)
 	{
 		const unsigned char* b = static_cast<const unsigned char*>(p);
-		for (size_t i = 0; i < n; ++i)
+		size_t i = 0;
+		for (; i + 8 <= n; i += 8)
+		{
+			unsigned long long word;
+			memcpy(&word, b + i, sizeof(word));
+			h = (h ^ word) * 1099511628211ull;
+			h ^= h >> 29;
+		}
+		for (; i < n; ++i)
 			h = (h ^ b[i]) * 1099511628211ull;
 	};
 	double centre[3] = {};	// the vertices' mean position (D3D8 puts the position first): part of the key
