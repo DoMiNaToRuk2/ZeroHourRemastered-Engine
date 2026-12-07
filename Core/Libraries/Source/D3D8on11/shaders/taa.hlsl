@@ -244,6 +244,12 @@ float ps_reactive() : SV_Target
 	return 0.5;
 }
 
+// Chunk 3g: a skin without a previous frame (just appeared, no arena copy): its pixels take the new frame only
+float ps_reactive_full() : SV_Target
+{
+	return 1.0;
+}
+
 // ---------------------------------------------------------------------------------------------------
 // The blend
 

@@ -4683,6 +4683,8 @@ struct TaaSceneOptions
 	bool skin = false;	///< chunk 3b: drawn as a skin (world-space vertices moved by objectX, identity world, indexed from base vertex 4)
 	DWORD water = 0;	///< chunk 3f: non-zero: a "water" quad of this colour at view depth 950 (no z write), in the WATER pass
 	bool waterInOpaque = false;	///< chunk 3f: the same quad drawn at OPAQUE's end instead (not reactive: the control)
+	DWORD decal = 0;	///< chunk 3g: non-zero: a blended "decal" quad of this colour in OPAQUE (no z write, from a vertex buffer)
+	bool decalByFactor = false;	///< chunk 3g: its colour from the texture factor, its vertices the same every frame (the control)
 	BOOL armed = FALSE;	///< out
 };
 
@@ -4851,6 +4853,43 @@ static bool DrawTaaScene(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, TaaScene
 		};
 		if (SUCCEEDED(hr) && o.water && o.waterInOpaque)
 			drawWater();
+		if (SUCCEEDED(hr) && o.decal)
+		{
+			// Chunk 3g: the decal, the water quad's place, blended (ONE, ZERO) without a depth write, from a dynamic vertex buffer
+			IDirect3DVertexBuffer8* vb = nullptr;
+			hr = dev->CreateVertexBuffer(4 * sizeof(V), D3DUSAGE_WRITEONLY | D3DUSAGE_DYNAMIC, D3DFVF_XYZ | D3DFVF_DIFFUSE, D3DPOOL_DEFAULT, &vb);
+			BYTE* data = nullptr;
+			if (SUCCEEDED(hr) && SUCCEEDED(hr = vb->Lock(0, 0, &data, D3DLOCK_DISCARD)))
+			{
+				V* v = reinterpret_cast<V*>(data);
+				for (int i = 0; i < 4; ++i)
+				{
+					v[i] = water[i];
+					v[i].c = o.decalByFactor ? 0xFFFFFFFF : o.decal;
+				}
+				vb->Unlock();
+			}
+			if (SUCCEEDED(hr))
+			{
+				dev->SetVertexShader(D3DFVF_XYZ | D3DFVF_DIFFUSE);
+				dev->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
+				dev->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+				dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_ONE);
+				dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ZERO);
+				if (o.decalByFactor)
+				{
+					dev->SetRenderState(D3DRS_TEXTUREFACTOR, o.decal);
+					dev->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TFACTOR);
+				}
+				dev->SetStreamSource(0, vb, sizeof(V));
+				hr = dev->DrawPrimitive(D3DPT_TRIANGLESTRIP, 0, 2);
+				dev->SetStreamSource(0, nullptr, 0);
+				dev->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_DIFFUSE);
+				dev->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+				dev->SetRenderState(D3DRS_ZWRITEENABLE, TRUE);
+			}
+			SafeRelease(vb);
+		}
 		ext->MarkPass(REMASTER_PASS_OPAQUE, FALSE);
 		if (o.water && !o.waterInOpaque)
 		{
@@ -5136,6 +5175,43 @@ void SelfTest::TestTaa(IRemasterD3D11Ext* ext)
 				m_report.Line("ext.taa.reactive", buf);
 			else
 				m_report.Fail("ext.taa.reactive", buf);
+		}
+	}
+	// ext.taa.decal (chunk 3g): the same flicker drawn as an OPAQUE decal (blended, no z write, from a vertex buffer). With the
+	// colour in its vertices they change every frame: reactive, about 149. With the colour from the texture factor (the vertices
+	// the same every frame) it keeps the normal history: about 132.
+	if (ok)
+	{
+		RemasterTaaSettings noClip = on;
+		noClip.clip = REMASTER_TAA_CLIP_OFF;
+		ok = ext->SetTaaSettings(&noClip) ? true : (error = "SetTaaSettings refused the clip off", false);
+		int value[2] = {};
+		for (int run = 0; ok && run < 2; ++run)
+		{
+			std::vector<DWORD> img;
+			for (int f = 0; ok && f < 24; ++f)
+			{
+				TaaSceneOptions o = base;
+				o.cut = f == 0;
+				o.decal = (f & 1) ? 0xFFC0C0C0 : 0xFF404040;
+				o.decalByFactor = run == 1;
+				ok = DrawTaaScene(m_dev, ext, o, img, w, h, error);
+			}
+			if (!ok)
+				break;
+			const UINT y = h / 2 + h / 16;
+			const UINT x = (UINT)((-450.0f / 950.0f + 1.0f) * 0.5f * (float)w);
+			value[run] = (int)((img[(size_t)y * w + x] >> 16) & 0xFF);
+		}
+		if (ok)
+		{
+			const bool pass = value[0] >= 140 && value[0] <= 165 && value[1] <= 138 && value[0] - value[1] >= 8;
+			snprintf(buf, sizeof(buf), "%s (clip off, a decal flickering 64/192, last frame 192: its vertices changing (reactive) %d (expected about 149), "
+				"the same vertices with the colour from the texture factor %d (about 132))", pass ? "pass" : "FAIL", value[0], value[1]);
+			if (pass)
+				m_report.Line("ext.taa.decal", buf);
+			else
+				m_report.Fail("ext.taa.decal", buf);
 		}
 	}
 	ext->SetTaaSettings(&offSettings);

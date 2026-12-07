@@ -1934,7 +1934,7 @@ HRESULT NativeDevice8::DrawPrimitive(D3DPRIMITIVETYPE PrimitiveType, UINT StartV
 		if (m_shadowArmed)
 			ShadowCasterAfterDraw(PrimitiveType, false, VertexCount(PrimitiveType, PrimitiveCount), StartVertex, 0);	// W5/F5 chunk 2
 		if (m_taaJitterActive)
-			TaaObjectAfterDraw(PrimitiveType, false, VertexCount(PrimitiveType, PrimitiveCount), StartVertex, 0);	// F9 chunk 3: a moving mesh into the velocity target
+			TaaObjectAfterDraw(PrimitiveType, false, VertexCount(PrimitiveType, PrimitiveCount), StartVertex, 0, true);	// F9 chunk 3: a moving mesh into the velocity target
 	}
 	return D3D_OK;
 }
@@ -1990,7 +1990,7 @@ HRESULT NativeDevice8::DrawIndexedPrimitive(D3DPRIMITIVETYPE PrimitiveType, UINT
 	if (m_shadowArmed)
 		ShadowCasterAfterDraw(PrimitiveType, true, VertexCount(PrimitiveType, primCount), startIndex, (INT)m_baseVertexIndex);	// W5/F5 chunk 2
 	if (m_taaJitterActive)
-		TaaObjectAfterDraw(PrimitiveType, true, VertexCount(PrimitiveType, primCount), startIndex, (INT)m_baseVertexIndex);	// F9 chunk 3: a moving mesh into the velocity target
+		TaaObjectAfterDraw(PrimitiveType, true, VertexCount(PrimitiveType, primCount), startIndex, (INT)m_baseVertexIndex, true);	// F9 chunk 3: a moving mesh into the velocity target
 	return D3D_OK;
 }
 

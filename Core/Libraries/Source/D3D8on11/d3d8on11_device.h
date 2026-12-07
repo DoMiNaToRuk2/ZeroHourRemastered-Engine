@@ -27,6 +27,7 @@
 #include "d3d8on11_trace.h"
 
 #include <set>
+#include <unordered_map>
 #include <string.h>
 
 namespace d3d8on11
@@ -1296,7 +1297,7 @@ private:
 	unsigned long long m_taaSwayFrame[2] = {};
 	unsigned long long m_taaTreeRedraws = 0;	///< summary
 	bool TaaEnsureVelocity();	///< false (logged once) when the velocity objects cannot be created
-	void TaaObjectAfterDraw(D3DPRIMITIVETYPE type, bool indexed, UINT count, UINT start, INT baseVertex);	///< the moving mesh's redraw into the velocity target
+	void TaaObjectAfterDraw(D3DPRIMITIVETYPE type, bool indexed, UINT count, UINT start, INT baseVertex, bool streams = false);	///< the moving mesh's redraw into the velocity target (streams: drawn from stream 0 / the bound indices, whose CPU copies can be read)
 	static const UINT kTaaArenaFloats = 2u * 1024u * 1024u;	///< 8 MB per frame
 	void TaaSkinCopy(TaaObjectEntry& e, bool indexed, INT baseVertex);	///< chunk 3b: a skin's vertices into this frame's arena
 	bool TaaEnsureArena();	///< false (logged once) when the arena cannot be created
@@ -1316,8 +1317,15 @@ private:
 	bool m_taaReactiveUsed = false;	///< this frame drew into the reactive target (it is cleared at the first such draw)
 	unsigned long long m_taaReactiveDraws = 0, m_taaReactiveSkipped = 0;	///< summary
 	bool TaaEnsureReactive();	///< false (logged once) when the reactive objects cannot be created
-	void TaaReactiveAfterDraw(D3DPRIMITIVETYPE type, bool indexed, UINT count, UINT start, INT baseVertex);	///< a WATER pass draw into the reactive target
+	bool TaaReactiveAfterDraw(D3DPRIMITIVETYPE type, bool indexed, UINT count, UINT start, INT baseVertex, bool full = false);	///< a draw into the reactive target (0.5, full: 1); false when skipped
 	void ReleaseTaaReactive();
+	// F9 chunk 3g: moving decals and skins without history into the reactive mask
+	ID3D11PixelShader* m_taaReactiveFullPS = nullptr;	///< weight 1 (a skin without a previous frame)
+	std::unordered_map<unsigned long long, unsigned long long> m_taaDecalHash[2];	///< [0] this frame, [1] the previous: decal key -> its vertices' hash
+	std::unordered_map<const void*, UINT> m_taaDecalOrdinal;	///< this frame's draws per texture (the key's second half)
+	unsigned long long m_taaDecalFrame = 0;	///< m_taaFrames when m_taaDecalHash[0] was started
+	unsigned long long m_taaDecalChecks = 0, m_taaDecalReactive = 0, m_taaSkinReactive = 0;	///< summary
+	void TaaDecalAfterDraw(D3DPRIMITIVETYPE type, bool indexed, UINT count, UINT start, INT baseVertex);	///< an OPAQUE decal draw: marked when its vertices changed
 };
 
 } // namespace d3d8on11

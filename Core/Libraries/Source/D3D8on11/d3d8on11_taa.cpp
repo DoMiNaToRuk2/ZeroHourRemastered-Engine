@@ -43,6 +43,9 @@
 // Chunk 3f: the WATER pass's draws (water, its tracks, the lines and rings in that pass) are drawn again into a reactive target
 // (TaaReactiveAfterDraw: their own vertex stage, depth LESS_EQUAL, MAX blend); those pixels take at least half of the new frame,
 // so water that animates in place does not smear.
+// Chunk 3g: OPAQUE decals (blended, no depth write, no mesh name) whose vertices changed since the last frame (TaaDecalAfterDraw:
+// the cursor's radius, placement and target decals, moving units' shadow decals) are marked the same way (0.5), and a skin
+// without a previous frame is marked with weight 1 (it has no vector and no history of its own).
 //
 // With the settings off (the default) SetTaaFrame refuses every frame, so the whole cost is one test in MarkPass and one in
 // PrepareDraw, and the picture is the classic one by construction.
@@ -60,6 +63,7 @@
 #include "taa_velocity_skin_vs.h"
 #include "taa_velocity_trees_vs.h"
 #include "taa_reactive_ps.h"
+#include "taa_reactive_full_ps.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -878,13 +882,14 @@ bool NativeDevice8::TaaEnsureVelocity()
 	return true;
 }
 
-void NativeDevice8::TaaObjectAfterDraw(D3DPRIMITIVETYPE type, bool indexed, UINT count, UINT start, INT baseVertex)
+void NativeDevice8::TaaObjectAfterDraw(D3DPRIMITIVETYPE type, bool indexed, UINT count, UINT start, INT baseVertex, bool streams)
 {
 	// Only OPAQUE draws of an armed frame before TAA (TERRAIN draws are the terrain: camera motion)
 	const int top = m_passDepth > 0 ? m_passStack[m_passDepth - 1] : -1;
 	if (m_taaJitterActive && top == (int)REMASTER_PASS_WATER)
 	{
-		TaaReactiveAfterDraw(type, indexed, count, start, baseVertex);	// chunk 3f
+		if (TaaReactiveAfterDraw(type, indexed, count, start, baseVertex))	// chunk 3f
+			++m_taaReactiveDraws;
 		return;
 	}
 	if (!m_taaJitterActive || top != (int)REMASTER_PASS_OPAQUE)
@@ -896,7 +901,11 @@ void NativeDevice8::TaaObjectAfterDraw(D3DPRIMITIVETYPE type, bool indexed, UINT
 		return;
 	}
 	if (!m_taaObjectSet)
+	{
+		if (streams)
+			TaaDecalAfterDraw(type, indexed, count, start, baseVertex);	// chunk 3g
 		return;
+	}
 	const RemasterTaaObject& o = m_taaObject;
 	const bool skin = o.kind == (UINT)REMASTER_TAA_OBJECT_SKIN;
 	if (skin)
@@ -923,15 +932,22 @@ void NativeDevice8::TaaObjectAfterDraw(D3DPRIMITIVETYPE type, bool indexed, UINT
 		if (skin)
 			TaaSkinCopy(e, indexed, baseVertex);	// chunk 3b: this frame's deformed vertices, for the next frame
 	}
-	if (!m_taaHistoryValid || e.frame[1] + 1 != m_taaFrames)
-		return;	// no previous frame: the camera's reprojection
-	if (skin)
+	if (!m_taaHistoryValid)
+		return;	// the whole history is new
+	// Chunk 3g: a skin without a previous frame (it just appeared or was off screen, or its arena copy is missing) has no vector:
+	// its pixels take the new frame only (reactive 1), so a figure walking out of cover leaves no trail
+	const bool skinNoCopy = skin && (!indexed || e.arenaFloat[1] == ~0u || e.strideFloats[1] != e.strideFloats[0] || e.strideFloats[1] == 0
+		|| m_streamStrides[0] != e.strideFloats[1] * 4u);
+	if (e.frame[1] + 1 != m_taaFrames || skinNoCopy)
 	{
-		if (!indexed || e.arenaFloat[1] == ~0u || e.strideFloats[1] != e.strideFloats[0] || e.strideFloats[1] == 0 || m_streamStrides[0] != e.strideFloats[1] * 4u)
+		if (skin)
 		{
-			++m_taaRedrawSkipped;
-			return;
+			if (e.frame[1] + 1 == m_taaFrames)
+				++m_taaRedrawSkipped;
+			if (TaaReactiveAfterDraw(type, indexed, count, start, baseVertex, true))
+				++m_taaSkinReactive;
 		}
+		return;	// no previous frame: the camera's reprojection
 	}
 	else if (memcmp(&e.world[1], &world, sizeof(world)) == 0)
 		return;	// static: the camera's reprojection is exact
@@ -1182,6 +1198,8 @@ bool NativeDevice8::TaaEnsureReactive()
 	const char* what = "shader";
 	HRESULT hr = m_device->CreatePixelShader(g_taa_reactive_ps, sizeof(g_taa_reactive_ps), nullptr, &m_taaReactivePS);
 	if (SUCCEEDED(hr))
+		hr = m_device->CreatePixelShader(g_taa_reactive_full_ps, sizeof(g_taa_reactive_full_ps), nullptr, &m_taaReactiveFullPS);	// chunk 3g
+	if (SUCCEEDED(hr))
 	{
 		what = "blend state";
 		D3D11_BLEND_DESC bd = {};
@@ -1245,6 +1263,7 @@ void NativeDevice8::ReleaseTaaReactive()
 	SafeRelease(m_taaReactiveRTV);
 	SafeRelease(m_taaReactive);
 	SafeRelease(m_taaReactivePS);
+	SafeRelease(m_taaReactiveFullPS);
 	SafeRelease(m_taaReactiveMax);
 	SafeRelease(m_taaReactiveDS);
 	m_taaReactiveFailed = false;
@@ -1255,16 +1274,16 @@ void NativeDevice8::ReleaseTaaReactive()
 // stage (fixed function, the legacy ports, the water's own), viewport with the jitter and rasteriser state, against the scene's
 // depth with LESS_EQUAL and no write (the water writes no depth; a draw that does wrote its own, which EQUAL passes), so only
 // what is visible is marked. Fans (never used by the water) are left out, counted.
-void NativeDevice8::TaaReactiveAfterDraw(D3DPRIMITIVETYPE type, bool indexed, UINT count, UINT start, INT baseVertex)
+bool NativeDevice8::TaaReactiveAfterDraw(D3DPRIMITIVETYPE type, bool indexed, UINT count, UINT start, INT baseVertex, bool full)
 {
 	if ((type != D3DPT_TRIANGLELIST && type != D3DPT_TRIANGLESTRIP) || !m_renderStates[D3DRS_ZENABLE] || m_renderTarget != m_backBuffer
 		|| m_targetDepthResource != (ID3D11Resource*)m_sceneDepth || !m_sceneDepth || m_targetScaled || !m_targetDSV)
 	{
 		++m_taaReactiveSkipped;
-		return;
+		return false;
 	}
 	if (!TaaEnsureReactive())
-		return;
+		return false;
 	if (!m_taaReactiveUsed)
 	{
 		const float zero[4] = {};
@@ -1274,7 +1293,7 @@ void NativeDevice8::TaaReactiveAfterDraw(D3DPRIMITIVETYPE type, bool indexed, UI
 	m_context->OMSetRenderTargets(1, &m_taaReactiveRTV, m_targetDSV);
 	m_context->OMSetDepthStencilState(m_taaReactiveDS, 0);
 	m_context->OMSetBlendState(m_taaReactiveMax, nullptr, 0xFFFFFFFF);
-	m_context->PSSetShader(m_taaReactivePS, nullptr, 0);
+	m_context->PSSetShader(full ? m_taaReactiveFullPS : m_taaReactivePS, nullptr, 0);
 	if (indexed)
 		m_context->DrawIndexed(count, start, baseVertex);
 	else
@@ -1283,20 +1302,102 @@ void NativeDevice8::TaaReactiveAfterDraw(D3DPRIMITIVETYPE type, bool indexed, UI
 	m_context->OMSetDepthStencilState(m_bound.depth, m_bound.stencilRef);
 	m_context->OMSetBlendState(m_bound.blend, nullptr, m_bound.sampleMask);
 	m_context->PSSetShader(m_bound.ps, nullptr, 0);
-	++m_taaReactiveDraws;
+	return true;
+}
+
+// Chunk 3g: the moving-decal rule. An OPAQUE draw without a mesh name that blends without writing depth (the decals: the radius
+// cursor, the placement and target decals, the units' projected shadows, scorch marks) is keyed by its stage-0 texture and its
+// order among this frame's draws with that texture; the hash of its vertices (in index order), world and texture-0 transforms is
+// compared with the previous frame's. Changed or new: drawn into the reactive mask (0.5). The decals' vertices are in world
+// space, so camera motion alone changes nothing. Read from the CPU copies of stream 0 and the indices; large draws are left out.
+void NativeDevice8::TaaDecalAfterDraw(D3DPRIMITIVETYPE type, bool indexed, UINT count, UINT start, INT baseVertex)
+{
+	const DWORD* rs = m_renderStates;
+	if (!rs[D3DRS_ALPHABLENDENABLE] || rs[D3DRS_ZWRITEENABLE] || !rs[D3DRS_ZENABLE] || rs[D3DRS_STENCILENABLE] || (rs[D3DRS_COLORWRITEENABLE] & 7u) == 0
+		|| (type != D3DPT_TRIANGLELIST && type != D3DPT_TRIANGLESTRIP) || count == 0 || count > 6144u)
+		return;
+	VertexBuffer8* vb = static_cast<VertexBuffer8*>(m_streams[0]);
+	const UINT stride = m_streamStrides[0];
+	if (!vb || stride == 0)
+		return;
+	if (m_taaDecalFrame != m_taaFrames)
+	{
+		if (m_taaDecalFrame + 1 == m_taaFrames)
+			m_taaDecalHash[1].swap(m_taaDecalHash[0]);
+		else
+			m_taaDecalHash[1].clear();
+		m_taaDecalHash[0].clear();
+		m_taaDecalOrdinal.clear();
+		m_taaDecalFrame = m_taaFrames;
+	}
+	const std::vector<unsigned char>& vd = vb->Gpu().Data();
+	unsigned long long h = 1469598103934665603ull;	// FNV-1a
+	auto mix = [&h](const void* p, size_t n)
+	{
+		const unsigned char* b = static_cast<const unsigned char*>(p);
+		for (size_t i = 0; i < n; ++i)
+			h = (h ^ b[i]) * 1099511628211ull;
+	};
+	auto vertex = [&](long long v) -> bool
+	{
+		if (v < 0 || (size_t)(v + 1) * stride > vd.size())
+			return false;
+		mix(vd.data() + (size_t)v * stride, stride);
+		return true;
+	};
+	if (indexed)
+	{
+		IndexBuffer8* ib = static_cast<IndexBuffer8*>(m_indices);
+		if (!ib)
+			return;
+		const std::vector<unsigned char>& id = ib->Gpu().Data();
+		const bool index32 = ib->Format() == D3DFMT_INDEX32;
+		const size_t size = index32 ? 4 : 2;
+		if (((size_t)start + count) * size > id.size())
+			return;
+		for (UINT i = 0; i < count; ++i)
+		{
+			const size_t at = ((size_t)start + i) * size;
+			const unsigned long long index = index32 ? (unsigned long long)*reinterpret_cast<const unsigned int*>(&id[at])
+				: (unsigned long long)*reinterpret_cast<const unsigned short*>(&id[at]);
+			if (!vertex((long long)baseVertex + (long long)index))
+				return;
+		}
+	}
+	else
+	{
+		for (UINT i = 0; i < count; ++i)
+			if (!vertex((long long)start + i))
+				return;
+	}
+	mix(&Transform(D3DTS_WORLD), sizeof(D3DMATRIX));
+	mix(&Transform(D3DTS_TEXTURE0), sizeof(D3DMATRIX));
+	++m_taaDecalChecks;
+	const void* const texture = m_textures[0];
+	const UINT ordinal = m_taaDecalOrdinal[texture]++;
+	const unsigned long long key = ((unsigned long long)(uintptr_t)texture * 0x9E3779B97F4A7C15ull) ^ ((unsigned long long)ordinal * 0xC2B2AE3D27D4EB4Full);
+	m_taaDecalHash[0][key] = h;
+	if (!m_taaHistoryValid)
+		return;
+	const auto it = m_taaDecalHash[1].find(key);
+	if (it != m_taaDecalHash[1].end() && it->second == h)
+		return;	// where it was: the history holds
+	if (TaaReactiveAfterDraw(type, indexed, count, start, baseVertex))
+		++m_taaDecalReactive;
 }
 
 void NativeDevice8::LogTaaSummary()
 {
 	if (!m_taaSettings.enabled && !m_taaFrames && !m_taaRefused)
 		return;
-	char buf[896];
+	char buf[1280];
 	snprintf(buf, sizeof(buf), "%llu armed frames (%llu refused), %llu TAA passes, %llu skipped, %llu history resets, %llu cuts from the game, %llu camera jumps, "
 		"%llu still frames, %llu jittered draws; %llu mesh calls, %llu moving draws redrawn (%llu of them skins), %llu not (state or no copy), %llu skin draws, "
-		"skin arena peak %.2f MB (%llu overflows), %llu swaying tree draws redrawn, mesh table peak %llu; %llu water-pass draws marked reactive (%llu not)",
+		"skin arena peak %.2f MB (%llu overflows), %llu swaying tree draws redrawn, mesh table peak %llu; %llu water-pass draws marked reactive (%llu not), "
+		"%llu decal draws checked (%llu moved or new, marked reactive), %llu skin draws without a previous frame marked reactive",
 		m_taaFrames, m_taaRefused, m_taaRuns, m_taaSkipped, m_taaResets, m_taaCuts, m_taaAutoCuts, m_taaStillFrames, m_taaJitteredDraws, m_taaObjectCalls, m_taaRedraws,
 		m_taaSkinRedraws, m_taaRedrawSkipped, m_taaSkinDraws, (double)m_taaArenaPeak / (1024.0 * 1024.0), m_taaArenaOverflows, m_taaTreeRedraws, m_taaObjectsPeak,
-		m_taaReactiveDraws, m_taaReactiveSkipped);
+		m_taaReactiveDraws, m_taaReactiveSkipped, m_taaDecalChecks, m_taaDecalReactive, m_taaSkinReactive);
 	Log("D3D8on11: TAA: %s", buf);
 	TraceNote("device", "taa", buf);
 }
