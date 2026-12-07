@@ -249,3 +249,35 @@ if(RTS_BUILD_OPTION_FFMPEG)
         target_compile_definitions(corei_gameenginedevice_public INTERFACE RTS_HAS_FFMPEG)
     endif()
 endif()
+
+# 0 Hour Remastered (Phase 5 chunk 3): the OpenAL Soft audio back end (Miles stays the default; Options.ini
+# "RemasterAudio = OpenAL" picks this one). OpenAL32.dll is loaded at run time, so only its headers are needed here.
+if(RTS_BUILD_OPTION_OPENAL)
+    if(RTS_OPENAL_SOFT_DIR)
+        find_path(OPENAL_SOFT_INCLUDE_DIR NAMES AL/alext.h PATHS "${RTS_OPENAL_SOFT_DIR}" PATH_SUFFIXES include NO_DEFAULT_PATH REQUIRED)
+    else()
+        find_path(OPENAL_SOFT_INCLUDE_DIR NAMES AL/alext.h PATH_SUFFIXES include REQUIRED)
+    endif()
+    target_sources(corei_gameenginedevice_private INTERFACE
+        Include/OpenALAudioDevice/AudioFileFormat.h
+        Include/OpenALAudioDevice/OpenALAudioManager.h
+        Include/OpenALAudioDevice/OpenALMilesShim.h
+        Source/OpenALAudioDevice/AudioFileFormat.cpp
+        Source/OpenALAudioDevice/OpenALAudioManager.cpp
+        Source/OpenALAudioDevice/OpenALMilesShim.cpp
+    )
+    target_include_directories(corei_gameenginedevice_private INTERFACE ${OPENAL_SOFT_INCLUDE_DIR})
+    target_compile_definitions(corei_gameenginedevice_public INTERFACE RTS_HAS_OPENAL)
+    # MP3 music and speech are decoded with FFmpeg's libavcodec (vcpkg's ffmpeg, already a dependency of the game).
+    # RTS_OPENAL_MP3 only enables that in the audio back end; it does not switch movies to the FFmpeg video player
+    # the way RTS_BUILD_OPTION_FFMPEG does, so Bink keeps playing them.
+    find_package(FFMPEG)
+    if(FFMPEG_FOUND)
+        target_include_directories(corei_gameenginedevice_private INTERFACE ${FFMPEG_INCLUDE_DIRS})
+        target_link_directories(corei_gameenginedevice_private INTERFACE ${FFMPEG_LIBRARY_DIRS})
+        target_link_libraries(corei_gameenginedevice_private INTERFACE ${FFMPEG_LIBRARIES})
+        target_compile_definitions(corei_gameenginedevice_private INTERFACE RTS_OPENAL_MP3)
+    else()
+        message(WARNING "RTS_BUILD_OPTION_OPENAL without FFmpeg: MP3 music and speech play as silence (of the right length).")
+    endif()
+endif()

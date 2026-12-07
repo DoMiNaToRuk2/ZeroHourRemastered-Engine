@@ -1,0 +1,8 @@
+{
+    "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
+    "name": "zhr-openal-soft",
+    "version-string": "1",
+    "description": "0 Hour Remastered: OpenAL Soft as a DLL for RTS_OPENAL_SOFT_DIR (same baseline as the game's vcpkg.json)",
+    "builtin-baseline": "b61d33065508ba0d5e393206abb3cb2366299699",
+    "dependencies": [ "openal-soft" ]
+}

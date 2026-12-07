@@ -30,6 +30,13 @@ if (CMAKE_BINARY_DIR STREQUAL CMAKE_SOURCE_DIR)
     message(FATAL_ERROR "Building in-source is not supported! Create a build dir and remove ${CMAKE_SOURCE_DIR}/CMakeCache.txt")
 endif()
 
+# 0 Hour Remastered (Phase 5 chunk 3): vcpkg installs openal-soft only for builds with the OpenAL back end that do not
+# bring their own OpenAL Soft (RTS_OPENAL_SOFT_DIR, see tools/audio/openal-soft). This has to be set before project(),
+# where vcpkg installs the manifest; the options themselves are in cmake/config-build.cmake.
+if(RTS_BUILD_OPTION_OPENAL AND NOT RTS_OPENAL_SOFT_DIR)
+    list(APPEND VCPKG_MANIFEST_FEATURES "openal")
+endif()
+
 # Top level project, doesn't really affect anything.
 project(genzh LANGUAGES C CXX)
 
