@@ -51,6 +51,10 @@
 #include "Common/AsciiString.h"
 #include "Common/LocalFileSystem.h"
 #include "Common/PerfTimer.h"
+
+#include <map>
+#include <string>
+#include <vector>
 #include "../NGMP_include.h"
 #include "../OnlineServices_Init.h"
 
@@ -262,10 +266,59 @@ static Bool isRemasterHDTexturePath(const AsciiString& lowerPath)
 	return *rest != 0 && strpbrk(rest, "\\/") == nullptr && strstr(rest, "..") == nullptr;
 }
 
+// 0 Hour Remastered (Phase 6, docs\HD_TEXTURES.md section 6): the manifest an HD archive carries at its root
+// (0hr_hdmanifest.txt, written by tools\hdtex\pack.py). One line per HD file: "<hd path>|<original path>|<original bytes>",
+// lower case, backslashes. The HD file was made from that original; if the original the game would load now has another
+// size (a patch changed it) or is missing, the HD file is not mounted and the current original stays.
+struct RemasterHDManifestEntry
+{
+	AsciiString originalPath;
+	Int originalBytes;
+};
+typedef std::map<AsciiString, RemasterHDManifestEntry> RemasterHDManifest;
+
+static Bool readRemasterHDManifest(ArchiveFile *archiveFile, RemasterHDManifest& manifest)
+{
+	File *file = archiveFile->openFile("0hr_hdmanifest.txt");
+	if (file == nullptr)
+		return FALSE;
+	Int size = file->size();
+	std::vector<char> text(size > 0 ? size + 1 : 1, 0);
+	Int got = size > 0 ? file->read(&text[0], size) : 0;
+	file->close();
+	if (got != size)
+		return FALSE;
+
+	const char* p = &text[0];
+	while (*p)
+	{
+		const char* eol = strpbrk(p, "\r\n");
+		std::string line(p, eol ? eol - p : strlen(p));
+		p = eol ? eol + 1 : p + line.size();
+		size_t a = line.find('|');
+		size_t b = a == std::string::npos ? std::string::npos : line.find('|', a + 1);
+		if (b == std::string::npos)
+			continue;
+		AsciiString hd(line.substr(0, a).c_str());
+		RemasterHDManifestEntry e;
+		e.originalPath = AsciiString(line.substr(a + 1, b - a - 1).c_str());
+		e.originalBytes = atoi(line.c_str() + b + 1);
+		hd.toLower();
+		e.originalPath.toLower();
+		manifest[hd] = e;
+	}
+	return TRUE;
+}
+
 Int ArchiveFileSystem::loadTexturesIntoDirectoryTree(ArchiveFile *archiveFile)
 {
 	FilenameList filenameList;
 	archiveFile->getFileListInDirectory("", "", "*", filenameList, TRUE);
+
+	RemasterHDManifest manifest;
+	const Bool hasManifest = readRemasterHDManifest(archiveFile, manifest);
+	Int skippedChanged = 0;
+	Int skippedUnlisted = 0;
 
 	Int taken = 0;
 	for (FilenameListIter it = filenameList.begin(); it != filenameList.end(); ++it)
@@ -274,6 +327,28 @@ Int ArchiveFileSystem::loadTexturesIntoDirectoryTree(ArchiveFile *archiveFile)
 		lower.toLower();
 		if (!isRemasterHDTexturePath(lower))
 			continue;
+
+		if (hasManifest)
+		{
+			// Checked before this file goes into the tree, so the lookup sees the original (loose file first, then the
+			// archives), as FileSystem::getFileInfo would.
+			RemasterHDManifest::const_iterator m = manifest.find(lower);
+			if (m == manifest.end())
+			{
+				++skippedUnlisted;
+				continue;
+			}
+			FileInfo info;
+			memset(&info, 0, sizeof(info));
+			Bool found = TheLocalFileSystem->getFileInfo(m->second.originalPath, &info);
+			if (!found)
+				found = getFileInfo(m->second.originalPath, &info);
+			if (!found || info.sizeHigh != 0 || info.sizeLow != m->second.originalBytes)
+			{
+				++skippedChanged;
+				continue;
+			}
+		}
 
 		// The same walk as loadIntoDirectoryTree with overwrite TRUE: the HD file goes in front of the same path in
 		// retail and the Community Patch.
@@ -304,6 +379,10 @@ Int ArchiveFileSystem::loadTexturesIntoDirectoryTree(ArchiveFile *archiveFile)
 		dirInfo->m_files.insert(fileIt, std::make_pair(token, archiveFile));
 		++taken;
 	}
+#if defined(GENERALS_ONLINE)
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterHD: %s: %d texture files mounted, manifest %s, %d skipped (original changed or missing), %d skipped (not in manifest)",
+		archiveFile->getName().str(), taken, hasManifest ? "yes" : "no", skippedChanged, skippedUnlisted);
+#endif
 	return taken;
 }
 
