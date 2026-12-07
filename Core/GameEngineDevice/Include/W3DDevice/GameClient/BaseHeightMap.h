@@ -171,6 +171,10 @@ public:
 	void removeAllProps();
 
 	void unitMoved( Object *unit );
+	/// 0 Hour Remastered testing aid (-remasterCaptureList): the tree buffer's sway phase (W3DTreeBuffer::remasterGetSway /
+	/// remasterSetSway); 0 values when there is no tree buffer.
+	Int remasterGetTreeSway(Real* offsets, Int maxCount) const;
+	void remasterSetTreeSway(const Real* offsets, Int count);
 	void notifyShroudChanged();
 	void removeTreesAndPropsForConstruction(
 		const Coord3D* pos,

@@ -1638,6 +1638,9 @@ bool NativeDevice8::PrepareDraw(D3DPRIMITIVETYPE type, UINT primitiveCount)
 		Skip(SKIP_NOT_READY);
 		return false;
 	}
+	// F6: a marked particle draw in an armed PARTICLES pass (the depth it fades against is made at the first one; that pass
+	// rebinds, so it comes before anything here is bound). Off, this is the only test.
+	const UINT softKind = (m_softArmed && m_softClass != 0) ? SoftDrawKind(type, fvf, legacyVS != nullptr || legacyPS != nullptr) : 0u;
 
 	if (!m_bound.valid)
 	{
@@ -1744,6 +1747,12 @@ bool NativeDevice8::PrepareDraw(D3DPRIMITIVETYPE type, UINT primitiveCount)
 	ApplyPixelState(legacyPS ? (int)legacyPS->entry->textures : -1, gs == m_ffGSPoint && gs && m_renderStates[D3DRS_POINTSPRITEENABLE]);
 	// M10b (G44): the fixed-function pixel shader variant for the number of active stages ApplyPixelState found
 	ID3D11PixelShader* ps = legacyPS ? legacyPS->ps : (m_psStages <= 1 ? m_ffPS1 : (m_psStages == 2 ? m_ffPS2 : m_ffPS));
+	if (softKind)
+	{
+		// F6: the same cascade, faded by the distance to the scene behind the particle (b7, t20)
+		ps = m_psStages <= 1 ? m_ffPSSoft1 : (m_psStages == 2 ? m_ffPSSoft2 : m_ffPSSoft);
+		SoftBind(softKind);
+	}
 	if (!m_bound.valid || m_bound.ps != ps)
 	{
 		m_context->PSSetShader(ps, nullptr, 0);

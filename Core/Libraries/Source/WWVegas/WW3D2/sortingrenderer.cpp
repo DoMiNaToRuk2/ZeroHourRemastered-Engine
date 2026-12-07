@@ -164,6 +164,7 @@ public:
 	unsigned short polygon_count;			// Polygon count to process (3 indices = one polygon)
 	unsigned short min_vertex_index;		// First index used in the vb
 	unsigned short vertex_count;			// Number of vertices used in vb
+	unsigned soft_class;			// 0 Hour Remastered (F6): DX8Wrapper_SoftParticleClass when inserted (0 = not a particle)
 };
 
 typedef std::list<SortingNodeStruct*> SortingNodeStructList;
@@ -238,6 +239,7 @@ void SortingRendererClass::Insert_Triangles(
 
 	state->start_index=start_index;
 	state->polygon_count=polygon_count;
+	state->soft_class=DX8Wrapper_SoftParticleClass;	// 0 Hour Remastered (F6)
 	state->min_vertex_index=min_vertex_index;
 	state->vertex_count=vertex_count;
 
@@ -518,6 +520,8 @@ void SortingRendererClass::Flush_Sorting_Pool()
 
 	Sort(tis, tis + overlapping_polygon_count);
 
+	const unsigned softClassOutside = DX8Wrapper_SoftParticleClass;	// 0 Hour Remastered (F6): each node run draws with its own class
+
 	// TheSuperHackers @fix stephanmeesters 10/06/2026
 	// Split rendering into chunks to prevent a crash when exceeding the 16-bit index buffer limit.
 	constexpr const unsigned MAX_INDEX_CHUNK = 65535;
@@ -554,6 +558,7 @@ void SortingRendererClass::Flush_Sorting_Pool()
 			if (node_id!=tis[i].idx) {
 				SortingNodeStruct* state=overlapping_nodes[node_id];
 				Apply_Render_State(state->sorting_state);
+				DX8Wrapper_SoftParticleClass = state->soft_class;
 
 				DX8Wrapper::Draw_Triangles(
 					start_index*3,
@@ -572,6 +577,7 @@ void SortingRendererClass::Flush_Sorting_Pool()
 		if (count_to_render) {
 			SortingNodeStruct* state=overlapping_nodes[node_id];
 			Apply_Render_State(state->sorting_state);
+			DX8Wrapper_SoftParticleClass = state->soft_class;
 
 			DX8Wrapper::Draw_Triangles(
 				start_index*3,
@@ -582,6 +588,7 @@ void SortingRendererClass::Flush_Sorting_Pool()
 
 		chunkOffset += chunkCount;
 	}
+	DX8Wrapper_SoftParticleClass = softClassOutside;
 
 	// Release all references and return nodes back to the clean list for the frame...
 	for (unsigned node_id=0;node_id<overlapping_node_count;++node_id) {
@@ -625,7 +632,10 @@ void SortingRendererClass::Flush()
 		}
 		else {
 			DX8Wrapper::Set_Render_State(state->sorting_state);
+			const unsigned softClassOutside = DX8Wrapper_SoftParticleClass;	// 0 Hour Remastered (F6)
+			DX8Wrapper_SoftParticleClass = state->soft_class;
 			DX8Wrapper::Draw_Triangles(state->start_index,state->polygon_count,state->min_vertex_index,state->vertex_count);
+			DX8Wrapper_SoftParticleClass = softClassOutside;
 			DX8Wrapper::Release_Render_State();
 			Release_Refs(state);
 			clean_list.push_front(state);

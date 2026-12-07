@@ -1063,6 +1063,38 @@ m_numBlockRowsInLastVB(0)
 	TheHeightMap = this;
 }
 
+//=============================================================================
+// 0 Hour Remastered testing aid (-remasterCaptureList): the visible terrain window, saved and put back (see HeightMap.h)
+//=============================================================================
+void HeightMapRenderObjClass::remasterSaveWindow(RemasterTerrainWindow& w) const
+{
+	w.valid = m_map != nullptr;
+	if (!w.valid)
+		return;
+	w.drawOrgX = m_map->getDrawOrgX();
+	w.drawOrgY = m_map->getDrawOrgY();
+	w.drawWidth = m_map->getDrawWidth();
+	w.drawHeight = m_map->getDrawHeight();
+	w.originX = m_originX;
+	w.originY = m_originY;
+	w.doXNextTime = m_doXNextTime;
+}
+
+Bool HeightMapRenderObjClass::remasterRestoreWindow(const RemasterTerrainWindow& w, RefRenderObjListIterator *pLightsIterator)
+{
+	// Only while the window has the saved size (a resize rebuilds everything anyway) and the resources exist.
+	if (!w.valid || m_map == nullptr || m_vertexBufferTiles == nullptr || m_updating)
+		return FALSE;
+	if (w.drawWidth != m_map->getDrawWidth() || w.drawHeight != m_map->getDrawHeight() || w.drawWidth != m_x || w.drawHeight != m_y)
+		return FALSE;
+	m_map->setDrawOrg(w.drawOrgX, w.drawOrgY);
+	m_originX = w.originX;
+	m_originY = w.originY;
+	m_doXNextTime = w.doXNextTime;
+	updateBlock(0, 0, m_x-1, m_y-1, m_map, pLightsIterator);
+	return TRUE;
+}
+
 
 //=============================================================================
 // HeightMapRenderObjClass::adjustTerrainLOD

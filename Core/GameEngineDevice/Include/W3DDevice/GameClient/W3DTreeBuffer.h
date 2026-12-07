@@ -171,6 +171,11 @@ public:
 
 	W3DTreeBuffer();
 	~W3DTreeBuffer();
+
+	/// 0 Hour Remastered testing aid (-remasterCaptureList): the sway phase of every sway type (m_curSwayOffset), saved when the
+	/// capture list pauses and put back before the game resumes. Returns the number of values (MAX_SWAY_TYPES).
+	Int remasterGetSway(Real* offsets, Int maxCount) const;
+	void remasterSetSway(const Real* offsets, Int count);
 	/// Add a tree at location.  Name is the w3d model name.
 	void addTree(DrawableID id, Coord3D location, Real scale, Real angle,
 								Real randomScaleAmount, const W3DTreeDrawModuleData *data);

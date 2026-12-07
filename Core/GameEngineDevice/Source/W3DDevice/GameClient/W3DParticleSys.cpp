@@ -35,6 +35,7 @@
 #include "W3DDevice/GameClient/W3DSmudge.h"
 #include "W3DDevice/GameClient/W3DSnow.h"
 #include "WW3D2/camera.h"
+#include "WW3D2/dx8wrapper.h"
 
 
 //------------------------------------------------------------------------------ Performance Timers
@@ -44,10 +45,19 @@
 //-------------------------------------------------------------------------------------------------
 
 
+// 0 Hour Remastered (F6): construction effects (Priority = BUILDUP: the dust, smoke and sparks of a building going up) stay
+// classic with soft particles. They are emitted from inside the building's footprint and grow larger than it, so the scene
+// depth fades them almost entirely (the orange China build-up dust on the night board); classic they cover the rising model.
+static Bool W3DParticle_SoftClassic(const ParticleSystem& system)
+{
+	return system.getPriority() == BUILDUP;
+}
+
 W3DParticleSystemManager::W3DParticleSystemManager()
 {
 	m_batchBillboard = true;
 	m_batchShaderType = ParticleSystemInfo::INVALID_SHADER;
+	m_batchSoftClassic = false;
 
 	m_pointGroup = nullptr;
 	m_streakLine = nullptr;
@@ -338,7 +348,10 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 
 
 			//RENDER STREAK!
+			// 0 Hour Remastered (F6): the streak's draws are marked as soft particles (client render flag only)
+			DX8Wrapper_SoftParticleClass = (sys->getShaderType() != ParticleSystemInfo::ALPHA_TEST && !W3DParticle_SoftClassic(*sys)) ? 2u : 0u;
 			m_streakLine->Render( rinfo );
+			DX8Wrapper_SoftParticleClass = 0;
 
 		}
 		else
@@ -378,12 +391,17 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 				m_pointGroup->Set_Point_Frame( 0 );
 
 				//RENDER IT!
+				// 0 Hour Remastered (F6): camera-facing, not alpha-tested draws are marked as soft particles (volume layers as their
+				// own class); ground-aligned ones (scorch rings, shock waves) stay classic. A client render flag only.
+				DX8Wrapper_SoftParticleClass = (sys->shouldBillboard() && sys->getShaderType() != ParticleSystemInfo::ALPHA_TEST && !W3DParticle_SoftClassic(*sys))
+					? (sys->getVolumeParticleDepth() > 1 ? 3u : 1u) : 0u;
 				if( sys->getVolumeParticleDepth() > 1 )
 				{
 					m_pointGroup->RenderVolumeParticle( rinfo, sys->getVolumeParticleDepth() );
 				}
 				else
 					m_pointGroup->Render( rinfo );
+				DX8Wrapper_SoftParticleClass = 0;
 
 			}
 		}
@@ -437,7 +455,9 @@ Bool W3DParticleSystemManager::finishedBatch(const ParticleSystem& system, const
 {
 	return texture.Peek() != m_batchTexture.Peek() ||
 		system.getShaderType() != m_batchShaderType ||
-		system.shouldBillboard() != m_batchBillboard;
+		system.shouldBillboard() != m_batchBillboard ||
+		// 0 Hour Remastered (F6): only while soft particles are on, so the classic batches are unchanged
+		(DX8Wrapper_SoftParticleClassHook != nullptr && W3DParticle_SoftClassic(system) != m_batchSoftClassic);
 }
 
 void W3DParticleSystemManager::initializeBatch(const ParticleSystem& system, const RefCountPtr<TextureClass>& texture)
@@ -445,6 +465,7 @@ void W3DParticleSystemManager::initializeBatch(const ParticleSystem& system, con
 	m_batchTexture = texture;
 	m_batchShaderType = system.getShaderType();
 	m_batchBillboard = system.shouldBillboard();
+	m_batchSoftClassic = W3DParticle_SoftClassic(system);
 }
 
 void W3DParticleSystemManager::flushParticleBatch(RenderInfoClass& rinfo, UnsignedInt& pointCount)
@@ -474,7 +495,10 @@ void W3DParticleSystemManager::flushParticleBatch(RenderInfoClass& rinfo, Unsign
 		m_pointGroup->Set_Arrays(m_posBuffer, m_RGBABuffer, nullptr, m_sizeBuffer, m_angleBuffer, nullptr, pointCount);
 		m_pointGroup->Set_Billboard(m_batchBillboard);
 		m_pointGroup->Set_Point_Frame(0);
+		// 0 Hour Remastered (F6): camera-facing, not alpha-tested batches are marked as soft particles (client render flag only)
+		DX8Wrapper_SoftParticleClass = (m_batchBillboard && m_batchShaderType != ParticleSystemInfo::ALPHA_TEST && !m_batchSoftClassic) ? 1u : 0u;
 		m_pointGroup->Render(rinfo);
+		DX8Wrapper_SoftParticleClass = 0;
 
 		pointCount = 0;
 	}
@@ -482,4 +506,5 @@ void W3DParticleSystemManager::flushParticleBatch(RenderInfoClass& rinfo, Unsign
 	m_batchTexture.Clear();
 	m_batchBillboard = false;
 	m_batchShaderType = ParticleSystemInfo::INVALID_SHADER;
+	m_batchSoftClassic = false;
 }

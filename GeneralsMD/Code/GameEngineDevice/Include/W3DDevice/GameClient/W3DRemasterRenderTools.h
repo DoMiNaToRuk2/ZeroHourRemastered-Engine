@@ -35,6 +35,15 @@ void W3DRemaster_SelfTestIfRequested();
 /// the frame is presented.
 void W3DRemaster_CaptureFrameIfRequested();
 
+/// -remasterCaptureList (W3DRemasterCaptureList.cpp): saves the finished back buffer as a PNG (the same code as the captures
+/// above); false when it could not be read or written.
+bool W3DRemaster_SaveBackBufferPNG(const char* pathname);
+
+/// -remasterCaptureList: switches the native renderer's debug view while the game runs (names as -remasterDebugView: depth,
+/// hdr, bloom, bloomsource, shadow; empty, off or none = off). 1 = set, 0 = unknown name (nothing changed), -1 = the renderer
+/// has no extension of the version the view needs (nothing changed).
+int W3DRemaster_SetDebugViewByName(const char* name);
+
 // ---------------------------------------------------------------------------------------------------
 // W1 (PLAN.md "Next phase", docs\DX11_DESIGN.md section 5.6): the native renderer's extension interface and the pass
 // markers. With DX8, dgVoodoo, the proxy or after the automatic DX8 fallback the device has no extension: every marker is

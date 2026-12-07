@@ -1814,6 +1814,73 @@ Int parseRemasterPauseSelect(char *args[], int num)
 }
 
 //=============================================================================
+// 0 Hour Remastered: testing aid (the multi-view capture runner, tools\capture-multi.ps1): -remasterCaptureList <file>. Once
+// the replay or map has loaded, the game pauses at each logic frame named in the file and saves every view listed for that
+// frame (camera, optional debug view) as a PNG, then resumes to the next frame; many pictures from one launch. Client only:
+// the logic is paused or untouched; without the switch nothing happens (W3DRemasterCaptureList.cpp).
+Int parseRemasterCaptureList(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterCaptureList = args[1];
+	}
+	return 2;
+}
+
+//=============================================================================
+// 0 Hour Remastered (F6, soft particles): -remasterSoftParticles <on|off|resolveonly> overrides RemasterSoftParticles;
+// -remasterSoftParticlesFade / -remasterSoftParticlesStreaks override their keys; -remasterSoftParticlesDistance, -Curve, -Depth
+// and -Range are testing aids. Client rendering only (W3DRemasterRenderTools.cpp).
+Int parseRemasterSoftParticles(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterSoftParticlesSwitch = args[1];
+	return 2;
+}
+
+Int parseRemasterSoftParticlesFade(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterSoftParticlesFade = args[1];
+	return 2;
+}
+
+Int parseRemasterSoftParticlesStreaks(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterSoftParticlesStreaks = args[1];
+	return 2;
+}
+
+Int parseRemasterSoftParticlesDistance(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterSoftParticlesDistance = args[1];
+	return 2;
+}
+
+Int parseRemasterSoftParticlesCurve(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterSoftParticlesCurve = args[1];
+	return 2;
+}
+
+Int parseRemasterSoftParticlesDepth(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterSoftParticlesDepth = args[1];
+	return 2;
+}
+
+Int parseRemasterSoftParticlesRange(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterSoftParticlesRange = args[1];
+	return 2;
+}
+
+//=============================================================================
 // 0 Hour Remastered: testing aid (W3): -remasterExposure <f> multiplies the world's colour when a separate world target is
 // written to the back buffer (default 1). Client only.
 Int parseRemasterExposure(char *args[], int num)
@@ -2184,6 +2251,14 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterShadowTerrain", parseRemasterShadowTerrain },
 	{ "-remasterShadowOffscreen", parseRemasterShadowOffscreen },
 	{ "-remasterPauseSelect", parseRemasterPauseSelect },
+	{ "-remasterCaptureList", parseRemasterCaptureList },
+	{ "-remasterSoftParticles", parseRemasterSoftParticles },
+	{ "-remasterSoftParticlesFade", parseRemasterSoftParticlesFade },
+	{ "-remasterSoftParticlesStreaks", parseRemasterSoftParticlesStreaks },
+	{ "-remasterSoftParticlesDistance", parseRemasterSoftParticlesDistance },
+	{ "-remasterSoftParticlesCurve", parseRemasterSoftParticlesCurve },
+	{ "-remasterSoftParticlesDepth", parseRemasterSoftParticlesDepth },
+	{ "-remasterSoftParticlesRange", parseRemasterSoftParticlesRange },
 	{ "-showLowFPS", parseRemasterShowLowFPS },
 	{ "-remasterVSync", parseRemasterVSync },
 

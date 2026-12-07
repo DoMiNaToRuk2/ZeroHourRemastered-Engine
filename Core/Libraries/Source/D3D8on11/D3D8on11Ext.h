@@ -63,7 +63,9 @@ static const GUID IID_IRemasterD3D11Ext = { 0xa3c1e5f2, 0x7b4d, 0x4c8e, { 0x9f, 
 /// 15: W5/F5 chunk 5 (SetShadowLights appended at the end: the frame's dynamic point lights (fires, explosions), whose light the
 ///     shadow never removes; the physical model keeps the map's shadow colour's hue, shadows the faces turned away from the sun as
 ///     the classic volumes do, and keeps a minimum strength on dim maps).
-#define REMASTER_D3D11_EXT_VERSION 15
+/// 16: F6 (soft particles: RemasterSoftParticleSettings / SetSoftParticleSettings, SetSoftParticleFrame and SetSoftParticleClass
+///     appended at the end; the debug views SOFT_DEPTH and SOFT_FADE (6 and 7)).
+#define REMASTER_D3D11_EXT_VERSION 16
 
 /// The passes of a frame. WORLD is the 3D world of the tactical view (W3DDisplay::draw's drawViews(); also the menus' shell
 /// map); the UI, mouse, videos and letterbox follow it outside any pass. The others nest inside WORLD in this order (from
@@ -155,6 +157,11 @@ enum RemasterDebugView
 	                                     	///< the blur), instead of the world; only while the bloom runs
 	REMASTER_DEBUG_VIEW_SHADOW = 5,	///< W5/F5 chunk 2 (version 12): the shadow map's multiplier in grey instead of the world under it (white = lit),
 	                               	///< written where the shadows are applied (the end of OPAQUE), so water, effects and the UI are drawn over it
+	REMASTER_DEBUG_VIEW_SOFT_DEPTH = 6,	///< F6 (version 16): the depth the soft particles fade against (the closest sample of each pixel; blue where
+	                                   	///< the pixel's samples span more than one unit: MSAA edges), drawn over the world at the end of WORLD;
+	                                   	///< only in frames with a soft particle draw
+	REMASTER_DEBUG_VIEW_SOFT_FADE = 7,	///< F6 (version 16): soft particle draws output their fade instead of their colour (red where faded
+	                                  	///< away, green where at full strength), in their own blend
 	REMASTER_DEBUG_VIEW_COUNT
 };
 
@@ -374,6 +381,62 @@ struct RemasterShadowLight
 /// W5/F5 chunk 5 (version 15): the most lights SetShadowLights takes.
 #define REMASTER_SHADOW_MAX_LIGHTS 16
 
+/// F6 (version 16): the classes of particle draws the game marks (SetSoftParticleClass). 0 = not a soft particle (every other draw).
+enum RemasterSoftParticleClass
+{
+	REMASTER_SOFT_NONE = 0,
+	REMASTER_SOFT_BILLBOARD = 1,	///< camera-facing particle quads (smoke, dust, fire, explosions, sparks)
+	REMASTER_SOFT_STREAK = 2,	///< streaks (missile and jet trails)
+	REMASTER_SOFT_VOLUME = 3,	///< the layers of volume particles
+	REMASTER_SOFT_CLASS_COUNT
+};
+
+/// F6: RemasterSoftParticleSettings.curve, the shape of the fade over its length.
+enum RemasterSoftParticleCurve
+{
+	REMASTER_SOFT_CURVE_LINEAR = 0,
+	REMASTER_SOFT_CURVE_SMOOTH = 1,	///< smoothstep
+	REMASTER_SOFT_CURVE_CONTRAST = 2,	///< the contrast curve (a steeper middle, soft ends)
+	REMASTER_SOFT_CURVE_COUNT
+};
+
+/// F6: RemasterSoftParticleSettings.depthRule, which of an MSAA pixel's depth samples the particle fades against.
+enum RemasterSoftParticleDepthRule
+{
+	REMASTER_SOFT_DEPTH_MINMAX = 0,	///< the closest sample if the particle is in front of all of them, else the farthest (no halo at edges)
+	REMASTER_SOFT_DEPTH_CLOSEST = 1,	///< testing aid: the closest sample (halos at the edges of objects in front of the particle)
+	REMASTER_SOFT_DEPTH_FARTHEST = 2,	///< testing aid: the farthest sample
+	REMASTER_SOFT_DEPTH_RULE_COUNT
+};
+
+/// F6 (version 16): the soft particles' settings (SetSoftParticleSettings). With enabled 0 (the default) nothing is made or
+/// changed and SetSoftParticleFrame refuses every pass, so the picture is the classic one.
+///
+/// While a PARTICLES pass is armed (SetSoftParticleFrame), each draw the game marked with a class in `classes` that is blended
+/// (additive, alpha, additive alpha, multiply or 2x modulate), depth-tested without depth writes, not alpha-tested, drawn with
+/// fixed-function untransformed vertices into the scene's depth buffer, gets a pixel shader that fades its contribution by
+/// the view-space distance d between the particle and the opaque scene behind it: f = curve(saturate(d / D)). D is
+/// constDistance if it is above 0, else clamp(fade x the particle's size, minDistance, maxDistance) for billboards and volume
+/// layers (the size from the quad's texture-coordinate derivatives) and the streaks' constant streakDistance. At f = 1 the
+/// draw is exactly the classic one, at f = 0 it leaves the pixel unchanged: the fade only ever removes light or opacity.
+/// The depth is made once per armed pass, at its first soft draw, from the scene's depth buffer at that moment.
+struct RemasterSoftParticleSettings
+{
+	UINT size;	///< sizeof(RemasterSoftParticleSettings), set by the caller
+	UINT enabled;	///< 0 = off, 1 = on, 2 = testing aid: the depth is made, nothing is softened (resolveonly)
+	float fade;	///< 0.05..4: the fade length as a fraction of each particle's size
+	float minDistance;	///< 0.1..100 world units: the shortest fade length
+	float maxDistance;	///< minDistance..400 world units: the longest
+	float constDistance;	///< 0 = the size-aware length; else 0.1..400 world units for every soft draw (testing aid)
+	float streakDistance;	///< 0.1..400 world units: the streaks' fade length (when constDistance is 0)
+	UINT curve;	///< RemasterSoftParticleCurve
+	UINT depthRule;	///< RemasterSoftParticleDepthRule
+	UINT classes;	///< bit (1 << class) for each class that is softened (0 = none)
+	float glowFloor;	///< 0..1: the least strength an additive draw (additive, screen, additive alpha: glows, fire, sparks) is faded to,
+	                	///< f = max(f, glowFloor), so a glow sprite placed on or inside a model keeps at least that much (0 = no floor)
+	UINT reserved[3];	///< zero
+};
+
 class IRemasterD3D11Ext
 {
 public:
@@ -469,4 +532,16 @@ public:
 	/// ground and objects lit by a fire are not darkened by the sun's shadow. SetShadowFrame clears them. False (nothing
 	/// changed, logged once) without an armed frame, for more than the maximum, or a value out of range or NaN.
 	virtual BOOL STDMETHODCALLTYPE SetShadowLights(const RemasterShadowLight* lights, UINT count) = 0;
+
+	// Version 16 (F6, soft particles, docs\DX11_DESIGN.md section 0.76). Appended: call them only when Version() >= 16.
+	/// Stores the soft particles' settings (settings->size must be set); false (nothing changed, logged once) for a wrong size or
+	/// a value out of range or NaN. Takes effect at the next SetSoftParticleFrame.
+	virtual BOOL STDMETHODCALLTYPE SetSoftParticleSettings(const RemasterSoftParticleSettings* settings) = 0;
+	/// Called once per PARTICLES pass inside WORLD, before its first draw. TRUE (armed): until PARTICLES ends, the draws marked
+	/// with SetSoftParticleClass are softened. FALSE (off, armed FALSE, not inside PARTICLES within WORLD, the device not ready):
+	/// nothing is softened in that pass. PARTICLES' end disarms it.
+	virtual BOOL STDMETHODCALLTYPE SetSoftParticleFrame(BOOL armed) = 0;
+	/// The class (RemasterSoftParticleClass) of the following draws until the next call; false (nothing changed) for an unknown
+	/// class. Costs nothing but a store; draws outside an armed pass are never softened.
+	virtual BOOL STDMETHODCALLTYPE SetSoftParticleClass(UINT cls) = 0;
 };

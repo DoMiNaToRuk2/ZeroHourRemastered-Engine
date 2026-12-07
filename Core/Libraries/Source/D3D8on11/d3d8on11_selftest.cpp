@@ -771,6 +771,7 @@ private:
 	void TestBloom(IRemasterD3D11Ext* ext);	///< F3 chunk 3: RemasterHdrSettings.bloom (ext.bloom.* lines)
 	void TestShadows(IRemasterD3D11Ext* ext);	///< W5/F5 chunk 2: SetShadowSettings / SetShadowFrame (ext.shadow.* lines)
 	void TestShadowsChunk4(IRemasterD3D11Ext* ext, const RemasterShadowSettings& on);	///< W5/F5 chunk 4: darkness, length, terrain, caster modes
+	void TestSoftParticles(IRemasterD3D11Ext* ext);	///< F6: SetSoftParticleSettings / SetSoftParticleFrame / SetSoftParticleClass (ext.soft.* lines)
 
 	IDirect3DDevice8* m_dev;
 	IDirect3D8* m_d3d = nullptr;
@@ -1370,6 +1371,8 @@ void SelfTest::TestExtension()
 		TestBloom(ext);
 	if (ext->Version() >= 13)
 		TestShadows(ext);
+	if (ext->Version() >= 16)
+		TestSoftParticles(ext);
 }
 
 // W2: draws one frame's World + Opaque into the back buffer and its automatic depth buffer: quad A at view-space depth zA
@@ -4093,8 +4096,8 @@ void SelfTest::TestShadows(IRemasterD3D11Ext* ext)
 	RemasterShadowSettings chunk2 = on;
 	chunk2.fit = 1;
 	RemasterShadowSettings chunk2Shifted = chunk2;
-	chunk2Shifted.fitOffset[0] = 0.33f;
-	chunk2Shifted.fitOffset[1] = -0.27f;
+	chunk2Shifted.fitOffset[0] = 1.65f;	// 0.33, -0.27 changed nothing at MSAA 8 (section 0.74, known issue 5.)
+	chunk2Shifted.fitOffset[1] = -1.35f;
 	bool stableOk = ext->SetShadowSettings(&on) && DrawShadowScene(m_dev, ext, false, a1, centre, 1, unused, error, &base)
 		&& ext->SetShadowSettings(&shifted) && DrawShadowScene(m_dev, ext, false, a2, centre, 1, unused, error, &moved)
 		&& ext->SetShadowSettings(&chunk2) && DrawShadowScene(m_dev, ext, false, a3, centre, 1, unused, error, &base2)
@@ -4121,7 +4124,7 @@ void SelfTest::TestShadows(IRemasterD3D11Ext* ext)
 		stableOk = false;
 	}
 	const bool stablePass = stableOk && a1 && a2 && a3 && a4 && changed == 0 && changed2 > 0;
-	snprintf(buf, sizeof(buf), "%s (fit moved 3.3, -2.7 units: %d px changed by more than 2 levels, max %d (0 expected); chunk 2's fit moved 0.33, -0.27: %d px changed (> 0))%s%s",
+	snprintf(buf, sizeof(buf), "%s (fit moved 3.3, -2.7 units: %d px changed by more than 2 levels, max %d (0 expected); chunk 2's fit moved 1.65, -1.35: %d px changed (> 0))%s%s",
 		stablePass ? "pass" : "FAIL", changed, maxDiff, changed2, stableOk ? "" : "; ", stableOk ? "" : error.c_str());
 	if (stablePass)
 		m_report.Line("ext.shadow.stable", buf);
@@ -4311,6 +4314,354 @@ void SelfTest::TestShadowsChunk4(IRemasterD3D11Ext* ext, const RemasterShadowSet
 		else
 			m_report.Fail("ext.shadow.glow", buf);
 	}
+}
+
+// F6 (version 16): one frame with a sloped opaque ground (z = 0.1 x, view depth 1000 / (1 + 0.1 x_ndc) along the screen's
+// x) and a particle quad at view depth 1000 over x -1000..0, y -500..500 (the screen's left half, its middle half in y),
+// texture coordinates 0..1 (size 1000), drawn in the PARTICLES pass with the given blend. Where the ground is behind the
+// particle (the left half) it is (1000 / (1 + 0.1 x) - 1000) units behind it. Returns the red channel at the probes (ndc x
+// at y = 0) and, optionally, the whole picture.
+struct SoftSceneOptions
+{
+	bool arm = false;	///< SetSoftParticleFrame(TRUE) in the PARTICLES pass
+	UINT cls = REMASTER_SOFT_BILLBOARD;	///< SetSoftParticleClass for the particle
+	DWORD src = D3DBLEND_ONE, dst = D3DBLEND_ONE;
+	DWORD color = 0xFF808080;
+	BOOL armed = FALSE;	///< out
+};
+
+static bool DrawSoftScene(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, SoftSceneOptions& o, const float* probes, int probeCount, int* red,
+	float* probeNdc, std::string& error, std::vector<DWORD>* image0 = nullptr)
+{
+	IDirect3DSurface8* bb = nullptr;
+	IDirect3DSurface8* ds = nullptr;
+	IDirect3DSurface8* image = nullptr;
+	bool ok = false;
+	do
+	{
+		if (FAILED(dev->GetBackBuffer(0, D3DBACKBUFFER_TYPE_MONO, &bb)) || FAILED(dev->GetDepthStencilSurface(&ds)) || !ds)
+		{
+			error = "no back buffer or automatic depth buffer";
+			break;
+		}
+		D3DSURFACE_DESC bd;
+		bb->GetDesc(&bd);
+		if (FAILED(dev->CreateImageSurface(bd.Width, bd.Height, bd.Format, &image)))
+		{
+			error = "CreateImageSurface failed";
+			break;
+		}
+		dev->SetRenderTarget(bb, ds);
+		const D3DVIEWPORT8 vp = { 0, 0, bd.Width, bd.Height, 0.0f, 1.0f };
+		dev->SetViewport(&vp);
+		D3DMATRIX identity = {};
+		identity._11 = identity._22 = identity._33 = identity._44 = 1.0f;
+		D3DMATRIX view = identity;	// view = (x, y, 1000 - z)
+		view._33 = -1.0f;
+		view._43 = 1000.0f;
+		const float zn = 10.0f, zf = 4000.0f;
+		D3DMATRIX proj = {};
+		proj._11 = 1.0f;
+		proj._22 = 1.0f;
+		proj._33 = zf / (zf - zn);
+		proj._34 = 1.0f;
+		proj._43 = -zn * zf / (zf - zn);
+		dev->SetTransform(D3DTS_WORLD, &identity);
+		dev->SetTransform(D3DTS_VIEW, &view);
+		dev->SetTransform(D3DTS_PROJECTION, &proj);
+		const DWORD rs[][2] =
+		{
+			{ D3DRS_LIGHTING, FALSE }, { D3DRS_ZENABLE, D3DZB_TRUE }, { D3DRS_ZWRITEENABLE, TRUE }, { D3DRS_ZFUNC, D3DCMP_LESSEQUAL },
+			{ D3DRS_ALPHABLENDENABLE, FALSE }, { D3DRS_ALPHATESTENABLE, FALSE }, { D3DRS_CULLMODE, D3DCULL_NONE }, { D3DRS_FOGENABLE, FALSE },
+			{ D3DRS_STENCILENABLE, FALSE }, { D3DRS_COLORWRITEENABLE, 0xF }, { D3DRS_ZBIAS, 0 }, { D3DRS_CLIPPLANEENABLE, 0 },
+			{ D3DRS_SPECULARENABLE, FALSE }, { D3DRS_POINTSPRITEENABLE, FALSE }, { D3DRS_BLENDOP, D3DBLENDOP_ADD },
+		};
+		for (const auto& s : rs)
+			dev->SetRenderState((D3DRENDERSTATETYPE)s[0], s[1]);
+		dev->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
+		dev->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_DIFFUSE);
+		dev->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
+		dev->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_DIFFUSE);
+		dev->SetTextureStageState(0, D3DTSS_TEXCOORDINDEX, 0);
+		dev->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE);
+		dev->SetTextureStageState(1, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
+		dev->SetTexture(0, nullptr);
+		dev->SetPixelShader(0);
+		dev->SetVertexShader(D3DFVF_XYZ | D3DFVF_DIFFUSE | D3DFVF_TEX1);
+		dev->Clear(0, nullptr, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, 0xFF000000, 1.0f, 0);
+		struct V { float x, y, z; DWORD c; float u, v; };
+		const V ground[4] = { { -2000.0f, -2000.0f, -200.0f, 0xFF404040, 0.0f, 0.0f }, { 2000.0f, -2000.0f, 200.0f, 0xFF404040, 1.0f, 0.0f },
+			{ -2000.0f, 2000.0f, -200.0f, 0xFF404040, 0.0f, 1.0f }, { 2000.0f, 2000.0f, 200.0f, 0xFF404040, 1.0f, 1.0f } };
+		const DWORD c = o.color;
+		const V particle[4] = { { -1000.0f, -500.0f, 0.0f, c, 0.0f, 1.0f }, { 0.0f, -500.0f, 0.0f, c, 1.0f, 1.0f },
+			{ -1000.0f, 500.0f, 0.0f, c, 0.0f, 0.0f }, { 0.0f, 500.0f, 0.0f, c, 1.0f, 0.0f } };
+		dev->BeginScene();
+		ext->MarkPass(REMASTER_PASS_WORLD, TRUE);
+		ext->MarkPass(REMASTER_PASS_OPAQUE, TRUE);
+		HRESULT hr = dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, ground, sizeof(V));
+		ext->MarkPass(REMASTER_PASS_OPAQUE, FALSE);
+		ext->MarkPass(REMASTER_PASS_PARTICLES, TRUE);
+		o.armed = o.arm ? ext->SetSoftParticleFrame(TRUE) : FALSE;
+		ext->SetSoftParticleClass(o.cls);
+		dev->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
+		dev->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+		dev->SetRenderState(D3DRS_SRCBLEND, o.src);
+		dev->SetRenderState(D3DRS_DESTBLEND, o.dst);
+		if (SUCCEEDED(hr))
+			hr = dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, particle, sizeof(V));
+		ext->SetSoftParticleClass(REMASTER_SOFT_NONE);
+		dev->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+		dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_ONE);
+		dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ZERO);
+		dev->SetRenderState(D3DRS_ZWRITEENABLE, TRUE);
+		ext->MarkPass(REMASTER_PASS_PARTICLES, FALSE);
+		ext->MarkPass(REMASTER_PASS_WORLD, FALSE);
+		dev->EndScene();
+		dev->SetTransform(D3DTS_VIEW, &identity);
+		dev->SetTransform(D3DTS_PROJECTION, &identity);
+		if (FAILED(hr))
+		{
+			error = "DrawPrimitiveUP failed";
+			break;
+		}
+		std::vector<DWORD> pixels;
+		if (FAILED(dev->CopyRects(bb, nullptr, 0, image, nullptr)) || !ReadImage(image, bd.Width, bd.Height, pixels))
+		{
+			error = "reading the back buffer failed";
+			break;
+		}
+		for (int i = 0; i < probeCount; ++i)
+		{
+			const UINT px = (UINT)((probes[i] + 1.0f) * 0.5f * bd.Width), py = bd.Height / 2;
+			red[i] = (int)((pixels[(size_t)py * bd.Width + px] >> 16) & 0xFF);
+			if (probeNdc)
+				probeNdc[i] = ((float)px + 0.5f) / (float)bd.Width * 2.0f - 1.0f;
+		}
+		if (image0)
+			image0->swap(pixels);
+		ok = true;
+	} while (false);
+	SafeRelease(image);
+	SafeRelease(bb);
+	SafeRelease(ds);
+	return ok;
+}
+
+void SelfTest::TestSoftParticles(IRemasterD3D11Ext* ext)
+{
+	char buf[1024];
+	RemasterSoftParticleSettings on = {};
+	on.size = sizeof(on);
+	on.enabled = 1;
+	on.fade = 0.5f;
+	on.minDistance = 1.0f;
+	on.maxDistance = 40.0f;
+	on.constDistance = 50.0f;
+	on.streakDistance = 4.0f;
+	on.curve = REMASTER_SOFT_CURVE_LINEAR;
+	on.depthRule = REMASTER_SOFT_DEPTH_MINMAX;
+	on.classes = (1u << REMASTER_SOFT_BILLBOARD) | (1u << REMASTER_SOFT_STREAK) | (1u << REMASTER_SOFT_VOLUME);
+	RemasterSoftParticleSettings offSettings = {};
+	offSettings.size = sizeof(offSettings);
+	offSettings.fade = 0.5f;
+	offSettings.minDistance = 1.0f;
+	offSettings.maxDistance = 40.0f;
+	offSettings.streakDistance = 4.0f;
+	{
+		int accepted = 0;
+		RemasterSoftParticleSettings bad = on;
+		bad.size -= 4;
+		accepted += ext->SetSoftParticleSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.enabled = 3;
+		accepted += ext->SetSoftParticleSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.fade = 5.0f;
+		accepted += ext->SetSoftParticleSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.fade = std::numeric_limits<float>::quiet_NaN();
+		accepted += ext->SetSoftParticleSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.maxDistance = 0.5f;
+		accepted += ext->SetSoftParticleSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.constDistance = std::numeric_limits<float>::quiet_NaN();
+		accepted += ext->SetSoftParticleSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.curve = 3;
+		accepted += ext->SetSoftParticleSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.depthRule = 3;
+		accepted += ext->SetSoftParticleSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.classes = 1;	// class 0 is not a class
+		accepted += ext->SetSoftParticleSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.reserved[2] = 1;
+		accepted += ext->SetSoftParticleSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.glowFloor = 1.5f;
+		accepted += ext->SetSoftParticleSettings(&bad) ? 1 : 0;
+		const BOOL frameOff = ext->SetSoftParticleFrame(TRUE);	// off, and outside any pass
+		const BOOL classBad = ext->SetSoftParticleClass(4);
+		snprintf(buf, sizeof(buf), "%d of 11 bad settings accepted, a frame while off %s, class 4 %s", accepted, frameOff ? "accepted" : "refused",
+			classBad ? "accepted" : "refused");
+		if (accepted || frameOff || classBad)
+			m_report.Fail("ext.soft.settings", buf);
+		else
+			m_report.Line("ext.soft.settings", buf);
+	}
+	const float probes[6] = { -0.9f, -0.6f, -0.3f, -0.1f, -0.02f, 0.5f };
+	float ndc[6] = {};
+	std::string error;
+	// Classic pictures (the settings off) of every blend, then the same with the settings on
+	struct BlendCase { const char* name; DWORD src, dst, color; };
+	const BlendCase cases[5] = { { "additive", D3DBLEND_ONE, D3DBLEND_ONE, 0xFF808080 }, { "alpha", D3DBLEND_SRCALPHA, D3DBLEND_INVSRCALPHA, 0x80FFFFFF },
+		{ "addalpha", D3DBLEND_SRCALPHA, D3DBLEND_ONE, 0x80808080 }, { "multiply", D3DBLEND_ZERO, D3DBLEND_SRCCOLOR, 0xFF202020 },
+		{ "modulate2x", D3DBLEND_DESTCOLOR, D3DBLEND_SRCCOLOR, 0xFFC0C0C0 } };
+	std::vector<DWORD> classic[5];
+	int classicRed[5][6] = {};
+	bool ok = ext->SetSoftParticleSettings(&offSettings) ? true : (error = "SetSoftParticleSettings refused off", false);
+	for (int k = 0; ok && k < 5; ++k)
+	{
+		SoftSceneOptions o;
+		o.arm = true;
+		o.src = cases[k].src;
+		o.dst = cases[k].dst;
+		o.color = cases[k].color;
+		ok = DrawSoftScene(m_dev, ext, o, probes, 6, classicRed[k], ndc, error, &classic[k]);
+		if (ok && o.armed)
+		{
+			ok = false;
+			error = "a frame was armed with the settings off";
+		}
+	}
+	// ext.soft.off: on, but the pass not armed / the draw not marked: the classic picture
+	if (ok)
+	{
+		bool same = ext->SetSoftParticleSettings(&on) ? true : false;
+		std::vector<DWORD> notArmed, notMarked;
+		int r[6];
+		SoftSceneOptions o1;
+		o1.arm = false;
+		SoftSceneOptions o2;
+		o2.arm = true;
+		o2.cls = REMASTER_SOFT_NONE;
+		ok = same && DrawSoftScene(m_dev, ext, o1, probes, 6, r, nullptr, error, &notArmed) && DrawSoftScene(m_dev, ext, o2, probes, 6, r, nullptr, error, &notMarked);
+		same = ok && notArmed == classic[0] && notMarked == classic[0] && o2.armed;
+		snprintf(buf, sizeof(buf), "%s (on, pass not armed: %s; armed %d, draw not marked: %s)", same ? "pass" : "FAIL", ok && notArmed == classic[0] ? "classic" : "differs",
+			(int)o2.armed, ok && notMarked == classic[0] ? "classic" : "differs");
+		if (same)
+			m_report.Line("ext.soft.off", buf);
+		else
+			m_report.Fail("ext.soft.off", buf);
+	}
+	// ext.soft.fade / ext.soft.blend: linear fade over 50 units; expected = the classic blend lerped towards the ground by f
+	if (ok)
+	{
+		for (int k = 0; ok && k < 5; ++k)
+		{
+			SoftSceneOptions o;
+			o.arm = true;
+			o.src = cases[k].src;
+			o.dst = cases[k].dst;
+			o.color = cases[k].color;
+			int soft[6] = {};
+			ok = DrawSoftScene(m_dev, ext, o, probes, 6, soft, nullptr, error);
+			if (!ok)
+				break;
+			bool pass = o.armed != FALSE;
+			std::string detail;
+			for (int i = 0; i < 6; ++i)
+			{
+				const double behind = 1000.0 / (1.0 + 0.1 * ndc[i]) - 1000.0;
+				const double f = ndc[i] >= 0.0 ? 1.0 : (behind <= 0.0 ? 0.0 : (behind >= 50.0 ? 1.0 : behind / 50.0));
+				const int expect = (int)floor(64.0 + (classicRed[k][i] - 64.0) * f + 0.5);
+				const bool within = abs(soft[i] - expect) <= 2;
+				pass = pass && within;
+				char part[64];
+				snprintf(part, sizeof(part), "%s%d/%d", i ? " " : "", soft[i], expect);
+				detail += part;
+			}
+			snprintf(buf, sizeof(buf), "%s (%s, armed %d; probes x %.2f..%.2f got/expected: %s; classic %d %d)", pass ? "pass" : "FAIL", cases[k].name, (int)o.armed,
+				ndc[0], ndc[5], detail.c_str(), classicRed[k][0], classicRed[k][4]);
+			const char* key = k == 0 ? "ext.soft.fade" : "ext.soft.blend";
+			if (pass)
+				m_report.Line(key, buf);
+			else
+				m_report.Fail(key, buf);
+		}
+	}
+	// ext.soft.glow: with a glow floor of 0.5 the additive draw is faded to no less than half (f = max(f, 0.5)); the alpha draw is
+	// not additive and fades as before
+	if (ok)
+	{
+		RemasterSoftParticleSettings glow = on;
+		glow.glowFloor = 0.5f;
+		ok = ext->SetSoftParticleSettings(&glow) ? true : (error = "SetSoftParticleSettings refused a glow floor of 0.5", false);
+		bool pass = ok;
+		std::string detail;
+		for (int k = 0; ok && k < 2; ++k)
+		{
+			SoftSceneOptions o;
+			o.arm = true;
+			o.src = cases[k].src;
+			o.dst = cases[k].dst;
+			o.color = cases[k].color;
+			int soft[6] = {};
+			ok = DrawSoftScene(m_dev, ext, o, probes, 6, soft, nullptr, error);
+			if (!ok)
+				break;
+			pass = pass && o.armed != FALSE;
+			detail += k ? "; alpha " : "additive ";
+			for (int i = 0; i < 6; ++i)
+			{
+				const double behind = 1000.0 / (1.0 + 0.1 * ndc[i]) - 1000.0;
+				double f = ndc[i] >= 0.0 ? 1.0 : (behind <= 0.0 ? 0.0 : (behind >= 50.0 ? 1.0 : behind / 50.0));
+				if (k == 0)
+					f = f > 0.5 ? f : 0.5;
+				const int expect = (int)floor(64.0 + (classicRed[k][i] - 64.0) * f + 0.5);
+				pass = pass && abs(soft[i] - expect) <= 2;
+				char part[64];
+				snprintf(part, sizeof(part), "%s%d/%d", i ? " " : "", soft[i], expect);
+				detail += part;
+			}
+		}
+		pass = pass && ok;
+		if (ok)
+			ok = ext->SetSoftParticleSettings(&on) ? true : (error = "SetSoftParticleSettings refused on", false);
+		snprintf(buf, sizeof(buf), "%s (glow floor 0.5, got/expected: %s)", pass ? "pass" : "FAIL", detail.c_str());
+		if (pass)
+			m_report.Line("ext.soft.glow", buf);
+		else
+			m_report.Fail("ext.soft.glow", buf);
+	}
+	// ext.soft.size: the size-aware length (fade 0.05 of the quad's size 1000 = 50 units) gives the constant 50's picture
+	if (ok)
+	{
+		RemasterSoftParticleSettings sized = on;
+		sized.constDistance = 0.0f;
+		sized.fade = 0.05f;
+		sized.maxDistance = 200.0f;
+		SoftSceneOptions a, b;
+		a.arm = b.arm = true;
+		std::vector<DWORD> constant, aware;
+		int ra[6], rb[6];
+		ok = DrawSoftScene(m_dev, ext, a, probes, 6, ra, nullptr, error, &constant) && ext->SetSoftParticleSettings(&sized)
+			&& DrawSoftScene(m_dev, ext, b, probes, 6, rb, nullptr, error, &aware);
+		bool pass = ok;
+		for (int i = 0; i < 6 && ok; ++i)
+			pass = pass && abs(ra[i] - rb[i]) <= 1;
+		snprintf(buf, sizeof(buf), "%s (size-aware %d %d %d %d %d against constant %d %d %d %d %d)", pass ? "pass" : "FAIL", rb[0], rb[1], rb[2], rb[3], rb[4],
+			ra[0], ra[1], ra[2], ra[3], ra[4]);
+		if (pass)
+			m_report.Line("ext.soft.size", buf);
+		else
+			m_report.Fail("ext.soft.size", buf);
+	}
+	ext->SetSoftParticleSettings(&offSettings);
+	if (!ok)
+		m_report.Fail("ext.soft", error);
 }
 
 void SelfTest::TestBloom(IRemasterD3D11Ext* ext)

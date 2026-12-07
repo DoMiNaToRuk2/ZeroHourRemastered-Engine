@@ -92,6 +92,7 @@ static void drawFramerateBar();
 #include "WW3D2/Renderer.h"
 #include "WW3D2/dx8wrapper.h"
 #include "W3DDevice/GameClient/W3DRemasterRenderTools.h"
+#include "W3DDevice/GameClient/W3DRemasterCaptureList.h"
 #if RTS_REMASTER_D3D11
 #include "D3D8on11.h"
 #endif
@@ -2376,6 +2377,8 @@ AGAIN:
 #endif
 				// 0 Hour Remastered testing aid (-remasterCaptureFrames), does nothing without the switch
 				W3DRemaster_CaptureFrameIfRequested();
+				// 0 Hour Remastered testing aid (-remasterCaptureList), does nothing without the switch
+				W3DRemaster_CaptureListRendered();
 
 				// render is all done!
 				WW3D::End_Render();

@@ -143,6 +143,16 @@ class SphereClass;
 class CameraClass;
 typedef bool (*DX8Wrapper_ShadowReachHookType) (const SphereClass& sphere, const CameraClass* camera);
 extern DX8Wrapper_ShadowReachHookType DX8Wrapper_ShadowReachHook;
+/*
+** 0 Hour Remastered (F6, RemasterSoftParticles): the class of the particle draws being made (0 = not a particle; 1 billboard,
+** 2 streak, 3 volume), set by W3DParticleSystemManager::doParticles around its renders and kept per node by the sorting
+** renderer, so the particles drawn later from the sorted list keep theirs. While the game softens particles it sets the hook,
+** which DX8Wrapper::Draw calls before each draw to tell the native renderer the class. Null (the default) = no call; the class
+** is a client render flag only.
+*/
+extern unsigned DX8Wrapper_SoftParticleClass;
+typedef void (*DX8Wrapper_SoftParticleClassHookType) (unsigned cls);
+extern DX8Wrapper_SoftParticleClassHookType DX8Wrapper_SoftParticleClassHook;
 
 const unsigned MAX_TEXTURE_STAGES=8;
 const unsigned MAX_VERTEX_STREAMS=2;

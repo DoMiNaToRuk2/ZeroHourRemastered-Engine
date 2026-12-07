@@ -469,12 +469,16 @@ static void W3DRemaster_ApplyRendererTestAids()
 			view = REMASTER_DEBUG_VIEW_BLOOM_SOURCE;	// F3 chunk 3
 		else if (name.compareNoCase("shadow") == 0)
 			view = REMASTER_DEBUG_VIEW_SHADOW;	// W5/F5 chunk 2
+		else if (name.compareNoCase("softdepth") == 0)
+			view = REMASTER_DEBUG_VIEW_SOFT_DEPTH;	// F6
+		else if (name.compareNoCase("softfade") == 0)
+			view = REMASTER_DEBUG_VIEW_SOFT_FADE;	// F6
 		else if (name.compareNoCase("off") != 0 && name.compareNoCase("none") != 0)
-			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterDebugView '%s' (known: depth, hdr, bloom, bloomsource, shadow); off", name.str());
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterDebugView '%s' (known: depth, hdr, bloom, bloomsource, shadow, softdepth, softfade); off", name.str());
 	}
 	if (view == REMASTER_DEBUG_VIEW_OFF && !sceneDepth)
 		return;
-	const UINT needed = view == REMASTER_DEBUG_VIEW_SHADOW ? 13 : view >= REMASTER_DEBUG_VIEW_BLOOM ? 10 : view == REMASTER_DEBUG_VIEW_HDR ? 3 : 2;
+	const UINT needed = view >= REMASTER_DEBUG_VIEW_SOFT_DEPTH ? 16 : view == REMASTER_DEBUG_VIEW_SHADOW ? 13 : view >= REMASTER_DEBUG_VIEW_BLOOM ? 10 : view == REMASTER_DEBUG_VIEW_HDR ? 3 : 2;
 	if (!s_rendererExt || s_rendererExt->Version() < needed)
 	{
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: %s%s%s needs the native renderer's extension (version %u); off",
@@ -1443,6 +1447,142 @@ static void W3DRemaster_ApplyShadows()
 }
 #endif
 
+#if RTS_REMASTER_D3D11
+// F6 (soft particles, docs\DX11_DESIGN.md section 0.76): RemasterSoftParticles = Off (default) | On / -remasterSoftParticles
+// on|off|resolveonly. The game marks its particle draws (DX8Wrapper_SoftParticleClass, W3DParticleSys.cpp and the sorting
+// renderer) and arms each scene's PARTICLES pass; the native renderer fades them against the scene's depth. The hook that
+// tells the renderer the class is set only while the feature is on, so with it off nothing new runs. The shell map behind the
+// menus stays classic. Needs the extension version 16 (else off, one line).
+static bool s_softOn = false;	///< the renderer accepted the soft particle settings
+static UINT s_softClassSent = 0;	///< the class last given to the renderer
+
+static void W3DRemaster_SoftParticleClassHook(unsigned cls)
+{
+	if (cls != s_softClassSent && s_rendererExt != nullptr)
+	{
+		s_softClassSent = cls;
+		s_rendererExt->SetSoftParticleClass(cls);
+	}
+}
+
+static void W3DRemaster_ApplySoftParticles()
+{
+	s_softOn = false;
+	s_softClassSent = 0;
+	DX8Wrapper_SoftParticleClassHook = nullptr;
+	UINT enabled = TheGlobalData->m_remasterSoftParticles == 1 ? 1u : 0u;
+	const char* source = "RemasterSoftParticles";
+	const AsciiString& name = TheGlobalData->m_remasterSoftParticlesSwitch;
+	if (!name.isEmpty())
+	{
+		source = "-remasterSoftParticles";
+		if (name.compareNoCase("on") == 0 || name.compareNoCase("yes") == 0)
+			enabled = 1;
+		else if (name.compareNoCase("resolveonly") == 0)
+			enabled = 2;
+		else if (name.compareNoCase("off") == 0 || name.compareNoCase("no") == 0)
+			enabled = 0;
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterSoftParticles '%s' (known: on, off, resolveonly); ignored", name.str());
+	}
+	if (!enabled)
+		return;
+	if (!s_rendererExt || s_rendererExt->Version() < 16u)
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterSoftParticles (%s) needs the native renderer's extension (version 16); off", source);
+		return;
+	}
+	Real fade = TheGlobalData->m_remasterSoftParticlesFadeKey;
+	if (!(fade >= 0.05f && fade <= 4.0f))
+		fade = 0.5f;
+	if (!TheGlobalData->m_remasterSoftParticlesFade.isEmpty() && !W3DRemaster_ParseReal(TheGlobalData->m_remasterSoftParticlesFade, 0.05f, 4.0f, false, fade))
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterSoftParticlesFade '%s' is out of range (0.05..4); ignored", TheGlobalData->m_remasterSoftParticlesFade.str());
+	bool streaks = TheGlobalData->m_remasterSoftParticlesStreaksKey != 0;
+	const AsciiString& streakName = TheGlobalData->m_remasterSoftParticlesStreaks;
+	if (!streakName.isEmpty())
+	{
+		if (streakName.compareNoCase("on") == 0 || streakName.compareNoCase("yes") == 0)
+			streaks = true;
+		else if (streakName.compareNoCase("off") == 0 || streakName.compareNoCase("no") == 0)
+			streaks = false;
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterSoftParticlesStreaks '%s' (known: on, off); ignored", streakName.str());
+	}
+	RemasterSoftParticleSettings settings = {};
+	settings.size = sizeof(settings);
+	settings.enabled = enabled;
+	settings.fade = (float)fade;
+	settings.minDistance = 1.0f;
+	settings.maxDistance = 40.0f;
+	settings.streakDistance = 4.0f;
+	settings.curve = REMASTER_SOFT_CURVE_SMOOTH;
+	settings.depthRule = REMASTER_SOFT_DEPTH_MINMAX;
+	settings.classes = (1u << REMASTER_SOFT_BILLBOARD) | (1u << REMASTER_SOFT_VOLUME) | (streaks ? (1u << REMASTER_SOFT_STREAK) : 0u);
+	settings.glowFloor = 0.5f;	// F6 tuning (user's choice): additive glows keep at least half their strength (a light on a building wall)
+	// Testing aids
+	const AsciiString& distance = TheGlobalData->m_remasterSoftParticlesDistance;
+	if (!distance.isEmpty())
+	{
+		Real d = 0.0f;
+		if (W3DRemaster_ParseReal(distance, 0.1f, 400.0f, false, d))
+			settings.constDistance = (float)d;
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterSoftParticlesDistance '%s' is out of range (0.1..400); ignored", distance.str());
+	}
+	const AsciiString& range = TheGlobalData->m_remasterSoftParticlesRange;
+	if (!range.isEmpty())
+	{
+		float r[2] = { 0.0f, 0.0f };
+		if (sscanf(range.str(), "%f,%f", &r[0], &r[1]) == 2 && r[0] >= 0.1f && r[0] <= 100.0f && r[1] >= r[0] && r[1] <= 400.0f)
+		{
+			settings.minDistance = r[0];
+			settings.maxDistance = r[1];
+		}
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterSoftParticlesRange '%s' is not min,max in range (0.1..100, min..400); ignored", range.str());
+	}
+	const AsciiString& curve = TheGlobalData->m_remasterSoftParticlesCurve;
+	if (!curve.isEmpty())
+	{
+		if (curve.compareNoCase("linear") == 0)
+			settings.curve = REMASTER_SOFT_CURVE_LINEAR;
+		else if (curve.compareNoCase("smooth") == 0)
+			settings.curve = REMASTER_SOFT_CURVE_SMOOTH;
+		else if (curve.compareNoCase("contrast") == 0)
+			settings.curve = REMASTER_SOFT_CURVE_CONTRAST;
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterSoftParticlesCurve '%s' (known: linear, smooth, contrast); ignored", curve.str());
+	}
+	const AsciiString& depth = TheGlobalData->m_remasterSoftParticlesDepth;
+	if (!depth.isEmpty())
+	{
+		if (depth.compareNoCase("minmax") == 0)
+			settings.depthRule = REMASTER_SOFT_DEPTH_MINMAX;
+		else if (depth.compareNoCase("closest") == 0)
+			settings.depthRule = REMASTER_SOFT_DEPTH_CLOSEST;
+		else if (depth.compareNoCase("farthest") == 0)
+			settings.depthRule = REMASTER_SOFT_DEPTH_FARTHEST;
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterSoftParticlesDepth '%s' (known: minmax, closest, farthest); ignored", depth.str());
+	}
+	if (!s_rendererExt->SetSoftParticleSettings(&settings))
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: the soft particle settings were refused; off");
+		return;
+	}
+	s_softOn = true;
+	s_rendererExt->SetSoftParticleClass(0);
+	DX8Wrapper_SoftParticleClassHook = W3DRemaster_SoftParticleClassHook;
+	static const char* const curves[3] = { "linear", "smooth", "contrast" };
+	static const char* const rules[3] = { "min/max", "closest (testing aid)", "farthest (testing aid)" };
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: soft particles (%s)%s: fade %g of each particle's size (%g..%g units)%s, streaks %s, curve %s, MSAA depth %s, glows at least %g; "
+		"ground-aligned and alpha-tested particles, snow and heat haze stay classic; the shell map behind the menus stays classic", source,
+		enabled == 2 ? " resolveonly (testing aid: nothing is softened)" : "", (double)fade, (double)settings.minDistance, (double)settings.maxDistance,
+		settings.constDistance > 0.0f ? " (constant length, testing aid)" : "", streaks ? "soften" : "classic", curves[settings.curve], rules[settings.depthRule],
+		(double)settings.glowFloor);
+}
+#endif
+
 /// W5/F5 chunk 5 gates: the Options menu's 3D Shadows box (m_useShadowVolumes, read only: game logic reads it too) still turns the
 /// shadows off; Generals Online's short quality reduction while the frame rate is low (GameLODManager) does not, since the shadow
 /// map costs little and the shadows would blink off and on in a battle.
@@ -1625,6 +1765,10 @@ static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
 		s_shadowFrameArmed = false;
 		s_shadowCasterMode = 0;
 		s_shadowBatchMode = 0;
+		s_softOn = false;	// F6
+		s_softClassSent = 0;
+		DX8Wrapper_SoftParticleClassHook = nullptr;
+		DX8Wrapper_SoftParticleClass = 0;
 		s_rendererExt = nullptr;
 		return;
 	}
@@ -1643,6 +1787,7 @@ static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
 	W3DRemaster_ApplyCpuSets();
 	W3DRemaster_ApplyPostAA();
 	W3DRemaster_ApplyShadows();	// W5/F5 chunk 2
+	W3DRemaster_ApplySoftParticles();	// F6
 	if (s_renderScaleOn || s_f3On)
 		DX8Wrapper_WorldSceneDoneHook = W3DRemaster_WorldSceneDone;	// W4 / F3: the scaled or tone-mapped world ends where the view's 3D scene is complete
 #else
@@ -1662,6 +1807,8 @@ static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterTonemap / RemasterBloom need the native renderer's extension (version 10); off");
 	if (created && (TheGlobalData->m_remasterShadows != 0 || TheGlobalData->m_remasterShadowsSwitch.compareNoCase("on") == 0))
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterShadows needs the native renderer's extension (version 14); off");
+	if (created && (TheGlobalData->m_remasterSoftParticles != 0 || TheGlobalData->m_remasterSoftParticlesSwitch.compareNoCase("on") == 0))
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterSoftParticles needs the native renderer's extension (version 16); off");
 #endif
 }
 
@@ -1674,7 +1821,12 @@ void W3DRemaster_MarkPass(W3DRemasterPass pass, bool begin)
 {
 #if RTS_REMASTER_D3D11
 	if (s_rendererExt)
+	{
 		s_rendererExt->MarkPass((RemasterPass)pass, begin ? TRUE : FALSE);
+		// F6: each scene's PARTICLES pass is armed for the soft particles (not behind the menus: the shell map stays classic)
+		if (s_softOn && begin && pass == W3DREMASTER_PASS_PARTICLES && !(TheShell != nullptr && TheShell->isShellActive()))
+			s_rendererExt->SetSoftParticleFrame(TRUE);
+	}
 #else
 	(void)pass;
 	(void)begin;
@@ -1687,5 +1839,47 @@ bool W3DRemaster_HasRendererExtension()
 	return s_rendererExt != nullptr;
 #else
 	return false;
+#endif
+}
+
+// -remasterCaptureList (W3DRemasterCaptureList.cpp): the PNG writer of the captures above, and the debug view switched while the
+// game runs (the same values W3DRemaster_ApplyRendererTestAids sets at the device's creation). Testing aids; never called
+// without the switch.
+bool W3DRemaster_SaveBackBufferPNG(const char* pathname)
+{
+	return SaveBackBufferPNG(pathname) != FALSE;
+}
+
+int W3DRemaster_SetDebugViewByName(const char* name)
+{
+#if RTS_REMASTER_D3D11
+	UINT view = REMASTER_DEBUG_VIEW_OFF;
+	if (name != nullptr && *name != '\0' && stricmp(name, "off") != 0 && stricmp(name, "none") != 0)
+	{
+		if (stricmp(name, "depth") == 0)
+			view = REMASTER_DEBUG_VIEW_DEPTH;
+		else if (stricmp(name, "hdr") == 0)
+			view = REMASTER_DEBUG_VIEW_HDR;
+		else if (stricmp(name, "bloom") == 0)
+			view = REMASTER_DEBUG_VIEW_BLOOM;
+		else if (stricmp(name, "bloomsource") == 0)
+			view = REMASTER_DEBUG_VIEW_BLOOM_SOURCE;
+		else if (stricmp(name, "shadow") == 0)
+			view = REMASTER_DEBUG_VIEW_SHADOW;
+		else if (stricmp(name, "softdepth") == 0)
+			view = REMASTER_DEBUG_VIEW_SOFT_DEPTH;	// F6
+		else if (stricmp(name, "softfade") == 0)
+			view = REMASTER_DEBUG_VIEW_SOFT_FADE;	// F6
+		else
+			return 0;
+	}
+	const UINT needed = view >= REMASTER_DEBUG_VIEW_SOFT_DEPTH ? 16 : view == REMASTER_DEBUG_VIEW_SHADOW ? 13 : view >= REMASTER_DEBUG_VIEW_BLOOM ? 10 : view == REMASTER_DEBUG_VIEW_HDR ? 3 : 2;
+	if (!s_rendererExt || s_rendererExt->Version() < needed)
+		return -1;
+	s_rendererExt->SetDebugView(view);
+	return 1;
+#else
+	(void)name;
+	return -1;
 #endif
 }

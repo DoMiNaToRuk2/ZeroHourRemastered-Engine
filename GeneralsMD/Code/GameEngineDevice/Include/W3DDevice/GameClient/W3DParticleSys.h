@@ -67,4 +67,5 @@ private:
 	ParticleSystemInfo::ParticleShaderType m_batchShaderType;
 	Bool m_readyToRender;											///< if true, it is OK to render
 	Bool m_batchBillboard;
+	Bool m_batchSoftClassic;										///< 0 Hour Remastered (F6): the batch's systems stay classic with soft particles (construction effects)
 };

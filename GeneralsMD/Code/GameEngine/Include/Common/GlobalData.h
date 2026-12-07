@@ -710,6 +710,18 @@ public:
 	AsciiString m_remasterShadowTerrain;	///< -remasterShadowTerrain <on|off>: overrides RemasterShadowTerrain
 	AsciiString m_remasterShadowOffscreen;	///< -remasterShadowOffscreen <on|off>: testing aid (W5/F5), objects just off screen cast into the view (default on)
 	Int m_remasterPauseSelect;	///< -remasterPauseSelect <n>: testing aid (W5/F5 chunk 5), at the -remasterPauseAtFrame pause select up to n units on screen (0 = none)
+	AsciiString m_remasterCaptureList;	///< -remasterCaptureList <file>: testing aid, after the replay or map has loaded, pause at each listed logic frame and capture every view listed for it into a PNG, one launch for many views (W3DRemasterCaptureList.cpp; default empty = off)
+	// F6 (soft particles; after the last remaster member, G56)
+	Int m_remasterSoftParticles;	///< Options.ini RemasterSoftParticles = Off (default) / On (0 / 1): the native renderer fades particles where they meet the terrain and models, the 3D world only (F6; needs the native renderer's extension version 16)
+	AsciiString m_remasterSoftParticlesSwitch;	///< -remasterSoftParticles <on|off|resolveonly>: overrides RemasterSoftParticles (resolveonly is a testing aid: the depth is made, nothing is softened)
+	Real m_remasterSoftParticlesFadeKey;	///< Options.ini RemasterSoftParticlesFade = 0.05..4 (default 0.5): the fade length as a fraction of each particle's size
+	AsciiString m_remasterSoftParticlesFade;	///< -remasterSoftParticlesFade <0.05..4>: overrides RemasterSoftParticlesFade
+	Int m_remasterSoftParticlesStreaksKey;	///< Options.ini RemasterSoftParticlesStreaks = Off / On (default, 1): trails soften too
+	AsciiString m_remasterSoftParticlesStreaks;	///< -remasterSoftParticlesStreaks <on|off>: overrides RemasterSoftParticlesStreaks
+	AsciiString m_remasterSoftParticlesDistance;	///< -remasterSoftParticlesDistance <units>: testing aid (F6), one constant fade length for every particle (empty = size-aware)
+	AsciiString m_remasterSoftParticlesCurve;	///< -remasterSoftParticlesCurve <linear|smooth|contrast>: testing aid (F6), the fade's shape (empty = smooth)
+	AsciiString m_remasterSoftParticlesDepth;	///< -remasterSoftParticlesDepth <minmax|closest|farthest>: testing aid (F6), the MSAA depth rule (empty = minmax)
+	AsciiString m_remasterSoftParticlesRange;	///< -remasterSoftParticlesRange <min,max>: testing aid (F6), the shortest and longest fade lengths in world units (empty = 1,40)
 
 	// the trailing '\' is included!
   const AsciiString &getPath_UserData() const { return m_userDataDir; }
