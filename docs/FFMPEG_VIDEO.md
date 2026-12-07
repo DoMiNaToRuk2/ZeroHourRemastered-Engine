@@ -17,14 +17,16 @@ section 4. Movie inventory: `docs/x64-audits/bik_inventory.csv`.
   until the count is reached.
 - All 70 movies in the game folder (the 41 Zero Hour uses and 29 base-Generals ones) were measured on copies: all Bink 1,
   one picture format, two sound formats. FFmpeg decodes every one of them to its last frame with no error. A test
-  program runs the real player code with the game's call patterns; so far it has been run on a few small movies only
-  (section 4). The run over all 70 has not finished yet.
+  program runs the real player code with the game's call patterns: the full run over all 70 passes with no failure
+  (2026-12-07, section 4).
+- The 32-bit build with FFmpeg switched on is built (`toolsuild-ffmpeg-variant.bat`, MSVC 14.52, deps 14.51, no
+  warnings in the video files). Its FFmpeg DLLs are delay-loaded: without them it still starts and uses Bink.
 - FFmpeg is used only as LGPL DLLs. The build refuses a GPL/nonfree or static FFmpeg, and the game itself refuses to use
   an FFmpeg whose DLLs say they are not LGPL.
 - Movie sound plays through XAudio2 (part of Windows), next to the game's sound, the way Bink played it next to Miles. The
   OpenAL Soft manager (chunk 3) can take it over with one call.
-- Still to do with the game running (section 6): watch and listen to the movies, compare pictures with Bink captures (the
-  colour range question), check sync, volume slider and alt-tab, and the CRC check.
+- Only game A/B tests are left (section 6, eight short items): watch and listen to the movies, compare pictures with
+  Bink captures (the colour range question), sound level and sync, volume slider and alt-tab, and one autotest.
 
 ## 1. What the game needs from a video player, and how FFmpeg now gives it
 
@@ -36,7 +38,7 @@ section 4. Movie inventory: `docs/x64-audits/bik_inventory.csv`.
 | Shell / challenge window videos `WindowVideoManager.cpp:230-245` (portraits, `VSSmall`), in-game movies `InGameUI.cpp:1901-1920` | After the last frame `frameNext` wraps to 0; `frameIndex() == 0` means "finished once" (stop, pause on last frame, or loop) | BinkNextFrame wraps | no wrap: "play once" never stops, loops never loop | wrap to 0 and the decoder rewinds (Bink demuxer seek to the first frame; reopen from memory if a seek fails) |
 | Frame pacing: every caller asks `isFrameReady()` | Frame n due n frame times after the start | BinkWait | integer ms (`1000/fps`, 33 instead of 33.33), wall clock `system_clock` that can jump | `steady_clock`, exact fraction `n x den / num` (EA_LOGO runs at 143856/4795 fps); if the caller stalls more than 1 s, timing restarts at the current frame instead of racing |
 | Decode / render split | `frameDecompress` decodes, `frameRender(buffer)` copies into the locked buffer at `xPos, yPos` | BinkDoFrame, BinkCopyToBuffer | decode inside `frameNext`; buffer position ignored; picture scaled to the buffer size | `frameDecompress` decodes the current frame (also done by `frameRender` if a caller skips it); copy at `xPos, yPos`, clipped to the texture, never scaled |
-| Buffer formats (`W3DDisplay.cpp:3198-3239`) | X8R8G8B8, R8G8B8, R5G6B5, X1R5G5B5 | BINKSURFACE32/24/565/555 | 24-bit path red/blue swapped (`RGB24`) | BGRA (X written as 255), BGR24, RGB565LE, RGB555LE; BT.601 coefficients set explicitly |
+| Buffer formats (`W3DDisplay.cpp:3198-3239`) | X8R8G8B8, R8G8B8, R5G6B5, X1R5G5B5 | BINKSURFACE32/24/565/555 | 24-bit path red/blue swapped (`RGB24`) | BGRA (X written as 255), BGR24; 16-bit: the same BGRA picture packed to R5G6B5 / X1R5G5B5; BT.601 coefficients set explicitly |
 | Movie sound | Plays with the movie; never through the Miles mixer; silent when the audio manager has no movie handle (sound off, no device, provider lost) | BinkSoundUseDirectSound on Miles' DirectSound object | never delivered (audio frames were filtered out by a width test, audio code behind an undefined `RTS_USE_OPENAL`) | decoded (Bink audio DCT), converted to float, played through XAudio2, one voice per movie stream; the same `getHandleForBink` / `releaseHandleForBink` calls as Bink so Miles still reserves its movie voice (one 2D sample) exactly as before |
 | Movie volume (`setVolume` from the speech slider, `MilesAudioManager.cpp:2419-2422`) | `calculateMovieAudioVolume`: `(32768 x (int(speech x 0.8 x 100) + 1)) / 100`, applied at open and live to every open stream | BinkSetVolume | empty `setVolume` | same formula, gain = value / 32768, at open and live |
 | Late sound | Sound stays with the picture | Bink's sound clock | none | when the sound output has run dry (the game stalled), sound that is already late is dropped so it lines up with the picture again |
@@ -108,24 +110,29 @@ All `.bik` files in `GameData` (none are inside `.big` archives) were copied to 
 
 ### Test program on the real code (no game)
 
-A harness compiles the branch's `FFmpegFile.cpp`, `FFmpegVideoPlayer.cpp` and `FFmpegMovieAudio.cpp` unchanged against
-small stand-ins for the engine headers, and drives them with the game's own call patterns on the copies (scratchpad
-`phase9\PAR\video\harness`, results in `results.txt` there):
+`tools/ffmpeg-video-harness` compiles the branch's `FFmpegFile.cpp`, `FFmpegVideoPlayer.cpp` and `FFmpegMovieAudio.cpp`
+unchanged against small stand-ins for the engine headers, links the LGPL FFmpeg DLLs delay-loaded exactly as the game
+does, and drives the player with the game's own call patterns on copies of the movies (it never reads GameData).
+`build.bat <ffmpeg triplet dir> <out dir>`, then `runall.ps1 -Root <copies> -Exe <out>\harness.exe -OutFile <file>
+-NoDllDir <empty dir>`. Latest full run (2026-12-07, code at this commit): 114 result lines, **0 FAIL**, saved as
+`docs/x64-audits/ffmpeg_harness_results.txt`.
 
-- Player choice: no setting gives Bink, `RemasterVideo = FFmpeg` gives FFmpeg, `Bink` gives Bink; the libraries report LGPL.
-- Volume: the Bink formula gives 0.41 at 0.5 and 0.01 at 0, the same as Bink; with sound off no audio output is opened.
-- Picture formats: 24-bit matches 32-bit exactly with full alpha; 16-bit (565/555) has the right channel order, up to 5 levels off at colour edges.
-- Colours: `MD_China01_0` frame 769 matches the ffmpeg command-line reference.
-- XAudio2 sound output: 1 s of silence drains in 1.03 s.
-- The full run over all 70 movies (load, loop, goto, pacing, a 1.5 s stall) was still running when this was committed;
-  its output goes to `results.txt` in the harness folder. Any `FAIL` line there needs a look before the game tests.
-- Review (2026-12-06): the full run never wrote `results.txt`. The reviewer ran the harness on the small movies only
-  (`VS_small`, `Comp_AirGen_000`, `Comp_AirGen_inv_000`, `Comp_LaserGen_inv_000`, `EA_LOGO`) while the other workflow
-  had a speed test running: load, loop and goto all correct (EA_LOGO: 96 frames, 153600 samples at 48 kHz = 3.20 s,
-  both loop passes identical, goto reaches the last frame with its sound dropped). Note: the harness's `goto` mode
-  expects 2 audio flushes, so it prints `FAIL` for every silent movie (the portraits, `VS_small`, probably
-  `GC_Background`) even though the picture and frame index are right. Read those lines by `last_matches` and `index`,
-  or fix the check (flushes == 2 only when the movie has sound) before the full run.
+| Check | Result |
+|---|---|
+| Player choice | no key: Bink; `RemasterVideo = ffmpeg` (any case, spaces trimmed): FFmpeg; `Bink`: Bink; libraries report LGPL |
+| Missing DLLs | the same exe copied alone into an empty folder: the key gives Bink, `librariesAreLGPL` = false, no crash |
+| Load/score screen loop (all 70) | stops at `frameCount() - 1` after exactly `frameCount() - 1` steps, frame order 0, 1, 2, ..., every lock unlocked |
+| Loop / wrap (25 small movies + `MD_GLA04_0`) | wraps to 0 after the last frame; the second pass gives identical pictures and identical sound sample counts |
+| Goto (6, silent and with sound) | `frameGoto(frameCount())` shows exactly the last decoded frame, index `count - 1`, no sound during the catch-up; flushes 2 with sound, 0 without |
+| Buffer formats | BGR24 = BGRA exactly, alpha 255; R5G6B5 / X1R5G5B5 now packed from the same 32-bit picture: 0 levels off (was up to 5) |
+| Pacing (normal priority, 1 ms timer, as the game) | EA_LOGO 95 steps in 3.134 s (3.166 s at 30.0013 fps less one step), VS_small 2.301 s, 15 fps portrait 0.736 s, 30 fps portrait 0.369 s |
+| 1.5 s stall | GC_Background 7.408 s = 5.97 s of frames + the 1.5 s stall: the clock restarts instead of racing |
+| Volume | Bink's formula: gain 0.41 at slider 0.5, 0.01 at 0 |
+| Sound off | no movie handle: no output opened, no samples |
+| XAudio2 | 1 s of sound drains in 1.03 s |
+
+Timing runs need normal priority: at Idle on a busy PC the same movies took up to three times as long (starved process,
+not a player fault); `runall.ps1` runs only those few seconds at normal priority.
 
 ## 5. For chunk 3 (OpenAL Soft)
 
@@ -175,3 +182,21 @@ shipped `0HourRemastered.exe` does not load these DLLs.
 Not needed on this PC (kept for reference): the 16-bit video buffer path (only used when `didMemPass()` fails or on a
 GeForce2, `W3DDisplay.cpp:3235`; the harness checks its channel order), the min-spec `frameGoto` path (harness `goto`),
 in-game script movies (same stream calls as the window videos), x64 (the `x64` track's own tests).
+
+## 7. Merge notes (for the game track)
+
+- Branch state: rebased onto `remaster` f0f3ea4d3 on 2026-12-07 (it was on top of `x64` before). It carries only the
+  media work: no frozen file (`check-frozen` passes on the worktree), not the `wwmath.h` change, no x64 preset or
+  triplet. The old line is kept as branch `media-video-prep-x64base`. x64 needs from here only the FFmpeg files; its
+  `x64-windows-static-md` triplet must link `ffmpeg` dynamically and its preset must set `RTS_BUILD_OPTION_FFMPEG`.
+- The shipped build stays FFmpeg-off and compiles none of this code. One side effect of `vcpkg.json`: FFmpeg became the
+  manifest feature `ffmpeg`, so the next configure of the shipped build removes the (never linked) static FFmpeg from
+  its vcpkg installed folder. The exe is unaffected.
+- `toolsuild-go.bat` builds only the shipped line. To build the FFmpeg variant use this branch's
+  `toolsuild-ffmpeg-variant.bat`; it reads the root `tools	riplets-windows-static-md.cmake` and needs no root
+  change. If the variant is ever built through `build-go.bat`, copy `triplets-windows-static-md-ffmpeg.cmake` into
+  the root `tools	riplets` first.
+- Root repo, at merge: the `THIRD_PARTY.md` entry for FFmpeg (draft in section 3) and, when the variant ships, the five
+  DLLs and `FFmpeg-LICENSE.txt` next to the exe.
+- With `media-audio`: see section 2 (the OpenAL shim's MP3 decoder must check `FFmpegVideoPlayer::librariesAreLGPL()`
+  before calling FFmpeg, because the DLLs are delay-loaded).
