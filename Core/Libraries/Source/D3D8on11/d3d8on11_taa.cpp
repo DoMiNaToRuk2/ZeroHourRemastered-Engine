@@ -55,6 +55,7 @@
 #include "taa_velocity_vs.h"
 #include "taa_velocity_ps.h"
 #include "taa_velocity_skin_vs.h"
+#include "taa_velocity_trees_vs.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -182,10 +183,12 @@ struct VelocityConstants
 	float prevWvp[16];
 	float motionScale[4];
 	INT skin[4];	///< vs_velocity_skin (chunk 3b)
+	float prevSway[11][4];	///< vs_velocity_trees (chunk 3c)
 };
 
 const char* const s_taaClipNames[REMASTER_TAA_CLIP_COUNT] = { "variance", "off (testing aid)" };
 const char* const s_taaHistoryNames[REMASTER_TAA_HISTORY_COUNT] = { "Catmull-Rom", "bilinear (testing aid)" };
+const unsigned long long kTaaTreesVsoHash = 0xED7AAC208626763Full;	///< Trees.vso (d3d8on11_legacy.cpp; d3d8on11_shadow.cpp kTreesVsoHash)
 
 } // namespace
 
@@ -737,6 +740,8 @@ void NativeDevice8::ReleaseTaa()
 	SafeRelease(m_taaVelocityPS);
 	SafeRelease(m_taaVelocityCB);
 	SafeRelease(m_taaVelocityDS);
+	SafeRelease(m_taaVelocityTreesVS);	// chunk 3c
+	m_taaSwayFrame[0] = m_taaSwayFrame[1] = 0;
 	ReleaseTaaArena();	// chunk 3b
 	m_taaVelocityFailed = false;
 	m_taaVelocityUsed = false;
@@ -848,6 +853,14 @@ void NativeDevice8::TaaObjectAfterDraw(D3DPRIMITIVETYPE type, bool indexed, UINT
 	// Only OPAQUE draws of an armed frame before TAA (TERRAIN draws are the terrain: camera motion)
 	const int top = m_passDepth > 0 ? m_passStack[m_passDepth - 1] : -1;
 	if (!m_taaJitterActive || top != (int)REMASTER_PASS_OPAQUE)
+		return;
+	if (m_drawLegacyVS)
+	{
+		if (m_drawLegacyVS->entry && m_drawLegacyVS->entry->hash == kTaaTreesVsoHash)
+			TaaTreeAfterDraw(type, indexed, count, start, baseVertex);	// chunk 3c
+		return;
+	}
+	if (!m_taaObjectSet)
 		return;
 	const RemasterTaaObject& o = m_taaObject;
 	const bool skin = o.kind == (UINT)REMASTER_TAA_OBJECT_SKIN;
@@ -1043,6 +1056,85 @@ void NativeDevice8::ReleaseTaaArena()
 	m_taaArenaFrame = 0;
 }
 
+// Chunk 3c: a tree draw (Trees.vso) while the sway table differs from the previous frame's is drawn again with the previous
+// frame's table into the velocity target (the trees' own sway; their camera motion is the same matrix as the reprojection's).
+void NativeDevice8::TaaTreeAfterDraw(D3DPRIMITIVETYPE type, bool indexed, UINT count, UINT start, INT baseVertex)
+{
+	if (m_taaSwayFrame[0] != m_taaFrames)
+	{
+		memcpy(m_taaSway[1], m_taaSway[0], sizeof(m_taaSway[0]));
+		m_taaSwayFrame[1] = m_taaSwayFrame[0];
+		memcpy(m_taaSway[0], &m_vsConstants[8][0], sizeof(m_taaSway[0]));
+		m_taaSwayFrame[0] = m_taaFrames;
+	}
+	if (!m_taaHistoryValid || m_taaSwayFrame[1] + 1 != m_taaFrames || memcmp(m_taaSway[0], m_taaSway[1], sizeof(m_taaSway[0])) == 0)
+		return;	// no previous table, or the trees did not sway: the camera's reprojection is exact
+	if (memcmp(m_taaSway[0], &m_vsConstants[8][0], sizeof(m_taaSway[0])) != 0)
+	{
+		++m_taaRedrawSkipped;	// another table in the same frame (not expected): left to the camera
+		return;
+	}
+	const DWORD* rs = m_renderStates;
+	const DWORD zfunc = rs[D3DRS_ZFUNC];
+	if ((type != D3DPT_TRIANGLELIST && type != D3DPT_TRIANGLESTRIP) || !rs[D3DRS_ZENABLE] || !rs[D3DRS_ZWRITEENABLE]
+		|| (zfunc != D3DCMP_LESS && zfunc != D3DCMP_LESSEQUAL && zfunc != D3DCMP_EQUAL) || m_renderTarget != m_backBuffer
+		|| m_targetDepthResource != (ID3D11Resource*)m_sceneDepth || !m_sceneDepth || m_targetScaled || !m_targetDSV)
+	{
+		++m_taaRedrawSkipped;
+		return;
+	}
+	if (!TaaEnsureVelocity())
+		return;
+	if (!m_taaVelocityTreesVS && FAILED(m_device->CreateVertexShader(g_taa_velocity_trees_vs, sizeof(g_taa_velocity_trees_vs), nullptr, &m_taaVelocityTreesVS)))
+	{
+		LogOnce("taa.trees.create", "TAA: the trees' velocity shader could not be created; trees follow the camera only");
+		m_taaVelocityTreesVS = nullptr;
+		return;
+	}
+	// Trees.vso's c4..c7 hold this frame's world x view x projection (transposed); the previous frame's camera is TAA's own
+	double w[16], pw[16];
+	ToDouble(Transform(D3DTS_WORLD), w);
+	Mul(w, m_taaPrevViewProj, pw);
+	D3D11_MAPPED_SUBRESOURCE mapped;
+	if (FAILED(m_context->Map(m_taaVelocityCB, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
+		return;
+	VelocityConstants* c = static_cast<VelocityConstants*>(mapped.pData);
+	for (int i = 0; i < 16; ++i)
+		c->prevWvp[i] = (float)pw[i];
+	c->motionScale[0] = 0.5f * (float)(m_viewport.Width ? m_viewport.Width : 1);
+	c->motionScale[1] = -0.5f * (float)(m_viewport.Height ? m_viewport.Height : 1);
+	c->motionScale[2] = c->motionScale[3] = 0.0f;
+	memset(c->skin, 0, sizeof(c->skin));
+	memcpy(c->prevSway, m_taaSway[1], sizeof(c->prevSway));
+	m_context->Unmap(m_taaVelocityCB, 0);
+	if (!m_taaVelocityUsed)
+	{
+		const UINT zero[4] = {};
+		m_context->ClearRenderTargetView(m_taaVelocityRTV, (const float*)zero);
+		m_taaVelocityUsed = true;
+	}
+	m_context->OMSetRenderTargets(1, &m_taaVelocityRTV, m_targetDSV);
+	m_context->OMSetDepthStencilState(m_taaVelocityDS, 0);
+	m_context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFF);
+	m_context->VSSetShader(m_taaVelocityTreesVS, nullptr, 0);
+	m_context->VSSetConstantBuffers(4, 1, &m_taaVelocityCB);
+	if (m_bound.gs)
+		m_context->GSSetShader(nullptr, nullptr, 0);
+	m_context->PSSetShader(m_taaVelocityPS, nullptr, 0);
+	if (indexed)
+		m_context->DrawIndexed(count, start, baseVertex);
+	else
+		m_context->Draw(count, start);
+	m_context->OMSetRenderTargets(1, &m_targetRTV, m_targetDSV);
+	m_context->OMSetDepthStencilState(m_bound.depth, m_bound.stencilRef);
+	m_context->OMSetBlendState(m_bound.blend, nullptr, m_bound.sampleMask);
+	m_context->VSSetShader(m_bound.vs, nullptr, 0);
+	if (m_bound.gs)
+		m_context->GSSetShader(m_bound.gs, nullptr, 0);
+	m_context->PSSetShader(m_bound.ps, nullptr, 0);
+	++m_taaTreeRedraws;
+}
+
 void NativeDevice8::LogTaaSummary()
 {
 	if (!m_taaSettings.enabled && !m_taaFrames && !m_taaRefused)
@@ -1050,9 +1142,9 @@ void NativeDevice8::LogTaaSummary()
 	char buf[768];
 	snprintf(buf, sizeof(buf), "%llu armed frames (%llu refused), %llu TAA passes, %llu skipped, %llu history resets, %llu cuts from the game, %llu camera jumps, "
 		"%llu still frames, %llu jittered draws; %llu mesh calls, %llu moving draws redrawn (%llu of them skins), %llu not (state or no copy), %llu skin draws, "
-		"skin arena peak %.2f MB (%llu overflows), mesh table peak %llu",
+		"skin arena peak %.2f MB (%llu overflows), %llu swaying tree draws redrawn, mesh table peak %llu",
 		m_taaFrames, m_taaRefused, m_taaRuns, m_taaSkipped, m_taaResets, m_taaCuts, m_taaAutoCuts, m_taaStillFrames, m_taaJitteredDraws, m_taaObjectCalls, m_taaRedraws,
-		m_taaSkinRedraws, m_taaRedrawSkipped, m_taaSkinDraws, (double)m_taaArenaPeak / (1024.0 * 1024.0), m_taaArenaOverflows, m_taaObjectsPeak);
+		m_taaSkinRedraws, m_taaRedrawSkipped, m_taaSkinDraws, (double)m_taaArenaPeak / (1024.0 * 1024.0), m_taaArenaOverflows, m_taaTreeRedraws, m_taaObjectsPeak);
 	Log("D3D8on11: TAA: %s", buf);
 	TraceNote("device", "taa", buf);
 }

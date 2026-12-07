@@ -135,6 +135,7 @@ cbuffer VelocityConstants : register(b4)
 	float4 g_motionScale;	// x: viewport width / 2, y: -viewport height / 2
 	int4 g_skin;	// vs_velocity_skin: x: the previous frame's first float of this skin in the arena, y: floats per vertex,
 	            	// z: this draw's base vertex - the skin's first vertex, w: the skin's vertex count
+	float4 g_prevSway[11];	// vs_velocity_trees: the previous frame's sway table (Trees.vso's c8..c18)
 };
 
 Buffer<float> g_arena : register(t9);	// vs_velocity_skin: the previous frame's skin positions (whole vertices, R32_FLOAT view)
@@ -179,6 +180,37 @@ VelocityOutput vs_velocity_skin(VelocityInput input, uint vid : SV_VertexID)
 		prev = float4(g_arena.Load(at), g_arena.Load(at + 1), g_arena.Load(at + 2), 1.0);
 	}
 	o.previous = mul(prev, g_prevWvp);
+	return o;
+}
+
+// Trees (Trees.vso, shaders\legacy.hlsl vs_trees; the same constant buffers and the same expression for this frame's position):
+// the previous position sways with the previous frame's table.
+cbuffer LegacyVSConstantsV : register(b1)
+{
+	float4 vc[96];
+};
+
+struct TreeVelocityInput
+{
+	float4 v0 : V0;	// position
+	float4 v1 : V1;	// x: sway type (index into c8..), y: colour scale, z: z of the base of the tree
+};
+
+VelocityOutput vs_velocity_trees(TreeVelocityInput input)
+{
+	VelocityOutput o;
+	float4 r2 = input.v1.wwzw;
+	r2 = input.v0 - r2;
+	const int a0 = (int)floor(input.v1.x + 0.5);
+	const float4 r0 = vc[clamp(a0 + 8, 0, 95)];
+	const float4 r1 = r2.zzzw * r0 + input.v0;
+	float4 pos = float4(dot(r1, vc[4]), dot(r1, vc[5]), dot(r1, vc[6]), dot(r1, vc[7]));
+	o.current = pos;
+	pos.xy += g_pixelOffset.xy * pos.w;
+	o.position = pos;
+	const float4 r0p = g_prevSway[clamp(a0, 0, 10)];
+	const float4 r1p = r2.zzzw * r0p + input.v0;
+	o.previous = mul(float4(r1p.xyz, 1.0), g_prevWvp);
 	return o;
 }
 

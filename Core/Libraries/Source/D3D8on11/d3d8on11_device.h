@@ -1290,12 +1290,18 @@ private:
 	UINT m_taaArenaUsed = 0;	///< floats used in this frame's arena
 	unsigned long long m_taaArenaFrame = 0;	///< the armed frame m_taaArenaUsed counts for
 	unsigned long long m_taaSkinRedraws = 0, m_taaArenaOverflows = 0, m_taaArenaPeak = 0;	///< summary
+	// F9 chunk 3c: trees (Trees.vso): this frame's and the previous frame's sway table (c8..c18)
+	ID3D11VertexShader* m_taaVelocityTreesVS = nullptr;
+	float m_taaSway[2][11][4] = {};	///< [0] this frame's (the first tree draw's), [1] the previous frame's
+	unsigned long long m_taaSwayFrame[2] = {};
+	unsigned long long m_taaTreeRedraws = 0;	///< summary
 	bool TaaEnsureVelocity();	///< false (logged once) when the velocity objects cannot be created
 	void TaaObjectAfterDraw(D3DPRIMITIVETYPE type, bool indexed, UINT count, UINT start, INT baseVertex);	///< the moving mesh's redraw into the velocity target
 	static const UINT kTaaArenaFloats = 2u * 1024u * 1024u;	///< 8 MB per frame
 	void TaaSkinCopy(TaaObjectEntry& e, bool indexed, INT baseVertex);	///< chunk 3b: a skin's vertices into this frame's arena
 	bool TaaEnsureArena();	///< false (logged once) when the arena cannot be created
 	void ReleaseTaaArena();
+	void TaaTreeAfterDraw(D3DPRIMITIVETYPE type, bool indexed, UINT count, UINT start, INT baseVertex);	///< chunk 3c: a swaying tree's redraw
 };
 
 } // namespace d3d8on11
