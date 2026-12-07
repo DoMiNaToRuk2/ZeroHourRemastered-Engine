@@ -22,6 +22,7 @@
 
 #include "W3DDevice/GameClient/W3DRemasterCaptureList.h"
 
+#include "Common/FramePacer.h"
 #include "Common/GlobalData.h"
 #include "GameClient/View.h"
 #include "GameLogic/GameLogic.h"
@@ -32,6 +33,7 @@
 #include "W3DDevice/GameClient/W3DScene.h"
 #include "W3DDevice/GameClient/W3DView.h"
 #include "WW3D2/hlod.h"
+#include "WW3D2/ww3d.h"
 #include "GameNetwork/GeneralsOnline/NGMP_include.h"	// NetworkLog, the release log
 
 #include <stdarg.h>
@@ -78,6 +80,7 @@ UnsignedInt s_release = 1;
 bool s_restoreCamera = true;
 bool s_restoreTerrain = true;
 bool s_restoreAnims = true;
+bool s_restoreClock = true;
 UnsignedInt s_draws = 0;
 bool s_viewSaved = false;
 UnsignedInt s_saved = 0;
@@ -89,6 +92,17 @@ W3DView::RemasterCameraSnapshot s_camera;
 HeightMapRenderObjClass::RemasterTerrainWindow s_terrain;
 Real s_cameraAdjustSpeed = 0.0f;
 bool s_debugChanged = false;	///< the renderer's debug view is not the launch's now
+
+// The clock state at the pause, put back just before the game resumes (see Resume)
+struct ClockSnapshot
+{
+	bool valid;
+	unsigned int sync, previous;
+	float fractional, step;
+	Int swayCount;
+	Real sway[16];
+};
+ClockSnapshot s_clock = {};
 
 struct AnimEntry
 {
@@ -248,6 +262,8 @@ bool LoadList()
 				s_restoreTerrain = value;
 			else if (known && _stricmp(words[1].c_str(), "anims") == 0)
 				s_restoreAnims = value;
+			else if (known && _stricmp(words[1].c_str(), "clock") == 0)
+				s_restoreClock = value;
 			else
 			{
 				NetworkLog(ELogVerbosity::LOG_RELEASE, "Capture list: line %d: bad restore line", lineNumber);
@@ -301,8 +317,9 @@ bool LoadList()
 	}
 	// views of one frame share one pause; the order of the list is kept within a frame
 	std::stable_sort(s_views.begin(), s_views.end(), [](const CaptureView& a, const CaptureView& b) { return a.frame < b.frame; });
-	Log("list '%s': %u views, settle %u, release %u, restore camera %s terrain %s anims %s", file, (unsigned)s_views.size(), s_settle,
-		s_release, s_restoreCamera ? "on" : "off", s_restoreTerrain ? "on" : "off", s_restoreAnims ? "on" : "off");
+	Log("list '%s': %u views, settle %u, release %u, restore camera %s terrain %s anims %s clock %s", file, (unsigned)s_views.size(),
+		s_settle, s_release, s_restoreCamera ? "on" : "off", s_restoreTerrain ? "on" : "off", s_restoreAnims ? "on" : "off",
+		s_restoreClock ? "on" : "off");
 	NetworkLog(ELogVerbosity::LOG_RELEASE, "Capture list: %u views from '%s' (testing aid)", (unsigned)s_views.size(), file);
 	return true;
 }
@@ -463,6 +480,35 @@ void ApplyView(size_t index, bool firstOfPause)
 	s_viewSaved = false;
 }
 
+/// The clock at the pause: the W3D library time and the trees' sway phase (read only).
+void SaveClock()
+{
+	s_clock.valid = true;
+	WW3D::Remaster_Get_Time(s_clock.sync, s_clock.previous, s_clock.fractional, s_clock.step);
+	s_clock.swayCount = TheTerrainRenderObject != nullptr ? TheTerrainRenderObject->remasterGetTreeSway(s_clock.sway, 16) : 0;
+}
+
+/// Resumes the game for a later frame. In a launch that never paused, the update after logic frame N steps the drawables
+/// (sway, client update modules) a full step and its draw steps the W3D time and the trees' sway once. Here that draw
+/// happened as the first paused draw (the frame pacer still counted the game as running), while the drawables were frozen.
+/// The pacer would also count the first update after the resume as halted (it learns the pause state only in the next
+/// logic query), so the drawables' step there would be zero. So: the W3D time and the sway are put back as they were at the
+/// pause, and the pacer is told at once that the game runs; the first update after the resume then is the update after
+/// frame N of a launch that never paused (drawables, W3D time and sway one step each).
+void Resume()
+{
+	if (s_restoreClock && s_clock.valid)
+	{
+		WW3D::Remaster_Set_Time(s_clock.sync, s_clock.previous, s_clock.fractional, s_clock.step);
+		if (TheTerrainRenderObject != nullptr && s_clock.swayCount > 0)
+			TheTerrainRenderObject->remasterSetTreeSway(s_clock.sway, s_clock.swayCount);
+	}
+	s_clock.valid = false;
+	TheGameLogic->setGamePaused(FALSE);
+	if (s_restoreClock)
+		TheFramePacer->setGameHalted(FALSE);
+}
+
 /// Before the game resumes for a later frame: everything back as it was at the pause.
 void Release()
 {
@@ -569,6 +615,8 @@ void W3DRemaster_CaptureListUpdate()
 		s_cameraAdjustSpeed = TheGlobalData->m_cameraAdjustSpeed;
 		if (s_groupEnd < s_views.size() && s_restoreAnims)
 			SaveAnims();
+		if (s_groupEnd < s_views.size())
+			SaveClock();
 		ApplyView(s_index, true);
 		s_phase = PHASE_SETTLE;
 		break;
@@ -586,7 +634,7 @@ void W3DRemaster_CaptureListUpdate()
 			Release();
 			if (s_release == 0)
 			{
-				TheGameLogic->setGamePaused(FALSE);
+				Resume();
 				s_phase = PHASE_WAIT;
 			}
 			else
@@ -604,7 +652,7 @@ void W3DRemaster_CaptureListUpdate()
 	case PHASE_RELEASE:
 		if (s_draws >= s_release)
 		{
-			TheGameLogic->setGamePaused(FALSE);
+			Resume();
 			s_phase = PHASE_WAIT;
 		}
 		break;

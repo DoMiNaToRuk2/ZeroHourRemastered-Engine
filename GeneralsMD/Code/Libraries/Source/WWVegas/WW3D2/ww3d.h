@@ -198,6 +198,14 @@ public:
 	// Returns the render frame count.
 	static unsigned int		Get_Frame_Count() { return FrameCount; }
 
+	// 0 Hour Remastered testing aid (-remasterCaptureList): the library time (sync time, previous sync time, fractional sync
+	// time, logic frame step), saved when the capture list pauses and put back before the game resumes. Never called without
+	// the switch.
+	static void						Remaster_Get_Time(unsigned int& sync, unsigned int& previous, float& fractional, float& step)
+	{ sync = SyncTime; previous = PreviousSyncTime; fractional = FractionalSyncMs; step = LogicFrameTimeMs; }
+	static void						Remaster_Set_Time(unsigned int sync, unsigned int previous, float fractional, float step)
+	{ SyncTime = sync; PreviousSyncTime = previous; FractionalSyncMs = fractional; LogicFrameTimeMs = step; }
+
 	static unsigned int		Get_Last_Frame_Poly_Count();
 	static unsigned int		Get_Last_Frame_Vertex_Count();
 

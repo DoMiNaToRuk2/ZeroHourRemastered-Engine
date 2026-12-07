@@ -1471,6 +1471,21 @@ void W3DTreeBuffer::pushAsideTree(DrawableID id, const Coord3D* pusherPos,
 	}
 }
 
+// 0 Hour Remastered testing aid (-remasterCaptureList, W3DRemasterCaptureList.cpp): read and put back the sway phase.
+Int W3DTreeBuffer::remasterGetSway(Real* offsets, Int maxCount) const
+{
+	Int count = 0;
+	for (; count < MAX_SWAY_TYPES && count < maxCount; ++count)
+		offsets[count] = m_curSwayOffset[count];
+	return count;
+}
+
+void W3DTreeBuffer::remasterSetSway(const Real* offsets, Int count)
+{
+	for (Int i = 0; i < MAX_SWAY_TYPES && i < count; ++i)
+		m_curSwayOffset[i] = offsets[i];
+}
+
 DECLARE_PERF_TIMER(Tree_Render)
 
 //=============================================================================

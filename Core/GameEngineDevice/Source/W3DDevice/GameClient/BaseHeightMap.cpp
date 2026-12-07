@@ -2170,6 +2170,18 @@ void BaseHeightMapRenderObjClass::unitMoved( Object *unit )
 	}
 }
 
+// 0 Hour Remastered testing aid (-remasterCaptureList, W3DRemasterCaptureList.cpp): the tree buffer's sway phase.
+Int BaseHeightMapRenderObjClass::remasterGetTreeSway(Real* offsets, Int maxCount) const
+{
+	return m_treeBuffer ? m_treeBuffer->remasterGetSway(offsets, maxCount) : 0;
+}
+
+void BaseHeightMapRenderObjClass::remasterSetTreeSway(const Real* offsets, Int count)
+{
+	if (m_treeBuffer)
+		m_treeBuffer->remasterSetSway(offsets, count);
+}
+
 //=============================================================================
 // BaseHeightMapRenderObjClass::removeTreesAndPropsForConstruction
 //=============================================================================
