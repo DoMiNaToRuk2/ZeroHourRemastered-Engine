@@ -607,6 +607,9 @@ void NativeDevice8::WaterBind(UINT kind)
 		c[69] = m_shadowShade[1];
 		c[70] = m_shadowShade[2];
 	}
+	// chunk 3b: g_wSpare.x, the water debug view (1 depth, 2 reflection, 3 foam; 0 = the picture)
+	c[72] = m_debugView >= REMASTER_DEBUG_VIEW_WATER_DEPTH && m_debugView <= REMASTER_DEBUG_VIEW_WATER_FOAM
+		? (float)(m_debugView - REMASTER_DEBUG_VIEW_WATER_DEPTH + 1) : 0.0f;
 	// g_wMode: the classic blend of this draw
 	UINT mode = 0;
 	const DWORD src = rs[D3DRS_SRCBLEND], dst = rs[D3DRS_DESTBLEND];

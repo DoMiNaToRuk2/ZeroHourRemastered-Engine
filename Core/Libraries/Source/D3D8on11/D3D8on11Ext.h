@@ -165,6 +165,12 @@ enum RemasterDebugView
 	                                   	///< only in frames with a soft particle draw
 	REMASTER_DEBUG_VIEW_SOFT_FADE = 7,	///< F6 (version 16): soft particle draws output their fade instead of their colour (red where faded
 	                                  	///< away, green where at full strength), in their own blend
+	// 8, 9: F4 (AO, AO_RAW) and 10, 11: F7 (NORMALS, NM_COVERAGE) on their own branches; refused on this one.
+	REMASTER_DEBUG_VIEW_WATER_DEPTH = 12,	///< F8 chunk 3b (version 19): armed water draws output the depth under the surface in grey (white = 40
+	                                     	///< units or more), red where an object is under the water (the visibility clamp), cyan in the soft edge
+	REMASTER_DEBUG_VIEW_WATER_REFLECT = 13,	///< F8 chunk 3b: armed water draws output the screen reflection times its confidence; where it found
+	                                       	///< nothing, dark magenta (the sky would be used)
+	REMASTER_DEBUG_VIEW_WATER_FOAM = 14,	///< F8 chunk 3b: armed water draws output the foam (white) inside its band (dark blue)
 	REMASTER_DEBUG_VIEW_COUNT
 };
 

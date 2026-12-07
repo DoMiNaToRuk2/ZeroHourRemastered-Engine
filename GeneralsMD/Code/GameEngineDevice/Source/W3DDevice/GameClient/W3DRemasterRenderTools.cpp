@@ -477,12 +477,18 @@ static void W3DRemaster_ApplyRendererTestAids()
 			view = REMASTER_DEBUG_VIEW_SOFT_DEPTH;	// F6
 		else if (name.compareNoCase("softfade") == 0)
 			view = REMASTER_DEBUG_VIEW_SOFT_FADE;	// F6
+		else if (name.compareNoCase("waterdepth") == 0)
+			view = REMASTER_DEBUG_VIEW_WATER_DEPTH;	// F8 chunk 3b
+		else if (name.compareNoCase("waterreflect") == 0)
+			view = REMASTER_DEBUG_VIEW_WATER_REFLECT;
+		else if (name.compareNoCase("waterfoam") == 0)
+			view = REMASTER_DEBUG_VIEW_WATER_FOAM;
 		else if (name.compareNoCase("off") != 0 && name.compareNoCase("none") != 0)
-			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterDebugView '%s' (known: depth, hdr, bloom, bloomsource, shadow, softdepth, softfade); off", name.str());
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterDebugView '%s' (known: depth, hdr, bloom, bloomsource, shadow, softdepth, softfade, waterdepth, waterreflect, waterfoam); off", name.str());
 	}
 	if (view == REMASTER_DEBUG_VIEW_OFF && !sceneDepth)
 		return;
-	const UINT needed = view >= REMASTER_DEBUG_VIEW_SOFT_DEPTH ? 16 : view == REMASTER_DEBUG_VIEW_SHADOW ? 13 : view >= REMASTER_DEBUG_VIEW_BLOOM ? 10 : view == REMASTER_DEBUG_VIEW_HDR ? 3 : 2;
+	const UINT needed = view >= REMASTER_DEBUG_VIEW_WATER_DEPTH ? 19 : view >= REMASTER_DEBUG_VIEW_SOFT_DEPTH ? 16 : view == REMASTER_DEBUG_VIEW_SHADOW ? 13 : view >= REMASTER_DEBUG_VIEW_BLOOM ? 10 : view == REMASTER_DEBUG_VIEW_HDR ? 3 : 2;
 	if (!s_rendererExt || s_rendererExt->Version() < needed)
 	{
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: %s%s%s needs the native renderer's extension (version %u); off",
@@ -1594,16 +1600,19 @@ static void W3DRemaster_ApplySoftParticles()
 // sky reflection and a sun glint. The hook is set only while the feature is on, so with it off nothing new runs. The shell map
 // behind the menus stays classic. Needs the extension version 19 (else off, one line).
 static bool s_waterOn = false;	///< the renderer accepted the water settings
+static bool s_waterFixedTime = false;	///< chunk 3b: -remasterWaterTime (testing aid)
+static float s_waterFixedClock = 0.0f;	///< the water clock it gives (the renderer's seconds / 16)
 
 static void W3DRemaster_WaterDrawHook(unsigned kind, float clock, unsigned long shade)
 {
 	if (s_rendererExt != nullptr)
-		s_rendererExt->SetWaterDraw(kind, clock, (DWORD)shade);
+		s_rendererExt->SetWaterDraw(kind, s_waterFixedTime ? s_waterFixedClock : clock, (DWORD)shade);
 }
 
 static void W3DRemaster_ApplyWater()
 {
 	s_waterOn = false;
+	s_waterFixedTime = false;
 	DX8Wrapper_WaterDrawHook = nullptr;
 	DX8Wrapper_WaterArmed = false;
 	UINT enabled = TheGlobalData->m_remasterWater == 1 ? 1u : 0u;
@@ -1720,6 +1729,19 @@ static void W3DRemaster_ApplyWater()
 	}
 	s_waterOn = true;
 	DX8Wrapper_WaterDrawHook = W3DRemaster_WaterDrawHook;
+	// chunk 3b: -remasterWaterTime <seconds> fixes the new water's own phase (boards; the classic texture still follows the game)
+	if (!TheGlobalData->m_remasterWaterTime.isEmpty())
+	{
+		Real seconds = 0.0f;
+		if (W3DRemaster_ParseReal(TheGlobalData->m_remasterWaterTime, 0.0f, 4096.0f, false, seconds))
+		{
+			s_waterFixedTime = true;
+			s_waterFixedClock = (float)seconds / 16.0f;
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: the new water's phase is fixed at %g s (-remasterWaterTime, testing aid)", (double)seconds);
+		}
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterWaterTime '%s' is out of range (0..4096); ignored", TheGlobalData->m_remasterWaterTime.str());
+	}
 	NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: water (%s): clarity %g, waves %g, reflection %g (%s), foam %g, quality %s, parts 0x%X; the "
 		"water grid, water tracks and the shell map behind the menus stay classic", source, (double)clarity, (double)waves, (double)reflection,
 		reflectionMode == REMASTER_WATER_REFLECTION_SKY ? "sky" : (reflectionMode == REMASTER_WATER_REFLECTION_PLANAR ? "planar = screen" : "screen"),
@@ -2104,10 +2126,16 @@ int W3DRemaster_SetDebugViewByName(const char* name)
 			view = REMASTER_DEBUG_VIEW_SOFT_DEPTH;	// F6
 		else if (stricmp(name, "softfade") == 0)
 			view = REMASTER_DEBUG_VIEW_SOFT_FADE;	// F6
+		else if (stricmp(name, "waterdepth") == 0)
+			view = REMASTER_DEBUG_VIEW_WATER_DEPTH;	// F8 chunk 3b
+		else if (stricmp(name, "waterreflect") == 0)
+			view = REMASTER_DEBUG_VIEW_WATER_REFLECT;
+		else if (stricmp(name, "waterfoam") == 0)
+			view = REMASTER_DEBUG_VIEW_WATER_FOAM;
 		else
 			return 0;
 	}
-	const UINT needed = view >= REMASTER_DEBUG_VIEW_SOFT_DEPTH ? 16 : view == REMASTER_DEBUG_VIEW_SHADOW ? 13 : view >= REMASTER_DEBUG_VIEW_BLOOM ? 10 : view == REMASTER_DEBUG_VIEW_HDR ? 3 : 2;
+	const UINT needed = view >= REMASTER_DEBUG_VIEW_WATER_DEPTH ? 19 : view >= REMASTER_DEBUG_VIEW_SOFT_DEPTH ? 16 : view == REMASTER_DEBUG_VIEW_SHADOW ? 13 : view >= REMASTER_DEBUG_VIEW_BLOOM ? 10 : view == REMASTER_DEBUG_VIEW_HDR ? 3 : 2;
 	if (!s_rendererExt || s_rendererExt->Version() < needed)
 		return -1;
 	s_rendererExt->SetDebugView(view);

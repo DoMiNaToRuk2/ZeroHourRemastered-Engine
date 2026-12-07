@@ -737,6 +737,7 @@ public:
 	Int m_remasterWaterReflectionModeKey;	///< F8 chunk 3: Options.ini RemasterWaterReflection = Off | Screen (default) | Planar (= Screen): 0, 1, 2
 	AsciiString m_remasterWaterReflectionMode;	///< -remasterWaterReflection <off|screen|planar>: overrides RemasterWaterReflection
 	Int m_remasterWaterQualityKey;	///< F8 chunk 3: Options.ini RemasterWaterQuality = Medium | High (default): 0, 1
+	AsciiString m_remasterWaterTime;	///< F8 chunk 3b: -remasterWaterTime <seconds>: testing aid, the new water's ripples, foam and lapping at a fixed phase (boards)
 	AsciiString m_remasterWaterQuality;	///< -remasterWaterQuality <medium|high>: overrides RemasterWaterQuality
 
 	// the trailing '\' is included!

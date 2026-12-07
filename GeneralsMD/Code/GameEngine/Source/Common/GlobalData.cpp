@@ -1099,6 +1099,7 @@ GlobalData::GlobalData()
 	m_remasterWaterReflectionMode.clear();
 	m_remasterWaterQualityKey = 1;
 	m_remasterWaterQuality.clear();
+	m_remasterWaterTime.clear();	// F8 chunk 3b
 	m_remasterWorldTarget.clear();
 	m_remasterWorldResolve.clear();
 	m_remasterExposure = 1.0f;

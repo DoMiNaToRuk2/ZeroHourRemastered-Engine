@@ -772,6 +772,8 @@ private:
 	void TestShadows(IRemasterD3D11Ext* ext);	///< W5/F5 chunk 2: SetShadowSettings / SetShadowFrame (ext.shadow.* lines)
 	void TestShadowsChunk4(IRemasterD3D11Ext* ext, const RemasterShadowSettings& on);	///< W5/F5 chunk 4: darkness, length, terrain, caster modes
 	void TestWater(IRemasterD3D11Ext* ext);	///< F8: SetWaterSettings / SetWaterFrame / SetWaterDraw (ext.water.settings)
+	/// F8 chunk 3b: ext.water.off / ui / depth / shroud / objects (the game's water pixel shader over a sloped ground)
+	void TestWaterDraws(IRemasterD3D11Ext* ext, const RemasterWaterSettings& on, const RemasterWaterSettings& offSettings, const RemasterWaterFrame& frame);
 	void TestSoftParticles(IRemasterD3D11Ext* ext);	///< F6: SetSoftParticleSettings / SetSoftParticleFrame / SetSoftParticleClass (ext.soft.* lines)
 
 	IDirect3DDevice8* m_dev;
@@ -4735,6 +4737,379 @@ void SelfTest::TestWater(IRemasterD3D11Ext* ext)
 		m_report.Fail("ext.water.settings", buf);
 	else
 		m_report.Line("ext.water.settings", buf);
+	TestWaterDraws(ext, on, offSettings, frame);
+}
+
+// F8 chunk 3b: the water drawing scene. The camera looks down the z axis from z = 1000 (view = (x, y, 1000 - z)), as in
+// DrawSoftScene. The ground slopes up along x (z = 0.1 x), so the water quad at z = 0 (x -1000..1000, y -500..500, the game's
+// standing-water pixel shader DFFC98B0 with its four stages) lies over ground on the screen's left half (up to 100 units deep at
+// the left edge) and is hidden by the ground on the right half; the shoreline is the middle column.
+struct WaterSceneOptions
+{
+	bool arm = true;	///< SetWaterFrame at TERRAIN's begin
+	UINT kind = REMASTER_WATER_DRAW_TRAPEZOID;	///< SetWaterDraw for the water quad
+	UINT where = 0;	///< the water quad is drawn in 0: WATER, 1: OPAQUE, 2: after WORLD's end (where the UI is)
+	DWORD ground = 0xFF808080;
+	DWORD water = 0xFF2060A0;	///< the water's vertex colour (alpha: the classic opacity)
+	DWORD shroud = 0xFFFFFFFF;	///< stage 3's texture (the shroud)
+	DWORD sparkles = 0xFF000000;	///< stage 1's and 2's texture (the sparkles)
+	bool object = false;	///< a red quad under the water at z -50 (x -900..-600, y -200..200), drawn in OPAQUE
+	BOOL armed = FALSE;	///< out
+};
+
+static bool DrawWaterScene(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, DWORD waterPS, const RemasterWaterFrame& frame, WaterSceneOptions& o,
+	std::vector<DWORD>& out, UINT& width, UINT& height, std::string& error)
+{
+	IDirect3DSurface8* bb = nullptr;
+	IDirect3DSurface8* ds = nullptr;
+	IDirect3DSurface8* image = nullptr;
+	IDirect3DTexture8* tex[3] = {};
+	bool ok = false;
+	do
+	{
+		if (FAILED(dev->GetBackBuffer(0, D3DBACKBUFFER_TYPE_MONO, &bb)) || FAILED(dev->GetDepthStencilSurface(&ds)) || !ds)
+		{
+			error = "no back buffer or automatic depth buffer";
+			break;
+		}
+		D3DSURFACE_DESC bd;
+		bb->GetDesc(&bd);
+		if (FAILED(dev->CreateImageSurface(bd.Width, bd.Height, bd.Format, &image)))
+		{
+			error = "CreateImageSurface failed";
+			break;
+		}
+		const DWORD colours[3] = { 0xFFFFFFFF, o.sparkles, o.shroud };
+		bool made = true;
+		for (int i = 0; i < 3 && made; ++i)
+		{
+			D3DLOCKED_RECT lr;
+			made = SUCCEEDED(dev->CreateTexture(1, 1, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &tex[i])) && tex[i] && SUCCEEDED(tex[i]->LockRect(0, &lr, nullptr, 0));
+			if (made)
+			{
+				*(DWORD*)lr.pBits = colours[i];
+				tex[i]->UnlockRect(0);
+			}
+		}
+		if (!made)
+		{
+			error = "the water scene's textures could not be made";
+			break;
+		}
+		dev->SetRenderTarget(bb, ds);
+		const D3DVIEWPORT8 vp = { 0, 0, bd.Width, bd.Height, 0.0f, 1.0f };
+		dev->SetViewport(&vp);
+		D3DMATRIX identity = {};
+		identity._11 = identity._22 = identity._33 = identity._44 = 1.0f;
+		D3DMATRIX view = identity;	// view = (x, y, 1000 - z)
+		view._33 = -1.0f;
+		view._43 = 1000.0f;
+		const float zn = 10.0f, zf = 4000.0f;
+		D3DMATRIX proj = {};
+		proj._11 = 1.0f;
+		proj._22 = 1.0f;
+		proj._33 = zf / (zf - zn);
+		proj._34 = 1.0f;
+		proj._43 = -zn * zf / (zf - zn);
+		dev->SetTransform(D3DTS_WORLD, &identity);
+		dev->SetTransform(D3DTS_VIEW, &view);
+		dev->SetTransform(D3DTS_PROJECTION, &proj);
+		const DWORD rs[][2] =
+		{
+			{ D3DRS_LIGHTING, FALSE }, { D3DRS_ZENABLE, D3DZB_TRUE }, { D3DRS_ZWRITEENABLE, TRUE }, { D3DRS_ZFUNC, D3DCMP_LESSEQUAL },
+			{ D3DRS_ALPHABLENDENABLE, FALSE }, { D3DRS_ALPHATESTENABLE, FALSE }, { D3DRS_CULLMODE, D3DCULL_NONE }, { D3DRS_FOGENABLE, FALSE },
+			{ D3DRS_STENCILENABLE, FALSE }, { D3DRS_COLORWRITEENABLE, 0xF }, { D3DRS_ZBIAS, 0 }, { D3DRS_CLIPPLANEENABLE, 0 },
+			{ D3DRS_SPECULARENABLE, FALSE }, { D3DRS_POINTSPRITEENABLE, FALSE }, { D3DRS_BLENDOP, D3DBLENDOP_ADD },
+			{ D3DRS_SRCBLEND, D3DBLEND_ONE }, { D3DRS_DESTBLEND, D3DBLEND_ZERO },
+		};
+		for (const auto& s : rs)
+			dev->SetRenderState((D3DRENDERSTATETYPE)s[0], s[1]);
+		dev->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
+		dev->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_DIFFUSE);
+		dev->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
+		dev->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_DIFFUSE);
+		for (DWORD s = 0; s < 4; ++s)
+			dev->SetTextureStageState(s, D3DTSS_TEXCOORDINDEX, 0);
+		dev->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE);
+		dev->SetTextureStageState(1, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
+		dev->SetTexture(0, nullptr);
+		dev->SetPixelShader(0);
+		dev->SetVertexShader(D3DFVF_XYZ | D3DFVF_DIFFUSE | D3DFVF_TEX1);
+		dev->Clear(0, nullptr, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, 0xFF000000, 1.0f, 0);
+		struct V { float x, y, z; DWORD c; float u, v; };
+		const DWORD g = o.ground;
+		const V ground[4] = { { -2000.0f, -2000.0f, -200.0f, g, 0.0f, 0.0f }, { 2000.0f, -2000.0f, 200.0f, g, 1.0f, 0.0f },
+			{ -2000.0f, 2000.0f, -200.0f, g, 0.0f, 1.0f }, { 2000.0f, 2000.0f, 200.0f, g, 1.0f, 1.0f } };
+		const DWORD r = 0xFFFF0000;
+		const V object[4] = { { -900.0f, -200.0f, -50.0f, r, 0.0f, 0.0f }, { -600.0f, -200.0f, -50.0f, r, 1.0f, 0.0f },
+			{ -900.0f, 200.0f, -50.0f, r, 0.0f, 1.0f }, { -600.0f, 200.0f, -50.0f, r, 1.0f, 1.0f } };
+		const DWORD w = o.water;
+		const V water[4] = { { -1000.0f, -500.0f, 0.0f, w, 0.0f, 0.0f }, { 1000.0f, -500.0f, 0.0f, w, 1.0f, 0.0f },
+			{ -1000.0f, 500.0f, 0.0f, w, 0.0f, 1.0f }, { 1000.0f, 500.0f, 0.0f, w, 1.0f, 1.0f } };
+		HRESULT hr = S_OK;
+		auto drawWater = [&]()
+		{
+			ext->SetWaterDraw(o.kind, 0.25f, o.water);
+			dev->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
+			dev->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+			dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
+			dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+			dev->SetTexture(0, tex[0]);
+			dev->SetTexture(1, tex[1]);
+			dev->SetTexture(2, tex[1]);
+			dev->SetTexture(3, tex[2]);
+			dev->SetPixelShader(waterPS);
+			if (SUCCEEDED(hr))
+				hr = dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, water, sizeof(V));
+			dev->SetPixelShader(0);
+			for (DWORD s = 0; s < 4; ++s)
+				dev->SetTexture(s, nullptr);
+			dev->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+			dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_ONE);
+			dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ZERO);
+			dev->SetRenderState(D3DRS_ZWRITEENABLE, TRUE);
+			ext->SetWaterDraw(REMASTER_WATER_DRAW_NONE, 0.0f, 0);
+		};
+		dev->BeginScene();
+		ext->MarkPass(REMASTER_PASS_WORLD, TRUE);
+		ext->MarkPass(REMASTER_PASS_TERRAIN, TRUE);
+		o.armed = o.arm ? ext->SetWaterFrame(&frame) : FALSE;
+		hr = dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, ground, sizeof(V));
+		ext->MarkPass(REMASTER_PASS_TERRAIN, FALSE);
+		ext->MarkPass(REMASTER_PASS_OPAQUE, TRUE);
+		if (o.object && SUCCEEDED(hr))
+			hr = dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, object, sizeof(V));
+		if (o.where == 1)
+			drawWater();
+		ext->MarkPass(REMASTER_PASS_OPAQUE, FALSE);
+		if (o.where == 0)
+		{
+			ext->MarkPass(REMASTER_PASS_WATER, TRUE);
+			drawWater();
+			ext->MarkPass(REMASTER_PASS_WATER, FALSE);
+		}
+		ext->MarkPass(REMASTER_PASS_WORLD, FALSE);
+		if (o.where == 2)
+			drawWater();
+		dev->EndScene();
+		dev->SetTransform(D3DTS_VIEW, &identity);
+		dev->SetTransform(D3DTS_PROJECTION, &identity);
+		if (FAILED(hr))
+		{
+			error = "DrawPrimitiveUP failed";
+			break;
+		}
+		if (FAILED(dev->CopyRects(bb, nullptr, 0, image, nullptr)) || !ReadImage(image, bd.Width, bd.Height, out))
+		{
+			error = "reading the back buffer failed";
+			break;
+		}
+		width = bd.Width;
+		height = bd.Height;
+		ok = true;
+	} while (false);
+	for (IDirect3DTexture8*& t : tex)
+		SafeRelease(t);
+	SafeRelease(image);
+	SafeRelease(bb);
+	SafeRelease(ds);
+	return ok;
+}
+
+static int Channel(DWORD c, int i)
+{
+	return (int)((c >> (16 - 8 * i)) & 0xFF);	// 0 red, 1 green, 2 blue
+}
+
+// F8 chunk 3b: the drawing lines (docs\plans\F8-water.md section 6): ext.water.off, ext.water.ui, ext.water.depth,
+// ext.water.shroud and ext.water.objects.
+void SelfTest::TestWaterDraws(IRemasterD3D11Ext* ext, const RemasterWaterSettings& on, const RemasterWaterSettings& offSettings, const RemasterWaterFrame& frame)
+{
+	char buf[1024];
+	std::string error;
+	const DWORD ps = SelfTestCreateGameWaterPS(m_dev, false);
+	if (!ps)
+	{
+		m_report.Fail("ext.water.draw", "the game's standing-water pixel shader (DFFC98B0) could not be assembled or created");
+		return;
+	}
+	UINT w = 0, h = 0;
+	// The classic pictures (the settings off) with the water drawn in WATER, in OPAQUE and after WORLD
+	std::vector<DWORD> classic[3];
+	bool ok = ext->SetWaterSettings(&offSettings) ? true : (error = "SetWaterSettings refused off", false);
+	for (UINT where = 0; ok && where < 3; ++where)
+	{
+		WaterSceneOptions o;
+		o.where = where;
+		ok = DrawWaterScene(m_dev, ext, ps, frame, o, classic[where], w, h, error);
+		if (ok && o.armed)
+		{
+			ok = false;
+			error = "a frame was armed with the settings off";
+		}
+	}
+	// ext.water.off: on, but the frame not armed / the draw not marked: the classic picture
+	if (ok)
+	{
+		ok = ext->SetWaterSettings(&on) ? true : (error = "SetWaterSettings refused on", false);
+		std::vector<DWORD> notArmed, notMarked;
+		WaterSceneOptions o1, o2;
+		o1.arm = false;
+		o2.kind = REMASTER_WATER_DRAW_NONE;
+		ok = ok && DrawWaterScene(m_dev, ext, ps, frame, o1, notArmed, w, h, error) && DrawWaterScene(m_dev, ext, ps, frame, o2, notMarked, w, h, error);
+		const bool pass = ok && notArmed == classic[0] && notMarked == classic[0] && o2.armed;
+		snprintf(buf, sizeof(buf), "%s (on, frame not armed: %s; armed %d, draw not marked: %s)", pass ? "pass" : "FAIL",
+			ok && notArmed == classic[0] ? "classic" : "differs", (int)o2.armed, ok && notMarked == classic[0] ? "classic" : "differs");
+		if (pass)
+			m_report.Line("ext.water.off", buf);
+		else
+			m_report.Fail("ext.water.off", buf);
+	}
+	// ext.water.ui: armed and marked, but drawn outside WATER (in OPAQUE, and after WORLD's end where the UI is): the classic picture
+	if (ok)
+	{
+		std::vector<DWORD> inOpaque, afterWorld;
+		WaterSceneOptions o1, o2;
+		o1.where = 1;
+		o2.where = 2;
+		ok = DrawWaterScene(m_dev, ext, ps, frame, o1, inOpaque, w, h, error) && DrawWaterScene(m_dev, ext, ps, frame, o2, afterWorld, w, h, error);
+		const bool pass = ok && o1.armed && o2.armed && inOpaque == classic[1] && afterWorld == classic[2];
+		snprintf(buf, sizeof(buf), "%s (armed %d %d; a marked draw in Opaque: %s, after World: %s)", pass ? "pass" : "FAIL", (int)o1.armed, (int)o2.armed,
+			ok && inOpaque == classic[1] ? "classic" : "differs", ok && afterWorld == classic[2] ? "classic" : "differs");
+		if (pass)
+			m_report.Line("ext.water.ui", buf);
+		else
+			m_report.Fail("ext.water.ui", buf);
+	}
+	// ext.water.depth: only the depth part; at the probes (the middle row) the colour is the formula's within 2 levels: the bed
+	// (128) absorbed along the view ray towards the water's colour, faded to the bed in the last 1.5 units at the shore
+	const float probes[7] = { -0.9f, -0.6f, -0.3f, -0.1f, -0.03f, -0.006f, 0.3f };
+	if (ok)
+	{
+		RemasterWaterSettings depthOnly = on;
+		depthOnly.parts = REMASTER_WATER_PART_DEPTH;
+		std::vector<DWORD> img;
+		WaterSceneOptions o;
+		ok = ext->SetWaterSettings(&depthOnly) && DrawWaterScene(m_dev, ext, ps, frame, o, img, w, h, error);
+		bool pass = ok && o.armed;
+		std::string detail;
+		int previousRed = -1;
+		bool monotone = true;
+		for (int i = 0; ok && i < 7; ++i)
+		{
+			const UINT px = (UINT)((probes[i] + 1.0f) * 0.5f * w), py = h / 2;
+			const double n = ((double)px + 0.5) / w * 2.0 - 1.0, ny = 1.0 - ((double)py + 0.5) / h * 2.0;
+			const DWORD got = img[(size_t)py * w + px];
+			int expect[3];
+			if (n >= 0.0)
+			{
+				expect[0] = expect[1] = expect[2] = 128;	// the ground in front of the water
+			}
+			else
+			{
+				const double d = 1000.0 / (1.0 + 0.1 * n);	// the bed's view depth (the surface's is 1000)
+				const double depthUnder = -0.1 * n * d;
+				const double path = (d - 1000.0) * sqrt(1.0 + n * n + ny * ny);
+				const double deep[3] = { 0x20 / 255.0, 0x60 / 255.0, 0xA0 / 255.0 };
+				const double peak = deep[2];
+				const double bed = 128.0 / 255.0;
+				const double edge = depthUnder / 1.5 < 1.0 ? depthUnder / 1.5 : 1.0;
+				for (int c = 0; c < 3; ++c)
+				{
+					const double sigma = (1.25 - 0.75 * deep[c] / peak) / 20.0;
+					const double opacity = 1.0 - exp(-sigma * path);
+					const double colour = bed + (deep[c] - bed) * opacity;
+					expect[c] = (int)floor((bed + (colour - bed) * edge) * 255.0 + 0.5);
+				}
+			}
+			bool within = true;
+			for (int c = 0; c < 3; ++c)
+				within = within && abs(Channel(got, c) - expect[c]) <= 2;
+			pass = pass && within;
+			if (n < 0.0)
+			{
+				// deeper (further left) is redder-less: red falls from the bed's 128 towards the water's 32 with depth
+				if (previousRed >= 0 && Channel(got, 0) < previousRed - 1)
+					monotone = false;
+				previousRed = Channel(got, 0);
+			}
+			char part[96];
+			snprintf(part, sizeof(part), "%s%.3f: %d %d %d / %d %d %d", i ? "; " : "", n, Channel(got, 0), Channel(got, 1), Channel(got, 2), expect[0], expect[1], expect[2]);
+			detail += part;
+		}
+		pass = pass && monotone;
+		snprintf(buf, sizeof(buf), "%s (armed %d, monotone %s; ndc x: got / expected rgb: %s)", pass ? "pass" : "FAIL", (int)o.armed, monotone ? "yes" : "no", detail.c_str());
+		if (pass)
+			m_report.Line("ext.water.depth", buf);
+		else
+			m_report.Fail("ext.water.depth", buf);
+		if (ok)
+			ok = ext->SetWaterSettings(&on) ? true : (error = "SetWaterSettings refused on", false);
+	}
+	// ext.water.shroud: every part on (screen reflection, foam, sparkles, glint) over a black (shrouded) ground with the shroud
+	// texture black: the water stays black; with the shroud white the same scene shows water (the new shader did draw)
+	if (ok)
+	{
+		std::vector<DWORD> shrouded, open;
+		WaterSceneOptions o1, o2;
+		o1.ground = o2.ground = 0xFF000000;
+		o1.shroud = 0xFF000000;
+		o1.sparkles = o2.sparkles = 0xFFFFFFFF;
+		ok = DrawWaterScene(m_dev, ext, ps, frame, o1, shrouded, w, h, error) && DrawWaterScene(m_dev, ext, ps, frame, o2, open, w, h, error);
+		int brightest = 0, openBrightest = 0;
+		for (size_t i = 0; ok && i < shrouded.size(); ++i)
+		{
+			for (int c = 0; c < 3; ++c)
+			{
+				brightest = (std::max)(brightest, Channel(shrouded[i], c));
+				openBrightest = (std::max)(openBrightest, Channel(open[i], c));
+			}
+		}
+		const bool pass = ok && o1.armed && o2.armed && brightest <= 1 && openBrightest >= 16;
+		snprintf(buf, sizeof(buf), "%s (armed %d %d; brightest channel shrouded %d (<= 1), open %d (>= 16))", pass ? "pass" : "FAIL", (int)o1.armed, (int)o2.armed,
+			brightest, openBrightest);
+		if (pass)
+			m_report.Line("ext.water.shroud", buf);
+		else
+			m_report.Fail("ext.water.shroud", buf);
+	}
+	// ext.water.objects: a red object under half-opaque water (vertex alpha 0x80) is at least as visible as with the classic draw
+	if (ok)
+	{
+		RemasterWaterSettings depthOnly = on;
+		depthOnly.parts = REMASTER_WATER_PART_DEPTH;
+		std::vector<DWORD> classicImg, newImg;
+		WaterSceneOptions oc, on2;
+		oc.object = on2.object = true;
+		oc.water = on2.water = 0x802060A0;
+		ok = ext->SetWaterSettings(&offSettings) && DrawWaterScene(m_dev, ext, ps, frame, oc, classicImg, w, h, error) && ext->SetWaterSettings(&depthOnly)
+			&& DrawWaterScene(m_dev, ext, ps, frame, on2, newImg, w, h, error);
+		bool pass = ok && on2.armed;
+		std::string detail;
+		const float objectProbes[3] = { -0.84f, -0.75f, -0.66f };
+		for (int i = 0; ok && i < 3; ++i)
+		{
+			const UINT px = (UINT)((objectProbes[i] + 1.0f) * 0.5f * w), py = h / 2;
+			const DWORD c0 = classicImg[(size_t)py * w + px], c1 = newImg[(size_t)py * w + px];
+			const int red[3] = { 255, 0, 0 };
+			for (int c = 0; c < 3; ++c)
+				pass = pass && abs(Channel(c1, c) - red[c]) <= abs(Channel(c0, c) - red[c]) + 2;
+			pass = pass && Channel(c0, 0) > Channel(c0, 2);	// the object is there in the classic picture
+			char part[96];
+			snprintf(part, sizeof(part), "%s%.2f: new %d %d %d, classic %d %d %d", i ? "; " : "", objectProbes[i], Channel(c1, 0), Channel(c1, 1), Channel(c1, 2),
+				Channel(c0, 0), Channel(c0, 1), Channel(c0, 2));
+			detail += part;
+		}
+		snprintf(buf, sizeof(buf), "%s (armed %d; %s)", pass ? "pass" : "FAIL", (int)on2.armed, detail.c_str());
+		if (pass)
+			m_report.Line("ext.water.objects", buf);
+		else
+			m_report.Fail("ext.water.objects", buf);
+	}
+	ext->SetWaterSettings(&offSettings);
+	m_dev->DeletePixelShader(ps);
+	if (!ok)
+		m_report.Fail("ext.water.draw", error);
 }
 
 void SelfTest::TestBloom(IRemasterD3D11Ext* ext)

@@ -1941,6 +1941,14 @@ Int parseRemasterWaterQuality(char *args[], int num)
 	return 2;
 }
 
+// F8 chunk 3b: -remasterWaterTime <seconds> (testing aid): the new water's own phase (ripples, foam) is fixed
+Int parseRemasterWaterTime(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterWaterTime = args[1];
+	return 2;
+}
+
 //=============================================================================
 // 0 Hour Remastered: testing aid (W3): -remasterExposure <f> multiplies the world's colour when a separate world target is
 // written to the back buffer (default 1). Client only.
@@ -2328,6 +2336,7 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterWaterFoam", parseRemasterWaterFoam },
 	{ "-remasterWaterReflection", parseRemasterWaterReflection },
 	{ "-remasterWaterQuality", parseRemasterWaterQuality },
+	{ "-remasterWaterTime", parseRemasterWaterTime },
 	{ "-showLowFPS", parseRemasterShowLowFPS },
 	{ "-remasterVSync", parseRemasterVSync },
 

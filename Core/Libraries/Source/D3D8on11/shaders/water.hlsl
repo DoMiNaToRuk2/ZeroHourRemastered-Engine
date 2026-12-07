@@ -50,7 +50,7 @@ cbuffer WaterConstants : register(b8)
 	row_major float4x4 g_wLight;	// chunk 3: world -> F5's light clip (valid when g_wShadow.x > 0)
 	float4 g_wShadow;	// x: 1 if the shadow map is bound, y: bias towards the sun (world units), z: 1 / map size, w: unused
 	float4 g_wShadowShade;	// rgb: F5's darkness x (1 - the shadow colour)
-	float4 g_wSpare;
+	float4 g_wSpare;	// x: chunk 3b's debug view (0 the picture, 1 depth, 2 reflection, 3 foam)
 };
 
 Texture2D<float2> g_waterDepth : register(t21);	// x: the scene's closest view depth, y: the terrain's
@@ -365,6 +365,7 @@ float4 WaterPixel(PSInput input, const uint kind)
 
 	// Reflection of the sky (the map's own light colours), by the Fresnel term.
 	const float3 I = normalize(surfaceW - camera);
+	float4 ssrSeen = float4(0.0, 0.0, 0.0, 0.0);	// chunk 3b: for the reflection debug view
 	if ((parts & WPART_REFLECTION) != 0u)
 	{
 		const float3 R = reflect(I, n);
@@ -381,15 +382,17 @@ float4 WaterPixel(PSInput input, const uint kind)
 			const float3 Rv = Rs.x * g_wInvView0.xyz + Rs.y * g_wInvView1.xyz + Rs.z * g_wInvView2.xyz;
 			const float4 ssr = WaterScreenReflect(surfaceV, Rv, surfaceW.z, g_wMode.w);
 			reflected = lerp(reflected, ssr.rgb, ssr.a);	// the copy is already fogged and shrouded
+			ssrSeen = ssr;
 		}
 		colour = lerp(colour, reflected, saturate(f) * edge);
 	}
 
 	// chunk 3: shore and contact foam where the water is shallow (the same rule around anything standing in the water), lit
 	// by the sun (in its shadow, the ambient alone) and the ambient
+	float foam = 0.0;
 	if ((parts & WPART_FOAM) != 0u && g_wParams.w > 0.0)
 	{
-		const float foam = WaterFoam(surfaceW.xy, h, g_wParams.y, footprint);
+		foam = WaterFoam(surfaceW.xy, h, g_wParams.y, footprint);
 		if (foam > 0.0)
 		{
 			const float3 foamLight = saturate(g_wAmbient.rgb + g_wSunColor.rgb * (saturate(g_wSun.z) * g_wSun.w * lit)) * 0.85;
@@ -406,6 +409,31 @@ float4 WaterPixel(PSInput input, const uint kind)
 		const float sunUp = saturate(g_wSun.z * 4.0);
 		const float3 glint = g_wSunColor.rgb * (pow(nh, 600.0) * 5.0 + pow(nh, 60.0) * 0.12) * sunUp;
 		colour += min(glint, g_wPixels.www) * shroud * fog * edge * lit;
+	}
+
+	// chunk 3b: the debug views (-remasterDebugView waterdepth | waterreflect | waterfoam) replace the colour
+	const float dbgView = g_wSpare.x;
+	if (dbgView > 0.5)
+	{
+		float3 shown;
+		if (dbgView < 1.5)
+		{
+			// the depth under the surface (white = 40 units), red over an object (the clamp), cyan in the soft edge
+			const float g = saturate(h / 40.0);
+			shown = object ? float3(1.0, 0.5 * g, 0.5 * g) : (h < 1.5 ? float3(0.0, 0.8, 0.8) * (0.4 + 0.6 * edge) : float3(g, g, g));
+		}
+		else if (dbgView < 2.5)
+		{
+			// what the screen reflection found, by its confidence; dark magenta where the sky is used
+			shown = ssrSeen.rgb * ssrSeen.a + float3(0.25, 0.0, 0.25) * (1.0 - ssrSeen.a);
+		}
+		else
+		{
+			// the foam (white) inside its band (dark blue)
+			const float band = g_wParams.w;
+			shown = (band > 0.0 && h < band) ? lerp(float3(0.0, 0.0, 0.35), float3(1.0, 1.0, 1.0), foam) : float3(0.0, 0.0, 0.0);
+		}
+		return float4(shown, bed0.a);
 	}
 
 	// The soft edge: the bed as it was, where the water is 0 deep.
