@@ -295,10 +295,8 @@ BOOL NativeDevice8::SetShadowFrame(const RemasterShadowFrame* frame)
 	else if (!(m_passOpen & (1u << REMASTER_PASS_WORLD)) || m_passDepth <= 0
 		|| (m_passStack[m_passDepth - 1] != (int)REMASTER_PASS_OPAQUE && m_passStack[m_passDepth - 1] != (int)REMASTER_PASS_TERRAIN))
 		why = "not inside a Terrain or Opaque pass of the World pass";
-	else if (!m_sceneDepth || m_targetDepthResource != (ID3D11Resource*)m_sceneDepth)
+	else if (!BoundSceneDepth())	// rscale: the automatic depth buffer, or the scaled world's own
 		why = "the depth target is not the scene's depth buffer";
-	else if (m_targetScaled)
-		why = "a render scale (not supported yet)";
 	else if (!(frame->sunDirection[2] > 0.0f) || !(frame->groundMaxZ >= frame->groundMinZ))
 		why = "the sun is below the horizon or the height range is empty";
 	else if (!Finite(frame->sunDirection[0]) || !Finite(frame->sunDirection[1]) || !Finite(frame->sunDirection[2]) || !Finite(frame->sunPosition[0])
@@ -909,7 +907,7 @@ void NativeDevice8::ShadowCasterAfterDraw(D3DPRIMITIVETYPE type, bool indexed, U
 		++m_shadowSkipAdditive;	// W5/F5 chunk 5 gates: an additive draw (a glow, a flame) never casts, even when alpha-tested
 		return;
 	}
-	if (m_targetDepthResource != (ID3D11Resource*)m_sceneDepth || m_targetScaled)
+	if (!BoundSceneDepth())
 	{
 		++m_shadowSkipTarget;
 		return;
@@ -1018,10 +1016,11 @@ void NativeDevice8::ShadowCasterAfterDraw(D3DPRIMITIVETYPE type, bool indexed, U
 // their own test as LESS_EQUAL, so the repeat passes where the draw did; the repeat writes no depth and no stencil.
 bool NativeDevice8::EnsureShadowMask()
 {
-	if (m_shadowMaskFailed || !m_sceneDepth)
+	ID3D11Texture2D* depth = BoundSceneDepth();	// rscale: the mask has the bound scene depth's size (the scaled world's with a render scale)
+	if (m_shadowMaskFailed || !depth)
 		return false;
 	D3D11_TEXTURE2D_DESC dd = {};
-	m_sceneDepth->GetDesc(&dd);
+	depth->GetDesc(&dd);
 	if (m_shadowMask && (m_shadowMaskWidth != dd.Width || m_shadowMaskHeight != dd.Height || m_shadowMaskSamples != dd.SampleDesc.Count))
 	{
 		SafeRelease(m_shadowMaskSRV);
@@ -1073,7 +1072,7 @@ void NativeDevice8::ShadowMaskAfterDraw(bool indexed, UINT count, UINT start, IN
 		return;	// nothing added, or the BOTH factors (which replace the destination's factor: not additive)
 	if (!(src == D3DBLEND_SRCCOLOR || src == D3DBLEND_INVSRCCOLOR || src == D3DBLEND_SRCALPHA || src == D3DBLEND_INVSRCALPHA))
 		src = D3DBLEND_ONE;	// the destination's factors would read the mask: counted as ONE (the mask can only keep more light)
-	if (m_targetDepthResource != (ID3D11Resource*)m_sceneDepth || m_targetScaled || !m_targetRTV || !EnsureShadowMask())
+	if (!BoundSceneDepth() || !m_targetRTV || !EnsureShadowMask())
 		return;
 	ID3D11BlendState*& bs = m_shadowMaskBlend[src & 0xF];
 	if (!bs)
@@ -1142,13 +1141,24 @@ void NativeDevice8::ShadowMaskAfterDraw(bool indexed, UINT count, UINT start, IN
 void NativeDevice8::ShadowTerrainAtMarker()
 {
 	m_shadowTerrainValid = false;
-	if (m_shadowTerrainFailed || m_lost || !m_context || m_nativeDrawActive || !m_sceneDepth || m_targetDepthResource != (ID3D11Resource*)m_sceneDepth
-		|| m_targetScaled)
+	ID3D11Texture2D* depth = BoundSceneDepth();	// rscale: the automatic depth buffer, or the scaled world's own
+	if (m_shadowTerrainFailed || m_lost || !m_context || m_nativeDrawActive || !depth)
 		return;
+	D3D11_TEXTURE2D_DESC depthDesc = {};
+	depth->GetDesc(&depthDesc);
+	if (m_shadowTerrainDepth)
+	{
+		D3D11_TEXTURE2D_DESC have = {};
+		m_shadowTerrainDepth->GetDesc(&have);
+		if (have.Width != depthDesc.Width || have.Height != depthDesc.Height || have.SampleDesc.Count != depthDesc.SampleDesc.Count)
+		{
+			SafeRelease(m_shadowTerrainSRV);	// the render scale changed: a copy of the new size is made below
+			SafeRelease(m_shadowTerrainDepth);
+		}
+	}
 	if (!m_shadowTerrainDepth)
 	{
-		D3D11_TEXTURE2D_DESC td = {};
-		m_sceneDepth->GetDesc(&td);
+		D3D11_TEXTURE2D_DESC td = depthDesc;
 		td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
 		td.Usage = D3D11_USAGE_DEFAULT;
 		td.CPUAccessFlags = 0;
@@ -1177,7 +1187,7 @@ void NativeDevice8::ShadowTerrainAtMarker()
 			return;
 		}
 	}
-	m_context->CopyResource(m_shadowTerrainDepth, m_sceneDepth);
+	m_context->CopyResource(m_shadowTerrainDepth, depth);
 	m_shadowTerrainValid = true;
 	++m_shadowTerrainCopies;
 }
@@ -1185,7 +1195,8 @@ void NativeDevice8::ShadowTerrainAtMarker()
 void NativeDevice8::ShadowApply()
 {
 	ShadowCasterTargetRestore();	// W5/F5 chunk 4
-	if (m_lost || !m_context || m_nativeDrawActive || !m_targetRTV || m_targetDepthResource != (ID3D11Resource*)m_sceneDepth || m_targetScaled || !m_shadowDepthSRV)
+	ID3D11ShaderResourceView* depthSRV = m_targetScaled ? m_worldDepthSRV : m_shadowDepthSRV;	// rscale: the scaled world's own depth
+	if (m_lost || !m_context || m_nativeDrawActive || !m_targetRTV || !BoundSceneDepth() || !depthSRV)
 	{
 		++m_shadowApplySkipped;
 		LogOnce("shadow.apply.skipped", "shadow map: Opaque ended with another target or depth buffer than it began with (present %llu); not applied (counted)",
@@ -1201,6 +1212,21 @@ void NativeDevice8::ShadowApply()
 	c.vp[1] = (float)v.Y;
 	c.vp[2] = 2.0f / vw;
 	c.vp[3] = 2.0f / vh;
+	// rscale: inside the scaled world the pixels the shader reads and writes are the scaled world's; the D3D8 viewport is
+	// scaled as PrepareDraw scales it (the vertex stage's half-pixel offset stays in the D3D8 viewport's NDC)
+	D3D11_VIEWPORT vp = { (float)v.X, (float)v.Y, vw, vh, 0.0f, 1.0f };
+	if (m_targetScaled)
+	{
+		const double sx = (double)m_worldScaledWidth / m_pp.BackBufferWidth, sy = (double)m_worldScaledHeight / m_pp.BackBufferHeight;
+		vp.TopLeftX = (float)(v.X * sx);
+		vp.TopLeftY = (float)(v.Y * sy);
+		vp.Width = (float)(vw * sx);
+		vp.Height = (float)(vh * sy);
+		c.vp[0] = vp.TopLeftX;
+		c.vp[1] = vp.TopLeftY;
+		c.vp[2] = 2.0f / vp.Width;
+		c.vp[3] = 2.0f / vp.Height;
+	}
 	c.depthMap[0] = v.MinZ;
 	c.depthMap[1] = v.MaxZ > v.MinZ ? 1.0f / (v.MaxZ - v.MinZ) : 1.0f;
 	c.depthMap[2] = 1.0f / vw;	// the vertex stage's D3D9 half-pixel offset (shaders/ff.hlsl g_pixelOffset)
@@ -1305,11 +1331,10 @@ void NativeDevice8::ShadowApply()
 		m_context->PSSetShaderResources(0, 1, nulls);
 	}
 	m_context->OMSetRenderTargets(1, &m_targetRTV, nullptr);	// the depth buffer is read below
-	const D3D11_VIEWPORT vp = { (float)v.X, (float)v.Y, vw, vh, 0.0f, 1.0f };
 	m_context->PSSetShader(ms ? m_shadowApplyPxMSPS : m_shadowApplyPS, nullptr, 0);
 	ID3D11ShaderResourceView* terrain = c.flags[0] > 0.5f ? m_shadowTerrainSRV : nullptr;
 	ID3D11ShaderResourceView* maskSRV = mask ? m_shadowMaskSRV : nullptr;
-	ID3D11ShaderResourceView* srvs[8] = { m_shadowSRV, ms ? m_shadowDepthSRV : nullptr, ms ? nullptr : m_shadowDepthSRV,
+	ID3D11ShaderResourceView* srvs[8] = { m_shadowSRV, ms ? depthSRV : nullptr, ms ? nullptr : depthSRV,
 		ms ? terrain : nullptr, ms ? nullptr : terrain, m_shadowMinSRV, ms ? maskSRV : nullptr, ms ? nullptr : maskSRV };
 	m_context->PSSetShaderResources(0, 8, srvs);
 	m_context->RSSetViewports(1, &vp);

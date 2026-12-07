@@ -1082,6 +1082,7 @@ void NativeDevice8::ReleaseWorldColor()
 	SafeRelease(m_hdrInterRTV);
 	SafeRelease(m_hdrInter);
 	SafeRelease(m_worldResolved);
+	SafeRelease(m_worldDepthSRV);
 	SafeRelease(m_worldDSV);
 	SafeRelease(m_worldDepth);
 	m_worldScaled = false;
@@ -1351,7 +1352,7 @@ HRESULT NativeDevice8::CreateScaledWorld(UINT width, UINT height, DXGI_FORMAT fo
 	{
 		D3D11_TEXTURE2D_DESC dd = td;
 		dd.Format = DXGI_FORMAT_R24G8_TYPELESS;
-		dd.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+		dd.BindFlags = D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE;	// rscale: the shadow map and soft particles read it
 		what = "scaled world's depth buffer";
 		hr = m_device->CreateTexture2D(&dd, nullptr, &m_worldDepth);
 		if (SUCCEEDED(hr))
@@ -1360,6 +1361,19 @@ HRESULT NativeDevice8::CreateScaledWorld(UINT width, UINT height, DXGI_FORMAT fo
 			dsv.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
 			dsv.ViewDimension = ms ? D3D11_DSV_DIMENSION_TEXTURE2DMS : D3D11_DSV_DIMENSION_TEXTURE2D;
 			hr = m_device->CreateDepthStencilView(m_worldDepth, &dsv, &m_worldDSV);
+			D3D11_SHADER_RESOURCE_VIEW_DESC dsrv = {};
+			dsrv.Format = DXGI_FORMAT_R24_UNORM_X8_TYPELESS;
+			if (ms)
+			{
+				dsrv.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2DMS;
+			}
+			else
+			{
+				dsrv.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+				dsrv.Texture2D.MipLevels = 1;
+			}
+			if (SUCCEEDED(hr))
+				hr = m_device->CreateShaderResourceView(m_worldDepth, &dsrv, &m_worldDepthSRV);
 		}
 	}
 	if (FAILED(hr))

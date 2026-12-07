@@ -303,6 +303,13 @@ private:
 	void LogWorldTargetSummary();	///< device release
 	// W4: render scale (d3d8on11_world.cpp)
 	/// A separate world target is wanted: the settings ask for one (LDR, HDR) or for a render scale
+	/// rscale: the depth buffer of the world's scene when it is the bound depth target: the automatic one, or inside the scaled
+	/// world (W4) the scaled world's own; nullptr for any other target (a render target texture, a substitute depth buffer)
+	ID3D11Texture2D* BoundSceneDepth() const
+	{
+		ID3D11Texture2D* depth = m_targetScaled ? m_worldDepth : m_sceneDepth;
+		return depth && m_targetDepthResource == (ID3D11Resource*)depth ? depth : nullptr;
+	}
 	bool WorldTargetWanted() const { return m_worldSettings.target != REMASTER_WORLD_TARGET_BACKBUFFER || m_worldSettings.renderScale > 1.0f; }
 	/// Makes the scaled world (colour, depth/stencil, the MSAA resolve and the downsample's view) at width x height
 	HRESULT CreateScaledWorld(UINT width, UINT height, DXGI_FORMAT format, const char*& what);
@@ -886,6 +893,7 @@ private:
 	UINT m_worldScaledWidth = 0, m_worldScaledHeight = 0;	///< the scaled world's size
 	ID3D11Texture2D* m_worldDepth = nullptr;	///< size-dependent: the scaled world's depth/stencil (D24S8, the scene's samples)
 	ID3D11DepthStencilView* m_worldDSV = nullptr;
+	ID3D11ShaderResourceView* m_worldDepthSRV = nullptr;	///< rscale: R24_UNORM_X8_TYPELESS view of m_worldDepth (the shadow map and soft particles read it)
 	ID3D11Texture2D* m_worldResolved = nullptr;	///< MSAA: the scaled world resolved (single sample, B8G8R8A8_TYPELESS)
 	ID3D11ShaderResourceView* m_worldDownSRV = nullptr;	///< the downsample's input (m_worldResolved with MSAA, else m_worldColor), UNORM
 	ID3D11PixelShader* m_rsDownPS = nullptr;

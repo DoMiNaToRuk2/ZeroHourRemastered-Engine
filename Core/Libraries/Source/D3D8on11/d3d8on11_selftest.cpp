@@ -4314,6 +4314,38 @@ void SelfTest::TestShadowsChunk4(IRemasterD3D11Ext* ext, const RemasterShadowSet
 		else
 			m_report.Fail("ext.shadow.glow", buf);
 	}
+	// rscale: inside the scaled world (render scale 1.5 and 2) the shadow is armed and lands where it does at scale 1 (the
+	// downsampled picture: the shadow 125 +-3, the lit ground 200 +-1, the caster 64 +-1)
+	{
+		const RemasterWorldSettings worldOff = { sizeof(RemasterWorldSettings), REMASTER_WORLD_TARGET_BACKBUFFER, REMASTER_TONEMAP_NEUTRAL, 1.0f,
+			REMASTER_WORLD_RESOLVE_AUTO };
+		const float scales[2] = { 1.5f, 2.0f };
+		bool pass = true;
+		std::string detail;
+		for (int k = 0; k < 2; ++k)
+		{
+			RemasterWorldSettings ws = worldOff;
+			ws.renderScale = scales[k];
+			ws.lodBias = -(float)(log((double)scales[k]) / log(2.0));
+			int got[8] = {};
+			BOOL armed = FALSE;
+			const bool drawn = ext->SetWorldSettings(&ws) && ext->SetShadowSettings(&on) && DrawShadowScene(m_dev, ext, false, armed, probes, 8, got, error);
+			ext->SetShadowSettings(&offSettings);
+			ext->SetWorldSettings(&worldOff);
+			const bool okScale = drawn && armed && abs(got[0] - 125) <= 3 && abs(got[1] - 200) <= 1 && abs(got[2] - 200) <= 1 && abs(got[3] - 200) <= 1
+				&& abs(got[4] - 200) <= 1 && abs(got[5] - 0x40) <= 1;
+			pass = pass && okScale;
+			char part[192];
+			snprintf(part, sizeof(part), "%sscale %.1f: armed %d, shadow %d, lit %d %d %d %d, caster %d%s", k ? "; " : "", scales[k], (int)armed, got[0], got[1], got[2],
+				got[3], got[4], got[5], drawn ? "" : " (not drawn)");
+			detail += part;
+		}
+		snprintf(buf, sizeof(buf), "%s (%s)", pass ? "pass" : "FAIL", detail.c_str());
+		if (pass)
+			m_report.Line("ext.shadow.scaled", buf);
+		else
+			m_report.Fail("ext.shadow.scaled", buf);
+	}
 }
 
 // F6 (version 16): one frame with a sloped opaque ground (z = 0.1 x, view depth 1000 / (1 + 0.1 x_ndc) along the screen's
@@ -4658,6 +4690,49 @@ void SelfTest::TestSoftParticles(IRemasterD3D11Ext* ext)
 			m_report.Line("ext.soft.size", buf);
 		else
 			m_report.Fail("ext.soft.size", buf);
+	}
+	// rscale: inside the scaled world (render scale 1.5 and 2) the additive particle is softened as at scale 1, with the
+	// constant length and with the size-aware one (whose world units per pixel follow the scaled world's pixels): +-2
+	if (ok)
+	{
+		const RemasterWorldSettings worldOff = { sizeof(RemasterWorldSettings), REMASTER_WORLD_TARGET_BACKBUFFER, REMASTER_TONEMAP_NEUTRAL, 1.0f,
+			REMASTER_WORLD_RESOLVE_AUTO };
+		RemasterSoftParticleSettings sized = on;
+		sized.constDistance = 0.0f;
+		sized.fade = 0.05f;
+		sized.maxDistance = 200.0f;
+		SoftSceneOptions base;
+		base.arm = true;
+		int r1[6] = {};
+		ok = ext->SetSoftParticleSettings(&on) && DrawSoftScene(m_dev, ext, base, probes, 6, r1, nullptr, error);
+		bool pass = ok && base.armed;
+		std::string detail;
+		const float scales[2] = { 1.5f, 2.0f };
+		for (int k = 0; ok && k < 2; ++k)
+		{
+			RemasterWorldSettings ws = worldOff;
+			ws.renderScale = scales[k];
+			ws.lodBias = -(float)(log((double)scales[k]) / log(2.0));
+			SoftSceneOptions a, b;
+			a.arm = b.arm = true;
+			int rc[6] = {}, rs[6] = {};
+			ok = ext->SetWorldSettings(&ws) && ext->SetSoftParticleSettings(&on) && DrawSoftScene(m_dev, ext, a, probes, 6, rc, nullptr, error)
+				&& ext->SetSoftParticleSettings(&sized) && DrawSoftScene(m_dev, ext, b, probes, 6, rs, nullptr, error);
+			ext->SetWorldSettings(&worldOff);
+			pass = pass && ok && a.armed && b.armed;
+			for (int i = 0; i < 6 && ok; ++i)
+				pass = pass && abs(rc[i] - r1[i]) <= 2 && abs(rs[i] - r1[i]) <= 2;
+			char part[192];
+			snprintf(part, sizeof(part), "; scale %.1f: constant %d %d %d %d %d, size-aware %d %d %d %d %d", scales[k], rc[0], rc[1], rc[2], rc[3], rc[4], rs[0], rs[1],
+				rs[2], rs[3], rs[4]);
+			detail += part;
+		}
+		snprintf(buf, sizeof(buf), "%s (scale 1: %d %d %d %d %d; classic %d %d%s)", pass ? "pass" : "FAIL", r1[0], r1[1], r1[2], r1[3], r1[4], classicRed[0][3],
+			classicRed[0][4], detail.c_str());
+		if (pass)
+			m_report.Line("ext.soft.scaled", buf);
+		else
+			m_report.Fail("ext.soft.scaled", buf);
 	}
 	ext->SetSoftParticleSettings(&offSettings);
 	if (!ok)

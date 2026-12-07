@@ -248,7 +248,7 @@ UINT NativeDevice8::SoftDrawKind(D3DPRIMITIVETYPE type, DWORD fvf, bool legacy)
 		reason = SOFT_REFUSE_PASS;
 	else if (legacy || (fvf & D3DFVF_POSITION_MASK) == D3DFVF_XYZRHW || type == D3DPT_POINTLIST)
 		reason = SOFT_REFUSE_SHADER;
-	else if (!m_sceneDepth || m_targetDepthResource != (ID3D11Resource*)m_sceneDepth || m_targetScaled || !m_targetDSV)
+	else if (!BoundSceneDepth() || !m_targetDSV)	// rscale: the automatic depth buffer, or the scaled world's own
 		reason = SOFT_REFUSE_TARGET;
 	else if (!rs[D3DRS_ALPHABLENDENABLE] || rs[D3DRS_ZENABLE] == D3DZB_FALSE || rs[D3DRS_ZWRITEENABLE] || rs[D3DRS_ALPHATESTENABLE]
 		|| (rs[D3DRS_BLENDOP] != D3DBLENDOP_ADD && rs[D3DRS_BLENDOP] != 0))
@@ -376,11 +376,26 @@ bool NativeDevice8::SoftEnsureObjects()
 		what = "depth view";
 		hr = m_device->CreateShaderResourceView(m_sceneDepth, &sd, &m_softSceneSRV);
 	}
+	// rscale: the view-space depth has the size of the target the particles are drawn into (the scaled world's with a render
+	// scale); made again when that changes
+	const UINT depthWidth = m_targetScaled ? m_worldScaledWidth : m_pp.BackBufferWidth;
+	const UINT depthHeight = m_targetScaled ? m_worldScaledHeight : m_pp.BackBufferHeight;
+	if (SUCCEEDED(hr) && m_softDepth)
+	{
+		D3D11_TEXTURE2D_DESC have = {};
+		m_softDepth->GetDesc(&have);
+		if (have.Width != depthWidth || have.Height != depthHeight)
+		{
+			SafeRelease(m_softDepthSRV);
+			SafeRelease(m_softDepthRTV);
+			SafeRelease(m_softDepth);
+		}
+	}
 	if (SUCCEEDED(hr) && !m_softDepth)
 	{
 		D3D11_TEXTURE2D_DESC td = {};
-		td.Width = m_pp.BackBufferWidth;
-		td.Height = m_pp.BackBufferHeight;
+		td.Width = depthWidth;
+		td.Height = depthHeight;
 		td.MipLevels = 1;
 		td.ArraySize = 1;
 		td.Format = DXGI_FORMAT_R32G32_FLOAT;
@@ -394,7 +409,7 @@ bool NativeDevice8::SoftEnsureObjects()
 		if (SUCCEEDED(hr))
 			hr = m_device->CreateShaderResourceView(m_softDepth, nullptr, &m_softDepthSRV);
 	}
-	if (FAILED(hr) || !m_softSceneSRV)
+	if (FAILED(hr) || !m_softSceneSRV || (m_targetScaled && !m_worldDepthSRV))
 	{
 		Log("D3D8on11: soft particles: the %s could not be created (hr 0x%08lX%s); nothing is softened until the next Reset", what ? what : "depth view",
 			(unsigned long)hr, m_sceneDepth ? "" : ", no automatic depth buffer");
@@ -434,11 +449,14 @@ void NativeDevice8::SoftResolve()
 	c.range[1] = m_softFar > nearZ ? m_softFar : nearZ;
 	c.range[2] = 3.0f;
 	c.range[3] = 50.0f;
-	c.centre[0] = (float)(m_pp.BackBufferWidth / 2);
-	c.centre[1] = (float)(m_pp.BackBufferHeight / 2);
+	// rscale: inside the scaled world the depth and the particles' pixels are the scaled world's
+	const UINT width = m_targetScaled ? m_worldScaledWidth : m_pp.BackBufferWidth, height = m_targetScaled ? m_worldScaledHeight : m_pp.BackBufferHeight;
+	const double sx = m_targetScaled ? (double)m_worldScaledWidth / m_pp.BackBufferWidth : 1.0, sy = m_targetScaled ? (double)m_worldScaledHeight / m_pp.BackBufferHeight : 1.0;
+	c.centre[0] = (float)(width / 2);
+	c.centre[1] = (float)(height / 2);
 	m_context->UpdateSubresource(m_softResolveConstants, 0, nullptr, &c, 0, 0);
 	// World units per pixel per unit of depth: a pixel at view depth z covers 2z / (P11 W) by 2z / (P22 H) units.
-	const double area = (double)p._11 * (double)p._22 * (double)m_viewport.Width * (double)m_viewport.Height;
+	const double area = (double)p._11 * (double)p._22 * (double)m_viewport.Width * (double)m_viewport.Height * sx * sy;
 	m_softViewScale = area > 0.0 ? (float)(2.0 / sqrt(area)) : 0.0f;
 	if (area <= 0.0)
 		LogOnce("soft.viewscale", "soft particles: projection _11 %g _22 %g gives no pixel size; the size-aware fade uses the shortest length", p._11, p._22);
@@ -446,16 +464,17 @@ void NativeDevice8::SoftResolve()
 	ID3D11ShaderResourceView* none = nullptr;
 	m_context->PSSetShaderResources(SOFT_DEPTH_SLOT, 1, &none);
 	m_context->OMSetRenderTargets(1, &m_softDepthRTV, nullptr);
-	const D3D11_VIEWPORT vp = { 0.0f, 0.0f, (float)m_pp.BackBufferWidth, (float)m_pp.BackBufferHeight, 0.0f, 1.0f };
+	const D3D11_VIEWPORT vp = { 0.0f, 0.0f, (float)width, (float)height, 0.0f, 1.0f };
 	const bool ms = m_sampleCount > 1;
 	const UINT slot = ms ? 0 : 1;
+	ID3D11ShaderResourceView* sceneSRV = m_targetScaled ? m_worldDepthSRV : m_softSceneSRV;
 	m_context->IASetInputLayout(nullptr);
 	m_context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 	m_context->VSSetShader(m_softVS, nullptr, 0);
 	m_context->GSSetShader(nullptr, nullptr, 0);
 	m_context->PSSetShader(ms ? m_softResolveMSPS : m_softResolvePS, nullptr, 0);
 	m_context->PSSetConstantBuffers(0, 1, &m_softResolveConstants);
-	m_context->PSSetShaderResources(slot, 1, &m_softSceneSRV);
+	m_context->PSSetShaderResources(slot, 1, &sceneSRV);
 	m_context->RSSetState(nullptr);
 	m_context->RSSetViewports(1, &vp);
 	m_context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFF);
@@ -471,7 +490,7 @@ void NativeDevice8::SoftResolve()
 	NotePassEvent("soft-resolve");
 	if (m_softResolves == 1)
 		Log("D3D8on11: soft particles: first depth at present %llu: %ux%u, %u sample(s)%s, near %.4g, far %.4g, %.4g units per pixel per unit of depth",
-			m_presents, m_pp.BackBufferWidth, m_pp.BackBufferHeight, m_sampleCount, ms ? " (closest and farthest)" : "", m_softNear, m_softFar,
+			m_presents, width, height, m_sampleCount, ms ? " (closest and farthest)" : "", m_softNear, m_softFar,
 			(double)m_softViewScale);
 }
 
