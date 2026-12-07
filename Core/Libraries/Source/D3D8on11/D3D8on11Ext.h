@@ -646,4 +646,7 @@ public:
 	/// (the sky gradient is used) for a wrong size, a value out of range, a texture that is not a 2D texture of this device, or
 	/// no armed frame. Null = the gradient.
 	virtual BOOL STDMETHODCALLTYPE SetWaterSky(const RemasterWaterSky* sky) = 0;
+	/// F8 chunk 3c: how many marked water draws the new shader has shaded since the device was made (wraps). The game reads it
+	/// around a draw to learn whether that draw was shaded (FeatherWater's extra layers are drawn only if it was not).
+	virtual UINT STDMETHODCALLTYPE WaterDrawsShaded() = 0;
 };

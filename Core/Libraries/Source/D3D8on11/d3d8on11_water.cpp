@@ -213,6 +213,11 @@ BOOL NativeDevice8::SetWaterDraw(UINT kind, float clock, DWORD shade)
 	return TRUE;
 }
 
+UINT NativeDevice8::WaterDrawsShaded()
+{
+	return (UINT)m_waterDraws;	// the summary's count of shaded marked draws
+}
+
 BOOL NativeDevice8::SetWaterSky(const RemasterWaterSky* sky)
 {
 	m_waterSky.texture = nullptr;

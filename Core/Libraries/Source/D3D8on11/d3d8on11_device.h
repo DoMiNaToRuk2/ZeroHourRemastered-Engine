@@ -234,6 +234,7 @@ public:
 	BOOL STDMETHODCALLTYPE SetWaterFrame(const RemasterWaterFrame* frame) override;
 	BOOL STDMETHODCALLTYPE SetWaterDraw(UINT kind, float clock, DWORD shade) override;
 	BOOL STDMETHODCALLTYPE SetWaterSky(const RemasterWaterSky* sky) override;	// chunk 3b
+	UINT STDMETHODCALLTYPE WaterDrawsShaded() override;	// chunk 3c
 	// SelfTestAccess (W2)
 	bool ReadSceneDepth(std::vector<float>& linear, UINT& width, UINT& height, std::string& error) override;
 	// SelfTestAccess (W3c, G53; d3d8on11_pixelhistory.cpp)

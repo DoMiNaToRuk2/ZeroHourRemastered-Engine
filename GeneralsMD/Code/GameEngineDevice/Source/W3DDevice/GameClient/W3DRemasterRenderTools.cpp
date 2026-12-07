@@ -1611,11 +1611,18 @@ static void W3DRemaster_WaterDrawHook(unsigned kind, float clock, unsigned long 
 		s_rendererExt->SetWaterDraw(kind, s_waterFixedTime ? s_waterFixedClock : clock, (DWORD)shade);
 }
 
+/// chunk 3c: the marked water draws the renderer shaded so far (FeatherWater stops after its first layer only if it was shaded)
+static unsigned W3DRemaster_WaterShadedCount()
+{
+	return s_rendererExt != nullptr ? (unsigned)s_rendererExt->WaterDrawsShaded() : 0u;
+}
+
 static void W3DRemaster_ApplyWater()
 {
 	s_waterOn = false;
 	s_waterFixedTime = false;
 	DX8Wrapper_WaterDrawHook = nullptr;
+	DX8Wrapper_WaterShadedCount = nullptr;
 	DX8Wrapper_WaterArmed = false;
 	UINT enabled = TheGlobalData->m_remasterWater == 1 ? 1u : 0u;
 	const char* source = "RemasterWater";
@@ -1731,6 +1738,7 @@ static void W3DRemaster_ApplyWater()
 	}
 	s_waterOn = true;
 	DX8Wrapper_WaterDrawHook = W3DRemaster_WaterDrawHook;
+	DX8Wrapper_WaterShadedCount = W3DRemaster_WaterShadedCount;
 	// chunk 3b: -remasterWaterTime <seconds> fixes the new water's own phase (boards; the classic texture still follows the game)
 	if (!TheGlobalData->m_remasterWaterTime.isEmpty())
 	{
@@ -2027,6 +2035,7 @@ static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
 		DX8Wrapper_SoftParticleClass = 0;
 		s_waterOn = false;	// F8
 		DX8Wrapper_WaterDrawHook = nullptr;
+		DX8Wrapper_WaterShadedCount = nullptr;
 		DX8Wrapper_WaterArmed = false;
 		s_rendererExt = nullptr;
 		return;

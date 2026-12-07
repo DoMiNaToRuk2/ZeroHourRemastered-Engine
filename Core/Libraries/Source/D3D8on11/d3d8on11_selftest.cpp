@@ -5008,10 +5008,12 @@ void SelfTest::TestWaterDraws(IRemasterD3D11Ext* ext, const RemasterWaterSetting
 		WaterSceneOptions o1, o2;
 		o1.arm = false;
 		o2.kind = REMASTER_WATER_DRAW_NONE;
+		const UINT shadedBefore = ext->WaterDrawsShaded();
 		ok = ok && DrawWaterScene(m_dev, ext, ps, frame, o1, notArmed, w, h, error) && DrawWaterScene(m_dev, ext, ps, frame, o2, notMarked, w, h, error);
-		const bool pass = ok && notArmed == classic[0] && notMarked == classic[0] && o2.armed;
-		snprintf(buf, sizeof(buf), "%s (on, frame not armed: %s; armed %d, draw not marked: %s)", pass ? "pass" : "FAIL",
-			ok && notArmed == classic[0] ? "classic" : "differs", (int)o2.armed, ok && notMarked == classic[0] ? "classic" : "differs");
+		const UINT shadedOff = ext->WaterDrawsShaded() - shadedBefore;	// chunk 3c: neither draw was shaded
+		const bool pass = ok && notArmed == classic[0] && notMarked == classic[0] && o2.armed && shadedOff == 0;
+		snprintf(buf, sizeof(buf), "%s (on, frame not armed: %s; armed %d, draw not marked: %s; shaded draws counted %u (0))", pass ? "pass" : "FAIL",
+			ok && notArmed == classic[0] ? "classic" : "differs", (int)o2.armed, ok && notMarked == classic[0] ? "classic" : "differs", shadedOff);
 		if (pass)
 			m_report.Line("ext.water.off", buf);
 		else
@@ -5042,8 +5044,10 @@ void SelfTest::TestWaterDraws(IRemasterD3D11Ext* ext, const RemasterWaterSetting
 		depthOnly.parts = REMASTER_WATER_PART_DEPTH;
 		std::vector<DWORD> img;
 		WaterSceneOptions o;
+		const UINT shadedBefore = ext->WaterDrawsShaded();
 		ok = ext->SetWaterSettings(&depthOnly) && DrawWaterScene(m_dev, ext, ps, frame, o, img, w, h, error);
-		bool pass = ok && o.armed;
+		const UINT shaded = ext->WaterDrawsShaded() - shadedBefore;	// chunk 3c: the one marked draw
+		bool pass = ok && o.armed && shaded == 1;
 		std::string detail;
 		int previousRed = -1;
 		bool monotone = true;
@@ -5090,7 +5094,7 @@ void SelfTest::TestWaterDraws(IRemasterD3D11Ext* ext, const RemasterWaterSetting
 			detail += part;
 		}
 		pass = pass && monotone;
-		snprintf(buf, sizeof(buf), "%s (armed %d, monotone %s; ndc x: got / expected rgb: %s)", pass ? "pass" : "FAIL", (int)o.armed, monotone ? "yes" : "no", detail.c_str());
+		snprintf(buf, sizeof(buf), "%s (armed %d, shaded draws counted %u (1), monotone %s; ndc x: got / expected rgb: %s)", pass ? "pass" : "FAIL", (int)o.armed, shaded, monotone ? "yes" : "no", detail.c_str());
 		if (pass)
 			m_report.Line("ext.water.depth", buf);
 		else
@@ -5226,6 +5230,62 @@ void SelfTest::TestWaterDraws(IRemasterD3D11Ext* ext, const RemasterWaterSetting
 			m_report.Line("ext.water.reflect", buf);
 		else
 			m_report.Fail("ext.water.reflect", buf);
+	}
+	// ext.water.foam: only the foam part (foam 2: a band 6 units deep, the frame's shore depth 3 x 2) with the debug view
+	// waterfoam (black outside the band, dark blue to white inside it) on the sloped scene: along the middle row every water
+	// pixel more than 0.4 units deeper than the band is black, every one 0.4 units shallower is inside it, and some foam shows
+	ext->SetDebugView(REMASTER_DEBUG_VIEW_OFF);
+	if (ok)
+	{
+		RemasterWaterSettings foamOnly = on;
+		foamOnly.parts = REMASTER_WATER_PART_FOAM;
+		foamOnly.foam = 2.0f;
+		std::vector<DWORD> img;
+		WaterSceneOptions o;
+		ok = ext->SetWaterSettings(&foamOnly) ? true : (error = "SetWaterSettings refused the foam-only settings", false);
+		const BOOL viewOk = ok ? ext->SetDebugView(REMASTER_DEBUG_VIEW_WATER_FOAM) : FALSE;
+		ok = ok && DrawWaterScene(m_dev, ext, ps, frame, o, img, w, h, error);
+		ext->SetDebugView(REMASTER_DEBUG_VIEW_OFF);
+		const double band = 6.0;
+		int outsideWrong = 0, insideWrong = 0, inside = 0, outside = 0, foamy = 0;
+		int firstWrongX = -1;
+		const UINT py = h / 2;
+		for (UINT px = 0; ok && px < w; ++px)
+		{
+			const double n = ((double)px + 0.5) / w * 2.0 - 1.0;
+			if (n > -3.0 / w)
+				break;	// the shore column and the ground in front of the water
+			const double d = 1000.0 / (1.0 + 0.1 * n);
+			const double under = -0.1 * n * d;
+			const DWORD c = img[(size_t)py * w + px];
+			if (under > band + 0.4)
+			{
+				++outside;
+				if (Channel(c, 0) > 2 || Channel(c, 1) > 2 || Channel(c, 2) > 2)
+				{
+					++outsideWrong;
+					if (firstWrongX < 0) firstWrongX = (int)px;
+				}
+			}
+			else if (under < band - 0.4)
+			{
+				++inside;
+				if (Channel(c, 2) < 60)
+				{
+					++insideWrong;
+					if (firstWrongX < 0) firstWrongX = (int)px;
+				}
+				if (Channel(c, 1) >= 128)
+					++foamy;
+			}
+		}
+		const bool pass = ok && viewOk && o.armed && outside > 0 && inside > 0 && outsideWrong == 0 && insideWrong == 0 && foamy > 0;
+		snprintf(buf, sizeof(buf), "%s (debug view %d, armed %d; middle row: %d pixels deeper than the band, %d not black; %d inside it, %d not blue; %d with foam (> 0); first wrong x %d)",
+			pass ? "pass" : "FAIL", (int)viewOk, (int)o.armed, outside, outsideWrong, inside, insideWrong, foamy, firstWrongX);
+		if (pass)
+			m_report.Line("ext.water.foam", buf);
+		else
+			m_report.Fail("ext.water.foam", buf);
 	}
 	ext->SetWaterSettings(&offSettings);
 	m_dev->DeletePixelShader(ps);

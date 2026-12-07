@@ -200,6 +200,7 @@ unsigned DX8Wrapper_SoftParticleClass = 0;	// 0 Hour Remastered (F6), see dx8wra
 DX8Wrapper_SoftParticleClassHookType DX8Wrapper_SoftParticleClassHook = nullptr;
 DX8Wrapper_WaterDrawHookType DX8Wrapper_WaterDrawHook = nullptr;	// 0 Hour Remastered (F8), see dx8wrapper.h
 bool DX8Wrapper_WaterArmed = false;
+DX8Wrapper_WaterShadedCountType DX8Wrapper_WaterShadedCount = nullptr;
 static HRESULT LastCreateDeviceResult = D3D_OK;
 
 // 0 Hour Remastered: load a d3d8.dll by path. A relative path is relative to the exe folder.

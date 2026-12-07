@@ -2075,11 +2075,15 @@ void WaterRenderObjClass::renderWater()
 
 					if ( TheGlobalData->m_featherWater )
 					{
-						// 0 Hour Remastered (F8): with the new water the depth gives the soft edge, so only the first layer is drawn
-						const int layers = DX8Wrapper_WaterArmed ? 1 : TheGlobalData->m_featherWater;
-						for (int r = 0; r < layers; ++r)
+						// 0 Hour Remastered (F8): with the new water the depth gives the soft edge, so only the first layer is drawn when
+						// the renderer really shaded it (else every layer, classic)
+						const bool countShaded = DX8Wrapper_WaterArmed && DX8Wrapper_WaterShadedCount != nullptr;
+						for (int r = 0; r < TheGlobalData->m_featherWater; ++r)
 						{
+							const unsigned shadedBefore = countShaded && r == 0 ? DX8Wrapper_WaterShadedCount() : 0u;
 							drawTrapezoidWater(points);
+							if (countShaded && r == 0 && DX8Wrapper_WaterShadedCount() != shadedBefore)
+								break;
 							points[0].Z += (FEATHER_THICKNESS/TheGlobalData->m_featherWater);
 						}
 					}

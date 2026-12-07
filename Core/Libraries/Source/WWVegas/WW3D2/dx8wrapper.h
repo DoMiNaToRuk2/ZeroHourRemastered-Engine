@@ -157,11 +157,15 @@ extern DX8Wrapper_SoftParticleClassHookType DX8Wrapper_SoftParticleClassHook;
 ** 0 Hour Remastered (F8, RemasterWater): while the game's new water is on, W3DWater calls the hook before (kind 1 standing
 ** water, 2 river) and after (kind 0) each water surface draw, with the water's clock and the classic shade (A8R8G8B8) the
 ** draw's vertex colours were made from. DX8Wrapper_WaterArmed is true while this frame's water is drawn by the native
-** renderer's water shader (FeatherWater then draws one layer). Null / false (the default) = classic water, no call.
+** renderer's water shader. DX8Wrapper_WaterShadedCount counts the marked draws the renderer really shaded: FeatherWater draws
+** its first layer and stops only if that draw was shaded (otherwise every layer, classic). Null / false (the default) =
+** classic water, no call.
 */
 typedef void (*DX8Wrapper_WaterDrawHookType) (unsigned kind, float clock, unsigned long shade);
 extern DX8Wrapper_WaterDrawHookType DX8Wrapper_WaterDrawHook;
 extern bool DX8Wrapper_WaterArmed;
+typedef unsigned (*DX8Wrapper_WaterShadedCountType) ();
+extern DX8Wrapper_WaterShadedCountType DX8Wrapper_WaterShadedCount;
 
 const unsigned MAX_TEXTURE_STAGES=8;
 const unsigned MAX_VERTEX_STREAMS=2;
