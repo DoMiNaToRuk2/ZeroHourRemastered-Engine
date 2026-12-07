@@ -26,5 +26,5 @@ for %%L in (avcodec avformat avutil swresample swscale) do (
 )
 cl /nologo /std:c++20 /EHsc /O2 /MD /W3 /DWIN32 /D_WINDOWS /D_CRT_SECURE_NO_WARNINGS /DRTS_FFMPEG_DELAYLOAD /I"%H%stubs" /I"%SRC%\Include" /external:I"%FF%\include" /external:W0 ^
   "%H%main.cpp" "%SRC%\Source\VideoDevice\FFmpeg\FFmpegFile.cpp" "%SRC%\Source\VideoDevice\FFmpeg\FFmpegMovieAudio.cpp" "%SRC%\Source\VideoDevice\FFmpeg\FFmpegVideoPlayer.cpp" ^
-  /Fe:"%OUT%\harness.exe" /link /LIBPATH:"%FF%\lib" avformat.lib avcodec.lib swscale.lib swresample.lib avutil.lib ole32.lib user32.lib delayimp.lib %DL% || exit /b 1
+  /Fe:"%OUT%\harness.exe" /link /LIBPATH:"%FF%\lib" avformat.lib avcodec.lib swscale.lib swresample.lib avutil.lib ole32.lib user32.lib winmm.lib delayimp.lib %DL% || exit /b 1
 echo HARNESS BUILD OK
