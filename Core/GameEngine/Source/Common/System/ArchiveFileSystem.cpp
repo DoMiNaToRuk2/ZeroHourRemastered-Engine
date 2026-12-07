@@ -334,6 +334,7 @@ Int ArchiveFileSystem::loadTexturesIntoDirectoryTree(ArchiveFile *archiveFile)
 
 	Int taken = 0;
 	Int terrainTaken = 0;
+	Int terrainFileScale = 0;
 	for (FilenameListIter it = filenameList.begin(); it != filenameList.end(); ++it)
 	{
 		AsciiString lower = *it;
@@ -360,6 +361,29 @@ Int ArchiveFileSystem::loadTexturesIntoDirectoryTree(ArchiveFile *archiveFile)
 			{
 				++skippedChanged;
 				continue;
+			}
+		}
+
+		// HD terrain tiles: how much bigger than the original (docs\HD_TEXTURES.md section 13). pack.py keeps a terrain TGA's
+		// depth and writes it uncompressed, so the bytes grow with the square of the scale: about 4x for 2x, 16x for 4x.
+		// Looked up before this file goes into the tree, so the original is what the game would load without the pack.
+		const Bool isTerrain = isRemasterHDTerrainPath(lower);
+		if (isTerrain)
+		{
+			FileInfo hdInfo;
+			FileInfo origInfo;
+			memset(&hdInfo, 0, sizeof(hdInfo));
+			memset(&origInfo, 0, sizeof(origInfo));
+			const AsciiString& origPath = hasManifest ? manifest.find(lower)->second.originalPath : lower;
+			Bool origFound = TheLocalFileSystem->getFileInfo(origPath, &origInfo);
+			if (!origFound)
+				origFound = getFileInfo(origPath, &origInfo);
+			if (origFound && origInfo.sizeLow > 0 && archiveFile->getFileInfo(lower, &hdInfo))
+			{
+				const double ratio = (double)hdInfo.sizeLow / (double)origInfo.sizeLow;
+				const Int fileScale = ratio >= 9.0 ? 4 : (ratio >= 2.5 ? 2 : 1);
+				if (fileScale > terrainFileScale)
+					terrainFileScale = fileScale;
 			}
 		}
 
@@ -391,13 +415,15 @@ Int ArchiveFileSystem::loadTexturesIntoDirectoryTree(ArchiveFile *archiveFile)
 		ArchivedFileLocationMap::iterator fileIt = dirInfo->m_files.find(token);
 		dirInfo->m_files.insert(fileIt, std::make_pair(token, archiveFile));
 		++taken;
-		if (isRemasterHDTerrainPath(lower))
+		if (isTerrain)
 			++terrainTaken;
 	}
 	TheWritableGlobalData->m_remasterHDTerrainFiles += terrainTaken;
+	if (terrainFileScale > TheWritableGlobalData->m_remasterHDTerrainFileScale)
+		TheWritableGlobalData->m_remasterHDTerrainFileScale = terrainFileScale;
 #if defined(GENERALS_ONLINE)
-	NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterHD: %s: %d texture files mounted (%d terrain), manifest %s, %d skipped (original changed or missing), %d skipped (not in manifest)",
-		archiveFile->getName().str(), taken, terrainTaken, hasManifest ? "yes" : "no", skippedChanged, skippedUnlisted);
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterHD: %s: %d texture files mounted (%d terrain, file scale %d), manifest %s, %d skipped (original changed or missing), %d skipped (not in manifest)",
+		archiveFile->getName().str(), taken, terrainTaken, terrainFileScale, hasManifest ? "yes" : "no", skippedChanged, skippedUnlisted);
 #endif
 	return taken;
 }

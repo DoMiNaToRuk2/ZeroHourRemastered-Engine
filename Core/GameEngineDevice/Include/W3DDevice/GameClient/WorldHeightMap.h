@@ -212,7 +212,7 @@ protected:
 	Bool getUVForTileIndex(Int ndx, Short tileNdx, float U[4], float V[4]);
 	Int getTextureClassFromNdx(Int tileNdx);
 	void readTexClass(TXTextureClass *texClass, TileData **tileData, Int tileExtent = TILE_PIXEL_EXTENT);
-	static Int computeTileScale();	///< 0 Hour Remastered: -remasterHDTerrainScale, else 2 with HD terrain files mounted, else 1
+	static Int computeTileScale();	///< 0 Hour Remastered: -remasterHDTerrainScale, else the mounted HD terrain files' scale (32-bit: at most 2), else 1
 	Int updateTileTexturePositions(Int *edgeHeight); ///< Places each tile in the texture.
 	void initCliffFlagsFromHeights();
 	void setCellCliffFlagFromHeights(Int xIndex, Int yIndex);

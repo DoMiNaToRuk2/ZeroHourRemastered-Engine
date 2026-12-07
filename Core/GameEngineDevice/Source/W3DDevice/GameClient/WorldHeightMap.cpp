@@ -981,14 +981,25 @@ Bool WorldHeightMap::ParseBlendTileDataChunk(DataChunkInput &file, DataChunkInfo
 
 /** Function to read in the tiles for a texture class. */
 /** 0 Hour Remastered (Phase 6, HD terrain; docs\HD_TEXTURES.md section 10): the atlas scale for a map read now.
-	-remasterHDTerrainScale 1|2|4 wins; otherwise 2 when the HD archives brought Art\Terrain files, else 1 (classic). */
+	-remasterHDTerrainScale 1|2|4 wins; otherwise, when the HD archives brought Art\Terrain files, the scale of those files
+	(section 13: 4 for a 4x terrain pack, else 2), but at most 2 in the 32-bit build (a 4x atlas is 256 MB plus mips and the
+	tiles' CPU copies 16x, too much for the 4 GB address space on the DX8 path); else 1 (classic). */
 Int WorldHeightMap::computeTileScale()
 {
 	if (TheGlobalData == nullptr)
 		return 1;
 	Int scale = TheGlobalData->m_remasterHDTerrainScale;
 	if (scale == 0)
-		scale = TheGlobalData->m_remasterHDTerrainFiles > 0 ? 2 : 1;
+	{
+		scale = 1;
+		if (TheGlobalData->m_remasterHDTerrainFiles > 0)
+		{
+			const Int maxAuto = sizeof(void*) >= 8 ? 4 : 2;
+			scale = TheGlobalData->m_remasterHDTerrainFileScale >= 4 ? 4 : 2;
+			if (scale > maxAuto)
+				scale = maxAuto;
+		}
+	}
 	if (scale != 1 && scale != 2 && scale != 4)
 		scale = 1;
 	return scale;

@@ -1845,8 +1845,8 @@ Int parseRemasterHDTexturesDir(char *args[], int num)
 	return 2;
 }
 
-// -remasterHDTerrainScale <1|2|4>: scale of the terrain tile atlas (docs\HD_TEXTURES.md section 10). Default: 2 when the
-// HD archives brought Art\Terrain files, else 1 (classic). Forcing 2 or 4 without HD terrain files upsamples the originals
+// -remasterHDTerrainScale <1|2|4>: scale of the terrain tile atlas (docs\HD_TEXTURES.md sections 10 and 13). Default: the
+// scale of the HD Art\Terrain files the archives brought (4 or 2; at most 2 in the 32-bit build), else 1 (classic). Forcing 2 or 4 without HD terrain files upsamples the originals
 // (testing aid for the atlas code).
 Int parseRemasterHDTerrainScale(char *args[], int num)
 {
