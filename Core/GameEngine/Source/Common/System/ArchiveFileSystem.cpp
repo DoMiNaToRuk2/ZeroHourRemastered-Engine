@@ -259,11 +259,19 @@ static Bool isRemasterHDTexturePath(const AsciiString& lowerPath)
 	if (strncmp(rest, "art", 3) != 0 || (rest[3] != '\\' && rest[3] != '/'))
 		return FALSE;
 	rest += 4;
-	if (strncmp(rest, "textures", 8) != 0 || (rest[8] != '\\' && rest[8] != '/'))
+	if (strncmp(rest, "textures", 8) == 0 && (rest[8] == '\\' || rest[8] == '/'))
+		rest += 9;
+	else if (s == rest - 4 && strcmp(ext, ".tga") == 0 && strncmp(rest, "terrain", 7) == 0 && (rest[7] == '\\' || rest[7] == '/'))
+		rest += 8;	// HD terrain tiles (docs\HD_TEXTURES.md section 10): art\terrain\*.tga only, read by WorldHeightMap::readTexClass
+	else
 		return FALSE;
-	rest += 9;
 	// a plain file name directly in the textures folder (no sub folders, no "..")
 	return *rest != 0 && strpbrk(rest, "\\/") == nullptr && strstr(rest, "..") == nullptr;
+}
+
+static Bool isRemasterHDTerrainPath(const AsciiString& lowerPath)
+{
+	return strncmp(lowerPath.str(), "art\\terrain\\", 12) == 0 || strncmp(lowerPath.str(), "art/terrain/", 12) == 0;
 }
 
 // 0 Hour Remastered (Phase 6, docs\HD_TEXTURES.md section 6): the manifest an HD archive carries at its root
@@ -321,6 +329,7 @@ Int ArchiveFileSystem::loadTexturesIntoDirectoryTree(ArchiveFile *archiveFile)
 	Int skippedUnlisted = 0;
 
 	Int taken = 0;
+	Int terrainTaken = 0;
 	for (FilenameListIter it = filenameList.begin(); it != filenameList.end(); ++it)
 	{
 		AsciiString lower = *it;
@@ -378,10 +387,13 @@ Int ArchiveFileSystem::loadTexturesIntoDirectoryTree(ArchiveFile *archiveFile)
 		ArchivedFileLocationMap::iterator fileIt = dirInfo->m_files.find(token);
 		dirInfo->m_files.insert(fileIt, std::make_pair(token, archiveFile));
 		++taken;
+		if (isRemasterHDTerrainPath(lower))
+			++terrainTaken;
 	}
+	TheWritableGlobalData->m_remasterHDTerrainFiles += terrainTaken;
 #if defined(GENERALS_ONLINE)
-	NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterHD: %s: %d texture files mounted, manifest %s, %d skipped (original changed or missing), %d skipped (not in manifest)",
-		archiveFile->getName().str(), taken, hasManifest ? "yes" : "no", skippedChanged, skippedUnlisted);
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterHD: %s: %d texture files mounted (%d terrain), manifest %s, %d skipped (original changed or missing), %d skipped (not in manifest)",
+		archiveFile->getName().str(), taken, terrainTaken, hasManifest ? "yes" : "no", skippedChanged, skippedUnlisted);
 #endif
 	return taken;
 }

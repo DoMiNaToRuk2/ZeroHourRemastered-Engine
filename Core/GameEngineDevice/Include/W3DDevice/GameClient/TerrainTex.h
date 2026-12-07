@@ -52,6 +52,9 @@ public:
 		/// Create texture for a height map.
 		TerrainTextureClass(int height, int width);
 
+		/// 0 Hour Remastered (HD terrain): the tile atlas at tileScale 2 or 4 (32-bit, more mip levels).
+		TerrainTextureClass(int height, int width, int tileScale);
+
 		// just use default destructor. ~TerrainTextureClass();
 public:
 	int update(WorldHeightMap *htMap); ///< Sets the pixels, and returns the actual height of the texture.

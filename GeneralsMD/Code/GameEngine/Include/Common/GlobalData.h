@@ -725,6 +725,8 @@ public:
 	Int m_remasterHDTextures;	///< Options.ini RemasterHDTextures = Off (default) / On (0 / 1): mount the HD texture archives (GameData\RemasterHD\*.hdbig) in front of retail and the Community Patch; image paths under Art\Textures only
 	AsciiString m_remasterHDTexturesSwitch;	///< -remasterHDTextures <on|off>: overrides RemasterHDTextures
 	AsciiString m_remasterHDTexturesDir;	///< -remasterHDTexturesDir <folder>: testing aid, mount *.hdbig and *.big from this folder instead of GameData\RemasterHD (implies on unless -remasterHDTextures off)
+	Int m_remasterHDTerrainFiles;	///< set by ArchiveFileSystem::loadMods: how many of the mounted HD files are terrain tiles (Art\Terrain\*.tga)
+	Int m_remasterHDTerrainScale;	///< -remasterHDTerrainScale <1|2|4>: terrain tile atlas scale; 0 = automatic (2 with HD terrain files, else 1)
 	Int m_remasterHDTexturesFiles;	///< set by ArchiveFileSystem::loadMods: how many HD texture files were mounted (0 = HD textures off or no pack); the 2D renderer allows mips on UI pages when > 0
 	AsciiString m_remasterSoftParticlesRange;	///< -remasterSoftParticlesRange <min,max>: testing aid (F6), the shortest and longest fade lengths in world units (empty = 1,40)
 
