@@ -1,0 +1,116 @@
+﻿# FFmpeg video harness, 2026-12-07T00:43:51, root C:\Users\rich-\AppData\Local\Temp\claude\5a607069012edc82\159ad31b-5ec1-4295-bf83-981db48a18a2\scratchpad\phase9\PAR\video\copies
+select default=Bink ffmpeg-key=FFmpeg bink-key=Bink lgpl=1
+xaudio2 open=1 queued=44100 drained_in=1.026s remaining=0
+# no FFmpeg DLLs next to the exe: expect ffmpeg-key=Bink lgpl=0
+select default=Bink ffmpeg-key=Bink bink-key=Bink lgpl=0
+CHINA_end: load frames=1587 rendered=1586 end_index=1586 800x600 fps=0/0 audio=yes rate=44100 ch=2 samples=2334720 gain=0.8100 first=f053efbd2950fb83 last=f053efbd2950fb83 final=f053efbd2950fb83 17.26s OK
+CHINA_end640: load frames=1587 rendered=1586 end_index=1586 640x480 fps=0/0 audio=yes rate=44100 ch=2 samples=2334720 gain=0.8100 first=c29a7452cec88383 last=c29a7452cec88383 final=c29a7452cec88383 10.50s OK
+China01_Final_00s: load frames=800 rendered=799 end_index=799 800x600 fps=0/0 audio=yes rate=44100 ch=2 samples=1176960 gain=0.8100 first=f053efbd2950fb83 last=012b36ce86d2bd8a final=54d2a70336cf756c 8.14s OK
+China02_Final_00s: load frames=800 rendered=799 end_index=799 800x600 fps=0/0 audio=yes rate=44100 ch=2 samples=1176960 gain=0.8100 first=f053efbd2950fb83 last=396cde3102ff477c final=67e0c5f0a59d79aa 8.83s OK
+China03_Final_00s: load frames=800 rendered=799 end_index=799 800x600 fps=0/0 audio=yes rate=44100 ch=2 samples=1176960 gain=0.8100 first=f053efbd2950fb83 last=64ed9c4f16df42f4 final=07f9af24dee222c4 9.56s OK
+China04_Final_00s: load frames=800 rendered=799 end_index=799 800x600 fps=0/0 audio=yes rate=44100 ch=2 samples=1176960 gain=0.8100 first=f053efbd2950fb83 last=9dc48ada6d856a9c final=774c7e458d445964 6.33s OK
+China05_Final_00s: load frames=800 rendered=799 end_index=799 800x600 fps=0/0 audio=yes rate=44100 ch=2 samples=1176960 gain=0.8100 first=f053efbd2950fb83 last=c6b6f595880bee4c final=20e71016ebf1c41c 7.55s OK
+China06_Final_00s: load frames=800 rendered=799 end_index=799 800x600 fps=0/0 audio=yes rate=44100 ch=2 samples=1176960 gain=0.8100 first=f053efbd2950fb83 last=bce829d37abaa18c final=d364ea7af8f71093 9.22s OK
+China07_Final_00s: load frames=800 rendered=799 end_index=799 800x600 fps=0/0 audio=yes rate=44100 ch=2 samples=1176960 gain=0.8100 first=f053efbd2950fb83 last=0d08702bc583ca53 final=016b75b461edc257 6.25s OK
+Comp_AirGen_000: load frames=13 rendered=12 end_index=12 400x324 fps=0/0 audio=no rate=0 ch=0 samples=0 gain=-1.0000 first=3e5d9ef1b3e75d83 last=e1f12854daebfa02 final=75d755ac5d88cf16 0.05s OK
+Comp_AirGen_000: loop frames=13 pass1=13 pass2=13 identical=1 audio_pass1=0 audio_pass2=0 0.07s OK
+Comp_AirGen_inv_000: load frames=13 rendered=12 end_index=12 400x324 fps=0/0 audio=no rate=0 ch=0 samples=0 gain=-1.0000 first=3e5d9ef1b3e75d83 last=23d9f91f4bf9375d final=911485e7d919f340 0.03s OK
+Comp_AirGen_inv_000: loop frames=13 pass1=13 pass2=13 identical=1 audio_pass1=0 audio_pass2=0 0.05s OK
+Comp_BossGen_000: load frames=13 rendered=12 end_index=12 400x324 fps=0/0 audio=no rate=0 ch=0 samples=0 gain=-1.0000 first=3e5d9ef1b3e75d83 last=197c371161e4f4cf final=0b46f6dbf5308370 0.05s OK
+Comp_BossGen_000: loop frames=13 pass1=13 pass2=13 identical=1 audio_pass1=0 audio_pass2=0 0.06s OK
+Comp_BossGen_inv_000: load frames=13 rendered=12 end_index=12 400x324 fps=0/0 audio=no rate=0 ch=0 samples=0 gain=-1.0000 first=3e5d9ef1b3e75d83 last=1c580afe8bf93727 final=299bf5d904acdc2e 0.05s OK
+Comp_BossGen_inv_000: loop frames=13 pass1=13 pass2=13 identical=1 audio_pass1=0 audio_pass2=0 0.07s OK
+Comp_DemolGen_000: load frames=13 rendered=12 end_index=12 400x324 fps=0/0 audio=no rate=0 ch=0 samples=0 gain=-1.0000 first=3e5d9ef1b3e75d83 last=82e669b355d4db1e final=6410ff5d9a73002e 0.06s OK
+Comp_DemolGen_000: loop frames=13 pass1=13 pass2=13 identical=1 audio_pass1=0 audio_pass2=0 0.08s OK
+Comp_DemolGen_inv_000: load frames=13 rendered=12 end_index=12 400x324 fps=0/0 audio=no rate=0 ch=0 samples=0 gain=-1.0000 first=3e5d9ef1b3e75d83 last=c21afee45c6db5b4 final=0bbcec03c9ae460a 0.05s OK
+Comp_DemolGen_inv_000: loop frames=13 pass1=13 pass2=13 identical=1 audio_pass1=0 audio_pass2=0 0.06s OK
+Comp_InfantryGen_000: load frames=13 rendered=12 end_index=12 400x324 fps=0/0 audio=no rate=0 ch=0 samples=0 gain=-1.0000 first=3e5d9ef1b3e75d83 last=372cab0d13b6c474 final=e1f846a21053d478 0.04s OK
+Comp_InfantryGen_000: loop frames=13 pass1=13 pass2=13 identical=1 audio_pass1=0 audio_pass2=0 0.06s OK
+Comp_InfantryGen_inv_000: load frames=13 rendered=12 end_index=12 400x324 fps=0/0 audio=no rate=0 ch=0 samples=0 gain=-1.0000 first=3e5d9ef1b3e75d83 last=3fe309a2419f8f61 final=22fb5ebf7a2206b5 0.05s OK
+Comp_InfantryGen_inv_000: loop frames=13 pass1=13 pass2=13 identical=1 audio_pass1=0 audio_pass2=0 0.09s OK
+Comp_LaserGen_000: load frames=13 rendered=12 end_index=12 400x324 fps=0/0 audio=no rate=0 ch=0 samples=0 gain=-1.0000 first=3e5d9ef1b3e75d83 last=5f520b07be309796 final=320316313db12629 0.07s OK
+Comp_LaserGen_000: loop frames=13 pass1=13 pass2=13 identical=1 audio_pass1=0 audio_pass2=0 0.08s OK
+Comp_LaserGen_inv_000: load frames=13 rendered=12 end_index=12 400x324 fps=0/0 audio=no rate=0 ch=0 samples=0 gain=-1.0000 first=3e5d9ef1b3e75d83 last=a1adbd257ea7a801 final=954b014b6f9490ad 0.05s OK
+Comp_LaserGen_inv_000: loop frames=13 pass1=13 pass2=13 identical=1 audio_pass1=0 audio_pass2=0 0.07s OK
+Comp_NukeGen_000: load frames=13 rendered=12 end_index=12 400x324 fps=0/0 audio=no rate=0 ch=0 samples=0 gain=-1.0000 first=3e5d9ef1b3e75d83 last=b5672852af23e05a final=62253585945792b1 0.05s OK
+Comp_NukeGen_000: loop frames=13 pass1=13 pass2=13 identical=1 audio_pass1=0 audio_pass2=0 0.06s OK
+Comp_NukeGen_inv_000: load frames=13 rendered=12 end_index=12 400x324 fps=0/0 audio=no rate=0 ch=0 samples=0 gain=-1.0000 first=3e5d9ef1b3e75d83 last=a47ff251ae272b0c final=335aed766fd2853e 0.04s OK
+Comp_NukeGen_inv_000: loop frames=13 pass1=13 pass2=13 identical=1 audio_pass1=0 audio_pass2=0 0.10s OK
+Comp_StealthGen_000: load frames=13 rendered=12 end_index=12 400x324 fps=0/0 audio=no rate=0 ch=0 samples=0 gain=-1.0000 first=3e5d9ef1b3e75d83 last=fd4042919fa3277c final=9cea33d10f9ed857 0.10s OK
+Comp_StealthGen_000: loop frames=13 pass1=13 pass2=13 identical=1 audio_pass1=0 audio_pass2=0 0.10s OK
+Comp_StealthGen_inv_000: load frames=13 rendered=12 end_index=12 400x324 fps=0/0 audio=no rate=0 ch=0 samples=0 gain=-1.0000 first=3e5d9ef1b3e75d83 last=31595a23c5c1c60b final=d0179d1a0f1d7308 0.06s OK
+Comp_StealthGen_inv_000: loop frames=13 pass1=13 pass2=13 identical=1 audio_pass1=0 audio_pass2=0 0.10s OK
+Comp_SuperGen_000: load frames=13 rendered=12 end_index=12 400x324 fps=0/0 audio=no rate=0 ch=0 samples=0 gain=-1.0000 first=3e5d9ef1b3e75d83 last=2def7697802a2057 final=e1ebb54318d13504 0.06s OK
+Comp_SuperGen_000: loop frames=13 pass1=13 pass2=13 identical=1 audio_pass1=0 audio_pass2=0 0.07s OK
+Comp_SuperGen_inv_000: load frames=13 rendered=12 end_index=12 400x324 fps=0/0 audio=no rate=0 ch=0 samples=0 gain=-1.0000 first=3e5d9ef1b3e75d83 last=6ba65a0d64b6c6db final=f0e3c4a6d1ebb8f8 0.08s OK
+Comp_SuperGen_inv_000: loop frames=13 pass1=13 pass2=13 identical=1 audio_pass1=0 audio_pass2=0 0.09s OK
+Comp_TankGen_000: load frames=13 rendered=12 end_index=12 400x324 fps=0/0 audio=no rate=0 ch=0 samples=0 gain=-1.0000 first=3e5d9ef1b3e75d83 last=72824aed70faa2c7 final=6f11eeefe5576a91 0.11s OK
+Comp_TankGen_000: loop frames=13 pass1=13 pass2=13 identical=1 audio_pass1=0 audio_pass2=0 0.09s OK
+Comp_TankGen_inv_000: load frames=13 rendered=12 end_index=12 400x324 fps=0/0 audio=no rate=0 ch=0 samples=0 gain=-1.0000 first=3e5d9ef1b3e75d83 last=70aaa961eb565dbd final=89218562a6772338 0.09s OK
+Comp_TankGen_inv_000: loop frames=13 pass1=13 pass2=13 identical=1 audio_pass1=0 audio_pass2=0 0.09s OK
+Comp_ThraxGen_000: load frames=13 rendered=12 end_index=12 400x324 fps=0/0 audio=no rate=0 ch=0 samples=0 gain=-1.0000 first=3e5d9ef1b3e75d83 last=e13ea4843aeca8cb final=069bf69ccfba09a7 0.11s OK
+Comp_ThraxGen_000: loop frames=13 pass1=13 pass2=13 identical=1 audio_pass1=0 audio_pass2=0 0.09s OK
+Comp_ThraxGen_inv_000: load frames=13 rendered=12 end_index=12 400x324 fps=0/0 audio=no rate=0 ch=0 samples=0 gain=-1.0000 first=3e5d9ef1b3e75d83 last=e8bdd5e7d7e7a0d1 final=28ac0b711af36178 0.10s OK
+Comp_ThraxGen_inv_000: loop frames=13 pass1=13 pass2=13 identical=1 audio_pass1=0 audio_pass2=0 0.09s OK
+EA_LOGO: load frames=96 rendered=95 end_index=95 720x486 fps=0/0 audio=yes rate=48000 ch=2 samples=153600 gain=0.8100 first=a9e983539e44d2c9 last=813fbe590db7f683 final=813fbe590db7f683 0.55s OK
+EA_LOGO: loop frames=96 pass1=96 pass2=96 identical=1 audio_pass1=153600 audio_pass2=153600 1.04s OK
+EA_LOGO640: load frames=96 rendered=95 end_index=95 640x480 fps=0/0 audio=yes rate=48000 ch=2 samples=153600 gain=0.8100 first=f83099095b487400 last=c29a7452cec88383 final=c29a7452cec88383 0.83s OK
+EA_LOGO640: loop frames=96 pass1=96 pass2=96 identical=1 audio_pass1=153600 audio_pass2=153600 0.89s OK
+GC_Background: load frames=180 rendered=179 end_index=179 800x600 fps=0/0 audio=yes rate=44100 ch=2 samples=264960 gain=0.8100 first=f053efbd2950fb83 last=1c0b8d7cfd4240b1 final=1c0b8d7cfd4240b1 1.32s OK
+GC_Background: loop frames=180 pass1=180 pass2=180 identical=1 audio_pass1=264960 audio_pass2=264960 2.45s OK
+GLA_end: load frames=1435 rendered=1434 end_index=1434 800x600 fps=0/0 audio=yes rate=44100 ch=2 samples=2110080 gain=0.8100 first=f053efbd2950fb83 last=f053efbd2950fb83 final=f053efbd2950fb83 16.57s OK
+GLA_end640: load frames=1435 rendered=1434 end_index=1434 640x480 fps=0/0 audio=yes rate=44100 ch=2 samples=2110080 gain=0.8100 first=c29a7452cec88383 last=c29a7452cec88383 final=c29a7452cec88383 13.51s OK
+GLA01_Final_00s: load frames=800 rendered=799 end_index=799 800x600 fps=0/0 audio=yes rate=44100 ch=2 samples=1176960 gain=0.8100 first=f053efbd2950fb83 last=2d5ada5ea47d626b final=04cdafd2370592f3 8.41s OK
+GLA02_Final_00s: load frames=800 rendered=799 end_index=799 800x600 fps=0/0 audio=yes rate=44100 ch=2 samples=1176960 gain=0.8100 first=f053efbd2950fb83 last=a835766b6aa6537d final=c064b207efc71f52 7.29s OK
+GLA03_Final_00s: load frames=800 rendered=799 end_index=799 800x600 fps=0/0 audio=yes rate=44100 ch=2 samples=1176960 gain=0.8100 first=f053efbd2950fb83 last=f73b4e4e973b60f1 final=31e253d5b5bb47e4 9.01s OK
+GLA04_Final_00s: load frames=800 rendered=799 end_index=799 800x600 fps=0/0 audio=yes rate=44100 ch=2 samples=1176960 gain=0.8100 first=f053efbd2950fb83 last=091e760f131c654c final=91ef03d016996029 10.18s OK
+GLA05_Final_00s: load frames=800 rendered=799 end_index=799 800x600 fps=0/0 audio=yes rate=44100 ch=2 samples=1176960 gain=0.8100 first=f053efbd2950fb83 last=bb4b84885c852d41 final=7bc03b74e4cd6370 16.57s OK
+GLA06_Final_00s: load frames=800 rendered=799 end_index=799 800x600 fps=0/0 audio=yes rate=44100 ch=2 samples=1176960 gain=0.8100 first=f053efbd2950fb83 last=2644cda6a05386a6 final=537b2b07cfc00613 7.20s OK
+GLA07_Final_00s: load frames=800 rendered=799 end_index=799 800x600 fps=0/0 audio=yes rate=44100 ch=2 samples=1176960 gain=0.8100 first=f053efbd2950fb83 last=9b277189c2e20cd1 final=41d7181f6573e510 9.10s OK
+GLA08_Final_00s: load frames=800 rendered=799 end_index=799 800x600 fps=0/0 audio=yes rate=44100 ch=2 samples=1176960 gain=0.8100 first=f053efbd2950fb83 last=2057182331bb0252 final=b535fd24d3f34a66 6.73s OK
+MD_China01_0: load frames=1538 rendered=1537 end_index=1537 800x600 fps=0/0 audio=yes rate=44100 ch=2 samples=2261760 gain=0.8100 first=5daeaf008e169d5a last=ec203f80246c9c31 final=fca22b301eed5141 44.67s OK
+MD_China02_0: load frames=1097 rendered=1096 end_index=1096 800x600 fps=0/0 audio=yes rate=44100 ch=2 samples=1612800 gain=0.8100 first=5daeaf008e169d5a last=7f7e23c08049728e final=21196b449b90b96c 9.51s OK
+MD_China03_0: load frames=1241 rendered=1240 end_index=1240 800x600 fps=0/0 audio=yes rate=44100 ch=2 samples=1825920 gain=0.8100 first=5daeaf008e169d5a last=964b4da6b40c5a71 final=d25e583ce406fea3 14.66s OK
+MD_China04_0: load frames=1380 rendered=1379 end_index=1379 800x600 fps=0/0 audio=yes rate=44100 ch=2 samples=2029440 gain=0.8100 first=5daeaf008e169d5a last=281ef4f85c9104bc final=cc46fb0e741b74a4 14.20s OK
+MD_China05_0: load frames=1324 rendered=1323 end_index=1323 800x600 fps=0/0 audio=yes rate=44100 ch=2 samples=1946880 gain=0.8100 first=5daeaf008e169d5a last=327615931a392efd final=d6c067bc5d9f0af0 13.09s OK
+MD_GLA01_0: load frames=1293 rendered=1292 end_index=1292 800x600 fps=0/0 audio=yes rate=44100 ch=2 samples=1900800 gain=0.8100 first=7d3cd71bd7654ae7 last=026b9d2892129cdb final=b6e53ae8c35c47e8 19.97s OK
+MD_GLA02_0: load frames=1163 rendered=1162 end_index=1162 800x600 fps=0/0 audio=yes rate=44100 ch=2 samples=1710720 gain=0.8100 first=7d3cd71bd7654ae7 last=051fda3034f27e96 final=4c3c1dd43c605636 12.76s OK
+MD_GLA03_0: load frames=1288 rendered=1287 end_index=1287 800x600 fps=0/0 audio=yes rate=44100 ch=2 samples=1895040 gain=0.8100 first=7d3cd71bd7654ae7 last=90b9cdc1a6e75ecc final=b2cef50be1f0c60e 12.95s OK
+MD_GLA04_0: load frames=1102 rendered=1101 end_index=1101 800x600 fps=0/0 audio=yes rate=44100 ch=2 samples=1620480 gain=0.8100 first=7d3cd71bd7654ae7 last=9272e1fdfbec06c7 final=0c21d4fc4fa1b93a 12.52s OK
+MD_GLA05_0: load frames=1533 rendered=1532 end_index=1532 800x600 fps=0/0 audio=yes rate=44100 ch=2 samples=2254080 gain=0.8100 first=7d3cd71bd7654ae7 last=0f292db14fa571b1 final=097b98199b98b069 21.83s OK
+MD_USA01_0: load frames=1919 rendered=1918 end_index=1918 800x600 fps=0/0 audio=yes rate=44100 ch=2 samples=2822400 gain=0.8100 first=6dee360eebdafc79 last=040ae420b617604d final=64ddce2ea91515fa 26.52s OK
+MD_USA02_0: load frames=1328 rendered=1327 end_index=1327 800x600 fps=0/0 audio=yes rate=44100 ch=2 samples=1952640 gain=0.8100 first=6dee360eebdafc79 last=3b37ca022a194777 final=3da5ed4130f94dbb 20.25s OK
+MD_USA03_0: load frames=1141 rendered=1140 end_index=1140 800x600 fps=0/0 audio=yes rate=44100 ch=2 samples=1678080 gain=0.8100 first=6dee360eebdafc79 last=3708f1986c2d2d05 final=5d7176b71b2fc29f 17.48s OK
+MD_USA04_0: load frames=1335 rendered=1334 end_index=1334 800x600 fps=0/0 audio=yes rate=44100 ch=2 samples=1964160 gain=0.8100 first=6dee360eebdafc79 last=00b05613c1d2bfe8 final=504e348107aa6385 12.25s OK
+MD_USA05_0: load frames=1678 rendered=1677 end_index=1677 800x600 fps=0/0 audio=yes rate=44100 ch=2 samples=2467200 gain=0.8100 first=6dee360eebdafc79 last=6c7e438d2af59c6d final=5218c1376e2f50ca 18.26s OK
+sizzle_review: load frames=1961 rendered=1960 end_index=1960 800x600 fps=0/0 audio=yes rate=44100 ch=2 samples=2883840 gain=0.8100 first=f053efbd2950fb83 last=96d50af485a62e9f final=8f543bfafa82eab2 19.78s OK
+sizzle_review640: load frames=1961 rendered=1960 end_index=1960 640x480 fps=0/0 audio=yes rate=44100 ch=2 samples=2883840 gain=0.8100 first=c29a7452cec88383 last=c29a7452cec88383 final=c29a7452cec88383 14.78s OK
+Training_Final_00s: load frames=800 rendered=799 end_index=799 800x600 fps=0/0 audio=yes rate=44100 ch=2 samples=1176960 gain=0.8100 first=f053efbd2950fb83 last=cd43701f552466d5 final=7835629d02a04bdc 7.32s OK
+USA_end: load frames=1587 rendered=1586 end_index=1586 800x600 fps=0/0 audio=yes rate=44100 ch=2 samples=2334720 gain=0.8100 first=f053efbd2950fb83 last=f053efbd2950fb83 final=f053efbd2950fb83 17.45s OK
+USA_end640: load frames=1587 rendered=1586 end_index=1586 640x480 fps=0/0 audio=yes rate=44100 ch=2 samples=2334720 gain=0.8100 first=c29a7452cec88383 last=c29a7452cec88383 final=c29a7452cec88383 8.23s OK
+USA01_Final_00s: load frames=800 rendered=799 end_index=799 800x600 fps=0/0 audio=yes rate=44100 ch=2 samples=1176960 gain=0.8100 first=f053efbd2950fb83 last=165af1b78dc1c9e2 final=7c5eb8401727378c 7.84s OK
+USA02_Final_00s: load frames=800 rendered=799 end_index=799 800x600 fps=0/0 audio=yes rate=44100 ch=2 samples=1176960 gain=0.8100 first=f053efbd2950fb83 last=b601134e3bf0e8a4 final=46684a41bd47f03e 9.97s OK
+USA03_Final_00s: load frames=800 rendered=799 end_index=799 800x600 fps=0/0 audio=yes rate=44100 ch=2 samples=1176960 gain=0.8100 first=f053efbd2950fb83 last=7bc29573ea814b46 final=9f9ee545c67d9d0d 9.81s OK
+USA04_Final_00s: load frames=800 rendered=799 end_index=799 800x600 fps=0/0 audio=yes rate=44100 ch=2 samples=1176960 gain=0.8100 first=f053efbd2950fb83 last=5e65b4cceeb128e3 final=f73805ec4972ba12 10.19s OK
+USA06_Final_00s: load frames=800 rendered=799 end_index=799 800x600 fps=0/0 audio=yes rate=44100 ch=2 samples=1176960 gain=0.8100 first=f053efbd2950fb83 last=2dd098b72af2bcf5 final=e96a849bd39af98b 11.32s OK
+USA07_Final_00s: load frames=800 rendered=799 end_index=799 800x600 fps=0/0 audio=yes rate=44100 ch=2 samples=1176960 gain=0.8100 first=784402125b917275 last=be59ddddc715e187 final=be59ddddc715e187 8.46s OK
+USA08_Final_00s: load frames=800 rendered=799 end_index=799 800x600 fps=0/0 audio=yes rate=44100 ch=2 samples=1176960 gain=0.8100 first=f053efbd2950fb83 last=c4a00bd583bcb29c final=3e94e18dd08285b8 9.15s OK
+VS_small: load frames=71 rendered=70 end_index=70 96x120 fps=0/0 audio=no rate=0 ch=0 samples=0 gain=-1.0000 first=92bc0ea8879af20a last=e6dc9d85cff87535 final=e6dc9d85cff87535 0.02s OK
+VS_small: loop frames=71 pass1=71 pass2=71 identical=1 audio_pass1=0 audio_pass2=0 0.03s OK
+EA_LOGO: goto last_matches=1 index=95 goto0_index=0 first=a9e983539e44d2c9 audio_during_goto=0 flushes=2 OK
+GC_Background: goto last_matches=1 index=179 goto0_index=0 first=f053efbd2950fb83 audio_during_goto=0 flushes=2 OK
+Comp_AirGen_inv_000: goto last_matches=1 index=12 goto0_index=0 first=3e5d9ef1b3e75d83 audio_during_goto=0 flushes=0 OK
+VS_small: goto last_matches=1 index=70 goto0_index=0 first=92bc0ea8879af20a audio_during_goto=0 flushes=0 OK
+MD_China01_0: goto last_matches=1 index=1537 goto0_index=0 first=5daeaf008e169d5a audio_during_goto=0 flushes=2 OK
+sizzle_review640: goto last_matches=1 index=1960 goto0_index=0 first=c29a7452cec88383 audio_during_goto=0 flushes=2 OK
+EA_LOGO: formats bgr24_mismatch=0 rgb565_off=0 (max 0) rgb555_off=0 (max 0) alpha_not_255=0 OK
+VS_small: formats bgr24_mismatch=0 rgb565_off=0 (max 0) rgb555_off=0 (max 0) alpha_not_255=0 OK
+MD_China01_0: formats bgr24_mismatch=0 rgb565_off=0 (max 0) rgb555_off=0 (max 0) alpha_not_255=0 OK
+EA_LOGO: pace frames=96 took=3.134s
+Comp_AirGen_000: pace frames=13 took=0.736s
+Comp_AirGen_inv_000: pace frames=13 took=0.369s
+VS_small: pace frames=71 took=2.301s
+GC_Background: stall frames=180 took=7.408s
+MD_GLA04_0: loop frames=1102 pass1=1102 pass2=1102 identical=1 audio_pass1=1620480 audio_pass2=1620480 28.50s OK
+EA_LOGO: volume gain@0.5=0.409973 gain@0=0.009979 OK
+EA_LOGO: silent outputs_opened=0 samples=0 OK

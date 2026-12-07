@@ -77,8 +77,7 @@ int main(int argc, char **argv)
 	if (argc < 3) { fprintf(stderr, "usage: harness <root> <mode> [movie...]\n"); return 2; }
 	// Idle priority, except for timing runs (HARNESS_NORMAL_PRIORITY=1): an idle process on a busy PC is starved and
 	// its pacing says nothing about the game, whose main thread runs at normal priority.
-	if (!getenv("HARNESS_NORMAL_PRIORITY"))
-		SetPriorityClass(GetCurrentProcess(), IDLE_PRIORITY_CLASS);
+	SetPriorityClass(GetCurrentProcess(), getenv("HARNESS_NORMAL_PRIORITY") ? NORMAL_PRIORITY_CLASS : IDLE_PRIORITY_CLASS);
 	// The game runs with a 1 ms timer (FramePacer, WW3D), so Sleep(1) in its video loops sleeps about 1 ms.
 	timeBeginPeriod(1);
 	s_fs.m_root = argv[1];
