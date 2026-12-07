@@ -149,7 +149,7 @@ endforeach()
 d3d8on11_shader(shaders/legacy.hlsl vs_trees vs_4_0 legacy_vs_trees)
 d3d8on11_shader(shaders/legacy.hlsl vs_wave vs_4_0 legacy_vs_wave)
 # F7 chunk 3: the terrain ports' normal-mapped twins (shader model 5: vs_main_nm's outputs)
-foreach(entry ps_terrain_nm ps_terrainnoise_nm ps_terrainnoise2_nm)
+foreach(entry ps_terrain_nm ps_terrainnoise_nm ps_terrainnoise2_nm ps_roadnoise2_nm)
     d3d8on11_shader(shaders/legacy.hlsl ${entry} ps_5_0 legacy_${entry})
 endforeach()
 

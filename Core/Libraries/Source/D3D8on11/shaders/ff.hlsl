@@ -865,7 +865,7 @@ cbuffer FFNormalMapConstants : register(b11)
 	uint4 g_nmMode;	// x: source (0 flat, 1 derived, 2 bumps), y: debug view (0 off, 1 normals, 2 coverage), z: the draw's linked
 	               	// normal map at t24 (0 none, 1 X, Y in red, green; 2 DXT5nm: X in alpha, Y in green)
 	// F7 chunk 3 (the terrain twins, legacy.hlsl): the terrain lights in view space (towards the light), their diffuse colours,
-	// x: the number of lights, y: the height in world units of one unit of luminance (derived scale x world units per atlas texel)
+	// x: the number of lights, y: world units per texel of the terrain atlas (the base terrain's height scale is y x g_nmParams.y)
 	float4 g_nmTerrainDir[3];
 	float4 g_nmTerrainDiffuse[3];
 	float4 g_nmTerrainParams;
@@ -925,6 +925,43 @@ float3 NmTangentNormal(float2 uv, float2 dx, float2 dy)
 	return g_nmMode.z != 0u ? linked : float3(slope, 1.0);
 }
 
+// F7 chunk 3: the terrain's helpers (also used by the terrain ports' twins in legacy.hlsl).
+// The triangle's normal from the derivatives of the view-space position, turned towards the camera; len2 its squared length
+// before normalising (0 where it is not defined).
+float3 NmFacetNormal(float3 viewPos, float3 dp1, float3 dp2, out float len2)
+{
+	float3 n = cross(dp1, dp2);
+	len2 = dot(n, n);
+	n = len2 > 1e-30 ? n * rsqrt(len2) : float3(0.0, 0.0, -1.0);
+	return dot(n, viewPos) > 0.0 ? -n : n;
+}
+
+// The normal of a height field over the surface (Mikkelsen 2010, "Bump Mapping Unparametrized Surfaces on the GPU"): hx, hy are
+// the height's change (world units) per screen pixel in x and y; no tangent frame, so any texture layout works.
+float3 NmSurfaceGradient(float3 ng, float3 dp1, float3 dp2, float hx, float hy)
+{
+	const float3 r1 = cross(dp2, ng);
+	const float3 r2 = cross(ng, dp1);
+	const float det = dot(dp1, r1);
+	const float3 grad = (det < 0.0 ? -1.0 : 1.0) * (hx * r1 + hy * r2);
+	const float3 p = abs(det) * ng - grad;
+	const float l = dot(p, p);
+	return l > 1e-30 ? p * rsqrt(l) : ng;
+}
+
+// The terrain lights' delta: for each, diffuse x (sat(Np.L) - sat(Ng.L)) (0 where Np = Ng)
+float3 NmTerrainLightDelta(float3 np, float3 ng)
+{
+	float3 delta = float3(0.0, 0.0, 0.0);
+	const uint count = min((uint)g_nmTerrainParams.x, 3u);
+	for (uint l = 0; l < count; ++l)
+	{
+		const float3 L = g_nmTerrainDir[l].xyz;
+		delta += g_nmTerrainDiffuse[l].rgb * (saturate(dot(np, L)) - saturate(dot(ng, L)));
+	}
+	return delta;
+}
+
 // The stage cascade below is a copy of PixelMain's, kept separate so the classic shaders' bytecode stays byte-identical. A fix to
 // PixelMain must be copied here too; ext.normalmap.flat (the twins with a flat normal: 0 px against the classic picture) catches a drift.
 float4 PixelMainNM(VSOutputNM nm, const uint maxStages)
@@ -949,68 +986,95 @@ float4 PixelMainNM(VSOutputNM nm, const uint maxStages)
 	const float3 viewPos = nm.nmPosition.xyz;
 	const float3 dp1 = ddx(viewPos);
 	const float3 dp2 = ddy(viewPos);
-	const float nlen = dot(nm.nmNormal.xyz, nm.nmNormal.xyz);
-	const float3 ng = nlen > 0.0 ? nm.nmNormal.xyz * rsqrt(nlen) : float3(0.0, 0.0, 0.0);
-	float3 np = ng;
-	if (g_nmMode.x != 0u && g_stage[0].y == STAGE_2D && nlen > 0.0)
+	float3 np = float3(0.0, 0.0, -1.0);
+	if (g_nmMode.w == 1u)
 	{
-		const float3 t = NmTangentNormal(uv[0].xy, dx[0].xy, dy[0].xy);
-		if (t.x != 0.0 || t.y != 0.0)
+		// F7 chunk 3b: terrain detail (roads, 3-way blend tiles): prelit with the terrain's baked lighting, so the delta is for the
+		// terrain lights (b11) on the triangle's normal, and the detail comes from stage 0's luminance in screen space
+		float ngLen;
+		const float3 ngT = NmFacetNormal(viewPos, dp1, dp2, ngLen);
+		np = ngT;
+		[branch] if (g_nmMode.x != 0u && ngLen > 1e-30 && g_stage[0].y == STAGE_2D)
 		{
-			// Cotangent frame from the derivatives of the position and the texture coordinate (handedness included, so mirrored
-			// and flipped coordinates work)
-			const float3 dp2perp = cross(dp2, ng);
-			const float3 dp1perp = cross(ng, dp1);
-			const float3 tu = dp2perp * dx[0].x + dp1perp * dy[0].x;
-			const float3 tv = dp2perp * dx[0].y + dp1perp * dy[0].y;
-			const float m = max(dot(tu, tu), dot(tv, tv));
-			if (m > 1e-30)
-			{
-				const float inv = rsqrt(m);
-				const float3 p = tu * (inv * t.x) + tv * (inv * t.y) + ng * t.z;
-				np = normalize(p);
-			}
+			uint w, h, levels;
+			g_tex0.GetDimensions(0, w, h, levels);
+			const float2 d0x = dx[0].xy, d0y = dy[0].xy;
+			const float texels = max(length(d0x), length(d0y)) * (float)max(max(w, h), 1u);
+			const float k = clamp(1.0 / max(texels, 1e-4), 1.0, 8.0);
+			const float texelWorld = 0.5 * (length(dp1) + length(dp2)) / max(texels, 1e-6);	// world units per texel here
+			const float scale = g_nmParams.x * g_nmParams.y * texelWorld / (2.0 * k);
+			const float2 uv0 = uv[0].xy;
+			const float hx = (NmLuminance(uv0 + k * d0x, d0x, d0y) - NmLuminance(uv0 - k * d0x, d0x, d0y)) * scale;
+			const float hy = (NmLuminance(uv0 + k * d0y, d0x, d0y) - NmLuminance(uv0 - k * d0y, d0x, d0y)) * scale;
+			np = NmSurfaceGradient(ngT, dp1, dp2, hx, hy);
+			diffuse.rgb = saturate(diffuse.rgb + NmTerrainLightDelta(np, ngT));
 		}
 	}
-	float3 delta = float3(0.0, 0.0, 0.0);
-	const uint count = min(n_vsFlags.z, 10u);
-	for (uint l = 0; l < count; ++l)
+	else
 	{
-		const uint type = (uint)n_lights[l].position.w;
-		float3 toLight;
-		float attenuation = 1.0;
-		if (type == 3u)
+		const float nlen = dot(nm.nmNormal.xyz, nm.nmNormal.xyz);
+		const float3 ng = nlen > 0.0 ? nm.nmNormal.xyz * rsqrt(nlen) : float3(0.0, 0.0, 0.0);
+		np = ng;
+		if (g_nmMode.x != 0u && g_stage[0].y == STAGE_2D && nlen > 0.0)
 		{
-			toLight = -n_lights[l].direction.xyz;
-		}
-		else
-		{
-			const float3 d = n_lights[l].position.xyz - viewPos;
-			const float distance = length(d);
-			toLight = distance > 0.0 ? d / distance : float3(0.0, 0.0, 0.0);
-			if (distance > n_lights[l].direction.w)
+			const float3 t = NmTangentNormal(uv[0].xy, dx[0].xy, dy[0].xy);
+			if (t.x != 0.0 || t.y != 0.0)
 			{
-				attenuation = 0.0;
+				// Cotangent frame from the derivatives of the position and the texture coordinate (handedness included, so mirrored
+				// and flipped coordinates work)
+				const float3 dp2perp = cross(dp2, ng);
+				const float3 dp1perp = cross(ng, dp1);
+				const float3 tu = dp2perp * dx[0].x + dp1perp * dy[0].x;
+				const float3 tv = dp2perp * dx[0].y + dp1perp * dy[0].y;
+				const float m = max(dot(tu, tu), dot(tv, tv));
+				if (m > 1e-30)
+				{
+					const float inv = rsqrt(m);
+					const float3 p = tu * (inv * t.x) + tv * (inv * t.y) + ng * t.z;
+					np = normalize(p);
+				}
+			}
+		}
+		float3 delta = float3(0.0, 0.0, 0.0);
+		const uint count = min(n_vsFlags.z, 10u);
+		for (uint l = 0; l < count; ++l)
+		{
+			const uint type = (uint)n_lights[l].position.w;
+			float3 toLight;
+			float attenuation = 1.0;
+			if (type == 3u)
+			{
+				toLight = -n_lights[l].direction.xyz;
 			}
 			else
 			{
-				const float a = n_lights[l].atten.x + n_lights[l].atten.y * distance + n_lights[l].atten.z * distance * distance;
-				attenuation = a > 0.0 ? 1.0 / a : 1.0;
-			}
-			if (type == 2u)
-			{
-				const float rho = dot(-toLight, n_lights[l].direction.xyz);
-				const float cosTheta = n_lights[l].spot.x;
-				const float cosPhi = n_lights[l].spot.y;
-				if (rho <= cosPhi)
+				const float3 d = n_lights[l].position.xyz - viewPos;
+				const float distance = length(d);
+				toLight = distance > 0.0 ? d / distance : float3(0.0, 0.0, 0.0);
+				if (distance > n_lights[l].direction.w)
+				{
 					attenuation = 0.0;
+				}
 				else
-					attenuation *= pow(max((rho - cosPhi) / max(cosTheta - cosPhi, 1e-6), 0.0), n_lights[l].atten.w);
+				{
+					const float a = n_lights[l].atten.x + n_lights[l].atten.y * distance + n_lights[l].atten.z * distance * distance;
+					attenuation = a > 0.0 ? 1.0 / a : 1.0;
+				}
+				if (type == 2u)
+				{
+					const float rho = dot(-toLight, n_lights[l].direction.xyz);
+					const float cosTheta = n_lights[l].spot.x;
+					const float cosPhi = n_lights[l].spot.y;
+					if (rho <= cosPhi)
+						attenuation = 0.0;
+					else
+						attenuation *= pow(max((rho - cosPhi) / max(cosTheta - cosPhi, 1e-6), 0.0), n_lights[l].atten.w);
+				}
 			}
+			delta += n_lights[l].diffuse.rgb * (attenuation * (saturate(dot(np, toLight)) - saturate(dot(ng, toLight))));
 		}
-		delta += n_lights[l].diffuse.rgb * (attenuation * (saturate(dot(np, toLight)) - saturate(dot(ng, toLight))));
+		diffuse.rgb = saturate(diffuse.rgb + nm.nmDiffuse.rgb * delta);
 	}
-	diffuse.rgb = saturate(diffuse.rgb + nm.nmDiffuse.rgb * delta);
 
 	if (g_nmMode.y == 1u)
 		return float4(np * 0.5 + 0.5, 1.0);	// debug view normals: the view-space normal as colour

@@ -1749,11 +1749,19 @@ static void W3DRemaster_LinkRecoloredNormalMap(IDirect3DBaseTexture8* texture, c
 	W3DRemaster_LinkNormalMapFrom(texture, name, true);
 }
 
+/// F7 chunk 3b: the roads and 3-way blend tiles bracket their draws with this (DX8Wrapper_NormalMapTerrainClassHook)
+static void W3DRemaster_NormalMapTerrainClass(unsigned cls)
+{
+	if (s_rendererExt)
+		s_rendererExt->SetNormalMapTerrainClass(cls);
+}
+
 static void W3DRemaster_ApplyNormalMaps()
 {
 	s_nmOn = false;
 	s_nmTerrain = false;
 	W3DAssetManager_RecolorHook = nullptr;
+	DX8Wrapper_NormalMapTerrainClassHook = nullptr;
 	W3DRemaster_ReleaseNormalMapCache();
 	bool enabled = TheGlobalData->m_remasterNormalMaps == 1;
 	const char* source = "RemasterNormalMaps";
@@ -1831,6 +1839,8 @@ static void W3DRemaster_ApplyNormalMaps()
 	}
 	s_nmOn = true;
 	s_nmTerrain = terrain;
+	if (terrain)
+		DX8Wrapper_NormalMapTerrainClassHook = W3DRemaster_NormalMapTerrainClass;	// 3b: roads and 3-way blend tiles
 	if (!s_nmDir.isEmpty())
 	{
 		// The loader's hook links them (set here as well when the CPU copies are kept: it then only links)
@@ -1843,7 +1853,7 @@ static void W3DRemaster_ApplyNormalMaps()
 	NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: normal maps (%s): %s, strength %g, height scale %g%s; lit, textured, opaque models%s (water, "
 		"effects and the UI stay classic); the shell map behind the menus stays classic", source, sources[settings.source], (double)strength,
 		(double)settings.derivedScale, settings.flipY ? ", green flipped (testing aid)" : "",
-		terrain ? " and the base terrain (RemasterNormalMapTerrain = On; roads, blend tiles and shorelines stay classic for now)" : " only (RemasterNormalMapTerrain = Off)");
+		terrain ? " and the terrain with its roads and blend tiles (RemasterNormalMapTerrain = On)" : " only (RemasterNormalMapTerrain = Off)");
 }
 #endif
 
@@ -2034,6 +2044,7 @@ static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
 		s_nmTerrain = false;	// F7 chunk 3
 		W3DAssetManager_RecolorHook = nullptr;
 		W3DRemaster_ReleaseNormalMapCache();	// before the device goes
+		DX8Wrapper_NormalMapTerrainClassHook = nullptr;
 		s_softClassSent = 0;
 		DX8Wrapper_SoftParticleClassHook = nullptr;
 		DX8Wrapper_SoftParticleClass = 0;

@@ -234,6 +234,7 @@ public:
 	BOOL STDMETHODCALLTYPE SetNormalMapFrame(BOOL armed) override;
 	BOOL STDMETHODCALLTYPE SetCompanionTextures(IDirect3DBaseTexture8* diffuse, IDirect3DBaseTexture8* normal) override;
 	BOOL STDMETHODCALLTYPE SetNormalMapTerrainLights(const RemasterNormalMapTerrainLights* lights) override;	// F7 chunk 3
+	BOOL STDMETHODCALLTYPE SetNormalMapTerrainClass(UINT cls) override;	// F7 chunk 3b
 	// SelfTestAccess (W2)
 	bool ReadSceneDepth(std::vector<float>& linear, UINT& width, UINT& height, std::string& error) override;
 	// SelfTestAccess (W3c, G53; d3d8on11_pixelhistory.cpp)
@@ -1240,10 +1241,14 @@ private:
 	// F7 chunk 3 (the terrain): the TERRAIN pass's twins of the terrain ports (shaders\legacy.hlsl ps_terrain*_nm)
 	RemasterNormalMapTerrainLights m_nmTerrainLights = {};	///< SetNormalMapTerrainLights (count 0 and size 0 until then)
 	bool m_nmTerrainPass = false;	///< the armed pass is TERRAIN (else OPAQUE)
-	ID3D11PixelShader* m_nmTerrainPS[3] = {};	///< ps_terrain_nm, ps_terrainnoise_nm, ps_terrainnoise2_nm
+	ID3D11PixelShader* m_nmTerrainPS[4] = {};	///< ps_terrain_nm, ps_terrainnoise_nm, ps_terrainnoise2_nm; 3b: ps_roadnoise2_nm
 	unsigned long long m_nmTerrainDraws = 0, m_nmTerrainPrimitives = 0, m_nmTerrainRefused = 0;	///< summary line
-	/// PrepareDraw inside an armed TERRAIN pass: the twin of this draw's terrain port, or null (counted)
-	ID3D11PixelShader* NmTerrainShader(D3DPRIMITIVETYPE type, DWORD fvf, const LegacyShader* legacyVS, const LegacyShader* legacyPS);
+	unsigned long long m_nmDetailDraws = 0, m_nmDetailRefused = 0;	///< 3b: terrain detail (class 1) draws normal-mapped / refused
+	UINT m_nmTerrainClass = 0;	///< 3b: SetNormalMapTerrainClass
+	bool m_nmDrawDetailFF = false;	///< 3b: this draw is terrain detail through the fixed-function stages (PixelMainNM's terrain mode)
+	/// PrepareDraw inside an armed TERRAIN pass: the twin of this draw's terrain or road port (null for the fixed-function stages,
+	/// then *ff says whether the draw is terrain detail for the fixed-function twin), or null (counted)
+	ID3D11PixelShader* NmTerrainShader(D3DPRIMITIVETYPE type, DWORD fvf, const LegacyShader* legacyVS, const LegacyShader* legacyPS, bool wrap, bool* ff);
 };
 
 } // namespace d3d8on11

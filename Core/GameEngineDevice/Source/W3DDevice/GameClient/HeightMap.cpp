@@ -2419,6 +2419,8 @@ void HeightMapRenderObjClass::renderExtraBlendTiles()
 
 			Int devicePasses=W3DShaderManager::getShaderPasses(st);
 
+			if (DX8Wrapper_NormalMapTerrainClassHook != nullptr)
+				DX8Wrapper_NormalMapTerrainClassHook(1);	// 0 Hour Remastered (F7 chunk 3b): the 3-way blend tiles are terrain detail
 			for (Int pass=0; pass < devicePasses; pass++)
 			{
 				W3DShaderManager::setShader(st, pass);
@@ -2427,6 +2429,8 @@ void HeightMapRenderObjClass::renderExtraBlendTiles()
 					m_numVisibleExtraBlendTiles += indexCount/6;
 				}
 			}
+			if (DX8Wrapper_NormalMapTerrainClassHook != nullptr)
+				DX8Wrapper_NormalMapTerrainClassHook(0);
 			W3DShaderManager::resetShader(st);
 		}
   }

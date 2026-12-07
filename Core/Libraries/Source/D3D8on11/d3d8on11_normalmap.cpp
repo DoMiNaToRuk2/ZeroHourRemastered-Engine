@@ -48,6 +48,7 @@
 #include "legacy_ps_terrain_nm.h"
 #include "legacy_ps_terrainnoise_nm.h"
 #include "legacy_ps_terrainnoise2_nm.h"
+#include "legacy_ps_roadnoise2_nm.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -193,29 +194,65 @@ BOOL NativeDevice8::SetNormalMapTerrainLights(const RemasterNormalMapTerrainLigh
 	return TRUE;
 }
 
-ID3D11PixelShader* NativeDevice8::NmTerrainShader(D3DPRIMITIVETYPE type, DWORD fvf, const LegacyShader* legacyVS, const LegacyShader* legacyPS)
+BOOL NativeDevice8::SetNormalMapTerrainClass(UINT cls)
+{
+	if (cls > 1u)
+		return FALSE;
+	m_nmTerrainClass = cls;
+	return TRUE;
+}
+
+ID3D11PixelShader* NativeDevice8::NmTerrainShader(D3DPRIMITIVETYPE type, DWORD fvf, const LegacyShader* legacyVS, const LegacyShader* legacyPS, bool wrap,
+	bool* ff)
 {
 	// Only called while armed in TERRAIN. The base terrain: one of the three terrain ports over the fixed-function vertex path
-	// (untransformed vertices), opaque triangles into the world.
+	// (untransformed vertices), opaque triangles into the world. 3b: terrain detail (class 1: roads, 3-way blend tiles) through
+	// the roadnoise2.pso port or the fixed-function stages, opaque or alpha-blended.
+	*ff = false;
+	m_nmDrawDetailFF = false;
+	m_nmDrawCompanion = 0;	// the terrain has no linked normal maps yet (the atlas's own reader: a later chunk)
+	m_nmDrawCompanionSRV = nullptr;
 	int k = -1;
 	if (legacyPS && legacyPS->entry)
 	{
 		const unsigned long long h = legacyPS->entry->hash;
 		k = h == 0x917FA22BD1875279ull ? 0 : h == 0xFC4B1CC02AE4C67Aull ? 1 : h == 0x8486A35F8E380A89ull ? 2 : -1;
+		if (k < 0 && m_nmTerrainClass == 1u && h == 0xC87A4458147F757Aull)
+			k = 3;	// roadnoise2.pso
 	}
-	if (k < 0)
-		return nullptr;	// not the base terrain (not counted: the shroud, roads, blend tiles and props are not candidates yet)
-	if (legacyVS || (fvf & D3DFVF_POSITION_MASK) == D3DFVF_XYZRHW || m_renderTarget != m_backBuffer || m_nativeDrawActive
-		|| m_renderStates[D3DRS_ALPHABLENDENABLE] || type < D3DPT_TRIANGLELIST || m_passDepth == 0
-		|| m_passStack[m_passDepth - 1] != (int)REMASTER_PASS_TERRAIN || !m_nmTerrainPS[k])
+	const bool common = !legacyVS && (fvf & D3DFVF_POSITION_MASK) != D3DFVF_XYZRHW && m_renderTarget == m_backBuffer && !m_nativeDrawActive
+		&& type >= D3DPT_TRIANGLELIST && !wrap && m_passDepth > 0 && m_passStack[m_passDepth - 1] == (int)REMASTER_PASS_TERRAIN;
+	if (k >= 0 && k < 3)
 	{
-		++m_nmTerrainRefused;
+		if (!common || m_renderStates[D3DRS_ALPHABLENDENABLE] || !m_nmTerrainPS[k])
+		{
+			++m_nmTerrainRefused;
+			return nullptr;
+		}
+		++m_nmTerrainDraws;
+		return m_nmTerrainPS[k];
+	}
+	if (m_nmTerrainClass != 1u)
+		return nullptr;	// not terrain (not counted: the shroud, scorch marks, tracks and props stay classic)
+	// Terrain detail: lighting off (the terrain's baked colours), stage 0 a 2D texture at the vertex's coordinates, opaque or
+	// blended by its alpha (never a multiply: nothing like the shroud)
+	const DWORD* rs = m_renderStates;
+	const DWORD* t0 = m_textureStageStates[0];
+	const bool blendOk = !rs[D3DRS_ALPHABLENDENABLE] || (rs[D3DRS_SRCBLEND] == D3DBLEND_SRCALPHA && rs[D3DRS_DESTBLEND] == D3DBLEND_INVSRCALPHA);
+	const bool textureOk = m_textures[0] && m_textures[0]->GetType() == D3DRTYPE_TEXTURE && (t0[D3DTSS_TEXCOORDINDEX] & 0xFFFF0000) == 0
+		&& (t0[D3DTSS_TEXTURETRANSFORMFLAGS] & D3DTTFF_PROJECTED) == 0;
+	const bool ok = common && blendOk && textureOk && !rs[D3DRS_LIGHTING] && (k == 3 ? m_nmTerrainPS[3] != nullptr : (!legacyPS && t0[D3DTSS_COLOROP] != D3DTOP_DISABLE));
+	if (!ok)
+	{
+		++m_nmDetailRefused;
 		return nullptr;
 	}
-	m_nmDrawCompanion = 0;	// the terrain atlas has no linked normal map yet (its own reader: a later chunk)
-	m_nmDrawCompanionSRV = nullptr;
-	++m_nmTerrainDraws;
-	return m_nmTerrainPS[k];
+	++m_nmDetailDraws;
+	if (k == 3)
+		return m_nmTerrainPS[3];
+	*ff = true;
+	m_nmDrawDetailFF = true;
+	return nullptr;
 }
 
 BOOL NativeDevice8::SetCompanionTextures(IDirect3DBaseTexture8* diffuse, IDirect3DBaseTexture8* normal)
@@ -303,9 +340,8 @@ void NativeDevice8::NmBind()
 	c[1] = m_nmSettings.derivedScale;
 	c[2] = m_nmSettings.flipY ? -1.0f : 1.0f;
 	c[3] = 0.0f;
-	const UINT mode[4] = { m_nmSettings.source,
+	UINT mode[4] = { m_nmSettings.source,
 		m_debugView == REMASTER_DEBUG_VIEW_NORMALS ? 1u : (m_debugView == REMASTER_DEBUG_VIEW_NM_COVERAGE ? 2u : 0u), m_nmDrawCompanion, 0u };
-	memcpy(&c[4], mode, sizeof(mode));
 	if (m_nmTerrainPass)
 	{
 		// F7 chunk 3: the terrain lights in view space (towards the light, normalised; the view matrix is row-vector D3D style),
@@ -324,8 +360,10 @@ void NativeDevice8::NmBind()
 			}
 		}
 		c[32] = (float)l.count;
-		c[33] = m_nmSettings.derivedScale * l.texelWorld;
+		c[33] = l.texelWorld;
+		mode[3] = m_nmDrawDetailFF ? 1u : 0u;	// PixelMainNM's terrain mode
 	}
+	memcpy(&c[4], mode, sizeof(mode));
 	if (!m_nmUploadedValid || memcmp(c, m_nmUploaded, sizeof(c)) != 0)
 	{
 		m_context->UpdateSubresource(m_nmConstants, 0, nullptr, c, 0, 0);
@@ -359,6 +397,8 @@ bool NativeDevice8::NmEnsureObjects()
 	if (SUCCEEDED(hr))
 		hr = m_device->CreatePixelShader(g_legacy_ps_terrainnoise2_nm, sizeof(g_legacy_ps_terrainnoise2_nm), nullptr, &m_nmTerrainPS[2]);
 	if (SUCCEEDED(hr))
+		hr = m_device->CreatePixelShader(g_legacy_ps_roadnoise2_nm, sizeof(g_legacy_ps_roadnoise2_nm), nullptr, &m_nmTerrainPS[3]);
+	if (SUCCEEDED(hr))
 	{
 		D3D11_BUFFER_DESC bd = {};
 		bd.ByteWidth = sizeof(m_nmUploaded);
@@ -389,6 +429,7 @@ void NativeDevice8::ReleaseNormalMaps()
 	m_nmUploadedValid = false;
 	m_nmArmed = false;
 	m_nmTerrainPass = false;
+	m_nmTerrainClass = 0;
 	m_nmFailed = false;	// a new size or device tries again
 }
 
@@ -407,9 +448,10 @@ void NativeDevice8::LogNormalMapSummary()
 	}
 	char buf[1024];
 	snprintf(buf, sizeof(buf), "%llu armed passes (%llu refused), %llu normal-mapped draws (%llu primitives, %llu with a linked normal map; %llu links); "
-		"draws of armed passes not normal-mapped: %s; terrain: %llu normal-mapped draws (%llu primitives), %llu terrain port draws refused",
+		"draws of armed passes not normal-mapped: %s; terrain: %llu normal-mapped draws (%llu primitives), %llu terrain port draws refused; "
+		"terrain detail (roads, blend tiles): %llu normal-mapped draws, %llu refused",
 		m_nmFrames, m_nmFramesRefused, m_nmDraws, m_nmPrimitives, m_nmCompanionDraws, m_nmLinks, refused[0] ? refused : "none", m_nmTerrainDraws,
-		m_nmTerrainPrimitives, m_nmTerrainRefused);
+		m_nmTerrainPrimitives, m_nmTerrainRefused, m_nmDetailDraws, m_nmDetailRefused);
 	Log("D3D8on11: normal maps: %s", buf);
 	TraceNote("device", "normalmaps", buf);
 }

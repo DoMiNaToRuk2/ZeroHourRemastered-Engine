@@ -70,7 +70,7 @@ static const GUID IID_IRemasterD3D11Ext = { 0xa3c1e5f2, 0x7b4d, 0x4c8e, { 0x9f, 
 ///     appended at the end; the debug views NORMALS and NM_COVERAGE (10 and 11; 8 and 9 are F4's)). On the f7-normalmaps branch
 ///     before the F4 merge there are no version 17 methods; nothing on this branch calls them. F7 chunk 3 (the terrain, before
 ///     version 18 lands): RemasterNormalMapSettings.terrain (was reserved[0]), SetNormalMapTerrainLights appended, SetNormalMapFrame
-///     also arms TERRAIN.
+///     also arms TERRAIN; chunk 3b: SetNormalMapTerrainClass appended (roads, 3-way blend tiles).
 #define REMASTER_D3D11_EXT_VERSION 18
 
 /// The passes of a frame. WORLD is the 3D world of the tactical view (W3DDisplay::draw's drawViews(); also the menus' shell
@@ -619,4 +619,10 @@ public:
 	/// (nothing changed, logged once) for a wrong size, a count above 3 or a value out of range or NaN. Without a call no TERRAIN
 	/// pass is armed.
 	virtual BOOL STDMETHODCALLTYPE SetNormalMapTerrainLights(const RemasterNormalMapTerrainLights* lights) = 0;
+	/// F7 chunk 3b: the class of the following draws until the next call: 0 (the default) none, 1 terrain detail (roads and the
+	/// 3-way blend tiles: prelit with the terrain's baked lighting, drawn in TERRAIN after the base). In an armed TERRAIN pass, a
+	/// class 1 draw through the fixed-function stages (lighting off, a 2D texture on stage 0 with its coordinates from the vertex,
+	/// opaque or alpha-blended) or the roadnoise2.pso port gets the terrain lights' delta. False for an unknown class (nothing
+	/// changed). Costs a store.
+	virtual BOOL STDMETHODCALLTYPE SetNormalMapTerrainClass(UINT cls) = 0;
 };

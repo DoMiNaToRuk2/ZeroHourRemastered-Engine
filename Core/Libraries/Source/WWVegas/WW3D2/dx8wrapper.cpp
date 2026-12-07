@@ -198,6 +198,7 @@ DX8Wrapper_ShadowMeshHookType DX8Wrapper_ShadowMeshHook = nullptr;	// W5/F5 chun
 DX8Wrapper_ShadowReachHookType DX8Wrapper_ShadowReachHook = nullptr;	// 0 Hour Remastered (W5/F5 chunk 4)
 unsigned DX8Wrapper_SoftParticleClass = 0;	// 0 Hour Remastered (F6), see dx8wrapper.h
 DX8Wrapper_SoftParticleClassHookType DX8Wrapper_SoftParticleClassHook = nullptr;
+DX8Wrapper_NormalMapTerrainClassHookType DX8Wrapper_NormalMapTerrainClassHook = nullptr;	// 0 Hour Remastered (F7 chunk 3b), see dx8wrapper.h
 static HRESULT LastCreateDeviceResult = D3D_OK;
 
 // 0 Hour Remastered: load a d3d8.dll by path. A relative path is relative to the exe folder.

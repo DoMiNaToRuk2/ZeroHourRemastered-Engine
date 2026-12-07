@@ -5079,8 +5079,10 @@ void SelfTest::TestNormalMaps(IRemasterD3D11Ext* ext)
 // F7 chunk 3: one frame of World + Terrain with a quad drawn like the base terrain (the game's terrain.pso, untransformed
 // vertices with a colour and two coordinate sets, lighting off), facing the camera at depth 1000 over x, y in -800..800, the
 // same texture on both stages, v0 = (0.5, 0.5, 0.5) with alpha 0 (the first tile only). The pass is armed if `arm`.
+// F7 chunk 3b: with ps 0 the quad is drawn through the fixed-function stages instead (stage 0 = texture x diffuse, alpha from
+// the texture, blended by its alpha) in the terrain class `cls` (1: terrain detail, like the roads and the 3-way blend tiles).
 static bool DrawNmTerrainScene(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, IDirect3DTexture8* tex, DWORD ps, bool arm, BOOL& armed,
-	std::vector<DWORD>& pixels, UINT& w, UINT& h, std::string& error)
+	std::vector<DWORD>& pixels, UINT& w, UINT& h, std::string& error, UINT cls = 0)
 {
 	bool ok = false;
 	IDirect3DSurface8* bb = nullptr;
@@ -5140,6 +5142,19 @@ static bool DrawNmTerrainScene(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, ID
 		}
 		dev->SetVertexShader(D3DFVF_XYZ | D3DFVF_DIFFUSE | D3DFVF_TEX2);
 		dev->SetPixelShader(ps);
+		if (!ps)
+		{
+			dev->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_MODULATE);
+			dev->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
+			dev->SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_DIFFUSE);
+			dev->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
+			dev->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
+			dev->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE);
+			dev->SetTextureStageState(1, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
+			dev->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+			dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
+			dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+		}
 		dev->Clear(0, nullptr, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, 0xFF000000, 1.0f, 0);
 		struct V { float x, y, z; DWORD c; float u0, v0, u1, v1; };
 		const DWORD c = 0x00808080;
@@ -5149,11 +5164,17 @@ static bool DrawNmTerrainScene(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, ID
 		ext->MarkPass(REMASTER_PASS_WORLD, TRUE);
 		ext->MarkPass(REMASTER_PASS_TERRAIN, TRUE);
 		armed = arm ? ext->SetNormalMapFrame(TRUE) : FALSE;
+		ext->SetNormalMapTerrainClass(cls);
 		HRESULT hr = dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, quad, sizeof(V));
+		ext->SetNormalMapTerrainClass(0);
 		ext->MarkPass(REMASTER_PASS_TERRAIN, FALSE);
 		ext->MarkPass(REMASTER_PASS_WORLD, FALSE);
 		dev->EndScene();
 		dev->SetPixelShader(0);
+		dev->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+		dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_ONE);
+		dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ZERO);
+		dev->SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_CURRENT);
 		dev->SetTransform(D3DTS_PROJECTION, &identity);
 		dev->SetTexture(0, nullptr);
 		dev->SetTexture(1, nullptr);
@@ -5284,6 +5305,31 @@ void SelfTest::TestNormalMapTerrain(IRemasterD3D11Ext* ext)
 		m_report.Line("ext.normalmap.terrain", buf);
 	else
 		m_report.Fail("ext.normalmap.terrain", ok ? buf : error.c_str());
+	// F7 chunk 3b (ext.normalmap.terraindetail): the same quad through the fixed-function stages, blended by its alpha. Class 0
+	// (not terrain detail) and the flat source: 0 px against the classic draw; class 1 derived lit from +x: darker; an unknown
+	// class refused.
+	if (ok)
+	{
+		std::vector<DWORD> ffClassic, ffClass0, ffFlat, ffDerived;
+		BOOL a0 = FALSE, a1 = FALSE, a2 = FALSE, a3 = FALSE;
+		RemasterNormalMapSettings derived = on;
+		derived.source = REMASTER_NM_SOURCE_DERIVED;
+		const bool badClass = ext->SetNormalMapTerrainClass(2) != FALSE;
+		bool okFF = ext->SetNormalMapSettings(&offSettings) && ext->SetNormalMapTerrainLights(&lights)
+			&& DrawNmTerrainScene(m_dev, ext, tex, 0, false, a0, ffClassic, w, h, error, 1)
+			&& ext->SetNormalMapSettings(&derived) && DrawNmTerrainScene(m_dev, ext, tex, 0, true, a1, ffClass0, w, h, error, 0)
+			&& DrawNmTerrainScene(m_dev, ext, tex, 0, true, a3, ffDerived, w, h, error, 1)
+			&& ext->SetNormalMapSettings(&on) && DrawNmTerrainScene(m_dev, ext, tex, 0, true, a2, ffFlat, w, h, error, 1);
+		const size_t d0 = okFF ? NmDiffering(ffClass0, ffClassic) : 0, dF = okFF ? NmDiffering(ffFlat, ffClassic) : 0;
+		const int gc = okFF ? (int)(ffClassic[centre] >> 8 & 0xFF) : 0, gd = okFF ? (int)(ffDerived[centre] >> 8 & 0xFF) : 0;
+		const bool passFF = okFF && !badClass && a1 && a2 && a3 && d0 == 0 && dF == 0 && gd < gc - 4;
+		snprintf(buf, sizeof(buf), "%s (fixed-function, blended: class 0 %zu px, flat %zu px differ from the classic draw; derived ramp lit from +x: green %d, "
+			"classic %d; class 2 %s)", passFF ? "pass" : "FAIL", d0, dF, gd, gc, badClass ? "ACCEPTED" : "refused");
+		if (passFF)
+			m_report.Line("ext.normalmap.terraindetail", buf);
+		else
+			m_report.Fail("ext.normalmap.terraindetail", okFF ? buf : error.c_str());
+	}
 	ext->SetNormalMapSettings(&offSettings);
 	SafeRelease(tex);
 	if (ps)
