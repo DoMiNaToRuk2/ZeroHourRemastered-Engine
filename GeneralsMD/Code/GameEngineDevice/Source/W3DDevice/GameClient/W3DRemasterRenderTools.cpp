@@ -118,7 +118,16 @@ void DumpCaps(FILE* f, const D3DCAPS8& c)
 #undef CAP_FLOAT
 }
 
-std::vector<UnsignedInt> s_captureFrames;
+/// A requested capture: the logic frame, and (F9 testing aid, "f.j") the j-th rendered frame after the logic reached it (0..255;
+/// key = frame << 8 | j, so the list sorts by frame then sub-frame). subGiven: the entry was written "f.j" (its file name says j).
+struct CaptureEntry
+{
+	unsigned long long key;
+	Bool subGiven;
+	bool operator<(const CaptureEntry& o) const { return key < o.key; }
+	bool operator==(const CaptureEntry& o) const { return key == o.key; }
+};
+std::vector<CaptureEntry> s_captureFrames;
 size_t s_captureNext = 0;
 Bool s_captureParsed = FALSE;
 
@@ -135,9 +144,27 @@ void ParseCaptureFrames()
 			++p;
 			continue;
 		}
-		if (v > 0)
-			s_captureFrames.push_back((UnsignedInt)v);
 		p = end;
+		unsigned long sub = 0;
+		Bool subGiven = FALSE;
+		if (*p == '.')
+		{
+			// F9 testing aid: "f.j" = the j-th rendered frame after logic frame f (smooth mode draws several per logic frame)
+			const unsigned long j = strtoul(p + 1, &end, 10);
+			if (end != p + 1)
+			{
+				sub = j > 255 ? 255 : j;
+				subGiven = TRUE;
+				p = end;
+			}
+			else
+				++p;
+		}
+		if (v > 0)
+		{
+			const CaptureEntry e = { ((unsigned long long)v << 8) | sub, subGiven };
+			s_captureFrames.push_back(e);
+		}
 	}
 	std::sort(s_captureFrames.begin(), s_captureFrames.end());
 	s_captureFrames.erase(std::unique(s_captureFrames.begin(), s_captureFrames.end()), s_captureFrames.end());
@@ -457,9 +484,22 @@ void W3DRemaster_CaptureFrameIfRequested()
 	if (TheGameLogic == nullptr || !TheGameLogic->isInGame())
 		return;
 
+	// The rendered frames since the logic reached this frame (0 = the first draw of it; "f.j" captures count them)
 	const UnsignedInt frame = TheGameLogic->getFrame();
-	if (frame < s_captureFrames[s_captureNext])
+	static UnsignedInt s_subFrame = 0;
+	static UnsignedInt s_subFrameOf = ~0u;
+	if (frame != s_subFrameOf)
+	{
+		s_subFrameOf = frame;
+		s_subFrame = 0;
+	}
+	else if (s_subFrame < 255)
+		++s_subFrame;
+	const unsigned long long now = ((unsigned long long)frame << 8) | s_subFrame;
+	const CaptureEntry& want = s_captureFrames[s_captureNext];
+	if (now < want.key)
 		return;
+	const UnsignedInt wantFrame = (UnsignedInt)(want.key >> 8), wantSub = (UnsignedInt)(want.key & 0xFF);
 
 	AsciiString dir = TheGlobalData->m_remasterCaptureDir;
 	if (dir.isEmpty())
@@ -473,14 +513,19 @@ void W3DRemaster_CaptureFrameIfRequested()
 
 	// Name the file after the requested frame; note the real frame if the logic skipped past it.
 	char pathname[_MAX_PATH];
-	if (frame == s_captureFrames[s_captureNext])
-		snprintf(pathname, sizeof(pathname), "%s\\f%06u.png", dir.str(), s_captureFrames[s_captureNext]);
+	char sub[16] = "";
+	if (want.subGiven)
+		snprintf(sub, sizeof(sub), "_%02u", wantSub);	// "f.j": f<frame>_<jj>.png
+	if (now == want.key)
+		snprintf(pathname, sizeof(pathname), "%s\\f%06u%s.png", dir.str(), wantFrame, sub);
+	else if (want.subGiven)
+		snprintf(pathname, sizeof(pathname), "%s\\f%06u%s_at%06u_%02u.png", dir.str(), wantFrame, sub, frame, s_subFrame);
 	else
-		snprintf(pathname, sizeof(pathname), "%s\\f%06u_at%06u.png", dir.str(), s_captureFrames[s_captureNext], frame);
+		snprintf(pathname, sizeof(pathname), "%s\\f%06u_at%06u.png", dir.str(), wantFrame, frame);
 	SaveBackBufferPNG(pathname);
 	LogCaptureCamera(dir.str(), strrchr(pathname, '\\') + 1, frame);
 
-	while (s_captureNext < s_captureFrames.size() && s_captureFrames[s_captureNext] <= frame)
+	while (s_captureNext < s_captureFrames.size() && s_captureFrames[s_captureNext].key <= now)
 		++s_captureNext;
 }
 
