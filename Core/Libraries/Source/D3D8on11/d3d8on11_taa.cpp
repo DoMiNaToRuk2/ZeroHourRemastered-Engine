@@ -1403,8 +1403,8 @@ bool NativeDevice8::TaaReactiveAfterDraw(D3DPRIMITIVETYPE type, bool indexed, UI
 	m_context->OMSetDepthStencilState(m_taaReactiveDS, 0);
 	m_context->OMSetBlendState(m_taaReactiveMax, nullptr, 0xFFFFFFFF);
 	// Chunk 3h: a fixed-function draw blended by its source alpha (a wake, a decal, an effect) is weighted by its own pixel's alpha
-	// (its fully transparent parts keep the normal history); anything else (the legacy water shaders, additive or opaque draws)
-	// takes 0.5 over the whole draw
+	// (its fully transparent parts keep the normal history). This includes additive SRCALPHA/ONE effects: their transparent texels
+	// add nothing either. Anything else (the legacy water shaders, ONE/ONE additive or opaque draws) takes 0.5 over the whole draw
 	ID3D11PixelShader* ps = full ? m_taaReactiveFullPS : m_taaReactivePS;
 	if (!full && m_renderStates[D3DRS_ALPHABLENDENABLE] && m_renderStates[D3DRS_SRCBLEND] == D3DBLEND_SRCALPHA)
 	{
