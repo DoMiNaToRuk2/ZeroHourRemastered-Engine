@@ -1093,6 +1093,12 @@ GlobalData::GlobalData()
 	m_remasterWaterReflectionKey = 1.0f;
 	m_remasterWaterReflection.clear();
 	m_remasterWaterParts.clear();
+	m_remasterWaterFoamKey = 1.0f;	// F8 chunk 3
+	m_remasterWaterFoam.clear();
+	m_remasterWaterReflectionModeKey = 1;
+	m_remasterWaterReflectionMode.clear();
+	m_remasterWaterQualityKey = 1;
+	m_remasterWaterQuality.clear();
 	m_remasterWorldTarget.clear();
 	m_remasterWorldResolve.clear();
 	m_remasterExposure = 1.0f;
@@ -1460,6 +1466,9 @@ void GlobalData::parseGameDataDefinition( INI* ini )
 	TheWritableGlobalData->m_remasterWaterClarityKey = optionPref.getRemasterWaterClarity();
 	TheWritableGlobalData->m_remasterWaterWavesKey = optionPref.getRemasterWaterWaves();
 	TheWritableGlobalData->m_remasterWaterReflectionKey = optionPref.getRemasterWaterReflectionStrength();
+	TheWritableGlobalData->m_remasterWaterFoamKey = optionPref.getRemasterWaterFoam();	// F8 chunk 3
+	TheWritableGlobalData->m_remasterWaterReflectionModeKey = optionPref.getRemasterWaterReflection();
+	TheWritableGlobalData->m_remasterWaterQualityKey = optionPref.getRemasterWaterQuality();
 	TheWritableGlobalData->m_remasterRenderer = optionPref.getRemasterRenderer();
 	TheWritableGlobalData->m_remasterD3D8Library = optionPref.getRemasterD3D8Library();
 	TheWritableGlobalData->m_systemTimeFontSize = optionPref.getSystemTimeFontSize();

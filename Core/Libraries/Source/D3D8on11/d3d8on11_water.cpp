@@ -60,10 +60,12 @@ void SafeRelease(T*& p)
 	}
 }
 
-/// t21, t22 and b8 are free in the water pixel shaders (t0-t15 the stages, t16-t19 W3c's fix-up, t20 and b7 F6's soft particles).
+/// t21, t22, t23, s8 and b8 are free in the water pixel shaders (t0-t15 the stages, t16-t19 W3c's fix-up, t20 and b7 F6's soft particles).
 const UINT WATER_DEPTH_SLOT = 21;
 const UINT WATER_COLOR_SLOT = 22;
 const UINT WATER_CONSTANT_SLOT = 8;
+const UINT WATER_SHADOW_SLOT = 23;	///< chunk 3: F5's shadow map (t23) and its comparison sampler (s8)
+const UINT WATER_SAMPLER_SLOT = 8;
 
 /// The classic pixel shaders of the marked draws (d3d8on11_legacy.cpp's registry)
 const unsigned long long WATER_PS_TRAPEZOID = 0xDFFC98B068DE7A82ull;
@@ -110,19 +112,23 @@ BOOL NativeDevice8::SetWaterSettings(const RemasterWaterSettings* settings)
 	for (UINT r : s.reserved)
 		reservedZero = reservedZero && r == 0;
 	const bool ok = s.enabled <= 1u && InRange(s.reflectionStrength, 0.0f, 2.0f) && InRange(s.clarity, 0.0f, 2.0f) && InRange(s.waves, 0.0f, 2.0f)
-		&& (s.parts & ~(UINT)REMASTER_WATER_PART_ALL) == 0 && reservedZero;
+		&& (s.parts & ~(UINT)REMASTER_WATER_PART_ALL) == 0 && InRange(s.foam, 0.0f, 2.0f) && s.reflection <= (UINT)REMASTER_WATER_REFLECTION_PLANAR
+		&& s.quality <= 1u && reservedZero;
 	if (!ok)
 	{
-		LogOnce("water.settings.invalid", "SetWaterSettings: refused (enabled %u, reflection %g, clarity %g, waves %g, parts 0x%X); the settings are unchanged",
-			s.enabled, (double)s.reflectionStrength, (double)s.clarity, (double)s.waves, s.parts);
+		LogOnce("water.settings.invalid", "SetWaterSettings: refused (enabled %u, reflection %g, clarity %g, waves %g, foam %g, mode %u, quality %u, parts 0x%X); "
+			"the settings are unchanged", s.enabled, (double)s.reflectionStrength, (double)s.clarity, (double)s.waves, (double)s.foam, s.reflection, s.quality, s.parts);
 		return FALSE;
 	}
 	if (memcmp(&s, &m_waterSettings, sizeof(s)) != 0)
 	{
-		Log("D3D8on11: water: %s, reflection %g, clarity %g, waves %g, parts%s%s%s%s%s", s.enabled ? "on" : "off", (double)s.reflectionStrength,
-			(double)s.clarity, (double)s.waves, (s.parts & REMASTER_WATER_PART_DEPTH) ? " depth" : "", (s.parts & REMASTER_WATER_PART_REFRACTION) ? " refraction" : "",
+		Log("D3D8on11: water: %s, reflection %g (%s), clarity %g, waves %g, foam %g, quality %s, parts%s%s%s%s%s%s%s", s.enabled ? "on" : "off",
+			(double)s.reflectionStrength, s.reflection == REMASTER_WATER_REFLECTION_SKY ? "sky" : (s.reflection == REMASTER_WATER_REFLECTION_PLANAR ? "planar = screen" : "screen"),
+			(double)s.clarity, (double)s.waves, (double)s.foam, s.quality ? "high" : "medium",
+			(s.parts & REMASTER_WATER_PART_DEPTH) ? " depth" : "", (s.parts & REMASTER_WATER_PART_REFRACTION) ? " refraction" : "",
 			(s.parts & REMASTER_WATER_PART_REFLECTION) ? " reflection" : "", (s.parts & REMASTER_WATER_PART_SPECULAR) ? " specular" : "",
-			(s.parts & REMASTER_WATER_PART_SPARKLES) ? " sparkles" : "");
+			(s.parts & REMASTER_WATER_PART_SPARKLES) ? " sparkles" : "", (s.parts & REMASTER_WATER_PART_FOAM) ? " foam" : "",
+			(s.parts & REMASTER_WATER_PART_SHADOW) ? " shadow" : "");
 		m_waterSettings = s;
 		m_waterUploadedValid = false;
 	}
@@ -185,6 +191,7 @@ BOOL NativeDevice8::SetWaterFrame(const RemasterWaterFrame* frame)
 		return FALSE;
 	}
 	m_waterFrame = f;
+	m_waterShadowAppliesAtArm = m_shadowApplies;	// chunk 3: the shadow map is this frame's if OPAQUE's end applied it
 	m_waterArmed = true;
 	++m_waterFrames;
 	return TRUE;
@@ -257,8 +264,8 @@ void NativeDevice8::WaterAtMarker(RemasterPass pass, BOOL begin)
 				return;
 			}
 		}
-		ID3D11ShaderResourceView* none[2] = { nullptr, nullptr };
-		m_context->PSSetShaderResources(WATER_DEPTH_SLOT, 2, none);
+		ID3D11ShaderResourceView* none[3] = { nullptr, nullptr, nullptr };
+		m_context->PSSetShaderResources(WATER_DEPTH_SLOT, 3, none);
 		m_context->CopyResource(m_waterTerrainDepth, m_sceneDepth);
 		m_waterTerrainValid = true;
 		++m_waterTerrainCopies;
@@ -268,8 +275,8 @@ void NativeDevice8::WaterAtMarker(RemasterPass pass, BOOL begin)
 	{
 		if (m_waterPrepared && m_context)
 		{
-			ID3D11ShaderResourceView* none[2] = { nullptr, nullptr };
-			m_context->PSSetShaderResources(WATER_DEPTH_SLOT, 2, none);
+			ID3D11ShaderResourceView* none[3] = { nullptr, nullptr, nullptr };
+			m_context->PSSetShaderResources(WATER_DEPTH_SLOT, 3, none);
 		}
 		m_waterArmed = false;
 		m_waterPrepared = false;
@@ -438,8 +445,8 @@ bool NativeDevice8::WaterPrepare()
 		viewFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;
 		resolveFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;
 	}
-	ID3D11ShaderResourceView* none[2] = { nullptr, nullptr };
-	m_context->PSSetShaderResources(WATER_DEPTH_SLOT, 2, none);
+	ID3D11ShaderResourceView* none[3] = { nullptr, nullptr, nullptr };
+	m_context->PSSetShaderResources(WATER_DEPTH_SLOT, 3, none);
 	if (m_waterColor)
 	{
 		D3D11_TEXTURE2D_DESC cd = {};
@@ -537,7 +544,8 @@ void NativeDevice8::WaterBind(UINT kind)
 	const D3DMATRIX& p = Transform(D3DTS_PROJECTION);
 	const D3DMATRIX& v = Transform(D3DTS_VIEW);
 	const DWORD* rs = m_renderStates;
-	float c[48] = {};
+	float c[80] = {};
+	static_assert(sizeof(c) == sizeof(m_waterUploaded), "the water constants' size");
 	// g_wProj, g_wViewport, g_wPixels
 	c[0] = p._11;
 	c[1] = p._22;
@@ -581,7 +589,24 @@ void NativeDevice8::WaterBind(UINT kind)
 	c[36] = m_waterSettings.waves;
 	c[37] = (float)fmod((double)m_waterClock * 16.0, 4096.0);	// the clock in about seconds (0.002 per logic frame at 30 frames a second)
 	c[38] = (float)(m_waterFrame.featherLayers ? m_waterFrame.featherLayers : 1u);
-	c[39] = 0.0f;
+	// chunk 3: the foam band's depth (world units): the map's TransparentWaterDepth (at least 2) times the foam setting
+	c[39] = (m_waterSettings.parts & REMASTER_WATER_PART_FOAM) ? (m_waterFrame.shoreDepth > 2.0f ? m_waterFrame.shoreDepth : 2.0f) * m_waterSettings.foam : 0.0f;
+	// chunk 3: the screen reflection's steps (0 = the sky only)
+	const UINT steps = (m_waterSettings.parts & REMASTER_WATER_PART_REFLECTION) && m_waterSettings.reflection != REMASTER_WATER_REFLECTION_SKY
+		? (m_waterSettings.quality ? 32u : 16u) : 0u;
+	// chunk 3: F5's shadow map at the surface, when it was applied in this frame's OPAQUE pass
+	m_waterShadowBound = (m_waterSettings.parts & REMASTER_WATER_PART_SHADOW) && m_shadowSettings.enabled && m_shadowSRV && m_shadowCmpSampler
+		&& m_shadowMapSize > 0 && m_shadowApplies > m_waterShadowAppliesAtArm;
+	if (m_waterShadowBound)
+	{
+		memcpy(&c[48], m_shadowLight, sizeof(m_shadowLight));
+		c[64] = 1.0f;
+		c[65] = 1.5f * m_shadowTexelWorld + 0.5f;	// the bias towards the sun (world units)
+		c[66] = 1.0f / (float)m_shadowMapSize;
+		c[68] = m_shadowShade[0];
+		c[69] = m_shadowShade[1];
+		c[70] = m_shadowShade[2];
+	}
 	// g_wMode: the classic blend of this draw
 	UINT mode = 0;
 	const DWORD src = rs[D3DRS_SRCBLEND], dst = rs[D3DRS_DESTBLEND];
@@ -592,7 +617,7 @@ void NativeDevice8::WaterBind(UINT kind)
 		else if (dst == D3DBLEND_ONE)
 			mode = 2u;
 	}
-	const UINT modeWords[4] = { mode, m_waterSettings.parts, kind, 0u };
+	const UINT modeWords[4] = { mode, m_waterSettings.parts, kind, steps };
 	memcpy(&c[40], modeWords, sizeof(modeWords));
 	// g_wShade (A8R8G8B8)
 	c[44] = (float)((m_waterShade >> 16) & 0xFF) / 255.0f;
@@ -606,8 +631,10 @@ void NativeDevice8::WaterBind(UINT kind)
 		m_waterUploadedValid = true;
 	}
 	m_context->PSSetConstantBuffers(WATER_CONSTANT_SLOT, 1, &m_waterConstants);
-	ID3D11ShaderResourceView* views[2] = { m_waterDepthSRV, m_waterColorSRV };
-	m_context->PSSetShaderResources(WATER_DEPTH_SLOT, 2, views);
+	ID3D11ShaderResourceView* views[3] = { m_waterDepthSRV, m_waterColorSRV, m_waterShadowBound ? m_shadowSRV : nullptr };
+	m_context->PSSetShaderResources(WATER_DEPTH_SLOT, 3, views);
+	if (m_waterShadowBound)
+		m_context->PSSetSamplers(WATER_SAMPLER_SLOT, 1, &m_shadowCmpSampler);
 	// The shader writes the final colour: no blend, rgb only (the alpha, the classic soft edge's opacity, is kept)
 	const UINT sampleMask = rs[D3DRS_MULTISAMPLEMASK];
 	m_context->OMSetBlendState(m_waterBlend, nullptr, sampleMask);

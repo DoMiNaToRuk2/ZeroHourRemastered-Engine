@@ -1302,6 +1302,40 @@ Real OptionPreferences::getRemasterWaterReflectionStrength()
 	return remasterRealKey(*this, "RemasterWaterReflectionStrength", 1.0f, 0.0f, 2.0f);
 }
 
+// 0 Hour Remastered (F8 chunk 3): RemasterWaterFoam = 0..2 (default 1): the shore foam band (0 = no foam).
+Real OptionPreferences::getRemasterWaterFoam()
+{
+	return remasterRealKey(*this, "RemasterWaterFoam", 1.0f, 0.0f, 2.0f);
+}
+
+// 0 Hour Remastered (F8 chunk 3): RemasterWaterReflection = Off (the sky only) | Screen (default) | Planar (not built: Screen).
+// Returns 0, 1 or 2; anything not understood is Screen.
+Int OptionPreferences::getRemasterWaterReflection()
+{
+	OptionPreferences::const_iterator it = find("RemasterWaterReflection");
+	if (it == end())
+		return 1;
+	AsciiString value = it->second;
+	value.trim();
+	if (value.compareNoCase("off") == 0 || value.compareNoCase("sky") == 0)
+		return 0;
+	if (value.compareNoCase("planar") == 0)
+		return 2;
+	return 1;
+}
+
+// 0 Hour Remastered (F8 chunk 3): RemasterWaterQuality = Medium (16 screen-reflection steps) | High (32, the default).
+// Returns 0 or 1; anything not understood is High.
+Int OptionPreferences::getRemasterWaterQuality()
+{
+	OptionPreferences::const_iterator it = find("RemasterWaterQuality");
+	if (it == end())
+		return 1;
+	AsciiString value = it->second;
+	value.trim();
+	return value.compareNoCase("medium") == 0 ? 0 : 1;
+}
+
 // 0 Hour Remastered (F6): RemasterSoftParticlesStreaks = Off / On (default): missile and jet trails soften too. Only Off turns it off.
 Int OptionPreferences::getRemasterSoftParticlesStreaks()
 {

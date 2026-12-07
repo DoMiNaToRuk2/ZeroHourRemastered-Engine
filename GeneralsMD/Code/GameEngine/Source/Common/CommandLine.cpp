@@ -1919,6 +1919,28 @@ Int parseRemasterWaterParts(char *args[], int num)
 	return 2;
 }
 
+// F8 chunk 3: -remasterWaterFoam <0..2>, -remasterWaterReflection <off|screen|planar>, -remasterWaterQuality <medium|high>
+Int parseRemasterWaterFoam(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterWaterFoam = args[1];
+	return 2;
+}
+
+Int parseRemasterWaterReflection(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterWaterReflectionMode = args[1];
+	return 2;
+}
+
+Int parseRemasterWaterQuality(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterWaterQuality = args[1];
+	return 2;
+}
+
 //=============================================================================
 // 0 Hour Remastered: testing aid (W3): -remasterExposure <f> multiplies the world's colour when a separate world target is
 // written to the back buffer (default 1). Client only.
@@ -2303,6 +2325,9 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterWaterWaves", parseRemasterWaterWaves },
 	{ "-remasterWaterReflectionStrength", parseRemasterWaterReflectionStrength },
 	{ "-remasterWaterParts", parseRemasterWaterParts },
+	{ "-remasterWaterFoam", parseRemasterWaterFoam },
+	{ "-remasterWaterReflection", parseRemasterWaterReflection },
+	{ "-remasterWaterQuality", parseRemasterWaterQuality },
 	{ "-showLowFPS", parseRemasterShowLowFPS },
 	{ "-remasterVSync", parseRemasterVSync },
 

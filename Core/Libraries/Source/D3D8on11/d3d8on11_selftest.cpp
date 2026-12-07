@@ -4678,6 +4678,9 @@ void SelfTest::TestWater(IRemasterD3D11Ext* ext)
 	on.clarity = 1.0f;
 	on.waves = 1.0f;
 	on.parts = REMASTER_WATER_PART_ALL;
+	on.foam = 1.0f;
+	on.reflection = REMASTER_WATER_REFLECTION_SCREEN;
+	on.quality = 1;
 	RemasterWaterSettings offSettings = on;
 	offSettings.enabled = 0;
 	int accepted = 0;
@@ -4697,10 +4700,19 @@ void SelfTest::TestWater(IRemasterD3D11Ext* ext)
 	bad.reflectionStrength = -0.1f;
 	accepted += ext->SetWaterSettings(&bad) ? 1 : 0;
 	bad = on;
-	bad.parts = 0x40;
+	bad.parts = 0x80;
 	accepted += ext->SetWaterSettings(&bad) ? 1 : 0;
 	bad = on;
-	bad.reserved[3] = 1;
+	bad.reserved[0] = 1;
+	accepted += ext->SetWaterSettings(&bad) ? 1 : 0;
+	bad = on;
+	bad.foam = 2.5f;
+	accepted += ext->SetWaterSettings(&bad) ? 1 : 0;
+	bad = on;
+	bad.reflection = 3;
+	accepted += ext->SetWaterSettings(&bad) ? 1 : 0;
+	bad = on;
+	bad.quality = 2;
 	accepted += ext->SetWaterSettings(&bad) ? 1 : 0;
 	RemasterWaterFrame frame = {};
 	frame.size = sizeof(frame);
@@ -4716,7 +4728,7 @@ void SelfTest::TestWater(IRemasterD3D11Ext* ext)
 	const BOOL kindBad = ext->SetWaterDraw(3, 0.0f, 0);
 	const BOOL kindOk = ext->SetWaterDraw(REMASTER_WATER_DRAW_NONE, 0.0f, 0);
 	const BOOL offOk = ext->SetWaterSettings(&offSettings);
-	snprintf(buf, sizeof(buf), "%d of 7 bad settings accepted, a frame while off %s, on %s, a frame outside Terrain %s, a null frame %s, kind 3 %s, kind 0 %s, off %s",
+	snprintf(buf, sizeof(buf), "%d of 10 bad settings accepted, a frame while off %s, on %s, a frame outside Terrain %s, a null frame %s, kind 3 %s, kind 0 %s, off %s",
 		accepted, offFrame ? "accepted" : "refused", onOk ? "accepted" : "refused", outsideFrame ? "accepted" : "refused", nullFrame ? "accepted" : "refused",
 		kindBad ? "accepted" : "refused", kindOk ? "accepted" : "refused", offOk ? "accepted" : "refused");
 	if (accepted || offFrame || !onOk || outsideFrame || nullFrame || kindBad || !kindOk || !offOk)

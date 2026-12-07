@@ -70,6 +70,12 @@ void W3DRemaster_MarkPass(W3DRemasterPass pass, bool begin);
 /// true when the device is the native renderer (the extension is there).
 bool W3DRemaster_HasRendererExtension();
 
+class CameraClass;
+/// F8 chunk 3 (RemasterWater): called by RTS3DScene::Flush right after the Terrain pass begins. Arms the scene's water frame
+/// when the feature is on, the pass is the default scene pass (sceneAllows), the shell is not active and a water area's box
+/// meets the camera's frustum (otherwise the frame costs nothing). WATER's and WORLD's end disarm it.
+void W3DRemaster_WaterSceneBegin(const CameraClass& camera, bool sceneAllows);
+
 /// W5/F5 chunk 2 (RemasterShadows): called by RTS3DScene::Flush right after the Opaque pass begins. sunTowards is the direction
 /// from the ground towards the sun (the classic shadows' light), shadowColor the map's classic shadow colour (ARGB), minZ / maxZ
 /// the terrain's height range; sceneAllows is false where the classic shadows are not drawn either (custom pass modes). Sets

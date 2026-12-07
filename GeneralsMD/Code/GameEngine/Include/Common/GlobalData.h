@@ -731,7 +731,13 @@ public:
 	AsciiString m_remasterWaterWaves;	///< -remasterWaterWaves <0..2>: overrides RemasterWaterWaves
 	Real m_remasterWaterReflectionKey;	///< Options.ini RemasterWaterReflectionStrength = 0..2 (default 1): the Fresnel reflection's strength
 	AsciiString m_remasterWaterReflection;	///< -remasterWaterReflectionStrength <0..2>: overrides RemasterWaterReflectionStrength
-	AsciiString m_remasterWaterParts;	///< -remasterWaterParts <list>: testing aid (F8), only these parts: depth,refraction,reflection,specular,sparkles (or none)
+	AsciiString m_remasterWaterParts;	///< -remasterWaterParts <list>: testing aid (F8), only these parts: depth,refraction,reflection,specular,sparkles,foam,shadow (or none)
+	Real m_remasterWaterFoamKey;	///< F8 chunk 3: Options.ini RemasterWaterFoam = 0..2 (default 1): the shore foam band
+	AsciiString m_remasterWaterFoam;	///< -remasterWaterFoam <0..2>: overrides RemasterWaterFoam
+	Int m_remasterWaterReflectionModeKey;	///< F8 chunk 3: Options.ini RemasterWaterReflection = Off | Screen (default) | Planar (= Screen): 0, 1, 2
+	AsciiString m_remasterWaterReflectionMode;	///< -remasterWaterReflection <off|screen|planar>: overrides RemasterWaterReflection
+	Int m_remasterWaterQualityKey;	///< F8 chunk 3: Options.ini RemasterWaterQuality = Medium | High (default): 0, 1
+	AsciiString m_remasterWaterQuality;	///< -remasterWaterQuality <medium|high>: overrides RemasterWaterQuality
 
 	// the trailing '\' is included!
   const AsciiString &getPath_UserData() const { return m_userDataDir; }

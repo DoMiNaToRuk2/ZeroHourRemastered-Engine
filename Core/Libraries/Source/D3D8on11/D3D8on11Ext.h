@@ -457,7 +457,17 @@ enum RemasterWaterPart
 	REMASTER_WATER_PART_REFLECTION = 4,	///< Fresnel reflection of the sky
 	REMASTER_WATER_PART_SPECULAR = 8,	///< the sun's glint on the ripples
 	REMASTER_WATER_PART_SPARKLES = 16,	///< the classic sparkles (WaterSurfaceBubbles x noise) on top, at half strength
-	REMASTER_WATER_PART_ALL = 31
+	REMASTER_WATER_PART_FOAM = 32,	///< chunk 3: shore and contact foam where the water is shallow
+	REMASTER_WATER_PART_SHADOW = 64,	///< chunk 3: the surface's glint, reflection and colour darkened by the F5 shadow map (when it is on)
+	REMASTER_WATER_PART_ALL = 127
+};
+
+/// F8 chunk 3: RemasterWaterSettings.reflection
+enum RemasterWaterReflection
+{
+	REMASTER_WATER_REFLECTION_SKY = 0,	///< the sky only (RemasterWaterReflection = Off: no screen reflection)
+	REMASTER_WATER_REFLECTION_SCREEN = 1,	///< screen-space reflection of what is on screen, the sky where it finds nothing (the default)
+	REMASTER_WATER_REFLECTION_PLANAR = 2,	///< not built: treated as SCREEN
 };
 
 /// F8 (version 19): the water's settings (SetWaterSettings). With enabled 0 (the default) nothing is made or changed and
@@ -470,7 +480,10 @@ struct RemasterWaterSettings
 	float clarity;	///< 0..2: how far one sees into the water (1 = the default absorption; 0 = opaque at once)
 	float waves;	///< 0..2: ripple strength and refraction wobble (0 = a flat mirror)
 	UINT parts;	///< RemasterWaterPart bits (0 = only the classic colour, through the new composite)
-	UINT reserved[4];	///< zero
+	float foam;	///< chunk 3: 0..2, the shore foam band's depth as a multiple of the map's TransparentWaterDepth (0 = no foam)
+	UINT reflection;	///< chunk 3: RemasterWaterReflection (0..2)
+	UINT quality;	///< chunk 3: 0 = Medium (16 screen-reflection steps), 1 = High (32)
+	UINT reserved[1];	///< zero
 };
 
 /// F8 (version 19): one frame's water inputs (SetWaterFrame), given at the TERRAIN pass's begin inside WORLD.

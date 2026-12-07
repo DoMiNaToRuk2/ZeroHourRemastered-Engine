@@ -1240,7 +1240,9 @@ private:
 	ID3D11SamplerState* m_waterSampler = nullptr;	///< linear clamp for the colour copy
 	ID3D11Buffer* m_waterResolveConstants = nullptr;
 	ID3D11Buffer* m_waterConstants = nullptr;	///< b8 of the water pixel shaders
-	float m_waterUploaded[48] = {};
+	float m_waterUploaded[80] = {};
+	unsigned long long m_waterShadowAppliesAtArm = 0;	///< chunk 3: m_shadowApplies at SetWaterFrame (the map is this frame's if it grew by WATER)
+	bool m_waterShadowBound = false;	///< chunk 3: this draw binds the shadow map (t23, s8)
 	bool m_waterUploadedValid = false;
 	float m_waterProj[4] = {};	///< _33, _34, _43, _44 at the preparation
 	unsigned long long m_waterFrames = 0, m_waterFramesRefused = 0, m_waterDraws = 0, m_waterPreps = 0, m_waterTerrainCopies = 0;	///< summary
