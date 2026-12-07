@@ -6,10 +6,9 @@
 //   D3DXFilterTexture            TerrainTex.cpp, W3DTreeBuffer.cpp, dx8wrapper.cpp (mipmap generation)
 //
 // Everything goes through the IDirect3D8 interfaces, exactly like the 32-bit d3dx8.lib, so it works on the
-// D3D8on11 renderer (the only renderer on x64). Pixels are decoded to floats, resampled, and encoded.
-// Picture parity with the 32-bit D3DX (rounding of the box filter, the triangle filter's weights) is
-// checked at tolerance 0 in Phase 5 chunk 5; this file is the chunk 1 version that makes x64 link and
-// produce correct textures. Only built for x64 (cmake/x64-deps.cmake).
+// D3D8on11 renderer (the only renderer on x64). Every load and filter the game does goes through the exact
+// blitter (namespace blt below), which gives the same bytes as the 32-bit d3dx8.lib; the rest keeps a simpler,
+// approximate path. Only built for x64 (cmake/x64-deps.cmake).
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -19,6 +18,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <algorithm>
+#include <cmath>
 #include <vector>
 
 namespace
@@ -791,6 +791,739 @@ HRESULT ReadSurface(IDirect3DSurface8* src, const PALETTEENTRY* srcPalette, cons
 	return ok ? D3D_OK : D3DERR_INVALIDCALL;
 }
 
+// ---- Exact blitter: the same results as d3dx8.lib, bit for bit --------------------------------------------
+//
+// d3dx8.lib's CD3DXBlt decodes each row to four floats per pixel, filters, and encodes the row again. The rules
+// below were measured against the 32-bit d3dx8.lib (docs/X64_PLAN.md, chunk 5) and are written as our own code:
+//   - decode: channel value n times a float constant (1/255, 1/31, 1/63, 1/15, 1/7, 1/3; 1/128 for signed);
+//     a 1-bit alpha is 0 or 1; missing channels are 1 (alpha) or 0; L8 puts L in r, g and b; X8L8V8U8 puts L in
+//     alpha. Signed formats are not clamped (-128 gives -1).
+//   - encode: n = (int)(c * max + 0.5) in float arithmetic, truncated toward zero, packed without masking; X
+//     bits are written as 0; luminance is ((b * 0.0721 + g * 0.7154) + r * 0.2125). With D3DX_FILTER_DITHER the
+//     0.5 is replaced by a 4x4 ordered-dither table.
+//   - formats of different kinds (unsigned [0,1], signed [-1,1], signed colour with unsigned alpha) are mapped
+//     with x * 2 - 1 and (x + 1) * 0.5 before encoding.
+//   - the filters are tried in D3DX's order: same format and size (row copy), same size (decode and encode),
+//     FILTER_NONE (copy of the overlap, the rest transparent black), BOX at exactly 2:1 (odd source sizes drop
+//     the last row or column). The BOX 2:1 step between two surfaces of the same format, without dithering,
+//     works on the packed integers: each field is (a + b + c + d + 2) >> 2 (X8R8G8B8 averages its X byte too,
+//     the 16- and 8-bit X fields become 0); otherwise the float average ((p0 + p1) + q0) + q1, times 0.25.
+// The 32-bit build runs D3DX with the x87 FPU in 24-bit precision (D3D8 sets it at device creation and the game
+// sets it again in setFPMode), which rounds every step to float exactly as the SSE code below does.
+// Not covered (the game never uses them): POINT, LINEAR, TRIANGLE, BOX at other ratios, colour keys, DXT
+// encoding and palettised destinations; those keep the approximate path further down.
+
+namespace blt
+{
+
+struct Col
+{
+	float r, g, b, a;
+};
+
+inline float Bits(unsigned int u)
+{
+	float f;
+	memcpy(&f, &u, 4);
+	return f;
+}
+
+const float K8 = Bits(0x3b808081u); // 1/255
+const float K6 = Bits(0x3c820821u); // 1/63
+const float K5 = Bits(0x3d042108u); // 1/31
+const float K4 = Bits(0x3d888889u); // 1/15
+const float K3 = Bits(0x3e124925u); // 1/7
+const float K2 = Bits(0x3eaaaaabu); // 1/3
+const float KS = Bits(0x3c000000u); // 1/128
+const float LUM_R = Bits(0x3e59999au); // 0.2125
+const float LUM_G = Bits(0x3f372474u); // 0.7154
+const float LUM_B = Bits(0x3d93a92au); // 0.0721
+
+// D3DX's ordered-dither table, row (y & 3), column (x & 3).
+const float DITHER_ON[4][4] = {
+	{ 0.96875f, 0.46875f, 0.84375f, 0.34375f },
+	{ 0.21875f, 0.71875f, 0.09375f, 0.59375f },
+	{ 0.78125f, 0.28125f, 0.90625f, 0.40625f },
+	{ 0.03125f, 0.53125f, 0.15625f, 0.65625f },
+};
+
+// 1 = unsigned [0,1], 2 = signed [-1,1], 3 = signed colour with unsigned alpha (D3DX's own grouping).
+int Kind(D3DFORMAT f)
+{
+	switch (f)
+	{
+	case D3DFMT_V8U8:
+	case D3DFMT_X8L8V8U8:
+		return 2;
+	case D3DFMT_Q8W8V8U8:
+		return 3;
+	default:
+		return 1;
+	}
+}
+
+bool IsPaletted(D3DFORMAT f)
+{
+	return f == D3DFMT_P8 || f == D3DFMT_A8P8;
+}
+
+bool CanDecode(D3DFORMAT f)
+{
+	return IsDxt(f) || BytesPerPixel(f) != 0;
+}
+
+bool CanEncode(D3DFORMAT f)
+{
+	return !IsDxt(f) && BytesPerPixel(f) != 0 && !IsPaletted(f);
+}
+
+// Palette as D3DX holds it: each entry times 1/255, alpha from peFlags; all ones without a palette.
+void PaletteTable(const PALETTEENTRY* pal, Col table[256])
+{
+	for (int i = 0; i < 256; ++i)
+	{
+		if (pal)
+			table[i] = Col{ (float)pal[i].peRed * K8, (float)pal[i].peGreen * K8, (float)pal[i].peBlue * K8, (float)pal[i].peFlags * K8 };
+		else
+			table[i] = Col{ 1.0f, 1.0f, 1.0f, 1.0f };
+	}
+}
+
+inline float S8(unsigned char v)
+{
+	return (float)(signed char)v * KS;
+}
+
+void DecodeRow(D3DFORMAT f, const unsigned char* p, UINT n, const Col* palTable, Col* out)
+{
+	for (UINT x = 0; x < n; ++x)
+	{
+		Col& o = out[x];
+		switch (f)
+		{
+		case D3DFMT_A8R8G8B8:
+			o = Col{ (float)p[2] * K8, (float)p[1] * K8, (float)p[0] * K8, (float)p[3] * K8 };
+			p += 4;
+			break;
+		case D3DFMT_X8R8G8B8:
+			o = Col{ (float)p[2] * K8, (float)p[1] * K8, (float)p[0] * K8, 1.0f };
+			p += 4;
+			break;
+		case D3DFMT_R8G8B8:
+			o = Col{ (float)p[2] * K8, (float)p[1] * K8, (float)p[0] * K8, 1.0f };
+			p += 3;
+			break;
+		case D3DFMT_R5G6B5:
+		{
+			const WORD v = (WORD)(p[0] | (p[1] << 8));
+			o = Col{ (float)(v >> 11) * K5, (float)((v >> 5) & 63) * K6, (float)(v & 31) * K5, 1.0f };
+			p += 2;
+			break;
+		}
+		case D3DFMT_X1R5G5B5:
+		case D3DFMT_A1R5G5B5:
+		{
+			const WORD v = (WORD)(p[0] | (p[1] << 8));
+			o = Col{ (float)((v >> 10) & 31) * K5, (float)((v >> 5) & 31) * K5, (float)(v & 31) * K5,
+				f == D3DFMT_A1R5G5B5 ? (float)(v >> 15) : 1.0f };
+			p += 2;
+			break;
+		}
+		case D3DFMT_A4R4G4B4:
+		case D3DFMT_X4R4G4B4:
+			o = Col{ (float)(p[1] & 15) * K4, (float)(p[0] >> 4) * K4, (float)(p[0] & 15) * K4,
+				f == D3DFMT_A4R4G4B4 ? (float)(p[1] >> 4) * K4 : 1.0f };
+			p += 2;
+			break;
+		case D3DFMT_R3G3B2:
+			o = Col{ (float)(p[0] >> 5) * K3, (float)((p[0] >> 2) & 7) * K3, (float)(p[0] & 3) * K2, 1.0f };
+			p += 1;
+			break;
+		case D3DFMT_A8R3G3B2:
+			o = Col{ (float)(p[0] >> 5) * K3, (float)((p[0] >> 2) & 7) * K3, (float)(p[0] & 3) * K2, (float)p[1] * K8 };
+			p += 2;
+			break;
+		case D3DFMT_A8:
+			o = Col{ 0.0f, 0.0f, 0.0f, (float)p[0] * K8 };
+			p += 1;
+			break;
+		case D3DFMT_L8:
+		{
+			const float l = (float)p[0] * K8;
+			o = Col{ l, l, l, 1.0f };
+			p += 1;
+			break;
+		}
+		case D3DFMT_A8L8:
+		{
+			const float l = (float)p[0] * K8;
+			o = Col{ l, l, l, (float)p[1] * K8 };
+			p += 2;
+			break;
+		}
+		case D3DFMT_A4L4:
+		{
+			const float l = (float)(p[0] & 15) * K4;
+			o = Col{ l, l, l, (float)(p[0] >> 4) * K4 };
+			p += 1;
+			break;
+		}
+		case D3DFMT_P8:
+			o = palTable[p[0]];
+			p += 1;
+			break;
+		case D3DFMT_A8P8:
+			o = palTable[p[0]];
+			o.a = (float)p[1] * K8;
+			p += 2;
+			break;
+		case D3DFMT_V8U8:
+			o = Col{ S8(p[0]), S8(p[1]), 0.0f, 1.0f };
+			p += 2;
+			break;
+		case D3DFMT_X8L8V8U8:
+			o = Col{ S8(p[0]), S8(p[1]), 0.0f, (float)p[2] * K8 };
+			p += 4;
+			break;
+		case D3DFMT_Q8W8V8U8:
+			o = Col{ S8(p[0]), S8(p[1]), S8(p[2]), S8(p[3]) };
+			p += 4;
+			break;
+		default:
+			o = Col{ 0.0f, 0.0f, 0.0f, 0.0f };
+			break;
+		}
+	}
+}
+
+// D3DX's mapping between the unsigned and signed kinds (no clamping).
+void Convert(int dstKind, int srcKind, Col* c, UINT n)
+{
+	if (dstKind == srcKind)
+		return;
+	for (UINT i = 0; i < n; ++i)
+	{
+		// Kind 2 (V8U8, X8L8V8U8) has signed colour and unsigned alpha; kind 3 (Q8W8V8U8) is signed throughout.
+		Col& v = c[i];
+		const bool signedRgbIn = srcKind != 1, signedRgbOut = dstKind != 1;
+		const bool signedAIn = srcKind == 3, signedAOut = dstKind == 3;
+		if (signedRgbIn && !signedRgbOut)
+		{
+			v.r = (v.r + 1.0f) * 0.5f;
+			v.g = (v.g + 1.0f) * 0.5f;
+			v.b = (v.b + 1.0f) * 0.5f;
+		}
+		else if (!signedRgbIn && signedRgbOut)
+		{
+			v.r = v.r * 2.0f - 1.0f;
+			v.g = v.g * 2.0f - 1.0f;
+			v.b = v.b * 2.0f - 1.0f;
+		}
+		if (signedAIn && !signedAOut)
+			v.a = (v.a + 1.0f) * 0.5f;
+		else if (!signedAIn && signedAOut)
+			v.a = v.a * 2.0f - 1.0f;
+	}
+}
+
+// D3DX's encoders switch the x87 rounding mode to chop for their fistp (F2IBegin), so every multiply and add in
+// them also rounds toward zero; the game runs the FPU at 24-bit precision, so each step is a float rounded toward
+// zero. The product or sum of two floats is exact in double here, and is then cut to a float.
+inline float ChopToFloat(double x)
+{
+	float r = (float)x;
+	if (std::fabs((double)r) > std::fabs(x))
+		r = std::nextafter(r, 0.0f);
+	return r;
+}
+inline float ChopMul(float a, float b) { return ChopToFloat((double)a * (double)b); }
+inline float ChopAdd(float a, float b) { return ChopToFloat((double)a + (double)b); }
+
+// (int)(c * scale + d), every step rounded toward zero, like D3DX's encoders.
+inline int Q(float c, float scale, float d)
+{
+	return (int)ChopAdd(ChopMul(c, scale), d);
+}
+
+inline float Lum(const Col& c)
+{
+	const float b = ChopMul(c.b, LUM_B);
+	const float g = ChopMul(c.g, LUM_G);
+	const float r = ChopMul(c.r, LUM_R);
+	return ChopAdd(ChopAdd(b, g), r);
+}
+
+// Encodes n pixels of row y (a kind conversion goes to a copy, as in D3DX).
+void EncodeRow(D3DFORMAT f, unsigned char* p, UINT n, const Col* in, UINT y, bool dither, int srcKind)
+{
+	std::vector<Col> converted;
+	if (Kind(f) != srcKind)
+	{
+		converted.assign(in, in + n);
+		Convert(Kind(f), srcKind, converted.data(), n);
+		in = converted.data();
+	}
+	for (UINT x = 0; x < n; ++x)
+	{
+		const float d = dither ? DITHER_ON[y & 3][x & 3] : 0.5f;
+		const Col& c = in[x];
+		switch (f)
+		{
+		case D3DFMT_A8R8G8B8:
+		{
+			const unsigned int v = ((((unsigned)Q(c.a, 255.0f, d) << 8 | (unsigned)Q(c.r, 255.0f, d)) << 8) | (unsigned)Q(c.g, 255.0f, d)) << 8 | (unsigned)Q(c.b, 255.0f, d);
+			memcpy(p, &v, 4);
+			p += 4;
+			break;
+		}
+		case D3DFMT_X8R8G8B8:
+		{
+			const unsigned int v = (((unsigned)Q(c.r, 255.0f, d) << 8) | (unsigned)Q(c.g, 255.0f, d)) << 8 | (unsigned)Q(c.b, 255.0f, d);
+			memcpy(p, &v, 4);
+			p += 4;
+			break;
+		}
+		case D3DFMT_R8G8B8:
+			p[0] = (unsigned char)Q(c.b, 255.0f, d);
+			p[1] = (unsigned char)Q(c.g, 255.0f, d);
+			p[2] = (unsigned char)Q(c.r, 255.0f, d);
+			p += 3;
+			break;
+		case D3DFMT_R5G6B5:
+		{
+			const WORD v = (WORD)(((((unsigned)Q(c.r, 31.0f, d) << 6) | (unsigned)Q(c.g, 63.0f, d)) << 5) | (unsigned)Q(c.b, 31.0f, d));
+			memcpy(p, &v, 2);
+			p += 2;
+			break;
+		}
+		case D3DFMT_X1R5G5B5:
+		{
+			const WORD v = (WORD)(((((unsigned)Q(c.r, 31.0f, d) << 5) | (unsigned)Q(c.g, 31.0f, d)) << 5) | (unsigned)Q(c.b, 31.0f, d));
+			memcpy(p, &v, 2);
+			p += 2;
+			break;
+		}
+		case D3DFMT_A1R5G5B5:
+		{
+			const unsigned a = (unsigned)(int)(d + c.a);
+			const WORD v = (WORD)(((((a << 5 | (unsigned)Q(c.r, 31.0f, d)) << 5) | (unsigned)Q(c.g, 31.0f, d)) << 5) | (unsigned)Q(c.b, 31.0f, d));
+			memcpy(p, &v, 2);
+			p += 2;
+			break;
+		}
+		case D3DFMT_A4R4G4B4:
+		{
+			const WORD v = (WORD)(((((unsigned)Q(c.a, 15.0f, d) << 4 | (unsigned)Q(c.r, 15.0f, d)) << 4 | (unsigned)Q(c.g, 15.0f, d)) << 4) | (unsigned)Q(c.b, 15.0f, d));
+			memcpy(p, &v, 2);
+			p += 2;
+			break;
+		}
+		case D3DFMT_X4R4G4B4:
+		{
+			const WORD v = (WORD)(((((unsigned)Q(c.r, 15.0f, d) << 4) | (unsigned)Q(c.g, 15.0f, d)) << 4) | (unsigned)Q(c.b, 15.0f, d));
+			memcpy(p, &v, 2);
+			p += 2;
+			break;
+		}
+		case D3DFMT_R3G3B2:
+		{
+			unsigned char v = (unsigned char)Q(c.r, 7.0f, d);
+			v = (unsigned char)(v << 3) | (unsigned char)Q(c.g, 7.0f, d);
+			v = (unsigned char)(v << 2) | (unsigned char)Q(c.b, 3.0f, d);
+			p[0] = v;
+			p += 1;
+			break;
+		}
+		case D3DFMT_A8R3G3B2:
+		{
+			const WORD v = (WORD)((((((unsigned)Q(c.a, 255.0f, d) << 3) | (unsigned)Q(c.r, 7.0f, d)) << 3 | (unsigned)Q(c.g, 7.0f, d)) << 2) | (unsigned)Q(c.b, 3.0f, d));
+			memcpy(p, &v, 2);
+			p += 2;
+			break;
+		}
+		case D3DFMT_A8:
+			p[0] = (unsigned char)Q(c.a, 255.0f, d);
+			p += 1;
+			break;
+		case D3DFMT_L8:
+			p[0] = (unsigned char)Q(Lum(c), 255.0f, d);
+			p += 1;
+			break;
+		case D3DFMT_A8L8:
+		{
+			const unsigned l = (unsigned)Q(Lum(c), 255.0f, d);
+			const unsigned a = (unsigned)Q(c.a, 255.0f, d);
+			const WORD v = (WORD)(((a & 0xFF) << 8) | l);
+			memcpy(p, &v, 2);
+			p += 2;
+			break;
+		}
+		case D3DFMT_A4L4:
+		{
+			const unsigned char l = (unsigned char)Q(Lum(c), 15.0f, d);
+			const unsigned char a = (unsigned char)Q(c.a, 15.0f, d);
+			p[0] = (unsigned char)(a << 4) | l;
+			p += 1;
+			break;
+		}
+		case D3DFMT_V8U8:
+		{
+			const unsigned u = (unsigned)Q(c.r, 128.0f, d), v = (unsigned)Q(c.g, 128.0f, d);
+			p[0] = (unsigned char)u;
+			p[1] = (unsigned char)v;
+			p += 2;
+			break;
+		}
+		case D3DFMT_X8L8V8U8:
+		{
+			const unsigned u = (unsigned)Q(c.r, 128.0f, d), v = (unsigned)Q(c.g, 128.0f, d), l = (unsigned)Q(c.a, 255.0f, d);
+			const unsigned int w = ((((l & 0xFF) << 8) | (v & 0xFF)) << 8) | (u & 0xFF);
+			memcpy(p, &w, 4);
+			p += 4;
+			break;
+		}
+		case D3DFMT_Q8W8V8U8:
+		{
+			const unsigned u = (unsigned)Q(c.r, 128.0f, d), v = (unsigned)Q(c.g, 128.0f, d), w = (unsigned)Q(c.b, 128.0f, d), q = (unsigned)Q(c.a, 128.0f, d);
+			const unsigned int o = ((((((q & 0xFF) << 8) | (w & 0xFF)) << 8) | (v & 0xFF)) << 8) | (u & 0xFF);
+			memcpy(p, &o, 4);
+			p += 4;
+			break;
+		}
+		default:
+			break;
+		}
+	}
+}
+
+// D3DX's DXTn block decoders (D3DXDecodeDXT1 to DXT5): the 16 colours of a block, row by row.
+void Decode565(unsigned int c, Col& o)
+{
+	o.r = (float)(c >> 11) * K5;
+	o.g = (float)((c >> 5) & 63) * K6;
+	o.b = (float)(c & 31) * K5;
+	o.a = 1.0f;
+}
+
+inline unsigned int Le16(const unsigned char* p) { return (unsigned int)p[0] | ((unsigned int)p[1] << 8); }
+inline unsigned int Le32(const unsigned char* p) { return Le16(p) | (Le16(p + 2) << 16); }
+
+void DecodeDxtColours(const unsigned char* b, Col out[16])
+{
+	const unsigned int c0 = Le16(b), c1 = Le16(b + 2);
+	Col p[4];
+	Decode565(c0, p[0]);
+	Decode565(c1, p[1]);
+	if (c0 <= c1)
+	{
+		// Three colours and transparent black (also inside DXT2 to DXT5 blocks).
+		p[2].r = (p[1].r - p[0].r) * 0.5f + p[0].r;
+		p[2].g = (p[1].g - p[0].g) * 0.5f + p[0].g;
+		p[2].b = (p[1].b - p[0].b) * 0.5f + p[0].b;
+		p[2].a = (p[1].a - p[0].a) * 0.5f + p[0].a;
+		p[3] = Col{ 0.0f, 0.0f, 0.0f, 0.0f };
+	}
+	else
+	{
+		const float K23 = Bits(0x3f2aaaabu); // 2/3
+		const Col d = { p[1].r - p[0].r, p[1].g - p[0].g, p[1].b - p[0].b, p[1].a - p[0].a };
+		p[2] = Col{ d.r * K2 + p[0].r, d.g * K2 + p[0].g, d.b * K2 + p[0].b, d.a * K2 + p[0].a };
+		p[3] = Col{ d.r * K23 + p[0].r, d.g * K23 + p[0].g, d.b * K23 + p[0].b, d.a * K23 + p[0].a };
+	}
+	unsigned int idx = Le32(b + 4);
+	for (int i = 0; i < 16; ++i, idx >>= 2)
+		out[i] = p[idx & 3];
+}
+
+// DXT2 and DXT4 store premultiplied colour; D3DX divides it back out.
+void DecodePremultiplied(Col out[16])
+{
+	for (int i = 0; i < 16; ++i)
+	{
+		Col& c = out[i];
+		if (c.a == 0.0f)
+		{
+			c.r = c.g = c.b = 0.0f;
+			continue;
+		}
+		if (!(c.a < 1.0f))
+			continue;
+		const float inv = 1.0f / c.a;
+		c.r = c.r < c.a ? inv * c.r : 1.0f;
+		c.g = c.g < c.a ? inv * c.g : 1.0f;
+		c.b = c.b < c.a ? inv * c.b : 1.0f;
+	}
+}
+
+void DecodeDxtBlock(D3DFORMAT f, const unsigned char* b, Col out[16])
+{
+	if (f == D3DFMT_DXT1)
+	{
+		DecodeDxtColours(b, out);
+		return;
+	}
+	DecodeDxtColours(b + 8, out);
+	if (f == D3DFMT_DXT2 || f == D3DFMT_DXT3)
+	{
+		for (int half = 0; half < 2; ++half)
+		{
+			unsigned int a = Le32(b + 4 * half);
+			for (int i = 0; i < 8; ++i, a >>= 4)
+				out[8 * half + i].a = (float)(a & 15) * K4;
+		}
+	}
+	else
+	{
+		float table[8];
+		table[0] = (float)b[0] * K8;
+		table[1] = (float)b[1] * K8;
+		if (b[0] > b[1])
+		{
+			for (int i = 1; i < 7; ++i)
+				table[i + 1] = ((float)(7 - i) * table[0] + (float)i * table[1]) * K3;
+		}
+		else
+		{
+			const float K02 = Bits(0x3e4ccccdu); // 1/5
+			for (int i = 1; i < 5; ++i)
+				table[i + 1] = ((float)(5 - i) * table[0] + (float)i * table[1]) * K02;
+			table[6] = 0.0f;
+			table[7] = 1.0f;
+		}
+		for (int half = 0; half < 2; ++half)
+		{
+			unsigned int a = (unsigned int)b[2 + 3 * half] | ((unsigned int)b[3 + 3 * half] << 8) | ((unsigned int)b[4 + 3 * half] << 16);
+			for (int i = 0; i < 8; ++i, a >>= 3)
+				out[8 * half + i].a = table[a & 7];
+		}
+	}
+	if (f == D3DFMT_DXT2 || f == D3DFMT_DXT4)
+		DecodePremultiplied(out);
+}
+
+// One side of a blit: the locked memory at the region's top-left corner, and the region's size. For a DXTn
+// surface its is the surface's first block and (x0, y0) the region's corner in pixels.
+struct Side
+{
+	unsigned char* bits;
+	D3DFORMAT fmt;
+	INT pitch;
+	UINT w, h;
+	const PALETTEENTRY* pal;
+	UINT x0 = 0, y0 = 0;
+};
+
+// Row y of the source region, n pixels, as D3DX decodes it.
+void SourceRow(const Side& s, UINT y, const Col* palTable, Col* out, UINT n)
+{
+	if (!IsDxt(s.fmt))
+	{
+		DecodeRow(s.fmt, s.bits + (size_t)y * s.pitch, n, palTable, out);
+		return;
+	}
+	const UINT py = s.y0 + y;
+	const UINT bb = DxtBlockBytes(s.fmt);
+	const unsigned char* blockRow = s.bits + (size_t)(py / 4) * s.pitch;
+	Col block[16];
+	UINT decoded = ~0u;
+	for (UINT x = 0; x < n; ++x)
+	{
+		const UINT px = s.x0 + x;
+		if (px / 4 != decoded)
+		{
+			decoded = px / 4;
+			DecodeDxtBlock(s.fmt, blockRow + (size_t)decoded * bb, block);
+		}
+		out[x] = block[(py & 3) * 4 + (px & 3)];
+	}
+}
+
+// Bit fields of the same-format integer BOX 2:1 path: {shift, width}; a width of 0 ends the list.
+struct Field
+{
+	unsigned char shift, bits;
+};
+
+const Field* BoxFields(D3DFORMAT f)
+{
+	static const Field F8888[] = { { 0, 8 }, { 8, 8 }, { 16, 8 }, { 24, 8 }, { 0, 0 } };
+	static const Field F565[] = { { 0, 5 }, { 5, 6 }, { 11, 5 }, { 0, 0 } };
+	static const Field F555[] = { { 0, 5 }, { 5, 5 }, { 10, 5 }, { 0, 0 } };
+	static const Field F1555[] = { { 0, 5 }, { 5, 5 }, { 10, 5 }, { 15, 1 }, { 0, 0 } };
+	static const Field F4444[] = { { 0, 4 }, { 4, 4 }, { 8, 4 }, { 12, 4 }, { 0, 0 } };
+	static const Field F444[] = { { 0, 4 }, { 4, 4 }, { 8, 4 }, { 0, 0 } };
+	static const Field F332[] = { { 0, 2 }, { 2, 3 }, { 5, 3 }, { 0, 0 } };
+	static const Field F8332[] = { { 0, 2 }, { 2, 3 }, { 5, 3 }, { 8, 8 }, { 0, 0 } };
+	static const Field F8[] = { { 0, 8 }, { 0, 0 } };
+	static const Field F88[] = { { 0, 8 }, { 8, 8 }, { 0, 0 } };
+	static const Field F44[] = { { 0, 4 }, { 4, 4 }, { 0, 0 } };
+	switch (f)
+	{
+	case D3DFMT_A8R8G8B8:
+	case D3DFMT_X8R8G8B8: return F8888;
+	case D3DFMT_R5G6B5: return F565;
+	case D3DFMT_X1R5G5B5: return F555;
+	case D3DFMT_A1R5G5B5: return F1555;
+	case D3DFMT_A4R4G4B4: return F4444;
+	case D3DFMT_X4R4G4B4: return F444;
+	case D3DFMT_R3G3B2: return F332;
+	case D3DFMT_A8R3G3B2: return F8332;
+	case D3DFMT_A8:
+	case D3DFMT_L8: return F8;
+	case D3DFMT_A8L8: return F88;
+	case D3DFMT_A4L4: return F44;
+	default: return nullptr;
+	}
+}
+
+inline unsigned int LoadPixel(const unsigned char* p, UINT bpp)
+{
+	unsigned int v = 0;
+	memcpy(&v, p, bpp);
+	return v;
+}
+
+// Returns false when D3DX would hand this blit to a filter we do not reproduce (POINT, LINEAR, TRIANGLE, BOX at
+// another ratio) or the formats are not covered; `hr` is the result otherwise.
+bool Blt(const Side& dst, const Side& src, DWORD filter, HRESULT& hr)
+{
+	const DWORD kind = filter & 0xFFFF;
+	if (kind == 0 || kind > D3DX_FILTER_BOX || (filter & 0xFFF00000))
+	{
+		hr = D3DERR_INVALIDCALL;
+		return true;
+	}
+	const bool dither = (filter & D3DX_FILTER_DITHER) != 0;
+
+	// BltSame: the same non-compressed format and size, so the rows are copied byte for byte (X bits included).
+	if (dst.fmt == src.fmt && !IsDxt(dst.fmt) && dst.w == src.w && dst.h == src.h)
+	{
+		const bool palOk = !IsPaletted(dst.fmt) || dst.pal == src.pal || (dst.pal && src.pal && memcmp(dst.pal, src.pal, 256 * sizeof(PALETTEENTRY)) == 0);
+		if (palOk)
+		{
+			const size_t rowBytes = (size_t)dst.w * BytesPerPixel(dst.fmt);
+			for (UINT y = 0; y < dst.h; ++y)
+				memmove(dst.bits + (size_t)y * dst.pitch, src.bits + (size_t)y * src.pitch, rowBytes);
+			hr = D3D_OK;
+			return true;
+		}
+	}
+	if (!CanDecode(src.fmt) || !CanEncode(dst.fmt))
+		return false;
+
+	Col pal[256];
+	if (IsPaletted(src.fmt))
+		PaletteTable(src.pal, pal);
+	const int srcKind = Kind(src.fmt);
+
+	// BltCopy: same size, decode and encode each row.
+	if (dst.w == src.w && dst.h == src.h)
+	{
+		std::vector<Col> row(dst.w);
+		for (UINT y = 0; y < dst.h; ++y)
+		{
+			SourceRow(src, y, pal, row.data(), src.w);
+			EncodeRow(dst.fmt, dst.bits + (size_t)y * dst.pitch, dst.w, row.data(), y, dither, srcKind);
+		}
+		hr = D3D_OK;
+		return true;
+	}
+
+	// BltNone: the overlapping part, the rest of the destination transparent black.
+	if (kind == D3DX_FILTER_NONE)
+	{
+		const UINT h = std::min(dst.h, src.h);
+		std::vector<Col> a(std::max(dst.w, src.w), Col{ 0.0f, 0.0f, 0.0f, 0.0f });
+		std::vector<Col> b(dst.w, Col{ 0.0f, 0.0f, 0.0f, 0.0f });
+		for (UINT y = 0; y < h; ++y)
+		{
+			SourceRow(src, y, pal, a.data(), src.w);
+			EncodeRow(dst.fmt, dst.bits + (size_t)y * dst.pitch, dst.w, a.data(), y, dither, srcKind);
+		}
+		for (UINT y = h; y < dst.h; ++y)
+			EncodeRow(dst.fmt, dst.bits + (size_t)y * dst.pitch, dst.w, b.data(), y, dither, srcKind);
+		hr = D3D_OK;
+		return true;
+	}
+	if (kind != D3DX_FILTER_BOX)
+		return false;
+
+	// BltBox2D: only an exact 2:1 step (or 1 to 1 in an axis that is already 1).
+	UINT sw = src.w, sh = src.h;
+	const bool okW = dst.w == sw / 2 || (dst.w == 1 && sw == 1);
+	const bool okH = dst.h == sh / 2 || (dst.h == 1 && sh == 1);
+	if (!okW || !okH)
+		return false;
+	if (sw > 1)
+		sw &= ~1u;
+	if (sh > 1)
+		sh &= ~1u;
+
+	const Field* fields = BoxFields(src.fmt);
+	if (!dither && src.fmt == dst.fmt && sw >= 2 && sh >= 2 && fields)
+	{
+		const UINT bpp = BytesPerPixel(src.fmt);
+		for (UINT y = 0; y < sh / 2; ++y)
+		{
+			const unsigned char* r0 = src.bits + (size_t)(2 * y) * src.pitch;
+			const unsigned char* r1 = r0 + src.pitch;
+			unsigned char* o = dst.bits + (size_t)y * dst.pitch;
+			for (UINT x = 0; x < sw / 2; ++x)
+			{
+				const unsigned int a = LoadPixel(r0 + (size_t)(2 * x) * bpp, bpp), b = LoadPixel(r0 + (size_t)(2 * x + 1) * bpp, bpp);
+				const unsigned int c = LoadPixel(r1 + (size_t)(2 * x) * bpp, bpp), d = LoadPixel(r1 + (size_t)(2 * x + 1) * bpp, bpp);
+				unsigned int v = 0;
+				for (const Field* fl = fields; fl->bits; ++fl)
+				{
+					const unsigned int m = (1u << fl->bits) - 1u;
+					const unsigned int s = ((a >> fl->shift) & m) + ((b >> fl->shift) & m) + ((c >> fl->shift) & m) + ((d >> fl->shift) & m);
+					v |= ((s + 2u) >> 2) << fl->shift;
+				}
+				memcpy(o + (size_t)x * bpp, &v, bpp);
+			}
+		}
+		hr = D3D_OK;
+		return true;
+	}
+
+	std::vector<Col> rowA(sw), rowB(sh == 1 ? 0 : sw), out(dst.w);
+	for (UINT y = 0; y < dst.h; ++y)
+	{
+		SourceRow(src, 2 * y, pal, rowA.data(), sw);
+		const Col* A = rowA.data();
+		const Col* B = A;
+		if (sh != 1)
+		{
+			SourceRow(src, 2 * y + 1, pal, rowB.data(), sw);
+			B = rowB.data();
+		}
+		for (UINT x = 0; x < dst.w; ++x)
+		{
+			const Col& p0 = A[2 * x];
+			const Col& p1 = sw == 1 ? A[0] : A[2 * x + 1];
+			const Col& q0 = B[2 * x];
+			const Col& q1 = sw == 1 ? B[0] : B[2 * x + 1];
+			Col s;
+			s.r = ((p1.r + p0.r) + q0.r) + q1.r;
+			s.g = ((p1.g + p0.g) + q0.g) + q1.g;
+			s.b = ((p1.b + p0.b) + q0.b) + q1.b;
+			s.a = ((p1.a + p0.a) + q0.a) + q1.a;
+			out[x] = Col{ s.r * 0.25f, s.g * 0.25f, s.b * 0.25f, s.a * 0.25f };
+		}
+		EncodeRow(dst.fmt, dst.bits + (size_t)y * dst.pitch, dst.w, out.data(), y, dither, srcKind);
+	}
+	hr = D3D_OK;
+	return true;
+}
+
+// D3DX's rectangle check when it locks a surface: inside the surface; empty rectangles are allowed.
+bool LockRectOk(const RECT& rc, UINT w, UINT h)
+{
+	return rc.left >= 0 && (UINT)rc.right <= w && rc.left <= rc.right && rc.top >= 0 && (UINT)rc.bottom <= h && rc.top <= rc.bottom;
+}
+
+} // namespace blt
+
 // ---- Texture requirements (what D3DXCheckTextureRequirements does) -----------------------------------------
 
 UINT RoundUpPow2(UINT v)
@@ -1114,42 +1847,118 @@ HRESULT WINAPI D3DXCreateVolumeTexture(LPDIRECT3DDEVICE8 pDevice, UINT Width, UI
 	return pDevice->CreateVolumeTexture(Width, Height, Depth, MipLevels, Usage, Format, Pool, ppVolumeTexture);
 }
 
+// Counts blits that took the approximate path (read by the offline comparison harness in tools/x64).
+int g_d3dx8CompatApproxBlits = 0;
+
 HRESULT WINAPI D3DXLoadSurfaceFromSurface(LPDIRECT3DSURFACE8 pDestSurface, CONST PALETTEENTRY* pDestPalette, CONST RECT* pDestRect,
 	LPDIRECT3DSURFACE8 pSrcSurface, CONST PALETTEENTRY* pSrcPalette, CONST RECT* pSrcRect, DWORD Filter, D3DCOLOR ColorKey)
 {
 	if (!pDestSurface || !pSrcSurface)
 		return D3DERR_INVALIDCALL;
 
-	// The same format, size and rectangles with no filter needed: a straight copy keeps compressed data intact.
 	D3DSURFACE_DESC sd, dd;
-	if (SUCCEEDED(pSrcSurface->GetDesc(&sd)) && SUCCEEDED(pDestSurface->GetDesc(&dd)) && sd.Format == dd.Format && ColorKey == 0
-		&& sd.Width == dd.Width && sd.Height == dd.Height && !pSrcRect && !pDestRect && IsSupportedFormat(sd.Format)
-		&& sd.Format != D3DFMT_P8 && sd.Format != D3DFMT_A8P8)
+	HRESULT hr = pSrcSurface->GetDesc(&sd);
+	if (SUCCEEDED(hr))
+		hr = pDestSurface->GetDesc(&dd);
+	if (FAILED(hr))
+		return hr;
+	const RECT srcRc = pSrcRect ? *pSrcRect : FullRect(sd.Width, sd.Height);
+	const RECT dstRc = pDestRect ? *pDestRect : FullRect(dd.Width, dd.Height);
+
+	// Like D3DX: any filter but BOX, no colour key and the same palettes, with rectangles of one size, first try
+	// the device's CopyRects (it succeeds when the formats match, and also works for surfaces that cannot be locked).
+	const bool samePalettes = pDestPalette == pSrcPalette
+		|| (pDestPalette && pSrcPalette && memcmp(pDestPalette, pSrcPalette, 256 * sizeof(PALETTEENTRY)) == 0);
+	if ((Filter & 0xFFFF) != D3DX_FILTER_BOX && ColorKey == 0 && samePalettes
+		&& srcRc.right - srcRc.left == dstRc.right - dstRc.left && srcRc.bottom - srcRc.top == dstRc.bottom - dstRc.top)
 	{
-		D3DLOCKED_RECT sl, dl;
-		if (SUCCEEDED(pSrcSurface->LockRect(&sl, nullptr, D3DLOCK_READONLY)))
+		IDirect3DDevice8* device = nullptr;
+		if (SUCCEEDED(pSrcSurface->GetDevice(&device)) && device)
 		{
-			HRESULT hr = pDestSurface->LockRect(&dl, nullptr, 0);
-			if (SUCCEEDED(hr))
-			{
-				const UINT rows = IsDxt(sd.Format) ? (sd.Height + 3) / 4 : sd.Height;
-				const UINT rowBytes = IsDxt(sd.Format) ? ((sd.Width + 3) / 4) * DxtBlockBytes(sd.Format) : sd.Width * BytesPerPixel(sd.Format);
-				for (UINT y = 0; y < rows; ++y)
-					memcpy(static_cast<unsigned char*>(dl.pBits) + (size_t)y * dl.Pitch,
-						static_cast<const unsigned char*>(sl.pBits) + (size_t)y * sl.Pitch, rowBytes);
-				pDestSurface->UnlockRect();
-			}
-			pSrcSurface->UnlockRect();
-			return hr;
+			const POINT pt = { dstRc.left, dstRc.top };
+			const HRESULT copied = device->CopyRects(pSrcSurface, &srcRc, 1, pDestSurface, &pt);
+			device->Release();
+			if (SUCCEEDED(copied))
+				return D3D_OK;
 		}
 	}
 
+	if (!blt::LockRectOk(srcRc, sd.Width, sd.Height) || !blt::LockRectOk(dstRc, dd.Width, dd.Height))
+		return D3DERR_INVALIDCALL;
+	if (Filter == D3DX_DEFAULT)
+		Filter = D3DX_FILTER_TRIANGLE | D3DX_FILTER_DITHER;
+
+	// The exact path (every case the game uses): an uncompressed destination, no colour key.
+	if (ColorKey == 0 && !IsDxt(dd.Format) && IsSupportedFormat(sd.Format) && IsSupportedFormat(dd.Format)
+		&& pSrcSurface != pDestSurface)
+	{
+		D3DLOCKED_RECT sl, dl;
+		hr = pSrcSurface->LockRect(&sl, nullptr, D3DLOCK_READONLY);
+		if (FAILED(hr))
+			return hr;
+		hr = pDestSurface->LockRect(&dl, nullptr, 0);
+		if (FAILED(hr))
+		{
+			pSrcSurface->UnlockRect();
+			return hr;
+		}
+		blt::Side s, d;
+		s.fmt = sd.Format;
+		s.pitch = sl.Pitch;
+		if (IsDxt(sd.Format))
+		{
+			s.bits = static_cast<unsigned char*>(sl.pBits);
+			s.x0 = (UINT)srcRc.left;
+			s.y0 = (UINT)srcRc.top;
+		}
+		else
+			s.bits = static_cast<unsigned char*>(sl.pBits) + (size_t)srcRc.top * sl.Pitch + (size_t)srcRc.left * BytesPerPixel(sd.Format);
+		s.w = (UINT)(srcRc.right - srcRc.left);
+		s.h = (UINT)(srcRc.bottom - srcRc.top);
+		s.pal = pSrcPalette;
+		d.fmt = dd.Format;
+		d.pitch = dl.Pitch;
+		d.bits = static_cast<unsigned char*>(dl.pBits) + (size_t)dstRc.top * dl.Pitch + (size_t)dstRc.left * BytesPerPixel(dd.Format);
+		d.w = (UINT)(dstRc.right - dstRc.left);
+		d.h = (UINT)(dstRc.bottom - dstRc.top);
+		d.pal = pDestPalette;
+		const bool handled = blt::Blt(d, s, Filter, hr);
+		pDestSurface->UnlockRect();
+		pSrcSurface->UnlockRect();
+		if (handled)
+			return hr;
+	}
+
+	// The same DXTn format and size, whole surfaces: D3DX's BltSame copies the blocks.
+	if (sd.Format == dd.Format && ColorKey == 0 && IsDxt(sd.Format) && sd.Width == dd.Width && sd.Height == dd.Height && !pSrcRect && !pDestRect)
+	{
+		// A whole compressed surface of the same size: copy the blocks.
+		D3DLOCKED_RECT sl, dl;
+		hr = pSrcSurface->LockRect(&sl, nullptr, D3DLOCK_READONLY);
+		if (FAILED(hr))
+			return hr;
+		hr = pDestSurface->LockRect(&dl, nullptr, 0);
+		if (SUCCEEDED(hr))
+		{
+			const UINT rows = (sd.Height + 3) / 4;
+			const UINT rowBytes = ((sd.Width + 3) / 4) * DxtBlockBytes(sd.Format);
+			for (UINT y = 0; y < rows; ++y)
+				memcpy(static_cast<unsigned char*>(dl.pBits) + (size_t)y * dl.Pitch, static_cast<const unsigned char*>(sl.pBits) + (size_t)y * sl.Pitch, rowBytes);
+			pDestSurface->UnlockRect();
+		}
+		pSrcSurface->UnlockRect();
+		return hr;
+	}
+
+	// Approximate path for what the game never does: DXTn destinations, TRIANGLE/LINEAR/POINT filters, BOX at other
+	// ratios than 2:1, colour keys.
+	++g_d3dx8CompatApproxBlits;
 	Image img;
-	HRESULT hr = ReadSurface(pSrcSurface, pSrcPalette, pSrcRect, img);
+	hr = ReadSurface(pSrcSurface, pSrcPalette, &srcRc, img);
 	if (FAILED(hr))
 		return hr;
 	ApplyColorKey(img, ColorKey);
-	return LoadSurfaceFromImage(pDestSurface, pDestPalette, pDestRect, img, Filter);
+	return LoadSurfaceFromImage(pDestSurface, pDestPalette, &dstRc, img, Filter);
 }
 
 HRESULT WINAPI D3DXFilterTexture(LPDIRECT3DBASETEXTURE8 pBaseTexture, CONST PALETTEENTRY* pPalette, UINT SrcLevel, DWORD Filter)
@@ -1159,12 +1968,20 @@ HRESULT WINAPI D3DXFilterTexture(LPDIRECT3DBASETEXTURE8 pBaseTexture, CONST PALE
 	if (pBaseTexture->GetType() != D3DRTYPE_TEXTURE)
 		return D3DERR_INVALIDCALL; // the game only filters 2D textures
 	IDirect3DTexture8* tex = static_cast<IDirect3DTexture8*>(pBaseTexture);
+	if (Filter == D3DX_DEFAULT)
+	{
+		// D3DX: BOX for power-of-two sizes, TRIANGLE otherwise, both dithered.
+		D3DSURFACE_DESC desc;
+		const bool pow2 = SUCCEEDED(tex->GetLevelDesc(0, &desc)) && (desc.Width & (desc.Width - 1)) == 0 && (desc.Height & (desc.Height - 1)) == 0;
+		Filter = (pow2 ? D3DX_FILTER_BOX : D3DX_FILTER_TRIANGLE) | D3DX_FILTER_DITHER;
+	}
+	const UINT levels = tex->GetLevelCount();
 	if (SrcLevel == D3DX_DEFAULT)
 		SrcLevel = 0;
-	const UINT levels = tex->GetLevelCount();
-	if (Filter == D3DX_DEFAULT)
-		Filter = D3DX_FILTER_BOX | D3DX_FILTER_DITHER;
+	if (SrcLevel >= levels)
+		return D3DERR_INVALIDCALL;
 
+	// Each level from the one before it, as D3DX does.
 	for (UINT level = SrcLevel + 1; level < levels; ++level)
 	{
 		IDirect3DSurface8* src = nullptr;
@@ -1173,12 +1990,7 @@ HRESULT WINAPI D3DXFilterTexture(LPDIRECT3DBASETEXTURE8 pBaseTexture, CONST PALE
 		if (SUCCEEDED(hr))
 			hr = tex->GetSurfaceLevel(level, &dst);
 		if (SUCCEEDED(hr))
-		{
-			Image img;
-			hr = ReadSurface(src, pPalette, nullptr, img);
-			if (SUCCEEDED(hr))
-				hr = LoadSurfaceFromImage(dst, pPalette, nullptr, img, Filter);
-		}
+			hr = D3DXLoadSurfaceFromSurface(dst, pPalette, nullptr, src, pPalette, nullptr, Filter, 0);
 		if (dst)
 			dst->Release();
 		if (src)
@@ -1188,7 +2000,6 @@ HRESULT WINAPI D3DXFilterTexture(LPDIRECT3DBASETEXTURE8 pBaseTexture, CONST PALE
 	}
 	return D3D_OK;
 }
-
 HRESULT WINAPI D3DXCreateTextureFromFileExA(LPDIRECT3DDEVICE8 pDevice, LPCSTR pSrcFile, UINT Width, UINT Height, UINT MipLevels,
 	DWORD Usage, D3DFORMAT Format, D3DPOOL Pool, DWORD Filter, DWORD MipFilter, D3DCOLOR ColorKey, D3DXIMAGE_INFO* pSrcInfo,
 	PALETTEENTRY* pPalette, LPDIRECT3DTEXTURE8* ppTexture)
