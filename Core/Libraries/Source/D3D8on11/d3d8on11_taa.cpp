@@ -280,10 +280,8 @@ BOOL NativeDevice8::SetTaaFrame(UINT flags)
 		why = "not inside a Terrain pass of the World pass";
 	else if (m_renderTarget != m_backBuffer)
 		why = "the world is drawn into a texture (a screen filter)";
-	else if (!m_sceneDepth || m_targetDepthResource != (ID3D11Resource*)m_sceneDepth)
-		why = "the depth target is not the scene's depth buffer";
-	else if (m_targetScaled || m_worldScaled)
-		why = "a render scale (TAA and the scaled world are not combined yet)";
+	else if (!TaaTargetOk())
+		why = "the depth target is not the world's depth buffer";
 	if (why)
 	{
 		++m_taaRefused;
@@ -293,6 +291,14 @@ BOOL NativeDevice8::SetTaaFrame(UINT flags)
 		TaaReset(nullptr);
 		m_taaWasStill = false;
 		return FALSE;
+	}
+	// Chunk 4: TAA at a render scale works at the scaled world's size; a new size or depth buffer (the scale turned on, off or
+	// changed) makes the targets again
+	if (m_taaDepthFor && (m_taaWidth != TaaWidth() || m_taaHeight != TaaHeight() || m_taaDepthFor != TaaDepthTexture()))
+	{
+		Log("D3D8on11: TAA: the world's size changed (%ux%u to %ux%u%s); the targets are made again", m_taaWidth, m_taaHeight, TaaWidth(), TaaHeight(),
+			TaaDepthTexture() != m_sceneDepth ? ", render scale" : "");
+		ReleaseTaa();
 	}
 	// The reference aid averages the still run from its first frame: the first still frame after moving ones starts the history
 	// again (else the moving history seeds the average and the jitter continues mid-cycle)
@@ -424,6 +430,17 @@ void NativeDevice8::TaaAtSceneDone()
 	m_taaArmed = false;
 }
 
+// Chunk 4 (render scale): the first size-dependent object made notes the world's size and depth buffer; the others are made to
+// match, and a change releases them all (SetTaaFrame)
+void NativeDevice8::TaaNoteSize()
+{
+	if (m_taaDepthFor)
+		return;
+	m_taaDepthFor = TaaDepthTexture();
+	m_taaWidth = TaaWidth();
+	m_taaHeight = TaaHeight();
+}
+
 void NativeDevice8::TaaReset(const char* why)
 {
 	if (m_taaHistoryValid)
@@ -441,12 +458,12 @@ void NativeDevice8::TaaRun()
 		why = "no Opaque pass before Translucent (or WorldSceneDone)";
 	else if (m_lost || !m_drawReady || !m_context || m_nativeDrawActive)
 		why = "the device is not ready";
-	else if (m_renderTarget != m_backBuffer || !m_sceneDepth || m_targetDepthResource != (ID3D11Resource*)m_sceneDepth || m_targetScaled)
+	else if (!TaaTargetOk() || (m_taaDepthFor && (m_taaWidth != TaaWidth() || m_taaHeight != TaaHeight() || m_taaDepthFor != TaaDepthTexture())))
 		why = "another target at Translucent's begin (or WorldSceneDone)";
 	const D3DMATRIX& p = m_taaProj;
 	if (!why && p._34 == 0.0f)
 		why = "the projection is not a perspective one";
-	const bool hdr = m_worldActive && !m_worldTwin;
+	const bool hdr = m_worldActive && !m_worldTwin && m_worldFormat != DXGI_FORMAT_B8G8R8A8_UNORM;	// (the scaled 8-bit world is not)
 	ID3D11Texture2D* const source = m_worldActive ? m_worldColor : m_sceneColor;
 	ID3D11RenderTargetView* const target = m_worldActive ? m_worldRTV : m_sceneRTV;
 	if (!why && (!source || !target || target != m_targetRTV))
@@ -473,6 +490,9 @@ void NativeDevice8::TaaRun()
 		return;
 	}
 	const D3DVIEWPORT8& v = m_taaViewport;
+	// Chunk 4: the 3D view in the target's pixels (the scaled world's at a render scale, as PrepareDraw sets the D3D11 viewport)
+	const double scaleX = (double)TaaWidth() / (double)m_pp.BackBufferWidth, scaleY = (double)TaaHeight() / (double)m_pp.BackBufferHeight;
+	const float vX = (float)(v.X * scaleX), vY = (float)(v.Y * scaleY), vW = (float)((v.Width ? v.Width : 1) * scaleX), vH = (float)((v.Height ? v.Height : 1) * scaleY);
 	if (m_taaHistoryValid && memcmp(&v, &m_taaPrevViewport, sizeof(v)) != 0)
 		TaaReset(nullptr);	// the 3D view's viewport changed (a resize of the view): no history
 	// Chunk 3: a camera jump the game did not flag (the minimap, a bookmark, a scripted cut): the camera turned by more than 20
@@ -521,10 +541,10 @@ void NativeDevice8::TaaRun()
 			c.reproj[j][i] = (float)m[i * 4 + j];
 		c.worldW[j] = (float)inv[j * 4 + 3];
 	}
-	c.viewport[0] = (float)v.X;
-	c.viewport[1] = (float)v.Y;
-	c.viewport[2] = (float)(v.Width ? v.Width : 1);
-	c.viewport[3] = (float)(v.Height ? v.Height : 1);
+	c.viewport[0] = vX;
+	c.viewport[1] = vY;
+	c.viewport[2] = vW;
+	c.viewport[3] = vH;
 	c.jitter[0] = m_taaJitter[0];
 	c.jitter[1] = m_taaJitter[1];
 	c.jitter[2] = v.MinZ;
@@ -542,10 +562,10 @@ void NativeDevice8::TaaRun()
 	c.params2[1] = m_taaSettings.clipWidth;
 	c.params2[2] = m_taaSettings.clip == REMASTER_TAA_CLIP_OFF ? 1.0f : (m_taaSettings.clip == REMASTER_TAA_CLIP_AABB ? 2.0f : 0.0f);
 	c.params2[3] = m_taaSettings.history == REMASTER_TAA_HISTORY_BILINEAR ? 1.0f : 0.0f;
-	c.size[0] = (float)m_pp.BackBufferWidth;
-	c.size[1] = (float)m_pp.BackBufferHeight;
-	c.size[2] = 1.0f / (float)m_pp.BackBufferWidth;
-	c.size[3] = 1.0f / (float)m_pp.BackBufferHeight;
+	c.size[0] = (float)m_taaWidth;
+	c.size[1] = (float)m_taaHeight;
+	c.size[2] = 1.0f / (float)m_taaWidth;
+	c.size[3] = 1.0f / (float)m_taaHeight;
 	// A still frame: the game paused and the camera exactly where it was (any camera move returns to the normal blend)
 	const bool still = m_taaStill && m_taaHistoryValid && memcmp(vp, m_taaPrevViewProj, sizeof(vp)) == 0;
 	if (still)
@@ -563,6 +583,9 @@ void NativeDevice8::TaaRun()
 		c.params3[3] = (float)(m_taaSettings.reference - 1);
 	}
 	c.debug[0] = (float)m_taaSettings.debugView;
+	// The vertex stage's D3D9 half-pixel offset in NDC (shaders/ff.hlsl g_pixelOffset): half a D3D8 pixel, also at a render scale
+	c.debug[1] = 1.0f / (float)(v.Width ? v.Width : 1);
+	c.debug[2] = -1.0f / (float)(v.Height ? v.Height : 1);
 	m_context->UpdateSubresource(m_taaConstants, 0, nullptr, &c, 0, 0);
 
 	const UINT cur = m_taaCur, prev = cur ^ 1u;
@@ -577,7 +600,7 @@ void NativeDevice8::TaaRun()
 	// The passes' common state
 	ID3D11ShaderResourceView* nulls[13] = {};
 	m_context->PSSetShaderResources(0, 13, nulls);
-	const D3D11_VIEWPORT full = { 0.0f, 0.0f, (float)m_pp.BackBufferWidth, (float)m_pp.BackBufferHeight, 0.0f, 1.0f };
+	const D3D11_VIEWPORT full = { 0.0f, 0.0f, (float)m_taaWidth, (float)m_taaHeight, 0.0f, 1.0f };
 	m_context->IASetInputLayout(nullptr);
 	m_context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 	m_context->VSSetShader(m_taaVS, nullptr, 0);
@@ -614,7 +637,7 @@ void NativeDevice8::TaaRun()
 	m_context->PSSetShaderResources(0, 13, nulls);
 
 	// 4. The write-back into the world's target: colour only, inside the 3D view's viewport, every sample of each pixel
-	const D3D11_VIEWPORT view3d = { (float)v.X, (float)v.Y, c.viewport[2], c.viewport[3], 0.0f, 1.0f };
+	const D3D11_VIEWPORT view3d = { vX, vY, vW, vH, 0.0f, 1.0f };
 	m_context->OMSetRenderTargets(1, &target, nullptr);
 	m_context->OMSetBlendState(m_taaWriteRGB, nullptr, 0xFFFFFFFF);
 	m_context->RSSetViewports(1, &view3d);
@@ -644,8 +667,8 @@ void NativeDevice8::TaaRun()
 	++m_taaRuns;
 	NotePassEvent("taa");
 	if (first)
-		Log("D3D8on11: TAA: first pass at present %llu (%ux%u, %u sample(s), the %s world, view %lux%lu at %lu,%lu)", m_presents, m_pp.BackBufferWidth,
-			m_pp.BackBufferHeight, m_sampleCount, hdr ? "HDR" : "8-bit", (unsigned long)v.Width, (unsigned long)v.Height, (unsigned long)v.X, (unsigned long)v.Y);
+		Log("D3D8on11: TAA: first pass at present %llu (%ux%u%s, %u sample(s), the %s world, view %lux%lu at %lu,%lu)", m_presents, m_taaWidth,
+			m_taaHeight, TaaDepthTexture() != m_sceneDepth ? " (render scale)" : "", m_sampleCount, hdr ? "HDR" : "8-bit", (unsigned long)v.Width, (unsigned long)v.Height, (unsigned long)v.X, (unsigned long)v.Y);
 }
 
 bool NativeDevice8::TaaEnsureObjects(DXGI_FORMAT inputFormat)
@@ -698,7 +721,8 @@ bool NativeDevice8::TaaEnsureObjects(DXGI_FORMAT inputFormat)
 	if (SUCCEEDED(hr) && !m_taaSceneDepthSRV)
 	{
 		what = "depth view";
-		if (!m_sceneDepth)
+		TaaNoteSize();
+		if (!m_taaDepthFor)
 			hr = E_FAIL;
 		else
 		{
@@ -711,15 +735,16 @@ bool NativeDevice8::TaaEnsureObjects(DXGI_FORMAT inputFormat)
 				sd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
 				sd.Texture2D.MipLevels = 1;
 			}
-			hr = m_device->CreateShaderResourceView(m_sceneDepth, &sd, &m_taaSceneDepthSRV);
+			hr = m_device->CreateShaderResourceView(m_taaDepthFor, &sd, &m_taaSceneDepthSRV);
 		}
 	}
 	if (SUCCEEDED(hr) && !m_taaHistory[0])
 	{
 		what = "history and depth textures";
+		TaaNoteSize();
 		D3D11_TEXTURE2D_DESC td = {};
-		td.Width = m_pp.BackBufferWidth;
-		td.Height = m_pp.BackBufferHeight;
+		td.Width = m_taaWidth;
+		td.Height = m_taaHeight;
 		td.MipLevels = 1;
 		td.ArraySize = 1;
 		td.SampleDesc.Count = 1;
@@ -775,8 +800,8 @@ bool NativeDevice8::TaaEnsureObjects(DXGI_FORMAT inputFormat)
 		m_taaHistoryValid = false;
 		what = "input texture";
 		D3D11_TEXTURE2D_DESC td = {};
-		td.Width = m_pp.BackBufferWidth;
-		td.Height = m_pp.BackBufferHeight;
+		td.Width = m_taaWidth;
+		td.Height = m_taaHeight;
 		td.MipLevels = 1;
 		td.ArraySize = 1;
 		td.Format = inputFormat;
@@ -851,6 +876,8 @@ void NativeDevice8::ReleaseTaa()
 	SafeRelease(m_taaLinear);
 	SafeRelease(m_taaWriteRGB);
 	m_taaInputFormat = DXGI_FORMAT_UNKNOWN;
+	m_taaWidth = m_taaHeight = 0;	// chunk 4
+	m_taaDepthFor = nullptr;
 	m_taaHistoryValid = false;
 	m_taaIndex = 0;
 	m_taaArmed = false;
@@ -894,7 +921,8 @@ bool NativeDevice8::TaaEnsureVelocity()
 	{
 		what = "velocity target";
 		D3D11_TEXTURE2D_DESC dd = {};
-		m_sceneDepth->GetDesc(&dd);	// the velocity target shares the scene's depth buffer: its size and samples
+		TaaNoteSize();
+		m_taaDepthFor->GetDesc(&dd);	// the velocity target shares the world's depth buffer: its size and samples
 		D3D11_TEXTURE2D_DESC td = {};
 		td.Width = dd.Width;
 		td.Height = dd.Height;
@@ -1021,7 +1049,7 @@ void NativeDevice8::TaaObjectAfterDraw(D3DPRIMITIVETYPE type, bool indexed, UINT
 	const DWORD zfunc = rs[D3DRS_ZFUNC];
 	if ((type != D3DPT_TRIANGLELIST && type != D3DPT_TRIANGLESTRIP) || m_drawLegacyVS || (m_vertexShader & D3DFVF_POSITION_MASK) != D3DFVF_XYZ
 		|| !rs[D3DRS_ZENABLE] || !rs[D3DRS_ZWRITEENABLE] || (zfunc != D3DCMP_LESS && zfunc != D3DCMP_LESSEQUAL && zfunc != D3DCMP_EQUAL)
-		|| m_renderTarget != m_backBuffer || m_targetDepthResource != (ID3D11Resource*)m_sceneDepth || !m_sceneDepth || m_targetScaled || !m_targetDSV)
+		|| !TaaTargetOk())
 	{
 		++m_taaRedrawSkipped;
 		return;
@@ -1040,8 +1068,8 @@ void NativeDevice8::TaaObjectAfterDraw(D3DPRIMITIVETYPE type, bool indexed, UINT
 	VelocityConstants* c = static_cast<VelocityConstants*>(mapped.pData);
 	for (int i = 0; i < 16; ++i)
 		c->prevWvp[i] = (float)pw[i];
-	c->motionScale[0] = 0.5f * (float)(m_viewport.Width ? m_viewport.Width : 1);
-	c->motionScale[1] = -0.5f * (float)(m_viewport.Height ? m_viewport.Height : 1);
+	c->motionScale[0] = 0.5f * (float)((m_viewport.Width ? m_viewport.Width : 1) * (double)TaaWidth() / m_pp.BackBufferWidth);	// target pixels (chunk 4: scaled)
+	c->motionScale[1] = -0.5f * (float)((m_viewport.Height ? m_viewport.Height : 1) * (double)TaaHeight() / m_pp.BackBufferHeight);
 	c->motionScale[2] = c->motionScale[3] = 0.0f;
 	c->skin[0] = skin ? (INT)e.arenaFloat[1] : 0;
 	c->skin[1] = skin ? (INT)e.strideFloats[1] : 0;
@@ -1194,7 +1222,7 @@ void NativeDevice8::TaaTreeAfterDraw(D3DPRIMITIVETYPE type, bool indexed, UINT c
 	const DWORD zfunc = rs[D3DRS_ZFUNC];
 	if ((type != D3DPT_TRIANGLELIST && type != D3DPT_TRIANGLESTRIP) || !rs[D3DRS_ZENABLE] || !rs[D3DRS_ZWRITEENABLE]
 		|| (zfunc != D3DCMP_LESS && zfunc != D3DCMP_LESSEQUAL && zfunc != D3DCMP_EQUAL) || m_renderTarget != m_backBuffer
-		|| m_targetDepthResource != (ID3D11Resource*)m_sceneDepth || !m_sceneDepth || m_targetScaled || !m_targetDSV)
+		|| !TaaTargetOk())
 	{
 		++m_taaRedrawSkipped;
 		return;
@@ -1217,8 +1245,8 @@ void NativeDevice8::TaaTreeAfterDraw(D3DPRIMITIVETYPE type, bool indexed, UINT c
 	VelocityConstants* c = static_cast<VelocityConstants*>(mapped.pData);
 	for (int i = 0; i < 16; ++i)
 		c->prevWvp[i] = (float)pw[i];
-	c->motionScale[0] = 0.5f * (float)(m_viewport.Width ? m_viewport.Width : 1);
-	c->motionScale[1] = -0.5f * (float)(m_viewport.Height ? m_viewport.Height : 1);
+	c->motionScale[0] = 0.5f * (float)((m_viewport.Width ? m_viewport.Width : 1) * (double)TaaWidth() / m_pp.BackBufferWidth);	// target pixels (chunk 4: scaled)
+	c->motionScale[1] = -0.5f * (float)((m_viewport.Height ? m_viewport.Height : 1) * (double)TaaHeight() / m_pp.BackBufferHeight);
 	c->motionScale[2] = c->motionScale[3] = 0.0f;
 	memset(c->skin, 0, sizeof(c->skin));
 	memcpy(c->prevSway, m_taaSway[1], sizeof(c->prevSway));
@@ -1291,7 +1319,8 @@ bool NativeDevice8::TaaEnsureReactive()
 	{
 		what = "reactive target";
 		D3D11_TEXTURE2D_DESC dd = {};
-		m_sceneDepth->GetDesc(&dd);	// shares the scene's depth buffer: its size and samples
+		TaaNoteSize();
+		m_taaDepthFor->GetDesc(&dd);	// shares the world's depth buffer: its size and samples
 		D3D11_TEXTURE2D_DESC td = {};
 		td.Width = dd.Width;
 		td.Height = dd.Height;
@@ -1342,7 +1371,7 @@ void NativeDevice8::ReleaseTaaReactive()
 bool NativeDevice8::TaaReactiveAfterDraw(D3DPRIMITIVETYPE type, bool indexed, UINT count, UINT start, INT baseVertex, bool full)
 {
 	if ((type != D3DPT_TRIANGLELIST && type != D3DPT_TRIANGLESTRIP) || !m_renderStates[D3DRS_ZENABLE] || m_renderTarget != m_backBuffer
-		|| m_targetDepthResource != (ID3D11Resource*)m_sceneDepth || !m_sceneDepth || m_targetScaled || !m_targetDSV)
+		|| !TaaTargetOk())
 	{
 		++m_taaReactiveSkipped;
 		return false;

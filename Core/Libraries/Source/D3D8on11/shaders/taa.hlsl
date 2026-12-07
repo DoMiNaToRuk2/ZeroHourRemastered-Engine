@@ -40,7 +40,7 @@ cbuffer TaaConstants : register(b0)
 	float4 g_params2;	// x: sharpen 0..1; y: clip width (sigma); z: 0 variance clip, 1 clip off, 2 min-max (aabb) clip; w: 1 = bilinear history (testing aid)
 	float4 g_size;	// width, height, 1 / width, 1 / height (the back buffer)
 	float4 g_params3;	// x: the still weight (1/32); y: 1 = a still frame; z: the clip move (luma) that counts as a change; w: the largest age
-	float4 g_debug;	// x: the debug view (1 velocity, 2 history age; testing aids)
+	float4 g_debug;	// x: the debug view (1 velocity, 2 history age; testing aids); yz: the vertex stage's half-pixel offset in NDC (1 / D3D8 width, -1 / D3D8 height)
 };
 
 Texture2DMS<float> g_depthMS : register(t4);
@@ -370,7 +370,7 @@ float4 ps_blend(float4 position : SV_Position) : SV_Target
 		const float2 pc = float2(closestAt) + 0.5 - g_jitter.xy;
 		// Chunk 3: the closest pixel's object motion, where a moving mesh is the visible surface
 		const uint packed = g_motion.Load(int3(clamp(closestAt, int2(0, 0), int2(g_size.xy) - 1), 0));
-		const float2 halfPixel = float2(1.0 / g_viewport.z, -1.0 / g_viewport.w);
+		const float2 halfPixel = g_debug.yz;	// the D3D9 half-pixel offset in NDC: half a D3D8 pixel (chunk 4: also at a render scale)
 		const float4 v = float4((pc.x - g_viewport.x) / g_viewport.z * 2.0 - 1.0 - halfPixel.x, 1.0 - (pc.y - g_viewport.y) / g_viewport.w * 2.0 - halfPixel.y,
 			(closest - g_jitter.z) * g_jitter.w, 1.0);
 		const float4 prevClip = float4(dot(g_reproj[0], v), dot(g_reproj[1], v), dot(g_reproj[2], v), dot(g_reproj[3], v));

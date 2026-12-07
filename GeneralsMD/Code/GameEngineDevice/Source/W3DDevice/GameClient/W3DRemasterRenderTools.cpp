@@ -1848,7 +1848,7 @@ static void W3DRemaster_ApplyTaa()
 	}
 	s_taaOn = true;
 	DX8Wrapper_TaaMeshHook = W3DRemaster_TaaMeshHook;	// chunk 3: moving meshes get their own motion
-	NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: TAA (%s): stability %g, sharpen %g, jitter %u%s%s%s%s%s; %s; a render scale and screen filters keep the classic frame; the shell map behind the menus stays classic", source,
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: TAA (%s): stability %g, sharpen %g, jitter %u%s%s%s%s%s; %s; with a render scale it works on the scaled world; screen filters keep the classic frame; the shell map behind the menus stays classic", source,
 		(double)stability, (double)sharpen, settings.jitter, settings.clip == REMASTER_TAA_CLIP_OFF ? ", clip off (testing aid)" : (settings.clip == REMASTER_TAA_CLIP_AABB ? ", aabb clip (testing aid)" : ""),
 		settings.history == REMASTER_TAA_HISTORY_BILINEAR ? ", bilinear history (testing aid)" : "",
 		settings.motion == REMASTER_TAA_MOTION_CAMERA ? ", camera motion only (testing aid)" : (settings.motion == REMASTER_TAA_MOTION_RIGID ? ", camera and rigid meshes only (testing aid)" : ""),

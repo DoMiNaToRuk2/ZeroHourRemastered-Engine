@@ -1233,6 +1233,8 @@ private:
 	D3DVIEWPORT8 m_taaViewport = {};
 	double m_taaPrevViewProj[16] = {};	///< the previous frame's view x projection (row vectors)
 	D3DMATRIX m_taaPrevProj = {};
+	UINT m_taaWidth = 0, m_taaHeight = 0;	///< chunk 4: the size TAA's targets were made at (the world's, scaled or not)
+	ID3D11Texture2D* m_taaDepthFor = nullptr;	///< chunk 4: the depth buffer m_taaSceneDepthSRV views
 	D3DVIEWPORT8 m_taaPrevViewport = {};
 	ID3D11Texture2D* m_taaInput = nullptr;	///< single sample: the world as Present would resolve it
 	ID3D11ShaderResourceView* m_taaInputSRV = nullptr;
@@ -1256,6 +1258,17 @@ private:
 	void TaaAtMarker(RemasterPass pass, BOOL begin);	///< MarkPass: OPAQUE's begin keeps the camera, TRANSLUCENT's begin runs TAA, WORLD's end disarms
 	void TaaRun();	///< the TAA pass
 	void TaaAtSceneDone();	///< chunk 4 boards (point scene): WorldSceneDone runs TAA while armed
+	void TaaNoteSize();	///< chunk 4: records the world's size and depth buffer for TAA's targets (once, until ReleaseTaa)
+	/// Chunk 4 (render scale): TAA works on the world's depth buffer and size, the scaled world's inside a scaled World pass
+	ID3D11Texture2D* TaaDepthTexture() const { return (m_worldActive && m_worldScaled && m_worldDepth) ? m_worldDepth : m_sceneDepth; }
+	UINT TaaWidth() const { return (m_worldActive && m_worldScaled && m_worldDepth) ? m_worldScaledWidth : m_pp.BackBufferWidth; }
+	UINT TaaHeight() const { return (m_worldActive && m_worldScaled && m_worldDepth) ? m_worldScaledHeight : m_pp.BackBufferHeight; }
+	/// the back buffer (or its world target) is bound with TAA's depth buffer, scaled exactly when the world is
+	bool TaaTargetOk() const
+	{
+		ID3D11Texture2D* const depth = TaaDepthTexture();
+		return depth && m_renderTarget == m_backBuffer && m_targetDepthResource == (ID3D11Resource*)depth && m_targetScaled == (depth != m_sceneDepth) && m_targetDSV;
+	}
 	void TaaReset(const char* why);	///< throws the history away
 	void ReleaseTaa();	///< size-dependent and device objects (ReleaseSizeDependent)
 	void LogTaaSummary();	///< device release

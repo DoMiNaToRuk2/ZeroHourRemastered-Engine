@@ -477,7 +477,8 @@ enum RemasterTaaFrameFlags
 /// frame (chunk 3f). The result is
 /// written back into the world's target (colour only: alpha keeps the shore opacity). Translucent meshes, particles, the
 /// health bars, text and the UI are drawn after it without jitter. F1's post-process anti-aliasing is skipped in frames TAA ran
-/// (unless withPostAA). A render scale above 1, a world drawn into a texture (screen filters) and the shell map are refused.
+/// (unless withPostAA). A world drawn into a texture (screen filters) and the shell map are refused. With a render scale above 1
+/// (chunk 4) TAA works on the scaled world at its size (jitter in scaled pixels) before the downsample.
 struct RemasterTaaSettings
 {
 	UINT size;	///< sizeof(RemasterTaaSettings), set by the caller
@@ -662,7 +663,7 @@ public:
 	/// Called once per WORLD pass at TERRAIN's begin with RemasterTaaFrameFlags. TRUE (armed): this frame's projected world draws
 	/// are jittered until TRANSLUCENT begins, where TAA runs. CUT throws the history away first (a camera jump the game knows of);
 	/// STILL lets the history accumulate down to a 1/32 weight while the camera is also still. FALSE (off, unknown flags, not
-	/// inside TERRAIN within WORLD, the world drawn into a texture, a render scale, the device not ready): nothing is jittered and
+	/// inside TERRAIN within WORLD, the world drawn into a texture, the device not ready): nothing is jittered and
 	/// the history is thrown away (a second view in the same WORLD pass: refused, the history kept).
 	virtual BOOL STDMETHODCALLTYPE SetTaaFrame(UINT flags) = 0;
 	/// The mesh whose draws follow (null: none, the draws that follow move with the camera only). Called by the mesh renderer before

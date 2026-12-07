@@ -5519,6 +5519,88 @@ void SelfTest::TestTaa(IRemasterD3D11Ext* ext)
 				m_report.Fail("ext.taa.point", buf);
 		}
 	}
+	// ext.taa.scale (chunk 4: TAA with a render scale): render scale 1.5 (the scaled 8-bit world). Classic (TAA off) once, then 24
+	// armed still frames with TAA: every frame armed, the columns 2 px beside the bar's edge within 2 levels of the classic scaled
+	// picture, the screen quad and the overlay within 1; then 24 frames with the age debug view: the ground shows the age's grey
+	// (about 150, TAA ran on the scaled world), not the ground's 32.
+	if (ok)
+	{
+		const RemasterWorldSettings worldOff = { sizeof(RemasterWorldSettings), REMASTER_WORLD_TARGET_BACKBUFFER, REMASTER_TONEMAP_NEUTRAL, 1.0f, REMASTER_WORLD_RESOLVE_AUTO };
+		RemasterWorldSettings world15 = worldOff;
+		world15.renderScale = 1.5f;
+		world15.lodBias = -0.585f;
+		std::vector<DWORD> classicS, img;
+		ok = ext->SetTaaSettings(&offSettings) ? true : (error = "SetTaaSettings refused off", false);
+		ok = ok && (ext->SetWorldSettings(&world15) ? true : (error = "SetWorldSettings refused render scale 1.5", false));
+		if (ok)
+		{
+			TaaSceneOptions o = base;
+			o.cut = true;
+			o.sceneDone = true;
+			ok = DrawTaaScene(m_dev, ext, o, classicS, w, h, error);
+		}
+		ok = ok && (ext->SetTaaSettings(&on) ? true : (error = "SetTaaSettings refused on", false));
+		BOOL allArmed = TRUE;
+		for (int f = 0; ok && f < 24; ++f)
+		{
+			TaaSceneOptions o = base;
+			o.cut = f == 0;
+			o.still = true;
+			o.sceneDone = true;
+			ok = DrawTaaScene(m_dev, ext, o, img, w, h, error);
+			allArmed = allArmed && o.armed;
+		}
+		int edge = 0, left = 0, right = 0, leftC = 0, rightC = 0, edgeC = 0, ageGround = 0, groundC = 0;
+		size_t uiDiff = 0;
+		if (ok)
+		{
+			const UINT y = h / 2, x = w / 4;
+			auto red = [&](const std::vector<DWORD>& v, UINT px, UINT row) { return (int)((v[(size_t)row * w + px] >> 16) & 0xFF); };
+			edge = red(img, x, y);
+			edgeC = red(classicS, x, y);
+			left = red(img, x - 2, y);
+			right = red(img, x + 2, y);
+			leftC = red(classicS, x - 2, y);
+			rightC = red(classicS, x + 2, y);
+			const UINT sy = h / 2, sx = w * 3 / 4;
+			for (UINT yy = sy - 2; yy < sy + 52 && yy < h; ++yy)
+				for (UINT xx = sx - 2; xx < sx + 18 && xx < w; ++xx)
+					for (int c = 0; c < 24; c += 8)
+						if (abs((int)((img[(size_t)yy * w + xx] >> c) & 0xFF) - (int)((classicS[(size_t)yy * w + xx] >> c) & 0xFF)) > 1)
+						{
+							++uiDiff;
+							break;
+						}
+			RemasterTaaSettings age = on;
+			age.debugView = REMASTER_TAA_DEBUG_AGE;
+			ok = ext->SetTaaSettings(&age) ? true : (error = "SetTaaSettings refused the age view", false);
+			for (int f = 0; ok && f < 24; ++f)
+			{
+				TaaSceneOptions o = base;
+				o.cut = f == 0;
+				o.sceneDone = true;
+				ok = DrawTaaScene(m_dev, ext, o, img, w, h, error);
+			}
+			const UINT gx = (UINT)((-750.0f / 1000.0f + 1.0f) * 0.5f * (float)w), gy = h / 2 + h / 3;
+			if (ok)
+			{
+				ageGround = red(img, gx, gy);
+				groundC = red(classicS, gx, gy);
+			}
+		}
+		ext->SetWorldSettings(&worldOff);
+		if (ok)
+		{
+			const bool pass = allArmed && abs(left - leftC) <= 2 && abs(right - rightC) <= 2 && uiDiff == 0 && abs(ageGround - groundC) > 24;
+			snprintf(buf, sizeof(buf), "%s (render scale 1.5: %s; edge column %d (classic scaled %d), 2 px left %d (%d), right %d (%d); screen quad and overlay %u px "
+				"off by more than 1; age view ground %d against %d (TAA ran on the scaled world))", pass ? "pass" : "FAIL", allArmed ? "every frame armed" : "NOT ARMED",
+				edge, edgeC, left, leftC, right, rightC, (unsigned)uiDiff, ageGround, groundC);
+			if (pass)
+				m_report.Line("ext.taa.scale", buf);
+			else
+				m_report.Fail("ext.taa.scale", buf);
+		}
+	}
 	ext->SetTaaSettings(&offSettings);
 	if (!ok)
 		m_report.Fail("ext.taa", error);

@@ -1351,7 +1351,7 @@ HRESULT NativeDevice8::CreateScaledWorld(UINT width, UINT height, DXGI_FORMAT fo
 	{
 		D3D11_TEXTURE2D_DESC dd = td;
 		dd.Format = DXGI_FORMAT_R24G8_TYPELESS;
-		dd.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+		dd.BindFlags = D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE;	// F9: TAA reads it (closest depth) at the scaled size
 		what = "scaled world's depth buffer";
 		hr = m_device->CreateTexture2D(&dd, nullptr, &m_worldDepth);
 		if (SUCCEEDED(hr))

@@ -1736,8 +1736,7 @@ bool NativeDevice8::PrepareDraw(D3DPRIMITIVETYPE type, UINT primitiveCount)
 	// F9: TAA's sub-pixel jitter, for projected draws into the world's target with the scene's depth buffer, from TERRAIN's
 	// begin until TAA runs at TRANSLUCENT's begin. Only the D3D11 viewport moves (no matrix, shader or constant), so every vertex
 	// path moves alike; XYZRHW draws (screen quads) keep their pixels. Off, this test is all.
-	if (m_taaJitterActive && (legacyVS != nullptr || (fvf & D3DFVF_POSITION_MASK) != D3DFVF_XYZRHW) && m_renderTarget == m_backBuffer
-		&& m_targetDepthResource == (ID3D11Resource*)m_sceneDepth && m_sceneDepth && !m_targetScaled)
+	if (m_taaJitterActive && (legacyVS != nullptr || (fvf & D3DFVF_POSITION_MASK) != D3DFVF_XYZRHW) && TaaTargetOk())	// chunk 4: also the scaled world (scaled pixels)
 	{
 		vp.TopLeftX += m_taaJitter[0];
 		vp.TopLeftY += m_taaJitter[1];
