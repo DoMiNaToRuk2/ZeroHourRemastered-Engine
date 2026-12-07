@@ -1915,6 +1915,31 @@ Int parseRemasterSSAOEdges(char *args[], int num)
 	return 2;
 }
 
+// 0 Hour Remastered (F4 chunk 3): testing aids of the ambient occlusion. Client only.
+Int parseRemasterSSAOMultiBounce(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterSSAOMultiBounce = args[1];
+	}
+	return 2;
+}
+
+Int parseRemasterSSAOEdgeFade(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterSSAOEdgeFade = args[1];
+	}
+	return 2;
+}
+
+Int parseRemasterCaptureDepth(char *args[], int num)
+{
+	TheWritableGlobalData->m_remasterCaptureDepth = TRUE;
+	return 1;
+}
+
 //=============================================================================
 // 0 Hour Remastered: testing aid (the multi-view capture runner, tools\capture-multi.ps1): -remasterCaptureList <file>. Once
 // the replay or map has loaded, the game pauses at each logic frame named in the file and saves every view listed for that
@@ -2372,6 +2397,9 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterSSAODenoise", parseRemasterSSAODenoise },
 	{ "-remasterSSAOTerrain", parseRemasterSSAOTerrain },
 	{ "-remasterSSAOEdges", parseRemasterSSAOEdges },
+	{ "-remasterSSAOMultiBounce", parseRemasterSSAOMultiBounce },
+	{ "-remasterSSAOEdgeFade", parseRemasterSSAOEdgeFade },
+	{ "-remasterCaptureDepth", parseRemasterCaptureDepth },
 	{ "-showLowFPS", parseRemasterShowLowFPS },
 	{ "-remasterVSync", parseRemasterVSync },
 

@@ -35,6 +35,15 @@
 //      does not spill onto the ground samples of its edge pixels, and multiplies the world by 1 - strength x (1 - term); the
 //      light the OPAQUE pass's additive draws added (t6 / t7) and depth-less overlays (t8 / t9) keep their light.
 // The noise is a fixed function of the pixel (never of time), so a paused picture repeats exactly.
+//
+// F4 chunk 3:
+//   - the ambient model takes the sun's visibility from the shadow map's receivers' pass (t10 / t11, "lit": the occlusion takes
+//     away only the light the sun does not add where the sun really reaches) and the frame's dynamic point lights (fires keep
+//     their light): share = A / (A + D N.L lit + dynamic);
+//   - terrain pixels (the depth at the terrain pass's end, t4 / t5) take their normal from a 5 x 5 plane fit, so the height map's
+//     triangles do not show as facets;
+//   - multi-bounce (t12, the world's colour so far as the albedo): Jimenez et al. 2016's fit lifts the occlusion of bright surfaces;
+//   - the occlusion fades out towards the screen's edges (g_ao4.w pixels), so geometry entering the screen does not make it pop.
 
 cbuffer AoConstants : register(b0)
 {
@@ -52,8 +61,15 @@ cbuffer AoConstants : register(b0)
 	float4 g_sun;	// xyz: towards the sun in view space (0 = none)
 	float4 g_ambient;	// xyz: the ambient light
 	float4 g_diffuse;	// xyz: the sun's diffuse light
-	float4 g_edge;	// x: the viewport depth at infinity, y: the relative MSAA edge step (0 = every pixel per sample)
+	float4 g_edge;	// x: the viewport depth at infinity, y: the relative MSAA edge step (0 = every pixel per sample), z: 1 = MSAA,
+	              	// w: 1 = MSAA edges per pixel (testing aid)
 	float4 g_size;	// x, y: the occlusion's size; z, w: the full size
+	float4 g_ao4;	// x: 1 = t10 / t11 hold the sun's visibility, y: 1 = terrain normals by plane fit (t4 / t5), z: 1 = multi-bounce
+	             	// (t12), w: the edge fade in target pixels (0 = none)
+	float4 g_ao5;	// x: the dynamic lights' count
+	float4 g_lightA[16];	// xyz: a dynamic light's position in view space, w: its inner range
+	float4 g_lightB[16];	// xyz: its diffuse, w: its outer range
+	float4 g_lightC[16];	// xyz: its ambient
 };
 
 Texture2DMS<float> g_depthMS : register(t0);	// the scene's depth buffer with MSAA
@@ -66,6 +82,9 @@ Texture2DMS<float4> g_maskMS : register(t6);	// the light the OPAQUE pass's addi
 Texture2D<float4> g_mask : register(t7);
 Texture2DMS<float> g_keepMS : register(t8);	// 0 where a depth-less overlay was drawn
 Texture2D<float> g_keep : register(t9);
+Texture2DMS<float> g_litMS : register(t10);	// F4 chunk 3: the sun's visibility (the shadow map's receivers' pass)
+Texture2D<float> g_lit : register(t11);
+Texture2D<float4> g_colour : register(t12);	// F4 chunk 3: the world drawn so far, one sample per pixel (multi-bounce)
 
 static const float kFar = 1.0e9;	// view-space depth of the far plane (nothing drawn)
 static const float kPi = 3.14159265;
@@ -135,6 +154,65 @@ float Pattern(int2 p)
 	return k[(p.y & 3) * 4 + (p.x & 3)];
 }
 
+/// F4 chunk 3: the pixel is terrain (its depth has not changed since the terrain pass's end)
+bool IsTerrain(int2 px)
+{
+	const float t = g_edge.z > 0.5 ? g_terrainMS.Load(px, 0) : g_terrain.Load(int3(px, 0));
+	const float d = g_edge.z > 0.5 ? g_depthMS.Load(px, 0) : g_depth.Load(int3(px, 0));
+	return t == d;
+}
+
+/// F4 chunk 3: the terrain's normal from a plane through the 5 x 5 pixels around it (the two central differences two pixels out
+/// and the two diagonal ones, summed), so the height map's triangles do not show as facets; small where a neighbour lies on
+/// another surface (a silhouette): the pixel's own normal is kept
+float3 PlaneFitNormal(int2 px, float z, float2 centre, float3 N, float3 V)
+{
+	static const int2 o[8] = { int2(2, 0), int2(-2, 0), int2(0, 2), int2(0, -2), int2(2, 2), int2(-2, -2), int2(-2, 2), int2(2, -2) };
+	float3 p[8];
+	const float tol = 0.05 * z + 2.0;
+	[unroll]
+	for (int i = 0; i < 8; ++i)
+	{
+		const float zs = LinearAt(px + o[i]);
+		if (abs(zs - z) > tol)
+			return N;
+		p[i] = ViewPos(centre + float2(o[i]), zs);
+	}
+	float3 n = cross(p[0] - p[1], p[2] - p[3]) + cross(p[4] - p[5], p[6] - p[7]);
+	const float len = length(n);
+	if (len < 1e-12)
+		return N;
+	n /= len;
+	return dot(n, V) < 0.0 ? -n : n;
+}
+
+/// F4 chunk 3: the sun's visibility at px (sample 0 with MSAA)
+float SunLit(int2 px)
+{
+	return g_edge.z > 0.5 ? g_litMS.Load(px, 0) : g_lit.Load(int3(px, 0));
+}
+
+/// F4 chunk 3: the light of the frame's dynamic point lights at view position P with normal N (the shadows' DynamicLight, in view
+/// space): full within the inner range, nothing at the outer one; diffuse x N.L plus ambient
+float3 DynamicLight(float3 P, float3 N)
+{
+	float3 sum = float3(0.0, 0.0, 0.0);
+	const uint count = (uint)(g_ao5.x + 0.5);
+	[loop]
+	for (uint i = 0; i < count; ++i)
+	{
+		const float3 v = g_lightA[i].xyz - P;
+		const float dist = length(v);
+		const float inner = g_lightA[i].w, outer = g_lightB[i].w;
+		if (dist >= outer)
+			continue;
+		const float f = saturate(1.0 - (dist - inner) / max(outer - inner, 1e-3));
+		const float ndl = dist > 1e-3 ? saturate(dot(v / dist, N)) : 1.0;
+		sum += f * (g_lightB[i].xyz * ndl + g_lightC[i].xyz);
+	}
+	return sum;
+}
+
 /// The visible part of a slice between the horizon angles hNeg <= 0 <= hPos (measured from the view vector), weighted by the
 /// cosine to the projected normal at angle n: the integral of cos(t - n) |sin t| over [hNeg, hPos]
 float Arc(float h, float n, float cosN, float sinN)
@@ -164,6 +242,8 @@ float ps_main(float4 position : SV_Position) : SV_Target
 	const float nl = length(N);
 	N = nl > 1e-12 ? N / nl : V;
 	N = dot(N, V) < 0.0 ? -N : N;
+	if (g_ao4.y > 0.5 && IsTerrain(px))
+		N = PlaneFitNormal(px, z, centre, N, V);
 
 	const float radius = g_ao0.x;
 	const float radiusPx = min(radius * g_ao1.x / max(z, 1e-3), g_ao1.y);
@@ -235,11 +315,21 @@ float ps_main(float4 position : SV_Position) : SV_Target
 	float share = 1.0;
 	if (g_ao3.x > 0.5)
 	{
-		// the ambient model: only the ambient share of the pixel's light, A / (A + D N.L)
-		const float a = dot(g_ambient.xyz, kLuma), d = dot(g_diffuse.xyz, kLuma) * saturate(dot(N, g_sun.xyz));
-		share = a + d > 1e-4 ? a / (a + d) : 1.0;
+		// the ambient model: only the ambient share of the pixel's light, A / (A + D N.L lit + dynamic) (chunk 3: lit, dynamic)
+		const float lit = g_ao4.x > 0.5 ? SunLit(px) : 1.0;
+		const float a = dot(g_ambient.xyz, kLuma), d = dot(g_diffuse.xyz, kLuma) * saturate(dot(N, g_sun.xyz)) * lit;
+		const float dyn = g_ao5.x > 0.5 ? dot(DynamicLight(P, N), kLuma) : 0.0;
+		share = a + d + dyn > 1e-4 ? a / (a + d + dyn) : 1.0;
 	}
-	return 1.0 - (1.0 - vis) * share;
+	// chunk 3: the screen-edge fade (the occlusion of geometry just past the edge is unknown)
+	float fade = 1.0;
+	if (g_ao4.w > 0.0)
+	{
+		const float2 c = float2(px) + 0.5;
+		const float e = min(min(c.x - g_rect.x, g_rect.z - c.x), min(c.y - g_rect.y, g_rect.w - c.y));
+		fade = saturate(e / g_ao4.w);
+	}
+	return 1.0 - (1.0 - vis) * share * fade;
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -314,12 +404,25 @@ float MaskValue(float4 v)
 	return saturate(max(v.r, max(v.g, v.b)));
 }
 
-float4 Multiplier(float term, bool terrain, float keep)
+/// F4 chunk 3: Jimenez et al. 2016's multi-bounce fit: the occlusion x of a surface of albedo a, lifted by the light its bright
+/// surroundings bounce back (per channel)
+float3 MultiBounce(float x, float3 albedo)
 {
-	float m = saturate(1.0 - g_ao0.z * (1.0 - term));
-	m = terrain ? 1.0 : m;
-	m = lerp(m, 1.0, saturate(keep));
-	return float4(m, m, m, 1.0);
+	const float3 a = 2.0404 * albedo - 0.3324;
+	const float3 b = -4.7951 * albedo + 0.6417;
+	const float3 c = 2.7552 * albedo + 0.6903;
+	return max(float3(x, x, x), ((x * a + b) * x + c) * x);
+}
+
+float4 Multiplier(float term, bool terrain, float keep, int2 px)
+{
+	float3 t = float3(term, term, term);
+	if (g_ao4.z > 0.5 && g_ao2.w < 0.5)
+		t = MultiBounce(term, saturate(g_colour.Load(int3(px, 0)).rgb));
+	float3 m = saturate(1.0 - g_ao0.z * (1.0 - t));
+	m = terrain ? float3(1.0, 1.0, 1.0) : m;
+	m = lerp(m, float3(1.0, 1.0, 1.0), saturate(keep));
+	return float4(m, 1.0);
 }
 
 float4 ps_apply(float4 position : SV_Position) : SV_Target
@@ -332,7 +435,7 @@ float4 ps_apply(float4 position : SV_Position) : SV_Target
 	keep = g_ao3.w > 0.5 ? max(keep, 1.0 - g_keep.Load(int3(px, 0))) : keep;
 	if (z >= kFar * 0.5)
 		return float4(1.0, 1.0, 1.0, 1.0);
-	return Multiplier(TermAt(position.xy, z), terrain, keep);
+	return Multiplier(TermAt(position.xy, z), terrain, keep, px);
 }
 
 /// The samples of px lie on more than one surface (the shadows' test: a relative depth step against the depth at infinity)
@@ -359,7 +462,7 @@ float4 ApplySample(int2 px, uint s, float2 pos)
 	keep = g_ao3.w > 0.5 ? max(keep, 1.0 - g_keepMS.Load(px, s)) : keep;
 	if (z >= kFar * 0.5)
 		return float4(1.0, 1.0, 1.0, 1.0);
-	return Multiplier(TermAt(pos, z), terrain, keep);
+	return Multiplier(TermAt(pos, z), terrain, keep, px);
 }
 
 float4 ps_apply_px_ms(float4 position : SV_Position) : SV_Target
@@ -383,7 +486,7 @@ float4 ps_apply_px_ms(float4 position : SV_Position) : SV_Target
 	keep /= (float)max(count, 1u);
 	if (z >= kFar * 0.5)
 		return float4(1.0, 1.0, 1.0, 1.0);
-	return Multiplier(TermAt(position.xy, z), terrain, keep);
+	return Multiplier(TermAt(position.xy, z), terrain, keep, px);
 }
 
 float4 ps_apply_ms(float4 position : SV_Position, uint sampleIndex : SV_SampleIndex) : SV_Target

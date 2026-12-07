@@ -232,6 +232,7 @@ public:
 	// F4 chunk 2: IRemasterD3D11Ext version 17, the ambient occlusion (d3d8on11_ao.cpp)
 	BOOL STDMETHODCALLTYPE SetAoSettings(const RemasterAoSettings* settings) override;
 	BOOL STDMETHODCALLTYPE SetAoFrame(const RemasterAoFrame* frame) override;
+	BOOL STDMETHODCALLTYPE WriteAoDepth(const char* path) override;	// F4 chunk 3
 	// SelfTestAccess (W2)
 	bool ReadSceneDepth(std::vector<float>& linear, UINT& width, UINT& height, std::string& error) override;
 	// SelfTestAccess (W3c, G53; d3d8on11_pixelhistory.cpp)
@@ -1258,6 +1259,35 @@ private:
 	UINT m_aoWidth = 0, m_aoHeight = 0, m_aoFullWidth = 0, m_aoFullHeight = 0, m_aoSamples = 0, m_aoQuality = ~0u;
 	unsigned long long m_aoFrames = 0, m_aoApplies = 0, m_aoRefused = 0, m_aoSettingsRefused = 0, m_aoApplySkipped = 0;
 	unsigned long long m_aoKeepDraws = 0, m_aoKeepSkipped = 0, m_aoMaskFrames = 0, m_aoTerrainFrames = 0;
+	// F4 chunk 3: the sun's visibility from the shadow map's receivers' pass (the ambient model), the world's colour (multi-bounce),
+	// the scaled world (render scale), the GPU timer and the depth dump. All of it only while the occlusion is armed.
+	ID3D11RenderTargetView* AoLitTarget();	///< ShadowApply while armed with the ambient model: the R8 target for the sun's visibility (null: none)
+	bool AoCopyColour();	///< multi-bounce: the world drawn so far into m_aoColor (one sample per pixel)
+	bool EnsureAoShadowVariant();	///< the receivers' pass's lit variants and their blend state (made on first use)
+	void AoGpuTimer(bool begin);	///< -d3d11Profile: GPU timestamps around the occlusion's passes
+	void ReleaseAoGpuTimers();
+	ID3D11Texture2D* m_aoLit = nullptr;	///< R8_UNORM, the scene depth's size and samples: the sun's visibility (1 = in the sun)
+	ID3D11RenderTargetView* m_aoLitRTV = nullptr;
+	ID3D11ShaderResourceView* m_aoLitSRV = nullptr;
+	bool m_aoLitWritten = false;	///< this armed frame's receivers' pass wrote the lit target
+	bool m_aoLitFailed = false;
+	ID3D11PixelShader* m_aoShadowPS = nullptr;	///< shadows' ps_apply_lit, ps_apply_px_ms_lit, ps_apply_ms_lit
+	ID3D11PixelShader* m_aoShadowPxMSPS = nullptr;
+	ID3D11PixelShader* m_aoShadowMSPS = nullptr;
+	ID3D11BlendState* m_aoShadowBlend = nullptr;	///< target 0 the shadows' multiply, target 1 written
+	ID3D11Texture2D* m_aoColor = nullptr;	///< one sample per pixel: the world drawn so far (multi-bounce's albedo)
+	ID3D11ShaderResourceView* m_aoColorSRV = nullptr;
+	bool m_aoColorFailed = false;
+	ID3D11Resource* m_aoDepthSource = nullptr;	///< the depth buffer m_aoDepthSRV reads (the scene's, or the scaled world's)
+	bool m_aoScaled = false;	///< the armed frame is in the scaled world (W4): no masks, no terrain copy, no lit target
+	ID3D11Query* m_aoGpuBegin[4] = {};
+	ID3D11Query* m_aoGpuEnd[4] = {};
+	bool m_aoGpuPending[4] = {};
+	int m_aoGpuNext = 0;
+	bool m_aoGpuOpen = false;
+	double m_aoGpuMs = 0.0;
+	unsigned long long m_aoGpuSamples = 0, m_aoLitFrames = 0, m_aoBounceFrames = 0, m_aoScaledFrames = 0, m_aoLightFrames = 0;
+	bool m_aoDepthValid = false;	///< m_aoLinear holds an applied frame's depth (WriteAoDepth)
 };
 
 } // namespace d3d8on11

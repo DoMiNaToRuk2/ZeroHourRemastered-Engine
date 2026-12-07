@@ -31,6 +31,11 @@
 //   3. at OPAQUE's end, right after the shadows' multiply and before water, translucent meshes and particles, runs the prefilter,
 //      the horizon search, the denoise and the multiply into the world drawn so far (per sample on MSAA edges). The UI, health
 //      bars and text are drawn after WorldSceneDone, long after it, and are never touched.
+//
+// F4 chunk 3: the ambient model with the shadow map's sun visibility (ShadowApply's lit variant writes it into m_aoLit while the
+// occlusion is armed) and the frame's dynamic point lights (SetShadowLights is accepted while either frame is armed), terrain
+// normals from a plane fit, multi-bounce from the world's colour so far, a fade towards the screen's edges, the scaled world
+// (render scale: its own depth buffer; no masks, terrain copy or shadows there), GPU timestamps (-d3d11Profile) and WriteAoDepth.
 
 #include "d3d8on11_device.h"
 #include "d3d8on11_trace.h"
@@ -43,6 +48,9 @@
 #include "ao_apply_ps.h"
 #include "ao_apply_px_ms_ps.h"
 #include "ao_apply_ms_ps.h"
+#include "shadow_apply_lit_ps.h"
+#include "shadow_apply_px_ms_lit_ps.h"
+#include "shadow_apply_ms_lit_ps.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -85,7 +93,13 @@ struct AoConstants
 	float diffuse[4];
 	float edge[4];
 	float size[4];
+	float ao4[4];	// F4 chunk 3: lit, terrain normals, multi-bounce, the edge fade in pixels
+	float ao5[4];	// x: the dynamic lights' count
+	float lightA[REMASTER_SHADOW_MAX_LIGHTS][4];
+	float lightB[REMASTER_SHADOW_MAX_LIGHTS][4];
+	float lightC[REMASTER_SHADOW_MAX_LIGHTS][4];
 };
+static_assert(REMASTER_SHADOW_MAX_LIGHTS == 16, "shaders/ao.hlsl holds 16 lights");
 
 bool Finite(float v)
 {
@@ -134,9 +148,11 @@ BOOL NativeDevice8::SetAoSettings(const RemasterAoSettings* settings)
 		why = "steps (0..16)";
 	else if (s.denoise > 2u)
 		why = "denoise (0..2)";
-	else if (s.flags & ~(REMASTER_AO_FLAG_NO_TERRAIN | REMASTER_AO_FLAG_PIXEL_EDGES))
+	else if (s.flags & ~(REMASTER_AO_FLAG_NO_TERRAIN | REMASTER_AO_FLAG_PIXEL_EDGES | REMASTER_AO_FLAG_MULTI_BOUNCE))
 		why = "flags";
-	else if (s.reserved[0] || s.reserved[1] || s.reserved[2] || s.reserved[3])
+	else if (!Finite(s.edgeFade) || s.edgeFade < 0.0f || s.edgeFade > 0.25f)
+		why = "edgeFade (0..0.25)";
+	else if (s.reserved[0] || s.reserved[1] || s.reserved[2])
 		why = "reserved fields";
 	if (why)
 	{
@@ -145,9 +161,9 @@ BOOL NativeDevice8::SetAoSettings(const RemasterAoSettings* settings)
 		return FALSE;
 	}
 	if (memcmp(&s, &m_aoSettings, sizeof(s)) != 0)
-		Log("D3D8on11: ambient occlusion %s: %s, strength %g, radius %g, falloff %g, thickness %g, model %s, slices %u, steps %u, denoise %u, flags 0x%X",
-			s.enabled ? "on" : "off", s.quality ? "high" : "low", (double)s.strength, (double)s.radius, (double)s.falloff, (double)s.thickness,
-			s.model ? "ambient" : "multiply", s.slices, s.steps, s.denoise, s.flags);
+		Log("D3D8on11: ambient occlusion %s: %s, strength %g, radius %g, falloff %g, thickness %g, model %s, slices %u, steps %u, denoise %u, flags 0x%X, "
+			"edge fade %g", s.enabled ? "on" : "off", s.quality ? "high" : "low", (double)s.strength, (double)s.radius, (double)s.falloff,
+			(double)s.thickness, s.model ? "ambient" : "multiply", s.slices, s.steps, s.denoise, s.flags, (double)s.edgeFade);
 	m_aoSettings = s;
 	if (!s.enabled)
 		m_aoArmed = false;
@@ -171,10 +187,9 @@ BOOL NativeDevice8::SetAoFrame(const RemasterAoFrame* frame)
 		why = "the device is not ready";
 	else if (!(m_passOpen & (1u << REMASTER_PASS_WORLD)) || (top != (int)REMASTER_PASS_OPAQUE && top != (int)REMASTER_PASS_TERRAIN))
 		why = "not inside a Terrain or Opaque pass of the World pass";
-	else if (!m_sceneDepth || m_targetDepthResource != (ID3D11Resource*)m_sceneDepth)
-		why = "the depth target is not the scene's depth buffer";
-	else if (m_targetScaled)
-		why = "a render scale (not supported yet)";
+	else if (!m_sceneDepth || (m_targetDepthResource != (ID3D11Resource*)m_sceneDepth
+		&& !(m_targetScaled && m_worldDepth && m_targetDepthResource == (ID3D11Resource*)m_worldDepth)))
+		why = "the depth target is not the scene's depth buffer (or the scaled world's)";
 	else if (!Finite(frame->sunDirection[0]) || !Finite(frame->sunDirection[1]) || !Finite(frame->sunDirection[2]))
 		why = "a sun direction that is not a finite number";
 	else if (frame->reserved[0] || frame->reserved[1] || frame->reserved[2] || frame->reserved[3])
@@ -210,7 +225,10 @@ BOOL NativeDevice8::SetAoFrame(const RemasterAoFrame* frame)
 	{
 		m_shadowMaskUsed = false;	// the first additive draw of this frame clears the light mask (the shadow map does this when armed)
 		m_shadowTerrainValid = false;
+		m_shadowLightCount = 0;	// chunk 3: SetShadowLights gives this frame's (SetShadowFrame clears them when the shadows are armed)
 	}
+	m_aoScaled = m_targetScaled;	// chunk 3: the scaled world (W4)
+	m_aoLitWritten = false;
 	m_aoKeepUsed = false;
 	m_aoArmed = true;
 	++m_aoFrames;
@@ -235,8 +253,9 @@ void NativeDevice8::AoAtMarker(RemasterPass pass, BOOL begin, bool maskUsed, boo
 	}
 	if (pass == REMASTER_PASS_TERRAIN && !begin)
 	{
-		// the terrain's depth (testing aid: the terrain receives none); the shadow map, when armed, has copied it already
-		if ((m_aoSettings.flags & REMASTER_AO_FLAG_NO_TERRAIN) && !m_shadowArmed)
+		// the terrain's depth (chunk 3: the terrain's plane-fit normals; the testing aid where the terrain receives none); the
+		// shadow map, when armed, has copied it already; the scaled world has no copy
+		if (!m_shadowArmed && !m_aoScaled)
 			ShadowTerrainAtMarker();
 		return;
 	}
@@ -411,10 +430,14 @@ bool NativeDevice8::EnsureAoObjects()
 
 bool NativeDevice8::EnsureAoTargets()
 {
-	if (!m_sceneDepth)
+	// chunk 3: the depth buffer the armed pass drew into, the scene's or the scaled world's
+	ID3D11Texture2D* depth = m_aoScaled ? m_worldDepth : m_sceneDepth;
+	if (!depth)
 		return false;
 	D3D11_TEXTURE2D_DESC dd = {};
-	m_sceneDepth->GetDesc(&dd);
+	depth->GetDesc(&dd);
+	if (m_aoDepthSRV && m_aoDepthSource != (ID3D11Resource*)depth)
+		SafeRelease(m_aoDepthSRV);
 	const UINT quality = m_aoSettings.quality;
 	const UINT scale = quality == (UINT)REMASTER_AO_HIGH ? 1u : 2u;
 	const UINT w = (dd.Width + scale - 1) / scale, h = (dd.Height + scale - 1) / scale;
@@ -448,7 +471,8 @@ bool NativeDevice8::EnsureAoTargets()
 			sd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
 			sd.Texture2D.MipLevels = 1;
 		}
-		hr = m_device->CreateShaderResourceView(m_sceneDepth, &sd, &m_aoDepthSRV);
+		hr = m_device->CreateShaderResourceView(depth, &sd, &m_aoDepthSRV);
+		m_aoDepthSource = SUCCEEDED(hr) ? (ID3D11Resource*)depth : nullptr;
 	}
 	if (SUCCEEDED(hr) && !m_aoLinear)
 	{
@@ -512,7 +536,8 @@ bool NativeDevice8::EnsureAoTargets()
 void NativeDevice8::AoApply(bool maskUsed, bool terrainValid)
 {
 	ShadowCasterTargetRestore();
-	if (m_lost || !m_context || m_nativeDrawActive || !m_targetRTV || m_targetDepthResource != (ID3D11Resource*)m_sceneDepth || m_targetScaled
+	ID3D11Resource* const depthTarget = m_aoScaled ? (ID3D11Resource*)m_worldDepth : (ID3D11Resource*)m_sceneDepth;
+	if (m_lost || !m_context || m_nativeDrawActive || !m_targetRTV || !depthTarget || m_targetDepthResource != depthTarget || m_targetScaled != m_aoScaled
 		|| !m_aoCaptured)
 	{
 		++m_aoApplySkipped;
@@ -535,6 +560,15 @@ void NativeDevice8::AoApply(bool maskUsed, bool terrainValid)
 	}
 	const D3DVIEWPORT8& v = m_aoViewport;
 	const float vw = v.Width ? (float)v.Width : 1.0f, vh = v.Height ? (float)v.Height : 1.0f;
+	// chunk 3: the viewport in the target's pixels (the scaled world's are renderScale x the D3D8 ones, as PrepareDraw scales it);
+	// the D3D8 half-pixel offset stays the D3D8 viewport's (the vertex constants keep it)
+	double sx = 1.0, sy = 1.0;
+	if (m_aoScaled && m_pp.BackBufferWidth && m_pp.BackBufferHeight)
+	{
+		sx = (double)m_worldScaledWidth / m_pp.BackBufferWidth;
+		sy = (double)m_worldScaledHeight / m_pp.BackBufferHeight;
+	}
+	const float tx = (float)(v.X * sx), ty = (float)(v.Y * sy), tw = (float)(vw * sx), th = (float)(vh * sy);
 	const UINT slices = m_aoSettings.slices ? m_aoSettings.slices : (m_aoSettings.quality ? kHighSlices : kLowSlices);
 	const UINT steps = m_aoSettings.steps ? m_aoSettings.steps : (m_aoSettings.quality ? kHighSteps : kLowSteps);
 	const UINT scale = m_aoSettings.quality == (UINT)REMASTER_AO_HIGH ? 1u : 2u;
@@ -553,18 +587,18 @@ void NativeDevice8::AoApply(bool maskUsed, bool terrainValid)
 	c.lin[1] = p._34;
 	c.lin[2] = p._43;
 	c.lin[3] = p._44;
-	c.vp[0] = (float)v.X;
-	c.vp[1] = (float)v.Y;
-	c.vp[2] = 2.0f / vw;
-	c.vp[3] = 2.0f / vh;
+	c.vp[0] = tx;
+	c.vp[1] = ty;
+	c.vp[2] = 2.0f / tw;
+	c.vp[3] = 2.0f / th;
 	c.depthMap[0] = v.MinZ;
 	c.depthMap[1] = v.MaxZ > v.MinZ ? 1.0f / (v.MaxZ - v.MinZ) : 1.0f;
 	c.depthMap[2] = 1.0f / vw;	// the vertex stage's D3D9 half-pixel offset (shaders/ff.hlsl g_pixelOffset)
 	c.depthMap[3] = -1.0f / vh;
-	const float x1 = (float)(v.X + v.Width < m_aoFullWidth ? v.X + v.Width : m_aoFullWidth);
-	const float y1 = (float)(v.Y + v.Height < m_aoFullHeight ? v.Y + v.Height : m_aoFullHeight);
-	c.rect[0] = (float)v.X;
-	c.rect[1] = (float)v.Y;
+	const float x1 = tx + tw < (float)m_aoFullWidth ? floorf(tx + tw + 0.5f) : (float)m_aoFullWidth;
+	const float y1 = ty + th < (float)m_aoFullHeight ? floorf(ty + th + 0.5f) : (float)m_aoFullHeight;
+	c.rect[0] = floorf(tx + 0.5f);
+	c.rect[1] = floorf(ty + 0.5f);
 	c.rect[2] = x1;
 	c.rect[3] = y1;
 	const float radius = m_aoSettings.radius;
@@ -572,26 +606,32 @@ void NativeDevice8::AoApply(bool maskUsed, bool terrainValid)
 	c.ao0[1] = m_aoSettings.falloff > 0.0f ? 1.0f / (radius * m_aoSettings.falloff) : 0.0f;
 	c.ao0[2] = m_aoSettings.strength;
 	c.ao0[3] = kAngleBias;
-	c.ao1[0] = fabsf(p._11) * vw * 0.5f;	// the focal length in pixels (perspective: x_pixels = x / z x this)
-	c.ao1[1] = vw * 0.25f;
+	c.ao1[0] = fabsf(p._11) * tw * 0.5f;	// the focal length in pixels (perspective: x_pixels = x / z x this)
+	c.ao1[1] = tw * 0.25f;
 	c.ao1[2] = (float)slices;
 	c.ao1[3] = (float)steps;
 	c.ao2[0] = m_aoSettings.thickness;
 	c.ao2[1] = m_aoSettings.thickness > 0.0f ? 1.0f / m_aoSettings.thickness : 0.0f;
 	c.ao2[2] = (float)scale;
 	c.ao2[3] = debugView ? 1.0f : 0.0f;
-	const bool terrainOff = (m_aoSettings.flags & REMASTER_AO_FLAG_NO_TERRAIN) && terrainValid && m_shadowTerrainSRV;
-	const bool mask = maskUsed && m_shadowMaskSRV != nullptr && m_shadowMaskSamples == m_sampleCount;
-	const bool keep = m_aoKeepUsed && m_aoKeepSRV != nullptr && m_aoSamples == m_sampleCount;
+	const bool terrainCopy = !m_aoScaled && terrainValid && m_shadowTerrainSRV;
+	const bool terrainOff = (m_aoSettings.flags & REMASTER_AO_FLAG_NO_TERRAIN) && terrainCopy;
+	const bool mask = !m_aoScaled && maskUsed && m_shadowMaskSRV != nullptr && m_shadowMaskSamples == m_sampleCount;
+	const bool keep = !m_aoScaled && m_aoKeepUsed && m_aoKeepSRV != nullptr && m_aoSamples == m_sampleCount;
+	const bool ambientModel = m_aoSettings.model == (UINT)REMASTER_AO_AMBIENT;
+	const bool lit = ambientModel && m_aoLitWritten && m_aoLitSRV != nullptr && !m_aoScaled;
 	c.ao3[0] = m_aoSettings.model == (UINT)REMASTER_AO_AMBIENT ? 1.0f : 0.0f;
 	c.ao3[1] = terrainOff ? 1.0f : 0.0f;
 	c.ao3[2] = mask ? 1.0f : 0.0f;
 	c.ao3[3] = keep ? 1.0f : 0.0f;
-	// the sun in view space (row vectors: v_view = v_world x View, the rotation part)
+	// the sun in view space (row vectors: v_view = v_world x View, the rotation part). Chunk 3: the shaders' view space (ViewPos, a
+	// positive depth) is the D3D8 view space mirrored through the camera when the projection looks down -z (W3D's right-handed
+	// camera, _34 = -1): x, y and z all change sign, so directions and positions given to the shaders do too.
 	const D3DMATRIX& vm = m_aoView;
+	const float flip = p._34 < 0.0f ? -1.0f : 1.0f;
 	const float* s = m_aoSun;
-	float sv[3] = { s[0] * vm._11 + s[1] * vm._21 + s[2] * vm._31, s[0] * vm._12 + s[1] * vm._22 + s[2] * vm._32,
-		s[0] * vm._13 + s[1] * vm._23 + s[2] * vm._33 };
+	float sv[3] = { flip * (s[0] * vm._11 + s[1] * vm._21 + s[2] * vm._31), flip * (s[0] * vm._12 + s[1] * vm._22 + s[2] * vm._32),
+		flip * (s[0] * vm._13 + s[1] * vm._23 + s[2] * vm._33) };
 	const float sl = sqrtf(sv[0] * sv[0] + sv[1] * sv[1] + sv[2] * sv[2]);
 	for (int k = 0; k < 3; ++k)
 	{
@@ -603,16 +643,46 @@ void NativeDevice8::AoApply(bool maskUsed, bool terrainValid)
 	c.edge[0] = edgeInfinity;
 	c.edge[1] = edgeInfinity != 0.0f ? kEdgeStep : 0.0f;
 	const bool pixelEdges = (m_aoSettings.flags & REMASTER_AO_FLAG_PIXEL_EDGES) != 0;
+	c.edge[2] = m_sampleCount > 1 ? 1.0f : 0.0f;
 	c.edge[3] = pixelEdges ? 1.0f : 0.0f;
 	c.size[0] = (float)m_aoWidth;
 	c.size[1] = (float)m_aoHeight;
 	c.size[2] = (float)m_aoFullWidth;
 	c.size[3] = (float)m_aoFullHeight;
+	// chunk 3: the world's colour so far for multi-bounce (one sample per pixel: a copy, or the MSAA resolve), made only while on
+	const bool bounce = (m_aoSettings.flags & REMASTER_AO_FLAG_MULTI_BOUNCE) && !debugView && AoCopyColour();
+	c.ao4[0] = lit ? 1.0f : 0.0f;
+	c.ao4[1] = terrainCopy ? 1.0f : 0.0f;
+	c.ao4[2] = bounce ? 1.0f : 0.0f;
+	c.ao4[3] = m_aoSettings.edgeFade * (tw < th ? tw : th);
+	// chunk 3: the frame's dynamic point lights in the shaders' view space (the ambient model; fires keep their light)
+	UINT lights = 0;
+	if (ambientModel)
+	{
+		for (UINT i = 0; i < m_shadowLightCount && i < (UINT)REMASTER_SHADOW_MAX_LIGHTS; ++i)
+		{
+			const RemasterShadowLight& l = m_shadowLights[i];
+			const float* q = l.position;
+			c.lightA[lights][0] = flip * (q[0] * vm._11 + q[1] * vm._21 + q[2] * vm._31 + vm._41);
+			c.lightA[lights][1] = flip * (q[0] * vm._12 + q[1] * vm._22 + q[2] * vm._32 + vm._42);
+			c.lightA[lights][2] = flip * (q[0] * vm._13 + q[1] * vm._23 + q[2] * vm._33 + vm._43);
+			c.lightA[lights][3] = l.innerRange;
+			for (int k = 0; k < 3; ++k)
+			{
+				c.lightB[lights][k] = l.diffuse[k];
+				c.lightC[lights][k] = l.ambient[k];
+			}
+			c.lightB[lights][3] = l.outerRange;
+			++lights;
+		}
+	}
+	c.ao5[0] = (float)lights;
 	m_context->UpdateSubresource(m_aoCB, 0, nullptr, &c, 0, 0);
+	AoGpuTimer(true);
 
 	const bool ms = m_sampleCount > 1;
-	ID3D11ShaderResourceView* nulls[10] = {};
-	m_context->PSSetShaderResources(0, 10, nulls);
+	ID3D11ShaderResourceView* nulls[13] = {};
+	m_context->PSSetShaderResources(0, 13, nulls);
 	m_context->OMSetRenderTargets(0, nullptr, nullptr);	// the depth buffer is read below
 	m_context->IASetInputLayout(nullptr);
 	m_context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
@@ -632,13 +702,21 @@ void NativeDevice8::AoApply(bool maskUsed, bool terrainValid)
 	m_context->Draw(3, 0);
 	m_context->PSSetShaderResources(0, 2, nulls);
 
-	// 2. the horizon search, at the occlusion's resolution
+	// 2. the horizon search, at the occlusion's resolution (chunk 3: with the depth and the terrain's copy for the plane fit, and
+	// the sun's visibility)
+	ID3D11ShaderResourceView* terrain = terrainCopy ? m_shadowTerrainSRV : nullptr;
 	const D3D11_VIEWPORT aoVp = { 0.0f, 0.0f, (float)m_aoWidth, (float)m_aoHeight, 0.0f, 1.0f };
 	m_context->OMSetRenderTargets(1, &m_aoRTV[0], nullptr);
 	m_context->RSSetViewports(1, &aoVp);
 	m_context->PSSetShader(m_aoMainPS, nullptr, 0);
-	m_context->PSSetShaderResources(2, 1, &m_aoLinearSRV);
+	{
+		ID3D11ShaderResourceView* mainSrvs[12] = { ms ? m_aoDepthSRV : nullptr, ms ? nullptr : m_aoDepthSRV, m_aoLinearSRV, nullptr, ms ? terrain : nullptr,
+			ms ? nullptr : terrain, nullptr, nullptr, nullptr, nullptr, lit && ms ? m_aoLitSRV : nullptr, lit && !ms ? m_aoLitSRV : nullptr };
+		m_context->PSSetShaderResources(0, 12, mainSrvs);
+	}
 	m_context->Draw(3, 0);
+	m_context->PSSetShaderResources(0, 13, nulls);
+	m_context->PSSetShaderResources(2, 1, &m_aoLinearSRV);
 
 	// 3. the denoise
 	int result = 0;
@@ -658,12 +736,12 @@ void NativeDevice8::AoApply(bool maskUsed, bool terrainValid)
 	m_context->OMSetRenderTargets(1, &m_targetRTV, nullptr);
 	const D3D11_VIEWPORT vp = { (float)v.X, (float)v.Y, vw, vh, 0.0f, 1.0f };
 	m_context->RSSetViewports(1, &vp);
-	ID3D11ShaderResourceView* terrain = terrainOff ? m_shadowTerrainSRV : nullptr;
 	ID3D11ShaderResourceView* maskSRV = mask ? m_shadowMaskSRV : nullptr;
 	ID3D11ShaderResourceView* keepSRV = keep ? m_aoKeepSRV : nullptr;
-	ID3D11ShaderResourceView* srvs[10] = { ms ? m_aoDepthSRV : nullptr, ms ? nullptr : m_aoDepthSRV, m_aoLinearSRV, m_aoSRV[result], ms ? terrain : nullptr,
-		ms ? nullptr : terrain, ms ? maskSRV : nullptr, ms ? nullptr : maskSRV, ms ? keepSRV : nullptr, ms ? nullptr : keepSRV };
-	m_context->PSSetShaderResources(0, 10, srvs);
+	ID3D11ShaderResourceView* srvs[13] = { ms ? m_aoDepthSRV : nullptr, ms ? nullptr : m_aoDepthSRV, m_aoLinearSRV, m_aoSRV[result], ms ? terrain : nullptr,
+		ms ? nullptr : terrain, ms ? maskSRV : nullptr, ms ? nullptr : maskSRV, ms ? keepSRV : nullptr, ms ? nullptr : keepSRV, nullptr, nullptr,
+		bounce ? m_aoColorSRV : nullptr };
+	m_context->PSSetShaderResources(0, 13, srvs);
 	m_context->OMSetBlendState(debugView ? nullptr : m_aoMultiply, nullptr, 0xFFFFFFFF);
 	m_context->PSSetShader(ms ? m_aoApplyPxMSPS : m_aoApplyPS, nullptr, 0);
 	m_context->Draw(3, 0);
@@ -672,23 +750,32 @@ void NativeDevice8::AoApply(bool maskUsed, bool terrainValid)
 		m_context->PSSetShader(m_aoApplyMSPS, nullptr, 0);	// the pixels whose samples lie on more than one surface, per sample
 		m_context->Draw(3, 0);
 	}
-	m_context->PSSetShaderResources(0, 10, nulls);
+	AoGpuTimer(false);
+	m_context->PSSetShaderResources(0, 13, nulls);
 	if (!m_shadowArmed)
 		m_shadowMaskUsed = false;
 	m_shadowTerrainValid = false;
 	m_aoKeepUsed = false;
+	m_aoLitWritten = false;
+	m_aoDepthValid = true;
+	m_aoLitFrames += lit ? 1 : 0;
+	m_aoBounceFrames += bounce ? 1 : 0;
+	m_aoScaledFrames += m_aoScaled ? 1 : 0;
+	m_aoLightFrames += lights ? 1 : 0;
 	m_context->OMSetRenderTargets(1, &m_targetRTV, m_targetDSV);
 	InvalidateBoundState();
 	++m_aoApplies;
 	m_aoMaskFrames += mask ? 1 : 0;
-	m_aoTerrainFrames += terrainOff ? 1 : 0;
+	m_aoTerrainFrames += terrainCopy ? 1 : 0;
 	NotePassEvent("ao-apply");
 	if (!m_aoLoggedFirst)
 	{
 		m_aoLoggedFirst = true;
-		Log("D3D8on11: ambient occlusion: first frame at present %llu: %ux%u (%u sample(s)), occlusion %ux%u, %u slices x %u steps, radius %g (%.1f px at "
-			"view depth 300), focal %.1f px", m_presents, m_aoFullWidth, m_aoFullHeight, m_sampleCount, m_aoWidth, m_aoHeight, slices, steps,
-			(double)radius, (double)(radius * c.ao1[0] / 300.0f), (double)c.ao1[0]);
+		Log("D3D8on11: ambient occlusion: first frame at present %llu: %ux%u (%u sample(s))%s, occlusion %ux%u, %u slices x %u steps, radius %g (%.1f px "
+			"at view depth 300), focal %.1f px; sun visibility %s, terrain plane fit %s, multi-bounce %s, %u dynamic light(s), edge fade %.1f px",
+			m_presents, m_aoFullWidth, m_aoFullHeight, m_sampleCount, m_aoScaled ? " (the scaled world)" : "", m_aoWidth, m_aoHeight, slices, steps,
+			(double)radius, (double)(radius * c.ao1[0] / 300.0f), (double)c.ao1[0], lit ? "from the shadow map" : "none (1)", terrainCopy ? "on" : "off",
+			bounce ? "on" : "off", lights, (double)c.ao4[3]);
 	}
 }
 
@@ -722,6 +809,23 @@ void NativeDevice8::ReleaseAo()
 	SafeRelease(m_aoKeep);
 	m_aoKeepUsed = false;
 	m_aoKeepFailed = false;
+	// chunk 3
+	SafeRelease(m_aoLitSRV);
+	SafeRelease(m_aoLitRTV);
+	SafeRelease(m_aoLit);
+	m_aoLitWritten = false;
+	m_aoLitFailed = false;
+	SafeRelease(m_aoShadowPS);
+	SafeRelease(m_aoShadowPxMSPS);
+	SafeRelease(m_aoShadowMSPS);
+	SafeRelease(m_aoShadowBlend);
+	SafeRelease(m_aoColorSRV);
+	SafeRelease(m_aoColor);
+	m_aoColorFailed = false;
+	m_aoDepthSource = nullptr;
+	m_aoScaled = false;
+	m_aoDepthValid = false;
+	ReleaseAoGpuTimers();
 	m_aoWidth = m_aoHeight = m_aoFullWidth = m_aoFullHeight = m_aoSamples = 0;
 	m_aoQuality = ~0u;
 	m_aoFailed = false;	// a new size or device tries again
@@ -733,12 +837,281 @@ void NativeDevice8::LogAoSummary()
 		return;
 	char buf[1024];
 	snprintf(buf, sizeof(buf), "%s, %s, strength %g, radius %g, model %s: %llu frames armed, %llu applied (%llu skipped), %llu refused, %llu settings refused; "
-		"%llu with the additive draws' mask, %llu with the terrain left out; overlays: %llu draws into the keep mask, %llu left out (stencil writes)%s",
+		"%llu with the additive draws' mask, %llu with the terrain's depth; overlays: %llu draws into the keep mask, %llu left out (stencil writes); "
+		"%llu with the sun's visibility, %llu with dynamic lights, %llu with multi-bounce, %llu in the scaled world; GPU %.3f ms per apply (%llu timed)%s",
 		m_aoSettings.enabled ? "on" : "off", m_aoSettings.quality ? "high" : "low", (double)m_aoSettings.strength, (double)m_aoSettings.radius,
 		m_aoSettings.model ? "ambient" : "multiply", m_aoFrames, m_aoApplies, m_aoApplySkipped, m_aoRefused, m_aoSettingsRefused, m_aoMaskFrames,
-		m_aoTerrainFrames, m_aoKeepDraws, m_aoKeepSkipped, m_aoFailed ? ", its objects failed" : "");
+		m_aoTerrainFrames, m_aoKeepDraws, m_aoKeepSkipped, m_aoLitFrames, m_aoLightFrames, m_aoBounceFrames, m_aoScaledFrames,
+		m_aoGpuSamples ? m_aoGpuMs / (double)m_aoGpuSamples : 0.0, m_aoGpuSamples, m_aoFailed ? ", its objects failed" : "");
 	Log("D3D8on11: ambient occlusion: %s", buf);
 	TraceNote("device", "ao", buf);
+}
+
+// ---------------------------------------------------------------------------------------------------
+// F4 chunk 3
+
+// The R8 target the shadow map's receivers' pass writes the sun's visibility into while the occlusion is armed with its ambient
+// model (ShadowApply uses its lit variant only then). Null (the occlusion then takes the sun as unblocked) in the scaled world, on
+// a failure, or when the lit variant cannot be made.
+ID3D11RenderTargetView* NativeDevice8::AoLitTarget()
+{
+	if (!m_aoArmed || m_aoScaled || m_aoSettings.model != (UINT)REMASTER_AO_AMBIENT || m_aoLitFailed || !m_sceneDepth || !EnsureAoShadowVariant())
+		return nullptr;
+	D3D11_TEXTURE2D_DESC dd = {};
+	m_sceneDepth->GetDesc(&dd);
+	if (m_aoLit)
+	{
+		D3D11_TEXTURE2D_DESC ld = {};
+		m_aoLit->GetDesc(&ld);
+		if (ld.Width != dd.Width || ld.Height != dd.Height || ld.SampleDesc.Count != dd.SampleDesc.Count || ld.SampleDesc.Quality != dd.SampleDesc.Quality)
+		{
+			SafeRelease(m_aoLitSRV);
+			SafeRelease(m_aoLitRTV);
+			SafeRelease(m_aoLit);
+		}
+	}
+	if (!m_aoLit)
+	{
+		D3D11_TEXTURE2D_DESC td = {};
+		td.Width = dd.Width;
+		td.Height = dd.Height;
+		td.MipLevels = 1;
+		td.ArraySize = 1;
+		td.Format = DXGI_FORMAT_R8_UNORM;
+		td.SampleDesc = dd.SampleDesc;	// the receivers' pass writes it per sample on MSAA edges, with the world target
+		td.Usage = D3D11_USAGE_DEFAULT;
+		td.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+		HRESULT hr = m_device->CreateTexture2D(&td, nullptr, &m_aoLit);
+		if (SUCCEEDED(hr))
+			hr = m_device->CreateRenderTargetView(m_aoLit, nullptr, &m_aoLitRTV);
+		if (SUCCEEDED(hr))
+			hr = m_device->CreateShaderResourceView(m_aoLit, nullptr, &m_aoLitSRV);
+		if (FAILED(hr))
+		{
+			LogOnce("ao.lit", "ambient occlusion: the sun's visibility target could not be made (hr 0x%08lX); the ambient model takes the sun as unblocked",
+				(unsigned long)hr);
+			SafeRelease(m_aoLitSRV);
+			SafeRelease(m_aoLitRTV);
+			SafeRelease(m_aoLit);
+			m_aoLitFailed = true;
+			return nullptr;
+		}
+	}
+	m_aoLitWritten = true;
+	return m_aoLitRTV;
+}
+
+bool NativeDevice8::EnsureAoShadowVariant()
+{
+	if (m_aoShadowBlend)
+		return true;
+	if (m_aoLitFailed || !m_shadowMultiply)
+		return false;
+	HRESULT hr = m_device->CreatePixelShader(g_shadow_apply_lit_ps, sizeof(g_shadow_apply_lit_ps), nullptr, &m_aoShadowPS);
+	if (SUCCEEDED(hr))
+		hr = m_device->CreatePixelShader(g_shadow_apply_px_ms_lit_ps, sizeof(g_shadow_apply_px_ms_lit_ps), nullptr, &m_aoShadowPxMSPS);
+	if (SUCCEEDED(hr))
+		hr = m_device->CreatePixelShader(g_shadow_apply_ms_lit_ps, sizeof(g_shadow_apply_ms_lit_ps), nullptr, &m_aoShadowMSPS);
+	if (SUCCEEDED(hr))
+	{
+		D3D11_BLEND_DESC bd = {};
+		m_shadowMultiply->GetDesc(&bd);	// target 0 exactly the shadows' multiply
+		bd.IndependentBlendEnable = TRUE;
+		D3D11_RENDER_TARGET_BLEND_DESC& t = bd.RenderTarget[1];
+		t = D3D11_RENDER_TARGET_BLEND_DESC();
+		t.BlendEnable = FALSE;
+		t.SrcBlend = D3D11_BLEND_ONE;
+		t.DestBlend = D3D11_BLEND_ZERO;
+		t.BlendOp = D3D11_BLEND_OP_ADD;
+		t.SrcBlendAlpha = D3D11_BLEND_ONE;
+		t.DestBlendAlpha = D3D11_BLEND_ZERO;
+		t.BlendOpAlpha = D3D11_BLEND_OP_ADD;
+		t.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+		hr = m_device->CreateBlendState(&bd, &m_aoShadowBlend);
+	}
+	if (FAILED(hr))
+	{
+		LogOnce("ao.shadowvariant", "ambient occlusion: the shadow map's lit variant could not be made (hr 0x%08lX); the ambient model takes the sun as unblocked",
+			(unsigned long)hr);
+		SafeRelease(m_aoShadowPS);
+		SafeRelease(m_aoShadowPxMSPS);
+		SafeRelease(m_aoShadowMSPS);
+		SafeRelease(m_aoShadowBlend);
+		m_aoLitFailed = true;
+		return false;
+	}
+	return true;
+}
+
+// Multi-bounce's albedo: the world drawn so far (the current target), one sample per pixel. False (no multi-bounce this frame,
+// logged once) when it cannot be made.
+bool NativeDevice8::AoCopyColour()
+{
+	if (m_aoColorFailed || !m_targetRTV)
+		return false;
+	ID3D11Resource* res = nullptr;
+	m_targetRTV->GetResource(&res);
+	ID3D11Texture2D* src = nullptr;
+	if (res)
+	{
+		res->QueryInterface(__uuidof(ID3D11Texture2D), (void**)&src);
+		res->Release();
+	}
+	if (!src)
+		return false;
+	D3D11_TEXTURE2D_DESC sd = {};
+	src->GetDesc(&sd);
+	D3D11_RENDER_TARGET_VIEW_DESC rd = {};
+	m_targetRTV->GetDesc(&rd);
+	const DXGI_FORMAT format = rd.Format;	// typed (the world target may be typeless)
+	if (m_aoColor)
+	{
+		D3D11_TEXTURE2D_DESC cd = {};
+		m_aoColor->GetDesc(&cd);
+		if (cd.Width != sd.Width || cd.Height != sd.Height || cd.Format != format)
+		{
+			SafeRelease(m_aoColorSRV);
+			SafeRelease(m_aoColor);
+		}
+	}
+	HRESULT hr = S_OK;
+	if (!m_aoColor)
+	{
+		D3D11_TEXTURE2D_DESC td = {};
+		td.Width = sd.Width;
+		td.Height = sd.Height;
+		td.MipLevels = 1;
+		td.ArraySize = 1;
+		td.Format = format;
+		td.SampleDesc.Count = 1;
+		td.Usage = D3D11_USAGE_DEFAULT;
+		td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+		hr = m_device->CreateTexture2D(&td, nullptr, &m_aoColor);
+		if (SUCCEEDED(hr))
+			hr = m_device->CreateShaderResourceView(m_aoColor, nullptr, &m_aoColorSRV);
+	}
+	if (FAILED(hr) || rd.ViewDimension == D3D11_RTV_DIMENSION_TEXTURE2DARRAY || rd.ViewDimension == D3D11_RTV_DIMENSION_TEXTURE2DMSARRAY
+		|| (rd.ViewDimension == D3D11_RTV_DIMENSION_TEXTURE2D && rd.Texture2D.MipSlice != 0) || sd.MipLevels > 1 || sd.ArraySize > 1)
+	{
+		LogOnce("ao.colour", "ambient occlusion: the world's colour for multi-bounce could not be %s (hr 0x%08lX); no multi-bounce",
+			FAILED(hr) ? "made" : "read from this target", (unsigned long)hr);
+		SafeRelease(m_aoColorSRV);
+		SafeRelease(m_aoColor);
+		m_aoColorFailed = FAILED(hr);
+		src->Release();
+		return false;
+	}
+	if (sd.SampleDesc.Count > 1)
+		m_context->ResolveSubresource(m_aoColor, 0, src, 0, format);
+	else
+		m_context->CopySubresourceRegion(m_aoColor, 0, 0, 0, 0, src, 0, nullptr);
+	src->Release();
+	return true;
+}
+
+// -d3d11Profile: two timestamps around the occlusion's passes, read back a few applies later without waiting (the shadows' way)
+void NativeDevice8::AoGpuTimer(bool begin)
+{
+	if (!m_profile.enabled || !m_device || !m_context)
+		return;
+	const int n = (int)(sizeof(m_aoGpuBegin) / sizeof(m_aoGpuBegin[0]));
+	if (begin)
+	{
+		for (int i = 0; i < n; ++i)
+		{
+			if (!m_aoGpuPending[i])
+				continue;
+			UINT64 t0 = 0, t1 = 0;
+			if (m_context->GetData(m_aoGpuBegin[i], &t0, sizeof(t0), D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK
+				|| m_context->GetData(m_aoGpuEnd[i], &t1, sizeof(t1), D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK)
+				continue;
+			m_aoGpuPending[i] = false;
+			if (m_gpuFrequency && t1 >= t0)
+			{
+				m_aoGpuMs += (double)(t1 - t0) * 1000.0 / (double)m_gpuFrequency;
+				++m_aoGpuSamples;
+			}
+		}
+		const int k = m_aoGpuNext;
+		if (!m_aoGpuBegin[k])
+		{
+			D3D11_QUERY_DESC qd = {};
+			qd.Query = D3D11_QUERY_TIMESTAMP;
+			m_device->CreateQuery(&qd, &m_aoGpuBegin[k]);
+			m_device->CreateQuery(&qd, &m_aoGpuEnd[k]);
+		}
+		if (!m_aoGpuBegin[k] || !m_aoGpuEnd[k])
+			return;
+		m_aoGpuPending[k] = false;	// not back after n applies: dropped
+		m_context->End(m_aoGpuBegin[k]);
+		m_aoGpuOpen = true;
+		return;
+	}
+	if (!m_aoGpuOpen)
+		return;
+	const int k = m_aoGpuNext;
+	m_context->End(m_aoGpuEnd[k]);
+	m_aoGpuPending[k] = true;
+	m_aoGpuOpen = false;
+	m_aoGpuNext = (k + 1) % n;
+}
+
+void NativeDevice8::ReleaseAoGpuTimers()
+{
+	const int n = (int)(sizeof(m_aoGpuBegin) / sizeof(m_aoGpuBegin[0]));
+	for (int i = 0; i < n; ++i)
+	{
+		SafeRelease(m_aoGpuBegin[i]);
+		SafeRelease(m_aoGpuEnd[i]);
+		m_aoGpuPending[i] = false;
+	}
+	m_aoGpuOpen = false;
+}
+
+// -remasterCaptureDepth (testing aid): the last applied frame's view-space depth as a .pfm ("Pf", width height, -1.0 for little
+// endian, then the rows bottom to top)
+BOOL NativeDevice8::WriteAoDepth(const char* path)
+{
+	if (!path || !*path || !m_aoDepthValid || !m_aoLinear || !m_device || !m_context || m_lost)
+	{
+		LogOnce("ao.depthdump", "WriteAoDepth: no ambient occlusion has been applied since the last Reset (RemasterSSAO off?); nothing written");
+		return FALSE;
+	}
+	MsaaRunClose();
+	D3D11_TEXTURE2D_DESC td = {};
+	m_aoLinear->GetDesc(&td);
+	td.Usage = D3D11_USAGE_STAGING;
+	td.BindFlags = 0;
+	td.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+	td.MiscFlags = 0;
+	ID3D11Texture2D* staging = nullptr;
+	if (FAILED(m_device->CreateTexture2D(&td, nullptr, &staging)) || !staging)
+	{
+		LogOnce("ao.depthdump.staging", "WriteAoDepth: the read-back texture could not be made; nothing written");
+		return FALSE;
+	}
+	m_context->CopyResource(staging, m_aoLinear);
+	D3D11_MAPPED_SUBRESOURCE map = {};
+	BOOL ok = FALSE;
+	if (SUCCEEDED(m_context->Map(staging, 0, D3D11_MAP_READ, 0, &map)))
+	{
+		FILE* f = nullptr;
+		if (fopen_s(&f, path, "wb") == 0 && f)
+		{
+			fprintf(f, "Pf\n%u %u\n-1.0\n", td.Width, td.Height);
+			ok = TRUE;
+			for (UINT y = td.Height; y-- > 0 && ok;)
+				ok = fwrite((const char*)map.pData + (size_t)y * map.RowPitch, sizeof(float), td.Width, f) == td.Width;
+			ok = fclose(f) == 0 && ok;
+		}
+		m_context->Unmap(staging, 0);
+	}
+	staging->Release();
+	if (ok)
+		Log("D3D8on11: ambient occlusion: the view-space depth (%ux%u) written to %s", td.Width, td.Height, path);
+	else
+		LogOnce("ao.depthdump.write", "WriteAoDepth: %s could not be written", path);
+	return ok;
 }
 
 } // namespace d3d8on11

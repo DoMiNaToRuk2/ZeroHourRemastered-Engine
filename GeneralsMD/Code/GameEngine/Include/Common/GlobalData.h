@@ -737,6 +737,9 @@ public:
 	AsciiString m_remasterSSAODenoise;	///< -remasterSSAODenoise <0|1|2>: testing aid (F4), passes of the depth-aware filter (default 1)
 	AsciiString m_remasterSSAOTerrain;	///< -remasterSSAOTerrain <on|off>: testing aid (F4), whether the terrain receives the occlusion (default on)
 	AsciiString m_remasterSSAOEdges;	///< -remasterSSAOEdges <sample|pixel>: testing aid (F4), MSAA edges per sample (default) or the pixel's value in every sample
+	AsciiString m_remasterSSAOMultiBounce;	///< -remasterSSAOMultiBounce <on|off>: testing aid (F4 chunk 3), bright surfaces lift their occlusion (default on)
+	AsciiString m_remasterSSAOEdgeFade;	///< -remasterSSAOEdgeFade <0..0.25>: testing aid (F4 chunk 3), the share of the screen over which the occlusion fades out at its edges (default 0.02)
+	Bool m_remasterCaptureDepth;	///< -remasterCaptureDepth: testing aid (F4 chunk 3), with RemasterSSAO on each capture PNG gets the view-space depth as a .pfm next to it
 
 	// the trailing '\' is included!
   const AsciiString &getPath_UserData() const { return m_userDataDir; }

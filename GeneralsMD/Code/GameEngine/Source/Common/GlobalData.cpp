@@ -1098,6 +1098,9 @@ GlobalData::GlobalData()
 	m_remasterSSAODenoise.clear();
 	m_remasterSSAOTerrain.clear();
 	m_remasterSSAOEdges.clear();
+	m_remasterSSAOMultiBounce.clear();	// F4 chunk 3
+	m_remasterSSAOEdgeFade.clear();
+	m_remasterCaptureDepth = FALSE;
 	m_remasterWorldTarget.clear();
 	m_remasterWorldResolve.clear();
 	m_remasterExposure = 1.0f;

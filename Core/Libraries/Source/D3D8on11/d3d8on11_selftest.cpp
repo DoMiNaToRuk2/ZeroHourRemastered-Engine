@@ -5121,16 +5121,22 @@ void SelfTest::TestAo(IRemasterD3D11Ext* ext)
 		bad.denoise = 3;
 		accepted += ext->SetAoSettings(&bad) ? 1 : 0;
 		bad = on;
-		bad.flags = 4;
+		bad.flags = 8;	// chunk 3: 4 is multi-bounce
 		accepted += ext->SetAoSettings(&bad) ? 1 : 0;
 		bad = on;
 		bad.reserved[2] = 1;
+		accepted += ext->SetAoSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.edgeFade = 0.3f;	// chunk 3
+		accepted += ext->SetAoSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.edgeFade = std::numeric_limits<float>::quiet_NaN();
 		accepted += ext->SetAoSettings(&bad) ? 1 : 0;
 		RemasterAoFrame frame = {};
 		frame.size = sizeof(frame);
 		frame.sunDirection[2] = 1.0f;
 		const BOOL frameOff = ext->SetAoFrame(&frame);	// off (never turned on yet)
-		snprintf(buf, sizeof(buf), "%d of 15 bad settings accepted, a frame while off %s", accepted, frameOff ? "accepted" : "refused");
+		snprintf(buf, sizeof(buf), "%d of 17 bad settings accepted, a frame while off %s", accepted, frameOff ? "accepted" : "refused");
 		if (accepted || frameOff)
 			m_report.Fail("ext.ao.settings", buf);
 		else
@@ -5139,9 +5145,9 @@ void SelfTest::TestAo(IRemasterD3D11Ext* ext)
 	RemasterAoSettings offSettings = {};
 	offSettings.size = sizeof(offSettings);
 	std::string error;
-	std::vector<DWORD> offFlat, offStep, offHalo, offOverlay, onFlat, onStep, onHalo, onOverlay, lowStep;
+	std::vector<DWORD> offFlat, offStep, offHalo, offOverlay, onFlat, onStep, onHalo, onOverlay, lowStep, ambStep, bounceStep, ambFlat;
 	UINT w = 0, h = 0;
-	BOOL aOff = TRUE, a1 = FALSE, a2 = FALSE, a3 = FALSE, a4 = FALSE, a5 = FALSE, unused = FALSE;
+	BOOL aOff = TRUE, a1 = FALSE, a2 = FALSE, a3 = FALSE, a4 = FALSE, a5 = FALSE, a6 = FALSE, a7 = FALSE, a8 = FALSE, unused = FALSE;
 	bool ok = DrawAoScene(m_dev, ext, 0.0f, false, aOff, offFlat, w, h, error) && DrawAoScene(m_dev, ext, 30.0f, false, unused, offStep, w, h, error)
 		&& DrawAoScene(m_dev, ext, 300.0f, false, unused, offHalo, w, h, error) && DrawAoScene(m_dev, ext, 30.0f, true, unused, offOverlay, w, h, error);
 	if (ok && ext->SetAoSettings(&on))
@@ -5151,6 +5157,15 @@ void SelfTest::TestAo(IRemasterD3D11Ext* ext)
 		RemasterAoSettings low = on;
 		low.quality = REMASTER_AO_LOW;
 		ok = ok && ext->SetAoSettings(&low) && DrawAoScene(m_dev, ext, 30.0f, false, a5, lowStep, w, h, error);
+		// chunk 3: the ambient model (only the ambient share of the light: the sun 45 degrees up adds D sin 45 on the ground), then with
+		// multi-bounce and the edge fade
+		RemasterAoSettings amb = on;
+		amb.model = REMASTER_AO_AMBIENT;
+		ok = ok && ext->SetAoSettings(&amb) && DrawAoScene(m_dev, ext, 30.0f, false, a6, ambStep, w, h, error);
+		amb.flags = REMASTER_AO_FLAG_MULTI_BOUNCE;
+		amb.edgeFade = 0.02f;
+		ok = ok && ext->SetAoSettings(&amb) && DrawAoScene(m_dev, ext, 30.0f, false, a7, bounceStep, w, h, error)
+			&& DrawAoScene(m_dev, ext, 0.0f, false, a8, ambFlat, w, h, error);
 	}
 	else if (ok)
 	{
@@ -5205,6 +5220,20 @@ void SelfTest::TestAo(IRemasterD3D11Ext* ext)
 		m_report.Line("ext.ao.overlay", buf);
 	else
 		m_report.Fail("ext.ao.overlay", buf);
+	// chunk 3: the ambient model darkens the same contact less than the multiply (the sun's share is kept), multi-bounce lifts it a
+	// little more on the bright ground (never darker), and flat ground stays exactly unchanged with both and the edge fade
+	const int ambNear = RedAt(ambStep, w, h, 0.115f, 0.0f), ambFar = RedAt(ambStep, w, h, 0.5f, 0.0f);
+	const int bounceNear = RedAt(bounceStep, w, h, 0.115f, 0.0f), bounceTop = RedAt(bounceStep, w, h, 0.0f, 0.0f);
+	const int ambFlatChanged = ChangedPixels(offFlat, ambFlat);
+	const bool modelOk = a6 && a7 && a8 && ambNear > nearV && ambNear < 200 && ambFar == 200 && bounceNear >= ambNear && bounceNear < 200 && bounceTop == 64
+		&& ambFlatChanged == 0;
+	snprintf(buf, sizeof(buf), "%s (armed %d %d %d; 15 units from the edge: multiply %d, ambient %d (between it and 200), ambient + multi-bounce %d "
+		"(>= ambient, < 200); 400 units %d (200); the top %d (64); flat ground %d px changed (0))", modelOk ? "pass" : "FAIL", (int)a6, (int)a7, (int)a8,
+		nearV, ambNear, bounceNear, ambFar, bounceTop, ambFlatChanged);
+	if (modelOk)
+		m_report.Line("ext.ao.model", buf);
+	else
+		m_report.Fail("ext.ao.model", buf);
 }
 
 static std::map<std::string, std::vector<DWORD>>& ShaderFiles()

@@ -45,6 +45,8 @@
 #include <algorithm>
 #include <vector>
 
+void W3DRemaster_WriteCaptureDepth(const char* pngPath);	///< F4 chunk 3 (-remasterCaptureDepth), defined below
+
 namespace
 {
 
@@ -201,7 +203,10 @@ Bool SaveBackBufferPNG(const char* pathname)
 	copy->Unlock();
 	copy->Release_Ref();
 
-	return stbi_write_png(pathname, desc.Width, desc.Height, 3, rgb.data(), desc.Width * 3) != 0;
+	const Bool ok = stbi_write_png(pathname, desc.Width, desc.Height, 3, rgb.data(), desc.Width * 3) != 0;
+	if (ok && TheGlobalData->m_remasterCaptureDepth)
+		W3DRemaster_WriteCaptureDepth(pathname);	// F4 chunk 3: the view-space depth next to it (.pfm)
+	return ok;
 }
 
 } // namespace
@@ -1454,6 +1459,7 @@ static void W3DRemaster_ApplyShadows()
 // ---------------------------------------------------------------------------------------------------
 // F4 chunk 2 (the F4 plan, docs\plans\F4-SSAO.md): screen-space ambient occlusion
 static bool s_aoOn = false;	///< the renderer accepted RemasterSSAO: each tactical World pass arms a frame at its Terrain pass's begin
+static bool s_aoFrameArmed = false;	///< F4 chunk 3: this pass's SetAoFrame was accepted (its dynamic lights are handed over)
 
 /// A testing aid's whole number in [lo, hi]: true and v when it is one
 static bool W3DRemaster_ParseUInt(const AsciiString& text, UINT lo, UINT hi, UINT& v)
@@ -1532,8 +1538,10 @@ static void W3DRemaster_ApplySSAO()
 	settings.radius = (float)radius;
 	settings.falloff = 0.4f;
 	settings.thickness = 0.0f;
-	settings.model = REMASTER_AO_MULTIPLY;	// chunk 2; the ambient model with the shadows' lit term is chunk 3's
+	settings.model = REMASTER_AO_AMBIENT;	// chunk 3: the ambient model (with the shadow map's sun visibility and the dynamic lights)
 	settings.denoise = 1;
+	settings.flags = REMASTER_AO_FLAG_MULTI_BOUNCE;	// chunk 3
+	settings.edgeFade = 0.02f;
 	const AsciiString& model = TheGlobalData->m_remasterSSAOModel;
 	if (!model.isEmpty())
 	{
@@ -1594,6 +1602,21 @@ static void W3DRemaster_ApplySSAO()
 		else if (edges.compareNoCase("sample") != 0)
 			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterSSAOEdges '%s' (known: sample, pixel); ignored", edges.str());
 	}
+	const AsciiString& bounce = TheGlobalData->m_remasterSSAOMultiBounce;	// chunk 3
+	if (!bounce.isEmpty())
+	{
+		if (bounce.compareNoCase("off") == 0 || bounce.compareNoCase("no") == 0)
+			settings.flags &= ~REMASTER_AO_FLAG_MULTI_BOUNCE;
+		else if (bounce.compareNoCase("on") != 0 && bounce.compareNoCase("yes") != 0)
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterSSAOMultiBounce '%s' (known: on, off); ignored", bounce.str());
+	}
+	if (!TheGlobalData->m_remasterSSAOEdgeFade.isEmpty())
+	{
+		if (W3DRemaster_ParseReal(TheGlobalData->m_remasterSSAOEdgeFade, 0.0f, 0.25f, false, v))
+			settings.edgeFade = (float)v;
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterSSAOEdgeFade '%s' is not 0..0.25; ignored", TheGlobalData->m_remasterSSAOEdgeFade.str());
+	}
 	if (!s_rendererExt->SetAoSettings(&settings))
 	{
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: the ambient occlusion's settings were refused; off");
@@ -1601,10 +1624,12 @@ static void W3DRemaster_ApplySSAO()
 	}
 	s_aoOn = true;
 	NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: screen-space ambient occlusion (%s): %s, strength %g, radius %g, falloff %g, thickness %g, "
-		"model %s, slices %u, steps %u, denoise %u, terrain %s, MSAA edges %s; the 3D world only, the shell map behind the menus stays classic", source,
+		"model %s, slices %u, steps %u, denoise %u, terrain %s, MSAA edges %s, multi-bounce %s, edge fade %g; the 3D world only, the shell map behind the "
+		"menus stays classic", source,
 		level == 2 ? "high" : "low", (double)settings.strength, (double)settings.radius, (double)settings.falloff, (double)settings.thickness,
 		settings.model == REMASTER_AO_AMBIENT ? "ambient" : "multiply", settings.slices, settings.steps, settings.denoise,
-		(settings.flags & REMASTER_AO_FLAG_NO_TERRAIN) ? "off (testing aid)" : "on", (settings.flags & REMASTER_AO_FLAG_PIXEL_EDGES) ? "per pixel (testing aid)" : "per sample");
+		(settings.flags & REMASTER_AO_FLAG_NO_TERRAIN) ? "off (testing aid)" : "on", (settings.flags & REMASTER_AO_FLAG_PIXEL_EDGES) ? "per pixel (testing aid)" : "per sample",
+		(settings.flags & REMASTER_AO_FLAG_MULTI_BOUNCE) ? "on" : "off", (double)settings.edgeFade);
 }
 #endif
 
@@ -1744,11 +1769,12 @@ static void W3DRemaster_ApplySoftParticles()
 }
 #endif
 
-void W3DRemaster_AoPassBegin(bool sceneAllows, const float sunTowards[3], unsigned int ambient, unsigned int diffuse)
+bool W3DRemaster_AoPassBegin(bool sceneAllows, const float sunTowards[3], unsigned int ambient, unsigned int diffuse)
 {
 #if RTS_REMASTER_D3D11
+	s_aoFrameArmed = false;
 	if (!s_aoOn || !s_rendererExt || !sceneAllows || (TheShell != nullptr && TheShell->isShellActive()))
-		return;
+		return false;
 	RemasterAoFrame frame = {};
 	frame.size = sizeof(frame);
 	frame.sunDirection[0] = sunTowards[0];
@@ -1756,12 +1782,40 @@ void W3DRemaster_AoPassBegin(bool sceneAllows, const float sunTowards[3], unsign
 	frame.sunDirection[2] = sunTowards[2];
 	frame.ambient = ambient & 0xFFFFFFu;
 	frame.diffuse = diffuse & 0xFFFFFFu;
-	s_rendererExt->SetAoFrame(&frame);
+	s_aoFrameArmed = s_rendererExt->SetAoFrame(&frame) != FALSE;
+	return s_aoFrameArmed;
 #else
 	(void)sceneAllows;
 	(void)sunTowards;
 	(void)ambient;
 	(void)diffuse;
+	return false;
+#endif
+}
+
+/// F4 chunk 3 (-remasterCaptureDepth, testing aid): <picture>.pfm next to a capture's <picture>.png, the view-space depth of the
+/// last World pass the ambient occlusion was applied to (needs RemasterSSAO on; else one release-log line)
+void W3DRemaster_WriteCaptureDepth(const char* pngPath)
+{
+#if RTS_REMASTER_D3D11
+	static bool s_warned = false;
+	if (!s_rendererExt || s_rendererExt->Version() < 17u || !s_aoOn)
+	{
+		if (!s_warned)
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterCaptureDepth needs RemasterSSAO on the native renderer (extension version 17); no depth written");
+		s_warned = true;
+		return;
+	}
+	const char* dot = strrchr(pngPath, '.');
+	if (dot == nullptr)
+		return;
+	char path[_MAX_PATH];
+	const int n = snprintf(path, sizeof(path), "%.*s.pfm", (int)(dot - pngPath), pngPath);
+	if (n <= 0 || n >= (int)sizeof(path))
+		return;
+	s_rendererExt->WriteAoDepth(path);
+#else
+	(void)pngPath;
 #endif
 }
 
@@ -1892,7 +1946,7 @@ void W3DRemaster_ShadowPassBegin(bool sceneAllows, const float sunTowards[3], co
 void W3DRemaster_ShadowLights(const W3DRemasterShadowLight* lights, int count)
 {
 #if RTS_REMASTER_D3D11
-	if (!s_shadowFrameArmed || !s_rendererExt || count < 0 || (count > 0 && lights == nullptr))
+	if ((!s_shadowFrameArmed && !s_aoFrameArmed) || !s_rendererExt || count < 0 || (count > 0 && lights == nullptr))	// F4 chunk 3: or the occlusion
 		return;
 	RemasterShadowLight out[REMASTER_SHADOW_MAX_LIGHTS] = {};
 	UINT n = 0;
