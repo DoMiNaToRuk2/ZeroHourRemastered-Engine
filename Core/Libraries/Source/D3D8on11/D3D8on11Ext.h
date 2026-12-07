@@ -486,7 +486,17 @@ struct RemasterTaaSettings
 	UINT history;	///< RemasterTaaHistory
 	float clipWidth;	///< 0.5..4: the variance clip's width in standard deviations (1.25)
 	UINT withPostAA;	///< 1 = testing aid: F1's FXAA/SMAA still runs after TAA
-	UINT reserved[4];	///< zero
+	UINT debugView;	///< testing aid (chunk 3): RemasterTaaDebugView, drawn into the world in place of TAA's result (the UI stays on top)
+	UINT reserved[3];	///< zero
+};
+
+/// F9 chunk 3 (version 20): RemasterTaaSettings.debugView.
+enum RemasterTaaDebugView
+{
+	REMASTER_TAA_DEBUG_NONE = 0,
+	REMASTER_TAA_DEBUG_VELOCITY = 1,	///< object motion as colour (red: x, green: y, 8 px = full), camera-only pixels as the world dimmed
+	REMASTER_TAA_DEBUG_AGE = 2,	///< the history's age as grey (white = 32 frames), red where the history was thrown away this frame
+	REMASTER_TAA_DEBUG_COUNT
 };
 
 /// F9 chunk 3 (version 20): RemasterTaaObject.kind.

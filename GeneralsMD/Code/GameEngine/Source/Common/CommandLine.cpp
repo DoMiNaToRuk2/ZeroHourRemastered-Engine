@@ -1932,6 +1932,13 @@ Int parseRemasterTaaWithPostAA(char *args[], int num)
 	return 1;
 }
 
+Int parseRemasterTaaDebug(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterTaaDebug = args[1];
+	return 2;
+}
+
 //=============================================================================
 // 0 Hour Remastered: testing aid (W3): -remasterExposure <f> multiplies the world's colour when a separate world target is
 // written to the back buffer (default 1). Client only.
@@ -2318,6 +2325,7 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterTaaClip", parseRemasterTaaClip },
 	{ "-remasterTaaHistory", parseRemasterTaaHistory },
 	{ "-remasterTaaWithPostAA", parseRemasterTaaWithPostAA },
+	{ "-remasterTaaDebug", parseRemasterTaaDebug },
 	{ "-showLowFPS", parseRemasterShowLowFPS },
 	{ "-remasterVSync", parseRemasterVSync },
 

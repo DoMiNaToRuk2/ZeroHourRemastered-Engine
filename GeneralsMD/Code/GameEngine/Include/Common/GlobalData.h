@@ -733,6 +733,7 @@ public:
 	AsciiString m_remasterTaaClip;	///< -remasterTaaClip <variance|off>: testing aid (F9), the history clip (empty = variance)
 	AsciiString m_remasterTaaHistory;	///< -remasterTaaHistory <catmull|bilinear>: testing aid (F9), the history filter (empty = catmull)
 	Bool m_remasterTaaWithPostAA;	///< -remasterTaaWithPostAA: testing aid (F9), F1's FXAA/SMAA still runs after TAA
+	AsciiString m_remasterTaaDebug;	///< -remasterTaaDebug <velocity|age>: testing aid (F9 chunk 3), a debug view of the motion or the history's age
 
 	// the trailing '\' is included!
   const AsciiString &getPath_UserData() const { return m_userDataDir; }

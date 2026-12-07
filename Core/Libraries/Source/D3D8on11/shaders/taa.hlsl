@@ -40,6 +40,7 @@ cbuffer TaaConstants : register(b0)
 	float4 g_params2;	// x: sharpen 0..1; y: clip width (sigma); z: 1 = the clip is off; w: 1 = bilinear history (testing aid)
 	float4 g_size;	// width, height, 1 / width, 1 / height (the back buffer)
 	float4 g_params3;	// x: the still weight (1/32); y: 1 = a still frame; z: the clip move (luma) that counts as a change; w: the largest age
+	float4 g_debug;	// x: the debug view (1 velocity, 2 history age; testing aids)
 };
 
 Texture2DMS<float> g_depthMS : register(t4);
@@ -419,6 +420,24 @@ float4 ps_write(float4 position : SV_Position) : SV_Target
 		const float3 up = max(c, max(max(n, s), max(w, e)));
 		// A plain unsharp mask of the cross, scaled by the sharpen amount and clamped to the cross's range (no ringing)
 		r = clamp(c + (4.0 * c - n - s - w - e) * (0.25 * g_params2.x), lo, up);
+	}
+	if (g_debug.x > 0.5 && g_debug.x < 1.5)
+	{
+		// Velocity: object motion as colour (8 px = full), camera-only pixels as the world dimmed
+		const uint packed = g_motion.Load(int3(p, 0));
+		if (packed != 0u)
+		{
+			const float2 m = (float2(packed & 0xFFFFu, packed >> 16) - 32768.0) / 32.0;
+			r = float3(0.5 + 0.5 * clamp(m.x / 8.0, -1.0, 1.0), 0.5 + 0.5 * clamp(m.y / 8.0, -1.0, 1.0), 0.9);
+		}
+		else
+			r = c * 0.25;
+	}
+	else if (g_debug.x > 1.5)
+	{
+		// The history's age: grey (white = 32 frames), red where it was thrown away this frame
+		const float age = g_history.Load(int3(p, 0)).a;
+		r = age < 0.5 ? float3(0.9, 0.1, 0.1) : (age / g_params3.w).xxx * 0.9;
 	}
 	return float4(FromBlend(r), 0.0);
 }

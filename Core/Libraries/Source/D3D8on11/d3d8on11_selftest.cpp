@@ -4934,7 +4934,7 @@ void SelfTest::TestTaa(IRemasterD3D11Ext* ext)
 		bad.withPostAA = 2;
 		accepted += ext->SetTaaSettings(&bad) ? 1 : 0;
 		bad = on;
-		bad.reserved[3] = 1;
+		bad.reserved[2] = 1;
 		accepted += ext->SetTaaSettings(&bad) ? 1 : 0;
 		const BOOL offOk = ext->SetTaaSettings(&offSettings);
 		const BOOL frameOff = ext->SetTaaFrame(0);	// off, and outside any pass

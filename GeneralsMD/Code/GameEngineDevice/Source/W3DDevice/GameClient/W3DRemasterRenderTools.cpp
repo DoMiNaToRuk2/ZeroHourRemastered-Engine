@@ -1704,6 +1704,16 @@ static void W3DRemaster_ApplyTaa()
 			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterTaaHistory '%s' (known: catmull, bilinear); ignored", history.str());
 	}
 	settings.withPostAA = TheGlobalData->m_remasterTaaWithPostAA ? 1u : 0u;
+	const AsciiString& debug = TheGlobalData->m_remasterTaaDebug;	// chunk 3: testing aid
+	if (!debug.isEmpty())
+	{
+		if (debug.compareNoCase("velocity") == 0)
+			settings.debugView = REMASTER_TAA_DEBUG_VELOCITY;
+		else if (debug.compareNoCase("age") == 0)
+			settings.debugView = REMASTER_TAA_DEBUG_AGE;
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterTaaDebug '%s' (known: velocity, age); ignored", debug.str());
+	}
 	if (!s_rendererExt->SetTaaSettings(&settings))
 	{
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: the TAA settings were refused; off");

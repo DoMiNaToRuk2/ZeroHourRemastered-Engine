@@ -175,6 +175,7 @@ struct TaaConstants
 	float params2[4];
 	float size[4];
 	float params3[4];
+	float debug[4];	///< x: RemasterTaaDebugView (chunk 3)
 };
 
 /// shaders\taa.hlsl VelocityConstants (chunk 3)
@@ -209,6 +210,7 @@ BOOL NativeDevice8::SetTaaSettings(const RemasterTaaSettings* settings)
 		reservedZero = reservedZero && r == 0;
 	const bool ok = s.enabled <= 1u && InRange(s.stability, 0.0f, 1.0f) && InRange(s.sharpen, 0.0f, 1.0f) && (s.jitter == 0 || s.jitter == 8 || s.jitter == 16)
 		&& s.clip < (UINT)REMASTER_TAA_CLIP_COUNT && s.history < (UINT)REMASTER_TAA_HISTORY_COUNT && InRange(s.clipWidth, 0.5f, 4.0f) && s.withPostAA <= 1u
+		&& s.debugView < (UINT)REMASTER_TAA_DEBUG_COUNT
 		&& reservedZero;
 	if (!ok)
 	{
@@ -218,9 +220,10 @@ BOOL NativeDevice8::SetTaaSettings(const RemasterTaaSettings* settings)
 	}
 	if (memcmp(&s, &m_taaSettings, sizeof(s)) != 0)
 	{
-		Log("D3D8on11: TAA: %s, stability %g (new frame weight %g), sharpen %g, jitter %s%u, clip %s (%g sigma), history %s%s", s.enabled ? "on" : "off",
+		Log("D3D8on11: TAA: %s, stability %g (new frame weight %g), sharpen %g, jitter %s%u, clip %s (%g sigma), history %s%s%s", s.enabled ? "on" : "off",
 			(double)s.stability, (double)(0.2f - 0.15f * s.stability), (double)s.sharpen, s.jitter ? "Halton(2,3) x" : "off (testing aid) ", s.jitter,
-			s_taaClipNames[s.clip], (double)s.clipWidth, s_taaHistoryNames[s.history], s.withPostAA ? ", post-AA kept after TAA (testing aid)" : "");
+			s_taaClipNames[s.clip], (double)s.clipWidth, s_taaHistoryNames[s.history], s.withPostAA ? ", post-AA kept after TAA (testing aid)" : "",
+			s.debugView == REMASTER_TAA_DEBUG_VELOCITY ? ", debug view: velocity (testing aid)" : (s.debugView == REMASTER_TAA_DEBUG_AGE ? ", debug view: history age (testing aid)" : ""));
 		const bool wasOn = m_taaSettings.enabled != 0;
 		m_taaSettings = s;
 		if (!s.enabled && wasOn)
@@ -500,6 +503,7 @@ void NativeDevice8::TaaRun()
 	c.params3[1] = still ? 1.0f : 0.0f;
 	c.params3[2] = 0.04f;
 	c.params3[3] = 32.0f;
+	c.debug[0] = (float)m_taaSettings.debugView;
 	m_context->UpdateSubresource(m_taaConstants, 0, nullptr, &c, 0, 0);
 
 	const UINT cur = m_taaCur, prev = cur ^ 1u;
@@ -553,6 +557,7 @@ void NativeDevice8::TaaRun()
 	m_context->RSSetViewports(1, &view3d);
 	m_context->PSSetShader(m_taaWritePS, nullptr, 0);
 	m_context->PSSetShaderResources(3, 1, &m_taaHistorySRV[cur]);
+	m_context->PSSetShaderResources(8, 1, &m_taaMotionSRV);	// the debug views
 	m_context->Draw(3, 0);
 
 	// The D3D8 state again (EndNativeDraw's rule)
