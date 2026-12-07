@@ -30,6 +30,13 @@
 //
 // With the settings off (the default) SetNormalMapFrame refuses every pass, so PrepareDraw's whole cost is one test of m_nmArmed
 // and the picture is the classic one by construction.
+//
+// F7 chunk 3 (the terrain): with settings.terrain the game also arms each TERRAIN pass after giving the terrain's global lights
+// (SetNormalMapTerrainLights). There the base terrain draws (the terrain.pso, terrainnoise.pso and terrainnoise2.pso ports, which
+// draw lerp(tile, blend tile, v0.a) x v0 (x clouds x light map) with the lighting baked into v0 by the game) get a twin
+// (ps_terrain*_nm, shaders\legacy.hlsl) that adds the same kind of delta to v0.rgb for the terrain lights. The geometric normal is
+// the triangle's own (from the derivatives of the position), the detail normal comes from the blended tile colour's luminance
+// as a height field in screen space (surface gradient: no tangents, so flipped and rotated tiles and the blend tile all work).
 
 #include "d3d8on11_device.h"
 #include "d3d8on11_trace.h"
@@ -38,6 +45,9 @@
 #include "ff_ps_nm.h"
 #include "ff_ps_nm1.h"
 #include "ff_ps_nm2.h"
+#include "legacy_ps_terrain_nm.h"
+#include "legacy_ps_terrainnoise_nm.h"
+#include "legacy_ps_terrainnoise2_nm.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -64,6 +74,8 @@ const UINT NM_VS_CONSTANT_SLOT = 10;
 const UINT NM_CONSTANT_SLOT = 11;
 /// t24 is free (t0-t15 stages, t16-t19 W3c's fix-up, t20 F6, t21-t23 F8's water): the draw's linked normal map
 const UINT NM_COMPANION_SLOT = 24;
+/// b11's size: params, mode; F7 chunk 3: three terrain light directions, three diffuse colours, (count, height per luminance)
+const UINT NM_CONSTANT_FLOATS = 36;
 
 /// Reasons an OPAQUE draw of an armed pass is not normal-mapped (summary line)
 enum NmRefusal
@@ -102,7 +114,7 @@ BOOL NativeDevice8::SetNormalMapSettings(const RemasterNormalMapSettings* settin
 	for (UINT r : s.reserved)
 		reservedZero = reservedZero && r == 0;
 	const bool ok = s.enabled <= 1u && s.source < (UINT)REMASTER_NM_SOURCE_COUNT && InRange(s.strength, 0.0f, 4.0f) && InRange(s.derivedScale, 0.0f, 64.0f)
-		&& s.flipY <= 1u && s.companions <= 1u && reservedZero;
+		&& s.flipY <= 1u && s.companions <= 1u && s.terrain <= 1u && reservedZero;
 	if (!ok)
 	{
 		LogOnce("nm.settings.invalid", "SetNormalMapSettings: refused (enabled %u, source %u, strength %g, derived scale %g, flip %u); the settings are unchanged",
@@ -111,8 +123,9 @@ BOOL NativeDevice8::SetNormalMapSettings(const RemasterNormalMapSettings* settin
 	}
 	if (memcmp(&s, &m_nmSettings, sizeof(s)) != 0)
 	{
-		Log("D3D8on11: normal maps: %s, source %s%s, strength %g, derived height scale %g%s", s.enabled ? "on" : "off", s_nmSourceNames[s.source],
-			s.companions ? " (linked normal maps first)" : "", (double)s.strength, (double)s.derivedScale, s.flipY ? ", green flipped (testing aid)" : "");
+		Log("D3D8on11: normal maps: %s, source %s%s, strength %g, derived height scale %g%s%s", s.enabled ? "on" : "off", s_nmSourceNames[s.source],
+			s.companions ? " (linked normal maps first)" : "", (double)s.strength, (double)s.derivedScale, s.flipY ? ", green flipped (testing aid)" : "",
+			s.terrain ? ", the terrain too" : "");
 		m_nmSettings = s;
 		m_nmUploadedValid = false;
 	}
@@ -131,10 +144,17 @@ BOOL NativeDevice8::SetNormalMapFrame(BOOL armed)
 		++m_nmFramesRefused;
 		return FALSE;
 	}
-	if (!(m_passOpen & (1u << REMASTER_PASS_WORLD)) || m_passDepth == 0 || m_passStack[m_passDepth - 1] != (int)REMASTER_PASS_OPAQUE)
+	const int inner = m_passDepth > 0 ? m_passStack[m_passDepth - 1] : -1;
+	if (!(m_passOpen & (1u << REMASTER_PASS_WORLD)) || (inner != (int)REMASTER_PASS_OPAQUE && inner != (int)REMASTER_PASS_TERRAIN))
 	{
 		++m_nmFramesRefused;
-		LogOnce("nm.frame.pass", "SetNormalMapFrame outside an Opaque pass inside World (present %llu); nothing is normal-mapped in it", m_presents);
+		LogOnce("nm.frame.pass", "SetNormalMapFrame outside an Opaque or Terrain pass inside World (present %llu); nothing is normal-mapped in it", m_presents);
+		return FALSE;
+	}
+	if (inner == (int)REMASTER_PASS_TERRAIN && (!m_nmSettings.terrain || m_nmTerrainLights.size == 0))
+	{
+		// F7 chunk 3: the terrain only with settings.terrain and its lights
+		++m_nmFramesRefused;
 		return FALSE;
 	}
 	if (m_lost || !m_drawReady || !m_context || m_nativeDrawActive || !NmEnsureObjects())
@@ -143,8 +163,59 @@ BOOL NativeDevice8::SetNormalMapFrame(BOOL armed)
 		return FALSE;
 	}
 	m_nmArmed = true;
+	m_nmTerrainPass = inner == (int)REMASTER_PASS_TERRAIN;
 	++m_nmFrames;
 	return TRUE;
+}
+
+BOOL NativeDevice8::SetNormalMapTerrainLights(const RemasterNormalMapTerrainLights* lights)
+{
+	if (!lights || lights->size != sizeof(RemasterNormalMapTerrainLights))
+	{
+		LogOnce("nm.terrain.size", "SetNormalMapTerrainLights: wrong size %u (expected %u); the lights are unchanged", lights ? lights->size : 0u,
+			(unsigned)sizeof(RemasterNormalMapTerrainLights));
+		return FALSE;
+	}
+	const RemasterNormalMapTerrainLights& l = *lights;
+	bool ok = l.count <= 3u && InRange(l.texelWorld, 0.001f, 100.0f) && l.reserved[0] == 0 && l.reserved[1] == 0 && l.reserved[2] == 0;
+	for (UINT i = 0; ok && i < l.count; ++i)
+	{
+		const float len2 = l.toLight[i][0] * l.toLight[i][0] + l.toLight[i][1] * l.toLight[i][1] + l.toLight[i][2] * l.toLight[i][2];
+		ok = InRange(len2, 1e-6f, 1e6f) && InRange(l.diffuse[i][0], 0.0f, 2.0f) && InRange(l.diffuse[i][1], 0.0f, 2.0f) && InRange(l.diffuse[i][2], 0.0f, 2.0f);
+	}
+	if (!ok)
+	{
+		LogOnce("nm.terrain.invalid", "SetNormalMapTerrainLights: refused (count %u, texel %g); the lights are unchanged", l.count, (double)l.texelWorld);
+		return FALSE;
+	}
+	m_nmTerrainLights = l;
+	m_nmUploadedValid = false;
+	return TRUE;
+}
+
+ID3D11PixelShader* NativeDevice8::NmTerrainShader(D3DPRIMITIVETYPE type, DWORD fvf, const LegacyShader* legacyVS, const LegacyShader* legacyPS)
+{
+	// Only called while armed in TERRAIN. The base terrain: one of the three terrain ports over the fixed-function vertex path
+	// (untransformed vertices), opaque triangles into the world.
+	int k = -1;
+	if (legacyPS && legacyPS->entry)
+	{
+		const unsigned long long h = legacyPS->entry->hash;
+		k = h == 0x917FA22BD1875279ull ? 0 : h == 0xFC4B1CC02AE4C67Aull ? 1 : h == 0x8486A35F8E380A89ull ? 2 : -1;
+	}
+	if (k < 0)
+		return nullptr;	// not the base terrain (not counted: the shroud, roads, blend tiles and props are not candidates yet)
+	if (legacyVS || (fvf & D3DFVF_POSITION_MASK) == D3DFVF_XYZRHW || m_renderTarget != m_backBuffer || m_nativeDrawActive
+		|| m_renderStates[D3DRS_ALPHABLENDENABLE] || type < D3DPT_TRIANGLELIST || m_passDepth == 0
+		|| m_passStack[m_passDepth - 1] != (int)REMASTER_PASS_TERRAIN || !m_nmTerrainPS[k])
+	{
+		++m_nmTerrainRefused;
+		return nullptr;
+	}
+	m_nmDrawCompanion = 0;	// the terrain atlas has no linked normal map yet (its own reader: a later chunk)
+	m_nmDrawCompanionSRV = nullptr;
+	++m_nmTerrainDraws;
+	return m_nmTerrainPS[k];
 }
 
 BOOL NativeDevice8::SetCompanionTextures(IDirect3DBaseTexture8* diffuse, IDirect3DBaseTexture8* normal)
@@ -176,7 +247,7 @@ BOOL NativeDevice8::SetCompanionTextures(IDirect3DBaseTexture8* diffuse, IDirect
 
 void NativeDevice8::NmAtMarker(RemasterPass pass, BOOL begin)
 {
-	if (!begin && (pass == REMASTER_PASS_OPAQUE || pass == REMASTER_PASS_WORLD))
+	if (!begin && (pass == REMASTER_PASS_OPAQUE || pass == REMASTER_PASS_TERRAIN || pass == REMASTER_PASS_WORLD))
 		m_nmArmed = false;
 }
 
@@ -186,7 +257,7 @@ bool NativeDevice8::NmDrawWanted(D3DPRIMITIVETYPE type, DWORD fvf, bool legacy, 
 	UINT reason = NM_REFUSE_COUNT;
 	const DWORD* rs = m_renderStates;
 	const DWORD* t0 = m_textureStageStates[0];
-	if (m_passDepth == 0 || m_passStack[m_passDepth - 1] != (int)REMASTER_PASS_OPAQUE || m_nativeDrawActive)
+	if (m_nmTerrainPass || m_passDepth == 0 || m_passStack[m_passDepth - 1] != (int)REMASTER_PASS_OPAQUE || m_nativeDrawActive)
 		reason = NM_REFUSE_PASS;
 	else if (m_renderTarget != m_backBuffer)
 		reason = NM_REFUSE_TARGET;
@@ -226,7 +297,8 @@ bool NativeDevice8::NmDrawWanted(D3DPRIMITIVETYPE type, DWORD fvf, bool legacy, 
 
 void NativeDevice8::NmBind()
 {
-	float c[8];
+	static_assert(sizeof(m_nmUploaded) == NM_CONSTANT_FLOATS * sizeof(float), "b11's size");
+	float c[NM_CONSTANT_FLOATS] = {};
 	c[0] = m_nmSettings.strength;
 	c[1] = m_nmSettings.derivedScale;
 	c[2] = m_nmSettings.flipY ? -1.0f : 1.0f;
@@ -234,6 +306,26 @@ void NativeDevice8::NmBind()
 	const UINT mode[4] = { m_nmSettings.source,
 		m_debugView == REMASTER_DEBUG_VIEW_NORMALS ? 1u : (m_debugView == REMASTER_DEBUG_VIEW_NM_COVERAGE ? 2u : 0u), m_nmDrawCompanion, 0u };
 	memcpy(&c[4], mode, sizeof(mode));
+	if (m_nmTerrainPass)
+	{
+		// F7 chunk 3: the terrain lights in view space (towards the light, normalised; the view matrix is row-vector D3D style),
+		// their diffuse colours, the count and the height of one unit of luminance in world units
+		const D3DMATRIX& v = Transform(D3DTS_VIEW);
+		const RemasterNormalMapTerrainLights& l = m_nmTerrainLights;
+		for (UINT i = 0; i < l.count && i < 3u; ++i)
+		{
+			const float x = l.toLight[i][0], y = l.toLight[i][1], z = l.toLight[i][2];
+			float d[3] = { x * v._11 + y * v._21 + z * v._31, x * v._12 + y * v._22 + z * v._32, x * v._13 + y * v._23 + z * v._33 };
+			const float len = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+			for (int a = 0; a < 3; ++a)
+			{
+				c[8 + i * 4 + a] = len > 0.0f ? d[a] / len : 0.0f;
+				c[20 + i * 4 + a] = l.diffuse[i][a];
+			}
+		}
+		c[32] = (float)l.count;
+		c[33] = m_nmSettings.derivedScale * l.texelWorld;
+	}
 	if (!m_nmUploadedValid || memcmp(c, m_nmUploaded, sizeof(c)) != 0)
 	{
 		m_context->UpdateSubresource(m_nmConstants, 0, nullptr, c, 0, 0);
@@ -261,6 +353,12 @@ bool NativeDevice8::NmEnsureObjects()
 	if (SUCCEEDED(hr))
 		hr = m_device->CreatePixelShader(g_ff_ps_nm2, sizeof(g_ff_ps_nm2), nullptr, &m_nmPS2);
 	if (SUCCEEDED(hr))
+		hr = m_device->CreatePixelShader(g_legacy_ps_terrain_nm, sizeof(g_legacy_ps_terrain_nm), nullptr, &m_nmTerrainPS[0]);
+	if (SUCCEEDED(hr))
+		hr = m_device->CreatePixelShader(g_legacy_ps_terrainnoise_nm, sizeof(g_legacy_ps_terrainnoise_nm), nullptr, &m_nmTerrainPS[1]);
+	if (SUCCEEDED(hr))
+		hr = m_device->CreatePixelShader(g_legacy_ps_terrainnoise2_nm, sizeof(g_legacy_ps_terrainnoise2_nm), nullptr, &m_nmTerrainPS[2]);
+	if (SUCCEEDED(hr))
 	{
 		D3D11_BUFFER_DESC bd = {};
 		bd.ByteWidth = sizeof(m_nmUploaded);
@@ -285,9 +383,12 @@ void NativeDevice8::ReleaseNormalMaps()
 	SafeRelease(m_nmPS);
 	SafeRelease(m_nmPS1);
 	SafeRelease(m_nmPS2);
+	for (ID3D11PixelShader*& p : m_nmTerrainPS)
+		SafeRelease(p);
 	SafeRelease(m_nmConstants);
 	m_nmUploadedValid = false;
 	m_nmArmed = false;
+	m_nmTerrainPass = false;
 	m_nmFailed = false;	// a new size or device tries again
 }
 
@@ -304,10 +405,11 @@ void NativeDevice8::LogNormalMapSummary()
 		snprintf(part, sizeof(part), "%s%s %llu", refused[0] ? ", " : "", s_nmRefusalNames[i], m_nmRefused[i]);
 		strncat(refused, part, sizeof(refused) - strlen(refused) - 1);
 	}
-	char buf[768];
+	char buf[1024];
 	snprintf(buf, sizeof(buf), "%llu armed passes (%llu refused), %llu normal-mapped draws (%llu primitives, %llu with a linked normal map; %llu links); "
-		"draws of armed passes not normal-mapped: %s", m_nmFrames, m_nmFramesRefused, m_nmDraws, m_nmPrimitives, m_nmCompanionDraws, m_nmLinks,
-		refused[0] ? refused : "none");
+		"draws of armed passes not normal-mapped: %s; terrain: %llu normal-mapped draws (%llu primitives), %llu terrain port draws refused",
+		m_nmFrames, m_nmFramesRefused, m_nmDraws, m_nmPrimitives, m_nmCompanionDraws, m_nmLinks, refused[0] ? refused : "none", m_nmTerrainDraws,
+		m_nmTerrainPrimitives, m_nmTerrainRefused);
 	Log("D3D8on11: normal maps: %s", buf);
 	TraceNote("device", "normalmaps", buf);
 }

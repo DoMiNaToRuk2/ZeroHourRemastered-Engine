@@ -33,6 +33,8 @@
 #include "WW3D2/dx8wrapper.h"
 #include "WW3D2/mesh.h"	// W5/F5 chunk 4: the mesh renderer's shadow hook
 #include "WW3D2/surfaceclass.h"
+#include "Common/MapObject.h"	// F7 chunk 3: MAP_XY_FACTOR (the terrain atlas's texel size in world units)
+#include "W3DDevice/GameClient/TileData.h"	// F7 chunk 3: TILE_PIXEL_EXTENT
 #include <stb_image_write.h>
 #if RTS_REMASTER_D3D11
 #include "D3D8on11.h"
@@ -1604,10 +1606,22 @@ static void W3DRemaster_ApplySoftParticles()
 // their own texture (its luminance as a height field: nothing is loaded). Testing aids: -remasterNormalMapTest flat|bumps|derived,
 // -remasterNormalMapScale, -remasterNormalMapFlipY. The shell map behind the menus stays classic. Needs the extension version 18.
 static bool s_nmOn = false;	///< the renderer accepted the normal map settings
+static bool s_nmTerrain = false;	///< F7 chunk 3: the terrain too (RemasterNormalMapTerrain)
 extern void (*W3DAssetManager_RecolorHook)(IDirect3DBaseTexture8* recolored, const char* sourceName);	// W3DAssetManager.cpp
 static AsciiString s_nmDir;	///< -remasterNormalMapDir: the folder of <texture>_nrm.dds files (empty = none linked)
 static std::map<std::string, bool> s_nmExists;	///< texture base name -> its _nrm.dds exists in s_nmDir (looked up once)
 static unsigned s_nmLinked = 0, s_nmLoadFailed = 0;
+/// F7 (review pass 3): the normal map last loaded for each base name (referenced). The loader's hook always reads the file again
+/// (after a Reset the textures are reloaded, and so are their normal maps) and replaces the entry; house-colour copies, made
+/// during a game, link the cached one instead of reading and creating it again (no hitch, no duplicate copies).
+static std::map<std::string, IDirect3DTexture8*> s_nmCache;
+static void W3DRemaster_ReleaseNormalMapCache()
+{
+	for (auto& e : s_nmCache)
+		if (e.second)
+			e.second->Release();
+	s_nmCache.clear();
+}
 
 /// F7: reads a DDS normal map (DXT5, or 32-bit A8R8G8B8 / X8R8G8B8, with or without mip levels; our own HD texture output packed by
 /// tools\hdtex\nrm_pack.py) into a new managed texture of the device; null (counted) for anything else.
@@ -1632,6 +1646,8 @@ static IDirect3DTexture8* W3DRemaster_LoadNormalDds(const char* path)
 	auto u32 = [&data](size_t o) { DWORD v; memcpy(&v, &data[o], 4); return v; };
 	const UINT height = u32(12), width = u32(16);
 	UINT levels = u32(28);
+	if ((u32(8) & 0x20000) == 0)	// DDSD_MIPMAPCOUNT not set: the count at offset 28 is not defined (review pass 3)
+		levels = 1;
 	const DWORD pfFlags = u32(80), fourCC = u32(84), bits = u32(88), rMask = u32(92), aMask = u32(104);
 	D3DFORMAT format = D3DFMT_UNKNOWN;
 	if ((pfFlags & 0x4) != 0 && fourCC == MAKEFOURCC('D', 'X', 'T', '5'))
@@ -1669,8 +1685,9 @@ static IDirect3DTexture8* W3DRemaster_LoadNormalDds(const char* path)
 }
 
 /// F7: the texture loader's hook (W3DRemaster_TextureLoaded): with -remasterNormalMapDir, links <dir>\<texture base>_nrm.dds to the
-/// texture just loaded. After a Reset the textures are loaded again and linked again.
-static void W3DRemaster_LinkNormalMap(IDirect3DBaseTexture8* texture, const char* name)
+/// texture just loaded. After a Reset the textures are loaded again and linked again. `fromCache`: a house-colour copy (the
+/// recolour hook) links the normal map already loaded for its source if there is one.
+static void W3DRemaster_LinkNormalMapFrom(IDirect3DBaseTexture8* texture, const char* name, bool fromCache)
 {
 	if (!s_nmOn || s_nmDir.isEmpty() || !s_rendererExt || texture == nullptr || name == nullptr || *name == '\0')
 		return;
@@ -1693,6 +1710,16 @@ static void W3DRemaster_LinkNormalMap(IDirect3DBaseTexture8* texture, const char
 	}
 	if (!it->second)
 		return;
+	if (fromCache)
+	{
+		auto cached = s_nmCache.find(base);
+		if (cached != s_nmCache.end() && cached->second)
+		{
+			if (s_rendererExt->SetCompanionTextures(texture, cached->second))
+				++s_nmLinked;
+			return;
+		}
+	}
 	IDirect3DTexture8* normal = W3DRemaster_LoadNormalDds(path.c_str());
 	if (normal == nullptr)
 	{
@@ -1706,13 +1733,28 @@ static void W3DRemaster_LinkNormalMap(IDirect3DBaseTexture8* texture, const char
 		++s_nmLinked;
 		s_rendererExt->DropTextureCpuCopy(normal);	// reloaded with its texture after a Reset
 	}
-	normal->Release();	// the texture references it now
+	IDirect3DTexture8*& slot = s_nmCache[base];
+	if (slot)
+		slot->Release();
+	slot = normal;	// the cache keeps our reference (the texture holds its own)
+}
+
+static void W3DRemaster_LinkNormalMap(IDirect3DBaseTexture8* texture, const char* name)
+{
+	W3DRemaster_LinkNormalMapFrom(texture, name, false);
+}
+
+static void W3DRemaster_LinkRecoloredNormalMap(IDirect3DBaseTexture8* texture, const char* name)
+{
+	W3DRemaster_LinkNormalMapFrom(texture, name, true);
 }
 
 static void W3DRemaster_ApplyNormalMaps()
 {
 	s_nmOn = false;
+	s_nmTerrain = false;
 	W3DAssetManager_RecolorHook = nullptr;
+	W3DRemaster_ReleaseNormalMapCache();
 	bool enabled = TheGlobalData->m_remasterNormalMaps == 1;
 	const char* source = "RemasterNormalMaps";
 	const AsciiString& name = TheGlobalData->m_remasterNormalMapsSwitch;
@@ -1748,6 +1790,19 @@ static void W3DRemaster_ApplyNormalMaps()
 	s_nmDir = TheGlobalData->m_remasterNormalMapDir;
 	s_nmExists.clear();
 	settings.companions = s_nmDir.isEmpty() ? 0u : 1u;
+	// F7 chunk 3: the terrain (RemasterNormalMapTerrain, default On; -remasterNormalMapTerrain on|off)
+	bool terrain = TheGlobalData->m_remasterNormalMapTerrain != 0;
+	const AsciiString& terrainSwitch = TheGlobalData->m_remasterNormalMapTerrainSwitch;
+	if (!terrainSwitch.isEmpty())
+	{
+		if (terrainSwitch.compareNoCase("on") == 0 || terrainSwitch.compareNoCase("yes") == 0)
+			terrain = true;
+		else if (terrainSwitch.compareNoCase("off") == 0 || terrainSwitch.compareNoCase("no") == 0)
+			terrain = false;
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterNormalMapTerrain '%s' (known: on, off); ignored", terrainSwitch.str());
+	}
+	settings.terrain = terrain ? 1u : 0u;
 	const AsciiString& test = TheGlobalData->m_remasterNormalMapTest;
 	if (!test.isEmpty())
 	{
@@ -1775,18 +1830,20 @@ static void W3DRemaster_ApplyNormalMaps()
 		return;
 	}
 	s_nmOn = true;
+	s_nmTerrain = terrain;
 	if (!s_nmDir.isEmpty())
 	{
 		// The loader's hook links them (set here as well when the CPU copies are kept: it then only links)
 		DX8Wrapper_TextureLoadedHook = W3DRemaster_TextureLoaded;
-		W3DAssetManager_RecolorHook = W3DRemaster_LinkNormalMap;	// house-colour copies get their source texture's normal map
+		W3DAssetManager_RecolorHook = W3DRemaster_LinkRecoloredNormalMap;	// house-colour copies get their source texture's normal map (cached)
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: normal maps: <texture>_nrm.dds files are linked from '%s' (testing aid; textures without one use the %s source)",
 			s_nmDir.str(), settings.source == REMASTER_NM_SOURCE_DERIVED ? "derived" : "test");
 	}
 	static const char* const sources[3] = { "flat (testing aid: the classic picture through the new shaders)", "derived from each texture", "bumps (testing aid)" };
-	NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: normal maps (%s): %s, strength %g, height scale %g%s; lit, textured, opaque models only (terrain, "
-		"water, effects and the UI stay classic); the shell map behind the menus stays classic", source, sources[settings.source], (double)strength,
-		(double)settings.derivedScale, settings.flipY ? ", green flipped (testing aid)" : "");
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: normal maps (%s): %s, strength %g, height scale %g%s; lit, textured, opaque models%s (water, "
+		"effects and the UI stay classic); the shell map behind the menus stays classic", source, sources[settings.source], (double)strength,
+		(double)settings.derivedScale, settings.flipY ? ", green flipped (testing aid)" : "",
+		terrain ? " and the base terrain (RemasterNormalMapTerrain = On; roads, blend tiles and shorelines stay classic for now)" : " only (RemasterNormalMapTerrain = Off)");
 }
 #endif
 
@@ -1974,7 +2031,9 @@ static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
 		s_shadowBatchMode = 0;
 		s_softOn = false;	// F6
 		s_nmOn = false;	// F7 chunk 2
+		s_nmTerrain = false;	// F7 chunk 3
 		W3DAssetManager_RecolorHook = nullptr;
+		W3DRemaster_ReleaseNormalMapCache();	// before the device goes
 		s_softClassSent = 0;
 		DX8Wrapper_SoftParticleClassHook = nullptr;
 		DX8Wrapper_SoftParticleClass = 0;
@@ -2041,6 +2100,36 @@ void W3DRemaster_MarkPass(W3DRemasterPass pass, bool begin)
 		// F7 chunk 2: each scene's OPAQUE pass is armed for the normal maps (not behind the menus: the shell map stays classic)
 		if (s_nmOn && begin && pass == W3DREMASTER_PASS_OPAQUE && !(TheShell != nullptr && TheShell->isShellActive()))
 			s_rendererExt->SetNormalMapFrame(TRUE);
+		// F7 chunk 3: and each scene's TERRAIN pass, with the terrain's global lights of this frame (read only; the same ones
+		// BaseHeightMapRenderObjClass::doTheLight bakes into the terrain's vertex colours)
+		if (s_nmTerrain && begin && pass == W3DREMASTER_PASS_TERRAIN && !(TheShell != nullptr && TheShell->isShellActive()))
+		{
+			RemasterNormalMapTerrainLights lights = {};
+			lights.size = sizeof(lights);
+			const Int n = std::min<Int>(std::max<Int>(TheGlobalData->m_numGlobalLights, 0), std::min<Int>(MAX_GLOBAL_LIGHTS, 3));
+			lights.count = (UINT)n;
+			for (Int i = 0; i < n; ++i)
+			{
+				const Coord3D& p = TheGlobalData->m_terrainLightPos[i];
+				lights.toLight[i][0] = -p.x;	// doTheLight's lightRay
+				lights.toLight[i][1] = -p.y;
+				lights.toLight[i][2] = -p.z;
+				const RGBColor& d = TheGlobalData->m_terrainDiffuse[i];
+				lights.diffuse[i][0] = std::min(std::max(d.red, 0.0f), 2.0f);
+				lights.diffuse[i][1] = std::min(std::max(d.green, 0.0f), 2.0f);
+				lights.diffuse[i][2] = std::min(std::max(d.blue, 0.0f), 2.0f);
+				if (!(p.x * p.x + p.y * p.y + p.z * p.z > 1e-4f))
+				{
+					// a light without a direction adds nothing (and would be refused)
+					lights.toLight[i][0] = lights.toLight[i][1] = 0.0f;
+					lights.toLight[i][2] = 1.0f;
+					lights.diffuse[i][0] = lights.diffuse[i][1] = lights.diffuse[i][2] = 0.0f;
+				}
+			}
+			lights.texelWorld = MAP_XY_FACTOR / (Real)TILE_PIXEL_EXTENT;
+			if (s_rendererExt->SetNormalMapTerrainLights(&lights))
+				s_rendererExt->SetNormalMapFrame(TRUE);
+		}
 	}
 #else
 	(void)pass;

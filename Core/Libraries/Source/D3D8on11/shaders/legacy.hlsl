@@ -86,6 +86,100 @@ float4 ps_terrainnoise2(PSInput input) : SV_Target
 	return FinishPixel(r0, input);
 }
 
+// F7 chunk 3 (normal maps on the terrain, docs\plans\F7-normalmaps.md): twins of the three terrain ports above for the base
+// terrain draws of an armed TERRAIN pass (vs_main_nm in front of them, shader model 5). The game bakes the terrain's lighting into
+// v0.rgb on the CPU (ambient + sum of sat(N.L) x diffuse over its global lights), so the twin adds, for each of those lights,
+// diffuse x (sat(Np.L) - sat(Ng.L)) to v0.rgb and then runs the port's own instructions unchanged. Ng is the triangle's normal
+// (from the derivatives of the view-space position), Np the same with the detail of the blended tile colour: its luminance as a
+// height field, differenced in screen space one atlas texel or more apart and turned into a normal by the surface gradient
+// (no tangent frame, so flipped and rotated tiles and the blend tile need nothing). With the flat source (or no lights) the
+// delta is skipped and the pixel is the port's. Ports above unchanged: their bytecode stays the same.
+float NmTerrainHeight(float2 uv0, float2 uv1, float2 dx0, float2 dy0, float2 dx1, float2 dy1, float a)
+{
+	const float4 c0 = SampleOrUnbound(0, uv0, dx0, dy0);
+	const float4 c1 = SampleOrUnbound(1, uv1, dx1, dy1);
+	return dot(a * c1.rgb + (1.0 - a) * c0.rgb, float3(0.299, 0.587, 0.114));
+}
+
+float4 TerrainNM(VSOutputNM nm, const uint extraStages)
+{
+	const PSInput input = nm.ps;
+	float4 v0 = V0(input);
+	const float2 uv0 = StageCoord(0, input).xy, uv1 = StageCoord(1, input).xy;
+	const float2 dx0 = ddx(uv0), dy0 = ddy(uv0), dx1 = ddx(uv1), dy1 = ddy(uv1);
+	const float3 viewPos = nm.nmPosition.xyz;
+	const float3 dp1 = ddx(viewPos), dp2 = ddy(viewPos);
+	float3 ng = cross(dp1, dp2);
+	const float ngLen = dot(ng, ng);
+	ng = ngLen > 1e-30 ? ng * rsqrt(ngLen) : float3(0.0, 0.0, -1.0);
+	if (dot(ng, viewPos) > 0.0)
+		ng = -ng;	// towards the camera
+	float3 np = ng;
+	const uint count = min((uint)g_nmTerrainParams.x, 3u);
+	[branch] if (g_nmMode.x != 0u && ngLen > 1e-30 && g_stage[0].y == STAGE_2D)
+	{
+		uint w, h, levels;
+		g_tex0.GetDimensions(0, w, h, levels);
+		const float texels = max(length(dx0), length(dy0)) * (float)max(max(w, h), 1u);
+		const float k = clamp(1.0 / max(texels, 1e-4), 1.0, 8.0);	// screen pixels per step: at least one atlas texel
+		const float a = v0.a;
+		const float scale = g_nmParams.x * g_nmTerrainParams.y / (2.0 * k);
+		const float hx = (NmTerrainHeight(uv0 + k * dx0, uv1 + k * dx1, dx0, dy0, dx1, dy1, a) - NmTerrainHeight(uv0 - k * dx0, uv1 - k * dx1, dx0, dy0, dx1, dy1, a)) * scale;
+		const float hy = (NmTerrainHeight(uv0 + k * dy0, uv1 + k * dy1, dx0, dy0, dx1, dy1, a) - NmTerrainHeight(uv0 - k * dy0, uv1 - k * dy1, dx0, dy0, dx1, dy1, a)) * scale;
+		// Surface gradient (Mikkelsen 2010, "Bump Mapping Unparametrized Surfaces on the GPU")
+		const float3 r1 = cross(dp2, ng);
+		const float3 r2 = cross(ng, dp1);
+		const float det = dot(dp1, r1);
+		const float3 grad = (det < 0.0 ? -1.0 : 1.0) * (hx * r1 + hy * r2);
+		const float3 p = abs(det) * ng - grad;
+		const float pl = dot(p, p);
+		if (pl > 1e-30)
+			np = p * rsqrt(pl);
+		float3 delta = float3(0.0, 0.0, 0.0);
+		for (uint l = 0; l < count; ++l)
+		{
+			const float3 L = g_nmTerrainDir[l].xyz;
+			delta += g_nmTerrainDiffuse[l].rgb * (saturate(dot(np, L)) - saturate(dot(ng, L)));
+		}
+		v0.rgb = saturate(v0.rgb + delta);
+	}
+	if (g_nmMode.y == 1u)
+		return float4(np * 0.5 + 0.5, 1.0);	// debug view normals
+
+	const float4 t0 = Tex(0, input), t1 = Tex(1, input);
+	float4 r0 = v0.a * t1 + (1.0 - v0.a) * t0;
+	r0 = r0 * v0;
+	if (extraStages >= 1u)
+	{
+		const float4 t2 = Tex(2, input);
+		r0 = r0 * t2;
+	}
+	if (extraStages >= 2u)
+	{
+		const float4 t3 = Tex(3, input);
+		r0 = r0 * t3;
+	}
+	float4 o = FinishPixel(r0, input);
+	if (g_nmMode.y == 2u)
+		o.rgb = lerp(o.rgb, float3(0.1, 0.9, 0.1), 0.45);	// debug view nmcoverage
+	return o;
+}
+
+float4 ps_terrain_nm(VSOutputNM input) : SV_Target
+{
+	return TerrainNM(input, 0u);
+}
+
+float4 ps_terrainnoise_nm(VSOutputNM input) : SV_Target
+{
+	return TerrainNM(input, 1u);
+}
+
+float4 ps_terrainnoise2_nm(VSOutputNM input) : SV_Target
+{
+	return TerrainNM(input, 2u);
+}
+
 // C87A4458147F757A roadnoise2.pso: tex t0 | tex t1 | tex t2 | mul r0, t0, t1 | mul r0, r0, t2 | mul r0, r0, v0
 float4 ps_roadnoise2(PSInput input) : SV_Target
 {

@@ -148,6 +148,10 @@ foreach(entry ps_terrain ps_terrainnoise ps_terrainnoise2 ps_roadnoise2 ps_fterr
 endforeach()
 d3d8on11_shader(shaders/legacy.hlsl vs_trees vs_4_0 legacy_vs_trees)
 d3d8on11_shader(shaders/legacy.hlsl vs_wave vs_4_0 legacy_vs_wave)
+# F7 chunk 3: the terrain ports' normal-mapped twins (shader model 5: vs_main_nm's outputs)
+foreach(entry ps_terrain_nm ps_terrainnoise_nm ps_terrainnoise2_nm)
+    d3d8on11_shader(shaders/legacy.hlsl ${entry} ps_5_0 legacy_${entry})
+endforeach()
 
 add_library(d3d8on11 STATIC)
 target_sources(d3d8on11 PRIVATE ${D3D8ON11_SRC} ${D3D8ON11_SHADER_HEADERS} shaders/selftest.hlsl shaders/ff.hlsl shaders/legacy.hlsl shaders/blit.hlsl shaders/gamma.hlsl shaders/scenedepth.hlsl shaders/worldtarget.hlsl shaders/pixelhistory.hlsl shaders/post.hlsl shaders/smaa.hlsl shaders/renderscale.hlsl shaders/hdrpost.hlsl shaders/shadow.hlsl shaders/softparticle.hlsl)

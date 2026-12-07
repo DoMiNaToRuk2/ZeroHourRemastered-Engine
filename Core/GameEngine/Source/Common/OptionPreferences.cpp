@@ -1283,6 +1283,19 @@ Real OptionPreferences::getRemasterNormalMapStrength()
 	return remasterRealKey(*this, "RemasterNormalMapStrength", 1.0f, 0.0f, 2.0f);
 }
 
+// 0 Hour Remastered (F7 chunk 3): RemasterNormalMapTerrain = Off / On (default): with RemasterNormalMaps on, the terrain gets
+// normal maps too (sand ripples, rocks and cliff faces catch the low sun). Only Off turns it off; RemasterNormalMaps Off turns
+// everything off.
+Int OptionPreferences::getRemasterNormalMapTerrain()
+{
+	OptionPreferences::const_iterator it = find("RemasterNormalMapTerrain");
+	if (it == end())
+		return 1;
+	AsciiString value = it->second;
+	value.trim();
+	return (value.compareNoCase("off") == 0 || value.compareNoCase("no") == 0) ? 0 : 1;
+}
+
 // 0 Hour Remastered (F6): RemasterSoftParticlesStreaks = Off / On (default): missile and jet trails soften too. Only Off turns it off.
 Int OptionPreferences::getRemasterSoftParticlesStreaks()
 {

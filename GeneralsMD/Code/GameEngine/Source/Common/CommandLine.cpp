@@ -1919,6 +1919,14 @@ Int parseRemasterNormalMapDir(char *args[], int num)
 	return 2;
 }
 
+// F7 chunk 3: -remasterNormalMapTerrain <on|off> overrides RemasterNormalMapTerrain
+Int parseRemasterNormalMapTerrain(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterNormalMapTerrainSwitch = args[1];
+	return 2;
+}
+
 Int parseRemasterNormalMapFlipY(char *args[], int num)
 {
 	TheWritableGlobalData->m_remasterNormalMapFlipY = TRUE;
@@ -2310,6 +2318,7 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterNormalMapScale", parseRemasterNormalMapScale },
 	{ "-remasterNormalMapFlipY", parseRemasterNormalMapFlipY },
 	{ "-remasterNormalMapDir", parseRemasterNormalMapDir },
+	{ "-remasterNormalMapTerrain", parseRemasterNormalMapTerrain },
 	{ "-showLowFPS", parseRemasterShowLowFPS },
 	{ "-remasterVSync", parseRemasterVSync },
 

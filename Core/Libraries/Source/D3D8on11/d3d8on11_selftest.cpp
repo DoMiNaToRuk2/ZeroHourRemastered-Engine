@@ -773,6 +773,7 @@ private:
 	void TestShadowsChunk4(IRemasterD3D11Ext* ext, const RemasterShadowSettings& on);	///< W5/F5 chunk 4: darkness, length, terrain, caster modes
 	void TestSoftParticles(IRemasterD3D11Ext* ext);	///< F6: SetSoftParticleSettings / SetSoftParticleFrame / SetSoftParticleClass (ext.soft.* lines)
 	void TestNormalMaps(IRemasterD3D11Ext* ext);	///< F7 chunk 2: SetNormalMapSettings / SetNormalMapFrame (ext.normalmap.* lines)
+	void TestNormalMapTerrain(IRemasterD3D11Ext* ext);	///< F7 chunk 3: the terrain's twin (ext.normalmap.terrain)
 
 	IDirect3DDevice8* m_dev;
 	IDirect3D8* m_d3d = nullptr;
@@ -4869,10 +4870,13 @@ void SelfTest::TestNormalMaps(IRemasterD3D11Ext* ext)
 		bad.flipY = 2;
 		accepted += ext->SetNormalMapSettings(&bad) ? 1 : 0;
 		bad = on;
-		bad.reserved[3] = 1;
+		bad.reserved[1] = 1;
+		accepted += ext->SetNormalMapSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.terrain = 2;	// F7 chunk 3
 		accepted += ext->SetNormalMapSettings(&bad) ? 1 : 0;
 		const BOOL frameOff = ext->SetNormalMapFrame(TRUE);	// off, and outside any pass
-		snprintf(buf, sizeof(buf), "%d of 8 bad settings accepted, a frame while off %s", accepted, frameOff ? "accepted" : "refused");
+		snprintf(buf, sizeof(buf), "%d of 9 bad settings accepted, a frame while off %s", accepted, frameOff ? "accepted" : "refused");
 		if (accepted || frameOff)
 			m_report.Fail("ext.normalmap.settings", buf);
 		else
@@ -5069,6 +5073,221 @@ void SelfTest::TestNormalMaps(IRemasterD3D11Ext* ext)
 	SafeRelease(tex);
 	if (!ok)
 		m_report.Fail("ext.normalmap", error);
+	TestNormalMapTerrain(ext);
+}
+
+// F7 chunk 3: one frame of World + Terrain with a quad drawn like the base terrain (the game's terrain.pso, untransformed
+// vertices with a colour and two coordinate sets, lighting off), facing the camera at depth 1000 over x, y in -800..800, the
+// same texture on both stages, v0 = (0.5, 0.5, 0.5) with alpha 0 (the first tile only). The pass is armed if `arm`.
+static bool DrawNmTerrainScene(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, IDirect3DTexture8* tex, DWORD ps, bool arm, BOOL& armed,
+	std::vector<DWORD>& pixels, UINT& w, UINT& h, std::string& error)
+{
+	bool ok = false;
+	IDirect3DSurface8* bb = nullptr;
+	IDirect3DSurface8* ds = nullptr;
+	IDirect3DSurface8* image = nullptr;
+	armed = FALSE;
+	do
+	{
+		if (FAILED(dev->GetBackBuffer(0, D3DBACKBUFFER_TYPE_MONO, &bb)) || FAILED(dev->GetDepthStencilSurface(&ds)) || !ds)
+		{
+			error = "no back buffer or automatic depth buffer";
+			break;
+		}
+		D3DSURFACE_DESC bd;
+		bb->GetDesc(&bd);
+		w = bd.Width;
+		h = bd.Height;
+		if (FAILED(dev->CreateImageSurface(bd.Width, bd.Height, bd.Format, &image)))
+		{
+			error = "CreateImageSurface failed";
+			break;
+		}
+		dev->SetRenderTarget(bb, ds);
+		const D3DVIEWPORT8 vp = { 0, 0, bd.Width, bd.Height, 0.0f, 1.0f };
+		dev->SetViewport(&vp);
+		D3DMATRIX identity = {};
+		identity._11 = identity._22 = identity._33 = identity._44 = 1.0f;
+		const float zn = 10.0f, zf = 4000.0f;
+		D3DMATRIX proj = {};
+		proj._11 = 1.0f;
+		proj._22 = 1.0f;
+		proj._33 = zf / (zf - zn);
+		proj._34 = 1.0f;
+		proj._43 = -zn * zf / (zf - zn);
+		dev->SetTransform(D3DTS_WORLD, &identity);
+		dev->SetTransform(D3DTS_VIEW, &identity);
+		dev->SetTransform(D3DTS_PROJECTION, &proj);
+		const DWORD rs[][2] =
+		{
+			{ D3DRS_LIGHTING, FALSE }, { D3DRS_ZENABLE, D3DZB_TRUE }, { D3DRS_ZWRITEENABLE, TRUE }, { D3DRS_ZFUNC, D3DCMP_LESSEQUAL },
+			{ D3DRS_ALPHABLENDENABLE, FALSE }, { D3DRS_ALPHATESTENABLE, FALSE }, { D3DRS_CULLMODE, D3DCULL_NONE }, { D3DRS_FOGENABLE, FALSE },
+			{ D3DRS_STENCILENABLE, FALSE }, { D3DRS_COLORWRITEENABLE, 0xF }, { D3DRS_ZBIAS, 0 }, { D3DRS_CLIPPLANEENABLE, 0 },
+			{ D3DRS_SPECULARENABLE, FALSE }, { D3DRS_POINTSPRITEENABLE, FALSE }, { D3DRS_WRAP0, 0 }, { D3DRS_WRAP1, 0 },
+		};
+		for (const auto& s : rs)
+			dev->SetRenderState((D3DRENDERSTATETYPE)s[0], s[1]);
+		for (DWORD st = 0; st < 2; ++st)
+		{
+			dev->SetTexture(st, tex);
+			dev->SetTextureStageState(st, D3DTSS_TEXCOORDINDEX, st);
+			dev->SetTextureStageState(st, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
+			dev->SetTextureStageState(st, D3DTSS_MINFILTER, D3DTEXF_POINT);
+			dev->SetTextureStageState(st, D3DTSS_MAGFILTER, D3DTEXF_POINT);
+			dev->SetTextureStageState(st, D3DTSS_MIPFILTER, D3DTEXF_NONE);
+			dev->SetTextureStageState(st, D3DTSS_ADDRESSU, D3DTADDRESS_CLAMP);
+			dev->SetTextureStageState(st, D3DTSS_ADDRESSV, D3DTADDRESS_CLAMP);
+		}
+		dev->SetVertexShader(D3DFVF_XYZ | D3DFVF_DIFFUSE | D3DFVF_TEX2);
+		dev->SetPixelShader(ps);
+		dev->Clear(0, nullptr, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, 0xFF000000, 1.0f, 0);
+		struct V { float x, y, z; DWORD c; float u0, v0, u1, v1; };
+		const DWORD c = 0x00808080;
+		const V quad[4] = { { -800.0f, 800.0f, 1000.0f, c, 0.0f, 0.0f, 0.0f, 0.0f }, { 800.0f, 800.0f, 1000.0f, c, 1.0f, 0.0f, 1.0f, 0.0f },
+			{ -800.0f, -800.0f, 1000.0f, c, 0.0f, 1.0f, 0.0f, 1.0f }, { 800.0f, -800.0f, 1000.0f, c, 1.0f, 1.0f, 1.0f, 1.0f } };
+		dev->BeginScene();
+		ext->MarkPass(REMASTER_PASS_WORLD, TRUE);
+		ext->MarkPass(REMASTER_PASS_TERRAIN, TRUE);
+		armed = arm ? ext->SetNormalMapFrame(TRUE) : FALSE;
+		HRESULT hr = dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, quad, sizeof(V));
+		ext->MarkPass(REMASTER_PASS_TERRAIN, FALSE);
+		ext->MarkPass(REMASTER_PASS_WORLD, FALSE);
+		dev->EndScene();
+		dev->SetPixelShader(0);
+		dev->SetTransform(D3DTS_PROJECTION, &identity);
+		dev->SetTexture(0, nullptr);
+		dev->SetTexture(1, nullptr);
+		dev->SetTextureStageState(1, D3DTSS_TEXCOORDINDEX, 1);
+		if (FAILED(hr))
+		{
+			error = "DrawPrimitiveUP failed";
+			break;
+		}
+		if (FAILED(dev->CopyRects(bb, nullptr, 0, image, nullptr)) || !ReadImage(image, bd.Width, bd.Height, pixels))
+		{
+			error = "reading the back buffer failed";
+			break;
+		}
+		ok = true;
+	} while (false);
+	SafeRelease(image);
+	SafeRelease(bb);
+	SafeRelease(ds);
+	return ok;
+}
+
+// F7 chunk 3 (ext.normalmap.terrain): the base terrain's twin. A texture whose luminance rises with u (a ramp: the height rises
+// towards +x), the terrain light from +x and the front. Off, terrain 0 and the flat source: 0 px against the classic port; derived:
+// the ramp's normal leans towards -x, away from the light, so the centre is darker; the light from -x: brighter.
+void SelfTest::TestNormalMapTerrain(IRemasterD3D11Ext* ext)
+{
+	char buf[768];
+	const std::vector<DWORD>* tokens = SelfTestShaderFile("terrain.pso");
+	if (!tokens || tokens->empty())
+	{
+		m_report.Line("ext.normalmap.terrain", "skipped (terrain.pso was not handed over by the game)");
+		return;
+	}
+	std::string error;
+	DWORD ps = 0;
+	IDirect3DTexture8* tex = nullptr;
+	bool ok = SUCCEEDED(m_dev->CreatePixelShader(tokens->data(), &ps)) && ps != 0;
+	if (!ok)
+		error = "CreatePixelShader(terrain.pso) failed";
+	if (ok)
+		ok = SUCCEEDED(m_dev->CreateTexture(64, 64, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &tex)) && tex ? true : (error = "CreateTexture failed", false);
+	D3DLOCKED_RECT lr;
+	if (ok && SUCCEEDED(tex->LockRect(0, &lr, nullptr, 0)))
+	{
+		for (int y = 0; y < 64; ++y)
+		{
+			DWORD* row = (DWORD*)((BYTE*)lr.pBits + y * lr.Pitch);
+			for (int x = 0; x < 64; ++x)
+			{
+				const DWORD g = (DWORD)(x * 4);
+				row[x] = 0xFF000000 | (g << 16) | (g << 8) | g;
+			}
+		}
+		tex->UnlockRect(0);
+	}
+	else if (ok)
+	{
+		ok = false;
+		error = "LockRect failed";
+	}
+	RemasterNormalMapSettings on = {};
+	on.size = sizeof(on);
+	on.enabled = 1;
+	on.source = REMASTER_NM_SOURCE_FLAT;
+	on.strength = 1.0f;
+	on.derivedScale = 8.0f;
+	on.terrain = 1;
+	RemasterNormalMapSettings offSettings = on;
+	offSettings.enabled = 0;
+	RemasterNormalMapTerrainLights lights = {};
+	lights.size = sizeof(lights);
+	lights.count = 1;
+	lights.toLight[0][0] = 0.70710678f;	// towards +x and the camera (view = world here)
+	lights.toLight[0][2] = -0.70710678f;
+	lights.diffuse[0][0] = lights.diffuse[0][1] = lights.diffuse[0][2] = 1.0f;
+	lights.texelWorld = 100.0f;	// one luminance step of 4/255 over a 25-unit texel: a slope of 0.5 at derived scale 8
+	int badAccepted = 0;
+	{
+		RemasterNormalMapTerrainLights bad = lights;
+		bad.count = 4;
+		badAccepted += ext->SetNormalMapTerrainLights(&bad) ? 1 : 0;
+		bad = lights;
+		bad.texelWorld = 0.0f;
+		badAccepted += ext->SetNormalMapTerrainLights(&bad) ? 1 : 0;
+		bad = lights;
+		bad.toLight[0][0] = bad.toLight[0][2] = 0.0f;
+		badAccepted += ext->SetNormalMapTerrainLights(&bad) ? 1 : 0;
+		bad = lights;
+		bad.size = 0;
+		badAccepted += ext->SetNormalMapTerrainLights(&bad) ? 1 : 0;
+	}
+	UINT w = 0, h = 0;
+	std::vector<DWORD> classic, imgOff, imgNoTerrain, imgFlat, imgDerived, imgOpposite;
+	BOOL aClassic = FALSE, aOff = FALSE, aNoTerrain = FALSE, aFlat = FALSE, aDerived = FALSE, aOpposite = FALSE;
+	if (ok)
+		ok = ext->SetNormalMapSettings(&offSettings) && DrawNmTerrainScene(m_dev, ext, tex, ps, false, aClassic, classic, w, h, error)
+			&& ext->SetNormalMapTerrainLights(&lights) && DrawNmTerrainScene(m_dev, ext, tex, ps, true, aOff, imgOff, w, h, error);
+	if (ok)
+	{
+		RemasterNormalMapSettings noTerrain = on;
+		noTerrain.terrain = 0;
+		noTerrain.source = REMASTER_NM_SOURCE_DERIVED;
+		ok = ext->SetNormalMapSettings(&noTerrain) && DrawNmTerrainScene(m_dev, ext, tex, ps, true, aNoTerrain, imgNoTerrain, w, h, error)
+			&& ext->SetNormalMapSettings(&on) && DrawNmTerrainScene(m_dev, ext, tex, ps, true, aFlat, imgFlat, w, h, error);
+	}
+	if (ok)
+	{
+		RemasterNormalMapSettings derived = on;
+		derived.source = REMASTER_NM_SOURCE_DERIVED;
+		RemasterNormalMapTerrainLights opposite = lights;
+		opposite.toLight[0][0] = -opposite.toLight[0][0];
+		ok = ext->SetNormalMapSettings(&derived) && DrawNmTerrainScene(m_dev, ext, tex, ps, true, aDerived, imgDerived, w, h, error)
+			&& ext->SetNormalMapTerrainLights(&opposite) && DrawNmTerrainScene(m_dev, ext, tex, ps, true, aOpposite, imgOpposite, w, h, error);
+		if (!ok && error.empty())
+			error = "SetNormalMapSettings or SetNormalMapTerrainLights refused";
+	}
+	const size_t dOff = ok ? NmDiffering(imgOff, classic) : 0, dNoTerrain = ok ? NmDiffering(imgNoTerrain, classic) : 0, dFlat = ok ? NmDiffering(imgFlat, classic) : 0;
+	const size_t centre = (size_t)(h / 2) * w + w / 2 + w / 16;
+	const int gClassic = ok ? (int)(classic[centre] >> 8 & 0xFF) : 0, gDerived = ok ? (int)(imgDerived[centre] >> 8 & 0xFF) : 0;
+	const int gOpposite = ok ? (int)(imgOpposite[centre] >> 8 & 0xFF) : 0;
+	const bool pass = ok && badAccepted == 0 && !aClassic && !aOff && !aNoTerrain && aFlat && aDerived && aOpposite && dOff == 0 && dNoTerrain == 0
+		&& dFlat == 0 && gDerived < gClassic - 4 && gOpposite > gClassic + 4;
+	snprintf(buf, sizeof(buf), "%s (off %zu px, terrain 0 %zu px (armed %d), flat %zu px (armed %d) differ from the terrain port; derived ramp lit from +x: "
+		"green %d, from -x: %d, classic %d; %d of 4 bad light sets accepted)", pass ? "pass" : "FAIL", dOff, dNoTerrain, (int)aNoTerrain, dFlat, (int)aFlat,
+		gDerived, gOpposite, gClassic, badAccepted);
+	if (ok && pass)
+		m_report.Line("ext.normalmap.terrain", buf);
+	else
+		m_report.Fail("ext.normalmap.terrain", ok ? buf : error.c_str());
+	ext->SetNormalMapSettings(&offSettings);
+	SafeRelease(tex);
+	if (ps)
+		m_dev->DeletePixelShader(ps);
 }
 
 void SelfTest::TestBloom(IRemasterD3D11Ext* ext)

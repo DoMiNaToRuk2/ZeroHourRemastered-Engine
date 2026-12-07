@@ -731,6 +731,8 @@ public:
 	AsciiString m_remasterNormalMapScale;	///< -remasterNormalMapScale <0..64>: testing aid (F7), the derived normals' height scale (empty = 8)
 	Bool m_remasterNormalMapFlipY;	///< -remasterNormalMapFlipY: testing aid (F7), the green convention flipped
 	AsciiString m_remasterNormalMapDir;	///< -remasterNormalMapDir <folder>: testing aid (F7), link <folder>\<texture>_nrm.dds to each texture loaded (outside GameData; empty = none)
+	Int m_remasterNormalMapTerrain;	///< Options.ini RemasterNormalMapTerrain = Off / On (default; 0 / 1): with RemasterNormalMaps on, the terrain too (F7 chunk 3)
+	AsciiString m_remasterNormalMapTerrainSwitch;	///< -remasterNormalMapTerrain <on|off>: overrides RemasterNormalMapTerrain
 
 	// the trailing '\' is included!
   const AsciiString &getPath_UserData() const { return m_userDataDir; }

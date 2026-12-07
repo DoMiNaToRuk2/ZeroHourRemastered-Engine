@@ -68,7 +68,9 @@ static const GUID IID_IRemasterD3D11Ext = { 0xa3c1e5f2, 0x7b4d, 0x4c8e, { 0x9f, 
 /// 17: F4 (ambient occlusion; on its own branch f4-ssao, merged before F7: its methods come before version 18's in the vtable).
 /// 18: F7 chunk 2 (normal maps on units and buildings: RemasterNormalMapSettings / SetNormalMapSettings and SetNormalMapFrame
 ///     appended at the end; the debug views NORMALS and NM_COVERAGE (10 and 11; 8 and 9 are F4's)). On the f7-normalmaps branch
-///     before the F4 merge there are no version 17 methods; nothing on this branch calls them.
+///     before the F4 merge there are no version 17 methods; nothing on this branch calls them. F7 chunk 3 (the terrain, before
+///     version 18 lands): RemasterNormalMapSettings.terrain (was reserved[0]), SetNormalMapTerrainLights appended, SetNormalMapFrame
+///     also arms TERRAIN.
 #define REMASTER_D3D11_EXT_VERSION 18
 
 /// The passes of a frame. WORLD is the 3D world of the tactical view (W3DDisplay::draw's drawViews(); also the menus' shell
@@ -471,6 +473,21 @@ struct RemasterNormalMapSettings
 	float derivedScale;	///< 0..64: the derived source's height scale (slope per unit of luminance over 1/256 of the texture)
 	UINT flipY;	///< 0 = DirectX green convention (+Y = +v), 1 = flipped (testing aid)
 	UINT companions;	///< 1 = a draw whose stage-0 texture has a linked normal map (SetCompanionTextures) uses it instead of source
+	UINT terrain;	///< F7 chunk 3: 1 = the terrain too (TERRAIN passes may be armed; the base terrain draws through the terrain.pso,
+	             	///< terrainnoise.pso and terrainnoise2.pso ports get a twin); 0 = units and buildings only
+	UINT reserved[2];	///< zero
+};
+
+/// F7 chunk 3 (version 18): the terrain's global lights (SetNormalMapTerrainLights). The game bakes the terrain's lighting into
+/// its vertex colours on the CPU (ambient + sum of sat(N.L) x diffuse over these lights), so the renderer needs them to add the
+/// per-pixel delta diffuse x (sat(Np.L) - sat(Ng.L)) to that colour.
+struct RemasterNormalMapTerrainLights
+{
+	UINT size;	///< sizeof(RemasterNormalMapTerrainLights), set by the caller
+	UINT count;	///< 0..3 lights used
+	float toLight[3][4];	///< world space, from the ground towards each light (xyz, normalised by the renderer; w unused)
+	float diffuse[3][4];	///< each light's diffuse colour (rgb 0..2; a unused)
+	float texelWorld;	///< world units per texel of the terrain atlas at its full size (0.001..100; the classic 10 / 64)
 	UINT reserved[3];	///< zero
 };
 
@@ -590,11 +607,16 @@ public:
 	virtual BOOL STDMETHODCALLTYPE SetNormalMapSettings(const RemasterNormalMapSettings* settings) = 0;
 	/// Called once per OPAQUE pass inside WORLD, before its first draw. TRUE (armed): until OPAQUE ends, the qualifying draws are
 	/// normal-mapped. FALSE (off, armed FALSE, not inside OPAQUE within WORLD, the device not ready): nothing changes in that pass.
-	/// OPAQUE's end disarms it.
+	/// OPAQUE's end disarms it. F7 chunk 3: also once per TERRAIN pass (with settings.terrain 1 and the terrain lights set): there
+	/// only the base terrain draws (the terrain ports) are normal-mapped; TERRAIN's end disarms it.
 	virtual BOOL STDMETHODCALLTYPE SetNormalMapFrame(BOOL armed) = 0;
 	/// Links a normal map to a 2D texture of this device (normal null unlinks). The normal map is a 2D texture of this device in
 	/// A8R8G8B8 / X8R8G8B8 (X in red, Y in green, 128 = 0) or DXT5 (DXT5nm: X in alpha, Y in green), DirectX convention (+Y = +v);
 	/// any size (it is sampled at the diffuse texture's coordinates). The diffuse texture references it until it is released or
 	/// relinked. False (nothing changed, logged once) for a texture that is not this device's 2D texture or another format.
 	virtual BOOL STDMETHODCALLTYPE SetCompanionTextures(IDirect3DBaseTexture8* diffuse, IDirect3DBaseTexture8* normal) = 0;
+	/// F7 chunk 3: the terrain's global lights for the TERRAIN passes armed after it (SetNormalMapFrame inside TERRAIN); false
+	/// (nothing changed, logged once) for a wrong size, a count above 3 or a value out of range or NaN. Without a call no TERRAIN
+	/// pass is armed.
+	virtual BOOL STDMETHODCALLTYPE SetNormalMapTerrainLights(const RemasterNormalMapTerrainLights* lights) = 0;
 };

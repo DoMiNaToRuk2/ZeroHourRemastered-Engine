@@ -864,6 +864,11 @@ cbuffer FFNormalMapConstants : register(b11)
 	float4 g_nmParams;	// x: strength (scales the tangent-space slope), y: the derived source's height scale, z: +1 or -1 (green flip)
 	uint4 g_nmMode;	// x: source (0 flat, 1 derived, 2 bumps), y: debug view (0 off, 1 normals, 2 coverage), z: the draw's linked
 	               	// normal map at t24 (0 none, 1 X, Y in red, green; 2 DXT5nm: X in alpha, Y in green)
+	// F7 chunk 3 (the terrain twins, legacy.hlsl): the terrain lights in view space (towards the light), their diffuse colours,
+	// x: the number of lights, y: the height in world units of one unit of luminance (derived scale x world units per atlas texel)
+	float4 g_nmTerrainDir[3];
+	float4 g_nmTerrainDiffuse[3];
+	float4 g_nmTerrainParams;
 };
 
 Texture2D<float4> g_nmTex : register(t24);

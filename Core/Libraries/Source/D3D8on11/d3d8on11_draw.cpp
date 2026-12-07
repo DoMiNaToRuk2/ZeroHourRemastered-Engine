@@ -1674,7 +1674,20 @@ bool NativeDevice8::PrepareDraw(D3DPRIMITIVETYPE type, UINT primitiveCount)
 	// F7 chunk 2: a lit, textured, opaque mesh draw of an armed OPAQUE pass gets the normal-mapped twin (vs_main_nm, ps_main_nm*).
 	// Off, this is the only test.
 	bool nmDraw = false;
-	if (m_nmArmed)
+	ID3D11PixelShader* nmTerrainPS = nullptr;	// F7 chunk 3: the base terrain's twin in an armed TERRAIN pass
+	if (m_nmArmed && m_nmTerrainPass)
+	{
+		bool wrap = false;
+		for (UINT s = 0; s < 8 && !wrap; ++s)
+			wrap = StageWrapMask(s) != 0;
+		nmTerrainPS = wrap ? nullptr : NmTerrainShader(type, fvf, legacyVS, legacyPS);
+		if (nmTerrainPS)
+		{
+			vs = m_nmVS;
+			m_nmTerrainPrimitives += primitiveCount;
+		}
+	}
+	else if (m_nmArmed)
 	{
 		bool wrap = false;
 		for (UINT s = 0; s < 8 && !wrap; ++s)
@@ -1772,6 +1785,12 @@ bool NativeDevice8::PrepareDraw(D3DPRIMITIVETYPE type, UINT primitiveCount)
 	{
 		// F7 chunk 2: the same cascade with the per-pixel lighting delta (b10 the vertex constants, b11, t24)
 		ps = m_psStages <= 1 ? m_nmPS1 : (m_psStages == 2 ? m_nmPS2 : m_nmPS);
+		NmBind();
+	}
+	if (nmTerrainPS)
+	{
+		// F7 chunk 3: the terrain port with the per-pixel lighting delta for the terrain lights (b11)
+		ps = nmTerrainPS;
 		NmBind();
 	}
 	if (!m_bound.valid || m_bound.ps != ps)
