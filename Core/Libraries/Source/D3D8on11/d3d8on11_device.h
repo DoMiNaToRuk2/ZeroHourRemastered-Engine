@@ -1338,7 +1338,7 @@ private:
 	// F9 chunk 3g: moving decals and skins without history into the reactive mask
 	ID3D11PixelShader* m_taaReactiveFullPS = nullptr;	///< weight 1 (a skin without a previous frame)
 	std::unordered_map<unsigned long long, unsigned long long> m_taaDecalHash[2];	///< [0] this frame, [1] the previous: decal key -> its vertices' hash
-	std::unordered_map<const void*, UINT> m_taaDecalOrdinal;	///< this frame's draws per texture (the key's second half)
+	std::unordered_map<unsigned long long, UINT> m_taaDecalOrdinal;	///< this frame's draws per texture and position cell (the key's second half)
 	unsigned long long m_taaDecalFrame = 0;	///< m_taaFrames when m_taaDecalHash[0] was started
 	unsigned long long m_taaDecalChecks = 0, m_taaDecalReactive = 0, m_taaSkinReactive = 0;	///< summary
 	unsigned long long m_taaSceneReactive = 0, m_taaSceneRuns = 0;	///< summary (chunk 4, point scene): effect draws marked reactive, TAA passes at WorldSceneDone

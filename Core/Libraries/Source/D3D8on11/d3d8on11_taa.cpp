@@ -1432,11 +1432,21 @@ void NativeDevice8::TaaDecalAfterDraw(D3DPRIMITIVETYPE type, bool indexed, UINT 
 		for (size_t i = 0; i < n; ++i)
 			h = (h ^ b[i]) * 1099511628211ull;
 	};
+	double centre[3] = {};	// the vertices' mean position (D3D8 puts the position first): part of the key
+	const bool hasPosition = stride >= 12 && (m_vertexShader & D3DFVF_POSITION_MASK) != 0;
 	auto vertex = [&](long long v) -> bool
 	{
 		if (v < 0 || (size_t)(v + 1) * stride > vd.size())
 			return false;
-		mix(vd.data() + (size_t)v * stride, stride);
+		const unsigned char* at = vd.data() + (size_t)v * stride;
+		mix(at, stride);
+		if (hasPosition)
+		{
+			float xyz[3];
+			memcpy(xyz, at, sizeof(xyz));
+			for (int k = 0; k < 3; ++k)
+				centre[k] += (double)xyz[k];
+		}
 		return true;
 	};
 	if (indexed)
@@ -1467,9 +1477,17 @@ void NativeDevice8::TaaDecalAfterDraw(D3DPRIMITIVETYPE type, bool indexed, UINT 
 	mix(&Transform(D3DTS_WORLD), sizeof(D3DMATRIX));
 	mix(&Transform(D3DTS_TEXTURE0), sizeof(D3DMATRIX));
 	++m_taaDecalChecks;
+	// The key: the stage-0 texture, the vertices' mean position (in 8-unit cells; review pass 11: so one decal appearing or going
+	// does not shift every later decal of the same texture) and the order among this frame's draws with both. A decal that moves
+	// gets a new key (no previous hash: marked, as before).
 	const void* const texture = m_textures[0];
-	const UINT ordinal = m_taaDecalOrdinal[texture]++;
-	const unsigned long long key = ((unsigned long long)(uintptr_t)texture * 0x9E3779B97F4A7C15ull) ^ ((unsigned long long)ordinal * 0xC2B2AE3D27D4EB4Full);
+	unsigned long long cell = 0;
+	if (hasPosition && count)
+		for (int k = 0; k < 3; ++k)
+			cell = cell * 0x100000001B3ull + (unsigned long long)(long long)floor(centre[k] / (double)count / 8.0);
+	const unsigned long long place = ((unsigned long long)(uintptr_t)texture * 0x9E3779B97F4A7C15ull) ^ (cell * 0xD6E8FEB86659FD93ull);
+	const UINT ordinal = m_taaDecalOrdinal[place]++;
+	const unsigned long long key = place ^ ((unsigned long long)ordinal * 0xC2B2AE3D27D4EB4Full);
 	m_taaDecalHash[0][key] = h;
 	if (!m_taaHistoryValid)
 		return;
