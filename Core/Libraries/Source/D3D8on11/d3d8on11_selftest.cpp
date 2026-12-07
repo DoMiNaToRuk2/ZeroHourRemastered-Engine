@@ -5332,8 +5332,14 @@ void SelfTest::TestTaa(IRemasterD3D11Ext* ext)
 			int trail = 0;
 			for (int k = 2; k <= 6; ++k)
 			{
-				const int dark = (int)((moving[(size_t)y * w + (UINT)(ps + 1.5f) + (UINT)(k - 2)] >> 16) & 0xFF);
-				const int bright = (int)((moving[(size_t)y * w + (UINT)(ps - 1.5f) - (UINT)(k - 1)] >> 16) & 0xFF);
+				const int xd = (int)(ps + 1.5f) + (k - 2), xb = (int)(ps - 1.5f) - (k - 1);
+				if (xd < 0 || xd >= (int)w || xb < 0 || xb >= (int)w)
+				{
+					trail += 2;	// outside the image: counted as a trail, so a bad edge fails
+					continue;
+				}
+				const int dark = (int)((moving[(size_t)y * w + (UINT)xd] >> 16) & 0xFF);
+				const int bright = (int)((moving[(size_t)y * w + (UINT)xb] >> 16) & 0xFF);
 				trail += abs(dark - 0x20) > 8 ? 1 : 0;
 				trail += abs(bright - 0xE0) > 8 ? 1 : 0;
 			}

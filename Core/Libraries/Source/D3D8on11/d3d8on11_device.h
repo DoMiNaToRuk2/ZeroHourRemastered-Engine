@@ -1222,6 +1222,7 @@ private:
 	bool m_taaHistoryValid = false;	///< the history and previous depth belong to the previous frame
 	bool m_taaFailed = false;	///< an object could not be created (logged once); retried after the next Reset
 	bool m_taaStill = false;	///< SetTaaFrame's STILL flag for this frame
+	bool m_taaWasStill = false;	///< the previous armed frame was STILL (the reference aid resets at the start of a still run)
 	float m_taaJitter[2] = {};	///< this frame's jitter in pixels
 	UINT m_taaIndex = 0;	///< frames since the last history reset (the jitter sequence's position)
 	UINT m_taaCur = 0;	///< which of the two history / depth textures this frame writes

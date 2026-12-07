@@ -292,9 +292,15 @@ BOOL NativeDevice8::SetTaaFrame(UINT flags)
 		snprintf(key, sizeof(key), "taa.frame.refused.%s", why);
 		LogOnce(key, "TAA: SetTaaFrame refused at present %llu: %s; that frame is classic and the history starts again (counted)", m_presents, why);
 		TaaReset(nullptr);
+		m_taaWasStill = false;
 		return FALSE;
 	}
-	if (flags & REMASTER_TAA_FRAME_CUT)
+	// The reference aid averages the still run from its first frame: the first still frame after moving ones starts the history
+	// again (else the moving history seeds the average and the jitter continues mid-cycle)
+	const bool stillFlag = (flags & REMASTER_TAA_FRAME_STILL) != 0;
+	const bool referenceStart = m_taaSettings.reference && stillFlag && !m_taaWasStill;
+	m_taaWasStill = stillFlag;
+	if ((flags & REMASTER_TAA_FRAME_CUT) || referenceStart)
 	{
 		++m_taaCuts;
 		TaaReset(nullptr);
@@ -969,8 +975,8 @@ void NativeDevice8::TaaObjectAfterDraw(D3DPRIMITIVETYPE type, bool indexed, UINT
 		}
 		return;	// no previous frame: the camera's reprojection
 	}
-	else if (memcmp(&e.world[1], &world, sizeof(world)) == 0)
-		return;	// static: the camera's reprojection is exact
+	else if (!skin && memcmp(&e.world[1], &world, sizeof(world)) == 0)
+		return;	// static: the camera's reprojection is exact (a skin's world is identity every frame; its vertices move)
 	// The draws that can be matched: projected fixed-function triangles that write the scene's depth
 	const DWORD* rs = m_renderStates;
 	const DWORD zfunc = rs[D3DRS_ZFUNC];
