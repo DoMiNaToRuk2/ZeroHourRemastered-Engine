@@ -1352,9 +1352,17 @@ HRESULT NativeDevice8::CreateScaledWorld(UINT width, UINT height, DXGI_FORMAT fo
 	{
 		D3D11_TEXTURE2D_DESC dd = td;
 		dd.Format = DXGI_FORMAT_R24G8_TYPELESS;
-		dd.BindFlags = D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE;	// rscale: the shadow map and soft particles read it
+		// rscale: the shadow map and soft particles read it (a shader-resource view); where the device cannot make a readable
+		// depth buffer (a multisampled one below feature level 10.1) the scaled world is made without it, and both refuse it
+		dd.BindFlags = D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE;
 		what = "scaled world's depth buffer";
 		hr = m_device->CreateTexture2D(&dd, nullptr, &m_worldDepth);
+		const bool readable = SUCCEEDED(hr);
+		if (!readable)
+		{
+			dd.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+			hr = m_device->CreateTexture2D(&dd, nullptr, &m_worldDepth);
+		}
 		if (SUCCEEDED(hr))
 		{
 			D3D11_DEPTH_STENCIL_VIEW_DESC dsv = {};
@@ -1372,8 +1380,12 @@ HRESULT NativeDevice8::CreateScaledWorld(UINT width, UINT height, DXGI_FORMAT fo
 				dsrv.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
 				dsrv.Texture2D.MipLevels = 1;
 			}
-			if (SUCCEEDED(hr))
-				hr = m_device->CreateShaderResourceView(m_worldDepth, &dsrv, &m_worldDepthSRV);
+			if (SUCCEEDED(hr) && (!readable || FAILED(m_device->CreateShaderResourceView(m_worldDepth, &dsrv, &m_worldDepthSRV))))
+			{
+				SafeRelease(m_worldDepthSRV);
+				LogOnce("world.depth.srv", "the scaled world's depth buffer cannot be read by shaders on this device; the shadow map and soft particles "
+					"stay classic at a render scale");
+			}
 		}
 	}
 	if (FAILED(hr))

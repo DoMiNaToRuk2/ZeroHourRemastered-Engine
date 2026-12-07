@@ -304,10 +304,10 @@ private:
 	// W4: render scale (d3d8on11_world.cpp)
 	/// A separate world target is wanted: the settings ask for one (LDR, HDR) or for a render scale
 	/// rscale: the depth buffer of the world's scene when it is the bound depth target: the automatic one, or inside the scaled
-	/// world (W4) the scaled world's own; nullptr for any other target (a render target texture, a substitute depth buffer)
+	/// world (W4) the scaled world's own (when shaders can read it); nullptr for any other target (a render target texture, a substitute depth buffer)
 	ID3D11Texture2D* BoundSceneDepth() const
 	{
-		ID3D11Texture2D* depth = m_targetScaled ? m_worldDepth : m_sceneDepth;
+		ID3D11Texture2D* depth = m_targetScaled ? (m_worldDepthSRV ? m_worldDepth : nullptr) : m_sceneDepth;	// a scaled world without its view: none
 		return depth && m_targetDepthResource == (ID3D11Resource*)depth ? depth : nullptr;
 	}
 	bool WorldTargetWanted() const { return m_worldSettings.target != REMASTER_WORLD_TARGET_BACKBUFFER || m_worldSettings.renderScale > 1.0f; }

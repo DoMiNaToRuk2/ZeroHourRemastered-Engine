@@ -4692,7 +4692,8 @@ void SelfTest::TestSoftParticles(IRemasterD3D11Ext* ext)
 			m_report.Fail("ext.soft.size", buf);
 	}
 	// rscale: inside the scaled world (render scale 1.5 and 2) the additive particle is softened as at scale 1, with the
-	// constant length and with the size-aware one (whose world units per pixel follow the scaled world's pixels): +-2
+	// constant length and with the size-aware one (whose world units per pixel follow the scaled world's pixels), each against
+	// its own scale-1 picture: +-2
 	if (ok)
 	{
 		const RemasterWorldSettings worldOff = { sizeof(RemasterWorldSettings), REMASTER_WORLD_TARGET_BACKBUFFER, REMASTER_TONEMAP_NEUTRAL, 1.0f,
@@ -4701,11 +4702,12 @@ void SelfTest::TestSoftParticles(IRemasterD3D11Ext* ext)
 		sized.constDistance = 0.0f;
 		sized.fade = 0.05f;
 		sized.maxDistance = 200.0f;
-		SoftSceneOptions base;
-		base.arm = true;
-		int r1[6] = {};
-		ok = ext->SetSoftParticleSettings(&on) && DrawSoftScene(m_dev, ext, base, probes, 6, r1, nullptr, error);
-		bool pass = ok && base.armed;
+		SoftSceneOptions base, baseSized;
+		base.arm = baseSized.arm = true;
+		int r1[6] = {}, r1s[6] = {};
+		ok = ext->SetSoftParticleSettings(&on) && DrawSoftScene(m_dev, ext, base, probes, 6, r1, nullptr, error) && ext->SetSoftParticleSettings(&sized)
+			&& DrawSoftScene(m_dev, ext, baseSized, probes, 6, r1s, nullptr, error);
+		bool pass = ok && base.armed && baseSized.armed;
 		std::string detail;
 		const float scales[2] = { 1.5f, 2.0f };
 		for (int k = 0; ok && k < 2; ++k)
@@ -4721,14 +4723,14 @@ void SelfTest::TestSoftParticles(IRemasterD3D11Ext* ext)
 			ext->SetWorldSettings(&worldOff);
 			pass = pass && ok && a.armed && b.armed;
 			for (int i = 0; i < 6 && ok; ++i)
-				pass = pass && abs(rc[i] - r1[i]) <= 2 && abs(rs[i] - r1[i]) <= 2;
+				pass = pass && abs(rc[i] - r1[i]) <= 2 && abs(rs[i] - r1s[i]) <= 2;
 			char part[192];
 			snprintf(part, sizeof(part), "; scale %.1f: constant %d %d %d %d %d, size-aware %d %d %d %d %d", scales[k], rc[0], rc[1], rc[2], rc[3], rc[4], rs[0], rs[1],
 				rs[2], rs[3], rs[4]);
 			detail += part;
 		}
-		snprintf(buf, sizeof(buf), "%s (scale 1: %d %d %d %d %d; classic %d %d%s)", pass ? "pass" : "FAIL", r1[0], r1[1], r1[2], r1[3], r1[4], classicRed[0][3],
-			classicRed[0][4], detail.c_str());
+		snprintf(buf, sizeof(buf), "%s (scale 1: constant %d %d %d %d %d, size-aware %d %d %d %d %d; classic %d %d%s)", pass ? "pass" : "FAIL", r1[0], r1[1], r1[2],
+			r1[3], r1[4], r1s[0], r1s[1], r1s[2], r1s[3], r1s[4], classicRed[0][3], classicRed[0][4], detail.c_str());
 		if (pass)
 			m_report.Line("ext.soft.scaled", buf);
 		else

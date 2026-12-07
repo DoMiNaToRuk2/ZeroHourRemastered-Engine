@@ -409,7 +409,7 @@ bool NativeDevice8::SoftEnsureObjects()
 		if (SUCCEEDED(hr))
 			hr = m_device->CreateShaderResourceView(m_softDepth, nullptr, &m_softDepthSRV);
 	}
-	if (FAILED(hr) || !m_softSceneSRV || (m_targetScaled && !m_worldDepthSRV))
+	if (FAILED(hr) || !m_softSceneSRV)
 	{
 		Log("D3D8on11: soft particles: the %s could not be created (hr 0x%08lX%s); nothing is softened until the next Reset", what ? what : "depth view",
 			(unsigned long)hr, m_sceneDepth ? "" : ", no automatic depth buffer");
