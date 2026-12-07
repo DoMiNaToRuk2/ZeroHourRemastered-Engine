@@ -1604,6 +1604,7 @@ static void W3DRemaster_ApplySoftParticles()
 // their own texture (its luminance as a height field: nothing is loaded). Testing aids: -remasterNormalMapTest flat|bumps|derived,
 // -remasterNormalMapScale, -remasterNormalMapFlipY. The shell map behind the menus stays classic. Needs the extension version 18.
 static bool s_nmOn = false;	///< the renderer accepted the normal map settings
+extern void (*W3DAssetManager_RecolorHook)(IDirect3DBaseTexture8* recolored, const char* sourceName);	// W3DAssetManager.cpp
 static AsciiString s_nmDir;	///< -remasterNormalMapDir: the folder of <texture>_nrm.dds files (empty = none linked)
 static std::map<std::string, bool> s_nmExists;	///< texture base name -> its _nrm.dds exists in s_nmDir (looked up once)
 static unsigned s_nmLinked = 0, s_nmLoadFailed = 0;
@@ -1711,6 +1712,7 @@ static void W3DRemaster_LinkNormalMap(IDirect3DBaseTexture8* texture, const char
 static void W3DRemaster_ApplyNormalMaps()
 {
 	s_nmOn = false;
+	W3DAssetManager_RecolorHook = nullptr;
 	bool enabled = TheGlobalData->m_remasterNormalMaps == 1;
 	const char* source = "RemasterNormalMaps";
 	const AsciiString& name = TheGlobalData->m_remasterNormalMapsSwitch;
@@ -1777,6 +1779,7 @@ static void W3DRemaster_ApplyNormalMaps()
 	{
 		// The loader's hook links them (set here as well when the CPU copies are kept: it then only links)
 		DX8Wrapper_TextureLoadedHook = W3DRemaster_TextureLoaded;
+		W3DAssetManager_RecolorHook = W3DRemaster_LinkNormalMap;	// house-colour copies get their source texture's normal map
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: normal maps: <texture>_nrm.dds files are linked from '%s' (testing aid; textures without one use the %s source)",
 			s_nmDir.str(), settings.source == REMASTER_NM_SOURCE_DERIVED ? "derived" : "test");
 	}
@@ -1971,6 +1974,7 @@ static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
 		s_shadowBatchMode = 0;
 		s_softOn = false;	// F6
 		s_nmOn = false;	// F7 chunk 2
+		W3DAssetManager_RecolorHook = nullptr;
 		s_softClassSent = 0;
 		DX8Wrapper_SoftParticleClassHook = nullptr;
 		DX8Wrapper_SoftParticleClass = 0;

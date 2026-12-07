@@ -69,6 +69,10 @@
 #include "Common/GlobalData.h"
 #include "Common/GameCommon.h"
 
+// 0 Hour Remastered (F7 normal maps): called with each house-colour copy a recolour makes and the name of its source texture,
+// so the copy gets the source's normal map. Null (the default) unless normal maps are on with a normal-map folder; client only.
+void (*W3DAssetManager_RecolorHook)(IDirect3DBaseTexture8* recolored, const char* sourceName) = nullptr;
+
 
 //---------------------------------------------------------------------
 // Constants
@@ -691,6 +695,8 @@ TextureClass * W3DAssetManager::Recolor_Texture_One_Time(TextureClass *texture, 
 
 	TextureHash.Insert(newtex->Get_Texture_Name(), newtex);
 	newtex->Add_Ref();
+	if (W3DAssetManager_RecolorHook != nullptr)
+		W3DAssetManager_RecolorHook(newtex->Peek_D3D_Base_Texture(), name);	// 0 Hour Remastered (F7)
 
 	REF_PTR_RELEASE(oldsurf);
 	REF_PTR_RELEASE(newsurf);
@@ -1563,6 +1569,8 @@ TextureClass * W3DAssetManager::Recolor_Texture_One_Time(TextureClass *texture, 
 
 	TextureHash.Insert(newtex->Get_Texture_Name(), newtex);
 	newtex->Add_Ref();
+	if (W3DAssetManager_RecolorHook != nullptr)
+		W3DAssetManager_RecolorHook(newtex->Peek_D3D_Base_Texture(), name);	// 0 Hour Remastered (F7)
 
 	REF_PTR_RELEASE(oldsurf);
 	REF_PTR_RELEASE(newsurf);
