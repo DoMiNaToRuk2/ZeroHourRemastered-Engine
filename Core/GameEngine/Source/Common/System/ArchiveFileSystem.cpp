@@ -271,7 +271,11 @@ static Bool isRemasterHDTexturePath(const AsciiString& lowerPath)
 
 static Bool isRemasterHDTerrainPath(const AsciiString& lowerPath)
 {
-	return strncmp(lowerPath.str(), "art\\terrain\\", 12) == 0 || strncmp(lowerPath.str(), "art/terrain/", 12) == 0;
+	if (strncmp(lowerPath.str(), "art\\terrain\\", 12) != 0 && strncmp(lowerPath.str(), "art/terrain/", 12) != 0)
+		return FALSE;
+	// HD trees (docs\HD_TEXTURES.md section 11): the tree/shrub TGAs in the same folder (pt*.tga, W3DTreeBuffer's atlas)
+	// are not terrain classes, so they do not switch the terrain atlas to 2x on their own.
+	return strncmp(lowerPath.str() + 12, "pt", 2) != 0;
 }
 
 // 0 Hour Remastered (Phase 6, docs\HD_TEXTURES.md section 6): the manifest an HD archive carries at its root

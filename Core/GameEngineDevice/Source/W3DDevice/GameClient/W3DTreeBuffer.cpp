@@ -439,7 +439,11 @@ public:
 void W3DTreeBuffer::updateTexture()
 {
 
-	const Int MAX_TEX_WIDTH = 2048;
+	// 0 Hour Remastered (Phase 6, HD trees; docs/HD_TEXTURES.md section 11): was 2048. HD tree TGAs (2x / 4x the classic
+	// size) are read as more 64-pixel tiles; the UVs cover each class's whole tile block (m_tileWidth tiles), so a bigger
+	// file maps the same. The atlas is still the smallest power of two that holds the tiles: classic trees (at most
+	// MAX_TILES 512 before, so at most 2048 wide) get the same atlas as before.
+	const Int MAX_TEX_WIDTH = 8192;
 
 	Int i, j;
 	Int maxHeight = 0;
@@ -1043,6 +1047,11 @@ W3DTreeBuffer::W3DTreeBuffer()
 		m_curNumTreeIndices[i] = 0;
 	}
 	m_treeTexture = nullptr;
+	// 0 Hour Remastered (HD trees): the tile list starts empty (updateTexture releases m_sourceTiles[0 .. m_numTiles))
+	m_numTiles = 0;
+	for (i = 0; i < MAX_TILES; i++) {
+		m_sourceTiles[i] = nullptr;
+	}
 	m_dwTreeVertexShader = 0;
 	m_dwTreePixelShader = 0;
 	clearAllTrees();

@@ -218,8 +218,11 @@ private:
 	enum { MAX_TREE_VERTEX=30000,
 					MAX_TREE_INDEX=60000,
 					MAX_TREES=4000};
+	// 0 Hour Remastered (Phase 6, HD trees; docs/HD_TEXTURES.md section 11): MAX_TILES was 512. An HD tree TGA (2x / 4x)
+	// is read as 4x / 16x as many 64-pixel tiles, so the tile list and the atlas (MAX_TEX_WIDTH in updateTexture) are
+	// bigger. Classic files never reach the old limits, so they build the same atlas as before.
 	enum {MAX_TYPES = 64,
-				MAX_TILES = 512,
+				MAX_TILES = 4096,
 				NUM_SWAY_ENTRIES = 100,
 				MAX_SWAY_TYPES = 10,
 				MAX_BUFFERS = 1,
