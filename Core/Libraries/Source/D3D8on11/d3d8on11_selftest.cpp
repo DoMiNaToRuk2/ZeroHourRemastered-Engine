@@ -4680,6 +4680,7 @@ struct TaaSceneOptions
 	bool object = false;	///< chunk 3: a two-tone quad at view depth 900 in OPAQUE, moved by its world matrix
 	float objectX = 0.0f;	///< its world translation (x)
 	bool objectId = true;	///< it is named with SetTaaObject (false: it moves with the camera only)
+	bool skin = false;	///< chunk 3b: drawn as a skin (world-space vertices moved by objectX, identity world, indexed from base vertex 4)
 	BOOL armed = FALSE;	///< out
 };
 
@@ -4781,17 +4782,58 @@ static bool DrawTaaScene(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, TaaScene
 				{ 200.0f, -200.0f, 100.0f, 0xFF808080 }, { 200.0f, 200.0f, 100.0f, 0xFF808080 }, { 0.0f, 200.0f, 100.0f, 0xFF808080 } };
 			D3DMATRIX world = identity;
 			world._41 = o.objectX;
-			dev->SetTransform(D3DTS_WORLD, &world);
+			dev->SetTransform(D3DTS_WORLD, o.skin ? &identity : &world);
 			dev->SetVertexShader(D3DFVF_XYZ | D3DFVF_DIFFUSE);
 			RemasterTaaObject id = {};
 			id.size = sizeof(id);
-			id.kind = REMASTER_TAA_OBJECT_RIGID;
-			id.id = 0x7A410001ull;
+			id.kind = o.skin ? REMASTER_TAA_OBJECT_SKIN : REMASTER_TAA_OBJECT_RIGID;
+			id.id = o.skin ? 0x7A410011ull : 0x7A410001ull;
 			id.model = 0x7A410002ull;
 			id.vertexCount = 12;
+			id.baseVertex = o.skin ? 4u : 0u;
 			if (o.objectId)
 				ext->SetTaaObject(&id);
-			hr = dev->DrawPrimitiveUP(D3DPT_TRIANGLELIST, 4, obj, sizeof(V));
+			if (!o.skin)
+				hr = dev->DrawPrimitiveUP(D3DPT_TRIANGLELIST, 4, obj, sizeof(V));
+			else
+			{
+				// A skin: 4 other vertices, then the object's 12 in world space (moved by objectX), drawn from base vertex 4
+				IDirect3DVertexBuffer8* vb = nullptr;
+				IDirect3DIndexBuffer8* ib = nullptr;
+				hr = dev->CreateVertexBuffer(16 * sizeof(V), D3DUSAGE_WRITEONLY | D3DUSAGE_DYNAMIC, D3DFVF_XYZ | D3DFVF_DIFFUSE, D3DPOOL_DEFAULT, &vb);
+				if (SUCCEEDED(hr))
+					hr = dev->CreateIndexBuffer(12 * sizeof(WORD), D3DUSAGE_WRITEONLY, D3DFMT_INDEX16, D3DPOOL_MANAGED, &ib);
+				BYTE* data = nullptr;
+				if (SUCCEEDED(hr) && SUCCEEDED(hr = vb->Lock(0, 0, &data, D3DLOCK_DISCARD)))
+				{
+					V* v = reinterpret_cast<V*>(data);
+					for (int i = 0; i < 4; ++i)
+						v[i] = { 5000.0f, 5000.0f, 0.0f, 0xFF0000FF };
+					for (int i = 0; i < 12; ++i)
+					{
+						v[4 + i] = obj[i];
+						v[4 + i].x += o.objectX;
+					}
+					vb->Unlock();
+				}
+				if (SUCCEEDED(hr) && SUCCEEDED(hr = ib->Lock(0, 0, &data, 0)))
+				{
+					WORD* idx = reinterpret_cast<WORD*>(data);
+					for (WORD i = 0; i < 12; ++i)
+						idx[i] = i;
+					ib->Unlock();
+				}
+				if (SUCCEEDED(hr))
+				{
+					dev->SetStreamSource(0, vb, sizeof(V));
+					dev->SetIndices(ib, 4);
+					hr = dev->DrawIndexedPrimitive(D3DPT_TRIANGLELIST, 0, 12, 0, 4);
+					dev->SetStreamSource(0, nullptr, 0);
+					dev->SetIndices(nullptr, 0);
+				}
+				SafeRelease(ib);
+				SafeRelease(vb);
+			}
 			ext->SetTaaObject(nullptr);
 			dev->SetTransform(D3DTS_WORLD, &identity);
 		}
@@ -4993,8 +5035,8 @@ void SelfTest::TestTaa(IRemasterD3D11Ext* ext)
 		noClip.clip = REMASTER_TAA_CLIP_OFF;
 		ok = ext->SetTaaSettings(&noClip) ? true : (error = "SetTaaSettings refused the clip off", false);
 		const float shift = 8.0f / (float)w * 2.0f * 900.0f;	// 8 pixels at view depth 900
-		int named[3] = {}, unnamed[3] = {};
-		for (int run = 0; ok && run < 2; ++run)
+		int named[3] = {}, unnamed[3] = {}, skinned[3] = {};
+		for (int run = 0; ok && run < 3; ++run)
 		{
 			std::vector<DWORD> img;
 			for (int f = 0; ok && f < 13; ++f)
@@ -5002,7 +5044,8 @@ void SelfTest::TestTaa(IRemasterD3D11Ext* ext)
 				TaaSceneOptions o = base;
 				o.cut = f == 0;
 				o.object = true;
-				o.objectId = run == 0;
+				o.objectId = run != 1;
+				o.skin = run == 2;	// chunk 3b: the same motion from a skin's vertices (ext.taa.skin)
 				o.objectX = f < 12 ? 0.0f : shift;
 				ok = DrawTaaScene(m_dev, ext, o, img, w, h, error);
 			}
@@ -5012,7 +5055,7 @@ void SelfTest::TestTaa(IRemasterD3D11Ext* ext)
 			const UINT boundary = w / 2 + 8;	// the new boundary between the halves
 			const UINT leftEdge = (UINT)((-200.0f / 900.0f + 1.0f) * 0.5f * (float)w);	// the old left edge
 			auto red = [&](UINT px) { return (int)((img[(size_t)y * w + px] >> 16) & 0xFF); };
-			int* r = run == 0 ? named : unnamed;
+			int* r = run == 0 ? named : (run == 1 ? unnamed : skinned);
 			r[0] = red(boundary - 4);	// was grey, now bright
 			r[1] = red(leftEdge + 4);	// the trailing strip: ground again
 			r[2] = red(boundary + 4);	// grey before and after
@@ -5026,6 +5069,13 @@ void SelfTest::TestTaa(IRemasterD3D11Ext* ext)
 				m_report.Line("ext.taa.object", buf);
 			else
 				m_report.Fail("ext.taa.object", buf);
+			const bool skinPass = skinned[0] >= 0xE0 - 12 && skinned[1] <= 0x20 + 8 && abs(skinned[2] - 0x80) <= 8;
+			snprintf(buf, sizeof(buf), "%s (a skin drawn from base vertex 4, its vertices moved 8 px: left of the new boundary %d (bright 224), trailing strip %d "
+				"(ground 32), right %d (grey 128))", skinPass ? "pass" : "FAIL", skinned[0], skinned[1], skinned[2]);
+			if (skinPass)
+				m_report.Line("ext.taa.skin", buf);
+			else
+				m_report.Fail("ext.taa.skin", buf);
 		}
 	}
 	ext->SetTaaSettings(&offSettings);

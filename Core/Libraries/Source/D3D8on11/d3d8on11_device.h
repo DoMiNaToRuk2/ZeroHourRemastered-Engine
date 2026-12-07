@@ -1262,6 +1262,9 @@ private:
 		UINT vertexCount = 0;
 		D3DMATRIX world[2] = {};	///< [0] this frame's (the first draw's), [1] the previous frame's
 		unsigned long long frame[2] = {};	///< the armed frame (m_taaFrames) each was seen in; 0 = never
+		UINT arenaFloat[2] = { ~0u, ~0u };	///< a skin's copy in that frame's arena (first float; ~0 = none)
+		UINT strideFloats[2] = {};	///< its vertex size in floats
+		UINT skinBase[2] = {};	///< its first vertex in the shared buffer
 	};
 	std::map<unsigned long long, TaaObjectEntry> m_taaObjects;	///< by RemasterTaaObject.id; aged out after 2 frames
 	RemasterTaaObject m_taaObject = {};	///< SetTaaObject: the mesh whose draws follow
@@ -1280,8 +1283,19 @@ private:
 	bool m_taaVelocityFailed = false;	///< creation failed (logged once): camera motion only until the next Reset
 	double m_taaPrevCamera[6] = {};	///< the previous frame's camera position and forward vector (the cut test)
 	unsigned long long m_taaObjectCalls = 0, m_taaRedraws = 0, m_taaRedrawSkipped = 0, m_taaSkinDraws = 0, m_taaAutoCuts = 0, m_taaObjectsPeak = 0;	///< summary
+	// F9 chunk 3b: the skin arena (each frame's copy of the skins' deformed vertices; ping-pong, 8 MB each)
+	ID3D11Buffer* m_taaArena[2] = {};
+	ID3D11ShaderResourceView* m_taaArenaSRV[2] = {};	///< R32_FLOAT
+	ID3D11VertexShader* m_taaVelocitySkinVS = nullptr;
+	UINT m_taaArenaUsed = 0;	///< floats used in this frame's arena
+	unsigned long long m_taaArenaFrame = 0;	///< the armed frame m_taaArenaUsed counts for
+	unsigned long long m_taaSkinRedraws = 0, m_taaArenaOverflows = 0, m_taaArenaPeak = 0;	///< summary
 	bool TaaEnsureVelocity();	///< false (logged once) when the velocity objects cannot be created
 	void TaaObjectAfterDraw(D3DPRIMITIVETYPE type, bool indexed, UINT count, UINT start, INT baseVertex);	///< the moving mesh's redraw into the velocity target
+	static const UINT kTaaArenaFloats = 2u * 1024u * 1024u;	///< 8 MB per frame
+	void TaaSkinCopy(TaaObjectEntry& e, bool indexed, INT baseVertex);	///< chunk 3b: a skin's vertices into this frame's arena
+	bool TaaEnsureArena();	///< false (logged once) when the arena cannot be created
+	void ReleaseTaaArena();
 };
 
 } // namespace d3d8on11

@@ -494,7 +494,7 @@ enum RemasterTaaObjectKind
 {
 	REMASTER_TAA_OBJECT_RIGID = 1,	///< a mesh drawn with its own world matrix (a hull, a turret, a barrel, a building)
 	REMASTER_TAA_OBJECT_FACING = 2,	///< a camera-facing mesh (ALIGNED / ORIENTED): its matrix turns with the camera
-	REMASTER_TAA_OBJECT_SKIN = 3,	///< a skin deformed on the CPU and drawn with an identity world matrix (no vector yet: camera motion)
+	REMASTER_TAA_OBJECT_SKIN = 3,	///< a skin deformed on the CPU and drawn (indexed, from the draw's base vertex) with an identity world matrix: its vertices are kept for the next frame
 	REMASTER_TAA_OBJECT_KIND_COUNT
 };
 

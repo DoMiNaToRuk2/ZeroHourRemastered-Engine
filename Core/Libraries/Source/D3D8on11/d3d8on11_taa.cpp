@@ -37,8 +37,8 @@
 // from frame to frame; an OPAQUE draw of a rigid or camera-facing mesh whose matrix changed is drawn again into the velocity
 // target (TaaObjectAfterDraw: depth EQUAL, so only the samples the draw won; its depth as a tag and its screen motion). The
 // closest-depth pass keeps the motion of the closest sample where the tag is still the final depth, and the blend follows it
-// instead of the camera's reprojection. Static meshes and the terrain cost nothing more. Skins (infantry) are not redrawn yet:
-// they move with the camera, their history clipped. A camera jump (more than 20 degrees, a large move, a zoom of the field of
+// instead of the camera's reprojection. Static meshes and the terrain cost nothing more. Skins (infantry, chunk 3b): each frame's
+// deformed vertices are copied on the GPU into an arena (TaaSkinCopy); the next frame's redraw reads its previous positions there. A camera jump (more than 20 degrees, a large move, a zoom of the field of
 // view) throws the history away even without the game's CUT flag.
 //
 // With the settings off (the default) SetTaaFrame refuses every frame, so the whole cost is one test in MarkPass and one in
@@ -54,6 +54,7 @@
 #include "taa_write_ps.h"
 #include "taa_velocity_vs.h"
 #include "taa_velocity_ps.h"
+#include "taa_velocity_skin_vs.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -180,6 +181,7 @@ struct VelocityConstants
 {
 	float prevWvp[16];
 	float motionScale[4];
+	INT skin[4];	///< vs_velocity_skin (chunk 3b)
 };
 
 const char* const s_taaClipNames[REMASTER_TAA_CLIP_COUNT] = { "variance", "off (testing aid)" };
@@ -735,6 +737,7 @@ void NativeDevice8::ReleaseTaa()
 	SafeRelease(m_taaVelocityPS);
 	SafeRelease(m_taaVelocityCB);
 	SafeRelease(m_taaVelocityDS);
+	ReleaseTaaArena();	// chunk 3b
 	m_taaVelocityFailed = false;
 	m_taaVelocityUsed = false;
 	m_taaObjectSet = false;
@@ -847,16 +850,14 @@ void NativeDevice8::TaaObjectAfterDraw(D3DPRIMITIVETYPE type, bool indexed, UINT
 	if (!m_taaJitterActive || top != (int)REMASTER_PASS_OPAQUE)
 		return;
 	const RemasterTaaObject& o = m_taaObject;
-	if (o.kind == (UINT)REMASTER_TAA_OBJECT_SKIN)
-	{
-		++m_taaSkinDraws;	// no vector for skins yet: camera motion, the history clipped
-		return;
-	}
-	// The mesh's world matrix this frame (its first draw's) and the previous frame's
+	const bool skin = o.kind == (UINT)REMASTER_TAA_OBJECT_SKIN;
+	if (skin)
+		++m_taaSkinDraws;
+	// The mesh's world matrix (or, for a skin, its copy in the arena) this frame (its first draw's) and the previous frame's
 	TaaObjectEntry& e = m_taaObjects[o.id];
 	if (e.model != o.model || e.vertexCount != o.vertexCount)
 	{
-		e = TaaObjectEntry();	// a new mesh, or a freed id reused by another: no previous matrix
+		e = TaaObjectEntry();	// a new mesh, or a freed id reused by another: no previous frame
 		e.model = o.model;
 		e.vertexCount = o.vertexCount;
 	}
@@ -865,11 +866,27 @@ void NativeDevice8::TaaObjectAfterDraw(D3DPRIMITIVETYPE type, bool indexed, UINT
 	{
 		e.world[1] = e.world[0];
 		e.frame[1] = e.frame[0];
+		e.arenaFloat[1] = e.arenaFloat[0];
+		e.strideFloats[1] = e.strideFloats[0];
+		e.skinBase[1] = e.skinBase[0];
 		e.world[0] = world;
 		e.frame[0] = m_taaFrames;
+		e.arenaFloat[0] = ~0u;
+		if (skin)
+			TaaSkinCopy(e, indexed, baseVertex);	// chunk 3b: this frame's deformed vertices, for the next frame
 	}
-	if (!m_taaHistoryValid || e.frame[1] + 1 != m_taaFrames || memcmp(&e.world[1], &world, sizeof(world)) == 0)
-		return;	// static (or no previous frame): the camera's reprojection is exact
+	if (!m_taaHistoryValid || e.frame[1] + 1 != m_taaFrames)
+		return;	// no previous frame: the camera's reprojection
+	if (skin)
+	{
+		if (!indexed || e.arenaFloat[1] == ~0u || e.strideFloats[1] != e.strideFloats[0] || e.strideFloats[1] == 0 || m_streamStrides[0] != e.strideFloats[1] * 4u)
+		{
+			++m_taaRedrawSkipped;
+			return;
+		}
+	}
+	else if (memcmp(&e.world[1], &world, sizeof(world)) == 0)
+		return;	// static: the camera's reprojection is exact
 	// The draws that can be matched: projected fixed-function triangles that write the scene's depth
 	const DWORD* rs = m_renderStates;
 	const DWORD zfunc = rs[D3DRS_ZFUNC];
@@ -883,7 +900,7 @@ void NativeDevice8::TaaObjectAfterDraw(D3DPRIMITIVETYPE type, bool indexed, UINT
 	if (!TaaEnsureVelocity())
 		return;
 	double w[16], pw[16];
-	ToDouble(e.world[1], w);
+	ToDouble(skin ? world : e.world[1], w);	// a skin's vertices are in world space (an identity world in both frames)
 	Mul(w, m_taaPrevViewProj, pw);
 	D3D11_MAPPED_SUBRESOURCE mapped;
 	if (FAILED(m_context->Map(m_taaVelocityCB, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
@@ -897,6 +914,10 @@ void NativeDevice8::TaaObjectAfterDraw(D3DPRIMITIVETYPE type, bool indexed, UINT
 	c->motionScale[0] = 0.5f * (float)(m_viewport.Width ? m_viewport.Width : 1);
 	c->motionScale[1] = -0.5f * (float)(m_viewport.Height ? m_viewport.Height : 1);
 	c->motionScale[2] = c->motionScale[3] = 0.0f;
+	c->skin[0] = skin ? (INT)e.arenaFloat[1] : 0;
+	c->skin[1] = skin ? (INT)e.strideFloats[1] : 0;
+	c->skin[2] = skin ? baseVertex - (INT)e.skinBase[0] : 0;	// SV_VertexID + this -> the vertex within the skin
+	c->skin[3] = skin ? (INT)e.vertexCount : 0;
 	m_context->Unmap(m_taaVelocityCB, 0);
 	if (!m_taaVelocityUsed)
 	{
@@ -908,8 +929,10 @@ void NativeDevice8::TaaObjectAfterDraw(D3DPRIMITIVETYPE type, bool indexed, UINT
 	m_context->OMSetRenderTargets(1, &m_taaVelocityRTV, m_targetDSV);
 	m_context->OMSetDepthStencilState(m_taaVelocityDS, 0);
 	m_context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFF);
-	m_context->VSSetShader(m_taaVelocityVS, nullptr, 0);
+	m_context->VSSetShader(skin ? m_taaVelocitySkinVS : m_taaVelocityVS, nullptr, 0);
 	m_context->VSSetConstantBuffers(4, 1, &m_taaVelocityCB);
+	if (skin)
+		m_context->VSSetShaderResources(9, 1, &m_taaArenaSRV[(m_taaFrames - 1) & 1]);
 	if (m_bound.gs)
 		m_context->GSSetShader(nullptr, nullptr, 0);
 	m_context->PSSetShader(m_taaVelocityPS, nullptr, 0);
@@ -918,6 +941,12 @@ void NativeDevice8::TaaObjectAfterDraw(D3DPRIMITIVETYPE type, bool indexed, UINT
 	else
 		m_context->Draw(count, start);
 	// The draw's own state back
+	if (skin)
+	{
+		ID3D11ShaderResourceView* const none = nullptr;
+		m_context->VSSetShaderResources(9, 1, &none);
+		++m_taaSkinRedraws;
+	}
 	m_context->OMSetRenderTargets(1, &m_targetRTV, m_targetDSV);
 	m_context->OMSetDepthStencilState(m_bound.depth, m_bound.stencilRef);
 	m_context->OMSetBlendState(m_bound.blend, nullptr, m_bound.sampleMask);
@@ -928,15 +957,102 @@ void NativeDevice8::TaaObjectAfterDraw(D3DPRIMITIVETYPE type, bool indexed, UINT
 	++m_taaRedraws;
 }
 
+// Chunk 3b: a skin's deformed vertices (whole vertices of the bound stream 0, from the draw's base vertex) are copied on the GPU
+// into this frame's arena; the next frame's redraw reads its previous positions there. Overflow (8 MB a frame) leaves the skin
+// to the camera's reprojection (counted).
+void NativeDevice8::TaaSkinCopy(TaaObjectEntry& e, bool indexed, INT baseVertex)
+{
+	VertexBuffer8* vb = static_cast<VertexBuffer8*>(m_streams[0]);
+	const UINT stride = m_streamStrides[0];
+	ID3D11Buffer* const source = vb ? vb->Gpu().Buffer() : nullptr;
+	if (!indexed || !source || stride == 0 || (stride & 3u) != 0 || e.vertexCount == 0 || !TaaEnsureVelocity() || !TaaEnsureArena())
+		return;
+	// The skin's vertices start at the draw's base vertex (the dynamic buffer's offset plus the mesh's, DX8Wrapper's index offset;
+	// its indices are the mesh's own, from 0)
+	if (baseVertex < 0)
+		return;
+	const UINT first = (UINT)baseVertex;
+	const size_t from = (size_t)first * stride, to = from + (size_t)e.vertexCount * stride;
+	if (to > vb->Gpu().Data().size())
+		return;
+	if (m_taaArenaFrame != m_taaFrames)
+	{
+		m_taaArenaFrame = m_taaFrames;
+		m_taaArenaUsed = 0;
+	}
+	const UINT floats = (UINT)((to - from) / 4);
+	if (m_taaArenaUsed + floats > kTaaArenaFloats)
+	{
+		++m_taaArenaOverflows;
+		LogOnce("taa.arena.full", "TAA: the skin arena (8 MB a frame) is full at present %llu; the skins past it move with the camera (counted)", m_presents);
+		return;
+	}
+	const D3D11_BOX box = { (UINT)from, 0, 0, (UINT)to, 1, 1 };
+	m_context->CopySubresourceRegion(m_taaArena[m_taaFrames & 1], 0, m_taaArenaUsed * 4u, 0, 0, source, 0, &box);
+	e.arenaFloat[0] = m_taaArenaUsed;
+	e.strideFloats[0] = stride / 4u;
+	e.skinBase[0] = first;
+	m_taaArenaUsed += floats;
+	if ((unsigned long long)m_taaArenaUsed * 4ull > m_taaArenaPeak)
+		m_taaArenaPeak = (unsigned long long)m_taaArenaUsed * 4ull;
+}
+
+bool NativeDevice8::TaaEnsureArena()
+{
+	if (m_taaArenaSRV[1])
+		return true;
+	HRESULT hr = m_device->CreateVertexShader(g_taa_velocity_skin_vs, sizeof(g_taa_velocity_skin_vs), nullptr, &m_taaVelocitySkinVS);
+	for (int i = 0; i < 2 && SUCCEEDED(hr); ++i)
+	{
+		D3D11_BUFFER_DESC bd = {};
+		bd.ByteWidth = kTaaArenaFloats * 4u;
+		bd.Usage = D3D11_USAGE_DEFAULT;
+		bd.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+		hr = m_device->CreateBuffer(&bd, nullptr, &m_taaArena[i]);
+		if (SUCCEEDED(hr))
+		{
+			D3D11_SHADER_RESOURCE_VIEW_DESC sd = {};
+			sd.Format = DXGI_FORMAT_R32_FLOAT;
+			sd.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
+			sd.Buffer.FirstElement = 0;
+			sd.Buffer.NumElements = kTaaArenaFloats;
+			hr = m_device->CreateShaderResourceView(m_taaArena[i], &sd, &m_taaArenaSRV[i]);
+		}
+	}
+	if (FAILED(hr))
+	{
+		LogOnce("taa.arena.create", "TAA: the skin arena could not be created (hr 0x%08lX); skins move with the camera only until the next Reset", (unsigned long)hr);
+		TraceNote("unsupported", "taa.arena.create", "arena");
+		ReleaseTaaArena();
+		m_taaVelocityFailed = true;
+		return false;
+	}
+	Log("D3D8on11: TAA: skin arena made: 2 x %.0f MB", (double)kTaaArenaFloats * 4.0 / (1024.0 * 1024.0));
+	return true;
+}
+
+void NativeDevice8::ReleaseTaaArena()
+{
+	for (int i = 0; i < 2; ++i)
+	{
+		SafeRelease(m_taaArenaSRV[i]);
+		SafeRelease(m_taaArena[i]);
+	}
+	SafeRelease(m_taaVelocitySkinVS);
+	m_taaArenaUsed = 0;
+	m_taaArenaFrame = 0;
+}
+
 void NativeDevice8::LogTaaSummary()
 {
 	if (!m_taaSettings.enabled && !m_taaFrames && !m_taaRefused)
 		return;
 	char buf[768];
 	snprintf(buf, sizeof(buf), "%llu armed frames (%llu refused), %llu TAA passes, %llu skipped, %llu history resets, %llu cuts from the game, %llu camera jumps, "
-		"%llu still frames, %llu jittered draws; %llu mesh calls, %llu moving draws redrawn, %llu not (state), %llu skin draws (camera motion), mesh table peak %llu",
+		"%llu still frames, %llu jittered draws; %llu mesh calls, %llu moving draws redrawn (%llu of them skins), %llu not (state or no copy), %llu skin draws, "
+		"skin arena peak %.2f MB (%llu overflows), mesh table peak %llu",
 		m_taaFrames, m_taaRefused, m_taaRuns, m_taaSkipped, m_taaResets, m_taaCuts, m_taaAutoCuts, m_taaStillFrames, m_taaJitteredDraws, m_taaObjectCalls, m_taaRedraws,
-		m_taaRedrawSkipped, m_taaSkinDraws, m_taaObjectsPeak);
+		m_taaSkinRedraws, m_taaRedrawSkipped, m_taaSkinDraws, (double)m_taaArenaPeak / (1024.0 * 1024.0), m_taaArenaOverflows, m_taaObjectsPeak);
 	Log("D3D8on11: TAA: %s", buf);
 	TraceNote("device", "taa", buf);
 }

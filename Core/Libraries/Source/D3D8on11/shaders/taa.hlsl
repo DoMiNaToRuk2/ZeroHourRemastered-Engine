@@ -133,7 +133,11 @@ cbuffer VelocityConstants : register(b4)
 {
 	row_major float4x4 g_prevWvp;	// the previous frame's world x view-projection of this mesh
 	float4 g_motionScale;	// x: viewport width / 2, y: -viewport height / 2
+	int4 g_skin;	// vs_velocity_skin: x: the previous frame's first float of this skin in the arena, y: floats per vertex,
+	            	// z: this draw's base vertex - the skin's first vertex, w: the skin's vertex count
 };
+
+Buffer<float> g_arena : register(t9);	// vs_velocity_skin: the previous frame's skin positions (whole vertices, R32_FLOAT view)
 
 struct VelocityInput
 {
@@ -155,6 +159,26 @@ VelocityOutput vs_velocity(VelocityInput input)
 	o.current = o.position;
 	o.position.xy += g_pixelOffset.xy * o.position.w;
 	o.previous = mul(pos, g_prevWvp);
+	return o;
+}
+
+// A skin (deformed on the CPU, drawn with an identity world): its previous position is last frame's copy of its vertices
+// (SV_VertexID is the index without the draw's base vertex; g_skin.z adds it and takes the skin's first vertex away).
+VelocityOutput vs_velocity_skin(VelocityInput input, uint vid : SV_VertexID)
+{
+	VelocityOutput o;
+	const float4 pos = float4(input.position.xyz, 1.0);
+	o.position = mul(pos, g_wvp);
+	o.current = o.position;
+	o.position.xy += g_pixelOffset.xy * o.position.w;
+	const int rel = (int)vid + g_skin.z;
+	float4 prev = pos;
+	if (rel >= 0 && rel < g_skin.w)
+	{
+		const int at = g_skin.x + rel * g_skin.y;
+		prev = float4(g_arena.Load(at), g_arena.Load(at + 1), g_arena.Load(at + 2), 1.0);
+	}
+	o.previous = mul(prev, g_prevWvp);
 	return o;
 }
 
