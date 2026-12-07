@@ -736,6 +736,8 @@ public:
 	AsciiString m_remasterTaaDebug;	///< -remasterTaaDebug <velocity|age>: testing aid (F9 chunk 3), a debug view of the motion or the history's age
 	Int m_remasterRenderClock;	///< -remasterRenderClock <fps>: testing aid (F9), smooth mode's logic accumulator adds exactly 1/fps per render update (0 = the measured time)
 	AsciiString m_remasterPausePan;	///< -remasterPausePan <dx,dy[,frames]>: testing aid (F9), after -remasterPauseAtFrame's pause the camera scrolls by dx,dy (keyboard scroll units) for the last frames (8) before the capture, each saved
+	AsciiString m_remasterTaaMotion;	///< -remasterTaaMotion <camera|rigid|full>: testing aid (F9 chunk 4), which motion TAA follows (empty = full)
+	AsciiString m_remasterTaaReference;	///< -remasterTaaReference <n>: testing aid (F9 chunk 4), paused: an equal average of the first n (2..256) jittered frames
 
 	// the trailing '\' is included!
   const AsciiString &getPath_UserData() const { return m_userDataDir; }

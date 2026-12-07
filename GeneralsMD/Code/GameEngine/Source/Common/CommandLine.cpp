@@ -1939,6 +1939,22 @@ Int parseRemasterTaaDebug(char *args[], int num)
 	return 2;
 }
 
+// F9 chunk 4 testing aids for the boards: -remasterTaaMotion <camera|rigid|full> and -remasterTaaReference <n> (paused: the
+// supersampled reference, an equal average of n jittered frames)
+Int parseRemasterTaaMotion(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterTaaMotion = args[1];
+	return 2;
+}
+
+Int parseRemasterTaaReference(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterTaaReference = args[1];
+	return 2;
+}
+
 // F9 testing aids for repeatable motion: -remasterRenderClock <fps> (smooth mode's logic accumulator advances by exactly 1/fps per
 // render update: the logic runs as always, only when relative to drawing becomes fixed) and -remasterPausePan <dx,dy[,frames]>
 // (the paused camera scrolls before the capture). Never used in speed tests.
@@ -2346,6 +2362,8 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterTaaHistory", parseRemasterTaaHistory },
 	{ "-remasterTaaWithPostAA", parseRemasterTaaWithPostAA },
 	{ "-remasterTaaDebug", parseRemasterTaaDebug },
+	{ "-remasterTaaMotion", parseRemasterTaaMotion },
+	{ "-remasterTaaReference", parseRemasterTaaReference },
 	{ "-remasterRenderClock", parseRemasterRenderClock },
 	{ "-remasterPausePan", parseRemasterPausePan },
 	{ "-showLowFPS", parseRemasterShowLowFPS },

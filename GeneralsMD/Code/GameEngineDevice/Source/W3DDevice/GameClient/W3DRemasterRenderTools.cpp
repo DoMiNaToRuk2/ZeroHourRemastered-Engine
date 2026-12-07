@@ -1677,8 +1677,8 @@ static void W3DRemaster_ApplySoftParticles()
 #if RTS_REMASTER_D3D11
 // F9 (temporal anti-aliasing, docs\plans\F9-TAA.md): RemasterTAA = Off (default) | On / -remasterTAA on|off,
 // RemasterTaaStability / -remasterTaaStability 0..1 (default 0.5), RemasterTaaSharpen / -remasterTaaSharpen 0..1 (default 0.25);
-// testing aids -remasterTaaJitter off|8|16, -remasterTaaClip variance|off, -remasterTaaHistory catmull|bilinear and
-// -remasterTaaWithPostAA. The game arms each scene's TERRAIN pass; the native renderer jitters the opaque world and blends it with
+// testing aids -remasterTaaJitter off|8|16, -remasterTaaClip variance|aabb|off, -remasterTaaHistory catmull|bilinear,
+// -remasterTaaMotion camera|rigid|full, -remasterTaaReference <n> and -remasterTaaWithPostAA. The game arms each scene's TERRAIN pass; the native renderer jitters the opaque world and blends it with
 // the previous frames at TRANSLUCENT's begin, so effects, health bars, text and the UI are never touched. The shell map behind
 // the menus stays classic. Needs the extension version 20 (else off, one line).
 static bool s_taaOn = false;	///< the renderer accepted the TAA settings
@@ -1781,8 +1781,10 @@ static void W3DRemaster_ApplyTaa()
 			settings.clip = REMASTER_TAA_CLIP_VARIANCE;
 		else if (clip.compareNoCase("off") == 0)
 			settings.clip = REMASTER_TAA_CLIP_OFF;
+		else if (clip.compareNoCase("aabb") == 0)
+			settings.clip = REMASTER_TAA_CLIP_AABB;	// chunk 4 boards
 		else
-			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterTaaClip '%s' (known: variance, off); ignored", clip.str());
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterTaaClip '%s' (known: variance, aabb, off); ignored", clip.str());
 	}
 	const AsciiString& history = TheGlobalData->m_remasterTaaHistory;
 	if (!history.isEmpty())
@@ -1793,6 +1795,28 @@ static void W3DRemaster_ApplyTaa()
 			settings.history = REMASTER_TAA_HISTORY_BILINEAR;
 		else
 			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterTaaHistory '%s' (known: catmull, bilinear); ignored", history.str());
+	}
+	const AsciiString& motion = TheGlobalData->m_remasterTaaMotion;	// chunk 4 boards
+	if (!motion.isEmpty())
+	{
+		if (motion.compareNoCase("full") == 0)
+			settings.motion = REMASTER_TAA_MOTION_FULL;
+		else if (motion.compareNoCase("camera") == 0)
+			settings.motion = REMASTER_TAA_MOTION_CAMERA;
+		else if (motion.compareNoCase("rigid") == 0)
+			settings.motion = REMASTER_TAA_MOTION_RIGID;
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterTaaMotion '%s' (known: camera, rigid, full); ignored", motion.str());
+	}
+	const AsciiString& reference = TheGlobalData->m_remasterTaaReference;	// chunk 4 boards
+	if (!reference.isEmpty())
+	{
+		char* end = nullptr;
+		const long n = strtol(reference.str(), &end, 10);
+		if (end != nullptr && *end == 0 && n >= 2 && n <= 256)
+			settings.reference = (UINT)n;
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterTaaReference '%s' is out of range (2..256); ignored", reference.str());
 	}
 	settings.withPostAA = TheGlobalData->m_remasterTaaWithPostAA ? 1u : 0u;
 	const AsciiString& debug = TheGlobalData->m_remasterTaaDebug;	// chunk 3: testing aid
@@ -1814,10 +1838,12 @@ static void W3DRemaster_ApplyTaa()
 	}
 	s_taaOn = true;
 	DX8Wrapper_TaaMeshHook = W3DRemaster_TaaMeshHook;	// chunk 3: moving meshes get their own motion
-	NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: TAA (%s): stability %g, sharpen %g, jitter %u%s%s%s; the opaque world only (effects, health bars, text "
-		"and the UI are drawn after it); a render scale and screen filters keep the classic frame; the shell map behind the menus stays classic", source,
-		(double)stability, (double)sharpen, settings.jitter, settings.clip == REMASTER_TAA_CLIP_OFF ? ", clip off (testing aid)" : "",
-		settings.history == REMASTER_TAA_HISTORY_BILINEAR ? ", bilinear history (testing aid)" : "", settings.withPostAA ? ", post-AA kept (testing aid)" : "");
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: TAA (%s): stability %g, sharpen %g, jitter %u%s%s%s%s%s; the opaque world only (effects, health bars, "
+		"text and the UI are drawn after it); a render scale and screen filters keep the classic frame; the shell map behind the menus stays classic", source,
+		(double)stability, (double)sharpen, settings.jitter, settings.clip == REMASTER_TAA_CLIP_OFF ? ", clip off (testing aid)" : (settings.clip == REMASTER_TAA_CLIP_AABB ? ", aabb clip (testing aid)" : ""),
+		settings.history == REMASTER_TAA_HISTORY_BILINEAR ? ", bilinear history (testing aid)" : "",
+		settings.motion == REMASTER_TAA_MOTION_CAMERA ? ", camera motion only (testing aid)" : (settings.motion == REMASTER_TAA_MOTION_RIGID ? ", camera and rigid meshes only (testing aid)" : ""),
+		settings.reference ? ", paused reference (testing aid)" : "", settings.withPostAA ? ", post-AA kept (testing aid)" : "");
 }
 #endif
 

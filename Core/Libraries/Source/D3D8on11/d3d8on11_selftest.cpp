@@ -4999,11 +4999,20 @@ void SelfTest::TestTaa(IRemasterD3D11Ext* ext)
 		bad.withPostAA = 2;
 		accepted += ext->SetTaaSettings(&bad) ? 1 : 0;
 		bad = on;
-		bad.reserved[2] = 1;
+		bad.reserved[0] = 1;
+		accepted += ext->SetTaaSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.motion = (UINT)REMASTER_TAA_MOTION_COUNT;
+		accepted += ext->SetTaaSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.reference = 1;
+		accepted += ext->SetTaaSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.reference = 257;
 		accepted += ext->SetTaaSettings(&bad) ? 1 : 0;
 		const BOOL offOk = ext->SetTaaSettings(&offSettings);
 		const BOOL frameOff = ext->SetTaaFrame(0);	// off, and outside any pass
-		snprintf(buf, sizeof(buf), "%d of 10 bad settings accepted, off %s, a frame while off %s", accepted, offOk ? "accepted" : "refused", frameOff ? "accepted" : "refused");
+		snprintf(buf, sizeof(buf), "%d of 13 bad settings accepted, off %s, a frame while off %s", accepted, offOk ? "accepted" : "refused", frameOff ? "accepted" : "refused");
 		if (accepted || !offOk || frameOff)
 			m_report.Fail("ext.taa.settings", buf);
 		else
@@ -5368,6 +5377,77 @@ void SelfTest::TestTaa(IRemasterD3D11Ext* ext)
 				m_report.Line("ext.taa.alpha", buf);
 			else
 				m_report.Fail("ext.taa.alpha", buf);
+		}
+	}
+	// ext.taa.aids (chunk 4 board aids): (1) the aabb clip on the still scene: the edge column converges between the colours as with
+	// the variance clip; (2) the reference (16) in still frames: after a cut and 15 still frames the edge is between the colours,
+	// the columns 2 px away unchanged, and the next frame moves it by at most 1/17 of the colour step; (3) motion "camera": the
+	// named object moved 8 px with the clip off keeps the grey history of the place (as an unnamed one)
+	if (ok)
+	{
+		const UINT y = h / 2, x = w / 4;
+		auto red = [&](const std::vector<DWORD>& v, UINT px, UINT row) { return (int)((v[(size_t)row * w + px] >> 16) & 0xFF); };
+		int aabbEdge = 0, refEdge = 0, refNext = 0, refLeft = 0, refRight = 0, cameraLeft = 0;
+		std::vector<DWORD> img;
+		RemasterTaaSettings s1 = on;
+		s1.clip = REMASTER_TAA_CLIP_AABB;
+		ok = ext->SetTaaSettings(&s1) ? true : (error = "SetTaaSettings refused the aabb clip", false);
+		for (int f = 0; ok && f < 24; ++f)
+		{
+			TaaSceneOptions o = base;
+			o.cut = f == 0;
+			ok = DrawTaaScene(m_dev, ext, o, img, w, h, error);
+		}
+		if (ok)
+			aabbEdge = red(img, x, y);
+		RemasterTaaSettings s2 = on;
+		s2.reference = 16;
+		ok = ok && (ext->SetTaaSettings(&s2) ? true : (error = "SetTaaSettings refused the reference", false));
+		for (int f = 0; ok && f < 17; ++f)
+		{
+			TaaSceneOptions o = base;
+			o.cut = f == 0;
+			o.still = true;
+			ok = DrawTaaScene(m_dev, ext, o, img, w, h, error);
+			if (ok && f == 15)
+			{
+				refEdge = red(img, x, y);
+				refLeft = red(img, x - 2, y);
+				refRight = red(img, x + 2, y);
+			}
+		}
+		if (ok)
+			refNext = red(img, x, y);
+		RemasterTaaSettings s3 = on;
+		s3.clip = REMASTER_TAA_CLIP_OFF;
+		s3.motion = REMASTER_TAA_MOTION_CAMERA;
+		ok = ok && (ext->SetTaaSettings(&s3) ? true : (error = "SetTaaSettings refused motion camera", false));
+		const float shift = 8.0f / (float)w * 2.0f * 900.0f;
+		for (int f = 0; ok && f < 13; ++f)
+		{
+			TaaSceneOptions o = base;
+			o.cut = f == 0;
+			o.object = true;
+			o.objectX = f < 12 ? 0.0f : shift;
+			ok = DrawTaaScene(m_dev, ext, o, img, w, h, error);
+		}
+		if (ok)
+			cameraLeft = red(img, w / 2 + 8 - 4, h / 2 + h / 16);
+		if (ok)
+		{
+			const int leftC = red(classic, x - 2, y), rightC = red(classic, x + 2, y);
+			const bool aabbPass = aabbEdge > 0x20 + 24 && aabbEdge < 0xE0 - 24;
+			const bool refPass = refEdge > 0x20 + 24 && refEdge < 0xE0 - 24 && abs(refLeft - leftC) <= 1 && abs(refRight - rightC) <= 1
+				&& abs(refNext - refEdge) <= (0xE0 - 0x20) / 17 + 2;
+			const bool cameraPass = cameraLeft < 0xC0;
+			const bool pass = aabbPass && refPass && cameraPass;
+			snprintf(buf, sizeof(buf), "%s (aabb clip: edge column %d after 24 frames; reference 16: edge %d after 16 still frames, next frame %d, 2 px left %d "
+				"(classic %d), right %d (classic %d); motion camera: the named object moved 8 px, left of the new boundary %d (as unnamed: below 192))",
+				pass ? "pass" : "FAIL", aabbEdge, refEdge, refNext, refLeft, leftC, refRight, rightC, cameraLeft);
+			if (pass)
+				m_report.Line("ext.taa.aids", buf);
+			else
+				m_report.Fail("ext.taa.aids", buf);
 		}
 	}
 	ext->SetTaaSettings(&offSettings);

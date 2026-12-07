@@ -195,7 +195,8 @@ struct VelocityConstants
 	float prevSway[11][4];	///< vs_velocity_trees (chunk 3c)
 };
 
-const char* const s_taaClipNames[REMASTER_TAA_CLIP_COUNT] = { "variance", "off (testing aid)" };
+const char* const s_taaClipNames[REMASTER_TAA_CLIP_COUNT] = { "variance", "off (testing aid)", "aabb (testing aid)" };
+const char* const s_taaMotionNames[REMASTER_TAA_MOTION_COUNT] = { "full", "camera only (testing aid)", "camera and rigid meshes (testing aid)" };
 const char* const s_taaHistoryNames[REMASTER_TAA_HISTORY_COUNT] = { "Catmull-Rom", "bilinear (testing aid)" };
 const unsigned long long kTaaTreesVsoHash = 0xED7AAC208626763Full;	///< Trees.vso (d3d8on11_legacy.cpp; d3d8on11_shadow.cpp kTreesVsoHash)
 
@@ -218,19 +219,21 @@ BOOL NativeDevice8::SetTaaSettings(const RemasterTaaSettings* settings)
 		reservedZero = reservedZero && r == 0;
 	const bool ok = s.enabled <= 1u && InRange(s.stability, 0.0f, 1.0f) && InRange(s.sharpen, 0.0f, 1.0f) && (s.jitter == 0 || s.jitter == 8 || s.jitter == 16)
 		&& s.clip < (UINT)REMASTER_TAA_CLIP_COUNT && s.history < (UINT)REMASTER_TAA_HISTORY_COUNT && InRange(s.clipWidth, 0.5f, 4.0f) && s.withPostAA <= 1u
-		&& s.debugView < (UINT)REMASTER_TAA_DEBUG_COUNT
+		&& s.debugView < (UINT)REMASTER_TAA_DEBUG_COUNT && s.motion < (UINT)REMASTER_TAA_MOTION_COUNT && (s.reference == 0 || (s.reference >= 2 && s.reference <= 256))
 		&& reservedZero;
 	if (!ok)
 	{
-		LogOnce("taa.settings.invalid", "SetTaaSettings: refused (enabled %u, stability %g, sharpen %g, jitter %u, clip %u, history %u, clip width %g, post-AA %u); "
-			"the settings are unchanged", s.enabled, (double)s.stability, (double)s.sharpen, s.jitter, s.clip, s.history, (double)s.clipWidth, s.withPostAA);
+		LogOnce("taa.settings.invalid", "SetTaaSettings: refused (enabled %u, stability %g, sharpen %g, jitter %u, clip %u, history %u, clip width %g, post-AA %u, "
+			"debug %u, motion %u, reference %u); the settings are unchanged", s.enabled, (double)s.stability, (double)s.sharpen, s.jitter, s.clip, s.history,
+			(double)s.clipWidth, s.withPostAA, s.debugView, s.motion, s.reference);
 		return FALSE;
 	}
 	if (memcmp(&s, &m_taaSettings, sizeof(s)) != 0)
 	{
-		Log("D3D8on11: TAA: %s, stability %g (new frame weight %g), sharpen %g, jitter %s%u, clip %s (%g sigma), history %s%s%s", s.enabled ? "on" : "off",
+		Log("D3D8on11: TAA: %s, stability %g (new frame weight %g), sharpen %g, jitter %s%u, clip %s (%g sigma), history %s, motion %s%s%s%s", s.enabled ? "on" : "off",
 			(double)s.stability, (double)(0.2f - 0.15f * s.stability), (double)s.sharpen, s.jitter ? "Halton(2,3) x" : "off (testing aid) ", s.jitter,
-			s_taaClipNames[s.clip], (double)s.clipWidth, s_taaHistoryNames[s.history], s.withPostAA ? ", post-AA kept after TAA (testing aid)" : "",
+			s_taaClipNames[s.clip], (double)s.clipWidth, s_taaHistoryNames[s.history], s_taaMotionNames[s.motion],
+			s.reference ? ", paused reference: an equal average of the first frames (testing aid)" : "", s.withPostAA ? ", post-AA kept after TAA (testing aid)" : "",
 			s.debugView == REMASTER_TAA_DEBUG_VELOCITY ? ", debug view: velocity (testing aid)" : (s.debugView == REMASTER_TAA_DEBUG_AGE ? ", debug view: history age (testing aid)"
 			: (s.debugView == REMASTER_TAA_DEBUG_REACTIVE ? ", debug view: reactive mask (testing aid)" : "")));
 		const bool wasOn = m_taaSettings.enabled != 0;
@@ -296,11 +299,13 @@ BOOL NativeDevice8::SetTaaFrame(UINT flags)
 		++m_taaCuts;
 		TaaReset(nullptr);
 	}
-	// The jitter: none in the first frame after a reset (so it equals the classic frame), then the Halton(2,3) sequence.
+	// The jitter: none in the first frame after a reset (so it equals the classic frame), then the Halton(2,3) sequence (in a
+	// still frame with the reference aid, n points of it).
 	m_taaJitter[0] = m_taaJitter[1] = 0.0f;
-	if (m_taaSettings.jitter && m_taaIndex > 0)
+	const UINT jitterLength = (m_taaSettings.reference && (flags & REMASTER_TAA_FRAME_STILL)) ? m_taaSettings.reference : m_taaSettings.jitter;
+	if (jitterLength && m_taaIndex > 0)
 	{
-		const UINT k = (m_taaIndex - 1) % m_taaSettings.jitter + 1;
+		const UINT k = (m_taaIndex - 1) % jitterLength + 1;
 		m_taaJitter[0] = (float)(Halton(k, 2) - 0.5);
 		m_taaJitter[1] = (float)(Halton(k, 3) - 0.5);
 	}
@@ -499,7 +504,7 @@ void NativeDevice8::TaaRun()
 	c.params[3] = (float)m_sampleCount;
 	c.params2[0] = m_taaSettings.sharpen;
 	c.params2[1] = m_taaSettings.clipWidth;
-	c.params2[2] = m_taaSettings.clip == REMASTER_TAA_CLIP_OFF ? 1.0f : 0.0f;
+	c.params2[2] = m_taaSettings.clip == REMASTER_TAA_CLIP_OFF ? 1.0f : (m_taaSettings.clip == REMASTER_TAA_CLIP_AABB ? 2.0f : 0.0f);
 	c.params2[3] = m_taaSettings.history == REMASTER_TAA_HISTORY_BILINEAR ? 1.0f : 0.0f;
 	c.size[0] = (float)m_pp.BackBufferWidth;
 	c.size[1] = (float)m_pp.BackBufferHeight;
@@ -513,6 +518,14 @@ void NativeDevice8::TaaRun()
 	c.params3[1] = still ? 1.0f : 0.0f;
 	c.params3[2] = 0.04f;
 	c.params3[3] = 32.0f;
+	if (still && m_taaSettings.reference)
+	{
+		// The reference aid: no clip and no still floor, so the first n frames are averaged equally (1/2, 1/3, ... 1/n; the age
+		// stops at n - 1)
+		c.params2[2] = 1.0f;
+		c.params3[0] = 0.0f;
+		c.params3[3] = (float)(m_taaSettings.reference - 1);
+	}
 	c.debug[0] = (float)m_taaSettings.debugView;
 	m_context->UpdateSubresource(m_taaConstants, 0, nullptr, &c, 0, 0);
 
@@ -886,7 +899,12 @@ void NativeDevice8::TaaObjectAfterDraw(D3DPRIMITIVETYPE type, bool indexed, UINT
 {
 	// Only OPAQUE draws of an armed frame before TAA (TERRAIN draws are the terrain: camera motion)
 	const int top = m_passDepth > 0 ? m_passStack[m_passDepth - 1] : -1;
-	if (m_taaJitterActive && top == (int)REMASTER_PASS_WATER)
+	// Chunk 4 boards: the motion aid (camera only: nothing here; rigid: meshes but no skins, trees or reactive mask)
+	const UINT motion = m_taaSettings.motion;
+	if (motion == (UINT)REMASTER_TAA_MOTION_CAMERA)
+		return;
+	const bool full = motion == (UINT)REMASTER_TAA_MOTION_FULL;
+	if (m_taaJitterActive && top == (int)REMASTER_PASS_WATER && full)
 	{
 		if (TaaReactiveAfterDraw(type, indexed, count, start, baseVertex))	// chunk 3f
 			++m_taaReactiveDraws;
@@ -896,18 +914,20 @@ void NativeDevice8::TaaObjectAfterDraw(D3DPRIMITIVETYPE type, bool indexed, UINT
 		return;
 	if (m_drawLegacyVS)
 	{
-		if (m_drawLegacyVS->entry && m_drawLegacyVS->entry->hash == kTaaTreesVsoHash)
+		if (full && m_drawLegacyVS->entry && m_drawLegacyVS->entry->hash == kTaaTreesVsoHash)
 			TaaTreeAfterDraw(type, indexed, count, start, baseVertex);	// chunk 3c
 		return;
 	}
 	if (!m_taaObjectSet)
 	{
-		if (streams)
+		if (streams && full)
 			TaaDecalAfterDraw(type, indexed, count, start, baseVertex);	// chunk 3g
 		return;
 	}
 	const RemasterTaaObject& o = m_taaObject;
 	const bool skin = o.kind == (UINT)REMASTER_TAA_OBJECT_SKIN;
+	if (skin && !full)
+		return;
 	if (skin)
 		++m_taaSkinDraws;
 	// The mesh's world matrix (or, for a skin, its copy in the arena) this frame (its first draw's) and the previous frame's

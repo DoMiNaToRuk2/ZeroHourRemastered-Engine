@@ -37,7 +37,7 @@ cbuffer TaaConstants : register(b0)
 	float4 g_jitter;	// xy: this frame's jitter in pixels; z: viewport MinZ; w: 1 / (MaxZ - MinZ)
 	float4 g_projPrev;	// the previous frame's projection: _33, _34, _43, _44
 	float4 g_params;	// x: the new frame's weight; y: 1 = the history is valid; z: 1 = the HDR world (blend in c / (1 + c)); w: samples
-	float4 g_params2;	// x: sharpen 0..1; y: clip width (sigma); z: 1 = the clip is off; w: 1 = bilinear history (testing aid)
+	float4 g_params2;	// x: sharpen 0..1; y: clip width (sigma); z: 0 variance clip, 1 clip off, 2 min-max (aabb) clip; w: 1 = bilinear history (testing aid)
 	float4 g_size;	// width, height, 1 / width, 1 / height (the back buffer)
 	float4 g_params3;	// x: the still weight (1/32); y: 1 = a still frame; z: the clip move (luma) that counts as a change; w: the largest age
 	float4 g_debug;	// x: the debug view (1 velocity, 2 history age; testing aids)
@@ -332,6 +332,7 @@ float4 ps_blend(float4 position : SV_Position) : SV_Target
 	// The 3x3 neighbourhood: its colour moments and its closest depth (whose vector moves the pixel, so edges move with the
 	// surface in front).
 	float3 m1 = 0.0, m2 = 0.0;
+	float3 lo = 1e30, hi = -1e30;
 	float3 centre = 0.0;
 	float closest = 2.0;
 	int2 closestAt = p;
@@ -343,6 +344,8 @@ float4 ps_blend(float4 position : SV_Position) : SV_Target
 			const float3 c = ToYCoCg(LoadCurrent(q));
 			m1 += c;
 			m2 += c * c;
+			lo = min(lo, c);
+			hi = max(hi, c);
 			if (x == 0 && y == 0)
 				centre = c;
 			const float d = g_curDepth.Load(int3(clamp(q, int2(0, 0), int2(g_size.xy) - 1), 0));
@@ -412,6 +415,8 @@ float4 ps_blend(float4 position : SV_Position) : SV_Target
 			float3 h = sampled;
 			if (g_params2.z < 0.5)
 				h = ClipToBox(h, mean, sigma * g_params2.y + 1.0 / 1024.0);
+			else if (g_params2.z > 1.5)
+				h = ClipToBox(h, 0.5 * (lo + hi), 0.5 * (hi - lo) + 1.0 / 1024.0);	// chunk 4 boards: the min-max box
 			// The history's age (frames since it was last thrown away, in its alpha): the first frames after a reset are averaged
 			// equally (1/2, 1/3, ...) down to the stability's weight; in a still frame (the game paused, the camera still) down to
 			// the still weight, unless the clip had to move the history (something changed there).

@@ -445,6 +445,7 @@ enum RemasterTaaClip
 {
 	REMASTER_TAA_CLIP_VARIANCE = 0,	///< towards the mean, onto mean +- clipWidth x sigma of the 3x3 neighbourhood (YCoCg)
 	REMASTER_TAA_CLIP_OFF = 1,	///< testing aid: no clip (ghosting shows)
+	REMASTER_TAA_CLIP_AABB = 2,	///< testing aid (chunk 4 boards): towards the centre, onto the 3x3 neighbourhood's min-max box (YCoCg)
 	REMASTER_TAA_CLIP_COUNT
 };
 
@@ -489,7 +490,19 @@ struct RemasterTaaSettings
 	float clipWidth;	///< 0.5..4: the variance clip's width in standard deviations (1.25)
 	UINT withPostAA;	///< 1 = testing aid: F1's FXAA/SMAA still runs after TAA
 	UINT debugView;	///< testing aid (chunk 3): RemasterTaaDebugView, drawn into the world in place of TAA's result (the UI stays on top)
-	UINT reserved[3];	///< zero
+	UINT motion;	///< testing aid (chunk 4 boards): RemasterTaaMotion (0 = full, the default)
+	UINT reference;	///< testing aid: 0 = off; 2..256: in still frames (the game paused, the camera still) an equal average of the first n
+					///< jittered frames after a reset (Halton(2,3) x n, clip off, no still floor): the supersampled reference
+	UINT reserved[1];	///< zero
+};
+
+/// F9 chunk 4 (version 20): RemasterTaaSettings.motion, which motion TAA follows (testing aid for the boards).
+enum RemasterTaaMotion
+{
+	REMASTER_TAA_MOTION_FULL = 0,	///< the camera, moving meshes, skins, trees, the reactive mask (water, moving decals)
+	REMASTER_TAA_MOTION_CAMERA = 1,	///< the camera's reprojection only (no velocity target, no reactive mask)
+	REMASTER_TAA_MOTION_RIGID = 2,	///< the camera and rigid / camera-facing meshes (no skins, trees or reactive mask)
+	REMASTER_TAA_MOTION_COUNT
 };
 
 /// F9 chunk 3 (version 20): RemasterTaaSettings.debugView.
