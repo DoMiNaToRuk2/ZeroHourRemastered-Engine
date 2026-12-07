@@ -481,6 +481,17 @@ static void applyRemasterRendererSelection()
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer: unknown RemasterRenderer '%s', using DX8", TheGlobalData->m_remasterRenderer.str());
 		renderer = "dx8";
 	}
+#if defined(_WIN64) && RTS_REMASTER_D3D11
+	// 0 Hour Remastered (x64): Windows has no 64-bit d3d8.dll, and dgVoodoo or any d3d8.dll in GameData is 32-bit, so
+	// the 64-bit build always draws with D3D8on11. A different choice (shared Options.ini) is logged once and ignored.
+	if (renderer != "dx11" || !library.isEmpty())
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer: '%s'%s is not available in the 64-bit build, using DX11",
+			renderer.str(), library.isEmpty() ? "" : " with a d3d8 library");
+		renderer = "dx11";
+		library.clear();
+	}
+#endif
 	s_remasterRendererInUse = renderer;
 
 	if (renderer == "dgvoodoo")
@@ -543,6 +554,18 @@ static void applyRemasterRendererSelection()
 	{
 		strlcpy(DX8Wrapper_D3D8Library, library.str(), sizeof(DX8Wrapper_D3D8Library));
 	}
+}
+
+// 0 Hour Remastered (x64): the 64-bit build has no DX8 path to fall back to, so when D3D8on11 cannot start the game stops
+// with the usual Direct3D error box; this line in the release log says why (no usable Direct3D 11 device etc.).
+static void logRemasterRendererStartFailure()
+{
+#if defined(_WIN64)
+	const char* detail = DX8Wrapper_RendererError ? DX8Wrapper_RendererError() : nullptr;
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer: the 64-bit build needs Direct3D 11 (D3D8on11) and it could not start: %s",
+		DX8Wrapper_RendererFallbackReason[0] != '\0' ? DX8Wrapper_RendererFallbackReason
+			: ((detail && detail[0]) ? detail : "no detail"));
+#endif
 }
 
 // 0 Hour Remastered: one line in the game's release log (UserData\GeneralsOnlineData\GeneralsOnline.log) that says which
@@ -1019,7 +1042,10 @@ void W3DDisplay::init()
 		W3DRemaster_InstallDeviceHook();
 
 		if (WW3D::Init( ApplicationHWnd ) != WW3D_ERROR_OK)
+		{
+			logRemasterRendererStartFailure();
 			throw ERROR_INVALID_D3D;	//failed to initialize.  User probably doesn't have DX 8.1
+		}
 
 		WW3D::Set_Prelit_Mode( WW3D::PRELIT_MODE_LIGHTMAP_MULTI_PASS );
 		WW3D::Set_Collision_Box_Display_Mask(0x00);	///<set to 0xff to make collision boxes visible
@@ -1121,6 +1147,7 @@ void W3DDisplay::init()
 
 		if (renderDeviceError != WW3D_ERROR_OK)
 		{
+			logRemasterRendererStartFailure();
 			WW3D::Shutdown();
 			WWMath::Shutdown();
 			throw ERROR_INVALID_D3D;	//failed to initialize.  User probably doesn't have DX 8.1
