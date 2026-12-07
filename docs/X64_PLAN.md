@@ -407,6 +407,16 @@ Game jobs queued (exe staged in tests\x64stage\media):
 - 09 x64-pictures: self-test at MSAA 0/4/8; pictures x86 against x64 at tolerance 0, with the Classic and Remastered
   presets.
 
+#### Iteration 3 notes (2026-12-07 20:30)
+
+- The 32-bit build of the x64 branch (`build\win32-vcpkg`, media switches off, as shipped) was reconfigured after the
+  media merges and builds clean at 06a5a7d35. Staged as `tests\x64stage\media\0HourRemastered_x86media.exe`
+  (SHA-256 BFFA07CC8F5D809B...), the 32-bit reference for the final gates.
+- Static look at where logic code calls sin/cos/tan (chunk 2): almost every call goes through `Common/System/Trig.cpp`
+  with angles, and the CRT only differs from about 131072 upward. The one argument that grows without limit,
+  `StealthUpdate::m_pulsePhase`, only sets the drawable's opacity (not in the CRC). So the maths input logs from job 05
+  are expected to show no input in the differing ranges; they still decide it.
+
 ### Total remaining
 
 About **157 hours** (range about 125-200): 24 + 32 + 55 + 22 + 12 + 12. PLAN.md's earlier guess of
