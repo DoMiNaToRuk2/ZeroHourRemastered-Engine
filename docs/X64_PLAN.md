@@ -433,6 +433,19 @@ Game jobs queued (exe staged in tests\x64stage\media):
 - Branch x64-c5 has one later commit (ddaaea050) that is not merged: an earlier version of the x64 DLL folder and
   DX11-only work. It is superseded by 576a6842f and ccef2a807 on x64; do not merge it.
 
+#### Iteration 5 notes (2026-12-07 evening)
+
+- Compiler flags checked in both build trees (Release): x86 and x64 are both MSVC 14.52.37025, `/O2 /fp:precise`, no
+  `/arch` (x86 default SSE2, x64 SSE2 only, so no FMA instructions in game code; ucrtbase FMA3 is turned off by
+  CrtFloatX64). Logic arithmetic in `double` therefore runs in SSE2 on both builds, not in the x87 24-bit mode.
+- Static audit of "logic keeps a double" (open point above): in the frozen paths the only `double` maths is
+  PartitionManager's FASTER_GCO radius setup (`sqrtf`/`sqrt` of sums of squares; sqrt is correctly rounded, so
+  identical) and timing/debug output. The 113 CRT maths calls in frozen code take `Real` arguments (float forms,
+  already proven or logged); the only double-argument ones are `Trig.cpp` table generation (compiled out,
+  REGENERATE_TRIG_TABLES) and `Matrix4::Init_Perspective` (camera only). So the 1-ulp double differences cannot reach
+  the CRC; the job 05 maths input logs still decide the large-argument sinf/cosf/tanf question.
+- Root 8158312: rotzcheck now refuses bad arguments and counts cases exactly (reviewer pass 13).
+
 ### Total remaining
 
 About **157 hours** (range about 125-200): 24 + 32 + 55 + 22 + 12 + 12. PLAN.md's earlier guess of
