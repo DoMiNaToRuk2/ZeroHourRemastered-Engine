@@ -1921,6 +1921,9 @@ static void W3DRemaster_TerrainAtlasMade(TextureClass* atlas, Int numClasses, co
 	// review pass 9 LOW: classes that share a terrain texture decode its normal map once
 	struct Decoded { std::vector<unsigned char> xy; UINT w = 0, h = 0; bool ok = false; };
 	std::map<std::string, Decoded> decoded;
+	// review pass 12 LOW: each decoded map is dropped after the last class that uses it (peak = the maps in use, not all of them)
+	std::vector<std::string> bases((size_t)numClasses);
+	std::map<std::string, Int> lastUse;
 	for (Int c = 0; c < numClasses; ++c)
 	{
 		const WorldHeightMapAtlasClass& k = classes[c];
@@ -1934,6 +1937,20 @@ static void W3DRemaster_TerrainAtlasMade(TextureClass* atlas, Int numClasses, co
 		if (dot != std::string::npos)
 			base = base.substr(0, dot);
 		std::transform(base.begin(), base.end(), base.begin(), [](char ch) { return (char)tolower((unsigned char)ch); });
+		lastUse[base] = c;
+		bases[(size_t)c] = std::move(base);
+	}
+	for (Int c = 0; c < numClasses; ++c)
+	{
+		const WorldHeightMapAtlasClass& k = classes[c];
+		if (k.texture == nullptr || k.widthInTiles <= 0 || k.position.x <= 0)
+			continue;
+		const std::string& base = bases[(size_t)c];
+		struct DropAfterLastUse
+		{
+			std::map<std::string, Decoded>& m; const std::string& b; bool last;
+			~DropAfterLastUse() { if (last) m.erase(b); }
+		} dropAfterLastUse{ decoded, base, lastUse[base] == c };
 		auto dit = decoded.find(base);
 		if (dit == decoded.end())
 		{
