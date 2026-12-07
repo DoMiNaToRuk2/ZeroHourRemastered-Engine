@@ -1748,6 +1748,8 @@ void DX8TextureCategoryClass::Render()
 		// 0 Hour Remastered (W5/F5 chunk 4): the game tells the native renderer whether this mesh casts into the shadow map
 		if (DX8Wrapper_ShadowMeshHook != nullptr)
 			DX8Wrapper_ShadowMeshHook(mesh);
+		if (DX8Wrapper_TaaMeshHook != nullptr)
+			DX8Wrapper_TaaMeshHook(mesh);	// 0 Hour Remastered (F9 chunk 3): the mesh whose draws follow (TAA's motion)
 
 		#ifdef WWDEBUG
 		// Debug rendering: if it exists, expose prelighting on this mesh by disabling all base textures.
@@ -1960,6 +1962,8 @@ void DX8TextureCategoryClass::Render()
 
 	if (DX8Wrapper_ShadowMeshHook != nullptr)
 		DX8Wrapper_ShadowMeshHook(nullptr);	// 0 Hour Remastered (W5/F5 chunk 4): back to the default for the draws that follow
+	if (DX8Wrapper_TaaMeshHook != nullptr)
+		DX8Wrapper_TaaMeshHook(nullptr);	// 0 Hour Remastered (F9 chunk 3): no mesh for the draws that follow
 
 	if (!renderTasksRemaining)
 	{

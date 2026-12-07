@@ -232,6 +232,7 @@ public:
 	// F9: IRemasterD3D11Ext version 20, temporal anti-aliasing (d3d8on11_taa.cpp)
 	BOOL STDMETHODCALLTYPE SetTaaSettings(const RemasterTaaSettings* settings) override;
 	BOOL STDMETHODCALLTYPE SetTaaFrame(UINT flags) override;
+	BOOL STDMETHODCALLTYPE SetTaaObject(const RemasterTaaObject* object) override;
 	// SelfTestAccess (W2)
 	bool ReadSceneDepth(std::vector<float>& linear, UINT& width, UINT& height, std::string& error) override;
 	// SelfTestAccess (W3c, G53; d3d8on11_pixelhistory.cpp)
@@ -1254,6 +1255,33 @@ private:
 	void TaaReset(const char* why);	///< throws the history away
 	void ReleaseTaa();	///< size-dependent and device objects (ReleaseSizeDependent)
 	void LogTaaSummary();	///< device release
+	// F9 chunk 3 (moving objects; after the last member above): the mesh table, the velocity target and the camera-cut test
+	struct TaaObjectEntry
+	{
+		unsigned long long model = 0;
+		UINT vertexCount = 0;
+		D3DMATRIX world[2] = {};	///< [0] this frame's (the first draw's), [1] the previous frame's
+		unsigned long long frame[2] = {};	///< the armed frame (m_taaFrames) each was seen in; 0 = never
+	};
+	std::map<unsigned long long, TaaObjectEntry> m_taaObjects;	///< by RemasterTaaObject.id; aged out after 2 frames
+	RemasterTaaObject m_taaObject = {};	///< SetTaaObject: the mesh whose draws follow
+	bool m_taaObjectSet = false;	///< m_taaObject holds a mesh
+	bool m_taaVelocityUsed = false;	///< this frame drew into the velocity target (it is cleared at the first such draw)
+	ID3D11Texture2D* m_taaVelocity = nullptr;	///< R32G32_UINT, the scene depth's size and sample count: depth tag, packed motion
+	ID3D11RenderTargetView* m_taaVelocityRTV = nullptr;
+	ID3D11ShaderResourceView* m_taaVelocitySRV = nullptr;
+	ID3D11Texture2D* m_taaMotion = nullptr;	///< R32_UINT single sample: the closest sample's packed motion (0 = camera motion)
+	ID3D11RenderTargetView* m_taaMotionRTV = nullptr;
+	ID3D11ShaderResourceView* m_taaMotionSRV = nullptr;
+	ID3D11VertexShader* m_taaVelocityVS = nullptr;
+	ID3D11PixelShader* m_taaVelocityPS = nullptr;
+	ID3D11Buffer* m_taaVelocityCB = nullptr;	///< dynamic: the previous world x view-projection, the motion scale
+	ID3D11DepthStencilState* m_taaVelocityDS = nullptr;	///< depth EQUAL, no write, no stencil: only the samples the draw won
+	bool m_taaVelocityFailed = false;	///< creation failed (logged once): camera motion only until the next Reset
+	double m_taaPrevCamera[6] = {};	///< the previous frame's camera position and forward vector (the cut test)
+	unsigned long long m_taaObjectCalls = 0, m_taaRedraws = 0, m_taaRedrawSkipped = 0, m_taaSkinDraws = 0, m_taaAutoCuts = 0, m_taaObjectsPeak = 0;	///< summary
+	bool TaaEnsureVelocity();	///< false (logged once) when the velocity objects cannot be created
+	void TaaObjectAfterDraw(D3DPRIMITIVETYPE type, bool indexed, UINT count, UINT start, INT baseVertex);	///< the moving mesh's redraw into the velocity target
 };
 
 } // namespace d3d8on11

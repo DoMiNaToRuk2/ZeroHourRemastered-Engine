@@ -33,8 +33,13 @@
 // Translucent meshes, particles, smoke and fire, the health bars, text and the UI are drawn afterwards on the result without
 // jitter, so they never enter the history and never smear.
 //
-// Chunk 2 scope (this file's first version): camera motion only. Moving objects get no motion vectors yet (chunk 3): their
-// history is clipped to the neighbourhood, and where it falls behind another surface it is thrown away.
+// Chunk 3 (moving objects): the mesh renderer names the mesh whose draws follow (SetTaaObject). Each mesh's world matrix is kept
+// from frame to frame; an OPAQUE draw of a rigid or camera-facing mesh whose matrix changed is drawn again into the velocity
+// target (TaaObjectAfterDraw: depth EQUAL, so only the samples the draw won; its depth as a tag and its screen motion). The
+// closest-depth pass keeps the motion of the closest sample where the tag is still the final depth, and the blend follows it
+// instead of the camera's reprojection. Static meshes and the terrain cost nothing more. Skins (infantry) are not redrawn yet:
+// they move with the camera, their history clipped. A camera jump (more than 20 degrees, a large move, a zoom of the field of
+// view) throws the history away even without the game's CUT flag.
 //
 // With the settings off (the default) SetTaaFrame refuses every frame, so the whole cost is one test in MarkPass and one in
 // PrepareDraw, and the picture is the classic one by construction.
@@ -47,6 +52,8 @@
 #include "taa_depth_ms_ps.h"
 #include "taa_blend_ps.h"
 #include "taa_write_ps.h"
+#include "taa_velocity_vs.h"
+#include "taa_velocity_ps.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -168,6 +175,13 @@ struct TaaConstants
 	float params3[4];
 };
 
+/// shaders\taa.hlsl VelocityConstants (chunk 3)
+struct VelocityConstants
+{
+	float prevWvp[16];
+	float motionScale[4];
+};
+
 const char* const s_taaClipNames[REMASTER_TAA_CLIP_COUNT] = { "variance", "off (testing aid)" };
 const char* const s_taaHistoryNames[REMASTER_TAA_HISTORY_COUNT] = { "Catmull-Rom", "bilinear (testing aid)" };
 
@@ -205,7 +219,7 @@ BOOL NativeDevice8::SetTaaSettings(const RemasterTaaSettings* settings)
 		const bool wasOn = m_taaSettings.enabled != 0;
 		m_taaSettings = s;
 		if (!s.enabled && wasOn)
-			ReleaseTaa();	// gives the memory back
+			ReleaseTaa();	// gives the memory back (and the mesh table)
 		m_taaHistoryValid = false;
 		m_taaIndex = 0;
 	}
@@ -213,6 +227,7 @@ BOOL NativeDevice8::SetTaaSettings(const RemasterTaaSettings* settings)
 	{
 		m_taaArmed = false;
 		m_taaJitterActive = false;
+		m_taaObjectSet = false;
 	}
 	return TRUE;
 }
@@ -223,6 +238,8 @@ BOOL NativeDevice8::SetTaaFrame(UINT flags)
 	m_taaStill = false;
 	m_taaJitterActive = false;
 	m_taaCaptured = false;
+	m_taaObjectSet = false;
+	m_taaVelocityUsed = false;
 	if (!m_taaSettings.enabled)
 		return FALSE;
 	if ((m_passOpen & (1u << REMASTER_PASS_WORLD)) && m_taaRanWorldPass == m_passBegins[REMASTER_PASS_WORLD])
@@ -273,6 +290,40 @@ BOOL NativeDevice8::SetTaaFrame(UINT flags)
 	m_taaJitterActive = true;
 	m_taaStill = (flags & REMASTER_TAA_FRAME_STILL) != 0;
 	++m_taaFrames;
+	// Chunk 3: meshes not drawn for two frames leave the table (every 64 frames; a runaway table is emptied)
+	if (m_taaObjects.size() > m_taaObjectsPeak)
+		m_taaObjectsPeak = m_taaObjects.size();
+	if (m_taaObjects.size() > 50000)
+	{
+		LogOnce("taa.objects.full", "TAA: the mesh table passed 50000 entries at present %llu; it is emptied (those meshes move with the camera for a frame)", m_presents);
+		m_taaObjects.clear();
+	}
+	else if ((m_taaFrames & 63u) == 0)
+	{
+		for (auto it = m_taaObjects.begin(); it != m_taaObjects.end();)
+			it = it->second.frame[0] + 2 < m_taaFrames ? m_taaObjects.erase(it) : std::next(it);
+	}
+	return TRUE;
+}
+
+BOOL NativeDevice8::SetTaaObject(const RemasterTaaObject* object)
+{
+	++m_taaObjectCalls;
+	if (!object)
+	{
+		m_taaObjectSet = false;
+		return TRUE;
+	}
+	if (object->size != sizeof(RemasterTaaObject) || object->kind < (UINT)REMASTER_TAA_OBJECT_RIGID || object->kind >= (UINT)REMASTER_TAA_OBJECT_KIND_COUNT
+		|| object->id == 0 || object->reserved[0] != 0 || object->reserved[1] != 0 || !m_taaSettings.enabled)
+	{
+		LogOnce("taa.object.refused", "SetTaaObject: refused (size %u, kind %u, id %s, TAA %s); the draws that follow move with the camera only",
+			object->size, object->kind, object->id ? "set" : "0", m_taaSettings.enabled ? "on" : "off");
+		m_taaObjectSet = false;
+		return FALSE;
+	}
+	m_taaObject = *object;
+	m_taaObjectSet = m_taaArmed;	// outside an armed frame nothing is redrawn
 	return TRUE;
 }
 
@@ -294,6 +345,7 @@ void NativeDevice8::TaaAtMarker(RemasterPass pass, BOOL begin)
 	if (pass == REMASTER_PASS_TRANSLUCENT && begin)
 	{
 		m_taaJitterActive = false;
+		m_taaObjectSet = false;
 		{
 			ProfileScope prof(m_profile, PROF_WORLD_TARGET);
 			TaaRun();
@@ -309,6 +361,7 @@ void NativeDevice8::TaaAtMarker(RemasterPass pass, BOOL begin)
 		TaaReset(nullptr);
 		m_taaArmed = false;
 		m_taaJitterActive = false;
+		m_taaObjectSet = false;
 	}
 }
 
@@ -363,6 +416,38 @@ void NativeDevice8::TaaRun()
 	const D3DVIEWPORT8& v = m_taaViewport;
 	if (m_taaHistoryValid && memcmp(&v, &m_taaPrevViewport, sizeof(v)) != 0)
 		TaaReset(nullptr);	// the 3D view's viewport changed (a resize of the view): no history
+	// Chunk 3: a camera jump the game did not flag (the minimap, a bookmark, a scripted cut): the camera turned by more than 20
+	// degrees, moved by more than half its height (at least 150 units) or changed its field of view by more than 5% in one frame
+	double camera[6] = {};
+	{
+		double invView[16];
+		if (Invert(view, invView))
+		{
+			for (int k = 0; k < 3; ++k)
+			{
+				camera[k] = invView[12 + k];	// the position (row 3)
+				camera[3 + k] = invView[8 + k];	// the forward vector (row 2)
+			}
+			const double fl = sqrt(camera[3] * camera[3] + camera[4] * camera[4] + camera[5] * camera[5]);
+			if (fl > 0.0)
+				for (int k = 3; k < 6; ++k)
+					camera[k] /= fl;
+		}
+	}
+	if (m_taaHistoryValid)
+	{
+		const double dx = camera[0] - m_taaPrevCamera[0], dy = camera[1] - m_taaPrevCamera[1], dz = camera[2] - m_taaPrevCamera[2];
+		const double moved = sqrt(dx * dx + dy * dy + dz * dz);
+		const double cosTurn = camera[3] * m_taaPrevCamera[3] + camera[4] * m_taaPrevCamera[4] + camera[5] * m_taaPrevCamera[5];
+		const double fovRatio = m_taaPrevProj._22 != 0.0f ? (double)p._22 / (double)m_taaPrevProj._22 : 1.0;
+		const double limit = fabs(camera[2]) * 0.5 > 150.0 ? fabs(camera[2]) * 0.5 : 150.0;
+		if (moved > limit || cosTurn < 0.93969262 || fovRatio > 1.05 || fovRatio < 1.0 / 1.05)
+		{
+			++m_taaAutoCuts;
+			TaaReset(nullptr);
+		}
+	}
+	memcpy(m_taaPrevCamera, camera, sizeof(camera));
 
 	// The constants
 	TaaConstants c = {};
@@ -422,8 +507,8 @@ void NativeDevice8::TaaRun()
 		m_context->CopyResource(m_taaInput, source);
 
 	// The passes' common state
-	ID3D11ShaderResourceView* nulls[6] = {};
-	m_context->PSSetShaderResources(0, 6, nulls);
+	ID3D11ShaderResourceView* nulls[9] = {};
+	m_context->PSSetShaderResources(0, 9, nulls);
 	const D3D11_VIEWPORT full = { 0.0f, 0.0f, (float)m_pp.BackBufferWidth, (float)m_pp.BackBufferHeight, 0.0f, 1.0f };
 	m_context->IASetInputLayout(nullptr);
 	m_context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
@@ -436,20 +521,25 @@ void NativeDevice8::TaaRun()
 	m_context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFF);
 	m_context->OMSetDepthStencilState(nullptr, 0);
 
-	// 2. The closest depth (the depth buffer is unbound first, so it can be read)
-	m_context->OMSetRenderTargets(1, &m_taaDepthRTV[cur], nullptr);
+	// 2. The closest depth and (chunk 3) its sample's object motion (the depth buffer is unbound first, so it can be read; no
+	// velocity view when no moving mesh was redrawn this frame: every pixel then moves with the camera)
+	ID3D11RenderTargetView* const depthTargets[2] = { m_taaDepthRTV[cur], m_taaMotionRTV };
+	m_context->OMSetRenderTargets(2, depthTargets, nullptr);
 	m_context->PSSetShader(ms ? m_taaDepthMSPS : m_taaDepthPS, nullptr, 0);
 	m_context->PSSetShaderResources(ms ? 4 : 5, 1, &m_taaSceneDepthSRV);
+	ID3D11ShaderResourceView* const velocity = m_taaVelocityUsed ? m_taaVelocitySRV : nullptr;
+	m_context->PSSetShaderResources(ms ? 6 : 7, 1, &velocity);
 	m_context->Draw(3, 0);
-	m_context->PSSetShaderResources(0, 6, nulls);
+	m_context->PSSetShaderResources(0, 9, nulls);
 
 	// 3. The blend into the new history
 	m_context->OMSetRenderTargets(1, &m_taaHistoryRTV[cur], nullptr);
 	ID3D11ShaderResourceView* const blendViews[4] = { m_taaInputSRV, m_taaDepthSRV[cur], m_taaDepthSRV[prev], m_taaHistorySRV[prev] };
 	m_context->PSSetShader(m_taaBlendPS, nullptr, 0);
 	m_context->PSSetShaderResources(0, 4, blendViews);
+	m_context->PSSetShaderResources(8, 1, &m_taaMotionSRV);
 	m_context->Draw(3, 0);
-	m_context->PSSetShaderResources(0, 6, nulls);
+	m_context->PSSetShaderResources(0, 9, nulls);
 
 	// 4. The write-back into the world's target: colour only, inside the 3D view's viewport, every sample of each pixel
 	const D3D11_VIEWPORT view3d = { (float)v.X, (float)v.Y, c.viewport[2], c.viewport[3], 0.0f, 1.0f };
@@ -461,13 +551,14 @@ void NativeDevice8::TaaRun()
 	m_context->Draw(3, 0);
 
 	// The D3D8 state again (EndNativeDraw's rule)
-	m_context->PSSetShaderResources(0, 6, nulls);
+	m_context->PSSetShaderResources(0, 9, nulls);
 	m_context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFF);
 	m_context->OMSetRenderTargets(1, &m_targetRTV, m_targetDSV);
 	InvalidateBoundState();
 
 	// Kept for the next frame
 	memcpy(m_taaPrevViewProj, vp, sizeof(vp));
+	m_taaVelocityUsed = false;
 	m_taaPrevProj = p;
 	m_taaPrevViewport = v;
 	const bool first = m_taaRuns == 0;
@@ -574,12 +665,21 @@ bool NativeDevice8::TaaEnsureObjects(DXGI_FORMAT inputFormat)
 			}
 			if (SUCCEEDED(hr))
 				hr = m_device->CreateRenderTargetView(m_taaDepth[i], nullptr, &m_taaDepthRTV[i]);
-			if (SUCCEEDED(hr))
+				if (SUCCEEDED(hr))
 				hr = m_device->CreateShaderResourceView(m_taaDepth[i], nullptr, &m_taaDepthSRV[i]);
 		}
+		if (SUCCEEDED(hr))
+		{
+			td.Format = DXGI_FORMAT_R32_UINT;	// chunk 3: the closest sample's packed motion
+			hr = m_device->CreateTexture2D(&td, nullptr, &m_taaMotion);
+		}
+		if (SUCCEEDED(hr))
+			hr = m_device->CreateRenderTargetView(m_taaMotion, nullptr, &m_taaMotionRTV);
+		if (SUCCEEDED(hr))
+			hr = m_device->CreateShaderResourceView(m_taaMotion, nullptr, &m_taaMotionSRV);
 		m_taaHistoryValid = false;
 		if (SUCCEEDED(hr))
-			Log("D3D8on11: TAA: targets made: %ux%u, history 2 x R16G16B16A16_FLOAT, depth 2 x R32_FLOAT", td.Width, td.Height);
+			Log("D3D8on11: TAA: targets made: %ux%u, history 2 x R16G16B16A16_FLOAT, depth 2 x R32_FLOAT, motion R32_UINT", td.Width, td.Height);
 	}
 	if (SUCCEEDED(hr) && m_taaInputFormat != inputFormat)
 	{
@@ -625,6 +725,20 @@ bool NativeDevice8::TaaEnsureObjects(DXGI_FORMAT inputFormat)
 
 void NativeDevice8::ReleaseTaa()
 {
+	SafeRelease(m_taaMotionSRV);	// chunk 3
+	SafeRelease(m_taaMotionRTV);
+	SafeRelease(m_taaMotion);
+	SafeRelease(m_taaVelocitySRV);
+	SafeRelease(m_taaVelocityRTV);
+	SafeRelease(m_taaVelocity);
+	SafeRelease(m_taaVelocityVS);
+	SafeRelease(m_taaVelocityPS);
+	SafeRelease(m_taaVelocityCB);
+	SafeRelease(m_taaVelocityDS);
+	m_taaVelocityFailed = false;
+	m_taaVelocityUsed = false;
+	m_taaObjectSet = false;
+	m_taaObjects.clear();
 	SafeRelease(m_taaInputSRV);
 	SafeRelease(m_taaInput);
 	for (int i = 0; i < 2; ++i)
@@ -653,13 +767,176 @@ void NativeDevice8::ReleaseTaa()
 	m_taaFailed = false;	// a new size or device tries again
 }
 
+// ---------------------------------------------------------------------------------------------------
+// Chunk 3: moving meshes
+
+bool NativeDevice8::TaaEnsureVelocity()
+{
+	if (m_taaVelocityFailed)
+		return false;
+	if (m_taaVelocityRTV)
+		return true;
+	const char* what = "shaders";
+	HRESULT hr = m_device->CreateVertexShader(g_taa_velocity_vs, sizeof(g_taa_velocity_vs), nullptr, &m_taaVelocityVS);
+	if (SUCCEEDED(hr))
+		hr = m_device->CreatePixelShader(g_taa_velocity_ps, sizeof(g_taa_velocity_ps), nullptr, &m_taaVelocityPS);
+	if (SUCCEEDED(hr))
+	{
+		what = "constant buffer";
+		D3D11_BUFFER_DESC bd = {};
+		bd.ByteWidth = sizeof(VelocityConstants);
+		bd.Usage = D3D11_USAGE_DYNAMIC;
+		bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+		bd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+		hr = m_device->CreateBuffer(&bd, nullptr, &m_taaVelocityCB);
+	}
+	if (SUCCEEDED(hr))
+	{
+		what = "depth state";
+		D3D11_DEPTH_STENCIL_DESC dd = {};
+		dd.DepthEnable = TRUE;
+		dd.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;
+		dd.DepthFunc = D3D11_COMPARISON_EQUAL;
+		hr = m_device->CreateDepthStencilState(&dd, &m_taaVelocityDS);
+	}
+	if (SUCCEEDED(hr))
+	{
+		what = "velocity target";
+		D3D11_TEXTURE2D_DESC dd = {};
+		m_sceneDepth->GetDesc(&dd);	// the velocity target shares the scene's depth buffer: its size and samples
+		D3D11_TEXTURE2D_DESC td = {};
+		td.Width = dd.Width;
+		td.Height = dd.Height;
+		td.MipLevels = 1;
+		td.ArraySize = 1;
+		td.Format = DXGI_FORMAT_R32G32_UINT;
+		td.SampleDesc = dd.SampleDesc;
+		td.Usage = D3D11_USAGE_DEFAULT;
+		td.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+		hr = m_device->CreateTexture2D(&td, nullptr, &m_taaVelocity);
+		if (SUCCEEDED(hr))
+			hr = m_device->CreateRenderTargetView(m_taaVelocity, nullptr, &m_taaVelocityRTV);
+		if (SUCCEEDED(hr))
+			hr = m_device->CreateShaderResourceView(m_taaVelocity, nullptr, &m_taaVelocitySRV);
+		if (SUCCEEDED(hr))
+			Log("D3D8on11: TAA: velocity target made: %ux%u R32G32_UINT, %u sample(s), %.1f MB", td.Width, td.Height, td.SampleDesc.Count,
+				(double)td.Width * td.Height * 8.0 * td.SampleDesc.Count / (1024.0 * 1024.0));
+	}
+	if (FAILED(hr))
+	{
+		LogOnce("taa.velocity.create", "TAA: the velocity %s could not be created (hr 0x%08lX); moving meshes follow the camera only until the next Reset", what,
+			(unsigned long)hr);
+		TraceNote("unsupported", "taa.velocity.create", what);
+		SafeRelease(m_taaVelocitySRV);
+		SafeRelease(m_taaVelocityRTV);
+		SafeRelease(m_taaVelocity);
+		SafeRelease(m_taaVelocityVS);
+		SafeRelease(m_taaVelocityPS);
+		SafeRelease(m_taaVelocityCB);
+		SafeRelease(m_taaVelocityDS);
+		m_taaVelocityFailed = true;
+		return false;
+	}
+	return true;
+}
+
+void NativeDevice8::TaaObjectAfterDraw(D3DPRIMITIVETYPE type, bool indexed, UINT count, UINT start, INT baseVertex)
+{
+	// Only OPAQUE draws of an armed frame before TAA (TERRAIN draws are the terrain: camera motion)
+	const int top = m_passDepth > 0 ? m_passStack[m_passDepth - 1] : -1;
+	if (!m_taaJitterActive || top != (int)REMASTER_PASS_OPAQUE)
+		return;
+	const RemasterTaaObject& o = m_taaObject;
+	if (o.kind == (UINT)REMASTER_TAA_OBJECT_SKIN)
+	{
+		++m_taaSkinDraws;	// no vector for skins yet: camera motion, the history clipped
+		return;
+	}
+	// The mesh's world matrix this frame (its first draw's) and the previous frame's
+	TaaObjectEntry& e = m_taaObjects[o.id];
+	if (e.model != o.model || e.vertexCount != o.vertexCount)
+	{
+		e = TaaObjectEntry();	// a new mesh, or a freed id reused by another: no previous matrix
+		e.model = o.model;
+		e.vertexCount = o.vertexCount;
+	}
+	const D3DMATRIX& world = Transform(D3DTS_WORLD);
+	if (e.frame[0] != m_taaFrames)
+	{
+		e.world[1] = e.world[0];
+		e.frame[1] = e.frame[0];
+		e.world[0] = world;
+		e.frame[0] = m_taaFrames;
+	}
+	if (!m_taaHistoryValid || e.frame[1] + 1 != m_taaFrames || memcmp(&e.world[1], &world, sizeof(world)) == 0)
+		return;	// static (or no previous frame): the camera's reprojection is exact
+	// The draws that can be matched: projected fixed-function triangles that write the scene's depth
+	const DWORD* rs = m_renderStates;
+	const DWORD zfunc = rs[D3DRS_ZFUNC];
+	if ((type != D3DPT_TRIANGLELIST && type != D3DPT_TRIANGLESTRIP) || m_drawLegacyVS || (m_vertexShader & D3DFVF_POSITION_MASK) != D3DFVF_XYZ
+		|| !rs[D3DRS_ZENABLE] || !rs[D3DRS_ZWRITEENABLE] || (zfunc != D3DCMP_LESS && zfunc != D3DCMP_LESSEQUAL && zfunc != D3DCMP_EQUAL)
+		|| m_renderTarget != m_backBuffer || m_targetDepthResource != (ID3D11Resource*)m_sceneDepth || !m_sceneDepth || m_targetScaled || !m_targetDSV)
+	{
+		++m_taaRedrawSkipped;
+		return;
+	}
+	if (!TaaEnsureVelocity())
+		return;
+	double w[16], pw[16];
+	ToDouble(e.world[1], w);
+	Mul(w, m_taaPrevViewProj, pw);
+	D3D11_MAPPED_SUBRESOURCE mapped;
+	if (FAILED(m_context->Map(m_taaVelocityCB, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
+	{
+		LogOnce("taa.velocity.map", "TAA: Map of the velocity constants failed; that mesh follows the camera only");
+		return;
+	}
+	VelocityConstants* c = static_cast<VelocityConstants*>(mapped.pData);
+	for (int i = 0; i < 16; ++i)
+		c->prevWvp[i] = (float)pw[i];
+	c->motionScale[0] = 0.5f * (float)(m_viewport.Width ? m_viewport.Width : 1);
+	c->motionScale[1] = -0.5f * (float)(m_viewport.Height ? m_viewport.Height : 1);
+	c->motionScale[2] = c->motionScale[3] = 0.0f;
+	m_context->Unmap(m_taaVelocityCB, 0);
+	if (!m_taaVelocityUsed)
+	{
+		const UINT zero[4] = {};
+		m_context->ClearRenderTargetView(m_taaVelocityRTV, (const float*)zero);	// all bits 0: no tag
+		m_taaVelocityUsed = true;
+	}
+	// The same geometry, viewport (with the jitter), rasteriser state and depth buffer; depth EQUAL, no write
+	m_context->OMSetRenderTargets(1, &m_taaVelocityRTV, m_targetDSV);
+	m_context->OMSetDepthStencilState(m_taaVelocityDS, 0);
+	m_context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFF);
+	m_context->VSSetShader(m_taaVelocityVS, nullptr, 0);
+	m_context->VSSetConstantBuffers(4, 1, &m_taaVelocityCB);
+	if (m_bound.gs)
+		m_context->GSSetShader(nullptr, nullptr, 0);
+	m_context->PSSetShader(m_taaVelocityPS, nullptr, 0);
+	if (indexed)
+		m_context->DrawIndexed(count, start, baseVertex);
+	else
+		m_context->Draw(count, start);
+	// The draw's own state back
+	m_context->OMSetRenderTargets(1, &m_targetRTV, m_targetDSV);
+	m_context->OMSetDepthStencilState(m_bound.depth, m_bound.stencilRef);
+	m_context->OMSetBlendState(m_bound.blend, nullptr, m_bound.sampleMask);
+	m_context->VSSetShader(m_bound.vs, nullptr, 0);
+	if (m_bound.gs)
+		m_context->GSSetShader(m_bound.gs, nullptr, 0);
+	m_context->PSSetShader(m_bound.ps, nullptr, 0);
+	++m_taaRedraws;
+}
+
 void NativeDevice8::LogTaaSummary()
 {
 	if (!m_taaSettings.enabled && !m_taaFrames && !m_taaRefused)
 		return;
-	char buf[512];
-	snprintf(buf, sizeof(buf), "%llu armed frames (%llu refused), %llu TAA passes, %llu skipped, %llu history resets, %llu cuts from the game, %llu still frames, %llu jittered draws",
-		m_taaFrames, m_taaRefused, m_taaRuns, m_taaSkipped, m_taaResets, m_taaCuts, m_taaStillFrames, m_taaJitteredDraws);
+	char buf[768];
+	snprintf(buf, sizeof(buf), "%llu armed frames (%llu refused), %llu TAA passes, %llu skipped, %llu history resets, %llu cuts from the game, %llu camera jumps, "
+		"%llu still frames, %llu jittered draws; %llu mesh calls, %llu moving draws redrawn, %llu not (state), %llu skin draws (camera motion), mesh table peak %llu",
+		m_taaFrames, m_taaRefused, m_taaRuns, m_taaSkipped, m_taaResets, m_taaCuts, m_taaAutoCuts, m_taaStillFrames, m_taaJitteredDraws, m_taaObjectCalls, m_taaRedraws,
+		m_taaRedrawSkipped, m_taaSkinDraws, m_taaObjectsPeak);
 	Log("D3D8on11: TAA: %s", buf);
 	TraceNote("device", "taa", buf);
 }

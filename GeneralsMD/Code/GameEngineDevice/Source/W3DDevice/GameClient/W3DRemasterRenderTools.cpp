@@ -32,6 +32,7 @@
 #include "Common/GameLOD.h"	// W5/F5 chunk 5 gates: Generals Online's quality reduction (read only)
 #include "WW3D2/dx8wrapper.h"
 #include "WW3D2/mesh.h"	// W5/F5 chunk 4: the mesh renderer's shadow hook
+#include "WW3D2/meshmdl.h"	// F9 chunk 3: the mesh renderer's TAA hook (the model's flags)
 #include "WW3D2/surfaceclass.h"
 #include <stb_image_write.h>
 #if RTS_REMASTER_D3D11
@@ -1591,10 +1592,45 @@ static void W3DRemaster_ApplySoftParticles()
 // the previous frames at TRANSLUCENT's begin, so effects, health bars, text and the UI are never touched. The shell map behind
 // the menus stays classic. Needs the extension version 20 (else off, one line).
 static bool s_taaOn = false;	///< the renderer accepted the TAA settings
+static bool s_taaFrameArmed = false;	///< this scene's SetTaaFrame was accepted (from the Terrain pass's begin to Translucent's)
+
+/// F9 chunk 3: the mesh renderer's hook (installed while TAA is on): names the mesh whose draws follow, so a moving one gets its
+/// own motion. Reads only what the renderer reads already (the mesh, its model, its flags).
+static void W3DRemaster_TaaMeshHook(MeshClass* mesh)
+{
+	if (!s_taaFrameArmed || s_rendererExt == nullptr)
+		return;
+	if (mesh == nullptr)
+	{
+		s_rendererExt->SetTaaObject(nullptr);
+		return;
+	}
+	MeshModelClass* model = mesh->Peek_Model();
+	if (model == nullptr)
+	{
+		s_rendererExt->SetTaaObject(nullptr);
+		return;
+	}
+	RemasterTaaObject object = {};
+	object.size = sizeof(object);
+	if (model->Get_Flag(MeshModelClass::SKIN))
+		object.kind = REMASTER_TAA_OBJECT_SKIN;
+	else if (model->Get_Flag(MeshModelClass::ALIGNED) || model->Get_Flag(MeshModelClass::ORIENTED))
+		object.kind = REMASTER_TAA_OBJECT_FACING;
+	else
+		object.kind = REMASTER_TAA_OBJECT_RIGID;
+	object.id = (unsigned long long)(uintptr_t)mesh;
+	object.model = (unsigned long long)(uintptr_t)model;
+	object.vertexCount = (UINT)model->Get_Vertex_Count();
+	object.baseVertex = object.kind == REMASTER_TAA_OBJECT_SKIN ? (UINT)mesh->Get_Base_Vertex_Offset() : 0u;
+	s_rendererExt->SetTaaObject(&object);
+}
 
 static void W3DRemaster_ApplyTaa()
 {
 	s_taaOn = false;
+	s_taaFrameArmed = false;
+	DX8Wrapper_TaaMeshHook = nullptr;
 	bool enabled = TheGlobalData->m_remasterTaa == 1;
 	const char* source = "RemasterTAA";
 	const AsciiString& name = TheGlobalData->m_remasterTaaSwitch;
@@ -1674,6 +1710,7 @@ static void W3DRemaster_ApplyTaa()
 		return;
 	}
 	s_taaOn = true;
+	DX8Wrapper_TaaMeshHook = W3DRemaster_TaaMeshHook;	// chunk 3: moving meshes get their own motion
 	NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: TAA (%s): stability %g, sharpen %g, jitter %u%s%s%s; the opaque world only (effects, health bars, text "
 		"and the UI are drawn after it); a render scale and screen filters keep the classic frame; the shell map behind the menus stays classic", source,
 		(double)stability, (double)sharpen, settings.jitter, settings.clip == REMASTER_TAA_CLIP_OFF ? ", clip off (testing aid)" : "",
@@ -1868,6 +1905,8 @@ static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
 		DX8Wrapper_SoftParticleClassHook = nullptr;
 		DX8Wrapper_SoftParticleClass = 0;
 		s_taaOn = false;	// F9
+		s_taaFrameArmed = false;
+		DX8Wrapper_TaaMeshHook = nullptr;
 		s_rendererExt = nullptr;
 		return;
 	}
@@ -1930,7 +1969,11 @@ void W3DRemaster_MarkPass(W3DRemasterPass pass, bool begin)
 			s_rendererExt->SetSoftParticleFrame(TRUE);
 		// F9: each scene's TERRAIN pass arms TAA (not behind the menus: the shell map stays classic)
 		if (s_taaOn && begin && pass == W3DREMASTER_PASS_TERRAIN && !(TheShell != nullptr && TheShell->isShellActive()))
-			s_rendererExt->SetTaaFrame((TheGameLogic != nullptr && TheGameLogic->isInGame() && TheGameLogic->isGamePaused()) ? (UINT)REMASTER_TAA_FRAME_STILL : 0u);
+			s_taaFrameArmed = s_rendererExt->SetTaaFrame((TheGameLogic != nullptr && TheGameLogic->isInGame() && TheGameLogic->isGamePaused()) ? (UINT)REMASTER_TAA_FRAME_STILL : 0u) != FALSE;
+		else if (s_taaFrameArmed && begin && (pass == W3DREMASTER_PASS_TRANSLUCENT || pass == W3DREMASTER_PASS_TERRAIN))
+			s_taaFrameArmed = false;	// chunk 3: TAA ran (or another scene's Terrain pass was not armed): no more mesh calls
+		if (s_taaFrameArmed && !begin && pass == W3DREMASTER_PASS_WORLD)
+			s_taaFrameArmed = false;
 	}
 #else
 	(void)pass;

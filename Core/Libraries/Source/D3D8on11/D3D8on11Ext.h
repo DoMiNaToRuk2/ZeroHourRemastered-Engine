@@ -66,7 +66,8 @@ static const GUID IID_IRemasterD3D11Ext = { 0xa3c1e5f2, 0x7b4d, 0x4c8e, { 0x9f, 
 /// 16: F6 (soft particles: RemasterSoftParticleSettings / SetSoftParticleSettings, SetSoftParticleFrame and SetSoftParticleClass
 ///     appended at the end; the debug views SOFT_DEPTH and SOFT_FADE (6 and 7)).
 /// 17-19: F4, F7 and F8 (their own branches).
-/// 20: F9 (temporal anti-aliasing: RemasterTaaSettings / SetTaaSettings and SetTaaFrame appended at the end).
+/// 20: F9 (temporal anti-aliasing: RemasterTaaSettings / SetTaaSettings, SetTaaFrame and (chunk 3) RemasterTaaObject /
+///     SetTaaObject appended at the end).
 #define REMASTER_D3D11_EXT_VERSION 20
 
 /// The passes of a frame. WORLD is the 3D world of the tactical view (W3DDisplay::draw's drawViews(); also the menus' shell
@@ -488,6 +489,29 @@ struct RemasterTaaSettings
 	UINT reserved[4];	///< zero
 };
 
+/// F9 chunk 3 (version 20): RemasterTaaObject.kind.
+enum RemasterTaaObjectKind
+{
+	REMASTER_TAA_OBJECT_RIGID = 1,	///< a mesh drawn with its own world matrix (a hull, a turret, a barrel, a building)
+	REMASTER_TAA_OBJECT_FACING = 2,	///< a camera-facing mesh (ALIGNED / ORIENTED): its matrix turns with the camera
+	REMASTER_TAA_OBJECT_SKIN = 3,	///< a skin deformed on the CPU and drawn with an identity world matrix (no vector yet: camera motion)
+	REMASTER_TAA_OBJECT_KIND_COUNT
+};
+
+/// F9 chunk 3 (version 20): the mesh whose draws follow (SetTaaObject). The renderer keeps each id's world matrix from frame to
+/// frame; a draw in OPAQUE whose matrix changed since the previous frame is drawn again into the velocity target (the screen
+/// motion of each pixel from the previous frame), so the history follows the moving object instead of being clipped.
+struct RemasterTaaObject
+{
+	UINT size;	///< sizeof(RemasterTaaObject), set by the caller
+	UINT kind;	///< RemasterTaaObjectKind
+	unsigned long long id;	///< the mesh (its address); never 0
+	unsigned long long model;	///< its model (its address): a freed and reused id with another model starts again
+	UINT vertexCount;	///< the model's vertex count (the same check)
+	UINT baseVertex;	///< a skin's first vertex in the shared buffer (0 otherwise)
+	UINT reserved[2];	///< zero
+};
+
 class IRemasterD3D11Ext
 {
 public:
@@ -607,4 +631,8 @@ public:
 	/// inside TERRAIN within WORLD, the world drawn into a texture, a render scale, the device not ready): nothing is jittered and
 	/// the history is thrown away (a second view in the same WORLD pass: refused, the history kept).
 	virtual BOOL STDMETHODCALLTYPE SetTaaFrame(UINT flags) = 0;
+	/// The mesh whose draws follow (null: none, the draws that follow move with the camera only). Called by the mesh renderer before
+	/// each mesh's draws while a frame is armed. False (nothing changed) for a wrong size, an unknown kind, an id of 0 or TAA off.
+	/// Costs a store; only OPAQUE draws of an armed frame use it.
+	virtual BOOL STDMETHODCALLTYPE SetTaaObject(const RemasterTaaObject* object) = 0;
 };

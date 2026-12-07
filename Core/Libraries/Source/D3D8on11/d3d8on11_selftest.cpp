@@ -4677,6 +4677,9 @@ struct TaaSceneOptions
 	bool cut = false;	///< its cut flag
 	bool still = false;	///< its still flag
 	float edgeNdc = 0.0f;
+	bool object = false;	///< chunk 3: a two-tone quad at view depth 900 in OPAQUE, moved by its world matrix
+	float objectX = 0.0f;	///< its world translation (x)
+	bool objectId = true;	///< it is named with SetTaaObject (false: it moves with the camera only)
 	BOOL armed = FALSE;	///< out
 };
 
@@ -4768,6 +4771,30 @@ static bool DrawTaaScene(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, TaaScene
 		dev->SetRenderState(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
 		ext->MarkPass(REMASTER_PASS_TERRAIN, FALSE);
 		ext->MarkPass(REMASTER_PASS_OPAQUE, TRUE);
+		if (SUCCEEDED(hr) && o.object)
+		{
+			// Chunk 3: the object, x -200..0 bright and 0..200 grey, y -200..200, at z = 100 (view depth 900)
+			const V obj[12] = {
+				{ -200.0f, -200.0f, 100.0f, 0xFFE0E0E0 }, { 0.0f, -200.0f, 100.0f, 0xFFE0E0E0 }, { -200.0f, 200.0f, 100.0f, 0xFFE0E0E0 },
+				{ 0.0f, -200.0f, 100.0f, 0xFFE0E0E0 }, { 0.0f, 200.0f, 100.0f, 0xFFE0E0E0 }, { -200.0f, 200.0f, 100.0f, 0xFFE0E0E0 },
+				{ 0.0f, -200.0f, 100.0f, 0xFF808080 }, { 200.0f, -200.0f, 100.0f, 0xFF808080 }, { 0.0f, 200.0f, 100.0f, 0xFF808080 },
+				{ 200.0f, -200.0f, 100.0f, 0xFF808080 }, { 200.0f, 200.0f, 100.0f, 0xFF808080 }, { 0.0f, 200.0f, 100.0f, 0xFF808080 } };
+			D3DMATRIX world = identity;
+			world._41 = o.objectX;
+			dev->SetTransform(D3DTS_WORLD, &world);
+			dev->SetVertexShader(D3DFVF_XYZ | D3DFVF_DIFFUSE);
+			RemasterTaaObject id = {};
+			id.size = sizeof(id);
+			id.kind = REMASTER_TAA_OBJECT_RIGID;
+			id.id = 0x7A410001ull;
+			id.model = 0x7A410002ull;
+			id.vertexCount = 12;
+			if (o.objectId)
+				ext->SetTaaObject(&id);
+			hr = dev->DrawPrimitiveUP(D3DPT_TRIANGLELIST, 4, obj, sizeof(V));
+			ext->SetTaaObject(nullptr);
+			dev->SetTransform(D3DTS_WORLD, &identity);
+		}
 		ext->MarkPass(REMASTER_PASS_OPAQUE, FALSE);
 		ext->MarkPass(REMASTER_PASS_TRANSLUCENT, TRUE);
 		ext->MarkPass(REMASTER_PASS_TRANSLUCENT, FALSE);
@@ -4954,6 +4981,51 @@ void SelfTest::TestTaa(IRemasterD3D11Ext* ext)
 				m_report.Line("ext.taa.ui", buf);
 			else
 				m_report.Fail("ext.taa.ui", buf);
+		}
+	}
+	// ext.taa.object (chunk 3): the clip off (so a wrong history shows), a two-tone object still for 12 frames, then moved 8 pixels
+	// right by its world matrix. Named (SetTaaObject), the pixels left of its new boundary take the bright half's history from
+	// where they were; unnamed (the camera's reprojection only) they keep the grey history of the place. Its trailing strip
+	// (ground again, the object was in front there) is thrown away by the depth test: ground.
+	if (ok)
+	{
+		RemasterTaaSettings noClip = on;
+		noClip.clip = REMASTER_TAA_CLIP_OFF;
+		ok = ext->SetTaaSettings(&noClip) ? true : (error = "SetTaaSettings refused the clip off", false);
+		const float shift = 8.0f / (float)w * 2.0f * 900.0f;	// 8 pixels at view depth 900
+		int named[3] = {}, unnamed[3] = {};
+		for (int run = 0; ok && run < 2; ++run)
+		{
+			std::vector<DWORD> img;
+			for (int f = 0; ok && f < 13; ++f)
+			{
+				TaaSceneOptions o = base;
+				o.cut = f == 0;
+				o.object = true;
+				o.objectId = run == 0;
+				o.objectX = f < 12 ? 0.0f : shift;
+				ok = DrawTaaScene(m_dev, ext, o, img, w, h, error);
+			}
+			if (!ok)
+				break;
+			const UINT y = h / 2 + h / 16;	// inside the object (rows h/2 +- 0.11 h), below the bright bar's edge test row
+			const UINT boundary = w / 2 + 8;	// the new boundary between the halves
+			const UINT leftEdge = (UINT)((-200.0f / 900.0f + 1.0f) * 0.5f * (float)w);	// the old left edge
+			auto red = [&](UINT px) { return (int)((img[(size_t)y * w + px] >> 16) & 0xFF); };
+			int* r = run == 0 ? named : unnamed;
+			r[0] = red(boundary - 4);	// was grey, now bright
+			r[1] = red(leftEdge + 4);	// the trailing strip: ground again
+			r[2] = red(boundary + 4);	// grey before and after
+		}
+		if (ok)
+		{
+			const bool pass = named[0] >= 0xE0 - 12 && named[1] <= 0x20 + 8 && abs(named[2] - 0x80) <= 8 && unnamed[0] < 0xC0;
+			snprintf(buf, sizeof(buf), "%s (clip off, moved 8 px: named left of the new boundary %d (bright 224), trailing strip %d (ground 32), right %d (grey 128); "
+				"unnamed (camera only) left of the boundary %d, trailing %d)", pass ? "pass" : "FAIL", named[0], named[1], named[2], unnamed[0], unnamed[1]);
+			if (pass)
+				m_report.Line("ext.taa.object", buf);
+			else
+				m_report.Fail("ext.taa.object", buf);
 		}
 	}
 	ext->SetTaaSettings(&offSettings);

@@ -135,6 +135,11 @@ class MeshClass;
 typedef void (*DX8Wrapper_ShadowMeshHookType) (MeshClass* mesh);
 extern DX8Wrapper_ShadowMeshHookType DX8Wrapper_ShadowMeshHook;
 /*
+** 0 Hour Remastered (F9 chunk 3): called by the mesh renderer before each mesh's draws (DX8TextureCategoryClass::Render) and with
+** null after them, while TAA is on, so the native renderer can give moving meshes their own motion; null (the default) = no call.
+*/
+extern DX8Wrapper_ShadowMeshHookType DX8Wrapper_TaaMeshHook;
+/*
 ** 0 Hour Remastered (W5/F5 chunk 4): while the shadow map's off-screen casters are on, W3DTreeBuffer asks this for each tree the
 ** camera does not see: true = its shadow can reach into the view, so it is drawn too (outside the view it adds no pixel; the
 ** native renderer casts it). Null (the default) = no call.

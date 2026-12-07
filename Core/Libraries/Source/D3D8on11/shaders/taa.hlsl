@@ -26,6 +26,8 @@
 //   ps_blend: the camera reprojection (from the depth and the previous frame's view-projection), the disocclusion test,
 //             the clip and the blend; writes the new history (R16G16B16A16_FLOAT, in the blend space).
 //   ps_write: the history back into the world's target (RGB only; alpha keeps the shore opacity), with the sharpen.
+//   vs_velocity / ps_velocity (chunk 3): a moving mesh's draw again into the velocity target (depth EQUAL, so only the samples
+//             the draw won): its depth (the tag) and its screen motion from the previous frame, packed.
 
 cbuffer TaaConstants : register(b0)
 {
@@ -42,6 +44,9 @@ cbuffer TaaConstants : register(b0)
 
 Texture2DMS<float> g_depthMS : register(t4);
 Texture2D<float> g_depth1 : register(t5);
+Texture2DMS<uint2> g_velocityMS : register(t6);	// chunk 3: the velocity target (depth tag, packed motion; 0 = none)
+Texture2D<uint2> g_velocity1 : register(t7);
+Texture2D<uint> g_motion : register(t8);	// ps_blend: the closest sample's packed motion (0 = camera motion)
 
 Texture2D<float4> g_current : register(t0);
 Texture2D<float> g_curDepth : register(t1);
@@ -57,24 +62,110 @@ float4 vs_main(uint id : SV_VertexID) : SV_Position
 }
 
 // ---------------------------------------------------------------------------------------------------
-// The closest depth
+// The closest depth, and (chunk 3) the object motion of that sample: only where the velocity target's depth tag is the final
+// depth (a later static draw in front of a moving one is not drawn into the velocity target, so its pixels keep the tag of the
+// moving draw behind; those use camera motion)
 
-float ps_depth(float4 position : SV_Position) : SV_Target
+struct DepthOutput
 {
-	return g_depth1.Load(int3(int2(position.xy), 0));
+	float depth : SV_Target0;
+	uint motion : SV_Target1;
+};
+
+uint MotionIfTagged(uint2 v, float d)
+{
+	return (v.x != 0u && abs(asfloat(v.x) - d) <= 2.0e-6) ? v.y : 0u;
 }
 
-float ps_depth_ms(float4 position : SV_Position) : SV_Target
+DepthOutput ps_depth(float4 position : SV_Position)
+{
+	const int3 p = int3(int2(position.xy), 0);
+	DepthOutput o;
+	o.depth = g_depth1.Load(p);
+	o.motion = MotionIfTagged(g_velocity1.Load(p), o.depth);
+	return o;
+}
+
+DepthOutput ps_depth_ms(float4 position : SV_Position)
 {
 	const int2 p = int2(position.xy);
 	const uint samples = (uint)g_params.w;
 	float d = g_depthMS.Load(p, 0);
+	uint closest = 0u;
 	[unroll] for (uint i = 1; i < 8; ++i)
 	{
 		if (i < samples)
-			d = min(d, g_depthMS.Load(p, i));
+		{
+			const float s = g_depthMS.Load(p, i);
+			if (s < d)
+			{
+				d = s;
+				closest = i;
+			}
+		}
 	}
-	return d;
+	DepthOutput o;
+	o.depth = d;
+	o.motion = MotionIfTagged(g_velocityMS.Load(p, closest), d);
+	return o;
+}
+
+// ---------------------------------------------------------------------------------------------------
+// The velocity redraw (chunk 3). The position is computed exactly as the fixed-function vertex shader computes it (shaders\ff.hlsl
+// vs_main: the same constant buffers, the same expression), so the depth matches the draw's bit for bit and the EQUAL test keeps
+// only the samples the draw won.
+
+cbuffer FFVSMatricesV : register(b2)
+{
+	row_major float4x4 g_wvp;	// world * view * projection (this frame, no jitter: the jitter is in the viewport)
+	row_major float4x4 g_worldViewUnused;
+	row_major float4x4 g_normalMatrixUnused;
+};
+
+cbuffer FFVSConstantsV : register(b0)
+{
+	row_major float4x4 g_texMatrixUnused[8];
+	float4 g_rhwScaleUnused;
+	float4 g_pixelOffset;	// 1 / viewport width, -1 / viewport height (D3D9 pixel centres), min z, 1 / (max z - min z)
+};
+
+cbuffer VelocityConstants : register(b4)
+{
+	row_major float4x4 g_prevWvp;	// the previous frame's world x view-projection of this mesh
+	float4 g_motionScale;	// x: viewport width / 2, y: -viewport height / 2
+};
+
+struct VelocityInput
+{
+	float4 position : POSITION;
+};
+
+struct VelocityOutput
+{
+	float4 position : SV_Position;
+	float4 current : TEXCOORD0;	// this frame's clip position (no half pixel, no jitter)
+	float4 previous : TEXCOORD1;	// the previous frame's
+};
+
+VelocityOutput vs_velocity(VelocityInput input)
+{
+	VelocityOutput o;
+	const float4 pos = float4(input.position.xyz, 1.0);
+	o.position = mul(pos, g_wvp);
+	o.current = o.position;
+	o.position.xy += g_pixelOffset.xy * o.position.w;
+	o.previous = mul(pos, g_prevWvp);
+	return o;
+}
+
+uint2 ps_velocity(VelocityOutput input) : SV_Target
+{
+	float2 motion = float2(-4096.0, -4096.0);	// behind the previous camera: off screen (history thrown away)
+	if (input.previous.w > 1e-6 && abs(input.current.w) > 1e-6)
+		motion = (input.previous.xy / input.previous.w - input.current.xy / input.current.w) * g_motionScale.xy;
+	// 1/32 pixel steps, +-1023 pixels, never 0 (0 = no object motion)
+	const float2 m = clamp(round(motion * 32.0), -32736.0, 32736.0) + 32768.0;
+	return uint2(asuint(input.position.z), (uint)m.x | ((uint)m.y << 16));
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -192,6 +283,8 @@ float4 ps_blend(float4 position : SV_Position) : SV_Target
 		// (the vertex stage moves D3D8 geometry by D3D9's half pixel, (1 / width, -1 / height) in NDC: taken out here and put back
 		// below, as the shadow map's apply does)
 		const float2 pc = float2(closestAt) + 0.5 - g_jitter.xy;
+		// Chunk 3: the closest pixel's object motion, where a moving mesh is the visible surface
+		const uint packed = g_motion.Load(int3(clamp(closestAt, int2(0, 0), int2(g_size.xy) - 1), 0));
 		const float2 halfPixel = float2(1.0 / g_viewport.z, -1.0 / g_viewport.w);
 		const float4 v = float4((pc.x - g_viewport.x) / g_viewport.z * 2.0 - 1.0 - halfPixel.x, 1.0 - (pc.y - g_viewport.y) / g_viewport.w * 2.0 - halfPixel.y,
 			(closest - g_jitter.z) * g_jitter.w, 1.0);
@@ -201,7 +294,15 @@ float4 ps_blend(float4 position : SV_Position) : SV_Target
 		const float prevW = abs(ww) > 1e-30 ? prevClip.w / ww : 0.0;
 		bool valid = prevW > 1e-6;
 		float2 prevPixel = 0.0;
-		if (valid)
+		if (packed != 0u)
+		{
+			// The mesh's own motion (its previous world matrix and the previous camera). No depth test: the history there held
+			// this mesh one frame ago; what it no longer matches is clipped.
+			const float2 motion = (float2(packed & 0xFFFFu, packed >> 16) - 32768.0) / 32.0;
+			prevPixel = position.xy + motion;
+			valid = all(prevPixel >= g_viewport.xy) && all(prevPixel <= g_viewport.xy + g_viewport.zw);
+		}
+		else if (valid)
 		{
 			const float2 ndc = prevClip.xy / prevClip.w + halfPixel;
 			const float2 prevAt = float2(g_viewport.x + (ndc.x + 1.0) * 0.5 * g_viewport.z, g_viewport.y + (1.0 - ndc.y) * 0.5 * g_viewport.w);
