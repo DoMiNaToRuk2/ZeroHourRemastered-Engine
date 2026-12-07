@@ -231,7 +231,7 @@ public:
 	BOOL STDMETHODCALLTYPE SetSoftParticleClass(UINT cls) override;
 	// F9: IRemasterD3D11Ext version 20, temporal anti-aliasing (d3d8on11_taa.cpp)
 	BOOL STDMETHODCALLTYPE SetTaaSettings(const RemasterTaaSettings* settings) override;
-	BOOL STDMETHODCALLTYPE SetTaaFrame(BOOL cut) override;
+	BOOL STDMETHODCALLTYPE SetTaaFrame(UINT flags) override;
 	// SelfTestAccess (W2)
 	bool ReadSceneDepth(std::vector<float>& linear, UINT& width, UINT& height, std::string& error) override;
 	// SelfTestAccess (W3c, G53; d3d8on11_pixelhistory.cpp)
@@ -1219,6 +1219,7 @@ private:
 	bool m_taaCaptured = false;	///< OPAQUE's begin kept this frame's camera
 	bool m_taaHistoryValid = false;	///< the history and previous depth belong to the previous frame
 	bool m_taaFailed = false;	///< an object could not be created (logged once); retried after the next Reset
+	bool m_taaStill = false;	///< SetTaaFrame's STILL flag for this frame
 	float m_taaJitter[2] = {};	///< this frame's jitter in pixels
 	UINT m_taaIndex = 0;	///< frames since the last history reset (the jitter sequence's position)
 	UINT m_taaCur = 0;	///< which of the two history / depth textures this frame writes
@@ -1246,7 +1247,7 @@ private:
 	ID3D11Buffer* m_taaConstants = nullptr;
 	ID3D11SamplerState* m_taaLinear = nullptr;
 	ID3D11BlendState* m_taaWriteRGB = nullptr;	///< no blending, RGB write mask
-	unsigned long long m_taaFrames = 0, m_taaRuns = 0, m_taaRefused = 0, m_taaResets = 0, m_taaCuts = 0, m_taaSkipped = 0, m_taaJitteredDraws = 0;	///< summary
+	unsigned long long m_taaFrames = 0, m_taaRuns = 0, m_taaRefused = 0, m_taaResets = 0, m_taaCuts = 0, m_taaStillFrames = 0, m_taaSkipped = 0, m_taaJitteredDraws = 0;	///< summary
 	bool TaaEnsureObjects(DXGI_FORMAT inputFormat);	///< false (logged once) when an object cannot be created
 	void TaaAtMarker(RemasterPass pass, BOOL begin);	///< MarkPass: OPAQUE's begin keeps the camera, TRANSLUCENT's begin runs TAA, WORLD's end disarms
 	void TaaRun();	///< the TAA pass

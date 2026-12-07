@@ -4675,6 +4675,7 @@ struct TaaSceneOptions
 {
 	bool arm = false;	///< SetTaaFrame in TERRAIN
 	bool cut = false;	///< its cut flag
+	bool still = false;	///< its still flag
 	float edgeNdc = 0.0f;
 	BOOL armed = FALSE;	///< out
 };
@@ -4755,7 +4756,7 @@ static bool DrawTaaScene(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, TaaScene
 		dev->BeginScene();
 		ext->MarkPass(REMASTER_PASS_WORLD, TRUE);
 		ext->MarkPass(REMASTER_PASS_TERRAIN, TRUE);
-		o.armed = o.arm ? ext->SetTaaFrame(o.cut ? TRUE : FALSE) : FALSE;
+		o.armed = o.arm ? ext->SetTaaFrame((o.cut ? (UINT)REMASTER_TAA_FRAME_CUT : 0u) | (o.still ? (UINT)REMASTER_TAA_FRAME_STILL : 0u)) : FALSE;
 		dev->SetVertexShader(D3DFVF_XYZ | D3DFVF_DIFFUSE);
 		HRESULT hr = dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, ground, sizeof(V));
 		dev->SetRenderState(D3DRS_ZFUNC, D3DCMP_ALWAYS);
@@ -4867,7 +4868,7 @@ void SelfTest::TestTaa(IRemasterD3D11Ext* ext)
 		bad.reserved[3] = 1;
 		accepted += ext->SetTaaSettings(&bad) ? 1 : 0;
 		const BOOL offOk = ext->SetTaaSettings(&offSettings);
-		const BOOL frameOff = ext->SetTaaFrame(FALSE);	// off, and outside any pass
+		const BOOL frameOff = ext->SetTaaFrame(0);	// off, and outside any pass
 		snprintf(buf, sizeof(buf), "%d of 10 bad settings accepted, off %s, a frame while off %s", accepted, offOk ? "accepted" : "refused", frameOff ? "accepted" : "refused");
 		if (accepted || !offOk || frameOff)
 			m_report.Fail("ext.taa.settings", buf);

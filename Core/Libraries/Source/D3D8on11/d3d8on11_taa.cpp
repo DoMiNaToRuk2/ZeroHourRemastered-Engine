@@ -165,6 +165,7 @@ struct TaaConstants
 	float params[4];
 	float params2[4];
 	float size[4];
+	float params3[4];
 };
 
 const char* const s_taaClipNames[REMASTER_TAA_CLIP_COUNT] = { "variance", "off (testing aid)" };
@@ -216,9 +217,10 @@ BOOL NativeDevice8::SetTaaSettings(const RemasterTaaSettings* settings)
 	return TRUE;
 }
 
-BOOL NativeDevice8::SetTaaFrame(BOOL cut)
+BOOL NativeDevice8::SetTaaFrame(UINT flags)
 {
 	m_taaArmed = false;
+	m_taaStill = false;
 	m_taaJitterActive = false;
 	m_taaCaptured = false;
 	if (!m_taaSettings.enabled)
@@ -231,7 +233,9 @@ BOOL NativeDevice8::SetTaaFrame(BOOL cut)
 		return FALSE;
 	}
 	const char* why = nullptr;
-	if (m_taaFailed)
+	if (flags & ~(UINT)REMASTER_TAA_FRAME_ALL)
+		why = "unknown flags";
+	else if (m_taaFailed)
 		why = "the objects could not be created";
 	else if (m_lost || !m_drawReady || !m_context || m_nativeDrawActive)
 		why = "the device is not ready";
@@ -252,7 +256,7 @@ BOOL NativeDevice8::SetTaaFrame(BOOL cut)
 		TaaReset(nullptr);
 		return FALSE;
 	}
-	if (cut)
+	if (flags & REMASTER_TAA_FRAME_CUT)
 	{
 		++m_taaCuts;
 		TaaReset(nullptr);
@@ -267,6 +271,7 @@ BOOL NativeDevice8::SetTaaFrame(BOOL cut)
 	}
 	m_taaArmed = true;
 	m_taaJitterActive = true;
+	m_taaStill = (flags & REMASTER_TAA_FRAME_STILL) != 0;
 	++m_taaFrames;
 	return TRUE;
 }
@@ -397,6 +402,14 @@ void NativeDevice8::TaaRun()
 	c.size[1] = (float)m_pp.BackBufferHeight;
 	c.size[2] = 1.0f / (float)m_pp.BackBufferWidth;
 	c.size[3] = 1.0f / (float)m_pp.BackBufferHeight;
+	// A still frame: the game paused and the camera exactly where it was (any camera move returns to the normal blend)
+	const bool still = m_taaStill && m_taaHistoryValid && memcmp(vp, m_taaPrevViewProj, sizeof(vp)) == 0;
+	if (still)
+		++m_taaStillFrames;
+	c.params3[0] = 1.0f / 32.0f;
+	c.params3[1] = still ? 1.0f : 0.0f;
+	c.params3[2] = 0.04f;
+	c.params3[3] = 32.0f;
 	m_context->UpdateSubresource(m_taaConstants, 0, nullptr, &c, 0, 0);
 
 	const UINT cur = m_taaCur, prev = cur ^ 1u;
@@ -645,8 +658,8 @@ void NativeDevice8::LogTaaSummary()
 	if (!m_taaSettings.enabled && !m_taaFrames && !m_taaRefused)
 		return;
 	char buf[512];
-	snprintf(buf, sizeof(buf), "%llu armed frames (%llu refused), %llu TAA passes, %llu skipped, %llu history resets, %llu cuts from the game, %llu jittered draws",
-		m_taaFrames, m_taaRefused, m_taaRuns, m_taaSkipped, m_taaResets, m_taaCuts, m_taaJitteredDraws);
+	snprintf(buf, sizeof(buf), "%llu armed frames (%llu refused), %llu TAA passes, %llu skipped, %llu history resets, %llu cuts from the game, %llu still frames, %llu jittered draws",
+		m_taaFrames, m_taaRefused, m_taaRuns, m_taaSkipped, m_taaResets, m_taaCuts, m_taaStillFrames, m_taaJitteredDraws);
 	Log("D3D8on11: TAA: %s", buf);
 	TraceNote("device", "taa", buf);
 }

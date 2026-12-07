@@ -1930,7 +1930,7 @@ void W3DRemaster_MarkPass(W3DRemasterPass pass, bool begin)
 			s_rendererExt->SetSoftParticleFrame(TRUE);
 		// F9: each scene's TERRAIN pass arms TAA (not behind the menus: the shell map stays classic)
 		if (s_taaOn && begin && pass == W3DREMASTER_PASS_TERRAIN && !(TheShell != nullptr && TheShell->isShellActive()))
-			s_rendererExt->SetTaaFrame(FALSE);
+			s_rendererExt->SetTaaFrame((TheGameLogic != nullptr && TheGameLogic->isInGame() && TheGameLogic->isGamePaused()) ? (UINT)REMASTER_TAA_FRAME_STILL : 0u);
 	}
 #else
 	(void)pass;

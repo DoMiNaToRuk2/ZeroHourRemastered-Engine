@@ -37,6 +37,7 @@ cbuffer TaaConstants : register(b0)
 	float4 g_params;	// x: the new frame's weight; y: 1 = the history is valid; z: 1 = the HDR world (blend in c / (1 + c)); w: samples
 	float4 g_params2;	// x: sharpen 0..1; y: clip width (sigma); z: 1 = the clip is off; w: 1 = bilinear history (testing aid)
 	float4 g_size;	// width, height, 1 / width, 1 / height (the back buffer)
+	float4 g_params3;	// x: the still weight (1/32); y: 1 = a still frame; z: the clip move (luma) that counts as a change; w: the largest age
 };
 
 Texture2DMS<float> g_depthMS : register(t4);
@@ -183,6 +184,7 @@ float4 ps_blend(float4 position : SV_Position) : SV_Target
 	const float3 sigma = sqrt(max(m2 / 9.0 - mean * mean, 0.0));
 
 	float weight = g_params.x;
+	float age = 0.0;
 	float3 result = centre;
 	if (g_params.y > 0.5)
 	{
@@ -223,13 +225,22 @@ float4 ps_blend(float4 position : SV_Position) : SV_Target
 		if (valid)
 		{
 			const float2 uv = prevPixel * g_size.zw;
-			float3 h = ToYCoCg(g_params2.w > 0.5 ? SampleHistoryBilinear(uv) : SampleHistory(uv));
+			const float3 sampled = ToYCoCg(g_params2.w > 0.5 ? SampleHistoryBilinear(uv) : SampleHistory(uv));
+			float3 h = sampled;
 			if (g_params2.z < 0.5)
 				h = ClipToBox(h, mean, sigma * g_params2.y + 1.0 / 1024.0);
+			// The history's age (frames since it was last thrown away, in its alpha): the first frames after a reset are averaged
+			// equally (1/2, 1/3, ...) down to the stability's weight; in a still frame (the game paused, the camera still) down to
+			// the still weight, unless the clip had to move the history (something changed there).
+			const float prevAge = g_history.Load(int3(clamp(int2(prevPixel), int2(0, 0), int2(g_size.xy) - 1), 0)).a;
+			const bool clipMoved = abs(h.x - sampled.x) > g_params3.z;
+			const float floorWeight = (g_params3.y > 0.5 && !clipMoved) ? g_params3.x : weight;
+			weight = max(floorWeight, 1.0 / (prevAge + 2.0));
+			age = min(prevAge + 1.0, g_params3.w);
 			result = lerp(h, centre, weight);
 		}
 	}
-	return float4(max(FromYCoCg(result), 0.0), 1.0);
+	return float4(max(FromYCoCg(result), 0.0), age);
 }
 
 // ---------------------------------------------------------------------------------------------------

@@ -455,6 +455,14 @@ enum RemasterTaaHistory
 	REMASTER_TAA_HISTORY_COUNT
 };
 
+/// F9 (version 20): SetTaaFrame's flags.
+enum RemasterTaaFrameFlags
+{
+	REMASTER_TAA_FRAME_CUT = 1,	///< the camera jumped (the history is thrown away)
+	REMASTER_TAA_FRAME_STILL = 2,	///< the game's logic is paused: with the camera still too, the history accumulates longer
+	REMASTER_TAA_FRAME_ALL = 3
+};
+
 /// F9 (version 20, docs\plans\F9-TAA.md): temporal anti-aliasing of the opaque world (SetTaaSettings). With enabled 0 (the
 /// default) nothing is made or changed, SetTaaFrame refuses every frame and the picture is the classic one.
 ///
@@ -593,9 +601,10 @@ public:
 	/// Stores the TAA settings (settings->size must be set); false (nothing changed, logged once) for a wrong size or a value out
 	/// of range or NaN. Off releases TAA's objects. Takes effect at the next SetTaaFrame.
 	virtual BOOL STDMETHODCALLTYPE SetTaaSettings(const RemasterTaaSettings* settings) = 0;
-	/// Called once per WORLD pass at TERRAIN's begin. TRUE (armed): this frame's projected world draws are jittered until
-	/// TRANSLUCENT begins, where TAA runs. cut = TRUE throws the history away first (a camera jump the game knows of). FALSE (off,
-	/// not inside TERRAIN within WORLD, the world drawn into a texture, a render scale, the device not ready): nothing is jittered
-	/// and the history is thrown away.
-	virtual BOOL STDMETHODCALLTYPE SetTaaFrame(BOOL cut) = 0;
+	/// Called once per WORLD pass at TERRAIN's begin with RemasterTaaFrameFlags. TRUE (armed): this frame's projected world draws
+	/// are jittered until TRANSLUCENT begins, where TAA runs. CUT throws the history away first (a camera jump the game knows of);
+	/// STILL lets the history accumulate down to a 1/32 weight while the camera is also still. FALSE (off, unknown flags, not
+	/// inside TERRAIN within WORLD, the world drawn into a texture, a render scale, the device not ready): nothing is jittered and
+	/// the history is thrown away (a second view in the same WORLD pass: refused, the history kept).
+	virtual BOOL STDMETHODCALLTYPE SetTaaFrame(UINT flags) = 0;
 };
