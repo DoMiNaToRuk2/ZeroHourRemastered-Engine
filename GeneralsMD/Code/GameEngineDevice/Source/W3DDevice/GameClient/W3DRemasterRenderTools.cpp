@@ -1201,8 +1201,8 @@ static void W3DRemaster_ApplyCpuSets()
 		(unsigned)ids.size(), total, source);
 }
 
-/// F1: W3DView::draw reports the view's 3D scene complete (DX8Wrapper_WorldSceneDoneHook, set only while post-AA, a render scale
-/// or F3's curve is on). F3 chunk 2: while the shell map is shown behind the menus the curve is replaced by the plain clamp
+/// F1: W3DView::draw reports the view's 3D scene complete (DX8Wrapper_WorldSceneDoneHook, set only while post-AA, a render scale,
+/// F3's curve or F9's -remasterTaaPoint scene is on). F3 chunk 2: while the shell map is shown behind the menus the curve is replaced by the plain clamp
 /// (the menus stay classic until the user decides otherwise); the change takes effect at this write-back.
 static void W3DRemaster_WorldSceneDone()
 {
@@ -1683,6 +1683,7 @@ static void W3DRemaster_ApplySoftParticles()
 // the menus stays classic. Needs the extension version 20 (else off, one line).
 static bool s_taaOn = false;	///< the renderer accepted the TAA settings
 static bool s_taaFrameArmed = false;	///< this scene's SetTaaFrame was accepted (from the Terrain pass's begin to Translucent's)
+static bool s_taaPointScene = false;	///< chunk 4 boards: -remasterTaaPoint scene was accepted (TAA runs at WorldSceneDone, so the hook is needed)
 static unsigned s_taaCameraCuts = 0;	///< chunk 3f: DX8Wrapper_CameraCuts at the last armed frame
 
 /// F9 chunk 3: the mesh renderer's hook (installed while TAA is on): names the mesh whose draws follow, so a moving one gets its
@@ -1721,6 +1722,7 @@ static void W3DRemaster_ApplyTaa()
 {
 	s_taaOn = false;
 	s_taaFrameArmed = false;
+	s_taaPointScene = false;
 	DX8Wrapper_TaaMeshHook = nullptr;
 	bool enabled = TheGlobalData->m_remasterTaa == 1;
 	const char* source = "RemasterTAA";
@@ -1847,6 +1849,7 @@ static void W3DRemaster_ApplyTaa()
 		return;
 	}
 	s_taaOn = true;
+	s_taaPointScene = settings.point == REMASTER_TAA_POINT_SCENE;
 	DX8Wrapper_TaaMeshHook = W3DRemaster_TaaMeshHook;	// chunk 3: moving meshes get their own motion
 	NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: TAA (%s): stability %g, sharpen %g, jitter %u%s%s%s%s%s; %s; with a render scale it works on the scaled world; screen filters keep the classic frame; the shell map behind the menus stays classic", source,
 		(double)stability, (double)sharpen, settings.jitter, settings.clip == REMASTER_TAA_CLIP_OFF ? ", clip off (testing aid)" : (settings.clip == REMASTER_TAA_CLIP_AABB ? ", aabb clip (testing aid)" : ""),
@@ -2046,6 +2049,7 @@ static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
 		DX8Wrapper_SoftParticleClass = 0;
 		s_taaOn = false;	// F9
 		s_taaFrameArmed = false;
+		s_taaPointScene = false;
 		DX8Wrapper_TaaMeshHook = nullptr;
 		s_rendererExt = nullptr;
 		return;
@@ -2067,8 +2071,8 @@ static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
 	W3DRemaster_ApplyShadows();	// W5/F5 chunk 2
 	W3DRemaster_ApplySoftParticles();	// F6
 	W3DRemaster_ApplyTaa();	// F9
-	if (s_renderScaleOn || s_f3On)
-		DX8Wrapper_WorldSceneDoneHook = W3DRemaster_WorldSceneDone;	// W4 / F3: the scaled or tone-mapped world ends where the view's 3D scene is complete
+	if (s_renderScaleOn || s_f3On || s_taaPointScene)
+		DX8Wrapper_WorldSceneDoneHook = W3DRemaster_WorldSceneDone;	// W4 / F3: the scaled or tone-mapped world ends where the view's 3D scene is complete; F9 point scene: TAA runs there
 #else
 	(void)device;
 	if (created)
