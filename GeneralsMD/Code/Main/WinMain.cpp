@@ -924,8 +924,15 @@ static void remasterReserveLowMemoryIfRequested()
 	SYSTEM_INFO si;
 	GetSystemInfo(&si);
 	const uintptr_t granularity = si.dwAllocationGranularity;
+#if defined(_WIN64)
+	// x64 (Phase 5 chunk 6): everything below 4 GB, so a pointer kept in 32 bits anywhere shows up at once.
+	const uintptr_t limit = (uintptr_t)0x100000000ull;
+	const long fullMegabytes = 4096;
+#else
 	const uintptr_t limit = 0x80000000u;
-	uintptr_t budget = (megabytes >= 2048) ? limit : (uintptr_t)megabytes * 1024u * 1024u;
+	const long fullMegabytes = 2048;
+#endif
+	uintptr_t budget = (megabytes >= fullMegabytes) ? limit : (uintptr_t)megabytes * 1024u * 1024u;
 	uintptr_t reserved = 0;
 	unsigned int regions = 0;
 
@@ -961,8 +968,9 @@ static void remasterReserveLowMemoryIfRequested()
 	void* probe = malloc(1024 * 1024);
 	char msg[256];
 	_snprintf_s(msg, sizeof(msg), _TRUNCATE,
-		"0 Hour Remastered: -remasterReserveLowMemory reserved %u MB below 2 GB in %u regions; 1 MB malloc probe at 0x%08X\n",
-		(unsigned int)(reserved / (1024u * 1024u)), regions, (unsigned int)reinterpret_cast<uintptr_t>(probe));
+		"0 Hour Remastered: -remasterReserveLowMemory reserved %u MB below %u GB in %u regions; 1 MB malloc probe at 0x%08llX\n",
+		(unsigned int)(reserved / (1024u * 1024u)), (unsigned int)(limit >> 30), regions,
+		(unsigned long long)reinterpret_cast<uintptr_t>(probe));
 	free(probe);
 	OutputDebugStringA(msg);
 	fputs(msg, stdout);
