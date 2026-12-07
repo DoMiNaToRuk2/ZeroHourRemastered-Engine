@@ -70,7 +70,8 @@ static const GUID IID_IRemasterD3D11Ext = { 0xa3c1e5f2, 0x7b4d, 0x4c8e, { 0x9f, 
 ///     appended at the end; the debug views NORMALS and NM_COVERAGE (10 and 11; 8 and 9 are F4's)). On the f7-normalmaps branch
 ///     before the F4 merge there are no version 17 methods; nothing on this branch calls them. F7 chunk 3 (the terrain, before
 ///     version 18 lands): RemasterNormalMapSettings.terrain (was reserved[0]), SetNormalMapTerrainLights appended, SetNormalMapFrame
-///     also arms TERRAIN; chunk 3b: SetNormalMapTerrainClass appended (roads, 3-way blend tiles).
+///     also arms TERRAIN; chunk 3b: SetNormalMapTerrainClass appended (roads, 3-way blend tiles); chunk 4:
+///     RemasterNormalMapSettings.specular (was reserved[0]), SetCompanionRoughness appended.
 #define REMASTER_D3D11_EXT_VERSION 18
 
 /// The passes of a frame. WORLD is the 3D world of the tactical view (W3DDisplay::draw's drawViews(); also the menus' shell
@@ -475,7 +476,9 @@ struct RemasterNormalMapSettings
 	UINT companions;	///< 1 = a draw whose stage-0 texture has a linked normal map (SetCompanionTextures) uses it instead of source
 	UINT terrain;	///< F7 chunk 3: 1 = the terrain too (TERRAIN passes may be armed; the base terrain draws through the terrain.pso,
 	             	///< terrainnoise.pso and terrainnoise2.pso ports get a twin); 0 = units and buildings only
-	UINT reserved[2];	///< zero
+	float specular;	///< F7 chunk 4: 0..1, the sun's specular on units and buildings whose texture has a linked roughness map
+	               	///< (SetCompanionRoughness); 0 = none
+	UINT reserved[1];	///< zero
 };
 
 /// F7 chunk 3 (version 18): the terrain's global lights (SetNormalMapTerrainLights). The game bakes the terrain's lighting into
@@ -625,4 +628,8 @@ public:
 	/// opaque or alpha-blended) or the roadnoise2.pso port gets the terrain lights' delta. False for an unknown class (nothing
 	/// changed). Costs a store.
 	virtual BOOL STDMETHODCALLTYPE SetNormalMapTerrainClass(UINT cls) = 0;
+	/// F7 chunk 4: links a roughness map to a 2D texture of this device (rough null unlinks): red = roughness (0 smooth .. 1 rough),
+	/// green = metallic; DXT1, DXT5, A8R8G8B8 or X8R8G8B8, any size. With settings.specular > 0 the normal-mapped mesh draws
+	/// whose stage-0 texture has one add the sun's specular (GGX). False (nothing changed, logged once) as for SetCompanionTextures.
+	virtual BOOL STDMETHODCALLTYPE SetCompanionRoughness(IDirect3DBaseTexture8* diffuse, IDirect3DBaseTexture8* rough) = 0;
 };

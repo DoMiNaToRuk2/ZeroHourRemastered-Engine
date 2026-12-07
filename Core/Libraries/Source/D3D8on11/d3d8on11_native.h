@@ -248,6 +248,9 @@ public:
 	/// F7 (version 18, SetCompanionTextures): the normal map linked to this texture (referenced), or null
 	IDirect3DBaseTexture8* NormalCompanion() const { return m_nmCompanion; }
 	void SetNormalCompanion(IDirect3DBaseTexture8* normal);	///< references the new one, releases the old one (null unlinks)
+	/// F7 chunk 4 (SetCompanionRoughness): the roughness map (red roughness, green metallic) linked to this texture, or null
+	IDirect3DBaseTexture8* RoughCompanion() const { return m_rghCompanion; }
+	void SetRoughCompanion(IDirect3DBaseTexture8* rough);
 
 private:
 	bool EnsureGpu();
@@ -280,6 +283,7 @@ private:
 	ScaleTwin m_twin;
 	// F7 (after the last member, G56)
 	IDirect3DBaseTexture8* m_nmCompanion = nullptr;
+	IDirect3DBaseTexture8* m_rghCompanion = nullptr;	// F7 chunk 4
 };
 
 /// Returns the GpuTexture behind a texture created by the native device (2D or cube), else null.

@@ -235,6 +235,7 @@ public:
 	BOOL STDMETHODCALLTYPE SetCompanionTextures(IDirect3DBaseTexture8* diffuse, IDirect3DBaseTexture8* normal) override;
 	BOOL STDMETHODCALLTYPE SetNormalMapTerrainLights(const RemasterNormalMapTerrainLights* lights) override;	// F7 chunk 3
 	BOOL STDMETHODCALLTYPE SetNormalMapTerrainClass(UINT cls) override;	// F7 chunk 3b
+	BOOL STDMETHODCALLTYPE SetCompanionRoughness(IDirect3DBaseTexture8* diffuse, IDirect3DBaseTexture8* rough) override;	// F7 chunk 4
 	// SelfTestAccess (W2)
 	bool ReadSceneDepth(std::vector<float>& linear, UINT& width, UINT& height, std::string& error) override;
 	// SelfTestAccess (W3c, G53; d3d8on11_pixelhistory.cpp)
@@ -1235,7 +1236,9 @@ private:
 	/// PrepareDraw: true if this draw gets the normal-mapped twin (refusals counted by reason)
 	bool NmDrawWanted(D3DPRIMITIVETYPE type, DWORD fvf, bool legacy, bool geometryShader);
 	void NmBind();	///< PrepareDraw: b10 (the vertex constants), b11 and t24 for a twin draw
-	void NmPickCompanion();	///< the draw's linked normal map (stage 0's texture's companion; counted)
+	void NmPickCompanion();	///< the draw's linked normal map (stage 0's texture's companion; counted); chunk 4: its roughness map
+	ID3D11ShaderResourceView* m_nmDrawRoughSRV = nullptr;	///< F7 chunk 4: the draw's roughness map (t25), or null
+	unsigned long long m_nmRoughLinks = 0, m_nmSpecularDraws = 0;	///< F7 chunk 4: summary line
 	void NmAtMarker(RemasterPass pass, BOOL begin);	///< MarkPass: OPAQUE's end disarms
 	void ReleaseNormalMaps();	///< device objects (ReleaseSizeDependent)
 	void LogNormalMapSummary();	///< device release

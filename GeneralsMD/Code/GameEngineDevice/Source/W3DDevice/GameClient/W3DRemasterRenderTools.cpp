@@ -1654,6 +1654,8 @@ static IDirect3DTexture8* W3DRemaster_LoadNormalDds(const char* path)
 	D3DFORMAT format = D3DFMT_UNKNOWN;
 	if ((pfFlags & 0x4) != 0 && fourCC == MAKEFOURCC('D', 'X', 'T', '5'))
 		format = D3DFMT_DXT5;
+	else if ((pfFlags & 0x4) != 0 && fourCC == MAKEFOURCC('D', 'X', 'T', '1'))
+		format = D3DFMT_DXT1;	// F7 chunk 4: roughness maps
 	else if ((pfFlags & 0x40) != 0 && bits == 32 && rMask == 0x00FF0000)
 		format = aMask == 0xFF000000 ? D3DFMT_A8R8G8B8 : D3DFMT_X8R8G8B8;
 	if (format == D3DFMT_UNKNOWN || width == 0 || height == 0 || width > 8192 || height > 8192)
@@ -1669,8 +1671,8 @@ static IDirect3DTexture8* W3DRemaster_LoadNormalDds(const char* path)
 	for (UINT level = 0; level < made; ++level)
 	{
 		const UINT w = std::max(1u, width >> level), h = std::max(1u, height >> level);
-		const bool dxt = format == D3DFMT_DXT5;
-		const size_t rowBytes = dxt ? (size_t)((w + 3) / 4) * 16 : (size_t)w * 4;
+		const bool dxt = format == D3DFMT_DXT5 || format == D3DFMT_DXT1;
+		const size_t rowBytes = dxt ? (size_t)((w + 3) / 4) * (format == D3DFMT_DXT1 ? 8 : 16) : (size_t)w * 4;
 		const UINT rows = dxt ? (h + 3) / 4 : h;
 		D3DLOCKED_RECT lr;
 		if (offset + rowBytes * rows > data.size() || FAILED(texture->LockRect(level, &lr, nullptr, 0)))
@@ -1689,6 +1691,8 @@ static IDirect3DTexture8* W3DRemaster_LoadNormalDds(const char* path)
 /// F7: the texture loader's hook (W3DRemaster_TextureLoaded): with -remasterNormalMapDir, links <dir>\<texture base>_nrm.dds to the
 /// texture just loaded. After a Reset the textures are loaded again and linked again. `fromCache`: a house-colour copy (the
 /// recolour hook) links the normal map already loaded for its source if there is one.
+static bool s_nmSpecular = false;	///< F7 chunk 4: RemasterNormalMapSpecular > 0 (roughness maps are linked too)
+static void W3DRemaster_LinkCompanion(IDirect3DBaseTexture8* texture, const std::string& base, bool rough, bool fromCache);
 static void W3DRemaster_LinkNormalMapFrom(IDirect3DBaseTexture8* texture, const char* name, bool fromCache)
 {
 	if (!s_nmOn || s_nmDir.isEmpty() || !s_rendererExt || texture == nullptr || name == nullptr || *name == '\0')
@@ -1701,23 +1705,32 @@ static void W3DRemaster_LinkNormalMapFrom(IDirect3DBaseTexture8* texture, const 
 	if (dot != std::string::npos)
 		base = base.substr(0, dot);
 	std::transform(base.begin(), base.end(), base.begin(), [](char c) { return (char)tolower((unsigned char)c); });
-	if (base.size() > 4 && base.compare(base.size() - 4, 4, "_nrm") == 0)
+	if (base.size() > 4 && (base.compare(base.size() - 4, 4, "_nrm") == 0 || base.compare(base.size() - 4, 4, "_rgh") == 0))
 		return;
-	const std::string path = std::string(s_nmDir.str()) + "\\" + base + "_nrm.dds";
-	auto it = s_nmExists.find(base);
+	W3DRemaster_LinkCompanion(texture, base, false, fromCache);
+	if (s_nmSpecular)
+		W3DRemaster_LinkCompanion(texture, base, true, fromCache);	// F7 chunk 4: <texture>_rgh.dds
+}
+
+/// F7: links <dir>\<base>_nrm.dds (or, `rough`, <dir>\<base>_rgh.dds) to the texture (cached per name, see s_nmCache)
+static void W3DRemaster_LinkCompanion(IDirect3DBaseTexture8* texture, const std::string& base, bool rough, bool fromCache)
+{
+	const std::string key = rough ? base + "_rgh" : base;
+	const std::string path = std::string(s_nmDir.str()) + "\\" + base + (rough ? "_rgh.dds" : "_nrm.dds");
+	auto it = s_nmExists.find(key);
 	if (it == s_nmExists.end())
 	{
 		const DWORD attributes = GetFileAttributesA(path.c_str());
-		it = s_nmExists.insert(std::make_pair(base, attributes != INVALID_FILE_ATTRIBUTES && !(attributes & FILE_ATTRIBUTE_DIRECTORY))).first;
+		it = s_nmExists.insert(std::make_pair(key, attributes != INVALID_FILE_ATTRIBUTES && !(attributes & FILE_ATTRIBUTE_DIRECTORY))).first;
 	}
 	if (!it->second)
 		return;
 	if (fromCache)
 	{
-		auto cached = s_nmCache.find(base);
+		auto cached = s_nmCache.find(key);
 		if (cached != s_nmCache.end() && cached->second)
 		{
-			if (s_rendererExt->SetCompanionTextures(texture, cached->second))
+			if (rough ? s_rendererExt->SetCompanionRoughness(texture, cached->second) : s_rendererExt->SetCompanionTextures(texture, cached->second))
 				++s_nmLinked;
 			return;
 		}
@@ -1726,16 +1739,17 @@ static void W3DRemaster_LinkNormalMapFrom(IDirect3DBaseTexture8* texture, const 
 	if (normal == nullptr)
 	{
 		if (s_nmLoadFailed++ < 8)
-			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: normal map '%s' could not be read (DXT5 or 32-bit RGB DDS expected); not linked", path.c_str());
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: %s '%s' could not be read (DXT1, DXT5 or 32-bit RGB DDS expected); not linked",
+				rough ? "roughness map" : "normal map", path.c_str());
 		it->second = false;
 		return;
 	}
-	if (s_rendererExt->SetCompanionTextures(texture, normal))
+	if (rough ? s_rendererExt->SetCompanionRoughness(texture, normal) : s_rendererExt->SetCompanionTextures(texture, normal))
 	{
 		++s_nmLinked;
 		s_rendererExt->DropTextureCpuCopy(normal);	// reloaded with its texture after a Reset
 	}
-	IDirect3DTexture8*& slot = s_nmCache[base];
+	IDirect3DTexture8*& slot = s_nmCache[key];
 	if (slot)
 		slot->Release();
 	slot = normal;	// the cache keeps our reference (the texture holds its own)
@@ -1989,6 +2003,7 @@ static void W3DRemaster_ApplyNormalMaps()
 {
 	s_nmOn = false;
 	s_nmTerrain = false;
+	s_nmSpecular = false;
 	W3DAssetManager_RecolorHook = nullptr;
 	DX8Wrapper_NormalMapTerrainClassHook = nullptr;
 	WorldHeightMap_TerrainAtlasHook = nullptr;
@@ -2041,6 +2056,13 @@ static void W3DRemaster_ApplyNormalMaps()
 			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterNormalMapTerrain '%s' (known: on, off); ignored", terrainSwitch.str());
 	}
 	settings.terrain = terrain ? 1u : 0u;
+	// F7 chunk 4: the sun's highlights from <texture>_rgh.dds (RemasterNormalMapSpecular 0..1, default 0; -remasterNormalMapSpecular)
+	Real specular = TheGlobalData->m_remasterNormalMapSpecularKey;
+	if (!(specular >= 0.0f && specular <= 1.0f))
+		specular = 0.0f;
+	if (!TheGlobalData->m_remasterNormalMapSpecular.isEmpty() && !W3DRemaster_ParseReal(TheGlobalData->m_remasterNormalMapSpecular, 0.0f, 1.0f, false, specular))
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterNormalMapSpecular '%s' is out of range (0..1); ignored", TheGlobalData->m_remasterNormalMapSpecular.str());
+	settings.specular = (float)specular;
 	const AsciiString& test = TheGlobalData->m_remasterNormalMapTest;
 	if (!test.isEmpty())
 	{
@@ -2069,6 +2091,7 @@ static void W3DRemaster_ApplyNormalMaps()
 	}
 	s_nmOn = true;
 	s_nmTerrain = terrain;
+	s_nmSpecular = specular > 0.0f && !s_nmDir.isEmpty();	// F7 chunk 4: link <texture>_rgh.dds too
 	if (terrain)
 		DX8Wrapper_NormalMapTerrainClassHook = W3DRemaster_NormalMapTerrainClass;	// 3b: roads and 3-way blend tiles
 	if (terrain && !s_nmDir.isEmpty())
@@ -2082,9 +2105,9 @@ static void W3DRemaster_ApplyNormalMaps()
 			s_nmDir.str(), settings.source == REMASTER_NM_SOURCE_DERIVED ? "derived" : "test");
 	}
 	static const char* const sources[3] = { "flat (testing aid: the classic picture through the new shaders)", "derived from each texture", "bumps (testing aid)" };
-	NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: normal maps (%s): %s, strength %g, height scale %g%s; lit, textured, opaque models%s (water, "
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: normal maps (%s): %s, strength %g, height scale %g, specular %g%s; lit, textured, opaque models%s (water, "
 		"effects and the UI stay classic); the shell map behind the menus stays classic", source, sources[settings.source], (double)strength,
-		(double)settings.derivedScale, settings.flipY ? ", green flipped (testing aid)" : "",
+		(double)settings.derivedScale, (double)settings.specular, settings.flipY ? ", green flipped (testing aid)" : "",
 		terrain ? " and the terrain with its roads and blend tiles (RemasterNormalMapTerrain = On)" : " only (RemasterNormalMapTerrain = Off)");
 }
 #endif

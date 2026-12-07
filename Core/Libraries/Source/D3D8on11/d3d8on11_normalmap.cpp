@@ -75,6 +75,8 @@ const UINT NM_VS_CONSTANT_SLOT = 10;
 const UINT NM_CONSTANT_SLOT = 11;
 /// t24 is free (t0-t15 stages, t16-t19 W3c's fix-up, t20 F6, t21-t23 F8's water): the draw's linked normal map
 const UINT NM_COMPANION_SLOT = 24;
+/// F7 chunk 4: t25, the draw's linked roughness map
+const UINT NM_ROUGH_SLOT = 25;
 /// b11's size: params, mode; F7 chunk 3: three terrain light directions, three diffuse colours, (count, height per luminance)
 const UINT NM_CONSTANT_FLOATS = 36;
 
@@ -115,7 +117,7 @@ BOOL NativeDevice8::SetNormalMapSettings(const RemasterNormalMapSettings* settin
 	for (UINT r : s.reserved)
 		reservedZero = reservedZero && r == 0;
 	const bool ok = s.enabled <= 1u && s.source < (UINT)REMASTER_NM_SOURCE_COUNT && InRange(s.strength, 0.0f, 4.0f) && InRange(s.derivedScale, 0.0f, 64.0f)
-		&& s.flipY <= 1u && s.companions <= 1u && s.terrain <= 1u && reservedZero;
+		&& s.flipY <= 1u && s.companions <= 1u && s.terrain <= 1u && InRange(s.specular, 0.0f, 1.0f) && reservedZero;
 	if (!ok)
 	{
 		LogOnce("nm.settings.invalid", "SetNormalMapSettings: refused (enabled %u, source %u, strength %g, derived scale %g, flip %u); the settings are unchanged",
@@ -124,9 +126,9 @@ BOOL NativeDevice8::SetNormalMapSettings(const RemasterNormalMapSettings* settin
 	}
 	if (memcmp(&s, &m_nmSettings, sizeof(s)) != 0)
 	{
-		Log("D3D8on11: normal maps: %s, source %s%s, strength %g, derived height scale %g%s%s", s.enabled ? "on" : "off", s_nmSourceNames[s.source],
+		Log("D3D8on11: normal maps: %s, source %s%s, strength %g, derived height scale %g%s%s, specular %g", s.enabled ? "on" : "off", s_nmSourceNames[s.source],
 			s.companions ? " (linked normal maps first)" : "", (double)s.strength, (double)s.derivedScale, s.flipY ? ", green flipped (testing aid)" : "",
-			s.terrain ? ", the terrain too" : "");
+			s.terrain ? ", the terrain too" : "", (double)s.specular);
 		m_nmSettings = s;
 		m_nmUploadedValid = false;
 	}
@@ -194,6 +196,30 @@ BOOL NativeDevice8::SetNormalMapTerrainLights(const RemasterNormalMapTerrainLigh
 	return TRUE;
 }
 
+BOOL NativeDevice8::SetCompanionRoughness(IDirect3DBaseTexture8* diffuse, IDirect3DBaseTexture8* rough)
+{
+	GpuTexture* d = (diffuse && diffuse->GetType() == D3DRTYPE_TEXTURE) ? GetGpuTexture(diffuse) : nullptr;
+	if (!d)
+	{
+		LogOnce("nm.rough.diffuse", "SetCompanionRoughness: the diffuse texture is not a 2D texture of this device; nothing linked");
+		return FALSE;
+	}
+	if (rough)
+	{
+		GpuTexture* r = rough->GetType() == D3DRTYPE_TEXTURE ? GetGpuTexture(rough) : nullptr;
+		const D3DFORMAT f = r ? r->Format() : D3DFMT_UNKNOWN;
+		if (!r || r == d || (f != D3DFMT_A8R8G8B8 && f != D3DFMT_X8R8G8B8 && f != D3DFMT_DXT1 && f != D3DFMT_DXT5))
+		{
+			LogOnce("nm.rough.format", "SetCompanionRoughness: the roughness map is not a 2D DXT1, DXT5, A8R8G8B8 or X8R8G8B8 texture of this device (format %d); "
+				"nothing linked", (int)f);
+			return FALSE;
+		}
+		++m_nmRoughLinks;
+	}
+	d->SetRoughCompanion(rough);
+	return TRUE;
+}
+
 BOOL NativeDevice8::SetNormalMapTerrainClass(UINT cls)
 {
 	if (cls > 1u)
@@ -212,6 +238,7 @@ ID3D11PixelShader* NativeDevice8::NmTerrainShader(D3DPRIMITIVETYPE type, DWORD f
 	m_nmDrawDetailFF = false;
 	m_nmDrawCompanion = 0;
 	m_nmDrawCompanionSRV = nullptr;
+	m_nmDrawRoughSRV = nullptr;
 	int k = -1;
 	if (legacyPS && legacyPS->entry)
 	{
@@ -324,9 +351,19 @@ void NativeDevice8::NmPickCompanion()
 	// The linked normal map of stage 0's texture (with companions on): its D3D11 view, and how its channels hold X and Y
 	m_nmDrawCompanion = 0;
 	m_nmDrawCompanionSRV = nullptr;
+	m_nmDrawRoughSRV = nullptr;
 	if (!m_nmSettings.companions || !m_textures[0] || m_textures[0]->GetType() != D3DRTYPE_TEXTURE)
 		return;
 	GpuTexture* d = GetGpuTexture(m_textures[0]);
+	if (d && m_nmSettings.specular > 0.0f && !m_nmTerrainPass)
+	{
+		// F7 chunk 4: the roughness map (meshes only)
+		IDirect3DBaseTexture8* rough = d->RoughCompanion();
+		GpuTexture* r = rough ? GetGpuTexture(rough) : nullptr;
+		m_nmDrawRoughSRV = r ? r->SRV() : nullptr;
+		if (m_nmDrawRoughSRV)
+			++m_nmSpecularDraws;
+	}
 	IDirect3DBaseTexture8* normal = d ? d->NormalCompanion() : nullptr;
 	GpuTexture* n = normal ? GetGpuTexture(normal) : nullptr;
 	ID3D11ShaderResourceView* srv = n ? n->SRV() : nullptr;
@@ -345,7 +382,7 @@ void NativeDevice8::NmBind()
 	c[0] = m_nmSettings.strength;
 	c[1] = m_nmSettings.derivedScale;
 	c[2] = m_nmSettings.flipY ? -1.0f : 1.0f;
-	c[3] = 0.0f;
+	c[3] = m_nmSettings.specular;	// F7 chunk 4
 	UINT mode[4] = { m_nmSettings.source,
 		m_debugView == REMASTER_DEBUG_VIEW_NORMALS ? 1u : (m_debugView == REMASTER_DEBUG_VIEW_NM_COVERAGE ? 2u : 0u), m_nmDrawCompanion, 0u };
 	if (m_nmTerrainPass)
@@ -369,6 +406,7 @@ void NativeDevice8::NmBind()
 		c[33] = l.texelWorld;
 		mode[3] = m_nmDrawDetailFF ? 1u : 0u;	// PixelMainNM's terrain mode
 	}
+	c[35] = m_nmDrawRoughSRV ? 1.0f : 0.0f;	// F7 chunk 4: a roughness map at t25
 	memcpy(&c[4], mode, sizeof(mode));
 	if (!m_nmUploadedValid || memcmp(c, m_nmUploaded, sizeof(c)) != 0)
 	{
@@ -381,6 +419,8 @@ void NativeDevice8::NmBind()
 	m_context->PSSetConstantBuffers(NM_CONSTANT_SLOT, 1, &m_nmConstants);
 	if (m_nmDrawCompanionSRV)
 		m_context->PSSetShaderResources(NM_COMPANION_SLOT, 1, &m_nmDrawCompanionSRV);
+	if (m_nmDrawRoughSRV)
+		m_context->PSSetShaderResources(NM_ROUGH_SLOT, 1, &m_nmDrawRoughSRV);	// F7 chunk 4
 }
 
 bool NativeDevice8::NmEnsureObjects()
@@ -455,9 +495,9 @@ void NativeDevice8::LogNormalMapSummary()
 	char buf[1024];
 	snprintf(buf, sizeof(buf), "%llu armed passes (%llu refused), %llu normal-mapped draws (%llu primitives, %llu with a linked normal map; %llu links); "
 		"draws of armed passes not normal-mapped: %s; terrain: %llu normal-mapped draws (%llu primitives), %llu terrain port draws refused; "
-		"terrain detail (roads, blend tiles): %llu normal-mapped draws, %llu refused",
+		"terrain detail (roads, blend tiles): %llu normal-mapped draws, %llu refused; specular: %llu draws with a roughness map (%llu links)",
 		m_nmFrames, m_nmFramesRefused, m_nmDraws, m_nmPrimitives, m_nmCompanionDraws, m_nmLinks, refused[0] ? refused : "none", m_nmTerrainDraws,
-		m_nmTerrainPrimitives, m_nmTerrainRefused, m_nmDetailDraws, m_nmDetailRefused);
+		m_nmTerrainPrimitives, m_nmTerrainRefused, m_nmDetailDraws, m_nmDetailRefused, m_nmSpecularDraws, m_nmRoughLinks);
 	Log("D3D8on11: normal maps: %s", buf);
 	TraceNote("device", "normalmaps", buf);
 }

@@ -733,6 +733,8 @@ public:
 	AsciiString m_remasterNormalMapDir;	///< -remasterNormalMapDir <folder>: testing aid (F7), link <folder>\<texture>_nrm.dds to each texture loaded (outside GameData; empty = none)
 	Int m_remasterNormalMapTerrain;	///< Options.ini RemasterNormalMapTerrain = Off / On (default; 0 / 1): with RemasterNormalMaps on, the terrain too (F7 chunk 3)
 	AsciiString m_remasterNormalMapTerrainSwitch;	///< -remasterNormalMapTerrain <on|off>: overrides RemasterNormalMapTerrain
+	Real m_remasterNormalMapSpecularKey;	///< Options.ini RemasterNormalMapSpecular = 0..1 (default 0): the sun's highlights from roughness maps (F7 chunk 4)
+	AsciiString m_remasterNormalMapSpecular;	///< -remasterNormalMapSpecular <0..1>: overrides RemasterNormalMapSpecular
 
 	// the trailing '\' is included!
   const AsciiString &getPath_UserData() const { return m_userDataDir; }

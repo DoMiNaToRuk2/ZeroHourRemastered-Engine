@@ -1283,6 +1283,13 @@ Real OptionPreferences::getRemasterNormalMapStrength()
 	return remasterRealKey(*this, "RemasterNormalMapStrength", 1.0f, 0.0f, 2.0f);
 }
 
+// 0 Hour Remastered (F7 chunk 4): RemasterNormalMapSpecular = 0..1 (default 0 = none): with RemasterNormalMaps on, the sun's
+// highlights on units and buildings whose textures have roughness maps.
+Real OptionPreferences::getRemasterNormalMapSpecular()
+{
+	return remasterRealKey(*this, "RemasterNormalMapSpecular", 0.0f, 0.0f, 1.0f);
+}
+
 // 0 Hour Remastered (F7 chunk 3): RemasterNormalMapTerrain = Off / On (default): with RemasterNormalMaps on, the terrain gets
 // normal maps too (sand ripples, rocks and cliff faces catch the low sun). Only Off turns it off; RemasterNormalMaps Off turns
 // everything off.

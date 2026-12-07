@@ -4870,13 +4870,16 @@ void SelfTest::TestNormalMaps(IRemasterD3D11Ext* ext)
 		bad.flipY = 2;
 		accepted += ext->SetNormalMapSettings(&bad) ? 1 : 0;
 		bad = on;
-		bad.reserved[1] = 1;
+		bad.reserved[0] = 1;
+		accepted += ext->SetNormalMapSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.specular = 1.5f;	// F7 chunk 4
 		accepted += ext->SetNormalMapSettings(&bad) ? 1 : 0;
 		bad = on;
 		bad.terrain = 2;	// F7 chunk 3
 		accepted += ext->SetNormalMapSettings(&bad) ? 1 : 0;
 		const BOOL frameOff = ext->SetNormalMapFrame(TRUE);	// off, and outside any pass
-		snprintf(buf, sizeof(buf), "%d of 9 bad settings accepted, a frame while off %s", accepted, frameOff ? "accepted" : "refused");
+		snprintf(buf, sizeof(buf), "%d of 10 bad settings accepted, a frame while off %s", accepted, frameOff ? "accepted" : "refused");
 		if (accepted || frameOff)
 			m_report.Fail("ext.normalmap.settings", buf);
 		else
@@ -5068,6 +5071,46 @@ void SelfTest::TestNormalMaps(IRemasterD3D11Ext* ext)
 			m_report.Fail("ext.normalmap.companion", buf);
 		SafeRelease(flatMap);
 		SafeRelease(tiltMap);
+	}
+	// F7 chunk 4 (ext.normalmap.specular): a linked roughness map (roughness 0.6, metallic 1) and specular 1: the white half's
+	// centre gains the sun's highlight; specular 0, or no roughness map: 0 px against the classic picture
+	if (ok)
+	{
+		IDirect3DTexture8* rough = nullptr;
+		bool okS = SUCCEEDED(m_dev->CreateTexture(4, 4, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &rough)) && rough;
+		D3DLOCKED_RECT r;
+		if (okS && SUCCEEDED(rough->LockRect(0, &r, nullptr, 0)))
+		{
+			for (int y = 0; y < 4; ++y)
+				for (int x = 0; x < 4; ++x)
+					((DWORD*)((BYTE*)r.pBits + y * r.Pitch))[x] = 0xFF99FF00;
+			rough->UnlockRect(0);
+		}
+		else
+			okS = false;
+		RemasterNormalMapSettings spec = on;
+		spec.companions = 1;
+		spec.specular = 1.0f;
+		RemasterNormalMapSettings spec0 = spec;
+		spec0.specular = 0.0f;
+		std::vector<DWORD> imgSpec, imgSpec0, imgNoMap;
+		NmSceneOptions a, b, c;
+		const bool badRefused = okS && !ext->SetCompanionRoughness(tex, tex) && !ext->SetCompanionRoughness(nullptr, rough);
+		okS = okS && ext->SetNormalMapSettings(&spec) && ext->SetCompanionRoughness(tex, rough) && DrawNmScene(m_dev, ext, tex, a, imgSpec, w, h, error)
+			&& ext->SetNormalMapSettings(&spec0) && DrawNmScene(m_dev, ext, tex, b, imgSpec0, w, h, error)
+			&& ext->SetNormalMapSettings(&spec) && ext->SetCompanionRoughness(tex, nullptr) && DrawNmScene(m_dev, ext, tex, c, imgNoMap, w, h, error);
+		ext->SetCompanionRoughness(tex, nullptr);
+		const size_t centre = (size_t)(h / 2) * w + w / 2 - w / 8;	// x = -0.25 (white half), y = 0
+		const size_t d0 = okS ? NmDiffering(imgSpec0, classic1) : 0, dN = okS ? NmDiffering(imgNoMap, classic1) : 0;
+		const int gs = okS ? (int)(imgSpec[centre] >> 8 & 0xFF) : 0, gc = okS ? (int)(classic1[centre] >> 8 & 0xFF) : 0;
+		const bool pass = okS && badRefused && a.armed && d0 == 0 && dN == 0 && gs > gc + 4;
+		snprintf(buf, sizeof(buf), "%s (roughness 0.6, metallic 1, specular 1: green %d against classic %d; specular 0 %zu px, no roughness map %zu px differ; "
+			"self-link and null diffuse %s)", pass ? "pass" : "FAIL", gs, gc, d0, dN, badRefused ? "refused" : "ACCEPTED");
+		if (pass)
+			m_report.Line("ext.normalmap.specular", buf);
+		else
+			m_report.Fail("ext.normalmap.specular", okS ? buf : (error.empty() ? "creating or linking the roughness map failed" : error.c_str()));
+		SafeRelease(rough);
 	}
 	ext->SetNormalMapSettings(&offSettings);
 	SafeRelease(tex);

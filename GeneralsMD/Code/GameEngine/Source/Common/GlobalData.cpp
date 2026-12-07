@@ -1094,6 +1094,8 @@ GlobalData::GlobalData()
 	m_remasterNormalMapDir.clear();
 	m_remasterNormalMapTerrain = 1;	// F7 chunk 3
 	m_remasterNormalMapTerrainSwitch.clear();
+	m_remasterNormalMapSpecularKey = 0.0f;	// F7 chunk 4
+	m_remasterNormalMapSpecular.clear();
 	m_remasterWorldTarget.clear();
 	m_remasterWorldResolve.clear();
 	m_remasterExposure = 1.0f;
@@ -1460,6 +1462,7 @@ void GlobalData::parseGameDataDefinition( INI* ini )
 	TheWritableGlobalData->m_remasterNormalMaps = optionPref.getRemasterNormalMaps();	// F7 chunk 2
 	TheWritableGlobalData->m_remasterNormalMapStrengthKey = optionPref.getRemasterNormalMapStrength();
 	TheWritableGlobalData->m_remasterNormalMapTerrain = optionPref.getRemasterNormalMapTerrain();	// F7 chunk 3
+	TheWritableGlobalData->m_remasterNormalMapSpecularKey = optionPref.getRemasterNormalMapSpecular();	// F7 chunk 4
 	TheWritableGlobalData->m_remasterRenderer = optionPref.getRemasterRenderer();
 	TheWritableGlobalData->m_remasterD3D8Library = optionPref.getRemasterD3D8Library();
 	TheWritableGlobalData->m_systemTimeFontSize = optionPref.getSystemTimeFontSize();

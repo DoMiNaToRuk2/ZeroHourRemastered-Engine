@@ -147,6 +147,7 @@ public:
 	Real getRemasterSoftParticlesFade(); ///< 0 Hour Remastered: RemasterSoftParticlesFade = 0.05..4 (default 0.5): the fade length per particle size (F6)
 	Int getRemasterNormalMaps(); ///< 0 Hour Remastered: RemasterNormalMaps = Off (default) / On: units and buildings lit per pixel with normal maps (F7)
 	Real getRemasterNormalMapStrength(); ///< 0 Hour Remastered: RemasterNormalMapStrength = 0..2 (default 1): the normal maps' slope (F7)
+	Real getRemasterNormalMapSpecular(); ///< 0 Hour Remastered: RemasterNormalMapSpecular = 0..1 (default 0): the sun's highlights from roughness maps (F7 chunk 4)
 	Int getRemasterNormalMapTerrain(); ///< 0 Hour Remastered: RemasterNormalMapTerrain = Off / On (default): with RemasterNormalMaps on, the terrain too (F7 chunk 3)
 	Int getRemasterSoftParticlesStreaks(); ///< 0 Hour Remastered: RemasterSoftParticlesStreaks = Off / On (default): trails soften too (F6)
 	Int getRemasterBloom(); ///< 0 Hour Remastered: RemasterBloom = Off/On (default Off; 0/1): the native DX11 renderer adds a glow of the HDR world's bright values before the UI (F3)

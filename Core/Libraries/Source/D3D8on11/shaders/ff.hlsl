@@ -861,7 +861,8 @@ cbuffer FFVSConstantsNM : register(b10)
 
 cbuffer FFNormalMapConstants : register(b11)
 {
-	float4 g_nmParams;	// x: strength (scales the tangent-space slope), y: the derived source's height scale, z: +1 or -1 (green flip)
+	float4 g_nmParams;	// x: strength (scales the tangent-space slope), y: the derived source's height scale, z: +1 or -1 (green flip),
+	                  	// w: the sun's specular (chunk 4; 0 = none)
 	uint4 g_nmMode;	// x: source (0 flat, 1 derived, 2 bumps), y: debug view (0 off, 1 normals, 2 coverage), z: the draw's linked
 	               	// normal map at t24 (0 none, 1 X, Y in red, green; 2 DXT5nm: X in alpha, Y in green)
 	// F7 chunk 3 (the terrain twins, legacy.hlsl): the terrain lights in view space (towards the light), their diffuse colours,
@@ -872,6 +873,7 @@ cbuffer FFNormalMapConstants : register(b11)
 };
 
 Texture2D<float4> g_nmTex : register(t24);
+Texture2D<float4> g_nmRough : register(t25);	// F7 chunk 4: red roughness, green metallic (g_nmTerrainParams.w = 1 when bound)
 
 // An 8-bit unsigned channel as a signed component: the code 128 is exactly 0 (so a flat map gives exactly the classic pixel)
 float NmSigned(float c)
@@ -1079,6 +1081,10 @@ float4 PixelMainNM(VSOutputNM nm, const uint maxStages)
 		diffuse.rgb = saturate(diffuse.rgb + nm.nmDiffuse.rgb * delta);
 	}
 
+	// F7 chunk 4: the normal's change per pixel (outside any branch), for the specular's anti-aliasing
+	const float3 npDx = ddx(np);
+	const float3 npDy = ddy(np);
+
 	if (g_nmMode.y == 1u)
 		return float4(np * 0.5 + 0.5, 1.0);	// debug view normals: the view-space normal as colour
 
@@ -1143,6 +1149,33 @@ float4 PixelMainNM(VSOutputNM nm, const uint maxStages)
 
 	if ((g_psFlags.w & PSF_SPECULAR_ADD) != 0)
 		current.rgb = saturate(current.rgb + specular.rgb);
+	// F7 chunk 4: the sun's specular (light 0 when it is directional) from the linked roughness map: GGX, height-correlated Smith
+	// visibility, Schlick Fresnel with F0 = lerp(0.04, the texture's colour, metallic); the roughness widened by the normal's
+	// change over the pixel (geometric specular anti-aliasing) so highlights do not shimmer while the camera moves
+	[branch] if (g_nmParams.w > 0.0 && g_nmTerrainParams.w > 0.5 && g_nmMode.w == 0u && n_vsFlags.z > 0u && (uint)n_lights[0].position.w == 3u)
+	{
+		const float4 rm = g_nmRough.SampleGrad(g_samp0, uv[0].xy, dx[0].xy, dy[0].xy);
+		const float rough = clamp(rm.r, 0.04, 1.0);
+		const float metal = saturate(rm.g);
+		const float a = rough * rough;
+		const float kernel = dot(npDx, npDx) + dot(npDy, npDy);
+		const float a2 = clamp(a * a + min(2.0 * kernel, 0.18), 1e-4, 1.0);
+		const float3 V = normalize(-viewPos);
+		const float3 L = -n_lights[0].direction.xyz;
+		const float3 H = normalize(L + V);
+		const float NdotL = saturate(dot(np, L));
+		const float NdotV = max(dot(np, V), 1e-4);
+		const float NdotH = saturate(dot(np, H));
+		const float VdotH = saturate(dot(V, H));
+		const float dd = NdotH * NdotH * (a2 - 1.0) + 1.0;
+		const float D = a2 / (3.14159265 * dd * dd);
+		const float vis = 0.5 / (NdotL * sqrt(NdotV * NdotV * (1.0 - a2) + a2) + NdotV * sqrt(NdotL * NdotL * (1.0 - a2) + a2) + 1e-5);
+		const float3 base = g_tex0.SampleGrad(g_samp0, uv[0].xy, dx[0].xy, dy[0].xy).rgb;
+		const float3 F0 = lerp(float3(0.04, 0.04, 0.04), base, metal);
+		const float3 F = F0 + (1.0 - F0) * pow(1.0 - VdotH, 5.0);
+		const float3 spec = D * vis * F * NdotL * n_lights[0].diffuse.rgb * g_nmParams.w;
+		current.rgb = saturate(current.rgb + spec);
+	}
 	float4 o = FinishPixel(current, input);
 	if (g_nmMode.y == 2u)
 		o.rgb = lerp(o.rgb, float3(0.1, 0.9, 0.1), 0.45);	// debug view nmcoverage: the twins' draws tinted green
