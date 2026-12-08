@@ -76,6 +76,12 @@ protected:
 	UnsignedByte m_tileDataMip2[TILE_PIXEL_EXTENT_MIP5*TILE_PIXEL_EXTENT_MIP5*TILE_BYTES_PER_PIXEL];
 	UnsignedByte m_tileDataMip1[TILE_PIXEL_EXTENT_MIP6*TILE_PIXEL_EXTENT_MIP6*TILE_BYTES_PER_PIXEL];
 
+	// 0 Hour Remastered (Phase 6, HD terrain; docs\HD_TEXTURES.md section 10): a tile may be bigger than 64 pixels
+	// (128 or 256 for the 2x / 4x terrain atlas). Then m_hdData holds the levels above 64 (extent, extent/2, ..., 128)
+	// one after another, and the classic arrays above hold 64 ... 1 as before. Classic tiles (extent 64) are unchanged.
+	Int m_extent;
+	UnsignedByte *m_hdData;
+
 public:
 	ICoord2D	m_tileLocationInTexture;
 
@@ -89,10 +95,13 @@ protected:
 
 public:
 	TileData();
+	explicit TileData(Int extent);	///< extent: TILE_PIXEL_EXTENT (64), 128 or 256
+	virtual ~TileData() override;
 
 public:
-	UnsignedByte *getDataPtr() {return(m_tileData);};
+	UnsignedByte *getDataPtr() {return(m_hdData ? m_hdData : m_tileData);};
 	static Int dataLen() {return(DATA_LEN_BYTES);};
+	Int getExtent() const {return m_extent;}
 
 	void updateMips();
 

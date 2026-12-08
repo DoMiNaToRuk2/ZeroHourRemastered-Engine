@@ -87,6 +87,17 @@ TerrainTextureClass::TerrainTextureClass(int height, int width) :
 {
 }
 
+//=============================================================================
+// 0 Hour Remastered (Phase 6, HD terrain): the scaled tile atlas, tileScale 2 or 4: TEXTURE_WIDTH*tileScale wide, 32-bit
+// (no 5-bit banding), one more mip level per doubling so the borders (4*tileScale pixels) still cover the smallest level.
+//=============================================================================
+TerrainTextureClass::TerrainTextureClass(int height, int width, int tileScale) :
+	TextureClass(width, height,
+		tileScale > 1 ? WW3D_FORMAT_A8R8G8B8 : WW3D_FORMAT_A1R5G5B5,
+		tileScale >= 4 ? MIP_LEVELS_5 : (tileScale >= 2 ? MIP_LEVELS_4 : MIP_LEVELS_3) )
+{
+}
+
 
 //=============================================================================
 // TerrainTextureClass::update
@@ -111,15 +122,19 @@ int TerrainTextureClass::update(WorldHeightMap *htMap)
 
 	DX8_ErrorCode(surface_level->LockRect(&locked_rect, nullptr, 0));
 
-	Int tilePixelExtent = TILE_PIXEL_EXTENT;
-	Int tilesPerRow = surface_desc.Width/(2*TILE_PIXEL_EXTENT+TILE_OFFSET);
+	// 0 Hour Remastered (Phase 6, HD terrain): tiles of htMap->getTileExtent() pixels, borders of getTileOffset()/2; a
+	// scaled atlas is 32-bit (A8R8G8B8), the classic one stays 16-bit.
+	Int tilePixelExtent = htMap->getTileExtent();
+	const Int border = htMap->getTileOffset()/2;
+	Int tilesPerRow = surface_desc.Width/(2*tilePixelExtent+htMap->getTileOffset());
 	tilesPerRow *= 2;
 //	Int numRows = surface_desc.Height/(tilePixelExtent+TILE_OFFSET);
 #ifdef RTS_DEBUG
 	//DEBUG_ASSERTCRASH(tilesPerRow*numRows >= htMap->m_numBitmapTiles, ("Too many tiles."));
 	DEBUG_ASSERTCRASH((Int)surface_desc.Width >= tilePixelExtent*tilesPerRow, ("Bitmap too small."));
 #endif
-	if (surface_desc.Format == D3DFMT_A1R5G5B5) {
+	const Bool argb32 = surface_desc.Format == D3DFMT_A8R8G8B8;
+	if (surface_desc.Format == D3DFMT_A1R5G5B5 || argb32) {
 #if 0
 		UnsignedInt cellX, cellY;
 		for (cellX = 0; cellX < surface_desc.Width; cellX++) {
@@ -130,7 +145,7 @@ int TerrainTextureClass::update(WorldHeightMap *htMap)
 		}
 #endif
 		Int tileNdx;
-		Int pixelBytes = 2;
+		Int pixelBytes = argb32 ? 4 : 2;
 		for (tileNdx=0; tileNdx < htMap->m_numBitmapTiles; tileNdx++) {
 			TileData *pTile = htMap->getSourceTile(tileNdx);
 			if (!pTile) continue;
@@ -148,6 +163,9 @@ int TerrainTextureClass::update(WorldHeightMap *htMap)
 				Int column = position.x;
 				pBGRX += column*pixelBytes;
 				for (i=0; i<tilePixelExtent; i++) {
+					if (argb32) {
+						pBGRX[0] = pBGR[0]; pBGRX[1] = pBGR[1]; pBGRX[2] = pBGR[2]; pBGRX[3] = 0xff;
+					} else
 					*((Short*)pBGRX) = 0x8000 + ((pBGR[2]>>3)<<10) + ((pBGR[1]>>3)<<5) + (pBGR[0]>>3);
 					pBGRX +=pixelBytes;
 					pBGR +=TILE_BYTES_PER_PIXEL;
@@ -160,8 +178,8 @@ int TerrainTextureClass::update(WorldHeightMap *htMap)
 			Int width = htMap->m_textureClasses[texClass].width;
 			ICoord2D origin = htMap->m_textureClasses[texClass].positionInTexture;
 			if (origin.x<=0) continue;
-			width *= TILE_PIXEL_EXTENT;
-			// Duplicate 4 columns of pixels before and after.
+			width *= tilePixelExtent;
+			// Duplicate 4 (border) columns of pixels before and after.
 			Int j;
 			for (j=0; j<width; j++) {
 				Int row = origin.y+j;
@@ -171,25 +189,25 @@ int TerrainTextureClass::update(WorldHeightMap *htMap)
 				Int column = origin.x;
 				pBGRX += column*pixelBytes;
 				// copy before
-				memcpy(pBGRX-(4)*pixelBytes, pBGRX+(width-4)*pixelBytes, 4*pixelBytes);
+				memcpy(pBGRX-(border)*pixelBytes, pBGRX+(width-border)*pixelBytes, border*pixelBytes);
 				// copy after
-				memcpy(pBGRX+(width*pixelBytes), pBGRX, 4*pixelBytes);
+				memcpy(pBGRX+(width*pixelBytes), pBGRX, border*pixelBytes);
 			}
 
 			// Duplicate 4 rows of pixels before and after.
-			for (j=0; j<4; j++) {
+			for (j=0; j<border; j++) {
 				// copy before.
 				Int row = origin.y-j-1;
 				UnsignedByte *pBGRX = ((UnsignedByte*)locked_rect.pBits) +
 							(row)*surface_desc.Width*pixelBytes;
-				UnsignedByte *target = pBGRX+(origin.x-4)*pixelBytes;
-				memcpy(target, target+width*surface_desc.Width*pixelBytes, (width+8)*pixelBytes);
+				UnsignedByte *target = pBGRX+(origin.x-border)*pixelBytes;
+				memcpy(target, target+width*surface_desc.Width*pixelBytes, (width+2*border)*pixelBytes);
 				// copy after.
 				row = origin.y+j;
 				pBGRX = ((UnsignedByte*)locked_rect.pBits) +
 							(row)*surface_desc.Width*pixelBytes;
-				target = pBGRX+(origin.x-4)*pixelBytes;
-				memcpy(target+width*surface_desc.Width*pixelBytes, target, (width+8)*pixelBytes);
+				target = pBGRX+(origin.x-border)*pixelBytes;
+				memcpy(target+width*surface_desc.Width*pixelBytes, target, (width+2*border)*pixelBytes);
 			}
 
 		}

@@ -971,6 +971,9 @@ void W3DDisplay::init()
 	// Override the W3D File system
 	TheW3DFileSystem = NEW W3DFileSystem;
 
+	// 0 Hour Remastered (Phase 6): UI pages get mips when the HD texture archives are mounted
+	Render2DClass::Set_HD_UI_Pages(TheGlobalData->m_remasterHDTexturesFiles > 0);
+
 	// init the Westwood math library
 	WWMath::Init();
 
@@ -3090,7 +3093,7 @@ void W3DDisplay::drawImage( const Image *image, Int startX, Int startY,
 	if (BitIsSet(image->getStatus(), IMAGE_STATUS_RAW_TEXTURE))
 		tex = (TextureClass *)(image->getRawTextureData());
 	else
-		tex = WW3DAssetManager::Get_Instance()->Get_Texture(image->getFilename().str(), MIP_LEVELS_1);
+		tex = Render2DClass::Get_UI_Texture(image->getFilename().str());	// 0 Hour Remastered (Phase 6): mips for HD UI pages
 
 	Bool grayscale = (mode == DRAW_IMAGE_GRAYSCALE);
 	setup2DRenderState(tex, mode, grayscale);

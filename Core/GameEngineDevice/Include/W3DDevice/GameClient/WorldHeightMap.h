@@ -181,6 +181,10 @@ protected:
 	 texture. */
 	TerrainTextureClass *m_terrainTex;
 	Int	m_terrainTexHeight; /// Height of m_terrainTex allocated.
+	/** 0 Hour Remastered (Phase 6, HD terrain; docs\HD_TEXTURES.md section 10): scale of the normal tiles and their atlas
+	(1 = classic 64-pixel tiles in a 2048-wide 16-bit texture; 2 or 4 = 128 / 256-pixel tiles in a 4096 / 8192-wide 32-bit
+	texture, same layout and UVs). Edge (custom blend) tiles stay classic. Set when the map is read. */
+	Int	m_tileScale;
 	/** The texture that contains the alpha edge tiles that get blended on
 			top of the base texture. getAlphaUVData does the mapping. */
 	AlphaTerrainTextureClass *m_alphaTerrainTex;
@@ -207,7 +211,8 @@ protected:
 	void getUVForNdx(Int ndx, float *minU, float *minV, float *maxU, float*maxV);
 	Bool getUVForTileIndex(Int ndx, Short tileNdx, float U[4], float V[4]);
 	Int getTextureClassFromNdx(Int tileNdx);
-	void readTexClass(TXTextureClass *texClass, TileData **tileData);
+	void readTexClass(TXTextureClass *texClass, TileData **tileData, Int tileExtent = TILE_PIXEL_EXTENT);
+	static Int computeTileScale();	///< 0 Hour Remastered: -remasterHDTerrainScale, else the mounted HD terrain files' scale (32-bit: at most 2), else 1
 	Int updateTileTexturePositions(Int *edgeHeight); ///< Places each tile in the texture.
 	void initCliffFlagsFromHeights();
 	void setCellCliffFlagFromHeights(Int xIndex, Int yIndex);
@@ -330,8 +335,13 @@ public:  // modify height value
 		if ((ndx>=0) && (ndx<m_dataSize) && m_data) m_data[ndx]=height;
 	};
 public: // Read tile utilities. jba [7/9/2003]
-	static Bool readTiles(InputStream *pStrm, TileData **tiles, Int numRows);
+	static Bool readTiles(InputStream *pStrm, TileData **tiles, Int numRows, Int fileScale = 1, Int tileExtent = TILE_PIXEL_EXTENT);
 	static Int countTiles(InputStream *pStrm, Bool *halfTile=nullptr);
+	// 0 Hour Remastered (HD terrain): atlas geometry of the normal tiles at m_tileScale
+	Int getTileScale() const { return m_tileScale; }
+	Int getTileExtent() const { return TILE_PIXEL_EXTENT*m_tileScale; }
+	Int getTerrainTexWidth() const { return TEXTURE_WIDTH*m_tileScale; }
+	Int getTileOffset() const { return 8*m_tileScale; }	// TILE_OFFSET (TerrainTex.h) times the scale
 
 protected:
 	void setCliffState(Int xIndex, Int yIndex, Bool state);

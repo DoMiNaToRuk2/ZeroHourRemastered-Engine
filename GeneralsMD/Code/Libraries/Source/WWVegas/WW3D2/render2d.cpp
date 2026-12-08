@@ -129,9 +129,18 @@ void Render2DClass::Set_Texture(TextureClass* tex)
 	REF_PTR_SET(Texture,tex);
 }
 
+bool Render2DClass::HDUIPages = false;
+
+TextureClass * Render2DClass::Get_UI_Texture(const char * filename)
+{
+	if (HDUIPages)
+		return WW3DAssetManager::Get_Instance()->Get_Texture( filename, MIP_LEVELS_ALL, WW3D_FORMAT_UNKNOWN, true, TextureBaseClass::TEX_REGULAR, false );
+	return WW3DAssetManager::Get_Instance()->Get_Texture( filename, MIP_LEVELS_1 );
+}
+
 void Render2DClass::Set_Texture( const char * filename)
 {
-	TextureClass * tex = WW3DAssetManager::Get_Instance()->Get_Texture( filename, MIP_LEVELS_1 );
+	TextureClass * tex = Get_UI_Texture( filename );
 	Set_Texture( tex );
 	if ( tex != nullptr ) {
 		SET_REF_OWNER( tex );

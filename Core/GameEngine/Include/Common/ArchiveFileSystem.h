@@ -147,6 +147,7 @@ public:
 	ArchiveFile* getArchiveFile(const AsciiString& filename, FileInstance instance = 0) const;
 
 	void loadMods();
+	Int loadRemasterHDTextures();	///< 0 Hour Remastered (Phase 6): mount the HD texture archives if RemasterHDTextures is on; returns the number of files mounted
 
 	ArchivedDirectoryInfo* friend_getArchivedDirectoryInfo(const Char* directory);
 
@@ -161,6 +162,8 @@ protected:
 	};
 
 	ArchivedDirectoryInfoResult getArchivedDirectoryInfo(const Char* directory);
+
+	Int loadTexturesIntoDirectoryTree(ArchiveFile *archiveFile);	///< 0 Hour Remastered (Phase 6): like loadIntoDirectoryTree(overwrite TRUE), but only image files (.dds, .tga) under Art\Textures\ or Data\<language>\Art\Textures\; returns how many were taken
 
 	virtual void loadIntoDirectoryTree(ArchiveFile *archiveFile, Bool overwrite = FALSE, Bool sortedByName = FALSE);	///< load the archive file's header information and apply it to the global archive directory tree. sortedByName inserts by archive filename order (addon number convention), ignoring overwrite.
 

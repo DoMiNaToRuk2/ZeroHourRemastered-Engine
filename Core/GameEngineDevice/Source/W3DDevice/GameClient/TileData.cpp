@@ -32,15 +32,39 @@
 
 
 //
-// TileData - no destructor.
+// TileData - the destructor frees the HD levels (0 Hour Remastered).
 //
 
 //
 // TileData - create a new texture tile .
 //
-TileData::TileData()
+TileData::TileData() :
+	m_extent(TILE_PIXEL_EXTENT),
+	m_hdData(nullptr)
 {
 
+}
+
+// 0 Hour Remastered (Phase 6, HD terrain): a tile of extent 128 or 256 keeps its levels above 64 in m_hdData.
+TileData::TileData(Int extent) :
+	m_extent(TILE_PIXEL_EXTENT),
+	m_hdData(nullptr)
+{
+	if (extent == 2*TILE_PIXEL_EXTENT || extent == 4*TILE_PIXEL_EXTENT) {
+		Int bytes = 0;
+		for (Int w = extent; w > TILE_PIXEL_EXTENT; w /= 2) {
+			bytes += w*w*TILE_BYTES_PER_PIXEL;
+		}
+		m_hdData = new UnsignedByte[bytes];
+		memset(m_hdData, 0, bytes);
+		m_extent = extent;
+	}
+}
+
+TileData::~TileData()
+{
+	delete[] m_hdData;
+	m_hdData = nullptr;
 }
 
 #define TILE_PIXEL_EXTENT_MIP1 32
@@ -52,6 +76,12 @@ TileData::TileData()
 
 Bool TileData::hasRGBDataForWidth(Int width)
 {
+	if (m_hdData && width > TILE_PIXEL_EXTENT) {
+		for (Int w = m_extent; w > TILE_PIXEL_EXTENT; w /= 2) {
+			if (width == w) return(true);
+		}
+		return(false);
+	}
 	if (width == TILE_PIXEL_EXTENT) return(true);
 	if (width == TILE_PIXEL_EXTENT_MIP1) return(true);
 	if (width == TILE_PIXEL_EXTENT_MIP2) return(true);
@@ -64,6 +94,15 @@ Bool TileData::hasRGBDataForWidth(Int width)
 
 UnsignedByte * TileData::getRGBDataForWidth(Int width)
 {
+	if (m_hdData) {
+		if (width == TILE_PIXEL_EXTENT) return(m_tileData);
+		UnsignedByte *p = m_hdData;
+		for (Int w = m_extent; w > TILE_PIXEL_EXTENT; w /= 2) {
+			if (width == w) return(p);
+			p += w*w*TILE_BYTES_PER_PIXEL;
+		}
+		if (width > TILE_PIXEL_EXTENT) return(m_hdData);	// like the classic default: the top level
+	}
 	// default
 	if (width == TILE_PIXEL_EXTENT_MIP1) return(m_tileDataMip32);
 	if (width == TILE_PIXEL_EXTENT_MIP2) return(m_tileDataMip16);
@@ -76,6 +115,14 @@ UnsignedByte * TileData::getRGBDataForWidth(Int width)
 
 void TileData::updateMips()
 {
+	if (m_hdData) {
+		UnsignedByte *p = m_hdData;
+		for (Int w = m_extent; w > TILE_PIXEL_EXTENT; w /= 2) {
+			UnsignedByte *next = (w/2 > TILE_PIXEL_EXTENT) ? p + w*w*TILE_BYTES_PER_PIXEL : m_tileData;
+			doMip(p, w, next);
+			p += w*w*TILE_BYTES_PER_PIXEL;
+		}
+	}
 	doMip(m_tileData, TILE_PIXEL_EXTENT, m_tileDataMip32);
 	doMip(m_tileDataMip32, TILE_PIXEL_EXTENT_MIP1, m_tileDataMip16);
 	doMip(m_tileDataMip16, TILE_PIXEL_EXTENT_MIP2, m_tileDataMip8);
