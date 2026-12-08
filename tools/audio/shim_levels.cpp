@@ -62,12 +62,12 @@ static void *load(const std::vector<uint8_t> &w)
 
 static LARGE_INTEGER g_f, g_t0;
 static double now() { LARGE_INTEGER t; QueryPerformanceCounter(&t); return double(t.QuadPart - g_t0.QuadPart) / g_f.QuadPart; }
-static void capture(double settle, double seconds, const char *name, double inRms, bool hf = false)
+static void capture(double settle, double seconds, const char *name, double inRms, int hf = 0)
 {
 	Sleep(DWORD(settle * 1000));
 	double a = now();
 	Sleep(DWORD(seconds * 1000));
-	printf("case %s|%.4f|%.4f|%.6f|%d\n", name, a, now(), inRms, hf ? 1 : 0);
+	printf("case %s|%.4f|%.4f|%.6f|%d\n", name, a, now(), inRms, hf);
 	fflush(stdout);
 }
 
@@ -172,6 +172,29 @@ int main(int argc, char **argv)
 			sprintf_s(name, "pan e%+.0f a%03d", elev, deg); capture(0.1, 0.2, name, tone);
 			AIL_stop_3D_sample(s3);
 		}
+	// pitch, as miles_levels.exe ... pitch (the last field 2 = measure the tone frequency)
+	{
+		std::vector<uint8_t> w = makeWav(22050, 1, 2.0, false);
+		void *img = load(w);
+		HSAMPLE s = AIL_allocate_sample_handle(dig);
+		for (double shift : {1.25, 0.8}) {
+			AIL_init_sample(s); AIL_set_sample_volume_pan(s, 1.0f, 0.5f);
+			AIL_set_sample_playback_rate(s, int(AIL_sample_playback_rate(s) * shift)); AIL_set_sample_file(s, img, 0); AIL_start_sample(s);
+			sprintf_s(name, "pitch 2d rate-before-file x%.2f", shift); capture(0.1, 0.5, name, tone, 2);
+			AIL_stop_sample(s);
+			AIL_init_sample(s); AIL_set_sample_file(s, img, 0); AIL_set_sample_volume_pan(s, 1.0f, 0.5f);
+			AIL_set_sample_playback_rate(s, int(AIL_sample_playback_rate(s) * shift)); AIL_start_sample(s);
+			sprintf_s(name, "pitch 2d rate-after-file x%.2f", shift); capture(0.1, 0.5, name, tone, 2);
+			AIL_stop_sample(s);
+		}
+		for (double shift : {1.25, 0.8, 1.05}) {
+			AIL_set_3D_sample_file(s3, img22); AIL_set_3D_sample_distances(s3, 5000, 500000); AIL_set_3D_sample_volume(s3, 1.0f);
+			AIL_set_3D_sample_playback_rate(s3, int(AIL_3D_sample_playback_rate(s3) * shift));
+			AIL_set_3D_position(s3, 0, 100, 0); AIL_start_3D_sample(s3);
+			sprintf_s(name, "pitch 3d x%.2f", shift); capture(0.1, 0.5, name, tone, 2);
+			AIL_stop_3D_sample(s3);
+		}
+	}
 	AIL_shutdown();
 	return 0;
 }

@@ -193,6 +193,7 @@ static std::vector<uint8_t> makeWav(int rate, int ch, double seconds, bool noise
 }
 
 static double g_inRms; // RMS of the test signal (per channel)
+static bool g_freq;    // also print the tone frequency (pitch cases)
 
 static void capture(double settle, double seconds, const char *name, bool hf = false)
 {
@@ -208,6 +209,14 @@ static void capture(double settle, double seconds, const char *name, bool hf = f
 	l = frames ? sqrt(l / frames) : 0; r = frames ? sqrt(r / frames) : 0;
 	auto db = [](double x) { return x > 0 ? 20 * log10(x) : -240.0; };
 	printf("%s L %.3f R %.3f\n", name, db(l / g_inRms), db(r / g_inRms));
+	if (g_freq && frames > 1) {
+		// pitch cases: tone frequency from the left channel's rising zero crossings (pure tone)
+		long first = -1, last = -1, n = 0;
+		for (size_t i = 1; i < frames; ++i)
+			if (g_cap[2 * (i - 1)] < 0 && g_cap[2 * i] >= 0) { if (first < 0) first = long(i); last = long(i); ++n; }
+		double hz = n > 1 ? (n - 1) * double(g_fmt.nSamplesPerSec) / (last - first) : 0;
+		printf("%s freq %.1f Hz\n", name, hz);
+	}
 	if (hf) {
 		// share of energy above 4 kHz and above 8 kHz (left channel), by a simple DFT over 4096-frame blocks
 		const int N = 4096; double tot = 0, a4 = 0, a8 = 0;
@@ -281,7 +290,25 @@ int main(int argc, char **argv)
 	char name[128];
 	g_inRms = 0.5 / sqrt(2.0);
 
-	const bool panOnly = argc > 4 && (strcmp(argv[4], "pan") == 0 || strcmp(argv[4], "occl") == 0); // 3-D cases only
+	const bool pitchMode = argc > 4 && strcmp(argv[4], "pitch") == 0;
+	const bool panOnly = argc > 4 && (strcmp(argv[4], "pan") == 0 || strcmp(argv[4], "occl") == 0 || pitchMode); // 3-D cases only
+	if (pitchMode) {
+		// 2-D pitch as MilesAudioManager::playSample: init, volume/pan, rate = rate * shift (initFilters), THEN the file
+		auto rateS = P<int(__stdcall *)(HSMP)>("_AIL_sample_playback_rate@4");
+		auto setRateS = P<void(__stdcall *)(HSMP, int)>("_AIL_set_sample_playback_rate@8");
+		g_freq = true;
+		std::vector<uint8_t> w = makeWav(22050, 1, 2.0, false);
+		HSMP s = alloc(dig);
+		for (double shift : {1.25, 0.8}) {
+			initS(s); volPan(s, 1.0f, 0.5f); setRateS(s, int(rateS(s) * shift)); setFile(s, w.data(), 0); loopS(s, 0); startS(s);
+			sprintf_s(name, "pitch 2d rate-before-file x%.2f", shift); capture(0.15, 0.5, name);
+			endS(s);
+			// and after the file (not what the game does; shows Miles honours a rate set after the file)
+			initS(s); setFile(s, w.data(), 0); loopS(s, 0); volPan(s, 1.0f, 0.5f); setRateS(s, int(rateS(s) * shift)); startS(s);
+			sprintf_s(name, "pitch 2d rate-after-file x%.2f", shift); capture(0.15, 0.5, name);
+			endS(s);
+		}
+	}
 	// 2-D samples: mono and stereo at 22050 and 44100 Hz
 	for (int ch = 1; ch <= 2 && !panOnly; ++ch)
 		for (int rate : {22050, 44100}) {
@@ -362,6 +389,21 @@ int main(int argc, char **argv)
 			file3(s3, nz.data()); loop3(s3, 0); dist3(s3, 5000, 500000); vol3(s3, 1.0f); occ3(s3, o);
 			pos3(s3, 0, 100, 0); start3(s3);
 			sprintf_s(name, "occl %.2f", o); capture(0.1, 1.0, name, true);
+			stop3(s3);
+		}
+		return 0;
+	}
+	if (pitchMode) {
+		// 3-D pitch as initFilters3D: file, volume, rate = rate * shift, start
+		auto rate3 = P<int(__stdcall *)(H3D)>("_AIL_3D_sample_playback_rate@4");
+		auto setRate3 = P<void(__stdcall *)(H3D, int)>("_AIL_set_3D_sample_playback_rate@8");
+		std::vector<uint8_t> m22 = makeWav(22050, 1, 2.0, false);
+		ori3(lis, 0, 1, 0, 0, 0, -1);
+		for (double shift : {1.25, 0.8, 1.05}) {
+			file3(s3, m22.data()); loop3(s3, 0); dist3(s3, 5000, 500000); vol3(s3, 1.0f);
+			setRate3(s3, int(rate3(s3) * shift));
+			pos3(s3, 0, 100, 0); start3(s3);
+			sprintf_s(name, "pitch 3d x%.2f", shift); capture(0.15, 0.5, name);
 			stop3(s3);
 		}
 		return 0;

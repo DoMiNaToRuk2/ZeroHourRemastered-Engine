@@ -179,8 +179,13 @@ Tests (each A then B, same camera and actions; a replay or `-remasterPauseCamera
    position within 1.5 dB of A, the same point where it fades out.
 5. **Occlusion**: a sound off screen with a LowPassCutoff (fight just off the edge). Pass: "above 4 kHz" share
    within 3 points of A; adjust the EFX gain mapping in `applyOcclusion` if not.
+   Offline: the shim's occlusion levels and HF share match Miles within 0.1 dB for 0-0.9 (1.0, a cutoff of 0, is
+   2.4 dB louder than Miles' near-silence; no shipped sound uses it).
 6. **Pitch**: sounds with a PitchShift in their INI (many weapon sounds): 3-D ones must shift, 2-D ones must not
    (Miles resets the rate when the file is set). Listen and compare the spectra of a single shot.
+   Offline (2026-12-08, `miles_levels.exe ... pitch` vs `shim_levels`): 2-D rate set before the file is reset to the
+   file's rate by both (1000 Hz stays 1000 Hz), 3-D x1.25 / x0.8 / x1.05 give 1250 / 800 / 1050 Hz in both (within
+   0.1 Hz), levels equal. In game only a quick smoke check is left (weapon shots sound pitched as with Miles).
 7. **Big battle loudness**: 60 s of a large fight (many 3-D sounds). Pass: level within 1 dB, similar peak and
    clipping counts (both clip; OpenAL Soft's limiter is off).
 8. **Music**: track change (next/previous), fade out and in, a mission script that waits for "music finished"

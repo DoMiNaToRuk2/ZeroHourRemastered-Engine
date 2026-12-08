@@ -25,13 +25,15 @@ def load(path):
 def db(x): return 20 * math.log10(x) if x > 1e-12 else -240.0
 
 x, sr = load(sys.argv[1])
-miles = {}
+miles = {}; milesHz = {}
 if len(sys.argv) > 3:
     for line in open(sys.argv[3]):
         p = line.split()
         if ' L ' in line and len(p) >= 5 and p[-4] == 'L':
             miles[' '.join(p[:-4])] = (float(p[-3]), float(p[-1]))
-worst = 0.0
+        if ' freq ' in line and len(p) >= 4 and p[-3] == 'freq':
+            milesHz[' '.join(p[:-3])] = float(p[-2])
+worst = 0.0; worstHz = 0.0
 for line in open(sys.argv[2]):
     if not line.startswith('case '): continue
     name, a, b, rms, hf = line[5:].strip().split('|')
@@ -45,6 +47,14 @@ for line in open(sys.argv[2]):
         dr = r - mr if mr > -200 or r > -200 else 0.0
         if ml > -40 or mr > -40: worst = max(worst, abs(dl) if ml > -40 else 0, abs(dr) if mr > -40 else 0)
         out += '   vs Miles dL %+.2f dR %+.2f' % (dl, dr)
+    if hf == '2':
+        # tone frequency from the left channel's rising zero crossings (pitch cases)
+        c = np.nonzero((seg[:-1, 0] < 0) & (seg[1:, 0] >= 0))[0]
+        hz = (len(c) - 1) * sr / (c[-1] - c[0]) if len(c) > 1 else 0.0
+        out += '   freq %.1f Hz' % hz
+        if name in milesHz:
+            out += ' (Miles %.1f)' % milesHz[name]
+            worstHz = max(worstHz, abs(hz - milesHz[name]))
     if hf == '1':
         n = 4096; tot = a4 = a8 = 0.0
         for s in range(0, len(seg) - n, n):
@@ -53,3 +63,4 @@ for line in open(sys.argv[2]):
         out += '   hf4 %.2f%% hf8 %.2f%%' % (100 * a4 / tot, 100 * a8 / tot)
     print(out)
 if miles: print('worst difference (channels above -40 dB): %.2f dB' % worst)
+if milesHz: print('worst pitch difference: %.1f Hz' % worstHz)
