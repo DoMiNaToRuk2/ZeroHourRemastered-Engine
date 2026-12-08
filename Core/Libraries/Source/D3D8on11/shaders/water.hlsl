@@ -129,10 +129,34 @@ float WaterNoise(float2 p)
 	return lerp(lerp(a, b, u.x), lerp(c, d, u.x), u.y);
 }
 
+/// chunk 3h: how far (world units, horizontally) from the surface point pW the nearest shore is: a point of the scene behind the
+/// water (the bed, or anything standing in it) at or above the surface, at most 40 units above it (not aircraft). 24 taps on
+/// three rings around the pixel, out to WATER_SHORE_RADIUS world units; 2 x the radius when none is found.
+#define WATER_SHORE_RADIUS 16.0
+float WaterShoreDistance(float2 pixPos, float3 pW, float footprint)
+{
+	const float rPix = clamp(WATER_SHORE_RADIUS / max(footprint, 1e-3), 2.0, 64.0);
+	const int2 maxPix = int2(g_wPixels.yz) - 1;
+	float best = 2.0 * WATER_SHORE_RADIUS;
+	[unroll] for (uint ring = 1u; ring <= 3u; ++ring)
+	{
+		[unroll] for (uint k = 0u; k < 8u; ++k)
+		{
+			const float a = ((float)k + 0.5 * (float)(ring & 1u)) * 0.78539816;
+			const int2 q = clamp(int2(pixPos + float2(cos(a), sin(a)) * (rPix * (float)ring / 3.0)), int2(0, 0), maxPix);
+			const float d = g_waterDepth.Load(int3(q, 0)).x;
+			const float3 w = WaterToWorld(WaterViewPos(float2(q) + 0.5, d));
+			if (w.z >= pW.z - 0.25 && w.z <= pW.z + 40.0)
+				best = min(best, length(w.xy - pW.xy));
+		}
+	}
+	return best;
+}
+
 /// chunk 3: the foam's coverage (0..1) at world xy with h world units of water under the surface. A band that thins out
 /// towards foamDepth, broken up by two scrolling layers of noise; at a distance where the noise is smaller than a pixel it
 /// becomes its mean (no shimmer).
-float WaterFoam(float2 p, float h, float t, float footprint, float bedSlope)
+float WaterFoam(float2 p, float h, float t, float footprint, float shoreDist)
 {
 	const float band = g_wParams.w;
 	if (band <= 0.0 || h >= band)
@@ -144,10 +168,10 @@ float WaterFoam(float2 p, float h, float t, float footprint, float bedSlope)
 	// the shoreline's lapping: a slow wave that moves the band's edge in and out
 	const float lap = 0.15 * sin(t * 0.9 + dot(p, float2(0.031, 0.027)));
 	float edge = 1.0 - smoothstep(0.35, 1.0, x + lap);
-	// chunk 3g: only near a real shoreline: the distance to it (depth / the bed's slope) under 8-24 units, so wide flat shallow
-	// shelves (Tournament Desert by the rocks) stay clear instead of being covered in foam
-	const float toShore = h / max(bedSlope, 1e-3);
-	edge *= 1.0 - smoothstep(8.0, 24.0, toShore);
+	// chunk 3h: only near a real shoreline: the bed (or anything standing in the water) reaches the surface within 8-16 units.
+	// 3g estimated that distance as depth / bed slope, but the slope changes from one terrain triangle to the next, so a wide
+	// flat shallow shelf (Tournament Desert by the rocks) still had foam on its slightly steeper triangles (sandy flecks).
+	edge *= 1.0 - smoothstep(0.5 * WATER_SHORE_RADIUS, WATER_SHORE_RADIUS, shoreDist);
 	const float threshold = lerp(0.25, 0.75, saturate(x + lap));
 	return edge * smoothstep(threshold - 0.12, threshold + 0.12, n);
 }
@@ -339,7 +363,6 @@ float4 WaterPixel(PSInput input, const uint kind)
 	const float2 slope = WaterSlope(surfaceW.xy, g_wParams.y) * waves;
 	const float2 fwp = fwidth(surfaceW.xy);	// outside any branch (the foam's distance fade)
 	const float footprint = max(fwp.x, fwp.y);
-	const float bedSlope = fwidth(h) / max(footprint, 1e-4);	// chunk 3g: the bed's slope under the water (outside any branch)
 	const float3 n = normalize(float3(-slope, 1.0));
 
 	// Refraction: the bed seen through the ripples, never an object in front of the water.
@@ -426,10 +449,14 @@ float4 WaterPixel(PSInput input, const uint kind)
 	float foam = 0.0;
 	if ((parts & WPART_FOAM) != 0u && g_wParams.w > 0.0)
 	{
-		foam = WaterFoam(surfaceW.xy, h, g_wParams.y, footprint, bedSlope);
+		// chunk 3h: the shore search only inside the band (WaterFoam returns 0 beyond it)
+		const float shoreDist = h < g_wParams.w ? WaterShoreDistance(input.position.xy, surfaceW, footprint) : 2.0 * WATER_SHORE_RADIUS;
+		foam = WaterFoam(surfaceW.xy, h, g_wParams.y, footprint, shoreDist);
 		if (foam > 0.0)
 		{
-			const float3 foamLight = saturate(g_wAmbient.rgb + g_wSunColor.rgb * (saturate(g_wSun.z) * g_wSun.w * lit)) * 0.85;
+			float3 foamLight = saturate(g_wAmbient.rgb + g_wSunColor.rgb * (saturate(g_wSun.z) * g_wSun.w * lit)) * 0.85;
+			// chunk 3h: foam is white: keep only a third of the light's tint (Tournament Desert's orange light made it sand-coloured)
+			foamLight = lerp((float3)dot(foamLight, float3(0.299, 0.587, 0.114)), foamLight, 0.35);
 			const float3 foamColour = lerp(g_fogColor.rgb, foamLight * shroud, fog);
 			colour = additive ? colour + foamColour * (foam * 0.4) : lerp(colour, foamColour, foam * 0.6);
 		}
