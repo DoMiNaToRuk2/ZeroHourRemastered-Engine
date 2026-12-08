@@ -48,7 +48,7 @@ cbuffer WaterConstants : register(b8)
 	uint4 g_wMode;	// x: classic blend (0 alpha, 1 destination alpha, 2 additive, 3 destination alpha additive), y: parts, z: kind, w: screen reflection steps (0 = sky only)
 	float4 g_wShade;	// the classic shade the vertex colours were made from (rivers: before the shroud), 0..1
 	row_major float4x4 g_wLight;	// chunk 3: world -> F5's light clip (valid when g_wShadow.x > 0)
-	float4 g_wShadow;	// x: 1 if the shadow map is bound, y: bias towards the sun (world units), z: 1 / map size, w: unused
+	float4 g_wShadow;	// x: 1 if the shadow map is bound, y: bias towards the sun (world units), z: 1 / map size, w: chunk 3d: the map's TransparentWaterDepth (at least 2; always set)
 	float4 g_wShadowShade;	// rgb: F5's darkness x (1 - the shadow colour)
 	float4 g_wSpare;	// x: chunk 3b's debug view (0 the picture, 1 depth, 2 reflection, 3 foam), yzw: the sky plane's tint
 	float4 g_wSky;	// chunk 3b: the sky plane: x texture coordinates per world unit (0 = none: the gradient), yz scroll per second, w height
@@ -358,7 +358,10 @@ float4 WaterPixel(PSInput input, const uint kind)
 		const float clarity = g_wAmbient.w;
 		const float peak = max(max(deep.r, deep.g), max(deep.b, 1e-3));
 		const float3 tint = deep / peak;
-		const float3 sigma = (1.25 - 0.75 * tint) / max(clarity * 20.0, 1e-3);
+		// chunk 3d: the absorption length scales with the map's TransparentWaterDepth (the depth where the classic water is fully
+		// opaque): at clarity 1 a path of that length lets through about a third of the bed in the water's own colour and less
+		// about a tenth or less in the others, so the maps' shallow lakes keep their colour and only their shores show the bed
+		const float3 sigma = (1.25 - 0.75 * tint) * 2.0 / max(clarity * g_wShadow.w, 1e-3);
 		opacity = 1.0 - exp(-sigma * pathLength);
 		// Never more opaque than the classic water over anything that is not the terrain, nor than the classic floor at the bed.
 		if (object)
@@ -418,7 +421,7 @@ float4 WaterPixel(PSInput input, const uint kind)
 		{
 			const float3 foamLight = saturate(g_wAmbient.rgb + g_wSunColor.rgb * (saturate(g_wSun.z) * g_wSun.w * lit)) * 0.85;
 			const float3 foamColour = lerp(g_fogColor.rgb, foamLight * shroud, fog);
-			colour = additive ? colour + foamColour * (foam * 0.5) : lerp(colour, foamColour, foam * 0.8);
+			colour = additive ? colour + foamColour * (foam * 0.4) : lerp(colour, foamColour, foam * 0.6);
 		}
 	}
 

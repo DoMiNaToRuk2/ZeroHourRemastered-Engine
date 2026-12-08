@@ -486,7 +486,7 @@ struct RemasterWaterSettings
 	float clarity;	///< 0..2: how far one sees into the water (1 = the default absorption; 0 = opaque at once)
 	float waves;	///< 0..2: ripple strength and refraction wobble (0 = a flat mirror)
 	UINT parts;	///< RemasterWaterPart bits (0 = only the classic colour, through the new composite)
-	float foam;	///< chunk 3: 0..2, the shore foam band's depth as a multiple of the map's TransparentWaterDepth (0 = no foam)
+	float foam;	///< chunk 3: 0..2, the shore foam band's depth as a multiple of half the map's TransparentWaterDepth (0 = no foam; chunk 3d)
 	UINT reflection;	///< chunk 3: RemasterWaterReflection (0..2)
 	UINT quality;	///< chunk 3: 0 = Medium (16 screen-reflection steps), 1 = High (32)
 	UINT reserved[1];	///< zero

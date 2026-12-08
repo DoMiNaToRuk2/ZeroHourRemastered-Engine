@@ -404,6 +404,18 @@ bool NativeDevice8::WaterEnsureObjects()
 			sd.MaxLOD = D3D11_FLOAT32_MAX;
 			hr = m_device->CreateSamplerState(&sd, &m_waterSampler);
 		}
+		if (SUCCEEDED(hr))
+		{
+			// chunk 3d: a comparison sampler kept at s8 while F5's map is not bound (the shader declares s8 as a comparison
+			// sampler; with nothing there the debug layer reports D3D11 #390 at every draw)
+			what = "comparison sampler";
+			D3D11_SAMPLER_DESC sd = {};
+			sd.Filter = D3D11_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT;
+			sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+			sd.ComparisonFunc = D3D11_COMPARISON_LESS_EQUAL;
+			sd.MaxLOD = D3D11_FLOAT32_MAX;
+			hr = m_device->CreateSamplerState(&sd, &m_waterCmpSampler);
+		}
 	}
 	if (SUCCEEDED(hr) && !m_waterSceneSRV && m_sceneDepth)
 	{
@@ -644,8 +656,12 @@ void NativeDevice8::WaterBind(UINT kind)
 	c[36] = m_waterSettings.waves;
 	c[37] = (float)fmod((double)m_waterClock * 16.0, 4096.0);	// the clock in about seconds (0.002 per logic frame at 30 frames a second)
 	c[38] = (float)(m_waterFrame.featherLayers ? m_waterFrame.featherLayers : 1u);
-	// chunk 3: the foam band's depth (world units): the map's TransparentWaterDepth (at least 2) times the foam setting
-	c[39] = (m_waterSettings.parts & REMASTER_WATER_PART_FOAM) ? (m_waterFrame.shoreDepth > 2.0f ? m_waterFrame.shoreDepth : 2.0f) * m_waterSettings.foam : 0.0f;
+	// chunk 3d: the map's TransparentWaterDepth (at least 2), the depth where the classic water is fully opaque: the scale of
+	// the absorption (g_wShadow.w) and of the foam band. Many maps' lakes are only 2-3 units deep, so a fixed absorption length
+	// showed their beds as if through glass and a band of a whole TransparentWaterDepth put foam over the whole lake.
+	const float shoreRef = m_waterFrame.shoreDepth > 2.0f ? m_waterFrame.shoreDepth : 2.0f;
+	// the foam band's depth (world units): half of it times the foam setting (1: the outer half of the classic soft edge)
+	c[39] = (m_waterSettings.parts & REMASTER_WATER_PART_FOAM) ? 0.5f * shoreRef * m_waterSettings.foam : 0.0f;
 	// chunk 3: the screen reflection's steps (0 = the sky only)
 	const UINT steps = (m_waterSettings.parts & REMASTER_WATER_PART_REFLECTION) && m_waterSettings.reflection != REMASTER_WATER_REFLECTION_SKY
 		? (m_waterSettings.quality ? 32u : 16u) : 0u;
@@ -662,6 +678,7 @@ void NativeDevice8::WaterBind(UINT kind)
 		c[69] = m_shadowShade[1];
 		c[70] = m_shadowShade[2];
 	}
+	c[67] = shoreRef;	// chunk 3d: g_wShadow.w
 	// chunk 3b: g_wSpare.x, the water debug view (1 depth, 2 reflection, 3 foam; 0 = the picture)
 	c[72] = m_debugView >= REMASTER_DEBUG_VIEW_WATER_DEPTH && m_debugView <= REMASTER_DEBUG_VIEW_WATER_FOAM
 		? (float)(m_debugView - REMASTER_DEBUG_VIEW_WATER_DEPTH + 1) : 0.0f;
@@ -708,13 +725,12 @@ void NativeDevice8::WaterBind(UINT kind)
 	m_context->PSSetConstantBuffers(WATER_CONSTANT_SLOT, 1, &m_waterConstants);
 	ID3D11ShaderResourceView* views[3] = { m_waterDepthSRV, m_waterColorSRV, m_waterShadowBound ? m_shadowSRV : nullptr };
 	m_context->PSSetShaderResources(WATER_DEPTH_SLOT, 3, views);
-	if (m_waterShadowBound)
-		m_context->PSSetSamplers(WATER_SAMPLER_SLOT, 1, &m_shadowCmpSampler);
+	// chunk 3d: s8 always holds a comparison sampler and s9 the sky's sampler (the shader declares both; an empty or wrong-type
+	// slot is D3D11 #390 in the debug layer even where the branch that samples it is not taken)
+	m_context->PSSetSamplers(WATER_SAMPLER_SLOT, 1, m_waterShadowBound ? &m_shadowCmpSampler : &m_waterCmpSampler);
+	m_context->PSSetSamplers(WATER_SKY_SAMPLER_SLOT, 1, &m_waterSampler);
 	if (skySRV)
-	{
 		m_context->PSSetShaderResources(WATER_SKY_SLOT, 1, &skySRV);
-		m_context->PSSetSamplers(WATER_SKY_SAMPLER_SLOT, 1, &m_waterSampler);
-	}
 	// The shader writes the final colour: no blend, rgb only (the alpha, the classic soft edge's opacity, is kept)
 	const UINT sampleMask = rs[D3DRS_MULTISAMPLEMASK];
 	m_context->OMSetBlendState(m_waterBlend, nullptr, sampleMask);
@@ -739,6 +755,7 @@ void NativeDevice8::ReleaseWater()
 	SafeRelease(m_waterPS[1]);
 	SafeRelease(m_waterBlend);
 	SafeRelease(m_waterSampler);
+	SafeRelease(m_waterCmpSampler);
 	SafeRelease(m_waterResolveConstants);
 	SafeRelease(m_waterConstants);
 	m_waterColorFormat = DXGI_FORMAT_UNKNOWN;

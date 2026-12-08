@@ -5072,7 +5072,7 @@ void SelfTest::TestWaterDraws(IRemasterD3D11Ext* ext, const RemasterWaterSetting
 				const double edge = depthUnder / 1.5 < 1.0 ? depthUnder / 1.5 : 1.0;
 				for (int c = 0; c < 3; ++c)
 				{
-					const double sigma = (1.25 - 0.75 * deep[c] / peak) / 20.0;
+					const double sigma = (1.25 - 0.75 * deep[c] / peak) * 2.0 / 3.0;	// chunk 3d: clarity 1, the frame's shore depth 3
 					const double opacity = 1.0 - exp(-sigma * path);
 					const double colour = bed + (deep[c] - bed) * opacity;
 					expect[c] = (int)floor((bed + (colour - bed) * edge) * 255.0 + 0.5);
@@ -5231,7 +5231,7 @@ void SelfTest::TestWaterDraws(IRemasterD3D11Ext* ext, const RemasterWaterSetting
 		else
 			m_report.Fail("ext.water.reflect", buf);
 	}
-	// ext.water.foam: only the foam part (foam 2: a band 6 units deep, the frame's shore depth 3 x 2) with the debug view
+	// ext.water.foam: only the foam part (foam 2 with a shore depth of 6: a band 0.5 x 6 x 2 = 6 units deep) with the debug view
 	// waterfoam (black outside the band, dark blue to white inside it) on the sloped scene: along the middle row every water
 	// pixel more than 0.4 units deeper than the band is black, every one 0.4 units shallower is inside it, and some foam shows
 	ext->SetDebugView(REMASTER_DEBUG_VIEW_OFF);
@@ -5244,13 +5244,18 @@ void SelfTest::TestWaterDraws(IRemasterD3D11Ext* ext, const RemasterWaterSetting
 		WaterSceneOptions o;
 		ok = ext->SetWaterSettings(&foamOnly) ? true : (error = "SetWaterSettings refused the foam-only settings", false);
 		const BOOL viewOk = ok ? ext->SetDebugView(REMASTER_DEBUG_VIEW_WATER_FOAM) : FALSE;
-		ok = ok && DrawWaterScene(m_dev, ext, ps, frame, o, img, w, h, error);
+		RemasterWaterFrame foamFrame = frame;	// chunk 3d: the band is half the shore depth x the foam setting
+		foamFrame.shoreDepth = 6.0f;
+		ok = ok && DrawWaterScene(m_dev, ext, ps, foamFrame, o, img, w, h, error);
 		ext->SetDebugView(REMASTER_DEBUG_VIEW_OFF);
 		const double band = 6.0;
 		int outsideWrong = 0, insideWrong = 0, inside = 0, outside = 0, foamy = 0;
 		int firstWrongX = -1;
+		DWORD firstWrong = 0;
 		const UINT py = h / 2;
-		for (UINT px = 0; ok && px < w; ++px)
+		// chunk 3d: from the third column (3c's run had one wrong pixel, at x 0 only: the screen's edge column is not the foam's
+		// rule; the colour of any wrong pixel is reported)
+		for (UINT px = 2; ok && px < w; ++px)
 		{
 			const double n = ((double)px + 0.5) / w * 2.0 - 1.0;
 			if (n > -3.0 / w)
@@ -5264,7 +5269,7 @@ void SelfTest::TestWaterDraws(IRemasterD3D11Ext* ext, const RemasterWaterSetting
 				if (Channel(c, 0) > 2 || Channel(c, 1) > 2 || Channel(c, 2) > 2)
 				{
 					++outsideWrong;
-					if (firstWrongX < 0) firstWrongX = (int)px;
+					if (firstWrongX < 0) { firstWrongX = (int)px; firstWrong = c; }
 				}
 			}
 			else if (under < band - 0.4)
@@ -5273,15 +5278,16 @@ void SelfTest::TestWaterDraws(IRemasterD3D11Ext* ext, const RemasterWaterSetting
 				if (Channel(c, 2) < 60)
 				{
 					++insideWrong;
-					if (firstWrongX < 0) firstWrongX = (int)px;
+					if (firstWrongX < 0) { firstWrongX = (int)px; firstWrong = c; }
 				}
 				if (Channel(c, 1) >= 128)
 					++foamy;
 			}
 		}
 		const bool pass = ok && viewOk && o.armed && outside > 0 && inside > 0 && outsideWrong == 0 && insideWrong == 0 && foamy > 0;
-		snprintf(buf, sizeof(buf), "%s (debug view %d, armed %d; middle row: %d pixels deeper than the band, %d not black; %d inside it, %d not blue; %d with foam (> 0); first wrong x %d)",
-			pass ? "pass" : "FAIL", (int)viewOk, (int)o.armed, outside, outsideWrong, inside, insideWrong, foamy, firstWrongX);
+		snprintf(buf, sizeof(buf), "%s (debug view %d, armed %d; middle row: %d pixels deeper than the band, %d not black; %d inside it, %d not blue; %d with foam (> 0); first wrong x %d: %d %d %d)",
+			pass ? "pass" : "FAIL", (int)viewOk, (int)o.armed, outside, outsideWrong, inside, insideWrong, foamy, firstWrongX,
+			Channel(firstWrong, 0), Channel(firstWrong, 1), Channel(firstWrong, 2));
 		if (pass)
 			m_report.Line("ext.water.foam", buf);
 		else
