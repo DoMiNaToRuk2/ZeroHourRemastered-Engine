@@ -4940,19 +4940,27 @@ void SelfTest::TestNormalMaps(IRemasterD3D11Ext* ext)
 		else
 			m_report.Fail("ext.normalmap.unarmed", buf);
 	}
-	// ext.normalmap.flat: the twins run with a flat normal: 0 px against the classic picture (one stage, the sun; two stages, the
+	// ext.normalmap.flat: the flat source (nothing linked: the draws keep the classic shaders) and the twins with a flat normal
+	// (bumps at strength 0: the slope is exactly 0) both give 0 px against the classic picture (one stage, the sun; two stages, the
 	// sun, a point and a spot light)
 	if (ok)
 	{
-		std::vector<DWORD> img1, img2;
-		NmSceneOptions o1, o2;
+		std::vector<DWORD> img1, img2, img3, img4;
+		NmSceneOptions o1, o2, o3, o4;
 		o2.pointLight = true;
 		o2.twoStages = true;
-		ok = ext->SetNormalMapSettings(&on) && DrawNmScene(m_dev, ext, tex, o1, img1, w, h, error) && DrawNmScene(m_dev, ext, tex, o2, img2, w, h, error);
+		o4.pointLight = true;
+		o4.twoStages = true;
+		RemasterNormalMapSettings zero = on;
+		zero.source = REMASTER_NM_SOURCE_BUMPS;
+		zero.strength = 0.0f;
+		ok = ext->SetNormalMapSettings(&on) && DrawNmScene(m_dev, ext, tex, o1, img1, w, h, error) && DrawNmScene(m_dev, ext, tex, o2, img2, w, h, error)
+			&& ext->SetNormalMapSettings(&zero) && DrawNmScene(m_dev, ext, tex, o3, img3, w, h, error) && DrawNmScene(m_dev, ext, tex, o4, img4, w, h, error);
 		const size_t d1 = ok ? NmDiffering(img1, classic1) : 0, d2 = ok ? NmDiffering(img2, classic2) : 0;
-		const bool pass = ok && o1.armed && o2.armed && d1 == 0 && d2 == 0;
-		snprintf(buf, sizeof(buf), "%s (flat source, armed %d %d: %zu px and %zu px (two stages, point and spot lights) differ from the classic pictures)",
-			pass ? "pass" : "FAIL", (int)o1.armed, (int)o2.armed, d1, d2);
+		const size_t d3 = ok ? NmDiffering(img3, classic1) : 0, d4 = ok ? NmDiffering(img4, classic2) : 0;
+		const bool pass = ok && o1.armed && o2.armed && o3.armed && o4.armed && d1 == 0 && d2 == 0 && d3 == 0 && d4 == 0;
+		snprintf(buf, sizeof(buf), "%s (flat source, armed %d %d: %zu px and %zu px (two stages, point and spot lights) differ from the classic pictures; "
+			"twins with a flat normal (bumps, strength 0): %zu px and %zu px)", pass ? "pass" : "FAIL", (int)o1.armed, (int)o2.armed, d1, d2, d3, d4);
 		if (pass)
 			m_report.Line("ext.normalmap.flat", buf);
 		else

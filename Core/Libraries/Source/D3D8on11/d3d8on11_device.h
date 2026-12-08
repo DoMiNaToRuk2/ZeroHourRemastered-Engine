@@ -1237,6 +1237,10 @@ private:
 	bool NmDrawWanted(D3DPRIMITIVETYPE type, DWORD fvf, bool legacy, bool geometryShader);
 	void NmBind();	///< PrepareDraw: b10 (the vertex constants), b11 and t24 for a twin draw
 	void NmPickCompanion();	///< the draw's linked normal map (stage 0's texture's companion; counted); chunk 4: its roughness map
+	/// After NmPickCompanion: true when a twin would change nothing (the flat source, no linked normal or roughness map, no normal-map
+	/// debug view); such draws keep the classic shaders, so the flat source is exactly the classic picture (gate 3)
+	bool NmDrawChangesNothing() const;
+	unsigned long long m_nmFlatDraws = 0;	///< draws that kept the classic shaders for that reason (summary line)
 	ID3D11ShaderResourceView* m_nmDrawRoughSRV = nullptr;	///< F7 chunk 4: the draw's roughness map (t26), or null
 	unsigned long long m_nmRoughLinks = 0, m_nmSpecularDraws = 0;	///< F7 chunk 4: summary line
 	void NmAtMarker(RemasterPass pass, BOOL begin);	///< MarkPass: OPAQUE's end disarms

@@ -1035,7 +1035,8 @@ float4 PixelMainNM(VSOutputNM nm, const uint maxStages)
 		const float nlen = dot(nm.nmNormal.xyz, nm.nmNormal.xyz);
 		const float3 ng = nlen > 0.0 ? nm.nmNormal.xyz * rsqrt(nlen) : float3(0.0, 0.0, 0.0);
 		np = ng;
-		if (g_nmMode.x != 0u && g_stage[0].y == STAGE_2D && nlen > 0.0)
+		// a linked normal map is used whatever the source (with the flat source too: gate 1, ext.normalmap.companion)
+		if ((g_nmMode.x != 0u || g_nmMode.z != 0u) && g_stage[0].y == STAGE_2D && nlen > 0.0)
 		{
 			const float3 t = NmTangentNormal(uv[0].xy, dx[0].xy, dy[0].xy);
 			np = NmCotangentPerturb(ng, dp1, dp2, dx[0].xy, dy[0].xy, t);	// unchanged for a flat t

@@ -256,8 +256,13 @@ ID3D11PixelShader* NativeDevice8::NmTerrainShader(D3DPRIMITIVETYPE type, DWORD f
 			++m_nmTerrainRefused;
 			return nullptr;
 		}
-		++m_nmTerrainDraws;
 		NmPickCompanion();	// 3c: the normal atlas linked to the colour atlas
+		if (NmDrawChangesNothing())
+		{
+			++m_nmFlatDraws;
+			return nullptr;	// the classic terrain port
+		}
+		++m_nmTerrainDraws;
 		return m_nmTerrainPS[k];
 	}
 	if (m_nmTerrainClass != 1u)
@@ -275,8 +280,13 @@ ID3D11PixelShader* NativeDevice8::NmTerrainShader(D3DPRIMITIVETYPE type, DWORD f
 		++m_nmDetailRefused;
 		return nullptr;
 	}
-	++m_nmDetailDraws;
 	NmPickCompanion();	// 3c: a road texture's own normal map
+	if (NmDrawChangesNothing())
+	{
+		++m_nmFlatDraws;
+		return nullptr;	// the classic draw
+	}
+	++m_nmDetailDraws;
 	if (k == 3)
 		return m_nmTerrainPS[3];
 	*ff = true;
@@ -342,8 +352,22 @@ bool NativeDevice8::NmDrawWanted(D3DPRIMITIVETYPE type, DWORD fvf, bool legacy, 
 		return false;
 	}
 	NmPickCompanion();
+	if (NmDrawChangesNothing())
+	{
+		++m_nmFlatDraws;
+		return false;
+	}
 	++m_nmDraws;
 	return true;
+}
+
+bool NativeDevice8::NmDrawChangesNothing() const
+{
+	// The twins are not bit-exact with the classic shaders in every case (different shader models and compiler output: 1-4 levels
+	// on some pixels), so a draw where the normal cannot change keeps the classic shaders
+	const bool nmView = m_debugView == REMASTER_DEBUG_VIEW_NORMALS || m_debugView == REMASTER_DEBUG_VIEW_NM_COVERAGE
+		|| m_debugView == REMASTER_DEBUG_VIEW_NM_SPECULAR;
+	return m_nmSettings.source == (UINT)REMASTER_NM_SOURCE_FLAT && !m_nmDrawCompanionSRV && !m_nmDrawRoughSRV && !nmView;
 }
 
 void NativeDevice8::NmPickCompanion()
@@ -496,9 +520,10 @@ void NativeDevice8::LogNormalMapSummary()
 	char buf[1024];
 	snprintf(buf, sizeof(buf), "%llu armed passes (%llu refused), %llu normal-mapped draws (%llu primitives, %llu with a linked normal map; %llu links); "
 		"draws of armed passes not normal-mapped: %s; terrain: %llu normal-mapped draws (%llu primitives), %llu terrain port draws refused; "
-		"terrain detail (roads, blend tiles): %llu normal-mapped draws, %llu refused; specular: %llu draws with a roughness map (%llu links)",
+		"terrain detail (roads, blend tiles): %llu normal-mapped draws, %llu refused; specular: %llu draws with a roughness map (%llu links); "
+		"%llu draws kept classic (flat source, nothing linked)",
 		m_nmFrames, m_nmFramesRefused, m_nmDraws, m_nmPrimitives, m_nmCompanionDraws, m_nmLinks, refused[0] ? refused : "none", m_nmTerrainDraws,
-		m_nmTerrainPrimitives, m_nmTerrainRefused, m_nmDetailDraws, m_nmDetailRefused, m_nmSpecularDraws, m_nmRoughLinks);
+		m_nmTerrainPrimitives, m_nmTerrainRefused, m_nmDetailDraws, m_nmDetailRefused, m_nmSpecularDraws, m_nmRoughLinks, m_nmFlatDraws);
 	Log("D3D8on11: normal maps: %s", buf);
 	TraceNote("device", "normalmaps", buf);
 }
