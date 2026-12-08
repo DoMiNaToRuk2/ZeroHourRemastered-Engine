@@ -710,6 +710,29 @@ Steps (about 6-10 h, one chunk):
 Not started on 2026-12-08: it does not fit the 15:30 end with its gates, and a partial header set cannot be committed
 without breaking the build. Do it as one chunk in a later run.
 
+### Chunk 7 progress (2026-12-08 23:14-23:45, branch dx8-headers in worktree go-dx8, from x64-next 3ecd15ee0)
+
+- 45ac19012: `Core/Libraries/Source/X64Compat/dx8decl/` (d3d8.h, d3d8types.h, d3d8caps.h, d3dx8.h, d3dx8math.h, d3dx8core.h,
+  d3dx8tex.h), written from the public Direct3D 8 / D3DX 8 API reference. All D3D8 enums and capability bits are declared in
+  full; the interfaces in their documented method order; D3DX only what the game uses (its implementation is d3dx8compat).
+  `cmake/x64-deps.cmake`: x64 compiles against dx8decl and no longer fetches min-dx8-sdk (dinput.h now comes from the
+  Windows SDK, like dsound.h and ddraw.h already did). `ZHR_X64_DX8_SDK_HEADERS=ON` = comparison build with the SDK headers.
+- 727258bb8: `cmake/dx8.cmake` `ZHR_X86_DX8DECL_CHECK=ON` = 32-bit comparison build against dx8decl (still links the SDK
+  libraries). Default OFF; the shipped 32-bit build is unchanged.
+- Values: root tools/x64/dx8decl-check (gen.py + build-dx8decl-check.bat) compiles one table of every constant, structure size
+  and member offset declared in dx8decl against dx8decl and against the SDK headers: 1032 lines identical on x64 and on x86.
+- Code: root tools/x64/obj-tree-compare.py --code compares every object file of two build trees function by function
+  (bytes + relocations by symbol name). x64 dx8decl vs x64 SDK headers: 1112 of 1113 objects identical; x86 dx8decl vs x86
+  SDK headers: 1103 of 1104 identical. The one difference in both is WinMain (the build-time string). So the header swap
+  changes no generated code at all, logic included (BezierSegment, SimulationMathCrc, d3dx8compat, D3D8on11 all identical).
+  Only the order of some zero-initialised globals inside an object differs (harmless), so the exes are not byte-identical.
+- The 32-bit dx8decl build links Microsoft's d3dx8.lib, which also proves the D3DX function signatures (stdcall sizes) match.
+- x64 dx8decl exe staged: testsdstage\dx8 HourRemastered_dx8.exe (SHA-256 B39EFF08D5724241, commit 727258bb8) with the
+  references 0HourRemastered_x64next.exe (A7D58025) and 0HourRemastered_x86next.exe (2CA02D9A). Game job queued:
+  %TEMP%\zhr_gamequeue_dx8_check.json (20 replays identical vs x64-next, HUD 0 px, renderer self-test).
+- Remaining: read the job result; merge dx8-headers into the x64 line once the combined build is settled (the merge only
+  touches cmake/x64-deps.cmake, cmake/dx8.cmake and the new folder); step 5 (release zip without min-dx8-sdk, THIRD_PARTY note).
+
 ## x64-next (2026-12-08 15:27-15:57): HD textures merged, F8 water not yet
 
 Branch `x64-next` (new; branch `x64` is unchanged at b180416e6, the installed 4DD85D4C code):
