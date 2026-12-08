@@ -730,6 +730,9 @@ without breaking the build. Do it as one chunk in a later run.
 - x64 dx8decl exe staged: testsdstage\dx8 HourRemastered_dx8.exe (SHA-256 B39EFF08D5724241, commit 727258bb8) with the
   references 0HourRemastered_x64next.exe (A7D58025) and 0HourRemastered_x86next.exe (2CA02D9A). Game job queued:
   %TEMP%\zhr_gamequeue_dx8_check.json (20 replays identical vs x64-next, HUD 0 px, renderer self-test).
+- Test branch dx8-next 6e7cc3090 = dx8-headers + merge of x64-next aea3723f0 (F7 normal maps, F8 water, F4 SSAO, HD textures):
+  clean merge, no new D3D8 names; x64 builds clean with dx8decl and obj-tree-compare --code against the SDK-header build of the
+  same merge: 1114 of 1115 objects identical (only WinMain's build-time string). The swap is safe for the combined build too.
 - Remaining: read the job result; merge dx8-headers into the x64 line once the combined build is settled (the merge only
   touches cmake/x64-deps.cmake, cmake/dx8.cmake and the new folder); step 5 (release zip without min-dx8-sdk, THIRD_PARTY note).
 
