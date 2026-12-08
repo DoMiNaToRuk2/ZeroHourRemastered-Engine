@@ -132,7 +132,7 @@ float WaterNoise(float2 p)
 /// chunk 3: the foam's coverage (0..1) at world xy with h world units of water under the surface. A band that thins out
 /// towards foamDepth, broken up by two scrolling layers of noise; at a distance where the noise is smaller than a pixel it
 /// becomes its mean (no shimmer).
-float WaterFoam(float2 p, float h, float t, float footprint)
+float WaterFoam(float2 p, float h, float t, float footprint, float bedSlope)
 {
 	const float band = g_wParams.w;
 	if (band <= 0.0 || h >= band)
@@ -143,7 +143,11 @@ float WaterFoam(float2 p, float h, float t, float footprint)
 	n = lerp(0.5, n, detail);
 	// the shoreline's lapping: a slow wave that moves the band's edge in and out
 	const float lap = 0.15 * sin(t * 0.9 + dot(p, float2(0.031, 0.027)));
-	const float edge = 1.0 - smoothstep(0.35, 1.0, x + lap);
+	float edge = 1.0 - smoothstep(0.35, 1.0, x + lap);
+	// chunk 3g: only near a real shoreline: the distance to it (depth / the bed's slope) under 8-24 units, so wide flat shallow
+	// shelves (Tournament Desert by the rocks) stay clear instead of being covered in foam
+	const float toShore = h / max(bedSlope, 1e-3);
+	edge *= 1.0 - smoothstep(8.0, 24.0, toShore);
 	const float threshold = lerp(0.25, 0.75, saturate(x + lap));
 	return edge * smoothstep(threshold - 0.12, threshold + 0.12, n);
 }
@@ -335,6 +339,7 @@ float4 WaterPixel(PSInput input, const uint kind)
 	const float2 slope = WaterSlope(surfaceW.xy, g_wParams.y) * waves;
 	const float2 fwp = fwidth(surfaceW.xy);	// outside any branch (the foam's distance fade)
 	const float footprint = max(fwp.x, fwp.y);
+	const float bedSlope = fwidth(h) / max(footprint, 1e-4);	// chunk 3g: the bed's slope under the water (outside any branch)
 	const float3 n = normalize(float3(-slope, 1.0));
 
 	// Refraction: the bed seen through the ripples, never an object in front of the water.
@@ -421,7 +426,7 @@ float4 WaterPixel(PSInput input, const uint kind)
 	float foam = 0.0;
 	if ((parts & WPART_FOAM) != 0u && g_wParams.w > 0.0)
 	{
-		foam = WaterFoam(surfaceW.xy, h, g_wParams.y, footprint);
+		foam = WaterFoam(surfaceW.xy, h, g_wParams.y, footprint, bedSlope);
 		if (foam > 0.0)
 		{
 			const float3 foamLight = saturate(g_wAmbient.rgb + g_wSunColor.rgb * (saturate(g_wSun.z) * g_wSun.w * lit)) * 0.85;
