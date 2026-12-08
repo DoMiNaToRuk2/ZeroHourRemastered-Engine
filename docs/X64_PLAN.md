@@ -709,3 +709,19 @@ Steps (about 6-10 h, one chunk):
 
 Not started on 2026-12-08: it does not fit the 15:30 end with its gates, and a partial header set cannot be committed
 without breaking the build. Do it as one chunk in a later run.
+
+## x64-next (2026-12-08 15:27-15:57): HD textures merged, F8 water not yet
+
+Branch `x64-next` (new; branch `x64` is unchanged at b180416e6, the installed 4DD85D4C code):
+- Merge of `hd-x64` 7df1daa99 (HD textures, HD terrain, HD trees; job 20_tex_hd-x64 passed with the 4x pack). Clean merge,
+  no hand-resolved hunks. `wwmath.h` unchanged (approved x64 version). tools\check-frozen.ps1 -RepoPath go-x64: PASSED.
+- Release x64 build (preset win64-vcpkg, BelowNormal priority): 0 errors. Copy: `build\x64next\0HourRemastered64.exe`,
+  SHA-256 A7D5802537F1878EBCC9ED47AD77B300EBF172099477751464F4D631AFF44570 (+ .pdb). Not installed, not in GameData.
+  The 6 DLLs in the build's x64 folder are byte-identical to the installed GameData\x64.
+- `f8-water` 631840126 was NOT merged: 10 files conflict (22 hunks) because F4 ambient occlusion (here, extension
+  version 17) and F8 water (version 19 on its branch, F7's 18 not here) both append to the same renderer interface,
+  debug-view tables and settings code. That needs a deliberate choice (version number, order of the calls, debug-view
+  names and the version each view needs), so the merge was aborted cleanly. Planned path: merge go-f7 + go-f8 into
+  remaster (f7f8 track), then re-merge remaster into x64-next.
+- Draft game job (not queued): scratchpad tracks\05_x64_x64next-regate-install.draft.json (8 x64 gates + F8 palms
+  board when F8 is in + HD 4x load). Needs a 32-bit build of the same commit staged first.
