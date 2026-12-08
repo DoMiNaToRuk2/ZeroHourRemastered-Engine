@@ -186,7 +186,8 @@ void AIL_resume_3D_sample(H3DSAMPLE s);
 void AIL_set_3D_sample_volume(H3DSAMPLE s, F32 volume);
 S32 AIL_3D_sample_playback_rate(H3DSAMPLE s);
 void AIL_set_3D_sample_playback_rate(H3DSAMPLE s, S32 rate);
-void AIL_set_3D_sample_distances(H3DSAMPLE s, F32 maxDist, F32 minDist);
+/// Miles 6.5 order (measured): the minimum (full volume up to it) first, the maximum (silent beyond it) second.
+void AIL_set_3D_sample_distances(H3DSAMPLE s, F32 minDist, F32 maxDist);
 void AIL_set_3D_sample_occlusion(H3DSAMPLE s, F32 occlusion);
 
 // ---- streams -----------------------------------------------------------------------------------
