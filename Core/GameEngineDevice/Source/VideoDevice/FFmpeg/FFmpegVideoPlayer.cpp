@@ -393,6 +393,13 @@ Bool FFmpegVideoPlayer::librariesAreLGPL()
 	return s_checked == 1;
 }
 
+// For FFmpeg users outside the video player that do not include the engine headers (the OpenAL back end's MP3 decoder,
+// OpenALMilesShim.cpp): the same guarded check, to be called before their first FFmpeg call.
+bool RemasterFFmpegLibrariesAreLGPL()
+{
+	return FFmpegVideoPlayer::librariesAreLGPL() ? true : false;
+}
+
 //============================================================================
 // FFmpegVideoPlayer::createSelectedPlayer
 //============================================================================

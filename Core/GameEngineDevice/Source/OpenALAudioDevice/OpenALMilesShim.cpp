@@ -90,6 +90,12 @@ extern "C" {
 #include <libavutil/channel_layout.h>
 }
 #endif
+#if defined(RTS_HAS_FFMPEG)
+// With the FFmpeg video player the FFmpeg DLLs are delay-loaded (docs/FFMPEG_VIDEO.md section 2): every FFmpeg user
+// must ask FFmpegVideoPlayer::librariesAreLGPL() before its first FFmpeg call. This wrapper (FFmpegVideoPlayer.cpp)
+// keeps the engine headers out of the shim. A missing or non-LGPL DLL means "no FFmpeg": MP3 plays silence.
+bool RemasterFFmpegLibrariesAreLGPL();
+#endif
 
 #include "OpenALAudioDevice/OpenALMilesShim.h"
 
@@ -949,7 +955,10 @@ static StreamDecoder *createDecoder(ShimStream *s)
 	StreamDecoder *d = nullptr;
 	if (s->isMp3) {
 #if defined(RTS_HAS_FFMPEG) || defined(RTS_OPENAL_MP3)
-		d = new Mp3StreamDecoder(s->io, s->mp3Start);
+#if defined(RTS_HAS_FFMPEG)
+		if (RemasterFFmpegLibrariesAreLGPL())
+#endif
+			d = new Mp3StreamDecoder(s->io, s->mp3Start);
 #endif
 	} else {
 		d = new WavStreamDecoder(s->io, s->wav);
