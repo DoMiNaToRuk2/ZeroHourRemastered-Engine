@@ -35,7 +35,7 @@
     ],
     "features": {
       "ffmpeg": {
-        "description": "0 Hour Remastered: the FFmpeg video player (RTS_BUILD_OPTION_FFMPEG). LGPL only: no gpl or nonfree feature, and the triplet must link ffmpeg as DLLs (x86-windows-static-md-ffmpeg, x64-windows-static-md).",
+        "description": "0 Hour Remastered: the FFmpeg video player (RTS_BUILD_OPTION_FFMPEG) and the OpenAL back end's MP3 decoder (RTS_BUILD_OPTION_OPENAL). LGPL only: no gpl or nonfree feature; the video player's triplet must link ffmpeg as DLLs (x86-windows-static-md-ffmpeg, x64-windows-static-md).",
         "dependencies": [
           {
             "name": "ffmpeg",
@@ -43,6 +43,10 @@
             "features": [ "avcodec", "avformat", "swresample", "swscale" ]
           }
         ]
+      },
+      "openal": {
+        "description": "0 Hour Remastered: OpenAL Soft audio back end (RTS_BUILD_OPTION_OPENAL)",
+        "dependencies": [ "openal-soft" ]
       }
     }
   }
