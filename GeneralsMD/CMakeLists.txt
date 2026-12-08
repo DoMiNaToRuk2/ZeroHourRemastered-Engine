@@ -41,6 +41,12 @@ if(RTS_INSTALL_PREFIX_ZEROHOUR)
         install(FILES "${DISCORD_RPC_DIR}/discord-rpc.dll" DESTINATION "${RTS_INSTALL_PREFIX_ZEROHOUR}")
         install(FILES "${DISCORD_RPC_DIR}/LICENSE.txt" DESTINATION "${RTS_INSTALL_PREFIX_ZEROHOUR}" RENAME discord-rpc-LICENSE.txt)
     endif()
+    if(RTS_FFMPEG_DLL_PATHS)
+        # 0 Hour Remastered: the LGPL FFmpeg DLLs of the FFmpeg video player and their licence (Main/CMakeLists.txt).
+        install(FILES ${RTS_FFMPEG_DLL_PATHS} DESTINATION "${RTS_INSTALL_PREFIX_ZEROHOUR}")
+        install(FILES "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/share/ffmpeg/copyright"
+            DESTINATION "${RTS_INSTALL_PREFIX_ZEROHOUR}" RENAME FFmpeg-LICENSE.txt OPTIONAL)
+    endif()
 
     if(TARGET z_worldbuilder)
         install(TARGETS z_worldbuilder RUNTIME DESTINATION "${RTS_INSTALL_PREFIX_ZEROHOUR}")

@@ -237,15 +237,35 @@ if(RTS_BUILD_OPTION_FFMPEG)
     find_package(FFMPEG REQUIRED)
 
     if(FFMPEG_FOUND)
+        # 0 Hour Remastered (Phase 5 chunk 4): LGPL DLLs only; the player is chosen at run time
+        # (FFmpegVideoPlayer::createSelectedPlayer), movie sound goes through XAudio2 (FFmpegMovieAudio).
+        include(${CMAKE_SOURCE_DIR}/cmake/ffmpeg-lgpl.cmake)
+        rts_check_ffmpeg_lgpl()
+
         target_sources(corei_gameenginedevice_private INTERFACE
             Include/VideoDevice/FFmpeg/FFmpegFile.h
+            Include/VideoDevice/FFmpeg/FFmpegMovieAudio.h
             Include/VideoDevice/FFmpeg/FFmpegVideoPlayer.h
             Source/VideoDevice/FFmpeg/FFmpegFile.cpp
+            Source/VideoDevice/FFmpeg/FFmpegMovieAudio.cpp
             Source/VideoDevice/FFmpeg/FFmpegVideoPlayer.cpp
         )
         target_include_directories(corei_gameenginedevice_private INTERFACE ${FFMPEG_INCLUDE_DIRS})
         target_link_directories(corei_gameenginedevice_private INTERFACE ${FFMPEG_LIBRARY_DIRS})
         target_link_libraries(corei_gameenginedevice_private INTERFACE ${FFMPEG_LIBRARIES})
         target_compile_definitions(corei_gameenginedevice_public INTERFACE RTS_HAS_FFMPEG)
+
+        # 0 Hour Remastered: the FFmpeg DLLs are delay-loaded, so an exe built with this option still starts, and
+        # plays its movies through Bink, when the DLLs are missing. FFmpegVideoPlayer::librariesAreLGPL loads them
+        # (guarded) before the first other FFmpeg call; it is only reached when FFmpeg is picked.
+        rts_ffmpeg_dll_names(_rts_ffmpeg_dll_names _rts_ffmpeg_dll_paths)
+        if(MSVC AND _rts_ffmpeg_dll_names)
+            foreach(_rts_ffmpeg_dll IN LISTS _rts_ffmpeg_dll_names)
+                target_link_options(corei_gameenginedevice_private INTERFACE "/DELAYLOAD:${_rts_ffmpeg_dll}")
+            endforeach()
+            target_link_libraries(corei_gameenginedevice_private INTERFACE delayimp)
+            target_compile_definitions(corei_gameenginedevice_private INTERFACE RTS_FFMPEG_DELAYLOAD)
+        endif()
+        set(RTS_FFMPEG_DLL_PATHS "${_rts_ffmpeg_dll_paths}" CACHE INTERNAL "FFmpeg DLLs to copy next to the game exe")
     endif()
 endif()

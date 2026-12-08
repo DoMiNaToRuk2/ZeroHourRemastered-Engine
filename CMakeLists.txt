@@ -30,6 +30,12 @@ if (CMAKE_BINARY_DIR STREQUAL CMAKE_SOURCE_DIR)
     message(FATAL_ERROR "Building in-source is not supported! Create a build dir and remove ${CMAKE_SOURCE_DIR}/CMakeCache.txt")
 endif()
 
+# 0 Hour Remastered (Phase 5 chunk 4): FFmpeg is only fetched for the FFmpeg video player, as the vcpkg.json
+# feature "ffmpeg" (LGPL parts only). vcpkg reads VCPKG_MANIFEST_FEATURES at the first project() call.
+if(RTS_BUILD_OPTION_FFMPEG)
+    list(APPEND VCPKG_MANIFEST_FEATURES "ffmpeg")
+endif()
+
 # Top level project, doesn't really affect anything.
 project(genzh LANGUAGES C CXX)
 
