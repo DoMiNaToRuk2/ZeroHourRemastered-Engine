@@ -608,3 +608,34 @@ Also approved by the user (2026-12-06): (1) OpenAL Soft replaces Miles and (2) F
 - Main menu > Solo Play > Skirmish, Alpine Assault (2), user vs Easy Army, $10000. Played 2:06: built 2 dozers and a Cold Fusion Reactor, steady 60 fps, terrain, units and UI correct.
 - Quit with Esc > Exit Game > Yes > score screen > Exit > Main Menu > Exit Game. The process closed by itself, with no crash dump written. **Chunk 1 acceptance is complete.**
 - Seen: the Solo Play submenu shows a button labelled `MISSING: 'GUI:CustomMission'`. It is not in the engine source, so it comes from the data files. Still to check whether the 32-bit installed exe shows the same label (likely data, not x64).
+
+#### Final-gates prep (2026-12-08 morning)
+
+- **D3DXMatrixInverse** (user decision 2026-12-07): the copy of d3dx8.lib's SSE routine is replaced by our own plain
+  cofactor (adjugate / determinant) inverse in `Core/Libraries/Source/X64Compat/D3DX8CompatMath.cpp`. It is rendering
+  only (shadow, water and terrain texture projection; every caller is in GameClient), so it no longer needs to equal the
+  32-bit bits. Checked against a double-precision Gauss-Jordan inverse: on 500,000 camera-like matrices (rotation plus
+  translation) the worst relative error is 3.3e-7 (float rounding); a 0 or NaN determinant still returns null and leaves
+  the outputs untouched. d3dxcheck will now show a different Inverse hash on x64; that is expected.
+- **Merged remaster 340f49f65 (F4 SSAO, extension 17)** into x64. check-frozen passed. Both builds clean (x64 exe
+  SHA-256 BAC9D72AF81F95EC..., 32-bit reference AD15CDBC856A7F0D..., staged in `tests\x64stage\final`).
+
+**Decision on the 18 differing lines of the job-05 maths report** (sinf, cosf, tanf, sin, cos, tan, asin, acos, atan, exp,
+log, log10, atan2, pow, sin_f, cos_f, tan_f, d3dx_vec4_transform): they cannot reach the logic or the CRC. Reasons:
+1. The report feeds every function 1M synthetic inputs, including any bit pattern, NaN/inf, and magnitudes up to 2^68.
+   Offline (exhaustive 2^32), the float CRT functions only differ for large arguments (sinf/cosf/tanf from about 131072
+   upward) or in the sign of NaN results; the double forms differ by up to 1 ulp in the double result.
+2. The arguments the game really uses, logged from 4 replays (`tests\x64cmp\mathlog`, 64 files), were evaluated on both
+   builds with `mathcheck logged`: every float form the logic uses is identical (sinf 184,081 inputs, max |x| 762;
+   cosf 155,008; acosf 214; atan2f 60,631; and the float-rounded double forms sin_f, asin_f, acos_f, atan2_f, pow_f).
+   Only the unrounded double results of sin/asin/acos/atan2 differ, and in the frozen paths those results are always
+   stored straight into a float (`Real`) or into WWMath's float tables, where they are identical (iteration 5 audit:
+   the only double kept by frozen logic is FASTER_GCO's sqrt, which is exact).
+3. d3dx_vec4_transform: a replica of the report's D3DX test (x86 with the real d3dx8.lib in game FPU mode, against the
+   x64 compat code) gives 0 differences in 851,967 finite results; the one difference is a NaN against a NaN (other
+   payload) from a non-finite input. Game Bezier paths only use finite values.
+4. The end-to-end proof agrees: the simulation CRC line, all 19 ww_* lines, autotest 10/10 and all 179 replays give
+   identical CRCs on x86 and x64.
+
+Still open for install: job `05_x64_x64-final-install` (combined final gates, then install if all pass; the save test
+needs desktop control).
