@@ -725,3 +725,7 @@ Branch `x64-next` (new; branch `x64` is unchanged at b180416e6, the installed 4D
   remaster (f7f8 track), then re-merge remaster into x64-next.
 - Draft game job (not queued): scratchpad tracks\05_x64_x64next-regate-install.draft.json (8 x64 gates + F8 palms
   board when F8 is in + HD 4x load). Needs a 32-bit build of the same commit staged first.
+- 32-bit Release of dad7aafe2 (`build\win32-vcpkg`, media switches off as shipped, BelowNormal priority): 0 errors,
+  SHA-256 2CA02D9AE17085CE50F1013B722211D6C3855639BE9B51A3ABFCBD503FB99AC8. Both exes + pdbs staged in
+  `tests\x64stage\x64next` (0HourRemastered_x64next A7D58025..., 0HourRemastered_x86next 2CA02D9A...). Job still not
+  queued; if F8 is merged first, rebuild and restage both.
