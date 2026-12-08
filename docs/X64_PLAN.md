@@ -632,8 +632,8 @@ log, log10, atan2, pow, sin_f, cos_f, tan_f, d3dx_vec4_transform): they cannot r
    stored straight into a float (`Real`) or into WWMath's float tables, where they are identical (iteration 5 audit:
    the only double kept by frozen logic is FASTER_GCO's sqrt, which is exact).
 3. d3dx_vec4_transform: a replica of the report's D3DX test (x86 with the real d3dx8.lib in game FPU mode, against the
-   x64 compat code) gives 0 differences in 851,967 finite results; the one difference is a NaN against a NaN (other
-   payload) from a non-finite input. Game Bezier paths only use finite values.
+   x64 compat code) gives 1 difference in 851,968 results, and it is a NaN against a NaN (other payload) from a
+   non-finite input; results from finite inputs: 0 differences. Game Bezier paths only use finite values.
 4. The end-to-end proof agrees: the simulation CRC line, all 19 ww_* lines, autotest 10/10 and all 179 replays give
    identical CRCs on x86 and x64.
 
