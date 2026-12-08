@@ -202,6 +202,7 @@ const char* const s_taaClipNames[REMASTER_TAA_CLIP_COUNT] = { "variance", "off (
 const char* const s_taaMotionNames[REMASTER_TAA_MOTION_COUNT] = { "full", "camera only (testing aid)", "camera and rigid meshes (testing aid)" };
 const char* const s_taaPointNames[REMASTER_TAA_POINT_COUNT] = { "Translucent's begin", "WorldSceneDone, effects jittered and reactive (testing aid)" };
 const char* const s_taaHistoryNames[REMASTER_TAA_HISTORY_COUNT] = { "Catmull-Rom", "bilinear (testing aid)" };
+const INT kTaaRedrawBias = 8;	///< depth bias steps (24-bit depth: 8 / 2^24) the velocity redraw is moved toward the camera
 const unsigned long long kTaaTreesVsoHash = 0xED7AAC208626763Full;	///< Trees.vso (d3d8on11_legacy.cpp; d3d8on11_shadow.cpp kTreesVsoHash)
 
 } // namespace
@@ -855,6 +856,7 @@ void NativeDevice8::ReleaseTaa()
 	SafeRelease(m_taaVelocityPS);
 	SafeRelease(m_taaVelocityCB);
 	SafeRelease(m_taaVelocityDS);
+	SafeRelease(m_taaBiasRaster);
 	SafeRelease(m_taaVelocityTreesVS);	// chunk 3c
 	m_taaSwayFrame[0] = m_taaSwayFrame[1] = 0;
 	ReleaseTaaArena();	// chunk 3b
@@ -921,7 +923,10 @@ bool NativeDevice8::TaaEnsureVelocity()
 		D3D11_DEPTH_STENCIL_DESC dd = {};
 		dd.DepthEnable = TRUE;
 		dd.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;
-		dd.DepthFunc = D3D11_COMPARISON_EQUAL;
+		// LESS_EQUAL with the draw's raster state biased kTaaRedrawBias steps toward the camera (TaaBiasedRaster): the redraw's
+		// depth may differ from the draw's by an ULP (another shader computes it), which an EQUAL test would lose; the depth tag
+		// (ps_depth) still keeps only the samples whose final depth is this draw's
+		dd.DepthFunc = D3D11_COMPARISON_LESS_EQUAL;
 		hr = m_device->CreateDepthStencilState(&dd, &m_taaVelocityDS);
 	}
 	if (SUCCEEDED(hr))
@@ -1100,11 +1105,16 @@ void NativeDevice8::TaaObjectAfterDraw(D3DPRIMITIVETYPE type, bool indexed, UINT
 	if (m_bound.gs)
 		m_context->GSSetShader(nullptr, nullptr, 0);
 	m_context->PSSetShader(m_taaVelocityPS, nullptr, 0);
+	ID3D11RasterizerState* const biased = TaaBiasedRaster();
+	if (biased)
+		m_context->RSSetState(biased);
 	if (indexed)
 		m_context->DrawIndexed(count, start, baseVertex);
 	else
 		m_context->Draw(count, start);
 	// The draw's own state back
+	if (biased)
+		m_context->RSSetState(m_bound.raster);
 	if (skin)
 	{
 		ID3D11ShaderResourceView* const none = nullptr;
@@ -1119,6 +1129,67 @@ void NativeDevice8::TaaObjectAfterDraw(D3DPRIMITIVETYPE type, bool indexed, UINT
 		m_context->GSSetShader(m_bound.gs, nullptr, 0);
 	m_context->PSSetShader(m_bound.ps, nullptr, 0);
 	++m_taaRedraws;
+}
+
+// The bound raster state's twin with kTaaRedrawBias more depth bias toward the camera (one cached; D3D11 shares equal states)
+ID3D11RasterizerState* NativeDevice8::TaaBiasedRaster()
+{
+	D3D11_RASTERIZER_DESC rd;
+	if (m_bound.raster)
+		m_bound.raster->GetDesc(&rd);
+	else
+	{
+		rd = {};
+		rd.FillMode = D3D11_FILL_SOLID;
+		rd.CullMode = D3D11_CULL_BACK;
+		rd.DepthClipEnable = TRUE;
+	}
+	if (m_taaBiasRaster && memcmp(&rd, &m_taaBiasFrom, sizeof(rd)) == 0)
+		return m_taaBiasRaster;
+	SafeRelease(m_taaBiasRaster);
+	m_taaBiasFrom = rd;
+	rd.DepthBias -= kTaaRedrawBias;
+	if (FAILED(m_device->CreateRasterizerState(&rd, &m_taaBiasRaster)))
+	{
+		LogOnce("taa.bias.create", "TAA: the redraw's biased raster state could not be created; the redraw uses the draw's own");
+		m_taaBiasRaster = nullptr;
+	}
+	return m_taaBiasRaster;
+}
+
+// SelfTestAccess (diagnostics for ext.taa.object / ext.taa.skin): the moving-mesh counters, and the last TAA pass's closest
+// depth and kept object motion at (x, y)
+bool NativeDevice8::TaaProbe(UINT x, UINT y, std::string& line)
+{
+	char buf[512];
+	snprintf(buf, sizeof(buf), "mesh calls %llu, redrawn %llu (skins %llu), not redrawn %llu, skin draws %llu, skins reactive %llu, tree redraws %llu",
+		m_taaObjectCalls, m_taaRedraws, m_taaSkinRedraws, m_taaRedrawSkipped, m_taaSkinDraws, m_taaSkinReactive, m_taaTreeRedraws);
+	line = buf;
+	if (!m_taaMotion || !m_taaDepth[m_taaCur ^ 1u] || x >= m_taaWidth || y >= m_taaHeight)
+	{
+		line += "; no TAA pass to read";
+		return false;
+	}
+	std::vector<unsigned char> motion, depth;
+	std::string error;
+	if (!ReadStaging(m_taaMotion, 0, m_taaWidth * 4u, m_taaHeight, motion, error) || !ReadStaging(m_taaDepth[m_taaCur ^ 1u], 0, m_taaWidth * 4u, m_taaHeight, depth, error))
+	{
+		line += "; read failed: " + error;
+		return false;
+	}
+	const size_t at = ((size_t)y * m_taaWidth + x) * 4u;
+	UINT packed = 0;
+	float d = 0.0f;
+	memcpy(&packed, motion.data() + at, 4);
+	memcpy(&d, depth.data() + at, 4);
+	snprintf(buf, sizeof(buf), "; at %u,%u: closest depth %.7f, motion %s", x, y, (double)d, packed ? "" : "none (camera)");
+	line += buf;
+	if (packed)
+	{
+		snprintf(buf, sizeof(buf), "%.3f, %.3f px", ((double)(packed & 0xFFFFu) - 32768.0) / 32.0, ((double)(packed >> 16) - 32768.0) / 32.0);
+		line += buf;
+	}
+	return true;
 }
 
 // Chunk 3b: a skin's deformed vertices (whole vertices of the bound stream 0, from the draw's base vertex) are copied on the GPU
@@ -1272,10 +1343,15 @@ void NativeDevice8::TaaTreeAfterDraw(D3DPRIMITIVETYPE type, bool indexed, UINT c
 	if (m_bound.gs)
 		m_context->GSSetShader(nullptr, nullptr, 0);
 	m_context->PSSetShader(m_taaVelocityPS, nullptr, 0);
+	ID3D11RasterizerState* const biased = TaaBiasedRaster();
+	if (biased)
+		m_context->RSSetState(biased);
 	if (indexed)
 		m_context->DrawIndexed(count, start, baseVertex);
 	else
 		m_context->Draw(count, start);
+	if (biased)
+		m_context->RSSetState(m_bound.raster);
 	m_context->OMSetRenderTargets(1, &m_targetRTV, m_targetDSV);
 	m_context->OMSetDepthStencilState(m_bound.depth, m_bound.stencilRef);
 	m_context->OMSetBlendState(m_bound.blend, nullptr, m_bound.sampleMask);

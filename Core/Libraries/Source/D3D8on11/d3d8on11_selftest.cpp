@@ -5136,6 +5136,7 @@ void SelfTest::TestTaa(IRemasterD3D11Ext* ext)
 		ok = ext->SetTaaSettings(&noClip) ? true : (error = "SetTaaSettings refused the clip off", false);
 		const float shift = 8.0f / (float)w * 2.0f * 900.0f;	// 8 pixels at view depth 900
 		int named[3] = {}, unnamed[3] = {}, skinned[3] = {};
+		std::string probe[3];	// diagnostics: the moving-mesh counters and the kept motion left of the new boundary
 		for (int run = 0; ok && run < 3; ++run)
 		{
 			std::vector<DWORD> img;
@@ -5159,23 +5160,27 @@ void SelfTest::TestTaa(IRemasterD3D11Ext* ext)
 			r[0] = red(boundary - 4);	// was grey, now bright
 			r[1] = red(leftEdge + 4);	// the trailing strip: ground again
 			r[2] = red(boundary + 4);	// grey before and after
+			if (m_native)
+				m_native->TaaProbe(boundary - 4, y, probe[run]);
 		}
 		if (ok)
 		{
 			const bool pass = named[0] >= 0xE0 - 12 && named[1] <= 0x20 + 8 && abs(named[2] - 0x80) <= 8 && unnamed[0] < 0xC0;
 			snprintf(buf, sizeof(buf), "%s (clip off, moved 8 px: named left of the new boundary %d (bright 224), trailing strip %d (ground 32), right %d (grey 128); "
 				"unnamed (camera only) left of the boundary %d, trailing %d)", pass ? "pass" : "FAIL", named[0], named[1], named[2], unnamed[0], unnamed[1]);
+			const std::string objectText = std::string(buf) + " [probe named: " + probe[0] + "]";
 			if (pass)
-				m_report.Line("ext.taa.object", buf);
+				m_report.Line("ext.taa.object", objectText);
 			else
-				m_report.Fail("ext.taa.object", buf);
+				m_report.Fail("ext.taa.object", objectText);
 			const bool skinPass = skinned[0] >= 0xE0 - 12 && skinned[1] <= 0x20 + 8 && abs(skinned[2] - 0x80) <= 8;
 			snprintf(buf, sizeof(buf), "%s (a skin drawn from base vertex 4, its vertices moved 8 px: left of the new boundary %d (bright 224), trailing strip %d "
 				"(ground 32), right %d (grey 128))", skinPass ? "pass" : "FAIL", skinned[0], skinned[1], skinned[2]);
+			const std::string skinText = std::string(buf) + " [probe: " + probe[2] + "]";
 			if (skinPass)
-				m_report.Line("ext.taa.skin", buf);
+				m_report.Line("ext.taa.skin", skinText);
 			else
-				m_report.Fail("ext.taa.skin", buf);
+				m_report.Fail("ext.taa.skin", skinText);
 		}
 	}
 	// ext.taa.reactive (chunk 3f): the clip off, a quad that flickers between two greys every frame (64 / 192) for 24 frames. Drawn
@@ -5416,8 +5421,10 @@ void SelfTest::TestTaa(IRemasterD3D11Ext* ext)
 				m_report.Fail("ext.taa.camera", buf);
 		}
 	}
-	// ext.taa.alpha: the ground's alpha 0x60. After 24 armed frames the target's alpha is the same as with TAA off everywhere (the
-	// write-back writes RGB only). If the back buffer keeps no alpha the line says so (the test still compares)
+	// ext.taa.alpha: the ground's alpha 0x60. After 24 armed frames the target's alpha is the same as with TAA off (the write-back
+	// writes RGB only) everywhere inside a surface. On a geometry edge (a pixel whose 3x3 neighbourhood has another alpha with TAA
+	// off) the last frame's jitter moved the edge by up to half a pixel, so its alpha may differ there (counted, not a failure).
+	// If the back buffer keeps no alpha the line says so (the test still compares)
 	if (ok)
 	{
 		ok = ext->SetTaaSettings(&on) ? true : (error = "SetTaaSettings refused on", false);
@@ -5435,13 +5442,26 @@ void SelfTest::TestTaa(IRemasterD3D11Ext* ext)
 		}
 		if (ok)
 		{
-			size_t n = 0;
+			size_t n = 0, edge = 0;
 			for (size_t i = 0; i < img.size() && i < off.size(); ++i)
-				n += (img[i] >> 24) != (off[i] >> 24) ? 1 : 0;
+			{
+				if ((img[i] >> 24) == (off[i] >> 24))
+					continue;
+				const int px = (int)(i % w), py = (int)(i / w);
+				bool onEdge = false;
+				for (int dy = -1; dy <= 1 && !onEdge; ++dy)
+					for (int dx = -1; dx <= 1 && !onEdge; ++dx)
+					{
+						const int qx = px + dx, qy = py + dy;
+						if (qx >= 0 && qy >= 0 && qx < (int)w && qy < (int)h && (off[(size_t)qy * w + qx] >> 24) != (off[i] >> 24))
+							onEdge = true;
+					}
+				++(onEdge ? edge : n);
+			}
 			const UINT groundAlpha = off[(size_t)(h / 2 + h / 3) * w + w / 8] >> 24;
 			const bool pass = n == 0 && img.size() == off.size();
-			snprintf(buf, sizeof(buf), "%s (ground alpha 0x60: %zu px of alpha differ from TAA off; the ground's alpha read back 0x%02X%s)", pass ? "pass" : "FAIL", n,
-				groundAlpha, groundAlpha == 0x60 ? "" : " (the back buffer keeps no alpha here)");
+			snprintf(buf, sizeof(buf), "%s (ground alpha 0x60: %zu px of alpha differ from TAA off inside surfaces, %zu on geometry edges (the jitter); the ground's alpha read back 0x%02X%s)",
+				pass ? "pass" : "FAIL", n, edge, groundAlpha, groundAlpha == 0x60 ? "" : " (the back buffer keeps no alpha here)");
 			if (pass)
 				m_report.Line("ext.taa.alpha", buf);
 			else

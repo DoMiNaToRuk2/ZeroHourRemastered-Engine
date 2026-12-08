@@ -240,6 +240,8 @@ public:
 	bool ReadTargetSamples(UINT x, UINT y, UINT width, UINT height, std::vector<float>& rgba, UINT& samples, std::string& error) override;
 	// SelfTestAccess (G64 chunk 2; d3d8on11_world.cpp)
 	void MsaaAverageCheck(bool on, unsigned long long counts[5]) override;
+	// SelfTestAccess (F9 diagnostics; d3d8on11_taa.cpp)
+	bool TaaProbe(UINT x, UINT y, std::string& line) override;
 
 private:
 	/// W1: the bookkeeping of MarkPass; false when the call was refused (a mismatch), so nothing else may follow it
@@ -1296,7 +1298,10 @@ private:
 	ID3D11VertexShader* m_taaVelocityVS = nullptr;
 	ID3D11PixelShader* m_taaVelocityPS = nullptr;
 	ID3D11Buffer* m_taaVelocityCB = nullptr;	///< dynamic: the previous world x view-projection, the motion scale
-	ID3D11DepthStencilState* m_taaVelocityDS = nullptr;	///< depth EQUAL, no write, no stencil: only the samples the draw won
+	ID3D11DepthStencilState* m_taaVelocityDS = nullptr;	///< depth LESS_EQUAL with the biased raster state, no write, no stencil: the samples the draw won
+	ID3D11RasterizerState* m_taaBiasRaster = nullptr;	///< the draw's raster state with kTaaRedrawBias more depth bias toward the camera
+	D3D11_RASTERIZER_DESC m_taaBiasFrom = {};	///< the raster state m_taaBiasRaster was made from
+	ID3D11RasterizerState* TaaBiasedRaster();	///< the bound raster state's biased twin (null: none could be made; the draw's own)
 	bool m_taaVelocityFailed = false;	///< creation failed (logged once): camera motion only until the next Reset
 	double m_taaPrevCamera[6] = {};	///< the previous frame's camera position and forward vector (the cut test)
 	unsigned long long m_taaObjectCalls = 0, m_taaRedraws = 0, m_taaRedrawSkipped = 0, m_taaSkinDraws = 0, m_taaAutoCuts = 0, m_taaObjectsPeak = 0;	///< summary
