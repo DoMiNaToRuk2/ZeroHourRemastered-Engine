@@ -1105,6 +1105,9 @@ void NativeDevice8::TaaObjectAfterDraw(D3DPRIMITIVETYPE type, bool indexed, UINT
 	if (m_bound.gs)
 		m_context->GSSetShader(nullptr, nullptr, 0);
 	m_context->PSSetShader(m_taaVelocityPS, nullptr, 0);
+	// ps_velocity reads g_motionScale from the same buffer: the pixel stage's slot 4 too (unbound it read zeros, so every
+	// moving mesh got motion 0 - the 3l self-test's ext.taa.object / ext.taa.skin failure)
+	m_context->PSSetConstantBuffers(4, 1, &m_taaVelocityCB);
 	ID3D11RasterizerState* const biased = TaaBiasedRaster();
 	if (biased)
 		m_context->RSSetState(biased);
@@ -1128,6 +1131,8 @@ void NativeDevice8::TaaObjectAfterDraw(D3DPRIMITIVETYPE type, bool indexed, UINT
 	if (m_bound.gs)
 		m_context->GSSetShader(m_bound.gs, nullptr, 0);
 	m_context->PSSetShader(m_bound.ps, nullptr, 0);
+	ID3D11Buffer* const noBuffer = nullptr;
+	m_context->PSSetConstantBuffers(4, 1, &noBuffer);	// no D3D8 pixel stage uses slot 4
 	++m_taaRedraws;
 }
 
@@ -1343,6 +1348,9 @@ void NativeDevice8::TaaTreeAfterDraw(D3DPRIMITIVETYPE type, bool indexed, UINT c
 	if (m_bound.gs)
 		m_context->GSSetShader(nullptr, nullptr, 0);
 	m_context->PSSetShader(m_taaVelocityPS, nullptr, 0);
+	// ps_velocity reads g_motionScale from the same buffer: the pixel stage's slot 4 too (unbound it read zeros, so every
+	// moving mesh got motion 0 - the 3l self-test's ext.taa.object / ext.taa.skin failure)
+	m_context->PSSetConstantBuffers(4, 1, &m_taaVelocityCB);
 	ID3D11RasterizerState* const biased = TaaBiasedRaster();
 	if (biased)
 		m_context->RSSetState(biased);
@@ -1359,6 +1367,8 @@ void NativeDevice8::TaaTreeAfterDraw(D3DPRIMITIVETYPE type, bool indexed, UINT c
 	if (m_bound.gs)
 		m_context->GSSetShader(m_bound.gs, nullptr, 0);
 	m_context->PSSetShader(m_bound.ps, nullptr, 0);
+	ID3D11Buffer* const noBuffer = nullptr;
+	m_context->PSSetConstantBuffers(4, 1, &noBuffer);	// no D3D8 pixel stage uses slot 4
 	++m_taaTreeRedraws;
 }
 

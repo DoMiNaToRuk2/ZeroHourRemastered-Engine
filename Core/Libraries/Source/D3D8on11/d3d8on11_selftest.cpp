@@ -5448,7 +5448,9 @@ void SelfTest::TestTaa(IRemasterD3D11Ext* ext)
 				if ((img[i] >> 24) == (off[i] >> 24))
 					continue;
 				const int px = (int)(i % w), py = (int)(i / w);
-				bool onEdge = false;
+				// The frame's border counts as an edge: the bright bar starts at the view's left edge, and the jitter (up to half a
+				// pixel) shows the ground's alpha in column 0 there
+				bool onEdge = px == 0 || py == 0 || px == (int)w - 1 || py == (int)h - 1;
 				for (int dy = -1; dy <= 1 && !onEdge; ++dy)
 					for (int dx = -1; dx <= 1 && !onEdge; ++dx)
 					{
