@@ -27,12 +27,21 @@
 #include "GameClient/Drawable.h"	// W5/F5 chunk 4: infantry (RemasterShadowInfantryDecals)
 #include "GameClient/DrawableInfo.h"
 #include "GameClient/Shell.h"
+#include "GameClient/Water.h"	// F8: TheWaterTransparency (read only)
+#include "GameLogic/PolygonTrigger.h"	// F8: whether the map has water (read only)
 #include "GameClient/View.h"
 #include "GameLogic/GameLogic.h"	// (also brings GENERALS_ONLINE_HIGH_FPS_SERVER, which GameLOD.h's members depend on)
 #include "Common/GameLOD.h"	// W5/F5 chunk 5 gates: Generals Online's quality reduction (read only)
+#include "WW3D2/camera.h"	// F8 chunk 3: the water's frustum test
+#include "WW3D2/texture.h"	// F8 chunk 3b: the sky plane's texture
+#include "W3DDevice/GameClient/W3DWater.h"	// F8 chunk 3b: the sky plane (TheWaterRenderObj, read only)
 #include "WW3D2/dx8wrapper.h"
 #include "WW3D2/mesh.h"	// W5/F5 chunk 4: the mesh renderer's shadow hook
 #include "WW3D2/surfaceclass.h"
+#include "Common/MapObject.h"	// F7 chunk 3: MAP_XY_FACTOR (the terrain atlas's texel size in world units)
+#include "W3DDevice/GameClient/TileData.h"	// F7 chunk 3: TILE_PIXEL_EXTENT
+#include "W3DDevice/GameClient/WorldHeightMap.h"	// F7 chunk 3c: WorldHeightMap_TerrainAtlasHook
+#include "WW3D2/texture.h"
 #include <stb_image_write.h>
 #if RTS_REMASTER_D3D11
 #include "D3D8on11.h"
@@ -42,8 +51,11 @@
 
 #include <stdio.h>
 #include <math.h>
+#include <string.h>
 #include <algorithm>
 #include <vector>
+#include <map>	// F7
+#include <string>
 
 void W3DRemaster_WriteCaptureDepth(const char* pngPath);	///< F4 chunk 3 (-remasterCaptureDepth), defined below
 
@@ -482,13 +494,24 @@ static void W3DRemaster_ApplyRendererTestAids()
 			view = REMASTER_DEBUG_VIEW_AO;	// F4 chunk 2
 		else if (name.compareNoCase("aoraw") == 0)
 			view = REMASTER_DEBUG_VIEW_AO_RAW;	// F4 chunk 2
+		else if (name.compareNoCase("normals") == 0)
+			view = REMASTER_DEBUG_VIEW_NORMALS;	// F7 chunk 2
+		else if (name.compareNoCase("nmcoverage") == 0)
+			view = REMASTER_DEBUG_VIEW_NM_COVERAGE;	// F7 chunk 2
+		else if (name.compareNoCase("nmspecular") == 0)
+			view = REMASTER_DEBUG_VIEW_NM_SPECULAR;	// F7 chunk 5a
+		else if (name.compareNoCase("waterdepth") == 0)
+			view = REMASTER_DEBUG_VIEW_WATER_DEPTH;	// F8 chunk 3b
+		else if (name.compareNoCase("waterreflect") == 0)
+			view = REMASTER_DEBUG_VIEW_WATER_REFLECT;
+		else if (name.compareNoCase("waterfoam") == 0)
+			view = REMASTER_DEBUG_VIEW_WATER_FOAM;
 		else if (name.compareNoCase("off") != 0 && name.compareNoCase("none") != 0)
-			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterDebugView '%s' (known: depth, hdr, bloom, bloomsource, shadow, softdepth, softfade, ao, aoraw); off", name.str());
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterDebugView '%s' (known: depth, hdr, bloom, bloomsource, shadow, softdepth, softfade, ao, aoraw, normals, nmcoverage, waterdepth, waterreflect, waterfoam, nmspecular); off", name.str());
 	}
 	if (view == REMASTER_DEBUG_VIEW_OFF && !sceneDepth)
 		return;
-	const UINT needed = view >= REMASTER_DEBUG_VIEW_AO ? 17 : view >= REMASTER_DEBUG_VIEW_SOFT_DEPTH ? 16 : view == REMASTER_DEBUG_VIEW_SHADOW ? 13 : view >= REMASTER_DEBUG_VIEW_BLOOM ? 10
-		: view == REMASTER_DEBUG_VIEW_HDR ? 3 : 2;
+	const UINT needed = view == REMASTER_DEBUG_VIEW_NM_SPECULAR ? 18 : view >= REMASTER_DEBUG_VIEW_WATER_DEPTH ? 19 : view >= REMASTER_DEBUG_VIEW_NORMALS ? 18 : view >= REMASTER_DEBUG_VIEW_AO ? 17 : view >= REMASTER_DEBUG_VIEW_SOFT_DEPTH ? 16 : view == REMASTER_DEBUG_VIEW_SHADOW ? 13 : view >= REMASTER_DEBUG_VIEW_BLOOM ? 10 : view == REMASTER_DEBUG_VIEW_HDR ? 3 : 2;
 	if (!s_rendererExt || s_rendererExt->Version() < needed)
 	{
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: %s%s%s needs the native renderer's extension (version %u); off",
@@ -964,8 +987,14 @@ static void W3DRemaster_ApplyWorldTarget()
 /// unit needs them in a player colour it has not had yet, which happens during a game, and a dropped copy would then be read
 /// back from the GPU (a wait for the GPU of up to 6 ms in the suite replays, docs\DX11_DESIGN.md section 0.42).
 static unsigned s_textureCopiesKept = 0;
+static bool s_dropTextureCopies = false;	///< RemasterTextureCopies = Drop accepted (the hook may be set for F7 alone)
+static void W3DRemaster_LinkNormalMap(IDirect3DBaseTexture8* texture, const char* name);	// F7, below
+
 static void W3DRemaster_TextureLoaded(IDirect3DBaseTexture8* texture, const char* name)
 {
+	W3DRemaster_LinkNormalMap(texture, name);	// F7: before the copy is dropped (nothing here reads it)
+	if (!s_dropTextureCopies)
+		return;
 	if (name != nullptr && _strnicmp(name, "zhc", 3) == 0)
 	{
 		++s_textureCopiesKept;
@@ -980,6 +1009,7 @@ static void W3DRemaster_TextureLoaded(IDirect3DBaseTexture8* texture, const char
 static void W3DRemaster_ApplyTextureCopies()
 {
 	DX8Wrapper_TextureLoadedHook = nullptr;
+	s_dropTextureCopies = false;
 	bool drop = TheGlobalData->m_remasterDropTextureCopies ? true : false;
 	const char* source = drop ? "RemasterTextureCopies = Drop, the default" : "RemasterTextureCopies = Keep";
 	const AsciiString& name = TheGlobalData->m_remasterTextureCopies;
@@ -1005,6 +1035,7 @@ static void W3DRemaster_ApplyTextureCopies()
 		return;
 	}
 	DX8Wrapper_TextureLoadedHook = W3DRemaster_TextureLoaded;
+	s_dropTextureCopies = true;
 	NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: textures loaded from files give up their CPU copy once their D3D11 copy exists (%s)", source);
 }
 
@@ -1819,6 +1850,844 @@ void W3DRemaster_WriteCaptureDepth(const char* pngPath)
 #endif
 }
 
+#if RTS_REMASTER_D3D11
+// F7 chunk 2 (normal maps on units and buildings, docs\plans\F7-normalmaps.md): RemasterNormalMaps = Off (default) | On /
+// -remasterNormalMaps on|off, RemasterNormalMapStrength (0..2, default 1). The game arms each scene's OPAQUE pass; the native renderer
+// draws the lit, textured, opaque mesh draws there with a twin of its shaders that lights them per pixel with a normal derived from
+// their own texture (its luminance as a height field: nothing is loaded). Testing aids: -remasterNormalMapTest flat|bumps|derived,
+// -remasterNormalMapScale, -remasterNormalMapFlipY. The shell map behind the menus stays classic. Needs the extension version 18.
+static bool s_nmOn = false;	///< the renderer accepted the normal map settings
+static bool s_nmTerrain = false;	///< F7 chunk 3: the terrain too (RemasterNormalMapTerrain)
+/// F7 chunk 5a: the current map's terrain tile size in atlas pixels (from the atlas hook; TILE_PIXEL_EXTENT unless the HD terrain
+/// atlas is scaled), for the derived source's world height per texel
+static Int s_nmTerrainTileExtent = TILE_PIXEL_EXTENT;
+extern void (*W3DAssetManager_RecolorHook)(IDirect3DBaseTexture8* recolored, const char* sourceName);	// W3DAssetManager.cpp
+static AsciiString s_nmDir;	///< -remasterNormalMapDir: the folder of <texture>_nrm.dds files (empty = none linked)
+static std::map<std::string, bool> s_nmExists;	///< texture base name -> its _nrm.dds exists in s_nmDir (looked up once)
+static unsigned s_nmLinked = 0, s_nmLoadFailed = 0;
+/// F7 (review pass 3): the normal map last loaded for each base name (referenced). The loader's hook always reads the file again
+/// (after a Reset the textures are reloaded, and so are their normal maps) and replaces the entry; house-colour copies, made
+/// during a game, link the cached one instead of reading and creating it again (no hitch, no duplicate copies).
+static std::map<std::string, IDirect3DTexture8*> s_nmCache;
+static size_t s_nmCacheSwept = 0;	///< the cache's size after the last sweep (W3DRemaster_SweepNormalMapCache)
+static void W3DRemaster_ReleaseNormalMapCache()
+{
+	for (auto& e : s_nmCache)
+		if (e.second)
+			e.second->Release();
+	s_nmCache.clear();
+	s_nmCacheSwept = 0;
+}
+
+/// F7 (review pass 7 LOW): drops the cached normal / roughness maps no texture links any more (the cache holds their only
+/// reference: their textures were freed, e.g. with the last map's), so memory does not grow map after map. Run at each new map's
+/// terrain atlas and whenever the cache has grown by 64 entries since the last sweep.
+static void W3DRemaster_SweepNormalMapCache()
+{
+	for (auto it = s_nmCache.begin(); it != s_nmCache.end();)
+	{
+		IDirect3DTexture8* t = it->second;
+		if (t == nullptr)
+		{
+			it = s_nmCache.erase(it);
+			continue;
+		}
+		t->AddRef();
+		if (t->Release() == 1)
+		{
+			t->Release();
+			it = s_nmCache.erase(it);
+		}
+		else
+			++it;
+	}
+	s_nmCacheSwept = s_nmCache.size();
+}
+
+/// F7: reads a DDS normal map (DXT5, or 32-bit A8R8G8B8 / X8R8G8B8, with or without mip levels; our own HD texture output packed by
+/// tools\hdtex\nrm_pack.py) into a new managed texture of the device; null (counted) for anything else.
+static IDirect3DTexture8* W3DRemaster_LoadNormalDds(const char* path)
+{
+	FILE* fp = fopen(path, "rb");
+	if (!fp)
+		return nullptr;
+	std::vector<unsigned char> data;
+	fseek(fp, 0, SEEK_END);
+	const long size = ftell(fp);
+	fseek(fp, 0, SEEK_SET);
+	if (size > 128 && size < 256L * 1024L * 1024L)
+	{
+		data.resize((size_t)size);
+		if (fread(&data[0], 1, data.size(), fp) != data.size())
+			data.clear();
+	}
+	fclose(fp);
+	if (data.size() < 128 || memcmp(&data[0], "DDS ", 4) != 0)
+		return nullptr;
+	auto u32 = [&data](size_t o) { DWORD v; memcpy(&v, &data[o], 4); return v; };
+	const UINT height = u32(12), width = u32(16);
+	UINT levels = u32(28);
+	if ((u32(8) & 0x20000) == 0)	// DDSD_MIPMAPCOUNT not set: the count at offset 28 is not defined (review pass 3)
+		levels = 1;
+	const DWORD pfFlags = u32(80), fourCC = u32(84), bits = u32(88), rMask = u32(92), aMask = u32(104);
+	D3DFORMAT format = D3DFMT_UNKNOWN;
+	if ((pfFlags & 0x4) != 0 && fourCC == MAKEFOURCC('D', 'X', 'T', '5'))
+		format = D3DFMT_DXT5;
+	else if ((pfFlags & 0x4) != 0 && fourCC == MAKEFOURCC('D', 'X', 'T', '1'))
+		format = D3DFMT_DXT1;	// F7 chunk 4: roughness maps
+	else if ((pfFlags & 0x40) != 0 && bits == 32 && rMask == 0x00FF0000)
+		format = aMask == 0xFF000000 ? D3DFMT_A8R8G8B8 : D3DFMT_X8R8G8B8;
+	if (format == D3DFMT_UNKNOWN || width == 0 || height == 0 || width > 8192 || height > 8192)
+		return nullptr;
+	if (levels == 0)
+		levels = 1;
+	IDirect3DDevice8* device = DX8Wrapper::_Get_D3D_Device8();
+	IDirect3DTexture8* texture = nullptr;
+	if (device == nullptr || FAILED(device->CreateTexture(width, height, levels, 0, format, D3DPOOL_MANAGED, &texture)) || texture == nullptr)
+		return nullptr;
+	size_t offset = 128;
+	const UINT made = texture->GetLevelCount();
+	for (UINT level = 0; level < made; ++level)
+	{
+		const UINT w = std::max(1u, width >> level), h = std::max(1u, height >> level);
+		const bool dxt = format == D3DFMT_DXT5 || format == D3DFMT_DXT1;
+		const size_t rowBytes = dxt ? (size_t)((w + 3) / 4) * (format == D3DFMT_DXT1 ? 8 : 16) : (size_t)w * 4;
+		const UINT rows = dxt ? (h + 3) / 4 : h;
+		D3DLOCKED_RECT lr;
+		if (offset + rowBytes * rows > data.size() || FAILED(texture->LockRect(level, &lr, nullptr, 0)))
+		{
+			texture->Release();
+			return nullptr;
+		}
+		for (UINT r = 0; r < rows; ++r)
+			memcpy((unsigned char*)lr.pBits + (size_t)r * lr.Pitch, &data[offset + r * rowBytes], rowBytes);
+		texture->UnlockRect(level);
+		offset += rowBytes * rows;
+	}
+	return texture;
+}
+
+/// F7: the texture loader's hook (W3DRemaster_TextureLoaded): with -remasterNormalMapDir, links <dir>\<texture base>_nrm.dds to the
+/// texture just loaded. After a Reset the textures are loaded again and linked again. `fromCache`: a house-colour copy (the
+/// recolour hook) links the normal map already loaded for its source if there is one.
+static bool s_nmSpecular = false;	///< F7 chunk 4: RemasterNormalMapSpecular > 0 (roughness maps are linked too)
+static void W3DRemaster_LinkCompanion(IDirect3DBaseTexture8* texture, const std::string& base, bool rough, bool fromCache);
+static void W3DRemaster_LinkNormalMapFrom(IDirect3DBaseTexture8* texture, const char* name, bool fromCache)
+{
+	if (!s_nmOn || s_nmDir.isEmpty() || !s_rendererExt || texture == nullptr || name == nullptr || *name == '\0')
+		return;
+	std::string base(name);
+	const size_t slash = base.find_last_of("\\/");
+	if (slash != std::string::npos)
+		base = base.substr(slash + 1);
+	const size_t dot = base.find_last_of('.');
+	if (dot != std::string::npos)
+		base = base.substr(0, dot);
+	std::transform(base.begin(), base.end(), base.begin(), [](char c) { return (char)tolower((unsigned char)c); });
+	if (base.size() > 4 && (base.compare(base.size() - 4, 4, "_nrm") == 0 || base.compare(base.size() - 4, 4, "_rgh") == 0))
+		return;
+	W3DRemaster_LinkCompanion(texture, base, false, fromCache);
+	if (s_nmSpecular)
+		W3DRemaster_LinkCompanion(texture, base, true, fromCache);	// F7 chunk 4: <texture>_rgh.dds
+}
+
+/// F7: links <dir>\<base>_nrm.dds (or, `rough`, <dir>\<base>_rgh.dds) to the texture (cached per name, see s_nmCache)
+static void W3DRemaster_LinkCompanion(IDirect3DBaseTexture8* texture, const std::string& base, bool rough, bool fromCache)
+{
+	const std::string key = rough ? base + "_rgh" : base;
+	const std::string path = std::string(s_nmDir.str()) + "\\" + base + (rough ? "_rgh.dds" : "_nrm.dds");
+	auto it = s_nmExists.find(key);
+	if (it == s_nmExists.end())
+	{
+		const DWORD attributes = GetFileAttributesA(path.c_str());
+		it = s_nmExists.insert(std::make_pair(key, attributes != INVALID_FILE_ATTRIBUTES && !(attributes & FILE_ATTRIBUTE_DIRECTORY))).first;
+	}
+	if (!it->second)
+		return;
+	if (fromCache)
+	{
+		auto cached = s_nmCache.find(key);
+		if (cached != s_nmCache.end() && cached->second)
+		{
+			if (rough ? s_rendererExt->SetCompanionRoughness(texture, cached->second) : s_rendererExt->SetCompanionTextures(texture, cached->second))
+				++s_nmLinked;
+			return;
+		}
+	}
+	IDirect3DTexture8* normal = W3DRemaster_LoadNormalDds(path.c_str());
+	if (normal == nullptr)
+	{
+		if (s_nmLoadFailed++ < 8)
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: %s '%s' could not be read (DXT1, DXT5 or 32-bit RGB DDS expected); not linked",
+				rough ? "roughness map" : "normal map", path.c_str());
+		it->second = false;
+		return;
+	}
+	if (rough ? s_rendererExt->SetCompanionRoughness(texture, normal) : s_rendererExt->SetCompanionTextures(texture, normal))
+	{
+		++s_nmLinked;
+		s_rendererExt->DropTextureCpuCopy(normal);	// reloaded with its texture after a Reset
+	}
+	IDirect3DTexture8*& slot = s_nmCache[key];
+	if (slot)
+		slot->Release();
+	slot = normal;	// the cache keeps our reference (the texture holds its own)
+	if (s_nmCache.size() >= s_nmCacheSwept + 64)
+		W3DRemaster_SweepNormalMapCache();
+}
+
+static void W3DRemaster_LinkNormalMap(IDirect3DBaseTexture8* texture, const char* name)
+{
+	W3DRemaster_LinkNormalMapFrom(texture, name, false);
+}
+
+static void W3DRemaster_LinkRecoloredNormalMap(IDirect3DBaseTexture8* texture, const char* name)
+{
+	W3DRemaster_LinkNormalMapFrom(texture, name, true);
+}
+
+/// F7 chunk 3c: a DDS normal map (as W3DRemaster_LoadNormalDds reads: DXT5nm or 32-bit) decoded to X, Y codes (0..255, 128 = 0) of its
+/// first level; false for anything else.
+static bool W3DRemaster_ReadNormalXY(const char* path, std::vector<unsigned char>& xy, UINT& width, UINT& height)
+{
+	FILE* fp = fopen(path, "rb");
+	if (!fp)
+		return false;
+	std::vector<unsigned char> data;
+	fseek(fp, 0, SEEK_END);
+	const long size = ftell(fp);
+	fseek(fp, 0, SEEK_SET);
+	if (size > 128 && size < 256L * 1024L * 1024L)
+	{
+		data.resize((size_t)size);
+		if (fread(&data[0], 1, data.size(), fp) != data.size())
+			data.clear();
+	}
+	fclose(fp);
+	if (data.size() < 128 || memcmp(&data[0], "DDS ", 4) != 0)
+		return false;
+	auto u32 = [&data](size_t o) { DWORD v; memcpy(&v, &data[o], 4); return v; };
+	height = u32(12);
+	width = u32(16);
+	const DWORD pfFlags = u32(80), fourCC = u32(84), bits = u32(88), rMask = u32(92);
+	if (width == 0 || height == 0 || width > 8192 || height > 8192)
+		return false;
+	xy.assign((size_t)width * height * 2, 128);
+	if ((pfFlags & 0x4) != 0 && fourCC == MAKEFOURCC('D', 'X', 'T', '5'))
+	{
+		// BC3: X in the alpha block, Y in the colour block's green (always the four-colour mode in BC3)
+		const UINT bw = (width + 3) / 4, bh = (height + 3) / 4;
+		if (128 + (size_t)bw * bh * 16 > data.size())
+			return false;
+		for (UINT by = 0; by < bh; ++by)
+			for (UINT bx = 0; bx < bw; ++bx)
+			{
+				const unsigned char* b = &data[128 + ((size_t)by * bw + bx) * 16];
+				int a[8];
+				a[0] = b[0];
+				a[1] = b[1];
+				if (a[0] > a[1])
+					for (int i = 1; i < 7; ++i)
+						a[i + 1] = ((7 - i) * a[0] + i * a[1]) / 7;
+				else
+				{
+					for (int i = 1; i < 5; ++i)
+						a[i + 1] = ((5 - i) * a[0] + i * a[1]) / 5;
+					a[6] = 0;
+					a[7] = 255;
+				}
+				unsigned long long ai = 0;
+				for (int i = 0; i < 6; ++i)
+					ai |= (unsigned long long)b[2 + i] << (8 * i);
+				const unsigned c0 = b[8] | (b[9] << 8), c1 = b[10] | (b[11] << 8);
+				int g[4];
+				g[0] = (int)((c0 >> 5) & 63);
+				g[1] = (int)((c1 >> 5) & 63);
+				g[0] = (g[0] << 2) | (g[0] >> 4);
+				g[1] = (g[1] << 2) | (g[1] >> 4);
+				g[2] = (2 * g[0] + g[1]) / 3;
+				g[3] = (g[0] + 2 * g[1]) / 3;
+				const DWORD ci = (DWORD)b[12] | ((DWORD)b[13] << 8) | ((DWORD)b[14] << 16) | ((DWORD)b[15] << 24);
+				for (UINT py = 0; py < 4; ++py)
+					for (UINT px = 0; px < 4; ++px)
+					{
+						const UINT x = bx * 4 + px, y = by * 4 + py;
+						if (x >= width || y >= height)
+							continue;
+						const UINT k = py * 4 + px;
+						unsigned char* o = &xy[((size_t)y * width + x) * 2];
+						o[0] = (unsigned char)a[(ai >> (3 * k)) & 7];
+						o[1] = (unsigned char)g[(ci >> (2 * k)) & 3];
+					}
+			}
+		return true;
+	}
+	if ((pfFlags & 0x40) != 0 && bits == 32 && rMask == 0x00FF0000)
+	{
+		if (128 + (size_t)width * height * 4 > data.size())
+			return false;
+		for (size_t i = 0; i < (size_t)width * height; ++i)
+		{
+			xy[i * 2] = data[128 + i * 4 + 2];	// red (BGRA in memory)
+			xy[i * 2 + 1] = data[128 + i * 4 + 1];	// green
+		}
+		return true;
+	}
+	return false;
+}
+
+/// F7 chunk 3c: the terrain atlas was made (WorldHeightMap::getTerrainTexture). With -remasterNormalMapDir, a normal atlas of the
+/// same size and layout is built from <dir>\terrain\<terrain texture base>_nrm.dds (else <dir>\...) (our own HD texture output, packed by
+/// tools\hdtex\nrm_pack.py) and linked to it, so the terrain twins sample it at the tile and blend tile coordinates. Classes
+/// without a file stay flat (the derived source does not apply to a linked atlas: flat there means classic).
+static void W3DRemaster_TerrainAtlasMade(TextureClass* atlas, Int numClasses, const WorldHeightMapAtlasClass* classes)
+{
+	// chunk 5a: the tile size is recorded for every map (also without a normal map folder: the derived source's scale needs it)
+	s_nmTerrainTileExtent = TILE_PIXEL_EXTENT;
+	if (classes != nullptr && numClasses > 0 && classes[0].tileExtent >= TILE_PIXEL_EXTENT && classes[0].tileExtent <= 4 * TILE_PIXEL_EXTENT)
+		s_nmTerrainTileExtent = classes[0].tileExtent;
+	if (!s_nmOn || !s_nmTerrain || s_nmDir.isEmpty() || !s_rendererExt || atlas == nullptr || classes == nullptr)
+		return;
+	IDirect3DTexture8* d3d = atlas->Peek_D3D_Texture();
+	D3DSURFACE_DESC desc;
+#ifdef _WIN64
+	const UINT maxSide = 8192;	// chunk 5a: the 4x HD terrain atlas (hd-terrain); the CPU copies (~0.4 GB at 8192) fit in 64 bits
+#else
+	const UINT maxSide = 4096;	// 32 bits: an 8192 atlas's CPU copies would not fit beside the game
+#endif
+	if (d3d == nullptr || FAILED(d3d->GetLevelDesc(0, &desc)) || desc.Width < 256 || desc.Height < 64 || desc.Width > maxSide || desc.Height > maxSide)
+	{
+		if (d3d != nullptr)
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: terrain normal atlas: the terrain atlas's size is outside 256..%u; the terrain uses the derived source", maxSide);
+		return;
+	}
+	W3DRemaster_SweepNormalMapCache();	// a new map: drop the last map's unused normal maps
+	const UINT W = desc.Width, H = desc.Height;
+	std::vector<unsigned char> atlasXY((size_t)W * H * 2, 128);
+	unsigned found = 0, missing = 0;
+	// review pass 9 LOW: classes that share a terrain texture decode its normal map once
+	struct Decoded { std::vector<unsigned char> xy; UINT w = 0, h = 0; bool ok = false; };
+	std::map<std::string, Decoded> decoded;
+	// review pass 12 LOW: each decoded map is dropped after the last class that uses it (peak = the maps in use, not all of them)
+	std::vector<std::string> bases((size_t)numClasses);
+	std::map<std::string, Int> lastUse;
+	for (Int c = 0; c < numClasses; ++c)
+	{
+		const WorldHeightMapAtlasClass& k = classes[c];
+		if (k.texture == nullptr || k.widthInTiles <= 0 || k.position.x <= 0)
+			continue;
+		std::string base(k.texture);
+		const size_t slash = base.find_last_of("\\/");
+		if (slash != std::string::npos)
+			base = base.substr(slash + 1);
+		const size_t dot = base.find_last_of('.');
+		if (dot != std::string::npos)
+			base = base.substr(0, dot);
+		std::transform(base.begin(), base.end(), base.begin(), [](char ch) { return (char)tolower((unsigned char)ch); });
+		lastUse[base] = c;
+		bases[(size_t)c] = std::move(base);
+	}
+	for (Int c = 0; c < numClasses; ++c)
+	{
+		const WorldHeightMapAtlasClass& k = classes[c];
+		if (k.texture == nullptr || k.widthInTiles <= 0 || k.position.x <= 0)
+			continue;
+		const std::string& base = bases[(size_t)c];
+		struct DropAfterLastUse
+		{
+			std::map<std::string, Decoded>& m; const std::string& b; bool last;
+			~DropAfterLastUse() { if (last) m.erase(b); }
+		} dropAfterLastUse{ decoded, base, lastUse[base] == c };
+		auto dit = decoded.find(base);
+		if (dit == decoded.end())
+		{
+			Decoded d;
+			// <dir>\terrain\ first (a terrain TGA and a model's texture can share a base name), then <dir>
+			const std::string path = std::string(s_nmDir.str()) + "\\terrain\\" + base + "_nrm.dds";
+			const std::string path2 = std::string(s_nmDir.str()) + "\\" + base + "_nrm.dds";
+			d.ok = W3DRemaster_ReadNormalXY(path.c_str(), d.xy, d.w, d.h) || W3DRemaster_ReadNormalXY(path2.c_str(), d.xy, d.w, d.h);
+			dit = decoded.insert(std::make_pair(base, std::move(d))).first;
+		}
+		if (!dit->second.ok)
+		{
+			++missing;
+			continue;
+		}
+		const std::vector<unsigned char>& src = dit->second.xy;
+		const UINT sw = dit->second.w, sh = dit->second.h;
+		++found;
+		// chunk 5a: the tile size and edge border as the colour atlas has them (scaled with the HD terrain atlas)
+		const Int tileExtent = k.tileExtent > 0 ? k.tileExtent : TILE_PIXEL_EXTENT;
+		const Int side = k.widthInTiles * tileExtent;
+		const Int pad = k.border >= 0 ? k.border : 4;
+		for (Int y = -pad; y < side + pad; ++y)
+		{
+			const Int ay = k.position.y + y;
+			if (ay < 0 || ay >= (Int)H)
+				continue;
+			const Int cy = std::min(std::max(y, 0), side - 1);
+			const Int imageRow = k.topLeftOrigin ? side - 1 - cy : cy;	// a top-down TGA's block is its image flipped
+			for (Int x = -pad; x < side + pad; ++x)
+			{
+				const Int ax = k.position.x + x;
+				if (ax < 0 || ax >= (Int)W)
+					continue;
+				const Int cx = std::min(std::max(x, 0), side - 1);
+				// box filter of the source over this atlas pixel's footprint
+				const UINT x0 = (UINT)((unsigned long long)cx * sw / side), x1 = std::max(x0 + 1, (UINT)((unsigned long long)(cx + 1) * sw / side));
+				const UINT y0 = (UINT)((unsigned long long)imageRow * sh / side), y1 = std::max(y0 + 1, (UINT)((unsigned long long)(imageRow + 1) * sh / side));
+				unsigned sumX = 0, sumY = 0, n = 0;
+				for (UINT sy = y0; sy < y1 && sy < sh; ++sy)
+					for (UINT sx = x0; sx < x1 && sx < sw; ++sx)
+					{
+						const unsigned char* p = &src[((size_t)sy * sw + sx) * 2];
+						sumX += p[0];
+						sumY += p[1];
+						++n;
+					}
+				if (n == 0)
+					continue;
+				int nx = (int)((sumX + n / 2) / n), ny = (int)((sumY + n / 2) / n);
+				if (k.topLeftOrigin)
+					ny = 256 - ny > 255 ? 255 : 256 - ny;	// mirrored in v: the slope along v changes sign (128 stays 128)
+				unsigned char* o = &atlasXY[((size_t)ay * W + ax) * 2];
+				o[0] = (unsigned char)nx;
+				o[1] = (unsigned char)ny;
+			}
+		}
+	}
+	if (found == 0)
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: terrain normal atlas: none of %u terrain textures has a normal map in '%s'; the terrain uses the derived source",
+			missing, s_nmDir.str());
+		return;
+	}
+	// A8R8G8B8 with a full mip chain (each level a 2 x 2 box of the one above), X in red, Y in green
+	IDirect3DDevice8* device = DX8Wrapper::_Get_D3D_Device8();
+	IDirect3DTexture8* normal = nullptr;
+	if (device == nullptr || FAILED(device->CreateTexture(W, H, 0, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &normal)) || normal == nullptr)
+		return;
+	std::vector<unsigned char> level = atlasXY;
+	UINT lw = W, lh = H;
+	const UINT levels = normal->GetLevelCount();
+	for (UINT l = 0; l < levels; ++l)
+	{
+		D3DLOCKED_RECT lr;
+		if (FAILED(normal->LockRect(l, &lr, nullptr, 0)))
+			break;
+		for (UINT y = 0; y < lh; ++y)
+		{
+			DWORD* row = (DWORD*)((unsigned char*)lr.pBits + (size_t)y * lr.Pitch);
+			for (UINT x = 0; x < lw; ++x)
+			{
+				const unsigned char* p = &level[((size_t)y * lw + x) * 2];
+				row[x] = 0xFF0000FFu | ((DWORD)p[0] << 16) | ((DWORD)p[1] << 8);
+			}
+		}
+		normal->UnlockRect(l);
+		if (lw == 1 && lh == 1)
+			break;
+		const UINT nw = std::max(1u, lw / 2), nh = std::max(1u, lh / 2);
+		std::vector<unsigned char> next((size_t)nw * nh * 2);
+		for (UINT y = 0; y < nh; ++y)
+			for (UINT x = 0; x < nw; ++x)
+				for (int ch = 0; ch < 2; ++ch)
+				{
+					unsigned sum = 0, n = 0;
+					for (UINT dy = 0; dy < 2; ++dy)
+						for (UINT dx = 0; dx < 2; ++dx)
+						{
+							const UINT sx = std::min(x * 2 + dx, lw - 1), sy = std::min(y * 2 + dy, lh - 1);
+							sum += level[((size_t)sy * lw + sx) * 2 + ch];
+							++n;
+						}
+					next[((size_t)y * nw + x) * 2 + ch] = (unsigned char)((sum + n / 2) / n);
+				}
+		level.swap(next);
+		lw = nw;
+		lh = nh;
+	}
+	if (s_rendererExt->SetCompanionTextures(d3d, normal))
+	{
+		s_rendererExt->DropTextureCpuCopy(normal);
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: terrain normal atlas %ux%u linked (%u terrain textures with a normal map from '%s', %u without: flat)",
+			W, H, found, s_nmDir.str(), missing);
+	}
+	normal->Release();	// the atlas references it now
+}
+
+/// F7 chunk 3b: the roads and 3-way blend tiles bracket their draws with this (DX8Wrapper_NormalMapTerrainClassHook)
+static void W3DRemaster_NormalMapTerrainClass(unsigned cls)
+{
+	if (s_rendererExt)
+		s_rendererExt->SetNormalMapTerrainClass(cls);
+}
+
+static void W3DRemaster_ApplyNormalMaps()
+{
+	s_nmOn = false;
+	s_nmTerrain = false;
+	s_nmSpecular = false;
+	W3DAssetManager_RecolorHook = nullptr;
+	DX8Wrapper_NormalMapTerrainClassHook = nullptr;
+	WorldHeightMap_TerrainAtlasHook = nullptr;
+	W3DRemaster_ReleaseNormalMapCache();
+	bool enabled = TheGlobalData->m_remasterNormalMaps == 1;
+	const char* source = "RemasterNormalMaps";
+	const AsciiString& name = TheGlobalData->m_remasterNormalMapsSwitch;
+	if (!name.isEmpty())
+	{
+		source = "-remasterNormalMaps";
+		if (name.compareNoCase("on") == 0 || name.compareNoCase("yes") == 0)
+			enabled = true;
+		else if (name.compareNoCase("off") == 0 || name.compareNoCase("no") == 0)
+			enabled = false;
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterNormalMaps '%s' (known: on, off); ignored", name.str());
+	}
+	if (!enabled)
+		return;
+	if (!s_rendererExt || s_rendererExt->Version() < 18u)
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterNormalMaps (%s) needs the native renderer's extension (version 18); off", source);
+		return;
+	}
+	Real strength = TheGlobalData->m_remasterNormalMapStrengthKey;
+	if (!(strength >= 0.0f && strength <= 2.0f))
+		strength = 1.0f;
+	if (!TheGlobalData->m_remasterNormalMapStrength.isEmpty() && !W3DRemaster_ParseReal(TheGlobalData->m_remasterNormalMapStrength, 0.0f, 2.0f, false, strength))
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterNormalMapStrength '%s' is out of range (0..2); ignored", TheGlobalData->m_remasterNormalMapStrength.str());
+	RemasterNormalMapSettings settings = {};
+	settings.size = sizeof(settings);
+	settings.enabled = 1;
+	settings.source = REMASTER_NM_SOURCE_DERIVED;
+	settings.strength = (float)strength;
+	settings.derivedScale = 8.0f;
+	settings.flipY = TheGlobalData->m_remasterNormalMapFlipY ? 1u : 0u;
+	s_nmDir = TheGlobalData->m_remasterNormalMapDir;
+	s_nmExists.clear();
+	settings.companions = s_nmDir.isEmpty() ? 0u : 1u;
+	// F7 chunk 3: the terrain (RemasterNormalMapTerrain, default On; -remasterNormalMapTerrain on|off)
+	bool terrain = TheGlobalData->m_remasterNormalMapTerrain != 0;
+	const AsciiString& terrainSwitch = TheGlobalData->m_remasterNormalMapTerrainSwitch;
+	if (!terrainSwitch.isEmpty())
+	{
+		if (terrainSwitch.compareNoCase("on") == 0 || terrainSwitch.compareNoCase("yes") == 0)
+			terrain = true;
+		else if (terrainSwitch.compareNoCase("off") == 0 || terrainSwitch.compareNoCase("no") == 0)
+			terrain = false;
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterNormalMapTerrain '%s' (known: on, off); ignored", terrainSwitch.str());
+	}
+	settings.terrain = terrain ? 1u : 0u;
+	// F7 chunk 4: the sun's highlights from <texture>_rgh.dds (RemasterNormalMapSpecular 0..1, default 0; -remasterNormalMapSpecular)
+	Real specular = TheGlobalData->m_remasterNormalMapSpecularKey;
+	if (!(specular >= 0.0f && specular <= 1.0f))
+		specular = 0.0f;
+	if (!TheGlobalData->m_remasterNormalMapSpecular.isEmpty() && !W3DRemaster_ParseReal(TheGlobalData->m_remasterNormalMapSpecular, 0.0f, 1.0f, false, specular))
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterNormalMapSpecular '%s' is out of range (0..1); ignored", TheGlobalData->m_remasterNormalMapSpecular.str());
+	settings.specular = (float)specular;
+	const AsciiString& test = TheGlobalData->m_remasterNormalMapTest;
+	if (!test.isEmpty())
+	{
+		if (test.compareNoCase("flat") == 0)
+			settings.source = REMASTER_NM_SOURCE_FLAT;
+		else if (test.compareNoCase("bumps") == 0)
+			settings.source = REMASTER_NM_SOURCE_BUMPS;
+		else if (test.compareNoCase("derived") == 0)
+			settings.source = REMASTER_NM_SOURCE_DERIVED;
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterNormalMapTest '%s' (known: flat, bumps, derived); ignored", test.str());
+	}
+	const AsciiString& scale = TheGlobalData->m_remasterNormalMapScale;
+	if (!scale.isEmpty())
+	{
+		Real s = 0.0f;
+		if (W3DRemaster_ParseReal(scale, 0.0f, 64.0f, false, s))
+			settings.derivedScale = (float)s;
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterNormalMapScale '%s' is out of range (0..64); ignored", scale.str());
+	}
+	if (!s_rendererExt->SetNormalMapSettings(&settings))
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: the normal map settings were refused; off");
+		return;
+	}
+	s_nmOn = true;
+	s_nmTerrain = terrain;
+	s_nmSpecular = specular > 0.0f && !s_nmDir.isEmpty();	// F7 chunk 4: link <texture>_rgh.dds too
+	if (terrain)
+		DX8Wrapper_NormalMapTerrainClassHook = W3DRemaster_NormalMapTerrainClass;	// 3b: roads and 3-way blend tiles
+	if (terrain)
+		WorldHeightMap_TerrainAtlasHook = W3DRemaster_TerrainAtlasMade;	// 3c: the terrain's normal atlas from our own HD output (5a: and the tile size)
+	if (!s_nmDir.isEmpty())
+	{
+		// The loader's hook links them (set here as well when the CPU copies are kept: it then only links)
+		DX8Wrapper_TextureLoadedHook = W3DRemaster_TextureLoaded;
+		W3DAssetManager_RecolorHook = W3DRemaster_LinkRecoloredNormalMap;	// house-colour copies get their source texture's normal map (cached)
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: normal maps: <texture>_nrm.dds files are linked from '%s' (testing aid; textures without one use the %s source)",
+			s_nmDir.str(), settings.source == REMASTER_NM_SOURCE_DERIVED ? "derived" : "test");
+	}
+	static const char* const sources[3] = { "flat (testing aid: the classic picture through the new shaders)", "derived from each texture", "bumps (testing aid)" };
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: normal maps (%s): %s, strength %g, height scale %g, specular %g%s; lit, textured, opaque models%s (water, "
+		"effects and the UI stay classic); the shell map behind the menus stays classic", source, sources[settings.source], (double)strength,
+		(double)settings.derivedScale, (double)settings.specular, settings.flipY ? ", green flipped (testing aid)" : "",
+		terrain ? " and the terrain with its roads and blend tiles (RemasterNormalMapTerrain = On)" : " only (RemasterNormalMapTerrain = Off)");
+}
+#endif
+
+#if RTS_REMASTER_D3D11
+// F8 (water, docs\plans\F8-water.md, chunk 2): RemasterWater = Off (default) | On / -remasterWater on|off. The game marks its
+// standing-water and river draws (W3DWater.cpp, through DX8Wrapper_WaterDrawHook) and arms each scene's frame at the TERRAIN
+// pass's begin when the map has water; the native renderer shades the marked draws with depth colour, ripples, refraction, a
+// sky reflection and a sun glint. The hook is set only while the feature is on, so with it off nothing new runs. The shell map
+// behind the menus stays classic. Needs the extension version 19 (else off, one line).
+static bool s_waterOn = false;	///< the renderer accepted the water settings
+static bool s_waterFixedTime = false;	///< chunk 3b: -remasterWaterTime (testing aid)
+static float s_waterFixedClock = 0.0f;	///< the water clock it gives (the renderer's seconds / 16)
+
+static void W3DRemaster_WaterDrawHook(unsigned kind, float clock, unsigned long shade)
+{
+	if (s_rendererExt != nullptr)
+		s_rendererExt->SetWaterDraw(kind, s_waterFixedTime ? s_waterFixedClock : clock, (DWORD)shade);
+}
+
+/// chunk 3c: the marked water draws the renderer shaded so far (FeatherWater stops after its first layer only if it was shaded)
+static unsigned W3DRemaster_WaterShadedCount()
+{
+	return s_rendererExt != nullptr ? (unsigned)s_rendererExt->WaterDrawsShaded() : 0u;
+}
+
+static void W3DRemaster_ApplyWater()
+{
+	s_waterOn = false;
+	s_waterFixedTime = false;
+	DX8Wrapper_WaterDrawHook = nullptr;
+	DX8Wrapper_WaterShadedCount = nullptr;
+	DX8Wrapper_WaterArmed = false;
+	UINT enabled = TheGlobalData->m_remasterWater == 1 ? 1u : 0u;
+	const char* source = "RemasterWater";
+	const AsciiString& name = TheGlobalData->m_remasterWaterSwitch;
+	if (!name.isEmpty())
+	{
+		source = "-remasterWater";
+		if (name.compareNoCase("on") == 0 || name.compareNoCase("yes") == 0 || name.compareNoCase("enhanced") == 0)
+			enabled = 1;
+		else if (name.compareNoCase("off") == 0 || name.compareNoCase("no") == 0 || name.compareNoCase("classic") == 0)
+			enabled = 0;
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterWater '%s' (known: on, off); ignored", name.str());
+	}
+	if (!enabled)
+		return;
+	if (!s_rendererExt || s_rendererExt->Version() < 19u)
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterWater (%s) needs the native renderer's extension (version 19); off", source);
+		return;
+	}
+	Real clarity = TheGlobalData->m_remasterWaterClarityKey;
+	Real waves = TheGlobalData->m_remasterWaterWavesKey;
+	Real reflection = TheGlobalData->m_remasterWaterReflectionKey;
+	if (!(clarity >= 0.0f && clarity <= 2.0f))
+		clarity = 1.0f;
+	if (!(waves >= 0.0f && waves <= 2.0f))
+		waves = 1.0f;
+	if (!(reflection >= 0.0f && reflection <= 2.0f))
+		reflection = 1.0f;
+	if (!TheGlobalData->m_remasterWaterClarity.isEmpty() && !W3DRemaster_ParseReal(TheGlobalData->m_remasterWaterClarity, 0.0f, 2.0f, false, clarity))
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterWaterClarity '%s' is out of range (0..2); ignored", TheGlobalData->m_remasterWaterClarity.str());
+	if (!TheGlobalData->m_remasterWaterWaves.isEmpty() && !W3DRemaster_ParseReal(TheGlobalData->m_remasterWaterWaves, 0.0f, 2.0f, false, waves))
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterWaterWaves '%s' is out of range (0..2); ignored", TheGlobalData->m_remasterWaterWaves.str());
+	if (!TheGlobalData->m_remasterWaterReflection.isEmpty() && !W3DRemaster_ParseReal(TheGlobalData->m_remasterWaterReflection, 0.0f, 2.0f, false, reflection))
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterWaterReflectionStrength '%s' is out of range (0..2); ignored",
+			TheGlobalData->m_remasterWaterReflection.str());
+	UINT parts = REMASTER_WATER_PART_ALL;
+	const AsciiString& partList = TheGlobalData->m_remasterWaterParts;
+	if (!partList.isEmpty())
+	{
+		parts = 0;
+		char buf[256];
+		strncpy(buf, partList.str(), sizeof(buf) - 1);
+		buf[sizeof(buf) - 1] = '\0';
+		for (char* tok = strtok(buf, ",;+ "); tok != nullptr; tok = strtok(nullptr, ",;+ "))
+		{
+			if (stricmp(tok, "depth") == 0)
+				parts |= REMASTER_WATER_PART_DEPTH;
+			else if (stricmp(tok, "refraction") == 0)
+				parts |= REMASTER_WATER_PART_REFRACTION;
+			else if (stricmp(tok, "reflection") == 0)
+				parts |= REMASTER_WATER_PART_REFLECTION;
+			else if (stricmp(tok, "specular") == 0)
+				parts |= REMASTER_WATER_PART_SPECULAR;
+			else if (stricmp(tok, "sparkles") == 0)
+				parts |= REMASTER_WATER_PART_SPARKLES;
+			else if (stricmp(tok, "foam") == 0)
+				parts |= REMASTER_WATER_PART_FOAM;
+			else if (stricmp(tok, "shadow") == 0)
+				parts |= REMASTER_WATER_PART_SHADOW;
+			else if (stricmp(tok, "all") == 0)
+				parts |= REMASTER_WATER_PART_ALL;
+			else if (stricmp(tok, "none") != 0)
+				NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterWaterParts part '%s' (known: depth, refraction, reflection, specular, sparkles, foam, shadow, all, none); ignored", tok);
+		}
+	}
+	// chunk 3: the foam, the reflection's kind and the quality
+	Real foam = TheGlobalData->m_remasterWaterFoamKey;
+	if (!(foam >= 0.0f && foam <= 2.0f))
+		foam = 1.0f;
+	if (!TheGlobalData->m_remasterWaterFoam.isEmpty() && !W3DRemaster_ParseReal(TheGlobalData->m_remasterWaterFoam, 0.0f, 2.0f, false, foam))
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterWaterFoam '%s' is out of range (0..2); ignored", TheGlobalData->m_remasterWaterFoam.str());
+	UINT reflectionMode = TheGlobalData->m_remasterWaterReflectionModeKey >= 0 && TheGlobalData->m_remasterWaterReflectionModeKey <= 2
+		? (UINT)TheGlobalData->m_remasterWaterReflectionModeKey : (UINT)REMASTER_WATER_REFLECTION_SCREEN;
+	const AsciiString& modeName = TheGlobalData->m_remasterWaterReflectionMode;
+	if (!modeName.isEmpty())
+	{
+		if (modeName.compareNoCase("off") == 0 || modeName.compareNoCase("sky") == 0)
+			reflectionMode = REMASTER_WATER_REFLECTION_SKY;
+		else if (modeName.compareNoCase("screen") == 0)
+			reflectionMode = REMASTER_WATER_REFLECTION_SCREEN;
+		else if (modeName.compareNoCase("planar") == 0)
+			reflectionMode = REMASTER_WATER_REFLECTION_PLANAR;
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterWaterReflection '%s' (known: off, screen, planar); ignored", modeName.str());
+	}
+	UINT quality = TheGlobalData->m_remasterWaterQualityKey == 0 ? 0u : 1u;
+	const AsciiString& qualityName = TheGlobalData->m_remasterWaterQuality;
+	if (!qualityName.isEmpty())
+	{
+		if (qualityName.compareNoCase("medium") == 0)
+			quality = 0;
+		else if (qualityName.compareNoCase("high") == 0)
+			quality = 1;
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterWaterQuality '%s' (known: medium, high); ignored", qualityName.str());
+	}
+	RemasterWaterSettings settings = {};
+	settings.size = sizeof(settings);
+	settings.enabled = 1;
+	settings.reflectionStrength = (float)reflection;
+	settings.clarity = (float)clarity;
+	settings.waves = (float)waves;
+	settings.parts = parts;
+	settings.foam = (float)foam;
+	settings.reflection = reflectionMode;
+	settings.quality = quality;
+	if (!s_rendererExt->SetWaterSettings(&settings))
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: the water settings were refused; off");
+		return;
+	}
+	s_waterOn = true;
+	DX8Wrapper_WaterDrawHook = W3DRemaster_WaterDrawHook;
+	DX8Wrapper_WaterShadedCount = W3DRemaster_WaterShadedCount;
+	// chunk 3b: -remasterWaterTime <seconds> fixes the new water's own phase (boards; the classic texture still follows the game)
+	if (!TheGlobalData->m_remasterWaterTime.isEmpty())
+	{
+		Real seconds = 0.0f;
+		if (W3DRemaster_ParseReal(TheGlobalData->m_remasterWaterTime, 0.0f, 4096.0f, false, seconds))
+		{
+			s_waterFixedTime = true;
+			s_waterFixedClock = (float)seconds / 16.0f;
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: the new water's phase is fixed at %g s (-remasterWaterTime, testing aid)", (double)seconds);
+		}
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterWaterTime '%s' is out of range (0..4096); ignored", TheGlobalData->m_remasterWaterTime.str());
+	}
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: water (%s): clarity %g, waves %g, reflection %g (%s), foam %g, quality %s, parts 0x%X; the "
+		"water grid, water tracks and the shell map behind the menus stay classic", source, (double)clarity, (double)waves, (double)reflection,
+		reflectionMode == REMASTER_WATER_REFLECTION_SKY ? "sky" : (reflectionMode == REMASTER_WATER_REFLECTION_PLANAR ? "planar = screen" : "screen"),
+		(double)foam, quality ? "high" : "medium", parts);
+}
+
+/// F8 chunk 3: whether a water area's box (its points' xy, their heights from 60 below to 20 above) meets the camera's frustum.
+/// A few hundred comparisons for a map's water polygons (no allocation).
+static bool W3DRemaster_WaterInView(const CameraClass& camera)
+{
+	for (PolygonTrigger* trigger = PolygonTrigger::getFirstPolygonTrigger(); trigger != nullptr; trigger = trigger->getNext())
+	{
+		const Int count = trigger->getNumPoints();
+		if (!trigger->isWaterArea() || count <= 2)
+			continue;
+		const ICoord3D* p = trigger->getPoint(0);
+		Int minX = p->x, maxX = p->x, minY = p->y, maxY = p->y, minZ = p->z, maxZ = p->z;
+		for (Int i = 1; i < count; ++i)
+		{
+			p = trigger->getPoint(i);
+			minX = p->x < minX ? p->x : minX;
+			maxX = p->x > maxX ? p->x : maxX;
+			minY = p->y < minY ? p->y : minY;
+			maxY = p->y > maxY ? p->y : maxY;
+			minZ = p->z < minZ ? p->z : minZ;
+			maxZ = p->z > maxZ ? p->z : maxZ;
+		}
+		AABoxClass box;
+		box.Init_Min_Max(Vector3((float)minX, (float)minY, (float)minZ - 60.0f), Vector3((float)maxX, (float)maxY, (float)maxZ + 20.0f));
+		if (!camera.Cull_Box(box))
+			return true;
+	}
+	return false;
+}
+
+static float W3DRemaster_Clamp(float v, float lo, float hi)
+{
+	return v >= lo ? (v <= hi ? v : hi) : lo;	// NaN: lo
+}
+
+/// F8: arms this scene's water at the TERRAIN pass's begin (the frame's light and the map's water settings). Chunk 3: only
+/// the default scene pass, and only when a water area is in the camera's view.
+static void W3DRemaster_ArmWater(const CameraClass& camera, bool sceneAllows)
+{
+	DX8Wrapper_WaterArmed = false;
+	if (!s_waterOn || s_rendererExt == nullptr || !sceneAllows || (TheShell != nullptr && TheShell->isShellActive()) || !W3DRemaster_WaterInView(camera))
+		return;
+	RemasterWaterFrame frame = {};
+	frame.size = sizeof(frame);
+	const Coord3D& d = TheGlobalData->m_terrainLightPos[0];
+	const float len = sqrtf(d.x * d.x + d.y * d.y + d.z * d.z);
+	if (len > 1e-4f)
+	{
+		frame.sunDirection[0] = d.x / len;
+		frame.sunDirection[1] = d.y / len;
+		frame.sunDirection[2] = d.z / len;
+	}
+	else
+		frame.sunDirection[2] = -1.0f;
+	const RGBColor& sun = TheGlobalData->m_terrainDiffuse[0];
+	const RGBColor& ambient = TheGlobalData->m_terrainAmbient[0];
+	frame.sunColor[0] = W3DRemaster_Clamp(sun.red, 0.0f, 2.0f);
+	frame.sunColor[1] = W3DRemaster_Clamp(sun.green, 0.0f, 2.0f);
+	frame.sunColor[2] = W3DRemaster_Clamp(sun.blue, 0.0f, 2.0f);
+	frame.ambient[0] = W3DRemaster_Clamp(ambient.red, 0.0f, 2.0f);
+	frame.ambient[1] = W3DRemaster_Clamp(ambient.green, 0.0f, 2.0f);
+	frame.ambient[2] = W3DRemaster_Clamp(ambient.blue, 0.0f, 2.0f);
+	frame.shoreDepth = W3DRemaster_Clamp(TheWaterTransparency->m_transparentWaterDepth, 0.0f, 1000.0f);
+	frame.minOpacity = W3DRemaster_Clamp(TheWaterTransparency->m_minWaterOpacity, 0.0f, 1.0f);
+	frame.additive = TheWaterTransparency->m_additiveBlend ? 1u : 0u;
+	const Int feather = TheGlobalData->m_featherWater;
+	frame.featherLayers = feather > 0 ? (UINT)(feather < 5 ? feather : 5) : 0u;
+	DX8Wrapper_WaterArmed = s_rendererExt->SetWaterFrame(&frame) != FALSE;
+	// chunk 3b: the time of day's sky plane (the classic reflected cloud layer) for the reflection where nothing is found on screen
+	TextureClass* skyTexture = nullptr;
+	Real texelsPerUnit = 0.0f, uPerMs = 0.0f, vPerMs = 0.0f;
+	UnsignedInt mean = 0;
+	if (DX8Wrapper_WaterArmed && TheWaterRenderObj != nullptr && TheWaterRenderObj->getRemasterSky(skyTexture, texelsPerUnit, uPerMs, vPerMs, mean)
+		&& skyTexture->Peek_D3D_Base_Texture() != nullptr && texelsPerUnit > 0.0f && texelsPerUnit <= 1.0f)
+	{
+		RemasterWaterSky sky = {};
+		sky.size = sizeof(sky);
+		sky.texture = skyTexture->Peek_D3D_Base_Texture();
+		sky.texelsPerUnit = texelsPerUnit;
+		sky.scroll[0] = W3DRemaster_Clamp(uPerMs * texelsPerUnit * 1000.0f, -10.0f, 10.0f);
+		sky.scroll[1] = W3DRemaster_Clamp(vPerMs * texelsPerUnit * 1000.0f, -10.0f, 10.0f);
+		sky.height = 400.0f;
+		sky.tint[0] = (float)((mean >> 16) & 0xFF) / 255.0f;
+		sky.tint[1] = (float)((mean >> 8) & 0xFF) / 255.0f;
+		sky.tint[2] = (float)(mean & 0xFF) / 255.0f;
+		s_rendererExt->SetWaterSky(&sky);
+	}
+}
+#endif
+
 /// W5/F5 chunk 5 gates: the Options menu's 3D Shadows box (m_useShadowVolumes, read only: game logic reads it too) still turns the
 /// shadows off; Generals Online's short quality reduction while the frame rate is low (GameLODManager) does not, since the shadow
 /// map costs little and the shadows would blink off and on in a battle.
@@ -2003,9 +2872,19 @@ static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
 		s_shadowCasterMode = 0;
 		s_shadowBatchMode = 0;
 		s_softOn = false;	// F6
+		s_nmOn = false;	// F7 chunk 2
+		s_nmTerrain = false;	// F7 chunk 3
+		W3DAssetManager_RecolorHook = nullptr;
+		W3DRemaster_ReleaseNormalMapCache();	// before the device goes
+		DX8Wrapper_NormalMapTerrainClassHook = nullptr;
+		WorldHeightMap_TerrainAtlasHook = nullptr;
 		s_softClassSent = 0;
 		DX8Wrapper_SoftParticleClassHook = nullptr;
 		DX8Wrapper_SoftParticleClass = 0;
+		s_waterOn = false;	// F8
+		DX8Wrapper_WaterDrawHook = nullptr;
+		DX8Wrapper_WaterShadedCount = nullptr;
+		DX8Wrapper_WaterArmed = false;
 		s_rendererExt = nullptr;
 		return;
 	}
@@ -2026,6 +2905,8 @@ static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
 	W3DRemaster_ApplyShadows();	// W5/F5 chunk 2
 	W3DRemaster_ApplySoftParticles();	// F6
 	W3DRemaster_ApplySSAO();	// F4 chunk 2
+	W3DRemaster_ApplyNormalMaps();	// F7 chunk 2
+	W3DRemaster_ApplyWater();	// F8
 	if (s_renderScaleOn || s_f3On)
 		DX8Wrapper_WorldSceneDoneHook = W3DRemaster_WorldSceneDone;	// W4 / F3: the scaled or tone-mapped world ends where the view's 3D scene is complete
 #else
@@ -2050,12 +2931,27 @@ static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
 	if (created && (TheGlobalData->m_remasterSSAO != 0 || TheGlobalData->m_remasterSSAOSwitch.compareNoCase("low") == 0
 		|| TheGlobalData->m_remasterSSAOSwitch.compareNoCase("high") == 0 || TheGlobalData->m_remasterSSAOSwitch.compareNoCase("on") == 0))
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterSSAO needs the native renderer's extension (version 17); off");
+	if (created && (TheGlobalData->m_remasterNormalMaps != 0 || TheGlobalData->m_remasterNormalMapsSwitch.compareNoCase("on") == 0))
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterNormalMaps needs the native renderer's extension (version 18); off");
+	if (created && (TheGlobalData->m_remasterWater != 0 || TheGlobalData->m_remasterWaterSwitch.compareNoCase("on") == 0))
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterWater needs the native renderer's extension (version 19); off");
 #endif
 }
 
 void W3DRemaster_InstallDeviceHook()
 {
 	DX8Wrapper_DeviceHook = W3DRemaster_DeviceHook;
+}
+
+void W3DRemaster_WaterSceneBegin(const CameraClass& camera, bool sceneAllows)
+{
+#if RTS_REMASTER_D3D11
+	if (s_waterOn)
+		W3DRemaster_ArmWater(camera, sceneAllows);
+#else
+	(void)camera;
+	(void)sceneAllows;
+#endif
 }
 
 void W3DRemaster_MarkPass(W3DRemasterPass pass, bool begin)
@@ -2067,6 +2963,43 @@ void W3DRemaster_MarkPass(W3DRemasterPass pass, bool begin)
 		// F6: each scene's PARTICLES pass is armed for the soft particles (not behind the menus: the shell map stays classic)
 		if (s_softOn && begin && pass == W3DREMASTER_PASS_PARTICLES && !(TheShell != nullptr && TheShell->isShellActive()))
 			s_rendererExt->SetSoftParticleFrame(TRUE);
+		// F7 chunk 2: each scene's OPAQUE pass is armed for the normal maps (not behind the menus: the shell map stays classic)
+		if (s_nmOn && begin && pass == W3DREMASTER_PASS_OPAQUE && !(TheShell != nullptr && TheShell->isShellActive()))
+			s_rendererExt->SetNormalMapFrame(TRUE);
+		// F7 chunk 3: and each scene's TERRAIN pass, with the terrain's global lights of this frame (read only; the same ones
+		// BaseHeightMapRenderObjClass::doTheLight bakes into the terrain's vertex colours)
+		if (s_nmTerrain && begin && pass == W3DREMASTER_PASS_TERRAIN && !(TheShell != nullptr && TheShell->isShellActive()))
+		{
+			RemasterNormalMapTerrainLights lights = {};
+			lights.size = sizeof(lights);
+			const Int n = std::min<Int>(std::max<Int>(TheGlobalData->m_numGlobalLights, 0), std::min<Int>(MAX_GLOBAL_LIGHTS, 3));
+			lights.count = (UINT)n;
+			for (Int i = 0; i < n; ++i)
+			{
+				const Coord3D& p = TheGlobalData->m_terrainLightPos[i];
+				lights.toLight[i][0] = -p.x;	// doTheLight's lightRay
+				lights.toLight[i][1] = -p.y;
+				lights.toLight[i][2] = -p.z;
+				const RGBColor& d = TheGlobalData->m_terrainDiffuse[i];
+				lights.diffuse[i][0] = std::min(std::max(d.red, 0.0f), 2.0f);
+				lights.diffuse[i][1] = std::min(std::max(d.green, 0.0f), 2.0f);
+				lights.diffuse[i][2] = std::min(std::max(d.blue, 0.0f), 2.0f);
+				if (!(p.x * p.x + p.y * p.y + p.z * p.z > 1e-4f))
+				{
+					// a light without a direction adds nothing (and would be refused)
+					lights.toLight[i][0] = lights.toLight[i][1] = 0.0f;
+					lights.toLight[i][2] = 1.0f;
+					lights.diffuse[i][0] = lights.diffuse[i][1] = lights.diffuse[i][2] = 0.0f;
+				}
+			}
+			lights.texelWorld = MAP_XY_FACTOR / (Real)s_nmTerrainTileExtent;	// chunk 5a: one atlas texel's size in world units
+			if (s_rendererExt->SetNormalMapTerrainLights(&lights))
+				s_rendererExt->SetNormalMapFrame(TRUE);
+		}
+		// F8: each scene's frame is armed for the new water right after TERRAIN's begin (W3DRemaster_WaterSceneBegin, with the
+		// camera); WATER's and WORLD's end disarm it
+		if (s_waterOn && !begin && (pass == W3DREMASTER_PASS_WATER || pass == W3DREMASTER_PASS_WORLD))
+			DX8Wrapper_WaterArmed = false;
 	}
 #else
 	(void)pass;
@@ -2111,10 +3044,26 @@ int W3DRemaster_SetDebugViewByName(const char* name)
 			view = REMASTER_DEBUG_VIEW_SOFT_DEPTH;	// F6
 		else if (stricmp(name, "softfade") == 0)
 			view = REMASTER_DEBUG_VIEW_SOFT_FADE;	// F6
+		else if (stricmp(name, "ao") == 0)
+			view = REMASTER_DEBUG_VIEW_AO;	// F4 chunk 2
+		else if (stricmp(name, "aoraw") == 0)
+			view = REMASTER_DEBUG_VIEW_AO_RAW;	// F4 chunk 2
+		else if (stricmp(name, "normals") == 0)
+			view = REMASTER_DEBUG_VIEW_NORMALS;	// F7 chunk 2
+		else if (stricmp(name, "nmcoverage") == 0)
+			view = REMASTER_DEBUG_VIEW_NM_COVERAGE;	// F7 chunk 2
+		else if (stricmp(name, "nmspecular") == 0)
+			view = REMASTER_DEBUG_VIEW_NM_SPECULAR;	// F7 chunk 5a
+		else if (stricmp(name, "waterdepth") == 0)
+			view = REMASTER_DEBUG_VIEW_WATER_DEPTH;	// F8 chunk 3b
+		else if (stricmp(name, "waterreflect") == 0)
+			view = REMASTER_DEBUG_VIEW_WATER_REFLECT;
+		else if (stricmp(name, "waterfoam") == 0)
+			view = REMASTER_DEBUG_VIEW_WATER_FOAM;
 		else
 			return 0;
 	}
-	const UINT needed = view >= REMASTER_DEBUG_VIEW_SOFT_DEPTH ? 16 : view == REMASTER_DEBUG_VIEW_SHADOW ? 13 : view >= REMASTER_DEBUG_VIEW_BLOOM ? 10 : view == REMASTER_DEBUG_VIEW_HDR ? 3 : 2;
+	const UINT needed = view == REMASTER_DEBUG_VIEW_NM_SPECULAR ? 18 : view >= REMASTER_DEBUG_VIEW_WATER_DEPTH ? 19 : view >= REMASTER_DEBUG_VIEW_NORMALS ? 18 : view >= REMASTER_DEBUG_VIEW_AO ? 17 : view >= REMASTER_DEBUG_VIEW_SOFT_DEPTH ? 16 : view == REMASTER_DEBUG_VIEW_SHADOW ? 13 : view >= REMASTER_DEBUG_VIEW_BLOOM ? 10 : view == REMASTER_DEBUG_VIEW_HDR ? 3 : 2;
 	if (!s_rendererExt || s_rendererExt->Version() < needed)
 		return -1;
 	s_rendererExt->SetDebugView(view);

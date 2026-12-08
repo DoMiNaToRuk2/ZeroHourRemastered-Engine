@@ -771,8 +771,13 @@ private:
 	void TestBloom(IRemasterD3D11Ext* ext);	///< F3 chunk 3: RemasterHdrSettings.bloom (ext.bloom.* lines)
 	void TestShadows(IRemasterD3D11Ext* ext);	///< W5/F5 chunk 2: SetShadowSettings / SetShadowFrame (ext.shadow.* lines)
 	void TestShadowsChunk4(IRemasterD3D11Ext* ext, const RemasterShadowSettings& on);	///< W5/F5 chunk 4: darkness, length, terrain, caster modes
+	void TestWater(IRemasterD3D11Ext* ext);	///< F8: SetWaterSettings / SetWaterFrame / SetWaterDraw (ext.water.settings)
+	/// F8 chunk 3b: ext.water.off / ui / depth / shroud / objects (the game's water pixel shader over a sloped ground)
+	void TestWaterDraws(IRemasterD3D11Ext* ext, const RemasterWaterSettings& on, const RemasterWaterSettings& offSettings, const RemasterWaterFrame& frame);
 	void TestSoftParticles(IRemasterD3D11Ext* ext);	///< F6: SetSoftParticleSettings / SetSoftParticleFrame / SetSoftParticleClass (ext.soft.* lines)
 	void TestAo(IRemasterD3D11Ext* ext);	///< F4 chunk 2: SetAoSettings / SetAoFrame (ext.ao.* lines)
+	void TestNormalMaps(IRemasterD3D11Ext* ext);	///< F7 chunk 2: SetNormalMapSettings / SetNormalMapFrame (ext.normalmap.* lines)
+	void TestNormalMapTerrain(IRemasterD3D11Ext* ext);	///< F7 chunk 3: the terrain's twin (ext.normalmap.terrain)
 
 	IDirect3DDevice8* m_dev;
 	IDirect3D8* m_d3d = nullptr;
@@ -1376,6 +1381,10 @@ void SelfTest::TestExtension()
 		TestSoftParticles(ext);
 	if (ext->Version() >= 17)
 		TestAo(ext);
+	if (ext->Version() >= 18)
+		TestNormalMaps(ext);
+	if (ext->Version() >= 19)
+		TestWater(ext);
 }
 
 // W2: draws one frame's World + Opaque into the back buffer and its automatic depth buffer: quad A at view-space depth zA
@@ -4742,6 +4751,1405 @@ void SelfTest::TestSoftParticles(IRemasterD3D11Ext* ext)
 	ext->SetSoftParticleSettings(&offSettings);
 	if (!ok)
 		m_report.Fail("ext.soft", error);
+}
+
+// F7 chunk 2: one frame of World + Opaque with a lit, textured quad facing the camera (view space: x right, y up, the quad at
+// depth 1000 over x, y in -800..800, u = (x + 800) / 1600 or mirrored, v = (800 - y) / 1600), lit by a directional light from +x
+// and the front (and, with `pointLight`, a point light and a spot light in front of it). Stage 0 modulates the texture with
+// the diffuse colour; with `twoStages` stage 1 modulates by TFACTOR (white). The normal maps are armed in OPAQUE if `arm`.
+struct NmSceneOptions
+{
+	bool arm = true;
+	bool mirrorU = false;
+	bool pointLight = false;
+	bool twoStages = false;
+	BOOL armed = FALSE;	///< out: SetNormalMapFrame's answer
+};
+
+static bool DrawNmScene(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, IDirect3DTexture8* tex, NmSceneOptions& o, std::vector<DWORD>& pixels, UINT& w, UINT& h,
+	std::string& error)
+{
+	bool ok = false;
+	IDirect3DSurface8* bb = nullptr;
+	IDirect3DSurface8* ds = nullptr;
+	IDirect3DSurface8* image = nullptr;
+	do
+	{
+		if (FAILED(dev->GetBackBuffer(0, D3DBACKBUFFER_TYPE_MONO, &bb)) || FAILED(dev->GetDepthStencilSurface(&ds)) || !ds)
+		{
+			error = "no back buffer or automatic depth buffer";
+			break;
+		}
+		D3DSURFACE_DESC bd;
+		bb->GetDesc(&bd);
+		w = bd.Width;
+		h = bd.Height;
+		if (FAILED(dev->CreateImageSurface(bd.Width, bd.Height, bd.Format, &image)))
+		{
+			error = "CreateImageSurface failed";
+			break;
+		}
+		dev->SetRenderTarget(bb, ds);
+		const D3DVIEWPORT8 vp = { 0, 0, bd.Width, bd.Height, 0.0f, 1.0f };
+		dev->SetViewport(&vp);
+		D3DMATRIX identity = {};
+		identity._11 = identity._22 = identity._33 = identity._44 = 1.0f;
+		const float zn = 10.0f, zf = 4000.0f;
+		D3DMATRIX proj = {};
+		proj._11 = 1.0f;
+		proj._22 = 1.0f;
+		proj._33 = zf / (zf - zn);
+		proj._34 = 1.0f;
+		proj._43 = -zn * zf / (zf - zn);
+		dev->SetTransform(D3DTS_WORLD, &identity);
+		dev->SetTransform(D3DTS_VIEW, &identity);
+		dev->SetTransform(D3DTS_PROJECTION, &proj);
+		const DWORD rs[][2] =
+		{
+			{ D3DRS_LIGHTING, TRUE }, { D3DRS_ZENABLE, D3DZB_TRUE }, { D3DRS_ZWRITEENABLE, TRUE }, { D3DRS_ZFUNC, D3DCMP_LESSEQUAL },
+			{ D3DRS_ALPHABLENDENABLE, FALSE }, { D3DRS_ALPHATESTENABLE, FALSE }, { D3DRS_CULLMODE, D3DCULL_NONE }, { D3DRS_FOGENABLE, FALSE },
+			{ D3DRS_STENCILENABLE, FALSE }, { D3DRS_COLORWRITEENABLE, 0xF }, { D3DRS_ZBIAS, 0 }, { D3DRS_CLIPPLANEENABLE, 0 },
+			{ D3DRS_SPECULARENABLE, FALSE }, { D3DRS_POINTSPRITEENABLE, FALSE }, { D3DRS_BLENDOP, D3DBLENDOP_ADD }, { D3DRS_AMBIENT, 0xFF202020 },
+			{ D3DRS_COLORVERTEX, TRUE }, { D3DRS_DIFFUSEMATERIALSOURCE, D3DMCS_COLOR1 }, { D3DRS_AMBIENTMATERIALSOURCE, D3DMCS_MATERIAL },
+			{ D3DRS_NORMALIZENORMALS, TRUE }, { D3DRS_TEXTUREFACTOR, 0xFFFFFFFF }, { D3DRS_WRAP0, 0 },
+		};
+		for (const auto& s : rs)
+			dev->SetRenderState((D3DRENDERSTATETYPE)s[0], s[1]);
+		D3DMATERIAL8 m = {};
+		m.Diffuse.r = m.Diffuse.g = m.Diffuse.b = m.Diffuse.a = 1.0f;
+		m.Ambient.r = m.Ambient.g = m.Ambient.b = m.Ambient.a = 1.0f;
+		dev->SetMaterial(&m);
+		D3DLIGHT8 sun = {};
+		sun.Type = D3DLIGHT_DIRECTIONAL;
+		sun.Diffuse.r = sun.Diffuse.g = sun.Diffuse.b = sun.Diffuse.a = 1.0f;
+		sun.Direction.x = -0.70710678f;	// travels towards -x and +z (into the screen): lights the quad from +x and the front
+		sun.Direction.z = 0.70710678f;
+		dev->SetLight(0, &sun);
+		dev->LightEnable(0, TRUE);
+		D3DLIGHT8 point = {};
+		point.Type = D3DLIGHT_POINT;
+		point.Diffuse.r = point.Diffuse.g = 0.3f;
+		point.Diffuse.b = 0.2f;
+		point.Position.x = -300.0f;
+		point.Position.z = 700.0f;
+		point.Range = 2000.0f;
+		point.Attenuation0 = 1.0f;
+		point.Attenuation1 = 0.0005f;
+		dev->SetLight(1, &point);
+		D3DLIGHT8 spot = point;
+		spot.Type = D3DLIGHT_SPOT;
+		spot.Position.x = 300.0f;
+		spot.Direction.z = 1.0f;
+		spot.Theta = 0.6f;
+		spot.Phi = 1.2f;
+		spot.Falloff = 1.0f;
+		dev->SetLight(2, &spot);
+		dev->LightEnable(1, o.pointLight ? TRUE : FALSE);
+		dev->LightEnable(2, o.pointLight ? TRUE : FALSE);
+		dev->SetTexture(0, tex);
+		dev->SetTexture(1, nullptr);
+		dev->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_MODULATE);
+		dev->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
+		dev->SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_DIFFUSE);
+		dev->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
+		dev->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_DIFFUSE);
+		dev->SetTextureStageState(0, D3DTSS_TEXCOORDINDEX, 0);
+		dev->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
+		dev->SetTextureStageState(0, D3DTSS_MINFILTER, D3DTEXF_POINT);
+		dev->SetTextureStageState(0, D3DTSS_MAGFILTER, D3DTEXF_POINT);
+		dev->SetTextureStageState(0, D3DTSS_MIPFILTER, D3DTEXF_NONE);
+		dev->SetTextureStageState(0, D3DTSS_ADDRESSU, D3DTADDRESS_WRAP);
+		dev->SetTextureStageState(0, D3DTSS_ADDRESSV, D3DTADDRESS_WRAP);
+		dev->SetTextureStageState(1, D3DTSS_COLOROP, o.twoStages ? D3DTOP_MODULATE : D3DTOP_DISABLE);
+		dev->SetTextureStageState(1, D3DTSS_COLORARG1, D3DTA_CURRENT);
+		dev->SetTextureStageState(1, D3DTSS_COLORARG2, D3DTA_TFACTOR);
+		dev->SetTextureStageState(1, D3DTSS_ALPHAOP, o.twoStages ? D3DTOP_SELECTARG1 : D3DTOP_DISABLE);
+		dev->SetTextureStageState(1, D3DTSS_ALPHAARG1, D3DTA_CURRENT);
+		dev->SetPixelShader(0);
+		dev->SetVertexShader(D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_DIFFUSE | D3DFVF_TEX1);
+		dev->Clear(0, nullptr, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, 0xFF000000, 1.0f, 0);
+		struct V { float x, y, z, nx, ny, nz; DWORD c; float u, v; };
+		const float u0 = o.mirrorU ? 1.0f : 0.0f, u1 = o.mirrorU ? 0.0f : 1.0f;
+		const DWORD c = 0xFF909090;
+		const V quad[4] = { { -800.0f, 800.0f, 1000.0f, 0.0f, 0.0f, -1.0f, c, u0, 0.0f }, { 800.0f, 800.0f, 1000.0f, 0.0f, 0.0f, -1.0f, c, u1, 0.0f },
+			{ -800.0f, -800.0f, 1000.0f, 0.0f, 0.0f, -1.0f, c, u0, 1.0f }, { 800.0f, -800.0f, 1000.0f, 0.0f, 0.0f, -1.0f, c, u1, 1.0f } };
+		dev->BeginScene();
+		ext->MarkPass(REMASTER_PASS_WORLD, TRUE);
+		ext->MarkPass(REMASTER_PASS_OPAQUE, TRUE);
+		o.armed = o.arm ? ext->SetNormalMapFrame(TRUE) : FALSE;
+		HRESULT hr = dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, quad, sizeof(V));
+		ext->MarkPass(REMASTER_PASS_OPAQUE, FALSE);
+		ext->MarkPass(REMASTER_PASS_WORLD, FALSE);
+		dev->EndScene();
+		dev->SetTransform(D3DTS_PROJECTION, &identity);
+		dev->SetRenderState(D3DRS_LIGHTING, FALSE);
+		dev->SetRenderState(D3DRS_AMBIENT, 0);
+		dev->SetRenderState(D3DRS_NORMALIZENORMALS, FALSE);
+		for (DWORD l = 0; l < 3; ++l)
+			dev->LightEnable(l, FALSE);
+		dev->SetTexture(0, nullptr);
+		dev->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
+		dev->SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_CURRENT);
+		dev->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE);
+		dev->SetTextureStageState(1, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
+		if (FAILED(hr))
+		{
+			error = "DrawPrimitiveUP failed";
+			break;
+		}
+		if (FAILED(dev->CopyRects(bb, nullptr, 0, image, nullptr)) || !ReadImage(image, bd.Width, bd.Height, pixels))
+		{
+			error = "reading the back buffer failed";
+			break;
+		}
+		ok = true;
+	} while (false);
+	SafeRelease(image);
+	SafeRelease(bb);
+	SafeRelease(ds);
+	return ok;
+}
+
+static size_t NmDiffering(const std::vector<DWORD>& a, const std::vector<DWORD>& b)
+{
+	if (a.size() != b.size())
+		return (size_t)-1;
+	size_t n = 0;
+	for (size_t i = 0; i < a.size(); ++i)
+		n += (a[i] & 0xFFFFFF) != (b[i] & 0xFFFFFF) ? 1 : 0;
+	return n;
+}
+
+void SelfTest::TestNormalMaps(IRemasterD3D11Ext* ext)
+{
+	char buf[1024];
+	RemasterNormalMapSettings on = {};
+	on.size = sizeof(on);
+	on.enabled = 1;
+	on.source = REMASTER_NM_SOURCE_FLAT;
+	on.strength = 1.0f;
+	on.derivedScale = 8.0f;
+	RemasterNormalMapSettings offSettings = on;
+	offSettings.enabled = 0;
+	{
+		int accepted = 0;
+		RemasterNormalMapSettings bad = on;
+		bad.size -= 4;
+		accepted += ext->SetNormalMapSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.enabled = 2;
+		accepted += ext->SetNormalMapSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.source = REMASTER_NM_SOURCE_COUNT;
+		accepted += ext->SetNormalMapSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.strength = 5.0f;
+		accepted += ext->SetNormalMapSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.strength = std::numeric_limits<float>::quiet_NaN();
+		accepted += ext->SetNormalMapSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.derivedScale = 100.0f;
+		accepted += ext->SetNormalMapSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.flipY = 2;
+		accepted += ext->SetNormalMapSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.reserved[0] = 1;
+		accepted += ext->SetNormalMapSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.specular = 1.5f;	// F7 chunk 4
+		accepted += ext->SetNormalMapSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.terrain = 2;	// F7 chunk 3
+		accepted += ext->SetNormalMapSettings(&bad) ? 1 : 0;
+		const BOOL frameOff = ext->SetNormalMapFrame(TRUE);	// off, and outside any pass
+		snprintf(buf, sizeof(buf), "%d of 10 bad settings accepted, a frame while off %s", accepted, frameOff ? "accepted" : "refused");
+		if (accepted || frameOff)
+			m_report.Fail("ext.normalmap.settings", buf);
+		else
+			m_report.Line("ext.normalmap.settings", buf);
+	}
+	// A 64 x 64 texture: white on the left half, vertical stripes of 4 texels (white / grey) on the right half (the derived source)
+	IDirect3DTexture8* tex = nullptr;
+	std::string error;
+	bool ok = SUCCEEDED(m_dev->CreateTexture(64, 64, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &tex)) && tex;
+	if (!ok)
+		error = "CreateTexture failed";
+	D3DLOCKED_RECT lr;
+	if (ok && SUCCEEDED(tex->LockRect(0, &lr, nullptr, 0)))
+	{
+		for (int y = 0; y < 64; ++y)
+		{
+			DWORD* row = (DWORD*)((BYTE*)lr.pBits + y * lr.Pitch);
+			for (int x = 0; x < 64; ++x)
+				row[x] = (x < 32 || ((x / 4) & 1) == 0) ? 0xFFFFFFFF : 0xFF808080;
+		}
+		tex->UnlockRect(0);
+	}
+	else if (ok)
+	{
+		ok = false;
+		error = "LockRect failed";
+	}
+	UINT w = 0, h = 0;
+	// Classic pictures (the settings off): one stage with the sun, two stages with the sun, point and spot lights; and mirrored
+	std::vector<DWORD> classic1, classic2, classicMirror;
+	NmSceneOptions c1, c2, cm;
+	c2.pointLight = true;
+	c2.twoStages = true;
+	cm.mirrorU = true;
+	if (ok)
+		ok = ext->SetNormalMapSettings(&offSettings) ? true : (error = "SetNormalMapSettings refused off", false);
+	if (ok)
+		ok = DrawNmScene(m_dev, ext, tex, c1, classic1, w, h, error) && DrawNmScene(m_dev, ext, tex, c2, classic2, w, h, error)
+			&& DrawNmScene(m_dev, ext, tex, cm, classicMirror, w, h, error);
+	if (ok && (c1.armed || c2.armed || cm.armed))
+	{
+		ok = false;
+		error = "a frame was armed with the settings off";
+	}
+	// ext.normalmap.unarmed: on (bumps), the pass not armed: the classic picture
+	if (ok)
+	{
+		RemasterNormalMapSettings bumps = on;
+		bumps.source = REMASTER_NM_SOURCE_BUMPS;
+		std::vector<DWORD> img;
+		NmSceneOptions o;
+		o.arm = false;
+		ok = ext->SetNormalMapSettings(&bumps) && DrawNmScene(m_dev, ext, tex, o, img, w, h, error);
+		const size_t diff = ok ? NmDiffering(img, classic1) : 0;
+		snprintf(buf, sizeof(buf), "%s (on, bumps, pass not armed: %zu px differ from the classic picture)", ok && diff == 0 ? "pass" : "FAIL", diff);
+		if (ok && diff == 0)
+			m_report.Line("ext.normalmap.unarmed", buf);
+		else
+			m_report.Fail("ext.normalmap.unarmed", buf);
+	}
+	// ext.normalmap.flat: the flat source (nothing linked: the draws keep the classic shaders) and the twins with a flat normal
+	// (bumps at strength 0: the slope is exactly 0) both give 0 px against the classic picture (one stage, the sun; two stages, the
+	// sun, a point and a spot light)
+	if (ok)
+	{
+		std::vector<DWORD> img1, img2, img3, img4;
+		NmSceneOptions o1, o2, o3, o4;
+		o2.pointLight = true;
+		o2.twoStages = true;
+		o4.pointLight = true;
+		o4.twoStages = true;
+		RemasterNormalMapSettings zero = on;
+		zero.source = REMASTER_NM_SOURCE_BUMPS;
+		zero.strength = 0.0f;
+		ok = ext->SetNormalMapSettings(&on) && DrawNmScene(m_dev, ext, tex, o1, img1, w, h, error) && DrawNmScene(m_dev, ext, tex, o2, img2, w, h, error)
+			&& ext->SetNormalMapSettings(&zero) && DrawNmScene(m_dev, ext, tex, o3, img3, w, h, error) && DrawNmScene(m_dev, ext, tex, o4, img4, w, h, error);
+		const size_t d1 = ok ? NmDiffering(img1, classic1) : 0, d2 = ok ? NmDiffering(img2, classic2) : 0;
+		const size_t d3 = ok ? NmDiffering(img3, classic1) : 0, d4 = ok ? NmDiffering(img4, classic2) : 0;
+		const bool pass = ok && o1.armed && o2.armed && o3.armed && o4.armed && d1 == 0 && d2 == 0 && d3 == 0 && d4 == 0;
+		snprintf(buf, sizeof(buf), "%s (flat source, armed %d %d: %zu px and %zu px (two stages, point and spot lights) differ from the classic pictures; "
+			"twins with a flat normal (bumps, strength 0): %zu px and %zu px)", pass ? "pass" : "FAIL", (int)o1.armed, (int)o2.armed, d1, d2, d3, d4);
+		if (pass)
+			m_report.Line("ext.normalmap.flat", buf);
+		else
+			m_report.Fail("ext.normalmap.flat", buf);
+	}
+	// ext.normalmap.orient: bumps (8 x 8 domes per texture), the sun from +x: the right side of each dome is brighter than the
+	// classic picture, the left side darker; the same with the texture coordinates mirrored (the frame's handedness)
+	if (ok)
+	{
+		RemasterNormalMapSettings bumps = on;
+		bumps.source = REMASTER_NM_SOURCE_BUMPS;
+		ok = ext->SetNormalMapSettings(&bumps) ? true : (error = "SetNormalMapSettings refused bumps", false);
+		bool pass = ok;
+		std::string detail;
+		for (int k = 0; ok && k < 2; ++k)
+		{
+			NmSceneOptions o;
+			o.mirrorU = k == 1;
+			std::vector<DWORD> img;
+			ok = DrawNmScene(m_dev, ext, tex, o, img, w, h, error);
+			if (!ok)
+				break;
+			const std::vector<DWORD>& ref = k == 0 ? classic1 : classicMirror;
+			// Dome 2 (counted from the left, on the white half) of row 4: centre x = -800 + 1600 * 2.5 / 8 = -300, y = 800 - 1600 * 4.5 / 8 = -100
+			// (view depth 1000, so ndc = world / 1000); the probes 0.25 of a dome (50 units) left and right of the centre
+			const int py = (int)((1.0 - (-0.1)) * 0.5 * h);
+			const int pl = (int)((-0.35 + 1.0) * 0.5 * w), pr = (int)((-0.25 + 1.0) * 0.5 * w);
+			const int gl = (int)(img[(size_t)py * w + pl] >> 8 & 0xFF), gr = (int)(img[(size_t)py * w + pr] >> 8 & 0xFF);
+			const int cl = (int)(ref[(size_t)py * w + pl] >> 8 & 0xFF), cr = (int)(ref[(size_t)py * w + pr] >> 8 & 0xFF);
+			const bool good = o.armed && gr > cr + 4 && gl < cl - 4;
+			pass = pass && good;
+			char part[160];
+			snprintf(part, sizeof(part), "%s%s: left %d (classic %d), right %d (classic %d)", k ? "; " : "", k ? "mirrored" : "plain", gl, cl, gr, cr);
+			detail += part;
+		}
+		pass = pass && ok;
+		snprintf(buf, sizeof(buf), "%s (bumps, sun from +x, green: %s)", pass ? "pass" : "FAIL", detail.c_str());
+		if (pass)
+			m_report.Line("ext.normalmap.orient", buf);
+		else
+			m_report.Fail("ext.normalmap.orient", buf);
+	}
+	// ext.normalmap.derived: the luminance as a height: the plain white half is unchanged, the striped half gains relief
+	if (ok)
+	{
+		RemasterNormalMapSettings derived = on;
+		derived.source = REMASTER_NM_SOURCE_DERIVED;
+		std::vector<DWORD> img;
+		NmSceneOptions o;
+		ok = ext->SetNormalMapSettings(&derived) && DrawNmScene(m_dev, ext, tex, o, img, w, h, error);
+		size_t left = 0, right = 0;
+		for (UINT y = h / 8; ok && y < h * 7 / 8; ++y)
+			for (UINT x = w / 8; x < w * 7 / 8; ++x)
+			{
+				const size_t i = (size_t)y * w + x;
+				if ((img[i] & 0xFFFFFF) == (classic1[i] & 0xFFFFFF))
+					continue;
+				// the quad's x = 0 (u = 0.5) is the screen's centre; one texel's slack around it
+				if (x + w / 64 < w / 2)
+					++left;
+				else if (x > w / 2 + w / 64)
+					++right;
+			}
+		const bool pass = ok && o.armed && left == 0 && right > 0;
+		snprintf(buf, sizeof(buf), "%s (derived: %zu px differ on the plain half, %zu px on the striped half)", pass ? "pass" : "FAIL", left, right);
+		if (pass)
+			m_report.Line("ext.normalmap.derived", buf);
+		else
+			m_report.Fail("ext.normalmap.derived", buf);
+	}
+	// ext.normalmap.companion: a linked flat normal map (128, 128) gives the classic picture; one tilted towards +u (red 224) lit
+	// from +x is brighter at the quad's centre; unlinked, the source (flat) again: classic
+	if (ok)
+	{
+		IDirect3DTexture8* flatMap = nullptr;
+		IDirect3DTexture8* tiltMap = nullptr;
+		ok = SUCCEEDED(m_dev->CreateTexture(4, 4, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &flatMap)) && SUCCEEDED(m_dev->CreateTexture(4, 4, 1, 0, D3DFMT_A8R8G8B8,
+			D3DPOOL_MANAGED, &tiltMap)) && flatMap && tiltMap;
+		for (int k = 0; ok && k < 2; ++k)
+		{
+			IDirect3DTexture8* t = k ? tiltMap : flatMap;
+			D3DLOCKED_RECT r;
+			ok = SUCCEEDED(t->LockRect(0, &r, nullptr, 0));
+			if (!ok)
+				break;
+			for (int y = 0; y < 4; ++y)
+				for (int x = 0; x < 4; ++x)
+					((DWORD*)((BYTE*)r.pBits + y * r.Pitch))[x] = k ? 0xFFE080FF : 0xFF8080FF;
+			t->UnlockRect(0);
+		}
+		if (!ok)
+			error = "creating the test normal maps failed";
+		RemasterNormalMapSettings linked = on;
+		linked.companions = 1;
+		std::vector<DWORD> imgFlat, imgTilt, imgUnlinked;
+		NmSceneOptions a, b, c;
+		bool badRefused = false;
+		if (ok)
+		{
+			badRefused = !ext->SetCompanionTextures(tex, tex) && !ext->SetCompanionTextures(nullptr, flatMap);
+			ok = ext->SetNormalMapSettings(&linked) && ext->SetCompanionTextures(tex, flatMap) && DrawNmScene(m_dev, ext, tex, a, imgFlat, w, h, error)
+				&& ext->SetCompanionTextures(tex, tiltMap) && DrawNmScene(m_dev, ext, tex, b, imgTilt, w, h, error)
+				&& ext->SetCompanionTextures(tex, nullptr) && DrawNmScene(m_dev, ext, tex, c, imgUnlinked, w, h, error);
+			if (!ok && error.empty())
+				error = "SetNormalMapSettings or SetCompanionTextures refused";
+		}
+		const size_t dFlat = ok ? NmDiffering(imgFlat, classic1) : 0, dUnlinked = ok ? NmDiffering(imgUnlinked, classic1) : 0;
+		const size_t centre = (size_t)(h / 2) * w + w / 2 - w / 8;	// x = -0.25 (white half), y = 0
+		const int gTilt = ok ? (int)(imgTilt[centre] >> 8 & 0xFF) : 0, gClassic = ok ? (int)(classic1[centre] >> 8 & 0xFF) : 0;
+		const bool pass = ok && badRefused && a.armed && b.armed && dFlat == 0 && dUnlinked == 0 && gTilt > gClassic + 4;
+		snprintf(buf, sizeof(buf), "%s (flat map %zu px differ; tilted map green %d against classic %d; unlinked %zu px differ; self-link and null diffuse %s)",
+			pass ? "pass" : "FAIL", dFlat, gTilt, gClassic, dUnlinked, badRefused ? "refused" : "ACCEPTED");
+		if (pass)
+			m_report.Line("ext.normalmap.companion", buf);
+		else
+			m_report.Fail("ext.normalmap.companion", buf);
+		SafeRelease(flatMap);
+		SafeRelease(tiltMap);
+	}
+	// F7 chunk 4 (ext.normalmap.specular): a linked roughness map (roughness 0.6, metallic 1) and specular 1: the white half's
+	// centre gains the sun's highlight; specular 0, or no roughness map: 0 px against the classic picture
+	if (ok)
+	{
+		IDirect3DTexture8* rough = nullptr;
+		bool okS = SUCCEEDED(m_dev->CreateTexture(4, 4, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &rough)) && rough;
+		D3DLOCKED_RECT r;
+		if (okS && SUCCEEDED(rough->LockRect(0, &r, nullptr, 0)))
+		{
+			for (int y = 0; y < 4; ++y)
+				for (int x = 0; x < 4; ++x)
+					((DWORD*)((BYTE*)r.pBits + y * r.Pitch))[x] = 0xFF99FF00;
+			rough->UnlockRect(0);
+		}
+		else
+			okS = false;
+		RemasterNormalMapSettings spec = on;
+		spec.companions = 1;
+		spec.specular = 1.0f;
+		RemasterNormalMapSettings spec0 = spec;
+		spec0.specular = 0.0f;
+		std::vector<DWORD> imgSpec, imgSpec0, imgNoMap;
+		NmSceneOptions a, b, c;
+		const bool badRefused = okS && !ext->SetCompanionRoughness(tex, tex) && !ext->SetCompanionRoughness(nullptr, rough);
+		okS = okS && ext->SetNormalMapSettings(&spec) && ext->SetCompanionRoughness(tex, rough) && DrawNmScene(m_dev, ext, tex, a, imgSpec, w, h, error)
+			&& ext->SetNormalMapSettings(&spec0) && DrawNmScene(m_dev, ext, tex, b, imgSpec0, w, h, error)
+			&& ext->SetNormalMapSettings(&spec) && ext->SetCompanionRoughness(tex, nullptr) && DrawNmScene(m_dev, ext, tex, c, imgNoMap, w, h, error);
+		ext->SetCompanionRoughness(tex, nullptr);
+		const size_t centre = (size_t)(h / 2) * w + w / 2 - w / 8;	// x = -0.25 (white half), y = 0
+		const size_t d0 = okS ? NmDiffering(imgSpec0, classic1) : 0, dN = okS ? NmDiffering(imgNoMap, classic1) : 0;
+		const int gs = okS ? (int)(imgSpec[centre] >> 8 & 0xFF) : 0, gc = okS ? (int)(classic1[centre] >> 8 & 0xFF) : 0;
+		const bool pass = okS && badRefused && a.armed && d0 == 0 && dN == 0 && gs > gc + 4;
+		snprintf(buf, sizeof(buf), "%s (roughness 0.6, metallic 1, specular 1: green %d against classic %d; specular 0 %zu px, no roughness map %zu px differ; "
+			"self-link and null diffuse %s)", pass ? "pass" : "FAIL", gs, gc, d0, dN, badRefused ? "refused" : "ACCEPTED");
+		if (pass)
+			m_report.Line("ext.normalmap.specular", buf);
+		else
+			m_report.Fail("ext.normalmap.specular", okS ? buf : (error.empty() ? "creating or linking the roughness map failed" : error.c_str()));
+		SafeRelease(rough);
+	}
+	ext->SetNormalMapSettings(&offSettings);
+	SafeRelease(tex);
+	if (!ok)
+		m_report.Fail("ext.normalmap", error);
+	TestNormalMapTerrain(ext);
+}
+
+// F7 chunk 3: one frame of World + Terrain with a quad drawn like the base terrain (the game's terrain.pso, untransformed
+// vertices with a colour and two coordinate sets, lighting off), facing the camera at depth 1000 over x, y in -800..800, the
+// same texture on both stages, v0 = (0.5, 0.5, 0.5) with alpha 0 (the first tile only). The pass is armed if `arm`.
+// F7 chunk 3b: with ps 0 the quad is drawn through the fixed-function stages instead (stage 0 = texture x diffuse, alpha from
+// the texture, blended by its alpha) in the terrain class `cls` (1: terrain detail, like the roads and the 3-way blend tiles).
+static bool DrawNmTerrainScene(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, IDirect3DTexture8* tex, DWORD ps, bool arm, BOOL& armed,
+	std::vector<DWORD>& pixels, UINT& w, UINT& h, std::string& error, UINT cls = 0)
+{
+	bool ok = false;
+	IDirect3DSurface8* bb = nullptr;
+	IDirect3DSurface8* ds = nullptr;
+	IDirect3DSurface8* image = nullptr;
+	armed = FALSE;
+	do
+	{
+		if (FAILED(dev->GetBackBuffer(0, D3DBACKBUFFER_TYPE_MONO, &bb)) || FAILED(dev->GetDepthStencilSurface(&ds)) || !ds)
+		{
+			error = "no back buffer or automatic depth buffer";
+			break;
+		}
+		D3DSURFACE_DESC bd;
+		bb->GetDesc(&bd);
+		w = bd.Width;
+		h = bd.Height;
+		if (FAILED(dev->CreateImageSurface(bd.Width, bd.Height, bd.Format, &image)))
+		{
+			error = "CreateImageSurface failed";
+			break;
+		}
+		dev->SetRenderTarget(bb, ds);
+		const D3DVIEWPORT8 vp = { 0, 0, bd.Width, bd.Height, 0.0f, 1.0f };
+		dev->SetViewport(&vp);
+		D3DMATRIX identity = {};
+		identity._11 = identity._22 = identity._33 = identity._44 = 1.0f;
+		const float zn = 10.0f, zf = 4000.0f;
+		D3DMATRIX proj = {};
+		proj._11 = 1.0f;
+		proj._22 = 1.0f;
+		proj._33 = zf / (zf - zn);
+		proj._34 = 1.0f;
+		proj._43 = -zn * zf / (zf - zn);
+		dev->SetTransform(D3DTS_WORLD, &identity);
+		dev->SetTransform(D3DTS_VIEW, &identity);
+		dev->SetTransform(D3DTS_PROJECTION, &proj);
+		const DWORD rs[][2] =
+		{
+			{ D3DRS_LIGHTING, FALSE }, { D3DRS_ZENABLE, D3DZB_TRUE }, { D3DRS_ZWRITEENABLE, TRUE }, { D3DRS_ZFUNC, D3DCMP_LESSEQUAL },
+			{ D3DRS_ALPHABLENDENABLE, FALSE }, { D3DRS_ALPHATESTENABLE, FALSE }, { D3DRS_CULLMODE, D3DCULL_NONE }, { D3DRS_FOGENABLE, FALSE },
+			{ D3DRS_STENCILENABLE, FALSE }, { D3DRS_COLORWRITEENABLE, 0xF }, { D3DRS_ZBIAS, 0 }, { D3DRS_CLIPPLANEENABLE, 0 },
+			{ D3DRS_SPECULARENABLE, FALSE }, { D3DRS_POINTSPRITEENABLE, FALSE }, { D3DRS_WRAP0, 0 }, { D3DRS_WRAP1, 0 },
+		};
+		for (const auto& s : rs)
+			dev->SetRenderState((D3DRENDERSTATETYPE)s[0], s[1]);
+		for (DWORD st = 0; st < 2; ++st)
+		{
+			dev->SetTexture(st, tex);
+			dev->SetTextureStageState(st, D3DTSS_TEXCOORDINDEX, st);
+			dev->SetTextureStageState(st, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
+			dev->SetTextureStageState(st, D3DTSS_MINFILTER, D3DTEXF_POINT);
+			dev->SetTextureStageState(st, D3DTSS_MAGFILTER, D3DTEXF_POINT);
+			dev->SetTextureStageState(st, D3DTSS_MIPFILTER, D3DTEXF_NONE);
+			dev->SetTextureStageState(st, D3DTSS_ADDRESSU, D3DTADDRESS_CLAMP);
+			dev->SetTextureStageState(st, D3DTSS_ADDRESSV, D3DTADDRESS_CLAMP);
+		}
+		dev->SetVertexShader(D3DFVF_XYZ | D3DFVF_DIFFUSE | D3DFVF_TEX2);
+		dev->SetPixelShader(ps);
+		if (!ps)
+		{
+			dev->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_MODULATE);
+			dev->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
+			dev->SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_DIFFUSE);
+			dev->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
+			dev->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
+			dev->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE);
+			dev->SetTextureStageState(1, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
+			dev->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+			dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
+			dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+		}
+		dev->Clear(0, nullptr, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, 0xFF000000, 1.0f, 0);
+		struct V { float x, y, z; DWORD c; float u0, v0, u1, v1; };
+		const DWORD c = 0x00808080;
+		const V quad[4] = { { -800.0f, 800.0f, 1000.0f, c, 0.0f, 0.0f, 0.0f, 0.0f }, { 800.0f, 800.0f, 1000.0f, c, 1.0f, 0.0f, 1.0f, 0.0f },
+			{ -800.0f, -800.0f, 1000.0f, c, 0.0f, 1.0f, 0.0f, 1.0f }, { 800.0f, -800.0f, 1000.0f, c, 1.0f, 1.0f, 1.0f, 1.0f } };
+		dev->BeginScene();
+		ext->MarkPass(REMASTER_PASS_WORLD, TRUE);
+		ext->MarkPass(REMASTER_PASS_TERRAIN, TRUE);
+		armed = arm ? ext->SetNormalMapFrame(TRUE) : FALSE;
+		ext->SetNormalMapTerrainClass(cls);
+		HRESULT hr = dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, quad, sizeof(V));
+		ext->SetNormalMapTerrainClass(0);
+		ext->MarkPass(REMASTER_PASS_TERRAIN, FALSE);
+		ext->MarkPass(REMASTER_PASS_WORLD, FALSE);
+		dev->EndScene();
+		dev->SetPixelShader(0);
+		dev->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+		dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_ONE);
+		dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ZERO);
+		dev->SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_CURRENT);
+		dev->SetTransform(D3DTS_PROJECTION, &identity);
+		dev->SetTexture(0, nullptr);
+		dev->SetTexture(1, nullptr);
+		dev->SetTextureStageState(1, D3DTSS_TEXCOORDINDEX, 1);
+		if (FAILED(hr))
+		{
+			error = "DrawPrimitiveUP failed";
+			break;
+		}
+		if (FAILED(dev->CopyRects(bb, nullptr, 0, image, nullptr)) || !ReadImage(image, bd.Width, bd.Height, pixels))
+		{
+			error = "reading the back buffer failed";
+			break;
+		}
+		ok = true;
+	} while (false);
+	SafeRelease(image);
+	SafeRelease(bb);
+	SafeRelease(ds);
+	return ok;
+}
+
+// F7 chunk 3 (ext.normalmap.terrain): the base terrain's twin. A texture whose luminance rises with u (a ramp: the height rises
+// towards +x), the terrain light from +x and the front. Off, terrain 0 and the flat source: 0 px against the classic port; derived:
+// the ramp's normal leans towards -x, away from the light, so the centre is darker; the light from -x: brighter.
+void SelfTest::TestNormalMapTerrain(IRemasterD3D11Ext* ext)
+{
+	char buf[768];
+	const std::vector<DWORD>* tokens = SelfTestShaderFile("terrain.pso");
+	if (!tokens || tokens->empty())
+	{
+		m_report.Line("ext.normalmap.terrain", "skipped (terrain.pso was not handed over by the game)");
+		return;
+	}
+	std::string error;
+	DWORD ps = 0;
+	IDirect3DTexture8* tex = nullptr;
+	bool ok = SUCCEEDED(m_dev->CreatePixelShader(tokens->data(), &ps)) && ps != 0;
+	if (!ok)
+		error = "CreatePixelShader(terrain.pso) failed";
+	if (ok)
+		ok = SUCCEEDED(m_dev->CreateTexture(64, 64, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &tex)) && tex ? true : (error = "CreateTexture failed", false);
+	D3DLOCKED_RECT lr;
+	if (ok && SUCCEEDED(tex->LockRect(0, &lr, nullptr, 0)))
+	{
+		for (int y = 0; y < 64; ++y)
+		{
+			DWORD* row = (DWORD*)((BYTE*)lr.pBits + y * lr.Pitch);
+			for (int x = 0; x < 64; ++x)
+			{
+				const DWORD g = (DWORD)(x * 4);
+				row[x] = 0xFF000000 | (g << 16) | (g << 8) | g;
+			}
+		}
+		tex->UnlockRect(0);
+	}
+	else if (ok)
+	{
+		ok = false;
+		error = "LockRect failed";
+	}
+	RemasterNormalMapSettings on = {};
+	on.size = sizeof(on);
+	on.enabled = 1;
+	on.source = REMASTER_NM_SOURCE_FLAT;
+	on.strength = 1.0f;
+	on.derivedScale = 8.0f;
+	on.terrain = 1;
+	RemasterNormalMapSettings offSettings = on;
+	offSettings.enabled = 0;
+	RemasterNormalMapTerrainLights lights = {};
+	lights.size = sizeof(lights);
+	lights.count = 1;
+	lights.toLight[0][0] = 0.70710678f;	// towards +x and the camera (view = world here)
+	lights.toLight[0][2] = -0.70710678f;
+	lights.diffuse[0][0] = lights.diffuse[0][1] = lights.diffuse[0][2] = 1.0f;
+	lights.texelWorld = 100.0f;	// one luminance step of 4/255 over a 25-unit texel: a slope of 0.5 at derived scale 8
+	int badAccepted = 0;
+	{
+		RemasterNormalMapTerrainLights bad = lights;
+		bad.count = 4;
+		badAccepted += ext->SetNormalMapTerrainLights(&bad) ? 1 : 0;
+		bad = lights;
+		bad.texelWorld = 0.0f;
+		badAccepted += ext->SetNormalMapTerrainLights(&bad) ? 1 : 0;
+		bad = lights;
+		bad.toLight[0][0] = bad.toLight[0][2] = 0.0f;
+		badAccepted += ext->SetNormalMapTerrainLights(&bad) ? 1 : 0;
+		bad = lights;
+		bad.size = 0;
+		badAccepted += ext->SetNormalMapTerrainLights(&bad) ? 1 : 0;
+	}
+	UINT w = 0, h = 0;
+	std::vector<DWORD> classic, imgOff, imgNoTerrain, imgFlat, imgDerived, imgOpposite;
+	BOOL aClassic = FALSE, aOff = FALSE, aNoTerrain = FALSE, aFlat = FALSE, aDerived = FALSE, aOpposite = FALSE;
+	if (ok)
+		ok = ext->SetNormalMapSettings(&offSettings) && DrawNmTerrainScene(m_dev, ext, tex, ps, false, aClassic, classic, w, h, error)
+			&& ext->SetNormalMapTerrainLights(&lights) && DrawNmTerrainScene(m_dev, ext, tex, ps, true, aOff, imgOff, w, h, error);
+	if (ok)
+	{
+		RemasterNormalMapSettings noTerrain = on;
+		noTerrain.terrain = 0;
+		noTerrain.source = REMASTER_NM_SOURCE_DERIVED;
+		ok = ext->SetNormalMapSettings(&noTerrain) && DrawNmTerrainScene(m_dev, ext, tex, ps, true, aNoTerrain, imgNoTerrain, w, h, error)
+			&& ext->SetNormalMapSettings(&on) && DrawNmTerrainScene(m_dev, ext, tex, ps, true, aFlat, imgFlat, w, h, error);
+	}
+	if (ok)
+	{
+		RemasterNormalMapSettings derived = on;
+		derived.source = REMASTER_NM_SOURCE_DERIVED;
+		RemasterNormalMapTerrainLights opposite = lights;
+		opposite.toLight[0][0] = -opposite.toLight[0][0];
+		ok = ext->SetNormalMapSettings(&derived) && DrawNmTerrainScene(m_dev, ext, tex, ps, true, aDerived, imgDerived, w, h, error)
+			&& ext->SetNormalMapTerrainLights(&opposite) && DrawNmTerrainScene(m_dev, ext, tex, ps, true, aOpposite, imgOpposite, w, h, error);
+		if (!ok && error.empty())
+			error = "SetNormalMapSettings or SetNormalMapTerrainLights refused";
+	}
+	const size_t dOff = ok ? NmDiffering(imgOff, classic) : 0, dNoTerrain = ok ? NmDiffering(imgNoTerrain, classic) : 0, dFlat = ok ? NmDiffering(imgFlat, classic) : 0;
+	const size_t centre = (size_t)(h / 2) * w + w / 2 + w / 16;
+	const int gClassic = ok ? (int)(classic[centre] >> 8 & 0xFF) : 0, gDerived = ok ? (int)(imgDerived[centre] >> 8 & 0xFF) : 0;
+	const int gOpposite = ok ? (int)(imgOpposite[centre] >> 8 & 0xFF) : 0;
+	const bool pass = ok && badAccepted == 0 && !aClassic && !aOff && !aNoTerrain && aFlat && aDerived && aOpposite && dOff == 0 && dNoTerrain == 0
+		&& dFlat == 0 && gDerived < gClassic - 4 && gOpposite > gClassic + 4;
+	snprintf(buf, sizeof(buf), "%s (off %zu px, terrain 0 %zu px (armed %d), flat %zu px (armed %d) differ from the terrain port; derived ramp lit from +x: "
+		"green %d, from -x: %d, classic %d; %d of 4 bad light sets accepted)", pass ? "pass" : "FAIL", dOff, dNoTerrain, (int)aNoTerrain, dFlat, (int)aFlat,
+		gDerived, gOpposite, gClassic, badAccepted);
+	if (ok && pass)
+		m_report.Line("ext.normalmap.terrain", buf);
+	else
+		m_report.Fail("ext.normalmap.terrain", ok ? buf : error.c_str());
+	// F7 chunk 3b (ext.normalmap.terraindetail): the same quad through the fixed-function stages, blended by its alpha. Class 0
+	// (not terrain detail) and the flat source: 0 px against the classic draw; class 1 derived lit from +x: darker; an unknown
+	// class refused.
+	if (ok)
+	{
+		std::vector<DWORD> ffClassic, ffClass0, ffFlat, ffDerived;
+		BOOL a0 = FALSE, a1 = FALSE, a2 = FALSE, a3 = FALSE;
+		RemasterNormalMapSettings derived = on;
+		derived.source = REMASTER_NM_SOURCE_DERIVED;
+		const bool badClass = ext->SetNormalMapTerrainClass(2) != FALSE;
+		bool okFF = ext->SetNormalMapSettings(&offSettings) && ext->SetNormalMapTerrainLights(&lights)
+			&& DrawNmTerrainScene(m_dev, ext, tex, 0, false, a0, ffClassic, w, h, error, 1)
+			&& ext->SetNormalMapSettings(&derived) && DrawNmTerrainScene(m_dev, ext, tex, 0, true, a1, ffClass0, w, h, error, 0)
+			&& DrawNmTerrainScene(m_dev, ext, tex, 0, true, a3, ffDerived, w, h, error, 1)
+			&& ext->SetNormalMapSettings(&on) && DrawNmTerrainScene(m_dev, ext, tex, 0, true, a2, ffFlat, w, h, error, 1);
+		const size_t d0 = okFF ? NmDiffering(ffClass0, ffClassic) : 0, dF = okFF ? NmDiffering(ffFlat, ffClassic) : 0;
+		const int gc = okFF ? (int)(ffClassic[centre] >> 8 & 0xFF) : 0, gd = okFF ? (int)(ffDerived[centre] >> 8 & 0xFF) : 0;
+		const bool passFF = okFF && !badClass && a1 && a2 && a3 && d0 == 0 && dF == 0 && gd < gc - 4;
+		snprintf(buf, sizeof(buf), "%s (fixed-function, blended: class 0 %zu px, flat %zu px differ from the classic draw; derived ramp lit from +x: green %d, "
+			"classic %d; class 2 %s)", passFF ? "pass" : "FAIL", d0, dF, gd, gc, badClass ? "ACCEPTED" : "refused");
+		if (passFF)
+			m_report.Line("ext.normalmap.terraindetail", buf);
+		else
+			m_report.Fail("ext.normalmap.terraindetail", okFF ? buf : error.c_str());
+	}
+	// F7 chunk 3c (ext.normalmap.terrainatlas): a normal map linked to the terrain's atlas (the game's normal atlas): flat (128, 128)
+	// gives the port's picture whatever the source; tilted towards +u (red 224) and lit from +x: brighter at the centre
+	if (ok)
+	{
+		IDirect3DTexture8* flatMap = nullptr;
+		IDirect3DTexture8* tiltMap = nullptr;
+		bool okA = SUCCEEDED(m_dev->CreateTexture(4, 4, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &flatMap)) && SUCCEEDED(m_dev->CreateTexture(4, 4, 1, 0,
+			D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &tiltMap)) && flatMap && tiltMap;
+		for (int k = 0; okA && k < 2; ++k)
+		{
+			IDirect3DTexture8* t = k ? tiltMap : flatMap;
+			D3DLOCKED_RECT r;
+			okA = SUCCEEDED(t->LockRect(0, &r, nullptr, 0));
+			if (!okA)
+				break;
+			for (int y = 0; y < 4; ++y)
+				for (int x = 0; x < 4; ++x)
+					((DWORD*)((BYTE*)r.pBits + y * r.Pitch))[x] = k ? 0xFFE080FF : 0xFF8080FF;
+			t->UnlockRect(0);
+		}
+		RemasterNormalMapSettings linked = on;
+		linked.source = REMASTER_NM_SOURCE_DERIVED;
+		linked.companions = 1;
+		std::vector<DWORD> imgFlat, imgTilt;
+		BOOL af = FALSE, at = FALSE;
+		okA = okA && ext->SetNormalMapSettings(&linked) && ext->SetNormalMapTerrainLights(&lights) && ext->SetCompanionTextures(tex, flatMap)
+			&& DrawNmTerrainScene(m_dev, ext, tex, ps, true, af, imgFlat, w, h, error) && ext->SetCompanionTextures(tex, tiltMap)
+			&& DrawNmTerrainScene(m_dev, ext, tex, ps, true, at, imgTilt, w, h, error);
+		ext->SetCompanionTextures(tex, nullptr);
+		const size_t dA = okA ? NmDiffering(imgFlat, classic) : 0;
+		const int gt = okA ? (int)(imgTilt[centre] >> 8 & 0xFF) : 0;
+		const bool passA = okA && af && at && dA == 0 && gt > gClassic + 4;
+		snprintf(buf, sizeof(buf), "%s (linked flat atlas %zu px differ from the terrain port; tilted towards +u lit from +x: green %d, classic %d)",
+			passA ? "pass" : "FAIL", dA, gt, gClassic);
+		if (passA)
+			m_report.Line("ext.normalmap.terrainatlas", buf);
+		else
+			m_report.Fail("ext.normalmap.terrainatlas", okA ? buf : (error.empty() ? "creating or linking the test maps failed" : error.c_str()));
+		SafeRelease(flatMap);
+		SafeRelease(tiltMap);
+	}
+	ext->SetNormalMapSettings(&offSettings);
+	SafeRelease(tex);
+	if (ps)
+		m_dev->DeletePixelShader(ps);
+}
+
+// F8 (chunk 2): bad water settings and frames are refused and change nothing; the settings end off.
+void SelfTest::TestWater(IRemasterD3D11Ext* ext)
+{
+	char buf[512];
+	RemasterWaterSettings on = {};
+	on.size = sizeof(on);
+	on.enabled = 1;
+	on.reflectionStrength = 1.0f;
+	on.clarity = 1.0f;
+	on.waves = 1.0f;
+	on.parts = REMASTER_WATER_PART_ALL;
+	on.foam = 1.0f;
+	on.reflection = REMASTER_WATER_REFLECTION_SCREEN;
+	on.quality = 1;
+	RemasterWaterSettings offSettings = on;
+	offSettings.enabled = 0;
+	int accepted = 0;
+	RemasterWaterSettings bad = on;
+	bad.size -= 4;
+	accepted += ext->SetWaterSettings(&bad) ? 1 : 0;
+	bad = on;
+	bad.enabled = 2;
+	accepted += ext->SetWaterSettings(&bad) ? 1 : 0;
+	bad = on;
+	bad.clarity = 2.5f;
+	accepted += ext->SetWaterSettings(&bad) ? 1 : 0;
+	bad = on;
+	bad.waves = std::numeric_limits<float>::quiet_NaN();
+	accepted += ext->SetWaterSettings(&bad) ? 1 : 0;
+	bad = on;
+	bad.reflectionStrength = -0.1f;
+	accepted += ext->SetWaterSettings(&bad) ? 1 : 0;
+	bad = on;
+	bad.parts = 0x80;
+	accepted += ext->SetWaterSettings(&bad) ? 1 : 0;
+	bad = on;
+	bad.reserved[0] = 1;
+	accepted += ext->SetWaterSettings(&bad) ? 1 : 0;
+	bad = on;
+	bad.foam = 2.5f;
+	accepted += ext->SetWaterSettings(&bad) ? 1 : 0;
+	bad = on;
+	bad.reflection = 3;
+	accepted += ext->SetWaterSettings(&bad) ? 1 : 0;
+	bad = on;
+	bad.quality = 2;
+	accepted += ext->SetWaterSettings(&bad) ? 1 : 0;
+	RemasterWaterFrame frame = {};
+	frame.size = sizeof(frame);
+	frame.sunDirection[2] = -1.0f;
+	frame.sunColor[0] = frame.sunColor[1] = frame.sunColor[2] = 1.0f;
+	frame.ambient[0] = frame.ambient[1] = frame.ambient[2] = 0.3f;
+	frame.shoreDepth = 3.0f;
+	frame.minOpacity = 1.0f;
+	const BOOL offFrame = ext->SetWaterFrame(&frame);	// the settings are off
+	const BOOL onOk = ext->SetWaterSettings(&on);
+	const BOOL outsideFrame = ext->SetWaterFrame(&frame);	// on, but outside any pass
+	const BOOL nullFrame = ext->SetWaterFrame(nullptr);
+	const BOOL kindBad = ext->SetWaterDraw(3, 0.0f, 0);
+	const BOOL kindOk = ext->SetWaterDraw(REMASTER_WATER_DRAW_NONE, 0.0f, 0);
+	const BOOL skyUnarmed = ext->SetWaterSky(nullptr);	// chunk 3b: no armed frame
+	const BOOL offOk = ext->SetWaterSettings(&offSettings);
+	snprintf(buf, sizeof(buf), "%d of 10 bad settings accepted, a frame while off %s, on %s, a frame outside Terrain %s, a null frame %s, kind 3 %s, kind 0 %s, a sky without a frame %s, off %s",
+		accepted, offFrame ? "accepted" : "refused", onOk ? "accepted" : "refused", outsideFrame ? "accepted" : "refused", nullFrame ? "accepted" : "refused",
+		kindBad ? "accepted" : "refused", kindOk ? "accepted" : "refused", skyUnarmed ? "accepted" : "refused", offOk ? "accepted" : "refused");
+	if (accepted || offFrame || !onOk || outsideFrame || nullFrame || kindBad || !kindOk || skyUnarmed || !offOk)
+		m_report.Fail("ext.water.settings", buf);
+	else
+		m_report.Line("ext.water.settings", buf);
+	TestWaterDraws(ext, on, offSettings, frame);
+}
+
+// F8 chunk 3b: the water drawing scene. The camera looks down the z axis from z = 1000 (view = (x, y, 1000 - z)), as in
+// DrawSoftScene. The ground slopes up along x (z = 0.1 x), so the water quad at z = 0 (x -1000..1000, y -500..500, the game's
+// standing-water pixel shader DFFC98B0 with its four stages) lies over ground on the screen's left half (up to 100 units deep at
+// the left edge) and is hidden by the ground on the right half; the shoreline is the middle column.
+struct WaterSceneOptions
+{
+	bool arm = true;	///< SetWaterFrame at TERRAIN's begin
+	UINT kind = REMASTER_WATER_DRAW_TRAPEZOID;	///< SetWaterDraw for the water quad
+	UINT where = 0;	///< the water quad is drawn in 0: WATER, 1: OPAQUE, 2: after WORLD's end (where the UI is)
+	DWORD ground = 0xFF808080;
+	DWORD water = 0xFF2060A0;	///< the water's vertex colour (alpha: the classic opacity)
+	DWORD shroud = 0xFFFFFFFF;	///< stage 3's texture (the shroud)
+	DWORD sparkles = 0xFF000000;	///< stage 1's and 2's texture (the sparkles)
+	bool object = false;	///< a red quad under the water at z -50 (x -900..-600, y -200..200), drawn in OPAQUE
+	bool rh = false;	///< W3D's right-handed camera (view z = z - 1000, projection _34 = -1): the same picture
+	bool tilt = false;	///< a right-handed camera at (0, -1200, 600) looking at the origin (WaterTiltView; needs rh), a flat bed at z -100, the water to y 1500
+	bool wall = false;	///< tilt: a green wall (x -200..200, z 0..300) standing on the water at y 300, drawn in OPAQUE
+	BOOL armed = FALSE;	///< out
+};
+
+/// F8: the tilted water scene's right-handed view (W3D's convention: the camera looks down its -z), eye (0, -1200, 600), target
+/// the origin, world z up. Row vectors: view = world V.
+static D3DMATRIX WaterTiltView()
+{
+	const double ex = 0.0, ey = -1200.0, ez = 600.0;
+	double f[3] = { -ex, -ey, -ez };
+	const double fl = sqrt(f[0] * f[0] + f[1] * f[1] + f[2] * f[2]);
+	for (double& c : f)
+		c /= fl;
+	const double zx = -f[0], zy = -f[1], zz = -f[2];	// view z = backwards
+	// x = up x z (up = world z), normalised; y = z x x
+	double xx = -zy, xy = zx, xz = 0.0;
+	const double xl = sqrt(xx * xx + xy * xy);
+	xx /= xl;
+	xy /= xl;
+	const double yx = zy * xz - zz * xy, yy = zz * xx - zx * xz, yz = zx * xy - zy * xx;
+	D3DMATRIX v = {};
+	v._11 = (float)xx; v._21 = (float)xy; v._31 = (float)xz;
+	v._12 = (float)yx; v._22 = (float)yy; v._32 = (float)yz;
+	v._13 = (float)zx; v._23 = (float)zy; v._33 = (float)zz;
+	v._41 = (float)-(xx * ex + xy * ey + xz * ez);
+	v._42 = (float)-(yx * ex + yy * ey + yz * ez);
+	v._43 = (float)-(zx * ex + zy * ey + zz * ez);
+	v._44 = 1.0f;
+	return v;
+}
+
+/// F8: the pixel of a world point in the tilted scene (projection _11 = _22 = 1, right-handed)
+static void WaterTiltPixel(double x, double y, double z, UINT w, UINT h, double& px, double& py)
+{
+	const D3DMATRIX v = WaterTiltView();
+	const double vx = x * v._11 + y * v._21 + z * v._31 + v._41;
+	const double vy = x * v._12 + y * v._22 + z * v._32 + v._42;
+	const double vz = x * v._13 + y * v._23 + z * v._33 + v._43;
+	const double d = -vz;
+	px = (vx / d + 1.0) * 0.5 * w;
+	py = (1.0 - vy / d) * 0.5 * h;
+}
+
+static bool DrawWaterScene(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, DWORD waterPS, const RemasterWaterFrame& frame, WaterSceneOptions& o,
+	std::vector<DWORD>& out, UINT& width, UINT& height, std::string& error)
+{
+	IDirect3DSurface8* bb = nullptr;
+	IDirect3DSurface8* ds = nullptr;
+	IDirect3DSurface8* image = nullptr;
+	IDirect3DTexture8* tex[3] = {};
+	bool ok = false;
+	do
+	{
+		if (FAILED(dev->GetBackBuffer(0, D3DBACKBUFFER_TYPE_MONO, &bb)) || FAILED(dev->GetDepthStencilSurface(&ds)) || !ds)
+		{
+			error = "no back buffer or automatic depth buffer";
+			break;
+		}
+		D3DSURFACE_DESC bd;
+		bb->GetDesc(&bd);
+		if (FAILED(dev->CreateImageSurface(bd.Width, bd.Height, bd.Format, &image)))
+		{
+			error = "CreateImageSurface failed";
+			break;
+		}
+		const DWORD colours[3] = { 0xFFFFFFFF, o.sparkles, o.shroud };
+		bool made = true;
+		for (int i = 0; i < 3 && made; ++i)
+		{
+			D3DLOCKED_RECT lr;
+			made = SUCCEEDED(dev->CreateTexture(1, 1, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &tex[i])) && tex[i] && SUCCEEDED(tex[i]->LockRect(0, &lr, nullptr, 0));
+			if (made)
+			{
+				*(DWORD*)lr.pBits = colours[i];
+				tex[i]->UnlockRect(0);
+			}
+		}
+		if (!made)
+		{
+			error = "the water scene's textures could not be made";
+			break;
+		}
+		dev->SetRenderTarget(bb, ds);
+		const D3DVIEWPORT8 vp = { 0, 0, bd.Width, bd.Height, 0.0f, 1.0f };
+		dev->SetViewport(&vp);
+		D3DMATRIX identity = {};
+		identity._11 = identity._22 = identity._33 = identity._44 = 1.0f;
+		D3DMATRIX view = identity;	// view = (x, y, 1000 - z); right-handed: (x, y, z - 1000), visible z negative
+		view._33 = o.rh ? 1.0f : -1.0f;
+		view._43 = o.rh ? -1000.0f : 1000.0f;
+		const float zn = 10.0f, zf = 4000.0f;
+		D3DMATRIX proj = {};
+		proj._11 = 1.0f;
+		proj._22 = 1.0f;
+		proj._33 = (o.rh ? -zf : zf) / (zf - zn);
+		proj._34 = o.rh ? -1.0f : 1.0f;
+		proj._43 = -zn * zf / (zf - zn);
+		if (o.tilt)
+			view = WaterTiltView();
+		dev->SetTransform(D3DTS_WORLD, &identity);
+		dev->SetTransform(D3DTS_VIEW, &view);
+		dev->SetTransform(D3DTS_PROJECTION, &proj);
+		const DWORD rs[][2] =
+		{
+			{ D3DRS_LIGHTING, FALSE }, { D3DRS_ZENABLE, D3DZB_TRUE }, { D3DRS_ZWRITEENABLE, TRUE }, { D3DRS_ZFUNC, D3DCMP_LESSEQUAL },
+			{ D3DRS_ALPHABLENDENABLE, FALSE }, { D3DRS_ALPHATESTENABLE, FALSE }, { D3DRS_CULLMODE, D3DCULL_NONE }, { D3DRS_FOGENABLE, FALSE },
+			{ D3DRS_STENCILENABLE, FALSE }, { D3DRS_COLORWRITEENABLE, 0xF }, { D3DRS_ZBIAS, 0 }, { D3DRS_CLIPPLANEENABLE, 0 },
+			{ D3DRS_SPECULARENABLE, FALSE }, { D3DRS_POINTSPRITEENABLE, FALSE }, { D3DRS_BLENDOP, D3DBLENDOP_ADD },
+			{ D3DRS_SRCBLEND, D3DBLEND_ONE }, { D3DRS_DESTBLEND, D3DBLEND_ZERO },
+		};
+		for (const auto& s : rs)
+			dev->SetRenderState((D3DRENDERSTATETYPE)s[0], s[1]);
+		dev->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
+		dev->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_DIFFUSE);
+		dev->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
+		dev->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_DIFFUSE);
+		for (DWORD s = 0; s < 4; ++s)
+			dev->SetTextureStageState(s, D3DTSS_TEXCOORDINDEX, 0);
+		dev->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE);
+		dev->SetTextureStageState(1, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
+		dev->SetTexture(0, nullptr);
+		dev->SetPixelShader(0);
+		dev->SetVertexShader(D3DFVF_XYZ | D3DFVF_DIFFUSE | D3DFVF_TEX1);
+		dev->Clear(0, nullptr, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, 0xFF000000, 1.0f, 0);
+		struct V { float x, y, z; DWORD c; float u, v; };
+		const DWORD g = o.ground;
+		const float gz = o.tilt ? -100.0f : 200.0f, gz0 = o.tilt ? -100.0f : -200.0f;	// tilt: a flat bed 100 under the water
+		const V ground[4] = { { -2000.0f, -2000.0f, gz0, g, 0.0f, 0.0f }, { 2000.0f, -2000.0f, gz, g, 1.0f, 0.0f },
+			{ -2000.0f, 2000.0f, gz0, g, 0.0f, 1.0f }, { 2000.0f, 2000.0f, gz, g, 1.0f, 1.0f } };
+		const DWORD gw = 0xFF00FF00;	// tilt: a green wall standing on the water at y 300
+		const V wall[4] = { { -200.0f, 300.0f, 0.0f, gw, 0.0f, 0.0f }, { 200.0f, 300.0f, 0.0f, gw, 1.0f, 0.0f },
+			{ -200.0f, 300.0f, 300.0f, gw, 0.0f, 1.0f }, { 200.0f, 300.0f, 300.0f, gw, 1.0f, 1.0f } };
+		const DWORD r = 0xFFFF0000;
+		const V object[4] = { { -900.0f, -200.0f, -50.0f, r, 0.0f, 0.0f }, { -600.0f, -200.0f, -50.0f, r, 1.0f, 0.0f },
+			{ -900.0f, 200.0f, -50.0f, r, 0.0f, 1.0f }, { -600.0f, 200.0f, -50.0f, r, 1.0f, 1.0f } };
+		const DWORD w = o.water;
+		const float wy1 = o.tilt ? 1500.0f : 500.0f;
+		const V water[4] = { { -1000.0f, -500.0f, 0.0f, w, 0.0f, 0.0f }, { 1000.0f, -500.0f, 0.0f, w, 1.0f, 0.0f },
+			{ -1000.0f, wy1, 0.0f, w, 0.0f, 1.0f }, { 1000.0f, wy1, 0.0f, w, 1.0f, 1.0f } };
+		HRESULT hr = S_OK;
+		auto drawWater = [&]()
+		{
+			ext->SetWaterDraw(o.kind, 0.25f, o.water);
+			dev->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
+			dev->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+			dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
+			dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+			dev->SetTexture(0, tex[0]);
+			dev->SetTexture(1, tex[1]);
+			dev->SetTexture(2, tex[1]);
+			dev->SetTexture(3, tex[2]);
+			dev->SetPixelShader(waterPS);
+			if (SUCCEEDED(hr))
+				hr = dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, water, sizeof(V));
+			dev->SetPixelShader(0);
+			for (DWORD s = 0; s < 4; ++s)
+				dev->SetTexture(s, nullptr);
+			dev->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+			dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_ONE);
+			dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ZERO);
+			dev->SetRenderState(D3DRS_ZWRITEENABLE, TRUE);
+			ext->SetWaterDraw(REMASTER_WATER_DRAW_NONE, 0.0f, 0);
+		};
+		dev->BeginScene();
+		ext->MarkPass(REMASTER_PASS_WORLD, TRUE);
+		ext->MarkPass(REMASTER_PASS_TERRAIN, TRUE);
+		o.armed = o.arm ? ext->SetWaterFrame(&frame) : FALSE;
+		hr = dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, ground, sizeof(V));
+		ext->MarkPass(REMASTER_PASS_TERRAIN, FALSE);
+		ext->MarkPass(REMASTER_PASS_OPAQUE, TRUE);
+		if (o.object && SUCCEEDED(hr))
+			hr = dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, object, sizeof(V));
+		if (o.wall && SUCCEEDED(hr))
+			hr = dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, wall, sizeof(V));
+		if (o.where == 1)
+			drawWater();
+		ext->MarkPass(REMASTER_PASS_OPAQUE, FALSE);
+		if (o.where == 0)
+		{
+			ext->MarkPass(REMASTER_PASS_WATER, TRUE);
+			drawWater();
+			ext->MarkPass(REMASTER_PASS_WATER, FALSE);
+		}
+		ext->MarkPass(REMASTER_PASS_WORLD, FALSE);
+		if (o.where == 2)
+			drawWater();
+		dev->EndScene();
+		dev->SetTransform(D3DTS_VIEW, &identity);
+		dev->SetTransform(D3DTS_PROJECTION, &identity);
+		if (FAILED(hr))
+		{
+			error = "DrawPrimitiveUP failed";
+			break;
+		}
+		if (FAILED(dev->CopyRects(bb, nullptr, 0, image, nullptr)) || !ReadImage(image, bd.Width, bd.Height, out))
+		{
+			error = "reading the back buffer failed";
+			break;
+		}
+		width = bd.Width;
+		height = bd.Height;
+		ok = true;
+	} while (false);
+	for (IDirect3DTexture8*& t : tex)
+		SafeRelease(t);
+	SafeRelease(image);
+	SafeRelease(bb);
+	SafeRelease(ds);
+	return ok;
+}
+
+static int Channel(DWORD c, int i)
+{
+	return (int)((c >> (16 - 8 * i)) & 0xFF);	// 0 red, 1 green, 2 blue
+}
+
+// F8 chunk 3b: the drawing lines (docs\plans\F8-water.md section 6): ext.water.off, ext.water.ui, ext.water.depth,
+// ext.water.shroud and ext.water.objects.
+void SelfTest::TestWaterDraws(IRemasterD3D11Ext* ext, const RemasterWaterSettings& on, const RemasterWaterSettings& offSettings, const RemasterWaterFrame& frame)
+{
+	char buf[1024];
+	std::string error;
+	const DWORD ps = SelfTestCreateGameWaterPS(m_dev, false);
+	if (!ps)
+	{
+		m_report.Fail("ext.water.draw", "the game's standing-water pixel shader (DFFC98B0) could not be assembled or created");
+		return;
+	}
+	UINT w = 0, h = 0;
+	// The classic pictures (the settings off) with the water drawn in WATER, in OPAQUE and after WORLD
+	std::vector<DWORD> classic[3];
+	bool ok = ext->SetWaterSettings(&offSettings) ? true : (error = "SetWaterSettings refused off", false);
+	for (UINT where = 0; ok && where < 3; ++where)
+	{
+		WaterSceneOptions o;
+		o.where = where;
+		ok = DrawWaterScene(m_dev, ext, ps, frame, o, classic[where], w, h, error);
+		if (ok && o.armed)
+		{
+			ok = false;
+			error = "a frame was armed with the settings off";
+		}
+	}
+	// ext.water.off: on, but the frame not armed / the draw not marked: the classic picture
+	if (ok)
+	{
+		ok = ext->SetWaterSettings(&on) ? true : (error = "SetWaterSettings refused on", false);
+		std::vector<DWORD> notArmed, notMarked;
+		WaterSceneOptions o1, o2;
+		o1.arm = false;
+		o2.kind = REMASTER_WATER_DRAW_NONE;
+		const UINT shadedBefore = ext->WaterDrawsShaded();
+		ok = ok && DrawWaterScene(m_dev, ext, ps, frame, o1, notArmed, w, h, error) && DrawWaterScene(m_dev, ext, ps, frame, o2, notMarked, w, h, error);
+		const UINT shadedOff = ext->WaterDrawsShaded() - shadedBefore;	// chunk 3c: neither draw was shaded
+		const bool pass = ok && notArmed == classic[0] && notMarked == classic[0] && o2.armed && shadedOff == 0;
+		snprintf(buf, sizeof(buf), "%s (on, frame not armed: %s; armed %d, draw not marked: %s; shaded draws counted %u (0))", pass ? "pass" : "FAIL",
+			ok && notArmed == classic[0] ? "classic" : "differs", (int)o2.armed, ok && notMarked == classic[0] ? "classic" : "differs", shadedOff);
+		if (pass)
+			m_report.Line("ext.water.off", buf);
+		else
+			m_report.Fail("ext.water.off", buf);
+	}
+	// ext.water.ui: armed and marked, but drawn outside WATER (in OPAQUE, and after WORLD's end where the UI is): the classic picture
+	if (ok)
+	{
+		std::vector<DWORD> inOpaque, afterWorld;
+		WaterSceneOptions o1, o2;
+		o1.where = 1;
+		o2.where = 2;
+		ok = DrawWaterScene(m_dev, ext, ps, frame, o1, inOpaque, w, h, error) && DrawWaterScene(m_dev, ext, ps, frame, o2, afterWorld, w, h, error);
+		const bool pass = ok && o1.armed && o2.armed && inOpaque == classic[1] && afterWorld == classic[2];
+		snprintf(buf, sizeof(buf), "%s (armed %d %d; a marked draw in Opaque: %s, after World: %s)", pass ? "pass" : "FAIL", (int)o1.armed, (int)o2.armed,
+			ok && inOpaque == classic[1] ? "classic" : "differs", ok && afterWorld == classic[2] ? "classic" : "differs");
+		if (pass)
+			m_report.Line("ext.water.ui", buf);
+		else
+			m_report.Fail("ext.water.ui", buf);
+	}
+	// ext.water.depth: only the depth part; at the probes (the middle row) the colour is the formula's within 2 levels: the bed
+	// (128) absorbed along the view ray towards the water's colour, faded to the bed in the last 1.5 units at the shore
+	const float probes[7] = { -0.9f, -0.6f, -0.3f, -0.1f, -0.03f, -0.006f, 0.3f };
+	if (ok)
+	{
+		RemasterWaterSettings depthOnly = on;
+		depthOnly.parts = REMASTER_WATER_PART_DEPTH;
+		std::vector<DWORD> img;
+		WaterSceneOptions o;
+		o.water = 0x402060A0;	// chunk 3f: classic opacity 64/255, so the shallow probes check the 0.75 x classic floor
+		const UINT shadedBefore = ext->WaterDrawsShaded();
+		ok = ext->SetWaterSettings(&depthOnly) && DrawWaterScene(m_dev, ext, ps, frame, o, img, w, h, error);
+		const UINT shaded = ext->WaterDrawsShaded() - shadedBefore;	// chunk 3c: the one marked draw
+		bool pass = ok && o.armed && shaded == 1;
+		std::string detail;
+		int previousRed = -1;
+		bool monotone = true;
+		for (int i = 0; ok && i < 7; ++i)
+		{
+			const UINT px = (UINT)((probes[i] + 1.0f) * 0.5f * w), py = h / 2;
+			const double n = ((double)px + 0.5) / w * 2.0 - 1.0, ny = 1.0 - ((double)py + 0.5) / h * 2.0;
+			const DWORD got = img[(size_t)py * w + px];
+			int expect[3];
+			if (n >= 0.0)
+			{
+				expect[0] = expect[1] = expect[2] = 128;	// the ground in front of the water
+			}
+			else
+			{
+				const double d = 1000.0 / (1.0 + 0.1 * n);	// the bed's view depth (the surface's is 1000)
+				const double depthUnder = -0.1 * n * d;
+				const double path = (d - 1000.0) * sqrt(1.0 + n * n + ny * ny);
+				const double deep[3] = { 0x20 / 255.0, 0x60 / 255.0, 0xA0 / 255.0 };
+				const double peak = deep[2];
+				const double bed = 128.0 / 255.0;
+				const double edge = depthUnder / 1.5 < 1.0 ? depthUnder / 1.5 : 1.0;
+				for (int c = 0; c < 3; ++c)
+				{
+					const double sigma = (1.25 - 0.75 * deep[c] / peak) * 2.0 / 3.0;	// chunk 3d: clarity 1, the frame's shore depth 3
+					const double absorbed = 1.0 - exp(-sigma * path);
+					const double floorOpacity = 0.75 * (64.0 / 255.0);	// chunk 3f: 0.75 x the classic opacity (1 layer)
+					const double opacity = absorbed > floorOpacity ? absorbed : floorOpacity;
+					const double colour = bed + (deep[c] - bed) * opacity;
+					expect[c] = (int)floor((bed + (colour - bed) * edge) * 255.0 + 0.5);
+				}
+			}
+			bool within = true;
+			for (int c = 0; c < 3; ++c)
+				within = within && abs(Channel(got, c) - expect[c]) <= 2;
+			pass = pass && within;
+			if (n < 0.0)
+			{
+				// deeper (further left) is redder-less: red falls from the bed's 128 towards the water's 32 with depth
+				if (previousRed >= 0 && Channel(got, 0) < previousRed - 1)
+					monotone = false;
+				previousRed = Channel(got, 0);
+			}
+			char part[96];
+			snprintf(part, sizeof(part), "%s%.3f: %d %d %d / %d %d %d", i ? "; " : "", n, Channel(got, 0), Channel(got, 1), Channel(got, 2), expect[0], expect[1], expect[2]);
+			detail += part;
+		}
+		pass = pass && monotone;
+		snprintf(buf, sizeof(buf), "%s (armed %d, shaded draws counted %u (1), monotone %s; ndc x: got / expected rgb: %s)", pass ? "pass" : "FAIL", (int)o.armed, shaded, monotone ? "yes" : "no", detail.c_str());
+		if (pass)
+			m_report.Line("ext.water.depth", buf);
+		else
+			m_report.Fail("ext.water.depth", buf);
+		if (ok)
+			ok = ext->SetWaterSettings(&on) ? true : (error = "SetWaterSettings refused on", false);
+	}
+	// ext.water.shroud: every part on (screen reflection, foam, sparkles, glint) over a black (shrouded) ground with the shroud
+	// texture black: the water stays black; with the shroud white the same scene shows water (the new shader did draw)
+	if (ok)
+	{
+		std::vector<DWORD> shrouded, open;
+		WaterSceneOptions o1, o2;
+		o1.ground = o2.ground = 0xFF000000;
+		o1.shroud = 0xFF000000;
+		o1.sparkles = o2.sparkles = 0xFFFFFFFF;
+		ok = DrawWaterScene(m_dev, ext, ps, frame, o1, shrouded, w, h, error) && DrawWaterScene(m_dev, ext, ps, frame, o2, open, w, h, error);
+		int brightest = 0, openBrightest = 0;
+		for (size_t i = 0; ok && i < shrouded.size(); ++i)
+		{
+			for (int c = 0; c < 3; ++c)
+			{
+				brightest = (std::max)(brightest, Channel(shrouded[i], c));
+				openBrightest = (std::max)(openBrightest, Channel(open[i], c));
+			}
+		}
+		const bool pass = ok && o1.armed && o2.armed && brightest <= 1 && openBrightest >= 16;
+		snprintf(buf, sizeof(buf), "%s (armed %d %d; brightest channel shrouded %d (<= 1), open %d (>= 16))", pass ? "pass" : "FAIL", (int)o1.armed, (int)o2.armed,
+			brightest, openBrightest);
+		if (pass)
+			m_report.Line("ext.water.shroud", buf);
+		else
+			m_report.Fail("ext.water.shroud", buf);
+	}
+	// ext.water.objects: a red object under half-opaque water (vertex alpha 0x80) is at least as visible as with the classic draw
+	if (ok)
+	{
+		RemasterWaterSettings depthOnly = on;
+		depthOnly.parts = REMASTER_WATER_PART_DEPTH;
+		std::vector<DWORD> classicImg, newImg;
+		WaterSceneOptions oc, on2;
+		oc.object = on2.object = true;
+		oc.water = on2.water = 0x802060A0;
+		ok = ext->SetWaterSettings(&offSettings) && DrawWaterScene(m_dev, ext, ps, frame, oc, classicImg, w, h, error) && ext->SetWaterSettings(&depthOnly)
+			&& DrawWaterScene(m_dev, ext, ps, frame, on2, newImg, w, h, error);
+		bool pass = ok && on2.armed;
+		std::string detail;
+		const float objectProbes[3] = { -0.84f, -0.75f, -0.66f };
+		for (int i = 0; ok && i < 3; ++i)
+		{
+			const UINT px = (UINT)((objectProbes[i] + 1.0f) * 0.5f * w), py = h / 2;
+			const DWORD c0 = classicImg[(size_t)py * w + px], c1 = newImg[(size_t)py * w + px];
+			const int red[3] = { 255, 0, 0 };
+			for (int c = 0; c < 3; ++c)
+				pass = pass && abs(Channel(c1, c) - red[c]) <= abs(Channel(c0, c) - red[c]) + 2;
+			pass = pass && Channel(c0, 0) > Channel(c0, 2);	// the object is there in the classic picture
+			char part[96];
+			snprintf(part, sizeof(part), "%s%.2f: new %d %d %d, classic %d %d %d", i ? "; " : "", objectProbes[i], Channel(c1, 0), Channel(c1, 1), Channel(c1, 2),
+				Channel(c0, 0), Channel(c0, 1), Channel(c0, 2));
+			detail += part;
+		}
+		snprintf(buf, sizeof(buf), "%s (armed %d; %s)", pass ? "pass" : "FAIL", (int)on2.armed, detail.c_str());
+		if (pass)
+			m_report.Line("ext.water.objects", buf);
+		else
+			m_report.Fail("ext.water.objects", buf);
+	}
+	// ext.water.rh: W3D's camera is right-handed (projection _34 = -1). The same scene seen through a right-handed view and
+	// projection is the same picture, so with every part on (depth, refraction, reflection, foam, glint, an object under the
+	// water) the water must come out the same as with the left-handed camera (reviewer pass 2: positions were mirrored).
+	if (ok)
+	{
+		std::vector<DWORD> lhImg, rhImg, classicImg;
+		WaterSceneOptions ol, orh, oc;
+		ol.object = orh.object = oc.object = true;
+		ol.sparkles = orh.sparkles = oc.sparkles = 0xFFFFFFFF;
+		orh.rh = oc.rh = true;
+		ok = ext->SetWaterSettings(&offSettings) && DrawWaterScene(m_dev, ext, ps, frame, oc, classicImg, w, h, error) && ext->SetWaterSettings(&on)
+			&& DrawWaterScene(m_dev, ext, ps, frame, ol, lhImg, w, h, error) && DrawWaterScene(m_dev, ext, ps, frame, orh, rhImg, w, h, error);
+		int maxDiff = 0, maxFromClassic = 0;
+		for (size_t i = 0; ok && i < lhImg.size(); ++i)
+		{
+			for (int c = 0; c < 3; ++c)
+			{
+				maxDiff = (std::max)(maxDiff, abs(Channel(lhImg[i], c) - Channel(rhImg[i], c)));
+				maxFromClassic = (std::max)(maxFromClassic, abs(Channel(rhImg[i], c) - Channel(classicImg[i], c)));
+			}
+		}
+		const bool pass = ok && ol.armed && orh.armed && maxDiff <= 2 && maxFromClassic >= 8;
+		snprintf(buf, sizeof(buf), "%s (armed %d %d; largest left- vs right-handed difference %d (<= 2), right-handed vs classic %d (>= 8: the new water drew))",
+			pass ? "pass" : "FAIL", (int)ol.armed, (int)orh.armed, maxDiff, maxFromClassic);
+		if (pass)
+			m_report.Line("ext.water.rh", buf);
+		else
+			m_report.Fail("ext.water.rh", buf);
+	}
+	// ext.water.reflect: a right-handed camera looking down at 27 degrees over flat water with a green wall standing on it
+	// (y 300, x -200..200, up to z 300). With only the reflection part, no waves, and the debug view waterreflect (the screen
+	// reflection times its confidence; dark magenta where the sky is used): the wall's mirror image below the water line (the
+	// pixel of (0, 300, -100)) is green; beside it (the pixel of (600, 300, -100)) the sky; and without the wall the mirror pixel is the sky too.
+	if (ok)
+	{
+		RemasterWaterSettings reflectOnly = on;
+		reflectOnly.parts = REMASTER_WATER_PART_REFLECTION;
+		reflectOnly.reflection = REMASTER_WATER_REFLECTION_SCREEN;
+		reflectOnly.waves = 0.0f;
+		std::vector<DWORD> withWall, noWall;
+		WaterSceneOptions ow, on0;
+		ow.rh = on0.rh = true;
+		ow.tilt = on0.tilt = true;
+		ow.wall = true;
+		ok = ext->SetWaterSettings(&reflectOnly) ? true : (error = "SetWaterSettings refused the reflection-only settings", false);
+		const BOOL viewOk = ok ? ext->SetDebugView(REMASTER_DEBUG_VIEW_WATER_REFLECT) : FALSE;
+		ok = ok && DrawWaterScene(m_dev, ext, ps, frame, ow, withWall, w, h, error) && DrawWaterScene(m_dev, ext, ps, frame, on0, noWall, w, h, error);
+		ext->SetDebugView(REMASTER_DEBUG_VIEW_OFF);
+		bool pass = ok && viewOk && ow.armed && on0.armed;
+		std::string detail;
+		if (ok)
+		{
+			double mx, my, sx, sy;
+			WaterTiltPixel(0.0, 300.0, -100.0, w, h, mx, my);
+			WaterTiltPixel(600.0, 300.0, -100.0, w, h, sx, sy);
+			const bool onScreen = mx >= 0.0 && my >= 0.0 && sx >= 0.0 && sy >= 0.0 && mx < (double)w && my < (double)h && sx < (double)w && sy < (double)h;
+			if (!onScreen)	// reviewer pass 6: never read outside the picture
+			{
+				mx = my = sx = sy = 0.0;
+				pass = false;
+			}
+			const DWORD mirror = withWall[(size_t)my * w + (size_t)mx], beside = withWall[(size_t)sy * w + (size_t)sx];
+			const int greenNoWall = Channel(noWall[(size_t)my * w + (size_t)mx], 1);	// the same pixel without the wall: the sky
+			pass = pass && Channel(mirror, 1) >= 128 && Channel(mirror, 0) <= 40 && Channel(beside, 1) <= 8 && greenNoWall <= 8;
+			char part[320];
+			snprintf(part, sizeof(part), "mirror pixel (%d, %d): %d %d %d (green >= 128); beside (%d, %d): %d %d %d (green <= 8); the mirror pixel without the wall: green %d (<= 8)",
+				(int)mx, (int)my, Channel(mirror, 0), Channel(mirror, 1), Channel(mirror, 2), (int)sx, (int)sy, Channel(beside, 0), Channel(beside, 1), Channel(beside, 2), greenNoWall);
+			detail = part;
+		}
+		snprintf(buf, sizeof(buf), "%s (debug view %d, armed %d %d; %s)", pass ? "pass" : "FAIL", (int)viewOk, (int)ow.armed, (int)on0.armed, detail.c_str());
+		if (pass)
+			m_report.Line("ext.water.reflect", buf);
+		else
+			m_report.Fail("ext.water.reflect", buf);
+	}
+	// ext.water.foam: only the foam part (foam 2 with a shore depth of 6: a band 0.5 x 6 x 2 = 6 units deep) with the debug view
+	// waterfoam (black outside the band, dark blue to white inside it) on the sloped scene: along the middle row every water
+	// pixel more than 0.4 units deeper than the band is black, every one 0.4 units shallower is inside it, and some foam shows
+	ext->SetDebugView(REMASTER_DEBUG_VIEW_OFF);
+	if (ok)
+	{
+		RemasterWaterSettings foamOnly = on;
+		foamOnly.parts = REMASTER_WATER_PART_FOAM;
+		foamOnly.foam = 2.0f;
+		std::vector<DWORD> img;
+		WaterSceneOptions o;
+		ok = ext->SetWaterSettings(&foamOnly) ? true : (error = "SetWaterSettings refused the foam-only settings", false);
+		const BOOL viewOk = ok ? ext->SetDebugView(REMASTER_DEBUG_VIEW_WATER_FOAM) : FALSE;
+		RemasterWaterFrame foamFrame = frame;	// chunk 3d: the band is half the shore depth x the foam setting
+		foamFrame.shoreDepth = 6.0f;
+		ok = ok && DrawWaterScene(m_dev, ext, ps, foamFrame, o, img, w, h, error);
+		ext->SetDebugView(REMASTER_DEBUG_VIEW_OFF);
+		const double band = 6.0;
+		int outsideWrong = 0, insideWrong = 0, inside = 0, outside = 0, foamy = 0;
+		int firstWrongX = -1;
+		DWORD firstWrong = 0;
+		const UINT py = h / 2;
+		// chunk 3d: from the third column (3c's run had one wrong pixel, at x 0 only: the screen's edge column is not the foam's
+		// rule; the colour of any wrong pixel is reported)
+		for (UINT px = 2; ok && px < w; ++px)
+		{
+			const double n = ((double)px + 0.5) / w * 2.0 - 1.0;
+			if (n > -3.0 / w)
+				break;	// the shore column and the ground in front of the water
+			const double d = 1000.0 / (1.0 + 0.1 * n);
+			const double under = -0.1 * n * d;
+			const DWORD c = img[(size_t)py * w + px];
+			if (under > band + 0.4)
+			{
+				++outside;
+				if (Channel(c, 0) > 2 || Channel(c, 1) > 2 || Channel(c, 2) > 2)
+				{
+					++outsideWrong;
+					if (firstWrongX < 0) { firstWrongX = (int)px; firstWrong = c; }
+				}
+			}
+			else if (under < band - 0.4)
+			{
+				++inside;
+				if (Channel(c, 2) < 60)
+				{
+					++insideWrong;
+					if (firstWrongX < 0) { firstWrongX = (int)px; firstWrong = c; }
+				}
+				if (Channel(c, 1) >= 128)
+					++foamy;
+			}
+		}
+		const bool pass = ok && viewOk && o.armed && outside > 0 && inside > 0 && outsideWrong == 0 && insideWrong == 0 && foamy > 0;
+		snprintf(buf, sizeof(buf), "%s (debug view %d, armed %d; middle row: %d pixels deeper than the band, %d not black; %d inside it, %d not blue; %d with foam (> 0); first wrong x %d: %d %d %d)",
+			pass ? "pass" : "FAIL", (int)viewOk, (int)o.armed, outside, outsideWrong, inside, insideWrong, foamy, firstWrongX,
+			Channel(firstWrong, 0), Channel(firstWrong, 1), Channel(firstWrong, 2));
+		if (pass)
+			m_report.Line("ext.water.foam", buf);
+		else
+			m_report.Fail("ext.water.foam", buf);
+	}
+	ext->SetWaterSettings(&offSettings);
+	m_dev->DeletePixelShader(ps);
+	if (!ok)
+		m_report.Fail("ext.water.draw", error);
 }
 
 void SelfTest::TestBloom(IRemasterD3D11Ext* ext)

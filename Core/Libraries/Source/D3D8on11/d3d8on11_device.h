@@ -233,6 +233,19 @@ public:
 	BOOL STDMETHODCALLTYPE SetAoSettings(const RemasterAoSettings* settings) override;
 	BOOL STDMETHODCALLTYPE SetAoFrame(const RemasterAoFrame* frame) override;
 	BOOL STDMETHODCALLTYPE WriteAoDepth(const char* path) override;	// F4 chunk 3
+	// F7 chunk 2: IRemasterD3D11Ext version 18, normal maps on units and buildings (d3d8on11_normalmap.cpp)
+	BOOL STDMETHODCALLTYPE SetNormalMapSettings(const RemasterNormalMapSettings* settings) override;
+	BOOL STDMETHODCALLTYPE SetNormalMapFrame(BOOL armed) override;
+	BOOL STDMETHODCALLTYPE SetCompanionTextures(IDirect3DBaseTexture8* diffuse, IDirect3DBaseTexture8* normal) override;
+	BOOL STDMETHODCALLTYPE SetNormalMapTerrainLights(const RemasterNormalMapTerrainLights* lights) override;	// F7 chunk 3
+	BOOL STDMETHODCALLTYPE SetNormalMapTerrainClass(UINT cls) override;	// F7 chunk 3b
+	BOOL STDMETHODCALLTYPE SetCompanionRoughness(IDirect3DBaseTexture8* diffuse, IDirect3DBaseTexture8* rough) override;	// F7 chunk 4
+	// F8: IRemasterD3D11Ext version 19, water (d3d8on11_water.cpp)
+	BOOL STDMETHODCALLTYPE SetWaterSettings(const RemasterWaterSettings* settings) override;
+	BOOL STDMETHODCALLTYPE SetWaterFrame(const RemasterWaterFrame* frame) override;
+	BOOL STDMETHODCALLTYPE SetWaterDraw(UINT kind, float clock, DWORD shade) override;
+	BOOL STDMETHODCALLTYPE SetWaterSky(const RemasterWaterSky* sky) override;	// chunk 3b
+	UINT STDMETHODCALLTYPE WaterDrawsShaded() override;	// chunk 3c
 	// SelfTestAccess (W2)
 	bool ReadSceneDepth(std::vector<float>& linear, UINT& width, UINT& height, std::string& error) override;
 	// SelfTestAccess (W3c, G53; d3d8on11_pixelhistory.cpp)
@@ -1297,6 +1310,92 @@ private:
 	double m_aoGpuMs = 0.0;
 	unsigned long long m_aoGpuSamples = 0, m_aoLitFrames = 0, m_aoBounceFrames = 0, m_aoScaledFrames = 0, m_aoLightFrames = 0;
 	bool m_aoDepthValid = false;	///< m_aoLinear holds an applied frame's depth (WriteAoDepth)
+	// F7 chunk 2 (normal maps on units and buildings, docs\plans\F7-normalmaps.md; after the last member above, G56)
+	// (d3d8on11_normalmap.cpp). Nothing here runs unless SetNormalMapSettings turned it on and SetNormalMapFrame armed an OPAQUE pass.
+	RemasterNormalMapSettings m_nmSettings = {};	///< enabled 0 = off (the default)
+	bool m_nmArmed = false;	///< SetNormalMapFrame accepted this OPAQUE pass (until it ends)
+	bool m_nmFailed = false;	///< an object could not be created (logged once); retried after the next Reset
+	ID3D11VertexShader* m_nmVS = nullptr;	///< vs_main_nm
+	ID3D11PixelShader* m_nmPS = nullptr;	///< ps_main_nm (8 stages), ps_main_nm1, ps_main_nm2
+	ID3D11PixelShader* m_nmPS1 = nullptr;
+	ID3D11PixelShader* m_nmPS2 = nullptr;
+	ID3D11Buffer* m_nmConstants = nullptr;	///< b11 of the pixel twins
+	float m_nmUploaded[36] = {};	///< what m_nmConstants holds (uploaded only when it changes; F7 chunk 3: 36 floats, NM_CONSTANT_FLOATS)
+	bool m_nmUploadedValid = false;
+	unsigned long long m_nmFrames = 0, m_nmFramesRefused = 0, m_nmDraws = 0, m_nmPrimitives = 0;	///< summary line
+	unsigned long long m_nmRefused[8] = {};	///< OPAQUE draws not normal-mapped, by reason (NmRefusal)
+	unsigned long long m_nmLinks = 0, m_nmCompanionDraws = 0;	///< SetCompanionTextures links; twin draws that used a linked normal map
+	UINT m_nmDrawCompanion = 0;	///< NmDrawWanted: 0 no linked normal map for this draw, 1 RG, 2 DXT5nm (alpha, green)
+	ID3D11ShaderResourceView* m_nmDrawCompanionSRV = nullptr;	///< its view (not referenced: the texture holds it)
+	bool NmEnsureObjects();	///< false (logged once) when an object cannot be created
+	/// PrepareDraw: true if this draw gets the normal-mapped twin (refusals counted by reason)
+	bool NmDrawWanted(D3DPRIMITIVETYPE type, DWORD fvf, bool legacy, bool geometryShader);
+	void NmBind();	///< PrepareDraw: b10 (the vertex constants), b11 and t24 for a twin draw
+	void NmPickCompanion();	///< the draw's linked normal map (stage 0's texture's companion; counted); chunk 4: its roughness map
+	/// After NmPickCompanion: true when a twin would change nothing (the flat source, no linked normal or roughness map, no normal-map
+	/// debug view); such draws keep the classic shaders, so the flat source is exactly the classic picture (gate 3)
+	bool NmDrawChangesNothing() const;
+	unsigned long long m_nmFlatDraws = 0;	///< draws that kept the classic shaders for that reason (summary line)
+	ID3D11ShaderResourceView* m_nmDrawRoughSRV = nullptr;	///< F7 chunk 4: the draw's roughness map (t26), or null
+	unsigned long long m_nmRoughLinks = 0, m_nmSpecularDraws = 0;	///< F7 chunk 4: summary line
+	void NmAtMarker(RemasterPass pass, BOOL begin);	///< MarkPass: OPAQUE's end disarms
+	void ReleaseNormalMaps();	///< device objects (ReleaseSizeDependent)
+	void LogNormalMapSummary();	///< device release
+	// F7 chunk 3 (the terrain): the TERRAIN pass's twins of the terrain ports (shaders\legacy.hlsl ps_terrain*_nm)
+	RemasterNormalMapTerrainLights m_nmTerrainLights = {};	///< SetNormalMapTerrainLights (count 0 and size 0 until then)
+	bool m_nmTerrainPass = false;	///< the armed pass is TERRAIN (else OPAQUE)
+	ID3D11PixelShader* m_nmTerrainPS[4] = {};	///< ps_terrain_nm, ps_terrainnoise_nm, ps_terrainnoise2_nm; 3b: ps_roadnoise2_nm
+	unsigned long long m_nmTerrainDraws = 0, m_nmTerrainPrimitives = 0, m_nmTerrainRefused = 0;	///< summary line
+	unsigned long long m_nmDetailDraws = 0, m_nmDetailRefused = 0;	///< 3b: terrain detail (class 1) draws normal-mapped / refused
+	UINT m_nmTerrainClass = 0;	///< 3b: SetNormalMapTerrainClass
+	bool m_nmDrawDetailFF = false;	///< 3b: this draw is terrain detail through the fixed-function stages (PixelMainNM's terrain mode)
+	/// PrepareDraw inside an armed TERRAIN pass: the twin of this draw's terrain or road port (null for the fixed-function stages,
+	/// then *ff says whether the draw is terrain detail for the fixed-function twin), or null (counted)
+	ID3D11PixelShader* NmTerrainShader(D3DPRIMITIVETYPE type, DWORD fvf, const LegacyShader* legacyVS, const LegacyShader* legacyPS, bool wrap, bool* ff);
+	// F8 (water, docs\plans\F8-water.md; after the last member above, G56) (d3d8on11_water.cpp). Nothing here runs unless
+	// SetWaterSettings turned it on and SetWaterFrame armed a frame.
+	RemasterWaterSettings m_waterSettings = {};	///< enabled 0 = off (the default)
+	RemasterWaterFrame m_waterFrame = {};	///< the armed frame's inputs
+	bool m_waterArmed = false;	///< SetWaterFrame accepted this frame (until WATER or WORLD ends)
+	bool m_waterTerrainValid = false;	///< the terrain-only depth was copied at this armed frame's TERRAIN end
+	bool m_waterPrepared = false;	///< this armed WATER pass's depth and colour copies were made (at its first marked draw)
+	bool m_waterFailed = false;	///< an object could not be created (logged once); retried after the next Reset
+	UINT m_waterDrawKind = 0;	///< SetWaterDraw
+	float m_waterClock = 0.0f;
+	DWORD m_waterShade = 0;
+	ID3D11Texture2D* m_waterTerrainDepth = nullptr;	///< the scene depth buffer's copy at TERRAIN's end (same description)
+	ID3D11ShaderResourceView* m_waterTerrainSRV = nullptr;
+	ID3D11ShaderResourceView* m_waterSceneSRV = nullptr;	///< the scene depth read as R24_UNORM_X8_TYPELESS
+	ID3D11Texture2D* m_waterDepth = nullptr;	///< R32G32_FLOAT: x the scene's closest view depth, y the terrain's
+	ID3D11RenderTargetView* m_waterDepthRTV = nullptr;
+	ID3D11ShaderResourceView* m_waterDepthSRV = nullptr;
+	ID3D11Texture2D* m_waterColor = nullptr;	///< single-sample copy of the target at the first marked draw
+	ID3D11ShaderResourceView* m_waterColorSRV = nullptr;
+	DXGI_FORMAT m_waterColorFormat = DXGI_FORMAT_UNKNOWN;
+	ID3D11VertexShader* m_waterVS = nullptr;
+	ID3D11PixelShader* m_waterResolvePS = nullptr;
+	ID3D11PixelShader* m_waterResolveMSPS = nullptr;
+	ID3D11PixelShader* m_waterPS[2] = {};	///< trapezoid, river
+	ID3D11BlendState* m_waterBlend = nullptr;	///< no blend, rgb written, alpha kept
+	ID3D11SamplerState* m_waterSampler = nullptr;	///< chunk 3b: linear wrap for the sky plane (s9)
+	ID3D11SamplerState* m_waterCmpSampler = nullptr;	///< chunk 3d: a comparison sampler for s8 while F5's map is not bound (no #390)
+	RemasterWaterSky m_waterSky = {};	///< chunk 3b: the armed frame's sky plane (texture null = the gradient)
+	ID3D11Buffer* m_waterResolveConstants = nullptr;
+	ID3D11Buffer* m_waterConstants = nullptr;	///< b8 of the water pixel shaders
+	float m_waterUploaded[80] = {};
+	unsigned long long m_waterShadowAppliesAtArm = 0;	///< chunk 3: m_shadowApplies at SetWaterFrame (the map is this frame's if it grew by WATER)
+	bool m_waterShadowBound = false;	///< chunk 3: this draw binds the shadow map (t23, s8)
+	bool m_waterUploadedValid = false;
+	float m_waterProj[4] = {};	///< _33, _34, _43, _44 at the preparation
+	unsigned long long m_waterFrames = 0, m_waterFramesRefused = 0, m_waterDraws = 0, m_waterPreps = 0, m_waterTerrainCopies = 0;	///< summary
+	unsigned long long m_waterRefused[8] = {};	///< marked draws refused, by reason (WaterRefusal)
+	bool WaterEnsureObjects();
+	bool WaterPrepare();	///< the depth and colour copies at the first marked draw of an armed WATER pass
+	UINT WaterDrawKind(const LegacyShader* legacyPS);	///< PrepareDraw: 1 / 2 if this draw gets the water shader, else 0
+	void WaterBind(UINT kind);	///< PrepareDraw: b8, t21..t23, s8 and the blend state for a water draw
+	void WaterAtMarker(RemasterPass pass, BOOL begin);	///< MarkPass: TERRAIN's end copies the depth; WATER's / WORLD's end disarm
+	void ReleaseWater();
+	void LogWaterSummary();
 };
 
 } // namespace d3d8on11

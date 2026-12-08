@@ -3775,6 +3775,19 @@ void DrawTests::RunM9(const D3DCAPS8& caps)
 
 } // namespace
 
+DWORD SelfTestCreateGameWaterPS(IDirect3DDevice8* dev, bool river)
+{
+	ID3DXBuffer* code = nullptr;
+	const char* source = river ? RIVER_WATER_PS : TRAPEZOID_WATER_PS;
+	if (!dev || FAILED(D3DXAssembleShader(source, (UINT)strlen(source), 0, nullptr, &code, nullptr)) || !code)
+		return 0;
+	DWORD handle = 0;
+	if (FAILED(dev->CreatePixelShader((const DWORD*)code->GetBufferPointer(), &handle)))
+		handle = 0;
+	code->Release();
+	return handle;
+}
+
 void RunDrawTests(IDirect3DDevice8* device, bool native, const std::map<std::string, std::string>& reference, bool haveReference, std::vector<DrawTestLine>& out)
 {
 	DrawTests tests(device, native, reference, haveReference, out);

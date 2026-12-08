@@ -97,6 +97,21 @@ class AlphaEdgeTextureClass;
 
 #define NUM_ALPHA_TILES 12
 
+/// 0 Hour Remastered (F7 chunk 3c): one terrain texture class's place in the terrain atlas (WorldHeightMap_TerrainAtlasHook).
+struct WorldHeightMapAtlasClass
+{
+	const char* texture;	///< the class's TGA as named in Terrain.ini (e.g. "TGCobble01.tga"); null if unknown
+	ICoord2D position;	///< the top left of its block in the atlas (pixels)
+	Int widthInTiles;	///< the block is widthInTiles x tileExtent pixels square, the image as shown (top row first)
+	Bool topLeftOrigin;	///< the TGA's rows run top-down (the block is then the image flipped vertically)
+	Int tileExtent;	///< F7 chunk 5a: one tile's size in the atlas in pixels (TILE_PIXEL_EXTENT; more with a scaled HD terrain atlas)
+	Int border;	///< F7 chunk 5a: how far the atlas repeats each block's edge around it in pixels (TILE_OFFSET / 2, scaled likewise)
+};
+/// 0 Hour Remastered (F7 chunk 3c): called by getTerrainTexture after the terrain atlas is made (the client's display path only),
+/// so the native renderer's normal maps can build a normal atlas with the same layout. Null (the default) = no call.
+typedef void (*WorldHeightMap_TerrainAtlasHookType)(TextureClass* atlas, Int numClasses, const WorldHeightMapAtlasClass* classes);
+extern WorldHeightMap_TerrainAtlasHookType WorldHeightMap_TerrainAtlasHook;
+
 class WorldHeightMap : public RefCountClass,
                        public WorldHeightMapInterfaceClass
 {

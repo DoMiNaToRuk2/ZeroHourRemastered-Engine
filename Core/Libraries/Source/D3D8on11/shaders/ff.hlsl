@@ -802,3 +802,403 @@ float4 ps_main_soft2(PSInput input) : SV_Target
 {
 	return SoftPixel(input, 2u);
 }
+
+// F7 chunk 2 (normal maps on units and buildings, docs\plans\F7-normalmaps.md): a twin of the fixed-function shaders for the lit,
+// textured, opaque mesh draws of an armed OPAQUE pass. The entry points above are not changed (their bytecode stays the same).
+// vs_main_nm runs vs_main unchanged and adds the view-space position, the view-space normal and the material's diffuse colour
+// (shader model 5: more than 16 outputs). The pixel twins run the same cascade as PixelMain with one change: the diffuse colour
+// gets a lighting delta, for each light diffuse x attenuation x (sat(Np.L) - sat(Ng.L)) x the material's diffuse, where Ng is
+// the smooth geometric normal and Np the normal-mapped one. With a flat normal Np is Ng and the delta is exactly 0, so the pixel
+// is the classic one. The tangent frame comes from screen-space derivatives (no tangents in any vertex format). The normal is
+// derived from the stage-0 texture's luminance as a height field (source "derived"), a fixed dome pattern ("bumps", orientation
+// checks) or flat ("flat", the proof that the twins change nothing). Constants: b10 the vertex constants (FFVSConstants), b11 F7's; t24 the linked normal map.
+
+struct VSOutputNM
+{
+	PSInput ps;
+	float4 clip0 : SV_ClipDistance0;
+	float4 clip1 : SV_ClipDistance1;
+	float4 nmPosition : NMPOSITION;	// view space (xyz)
+	float4 nmNormal : NMNORMAL;	// view space, as vs_main computes it (xyz)
+	float4 nmDiffuse : NMDIFFUSE;	// the material's diffuse colour (D3DRS_DIFFUSEMATERIALSOURCE)
+};
+
+VSOutputNM vs_main_nm(VSInput input)
+{
+	const VSOutput c = vs_main(input);
+	VSOutputNM r;
+	r.ps = c.ps;
+	r.clip0 = c.clip0;
+	r.clip1 = c.clip1;
+	const uint flags = g_vsFlags.x;
+	const float4 pos = float4(input.position.xyz, 1.0);
+	r.nmPosition = float4(mul(pos, g_worldView).xyz, 1.0);
+	r.nmNormal = float4(mul(input.normal.xyz, (float3x3)g_normalMatrix), 0.0);
+	const float4 vertexDiffuse = (flags & VSF_HAS_DIFFUSE) != 0 ? input.diffuse : float4(1.0, 1.0, 1.0, 1.0);
+	const float4 vertexSpecular = (flags & VSF_HAS_SPECULAR) != 0 ? input.specular : float4(0.0, 0.0, 0.0, 1.0);
+	r.nmDiffuse = MaterialColor(g_vsFlags.y & 3u, g_matDiffuse, vertexDiffuse, vertexSpecular);
+	return r;
+}
+
+// The vertex constants again, for the pixel twins (the same buffer as b0 of the vertex shader, bound at b10 for these draws only;
+// the layout must match FFVSConstants up to the lights).
+cbuffer FFVSConstantsNM : register(b10)
+{
+	row_major float4x4 n_texMatrix[8];
+	float4 n_rhwScale;
+	float4 n_pixelOffset;
+	float4 n_matDiffuse;
+	float4 n_matAmbient;
+	float4 n_matSpecular;
+	float4 n_matEmissive;
+	float4 n_globalAmbient;
+	float4 n_matPower;
+	uint4 n_vsFlags;
+	uint4 n_texCoord[8];
+	uint4 n_texDims[2];
+	FFLight n_lights[10];
+};
+
+cbuffer FFNormalMapConstants : register(b11)
+{
+	float4 g_nmParams;	// x: strength (scales the tangent-space slope), y: the derived source's height scale, z: +1 or -1 (green flip),
+	                  	// w: the sun's specular (chunk 4; 0 = none)
+	uint4 g_nmMode;	// x: source (0 flat, 1 derived, 2 bumps), y: debug view (0 off, 1 normals, 2 coverage), z: the draw's linked
+	               	// normal map at t24 (0 none, 1 X, Y in red, green; 2 DXT5nm: X in alpha, Y in green)
+	// F7 chunk 3 (the terrain twins, legacy.hlsl): the terrain lights in view space (towards the light), their diffuse colours,
+	// x: the number of lights, y: world units per texel of the terrain atlas (the base terrain's height scale is y x g_nmParams.y)
+	float4 g_nmTerrainDir[3];
+	float4 g_nmTerrainDiffuse[3];
+	float4 g_nmTerrainParams;
+};
+
+Texture2D<float4> g_nmTex : register(t24);
+Texture2D<float4> g_nmRough : register(t26);	// F7 chunk 4: red roughness, green metallic (g_nmTerrainParams.w = 1 when bound)
+
+// An 8-bit unsigned channel as a signed component: the code 128 is exactly 0 (so a flat map gives exactly the classic pixel)
+float NmSigned(float c)
+{
+	return clamp((c * 255.0 - 128.0) / 127.0, -1.0, 1.0);
+}
+
+float NmLuminance(float2 uv, float2 dx, float2 dy)
+{
+	return dot(g_tex0.SampleGrad(g_samp0, uv, dx, dy).rgb, float3(0.299, 0.587, 0.114));
+}
+
+// The tangent-space normal (x along +u, y along +v, z out of the surface); (0, 0, 1) is flat.
+float3 NmTangentNormal(float2 uv, float2 dx, float2 dy)
+{
+	const uint source = g_nmMode.x;
+	float2 slope = float2(0.0, 0.0);
+	float3 linked = float3(0.0, 0.0, 0.0);
+	if (g_nmMode.z != 0u)
+	{
+		// The linked normal map (made from our own HD texture output), sampled with stage 0's sampler at its coordinates
+		const float4 c = g_nmTex.SampleGrad(g_samp0, uv, dx, dy);
+		float2 n = g_nmMode.z == 2u ? float2(NmSigned(c.a), NmSigned(c.g)) : float2(NmSigned(c.r), NmSigned(c.g));
+		n *= g_nmParams.x;
+		n.y *= g_nmParams.z;
+		linked = float3(n, max(sqrt(saturate(1.0 - dot(n, n))), 0.05));
+	}
+	else if (source == 1u)
+	{
+		// The luminance as a height field: central differences one screen pixel's footprint apart (at least one texel), so the
+		// slope is filtered like the texture and does not shimmer at a distance. The slope is per unit of texture coordinate,
+		// scaled to a 256-texel reference so a texture's detail looks the same whatever its size.
+		uint w, h, levels;
+		g_tex0.GetDimensions(0, w, h, levels);
+		const float texel = 1.0 / max((float)max(w, h), 1.0);
+		const float e = max(texel, max(length(dx), length(dy)));
+		const float hu = NmLuminance(uv + float2(e, 0.0), dx, dy) - NmLuminance(uv - float2(e, 0.0), dx, dy);
+		const float hv = NmLuminance(uv + float2(0.0, e), dx, dy) - NmLuminance(uv - float2(0.0, e), dx, dy);
+		slope = -float2(hu, hv) / (2.0 * e) * (g_nmParams.y / 256.0);
+	}
+	else if (source == 2u)
+	{
+		// Bumps: 8 x 8 domes per texture (orientation checks: the lit side of each dome faces the light).
+		const float2 f = frac(uv * 8.0) - 0.5;
+		const float r2 = dot(f, f);
+		if (r2 < 0.16)
+			slope = f / max(sqrt(0.16 - r2), 0.08);
+	}
+	slope *= g_nmParams.x;
+	slope.y *= g_nmParams.z;
+	return g_nmMode.z != 0u ? linked : float3(slope, 1.0);
+}
+
+// F7 chunk 3: the terrain's helpers (also used by the terrain ports' twins in legacy.hlsl).
+// The triangle's normal from the derivatives of the view-space position, turned towards the camera; len2 its squared length
+// before normalising (0 where it is not defined).
+float3 NmFacetNormal(float3 viewPos, float3 dp1, float3 dp2, out float len2)
+{
+	float3 n = cross(dp1, dp2);
+	len2 = dot(n, n);
+	n = len2 > 1e-30 ? n * rsqrt(len2) : float3(0.0, 0.0, -1.0);
+	return dot(n, viewPos) > 0.0 ? -n : n;
+}
+
+// The normal of a height field over the surface (Mikkelsen 2010, "Bump Mapping Unparametrized Surfaces on the GPU"): hx, hy are
+// the height's change (world units) per screen pixel in x and y; no tangent frame, so any texture layout works.
+float3 NmSurfaceGradient(float3 ng, float3 dp1, float3 dp2, float hx, float hy)
+{
+	const float3 r1 = cross(dp2, ng);
+	const float3 r2 = cross(ng, dp1);
+	const float det = dot(dp1, r1);
+	const float3 grad = (det < 0.0 ? -1.0 : 1.0) * (hx * r1 + hy * r2);
+	const float3 p = abs(det) * ng - grad;
+	const float l = dot(p, p);
+	return l > 1e-30 ? p * rsqrt(l) : ng;
+}
+
+// A tangent-space normal t (x along +u, y along +v, z out; from NmTangentNormal) turned into view space with the cotangent frame
+// of the derivatives of the position and of the texture coordinate (handedness included: mirrored and rotated layouts work).
+float3 NmCotangentPerturb(float3 ng, float3 dp1, float3 dp2, float2 duvdx, float2 duvdy, float3 t)
+{
+	if (t.x == 0.0 && t.y == 0.0)
+		return ng;
+	const float3 dp2perp = cross(dp2, ng);
+	const float3 dp1perp = cross(ng, dp1);
+	const float3 tu = dp2perp * duvdx.x + dp1perp * duvdy.x;
+	const float3 tv = dp2perp * duvdx.y + dp1perp * duvdy.y;
+	const float m = max(dot(tu, tu), dot(tv, tv));
+	if (m <= 1e-30)
+		return ng;
+	const float inv = rsqrt(m);
+	return normalize(tu * (inv * t.x) + tv * (inv * t.y) + ng * t.z);
+}
+
+// The terrain lights' delta: for each, diffuse x (sat(Np.L) - sat(Ng.L)) (0 where Np = Ng)
+float3 NmTerrainLightDelta(float3 np, float3 ng)
+{
+	float3 delta = float3(0.0, 0.0, 0.0);
+	const uint count = min((uint)g_nmTerrainParams.x, 3u);
+	for (uint l = 0; l < count; ++l)
+	{
+		const float3 L = g_nmTerrainDir[l].xyz;
+		delta += g_nmTerrainDiffuse[l].rgb * (saturate(dot(np, L)) - saturate(dot(ng, L)));
+	}
+	return delta;
+}
+
+// The stage cascade below is a copy of PixelMain's, kept separate so the classic shaders' bytecode stays byte-identical. A fix to
+// PixelMain must be copied here too; ext.normalmap.flat (the twins with a flat normal: 0 px against the classic picture) catches a drift.
+float4 PixelMainNM(VSOutputNM nm, const uint maxStages)
+{
+	const PSInput input = nm.ps;
+	const bool flat = (g_psFlags.w & (PSF_FLAT | PSF_SPRITE)) == PSF_FLAT;
+	float4 diffuse = flat ? input.diffuseFlat : input.diffuse;
+	const float4 specular = flat ? input.specularFlat : input.specular;
+
+	float3 uv[8];
+	float3 dx[8];
+	float3 dy[8];
+	[unroll] for (uint i = 0; i < maxStages; ++i)
+	{
+		const float3 c = StageCoord(i, input);
+		uv[i] = c;
+		dx[i] = ddx(c);
+		dy[i] = ddy(c);
+	}
+
+	// The lighting delta (before any branch: derivatives)
+	const float3 viewPos = nm.nmPosition.xyz;
+	const float3 dp1 = ddx(viewPos);
+	const float3 dp2 = ddy(viewPos);
+	float3 np = float3(0.0, 0.0, -1.0);
+	if (g_nmMode.w == 1u)
+	{
+		// F7 chunk 3b: terrain detail (roads, 3-way blend tiles): prelit with the terrain's baked lighting, so the delta is for the
+		// terrain lights (b11) on the triangle's normal, and the detail comes from stage 0's luminance in screen space
+		float ngLen;
+		const float3 ngT = NmFacetNormal(viewPos, dp1, dp2, ngLen);
+		np = ngT;
+		[branch] if ((g_nmMode.x != 0u || g_nmMode.z != 0u) && ngLen > 1e-30 && g_stage[0].y == STAGE_2D)
+		{
+			uint w, h, levels;
+			g_tex0.GetDimensions(0, w, h, levels);
+			const float2 d0x = dx[0].xy, d0y = dy[0].xy;
+			const float texels = max(length(d0x), length(d0y)) * (float)max(max(w, h), 1u);
+			const float k = clamp(1.0 / max(texels, 1e-4), 1.0, 8.0);
+			const float texelWorld = 0.5 * (length(dp1) + length(dp2)) / max(texels, 1e-6);	// world units per texel here
+			const float scale = g_nmParams.x * g_nmParams.y * texelWorld / (2.0 * k);
+			const float2 uv0 = uv[0].xy;
+			const float hx = (NmLuminance(uv0 + k * d0x, d0x, d0y) - NmLuminance(uv0 - k * d0x, d0x, d0y)) * scale;
+			const float hy = (NmLuminance(uv0 + k * d0y, d0x, d0y) - NmLuminance(uv0 - k * d0y, d0x, d0y)) * scale;
+			// F7 chunk 3c: a linked normal map (a road's own) is used as it is
+			np = g_nmMode.z != 0u ? NmCotangentPerturb(ngT, dp1, dp2, d0x, d0y, NmTangentNormal(uv0, d0x, d0y)) : NmSurfaceGradient(ngT, dp1, dp2, hx, hy);
+			diffuse.rgb = saturate(diffuse.rgb + NmTerrainLightDelta(np, ngT));
+		}
+	}
+	else
+	{
+		const float nlen = dot(nm.nmNormal.xyz, nm.nmNormal.xyz);
+		const float3 ng = nlen > 0.0 ? nm.nmNormal.xyz * rsqrt(nlen) : float3(0.0, 0.0, 0.0);
+		np = ng;
+		// a linked normal map is used whatever the source (with the flat source too: gate 1, ext.normalmap.companion)
+		if ((g_nmMode.x != 0u || g_nmMode.z != 0u) && g_stage[0].y == STAGE_2D && nlen > 0.0)
+		{
+			const float3 t = NmTangentNormal(uv[0].xy, dx[0].xy, dy[0].xy);
+			np = NmCotangentPerturb(ng, dp1, dp2, dx[0].xy, dy[0].xy, t);	// unchanged for a flat t
+		}
+		float3 delta = float3(0.0, 0.0, 0.0);
+		const uint count = min(n_vsFlags.z, 10u);
+		for (uint l = 0; l < count; ++l)
+		{
+			const uint type = (uint)n_lights[l].position.w;
+			float3 toLight;
+			float attenuation = 1.0;
+			if (type == 3u)
+			{
+				toLight = -n_lights[l].direction.xyz;
+			}
+			else
+			{
+				const float3 d = n_lights[l].position.xyz - viewPos;
+				const float distance = length(d);
+				toLight = distance > 0.0 ? d / distance : float3(0.0, 0.0, 0.0);
+				if (distance > n_lights[l].direction.w)
+				{
+					attenuation = 0.0;
+				}
+				else
+				{
+					const float a = n_lights[l].atten.x + n_lights[l].atten.y * distance + n_lights[l].atten.z * distance * distance;
+					attenuation = a > 0.0 ? 1.0 / a : 1.0;
+				}
+				if (type == 2u)
+				{
+					const float rho = dot(-toLight, n_lights[l].direction.xyz);
+					const float cosTheta = n_lights[l].spot.x;
+					const float cosPhi = n_lights[l].spot.y;
+					if (rho <= cosPhi)
+						attenuation = 0.0;
+					else
+						attenuation *= pow(max((rho - cosPhi) / max(cosTheta - cosPhi, 1e-6), 0.0), n_lights[l].atten.w);
+				}
+			}
+			delta += n_lights[l].diffuse.rgb * (attenuation * (saturate(dot(np, toLight)) - saturate(dot(ng, toLight))));
+		}
+		diffuse.rgb = saturate(diffuse.rgb + nm.nmDiffuse.rgb * delta);
+	}
+
+	// F7 chunk 4: the normal's change per pixel (outside any branch), for the specular's anti-aliasing
+	const float3 npDx = ddx(np);
+	const float3 npDy = ddy(np);
+
+	if (g_nmMode.y == 1u)
+		return float4(np * 0.5 + 0.5, 1.0);	// debug view normals: the view-space normal as colour
+
+	float4 current = diffuse;
+	float4 temp = float4(0.0, 0.0, 0.0, 0.0);
+	float2 bumpOffset = float2(0.0, 0.0);
+	float bumpLuminance = 1.0;
+	const uint stages = g_psFlags.x;
+	[unroll] for (uint s = 0; s < maxStages; ++s)
+	{
+		[branch] if (s < stages)
+		{
+			const uint4 co = g_colorOp[s];
+			const uint4 ao = g_alphaOp[s];
+			float4 tex = g_missingTexture;
+			const uint kind = g_stage[s].y;
+			if (kind == STAGE_2D)
+				tex = SampleStage(s, uv[s].xy + bumpOffset, dx[s].xy, dy[s].xy);
+			else if (kind == STAGE_CUBE)
+				tex = SampleCube(s, uv[s], dx[s], dy[s]);
+			tex.rgb *= bumpLuminance;
+			bumpOffset = float2(0.0, 0.0);
+			bumpLuminance = 1.0;
+
+			float4 result;
+			const bool bump = co.x == 22u || co.x == 23u;
+			if (bump)
+			{
+				const float4 m = g_bumpMat[s];
+				bumpOffset = float2(m.x * tex.x + m.z * tex.y, m.y * tex.x + m.w * tex.y);
+				if (co.x == 23u)
+					bumpLuminance = saturate(tex.z * g_bumpLum[s].x + g_bumpLum[s].y);
+				result = current;
+			}
+			else
+			{
+				const float4 c1 = Argument(co.y, current, diffuse, specular, tex, temp);
+				const float4 c2 = Argument(co.z, current, diffuse, specular, tex, temp);
+				const float4 c0 = Argument(co.w, current, diffuse, specular, tex, temp);
+				result = saturate(Operation(co.x, c1, c2, c0, diffuse, tex, current));
+			}
+			if (co.x != 24u)
+			{
+				if (ao.x == 1u)
+				{
+					result.a = current.a;
+				}
+				else
+				{
+					const float4 a1 = Argument(ao.y, current, diffuse, specular, tex, temp);
+					const float4 a2 = Argument(ao.z, current, diffuse, specular, tex, temp);
+					const float4 a0 = Argument(ao.w, current, diffuse, specular, tex, temp);
+					result.a = (ao.x == 22u || ao.x == 23u) ? current.a : saturate(Operation(ao.x, a1.aaaa, a2.aaaa, a0.aaaa, diffuse, tex, current).a);
+				}
+			}
+			if (g_stage[s].x == 5u)
+				temp = result;
+			else
+				current = result;
+		}
+	}
+
+	if ((g_psFlags.w & PSF_SPECULAR_ADD) != 0)
+		current.rgb = saturate(current.rgb + specular.rgb);
+	float3 specOut = float3(0.0, 0.0, 0.0);
+	// F7 chunk 4: the sun's specular (light 0 when it is directional) from the linked roughness map: GGX, height-correlated Smith
+	// visibility, Schlick Fresnel with F0 = lerp(0.04, the texture's colour, metallic); the roughness widened by the normal's
+	// change over the pixel (geometric specular anti-aliasing) so highlights do not shimmer while the camera moves
+	[branch] if (g_nmParams.w > 0.0 && g_nmTerrainParams.w > 0.5 && g_nmMode.w == 0u && n_vsFlags.z > 0u && (uint)n_lights[0].position.w == 3u)
+	{
+		const float4 rm = g_nmRough.SampleGrad(g_samp0, uv[0].xy, dx[0].xy, dy[0].xy);
+		const float rough = clamp(rm.r, 0.08, 1.0);	// review pass 10: 0.04 let D reach ~3000 on smooth metal (white sparkles)
+		const float metal = saturate(rm.g);
+		const float a = rough * rough;
+		const float kernel = dot(npDx, npDx) + dot(npDy, npDy);
+		const float a2 = clamp(a * a + min(2.0 * kernel, 0.18), 1e-4, 1.0);
+		const float3 V = normalize(-viewPos);
+		const float3 L = -n_lights[0].direction.xyz;
+		const float3 H = normalize(L + V);
+		const float NdotL = saturate(dot(np, L));
+		const float NdotV = max(dot(np, V), 1e-4);
+		const float NdotH = saturate(dot(np, H));
+		const float VdotH = saturate(dot(V, H));
+		const float dd = NdotH * NdotH * (a2 - 1.0) + 1.0;
+		const float D = a2 / (3.14159265 * dd * dd);
+		const float vis = 0.5 / (NdotL * sqrt(NdotV * NdotV * (1.0 - a2) + a2) + NdotV * sqrt(NdotL * NdotL * (1.0 - a2) + a2) + 1e-5);
+		const float3 base = g_tex0.SampleGrad(g_samp0, uv[0].xy, dx[0].xy, dy[0].xy).rgb;
+		const float3 F0 = lerp(float3(0.04, 0.04, 0.04), base, metal);
+		const float3 F = F0 + (1.0 - F0) * pow(1.0 - VdotH, 5.0);
+		// at most 4x the sun's colour (times the strength) before the saturate, so a tiny highlight cannot blow out to white
+		const float3 spec = min(D * vis * F * NdotL, 4.0) * n_lights[0].diffuse.rgb * g_nmParams.w;
+		current.rgb = saturate(current.rgb + spec);
+		specOut = saturate(spec);
+	}
+	if (g_nmMode.y == 3u)
+		return float4(specOut, 1.0);	// debug view nmspecular (chunk 5a): only the sun specular (black without one)
+	float4 o = FinishPixel(current, input);
+	if (g_nmMode.y == 2u)
+		o.rgb = lerp(o.rgb, float3(0.1, 0.9, 0.1), 0.45);	// debug view nmcoverage: the twins' draws tinted green
+	return o;
+}
+
+float4 ps_main_nm(VSOutputNM input) : SV_Target
+{
+	return PixelMainNM(input, 8u);
+}
+
+float4 ps_main_nm1(VSOutputNM input) : SV_Target
+{
+	return PixelMainNM(input, 1u);
+}
+
+float4 ps_main_nm2(VSOutputNM input) : SV_Target
+{
+	return PixelMainNM(input, 2u);
+}

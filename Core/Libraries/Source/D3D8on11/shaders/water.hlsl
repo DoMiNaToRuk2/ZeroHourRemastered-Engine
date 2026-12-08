@@ -1,0 +1,515 @@
+/*
+**	Command & Conquer Generals Zero Hour(tm)
+**	Copyright 2026 0 Hour Remastered contributors
+**
+**	This program is free software: you can redistribute it and/or modify
+**	it under the terms of the GNU General Public License as published by
+**	the Free Software Foundation, either version 3 of the License, or
+**	(at your option) any later version.
+**
+**	This program is distributed in the hope that it will be useful,
+**	but WITHOUT ANY WARRANTY; without even the implied warranty of
+**	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+**	GNU General Public License for more details.
+**
+**	You should have received a copy of the GNU General Public License
+**	along with this program.  If not, see <http://www.gnu.org/licenses/>.
+*/
+
+
+// D3D8on11 F8 (water, docs\plans\F8-water.md, chunk 2): the pixel shaders the game's marked water draws get in place of the
+// classic ones (DFFC98B0 standing water, 63222F72 rivers). The vertex data, the fixed-function vertex shader, the four texture
+// stages (water texture, sparkles, noise, shroud or bank alpha), the depth test and the shroud are the game's own; these
+// shaders read two more inputs made at the pass's first marked draw: the view depth of the scene and of the terrain alone
+// (t21, waterresolve.hlsl) and a copy of the world drawn so far (t22). The output is the final colour (the blend is replaced by
+// a plain write of rgb; the target's alpha, the classic soft-edge opacity, is kept).
+//
+// Per pixel: the classic colour of the draw (its lit shade times its texture: every map's look) is the colour of deep water;
+// the bed seen through the water (the copy, shifted by the ripples) is absorbed along the view ray (exp(-sigma L), sigma per
+// channel from the classic colour and the clarity); the sky (from the map's ambient and sun colours) is reflected by the
+// Fresnel term; the sun makes a glint on the ripples; everything fades to the bed as the depth under the surface goes to 0
+// (no hard line where the water polygon cuts the land). Where something other than the terrain is under the water, the
+// water's opacity over it never exceeds the classic opacity (fairness: nothing is harder to see than in classic).
+
+#include "legacy.hlsl"
+
+cbuffer WaterConstants : register(b8)
+{
+	float4 g_wProj;	// P11, P22, P31, P32
+	float4 g_wViewport;	// X, Y, 1 / W, 1 / H
+	float4 g_wPixels;	// pixels per world unit at view depth 1 (P22 H / 2), copy width, copy height, glint limit
+	float4 g_wInvView0;	// the inverse view's columns: world.x = dot(float4(view, 1), g_wInvView0)
+	float4 g_wInvView1;
+	float4 g_wInvView2;
+	float4 g_wSun;	// xyz: world direction towards the sun, w: 1 if the sun lights the surface
+	float4 g_wSunColor;	// rgb: the sun's colour, w: reflection strength
+	float4 g_wAmbient;	// rgb: the ambient colour, w: clarity
+	float4 g_wParams;	// x: waves, y: time (seconds), z: feather layers (combined classic opacity), w: the foam band's depth (world units, 0 = none)
+	uint4 g_wMode;	// x: classic blend (0 alpha, 1 destination alpha, 2 additive, 3 destination alpha additive), y: parts, z: kind, w: screen reflection steps (0 = sky only)
+	float4 g_wShade;	// the classic shade the vertex colours were made from (rivers: before the shroud), 0..1
+	row_major float4x4 g_wLight;	// chunk 3: world -> F5's light clip (valid when g_wShadow.x > 0)
+	float4 g_wShadow;	// x: 1 if the shadow map is bound, y: bias towards the sun (world units), z: 1 / map size, w: chunk 3d: the map's TransparentWaterDepth (at least 2; always set)
+	float4 g_wShadowShade;	// rgb: F5's darkness x (1 - the shadow colour)
+	float4 g_wSpare;	// x: chunk 3b's debug view (0 the picture, 1 depth, 2 reflection, 3 foam), yzw: the sky plane's tint
+	float4 g_wSky;	// chunk 3b: the sky plane: x texture coordinates per world unit (0 = none: the gradient), yz the scroll offset (0..1, wrapped on the CPU), w height
+};
+
+Texture2D<float2> g_waterDepth : register(t21);	// x: the scene's closest view depth, y: the terrain's
+Texture2D<float4> g_waterColor : register(t22);	// the world drawn so far (single sample)
+Texture2D<float> g_waterShadowMap : register(t23);	// chunk 3: F5's shadow map (when g_wShadow.x > 0)
+SamplerComparisonState g_waterShadowCmp : register(s8);
+Texture2D<float4> g_waterSky : register(t25);	// chunk 3b: the map's sky plane (the classic reflected cloud layer)
+SamplerState g_waterSkySampler : register(s9);
+
+static const uint WPART_DEPTH = 1u;
+static const uint WPART_REFRACTION = 2u;
+static const uint WPART_REFLECTION = 4u;
+static const uint WPART_SPECULAR = 8u;
+static const uint WPART_SPARKLES = 16u;
+static const uint WPART_FOAM = 32u;
+static const uint WPART_SHADOW = 64u;
+static const float WATER_CLASSIC_FLOOR = 0.75;	// chunk 3f: the depth colour's opacity over terrain >= this x the classic opacity
+
+/// pixel + distance in front of the camera -> "forward" view space: the view's x and y, z = the distance (positive for any
+/// visible point, whichever way the camera's view z points: WaterBind folds W3D's right-handed z into g_wProj.zw and the
+/// inverse view's z column, so WaterToWorld and WaterPixelOf take this space as it is)
+float3 WaterViewPos(float2 pix, float z)
+{
+	const float2 ndc = float2((pix.x - g_wViewport.x) * g_wViewport.z * 2.0 - 1.0, 1.0 - (pix.y - g_wViewport.y) * g_wViewport.w * 2.0);
+	return float3((ndc.x - g_wProj.z) * z / g_wProj.x, (ndc.y - g_wProj.w) * z / g_wProj.y, z);
+}
+
+float3 WaterToWorld(float3 v)
+{
+	const float4 h = float4(v, 1.0);
+	return float3(dot(h, g_wInvView0), dot(h, g_wInvView1), dot(h, g_wInvView2));
+}
+
+/// view space -> pixel (the inverse of WaterViewPos)
+float2 WaterPixelOf(float3 v)
+{
+	const float2 ndc = float2(v.x * g_wProj.x / v.z + g_wProj.z, v.y * g_wProj.y / v.z + g_wProj.w);
+	return float2(g_wViewport.x + (ndc.x + 1.0) * 0.5 / g_wViewport.z, g_wViewport.y + (1.0 - ndc.y) * 0.5 / g_wViewport.w);
+}
+
+/// chunk 3: the sun's lit fraction at a point of the surface (3 x 3 PCF of F5's map; 1 outside it or without it)
+float WaterShadowLit(float3 world)
+{
+	if (g_wShadow.x <= 0.0 || (g_wMode.y & WPART_SHADOW) == 0u)
+		return 1.0;
+	const float3 q = world + g_wSun.xyz * g_wShadow.y;
+	const float4 l = mul(float4(q, 1.0), g_wLight);
+	if (l.w <= 0.0)
+		return 1.0;
+	const float3 c = l.xyz / l.w;
+	const float2 uv = c.xy * float2(0.5, -0.5) + 0.5;
+	if (!(all(uv > 0.0) && all(uv < 1.0) && c.z < 1.0))
+		return 1.0;
+	float lit = 0.0;
+	[unroll] for (int y = -1; y <= 1; ++y)
+		[unroll] for (int x = -1; x <= 1; ++x)
+			lit += g_waterShadowMap.SampleCmpLevelZero(g_waterShadowCmp, uv + float2(x, y) * g_wShadow.z, c.z);
+	return lit / 9.0;
+}
+
+/// chunk 3: a smooth value noise in 0..1 (our own hash; no texture)
+float WaterHash(float2 p)
+{
+	p = frac(p * float2(0.1031, 0.1030));
+	p += dot(p, p.yx + 33.33);
+	return frac((p.x + p.y) * p.x);
+}
+
+float WaterNoise(float2 p)
+{
+	const float2 i = floor(p);
+	const float2 f = frac(p);
+	const float2 u = f * f * (3.0 - 2.0 * f);
+	const float a = WaterHash(i), b = WaterHash(i + float2(1.0, 0.0)), c = WaterHash(i + float2(0.0, 1.0)), d = WaterHash(i + float2(1.0, 1.0));
+	return lerp(lerp(a, b, u.x), lerp(c, d, u.x), u.y);
+}
+
+/// chunk 3h: how far (world units, horizontally) from the surface point pW the nearest shore is: a point of the scene behind the
+/// water (the bed, or anything standing in it) at or above the surface, at most 40 units above it (not aircraft). 24 taps on
+/// three rings around the pixel, out to WATER_SHORE_RADIUS world units; 2 x the radius when none is found.
+#define WATER_SHORE_RADIUS 16.0
+float WaterShoreDistance(float2 pixPos, float3 pW, float footprint)
+{
+	const float rPix = clamp(WATER_SHORE_RADIUS / max(footprint, 1e-3), 2.0, 64.0);
+	const int2 maxPix = int2(g_wPixels.yz) - 1;
+	float best = 2.0 * WATER_SHORE_RADIUS;
+	[unroll] for (uint ring = 1u; ring <= 3u; ++ring)
+	{
+		[unroll] for (uint k = 0u; k < 8u; ++k)
+		{
+			const float a = ((float)k + 0.5 * (float)(ring & 1u)) * 0.78539816;
+			const int2 q = clamp(int2(pixPos + float2(cos(a), sin(a)) * (rPix * (float)ring / 3.0)), int2(0, 0), maxPix);
+			const float d = g_waterDepth.Load(int3(q, 0)).x;
+			const float3 w = WaterToWorld(WaterViewPos(float2(q) + 0.5, d));
+			if (w.z >= pW.z - 0.25 && w.z <= pW.z + 40.0)
+				best = min(best, length(w.xy - pW.xy));
+		}
+	}
+	return best;
+}
+
+/// chunk 3: the foam's coverage (0..1) at world xy with h world units of water under the surface. A band that thins out
+/// towards foamDepth, broken up by two scrolling layers of noise; at a distance where the noise is smaller than a pixel it
+/// becomes its mean (no shimmer).
+float WaterFoam(float2 p, float h, float t, float footprint, float shoreDist)
+{
+	const float band = g_wParams.w;
+	if (band <= 0.0 || h >= band)
+		return 0.0;
+	const float x = h / band;	// 0 at the shore, 1 at the band's end
+	const float detail = saturate((5.5 / max(footprint, 1e-4) - 2.0) * 0.3);	// 1 near, 0 where a noise cell (5.5 units) is smaller than 2 pixels
+	float n = WaterNoise(p * 0.18 + float2(0.11, 0.07) * t) * 0.6 + WaterNoise(p * 0.45 - float2(0.05, 0.13) * t) * 0.4;
+	n = lerp(0.5, n, detail);
+	// the shoreline's lapping: a slow wave that moves the band's edge in and out
+	const float lap = 0.15 * sin(t * 0.9 + dot(p, float2(0.031, 0.027)));
+	float edge = 1.0 - smoothstep(0.35, 1.0, x + lap);
+	// chunk 3h: only near a real shoreline: the bed (or anything standing in the water) reaches the surface within 8-16 units.
+	// 3g estimated that distance as depth / bed slope, but the slope changes from one terrain triangle to the next, so a wide
+	// flat shallow shelf (Tournament Desert by the rocks) still had foam on its slightly steeper triangles (sandy flecks).
+	edge *= 1.0 - smoothstep(0.5 * WATER_SHORE_RADIUS, WATER_SHORE_RADIUS, shoreDist);
+	const float threshold = lerp(0.25, 0.75, saturate(x + lap));
+	return edge * smoothstep(threshold - 0.12, threshold + 0.12, n);
+}
+
+/// chunk 3: a screen-space reflection: the ray from the surface (view space) along dirV is marched in screen space against the
+/// scene's depth (steps, then 4 refinements). Returns the colour drawn so far where it hits and the confidence (0 = nothing
+/// found: the sky). No jitter and no history: a still frame repeats exactly.
+float4 WaterScreenReflect(float3 startV, float3 dirV, float surfaceZWorld, const uint steps)
+{
+	float maxLen = 800.0;
+	if (dirV.z < 0.0)
+		maxLen = min(maxLen, (startV.z - 2.0) / -dirV.z);	// stop before the camera's near plane
+	if (maxLen <= 1.0)
+		return float4(0.0, 0.0, 0.0, 0.0);
+	const float3 endV = startV + dirV * maxLen;
+	const float2 p0 = WaterPixelOf(startV);
+	float2 p1 = WaterPixelOf(endV);
+	// clip the segment to the viewport
+	const float2 lo = g_wViewport.xy + 0.5, hi = g_wViewport.xy + 1.0 / g_wViewport.zw - 0.5;
+	const float2 d = p1 - p0;
+	float sMax = 1.0;
+	if (d.x > 0.0) sMax = min(sMax, (hi.x - p0.x) / d.x);
+	if (d.x < 0.0) sMax = min(sMax, (lo.x - p0.x) / d.x);
+	if (d.y > 0.0) sMax = min(sMax, (hi.y - p0.y) / d.y);
+	if (d.y < 0.0) sMax = min(sMax, (lo.y - p0.y) / d.y);
+	sMax = saturate(sMax);
+	const float pixels = length(d) * sMax;
+	if (pixels < 2.0)
+		return float4(0.0, 0.0, 0.0, 0.0);
+	const float iz0 = 1.0 / startV.z, iz1 = 1.0 / endV.z;
+	float prev = 0.0;
+	float hitS = -1.0;
+	[loop] for (uint i = 1u; i <= steps; ++i)
+	{
+		// steps a little denser near the start (small objects close to the water are found first)
+		const float u = (float)i / (float)steps;
+		const float s = sMax * u * u * 0.5 + sMax * u * 0.5;
+		const float2 pix = p0 + d * s;
+		const float rayZ = 1.0 / lerp(iz0, iz1, s);
+		const float sceneZ = g_waterDepth.Load(int3(pix, 0)).x;
+		const float prevZ = 1.0 / lerp(iz0, iz1, prev);
+		const float thickness = abs(rayZ - prevZ) + 6.0 + 0.01 * rayZ;
+		if (rayZ > sceneZ + 0.25 && rayZ - sceneZ < thickness)
+		{
+			// refine between the last step in front and this one
+			float a = prev, b = s;
+			[unroll] for (uint k = 0u; k < 4u; ++k)
+			{
+				const float m = 0.5 * (a + b);
+				const float mz = 1.0 / lerp(iz0, iz1, m);
+				if (mz > g_waterDepth.Load(int3(p0 + d * m, 0)).x + 0.25)
+					b = m;
+				else
+					a = m;
+			}
+			hitS = b;
+			break;
+		}
+		prev = s;
+	}
+	if (hitS < 0.0)
+		return float4(0.0, 0.0, 0.0, 0.0);
+	const float2 hitPix = p0 + d * hitS;
+	const int2 hp = int2(hitPix);
+	const float hitZ = g_waterDepth.Load(int3(hp, 0)).x;
+	// what is under the water (the bed seen through it, other water) is not a reflection
+	const float3 hitW = WaterToWorld(WaterViewPos(hitPix, hitZ));
+	if (hitW.z < surfaceZWorld - 1.0)
+		return float4(0.0, 0.0, 0.0, 0.0);
+	// confidence: fades near the screen's edges, at the ray's far end, and for rays towards the camera
+	const float2 edgeDist = min(hitPix - g_wViewport.xy, g_wViewport.xy + 1.0 / g_wViewport.zw - hitPix) * g_wViewport.zw;
+	const float edgeFade = saturate(min(edgeDist.x, edgeDist.y) / 0.08);
+	const float farFade = 1.0 - smoothstep(0.7, 1.0, hitS);
+	const float towards = saturate(1.0 + dirV.z * 1.5);
+	return float4(g_waterColor.Load(int3(hp, 0)).rgb, edgeFade * farFade * towards);
+}
+
+/// chunk 3b: the sky seen along R (world, z up) from a surface point: the map's sky plane where the ray meets it g_wSky.w
+/// above the surface (scrolling with the water's clock, tinted like the classic sky plane), faded into the gradient towards
+/// the horizon where the plane's texture would stretch. Without a sky plane: the gradient.
+float3 WaterSky(float3 surfaceW, float3 R, float3 gradient, float t)
+{
+	if (g_wSky.x <= 0.0)
+		return gradient;
+	const float rz = max(R.z, 0.05);
+	const float2 hit = surfaceW.xy + R.xy * (g_wSky.w / rz);
+	const float2 uv = hit * g_wSky.x + g_wSky.yz;	// yz: the scroll offset, wrapped on the CPU
+	const float3 plane = g_waterSky.Sample(g_waterSkySampler, uv).rgb * g_wSpare.yzw;
+	return lerp(gradient, plane, smoothstep(0.05, 0.35, R.z));
+}
+
+float WaterFog(PSInput input)
+{
+	float f = 1.0;
+	if (g_fogPS.x != 0u)
+	{
+		f = input.fog.x;
+		if (g_fogPS.x == 2u)
+			f = FogFactor(g_fogPS.y, g_fogPS.z != 0u ? input.fog.y : input.position.z, g_fogParamsPS);
+	}
+	return saturate(f);
+}
+
+// The ripples' slope (d height / dx, d height / dy) at p (world units for standing water, the river's own coordinates scaled
+// to world units for rivers): a fixed sum of directional waves, each faded out where it is smaller than a few pixels.
+float2 WaterSlope(float2 p, float t)
+{
+	static const float4 waves[6] =
+	{
+		// direction xy (unit), wavelength (world units), slope amplitude
+		float4(0.80, 0.60, 31.0, 0.050),
+		float4(-0.50, 0.87, 19.0, 0.045),
+		float4(0.97, -0.26, 12.5, 0.040),
+		float4(-0.92, -0.39, 8.3, 0.035),
+		float4(0.31, 0.95, 5.4, 0.030),
+		float4(-0.17, -0.98, 3.6, 0.025),
+	};
+	const float2 fw = fwidth(p);
+	const float footprint = max(fw.x, fw.y);
+	float2 g = float2(0.0, 0.0);
+	[unroll] for (uint i = 0; i < 6; ++i)
+	{
+		const float4 w = waves[i];
+		const float k = 6.2831853 / w.z;
+		const float speed = 1.1 * sqrt(w.z);
+		const float phase = k * (dot(w.xy, p) - speed * t);
+		const float fade = saturate(w.z / (6.0 * max(footprint, 1e-4)) - 0.5);
+		g += w.xy * (w.w * fade * cos(phase));
+	}
+	return g;
+}
+
+float4 WaterPixel(PSInput input, const uint kind)
+{
+	const uint parts = g_wMode.y;
+	const float4 v0 = V0(input);
+	const float4 t0 = Tex(0, input), t1 = Tex(1, input), t2 = Tex(2, input), t3 = Tex(3, input);
+
+	// The classic draw's own colour (no sparkles), its classic opacity, the shroud factor and the sparkles.
+	float3 deep;
+	float classicAlpha;
+	float3 shroud;
+	float3 sparkle;
+	if (kind == 2u)
+	{
+		// River (63222F72): v0 is the shade times the shroud (alpha too), t3 the banks' alpha
+		const float s = g_wShade.a > 0.0 ? saturate(v0.a / g_wShade.a) : 1.0;
+		shroud = float3(s, s, s);
+		deep = g_wShade.rgb * t0.rgb;
+		classicAlpha = t0.a * t3.a;
+		sparkle = (t1.rgb * t2.rgb + t3.rgb) * g_wShade.a;
+	}
+	else
+	{
+		// Standing water (DFFC98B0): r0 = v0 t0, r0.rgb += t1 t2, r0.rgb *= t3 (the shroud)
+		shroud = t3.rgb;
+		deep = v0.rgb * t0.rgb;
+		classicAlpha = v0.a * t0.a;
+		sparkle = t1.rgb * t2.rgb;
+	}
+
+	const int2 pix = int2(input.position.xy);
+	const float4 bed0 = g_waterColor.Load(int3(pix, 0));
+	const uint mode = g_wMode.x;
+	if (mode == 1u || mode == 3u)
+		classicAlpha = bed0.a;	// the soft edge: the shoreline pass's destination alpha
+	const float layers = max(g_wParams.z, 1.0);
+	classicAlpha = 1.0 - pow(saturate(1.0 - classicAlpha), layers);	// FeatherWater: the layers' combined opacity
+	const bool additive = mode >= 2u;
+
+	// The surface and the bed in view space; the depth under the surface (vertical) and the path through the water.
+	const float zSurface = input.fog.y;
+	float2 depth = g_waterDepth.Load(int3(pix, 0));
+	if (depth.x < zSurface)
+		depth.x = max(depth.y, zSurface);	// an MSAA edge sample in front: the terrain behind
+	const bool object = depth.x < depth.y - max(0.5, 0.002 * depth.y);
+	const float3 surfaceV = WaterViewPos(input.position.xy, zSurface);
+	const float3 bedV = WaterViewPos(input.position.xy, depth.x);
+	const float3 surfaceW = WaterToWorld(surfaceV);
+	const float3 bedW = WaterToWorld(bedV);
+	const float3 camera = float3(g_wInvView0.w, g_wInvView1.w, g_wInvView2.w);
+	const float h = max(surfaceW.z - bedW.z, 0.0);
+	const float pathLength = length(bedV - surfaceV);
+	const float edge = (parts & WPART_DEPTH) != 0u ? saturate(h / 1.5) : 1.0;
+
+	// Ripples: world xy for standing water; for rivers the same, so the banks and the standing water match (the river's own
+	// texture still flows with its coordinates).
+	const float waves = g_wParams.x;
+	const float2 slope = WaterSlope(surfaceW.xy, g_wParams.y) * waves;
+	const float2 fwp = fwidth(surfaceW.xy);	// outside any branch (the foam's distance fade)
+	const float footprint = max(fwp.x, fwp.y);
+	const float3 n = normalize(float3(-slope, 1.0));
+
+	// Refraction: the bed seen through the ripples, never an object in front of the water.
+	float3 bed = bed0.rgb;
+	if ((parts & WPART_REFRACTION) != 0u && waves > 0.0)
+	{
+		const float pxPerUnit = g_wPixels.x / max(zSurface, 1.0);
+		float2 offset = slope * (6.0 * saturate(h / 6.0)) * pxPerUnit;
+		const float len = length(offset);
+		if (len > 24.0)
+			offset *= 24.0 / len;
+		const int2 q = clamp(pix + int2(round(offset)), int2(0, 0), int2(g_wPixels.yz) - 1);
+		const float2 dq = g_waterDepth.Load(int3(q, 0));
+		if (dq.x > zSurface + 0.5)
+			bed = g_waterColor.Load(int3(q, 0)).rgb;
+	}
+
+	// Depth colour: absorption along the view ray, per channel from the classic colour (blue lakes stay blue).
+	float3 opacity;
+	if ((parts & WPART_DEPTH) != 0u)
+	{
+		const float clarity = g_wAmbient.w;
+		const float peak = max(max(deep.r, deep.g), max(deep.b, 1e-3));
+		const float3 tint = deep / peak;
+		// chunk 3d: the absorption length scales with the map's TransparentWaterDepth (the depth where the classic water is fully
+		// opaque): at clarity 1 a path of that length lets through about a third of the bed in the water's own colour and
+		// about a tenth or less in the others, so the maps' shallow lakes keep their colour and only their shores show the bed
+		const float3 sigma = (1.25 - 0.75 * tint) * 2.0 / max(clarity * g_wShadow.w, 1e-3);
+		opacity = 1.0 - exp(-sigma * pathLength);
+		// Never more opaque than the classic water over anything that is not the terrain, nor than the classic floor at the bed.
+		if (object)
+			opacity = min(opacity, classicAlpha);
+		else
+			// chunk 3f: over the terrain at least 3/4 of the classic opacity, so beds the maps hid under opaque classic water
+			// (Tournament Desert's sand-and-gravel river bed) show only faintly, as a lighter shallow tint
+			opacity = max(opacity, (float3)(WATER_CLASSIC_FLOOR * classicAlpha));
+	}
+	else
+	{
+		opacity = float3(classicAlpha, classicAlpha, classicAlpha);
+	}
+
+	// chunk 3: the sun's shadow at the surface (F5's map): the water's own colour is lit less, the glint goes
+	const float lit = WaterShadowLit(surfaceW);
+	deep *= 1.0 - g_wShadowShade.rgb * ((1.0 - lit) * 0.6);
+
+	const float fog = WaterFog(input);
+	const float3 deepFogged = lerp(g_fogColor.rgb, deep * shroud, fog);
+	float3 colour;
+	if (additive)
+		colour = bed + deepFogged * opacity;	// additive maps: the water only adds light
+	else
+		colour = lerp(bed, deepFogged, opacity);
+	if ((parts & WPART_SPARKLES) != 0u)
+		colour += sparkle * shroud * 0.5 * fog * max(max(opacity.r, opacity.g), opacity.b);
+
+	// Reflection of the sky (the map's own light colours), by the Fresnel term.
+	const float3 I = normalize(surfaceW - camera);
+	float4 ssrSeen = float4(0.0, 0.0, 0.0, 0.0);	// chunk 3b: for the reflection debug view
+	if ((parts & WPART_REFLECTION) != 0u)
+	{
+		const float3 R = reflect(I, n);
+		const float cosTheta = saturate(dot(-I, n));
+		const float f = (0.02 + 0.98 * pow(1.0 - cosTheta, 5.0)) * g_wSunColor.w;
+		const float3 light = g_wAmbient.rgb + 0.5 * g_wSunColor.rgb;
+		const float3 sky = lerp(light * float3(0.85, 0.90, 1.0), light * float3(0.50, 0.66, 1.0), saturate(R.z));
+		float3 reflected = lerp(g_fogColor.rgb, WaterSky(surfaceW, R, sky, g_wParams.y) * shroud, fog);
+		// chunk 3: what is on screen above the water (trees, buildings, units, the far bank), the sky where nothing is found.
+		// A calmer normal than the glint's keeps the reflected picture from breaking up.
+		if (g_wMode.w > 0u)
+		{
+			const float3 Rs = reflect(I, normalize(float3(-slope * 0.35, 1.0)));
+			// world -> forward view space (the transpose of the inverse view's rotation, z column already signed)
+			const float3 Rv = Rs.x * g_wInvView0.xyz + Rs.y * g_wInvView1.xyz + Rs.z * g_wInvView2.xyz;
+			const float4 ssr = WaterScreenReflect(surfaceV, Rv, surfaceW.z, g_wMode.w);
+			reflected = lerp(reflected, ssr.rgb, ssr.a);	// the copy is already fogged and shrouded
+			ssrSeen = ssr;
+		}
+		colour = lerp(colour, reflected, saturate(f) * edge);
+	}
+
+	// chunk 3: shore and contact foam where the water is shallow (the same rule around anything standing in the water), lit
+	// by the sun (in its shadow, the ambient alone) and the ambient
+	float foam = 0.0;
+	if ((parts & WPART_FOAM) != 0u && g_wParams.w > 0.0)
+	{
+		// chunk 3h: the shore search only inside the band (WaterFoam returns 0 beyond it)
+		const float shoreDist = h < g_wParams.w ? WaterShoreDistance(input.position.xy, surfaceW, footprint) : 2.0 * WATER_SHORE_RADIUS;
+		foam = WaterFoam(surfaceW.xy, h, g_wParams.y, footprint, shoreDist);
+		if (foam > 0.0)
+		{
+			float3 foamLight = saturate(g_wAmbient.rgb + g_wSunColor.rgb * (saturate(g_wSun.z) * g_wSun.w * lit)) * 0.85;
+			// chunk 3h: foam is white: keep only a third of the light's tint (Tournament Desert's orange light made it sand-coloured)
+			foamLight = lerp((float3)dot(foamLight, float3(0.299, 0.587, 0.114)), foamLight, 0.35);
+			const float3 foamColour = lerp(g_fogColor.rgb, foamLight * shroud, fog);
+			colour = additive ? colour + foamColour * (foam * 0.4) : lerp(colour, foamColour, foam * 0.6);
+		}
+	}
+
+	// The sun's glint on the ripples.
+	if ((parts & WPART_SPECULAR) != 0u && g_wSun.w > 0.0)
+	{
+		const float3 H = normalize(g_wSun.xyz - I);
+		const float nh = saturate(dot(n, H));
+		const float sunUp = saturate(g_wSun.z * 4.0);
+		const float3 glint = g_wSunColor.rgb * (pow(nh, 600.0) * 5.0 + pow(nh, 60.0) * 0.12) * sunUp;
+		colour += min(glint, g_wPixels.www) * shroud * fog * edge * lit;
+	}
+
+	// chunk 3b: the debug views (-remasterDebugView waterdepth | waterreflect | waterfoam) replace the colour
+	const float dbgView = g_wSpare.x;
+	if (dbgView > 0.5)
+	{
+		float3 shown;
+		if (dbgView < 1.5)
+		{
+			// the depth under the surface (white = 40 units), red over an object (the clamp), cyan in the soft edge
+			const float g = saturate(h / 40.0);
+			shown = object ? float3(1.0, 0.5 * g, 0.5 * g) : (h < 1.5 ? float3(0.0, 0.8, 0.8) * (0.4 + 0.6 * edge) : float3(g, g, g));
+		}
+		else if (dbgView < 2.5)
+		{
+			// what the screen reflection found, by its confidence; dark magenta where the sky is used
+			shown = ssrSeen.rgb * ssrSeen.a + float3(0.25, 0.0, 0.25) * (1.0 - ssrSeen.a);
+		}
+		else
+		{
+			// the foam (white) inside its band (dark blue)
+			const float band = g_wParams.w;
+			shown = (band > 0.0 && h < band) ? lerp(float3(0.0, 0.0, 0.35), float3(1.0, 1.0, 1.0), foam) : float3(0.0, 0.0, 0.0);
+		}
+		return float4(shown, bed0.a);
+	}
+
+	// The soft edge: the bed as it was, where the water is 0 deep.
+	colour = lerp(bed0.rgb, colour, edge);
+	if (kind == 2u)
+		colour = lerp(bed0.rgb, colour, saturate(t3.a));	// the river's banks
+	return float4(max(colour, 0.0), bed0.a);
+}
+
+float4 ps_water_trapezoid(PSInput input) : SV_Target
+{
+	return WaterPixel(input, 1u);
+}
+
+float4 ps_water_river(PSInput input) : SV_Target
+{
+	return WaterPixel(input, 2u);
+}
