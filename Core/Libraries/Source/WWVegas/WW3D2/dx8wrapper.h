@@ -153,6 +153,13 @@ extern DX8Wrapper_ShadowReachHookType DX8Wrapper_ShadowReachHook;
 extern unsigned DX8Wrapper_SoftParticleClass;
 typedef void (*DX8Wrapper_SoftParticleClassHookType) (unsigned cls);
 extern DX8Wrapper_SoftParticleClassHookType DX8Wrapper_SoftParticleClassHook;
+/*
+** 0 Hour Remastered (F7 chunk 3b): the terrain's detail draws (roads, the 3-way blend tiles: prelit with the terrain's baked
+** lighting, drawn after the base terrain) are bracketed by calls of this hook with 1 before and 0 after, so the native renderer
+** can light them per pixel like the base terrain. Null (the default) = no call; client rendering only.
+*/
+typedef void (*DX8Wrapper_NormalMapTerrainClassHookType) (unsigned cls);
+extern DX8Wrapper_NormalMapTerrainClassHookType DX8Wrapper_NormalMapTerrainClassHook;
 
 const unsigned MAX_TEXTURE_STAGES=8;
 const unsigned MAX_VERTEX_STREAMS=2;

@@ -182,6 +182,7 @@ NativeDevice8::~NativeDevice8()
 	LogShadowSummary();	// W5/F5 chunk 2
 	LogSoftSummary();	// F6
 	LogAoSummary();	// F4 chunk 2
+	LogNormalMapSummary();	// F7 chunk 2
 	if (m_profile.enabled && m_context)
 	{
 		EndGpuFrame();
@@ -530,6 +531,7 @@ void NativeDevice8::ReleaseSizeDependent()
 	ReleaseShadow();	// W5/F5 chunk 2: the same
 	ReleaseSoft();	// F6: the same
 	ReleaseAo();	// F4 chunk 2: the same
+	ReleaseNormalMaps();	// F7 chunk 2: the same
 	ReleaseWorldTarget();	// W3: the same
 	ReleasePostChain();	// F1: the same
 	PixelHistoryRelease();	// testing aid -d3d11PixelHistory: the same

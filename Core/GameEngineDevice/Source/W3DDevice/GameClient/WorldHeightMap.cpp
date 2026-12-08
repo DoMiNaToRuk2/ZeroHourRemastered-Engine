@@ -52,6 +52,7 @@
 #include "W3DDevice/GameClient/W3DShadow.h"
 
 #include "Common/file.h"
+#include <vector>	// 0 Hour Remastered (F7 chunk 3c)
 
 
 #define K_OBSOLETE_HEIGHT_MAP_VERSION 8
@@ -2112,6 +2113,8 @@ void WorldHeightMap::setTextureLOD(Int lod)
 		m_terrainTex->setLOD(lod);
 }
 
+WorldHeightMap_TerrainAtlasHookType WorldHeightMap_TerrainAtlasHook = nullptr;	// 0 Hour Remastered (F7 chunk 3c)
+
 TextureClass *WorldHeightMap::getTerrainTexture()
 {
 	if (m_terrainTex == nullptr) {
@@ -2124,6 +2127,41 @@ TextureClass *WorldHeightMap::getTerrainTexture()
 		REF_PTR_RELEASE(m_terrainTex);
 		m_terrainTex = MSGNEW("WorldHeightMap_getTerrainTexture") TerrainTextureClass(pow2Height);
 		m_terrainTexHeight = m_terrainTex->update(this);
+		if (WorldHeightMap_TerrainAtlasHook != nullptr && m_terrainTexHeight) {
+			// 0 Hour Remastered (F7 chunk 3c): where each texture class sits in the atlas, for the renderer's normal atlas (client only;
+			// the TGA headers are read again only for their row order)
+			std::vector<WorldHeightMapAtlasClass> classes;
+			std::vector<AsciiString> names;
+			names.reserve(m_numTextureClasses);
+			for (Int c = 0; c < m_numTextureClasses; c++) {
+				WorldHeightMapAtlasClass info;
+				info.texture = nullptr;
+				info.position = m_textureClasses[c].positionInTexture;
+				info.widthInTiles = m_textureClasses[c].width;
+				info.topLeftOrigin = false;
+				info.tileExtent = TILE_PIXEL_EXTENT;	// chunk 5a; at the hd-terrain merge: getTileExtent() and getTileOffset()/2
+				info.border = TILE_OFFSET/2;
+				TerrainType *terrain = TheTerrainTypes ? TheTerrainTypes->findTerrain(m_textureClasses[c].name) : nullptr;
+				if (terrain != nullptr) {
+					names.push_back(terrain->getTexture());
+					char texturePath[_MAX_PATH];
+					snprintf(texturePath, ARRAY_SIZE(texturePath), "%s%s", TERRAIN_TGA_DIR_PATH, terrain->getTexture().str());
+					File *theFile = TheFileSystem->openFile(texturePath, File::READ|File::BINARY);
+					if (theFile != nullptr) {
+						TTargaHeader hdr;
+						if (theFile->read(&hdr, sizeof(hdr)) == sizeof(hdr))
+							info.topLeftOrigin = (hdr.flags & 0x20) != 0;
+						theFile->close();
+					}
+				} else {
+					names.push_back(AsciiString::TheEmptyString);
+				}
+				classes.push_back(info);
+			}
+			for (size_t c = 0; c < classes.size(); c++)
+				classes[c].texture = names[c].isEmpty() ? nullptr : names[c].str();
+			WorldHeightMap_TerrainAtlasHook(m_terrainTex, (Int)classes.size(), classes.empty() ? nullptr : &classes[0]);
+		}
 		char buf[64];
 		sprintf(buf, "Base tex height %d", pow2Height);
 		DEBUG_LOG((buf));

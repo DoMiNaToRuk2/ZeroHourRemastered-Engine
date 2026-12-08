@@ -2008,6 +2008,67 @@ Int parseRemasterSoftParticlesRange(char *args[], int num)
 }
 
 //=============================================================================
+// 0 Hour Remastered (F7 chunk 2, normal maps): -remasterNormalMaps <on|off> overrides RemasterNormalMaps; -remasterNormalMapStrength
+// overrides its key; -remasterNormalMapTest, -remasterNormalMapScale and -remasterNormalMapFlipY are testing aids. Client rendering
+// only (W3DRemasterRenderTools.cpp).
+Int parseRemasterNormalMaps(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterNormalMapsSwitch = args[1];
+	return 2;
+}
+
+Int parseRemasterNormalMapStrength(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterNormalMapStrength = args[1];
+	return 2;
+}
+
+Int parseRemasterNormalMapTest(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterNormalMapTest = args[1];
+	return 2;
+}
+
+Int parseRemasterNormalMapScale(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterNormalMapScale = args[1];
+	return 2;
+}
+
+Int parseRemasterNormalMapDir(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterNormalMapDir = args[1];
+	return 2;
+}
+
+// F7 chunk 3: -remasterNormalMapTerrain <on|off> overrides RemasterNormalMapTerrain
+Int parseRemasterNormalMapTerrain(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterNormalMapTerrainSwitch = args[1];
+	return 2;
+}
+
+// F7 chunk 4: -remasterNormalMapSpecular <0..1> overrides RemasterNormalMapSpecular
+Int parseRemasterNormalMapSpecular(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterNormalMapSpecular = args[1];
+	return 2;
+}
+
+Int parseRemasterNormalMapFlipY(char *args[], int num)
+{
+	TheWritableGlobalData->m_remasterNormalMapFlipY = TRUE;
+	return 1;
+}
+
+//=============================================================================
 // 0 Hour Remastered: testing aid (W3): -remasterExposure <f> multiplies the world's colour when a separate world target is
 // written to the back buffer (default 1). Client only.
 Int parseRemasterExposure(char *args[], int num)
@@ -2400,6 +2461,14 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterSSAOMultiBounce", parseRemasterSSAOMultiBounce },
 	{ "-remasterSSAOEdgeFade", parseRemasterSSAOEdgeFade },
 	{ "-remasterCaptureDepth", parseRemasterCaptureDepth },
+	{ "-remasterNormalMaps", parseRemasterNormalMaps },
+	{ "-remasterNormalMapStrength", parseRemasterNormalMapStrength },
+	{ "-remasterNormalMapTest", parseRemasterNormalMapTest },
+	{ "-remasterNormalMapScale", parseRemasterNormalMapScale },
+	{ "-remasterNormalMapFlipY", parseRemasterNormalMapFlipY },
+	{ "-remasterNormalMapDir", parseRemasterNormalMapDir },
+	{ "-remasterNormalMapTerrain", parseRemasterNormalMapTerrain },
+	{ "-remasterNormalMapSpecular", parseRemasterNormalMapSpecular },
 	{ "-showLowFPS", parseRemasterShowLowFPS },
 	{ "-remasterVSync", parseRemasterVSync },
 

@@ -1671,6 +1671,35 @@ bool NativeDevice8::PrepareDraw(D3DPRIMITIVETYPE type, UINT primitiveCount)
 		m_bound.layout = layout;
 	}
 	ID3D11VertexShader* vs = legacyVS ? legacyVS->vs : m_ffVS;
+	// F7 chunk 2: a lit, textured, opaque mesh draw of an armed OPAQUE pass gets the normal-mapped twin (vs_main_nm, ps_main_nm*).
+	// Off, this is the only test.
+	bool nmDraw = false;
+	ID3D11PixelShader* nmTerrainPS = nullptr;	// F7 chunk 3: the base terrain's (3b: or a road port's) twin in an armed TERRAIN pass
+	bool nmDetailFF = false;	// F7 chunk 3b: terrain detail through the fixed-function stages
+	if (m_nmArmed && m_nmTerrainPass)
+	{
+		bool wrap = false;
+		for (UINT s = 0; s < 8 && !wrap; ++s)
+			wrap = StageWrapMask(s) != 0;
+		nmTerrainPS = NmTerrainShader(type, fvf, legacyVS, legacyPS, wrap, &nmDetailFF);
+		if (nmTerrainPS || nmDetailFF)
+		{
+			vs = m_nmVS;
+			m_nmTerrainPrimitives += primitiveCount;
+		}
+	}
+	else if (m_nmArmed)
+	{
+		bool wrap = false;
+		for (UINT s = 0; s < 8 && !wrap; ++s)
+			wrap = StageWrapMask(s) != 0;
+		nmDraw = NmDrawWanted(type, fvf, legacyVS != nullptr || legacyPS != nullptr, wrap);
+		if (nmDraw)
+		{
+			vs = m_nmVS;
+			m_nmPrimitives += primitiveCount;
+		}
+	}
 	if (!m_bound.valid || m_bound.vs != vs)
 	{
 		m_context->VSSetShader(vs, nullptr, 0);
@@ -1752,6 +1781,19 @@ bool NativeDevice8::PrepareDraw(D3DPRIMITIVETYPE type, UINT primitiveCount)
 		// F6: the same cascade, faded by the distance to the scene behind the particle (b7, t20)
 		ps = m_psStages <= 1 ? m_ffPSSoft1 : (m_psStages == 2 ? m_ffPSSoft2 : m_ffPSSoft);
 		SoftBind(softKind);
+	}
+	if (nmDraw || nmDetailFF)
+	{
+		// F7 chunk 2: the same cascade with the per-pixel lighting delta (b10 the vertex constants, b11, t24); 3b: in its terrain
+		// mode for terrain detail (the terrain lights, b11)
+		ps = m_psStages <= 1 ? m_nmPS1 : (m_psStages == 2 ? m_nmPS2 : m_nmPS);
+		NmBind();
+	}
+	if (nmTerrainPS)
+	{
+		// F7 chunk 3: the terrain port with the per-pixel lighting delta for the terrain lights (b11)
+		ps = nmTerrainPS;
+		NmBind();
 	}
 	if (!m_bound.valid || m_bound.ps != ps)
 	{

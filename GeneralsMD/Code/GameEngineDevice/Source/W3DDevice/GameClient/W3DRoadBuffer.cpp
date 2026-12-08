@@ -3327,6 +3327,8 @@ void W3DRoadBuffer::drawRoads(CameraClass * camera, TextureClass *cloudTexture, 
 	}
 	m_updateBuffers = false;
 
+	if (DX8Wrapper_NormalMapTerrainClassHook != nullptr)
+		DX8Wrapper_NormalMapTerrainClassHook(1);	// 0 Hour Remastered (F7 chunk 3b): the roads are terrain detail
 	for (stacking=0; stacking <= maxStacking; stacking++) {
 		for (i=0; i<m_maxRoadTypes; i++) {
 			if (stacking != m_roadTypes[i].getStacking()) {
@@ -3360,6 +3362,8 @@ void W3DRoadBuffer::drawRoads(CameraClass * camera, TextureClass *cloudTexture, 
  				W3DShaderManager::resetShader(st);
 		}
 	}
+	if (DX8Wrapper_NormalMapTerrainClassHook != nullptr)
+		DX8Wrapper_NormalMapTerrainClassHook(0);	// 0 Hour Remastered (F7 chunk 3b)
 #ifdef LOG_STATS
 	if (loadBuffers) {
 		DEBUG_LOG(("Road poly count %d", polys));

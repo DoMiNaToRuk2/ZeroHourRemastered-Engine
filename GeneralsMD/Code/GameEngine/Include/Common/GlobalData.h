@@ -740,6 +740,19 @@ public:
 	AsciiString m_remasterSSAOMultiBounce;	///< -remasterSSAOMultiBounce <on|off>: testing aid (F4 chunk 3), bright surfaces lift their occlusion (default on)
 	AsciiString m_remasterSSAOEdgeFade;	///< -remasterSSAOEdgeFade <0..0.25>: testing aid (F4 chunk 3), the share of the screen over which the occlusion fades out at its edges (default 0.02)
 	Bool m_remasterCaptureDepth;	///< -remasterCaptureDepth: testing aid (F4 chunk 3), with RemasterSSAO on each capture PNG gets the view-space depth as a .pfm next to it
+	// F7 chunk 2 (normal maps on units and buildings; after the last remaster member, G56)
+	Int m_remasterNormalMaps;	///< Options.ini RemasterNormalMaps = Off (default) / On (0 / 1): the native renderer lights units and buildings per pixel with normal maps derived from their own textures, the 3D world only (F7; needs the native renderer's extension version 18)
+	AsciiString m_remasterNormalMapsSwitch;	///< -remasterNormalMaps <on|off>: overrides RemasterNormalMaps
+	Real m_remasterNormalMapStrengthKey;	///< Options.ini RemasterNormalMapStrength = 0..2 (default 1): scales the normal maps' slope
+	AsciiString m_remasterNormalMapStrength;	///< -remasterNormalMapStrength <0..2>: overrides RemasterNormalMapStrength
+	AsciiString m_remasterNormalMapTest;	///< -remasterNormalMapTest <flat|bumps|derived>: testing aid (F7), where the normal comes from (empty = derived)
+	AsciiString m_remasterNormalMapScale;	///< -remasterNormalMapScale <0..64>: testing aid (F7), the derived normals' height scale (empty = 8)
+	Bool m_remasterNormalMapFlipY;	///< -remasterNormalMapFlipY: testing aid (F7), the green convention flipped
+	AsciiString m_remasterNormalMapDir;	///< -remasterNormalMapDir <folder>: testing aid (F7), link <folder>\<texture>_nrm.dds to each texture loaded (outside GameData; empty = none)
+	Int m_remasterNormalMapTerrain;	///< Options.ini RemasterNormalMapTerrain = Off / On (default; 0 / 1): with RemasterNormalMaps on, the terrain too (F7 chunk 3)
+	AsciiString m_remasterNormalMapTerrainSwitch;	///< -remasterNormalMapTerrain <on|off>: overrides RemasterNormalMapTerrain
+	Real m_remasterNormalMapSpecularKey;	///< Options.ini RemasterNormalMapSpecular = 0..1 (default 0): the sun's highlights from roughness maps (F7 chunk 4)
+	AsciiString m_remasterNormalMapSpecular;	///< -remasterNormalMapSpecular <0..1>: overrides RemasterNormalMapSpecular
 
 	// the trailing '\' is included!
   const AsciiString &getPath_UserData() const { return m_userDataDir; }

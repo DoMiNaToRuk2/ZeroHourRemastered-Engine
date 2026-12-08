@@ -172,8 +172,32 @@ void GpuTexture::CountCpu(int sign)
 	}
 }
 
+void GpuTexture::SetNormalCompanion(IDirect3DBaseTexture8* normal)
+{
+	if (normal == m_nmCompanion)
+		return;
+	if (normal)
+		normal->AddRef();
+	if (m_nmCompanion)
+		m_nmCompanion->Release();
+	m_nmCompanion = normal;
+}
+
+void GpuTexture::SetRoughCompanion(IDirect3DBaseTexture8* rough)
+{
+	if (rough == m_rghCompanion)
+		return;
+	if (rough)
+		rough->AddRef();
+	if (m_rghCompanion)
+		m_rghCompanion->Release();
+	m_rghCompanion = rough;
+}
+
 void GpuTexture::Destroy()
 {
+	SetNormalCompanion(nullptr);	// F7
+	SetRoughCompanion(nullptr);	// F7 chunk 4
 	CountCpu(-1);
 	if (m_cpuDropped && m_device)
 	{
