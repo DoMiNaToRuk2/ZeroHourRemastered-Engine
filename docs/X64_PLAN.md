@@ -645,3 +645,54 @@ sound + BNN movie OK; HUD 0 px different on 6 views (world 99.70-99.998%); debug
 licences present. Results in tests\x64cmp\final.
 Open follow-ups (not gates): OpenAL menu music peak +2.1 dBFS (known loudness item); replace the DirectX 8 SDK headers
 with our own declarations before a public 64-bit-only release; self-test needs an output path without spaces.
+
+#### Re-merge of remaster (2026-12-08 12:30, go-x64 7d96dfb60 and 858b91fb9)
+
+- 7d96dfb60 merges remaster 7fb792ec8 (media-video and media-audio as merged there, plus the LGPL guard). Conflicts:
+  CMake copy/install paths keep x64's `GameData\x64` media DLL folder (`RTS_MEDIA_DLL_DIR`) and the win64 presets;
+  `FFmpegVideoPlayer.cpp` keeps the x64 delay-load hook and takes remaster's Bink level law
+  (`movieGainFromBinkVolume`) and `RemasterFFmpegLibrariesAreLGPL()`; docs take remaster. `vcpkg.json` is now exactly
+  remaster's (the earlier merge had left a second, duplicate "ffmpeg" feature key), and the duplicate FFmpeg block in
+  the top `CMakeLists.txt` is gone.
+- 858b91fb9 merges remaster dfadd67cc (rscale: sun shadows and soft particles at render scale > 1). Clean, renderer only.
+- check-frozen passed; x64 and 32-bit builds clean. The new build's 6 DLLs and licence texts are byte-identical to the
+  installed GameData\x64. Exes staged in `tests\x64stage\regate`: x64 4DD85D4CB733C18F..., 32-bit BC7213B2E78C5C6D...
+- Queued `05_x64_x64-regate-install` (same 8 gates as the final install; reinstall only if all pass and it is before
+  15:00; skipped if it cannot start by 13:30). Result: `%TEMP%\zhr_gameresults\x64-regate-install.json`.
+
+### Chunk 7 (LATER, planned 2026-12-08): our own D3D8 / D3DX8 declarations instead of the DirectX 8 SDK headers
+
+Why: the x64 build still compiles against Microsoft's DirectX 8 SDK headers (fetched from min-dx8-sdk: d3d8.h,
+d3d8types.h, d3d8caps.h, d3dx8*.h with d3dx8math.inl). No Microsoft code is in the exe any more (d3dx8compat replaces
+d3dx8.lib, D3D8on11 replaces d3d8.dll), but a public 64-bit-only source release should not need those headers.
+dinput.h, dsound.h, ddraw.h and basetsd.h are not part of this: on x64 they come from the Windows SDK, which every
+builder has.
+
+How much is used (measured 2026-12-08): 40 source files include a d3d8/d3dx8 header; 651 distinct `D3D*`/`IDirect3D*8`
+names and 31 `D3DX*` names appear outside X64Compat.
+
+Key fact that keeps the risk low: on x64 the exe never loads a real d3d8.dll (the DX11 renderer is always used,
+ccef2a807). Every caller and the only implementation (D3D8on11) are compiled from the same header, so the COM vtable
+order only has to agree with itself. The values that must stay exact are those that also live in data or on disk:
+D3DFORMAT codes (DDS/TGA loading, texture cache), D3DRS_*/D3DTSS_*/D3DTOP_*/D3DBLEND_* values that W3D shader tables
+store as numbers, FVF bits, D3DCAPS8 field layout, and the D3DX matrix/vector struct layouts (plain floats).
+
+Steps (about 6-10 h, one chunk):
+1. New folder `Core/Libraries/Source/X64Compat/dx8decl/` with our own `d3d8.h`, `d3d8types.h`, `d3d8caps.h`,
+   `d3dx8.h` (+ core/math/tex as needed), written from the public API documentation, declaring only what the code
+   uses. D3DX math classes (D3DXVECTOR2/3/4, D3DXMATRIX, D3DXQUATERNION, D3DXPLANE, D3DXCOLOR) as plain structs with
+   the operators the code uses; functions already exist in d3dx8compat.
+2. Find the needed set by building x64 with only the new folder on the include path and fixing errors one by one
+   (`cmake/x64-deps.cmake`: `zhr_dx8_headers` points at dx8decl instead of `${dx8_SOURCE_DIR}`; drop the dx8
+   FetchContent on x64 only). The 32-bit build keeps min-dx8-sdk (it links Microsoft's d3d8.lib/d3dx8.lib and must
+   stay GO-identical).
+3. Proof the values match: a small offline tool compiles a table of every enum/constant/struct size and offset with
+   the SDK headers and with dx8decl and compares them (0 differences required); vtable order is checked by building
+   D3D8on11 with `override` on every method.
+4. Gates (game job): renderer self-test AA 0/4/8, autotest 10/10 x64 vs installed, HUD + pictures 0 px against the
+   current x64 exe (pure header swap: pictures must be identical), D3D11 debug layer 0 errors. Logic cannot change
+   (frozen paths untouched; WWMath uses its own types).
+5. Release: tools\make-release.ps1 source zip without min-dx8-sdk for the x64 package; THIRD_PARTY.md note.
+
+Not started on 2026-12-08: it does not fit the 15:30 end with its gates, and a partial header set cannot be committed
+without breaking the build. Do it as one chunk in a later run.
