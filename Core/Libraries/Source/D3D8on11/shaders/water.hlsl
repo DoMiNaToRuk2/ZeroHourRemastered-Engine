@@ -51,7 +51,7 @@ cbuffer WaterConstants : register(b8)
 	float4 g_wShadow;	// x: 1 if the shadow map is bound, y: bias towards the sun (world units), z: 1 / map size, w: chunk 3d: the map's TransparentWaterDepth (at least 2; always set)
 	float4 g_wShadowShade;	// rgb: F5's darkness x (1 - the shadow colour)
 	float4 g_wSpare;	// x: chunk 3b's debug view (0 the picture, 1 depth, 2 reflection, 3 foam), yzw: the sky plane's tint
-	float4 g_wSky;	// chunk 3b: the sky plane: x texture coordinates per world unit (0 = none: the gradient), yz scroll per second, w height
+	float4 g_wSky;	// chunk 3b: the sky plane: x texture coordinates per world unit (0 = none: the gradient), yz the scroll offset (0..1, wrapped on the CPU), w height
 };
 
 Texture2D<float2> g_waterDepth : register(t21);	// x: the scene's closest view depth, y: the terrain's
@@ -229,7 +229,7 @@ float3 WaterSky(float3 surfaceW, float3 R, float3 gradient, float t)
 		return gradient;
 	const float rz = max(R.z, 0.05);
 	const float2 hit = surfaceW.xy + R.xy * (g_wSky.w / rz);
-	const float2 uv = hit * g_wSky.x + g_wSky.yz * t;
+	const float2 uv = hit * g_wSky.x + g_wSky.yz;	// yz: the scroll offset, wrapped on the CPU
 	const float3 plane = g_waterSky.Sample(g_waterSkySampler, uv).rgb * g_wSpare.yzw;
 	return lerp(gradient, plane, smoothstep(0.05, 0.35, R.z));
 }
@@ -359,7 +359,7 @@ float4 WaterPixel(PSInput input, const uint kind)
 		const float peak = max(max(deep.r, deep.g), max(deep.b, 1e-3));
 		const float3 tint = deep / peak;
 		// chunk 3d: the absorption length scales with the map's TransparentWaterDepth (the depth where the classic water is fully
-		// opaque): at clarity 1 a path of that length lets through about a third of the bed in the water's own colour and less
+		// opaque): at clarity 1 a path of that length lets through about a third of the bed in the water's own colour and
 		// about a tenth or less in the others, so the maps' shallow lakes keep their colour and only their shores show the bed
 		const float3 sigma = (1.25 - 0.75 * tint) * 2.0 / max(clarity * g_wShadow.w, 1e-3);
 		opacity = 1.0 - exp(-sigma * pathLength);

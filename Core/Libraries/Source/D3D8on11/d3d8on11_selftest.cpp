@@ -5217,6 +5217,12 @@ void SelfTest::TestWaterDraws(IRemasterD3D11Ext* ext, const RemasterWaterSetting
 			double mx, my, sx, sy;
 			WaterTiltPixel(0.0, 300.0, -100.0, w, h, mx, my);
 			WaterTiltPixel(600.0, 300.0, -100.0, w, h, sx, sy);
+			const bool onScreen = mx >= 0.0 && my >= 0.0 && sx >= 0.0 && sy >= 0.0 && mx < (double)w && my < (double)h && sx < (double)w && sy < (double)h;
+			if (!onScreen)	// reviewer pass 6: never read outside the picture
+			{
+				mx = my = sx = sy = 0.0;
+				pass = false;
+			}
 			const DWORD mirror = withWall[(size_t)my * w + (size_t)mx], beside = withWall[(size_t)sy * w + (size_t)sx];
 			const int greenNoWall = Channel(noWall[(size_t)my * w + (size_t)mx], 1);	// the same pixel without the wall: the sky
 			pass = pass && Channel(mirror, 1) >= 128 && Channel(mirror, 0) <= 40 && Channel(beside, 1) <= 8 && greenNoWall <= 8;

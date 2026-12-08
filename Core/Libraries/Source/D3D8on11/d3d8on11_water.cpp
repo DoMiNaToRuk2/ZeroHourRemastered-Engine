@@ -682,7 +682,7 @@ void NativeDevice8::WaterBind(UINT kind)
 	// chunk 3b: g_wSpare.x, the water debug view (1 depth, 2 reflection, 3 foam; 0 = the picture)
 	c[72] = m_debugView >= REMASTER_DEBUG_VIEW_WATER_DEPTH && m_debugView <= REMASTER_DEBUG_VIEW_WATER_FOAM
 		? (float)(m_debugView - REMASTER_DEBUG_VIEW_WATER_DEPTH + 1) : 0.0f;
-	// chunk 3b: the sky plane (g_wSpare.yzw its tint, g_wSky: density (0 = the gradient), scroll per second, height)
+	// chunk 3b: the sky plane (g_wSpare.yzw its tint, g_wSky: density (0 = the gradient), scroll offset (0..1), height)
 	ID3D11ShaderResourceView* skySRV = nullptr;
 	if (m_waterSky.texture && (m_waterSettings.parts & REMASTER_WATER_PART_REFLECTION))
 	{
@@ -695,8 +695,12 @@ void NativeDevice8::WaterBind(UINT kind)
 		c[74] = m_waterSky.tint[1];
 		c[75] = m_waterSky.tint[2];
 		c[76] = m_waterSky.texelsPerUnit;
-		c[77] = m_waterSky.scroll[0];
-		c[78] = m_waterSky.scroll[1];
+		// reviewer pass 4: the scroll offset (scroll per second x the unwrapped clock) wrapped here in double precision, so the
+		// shader's texture coordinates stay small and the cloud scroll never steps after a long match
+		const double skySeconds = (double)m_waterClock * 16.0;
+		const double off0 = (double)m_waterSky.scroll[0] * skySeconds, off1 = (double)m_waterSky.scroll[1] * skySeconds;
+		c[77] = (float)(off0 - floor(off0));
+		c[78] = (float)(off1 - floor(off1));
 		c[79] = m_waterSky.height;
 	}
 	// g_wMode: the classic blend of this draw
