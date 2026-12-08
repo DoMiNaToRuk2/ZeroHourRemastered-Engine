@@ -11,11 +11,10 @@
 // differences for the pairwise order, against 1.4-1.6 million for the plain left-to-right order.
 // The other functions are only used for rendering (shadows, water, terrain texture projection); their orders
 // were checked the same way on 3,000,000 cases each: D3DXVec3Transform is pairwise too (0 differences),
-// D3DXMatrixMultiply adds left to right (0 differences). D3DXMatrixInverse is a copy of the SSE original (below).
+// D3DXMatrixMultiply adds left to right (0 differences). D3DXMatrixInverse is our own plain cofactor inverse (below).
 
 #include <d3dx8.h>
 #include <math.h>
-#include <xmmintrin.h>
 #include "../WWVegas/WWLib/x87compat.h"
 
 extern "C" {
@@ -66,181 +65,48 @@ D3DXMATRIX* WINAPI D3DXMatrixMultiply(D3DXMATRIX* pOut, CONST D3DXMATRIX* pM1, C
 
 D3DXMATRIX* WINAPI D3DXMatrixInverse(D3DXMATRIX* pOut, FLOAT* pDeterminant, CONST D3DXMATRIX* pM)
 {
-	// Instruction-for-instruction copy of d3dx8.lib's sse_D3DXMatrixInverse (the variant D3DXMatrixInverse
-	// dispatches to on every SSE CPU; sse2_ gives the same bits). It is Intel's AP-928 cofactor inverse: the
-	// reciprocal of the determinant is rcpss plus one Newton step, (r + r) - det * (r * r). Each line below is
-	// one SSE instruction of the original, same registers, same operand order (that also keeps NaN payloads).
-	// A determinant of 0 or NaN returns null and leaves pOut and *pDeterminant untouched, as the original does.
-	// Matched bit for bit against the x86 d3dx8.lib (docs/X64_PLAN.md, chunk 5).
-	const float* src = &pM->_11;
-	__m128 x0, x1, x2, x3, x4, x5, x6, x7;
-	__m128 s20, s30, s40, s50, s60, s70, s80, s90, sA0, sB0, sC0, sD0, sE0;
-	const __m128 z = _mm_setzero_ps();
-	x0 = _mm_loadh_pi(_mm_loadl_pi(z, (const __m64*)(src + 2)), (const __m64*)(src + 6));
-	x4 = _mm_loadh_pi(_mm_loadl_pi(z, (const __m64*)(src + 10)), (const __m64*)(src + 14));
-	x3 = _mm_loadh_pi(_mm_loadl_pi(z, (const __m64*)(src + 8)), (const __m64*)(src + 12));
-	x1 = _mm_loadh_pi(_mm_loadl_pi(z, (const __m64*)(src + 0)), (const __m64*)(src + 4));
-	x5 = x0;
-	x0 = _mm_shuffle_ps(x0, x4, 0x88);
-	x4 = _mm_shuffle_ps(x4, x5, 0xDD);
-	x5 = x4;
-	x5 = _mm_mul_ps(x5, x0);
-	x5 = _mm_shuffle_ps(x5, x5, 0xB1);
-	x6 = x5;
-	x5 = _mm_shuffle_ps(x5, x5, 0x4E);
-	x7 = x3;
-	x3 = _mm_shuffle_ps(x3, x1, 0xDD);
-	x1 = _mm_shuffle_ps(x1, x7, 0x88);
-	x7 = x3;
-	x3 = _mm_mul_ps(x3, x5);
-	x2 = _mm_setzero_ps();
-	x5 = _mm_mul_ps(x5, x1);
-	s30 = x5;
-	x5 = x7;
-	x7 = _mm_mul_ps(x7, x6);
-	x6 = _mm_mul_ps(x6, x1);
-	x3 = _mm_sub_ps(x3, x7);
-	x7 = x5;
-	x5 = _mm_mul_ps(x5, x0);
-	x0 = _mm_shuffle_ps(x0, x0, 0x4E);
-	x5 = _mm_shuffle_ps(x5, x5, 0xB1);
-	s40 = x6;
-	x6 = x4;
-	x6 = _mm_mul_ps(x6, x5);
-	x6 = _mm_add_ps(x6, x3);
-	x3 = x5;
-	x5 = _mm_shuffle_ps(x5, x5, 0x4E);
-	x3 = _mm_mul_ps(x3, x1);
-	s50 = x3;
-	x3 = x4;
-	x3 = _mm_mul_ps(x3, x5);
-	x5 = _mm_mul_ps(x5, x1);
-	x6 = _mm_sub_ps(x6, x3);
-	x3 = x7;
-	x7 = _mm_shuffle_ps(x7, x7, 0x4E);
-	x7 = _mm_mul_ps(x7, x4);
-	x7 = _mm_shuffle_ps(x7, x7, 0xB1);
-	s60 = x5;
-	x5 = x0;
-	x0 = _mm_mul_ps(x0, x7);
-	x0 = _mm_add_ps(x0, x6);
-	x6 = x7;
-	x7 = _mm_shuffle_ps(x7, x7, 0x4E);
-	x6 = _mm_mul_ps(x6, x1);
-	s70 = x4;
-	x4 = x5;
-	x5 = _mm_mul_ps(x5, x7);
-	x7 = _mm_mul_ps(x7, x1);
-	x0 = _mm_sub_ps(x0, x5);
-	x7 = _mm_sub_ps(x7, x6);
-	x5 = x1;
-	x1 = _mm_mul_ps(x1, x0);
-	x7 = _mm_shuffle_ps(x7, x7, 0x4E);
-	x6 = x1;
-	x1 = _mm_shuffle_ps(x1, x1, 0x4E);
-	s20 = x0;
-	x1 = _mm_add_ps(x1, x6);
-	x0 = x1;
-	x1 = _mm_shuffle_ps(x1, x1, 0xB1);
-	x1 = _mm_add_ss(x1, x0);
-	x0 = x5;
-	x5 = _mm_mul_ps(x5, x3);
-	x5 = _mm_shuffle_ps(x5, x5, 0xB1);
-	x6 = x5;
-	x5 = _mm_shuffle_ps(x5, x5, 0x4E);
-	s80 = x4;
-	x4 = s70;
-	s90 = x3;
-	x3 = x4;
-	x3 = _mm_mul_ps(x3, x6);
-	x3 = _mm_add_ps(x3, x7);
-	x7 = x4;
-	x7 = _mm_mul_ps(x7, x5);
-	x7 = _mm_sub_ps(x7, x3);
-	x3 = x4;
-	x3 = _mm_mul_ps(x3, x0);
-	x3 = _mm_shuffle_ps(x3, x3, 0xB1);
-	sA0 = x5;
-	x5 = s90;
-	sB0 = x6;
-	x6 = x5;
-	x5 = _mm_mul_ps(x5, x3);
-	x5 = _mm_add_ps(x5, x7);
-	x7 = x3;
-	x3 = _mm_shuffle_ps(x3, x3, 0x4E);
-	sC0 = x4;
-	x4 = x6;
-	x4 = _mm_mul_ps(x4, x3);
-	sD0 = x6;
-	x6 = x5;
-	x6 = _mm_sub_ps(x6, x4);
-	x4 = s30;
-	x5 = s40;
-	x4 = _mm_sub_ps(x4, x5);
-	x4 = _mm_shuffle_ps(x4, x4, 0x4E);
-	x5 = s80;
-	x7 = _mm_mul_ps(x7, x5);
-	x3 = _mm_mul_ps(x3, x5);
-	x4 = _mm_sub_ps(x4, x7);
-	x0 = _mm_mul_ps(x0, x5);
-	x4 = _mm_add_ps(x4, x3);
-	x0 = _mm_shuffle_ps(x0, x0, 0xB1);
-	x3 = x0;
-	x0 = _mm_shuffle_ps(x0, x0, 0x4E);
-	x7 = sC0;
-	sE0 = x6;
-	x6 = x7;
-	x7 = _mm_mul_ps(x7, x3);
-	x6 = _mm_mul_ps(x6, x0);
-	x4 = _mm_add_ps(x4, x7);
-	x4 = _mm_sub_ps(x4, x6);
-	x6 = s60;
-	x7 = s50;
-	x6 = _mm_sub_ps(x6, x7);
-	x6 = _mm_shuffle_ps(x6, x6, 0x4E);
-	x7 = sB0;
-	x7 = _mm_mul_ps(x7, x5);
-	x7 = _mm_sub_ps(x7, x6);
-	x6 = sA0;
-	x5 = _mm_mul_ps(x5, x6);
-	x7 = _mm_sub_ps(x7, x5);
-	x5 = sD0;
-	x3 = _mm_mul_ps(x3, x5);
-	x5 = _mm_mul_ps(x5, x0);
-	x7 = _mm_sub_ps(x7, x3);
-	x0 = x2;
-	x2 = x5;
-	x2 = _mm_add_ps(x2, x7);
-	x6 = sE0;
-	// comiss xmm1, xmm0 / je: equal or unordered (NaN) returns null.
-	const float det = _mm_cvtss_f32(x1);
+	// Our own plain inverse: adjugate (cofactor) matrix divided by the determinant, written from the textbook
+	// formula. Rendering only (shadow, water and terrain texture projection), so it does not have to match the
+	// 32-bit d3dx8.lib bit for bit; the last bits may differ. A determinant of 0 or NaN returns null and leaves
+	// pOut and *pDeterminant untouched, as D3DX does.
+	const D3DXMATRIX m = *pM;
+	// 2x2 minors of the bottom two rows and the top two rows.
+	const float b0 = m._31 * m._42 - m._32 * m._41;
+	const float b1 = m._31 * m._43 - m._33 * m._41;
+	const float b2 = m._31 * m._44 - m._34 * m._41;
+	const float b3 = m._32 * m._43 - m._33 * m._42;
+	const float b4 = m._32 * m._44 - m._34 * m._42;
+	const float b5 = m._33 * m._44 - m._34 * m._43;
+	const float a0 = m._11 * m._22 - m._12 * m._21;
+	const float a1 = m._11 * m._23 - m._13 * m._21;
+	const float a2 = m._11 * m._24 - m._14 * m._21;
+	const float a3 = m._12 * m._23 - m._13 * m._22;
+	const float a4 = m._12 * m._24 - m._14 * m._22;
+	const float a5 = m._13 * m._24 - m._14 * m._23;
+	const float det = a0 * b5 - a1 * b4 + a2 * b3 + a3 * b2 - a4 * b1 + a5 * b0;
 	if (det == 0.0f || det != det)
 		return nullptr;
 	if (pDeterminant)
-		_mm_store_ss(pDeterminant, x1);
-	x0 = x1;
-	x1 = s20;
-	x3 = x0;
-	x0 = _mm_rcp_ss(x0);
-	x5 = x0;
-	x0 = _mm_mul_ss(x0, x0);
-	x3 = _mm_mul_ss(x3, x0);
-	x5 = _mm_add_ss(x5, x5);
-	x5 = _mm_sub_ss(x5, x3);
-	x5 = _mm_shuffle_ps(x5, x5, 0);
-	float* dst = &pOut->_11;
-	x1 = _mm_mul_ps(x1, x5);
-	_mm_storel_pi((__m64*)(dst + 0), x1);
-	_mm_storeh_pi((__m64*)(dst + 2), x1);
-	x4 = _mm_mul_ps(x4, x5);
-	_mm_storel_pi((__m64*)(dst + 4), x4);
-	_mm_storeh_pi((__m64*)(dst + 6), x4);
-	x6 = _mm_mul_ps(x6, x5);
-	_mm_storel_pi((__m64*)(dst + 8), x6);
-	_mm_storeh_pi((__m64*)(dst + 10), x6);
-	x5 = _mm_mul_ps(x5, x2);
-	_mm_storel_pi((__m64*)(dst + 12), x5);
-	_mm_storeh_pi((__m64*)(dst + 14), x5);
+		*pDeterminant = det;
+	const float r = 1.0f / det;
+	D3DXMATRIX o;
+	o._11 = ( m._22 * b5 - m._23 * b4 + m._24 * b3) * r;
+	o._12 = (-m._12 * b5 + m._13 * b4 - m._14 * b3) * r;
+	o._13 = ( m._42 * a5 - m._43 * a4 + m._44 * a3) * r;
+	o._14 = (-m._32 * a5 + m._33 * a4 - m._34 * a3) * r;
+	o._21 = (-m._21 * b5 + m._23 * b2 - m._24 * b1) * r;
+	o._22 = ( m._11 * b5 - m._13 * b2 + m._14 * b1) * r;
+	o._23 = (-m._41 * a5 + m._43 * a2 - m._44 * a1) * r;
+	o._24 = ( m._31 * a5 - m._33 * a2 + m._34 * a1) * r;
+	o._31 = ( m._21 * b4 - m._22 * b2 + m._24 * b0) * r;
+	o._32 = (-m._11 * b4 + m._12 * b2 - m._14 * b0) * r;
+	o._33 = ( m._41 * a4 - m._42 * a2 + m._44 * a0) * r;
+	o._34 = (-m._31 * a4 + m._32 * a2 - m._34 * a0) * r;
+	o._41 = (-m._21 * b3 + m._22 * b1 - m._23 * b0) * r;
+	o._42 = ( m._11 * b3 - m._12 * b1 + m._13 * b0) * r;
+	o._43 = (-m._41 * a3 + m._42 * a1 - m._43 * a0) * r;
+	o._44 = ( m._31 * a3 - m._32 * a1 + m._33 * a0) * r;
+	*pOut = o;
 	return pOut;
 }
 
