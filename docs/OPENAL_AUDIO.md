@@ -34,11 +34,12 @@ The shim, call by call (details in the comments of `OpenALMilesShim.cpp`):
 | 2D / 3D sample handles | one OpenAL source each, made once; released handles are reused |
 | end-of-sample / end-of-stream callbacks (Miles' timer thread) | a 5 ms service thread; the callback runs without the shim's lock (no deadlock with the cache's mutex) and is dropped if the handle was restarted, released or its callback removed meanwhile; one already running when its handle is taken away is revoked (see "End callbacks and the main thread") |
 | `AIL_stop_*` / `AIL_resume_*` | pause / resume (a stopped sample does not end), as Miles |
-| volume (float) | linear gain |
+| volume (float), pan | Miles' curves: gain volume^(5/3), 2-D pan law share^0.3 (0.812 per channel at the centre); see "Miles' curves" |
 | 2D sounds, streams | direct stereo; mono is duplicated to both channels |
-| 3D position, listener | OpenAL panning, distance model none (see A/B 2), Miles' up (0,0,-1) becomes (0,0,+1) |
+| 3D position, listener, distances | Miles Fast 2D Positional Audio computed in the shim (distance roll-off, pan, behind = 0.75), handed to OpenAL as a relative source at the angle that gives the same left/right gains |
 | playback rate (pitch) | reset to the file's rate by `AIL_set_*sample_file`, as Miles; so 2D pitch shifts are lost (the manager sets them before the file) and 3D ones apply |
-| occlusion | EFX low-pass, high-frequency gain 1 - occlusion |
+| occlusion | EFX low-pass, high-frequency gain mapped from the occlusion to give Miles' loss |
+| resampling | OpenAL Soft's "Linear" resampler (Miles interpolates linearly; same spectrum) |
 | delay filter (mix 0) | not rendered |
 | streams | 4 queued buffers of 4,096 frames; WAV (PCM, IMA ADPCM) by our own decoder, MP3 by FFmpeg's libavcodec (`RTS_OPENAL_MP3`, see "Building it"); loop count as Miles (falls when a pass is heard); without FFmpeg an MP3 plays silence for its Miles length |
 | `AIL_quick_load_and_play` (briefing voice) | whole file decoded into one buffer on its own source |
@@ -85,6 +86,38 @@ cmake --build <build dir> --config Release --target z_generals
   including the new checks: a running end callback whose handle is taken away is revoked (its file and start are
   dropped, nothing waits), an unrevoked one restarts its own handle normally, the callback serials, and a voice
   refusing a sound the cache has freed.
+
+## Miles' curves (measured 2026-12-08, the A/B loudness fix)
+
+The first game A/B (2026-12-07) found B 4.6-10 dB louder than Miles: the shim played Miles' float volume as a linear
+gain and used OpenAL's own panning. Miles' real mixer was then measured offline and silently with the game's own
+`mss32.dll` 6.5c: `tools/audio/miles_levels.cpp` makes Miles mix into a captured waveOut (DirectSound is kept away,
+so nothing reaches the sound card) and plays test tones through the same calls as the manager. Results (gain of each
+output channel for a 1 kHz tone, 44.1 kHz output):
+
+- **Volume law** (2-D samples, streams, 3-D samples, quick API alike): gain = volume^(5/3). Volume 0.5 is -10.0 dB,
+  0.1 is -33.3 dB (linear would be -6.0 and -20.0). This was most of the excess.
+- **2-D pan law**: left (1-pan)^0.3, right pan^0.3; pan 0.5 (all the game uses) is 0.812 (-1.81 dB) per channel, for
+  mono and stereo files. The shim used 1.0.
+- **3-D (Miles Fast 2D Positional Audio, 2 speakers)**: the first distance `AIL_set_3D_sample_distances` is given is
+  the minimum (full volume up to it, then min/distance), the second the maximum (silent beyond it). The manager passes
+  MinRange, MaxRange in that order, so Miles' roll-off is on (the shim had none). Pan: lateral =
+  direction . (up x face), pan = 0.5 + asin(lateral)/pi, left 1-pan, right pan (0.5 each straight ahead, -6.0 dB);
+  sources behind the listener (direction . face <= 0) at 0.75 of that.
+- **Resampling**: Miles interpolates linearly; OpenAL Soft's "Linear" resampler gives the same spectrum (22 kHz noise:
+  share above 4 kHz 53.4 % both, above 8 kHz 20.8 % both; the default cubic spline was a little brighter).
+- **Occlusion**: a low-pass losing 0.5 / 2.9 / 5.6 / 9.2 / 17 dB of white noise at 0.1 / 0.5 / 0.75 / 0.9 / 1.0; the
+  EFX shelf's high-frequency gain is mapped to give the same loss (1 - occlusion was up to 3.5 dB too dark). The shelf
+  keeps more above 8 kHz than Miles' filter at 0.5-0.75 (the share above 4 kHz is within 5 points).
+
+`tools/audio/shim_levels.cpp` plays the same cases through the shim (OpenAL Soft's wave writer as output) and
+`shim_levels.py` compares: every 2-D, stream, quick, 3-D distance, 3-D volume and 3-D pan case (72 positions on three
+elevations) is within 0.05 dB of Miles (0.23 dB at volume 0.05, i.e. -45 dB), occlusion within 0.1 dB up to 0.9.
+OpenAL's own stereo panning is only the means: the shim computes Miles' left and right gains and places the source at
+the angle (`s_alPan`, OpenAL Soft 1.25's measured "basic" stereo law) whose left/right ratio matches.
+
+Not covered: the "Dolby Surround" provider (picked by the manager when Windows reports headphones, quad, surround,
+5.1 or 7.1 speakers); the shim plays it with the same 2-speaker law.
 
 ## End callbacks and the main thread (fixed 2026-12-06)
 
@@ -139,16 +172,20 @@ Tests (each A then B, same camera and actions; a replay or `-remasterPauseCamera
 2. **Logic unchanged (once).** `tools\run-autotest.ps1` with B: 10/10 and the same CRCs as A. Audio lengths reach
    the script engine (proven equal for every file without the game; this is the in-game confirmation). One GO
    replay with B: CRC identical to A.
-3. **2-D centre level** (`MONO_2D_GAIN`): 30 s of menu clicks and unit-selection voices (mono 2-D) and EVA speech.
-   Pass: level within 1 dB, balance within 1 dB. If B is consistently louder or quieter, change `MONO_2D_GAIN`
-   (1.0 now; 0.707 would be a -3 dB pan law).
+3. **2-D centre level**: 30 s of menu clicks and unit-selection voices (mono 2-D) and EVA speech.
+   Pass: level within 1 dB, balance within 1 dB (the curves are in "Miles' curves"; offline they match to 0.05 dB).
 4. **3-D panning and distance**: one unit's looping sound (e.g. a War Factory or Supply Center hum) with the unit
    at the left edge, centre and right edge of the screen, then scrolled away until silent. Pass: balance per
    position within 1.5 dB of A, the same point where it fades out.
 5. **Occlusion**: a sound off screen with a LowPassCutoff (fight just off the edge). Pass: "above 4 kHz" share
    within 3 points of A; adjust the EFX gain mapping in `applyOcclusion` if not.
+   Offline: the shim's occlusion levels and HF share match Miles within 0.1 dB for 0-0.9 (1.0, a cutoff of 0, is
+   2.4 dB louder than Miles' near-silence; no shipped sound uses it).
 6. **Pitch**: sounds with a PitchShift in their INI (many weapon sounds): 3-D ones must shift, 2-D ones must not
    (Miles resets the rate when the file is set). Listen and compare the spectra of a single shot.
+   Offline (2026-12-08, `miles_levels.exe ... pitch` vs `shim_levels`): 2-D rate set before the file is reset to the
+   file's rate by both (1000 Hz stays 1000 Hz), 3-D x1.25 / x0.8 / x1.05 give 1250 / 800 / 1050 Hz in both (within
+   0.1 Hz), levels equal. In game only a quick smoke check is left (weapon shots sound pitched as with Miles).
 7. **Big battle loudness**: 60 s of a large fight (many 3-D sounds). Pass: level within 1 dB, similar peak and
    clipping counts (both clip; OpenAL Soft's limiter is off).
 8. **Music**: track change (next/previous), fade out and in, a mission script that waits for "music finished"

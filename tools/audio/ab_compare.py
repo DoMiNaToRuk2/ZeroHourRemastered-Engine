@@ -158,7 +158,8 @@ def main():
           f"{'PASS' if ok else 'FAIL'} (tolerance {args.tol_db} dB)")
     if args.json:
         with open(args.json, "w") as f:
-            json.dump(res, f, indent=2)
+            # numpy bools/floats (e.g. the pass flags) are not JSON types: write them as plain Python values
+            json.dump(res, f, indent=2, default=lambda o: o.item() if hasattr(o, "item") else str(o))
     return 0 if ok else 1
 
 

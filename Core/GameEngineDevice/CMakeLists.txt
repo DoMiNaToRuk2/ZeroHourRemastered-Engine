@@ -288,9 +288,10 @@ if(RTS_BUILD_OPTION_OPENAL)
     )
     target_include_directories(corei_gameenginedevice_private INTERFACE ${OPENAL_SOFT_INCLUDE_DIR})
     target_compile_definitions(corei_gameenginedevice_public INTERFACE RTS_HAS_OPENAL)
-    # MP3 music and speech are decoded with FFmpeg's libavcodec (vcpkg's ffmpeg, already a dependency of the game).
-    # RTS_OPENAL_MP3 only enables that in the audio back end; it does not switch movies to the FFmpeg video player
-    # the way RTS_BUILD_OPTION_FFMPEG does, so Bink keeps playing them.
+    # MP3 music and speech are decoded with FFmpeg's libavcodec (vcpkg.json feature "ffmpeg", which the top
+    # CMakeLists.txt enables with this option). RTS_OPENAL_MP3 only enables that in the audio back end; it does not
+    # switch movies to the FFmpeg video player the way RTS_BUILD_OPTION_FFMPEG does, so Bink keeps playing them. With
+    # RTS_BUILD_OPTION_FFMPEG as well the DLLs are delay-loaded and the MP3 decoder asks librariesAreLGPL() first.
     find_package(FFMPEG)
     if(FFMPEG_FOUND)
         target_include_directories(corei_gameenginedevice_private INTERFACE ${FFMPEG_INCLUDE_DIRS})

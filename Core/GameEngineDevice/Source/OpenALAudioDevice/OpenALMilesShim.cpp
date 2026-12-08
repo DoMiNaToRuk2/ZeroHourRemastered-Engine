@@ -36,19 +36,24 @@
 // - Sound objects freed by the cache (AIL_mem_free_lock) are only marked dead; the service thread deletes them under
 //   the shim lock after detaching every voice, and handles check that a sound object is still alive before use.
 // - AIL_stop_sample / AIL_resume_sample are pause / resume, as in Miles; a stopped sample does not complete.
-// - Volume: linear gain, as Miles 6's float volume. 2-D sounds and streams are played as direct stereo: a mono file
-//   is duplicated to both channels at the given volume (A/B: Miles' centre pan law; MONO_2D_GAIN tunes it).
-//   Pan is always 0.5 in the game; other values are stored and returned but not applied.
-// - 3-D: no OpenAL distance attenuation (AL_NONE). The game fades 3-D volume by distance itself
-//   (getEffectiveVolume) and passes Miles its min/max distances swapped (max, min), so Miles' own roll-off does not
-//   start inside the game's audible range (A/B). Panning is OpenAL Soft's stereo panning from the listener's
-//   orientation; Miles' left-handed up vector (0,0,-1) becomes OpenAL's (0,0,+1), which keeps left and right.
-//   Doppler is off (the game never sets velocities).
+// - Volume and pan: Miles 6.5's mixer curves, measured offline from the game's own mss32.dll (it mixes into a
+//   captured waveOut, tools/audio/miles_levels.cpp; numbers in docs/OPENAL_AUDIO.md "Miles' curves"):
+//   gain = volume^(5/3) (not linear), and the 2-D pan law is (1-pan)^0.3 left, pan^0.3 right, so a centred 2-D
+//   sound, stream or briefing plays at 0.5^0.3 = 0.812 (-1.8 dB) on each channel, mono or stereo. 2-D sounds and
+//   streams are played as direct stereo (a mono file is duplicated to both channels). Pan is always 0.5 in the game;
+//   other values only change the level, not the balance.
+// - 3-D: "Miles Fast 2D Positional Audio" (what the game opens on stereo speakers), computed here and handed to
+//   OpenAL as a relative source at the angle that gives the same left/right gains:
+//   distance: full volume up to the first distance AIL_set_3D_sample_distances is given (the event's MinRange),
+//   then min/distance, silent beyond the second (MaxRange); pan: lateral = direction . (up x face) (Miles' vectors
+//   as given), pan = 0.5 + asin(lateral)/pi, left 1-pan, right pan; sources behind the listener (direction . face
+//   <= 0) at 0.75 of that. Doppler is off (the game never sets velocities).
+// - Occlusion (3-D sounds off screen with a LowPassCutoff): an EFX low-pass whose high-frequency gain is mapped from
+//   the occlusion so the loss matches Miles' occlusion filter (applyOcclusion). Kept until set again, as in Miles.
+// - Resampling: linear interpolation, as Miles (OpenAL Soft's "Linear" resampler matches Miles' output spectrum).
 // - Pitch: Miles' sample playback rate. AIL_set_sample_file / AIL_set_3D_sample_file reset the rate to the file's
 //   rate, as Miles does; the manager sets the 2-D pitch shift before AIL_set_sample_file, so 2-D sounds play at
 //   pitch 1, and 3-D sounds get the pitch shift (A/B).
-// - Occlusion (3-D sounds off screen with a LowPassCutoff): an EFX low-pass with high-frequency gain 1-occlusion.
-//   Like any other Miles 3-D sample property it is kept until set again (A/B).
 // - The delay filter the manager attaches to 2-D samples is given mix 0 by the manager, so it is not rendered.
 // - Lengths: AIL_open_stream accepts exactly the files Miles opens, and AIL_stream_ms_position reports Miles' length
 //   to the millisecond (AudioFileFormat::milesLengthMS; proven against Miles for every game audio file).
@@ -85,6 +90,12 @@ extern "C" {
 #include <libavutil/channel_layout.h>
 }
 #endif
+#if defined(RTS_HAS_FFMPEG)
+// With the FFmpeg video player the FFmpeg DLLs are delay-loaded (docs/FFMPEG_VIDEO.md section 2): every FFmpeg user
+// must ask FFmpegVideoPlayer::librariesAreLGPL() before its first FFmpeg call. This wrapper (FFmpegVideoPlayer.cpp)
+// keeps the engine headers out of the shim. A missing or non-LGPL DLL means "no FFmpeg": MP3 plays silence.
+bool RemasterFFmpegLibrariesAreLGPL();
+#endif
 
 #include "OpenALAudioDevice/OpenALMilesShim.h"
 
@@ -95,12 +106,98 @@ namespace OpenALAudio
 
 using namespace AudioFileFormat;
 
-// Tunables (A/B against Miles).
-static const float MONO_2D_GAIN = 1.0f;          // a mono 2-D sound, stream or briefing at pan 0.5: gain on each channel
+// Tunables.
 static const DWORD SERVICE_PERIOD_MS = 5;
 static const int STREAM_BUFFERS = 4;
 static const size_t STREAM_CHUNK_FRAMES = 4096;  // ~93 ms at 44.1 kHz; 4 of them queued
 static const S32 DEFAULT_SAMPLE_RATE = 22050;    // the rate a freshly initialised 2-D sample reports
+
+//-------------------------------------------------------------------------------------------------
+// Miles 6.5's mixer curves (measured, see the notes at the top and tools/audio/miles_levels.cpp)
+//-------------------------------------------------------------------------------------------------
+/// Miles' gain for a float volume: volume^(5/3) (within 0.03 dB from 1.0 down to 0.1).
+static float milesVolumeGain(F32 volume)
+{
+	if (!(volume > 0.0f))
+		return 0.0f;
+	return powf(volume, 5.0f / 3.0f);
+}
+
+/// Miles' 2-D pan law, one channel: share^0.3 (share = 1-pan left, pan right); 0.812 each at the centre.
+static float milesPanShare(F32 share)
+{
+	if (!(share > 0.0f))
+		return 0.0f;
+	return share >= 1.0f ? 1.0f : powf(share, 0.3f);
+}
+
+/// One gain for both channels of a direct-stereo 2-D voice or stream: Miles' level at that pan (the game always
+/// uses 0.5, where this is exact; elsewhere the mean of the two channels, as one gain cannot hold a balance).
+static float milesGain2D(F32 volume, F32 pan)
+{
+	if (!(pan >= 0.0f)) pan = 0.0f; // also NaN
+	if (pan > 1.0f) pan = 1.0f;
+	return milesVolumeGain(volume) * 0.5f * (milesPanShare(1.0f - pan) + milesPanShare(pan));
+}
+
+/// OpenAL Soft 1.25 "basic" stereo output (ALC_STEREO_BASIC_SOFT, HRTF off): left and right gain of a mono source
+/// at azimuth 0..60 degrees to the right (1 degree steps; from 60 to 90 it is fully right). Measured with a
+/// loopback device; the mirror image holds for the left.
+static const float s_alPan[61][2] = {
+	{0.595642f, 0.595642f}, {0.582522f, 0.608697f}, {0.569344f, 0.621678f}, {0.556119f, 0.634576f},
+	{0.542856f, 0.647380f}, {0.529563f, 0.660084f}, {0.516250f, 0.672679f}, {0.502925f, 0.685155f},
+	{0.489599f, 0.697504f}, {0.476280f, 0.709717f}, {0.462977f, 0.721788f}, {0.449700f, 0.733706f},
+	{0.436457f, 0.745463f}, {0.423257f, 0.757053f}, {0.410110f, 0.768466f}, {0.397025f, 0.779696f},
+	{0.384010f, 0.790733f}, {0.371075f, 0.801571f}, {0.358228f, 0.812203f}, {0.345478f, 0.822621f},
+	{0.332835f, 0.832818f}, {0.320305f, 0.842786f}, {0.307899f, 0.852520f}, {0.295625f, 0.862012f},
+	{0.283490f, 0.871255f}, {0.271504f, 0.880245f}, {0.259674f, 0.888973f}, {0.248010f, 0.897436f},
+	{0.236517f, 0.905626f}, {0.225206f, 0.913537f}, {0.214083f, 0.921165f}, {0.203155f, 0.928505f},
+	{0.192432f, 0.935551f}, {0.181918f, 0.942299f}, {0.171623f, 0.948743f}, {0.161553f, 0.954880f},
+	{0.151715f, 0.960705f}, {0.142116f, 0.966214f}, {0.132762f, 0.971404f}, {0.123659f, 0.976270f},
+	{0.114814f, 0.980810f}, {0.106234f, 0.985021f}, {0.097923f, 0.988899f}, {0.089888f, 0.992443f},
+	{0.082134f, 0.995648f}, {0.074666f, 0.998514f}, {0.067490f, 1.001038f}, {0.060610f, 1.003219f},
+	{0.054031f, 1.005055f}, {0.047758f, 1.006545f}, {0.041795f, 1.007688f}, {0.036146f, 1.008483f},
+	{0.030815f, 1.008929f}, {0.025805f, 1.009026f}, {0.021120f, 1.008775f}, {0.016763f, 1.008175f},
+	{0.012738f, 1.007226f}, {0.009047f, 1.005930f}, {0.005692f, 1.004287f}, {0.002675f, 1.002299f},
+	{0.000000f, 0.999966f},
+};
+
+static void alPanAt(float az, float &l, float &r)
+{
+	if (az <= 0.0f) { l = s_alPan[0][0]; r = s_alPan[0][1]; return; }
+	if (az >= 60.0f) { l = s_alPan[60][0]; r = s_alPan[60][1]; return; }
+	const int i = (int)az;
+	const float t = az - (float)i;
+	l = s_alPan[i][0] + (s_alPan[i + 1][0] - s_alPan[i][0]) * t;
+	r = s_alPan[i][1] + (s_alPan[i + 1][1] - s_alPan[i][1]) * t;
+}
+
+/// Finds the OpenAL azimuth (degrees, + = right) and source gain that give left gain wantL and right gain wantR.
+static void alPanFor(float wantL, float wantR, float &az, float &gain)
+{
+	if (!(wantL > 0.0f) && !(wantR > 0.0f)) { az = 0.0f; gain = 0.0f; return; }
+	const bool right = wantR >= wantL;
+	const float hi = right ? wantR : wantL;
+	const float lo = right ? wantL : wantR;
+	float l, r;
+	if (!(lo > 0.0f)) {
+		az = 60.0f;
+	} else {
+		// the ratio lo/hi falls from 1 at 0 degrees to 0 at 60: bisect
+		const float want = lo / hi;
+		float a = 0.0f, b = 60.0f;
+		for (int k = 0; k < 24; ++k) {
+			const float m = 0.5f * (a + b);
+			alPanAt(m, l, r);
+			if (l / r > want) a = m; else b = m;
+		}
+		az = 0.5f * (a + b);
+	}
+	alPanAt(az, l, r);
+	gain = hi / r;
+	if (!right)
+		az = -az;
+}
 
 //-------------------------------------------------------------------------------------------------
 // OpenAL entry points (OpenAL32.dll is loaded by full path from the exe's folder)
@@ -264,7 +361,8 @@ struct Voice
 	bool paused;
 	unsigned generation;
 	F32 occlusion;
-	F32 minDist, maxDist;
+	F32 minDist, maxDist; // Miles' order: full volume up to minDist, silent beyond maxDist
+	F32 pos[3];           // 3-D position (game units)
 };
 
 struct ShimSample
@@ -378,6 +476,10 @@ struct ShimState
 
 	Shim3DObject listener;
 	bool listenerOpen;
+	F32 listenerPos[3];
+	F32 listenerFace[3];
+	F32 listenerUp[3];
+	ALint linearResampler; // OpenAL Soft's "Linear" resampler index, or -1
 
 	HANDLE thread;
 	HANDLE stopEvent;
@@ -859,7 +961,10 @@ static StreamDecoder *createDecoder(ShimStream *s)
 	StreamDecoder *d = nullptr;
 	if (s->isMp3) {
 #if defined(RTS_HAS_FFMPEG) || defined(RTS_OPENAL_MP3)
-		d = new Mp3StreamDecoder(s->io, s->mp3Start);
+#if defined(RTS_HAS_FFMPEG)
+		if (RemasterFFmpegLibrariesAreLGPL())
+#endif
+			d = new Mp3StreamDecoder(s->io, s->mp3Start);
 #endif
 	} else {
 		d = new WavStreamDecoder(s->io, s->wav);
@@ -1097,12 +1202,63 @@ static void processDeadBuffers()
 //-------------------------------------------------------------------------------------------------
 // Voices
 //-------------------------------------------------------------------------------------------------
+/// Miles Fast 2D Positional Audio for one 3-D voice: left and right gain (volume, distance, pan, behind).
+static void milesGains3D(const Voice *v, float &l, float &r)
+{
+	l = r = 0.0f;
+	float d[3] = { v->pos[0] - g.listenerPos[0], v->pos[1] - g.listenerPos[1], v->pos[2] - g.listenerPos[2] };
+	const float dist = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+	float distGain = 1.0f;
+	if (v->maxDist > 0.0f && dist > v->maxDist)
+		return; // Miles: silent beyond the maximum distance
+	if (v->minDist > 0.0f && dist > v->minDist)
+		distGain = v->minDist / dist;
+	float lateral = 0.0f;
+	bool front = true;
+	if (dist > 1.0e-6f) {
+		d[0] /= dist; d[1] /= dist; d[2] /= dist;
+		const float *f = g.listenerFace;
+		const float *u = g.listenerUp;
+		const float right[3] = { u[1] * f[2] - u[2] * f[1], u[2] * f[0] - u[0] * f[2], u[0] * f[1] - u[1] * f[0] };
+		lateral = d[0] * right[0] + d[1] * right[1] + d[2] * right[2];
+		front = d[0] * f[0] + d[1] * f[1] + d[2] * f[2] > 0.0f;
+	}
+	if (lateral > 1.0f) lateral = 1.0f;
+	if (lateral < -1.0f) lateral = -1.0f;
+	const float pan = 0.5f + asinf(lateral) / 3.14159265358979f;
+	const float gain = milesVolumeGain(v->volume) * distGain * (front ? 1.0f : 0.75f);
+	l = gain * (1.0f - pan);
+	r = gain * pan;
+}
+
 static void applyGain(Voice *v)
 {
-	float gain = v->volume < 0.0f ? 0.0f : v->volume;
-	if (v->mono2D)
-		gain *= MONO_2D_GAIN;
+	if (!v->is3D) {
+		al.alSourcef(v->source, AL_GAIN, milesGain2D(v->volume, v->pan));
+		return;
+	}
+	float l, r, az, gain;
+	milesGains3D(v, l, r);
+	alPanFor(l, r, az, gain);
+	const float rad = az * (3.14159265358979f / 180.0f);
+	al.alSource3f(v->source, AL_POSITION, sinf(rad), 0.0f, -cosf(rad));
 	al.alSourcef(v->source, AL_GAIN, gain);
+}
+
+/// The listener moved or turned: every 3-D voice's pan and distance change with it.
+static void reapply3D()
+{
+	if (!running())
+		return;
+	for (Shim3DSample *s : g.samples3D)
+		if (s->v.alive)
+			applyGain(&s->v);
+}
+
+static void applyResampler(ALuint source)
+{
+	if (g.linearResampler >= 0)
+		al.alSourcei(source, AL_SOURCE_RESAMPLER_SOFT, g.linearResampler);
 }
 
 static void applyPitch(Voice *v)
@@ -1120,9 +1276,19 @@ static void applyOcclusion(Voice *v)
 	if (!g.efx || !v->filter)
 		return;
 	if (v->occlusion > 0.0f) {
-		float hf = 1.0f - v->occlusion;
-		if (hf < 0.0f) hf = 0.0f;
-		if (hf > 1.0f) hf = 1.0f;
+		// Miles' occlusion is a low-pass whose loss on white noise is 0.5 dB at 0.1, 2.9 dB at 0.5, 9.2 dB at 0.9 and
+		// 17 dB at 1 (measured); EFX's low-pass is a 5 kHz shelf, so its high-frequency gain is chosen per occlusion
+		// to give Miles' level (and, within a few points, Miles' share above 4 kHz).
+		static const float s_occ[7][2] = { {0.0f, 1.0f}, {0.1f, 0.965f}, {0.25f, 0.90f}, {0.5f, 0.781f},
+			{0.75f, 0.565f}, {0.9f, 0.223f}, {1.0f, 0.016f} };
+		const float o = v->occlusion > 1.0f ? 1.0f : v->occlusion;
+		float hf = s_occ[6][1];
+		for (int i = 0; i < 6; ++i)
+			if (o <= s_occ[i + 1][0]) {
+				const float t = (o - s_occ[i][0]) / (s_occ[i + 1][0] - s_occ[i][0]);
+				hf = s_occ[i][1] + (s_occ[i + 1][1] - s_occ[i][1]) * t;
+				break;
+			}
 		al.alFilterf(v->filter, AL_LOWPASS_GAIN, 1.0f);
 		al.alFilterf(v->filter, AL_LOWPASS_GAINHF, hf);
 		al.alSourcei(v->source, AL_DIRECT_FILTER, (ALint)v->filter);
@@ -1146,8 +1312,11 @@ static Voice *newVoice(bool is3D)
 		delete v;
 		return nullptr;
 	}
+	applyResampler(v->source);
 	if (is3D) {
-		al.alSourcei(v->source, AL_SOURCE_RELATIVE, AL_FALSE);
+		// Miles' distance and pan are computed here (applyGain); OpenAL only pans to the angle given
+		al.alSourcei(v->source, AL_SOURCE_RELATIVE, AL_TRUE);
+		al.alSource3f(v->source, AL_POSITION, 0.0f, 0.0f, -1.0f);
 		al.alSourcef(v->source, AL_ROLLOFF_FACTOR, 0.0f);
 		if (g.efx) {
 			al.alGenFilters(1, &v->filter);
@@ -1268,6 +1437,7 @@ static bool streamEnsureAL(ShimStream *s)
 	al.alSourcei(s->source, AL_SOURCE_RELATIVE, AL_TRUE);
 	al.alSource3f(s->source, AL_POSITION, 0.0f, 0.0f, 0.0f);
 	al.alSourcef(s->source, AL_ROLLOFF_FACTOR, 0.0f);
+	applyResampler(s->source);
 	if (g.directChannels)
 		al.alSourcei(s->source, AL_DIRECT_CHANNELS_SOFT, AL_TRUE);
 	s->hasAL = true;
@@ -1277,10 +1447,7 @@ static bool streamEnsureAL(ShimStream *s)
 static void streamApplyGain(ShimStream *s)
 {
 	if (s->hasAL) {
-		float gain = s->volume < 0.0f ? 0.0f : s->volume;
-		if (s->decoder && s->decoder->sourceMono())
-			gain *= MONO_2D_GAIN;
-		al.alSourcef(s->source, AL_GAIN, gain);
+		al.alSourcef(s->source, AL_GAIN, milesGain2D(s->volume, s->pan));
 	}
 }
 
@@ -1543,6 +1710,24 @@ int AIL_quick_startup(int useDigital, int useMidi, U32 outputRate, int outputBit
 		g.efx = al.alGenFilters && al.alDeleteFilters && al.alFilteri && al.alFilterf;
 	}
 
+	// Miles' resampling is linear interpolation (same spectrum as OpenAL Soft's "Linear", measured)
+	g.linearResampler = -1;
+	if (al.alIsExtensionPresent("AL_SOFT_source_resampler")) {
+		LPALGETINTEGER getInteger = reinterpret_cast<LPALGETINTEGER>(al.alGetProcAddress("alGetInteger"));
+		LPALGETSTRINGISOFT getStringi = reinterpret_cast<LPALGETSTRINGISOFT>(al.alGetProcAddress("alGetStringiSOFT"));
+		const ALint count = getInteger ? getInteger(AL_NUM_RESAMPLERS_SOFT) : 0;
+		for (ALint i = 0; getStringi && i < count; ++i) {
+			const ALchar *name = getStringi(AL_RESAMPLER_NAME_SOFT, i);
+			if (name && strcmp(name, "Linear") == 0)
+				g.linearResampler = i;
+		}
+		al.alGetError();
+	}
+	// Miles' 3-D defaults until the manager sets the listener (milesGains3D)
+	g.listenerPos[0] = g.listenerPos[1] = g.listenerPos[2] = 0.0f;
+	g.listenerFace[0] = 0.0f; g.listenerFace[1] = 0.0f; g.listenerFace[2] = 1.0f;
+	g.listenerUp[0] = 0.0f; g.listenerUp[1] = 1.0f; g.listenerUp[2] = 0.0f;
+
 	al.alDistanceModel(AL_NONE);
 	al.alDopplerFactor(0.0f);
 	al.alListenerf(AL_GAIN, 1.0f);
@@ -1785,9 +1970,6 @@ H3DPOBJECT AIL_open_3D_listener(HPROVIDER)
 	initLocks();
 	ShimLock lock;
 	g.listenerOpen = true;
-	if (running()) {
-		al.alListener3f(AL_POSITION, 0.0f, 0.0f, 0.0f);
-	}
 	return &g.listener;
 }
 
@@ -1806,10 +1988,10 @@ void AIL_set_3D_orientation(H3DPOBJECT obj, F32 xFace, F32 yFace, F32 zFace, F32
 	ShimLock lock;
 	if (!running())
 		return;
-	// Miles is left-handed, OpenAL right-handed: the same front with the up vector negated gives the same
-	// right-hand side (Miles: right = up x front; OpenAL: right = front x up).
-	const ALfloat o[6] = { xFace, yFace, zFace, -xUp, -yUp, -zUp };
-	al.alListenerfv(AL_ORIENTATION, o);
+	// Kept for Miles' own panning of the 3-D voices (milesGains3D); OpenAL's listener stays at the origin.
+	g.listenerFace[0] = xFace; g.listenerFace[1] = yFace; g.listenerFace[2] = zFace;
+	g.listenerUp[0] = xUp; g.listenerUp[1] = yUp; g.listenerUp[2] = zUp;
+	reapply3D();
 }
 
 void AIL_set_3D_position(H3DPOBJECT obj, F32 x, F32 y, F32 z)
@@ -1820,12 +2002,14 @@ void AIL_set_3D_position(H3DPOBJECT obj, F32 x, F32 y, F32 z)
 	if (!running())
 		return;
 	if (obj->isListener) {
-		al.alListener3f(AL_POSITION, x, y, z);
+		g.listenerPos[0] = x; g.listenerPos[1] = y; g.listenerPos[2] = z;
+		reapply3D();
 	} else {
 		if (droppedForRevokedCallback(obj))
 			return;
 		Voice *v = voiceOf3D(obj);
-		al.alSource3f(v->source, AL_POSITION, x, y, z);
+		v->pos[0] = x; v->pos[1] = y; v->pos[2] = z;
+		applyGain(v);
 	}
 }
 
@@ -2200,7 +2384,9 @@ void AIL_set_3D_sample_playback_rate(H3DSAMPLE s, S32 rate)
 		applyPitch(v);
 }
 
-void AIL_set_3D_sample_distances(H3DSAMPLE s, F32 maxDist, F32 minDist)
+// Miles 6.5 takes the minimum (full volume up to it, then min/distance) first and the maximum (silent beyond it)
+// second, whatever mss.h calls them (measured; the manager passes MinRange, MaxRange in that order).
+void AIL_set_3D_sample_distances(H3DSAMPLE s, F32 minDist, F32 maxDist)
 {
 	Voice *v = voiceOf3D(s);
 	if (!v)
@@ -2210,6 +2396,8 @@ void AIL_set_3D_sample_distances(H3DSAMPLE s, F32 maxDist, F32 minDist)
 		return;
 	v->maxDist = maxDist;
 	v->minDist = minDist;
+	if (running())
+		applyGain(v);
 }
 
 void AIL_set_3D_sample_occlusion(H3DSAMPLE s, F32 occlusion)
@@ -2510,6 +2698,8 @@ HAUDIO AIL_quick_load_and_play(const char *fileName, U32 loopCount, S32)
 	al.alSourcei(q->source, AL_SOURCE_RELATIVE, AL_TRUE);
 	al.alSource3f(q->source, AL_POSITION, 0.0f, 0.0f, 0.0f);
 	al.alSourcef(q->source, AL_ROLLOFF_FACTOR, 0.0f);
+	al.alSourcef(q->source, AL_GAIN, milesGain2D(1.0f, 0.5f)); // Miles' default until AIL_quick_set_volume
+	applyResampler(q->source);
 	if (g.directChannels)
 		al.alSourcei(q->source, AL_DIRECT_CHANNELS_SOFT, AL_TRUE);
 	al.alSourcei(q->source, AL_BUFFER, (ALint)q->buffer);
@@ -2519,13 +2709,13 @@ HAUDIO AIL_quick_load_and_play(const char *fileName, U32 loopCount, S32)
 	return q;
 }
 
-void AIL_quick_set_volume(HAUDIO audio, F32 volume, F32)
+void AIL_quick_set_volume(HAUDIO audio, F32 volume, F32 pan)
 {
 	if (!audio)
 		return;
 	ShimLock lock;
 	if (running() && g.quickAudios.count(audio))
-		al.alSourcef(audio->source, AL_GAIN, (volume < 0.0f ? 0.0f : volume) * (audio->mono ? MONO_2D_GAIN : 1.0f));
+		al.alSourcef(audio->source, AL_GAIN, milesGain2D(volume, pan));
 }
 
 void AIL_quick_unload(HAUDIO audio)

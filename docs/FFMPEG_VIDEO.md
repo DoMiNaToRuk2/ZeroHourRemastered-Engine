@@ -40,7 +40,7 @@ section 4. Movie inventory: `docs/x64-audits/bik_inventory.csv`.
 | Decode / render split | `frameDecompress` decodes, `frameRender(buffer)` copies into the locked buffer at `xPos, yPos` | BinkDoFrame, BinkCopyToBuffer | decode inside `frameNext`; buffer position ignored; picture scaled to the buffer size | `frameDecompress` decodes the current frame (also done by `frameRender` if a caller skips it); copy at `xPos, yPos`, clipped to the texture, never scaled |
 | Buffer formats (`W3DDisplay.cpp:3198-3239`) | X8R8G8B8, R8G8B8, R5G6B5, X1R5G5B5 | BINKSURFACE32/24/565/555 | 24-bit path red/blue swapped (`RGB24`) | BGRA (X written as 255), BGR24; 16-bit: the same BGRA picture packed to R5G6B5 / X1R5G5B5; BT.601 coefficients set explicitly |
 | Movie sound | Plays with the movie; never through the Miles mixer; silent when the audio manager has no movie handle (sound off, no device, provider lost) | BinkSoundUseDirectSound on Miles' DirectSound object | never delivered (audio frames were filtered out by a width test, audio code behind an undefined `RTS_USE_OPENAL`) | decoded (Bink audio DCT), converted to float, played through XAudio2, one voice per movie stream; the same `getHandleForBink` / `releaseHandleForBink` calls as Bink so Miles still reserves its movie voice (one 2D sample) exactly as before |
-| Movie volume (`setVolume` from the speech slider, `MilesAudioManager.cpp:2419-2422`) | `calculateMovieAudioVolume`: `(32768 x (int(speech x 0.8 x 100) + 1)) / 100`, applied at open and live to every open stream | BinkSetVolume | empty `setVolume` | same formula, gain = value / 32768, at open and live |
+| Movie volume (`setVolume` from the speech slider, `MilesAudioManager.cpp:2419-2422`) | `calculateMovieAudioVolume`: `(32768 x (int(speech x 0.8 x 100) + 1)) / 100`, applied at open and live to every open stream | BinkSetVolume | empty `setVolume` | same formula, then Bink's level law: gain = 1.045 x (value / 32768)^(5/3) (measured, see "Movie sound level"), at open and live |
 | Late sound | Sound stays with the picture | Bink's sound clock | none | when the sound output has run dry (the game stalled), sound that is already late is dropped so it lines up with the picture again |
 | File search | mod folder, `Data\<language>\Movies`, `Data\Movies`, `.bik` | BinkOpen from disk, `BINKPRELOADALL` | through `TheFileSystem`, streamed | same three places in the same order, through `TheFileSystem` (also finds a movie a mod packs in a `.big`); whole file read into memory as `BINKPRELOADALL` did |
 | End-of-video events | None to the script engine (EA removed them, `Display.cpp:246`, `InGameUI.cpp:4405`) | - | - | unchanged; video cannot reach game logic |
@@ -127,7 +127,7 @@ does, and drives the player with the game's own call patterns on copies of the m
 | Buffer formats | BGR24 = BGRA exactly, alpha 255; R5G6B5 / X1R5G5B5 now packed from the same 32-bit picture: 0 levels off (was up to 5) |
 | Pacing (normal priority, 1 ms timer, as the game) | EA_LOGO 95 steps in 3.134 s (3.166 s at 30.0013 fps less one step), VS_small 2.301 s, 15 fps portrait 0.736 s, 30 fps portrait 0.369 s |
 | 1.5 s stall | GC_Background 7.408 s = 5.97 s of frames + the 1.5 s stall: the clock restarts instead of racing |
-| Volume | Bink's formula: gain 0.41 at slider 0.5, 0.01 at 0 |
+| Volume | Bink's formula and level law: gain 0.24 at slider 0.5, 0.0005 at 0 (see "Movie sound level") |
 | Sound off | no movie handle: no output opened, no samples |
 | XAudio2 | 1 s of sound drains in 1.03 s |
 
@@ -175,7 +175,7 @@ shipped `0HourRemastered.exe` does not load these DLLs.
 6. **Sound A/B**: loopback recording of one briefing with Bink and with FFmpeg: level (Bink's 32768 = gain 1 assumed
    linear), left/right, lip sync, nothing cut at the end.
 7. **Speech slider and alt-tab** during a briefing: the movie volume follows the slider live; alt-tab makes it as quiet
-   as Bink does and it comes back on return; `-noaudio`: movies play silently.
+   as Bink does and it comes back on return; `-noaudio`: movie sound still plays, on Bink and FFmpeg alike (A/B 2026-12-07).
 8. **One logic check** (policy: the change touches files outside the renderer): autotest once with the test exe and
    `RemasterVideo = FFmpeg`, CRCs identical to the shipped exe. Video cannot reach game logic, so once is enough.
 
@@ -200,3 +200,12 @@ in-game script movies (same stream calls as the window videos), x64 (the `x64` t
   DLLs and `FFmpeg-LICENSE.txt` next to the exe.
 - With `media-audio`: see section 2 (the OpenAL shim's MP3 decoder must check `FFmpegVideoPlayer::librariesAreLGPL()`
   before calling FFmpeg, because the DLLs are delay-loaded).
+
+## Movie sound level (2026-12-08)
+
+The first game A/B (2026-12-07, test 6) found FFmpeg movie sound +3.1 dB louder than Bink at the default speech
+volume (70), +7.0 dB at 35 and +10.8 dB at 10, the waveforms otherwise identical: Bink does not play its volume
+(0..32768, from `calculateMovieAudioVolume`) as a linear gain. Its level relative to the FFmpeg output at gain 1 was
+-2.71 / -7.70 / -17.51 / -34.51 dB at value/32768 = 0.81 / 0.57 / 0.29 / 0.09, which `1.045 x v^(5/3)` gives within
+0.06 dB (-2.67 / -7.76 / -17.54 / -34.48). `FFmpegVideoPlayer.cpp` `movieGainFromBinkVolume` now applies that law
+(the same volume^(5/3) law Miles' mixer uses). Re-check: the A/B job 04_video_ab-rest.
