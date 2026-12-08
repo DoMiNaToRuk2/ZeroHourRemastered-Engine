@@ -1082,6 +1082,7 @@ void NativeDevice8::ReleaseWorldColor()
 	SafeRelease(m_hdrInterRTV);
 	SafeRelease(m_hdrInter);
 	SafeRelease(m_worldResolved);
+	SafeRelease(m_worldDepthSRV);
 	SafeRelease(m_worldDSV);
 	SafeRelease(m_worldDepth);
 	m_worldScaled = false;
@@ -1351,15 +1352,43 @@ HRESULT NativeDevice8::CreateScaledWorld(UINT width, UINT height, DXGI_FORMAT fo
 	{
 		D3D11_TEXTURE2D_DESC dd = td;
 		dd.Format = DXGI_FORMAT_R24G8_TYPELESS;
-		dd.BindFlags = D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE;	// F4 chunk 3: the ambient occlusion reads it (lossless: the depths are the same)
+		// F4 chunk 3: the ambient occlusion reads it (lossless: the depths are the same); rscale: the shadow map and soft particles
+		// read it too (a shader-resource view); where the device cannot make a readable depth buffer (a multisampled one below
+		// feature level 10.1) the scaled world is made without it, and both refuse it
+		dd.BindFlags = D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE;
 		what = "scaled world's depth buffer";
 		hr = m_device->CreateTexture2D(&dd, nullptr, &m_worldDepth);
+		const bool readable = SUCCEEDED(hr);
+		if (!readable)
+		{
+			// the typeless format is not allowed below feature level 10.0: retry with the plain depth format (the view format is the same)
+			dd.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
+			dd.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+			hr = m_device->CreateTexture2D(&dd, nullptr, &m_worldDepth);
+		}
 		if (SUCCEEDED(hr))
 		{
 			D3D11_DEPTH_STENCIL_VIEW_DESC dsv = {};
 			dsv.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
 			dsv.ViewDimension = ms ? D3D11_DSV_DIMENSION_TEXTURE2DMS : D3D11_DSV_DIMENSION_TEXTURE2D;
 			hr = m_device->CreateDepthStencilView(m_worldDepth, &dsv, &m_worldDSV);
+			D3D11_SHADER_RESOURCE_VIEW_DESC dsrv = {};
+			dsrv.Format = DXGI_FORMAT_R24_UNORM_X8_TYPELESS;
+			if (ms)
+			{
+				dsrv.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2DMS;
+			}
+			else
+			{
+				dsrv.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+				dsrv.Texture2D.MipLevels = 1;
+			}
+			if (SUCCEEDED(hr) && (!readable || FAILED(m_device->CreateShaderResourceView(m_worldDepth, &dsrv, &m_worldDepthSRV))))
+			{
+				SafeRelease(m_worldDepthSRV);
+				LogOnce("world.depth.srv", "the scaled world's depth buffer could not be made readable by shaders; the shadow map and soft particles "
+					"stay classic at a render scale");
+			}
 		}
 	}
 	if (FAILED(hr))
