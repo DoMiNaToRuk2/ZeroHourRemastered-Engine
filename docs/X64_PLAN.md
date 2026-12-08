@@ -660,6 +660,19 @@ with our own declarations before a public 64-bit-only release; self-test needs a
 - Queued `05_x64_x64-regate-install` (same 8 gates as the final install; reinstall only if all pass and it is before
   15:00; skipped if it cannot start by 13:30). Result: `%TEMP%\zhr_gameresults\x64-regate-install.json`.
 
+**Re-installed 2026-12-08 ~14:10** (job `05_x64_x64-regate-install`, all 8 gates passed again): GameData\0HourRemastered64.exe
+SHA-256 4DD85D4CB733C18F... (x64 head 858b91fb9 code). 32-bit exe 1B213E86 unchanged; Options*.ini 2D2BBB11; GameData\x64
+10 files byte-identical to before; previous exe BAC9D72A + pdb + x64 folder backed up in scratchpad\x64\install_backup_regate.
+Gates: self-test MSAA 0/4/8 0 errors/warnings; autotest 10/10 identical (x86, x64, installed 32-bit); 179/179 replays
+identical; save x86 -> x64 -> x86 round trip OK; menu music peak -6.7 dBFS (the +2.1 dBFS overshoot is gone with remaster's
+OpenAL curves), briefing movie with sound peak -7.7 dBFS, BNN movie and USA mission 1 OK; HUD 0 px different on 6 views
+(world 99.78-100%, only smoke puffs); debug-layer replay 33,370 presents 0 errors/warnings; licences present.
+Results in tests\x64cmp\regate.
+Follow-ups found by the job (not x64 issues): tools\capture-screens.ps1 does not quote paths with spaces (-Mode score misses
+the score screen, -d3d8trace log not written; G7 was rerun by hand); the G4 skirmish setup rewrote GameData\UserData\Skirmish.ini
+(was Whiteout with 7 Hard AI, now Alpine Assault with 1 Easy AI; no backup existed); the Solo Play menu shows a
+"MISSING: GUI:CustomMission" button on the 32-bit test exe (not x64-specific; check the installed exes).
+
 ### Chunk 7 (LATER, planned 2026-12-08): our own D3D8 / D3DX8 declarations instead of the DirectX 8 SDK headers
 
 Why: the x64 build still compiles against Microsoft's DirectX 8 SDK headers (fetched from min-dx8-sdk: d3d8.h,
