@@ -61,6 +61,7 @@ extern "C" {
 	#include <libswscale/swscale.h>
 }
 
+#include <math.h>
 #include <string.h>
 
 #if defined(RTS_FFMPEG_DELAYLOAD)
@@ -224,13 +225,29 @@ Int FFmpegVideoPlayer::calculateMovieAudioVolume( Real volume )
 }
 
 //============================================================================
+// movieGainFromBinkVolume
+//============================================================================
+
+// 0 Hour Remastered: Bink does not play its volume (0..32768) as a linear gain. Measured in the game (Bink vs FFmpeg
+// A/B, aligned loopback recordings at speech volume 10, 35, 70 and 100): Bink's level is 1.045 * (v/32768)^(5/3)
+// of the FFmpeg output at gain 1, within 0.05 dB at every setting (the same volume^(5/3) law Miles uses).
+static Real movieGainFromBinkVolume( Int binkVolume )
+{
+	if ( binkVolume <= 0 )
+		return 0.0f;
+	const Real v = binkVolume / 32768.0f;
+	Real gain = 1.045f * powf( v, 5.0f / 3.0f );
+	return gain > 1.0f ? 1.0f : gain;
+}
+
+//============================================================================
 // FFmpegVideoPlayer::setVolume
 //============================================================================
 
 void FFmpegVideoPlayer::setVolume( Real volume )
 {
 	// Push the new volume to every open stream's audio output (BinkSetVolume on every stream before).
-	const Real gain = calculateMovieAudioVolume( volume ) / 32768.0f;
+	const Real gain = movieGainFromBinkVolume( calculateMovieAudioVolume( volume ) );
 	for ( VideoStreamInterface* stream = firstStream(); stream != nullptr; stream = stream->next() )
 	{
 		static_cast<FFmpegVideoStream*>( stream )->setGain( gain );
@@ -256,7 +273,7 @@ VideoStreamInterface* FFmpegVideoPlayer::createStream( File* file )
 		return nullptr;
 	}
 
-	const Real gain = calculateMovieAudioVolume( TheAudio->getVolume(AudioAffect_Speech) ) / 32768.0f;
+	const Real gain = movieGainFromBinkVolume( calculateMovieAudioVolume( TheAudio->getVolume(AudioAffect_Speech) ) );
 	FFmpegVideoStream *stream = NEW FFmpegVideoStream(ffmpegHandle, m_soundAllowed, gain);
 
 	stream->m_next = m_firstStream;
