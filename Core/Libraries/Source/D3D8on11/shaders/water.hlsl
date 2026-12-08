@@ -68,6 +68,7 @@ static const uint WPART_SPECULAR = 8u;
 static const uint WPART_SPARKLES = 16u;
 static const uint WPART_FOAM = 32u;
 static const uint WPART_SHADOW = 64u;
+static const float WATER_CLASSIC_FLOOR = 0.75;	// chunk 3f: the depth colour's opacity over terrain >= this x the classic opacity
 
 /// pixel + distance in front of the camera -> "forward" view space: the view's x and y, z = the distance (positive for any
 /// visible point, whichever way the camera's view z points: WaterBind folds W3D's right-handed z into g_wProj.zw and the
@@ -366,6 +367,10 @@ float4 WaterPixel(PSInput input, const uint kind)
 		// Never more opaque than the classic water over anything that is not the terrain, nor than the classic floor at the bed.
 		if (object)
 			opacity = min(opacity, classicAlpha);
+		else
+			// chunk 3f: over the terrain at least 3/4 of the classic opacity, so beds the maps hid under opaque classic water
+			// (Tournament Desert's sand-and-gravel river bed) show only faintly, as a lighter shallow tint
+			opacity = max(opacity, (float3)(WATER_CLASSIC_FLOOR * classicAlpha));
 	}
 	else
 	{

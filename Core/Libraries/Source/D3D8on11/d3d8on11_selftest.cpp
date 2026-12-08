@@ -5044,6 +5044,7 @@ void SelfTest::TestWaterDraws(IRemasterD3D11Ext* ext, const RemasterWaterSetting
 		depthOnly.parts = REMASTER_WATER_PART_DEPTH;
 		std::vector<DWORD> img;
 		WaterSceneOptions o;
+		o.water = 0x402060A0;	// chunk 3f: classic opacity 64/255, so the shallow probes check the 0.75 x classic floor
 		const UINT shadedBefore = ext->WaterDrawsShaded();
 		ok = ext->SetWaterSettings(&depthOnly) && DrawWaterScene(m_dev, ext, ps, frame, o, img, w, h, error);
 		const UINT shaded = ext->WaterDrawsShaded() - shadedBefore;	// chunk 3c: the one marked draw
@@ -5073,7 +5074,9 @@ void SelfTest::TestWaterDraws(IRemasterD3D11Ext* ext, const RemasterWaterSetting
 				for (int c = 0; c < 3; ++c)
 				{
 					const double sigma = (1.25 - 0.75 * deep[c] / peak) * 2.0 / 3.0;	// chunk 3d: clarity 1, the frame's shore depth 3
-					const double opacity = 1.0 - exp(-sigma * path);
+					const double absorbed = 1.0 - exp(-sigma * path);
+					const double floorOpacity = 0.75 * (64.0 / 255.0);	// chunk 3f: 0.75 x the classic opacity (1 layer)
+					const double opacity = absorbed > floorOpacity ? absorbed : floorOpacity;
 					const double colour = bed + (deep[c] - bed) * opacity;
 					expect[c] = (int)floor((bed + (colour - bed) * edge) * 255.0 + 0.5);
 				}
