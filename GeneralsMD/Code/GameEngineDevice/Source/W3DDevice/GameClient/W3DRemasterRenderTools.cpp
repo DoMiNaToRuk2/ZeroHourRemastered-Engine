@@ -2365,6 +2365,21 @@ static void W3DRemaster_ApplyNormalMaps()
 	settings.derivedScale = 8.0f;
 	settings.flipY = TheGlobalData->m_remasterNormalMapFlipY ? 1u : 0u;
 	s_nmDir = TheGlobalData->m_remasterNormalMapDir;
+	// The installed normal maps: GameData\RemasterHD\Normals (<texture>_nrm.dds / _rgh.dds, terrain\<tile>_nrm.dds), the
+	// same layout as -remasterNormalMapDir, used when that switch is not given and no -remasterNormalMapTest is (so the
+	// flat / bumps / derived test runs stay as they were). "-remasterNormalMapDir none" turns it off.
+	bool installedNormals = false;
+	if (s_nmDir.compareNoCase("none") == 0)
+		s_nmDir.clear();
+	else if (s_nmDir.isEmpty() && TheGlobalData->m_remasterNormalMapTest.isEmpty())
+	{
+		const DWORD attributes = GetFileAttributesA("RemasterHD\\Normals");
+		if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0)
+		{
+			s_nmDir = "RemasterHD\\Normals";
+			installedNormals = true;
+		}
+	}
 	s_nmExists.clear();
 	settings.companions = s_nmDir.isEmpty() ? 0u : 1u;
 	// F7 chunk 3: the terrain (RemasterNormalMapTerrain, default On; -remasterNormalMapTerrain on|off)
@@ -2425,8 +2440,8 @@ static void W3DRemaster_ApplyNormalMaps()
 		// The loader's hook links them (set here as well when the CPU copies are kept: it then only links)
 		DX8Wrapper_TextureLoadedHook = W3DRemaster_TextureLoaded;
 		W3DAssetManager_RecolorHook = W3DRemaster_LinkRecoloredNormalMap;	// house-colour copies get their source texture's normal map (cached)
-		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: normal maps: <texture>_nrm.dds files are linked from '%s' (testing aid; textures without one use the %s source)",
-			s_nmDir.str(), settings.source == REMASTER_NM_SOURCE_DERIVED ? "derived" : "test");
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: normal maps: <texture>_nrm.dds files are linked from '%s' (%s; textures without one use the %s source)",
+			s_nmDir.str(), installedNormals ? "the installed normal maps" : "testing aid", settings.source == REMASTER_NM_SOURCE_DERIVED ? "derived" : "test");
 	}
 	static const char* const sources[3] = { "flat (testing aid: the classic picture through the new shaders)", "derived from each texture", "bumps (testing aid)" };
 	NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: normal maps (%s): %s, strength %g, height scale %g, specular %g%s; lit, textured, opaque models%s (water, "
