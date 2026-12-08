@@ -637,5 +637,11 @@ log, log10, atan2, pow, sin_f, cos_f, tan_f, d3dx_vec4_transform): they cannot r
 4. The end-to-end proof agrees: the simulation CRC line, all 19 ww_* lines, autotest 10/10 and all 179 replays give
    identical CRCs on x86 and x64.
 
-Still open for install: job `05_x64_x64-final-install` (combined final gates, then install if all pass; the save test
-needs desktop control).
+**Installed 2026-12-08 08:31** (job `05_x64_x64-final-install`, all 8 gates passed): GameData\0HourRemastered64.exe
+SHA-256 BAC9D72AF81F95EC... (x64 head 6fb881f61 code), its 6 DLLs + 3 licence texts in GameData\x64. 32-bit exe 1B213E86
+unchanged as fallback; Options*.ini 2D2BBB11; backup in scratchpad\x64\install_backup. Gates: self-test MSAA 0/4/8
+0 debug errors; autotest 10/10 identical x86/x64; 179/179 replays identical; save x86 -> x64 -> x86 round trip OK;
+sound + BNN movie OK; HUD 0 px different on 6 views (world 99.70-99.998%); debug-layer replay 0 errors/warnings;
+licences present. Results in tests\x64cmp\final.
+Open follow-ups (not gates): OpenAL menu music peak +2.1 dBFS (known loudness item); replace the DirectX 8 SDK headers
+with our own declarations before a public 64-bit-only release; self-test needs an output path without spaces.
