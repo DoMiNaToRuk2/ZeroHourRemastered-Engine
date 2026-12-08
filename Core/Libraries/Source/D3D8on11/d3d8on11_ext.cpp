@@ -76,8 +76,18 @@ void NativeDevice8::MarkPass(RemasterPass pass, BOOL begin)
 	// W5/F5 chunk 2: an armed shadow map is applied at OPAQUE's end; chunk 4: TERRAIN's end copies the depth only for a frame
 	// armed at TERRAIN's begin (a refused frame, the shell map, costs nothing). With the shadows off this test is all a marker
 	// does more.
+	// F4 chunk 2: an armed ambient occlusion runs at OPAQUE's end right after the shadows' multiply; it reads the additive draws'
+	// mask and the terrain's depth copy, which the shadows' apply marks as used up, so their state is taken first (only while armed)
+	bool aoMask = false, aoTerrain = false;
+	if (m_aoArmed)
+	{
+		aoMask = m_shadowMaskUsed;
+		aoTerrain = m_shadowTerrainValid;
+	}
 	if (accepted && m_shadowArmed)
 		ShadowAtMarker(pass, begin);
+	if (accepted && m_aoArmed)
+		AoAtMarker(pass, begin, aoMask, aoTerrain);
 	if (accepted && SceneDepthWanted())
 		SceneDepthAtMarker(pass, begin);
 	// F6: PARTICLES' end disarms the soft particles; WORLD's end draws their depth's debug view. Off, this test is all.

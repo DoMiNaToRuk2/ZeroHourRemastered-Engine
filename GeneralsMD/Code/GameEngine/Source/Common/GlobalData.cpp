@@ -1084,6 +1084,23 @@ GlobalData::GlobalData()
 	m_remasterSoftParticlesCurve.clear();
 	m_remasterSoftParticlesDepth.clear();
 	m_remasterSoftParticlesRange.clear();
+	m_remasterSSAO = 0;	// F4 chunk 2
+	m_remasterSSAOSwitch.clear();
+	m_remasterSSAOStrengthKey = 1.0f;
+	m_remasterSSAOStrength.clear();
+	m_remasterSSAORadiusKey = 12.0f;
+	m_remasterSSAORadius.clear();
+	m_remasterSSAOModel.clear();
+	m_remasterSSAOSlices.clear();
+	m_remasterSSAOSteps.clear();
+	m_remasterSSAOFalloff.clear();
+	m_remasterSSAOThickness.clear();
+	m_remasterSSAODenoise.clear();
+	m_remasterSSAOTerrain.clear();
+	m_remasterSSAOEdges.clear();
+	m_remasterSSAOMultiBounce.clear();	// F4 chunk 3
+	m_remasterSSAOEdgeFade.clear();
+	m_remasterCaptureDepth = FALSE;
 	m_remasterWorldTarget.clear();
 	m_remasterWorldResolve.clear();
 	m_remasterExposure = 1.0f;
@@ -1447,6 +1464,9 @@ void GlobalData::parseGameDataDefinition( INI* ini )
 	TheWritableGlobalData->m_remasterSoftParticles = optionPref.getRemasterSoftParticles();	// F6
 	TheWritableGlobalData->m_remasterSoftParticlesFadeKey = optionPref.getRemasterSoftParticlesFade();
 	TheWritableGlobalData->m_remasterSoftParticlesStreaksKey = optionPref.getRemasterSoftParticlesStreaks();
+	TheWritableGlobalData->m_remasterSSAO = optionPref.getRemasterSSAO();	// F4 chunk 2
+	TheWritableGlobalData->m_remasterSSAOStrengthKey = optionPref.getRemasterSSAOStrength();
+	TheWritableGlobalData->m_remasterSSAORadiusKey = optionPref.getRemasterSSAORadius();
 	TheWritableGlobalData->m_remasterRenderer = optionPref.getRemasterRenderer();
 	TheWritableGlobalData->m_remasterD3D8Library = optionPref.getRemasterD3D8Library();
 	TheWritableGlobalData->m_systemTimeFontSize = optionPref.getSystemTimeFontSize();

@@ -1853,6 +1853,133 @@ Int parseRemasterPauseSelect(char *args[], int num)
 	return 2;
 }
 
+// 0 Hour Remastered (F4 chunk 2): -remasterSSAO <off|low|high>, -remasterSSAOStrength <0..2> and -remasterSSAORadius <4..32> override
+// their keys; testing aids -remasterSSAOModel, -remasterSSAOSlices, -remasterSSAOSteps, -remasterSSAOFalloff, -remasterSSAOThickness,
+// -remasterSSAODenoise, -remasterSSAOTerrain and -remasterSSAOEdges. Client only.
+Int parseRemasterSSAO(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterSSAOSwitch = args[1];
+	}
+	return 2;
+}
+
+Int parseRemasterSSAOStrength(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterSSAOStrength = args[1];
+	}
+	return 2;
+}
+
+Int parseRemasterSSAORadius(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterSSAORadius = args[1];
+	}
+	return 2;
+}
+
+Int parseRemasterSSAOModel(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterSSAOModel = args[1];
+	}
+	return 2;
+}
+
+Int parseRemasterSSAOSlices(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterSSAOSlices = args[1];
+	}
+	return 2;
+}
+
+Int parseRemasterSSAOSteps(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterSSAOSteps = args[1];
+	}
+	return 2;
+}
+
+Int parseRemasterSSAOFalloff(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterSSAOFalloff = args[1];
+	}
+	return 2;
+}
+
+Int parseRemasterSSAOThickness(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterSSAOThickness = args[1];
+	}
+	return 2;
+}
+
+Int parseRemasterSSAODenoise(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterSSAODenoise = args[1];
+	}
+	return 2;
+}
+
+Int parseRemasterSSAOTerrain(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterSSAOTerrain = args[1];
+	}
+	return 2;
+}
+
+Int parseRemasterSSAOEdges(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterSSAOEdges = args[1];
+	}
+	return 2;
+}
+
+// 0 Hour Remastered (F4 chunk 3): testing aids of the ambient occlusion. Client only.
+Int parseRemasterSSAOMultiBounce(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterSSAOMultiBounce = args[1];
+	}
+	return 2;
+}
+
+Int parseRemasterSSAOEdgeFade(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterSSAOEdgeFade = args[1];
+	}
+	return 2;
+}
+
+Int parseRemasterCaptureDepth(char *args[], int num)
+{
+	TheWritableGlobalData->m_remasterCaptureDepth = TRUE;
+	return 1;
+}
+
 //=============================================================================
 // 0 Hour Remastered: testing aid (the multi-view capture runner, tools\capture-multi.ps1): -remasterCaptureList <file>. Once
 // the replay or map has loaded, the game pauses at each logic frame named in the file and saves every view listed for that
@@ -2307,6 +2434,20 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterSoftParticlesCurve", parseRemasterSoftParticlesCurve },
 	{ "-remasterSoftParticlesDepth", parseRemasterSoftParticlesDepth },
 	{ "-remasterSoftParticlesRange", parseRemasterSoftParticlesRange },
+	{ "-remasterSSAO", parseRemasterSSAO },
+	{ "-remasterSSAOStrength", parseRemasterSSAOStrength },
+	{ "-remasterSSAORadius", parseRemasterSSAORadius },
+	{ "-remasterSSAOModel", parseRemasterSSAOModel },
+	{ "-remasterSSAOSlices", parseRemasterSSAOSlices },
+	{ "-remasterSSAOSteps", parseRemasterSSAOSteps },
+	{ "-remasterSSAOFalloff", parseRemasterSSAOFalloff },
+	{ "-remasterSSAOThickness", parseRemasterSSAOThickness },
+	{ "-remasterSSAODenoise", parseRemasterSSAODenoise },
+	{ "-remasterSSAOTerrain", parseRemasterSSAOTerrain },
+	{ "-remasterSSAOEdges", parseRemasterSSAOEdges },
+	{ "-remasterSSAOMultiBounce", parseRemasterSSAOMultiBounce },
+	{ "-remasterSSAOEdgeFade", parseRemasterSSAOEdgeFade },
+	{ "-remasterCaptureDepth", parseRemasterCaptureDepth },
 	{ "-showLowFPS", parseRemasterShowLowFPS },
 	{ "-remasterVSync", parseRemasterVSync },
 

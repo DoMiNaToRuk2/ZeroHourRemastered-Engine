@@ -383,8 +383,11 @@ float3 Tinted(float L)
 	return saturate(L * lerp(float3(1.0, 1.0, 1.0), c / cl, w));
 }
 
-float4 Shade(float3 world, float3 dx, float3 dy, float d, bool terrain)
+/// F4 chunk 3: sunLit is the share of the sun's light that reaches the pixel (the shadow map's visibility, 1 where nothing is in
+/// the way), for the ambient occlusion's ambient model; Shade below drops it (the shadows-only shaders are unchanged)
+float4 ShadeL(float3 world, float3 dx, float3 dy, float d, bool terrain, out float sunLit)
 {
+	sunLit = 1.0;
 	if (d >= 1.0)
 		return float4(1.0, 1.0, 1.0, 1.0);	// no geometry (the far plane)
 	float3 n = cross(dy, dx);
@@ -396,6 +399,7 @@ float4 Shade(float3 world, float3 dx, float3 dy, float d, bool terrain)
 	// lighting (its faces would show as hard triangles)
 	const float ramp = saturate(ndl * 5.0);
 	const float lit = (terrain || ramp > 0.0) ? ShadowLit(world, n) : 0.0;
+	sunLit = lit;
 	const float s = terrain ? (1.0 - lit) * ramp : 1.0 - lit * ramp;
 	// W5/F5 chunk 5: the light of the frame's dynamic point lights (a fire, an explosion) is not the sun's: the shadow takes away
 	// only the sun's share of the pixel's light (the flat ground's lighting A + D sin(elevation) against that plus the lights')
@@ -439,6 +443,12 @@ float4 Shade(float3 world, float3 dx, float3 dy, float d, bool terrain)
 	return float4(1.0 - s * sunShare * g_shade.xyz, 1.0);
 }
 
+float4 Shade(float3 world, float3 dx, float3 dy, float d, bool terrain)
+{
+	float sunLit;
+	return ShadeL(world, dx, dy, d, terrain, sunLit);
+}
+
 // The surface's slope from the neighbours on the side whose depth is closer to this pixel's, so a pixel on a silhouette
 // takes its normal from its own surface and not from the step to what lies behind it (no dark or light outlines).
 float3 Pick(float3 world, float d, float3 wa, float da, float3 wb, float db)
@@ -474,7 +484,7 @@ float4 ps_apply(float4 position : SV_Position) : SV_Target
 }
 
 /// Sample s of pixel px, at the sample's own position
-float4 ShadeSample(int2 px, uint s)
+float4 ShadeSampleL(int2 px, uint s, out float sunLit)
 {
 	const float2 pos = float2(px) + 0.5 + g_sceneDepthMS.GetSamplePosition(s);
 	const float d = g_sceneDepthMS.Load(px, s);
@@ -484,7 +494,13 @@ float4 ShadeSample(int2 px, uint s)
 	const float3 dx = Pick(world, d, WorldOf(pos - float2(1.0, 0.0), dl), dl, WorldOf(pos + float2(1.0, 0.0), dr), dr);
 	const float3 dy = Pick(world, d, WorldOf(pos - float2(0.0, 1.0), du), du, WorldOf(pos + float2(0.0, 1.0), dd), dd);
 	const bool terrain = g_flags.x > 0.5 && g_terrainDepthMS.Load(px, s) == d;
-	return Shade(world, dx, dy, d, terrain);
+	return ShadeL(world, dx, dy, d, terrain, sunLit);
+}
+
+float4 ShadeSample(int2 px, uint s)
+{
+	float sunLit;
+	return ShadeSampleL(px, s, sunLit);
 }
 
 /// The samples of px lie on more than one surface: their depths differ by more than the relative step g_edge.y (measured
@@ -527,4 +543,62 @@ float4 ps_apply_ms(float4 position : SV_Position, uint sampleIndex : SV_SampleIn
 		discard;
 	const float m = g_realSun.w > 0.5 ? MaskValue(g_maskMS.Load(px, sampleIndex)) : 0.0;
 	return Masked(ShadeSample(px, sampleIndex), m);
+}
+
+// ---------------------------------------------------------------------------------------------------
+// F4 chunk 3: the receivers' pass while the ambient occlusion is armed with its ambient model. The same multiply into the world
+// (SV_Target0, the same blend) and the sun's visibility into the occlusion's R8 "lit" target (SV_Target1, written, not blended),
+// so the occlusion takes away only the light the sun does not add where the sun really reaches. Used only while the occlusion is
+// armed: with it off the entry points above run, unchanged.
+
+struct LitOut
+{
+	float4 colour : SV_Target0;
+	float lit : SV_Target1;
+};
+
+LitOut ps_apply_lit(float4 position : SV_Position)
+{
+	const int2 px = int2(position.xy);
+	const float d = g_sceneDepth.Load(int3(px, 0));
+	const float dl = g_sceneDepth.Load(int3(px - int2(1, 0), 0)), dr = g_sceneDepth.Load(int3(px + int2(1, 0), 0));
+	const float du = g_sceneDepth.Load(int3(px - int2(0, 1), 0)), dd = g_sceneDepth.Load(int3(px + int2(0, 1), 0));
+	const float3 world = WorldOf(position.xy, d);
+	const float3 dx = Pick(world, d, WorldOf(position.xy - float2(1.0, 0.0), dl), dl, WorldOf(position.xy + float2(1.0, 0.0), dr), dr);
+	const float3 dy = Pick(world, d, WorldOf(position.xy - float2(0.0, 1.0), du), du, WorldOf(position.xy + float2(0.0, 1.0), dd), dd);
+	const bool terrain = g_flags.x > 0.5 && g_terrainDepth.Load(int3(px, 0)) == d;
+	const float m = g_realSun.w > 0.5 ? MaskValue(g_mask.Load(int3(px, 0))) : 0.0;
+	LitOut o;
+	o.colour = Masked(ShadeL(world, dx, dy, d, terrain, o.lit), m);
+	return o;
+}
+
+LitOut ps_apply_px_ms_lit(float4 position : SV_Position)
+{
+	const int2 px = int2(position.xy);
+	if (IsEdge(px))
+		discard;
+	float m = 0.0;
+	if (g_realSun.w > 0.5)
+	{
+		uint w, h, count;
+		g_maskMS.GetDimensions(w, h, count);
+		for (uint s = 0; s < count; ++s)
+			m += MaskValue(g_maskMS.Load(px, s));
+		m /= (float)max(count, 1u);
+	}
+	LitOut o;
+	o.colour = Masked(ShadeSampleL(px, 0, o.lit), m);
+	return o;
+}
+
+LitOut ps_apply_ms_lit(float4 position : SV_Position, uint sampleIndex : SV_SampleIndex)
+{
+	const int2 px = int2(position.xy);
+	if (!IsEdge(px))
+		discard;
+	const float m = g_realSun.w > 0.5 ? MaskValue(g_maskMS.Load(px, sampleIndex)) : 0.0;
+	LitOut o;
+	o.colour = Masked(ShadeSampleL(px, sampleIndex, o.lit), m);
+	return o;
 }

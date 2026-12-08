@@ -65,7 +65,10 @@ static const GUID IID_IRemasterD3D11Ext = { 0xa3c1e5f2, 0x7b4d, 0x4c8e, { 0x9f, 
 ///     the classic volumes do, and keeps a minimum strength on dim maps).
 /// 16: F6 (soft particles: RemasterSoftParticleSettings / SetSoftParticleSettings, SetSoftParticleFrame and SetSoftParticleClass
 ///     appended at the end; the debug views SOFT_DEPTH and SOFT_FADE (6 and 7)).
-#define REMASTER_D3D11_EXT_VERSION 16
+/// 17: F4 chunk 2 (screen-space ambient occlusion: RemasterAoSettings / SetAoSettings and RemasterAoFrame / SetAoFrame appended at
+///     the end; the debug views AO and AO_RAW (8 and 9)). F4 chunk 3 (still version 17, never shipped before it): the
+///     settings' edgeFade (in place of a reserved field) and REMASTER_AO_FLAG_MULTI_BOUNCE, WriteAoDepth appended.
+#define REMASTER_D3D11_EXT_VERSION 17
 
 /// The passes of a frame. WORLD is the 3D world of the tactical view (W3DDisplay::draw's drawViews(); also the menus' shell
 /// map); the UI, mouse, videos and letterbox follow it outside any pass. The others nest inside WORLD in this order (from
@@ -162,6 +165,9 @@ enum RemasterDebugView
 	                                   	///< only in frames with a soft particle draw
 	REMASTER_DEBUG_VIEW_SOFT_FADE = 7,	///< F6 (version 16): soft particle draws output their fade instead of their colour (red where faded
 	                                  	///< away, green where at full strength), in their own blend
+	REMASTER_DEBUG_VIEW_AO = 8,	///< F4 chunk 2 (version 17): the ambient occlusion's final multiplier in grey instead of the world under it
+	                           	///< (white = unoccluded), written at OPAQUE's end, so water, effects and the UI are drawn over it
+	REMASTER_DEBUG_VIEW_AO_RAW = 9,	///< F4 chunk 2 (version 17): the same before the denoise
 	REMASTER_DEBUG_VIEW_COUNT
 };
 
@@ -437,6 +443,67 @@ struct RemasterSoftParticleSettings
 	UINT reserved[3];	///< zero
 };
 
+/// F4 (version 17, docs\DX11_DESIGN.md, the F4 plan): RemasterAoSettings.quality.
+enum RemasterAoQuality
+{
+	REMASTER_AO_LOW = 0,	///< the occlusion at half resolution (a depth-aware upsample), 2 slices x 4 steps per side
+	REMASTER_AO_HIGH = 1,	///< full resolution, 3 slices x 6 steps per side
+	REMASTER_AO_QUALITY_COUNT
+};
+
+/// F4: RemasterAoSettings.model.
+enum RemasterAoModel
+{
+	REMASTER_AO_MULTIPLY = 0,	///< the whole pixel is darkened by the occlusion (the classic SSAO look)
+	REMASTER_AO_AMBIENT = 1,	///< only the ambient share of the pixel's light, A / (A + D N.L), from RemasterAoFrame's lights: strong in
+	                        	///< shade, weak in direct sun
+	REMASTER_AO_MODEL_COUNT
+};
+
+/// F4: RemasterAoSettings.flags.
+#define REMASTER_AO_FLAG_NO_TERRAIN 0x1u	///< testing aid: the terrain receives no occlusion (it still occludes)
+#define REMASTER_AO_FLAG_PIXEL_EDGES 0x2u	///< testing aid: with MSAA every sample takes its pixel's value (no per-sample pass on edges)
+#define REMASTER_AO_FLAG_MULTI_BOUNCE 0x4u	///< F4 chunk 3: light bounced between nearby bright surfaces lifts their occlusion (Jimenez et al. 2016's
+                                      	///< fit, the pixel's colour as its albedo), so snow and sand do not turn grey
+
+/// F4 (version 17): the ambient occlusion's settings (SetAoSettings). With enabled 0 (the default) nothing is made or drawn and
+/// SetAoFrame refuses every frame, so the picture is the classic one.
+///
+/// While a frame is armed (SetAoFrame), at OPAQUE's end (after the shadow map's multiply) the renderer reads the scene's depth
+/// buffer, works out how much of each pixel's hemisphere the nearby geometry hides (a horizon search in a few screen-space
+/// slices, cosine-weighted, after Jimenez et al. 2016; our own code), filters it with a depth-aware filter and multiplies the
+/// world drawn so far by 1 - strength x (1 - visibility) (per sample on MSAA edges). Water, translucent meshes, particles, the
+/// drawables' icon UI and the UI come later and are never darkened. The light the OPAQUE pass's additive draws added (glows,
+/// burning decals) and depth-less overlays (the player-colour outline of units behind buildings) keep their light.
+struct RemasterAoSettings
+{
+	UINT size;	///< sizeof(RemasterAoSettings), set by the caller
+	UINT enabled;	///< 0 = off, 1 = on
+	UINT quality;	///< RemasterAoQuality
+	float strength;	///< 0..2 (1 = the full occlusion)
+	float radius;	///< the occlusion's reach in world units, 2..64
+	float falloff;	///< 0..1: the share of the radius over which distant occluders fade out (0 = a hard cut at the radius)
+	float thickness;	///< 0 = off, else 1..1000 world units: an occluder more than this in front of the receiver counts less (none at twice it)
+	UINT model;	///< RemasterAoModel
+	UINT slices;	///< 0 = the quality's; else 1..8 screen-space directions per pixel
+	UINT steps;	///< 0 = the quality's; else 1..16 samples per side of each direction
+	UINT denoise;	///< 0..2 passes of the depth-aware filter
+	UINT flags;	///< REMASTER_AO_FLAG_* (0 = the default)
+	float edgeFade;	///< F4 chunk 3: 0..0.25, the share of the screen's smaller side over which the occlusion fades out towards the
+	               	///< screen's edges (geometry entering the screen does not make the ground near the edge pop; 0 = none)
+	UINT reserved[3];	///< zero
+};
+
+/// F4 (version 17): one frame's light (SetAoFrame), given inside the TERRAIN or OPAQUE pass of a WORLD pass.
+struct RemasterAoFrame
+{
+	UINT size;	///< sizeof(RemasterAoFrame), set by the caller
+	float sunDirection[3];	///< world space (z up), from the ground towards the sun (the ambient model's N.L); normalised by the renderer
+	UINT ambient;	///< the objects' ambient light, 0x00RRGGBB (the ambient model)
+	UINT diffuse;	///< the sun's diffuse light, 0x00RRGGBB (the ambient model)
+	UINT reserved[4];	///< zero
+};
+
 class IRemasterD3D11Ext
 {
 public:
@@ -544,4 +611,18 @@ public:
 	/// The class (RemasterSoftParticleClass) of the following draws until the next call; false (nothing changed) for an unknown
 	/// class. Costs nothing but a store; draws outside an armed pass are never softened.
 	virtual BOOL STDMETHODCALLTYPE SetSoftParticleClass(UINT cls) = 0;
+
+	// Version 17 (F4 chunk 2, screen-space ambient occlusion). Appended: call them only when Version() >= 17.
+	/// Stores the ambient occlusion's settings (settings->size must be set); false (nothing changed, logged once) for a wrong size or
+	/// a value out of range or NaN. Takes effect at the next SetAoFrame.
+	virtual BOOL STDMETHODCALLTYPE SetAoSettings(const RemasterAoSettings* settings) = 0;
+	/// Called once per WORLD pass inside its TERRAIN or OPAQUE pass, before OPAQUE's first draw. TRUE: at OPAQUE's end the world drawn
+	/// so far is darkened by its ambient occlusion. FALSE (off, a wrong size or value, not inside TERRAIN or OPAQUE within WORLD, a
+	/// depth target other than the scene's, a render scale, the device not ready): nothing is drawn for that pass.
+	virtual BOOL STDMETHODCALLTYPE SetAoFrame(const RemasterAoFrame* frame) = 0;
+	/// F4 chunk 3 (testing aid, -remasterCaptureDepth): writes the view-space depth (world units from the camera, the closest
+	/// sample of each pixel; 1e9 where nothing was drawn) of the last WORLD pass the ambient occlusion was applied to as a
+	/// little-endian greyscale .pfm file (rows bottom to top, as the format has them). FALSE (nothing written, logged once) when
+	/// the occlusion has not run since the last Reset or the file cannot be written. Reads back from the GPU: slow, never per frame.
+	virtual BOOL STDMETHODCALLTYPE WriteAoDepth(const char* path) = 0;
 };

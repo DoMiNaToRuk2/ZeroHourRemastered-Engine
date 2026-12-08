@@ -104,6 +104,11 @@ bool W3DRemaster_ShadowKeepsDecal(RenderObjClass* robj);
 /// objects just off screen); Begin returns false (and nothing is to be drawn) when no frame is armed
 bool W3DRemaster_ShadowCastOnlyBegin();
 void W3DRemaster_ShadowCastOnlyEnd();
+/// F4 chunk 2 (RemasterSSAO): called at the Terrain pass's begin, right after W3DRemaster_ShadowPassBegin, with the same sun and
+/// objects' lights; arms the renderer's ambient occlusion for this World pass (nothing while it is off, behind the menus or where
+/// sceneAllows is false: the water's mirror, custom passes). F4 chunk 3: true when the renderer armed it (the frame's dynamic
+/// lights are then handed over through W3DRemaster_ShadowLights for its ambient model).
+bool W3DRemaster_AoPassBegin(bool sceneAllows, const float sunTowards[3], unsigned int ambient, unsigned int diffuse);
 
 /// Begins a pass for the lifetime of the object.
 class W3DRemasterPassScope

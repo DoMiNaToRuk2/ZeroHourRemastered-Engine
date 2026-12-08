@@ -631,7 +631,7 @@ BOOL NativeDevice8::SetShadowCasterMode(UINT mode)
 BOOL NativeDevice8::SetShadowLights(const RemasterShadowLight* lights, UINT count)
 {
 	const char* why = nullptr;
-	if (!m_shadowArmed)
+	if (!m_shadowArmed && !m_aoArmed)	// F4 chunk 3: the ambient occlusion's ambient model takes them too
 		why = "no frame is armed";
 	else if (count > REMASTER_SHADOW_MAX_LIGHTS)
 		why = "more lights than REMASTER_SHADOW_MAX_LIGHTS";
@@ -1304,21 +1304,33 @@ void NativeDevice8::ShadowApply()
 		m_context->Draw(3, 0);
 		m_context->PSSetShaderResources(0, 1, nulls);
 	}
-	m_context->OMSetRenderTargets(1, &m_targetRTV, nullptr);	// the depth buffer is read below
+	// F4 chunk 3: while the ambient occlusion is armed with its ambient model, the lit variant also writes the sun's visibility
+	// into the occlusion's target (target 1, not blended); otherwise (the shadows alone) exactly the pass as before
+	ID3D11RenderTargetView* const litRTV = m_aoArmed ? AoLitTarget() : nullptr;
+	if (litRTV)
+	{
+		ID3D11RenderTargetView* rtvs[2] = { m_targetRTV, litRTV };
+		m_context->OMSetRenderTargets(2, rtvs, nullptr);	// the depth buffer is read below
+	}
+	else
+		m_context->OMSetRenderTargets(1, &m_targetRTV, nullptr);	// the depth buffer is read below
 	const D3D11_VIEWPORT vp = { (float)v.X, (float)v.Y, vw, vh, 0.0f, 1.0f };
-	m_context->PSSetShader(ms ? m_shadowApplyPxMSPS : m_shadowApplyPS, nullptr, 0);
+	if (litRTV)
+		m_context->PSSetShader(ms ? m_aoShadowPxMSPS : m_aoShadowPS, nullptr, 0);
+	else
+		m_context->PSSetShader(ms ? m_shadowApplyPxMSPS : m_shadowApplyPS, nullptr, 0);
 	ID3D11ShaderResourceView* terrain = c.flags[0] > 0.5f ? m_shadowTerrainSRV : nullptr;
 	ID3D11ShaderResourceView* maskSRV = mask ? m_shadowMaskSRV : nullptr;
 	ID3D11ShaderResourceView* srvs[8] = { m_shadowSRV, ms ? m_shadowDepthSRV : nullptr, ms ? nullptr : m_shadowDepthSRV,
 		ms ? terrain : nullptr, ms ? nullptr : terrain, m_shadowMinSRV, ms ? maskSRV : nullptr, ms ? nullptr : maskSRV };
 	m_context->PSSetShaderResources(0, 8, srvs);
 	m_context->RSSetViewports(1, &vp);
-	m_context->OMSetBlendState(debugView ? nullptr : m_shadowMultiply, nullptr, 0xFFFFFFFF);
+	m_context->OMSetBlendState(debugView ? nullptr : (litRTV ? m_aoShadowBlend : m_shadowMultiply), nullptr, 0xFFFFFFFF);
 	m_context->Draw(3, 0);
 	if (ms)
 	{
 		// W5/F5 chunk 3: the pixels whose samples lie on more than one surface, per sample (the first draw left them out)
-		m_context->PSSetShader(m_shadowApplyMSPS, nullptr, 0);
+		m_context->PSSetShader(litRTV ? m_aoShadowMSPS : m_shadowApplyMSPS, nullptr, 0);
 		m_context->Draw(3, 0);
 	}
 	ShadowGpuTimer(false);
