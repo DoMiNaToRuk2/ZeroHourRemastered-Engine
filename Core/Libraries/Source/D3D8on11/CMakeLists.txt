@@ -35,6 +35,7 @@ set(D3D8ON11_SRC
     d3d8on11_soft.cpp
     d3d8on11_ao.cpp
     d3d8on11_normalmap.cpp
+    d3d8on11_water.cpp
 )
 
 # HLSL is compiled at build time with the Windows SDK's fxc into headers (shader model 4.0), so the game
@@ -147,6 +148,12 @@ d3d8on11_shader(shaders/ff.hlsl vs_main_nm vs_5_0 ff_vs_nm)
 d3d8on11_shader(shaders/ff.hlsl ps_main_nm ps_5_0 ff_ps_nm)
 d3d8on11_shader(shaders/ff.hlsl ps_main_nm1 ps_5_0 ff_ps_nm1)
 d3d8on11_shader(shaders/ff.hlsl ps_main_nm2 ps_5_0 ff_ps_nm2)
+# F8: water (the depth resolve at the first marked water draw of an armed WATER pass; the trapezoid and river water shaders)
+d3d8on11_shader(shaders/waterresolve.hlsl vs_resolve vs_4_0 water_vs)
+d3d8on11_shader(shaders/waterresolve.hlsl ps_resolve ps_4_0 water_resolve_ps)
+d3d8on11_shader(shaders/waterresolve.hlsl ps_resolve_ms ps_5_0 water_resolve_ms_ps)
+d3d8on11_shader(shaders/water.hlsl ps_water_trapezoid ps_4_0 water_trapezoid_ps)
+d3d8on11_shader(shaders/water.hlsl ps_water_river ps_4_0 water_river_ps)
 d3d8on11_shader(shaders/ff.hlsl vs_main vs_4_0 ff_vs)
 d3d8on11_shader(shaders/ff.hlsl ps_main ps_4_0 ff_ps)
 # M10b (G44): the same pixel shader for draws with at most one or two active texture stages
@@ -168,8 +175,8 @@ foreach(entry ps_terrain_nm ps_terrainnoise_nm ps_terrainnoise2_nm ps_roadnoise2
 endforeach()
 
 add_library(d3d8on11 STATIC)
-target_sources(d3d8on11 PRIVATE ${D3D8ON11_SRC} ${D3D8ON11_SHADER_HEADERS} shaders/selftest.hlsl shaders/ff.hlsl shaders/legacy.hlsl shaders/blit.hlsl shaders/gamma.hlsl shaders/scenedepth.hlsl shaders/worldtarget.hlsl shaders/pixelhistory.hlsl shaders/post.hlsl shaders/smaa.hlsl shaders/renderscale.hlsl shaders/hdrpost.hlsl shaders/shadow.hlsl shaders/softparticle.hlsl shaders/ao.hlsl)
-set_source_files_properties(shaders/selftest.hlsl shaders/ff.hlsl shaders/legacy.hlsl shaders/blit.hlsl shaders/gamma.hlsl shaders/scenedepth.hlsl shaders/worldtarget.hlsl shaders/pixelhistory.hlsl shaders/post.hlsl shaders/smaa.hlsl shaders/renderscale.hlsl shaders/hdrpost.hlsl shaders/shadow.hlsl shaders/softparticle.hlsl shaders/ao.hlsl PROPERTIES HEADER_FILE_ONLY TRUE)
+target_sources(d3d8on11 PRIVATE ${D3D8ON11_SRC} ${D3D8ON11_SHADER_HEADERS} shaders/selftest.hlsl shaders/ff.hlsl shaders/legacy.hlsl shaders/blit.hlsl shaders/gamma.hlsl shaders/scenedepth.hlsl shaders/worldtarget.hlsl shaders/pixelhistory.hlsl shaders/post.hlsl shaders/smaa.hlsl shaders/renderscale.hlsl shaders/hdrpost.hlsl shaders/shadow.hlsl shaders/softparticle.hlsl shaders/ao.hlsl shaders/water.hlsl shaders/waterresolve.hlsl)
+set_source_files_properties(shaders/selftest.hlsl shaders/ff.hlsl shaders/legacy.hlsl shaders/blit.hlsl shaders/gamma.hlsl shaders/scenedepth.hlsl shaders/worldtarget.hlsl shaders/pixelhistory.hlsl shaders/post.hlsl shaders/smaa.hlsl shaders/renderscale.hlsl shaders/hdrpost.hlsl shaders/shadow.hlsl shaders/softparticle.hlsl shaders/ao.hlsl shaders/water.hlsl shaders/waterresolve.hlsl PROPERTIES HEADER_FILE_ONLY TRUE)
 target_include_directories(d3d8on11 PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_include_directories(d3d8on11 PRIVATE ${D3D8ON11_SHADER_OUT})
 # d3d8.h and the IID_IDirect3D8 / IID_IDirect3DDevice8 GUIDs come from the DX8 SDK target.

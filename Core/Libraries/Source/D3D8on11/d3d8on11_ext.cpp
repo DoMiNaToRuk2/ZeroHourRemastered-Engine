@@ -96,6 +96,9 @@ void NativeDevice8::MarkPass(RemasterPass pass, BOOL begin)
 	// F7 chunk 2: OPAQUE's end disarms the normal maps. Off, this test is all.
 	if (m_nmArmed)
 		NmAtMarker(pass, begin);
+	// F8: TERRAIN's end keeps the terrain-only depth of an armed frame; WATER's and WORLD's end disarm. Off, this test is all.
+	if (accepted && m_waterArmed)
+		WaterAtMarker(pass, begin);
 	// W3: the world target (W4: or the scaled world). With the default settings (the back buffer) this test is all a marker
 	// does more.
 	if (accepted && pass == REMASTER_PASS_WORLD && (m_worldActive || WorldTargetWanted()))

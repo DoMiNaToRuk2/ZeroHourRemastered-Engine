@@ -753,6 +753,23 @@ public:
 	AsciiString m_remasterNormalMapTerrainSwitch;	///< -remasterNormalMapTerrain <on|off>: overrides RemasterNormalMapTerrain
 	Real m_remasterNormalMapSpecularKey;	///< Options.ini RemasterNormalMapSpecular = 0..1 (default 0): the sun's highlights from roughness maps (F7 chunk 4)
 	AsciiString m_remasterNormalMapSpecular;	///< -remasterNormalMapSpecular <0..1>: overrides RemasterNormalMapSpecular
+	// F8 (water; after the last remaster member, G56)
+	Int m_remasterWater;	///< Options.ini RemasterWater = Off (default) / On (Classic / Enhanced accepted): the native renderer shades the water with depth colour, ripples, refraction, reflections and a sun glint (F8; needs the native renderer's extension version 19)
+	AsciiString m_remasterWaterSwitch;	///< -remasterWater <on|off>: overrides RemasterWater
+	Real m_remasterWaterClarityKey;	///< Options.ini RemasterWaterClarity = 0..2 (default 1): how far one sees into the water
+	AsciiString m_remasterWaterClarity;	///< -remasterWaterClarity <0..2>: overrides RemasterWaterClarity
+	Real m_remasterWaterWavesKey;	///< Options.ini RemasterWaterWaves = 0..2 (default 1): ripple strength and refraction wobble
+	AsciiString m_remasterWaterWaves;	///< -remasterWaterWaves <0..2>: overrides RemasterWaterWaves
+	Real m_remasterWaterReflectionKey;	///< Options.ini RemasterWaterReflectionStrength = 0..2 (default 1): the Fresnel reflection's strength
+	AsciiString m_remasterWaterReflection;	///< -remasterWaterReflectionStrength <0..2>: overrides RemasterWaterReflectionStrength
+	AsciiString m_remasterWaterParts;	///< -remasterWaterParts <list>: testing aid (F8), only these parts: depth,refraction,reflection,specular,sparkles,foam,shadow (or none)
+	Real m_remasterWaterFoamKey;	///< F8 chunk 3: Options.ini RemasterWaterFoam = 0..2 (default 1): the shore foam band
+	AsciiString m_remasterWaterFoam;	///< -remasterWaterFoam <0..2>: overrides RemasterWaterFoam
+	Int m_remasterWaterReflectionModeKey;	///< F8 chunk 3: Options.ini RemasterWaterReflection = Off | Screen (default) | Planar (= Screen): 0, 1, 2
+	AsciiString m_remasterWaterReflectionMode;	///< -remasterWaterReflection <off|screen|planar>: overrides RemasterWaterReflection
+	Int m_remasterWaterQualityKey;	///< F8 chunk 3: Options.ini RemasterWaterQuality = Medium | High (default): 0, 1
+	AsciiString m_remasterWaterTime;	///< F8 chunk 3b: -remasterWaterTime <seconds>: testing aid, the new water's ripples, foam and lapping at a fixed phase (boards)
+	AsciiString m_remasterWaterQuality;	///< -remasterWaterQuality <medium|high>: overrides RemasterWaterQuality
 
 	// the trailing '\' is included!
   const AsciiString &getPath_UserData() const { return m_userDataDir; }

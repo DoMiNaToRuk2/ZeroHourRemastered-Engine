@@ -1471,6 +1471,7 @@ void RTS3DScene::Customized_Render( RenderInfoClass &rinfo )
 		// 0 Hour Remastered (W1): the Terrain pass marker for the native renderer (nothing without its extension)
 		W3DRemasterPassScope terrainPass(W3DREMASTER_PASS_TERRAIN);
 		remasterBeginShadowFrame(rinfo);	// 0 Hour Remastered (W5/F5 chunk 4): the sun shadow map's frame, so the terrain can cast
+		W3DRemaster_WaterSceneBegin(rinfo.Camera, m_customPassMode == SCENE_PASS_DEFAULT);	// 0 Hour Remastered (F8 chunk 3): the water's frame when water is in view
 		robj=terrainObject;
 		rinfo.light_environment = nullptr;		// Terrain is self lit.
 		rinfo.Camera.Set_User_Data(this);	//pass the scene to terrain via user data.

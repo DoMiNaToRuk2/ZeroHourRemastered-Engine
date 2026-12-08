@@ -27,9 +27,14 @@
 #include "GameClient/Drawable.h"	// W5/F5 chunk 4: infantry (RemasterShadowInfantryDecals)
 #include "GameClient/DrawableInfo.h"
 #include "GameClient/Shell.h"
+#include "GameClient/Water.h"	// F8: TheWaterTransparency (read only)
+#include "GameLogic/PolygonTrigger.h"	// F8: whether the map has water (read only)
 #include "GameClient/View.h"
 #include "GameLogic/GameLogic.h"	// (also brings GENERALS_ONLINE_HIGH_FPS_SERVER, which GameLOD.h's members depend on)
 #include "Common/GameLOD.h"	// W5/F5 chunk 5 gates: Generals Online's quality reduction (read only)
+#include "WW3D2/camera.h"	// F8 chunk 3: the water's frustum test
+#include "WW3D2/texture.h"	// F8 chunk 3b: the sky plane's texture
+#include "W3DDevice/GameClient/W3DWater.h"	// F8 chunk 3b: the sky plane (TheWaterRenderObj, read only)
 #include "WW3D2/dx8wrapper.h"
 #include "WW3D2/mesh.h"	// W5/F5 chunk 4: the mesh renderer's shadow hook
 #include "WW3D2/surfaceclass.h"
@@ -46,6 +51,7 @@
 
 #include <stdio.h>
 #include <math.h>
+#include <string.h>
 #include <algorithm>
 #include <vector>
 #include <map>	// F7
@@ -494,12 +500,18 @@ static void W3DRemaster_ApplyRendererTestAids()
 			view = REMASTER_DEBUG_VIEW_NM_COVERAGE;	// F7 chunk 2
 		else if (name.compareNoCase("nmspecular") == 0)
 			view = REMASTER_DEBUG_VIEW_NM_SPECULAR;	// F7 chunk 5a
+		else if (name.compareNoCase("waterdepth") == 0)
+			view = REMASTER_DEBUG_VIEW_WATER_DEPTH;	// F8 chunk 3b
+		else if (name.compareNoCase("waterreflect") == 0)
+			view = REMASTER_DEBUG_VIEW_WATER_REFLECT;
+		else if (name.compareNoCase("waterfoam") == 0)
+			view = REMASTER_DEBUG_VIEW_WATER_FOAM;
 		else if (name.compareNoCase("off") != 0 && name.compareNoCase("none") != 0)
-			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterDebugView '%s' (known: depth, hdr, bloom, bloomsource, shadow, softdepth, softfade, ao, aoraw, normals, nmcoverage, nmspecular); off", name.str());
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterDebugView '%s' (known: depth, hdr, bloom, bloomsource, shadow, softdepth, softfade, ao, aoraw, normals, nmcoverage, waterdepth, waterreflect, waterfoam, nmspecular); off", name.str());
 	}
 	if (view == REMASTER_DEBUG_VIEW_OFF && !sceneDepth)
 		return;
-	const UINT needed = view >= REMASTER_DEBUG_VIEW_NORMALS ? 18 : view >= REMASTER_DEBUG_VIEW_AO ? 17 : view >= REMASTER_DEBUG_VIEW_SOFT_DEPTH ? 16 : view == REMASTER_DEBUG_VIEW_SHADOW ? 13 : view >= REMASTER_DEBUG_VIEW_BLOOM ? 10 : view == REMASTER_DEBUG_VIEW_HDR ? 3 : 2;
+	const UINT needed = view == REMASTER_DEBUG_VIEW_NM_SPECULAR ? 18 : view >= REMASTER_DEBUG_VIEW_WATER_DEPTH ? 19 : view >= REMASTER_DEBUG_VIEW_NORMALS ? 18 : view >= REMASTER_DEBUG_VIEW_AO ? 17 : view >= REMASTER_DEBUG_VIEW_SOFT_DEPTH ? 16 : view == REMASTER_DEBUG_VIEW_SHADOW ? 13 : view >= REMASTER_DEBUG_VIEW_BLOOM ? 10 : view == REMASTER_DEBUG_VIEW_HDR ? 3 : 2;
 	if (!s_rendererExt || s_rendererExt->Version() < needed)
 	{
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: %s%s%s needs the native renderer's extension (version %u); off",
@@ -2424,6 +2436,258 @@ static void W3DRemaster_ApplyNormalMaps()
 }
 #endif
 
+#if RTS_REMASTER_D3D11
+// F8 (water, docs\plans\F8-water.md, chunk 2): RemasterWater = Off (default) | On / -remasterWater on|off. The game marks its
+// standing-water and river draws (W3DWater.cpp, through DX8Wrapper_WaterDrawHook) and arms each scene's frame at the TERRAIN
+// pass's begin when the map has water; the native renderer shades the marked draws with depth colour, ripples, refraction, a
+// sky reflection and a sun glint. The hook is set only while the feature is on, so with it off nothing new runs. The shell map
+// behind the menus stays classic. Needs the extension version 19 (else off, one line).
+static bool s_waterOn = false;	///< the renderer accepted the water settings
+static bool s_waterFixedTime = false;	///< chunk 3b: -remasterWaterTime (testing aid)
+static float s_waterFixedClock = 0.0f;	///< the water clock it gives (the renderer's seconds / 16)
+
+static void W3DRemaster_WaterDrawHook(unsigned kind, float clock, unsigned long shade)
+{
+	if (s_rendererExt != nullptr)
+		s_rendererExt->SetWaterDraw(kind, s_waterFixedTime ? s_waterFixedClock : clock, (DWORD)shade);
+}
+
+/// chunk 3c: the marked water draws the renderer shaded so far (FeatherWater stops after its first layer only if it was shaded)
+static unsigned W3DRemaster_WaterShadedCount()
+{
+	return s_rendererExt != nullptr ? (unsigned)s_rendererExt->WaterDrawsShaded() : 0u;
+}
+
+static void W3DRemaster_ApplyWater()
+{
+	s_waterOn = false;
+	s_waterFixedTime = false;
+	DX8Wrapper_WaterDrawHook = nullptr;
+	DX8Wrapper_WaterShadedCount = nullptr;
+	DX8Wrapper_WaterArmed = false;
+	UINT enabled = TheGlobalData->m_remasterWater == 1 ? 1u : 0u;
+	const char* source = "RemasterWater";
+	const AsciiString& name = TheGlobalData->m_remasterWaterSwitch;
+	if (!name.isEmpty())
+	{
+		source = "-remasterWater";
+		if (name.compareNoCase("on") == 0 || name.compareNoCase("yes") == 0 || name.compareNoCase("enhanced") == 0)
+			enabled = 1;
+		else if (name.compareNoCase("off") == 0 || name.compareNoCase("no") == 0 || name.compareNoCase("classic") == 0)
+			enabled = 0;
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterWater '%s' (known: on, off); ignored", name.str());
+	}
+	if (!enabled)
+		return;
+	if (!s_rendererExt || s_rendererExt->Version() < 19u)
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterWater (%s) needs the native renderer's extension (version 19); off", source);
+		return;
+	}
+	Real clarity = TheGlobalData->m_remasterWaterClarityKey;
+	Real waves = TheGlobalData->m_remasterWaterWavesKey;
+	Real reflection = TheGlobalData->m_remasterWaterReflectionKey;
+	if (!(clarity >= 0.0f && clarity <= 2.0f))
+		clarity = 1.0f;
+	if (!(waves >= 0.0f && waves <= 2.0f))
+		waves = 1.0f;
+	if (!(reflection >= 0.0f && reflection <= 2.0f))
+		reflection = 1.0f;
+	if (!TheGlobalData->m_remasterWaterClarity.isEmpty() && !W3DRemaster_ParseReal(TheGlobalData->m_remasterWaterClarity, 0.0f, 2.0f, false, clarity))
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterWaterClarity '%s' is out of range (0..2); ignored", TheGlobalData->m_remasterWaterClarity.str());
+	if (!TheGlobalData->m_remasterWaterWaves.isEmpty() && !W3DRemaster_ParseReal(TheGlobalData->m_remasterWaterWaves, 0.0f, 2.0f, false, waves))
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterWaterWaves '%s' is out of range (0..2); ignored", TheGlobalData->m_remasterWaterWaves.str());
+	if (!TheGlobalData->m_remasterWaterReflection.isEmpty() && !W3DRemaster_ParseReal(TheGlobalData->m_remasterWaterReflection, 0.0f, 2.0f, false, reflection))
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterWaterReflectionStrength '%s' is out of range (0..2); ignored",
+			TheGlobalData->m_remasterWaterReflection.str());
+	UINT parts = REMASTER_WATER_PART_ALL;
+	const AsciiString& partList = TheGlobalData->m_remasterWaterParts;
+	if (!partList.isEmpty())
+	{
+		parts = 0;
+		char buf[256];
+		strncpy(buf, partList.str(), sizeof(buf) - 1);
+		buf[sizeof(buf) - 1] = '\0';
+		for (char* tok = strtok(buf, ",;+ "); tok != nullptr; tok = strtok(nullptr, ",;+ "))
+		{
+			if (stricmp(tok, "depth") == 0)
+				parts |= REMASTER_WATER_PART_DEPTH;
+			else if (stricmp(tok, "refraction") == 0)
+				parts |= REMASTER_WATER_PART_REFRACTION;
+			else if (stricmp(tok, "reflection") == 0)
+				parts |= REMASTER_WATER_PART_REFLECTION;
+			else if (stricmp(tok, "specular") == 0)
+				parts |= REMASTER_WATER_PART_SPECULAR;
+			else if (stricmp(tok, "sparkles") == 0)
+				parts |= REMASTER_WATER_PART_SPARKLES;
+			else if (stricmp(tok, "foam") == 0)
+				parts |= REMASTER_WATER_PART_FOAM;
+			else if (stricmp(tok, "shadow") == 0)
+				parts |= REMASTER_WATER_PART_SHADOW;
+			else if (stricmp(tok, "all") == 0)
+				parts |= REMASTER_WATER_PART_ALL;
+			else if (stricmp(tok, "none") != 0)
+				NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterWaterParts part '%s' (known: depth, refraction, reflection, specular, sparkles, foam, shadow, all, none); ignored", tok);
+		}
+	}
+	// chunk 3: the foam, the reflection's kind and the quality
+	Real foam = TheGlobalData->m_remasterWaterFoamKey;
+	if (!(foam >= 0.0f && foam <= 2.0f))
+		foam = 1.0f;
+	if (!TheGlobalData->m_remasterWaterFoam.isEmpty() && !W3DRemaster_ParseReal(TheGlobalData->m_remasterWaterFoam, 0.0f, 2.0f, false, foam))
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterWaterFoam '%s' is out of range (0..2); ignored", TheGlobalData->m_remasterWaterFoam.str());
+	UINT reflectionMode = TheGlobalData->m_remasterWaterReflectionModeKey >= 0 && TheGlobalData->m_remasterWaterReflectionModeKey <= 2
+		? (UINT)TheGlobalData->m_remasterWaterReflectionModeKey : (UINT)REMASTER_WATER_REFLECTION_SCREEN;
+	const AsciiString& modeName = TheGlobalData->m_remasterWaterReflectionMode;
+	if (!modeName.isEmpty())
+	{
+		if (modeName.compareNoCase("off") == 0 || modeName.compareNoCase("sky") == 0)
+			reflectionMode = REMASTER_WATER_REFLECTION_SKY;
+		else if (modeName.compareNoCase("screen") == 0)
+			reflectionMode = REMASTER_WATER_REFLECTION_SCREEN;
+		else if (modeName.compareNoCase("planar") == 0)
+			reflectionMode = REMASTER_WATER_REFLECTION_PLANAR;
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterWaterReflection '%s' (known: off, screen, planar); ignored", modeName.str());
+	}
+	UINT quality = TheGlobalData->m_remasterWaterQualityKey == 0 ? 0u : 1u;
+	const AsciiString& qualityName = TheGlobalData->m_remasterWaterQuality;
+	if (!qualityName.isEmpty())
+	{
+		if (qualityName.compareNoCase("medium") == 0)
+			quality = 0;
+		else if (qualityName.compareNoCase("high") == 0)
+			quality = 1;
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterWaterQuality '%s' (known: medium, high); ignored", qualityName.str());
+	}
+	RemasterWaterSettings settings = {};
+	settings.size = sizeof(settings);
+	settings.enabled = 1;
+	settings.reflectionStrength = (float)reflection;
+	settings.clarity = (float)clarity;
+	settings.waves = (float)waves;
+	settings.parts = parts;
+	settings.foam = (float)foam;
+	settings.reflection = reflectionMode;
+	settings.quality = quality;
+	if (!s_rendererExt->SetWaterSettings(&settings))
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: the water settings were refused; off");
+		return;
+	}
+	s_waterOn = true;
+	DX8Wrapper_WaterDrawHook = W3DRemaster_WaterDrawHook;
+	DX8Wrapper_WaterShadedCount = W3DRemaster_WaterShadedCount;
+	// chunk 3b: -remasterWaterTime <seconds> fixes the new water's own phase (boards; the classic texture still follows the game)
+	if (!TheGlobalData->m_remasterWaterTime.isEmpty())
+	{
+		Real seconds = 0.0f;
+		if (W3DRemaster_ParseReal(TheGlobalData->m_remasterWaterTime, 0.0f, 4096.0f, false, seconds))
+		{
+			s_waterFixedTime = true;
+			s_waterFixedClock = (float)seconds / 16.0f;
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: the new water's phase is fixed at %g s (-remasterWaterTime, testing aid)", (double)seconds);
+		}
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterWaterTime '%s' is out of range (0..4096); ignored", TheGlobalData->m_remasterWaterTime.str());
+	}
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: water (%s): clarity %g, waves %g, reflection %g (%s), foam %g, quality %s, parts 0x%X; the "
+		"water grid, water tracks and the shell map behind the menus stay classic", source, (double)clarity, (double)waves, (double)reflection,
+		reflectionMode == REMASTER_WATER_REFLECTION_SKY ? "sky" : (reflectionMode == REMASTER_WATER_REFLECTION_PLANAR ? "planar = screen" : "screen"),
+		(double)foam, quality ? "high" : "medium", parts);
+}
+
+/// F8 chunk 3: whether a water area's box (its points' xy, their heights from 60 below to 20 above) meets the camera's frustum.
+/// A few hundred comparisons for a map's water polygons (no allocation).
+static bool W3DRemaster_WaterInView(const CameraClass& camera)
+{
+	for (PolygonTrigger* trigger = PolygonTrigger::getFirstPolygonTrigger(); trigger != nullptr; trigger = trigger->getNext())
+	{
+		const Int count = trigger->getNumPoints();
+		if (!trigger->isWaterArea() || count <= 2)
+			continue;
+		const ICoord3D* p = trigger->getPoint(0);
+		Int minX = p->x, maxX = p->x, minY = p->y, maxY = p->y, minZ = p->z, maxZ = p->z;
+		for (Int i = 1; i < count; ++i)
+		{
+			p = trigger->getPoint(i);
+			minX = p->x < minX ? p->x : minX;
+			maxX = p->x > maxX ? p->x : maxX;
+			minY = p->y < minY ? p->y : minY;
+			maxY = p->y > maxY ? p->y : maxY;
+			minZ = p->z < minZ ? p->z : minZ;
+			maxZ = p->z > maxZ ? p->z : maxZ;
+		}
+		AABoxClass box;
+		box.Init_Min_Max(Vector3((float)minX, (float)minY, (float)minZ - 60.0f), Vector3((float)maxX, (float)maxY, (float)maxZ + 20.0f));
+		if (!camera.Cull_Box(box))
+			return true;
+	}
+	return false;
+}
+
+static float W3DRemaster_Clamp(float v, float lo, float hi)
+{
+	return v >= lo ? (v <= hi ? v : hi) : lo;	// NaN: lo
+}
+
+/// F8: arms this scene's water at the TERRAIN pass's begin (the frame's light and the map's water settings). Chunk 3: only
+/// the default scene pass, and only when a water area is in the camera's view.
+static void W3DRemaster_ArmWater(const CameraClass& camera, bool sceneAllows)
+{
+	DX8Wrapper_WaterArmed = false;
+	if (!s_waterOn || s_rendererExt == nullptr || !sceneAllows || (TheShell != nullptr && TheShell->isShellActive()) || !W3DRemaster_WaterInView(camera))
+		return;
+	RemasterWaterFrame frame = {};
+	frame.size = sizeof(frame);
+	const Coord3D& d = TheGlobalData->m_terrainLightPos[0];
+	const float len = sqrtf(d.x * d.x + d.y * d.y + d.z * d.z);
+	if (len > 1e-4f)
+	{
+		frame.sunDirection[0] = d.x / len;
+		frame.sunDirection[1] = d.y / len;
+		frame.sunDirection[2] = d.z / len;
+	}
+	else
+		frame.sunDirection[2] = -1.0f;
+	const RGBColor& sun = TheGlobalData->m_terrainDiffuse[0];
+	const RGBColor& ambient = TheGlobalData->m_terrainAmbient[0];
+	frame.sunColor[0] = W3DRemaster_Clamp(sun.red, 0.0f, 2.0f);
+	frame.sunColor[1] = W3DRemaster_Clamp(sun.green, 0.0f, 2.0f);
+	frame.sunColor[2] = W3DRemaster_Clamp(sun.blue, 0.0f, 2.0f);
+	frame.ambient[0] = W3DRemaster_Clamp(ambient.red, 0.0f, 2.0f);
+	frame.ambient[1] = W3DRemaster_Clamp(ambient.green, 0.0f, 2.0f);
+	frame.ambient[2] = W3DRemaster_Clamp(ambient.blue, 0.0f, 2.0f);
+	frame.shoreDepth = W3DRemaster_Clamp(TheWaterTransparency->m_transparentWaterDepth, 0.0f, 1000.0f);
+	frame.minOpacity = W3DRemaster_Clamp(TheWaterTransparency->m_minWaterOpacity, 0.0f, 1.0f);
+	frame.additive = TheWaterTransparency->m_additiveBlend ? 1u : 0u;
+	const Int feather = TheGlobalData->m_featherWater;
+	frame.featherLayers = feather > 0 ? (UINT)(feather < 5 ? feather : 5) : 0u;
+	DX8Wrapper_WaterArmed = s_rendererExt->SetWaterFrame(&frame) != FALSE;
+	// chunk 3b: the time of day's sky plane (the classic reflected cloud layer) for the reflection where nothing is found on screen
+	TextureClass* skyTexture = nullptr;
+	Real texelsPerUnit = 0.0f, uPerMs = 0.0f, vPerMs = 0.0f;
+	UnsignedInt mean = 0;
+	if (DX8Wrapper_WaterArmed && TheWaterRenderObj != nullptr && TheWaterRenderObj->getRemasterSky(skyTexture, texelsPerUnit, uPerMs, vPerMs, mean)
+		&& skyTexture->Peek_D3D_Base_Texture() != nullptr && texelsPerUnit > 0.0f && texelsPerUnit <= 1.0f)
+	{
+		RemasterWaterSky sky = {};
+		sky.size = sizeof(sky);
+		sky.texture = skyTexture->Peek_D3D_Base_Texture();
+		sky.texelsPerUnit = texelsPerUnit;
+		sky.scroll[0] = W3DRemaster_Clamp(uPerMs * texelsPerUnit * 1000.0f, -10.0f, 10.0f);
+		sky.scroll[1] = W3DRemaster_Clamp(vPerMs * texelsPerUnit * 1000.0f, -10.0f, 10.0f);
+		sky.height = 400.0f;
+		sky.tint[0] = (float)((mean >> 16) & 0xFF) / 255.0f;
+		sky.tint[1] = (float)((mean >> 8) & 0xFF) / 255.0f;
+		sky.tint[2] = (float)(mean & 0xFF) / 255.0f;
+		s_rendererExt->SetWaterSky(&sky);
+	}
+}
+#endif
+
 /// W5/F5 chunk 5 gates: the Options menu's 3D Shadows box (m_useShadowVolumes, read only: game logic reads it too) still turns the
 /// shadows off; Generals Online's short quality reduction while the frame rate is low (GameLODManager) does not, since the shadow
 /// map costs little and the shadows would blink off and on in a battle.
@@ -2617,6 +2881,10 @@ static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
 		s_softClassSent = 0;
 		DX8Wrapper_SoftParticleClassHook = nullptr;
 		DX8Wrapper_SoftParticleClass = 0;
+		s_waterOn = false;	// F8
+		DX8Wrapper_WaterDrawHook = nullptr;
+		DX8Wrapper_WaterShadedCount = nullptr;
+		DX8Wrapper_WaterArmed = false;
 		s_rendererExt = nullptr;
 		return;
 	}
@@ -2638,6 +2906,7 @@ static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
 	W3DRemaster_ApplySoftParticles();	// F6
 	W3DRemaster_ApplySSAO();	// F4 chunk 2
 	W3DRemaster_ApplyNormalMaps();	// F7 chunk 2
+	W3DRemaster_ApplyWater();	// F8
 	if (s_renderScaleOn || s_f3On)
 		DX8Wrapper_WorldSceneDoneHook = W3DRemaster_WorldSceneDone;	// W4 / F3: the scaled or tone-mapped world ends where the view's 3D scene is complete
 #else
@@ -2664,12 +2933,25 @@ static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterSSAO needs the native renderer's extension (version 17); off");
 	if (created && (TheGlobalData->m_remasterNormalMaps != 0 || TheGlobalData->m_remasterNormalMapsSwitch.compareNoCase("on") == 0))
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterNormalMaps needs the native renderer's extension (version 18); off");
+	if (created && (TheGlobalData->m_remasterWater != 0 || TheGlobalData->m_remasterWaterSwitch.compareNoCase("on") == 0))
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterWater needs the native renderer's extension (version 19); off");
 #endif
 }
 
 void W3DRemaster_InstallDeviceHook()
 {
 	DX8Wrapper_DeviceHook = W3DRemaster_DeviceHook;
+}
+
+void W3DRemaster_WaterSceneBegin(const CameraClass& camera, bool sceneAllows)
+{
+#if RTS_REMASTER_D3D11
+	if (s_waterOn)
+		W3DRemaster_ArmWater(camera, sceneAllows);
+#else
+	(void)camera;
+	(void)sceneAllows;
+#endif
 }
 
 void W3DRemaster_MarkPass(W3DRemasterPass pass, bool begin)
@@ -2714,6 +2996,10 @@ void W3DRemaster_MarkPass(W3DRemasterPass pass, bool begin)
 			if (s_rendererExt->SetNormalMapTerrainLights(&lights))
 				s_rendererExt->SetNormalMapFrame(TRUE);
 		}
+		// F8: each scene's frame is armed for the new water right after TERRAIN's begin (W3DRemaster_WaterSceneBegin, with the
+		// camera); WATER's and WORLD's end disarm it
+		if (s_waterOn && !begin && (pass == W3DREMASTER_PASS_WATER || pass == W3DREMASTER_PASS_WORLD))
+			DX8Wrapper_WaterArmed = false;
 	}
 #else
 	(void)pass;
@@ -2768,10 +3054,16 @@ int W3DRemaster_SetDebugViewByName(const char* name)
 			view = REMASTER_DEBUG_VIEW_NM_COVERAGE;	// F7 chunk 2
 		else if (stricmp(name, "nmspecular") == 0)
 			view = REMASTER_DEBUG_VIEW_NM_SPECULAR;	// F7 chunk 5a
+		else if (stricmp(name, "waterdepth") == 0)
+			view = REMASTER_DEBUG_VIEW_WATER_DEPTH;	// F8 chunk 3b
+		else if (stricmp(name, "waterreflect") == 0)
+			view = REMASTER_DEBUG_VIEW_WATER_REFLECT;
+		else if (stricmp(name, "waterfoam") == 0)
+			view = REMASTER_DEBUG_VIEW_WATER_FOAM;
 		else
 			return 0;
 	}
-	const UINT needed = view >= REMASTER_DEBUG_VIEW_NORMALS ? 18 : view >= REMASTER_DEBUG_VIEW_AO ? 17 : view >= REMASTER_DEBUG_VIEW_SOFT_DEPTH ? 16 : view == REMASTER_DEBUG_VIEW_SHADOW ? 13 : view >= REMASTER_DEBUG_VIEW_BLOOM ? 10 : view == REMASTER_DEBUG_VIEW_HDR ? 3 : 2;
+	const UINT needed = view == REMASTER_DEBUG_VIEW_NM_SPECULAR ? 18 : view >= REMASTER_DEBUG_VIEW_WATER_DEPTH ? 19 : view >= REMASTER_DEBUG_VIEW_NORMALS ? 18 : view >= REMASTER_DEBUG_VIEW_AO ? 17 : view >= REMASTER_DEBUG_VIEW_SOFT_DEPTH ? 16 : view == REMASTER_DEBUG_VIEW_SHADOW ? 13 : view >= REMASTER_DEBUG_VIEW_BLOOM ? 10 : view == REMASTER_DEBUG_VIEW_HDR ? 3 : 2;
 	if (!s_rendererExt || s_rendererExt->Version() < needed)
 		return -1;
 	s_rendererExt->SetDebugView(view);

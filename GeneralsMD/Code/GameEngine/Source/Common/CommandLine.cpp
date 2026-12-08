@@ -2068,6 +2068,74 @@ Int parseRemasterNormalMapFlipY(char *args[], int num)
 	return 1;
 }
 
+// 0 Hour Remastered (F8, water): -remasterWater <on|off> overrides RemasterWater; -remasterWaterClarity, -remasterWaterWaves and
+// -remasterWaterReflectionStrength override their keys; -remasterWaterParts <list> is a testing aid. Client rendering only
+// (W3DRemasterRenderTools.cpp).
+Int parseRemasterWater(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterWaterSwitch = args[1];
+	return 2;
+}
+
+Int parseRemasterWaterClarity(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterWaterClarity = args[1];
+	return 2;
+}
+
+Int parseRemasterWaterWaves(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterWaterWaves = args[1];
+	return 2;
+}
+
+Int parseRemasterWaterReflectionStrength(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterWaterReflection = args[1];
+	return 2;
+}
+
+Int parseRemasterWaterParts(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterWaterParts = args[1];
+	return 2;
+}
+
+// F8 chunk 3: -remasterWaterFoam <0..2>, -remasterWaterReflection <off|screen|planar>, -remasterWaterQuality <medium|high>
+Int parseRemasterWaterFoam(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterWaterFoam = args[1];
+	return 2;
+}
+
+Int parseRemasterWaterReflection(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterWaterReflectionMode = args[1];
+	return 2;
+}
+
+Int parseRemasterWaterQuality(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterWaterQuality = args[1];
+	return 2;
+}
+
+// F8 chunk 3b: -remasterWaterTime <seconds> (testing aid): the new water's own phase (ripples, foam) is fixed
+Int parseRemasterWaterTime(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterWaterTime = args[1];
+	return 2;
+}
+
 //=============================================================================
 // 0 Hour Remastered: testing aid (W3): -remasterExposure <f> multiplies the world's colour when a separate world target is
 // written to the back buffer (default 1). Client only.
@@ -2469,6 +2537,15 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterNormalMapDir", parseRemasterNormalMapDir },
 	{ "-remasterNormalMapTerrain", parseRemasterNormalMapTerrain },
 	{ "-remasterNormalMapSpecular", parseRemasterNormalMapSpecular },
+	{ "-remasterWater", parseRemasterWater },
+	{ "-remasterWaterClarity", parseRemasterWaterClarity },
+	{ "-remasterWaterWaves", parseRemasterWaterWaves },
+	{ "-remasterWaterReflectionStrength", parseRemasterWaterReflectionStrength },
+	{ "-remasterWaterParts", parseRemasterWaterParts },
+	{ "-remasterWaterFoam", parseRemasterWaterFoam },
+	{ "-remasterWaterReflection", parseRemasterWaterReflection },
+	{ "-remasterWaterQuality", parseRemasterWaterQuality },
+	{ "-remasterWaterTime", parseRemasterWaterTime },
 	{ "-showLowFPS", parseRemasterShowLowFPS },
 	{ "-remasterVSync", parseRemasterVSync },
 

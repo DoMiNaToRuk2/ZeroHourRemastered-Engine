@@ -127,8 +127,7 @@ BOOL NativeDevice8::SetDebugView(UINT view)
 {
 	MsaaRunClose();	// G64 chunk 3
 	static const char* const names[REMASTER_DEBUG_VIEW_COUNT] = { "off", "depth", "hdr", "bloom", "bloomsource", "shadow", "softdepth", "softfade",
-		"ao", "aoraw", "normals", "nmcoverage", "waterdepth (F8)", "waterreflect (F8)", "waterfoam (F8)", "nmspecular" };
-		// 12-14: F8's (version 19, branch f8-water), no effect without it
+		"ao", "aoraw", "normals", "nmcoverage", "waterdepth", "waterreflect", "waterfoam", "nmspecular" };
 	if (view >= (UINT)REMASTER_DEBUG_VIEW_COUNT)
 	{
 		LogOnce("debugview.unknown", "SetDebugView(%u): unknown view; the debug view is off", view);
@@ -144,7 +143,7 @@ BOOL NativeDevice8::SetDebugView(UINT view)
 			: view == REMASTER_DEBUG_VIEW_NORMALS ? " (normal-mapped draws show their view-space normal)"
 			: view == REMASTER_DEBUG_VIEW_NM_COVERAGE ? " (normal-mapped draws tinted green)"
 			: view == REMASTER_DEBUG_VIEW_NM_SPECULAR ? " (normal-mapped draws show only their sun specular)"
-			: view >= 12u && view <= 14u ? " (F8's water view: not in this build)"
+			: view >= REMASTER_DEBUG_VIEW_WATER_DEPTH && view <= REMASTER_DEBUG_VIEW_WATER_FOAM ? " (the new water's draws show it, only while RemasterWater is on)"
 			: view >= REMASTER_DEBUG_VIEW_BLOOM ? " (shown only while the bloom runs)" : "");
 	m_debugView = view;
 	return TRUE;

@@ -1113,6 +1113,22 @@ GlobalData::GlobalData()
 	m_remasterNormalMapTerrainSwitch.clear();
 	m_remasterNormalMapSpecularKey = 0.0f;	// F7 chunk 4
 	m_remasterNormalMapSpecular.clear();
+	m_remasterWater = 0;	// F8
+	m_remasterWaterSwitch.clear();
+	m_remasterWaterClarityKey = 1.0f;
+	m_remasterWaterClarity.clear();
+	m_remasterWaterWavesKey = 1.0f;
+	m_remasterWaterWaves.clear();
+	m_remasterWaterReflectionKey = 1.0f;
+	m_remasterWaterReflection.clear();
+	m_remasterWaterParts.clear();
+	m_remasterWaterFoamKey = 1.0f;	// F8 chunk 3
+	m_remasterWaterFoam.clear();
+	m_remasterWaterReflectionModeKey = 1;
+	m_remasterWaterReflectionMode.clear();
+	m_remasterWaterQualityKey = 1;
+	m_remasterWaterQuality.clear();
+	m_remasterWaterTime.clear();	// F8 chunk 3b
 	m_remasterWorldTarget.clear();
 	m_remasterWorldResolve.clear();
 	m_remasterExposure = 1.0f;
@@ -1483,6 +1499,13 @@ void GlobalData::parseGameDataDefinition( INI* ini )
 	TheWritableGlobalData->m_remasterNormalMapStrengthKey = optionPref.getRemasterNormalMapStrength();
 	TheWritableGlobalData->m_remasterNormalMapTerrain = optionPref.getRemasterNormalMapTerrain();	// F7 chunk 3
 	TheWritableGlobalData->m_remasterNormalMapSpecularKey = optionPref.getRemasterNormalMapSpecular();	// F7 chunk 4
+	TheWritableGlobalData->m_remasterWater = optionPref.getRemasterWater();	// F8
+	TheWritableGlobalData->m_remasterWaterClarityKey = optionPref.getRemasterWaterClarity();
+	TheWritableGlobalData->m_remasterWaterWavesKey = optionPref.getRemasterWaterWaves();
+	TheWritableGlobalData->m_remasterWaterReflectionKey = optionPref.getRemasterWaterReflectionStrength();
+	TheWritableGlobalData->m_remasterWaterFoamKey = optionPref.getRemasterWaterFoam();	// F8 chunk 3
+	TheWritableGlobalData->m_remasterWaterReflectionModeKey = optionPref.getRemasterWaterReflection();
+	TheWritableGlobalData->m_remasterWaterQualityKey = optionPref.getRemasterWaterQuality();
 	TheWritableGlobalData->m_remasterRenderer = optionPref.getRemasterRenderer();
 	TheWritableGlobalData->m_remasterD3D8Library = optionPref.getRemasterD3D8Library();
 	TheWritableGlobalData->m_systemTimeFontSize = optionPref.getSystemTimeFontSize();

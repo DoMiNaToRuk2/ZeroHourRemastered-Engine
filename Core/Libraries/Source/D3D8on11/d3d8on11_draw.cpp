@@ -1641,6 +1641,9 @@ bool NativeDevice8::PrepareDraw(D3DPRIMITIVETYPE type, UINT primitiveCount)
 	// F6: a marked particle draw in an armed PARTICLES pass (the depth it fades against is made at the first one; that pass
 	// rebinds, so it comes before anything here is bound). Off, this is the only test.
 	const UINT softKind = (m_softArmed && m_softClass != 0) ? SoftDrawKind(type, fvf, legacyVS != nullptr || legacyPS != nullptr) : 0u;
+	// F8: a marked water draw in an armed WATER pass (its depth and colour copies are made at the first one, which rebinds, so
+	// it comes before anything here is bound). Off, this is the only test.
+	const UINT waterKind = (m_waterArmed && m_waterDrawKind != 0) ? WaterDrawKind(legacyVS == nullptr ? legacyPS : nullptr) : 0u;
 
 	if (!m_bound.valid)
 	{
@@ -1794,6 +1797,12 @@ bool NativeDevice8::PrepareDraw(D3DPRIMITIVETYPE type, UINT primitiveCount)
 		// F7 chunk 3: the terrain port with the per-pixel lighting delta for the terrain lights (b11)
 		ps = nmTerrainPS;
 		NmBind();
+	}
+	if (waterKind)
+	{
+		// F8: the new water shader in place of the classic one (same vertices, textures, depth test and shroud); its own blend
+		ps = m_waterPS[waterKind - 1];
+		WaterBind(waterKind);
 	}
 	if (!m_bound.valid || m_bound.ps != ps)
 	{

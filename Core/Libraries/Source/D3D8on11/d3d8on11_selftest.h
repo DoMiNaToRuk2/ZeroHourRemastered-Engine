@@ -99,4 +99,8 @@ const char* LegacyRegistryName(unsigned long long hash, bool vertex);
 /// M8: a shader file the game handed to D3D8on11_SelfTestShaderFile (the token stream as loaded), or nullptr.
 const std::vector<DWORD>* SelfTestShaderFile(const std::string& name);
 
+/// F8 chunk 3b: the game's standing-water (DFFC98B0) or river (63222F72) pixel shader, assembled from W3DWater.cpp's string as
+/// the game does (d3d8on11_selftest_draw.cpp); 0 if it could not be made. The caller deletes it (DeletePixelShader).
+DWORD SelfTestCreateGameWaterPS(IDirect3DDevice8* dev, bool river);
+
 } // namespace d3d8on11

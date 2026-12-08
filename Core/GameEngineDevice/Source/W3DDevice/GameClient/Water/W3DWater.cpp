@@ -1347,6 +1347,33 @@ void WaterRenderObjClass::update()
 
 //-------------------------------------------------------------------------------------------------
 //-------------------------------------------------------------------------------------------------
+// 0 Hour Remastered (F8 chunk 3b): see W3DWater.h
+Bool WaterRenderObjClass::getRemasterSky(TextureClass*& texture, Real& texelsPerUnit, Real& uScrollPerMs, Real& vScrollPerMs, UnsignedInt& meanDiffuse)
+{
+	if (m_tod < 0 || m_tod >= TIME_OF_DAY_COUNT)
+		return FALSE;
+	const Setting& s = m_settings[m_tod];
+	if (s.skyTexture == nullptr)
+		return FALSE;
+	if (!s.skyTexture->Is_Initialized())
+		s.skyTexture->Init();
+	texture = s.skyTexture;
+	texelsPerUnit = s.skyTexelsPerUnit;
+	uScrollPerMs = s.uScrollPerMs;
+	vScrollPerMs = s.vScrollPerMs;
+	const DWORD corners[4] = { s.vertex00Diffuse, s.vertex10Diffuse, s.vertex11Diffuse, s.vertex01Diffuse };
+	UnsignedInt mean = 0;
+	for (Int shift = 0; shift <= 16; shift += 8)
+	{
+		UnsignedInt sum = 0;
+		for (Int i = 0; i < 4; ++i)
+			sum += (corners[i] >> shift) & 0xFF;
+		mean |= ((sum + 2) / 4) << shift;
+	}
+	meanDiffuse = mean;
+	return TRUE;
+}
+
 void WaterRenderObjClass::replaceSkyboxTexture(const AsciiString& oldTexName, const AsciiString& newTextName)
 {
 	W3DAssetManager* assetManager = ((W3DAssetManager*)W3DAssetManager::Get_Instance());
@@ -2048,9 +2075,15 @@ void WaterRenderObjClass::renderWater()
 
 					if ( TheGlobalData->m_featherWater )
 					{
+						// 0 Hour Remastered (F8): with the new water the depth gives the soft edge, so only the first layer is drawn when
+						// the renderer really shaded it (else every layer, classic)
+						const bool countShaded = DX8Wrapper_WaterArmed && DX8Wrapper_WaterShadedCount != nullptr;
 						for (int r = 0; r < TheGlobalData->m_featherWater; ++r)
 						{
+							const unsigned shadedBefore = countShaded && r == 0 ? DX8Wrapper_WaterShadedCount() : 0u;
 							drawTrapezoidWater(points);
+							if (countShaded && r == 0 && DX8Wrapper_WaterShadedCount() != shadedBefore)
+								break;
 							points[0].Z += (FEATHER_THICKNESS/TheGlobalData->m_featherWater);
 						}
 					}
@@ -2948,7 +2981,11 @@ void WaterRenderObjClass::drawRiverWater(PolygonTrigger *pTrig)
 	if (wireframeForDebug) {
 		DX8Wrapper::_Get_D3D_Device8()->SetRenderState(D3DRS_FILLMODE,D3DFILL_WIREFRAME);
 	}
+	if (DX8Wrapper_WaterDrawHook != nullptr)
+		DX8Wrapper_WaterDrawHook(2, m_riverVOrigin, (unsigned long)diffuse);	// 0 Hour Remastered (F8): the new water's river
 	DX8Wrapper::Draw_Triangles(	0,rectangleCount*2, 0,	(rectangleCount+1)*2);
+	if (DX8Wrapper_WaterDrawHook != nullptr)
+		DX8Wrapper_WaterDrawHook(0, m_riverVOrigin, 0);
 	if (wireframeForDebug) {
 		DX8Wrapper::_Get_D3D_Device8()->SetRenderState(D3DRS_FILLMODE,D3DFILL_SOLID);
 	}
@@ -3326,7 +3363,11 @@ void WaterRenderObjClass::drawTrapezoidWater(Vector3 points[4])
 //		}
 //#endif // FEATHER_WATER
 //#endif //WAVY_WATER
+		if (DX8Wrapper_WaterDrawHook != nullptr)
+			DX8Wrapper_WaterDrawHook(1, m_riverVOrigin, (unsigned long)diffuse);	// 0 Hour Remastered (F8): the new water's standing water
 		DX8Wrapper::Draw_Triangles(	0,rectangleCount*2, 0,	(rectangleCount+1)*2);//lorenzen thinks this is where to itereate the soft shoreline effect
+		if (DX8Wrapper_WaterDrawHook != nullptr)
+			DX8Wrapper_WaterDrawHook(0, m_riverVOrigin, 0);
 	}
 
 

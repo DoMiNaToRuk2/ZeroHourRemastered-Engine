@@ -73,7 +73,10 @@ static const GUID IID_IRemasterD3D11Ext = { 0xa3c1e5f2, 0x7b4d, 0x4c8e, { 0x9f, 
 ///     version 18 lands): RemasterNormalMapSettings.terrain (was reserved[0]), SetNormalMapTerrainLights appended, SetNormalMapFrame
 ///     also arms TERRAIN; chunk 3b: SetNormalMapTerrainClass appended (roads, 3-way blend tiles); chunk 4:
 ///     RemasterNormalMapSettings.specular (was reserved[0]), SetCompanionRoughness appended; chunk 5a: the debug view NM_SPECULAR (15).
-#define REMASTER_D3D11_EXT_VERSION 18
+/// 19: F8 chunk 2 (water: RemasterWaterSettings / SetWaterSettings, RemasterWaterFrame / SetWaterFrame and SetWaterDraw appended
+///     at the end, after F4's (17) and F7's (18) calls; chunk 3b: SetWaterSky and the debug views WATER_DEPTH, WATER_REFLECT
+///     and WATER_FOAM (12-14); chunk 3c: WaterDrawsShaded).
+#define REMASTER_D3D11_EXT_VERSION 19
 
 /// The passes of a frame. WORLD is the 3D world of the tactical view (W3DDisplay::draw's drawViews(); also the menus' shell
 /// map); the UI, mouse, videos and letterbox follow it outside any pass. The others nest inside WORLD in this order (from
@@ -175,8 +178,13 @@ enum RemasterDebugView
 	REMASTER_DEBUG_VIEW_AO_RAW = 9,	///< F4 chunk 2 (version 17): the same before the denoise
 	REMASTER_DEBUG_VIEW_NORMALS = 10,	///< F7 chunk 2 (version 18): the normal-mapped draws output their view-space normal as colour
 	REMASTER_DEBUG_VIEW_NM_COVERAGE = 11,	///< F7 chunk 2 (version 18): the normal-mapped draws tinted green (every other draw classic)
+	REMASTER_DEBUG_VIEW_WATER_DEPTH = 12,	///< F8 chunk 3b (version 19): armed water draws output the depth under the surface in grey (white = 40
+	                                     	///< units or more), red where an object is under the water (the visibility clamp), cyan in the soft edge
+	REMASTER_DEBUG_VIEW_WATER_REFLECT = 13,	///< F8 chunk 3b: armed water draws output the screen reflection times its confidence; where it found
+	                                       	///< nothing, dark magenta (the sky would be used)
+	REMASTER_DEBUG_VIEW_WATER_FOAM = 14,	///< F8 chunk 3b: armed water draws output the foam (white) inside its band (dark blue)
 	REMASTER_DEBUG_VIEW_NM_SPECULAR = 15,	///< F7 chunk 5a (version 18): the normal-mapped draws output only their sun specular (black
-						///< where none; 12-14 are F8's water views, version 19)
+						///< where none)
 	REMASTER_DEBUG_VIEW_COUNT
 };
 
@@ -560,6 +568,80 @@ struct RemasterNormalMapTerrainLights
 	UINT reserved[3];	///< zero
 };
 
+/// F8 (version 19): the kinds of water draws the game marks (SetWaterDraw). 0 = not a water draw.
+enum RemasterWaterDrawKind
+{
+	REMASTER_WATER_DRAW_NONE = 0,
+	REMASTER_WATER_DRAW_TRAPEZOID = 1,	///< standing water (W3DWater drawTrapezoidWater, pixel shader DFFC98B0)
+	REMASTER_WATER_DRAW_RIVER = 2,	///< rivers (W3DWater drawRiverWater, pixel shader 63222F72)
+	REMASTER_WATER_DRAW_KIND_COUNT
+};
+
+/// F8: RemasterWaterSettings.parts, the parts of the new shading that are drawn (testing aid -remasterWaterParts; all by default).
+enum RemasterWaterPart
+{
+	REMASTER_WATER_PART_DEPTH = 1,	///< depth colour (absorption along the view ray) and the soft shore edge
+	REMASTER_WATER_PART_REFRACTION = 2,	///< the bed wobbles through the ripples
+	REMASTER_WATER_PART_REFLECTION = 4,	///< Fresnel reflection of the sky
+	REMASTER_WATER_PART_SPECULAR = 8,	///< the sun's glint on the ripples
+	REMASTER_WATER_PART_SPARKLES = 16,	///< the classic sparkles (WaterSurfaceBubbles x noise) on top, at half strength
+	REMASTER_WATER_PART_FOAM = 32,	///< chunk 3: shore and contact foam where the water is shallow
+	REMASTER_WATER_PART_SHADOW = 64,	///< chunk 3: the surface's glint, reflection and colour darkened by the F5 shadow map (when it is on)
+	REMASTER_WATER_PART_ALL = 127
+};
+
+/// F8 chunk 3: RemasterWaterSettings.reflection
+enum RemasterWaterReflection
+{
+	REMASTER_WATER_REFLECTION_SKY = 0,	///< the sky only (RemasterWaterReflection = Off: no screen reflection)
+	REMASTER_WATER_REFLECTION_SCREEN = 1,	///< screen-space reflection of what is on screen, the sky where it finds nothing (the default)
+	REMASTER_WATER_REFLECTION_PLANAR = 2,	///< not built: treated as SCREEN
+};
+
+/// F8 (version 19): the water's settings (SetWaterSettings). With enabled 0 (the default) nothing is made or changed and
+/// SetWaterFrame refuses every frame, so the picture is the classic one.
+struct RemasterWaterSettings
+{
+	UINT size;	///< sizeof(RemasterWaterSettings), set by the caller
+	UINT enabled;	///< 0 = off, 1 = on
+	float reflectionStrength;	///< 0..2 (1 = Schlick Fresnel, F0 0.02)
+	float clarity;	///< 0..2: how far one sees into the water (1 = the default absorption; 0 = opaque at once)
+	float waves;	///< 0..2: ripple strength and refraction wobble (0 = a flat mirror)
+	UINT parts;	///< RemasterWaterPart bits (0 = only the classic colour, through the new composite)
+	float foam;	///< chunk 3: 0..2, the shore foam band's depth as a multiple of half the map's TransparentWaterDepth (0 = no foam; chunk 3d)
+	UINT reflection;	///< chunk 3: RemasterWaterReflection (0..2)
+	UINT quality;	///< chunk 3: 0 = Medium (16 screen-reflection steps), 1 = High (32)
+	UINT reserved[1];	///< zero
+};
+
+/// F8 (version 19): one frame's water inputs (SetWaterFrame), given at the TERRAIN pass's begin inside WORLD.
+struct RemasterWaterFrame
+{
+	UINT size;	///< sizeof(RemasterWaterFrame), set by the caller
+	float sunDirection[3];	///< world direction the sun's light travels (terrain light 0, TheGlobalData->m_terrainLightPos[0]), unit length
+	float sunColor[3];	///< terrain light 0's diffuse colour (0..2)
+	float ambient[3];	///< the terrain's ambient colour (0..2)
+	float shoreDepth;	///< the map's TransparentWaterDepth (world units, 0..1000)
+	float minOpacity;	///< the map's MinWaterOpacity (0..1)
+	UINT additive;	///< the map uses additive water (AdditiveBlending)
+	UINT featherLayers;	///< TheGlobalData->m_featherWater (0..5): only the first layer is drawn while armed; its alpha is that layer's
+	UINT reserved[3];	///< zero
+};
+
+/// F8 chunk 3b (version 19): the map's sky plane for the reflection (SetWaterSky): the classic reflected cloud layer of the time
+/// of day (W3DWater's sky texture, its density, scroll and corner colours). Reflected rays that find nothing on screen read it
+/// where they meet a plane `height` above the surface, faded into the sky gradient towards the horizon.
+struct RemasterWaterSky
+{
+	UINT size;	///< sizeof(RemasterWaterSky), set by the caller
+	IDirect3DBaseTexture8* texture;	///< a 2D texture of this device; the game keeps it alive while the frame is armed (not referenced)
+	float texelsPerUnit;	///< texture coordinates per world unit (0..1]
+	float scroll[2];	///< texture coordinates per second (u, v; -10..10)
+	float height;	///< the plane's height above the water (world units, 10..10000)
+	float tint[3];	///< the classic sky plane's mean corner colour (0..1)
+	UINT reserved[2];	///< zero
+};
+
 class IRemasterD3D11Ext
 {
 public:
@@ -709,4 +791,25 @@ public:
 	/// green = metallic; DXT1, DXT5, A8R8G8B8 or X8R8G8B8, any size. With settings.specular > 0 the normal-mapped mesh draws
 	/// whose stage-0 texture has one add the sun's specular (GGX). False (nothing changed, logged once) as for SetCompanionTextures.
 	virtual BOOL STDMETHODCALLTYPE SetCompanionRoughness(IDirect3DBaseTexture8* diffuse, IDirect3DBaseTexture8* rough) = 0;
+	// Version 19 (F8, water, docs\plans\F8-water.md). Appended: call them only when Version() >= 19.
+	/// Stores the water's settings (settings->size must be set); false (nothing changed, logged once) for a wrong size or a value
+	/// out of range or NaN. Takes effect at the next SetWaterFrame.
+	virtual BOOL STDMETHODCALLTYPE SetWaterSettings(const RemasterWaterSettings* settings) = 0;
+	/// Called at the TERRAIN pass's begin inside WORLD of a scene whose water may be seen. TRUE (armed): the scene's terrain-only
+	/// depth is kept at TERRAIN's end, and inside WATER the draws marked with SetWaterDraw are shaded by the new water shader
+	/// instead of the classic one (same geometry, depth test, textures and shroud). FALSE (off, a null frame, a value out of
+	/// range, not inside TERRAIN within WORLD, the device not ready, the scaled world): the classic water. WATER's or WORLD's end
+	/// disarms it.
+	virtual BOOL STDMETHODCALLTYPE SetWaterFrame(const RemasterWaterFrame* frame) = 0;
+	/// The kind (RemasterWaterDrawKind) of the following draws until the next call, the water's clock (the classic animation
+	/// phase) and the classic shade the draw's vertex colours were made from (A8R8G8B8, before the river's shroud). False
+	/// (nothing changed) for an unknown kind. Costs nothing but a store; draws outside an armed WATER pass are never changed.
+	virtual BOOL STDMETHODCALLTYPE SetWaterDraw(UINT kind, float clock, DWORD shade) = 0;
+	/// F8 chunk 3b: the sky plane of the armed frame (after SetWaterFrame returned TRUE; until WATER's or WORLD's end). False
+	/// (the sky gradient is used) for a wrong size, a value out of range, a texture that is not a 2D texture of this device, or
+	/// no armed frame. Null = the gradient.
+	virtual BOOL STDMETHODCALLTYPE SetWaterSky(const RemasterWaterSky* sky) = 0;
+	/// F8 chunk 3c: how many marked water draws the new shader has shaded since the device was made (wraps). The game reads it
+	/// around a draw to learn whether that draw was shaded (FeatherWater's extra layers are drawn only if it was not).
+	virtual UINT STDMETHODCALLTYPE WaterDrawsShaded() = 0;
 };
