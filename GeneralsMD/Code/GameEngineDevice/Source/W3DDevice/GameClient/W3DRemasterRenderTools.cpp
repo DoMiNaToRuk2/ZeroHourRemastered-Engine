@@ -37,6 +37,7 @@
 #include "W3DDevice/GameClient/W3DWater.h"	// F8 chunk 3b: the sky plane (TheWaterRenderObj, read only)
 #include "WW3D2/dx8wrapper.h"
 #include "WW3D2/mesh.h"	// W5/F5 chunk 4: the mesh renderer's shadow hook
+#include "WW3D2/meshmdl.h"	// F9 chunk 3: the mesh renderer's TAA hook (the model's flags)
 #include "WW3D2/surfaceclass.h"
 #include "Common/MapObject.h"	// F7 chunk 3: MAP_XY_FACTOR (the terrain atlas's texel size in world units)
 #include "W3DDevice/GameClient/TileData.h"	// F7 chunk 3: TILE_PIXEL_EXTENT
@@ -131,7 +132,16 @@ void DumpCaps(FILE* f, const D3DCAPS8& c)
 #undef CAP_FLOAT
 }
 
-std::vector<UnsignedInt> s_captureFrames;
+/// A requested capture: the logic frame, and (F9 testing aid, "f.j") the j-th rendered frame after the logic reached it (0..255;
+/// key = frame << 8 | j, so the list sorts by frame then sub-frame). subGiven: the entry was written "f.j" (its file name says j).
+struct CaptureEntry
+{
+	unsigned long long key;
+	Bool subGiven;
+	bool operator<(const CaptureEntry& o) const { return key < o.key; }
+	bool operator==(const CaptureEntry& o) const { return key == o.key; }
+};
+std::vector<CaptureEntry> s_captureFrames;
 size_t s_captureNext = 0;
 Bool s_captureParsed = FALSE;
 
@@ -148,9 +158,27 @@ void ParseCaptureFrames()
 			++p;
 			continue;
 		}
-		if (v > 0)
-			s_captureFrames.push_back((UnsignedInt)v);
 		p = end;
+		unsigned long sub = 0;
+		Bool subGiven = FALSE;
+		if (*p == '.')
+		{
+			// F9 testing aid: "f.j" = the j-th rendered frame after logic frame f (smooth mode draws several per logic frame)
+			const unsigned long j = strtoul(p + 1, &end, 10);
+			if (end != p + 1)
+			{
+				sub = j > 255 ? 255 : j;
+				subGiven = TRUE;
+				p = end;
+			}
+			else
+				++p;
+		}
+		if (v > 0)
+		{
+			const CaptureEntry e = { ((unsigned long long)v << 8) | sub, subGiven };
+			s_captureFrames.push_back(e);
+		}
 	}
 	std::sort(s_captureFrames.begin(), s_captureFrames.end());
 	s_captureFrames.erase(std::unique(s_captureFrames.begin(), s_captureFrames.end()), s_captureFrames.end());
@@ -395,6 +423,51 @@ static void LogCaptureCamera(const char* dir, const char* image, UnsignedInt fra
 	}
 }
 
+/// F9 testing aid (-remasterPausePan dx,dy[,frames]): with the pause's capture at paused draw 90, the camera scrolls by (dx, dy) in the
+/// keyboard scroll's units (W3DView::scrollBy, the same code path) after each of the draws 90 - frames .. 89, and every frame drawn
+/// after a scroll is saved as <dir>\p<N>_pan<k>.png with its camera line (k = 1..frames; k = frames is p<N>.png too). Only the client
+/// camera moves.
+static void W3DRemaster_PausePanStep(UnsignedInt pausedDraws)
+{
+	if (TheGlobalData->m_remasterPausePan.isEmpty() || TheTacticalView == nullptr)
+		return;
+	static Bool s_parsed = FALSE;
+	static Real s_dx = 0.0f, s_dy = 0.0f;
+	static Int s_frames = 0;
+	if (!s_parsed)
+	{
+		s_parsed = TRUE;
+		float dx = 0.0f, dy = 0.0f;
+		int frames = 8;
+		const int n = sscanf(TheGlobalData->m_remasterPausePan.str(), "%f,%f,%d", &dx, &dy, &frames);
+		if (n < 2 || frames < 1 || frames > 60)
+		{
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Remaster: -remasterPausePan '%s' not understood (dx,dy[,frames 1..60]); ignored", TheGlobalData->m_remasterPausePan.str());
+			return;
+		}
+		s_dx = dx;
+		s_dy = dy;
+		s_frames = frames;
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Remaster: -remasterPausePan: the paused camera scrolls by %g,%g for the %d frames before the capture", (double)dx, (double)dy, frames);
+	}
+	if (s_frames <= 0)
+		return;
+	const UnsignedInt first = 90u - (UnsignedInt)s_frames;
+	if (pausedDraws > first && pausedDraws <= 90u && TheGlobalData->m_remasterCaptureDir.isNotEmpty())
+	{
+		CreateDirectory(TheGlobalData->m_remasterCaptureDir.str(), nullptr);
+		char pathname[_MAX_PATH];
+		snprintf(pathname, sizeof(pathname), "%s\\p%06u_pan%02u.png", TheGlobalData->m_remasterCaptureDir.str(), TheGlobalData->m_remasterPauseAtFrame, pausedDraws - first);
+		SaveBackBufferPNG(pathname);
+		LogCaptureCamera(TheGlobalData->m_remasterCaptureDir.str(), strrchr(pathname, '\\') + 1, TheGameLogic->getFrame());
+	}
+	if (pausedDraws >= first && pausedDraws < 90u)
+	{
+		Coord2D delta = { s_dx, s_dy };
+		TheTacticalView->scrollBy(&delta);
+	}
+}
+
 void W3DRemaster_CaptureFrameIfRequested()
 {
 	// With -remasterPauseAtFrame N and -remasterCaptureDir: save <dir>\p<N>.png once, 90 draws after the pause, when the
@@ -404,7 +477,7 @@ void W3DRemaster_CaptureFrameIfRequested()
 		static UnsignedInt s_pausedDraws = 0;
 		static Bool s_pausedSaved = FALSE;
 		if (!s_pausedSaved && TheGameLogic != nullptr && TheGameLogic->isInGame() && TheGameLogic->isGamePaused()
-			&& TheGameLogic->getFrame() >= TheGlobalData->m_remasterPauseAtFrame && ++s_pausedDraws >= 90)
+			&& TheGameLogic->getFrame() >= TheGlobalData->m_remasterPauseAtFrame && (W3DRemaster_PausePanStep(s_pausedDraws + 1), ++s_pausedDraws >= 90))
 		{
 			s_pausedSaved = TRUE;
 			CreateDirectory(TheGlobalData->m_remasterCaptureDir.str(), nullptr);
@@ -428,9 +501,22 @@ void W3DRemaster_CaptureFrameIfRequested()
 	if (TheGameLogic == nullptr || !TheGameLogic->isInGame())
 		return;
 
+	// The rendered frames since the logic reached this frame (0 = the first draw of it; "f.j" captures count them)
 	const UnsignedInt frame = TheGameLogic->getFrame();
-	if (frame < s_captureFrames[s_captureNext])
+	static UnsignedInt s_subFrame = 0;
+	static UnsignedInt s_subFrameOf = ~0u;
+	if (frame != s_subFrameOf)
+	{
+		s_subFrameOf = frame;
+		s_subFrame = 0;
+	}
+	else if (s_subFrame < 255)
+		++s_subFrame;
+	const unsigned long long now = ((unsigned long long)frame << 8) | s_subFrame;
+	const CaptureEntry& want = s_captureFrames[s_captureNext];
+	if (now < want.key)
 		return;
+	const UnsignedInt wantFrame = (UnsignedInt)(want.key >> 8), wantSub = (UnsignedInt)(want.key & 0xFF);
 
 	AsciiString dir = TheGlobalData->m_remasterCaptureDir;
 	if (dir.isEmpty())
@@ -444,14 +530,19 @@ void W3DRemaster_CaptureFrameIfRequested()
 
 	// Name the file after the requested frame; note the real frame if the logic skipped past it.
 	char pathname[_MAX_PATH];
-	if (frame == s_captureFrames[s_captureNext])
-		snprintf(pathname, sizeof(pathname), "%s\\f%06u.png", dir.str(), s_captureFrames[s_captureNext]);
+	char sub[16] = "";
+	if (want.subGiven)
+		snprintf(sub, sizeof(sub), "_%02u", wantSub);	// "f.j": f<frame>_<jj>.png
+	if (now == want.key)
+		snprintf(pathname, sizeof(pathname), "%s\\f%06u%s.png", dir.str(), wantFrame, sub);
+	else if (want.subGiven)
+		snprintf(pathname, sizeof(pathname), "%s\\f%06u%s_at%06u_%02u.png", dir.str(), wantFrame, sub, frame, s_subFrame);
 	else
-		snprintf(pathname, sizeof(pathname), "%s\\f%06u_at%06u.png", dir.str(), s_captureFrames[s_captureNext], frame);
+		snprintf(pathname, sizeof(pathname), "%s\\f%06u_at%06u.png", dir.str(), wantFrame, frame);
 	SaveBackBufferPNG(pathname);
 	LogCaptureCamera(dir.str(), strrchr(pathname, '\\') + 1, frame);
 
-	while (s_captureNext < s_captureFrames.size() && s_captureFrames[s_captureNext] <= frame)
+	while (s_captureNext < s_captureFrames.size() && s_captureFrames[s_captureNext].key <= now)
 		++s_captureNext;
 }
 
@@ -1151,8 +1242,8 @@ static void W3DRemaster_ApplyCpuSets()
 		(unsigned)ids.size(), total, source);
 }
 
-/// F1: W3DView::draw reports the view's 3D scene complete (DX8Wrapper_WorldSceneDoneHook, set only while post-AA, a render scale
-/// or F3's curve is on). F3 chunk 2: while the shell map is shown behind the menus the curve is replaced by the plain clamp
+/// F1: W3DView::draw reports the view's 3D scene complete (DX8Wrapper_WorldSceneDoneHook, set only while post-AA, a render scale,
+/// F3's curve or F9's -remasterTaaPoint scene is on). F3 chunk 2: while the shell map is shown behind the menus the curve is replaced by the plain clamp
 /// (the menus stay classic until the user decides otherwise); the change takes effect at this write-back.
 static void W3DRemaster_WorldSceneDone()
 {
@@ -2703,6 +2794,193 @@ static void W3DRemaster_ArmWater(const CameraClass& camera, bool sceneAllows)
 }
 #endif
 
+#if RTS_REMASTER_D3D11
+// F9 (temporal anti-aliasing, docs\plans\F9-TAA.md): RemasterTAA = Off (default) | On / -remasterTAA on|off,
+// RemasterTaaStability / -remasterTaaStability 0..1 (default 0.5), RemasterTaaSharpen / -remasterTaaSharpen 0..1 (default 0.25);
+// testing aids -remasterTaaJitter off|8|16, -remasterTaaClip variance|aabb|off, -remasterTaaHistory catmull|bilinear,
+// -remasterTaaMotion camera|rigid|full, -remasterTaaReference <n>, -remasterTaaPoint opaque|scene and -remasterTaaWithPostAA. The game arms each scene's TERRAIN pass; the native renderer jitters the opaque world and blends it with
+// the previous frames at TRANSLUCENT's begin, so effects, health bars, text and the UI are never touched. The shell map behind
+// the menus stays classic. Needs the extension version 20 (else off, one line).
+static bool s_taaOn = false;	///< the renderer accepted the TAA settings
+static bool s_taaFrameArmed = false;	///< this scene's SetTaaFrame was accepted (from the Terrain pass's begin to Translucent's)
+static bool s_taaPointScene = false;	///< chunk 4 boards: -remasterTaaPoint scene was accepted (TAA runs at WorldSceneDone, so the hook is needed)
+static unsigned s_taaCameraCuts = 0;	///< chunk 3f: DX8Wrapper_CameraCuts at the last armed frame
+
+/// F9 chunk 3: the mesh renderer's hook (installed while TAA is on): names the mesh whose draws follow, so a moving one gets its
+/// own motion. Reads only what the renderer reads already (the mesh, its model, its flags).
+static void W3DRemaster_TaaMeshHook(MeshClass* mesh)
+{
+	if (!s_taaFrameArmed || s_rendererExt == nullptr)
+		return;
+	if (mesh == nullptr)
+	{
+		s_rendererExt->SetTaaObject(nullptr);
+		return;
+	}
+	MeshModelClass* model = mesh->Peek_Model();
+	if (model == nullptr)
+	{
+		s_rendererExt->SetTaaObject(nullptr);
+		return;
+	}
+	RemasterTaaObject object = {};
+	object.size = sizeof(object);
+	if (model->Get_Flag(MeshModelClass::SKIN))
+		object.kind = REMASTER_TAA_OBJECT_SKIN;
+	else if (model->Get_Flag(MeshModelClass::ALIGNED) || model->Get_Flag(MeshModelClass::ORIENTED))
+		object.kind = REMASTER_TAA_OBJECT_FACING;
+	else
+		object.kind = REMASTER_TAA_OBJECT_RIGID;
+	object.id = (unsigned long long)(uintptr_t)mesh;
+	object.model = (unsigned long long)(uintptr_t)model;
+	object.vertexCount = (UINT)model->Get_Vertex_Count();
+	object.baseVertex = object.kind == REMASTER_TAA_OBJECT_SKIN ? (UINT)mesh->Get_Base_Vertex_Offset() : 0u;
+	s_rendererExt->SetTaaObject(&object);
+}
+
+static void W3DRemaster_ApplyTaa()
+{
+	s_taaOn = false;
+	s_taaFrameArmed = false;
+	s_taaPointScene = false;
+	DX8Wrapper_TaaMeshHook = nullptr;
+	bool enabled = TheGlobalData->m_remasterTaa == 1;
+	const char* source = "RemasterTAA";
+	const AsciiString& name = TheGlobalData->m_remasterTaaSwitch;
+	if (!name.isEmpty())
+	{
+		source = "-remasterTAA";
+		if (name.compareNoCase("on") == 0 || name.compareNoCase("yes") == 0)
+			enabled = true;
+		else if (name.compareNoCase("off") == 0 || name.compareNoCase("no") == 0)
+			enabled = false;
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterTAA '%s' (known: on, off); ignored", name.str());
+	}
+	if (!enabled)
+		return;
+	if (!s_rendererExt || s_rendererExt->Version() < 20u)
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterTAA (%s) needs the native renderer's extension (version 20); off", source);
+		return;
+	}
+	Real stability = TheGlobalData->m_remasterTaaStabilityKey;
+	if (!(stability >= 0.0f && stability <= 1.0f))
+		stability = 0.5f;
+	if (!TheGlobalData->m_remasterTaaStability.isEmpty() && !W3DRemaster_ParseReal(TheGlobalData->m_remasterTaaStability, 0.0f, 1.0f, false, stability))
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterTaaStability '%s' is out of range (0..1); ignored", TheGlobalData->m_remasterTaaStability.str());
+	Real sharpen = TheGlobalData->m_remasterTaaSharpenKey;
+	if (!(sharpen >= 0.0f && sharpen <= 1.0f))
+		sharpen = 0.25f;
+	if (!TheGlobalData->m_remasterTaaSharpen.isEmpty() && !W3DRemaster_ParseReal(TheGlobalData->m_remasterTaaSharpen, 0.0f, 1.0f, false, sharpen))
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterTaaSharpen '%s' is out of range (0..1); ignored", TheGlobalData->m_remasterTaaSharpen.str());
+	RemasterTaaSettings settings = {};
+	settings.size = sizeof(settings);
+	settings.enabled = 1;
+	settings.stability = (float)stability;
+	settings.sharpen = (float)sharpen;
+	settings.jitter = 8;
+	settings.clip = REMASTER_TAA_CLIP_VARIANCE;
+	settings.history = REMASTER_TAA_HISTORY_CATMULL;
+	settings.clipWidth = 1.25f;
+	// Testing aids
+	const AsciiString& jitter = TheGlobalData->m_remasterTaaJitter;
+	if (!jitter.isEmpty())
+	{
+		if (jitter.compareNoCase("off") == 0 || jitter.compareNoCase("0") == 0)
+			settings.jitter = 0;
+		else if (jitter.compareNoCase("8") == 0)
+			settings.jitter = 8;
+		else if (jitter.compareNoCase("16") == 0)
+			settings.jitter = 16;
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterTaaJitter '%s' (known: off, 8, 16); ignored", jitter.str());
+	}
+	const AsciiString& clip = TheGlobalData->m_remasterTaaClip;
+	if (!clip.isEmpty())
+	{
+		if (clip.compareNoCase("variance") == 0)
+			settings.clip = REMASTER_TAA_CLIP_VARIANCE;
+		else if (clip.compareNoCase("off") == 0)
+			settings.clip = REMASTER_TAA_CLIP_OFF;
+		else if (clip.compareNoCase("aabb") == 0)
+			settings.clip = REMASTER_TAA_CLIP_AABB;	// chunk 4 boards
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterTaaClip '%s' (known: variance, aabb, off); ignored", clip.str());
+	}
+	const AsciiString& history = TheGlobalData->m_remasterTaaHistory;
+	if (!history.isEmpty())
+	{
+		if (history.compareNoCase("catmull") == 0)
+			settings.history = REMASTER_TAA_HISTORY_CATMULL;
+		else if (history.compareNoCase("bilinear") == 0)
+			settings.history = REMASTER_TAA_HISTORY_BILINEAR;
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterTaaHistory '%s' (known: catmull, bilinear); ignored", history.str());
+	}
+	const AsciiString& motion = TheGlobalData->m_remasterTaaMotion;	// chunk 4 boards
+	if (!motion.isEmpty())
+	{
+		if (motion.compareNoCase("full") == 0)
+			settings.motion = REMASTER_TAA_MOTION_FULL;
+		else if (motion.compareNoCase("camera") == 0)
+			settings.motion = REMASTER_TAA_MOTION_CAMERA;
+		else if (motion.compareNoCase("rigid") == 0)
+			settings.motion = REMASTER_TAA_MOTION_RIGID;
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterTaaMotion '%s' (known: camera, rigid, full); ignored", motion.str());
+	}
+	const AsciiString& reference = TheGlobalData->m_remasterTaaReference;	// chunk 4 boards
+	if (!reference.isEmpty())
+	{
+		char* end = nullptr;
+		const long n = strtol(reference.str(), &end, 10);
+		if (end != nullptr && *end == 0 && n >= 2 && n <= 256)
+			settings.reference = (UINT)n;
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterTaaReference '%s' is out of range (2..256); ignored", reference.str());
+	}
+	const AsciiString& point = TheGlobalData->m_remasterTaaPoint;	// chunk 4 boards (approach B)
+	if (!point.isEmpty())
+	{
+		if (point.compareNoCase("opaque") == 0)
+			settings.point = REMASTER_TAA_POINT_OPAQUE;
+		else if (point.compareNoCase("scene") == 0)
+			settings.point = REMASTER_TAA_POINT_SCENE;
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterTaaPoint '%s' (known: opaque, scene); ignored", point.str());
+	}
+	settings.withPostAA = TheGlobalData->m_remasterTaaWithPostAA ? 1u : 0u;
+	const AsciiString& debug = TheGlobalData->m_remasterTaaDebug;	// chunk 3: testing aid
+	if (!debug.isEmpty())
+	{
+		if (debug.compareNoCase("velocity") == 0)
+			settings.debugView = REMASTER_TAA_DEBUG_VELOCITY;
+		else if (debug.compareNoCase("age") == 0)
+			settings.debugView = REMASTER_TAA_DEBUG_AGE;
+		else if (debug.compareNoCase("reactive") == 0)
+			settings.debugView = REMASTER_TAA_DEBUG_REACTIVE;	// chunk 3f
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterTaaDebug '%s' (known: velocity, age, reactive); ignored", debug.str());
+	}
+	if (!s_rendererExt->SetTaaSettings(&settings))
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: the TAA settings were refused; off");
+		return;
+	}
+	s_taaOn = true;
+	s_taaPointScene = settings.point == REMASTER_TAA_POINT_SCENE;
+	DX8Wrapper_TaaMeshHook = W3DRemaster_TaaMeshHook;	// chunk 3: moving meshes get their own motion
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: TAA (%s): stability %g, sharpen %g, jitter %u%s%s%s%s%s; %s; with a render scale it works on the scaled world; screen filters keep the classic frame; the shell map behind the menus stays classic", source,
+		(double)stability, (double)sharpen, settings.jitter, settings.clip == REMASTER_TAA_CLIP_OFF ? ", clip off (testing aid)" : (settings.clip == REMASTER_TAA_CLIP_AABB ? ", aabb clip (testing aid)" : ""),
+		settings.history == REMASTER_TAA_HISTORY_BILINEAR ? ", bilinear history (testing aid)" : "",
+		settings.motion == REMASTER_TAA_MOTION_CAMERA ? ", camera motion only (testing aid)" : (settings.motion == REMASTER_TAA_MOTION_RIGID ? ", camera and rigid meshes only (testing aid)" : ""),
+		settings.reference ? ", paused reference (testing aid)" : "", settings.withPostAA ? ", post-AA kept (testing aid)" : "",
+		settings.point == REMASTER_TAA_POINT_SCENE ? "the whole 3D scene, effects jittered and marked reactive (testing aid: -remasterTaaPoint scene; health bars, text "
+		"and the UI are drawn after it)" : "the opaque world only (effects, health bars, text and the UI are drawn after it)");
+}
+#endif
+
 /// W5/F5 chunk 5 gates: the Options menu's 3D Shadows box (m_useShadowVolumes, read only: game logic reads it too) still turns the
 /// shadows off; Generals Online's short quality reduction while the frame rate is low (GameLODManager) does not, since the shadow
 /// map costs little and the shadows would blink off and on in a battle.
@@ -2900,6 +3178,10 @@ static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
 		DX8Wrapper_WaterDrawHook = nullptr;
 		DX8Wrapper_WaterShadedCount = nullptr;
 		DX8Wrapper_WaterArmed = false;
+		s_taaOn = false;	// F9
+		s_taaFrameArmed = false;
+		s_taaPointScene = false;
+		DX8Wrapper_TaaMeshHook = nullptr;
 		s_rendererExt = nullptr;
 		return;
 	}
@@ -2922,8 +3204,9 @@ static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
 	W3DRemaster_ApplySSAO();	// F4 chunk 2
 	W3DRemaster_ApplyNormalMaps();	// F7 chunk 2
 	W3DRemaster_ApplyWater();	// F8
-	if (s_renderScaleOn || s_f3On)
-		DX8Wrapper_WorldSceneDoneHook = W3DRemaster_WorldSceneDone;	// W4 / F3: the scaled or tone-mapped world ends where the view's 3D scene is complete
+	W3DRemaster_ApplyTaa();	// F9
+	if (s_renderScaleOn || s_f3On || s_taaPointScene)
+		DX8Wrapper_WorldSceneDoneHook = W3DRemaster_WorldSceneDone;	// W4 / F3: the scaled or tone-mapped world ends where the view's 3D scene is complete; F9 point scene: TAA runs there
 #else
 	(void)device;
 	if (created)
@@ -2950,6 +3233,8 @@ static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterNormalMaps needs the native renderer's extension (version 18); off");
 	if (created && (TheGlobalData->m_remasterWater != 0 || TheGlobalData->m_remasterWaterSwitch.compareNoCase("on") == 0))
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterWater needs the native renderer's extension (version 19); off");
+	if (created && (TheGlobalData->m_remasterTaa != 0 || TheGlobalData->m_remasterTaaSwitch.compareNoCase("on") == 0))
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterTAA (-remasterTAA) needs the native renderer's extension (version 20); off");
 #endif
 }
 
@@ -3015,6 +3300,22 @@ void W3DRemaster_MarkPass(W3DRemasterPass pass, bool begin)
 		// camera); WATER's and WORLD's end disarm it
 		if (s_waterOn && !begin && (pass == W3DREMASTER_PASS_WATER || pass == W3DREMASTER_PASS_WORLD))
 			DX8Wrapper_WaterArmed = false;
+		// F9: each scene's TERRAIN pass arms TAA (not behind the menus: the shell map stays classic)
+		if (s_taaOn && begin && pass == W3DREMASTER_PASS_TERRAIN && !(TheShell != nullptr && TheShell->isShellActive()))
+		{
+			// (chunk 3f: a camera jump since the last frame, W3DView::lookAt, is a CUT: the history is thrown away)
+			UINT flags = (TheGameLogic != nullptr && TheGameLogic->isInGame() && TheGameLogic->isGamePaused()) ? (UINT)REMASTER_TAA_FRAME_STILL : 0u;
+			if (DX8Wrapper_CameraCuts != s_taaCameraCuts)
+			{
+				s_taaCameraCuts = DX8Wrapper_CameraCuts;
+				flags |= (UINT)REMASTER_TAA_FRAME_CUT;
+			}
+			s_taaFrameArmed = s_rendererExt->SetTaaFrame(flags) != FALSE;
+		}
+		else if (s_taaFrameArmed && begin && (pass == W3DREMASTER_PASS_TRANSLUCENT || pass == W3DREMASTER_PASS_TERRAIN))
+			s_taaFrameArmed = false;	// chunk 3: TAA ran (or another scene's Terrain pass was not armed): no more mesh calls
+		if (s_taaFrameArmed && !begin && pass == W3DREMASTER_PASS_WORLD)
+			s_taaFrameArmed = false;
 	}
 #else
 	(void)pass;

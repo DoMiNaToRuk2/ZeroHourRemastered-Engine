@@ -977,7 +977,10 @@ Bool GameEngine::canUpdateRegularGameLogic(UnsignedInt logicTimeQueryFlags)
 		// TheSuperHackers @tweak xezon 06/08/2025
 		// The logic time step is now decoupled from the render update.
 		const Real targetFrameTime = 1.0f / logicTimeScaleFps;
-		m_logicTimeAccumulator += min(TheFramePacer->getUpdateTime(), targetFrameTime);
+		// 0 Hour Remastered testing aid (F9, -remasterRenderClock <fps>): exactly 1/fps per render update instead of the measured
+		// time, so frame k after a logic step is always the same state at the same phase. Without the switch nothing changes.
+		const Real updateTime = TheGlobalData->m_remasterRenderClock > 0 ? 1.0f / (Real)TheGlobalData->m_remasterRenderClock : TheFramePacer->getUpdateTime();
+		m_logicTimeAccumulator += min(updateTime, targetFrameTime);
 
 		if (m_logicTimeAccumulator >= targetFrameTime)
 		{

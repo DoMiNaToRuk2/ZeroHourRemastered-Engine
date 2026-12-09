@@ -1765,6 +1765,15 @@ bool NativeDevice8::PrepareDraw(D3DPRIMITIVETYPE type, UINT primitiveCount)
 		vp.Width = (float)(m_viewport.Width * sx);
 		vp.Height = (float)(m_viewport.Height * sy);
 	}
+	// F9: TAA's sub-pixel jitter, for projected draws into the world's target with the scene's depth buffer, from TERRAIN's
+	// begin until TAA runs at TRANSLUCENT's begin. Only the D3D11 viewport moves (no matrix, shader or constant), so every vertex
+	// path moves alike; XYZRHW draws (screen quads) keep their pixels. Off, this test is all.
+	if (m_taaJitterActive && (legacyVS != nullptr || (fvf & D3DFVF_POSITION_MASK) != D3DFVF_XYZRHW) && TaaTargetOk())	// chunk 4: also the scaled world (scaled pixels)
+	{
+		vp.TopLeftX += m_taaJitter[0];
+		vp.TopLeftY += m_taaJitter[1];
+		++m_taaJitteredDraws;
+	}
 	if (!m_bound.valid || memcmp(&vp, &m_bound.viewport, sizeof(vp)) != 0)
 	{
 		m_context->RSSetViewports(1, &vp);
@@ -1976,6 +1985,8 @@ HRESULT NativeDevice8::DrawPrimitive(D3DPRIMITIVETYPE PrimitiveType, UINT StartV
 			ShadowCasterAfterDraw(PrimitiveType, false, VertexCount(PrimitiveType, PrimitiveCount), StartVertex, 0);	// W5/F5 chunk 2
 		if (m_aoArmed)
 			AoAfterDraw(false, VertexCount(PrimitiveType, PrimitiveCount), StartVertex, 0);	// F4 chunk 2
+		if (m_taaJitterActive)
+			TaaObjectAfterDraw(PrimitiveType, false, VertexCount(PrimitiveType, PrimitiveCount), StartVertex, 0, true);	// F9 chunk 3: a moving mesh into the velocity target
 	}
 	return D3D_OK;
 }
@@ -2032,6 +2043,8 @@ HRESULT NativeDevice8::DrawIndexedPrimitive(D3DPRIMITIVETYPE PrimitiveType, UINT
 		ShadowCasterAfterDraw(PrimitiveType, true, VertexCount(PrimitiveType, primCount), startIndex, (INT)m_baseVertexIndex);	// W5/F5 chunk 2
 	if (m_aoArmed)
 		AoAfterDraw(true, VertexCount(PrimitiveType, primCount), startIndex, (INT)m_baseVertexIndex);	// F4 chunk 2
+	if (m_taaJitterActive)
+		TaaObjectAfterDraw(PrimitiveType, true, VertexCount(PrimitiveType, primCount), startIndex, (INT)m_baseVertexIndex, true);	// F9 chunk 3: a moving mesh into the velocity target
 	return D3D_OK;
 }
 
@@ -2069,6 +2082,8 @@ HRESULT NativeDevice8::DrawPrimitiveUP(D3DPRIMITIVETYPE PrimitiveType, UINT Prim
 					ShadowCasterAfterDraw(PrimitiveType, false, vertices, 0, 0);	// W5/F5 chunk 2
 				if (m_aoArmed)
 					AoAfterDraw(false, vertices, 0, 0);	// F4 chunk 2
+				if (m_taaJitterActive)
+					TaaObjectAfterDraw(PrimitiveType, false, vertices, 0, 0);	// F9 chunk 3: a moving mesh into the velocity target
 			}
 			}
 		}
@@ -2131,6 +2146,8 @@ HRESULT NativeDevice8::DrawIndexedPrimitiveUP(D3DPRIMITIVETYPE PrimitiveType, UI
 						ShadowCasterAfterDraw(PrimitiveType, true, indices, ibOffset / size, 0);	// W5/F5 chunk 2
 					if (m_aoArmed)
 						AoAfterDraw(true, indices, ibOffset / size, 0);	// F4 chunk 2
+					if (m_taaJitterActive)
+						TaaObjectAfterDraw(PrimitiveType, true, indices, ibOffset / size, 0);	// F9 chunk 3: a moving mesh into the velocity target
 				}
 			}
 			}

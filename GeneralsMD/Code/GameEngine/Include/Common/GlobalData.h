@@ -778,6 +778,23 @@ public:
 	Int m_remasterWaterQualityKey;	///< F8 chunk 3: Options.ini RemasterWaterQuality = Medium | High (default): 0, 1
 	AsciiString m_remasterWaterTime;	///< F8 chunk 3b: -remasterWaterTime <seconds>: testing aid, the new water's ripples, foam and lapping at a fixed phase (boards)
 	AsciiString m_remasterWaterQuality;	///< -remasterWaterQuality <medium|high>: overrides RemasterWaterQuality
+	// F9 (temporal anti-aliasing; after the last remaster member, G56)
+	Int m_remasterTaa;	///< Options.ini RemasterTAA = Off (default) / On (0 / 1): the native renderer's temporal anti-aliasing of the opaque 3D world (F9; needs the extension version 20)
+	AsciiString m_remasterTaaSwitch;	///< -remasterTAA <on|off>: overrides RemasterTAA
+	Real m_remasterTaaStabilityKey;	///< Options.ini RemasterTaaStability = 0..1 (default 0.5): how much history is kept
+	AsciiString m_remasterTaaStability;	///< -remasterTaaStability <0..1>: overrides RemasterTaaStability
+	Real m_remasterTaaSharpenKey;	///< Options.ini RemasterTaaSharpen = 0..1 (default 0.25): the sharpen after the blend
+	AsciiString m_remasterTaaSharpen;	///< -remasterTaaSharpen <0..1>: overrides RemasterTaaSharpen
+	AsciiString m_remasterTaaJitter;	///< -remasterTaaJitter <off|8|16>: testing aid (F9), the jitter sequence (empty = 8)
+	AsciiString m_remasterTaaClip;	///< -remasterTaaClip <variance|off>: testing aid (F9), the history clip (empty = variance)
+	AsciiString m_remasterTaaHistory;	///< -remasterTaaHistory <catmull|bilinear>: testing aid (F9), the history filter (empty = catmull)
+	Bool m_remasterTaaWithPostAA;	///< -remasterTaaWithPostAA: testing aid (F9), F1's FXAA/SMAA still runs after TAA
+	AsciiString m_remasterTaaDebug;	///< -remasterTaaDebug <velocity|age>: testing aid (F9 chunk 3), a debug view of the motion or the history's age
+	Int m_remasterRenderClock;	///< -remasterRenderClock <fps>: testing aid (F9), smooth mode's logic accumulator adds exactly 1/fps per render update (0 = the measured time)
+	AsciiString m_remasterPausePan;	///< -remasterPausePan <dx,dy[,frames]>: testing aid (F9), after -remasterPauseAtFrame's pause the camera scrolls by dx,dy (keyboard scroll units) for the last frames (8) before the capture, each saved
+	AsciiString m_remasterTaaMotion;	///< -remasterTaaMotion <camera|rigid|full>: testing aid (F9 chunk 4), which motion TAA follows (empty = full)
+	AsciiString m_remasterTaaReference;	///< -remasterTaaReference <n>: testing aid (F9 chunk 4), paused: an equal average of the first n (2..256) jittered frames
+	AsciiString m_remasterTaaPoint;	///< -remasterTaaPoint <opaque|scene>: testing aid (F9 chunk 4), where TAA runs (empty = opaque)
 
 	// the trailing '\' is included!
   const AsciiString &getPath_UserData() const { return m_userDataDir; }

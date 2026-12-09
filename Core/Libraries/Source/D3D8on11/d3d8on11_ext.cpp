@@ -99,6 +99,9 @@ void NativeDevice8::MarkPass(RemasterPass pass, BOOL begin)
 	// F8: TERRAIN's end keeps the terrain-only depth of an armed frame; WATER's and WORLD's end disarm. Off, this test is all.
 	if (accepted && m_waterArmed)
 		WaterAtMarker(pass, begin);
+	// F9: OPAQUE's begin keeps the camera, TRANSLUCENT's begin runs TAA, WORLD's end disarms. Off, this test is all.
+	if (accepted && m_taaArmed)
+		TaaAtMarker(pass, begin);
 	// W3: the world target (W4: or the scaled world). With the default settings (the back buffer) this test is all a marker
 	// does more.
 	if (accepted && pass == REMASTER_PASS_WORLD && (m_worldActive || WorldTargetWanted()))

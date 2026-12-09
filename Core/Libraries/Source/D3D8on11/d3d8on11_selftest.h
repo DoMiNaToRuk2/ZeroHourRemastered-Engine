@@ -76,6 +76,11 @@ public:
 	/// ResolveSubresource's FP16 average of the same pixels; off (false) stops and returns the counts: pixels compared,
 	/// bit-identical, within 1 FP16 ULP (not identical), more than 1 ULP, the largest ULP distance.
 	virtual void MsaaAverageCheck(bool on, unsigned long long counts[5]) = 0;
+
+	/// F9 (diagnostics for ext.taa.object / ext.taa.skin): one line with TAA's moving-mesh counters and, at (x, y) of the last
+	/// TAA pass, the closest depth and the packed object motion it kept (0 = camera motion only). False with an error when TAA
+	/// has not run.
+	virtual bool TaaProbe(UINT x, UINT y, std::string& line) = 0;
 };
 
 /// One line of the draw self-test report (d3d8on11_selftest_draw.cpp, milestone M5).

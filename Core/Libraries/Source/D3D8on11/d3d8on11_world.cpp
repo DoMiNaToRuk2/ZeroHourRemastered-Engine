@@ -1354,7 +1354,8 @@ HRESULT NativeDevice8::CreateScaledWorld(UINT width, UINT height, DXGI_FORMAT fo
 		dd.Format = DXGI_FORMAT_R24G8_TYPELESS;
 		// F4 chunk 3: the ambient occlusion reads it (lossless: the depths are the same); rscale: the shadow map and soft particles
 		// read it too (a shader-resource view); where the device cannot make a readable depth buffer (a multisampled one below
-		// feature level 10.1) the scaled world is made without it, and both refuse it
+		// feature level 10.1) the scaled world is made without it, and both refuse it; F9: TAA reads it too
+		// (the closest depth at the scaled size)
 		dd.BindFlags = D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE;
 		what = "scaled world's depth buffer";
 		hr = m_device->CreateTexture2D(&dd, nullptr, &m_worldDepth);

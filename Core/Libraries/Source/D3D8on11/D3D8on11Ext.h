@@ -76,7 +76,9 @@ static const GUID IID_IRemasterD3D11Ext = { 0xa3c1e5f2, 0x7b4d, 0x4c8e, { 0x9f, 
 /// 19: F8 chunk 2 (water: RemasterWaterSettings / SetWaterSettings, RemasterWaterFrame / SetWaterFrame and SetWaterDraw appended
 ///     at the end, after F4's (17) and F7's (18) calls; chunk 3b: SetWaterSky and the debug views WATER_DEPTH, WATER_REFLECT
 ///     and WATER_FOAM (12-14); chunk 3c: WaterDrawsShaded).
-#define REMASTER_D3D11_EXT_VERSION 19
+/// 20: F9 (temporal anti-aliasing: RemasterTaaSettings / SetTaaSettings, SetTaaFrame and (chunk 3) RemasterTaaObject /
+///     SetTaaObject appended at the end).
+#define REMASTER_D3D11_EXT_VERSION 20
 
 /// The passes of a frame. WORLD is the 3D world of the tactical view (W3DDisplay::draw's drawViews(); also the menus' shell
 /// map); the UI, mouse, videos and letterbox follow it outside any pass. The others nest inside WORLD in this order (from
@@ -642,6 +644,113 @@ struct RemasterWaterSky
 	UINT reserved[2];	///< zero
 };
 
+/// F9 (version 20): RemasterTaaSettings.clip, how the history is held to the current frame's neighbourhood.
+enum RemasterTaaClip
+{
+	REMASTER_TAA_CLIP_VARIANCE = 0,	///< towards the mean, onto mean +- clipWidth x sigma of the 3x3 neighbourhood (YCoCg)
+	REMASTER_TAA_CLIP_OFF = 1,	///< testing aid: no clip (ghosting shows)
+	REMASTER_TAA_CLIP_AABB = 2,	///< testing aid (chunk 4 boards): towards the centre, onto the 3x3 neighbourhood's min-max box (YCoCg)
+	REMASTER_TAA_CLIP_COUNT
+};
+
+/// F9 (version 20): RemasterTaaSettings.history, how the history is read at the reprojected place.
+enum RemasterTaaHistory
+{
+	REMASTER_TAA_HISTORY_CATMULL = 0,	///< 5-tap Catmull-Rom (sharper)
+	REMASTER_TAA_HISTORY_BILINEAR = 1,	///< testing aid: bilinear (softer in motion)
+	REMASTER_TAA_HISTORY_COUNT
+};
+
+/// F9 (version 20): SetTaaFrame's flags.
+enum RemasterTaaFrameFlags
+{
+	REMASTER_TAA_FRAME_CUT = 1,	///< the camera jumped (the history is thrown away)
+	REMASTER_TAA_FRAME_STILL = 2,	///< the game's logic is paused: with the camera still too, the history accumulates longer
+	REMASTER_TAA_FRAME_ALL = 3
+};
+
+/// F9 (version 20, docs\plans\F9-TAA.md): temporal anti-aliasing of the opaque world (SetTaaSettings). With enabled 0 (the
+/// default) nothing is made or changed, SetTaaFrame refuses every frame and the picture is the classic one.
+///
+/// While a frame is armed (SetTaaFrame at TERRAIN's begin), every projected draw (not XYZRHW) into the world's target with the
+/// scene's depth buffer is moved by a sub-pixel jitter (a Halton(2,3) point; the first frame after a reset is not moved) through
+/// the D3D11 viewport only. At TRANSLUCENT's begin the world drawn so far (terrain, models, trees, shadows, water) is blended
+/// with the previous frames' history, reprojected with the depth and the previous frame's camera; history that was off screen
+/// or behind another surface is thrown away, and the rest is clipped to the current neighbourhood's colours. The WATER pass's
+/// draws (water animates in place, with no motion of its own) are marked reactive: their pixels take at least half of the new
+/// frame (chunk 3f). The result is
+/// written back into the world's target (colour only: alpha keeps the shore opacity). Translucent meshes, particles, the
+/// health bars, text and the UI are drawn after it without jitter. F1's post-process anti-aliasing is skipped in frames TAA ran
+/// (unless withPostAA). A world drawn into a texture (screen filters) and the shell map are refused. With a render scale above 1
+/// (chunk 4) TAA works on the scaled world at its size (jitter in scaled pixels) before the downsample.
+struct RemasterTaaSettings
+{
+	UINT size;	///< sizeof(RemasterTaaSettings), set by the caller
+	UINT enabled;	///< 0 = off, 1 = on
+	float stability;	///< 0..1: how much history is kept; the new frame's weight is 0.2 at 0 down to 0.05 at 1
+	float sharpen;	///< 0..1: the sharpen of the written picture (0 = none); never fed back into the history
+	UINT jitter;	///< 0 = no jitter (temporal smoothing only, testing aid), 8 or 16 = the Halton(2,3) sequence's length
+	UINT clip;	///< RemasterTaaClip
+	UINT history;	///< RemasterTaaHistory
+	float clipWidth;	///< 0.5..4: the variance clip's width in standard deviations (1.25)
+	UINT withPostAA;	///< 1 = testing aid: F1's FXAA/SMAA still runs after TAA
+	UINT debugView;	///< testing aid (chunk 3): RemasterTaaDebugView, drawn into the world in place of TAA's result (the UI stays on top)
+	UINT motion;	///< testing aid (chunk 4 boards): RemasterTaaMotion (0 = full, the default)
+	UINT reference;	///< testing aid: 0 = off; 2..256: in still frames (the game paused, the camera still) an equal average of the first n
+					///< jittered frames after a reset (Halton(2,3) x n, clip off, no still floor): the supersampled reference
+	UINT point;	///< testing aid (chunk 4 boards): RemasterTaaPoint, where TAA runs (0 = at TRANSLUCENT's begin, the default)
+};
+
+/// F9 chunk 4 (version 20): RemasterTaaSettings.point, where in the frame TAA runs (testing aid for the boards, plan 2.B).
+enum RemasterTaaPoint
+{
+	REMASTER_TAA_POINT_OPAQUE = 0,	///< approach A: at TRANSLUCENT's begin; effects are drawn after it without jitter
+	REMASTER_TAA_POINT_SCENE = 1,	///< approach B: at WorldSceneDone; translucents and particles are jittered too and marked reactive (0.5)
+	REMASTER_TAA_POINT_COUNT
+};
+
+/// F9 chunk 4 (version 20): RemasterTaaSettings.motion, which motion TAA follows (testing aid for the boards).
+enum RemasterTaaMotion
+{
+	REMASTER_TAA_MOTION_FULL = 0,	///< the camera, moving meshes, skins, trees, the reactive mask (water, moving decals)
+	REMASTER_TAA_MOTION_CAMERA = 1,	///< the camera's reprojection only (no velocity target, no reactive mask)
+	REMASTER_TAA_MOTION_RIGID = 2,	///< the camera and rigid / camera-facing meshes (no skins, trees or reactive mask)
+	REMASTER_TAA_MOTION_COUNT
+};
+
+/// F9 chunk 3 (version 20): RemasterTaaSettings.debugView.
+enum RemasterTaaDebugView
+{
+	REMASTER_TAA_DEBUG_NONE = 0,
+	REMASTER_TAA_DEBUG_VELOCITY = 1,	///< object motion as colour (red: x, green: y, 8 px = full), camera-only pixels as the world dimmed
+	REMASTER_TAA_DEBUG_AGE = 2,	///< the history's age as grey (white = 32 frames), red where the history was thrown away this frame
+	REMASTER_TAA_DEBUG_REACTIVE = 3,	///< chunk 3f: the reactive mask as blue (full = no history), the world dimmed elsewhere
+	REMASTER_TAA_DEBUG_COUNT
+};
+
+/// F9 chunk 3 (version 20): RemasterTaaObject.kind.
+enum RemasterTaaObjectKind
+{
+	REMASTER_TAA_OBJECT_RIGID = 1,	///< a mesh drawn with its own world matrix (a hull, a turret, a barrel, a building)
+	REMASTER_TAA_OBJECT_FACING = 2,	///< a camera-facing mesh (ALIGNED / ORIENTED): its matrix turns with the camera
+	REMASTER_TAA_OBJECT_SKIN = 3,	///< a skin deformed on the CPU and drawn (indexed, from the draw's base vertex) with an identity world matrix: its vertices are kept for the next frame
+	REMASTER_TAA_OBJECT_KIND_COUNT
+};
+
+/// F9 chunk 3 (version 20): the mesh whose draws follow (SetTaaObject). The renderer keeps each id's world matrix from frame to
+/// frame; a draw in OPAQUE whose matrix changed since the previous frame is drawn again into the velocity target (the screen
+/// motion of each pixel from the previous frame), so the history follows the moving object instead of being clipped.
+struct RemasterTaaObject
+{
+	UINT size;	///< sizeof(RemasterTaaObject), set by the caller
+	UINT kind;	///< RemasterTaaObjectKind
+	unsigned long long id;	///< the mesh (its address); never 0
+	unsigned long long model;	///< its model (its address): a freed and reused id with another model starts again
+	UINT vertexCount;	///< the model's vertex count (the same check)
+	UINT baseVertex;	///< a skin's first vertex in the shared buffer (0 otherwise)
+	UINT reserved[2];	///< zero
+};
+
 class IRemasterD3D11Ext
 {
 public:
@@ -812,4 +921,20 @@ public:
 	/// F8 chunk 3c: how many marked water draws the new shader has shaded since the device was made (wraps). The game reads it
 	/// around a draw to learn whether that draw was shaded (FeatherWater's extra layers are drawn only if it was not).
 	virtual UINT STDMETHODCALLTYPE WaterDrawsShaded() = 0;
+
+	// Version 20 (F9, temporal anti-aliasing, docs\plans\F9-TAA.md). Appended: call them only when Version() >= 20. (Versions 17-19
+	// are F4's, F7's and F8's; their methods come before these, in version order.)
+	/// Stores the TAA settings (settings->size must be set); false (nothing changed, logged once) for a wrong size or a value out
+	/// of range or NaN. Off releases TAA's objects. Takes effect at the next SetTaaFrame.
+	virtual BOOL STDMETHODCALLTYPE SetTaaSettings(const RemasterTaaSettings* settings) = 0;
+	/// Called once per WORLD pass at TERRAIN's begin with RemasterTaaFrameFlags. TRUE (armed): this frame's projected world draws
+	/// are jittered until TRANSLUCENT begins, where TAA runs. CUT throws the history away first (a camera jump the game knows of);
+	/// STILL lets the history accumulate down to a 1/32 weight while the camera is also still. FALSE (off, unknown flags, not
+	/// inside TERRAIN within WORLD, the world drawn into a texture, the device not ready): nothing is jittered and
+	/// the history is thrown away (a second view in the same WORLD pass: refused, the history kept).
+	virtual BOOL STDMETHODCALLTYPE SetTaaFrame(UINT flags) = 0;
+	/// The mesh whose draws follow (null: none, the draws that follow move with the camera only). Called by the mesh renderer before
+	/// each mesh's draws while a frame is armed. False (nothing changed) for a wrong size, an unknown kind, an id of 0 or TAA off.
+	/// Costs a store; only OPAQUE draws of an armed frame use it.
+	virtual BOOL STDMETHODCALLTYPE SetTaaObject(const RemasterTaaObject* object) = 0;
 };
