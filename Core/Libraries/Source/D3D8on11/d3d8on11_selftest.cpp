@@ -6638,7 +6638,7 @@ void SelfTest::TestFx(IRemasterD3D11Ext* ext)
 		bad.bend = 0.05f;
 		accepted += ext->SetFxSettings(&bad) ? 1 : 0;
 		bad = on;
-		bad.reserved[4] = 1;
+		bad.reserved[0] = 1;
 		accepted += ext->SetFxSettings(&bad) ? 1 : 0;
 		const BOOL nullFrame = ext->SetFxFrame(nullptr);
 		RemasterFxFrame frame = {};
@@ -6725,13 +6725,18 @@ void SelfTest::TestFx(IRemasterD3D11Ext* ext)
 		base.colorRight = 0xF0808080;
 		int r0[4] = {}, rl[4] = {}, rr[4] = {}, rz[4] = {};
 		SoftSceneOptions a = base, b = base, c = base, z = base;
-		RemasterFxFrame right = frame;
-		right.sunDirection[0] = 1.0f;
-		b.fx = &frame;
+		// The sun high up on the left / right (world z = towards the camera here): a sideways sun (z 0) leaves a flat sprite in
+		// the ambient only, so its far side could not get darker than the flat middle
+		RemasterFxFrame left = frame;
+		left.sunDirection[0] = -0.6f;
+		left.sunDirection[2] = 0.8f;
+		RemasterFxFrame right = left;
+		right.sunDirection[0] = 0.6f;
+		b.fx = &left;
 		c.fx = &right;
 		RemasterFxSettings zero = on;
 		zero.litStrength = 0.0f;
-		z.fx = &frame;
+		z.fx = &left;
 		ok = ext->SetFxSettings(&offSettings) && DrawSoftScene(m_dev, ext, a, probes, 4, r0, nullptr, error) && ext->SetFxSettings(&on)
 			&& DrawSoftScene(m_dev, ext, b, probes, 4, rl, nullptr, error) && DrawSoftScene(m_dev, ext, c, probes, 4, rr, nullptr, error)
 			&& ext->SetFxSettings(&zero) && DrawSoftScene(m_dev, ext, z, probes, 4, rz, nullptr, error) && ext->SetFxSettings(&on);
