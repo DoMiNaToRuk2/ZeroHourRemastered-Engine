@@ -727,12 +727,14 @@ without breaking the build. Do it as one chunk in a later run.
   changes no generated code at all, logic included (BezierSegment, SimulationMathCrc, d3dx8compat, D3D8on11 all identical).
   Only the order of some zero-initialised globals inside an object differs (harmless), so the exes are not byte-identical.
 - The 32-bit dx8decl build links Microsoft's d3dx8.lib, which also proves the D3DX function signatures (stdcall sizes) match.
-- x64 dx8decl exe staged: testsdstage\dx8 HourRemastered_dx8.exe (SHA-256 B39EFF08D5724241, commit 727258bb8) with the
+- x64 dx8decl exe staged: tests\x64stage\dx8\0HourRemastered_dx8.exe (SHA-256 B39EFF08D5724241, commit 727258bb8) with the
   references 0HourRemastered_x64next.exe (A7D58025) and 0HourRemastered_x86next.exe (2CA02D9A). Game job queued:
-  %TEMP%\zhr_gamequeue_dx8_check.json (20 replays identical vs x64-next, HUD 0 px, renderer self-test).
+  %TEMP%\zhr_gamequeue\30_dx8_check.json (20 replays identical vs x64-next, HUD 0 px, renderer self-test).
 - Test branch dx8-next 6e7cc3090 = dx8-headers + merge of x64-next aea3723f0 (F7 normal maps, F8 water, F4 SSAO, HD textures):
   clean merge, no new D3D8 names; x64 builds clean with dx8decl and obj-tree-compare --code against the SDK-header build of the
   same merge: 1114 of 1115 objects identical (only WinMain's build-time string). The swap is safe for the combined build too.
+- 2026-12-09 02:15: dx8-next 293812321 = also merged x64-next 361d3e004 (water-depth selftest fix only): dx8decl and SDK-header
+  x64 builds again 1114 of 1115 objects identical (WinMain only).
 - Remaining: read the job result; merge dx8-headers into the x64 line once the combined build is settled (the merge only
   touches cmake/x64-deps.cmake, cmake/dx8.cmake and the new folder); step 5 (release zip without min-dx8-sdk, THIRD_PARTY note).
 
