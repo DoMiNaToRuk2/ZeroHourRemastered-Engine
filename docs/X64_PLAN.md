@@ -735,7 +735,12 @@ without breaking the build. Do it as one chunk in a later run.
   same merge: 1114 of 1115 objects identical (only WinMain's build-time string). The swap is safe for the combined build too.
 - 2026-12-09 02:15: dx8-next 293812321 = also merged x64-next 361d3e004 (water-depth selftest fix only): dx8decl and SDK-header
   x64 builds again 1114 of 1115 objects identical (WinMain only).
-- Remaining: read the job result; merge dx8-headers into the x64 line once the combined build is settled (the merge only
+- 2026-12-09 04:52-04:56: game job 30_dx8_check PASSED (exe B39EFF08 vs x64-next A7D58025; result
+  %TEMP%\zhr_gameresults\dx8-check.json, files in tests\x64cmp\dx8). G1: 20 of 20 replays identical, in sync with the
+  recordings, x87 tripwire 0. G2: Remastered preset, HUD rows 700+ 0 px different on all 4 views; whole pictures identical
+  except one smoke puff in one view (run-to-run noise); frame 850 used instead of 1800 (short_desert.rep ends before 1800).
+  G3: renderer self-test AA4 passed (0 failed checks, 0 errors/warnings).
+- Remaining: merge dx8-headers into the x64 line once the combined build is settled (the merge only
   touches cmake/x64-deps.cmake, cmake/dx8.cmake and the new folder); step 5 (release zip without min-dx8-sdk, THIRD_PARTY note).
 
 ## x64-next (2026-12-08 15:27-15:57): HD textures merged, F8 water not yet
