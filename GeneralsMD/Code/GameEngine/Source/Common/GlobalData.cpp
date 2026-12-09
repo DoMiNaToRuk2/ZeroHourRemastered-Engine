@@ -1152,6 +1152,14 @@ GlobalData::GlobalData()
 	m_remasterTaaMotion.clear();
 	m_remasterTaaReference.clear();
 	m_remasterTaaPoint.clear();
+	m_remasterLitParticles = 0;	// fx track
+	m_remasterLitParticlesSwitch.clear();
+	m_remasterLitParticlesStrengthKey = 0.6f;
+	m_remasterLitParticlesStrength.clear();
+	m_remasterParticleDensityKey = 0.0f;
+	m_remasterParticleDensity.clear();
+	m_remasterParticleFireLightKey = 1.0f;
+	m_remasterParticleFireLight.clear();
 	m_remasterWorldTarget.clear();
 	m_remasterWorldResolve.clear();
 	m_remasterExposure = 1.0f;
@@ -1533,6 +1541,10 @@ void GlobalData::parseGameDataDefinition( INI* ini )
 	TheWritableGlobalData->m_remasterTaa = optionPref.getRemasterTAA();	// F9
 	TheWritableGlobalData->m_remasterTaaStabilityKey = optionPref.getRemasterTaaStability();
 	TheWritableGlobalData->m_remasterTaaSharpenKey = optionPref.getRemasterTaaSharpen();
+	TheWritableGlobalData->m_remasterLitParticles = optionPref.getRemasterLitParticles();	// fx track
+	TheWritableGlobalData->m_remasterLitParticlesStrengthKey = optionPref.getRemasterLitParticlesStrength();
+	TheWritableGlobalData->m_remasterParticleDensityKey = optionPref.getRemasterParticleDensity();
+	TheWritableGlobalData->m_remasterParticleFireLightKey = optionPref.getRemasterParticleFireLight();
 	TheWritableGlobalData->m_remasterRenderer = optionPref.getRemasterRenderer();
 	TheWritableGlobalData->m_remasterD3D8Library = optionPref.getRemasterD3D8Library();
 	TheWritableGlobalData->m_systemTimeFontSize = optionPref.getSystemTimeFontSize();

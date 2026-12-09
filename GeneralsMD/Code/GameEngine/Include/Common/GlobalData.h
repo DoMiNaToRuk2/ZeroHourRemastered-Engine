@@ -795,6 +795,15 @@ public:
 	AsciiString m_remasterTaaMotion;	///< -remasterTaaMotion <camera|rigid|full>: testing aid (F9 chunk 4), which motion TAA follows (empty = full)
 	AsciiString m_remasterTaaReference;	///< -remasterTaaReference <n>: testing aid (F9 chunk 4), paused: an equal average of the first n (2..256) jittered frames
 	AsciiString m_remasterTaaPoint;	///< -remasterTaaPoint <opaque|scene>: testing aid (F9 chunk 4), where TAA runs (empty = opaque)
+	// fx track (lit particles; after the last remaster member)
+	Int m_remasterLitParticles;	///< Options.ini RemasterLitParticles = Off (default) / On: smoke and dust lit by the sun and by fires and explosions (needs the soft particles on)
+	AsciiString m_remasterLitParticlesSwitch;	///< -remasterLitParticles <on|off>: overrides RemasterLitParticles
+	Real m_remasterLitParticlesStrengthKey;	///< Options.ini RemasterLitParticlesStrength = 0..1 (default 0.6): how much the sun's side of a puff is brighter
+	AsciiString m_remasterLitParticlesStrength;	///< -remasterLitParticlesStrength <0..1>: overrides it
+	Real m_remasterParticleDensityKey;	///< Options.ini RemasterParticleDensity = 0..2 (default 0): thicker smoke and dust (alpha x (1 + d)), lit particles only
+	AsciiString m_remasterParticleDensity;	///< -remasterParticleDensity <0..2>: overrides it
+	Real m_remasterParticleFireLightKey;	///< Options.ini RemasterParticleFireLight = 0..4 (default 1): fires and explosions light the smoke near them
+	AsciiString m_remasterParticleFireLight;	///< -remasterParticleFireLight <0..4>: overrides it
 
 	// the trailing '\' is included!
   const AsciiString &getPath_UserData() const { return m_userDataDir; }

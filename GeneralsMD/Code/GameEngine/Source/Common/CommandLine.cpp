@@ -2279,6 +2279,36 @@ Int parseRemasterTaaReference(char *args[], int num)
 	return 2;
 }
 
+// fx track (lit particles): -remasterLitParticles <on|off>, -remasterLitParticlesStrength <0..1>, -remasterParticleDensity <0..2> and
+// -remasterParticleFireLight <0..4> override their Options.ini keys. Client rendering only (W3DRemasterRenderTools.cpp).
+Int parseRemasterLitParticles(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterLitParticlesSwitch = args[1];
+	return 2;
+}
+
+Int parseRemasterLitParticlesStrength(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterLitParticlesStrength = args[1];
+	return 2;
+}
+
+Int parseRemasterParticleDensity(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterParticleDensity = args[1];
+	return 2;
+}
+
+Int parseRemasterParticleFireLight(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterParticleFireLight = args[1];
+	return 2;
+}
+
 // F9 chunk 4 board aid: -remasterTaaPoint <opaque|scene> (scene: TAA at the end of the 3D scene, effects jittered and reactive)
 Int parseRemasterTaaPoint(char *args[], int num)
 {
@@ -2739,6 +2769,10 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterTaaMotion", parseRemasterTaaMotion },
 	{ "-remasterTaaReference", parseRemasterTaaReference },
 	{ "-remasterTaaPoint", parseRemasterTaaPoint },
+	{ "-remasterLitParticles", parseRemasterLitParticles },
+	{ "-remasterLitParticlesStrength", parseRemasterLitParticlesStrength },
+	{ "-remasterParticleDensity", parseRemasterParticleDensity },
+	{ "-remasterParticleFireLight", parseRemasterParticleFireLight },
 	{ "-remasterRenderClock", parseRemasterRenderClock },
 	{ "-remasterPausePan", parseRemasterPausePan },
 	{ "-showLowFPS", parseRemasterShowLowFPS },

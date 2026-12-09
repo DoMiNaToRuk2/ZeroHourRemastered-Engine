@@ -779,6 +779,7 @@ private:
 	void TestNormalMaps(IRemasterD3D11Ext* ext);	///< F7 chunk 2: SetNormalMapSettings / SetNormalMapFrame (ext.normalmap.* lines)
 	void TestNormalMapTerrain(IRemasterD3D11Ext* ext);	///< F7 chunk 3: the terrain's twin (ext.normalmap.terrain)
 	void TestTaa(IRemasterD3D11Ext* ext);	///< F9: SetTaaSettings / SetTaaFrame (ext.taa.* lines)
+	void TestFx(IRemasterD3D11Ext* ext);	///< fx track: SetFxSettings / SetFxFrame, lit particles (ext.fx.* lines)
 
 	IDirect3DDevice8* m_dev;
 	IDirect3D8* m_d3d = nullptr;
@@ -1388,6 +1389,8 @@ void SelfTest::TestExtension()
 		TestWater(ext);
 	if (ext->Version() >= 20)
 		TestTaa(ext);
+	if (ext->Version() >= 22)
+		TestFx(ext);
 }
 
 // W2: draws one frame's World + Opaque into the back buffer and its automatic depth buffer: quad A at view-space depth zA
@@ -4375,6 +4378,9 @@ struct SoftSceneOptions
 	DWORD src = D3DBLEND_ONE, dst = D3DBLEND_ONE;
 	DWORD color = 0xFF808080;
 	BOOL armed = FALSE;	///< out
+	DWORD colorRight = 0;	///< fx track: if not 0, the colour of the particle's right edge (x 0; the left edge, x -1000, has color)
+	const RemasterFxFrame* fx = nullptr;	///< fx track: SetFxFrame after arming (nullptr = not called)
+	BOOL fxArmed = FALSE;	///< out
 };
 
 static bool DrawSoftScene(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, SoftSceneOptions& o, const float* probes, int probeCount, int* red,
@@ -4440,8 +4446,9 @@ static bool DrawSoftScene(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, SoftSce
 		const V ground[4] = { { -2000.0f, -2000.0f, -200.0f, 0xFF404040, 0.0f, 0.0f }, { 2000.0f, -2000.0f, 200.0f, 0xFF404040, 1.0f, 0.0f },
 			{ -2000.0f, 2000.0f, -200.0f, 0xFF404040, 0.0f, 1.0f }, { 2000.0f, 2000.0f, 200.0f, 0xFF404040, 1.0f, 1.0f } };
 		const DWORD c = o.color;
-		const V particle[4] = { { -1000.0f, -500.0f, 0.0f, c, 0.0f, 1.0f }, { 0.0f, -500.0f, 0.0f, c, 1.0f, 1.0f },
-			{ -1000.0f, 500.0f, 0.0f, c, 0.0f, 0.0f }, { 0.0f, 500.0f, 0.0f, c, 1.0f, 0.0f } };
+		const DWORD cr = o.colorRight ? o.colorRight : c;
+		const V particle[4] = { { -1000.0f, -500.0f, 0.0f, c, 0.0f, 1.0f }, { 0.0f, -500.0f, 0.0f, cr, 1.0f, 1.0f },
+			{ -1000.0f, 500.0f, 0.0f, c, 0.0f, 0.0f }, { 0.0f, 500.0f, 0.0f, cr, 1.0f, 0.0f } };
 		dev->BeginScene();
 		ext->MarkPass(REMASTER_PASS_WORLD, TRUE);
 		ext->MarkPass(REMASTER_PASS_OPAQUE, TRUE);
@@ -4449,6 +4456,7 @@ static bool DrawSoftScene(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, SoftSce
 		ext->MarkPass(REMASTER_PASS_OPAQUE, FALSE);
 		ext->MarkPass(REMASTER_PASS_PARTICLES, TRUE);
 		o.armed = o.arm ? ext->SetSoftParticleFrame(TRUE) : FALSE;
+		o.fxArmed = o.fx ? ext->SetFxFrame(o.fx) : FALSE;
 		ext->SetSoftParticleClass(o.cls);
 		dev->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
 		dev->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
@@ -6583,6 +6591,196 @@ static size_t TaaDiff(const std::vector<DWORD>& a, const std::vector<DWORD>& b, 
 		}
 	}
 	return n;
+}
+
+// fx track (lit particles): the soft scene above (an alpha-blended particle quad over x -1000..0 at view depth 1000, the ground
+// slanting behind it, a constant 50-unit fade: probe x -0.9 is at full strength, f = 1) drawn with SetFxFrame. Flat sprites keep
+// their classic colour; a sprite whose alpha rises to the right is brighter with the sun on its left; the density thickens it;
+// a point light at the probe's world point lights it there and nowhere else.
+void SelfTest::TestFx(IRemasterD3D11Ext* ext)
+{
+	char buf[1024];
+	RemasterFxSettings on = {};
+	on.size = sizeof(on);
+	on.litParticles = 1;
+	on.litStrength = 1.0f;
+	on.bend = 1.0f;
+	RemasterFxSettings offSettings = {};
+	offSettings.size = sizeof(offSettings);
+	{
+		int accepted = 0;
+		RemasterFxSettings bad = on;
+		bad.size -= 4;
+		accepted += ext->SetFxSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.litParticles = 2;
+		accepted += ext->SetFxSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.litStrength = 1.5f;
+		accepted += ext->SetFxSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.density = std::numeric_limits<float>::quiet_NaN();
+		accepted += ext->SetFxSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.fireLight = 5.0f;
+		accepted += ext->SetFxSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.bend = 0.05f;
+		accepted += ext->SetFxSettings(&bad) ? 1 : 0;
+		bad = on;
+		bad.reserved[4] = 1;
+		accepted += ext->SetFxSettings(&bad) ? 1 : 0;
+		const BOOL nullFrame = ext->SetFxFrame(nullptr);
+		RemasterFxFrame frame = {};
+		frame.size = sizeof(frame);
+		frame.sunDirection[2] = 1.0f;
+		const BOOL offFrame = ext->SetFxFrame(&frame);	// off, and outside any pass
+		snprintf(buf, sizeof(buf), "%d of 7 bad settings accepted, a null frame %s, a frame while off %s", accepted, nullFrame ? "accepted" : "refused",
+			offFrame ? "accepted" : "refused");
+		if (accepted || nullFrame || offFrame)
+			m_report.Fail("ext.fx.settings", buf);
+		else
+			m_report.Line("ext.fx.settings", buf);
+	}
+	RemasterSoftParticleSettings soft = {};
+	soft.size = sizeof(soft);
+	soft.enabled = 1;
+	soft.fade = 0.5f;
+	soft.minDistance = 1.0f;
+	soft.maxDistance = 40.0f;
+	soft.constDistance = 50.0f;
+	soft.streakDistance = 4.0f;
+	soft.curve = REMASTER_SOFT_CURVE_LINEAR;
+	soft.depthRule = REMASTER_SOFT_DEPTH_MINMAX;
+	soft.classes = (1u << REMASTER_SOFT_BILLBOARD) | (1u << REMASTER_SOFT_STREAK) | (1u << REMASTER_SOFT_VOLUME);
+	RemasterSoftParticleSettings softOff = soft;
+	softOff.enabled = 0;
+	softOff.constDistance = 0.0f;
+	const float probes[4] = { -0.9f, -0.5f, -0.3f, 0.5f };
+	std::string error;
+	RemasterFxFrame frame = {};
+	frame.size = sizeof(frame);
+	frame.sunDirection[0] = -1.0f;	// world = view x here: the sun on the left
+	frame.sunColor[0] = frame.sunColor[1] = frame.sunColor[2] = 0.8f;
+	frame.ambient[0] = frame.ambient[1] = frame.ambient[2] = 0.4f;
+	SoftSceneOptions flatSoft;
+	flatSoft.arm = true;
+	flatSoft.src = D3DBLEND_SRCALPHA;
+	flatSoft.dst = D3DBLEND_INVSRCALPHA;
+	flatSoft.color = 0x80808080;
+	int rSoft[4] = {};
+	std::vector<DWORD> softImage;
+	bool ok = ext->SetSoftParticleSettings(&soft) && ext->SetFxSettings(&offSettings);
+	if (!ok)
+		error = "the soft particle or fx settings were refused";
+	ok = ok && DrawSoftScene(m_dev, ext, flatSoft, probes, 4, rSoft, nullptr, error, &softImage);
+	// ext.fx.off: on, but no frame given: the soft picture
+	if (ok)
+	{
+		SoftSceneOptions o = flatSoft;
+		int r[4] = {};
+		std::vector<DWORD> image;
+		ok = ext->SetFxSettings(&on) && DrawSoftScene(m_dev, ext, o, probes, 4, r, nullptr, error, &image);
+		const bool pass = ok && image == softImage && o.armed;
+		snprintf(buf, sizeof(buf), "%s (on, no frame: %s; soft probes %d %d %d %d)", pass ? "pass" : "FAIL", ok && image == softImage ? "the soft picture" : "differs",
+			rSoft[0], rSoft[1], rSoft[2], rSoft[3]);
+		if (pass)
+			m_report.Line("ext.fx.off", buf);
+		else
+			m_report.Fail("ext.fx.off", buf);
+	}
+	// ext.fx.flat: a sprite of one alpha has no slope: its normal faces the camera and it keeps the soft colour (+-1)
+	if (ok)
+	{
+		SoftSceneOptions o = flatSoft;
+		o.fx = &frame;
+		int r[4] = {};
+		ok = DrawSoftScene(m_dev, ext, o, probes, 4, r, nullptr, error);
+		bool pass = ok && o.armed && o.fxArmed;
+		for (int i = 0; i < 4; ++i)
+			pass = pass && abs(r[i] - rSoft[i]) <= 1;
+		snprintf(buf, sizeof(buf), "%s (frame %s; flat lit %d %d %d %d against soft %d %d %d %d)", pass ? "pass" : "FAIL", o.fxArmed ? "armed" : "refused", r[0], r[1], r[2],
+			r[3], rSoft[0], rSoft[1], rSoft[2], rSoft[3]);
+		if (pass)
+			m_report.Line("ext.fx.flat", buf);
+		else
+			m_report.Fail("ext.fx.flat", buf);
+	}
+	// ext.fx.sun: alpha rising to the right (its outward normal leans left): brighter with the sun on the left than on the right,
+	// and strength 0 gives the soft picture
+	if (ok)
+	{
+		SoftSceneOptions base = flatSoft;
+		base.color = 0x10808080;
+		base.colorRight = 0xF0808080;
+		int r0[4] = {}, rl[4] = {}, rr[4] = {}, rz[4] = {};
+		SoftSceneOptions a = base, b = base, c = base, z = base;
+		RemasterFxFrame right = frame;
+		right.sunDirection[0] = 1.0f;
+		b.fx = &frame;
+		c.fx = &right;
+		RemasterFxSettings zero = on;
+		zero.litStrength = 0.0f;
+		z.fx = &frame;
+		ok = ext->SetFxSettings(&offSettings) && DrawSoftScene(m_dev, ext, a, probes, 4, r0, nullptr, error) && ext->SetFxSettings(&on)
+			&& DrawSoftScene(m_dev, ext, b, probes, 4, rl, nullptr, error) && DrawSoftScene(m_dev, ext, c, probes, 4, rr, nullptr, error)
+			&& ext->SetFxSettings(&zero) && DrawSoftScene(m_dev, ext, z, probes, 4, rz, nullptr, error) && ext->SetFxSettings(&on);
+		bool pass = ok && b.fxArmed && c.fxArmed && z.fxArmed;
+		for (int i = 0; i < 2; ++i)
+			pass = pass && rl[i] >= rr[i] + 3 && rl[i] > r0[i] && rr[i] < r0[i] && abs(rz[i] - r0[i]) <= 1;
+		snprintf(buf, sizeof(buf), "%s (probes x -0.9 / -0.5: sun left %d %d, soft %d %d, sun right %d %d, strength 0 %d %d)", pass ? "pass" : "FAIL", rl[0], rl[1], r0[0],
+			r0[1], rr[0], rr[1], rz[0], rz[1]);
+		if (pass)
+			m_report.Line("ext.fx.sun", buf);
+		else
+			m_report.Fail("ext.fx.sun", buf);
+	}
+	// ext.fx.density: density 1 doubles the alpha (0.5 -> 1): the probe at full strength shows the particle's own grey (128 +-2)
+	if (ok)
+	{
+		RemasterFxSettings thick = on;
+		thick.density = 1.0f;
+		SoftSceneOptions o = flatSoft;
+		o.fx = &frame;
+		int r[4] = {};
+		ok = ext->SetFxSettings(&thick) && DrawSoftScene(m_dev, ext, o, probes, 4, r, nullptr, error) && ext->SetFxSettings(&on);
+		const bool pass = ok && o.fxArmed && abs(r[0] - 128) <= 2 && r[0] > rSoft[0] + 20;
+		snprintf(buf, sizeof(buf), "%s (density 1: probe x -0.9 %d, expected 128, soft %d)", pass ? "pass" : "FAIL", r[0], rSoft[0]);
+		if (pass)
+			m_report.Line("ext.fx.density", buf);
+		else
+			m_report.Fail("ext.fx.density", buf);
+	}
+	// ext.fx.light: a point light (0.5 grey, full within 40 units, none beyond 60) at the world point under probe x -0.9 (view x -900
+	// at depth 1000): there the particle's grey 128 becomes 192 (blended over the ground's 64 at alpha 0.5: 128 +-3); probe -0.5
+	// (400 units away) keeps the soft colour
+	if (ok)
+	{
+		RemasterFxFrame lit = frame;
+		lit.lightCount = 1;
+		lit.lights[0].position[0] = -900.0f;
+		lit.lights[0].position[1] = 0.0f;
+		lit.lights[0].position[2] = 0.0f;
+		lit.lights[0].innerRange = 40.0f;
+		lit.lights[0].outerRange = 60.0f;
+		lit.lights[0].color[0] = lit.lights[0].color[1] = lit.lights[0].color[2] = 0.5f;
+		RemasterFxSettings fire = on;
+		fire.fireLight = 1.0f;
+		SoftSceneOptions o = flatSoft;
+		o.fx = &lit;
+		int r[4] = {};
+		ok = ext->SetFxSettings(&fire) && DrawSoftScene(m_dev, ext, o, probes, 4, r, nullptr, error);
+		const bool pass = ok && o.fxArmed && abs(r[0] - 128) <= 3 && abs(r[1] - rSoft[1]) <= 1;
+		snprintf(buf, sizeof(buf), "%s (light at x -900: probe -0.9 %d expected 128, probe -0.5 %d soft %d)", pass ? "pass" : "FAIL", r[0], r[1], rSoft[1]);
+		if (pass)
+			m_report.Line("ext.fx.light", buf);
+		else
+			m_report.Fail("ext.fx.light", buf);
+	}
+	ext->SetFxSettings(&offSettings);
+	ext->SetSoftParticleSettings(&softOff);
+	if (!ok)
+		m_report.Fail("ext.fx", error);
 }
 
 void SelfTest::TestTaa(IRemasterD3D11Ext* ext)

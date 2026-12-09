@@ -1793,6 +1793,15 @@ bool NativeDevice8::PrepareDraw(D3DPRIMITIVETYPE type, UINT primitiveCount)
 		// F6: the same cascade, faded by the distance to the scene behind the particle (b7, t20)
 		ps = m_psStages <= 1 ? m_ffPSSoft1 : (m_psStages == 2 ? m_ffPSSoft2 : m_ffPSSoft);
 		SoftBind(softKind);
+		// fx track: lit smoke and dust (b13); off or not an alpha-blended billboard / volume, the soft shader stays
+		if (m_fxArmed)
+		{
+			if (ID3D11PixelShader* lit = FxDrawShader(softKind))
+			{
+				ps = lit;
+				FxBind();
+			}
+		}
 	}
 	if (nmDraw || nmDetailFF)
 	{

@@ -78,7 +78,9 @@ static const GUID IID_IRemasterD3D11Ext = { 0xa3c1e5f2, 0x7b4d, 0x4c8e, { 0x9f, 
 ///     and WATER_FOAM (12-14); chunk 3c: WaterDrawsShaded).
 /// 20: F9 (temporal anti-aliasing: RemasterTaaSettings / SetTaaSettings, SetTaaFrame and (chunk 3) RemasterTaaObject /
 ///     SetTaaObject appended at the end).
-#define REMASTER_D3D11_EXT_VERSION 20
+/// 22: fx track (lit particles: RemasterFxSettings / SetFxSettings and RemasterFxFrame / SetFxFrame appended at the end; version 21
+///     is another track's, the merge may renumber).
+#define REMASTER_D3D11_EXT_VERSION 22
 
 /// The passes of a frame. WORLD is the 3D world of the tactical view (W3DDisplay::draw's drawViews(); also the menus' shell
 /// map); the UI, mouse, videos and letterbox follow it outside any pass. The others nest inside WORLD in this order (from
@@ -751,6 +753,50 @@ struct RemasterTaaObject
 	UINT reserved[2];	///< zero
 };
 
+/// fx track (version 22): the most point lights RemasterFxFrame carries.
+#define REMASTER_FX_MAX_LIGHTS 16
+
+/// fx track (version 22): the effects' settings (SetFxSettings). With litParticles 0 (the default) nothing changes.
+///
+/// Lit particles: inside a PARTICLES pass armed for the soft particles (F6, which must be on) and given a frame (SetFxFrame), every
+/// soft alpha-blended (SRCALPHA / INVSRCALPHA) billboard or volume draw (smoke, dust) is shaded: a normal is made from the
+/// sprite's own alpha (its slope across the puff, as if the puff were a round cloud), and the sun and the ambient light of the
+/// frame light it; the result is divided by the light a camera-facing flat sprite gets, so a puff's middle keeps its classic
+/// colour and only its sun side gets brighter and its far side darker (strength 0 = the classic colours). The frame's point
+/// lights (fires, explosions) add their light to the smoke near them (fireLight). density thickens the smoke and dust:
+/// alpha x (1 + density), the renderer only (no particle more is made). Additive draws (fire, glows, sparks) are never changed.
+struct RemasterFxSettings
+{
+	UINT size;	///< sizeof(RemasterFxSettings), set by the caller
+	UINT litParticles;	///< 0 = off, 1 = on
+	float litStrength;	///< 0..1: how much the sun's direction shades the puffs (0 = flat, the classic colours)
+	float density;	///< 0..2: extra opacity of the lit draws, alpha x (1 + density)
+	float fireLight;	///< 0..4: the frame's point lights on the lit draws (0 = none)
+	float bend;	///< 0.1..4: how round the puffs look (the normal's slope per unit of alpha slope; 0 = 1)
+	float wrap;	///< 0..1: light wrapped around the puff's far side (0 = the plain N.L)
+	UINT reserved[5];	///< zero
+};
+
+/// fx track (version 22): one point light of a frame (a fire or an explosion: the game's dynamic lights).
+struct RemasterFxLight
+{
+	float position[3];	///< world space
+	float innerRange, outerRange;	///< world units; outerRange > innerRange >= 0 (full light inside innerRange, none beyond outerRange)
+	float color[3];	///< 0..8 per channel (the light's diffuse plus its ambient)
+};
+
+/// fx track (version 22): the frame's lights (SetFxFrame), given inside the PARTICLES pass of a WORLD pass, before its first draw.
+struct RemasterFxFrame
+{
+	UINT size;	///< sizeof(RemasterFxFrame), set by the caller
+	float sunDirection[3];	///< world space (z up), from the ground towards the sun; normalised by the renderer; not 0
+	float sunColor[3];	///< the sun's diffuse light, 0..2 per channel
+	float ambient[3];	///< the scene's ambient light, 0..2 per channel
+	UINT lightCount;	///< 0..REMASTER_FX_MAX_LIGHTS
+	RemasterFxLight lights[REMASTER_FX_MAX_LIGHTS];
+	UINT reserved[4];	///< zero
+};
+
 class IRemasterD3D11Ext
 {
 public:
@@ -937,4 +983,14 @@ public:
 	/// each mesh's draws while a frame is armed. False (nothing changed) for a wrong size, an unknown kind, an id of 0 or TAA off.
 	/// Costs a store; only OPAQUE draws of an armed frame use it.
 	virtual BOOL STDMETHODCALLTYPE SetTaaObject(const RemasterTaaObject* object) = 0;
+
+	// Version 22 (fx track: lit particles, d3d8on11_fx.cpp). Appended: call them only when Version() >= 22.
+	/// Stores the effects' settings (settings->size must be set); false (nothing changed, logged once) for a wrong size or a value
+	/// out of range or NaN. Takes effect at the next SetFxFrame.
+	virtual BOOL STDMETHODCALLTYPE SetFxSettings(const RemasterFxSettings* settings) = 0;
+	/// Called once per PARTICLES pass inside WORLD, after SetSoftParticleFrame and before the pass's first draw. TRUE: until PARTICLES
+	/// ends, the soft alpha-blended particle draws are lit with this frame's sun, ambient and point lights. FALSE (off, a null
+	/// frame, a wrong size, a value out of range or NaN, not inside PARTICLES within WORLD, the pass not armed for the soft
+	/// particles): nothing is lit in that pass.
+	virtual BOOL STDMETHODCALLTYPE SetFxFrame(const RemasterFxFrame* frame) = 0;
 };

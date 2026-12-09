@@ -93,6 +93,9 @@ void NativeDevice8::MarkPass(RemasterPass pass, BOOL begin)
 	// F6: PARTICLES' end disarms the soft particles; WORLD's end draws their depth's debug view. Off, this test is all.
 	if (accepted && (m_softArmed || m_debugView == REMASTER_DEBUG_VIEW_SOFT_DEPTH))
 		SoftAtMarker(pass, begin);
+	// fx track: PARTICLES' or WORLD's end disarms the lit particles. Off, this test is all.
+	if (m_fxArmed)
+		FxAtMarker(pass, begin);
 	// F7 chunk 2: OPAQUE's end disarms the normal maps. Off, this test is all.
 	if (m_nmArmed)
 		NmAtMarker(pass, begin);

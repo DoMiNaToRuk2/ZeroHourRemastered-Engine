@@ -1395,6 +1395,31 @@ Real OptionPreferences::getRemasterTaaSharpen()
 	return remasterRealKey(*this, "RemasterTaaSharpen", 0.25f, 0.0f, 1.0f);
 }
 
+// 0 Hour Remastered (fx track): RemasterLitParticles = Off (default) / On: with the native renderer and the soft particles on, smoke and
+// dust are lit by the sun (a brighter sun side, a darker far side) and by the fires and explosions near them. Anything else is Off.
+Int OptionPreferences::getRemasterLitParticles()
+{
+	return remasterOnOffKey(*this, "RemasterLitParticles");
+}
+
+// 0 Hour Remastered (fx track): RemasterLitParticlesStrength = 0..1 (default 0.6): how much the sun's direction shades the puffs.
+Real OptionPreferences::getRemasterLitParticlesStrength()
+{
+	return remasterRealKey(*this, "RemasterLitParticlesStrength", 0.6f, 0.0f, 1.0f);
+}
+
+// 0 Hour Remastered (fx track): RemasterParticleDensity = 0..2 (default 0): thicker smoke and dust (drawn more opaque; no particle more).
+Real OptionPreferences::getRemasterParticleDensity()
+{
+	return remasterRealKey(*this, "RemasterParticleDensity", 0.0f, 0.0f, 2.0f);
+}
+
+// 0 Hour Remastered (fx track): RemasterParticleFireLight = 0..4 (default 1): how strongly fires and explosions light the smoke near them.
+Real OptionPreferences::getRemasterParticleFireLight()
+{
+	return remasterRealKey(*this, "RemasterParticleFireLight", 1.0f, 0.0f, 4.0f);
+}
+
 // 0 Hour Remastered (F6): RemasterSoftParticlesStreaks = Off / On (default): missile and jet trails soften too. Only Off turns it off.
 Int OptionPreferences::getRemasterSoftParticlesStreaks()
 {
