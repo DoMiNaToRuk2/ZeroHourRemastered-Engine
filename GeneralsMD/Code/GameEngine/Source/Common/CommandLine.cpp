@@ -2930,6 +2930,12 @@ char *nextParam(char *newSource, const char *seps)
 	char *first = source;//strpbrk(source, seps);
 	if (first)
 	{
+		// 0 Hour Remastered: skip the spaces between arguments first. Without this, a quoted argument after two spaces or
+		// right after another quoted argument (-a "x y" "z w") began with a space run, was cut at its first inner space and
+		// kept its quote: a quoted log path under "AI PROJECTS" could still be split in two (test tools write there).
+		while (*first == ' ')
+			first++;
+
 		// go past separator
 		char *firstSep = strpbrk(first, seps);
 		char firstChar[2] = {0,0};
