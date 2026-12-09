@@ -3619,23 +3619,23 @@ void SelfTest::TestTonemap(IRemasterD3D11Ext* ext)
 		auto gradeCpu = [](float c[3], float s)
 		{
 			for (int i = 0; i < 3; ++i)
-				c[i] = std::min(std::max(c[i], 0.0f), 1.0f);
+				c[i] = (std::min)((std::max)(c[i], 0.0f), 1.0f);
 			const float k = 0.55f * s;
 			for (int i = 0; i < 3; ++i)
 				c[i] = c[i] + k * c[i] * (1.0f - c[i]) * (2.0f * c[i] - 1.0f);
 			const float y0 = 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2];
-			const float dark = std::min(std::max(1.0f - y0 / 0.45f, 0.0f), 1.0f);
+			const float dark = (std::min)((std::max)(1.0f - y0 / 0.45f, 0.0f), 1.0f);
 			for (int i = 0; i < 3; ++i)
 				c[i] *= 1.0f - 0.22f * s * dark * dark;
 			const float y1 = 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2];
-			float t = std::min(std::max((y1 - 0.1f) / 0.6f, 0.0f), 1.0f);
+			float t = (std::min)((std::max)((y1 - 0.1f) / 0.6f, 0.0f), 1.0f);
 			const float warmW = t * t * (3.0f - 2.0f * t);
 			c[0] *= 1.0f + 0.07f * s * warmW;
 			c[1] *= 1.0f + 0.015f * s * warmW;
 			c[2] *= 1.0f - 0.09f * s * warmW + 0.02f * s * dark;
 			const float y2 = 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2];
 			for (int i = 0; i < 3; ++i)
-				c[i] = std::min(std::max(y2 + (c[i] - y2) * (1.0f + 0.18f * s), 0.0f), 1.0f);
+				c[i] = (std::min)((std::max)(y2 + (c[i] - y2) * (1.0f + 0.18f * s), 0.0f), 1.0f);
 		};
 		size_t off = 0, nonMono = 0, notWarm = 0, notDarker = 0, mids = 0;
 		int maxOff = 0;
@@ -3656,7 +3656,7 @@ void SelfTest::TestTonemap(IRemasterD3D11Ext* ext)
 					for (int ch = 0; ch < 3; ++ch)
 					{
 						const int d = abs(got[ch] - (int)floorf(c[ch] * 255.0f + 0.5f));
-						maxOff = std::max(maxOff, d);
+						maxOff = (std::max)(maxOff, d);
 						off += d > 2 ? 1 : 0;
 					}
 					if (r == 0)
