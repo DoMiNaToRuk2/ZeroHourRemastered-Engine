@@ -5896,38 +5896,69 @@ void SelfTest::TestWaterDraws(IRemasterD3D11Ext* ext, const RemasterWaterSetting
 		std::string detail;
 		int previousRed = -1;
 		bool monotone = true;
+		// Merge fix (2026-12-09): the probes use D3D8's pixel centres (integer screen positions: D3D8on11 moves every draw half a
+		// pixel, d3d8on11_draw.cpp), not D3D11's (+0.5): before, the expected colour was half a pixel too shallow, which only the
+		// MSAA runs hid. With MSAA the water reads the closest of the pixel's samples (waterresolve.hlsl), and this bed rises to
+		// the right, so there the bed of any point up to half a pixel right of the centre is right; without MSAA only the centre.
+		D3DSURFACE_DESC probeDesc = {};
+		{
+			IDirect3DSurface8* probeBB = nullptr;
+			if (SUCCEEDED(m_dev->GetBackBuffer(0, D3DBACKBUFFER_TYPE_MONO, &probeBB)) && probeBB)
+			{
+				probeBB->GetDesc(&probeDesc);
+				probeBB->Release();
+			}
+		}
+		const bool probeMSAA = probeDesc.MultiSampleType >= D3DMULTISAMPLE_2_SAMPLES;
+		auto expectAt = [](double n, double ny, int out[3])
+		{
+			if (n >= 0.0)
+			{
+				out[0] = out[1] = out[2] = 128;	// the ground in front of the water
+				return;
+			}
+			const double d = 1000.0 / (1.0 + 0.1 * n);	// the bed's view depth (the surface's is 1000)
+			const double depthUnder = -0.1 * n * d;
+			const double path = (d - 1000.0) * sqrt(1.0 + n * n + ny * ny);
+			const double deep[3] = { 0x20 / 255.0, 0x60 / 255.0, 0xA0 / 255.0 };
+			const double peak = deep[2];
+			const double bed = 128.0 / 255.0;
+			const double edge = depthUnder / 1.5 < 1.0 ? depthUnder / 1.5 : 1.0;
+			for (int c = 0; c < 3; ++c)
+			{
+				const double sigma = (1.25 - 0.75 * deep[c] / peak) * 2.0 / 3.0;	// chunk 3d: clarity 1, the frame's shore depth 3
+				const double absorbed = 1.0 - exp(-sigma * path);
+				const double floorOpacity = 0.75 * (64.0 / 255.0);	// chunk 3f: 0.75 x the classic opacity (1 layer)
+				const double opacity = absorbed > floorOpacity ? absorbed : floorOpacity;
+				const double colour = bed + (deep[c] - bed) * opacity;
+				out[c] = (int)floor((bed + (colour - bed) * edge) * 255.0 + 0.5);
+			}
+		};
 		for (int i = 0; ok && i < 7; ++i)
 		{
 			const UINT px = (UINT)((probes[i] + 1.0f) * 0.5f * w), py = h / 2;
-			const double n = ((double)px + 0.5) / w * 2.0 - 1.0, ny = 1.0 - ((double)py + 0.5) / h * 2.0;
+			const double n = (double)px / w * 2.0 - 1.0, ny = 1.0 - (double)py / h * 2.0;
 			const DWORD got = img[(size_t)py * w + px];
-			int expect[3];
-			if (n >= 0.0)
+			int expect[3], lo[3], hi[3];
+			expectAt(n, ny, expect);
+			for (int c = 0; c < 3; ++c)
+				lo[c] = hi[c] = expect[c];
+			if (probeMSAA)
 			{
-				expect[0] = expect[1] = expect[2] = 128;	// the ground in front of the water
-			}
-			else
-			{
-				const double d = 1000.0 / (1.0 + 0.1 * n);	// the bed's view depth (the surface's is 1000)
-				const double depthUnder = -0.1 * n * d;
-				const double path = (d - 1000.0) * sqrt(1.0 + n * n + ny * ny);
-				const double deep[3] = { 0x20 / 255.0, 0x60 / 255.0, 0xA0 / 255.0 };
-				const double peak = deep[2];
-				const double bed = 128.0 / 255.0;
-				const double edge = depthUnder / 1.5 < 1.0 ? depthUnder / 1.5 : 1.0;
-				for (int c = 0; c < 3; ++c)
+				for (int k = 1; k <= 4; ++k)
 				{
-					const double sigma = (1.25 - 0.75 * deep[c] / peak) * 2.0 / 3.0;	// chunk 3d: clarity 1, the frame's shore depth 3
-					const double absorbed = 1.0 - exp(-sigma * path);
-					const double floorOpacity = 0.75 * (64.0 / 255.0);	// chunk 3f: 0.75 x the classic opacity (1 layer)
-					const double opacity = absorbed > floorOpacity ? absorbed : floorOpacity;
-					const double colour = bed + (deep[c] - bed) * opacity;
-					expect[c] = (int)floor((bed + (colour - bed) * edge) * 255.0 + 0.5);
+					int e[3];
+					expectAt(((double)px + 0.125 * k) / w * 2.0 - 1.0, ny, e);
+					for (int c = 0; c < 3; ++c)
+					{
+						lo[c] = e[c] < lo[c] ? e[c] : lo[c];
+						hi[c] = e[c] > hi[c] ? e[c] : hi[c];
+					}
 				}
 			}
 			bool within = true;
 			for (int c = 0; c < 3; ++c)
-				within = within && abs(Channel(got, c) - expect[c]) <= 2;
+				within = within && Channel(got, c) >= lo[c] - 2 && Channel(got, c) <= hi[c] + 2;
 			pass = pass && within;
 			if (n < 0.0)
 			{
