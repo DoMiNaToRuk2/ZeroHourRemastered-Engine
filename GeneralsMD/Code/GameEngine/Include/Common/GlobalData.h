@@ -812,6 +812,22 @@ public:
 	AsciiString m_remasterSmoothAnimationsSwitch;	///< -remasterSmoothAnimations <on|off>: overrides RemasterSmoothAnimations
 	Real m_remasterSuspensionKey;	///< Options.ini RemasterSuspension = 1..3 (default 1 = the GO look): strength of the drawn squat, nose dip, lean and rock of ground vehicles
 	AsciiString m_remasterSuspension;	///< -remasterSuspension <1..3>: overrides RemasterSuspension
+	// fx track (lit particles; after the last remaster member)
+	Int m_remasterLitParticles;	///< Options.ini RemasterLitParticles = Off (default) / On: smoke and dust lit by the sun and by fires and explosions (needs the soft particles on)
+	AsciiString m_remasterLitParticlesSwitch;	///< -remasterLitParticles <on|off>: overrides RemasterLitParticles
+	Real m_remasterLitParticlesStrengthKey;	///< Options.ini RemasterLitParticlesStrength = 0..1 (default 0.6): how much the sun's side of a puff is brighter
+	AsciiString m_remasterLitParticlesStrength;	///< -remasterLitParticlesStrength <0..1>: overrides it
+	Real m_remasterParticleDensityKey;	///< Options.ini RemasterParticleDensity = 0..2 (default 0): thicker smoke and dust (alpha x (1 + d)), lit particles only
+	AsciiString m_remasterParticleDensity;	///< -remasterParticleDensity <0..2>: overrides it
+	Real m_remasterParticleFireLightKey;	///< Options.ini RemasterParticleFireLight = 0..4 (default 1): fires and explosions light the smoke near them
+	AsciiString m_remasterParticleFireLight;	///< -remasterParticleFireLight <0..4>: overrides it
+	Int m_remasterSceneLights;	///< Options.ini RemasterSceneLights = Off (default) / On: explosions and fires light the ground, units and buildings per pixel
+	AsciiString m_remasterSceneLightsSwitch;	///< -remasterSceneLights <on|off>: overrides RemasterSceneLights
+	Real m_remasterSceneLightsStrengthKey;	///< Options.ini RemasterSceneLightsStrength = 0..4 (default 1)
+	AsciiString m_remasterSceneLightsStrength;	///< -remasterSceneLightsStrength <0..4>: overrides it
+	Int m_remasterSceneLightsShadows;	///< Options.ini RemasterSceneLightsShadows = Off (default) / On: things block the scene lights (screen-space shadows)
+	AsciiString m_remasterSceneLightsShadowsSwitch;	///< -remasterSceneLightsShadows <on|off>: overrides it
+	AsciiString m_remasterSceneLightsMax;	///< -remasterSceneLightsMax <1..16>: testing aid, the most lights used (empty = 16)
 
 	// the trailing '\' is included!
   const AsciiString &getPath_UserData() const { return m_userDataDir; }

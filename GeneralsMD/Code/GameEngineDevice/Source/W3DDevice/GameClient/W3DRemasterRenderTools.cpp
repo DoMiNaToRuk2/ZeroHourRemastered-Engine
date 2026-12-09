@@ -1848,6 +1848,132 @@ static void W3DRemaster_SoftParticleClassHook(unsigned cls)
 	}
 }
 
+// fx track (lit particles): RemasterLitParticles = Off (default) | On / -remasterLitParticles on|off. Rides on F6: inside each scene's
+// PARTICLES pass armed for the soft particles, the scene's sun, ambient and dynamic point lights (read only, client objects) are
+// handed to the renderer, which lights the soft alpha-blended billboards (smoke, dust). Needs the extension version 22 (else off,
+// one line). The shell map behind the menus stays classic.
+static bool s_fxOn = false;	///< the renderer accepted the fx settings (lit particles or scene lights)
+static bool s_fxLit = false;	///< lit particles on
+static bool s_fxScene = false;	///< scene lights on
+static bool s_fxFrameValid = false;	///< s_fxFrame holds this scene's lights (from its Terrain pass's begin)
+static RemasterFxFrame s_fxFrame = {};
+
+static void W3DRemaster_ApplyFx()
+{
+	s_fxOn = false;
+	s_fxLit = false;
+	s_fxScene = false;
+	s_fxFrameValid = false;
+	UINT scene = TheGlobalData->m_remasterSceneLights == 1 ? 1u : 0u;
+	const char* sceneSource = "RemasterSceneLights";
+	const AsciiString& sceneName = TheGlobalData->m_remasterSceneLightsSwitch;
+	if (!sceneName.isEmpty())
+	{
+		sceneSource = "-remasterSceneLights";
+		if (sceneName.compareNoCase("on") == 0 || sceneName.compareNoCase("yes") == 0)
+			scene = 1;
+		else if (sceneName.compareNoCase("off") == 0 || sceneName.compareNoCase("no") == 0)
+			scene = 0;
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterSceneLights '%s' (known: on, off); ignored", sceneName.str());
+	}
+	UINT lit = TheGlobalData->m_remasterLitParticles == 1 ? 1u : 0u;
+	const char* source = "RemasterLitParticles";
+	const AsciiString& name = TheGlobalData->m_remasterLitParticlesSwitch;
+	if (!name.isEmpty())
+	{
+		source = "-remasterLitParticles";
+		if (name.compareNoCase("on") == 0 || name.compareNoCase("yes") == 0)
+			lit = 1;
+		else if (name.compareNoCase("off") == 0 || name.compareNoCase("no") == 0)
+			lit = 0;
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterLitParticles '%s' (known: on, off); ignored", name.str());
+	}
+	if (!lit && !scene)
+		return;
+	if (!s_rendererExt || s_rendererExt->Version() < 22u)
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: %s / %s need the native renderer's extension (version 22); off", lit ? source : "lit particles off",
+			scene ? sceneSource : "scene lights off");
+		return;
+	}
+	if (lit && !s_softOn)
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterLitParticles (%s) needs the soft particles (RemasterSoftParticles = On); lit particles off", source);
+		lit = 0;
+		if (!scene)
+			return;
+	}
+	Real sceneStrength = TheGlobalData->m_remasterSceneLightsStrengthKey;
+	if (!(sceneStrength >= 0.0f && sceneStrength <= 4.0f))
+		sceneStrength = 1.0f;
+	if (!TheGlobalData->m_remasterSceneLightsStrength.isEmpty() && !W3DRemaster_ParseReal(TheGlobalData->m_remasterSceneLightsStrength, 0.0f, 4.0f, false, sceneStrength))
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterSceneLightsStrength '%s' is out of range (0..4); ignored", TheGlobalData->m_remasterSceneLightsStrength.str());
+	UINT sceneMax = 0;
+	if (!TheGlobalData->m_remasterSceneLightsMax.isEmpty())
+	{
+		const int m = atoi(TheGlobalData->m_remasterSceneLightsMax.str());
+		if (m >= 1 && m <= REMASTER_FX_MAX_LIGHTS)
+			sceneMax = (UINT)m;
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterSceneLightsMax '%s' is out of range (1..16); ignored", TheGlobalData->m_remasterSceneLightsMax.str());
+	}
+	UINT sceneShadows = TheGlobalData->m_remasterSceneLightsShadows == 1 ? 1u : 0u;
+	const AsciiString& shadowsName = TheGlobalData->m_remasterSceneLightsShadowsSwitch;
+	if (!shadowsName.isEmpty())
+	{
+		if (shadowsName.compareNoCase("on") == 0 || shadowsName.compareNoCase("yes") == 0)
+			sceneShadows = 1;
+		else if (shadowsName.compareNoCase("off") == 0 || shadowsName.compareNoCase("no") == 0)
+			sceneShadows = 0;
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterSceneLightsShadows '%s' (known: on, off); ignored", shadowsName.str());
+	}
+	Real strength = TheGlobalData->m_remasterLitParticlesStrengthKey;
+	if (!(strength >= 0.0f && strength <= 1.0f))
+		strength = 0.6f;
+	if (!TheGlobalData->m_remasterLitParticlesStrength.isEmpty() && !W3DRemaster_ParseReal(TheGlobalData->m_remasterLitParticlesStrength, 0.0f, 1.0f, false, strength))
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterLitParticlesStrength '%s' is out of range (0..1); ignored", TheGlobalData->m_remasterLitParticlesStrength.str());
+	Real density = TheGlobalData->m_remasterParticleDensityKey;
+	if (!(density >= 0.0f && density <= 2.0f))
+		density = 0.0f;
+	if (!TheGlobalData->m_remasterParticleDensity.isEmpty() && !W3DRemaster_ParseReal(TheGlobalData->m_remasterParticleDensity, 0.0f, 2.0f, false, density))
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterParticleDensity '%s' is out of range (0..2); ignored", TheGlobalData->m_remasterParticleDensity.str());
+	Real fire = TheGlobalData->m_remasterParticleFireLightKey;
+	if (!(fire >= 0.0f && fire <= 4.0f))
+		fire = 1.0f;
+	if (!TheGlobalData->m_remasterParticleFireLight.isEmpty() && !W3DRemaster_ParseReal(TheGlobalData->m_remasterParticleFireLight, 0.0f, 4.0f, false, fire))
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterParticleFireLight '%s' is out of range (0..4); ignored", TheGlobalData->m_remasterParticleFireLight.str());
+	RemasterFxSettings settings = {};
+	settings.size = sizeof(settings);
+	settings.litParticles = lit;
+	settings.sceneLights = scene;
+	settings.sceneStrength = (float)sceneStrength;
+	settings.maxLights = sceneMax;
+	settings.sceneShadows = scene ? sceneShadows : 0u;
+	settings.litStrength = (float)strength;
+	settings.density = (float)density;
+	settings.fireLight = (float)fire;
+	settings.bend = 1.0f;
+	settings.wrap = 0.4f;
+	if (!s_rendererExt->SetFxSettings(&settings))
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: the lit particle settings were refused; off");
+		return;
+	}
+	s_fxOn = true;
+	s_fxLit = lit != 0;
+	s_fxScene = scene != 0;
+	if (lit)
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: lit particles (%s): sun strength %g, density +%g, fire light %g; smoke and dust only (fire, glows, sparks "
+			"and trails stay as the soft particles draw them); the shell map behind the menus stays classic", source, (double)strength, (double)density, (double)fire);
+	if (scene)
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: scene lights (%s): explosions and fires light the ground, units and buildings per pixel, strength %g, "
+			"at most %u lights, shadows %s; the shell map behind the menus stays classic", sceneSource, (double)sceneStrength, sceneMax ? sceneMax : (UINT)REMASTER_FX_MAX_LIGHTS,
+			sceneShadows ? "on" : "off");
+}
+
 static void W3DRemaster_ApplySoftParticles()
 {
 	s_softOn = false;
@@ -3209,6 +3335,68 @@ void W3DRemaster_ShadowLights(const W3DRemasterShadowLight* lights, int count)
 #endif
 }
 
+bool W3DRemaster_FxWanted()
+{
+#if RTS_REMASTER_D3D11
+	return s_fxOn && s_rendererExt != nullptr && !(TheShell != nullptr && TheShell->isShellActive());
+#else
+	return false;
+#endif
+}
+
+void W3DRemaster_FxSceneLights(bool sceneAllows, const float sunTowards[3], const float sunColor[3], const float ambient[3],
+	const W3DRemasterShadowLight* lights, int count)
+{
+#if RTS_REMASTER_D3D11
+	s_fxFrameValid = false;
+	if (!s_fxOn || !sceneAllows || count < 0 || (count > 0 && lights == nullptr))
+		return;
+	RemasterFxFrame& f = s_fxFrame;
+	f = RemasterFxFrame();
+	f.size = sizeof(f);
+	for (int k = 0; k < 3; ++k)
+	{
+		f.sunDirection[k] = sunTowards[k];
+		f.sunColor[k] = sunColor[k] > 0.0f ? (sunColor[k] < 2.0f ? sunColor[k] : 2.0f) : 0.0f;	// NaN gives 0
+		f.ambient[k] = ambient[k] > 0.0f ? (ambient[k] < 2.0f ? ambient[k] : 2.0f) : 0.0f;
+	}
+	if (!(sunTowards[0] * sunTowards[0] + sunTowards[1] * sunTowards[1] + sunTowards[2] * sunTowards[2] > 1e-6f))
+	{
+		f.sunDirection[0] = 0.0f;
+		f.sunDirection[1] = 0.0f;
+		f.sunDirection[2] = 1.0f;
+	}
+	UINT n = 0;
+	for (int i = 0; i < count && n < REMASTER_FX_MAX_LIGHTS; ++i)
+	{
+		const W3DRemasterShadowLight& l = lights[i];
+		if (!(l.innerRange >= 0.0f && l.outerRange > l.innerRange && l.outerRange <= 100000.0f))
+			continue;
+		RemasterFxLight& o = f.lights[n++];
+		for (int k = 0; k < 3; ++k)
+		{
+			o.position[k] = l.position[k];
+			const float c = l.diffuse[k] + l.ambient[k];
+			o.color[k] = c > 0.0f ? (c < 8.0f ? c : 8.0f) : 0.0f;
+		}
+		o.innerRange = l.innerRange;
+		o.outerRange = l.outerRange;
+	}
+	f.lightCount = n;
+	s_fxFrameValid = true;
+	// scene lights: we are inside the Terrain pass; the renderer lights the opaque world at Opaque's end
+	if (s_fxScene && n > 0 && s_rendererExt != nullptr)
+		s_rendererExt->SetFxFrame(&f);
+#else
+	(void)sceneAllows;
+	(void)sunTowards;
+	(void)sunColor;
+	(void)ambient;
+	(void)lights;
+	(void)count;
+#endif
+}
+
 void W3DRemaster_ShadowPassEnd()
 {
 	DX8Wrapper_ClassicShadowsReplaced = false;
@@ -3276,6 +3464,7 @@ static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
 	W3DRemaster_ApplyPostAA();
 	W3DRemaster_ApplyShadows();	// W5/F5 chunk 2
 	W3DRemaster_ApplySoftParticles();	// F6
+	W3DRemaster_ApplyFx();	// fx track (after F6: it needs the soft particles)
 	W3DRemaster_ApplySSAO();	// F4 chunk 2
 	W3DRemaster_ApplyNormalMaps();	// F7 chunk 2
 	W3DRemaster_ApplyWater();	// F8
@@ -3379,7 +3568,14 @@ void W3DRemaster_MarkPass(W3DRemasterPass pass, bool begin)
 		s_rendererExt->MarkPass((RemasterPass)pass, begin ? TRUE : FALSE);
 		// F6: each scene's PARTICLES pass is armed for the soft particles (not behind the menus: the shell map stays classic)
 		if (s_softOn && begin && pass == W3DREMASTER_PASS_PARTICLES && !(TheShell != nullptr && TheShell->isShellActive()))
-			s_rendererExt->SetSoftParticleFrame(TRUE);
+		{
+			const BOOL softArmed = s_rendererExt->SetSoftParticleFrame(TRUE);
+			// fx track: and lit with this scene's lights (from its Terrain pass's begin)
+			if (s_fxLit && s_fxFrameValid && softArmed)
+				s_rendererExt->SetFxFrame(&s_fxFrame);
+		}
+		if (pass == W3DREMASTER_PASS_PARTICLES && !begin)
+			s_fxFrameValid = false;
 		// F7 chunk 2: each scene's OPAQUE pass is armed for the normal maps (not behind the menus: the shell map stays classic)
 		if (s_nmOn && begin && pass == W3DREMASTER_PASS_OPAQUE && !(TheShell != nullptr && TheShell->isShellActive()))
 			s_rendererExt->SetNormalMapFrame(TRUE);

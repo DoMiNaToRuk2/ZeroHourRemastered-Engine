@@ -253,6 +253,9 @@ public:
 	BOOL STDMETHODCALLTYPE SetTaaObject(const RemasterTaaObject* object) override;
 	// Look track: IRemasterD3D11Ext version 21, the evening sun's colour and cloud shadows (d3d8on11_shadow.cpp)
 	BOOL STDMETHODCALLTYPE SetLookSettings(const RemasterLookSettings* settings) override;
+	// fx track: IRemasterD3D11Ext version 22, lit particles (d3d8on11_fx.cpp)
+	BOOL STDMETHODCALLTYPE SetFxSettings(const RemasterFxSettings* settings) override;
+	BOOL STDMETHODCALLTYPE SetFxFrame(const RemasterFxFrame* frame) override;
 	// SelfTestAccess (W2)
 	bool ReadSceneDepth(std::vector<float>& linear, UINT& width, UINT& height, std::string& error) override;
 	// SelfTestAccess (W3c, G53; d3d8on11_pixelhistory.cpp)
@@ -1247,6 +1250,37 @@ private:
 	void SoftAtMarker(RemasterPass pass, BOOL begin);	///< MarkPass: PARTICLES' end disarms; WORLD's end draws the depth debug view
 	void ReleaseSoft();	///< size-dependent and device objects (ReleaseSizeDependent)
 	void LogSoftSummary();	///< device release
+
+	// fx track (lit particles, d3d8on11_fx.cpp). Nothing here runs unless SetFxSettings turned it on and SetFxFrame gave a frame
+	// to a PARTICLES pass armed for the soft particles.
+	RemasterFxSettings m_fxSettings = {};	///< litParticles 0 = off (the default)
+	RemasterFxFrame m_fxFrame = {};	///< the armed pass's lights (world space)
+	bool m_fxArmed = false;	///< SetFxFrame accepted this PARTICLES pass (until it ends)
+	bool m_fxFailed = false;	///< an object could not be created (logged once); retried after the next Reset
+	bool m_fxSceneArmed = false;	///< SetFxFrame accepted a TERRAIN / OPAQUE frame: OPAQUE's end lights the world (until WORLD ends)
+	RemasterFxFrame m_fxSceneFrame = {};	///< that frame
+	ID3D11VertexShader* m_fxLightVS = nullptr;	///< shaders\fxlight.hlsl
+	ID3D11PixelShader* m_fxLightPS = nullptr;
+	ID3D11Buffer* m_fxLightConstants = nullptr;
+	ID3D11BlendState* m_fxLightBlend = nullptr;	///< DESTCOLOR x src + dest: the pixel x (1 + light)
+	ID3D11ShaderResourceView* m_fxSceneSRV = nullptr;	///< the automatic depth buffer as R24_UNORM_X8_TYPELESS (size-dependent)
+	unsigned long long m_fxSceneFrames = 0, m_fxSceneRefused = 0, m_fxSceneApplies = 0, m_fxSceneSkipped = 0, m_fxSceneLightsUsed = 0;
+	void FxSceneApply();	///< OPAQUE's end of an armed scene frame
+	bool FxSceneEnsureObjects();
+	ID3D11PixelShader* m_ffPSLit = nullptr;	///< ps_main_lit (8 stages), ps_main_lit1, ps_main_lit2
+	ID3D11PixelShader* m_ffPSLit1 = nullptr;
+	ID3D11PixelShader* m_ffPSLit2 = nullptr;
+	ID3D11Buffer* m_fxConstants = nullptr;	///< b13 of the lit pixel shaders
+	float m_fxUploaded[4 * (6 + 2 * REMASTER_FX_MAX_LIGHTS)] = {};	///< what m_fxConstants holds (uploaded only when it changes)
+	bool m_fxUploadedValid = false;
+	unsigned long long m_fxFrames = 0, m_fxFramesRefused = 0, m_fxDraws = 0, m_fxLightsSeen = 0;	///< summary line
+	bool FxEnsureObjects();	///< false (logged once) when an object cannot be created
+	/// PrepareDraw: the lit pixel shader for a soft draw of blend kind softKind (nullptr = not lit; then the soft one is used)
+	ID3D11PixelShader* FxDrawShader(UINT softKind);
+	void FxBind();	///< PrepareDraw: b13 for a lit draw
+	void FxAtMarker(RemasterPass pass, BOOL begin);	///< MarkPass: PARTICLES' or WORLD's end disarms
+	void ReleaseFx();	///< device objects (ReleaseSizeDependent)
+	void LogFxSummary();	///< device release
 
 	// F4 chunk 2 (the F4 plan; after the last member above): screen-space ambient occlusion (d3d8on11_ao.cpp). Nothing here runs unless
 	// SetAoSettings turned it on and SetAoFrame armed a WORLD pass; with it off a marker and a draw do one more flag test each.

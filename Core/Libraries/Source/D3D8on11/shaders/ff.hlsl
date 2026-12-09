@@ -803,6 +803,83 @@ float4 ps_main_soft2(PSInput input) : SV_Target
 	return SoftPixel(input, 2u);
 }
 
+// fx track (lit particles, d3d8on11_fx.cpp): the soft alpha-blended particle draws (smoke, dust) of a PARTICLES pass given a frame
+// by SetFxFrame. The soft entry points above are not changed (their bytecode stays the same); these run the same SoftFade and
+// PixelMain, then light the colour: a normal from the slope of the sprite's alpha (a round puff), the sun and the ambient, divided
+// by the light a flat camera-facing sprite gets (so the puff's middle keeps its classic colour), plus the frame's point lights;
+// the alpha is thickened by the density. Bound by d3d8on11_fx.cpp (b13) only for these draws.
+#define FX_MAX_LIGHTS 16
+cbuffer FFFxConstants : register(b13)
+{
+	float4 g_fxSun;	// xyz: view space, towards the sun (unit); w: strength (0..1)
+	float4 g_fxSunColor;	// rgb: the sun's diffuse; w: density (alpha x (1 + w))
+	float4 g_fxAmbient;	// rgb: the ambient; w: bend
+	float4 g_fxMisc;	// x: wrap, y: fire light, z: light count, w: unused
+	float4 g_fxPixel;	// view x = (px * x + y) * depth, view y = (py * z + w) * depth
+	float4 g_fxPad;
+	float4 g_fxLightPos[FX_MAX_LIGHTS];	// xyz: view space; w: inner range
+	float4 g_fxLightColor[FX_MAX_LIGHTS];	// rgb: colour; w: 1 / (outer - inner)
+};
+
+float3 FxShade(float3 n)
+{
+	const float wrap = g_fxMisc.x;
+	const float nl = saturate((dot(n, g_fxSun.xyz) + wrap) / (1.0 + wrap));
+	return g_fxAmbient.rgb + g_fxSunColor.rgb * nl;
+}
+
+float4 LitPixel(PSInput input, const uint maxStages)
+{
+	// Only alpha-blended soft draws without the fade debug view come here (FxDrawShader)
+	const float f = SoftFade(input);
+	const float2 uv = input.tc[0].xy;
+	const float2 du = ddx(uv);
+	const float2 dv = ddy(uv);
+	const float det = abs(du.x * dv.y - du.y * dv.x);
+	float4 c = PixelMain(input, maxStages);
+	// The slope of the alpha across the puff, per particle size (pixels per texture unit), relative to the alpha itself (the
+	// vertex alpha of a fading particle scales both alike): the outward direction on the screen
+	const float sizePx = det > 1e-12 ? rsqrt(det) : 0.0;
+	float2 s = -float2(ddx(c.a), ddy(c.a)) * (sizePx * g_fxAmbient.w / max(c.a, 0.05));
+	const float sl = length(s);
+	if (sl > 3.0)
+		s *= 3.0 / sl;
+	const float3 n = normalize(float3(s.x, -s.y, -1.0));	// view space: x right, y up, the camera looks along +z
+	const float3 flat = max(FxShade(float3(0.0, 0.0, -1.0)), float3(0.05, 0.05, 0.05));
+	const float3 shade = lerp(float3(1.0, 1.0, 1.0), FxShade(n) / flat, g_fxSun.w);
+	float3 rgb = c.rgb * shade;
+	const uint count = (uint)g_fxMisc.z;
+	if (count > 0u && g_fxMisc.y > 0.0)
+	{
+		const float depth = input.fog.y;
+		const float3 p = float3((input.position.x * g_fxPixel.x + g_fxPixel.y) * depth, (input.position.y * g_fxPixel.z + g_fxPixel.w) * depth, depth);
+		float3 add = float3(0.0, 0.0, 0.0);
+		[loop] for (uint i = 0u; i < count; ++i)
+		{
+			const float d = length(g_fxLightPos[i].xyz - p);
+			const float a = saturate(1.0 - (d - g_fxLightPos[i].w) * g_fxLightColor[i].w);
+			add += g_fxLightColor[i].rgb * (a * a);
+		}
+		rgb += c.rgb * add * g_fxMisc.y;
+	}
+	return float4(rgb, saturate(c.a * (1.0 + g_fxSunColor.w)) * f);
+}
+
+float4 ps_main_lit(PSInput input) : SV_Target
+{
+	return LitPixel(input, 8u);
+}
+
+float4 ps_main_lit1(PSInput input) : SV_Target
+{
+	return LitPixel(input, 1u);
+}
+
+float4 ps_main_lit2(PSInput input) : SV_Target
+{
+	return LitPixel(input, 2u);
+}
+
 // F7 chunk 2 (normal maps on units and buildings, docs\plans\F7-normalmaps.md): a twin of the fixed-function shaders for the lit,
 // textured, opaque mesh draws of an armed OPAQUE pass. The entry points above are not changed (their bytecode stays the same).
 // vs_main_nm runs vs_main unchanged and adds the view-space position, the view-space normal and the material's diffuse colour

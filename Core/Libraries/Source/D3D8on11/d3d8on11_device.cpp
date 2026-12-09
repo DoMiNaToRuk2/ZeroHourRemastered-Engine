@@ -181,6 +181,7 @@ NativeDevice8::~NativeDevice8()
 	LogHdrSummary();	// F3 chunk 2
 	LogShadowSummary();	// W5/F5 chunk 2
 	LogSoftSummary();	// F6
+	LogFxSummary();	// fx track
 	LogAoSummary();	// F4 chunk 2
 	LogNormalMapSummary();	// F7 chunk 2
 	LogWaterSummary();	// F8
@@ -532,6 +533,7 @@ void NativeDevice8::ReleaseSizeDependent()
 	ReleaseSceneDepth();	// W2: made again on first use after a Reset or a device loss
 	ReleaseShadow();	// W5/F5 chunk 2: the same
 	ReleaseSoft();	// F6: the same
+	ReleaseFx();	// fx track
 	ReleaseAo();	// F4 chunk 2: the same
 	ReleaseNormalMaps();	// F7 chunk 2: the same
 	ReleaseWater();	// F8: the same

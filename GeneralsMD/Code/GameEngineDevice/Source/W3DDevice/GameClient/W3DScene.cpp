@@ -738,7 +738,8 @@ void RTS3DScene::remasterBeginShadowFrame(RenderInfoClass &rinfo)
 	// W5/F5 chunk 5: the dynamic point lights that reach the view (fires, explosions): the shadow never takes their light away.
 	// Read only (the lights are client objects); only while the shadow map is on (F4 chunk 3: or the ambient occlusion is armed,
 	// whose ambient model leaves their light alone too).
-	if (wanted || aoArmed)
+	const bool fxWanted = sceneAllows && W3DRemaster_FxWanted();	// fx track: the lit particles use the same lights
+	if (wanted || aoArmed || fxWanted)
 	{
 		W3DRemasterShadowLight lights[16];
 		Int count = 0;
@@ -771,8 +772,17 @@ void RTS3DScene::remasterBeginShadowFrame(RenderInfoClass &rinfo)
 			l.ambient[1] = lightAmbient.Y;
 			l.ambient[2] = lightAmbient.Z;
 		}
-		W3DRemaster_ShadowLights(lights, count);
+		if (wanted || aoArmed)
+			W3DRemaster_ShadowLights(lights, count);
+		if (fxWanted)
+		{
+			const float sunColor[3] = { diffuse.X, diffuse.Y, diffuse.Z };
+			const float ambientColor[3] = { ambient.X, ambient.Y, ambient.Z };
+			W3DRemaster_FxSceneLights(true, sunTowards, sunColor, ambientColor, lights, count);
+		}
 	}
+	else
+		W3DRemaster_FxSceneLights(false, sunTowards, sunTowards, sunTowards, nullptr, 0);
 }
 
 /** W5/F5 chunk 4: collects robj (not drawn by the camera, or cut by the screen's edge when onScreen) as a shadow-map caster when
