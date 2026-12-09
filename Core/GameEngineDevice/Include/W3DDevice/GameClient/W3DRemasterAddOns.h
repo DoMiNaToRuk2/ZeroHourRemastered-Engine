@@ -63,6 +63,32 @@ static const W3DRemasterAddOn s_remasterAddOns[] =
 	{ "UVQuadCann_D",	"Upgrade_GLAAPBullets",	"ZHR_QCAP1D",	"TURRETUP01",	"TURRETUP01" },
 	{ "UVQuadCann",		"Upgrade_GLAAPBullets",	"ZHR_QCAP2",		"TURRETUP02",	"TURRETUP02" },
 	{ "UVQuadCann_D",	"Upgrade_GLAAPBullets",	"ZHR_QCAP2D",	"TURRETUP02",	"TURRETUP02" },
+
+	// ---- batch 2 ----
+	// China: Nuclear Tanks - a yellow radiation-trefoil plate on each side of the turret
+	{ "NVBtMstr",			"Upgrade_ChinaNuclearTanks",	"ZHR_BMNUKE",		"TURRET01",	nullptr },
+	{ "NVBtMstr_D",		"Upgrade_ChinaNuclearTanks",	"ZHR_BMNUKED",	"TURRET01",	nullptr },
+	{ "NVBtMstrNG",		"Upgrade_ChinaNuclearTanks",	"ZHR_NGNUKE",		"TURRET01",	nullptr },
+	{ "NVOvrlrd",			"Upgrade_ChinaNuclearTanks",	"ZHR_OLNUKE",		"TURRET01",	nullptr },
+	{ "NVOvrlrd_d",		"Upgrade_ChinaNuclearTanks",	"ZHR_OLNUKED",	"TURRET01",	nullptr },
+	// China: Black Napalm - black fuel cylinders with an orange band (Dragon: rear fenders; Inferno: front deck)
+	{ "NVDragon",			"Upgrade_ChinaBlackNapalm",	"ZHR_DRNAPALM",		"CHASSIS",	nullptr },
+	{ "NVDragon_D",		"Upgrade_ChinaBlackNapalm",	"ZHR_DRNAPALMD",	"CHASSIS",	nullptr },
+	{ "NVInferno",		"Upgrade_ChinaBlackNapalm",	"ZHR_INNAPALM",		"CHASSIS",	nullptr },
+	{ "NVInferno_D",	"Upgrade_ChinaBlackNapalm",	"ZHR_INNAPALM",		"CHASSIS",	nullptr },
+	// GLA: Junk Repair - a spare tyre lashed on the rear deck and a red toolbox (Scorpion, Marauder)
+	{ "UVLiteTank",		"Upgrade_GLAJunkRepair",	"ZHR_SCJUNK",	"CHASSIS",	nullptr },
+	{ "UVLiteTank_D",	"Upgrade_GLAJunkRepair",	"ZHR_SCJUNK",	"CHASSIS",	nullptr },
+	{ "UVMarauder",		"Upgrade_GLAJunkRepair",	"ZHR_MAJUNK",	"CHASSIS",	nullptr },
+	{ "UVMarauder_D",	"Upgrade_GLAJunkRepair",	"ZHR_MAJUNK",	"CHASSIS",	nullptr },
+	// USA: Countermeasures - a flare dispenser (red-capped tubes) on each flank of the Comanche
+	{ "AVComanche",		"Upgrade_AmericaCountermeasures",	"ZHR_COFLARE",	"CHASSIS",	nullptr },
+	{ "AVComanche_D",	"Upgrade_AmericaCountermeasures",	"ZHR_COFLARE",	"CHASSIS",	nullptr },
+	// USA: Drone Armor - bolted armour plates (Battle Drone: four cheek plates; Scout / Hellfire Drone: roof plate)
+	{ "AVBATTLEDR",		"Upgrade_AmericaDroneArmor",	"ZHR_BDARMOR",	"CHASSIS",	nullptr },
+	{ "AVBATTLEDR_D",	"Upgrade_AmericaDroneArmor",	"ZHR_BDARMOR",	"CHASSIS",	nullptr },
+	{ "AVScoutDr",		"Upgrade_AmericaDroneArmor",	"ZHR_SDARMOR",	"CHASSIS",	nullptr },
+	{ "AVHellDrone",	"Upgrade_AmericaDroneArmor",	"ZHR_HDARMOR",	"CHASSIS",	nullptr },
 };
 
 static const int s_remasterAddOnCount = sizeof(s_remasterAddOns) / sizeof(s_remasterAddOns[0]);
