@@ -48,6 +48,21 @@ static const W3DRemasterAddOn s_remasterAddOns[] =
 	// USA: Supply Lines - supply crates strapped along both lower flanks of the Chinook
 	{ "AVChinook",		"Upgrade_AmericaSupplyLines",	"ZHR_CHCRATE",	"CHASSIS",	nullptr },
 	{ "AVChinook_D",	"Upgrade_AmericaSupplyLines",	"ZHR_CHCRATE",	"CHASSIS",	nullptr },
+	// USA: Advanced Training - a dark plate with three gold chevrons bolted on the roof (Crusader, Paladin, Tomahawk)
+	{ "AVLeopard",		"Upgrade_AmericaAdvancedTraining",	"ZHR_CRCHEV",	"TURRET",		nullptr },
+	{ "AVLeopard_D",	"Upgrade_AmericaAdvancedTraining",	"ZHR_CRCHEV",	"TURRET",		nullptr },
+	{ "AVPaladin",		"Upgrade_AmericaAdvancedTraining",	"ZHR_PLCHEV",	"TURRET01",	nullptr },
+	{ "AVPaladin_D",	"Upgrade_AmericaAdvancedTraining",	"ZHR_PLCHEV",	"TURRET01",	nullptr },
+	{ "AVTomahawk",		"Upgrade_AmericaAdvancedTraining",	"ZHR_TMCHEV",	"CHASSIS",	nullptr },
+	{ "AVTomahawk_D",	"Upgrade_AmericaAdvancedTraining",	"ZHR_TMCHEV",	"CHASSIS",	nullptr },
+	// GLA: AP Bullets - an ammo box with red-tipped belts on the Quad Cannon turret rear; one part per turret tier
+	// (the crate upgrades swap TURRET for TURRETUP01 / TURRETUP02), shown only with its tier
+	{ "UVQuadCann",		"Upgrade_GLAAPBullets",	"ZHR_QCAP0",		"TURRET",		"TURRET" },
+	{ "UVQuadCann_D",	"Upgrade_GLAAPBullets",	"ZHR_QCAP0D",	"TURRET",		"TURRET" },
+	{ "UVQuadCann",		"Upgrade_GLAAPBullets",	"ZHR_QCAP1",		"TURRETUP01",	"TURRETUP01" },
+	{ "UVQuadCann_D",	"Upgrade_GLAAPBullets",	"ZHR_QCAP1D",	"TURRETUP01",	"TURRETUP01" },
+	{ "UVQuadCann",		"Upgrade_GLAAPBullets",	"ZHR_QCAP2",		"TURRETUP02",	"TURRETUP02" },
+	{ "UVQuadCann_D",	"Upgrade_GLAAPBullets",	"ZHR_QCAP2D",	"TURRETUP02",	"TURRETUP02" },
 };
 
 static const int s_remasterAddOnCount = sizeof(s_remasterAddOns) / sizeof(s_remasterAddOns[0]);
