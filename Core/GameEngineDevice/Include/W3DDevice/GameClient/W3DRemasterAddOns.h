@@ -92,6 +92,23 @@ static const W3DRemasterAddOn s_remasterAddOns[] =
 	// China: Subliminal Messaging - a second ring of four loudspeaker horns on the Speaker Tower mast
 	// (intact tower only; the damaged model NBPTower_D is a broken, shorter mast)
 	{ "NBPTower",			"Upgrade_ChinaSubliminalMessaging",	"ZHR_SPKHORN",	"NBPTOWER",	nullptr },
+	// ---- iteration 4: leftovers ----
+	// GLA: AP Bullets on the Technical - two olive ammo boxes on the bed beside the gunner and a red-tipped belt
+	// (three random bodies; the gunner is a second draw module, the parts hang on the body's CHASSIS)
+	{ "UVTechTrck",		"Upgrade_GLAAPBullets",	"ZHR_TTAP",		"CHASSIS",	nullptr },
+	{ "UVTechTrck_d",	"Upgrade_GLAAPBullets",	"ZHR_TTAPD",		"CHASSIS",	nullptr },
+	{ "UVTechVan",		"Upgrade_GLAAPBullets",	"ZHR_TVAP",		"CHASSIS",	nullptr },
+	{ "UVTechVan_d",	"Upgrade_GLAAPBullets",	"ZHR_TVAPD",		"CHASSIS",	nullptr },
+	{ "UVTechJeep",		"Upgrade_GLAAPBullets",	"ZHR_TJAP",		"CHASSIS",	nullptr },
+	{ "UVTechJeep_d",	"Upgrade_GLAAPBullets",	"ZHR_TJAPD",		"CHASSIS",	nullptr },
+	// USA: Advanced Training chevrons on the Humvee hood and the Avenger turret roof
+	{ "AVHUMMER",			"Upgrade_AmericaAdvancedTraining",	"ZHR_HMCHEV",		"CHASSIS",	nullptr },
+	{ "AVHUMMER_D",		"Upgrade_AmericaAdvancedTraining",	"ZHR_HMCHEVD",	"CHASSIS",	nullptr },
+	{ "AVAVNGER",			"Upgrade_AmericaAdvancedTraining",	"ZHR_AVCHEV",		"TURRET01",	nullptr },
+	{ "AVAVNGER_D",		"Upgrade_AmericaAdvancedTraining",	"ZHR_AVCHEVD",	"TURRET01",	nullptr },
+	// USA: Countermeasures on the Air Force General's Comanche (own model)
+	{ "AVComancheAG",		"Upgrade_AmericaCountermeasures",	"ZHR_COFLAREAG",	"CHASSIS",	nullptr },
+	{ "AVComancheAG_D",	"Upgrade_AmericaCountermeasures",	"ZHR_COFLAREAG",	"CHASSIS",	nullptr },
 };
 
 static const int s_remasterAddOnCount = sizeof(s_remasterAddOns) / sizeof(s_remasterAddOns[0]);
