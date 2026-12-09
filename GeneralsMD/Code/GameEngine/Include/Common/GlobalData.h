@@ -808,6 +808,8 @@ public:
 	AsciiString m_remasterSceneLightsSwitch;	///< -remasterSceneLights <on|off>: overrides RemasterSceneLights
 	Real m_remasterSceneLightsStrengthKey;	///< Options.ini RemasterSceneLightsStrength = 0..4 (default 1)
 	AsciiString m_remasterSceneLightsStrength;	///< -remasterSceneLightsStrength <0..4>: overrides it
+	Int m_remasterSceneLightsShadows;	///< Options.ini RemasterSceneLightsShadows = Off (default) / On: things block the scene lights (screen-space shadows)
+	AsciiString m_remasterSceneLightsShadowsSwitch;	///< -remasterSceneLightsShadows <on|off>: overrides it
 	AsciiString m_remasterSceneLightsMax;	///< -remasterSceneLightsMax <1..16>: testing aid, the most lights used (empty = 16)
 
 	// the trailing '\' is included!

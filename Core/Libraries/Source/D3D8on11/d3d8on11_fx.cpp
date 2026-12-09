@@ -100,19 +100,19 @@ BOOL NativeDevice8::SetFxSettings(const RemasterFxSettings* settings)
 		reservedZero = reservedZero && r == 0;
 	const bool ok = s.litParticles <= 1u && InRange(s.litStrength, 0.0f, 1.0f) && InRange(s.density, 0.0f, 2.0f) && InRange(s.fireLight, 0.0f, 4.0f)
 		&& (s.bend == 0.0f || InRange(s.bend, 0.1f, 4.0f)) && InRange(s.wrap, 0.0f, 1.0f) && s.sceneLights <= 1u && InRange(s.sceneStrength, 0.0f, 4.0f)
-		&& s.maxLights <= (UINT)REMASTER_FX_MAX_LIGHTS && reservedZero;
+		&& s.maxLights <= (UINT)REMASTER_FX_MAX_LIGHTS && s.sceneShadows <= 1u && reservedZero;
 	if (!ok)
 	{
 		LogOnce("fx.settings.invalid", "SetFxSettings: refused (lit particles %u, strength %g, density %g, fire light %g, bend %g, wrap %g, scene lights %u, "
-			"strength %g, max %u); the settings are unchanged", s.litParticles, (double)s.litStrength, (double)s.density, (double)s.fireLight, (double)s.bend,
-			(double)s.wrap, s.sceneLights, (double)s.sceneStrength, s.maxLights);
+			"strength %g, max %u, shadows %u); the settings are unchanged", s.litParticles, (double)s.litStrength, (double)s.density, (double)s.fireLight, (double)s.bend,
+			(double)s.wrap, s.sceneLights, (double)s.sceneStrength, s.maxLights, s.sceneShadows);
 		return FALSE;
 	}
 	if (memcmp(&s, &m_fxSettings, sizeof(s)) != 0)
 	{
-		Log("D3D8on11: lit particles: %s, sun strength %g, density +%g, fire light %g, bend %g, wrap %g; scene lights: %s, strength %g, at most %u",
+		Log("D3D8on11: lit particles: %s, sun strength %g, density +%g, fire light %g, bend %g, wrap %g; scene lights: %s, strength %g, at most %u, shadows %s",
 			s.litParticles ? "on" : "off", (double)s.litStrength, (double)s.density, (double)s.fireLight, (double)(s.bend > 0.0f ? s.bend : 1.0f), (double)s.wrap,
-			s.sceneLights ? "on" : "off", (double)s.sceneStrength, s.maxLights ? s.maxLights : (UINT)REMASTER_FX_MAX_LIGHTS);
+			s.sceneLights ? "on" : "off", (double)s.sceneStrength, s.maxLights ? s.maxLights : (UINT)REMASTER_FX_MAX_LIGHTS, s.sceneShadows ? "on" : "off");
 		m_fxSettings = s;
 		m_fxUploadedValid = false;
 	}
@@ -227,6 +227,7 @@ struct FxLightConstants
 	float depthMap[4];
 	float pixel[4];
 	float misc[4];
+	float shadow[4];	// x: steps (0 = no shadows), y: the longest march (world units), z: the thickness of what blocks, w: the bias per unit
 	float lightPos[REMASTER_FX_MAX_LIGHTS][4];
 	float lightColor[REMASTER_FX_MAX_LIGHTS][4];
 };
@@ -349,6 +350,13 @@ void NativeDevice8::FxSceneApply()
 	c.misc[1] = 0.2f;	// a little wrap: the side of a tank turned away from a blast still catches some of it
 	c.misc[2] = (float)width;
 	c.misc[3] = (float)height;
+	if (m_fxSettings.sceneShadows)
+	{
+		c.shadow[0] = 12.0f;	// steps along the march (jittered per pixel; TAA smooths what is left)
+		c.shadow[1] = 90.0f;	// a tank or an infantryman's shadow, not a whole building's: the march stops this far from the pixel
+		c.shadow[2] = 30.0f;	// what is in front of the march by more than this is a separate thing further up (no shadow)
+		c.shadow[3] = 0.02f;	// the ground's own slope does not block: bias 1 unit + this per unit marched
+	}
 	m_context->UpdateSubresource(m_fxLightConstants, 0, nullptr, &c, 0, 0);
 	const bool ms = m_sampleCount > 1;
 	ID3D11ShaderResourceView* nulls[2] = {};
@@ -374,8 +382,8 @@ void NativeDevice8::FxSceneApply()
 	m_fxSceneLightsUsed += n;
 	NotePassEvent("fx-scene-lights");
 	if (m_fxSceneApplies == 1)
-		Log("D3D8on11: scene lights: first frame at present %llu: %ux%u, %u sample(s)%s, %u light(s), strength %g", m_presents, width, height, m_sampleCount,
-			m_targetScaled ? " (the scaled world)" : "", n, (double)m_fxSettings.sceneStrength);
+		Log("D3D8on11: scene lights: first frame at present %llu: %ux%u, %u sample(s)%s, %u light(s), strength %g, shadows %s", m_presents, width, height,
+			m_sampleCount, m_targetScaled ? " (the scaled world)" : "", n, (double)m_fxSettings.sceneStrength, m_fxSettings.sceneShadows ? "on" : "off");
 }
 
 ID3D11PixelShader* NativeDevice8::FxDrawShader(UINT softKind)

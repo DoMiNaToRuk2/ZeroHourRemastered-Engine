@@ -4383,6 +4383,7 @@ struct SoftSceneOptions
 	BOOL fxArmed = FALSE;	///< out
 	const RemasterFxFrame* fxScene = nullptr;	///< fx track: SetFxFrame inside OPAQUE after the ground (the scene lights)
 	BOOL fxSceneArmed = FALSE;	///< out
+	bool occluder = false;	///< fx track: an opaque grey quad at z -75 over x -1010..-968, y 20..45 (above the probe row, off its line of sight)
 };
 
 static bool DrawSoftScene(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, SoftSceneOptions& o, const float* probes, int probeCount, int* red,
@@ -4455,6 +4456,12 @@ static bool DrawSoftScene(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, SoftSce
 		ext->MarkPass(REMASTER_PASS_WORLD, TRUE);
 		ext->MarkPass(REMASTER_PASS_OPAQUE, TRUE);
 		HRESULT hr = dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, ground, sizeof(V));
+		if (o.occluder && SUCCEEDED(hr))
+		{
+			const V block[4] = { { -1010.0f, 20.0f, -75.0f, 0xFF404040, 0.0f, 0.0f }, { -968.0f, 20.0f, -75.0f, 0xFF404040, 1.0f, 0.0f },
+				{ -1010.0f, 45.0f, -75.0f, 0xFF404040, 0.0f, 1.0f }, { -968.0f, 45.0f, -75.0f, 0xFF404040, 1.0f, 1.0f } };
+			hr = dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, block, sizeof(V));
+		}
 		o.fxSceneArmed = o.fxScene ? ext->SetFxFrame(o.fxScene) : FALSE;
 		ext->MarkPass(REMASTER_PASS_OPAQUE, FALSE);
 		ext->MarkPass(REMASTER_PASS_PARTICLES, TRUE);
@@ -6810,6 +6817,40 @@ void SelfTest::TestFx(IRemasterD3D11Ext* ext)
 			m_report.Line("ext.fx.scene", buf);
 		else
 			m_report.Fail("ext.fx.scene", buf);
+	}
+	// ext.fx.shadow: the scene lights' screen-space shadows. A light (0.5 grey, full within 80 units) 60 units to the side of and 30
+	// above the ground's point under probe x -0.9; between them (off the camera's line to the probe) an opaque quad. Without
+	// shadows the ground there gets the light (64 x (1 + 0.5 x wrapped N.L ~0.54) ~ 81); with shadows on the quad blocks it (64);
+	// with shadows on and no quad it is lit as without
+	if (ok)
+	{
+		RemasterFxFrame lit = frame;
+		lit.lightCount = 1;
+		lit.lights[0].position[0] = -989.0f;
+		lit.lights[0].position[1] = 60.0f;
+		lit.lights[0].position[2] = -68.9f;
+		lit.lights[0].innerRange = 80.0f;
+		lit.lights[0].outerRange = 120.0f;
+		lit.lights[0].color[0] = lit.lights[0].color[1] = lit.lights[0].color[2] = 0.5f;
+		RemasterFxSettings scene = offSettings;
+		scene.sceneLights = 1;
+		scene.sceneStrength = 1.0f;
+		RemasterFxSettings shadows = scene;
+		shadows.sceneShadows = 1;
+		SoftSceneOptions noShadow = flatSoft, shadowed = flatSoft, open = flatSoft;
+		noShadow.color = shadowed.color = open.color = 0x00000000;
+		noShadow.fxScene = shadowed.fxScene = open.fxScene = &lit;
+		noShadow.occluder = shadowed.occluder = true;
+		int rn[4] = {}, rs[4] = {}, ro[4] = {};
+		ok = ext->SetFxSettings(&scene) && DrawSoftScene(m_dev, ext, noShadow, probes, 4, rn, nullptr, error) && ext->SetFxSettings(&shadows)
+			&& DrawSoftScene(m_dev, ext, shadowed, probes, 4, rs, nullptr, error) && DrawSoftScene(m_dev, ext, open, probes, 4, ro, nullptr, error);
+		const bool pass = ok && noShadow.fxSceneArmed && shadowed.fxSceneArmed && open.fxSceneArmed && rn[0] >= 74 && rs[0] <= 68 && abs(ro[0] - rn[0]) <= 2;
+		snprintf(buf, sizeof(buf), "%s (probe -0.9: no shadows %d expected ~81, shadowed %d expected 64, shadows on with nothing in the way %d)",
+			pass ? "pass" : "FAIL", rn[0], rs[0], ro[0]);
+		if (pass)
+			m_report.Line("ext.fx.shadow", buf);
+		else
+			m_report.Fail("ext.fx.shadow", buf);
 	}
 	ext->SetFxSettings(&offSettings);
 	ext->SetSoftParticleSettings(&softOff);

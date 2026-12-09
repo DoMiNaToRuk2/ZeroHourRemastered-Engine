@@ -770,7 +770,8 @@ struct RemasterTaaObject
 /// world drawn by OPAQUE's end (terrain, units, buildings, trees) per pixel with its point lights: each pixel's position and normal
 /// from the scene's depth, the pixel multiplied by 1 + sceneStrength x the light it gets (so the light takes the colour of what it
 /// falls on). Water, translucent meshes and particles drawn after OPAQUE are not lit by it. At most maxLights lights (the first
-/// ones of the frame) are used.
+/// ones of the frame) are used. With sceneShadows 1 each light is blocked where the scene's depth shows something between the pixel
+/// and the light within a short distance of the pixel (screen-space shadows; nothing off the screen casts).
 struct RemasterFxSettings
 {
 	UINT size;	///< sizeof(RemasterFxSettings), set by the caller
@@ -783,7 +784,9 @@ struct RemasterFxSettings
 	UINT sceneLights;	///< 0 = off, 1 = the frame's point lights light the opaque world per pixel at OPAQUE's end
 	float sceneStrength;	///< 0..4: their strength (1 = the light's colour added once over the pixel's own)
 	UINT maxLights;	///< 0 = REMASTER_FX_MAX_LIGHTS; else 1..REMASTER_FX_MAX_LIGHTS: the most lights used by the scene lights
-	UINT reserved[2];	///< zero
+	UINT sceneShadows;	///< 0 = off, 1 = the scene lights are blocked by what stands between a pixel and the light (screen-space shadows:
+				///< a short march through the scene's depth towards each light, so a tank next to a fire throws a shadow away from it)
+	UINT reserved[1];	///< zero
 };
 
 /// fx track (version 22): one point light of a frame (a fire or an explosion: the game's dynamic lights).

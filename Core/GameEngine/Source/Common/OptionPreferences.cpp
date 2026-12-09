@@ -1433,6 +1433,13 @@ Real OptionPreferences::getRemasterSceneLightsStrength()
 	return remasterRealKey(*this, "RemasterSceneLightsStrength", 1.0f, 0.0f, 4.0f);
 }
 
+// 0 Hour Remastered (fx track): RemasterSceneLightsShadows = Off (default) / On: with the scene lights on, units and buildings block
+// that light, so they throw short shadows away from a fire or an explosion. Anything else is Off.
+Int OptionPreferences::getRemasterSceneLightsShadows()
+{
+	return remasterOnOffKey(*this, "RemasterSceneLightsShadows");
+}
+
 // 0 Hour Remastered (F6): RemasterSoftParticlesStreaks = Off / On (default): missile and jet trails soften too. Only Off turns it off.
 Int OptionPreferences::getRemasterSoftParticlesStreaks()
 {

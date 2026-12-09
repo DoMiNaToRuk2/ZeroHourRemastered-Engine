@@ -1844,6 +1844,17 @@ static void W3DRemaster_ApplyFx()
 		else
 			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterSceneLightsMax '%s' is out of range (1..16); ignored", TheGlobalData->m_remasterSceneLightsMax.str());
 	}
+	UINT sceneShadows = TheGlobalData->m_remasterSceneLightsShadows == 1 ? 1u : 0u;
+	const AsciiString& shadowsName = TheGlobalData->m_remasterSceneLightsShadowsSwitch;
+	if (!shadowsName.isEmpty())
+	{
+		if (shadowsName.compareNoCase("on") == 0 || shadowsName.compareNoCase("yes") == 0)
+			sceneShadows = 1;
+		else if (shadowsName.compareNoCase("off") == 0 || shadowsName.compareNoCase("no") == 0)
+			sceneShadows = 0;
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterSceneLightsShadows '%s' (known: on, off); ignored", shadowsName.str());
+	}
 	Real strength = TheGlobalData->m_remasterLitParticlesStrengthKey;
 	if (!(strength >= 0.0f && strength <= 1.0f))
 		strength = 0.6f;
@@ -1865,6 +1876,7 @@ static void W3DRemaster_ApplyFx()
 	settings.sceneLights = scene;
 	settings.sceneStrength = (float)sceneStrength;
 	settings.maxLights = sceneMax;
+	settings.sceneShadows = scene ? sceneShadows : 0u;
 	settings.litStrength = (float)strength;
 	settings.density = (float)density;
 	settings.fireLight = (float)fire;
@@ -1883,7 +1895,8 @@ static void W3DRemaster_ApplyFx()
 			"and trails stay as the soft particles draw them); the shell map behind the menus stays classic", source, (double)strength, (double)density, (double)fire);
 	if (scene)
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: scene lights (%s): explosions and fires light the ground, units and buildings per pixel, strength %g, "
-			"at most %u lights; the shell map behind the menus stays classic", sceneSource, (double)sceneStrength, sceneMax ? sceneMax : (UINT)REMASTER_FX_MAX_LIGHTS);
+			"at most %u lights, shadows %s; the shell map behind the menus stays classic", sceneSource, (double)sceneStrength, sceneMax ? sceneMax : (UINT)REMASTER_FX_MAX_LIGHTS,
+			sceneShadows ? "on" : "off");
 }
 
 static void W3DRemaster_ApplySoftParticles()

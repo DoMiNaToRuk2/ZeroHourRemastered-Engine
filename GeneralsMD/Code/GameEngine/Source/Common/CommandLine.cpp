@@ -2325,6 +2325,13 @@ Int parseRemasterSceneLightsStrength(char *args[], int num)
 	return 2;
 }
 
+Int parseRemasterSceneLightsShadows(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterSceneLightsShadowsSwitch = args[1];
+	return 2;
+}
+
 Int parseRemasterSceneLightsMax(char *args[], int num)
 {
 	if (num > 1)
@@ -2799,6 +2806,7 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterSceneLights", parseRemasterSceneLights },
 	{ "-remasterSceneLightsStrength", parseRemasterSceneLightsStrength },
 	{ "-remasterSceneLightsMax", parseRemasterSceneLightsMax },
+	{ "-remasterSceneLightsShadows", parseRemasterSceneLightsShadows },
 	{ "-remasterRenderClock", parseRemasterRenderClock },
 	{ "-remasterPausePan", parseRemasterPausePan },
 	{ "-showLowFPS", parseRemasterShowLowFPS },
