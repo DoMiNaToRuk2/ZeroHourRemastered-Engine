@@ -6180,6 +6180,92 @@ void SelfTest::TestWaterDraws(IRemasterD3D11Ext* ext, const RemasterWaterSetting
 		else
 			m_report.Fail("ext.water.foam", buf);
 	}
+	// G60: ext.water.scaled: inside the scaled world (render scale 1.5 and 2) the water is armed and shaded (not classic), the
+	// depth-only scene's colours at the middle row's probes match scale 1's (the downsampled picture, within 3 levels), and the
+	// tilted scene's screen reflection of the green wall lands on the same mirror pixel (no offset: green >= 128 there, the sky beside it)
+	if (ok)
+	{
+		const RemasterWorldSettings worldOff = { sizeof(RemasterWorldSettings), REMASTER_WORLD_TARGET_BACKBUFFER, REMASTER_TONEMAP_NEUTRAL, 1.0f,
+			REMASTER_WORLD_RESOLVE_AUTO };
+		RemasterWaterSettings depthOnly = on;
+		depthOnly.parts = REMASTER_WATER_PART_DEPTH;
+		RemasterWaterSettings reflectOnly = on;
+		reflectOnly.parts = REMASTER_WATER_PART_REFLECTION;
+		reflectOnly.reflection = REMASTER_WATER_REFLECTION_SCREEN;
+		reflectOnly.waves = 0.0f;
+		const float scaledProbes[5] = { -0.9f, -0.6f, -0.3f, -0.1f, 0.3f };
+		std::vector<DWORD> ref;
+		WaterSceneOptions o1;
+		o1.water = 0x402060A0;
+		ext->SetWorldSettings(&worldOff);
+		ok = ext->SetWaterSettings(&depthOnly) && DrawWaterScene(m_dev, ext, ps, frame, o1, ref, w, h, error);
+		bool pass = ok && o1.armed;
+		std::string detail;
+		const float scales[2] = { 1.5f, 2.0f };
+		for (int k = 0; ok && k < 2; ++k)
+		{
+			RemasterWorldSettings ws = worldOff;
+			ws.renderScale = scales[k];
+			ws.lodBias = -(float)(log((double)scales[k]) / log(2.0));
+			std::vector<DWORD> img, refl;
+			WaterSceneOptions od, ow;
+			od.water = 0x402060A0;
+			ow.rh = ow.tilt = ow.wall = true;
+			UINT sw = 0, sh = 0;
+			const UINT shadedBefore = ext->WaterDrawsShaded();
+			bool drawn = ext->SetWorldSettings(&ws) && ext->SetWaterSettings(&depthOnly) && DrawWaterScene(m_dev, ext, ps, frame, od, img, sw, sh, error);
+			const UINT shaded = ext->WaterDrawsShaded() - shadedBefore;
+			BOOL viewOk = FALSE;
+			if (drawn)
+			{
+				drawn = ext->SetWaterSettings(&reflectOnly);
+				viewOk = drawn ? ext->SetDebugView(REMASTER_DEBUG_VIEW_WATER_REFLECT) : FALSE;
+				drawn = drawn && DrawWaterScene(m_dev, ext, ps, frame, ow, refl, sw, sh, error);
+				ext->SetDebugView(REMASTER_DEBUG_VIEW_OFF);
+			}
+			ext->SetWorldSettings(&worldOff);
+			bool okScale = drawn && viewOk && od.armed && ow.armed && shaded == 1 && sw == w && sh == h;
+			int worst = 0;
+			char part[512];
+			snprintf(part, sizeof(part), "%sscale %.1f: armed %d %d, shaded draws %u (1)", k ? "; " : "", scales[k], (int)od.armed, (int)ow.armed, shaded);
+			detail += part;
+			if (okScale)
+			{
+				for (int i = 0; i < 5; ++i)
+				{
+					const UINT px = (UINT)((scaledProbes[i] + 1.0f) * 0.5f * w), py = h / 2;
+					const DWORD a = ref[(size_t)py * w + px], b = img[(size_t)py * w + px];
+					for (int c = 0; c < 3; ++c)
+						{ const int diff = abs(Channel(a, c) - Channel(b, c)); worst = diff > worst ? diff : worst; }
+				}
+				double mx, my, bx, by;
+				WaterTiltPixel(0.0, 300.0, -100.0, w, h, mx, my);
+				WaterTiltPixel(600.0, 300.0, -100.0, w, h, bx, by);
+				const bool onScreen = mx >= 0.0 && my >= 0.0 && bx >= 0.0 && by >= 0.0 && mx < (double)w && my < (double)h && bx < (double)w && by < (double)h;
+				DWORD mirror = 0, beside = 0;
+				if (onScreen)
+				{
+					mirror = refl[(size_t)my * w + (size_t)mx];
+					beside = refl[(size_t)by * w + (size_t)bx];
+				}
+				okScale = onScreen && worst <= 3 && Channel(mirror, 1) >= 128 && Channel(mirror, 0) <= 40 && Channel(beside, 1) <= 8;
+				snprintf(part, sizeof(part), ", depth colours vs scale 1 worst %d (<= 3), mirror pixel %d %d %d (green >= 128), beside green %d (<= 8)", worst,
+					Channel(mirror, 0), Channel(mirror, 1), Channel(mirror, 2), Channel(beside, 1));
+				detail += part;
+			}
+			else if (!drawn)
+				detail += " (not drawn)";
+			pass = pass && okScale;
+			ok = ok && drawn;
+		}
+		ext->SetDebugView(REMASTER_DEBUG_VIEW_OFF);
+		ext->SetWorldSettings(&worldOff);
+		snprintf(buf, sizeof(buf), "%s (%s)", pass ? "pass" : "FAIL", detail.c_str());
+		if (pass)
+			m_report.Line("ext.water.scaled", buf);
+		else
+			m_report.Fail("ext.water.scaled", buf);
+	}
 	ext->SetWaterSettings(&offSettings);
 	m_dev->DeletePixelShader(ps);
 	if (!ok)

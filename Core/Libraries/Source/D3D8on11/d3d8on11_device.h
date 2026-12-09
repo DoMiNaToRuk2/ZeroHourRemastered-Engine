@@ -1396,7 +1396,7 @@ private:
 	float m_waterProj[4] = {};	///< _33, _34, _43, _44 at the preparation
 	unsigned long long m_waterFrames = 0, m_waterFramesRefused = 0, m_waterDraws = 0, m_waterPreps = 0, m_waterTerrainCopies = 0;	///< summary
 	unsigned long long m_waterRefused[8] = {};	///< marked draws refused, by reason (WaterRefusal)
-	bool WaterEnsureObjects();
+	bool WaterEnsureObjects(UINT width, UINT height);	///< G60: the view-depth texture has the bound depth's size (the scaled world's with a render scale)
 	bool WaterPrepare();	///< the depth and colour copies at the first marked draw of an armed WATER pass
 	UINT WaterDrawKind(const LegacyShader* legacyPS);	///< PrepareDraw: 1 / 2 if this draw gets the water shader, else 0
 	void WaterBind(UINT kind);	///< PrepareDraw: b8, t21..t23, s8 and the blend state for a water draw

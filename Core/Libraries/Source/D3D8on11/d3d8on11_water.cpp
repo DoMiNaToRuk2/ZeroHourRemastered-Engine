@@ -30,6 +30,12 @@
 //
 // With the settings off (the default) SetWaterFrame refuses every frame, so MarkPass and PrepareDraw each test one flag and the
 // picture is the classic one by construction.
+//
+// G60 (render scale): with a render scale above 1 the world is drawn into the scaled world (W4: m_worldColor and its own depth
+// buffer m_worldDepth, renderScale x the back buffer). The water then works there as the shadows and soft particles do (rscale):
+// BoundSceneDepth() is the scaled world's depth, the terrain copy, the view-depth texture and the colour copy have the scaled
+// size, and the pixel constants (viewport, pixels per unit, copy size) are the scaled pixels', as PrepareDraw scales the D3D11
+// viewport. At render scale 1 every size and constant is the one before (the same path).
 
 #include "d3d8on11_device.h"
 #include "d3d8on11_trace.h"
@@ -187,10 +193,12 @@ BOOL NativeDevice8::SetWaterFrame(const RemasterWaterFrame* frame)
 		++m_waterFramesRefused;
 		return FALSE;
 	}
-	if (m_targetScaled)
+	if (m_targetScaled && !m_worldDepthSRV)
 	{
+		// G60: the scaled world is supported when shaders can read its depth buffer (rscale's view; not made on devices that
+		// cannot read a multisampled depth buffer)
 		++m_waterFramesRefused;
-		LogOnce("water.frame.scaled", "water: the render scale (scaled world) is not supported yet; classic water while it is on");
+		LogOnce("water.frame.scaled", "water: the scaled world's depth buffer cannot be read on this device; classic water while the render scale is on");
 		return FALSE;
 	}
 	m_waterFrame = f;
@@ -264,15 +272,31 @@ void NativeDevice8::WaterAtMarker(RemasterPass pass, BOOL begin)
 	{
 		// The depth buffer holds the terrain alone: kept for the visibility clamp (objects under the water).
 		m_waterTerrainValid = false;
-		if (m_lost || !m_context || m_nativeDrawActive || !m_sceneDepth || m_targetDepthResource != (ID3D11Resource*)m_sceneDepth || m_targetScaled)
+		ID3D11Texture2D* depth = BoundSceneDepth();	// G60: the automatic depth buffer, or the scaled world's own
+		if (m_lost || !m_context || m_nativeDrawActive || !depth)
 		{
 			m_waterArmed = false;
 			return;
 		}
+		D3D11_TEXTURE2D_DESC dd = {};
+		depth->GetDesc(&dd);
+		if (m_waterTerrainDepth)
+		{
+			// G60: made again when the bound depth's size changes (the render scale switched on or off)
+			D3D11_TEXTURE2D_DESC cd = {};
+			m_waterTerrainDepth->GetDesc(&cd);
+			if (cd.Width != dd.Width || cd.Height != dd.Height || cd.SampleDesc.Count != dd.SampleDesc.Count || cd.SampleDesc.Quality != dd.SampleDesc.Quality
+				|| cd.Format != dd.Format)
+			{
+				ID3D11ShaderResourceView* none[3] = { nullptr, nullptr, nullptr };
+				m_context->PSSetShaderResources(WATER_DEPTH_SLOT, 3, none);
+				SafeRelease(m_waterTerrainSRV);
+				SafeRelease(m_waterTerrainDepth);
+			}
+		}
 		if (!m_waterTerrainDepth)
 		{
-			D3D11_TEXTURE2D_DESC td = {};
-			m_sceneDepth->GetDesc(&td);
+			D3D11_TEXTURE2D_DESC td = dd;
 			td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
 			td.Usage = D3D11_USAGE_DEFAULT;
 			td.CPUAccessFlags = 0;
@@ -304,7 +328,7 @@ void NativeDevice8::WaterAtMarker(RemasterPass pass, BOOL begin)
 		}
 		ID3D11ShaderResourceView* none[3] = { nullptr, nullptr, nullptr };
 		m_context->PSSetShaderResources(WATER_DEPTH_SLOT, 3, none);
-		m_context->CopyResource(m_waterTerrainDepth, m_sceneDepth);
+		m_context->CopyResource(m_waterTerrainDepth, depth);
 		m_waterTerrainValid = true;
 		++m_waterTerrainCopies;
 		return;
@@ -332,7 +356,7 @@ UINT NativeDevice8::WaterDrawKind(const LegacyShader* legacyPS)
 		reason = WATER_REFUSE_PASS;
 	else if (!legacyPS || !legacyPS->entry || legacyPS->entry->hash != (kind == REMASTER_WATER_DRAW_RIVER ? WATER_PS_RIVER : WATER_PS_TRAPEZOID))
 		reason = WATER_REFUSE_SHADER;
-	else if (!m_sceneDepth || m_targetDepthResource != (ID3D11Resource*)m_sceneDepth || m_targetScaled || !m_targetDSV || !m_targetRTV)
+	else if (!BoundSceneDepth() || !m_targetDSV || !m_targetRTV)	// G60: the automatic depth buffer, or the scaled world's own
 		reason = WATER_REFUSE_TARGET;
 	else if (!m_waterTerrainValid)
 		reason = WATER_REFUSE_TERRAIN;
@@ -347,10 +371,22 @@ UINT NativeDevice8::WaterDrawKind(const LegacyShader* legacyPS)
 	return kind;
 }
 
-bool NativeDevice8::WaterEnsureObjects()
+bool NativeDevice8::WaterEnsureObjects(UINT width, UINT height)
 {
 	if (m_waterFailed)
 		return false;
+	if (m_waterDepth)
+	{
+		// G60: the view-depth texture has the bound depth's size; made again when that changes (the render scale)
+		D3D11_TEXTURE2D_DESC cd = {};
+		m_waterDepth->GetDesc(&cd);
+		if (cd.Width != width || cd.Height != height)
+		{
+			SafeRelease(m_waterDepthSRV);
+			SafeRelease(m_waterDepthRTV);
+			SafeRelease(m_waterDepth);
+		}
+	}
 	const char* what = nullptr;
 	HRESULT hr = S_OK;
 	if (!m_waterVS)
@@ -434,8 +470,8 @@ bool NativeDevice8::WaterEnsureObjects()
 	if (SUCCEEDED(hr) && !m_waterDepth)
 	{
 		D3D11_TEXTURE2D_DESC td = {};
-		td.Width = m_pp.BackBufferWidth;
-		td.Height = m_pp.BackBufferHeight;
+		td.Width = width;
+		td.Height = height;
 		td.MipLevels = 1;
 		td.ArraySize = 1;
 		td.Format = DXGI_FORMAT_R32G32_FLOAT;
@@ -463,7 +499,21 @@ bool NativeDevice8::WaterEnsureObjects()
 
 bool NativeDevice8::WaterPrepare()
 {
-	if (!WaterEnsureObjects())
+	// G60: the copies have the bound depth's size: the back buffer's, or the scaled world's with a render scale
+	const UINT width = m_targetScaled ? m_worldScaledWidth : m_pp.BackBufferWidth;
+	const UINT height = m_targetScaled ? m_worldScaledHeight : m_pp.BackBufferHeight;
+	if (m_waterTerrainDepth)
+	{
+		D3D11_TEXTURE2D_DESC cd = {};
+		m_waterTerrainDepth->GetDesc(&cd);
+		if (cd.Width != width || cd.Height != height)
+		{
+			LogOnce("water.size", "water: the terrain depth copy (%ux%u) is not the target's size (%ux%u) at the first water draw (present %llu); classic water in that pass",
+				cd.Width, cd.Height, width, height, m_presents);
+			return false;
+		}
+	}
+	if (!WaterEnsureObjects(width, height))
 		return false;
 	MsaaRunClose();
 	const D3DMATRIX& p = Transform(D3DTS_PROJECTION);
@@ -571,9 +621,9 @@ bool NativeDevice8::WaterPrepare()
 	c.viewport[2] = (float)m_sampleCount;
 	m_context->UpdateSubresource(m_waterResolveConstants, 0, nullptr, &c, 0, 0);
 	m_context->OMSetRenderTargets(1, &m_waterDepthRTV, nullptr);
-	const D3D11_VIEWPORT vp = { 0.0f, 0.0f, (float)m_pp.BackBufferWidth, (float)m_pp.BackBufferHeight, 0.0f, 1.0f };
+	const D3D11_VIEWPORT vp = { 0.0f, 0.0f, (float)width, (float)height, 0.0f, 1.0f };
 	const bool ms = m_sampleCount > 1;
-	ID3D11ShaderResourceView* depths[2] = { m_waterSceneSRV, m_waterTerrainSRV };
+	ID3D11ShaderResourceView* depths[2] = { m_targetScaled ? m_worldDepthSRV : m_waterSceneSRV, m_waterTerrainSRV };	// G60: the scaled world's own depth
 	const UINT slot = ms ? 0 : 2;
 	m_context->IASetInputLayout(nullptr);
 	m_context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
@@ -617,14 +667,23 @@ void NativeDevice8::WaterBind(UINT kind)
 	c[1] = p._22 / wScale;
 	c[2] = zSign * p._31 / wScale;
 	c[3] = zSign * p._32 / wScale;
-	const float vw = m_viewport.Width ? (float)m_viewport.Width : 1.0f, vh = m_viewport.Height ? (float)m_viewport.Height : 1.0f;
+	float vw = m_viewport.Width ? (float)m_viewport.Width : 1.0f, vh = m_viewport.Height ? (float)m_viewport.Height : 1.0f;
 	c[4] = (float)m_viewport.X;
 	c[5] = (float)m_viewport.Y;
+	if (m_targetScaled)
+	{
+		// G60: the shader's pixels (SV_Position, the copies) are the scaled world's; the D3D11 viewport as PrepareDraw scales it
+		const double sx = (double)m_worldScaledWidth / m_pp.BackBufferWidth, sy = (double)m_worldScaledHeight / m_pp.BackBufferHeight;
+		c[4] = (float)(m_viewport.X * sx);
+		c[5] = (float)(m_viewport.Y * sy);
+		vw = m_viewport.Width ? (float)(m_viewport.Width * sx) : 1.0f;
+		vh = m_viewport.Height ? (float)(m_viewport.Height * sy) : 1.0f;
+	}
 	c[6] = 1.0f / vw;
 	c[7] = 1.0f / vh;
 	c[8] = c[1] * vh * 0.5f;
-	c[9] = (float)m_pp.BackBufferWidth;
-	c[10] = (float)m_pp.BackBufferHeight;
+	c[9] = (float)(m_targetScaled ? m_worldScaledWidth : m_pp.BackBufferWidth);
+	c[10] = (float)(m_targetScaled ? m_worldScaledHeight : m_pp.BackBufferHeight);
 	const bool hdr = m_waterColorFormat == DXGI_FORMAT_R16G16B16A16_FLOAT || m_waterColorFormat == DXGI_FORMAT_R32G32B32A32_FLOAT
 		|| m_waterColorFormat == DXGI_FORMAT_R11G11B10_FLOAT;
 	c[11] = hdr ? 4.0f : 1.0f;

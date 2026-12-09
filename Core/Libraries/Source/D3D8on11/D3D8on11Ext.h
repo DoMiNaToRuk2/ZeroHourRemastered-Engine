@@ -907,7 +907,7 @@ public:
 	/// Called at the TERRAIN pass's begin inside WORLD of a scene whose water may be seen. TRUE (armed): the scene's terrain-only
 	/// depth is kept at TERRAIN's end, and inside WATER the draws marked with SetWaterDraw are shaded by the new water shader
 	/// instead of the classic one (same geometry, depth test, textures and shroud). FALSE (off, a null frame, a value out of
-	/// range, not inside TERRAIN within WORLD, the device not ready, the scaled world): the classic water. WATER's or WORLD's end
+	/// range, not inside TERRAIN within WORLD, the device not ready, a scaled world whose depth cannot be read): the classic water. WATER's or WORLD's end
 	/// disarms it.
 	virtual BOOL STDMETHODCALLTYPE SetWaterFrame(const RemasterWaterFrame* frame) = 0;
 	/// The kind (RemasterWaterDrawKind) of the following draws until the next call, the water's clock (the classic animation
