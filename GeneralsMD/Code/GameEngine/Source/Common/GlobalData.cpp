@@ -1050,6 +1050,13 @@ GlobalData::GlobalData()
 	m_remasterBloomScatter.clear();
 	m_remasterFilmExposureKey = -1000.0f;
 	m_remasterFilmToeKey = -1000.0f;
+	m_remasterGrade.clear();
+	m_remasterGradeKey = 0.0f;
+	m_remasterEveningSun.clear();
+	m_remasterEveningSunKey = 0.0f;
+	m_remasterCloudShadows.clear();
+	m_remasterCloudShadowsKey = 0.0f;
+	m_remasterCloudTime.clear();
 	m_remasterBloomScatterKey = 1.0f;
 	m_remasterShadows = 0;	// W5/F5 chunk 2
 	m_remasterShadowsSwitch.clear();
@@ -1511,6 +1518,9 @@ void GlobalData::parseGameDataDefinition( INI* ini )
 	TheWritableGlobalData->m_remasterBloomThreshold = optionPref.getRemasterBloomThreshold();
 	TheWritableGlobalData->m_remasterFilmExposureKey = optionPref.getRemasterFilmExposure();
 	TheWritableGlobalData->m_remasterFilmToeKey = optionPref.getRemasterFilmToe();
+	TheWritableGlobalData->m_remasterGradeKey = optionPref.getRemasterGrade();
+	TheWritableGlobalData->m_remasterEveningSunKey = optionPref.getRemasterEveningSun();
+	TheWritableGlobalData->m_remasterCloudShadowsKey = optionPref.getRemasterCloudShadows();
 	TheWritableGlobalData->m_remasterBloomScatterKey = optionPref.getRemasterBloomScatter();
 	TheWritableGlobalData->m_remasterShadows = optionPref.getRemasterShadows();	// W5/F5 chunk 2
 	TheWritableGlobalData->m_remasterShadowQuality = optionPref.getRemasterShadowQuality();

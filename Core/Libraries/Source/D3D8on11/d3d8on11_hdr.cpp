@@ -125,7 +125,7 @@ BOOL NativeDevice8::SetHdrSettings(const RemasterHdrSettings* settings)
 		LogOnce("hdr.settings.size", "SetHdrSettings: a wrong size was refused; the settings are unchanged");
 		return FALSE;
 	}
-	const bool reservedZero = !settings->reserved[0];	// F3 chunk 4: one reserved field left
+	const bool gradeOk = settings->grade >= 0.0f && settings->grade <= 1.0f;	// version 21 (look track): the last reserved field
 	// F3 chunk 3 (version 10): bloom 0 or 1; its fields are checked only when it is 1
 	const bool bloomOk = settings->bloom == 0 || (settings->bloom == 1 && settings->bloomStrength >= 0.0f && settings->bloomStrength <= 2.0f
 		&& settings->bloomThreshold >= 0.1f && settings->bloomThreshold <= 16.0f && settings->bloomKnee >= 0.0f && settings->bloomKnee <= 1.0f
@@ -134,7 +134,7 @@ BOOL NativeDevice8::SetHdrSettings(const RemasterHdrSettings* settings)
 	const bool tuningOk = settings->filmExposure >= -2.0f && settings->filmExposure <= 2.0f && settings->filmToe >= 0.0f && settings->filmToe <= 1.0f
 		&& (settings->bloomScatter == 0.0f || (settings->bloomScatter >= 0.5f && settings->bloomScatter <= 2.0f));
 	if (!(settings->tonemapStrength >= 0.0f && settings->tonemapStrength <= 1.0f) || !(settings->knee >= 0.5f && settings->knee <= 0.99f)
-		|| !(settings->whitePoint > 1.0f && settings->whitePoint <= 64.0f) || !bloomOk || !tuningOk || !reservedZero)
+		|| !(settings->whitePoint > 1.0f && settings->whitePoint <= 64.0f) || !bloomOk || !tuningOk || !gradeOk)
 	{
 		++m_hdrSettingsRefused;
 		LogOnce("hdr.settings.invalid", "SetHdrSettings: strength %g, knee %g, white point %g, bloom %u (strength %g, threshold %g, knee %g, %u levels) refused "
@@ -144,6 +144,8 @@ BOOL NativeDevice8::SetHdrSettings(const RemasterHdrSettings* settings)
 		if (!tuningOk)
 			LogOnce("hdr.settings.tuning", "SetHdrSettings: film exposure %g, film toe %g, bloom scatter %g refused (out of range: exposure -2..2 stops, "
 				"toe 0..1, scatter 0 or 0.5..2); the settings are unchanged", settings->filmExposure, settings->filmToe, settings->bloomScatter);
+		if (!gradeOk)
+			LogOnce("hdr.settings.grade", "SetHdrSettings: colour grade %g refused (out of range: 0..1); the settings are unchanged", settings->grade);
 		return FALSE;
 	}
 	if (settings->tonemapStrength != m_hdrSettings.tonemapStrength || settings->knee != m_hdrSettings.knee || settings->whitePoint != m_hdrSettings.whitePoint)
@@ -160,6 +162,8 @@ BOOL NativeDevice8::SetHdrSettings(const RemasterHdrSettings* settings)
 	if (settings->filmExposure != m_hdrSettings.filmExposure || settings->filmToe != m_hdrSettings.filmToe || settings->bloomScatter != m_hdrSettings.bloomScatter)
 		Log("D3D8on11: HDR settings: film exposure %+g stops, film toe %g, bloom scatter %g (from the next write-back)", settings->filmExposure,
 			settings->filmToe, settings->bloomScatter > 0.0f ? settings->bloomScatter : 1.0f);
+	if (settings->grade != m_hdrSettings.grade)
+		Log("D3D8on11: HDR settings: colour grade %g (from the next write-back)", settings->grade);
 	m_hdrSettings = *settings;
 	// F3 chunk 4: the filmic fit's constants (both 0 = the shader keeps version 10's fit and exposure)
 	m_filmToeLinear = m_hdrSettings.filmToe > 0.0f ? 0.03f + m_hdrSettings.filmToe * (0.14f - 0.03f) : 0.0f;
@@ -312,7 +316,7 @@ void NativeDevice8::HdrWriteBack()
 			const float view = sourceView ? 2.0f : m_debugView == REMASTER_DEBUG_VIEW_BLOOM ? 1.0f : 0.0f;
 			const float c[16] = { m_worldSettings.exposure, VariantOf(m_worldSettings.tonemap), m_hdrSettings.tonemapStrength, m_hdrSettings.knee,
 				m_hdrSettings.whitePoint, filmExposure, sourceView ? 1.0f : m_hdrSettings.bloomStrength / BloomWeightSum(), view,
-				0.5f / (float)m_bloomWidth[0], 0.5f / (float)m_bloomHeight[0], 0.0f, 0.0f, m_filmToeLinear, 0.0f, 0.0f, 0.0f };
+				0.5f / (float)m_bloomWidth[0], 0.5f / (float)m_bloomHeight[0], 0.0f, 0.0f, m_filmToeLinear, range ? 0.0f : m_hdrSettings.grade, 0.0f, 0.0f };
 			HdrPass(ms ? m_bloomTonemapMSPS : m_bloomTonemapPS, src, ms ? 1 : 0, m_sceneRTV, vp, c, bloom, nullptr, true);
 			++m_bloomBuilds;
 			if (view > 0.0f)
@@ -321,7 +325,7 @@ void NativeDevice8::HdrWriteBack()
 		else
 		{
 			const float c[16] = { m_worldSettings.exposure, range ? 5.0f : VariantOf(m_worldSettings.tonemap), m_hdrSettings.tonemapStrength, m_hdrSettings.knee,
-				m_hdrSettings.whitePoint, filmExposure, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f, m_filmToeLinear, 0.0f, 0.0f, 0.0f };
+				m_hdrSettings.whitePoint, filmExposure, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f, m_filmToeLinear, range ? 0.0f : m_hdrSettings.grade, 0.0f, 0.0f };
 			HdrPass(ms ? m_hdrTonemapMSPS : m_hdrTonemapPS, src, ms ? 1 : 0, m_sceneRTV, vp, c);
 		}
 	}
@@ -544,10 +548,10 @@ void NativeDevice8::LogHdrSummary()
 		return;
 	char buf[1024];
 	snprintf(buf, sizeof(buf), "tonemap %u, strength %g, knee %g, white point %g, film exposure %+g stops, film toe %g: %llu HDR worlds written back "
-		"through the curve (%llu at the scene's end, %llu at the World pass's end or a Present, %llu from a scaled world, %llu as the hdr debug view); "
+		"through the curve, colour grade %g (%llu at the scene's end, %llu at the World pass's end or a Present, %llu from a scaled world, %llu as the hdr debug view); "
 		"%llu WorldSceneDone after the world had ended (a second view); %llu settings refused; bloom %u (strength %g, threshold %g, knee %g, %u levels, "
 		"scatter %g): %llu write-backs with the bloom (%llu as its debug views)%s", m_worldSettings.tonemap, m_hdrSettings.tonemapStrength,
-		m_hdrSettings.knee, m_hdrSettings.whitePoint, m_hdrSettings.filmExposure, m_hdrSettings.filmToe, m_hdrWriteBacks, m_hdrAtSceneDone,
+		m_hdrSettings.knee, m_hdrSettings.whitePoint, m_hdrSettings.filmExposure, m_hdrSettings.filmToe, m_hdrSettings.grade, m_hdrWriteBacks, m_hdrAtSceneDone,
 		m_hdrFallbacks, m_hdrScaled, m_hdrRangeViews, m_hdrRepeat, m_hdrSettingsRefused, m_hdrSettings.bloom, m_hdrSettings.bloomStrength,
 		m_hdrSettings.bloomThreshold, m_hdrSettings.bloomKnee, BloomLevels(), BloomScatter(), m_bloomBuilds, m_bloomViews,
 		m_bloomFailed ? ", its objects failed" : "");	// F3 chunk 5: the tuning fields too

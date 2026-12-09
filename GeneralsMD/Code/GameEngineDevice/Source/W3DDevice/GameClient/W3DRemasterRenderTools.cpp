@@ -807,6 +807,22 @@ static void W3DRemaster_ApplyWorldTarget()
 		filmExposure = filmToe = 0.0f;
 		bloomScatter = 1.0f;
 	}
+	// look track (version 21): the stronger colour grade after the curve; RemasterGrade, -remasterGrade overrides it (0 = off)
+	Real grade = TheGlobalData->m_remasterGradeKey;
+	if (!(grade >= 0.0f && grade <= 1.0f))
+		grade = 0.0f;
+	if (!TheGlobalData->m_remasterGrade.isEmpty() && !W3DRemaster_ParseReal(TheGlobalData->m_remasterGrade, 0.0f, 1.0f, false, grade))
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterGrade '%s' is out of range (0..1); 0 (off) is used",
+			TheGlobalData->m_remasterGrade.str());
+		grade = 0.0f;
+	}
+	if (grade > 0.0f && extVersion < 21u)
+	{
+		if (extVersion >= 9u)
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterGrade (-remasterGrade) needs the native renderer's extension (version 21); off");
+		grade = 0.0f;
+	}
 	if (bloom && !(bloomStrength > 0.0f))
 	{
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: bloom (%s) at strength 0: off (its passes are not run)", bloomSource);
@@ -989,6 +1005,8 @@ static void W3DRemaster_ApplyWorldTarget()
 		sharpen = 0.0f;
 	}
 	settings.sharpen = scaleOn ? (float)sharpen : 0.0f;
+	if (grade > 0.0f && tonemap == REMASTER_TONEMAP_NEUTRAL)
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterGrade (-remasterGrade) needs a tone curve (RemasterTonemap, e.g. Film); off");
 	if (tonemap != REMASTER_TONEMAP_NEUTRAL)
 	{
 		RemasterHdrSettings hdr = {};
@@ -998,6 +1016,7 @@ static void W3DRemaster_ApplyWorldTarget()
 		hdr.whitePoint = (float)white;
 		hdr.filmExposure = (float)filmExposure;	// F3 chunk 4 (0 = chunk 3's)
 		hdr.filmToe = (float)filmToe;
+		hdr.grade = (float)grade;	// look track (version 21; 0 = off)
 		if (bloom)
 		{
 			hdr.bloom = 1;	// F3 chunk 3
@@ -1043,6 +1062,9 @@ static void W3DRemaster_ApplyWorldTarget()
 			if (filmExposure != 0.0f || filmToe != 0.0f)
 				NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: the filmic curve's exposure %+g stops, toe %g (%s; the filmic curve only)",
 					(double)filmExposure, (double)filmToe, filmLook ? "the film look, RemasterFilmExposure / RemasterFilmToe" : "RemasterFilmExposure / RemasterFilmToe");
+			if (grade > 0.0f)
+				NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: colour grade %g (RemasterGrade / -remasterGrade): more contrast, darker shadows, "
+					"warmer; the 3D world only", (double)grade);
 			s_f3On = true;
 			s_f3Variant = s_f3Current = tonemap;
 			s_f3Settings = settings;
@@ -1528,6 +1550,38 @@ static void W3DRemaster_ApplyShadows()
 			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterShadowFitOffset '%s' is not dx,dy in range (-64..64); ignored", offsetText.str());
 		}
 	}
+	// look track (version 21): the low evening sun and moving cloud shadows (render only; the shadow map's pass)
+	Real evening = TheGlobalData->m_remasterEveningSunKey, clouds = TheGlobalData->m_remasterCloudShadowsKey, cloudTime = -1.0f;
+	if (!(evening >= 0.0f && evening <= 1.0f))
+		evening = 0.0f;
+	if (!(clouds >= 0.0f && clouds <= 1.0f))
+		clouds = 0.0f;
+	if (!TheGlobalData->m_remasterEveningSun.isEmpty() && !W3DRemaster_ParseReal(TheGlobalData->m_remasterEveningSun, 0.0f, 1.0f, false, evening))
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterEveningSun '%s' is out of range (0..1); 0 (off) is used",
+			TheGlobalData->m_remasterEveningSun.str());
+		evening = 0.0f;
+	}
+	if (!TheGlobalData->m_remasterCloudShadows.isEmpty() && !W3DRemaster_ParseReal(TheGlobalData->m_remasterCloudShadows, 0.0f, 1.0f, false, clouds))
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterCloudShadows '%s' is out of range (0..1); 0 (off) is used",
+			TheGlobalData->m_remasterCloudShadows.str());
+		clouds = 0.0f;
+	}
+	if (!TheGlobalData->m_remasterCloudTime.isEmpty() && !W3DRemaster_ParseReal(TheGlobalData->m_remasterCloudTime, 0.0f, 100000.0f, false, cloudTime))
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterCloudTime '%s' is out of range (0..100000 seconds); the renderer's clock is used",
+			TheGlobalData->m_remasterCloudTime.str());
+		cloudTime = -1.0f;
+	}
+	const UINT shadowExtVersion = s_rendererExt->Version();
+	if ((evening > 0.0f || clouds > 0.0f) && shadowExtVersion < 21u)
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterEveningSun / RemasterCloudShadows need the native renderer's extension (version 21); off");
+		evening = clouds = 0.0f;
+	}
+	if (evening > 0.0f)
+		length = length + (2.0f - length) * evening;	// the evening's low sun: longer shadows, up to the renderer's 2
 	RemasterShadowSettings settings = {};
 	settings.size = sizeof(settings);
 	settings.enabled = 1;
@@ -1565,6 +1619,27 @@ static void W3DRemaster_ApplyShadows()
 		return;
 	}
 	s_shadowsOn = true;
+	if (shadowExtVersion >= 21u)
+	{
+		RemasterLookSettings look = {};
+		look.size = sizeof(look);
+		look.evening = (float)evening;
+		look.cloudStrength = (float)clouds;
+		look.cloudSize = 900.0f;
+		look.cloudSpeed = 25.0f;
+		look.cloudTime = (float)cloudTime;
+		if (!s_rendererExt->SetLookSettings(&look))
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: the look settings (evening sun, cloud shadows) were refused; off");
+		else
+		{
+			if (evening > 0.0f)
+				NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: evening sun %g (RemasterEveningSun / -remasterEveningSun): golden sunlight, cooler shadows, "
+					"shadow length %g; render only, the game's lights are unchanged", (double)evening, (double)length);
+			if (clouds > 0.0f)
+				NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: cloud shadows %g (RemasterCloudShadows / -remasterCloudShadows): size 900, drift 25 units/s%s",
+					(double)clouds, cloudTime >= 0.0f ? " (-remasterCloudTime: a fixed clock, testing aid)" : " (the renderer's clock)");
+		}
+	}
 	s_shadowInfantryDecals = infantryDecals;	// W5/F5 chunk 4
 	s_shadowLength = (float)length;
 	if (infantryDecals)

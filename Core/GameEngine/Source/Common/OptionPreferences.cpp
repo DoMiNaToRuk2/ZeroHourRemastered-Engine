@@ -1108,6 +1108,27 @@ Real OptionPreferences::getRemasterFilmExposure()
 	return remasterRealKey(*this, "RemasterFilmExposure", -1000.0f, -2.0f, 2.0f);
 }
 
+// 0 Hour Remastered (look track): RemasterGrade = 0..1, the stronger colour grade after the curve (more contrast, darker shadows,
+// warmer); absent or not a number = 0, off.
+Real OptionPreferences::getRemasterGrade()
+{
+	return remasterRealKey(*this, "RemasterGrade", 0.0f, 0.0f, 1.0f);
+}
+
+// 0 Hour Remastered (look track): RemasterEveningSun = 0..1, the low evening sun (golden light, cooler shadows, longer shadows; the
+// shadow map's pass only, the game's lights are unchanged); absent or not a number = 0, off.
+Real OptionPreferences::getRemasterEveningSun()
+{
+	return remasterRealKey(*this, "RemasterEveningSun", 0.0f, 0.0f, 1.0f);
+}
+
+// 0 Hour Remastered (look track): RemasterCloudShadows = 0..1, moving cloud shadows over the ground and units (the shadow map's
+// pass, the renderer's clock); absent or not a number = 0, off.
+Real OptionPreferences::getRemasterCloudShadows()
+{
+	return remasterRealKey(*this, "RemasterCloudShadows", 0.0f, 0.0f, 1.0f);
+}
+
 // 0 Hour Remastered (F3 chunk 5): RemasterFilmToe = 0..1, the filmic curve's (Film) toe lift; absent or not a number = -1000, the
 // curve's default (0.75 for Film).
 Real OptionPreferences::getRemasterFilmToe()
