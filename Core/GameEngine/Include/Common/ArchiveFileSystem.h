@@ -148,6 +148,7 @@ public:
 
 	void loadMods();
 	Int loadRemasterHDTextures();	///< 0 Hour Remastered (Phase 6): mount the HD texture archives if RemasterHDTextures is on; returns the number of files mounted
+	Int loadRemasterHDModels();	///< 0 Hour Remastered (shade, plan E): mount the replacement model archives if RemasterHDModels is on; returns the number of models mounted
 
 	ArchivedDirectoryInfo* friend_getArchivedDirectoryInfo(const Char* directory);
 

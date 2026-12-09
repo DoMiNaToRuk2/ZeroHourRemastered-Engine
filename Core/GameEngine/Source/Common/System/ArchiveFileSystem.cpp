@@ -475,6 +475,220 @@ Int ArchiveFileSystem::loadRemasterHDTextures()
 	return total;
 }
 
+// =============================================================================================
+// 0 Hour Remastered (shade track, plan E; docs\plans\MODELS_AND_UPGRADES.md section 5): replacement models, e.g. rounder
+// wheels. GameData\RemasterModels\*.hdbig (or -remasterHDModelsDir) when RemasterHDModels / -remasterHDModels is on. An
+// archive is a whitelist: only the files listed in its 0hr_modelmanifest.txt are mounted, one line each,
+// "<path>|<original path>|<original bytes>|<original CRC-32, 8 hex digits>" (tools\w3d\pack_models.py), and a file is
+// mounted only when ALL of these hold:
+//   - it is a plain art\w3d\<name>.w3d path and replaces that same path;
+//   - the original the game would load now (loose file first, then the archives) has exactly that size and CRC-32, so it
+//     is the file the replacement was made and checked against;
+//   - its logic-visible part is byte-identical to that original: every top-level chunk except the meshes (skeleton,
+//     animations, HLOD sub-object list and bones, aggregates, boxes, ...) byte for byte and in order, and the same meshes
+//     in the same order with the same container.name and attribute flags (hidden / collision). Only the triangles, UVs,
+//     normals and textures of meshes may differ, and the logic never reads those (it reads bones and sub-object names,
+//     ModelConditionInfo::validateStuff). The same rule as tools\w3d\w3d.py's bone checker, checked again here at mount.
+// Anything else is skipped and the original stays.
+// =============================================================================================
+static UnsignedInt remasterCrc32(const unsigned char* p, size_t n)
+{
+	UnsignedInt crc = 0xFFFFFFFFu;
+	for (size_t i = 0; i < n; ++i)
+	{
+		crc ^= p[i];
+		for (int k = 0; k < 8; ++k)
+			crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1u)));
+	}
+	return ~crc;
+}
+
+static Bool remasterReadWholeFile(File* file, std::vector<unsigned char>& out)
+{
+	out.clear();
+	if (file == nullptr)
+		return FALSE;
+	Int size = file->size();
+	if (size > 0)
+		out.resize(size);
+	Int got = size > 0 ? file->read(&out[0], size) : 0;
+	file->close();
+	return size >= 0 && got == size;
+}
+
+// The logic-visible signature of a W3D file (see above); FALSE if the chunk structure is broken.
+static Bool remasterW3DLogicSignature(const std::vector<unsigned char>& d, std::string& sig)
+{
+	sig.clear();
+	size_t o = 0;
+	while (o + 8 <= d.size())
+	{
+		UnsignedInt id, size;
+		memcpy(&id, &d[o], 4);
+		memcpy(&size, &d[o + 4], 4);
+		size &= 0x7FFFFFFFu;
+		if (o + 8 + (size_t)size > d.size())
+			return FALSE;
+		if (id != 0x00000000u)	// not a mesh: byte for byte, header included
+		{
+			sig.append((const char*)&d[o], 8 + (size_t)size);
+		}
+		else
+		{
+			Bool header = FALSE;
+			size_t so = o + 8;
+			const size_t se = o + 8 + size;
+			while (so + 8 <= se)
+			{
+				UnsignedInt sid, ssize;
+				memcpy(&sid, &d[so], 4);
+				memcpy(&ssize, &d[so + 4], 4);
+				ssize &= 0x7FFFFFFFu;
+				if (so + 8 + (size_t)ssize > se)
+					return FALSE;
+				if (sid == 0x0000001Fu && ssize >= 40)	// W3D_CHUNK_MESH_HEADER3: attributes, mesh name, container name
+				{
+					sig.append("MESH", 4);
+					sig.append((const char*)&d[so + 8 + 4], 36);
+					header = TRUE;
+					break;
+				}
+				so += 8 + (size_t)ssize;
+			}
+			if (!header)
+				return FALSE;
+		}
+		o += 8 + (size_t)size;
+	}
+	return o == d.size();
+}
+
+static Bool isRemasterModelPath(const AsciiString& lowerPath)
+{
+	const char* s = lowerPath.str();
+	if (strncmp(s, "art\\w3d\\", 8) != 0)
+		return FALSE;
+	const char* rest = s + 8;
+	const size_t len = strlen(rest);
+	return len > 4 && strcmp(rest + len - 4, ".w3d") == 0 && strpbrk(rest, "\\/") == nullptr && strstr(rest, "..") == nullptr;
+}
+
+Int ArchiveFileSystem::loadRemasterHDModels()
+{
+	const AsciiString& sw = TheGlobalData->m_remasterHDModelsSwitch;
+	Bool on = TheGlobalData->m_remasterHDModels != 0;
+	AsciiString dir = "RemasterModels\\";
+	if (TheGlobalData->m_remasterHDModelsDir.isNotEmpty())
+	{
+		on = TRUE;
+		dir = TheGlobalData->m_remasterHDModelsDir;
+		if (!dir.endsWith("\\") && !dir.endsWith("/"))
+			dir.concat('\\');
+	}
+	if (sw.compareNoCase("on") == 0 || sw.compareNoCase("yes") == 0 || sw.compareNoCase("1") == 0)
+		on = TRUE;
+	else if (sw.compareNoCase("off") == 0 || sw.compareNoCase("no") == 0 || sw.compareNoCase("0") == 0)
+		on = FALSE;
+	if (!on)
+		return 0;
+
+	FilenameList archives;
+	TheLocalFileSystem->getFileListInDirectory(dir, "", "*.hdbig", archives, FALSE);
+	Int total = 0;
+	for (FilenameListIter it = archives.begin(); it != archives.end(); ++it)
+	{
+		if (!it->endsWithNoCase(".hdbig") || m_archiveFileMap.find(*it) != m_archiveFileMap.end())
+			continue;
+		ArchiveFile *archiveFile = openArchiveFile(it->str());
+		if (archiveFile == nullptr)
+			continue;
+
+		std::vector<unsigned char> text;
+		remasterReadWholeFile(archiveFile->openFile("0hr_modelmanifest.txt"), text);
+		text.push_back(0);
+		Int taken = 0, listed = 0, skippedOriginal = 0, skippedLogic = 0, skippedOther = 0;
+		std::vector<AsciiString> mount;
+		const char* p = (const char*)&text[0];
+		while (*p)
+		{
+			const char* eol = strpbrk(p, "\r\n");
+			std::string line(p, eol ? eol - p : strlen(p));
+			p = eol ? eol + 1 : p + line.size();
+			size_t a = line.find('|');
+			size_t b = a == std::string::npos ? std::string::npos : line.find('|', a + 1);
+			size_t c = b == std::string::npos ? std::string::npos : line.find('|', b + 1);
+			if (c == std::string::npos)
+				continue;
+			++listed;
+			AsciiString path(line.substr(0, a).c_str());
+			AsciiString origPath(line.substr(a + 1, b - a - 1).c_str());
+			path.toLower();
+			origPath.toLower();
+			const UnsignedInt origBytes = (UnsignedInt)strtoul(line.c_str() + b + 1, nullptr, 10);
+			const UnsignedInt origCrc = (UnsignedInt)strtoul(line.c_str() + c + 1, nullptr, 16);
+			if (!isRemasterModelPath(path) || path.compare(origPath) != 0)
+			{
+				++skippedOther;
+				continue;
+			}
+			// the original, as the game would load it without this archive (loose file first, then the archive tree)
+			std::vector<unsigned char> orig, repl;
+			File* of = TheLocalFileSystem->doesFileExist(path.str()) ? TheLocalFileSystem->openFile(path.str(), File::READ | File::BINARY) : openFile(path.str());
+			if (!remasterReadWholeFile(of, orig) || orig.size() != origBytes || remasterCrc32(orig.empty() ? nullptr : &orig[0], orig.size()) != origCrc)
+			{
+				++skippedOriginal;
+				continue;
+			}
+			std::string sigOrig, sigRepl;
+			if (!remasterReadWholeFile(archiveFile->openFile(path.str()), repl) || !remasterW3DLogicSignature(orig, sigOrig)
+				|| !remasterW3DLogicSignature(repl, sigRepl) || sigOrig != sigRepl)
+			{
+				++skippedLogic;
+				continue;
+			}
+			mount.push_back(path);
+		}
+
+		// The same walk as loadIntoDirectoryTree with overwrite TRUE: the model goes in front of the same path in retail and
+		// the Community Patch. Done after all the checks above, so every check saw the original.
+		for (size_t i = 0; i < mount.size(); ++i)
+		{
+			ArchivedDirectoryInfo *dirInfo = &m_rootDirectory;
+			AsciiString dpath;
+			AsciiString token;
+			AsciiString tokenizer = mount[i];
+			Bool infoInPath = tokenizer.nextToken(&token, "\\/");
+			while (infoInPath && (!token.find('.') || tokenizer.find('.')))
+			{
+				dpath.concat(token);
+				dpath.concat('\\');
+				ArchivedDirectoryInfoMap::iterator tempiter = dirInfo->m_directories.find(token);
+				if (tempiter == dirInfo->m_directories.end())
+				{
+					dirInfo = &(dirInfo->m_directories[token]);
+					dirInfo->m_path = dpath;
+					dirInfo->m_directoryName = token;
+				}
+				else
+				{
+					dirInfo = &tempiter->second;
+				}
+				infoInPath = tokenizer.nextToken(&token, "\\/");
+			}
+			ArchivedFileLocationMap::iterator fileIt = dirInfo->m_files.find(token);
+			dirInfo->m_files.insert(fileIt, std::make_pair(token, archiveFile));
+			++taken;
+		}
+		m_archiveFileMap[*it] = archiveFile;
+		total += taken;
+#if defined(GENERALS_ONLINE)
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterModels: %s: %d models mounted of %d listed, %d skipped (original changed or missing), %d skipped (bones/names not identical), %d skipped (bad entry)",
+			it->str(), taken, listed, skippedOriginal, skippedLogic, skippedOther);
+#endif
+	}
+	return total;
+}
+
 void ArchiveFileSystem::loadMods()
 {
 #if defined(GENERALS_ONLINE) && defined(GENERALS_ONLINE_COMMUNITY_PATCH_CHANGES)
@@ -502,6 +716,8 @@ void ArchiveFileSystem::loadMods()
 	// 0 Hour Remastered (Phase 6): HD textures in front of retail and the Community Patch; -mod archives below still go in
 	// front of them.
 	TheWritableGlobalData->m_remasterHDTexturesFiles = loadRemasterHDTextures();
+	// shade (plan E): replacement models (rounder wheels), whitelisted and checked against their originals
+	TheWritableGlobalData->m_remasterHDModelsFiles = loadRemasterHDModels();
 
 	if (TheGlobalData->m_modBIG.isNotEmpty())
 	{

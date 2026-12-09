@@ -2410,6 +2410,26 @@ Int parseRemasterSceneLightsMax(char *args[], int num)
 	return 2;
 }
 
+// shade (plan E): -remasterHDModels <on|off> overrides RemasterHDModels; -remasterHDModelsDir <folder> (testing aid) mounts
+// *.hdbig from that folder instead of GameData\RemasterModels.
+Int parseRemasterHDModels(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterHDModelsSwitch = args[1];
+	}
+	return 2;
+}
+
+Int parseRemasterHDModelsDir(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterHDModelsDir = args[1];
+	}
+	return 2;
+}
+
 // F9 chunk 4 board aid: -remasterTaaPoint <opaque|scene> (scene: TAA at the end of the 3D scene, effects jittered and reactive)
 Int parseRemasterTaaPoint(char *args[], int num)
 {
@@ -2886,6 +2906,8 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterSceneLightsStrength", parseRemasterSceneLightsStrength },
 	{ "-remasterSceneLightsMax", parseRemasterSceneLightsMax },
 	{ "-remasterSceneLightsShadows", parseRemasterSceneLightsShadows },
+	{ "-remasterHDModels", parseRemasterHDModels },
+	{ "-remasterHDModelsDir", parseRemasterHDModelsDir },
 	{ "-remasterRenderClock", parseRemasterRenderClock },
 	{ "-remasterPausePan", parseRemasterPausePan },
 	{ "-showLowFPS", parseRemasterShowLowFPS },
