@@ -19,13 +19,22 @@ struct W3DRemasterAddOn
 	const char* upgrade;		///< upgrade template name, e.g. Upgrade_ChinaChainGuns
 	const char* addOn;			///< add-on mesh name = file art\w3d\<addOn>.w3d
 	const char* bone;				///< existing bone of `model` the add-on hangs on (never a new bone)
+	const char* whenShown;	///< nullptr, or a part of `model` that must be visible (e.g. the Quad Cannon's crate-tier turret TURRETUP01)
 };
 
 static const W3DRemasterAddOn s_remasterAddOns[] =
 {
 	// China: Chain Guns - ammo can with a brass belt on the Gattling Tank's turret
-	{ "NVGattTank",		"Upgrade_ChinaChainGuns",	"ZHR_GATAMMO",	"TURRET01" },
-	{ "NVGattTank_D",	"Upgrade_ChinaChainGuns",	"ZHR_GATAMMO",	"TURRET01" },
+	{ "NVGattTank",		"Upgrade_ChinaChainGuns",	"ZHR_GATAMMO",	"TURRET01",	nullptr },
+	{ "NVGattTank_D",	"Upgrade_ChinaChainGuns",	"ZHR_GATAMMO",	"TURRET01",	nullptr },
+	// China: Uranium Shells - a rack of shells with yellow-green noses on the turret rear (Battlemaster, Overlord)
+	{ "NVBtMstr",			"Upgrade_ChinaUraniumShells",	"ZHR_BMURAN",		"TURRET01",	nullptr },
+	{ "NVBtMstr_D",		"Upgrade_ChinaUraniumShells",	"ZHR_BMURAND",	"TURRET01",	nullptr },
+	{ "NVOvrlrd",			"Upgrade_ChinaUraniumShells",	"ZHR_OLURAN",		"TURRET01",	nullptr },
+	{ "NVOvrlrd_d",		"Upgrade_ChinaUraniumShells",	"ZHR_OLURAND",	"TURRET01",	nullptr },
+	// China Tank General: AutoLoader - a loader box with a hazard plate and a feed chute on the Battlemaster's turret
+	{ "NVBtMstr",			"Tank_Upgrade_ChinaTankAutoLoader",	"ZHR_BMLOAD",		"TURRET01",	nullptr },
+	{ "NVBtMstr_D",		"Tank_Upgrade_ChinaTankAutoLoader",	"ZHR_BMLOADD",	"TURRET01",	nullptr },
 };
 
 static const int s_remasterAddOnCount = sizeof(s_remasterAddOns) / sizeof(s_remasterAddOns[0]);

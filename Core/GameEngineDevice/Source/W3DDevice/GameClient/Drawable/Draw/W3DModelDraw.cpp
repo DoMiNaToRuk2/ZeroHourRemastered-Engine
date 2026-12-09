@@ -2843,6 +2843,28 @@ static Bool remasterObjectHasUpgrade(const Object* obj, const char* upgradeName)
 	return player != nullptr && t != nullptr && player->hasUpgradeComplete(t);
 }
 
+/// Is the part `name` of this render object shown? (sub-object names are "MODEL.PART"; the logic's ShowSubObject /
+/// HideSubObject set the hidden flag). Unknown part = shown.
+static Bool remasterPartShown(RenderObjClass* robj, const char* name)
+{
+	const size_t len = strlen(name);
+	for (Int i = 0; i < robj->Get_Num_Sub_Objects(); ++i)
+	{
+		RenderObjClass* sub = robj->Get_Sub_Object(i);
+		if (sub == nullptr)
+			continue;
+		const char* full = sub->Get_Name();
+		const char* dot = full ? strchr(full, '.') : nullptr;
+		const char* part = dot ? dot + 1 : full;
+		const Bool match = part != nullptr && strlen(part) == len && _strnicmp(part, name, len) == 0;
+		const Bool hidden = match && sub->Is_Hidden();
+		REF_PTR_RELEASE(sub);
+		if (match)
+			return !hidden;
+	}
+	return TRUE;
+}
+
 void W3DModelDraw::remasterAddOnsDetachAll()
 {
 	for (size_t i = 0; i < m_remasterAddOns.size(); ++i)
@@ -2903,7 +2925,8 @@ void W3DModelDraw::remasterAddOnsUpdate()
 	{
 		const Int idx = m_remasterAddOnEntries[k];
 		const W3DRemasterAddOn& e = s_remasterAddOns[idx];
-		const Bool want = TheGlobalData->m_remasterUpgradePartsForce || remasterObjectHasUpgrade(obj, e.upgrade);
+		const Bool want = (TheGlobalData->m_remasterUpgradePartsForce || remasterObjectHasUpgrade(obj, e.upgrade))
+			&& (e.whenShown == nullptr || remasterPartShown(m_renderObject, e.whenShown));
 		RenderObjClass*& have = m_remasterAddOns[k];
 		if (want && have == nullptr && !s_missing[idx])
 		{
