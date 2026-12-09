@@ -169,6 +169,10 @@ Bool TransitionWindow::init()
 	m_winID = TheNameKeyGenerator->nameToKey(m_winName);
 	m_win		= TheWindowManager->winGetWindowFromId(nullptr, m_winID);
 	m_currentFrameDelay = m_frameDelay;
+	// 0 Hour Remastered: MainMenu.cpp keeps the Community Patch's ButtonCustomMission hidden (its label string is
+	// never loaded); its WindowTransitions.ini flash entries would show it again, so they run without a window.
+	if (m_win && m_winName.compareNoCase("MainMenu.wnd:ButtonCustomMission") == 0)
+		m_win = nullptr;
 //	DEBUG_ASSERTCRASH( m_win, ("TransitionWindow::init Failed to find window %s", m_winName.str()));
 //	if( !m_win )
 //		return FALSE;
