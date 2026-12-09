@@ -1708,6 +1708,35 @@ Int parseRemasterGrade(char *args[], int num)
 	return 2;
 }
 
+// 0 Hour Remastered (look track): -remasterEveningSun <0..1> and -remasterCloudShadows <0..1> override RemasterEveningSun and
+// RemasterCloudShadows; -remasterCloudTime <seconds> (testing aid) fixes the clouds' clock. Client only (the renderer's lighting).
+Int parseRemasterEveningSun(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterEveningSun = args[1];
+	}
+	return 2;
+}
+
+Int parseRemasterCloudShadows(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterCloudShadows = args[1];
+	}
+	return 2;
+}
+
+Int parseRemasterCloudTime(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterCloudTime = args[1];
+	}
+	return 2;
+}
+
 Int parseRemasterFilmToe(char *args[], int num)
 {
 	if (num > 1)
@@ -2682,6 +2711,9 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterFilmExposure", parseRemasterFilmExposure },
 	{ "-remasterFilmToe", parseRemasterFilmToe },
 	{ "-remasterGrade", parseRemasterGrade },
+	{ "-remasterEveningSun", parseRemasterEveningSun },
+	{ "-remasterCloudShadows", parseRemasterCloudShadows },
+	{ "-remasterCloudTime", parseRemasterCloudTime },
 	{ "-remasterBloomScatter", parseRemasterBloomScatter },
 	{ "-remasterShadows", parseRemasterShadows },
 	{ "-remasterShadowQuality", parseRemasterShadowQuality },

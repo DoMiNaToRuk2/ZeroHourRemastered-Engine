@@ -4301,6 +4301,141 @@ void SelfTest::TestShadowsChunk4(IRemasterD3D11Ext* ext, const RemasterShadowSet
 			m_report.Fail("ext.shadow.length", buf);
 	}
 
+	// Look track (version 21): SetLookSettings, the evening colour and the cloud shadows in the receivers' pass.
+	//   ext.look.settings: a wrong size, evening 1.5, NaN clouds, a size of 100, a speed of 300, a time of 200000 and a reserved value
+	//     refused; settings in range accepted.
+	//   ext.look.off: all 0 against before any look call (0 px).
+	//   ext.sun.evening: evening 1: the lit ground (grey 200) golden (red 200, green 180, blue 140, +-3; the 8-bit target clips
+	//     the red's 1.04), the shadow (125) cooler (red 93, blue 120, +-4).
+	//   ext.cloud.shadows: clouds 1 (size 200, a fixed time): part of the lit ground darker (between 2 % and 98 % of it), the same
+	//     time again identical (0 px), another time a different picture.
+	if (ext->Version() >= 21u)
+	{
+		RemasterLookSettings none = {};
+		none.size = sizeof(none);
+		none.cloudTime = -1.0f;
+		{
+			const float nan = std::numeric_limits<float>::quiet_NaN();
+			int accepted = 0;
+			RemasterLookSettings bad = none;
+			bad.size -= 4;
+			accepted += ext->SetLookSettings(&bad) ? 1 : 0;
+			bad = none;
+			bad.evening = 1.5f;
+			accepted += ext->SetLookSettings(&bad) ? 1 : 0;
+			bad = none;
+			bad.cloudStrength = nan;
+			accepted += ext->SetLookSettings(&bad) ? 1 : 0;
+			bad = none;
+			bad.cloudSize = 100.0f;
+			accepted += ext->SetLookSettings(&bad) ? 1 : 0;
+			bad = none;
+			bad.cloudSpeed = 300.0f;
+			accepted += ext->SetLookSettings(&bad) ? 1 : 0;
+			bad = none;
+			bad.cloudTime = 200000.0f;
+			accepted += ext->SetLookSettings(&bad) ? 1 : 0;
+			bad = none;
+			bad.reserved[1] = 1;
+			accepted += ext->SetLookSettings(&bad) ? 1 : 0;
+			RemasterLookSettings good = none;
+			good.evening = 0.5f;
+			good.cloudStrength = 0.5f;
+			good.cloudSize = 1200.0f;
+			good.cloudSpeed = 40.0f;
+			good.cloudTime = 12.5f;
+			const BOOL goodOk = ext->SetLookSettings(&good);
+			ext->SetLookSettings(&none);
+			if (accepted || !goodOk)
+				m_report.Fail("ext.look.settings", std::to_string(accepted) + " of 7 wrong look settings accepted" + (goodOk ? "" : "; settings in range refused"));
+			else
+				m_report.Line("ext.look.settings", "wrong size, evening 1.5, NaN clouds, size 100, speed 300, time 200000 and a reserved value refused; settings in "
+					"range accepted");
+		}
+		IDirect3DSurface8* lbb = nullptr;
+		D3DSURFACE_DESC ld = {};
+		if (SUCCEEDED(m_dev->GetBackBuffer(0, D3DBACKBUFFER_TYPE_MONO, &lbb)))
+		{
+			lbb->GetDesc(&ld);
+			lbb->Release();
+		}
+		auto at = [&](const std::vector<DWORD>& img, float x, float y) -> DWORD
+		{
+			const UINT px = (UINT)((x + 1.0f) * 0.5f * ld.Width), py = (UINT)((1.0f - y) * 0.5f * ld.Height);
+			return img.empty() || !ld.Width ? 0u : img[(size_t)py * ld.Width + px];
+		};
+		const float lprobes[2][2] = { { 0.6f, 0.5f }, { -0.5f, 0.0f } };
+		int lred[2] = {};
+		std::vector<DWORD> plain, off0, evening, cloudA, cloudA2, cloudB;
+		BOOL l1 = FALSE, l2 = FALSE, l3 = FALSE, l4 = FALSE, l5 = FALSE, l6 = FALSE;
+		RemasterLookSettings eve = none;
+		eve.evening = 1.0f;
+		RemasterLookSettings clouds = none;
+		clouds.cloudStrength = 1.0f;
+		clouds.cloudSize = 200.0f;
+		clouds.cloudSpeed = 50.0f;
+		clouds.cloudTime = 0.0f;
+		RemasterLookSettings clouds2 = clouds;
+		clouds2.cloudTime = 3.0f;	// 150 units of drift
+		bool ok = ext->SetShadowSettings(&on) && DrawShadowScene(m_dev, ext, false, l1, lprobes, 2, lred, error, &plain)
+			&& ext->SetLookSettings(&none) && DrawShadowScene(m_dev, ext, false, l2, lprobes, 2, lred, error, &off0)
+			&& ext->SetLookSettings(&eve) && DrawShadowScene(m_dev, ext, false, l3, lprobes, 2, lred, error, &evening)
+			&& ext->SetLookSettings(&clouds) && DrawShadowScene(m_dev, ext, false, l4, lprobes, 2, lred, error, &cloudA)
+			&& DrawShadowScene(m_dev, ext, false, l5, lprobes, 2, lred, error, &cloudA2)
+			&& ext->SetLookSettings(&clouds2) && DrawShadowScene(m_dev, ext, false, l6, lprobes, 2, lred, error, &cloudB);
+		ext->SetLookSettings(&none);
+		RemasterShadowSettings lookOff = on;
+		lookOff.enabled = 0;
+		ext->SetShadowSettings(&lookOff);
+		const bool armedAll = l1 && l2 && l3 && l4 && l5 && l6;
+		{
+			DWORD m = 0;
+			const size_t n = ok ? CountDiff(plain, off0, ld.Width, std::vector<RECT>(), m) : 1;
+			snprintf(buf, sizeof(buf), "%s (all 0 against before any look call: %u px differ)%s%s", ok && armedAll && n == 0 ? "pass" : "FAIL", (unsigned)n,
+				ok ? "" : "; ", ok ? "" : error.c_str());
+			if (ok && armedAll && n == 0)
+				m_report.Line("ext.look.off", buf);
+			else
+				m_report.Fail("ext.look.off", buf);
+		}
+		{
+			const DWORD lit = at(evening, 0.6f, 0.5f), sh = at(evening, -0.5f, 0.0f);
+			const int lr = (int)((lit >> 16) & 0xFF), lg = (int)((lit >> 8) & 0xFF), lb = (int)(lit & 0xFF);
+			const int sr = (int)((sh >> 16) & 0xFF), sg = (int)((sh >> 8) & 0xFF), sb = (int)(sh & 0xFF);
+			const bool pass = ok && armedAll && abs(lr - 200) <= 3 && abs(lg - 180) <= 3 && abs(lb - 140) <= 3 && abs(sr - 93) <= 4 && abs(sb - 120) <= 4;
+			snprintf(buf, sizeof(buf), "%s (evening 1: lit ground %d %d %d (200 180 140 +-3), shadow %d %d %d (93 _ 120 +-4))", pass ? "pass" : "FAIL", lr, lg, lb,
+				sr, sg, sb);
+			if (pass)
+				m_report.Line("ext.sun.evening", buf);
+			else
+				m_report.Fail("ext.sun.evening", buf);
+		}
+		{
+			// the lit ground right of the caster and its shadow (x 0.3..0.95), where the plain picture is 200
+			size_t ground = 0, darker = 0;
+			for (UINT y = ld.Height / 10; ok && y < ld.Height * 9 / 10; y += 2)
+				for (UINT x = (UINT)(0.65f * ld.Width); x < (UINT)(0.97f * ld.Width); x += 2)
+				{
+					const size_t i = (size_t)y * ld.Width + x;
+					if (((plain[i] >> 16) & 0xFF) != 200)
+						continue;
+					++ground;
+					darker += ((cloudA[i] >> 16) & 0xFF) < 190 ? 1 : 0;
+				}
+			DWORD m1 = 0, m2 = 0;
+			const size_t same = ok ? CountDiff(cloudA, cloudA2, ld.Width, std::vector<RECT>(), m1) : 1;
+			const size_t moved = ok ? CountDiff(cloudA, cloudB, ld.Width, std::vector<RECT>(), m2) : 0;
+			const double share = ground ? (double)darker / (double)ground : 0.0;
+			const bool pass = ok && armedAll && ground > 100 && share >= 0.02 && share <= 0.98 && same == 0 && moved > 0;
+			snprintf(buf, sizeof(buf), "%s (clouds 1, size 200: %.1f %% of %u lit ground px darker; the same time again %u px differ; 3 s later %u px differ)",
+				pass ? "pass" : "FAIL", 100.0 * share, (unsigned)ground, (unsigned)same, (unsigned)moved);
+			if (pass)
+				m_report.Line("ext.cloud.shadows", buf);
+			else
+				m_report.Fail("ext.cloud.shadows", buf);
+		}
+	}
+
 	// Terrain: the caster drawn in the TERRAIN pass casts only with terrain 1; the frame is armed at the TERRAIN pass's begin
 	{
 		int noTerrain[8] = {}, withTerrain[8] = {};

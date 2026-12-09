@@ -1550,6 +1550,38 @@ static void W3DRemaster_ApplyShadows()
 			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterShadowFitOffset '%s' is not dx,dy in range (-64..64); ignored", offsetText.str());
 		}
 	}
+	// look track (version 21): the low evening sun and moving cloud shadows (render only; the shadow map's pass)
+	Real evening = TheGlobalData->m_remasterEveningSunKey, clouds = TheGlobalData->m_remasterCloudShadowsKey, cloudTime = -1.0f;
+	if (!(evening >= 0.0f && evening <= 1.0f))
+		evening = 0.0f;
+	if (!(clouds >= 0.0f && clouds <= 1.0f))
+		clouds = 0.0f;
+	if (!TheGlobalData->m_remasterEveningSun.isEmpty() && !W3DRemaster_ParseReal(TheGlobalData->m_remasterEveningSun, 0.0f, 1.0f, false, evening))
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterEveningSun '%s' is out of range (0..1); 0 (off) is used",
+			TheGlobalData->m_remasterEveningSun.str());
+		evening = 0.0f;
+	}
+	if (!TheGlobalData->m_remasterCloudShadows.isEmpty() && !W3DRemaster_ParseReal(TheGlobalData->m_remasterCloudShadows, 0.0f, 1.0f, false, clouds))
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterCloudShadows '%s' is out of range (0..1); 0 (off) is used",
+			TheGlobalData->m_remasterCloudShadows.str());
+		clouds = 0.0f;
+	}
+	if (!TheGlobalData->m_remasterCloudTime.isEmpty() && !W3DRemaster_ParseReal(TheGlobalData->m_remasterCloudTime, 0.0f, 100000.0f, false, cloudTime))
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterCloudTime '%s' is out of range (0..100000 seconds); the renderer's clock is used",
+			TheGlobalData->m_remasterCloudTime.str());
+		cloudTime = -1.0f;
+	}
+	const UINT shadowExtVersion = s_rendererExt->Version();
+	if ((evening > 0.0f || clouds > 0.0f) && shadowExtVersion < 21u)
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterEveningSun / RemasterCloudShadows need the native renderer's extension (version 21); off");
+		evening = clouds = 0.0f;
+	}
+	if (evening > 0.0f)
+		length = length + (2.0f - length) * evening;	// the evening's low sun: longer shadows, up to the renderer's 2
 	RemasterShadowSettings settings = {};
 	settings.size = sizeof(settings);
 	settings.enabled = 1;
@@ -1587,6 +1619,27 @@ static void W3DRemaster_ApplyShadows()
 		return;
 	}
 	s_shadowsOn = true;
+	if (shadowExtVersion >= 21u)
+	{
+		RemasterLookSettings look = {};
+		look.size = sizeof(look);
+		look.evening = (float)evening;
+		look.cloudStrength = (float)clouds;
+		look.cloudSize = 900.0f;
+		look.cloudSpeed = 25.0f;
+		look.cloudTime = (float)cloudTime;
+		if (!s_rendererExt->SetLookSettings(&look))
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: the look settings (evening sun, cloud shadows) were refused; off");
+		else
+		{
+			if (evening > 0.0f)
+				NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: evening sun %g (RemasterEveningSun / -remasterEveningSun): golden sunlight, cooler shadows, "
+					"shadow length %g; render only, the game's lights are unchanged", (double)evening, (double)length);
+			if (clouds > 0.0f)
+				NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: cloud shadows %g (RemasterCloudShadows / -remasterCloudShadows): size 900, drift 25 units/s%s",
+					(double)clouds, cloudTime >= 0.0f ? " (-remasterCloudTime: a fixed clock, testing aid)" : " (the renderer's clock)");
+		}
+	}
 	s_shadowInfantryDecals = infantryDecals;	// W5/F5 chunk 4
 	s_shadowLength = (float)length;
 	if (infantryDecals)

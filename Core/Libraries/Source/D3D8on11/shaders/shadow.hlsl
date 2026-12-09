@@ -178,6 +178,8 @@ cbuffer ApplyConstants : register(b0)
 	float4 g_lightC[16];	// xyz the ambient light
 	float4 g_realSun;	// W5/F5 chunk 5 gates: xyz towards the game's sun without the length (the physical model's N.L), w 1 = t6 / t7 hold the
 	                 	// additive draws' mask
+	float4 g_look;	// look track (version 21): x the evening colour 0..1, y the cloud shadows' strength 0..1, z 1 / the clouds' size, w unused
+	float4 g_cloud;	// look track: xy the clouds' drift in world units
 };
 
 Texture2D<float> g_shadowMap : register(t0);
@@ -383,6 +385,57 @@ float3 Tinted(float L)
 	return saturate(L * lerp(float3(1.0, 1.0, 1.0), c / cl, w));
 }
 
+// ---------------------------------------------------------------------------------------------------
+// Look track (version 21). Our own code.
+// CloudLight: the share of the sun's light that the moving clouds let through at a world position: four octaves of value noise
+// over the ground plane (world x, y, drifting with g_cloud.xy), soft-edged cover above a threshold, scaled by the strength. Fixed
+// in the world (no crawl when the camera pans); the clouds move only with the renderer's clock (never the game's logic).
+// EveningTint: the low evening sun's colour, a multiplier between a cool, darker shade (where the sun does not reach) and a golden
+// light (where it does), by the share of the sun the pixel gets; 1 at strength 0.
+
+float CloudHash(float2 p)
+{
+	p = frac(p * float2(0.1031, 0.1030));
+	p += dot(p, p.yx + 33.33);
+	return frac((p.x + p.y) * p.x);
+}
+
+float CloudNoise(float2 p)
+{
+	const float2 i = floor(p);
+	const float2 f = frac(p);
+	const float2 u = f * f * (3.0 - 2.0 * f);
+	const float a = CloudHash(i), b = CloudHash(i + float2(1.0, 0.0));
+	const float c = CloudHash(i + float2(0.0, 1.0)), d = CloudHash(i + float2(1.0, 1.0));
+	return lerp(lerp(a, b, u.x), lerp(c, d, u.x), u.y);
+}
+
+float CloudLight(float3 world)
+{
+	if (!(g_look.y > 0.0))
+		return 1.0;
+	float2 p = (world.xy + g_cloud.xy) * g_look.z;
+	float n = 0.0, amp = 0.5;
+	[unroll] for (int o = 0; o < 4; ++o)
+	{
+		n += amp * CloudNoise(p);
+		p = float2(p.x * 1.6 - p.y * 1.2, p.x * 1.2 + p.y * 1.6) + 17.0;	// rotate and scale by 2 per octave
+		amp *= 0.5;
+	}
+	const float cover = smoothstep(0.48, 0.68, n / 0.9375);
+	return 1.0 - g_look.y * cover;
+}
+
+float3 EveningTint(float sunAmount)
+{
+	const float e = g_look.x;
+	if (!(e > 0.0))
+		return float3(1.0, 1.0, 1.0);
+	const float3 warm = float3(1.04, 0.90, 0.70);
+	const float3 cool = float3(0.74, 0.80, 0.96);
+	return lerp(float3(1.0, 1.0, 1.0), lerp(cool, warm, saturate(sunAmount)), e);
+}
+
 /// F4 chunk 3: sunLit is the share of the sun's light that reaches the pixel (the shadow map's visibility, 1 where nothing is in
 /// the way), for the ambient occlusion's ambient model; Shade below drops it (the shadows-only shaders are unchanged)
 float4 ShadeL(float3 world, float3 dx, float3 dy, float d, bool terrain, out float sunLit)
@@ -398,7 +451,7 @@ float4 ShadeL(float3 world, float3 dx, float3 dy, float d, bool terrain, out flo
 	// Faces turned away from the sun are in shadow, as inside the classic volumes; the terrain's are left to its own smooth
 	// lighting (its faces would show as hard triangles)
 	const float ramp = saturate(ndl * 5.0);
-	const float lit = (terrain || ramp > 0.0) ? ShadowLit(world, n) : 0.0;
+	const float lit = ((terrain || ramp > 0.0) ? ShadowLit(world, n) : 0.0) * CloudLight(world);	// look track: the clouds' shadow
 	sunLit = lit;
 	const float s = terrain ? (1.0 - lit) * ramp : 1.0 - lit * ramp;
 	// W5/F5 chunk 5: the light of the frame's dynamic point lights (a fire, an explosion) is not the sun's: the shadow takes away
@@ -438,9 +491,9 @@ float4 ShadeL(float3 world, float3 dx, float3 dy, float d, bool terrain, out flo
 			const float back = max(g_tint.w * sunShare, minDark);	// the classic darkening (darkness 1; the strength is applied below)
 			L = 1.0 - lerp(back, front, saturate(ndl * 10.0));
 		}
-		return float4(saturate(1.0 - g_ambient.w * (1.0 - Tinted(L))), 1.0);
+		return float4(saturate(1.0 - g_ambient.w * (1.0 - Tinted(L))) * EveningTint(1.0 - s), 1.0);
 	}
-	return float4(1.0 - s * sunShare * g_shade.xyz, 1.0);
+	return float4((1.0 - s * sunShare * g_shade.xyz) * EveningTint(1.0 - s), 1.0);
 }
 
 float4 Shade(float3 world, float3 dx, float3 dy, float d, bool terrain)

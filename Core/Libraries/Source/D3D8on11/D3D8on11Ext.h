@@ -79,7 +79,8 @@ static const GUID IID_IRemasterD3D11Ext = { 0xa3c1e5f2, 0x7b4d, 0x4c8e, { 0x9f, 
 /// 20: F9 (temporal anti-aliasing: RemasterTaaSettings / SetTaaSettings, SetTaaFrame and (chunk 3) RemasterTaaObject /
 ///     SetTaaObject appended at the end).
 /// 21: look track (renderer lighting options): RemasterHdrSettings.grade (the stronger colour grade, 0..1, in the last reserved
-///     field; 0 = version 20's picture; a version 20 renderer refuses anything but 0 in it).
+///     field; 0 = version 20's picture; a version 20 renderer refuses anything but 0 in it); RemasterLookSettings / SetLookSettings
+///     appended at the end (the low evening sun's colour and moving cloud shadows, both in the sun shadow map's pass).
 #define REMASTER_D3D11_EXT_VERSION 21
 
 /// The passes of a frame. WORLD is the 3D world of the tactical view (W3DDisplay::draw's drawViews(); also the menus' shell
@@ -754,6 +755,21 @@ struct RemasterTaaObject
 	UINT reserved[2];	///< zero
 };
 
+/// Look track (version 21, SetLookSettings): renderer-only lighting looks inside the sun shadow map's pass (they need the shadow
+/// map on: RemasterShadowSettings.enabled). The game's lights, its sun and everything the logic reads are never changed. All 0 (the
+/// default) = version 20's picture.
+struct RemasterLookSettings
+{
+	UINT size;	///< sizeof(RemasterLookSettings), set by the caller
+	float evening;	///< 0..1: the low evening sun's colour (sunlit surfaces golden, shadowed ones cooler); 0 = off. The longer shadows of
+	              	///< the evening look are the game's RemasterShadowSettings.length
+	float cloudStrength;	///< 0..1: moving cloud shadows (the share of the sun's light a cloud takes away); 0 = off
+	float cloudSize;	///< the clouds' typical size in world units, 200..5000 (0 = 900)
+	float cloudSpeed;	///< world units per second the clouds drift, 0..200 (0 = still clouds)
+	float cloudTime;	///< testing aid: the clouds' clock in seconds, 0..100000 (fixed pictures); below 0 = the renderer's own clock (normal)
+	UINT reserved[2];	///< zero
+};
+
 class IRemasterD3D11Ext
 {
 public:
@@ -940,4 +956,9 @@ public:
 	/// each mesh's draws while a frame is armed. False (nothing changed) for a wrong size, an unknown kind, an id of 0 or TAA off.
 	/// Costs a store; only OPAQUE draws of an armed frame use it.
 	virtual BOOL STDMETHODCALLTYPE SetTaaObject(const RemasterTaaObject* object) = 0;
+
+	// Version 21 (look track). Appended: call it only when Version() >= 21.
+	/// Stores the look settings (settings->size must be set); false (nothing changed, logged once) for a wrong size, a value out of
+	/// range or NaN, or a reserved field not 0. Takes effect at the next shadow map pass.
+	virtual BOOL STDMETHODCALLTYPE SetLookSettings(const RemasterLookSettings* settings) = 0;
 };

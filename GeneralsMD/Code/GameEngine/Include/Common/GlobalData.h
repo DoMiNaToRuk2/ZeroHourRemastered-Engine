@@ -685,6 +685,11 @@ public:
 	Real m_remasterFilmExposureKey;	///< Options.ini RemasterFilmExposure = -2..2 stops (-1000 = absent: the curve's default, +0.3 with RemasterTonemap = Film, else 0); -remasterFilmExposure overrides it
 	AsciiString m_remasterGrade;	///< -remasterGrade <0..1>: the stronger colour grade (look track; empty = the Options.ini key)
 	Real m_remasterGradeKey;	///< Options.ini RemasterGrade = 0..1 (absent = 0, off); -remasterGrade overrides it
+	AsciiString m_remasterEveningSun;	///< -remasterEveningSun <0..1>: the low evening sun (look track; empty = the Options.ini key)
+	Real m_remasterEveningSunKey;	///< Options.ini RemasterEveningSun = 0..1 (absent = 0, off): golden light, cooler shadows, longer shadows (render only)
+	AsciiString m_remasterCloudShadows;	///< -remasterCloudShadows <0..1>: moving cloud shadows (look track; empty = the Options.ini key)
+	Real m_remasterCloudShadowsKey;	///< Options.ini RemasterCloudShadows = 0..1 (absent = 0, off): the clouds' strength (render only, the renderer's clock)
+	AsciiString m_remasterCloudTime;	///< -remasterCloudTime <seconds>: testing aid, the clouds' clock fixed (repeatable pictures)
 	Real m_remasterFilmToeKey;	///< Options.ini RemasterFilmToe = 0..1 (-1000 = absent: the curve's default, 0.75 with RemasterTonemap = Film, else 0); -remasterFilmToe overrides it
 	Real m_remasterBloomScatterKey;	///< Options.ini RemasterBloomScatter = 0.5..2 (default 1 = neutral); -remasterBloomScatter overrides it
 	// W5/F5 chunk 2 (the sun shadow map; after the last remaster member, G56)

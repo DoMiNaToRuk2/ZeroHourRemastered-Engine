@@ -251,6 +251,8 @@ public:
 	BOOL STDMETHODCALLTYPE SetTaaSettings(const RemasterTaaSettings* settings) override;
 	BOOL STDMETHODCALLTYPE SetTaaFrame(UINT flags) override;
 	BOOL STDMETHODCALLTYPE SetTaaObject(const RemasterTaaObject* object) override;
+	// Look track: IRemasterD3D11Ext version 21, the evening sun's colour and cloud shadows (d3d8on11_shadow.cpp)
+	BOOL STDMETHODCALLTYPE SetLookSettings(const RemasterLookSettings* settings) override;
 	// SelfTestAccess (W2)
 	bool ReadSceneDepth(std::vector<float>& linear, UINT& width, UINT& height, std::string& error) override;
 	// SelfTestAccess (W3c, G53; d3d8on11_pixelhistory.cpp)
@@ -1200,6 +1202,11 @@ private:
 	ID3D11BlendState* m_shadowMaskBlend[16] = {};	///< by D3DBLEND source factor: src x factor + mask, RGB only
 	ID3D11DepthStencilState* m_shadowMaskDepth[9] = {};	///< by D3DCMPFUNC (0 = no depth test): the test only, no writes, no stencil
 	float m_shadowRealSun[3] = {};	///< towards the game's sun without the length (the physical model's N.L)
+	RemasterLookSettings m_lookSettings = { sizeof(RemasterLookSettings) };	///< look track (version 21): SetLookSettings
+	unsigned long long m_lookClockStart = 0;	///< look track: the QueryPerformanceCounter of the first cloud frame (the clouds' clock)
+	unsigned long long m_lookCloudPasses = 0;	///< look track: shadow passes drawn with cloud shadows
+	unsigned long long m_lookEveningPasses = 0;	///< look track: shadow passes drawn with the evening colour
+	unsigned long long m_lookRefused = 0;	///< look track: SetLookSettings calls refused
 	unsigned long long m_shadowMaskDraws = 0, m_shadowSkipAdditive = 0;	///< summary line
 	void ShadowMaskAfterDraw(bool indexed, UINT count, UINT start, INT baseVertex);	///< an additive OPAQUE draw again into the mask
 	bool EnsureShadowMask();

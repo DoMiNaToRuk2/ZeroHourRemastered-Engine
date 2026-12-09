@@ -133,6 +133,8 @@ struct ApplyConstants
 	float lightB[REMASTER_SHADOW_MAX_LIGHTS][4];	// xyz diffuse, w outer range
 	float lightC[REMASTER_SHADOW_MAX_LIGHTS][4];	// xyz ambient
 	float realSun[4];	// W5/F5 chunk 5 gates: xyz towards the game's sun without the length (the physical model's N.L), w 1 = t6 / t7 hold the mask
+	float look[4];	// look track (version 21): x the evening colour 0..1, y the cloud shadows' strength 0..1, z 1 / the clouds' size, w unused
+	float cloud[4];	// look track: xy the clouds' drift (world units, wrapped), zw unused
 };
 
 bool Finite(float v)
@@ -1307,6 +1309,31 @@ void NativeDevice8::ShadowApply()
 		c.realSun[k] = m_shadowRealSun[k];
 	const bool mask = m_shadowMaskUsed && m_shadowMaskSRV != nullptr && m_shadowMaskSamples == m_sampleCount;
 	c.realSun[3] = mask ? 1.0f : 0.0f;
+	// look track (version 21): the evening colour and the moving cloud shadows (0 = version 20's picture)
+	c.look[0] = m_lookSettings.evening;
+	c.look[1] = m_lookSettings.cloudStrength;
+	c.look[2] = 1.0f / (m_lookSettings.cloudSize > 0.0f ? m_lookSettings.cloudSize : 900.0f);
+	if (m_lookSettings.cloudStrength > 0.0f)
+	{
+		double t = m_lookSettings.cloudTime;
+		if (t < 0.0)
+		{
+			LARGE_INTEGER now, freq;
+			QueryPerformanceCounter(&now);
+			QueryPerformanceFrequency(&freq);
+			if (!m_lookClockStart)
+				m_lookClockStart = (unsigned long long)now.QuadPart;
+			t = (double)((unsigned long long)now.QuadPart - m_lookClockStart) / (double)(freq.QuadPart ? freq.QuadPart : 1);
+		}
+		// a fixed wind (east-north-east), wrapped every 10 000 clouds' sizes so the float offsets keep their precision
+		const double size = m_lookSettings.cloudSize > 0.0f ? m_lookSettings.cloudSize : 900.0;
+		const double drift = fmod(t * (double)m_lookSettings.cloudSpeed, size * 10000.0);
+		c.cloud[0] = (float)(drift * 0.8);
+		c.cloud[1] = (float)(drift * 0.6);
+		++m_lookCloudPasses;
+	}
+	if (m_lookSettings.evening > 0.0f)
+		++m_lookEveningPasses;
 	m_context->UpdateSubresource(m_shadowApplyCB, 0, nullptr, &c, 0, 0);
 
 	const bool ms = m_sampleCount > 1;
@@ -1501,6 +1528,46 @@ void NativeDevice8::LogShadowSummary()
 		m_shadowLightsGiven, m_shadowLightsRefused, m_shadowMaskDraws, m_shadowSkipAdditive);
 	Log("D3D8on11: shadow map: %s", buf);
 	TraceNote("device", "shadow", buf);
+	if (m_lookSettings.evening > 0.0f || m_lookSettings.cloudStrength > 0.0f || m_lookRefused || m_lookCloudPasses || m_lookEveningPasses)
+	{
+		snprintf(buf, sizeof(buf), "evening %g (%llu shadow passes), clouds %g, size %g, speed %g (%llu shadow passes), %llu settings refused",
+			m_lookSettings.evening, m_lookEveningPasses, m_lookSettings.cloudStrength, m_lookSettings.cloudSize > 0.0f ? m_lookSettings.cloudSize : 900.0f,
+			m_lookSettings.cloudSpeed, m_lookCloudPasses, m_lookRefused);
+		Log("D3D8on11: look: %s", buf);
+		TraceNote("device", "look", buf);
+	}
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Look track (IRemasterD3D11Ext version 21): the low evening sun's colour and moving cloud shadows, both applied in the receivers'
+// pass above (shaders/shadow.hlsl EveningTint, CloudLight). The game's lights and sun are never changed.
+
+BOOL NativeDevice8::SetLookSettings(const RemasterLookSettings* settings)
+{
+	if (!settings || settings->size != sizeof(RemasterLookSettings))
+	{
+		++m_lookRefused;
+		LogOnce("look.settings.size", "SetLookSettings: a wrong size was refused; the settings are unchanged");
+		return FALSE;
+	}
+	const RemasterLookSettings& s = *settings;
+	const bool ok = s.evening >= 0.0f && s.evening <= 1.0f && s.cloudStrength >= 0.0f && s.cloudStrength <= 1.0f
+		&& (s.cloudSize == 0.0f || (s.cloudSize >= 200.0f && s.cloudSize <= 5000.0f)) && s.cloudSpeed >= 0.0f && s.cloudSpeed <= 200.0f
+		&& (s.cloudTime < 0.0f || s.cloudTime <= 100000.0f) && s.cloudTime == s.cloudTime && s.cloudTime > -1.0e30f && !s.reserved[0] && !s.reserved[1];
+	if (!ok)
+	{
+		++m_lookRefused;
+		LogOnce("look.settings.invalid", "SetLookSettings: evening %g, clouds %g, size %g, speed %g, time %g refused (out of range: evening and clouds 0..1, "
+			"size 0 or 200..5000, speed 0..200, time below 0 or up to 100000; reserved 0); the settings are unchanged", s.evening, s.cloudStrength,
+			s.cloudSize, s.cloudSpeed, s.cloudTime);
+		return FALSE;
+	}
+	if (s.evening != m_lookSettings.evening || s.cloudStrength != m_lookSettings.cloudStrength || s.cloudSize != m_lookSettings.cloudSize
+		|| s.cloudSpeed != m_lookSettings.cloudSpeed || s.cloudTime != m_lookSettings.cloudTime)
+		Log("D3D8on11: look: evening %g, clouds %g (size %g, speed %g, %s) (from the next shadow map pass)", s.evening, s.cloudStrength,
+			s.cloudSize > 0.0f ? s.cloudSize : 900.0f, s.cloudSpeed, s.cloudTime < 0.0f ? "the renderer's clock" : "a fixed time (testing aid)");
+	m_lookSettings = s;
+	return TRUE;
 }
 
 } // namespace d3d8on11
