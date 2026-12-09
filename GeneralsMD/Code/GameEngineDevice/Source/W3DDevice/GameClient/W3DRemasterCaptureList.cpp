@@ -26,6 +26,8 @@
 #include "Common/GlobalData.h"
 #include "GameClient/View.h"
 #include "GameLogic/GameLogic.h"
+#include "GameLogic/Object.h"	// upgrade parts boards: thing:<template> cameras (read only)
+#include "Common/ThingTemplate.h"
 #include "GameLogic/TerrainLogic.h"
 #include "W3DDevice/GameClient/HeightMap.h"
 #include "W3DDevice/GameClient/W3DDisplay.h"
@@ -324,6 +326,56 @@ bool LoadList()
 	return true;
 }
 
+/// Upgrade parts boards: where "thing:<ObjectTemplate>[#n],height[,dx,dy]" looks: the n-th (default first) live object of that
+/// template (or of any of A|B|C) in the object list, moved by dx, dy; unchanged when there is none (logged). Reads the logic objects only.
+void RemasterThingCentre(const char* spec, Coord3D& centre, Real& height)
+{
+	char name[128] = { 0 };
+	Int i = 0;
+	while (spec[i] != '\0' && spec[i] != ',' && spec[i] != '#' && i < 127)
+	{
+		name[i] = spec[i];
+		++i;
+	}
+	Int nth = 1;
+	const char* p = spec + i;
+	if (*p == '#')
+	{
+		nth = atoi(p + 1);
+		while (*p != '\0' && *p != ',')
+			++p;
+	}
+	Real x = 0.0f, y = 0.0f;
+	if (*p == ',')
+		sscanf(p + 1, "%f,%f,%f", &height, &x, &y);
+	Int seen = 0;
+	for (Object* obj = TheGameLogic->getFirstObject(); obj != nullptr; obj = obj->getNextObject())
+	{
+		if (obj->isEffectivelyDead() || obj->getTemplate() == nullptr)
+			continue;
+		// name may list alternatives: A|B|C (the same unit in several generals' factions)
+		const char* tmpl = obj->getTemplate()->getName().str();
+		const size_t tlen = strlen(tmpl);
+		Bool match = FALSE;
+		for (const char* alt = name; *alt != 0 && !match; )
+		{
+			const char* bar = strchr(alt, '|');
+			const size_t len = bar ? (size_t)(bar - alt) : strlen(alt);
+			match = len == tlen && _strnicmp(alt, tmpl, len) == 0;
+			alt = bar ? bar + 1 : alt + len;
+		}
+		if (!match)
+			continue;
+		if (++seen < nth)
+			continue;
+		centre.x = obj->getPosition()->x + x;
+		centre.y = obj->getPosition()->y + y;
+		Log("camera thing:%s #%d at %.1f,%.1f", name, nth, centre.x, centre.y);
+		return;
+	}
+	Log("camera thing:%s #%d: no such live object (%d found); map centre", name, nth, seen);
+}
+
 /// Where a view looks: the map centre, or spec "x,y,height" / "startN,height[,dx,dy]" (GameEngine.cpp's remasterPauseCentre
 /// with the view's own spec). Reads the terrain logic only.
 void ViewCentre(const std::string& spec, Coord3D& centre, Real& height)
@@ -338,7 +390,12 @@ void ViewCentre(const std::string& spec, Coord3D& centre, Real& height)
 	{
 		Int start = 0;
 		Real x = 0.0f, y = 0.0f;
-		if (sscanf(spec.c_str(), "start%d,%f,%f,%f", &start, &height, &x, &y) >= 1)
+		if (_strnicmp(spec.c_str(), "thing:", 6) == 0)
+		{
+			// upgrade parts boards: thing:<ObjectTemplate>[#n],height[,dx,dy] = the n-th (1 = first) live object of that template
+			RemasterThingCentre(spec.c_str() + 6, centre, height);
+		}
+		else if (sscanf(spec.c_str(), "start%d,%f,%f,%f", &start, &height, &x, &y) >= 1)
 		{
 			AsciiString name;
 			name.format("Player_%d_Start", start);

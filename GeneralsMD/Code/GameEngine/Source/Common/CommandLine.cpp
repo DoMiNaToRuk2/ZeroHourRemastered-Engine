@@ -2034,6 +2034,24 @@ Int parseRemasterCaptureList(char *args[], int num)
 }
 
 //=============================================================================
+// 0 Hour Remastered (upgrade parts): -remasterUpgradeParts <on|off> overrides RemasterUpgradeParts. Client only.
+Int parseRemasterUpgradeParts(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterUpgradePartsSwitch = args[1];
+	}
+	return 2;
+}
+
+// 0 Hour Remastered (upgrade parts): testing aid -remasterUpgradePartsForce, every unit in the add-on table shows its parts
+// whether or not it has the upgrade (picture boards of where the parts sit). Client only.
+Int parseRemasterUpgradePartsForce(char *args[], int num)
+{
+	TheWritableGlobalData->m_remasterUpgradePartsForce = TRUE;
+	return 1;
+}
+
 // 0 Hour Remastered (Phase 6, HD textures): -remasterHDTextures <on|off> overrides RemasterHDTextures;
 // -remasterHDTexturesDir <folder> (testing aid) mounts *.hdbig and *.big from that folder instead of GameData\RemasterHD.
 // Read by ArchiveFileSystem::loadMods, which runs after the engine-init command line is parsed.
@@ -2844,6 +2862,8 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterCaptureList", parseRemasterCaptureList },
 	{ "-remasterSoftParticles", parseRemasterSoftParticles },
 	{ "-remasterHDTextures", parseRemasterHDTextures },
+	{ "-remasterUpgradeParts", parseRemasterUpgradeParts },
+	{ "-remasterUpgradePartsForce", parseRemasterUpgradePartsForce },
 	{ "-remasterHDTexturesDir", parseRemasterHDTexturesDir },
 	{ "-remasterHDTerrainScale", parseRemasterHDTerrainScale },
 	{ "-remasterSoftParticlesFade", parseRemasterSoftParticlesFade },

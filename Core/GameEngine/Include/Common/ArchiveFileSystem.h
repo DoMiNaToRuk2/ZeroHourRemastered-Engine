@@ -149,6 +149,7 @@ public:
 	void loadMods();
 	Int loadRemasterHDTextures();	///< 0 Hour Remastered (Phase 6): mount the HD texture archives if RemasterHDTextures is on; returns the number of files mounted
 	Int loadRemasterHDModels();	///< 0 Hour Remastered (shade, plan E): mount the replacement model archives if RemasterHDModels is on; returns the number of models mounted
+	Int loadRemasterModels();	///< 0 Hour Remastered (upgrade parts): mount the add-on models (art\w3d\zhr_*.w3d and art\textures\zhr_* only) from GameData\RemasterModels\*.hdbig if RemasterUpgradeParts is on
 
 	ArchivedDirectoryInfo* friend_getArchivedDirectoryInfo(const Char* directory);
 

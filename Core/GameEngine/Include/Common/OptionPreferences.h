@@ -147,6 +147,7 @@ public:
 	Int getRemasterShadowInfantryDecals(); ///< 0 Hour Remastered: RemasterShadowInfantryDecals = Off (default) / On (W5/F5 chunk 4)
 	Int getRemasterShadowTerrain(); ///< 0 Hour Remastered: RemasterShadowTerrain = Off (default) / On: the terrain casts (W5/F5 chunk 4)
 	Int getRemasterHDTextures(); ///< 0 Hour Remastered: RemasterHDTextures = Off (default) / On: mount the HD texture archives (Phase 6)
+	Int getRemasterUpgradeParts(); ///< 0 Hour Remastered: RemasterUpgradeParts = Off (default) / On: draw-only upgrade parts on units
 	Int getRemasterSoftParticles(); ///< 0 Hour Remastered: RemasterSoftParticles = Off (default) / On: particles fade where they meet the scene (F6)
 	Real getRemasterSoftParticlesFade(); ///< 0 Hour Remastered: RemasterSoftParticlesFade = 0.05..4 (default 0.5): the fade length per particle size (F6)
 	Int getRemasterNormalMaps(); ///< 0 Hour Remastered: RemasterNormalMaps = Off (default) / On: units and buildings lit per pixel with normal maps (F7)

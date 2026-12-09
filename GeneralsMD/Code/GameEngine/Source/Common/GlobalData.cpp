@@ -1144,6 +1144,10 @@ GlobalData::GlobalData()
 	m_remasterWaterQuality.clear();
 	m_remasterWaterTime.clear();	// F8 chunk 3b
 	m_remasterTaa = 0;	// F9
+	m_remasterUpgradeParts = 0;	// upgrade parts
+	m_remasterUpgradePartsSwitch.clear();
+	m_remasterModelsFiles = 0;
+	m_remasterUpgradePartsForce = FALSE;
 	m_remasterTaaSwitch.clear();
 	m_remasterTaaStabilityKey = 0.5f;
 	m_remasterTaaStability.clear();
@@ -1570,6 +1574,7 @@ void GlobalData::parseGameDataDefinition( INI* ini )
 	TheWritableGlobalData->m_remasterTaa = optionPref.getRemasterTAA();	// F9
 	TheWritableGlobalData->m_remasterSmoothShading = optionPref.getRemasterSmoothShading();	// shade (plan B)
 	TheWritableGlobalData->m_remasterHDModels = optionPref.getRemasterHDModels();	// shade (plan E)
+	TheWritableGlobalData->m_remasterUpgradeParts = optionPref.getRemasterUpgradeParts();	// upgrade parts
 	TheWritableGlobalData->m_remasterTaaStabilityKey = optionPref.getRemasterTaaStability();
 	TheWritableGlobalData->m_remasterTaaSharpenKey = optionPref.getRemasterTaaSharpen();
 	TheWritableGlobalData->m_remasterSmoothWheels = optionPref.getRemasterSmoothWheels();	// draw track

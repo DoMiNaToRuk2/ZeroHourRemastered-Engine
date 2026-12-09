@@ -832,6 +832,11 @@ public:
 	Int m_remasterSceneLightsShadows;	///< Options.ini RemasterSceneLightsShadows = Off (default) / On: things block the scene lights (screen-space shadows)
 	AsciiString m_remasterSceneLightsShadowsSwitch;	///< -remasterSceneLightsShadows <on|off>: overrides it
 	AsciiString m_remasterSceneLightsMax;	///< -remasterSceneLightsMax <1..16>: testing aid, the most lights used (empty = 16)
+	// Upgrade parts (draw-only add-ons, docs\plans\MODELS_AND_UPGRADES.md section 3; after the last remaster member, G56)
+	Int m_remasterUpgradeParts;	///< Options.ini RemasterUpgradeParts = Off (default) / On (0 / 1): units show small extra parts for upgrades they have (client only, never read by logic)
+	AsciiString m_remasterUpgradePartsSwitch;	///< -remasterUpgradeParts <on|off>: overrides RemasterUpgradeParts
+	Bool m_remasterUpgradePartsForce;	///< -remasterUpgradePartsForce: testing aid, every unit in the add-on table shows its parts whether or not it has the upgrade (picture boards; client only)
+	Int m_remasterModelsFiles;	///< set by ArchiveFileSystem::loadMods: how many add-on models (art\w3d\zhr_*.w3d) were mounted from GameData\RemasterModels
 
 	// the trailing '\' is included!
   const AsciiString &getPath_UserData() const { return m_userDataDir; }

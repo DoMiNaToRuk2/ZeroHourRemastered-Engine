@@ -69,6 +69,16 @@
 #include "WW3D2/meshmdl.h"
 #include "WW3D2/ww3d.h"
 #include "Common/BitFlagsIO.h"
+// 0 Hour Remastered: upgrade parts (read-only use of the upgrade state)
+#include "Common/Player.h"
+#include "Common/Upgrade.h"
+#include "GameLogic/Module/BehaviorModule.h"
+#include "GameLogic/Module/UpgradeModule.h"
+#include "W3DDevice/GameClient/W3DRemasterAddOns.h"
+#if defined(GENERALS_ONLINE)
+#include "GameNetwork/GeneralsOnline/NGMP_include.h"	// NetworkLog (release log)
+#endif
+#include <string>
 
 
 //-------------------------------------------------------------------------------------------------
@@ -1726,6 +1736,8 @@ W3DModelDraw::W3DModelDraw(Thing *thing, const ModuleData* moduleData) : DrawMod
 {
 	int i;
 	m_animationMode = RenderObjClass::ANIM_MODE_LOOP;
+	m_remasterAddOnState = nullptr;
+	m_remasterAddOnNextCheck = 0;
 	m_hideHeadlights = true;
 	m_pauseAnimation = false;
 	m_curState = nullptr;
@@ -2095,6 +2107,9 @@ void W3DModelDraw::doDrawModule(const Matrix3D* transformMtx)
 	}
 
 	adjustAnimSpeedToMovementSpeed();
+
+	// 0 Hour Remastered: upgrade parts (draw-only add-ons), after any state change above
+	remasterAddOnsUpdate();
 
 	// set our position in the render object to our position of the drawable
 	if (m_renderObject)
@@ -2785,6 +2800,176 @@ void W3DModelDraw::setTerrainDecalOpacity(Real o)
 
 
 //-------------------------------------------------------------------------------------------------
+// 0 Hour Remastered: upgrade parts (draw-only add-ons, docs\plans\MODELS_AND_UPGRADES.md section 3)
+//-------------------------------------------------------------------------------------------------
+
+/// RemasterUpgradeParts (Options.ini, default Off) / -remasterUpgradeParts on|off.
+static Bool remasterUpgradePartsOn()
+{
+	const AsciiString& sw = TheGlobalData->m_remasterUpgradePartsSwitch;
+	if (sw.compareNoCase("on") == 0 || sw.compareNoCase("yes") == 0 || sw.compareNoCase("1") == 0)
+		return TRUE;
+	if (sw.compareNoCase("off") == 0 || sw.compareNoCase("no") == 0 || sw.compareNoCase("0") == 0)
+		return FALSE;
+	return TheGlobalData->m_remasterUpgradeParts != 0;
+}
+
+/// Does this unit show `upgradeName`? Const reads only: the unit's own upgrade module that the upgrade triggers (the
+/// module's "done" flag is what changes the unit's numbers), else the controlling player's completed upgrades.
+static Bool remasterObjectHasUpgrade(const Object* obj, const char* upgradeName)
+{
+	if (obj == nullptr)
+		return FALSE;
+	const std::string name(upgradeName);
+	Bool sawModule = FALSE;
+	BehaviorModule** modules = obj->getBehaviorModules();
+	for (BehaviorModule** m = modules; m && *m; ++m)
+	{
+		UpgradeModuleInterface* u = (*m)->getUpgrade();
+		if (u == nullptr)
+			continue;
+		const UpgradeModule* um = dynamic_cast<const UpgradeModule*>(*m);
+		if (um != nullptr && um->isTriggeredBy(name))
+		{
+			sawModule = TRUE;
+			if (u->isAlreadyUpgraded())
+				return TRUE;
+		}
+	}
+	if (sawModule)
+		return FALSE;
+	const Player* player = obj->getControllingPlayer();
+	const UpgradeTemplate* t = TheUpgradeCenter ? TheUpgradeCenter->findUpgrade(upgradeName) : nullptr;
+	return player != nullptr && t != nullptr && player->hasUpgradeComplete(t);
+}
+
+/// Is the part `name` of this render object shown? (sub-object names are "MODEL.PART"; the logic's ShowSubObject /
+/// HideSubObject set the hidden flag). Unknown part = shown.
+static Bool remasterPartShown(RenderObjClass* robj, const char* name)
+{
+	const size_t len = strlen(name);
+	for (Int i = 0; i < robj->Get_Num_Sub_Objects(); ++i)
+	{
+		RenderObjClass* sub = robj->Get_Sub_Object(i);
+		if (sub == nullptr)
+			continue;
+		const char* full = sub->Get_Name();
+		const char* dot = full ? strchr(full, '.') : nullptr;
+		const char* part = dot ? dot + 1 : full;
+		const Bool match = part != nullptr && strlen(part) == len && _strnicmp(part, name, len) == 0;
+		const Bool hidden = match && sub->Is_Hidden();
+		REF_PTR_RELEASE(sub);
+		if (match)
+			return !hidden;
+	}
+	return TRUE;
+}
+
+void W3DModelDraw::remasterAddOnsDetachAll()
+{
+	for (size_t i = 0; i < m_remasterAddOns.size(); ++i)
+	{
+		RenderObjClass* addOn = m_remasterAddOns[i];
+		if (addOn == nullptr)
+			continue;
+		if (m_renderObject)
+			m_renderObject->Remove_Sub_Object(addOn);
+		REF_PTR_RELEASE(addOn);
+		m_remasterAddOns[i] = nullptr;
+	}
+	m_remasterAddOns.clear();
+	m_remasterAddOnEntries.clear();
+	m_remasterAddOnState = nullptr;
+	m_remasterAddOnNextCheck = 0;
+}
+
+void W3DModelDraw::remasterAddOnsUpdate()
+{
+	static Bool s_missing[s_remasterAddOnCount] = { 0 };	///< add-on art not found: don't ask the asset manager again
+	static Int s_on = -1;
+	if (s_on < 0)
+		s_on = remasterUpgradePartsOn() ? 1 : 0;
+	if (!s_on || m_renderObject == nullptr || m_curState == nullptr)
+		return;
+
+	// the table entries for the current model; a new render object (another model, damage state, save load) starts
+	// with none attached because nukeCurrentRender detached them
+	if (m_remasterAddOnState != m_curState)
+	{
+		std::vector<Int> entries;
+		for (Int i = 0; i < s_remasterAddOnCount; ++i)
+		{
+			if (m_curState->m_modelName.compareNoCase(s_remasterAddOns[i].model) == 0)
+				entries.push_back(i);
+		}
+		if (entries != m_remasterAddOnEntries)
+		{
+			remasterAddOnsDetachAll();
+			m_remasterAddOnEntries = entries;
+			m_remasterAddOns.assign(entries.size(), nullptr);
+		}
+		m_remasterAddOnState = m_curState;
+		m_remasterAddOnNextCheck = 0;
+	}
+	if (m_remasterAddOnEntries.empty())
+		return;
+
+	// upgrades change at most once per logic frame; look a few times a second
+	const UnsignedInt now = TheGameLogic ? TheGameLogic->getFrame() : 0;
+	if (now < m_remasterAddOnNextCheck)
+		return;
+	m_remasterAddOnNextCheck = now + 8;
+
+	const Object* obj = getDrawable()->getObject();
+	for (size_t k = 0; k < m_remasterAddOnEntries.size(); ++k)
+	{
+		const Int idx = m_remasterAddOnEntries[k];
+		const W3DRemasterAddOn& e = s_remasterAddOns[idx];
+		const Bool want = (TheGlobalData->m_remasterUpgradePartsForce || remasterObjectHasUpgrade(obj, e.upgrade))
+			&& (e.whenShown == nullptr || remasterPartShown(m_renderObject, e.whenShown));
+		RenderObjClass*& have = m_remasterAddOns[k];
+		if (want && have == nullptr && !s_missing[idx])
+		{
+			const Int bone = m_renderObject->Get_Bone_Index(e.bone);
+			if (bone <= 0)
+			{
+				s_missing[idx] = TRUE;
+#if defined(GENERALS_ONLINE)
+				NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterUpgradeParts: %s has no bone %s for %s", e.model, e.bone, e.addOn);
+#endif
+				continue;
+			}
+			RenderObjClass* addOn = W3DDisplay::m_assetManager->Create_Render_Obj(e.addOn, getDrawable()->getScale(), m_hexColor);
+			if (addOn == nullptr)
+			{
+				s_missing[idx] = TRUE;
+#if defined(GENERALS_ONLINE)
+				NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterUpgradeParts: add-on %s not found (GameData\\RemasterModels)", e.addOn);
+#endif
+				continue;
+			}
+			addOn->Set_Collision_Type(0);	// never clickable
+			m_renderObject->Add_Sub_Object_To_Bone(addOn, bone);
+			have = addOn;	// our own reference, released in remasterAddOnsDetachAll
+#if defined(GENERALS_ONLINE)
+			static Bool s_loggedFirst[s_remasterAddOnCount] = { 0 };
+			if (!s_loggedFirst[idx])
+			{
+				s_loggedFirst[idx] = TRUE;
+				NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterUpgradeParts: %s attached to %s bone %s (%s)", e.addOn, e.model, e.bone, e.upgrade);
+			}
+#endif
+		}
+		else if (!want && have != nullptr)
+		{
+			m_renderObject->Remove_Sub_Object(have);
+			REF_PTR_RELEASE(have);
+			have = nullptr;
+		}
+	}
+}
+
+//-------------------------------------------------------------------------------------------------
 void W3DModelDraw::nukeCurrentRender(Matrix3D* xform)
 {
 	// this needs to be "dirtied" so that the new pausing of the animation will be triggered.
@@ -2798,6 +2983,9 @@ void W3DModelDraw::nukeCurrentRender(Matrix3D* xform)
 	if(m_terrainDecal)
 		m_terrainDecal->release();
 	m_terrainDecal = nullptr;
+
+	// 0 Hour Remastered: our add-ons go with the render object they hang on
+	remasterAddOnsDetachAll();
 
 	// remove existing render object from the scene
 	if (m_renderObject)
