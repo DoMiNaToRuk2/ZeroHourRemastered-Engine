@@ -475,6 +475,94 @@ Int ArchiveFileSystem::loadRemasterHDTextures()
 	return total;
 }
 
+// 0 Hour Remastered (upgrade parts, docs\plans\MODELS_AND_UPGRADES.md section 3): mount the draw-only add-on models when
+// RemasterUpgradeParts (or -remasterUpgradeParts) is on. Folder GameData\RemasterModels, archives *.hdbig (never seen by
+// the game folder's "*.big" scan). Only NEW names are taken: art\w3d\zhr_*.w3d and their textures art\textures\zhr_*.tga/.dds, and only when no other archive or loose
+// file already has that path, so no existing model, texture or INI can ever be replaced from here.
+Int ArchiveFileSystem::loadRemasterModels()
+{
+	const AsciiString& sw = TheGlobalData->m_remasterUpgradePartsSwitch;
+	Bool on = TheGlobalData->m_remasterUpgradeParts != 0;
+	if (sw.compareNoCase("on") == 0 || sw.compareNoCase("yes") == 0 || sw.compareNoCase("1") == 0)
+		on = TRUE;
+	else if (sw.compareNoCase("off") == 0 || sw.compareNoCase("no") == 0 || sw.compareNoCase("0") == 0)
+		on = FALSE;
+	if (!on)
+		return 0;
+
+	AsciiString dir = "RemasterModels\\";
+	FilenameList archives;
+	TheLocalFileSystem->getFileListInDirectory(dir, "", "*.hdbig", archives, FALSE);
+
+	Int total = 0;
+	for (FilenameListIter it = archives.begin(); it != archives.end(); ++it)
+	{
+		if (!it->endsWithNoCase(".hdbig"))
+			continue;
+		if (m_archiveFileMap.find(*it) != m_archiveFileMap.end())
+			continue;
+		ArchiveFile *archiveFile = openArchiveFile(it->str());
+		if (archiveFile == nullptr)
+			continue;
+
+		FilenameList filenameList;
+		archiveFile->getFileListInDirectory("", "", "*", filenameList, TRUE);
+		Int taken = 0;
+		Int skipped = 0;
+		for (FilenameListIter f = filenameList.begin(); f != filenameList.end(); ++f)
+		{
+			AsciiString lower = *f;
+			lower.toLower();
+			const Bool model = lower.startsWith("art\\w3d\\zhr_") && lower.endsWith(".w3d");
+			const Bool texture = lower.startsWith("art\\textures\\zhr_") && (lower.endsWith(".tga") || lower.endsWith(".dds"));
+			if (!model && !texture)
+			{
+				++skipped;
+				continue;
+			}
+			// a new name only: never shadow a file that exists anywhere else
+			FileInfo info;
+			if (TheLocalFileSystem->getFileInfo(lower, &info) || getFileInfo(lower, &info))
+			{
+				++skipped;
+				continue;
+			}
+			ArchivedDirectoryInfo *dirInfo = &m_rootDirectory;
+			AsciiString path;
+			AsciiString token;
+			AsciiString tokenizer = lower;
+			Bool infoInPath = tokenizer.nextToken(&token, "\\/");
+			while (infoInPath && (!token.find('.') || tokenizer.find('.')))
+			{
+				path.concat(token);
+				path.concat('\\');
+				ArchivedDirectoryInfoMap::iterator tempiter = dirInfo->m_directories.find(token);
+				if (tempiter == dirInfo->m_directories.end())
+				{
+					dirInfo = &(dirInfo->m_directories[token]);
+					dirInfo->m_path = path;
+					dirInfo->m_directoryName = token;
+				}
+				else
+				{
+					dirInfo = &tempiter->second;
+				}
+				infoInPath = tokenizer.nextToken(&token, "\\/");
+			}
+			ArchivedFileLocationMap::iterator fileIt = dirInfo->m_files.find(token);
+			dirInfo->m_files.insert(fileIt, std::make_pair(token, archiveFile));
+			++taken;
+		}
+		m_archiveFileMap[*it] = archiveFile;
+		total += taken;
+#if defined(GENERALS_ONLINE)
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterUpgradeParts: %s: %d add-on models mounted, %d skipped (not art\\w3d\\zhr_*.w3d or art\\textures\\zhr_*, or the name already exists)",
+			archiveFile->getName().str(), taken, skipped);
+#endif
+	}
+	return total;
+}
+
 void ArchiveFileSystem::loadMods()
 {
 #if defined(GENERALS_ONLINE) && defined(GENERALS_ONLINE_COMMUNITY_PATCH_CHANGES)
@@ -502,6 +590,7 @@ void ArchiveFileSystem::loadMods()
 	// 0 Hour Remastered (Phase 6): HD textures in front of retail and the Community Patch; -mod archives below still go in
 	// front of them.
 	TheWritableGlobalData->m_remasterHDTexturesFiles = loadRemasterHDTextures();
+	TheWritableGlobalData->m_remasterModelsFiles = loadRemasterModels();	// upgrade parts: new names only
 
 	if (TheGlobalData->m_modBIG.isNotEmpty())
 	{

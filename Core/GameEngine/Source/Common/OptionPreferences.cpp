@@ -1259,6 +1259,22 @@ Int OptionPreferences::getRemasterShadowTerrain()
 
 // 0 Hour Remastered (Phase 6): RemasterHDTextures = Off (default) / On: mount GameData\RemasterHD\*.hdbig (HD model, effect and UI
 // textures) in front of retail and the Community Patch; only image files under Art\Textures are taken from them.
+// 0 Hour Remastered (upgrade parts): RemasterUpgradeParts = Off (default) / On: units show small extra parts (ammo cans, armour
+// plates, ...) for upgrades they have; the draw code only reads the upgrade state (docs\plans\MODELS_AND_UPGRADES.md section 3).
+Int OptionPreferences::getRemasterUpgradeParts()
+{
+	OptionPreferences::const_iterator it = find("RemasterUpgradeParts");
+	if (it == end())
+		return 0;
+
+	AsciiString value = it->second;
+	value.trim();
+	if (value.compareNoCase("on") == 0 || value.compareNoCase("yes") == 0) {
+		return 1;
+	}
+	return 0;
+}
+
 Int OptionPreferences::getRemasterHDTextures()
 {
 	return remasterOnOffKey(*this, "RemasterHDTextures");

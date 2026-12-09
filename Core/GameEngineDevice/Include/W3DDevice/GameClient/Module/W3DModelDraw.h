@@ -508,6 +508,16 @@ private:
 	Bool													m_pauseAnimation;
 	Int														m_animationMode;
 
+	// 0 Hour Remastered (upgrade parts, docs\plans\MODELS_AND_UPGRADES.md section 3): draw-only add-on meshes hung on
+	// m_renderObject's bones when the unit has an upgrade. Client only: never saved, never read by logic, own list
+	// (not m_subObjectVec), attached after validateStuff, dropped with the render object.
+	std::vector<RenderObjClass*>	m_remasterAddOns;									///< one per entry in m_remasterAddOnEntries; nullptr = not attached
+	std::vector<Int>							m_remasterAddOnEntries;						///< indexes into the add-on table for the current model
+	const ModelConditionInfo*			m_remasterAddOnState;							///< the state m_remasterAddOnEntries was built for
+	UnsignedInt										m_remasterAddOnNextCheck;					///< logic frame of the next upgrade re-check
+	void remasterAddOnsUpdate();
+	void remasterAddOnsDetachAll();
+
 	void adjustAnimation(const ModelConditionInfo* prevState, Real prevAnimFraction);
 	Real getCurrentAnimFraction() const;
 	void applyCorrectModelStateAnimation();
