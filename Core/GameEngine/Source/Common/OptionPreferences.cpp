@@ -1108,6 +1108,13 @@ Real OptionPreferences::getRemasterFilmExposure()
 	return remasterRealKey(*this, "RemasterFilmExposure", -1000.0f, -2.0f, 2.0f);
 }
 
+// 0 Hour Remastered (look track): RemasterGrade = 0..1, the stronger colour grade after the curve (more contrast, darker shadows,
+// warmer); absent or not a number = 0, off.
+Real OptionPreferences::getRemasterGrade()
+{
+	return remasterRealKey(*this, "RemasterGrade", 0.0f, 0.0f, 1.0f);
+}
+
 // 0 Hour Remastered (F3 chunk 5): RemasterFilmToe = 0..1, the filmic curve's (Film) toe lift; absent or not a number = -1000, the
 // curve's default (0.75 for Film).
 Real OptionPreferences::getRemasterFilmToe()

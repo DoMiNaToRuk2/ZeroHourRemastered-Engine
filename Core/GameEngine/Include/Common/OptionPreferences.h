@@ -133,6 +133,7 @@ public:
 	Int getRemasterTonemap(); ///< 0 Hour Remastered: RemasterTonemap = Off/ACES/Film (default Off; 0/1/2): the native DX11 renderer tone-maps the HDR world before the UI (F3; Film = the filmic look the user picked, "Film 0.5")
 	Real getRemasterTonemapStrength(); ///< 0 Hour Remastered: RemasterTonemapStrength = 0..1 (absent: -1 = the curve's default, 1 for ACES, 0.5 for Film): the curve blended with the plain clamp (F3)
 	Real getRemasterFilmExposure(); ///< 0 Hour Remastered: RemasterFilmExposure = -2..2 stops (absent: -1000 = the curve's default, +0.3 for Film): the filmic curve's exposure (F3 chunk 5)
+	Real getRemasterGrade(); ///< 0 Hour Remastered: RemasterGrade = 0..1 (absent: 0 = off): the stronger colour grade after the curve (look track)
 	Real getRemasterFilmToe(); ///< 0 Hour Remastered: RemasterFilmToe = 0..1 (absent: -1000 = the curve's default, 0.75 for Film): the filmic curve's toe lift (F3 chunk 5)
 	Real getRemasterBloomScatter(); ///< 0 Hour Remastered: RemasterBloomScatter = 0.5..2 (default 1 = neutral): the bloom's weight per coarser level (F3 chunk 5)
 	Int getRemasterShadows(); ///< 0 Hour Remastered: RemasterShadows = Off (default) / On: the sun shadow map instead of the classic shadows (W5/F5)

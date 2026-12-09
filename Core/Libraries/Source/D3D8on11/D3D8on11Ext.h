@@ -78,7 +78,9 @@ static const GUID IID_IRemasterD3D11Ext = { 0xa3c1e5f2, 0x7b4d, 0x4c8e, { 0x9f, 
 ///     and WATER_FOAM (12-14); chunk 3c: WaterDrawsShaded).
 /// 20: F9 (temporal anti-aliasing: RemasterTaaSettings / SetTaaSettings, SetTaaFrame and (chunk 3) RemasterTaaObject /
 ///     SetTaaObject appended at the end).
-#define REMASTER_D3D11_EXT_VERSION 20
+/// 21: look track (renderer lighting options): RemasterHdrSettings.grade (the stronger colour grade, 0..1, in the last reserved
+///     field; 0 = version 20's picture; a version 20 renderer refuses anything but 0 in it).
+#define REMASTER_D3D11_EXT_VERSION 21
 
 /// The passes of a frame. WORLD is the 3D world of the tactical view (W3DDisplay::draw's drawViews(); also the menus' shell
 /// map); the UI, mouse, videos and letterbox follow it outside any pass. The others nest inside WORLD in this order (from
@@ -324,7 +326,8 @@ struct RemasterHdrSettings
 	              	///< exposure solved again so mid-grey stays put): shadows and dark mid-tones keep more of the classic level (0 = the fit)
 	float bloomScatter;	///< bloom: 0 (= 1) or 0.5..2, the weight of each coarser level against the one above it in the upsample (level k
 	                   	///< counts scatter^k; above 1 = a wider, softer glow); the composite divides by the sum of the weights
-	UINT reserved[1];	///< zero
+	float grade;	///< version 21 (look track): 0..1, the stronger colour grade after the curve (more contrast, darker shadows, warmer
+	            	///< mid-tones and highlights, a little more saturation); 0 = none (version 20's picture). The 3D world only, any curve
 };
 
 /// W3: the world target as it is now (GetWorldInfo).

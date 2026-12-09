@@ -807,6 +807,22 @@ static void W3DRemaster_ApplyWorldTarget()
 		filmExposure = filmToe = 0.0f;
 		bloomScatter = 1.0f;
 	}
+	// look track (version 21): the stronger colour grade after the curve; RemasterGrade, -remasterGrade overrides it (0 = off)
+	Real grade = TheGlobalData->m_remasterGradeKey;
+	if (!(grade >= 0.0f && grade <= 1.0f))
+		grade = 0.0f;
+	if (!TheGlobalData->m_remasterGrade.isEmpty() && !W3DRemaster_ParseReal(TheGlobalData->m_remasterGrade, 0.0f, 1.0f, false, grade))
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterGrade '%s' is out of range (0..1); 0 (off) is used",
+			TheGlobalData->m_remasterGrade.str());
+		grade = 0.0f;
+	}
+	if (grade > 0.0f && extVersion < 21u)
+	{
+		if (extVersion >= 9u)
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterGrade (-remasterGrade) needs the native renderer's extension (version 21); off");
+		grade = 0.0f;
+	}
 	if (bloom && !(bloomStrength > 0.0f))
 	{
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: bloom (%s) at strength 0: off (its passes are not run)", bloomSource);
@@ -989,6 +1005,8 @@ static void W3DRemaster_ApplyWorldTarget()
 		sharpen = 0.0f;
 	}
 	settings.sharpen = scaleOn ? (float)sharpen : 0.0f;
+	if (grade > 0.0f && tonemap == REMASTER_TONEMAP_NEUTRAL)
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterGrade (-remasterGrade) needs a tone curve (RemasterTonemap, e.g. Film); off");
 	if (tonemap != REMASTER_TONEMAP_NEUTRAL)
 	{
 		RemasterHdrSettings hdr = {};
@@ -998,6 +1016,7 @@ static void W3DRemaster_ApplyWorldTarget()
 		hdr.whitePoint = (float)white;
 		hdr.filmExposure = (float)filmExposure;	// F3 chunk 4 (0 = chunk 3's)
 		hdr.filmToe = (float)filmToe;
+		hdr.grade = (float)grade;	// look track (version 21; 0 = off)
 		if (bloom)
 		{
 			hdr.bloom = 1;	// F3 chunk 3
@@ -1043,6 +1062,9 @@ static void W3DRemaster_ApplyWorldTarget()
 			if (filmExposure != 0.0f || filmToe != 0.0f)
 				NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: the filmic curve's exposure %+g stops, toe %g (%s; the filmic curve only)",
 					(double)filmExposure, (double)filmToe, filmLook ? "the film look, RemasterFilmExposure / RemasterFilmToe" : "RemasterFilmExposure / RemasterFilmToe");
+			if (grade > 0.0f)
+				NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: colour grade %g (RemasterGrade / -remasterGrade): more contrast, darker shadows, "
+					"warmer; the 3D world only", (double)grade);
 			s_f3On = true;
 			s_f3Variant = s_f3Current = tonemap;
 			s_f3Settings = settings;

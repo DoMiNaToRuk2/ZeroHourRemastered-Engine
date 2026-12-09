@@ -3439,7 +3439,7 @@ static bool DrawRampScene(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, const R
 }
 
 // F3 chunk 2: tone mapping (RemasterWorldSettings.tonemap, RemasterHdrSettings; extension version 9).
-//   ext.hdr.settings: a wrong size, a strength, knee or white point out of range, NaN, a bloom and a reserved value are refused;
+//   ext.hdr.settings: a wrong size, a strength, knee or white point out of range, NaN, a bloom and a colour grade out of 0..1 are refused;
 //     a curve with the 8-bit target and HDR with a render scale and no curve too; the frame drawn after them uses the defaults.
 //   ext.tonemap.off: ext.postaa's frame with the HDR target and the neutral tonemap: WorldSceneDone changes nothing (0 px against
 //     the same frame without it, i.e. rt_world.hdr's write-back at World's end).
@@ -3481,7 +3481,7 @@ void SelfTest::TestTonemap(IRemasterD3D11Ext* ext)
 		bad.bloom = 1;
 		accepted += ext->SetHdrSettings(&bad) ? 1 : 0;
 		bad = hdrDefault;
-		bad.reserved[0] = 7;
+		bad.grade = 7.0f;
 		accepted += ext->SetHdrSettings(&bad) ? 1 : 0;
 		RemasterWorldSettings wrong = aces;
 		wrong.target = REMASTER_WORLD_TARGET_LDR;
@@ -3497,7 +3497,7 @@ void SelfTest::TestTonemap(IRemasterD3D11Ext* ext)
 		if (accepted || !goodOk)
 			m_report.Fail("ext.hdr.settings", std::to_string(accepted) + " of 10 wrong settings accepted" + (goodOk ? "" : "; the defaults refused"));
 		else
-			m_report.Line("ext.hdr.settings", "wrong size, strength 1.5 and NaN, knee 0.3, white point 1, a bloom, a reserved value, a curve with the LDR target, "
+			m_report.Line("ext.hdr.settings", "wrong size, strength 1.5 and NaN, knee 0.3, white point 1, a bloom, a colour grade of 7, a curve with the LDR target, "
 				"HDR with a render scale and no curve and an unknown tonemap refused; the defaults accepted");
 	}
 
@@ -3598,6 +3598,96 @@ void SelfTest::TestTonemap(IRemasterD3D11Ext* ext)
 			m_report.Line("ext.tonemap.aces", buf);
 		else
 			m_report.Fail("ext.tonemap.aces", buf);
+	}
+	{
+		// Look track (version 21): the colour grade after the curve. The clamp's ramp (grade 0) against the same ramp with grade 0.5
+		// and 1: every pixel must be the CPU's grade of the grade-0 pixel (within 2 levels), the ramp stays monotonic, the grade
+		// warms (red above blue in the mid-tones and highlights) and darkens the darkest tones; a grade of 0 changes nothing.
+		std::vector<DWORD> g0, gh, g1;
+		RemasterHdrSettings half = hdrDefault, full = hdrDefault;
+		half.grade = 0.5f;
+		full.grade = 1.0f;
+		bool ok = DrawRampScene(m_dev, ext, clamp, hdrDefault, g0, error);
+		ok = ok && DrawRampScene(m_dev, ext, clamp, half, gh, error);
+		ok = ok && DrawRampScene(m_dev, ext, clamp, full, g1, error);
+		ext->SetHdrSettings(&hdrDefault);
+		if (!ok)
+		{
+			m_report.Fail("ext.grade.ramp", error);
+			return;
+		}
+		auto gradeCpu = [](float c[3], float s)
+		{
+			for (int i = 0; i < 3; ++i)
+				c[i] = std::min(std::max(c[i], 0.0f), 1.0f);
+			const float k = 0.55f * s;
+			for (int i = 0; i < 3; ++i)
+				c[i] = c[i] + k * c[i] * (1.0f - c[i]) * (2.0f * c[i] - 1.0f);
+			const float y0 = 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2];
+			const float dark = std::min(std::max(1.0f - y0 / 0.45f, 0.0f), 1.0f);
+			for (int i = 0; i < 3; ++i)
+				c[i] *= 1.0f - 0.22f * s * dark * dark;
+			const float y1 = 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2];
+			float t = std::min(std::max((y1 - 0.1f) / 0.6f, 0.0f), 1.0f);
+			const float warmW = t * t * (3.0f - 2.0f * t);
+			c[0] *= 1.0f + 0.07f * s * warmW;
+			c[1] *= 1.0f + 0.015f * s * warmW;
+			c[2] *= 1.0f - 0.09f * s * warmW + 0.02f * s * dark;
+			const float y2 = 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2];
+			for (int i = 0; i < 3; ++i)
+				c[i] = std::min(std::max(y2 + (c[i] - y2) * (1.0f + 0.18f * s), 0.0f), 1.0f);
+		};
+		size_t off = 0, nonMono = 0, notWarm = 0, notDarker = 0, mids = 0;
+		int maxOff = 0;
+		const std::vector<DWORD>* graded[2] = { &gh, &g1 };
+		const float strengths[2] = { 0.5f, 1.0f };
+		for (int gi = 0; gi < 2; ++gi)
+		{
+			int prev = -1;
+			for (int x = 0; x < 128; ++x)
+			{
+				for (int r = 0; r < 6; ++r)
+				{
+					const size_t i = (size_t)(r * 4 + 2) * 128 + x;
+					const DWORD a = g0[i], b = (*graded[gi])[i];
+					float c[3] = { ((a >> 16) & 0xFF) / 255.0f, ((a >> 8) & 0xFF) / 255.0f, (a & 0xFF) / 255.0f };
+					gradeCpu(c, strengths[gi]);
+					const int got[3] = { (int)((b >> 16) & 0xFF), (int)((b >> 8) & 0xFF), (int)(b & 0xFF) };
+					for (int ch = 0; ch < 3; ++ch)
+					{
+						const int d = abs(got[ch] - (int)floorf(c[ch] * 255.0f + 0.5f));
+						maxOff = std::max(maxOff, d);
+						off += d > 2 ? 1 : 0;
+					}
+					if (r == 0)
+					{
+						nonMono += got[1] < prev - 1 ? 1 : 0;	// the first row (0.5..1.0) in order of the input
+						prev = got[1];
+						const int in = (int)(a & 0xFF);
+						if (gi == 1 && in >= 140 && in <= 250)
+						{
+							++mids;
+							notWarm += got[0] <= got[2] ? 1 : 0;
+						}
+					}
+				}
+			}
+		}
+		// the darkest tones: a CPU check that the grade lowers a dark grey (the ramp starts at 0.5, above the shadows)
+		{
+			float c[3] = { 0.2f, 0.2f, 0.2f };
+			gradeCpu(c, 1.0f);
+			notDarker = (c[0] + c[1] + c[2]) / 3.0f < 0.2f ? 0 : 1;
+		}
+		const bool pass = off == 0 && nonMono == 0 && notWarm == 0 && mids > 0 && notDarker == 0;
+		snprintf(buf, sizeof(buf), "%s (%d sample(s); the clamp's ramp graded at 0.5 and 1 against the CPU's grade of the ungraded pixel: %u channels off by "
+			"more than 2 levels (max %d); %u decreases along 0.5..1.0; %u of %u mid-tone pixels not warm (red <= blue) at 1; a dark grey 0.2 %s)",
+			pass ? "pass" : "FAIL", samples, (unsigned)off, maxOff, (unsigned)nonMono, (unsigned)notWarm, (unsigned)mids,
+			notDarker ? "NOT darkened" : "darkened");
+		if (pass)
+			m_report.Line("ext.grade.ramp", buf);
+		else
+			m_report.Fail("ext.grade.ramp", buf);
 	}
 	{
 		std::vector<DWORD> plain, withAces, withClamp, fallback;

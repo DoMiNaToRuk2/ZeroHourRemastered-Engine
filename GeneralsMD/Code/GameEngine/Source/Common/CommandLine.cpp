@@ -1698,6 +1698,16 @@ Int parseRemasterFilmExposure(char *args[], int num)
 	return 2;
 }
 
+// 0 Hour Remastered (look track): -remasterGrade <0..1> overrides RemasterGrade, the stronger colour grade. Client only.
+Int parseRemasterGrade(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterGrade = args[1];
+	}
+	return 2;
+}
+
 Int parseRemasterFilmToe(char *args[], int num)
 {
 	if (num > 1)
@@ -2671,6 +2681,7 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterBloomRadius", parseRemasterBloomRadius },
 	{ "-remasterFilmExposure", parseRemasterFilmExposure },
 	{ "-remasterFilmToe", parseRemasterFilmToe },
+	{ "-remasterGrade", parseRemasterGrade },
 	{ "-remasterBloomScatter", parseRemasterBloomScatter },
 	{ "-remasterShadows", parseRemasterShadows },
 	{ "-remasterShadowQuality", parseRemasterShadowQuality },

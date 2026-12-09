@@ -683,6 +683,8 @@ public:
 	AsciiString m_remasterBloomScatter;	///< -remasterBloomScatter <0.5..2>: testing aid (F3), the bloom's weight per coarser level (above 1 = a wider glow; empty = 1)
 	// F3 chunk 5 (the Options.ini keys of the tuning; after the last remaster member, G56)
 	Real m_remasterFilmExposureKey;	///< Options.ini RemasterFilmExposure = -2..2 stops (-1000 = absent: the curve's default, +0.3 with RemasterTonemap = Film, else 0); -remasterFilmExposure overrides it
+	AsciiString m_remasterGrade;	///< -remasterGrade <0..1>: the stronger colour grade (look track; empty = the Options.ini key)
+	Real m_remasterGradeKey;	///< Options.ini RemasterGrade = 0..1 (absent = 0, off); -remasterGrade overrides it
 	Real m_remasterFilmToeKey;	///< Options.ini RemasterFilmToe = 0..1 (-1000 = absent: the curve's default, 0.75 with RemasterTonemap = Film, else 0); -remasterFilmToe overrides it
 	Real m_remasterBloomScatterKey;	///< Options.ini RemasterBloomScatter = 0.5..2 (default 1 = neutral); -remasterBloomScatter overrides it
 	// W5/F5 chunk 2 (the sun shadow map; after the last remaster member, G56)

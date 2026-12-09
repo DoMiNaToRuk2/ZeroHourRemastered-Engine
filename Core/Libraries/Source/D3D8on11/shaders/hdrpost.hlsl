@@ -53,6 +53,7 @@ cbuffer HdrConstants : register(b0)
 	float4 g_scale;	// ps_down: x, y: the scaled size / the destination's; z, w: their reciprocals
 	float4 g_size;	// ps_down: x, y: the source's size; z: 1 = average in linear light (sRGB); w: the sharpen (0 = none)
 	              	// write-backs (F3 chunk 4): x: the filmic fit's linear term with a toe (0 = the fit's own)
+	              	// write-backs (look track, version 21): y: the colour grade's strength (0 = none, the picture of version 20)
 };
 
 Texture2D<float4> g_source : register(t0);	// single sample
@@ -102,6 +103,27 @@ float3 AcesFitToe(float3 x, float b)
 
 float4 CurveOf(float3 x, float a);
 
+// Look track (version 21): the stronger colour grade on top of the curve, in the encoded (display) colour 0..1, strength s 0..1.
+// Our own grade: (1) contrast, an S-curve about mid-grey that keeps 0 and 1 fixed and stays monotonic (slope 1 - k at the ends,
+// k at most 0.55); (2) darker shadows, the darkest tones pulled down by up to 22 %, nothing above about 0.45 luminance; (3) warmth,
+// red up and blue down, weighted towards the mid-tones and highlights so the shadows stay neutral to slightly cool; (4) a little
+// more saturation. At s = 0 the result is the input bit for bit (the caller skips it).
+float3 Grade(float3 c, float s)
+{
+	c = saturate(c);
+	const float k = 0.55 * s;
+	c = c + k * c * (1.0 - c) * (2.0 * c - 1.0);
+	const float y0 = dot(c, float3(0.2126, 0.7152, 0.0722));
+	const float dark = saturate(1.0 - y0 / 0.45);
+	c *= 1.0 - 0.22 * s * dark * dark;
+	const float y1 = dot(c, float3(0.2126, 0.7152, 0.0722));
+	const float warmW = smoothstep(0.1, 0.7, y1);
+	c *= float3(1.0 + 0.07 * s * warmW, 1.0 + 0.015 * s * warmW, 1.0 - 0.09 * s * warmW + 0.02 * s * dark);
+	const float y2 = dot(c, float3(0.2126, 0.7152, 0.0722));
+	c = y2 + (c - y2) * (1.0 + 0.18 * s);
+	return saturate(c);
+}
+
 float4 Curve(float4 c)
 {
 	const float variant = g_hdr0.y;
@@ -145,7 +167,8 @@ float4 CurveOf(float3 x, float a)
 	{
 		curve = float3(Shoulder(x.r, k, w), Shoulder(x.g, k, w), Shoulder(x.b, k, w));
 	}
-	return float4(clamped + g_hdr0.z * (curve - clamped), saturate(a));
+	const float3 r = clamped + g_hdr0.z * (curve - clamped);
+	return float4(g_size.y > 0.0 ? Grade(r, g_size.y) : r, saturate(a));
 }
 
 float4 ps_tonemap(float4 position : SV_Position) : SV_Target
