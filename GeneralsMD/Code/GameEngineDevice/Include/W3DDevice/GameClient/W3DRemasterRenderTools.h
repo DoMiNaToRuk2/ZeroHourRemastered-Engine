@@ -64,6 +64,8 @@ enum W3DRemasterPass
 /// Installed as DX8Wrapper_DeviceHook by W3DDisplay::init: asks each new device once for the extension and writes the
 /// "Renderer features:" line to the release log.
 void W3DRemaster_InstallDeviceHook();
+/// shade (plan B): the release-log summary of smooth shading on round parts (W3DDisplay's destructor); nothing when it is off
+void W3DRemaster_LogSmoothShadingSummary();
 
 /// Begin (true) or end (false) a pass; nothing at all without the extension.
 void W3DRemaster_MarkPass(W3DRemasterPass pass, bool begin);

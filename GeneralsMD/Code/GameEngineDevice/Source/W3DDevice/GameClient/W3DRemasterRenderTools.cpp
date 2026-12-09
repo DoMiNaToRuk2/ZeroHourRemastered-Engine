@@ -3238,9 +3238,51 @@ static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
 #endif
 }
 
+// shade (plan B): -remasterSmoothShading log writes one release-log line per round-named mesh as it loads
+static void W3DRemaster_SmoothShadingReport(const char* name, int vertices, int changed, int sides)
+{
+	if (changed < 0)
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Smooth shading: %s (%d vertices) not round; unchanged", name, vertices);
+	else
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Smooth shading: %s (%d vertices, %d sides) %d normals smoothed", name, vertices, sides, changed);
+}
+
+/// shade (plan B): RemasterSmoothShading (Options.ini, default Off) / -remasterSmoothShading on|off|log. Must run before the
+/// first model loads: the normals are changed once, when a mesh is read (MeshModelClass::remaster_smooth_round_parts).
+/// CPU side only, so it works on every renderer and needs no renderer extension.
+static void W3DRemaster_ApplySmoothShading()
+{
+	int mode = TheGlobalData->m_remasterSmoothShading == 1 ? 1 : 0;
+	const char* source = "RemasterSmoothShading";
+	const AsciiString& name = TheGlobalData->m_remasterSmoothShadingSwitch;
+	if (!name.isEmpty())
+	{
+		source = "-remasterSmoothShading";
+		if (name.compareNoCase("on") == 0)
+			mode = 1;
+		else if (name.compareNoCase("off") == 0)
+			mode = 0;
+		else if (name.compareNoCase("log") == 0)
+			mode = 2;
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterSmoothShading '%s' not understood (on|off|log); %s", name.str(), mode ? "on" : "off");
+	}
+	MeshModelRemasterSmoothRound = mode;
+	MeshModelRemasterSmoothReportFn = (mode == 2) ? W3DRemaster_SmoothShadingReport : nullptr;
+	if (mode != 0)
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: smooth shading on round parts (%s): on%s", source, mode == 2 ? ", each mesh logged" : "");
+}
+
+void W3DRemaster_LogSmoothShadingSummary()
+{
+	if (MeshModelRemasterSmoothRound != 0)
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Smooth shading: %d round parts smoothed (%d round-named meshes checked)", MeshModelRemasterSmoothDone, MeshModelRemasterSmoothChecked);
+}
+
 void W3DRemaster_InstallDeviceHook()
 {
 	DX8Wrapper_DeviceHook = W3DRemaster_DeviceHook;
+	W3DRemaster_ApplySmoothShading();	// shade (plan B): before WW3D::Init and the first model
 }
 
 void W3DRemaster_WaterSceneBegin(const CameraClass& camera, bool sceneAllows)

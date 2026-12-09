@@ -158,6 +158,7 @@ public:
 	Int getRemasterWaterReflection(); ///< 0 Hour Remastered: RemasterWaterReflection = Off | Screen (default) | Planar (= Screen): 0, 1, 2 (F8 chunk 3)
 	Int getRemasterWaterQuality(); ///< 0 Hour Remastered: RemasterWaterQuality = Medium | High (default): 0, 1 (F8 chunk 3)
 	Int getRemasterTAA(); ///< 0 Hour Remastered: RemasterTAA = Off (default) / On: temporal anti-aliasing of the opaque 3D world (F9)
+	Int getRemasterSmoothShading(); ///< 0 Hour Remastered: RemasterSmoothShading = Off (default) / On: smooth normals on round parts at load (shade, plan B)
 	Real getRemasterTaaStability(); ///< 0 Hour Remastered: RemasterTaaStability = 0..1 (default 0.5): how much history TAA keeps (F9)
 	Real getRemasterTaaSharpen(); ///< 0 Hour Remastered: RemasterTaaSharpen = 0..1 (default 0.25): the sharpen after TAA (F9)
 	Int getRemasterSoftParticlesStreaks(); ///< 0 Hour Remastered: RemasterSoftParticlesStreaks = Off / On (default): trails soften too (F6)

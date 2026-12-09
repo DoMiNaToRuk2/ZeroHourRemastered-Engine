@@ -2279,6 +2279,16 @@ Int parseRemasterTaaReference(char *args[], int num)
 	return 2;
 }
 
+// shade (plan B): -remasterSmoothShading <on|off|log> overrides RemasterSmoothShading (log = on + one release-log line per smoothed mesh).
+Int parseRemasterSmoothShading(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterSmoothShadingSwitch = args[1];
+	}
+	return 2;
+}
+
 // F9 chunk 4 board aid: -remasterTaaPoint <opaque|scene> (scene: TAA at the end of the 3D scene, effects jittered and reactive)
 Int parseRemasterTaaPoint(char *args[], int num)
 {
@@ -2739,6 +2749,7 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterTaaMotion", parseRemasterTaaMotion },
 	{ "-remasterTaaReference", parseRemasterTaaReference },
 	{ "-remasterTaaPoint", parseRemasterTaaPoint },
+	{ "-remasterSmoothShading", parseRemasterSmoothShading },
 	{ "-remasterRenderClock", parseRemasterRenderClock },
 	{ "-remasterPausePan", parseRemasterPausePan },
 	{ "-showLowFPS", parseRemasterShowLowFPS },

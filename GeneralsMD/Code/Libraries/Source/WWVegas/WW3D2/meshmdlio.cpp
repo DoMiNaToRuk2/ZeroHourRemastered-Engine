@@ -222,6 +222,259 @@ public:
 };
 
 
+
+// =============================================================================================
+// 0 Hour Remastered (shade track, plan B): smooth shading on round parts.
+// The stock wheels, tyres and barrels are 6-8 sided prisms whose vertex normals are split per facet, so in the light they
+// look like flat panels. When MeshModelRemasterSmoothRound is on, a mesh whose name says it is round (TIRE, TYRE, WHEEL,
+// BARREL, DRUM, TANK; never FX or MUZZLE parts) AND whose vertices form a ring around one of its local axes gets new vertex
+// normals on its round surface: at each vertex there, the angle-weighted average of the outward-facing facets that meet at
+// that position and lie within 66 degrees of the vertex's own normal (tools\w3d\smooth_check.py mirrors this offline). So the round surface shades smoothly (a hexagon's 60 degree steps and an octagon's 45 degree
+// steps are crossed) while the hard edges between the tread and the side wall (90 degrees) stay. Only the normal array
+// changes: vertex positions, triangles, names, bones, pivots and collision are untouched, so the logic cannot see it.
+// =============================================================================================
+#include <vector>
+#include <algorithm>
+#include <math.h>
+#include <string.h>
+#include <ctype.h>
+
+int MeshModelRemasterSmoothRound = 0;
+int MeshModelRemasterSmoothChecked = 0;
+int MeshModelRemasterSmoothDone = 0;
+MeshModelRemasterSmoothReport MeshModelRemasterSmoothReportFn = nullptr;
+
+static bool remaster_round_name(const char * name)
+{
+	char up[64];
+	int n = 0;
+	for (; name != nullptr && name[n] != 0 && n < 63; ++n) {
+		up[n] = (char)toupper((unsigned char)name[n]);
+	}
+	up[n] = 0;
+	if (n == 0 || strstr(up, "FX") != nullptr || strstr(up, "MUZZLE") != nullptr) {
+		return false;
+	}
+	static const char * const keys[] = { "TIRE", "TYRE", "WHEEL", "BARREL", "DRUM" };
+	for (int k = 0; k < (int)(sizeof(keys) / sizeof(keys[0])); ++k) {
+		if (strstr(up, keys[k]) != nullptr) {
+			return true;
+		}
+	}
+	// TANK: a round tank (oil, fuel, a tanker), never a whole unit mesh named after a tank (NVGATTTANK_D2, UVLITETANK_D)
+	if (strstr(up, "TANK") == nullptr) {
+		return false;
+	}
+	static const char * const unit_prefixes[] = { "AV", "NV", "UV", "AI", "NI", "UI" };
+	for (int k = 0; k < (int)(sizeof(unit_prefixes) / sizeof(unit_prefixes[0])); ++k) {
+		if (strncmp(up, unit_prefixes[k], 2) == 0) {
+			return false;
+		}
+	}
+	return true;
+}
+
+// The local axis (0..2) the mesh is round around, or -1; *center gets the axis's position (bounding-box middle). Round = across the other two axes the extents are within 30% of
+// each other and the outer vertices (at 80%+ of the largest radius) sit at 6 or more distinct angles with no gap above
+// 75 degrees. *sides = the number of distinct angles (2-degree bins) of the best axis.
+static int remaster_round_axis(const Vector3 * v, int n, int * sides, Vector3 * center)
+{
+	Vector3 mn = v[0], mx = v[0];
+	for (int i = 1; i < n; ++i) {
+		for (int a = 0; a < 3; ++a) {
+			if (v[i][a] < mn[a]) mn[a] = v[i][a];
+			if (v[i][a] > mx[a]) mx[a] = v[i][a];
+		}
+	}
+	int best = -1;
+	*sides = 0;
+	*center = (mn + mx) * 0.5f;
+	for (int a = 0; a < 3; ++a) {
+		const int b = (a + 1) % 3, c = (a + 2) % 3;
+		const float eb = mx[b] - mn[b], ec = mx[c] - mn[c];
+		if (eb <= 1.0e-4f || ec <= 1.0e-4f) continue;
+		if ((eb < ec ? eb / ec : ec / eb) < 0.7f) continue;
+		const float cb = 0.5f * (mx[b] + mn[b]), cc = 0.5f * (mx[c] + mn[c]);
+		float rmax = 0.0f;
+		for (int i = 0; i < n; ++i) {
+			const float db = v[i][b] - cb, dc = v[i][c] - cc;
+			const float r = sqrtf(db * db + dc * dc);
+			if (r > rmax) rmax = r;
+		}
+		if (rmax <= 1.0e-4f) continue;
+		bool bin[180];
+		memset(bin, 0, sizeof(bin));
+		for (int i = 0; i < n; ++i) {
+			const float db = v[i][b] - cb, dc = v[i][c] - cc;
+			if (sqrtf(db * db + dc * dc) < 0.8f * rmax) continue;
+			float deg = atan2f(dc, db) * (180.0f / 3.14159265f);
+			if (deg < 0.0f) deg += 360.0f;
+			int k = (int)(deg * 0.5f + 0.5f);	// 2-degree bins, rounded so 0 and 359.x meet
+			bin[k % 180] = true;
+		}
+		int count = 0, first = -1, last = -1, gap = 0;
+		for (int k = 0; k < 180; ++k) {
+			if (!bin[k]) continue;
+			// neighbouring bins are one angle split by rounding
+			if (last >= 0 && k - last == 1) { last = k; continue; }
+			if (last >= 0 && k - last > gap) gap = k - last;
+			if (first < 0) first = k;
+			last = k;
+			++count;
+		}
+		if (count == 0) continue;
+		if (first + 180 - last > gap) gap = first + 180 - last;
+		if (count >= 6 && gap * 2 <= 75 && count > *sides) {
+			*sides = count;
+			best = a;
+		}
+	}
+	return best;
+}
+
+void MeshModelClass::remaster_smooth_round_parts(const char * mesh_name)
+{
+	if (MeshModelRemasterSmoothRound == 0 || Get_Flag(SKIN) || VertexNorm == nullptr || Vertex == nullptr || Poly == nullptr) {
+		return;
+	}
+	if (!remaster_round_name(mesh_name)) {
+		return;
+	}
+	const int nv = Get_Vertex_Count();
+	const int np = Get_Polygon_Count();
+	if (nv < 8 || np < 4 || nv > 8192) {
+		return;
+	}
+	++MeshModelRemasterSmoothChecked;
+
+	const Vector3 * pos = Get_Vertex_Array();
+	Vector3 * nrm = get_vert_normals();
+	const TriIndex * tri = get_polys();
+	int sides = 0;
+	Vector3 center;
+	const int axis = remaster_round_axis(pos, nv, &sides, &center);
+	if (axis < 0) {
+		if (MeshModelRemasterSmoothRound == 2 && MeshModelRemasterSmoothReportFn != nullptr) {
+			MeshModelRemasterSmoothReportFn(Get_Name(), nv, -1, 0);	// name matched, shape is not round
+		}
+		return;
+	}
+
+	// weld: vertices at the same position (UV seams and facet splits) share one group
+	Vector3 mn = pos[0], mx = pos[0];
+	for (int i = 1; i < nv; ++i) {
+		for (int a = 0; a < 3; ++a) {
+			if (pos[i][a] < mn[a]) mn[a] = pos[i][a];
+			if (pos[i][a] > mx[a]) mx[a] = pos[i][a];
+		}
+	}
+	const float tol = 1.0e-4f * (mx - mn).Length() + 1.0e-6f;
+	std::vector<int> order(nv);
+	for (int i = 0; i < nv; ++i) order[i] = i;
+	std::sort(order.begin(), order.end(), [pos](int x, int y) { return pos[x].X < pos[y].X; });
+	std::vector<int> group(nv, -1);
+	int groups = 0;
+	for (int oi = 0; oi < nv; ++oi) {
+		const int i = order[oi];
+		if (group[i] >= 0) continue;
+		group[i] = groups;
+		for (int oj = oi + 1; oj < nv && pos[order[oj]].X - pos[i].X <= tol; ++oj) {
+			const int j = order[oj];
+			if (group[j] < 0 && fabsf(pos[j].Y - pos[i].Y) <= tol && fabsf(pos[j].Z - pos[i].Z) <= tol) {
+				group[j] = groups;
+			}
+		}
+		++groups;
+	}
+
+	// facet normals, and each group's corners (triangle * 3 + corner) with their angle
+	std::vector<Vector3> fn(np);
+	std::vector<int> start(groups + 1, 0);
+	for (int p = 0; p < np; ++p) {
+		const int idx[3] = { tri[p].I, tri[p].J, tri[p].K };
+		if (idx[0] >= nv || idx[1] >= nv || idx[2] >= nv) {
+			fn[p] = Vector3(0, 0, 0);
+			continue;
+		}
+		Vector3 f;
+		Vector3::Cross_Product(pos[idx[1]] - pos[idx[0]], pos[idx[2]] - pos[idx[0]], &f);
+		const float len = f.Length();
+		fn[p] = (len > 1.0e-12f) ? f / len : Vector3(0, 0, 0);
+		for (int k = 0; k < 3; ++k) {
+			if (idx[k] < nv) start[group[idx[k]] + 1]++;
+		}
+	}
+	for (int g = 0; g < groups; ++g) start[g + 1] += start[g];
+	std::vector<int> corner(start[groups]);
+	std::vector<float> weight(start[groups]);
+	std::vector<int> fill(start.begin(), start.end() - 1);
+	for (int p = 0; p < np; ++p) {
+		const int idx[3] = { tri[p].I, tri[p].J, tri[p].K };
+		if (idx[0] >= nv || idx[1] >= nv || idx[2] >= nv) continue;
+		for (int k = 0; k < 3; ++k) {
+			Vector3 e1 = pos[idx[(k + 1) % 3]] - pos[idx[k]];
+			Vector3 e2 = pos[idx[(k + 2) % 3]] - pos[idx[k]];
+			const float l1 = e1.Length(), l2 = e2.Length();
+			float angle = 0.0f;
+			if (l1 > 1.0e-9f && l2 > 1.0e-9f) {
+				float d = Vector3::Dot_Product(e1, e2) / (l1 * l2);
+				d = d < -1.0f ? -1.0f : (d > 1.0f ? 1.0f : d);
+				angle = acosf(d);
+			}
+			const int at = fill[group[idx[k]]]++;
+			corner[at] = p;
+			weight[at] = angle;
+		}
+	}
+
+	// Only the round surface: facets that face away from the axis (radial at their centre), at vertices whose own normal
+	// does too. Flat panels, caps and hubs keep their normals.
+	auto radial = [axis, &center](const Vector3 & p) {
+		Vector3 r = p - center;
+		r[axis] = 0.0f;
+		const float l = r.Length();
+		return (l > 1.0e-9f) ? r / l : Vector3(0, 0, 0);
+	};
+	std::vector<char> side(np);
+	for (int p = 0; p < np; ++p) {
+		const int i0 = tri[p].I, i1 = tri[p].J, i2 = tri[p].K;
+		side[p] = 0;
+		if (i0 >= nv || i1 >= nv || i2 >= nv) continue;
+		const Vector3 cen = (pos[i0] + pos[i1] + pos[i2]) / 3.0f;
+		side[p] = (fabsf(fn[p][axis]) < 0.5f && Vector3::Dot_Product(fn[p], radial(cen)) > 0.8f) ? 1 : 0;
+	}
+
+	const float cos_crease = 0.4067f;	// 66 degrees
+	std::vector<Vector3> out(nv);
+	int changed = 0;
+	for (int i = 0; i < nv; ++i) {
+		out[i] = nrm[i];
+		Vector3 ref = nrm[i];
+		const float rl = ref.Length();
+		if (rl < 0.5f) continue;
+		ref /= rl;
+		if (fabsf(ref[axis]) >= 0.6f || Vector3::Dot_Product(ref, radial(pos[i])) <= 0.7f) continue;
+		Vector3 sum(0, 0, 0);
+		const int g = group[i];
+		for (int c = start[g]; c < start[g + 1]; ++c) {
+			const Vector3 & f = fn[corner[c]];
+			if (side[corner[c]] && Vector3::Dot_Product(f, ref) >= cos_crease) {
+				sum += f * weight[c];
+			}
+		}
+		const float sl = sum.Length();
+		if (sl < 1.0e-6f) continue;
+		sum /= sl;
+		if (Vector3::Dot_Product(sum, ref) < 0.9999f) ++changed;
+		out[i] = sum;
+	}
+	for (int i = 0; i < nv; ++i) nrm[i] = out[i];
+	if (changed > 0) ++MeshModelRemasterSmoothDone;
+	if (MeshModelRemasterSmoothRound == 2 && MeshModelRemasterSmoothReportFn != nullptr) {
+		MeshModelRemasterSmoothReportFn(Get_Name(), nv, changed, sides);
+	}
+}
+
 /***********************************************************************************************
  * MeshModelClass::Load_W3D -- Load a mesh from a W3D file                                     *
  *                                                                                             *
@@ -379,6 +632,9 @@ WW3DErrorType MeshModelClass::Load_W3D(ChunkLoadClass & cload)
 	}
 
 	read_chunks(cload,context);
+
+	// 0 Hour Remastered (shade, plan B): smooth normals on round parts, normals only (see remaster_smooth_round_parts)
+	remaster_smooth_round_parts(context->Header.MeshName);
 
 	/*
 	** If this is a pre-3.0 mesh and it has vertex influences,

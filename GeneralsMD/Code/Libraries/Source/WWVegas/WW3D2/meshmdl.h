@@ -145,6 +145,16 @@ public:
 	void Shrink_Buffers();
 };
 
+// 0 Hour Remastered (shade, plan B): smooth shading on round parts. Set once by the game before any model loads
+// (W3DRemaster_ApplySmoothShading): 0 = off (the stock normals), 1 = on, 2 = on and report each smoothed mesh through the
+// callback. Only vertex normals of non-skinned meshes whose name says wheel/tyre/barrel/drum/tank AND whose shape is round
+// change; positions, names, bones and collision are never touched, so the logic cannot see it.
+extern int MeshModelRemasterSmoothRound;
+extern int MeshModelRemasterSmoothChecked;	///< meshes whose name matched (shape tested)
+extern int MeshModelRemasterSmoothDone;	///< meshes that got smooth normals
+typedef void (*MeshModelRemasterSmoothReport)(const char * name, int vertices, int changed, int sides);
+extern MeshModelRemasterSmoothReport MeshModelRemasterSmoothReportFn;
+
 class MeshModelClass : public MeshGeometryClass
 {
 	W3DMPO_CODE(MeshModelClass)
@@ -299,6 +309,9 @@ protected:
 	WW3DErrorType read_stage_texcoords(ChunkLoadClass & cload,MeshLoadContextClass * context);
 	WW3DErrorType read_per_face_texcoord_ids (ChunkLoadClass &cload, MeshLoadContextClass *context);
 	WW3DErrorType read_prelit_material (ChunkLoadClass &cload, MeshLoadContextClass *context);
+
+	// 0 Hour Remastered (shade, plan B): smooth vertex normals on round parts at load (see meshmdlio.cpp)
+	void remaster_smooth_round_parts(const char * mesh_name);
 
 	// post-processing
 	void post_process();

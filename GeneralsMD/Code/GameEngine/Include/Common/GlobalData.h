@@ -795,6 +795,9 @@ public:
 	AsciiString m_remasterTaaMotion;	///< -remasterTaaMotion <camera|rigid|full>: testing aid (F9 chunk 4), which motion TAA follows (empty = full)
 	AsciiString m_remasterTaaReference;	///< -remasterTaaReference <n>: testing aid (F9 chunk 4), paused: an equal average of the first n (2..256) jittered frames
 	AsciiString m_remasterTaaPoint;	///< -remasterTaaPoint <opaque|scene>: testing aid (F9 chunk 4), where TAA runs (empty = opaque)
+	// shade track, plan B (smooth shading on round parts; after the last remaster member, G56)
+	Int m_remasterSmoothShading;	///< Options.ini RemasterSmoothShading = Off (default) / On (0 / 1): at load, round parts (wheels, tyres, barrels, drums, round tanks: by mesh name and shape) get smooth vertex normals so they look round in the light; normals only, positions and names unchanged (client only, no renderer extension)
+	AsciiString m_remasterSmoothShadingSwitch;	///< -remasterSmoothShading <on|off|log>: overrides RemasterSmoothShading (log = on, and each smoothed mesh is written to the release log)
 
 	// the trailing '\' is included!
   const AsciiString &getPath_UserData() const { return m_userDataDir; }
