@@ -797,6 +797,10 @@ public:
 	AsciiString m_remasterTaaPoint;	///< -remasterTaaPoint <opaque|scene>: testing aid (F9 chunk 4), where TAA runs (empty = opaque)
 	// shade track, plan B (smooth shading on round parts; after the last remaster member, G56)
 	Int m_remasterSmoothShading;	///< Options.ini RemasterSmoothShading = Off (default) / On (0 / 1): at load, round parts (wheels, tyres, barrels, drums, round tanks: by mesh name and shape) get smooth vertex normals so they look round in the light; normals only, positions and names unchanged (client only, no renderer extension)
+	Int m_remasterHDModels;	///< Options.ini RemasterHDModels = Off (default) / On (0 / 1): mount replacement models (GameData\RemasterModels\*.hdbig, shade track plan E: rounder wheels) in front of retail and the Community Patch; only art\w3d\*.w3d files listed in the archive's 0hr_modelmanifest.txt whose original matches (bytes + CRC) and whose logic-visible chunks (bones, HLOD, animations, mesh names and flags) are byte-identical to it
+	AsciiString m_remasterHDModelsSwitch;	///< -remasterHDModels <on|off>: overrides RemasterHDModels
+	AsciiString m_remasterHDModelsDir;	///< -remasterHDModelsDir <folder>: testing aid, mount *.hdbig from this folder instead of GameData\RemasterModels (implies on unless -remasterHDModels off)
+	Int m_remasterHDModelsFiles;	///< set by ArchiveFileSystem::loadMods: how many replacement models were mounted
 	AsciiString m_remasterSmoothShadingSwitch;	///< -remasterSmoothShading <on|off|log>: overrides RemasterSmoothShading (log = on, and each smoothed mesh is written to the release log)
 
 	// the trailing '\' is included!

@@ -1390,6 +1390,13 @@ Int OptionPreferences::getRemasterSmoothShading()
 	return remasterOnOffKey(*this, "RemasterSmoothShading");
 }
 
+// 0 Hour Remastered (shade, plan E): RemasterHDModels = Off (default) / On: mount GameData\RemasterModels\*.hdbig (rounder wheels);
+// only whitelisted models whose bones and names are byte-identical to the original (ArchiveFileSystem::loadRemasterHDModels).
+Int OptionPreferences::getRemasterHDModels()
+{
+	return remasterOnOffKey(*this, "RemasterHDModels");
+}
+
 // 0 Hour Remastered (F9): RemasterTaaStability = 0..1 (default 0.5): how much history TAA keeps (higher = stiller and smoother).
 Real OptionPreferences::getRemasterTaaStability()
 {
