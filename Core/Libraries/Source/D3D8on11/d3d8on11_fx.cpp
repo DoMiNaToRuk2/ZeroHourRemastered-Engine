@@ -197,9 +197,13 @@ void NativeDevice8::FxBind()
 	const D3DMATRIX& proj = Transform(D3DTS_PROJECTION);
 	const RemasterFxSettings& s = m_fxSettings;
 	const RemasterFxFrame& f = m_fxFrame;
-	// The sun in view space (a direction: the view's rotation only)
+	// The shaders' space: the D3D8 view space with z made the positive depth (W3D's right-handed camera, projection _34 = -1, looks
+	// down -z: z changes sign; a reflection, so every dot product stays the same): x right, y up, the camera looking along +z
+	const float flip = proj._34 < 0.0f ? -1.0f : 1.0f;
+	// The sun in that space (a direction: the view's rotation only)
 	float sun[3];
 	TransformRow(view, f.sunDirection, false, sun);
+	sun[2] *= flip;
 	const float len = sqrtf(sun[0] * sun[0] + sun[1] * sun[1] + sun[2] * sun[2]);
 	for (int k = 0; k < 3; ++k)
 		c[k] = len > 1e-12f ? sun[k] / len : (k == 2 ? -1.0f : 0.0f);
@@ -214,22 +218,23 @@ void NativeDevice8::FxBind()
 	c[12] = s.wrap;
 	c[13] = s.fireLight;
 	c[14] = (float)f.lightCount;
-	// A pixel's view-space x and y from its position and depth: ndc = (pixel - origin) / size x 2 - 1 (y flipped), view = (ndc - P3x)
-	// x depth / Pxx. rscale: inside the scaled world the pixels are the scaled world's.
+	// A pixel's x and y in that space from its position and depth d: ndc = (pixel - origin) / size x 2 - 1 (y flipped), x = (ndc -
+	// flip x P3x) x d / Pxx. rscale: inside the scaled world the pixels are the scaled world's.
 	const double sx = m_targetScaled ? (double)m_worldScaledWidth / m_pp.BackBufferWidth : 1.0, sy = m_targetScaled ? (double)m_worldScaledHeight / m_pp.BackBufferHeight : 1.0;
 	const double vx = m_viewport.X * sx, vy = m_viewport.Y * sy, vw = m_viewport.Width * sx, vh = m_viewport.Height * sy;
 	if (vw > 0.0 && vh > 0.0 && proj._11 != 0.0f && proj._22 != 0.0f)
 	{
 		c[16] = (float)(2.0 / (vw * proj._11));
-		c[17] = (float)((-2.0 * vx / vw - 1.0 - proj._31) / proj._11);
+		c[17] = (float)((-2.0 * vx / vw - 1.0 - flip * proj._31) / proj._11);
 		c[18] = (float)(-2.0 / (vh * proj._22));
-		c[19] = (float)((2.0 * vy / vh + 1.0 - proj._32) / proj._22);
+		c[19] = (float)((2.0 * vy / vh + 1.0 - flip * proj._32) / proj._22);
 	}
 	for (UINT i = 0; i < f.lightCount && i < REMASTER_FX_MAX_LIGHTS; ++i)
 	{
 		const RemasterFxLight& l = f.lights[i];
 		float p[3];
 		TransformRow(view, l.position, true, p);
+		p[2] *= flip;
 		float* pos = &c[24 + 4 * i];
 		float* col = &c[24 + 4 * REMASTER_FX_MAX_LIGHTS + 4 * i];
 		pos[0] = p[0];
