@@ -8,6 +8,43 @@ set(VCPKG_LIBRARY_LINKAGE static)
 set(VCPKG_C_FLAGS "/D_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR")
 set(VCPKG_CXX_FLAGS "/D_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR")
 
+# 0 Hour Remastered: keep the builder's folder names (user name) out of the libraries linked into the game exe.
+# /d1trimfile cuts a folder off the start of __FILE__ (asserts and error texts in GameNetworkingSockets, protobuf,
+# abseil, curl, OpenSSL, ...), so "<buildtrees>/curl/src/.../openssl.c" is stored as "\curl\src\...\openssl.c".
+# Trimmed: the vcpkg build-tree root (bt, bt64), the packages root and the installed root that the port builds read
+# headers from, then the user profile as a catch-all. MSVC matches either slash kind, case-insensitively. A folder
+# with a space is skipped (the flag would be split). Only file-name strings change, no code. FFmpeg and OpenAL Soft
+# are left as they were: they are DLLs, and the shipped ones come from tools\media-dlls. OpenSSL gets the flags
+# through the _CL_ variable that cl.exe reads, so its "compiler:" text (built from its CFLAGS) stays as it was.
+set(ZHR_TRIM_FLAGS "")
+set(zhr_trim_dirs "")
+if(DEFINED CURRENT_BUILDTREES_DIR)
+    get_filename_component(zhr_trim_dir "${CURRENT_BUILDTREES_DIR}" DIRECTORY)
+    list(APPEND zhr_trim_dirs "${zhr_trim_dir}")
+endif()
+if(DEFINED CURRENT_PACKAGES_DIR)
+    get_filename_component(zhr_trim_dir "${CURRENT_PACKAGES_DIR}" DIRECTORY)
+    list(APPEND zhr_trim_dirs "${zhr_trim_dir}")
+endif()
+if(DEFINED _VCPKG_INSTALLED_DIR)
+    list(APPEND zhr_trim_dirs "${_VCPKG_INSTALLED_DIR}")
+endif()
+if(DEFINED ENV{USERPROFILE})
+    list(APPEND zhr_trim_dirs "$ENV{USERPROFILE}")
+endif()
+foreach(zhr_trim_dir IN LISTS zhr_trim_dirs)
+    file(TO_CMAKE_PATH "${zhr_trim_dir}" zhr_trim_dir)
+    if(NOT zhr_trim_dir STREQUAL "" AND NOT zhr_trim_dir MATCHES " ")
+        string(APPEND ZHR_TRIM_FLAGS " /d1trimfile:${zhr_trim_dir}")
+    endif()
+endforeach()
+if(PORT STREQUAL "openssl")
+    set(ENV{_CL_} "${ZHR_TRIM_FLAGS}")
+elseif(NOT PORT STREQUAL "ffmpeg" AND NOT PORT STREQUAL "openal-soft")
+    string(APPEND VCPKG_C_FLAGS "${ZHR_TRIM_FLAGS}")
+    string(APPEND VCPKG_CXX_FLAGS "${ZHR_TRIM_FLAGS}")
+endif()
+
 # Exclude compiler version from ABI hash so that weekly GitHub runner image
 # updates don't invalidate the binary cache. Minor MSVC version bumps do not
 # cause ABI incompatibilities for this project.
