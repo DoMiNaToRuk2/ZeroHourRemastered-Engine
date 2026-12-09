@@ -1152,6 +1152,8 @@ GlobalData::GlobalData()
 	m_remasterTaaMotion.clear();
 	m_remasterTaaReference.clear();
 	m_remasterTaaPoint.clear();
+	m_remasterSmoothShading = 0;	// shade (plan B)
+	m_remasterSmoothShadingSwitch.clear();
 	m_remasterWorldTarget.clear();
 	m_remasterWorldResolve.clear();
 	m_remasterExposure = 1.0f;
@@ -1531,6 +1533,7 @@ void GlobalData::parseGameDataDefinition( INI* ini )
 	TheWritableGlobalData->m_remasterWaterReflectionModeKey = optionPref.getRemasterWaterReflection();
 	TheWritableGlobalData->m_remasterWaterQualityKey = optionPref.getRemasterWaterQuality();
 	TheWritableGlobalData->m_remasterTaa = optionPref.getRemasterTAA();	// F9
+	TheWritableGlobalData->m_remasterSmoothShading = optionPref.getRemasterSmoothShading();	// shade (plan B)
 	TheWritableGlobalData->m_remasterTaaStabilityKey = optionPref.getRemasterTaaStability();
 	TheWritableGlobalData->m_remasterTaaSharpenKey = optionPref.getRemasterTaaSharpen();
 	TheWritableGlobalData->m_remasterRenderer = optionPref.getRemasterRenderer();

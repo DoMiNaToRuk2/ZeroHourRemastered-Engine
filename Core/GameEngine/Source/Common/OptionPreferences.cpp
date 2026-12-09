@@ -1383,6 +1383,13 @@ Int OptionPreferences::getRemasterTAA()
 	return remasterOnOffKey(*this, "RemasterTAA");
 }
 
+// 0 Hour Remastered (shade, plan B): RemasterSmoothShading = Off (default) / On: at load, round parts (wheels, barrels, drums) get
+// smooth vertex normals; normals only, client only.
+Int OptionPreferences::getRemasterSmoothShading()
+{
+	return remasterOnOffKey(*this, "RemasterSmoothShading");
+}
+
 // 0 Hour Remastered (F9): RemasterTaaStability = 0..1 (default 0.5): how much history TAA keeps (higher = stiller and smoother).
 Real OptionPreferences::getRemasterTaaStability()
 {
