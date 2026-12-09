@@ -171,6 +171,18 @@ static GameWindow *buttonEasy = nullptr;
 static GameWindow *buttonMedium = nullptr;
 static GameWindow *buttonHard = nullptr;
 static GameWindow *buttonDiffBack = nullptr;
+// 0 Hour Remastered: the Community Patch's MainMenu.wnd (PatchWindow.big) adds ButtonCustomMission to the
+// Solo Play menu, but its label GUI:CustomMission lives only in Patch.str, which the engine never loads, so it
+// shows "MISSING: 'GUI:CustomMission'". Keep it hidden and disabled. Null (vanilla MainMenu.wnd) = nothing to do.
+static GameWindow *buttonCustomMission = nullptr;
+static void hideCustomMissionButton()
+{
+	if (buttonCustomMission && !buttonCustomMission->winIsHidden())
+	{
+		buttonCustomMission->winHide(TRUE);
+		buttonCustomMission->winEnable(FALSE);
+	}
+}
 static GameWindow *dropDownWindows[DROPDOWN_COUNT];
 
 static Bool buttonPushed = FALSE;
@@ -532,6 +544,10 @@ void MainMenuInit( WindowLayout *layout, void *userData )
 	buttonMedium = TheWindowManager->winGetWindowFromId( parentMainMenu, buttonMediumID );
 	buttonHard = TheWindowManager->winGetWindowFromId( parentMainMenu, buttonHardID );
 	buttonDiffBack = TheWindowManager->winGetWindowFromId( parentMainMenu, buttonDiffBackID );
+	buttonCustomMission = TheWindowManager->winGetWindowFromId( parentMainMenu, TheNameKeyGenerator->nameToKey( "MainMenu.wnd:ButtonCustomMission" ) );
+	if (buttonCustomMission)
+		buttonCustomMission->winEnable(FALSE);
+	hideCustomMissionButton();
 
 	getUpdate = TheWindowManager->winGetWindowFromId( parentMainMenu, getUpdateID );
 //	buttonTRAINING = TheWindowManager->winGetWindowFromId( parentMainMenu, buttonTRAININGID );
@@ -818,6 +834,8 @@ void MainMenuUpdate( WindowLayout *layout, void *userData )
 	{
 		return;
 	}
+	// Shell transitions and the drop-down code can show menu buttons again; re-hide every frame (cheap).
+	hideCustomMissionButton();
 	if(DontShowMainMenu && justEntered)
 		justEntered = FALSE;
 
