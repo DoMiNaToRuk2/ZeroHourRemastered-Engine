@@ -765,6 +765,12 @@ struct RemasterTaaObject
 /// colour and only its sun side gets brighter and its far side darker (strength 0 = the classic colours). The frame's point
 /// lights (fires, explosions) add their light to the smoke near them (fireLight). density thickens the smoke and dust:
 /// alpha x (1 + density), the renderer only (no particle more is made). Additive draws (fire, glows, sparks) are never changed.
+///
+/// Scene lights (explosion and fire light): with sceneLights 1, a frame given inside TERRAIN or OPAQUE (SetFxFrame) lights the
+/// world drawn by OPAQUE's end (terrain, units, buildings, trees) per pixel with its point lights: each pixel's position and normal
+/// from the scene's depth, the pixel multiplied by 1 + sceneStrength x the light it gets (so the light takes the colour of what it
+/// falls on). Water, translucent meshes and particles drawn after OPAQUE are not lit by it. At most maxLights lights (the first
+/// ones of the frame) are used.
 struct RemasterFxSettings
 {
 	UINT size;	///< sizeof(RemasterFxSettings), set by the caller
@@ -774,7 +780,10 @@ struct RemasterFxSettings
 	float fireLight;	///< 0..4: the frame's point lights on the lit draws (0 = none)
 	float bend;	///< 0.1..4: how round the puffs look (the normal's slope per unit of alpha slope; 0 = 1)
 	float wrap;	///< 0..1: light wrapped around the puff's far side (0 = the plain N.L)
-	UINT reserved[5];	///< zero
+	UINT sceneLights;	///< 0 = off, 1 = the frame's point lights light the opaque world per pixel at OPAQUE's end
+	float sceneStrength;	///< 0..4: their strength (1 = the light's colour added once over the pixel's own)
+	UINT maxLights;	///< 0 = REMASTER_FX_MAX_LIGHTS; else 1..REMASTER_FX_MAX_LIGHTS: the most lights used by the scene lights
+	UINT reserved[2];	///< zero
 };
 
 /// fx track (version 22): one point light of a frame (a fire or an explosion: the game's dynamic lights).
@@ -991,6 +1000,8 @@ public:
 	/// Called once per PARTICLES pass inside WORLD, after SetSoftParticleFrame and before the pass's first draw. TRUE: until PARTICLES
 	/// ends, the soft alpha-blended particle draws are lit with this frame's sun, ambient and point lights. FALSE (off, a null
 	/// frame, a wrong size, a value out of range or NaN, not inside PARTICLES within WORLD, the pass not armed for the soft
-	/// particles): nothing is lit in that pass.
+	/// particles): nothing is lit in that pass. Also once inside TERRAIN or OPAQUE (within WORLD, before OPAQUE ends): TRUE with
+	/// sceneLights on, at least one light and the scene's depth buffer bound: at OPAQUE's end the world drawn so far is lit by the
+	/// frame's point lights; FALSE: nothing is drawn for that pass.
 	virtual BOOL STDMETHODCALLTYPE SetFxFrame(const RemasterFxFrame* frame) = 0;
 };

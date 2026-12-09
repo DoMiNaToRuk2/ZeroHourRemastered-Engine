@@ -1420,6 +1420,19 @@ Real OptionPreferences::getRemasterParticleFireLight()
 	return remasterRealKey(*this, "RemasterParticleFireLight", 1.0f, 0.0f, 4.0f);
 }
 
+// 0 Hour Remastered (fx track): RemasterSceneLights = Off (default) / On: with the native renderer, explosions and fires light the ground,
+// units and buildings around them per pixel (on top of the classic light they already give). Anything else is Off.
+Int OptionPreferences::getRemasterSceneLights()
+{
+	return remasterOnOffKey(*this, "RemasterSceneLights");
+}
+
+// 0 Hour Remastered (fx track): RemasterSceneLightsStrength = 0..4 (default 1): how strong that light is.
+Real OptionPreferences::getRemasterSceneLightsStrength()
+{
+	return remasterRealKey(*this, "RemasterSceneLightsStrength", 1.0f, 0.0f, 4.0f);
+}
+
 // 0 Hour Remastered (F6): RemasterSoftParticlesStreaks = Off / On (default): missile and jet trails soften too. Only Off turns it off.
 Int OptionPreferences::getRemasterSoftParticlesStreaks()
 {

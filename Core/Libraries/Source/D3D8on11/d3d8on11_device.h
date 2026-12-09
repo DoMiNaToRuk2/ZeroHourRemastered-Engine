@@ -1250,6 +1250,16 @@ private:
 	RemasterFxFrame m_fxFrame = {};	///< the armed pass's lights (world space)
 	bool m_fxArmed = false;	///< SetFxFrame accepted this PARTICLES pass (until it ends)
 	bool m_fxFailed = false;	///< an object could not be created (logged once); retried after the next Reset
+	bool m_fxSceneArmed = false;	///< SetFxFrame accepted a TERRAIN / OPAQUE frame: OPAQUE's end lights the world (until WORLD ends)
+	RemasterFxFrame m_fxSceneFrame = {};	///< that frame
+	ID3D11VertexShader* m_fxLightVS = nullptr;	///< shaders\fxlight.hlsl
+	ID3D11PixelShader* m_fxLightPS = nullptr;
+	ID3D11Buffer* m_fxLightConstants = nullptr;
+	ID3D11BlendState* m_fxLightBlend = nullptr;	///< DESTCOLOR x src + dest: the pixel x (1 + light)
+	ID3D11ShaderResourceView* m_fxSceneSRV = nullptr;	///< the automatic depth buffer as R24_UNORM_X8_TYPELESS (size-dependent)
+	unsigned long long m_fxSceneFrames = 0, m_fxSceneRefused = 0, m_fxSceneApplies = 0, m_fxSceneSkipped = 0, m_fxSceneLightsUsed = 0;
+	void FxSceneApply();	///< OPAQUE's end of an armed scene frame
+	bool FxSceneEnsureObjects();
 	ID3D11PixelShader* m_ffPSLit = nullptr;	///< ps_main_lit (8 stages), ps_main_lit1, ps_main_lit2
 	ID3D11PixelShader* m_ffPSLit1 = nullptr;
 	ID3D11PixelShader* m_ffPSLit2 = nullptr;

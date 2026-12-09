@@ -804,6 +804,11 @@ public:
 	AsciiString m_remasterParticleDensity;	///< -remasterParticleDensity <0..2>: overrides it
 	Real m_remasterParticleFireLightKey;	///< Options.ini RemasterParticleFireLight = 0..4 (default 1): fires and explosions light the smoke near them
 	AsciiString m_remasterParticleFireLight;	///< -remasterParticleFireLight <0..4>: overrides it
+	Int m_remasterSceneLights;	///< Options.ini RemasterSceneLights = Off (default) / On: explosions and fires light the ground, units and buildings per pixel
+	AsciiString m_remasterSceneLightsSwitch;	///< -remasterSceneLights <on|off>: overrides RemasterSceneLights
+	Real m_remasterSceneLightsStrengthKey;	///< Options.ini RemasterSceneLightsStrength = 0..4 (default 1)
+	AsciiString m_remasterSceneLightsStrength;	///< -remasterSceneLightsStrength <0..4>: overrides it
+	AsciiString m_remasterSceneLightsMax;	///< -remasterSceneLightsMax <1..16>: testing aid, the most lights used (empty = 16)
 
 	// the trailing '\' is included!
   const AsciiString &getPath_UserData() const { return m_userDataDir; }

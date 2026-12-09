@@ -4381,6 +4381,8 @@ struct SoftSceneOptions
 	DWORD colorRight = 0;	///< fx track: if not 0, the colour of the particle's right edge (x 0; the left edge, x -1000, has color)
 	const RemasterFxFrame* fx = nullptr;	///< fx track: SetFxFrame after arming (nullptr = not called)
 	BOOL fxArmed = FALSE;	///< out
+	const RemasterFxFrame* fxScene = nullptr;	///< fx track: SetFxFrame inside OPAQUE after the ground (the scene lights)
+	BOOL fxSceneArmed = FALSE;	///< out
 };
 
 static bool DrawSoftScene(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, SoftSceneOptions& o, const float* probes, int probeCount, int* red,
@@ -4453,6 +4455,7 @@ static bool DrawSoftScene(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, SoftSce
 		ext->MarkPass(REMASTER_PASS_WORLD, TRUE);
 		ext->MarkPass(REMASTER_PASS_OPAQUE, TRUE);
 		HRESULT hr = dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, ground, sizeof(V));
+		o.fxSceneArmed = o.fxScene ? ext->SetFxFrame(o.fxScene) : FALSE;
 		ext->MarkPass(REMASTER_PASS_OPAQUE, FALSE);
 		ext->MarkPass(REMASTER_PASS_PARTICLES, TRUE);
 		o.armed = o.arm ? ext->SetSoftParticleFrame(TRUE) : FALSE;
@@ -6776,6 +6779,37 @@ void SelfTest::TestFx(IRemasterD3D11Ext* ext)
 			m_report.Line("ext.fx.light", buf);
 		else
 			m_report.Fail("ext.fx.light", buf);
+	}
+	// ext.fx.scene: the scene lights. An invisible particle (alpha 0); a light (0.5 grey, full within 40 units, none beyond 80)
+	// 30 units above the ground's point under probe x -0.9 (world x -989, z -98.9): there the ground's 64 becomes 64 x (1 + 0.5 x
+	// N.L ~1) = 96 +-3; probe -0.3 (about 700 units away) keeps 64; with the scene lights off nothing changes
+	if (ok)
+	{
+		RemasterFxFrame lit = frame;
+		lit.lightCount = 1;
+		lit.lights[0].position[0] = -989.0f;
+		lit.lights[0].position[1] = 0.0f;
+		lit.lights[0].position[2] = -68.9f;
+		lit.lights[0].innerRange = 40.0f;
+		lit.lights[0].outerRange = 80.0f;
+		lit.lights[0].color[0] = lit.lights[0].color[1] = lit.lights[0].color[2] = 0.5f;
+		RemasterFxSettings scene = offSettings;
+		scene.sceneLights = 1;
+		scene.sceneStrength = 1.0f;
+		SoftSceneOptions o = flatSoft, plain = flatSoft;
+		o.color = plain.color = 0x00000000;
+		o.fxScene = &lit;
+		plain.fxScene = &lit;
+		int r[4] = {}, rp[4] = {};
+		ok = ext->SetFxSettings(&offSettings) && DrawSoftScene(m_dev, ext, plain, probes, 4, rp, nullptr, error) && ext->SetFxSettings(&scene)
+			&& DrawSoftScene(m_dev, ext, o, probes, 4, r, nullptr, error);
+		const bool pass = ok && o.fxSceneArmed && !plain.fxSceneArmed && abs(r[0] - 96) <= 3 && abs(r[2] - rp[2]) <= 1 && abs(rp[0] - 64) <= 1;
+		snprintf(buf, sizeof(buf), "%s (frame %s, off %s; probe -0.9 %d expected 96 (off %d), probe -0.3 %d (off %d))", pass ? "pass" : "FAIL",
+			o.fxSceneArmed ? "armed" : "refused", plain.fxSceneArmed ? "armed" : "refused", r[0], rp[0], r[2], rp[2]);
+		if (pass)
+			m_report.Line("ext.fx.scene", buf);
+		else
+			m_report.Fail("ext.fx.scene", buf);
 	}
 	ext->SetFxSettings(&offSettings);
 	ext->SetSoftParticleSettings(&softOff);

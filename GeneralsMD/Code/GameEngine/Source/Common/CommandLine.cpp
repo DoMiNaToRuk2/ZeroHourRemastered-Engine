@@ -2309,6 +2309,29 @@ Int parseRemasterParticleFireLight(char *args[], int num)
 	return 2;
 }
 
+// fx track (scene lights): -remasterSceneLights <on|off> and -remasterSceneLightsStrength <0..4> override their keys;
+// -remasterSceneLightsMax <1..16> is a testing aid.
+Int parseRemasterSceneLights(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterSceneLightsSwitch = args[1];
+	return 2;
+}
+
+Int parseRemasterSceneLightsStrength(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterSceneLightsStrength = args[1];
+	return 2;
+}
+
+Int parseRemasterSceneLightsMax(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterSceneLightsMax = args[1];
+	return 2;
+}
+
 // F9 chunk 4 board aid: -remasterTaaPoint <opaque|scene> (scene: TAA at the end of the 3D scene, effects jittered and reactive)
 Int parseRemasterTaaPoint(char *args[], int num)
 {
@@ -2773,6 +2796,9 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterLitParticlesStrength", parseRemasterLitParticlesStrength },
 	{ "-remasterParticleDensity", parseRemasterParticleDensity },
 	{ "-remasterParticleFireLight", parseRemasterParticleFireLight },
+	{ "-remasterSceneLights", parseRemasterSceneLights },
+	{ "-remasterSceneLightsStrength", parseRemasterSceneLightsStrength },
+	{ "-remasterSceneLightsMax", parseRemasterSceneLightsMax },
 	{ "-remasterRenderClock", parseRemasterRenderClock },
 	{ "-remasterPausePan", parseRemasterPausePan },
 	{ "-showLowFPS", parseRemasterShowLowFPS },

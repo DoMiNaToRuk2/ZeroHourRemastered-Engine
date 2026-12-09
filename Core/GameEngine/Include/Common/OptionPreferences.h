@@ -164,6 +164,8 @@ public:
 	Real getRemasterLitParticlesStrength(); ///< 0 Hour Remastered: RemasterLitParticlesStrength = 0..1 (default 0.6) (fx track)
 	Real getRemasterParticleDensity(); ///< 0 Hour Remastered: RemasterParticleDensity = 0..2 (default 0): thicker smoke and dust (fx track)
 	Real getRemasterParticleFireLight(); ///< 0 Hour Remastered: RemasterParticleFireLight = 0..4 (default 1): fire light on smoke (fx track)
+	Int getRemasterSceneLights(); ///< 0 Hour Remastered: RemasterSceneLights = Off (default) / On: explosion and fire light on the world (fx track)
+	Real getRemasterSceneLightsStrength(); ///< 0 Hour Remastered: RemasterSceneLightsStrength = 0..4 (default 1) (fx track)
 	Int getRemasterSoftParticlesStreaks(); ///< 0 Hour Remastered: RemasterSoftParticlesStreaks = Off / On (default): trails soften too (F6)
 	Int getRemasterSSAO(); ///< 0 Hour Remastered: RemasterSSAO = Off (default) / Low / High (0 / 1 / 2): screen-space ambient occlusion (F4)
 	Real getRemasterSSAOStrength(); ///< 0 Hour Remastered: RemasterSSAOStrength = 0..2 (default 1) (F4)
