@@ -5,7 +5,7 @@
 # stubs build DLLs named mss32.dll and binkw32.dll, which on x64 would pick up GameData's 32-bit copies
 # and fail with 0xC000007B. On x64 only their HEADERS are used (SOURCE_SUBDIR points at a folder that
 # does not exist, so their CMakeLists.txt files never run), and:
-#   d3d8lib  -> the DX8 headers, the Windows SDK's x64 dinput8/dxguid, and our own d3dx8compat library
+#   d3d8lib  -> our own DX8 declarations (X64Compat/dx8decl), the Windows SDK's x64 dinput8/dxguid, and our own d3dx8compat library
 #               (the 18 D3DX8 functions the game uses; Core/Libraries/Source/X64Compat).
 #   milesstub -> the Miles header and our own "silent" no-op implementation (x64 has no Miles; the
 #               OpenAL Soft back end replaces it in Phase 5 chunk 3).
@@ -15,12 +15,6 @@
 
 include(FetchContent)
 
-FetchContent_Declare(
-    dx8
-    GIT_REPOSITORY https://github.com/TheSuperHackers/min-dx8-sdk.git
-    GIT_TAG        7bddff8c01f5fb931c3cb73d4aa8e66d303d97bc
-    SOURCE_SUBDIR  zhr-x64-headers-only
-)
 FetchContent_Declare(
     miles
     GIT_REPOSITORY https://github.com/TheSuperHackers/miles-sdk-stub.git
@@ -33,11 +27,29 @@ FetchContent_Declare(
     GIT_TAG        180fc4620ed72fd700347ab837a5271fd0259901
     SOURCE_SUBDIR  zhr-x64-headers-only
 )
-FetchContent_MakeAvailable(dx8 miles bink)
+FetchContent_MakeAvailable(miles bink)
+
+# Comparison builds only (x64 chunk 7): ON compiles against the original DirectX 8 SDK headers (min-dx8-sdk) so the
+# exe can be compared with the dx8decl build (tools/x64/pe-section-compare.py). Never ON for a released build.
+option(ZHR_X64_DX8_SDK_HEADERS "x64 comparison build: use the DirectX 8 SDK headers instead of dx8decl" OFF)
+if(ZHR_X64_DX8_SDK_HEADERS)
+    FetchContent_Declare(
+        dx8
+        GIT_REPOSITORY https://github.com/TheSuperHackers/min-dx8-sdk.git
+        GIT_TAG        7bddff8c01f5fb931c3cb73d4aa8e66d303d97bc
+        SOURCE_SUBDIR  zhr-x64-headers-only
+    )
+    FetchContent_MakeAvailable(dx8)
+    set(ZHR_DX8_HEADER_DIR ${dx8_SOURCE_DIR})
+else()
+    set(ZHR_DX8_HEADER_DIR ${CMAKE_SOURCE_DIR}/Core/Libraries/Source/X64Compat/dx8decl)
+endif()
 
 # Headers only (used by d3dx8compat itself, which must not link d3d8lib: d3d8lib links it).
 add_library(zhr_dx8_headers INTERFACE)
-target_include_directories(zhr_dx8_headers INTERFACE ${dx8_SOURCE_DIR})
+# x64 chunk 7: our own D3D8/D3DX8 declarations (written from the public API reference) instead of the
+# Microsoft DirectX 8 SDK headers; dinput.h then comes from the Windows SDK like dsound.h and ddraw.h already did.
+target_include_directories(zhr_dx8_headers INTERFACE ${ZHR_DX8_HEADER_DIR})
 target_compile_definitions(zhr_dx8_headers INTERFACE BUILD_WITH_D3D8)
 
 add_library(zhr_miles_headers INTERFACE)
