@@ -32,6 +32,16 @@ if(MSVC)
     
     # /INCREMENTAL:NO prevents PDB size bloat in Debug configuration(s).
     add_link_options("/INCREMENTAL:NO")
+
+    # 0 Hour Remastered: keep the builder's folder names out of the exe. /d1trimfile cuts the source root off
+    # __FILE__ (asserts, crash logs), so "C:\...\go-x64\Core\x.cpp" becomes "\Core\x.cpp"; the build folder sits
+    # under the source root, so FetchContent sources are trimmed too. /PDBALTPATH:%_PDB% stores only the PDB file
+    # name in the exe instead of its full path. No trailing backslash: it would escape the closing quote.
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC" AND NOT IS_VS6_BUILD)
+        file(TO_NATIVE_PATH "${CMAKE_SOURCE_DIR}" ZHR_TRIM_ROOT)
+        add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:/d1trimfile:${ZHR_TRIM_ROOT}>")
+        add_link_options("/PDBALTPATH:%_PDB%")
+    endif()
 else()
     # We go a bit wild here and assume any other compiler we are going to use supports -g for debug info.
     # Add debug symbols to Release builds for crash dump analysis, profiling, and post-mortem debugging.
