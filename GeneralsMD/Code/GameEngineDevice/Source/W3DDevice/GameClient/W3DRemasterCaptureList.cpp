@@ -327,7 +327,7 @@ bool LoadList()
 }
 
 /// Upgrade parts boards: where "thing:<ObjectTemplate>[#n],height[,dx,dy]" looks: the n-th (default first) live object of that
-/// template in the object list, moved by dx, dy; unchanged when there is none (logged). Reads the logic objects only.
+/// template (or of any of A|B|C) in the object list, moved by dx, dy; unchanged when there is none (logged). Reads the logic objects only.
 void RemasterThingCentre(const char* spec, Coord3D& centre, Real& height)
 {
 	char name[128] = { 0 };
@@ -351,7 +351,20 @@ void RemasterThingCentre(const char* spec, Coord3D& centre, Real& height)
 	Int seen = 0;
 	for (Object* obj = TheGameLogic->getFirstObject(); obj != nullptr; obj = obj->getNextObject())
 	{
-		if (obj->isEffectivelyDead() || obj->getTemplate() == nullptr || obj->getTemplate()->getName().compareNoCase(name) != 0)
+		if (obj->isEffectivelyDead() || obj->getTemplate() == nullptr)
+			continue;
+		// name may list alternatives: A|B|C (the same unit in several generals' factions)
+		const char* tmpl = obj->getTemplate()->getName().str();
+		const size_t tlen = strlen(tmpl);
+		Bool match = FALSE;
+		for (const char* alt = name; *alt != 0 && !match; )
+		{
+			const char* bar = strchr(alt, '|');
+			const size_t len = bar ? (size_t)(bar - alt) : strlen(alt);
+			match = len == tlen && _strnicmp(alt, tmpl, len) == 0;
+			alt = bar ? bar + 1 : alt + len;
+		}
+		if (!match)
 			continue;
 		if (++seen < nth)
 			continue;
