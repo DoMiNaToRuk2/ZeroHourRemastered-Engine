@@ -1129,6 +1129,22 @@ GlobalData::GlobalData()
 	m_remasterWaterQualityKey = 1;
 	m_remasterWaterQuality.clear();
 	m_remasterWaterTime.clear();	// F8 chunk 3b
+	m_remasterTaa = 0;	// F9
+	m_remasterTaaSwitch.clear();
+	m_remasterTaaStabilityKey = 0.5f;
+	m_remasterTaaStability.clear();
+	m_remasterTaaSharpenKey = 0.25f;
+	m_remasterTaaSharpen.clear();
+	m_remasterTaaJitter.clear();
+	m_remasterTaaClip.clear();
+	m_remasterTaaHistory.clear();
+	m_remasterTaaWithPostAA = FALSE;
+	m_remasterTaaDebug.clear();
+	m_remasterRenderClock = 0;
+	m_remasterPausePan.clear();
+	m_remasterTaaMotion.clear();
+	m_remasterTaaReference.clear();
+	m_remasterTaaPoint.clear();
 	m_remasterWorldTarget.clear();
 	m_remasterWorldResolve.clear();
 	m_remasterExposure = 1.0f;
@@ -1506,6 +1522,9 @@ void GlobalData::parseGameDataDefinition( INI* ini )
 	TheWritableGlobalData->m_remasterWaterFoamKey = optionPref.getRemasterWaterFoam();	// F8 chunk 3
 	TheWritableGlobalData->m_remasterWaterReflectionModeKey = optionPref.getRemasterWaterReflection();
 	TheWritableGlobalData->m_remasterWaterQualityKey = optionPref.getRemasterWaterQuality();
+	TheWritableGlobalData->m_remasterTaa = optionPref.getRemasterTAA();	// F9
+	TheWritableGlobalData->m_remasterTaaStabilityKey = optionPref.getRemasterTaaStability();
+	TheWritableGlobalData->m_remasterTaaSharpenKey = optionPref.getRemasterTaaSharpen();
 	TheWritableGlobalData->m_remasterRenderer = optionPref.getRemasterRenderer();
 	TheWritableGlobalData->m_remasterD3D8Library = optionPref.getRemasterD3D8Library();
 	TheWritableGlobalData->m_systemTimeFontSize = optionPref.getSystemTimeFontSize();

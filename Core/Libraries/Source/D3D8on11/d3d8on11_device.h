@@ -27,6 +27,7 @@
 #include "d3d8on11_trace.h"
 
 #include <set>
+#include <unordered_map>
 #include <string.h>
 
 namespace d3d8on11
@@ -246,12 +247,18 @@ public:
 	BOOL STDMETHODCALLTYPE SetWaterDraw(UINT kind, float clock, DWORD shade) override;
 	BOOL STDMETHODCALLTYPE SetWaterSky(const RemasterWaterSky* sky) override;	// chunk 3b
 	UINT STDMETHODCALLTYPE WaterDrawsShaded() override;	// chunk 3c
+	// F9: IRemasterD3D11Ext version 20, temporal anti-aliasing (d3d8on11_taa.cpp)
+	BOOL STDMETHODCALLTYPE SetTaaSettings(const RemasterTaaSettings* settings) override;
+	BOOL STDMETHODCALLTYPE SetTaaFrame(UINT flags) override;
+	BOOL STDMETHODCALLTYPE SetTaaObject(const RemasterTaaObject* object) override;
 	// SelfTestAccess (W2)
 	bool ReadSceneDepth(std::vector<float>& linear, UINT& width, UINT& height, std::string& error) override;
 	// SelfTestAccess (W3c, G53; d3d8on11_pixelhistory.cpp)
 	bool ReadTargetSamples(UINT x, UINT y, UINT width, UINT height, std::vector<float>& rgba, UINT& samples, std::string& error) override;
 	// SelfTestAccess (G64 chunk 2; d3d8on11_world.cpp)
 	void MsaaAverageCheck(bool on, unsigned long long counts[5]) override;
+	// SelfTestAccess (F9 diagnostics; d3d8on11_taa.cpp)
+	bool TaaProbe(UINT x, UINT y, std::string& line) override;
 
 private:
 	/// W1: the bookkeeping of MarkPass; false when the call was refused (a mismatch), so nothing else may follow it
@@ -1396,6 +1403,141 @@ private:
 	void WaterAtMarker(RemasterPass pass, BOOL begin);	///< MarkPass: TERRAIN's end copies the depth; WATER's / WORLD's end disarm
 	void ReleaseWater();
 	void LogWaterSummary();
+	// F9 (temporal anti-aliasing, docs\plans\F9-TAA.md; after the last member above, G56) (d3d8on11_taa.cpp). Nothing here runs
+	// unless SetTaaSettings turned it on and SetTaaFrame armed a frame.
+	RemasterTaaSettings m_taaSettings = {};	///< enabled 0 = off (the default)
+	bool m_taaArmed = false;	///< SetTaaFrame accepted this frame (until TRANSLUCENT begins or WORLD ends)
+	bool m_taaJitterActive = false;	///< PrepareDraw moves projected world draws by m_taaJitter (while armed, before TAA)
+	bool m_taaCaptured = false;	///< OPAQUE's begin kept this frame's camera
+	bool m_taaAfterTranslucent = false;	///< chunk 4 (point scene): TRANSLUCENT began in this armed frame; draws until WorldSceneDone are marked reactive
+	bool m_taaHistoryValid = false;	///< the history and previous depth belong to the previous frame
+	bool m_taaFailed = false;	///< an object could not be created (logged once); retried after the next Reset
+	bool m_taaStill = false;	///< SetTaaFrame's STILL flag for this frame
+	bool m_taaWasStill = false;	///< the previous armed frame was STILL (the reference aid resets at the start of a still run)
+	float m_taaJitter[2] = {};	///< this frame's jitter in pixels
+	UINT m_taaIndex = 0;	///< frames since the last history reset (the jitter sequence's position)
+	UINT m_taaCur = 0;	///< which of the two history / depth textures this frame writes
+	DXGI_FORMAT m_taaInputFormat = DXGI_FORMAT_UNKNOWN;	///< the format m_taaInput was made with
+	unsigned long long m_taaRanWorldPass = ~0ull;	///< the WORLD pass (m_passBegins) TAA last ran in (post-AA is skipped in it)
+	D3DMATRIX m_taaView = {}, m_taaProj = {};	///< this frame's camera (OPAQUE's begin)
+	D3DVIEWPORT8 m_taaViewport = {};
+	double m_taaPrevViewProj[16] = {};	///< the previous frame's view x projection (row vectors)
+	D3DMATRIX m_taaPrevProj = {};
+	UINT m_taaWidth = 0, m_taaHeight = 0;	///< chunk 4: the size TAA's targets were made at (the world's, scaled or not)
+	ID3D11Texture2D* m_taaDepthFor = nullptr;	///< chunk 4: the depth buffer m_taaSceneDepthSRV views
+	D3DVIEWPORT8 m_taaPrevViewport = {};
+	ID3D11Texture2D* m_taaInput = nullptr;	///< single sample: the world as Present would resolve it
+	ID3D11ShaderResourceView* m_taaInputSRV = nullptr;
+	ID3D11Texture2D* m_taaHistory[2] = {};	///< R16G16B16A16_FLOAT, the back buffer's size (ping-pong)
+	ID3D11RenderTargetView* m_taaHistoryRTV[2] = {};
+	ID3D11ShaderResourceView* m_taaHistorySRV[2] = {};
+	ID3D11Texture2D* m_taaDepth[2] = {};	///< R32_FLOAT: the closest device depth (ping-pong)
+	ID3D11RenderTargetView* m_taaDepthRTV[2] = {};
+	ID3D11ShaderResourceView* m_taaDepthSRV[2] = {};
+	ID3D11ShaderResourceView* m_taaSceneDepthSRV = nullptr;	///< R24_UNORM_X8_TYPELESS view of m_sceneDepth
+	ID3D11VertexShader* m_taaVS = nullptr;
+	ID3D11PixelShader* m_taaDepthPS = nullptr;
+	ID3D11PixelShader* m_taaDepthMSPS = nullptr;
+	ID3D11PixelShader* m_taaBlendPS = nullptr;
+	ID3D11PixelShader* m_taaWritePS = nullptr;
+	ID3D11Buffer* m_taaConstants = nullptr;
+	ID3D11SamplerState* m_taaLinear = nullptr;
+	ID3D11BlendState* m_taaWriteRGB = nullptr;	///< no blending, RGB write mask
+	unsigned long long m_taaFrames = 0, m_taaRuns = 0, m_taaRefused = 0, m_taaResets = 0, m_taaCuts = 0, m_taaStillFrames = 0, m_taaSkipped = 0, m_taaJitteredDraws = 0;	///< summary
+	bool TaaEnsureObjects(DXGI_FORMAT inputFormat);	///< false (logged once) when an object cannot be created
+	void TaaAtMarker(RemasterPass pass, BOOL begin);	///< MarkPass: OPAQUE's begin keeps the camera, TRANSLUCENT's begin runs TAA, WORLD's end disarms
+	void TaaRun();	///< the TAA pass
+	void TaaAtSceneDone();	///< chunk 4 boards (point scene): WorldSceneDone runs TAA while armed
+	void TaaNoteSize();	///< chunk 4: records the world's size and depth buffer for TAA's targets (once, until ReleaseTaa)
+	/// Chunk 4 (render scale): TAA works on the world's depth buffer and size, the scaled world's inside a scaled World pass
+	ID3D11Texture2D* TaaDepthTexture() const { return (m_worldActive && m_worldScaled && m_worldDepth) ? m_worldDepth : m_sceneDepth; }
+	UINT TaaWidth() const { return (m_worldActive && m_worldScaled && m_worldDepth) ? m_worldScaledWidth : m_pp.BackBufferWidth; }
+	UINT TaaHeight() const { return (m_worldActive && m_worldScaled && m_worldDepth) ? m_worldScaledHeight : m_pp.BackBufferHeight; }
+	/// the back buffer (or its world target) is bound with TAA's depth buffer, scaled exactly when the world is
+	bool TaaTargetOk() const
+	{
+		ID3D11Texture2D* const depth = TaaDepthTexture();
+		return depth && m_renderTarget == m_backBuffer && m_targetDepthResource == (ID3D11Resource*)depth && m_targetScaled == (depth != m_sceneDepth) && m_targetDSV;
+	}
+	void TaaReset(const char* why);	///< throws the history away
+	void ReleaseTaa();	///< size-dependent and device objects (ReleaseSizeDependent)
+	void LogTaaSummary();	///< device release
+	// F9 chunk 3 (moving objects; after the last member above): the mesh table, the velocity target and the camera-cut test
+	struct TaaObjectEntry
+	{
+		unsigned long long model = 0;
+		UINT vertexCount = 0;
+		D3DMATRIX world[2] = {};	///< [0] this frame's (the first draw's), [1] the previous frame's
+		unsigned long long frame[2] = {};	///< the armed frame (m_taaFrames) each was seen in; 0 = never
+		UINT arenaFloat[2] = { ~0u, ~0u };	///< a skin's copy in that frame's arena (first float; ~0 = none)
+		UINT strideFloats[2] = {};	///< its vertex size in floats
+		UINT skinBase[2] = {};	///< its first vertex in the shared buffer
+	};
+	std::map<unsigned long long, TaaObjectEntry> m_taaObjects;	///< by RemasterTaaObject.id; aged out after 2 frames
+	RemasterTaaObject m_taaObject = {};	///< SetTaaObject: the mesh whose draws follow
+	bool m_taaObjectSet = false;	///< m_taaObject holds a mesh
+	bool m_taaVelocityUsed = false;	///< this frame drew into the velocity target (it is cleared at the first such draw)
+	ID3D11Texture2D* m_taaVelocity = nullptr;	///< R32G32_UINT, the scene depth's size and sample count: depth tag, packed motion
+	ID3D11RenderTargetView* m_taaVelocityRTV = nullptr;
+	ID3D11ShaderResourceView* m_taaVelocitySRV = nullptr;
+	ID3D11Texture2D* m_taaMotion = nullptr;	///< R32_UINT single sample: the closest sample's packed motion (0 = camera motion)
+	ID3D11RenderTargetView* m_taaMotionRTV = nullptr;
+	ID3D11ShaderResourceView* m_taaMotionSRV = nullptr;
+	ID3D11VertexShader* m_taaVelocityVS = nullptr;
+	ID3D11PixelShader* m_taaVelocityPS = nullptr;
+	ID3D11Buffer* m_taaVelocityCB = nullptr;	///< dynamic: the previous world x view-projection, the motion scale
+	ID3D11DepthStencilState* m_taaVelocityDS = nullptr;	///< depth LESS_EQUAL with the biased raster state, no write, no stencil: the samples the draw won
+	ID3D11RasterizerState* m_taaBiasRaster = nullptr;	///< the draw's raster state with kTaaRedrawBias more depth bias toward the camera
+	D3D11_RASTERIZER_DESC m_taaBiasFrom = {};	///< the raster state m_taaBiasRaster was made from
+	ID3D11RasterizerState* TaaBiasedRaster();	///< the bound raster state's biased twin (null: none could be made; the draw's own)
+	bool m_taaVelocityFailed = false;	///< creation failed (logged once): camera motion only until the next Reset
+	double m_taaPrevCamera[6] = {};	///< the previous frame's camera position and forward vector (the cut test)
+	unsigned long long m_taaObjectCalls = 0, m_taaRedraws = 0, m_taaRedrawSkipped = 0, m_taaSkinDraws = 0, m_taaAutoCuts = 0, m_taaObjectsPeak = 0;	///< summary
+	// F9 chunk 3b: the skin arena (each frame's copy of the skins' deformed vertices; ping-pong, 8 MB each)
+	ID3D11Buffer* m_taaArena[2] = {};
+	ID3D11ShaderResourceView* m_taaArenaSRV[2] = {};	///< R32_FLOAT
+	ID3D11VertexShader* m_taaVelocitySkinVS = nullptr;
+	UINT m_taaArenaUsed = 0;	///< floats used in this frame's arena
+	unsigned long long m_taaArenaFrame = 0;	///< the armed frame m_taaArenaUsed counts for
+	unsigned long long m_taaSkinRedraws = 0, m_taaArenaOverflows = 0, m_taaArenaPeak = 0;	///< summary
+	// F9 chunk 3c: trees (Trees.vso): this frame's and the previous frame's sway table (c8..c18)
+	ID3D11VertexShader* m_taaVelocityTreesVS = nullptr;
+	float m_taaSway[2][11][4] = {};	///< [0] this frame's (the first tree draw's), [1] the previous frame's
+	unsigned long long m_taaSwayFrame[2] = {};
+	unsigned long long m_taaTreeRedraws = 0;	///< summary
+	bool TaaEnsureVelocity();	///< false (logged once) when the velocity objects cannot be created
+	void TaaObjectAfterDraw(D3DPRIMITIVETYPE type, bool indexed, UINT count, UINT start, INT baseVertex, bool streams = false);	///< the moving mesh's redraw into the velocity target (streams: drawn from stream 0 / the bound indices, whose CPU copies can be read)
+	static const UINT kTaaArenaFloats = 2u * 1024u * 1024u;	///< 8 MB per frame
+	void TaaSkinCopy(TaaObjectEntry& e, bool indexed, INT baseVertex);	///< chunk 3b: a skin's vertices into this frame's arena
+	bool TaaEnsureArena();	///< false (logged once) when the arena cannot be created
+	void ReleaseTaaArena();
+	void TaaTreeAfterDraw(D3DPRIMITIVETYPE type, bool indexed, UINT count, UINT start, INT baseVertex);	///< chunk 3c: a swaying tree's redraw
+	// F9 chunk 3f: the reactive mask (the WATER pass's draws: their pixels keep less history)
+	ID3D11Texture2D* m_taaReactive = nullptr;	///< R8_UNORM, the scene depth's size and sample count (max-blended weights)
+	ID3D11RenderTargetView* m_taaReactiveRTV = nullptr;
+	ID3D11ShaderResourceView* m_taaReactiveSRV = nullptr;
+	ID3D11Texture2D* m_taaReactive1 = nullptr;	///< R8_UNORM single sample: the pixel's largest weight (the depth pass writes it)
+	ID3D11RenderTargetView* m_taaReactive1RTV = nullptr;
+	ID3D11ShaderResourceView* m_taaReactive1SRV = nullptr;
+	ID3D11PixelShader* m_taaReactivePS = nullptr;	///< no inputs (links with any vertex stage): the weight
+	ID3D11BlendState* m_taaReactiveMax = nullptr;	///< blend op MAX
+	ID3D11DepthStencilState* m_taaReactiveDS = nullptr;	///< depth LESS_EQUAL, no write, no stencil
+	bool m_taaReactiveFailed = false;	///< creation failed (logged once): no reactive mask until the next Reset
+	bool m_taaReactiveUsed = false;	///< this frame drew into the reactive target (it is cleared at the first such draw)
+	unsigned long long m_taaReactiveDraws = 0, m_taaReactiveSkipped = 0;	///< summary
+	bool TaaEnsureReactive();	///< false (logged once) when the reactive objects cannot be created
+	bool TaaReactiveAfterDraw(D3DPRIMITIVETYPE type, bool indexed, UINT count, UINT start, INT baseVertex, bool full = false);	///< a draw into the reactive target (0.5, full: 1); false when skipped
+	void ReleaseTaaReactive();
+	// F9 chunk 3g: moving decals and skins without history into the reactive mask
+	ID3D11PixelShader* m_taaReactiveFullPS = nullptr;	///< weight 1 (a skin without a previous frame)
+	ID3D11PixelShader* m_taaReactiveFF[3] = {};	///< chunk 3h: ff ps_main_reactive (8 / 1 / 2 stages): 0.5 scaled by the draw's own alpha
+	unsigned long long m_taaReactiveAlpha = 0;	///< summary: reactive draws weighted by their alpha
+	std::unordered_map<unsigned long long, unsigned long long> m_taaDecalHash[2];	///< [0] this frame, [1] the previous: decal key -> its vertices' hash
+	std::unordered_map<unsigned long long, UINT> m_taaDecalOrdinal;	///< this frame's draws per texture and position cell (the key's second half)
+	unsigned long long m_taaDecalFrame = 0;	///< m_taaFrames when m_taaDecalHash[0] was started
+	unsigned long long m_taaDecalChecks = 0, m_taaDecalReactive = 0, m_taaSkinReactive = 0;	///< summary
+	unsigned long long m_taaSceneReactive = 0, m_taaSceneRuns = 0;	///< summary (chunk 4, point scene): effect draws marked reactive, TAA passes at WorldSceneDone
+	void TaaDecalAfterDraw(D3DPRIMITIVETYPE type, bool indexed, UINT count, UINT start, INT baseVertex);	///< an OPAQUE decal draw: marked when its vertices changed
 };
 
 } // namespace d3d8on11

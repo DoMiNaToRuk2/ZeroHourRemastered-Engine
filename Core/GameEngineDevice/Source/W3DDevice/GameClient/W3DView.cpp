@@ -2764,6 +2764,7 @@ void W3DView::lookAt( const Coord3D *o )
 	m_CameraArrivedAtWaypointOnPathFlag = false;
 
 	m_recalcCamera = true;
+	++DX8Wrapper_CameraCuts;	// 0 Hour Remastered (F9 chunk 3f): a camera jump (TAA throws its history away)
 }
 
 //-------------------------------------------------------------------------------------------------

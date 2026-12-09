@@ -31,8 +31,9 @@ void W3DRemaster_DumpCapsIfRequested();
 void W3DRemaster_SelfTestIfRequested();
 
 /// -remasterCaptureFrames <f1,f2,...> [-remasterCaptureDir <dir>]: saves the finished back buffer as
-/// <dir>\f<frame>.png the first time the logic frame reaches each listed frame. Call right before
-/// the frame is presented.
+/// <dir>\f<frame>.png the first time the logic frame reaches each listed frame. F9 testing aid: an entry "f.j" saves the j-th
+/// rendered frame after the logic reached frame f (0 = the first; smooth mode draws several per logic frame) as
+/// <dir>\f<frame>_<jj>.png. Call right before the frame is presented (once per rendered frame).
 void W3DRemaster_CaptureFrameIfRequested();
 
 /// -remasterCaptureList (W3DRemasterCaptureList.cpp): saves the finished back buffer as a PNG (the same code as the captures

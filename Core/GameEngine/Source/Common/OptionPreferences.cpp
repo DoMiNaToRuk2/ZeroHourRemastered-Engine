@@ -1369,6 +1369,25 @@ Int OptionPreferences::getRemasterWaterQuality()
 	return value.compareNoCase("medium") == 0 ? 0 : 1;
 }
 
+// 0 Hour Remastered (F9): RemasterTAA = Off (default) / On: with the native renderer, temporal anti-aliasing of the opaque 3D world
+// (terrain, models, trees, shadows, water); effects, health bars, text and the UI are drawn after it. Anything else is Off.
+Int OptionPreferences::getRemasterTAA()
+{
+	return remasterOnOffKey(*this, "RemasterTAA");
+}
+
+// 0 Hour Remastered (F9): RemasterTaaStability = 0..1 (default 0.5): how much history TAA keeps (higher = stiller and smoother).
+Real OptionPreferences::getRemasterTaaStability()
+{
+	return remasterRealKey(*this, "RemasterTaaStability", 0.5f, 0.0f, 1.0f);
+}
+
+// 0 Hour Remastered (F9): RemasterTaaSharpen = 0..1 (default 0.25): the sharpen of the picture TAA writes (0 = none).
+Real OptionPreferences::getRemasterTaaSharpen()
+{
+	return remasterRealKey(*this, "RemasterTaaSharpen", 0.25f, 0.0f, 1.0f);
+}
+
 // 0 Hour Remastered (F6): RemasterSoftParticlesStreaks = Off / On (default): missile and jet trails soften too. Only Off turns it off.
 Int OptionPreferences::getRemasterSoftParticlesStreaks()
 {

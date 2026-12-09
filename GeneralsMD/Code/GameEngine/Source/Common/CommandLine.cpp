@@ -2137,6 +2137,109 @@ Int parseRemasterWaterTime(char *args[], int num)
 }
 
 //=============================================================================
+// 0 Hour Remastered (F9, temporal anti-aliasing): -remasterTAA <on|off> overrides RemasterTAA; -remasterTaaStability and
+// -remasterTaaSharpen override their keys; -remasterTaaJitter, -remasterTaaClip, -remasterTaaHistory and -remasterTaaWithPostAA
+// are testing aids. Client rendering only (W3DRemasterRenderTools.cpp).
+Int parseRemasterTaa(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterTaaSwitch = args[1];
+	return 2;
+}
+
+Int parseRemasterTaaStability(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterTaaStability = args[1];
+	return 2;
+}
+
+Int parseRemasterTaaSharpen(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterTaaSharpen = args[1];
+	return 2;
+}
+
+Int parseRemasterTaaJitter(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterTaaJitter = args[1];
+	return 2;
+}
+
+Int parseRemasterTaaClip(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterTaaClip = args[1];
+	return 2;
+}
+
+Int parseRemasterTaaHistory(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterTaaHistory = args[1];
+	return 2;
+}
+
+Int parseRemasterTaaWithPostAA(char *args[], int num)
+{
+	TheWritableGlobalData->m_remasterTaaWithPostAA = TRUE;
+	return 1;
+}
+
+Int parseRemasterTaaDebug(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterTaaDebug = args[1];
+	return 2;
+}
+
+// F9 chunk 4 testing aids for the boards: -remasterTaaMotion <camera|rigid|full> and -remasterTaaReference <n> (paused: the
+// supersampled reference, an equal average of n jittered frames)
+Int parseRemasterTaaMotion(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterTaaMotion = args[1];
+	return 2;
+}
+
+Int parseRemasterTaaReference(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterTaaReference = args[1];
+	return 2;
+}
+
+// F9 chunk 4 board aid: -remasterTaaPoint <opaque|scene> (scene: TAA at the end of the 3D scene, effects jittered and reactive)
+Int parseRemasterTaaPoint(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterTaaPoint = args[1];
+	return 2;
+}
+
+// F9 testing aids for repeatable motion: -remasterRenderClock <fps> (smooth mode's logic accumulator advances by exactly 1/fps per
+// render update: the logic runs as always, only when relative to drawing becomes fixed) and -remasterPausePan <dx,dy[,frames]>
+// (the paused camera scrolls before the capture). Never used in speed tests.
+Int parseRemasterRenderClock(char *args[], int num)
+{
+	if (num > 1)
+	{
+		const Int fps = atoi(args[1]);
+		TheWritableGlobalData->m_remasterRenderClock = (fps >= 10 && fps <= 1000) ? fps : 0;
+	}
+	return 2;
+}
+
+Int parseRemasterPausePan(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterPausePan = args[1];
+	return 2;
+}
+
+//=============================================================================
 // 0 Hour Remastered: testing aid (W3): -remasterExposure <f> multiplies the world's colour when a separate world target is
 // written to the back buffer (default 1). Client only.
 Int parseRemasterExposure(char *args[], int num)
@@ -2546,6 +2649,19 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterWaterReflection", parseRemasterWaterReflection },
 	{ "-remasterWaterQuality", parseRemasterWaterQuality },
 	{ "-remasterWaterTime", parseRemasterWaterTime },
+	{ "-remasterTAA", parseRemasterTaa },
+	{ "-remasterTaaStability", parseRemasterTaaStability },
+	{ "-remasterTaaSharpen", parseRemasterTaaSharpen },
+	{ "-remasterTaaJitter", parseRemasterTaaJitter },
+	{ "-remasterTaaClip", parseRemasterTaaClip },
+	{ "-remasterTaaHistory", parseRemasterTaaHistory },
+	{ "-remasterTaaWithPostAA", parseRemasterTaaWithPostAA },
+	{ "-remasterTaaDebug", parseRemasterTaaDebug },
+	{ "-remasterTaaMotion", parseRemasterTaaMotion },
+	{ "-remasterTaaReference", parseRemasterTaaReference },
+	{ "-remasterTaaPoint", parseRemasterTaaPoint },
+	{ "-remasterRenderClock", parseRemasterRenderClock },
+	{ "-remasterPausePan", parseRemasterPausePan },
 	{ "-showLowFPS", parseRemasterShowLowFPS },
 	{ "-remasterVSync", parseRemasterVSync },
 

@@ -1210,6 +1210,12 @@ void NativeDevice8::ShadowApply()
 	const float vw = v.Width ? (float)v.Width : 1.0f, vh = v.Height ? (float)v.Height : 1.0f;
 	c.vp[0] = (float)v.X;
 	c.vp[1] = (float)v.Y;
+	if (m_taaJitterActive)
+	{
+		// F9: the depth was drawn with TAA's jitter; positions rebuilt from it take it back out
+		c.vp[0] += m_taaJitter[0];
+		c.vp[1] += m_taaJitter[1];
+	}
 	c.vp[2] = 2.0f / vw;
 	c.vp[3] = 2.0f / vh;
 	// rscale: inside the scaled world the pixels the shader reads and writes are the scaled world's; the D3D8 viewport is
