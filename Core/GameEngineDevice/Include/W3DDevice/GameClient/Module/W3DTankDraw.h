@@ -99,4 +99,12 @@ protected:
 	void stopMoveDebris(); ///< Stop creating debris from the tank treads.
 	void updateTreadObjects(); ///< Update pointers to sub-objects like treads.
 	void updateTreadPositions(Real uvDelta); ///< Update uv coordinates on each tread.
+
+	// 0 Hour Remastered smooth treads (draw track, plan A): each tread's scroll of the previous and the current logic frame. In smooth
+	// mode the scroll is drawn blended by the logic frame phase on every render frame; m_materialSettings holds the drawn value.
+	Real m_treadLogicU[MAX_TREADS_PER_TANK];
+	Real m_treadPrevU[MAX_TREADS_PER_TANK];
+	UnsignedInt m_treadSmoothFrame;
+	Bool m_treadSmoothValid;
+	void applySmoothTreads();
 };

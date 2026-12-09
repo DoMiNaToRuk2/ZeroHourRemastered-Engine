@@ -34,6 +34,7 @@
 #include "Common/AudioEventRTS.h"
 #include "GameClient/ParticleSys.h"
 #include "W3DDevice/GameClient/Module/W3DModelDraw.h"
+#include "GameClient/Drawable.h"
 #include "WW3D2/hanim.h"
 #include "WW3D2/rendobj.h"
 #include "WW3D2/part_emt.h"
@@ -148,6 +149,27 @@ protected:
 	void tossWheelEmitters(); ///< Destroy particle effects for wheels.
 	void enableWheelEmitters( Bool enable ); ///< Start or stop creating effects from the wheels.
 	void updateBones();
+
+	// 0 Hour Remastered smooth treads (draw track, plan A): each tread's scroll of the previous and the current logic frame. In smooth
+	// mode the scroll is drawn blended by the logic frame phase on every render frame; m_materialSettings holds the drawn value.
+	Real m_treadLogicU[MAX_TREADS_PER_TANK];
+	Real m_treadPrevU[MAX_TREADS_PER_TANK];
+	UnsignedInt m_treadSmoothFrame;
+	Bool m_treadSmoothValid;
+	void applySmoothTreads();
+
+	// 0 Hour Remastered smooth wheels (draw track, plan A): the wheel bone values of the previous and the current logic frame.
+	struct WheelBonePose
+	{
+		Real m_front, m_rear, m_midFront, m_midRear;
+		TWheelInfo m_wheel;
+	};
+	WheelBonePose m_smoothPrev;
+	WheelBonePose m_smoothCur;
+	UnsignedInt m_smoothLogicFrame;
+	Bool m_smoothValid;
+	void applyBonePose(const WheelBonePose& pose);
+	void applySmoothBonePose();
 
 	void stopMoveDebris(); ///< Stop creating debris from the tank treads.
 	void updateTreadObjects(); ///< Update pointers to sub-objects like treads.

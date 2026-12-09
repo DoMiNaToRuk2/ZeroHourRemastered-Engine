@@ -795,6 +795,13 @@ public:
 	AsciiString m_remasterTaaMotion;	///< -remasterTaaMotion <camera|rigid|full>: testing aid (F9 chunk 4), which motion TAA follows (empty = full)
 	AsciiString m_remasterTaaReference;	///< -remasterTaaReference <n>: testing aid (F9 chunk 4), paused: an equal average of the first n (2..256) jittered frames
 	AsciiString m_remasterTaaPoint;	///< -remasterTaaPoint <opaque|scene>: testing aid (F9 chunk 4), where TAA runs (empty = opaque)
+	// Draw track (plan A / G): client drawing only, never read by the logic.
+	Int m_remasterSmoothWheels;	///< Options.ini RemasterSmoothWheels = Off (default) / On: in smooth mode, wheel spin, steering, cab turn and tread scroll are drawn between logic frames like the unit itself
+	AsciiString m_remasterSmoothWheelsSwitch;	///< -remasterSmoothWheels <on|off>: overrides RemasterSmoothWheels
+	Int m_remasterSmoothAnimations;	///< Options.ini RemasterSmoothAnimations = Off (default) / On: model animations (e.g. the Gattling barrels) are drawn between their key frames instead of snapping to the nearest one
+	AsciiString m_remasterSmoothAnimationsSwitch;	///< -remasterSmoothAnimations <on|off>: overrides RemasterSmoothAnimations
+	Real m_remasterSuspensionKey;	///< Options.ini RemasterSuspension = 1..3 (default 1 = the GO look): strength of the drawn squat, nose dip, lean and rock of ground vehicles
+	AsciiString m_remasterSuspension;	///< -remasterSuspension <1..3>: overrides RemasterSuspension
 
 	// the trailing '\' is included!
   const AsciiString &getPath_UserData() const { return m_userDataDir; }

@@ -34,6 +34,7 @@
 #include "Common/GameAudio.h"
 #include "Common/GlobalData.h"
 #include "Common/ThingTemplate.h"
+#include "Common/FramePacer.h"
 #include "Common/Xfer.h"
 #include "GameLogic/Weapon.h"
 #include "GameLogic/GameLogic.h"
@@ -103,7 +104,8 @@ void W3DTankTruckDrawModuleData::buildFieldParse(MultiIniFieldParse& p)
 W3DTankTruckDraw::W3DTankTruckDraw( Thing *thing, const ModuleData* moduleData ) : W3DModelDraw( thing, moduleData ),
 m_effectsInitialized(false), m_wasAirborne(false), m_isPowersliding(false), m_frontWheelRotation(0), m_rearWheelRotation(0),
 m_frontRightTireBone(0), m_frontLeftTireBone(0), m_rearLeftTireBone(0),m_rearRightTireBone(0),
-m_prevRenderObj(nullptr)
+m_prevRenderObj(nullptr),
+m_treadSmoothFrame(~0u), m_treadSmoothValid(false), m_smoothLogicFrame(~0u), m_smoothValid(false)
 {
 	//Truck Data
 	std::fill(m_truckEffectIDs, m_truckEffectIDs + ARRAY_SIZE(m_truckEffectIDs), INVALID_PARTICLE_SYSTEM_ID);
@@ -465,6 +467,111 @@ void W3DTankTruckDraw::updateTreadObjects()
 	}
 
 	m_prevRenderObj = robj;
+	m_treadSmoothValid = false;
+}
+
+//-------------------------------------------------------------------------------------------------
+/** Set the wheel bones from one pose (the same bones, order and matrices as the GO code). */
+//-------------------------------------------------------------------------------------------------
+void W3DTankTruckDraw::applyBonePose(const WheelBonePose& pose)
+{
+	RenderObjClass* robj = getRenderObject();
+	Matrix3D wheelXfrm(1);
+	if (m_frontLeftTireBone)
+	{
+		wheelXfrm.Adjust_Z_Translation(pose.m_wheel.m_frontLeftHeightOffset);
+		wheelXfrm.Rotate_Z(pose.m_wheel.m_wheelAngle);
+		wheelXfrm.Rotate_Y(pose.m_front);
+		robj->Capture_Bone( m_frontLeftTireBone );
+		robj->Control_Bone( m_frontLeftTireBone, wheelXfrm );
+
+		wheelXfrm.Make_Identity();
+		wheelXfrm.Adjust_Z_Translation(pose.m_wheel.m_frontRightHeightOffset);
+		wheelXfrm.Rotate_Z(pose.m_wheel.m_wheelAngle);
+		wheelXfrm.Rotate_Y(pose.m_front);
+		robj->Capture_Bone( m_frontRightTireBone );
+		robj->Control_Bone( m_frontRightTireBone, wheelXfrm );
+	}
+	if (m_rearLeftTireBone)
+	{
+		wheelXfrm.Make_Identity();
+		wheelXfrm.Rotate_Y(pose.m_rear);
+		wheelXfrm.Adjust_Z_Translation(pose.m_wheel.m_rearLeftHeightOffset);
+		robj->Capture_Bone( m_rearLeftTireBone );
+		robj->Control_Bone( m_rearLeftTireBone, wheelXfrm );
+
+		wheelXfrm.Make_Identity();
+		wheelXfrm.Rotate_Y(pose.m_rear);
+		wheelXfrm.Adjust_Z_Translation(pose.m_wheel.m_rearRightHeightOffset);
+		robj->Capture_Bone( m_rearRightTireBone );
+		robj->Control_Bone( m_rearRightTireBone, wheelXfrm );
+	}
+	if (m_midFrontLeftTireBone)
+	{
+		wheelXfrm.Adjust_Z_Translation(pose.m_wheel.m_frontLeftHeightOffset);
+		wheelXfrm.Rotate_Z(pose.m_wheel.m_wheelAngle);
+		wheelXfrm.Rotate_Y(pose.m_midFront);
+		robj->Capture_Bone( m_midFrontLeftTireBone );
+		robj->Control_Bone( m_midFrontLeftTireBone, wheelXfrm );
+
+		wheelXfrm.Make_Identity();
+		wheelXfrm.Adjust_Z_Translation(pose.m_wheel.m_frontRightHeightOffset);
+		wheelXfrm.Rotate_Z(pose.m_wheel.m_wheelAngle);
+		wheelXfrm.Rotate_Y(pose.m_midFront);
+		robj->Capture_Bone( m_midFrontRightTireBone );
+		robj->Control_Bone( m_midFrontRightTireBone, wheelXfrm );
+	}
+	if (m_midRearLeftTireBone)
+	{
+		wheelXfrm.Make_Identity();
+		wheelXfrm.Rotate_Y(pose.m_midRear);
+		wheelXfrm.Adjust_Z_Translation(pose.m_wheel.m_rearLeftHeightOffset);
+		robj->Capture_Bone( m_midRearLeftTireBone );
+		robj->Control_Bone( m_midRearLeftTireBone, wheelXfrm );
+
+		wheelXfrm.Make_Identity();
+		wheelXfrm.Rotate_Y(pose.m_midRear);
+		wheelXfrm.Adjust_Z_Translation(pose.m_wheel.m_rearRightHeightOffset);
+		robj->Capture_Bone( m_midRearRightTireBone );
+		robj->Control_Bone( m_midRearRightTireBone, wheelXfrm );
+	}
+}
+
+//-------------------------------------------------------------------------------------------------
+/** Smooth wheels: draw the wheel bones between the previous and the current logic frame. */
+//-------------------------------------------------------------------------------------------------
+void W3DTankTruckDraw::applySmoothBonePose()
+{
+	const Real t = TheFramePacer->getLogicFramePhase();
+	const WheelBonePose& a = m_smoothPrev;
+	const WheelBonePose& b = m_smoothCur;
+	WheelBonePose pose = b;
+	pose.m_front = remasterLerp(a.m_front, b.m_front, t);
+	pose.m_rear = remasterLerp(a.m_rear, b.m_rear, t);
+	pose.m_midFront = remasterLerp(a.m_midFront, b.m_midFront, t);
+	pose.m_midRear = remasterLerp(a.m_midRear, b.m_midRear, t);
+	pose.m_wheel.m_frontLeftHeightOffset = remasterLerp(a.m_wheel.m_frontLeftHeightOffset, b.m_wheel.m_frontLeftHeightOffset, t);
+	pose.m_wheel.m_frontRightHeightOffset = remasterLerp(a.m_wheel.m_frontRightHeightOffset, b.m_wheel.m_frontRightHeightOffset, t);
+	pose.m_wheel.m_rearLeftHeightOffset = remasterLerp(a.m_wheel.m_rearLeftHeightOffset, b.m_wheel.m_rearLeftHeightOffset, t);
+	pose.m_wheel.m_rearRightHeightOffset = remasterLerp(a.m_wheel.m_rearRightHeightOffset, b.m_wheel.m_rearRightHeightOffset, t);
+	pose.m_wheel.m_wheelAngle = remasterLerp(a.m_wheel.m_wheelAngle, b.m_wheel.m_wheelAngle, t);
+	applyBonePose(pose);
+}
+
+//-------------------------------------------------------------------------------------------------
+/** Smooth treads: draw each tread's scroll between the previous and the current logic frame (the shorter way round). */
+//-------------------------------------------------------------------------------------------------
+void W3DTankTruckDraw::applySmoothTreads()
+{
+	const Real t = TheFramePacer->getLogicFramePhase();
+	for (Int i=0; i<m_treadCount; i++)
+	{
+		Real d = m_treadLogicU[i] - m_treadPrevU[i];
+		d -= WWMath::Floor(d + 0.5f);
+		Real u = m_treadPrevU[i] + d * t;
+		u = u - WWMath::Floor(u);
+		m_treads[i].m_materialSettings.customUVOffset.Set(u,0);
+	}
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -482,6 +589,7 @@ void W3DTankTruckDraw::onRenderObjRecreated()
 	m_midFrontRightTireBone = 0;
 	m_midRearLeftTireBone = 0;
 	m_midRearRightTireBone = 0;
+	m_smoothValid = false;
 	updateBones();
 	updateTreadObjects();
 }
@@ -497,10 +605,22 @@ void W3DTankTruckDraw::doDrawModule(const Matrix3D* transformMtx)
 	if (!TheGlobalData->m_showClientPhysics)
 		return;
 
+	// 0 Hour Remastered smooth wheels and treads: between logic frames, draw them between the last two logic frames.
+	const Bool smoothTreads = RemasterSmoothWheelsActive();
+
 	// TheSuperHackers @tweak Update the draw on every WW Sync only.
 	// All calculations are originally catered to a 30 fps logic step.
 	if (WW3D::Get_Sync_Frame_Time() == 0)
+	{
+		if (smoothTreads && getRenderObject() != nullptr && getRenderObject() == m_prevRenderObj && getDrawable()->getObject() != nullptr)
+		{
+			if (m_smoothValid)
+				applySmoothBonePose();
+			if (m_treadSmoothValid)
+				applySmoothTreads();
+		}
 		return;
+	}
 
 	const Real ACCEL_THRESHOLD = 0.01f;
 	const Real SIZE_CAP = 2.0f;
@@ -538,64 +658,30 @@ void W3DTankTruckDraw::doDrawModule(const Matrix3D* transformMtx)
 		{
 			m_rearWheelRotation += rotationFactor*speed;
 		}
-		Matrix3D wheelXfrm(1);
-		if (m_frontLeftTireBone)
-		{
-			wheelXfrm.Adjust_Z_Translation(wheelInfo->m_frontLeftHeightOffset);
-			wheelXfrm.Rotate_Z(wheelInfo->m_wheelAngle);
-			wheelXfrm.Rotate_Y(m_frontWheelRotation);
-			getRenderObject()->Capture_Bone( m_frontLeftTireBone );
-			getRenderObject()->Control_Bone( m_frontLeftTireBone, wheelXfrm );
+	}
 
-			wheelXfrm.Make_Identity();
-			wheelXfrm.Adjust_Z_Translation(wheelInfo->m_frontRightHeightOffset);
-			wheelXfrm.Rotate_Z(wheelInfo->m_wheelAngle);
-			wheelXfrm.Rotate_Y(m_frontWheelRotation);
-			getRenderObject()->Capture_Bone( m_frontRightTireBone );
-			getRenderObject()->Control_Bone( m_frontRightTireBone, wheelXfrm );
+	// Set the wheel bones (GO: this logic frame's values; smooth wheels: blended with the previous logic frame's values).
+	if (wheelInfo && (m_frontLeftTireBone || m_rearLeftTireBone))
+	{
+		WheelBonePose pose;
+		pose.m_front = m_frontWheelRotation;
+		pose.m_rear = m_rearWheelRotation;
+		pose.m_midFront = m_midFrontWheelRotation;
+		pose.m_midRear = m_midRearWheelRotation;
+		pose.m_wheel = *wheelInfo;
+		if (smoothTreads)
+		{
+			const UnsignedInt logicFrame = TheGameLogic->getFrame();
+			const Bool hadPrevious = m_smoothValid && (m_smoothLogicFrame + 1u == logicFrame);
+			m_smoothPrev = hadPrevious ? m_smoothCur : pose;
+			m_smoothCur = pose;
+			m_smoothLogicFrame = logicFrame;
+			m_smoothValid = true;
+			applySmoothBonePose();
 		}
-		if (m_rearLeftTireBone)
+		else
 		{
-			wheelXfrm.Make_Identity();
-			wheelXfrm.Rotate_Y(m_rearWheelRotation);
-			wheelXfrm.Adjust_Z_Translation(wheelInfo->m_rearLeftHeightOffset);
-			getRenderObject()->Capture_Bone( m_rearLeftTireBone );
-			getRenderObject()->Control_Bone( m_rearLeftTireBone, wheelXfrm );
-
-			wheelXfrm.Make_Identity();
-			wheelXfrm.Rotate_Y(m_rearWheelRotation);
-			wheelXfrm.Adjust_Z_Translation(wheelInfo->m_rearRightHeightOffset);
-			getRenderObject()->Capture_Bone( m_rearRightTireBone );
-			getRenderObject()->Control_Bone( m_rearRightTireBone, wheelXfrm );
-		}
-		if (m_midFrontLeftTireBone)
-		{
-			wheelXfrm.Adjust_Z_Translation(wheelInfo->m_frontLeftHeightOffset);
-			wheelXfrm.Rotate_Z(wheelInfo->m_wheelAngle);
-			wheelXfrm.Rotate_Y(m_midFrontWheelRotation);
-			getRenderObject()->Capture_Bone( m_midFrontLeftTireBone );
-			getRenderObject()->Control_Bone( m_midFrontLeftTireBone, wheelXfrm );
-
-			wheelXfrm.Make_Identity();
-			wheelXfrm.Adjust_Z_Translation(wheelInfo->m_frontRightHeightOffset);
-			wheelXfrm.Rotate_Z(wheelInfo->m_wheelAngle);
-			wheelXfrm.Rotate_Y(m_midFrontWheelRotation);
-			getRenderObject()->Capture_Bone( m_midFrontRightTireBone );
-			getRenderObject()->Control_Bone( m_midFrontRightTireBone, wheelXfrm );
-		}
-		if (m_midRearLeftTireBone)
-		{
-			wheelXfrm.Make_Identity();
-			wheelXfrm.Rotate_Y(m_midRearWheelRotation);
-			wheelXfrm.Adjust_Z_Translation(wheelInfo->m_rearLeftHeightOffset);
-			getRenderObject()->Capture_Bone( m_midRearLeftTireBone );
-			getRenderObject()->Control_Bone( m_midRearLeftTireBone, wheelXfrm );
-
-			wheelXfrm.Make_Identity();
-			wheelXfrm.Rotate_Y(m_midRearWheelRotation);
-			wheelXfrm.Adjust_Z_Translation(wheelInfo->m_rearRightHeightOffset);
-			getRenderObject()->Capture_Bone( m_midRearRightTireBone );
-			getRenderObject()->Control_Bone( m_midRearRightTireBone, wheelXfrm );
+			applyBonePose(pose);
 		}
 	}
 
@@ -696,6 +782,13 @@ void W3DTankTruckDraw::doDrawModule(const Matrix3D* transformMtx)
 		}
 	}
 
+	// 0 Hour Remastered smooth treads: continue from the logic frame's scroll, not from the drawn (blended) one.
+	if (smoothTreads && m_treadSmoothValid)
+	{
+		for (Int i=0; i<m_treadCount; i++)
+			m_treads[i].m_materialSettings.customUVOffset.Set(m_treadLogicU[i],0);
+	}
+
 	//Update movement of treads
 	if (m_treadCount)
 	{
@@ -729,6 +822,21 @@ void W3DTankTruckDraw::doDrawModule(const Matrix3D* transformMtx)
 				pTread++;
 			}
 		}
+	}
+	// 0 Hour Remastered smooth treads: remember this logic frame's scroll and draw the blend.
+	if (smoothTreads && m_treadCount)
+	{
+		const UnsignedInt logicFrame = TheGameLogic->getFrame();
+		const Bool hadPrevious = m_treadSmoothValid && (m_treadSmoothFrame + 1u == logicFrame);
+		for (Int i=0; i<m_treadCount; i++)
+		{
+			const Real u = m_treads[i].m_materialSettings.customUVOffset.X;
+			m_treadPrevU[i] = hadPrevious ? m_treadLogicU[i] : u;
+			m_treadLogicU[i] = u;
+		}
+		m_treadSmoothFrame = logicFrame;
+		m_treadSmoothValid = true;
+		applySmoothTreads();
 	}
 }
 

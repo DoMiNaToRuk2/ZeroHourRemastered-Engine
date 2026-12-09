@@ -192,6 +192,11 @@ public:
 	// Logic time step in milliseconds. Can be a fraction of a logic step.
 	static float					Get_Logic_Frame_Time_Milliseconds() { return LogicFrameTimeMs; }
 
+	// 0 Hour Remastered (draw track): raw animations at a frame between two key frames are drawn blended between them instead of
+	// at the nearest key frame. Whole key frames (as used for the logic's pristine bones) still take the classic path.
+	static void						Set_Raw_Anim_Blend(bool on) { RawAnimBlend = on; }
+	static bool						Is_Raw_Anim_Blend() { return RawAnimBlend; }
+
 	// Logic time step in seconds. Can be a fraction of a logic step.
 	static float					Get_Logic_Frame_Time_Seconds() { return LogicFrameTimeMs * 0.001f; }
 
@@ -360,6 +365,7 @@ private:
 
 	// Logic frame time, in milliseconds
 	static float LogicFrameTimeMs;
+	static bool RawAnimBlend;
 
 	// Accumulated synchronized frame time in milliseconds
 	static float FractionalSyncMs;

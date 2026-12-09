@@ -34,6 +34,7 @@
 #include "Common/AudioEventRTS.h"
 #include "GameClient/ParticleSys.h"
 #include "W3DDevice/GameClient/Module/W3DModelDraw.h"
+#include "GameClient/Drawable.h"
 #include "WW3D2/hanim.h"
 #include "WW3D2/rendobj.h"
 #include "WW3D2/part_emt.h"
@@ -137,4 +138,19 @@ protected:
 	void tossWheelEmitters(); ///< Destroy particle effects for wheels.
 	void enableWheelEmitters( Bool enable ); ///< Start or stop creating effects from the wheels.
 	void updateBones();
+
+	// 0 Hour Remastered smooth wheels (draw track, plan A): the bone values of the previous and the current logic frame. In smooth
+	// mode they are drawn blended by the logic frame phase on every render frame; otherwise only the current one, on logic frames.
+	struct TruckBonePose
+	{
+		Real m_front, m_rear, m_midFront, m_midRear, m_cab, m_trailer;
+		TWheelInfo m_wheel;
+		Bool m_hasWheel;
+	};
+	TruckBonePose m_smoothPrev;
+	TruckBonePose m_smoothCur;
+	UnsignedInt m_smoothLogicFrame;
+	Bool m_smoothValid;
+	void applyBonePose(const TruckBonePose& pose);
+	void applySmoothBonePose();
 };

@@ -33,6 +33,7 @@
 #include "Common/ThingFactory.h"
 #include "Common/GameAudio.h"
 #include "Common/GlobalData.h"
+#include "Common/FramePacer.h"
 #include "Common/ThingTemplate.h"
 #include "Common/Xfer.h"
 #include "GameClient/Drawable.h"
@@ -102,7 +103,8 @@ m_effectsInitialized(false), m_wasAirborne(false), m_isPowersliding(false),
 m_frontWheelRotation(0), m_rearWheelRotation(0), m_midFrontWheelRotation(0), m_midRearWheelRotation(0),
 m_frontRightTireBone(0), m_frontLeftTireBone(0), m_rearLeftTireBone(0),m_rearRightTireBone(0),
 m_midFrontRightTireBone(0), m_midFrontLeftTireBone(0), m_midRearLeftTireBone(0),m_midRearRightTireBone(0),
-m_midMidRightTireBone(0), m_midMidLeftTireBone(0), m_prevRenderObj(nullptr)
+m_midMidRightTireBone(0), m_midMidLeftTireBone(0), m_prevRenderObj(nullptr),
+m_smoothLogicFrame(~0u), m_smoothValid(false)
 {
 	std::fill(m_truckEffectIDs, m_truckEffectIDs + ARRAY_SIZE(m_truckEffectIDs), INVALID_PARTICLE_SYSTEM_ID);
 
@@ -341,7 +343,142 @@ void W3DTruckDraw::onRenderObjRecreated()
 	m_midRearRightTireBone = 0;
 	m_midMidLeftTireBone = 0;
 	m_midMidRightTireBone = 0;
+	m_smoothValid = false;
 	updateBones();
+}
+
+//-------------------------------------------------------------------------------------------------
+/** Set the wheel, cab and trailer bones from one pose (the same bones and order as the GO code). */
+//-------------------------------------------------------------------------------------------------
+void W3DTruckDraw::applyBonePose(const TruckBonePose& pose)
+{
+	RenderObjClass* robj = getRenderObject();
+	const TWheelInfo* wheelInfo = pose.m_hasWheel ? &pose.m_wheel : nullptr;
+
+	if (m_cabBone && wheelInfo)
+	{
+		Matrix3D cabXfrm(1);
+		cabXfrm.Make_Identity();
+		cabXfrm.Rotate_Z(pose.m_cab);
+		robj->Capture_Bone( m_cabBone );
+		robj->Control_Bone( m_cabBone, cabXfrm );
+		if (m_trailerBone && wheelInfo)
+		{
+			cabXfrm.Make_Identity();
+			cabXfrm.Rotate_Z(pose.m_trailer);
+			robj->Capture_Bone( m_trailerBone );
+			robj->Control_Bone( m_trailerBone, cabXfrm );
+		}
+	}
+
+	if (m_frontLeftTireBone || m_rearLeftTireBone)
+	{
+		Matrix3D wheelXfrm(1);
+
+		if (m_frontLeftTireBone && wheelInfo)
+		{
+			wheelXfrm.Make_Identity();
+			wheelXfrm.Adjust_Z_Translation(wheelInfo->m_frontLeftHeightOffset);
+			wheelXfrm.Rotate_Z(wheelInfo->m_wheelAngle);
+			wheelXfrm.Rotate_Y(pose.m_front);
+			robj->Capture_Bone( m_frontLeftTireBone );
+			robj->Control_Bone( m_frontLeftTireBone, wheelXfrm );
+
+			wheelXfrm.Make_Identity();
+			wheelXfrm.Adjust_Z_Translation(wheelInfo->m_frontRightHeightOffset);
+			wheelXfrm.Rotate_Z(wheelInfo->m_wheelAngle);
+			wheelXfrm.Rotate_Y(pose.m_front);
+			robj->Capture_Bone( m_frontRightTireBone );
+			robj->Control_Bone( m_frontRightTireBone, wheelXfrm );
+		}
+		if (m_rearLeftTireBone && wheelInfo)
+		{
+			wheelXfrm.Make_Identity();
+			wheelXfrm.Rotate_Y(pose.m_rear);
+			wheelXfrm.Adjust_Z_Translation(wheelInfo->m_rearLeftHeightOffset);
+			robj->Capture_Bone( m_rearLeftTireBone );
+			robj->Control_Bone( m_rearLeftTireBone, wheelXfrm );
+
+			wheelXfrm.Make_Identity();
+			wheelXfrm.Rotate_Y(pose.m_rear);
+			wheelXfrm.Adjust_Z_Translation(wheelInfo->m_rearRightHeightOffset);
+
+			//@todo TROUBLE HERE, THE BONE INDICES DO NOT MATCH THE RENDEROBJECTS BONES, SOMETIMES
+
+			robj->Capture_Bone( m_rearRightTireBone );
+			robj->Control_Bone( m_rearRightTireBone, wheelXfrm );
+		}
+		if (m_midFrontLeftTireBone && wheelInfo)
+		{
+			wheelXfrm.Make_Identity();
+			wheelXfrm.Adjust_Z_Translation(wheelInfo->m_frontLeftHeightOffset);
+			wheelXfrm.Rotate_Z(wheelInfo->m_wheelAngle);
+			wheelXfrm.Rotate_Y(pose.m_midFront);
+			robj->Capture_Bone( m_midFrontLeftTireBone );
+			robj->Control_Bone( m_midFrontLeftTireBone, wheelXfrm );
+
+			wheelXfrm.Make_Identity();
+			wheelXfrm.Adjust_Z_Translation(wheelInfo->m_frontRightHeightOffset);
+			wheelXfrm.Rotate_Z(wheelInfo->m_wheelAngle);
+			wheelXfrm.Rotate_Y(pose.m_midFront);
+			robj->Capture_Bone( m_midFrontRightTireBone );
+			robj->Control_Bone( m_midFrontRightTireBone, wheelXfrm );
+		}
+		if (m_midRearLeftTireBone && wheelInfo)
+		{
+			wheelXfrm.Make_Identity();
+			wheelXfrm.Rotate_Y(pose.m_midRear);
+			wheelXfrm.Adjust_Z_Translation(wheelInfo->m_rearLeftHeightOffset);
+			robj->Capture_Bone( m_midRearLeftTireBone );
+			robj->Control_Bone( m_midRearLeftTireBone, wheelXfrm );
+
+			wheelXfrm.Make_Identity();
+			wheelXfrm.Rotate_Y(pose.m_midRear);
+			wheelXfrm.Adjust_Z_Translation(wheelInfo->m_rearRightHeightOffset);
+			robj->Capture_Bone( m_midRearRightTireBone );
+			robj->Control_Bone( m_midRearRightTireBone, wheelXfrm );
+		}
+		if (m_midMidLeftTireBone && wheelInfo)
+		{
+			wheelXfrm.Make_Identity();
+			wheelXfrm.Rotate_Y(pose.m_midRear);
+			wheelXfrm.Adjust_Z_Translation(wheelInfo->m_rearLeftHeightOffset);
+			robj->Capture_Bone( m_midMidLeftTireBone );
+			robj->Control_Bone( m_midMidLeftTireBone, wheelXfrm );
+
+			wheelXfrm.Make_Identity();
+			wheelXfrm.Rotate_Y(pose.m_midRear);
+			wheelXfrm.Adjust_Z_Translation(wheelInfo->m_rearRightHeightOffset);
+			robj->Capture_Bone( m_midMidRightTireBone );
+			robj->Control_Bone( m_midMidRightTireBone, wheelXfrm );
+		}
+	}
+}
+
+//-------------------------------------------------------------------------------------------------
+/** Smooth wheels: draw the pose between the previous and the current logic frame. */
+//-------------------------------------------------------------------------------------------------
+void W3DTruckDraw::applySmoothBonePose()
+{
+	const Real t = TheFramePacer->getLogicFramePhase();
+	const TruckBonePose& a = m_smoothPrev;
+	const TruckBonePose& b = m_smoothCur;
+	TruckBonePose pose = b;
+	pose.m_front = remasterLerp(a.m_front, b.m_front, t);
+	pose.m_rear = remasterLerp(a.m_rear, b.m_rear, t);
+	pose.m_midFront = remasterLerp(a.m_midFront, b.m_midFront, t);
+	pose.m_midRear = remasterLerp(a.m_midRear, b.m_midRear, t);
+	pose.m_cab = remasterLerp(a.m_cab, b.m_cab, t);
+	pose.m_trailer = remasterLerp(a.m_trailer, b.m_trailer, t);
+	if (a.m_hasWheel && b.m_hasWheel)
+	{
+		pose.m_wheel.m_frontLeftHeightOffset = remasterLerp(a.m_wheel.m_frontLeftHeightOffset, b.m_wheel.m_frontLeftHeightOffset, t);
+		pose.m_wheel.m_frontRightHeightOffset = remasterLerp(a.m_wheel.m_frontRightHeightOffset, b.m_wheel.m_frontRightHeightOffset, t);
+		pose.m_wheel.m_rearLeftHeightOffset = remasterLerp(a.m_wheel.m_rearLeftHeightOffset, b.m_wheel.m_rearLeftHeightOffset, t);
+		pose.m_wheel.m_rearRightHeightOffset = remasterLerp(a.m_wheel.m_rearRightHeightOffset, b.m_wheel.m_rearRightHeightOffset, t);
+		pose.m_wheel.m_wheelAngle = remasterLerp(a.m_wheel.m_wheelAngle, b.m_wheel.m_wheelAngle, t);
+	}
+	applyBonePose(pose);
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -359,10 +496,18 @@ void W3DTruckDraw::doDrawModule(const Matrix3D* transformMtx)
 	if (moduleData==nullptr)
 		return; // shouldn't ever happen.
 
+	// 0 Hour Remastered smooth wheels: between logic frames, draw the bones between the last two logic frames' poses.
+	const Bool smoothWheels = RemasterSmoothWheelsActive();
+
 	// TheSuperHackers @tweak Update the draw on every WW Sync only.
 	// All calculations are originally catered to a 30 fps logic step.
 	if (WW3D::Get_Sync_Frame_Time() == 0)
+	{
+		if (smoothWheels && m_smoothValid && getRenderObject() != nullptr && getRenderObject() == m_prevRenderObj
+			&& getDrawable()->getObject() != nullptr)
+			applySmoothBonePose();
 		return;
+	}
 
 	const Real ACCEL_THRESHOLD = 0.01f;
 	const Real SIZE_CAP = 2.0f;
@@ -388,8 +533,6 @@ void W3DTruckDraw::doDrawModule(const Matrix3D* transformMtx)
 	const TWheelInfo *wheelInfo = getDrawable()->getWheelInfo();	// note, can return null!
 	AIUpdateInterface *ai = obj->getAI();
 	if (m_cabBone && wheelInfo) {
-		Matrix3D cabXfrm(1);
-		cabXfrm.Make_Identity();
 		Real desiredAngle = wheelInfo->m_wheelAngle*moduleData->m_cabRotationFactor;
 
 		// Check goal angle.
@@ -412,18 +555,11 @@ void W3DTruckDraw::doDrawModule(const Matrix3D* transformMtx)
 		Real deltaAngle = desiredAngle - m_curCabRotation;
 		deltaAngle *= moduleData->m_rotationDampingFactor;
 		m_curCabRotation += deltaAngle;
-		cabXfrm.Rotate_Z(m_curCabRotation);
-		getRenderObject()->Capture_Bone( m_cabBone );
-		getRenderObject()->Control_Bone( m_cabBone, cabXfrm );
 		if (m_trailerBone && wheelInfo) {
 			desiredAngle = -wheelInfo->m_wheelAngle*moduleData->m_trailerRotationFactor;
 			Real deltaAngle = desiredAngle - m_curTrailerRotation;
 			deltaAngle *= moduleData->m_rotationDampingFactor;
 			m_curTrailerRotation += deltaAngle;
-			cabXfrm.Make_Identity();
-			cabXfrm.Rotate_Z(m_curTrailerRotation);
-			getRenderObject()->Capture_Bone( m_trailerBone );
-			getRenderObject()->Control_Bone( m_trailerBone, cabXfrm );
 		}
 	}
 
@@ -453,88 +589,36 @@ void W3DTruckDraw::doDrawModule(const Matrix3D* transformMtx)
 		// For now, just use the same values for mid wheels -- may want to do independent calcs later...
 		m_midFrontWheelRotation = m_frontWheelRotation;
 		m_midRearWheelRotation = m_rearWheelRotation;
+	}
 
-		Matrix3D wheelXfrm(1);
+	// Set the bones (GO: from this logic frame's values; smooth wheels: blended with the previous logic frame's values).
+	{
+		TruckBonePose pose;
+		pose.m_front = m_frontWheelRotation;
+		pose.m_rear = m_rearWheelRotation;
+		pose.m_midFront = m_midFrontWheelRotation;
+		pose.m_midRear = m_midRearWheelRotation;
+		pose.m_cab = m_curCabRotation;
+		pose.m_trailer = m_curTrailerRotation;
+		pose.m_hasWheel = (wheelInfo != nullptr);
+		if (wheelInfo)
+			pose.m_wheel = *wheelInfo;
+		else
+			memset(&pose.m_wheel, 0, sizeof(pose.m_wheel));
 
-
-
-		if (m_frontLeftTireBone && wheelInfo)
+		if (smoothWheels)
 		{
-			wheelXfrm.Make_Identity();
-			wheelXfrm.Adjust_Z_Translation(wheelInfo->m_frontLeftHeightOffset);
-			wheelXfrm.Rotate_Z(wheelInfo->m_wheelAngle);
-			wheelXfrm.Rotate_Y(m_frontWheelRotation);
-			getRenderObject()->Capture_Bone( m_frontLeftTireBone );
-			getRenderObject()->Control_Bone( m_frontLeftTireBone, wheelXfrm );
-
-
-			wheelXfrm.Make_Identity();
-			wheelXfrm.Adjust_Z_Translation(wheelInfo->m_frontRightHeightOffset);
-			wheelXfrm.Rotate_Z(wheelInfo->m_wheelAngle);
-			wheelXfrm.Rotate_Y(m_frontWheelRotation);
-			getRenderObject()->Capture_Bone( m_frontRightTireBone );
-			getRenderObject()->Control_Bone( m_frontRightTireBone, wheelXfrm );
+			const UnsignedInt logicFrame = TheGameLogic->getFrame();
+			const Bool hadPrevious = m_smoothValid && (m_smoothLogicFrame + 1u == logicFrame);
+			m_smoothPrev = hadPrevious ? m_smoothCur : pose;
+			m_smoothCur = pose;
+			m_smoothLogicFrame = logicFrame;
+			m_smoothValid = true;
+			applySmoothBonePose();
 		}
-		if (m_rearLeftTireBone && wheelInfo)
+		else
 		{
-			wheelXfrm.Make_Identity();
-			wheelXfrm.Rotate_Y(m_rearWheelRotation);
-			wheelXfrm.Adjust_Z_Translation(wheelInfo->m_rearLeftHeightOffset);
-			getRenderObject()->Capture_Bone( m_rearLeftTireBone );
-			getRenderObject()->Control_Bone( m_rearLeftTireBone, wheelXfrm );
-
-			wheelXfrm.Make_Identity();
-			wheelXfrm.Rotate_Y(m_rearWheelRotation);
-			wheelXfrm.Adjust_Z_Translation(wheelInfo->m_rearRightHeightOffset);
-
-			//@todo TROUBLE HERE, THE BONE INDICES DO NOT MATCH THE RENDEROBJECTS BONES, SOMETIMES
-
-			getRenderObject()->Capture_Bone( m_rearRightTireBone );
-			getRenderObject()->Control_Bone( m_rearRightTireBone, wheelXfrm );
-		}
-		if (m_midFrontLeftTireBone && wheelInfo)
-		{
-			wheelXfrm.Make_Identity();
-			wheelXfrm.Adjust_Z_Translation(wheelInfo->m_frontLeftHeightOffset);
-			wheelXfrm.Rotate_Z(wheelInfo->m_wheelAngle);
-			wheelXfrm.Rotate_Y(m_midFrontWheelRotation);
-			getRenderObject()->Capture_Bone( m_midFrontLeftTireBone );
-			getRenderObject()->Control_Bone( m_midFrontLeftTireBone, wheelXfrm );
-
-			wheelXfrm.Make_Identity();
-			wheelXfrm.Adjust_Z_Translation(wheelInfo->m_frontRightHeightOffset);
-			wheelXfrm.Rotate_Z(wheelInfo->m_wheelAngle);
-			wheelXfrm.Rotate_Y(m_midFrontWheelRotation);
-			getRenderObject()->Capture_Bone( m_midFrontRightTireBone );
-			getRenderObject()->Control_Bone( m_midFrontRightTireBone, wheelXfrm );
-		}
-		if (m_midRearLeftTireBone && wheelInfo)
-		{
-			wheelXfrm.Make_Identity();
-			wheelXfrm.Rotate_Y(m_midRearWheelRotation);
-			wheelXfrm.Adjust_Z_Translation(wheelInfo->m_rearLeftHeightOffset);
-			getRenderObject()->Capture_Bone( m_midRearLeftTireBone );
-			getRenderObject()->Control_Bone( m_midRearLeftTireBone, wheelXfrm );
-
-			wheelXfrm.Make_Identity();
-			wheelXfrm.Rotate_Y(m_midRearWheelRotation);
-			wheelXfrm.Adjust_Z_Translation(wheelInfo->m_rearRightHeightOffset);
-			getRenderObject()->Capture_Bone( m_midRearRightTireBone );
-			getRenderObject()->Control_Bone( m_midRearRightTireBone, wheelXfrm );
-		}
-		if (m_midMidLeftTireBone && wheelInfo)
-		{
-			wheelXfrm.Make_Identity();
-			wheelXfrm.Rotate_Y(m_midRearWheelRotation);
-			wheelXfrm.Adjust_Z_Translation(wheelInfo->m_rearLeftHeightOffset);
-			getRenderObject()->Capture_Bone( m_midMidLeftTireBone );
-			getRenderObject()->Control_Bone( m_midMidLeftTireBone, wheelXfrm );
-
-			wheelXfrm.Make_Identity();
-			wheelXfrm.Rotate_Y(m_midRearWheelRotation);
-			wheelXfrm.Adjust_Z_Translation(wheelInfo->m_rearRightHeightOffset);
-			getRenderObject()->Capture_Bone( m_midMidRightTireBone );
-			getRenderObject()->Control_Bone( m_midMidRightTireBone, wheelXfrm );
+			applyBonePose(pose);
 		}
 	}
 
