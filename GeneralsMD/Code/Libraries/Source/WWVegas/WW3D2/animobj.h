@@ -44,6 +44,7 @@
 #include "WW3D2/composite.h"
 #include "WW3D2/htree.h"
 #include "WW3D2/hanim.h"
+#include "WW3D2/ww3d.h"
 
 class SkinClass;
 class RenderInfoClass;
@@ -276,7 +277,9 @@ inline void Animatable3DObjClass::Anim_Update(const Matrix3D & root,HAnimClass *
 	*/
 	if ((motion) && (HTree)) {
 #if !WW3D_ENABLE_RAW_ANIM_INTERPOLATION
-		if (motion->Class_ID() == HAnimClass::CLASSID_HRAWANIM)
+		// 0 Hour Remastered (draw track): with RemasterSmoothAnimations a frame between two key frames is drawn blended.
+		if (motion->Class_ID() == HAnimClass::CLASSID_HRAWANIM
+			&& !(WW3D::Is_Raw_Anim_Blend() && frame != (float)(int)frame))
 			HTree->Anim_Update_Without_Interpolation(root,(HRawAnimClass*)motion,frame);
 		else
 #endif

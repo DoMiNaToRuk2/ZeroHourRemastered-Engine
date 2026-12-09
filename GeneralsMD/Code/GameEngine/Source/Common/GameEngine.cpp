@@ -765,6 +765,15 @@ void GameEngine::init()
 			DEBUG_LOG(("0 Hour Remastered smooth mode: on, max render fps %d (0 = uncapped)", TheGlobalData->m_remasterMaxFPS));
 		}
 
+		// 0 Hour Remastered (draw track): model animations blended between key frames (drawing only).
+		{
+			const AsciiString& sw = TheGlobalData->m_remasterSmoothAnimationsSwitch;
+			const Bool blend = sw.compareNoCase("on") == 0 ? TRUE : sw.compareNoCase("off") == 0 ? FALSE : TheGlobalData->m_remasterSmoothAnimations != 0;
+			WW3D::Set_Raw_Anim_Blend(blend != FALSE);
+			DEBUG_LOG(("0 Hour Remastered draw: smooth wheels %s, smooth animations %s, suspension %.2f",
+				RemasterSmoothWheelsActive() ? "on" : "off", blend ? "on" : "off", RemasterSuspensionScale()));
+		}
+
 		TheAudio->setOn(TheGlobalData->m_audioOn && TheGlobalData->m_musicOn, AudioAffect_Music);
 		TheAudio->setOn(TheGlobalData->m_audioOn && TheGlobalData->m_soundsOn, AudioAffect_Sound);
 		TheAudio->setOn(TheGlobalData->m_audioOn && TheGlobalData->m_sounds3DOn, AudioAffect_Sound3D);

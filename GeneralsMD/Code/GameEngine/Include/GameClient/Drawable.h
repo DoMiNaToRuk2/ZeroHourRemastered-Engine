@@ -825,6 +825,13 @@ private:
 };
 
 
+// 0 Hour Remastered (draw track): client drawing switches, resolved from Options.ini and the command line. Never read by the logic.
+Bool RemasterSmoothWheelsActive();	///< smooth mode is on and RemasterSmoothWheels / -remasterSmoothWheels is on (plan A)
+Real RemasterSuspensionScale();	///< RemasterSuspension / -remasterSuspension, 1..3 (1 = the GO look; plan G)
+
+/// 0 Hour Remastered smooth wheels: blend between the previous (t = 0) and the current (t = 1) logic frame's value.
+inline Real remasterLerp(Real a, Real b, Real t) { return a + (b - a) * t; }
+
 #ifdef DIRTY_CONDITION_FLAGS
 class StDrawableDirtyStuffLocker
 {

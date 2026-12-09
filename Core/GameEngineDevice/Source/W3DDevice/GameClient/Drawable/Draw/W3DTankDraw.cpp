@@ -35,6 +35,7 @@
 #include "Common/ThingFactory.h"
 #include "Common/GameAudio.h"
 #include "Common/ThingTemplate.h"
+#include "Common/FramePacer.h"
 #include "Common/Xfer.h"
 #include "GameLogic/Weapon.h"
 #include "GameLogic/GameLogic.h"
@@ -94,6 +95,8 @@ void W3DTankDrawModuleData::buildFieldParse(MultiIniFieldParse& p)
 W3DTankDraw::W3DTankDraw( Thing *thing, const ModuleData* moduleData )
 : W3DModelDraw( thing, moduleData )
 , m_prevRenderObj(nullptr)
+, m_treadSmoothFrame(~0u)
+, m_treadSmoothValid(false)
 {
 	std::fill(m_treadDebrisIDs, m_treadDebrisIDs + ARRAY_SIZE(m_treadDebrisIDs), INVALID_PARTICLE_SYSTEM_ID);
 
@@ -285,6 +288,23 @@ void W3DTankDraw::updateTreadObjects()
 	}
 
 	m_prevRenderObj = robj;
+	m_treadSmoothValid = false;
+}
+
+//-------------------------------------------------------------------------------------------------
+/** Smooth treads: draw each tread's scroll between the previous and the current logic frame (the shorter way round). */
+//-------------------------------------------------------------------------------------------------
+void W3DTankDraw::applySmoothTreads()
+{
+	const Real t = TheFramePacer->getLogicFramePhase();
+	for (Int i=0; i<m_treadCount; i++)
+	{
+		Real d = m_treadLogicU[i] - m_treadPrevU[i];
+		d -= WWMath::Floor(d + 0.5f);
+		Real u = m_treadPrevU[i] + d * t;
+		u = u - WWMath::Floor(u);
+		m_treads[i].m_materialSettings.customUVOffset.Set(u,0);
+	}
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -300,10 +320,17 @@ void W3DTankDraw::doDrawModule(const Matrix3D* transformMtx)
 {
 	W3DModelDraw::doDrawModule(transformMtx);
 
+	// 0 Hour Remastered smooth treads: between logic frames, draw the scroll between the last two logic frames.
+	const Bool smoothTreads = RemasterSmoothWheelsActive();
+
 	// TheSuperHackers @tweak Update the draw on every WW Sync only.
 	// All calculations are originally catered to a 30 fps logic step.
 	if (WW3D::Get_Sync_Frame_Time() == 0)
+	{
+		if (smoothTreads && m_treadSmoothValid && getRenderObject() != nullptr && getRenderObject() == m_prevRenderObj)
+			applySmoothTreads();
 		return;
+	}
 
 	const Real DEBRIS_THRESHOLD = 0.00001f;
 
@@ -361,6 +388,13 @@ void W3DTankDraw::doDrawModule(const Matrix3D* transformMtx)
 		}
 	}
 
+	// 0 Hour Remastered smooth treads: continue from the logic frame's scroll, not from the drawn (blended) one.
+	if (smoothTreads && m_treadSmoothValid)
+	{
+		for (Int i=0; i<m_treadCount; i++)
+			m_treads[i].m_materialSettings.customUVOffset.Set(m_treadLogicU[i],0);
+	}
+
 	//Update movement of treads
 	if (m_treadCount)
 	{
@@ -403,6 +437,21 @@ void W3DTankDraw::doDrawModule(const Matrix3D* transformMtx)
 				pTread++;
 			}
 		}
+	}
+	// 0 Hour Remastered smooth treads: remember this logic frame's scroll and draw the blend.
+	if (smoothTreads && m_treadCount)
+	{
+		const UnsignedInt logicFrame = TheGameLogic->getFrame();
+		const Bool hadPrevious = m_treadSmoothValid && (m_treadSmoothFrame + 1u == logicFrame);
+		for (Int i=0; i<m_treadCount; i++)
+		{
+			const Real u = m_treads[i].m_materialSettings.customUVOffset.X;
+			m_treadPrevU[i] = hadPrevious ? m_treadLogicU[i] : u;
+			m_treadLogicU[i] = u;
+		}
+		m_treadSmoothFrame = logicFrame;
+		m_treadSmoothValid = true;
+		applySmoothTreads();
 	}
 }
 

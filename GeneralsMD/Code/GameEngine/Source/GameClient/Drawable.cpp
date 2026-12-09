@@ -1353,6 +1353,62 @@ void Drawable::flashAsSelected( const RGBColor *color ) ///< drawable takes care
 }
 
 //-------------------------------------------------------------------------------------------------
+// 0 Hour Remastered (draw track): client drawing switches. The values only change at start-up, so they are resolved once.
+//-------------------------------------------------------------------------------------------------
+Bool RemasterSmoothWheelsActive()
+{
+	static Int s_enabled = -1;
+	if (s_enabled < 0)
+	{
+		const AsciiString& sw = TheGlobalData->m_remasterSmoothWheelsSwitch;
+		if (sw.compareNoCase("on") == 0)
+			s_enabled = 1;
+		else if (sw.compareNoCase("off") == 0)
+			s_enabled = 0;
+		else
+			s_enabled = TheGlobalData->m_remasterSmoothWheels != 0 ? 1 : 0;
+	}
+	return s_enabled == 1 && TheFramePacer->isSmoothMotion();
+}
+
+Real RemasterSuspensionScale()
+{
+	static Real s_scale = -1.0f;
+	if (s_scale < 0.0f)
+	{
+		Real v = TheGlobalData->m_remasterSuspensionKey;
+		if (TheGlobalData->m_remasterSuspension.isNotEmpty())
+			v = (Real)atof(TheGlobalData->m_remasterSuspension.str());
+		if (!(v >= 1.0f))
+			v = 1.0f;
+		if (v > 3.0f)
+			v = 3.0f;
+		s_scale = v;
+	}
+	return s_scale;
+}
+
+// Plan G: the drawn suspension of ground vehicles (wheels, motorcycle, treads) at the chosen strength. Aircraft and hovercraft keep
+// their banking. The calculation and its state are untouched; only the drawn result is scaled.
+static Real remasterSuspensionScaleFor(const Locomotor* loco)
+{
+	const Real scale = RemasterSuspensionScale();
+	if (scale == 1.0f)
+		return 1.0f;
+	if (loco == nullptr)
+		return 1.0f;
+	switch (loco->getAppearance())
+	{
+		case LOCO_WHEELS_FOUR:
+		case LOCO_MOTORCYCLE:
+		case LOCO_TREADS:
+			return scale;
+		default:
+			return 1.0f;
+	}
+}
+
+//-------------------------------------------------------------------------------------------------
 void Drawable::applyPhysicsXform(Matrix3D* mtx)
 {
 	if (m_physicsXform != nullptr)
@@ -1381,6 +1437,16 @@ void Drawable::applyPhysicsXform(Matrix3D* mtx)
 			const Real t = TheFramePacer->getLogicFramePhase();
 			const PhysicsXformInfo& p = *m_physicsXform;
 
+			const Real k = remasterSuspensionScaleFor(getLocomotor());
+			if (k != 1.0f)
+			{
+				mtx->Translate(0.0f, 0.0f, k * (p.m_prevTotalZ + (p.m_totalZ - p.m_prevTotalZ) * t));
+				mtx->Rotate_Y( k * (p.m_prevTotalPitch + (p.m_totalPitch - p.m_prevTotalPitch) * t) );
+				mtx->Rotate_X( -k * (p.m_prevTotalRoll + (p.m_totalRoll - p.m_prevTotalRoll) * t) );
+				mtx->Rotate_Z( k * (p.m_prevTotalYaw + (p.m_totalYaw - p.m_prevTotalYaw) * t) );
+				return;
+			}
+
 			mtx->Translate(0.0f, 0.0f, p.m_prevTotalZ + (p.m_totalZ - p.m_prevTotalZ) * t);
 			mtx->Rotate_Y( p.m_prevTotalPitch + (p.m_totalPitch - p.m_prevTotalPitch) * t );
 			mtx->Rotate_X( -(p.m_prevTotalRoll + (p.m_totalRoll - p.m_prevTotalRoll) * t) );
@@ -1393,6 +1459,16 @@ void Drawable::applyPhysicsXform(Matrix3D* mtx)
 		if (WW3D::Get_Sync_Frame_Time() != 0)
 		{
 			calcPhysicsXform(*m_physicsXform);
+		}
+
+		const Real k = remasterSuspensionScaleFor(getLocomotor());
+		if (k != 1.0f)
+		{
+			mtx->Translate(0.0f, 0.0f, k * m_physicsXform->m_totalZ);
+			mtx->Rotate_Y( k * m_physicsXform->m_totalPitch );
+			mtx->Rotate_X( -k * m_physicsXform->m_totalRoll );
+			mtx->Rotate_Z( k * m_physicsXform->m_totalYaw );
+			return;
 		}
 
 		mtx->Translate(0.0f, 0.0f, m_physicsXform->m_totalZ);

@@ -1402,6 +1402,27 @@ Real OptionPreferences::getRemasterTaaSharpen()
 	return remasterRealKey(*this, "RemasterTaaSharpen", 0.25f, 0.0f, 1.0f);
 }
 
+// 0 Hour Remastered (draw track, plan A): RemasterSmoothWheels = Off (default) / On: in smooth mode the wheel spin, front-wheel
+// steering, cab/trailer turn and tread scroll are drawn between the previous and the current logic frame, like the unit itself.
+Int OptionPreferences::getRemasterSmoothWheels()
+{
+	return remasterOnOffKey(*this, "RemasterSmoothWheels");
+}
+
+// 0 Hour Remastered (draw track, plan A): RemasterSmoothAnimations = Off (default) / On: model animations (Gattling barrels, radar dishes,
+// doors, infantry) are drawn blended between their two nearest key frames instead of snapping to the nearest one.
+Int OptionPreferences::getRemasterSmoothAnimations()
+{
+	return remasterOnOffKey(*this, "RemasterSmoothAnimations");
+}
+
+// 0 Hour Remastered (draw track, plan G): RemasterSuspension = 1..3 (default 1 = the GO look): multiplies the drawn squat, nose dip,
+// lean and rock of ground vehicles. Drawing only; the Locomotor values and the logic are unchanged.
+Real OptionPreferences::getRemasterSuspension()
+{
+	return remasterRealKey(*this, "RemasterSuspension", 1.0f, 1.0f, 3.0f);
+}
+
 // 0 Hour Remastered (F6): RemasterSoftParticlesStreaks = Off / On (default): missile and jet trails soften too. Only Off turns it off.
 Int OptionPreferences::getRemasterSoftParticlesStreaks()
 {

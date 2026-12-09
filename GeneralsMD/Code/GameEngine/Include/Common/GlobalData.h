@@ -798,6 +798,13 @@ public:
 	// shade track, plan B (smooth shading on round parts; after the last remaster member, G56)
 	Int m_remasterSmoothShading;	///< Options.ini RemasterSmoothShading = Off (default) / On (0 / 1): at load, round parts (wheels, tyres, barrels, drums, round tanks: by mesh name and shape) get smooth vertex normals so they look round in the light; normals only, positions and names unchanged (client only, no renderer extension)
 	AsciiString m_remasterSmoothShadingSwitch;	///< -remasterSmoothShading <on|off|log>: overrides RemasterSmoothShading (log = on, and each smoothed mesh is written to the release log)
+	// Draw track (plan A / G): client drawing only, never read by the logic.
+	Int m_remasterSmoothWheels;	///< Options.ini RemasterSmoothWheels = Off (default) / On: in smooth mode, wheel spin, steering, cab turn and tread scroll are drawn between logic frames like the unit itself
+	AsciiString m_remasterSmoothWheelsSwitch;	///< -remasterSmoothWheels <on|off>: overrides RemasterSmoothWheels
+	Int m_remasterSmoothAnimations;	///< Options.ini RemasterSmoothAnimations = Off (default) / On: model animations (e.g. the Gattling barrels) are drawn between their key frames instead of snapping to the nearest one
+	AsciiString m_remasterSmoothAnimationsSwitch;	///< -remasterSmoothAnimations <on|off>: overrides RemasterSmoothAnimations
+	Real m_remasterSuspensionKey;	///< Options.ini RemasterSuspension = 1..3 (default 1 = the GO look): strength of the drawn squat, nose dip, lean and rock of ground vehicles
+	AsciiString m_remasterSuspension;	///< -remasterSuspension <1..3>: overrides RemasterSuspension
 
 	// the trailing '\' is included!
   const AsciiString &getPath_UserData() const { return m_userDataDir; }

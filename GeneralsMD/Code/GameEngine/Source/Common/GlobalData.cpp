@@ -1154,6 +1154,12 @@ GlobalData::GlobalData()
 	m_remasterTaaPoint.clear();
 	m_remasterSmoothShading = 0;	// shade (plan B)
 	m_remasterSmoothShadingSwitch.clear();
+	m_remasterSmoothWheels = 0;	// draw track
+	m_remasterSmoothWheelsSwitch.clear();
+	m_remasterSmoothAnimations = 0;
+	m_remasterSmoothAnimationsSwitch.clear();
+	m_remasterSuspensionKey = 1.0f;
+	m_remasterSuspension.clear();
 	m_remasterWorldTarget.clear();
 	m_remasterWorldResolve.clear();
 	m_remasterExposure = 1.0f;
@@ -1536,6 +1542,9 @@ void GlobalData::parseGameDataDefinition( INI* ini )
 	TheWritableGlobalData->m_remasterSmoothShading = optionPref.getRemasterSmoothShading();	// shade (plan B)
 	TheWritableGlobalData->m_remasterTaaStabilityKey = optionPref.getRemasterTaaStability();
 	TheWritableGlobalData->m_remasterTaaSharpenKey = optionPref.getRemasterTaaSharpen();
+	TheWritableGlobalData->m_remasterSmoothWheels = optionPref.getRemasterSmoothWheels();	// draw track
+	TheWritableGlobalData->m_remasterSmoothAnimations = optionPref.getRemasterSmoothAnimations();
+	TheWritableGlobalData->m_remasterSuspensionKey = optionPref.getRemasterSuspension();
 	TheWritableGlobalData->m_remasterRenderer = optionPref.getRemasterRenderer();
 	TheWritableGlobalData->m_remasterD3D8Library = optionPref.getRemasterD3D8Library();
 	TheWritableGlobalData->m_systemTimeFontSize = optionPref.getSystemTimeFontSize();

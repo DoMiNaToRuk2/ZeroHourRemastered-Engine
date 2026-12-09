@@ -2289,6 +2289,28 @@ Int parseRemasterSmoothShading(char *args[], int num)
 	return 2;
 }
 
+// Draw track: -remasterSmoothWheels <on|off> overrides RemasterSmoothWheels; -remasterSuspension <1..3> overrides RemasterSuspension.
+Int parseRemasterSmoothWheels(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterSmoothWheelsSwitch = args[1];
+	return 2;
+}
+
+Int parseRemasterSmoothAnimations(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterSmoothAnimationsSwitch = args[1];
+	return 2;
+}
+
+Int parseRemasterSuspension(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterSuspension = args[1];
+	return 2;
+}
+
 // F9 chunk 4 board aid: -remasterTaaPoint <opaque|scene> (scene: TAA at the end of the 3D scene, effects jittered and reactive)
 Int parseRemasterTaaPoint(char *args[], int num)
 {
@@ -2750,6 +2772,9 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterTaaReference", parseRemasterTaaReference },
 	{ "-remasterTaaPoint", parseRemasterTaaPoint },
 	{ "-remasterSmoothShading", parseRemasterSmoothShading },
+	{ "-remasterSmoothWheels", parseRemasterSmoothWheels },
+	{ "-remasterSuspension", parseRemasterSuspension },
+	{ "-remasterSmoothAnimations", parseRemasterSmoothAnimations },
 	{ "-remasterRenderClock", parseRemasterRenderClock },
 	{ "-remasterPausePan", parseRemasterPausePan },
 	{ "-showLowFPS", parseRemasterShowLowFPS },
