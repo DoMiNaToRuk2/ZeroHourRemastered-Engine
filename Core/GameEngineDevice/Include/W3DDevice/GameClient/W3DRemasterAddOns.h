@@ -35,6 +35,19 @@ static const W3DRemasterAddOn s_remasterAddOns[] =
 	// China Tank General: AutoLoader - a loader box with a hazard plate and a feed chute on the Battlemaster's turret
 	{ "NVBtMstr",			"Tank_Upgrade_ChinaTankAutoLoader",	"ZHR_BMLOAD",		"TURRET01",	nullptr },
 	{ "NVBtMstr_D",		"Tank_Upgrade_ChinaTankAutoLoader",	"ZHR_BMLOADD",	"TURRET01",	nullptr },
+	// USA: Composite Armor - bolted applique skirt tiles over both treads (Crusader, Paladin, Microwave Tank)
+	{ "AVLeopard",		"Upgrade_AmericaCompositeArmor",	"ZHR_CRCOMP",	"CHASSIS",	nullptr },
+	{ "AVLeopard_D",	"Upgrade_AmericaCompositeArmor",	"ZHR_CRCOMP",	"CHASSIS",	nullptr },
+	{ "AVPaladin",		"Upgrade_AmericaCompositeArmor",	"ZHR_PLCOMP",	"CHASSIS",	nullptr },
+	{ "AVPaladin_D",	"Upgrade_AmericaCompositeArmor",	"ZHR_PLCOMP",	"CHASSIS",	nullptr },
+	{ "AVTHUNDRBLT",	"Upgrade_AmericaCompositeArmor",	"ZHR_MWCOMP",	"BOX01",		nullptr },
+	{ "AVTHUNDRBLT_D",	"Upgrade_AmericaCompositeArmor",	"ZHR_MWCOMPD",	"CHASSIS",	nullptr },
+	// GLA: Anthrax Beta - two purple anthrax canisters strapped at the front of the Toxin Tractor's tank
+	{ "UVToxinTrk",		"Upgrade_GLAAnthraxBeta",	"ZHR_TXBETA",	"CHASSIS",	nullptr },
+	{ "UVToxinTrk_D",	"Upgrade_GLAAnthraxBeta",	"ZHR_TXBETA",	"CHASSIS",	nullptr },
+	// USA: Supply Lines - supply crates strapped along both lower flanks of the Chinook
+	{ "AVChinook",		"Upgrade_AmericaSupplyLines",	"ZHR_CHCRATE",	"CHASSIS",	nullptr },
+	{ "AVChinook_D",	"Upgrade_AmericaSupplyLines",	"ZHR_CHCRATE",	"CHASSIS",	nullptr },
 };
 
 static const int s_remasterAddOnCount = sizeof(s_remasterAddOns) / sizeof(s_remasterAddOns[0]);
