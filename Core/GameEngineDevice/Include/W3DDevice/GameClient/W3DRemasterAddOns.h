@@ -89,6 +89,9 @@ static const W3DRemasterAddOn s_remasterAddOns[] =
 	{ "AVBATTLEDR_D",	"Upgrade_AmericaDroneArmor",	"ZHR_BDARMOR",	"CHASSIS",	nullptr },
 	{ "AVScoutDr",		"Upgrade_AmericaDroneArmor",	"ZHR_SDARMOR",	"CHASSIS",	nullptr },
 	{ "AVHellDrone",	"Upgrade_AmericaDroneArmor",	"ZHR_HDARMOR",	"CHASSIS",	nullptr },
+	// China: Subliminal Messaging - a second ring of four loudspeaker horns on the Speaker Tower mast
+	// (intact tower only; the damaged model NBPTower_D is a broken, shorter mast)
+	{ "NBPTower",			"Upgrade_ChinaSubliminalMessaging",	"ZHR_SPKHORN",	"NBPTOWER",	nullptr },
 };
 
 static const int s_remasterAddOnCount = sizeof(s_remasterAddOns) / sizeof(s_remasterAddOns[0]);
