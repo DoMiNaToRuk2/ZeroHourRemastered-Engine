@@ -33,6 +33,7 @@
 #include "Common/DrawModule.h"
 #include "GameClient/ParticleSys.h"
 #include "W3DDevice/GameClient/Module/W3DModelDraw.h"
+#include "W3DDevice/GameClient/W3DRemasterRoadWheelsDraw.h"
 #include "WW3D2/hanim.h"
 #include "WW3D2/rendobj.h"
 #include "WW3D2/part_emt.h"
@@ -107,4 +108,7 @@ protected:
 	UnsignedInt m_treadSmoothFrame;
 	Bool m_treadSmoothValid;
 	void applySmoothTreads();
+
+	// 0 Hour Remastered road wheels (plan G): draw-only turning road wheels (W3DRemasterRoadWheelsDraw.h)
+	W3DRemasterRoadWheels m_roadWheels;
 };

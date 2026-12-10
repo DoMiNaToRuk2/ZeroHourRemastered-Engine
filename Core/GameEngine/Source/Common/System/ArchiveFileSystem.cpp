@@ -708,7 +708,14 @@ Int ArchiveFileSystem::loadRemasterModels()
 		on = TRUE;
 	else if (sw.compareNoCase("off") == 0 || sw.compareNoCase("no") == 0 || sw.compareNoCase("0") == 0)
 		on = FALSE;
-	if (!on)
+	// road wheels (ZHR_RW* add-ons) use the same new-names-only mount
+	Bool roadWheels = TheGlobalData->m_remasterRoadWheels != 0;
+	const AsciiString& rw = TheGlobalData->m_remasterRoadWheelsSwitch;
+	if (rw.compareNoCase("on") == 0 || rw.compareNoCase("yes") == 0 || rw.compareNoCase("1") == 0)
+		roadWheels = TRUE;
+	else if (rw.compareNoCase("off") == 0 || rw.compareNoCase("no") == 0 || rw.compareNoCase("0") == 0)
+		roadWheels = FALSE;
+	if (!on && !roadWheels)
 		return 0;
 
 	AsciiString dir = "RemasterModels\\";

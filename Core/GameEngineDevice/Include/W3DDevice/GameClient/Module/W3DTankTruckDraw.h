@@ -34,6 +34,7 @@
 #include "Common/AudioEventRTS.h"
 #include "GameClient/ParticleSys.h"
 #include "W3DDevice/GameClient/Module/W3DModelDraw.h"
+#include "W3DDevice/GameClient/W3DRemasterRoadWheelsDraw.h"
 #include "GameClient/Drawable.h"
 #include "WW3D2/hanim.h"
 #include "WW3D2/rendobj.h"
@@ -174,4 +175,7 @@ protected:
 	void stopMoveDebris(); ///< Stop creating debris from the tank treads.
 	void updateTreadObjects(); ///< Update pointers to sub-objects like treads.
 	void updateTreadPositions(Real uvDelta); ///< Update uv coordinates on each tread.
+
+	// 0 Hour Remastered road wheels (plan G): draw-only turning road wheels on the track part (W3DRemasterRoadWheelsDraw.h)
+	W3DRemasterRoadWheels m_roadWheels;
 };

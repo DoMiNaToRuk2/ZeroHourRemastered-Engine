@@ -130,6 +130,8 @@ W3DTankTruckDraw::~W3DTankTruckDraw()
 	tossWheelEmitters();
 	tossTreadEmitters();
 
+	m_roadWheels.detach();
+
 	for (Int i=0; i<MAX_TREADS_PER_TANK; i++)
 		if (m_treads[i].m_robj)
 			REF_PTR_RELEASE(m_treads[i].m_robj);
@@ -601,6 +603,9 @@ void W3DTankTruckDraw::doDrawModule(const Matrix3D* transformMtx)
 {
 
 	W3DModelDraw::doDrawModule(transformMtx);
+
+	// 0 Hour Remastered road wheels: every drawn frame, from the drawn matrix (before the early returns below)
+	m_roadWheels.update(getRenderObject(), getDrawable(), transformMtx);
 
 	if (!TheGlobalData->m_showClientPhysics)
 		return;
