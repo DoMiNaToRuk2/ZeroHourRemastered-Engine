@@ -149,6 +149,7 @@ private:
 	bool m_loggedBridge = false;
 	int bridgeBurst(Drawable* draw, const Object* obj, bool late);	///< a bridge deck breaking: concrete slabs / girders drop off it (most into the river); late: a trickle wave a moment after
 	bool m_loggedBridgeLate = false;
+	bool m_loggedSlope = false;
 public:
 	bool m_logAll = false;	///< -remasterBuildingDebris log
 };
@@ -232,6 +233,13 @@ static Matrix3D chunkPose(const W3DRemasterDebrisChunk& c)
 	{
 		Matrix3D r;
 		Matrix3D::Multiply(m, Matrix3D(Vector3(c.axis[0], c.axis[1], c.axis[2]), tumble), &r);
+		m = r;
+	}
+	const float slope = c.slopeTilt * c.flatten;	// lying on a hillside: tipped with the ground
+	if (slope != 0.0f)
+	{
+		Matrix3D r;
+		Matrix3D::Multiply(Matrix3D(Vector3(cosf(c.slopeDir), sinf(c.slopeDir), 0.0f), slope), m, &r);
 		m = r;
 	}
 	m.Set_Translation(Vector3(c.pos[0], c.pos[1], c.pos[2]));
@@ -1053,6 +1061,19 @@ void W3DRemasterDebrisManager::update()
 						++m_crushed;
 					}
 				}
+			}
+		}
+		if (!restingBefore && s.c.resting && !s.wet)
+		{
+			// came to rest: lie along the ground's slope (read-only terrain normal), not level on a hillside
+			Coord3D n;
+			n.set(0.0f, 0.0f, 1.0f);
+			TheTerrainLogic->getGroundHeight(s.c.pos[0], s.c.pos[1], &n);
+			W3DRemasterDebrisSlope(n.x, n.y, n.z, s.c.slopeTilt, s.c.slopeDir);
+			if (s.c.slopeTilt > 0.0f && !m_loggedSlope)
+			{
+				m_loggedSlope = true;
+				debrisLog("RemasterBuildingDebris: first piece lies on a slope%s (%d degrees)", "", (int)(s.c.slopeTilt * 57.29578f + 0.5f));
 			}
 		}
 		if ((bouncesBefore == 0 && s.c.bounces > 0) || (!restingBefore && s.c.resting))

@@ -281,6 +281,8 @@ struct W3DRemasterDebrisChunk
 	float sink = 0.0f;						///< how far it has sunk
 	float restTilt = 0.0f;				///< lying still it is tipped this much (radians) about a level axis at restTiltDir (not quite flat on the ground)
 	float restTiltDir = 0.0f;
+	float slopeTilt = 0.0f;				///< lying on a hillside: tipped to the ground's slope (radians, about a level axis at slopeDir; eased in with flatten)
+	float slopeDir = 0.0f;
 	float sinkRate = 1.0f;				///< sink speed x this (3 = pressed in by a vehicle / hidden in a neighbouring building)
 	uint32_t serial = 0;					///< spawn order (to reuse the oldest)
 	int bounces = 0;						///< ground hits so far (the first one may puff dust)
@@ -658,6 +660,22 @@ inline int W3DRemasterDebrisDeckLateWaves(int deckCount)
 inline int W3DRemasterDebrisHazeCount(int breakUpCount)
 {
 	return breakUpCount < 14 ? 0 : (breakUpCount >= 30 ? 4 : (breakUpCount >= 22 ? 3 : 2));
+}
+
+/// A piece coming to rest on a slope: the tilt (radians, max 0.6) and level axis direction that turn its 'up' (0,0,1)
+/// onto the ground normal (nx,ny,nz) for a rotation about (cos dir, sin dir, 0) - up' = (sin t sin d, -sin t cos d, cos t).
+inline void W3DRemasterDebrisSlope(float nx, float ny, float nz, float& tilt, float& dir)
+{
+	const float len = std::sqrt(nx * nx + ny * ny + nz * nz);
+	tilt = 0.0f;
+	dir = 0.0f;
+	if (!(len > 1e-6f) || nz <= 0.0f)
+		return;
+	const float c = nz / len;
+	tilt = std::acos(c > 1.0f ? 1.0f : c);
+	if (tilt < 0.02f) { tilt = 0.0f; return; }	// flat enough
+	if (tilt > 0.6f) tilt = 0.6f;
+	dir = std::atan2(nx, -ny);
 }
 
 /// First hits (pristine -> damaged): one bit falls off, two from bigger buildings (break-up count >= 14).
