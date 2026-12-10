@@ -341,6 +341,12 @@ void W3DRemasterDebrisManager::embers(float x, float y, float z, float radius, f
 		return;
 	// the firestorm's embers are 5-30 units across and one every 5-200 frames: here small sparks, many more of them
 	sys->setSizeMultiplier(0.3f);
+	// the firestorm's embers are a dim brown glow (74,37,0) over a fire: here they must read on their own - bright orange
+	// sparks cooling to red then out, living a little longer so they climb higher (this client system's own colours only)
+	sys->m_colorKey[0].color.red = 1.0f;  sys->m_colorKey[0].color.green = 0.62f; sys->m_colorKey[0].color.blue = 0.22f; sys->m_colorKey[0].frame = 0;
+	sys->m_colorKey[1].color.red = 0.9f;  sys->m_colorKey[1].color.green = 0.38f; sys->m_colorKey[1].color.blue = 0.06f; sys->m_colorKey[1].frame = 18;
+	sys->m_colorKey[2].color.red = 0.0f;  sys->m_colorKey[2].color.green = 0.0f;  sys->m_colorKey[2].color.blue = 0.0f;  sys->m_colorKey[2].frame = 44;
+	sys->setLifetimeRange(36.0f, 50.0f);
 	sys->setBurstDelayMultiplier(density > 0.0f ? 0.06f / density : 0.06f);
 	Coord3D vel;
 	vel.set(0.6f, 0.6f, 0.6f);
