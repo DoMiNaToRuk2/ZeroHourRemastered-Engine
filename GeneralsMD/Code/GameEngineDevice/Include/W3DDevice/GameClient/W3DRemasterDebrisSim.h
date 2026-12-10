@@ -397,3 +397,29 @@ inline void W3DRemasterDebrisLaunch(W3DRemasterDebrisChunk& c, W3DRemasterDebris
 	c.restHeight = restHeight > 0.0f ? restHeight : radius * 0.45f;
 	c.yaw = rng.range(0.0f, 6.2831853f);
 }
+
+/// A piece breaking off a badly damaged (still standing) building: starts at the edge of the footprint high up on the
+/// wall, only nudged outwards and barely up, so it drops down the side of the building and lands next to it.
+inline void W3DRemasterDebrisLaunchSpall(W3DRemasterDebrisChunk& c, W3DRemasterDebrisRng& rng, const float centre[3],
+	float majorRadius, float minorRadius, float height, float radius, float restHeight = -1.0f)
+{
+	W3DRemasterDebrisLaunch(c, rng, centre, majorRadius, minorRadius, height, 1.0f, radius, restHeight, false);
+	const float ang = rng.range(0.0f, 6.2831853f);
+	const float ca = std::cos(ang), sa = std::sin(ang);
+	const float mn = minorRadius > 0.0f ? minorRadius : majorRadius;
+	c.pos[0] = centre[0] + ca * majorRadius * 0.95f;
+	c.pos[1] = centre[1] + sa * mn * 0.95f;
+	c.pos[2] = centre[2] + height * rng.range(0.55f, 0.9f);
+	const float out = rng.range(5.0f, 16.0f);
+	c.vel[0] = ca * out;
+	c.vel[1] = sa * out;
+	c.vel[2] = rng.range(8.0f, 30.0f);
+	c.spin = rng.range(2.0f, 7.0f) * (rng.unit() < 0.5f ? -1.0f : 1.0f);
+}
+
+/// How many pieces break off a badly damaged building: about a quarter of its break-up count, 3..6.
+inline int W3DRemasterDebrisSpallCount(int breakUpCount)
+{
+	int n = breakUpCount / 4;
+	return n < 3 ? 3 : (n > 6 ? 6 : n);
+}
