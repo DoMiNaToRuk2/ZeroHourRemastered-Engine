@@ -644,6 +644,8 @@ int W3DRemasterDebrisManager::burst(Drawable* draw, int mode)
 		const float vx = s.c.vel[0], vy = s.c.vel[1];
 		s.c.vel[0] = vx * cs - vy * sn;
 		s.c.vel[1] = vx * sn + vy * cs;
+		if (spall && mode != 3 && placed == 1)
+			puff(s.c.pos[0], s.c.pos[1], s.c.pos[2], dustTint);	// a puff of the building's dust where the first bit breaks off the wall
 		s.c.lieLimit = rng.range(m_tuning.lieMin, m_tuning.lieMax);
 		s.c.restTilt = heavy ? rng.range(-0.05f, 0.05f) : rng.range(-0.14f, 0.14f);	// up to ~3 / 8 degrees off flat
 		s.c.restTiltDir = rng.range(0.0f, 6.2831853f);
