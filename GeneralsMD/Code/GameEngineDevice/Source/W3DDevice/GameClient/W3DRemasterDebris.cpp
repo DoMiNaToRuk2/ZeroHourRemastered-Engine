@@ -757,7 +757,8 @@ int W3DRemasterDebrisManager::burst(Drawable* draw, int mode)
 		s.dustTint = dustTint;
 		s.heavy = heavy;
 		s.metal = art.size != 'S' && W3DRemasterDebrisIsMetalKind(art.kind);
-		if (burning > 0 && (heavy || art.size != 'S'))
+		// burnable pieces (wood, roofing, sacking, fuel barrels...) catch fire first; any bigger piece only late in the burst
+		if (burning > 0 && (heavy || art.size != 'S') && (W3DRemasterDebrisIsFlammableKind(art.kind) || i >= count / 2))
 		{
 			--burning;
 			s.burn = rng.range(6.0f, 9.0f);	// ends well before it sinks (lies 10-18 s)
