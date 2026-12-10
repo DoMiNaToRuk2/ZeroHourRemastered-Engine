@@ -62,6 +62,7 @@ set(GAMEENGINEDEVICE_SRC
     Include/W3DDevice/GameClient/W3DRemasterRenderTools.h
     Include/W3DDevice/GameClient/W3DRemasterTankDeaths.h
     Include/W3DDevice/GameClient/W3DRemasterTankDeathTable.h
+    Include/W3DDevice/GameClient/W3DRemasterTankDeathPoints.h
     Include/W3DDevice/GameClient/W3DRemasterTankDeathsMath.h
     Include/W3DDevice/GameClient/W3DRoadBuffer.h
     Include/W3DDevice/GameClient/W3DScene.h

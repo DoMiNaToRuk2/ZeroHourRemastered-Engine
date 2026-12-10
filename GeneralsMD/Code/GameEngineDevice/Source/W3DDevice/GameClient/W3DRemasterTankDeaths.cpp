@@ -2,6 +2,7 @@
 #include "W3DDevice/GameClient/W3DRemasterTankDeaths.h"
 #include "W3DDevice/GameClient/W3DRemasterTankDeathsMath.h"
 #include "W3DDevice/GameClient/W3DRemasterTankDeathTable.h"
+#include "W3DDevice/GameClient/W3DRemasterTankDeathPoints.h"
 
 #include <windows.h>
 #include <string.h>
@@ -285,6 +286,31 @@ RenderObjClass* charredTurret(RenderObjClass* robj, Matrix3D& frameWorld, int& m
 	return nullptr;
 }
 
+/// The tank's engine-deck point in the world (tankdeath-art table W3DRemasterTankDeathPoints.h, model space), if the
+/// dying model is listed. Read-only use of the render object's transform. Leaves 'out' alone otherwise.
+bool enginePoint(RenderObjClass* robj, Coord3D& out)
+{
+	const char* model = robj ? robj->Get_Name() : nullptr;
+	if (model == nullptr)
+		return false;
+	for (int i = 0; i < s_remasterTankDeathPointCount; ++i)
+	{
+		const W3DRemasterTankDeathPointRow& row = s_remasterTankDeathPoints[i];
+		if (_stricmp(row.model, model) != 0)
+			continue;
+		const Vector3 local(row.engine[0], row.engine[1], row.engine[2]);
+		Vector3 world;
+		Matrix3D::Transform_Vector(robj->Get_Transform(), local, &world);
+		const float dx = world.X - out.x, dy = world.Y - out.y;
+		if (dx * dx + dy * dy > 40.0f * 40.0f)
+			return false;	// sanity: never far from the tank
+		out.x = world.X;
+		out.y = world.Y;
+		return true;
+	}
+	return false;
+}
+
 void placeThrown(Thrown& t, float sink)
 {
 	Matrix3D frame = t.orient;
@@ -552,7 +578,8 @@ void W3DRemasterTankDeaths_DrawableGone(const Drawable* drawable, RenderObjClass
 
 	// (b) burning wreck
 	Coord3D firePos = d.pos;
-	firePos.z += 4.0f;
+	enginePoint(robj, firePos);	// over the engine deck (rear of the hull) when the model is in the art table
+	firePos.z = groundHeight(firePos.x, firePos.y) + 4.0f;
 	d.fire = startSystem(s_fireNames, firePos);
 	d.fireEnd = GameClientRandomValueReal(7.0f, 10.0f);
 	d.smoke = startSystem(s_smokeNames, firePos);
