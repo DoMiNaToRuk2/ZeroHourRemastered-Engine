@@ -217,6 +217,7 @@ struct W3DRemasterDebrisChunk
 	float lieLimit = 12.0f;
 	float sink = 0.0f;						///< how far it has sunk
 	uint32_t serial = 0;					///< spawn order (to reuse the oldest)
+	int bounces = 0;						///< ground hits so far (the first one may puff dust)
 };
 
 /// Step one chunk. groundZ = terrain height under the chunk. Returns false once it has sunk away (free the slot).
@@ -238,6 +239,7 @@ inline bool W3DRemasterDebrisStep(W3DRemasterDebrisChunk& c, float dt, float gro
 			c.pos[2] = floorZ;
 			if (c.vel[2] < 0.0f)
 			{
+				++c.bounces;
 				const float vz = -c.vel[2] * t.bounce;
 				c.vel[0] *= t.friction;
 				c.vel[1] *= t.friction;

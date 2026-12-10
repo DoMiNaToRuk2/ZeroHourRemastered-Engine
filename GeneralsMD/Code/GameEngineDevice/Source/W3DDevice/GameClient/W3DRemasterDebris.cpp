@@ -51,6 +51,7 @@ struct DebrisSlot
 	RenderObjClass* robj = nullptr;
 	ParticleSystemID trail = INVALID_PARTICLE_SYSTEM_ID;
 	float trailLeft = 0.0f;
+	bool dust = false;	///< puff dust (TreeBounceDust) where it first hits the ground
 };
 
 void debrisLog(const char* fmt, const char* a = "", int n1 = 0, int n2 = 0, int n3 = 0)
@@ -88,6 +89,8 @@ private:
 	int m_buildings = 0;
 	bool m_loggedFirst = false;
 	bool m_demoDone = false;
+	const ParticleSystemTemplate* m_dustTmpl = nullptr;
+	bool m_dustLooked = false;
 };
 
 static bool readGameFile(const char* path, std::vector<char>& buf)
@@ -178,6 +181,7 @@ void W3DRemasterDebrisManager::freeSlot(DebrisSlot& s)
 	}
 	s.c.alive = false;
 	s.trailLeft = 0.0f;
+	s.dust = false;
 }
 
 DebrisSlot& W3DRemasterDebrisManager::takeSlot()
@@ -301,6 +305,7 @@ void W3DRemasterDebrisManager::onBuildingDestroyed(Drawable* draw)
 		s.c.lieLimit = rng.range(m_tuning.lieMin, m_tuning.lieMax);
 		s.c.serial = ++m_serial;
 		s.robj = robj;
+		s.dust = i < 6 && art.size != 'S';
 
 		robj->Set_Transform(chunkPose(s.c));
 		W3DDisplay::m_3DScene->Add_Render_Object(robj);
@@ -348,10 +353,31 @@ void W3DRemasterDebrisManager::update()
 			continue;
 		}
 		const float ground = TheTerrainLogic->getGroundHeight(s.c.pos[0], s.c.pos[1]);
+		const int bouncesBefore = s.c.bounces;
 		if (!W3DRemasterDebrisStep(s.c, dt, ground, m_tuning))
 		{
 			freeSlot(s);
 			continue;
+		}
+		if (s.dust && bouncesBefore == 0 && s.c.bounces > 0)
+		{
+			// a small dust burst where a bigger piece first hits the ground (system ends by itself after 25 frames)
+			s.dust = false;
+			if (m_dustTmpl == nullptr && !m_dustLooked && TheParticleSystemManager != nullptr)
+			{
+				m_dustLooked = true;
+				m_dustTmpl = TheParticleSystemManager->findTemplate("TreeBounceDust");
+			}
+			if (m_dustTmpl != nullptr)
+			{
+				ParticleSystem* sys = TheParticleSystemManager->createParticleSystem(m_dustTmpl);
+				if (sys != nullptr)
+				{
+					Coord3D pos;
+					pos.set(s.c.pos[0], s.c.pos[1], ground);
+					sys->setPosition(&pos);
+				}
+			}
 		}
 		if (s.robj != nullptr)
 		{
