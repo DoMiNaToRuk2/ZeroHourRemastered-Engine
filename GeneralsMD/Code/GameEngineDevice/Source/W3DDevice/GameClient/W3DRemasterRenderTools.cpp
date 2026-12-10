@@ -3049,37 +3049,6 @@ static void W3DRemaster_TaaMeshHook(MeshClass* mesh)
 static bool s_fogOn = false;
 static Real s_fogStrength = 0.0f;
 
-/// The haze's shape for a strength (0..1) and the map's sun light (ambient, diffuse: the terrain's first global light); pure, so the
-/// offline self-test can check it (W3DRemaster_FogShape)
-void W3DRemaster_FogShape(float strength, const float ambient[3], const float diffuse[3], W3DRemasterFogShape& out)
-{
-	if (!(strength >= 0.0f))
-		strength = 0.0f;
-	if (strength > 1.0f)
-		strength = 1.0f;
-	float c[3];
-	for (int k = 0; k < 3; ++k)
-	{
-		const float a = ambient[k] > 0.0f ? (ambient[k] < 2.0f ? ambient[k] : 2.0f) : 0.0f;	// NaN gives 0
-		const float d = diffuse[k] > 0.0f ? (diffuse[k] < 2.0f ? diffuse[k] : 2.0f) : 0.0f;
-		c[k] = a * 0.75f + d * 0.5f;	// the light that fills the air: the sky's (ambient) and some of the sun's
-	}
-	// a little less saturated than the light (air scatters all colours), and never black or blinding
-	const float lum = c[0] * 0.30f + c[1] * 0.59f + c[2] * 0.11f;
-	for (int k = 0; k < 3; ++k)
-	{
-		float v = c[k] + (lum - c[k]) * 0.25f;
-		v = v < 0.04f ? 0.04f : (v > 0.9f ? 0.9f : v);
-		out.color[k] = v;
-	}
-	out.clearScale = 1.05f;	// the haze starts just beyond the look-at point
-	out.fullScale = 2.4f;
-	out.distanceMax = 0.62f * strength;
-	out.heightMax = 0.32f * strength;
-	out.heightRange = 50.0f;
-	out.skyAmount = 0.8f * strength;
-}
-
 static void W3DRemaster_ApplyFog()
 {
 	s_fogOn = false;

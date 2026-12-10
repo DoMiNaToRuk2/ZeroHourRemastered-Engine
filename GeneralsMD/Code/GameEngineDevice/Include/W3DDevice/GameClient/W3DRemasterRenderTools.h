@@ -127,14 +127,7 @@ void W3DRemaster_ShadowCastOnlyEnd();
 /// lights are then handed over through W3DRemaster_ShadowLights for its ambient model).
 bool W3DRemaster_AoPassBegin(bool sceneAllows, const float sunTowards[3], unsigned int ambient, unsigned int diffuse);
 
-/// fog track (RemasterFog): the haze of a strength 0..1 for the map's sun light (its ambient and diffuse, 0..2 per channel): the colour
-/// (the map's own light, a little desaturated, 0.04..0.9) and the shape handed to the renderer (RemasterFogFrame). Pure (self-test).
-struct W3DRemasterFogShape
-{
-	float color[3];
-	float clearScale, fullScale, distanceMax, heightMax, heightRange, skyAmount;
-};
-void W3DRemaster_FogShape(float strength, const float ambient[3], const float diffuse[3], W3DRemasterFogShape& out);
+#include "W3DDevice/GameClient/W3DRemasterFogShape.h"	// fog track: the haze's shape (pure, offline self-test)
 
 /// Begins a pass for the lifetime of the object.
 class W3DRemasterPassScope

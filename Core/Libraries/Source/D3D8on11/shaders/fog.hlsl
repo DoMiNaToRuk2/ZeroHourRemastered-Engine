@@ -68,9 +68,10 @@ float4 ps_main(float4 position : SV_Position) : SV_Target
 	float t = saturate((dist - g_range.x) * g_range.y);
 	t = t * t * (3.0 - 2.0 * t);
 	const float far = g_color.w * t;
-	// low haze: ground below the look-at height + the range, only beyond the clear area (it fades in over the same span)
+	// low haze: half strength at the look-at height, full half a range below it (valleys, water), none half a range above it (hills,
+	// tall buildings, the tops of units stand out of it); only beyond the clear area (it fades in over the same span)
 	const float above = dot(P - g_look.xyz, g_up.xyz);
-	const float low = saturate(1.0 - above * g_up.w);
+	const float low = saturate(0.5 - above * g_up.w);
 	const float g = saturate((dist - g_range.z) * g_range.y);
 	const float lowHaze = g_look.w * low * low * g;
 	const float f = 1.0 - (1.0 - far) * (1.0 - lowHaze);

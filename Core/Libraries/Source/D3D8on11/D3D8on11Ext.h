@@ -832,7 +832,7 @@ struct RemasterFxFrame
 /// WorldSceneDone (before the curve, bloom, a render scale's end and the icon UI) the world drawn so far (terrain, water, units, buildings, trees, translucent meshes and particles) is blended towards color by one
 /// shared term read from the scene's depth: a distance haze that starts at clearScale x the camera's distance to lookAt (the play
 /// area round the look-at point stays clear) and reaches distanceMax at fullScale x that distance, and a low haze over ground
-/// below lookAt's height + heightRange (only beyond the clear area too); nothing-drawn pixels (sky, the void beyond the map) get
+/// thickest over low ground (half at lookAt's height, see heightRange; only beyond the clear area too); nothing-drawn pixels (sky, the void beyond the map) get
 /// skyAmount. Both terms are capped below 1, so nothing is ever hidden. Nothing that is drawn changes without a frame.
 struct RemasterFogFrame
 {
@@ -843,7 +843,7 @@ struct RemasterFogFrame
 	float fullScale;	///< clearScale..16 (and > clearScale): the distance haze is at its most at this x that distance
 	float distanceMax;	///< 0..0.9: the distance haze's most
 	float heightMax;	///< 0..0.9: the low height haze's most
-	float heightRange;	///< 1..5000 world units: the low haze fades out this far above lookAt's height
+	float heightRange;	///< 1..5000 world units: the low haze is half at lookAt's height, full half this below it, none half this above it
 	float skyAmount;	///< 0..0.95: the haze over pixels with nothing drawn (sky, the void beyond the map)
 	UINT reserved[4];	///< zero
 };
