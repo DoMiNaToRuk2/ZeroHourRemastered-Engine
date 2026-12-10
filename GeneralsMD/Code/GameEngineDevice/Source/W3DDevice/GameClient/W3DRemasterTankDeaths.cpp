@@ -3,6 +3,8 @@
 #include "W3DDevice/GameClient/W3DRemasterTankDeathsMath.h"
 #include "W3DDevice/GameClient/W3DRemasterTankDeathTable.h"
 #include "W3DDevice/GameClient/W3DRemasterTankDeathPoints.h"
+#include "W3DDevice/GameClient/W3DRemasterTankDeathSkip.h"
+#include "W3DDevice/GameClient/W3DRemasterTankDeathScrap.h"
 
 #include <windows.h>
 #include <string.h>
@@ -20,7 +22,9 @@
 #include "GameClient/GameClient.h"
 #include "GameClient/ParticleSys.h"
 #include "GameClient/View.h"
+#include "GameLogic/Damage.h"
 #include "GameLogic/GameLogic.h"
+#include "GameLogic/Module/BodyModule.h"
 #include "GameLogic/Object.h"
 #include "GameLogic/TerrainLogic.h"
 #include "W3DDevice/GameClient/BaseHeightMap.h"
@@ -103,6 +107,39 @@ UnsignedInt s_logged = 0;
 int s_on = -1;
 bool s_logAll = false;	// -remasterTankDeaths log: testing aid, also logs every vehicle death (frame, template, place)
 
+// Drawables already handled at their destruction. A tank / truck draw module calls us from its own destructor and then
+// the W3DModelDraw base destructor calls again (and a drawable can have two W3DModelDraw modules): only the first call counts.
+const int HANDLED_RING = 64;
+DrawableID s_handled[HANDLED_RING];
+int s_handledNext = 0;
+
+bool wasHandled(DrawableID id)
+{
+	for (int i = 0; i < HANDLED_RING; ++i)
+		if (s_handled[i] == id && id != INVALID_DRAWABLE_ID)
+			return true;
+	return false;
+}
+
+void markHandled(DrawableID id)
+{
+	s_handled[s_handledNext] = id;
+	s_handledNext = (s_handledNext + 1) % HANDLED_RING;
+}
+
+/// Models drawn by a tank draw module that are not ground tanks (drones over their vehicle, campaign ships, cut-scene
+/// props; tankdeath-art's W3DRemasterTankDeathSkip.h): no effects.
+bool skippedModel(RenderObjClass* robj)
+{
+	const char* model = robj ? robj->Get_Name() : nullptr;
+	if (model == nullptr)
+		return false;
+	for (int i = 0; i < s_remasterTankDeathSkipCount; ++i)
+		if (_stricmp(s_remasterTankDeathSkipModels[i], model) == 0)
+			return true;
+	return false;
+}
+
 const char* const s_fireNames[] = { "FireTankSmall", "SmolderingFire", "TankFire", nullptr };
 const char* const s_smokeNames[] = { "SmokeBurningBarricade01", "SmolderingSmoke", "SmallLightSmokeColumn", nullptr };
 const char* const s_landFireNames[] = { "SmolderingFire", "FireTankSmall", nullptr };
@@ -119,8 +156,34 @@ const ParticleSystemTemplate* findFirst(const char* const* names)
 	return nullptr;
 }
 
-ParticleSystemID startSystem(const char* const* names, const Coord3D& pos)
+// Particle budget: our extras never crowd out EA's own particles. When the scene already holds more than
+// 'share' of the player's particle cap (Options "max particles"), the extra system is simply not started
+// (big battles / nukes). Lower shares for the least important extras (dust, trails, landed-turret fire).
+// Reads client-only counters; the logic never sees particles.
+const float kBudgetMinor = 0.55f;	// dust, smoke trails, fire on the landed turret
+const float kBudgetBlast = 0.70f;	// secondary blasts, cook-off flame
+const float kBudgetWreck = 0.80f;	// fire + smoke on the wreck (the main effect)
+int s_budgetSkips = 0;
+
+bool particleBudgetOk(float share)
 {
+	if (TheParticleSystemManager == nullptr || TheGlobalData == nullptr)
+		return false;
+	const Int maxCount = TheGlobalData->m_maxParticleCount;
+	if (maxCount <= 0)
+		return false;	// particles off
+	if ((float)TheParticleSystemManager->getParticleCount() <= share * (float)maxCount)
+		return true;
+	if (++s_budgetSkips <= 6 || (s_budgetSkips % 200) == 0)
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterTankDeaths: particle budget full (%u of %d), extra effect skipped (%d skips)",
+			TheParticleSystemManager->getParticleCount(), maxCount, s_budgetSkips);
+	return false;
+}
+
+ParticleSystemID startSystem(const char* const* names, const Coord3D& pos, float share)
+{
+	if (!particleBudgetOk(share))
+		return INVALID_PARTICLE_SYSTEM_ID;
 	const ParticleSystemTemplate* tmpl = findFirst(names);
 	if (tmpl == nullptr)
 		return INVALID_PARTICLE_SYSTEM_ID;
@@ -382,7 +445,7 @@ void stepThrown(Thrown& t, float dt)
 				dp.y = t.body.pos[1];
 				dp.z = groundHeight(dp.x, dp.y);
 				static const char* const s_dustNames[] = { "TreeBounceDust", nullptr };
-				ParticleSystemID dust = startSystem(s_dustNames, dp);
+				ParticleSystemID dust = startSystem(s_dustNames, dp, kBudgetMinor);
 				(void)dust;	// one-shot: ends by itself
 			}
 		}
@@ -393,7 +456,7 @@ void stepThrown(Thrown& t, float dt)
 			fp.x = t.body.pos[0];
 			fp.y = t.body.pos[1];
 			fp.z = t.body.pos[2] + 2.0f;
-			t.fire = startSystem(s_landFireNames, fp);
+			t.fire = startSystem(s_landFireNames, fp, kBudgetMinor);
 			t.fireEnd = t.age + GameClientRandomValueReal(6.0f, 9.0f);
 		}
 	}
@@ -435,7 +498,7 @@ void throwPieces(Death& d, std::vector<Piece>& pieces, const Matrix3D& frameWorl
 	sp.x = p0.X;
 	sp.y = p0.Y;
 	sp.z = p0.Z;
-	t.smoke = startSystem(s_trailNames, sp);
+	t.smoke = startSystem(s_trailNames, sp, kBudgetMinor);
 	for (Piece& p : t.pieces)
 		W3DDisplay::m_3DScene->Add_Render_Object(p.robj);
 	placeThrown(t, 0.0f);
@@ -444,7 +507,7 @@ void throwPieces(Death& d, std::vector<Piece>& pieces, const Matrix3D& frameWorl
 
 /// Optional art from the tankdeath-art track: small hull fragments named ZHR_TDFRAG01..ZHR_TDFRAG08 (art\w3d\zhr_tdfrag*.w3d in
 /// GameData\RemasterModels). Missing models are simply skipped.
-void throwFragments(Death& d, RenderObjClass* tank, int minCount, int maxCount)
+void throwFragments(Death& d, RenderObjClass* tank, int minCount, int maxCount, bool wheeled)
 {
 	WW3DAssetManager* am = WW3DAssetManager::Get_Instance();
 	if (am == nullptr)
@@ -463,13 +526,47 @@ void throwFragments(Death& d, RenderObjClass* tank, int minCount, int maxCount)
 		}
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterTankDeaths: %d fragment models (ZHR_TDFRAG01..)", s_fragCount);
 	}
-	if (s_fragCount == 0)
+	// tankdeath-art's scrap pieces (W3DRemasterTankDeathScrap.h, same pack): tracked vehicles get faction-matched scrap
+	// (track links, armour plates, fenders, road wheels, hatches ...) plus the ZHR_TDFRAG pieces; wheeled ones get the
+	// wheeled pieces (burnt tyre, bent door, bumper ...). Faction from the stock model name (AV = USA, NV = China, UV = GLA).
+	static std::vector<int> s_scrapOk;	// indices of scrap rows whose model file is in the mounted packs
+	static bool s_scrapScanned = false;
+	if (!s_scrapScanned)
+	{
+		s_scrapScanned = true;
+		for (int i = 0; i < (int)(sizeof(s_remasterTankScrap) / sizeof(s_remasterTankScrap[0])); ++i)
+			if (modelFileExists(s_remasterTankScrap[i].name))
+				s_scrapOk.push_back(i);
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterTankDeaths: %d scrap models", (int)s_scrapOk.size());
+	}
+	const char* model = tank ? tank->Get_Name() : nullptr;
+	const char* faction = "any";
+	if (model != nullptr && (model[0] == 'A' || model[0] == 'a') && (model[1] == 'V' || model[1] == 'v'))
+		faction = "usa";
+	else if (model != nullptr && (model[0] == 'N' || model[0] == 'n') && (model[1] == 'V' || model[1] == 'v'))
+		faction = "china";
+	else if (model != nullptr && (model[0] == 'U' || model[0] == 'u') && (model[1] == 'V' || model[1] == 'v'))
+		faction = "gla";
+	std::vector<const char*> pool;
+	for (int i : s_scrapOk)
+	{
+		const RemasterTankScrap& s = s_remasterTankScrap[i];
+		const bool wheeledPiece = strncmp(s.name, "ZHR_TDWFRAG", 11) == 0;
+		if (wheeled != wheeledPiece)
+			continue;
+		if (wheeled || strcmp(s.faction, "any") == 0 || strcmp(s.faction, faction) == 0)
+			pool.push_back(s.name);
+	}
+	if (s_fragCount == 0 && pool.empty())
 		return;
-	const int n = GameClientRandomValue(minCount, maxCount);
+	const int n = pool.empty() ? GameClientRandomValue(minCount, maxCount) : GameClientRandomValue(minCount + 1, maxCount + 1);
 	for (int k = 0; k < n; ++k)
 	{
 		char name[32];
-		snprintf(name, sizeof(name), "ZHR_TDFRAG%02d", GameClientRandomValue(1, s_fragCount));
+		if (!pool.empty())
+			snprintf(name, sizeof(name), "%s", pool[GameClientRandomValue(0, (int)pool.size() - 1)]);
+		else
+			snprintf(name, sizeof(name), "ZHR_TDFRAG%02d", GameClientRandomValue(1, s_fragCount));
 		RenderObjClass* r = am->Create_Render_Obj(name);
 		if (r == nullptr)
 			continue;
@@ -509,7 +606,7 @@ Bool W3DRemasterTankDeaths_On()
 
 void W3DRemasterTankDeaths_Watch(const Drawable* drawable, RenderObjClass* robj, Int turretBone, Bool light)
 {
-	if (drawable == nullptr || TheGlobalData->m_headless || !W3DRemasterTankDeaths_On())
+	if (drawable == nullptr || TheGlobalData->m_headless || !W3DRemasterTankDeaths_On() || skippedModel(robj))
 		return;
 	const UnsignedInt now = TheGameLogic ? TheGameLogic->getFrame() : 0;
 	for (Watched& w : s_watched)
@@ -540,9 +637,14 @@ void W3DRemasterTankDeaths_Watch(const Drawable* drawable, RenderObjClass* robj,
 	s_watched.push_back(w);
 }
 
-void W3DRemasterTankDeaths_DrawableGone(const Drawable* drawable, RenderObjClass* robj, Bool light)
+/// generic = called from the W3DModelDraw base destructor (vehicles drawn by the plain model draw: Technical, GLA dozer,
+/// civilian cars / trucks / buses, trains): only the unwatched path, light effects, extra read-only skips (boats, water,
+/// crushed / fallen / flooded deaths - a car flattened by a tank does not burst into flames).
+static void drawableGone(const Drawable* drawable, RenderObjClass* robj, Bool light, bool generic)
 {
 	if (drawable == nullptr || TheGameLogic == nullptr || TheGameLogic->isClearingGameData() || W3DDisplay::m_3DScene == nullptr)
+		return;
+	if (wasHandled(drawable->getID()) || skippedModel(robj))
 		return;
 	const UnsignedInt nowFrame = TheGameLogic->getFrame();
 	int found = -1;
@@ -552,8 +654,11 @@ void W3DRemasterTankDeaths_DrawableGone(const Drawable* drawable, RenderObjClass
 	Watched w;
 	if (found >= 0)
 	{
+		markHandled(drawable->getID());
 		w = s_watched[found];
 		s_watched.erase(s_watched.begin() + found);
+		if (generic || light)
+			w.light = true;	// the destructor's draw module knows it is wheeled (a log-scan entry never drawn does not)
 	}
 	else
 	{
@@ -565,6 +670,8 @@ void W3DRemasterTankDeaths_DrawableGone(const Drawable* drawable, RenderObjClass
 		const Object* obj = drawable->getObject();
 		if (obj == nullptr)
 		{
+			if (generic)
+				return;	// every object-less drawable (client-only props, shells ...) passes through ~W3DModelDraw: no log
 			static int s_noObjLogged = 0;
 			if (s_noObjLogged < 4)
 			{
@@ -576,18 +683,36 @@ void W3DRemasterTankDeaths_DrawableGone(const Drawable* drawable, RenderObjClass
 		if (!obj->isKindOf(KINDOF_VEHICLE) || obj->isKindOf(KINDOF_AIRCRAFT)
 			|| obj->isKindOf(KINDOF_HULK) || obj->isKindOf(KINDOF_DRONE) || obj->isKindOf(KINDOF_INERT))
 			return;
+		markHandled(drawable->getID());
 		Drawable* d = const_cast<Drawable*>(drawable);	// the two getters below only read flags
 		Coord3D p = *drawable->getPosition();
 		ICoord2D s;
 		const char* why = nullptr;
 		if (!obj->isEffectivelyDead())
 			why = "not dead";
-		else if (robj == nullptr || TheTacticalView == nullptr)
-			why = "no render object / view";
-		else if (d->getFullyObscuredByShroud() || d->isDrawableEffectivelyHidden())
-			why = "hidden or shrouded";
-		else if (!TheTacticalView->worldToScreen(&p, &s))
-			why = "off screen";
+		else if (generic && obj->isKindOf(KINDOF_BOAT))
+			why = "boat";
+		else if (generic)
+		{
+			// read-only: how it died (crushed / fallen / flooded = no fire) and whether it sits in water
+			const BodyModuleInterface* body = obj->getBodyModule();
+			const DamageInfo* last = body ? body->getLastDamageInfo() : nullptr;
+			const DeathType dt = last ? last->in.m_deathType : DEATH_NORMAL;
+			Real waterZ = 0.0f, terrainZ = 0.0f;
+			if (dt == DEATH_CRUSHED || dt == DEATH_SPLATTED || dt == DEATH_FLOODED)
+				why = "crushed / fallen / flooded";
+			else if (TheTerrainLogic != nullptr && TheTerrainLogic->isUnderwater(p.x, p.y, &waterZ, &terrainZ))
+				why = "in water";
+		}
+		if (why == nullptr)
+		{
+			if (robj == nullptr || TheTacticalView == nullptr)
+				why = "no render object / view";
+			else if (d->getFullyObscuredByShroud() || d->isDrawableEffectivelyHidden())
+				why = "hidden or shrouded";
+			else if (!TheTacticalView->worldToScreen(&p, &s))
+				why = "off screen";
+		}
 		if (why != nullptr)
 		{
 			static int s_whyLogged = 0;
@@ -691,7 +816,7 @@ void W3DRemasterTankDeaths_DrawableGone(const Drawable* drawable, RenderObjClass
 			c.blue = 0.35f;
 			TheDisplay->createLightPulse(&ring, &c, 22.0f, 55.0f, 2, 20);
 		}
-		d.ringFire = startSystem(s_fireNames, ring);
+		d.ringFire = startSystem(s_fireNames, ring, kBudgetBlast);
 		d.ringFireEnd = GameClientRandomValueReal(1.2f, 2.0f);
 	}
 
@@ -700,10 +825,10 @@ void W3DRemasterTankDeaths_DrawableGone(const Drawable* drawable, RenderObjClass
 	modelPoint(robj, 0, firePos);	// over the engine deck (rear of the hull) when the model is in the art table
 	firePos.z = groundHeight(firePos.x, firePos.y) + 4.0f;
 	d.firePos = firePos;
-	d.fire = startSystem(s_fireNames, firePos);
-	d.fireEnd = w.light ? GameClientRandomValueReal(4.0f, 6.0f) : GameClientRandomValueReal(7.0f, 10.0f);
-	d.smoke = startSystem(s_smokeNames, firePos);
-	d.smokeEnd = w.light ? GameClientRandomValueReal(9.0f, 14.0f) : GameClientRandomValueReal(18.0f, 25.0f);
+	d.fire = startSystem(s_fireNames, firePos, kBudgetWreck);
+	d.fireEnd = w.light ? GameClientRandomValueReal(5.0f, 8.0f) : GameClientRandomValueReal(7.0f, 10.0f);
+	d.smoke = startSystem(s_smokeNames, firePos, kBudgetWreck);
+	d.smokeEnd = w.light ? GameClientRandomValueReal(12.0f, 18.0f) : GameClientRandomValueReal(18.0f, 25.0f);
 	if (TheGameClient)
 		TheGameClient->addScorch(&d.pos, w.light ? GameClientRandomValueReal(12.0f, 16.0f) : GameClientRandomValueReal(18.0f, 24.0f), (Scorches)GameClientRandomValue(SCORCH_1, SCORCH_4));
 
@@ -720,7 +845,7 @@ void W3DRemasterTankDeaths_DrawableGone(const Drawable* drawable, RenderObjClass
 		d.blasts.push_back(p);
 	}
 
-	throwFragments(d, robj, w.light ? 1 : 2, w.light ? 2 : 4);
+	throwFragments(d, robj, w.light ? 1 : 2, w.light ? 2 : 4, w.light);
 
 	if (s_logged < 20 || s_logAll)
 	{
@@ -728,8 +853,21 @@ void W3DRemasterTankDeaths_DrawableGone(const Drawable* drawable, RenderObjClass
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterTankDeaths: f=%u id %u death at (%.0f,%.0f) turret %s (%d pieces), %d blasts, fire %s, smoke %s, %s, %s",
 			nowFrame, (unsigned)w.id, d.pos.x, d.pos.y, eaDebris ? "kept or thrown by EA (ours skipped)" : (pieces ? (charred ? "popped (charred art)" : "popped") : "none"), pieces, blasts,
 			d.fire != INVALID_PARTICLE_SYSTEM_ID ? "yes" : "no", d.smoke != INVALID_PARTICLE_SYSTEM_ID ? "yes" : "no",
-			drawnRecently ? "drawn" : "not drawn", w.light ? "wheeled (light)" : "tracked");
+			drawnRecently ? "drawn" : "not drawn", w.light ? (generic ? "model draw (light)" : "wheeled (light)") : "tracked");
 	}
+}
+
+void W3DRemasterTankDeaths_DrawableGone(const Drawable* drawable, RenderObjClass* robj, Bool light)
+{
+	drawableGone(drawable, robj, light, false);
+}
+
+void W3DRemasterTankDeaths_ModelDrawGone(const Drawable* drawable, RenderObjClass* robj)
+{
+	// every W3DModelDraw goes through here when it is destroyed: leave at once unless the switch is on
+	if (drawable == nullptr || robj == nullptr || TheGlobalData == nullptr || TheGlobalData->m_headless || !W3DRemasterTankDeaths_On())
+		return;
+	drawableGone(drawable, robj, TRUE, true);
 }
 
 void W3DRemasterTankDeaths_Update()
@@ -791,7 +929,7 @@ void W3DRemasterTankDeaths_Update()
 			if (d.age < d.blasts[b].at)
 				continue;
 			const Coord3D bp = d.blasts[b].pos;
-			ParticleSystemID id = startSystem(s_blastNames, bp);
+			ParticleSystemID id = startSystem(s_blastNames, bp, kBudgetBlast);
 			(void)id;	// one-shot systems end by themselves
 			if (TheDisplay)
 			{
@@ -850,6 +988,8 @@ void W3DRemasterTankDeaths_Reset()
 	}
 	s_deaths.clear();
 	s_watched.clear();
+	for (int i = 0; i < HANDLED_RING; ++i)
+		s_handled[i] = INVALID_DRAWABLE_ID;
 	s_lastTime = -1.0;
 }
 
