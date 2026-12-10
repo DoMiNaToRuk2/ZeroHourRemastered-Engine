@@ -1545,6 +1545,13 @@ Int OptionPreferences::getRemasterSceneLights()
 	return remasterOnOffKey(*this, "RemasterSceneLights");
 }
 
+// 0 Hour Remastered (fog track): RemasterFog = 0..1 (default 0 = off): with the native renderer, a natural distance and low height
+// haze tinted by the map's own light (the play area round the camera's look-at point stays clear). Anything not understood is 0.
+Real OptionPreferences::getRemasterFog()
+{
+	return remasterRealKey(*this, "RemasterFog", 0.0f, 0.0f, 1.0f);
+}
+
 // 0 Hour Remastered (fx track): RemasterSceneLightsStrength = 0..4 (default 1): how strong that light is.
 Real OptionPreferences::getRemasterSceneLightsStrength()
 {

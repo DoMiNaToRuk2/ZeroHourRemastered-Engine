@@ -179,6 +179,7 @@ public:
 	Real getRemasterParticleFireLight(); ///< 0 Hour Remastered: RemasterParticleFireLight = 0..4 (default 1): fire light on smoke (fx track)
 	Int getRemasterSceneLights(); ///< 0 Hour Remastered: RemasterSceneLights = Off (default) / On: explosion and fire light on the world (fx track)
 	Real getRemasterSceneLightsStrength(); ///< 0 Hour Remastered: RemasterSceneLightsStrength = 0..4 (default 1) (fx track)
+	Real getRemasterFog(); ///< 0 Hour Remastered: RemasterFog = 0..1 (default 0 = off) (fog track)
 	Int getRemasterSceneLightsShadows(); ///< 0 Hour Remastered: RemasterSceneLightsShadows = Off (default) / On (fx track)
 	Int getRemasterSteadyLightPulses(); ///< 0 Hour Remastered: RemasterSteadyLightPulses = Off (default) / On (fx track)
 	Int getRemasterSoftParticlesStreaks(); ///< 0 Hour Remastered: RemasterSoftParticlesStreaks = Off / On (default): trails soften too (F6)

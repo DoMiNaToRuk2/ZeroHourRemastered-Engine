@@ -780,6 +780,7 @@ private:
 	void TestNormalMapTerrain(IRemasterD3D11Ext* ext);	///< F7 chunk 3: the terrain's twin (ext.normalmap.terrain)
 	void TestTaa(IRemasterD3D11Ext* ext);	///< F9: SetTaaSettings / SetTaaFrame (ext.taa.* lines)
 	void TestFx(IRemasterD3D11Ext* ext);	///< fx track: SetFxSettings / SetFxFrame, lit particles (ext.fx.* lines)
+	void TestFog(IRemasterD3D11Ext* ext);	///< fog track: SetFogFrame, distance and low height haze (ext.fog.* lines)
 
 	IDirect3DDevice8* m_dev;
 	IDirect3D8* m_d3d = nullptr;
@@ -1391,6 +1392,8 @@ void SelfTest::TestExtension()
 		TestTaa(ext);
 	if (ext->Version() >= 22)
 		TestFx(ext);
+	if (ext->Version() >= 23)
+		TestFog(ext);
 }
 
 // W2: draws one frame's World + Opaque into the back buffer and its automatic depth buffer: quad A at view-space depth zA
@@ -4609,6 +4612,8 @@ struct SoftSceneOptions
 	const RemasterFxFrame* fxScene = nullptr;	///< fx track: SetFxFrame inside OPAQUE after the ground (the scene lights)
 	BOOL fxSceneArmed = FALSE;	///< out
 	bool occluder = false;	///< fx track: an opaque grey quad at z -75 over x -1010..-968, y 20..45 (above the probe row, off its line of sight)
+	const RemasterFogFrame* fog = nullptr;	///< fog track: SetFogFrame inside OPAQUE after the ground, and WorldSceneDone before WORLD ends
+	BOOL fogArmed = FALSE;	///< out
 };
 
 static bool DrawSoftScene(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, SoftSceneOptions& o, const float* probes, int probeCount, int* red,
@@ -4688,6 +4693,7 @@ static bool DrawSoftScene(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, SoftSce
 			hr = dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, block, sizeof(V));
 		}
 		o.fxSceneArmed = o.fxScene ? ext->SetFxFrame(o.fxScene) : FALSE;
+		o.fogArmed = o.fog ? ext->SetFogFrame(o.fog) : FALSE;
 		ext->MarkPass(REMASTER_PASS_OPAQUE, FALSE);
 		ext->MarkPass(REMASTER_PASS_PARTICLES, TRUE);
 		o.armed = o.arm ? ext->SetSoftParticleFrame(TRUE) : FALSE;
@@ -4705,6 +4711,8 @@ static bool DrawSoftScene(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, SoftSce
 		dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ZERO);
 		dev->SetRenderState(D3DRS_ZWRITEENABLE, TRUE);
 		ext->MarkPass(REMASTER_PASS_PARTICLES, FALSE);
+		if (o.fog)
+			ext->WorldSceneDone();
 		ext->MarkPass(REMASTER_PASS_WORLD, FALSE);
 		dev->EndScene();
 		dev->SetTransform(D3DTS_VIEW, &identity);
@@ -8376,6 +8384,73 @@ const std::vector<DWORD>* SelfTestShaderFile(const std::string& name)
 	auto it = ShaderFiles().find(name);
 	return it == ShaderFiles().end() ? nullptr : &it->second;
 }
+
+// fog track (version 23): the soft scene's ground (grey 0x40, view depth 1000 / (1 + 0.1 x_ndc)) with a red haze (1, 0, 0) looking at
+// the world origin (view depth 1000): the screen's middle (distance 1000) is inside the clear area and keeps its grey; x -0.9
+// (distance about 1480, beyond fullScale 1.4 x 1000) gets the distance haze's most, 0.5: red 64 x 0.5 + 255 x 0.5 = 160. Without a
+// frame nothing changes. Bad frames and a frame outside WORLD are refused.
+void SelfTest::TestFog(IRemasterD3D11Ext* ext)
+{
+	char buf[1024];
+	RemasterFogFrame good = {};
+	good.size = sizeof(good);
+	good.color[0] = 1.0f;
+	good.clearScale = 1.05f;
+	good.fullScale = 1.4f;
+	good.distanceMax = 0.5f;
+	good.heightMax = 0.0f;
+	good.heightRange = 50.0f;
+	good.skyAmount = 0.5f;
+	{
+		int accepted = 0;
+		RemasterFogFrame bad = good;
+		bad.size = sizeof(bad) - 4;
+		accepted += ext->SetFogFrame(&bad) ? 1 : 0;
+		bad = good;
+		bad.fullScale = bad.clearScale;
+		accepted += ext->SetFogFrame(&bad) ? 1 : 0;
+		bad = good;
+		bad.distanceMax = 0.95f;
+		accepted += ext->SetFogFrame(&bad) ? 1 : 0;
+		bad = good;
+		bad.color[1] = sqrtf(-1.0f);
+		accepted += ext->SetFogFrame(&bad) ? 1 : 0;
+		bad = good;
+		bad.reserved[2] = 1;
+		accepted += ext->SetFogFrame(&bad) ? 1 : 0;
+		bad = good;
+		bad.heightRange = 0.0f;
+		accepted += ext->SetFogFrame(&bad) ? 1 : 0;
+		const BOOL outside = ext->SetFogFrame(&good);	// outside any pass
+		const BOOL nullFrame = ext->SetFogFrame(nullptr);
+		snprintf(buf, sizeof(buf), "%d of 6 bad frames accepted, a frame outside World %s, a null frame %s", accepted, outside ? "accepted" : "refused",
+			nullFrame ? "accepted" : "refused");
+		if (accepted || outside || nullFrame)
+			m_report.Fail("ext.fog.frame", buf);
+		else
+			m_report.Line("ext.fog.frame", buf);
+	}
+	const float probes[2] = { -0.9f, 0.0f };
+	int off[2] = {}, on[2] = {};
+	std::string error;
+	SoftSceneOptions plain;
+	plain.color = 0x00000000;	// the particle adds nothing (ONE / ONE with black)
+	SoftSceneOptions fogged = plain;
+	fogged.fog = &good;
+	if (!DrawSoftScene(m_dev, ext, plain, probes, 2, off, nullptr, error) || !DrawSoftScene(m_dev, ext, fogged, probes, 2, on, nullptr, error))
+	{
+		m_report.Fail("ext.fog.draw", error.c_str());
+		return;
+	}
+	snprintf(buf, sizeof(buf), "frame %s; red without the haze %d (far) / %d (middle), with it %d (far, want 160 +-8) / %d (middle, want %d +-3)",
+		fogged.fogArmed ? "armed" : "refused", off[0], off[1], on[0], on[1], off[1]);
+	const bool ok = fogged.fogArmed && off[0] >= 56 && off[0] <= 72 && on[0] >= 152 && on[0] <= 168 && on[1] >= off[1] - 3 && on[1] <= off[1] + 3;
+	if (ok)
+		m_report.Line("ext.fog.draw", buf);
+	else
+		m_report.Fail("ext.fog.draw", buf);
+}
+
 
 } // namespace d3d8on11
 

@@ -2447,6 +2447,14 @@ Int parseRemasterParticleFireLight(char *args[], int num)
 	return 2;
 }
 
+// fog track: -remasterFog <0..1> overrides RemasterFog (0 = off)
+Int parseRemasterFog(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterFog = args[1];
+	return 2;
+}
+
 // fx track (scene lights): -remasterSceneLights <on|off> and -remasterSceneLightsStrength <0..4> override their keys;
 // -remasterSceneLightsMax <1..16> is a testing aid.
 Int parseRemasterSceneLights(char *args[], int num)
@@ -2985,6 +2993,7 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterParticleFireLight", parseRemasterParticleFireLight },
 	{ "-remasterSceneLights", parseRemasterSceneLights },
 	{ "-remasterSceneLightsStrength", parseRemasterSceneLightsStrength },
+	{ "-remasterFog", parseRemasterFog },
 	{ "-remasterSceneLightsMax", parseRemasterSceneLightsMax },
 	{ "-remasterSceneLightsShadows", parseRemasterSceneLightsShadows },
 	{ "-remasterHDModels", parseRemasterHDModels },

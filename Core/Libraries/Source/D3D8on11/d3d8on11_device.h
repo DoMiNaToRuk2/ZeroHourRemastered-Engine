@@ -256,6 +256,8 @@ public:
 	// fx track: IRemasterD3D11Ext version 22, lit particles (d3d8on11_fx.cpp)
 	BOOL STDMETHODCALLTYPE SetFxSettings(const RemasterFxSettings* settings) override;
 	BOOL STDMETHODCALLTYPE SetFxFrame(const RemasterFxFrame* frame) override;
+	// fog track: IRemasterD3D11Ext version 23, distance and low height haze (d3d8on11_fog.cpp)
+	BOOL STDMETHODCALLTYPE SetFogFrame(const RemasterFogFrame* frame) override;
 	// SelfTestAccess (W2)
 	bool ReadSceneDepth(std::vector<float>& linear, UINT& width, UINT& height, std::string& error) override;
 	// SelfTestAccess (W3c, G53; d3d8on11_pixelhistory.cpp)
@@ -1281,6 +1283,22 @@ private:
 	void FxAtMarker(RemasterPass pass, BOOL begin);	///< MarkPass: PARTICLES' or WORLD's end disarms
 	void ReleaseFx();	///< device objects (ReleaseSizeDependent)
 	void LogFxSummary();	///< device release
+
+	// fog track (distance and low height haze, d3d8on11_fog.cpp). Nothing here runs unless SetFogFrame armed a WORLD pass.
+	RemasterFogFrame m_fogFrame = {};	///< the armed WORLD pass's haze
+	bool m_fogArmed = false;	///< SetFogFrame accepted this WORLD pass (WORLD's end draws it)
+	bool m_fogFailed = false;	///< an object could not be created (logged once); retried after the next Reset
+	ID3D11VertexShader* m_fogVS = nullptr;	///< shaders\fog.hlsl
+	ID3D11PixelShader* m_fogPS = nullptr;
+	ID3D11Buffer* m_fogConstants = nullptr;
+	ID3D11BlendState* m_fogBlend = nullptr;	///< SRCALPHA / INVSRCALPHA, colour only
+	ID3D11ShaderResourceView* m_fogSRV = nullptr;	///< the automatic depth buffer as R24_UNORM_X8_TYPELESS (size-dependent)
+	unsigned long long m_fogFrames = 0, m_fogRefused = 0, m_fogApplies = 0, m_fogSkipped = 0;	///< summary line
+	bool FogEnsureObjects();	///< false (logged once) when an object cannot be created
+	void FogApply();	///< WorldSceneDone of an armed pass (the view's 3D scene complete)
+	void FogAtMarker(RemasterPass pass, BOOL begin);	///< MarkPass: WORLD's end disarms a haze that was not drawn
+	void ReleaseFog();	///< device objects (ReleaseSizeDependent)
+	void LogFogSummary();	///< device release
 
 	// F4 chunk 2 (the F4 plan; after the last member above): screen-space ambient occlusion (d3d8on11_ao.cpp). Nothing here runs unless
 	// SetAoSettings turned it on and SetAoFrame armed a WORLD pass; with it off a marker and a draw do one more flag test each.

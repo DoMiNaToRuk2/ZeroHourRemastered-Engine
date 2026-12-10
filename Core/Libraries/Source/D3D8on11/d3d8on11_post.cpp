@@ -82,6 +82,12 @@ void NativeDevice8::WorldSceneDone()
 	MsaaRunClose();	// G64 chunk 3
 	if (m_taaArmed)
 		TaaAtSceneDone();	// F9 chunk 4 boards (-remasterTaaPoint scene): TAA here, before the curve, bloom and a render scale's end
+	// fog track: the haze over the complete 3D scene, before the curve, bloom, a render scale's end and the drawables' icon UI
+	if (m_fogArmed)
+	{
+		FogApply();
+		m_fogArmed = false;
+	}
 	// W4: the view's 3D scene is complete. A scaled world (render scale) ends here: it is downsampled into the back buffer,
 	// so the drawables' icon UI, the floating text, the 2D scene and the UI that follow are drawn at the back buffer's size
 	// and pixels, and the post chain below works on the downsampled picture.
