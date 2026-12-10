@@ -9,7 +9,8 @@
 **
 **	Art and tables come from the debris-art track (tools\w3d\debris_art.py -> GameData\RemasterModels\0HR_Debris.hdbig):
 **	  art\w3d\zhr_d*.w3d        one mesh per piece (name = file name, e.g. ZHR_DC01SLM), centred on its own middle, z up
-**	  remaster\debris\debris_sets.txt    <set> <chunk> <kind> <size S|M|L> <radius>
+**	  remaster\debris\debris_sets.txt    <set> <chunk> <kind> <size S|M|L> <radius> [<halfHeight>]
+**	  remaster\debris\debris_hints.txt   <model> <kind,kind,...>   (optional: faction piece kinds that suit that building)
 **	  remaster\debris\debris_table.txt   <model> <set> <factionSet> <sizeClass S|M|L|XL> <pieces> <dustR,G,B>
 **	Tokens separated by tabs or spaces, '#' or ';' starts a comment. <model> = the building's W3D model name (any damage /
 **	snow / night variant), looked up case-insensitively. A death throws <pieces> chunks from <set> and <factionSet>
@@ -25,6 +26,7 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <utility>
 #include <vector>
 
 struct W3DRemasterDebrisPiece
@@ -34,7 +36,20 @@ struct W3DRemasterDebrisPiece
 	std::string kind;		///< slab, wall, roof, girder, ...
 	char size = 'M';		///< S, M or L
 	float radius = 3.0f;	///< bounding radius about the origin (game units)
+	float halfHeight = -1.0f;	///< height of its middle above the ground lying flat (optional 6th column; -1 = unknown)
+	bool hero = false;		///< big "hero" piece (fallen wall section ZHR_D...HWL / collapsed deck ZHR_D...HDL): one each per building
 };
+
+/// Hero pieces: names ending in HWL (fallen wall section) or HDL (collapsed floor / roof deck).
+inline bool W3DRemasterDebrisIsHero(const std::string& name)
+{
+	if (name.size() < 8)
+		return false;
+	const char h = (char)std::toupper((unsigned char)name[name.size() - 3]);
+	const char k = (char)std::toupper((unsigned char)name[name.size() - 2]);
+	const char l = (char)std::toupper((unsigned char)name[name.size() - 1]);
+	return h == 'H' && (k == 'W' || k == 'D') && l == 'L';
+}
 
 struct W3DRemasterDebrisModelRow
 {
@@ -119,6 +134,13 @@ inline void W3DRemasterParseDebrisSets(const char* text, size_t size, const std:
 			p.kind = t[2];
 			p.size = (char)std::toupper((unsigned char)t[3][0]);
 			p.radius = (float)std::atof(t[4].c_str());
+			if (t.size() >= 6)
+			{
+				p.halfHeight = (float)std::atof(t[5].c_str());
+				if (!(p.halfHeight > 0.01f && p.halfHeight < 60.0f))
+					p.halfHeight = -1.0f;
+			}
+			p.hero = W3DRemasterDebrisIsHero(p.name);
 			ok = p.name.size() > 5 && p.name.size() <= 15 && W3DRemasterDebrisEqualNoCase(p.name.substr(0, 5), "ZHR_D")
 				&& p.radius > 0.1f && p.radius < 60.0f && (p.size == 'S' || p.size == 'M' || p.size == 'L');
 		}
@@ -160,6 +182,32 @@ inline void W3DRemasterParseDebrisTable(const char* text, size_t size, const std
 			continue;
 		}
 		out.push_back(m);
+	}
+}
+
+/// debris_hints.txt (optional): <model> <kind,kind,...>. Returns rows as (lower-case model, lower-case kinds).
+inline void W3DRemasterParseDebrisHints(const char* text, size_t size,
+	std::vector<std::pair<std::string, std::vector<std::string> > >& out)
+{
+	std::vector<std::vector<std::string> > rows;
+	std::vector<int> lines;
+	W3DRemasterDebrisTokens(text, size, rows, lines);
+	for (size_t r = 0; r < rows.size(); ++r)
+	{
+		if (rows[r].size() < 2)
+			continue;
+		std::vector<std::string> kinds;
+		const std::string k = W3DRemasterDebrisLower(rows[r][1]);
+		size_t a = 0;
+		while (a <= k.size())
+		{
+			size_t b = k.find(',', a);
+			if (b == std::string::npos) b = k.size();
+			if (b > a) kinds.push_back(k.substr(a, b - a));
+			a = b + 1;
+		}
+		if (!kinds.empty())
+			out.push_back(std::make_pair(W3DRemasterDebrisLower(rows[r][0]), kinds));
 	}
 }
 
@@ -220,6 +268,13 @@ struct W3DRemasterDebrisChunk
 	int bounces = 0;						///< ground hits so far (the first one may puff dust)
 };
 
+/// How far a resting chunk sinks before it is gone: its whole height lying flat (plus a little), at least 2 x radius.
+inline float W3DRemasterDebrisSinkDepth(const W3DRemasterDebrisChunk& c)
+{
+	const float a = c.radius * 2.0f, b = c.restHeight * 2.0f + 0.5f;
+	return a > b ? a : b;
+}
+
 /// Step one chunk. groundZ = terrain height under the chunk. Returns false once it has sunk away (free the slot).
 inline bool W3DRemasterDebrisStep(W3DRemasterDebrisChunk& c, float dt, float groundZ, const W3DRemasterDebrisTuning& t)
 {
@@ -268,9 +323,10 @@ inline bool W3DRemasterDebrisStep(W3DRemasterDebrisChunk& c, float dt, float gro
 	c.lieTime += dt;
 	if (c.lieTime > c.lieLimit)
 	{
-		c.sink += (c.radius * 2.0f / t.sinkTime) * dt;
+		const float depth = W3DRemasterDebrisSinkDepth(c);
+		c.sink += (depth / t.sinkTime) * dt;
 		c.pos[2] = groundZ + rest - c.sink;
-		if (c.sink >= c.radius * 2.0f)
+		if (c.sink >= depth)
 		{
 			c.alive = false;
 			return false;
@@ -292,32 +348,37 @@ inline int W3DRemasterDebrisCount(float majorRadius, float minorRadius, float co
 }
 
 /// Start one chunk: somewhere in the footprint (local x/y, already rotated by the caller), thrown outwards and up.
+/// restHeight = its middle's height lying flat (art halfHeight x scale; <= 0 = guess radius x 0.45).
+/// heavy = a hero piece (big wall section / deck): starts low, barely thrown, turns slowly - it falls over and slumps.
 inline void W3DRemasterDebrisLaunch(W3DRemasterDebrisChunk& c, W3DRemasterDebrisRng& rng, const float centre[3],
-	float majorRadius, float minorRadius, float height, float speedScale, float radius)
+	float majorRadius, float minorRadius, float height, float speedScale, float radius, float restHeight = -1.0f,
+	bool heavy = false)
 {
 	const float ang = rng.range(0.0f, 6.2831853f);
-	const float r = std::sqrt(rng.unit());
+	const float r = heavy ? rng.range(0.35f, 0.75f) : std::sqrt(rng.unit());
 	const float lx = std::cos(ang) * r * majorRadius * 0.8f;
 	const float ly = std::sin(ang) * r * (minorRadius > 0.0f ? minorRadius : majorRadius) * 0.8f;
 	c = W3DRemasterDebrisChunk();
 	c.alive = true;
 	c.pos[0] = centre[0] + lx;
 	c.pos[1] = centre[1] + ly;
-	c.pos[2] = centre[2] + height * rng.range(0.25f, 0.85f);
+	c.pos[2] = centre[2] + height * (heavy ? rng.range(0.15f, 0.35f) : rng.range(0.25f, 0.85f));
 	float dx = lx, dy = ly;
 	float len = std::sqrt(dx * dx + dy * dy);
 	if (len < 0.001f) { dx = std::cos(ang); dy = std::sin(ang); len = 1.0f; }
-	const float out = rng.range(12.0f, 40.0f) * speedScale;	// most pieces land near the rubble
+	const float out = (heavy ? rng.range(6.0f, 14.0f) : rng.range(12.0f, 40.0f)) * speedScale;	// most pieces land near the rubble
 	c.vel[0] = dx / len * out;
 	c.vel[1] = dy / len * out;
-	c.vel[2] = rng.range(50.0f, 110.0f) * speedScale;
+	c.vel[2] = (heavy ? rng.range(15.0f, 35.0f) : rng.range(50.0f, 110.0f)) * speedScale;
 	float ax = rng.range(-1, 1), ay = rng.range(-1, 1), az = rng.range(-1, 1);
 	float al = std::sqrt(ax * ax + ay * ay + az * az);
 	if (al < 0.01f) { ax = 0; ay = 0; az = 1; al = 1; }
 	c.axis[0] = ax / al; c.axis[1] = ay / al; c.axis[2] = az / al;
 	c.angle = rng.range(0.0f, 6.2831853f);
-	c.spin = rng.range(3.0f, 11.0f) * (rng.unit() < 0.5f ? -1.0f : 1.0f);
+	c.spin = (heavy ? rng.range(0.8f, 2.0f) : rng.range(3.0f, 11.0f)) * (rng.unit() < 0.5f ? -1.0f : 1.0f);
+	if (heavy)
+		c.angle = rng.range(0.3f, 0.9f);	// starts only a little tilted, tips over as it falls
 	c.radius = radius;
-	c.restHeight = radius * 0.45f;
+	c.restHeight = restHeight > 0.0f ? restHeight : radius * 0.45f;
 	c.yaw = rng.range(0.0f, 6.2831853f);
 }

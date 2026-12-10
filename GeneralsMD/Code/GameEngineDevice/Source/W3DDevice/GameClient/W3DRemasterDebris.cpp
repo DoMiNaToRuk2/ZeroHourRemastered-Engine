@@ -83,6 +83,7 @@ private:
 	std::vector<DebrisSlot> m_slots;
 	std::map<std::string, std::vector<DebrisArt> > m_art;	///< upper-case set -> chunk models
 	std::map<std::string, W3DRemasterDebrisModelRow> m_rows;	///< lower-case model name -> row
+	std::map<std::string, std::vector<std::string> > m_hints;	///< lower-case model name -> preferred faction piece kinds
 	bool m_loaded = false;
 	uint32_t m_serial = 0;
 	DWORD m_lastTime = 0;
@@ -139,8 +140,18 @@ void W3DRemasterDebrisManager::loadOnce()
 		W3DRemasterParseDebrisTable(buf.empty() ? "" : &buf[0], buf.size(), "debris_table.txt", rows, errors);
 	for (size_t i = 0; i < rows.size(); ++i)
 		m_rows[W3DRemasterDebrisLower(rows[i].model)] = rows[i];
+	std::vector<std::pair<std::string, std::vector<std::string> > > hints;
+	if (readGameFile("remaster\\debris\\debris_hints.txt", buf))
+		W3DRemasterParseDebrisHints(buf.empty() ? "" : &buf[0], buf.size(), hints);
+	for (size_t i = 0; i < hints.size(); ++i)
+		m_hints[hints[i].first] = hints[i].second;
+	int heroes = 0;
+	for (std::map<std::string, std::vector<DebrisArt> >::const_iterator a = m_art.begin(); a != m_art.end(); ++a)
+		for (size_t i = 0; i < a->second.size(); ++i)
+			heroes += a->second[i].hero ? 1 : 0;
 	debrisLog("RemasterBuildingDebris: %s%d pieces in %d sets (%d missing)", "", (int)(pieces.size() - missing),
 		(int)m_art.size(), missing);
+	debrisLog("RemasterBuildingDebris: %s%d big pieces, %d hint rows", "", heroes, (int)m_hints.size());
 	debrisLog("RemasterBuildingDebris: %s%d model rows, %d bad rows", "", (int)m_rows.size(), (int)errors.size());
 	for (size_t i = 0; i < errors.size() && i < 10; ++i)
 		debrisLog("RemasterBuildingDebris: %s", errors[i].c_str());
@@ -281,21 +292,63 @@ void W3DRemasterDebrisManager::onBuildingDestroyed(Drawable* draw)
 	int trails = count / 5;
 	if (trails > 4) trails = 4;
 
+	// the pick lists: big "hero" pieces of its own set (one each, thrown first), its other own pieces, faction pieces
+	// (those of the hinted kinds for this model kept apart so about half the faction picks come from them)
+	std::vector<const DebrisArt*> heroes, ownSmall, facAll, facHinted;
+	if (own != nullptr)
+		for (size_t k = 0; k < own->size(); ++k)
+			((*own)[k].hero ? heroes : ownSmall).push_back(&(*own)[k]);
+	if (faction != nullptr)
+	{
+		std::map<std::string, std::vector<std::string> >::const_iterator h = m_hints.find(W3DRemasterDebrisLower(modelName));
+		for (size_t k = 0; k < faction->size(); ++k)
+		{
+			const DebrisArt& a = (*faction)[k];
+			if (a.hero)
+				continue;
+			facAll.push_back(&a);
+			if (h != m_hints.end())
+				for (size_t j = 0; j < h->second.size(); ++j)
+					if (W3DRemasterDebrisEqualNoCase(h->second[j], a.kind))
+					{
+						facHinted.push_back(&a);
+						break;
+					}
+		}
+	}
+	if (ownSmall.empty() && facAll.empty() && heroes.empty())
+		return;
+	if ((int)heroes.size() > 2)
+		heroes.resize(2);
+	int heroCount = 0;
+
 	for (int i = 0; i < count; ++i)
 	{
-		// about 2 of 3 pieces from the building's own set, the rest faction pieces
-		const std::vector<DebrisArt>& set = (own != nullptr && (faction == nullptr || rng.unit() < 0.67f)) ? *own : *faction;
-		const DebrisArt& art = set[rng.next() % set.size()];
+		const DebrisArt* pick = nullptr;
+		const bool heavy = i < (int)heroes.size();
+		if (heavy)
+			pick = heroes[i];
+		else if (!ownSmall.empty() && (facAll.empty() || rng.unit() < 0.67f))
+			pick = ownSmall[rng.next() % ownSmall.size()];	// about 2 of 3 from the building's own set
+		else if (!facAll.empty())
+			pick = (!facHinted.empty() && rng.unit() < 0.5f) ? facHinted[rng.next() % facHinted.size()]
+				: facAll[rng.next() % facAll.size()];
+		else
+			continue;
+		const DebrisArt& art = *pick;
 		// pieces are made at game size; shown a bit bigger so they read at RTS zoom (in-game board 2026-12-10);
-		// a few scale steps only (the asset manager keeps one copy per name + scale)
-		const float scale = 1.0f + 0.2f * (float)(rng.next() % 3);
+		// a few scale steps only (the asset manager keeps one copy per name + scale). Hero pieces are already sized
+		// to the building: shown as made.
+		const float scale = heavy ? 1.0f : 1.0f + 0.2f * (float)(rng.next() % 3);
 		RenderObjClass* robj = W3DDisplay::m_assetManager->Create_Render_Obj(art.name.c_str(), scale, 0);
 		if (robj == nullptr)
 			continue;
 		robj->Set_Collision_Type(0);	// never picked by the mouse, never blocks anything
+		heroCount += heavy ? 1 : 0;
 
 		DebrisSlot& s = takeSlot();
-		W3DRemasterDebrisLaunch(s.c, rng, centre, major, minor, height, 1.0f, art.radius * scale * 0.35f);
+		W3DRemasterDebrisLaunch(s.c, rng, centre, major, minor, height, 1.0f, art.radius * scale * 0.35f,
+			art.halfHeight > 0.0f ? art.halfHeight * scale : -1.0f, heavy);
 		// the footprint offsets were made in the building's own axes: turn them with the building
 		const float lx = s.c.pos[0] - centre[0], ly = s.c.pos[1] - centre[1];
 		s.c.pos[0] = centre[0] + lx * cs - ly * sn;
@@ -306,12 +359,12 @@ void W3DRemasterDebrisManager::onBuildingDestroyed(Drawable* draw)
 		s.c.lieLimit = rng.range(m_tuning.lieMin, m_tuning.lieMax);
 		s.c.serial = ++m_serial;
 		s.robj = robj;
-		s.dust = i < 6 && art.size != 'S';
+		s.dust = i < 6 + (int)heroes.size() && art.size != 'S';
 
 		robj->Set_Transform(chunkPose(s.c));
 		W3DDisplay::m_3DScene->Add_Render_Object(robj);
 
-		if (i < trails && trailTmpl != nullptr)
+		if (!heavy && i < trails + (int)heroes.size() && trailTmpl != nullptr)
 		{
 			ParticleSystem* sys = TheParticleSystemManager->createParticleSystem(trailTmpl);
 			if (sys != nullptr)
@@ -328,7 +381,7 @@ void W3DRemasterDebrisManager::onBuildingDestroyed(Drawable* draw)
 	if (!m_loggedFirst)
 	{
 		m_loggedFirst = true;
-		debrisLog("RemasterBuildingDebris: first building broke up: %s, %d chunks, %d trails", modelName.empty() ? tmpl->getName().str() : modelName.c_str(), count, trailTmpl ? trails : 0);
+		debrisLog("RemasterBuildingDebris: first building broke up: %s, %d chunks (%d big), %d trails", modelName.empty() ? tmpl->getName().str() : modelName.c_str(), count, heroCount, trailTmpl ? trails : 0);
 	}
 }
 
