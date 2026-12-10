@@ -58,6 +58,7 @@
 #include "Common/ArchiveFileSystem.h"
 #include <vector>
 #include "W3DDevice/GameClient/W3DRemasterRoadWheelsDraw.h"
+#include "W3DDevice/GameClient/W3DRemasterTankDeaths.h"
 #include "GameNetwork/GeneralsOnline/NGMP_include.h"	// NetworkLog (release log)
 
 
@@ -178,6 +179,9 @@ W3DTankDraw::~W3DTankDraw()
 {
 	// TheSuperHackers @fix Mauller 16/04/2025 Delete particle systems
 	tossTreadEmitters();
+
+	// 0 Hour Remastered tank deaths: the dying tank is going away (its FINAL moment): client-only effects (does nothing unless watched)
+	W3DRemasterTankDeaths_DrawableGone(getDrawable(), getRenderObject());
 
 	m_roadWheels.detach();
 
@@ -613,6 +617,22 @@ void W3DTankDraw::doDrawModule(const Matrix3D* transformMtx)
 
 	// 0 Hour Remastered road wheels: every drawn frame, from the drawn matrix (before the WW-sync early return below)
 	m_roadWheels.update(getRenderObject(), getDrawable(), transformMtx);
+
+	// 0 Hour Remastered tank deaths: remember dying tanks that are drawn (read-only look at the object)
+	// (only when the local player can see it: not hidden, not under the shroud)
+	if (getRenderObject() != nullptr && !getFullyObscuredByShroud() && !getDrawable()->isDrawableEffectivelyHidden() && W3DRemasterTankDeaths_On())
+	{
+		const Object* deadObj = getDrawable()->getObject();
+		if (deadObj != nullptr && deadObj->isEffectivelyDead())
+		{
+			Int turretBone = 0;
+			if (const ModelConditionInfo* state = getCurState())
+				turretBone = state->m_turrets[0].m_turretAngleBone;
+			if (turretBone <= 0)
+				turretBone = getRenderObject()->Get_Bone_Index("TURRET");
+			W3DRemasterTankDeaths_Watch(getDrawable(), getRenderObject(), turretBone);
+		}
+	}
 
 	// 0 Hour Remastered smooth treads: between logic frames, draw the scroll between the last two logic frames.
 	const Bool smoothTreads = RemasterSmoothWheelsActive();

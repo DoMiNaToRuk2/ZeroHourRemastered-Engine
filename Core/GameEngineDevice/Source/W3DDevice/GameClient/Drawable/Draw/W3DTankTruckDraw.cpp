@@ -46,6 +46,8 @@
 #include "GameClient/ParticleSys.h"
 #include "W3DDevice/GameClient/W3DGameClient.h"
 #include "W3DDevice/GameClient/Module/W3DTankTruckDraw.h"
+#include "W3DDevice/GameClient/W3DRemasterTankDeaths.h"
+#include "GameLogic/Object.h"
 #include "WW3D2/matinfo.h"
 
 // TheSuperHackers @info Is disabled by default and therefore compatible with the Retail INI setups.
@@ -129,6 +131,9 @@ W3DTankTruckDraw::~W3DTankTruckDraw()
 {
 	tossWheelEmitters();
 	tossTreadEmitters();
+
+	// 0 Hour Remastered tank deaths: the dying vehicle is going away (its FINAL moment): client-only effects (only if watched)
+	W3DRemasterTankDeaths_DrawableGone(getDrawable(), getRenderObject());
 
 	m_roadWheels.detach();
 
@@ -606,6 +611,22 @@ void W3DTankTruckDraw::doDrawModule(const Matrix3D* transformMtx)
 
 	// 0 Hour Remastered road wheels: every drawn frame, from the drawn matrix (before the early returns below)
 	m_roadWheels.update(getRenderObject(), getDrawable(), transformMtx);
+
+	// 0 Hour Remastered tank deaths: remember dying half-tracks that are drawn (read-only look at the object)
+	// (only when the local player can see it: not hidden, not under the shroud)
+	if (getRenderObject() != nullptr && !getFullyObscuredByShroud() && !getDrawable()->isDrawableEffectivelyHidden() && W3DRemasterTankDeaths_On())
+	{
+		const Object* deadObj = getDrawable()->getObject();
+		if (deadObj != nullptr && deadObj->isEffectivelyDead())
+		{
+			Int turretBone = 0;
+			if (const ModelConditionInfo* state = getCurState())
+				turretBone = state->m_turrets[0].m_turretAngleBone;
+			if (turretBone <= 0)
+				turretBone = getRenderObject()->Get_Bone_Index("TURRET");
+			W3DRemasterTankDeaths_Watch(getDrawable(), getRenderObject(), turretBone);
+		}
+	}
 
 	if (!TheGlobalData->m_showClientPhysics)
 		return;

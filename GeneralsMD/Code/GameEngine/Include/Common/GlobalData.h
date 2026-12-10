@@ -842,6 +842,8 @@ public:
 	Int m_remasterBuildingDebris;	///< Options.ini RemasterBuildingDebris = Off (default) / On (0 / 1): buildings throw client-only debris chunks when they turn to rubble (W3DRemasterDebris, never read by logic)
 	AsciiString m_remasterBuildingDebrisSwitch;	///< -remasterBuildingDebris <on|off>: overrides RemasterBuildingDebris
 	AsciiString m_remasterBuildingDebrisDemo;	///< testing aid -remasterBuildingDebrisDemo <frame>[,<start>]: at that logic frame the client breaks up (drawing only) the 3 buildings nearest Player_<start>_Start (default 1), for fixed-frame pictures
+	Int m_remasterTankDeaths;	///< Options.ini RemasterTankDeaths = Off (default) / On (0 / 1): client-only tank death effects (turret pop-off, burning hulk, secondary blasts; never read by logic)
+	AsciiString m_remasterTankDeathsSwitch;	///< -remasterTankDeaths <on|off>: overrides RemasterTankDeaths
 	Bool m_remasterUpgradePartsForce;	///< -remasterUpgradePartsForce: testing aid, every unit in the add-on table shows its parts whether or not it has the upgrade (picture boards; client only)
 	Int m_remasterModelsFiles;	///< set by ArchiveFileSystem::loadMods: how many add-on models (art\w3d\zhr_*.w3d) were mounted from GameData\RemasterModels
 

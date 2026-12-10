@@ -149,6 +149,7 @@ public:
 	Int getRemasterHDTextures(); ///< 0 Hour Remastered: RemasterHDTextures = Off (default) / On: mount the HD texture archives (Phase 6)
 	Int getRemasterBuildingDebris(); ///< 0 Hour Remastered: RemasterBuildingDebris = Off (default) / On: client-only debris chunks from destroyed buildings
 	Int getRemasterRoadWheels(); ///< 0 Hour Remastered: RemasterRoadWheels = Off (default) / On: draw-only turning road wheels on tanks
+	Int getRemasterTankDeaths();  ///< 0 Hour Remastered: RemasterTankDeaths = Off (default) / On: draw-only tank death effects (turret pop-off, burning hulk, secondary blasts)
 	Int getRemasterUpgradeParts(); ///< 0 Hour Remastered: RemasterUpgradeParts = Off (default) / On: draw-only upgrade parts on units
 	Int getRemasterSoftParticles(); ///< 0 Hour Remastered: RemasterSoftParticles = Off (default) / On: particles fade where they meet the scene (F6)
 	Real getRemasterSoftParticlesFade(); ///< 0 Hour Remastered: RemasterSoftParticlesFade = 0.05..4 (default 0.5): the fade length per particle size (F6)

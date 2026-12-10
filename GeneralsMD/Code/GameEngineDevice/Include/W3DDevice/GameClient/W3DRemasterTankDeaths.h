@@ -1,0 +1,40 @@
+// 0 Hour Remastered (tank deaths, plan H): client-only tank death effects. VISUAL ONLY.
+//
+// What it adds (switch RemasterTankDeaths, Options.ini On|Off, default Off; -remasterTankDeaths on|off):
+//  (a) turret pop-off: when a dying tank's drawable goes away (the FINAL moment, when EA's death explosion plays and the
+//      hulk appears) and EA's own death did not already throw a turret (no new "GenericDebris" object near the tank),
+//      client-only clones of the tank's turret meshes are thrown up with spin, bounce on the terrain and smoke.
+//  (b) burning wreck: extra client fire and smoke at the wreck for ~8-25 s, plus one extra scorch mark.
+//  (c) secondary blasts: 2-3 small client explosions (particles + a light pulse, which the fx track's scene lights pick
+//      up) 0.3-2.5 s after the FINAL moment.
+//
+// Why logic stays identical: nothing here is read by logic. The game logic objects (dying tank, EA's hulk and debris)
+// are only READ (position, template name, isEffectivelyDead). Clones are plain render objects added to the W3D scene
+// (never Drawables or Objects); particle systems are client-side and made unsaveable; random numbers come from
+// GameClientRandomValue only; nothing runs in headless mode (W3DDisplay::draw returns early there).
+#pragma once
+
+#include "Lib/BaseType.h"
+#include "Common/GameType.h"
+
+class RenderObjClass;
+class Drawable;
+
+/// True when the switch is on (Options.ini RemasterTankDeaths, -remasterTankDeaths overrides).
+Bool W3DRemasterTankDeaths_On();
+
+/// Called from W3DTankDraw::doDrawModule every drawn frame while the tank's object is effectively dead.
+/// turretBone = the tank's turret bone (0 = none).
+void W3DRemasterTankDeaths_Watch(const Drawable* drawable, RenderObjClass* robj, Int turretBone);
+
+/// Called from ~W3DTankDraw while the render object still exists. Does nothing unless the drawable was watched.
+void W3DRemasterTankDeaths_DrawableGone(const Drawable* drawable, RenderObjClass* robj);
+
+/// Once per drawn frame (W3DDisplay::draw): moves turrets, runs timed blasts, ends effects.
+void W3DRemasterTankDeaths_Update();
+
+/// Map end / display reset: removes every effect from the scene.
+void W3DRemasterTankDeaths_Reset();
+
+/// Self-test of the pure math (bounce, settle, caps). Returns true when it passes; writes lines with the given printer.
+Bool W3DRemasterTankDeaths_SelfTest(void (*print)(const char* line));
