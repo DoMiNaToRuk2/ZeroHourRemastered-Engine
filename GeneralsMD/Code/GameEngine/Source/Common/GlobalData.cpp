@@ -1150,6 +1150,7 @@ GlobalData::GlobalData()
 	m_remasterRoadWheelsSwitch.clear();
 	m_remasterBuildingDebris = 0;	// building break-up
 	m_remasterBuildingDebrisSwitch.clear();
+	m_remasterBuildingDebrisDemo.clear();
 	m_remasterModelsFiles = 0;
 	m_remasterUpgradePartsForce = FALSE;
 	m_remasterTaaSwitch.clear();

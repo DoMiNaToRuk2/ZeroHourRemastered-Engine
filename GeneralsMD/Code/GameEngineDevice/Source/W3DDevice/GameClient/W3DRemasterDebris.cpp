@@ -31,6 +31,7 @@
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Object.h"
 #include "GameLogic/TerrainLogic.h"
+#include "GameClient/GameClient.h"
 #include "W3DDevice/GameClient/W3DAssetManager.h"
 #include "W3DDevice/GameClient/W3DDisplay.h"
 #include "W3DDevice/GameClient/W3DScene.h"
@@ -70,6 +71,7 @@ public:
 	void onBuildingDestroyed(Drawable* draw) override;
 	void update();
 	void reset();
+	void demo();	///< testing aid -remasterBuildingDebrisDemo (see GlobalData.h)
 
 private:
 	void loadOnce();
@@ -85,6 +87,7 @@ private:
 	DWORD m_lastTime = 0;
 	int m_buildings = 0;
 	bool m_loggedFirst = false;
+	bool m_demoDone = false;
 };
 
 static bool readGameFile(const char* path, std::vector<char>& buf)
@@ -375,6 +378,54 @@ void W3DRemasterDebrisManager::update()
 	}
 }
 
+void W3DRemasterDebrisManager::demo()
+{
+	if (m_demoDone || TheGlobalData == nullptr || TheGlobalData->m_remasterBuildingDebrisDemo.isEmpty()
+		|| TheGameLogic == nullptr || TheGameClient == nullptr || TheTerrainLogic == nullptr)
+		return;
+	int frame = 0, start = 1;
+	if (sscanf(TheGlobalData->m_remasterBuildingDebrisDemo.str(), "%d,%d", &frame, &start) < 1 || frame <= 0)
+		return;
+	if ((int)TheGameLogic->getFrame() < frame)
+		return;
+	m_demoDone = true;
+	AsciiString wp;
+	wp.format("Player_%d_Start", start);
+	Waypoint* w = TheTerrainLogic->getWaypointByName(wp);
+	if (w == nullptr)
+	{
+		debrisLog("RemasterBuildingDebris: demo: no waypoint %s", wp.str());
+		return;
+	}
+	const Coord3D* at = w->getLocation();
+	Drawable* best[3] = { nullptr, nullptr, nullptr };
+	float bestD[3] = { 1e30f, 1e30f, 1e30f };
+	for (Drawable* d = TheGameClient->firstDrawable(); d != nullptr; d = d->getNextDrawable())
+	{
+		if (d->getObject() == nullptr || !d->isKindOf(KINDOF_STRUCTURE) || d->isKindOf(KINDOF_WALK_ON_TOP_OF_WALL))
+			continue;
+		const float dx = d->getPosition()->x - at->x, dy = d->getPosition()->y - at->y;
+		const float dd = dx * dx + dy * dy;
+		for (int k = 0; k < 3; ++k)
+		{
+			if (dd < bestD[k])
+			{
+				for (int j = 2; j > k; --j) { best[j] = best[j - 1]; bestD[j] = bestD[j - 1]; }
+				best[k] = d; bestD[k] = dd;
+				break;
+			}
+		}
+	}
+	int n = 0;
+	for (int k = 0; k < 3; ++k)
+		if (best[k] != nullptr)
+		{
+			onBuildingDestroyed(best[k]);
+			++n;
+		}
+	debrisLog("RemasterBuildingDebris: demo at frame %s%d: %d buildings near start %d", "", (int)TheGameLogic->getFrame(), n, start);
+}
+
 void W3DRemasterDebrisManager::reset()
 {
 	for (size_t i = 0; i < m_slots.size(); ++i)
@@ -413,7 +464,10 @@ void W3DRemasterDebris_Update()
 		}
 	}
 	if (s_manager != nullptr)
+	{
+		s_manager->demo();
 		s_manager->update();
+	}
 }
 
 void W3DRemasterDebris_Reset()

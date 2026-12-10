@@ -2054,6 +2054,16 @@ Int parseRemasterBuildingDebris(char *args[], int num)
 	return 2;
 }
 
+// 0 Hour Remastered (building break-up): testing aid -remasterBuildingDebrisDemo <frame>[,<start>]. Client drawing only.
+Int parseRemasterBuildingDebrisDemo(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterBuildingDebrisDemo = args[1];
+	}
+	return 2;
+}
+
 // 0 Hour Remastered (road wheels): -remasterRoadWheels <on|off> overrides RemasterRoadWheels. Client only.
 Int parseRemasterRoadWheels(char *args[], int num)
 {
@@ -2893,6 +2903,7 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterUpgradePartsForce", parseRemasterUpgradePartsForce },
 	{ "-remasterRoadWheels", parseRemasterRoadWheels },
 	{ "-remasterBuildingDebris", parseRemasterBuildingDebris },
+	{ "-remasterBuildingDebrisDemo", parseRemasterBuildingDebrisDemo },
 	{ "-remasterHDTexturesDir", parseRemasterHDTexturesDir },
 	{ "-remasterHDTerrainScale", parseRemasterHDTerrainScale },
 	{ "-remasterSoftParticlesFade", parseRemasterSoftParticlesFade },
