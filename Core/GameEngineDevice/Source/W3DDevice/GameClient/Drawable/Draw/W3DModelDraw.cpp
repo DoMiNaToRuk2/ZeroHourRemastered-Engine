@@ -4730,7 +4730,7 @@ public:
 static Int s_remasterRagdollActive = 0;	///< ragdolls in the LIMP phase right now
 static const Int REMASTER_RAGDOLL_CAP = 32;
 static const Real REMASTER_RAGDOLL_GRAVITY = 120.0f;	// world units / s^2 (a soldier is ~10 high)
-static Bool s_remasterRagdollLogged = FALSE;
+static Int s_remasterRagdollStarted = 0;	///< for the release log (1st, 10th, 100th, 1000th)
 
 static Bool remasterRagdollsOn()
 {
@@ -4965,11 +4965,11 @@ void W3DModelDraw::remasterRagdollUpdate()
 			rd->lastMs = now;
 			rd->accum = 0.0f;
 			rd->lastObjPos = objPos;
-			if (!s_remasterRagdollLogged)
+			++s_remasterRagdollStarted;
+			if (s_remasterRagdollStarted == 1 || s_remasterRagdollStarted == 10 || s_remasterRagdollStarted == 100 || s_remasterRagdollStarted == 1000)
 			{
-				s_remasterRagdollLogged = TRUE;
-				NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterRagdolls: first ragdoll: %s, %d bones, death %d, push %.1f up %.1f",
-					getDrawable()->getTemplate()->getName().str(), n, di ? (Int)di->in.m_deathType : -1, pushH, pushUp);
+				NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterRagdolls: ragdoll #%d: %s, %d bones, death %d, push %.1f up %.1f, %d limp now",
+					s_remasterRagdollStarted, getDrawable()->getTemplate()->getName().str(), n, di ? (Int)di->in.m_deathType : -1, pushH, pushUp, s_remasterRagdollActive);
 			}
 		}
 		else

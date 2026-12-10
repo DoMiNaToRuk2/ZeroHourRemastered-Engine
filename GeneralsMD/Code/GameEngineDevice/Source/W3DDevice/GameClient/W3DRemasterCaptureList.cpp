@@ -349,8 +349,21 @@ void RemasterThingCentre(const char* spec, Coord3D& centre, Real& height)
 	if (*p == ',')
 		sscanf(p + 1, "%f,%f,%f", &height, &x, &y);
 	Int seen = 0;
+	// ragdolls board: the special name DEADINFANTRY looks at the n-th dying / dead infantry instead (read only)
+	const Bool deadInfantry = _stricmp(name, "DEADINFANTRY") == 0;
 	for (Object* obj = TheGameLogic->getFirstObject(); obj != nullptr; obj = obj->getNextObject())
 	{
+		if (deadInfantry)
+		{
+			if (!obj->isEffectivelyDead() || !obj->isKindOf(KINDOF_INFANTRY))
+				continue;
+			if (++seen < nth)
+				continue;
+			centre.x = obj->getPosition()->x + x;
+			centre.y = obj->getPosition()->y + y;
+			Log("camera thing:%s #%d at %.1f,%.1f (%s)", name, nth, centre.x, centre.y, obj->getTemplate() ? obj->getTemplate()->getName().str() : "?");
+			return;
+		}
 		if (obj->isEffectivelyDead() || obj->getTemplate() == nullptr)
 			continue;
 		// name may list alternatives: A|B|C (the same unit in several generals' factions)
