@@ -150,6 +150,7 @@ public:
 	Int getRemasterBuildingDebris(); ///< 0 Hour Remastered: RemasterBuildingDebris = Off (default) / On: client-only debris chunks from destroyed buildings
 	Int getRemasterRagdolls(); ///< 0 Hour Remastered: RemasterRagdolls = Off (default) / On: draw-only limp bodies for dying infantry
 	Int getRemasterRain(); ///< 0 Hour Remastered: RemasterRain = 0 off (default) / 1 some maps / 2 always (Off / Some / Always accepted): rain, drawing only
+	Int getRemasterSnowFX(); ///< 0 Hour Remastered: RemasterSnowFX = 0 (default) / 1 (also On / Yes): upgraded layered snow where the map snows (drawing only)
 	Int getRemasterRoadWheels(); ///< 0 Hour Remastered: RemasterRoadWheels = Off (default) / On: draw-only turning road wheels on tanks
 	Int getRemasterTankDeaths();  ///< 0 Hour Remastered: RemasterTankDeaths = Off (default) / On: draw-only tank death effects (turret pop-off, burning hulk, secondary blasts)
 	Int getRemasterUpgradeParts(); ///< 0 Hour Remastered: RemasterUpgradeParts = Off (default) / On: draw-only upgrade parts on units

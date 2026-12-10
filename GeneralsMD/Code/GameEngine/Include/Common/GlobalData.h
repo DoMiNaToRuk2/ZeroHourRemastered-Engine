@@ -851,6 +851,8 @@ public:
 	// 0 Hour Remastered weather (rain): drawing only, never read by logic
 	Int m_remasterRain;	///< Options.ini RemasterRain = 0 off (default) / 1 some maps (picked by the map name) / 2 always (never on snow maps): rain streaks, splashes, wet ground and an overcast grade (W3DRemasterRain, drawing only)
 	AsciiString m_remasterRainSwitch;	///< -remasterRain <off|some|always>: overrides RemasterRain
+	Int m_remasterSnowFX;	///< Options.ini RemasterSnowFX = 0 (default) / 1: upgraded layered snow on maps whose weather snows (drawing only, never read by logic)
+	AsciiString m_remasterSnowFXSwitch;	///< -remasterSnowFX <on|off|1|0>: overrides RemasterSnowFX
 	Bool m_remasterUpgradePartsForce;	///< -remasterUpgradePartsForce: testing aid, every unit in the add-on table shows its parts whether or not it has the upgrade (picture boards; client only)
 	Int m_remasterModelsFiles;	///< set by ArchiveFileSystem::loadMods: how many add-on models (art\w3d\zhr_*.w3d) were mounted from GameData\RemasterModels
 

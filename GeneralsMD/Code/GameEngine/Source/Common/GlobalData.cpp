@@ -1157,6 +1157,8 @@ GlobalData::GlobalData()
 	m_remasterRagdollsSwitch.clear();
 	m_remasterRain = 0;	// weather: rain
 	m_remasterRainSwitch.clear();
+	m_remasterSnowFX = 0;	// upgraded snow
+	m_remasterSnowFXSwitch.clear();
 	m_remasterModelsFiles = 0;
 	m_remasterUpgradePartsForce = FALSE;
 	m_remasterTaaSwitch.clear();
@@ -1595,6 +1597,7 @@ void GlobalData::parseGameDataDefinition( INI* ini )
 	TheWritableGlobalData->m_remasterTankDeaths = optionPref.getRemasterTankDeaths();	// tank deaths
 	TheWritableGlobalData->m_remasterRagdolls = optionPref.getRemasterRagdolls();	// ragdolls
 	TheWritableGlobalData->m_remasterRain = optionPref.getRemasterRain();	// weather: rain
+	TheWritableGlobalData->m_remasterSnowFX = optionPref.getRemasterSnowFX();	// upgraded snow
 	TheWritableGlobalData->m_remasterTaaStabilityKey = optionPref.getRemasterTaaStability();
 	TheWritableGlobalData->m_remasterTaaSharpenKey = optionPref.getRemasterTaaSharpen();
 	TheWritableGlobalData->m_remasterSmoothWheels = optionPref.getRemasterSmoothWheels();	// draw track

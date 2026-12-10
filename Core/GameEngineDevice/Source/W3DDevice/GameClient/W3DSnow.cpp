@@ -27,6 +27,7 @@
 #include "WW3D2/camera.h"
 #include "WW3D2/assetmgr.h"
 #include "GameLogic/GameLogic.h"
+#include "W3DDevice/GameClient/W3DRemasterSnow.h"	// 0 Hour Remastered: RemasterSnowFX
 
 
 
@@ -68,6 +69,8 @@ void W3DSnowManager::ReleaseResources()
 	m_VertexBufferD3D=nullptr;
 
 	REF_PTR_RELEASE(m_indexBuffer);
+
+	W3DRemasterSnow_ReleaseResources();	// 0 Hour Remastered: RemasterSnowFX
 }
 
 /** (Re)allocates all W3D/D3D assets after a reset.. */
@@ -160,6 +163,10 @@ Bool W3DSnowManager::s_remasterLogicSnow = FALSE;
 
 void W3DSnowManager::update()
 {
+	// 0 Hour Remastered (RemasterSnowFX): the upgraded snow keeps its own clock (same testing aid as below).
+	if (TheWeatherSetting->m_snowEnabled && W3DRemasterSnow_On())
+		W3DRemasterSnow_Update(s_remasterLogicSnow);
+
 	// 0 Hour Remastered testing aid (-remasterLogicSnow, off by default): the time is a function of the logic frame, so
 	// paused captures of two runs at the same logic frame show the same snow (docs\DX11_DESIGN.md, M7).
 	if (s_remasterLogicSnow && TheGameLogic != nullptr)
@@ -336,6 +343,11 @@ flush_particles:
 void W3DSnowManager::render(RenderInfoClass &rinfo)
 {
 	if (!TheWeatherSetting->m_snowEnabled || !m_isVisible)
+		return;
+
+	// 0 Hour Remastered (RemasterSnowFX = 1): on snow-flake maps draw the upgraded layered snow instead. Off, or a
+	// rain-textured map: the original code below, unchanged.
+	if (W3DRemasterSnow_Render(rinfo, TheWeatherSetting->m_snowTexture.str(), m_velocity))
 		return;
 
 	Int usePointSprites = DX8Wrapper::Get_Current_Caps()->Support_PointSprites() && TheWeatherSetting->m_usePointSprites;

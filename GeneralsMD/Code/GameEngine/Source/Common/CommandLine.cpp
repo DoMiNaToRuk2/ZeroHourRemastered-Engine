@@ -2074,6 +2074,16 @@ Int parseRemasterBuildingDebrisDemo(char *args[], int num)
 	return 2;
 }
 
+// 0 Hour Remastered (weather): -remasterSnowFX <on|off|1|0> overrides RemasterSnowFX. Drawing only.
+Int parseRemasterSnowFX(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterSnowFXSwitch = args[1];
+	}
+	return 2;
+}
+
 // 0 Hour Remastered (tank deaths): -remasterTankDeaths <on|off> overrides RemasterTankDeaths. Client only.
 Int parseRemasterTankDeaths(char *args[], int num)
 {
@@ -2940,6 +2950,7 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterUpgradePartsForce", parseRemasterUpgradePartsForce },
 	{ "-remasterRoadWheels", parseRemasterRoadWheels },
 	{ "-remasterTankDeaths", parseRemasterTankDeaths },
+	{ "-remasterSnowFX", parseRemasterSnowFX },
 	{ "-remasterBuildingDebris", parseRemasterBuildingDebris },
 	{ "-remasterBuildingDebrisDemo", parseRemasterBuildingDebrisDemo },
 	{ "-remasterRagdolls", parseRemasterRagdolls },

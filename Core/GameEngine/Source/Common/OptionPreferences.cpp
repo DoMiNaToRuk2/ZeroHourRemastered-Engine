@@ -1343,6 +1343,18 @@ Int OptionPreferences::getRemasterRain()
 	return 0;
 }
 
+// 0 Hour Remastered (weather): RemasterSnowFX = 0 (default) / 1 (On / Yes also accepted): on maps whose weather snows,
+// the snow is drawn as three lit, soft, wind-drifting depth layers (drawing only). Anything else is 0.
+Int OptionPreferences::getRemasterSnowFX()
+{
+	OptionPreferences::const_iterator it = find("RemasterSnowFX");
+	if (it == end())
+		return 0;
+	AsciiString value = it->second;
+	value.trim();
+	return (value.compare("1") == 0 || value.compareNoCase("on") == 0 || value.compareNoCase("yes") == 0) ? 1 : 0;
+}
+
 // 0 Hour Remastered (tank deaths): RemasterTankDeaths = Off (default) / On: client-only tank death effects (turret
 // pop-off, burning hulk, secondary blasts). Drawing only, never read by logic.
 Int OptionPreferences::getRemasterTankDeaths()
