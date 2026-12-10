@@ -169,7 +169,11 @@ namespace
 			DynamicVBAccessClass::WriteLockClass lock(&vb_access);
 			VertexFormatXYZNDUV2 *v = lock.Get_Formatted_Vertex_Array();
 			if (v == nullptr)
+			{
+				DX8Wrapper::Set_Transform(D3DTS_VIEW, oldView);
+				DX8Wrapper::Set_Transform(D3DTS_PROJECTION, oldProj);
 				return;
+			}
 			setVertex(v, -1.0f, 1.0f, 0.5f, top);
 			setVertex(v, -1.0f, -1.0f, 0.5f, bottom);
 			setVertex(v, 1.0f, -1.0f, 0.5f, bottom);
@@ -180,7 +184,11 @@ namespace
 			DynamicIBAccessClass::WriteLockClass lockib(&ib_access);
 			unsigned short *ib = lockib.Get_Index_Array();
 			if (ib == nullptr)
+			{
+				DX8Wrapper::Set_Transform(D3DTS_VIEW, oldView);
+				DX8Wrapper::Set_Transform(D3DTS_PROJECTION, oldProj);
 				return;
+			}
 			ib[0] = 0; ib[1] = 1; ib[2] = 2; ib[3] = 0; ib[4] = 2; ib[5] = 3;
 		}
 		DX8Wrapper::Set_Index_Buffer(ib_access, 0);
