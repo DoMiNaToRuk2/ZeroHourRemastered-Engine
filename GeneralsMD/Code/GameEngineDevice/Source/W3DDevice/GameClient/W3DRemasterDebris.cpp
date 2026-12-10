@@ -63,6 +63,8 @@ struct DebrisSlot
 	float crushCheck = 0.0f;	///< seconds to the next "is a vehicle on top of it?" look while it lies still
 	bool wet = false;		///< it fell into a lake / river: splashed, drifts down slowly (water drag), no dust / fire / trail
 	bool metal = false;		///< a metal piece (girder, tin sheet, pipe...): a few sparks where it first slams into the ground
+	bool metalKind = false;	///< any metal piece (any size): sparks when it hits a wall / a vehicle or comes down hard again (capped)
+	int sparksLeft = 0;		///< such extra spark showers it may still make
 };
 
 /// The buildings and ground vehicles around one burst (read-only snapshot from the client drawables; drawing only).
@@ -74,6 +76,8 @@ struct DebrisNeighbours
 	DrawableID self = INVALID_DRAWABLE_ID;
 	std::vector<W3DRemasterDebrisBox> boxes;	///< other buildings: pieces bounce off their walls
 	std::vector<DrawableID> vehicles;			///< ground vehicles: a piece they stand on sinks away
+	std::vector<DrawableID> infantry;			///< soldiers: a piece landing on one is nudged off him
+	std::vector<W3DRemasterDebrisCyl> cyls;	///< vehicles + soldiers as upright cylinders, re-read every draw while pieces use the set
 	float refresh = 0.0f;	///< seconds to the next vehicle list refresh
 	bool used = false;
 };
@@ -110,6 +114,10 @@ private:
 	int gatherNeighbours(Drawable* self, const float centre[3], float range);	///< fills the next neighbour set, returns its index
 	void gatherVehicles(DebrisNeighbours& n);
 	bool vehicleOnTop(const DebrisSlot& s);
+	void refreshCyls(DebrisNeighbours& n);	///< live positions of the set's vehicles + soldiers (read-only)
+	W3DRemasterDebrisSparkBudget m_sparkBudget;
+	int m_unitBounced = 0, m_unitNudged = 0, m_wallSparks = 0, m_hardSparks = 0;	///< for the log
+	bool m_loggedUnits = false;
 
 	W3DRemasterDebrisTuning m_tuning;
 	DebrisNeighbours m_neighbours[32];
@@ -130,7 +138,7 @@ private:
 	bool m_sparkLooked = false;
 	bool m_loggedSparks = false;
 	/// a short shower of sparks where a metal piece slams into the ground (TankStruckSparks, a few bursts; client particles only)
-	void sparks(float x, float y, float z, bool big);
+	void sparks(float x, float y, float z, int level);	///< level 0 small (a wall / vehicle hit, a hard bounce), 1 first landing, 2 a big piece's first landing
 	std::vector<PendingPuff> m_puffs;	///< the dust ring rolling out round the base of a building that breaks up
 	struct PendingFall { DrawableID id; float delay; std::string model; };
 	std::vector<PendingFall> m_falls;	///< late-fall waves due after a break-up (the building's model name before it turned to rubble)
@@ -297,6 +305,8 @@ void W3DRemasterDebrisManager::freeSlot(DebrisSlot& s)
 	s.crushCheck = 0.0f;
 	s.wet = false;
 	s.metal = false;
+	s.metalKind = false;
+	s.sparksLeft = 0;
 }
 
 const ParticleSystemTemplate* W3DRemasterDebrisManager::dustTemplate()
@@ -364,7 +374,7 @@ void W3DRemasterDebrisManager::embers(float x, float y, float z, float radius, f
 	}
 }
 
-void W3DRemasterDebrisManager::sparks(float x, float y, float z, bool big)
+void W3DRemasterDebrisManager::sparks(float x, float y, float z, int level)
 {
 	if (TheParticleSystemManager == nullptr)
 		return;
@@ -380,9 +390,9 @@ void W3DRemasterDebrisManager::sparks(float x, float y, float z, bool big)
 	ParticleSystem* sys = TheParticleSystemManager->createParticleSystem(m_sparkTmpl);
 	if (sys == nullptr)
 		return;
-	sys->setBurstCountMultiplier(big ? 4.0f : 2.0f);
-	sys->setSizeMultiplier(1.5f);
-	sys->setSystemLifetime(big ? 5 : 3);
+	sys->setBurstCountMultiplier(level >= 2 ? 4.0f : (level == 1 ? 2.0f : 1.0f));
+	sys->setSizeMultiplier(level >= 1 ? 1.5f : 1.0f);
+	sys->setSystemLifetime(level >= 2 ? 5 : (level == 1 ? 3 : 2));
 	Coord3D pos;
 	pos.set(x, y, z + 1.0f);
 	sys->setPosition(&pos);
@@ -396,16 +406,61 @@ void W3DRemasterDebrisManager::sparks(float x, float y, float z, bool big)
 void W3DRemasterDebrisManager::gatherVehicles(DebrisNeighbours& n)
 {
 	n.vehicles.clear();
+	n.infantry.clear();
 	if (TheGameClient == nullptr)
 		return;
 	const float r2 = n.range * n.range;
-	for (Drawable* d = TheGameClient->firstDrawable(); d != nullptr && n.vehicles.size() < 24; d = d->getNextDrawable())
+	for (Drawable* d = TheGameClient->firstDrawable(); d != nullptr && (n.vehicles.size() < 24 || n.infantry.size() < 16); d = d->getNextDrawable())
 	{
-		if (d->getObject() == nullptr || !d->isKindOf(KINDOF_VEHICLE) || d->isKindOf(KINDOF_AIRCRAFT))
+		if (d->getObject() == nullptr || d->isKindOf(KINDOF_AIRCRAFT))
+			continue;
+		const bool vehicle = d->isKindOf(KINDOF_VEHICLE);
+		if (!vehicle && !d->isKindOf(KINDOF_INFANTRY))
 			continue;
 		const float dx = d->getPosition()->x - n.centre[0], dy = d->getPosition()->y - n.centre[1];
-		if (dx * dx + dy * dy <= r2)
+		if (dx * dx + dy * dy > r2)
+			continue;
+		if (vehicle && n.vehicles.size() < 24)
 			n.vehicles.push_back(d->getID());
+		else if (!vehicle && n.infantry.size() < 16)
+			n.infantry.push_back(d->getID());
+	}
+}
+
+void W3DRemasterDebrisManager::refreshCyls(DebrisNeighbours& n)
+{
+	n.cyls.clear();
+	if (TheGameClient == nullptr)
+		return;
+	for (int pass = 0; pass < 2; ++pass)
+	{
+		const std::vector<DrawableID>& ids = pass == 0 ? n.vehicles : n.infantry;
+		for (size_t i = 0; i < ids.size(); ++i)
+		{
+			Drawable* d = TheGameClient->findDrawableByID(ids[i]);
+			if (d == nullptr || d->getObject() == nullptr)
+				continue;
+			const GeometryInfo& g = d->getObject()->getGeometryInfo();
+			const Coord3D* p = d->getPosition();
+			W3DRemasterDebrisCyl k;
+			k.x = p->x;
+			k.y = p->y;
+			float h = g.getMaxHeightAbovePosition();
+			if (pass == 0)
+			{
+				k.r = g.getBoundingCircleRadius() * 0.8f;	// >= the vehicle press-in test (0.75), so a nudged piece is not pressed in
+				if (h < 6.0f) h = 10.0f;
+			}
+			else
+			{
+				float r = g.getMajorRadius();
+				k.r = r < 2.0f ? 2.0f : (r > 6.0f ? 6.0f : r);
+				if (h < 4.0f) h = 8.0f;
+			}
+			k.top = p->z + h;
+			k.solid = pass == 0;
+			n.cyls.push_back(k);
+		}
 	}
 }
 
@@ -452,6 +507,7 @@ int W3DRemasterDebrisManager::gatherNeighbours(Drawable* self, const float centr
 		n.boxes.push_back(b);
 	}
 	gatherVehicles(n);
+	refreshCyls(n);	// a reused set never keeps the old burst's units
 	if (!m_loggedNeighbours && (!n.boxes.empty() || !n.vehicles.empty()))
 	{
 		m_loggedNeighbours = true;
@@ -757,6 +813,8 @@ int W3DRemasterDebrisManager::burst(Drawable* draw, int mode)
 		s.dustTint = dustTint;
 		s.heavy = heavy;
 		s.metal = art.size != 'S' && W3DRemasterDebrisIsMetalKind(art.kind);
+		s.metalKind = W3DRemasterDebrisIsMetalKind(art.kind);
+		s.sparksLeft = s.metalKind ? 2 : 0;
 		// burnable pieces (wood, roofing, sacking, fuel barrels...) catch fire first; any bigger piece only late in the burst
 		if (burning > 0 && (heavy || art.size != 'S') && (W3DRemasterDebrisIsFlammableKind(art.kind) || i >= count / 2))
 		{
@@ -961,6 +1019,8 @@ int W3DRemasterDebrisManager::bridgeBurst(Drawable* draw, const Object* obj, boo
 		s.dustTint = dustTint;
 		s.heavy = false;
 		s.metal = art.size != 'S' && W3DRemasterDebrisIsMetalKind(art.kind);
+		s.metalKind = W3DRemasterDebrisIsMetalKind(art.kind);
+		s.sparksLeft = s.metalKind ? 2 : 0;
 		robj->Set_Transform(chunkPose(s.c));
 		W3DDisplay::m_3DScene->Add_Render_Object(robj);
 		if (!late && i < 3 && trailTmpl != nullptr)
@@ -1054,7 +1114,10 @@ void W3DRemasterDebrisManager::update()
 			n.refresh = 1.0f;
 			gatherVehicles(n);
 		}
+		refreshCyls(n);	// where its vehicles / soldiers stand this draw (read-only; <= 40 lookups)
 	}
+	m_sparkBudget.refill(dt);
+	const int unitBouncedBefore = m_unitBounced, unitNudgedBefore = m_unitNudged, wallSparksBefore = m_wallSparks, hardSparksBefore = m_hardSparks;
 	const int bouncedBefore = m_bounced, hiddenBefore = m_hidden, crushedBefore = m_crushed, splashedBefore = m_splashed;
 
 	// the dust ring puffs whose moment has come (none on water)
@@ -1129,6 +1192,7 @@ void W3DRemasterDebrisManager::update()
 				s.dust = false;
 				s.burn = 0.0f;
 				s.metal = false;
+				s.metalKind = false;
 				s.trailLeft = 0.0f;	// the smoke trail stops (destroyed below)
 				DebrisSlot at = s;
 				at.c.vel[2] = prevVz;
@@ -1145,9 +1209,19 @@ void W3DRemasterDebrisManager::update()
 			nb->used = true;
 			if (!nb->boxes.empty() && dt > 0.0f && s.c.sink <= 0.0f)
 			{
+				const float vx = s.c.vel[0], vy = s.c.vel[1];
 				const int hit = W3DRemasterDebrisCollideBoxes(s.c, prevX, prevY, &nb->boxes[0], (int)nb->boxes.size());
 				if (hit == 1)
+				{
 					++m_bounced;	// bounced off a neighbouring building's wall instead of flying through it
+					// metal against the wall: a small shower of sparks (capped per piece and per second)
+					if (s.metalKind && s.sparksLeft > 0 && W3DRemasterDebrisHardHit(sqrtf(vx * vx + vy * vy), true) && m_sparkBudget.take())
+					{
+						--s.sparksLeft;
+						sparks(prevX, prevY, s.c.pos[2] - 1.0f, 0);
+						++m_wallSparks;
+					}
+				}
 				else if (hit == 2 && s.c.lieLimit > s.c.lieTime)
 				{
 					s.c.lieLimit = s.c.lieTime;	// lies inside a neighbour (came through its roof): sink away now
@@ -1156,7 +1230,27 @@ void W3DRemasterDebrisManager::update()
 					++m_hidden;
 				}
 			}
-			if (s.c.resting && s.c.sink <= 0.0f && !nb->vehicles.empty() && dt > 0.0f)
+			// standing units: flying pieces bounce off vehicles, a piece that lands by a parked tank or a soldier is nudged
+			// out from under it in its first 1.5 s on the ground (never drawn through them); later a vehicle driving onto
+			// it still presses it into the ground (below)
+			if (!nb->cyls.empty() && dt > 0.0f && s.c.sink <= 0.0f && !s.wet && (!s.c.resting || s.c.lieTime < 1.5f))
+			{
+				const float vx = s.c.vel[0], vy = s.c.vel[1];
+				const int hit = W3DRemasterDebrisCollideUnits(s.c, prevX, prevY, &nb->cyls[0], (int)nb->cyls.size(), 40.0f * dt);
+				if (hit == 1 || hit == 3)
+				{
+					++m_unitBounced;
+					if (hit == 1 && s.metalKind && s.sparksLeft > 0 && W3DRemasterDebrisHardHit(sqrtf(vx * vx + vy * vy), true) && m_sparkBudget.take())
+					{
+						--s.sparksLeft;
+						sparks(prevX, prevY, s.c.pos[2] - 1.0f, 0);
+						++m_wallSparks;
+					}
+				}
+				else if (hit == 4)
+					++m_unitNudged;
+			}
+			if (s.c.resting && s.c.sink <= 0.0f && s.c.lieTime >= 1.5f && !nb->vehicles.empty() && dt > 0.0f)
 			{
 				s.crushCheck -= dt;
 				if (s.crushCheck <= 0.0f)
@@ -1198,6 +1292,7 @@ void W3DRemasterDebrisManager::update()
 				s.dust = false;
 				s.burn = 0.0f;
 				s.metal = false;
+				s.metalKind = false;
 				if (s.c.resting && s.c.lieLimit > 0.2f)
 					s.c.lieLimit = 0.2f;
 			}
@@ -1232,7 +1327,15 @@ void W3DRemasterDebrisManager::update()
 		if (s.metal && bouncesBefore == 0 && s.c.bounces > 0)
 		{
 			s.metal = false;
-			sparks(s.c.pos[0], s.c.pos[1], ground + s.c.restHeight, s.heavy);
+			sparks(s.c.pos[0], s.c.pos[1], ground + s.c.restHeight, s.heavy ? 2 : 1);
+		}
+		else if (s.metalKind && !s.wet && s.c.bounces > bouncesBefore && s.sparksLeft > 0
+			&& W3DRemasterDebrisHardHit(-prevVz, false) && m_sparkBudget.take())
+		{
+			// any metal piece coming down hard again (a later bounce, or a small piece's first): a small shower
+			--s.sparksLeft;
+			sparks(s.c.pos[0], s.c.pos[1], ground + s.c.restHeight, 0);
+			++m_hardSparks;
 		}
 		if (s.burn > 0.0f && bouncesBefore == 0 && s.c.bounces > 0)
 			startFire(s, ground);	// it caught fire: burns where it landed for 6-9 s
@@ -1310,6 +1413,19 @@ void W3DRemasterDebrisManager::update()
 		debrisLog("RemasterBuildingDebris: %sfirst piece pressed into the ground by a vehicle at frame %d", "", (int)frame);
 	if (splashedBefore == 0 && m_splashed > 0)
 		debrisLog("RemasterBuildingDebris: %sfirst piece splashed into water at frame %d", "", (int)frame);
+	if (unitBouncedBefore == 0 && m_unitBounced > 0)
+		debrisLog("RemasterBuildingDebris: %sfirst piece bounced off a vehicle at frame %d", "", (int)frame);
+	if (unitNudgedBefore == 0 && m_unitNudged > 0)
+		debrisLog("RemasterBuildingDebris: %sfirst piece nudged out from under a unit at frame %d", "", (int)frame);
+	if (wallSparksBefore == 0 && m_wallSparks > 0)
+		debrisLog("RemasterBuildingDebris: %sfirst metal piece sparks off a wall / vehicle at frame %d", "", (int)frame);
+	if (hardSparksBefore == 0 && m_hardSparks > 0)
+		debrisLog("RemasterBuildingDebris: %sfirst metal piece sparks on a hard bounce at frame %d", "", (int)frame);
+	if (!m_loggedUnits && (m_unitBounced > 0 || m_unitNudged > 0) && TheGameLogic && (TheGameLogic->getFrame() % 300) == 0)
+	{
+		m_loggedUnits = true;
+		debrisLog("RemasterBuildingDebris: %sunits so far: %d bounced, %d nudged, %d wall/vehicle sparks", "", m_unitBounced, m_unitNudged, m_wallSparks);
+	}
 }
 
 void W3DRemasterDebrisManager::splash(const DebrisSlot& s, float waterZ)
@@ -1455,6 +1571,8 @@ void W3DRemasterDebrisManager::reset()
 		m_neighbours[k].used = false;
 		m_neighbours[k].boxes.clear();
 		m_neighbours[k].vehicles.clear();
+		m_neighbours[k].infantry.clear();
+		m_neighbours[k].cyls.clear();
 	}
 	m_lastTime = 0;
 }

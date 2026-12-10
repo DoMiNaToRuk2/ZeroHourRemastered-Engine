@@ -644,6 +644,101 @@ inline int W3DRemasterDebrisCollideBoxes(W3DRemasterDebrisChunk& c, float prevX,
 	return 0;
 }
 
+/// A standing unit near a burst (tank, truck, soldier): an upright cylinder round its drawable's position, read each
+/// draw from the client drawable (read-only, drawing only). r = footprint radius, top = absolute z of its top.
+/// solid = a vehicle (flying pieces bounce off it); not solid = a soldier (only pieces lying on him are nudged away).
+struct W3DRemasterDebrisCyl
+{
+	float x = 0, y = 0, r = 0, top = 0;
+	bool solid = true;
+};
+
+/// After a step: keep a piece out of standing units so it is never drawn through them (drawing only).
+/// Flying, solid unit: a piece that moved from outside into it (below its top) bounces off it (its speed towards the
+/// unit reversed x keep, put back where it was): returns 1. A flying piece already inside a solid unit (dropped onto it
+/// from above, or the unit moved into it) is pushed out sideways to the unit's edge: 3. Lying still and inside any
+/// unit (landed by a parked tank / soldier): nudged outward by at most maxStep this step (slides out from under it): 4.
+/// Else 0. n is capped by the caller (cheap: one distance test per unit).
+inline int W3DRemasterDebrisCollideUnits(W3DRemasterDebrisChunk& c, float prevX, float prevY,
+	const W3DRemasterDebrisCyl* u, int n, float maxStep, float keep = 0.35f)
+{
+	const float m = c.radius * 0.5f;
+	for (int i = 0; i < n; ++i)
+	{
+		const W3DRemasterDebrisCyl& k = u[i];
+		if (!c.resting && !k.solid)
+			continue;
+		const float bottom = c.resting ? c.pos[2] - c.restHeight : c.pos[2] - c.radius * 0.5f;
+		if (bottom >= k.top)
+			continue;	// above it
+		const float rr = k.r + m;
+		float dx = c.pos[0] - k.x, dy = c.pos[1] - k.y;
+		const float d2 = dx * dx + dy * dy;
+		if (d2 >= rr * rr)
+			continue;
+		float dist = std::sqrt(d2);
+		float ux, uy;
+		if (dist > 0.001f) { ux = dx / dist; uy = dy / dist; }
+		else
+		{
+			// dead centre: out the way it came from (else +x)
+			float px = prevX - k.x, py = prevY - k.y;
+			float pl = std::sqrt(px * px + py * py);
+			if (pl < 0.001f) { px = 1.0f; py = 0.0f; pl = 1.0f; }
+			ux = px / pl; uy = py / pl; dist = 0.0f;
+		}
+		if (c.resting)
+		{
+			const float need = rr - dist;
+			const float step = need < maxStep ? need : maxStep;
+			c.pos[0] += ux * step;
+			c.pos[1] += uy * step;
+			return 4;
+		}
+		const float vr = c.vel[0] * ux + c.vel[1] * uy;	// < 0: moving into it
+		const float pdx = prevX - k.x, pdy = prevY - k.y;
+		if (pdx * pdx + pdy * pdy >= rr * rr)
+		{
+			if (vr < 0.0f)
+			{
+				c.vel[0] -= ux * vr * (1.0f + keep);
+				c.vel[1] -= uy * vr * (1.0f + keep);
+			}
+			c.pos[0] = prevX;
+			c.pos[1] = prevY;
+			c.spin *= 0.6f;
+			return 1;
+		}
+		c.pos[0] = k.x + ux * rr;
+		c.pos[1] = k.y + uy * rr;
+		if (vr < 0.0f)
+		{
+			c.vel[0] -= ux * vr * (1.0f + keep);
+			c.vel[1] -= uy * vr * (1.0f + keep);
+		}
+		return 3;
+	}
+	return 0;
+}
+
+/// Cap on spark showers (metal pieces hitting walls / units / the ground hard): a token bucket, 'rate' per second
+/// up to 'cap' saved, so a big burst against a wall makes a few showers, not dozens (perf + look).
+struct W3DRemasterDebrisSparkBudget
+{
+	float tokens = 6.0f;
+	float rate = 6.0f;
+	float cap = 6.0f;
+	void refill(float dt) { tokens += rate * dt; if (tokens > cap) tokens = cap; }
+	bool take() { if (tokens < 1.0f) return false; tokens -= 1.0f; return true; }
+};
+
+/// Does a metal piece throw sparks at this impact? Wall / unit hit: horizontal impact speed >= 15; a later ground
+/// bounce (the first one always sparks for medium / large metal) when it comes down at >= 45 units/s ("lands hard").
+inline bool W3DRemasterDebrisHardHit(float impactSpeed, bool wall)
+{
+	return impactSpeed >= (wall ? 15.0f : 45.0f);
+}
+
 /// Dust ring round the base of a building that breaks up: one puff per ~30 units of its footprint edge, 6..14.
 inline int W3DRemasterDebrisRingCount(float majorRadius, float minorRadius)
 {
