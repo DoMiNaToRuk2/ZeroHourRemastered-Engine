@@ -353,6 +353,44 @@ inline bool W3DRemasterDebrisStep(W3DRemasterDebrisChunk& c, float dt, float gro
 	return true;
 }
 
+/// Water: true when a flying chunk's middle went from above the water surface to at / below it this step.
+inline bool W3DRemasterDebrisEntersWater(const W3DRemasterDebrisChunk& c, float prevZ, float waterZ)
+{
+	return c.alive && !c.resting && prevZ > waterZ && c.pos[2] <= waterZ;
+}
+
+/// Size multiplier for the splash (TrainWreckSplashHit grows to ~50-125 units at x1) of a chunk of this radius hitting
+/// the water at vertical speed vz (negative = falling): about 3-6 x its radius, 0.12 .. 0.6.
+inline float W3DRemasterDebrisSplashScale(float radius, float vz)
+{
+	float f = -vz / 150.0f;
+	if (f < 0.0f) f = 0.0f;
+	if (f > 1.0f) f = 1.0f;
+	float k = radius * 0.05f * (0.7f + 0.3f * f);
+	if (k < 0.12f) k = 0.12f;
+	if (k > 0.6f) k = 0.6f;
+	return k;
+}
+
+/// Hitting the water surface takes most of a chunk's speed (call once, on entry).
+inline void W3DRemasterDebrisWaterImpact(W3DRemasterDebrisChunk& c)
+{
+	c.vel[0] *= 0.4f;
+	c.vel[1] *= 0.4f;
+	c.vel[2] *= 0.3f;
+	c.spin *= 0.5f;
+}
+
+/// Under water a chunk's speed and spin fall off fast (drag), so it drifts down to the bed (end speed ~ gravity / 6).
+inline void W3DRemasterDebrisWaterDrag(W3DRemasterDebrisChunk& c, float dt)
+{
+	const float k = std::exp(-6.0f * dt);
+	c.vel[0] *= k;
+	c.vel[1] *= k;
+	c.vel[2] *= k;
+	c.spin *= k;
+}
+
 /// How many chunks for a building footprint (major/minor radius = half-size along x/y, box or circle).
 inline int W3DRemasterDebrisCount(float majorRadius, float minorRadius, float countScale, const W3DRemasterDebrisTuning& t)
 {

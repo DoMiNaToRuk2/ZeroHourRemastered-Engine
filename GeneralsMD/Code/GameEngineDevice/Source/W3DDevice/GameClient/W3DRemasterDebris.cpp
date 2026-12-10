@@ -60,6 +60,7 @@ struct DebrisSlot
 	int nset = -1;			///< its burst's neighbour set (walls to bounce off, vehicles that flatten it), -1 = none
 	uint32_t nserial = 0;	///< that set's serial when the piece was thrown (a reused set is ignored)
 	float crushCheck = 0.0f;	///< seconds to the next "is a vehicle on top of it?" look while it lies still
+	bool wet = false;		///< it fell into a lake / river: splashed, drifts down slowly (water drag), no dust / fire / trail
 };
 
 /// The buildings and ground vehicles around one burst (read-only snapshot from the client drawables; drawing only).
@@ -112,7 +113,10 @@ private:
 	DebrisNeighbours m_neighbours[32];
 	int m_nextNeighbours = 0;
 	uint32_t m_neighbourSerial = 0;
-	int m_bounced = 0, m_hidden = 0, m_crushed = 0;	///< for the log
+	int m_bounced = 0, m_hidden = 0, m_crushed = 0, m_splashed = 0;	///< for the log
+	const ParticleSystemTemplate* m_splashTmpl = nullptr;
+	bool m_splashLooked = false;
+	void splash(const DebrisSlot& s, float waterZ);	///< a small water splash where a piece hits a lake / river
 	bool m_loggedNeighbours = false;
 	struct PendingPuff { float x, y, delay; Color tint; };
 	std::vector<PendingPuff> m_puffs;	///< the dust ring rolling out round the base of a building that breaks up
@@ -259,6 +263,7 @@ void W3DRemasterDebrisManager::freeSlot(DebrisSlot& s)
 	s.heavy = false;
 	s.nset = -1;
 	s.crushCheck = 0.0f;
+	s.wet = false;
 }
 
 const ParticleSystemTemplate* W3DRemasterDebrisManager::dustTemplate()
@@ -740,7 +745,7 @@ void W3DRemasterDebrisManager::update()
 			gatherVehicles(n);
 		}
 	}
-	const int bouncedBefore = m_bounced, hiddenBefore = m_hidden, crushedBefore = m_crushed;
+	const int bouncedBefore = m_bounced, hiddenBefore = m_hidden, crushedBefore = m_crushed, splashedBefore = m_splashed;
 
 	// the dust ring puffs whose moment has come (none on water)
 	for (size_t k = 0; k < m_puffs.size(); )
@@ -770,12 +775,32 @@ void W3DRemasterDebrisManager::update()
 		const float ground = TheTerrainLogic->getGroundHeight(s.c.pos[0], s.c.pos[1]);
 		const int bouncesBefore = s.c.bounces;
 		const bool restingBefore = s.c.resting;
-		const float prevX = s.c.pos[0], prevY = s.c.pos[1];
+		const float prevX = s.c.pos[0], prevY = s.c.pos[1], prevZ = s.c.pos[2], prevVz = s.c.vel[2];
 		if (!W3DRemasterDebrisStep(s.c, dt, ground, m_tuning))
 		{
 			freeSlot(s);
 			continue;
 		}
+		if (!s.wet && !restingBefore && dt > 0.0f)
+		{
+			// flying into a lake / river (read-only terrain query): a splash at the surface, then it drifts down slowly
+			Real waterZ = 0.0f, terrainZ = 0.0f;
+			if (TheTerrainLogic->isUnderwater(s.c.pos[0], s.c.pos[1], &waterZ, &terrainZ) && waterZ > terrainZ
+				&& W3DRemasterDebrisEntersWater(s.c, prevZ, waterZ))
+			{
+				s.wet = true;
+				s.dust = false;
+				s.burn = 0.0f;
+				s.trailLeft = 0.0f;	// the smoke trail stops (destroyed below)
+				DebrisSlot at = s;
+				at.c.vel[2] = prevVz;
+				splash(at, waterZ);
+				W3DRemasterDebrisWaterImpact(s.c);
+				++m_splashed;
+			}
+		}
+		if (s.wet && !s.c.resting)
+			W3DRemasterDebrisWaterDrag(s.c, dt);
 		DebrisNeighbours* nb = s.nset >= 0 && m_neighbours[s.nset].serial == s.nserial ? &m_neighbours[s.nset] : nullptr;
 		if (nb != nullptr)
 		{
@@ -897,6 +922,36 @@ void W3DRemasterDebrisManager::update()
 		debrisLog("RemasterBuildingDebris: %sfirst piece hidden inside a neighbouring building sank at frame %d", "", (int)frame);
 	if (crushedBefore == 0 && m_crushed > 0)
 		debrisLog("RemasterBuildingDebris: %sfirst piece pressed into the ground by a vehicle at frame %d", "", (int)frame);
+	if (splashedBefore == 0 && m_splashed > 0)
+		debrisLog("RemasterBuildingDebris: %sfirst piece splashed into water at frame %d", "", (int)frame);
+}
+
+void W3DRemasterDebrisManager::splash(const DebrisSlot& s, float waterZ)
+{
+	if (TheParticleSystemManager == nullptr)
+		return;
+	if (m_splashTmpl == nullptr && !m_splashLooked)
+	{
+		m_splashLooked = true;
+		m_splashTmpl = TheParticleSystemManager->findTemplate("TrainWreckSplashHit");
+	}
+	if (m_splashTmpl == nullptr)
+		return;
+	ParticleSystem* sys = TheParticleSystemManager->createParticleSystem(m_splashTmpl);
+	if (sys == nullptr)
+		return;
+	// a client-only copy of the train-wreck splash shrunk to the piece: one burst of ~8-15 drops
+	const float k = W3DRemasterDebrisSplashScale(s.c.radius, s.c.vel[2]);
+	sys->setSizeMultiplier(k);
+	sys->setBurstCountMultiplier(0.3f + k);
+	Coord3D v;
+	const float vk = 0.35f + k;
+	v.set(vk, vk, vk);
+	sys->setVelocityMultiplier(&v);
+	sys->setSystemLifetime(2);
+	Coord3D pos;
+	pos.set(s.c.pos[0], s.c.pos[1], waterZ);
+	sys->setPosition(&pos);
 }
 
 void W3DRemasterDebrisManager::demo()
