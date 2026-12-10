@@ -674,6 +674,20 @@ inline int W3DRemasterDebrisHazeCount(int breakUpCount)
 	return breakUpCount < 14 ? 0 : (breakUpCount >= 30 ? 4 : (breakUpCount >= 22 ? 3 : 2));
 }
 
+/// Ember fountains left glowing in the rubble after a break-up of this many pieces: none for small buildings
+/// (under 8 pieces), 1 for medium, 2 from 14, 3 from 24.
+inline int W3DRemasterDebrisEmberCount(int breakUpCount)
+{
+	return breakUpCount < 8 ? 0 : (breakUpCount >= 24 ? 3 : (breakUpCount >= 14 ? 2 : 1));
+}
+
+/// Seconds -> particle-system lifetime frames (30 per second), clamped to 1..600 (20 s).
+inline unsigned W3DRemasterDebrisEmberFrames(float seconds)
+{
+	const float f = seconds * 30.0f + 0.5f;
+	return f < 1.0f ? 1u : (f > 600.0f ? 600u : (unsigned)f);
+}
+
 /// A piece coming to rest on a slope: the tilt (radians, max 0.6) and level axis direction that turn its 'up' (0,0,1)
 /// onto the ground normal (nx,ny,nz) for a rotation about (cos dir, sin dir, 0) - up' = (sin t sin d, -sin t cos d, cos t).
 inline void W3DRemasterDebrisSlope(float nx, float ny, float nz, float& tilt, float& dir)
