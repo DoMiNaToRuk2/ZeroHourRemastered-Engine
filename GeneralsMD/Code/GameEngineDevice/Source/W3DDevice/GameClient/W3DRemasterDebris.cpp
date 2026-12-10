@@ -500,8 +500,8 @@ int W3DRemasterDebrisManager::burst(Drawable* draw, int mode)
 void W3DRemasterDebrisManager::event(Drawable* draw, int mode)
 {
 	const int n = burst(draw, mode);
-	if (!m_logAll || draw == nullptr || TheGameLogic == nullptr)
-		return;
+	if (!m_logAll || draw == nullptr || TheGameLogic == nullptr || n == -2)
+		return;	// units, wrecks, fields, bridges and walls are not logged (only buildings)
 	static const char* const kinds[3] = { "rubble", "badly", "damaged" };
 	static const char* const why[6] = { "no object", "not a building / bridge / wall", "under shroud", "being built / sold / dead",
 		"no art", "too small / no pieces" };
