@@ -205,6 +205,13 @@ void W3DRemasterDebrisManager::loadOnce()
 static Matrix3D chunkPose(const W3DRemasterDebrisChunk& c)
 {
 	Matrix3D m(Vector3(0.0f, 0.0f, 1.0f), c.yaw);
+	const float tilt = c.restTilt * c.flatten;	// lying still: tipped a little, not perfectly flat
+	if (tilt != 0.0f)
+	{
+		Matrix3D r;
+		Matrix3D::Multiply(Matrix3D(Vector3(cosf(c.restTiltDir), sinf(c.restTiltDir), 0.0f), tilt), m, &r);
+		m = r;
+	}
 	const float tumble = c.angle * (1.0f - c.flatten);
 	if (tumble != 0.0f)
 	{
@@ -610,6 +617,8 @@ int W3DRemasterDebrisManager::burst(Drawable* draw, int mode)
 		s.c.vel[0] = vx * cs - vy * sn;
 		s.c.vel[1] = vx * sn + vy * cs;
 		s.c.lieLimit = rng.range(m_tuning.lieMin, m_tuning.lieMax);
+		s.c.restTilt = heavy ? rng.range(-0.05f, 0.05f) : rng.range(-0.14f, 0.14f);	// up to ~3 / 8 degrees off flat
+		s.c.restTiltDir = rng.range(0.0f, 6.2831853f);
 		s.c.serial = ++m_serial;
 		s.robj = robj;
 		s.nset = nset;

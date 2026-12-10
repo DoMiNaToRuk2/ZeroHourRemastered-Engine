@@ -279,6 +279,8 @@ struct W3DRemasterDebrisChunk
 	float lieTime = 0.0f;					///< seconds lying still so far
 	float lieLimit = 12.0f;
 	float sink = 0.0f;						///< how far it has sunk
+	float restTilt = 0.0f;				///< lying still it is tipped this much (radians) about a level axis at restTiltDir (not quite flat on the ground)
+	float restTiltDir = 0.0f;
 	float sinkRate = 1.0f;				///< sink speed x this (3 = pressed in by a vehicle / hidden in a neighbouring building)
 	uint32_t serial = 0;					///< spawn order (to reuse the oldest)
 	int bounces = 0;						///< ground hits so far (the first one may puff dust)
