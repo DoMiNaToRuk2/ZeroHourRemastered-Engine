@@ -49,6 +49,8 @@
 #include "GameLogic/ScriptEngine.h"
 #include "W3DDevice/GameClient/W3DGameClient.h"
 #include "W3DDevice/GameClient/Module/W3DTruckDraw.h"
+#include "W3DDevice/GameClient/W3DRemasterTankDeaths.h"
+#include "GameLogic/Object.h"
 
 
 //-------------------------------------------------------------------------------------------------
@@ -124,6 +126,10 @@ m_smoothLogicFrame(~0u), m_smoothValid(false)
 W3DTruckDraw::~W3DTruckDraw()
 {
 	tossWheelEmitters();
+
+	// 0 Hour Remastered tank deaths: the dying wheeled vehicle is going away (its FINAL moment): smaller client-only
+	// effects (only if watched)
+	W3DRemasterTankDeaths_DrawableGone(getDrawable(), getRenderObject(), TRUE);
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -488,6 +494,15 @@ void W3DTruckDraw::doDrawModule(const Matrix3D* transformMtx)
 {
 
 	W3DModelDraw::doDrawModule(transformMtx);
+
+	// 0 Hour Remastered tank deaths: remember dying wheeled vehicles that are drawn (read-only look at the object; only
+	// when the local player can see it: not hidden, not under the shroud). "light" = smaller effects, no turret pop.
+	if (getRenderObject() != nullptr && !getFullyObscuredByShroud() && !getDrawable()->isDrawableEffectivelyHidden() && W3DRemasterTankDeaths_On())
+	{
+		const Object* deadObj = getDrawable()->getObject();
+		if (deadObj != nullptr && deadObj->isEffectivelyDead())
+			W3DRemasterTankDeaths_Watch(getDrawable(), getRenderObject(), 0, TRUE);
+	}
 
 	if (!TheGlobalData->m_showClientPhysics)
 		return;
