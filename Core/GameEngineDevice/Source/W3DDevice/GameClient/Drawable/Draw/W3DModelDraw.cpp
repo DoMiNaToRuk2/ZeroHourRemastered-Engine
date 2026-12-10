@@ -76,6 +76,7 @@
 #include "GameLogic/Module/UpgradeModule.h"
 #include "W3DDevice/GameClient/W3DRemasterAddOns.h"
 #include "W3DDevice/GameClient/W3DRemasterAddOnTable.h"
+#include "W3DDevice/GameClient/W3DRemasterTankDeaths.h"
 #include "Common/FileSystem.h"
 #include "Common/file.h"
 #if defined(GENERALS_ONLINE)
@@ -1810,6 +1811,10 @@ void W3DModelDraw::onDrawableBoundToObject()
 //-------------------------------------------------------------------------------------------------
 W3DModelDraw::~W3DModelDraw()
 {
+	// 0 Hour Remastered tank deaths: a ground vehicle drawn by the plain model draw (Technical, cars, trucks) that died on
+	// screen gets the light client-only effects (switch RemasterTankDeaths; ignored when its tank / truck draw already did)
+	W3DRemasterTankDeaths_ModelDrawGone(getDrawable(), m_renderObject);
+
 	if (m_trackRenderObject && TheTerrainTracksRenderObjClassSystem)
 	{
 		TheTerrainTracksRenderObjClassSystem->unbindTrack(m_trackRenderObject);

@@ -35,6 +35,12 @@ void W3DRemasterTankDeaths_Watch(const Drawable* drawable, RenderObjClass* robj,
 /// Also catches a vehicle that died and went away before it was drawn dead, if it is on screen now (light = wheeled).
 void W3DRemasterTankDeaths_DrawableGone(const Drawable* drawable, RenderObjClass* robj, Bool light = FALSE);
 
+/// Called from ~W3DModelDraw (the base of every model draw module) while the render object still exists. For ground
+/// vehicles drawn by the plain model draw (Technical, GLA dozer, civilian cars / trucks / buses, trains) that die on
+/// screen: the light (wheeled) effects. Not for boats, water, crushed / fallen / flooded deaths. A drawable already
+/// handled by its tank / truck draw module (whose destructor runs first) is ignored.
+void W3DRemasterTankDeaths_ModelDrawGone(const Drawable* drawable, RenderObjClass* robj);
+
 /// Once per drawn frame (W3DDisplay::draw): moves turrets, runs timed blasts, ends effects.
 void W3DRemasterTankDeaths_Update();
 

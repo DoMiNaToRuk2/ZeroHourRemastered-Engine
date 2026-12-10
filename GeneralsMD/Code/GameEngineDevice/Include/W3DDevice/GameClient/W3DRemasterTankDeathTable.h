@@ -57,5 +57,10 @@ static const W3DRemasterTankDeathTurretRow s_remasterTankDeathTurrets[] = {
 	{ "CVTANK_D", "ZHR_TDTMT", "TURRET01", "CVTANK_D.TURRET01", 1 },
 	{ "AVAVNGER", "ZHR_TDTAV", "TURRET01", "AVAVNGER.TURRET01", 1 },
 	{ "AVAVNGER_D", "ZHR_TDTAV", "TURRET01", "AVAVNGER_D.TURRET01", 1 },
+	// Sentry Drone (tankdeath-art iteration 9, tankdeath_turret_rows_add.txt): gun-upgrade tier first; light (mass 0)
+	{ "AVSENTRY", "ZHR_TDTSDU9", "TURRET01", "AVSENTRY.TURRETUP09", 0 },
+	{ "AVSENTRY", "ZHR_TDTSD", "TURRET01", "AVSENTRY.TURRET01", 0 },
+	{ "AVSENTRY_D", "ZHR_TDTSDU9", "TURRET01", "AVSENTRY_D.TURRETUP09", 0 },
+	{ "AVSENTRY_D", "ZHR_TDTSD", "TURRET01", "AVSENTRY_D.TURRET01", 0 },
 };
 static const int s_remasterTankDeathTurretCount = (int)(sizeof(s_remasterTankDeathTurrets) / sizeof(s_remasterTankDeathTurrets[0]));

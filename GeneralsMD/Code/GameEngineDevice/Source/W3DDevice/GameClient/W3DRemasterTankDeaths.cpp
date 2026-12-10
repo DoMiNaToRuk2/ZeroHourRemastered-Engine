@@ -3,6 +3,7 @@
 #include "W3DDevice/GameClient/W3DRemasterTankDeathsMath.h"
 #include "W3DDevice/GameClient/W3DRemasterTankDeathTable.h"
 #include "W3DDevice/GameClient/W3DRemasterTankDeathPoints.h"
+#include "W3DDevice/GameClient/W3DRemasterTankDeathSkip.h"
 
 #include <windows.h>
 #include <string.h>
@@ -20,7 +21,9 @@
 #include "GameClient/GameClient.h"
 #include "GameClient/ParticleSys.h"
 #include "GameClient/View.h"
+#include "GameLogic/Damage.h"
 #include "GameLogic/GameLogic.h"
+#include "GameLogic/Module/BodyModule.h"
 #include "GameLogic/Object.h"
 #include "GameLogic/TerrainLogic.h"
 #include "W3DDevice/GameClient/BaseHeightMap.h"
@@ -102,6 +105,39 @@ double s_lastTime = -1.0;	// effect clock: game time in seconds (logic frames + 
 UnsignedInt s_logged = 0;
 int s_on = -1;
 bool s_logAll = false;	// -remasterTankDeaths log: testing aid, also logs every vehicle death (frame, template, place)
+
+// Drawables already handled at their destruction. A tank / truck draw module calls us from its own destructor and then
+// the W3DModelDraw base destructor calls again (and a drawable can have two W3DModelDraw modules): only the first call counts.
+const int HANDLED_RING = 64;
+DrawableID s_handled[HANDLED_RING];
+int s_handledNext = 0;
+
+bool wasHandled(DrawableID id)
+{
+	for (int i = 0; i < HANDLED_RING; ++i)
+		if (s_handled[i] == id && id != INVALID_DRAWABLE_ID)
+			return true;
+	return false;
+}
+
+void markHandled(DrawableID id)
+{
+	s_handled[s_handledNext] = id;
+	s_handledNext = (s_handledNext + 1) % HANDLED_RING;
+}
+
+/// Models drawn by a tank draw module that are not ground tanks (drones over their vehicle, campaign ships, cut-scene
+/// props; tankdeath-art's W3DRemasterTankDeathSkip.h): no effects.
+bool skippedModel(RenderObjClass* robj)
+{
+	const char* model = robj ? robj->Get_Name() : nullptr;
+	if (model == nullptr)
+		return false;
+	for (int i = 0; i < s_remasterTankDeathSkipCount; ++i)
+		if (_stricmp(s_remasterTankDeathSkipModels[i], model) == 0)
+			return true;
+	return false;
+}
 
 const char* const s_fireNames[] = { "FireTankSmall", "SmolderingFire", "TankFire", nullptr };
 const char* const s_smokeNames[] = { "SmokeBurningBarricade01", "SmolderingSmoke", "SmallLightSmokeColumn", nullptr };
@@ -509,7 +545,7 @@ Bool W3DRemasterTankDeaths_On()
 
 void W3DRemasterTankDeaths_Watch(const Drawable* drawable, RenderObjClass* robj, Int turretBone, Bool light)
 {
-	if (drawable == nullptr || TheGlobalData->m_headless || !W3DRemasterTankDeaths_On())
+	if (drawable == nullptr || TheGlobalData->m_headless || !W3DRemasterTankDeaths_On() || skippedModel(robj))
 		return;
 	const UnsignedInt now = TheGameLogic ? TheGameLogic->getFrame() : 0;
 	for (Watched& w : s_watched)
@@ -540,9 +576,14 @@ void W3DRemasterTankDeaths_Watch(const Drawable* drawable, RenderObjClass* robj,
 	s_watched.push_back(w);
 }
 
-void W3DRemasterTankDeaths_DrawableGone(const Drawable* drawable, RenderObjClass* robj, Bool light)
+/// generic = called from the W3DModelDraw base destructor (vehicles drawn by the plain model draw: Technical, GLA dozer,
+/// civilian cars / trucks / buses, trains): only the unwatched path, light effects, extra read-only skips (boats, water,
+/// crushed / fallen / flooded deaths - a car flattened by a tank does not burst into flames).
+static void drawableGone(const Drawable* drawable, RenderObjClass* robj, Bool light, bool generic)
 {
 	if (drawable == nullptr || TheGameLogic == nullptr || TheGameLogic->isClearingGameData() || W3DDisplay::m_3DScene == nullptr)
+		return;
+	if (wasHandled(drawable->getID()) || skippedModel(robj))
 		return;
 	const UnsignedInt nowFrame = TheGameLogic->getFrame();
 	int found = -1;
@@ -552,8 +593,11 @@ void W3DRemasterTankDeaths_DrawableGone(const Drawable* drawable, RenderObjClass
 	Watched w;
 	if (found >= 0)
 	{
+		markHandled(drawable->getID());
 		w = s_watched[found];
 		s_watched.erase(s_watched.begin() + found);
+		if (generic)
+			w.light = true;	// only a log-scan entry can get here: a plain model-draw vehicle
 	}
 	else
 	{
@@ -576,18 +620,36 @@ void W3DRemasterTankDeaths_DrawableGone(const Drawable* drawable, RenderObjClass
 		if (!obj->isKindOf(KINDOF_VEHICLE) || obj->isKindOf(KINDOF_AIRCRAFT)
 			|| obj->isKindOf(KINDOF_HULK) || obj->isKindOf(KINDOF_DRONE) || obj->isKindOf(KINDOF_INERT))
 			return;
+		markHandled(drawable->getID());
 		Drawable* d = const_cast<Drawable*>(drawable);	// the two getters below only read flags
 		Coord3D p = *drawable->getPosition();
 		ICoord2D s;
 		const char* why = nullptr;
 		if (!obj->isEffectivelyDead())
 			why = "not dead";
-		else if (robj == nullptr || TheTacticalView == nullptr)
-			why = "no render object / view";
-		else if (d->getFullyObscuredByShroud() || d->isDrawableEffectivelyHidden())
-			why = "hidden or shrouded";
-		else if (!TheTacticalView->worldToScreen(&p, &s))
-			why = "off screen";
+		else if (generic && obj->isKindOf(KINDOF_BOAT))
+			why = "boat";
+		else if (generic)
+		{
+			// read-only: how it died (crushed / fallen / flooded = no fire) and whether it sits in water
+			const BodyModuleInterface* body = obj->getBodyModule();
+			const DamageInfo* last = body ? body->getLastDamageInfo() : nullptr;
+			const DeathType dt = last ? last->in.m_deathType : DEATH_NORMAL;
+			Real waterZ = 0.0f, terrainZ = 0.0f;
+			if (dt == DEATH_CRUSHED || dt == DEATH_SPLATTED || dt == DEATH_FLOODED)
+				why = "crushed / fallen / flooded";
+			else if (TheTerrainLogic != nullptr && TheTerrainLogic->isUnderwater(p.x, p.y, &waterZ, &terrainZ))
+				why = "in water";
+		}
+		if (why == nullptr)
+		{
+			if (robj == nullptr || TheTacticalView == nullptr)
+				why = "no render object / view";
+			else if (d->getFullyObscuredByShroud() || d->isDrawableEffectivelyHidden())
+				why = "hidden or shrouded";
+			else if (!TheTacticalView->worldToScreen(&p, &s))
+				why = "off screen";
+		}
 		if (why != nullptr)
 		{
 			static int s_whyLogged = 0;
@@ -728,8 +790,21 @@ void W3DRemasterTankDeaths_DrawableGone(const Drawable* drawable, RenderObjClass
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterTankDeaths: f=%u id %u death at (%.0f,%.0f) turret %s (%d pieces), %d blasts, fire %s, smoke %s, %s, %s",
 			nowFrame, (unsigned)w.id, d.pos.x, d.pos.y, eaDebris ? "kept or thrown by EA (ours skipped)" : (pieces ? (charred ? "popped (charred art)" : "popped") : "none"), pieces, blasts,
 			d.fire != INVALID_PARTICLE_SYSTEM_ID ? "yes" : "no", d.smoke != INVALID_PARTICLE_SYSTEM_ID ? "yes" : "no",
-			drawnRecently ? "drawn" : "not drawn", w.light ? "wheeled (light)" : "tracked");
+			drawnRecently ? "drawn" : "not drawn", w.light ? (generic ? "model draw (light)" : "wheeled (light)") : "tracked");
 	}
+}
+
+void W3DRemasterTankDeaths_DrawableGone(const Drawable* drawable, RenderObjClass* robj, Bool light)
+{
+	drawableGone(drawable, robj, light, false);
+}
+
+void W3DRemasterTankDeaths_ModelDrawGone(const Drawable* drawable, RenderObjClass* robj)
+{
+	// every W3DModelDraw goes through here when it is destroyed: leave at once unless the switch is on
+	if (drawable == nullptr || robj == nullptr || TheGlobalData == nullptr || TheGlobalData->m_headless || !W3DRemasterTankDeaths_On())
+		return;
+	drawableGone(drawable, robj, TRUE, true);
 }
 
 void W3DRemasterTankDeaths_Update()
@@ -850,6 +925,8 @@ void W3DRemasterTankDeaths_Reset()
 	}
 	s_deaths.clear();
 	s_watched.clear();
+	for (int i = 0; i < HANDLED_RING; ++i)
+		s_handled[i] = INVALID_DRAWABLE_ID;
 	s_lastTime = -1.0;
 }
 
