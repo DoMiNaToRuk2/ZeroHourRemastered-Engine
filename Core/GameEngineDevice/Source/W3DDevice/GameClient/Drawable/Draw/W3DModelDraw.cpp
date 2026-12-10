@@ -4722,6 +4722,7 @@ public:
 	Bool havePrev;
 	Bool counted;
 	Bool wasAirborne;
+	Bool fell;	// moved up / down while above the ground (flung or dropped): wait until it is down
 	Int boneCount;
 	Real delayMs;
 	Real accum;
@@ -4733,7 +4734,7 @@ public:
 	W3DRemasterRagdollSim::V3 prevPos[W3DRemasterRagdollSim::MAX_BONES];
 	W3DRemasterRagdollSim sim;
 	W3DRemasterRagdoll() : robj(nullptr), phase(WATCH), startMs(0), lastMs(0), prevSampleMs(0), havePrev(FALSE),
-		counted(FALSE), wasAirborne(FALSE), boneCount(0), delayMs(0), accum(0), floorAbove(0), sink(0), limpStartMs(0), diag(0), lastObjPos(0, 0, 0) {}
+		counted(FALSE), wasAirborne(FALSE), fell(FALSE), boneCount(0), delayMs(0), accum(0), floorAbove(0), sink(0), limpStartMs(0), diag(0), lastObjPos(0, 0, 0) {}
 };
 
 static Int s_remasterRagdollActive = 0;	///< ragdolls in the LIMP phase right now
@@ -4855,6 +4856,13 @@ void W3DModelDraw::remasterRagdollUpdate()
 		rd->boneCount = m_renderObject->Get_HTree()->Num_Pivots();
 		if (rd->boneCount < 3 || rd->boneCount > W3DRemasterRagdollSim::MAX_BONES)
 			rd->phase = W3DRemasterRagdoll::OFF;
+		// parachute rigs (paratroopers still hanging on the chute) keep their own animation
+		for (Int i = 1; i < rd->boneCount && rd->phase != W3DRemasterRagdoll::OFF; ++i)
+		{
+			const char *bn = m_renderObject->Get_Bone_Name(i);
+			if (bn != nullptr && (strstr(bn, "PARA") != nullptr || strstr(bn, "CHUTE") != nullptr || strstr(bn, "para") != nullptr || strstr(bn, "chute") != nullptr))
+				rd->phase = W3DRemasterRagdoll::OFF;
+		}
 		return;	// first sample next frame
 	}
 
@@ -4883,6 +4891,8 @@ void W3DModelDraw::remasterRagdollUpdate()
 		const Real since = (Real)(now - rd->startMs);
 		if (airborne)
 			rd->wasAirborne = TRUE;
+		if (airborne && rd->havePrev && fabsf(objPos.Z - rd->lastObjPos.Z) > 0.05f)
+			rd->fell = TRUE;
 		W3DRemasterRagdollSim::V3 cur[W3DRemasterRagdollSim::MAX_BONES];
 		float mats[W3DRemasterRagdollSim::MAX_BONES][12];
 		for (int i = 0; i < n; ++i)
@@ -4894,7 +4904,9 @@ void W3DModelDraw::remasterRagdollUpdate()
 		// a flung body (the logic throws it for some explosions) keeps its stock flailing until it is down again;
 		// a body on a bridge or roof stays up there (floor = the drawable's height)
 		Bool ready = since >= rd->delayMs && rd->havePrev;
-		if (airborne && (rd->wasAirborne && fabsf(objPos.Z - rd->lastObjPos.Z) > 0.05f))
+		// a body in the air (flung by the logic, dropped from a plane / parachute) only goes limp once it is down;
+		// one lying still above the terrain (bridge, roof) may go limp there
+		if (airborne && (rd->fell || fabsf(objPos.Z - rd->lastObjPos.Z) > 0.05f))
 			ready = FALSE;
 		if (since > 4000.0f)
 			ready = FALSE, rd->phase = W3DRemasterRagdoll::OFF;	// never settled: leave it alone
@@ -5077,6 +5089,25 @@ void W3DModelDraw::remasterRagdollUpdate()
 			if (!(x == x) || fabsf(x) > 1.0e6f)
 			{
 				NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterRagdolls: bad number in a pose (%s bone %d), stock animation", getDrawable()->getTemplate()->getName().str(), i);
+				static_cast<HLodClass*>(m_renderObject)->Remaster_Set_Pose(nullptr, 0);
+				rd->phase = W3DRemasterRagdoll::OFF;
+				if (rd->counted) { rd->counted = FALSE; --s_remasterRagdollActive; }
+				return;
+			}
+		}
+	}
+	// a body that flies apart (or away) is never drawn: back to the stock animation (logged once per game)
+	{
+		static Int s_gaveUp = 0;
+		for (int i = 1; i < n; ++i)
+		{
+			const W3DRemasterRagdollSim::V3& q = rd->sim.position(i);
+			const Real dx = q.x - objPos.X, dy = q.y - objPos.Y, dz = q.z - objPos.Z;
+			if (dx * dx + dy * dy + dz * dz > 40.0f * 40.0f)
+			{
+				if (++s_gaveUp <= 3)
+					NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterRagdolls: %s bone %d left its corpse (%.0f,%.0f,%.0f from it), stock animation",
+						getDrawable()->getTemplate()->getName().str(), i, dx, dy, dz);
 				static_cast<HLodClass*>(m_renderObject)->Remaster_Set_Pose(nullptr, 0);
 				rd->phase = W3DRemasterRagdoll::OFF;
 				if (rd->counted) { rd->counted = FALSE; --s_remasterRagdollActive; }
