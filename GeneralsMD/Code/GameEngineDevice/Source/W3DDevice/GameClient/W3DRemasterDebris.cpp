@@ -420,10 +420,22 @@ void W3DRemasterDebrisManager::update()
 		}
 		const float ground = TheTerrainLogic->getGroundHeight(s.c.pos[0], s.c.pos[1]);
 		const int bouncesBefore = s.c.bounces;
+		const bool restingBefore = s.c.resting;
 		if (!W3DRemasterDebrisStep(s.c, dt, ground, m_tuning))
 		{
 			freeSlot(s);
 			continue;
+		}
+		if ((bouncesBefore == 0 && s.c.bounces > 0) || (!restingBefore && s.c.resting))
+		{
+			// landed in a lake / river (read-only terrain query): no dust, and it goes under at once instead of lying there
+			Real waterZ = 0.0f, terrainZ = 0.0f;
+			if (TheTerrainLogic->isUnderwater(s.c.pos[0], s.c.pos[1], &waterZ, &terrainZ) && waterZ > terrainZ + s.c.restHeight)
+			{
+				s.dust = false;
+				if (s.c.resting && s.c.lieLimit > 0.2f)
+					s.c.lieLimit = 0.2f;
+			}
 		}
 		if (s.dust && bouncesBefore == 0 && s.c.bounces > 0)
 		{
