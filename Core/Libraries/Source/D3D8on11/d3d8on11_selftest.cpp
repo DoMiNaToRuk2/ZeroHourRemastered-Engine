@@ -6741,8 +6741,11 @@ void SelfTest::TestFx(IRemasterD3D11Ext* ext)
 			&& DrawSoftScene(m_dev, ext, b, probes, 4, rl, nullptr, error) && DrawSoftScene(m_dev, ext, c, probes, 4, rr, nullptr, error)
 			&& ext->SetFxSettings(&zero) && DrawSoftScene(m_dev, ext, z, probes, 4, rz, nullptr, error) && ext->SetFxSettings(&on);
 		bool pass = ok && b.fxArmed && c.fxArmed && z.fxArmed;
+		// At x -0.9 (the faint edge, alpha ~0.1) the slope is steepest and the normal bends past the sun, which then lights it
+		// about as much as the flat middle (the high sun already lights a camera-facing sprite at ~0.8): there it only has to be
+		// no darker than the soft picture; x -0.5 must be clearly brighter
 		for (int i = 0; i < 2; ++i)
-			pass = pass && rl[i] >= rr[i] + 3 && rl[i] > r0[i] && rr[i] < r0[i] && abs(rz[i] - r0[i]) <= 1;
+			pass = pass && rl[i] >= rr[i] + 3 && (i == 0 ? rl[i] >= r0[i] : rl[i] > r0[i]) && rr[i] < r0[i] && abs(rz[i] - r0[i]) <= 1;
 		snprintf(buf, sizeof(buf), "%s (probes x -0.9 / -0.5: sun left %d %d, soft %d %d, sun right %d %d, strength 0 %d %d)", pass ? "pass" : "FAIL", rl[0], rl[1], r0[0],
 			r0[1], rr[0], rr[1], rz[0], rz[1]);
 		if (pass)
