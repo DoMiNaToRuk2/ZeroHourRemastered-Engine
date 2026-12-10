@@ -33,6 +33,7 @@
 #include "Common/DrawModule.h"
 #include "GameClient/ParticleSys.h"
 #include "W3DDevice/GameClient/Module/W3DModelDraw.h"
+#include "W3DDevice/GameClient/W3DRemasterRoadWheelsDraw.h"
 #include "WW3D2/hanim.h"
 #include "WW3D2/rendobj.h"
 #include "WW3D2/part_emt.h"
@@ -108,19 +109,6 @@ protected:
 	Bool m_treadSmoothValid;
 	void applySmoothTreads();
 
-	// 0 Hour Remastered road wheels (plan G): a draw-only ZHR_RW model hung on the tank whose own wheel pivots we turn by
-	// the distance the drawn tank moves (W3DRemasterRoadWheels.h). Nothing here is read by logic or saved.
-	enum { MAX_REMASTER_ROAD_WHEELS = 32 };
-	RenderObjClass *m_roadWheelHost;			///< the render object the wheel model was looked up for (own reference)
-	RenderObjClass *m_roadWheelModel;			///< the ZHR_RW model hung on m_roadWheelHost (own reference), or nullptr
-	Int m_roadWheelCount;
-	const char *m_roadWheelAddOn;					///< add-on name of the last wheel model (a damaged hull with the same wheels keeps their angles)
-	Int m_roadWheelBone[MAX_REMASTER_ROAD_WHEELS];		///< wheel pivot in m_roadWheelModel
-	Real m_roadWheelY[MAX_REMASTER_ROAD_WHEELS];			///< wheel centre's Y (left of the tank's centre line)
-	Real m_roadWheelRadius[MAX_REMASTER_ROAD_WHEELS];
-	Real m_roadWheelAngle[MAX_REMASTER_ROAD_WHEELS];
-	Real m_roadWheelLastX, m_roadWheelLastY, m_roadWheelLastYaw;	///< drawn position and heading at the last draw
-	Bool m_roadWheelLastValid;
-	void remasterRoadWheelsUpdate(const Matrix3D* transformMtx);
-	void remasterRoadWheelsDetach();
+	// 0 Hour Remastered road wheels (plan G): draw-only turning road wheels (W3DRemasterRoadWheelsDraw.h)
+	W3DRemasterRoadWheels m_roadWheels;
 };
