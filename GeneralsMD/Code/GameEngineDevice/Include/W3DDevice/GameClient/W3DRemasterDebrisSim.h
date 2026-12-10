@@ -80,6 +80,16 @@ inline bool W3DRemasterDebrisIsMetalKind(const std::string& kind)
 			return true;
 	return false;
 }
+/// Piece kinds that catch fire naturally (wood, roofing, sacking, fuel barrels, signs); stone / concrete / metal ones burn only
+/// when nothing burnable was thrown in the first half of a burst.
+inline bool W3DRemasterDebrisIsFlammableKind(const std::string& kind)
+{
+	static const char* const burns[] = { "wood", "timber", "roof", "eave", "sandbag", "barrel", "sign" };
+	for (size_t i = 0; i < sizeof(burns) / sizeof(burns[0]); ++i)
+		if (W3DRemasterDebrisEqualNoCase(kind, burns[i]))
+			return true;
+	return false;
+}
 inline std::string W3DRemasterDebrisLower(std::string s)
 {
 	for (size_t i = 0; i < s.size(); ++i)
