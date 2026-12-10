@@ -57,6 +57,7 @@ struct DebrisSlot
 	float burn = 0.0f;	///< > 0: it catches fire where it first lands, burning this many seconds (FireTankSmall)
 	ParticleSystemID fire = INVALID_PARTICLE_SYSTEM_ID;
 	float fireLeft = 0.0f;
+	bool smoulder = false;	///< the flames are out: "fire" is now a thin smoke wisp rising off it for a few seconds
 	int nset = -1;			///< its burst's neighbour set (walls to bounce off, vehicles that flatten it), -1 = none
 	uint32_t nserial = 0;	///< that set's serial when the piece was thrown (a reused set is ignored)
 	float crushCheck = 0.0f;	///< seconds to the next "is a vehicle on top of it?" look while it lies still
@@ -140,6 +141,9 @@ private:
 	bool m_dustLooked = false;
 	const ParticleSystemTemplate* m_fireTmpl = nullptr;
 	bool m_fireLooked = false;
+	const ParticleSystemTemplate* m_smokeTmpl = nullptr;
+	bool m_smokeLooked = false;
+	bool m_loggedSmoulder = false;
 	bool m_loggedSpall = false;
 	bool m_loggedLight = false;
 	bool m_loggedBridge = false;
@@ -262,6 +266,7 @@ void W3DRemasterDebrisManager::freeSlot(DebrisSlot& s)
 		s.fire = INVALID_PARTICLE_SYSTEM_ID;
 	}
 	s.fireLeft = 0.0f;
+	s.smoulder = false;
 	s.burn = 0.0f;
 	s.c.alive = false;
 	s.trailLeft = 0.0f;
@@ -1064,6 +1069,30 @@ void W3DRemasterDebrisManager::update()
 			{
 				sys->destroy();	// stop emitting; the flames already out die down by themselves
 				s.fire = INVALID_PARTICLE_SYSTEM_ID;
+				if (!s.smoulder && s.c.sink <= 0.0f)
+				{
+					// the flames are out: a thin smoke wisp rises off the charred piece for 3-4 s more
+					s.smoulder = true;
+					if (m_smokeTmpl == nullptr && !m_smokeLooked)
+					{
+						m_smokeLooked = true;
+						m_smokeTmpl = TheParticleSystemManager->findTemplate("TsingMaTrailSmoke");
+					}
+					ParticleSystem* smoke = m_smokeTmpl != nullptr ? TheParticleSystemManager->createParticleSystem(m_smokeTmpl) : nullptr;
+					if (smoke != nullptr)
+					{
+						Coord3D pos;
+						pos.set(s.c.pos[0], s.c.pos[1], ground + s.c.restHeight);
+						smoke->setPosition(&pos);
+						s.fire = smoke->getSystemID();
+						s.fireLeft = 3.0f + 0.25f * (float)(s.c.serial % 5);
+						if (!m_loggedSmoulder)
+						{
+							m_loggedSmoulder = true;
+							debrisLog("RemasterBuildingDebris: %sfirst burning piece went out and smoulders", "");
+						}
+					}
+				}
 			}
 			else
 			{
