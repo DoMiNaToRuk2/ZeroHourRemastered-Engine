@@ -449,7 +449,9 @@ int W3DRemasterDebrisManager::burst(Drawable* draw, int mode)
 			W3DRemasterDebrisLaunch(s.c, rng, centre, major, minor, height, 1.0f, art.radius * scale * 0.35f,
 				art.halfHeight > 0.0f ? art.halfHeight * scale : -1.0f, heavy);
 			// about 3 of 4 flying pieces clear the footprint (inside it the rubble model hides them); the rest pile up
-			if (!heavy && rng.unit() < 0.75f)
+			if (heavy)
+				W3DRemasterDebrisHeroToEdge(s.c, rng, centre, major, minor, m_tuning.gravity);
+			else if (rng.unit() < 0.75f)
 				W3DRemasterDebrisAimOut(s.c, rng, centre, major, minor, m_tuning.gravity);
 		}
 		// the footprint offsets were made in the building's own axes: turn them with the building
