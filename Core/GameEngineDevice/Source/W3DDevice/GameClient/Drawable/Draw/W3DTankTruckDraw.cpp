@@ -613,7 +613,8 @@ void W3DTankTruckDraw::doDrawModule(const Matrix3D* transformMtx)
 	m_roadWheels.update(getRenderObject(), getDrawable(), transformMtx);
 
 	// 0 Hour Remastered tank deaths: remember dying half-tracks that are drawn (read-only look at the object)
-	if (getRenderObject() != nullptr && W3DRemasterTankDeaths_On())
+	// (only when the local player can see it: not hidden, not under the shroud)
+	if (getRenderObject() != nullptr && !getFullyObscuredByShroud() && !getDrawable()->isDrawableEffectivelyHidden() && W3DRemasterTankDeaths_On())
 	{
 		const Object* deadObj = getDrawable()->getObject();
 		if (deadObj != nullptr && deadObj->isEffectivelyDead())
