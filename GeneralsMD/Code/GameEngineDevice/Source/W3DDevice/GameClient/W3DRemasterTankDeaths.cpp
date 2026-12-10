@@ -156,8 +156,34 @@ const ParticleSystemTemplate* findFirst(const char* const* names)
 	return nullptr;
 }
 
-ParticleSystemID startSystem(const char* const* names, const Coord3D& pos)
+// Particle budget: our extras never crowd out EA's own particles. When the scene already holds more than
+// 'share' of the player's particle cap (Options "max particles"), the extra system is simply not started
+// (big battles / nukes). Lower shares for the least important extras (dust, trails, landed-turret fire).
+// Reads client-only counters; the logic never sees particles.
+const float kBudgetMinor = 0.55f;	// dust, smoke trails, fire on the landed turret
+const float kBudgetBlast = 0.70f;	// secondary blasts, cook-off flame
+const float kBudgetWreck = 0.80f;	// fire + smoke on the wreck (the main effect)
+int s_budgetSkips = 0;
+
+bool particleBudgetOk(float share)
 {
+	if (TheParticleSystemManager == nullptr || TheGlobalData == nullptr)
+		return false;
+	const Int maxCount = TheGlobalData->m_maxParticleCount;
+	if (maxCount <= 0)
+		return false;	// particles off
+	if ((float)TheParticleSystemManager->getParticleCount() <= share * (float)maxCount)
+		return true;
+	if (++s_budgetSkips <= 6 || (s_budgetSkips % 200) == 0)
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterTankDeaths: particle budget full (%u of %d), extra effect skipped (%d skips)",
+			TheParticleSystemManager->getParticleCount(), maxCount, s_budgetSkips);
+	return false;
+}
+
+ParticleSystemID startSystem(const char* const* names, const Coord3D& pos, float share)
+{
+	if (!particleBudgetOk(share))
+		return INVALID_PARTICLE_SYSTEM_ID;
 	const ParticleSystemTemplate* tmpl = findFirst(names);
 	if (tmpl == nullptr)
 		return INVALID_PARTICLE_SYSTEM_ID;
@@ -419,7 +445,7 @@ void stepThrown(Thrown& t, float dt)
 				dp.y = t.body.pos[1];
 				dp.z = groundHeight(dp.x, dp.y);
 				static const char* const s_dustNames[] = { "TreeBounceDust", nullptr };
-				ParticleSystemID dust = startSystem(s_dustNames, dp);
+				ParticleSystemID dust = startSystem(s_dustNames, dp, kBudgetMinor);
 				(void)dust;	// one-shot: ends by itself
 			}
 		}
@@ -430,7 +456,7 @@ void stepThrown(Thrown& t, float dt)
 			fp.x = t.body.pos[0];
 			fp.y = t.body.pos[1];
 			fp.z = t.body.pos[2] + 2.0f;
-			t.fire = startSystem(s_landFireNames, fp);
+			t.fire = startSystem(s_landFireNames, fp, kBudgetMinor);
 			t.fireEnd = t.age + GameClientRandomValueReal(6.0f, 9.0f);
 		}
 	}
@@ -472,7 +498,7 @@ void throwPieces(Death& d, std::vector<Piece>& pieces, const Matrix3D& frameWorl
 	sp.x = p0.X;
 	sp.y = p0.Y;
 	sp.z = p0.Z;
-	t.smoke = startSystem(s_trailNames, sp);
+	t.smoke = startSystem(s_trailNames, sp, kBudgetMinor);
 	for (Piece& p : t.pieces)
 		W3DDisplay::m_3DScene->Add_Render_Object(p.robj);
 	placeThrown(t, 0.0f);
@@ -790,7 +816,7 @@ static void drawableGone(const Drawable* drawable, RenderObjClass* robj, Bool li
 			c.blue = 0.35f;
 			TheDisplay->createLightPulse(&ring, &c, 22.0f, 55.0f, 2, 20);
 		}
-		d.ringFire = startSystem(s_fireNames, ring);
+		d.ringFire = startSystem(s_fireNames, ring, kBudgetBlast);
 		d.ringFireEnd = GameClientRandomValueReal(1.2f, 2.0f);
 	}
 
@@ -799,9 +825,9 @@ static void drawableGone(const Drawable* drawable, RenderObjClass* robj, Bool li
 	modelPoint(robj, 0, firePos);	// over the engine deck (rear of the hull) when the model is in the art table
 	firePos.z = groundHeight(firePos.x, firePos.y) + 4.0f;
 	d.firePos = firePos;
-	d.fire = startSystem(s_fireNames, firePos);
+	d.fire = startSystem(s_fireNames, firePos, kBudgetWreck);
 	d.fireEnd = w.light ? GameClientRandomValueReal(4.0f, 6.0f) : GameClientRandomValueReal(7.0f, 10.0f);
-	d.smoke = startSystem(s_smokeNames, firePos);
+	d.smoke = startSystem(s_smokeNames, firePos, kBudgetWreck);
 	d.smokeEnd = w.light ? GameClientRandomValueReal(9.0f, 14.0f) : GameClientRandomValueReal(18.0f, 25.0f);
 	if (TheGameClient)
 		TheGameClient->addScorch(&d.pos, w.light ? GameClientRandomValueReal(12.0f, 16.0f) : GameClientRandomValueReal(18.0f, 24.0f), (Scorches)GameClientRandomValue(SCORCH_1, SCORCH_4));
@@ -903,7 +929,7 @@ void W3DRemasterTankDeaths_Update()
 			if (d.age < d.blasts[b].at)
 				continue;
 			const Coord3D bp = d.blasts[b].pos;
-			ParticleSystemID id = startSystem(s_blastNames, bp);
+			ParticleSystemID id = startSystem(s_blastNames, bp, kBudgetBlast);
 			(void)id;	// one-shot systems end by themselves
 			if (TheDisplay)
 			{
