@@ -779,7 +779,7 @@ int W3DRemasterDebrisManager::bridgeBurst(Drawable* draw, const Object* obj)
 		if (!(deck > ground + 1.0f))
 			deck = (bi->from.z + (bi->to.z - bi->from.z) * t > ground + 1.0f) ? bi->from.z + (bi->to.z - bi->from.z) * t : ground + 10.0f;
 		const DebrisArt& art = *pool[rng.next() % pool.size()];
-		const float scale = 1.0f + 0.2f * (float)(rng.next() % 3);
+		const float scale = 1.3f + 0.2f * (float)(rng.next() % 3);	// a bridge is big: pieces a size up so they read from RTS zoom
 		RenderObjClass* robj = W3DDisplay::m_assetManager->Create_Render_Obj(art.name.c_str(), scale, 0);
 		if (robj == nullptr)
 			continue;

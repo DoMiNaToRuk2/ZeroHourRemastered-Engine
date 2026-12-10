@@ -363,7 +363,7 @@ inline void W3DRemasterDebrisLaunchDeck(W3DRemasterDebrisChunk& c, W3DRemasterDe
 	c.pos[0] = at[0];
 	c.pos[1] = at[1];
 	c.pos[2] = at[2] + rng.range(0.0f, 4.0f);
-	const float side = rng.range(5.0f, 28.0f) * (rng.unit() < 0.5f ? -1.0f : 1.0f);
+	const float side = rng.range(14.0f, 40.0f) * (rng.unit() < 0.5f ? -1.0f : 1.0f);	// clear of the deck, so they land in view beside it
 	const float along = rng.range(-8.0f, 8.0f);
 	c.vel[0] = sideX * side - sideY * along;
 	c.vel[1] = sideY * side + sideX * along;
