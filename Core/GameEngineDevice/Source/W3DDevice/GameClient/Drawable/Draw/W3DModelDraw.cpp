@@ -4930,7 +4930,7 @@ void W3DModelDraw::remasterRagdollUpdate()
 				}
 				else
 				{
-					pushH = 5.0f * var;
+					pushH = 10.0f * var;
 				}
 			}
 			// bottom / top of the body for the "higher bones get pushed more" weight

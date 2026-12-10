@@ -105,7 +105,7 @@ public:
 			addLink(i, p, 0.0f);
 			int g = m_parent[p];
 			if (g >= 1)
-				addLink(i, g, 0.6f);
+				addLink(i, g, 0.75f);
 			for (int j = p + 1; j < i; ++j)
 				if (m_parent[j] == p)
 					addLink(i, j, 0.0f);
