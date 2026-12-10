@@ -4856,13 +4856,6 @@ void W3DModelDraw::remasterRagdollUpdate()
 		rd->boneCount = m_renderObject->Get_HTree()->Num_Pivots();
 		if (rd->boneCount < 3 || rd->boneCount > W3DRemasterRagdollSim::MAX_BONES)
 			rd->phase = W3DRemasterRagdoll::OFF;
-		// parachute rigs (paratroopers still hanging on the chute) keep their own animation
-		for (Int i = 1; i < rd->boneCount && rd->phase != W3DRemasterRagdoll::OFF; ++i)
-		{
-			const char *bn = m_renderObject->Get_Bone_Name(i);
-			if (bn != nullptr && (strstr(bn, "PARA") != nullptr || strstr(bn, "CHUTE") != nullptr || strstr(bn, "para") != nullptr || strstr(bn, "chute") != nullptr))
-				rd->phase = W3DRemasterRagdoll::OFF;
-		}
 		return;	// first sample next frame
 	}
 
