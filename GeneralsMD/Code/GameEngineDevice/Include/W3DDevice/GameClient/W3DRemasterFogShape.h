@@ -51,9 +51,9 @@ inline void W3DRemaster_FogShape(float strength, const float ambient[3], const f
 		v = v < 0.04f ? 0.04f : (v > 0.9f ? 0.9f : v);
 		out.color[k] = v;
 	}
-	out.clearScale = 1.05f;	// the haze starts just beyond the look-at point
-	out.fullScale = 2.4f;
-	out.distanceMax = 0.62f * strength;
+	out.clearScale = 1.0f;	// the haze starts at the look-at point (the screen's middle; everything nearer stays clear)
+	out.fullScale = 1.5f;	// the game's camera is steep: the top of the screen is about 1.4-1.5 x the look-at distance away
+	out.distanceMax = 0.6f * strength;
 	out.heightMax = 0.32f * strength;
 	out.heightRange = 50.0f;
 	out.skyAmount = 0.8f * strength;
