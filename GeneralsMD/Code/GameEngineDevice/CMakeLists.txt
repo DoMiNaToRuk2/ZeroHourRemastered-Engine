@@ -61,6 +61,8 @@ set(GAMEENGINEDEVICE_SRC
     Include/W3DDevice/GameClient/W3DRemasterCaptureList.h
     Include/W3DDevice/GameClient/W3DRemasterDebris.h
     Include/W3DDevice/GameClient/W3DRemasterDebrisSim.h
+    Include/W3DDevice/GameClient/W3DRemasterRain.h
+    Include/W3DDevice/GameClient/W3DRemasterRainPick.h
     Include/W3DDevice/GameClient/W3DRemasterRenderTools.h
     Include/W3DDevice/GameClient/W3DRemasterTankDeaths.h
     Include/W3DDevice/GameClient/W3DRemasterTankDeathTable.h
@@ -169,6 +171,7 @@ set(GAMEENGINEDEVICE_SRC
     Source/W3DDevice/GameClient/W3DPoly.cpp
     Source/W3DDevice/GameClient/W3DRemasterCaptureList.cpp
     Source/W3DDevice/GameClient/W3DRemasterDebris.cpp
+    Source/W3DDevice/GameClient/W3DRemasterRain.cpp
     Source/W3DDevice/GameClient/W3DRemasterRenderTools.cpp
     Source/W3DDevice/GameClient/W3DRemasterTankDeaths.cpp
 #    Source/W3DDevice/GameClient/W3DPropBuffer.cpp

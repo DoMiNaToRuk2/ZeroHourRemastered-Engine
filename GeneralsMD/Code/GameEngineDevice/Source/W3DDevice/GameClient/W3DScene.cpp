@@ -55,6 +55,7 @@
 #include "W3DDevice/GameClient/W3DCustomScene.h"
 #include "W3DDevice/GameClient/W3DShroud.h"
 #include "W3DDevice/GameClient/W3DRemasterRenderTools.h"	// 0 Hour Remastered (W1): pass markers
+#include "W3DDevice/GameClient/W3DRemasterRain.h"	// 0 Hour Remastered (weather: rain, drawing only)
 #include "WW3D2/camera.h"
 #include "WWMath/colmath.h"	// 0 Hour Remastered (W5/F5 chunk 4): CollisionMath::Overlap_Test
 #include "WW3D2/dx8renderer.h"
@@ -1258,6 +1259,9 @@ void RTS3DScene::Flush(RenderInfoClass & rinfo)
 		//USE_PERF_TIMER(translucentRender)
 		W3DRemasterPassScope particlesPass(W3DREMASTER_PASS_PARTICLES);	// 0 Hour Remastered (W1)
 
+		// 0 Hour Remastered (weather: RemasterRain): overcast grade, rain streaks and splashes (nothing unless the map has rain)
+		if (m_customPassMode == SCENE_PASS_DEFAULT && Get_Extra_Pass_Polygon_Mode() == EXTRA_PASS_DISABLE)
+			W3DRemasterRain_BeforeParticles(rinfo);
 		//don't draw transparent in this mode because they interfere with destination alpha
 		if (m_customPassMode == SCENE_PASS_DEFAULT && Get_Extra_Pass_Polygon_Mode() == EXTRA_PASS_DISABLE)
 			DoParticles(rinfo);	//queue up particles for rendering.
@@ -1540,6 +1544,9 @@ void RTS3DScene::Customized_Render( RenderInfoClass &rinfo )
 		else
 		robj->Render(rinfo);
 	}
+	// 0 Hour Remastered (weather: RemasterRain): wet ground over the terrain just drawn (nothing unless the map has rain)
+	if (terrainObject && m_customPassMode == SCENE_PASS_DEFAULT && Get_Extra_Pass_Polygon_Mode() == EXTRA_PASS_DISABLE)
+		W3DRemasterRain_AfterTerrain(rinfo);
 
 	if (m_drawTerrainOnly) {
 		return;
