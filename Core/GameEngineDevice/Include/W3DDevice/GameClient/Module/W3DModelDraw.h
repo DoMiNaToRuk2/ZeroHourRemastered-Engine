@@ -513,6 +513,7 @@ private:
 	// (not m_subObjectVec), attached after validateStuff, dropped with the render object.
 	std::vector<RenderObjClass*>	m_remasterAddOns;									///< one per entry in m_remasterAddOnEntries; nullptr = not attached
 	std::vector<Int>							m_remasterAddOnEntries;						///< indexes into the add-on table for the current model
+	std::vector<char>							m_remasterAddOnUpgradeOk;					///< per entry: upgrade (and shown= part) present at the last re-check
 	const ModelConditionInfo*			m_remasterAddOnState;							///< the state m_remasterAddOnEntries was built for
 	UnsignedInt										m_remasterAddOnNextCheck;					///< logic frame of the next upgrade re-check
 	void remasterAddOnsUpdate();
