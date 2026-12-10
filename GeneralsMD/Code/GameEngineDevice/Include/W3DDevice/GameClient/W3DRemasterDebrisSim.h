@@ -353,6 +353,41 @@ inline bool W3DRemasterDebrisStep(W3DRemasterDebrisChunk& c, float dt, float gro
 	return true;
 }
 
+/// A bridge deck breaking: one chunk starting at 'at' (on the deck), dropping off it - a small kick up, sideways off the
+/// deck (side = unit vector across the bridge) and a little along it, tumbling. Most of them fall into the river below.
+inline void W3DRemasterDebrisLaunchDeck(W3DRemasterDebrisChunk& c, W3DRemasterDebrisRng& rng, const float at[3],
+	float sideX, float sideY, float radius, float restHeight = -1.0f)
+{
+	c = W3DRemasterDebrisChunk();
+	c.alive = true;
+	c.pos[0] = at[0];
+	c.pos[1] = at[1];
+	c.pos[2] = at[2] + rng.range(0.0f, 4.0f);
+	const float side = rng.range(5.0f, 28.0f) * (rng.unit() < 0.5f ? -1.0f : 1.0f);
+	const float along = rng.range(-8.0f, 8.0f);
+	c.vel[0] = sideX * side - sideY * along;
+	c.vel[1] = sideY * side + sideX * along;
+	c.vel[2] = rng.range(5.0f, 40.0f);
+	float ax = rng.range(-1, 1), ay = rng.range(-1, 1), az = rng.range(-1, 1);
+	float al = std::sqrt(ax * ax + ay * ay + az * az);
+	if (al < 0.01f) { ax = 0; ay = 0; az = 1; al = 1; }
+	c.axis[0] = ax / al; c.axis[1] = ay / al; c.axis[2] = az / al;
+	c.angle = rng.range(0.0f, 6.2831853f);
+	c.spin = rng.range(1.5f, 7.0f) * (rng.unit() < 0.5f ? -1.0f : 1.0f);
+	c.radius = radius;
+	c.restHeight = restHeight > 0.0f ? restHeight : radius * 0.45f;
+	c.yaw = rng.range(0.0f, 6.2831853f);
+}
+
+/// How many chunks for a bridge deck of this length (one per ~10 units, 8 .. 30).
+inline int W3DRemasterDebrisDeckCount(float length)
+{
+	int n = (int)(length / 10.0f);
+	if (n < 8) n = 8;
+	if (n > 30) n = 30;
+	return n;
+}
+
 /// Water: true when a flying chunk's middle went from above the water surface to at / below it this step.
 inline bool W3DRemasterDebrisEntersWater(const W3DRemasterDebrisChunk& c, float prevZ, float waterZ)
 {
