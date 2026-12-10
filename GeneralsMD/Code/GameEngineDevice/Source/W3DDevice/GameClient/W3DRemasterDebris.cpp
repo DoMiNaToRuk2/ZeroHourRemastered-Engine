@@ -53,6 +53,7 @@ struct DebrisSlot
 	float trailLeft = 0.0f;
 	bool dust = false;	///< puff dust (TreeBounceDust) where it first hits the ground
 	Color dustTint = 0;	///< 0 = untinted, else the building's colour for that dust
+	bool heavy = false;	///< a big hero piece: a wider dust burst (3 puffs along it) when it slams down
 };
 
 void debrisLog(const char* fmt, const char* a = "", int n1 = 0, int n2 = 0, int n3 = 0)
@@ -194,6 +195,7 @@ void W3DRemasterDebrisManager::freeSlot(DebrisSlot& s)
 	s.c.alive = false;
 	s.trailLeft = 0.0f;
 	s.dust = false;
+	s.heavy = false;
 }
 
 DebrisSlot& W3DRemasterDebrisManager::takeSlot()
@@ -369,6 +371,7 @@ void W3DRemasterDebrisManager::onBuildingDestroyed(Drawable* draw)
 		s.robj = robj;
 		s.dust = i < 6 + (int)heroes.size() && art.size != 'S';
 		s.dustTint = dustTint;
+		s.heavy = heavy;
 
 		robj->Set_Transform(chunkPose(s.c));
 		W3DDisplay::m_3DScene->Add_Render_Object(robj);
@@ -433,13 +436,18 @@ void W3DRemasterDebrisManager::update()
 			}
 			if (m_dustTmpl != nullptr)
 			{
-				ParticleSystem* sys = TheParticleSystemManager->createParticleSystem(m_dustTmpl);
-				if (sys != nullptr)
+				const int puffs = s.heavy ? 3 : 1;
+				const float spread = s.c.radius * 1.2f;	// along the piece's resting direction
+				for (int k = 0; k < puffs; ++k)
 				{
+					ParticleSystem* sys = TheParticleSystemManager->createParticleSystem(m_dustTmpl);
+					if (sys == nullptr)
+						break;
 					if (s.dustTint != 0)
 						sys->tintAllColors(s.dustTint);	// this one client dust system only
+					const float off = (float)(k - (puffs - 1) / 2) * spread;
 					Coord3D pos;
-					pos.set(s.c.pos[0], s.c.pos[1], ground);
+					pos.set(s.c.pos[0] + cosf(s.c.yaw) * off, s.c.pos[1] + sinf(s.c.yaw) * off, ground);
 					sys->setPosition(&pos);
 				}
 			}
