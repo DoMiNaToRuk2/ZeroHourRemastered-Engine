@@ -744,8 +744,14 @@ void RTS3DScene::remasterBeginShadowFrame(RenderInfoClass &rinfo)
 		W3DRemasterShadowLight lights[16];
 		Int count = 0;
 		Int statTotal = 0, statEnabled = 0, statPoint = 0, statRanged = 0;	// fx track: release-log diagnostics only
+		// fx track: every lit point light, not culled (held while the game is paused, then culled against the camera of the moment:
+		// the camera may move during a pause, and the held lights must be the ones in the new view, not the old one)
+		static W3DRemasterShadowLight s_fxHeld[32];
+		static Int s_fxHeldCount = 0;
+		W3DRemasterShadowLight fxAll[32];
+		Int fxAllCount = 0;
 		RefRenderObjListIterator it(&m_dynamicLightList);
-		for (it.First(); !it.Is_Done() && count < 16; it.Next())
+		for (it.First(); !it.Is_Done() && (count < 16 || (fxWanted && fxAllCount < 32)); it.Next())
 		{
 			W3DDynamicLight* light = (W3DDynamicLight*)it.Peek_Obj();
 			++statTotal;
@@ -761,12 +767,13 @@ void RTS3DScene::remasterBeginShadowFrame(RenderInfoClass &rinfo)
 				continue;	// as the terrain's dynamic lighting skips them
 			++statRanged;
 			const Vector3 pos = light->Get_Position();
-			if (rinfo.Camera.Cull_Sphere(SphereClass(pos, (Real)outer)))
+			const bool culled = rinfo.Camera.Cull_Sphere(SphereClass(pos, (Real)outer)) != 0;
+			if (culled && !(fxWanted && fxAllCount < 32))
 				continue;
 			Vector3 lightDiffuse, lightAmbient;
 			light->Get_Diffuse(&lightDiffuse);
 			light->Get_Ambient(&lightAmbient);
-			W3DRemasterShadowLight& l = lights[count++];
+			W3DRemasterShadowLight l;
 			l.position[0] = pos.X;
 			l.position[1] = pos.Y;
 			l.position[2] = pos.Z;
@@ -778,6 +785,10 @@ void RTS3DScene::remasterBeginShadowFrame(RenderInfoClass &rinfo)
 			l.ambient[0] = lightAmbient.X;
 			l.ambient[1] = lightAmbient.Y;
 			l.ambient[2] = lightAmbient.Z;
+			if (fxWanted && fxAllCount < 32)
+				fxAll[fxAllCount++] = l;
+			if (!culled && count < 16)
+				lights[count++] = l;
 		}
 		if (wanted || aoArmed)
 			W3DRemaster_ShadowLights(lights, count);
@@ -786,7 +797,28 @@ void RTS3DScene::remasterBeginShadowFrame(RenderInfoClass &rinfo)
 			W3DRemaster_FxLightStats(statTotal, statEnabled, statPoint, statRanged, count);
 			const float sunColor[3] = { diffuse.X, diffuse.Y, diffuse.Z };
 			const float ambientColor[3] = { ambient.X, ambient.Y, ambient.Z };
-			W3DRemaster_FxSceneLights(true, sunTowards, sunColor, ambientColor, lights, count);
+			// fx track: while paused, the game's lights keep fading per drawn frame (or, with steady pulses, stay): use the lights of the
+			// last unpaused frame (read-only copies), culled against this frame's camera
+			const bool paused = TheGameLogic != nullptr && TheGameLogic->isInGame() && TheGameLogic->isGamePaused();
+			if (!paused)
+			{
+				s_fxHeldCount = fxAllCount;
+				for (Int i = 0; i < fxAllCount; ++i)
+					s_fxHeld[i] = fxAll[i];
+				W3DRemaster_FxSceneLights(true, sunTowards, sunColor, ambientColor, lights, count);
+			}
+			else
+			{
+				W3DRemasterShadowLight held[16];
+				Int heldCount = 0;
+				for (Int i = 0; i < s_fxHeldCount && heldCount < 16; ++i)
+				{
+					const W3DRemasterShadowLight& h = s_fxHeld[i];
+					if (!rinfo.Camera.Cull_Sphere(SphereClass(Vector3(h.position[0], h.position[1], h.position[2]), (Real)h.outerRange)))
+						held[heldCount++] = h;
+				}
+				W3DRemaster_FxSceneLights(true, sunTowards, sunColor, ambientColor, held, heldCount);
+			}
 		}
 	}
 	else

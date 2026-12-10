@@ -3306,23 +3306,8 @@ void W3DRemaster_FxSceneLights(bool sceneAllows, const float sunTowards[3], cons
 	s_fxFrameValid = false;
 	if (!s_fxOn || !sceneAllows || count < 0 || (count > 0 && lights == nullptr))
 		return;
-	// fx track: while the game is paused the explosions and fires freeze, but the game's dynamic lights keep fading per drawn
-	// frame (W3DDynamicLight::On_Frame_Update), so their light would vanish from a frozen fireball. Hold the lights of the last
-	// unpaused frame instead (read only copies; the game's own lights are not touched).
-	static W3DRemasterShadowLight s_heldLights[REMASTER_FX_MAX_LIGHTS];
-	static int s_heldCount = 0;
-	const bool paused = TheGameLogic != nullptr && TheGameLogic->isInGame() && TheGameLogic->isGamePaused();
-	if (paused)
-	{
-		lights = s_heldLights;
-		count = s_heldCount;
-	}
-	else
-	{
-		s_heldCount = 0;
-		for (int i = 0; i < count && s_heldCount < REMASTER_FX_MAX_LIGHTS; ++i)
-			s_heldLights[s_heldCount++] = lights[i];
-	}
+	// fx track: while the game is paused the caller (RTS3DScene) hands the lights of the last unpaused frame, culled against the
+	// camera of the moment (the game's own lights keep fading per drawn frame while the fireballs are frozen)
 	RemasterFxFrame& f = s_fxFrame;
 	f = RemasterFxFrame();
 	f.size = sizeof(f);
