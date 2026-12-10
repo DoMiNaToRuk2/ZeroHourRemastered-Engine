@@ -535,6 +535,15 @@ inline int W3DRemasterDebrisCollideBoxes(W3DRemasterDebrisChunk& c, float prevX,
 	return 0;
 }
 
+/// Dust ring round the base of a building that breaks up: one puff per ~30 units of its footprint edge, 6..14.
+inline int W3DRemasterDebrisRingCount(float majorRadius, float minorRadius)
+{
+	const float mn = minorRadius > 0.0f ? minorRadius : majorRadius;
+	const float perimeter = 6.2831853f * std::sqrt((majorRadius * majorRadius + mn * mn) * 0.5f);
+	const int n = (int)(perimeter / 30.0f + 0.5f);
+	return n < 6 ? 6 : (n > 14 ? 14 : n);
+}
+
 /// How many pieces break off a badly damaged building: about a quarter of its break-up count, 3..6.
 inline int W3DRemasterDebrisSpallCount(int breakUpCount)
 {

@@ -114,6 +114,10 @@ private:
 	uint32_t m_neighbourSerial = 0;
 	int m_bounced = 0, m_hidden = 0, m_crushed = 0;	///< for the log
 	bool m_loggedNeighbours = false;
+	struct PendingPuff { float x, y, delay; Color tint; };
+	std::vector<PendingPuff> m_puffs;	///< the dust ring rolling out round the base of a building that breaks up
+	const ParticleSystemTemplate* dustTemplate();
+	void puff(float x, float y, float z, Color tint);
 	std::vector<DebrisSlot> m_slots;
 	std::map<std::string, std::vector<DebrisArt> > m_art;	///< upper-case set -> chunk models
 	std::map<std::string, W3DRemasterDebrisModelRow> m_rows;	///< lower-case model name -> row
@@ -248,6 +252,32 @@ void W3DRemasterDebrisManager::freeSlot(DebrisSlot& s)
 	s.heavy = false;
 	s.nset = -1;
 	s.crushCheck = 0.0f;
+}
+
+const ParticleSystemTemplate* W3DRemasterDebrisManager::dustTemplate()
+{
+	if (m_dustTmpl == nullptr && !m_dustLooked && TheParticleSystemManager != nullptr)
+	{
+		m_dustLooked = true;
+		m_dustTmpl = TheParticleSystemManager->findTemplate("TreeBounceDust");
+	}
+	return m_dustTmpl;
+}
+
+/// One small client dust burst (TreeBounceDust, ends by itself after 25 frames), tinted for this system only.
+void W3DRemasterDebrisManager::puff(float x, float y, float z, Color tint)
+{
+	const ParticleSystemTemplate* tmpl = dustTemplate();
+	if (tmpl == nullptr)
+		return;
+	ParticleSystem* sys = TheParticleSystemManager->createParticleSystem(tmpl);
+	if (sys == nullptr)
+		return;
+	if (tint != 0)
+		sys->tintAllColors(tint);
+	Coord3D pos;
+	pos.set(x, y, z);
+	sys->setPosition(&pos);
 }
 
 void W3DRemasterDebrisManager::gatherVehicles(DebrisNeighbours& n)
@@ -610,6 +640,23 @@ int W3DRemasterDebrisManager::burst(Drawable* draw, int mode)
 			}
 		}
 	}
+	if (mode == 0 && placed > 0)
+	{
+		// a ring of the building's dust rolling out round its base just after the blast (6-14 puffs on the footprint edge)
+		const int ring = W3DRemasterDebrisRingCount(major, minor);
+		for (int k = 0; k < ring && m_puffs.size() < 96; ++k)
+		{
+			const float a = (k + rng.range(-0.3f, 0.3f)) * 6.2831853f / (float)ring;
+			const float e = rng.range(1.0f, 1.15f);
+			const float lx = cosf(a) * major * e, ly = sinf(a) * minor * e;
+			PendingPuff pp;
+			pp.x = centre[0] + lx * cs - ly * sn;
+			pp.y = centre[1] + lx * sn + ly * cs;
+			pp.delay = rng.range(0.15f, 0.6f);
+			pp.tint = dustTint;
+			m_puffs.push_back(pp);
+		}
+	}
 	++m_buildings;
 	if (mode == 2)
 	{
@@ -685,6 +732,22 @@ void W3DRemasterDebrisManager::update()
 		}
 	}
 	const int bouncedBefore = m_bounced, hiddenBefore = m_hidden, crushedBefore = m_crushed;
+
+	// the dust ring puffs whose moment has come (none on water)
+	for (size_t k = 0; k < m_puffs.size(); )
+	{
+		m_puffs[k].delay -= dt;
+		if (m_puffs[k].delay > 0.0f)
+		{
+			++k;
+			continue;
+		}
+		Real waterZ = 0.0f, terrainZ = 0.0f;
+		if (!TheTerrainLogic->isUnderwater(m_puffs[k].x, m_puffs[k].y, &waterZ, &terrainZ))
+			puff(m_puffs[k].x, m_puffs[k].y, TheTerrainLogic->getGroundHeight(m_puffs[k].x, m_puffs[k].y), m_puffs[k].tint);
+		m_puffs[k] = m_puffs.back();
+		m_puffs.pop_back();
+	}
 
 	for (size_t i = 0; i < m_slots.size(); ++i)
 	{
@@ -879,6 +942,7 @@ void W3DRemasterDebrisManager::reset()
 {
 	for (size_t i = 0; i < m_slots.size(); ++i)
 		freeSlot(m_slots[i]);
+	m_puffs.clear();
 	for (int k = 0; k < 32; ++k)
 	{
 		m_neighbours[k].used = false;
