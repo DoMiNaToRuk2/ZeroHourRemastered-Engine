@@ -147,7 +147,10 @@ private:
 	bool m_loggedSpall = false;
 	bool m_loggedLight = false;
 	bool m_loggedBridge = false;
-	int bridgeBurst(Drawable* draw, const Object* obj);	///< a bridge deck breaking: concrete slabs / girders drop off it (most into the river)
+	int bridgeBurst(Drawable* draw, const Object* obj, bool late);	///< a bridge deck breaking: concrete slabs / girders drop off it (most into the river); late: a trickle wave a moment after
+	bool m_loggedBridgeLate = false;
+	bool m_loggedSlope = false;
+	bool m_loggedSlide = false;
 public:
 	bool m_logAll = false;	///< -remasterBuildingDebris log
 };
@@ -231,6 +234,13 @@ static Matrix3D chunkPose(const W3DRemasterDebrisChunk& c)
 	{
 		Matrix3D r;
 		Matrix3D::Multiply(m, Matrix3D(Vector3(c.axis[0], c.axis[1], c.axis[2]), tumble), &r);
+		m = r;
+	}
+	const float slope = c.slopeTilt * c.flatten;	// lying on a hillside: tipped with the ground
+	if (slope != 0.0f)
+	{
+		Matrix3D r;
+		Matrix3D::Multiply(Matrix3D(Vector3(cosf(c.slopeDir), sinf(c.slopeDir), 0.0f), slope), m, &r);
 		m = r;
 	}
 	m.Set_Translation(Vector3(c.pos[0], c.pos[1], c.pos[2]));
@@ -462,7 +472,7 @@ int W3DRemasterDebrisManager::burst(Drawable* draw, int mode)
 	if (obj == nullptr || tmpl == nullptr)
 		return -1;
 	if (draw->isKindOf(KINDOF_BRIDGE) && !draw->isKindOf(KINDOF_BRIDGE_TOWER))
-		return mode == 0 ? bridgeBurst(draw, obj) : -2;	// only a bridge that breaks (no bits off a damaged one)
+		return mode == 0 || mode == 3 ? bridgeBurst(draw, obj, mode == 3) : -2;	// only a bridge that breaks (no bits off a damaged one); 3 = trickle wave
 	if (!draw->isKindOf(KINDOF_STRUCTURE) || draw->isKindOf(KINDOF_BRIDGE) || draw->isKindOf(KINDOF_BRIDGE_TOWER)
 		|| draw->isKindOf(KINDOF_WALK_ON_TOP_OF_WALL))
 		return -2;
@@ -651,8 +661,8 @@ int W3DRemasterDebrisManager::burst(Drawable* draw, int mode)
 		const float vx = s.c.vel[0], vy = s.c.vel[1];
 		s.c.vel[0] = vx * cs - vy * sn;
 		s.c.vel[1] = vx * sn + vy * cs;
-		if (spall && mode != 3 && placed == 1)
-			puff(s.c.pos[0], s.c.pos[1], s.c.pos[2], dustTint);	// a puff of the building's dust where the first bit breaks off the wall
+		if (spall && placed == 1)
+			puff(s.c.pos[0], s.c.pos[1], s.c.pos[2], dustTint);	// a puff of the building's dust where the first bit breaks off the wall (late fall: dust spilling out with it)
 		s.c.lieLimit = rng.range(m_tuning.lieMin, m_tuning.lieMax);
 		s.c.restTilt = heavy ? rng.range(-0.05f, 0.05f) : rng.range(-0.14f, 0.14f);	// up to ~3 / 8 degrees off flat
 		s.c.restTiltDir = rng.range(0.0f, 6.2831853f);
@@ -699,6 +709,18 @@ int W3DRemasterDebrisManager::burst(Drawable* draw, int mode)
 			pp.x = centre[0] + lx * cs - ly * sn;
 			pp.y = centre[1] + lx * sn + ly * cs;
 			pp.delay = rng.range(0.15f, 0.6f);
+			pp.tint = dustTint;
+			m_puffs.push_back(pp);
+		}
+		// a bigger building: the dust hangs over its rubble a while (2-4 late puffs inside the footprint, 1.2-3.5 s)
+		const int haze = W3DRemasterDebrisHazeCount(fullCount);
+		for (int k = 0; k < haze && m_puffs.size() < 96; ++k)
+		{
+			const float lx = rng.range(-0.6f, 0.6f) * major, ly = rng.range(-0.6f, 0.6f) * minor;
+			PendingPuff pp;
+			pp.x = centre[0] + lx * cs - ly * sn;
+			pp.y = centre[1] + lx * sn + ly * cs;
+			pp.delay = rng.range(1.2f, 3.5f);
 			pp.tint = dustTint;
 			m_puffs.push_back(pp);
 		}
@@ -749,7 +771,7 @@ int W3DRemasterDebrisManager::burst(Drawable* draw, int mode)
 	return placed;
 }
 
-int W3DRemasterDebrisManager::bridgeBurst(Drawable* draw, const Object* obj)
+int W3DRemasterDebrisManager::bridgeBurst(Drawable* draw, const Object* obj, bool late)
 {
 	if (draw->getFullyObscuredByShroud())
 		return -3;	// the player can't see it break
@@ -800,8 +822,9 @@ int W3DRemasterDebrisManager::bridgeBurst(Drawable* draw, const Object* obj)
 	const float ux = dx / len, uy = dy / len;
 	const float sideX = -uy, sideY = ux;
 	const float width = bi->bridgeWidth > 1.0f ? bi->bridgeWidth : 30.0f;
-	const int count = W3DRemasterDebrisDeckCount(len);
-	W3DRemasterDebrisRng rng((uint32_t)obj->getID() * 7919u + (uint32_t)TheGameLogic->getFrame() + 0x51ED270Bu);
+	const int deckCount = W3DRemasterDebrisDeckCount(len);
+	const int count = late ? W3DRemasterDebrisDeckLateCount(deckCount) : deckCount;
+	W3DRemasterDebrisRng rng((uint32_t)obj->getID() * 7919u + (uint32_t)TheGameLogic->getFrame() + (late ? 0x2545F491u : 0x51ED270Bu));
 	const ParticleSystemTemplate* trailTmpl = TheParticleSystemManager != nullptr ? TheParticleSystemManager->findTemplate("TsingMaTrailSmoke") : nullptr;
 	const Color dustTint = GameMakeColor(150, 146, 140, 255);	// concrete grey
 	int placed = 0;
@@ -824,6 +847,8 @@ int W3DRemasterDebrisManager::bridgeBurst(Drawable* draw, const Object* obj)
 		++placed;
 		DebrisSlot& s = takeSlot();
 		const float at[3] = { pt.x, pt.y, deck };
+		if (late && placed == 1)
+			puff(pt.x, pt.y, deck, dustTint);	// a trickle wave: a puff of concrete dust where it crumbles off the deck
 		W3DRemasterDebrisLaunchDeck(s.c, rng, at, sideX, sideY, art.radius * scale * 0.35f,
 			art.halfHeight > 0.0f ? art.halfHeight * scale : -1.0f);
 		s.c.lieLimit = rng.range(m_tuning.lieMin, m_tuning.lieMax);
@@ -833,12 +858,12 @@ int W3DRemasterDebrisManager::bridgeBurst(Drawable* draw, const Object* obj)
 		s.robj = robj;
 		s.nset = -1;
 		s.crushCheck = 0.0f;
-		s.dust = i < 8 && art.size != 'S';
+		s.dust = (late ? i < 2 : i < 8) && art.size != 'S';
 		s.dustTint = dustTint;
 		s.heavy = false;
 		robj->Set_Transform(chunkPose(s.c));
 		W3DDisplay::m_3DScene->Add_Render_Object(robj);
-		if (i < 3 && trailTmpl != nullptr)
+		if (!late && i < 3 && trailTmpl != nullptr)
 		{
 			ParticleSystem* sys = TheParticleSystemManager->createParticleSystem(trailTmpl);
 			if (sys != nullptr)
@@ -849,6 +874,27 @@ int W3DRemasterDebrisManager::bridgeBurst(Drawable* draw, const Object* obj)
 				s.trail = sys->getSystemID();
 				s.trailLeft = 2.0f;
 			}
+		}
+	}
+	if (late)
+	{
+		if (!m_loggedBridgeLate && placed > 0)
+		{
+			m_loggedBridgeLate = true;
+			debrisLog("RemasterBuildingDebris: first bridge trickle: %s, %d chunks", draw->getTemplate() ? draw->getTemplate()->getName().str() : "?", placed);
+		}
+		return placed;
+	}
+	if (placed > 0)
+	{
+		// the deck keeps crumbling: 2-3 smaller waves of slabs trickle off it 0.5-2.8 s after the main drop (see update)
+		const int waves = W3DRemasterDebrisDeckLateWaves(deckCount);
+		for (int k = 0; k < waves && m_falls.size() < 16; ++k)
+		{
+			PendingFall pf;
+			pf.id = draw->getID();
+			pf.delay = k == 0 ? rng.range(0.5f, 0.9f) : (k == 1 ? rng.range(1.2f, 1.8f) : rng.range(2.0f, 2.8f));
+			m_falls.push_back(pf);
 		}
 	}
 	++m_buildings;
@@ -1016,6 +1062,24 @@ void W3DRemasterDebrisManager::update()
 						++m_crushed;
 					}
 				}
+			}
+		}
+		if (!restingBefore && s.c.resting && !s.wet)
+		{
+			// came to rest: lie along the ground's slope (read-only terrain normal), not level on a hillside
+			Coord3D n;
+			n.set(0.0f, 0.0f, 1.0f);
+			TheTerrainLogic->getGroundHeight(s.c.pos[0], s.c.pos[1], &n);
+			W3DRemasterDebrisSlope(n.x, n.y, n.z, s.c.slopeTilt, s.c.slopeDir);
+			if (W3DRemasterDebrisStartSlide(s.c, n.x, n.y, n.z) && !m_loggedSlide)
+			{
+				m_loggedSlide = true;
+				debrisLog("RemasterBuildingDebris: first piece slides down a slope%s");
+			}
+			if (s.c.slopeTilt > 0.0f && !m_loggedSlope)
+			{
+				m_loggedSlope = true;
+				debrisLog("RemasterBuildingDebris: first piece lies on a slope%s (%d degrees)", "", (int)(s.c.slopeTilt * 57.29578f + 0.5f));
 			}
 		}
 		if ((bouncesBefore == 0 && s.c.bounces > 0) || (!restingBefore && s.c.resting))

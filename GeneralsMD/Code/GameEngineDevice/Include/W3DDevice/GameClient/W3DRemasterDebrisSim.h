@@ -281,6 +281,10 @@ struct W3DRemasterDebrisChunk
 	float sink = 0.0f;						///< how far it has sunk
 	float restTilt = 0.0f;				///< lying still it is tipped this much (radians) about a level axis at restTiltDir (not quite flat on the ground)
 	float restTiltDir = 0.0f;
+	float slopeTilt = 0.0f;				///< lying on a hillside: tipped to the ground's slope (radians, about a level axis at slopeDir; eased in with flatten)
+	float slopeDir = 0.0f;
+	float slideVel[2] = { 0.0f, 0.0f };	///< landed on a steep slope: it slides a little way downhill before it stops
+	float slideLeft = 0.0f;
 	float sinkRate = 1.0f;				///< sink speed x this (3 = pressed in by a vehicle / hidden in a neighbouring building)
 	uint32_t serial = 0;					///< spawn order (to reuse the oldest)
 	int bounces = 0;						///< ground hits so far (the first one may puff dust)
@@ -333,6 +337,16 @@ inline bool W3DRemasterDebrisStep(W3DRemasterDebrisChunk& c, float dt, float gro
 			c.vel[0] = c.vel[1] = c.vel[2] = 0.0f;
 		}
 		return true;
+	}
+	if (c.slideLeft > 0.0f)
+	{
+		// sliding down a steep slope after landing (slowing down; the ground height follows the caller's sample)
+		c.pos[0] += c.slideVel[0] * dt;
+		c.pos[1] += c.slideVel[1] * dt;
+		const float k = 1.0f - 2.5f * dt;
+		c.slideVel[0] *= k > 0.0f ? k : 0.0f;
+		c.slideVel[1] *= k > 0.0f ? k : 0.0f;
+		c.slideLeft -= dt;
 	}
 	c.flatten += dt / 0.5f;	// ease into the flat resting pose
 	if (c.flatten > 1.0f) c.flatten = 1.0f;
@@ -639,6 +653,56 @@ inline int W3DRemasterDebrisLateFallCount(int breakUpCount)
 inline int W3DRemasterDebrisLateFallWaves(int breakUpCount)
 {
 	return breakUpCount < 8 ? 0 : (breakUpCount >= 20 ? 2 : 1);
+}
+
+/// Bridges: after the deck's main drop more slabs keep trickling off it - deckCount/4 pieces per wave (2-6).
+inline int W3DRemasterDebrisDeckLateCount(int deckCount)
+{
+	int n = deckCount / 4;
+	return n < 2 ? 2 : (n > 6 ? 6 : n);
+}
+
+/// Bridge trickle waves: two, three on a long bridge (main drop of 20+ pieces).
+inline int W3DRemasterDebrisDeckLateWaves(int deckCount)
+{
+	return deckCount >= 20 ? 3 : 2;
+}
+
+/// Dust haze over the rubble of a bigger building: none below 14 pieces, 2, 3 from 22, 4 from 30.
+inline int W3DRemasterDebrisHazeCount(int breakUpCount)
+{
+	return breakUpCount < 14 ? 0 : (breakUpCount >= 30 ? 4 : (breakUpCount >= 22 ? 3 : 2));
+}
+
+/// A piece coming to rest on a slope: the tilt (radians, max 0.6) and level axis direction that turn its 'up' (0,0,1)
+/// onto the ground normal (nx,ny,nz) for a rotation about (cos dir, sin dir, 0) - up' = (sin t sin d, -sin t cos d, cos t).
+inline void W3DRemasterDebrisSlope(float nx, float ny, float nz, float& tilt, float& dir)
+{
+	const float len = std::sqrt(nx * nx + ny * ny + nz * nz);
+	tilt = 0.0f;
+	dir = 0.0f;
+	if (!(len > 1e-6f) || nz <= 0.0f)
+		return;
+	const float c = nz / len;
+	tilt = std::acos(c > 1.0f ? 1.0f : c);
+	if (tilt < 0.02f) { tilt = 0.0f; return; }	// flat enough
+	if (tilt > 0.6f) tilt = 0.6f;
+	dir = std::atan2(nx, -ny);
+}
+
+/// A piece that just came to rest on ground with normal (nx,ny,nz): steeper than ~20 degrees it slides downhill (the
+/// normal leans downhill) for 0.8 s at up to 14 units/s, slowing; gentler ground: no slide. Returns true if it slides.
+inline bool W3DRemasterDebrisStartSlide(W3DRemasterDebrisChunk& c, float nx, float ny, float nz)
+{
+	const float h = std::sqrt(nx * nx + ny * ny);
+	const float len = std::sqrt(nx * nx + ny * ny + nz * nz);
+	if (!(len > 1e-6f) || nz <= 0.0f || h / len < 0.34f)
+		return false;
+	const float speed = 14.0f * (h / len);
+	c.slideVel[0] = nx / h * speed;
+	c.slideVel[1] = ny / h * speed;
+	c.slideLeft = 0.8f;
+	return true;
 }
 
 /// First hits (pristine -> damaged): one bit falls off, two from bigger buildings (break-up count >= 14).
