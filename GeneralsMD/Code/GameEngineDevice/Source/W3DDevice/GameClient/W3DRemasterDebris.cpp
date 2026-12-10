@@ -340,7 +340,7 @@ void W3DRemasterDebrisManager::embers(float x, float y, float z, float radius, f
 	if (sys == nullptr)
 		return;
 	// the firestorm's embers are 5-30 units across and one every 5-200 frames: here small sparks, many more of them
-	sys->setSizeMultiplier(0.3f);
+	sys->setSizeMultiplier(0.22f);	// in-game board 2026-12-10: at 0.3 the ember clusters read as orange smudges at RTS zoom
 	// the firestorm's embers are a dim brown glow (74,37,0) over a fire: here they must read on their own - bright orange
 	// sparks cooling to red then out, living a little longer so they climb higher (this client system's own colours only)
 	sys->m_colorKey[0].color.red = 1.0f;  sys->m_colorKey[0].color.green = 0.62f; sys->m_colorKey[0].color.blue = 0.22f; sys->m_colorKey[0].frame = 0;
