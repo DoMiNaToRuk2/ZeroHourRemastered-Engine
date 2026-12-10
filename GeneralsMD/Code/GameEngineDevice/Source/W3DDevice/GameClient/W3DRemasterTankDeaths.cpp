@@ -22,6 +22,7 @@
 #include "W3DDevice/GameClient/W3DScene.h"
 #include "WW3D2/rendobj.h"
 #include "WW3D2/htree.h"
+#include "WW3D2/hlod.h"
 #include "WW3D2/assetmgr.h"
 #include "WWMath/aabox.h"
 #include "GameNetwork/GeneralsOnline/NGMP_include.h"	// NetworkLog (release log)
@@ -415,13 +416,16 @@ void W3DRemasterTankDeaths_DrawableGone(const Drawable* drawable, RenderObjClass
 		Matrix3D inv;
 		turretWorld.Get_Orthogonal_Inverse(inv);
 		std::vector<Piece> list;
-		const int n = robj->Get_Num_Sub_Objects();
+		// only the meshes of the LOD being drawn (an HLOD lists every LOD's meshes as sub-objects)
+		HLodClass* hlod = robj->Class_ID() == RenderObjClass::CLASSID_HLOD ? static_cast<HLodClass*>(robj) : nullptr;
+		const int lod = hlod ? hlod->Get_LOD_Level() : 0;
+		const int n = hlod ? hlod->Get_Lod_Model_Count(lod) : robj->Get_Num_Sub_Objects();
 		for (int i = 0; i < n && (int)list.size() < MAX_PIECES; ++i)
 		{
-			RenderObjClass* sub = robj->Get_Sub_Object(i);
+			RenderObjClass* sub = hlod ? hlod->Get_Lod_Model(lod, i) : robj->Get_Sub_Object(i);
 			if (sub == nullptr)
 				continue;
-			const int bone = robj->Get_Sub_Object_Bone_Index(sub);
+			const int bone = hlod ? hlod->Get_Lod_Model_Bone(lod, i) : robj->Get_Sub_Object_Bone_Index(sub);
 			if (sub->Class_ID() == RenderObjClass::CLASSID_MESH && !sub->Is_Hidden() && !skipPieceName(sub->Get_Name())
 				&& isDescendant(tree, bone, w.turretBone))
 			{
