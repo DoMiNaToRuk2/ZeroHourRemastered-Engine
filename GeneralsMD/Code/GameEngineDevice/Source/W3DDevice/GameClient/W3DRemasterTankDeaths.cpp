@@ -2,6 +2,7 @@
 #include "W3DDevice/GameClient/W3DRemasterTankDeaths.h"
 #include "W3DDevice/GameClient/W3DRemasterTankDeathsMath.h"
 #include "W3DDevice/GameClient/W3DRemasterTankDeathTable.h"
+#include "W3DDevice/GameClient/W3DRemasterTankDeathPoints.h"
 
 #include <windows.h>
 #include <string.h>
@@ -65,6 +66,9 @@ struct Thrown
 	float age, life;
 	ParticleSystemID smoke;
 	bool landedLogged;
+	bool turret;	// the thrown turret (not a fragment): burns where it lands
+	ParticleSystemID fire;	// small fire on the landed turret
+	float fireEnd;
 };
 
 struct Pending	// a timed secondary blast
@@ -92,6 +96,7 @@ bool s_logAll = false;	// -remasterTankDeaths log: testing aid, also logs every 
 
 const char* const s_fireNames[] = { "FireTankSmall", "SmolderingFire", "TankFire", nullptr };
 const char* const s_smokeNames[] = { "SmokeBurningBarricade01", "SmolderingSmoke", "SmallLightSmokeColumn", nullptr };
+const char* const s_landFireNames[] = { "SmolderingFire", "FireTankSmall", nullptr };
 const char* const s_trailNames[] = { "SmallLightSmokeColumn", "SmolderingSmoke", nullptr };
 const char* const s_blastNames[] = { "BuggyMissileExplosion", "MammothTankSubExplosionSmoke", "HumveeSubExplosionSmoke", nullptr };
 
@@ -153,6 +158,7 @@ void removeThrown(Thrown& t)
 	}
 	t.pieces.clear();
 	endSystem(t.smoke);
+	endSystem(t.fire);
 }
 
 void endDeath(Death& d)
@@ -280,6 +286,33 @@ RenderObjClass* charredTurret(RenderObjClass* robj, Matrix3D& frameWorld, int& m
 	return nullptr;
 }
 
+/// A point of the dying tank in the world (tankdeath-art table W3DRemasterTankDeathPoints.h, model space): which 0 = engine deck,
+/// 1 = left track side, 2 = right track side; only if the model is listed. Read-only use of the render object's transform.
+/// Sets x, y only; leaves 'out' alone otherwise.
+bool modelPoint(RenderObjClass* robj, int which, Coord3D& out)
+{
+	const char* model = robj ? robj->Get_Name() : nullptr;
+	if (model == nullptr)
+		return false;
+	for (int i = 0; i < s_remasterTankDeathPointCount; ++i)
+	{
+		const W3DRemasterTankDeathPointRow& row = s_remasterTankDeathPoints[i];
+		if (_stricmp(row.model, model) != 0)
+			continue;
+		const float* p = which == 1 ? row.trackL : (which == 2 ? row.trackR : row.engine);
+		const Vector3 local(p[0], p[1], p[2]);
+		Vector3 world;
+		Matrix3D::Transform_Vector(robj->Get_Transform(), local, &world);
+		const float dx = world.X - out.x, dy = world.Y - out.y;
+		if (dx * dx + dy * dy > 40.0f * 40.0f)
+			return false;	// sanity: never far from the tank
+		out.x = world.X;
+		out.y = world.Y;
+		return true;
+	}
+	return false;
+}
+
 void placeThrown(Thrown& t, float sink)
 {
 	Matrix3D frame = t.orient;
@@ -318,8 +351,17 @@ void stepThrown(Thrown& t, float dt)
 		t.orient.Re_Orthogonalize();
 		t.body.fly(dt, GRAVITY);
 		placeThrown(t, 0.0f);
-		if (t.body.vel[2] <= 0.0f || t.body.bounces > 0)
-			t.body.hitGround(penetration(t));
+		if ((t.body.vel[2] <= 0.0f || t.body.bounces > 0) && t.body.hitGround(penetration(t)) && t.turret
+			&& t.fire == INVALID_PARTICLE_SYSTEM_ID)
+		{
+			// the turret came to rest: a small fire burns on it for a few seconds (its smoke keeps rising)
+			Coord3D fp;
+			fp.x = t.body.pos[0];
+			fp.y = t.body.pos[1];
+			fp.z = t.body.pos[2] + 2.0f;
+			t.fire = startSystem(s_landFireNames, fp);
+			t.fireEnd = t.age + GameClientRandomValueReal(6.0f, 9.0f);
+		}
 	}
 	placeThrown(t, W3DRemasterTD_SinkDepth(t.age, t.life, SINK_TIME, 12.0f));
 	Coord3D sp;
@@ -329,9 +371,11 @@ void stepThrown(Thrown& t, float dt)
 	moveSystem(t.smoke, sp);
 	if (t.age > t.life - SINK_TIME)
 		endSystem(t.smoke);
+	if (t.fire != INVALID_PARTICLE_SYSTEM_ID && (t.age >= t.fireEnd || t.age > t.life - SINK_TIME))
+		endSystem(t.fire);
 }
 
-void throwPieces(Death& d, std::vector<Piece>& pieces, const Matrix3D& frameWorld, float life, float upSpeed)
+void throwPieces(Death& d, std::vector<Piece>& pieces, const Matrix3D& frameWorld, float life, float upSpeed, bool turret = false)
 {
 	if (pieces.empty())
 		return;
@@ -349,6 +393,9 @@ void throwPieces(Death& d, std::vector<Piece>& pieces, const Matrix3D& frameWorl
 	t.age = 0.0f;
 	t.life = life;
 	t.landedLogged = false;
+	t.turret = turret;
+	t.fire = INVALID_PARTICLE_SYSTEM_ID;
+	t.fireEnd = 0.0f;
 	Coord3D sp;
 	sp.x = p0.X;
 	sp.y = p0.Y;
@@ -362,7 +409,7 @@ void throwPieces(Death& d, std::vector<Piece>& pieces, const Matrix3D& frameWorl
 
 /// Optional art from the tankdeath-art track: small hull fragments named ZHR_TDFRAG01..ZHR_TDFRAG08 (art\w3d\zhr_tdfrag*.w3d in
 /// GameData\RemasterModels). Missing models are simply skipped.
-void throwFragments(Death& d)
+void throwFragments(Death& d, RenderObjClass* tank)
 {
 	WW3DAssetManager* am = WW3DAssetManager::Get_Instance();
 	if (am == nullptr)
@@ -396,7 +443,12 @@ void throwFragments(Death& d)
 		one[0].rel.Make_Identity();
 		Matrix3D frame(true);
 		frame.Rotate_Z(GameClientRandomValueReal(0.0f, 6.2831853f));
-		frame.Set_Translation(Vector3(d.pos.x + GameClientRandomValueReal(-6.0f, 6.0f), d.pos.y + GameClientRandomValueReal(-6.0f, 6.0f), d.pos.z + 6.0f));
+		Coord3D at = d.pos;
+		at.x += GameClientRandomValueReal(-6.0f, 6.0f);
+		at.y += GameClientRandomValueReal(-6.0f, 6.0f);
+		if (k < 2)
+			modelPoint(tank, 1 + k, at);	// the first two fly off the track sides (when the model is in the points table)
+		frame.Set_Translation(Vector3(at.x, at.y, d.pos.z + 6.0f));
 		throwPieces(d, one, frame, FRAG_LIFE, 70.0f);
 	}
 }
@@ -495,7 +547,7 @@ void W3DRemasterTankDeaths_DrawableGone(const Drawable* drawable, RenderObjClass
 		one[0].rel.Make_Identity();
 		pieces = 1;
 		charred = true;
-		throwPieces(d, one, charredFrame, TURRET_LIFE, mass >= 2 ? 80.0f : (mass == 0 ? 105.0f : 95.0f));
+		throwPieces(d, one, charredFrame, TURRET_LIFE, mass >= 2 ? 80.0f : (mass == 0 ? 105.0f : 95.0f), true);
 	}
 	else if (!eaDebris && drawnRecently && w.turretBone > 0)
 	{
@@ -528,12 +580,13 @@ void W3DRemasterTankDeaths_DrawableGone(const Drawable* drawable, RenderObjClass
 			sub->Release_Ref();
 		}
 		pieces = (int)list.size();
-		throwPieces(d, list, turretWorld, TURRET_LIFE, 95.0f);
+		throwPieces(d, list, turretWorld, TURRET_LIFE, 95.0f, true);
 	}
 
 	// (b) burning wreck
 	Coord3D firePos = d.pos;
-	firePos.z += 4.0f;
+	modelPoint(robj, 0, firePos);	// over the engine deck (rear of the hull) when the model is in the art table
+	firePos.z = groundHeight(firePos.x, firePos.y) + 4.0f;
 	d.fire = startSystem(s_fireNames, firePos);
 	d.fireEnd = GameClientRandomValueReal(7.0f, 10.0f);
 	d.smoke = startSystem(s_smokeNames, firePos);
@@ -554,14 +607,15 @@ void W3DRemasterTankDeaths_DrawableGone(const Drawable* drawable, RenderObjClass
 		d.blasts.push_back(p);
 	}
 
-	throwFragments(d);
+	throwFragments(d, robj);
 
 	if (s_logged < 20 || s_logAll)
 	{
 		++s_logged;
-		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterTankDeaths: f=%u id %u death at (%.0f,%.0f) turret %s (%d pieces), %d blasts, fire %s, smoke %s",
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterTankDeaths: f=%u id %u death at (%.0f,%.0f) turret %s (%d pieces), %d blasts, fire %s, smoke %s, %s",
 			nowFrame, (unsigned)w.id, d.pos.x, d.pos.y, eaDebris ? "kept or thrown by EA (ours skipped)" : (pieces ? (charred ? "popped (charred art)" : "popped") : "none"), pieces, blasts,
-			d.fire != INVALID_PARTICLE_SYSTEM_ID ? "yes" : "no", d.smoke != INVALID_PARTICLE_SYSTEM_ID ? "yes" : "no");
+			d.fire != INVALID_PARTICLE_SYSTEM_ID ? "yes" : "no", d.smoke != INVALID_PARTICLE_SYSTEM_ID ? "yes" : "no",
+			drawnRecently ? "drawn" : "not drawn");
 	}
 }
 

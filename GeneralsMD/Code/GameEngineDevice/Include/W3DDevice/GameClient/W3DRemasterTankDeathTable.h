@@ -1,6 +1,6 @@
 // 0 Hour Remastered (tank deaths): which charred turret (tankdeath-art pack 0HR_TankDeath.hdbig, ZHR_TDT*) replaces which
-// tank turret when it is thrown. Generated from the tankdeath-art track's testsdstage	ankdeath	ankdeath_table.h
-// (tools\w3d	ankdeath_art.py table): model, art model (drawn at the live transform of rootBone), rootBone, keyPart (the
+// tank turret when it is thrown. Generated from the tankdeath-art track's tests\x64stage\tankdeath\tankdeath_table.h
+// (tools\w3d\tankdeath_art.py table): model, art model (drawn at the live transform of rootBone), rootBone, keyPart (the
 // turret tier's main sub-object: the row is used only while that sub-object is shown; Quad Cannon / Marauder / Scorpion
 // have upgrade tiers), mass (0 light, 1 medium, 2 heavy). Without the pack the code clones the stock turret meshes instead.
 #pragma once
