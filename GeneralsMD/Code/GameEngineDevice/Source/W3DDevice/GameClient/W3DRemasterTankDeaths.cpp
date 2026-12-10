@@ -19,6 +19,7 @@
 #include "GameClient/Drawable.h"
 #include "GameClient/GameClient.h"
 #include "GameClient/ParticleSys.h"
+#include "GameClient/View.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Object.h"
 #include "GameLogic/TerrainLogic.h"
@@ -539,21 +540,47 @@ void W3DRemasterTankDeaths_Watch(const Drawable* drawable, RenderObjClass* robj,
 	s_watched.push_back(w);
 }
 
-void W3DRemasterTankDeaths_DrawableGone(const Drawable* drawable, RenderObjClass* robj)
+void W3DRemasterTankDeaths_DrawableGone(const Drawable* drawable, RenderObjClass* robj, Bool light)
 {
-	if (drawable == nullptr || s_watched.empty())
+	if (drawable == nullptr || TheGameLogic == nullptr || TheGameLogic->isClearingGameData() || W3DDisplay::m_3DScene == nullptr)
 		return;
+	const UnsignedInt nowFrame = TheGameLogic->getFrame();
 	int found = -1;
 	for (int i = 0; i < (int)s_watched.size(); ++i)
 		if (s_watched[i].id == drawable->getID())
 			found = i;
-	if (found < 0)
-		return;
-	const Watched w = s_watched[found];
-	s_watched.erase(s_watched.begin() + found);
-	if (TheGameLogic == nullptr || TheGameLogic->isClearingGameData() || W3DDisplay::m_3DScene == nullptr)
-		return;
-	const UnsignedInt nowFrame = TheGameLogic->getFrame();
+	Watched w;
+	if (found >= 0)
+	{
+		w = s_watched[found];
+		s_watched.erase(s_watched.begin() + found);
+	}
+	else
+	{
+		// Not watched: a vehicle that died and went away before it was drawn dead (e.g. a Humvee, destroyed in the same logic
+		// frame it died). Read-only checks: switch on, not headless, its object dead (not sold / disguised / contained), a
+		// ground vehicle, not hidden or under the shroud, and its position inside the camera view right now.
+		if (TheGlobalData->m_headless || !W3DRemasterTankDeaths_On() || robj == nullptr || TheTacticalView == nullptr)
+			return;
+		const Object* obj = drawable->getObject();
+		if (obj == nullptr || !obj->isEffectivelyDead() || !obj->isKindOf(KINDOF_VEHICLE) || obj->isKindOf(KINDOF_AIRCRAFT)
+			|| obj->isKindOf(KINDOF_HULK) || obj->isKindOf(KINDOF_DRONE) || obj->isKindOf(KINDOF_INERT))
+			return;
+		Drawable* d = const_cast<Drawable*>(drawable);	// the two getters below only read flags
+		if (d->getFullyObscuredByShroud() || d->isDrawableEffectivelyHidden())
+			return;
+		Coord3D p = *drawable->getPosition();
+		ICoord2D s;
+		if (!TheTacticalView->worldToScreen(&p, &s))
+			return;
+		w.id = drawable->getID();
+		w.light = light != FALSE;
+		w.turretBone = light ? 0 : robj->Get_Bone_Index("TURRET");
+		w.lastSeen = nowFrame;
+		w.lastDrawn = nowFrame;
+		w.pos = p;
+	}
+
 	if (nowFrame - w.lastSeen > WATCH_TIMEOUT_FRAMES)
 		return;
 

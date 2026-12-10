@@ -32,7 +32,8 @@ Bool W3DRemasterTankDeaths_On();
 void W3DRemasterTankDeaths_Watch(const Drawable* drawable, RenderObjClass* robj, Int turretBone, Bool light = FALSE);
 
 /// Called from ~W3DTankDraw while the render object still exists. Does nothing unless the drawable was watched.
-void W3DRemasterTankDeaths_DrawableGone(const Drawable* drawable, RenderObjClass* robj);
+/// Also catches a vehicle that died and went away before it was drawn dead, if it is on screen now (light = wheeled).
+void W3DRemasterTankDeaths_DrawableGone(const Drawable* drawable, RenderObjClass* robj, Bool light = FALSE);
 
 /// Once per drawn frame (W3DDisplay::draw): moves turrets, runs timed blasts, ends effects.
 void W3DRemasterTankDeaths_Update();

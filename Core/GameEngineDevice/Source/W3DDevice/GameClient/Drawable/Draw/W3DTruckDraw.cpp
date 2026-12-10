@@ -129,7 +129,7 @@ W3DTruckDraw::~W3DTruckDraw()
 
 	// 0 Hour Remastered tank deaths: the dying wheeled vehicle is going away (its FINAL moment): smaller client-only
 	// effects (only if watched)
-	W3DRemasterTankDeaths_DrawableGone(getDrawable(), getRenderObject());
+	W3DRemasterTankDeaths_DrawableGone(getDrawable(), getRenderObject(), TRUE);
 }
 
 //-------------------------------------------------------------------------------------------------
