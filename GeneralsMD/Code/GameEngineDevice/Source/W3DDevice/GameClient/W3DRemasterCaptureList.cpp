@@ -48,6 +48,7 @@
 
 extern void (*TheRemasterCaptureListHook)();	// GameEngine.cpp
 extern HeightMapRenderObjClass *TheHeightMap;	// HeightMap.cpp
+extern Coord3D TheRemasterLastRagdollPos;	// W3DModelDraw.cpp (ragdolls testing aid)
 
 namespace
 {
@@ -350,7 +351,15 @@ void RemasterThingCentre(const char* spec, Coord3D& centre, Real& height)
 		sscanf(p + 1, "%f,%f,%f", &height, &x, &y);
 	Int seen = 0;
 	// ragdolls board: the special name DEADINFANTRY looks at the n-th dying / dead infantry instead (read only)
-	const Bool deadInfantry = _stricmp(name, "DEADINFANTRY") == 0;
+	const Bool deadInfantry = _stricmp(name, "DEADINFANTRY") == 0 || _stricmp(name, "LASTRAGDOLL") == 0;
+	// ragdolls board: LASTRAGDOLL looks where the most recent ragdoll started (client data, read only); else as DEADINFANTRY
+	if (_stricmp(name, "LASTRAGDOLL") == 0 && TheRemasterLastRagdollPos.z > -1.0e8f)
+	{
+		centre.x = TheRemasterLastRagdollPos.x + x;
+		centre.y = TheRemasterLastRagdollPos.y + y;
+		Log("camera thing:%s at %.1f,%.1f", name, centre.x, centre.y);
+		return;
+	}
 	for (Object* obj = TheGameLogic->getFirstObject(); obj != nullptr; obj = obj->getNextObject())
 	{
 		if (deadInfantry)

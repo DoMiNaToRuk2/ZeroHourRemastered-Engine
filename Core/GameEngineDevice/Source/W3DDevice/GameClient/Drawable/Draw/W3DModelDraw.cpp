@@ -4736,6 +4736,8 @@ public:
 };
 
 static Int s_remasterRagdollActive = 0;	///< ragdolls in the LIMP phase right now
+/// testing aid (capture-list camera thing:LASTRAGDOLL): where the most recent ragdoll started; z < -1e8 = none yet
+Coord3D TheRemasterLastRagdollPos = { 0.0f, 0.0f, -1.0e9f };
 static const Int REMASTER_RAGDOLL_CAP = 32;
 static const Real REMASTER_RAGDOLL_GRAVITY = 120.0f;	// world units / s^2 (a soldier is ~10 high)
 static Int s_remasterRagdollStarted = 0;	///< for the release log (1st, 10th, 100th, 1000th)
@@ -4973,6 +4975,9 @@ void W3DModelDraw::remasterRagdollUpdate()
 			++s_remasterRagdollActive;
 			rd->lastMs = now;
 			rd->limpStartMs = now;
+			TheRemasterLastRagdollPos.x = objPos.X;
+			TheRemasterLastRagdollPos.y = objPos.Y;
+			TheRemasterLastRagdollPos.z = objPos.Z;
 			rd->accum = 0.0f;
 			rd->lastObjPos = objPos;
 			++s_remasterRagdollStarted;
@@ -5041,10 +5046,14 @@ void W3DModelDraw::remasterRagdollUpdate()
 			}
 		}
 	}
-	if (rd->diag > 0 && now - rd->limpStartMs > 1500u)
+	if (rd->diag > 100 && now - rd->limpStartMs > 1500u)
 	{
-		const W3DRemasterRagdollSim::V3& p1 = rd->sim.position(1);
-		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterRagdolls: diag %d after 1.5 s: obj %.1f,%.1f,%.1f ground %.1f, bone1 %.1f,%.1f,%.1f (ground there %.1f), asleep %d",
+		rd->diag -= 100;
+		int hi = 1;
+		for (int i = 1; i < n; ++i)
+			if (rd->sim.position(i).z > rd->sim.position(hi).z) hi = i;
+		const W3DRemasterRagdollSim::V3& p1 = rd->sim.position(hi);
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterRagdolls: diag %d after 1.5 s: obj %.1f,%.1f,%.1f ground %.1f, highest particle %.1f,%.1f,%.1f (ground there %.1f), asleep %d",
 			rd->diag, objPos.X, objPos.Y, objPos.Z, groundHere, p1.x, p1.y, p1.z, remasterRagdollGround(nullptr, p1.x, p1.y), (Int)rd->sim.asleep());
 		rd->diag = 0;
 	}
@@ -5069,4 +5078,16 @@ void W3DModelDraw::remasterRagdollUpdate()
 		Matrix3D::Multiply(inv, w, &pose[i]);
 	}
 	static_cast<HLodClass*>(m_renderObject)->Remaster_Set_Pose(pose, n);
+	if (rd->diag > 0 && rd->diag < 100)
+	{
+		// once per diag ragdoll: does the drawn hierarchy show exactly the ragdoll? (highest bone at the start)
+		int top = 1;
+		for (int i = 1; i < n; ++i)
+			if (world[i][11] > world[top][11]) top = i;
+		const Matrix3D& drawn = m_renderObject->Get_Bone_Transform(top);
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterRagdolls: diag %d check: bone %d (%s) ragdoll %.2f,%.2f,%.2f drawn %.2f,%.2f,%.2f, obj %.1f,%.1f,%.1f, x axis %.2f,%.2f,%.2f",
+			rd->diag, top, m_renderObject->Get_Bone_Name(top), world[top][3], world[top][7], world[top][11], drawn[0][3], drawn[1][3], drawn[2][3],
+			objPos.X, objPos.Y, objPos.Z, drawn[0][0], drawn[1][0], drawn[2][0]);
+		rd->diag += 100;	// checked; the after-1.5-s line still comes (diag % 100)
+	}
 }
