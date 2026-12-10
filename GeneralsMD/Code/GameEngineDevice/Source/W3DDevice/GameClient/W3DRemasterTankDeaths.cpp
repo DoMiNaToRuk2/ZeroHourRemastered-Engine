@@ -286,9 +286,10 @@ RenderObjClass* charredTurret(RenderObjClass* robj, Matrix3D& frameWorld, int& m
 	return nullptr;
 }
 
-/// The tank's engine-deck point in the world (tankdeath-art table W3DRemasterTankDeathPoints.h, model space), if the
-/// dying model is listed. Read-only use of the render object's transform. Leaves 'out' alone otherwise.
-bool enginePoint(RenderObjClass* robj, Coord3D& out)
+/// A point of the dying tank in the world (tankdeath-art table W3DRemasterTankDeathPoints.h, model space): which 0 = engine deck,
+/// 1 = left track side, 2 = right track side; only if the model is listed. Read-only use of the render object's transform.
+/// Sets x, y only; leaves 'out' alone otherwise.
+bool modelPoint(RenderObjClass* robj, int which, Coord3D& out)
 {
 	const char* model = robj ? robj->Get_Name() : nullptr;
 	if (model == nullptr)
@@ -298,7 +299,8 @@ bool enginePoint(RenderObjClass* robj, Coord3D& out)
 		const W3DRemasterTankDeathPointRow& row = s_remasterTankDeathPoints[i];
 		if (_stricmp(row.model, model) != 0)
 			continue;
-		const Vector3 local(row.engine[0], row.engine[1], row.engine[2]);
+		const float* p = which == 1 ? row.trackL : (which == 2 ? row.trackR : row.engine);
+		const Vector3 local(p[0], p[1], p[2]);
 		Vector3 world;
 		Matrix3D::Transform_Vector(robj->Get_Transform(), local, &world);
 		const float dx = world.X - out.x, dy = world.Y - out.y;
@@ -407,7 +409,7 @@ void throwPieces(Death& d, std::vector<Piece>& pieces, const Matrix3D& frameWorl
 
 /// Optional art from the tankdeath-art track: small hull fragments named ZHR_TDFRAG01..ZHR_TDFRAG08 (art\w3d\zhr_tdfrag*.w3d in
 /// GameData\RemasterModels). Missing models are simply skipped.
-void throwFragments(Death& d)
+void throwFragments(Death& d, RenderObjClass* tank)
 {
 	WW3DAssetManager* am = WW3DAssetManager::Get_Instance();
 	if (am == nullptr)
@@ -441,7 +443,12 @@ void throwFragments(Death& d)
 		one[0].rel.Make_Identity();
 		Matrix3D frame(true);
 		frame.Rotate_Z(GameClientRandomValueReal(0.0f, 6.2831853f));
-		frame.Set_Translation(Vector3(d.pos.x + GameClientRandomValueReal(-6.0f, 6.0f), d.pos.y + GameClientRandomValueReal(-6.0f, 6.0f), d.pos.z + 6.0f));
+		Coord3D at = d.pos;
+		at.x += GameClientRandomValueReal(-6.0f, 6.0f);
+		at.y += GameClientRandomValueReal(-6.0f, 6.0f);
+		if (k < 2)
+			modelPoint(tank, 1 + k, at);	// the first two fly off the track sides (when the model is in the points table)
+		frame.Set_Translation(Vector3(at.x, at.y, d.pos.z + 6.0f));
 		throwPieces(d, one, frame, FRAG_LIFE, 70.0f);
 	}
 }
@@ -578,7 +585,7 @@ void W3DRemasterTankDeaths_DrawableGone(const Drawable* drawable, RenderObjClass
 
 	// (b) burning wreck
 	Coord3D firePos = d.pos;
-	enginePoint(robj, firePos);	// over the engine deck (rear of the hull) when the model is in the art table
+	modelPoint(robj, 0, firePos);	// over the engine deck (rear of the hull) when the model is in the art table
 	firePos.z = groundHeight(firePos.x, firePos.y) + 4.0f;
 	d.fire = startSystem(s_fireNames, firePos);
 	d.fireEnd = GameClientRandomValueReal(7.0f, 10.0f);
@@ -600,7 +607,7 @@ void W3DRemasterTankDeaths_DrawableGone(const Drawable* drawable, RenderObjClass
 		d.blasts.push_back(p);
 	}
 
-	throwFragments(d);
+	throwFragments(d, robj);
 
 	if (s_logged < 20 || s_logAll)
 	{
