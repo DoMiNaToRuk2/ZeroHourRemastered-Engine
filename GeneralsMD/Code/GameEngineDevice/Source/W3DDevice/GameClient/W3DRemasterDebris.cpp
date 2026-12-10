@@ -720,10 +720,16 @@ int W3DRemasterDebrisManager::bridgeBurst(Drawable* draw, const Object* obj)
 	const BridgeInfo* bi = br->peekBridgeInfo();
 	// pieces: generic concrete slabs / wall bits (civilian VC set) and steel girders / trusses / slabs (USA pieces)
 	std::vector<const DebrisArt*> pool;
+	// (snow-dusted copies VCS / UXS on a snowy map, when the pack has them)
+	const bool snowy = TheGlobalData != nullptr && TheGlobalData->m_weather == WEATHER_SNOWY;
 	static const char* const sets[2] = { "VC", "UX" };
 	for (int k = 0; k < 2; ++k)
 	{
-		std::map<std::string, std::vector<DebrisArt> >::const_iterator f = m_art.find(sets[k]);
+		std::map<std::string, std::vector<DebrisArt> >::const_iterator f = m_art.end();
+		if (snowy)
+			f = m_art.find(std::string(sets[k]) + "S");
+		if (f == m_art.end() || f->second.empty())
+			f = m_art.find(sets[k]);
 		if (f == m_art.end())
 			continue;
 		for (size_t j = 0; j < f->second.size(); ++j)
