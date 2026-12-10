@@ -864,7 +864,10 @@ float4 LitPixel(PSInput input, const uint maxStages)
 	}
 	// The density thickens puffs, not specks: a sprite under 6 pixels across gets none, from 24 pixels the full amount (small
 	// debris and spark sprites turned into dark opaque blocks when thickened)
-	const float thick = g_fxSunColor.w * saturate((sizePx - 6.0) / 18.0);
+	// and not hard-edged sprites either (debris specks, often small tiles of a texture atlas, so their texture size says little):
+	// where the alpha changes by more than 1/6 per pixel there is no thickening (a smoke puff changes by ~0.02 per pixel)
+	const float edge = length(float2(ddx(c.a), ddy(c.a)));
+	const float thick = g_fxSunColor.w * saturate((sizePx - 6.0) / 18.0) * saturate(1.0 - 6.0 * edge);
 	return float4(rgb, saturate(c.a * (1.0 + thick)) * f);
 }
 
