@@ -515,7 +515,8 @@ Int ArchiveFileSystem::loadRemasterModels()
 			lower.toLower();
 			const Bool model = lower.startsWith("art\\w3d\\zhr_") && lower.endsWith(".w3d");
 			const Bool texture = lower.startsWith("art\\textures\\zhr_") && (lower.endsWith(".tga") || lower.endsWith(".dds"));
-			if (!model && !texture)
+			const Bool table = lower.startsWith("remaster\\addons\\") && lower.endsWith(".txt");	// add-on table rows (W3DRemasterAddOnTable.h); the game never reads this folder
+			if (!model && !texture && !table)
 			{
 				++skipped;
 				continue;

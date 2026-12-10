@@ -75,6 +75,9 @@
 #include "GameLogic/Module/BehaviorModule.h"
 #include "GameLogic/Module/UpgradeModule.h"
 #include "W3DDevice/GameClient/W3DRemasterAddOns.h"
+#include "W3DDevice/GameClient/W3DRemasterAddOnTable.h"
+#include "Common/FileSystem.h"
+#include "Common/file.h"
 #if defined(GENERALS_ONLINE)
 #include "GameNetwork/GeneralsOnline/NGMP_include.h"	// NetworkLog (release log)
 #endif
@@ -2865,6 +2868,131 @@ static Bool remasterPartShown(RenderObjClass* robj, const char* name)
 	return TRUE;
 }
 
+/// The whole add-on table: the rows compiled in (W3DRemasterAddOns.h; vehicles, never hidden by state, as before) then
+/// the rows of every remaster\addons\*.txt file (W3DRemasterAddOnTable.h; file order = name order). Built once.
+struct W3DRemasterAddOnEntry
+{
+	W3DRemasterAddOnRow row;
+	ModelConditionFlags need;
+	ModelConditionFlags notFlags;
+	Bool missing = FALSE;	///< add-on art or bone not found: don't ask the asset manager again
+	Bool logged = FALSE;
+};
+
+static bool remasterIsModelConditionName(const char* name)
+{
+	return ModelConditionFlags::getSingleBitFromName(name) >= 0;
+}
+
+static std::vector<W3DRemasterAddOnEntry>& remasterAddOnTable()
+{
+	static std::vector<W3DRemasterAddOnEntry> s_table;
+	static Bool s_loaded = FALSE;
+	if (s_loaded)
+		return s_table;
+	s_loaded = TRUE;
+
+	std::vector<W3DRemasterAddOnRow> rows;
+	for (Int i = 0; i < s_remasterAddOnCount; ++i)
+	{
+		const W3DRemasterAddOn& c = s_remasterAddOns[i];
+		W3DRemasterAddOnRow r;
+		r.model = c.model;
+		r.upgrades.push_back(c.upgrade);
+		r.addOn = c.addOn;
+		r.bone = c.bone;
+		r.whenShown = c.whenShown ? c.whenShown : "";
+		r.hide = 0;
+		r.source = "built-in";
+		rows.push_back(r);
+	}
+	const size_t builtIn = rows.size();
+
+	std::vector<std::string> errors;
+	Int files = 0;
+	if (TheFileSystem)
+	{
+		FilenameList list;
+		TheFileSystem->getFileListInDirectory("remaster\\addons\\", "*.txt", list, TRUE);
+		for (FilenameListIter it = list.begin(); it != list.end(); ++it)
+		{
+			File* f = TheFileSystem->openFile(it->str(), File::READ | File::BINARY);
+			if (f == nullptr)
+				continue;
+			const Int size = f->size();
+			std::vector<char> buf(size > 0 ? size : 0);
+			const Int got = size > 0 ? f->read(&buf[0], size) : 0;
+			f->close();
+			++files;
+			std::vector<W3DRemasterAddOnRow> fileRows;
+			W3DRemasterParseAddOnTable(got > 0 ? &buf[0] : "", got > 0 ? (size_t)got : 0, it->str(), fileRows, errors, remasterIsModelConditionName);
+			for (size_t n = 0; n < fileRows.size(); ++n)
+			{
+				// the same add-on on the same model and bone twice (e.g. a built-in row repeated in a file): keep the first
+				Bool dup = FALSE;
+				for (size_t m = 0; m < rows.size() && !dup; ++m)
+					dup = W3DRemasterAddOnEqualNoCase(rows[m].model, fileRows[n].model) && W3DRemasterAddOnEqualNoCase(rows[m].addOn, fileRows[n].addOn)
+						&& W3DRemasterAddOnEqualNoCase(rows[m].bone, fileRows[n].bone);
+				if (dup)
+					errors.push_back(fileRows[n].source + " line " + std::to_string(fileRows[n].line) + ": " + fileRows[n].addOn + " on " + fileRows[n].model + " is already in the table (skipped)");
+				else
+					rows.push_back(fileRows[n]);
+			}
+		}
+	}
+
+	s_table.resize(rows.size());
+	for (size_t i = 0; i < rows.size(); ++i)
+	{
+		W3DRemasterAddOnEntry& e = s_table[i];
+		e.row = rows[i];
+		for (size_t n = 0; n < e.row.need.size(); ++n)
+			e.need.set(ModelConditionFlags::getSingleBitFromName(e.row.need[n].c_str()));
+		for (size_t n = 0; n < e.row.notFlags.size(); ++n)
+			e.notFlags.set(ModelConditionFlags::getSingleBitFromName(e.row.notFlags[n].c_str()));
+	}
+#if defined(GENERALS_ONLINE)
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterUpgradeParts: add-on table: %d built-in rows, %d rows from %d files (remaster\\addons\\*.txt), %d problems",
+		(Int)builtIn, (Int)(rows.size() - builtIn), files, (Int)errors.size());
+	for (size_t i = 0; i < errors.size() && i < 40; ++i)
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterUpgradeParts: table problem: %s", errors[i].c_str());
+#endif
+	return s_table;
+}
+
+/// Does this unit show any of the row's upgrades? (no upgrade listed = always)
+static Bool remasterObjectHasAnyUpgrade(const Object* obj, const W3DRemasterAddOnRow& row)
+{
+	if (row.upgrades.empty())
+		return TRUE;
+	for (size_t i = 0; i < row.upgrades.size(); ++i)
+		if (remasterObjectHasUpgrade(obj, row.upgrades[i].c_str()))
+			return TRUE;
+	return FALSE;
+}
+
+/// May the add-on be seen in the unit's current state? Const reads of the drawable's model-condition flags and the
+/// object's status only.
+static Bool remasterAddOnStateOk(const W3DRemasterAddOnEntry& e, const Object* obj, const ModelConditionFlags& flags)
+{
+	const unsigned hide = e.row.hide;
+	if ((hide & ZHR_ADDON_HIDE_DEAD) && ((obj && obj->isEffectivelyDead()) || flags.test(MODELCONDITION_DYING)))
+		return FALSE;
+	if ((hide & ZHR_ADDON_HIDE_BUILD) && ((obj && obj->testStatus(OBJECT_STATUS_UNDER_CONSTRUCTION))
+		|| flags.test(MODELCONDITION_AWAITING_CONSTRUCTION) || flags.test(MODELCONDITION_PARTIALLY_CONSTRUCTED)
+		|| flags.test(MODELCONDITION_ACTIVELY_BEING_CONSTRUCTED)))
+		return FALSE;
+	if ((hide & ZHR_ADDON_HIDE_RUBBLE) && (flags.test(MODELCONDITION_RUBBLE) || flags.test(MODELCONDITION_POST_COLLAPSE)))
+		return FALSE;
+	if ((hide & ZHR_ADDON_HIDE_SOLD) && ((obj && obj->testStatus(OBJECT_STATUS_SOLD)) || flags.test(MODELCONDITION_SOLD)))
+		return FALSE;
+	if ((hide & ZHR_ADDON_HIDE_CONTAINED) && obj && obj->isContained())
+		return FALSE;
+	if ((e.need.any() || e.notFlags.any()) && !flags.testSetAndClear(e.need, e.notFlags))
+		return FALSE;
+	return TRUE;
+}
+
 void W3DModelDraw::remasterAddOnsDetachAll()
 {
 	for (size_t i = 0; i < m_remasterAddOns.size(); ++i)
@@ -2879,34 +3007,37 @@ void W3DModelDraw::remasterAddOnsDetachAll()
 	}
 	m_remasterAddOns.clear();
 	m_remasterAddOnEntries.clear();
+	m_remasterAddOnUpgradeOk.clear();
 	m_remasterAddOnState = nullptr;
 	m_remasterAddOnNextCheck = 0;
 }
 
 void W3DModelDraw::remasterAddOnsUpdate()
 {
-	static Bool s_missing[s_remasterAddOnCount] = { 0 };	///< add-on art not found: don't ask the asset manager again
 	static Int s_on = -1;
 	if (s_on < 0)
 		s_on = remasterUpgradePartsOn() ? 1 : 0;
 	if (!s_on || m_renderObject == nullptr || m_curState == nullptr)
 		return;
+	std::vector<W3DRemasterAddOnEntry>& table = remasterAddOnTable();
 
 	// the table entries for the current model; a new render object (another model, damage state, save load) starts
-	// with none attached because nukeCurrentRender detached them
+	// with none attached because nukeCurrentRender detached them. Infantry change state with every animation: same
+	// model, same entries, nothing is detached.
 	if (m_remasterAddOnState != m_curState)
 	{
 		std::vector<Int> entries;
-		for (Int i = 0; i < s_remasterAddOnCount; ++i)
+		for (size_t i = 0; i < table.size(); ++i)
 		{
-			if (m_curState->m_modelName.compareNoCase(s_remasterAddOns[i].model) == 0)
-				entries.push_back(i);
+			if (m_curState->m_modelName.compareNoCase(table[i].row.model.c_str()) == 0)
+				entries.push_back((Int)i);
 		}
 		if (entries != m_remasterAddOnEntries)
 		{
 			remasterAddOnsDetachAll();
 			m_remasterAddOnEntries = entries;
 			m_remasterAddOns.assign(entries.size(), nullptr);
+			m_remasterAddOnUpgradeOk.assign(entries.size(), 0);
 		}
 		m_remasterAddOnState = m_curState;
 		m_remasterAddOnNextCheck = 0;
@@ -2914,37 +3045,52 @@ void W3DModelDraw::remasterAddOnsUpdate()
 	if (m_remasterAddOnEntries.empty())
 		return;
 
-	// upgrades change at most once per logic frame; look a few times a second
+	// upgrades change at most once per logic frame; look a few times a second. The unit's state (dying, being built,
+	// rubble, sold, garrisoned, damage flags) is looked at every draw so a part never floats for a moment.
 	const UnsignedInt now = TheGameLogic ? TheGameLogic->getFrame() : 0;
-	if (now < m_remasterAddOnNextCheck)
-		return;
-	m_remasterAddOnNextCheck = now + 8;
+	const Bool recheck = now >= m_remasterAddOnNextCheck;
+	if (recheck)
+		m_remasterAddOnNextCheck = now + 8;
 
-	const Object* obj = getDrawable()->getObject();
+	const Drawable* draw = getDrawable();
+	const Object* obj = draw->getObject();
+	const ModelConditionFlags& flags = draw->getModelConditionFlags();
 	for (size_t k = 0; k < m_remasterAddOnEntries.size(); ++k)
 	{
 		const Int idx = m_remasterAddOnEntries[k];
-		const W3DRemasterAddOn& e = s_remasterAddOns[idx];
-		const Bool want = (TheGlobalData->m_remasterUpgradePartsForce || remasterObjectHasUpgrade(obj, e.upgrade))
-			&& (e.whenShown == nullptr || remasterPartShown(m_renderObject, e.whenShown));
+		W3DRemasterAddOnEntry& e = table[idx];
+		if (recheck)
+			m_remasterAddOnUpgradeOk[k] = (TheGlobalData->m_remasterUpgradePartsForce || remasterObjectHasAnyUpgrade(obj, e.row))
+				&& (e.row.whenShown.empty() || remasterPartShown(m_renderObject, e.row.whenShown.c_str()));
 		RenderObjClass*& have = m_remasterAddOns[k];
-		if (want && have == nullptr && !s_missing[idx])
+		if (!m_remasterAddOnUpgradeOk[k])
 		{
-			const Int bone = m_renderObject->Get_Bone_Index(e.bone);
+			if (have != nullptr)
+			{
+				m_renderObject->Remove_Sub_Object(have);
+				REF_PTR_RELEASE(have);
+				have = nullptr;
+			}
+			continue;
+		}
+		const Bool stateOk = remasterAddOnStateOk(e, obj, flags);
+		if (have == nullptr && stateOk && !e.missing)
+		{
+			const Int bone = m_renderObject->Get_Bone_Index(e.row.bone.c_str());
 			if (bone <= 0)
 			{
-				s_missing[idx] = TRUE;
+				e.missing = TRUE;
 #if defined(GENERALS_ONLINE)
-				NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterUpgradeParts: %s has no bone %s for %s", e.model, e.bone, e.addOn);
+				NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterUpgradeParts: %s has no bone %s for %s", e.row.model.c_str(), e.row.bone.c_str(), e.row.addOn.c_str());
 #endif
 				continue;
 			}
-			RenderObjClass* addOn = W3DDisplay::m_assetManager->Create_Render_Obj(e.addOn, getDrawable()->getScale(), m_hexColor);
+			RenderObjClass* addOn = W3DDisplay::m_assetManager->Create_Render_Obj(e.row.addOn.c_str(), draw->getScale(), m_hexColor);
 			if (addOn == nullptr)
 			{
-				s_missing[idx] = TRUE;
+				e.missing = TRUE;
 #if defined(GENERALS_ONLINE)
-				NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterUpgradeParts: add-on %s not found (GameData\\RemasterModels)", e.addOn);
+				NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterUpgradeParts: add-on %s not found (GameData\\RemasterModels)", e.row.addOn.c_str());
 #endif
 				continue;
 			}
@@ -2952,20 +3098,17 @@ void W3DModelDraw::remasterAddOnsUpdate()
 			m_renderObject->Add_Sub_Object_To_Bone(addOn, bone);
 			have = addOn;	// our own reference, released in remasterAddOnsDetachAll
 #if defined(GENERALS_ONLINE)
-			static Bool s_loggedFirst[s_remasterAddOnCount] = { 0 };
-			if (!s_loggedFirst[idx])
+			if (!e.logged)
 			{
-				s_loggedFirst[idx] = TRUE;
-				NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterUpgradeParts: %s attached to %s bone %s (%s)", e.addOn, e.model, e.bone, e.upgrade);
+				e.logged = TRUE;
+				NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterUpgradeParts: %s attached to %s bone %s (%s, %s)", e.row.addOn.c_str(), e.row.model.c_str(),
+					e.row.bone.c_str(), e.row.upgrades.empty() ? "always" : e.row.upgrades[0].c_str(), e.row.source.c_str());
 			}
 #endif
 		}
-		else if (!want && have != nullptr)
-		{
-			m_renderObject->Remove_Sub_Object(have);
-			REF_PTR_RELEASE(have);
-			have = nullptr;
-		}
+		// attached: hidden while the state says so (kept attached, so no reload when a unit dies or a building is sold)
+		if (have != nullptr && (have->Is_Hidden() != 0) != !stateOk)
+			have->Set_Hidden(stateOk ? 0 : 1);
 	}
 }
 

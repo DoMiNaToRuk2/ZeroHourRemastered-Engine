@@ -9,6 +9,10 @@
 **	Name rules: every add-on is named ZHR_<something>, so it can never match a bone or part name the INIs or the
 **	draw code look for (FIRE, MUZZLE, MUZZLEFX, TURRET, BARREL, HEADLIGHT, HOUSECOLOR, TREAD, WHEEL, ... with or
 **	without 01-99). Keep names under 16 characters (W3D name length).
+**
+**	More rows (infantry gear, building parts, per-faction files) come from remasterddons\*.txt files, format and
+**	options (need=/not= model-condition flags, hide= dead/build/rubble/sold/contained) in W3DRemasterAddOnTable.h.
+**	The rows below keep their old behaviour (never hidden by state).
 */
 
 #pragma once
