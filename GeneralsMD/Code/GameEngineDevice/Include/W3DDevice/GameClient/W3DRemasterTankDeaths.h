@@ -7,6 +7,9 @@
 //  (b) burning wreck: extra client fire and smoke at the wreck for ~8-25 s, plus one extra scorch mark.
 //  (c) secondary blasts: 2-3 small client explosions (particles + a light pulse, which the fx track's scene lights pick
 //      up) 0.3-2.5 s after the FINAL moment.
+//  Also: a turret pop comes with an ammo cook-off (light flash + a short flame from the turret ring); the turret puffs dust
+//  where it lands (or goes under in water); burning wrecks flicker a soft fire light. Wheeled vehicles (W3DTruckDraw) get
+//  a smaller version (shorter fire/smoke, 1-2 blasts) and never a turret pop.
 //
 // Why logic stays identical: nothing here is read by logic. The game logic objects (dying tank, EA's hulk and debris)
 // are only READ (position, template name, isEffectivelyDead). Clones are plain render objects added to the W3D scene
