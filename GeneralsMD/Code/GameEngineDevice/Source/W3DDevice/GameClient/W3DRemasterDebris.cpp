@@ -147,7 +147,8 @@ private:
 	bool m_loggedSpall = false;
 	bool m_loggedLight = false;
 	bool m_loggedBridge = false;
-	int bridgeBurst(Drawable* draw, const Object* obj);	///< a bridge deck breaking: concrete slabs / girders drop off it (most into the river)
+	int bridgeBurst(Drawable* draw, const Object* obj, bool late);	///< a bridge deck breaking: concrete slabs / girders drop off it (most into the river); late: a trickle wave a moment after
+	bool m_loggedBridgeLate = false;
 public:
 	bool m_logAll = false;	///< -remasterBuildingDebris log
 };
@@ -462,7 +463,7 @@ int W3DRemasterDebrisManager::burst(Drawable* draw, int mode)
 	if (obj == nullptr || tmpl == nullptr)
 		return -1;
 	if (draw->isKindOf(KINDOF_BRIDGE) && !draw->isKindOf(KINDOF_BRIDGE_TOWER))
-		return mode == 0 ? bridgeBurst(draw, obj) : -2;	// only a bridge that breaks (no bits off a damaged one)
+		return mode == 0 || mode == 3 ? bridgeBurst(draw, obj, mode == 3) : -2;	// only a bridge that breaks (no bits off a damaged one); 3 = trickle wave
 	if (!draw->isKindOf(KINDOF_STRUCTURE) || draw->isKindOf(KINDOF_BRIDGE) || draw->isKindOf(KINDOF_BRIDGE_TOWER)
 		|| draw->isKindOf(KINDOF_WALK_ON_TOP_OF_WALL))
 		return -2;
@@ -749,7 +750,7 @@ int W3DRemasterDebrisManager::burst(Drawable* draw, int mode)
 	return placed;
 }
 
-int W3DRemasterDebrisManager::bridgeBurst(Drawable* draw, const Object* obj)
+int W3DRemasterDebrisManager::bridgeBurst(Drawable* draw, const Object* obj, bool late)
 {
 	if (draw->getFullyObscuredByShroud())
 		return -3;	// the player can't see it break
@@ -800,8 +801,9 @@ int W3DRemasterDebrisManager::bridgeBurst(Drawable* draw, const Object* obj)
 	const float ux = dx / len, uy = dy / len;
 	const float sideX = -uy, sideY = ux;
 	const float width = bi->bridgeWidth > 1.0f ? bi->bridgeWidth : 30.0f;
-	const int count = W3DRemasterDebrisDeckCount(len);
-	W3DRemasterDebrisRng rng((uint32_t)obj->getID() * 7919u + (uint32_t)TheGameLogic->getFrame() + 0x51ED270Bu);
+	const int deckCount = W3DRemasterDebrisDeckCount(len);
+	const int count = late ? W3DRemasterDebrisDeckLateCount(deckCount) : deckCount;
+	W3DRemasterDebrisRng rng((uint32_t)obj->getID() * 7919u + (uint32_t)TheGameLogic->getFrame() + (late ? 0x2545F491u : 0x51ED270Bu));
 	const ParticleSystemTemplate* trailTmpl = TheParticleSystemManager != nullptr ? TheParticleSystemManager->findTemplate("TsingMaTrailSmoke") : nullptr;
 	const Color dustTint = GameMakeColor(150, 146, 140, 255);	// concrete grey
 	int placed = 0;
@@ -833,12 +835,12 @@ int W3DRemasterDebrisManager::bridgeBurst(Drawable* draw, const Object* obj)
 		s.robj = robj;
 		s.nset = -1;
 		s.crushCheck = 0.0f;
-		s.dust = i < 8 && art.size != 'S';
+		s.dust = (late ? i < 2 : i < 8) && art.size != 'S';
 		s.dustTint = dustTint;
 		s.heavy = false;
 		robj->Set_Transform(chunkPose(s.c));
 		W3DDisplay::m_3DScene->Add_Render_Object(robj);
-		if (i < 3 && trailTmpl != nullptr)
+		if (!late && i < 3 && trailTmpl != nullptr)
 		{
 			ParticleSystem* sys = TheParticleSystemManager->createParticleSystem(trailTmpl);
 			if (sys != nullptr)
@@ -849,6 +851,27 @@ int W3DRemasterDebrisManager::bridgeBurst(Drawable* draw, const Object* obj)
 				s.trail = sys->getSystemID();
 				s.trailLeft = 2.0f;
 			}
+		}
+	}
+	if (late)
+	{
+		if (!m_loggedBridgeLate && placed > 0)
+		{
+			m_loggedBridgeLate = true;
+			debrisLog("RemasterBuildingDebris: first bridge trickle: %s, %d chunks", draw->getTemplate() ? draw->getTemplate()->getName().str() : "?", placed);
+		}
+		return placed;
+	}
+	if (placed > 0)
+	{
+		// the deck keeps crumbling: 2-3 smaller waves of slabs trickle off it 0.5-2.8 s after the main drop (see update)
+		const int waves = W3DRemasterDebrisDeckLateWaves(deckCount);
+		for (int k = 0; k < waves && m_falls.size() < 16; ++k)
+		{
+			PendingFall pf;
+			pf.id = draw->getID();
+			pf.delay = k == 0 ? rng.range(0.5f, 0.9f) : (k == 1 ? rng.range(1.2f, 1.8f) : rng.range(2.0f, 2.8f));
+			m_falls.push_back(pf);
 		}
 	}
 	++m_buildings;

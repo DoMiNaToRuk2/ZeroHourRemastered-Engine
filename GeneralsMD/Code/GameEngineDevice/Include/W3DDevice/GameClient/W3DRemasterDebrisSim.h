@@ -641,6 +641,19 @@ inline int W3DRemasterDebrisLateFallWaves(int breakUpCount)
 	return breakUpCount < 8 ? 0 : (breakUpCount >= 20 ? 2 : 1);
 }
 
+/// Bridges: after the deck's main drop more slabs keep trickling off it - deckCount/4 pieces per wave (2-6).
+inline int W3DRemasterDebrisDeckLateCount(int deckCount)
+{
+	int n = deckCount / 4;
+	return n < 2 ? 2 : (n > 6 ? 6 : n);
+}
+
+/// Bridge trickle waves: two, three on a long bridge (main drop of 20+ pieces).
+inline int W3DRemasterDebrisDeckLateWaves(int deckCount)
+{
+	return deckCount >= 20 ? 3 : 2;
+}
+
 /// First hits (pristine -> damaged): one bit falls off, two from bigger buildings (break-up count >= 14).
 inline int W3DRemasterDebrisLightCount(int breakUpCount)
 {
