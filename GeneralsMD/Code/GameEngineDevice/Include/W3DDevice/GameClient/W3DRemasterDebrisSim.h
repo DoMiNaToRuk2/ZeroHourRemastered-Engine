@@ -654,6 +654,12 @@ inline int W3DRemasterDebrisDeckLateWaves(int deckCount)
 	return deckCount >= 20 ? 3 : 2;
 }
 
+/// Dust haze over the rubble of a bigger building: none below 14 pieces, 2, 3 from 22, 4 from 30.
+inline int W3DRemasterDebrisHazeCount(int breakUpCount)
+{
+	return breakUpCount < 14 ? 0 : (breakUpCount >= 30 ? 4 : (breakUpCount >= 22 ? 3 : 2));
+}
+
 /// First hits (pristine -> damaged): one bit falls off, two from bigger buildings (break-up count >= 14).
 inline int W3DRemasterDebrisLightCount(int breakUpCount)
 {

@@ -652,8 +652,8 @@ int W3DRemasterDebrisManager::burst(Drawable* draw, int mode)
 		const float vx = s.c.vel[0], vy = s.c.vel[1];
 		s.c.vel[0] = vx * cs - vy * sn;
 		s.c.vel[1] = vx * sn + vy * cs;
-		if (spall && mode != 3 && placed == 1)
-			puff(s.c.pos[0], s.c.pos[1], s.c.pos[2], dustTint);	// a puff of the building's dust where the first bit breaks off the wall
+		if (spall && placed == 1)
+			puff(s.c.pos[0], s.c.pos[1], s.c.pos[2], dustTint);	// a puff of the building's dust where the first bit breaks off the wall (late fall: dust spilling out with it)
 		s.c.lieLimit = rng.range(m_tuning.lieMin, m_tuning.lieMax);
 		s.c.restTilt = heavy ? rng.range(-0.05f, 0.05f) : rng.range(-0.14f, 0.14f);	// up to ~3 / 8 degrees off flat
 		s.c.restTiltDir = rng.range(0.0f, 6.2831853f);
@@ -700,6 +700,18 @@ int W3DRemasterDebrisManager::burst(Drawable* draw, int mode)
 			pp.x = centre[0] + lx * cs - ly * sn;
 			pp.y = centre[1] + lx * sn + ly * cs;
 			pp.delay = rng.range(0.15f, 0.6f);
+			pp.tint = dustTint;
+			m_puffs.push_back(pp);
+		}
+		// a bigger building: the dust hangs over its rubble a while (2-4 late puffs inside the footprint, 1.2-3.5 s)
+		const int haze = W3DRemasterDebrisHazeCount(fullCount);
+		for (int k = 0; k < haze && m_puffs.size() < 96; ++k)
+		{
+			const float lx = rng.range(-0.6f, 0.6f) * major, ly = rng.range(-0.6f, 0.6f) * minor;
+			PendingPuff pp;
+			pp.x = centre[0] + lx * cs - ly * sn;
+			pp.y = centre[1] + lx * sn + ly * cs;
+			pp.delay = rng.range(1.2f, 3.5f);
 			pp.tint = dustTint;
 			m_puffs.push_back(pp);
 		}
@@ -826,6 +838,8 @@ int W3DRemasterDebrisManager::bridgeBurst(Drawable* draw, const Object* obj, boo
 		++placed;
 		DebrisSlot& s = takeSlot();
 		const float at[3] = { pt.x, pt.y, deck };
+		if (late && placed == 1)
+			puff(pt.x, pt.y, deck, dustTint);	// a trickle wave: a puff of concrete dust where it crumbles off the deck
 		W3DRemasterDebrisLaunchDeck(s.c, rng, at, sideX, sideY, art.radius * scale * 0.35f,
 			art.halfHeight > 0.0f ? art.halfHeight * scale : -1.0f);
 		s.c.lieLimit = rng.range(m_tuning.lieMin, m_tuning.lieMax);
