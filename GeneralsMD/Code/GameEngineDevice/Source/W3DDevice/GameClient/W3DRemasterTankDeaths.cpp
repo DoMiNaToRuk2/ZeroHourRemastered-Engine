@@ -43,6 +43,7 @@ struct Watched
 	DrawableID id;
 	Int turretBone;
 	UnsignedInt lastSeen;	// logic frame
+	UnsignedInt lastDrawn;	// logic frame of the last draw (0 = only found by the log scan, never drawn)
 	Coord3D pos;
 };
 
@@ -355,6 +356,8 @@ void W3DRemasterTankDeaths_Watch(const Drawable* drawable, RenderObjClass* robj,
 		if (w.id == drawable->getID())
 		{
 			w.lastSeen = now;
+			if (robj != nullptr)
+				w.lastDrawn = now;
 			w.pos = *drawable->getPosition();
 			if (turretBone > 0)
 				w.turretBone = turretBone;
@@ -367,6 +370,7 @@ void W3DRemasterTankDeaths_Watch(const Drawable* drawable, RenderObjClass* robj,
 	w.id = drawable->getID();
 	w.turretBone = turretBone;
 	w.lastSeen = now;
+	w.lastDrawn = robj != nullptr ? now : 0;
 	w.pos = *drawable->getPosition();
 	s_watched.push_back(w);
 }
@@ -404,7 +408,7 @@ void W3DRemasterTankDeaths_DrawableGone(const Drawable* drawable, RenderObjClass
 	// (a) turret pop-off - only when EA's death did not throw one already
 	int pieces = 0;
 	const bool eaDebris = eaThrewDebris(w.pos, w.id);
-	if (!eaDebris && robj != nullptr && w.turretBone > 0)
+	if (!eaDebris && robj != nullptr && w.turretBone > 0 && w.lastDrawn != 0 && nowFrame - w.lastDrawn <= WATCH_TIMEOUT_FRAMES)
 	{
 		const HTreeClass* tree = robj->Get_HTree();
 		const Matrix3D turretWorld = robj->Get_Bone_Transform(w.turretBone);
@@ -463,8 +467,8 @@ void W3DRemasterTankDeaths_DrawableGone(const Drawable* drawable, RenderObjClass
 	if (s_logged < 20 || s_logAll)
 	{
 		++s_logged;
-		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterTankDeaths: f=%u death at (%.0f,%.0f) turret %s (%d pieces), %d blasts, fire %s, smoke %s",
-			nowFrame, d.pos.x, d.pos.y, eaDebris ? "thrown by EA (ours skipped)" : (pieces ? "popped" : "none"), pieces, blasts,
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterTankDeaths: f=%u id %u death at (%.0f,%.0f) turret %s (%d pieces), %d blasts, fire %s, smoke %s",
+			nowFrame, (unsigned)w.id, d.pos.x, d.pos.y, eaDebris ? "thrown by EA (ours skipped)" : (pieces ? "popped" : "none"), pieces, blasts,
 			d.fire != INVALID_PARTICLE_SYSTEM_ID ? "yes" : "no", d.smoke != INVALID_PARTICLE_SYSTEM_ID ? "yes" : "no");
 	}
 }
