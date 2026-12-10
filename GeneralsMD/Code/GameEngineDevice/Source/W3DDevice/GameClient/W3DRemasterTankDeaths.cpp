@@ -11,6 +11,7 @@
 #include "Common/GlobalData.h"
 #include "Common/KindOf.h"
 #include "Common/DrawModule.h"
+#include "Common/FileSystem.h"
 #include "Common/ThingTemplate.h"
 #include "GameClient/ClientRandomValue.h"
 #include "GameClient/Display.h"
@@ -186,10 +187,23 @@ bool skipPieceName(const char* name)
 	return strstr(n, "FX") != nullptr || strstr(n, "MUZZLE") != nullptr || strstr(n, "FLASH") != nullptr;
 }
 
+/// Is this W3D model in a mounted file (art\w3d\<name>.w3d)? The asset manager only knows models after their first load.
+bool modelFileExists(const char* name)
+{
+	if (TheFileSystem == nullptr || name == nullptr)
+		return false;
+	char path[96];
+	snprintf(path, sizeof(path), "art\\w3d\\%s.w3d", name);
+	for (char* c = path; *c; ++c)
+		*c = (char)tolower((unsigned char)*c);
+	return TheFileSystem->doesFileExist(path) ? true : false;
+}
+
 /// Does EA's own death keep or throw the turret? EA's FINAL object creation list runs before the dying tank is deleted, so
 /// its new objects already have drawables here (with render objects). Read-only scan of the client's drawables made after
-/// the tank, near it: a "GenericDebris" (OCL CreateDebris: Crusader/Battlemaster/Paladin... turret and scrap pieces) or any
-/// new model with a turret bone (e.g. the Overlord hulk keeps its turret) -> we do not pop a second turret.
+/// the tank, near it: any new model with a TURRET/TURRET01/TURRET02 bone (Crusader/Battlemaster/Dragon/Militia/ECM turret
+/// debris; the Overlord hulk keeps its turret) or a big "GenericDebris" piece (radius >= 8.5: the Paladin, Gattling and
+/// Inferno turret debris are single meshes) -> we do not pop a second turret. Small EA scrap does not count.
 bool eaKeepsTurret(const Coord3D& pos, DrawableID tankId)
 {
 	if (TheGameClient == nullptr)
@@ -206,8 +220,9 @@ bool eaKeepsTurret(const Coord3D& pos, DrawableID tankId)
 		const float dx = p->x - pos.x, dy = p->y - pos.y;
 		if (dx * dx + dy * dy > 40.0f * 40.0f)
 			continue;
-		if (obj->getTemplate()->getName().compareNoCase("GenericDebris") == 0)
-			return true;
+		// a big EA debris piece (Paladin / Gattling / Inferno turrets are single meshes without a turret name); scrap, wheels and
+		// barrels of other tanks are smaller (radius < 8.5)
+		const bool genericDebris = obj->getTemplate()->getName().compareNoCase("GenericDebris") == 0;
 		DrawModule** dm = d->getDrawModulesNonDirty();	// never applies pending model states (no side effects at all)
 		for (; dm != nullptr && *dm != nullptr; ++dm)
 		{
@@ -218,6 +233,10 @@ bool eaKeepsTurret(const Coord3D& pos, DrawableID tankId)
 			for (const AsciiString& bone : s_turretBones)
 				if (di->clientOnly_getRenderObjBoneTransform(bone, &m))
 					return true;
+			Coord3D centre;
+			Real radius = 0.0f;
+			if (genericDebris && di->clientOnly_getRenderObjInfo(&centre, &radius, &m) && radius >= 8.5f)
+				return true;
 		}
 	}
 	return false;
@@ -249,7 +268,7 @@ RenderObjClass* charredTurret(RenderObjClass* robj, Matrix3D& frameWorld, int& m
 		if (!shown)
 			continue;
 		const int bone = robj->Get_Bone_Index(row.rootBone);
-		if (bone <= 0 || !am->Render_Obj_Exists(row.art))
+		if (bone <= 0 || !modelFileExists(row.art))
 			return nullptr;
 		RenderObjClass* art = am->Create_Render_Obj(row.art);
 		if (art == nullptr)
@@ -356,7 +375,7 @@ void throwFragments(Death& d)
 		for (int i = 1; i <= 8; ++i)
 		{
 			snprintf(name, sizeof(name), "ZHR_TDFRAG%02d", i);
-			if (!am->Render_Obj_Exists(name))
+			if (!modelFileExists(name))
 				break;
 			s_fragCount = i;
 		}
