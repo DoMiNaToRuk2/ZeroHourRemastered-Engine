@@ -1312,6 +1312,22 @@ Int OptionPreferences::getRemasterRoadWheels()
 	return 0;
 }
 
+// 0 Hour Remastered (tank deaths): RemasterTankDeaths = Off (default) / On: client-only tank death effects (turret
+// pop-off, burning hulk, secondary blasts). Drawing only, never read by logic.
+Int OptionPreferences::getRemasterTankDeaths()
+{
+	OptionPreferences::const_iterator it = find("RemasterTankDeaths");
+	if (it == end())
+		return 0;
+
+	AsciiString value = it->second;
+	value.trim();
+	if (value.compareNoCase("on") == 0 || value.compareNoCase("yes") == 0) {
+		return 1;
+	}
+	return 0;
+}
+
 Int OptionPreferences::getRemasterHDTextures()
 {
 	return remasterOnOffKey(*this, "RemasterHDTextures");

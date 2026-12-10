@@ -1148,6 +1148,8 @@ GlobalData::GlobalData()
 	m_remasterUpgradePartsSwitch.clear();
 	m_remasterRoadWheels = 0;	// road wheels
 	m_remasterRoadWheelsSwitch.clear();
+	m_remasterTankDeaths = 0;	// tank deaths
+	m_remasterTankDeathsSwitch.clear();
 	m_remasterModelsFiles = 0;
 	m_remasterUpgradePartsForce = FALSE;
 	m_remasterTaaSwitch.clear();
@@ -1580,6 +1582,7 @@ void GlobalData::parseGameDataDefinition( INI* ini )
 	TheWritableGlobalData->m_remasterHDModels = optionPref.getRemasterHDModels();	// shade (plan E)
 	TheWritableGlobalData->m_remasterUpgradeParts = optionPref.getRemasterUpgradeParts();	// upgrade parts
 	TheWritableGlobalData->m_remasterRoadWheels = optionPref.getRemasterRoadWheels();	// road wheels
+	TheWritableGlobalData->m_remasterTankDeaths = optionPref.getRemasterTankDeaths();	// tank deaths
 	TheWritableGlobalData->m_remasterTaaStabilityKey = optionPref.getRemasterTaaStability();
 	TheWritableGlobalData->m_remasterTaaSharpenKey = optionPref.getRemasterTaaSharpen();
 	TheWritableGlobalData->m_remasterSmoothWheels = optionPref.getRemasterSmoothWheels();	// draw track

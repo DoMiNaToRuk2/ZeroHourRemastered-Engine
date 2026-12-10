@@ -2044,6 +2044,16 @@ Int parseRemasterUpgradeParts(char *args[], int num)
 	return 2;
 }
 
+// 0 Hour Remastered (tank deaths): -remasterTankDeaths <on|off> overrides RemasterTankDeaths. Client only.
+Int parseRemasterTankDeaths(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterTankDeathsSwitch = args[1];
+	}
+	return 2;
+}
+
 // 0 Hour Remastered (road wheels): -remasterRoadWheels <on|off> overrides RemasterRoadWheels. Client only.
 Int parseRemasterRoadWheels(char *args[], int num)
 {
@@ -2882,6 +2892,7 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterUpgradeParts", parseRemasterUpgradeParts },
 	{ "-remasterUpgradePartsForce", parseRemasterUpgradePartsForce },
 	{ "-remasterRoadWheels", parseRemasterRoadWheels },
+	{ "-remasterTankDeaths", parseRemasterTankDeaths },
 	{ "-remasterHDTexturesDir", parseRemasterHDTexturesDir },
 	{ "-remasterHDTerrainScale", parseRemasterHDTerrainScale },
 	{ "-remasterSoftParticlesFade", parseRemasterSoftParticlesFade },

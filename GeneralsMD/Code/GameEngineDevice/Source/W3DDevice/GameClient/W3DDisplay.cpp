@@ -93,6 +93,7 @@ static void drawFramerateBar();
 #include "WW3D2/dx8wrapper.h"
 #include "W3DDevice/GameClient/W3DRemasterRenderTools.h"
 #include "W3DDevice/GameClient/W3DRemasterCaptureList.h"
+#include "W3DDevice/GameClient/W3DRemasterTankDeaths.h"
 #if RTS_REMASTER_D3D11
 #include "D3D8on11.h"
 #endif
@@ -1235,6 +1236,8 @@ void W3DDisplay::reset()
 
 	Display::reset();
 
+	W3DRemasterTankDeaths_Reset();	// 0 Hour Remastered tank deaths: our client-only pieces leave the scene
+
 	// Remove all render objects.
 
 	if (m_3DScene != nullptr)
@@ -2128,6 +2131,7 @@ void W3DDisplay::draw()
 	W3D_UpdateScreenshotMessages();
 
 	updatePerformanceMetrics();
+	W3DRemasterTankDeaths_Update();	// 0 Hour Remastered tank deaths (client-only effects)
 	if (TheGlobalData->m_enableDynamicLOD && TheGameLogic->getShowDynamicLOD())
 	{
 		DynamicGameLODLevel lod=TheGameLODManager->findDynamicLODLevel(m_averageFPS);

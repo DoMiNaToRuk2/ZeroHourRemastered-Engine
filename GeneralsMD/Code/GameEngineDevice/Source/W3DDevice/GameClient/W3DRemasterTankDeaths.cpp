@@ -1,0 +1,606 @@
+// 0 Hour Remastered (tank deaths, plan H): client-only tank death effects. VISUAL ONLY - see W3DRemasterTankDeaths.h.
+#include "W3DDevice/GameClient/W3DRemasterTankDeaths.h"
+#include "W3DDevice/GameClient/W3DRemasterTankDeathsMath.h"
+
+#include <windows.h>
+#include <string.h>
+#include <vector>
+
+#include "Common/FramePacer.h"
+#include "Common/GlobalData.h"
+#include "Common/KindOf.h"
+#include "Common/ThingTemplate.h"
+#include "GameClient/ClientRandomValue.h"
+#include "GameClient/Display.h"
+#include "GameClient/Drawable.h"
+#include "GameClient/GameClient.h"
+#include "GameClient/ParticleSys.h"
+#include "GameLogic/GameLogic.h"
+#include "GameLogic/Object.h"
+#include "W3DDevice/GameClient/BaseHeightMap.h"
+#include "W3DDevice/GameClient/W3DDisplay.h"
+#include "W3DDevice/GameClient/W3DScene.h"
+#include "WW3D2/rendobj.h"
+#include "WW3D2/htree.h"
+#include "WW3D2/assetmgr.h"
+#include "WWMath/aabox.h"
+#include "GameNetwork/GeneralsOnline/NGMP_include.h"	// NetworkLog (release log)
+
+namespace
+{
+// ---- tuning (world units, seconds) ----
+const float GRAVITY = 160.0f;
+const float TURRET_LIFE = 22.0f;	// then it sinks away over SINK_TIME
+const float SINK_TIME = 3.0f;
+const float FRAG_LIFE = 12.0f;
+const int MAX_WATCHED = 64;
+const int MAX_ACTIVE_DEATHS = 12;	// cap: at most this many deaths with live effects; older ones end early
+const int MAX_PIECES = 8;	// meshes cloned per turret
+const UnsignedInt WATCH_TIMEOUT_FRAMES = 4 * LOGICFRAMES_PER_SECOND;	// a watched drawable not drawn for this long is forgotten
+
+struct Watched
+{
+	DrawableID id;
+	Int turretBone;
+	UnsignedInt lastSeen;	// logic frame
+	Coord3D pos;
+};
+
+struct Piece
+{
+	RenderObjClass* robj;	// our clone, in the scene
+	Matrix3D rel;	// piece = frame * rel
+};
+
+struct Thrown
+{
+	std::vector<Piece> pieces;
+	W3DRemasterTDBody body;
+	Matrix3D orient;	// rotation only
+	float age, life;
+	ParticleSystemID smoke;
+	bool landedLogged;
+};
+
+struct Pending	// a timed secondary blast
+{
+	Coord3D pos;
+	float at;
+};
+
+struct Death
+{
+	Coord3D pos;
+	float age;
+	std::vector<Thrown> thrown;
+	std::vector<Pending> blasts;
+	ParticleSystemID fire, smoke;
+	float fireEnd, smokeEnd;
+};
+
+std::vector<Watched> s_watched;
+std::vector<Death> s_deaths;
+double s_lastTime = -1.0;	// effect clock: game time in seconds (logic frames + the smooth-motion phase)
+UnsignedInt s_logged = 0;
+int s_on = -1;
+bool s_logAll = false;	// -remasterTankDeaths log: testing aid, also logs every vehicle death (frame, template, place)
+
+const char* const s_fireNames[] = { "FireTankSmall", "SmolderingFire", "TankFire", nullptr };
+const char* const s_smokeNames[] = { "SmokeBurningBarricade01", "SmolderingSmoke", "SmallLightSmokeColumn", nullptr };
+const char* const s_trailNames[] = { "SmallLightSmokeColumn", "SmolderingSmoke", nullptr };
+const char* const s_blastNames[] = { "BuggyMissileExplosion", "MammothTankSubExplosionSmoke", "HumveeSubExplosionSmoke", nullptr };
+
+const ParticleSystemTemplate* findFirst(const char* const* names)
+{
+	if (TheParticleSystemManager == nullptr)
+		return nullptr;
+	for (int i = 0; names[i] != nullptr; ++i)
+		if (const ParticleSystemTemplate* t = TheParticleSystemManager->findTemplate(names[i]))
+			return t;
+	return nullptr;
+}
+
+ParticleSystemID startSystem(const char* const* names, const Coord3D& pos)
+{
+	const ParticleSystemTemplate* tmpl = findFirst(names);
+	if (tmpl == nullptr)
+		return INVALID_PARTICLE_SYSTEM_ID;
+	ParticleSystem* sys = TheParticleSystemManager->createParticleSystem(tmpl);
+	if (sys == nullptr)
+		return INVALID_PARTICLE_SYSTEM_ID;
+	sys->setPosition(&pos);
+	sys->setSaveable(FALSE);	// never in save games
+	return sys->getSystemID();
+}
+
+void endSystem(ParticleSystemID& id)
+{
+	if (id == INVALID_PARTICLE_SYSTEM_ID || TheParticleSystemManager == nullptr)
+		return;
+	if (ParticleSystem* sys = TheParticleSystemManager->findParticleSystem(id))
+		sys->destroy();	// stops emitting; existing particles fade out
+	id = INVALID_PARTICLE_SYSTEM_ID;
+}
+
+void moveSystem(ParticleSystemID id, const Coord3D& pos)
+{
+	if (id == INVALID_PARTICLE_SYSTEM_ID || TheParticleSystemManager == nullptr)
+		return;
+	if (ParticleSystem* sys = TheParticleSystemManager->findParticleSystem(id))
+		sys->setPosition(&pos);
+}
+
+float groundHeight(float x, float y)
+{
+	return TheTerrainRenderObject ? TheTerrainRenderObject->getHeightMapHeight(x, y, nullptr) : 0.0f;
+}
+
+void removeThrown(Thrown& t)
+{
+	for (Piece& p : t.pieces)
+	{
+		if (p.robj)
+		{
+			if (p.robj->Is_In_Scene() && W3DDisplay::m_3DScene != nullptr)
+				W3DDisplay::m_3DScene->Remove_Render_Object(p.robj);
+			REF_PTR_RELEASE(p.robj);
+		}
+	}
+	t.pieces.clear();
+	endSystem(t.smoke);
+}
+
+void endDeath(Death& d)
+{
+	for (Thrown& t : d.thrown)
+		removeThrown(t);
+	d.thrown.clear();
+	endSystem(d.fire);
+	endSystem(d.smoke);
+}
+
+bool isDescendant(const HTreeClass* tree, int bone, int ancestor)
+{
+	if (tree == nullptr || ancestor <= 0)
+		return false;
+	for (int guard = 0; bone > 0 && guard < 256; ++guard)
+	{
+		if (bone == ancestor)
+			return true;
+		bone = tree->Get_Parent_Index(bone);
+	}
+	return false;
+}
+
+bool skipPieceName(const char* name)
+{
+	if (name == nullptr)
+		return true;
+	const char* dot = strrchr(name, '.');
+	const char* n = dot ? dot + 1 : name;
+	// muzzle flashes and fx cards stay behind
+	return strstr(n, "FX") != nullptr || strstr(n, "MUZZLE") != nullptr || strstr(n, "FLASH") != nullptr;
+}
+
+/// EA's own death may already throw a turret (an OCL "CreateDebris" = a GenericDebris object made at the FINAL moment,
+/// before the dying tank is deleted). Read-only scan of the client's drawables for one near the tank.
+bool eaThrewDebris(const Coord3D& pos, DrawableID tankId)
+{
+	if (TheGameClient == nullptr)
+		return false;
+	for (Drawable* d = TheGameClient->firstDrawable(); d != nullptr; d = d->getNextDrawable())
+	{
+		if (d->getID() <= tankId)
+			continue;	// made before the tank: not this death's debris
+		const Object* obj = d->getObject();
+		if (obj == nullptr || obj->getTemplate() == nullptr)
+			continue;
+		if (obj->getTemplate()->getName().compareNoCase("GenericDebris") != 0)
+			continue;
+		const Coord3D* p = obj->getPosition();
+		const float dx = p->x - pos.x, dy = p->y - pos.y;
+		if (dx * dx + dy * dy < 40.0f * 40.0f)
+			return true;
+	}
+	return false;
+}
+
+void placeThrown(Thrown& t, float sink)
+{
+	Matrix3D frame = t.orient;
+	frame.Set_Translation(Vector3(t.body.pos[0], t.body.pos[1], t.body.pos[2] - sink));
+	for (Piece& p : t.pieces)
+	{
+		Matrix3D m;
+		Matrix3D::Multiply(frame, p.rel, &m);
+		p.robj->Set_Transform(m);
+	}
+}
+
+/// How far the lowest point of the pieces is below the ground (world AABBs, so any tumble works).
+float penetration(Thrown& t)
+{
+	float worst = 0.0f;
+	for (Piece& p : t.pieces)
+	{
+		const AABoxClass& box = p.robj->Get_Bounding_Box();
+		const float lowZ = box.Center.Z - box.Extent.Z;
+		const float g = groundHeight(box.Center.X, box.Center.Y);
+		if (g - lowZ > worst)
+			worst = g - lowZ;
+	}
+	return worst;
+}
+
+void stepThrown(Thrown& t, float dt)
+{
+	t.age += dt;
+	if (!t.body.resting)
+	{
+		t.orient.In_Place_Pre_Rotate_X(t.body.spin[0] * dt);
+		t.orient.In_Place_Pre_Rotate_Y(t.body.spin[1] * dt);
+		t.orient.In_Place_Pre_Rotate_Z(t.body.spin[2] * dt);
+		t.orient.Re_Orthogonalize();
+		t.body.fly(dt, GRAVITY);
+		placeThrown(t, 0.0f);
+		if (t.body.vel[2] <= 0.0f || t.body.bounces > 0)
+			t.body.hitGround(penetration(t));
+	}
+	placeThrown(t, W3DRemasterTD_SinkDepth(t.age, t.life, SINK_TIME, 12.0f));
+	Coord3D sp;
+	sp.x = t.body.pos[0];
+	sp.y = t.body.pos[1];
+	sp.z = t.body.pos[2];
+	moveSystem(t.smoke, sp);
+	if (t.age > t.life - SINK_TIME)
+		endSystem(t.smoke);
+}
+
+void throwPieces(Death& d, std::vector<Piece>& pieces, const Matrix3D& frameWorld, float life, float upSpeed)
+{
+	if (pieces.empty())
+		return;
+	Thrown t;
+	t.pieces.swap(pieces);
+	t.orient = frameWorld;
+	t.orient.Set_Translation(Vector3(0, 0, 0));
+	const Vector3 p0 = frameWorld.Get_Translation();
+	const float pos[3] = { p0.X, p0.Y, p0.Z };
+	const float ang = GameClientRandomValueReal(0.0f, 6.2831853f);
+	const float side = GameClientRandomValueReal(12.0f, 32.0f);
+	const float vel[3] = { cosf(ang) * side, sinf(ang) * side, upSpeed * GameClientRandomValueReal(0.8f, 1.15f) };
+	const float spin[3] = { GameClientRandomValueReal(-4.5f, 4.5f), GameClientRandomValueReal(-4.5f, 4.5f), GameClientRandomValueReal(-3.0f, 3.0f) };
+	t.body.init(pos, vel, spin);
+	t.age = 0.0f;
+	t.life = life;
+	t.landedLogged = false;
+	Coord3D sp;
+	sp.x = p0.X;
+	sp.y = p0.Y;
+	sp.z = p0.Z;
+	t.smoke = startSystem(s_trailNames, sp);
+	for (Piece& p : t.pieces)
+		W3DDisplay::m_3DScene->Add_Render_Object(p.robj);
+	placeThrown(t, 0.0f);
+	d.thrown.push_back(t);
+}
+
+/// Optional art from the tankdeath-art track: small hull fragments named ZHR_TDFRAG01..ZHR_TDFRAG08 (art\w3d\zhr_tdfrag*.w3d in
+/// GameData\RemasterModels). Missing models are simply skipped.
+void throwFragments(Death& d)
+{
+	WW3DAssetManager* am = WW3DAssetManager::Get_Instance();
+	if (am == nullptr)
+		return;
+	static int s_fragCount = -1;
+	if (s_fragCount < 0)
+	{
+		s_fragCount = 0;
+		char name[32];
+		for (int i = 1; i <= 8; ++i)
+		{
+			snprintf(name, sizeof(name), "ZHR_TDFRAG%02d", i);
+			if (!am->Render_Obj_Exists(name))
+				break;
+			s_fragCount = i;
+		}
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterTankDeaths: %d fragment models (ZHR_TDFRAG01..)", s_fragCount);
+	}
+	if (s_fragCount == 0)
+		return;
+	const int n = GameClientRandomValue(2, 4);
+	for (int k = 0; k < n; ++k)
+	{
+		char name[32];
+		snprintf(name, sizeof(name), "ZHR_TDFRAG%02d", GameClientRandomValue(1, s_fragCount));
+		RenderObjClass* r = am->Create_Render_Obj(name);
+		if (r == nullptr)
+			continue;
+		std::vector<Piece> one(1);
+		one[0].robj = r;
+		one[0].rel.Make_Identity();
+		Matrix3D frame(true);
+		frame.Rotate_Z(GameClientRandomValueReal(0.0f, 6.2831853f));
+		frame.Set_Translation(Vector3(d.pos.x + GameClientRandomValueReal(-6.0f, 6.0f), d.pos.y + GameClientRandomValueReal(-6.0f, 6.0f), d.pos.z + 6.0f));
+		throwPieces(d, one, frame, FRAG_LIFE, 70.0f);
+	}
+}
+} // namespace
+
+Bool W3DRemasterTankDeaths_On()
+{
+	if (s_on < 0)
+	{
+		Bool on = TheGlobalData->m_remasterTankDeaths != 0;
+		const AsciiString& sw = TheGlobalData->m_remasterTankDeathsSwitch;
+		if (sw.compareNoCase("on") == 0 || sw.compareNoCase("1") == 0)
+			on = TRUE;
+		else if (sw.compareNoCase("log") == 0)
+			on = TRUE, s_logAll = true;
+		else if (sw.compareNoCase("off") == 0 || sw.compareNoCase("0") == 0)
+			on = FALSE;
+		s_on = on ? 1 : 0;
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterTankDeaths: %s%s", on ? "on" : "off", s_logAll ? " (+ log of every vehicle death)" : "");
+	}
+	return s_on != 0;
+}
+
+void W3DRemasterTankDeaths_Watch(const Drawable* drawable, RenderObjClass* robj, Int turretBone)
+{
+	if (drawable == nullptr || TheGlobalData->m_headless || !W3DRemasterTankDeaths_On())
+		return;
+	const UnsignedInt now = TheGameLogic ? TheGameLogic->getFrame() : 0;
+	for (Watched& w : s_watched)
+	{
+		if (w.id == drawable->getID())
+		{
+			w.lastSeen = now;
+			w.pos = *drawable->getPosition();
+			if (turretBone > 0)
+				w.turretBone = turretBone;
+			return;
+		}
+	}
+	if ((int)s_watched.size() >= MAX_WATCHED)
+		s_watched.erase(s_watched.begin());
+	Watched w;
+	w.id = drawable->getID();
+	w.turretBone = turretBone;
+	w.lastSeen = now;
+	w.pos = *drawable->getPosition();
+	s_watched.push_back(w);
+}
+
+void W3DRemasterTankDeaths_DrawableGone(const Drawable* drawable, RenderObjClass* robj)
+{
+	if (drawable == nullptr || s_watched.empty())
+		return;
+	int found = -1;
+	for (int i = 0; i < (int)s_watched.size(); ++i)
+		if (s_watched[i].id == drawable->getID())
+			found = i;
+	if (found < 0)
+		return;
+	const Watched w = s_watched[found];
+	s_watched.erase(s_watched.begin() + found);
+	if (TheGameLogic == nullptr || TheGameLogic->isClearingGameData() || W3DDisplay::m_3DScene == nullptr)
+		return;
+	const UnsignedInt nowFrame = TheGameLogic->getFrame();
+	if (nowFrame - w.lastSeen > WATCH_TIMEOUT_FRAMES)
+		return;
+
+	if ((int)s_deaths.size() >= MAX_ACTIVE_DEATHS)
+	{
+		endDeath(s_deaths.front());
+		s_deaths.erase(s_deaths.begin());
+	}
+	s_deaths.push_back(Death());
+	Death& d = s_deaths.back();
+	d.pos = w.pos;
+	d.pos.z = groundHeight(w.pos.x, w.pos.y);
+	d.age = 0.0f;
+	d.fire = d.smoke = INVALID_PARTICLE_SYSTEM_ID;
+
+	// (a) turret pop-off - only when EA's death did not throw one already
+	int pieces = 0;
+	const bool eaDebris = eaThrewDebris(w.pos, w.id);
+	if (!eaDebris && robj != nullptr && w.turretBone > 0)
+	{
+		const HTreeClass* tree = robj->Get_HTree();
+		const Matrix3D turretWorld = robj->Get_Bone_Transform(w.turretBone);
+		Matrix3D inv;
+		turretWorld.Get_Orthogonal_Inverse(inv);
+		std::vector<Piece> list;
+		const int n = robj->Get_Num_Sub_Objects();
+		for (int i = 0; i < n && (int)list.size() < MAX_PIECES; ++i)
+		{
+			RenderObjClass* sub = robj->Get_Sub_Object(i);
+			if (sub == nullptr)
+				continue;
+			const int bone = robj->Get_Sub_Object_Bone_Index(sub);
+			if (sub->Class_ID() == RenderObjClass::CLASSID_MESH && !sub->Is_Hidden() && !skipPieceName(sub->Get_Name())
+				&& isDescendant(tree, bone, w.turretBone))
+			{
+				if (RenderObjClass* clone = sub->Clone())
+				{
+					Piece p;
+					p.robj = clone;
+					Matrix3D::Multiply(inv, sub->Get_Transform(), &p.rel);
+					list.push_back(p);
+				}
+			}
+			sub->Release_Ref();
+		}
+		pieces = (int)list.size();
+		throwPieces(d, list, turretWorld, TURRET_LIFE, 95.0f);
+	}
+
+	// (b) burning wreck
+	Coord3D firePos = d.pos;
+	firePos.z += 4.0f;
+	d.fire = startSystem(s_fireNames, firePos);
+	d.fireEnd = GameClientRandomValueReal(7.0f, 10.0f);
+	d.smoke = startSystem(s_smokeNames, firePos);
+	d.smokeEnd = GameClientRandomValueReal(18.0f, 25.0f);
+	if (TheGameClient)
+		TheGameClient->addScorch(&d.pos, GameClientRandomValueReal(18.0f, 24.0f), (Scorches)GameClientRandomValue(SCORCH_1, SCORCH_4));
+
+	// (c) secondary blasts
+	const int blasts = GameClientRandomValue(2, 3);
+	for (int i = 0; i < blasts; ++i)
+	{
+		Pending p;
+		p.pos = d.pos;
+		p.pos.x += GameClientRandomValueReal(-10.0f, 10.0f);
+		p.pos.y += GameClientRandomValueReal(-10.0f, 10.0f);
+		p.pos.z += GameClientRandomValueReal(3.0f, 9.0f);
+		p.at = GameClientRandomValueReal(0.3f, 2.5f);
+		d.blasts.push_back(p);
+	}
+
+	throwFragments(d);
+
+	if (s_logged < 20 || s_logAll)
+	{
+		++s_logged;
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterTankDeaths: f=%u death at (%.0f,%.0f) turret %s (%d pieces), %d blasts, fire %s, smoke %s",
+			nowFrame, d.pos.x, d.pos.y, eaDebris ? "thrown by EA (ours skipped)" : (pieces ? "popped" : "none"), pieces, blasts,
+			d.fire != INVALID_PARTICLE_SYSTEM_ID ? "yes" : "no", d.smoke != INVALID_PARTICLE_SYSTEM_ID ? "yes" : "no");
+	}
+}
+
+void W3DRemasterTankDeaths_Update()
+{
+	if (TheGameLogic == nullptr || TheGlobalData == nullptr || !W3DRemasterTankDeaths_On())
+		return;
+	// The effect clock follows the game (logic frames + the smooth-motion phase): it stops in a pause, runs fast in a
+	// fast replay, and a picture at a given logic frame always shows the same moment of the effect.
+	const UnsignedInt frame = TheGameLogic->getFrame();
+	const Real phase = (TheFramePacer != nullptr && TheFramePacer->isSmoothMotion()) ? TheFramePacer->getLogicFramePhase() : 1.0f;
+	const double now = ((double)frame - 1.0 + (double)phase) / (double)LOGICFRAMES_PER_SECOND;
+	float dt = s_lastTime >= 0.0 ? (float)(now - s_lastTime) : 0.0f;
+	s_lastTime = now;
+	if (dt < 0.0f)
+		dt = 0.0f;	// a new game / a loaded save
+	if (dt > 1.0f)
+		dt = 1.0f;
+
+	if (s_logAll && TheGameClient != nullptr)
+	{
+		// testing aid: every dying vehicle, seen or not (read-only scan)
+		static UnsignedInt s_scanFrame = 0;
+		if (frame != s_scanFrame)
+		{
+			s_scanFrame = frame;
+			for (Drawable* d = TheGameClient->firstDrawable(); d != nullptr; d = d->getNextDrawable())
+			{
+				const Object* obj = d->getObject();
+				if (obj == nullptr || !obj->isEffectivelyDead() || !obj->isKindOf(KINDOF_VEHICLE))
+					continue;
+				bool known = false;
+				for (const Watched& w : s_watched)
+					known = known || w.id == d->getID();
+				if (known)
+					continue;
+				NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterTankDeaths: f=%u dying %s id %u at %.0f,%.0f", frame,
+					obj->getTemplate() ? obj->getTemplate()->getName().str() : "?", (unsigned)d->getID(), obj->getPosition()->x, obj->getPosition()->y);
+				W3DRemasterTankDeaths_Watch(d, nullptr, 0);
+			}
+		}
+	}
+
+	// forget watched drawables that were not drawn for a while
+	for (int i = (int)s_watched.size() - 1; i >= 0; --i)
+		if (frame - s_watched[i].lastSeen > 4 * WATCH_TIMEOUT_FRAMES)
+			s_watched.erase(s_watched.begin() + i);
+
+	if (dt <= 0.0f || s_deaths.empty())
+		return;
+	// physics in steps of at most 1/30 s
+	const int steps = (int)(dt * 30.0f) + 1;
+	const float sub = dt / (float)steps;
+	for (int i = (int)s_deaths.size() - 1; i >= 0; --i)
+	{
+		Death& d = s_deaths[i];
+		d.age += dt;
+		for (int b = (int)d.blasts.size() - 1; b >= 0; --b)
+		{
+			if (d.age < d.blasts[b].at)
+				continue;
+			const Coord3D bp = d.blasts[b].pos;
+			ParticleSystemID id = startSystem(s_blastNames, bp);
+			(void)id;	// one-shot systems end by themselves
+			if (TheDisplay)
+			{
+				RGBColor c;
+				c.red = 1.0f;
+				c.green = 0.62f;
+				c.blue = 0.25f;
+				TheDisplay->createLightPulse(&bp, &c, 18.0f, 40.0f, 2, 14);
+			}
+			d.blasts.erase(d.blasts.begin() + b);
+		}
+		for (Thrown& t : d.thrown)
+			for (int k = 0; k < steps; ++k)
+				stepThrown(t, sub);
+		for (int k = (int)d.thrown.size() - 1; k >= 0; --k)
+		{
+			if (d.thrown[k].age >= d.thrown[k].life)
+			{
+				removeThrown(d.thrown[k]);
+				d.thrown.erase(d.thrown.begin() + k);
+			}
+		}
+		if (d.age >= d.fireEnd)
+			endSystem(d.fire);
+		if (d.age >= d.smokeEnd)
+			endSystem(d.smoke);
+		if (d.thrown.empty() && d.blasts.empty() && d.fire == INVALID_PARTICLE_SYSTEM_ID && d.smoke == INVALID_PARTICLE_SYSTEM_ID)
+			s_deaths.erase(s_deaths.begin() + i);
+	}
+}
+
+void W3DRemasterTankDeaths_Reset()
+{
+	for (Death& d : s_deaths)
+	{
+		for (Thrown& t : d.thrown)
+			removeThrown(t);
+		d.thrown.clear();
+		// particle systems: the particle manager resets itself with the map; just forget the ids
+	}
+	s_deaths.clear();
+	s_watched.clear();
+	s_lastTime = -1.0;
+}
+
+Bool W3DRemasterTankDeaths_SelfTest(void (*print)(const char* line))
+{
+	bool ok = true;
+	char line[200];
+	// a turret thrown up at 95 u/s lands and rests within 3 bounces, never below the ground
+	W3DRemasterTDBody b;
+	const float p[3] = { 0, 0, 10 }, v[3] = { 20, 0, 95 }, w[3] = { 3, 2, 1 };
+	b.init(p, v, w);
+	float t = 0.0f, peak = 0.0f;
+	for (int i = 0; i < 2000 && !b.resting; ++i)
+	{
+		b.fly(1.0f / 60.0f, GRAVITY);
+		if (b.pos[2] > peak)
+			peak = b.pos[2];
+		if (b.pos[2] < 0.0f)
+			b.hitGround(-b.pos[2]);
+		t += 1.0f / 60.0f;
+	}
+	ok = ok && b.resting && b.bounces <= W3DRemasterTDBody::MAX_BOUNCES && b.pos[2] >= 0.0f && peak > 30.0f && peak < 50.0f && t < 4.0f;
+	snprintf(line, sizeof(line), "tankdeaths.body: rest=%d bounces=%d peak=%.1f time=%.2f z=%.2f %s", b.resting ? 1 : 0, b.bounces, peak, t,
+		b.pos[2], ok ? "PASS" : "FAIL");
+	if (print)
+		print(line);
+	const bool sinkOk = W3DRemasterTD_SinkDepth(10.0f, 22.0f, 3.0f, 12.0f) == 0.0f && W3DRemasterTD_SinkDepth(22.0f, 22.0f, 3.0f, 12.0f) == 12.0f
+		&& W3DRemasterTD_SinkDepth(20.5f, 22.0f, 3.0f, 12.0f) > 5.9f && W3DRemasterTD_SinkDepth(20.5f, 22.0f, 3.0f, 12.0f) < 6.1f;
+	snprintf(line, sizeof(line), "tankdeaths.sink: %s", sinkOk ? "PASS" : "FAIL");
+	if (print)
+		print(line);
+	return (ok && sinkOk) ? TRUE : FALSE;
+}
