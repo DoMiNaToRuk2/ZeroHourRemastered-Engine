@@ -826,9 +826,9 @@ static void drawableGone(const Drawable* drawable, RenderObjClass* robj, Bool li
 	firePos.z = groundHeight(firePos.x, firePos.y) + 4.0f;
 	d.firePos = firePos;
 	d.fire = startSystem(s_fireNames, firePos, kBudgetWreck);
-	d.fireEnd = w.light ? GameClientRandomValueReal(4.0f, 6.0f) : GameClientRandomValueReal(7.0f, 10.0f);
+	d.fireEnd = w.light ? GameClientRandomValueReal(5.0f, 8.0f) : GameClientRandomValueReal(7.0f, 10.0f);
 	d.smoke = startSystem(s_smokeNames, firePos, kBudgetWreck);
-	d.smokeEnd = w.light ? GameClientRandomValueReal(9.0f, 14.0f) : GameClientRandomValueReal(18.0f, 25.0f);
+	d.smokeEnd = w.light ? GameClientRandomValueReal(12.0f, 18.0f) : GameClientRandomValueReal(18.0f, 25.0f);
 	if (TheGameClient)
 		TheGameClient->addScorch(&d.pos, w.light ? GameClientRandomValueReal(12.0f, 16.0f) : GameClientRandomValueReal(18.0f, 24.0f), (Scorches)GameClientRandomValue(SCORCH_1, SCORCH_4));
 
