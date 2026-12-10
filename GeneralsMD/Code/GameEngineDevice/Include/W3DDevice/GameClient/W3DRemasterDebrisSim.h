@@ -481,6 +481,60 @@ inline void W3DRemasterDebrisLaunchSpall(W3DRemasterDebrisChunk& c, W3DRemasterD
 	c.spin = rng.range(2.0f, 7.0f) * (rng.unit() < 0.5f ? -1.0f : 1.0f);
 }
 
+/// A neighbouring building's footprint box (snapshot taken when the burst starts; read-only, drawing only).
+/// Centre cx, cy; turned by (cs, sn) = cos / sin of its orientation; half sizes hx, hy; top = absolute z of its roof.
+struct W3DRemasterDebrisBox
+{
+	float cx = 0, cy = 0, cs = 1, sn = 0, hx = 0, hy = 0, top = 0;
+};
+
+/// Is world point (x, y) inside the box grown by margin? Gives its local coordinates.
+inline bool W3DRemasterDebrisInBox(const W3DRemasterDebrisBox& b, float x, float y, float margin, float& lx, float& ly)
+{
+	const float dx = x - b.cx, dy = y - b.cy;
+	lx = dx * b.cs + dy * b.sn;
+	ly = -dx * b.sn + dy * b.cs;
+	return std::fabs(lx) < b.hx + margin && std::fabs(ly) < b.hy + margin;
+}
+
+/// After a step: a flying piece that moved from outside into a neighbouring building's walls (below its roof) bounces
+/// off that wall (the wall's normal speed reversed and damped, put back where it was) instead of flying through it.
+/// A piece that lies still inside a neighbour (fell through its roof, or started over it) is hidden in that building:
+/// returns 2 so the caller lets it sink at once. Returns 1 on a wall bounce, else 0. Drawing only.
+inline int W3DRemasterDebrisCollideBoxes(W3DRemasterDebrisChunk& c, float prevX, float prevY,
+	const W3DRemasterDebrisBox* boxes, int n, float keep = 0.35f)
+{
+	const float m = c.radius * 0.5f;
+	for (int i = 0; i < n; ++i)
+	{
+		const W3DRemasterDebrisBox& b = boxes[i];
+		if (c.pos[2] - c.radius * 0.5f >= b.top)
+			continue;	// over its roof
+		float lx, ly;
+		if (!W3DRemasterDebrisInBox(b, c.pos[0], c.pos[1], m, lx, ly))
+			continue;
+		if (c.resting)
+			return 2;
+		float px, py;
+		if (W3DRemasterDebrisInBox(b, prevX, prevY, m, px, py))
+			continue;	// was already inside (came through the roof): hidden by the building, lies there and sinks
+		// which wall it crossed: the side it came from
+		float vlx = c.vel[0] * b.cs + c.vel[1] * b.sn;
+		float vly = -c.vel[0] * b.sn + c.vel[1] * b.cs;
+		if (std::fabs(px) >= b.hx + m)
+			vlx = -vlx * keep;
+		else
+			vly = -vly * keep;
+		c.vel[0] = vlx * b.cs - vly * b.sn;
+		c.vel[1] = vlx * b.sn + vly * b.cs;
+		c.pos[0] = prevX;
+		c.pos[1] = prevY;
+		c.spin *= 0.6f;
+		return 1;
+	}
+	return 0;
+}
+
 /// How many pieces break off a badly damaged building: about a quarter of its break-up count, 3..6.
 inline int W3DRemasterDebrisSpallCount(int breakUpCount)
 {
