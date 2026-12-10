@@ -644,6 +644,8 @@ static void drawableGone(const Drawable* drawable, RenderObjClass* robj, Bool li
 		const Object* obj = drawable->getObject();
 		if (obj == nullptr)
 		{
+			if (generic)
+				return;	// every object-less drawable (client-only props, shells ...) passes through ~W3DModelDraw: no log
 			static int s_noObjLogged = 0;
 			if (s_noObjLogged < 4)
 			{
