@@ -4964,7 +4964,14 @@ void W3DModelDraw::remasterRagdollUpdate()
 			}
 			// bottom / top of the body for the "higher bones get pushed more" weight
 			float zMin = 1.0e9f, zMax = -1.0e9f;
-			for (int i = 1; i < n; ++i) { if (cur[i].z < zMin) zMin = cur[i].z; if (cur[i].z > zMax) zMax = cur[i].z; }
+			for (int i = 1; i < n; ++i)
+			{
+				const float ddx = cur[i].x - objPos.X, ddy = cur[i].y - objPos.Y, ddz = cur[i].z - objPos.Z;
+				if (ddx * ddx + ddy * ddy + ddz * ddz > W3DRemasterRagdollSim::FAR_BONE * W3DRemasterRagdollSim::FAR_BONE)
+					continue;	// parked (hidden) bones are no body part
+				if (cur[i].z < zMin) zMin = cur[i].z;
+				if (cur[i].z > zMax) zMax = cur[i].z;
+			}
 			const float hgt = (zMax - zMin > 0.5f) ? (zMax - zMin) : 1.0f;
 			for (int i = 0; i < n; ++i)
 			{
@@ -5094,6 +5101,8 @@ void W3DModelDraw::remasterRagdollUpdate()
 		static Int s_gaveUp = 0;
 		for (int i = 1; i < n; ++i)
 		{
+			if (rd->sim.fixed(i))
+				continue;	// mover dummies and parked (hidden) bones keep their animated place
 			const W3DRemasterRagdollSim::V3& q = rd->sim.position(i);
 			const Real dx = q.x - objPos.X, dy = q.y - objPos.Y, dz = q.z - objPos.Z;
 			if (dx * dx + dy * dy + dz * dz > 40.0f * 40.0f)

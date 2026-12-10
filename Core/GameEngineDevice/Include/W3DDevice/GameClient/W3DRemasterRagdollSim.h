@@ -69,6 +69,14 @@ public:
 			for (int j = i + 1; j < count; ++j)
 				if (m_parent[j] == i) { m_fixed[i] = true; break; }
 		}
+		// "parked" bones: EA hides unused parts by moving their bones far away (thousands of units). They are no body
+		// part: they keep their animated place and are tied to nothing
+		for (int i = 1; i < count; ++i)
+			if (!m_fixed[i] && dist(m_pos0[i], m_pos0[0]) > FAR_BONE)
+			{
+				m_fixed[i] = true;
+				m_parent[i] = -1;
+			}
 		for (int i = 1; i < count; ++i)
 			if (m_parent[i] >= 1 && m_fixed[m_parent[i]])
 				m_parent[i] = -1;
@@ -138,6 +146,7 @@ public:
 	bool asleep() const { return m_asleep; }
 	int count() const { return m_count; }
 	const V3 &position(int i) const { return m_pos[i]; }
+	bool fixed(int i) const { return m_fixed[i]; }
 	/// move the whole body (positions and verlet history together: no speed change); fixed bones stay
 	void translate(const V3 &d)
 	{
@@ -294,6 +303,7 @@ public:
 	}
 
 	static const int ITERATIONS = 8;
+	static constexpr float FAR_BONE = 40.0f;	// a bone this far from the model's root at the take-over is "parked" 
 	static constexpr float MIN_LEN = 0.05f;
 	static constexpr float RADIUS = 0.45f;	// limbs (x skeleton size / 12)
 	static constexpr float TRUNK_RADIUS = 0.75f;	// pelvis / chest
