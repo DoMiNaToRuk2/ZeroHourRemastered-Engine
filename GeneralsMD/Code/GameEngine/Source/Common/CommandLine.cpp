@@ -2421,6 +2421,13 @@ Int parseRemasterSceneLightsShadows(char *args[], int num)
 	return 2;
 }
 
+Int parseRemasterSteadyLightPulses(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterSteadyLightPulsesSwitch = args[1];
+	return 2;
+}
+
 Int parseRemasterSceneLightsMax(char *args[], int num)
 {
 	if (num > 1)
@@ -2928,6 +2935,7 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterSceneLightsShadows", parseRemasterSceneLightsShadows },
 	{ "-remasterHDModels", parseRemasterHDModels },
 	{ "-remasterHDModelsDir", parseRemasterHDModelsDir },
+	{ "-remasterSteadyLightPulses", parseRemasterSteadyLightPulses },
 	{ "-remasterRenderClock", parseRemasterRenderClock },
 	{ "-remasterPausePan", parseRemasterPausePan },
 	{ "-showLowFPS", parseRemasterShowLowFPS },

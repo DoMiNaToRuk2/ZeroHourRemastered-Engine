@@ -831,6 +831,8 @@ public:
 	AsciiString m_remasterSceneLightsStrength;	///< -remasterSceneLightsStrength <0..4>: overrides it
 	Int m_remasterSceneLightsShadows;	///< Options.ini RemasterSceneLightsShadows = Off (default) / On: things block the scene lights (screen-space shadows)
 	AsciiString m_remasterSceneLightsShadowsSwitch;	///< -remasterSceneLightsShadows <on|off>: overrides it
+	Int m_remasterSteadyLightPulses;	///< Options.ini RemasterSteadyLightPulses = Off (default) / On: explosion/fire flashes fade per logic frame, not per drawn frame
+	AsciiString m_remasterSteadyLightPulsesSwitch;	///< -remasterSteadyLightPulses <on|off>: overrides it
 	AsciiString m_remasterSceneLightsMax;	///< -remasterSceneLightsMax <1..16>: testing aid, the most lights used (empty = 16)
 	// Upgrade parts (draw-only add-ons, docs\plans\MODELS_AND_UPGRADES.md section 3; after the last remaster member, G56)
 	Int m_remasterUpgradeParts;	///< Options.ini RemasterUpgradeParts = Off (default) / On (0 / 1): units show small extra parts for upgrades they have (client only, never read by logic)

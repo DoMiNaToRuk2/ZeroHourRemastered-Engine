@@ -743,16 +743,23 @@ void RTS3DScene::remasterBeginShadowFrame(RenderInfoClass &rinfo)
 	{
 		W3DRemasterShadowLight lights[16];
 		Int count = 0;
+		Int statTotal = 0, statEnabled = 0, statPoint = 0, statRanged = 0;	// fx track: release-log diagnostics only
 		RefRenderObjListIterator it(&m_dynamicLightList);
 		for (it.First(); !it.Is_Done() && count < 16; it.Next())
 		{
 			W3DDynamicLight* light = (W3DDynamicLight*)it.Peek_Obj();
-			if (!light->isEnabled() || light->Get_Type() != LightClass::POINT)
+			++statTotal;
+			if (!light->isEnabled())
 				continue;
+			++statEnabled;
+			if (light->Get_Type() != LightClass::POINT)
+				continue;
+			++statPoint;
 			double inner = 0.0, outer = 0.0;
 			light->Get_Far_Attenuation_Range(inner, outer);
 			if (inner < 0.1 || outer <= inner)
 				continue;	// as the terrain's dynamic lighting skips them
+			++statRanged;
 			const Vector3 pos = light->Get_Position();
 			if (rinfo.Camera.Cull_Sphere(SphereClass(pos, (Real)outer)))
 				continue;
@@ -776,6 +783,7 @@ void RTS3DScene::remasterBeginShadowFrame(RenderInfoClass &rinfo)
 			W3DRemaster_ShadowLights(lights, count);
 		if (fxWanted)
 		{
+			W3DRemaster_FxLightStats(statTotal, statEnabled, statPoint, statRanged, count);
 			const float sunColor[3] = { diffuse.X, diffuse.Y, diffuse.Z };
 			const float ambientColor[3] = { ambient.X, ambient.Y, ambient.Z };
 			W3DRemaster_FxSceneLights(true, sunTowards, sunColor, ambientColor, lights, count);

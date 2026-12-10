@@ -28,6 +28,9 @@
 #include <stdlib.h>
 
 #include "W3DDevice/GameClient/W3DDynamicLight.h"
+#include "Common/GlobalData.h"	// 0 Hour Remastered (fx track): RemasterSteadyLightPulses (read only)
+#include "GameLogic/GameLogic.h"	// 0 Hour Remastered (fx track): the logic frame (read only)
+#include "GameNetwork/GeneralsOnline/NGMP_include.h"	// NetworkLog, the release log
 
 W3DDynamicLight::W3DDynamicLight():
 LightClass(LightClass::POINT)
@@ -35,6 +38,7 @@ LightClass(LightClass::POINT)
 
 	m_priorEnable = false;
 	m_enabled = true;
+	m_fadeLogicFrame = 0;
 
 }
 
@@ -42,7 +46,60 @@ W3DDynamicLight::~W3DDynamicLight()
 {
 }
 
+// 0 Hour Remastered (fx track): RemasterSteadyLightPulses = Off (default) / On, -remasterSteadyLightPulses on|off.
+// A light pulse (an explosion's or a fire's flash) grows and fades over a number of LOGIC frames (FXList LightPulse times are
+// parsed as logic durations), but the classic code steps it once per DRAWN frame, so at a high frame rate the flash lasts only a
+// fraction of its intended time (and it keeps fading while the game is paused). On: the fade steps once per logic frame, so the
+// flash lasts as long as designed at any frame rate and holds while paused. Client-side visuals only: the light is a client object,
+// the logic frame is read only, nothing in the game logic changes.
+static Bool W3DDynamicLight_SteadyPulses()
+{
+	static Int s_logged = -1;
+	if (TheGlobalData == nullptr || TheGameLogic == nullptr)
+		return FALSE;
+	Bool on = TheGlobalData->m_remasterSteadyLightPulses == 1;
+	const char* source = "RemasterSteadyLightPulses";
+	const AsciiString& sw = TheGlobalData->m_remasterSteadyLightPulsesSwitch;
+	if (!sw.isEmpty())
+	{
+		if (sw.compareNoCase("on") == 0) { on = TRUE; source = "-remasterSteadyLightPulses"; }
+		else if (sw.compareNoCase("off") == 0) { on = FALSE; source = "-remasterSteadyLightPulses"; }
+	}
+	if (s_logged != (Int)on)
+	{
+		s_logged = (Int)on;
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: steady light pulses %s (%s): explosion and fire flashes fade per %s frame",
+			on ? "on" : "off", source, on ? "logic" : "drawn");
+	}
+	return on;
+}
+
 void W3DDynamicLight::On_Frame_Update()
+{
+	if (!m_enabled) {
+		return;
+	}
+	if (m_decayFrameCount != 0 || m_increaseFrameCount != 0)
+	{
+		if (W3DDynamicLight_SteadyPulses())
+		{
+			// step the fade once per logic frame that passed since the last step (several in a fast-forward, none while paused)
+			const UnsignedInt now = TheGameLogic->getFrame();
+			UnsignedInt steps = now - m_fadeLogicFrame;
+			if (now < m_fadeLogicFrame)
+				steps = 1;	// a new game restarted the frame counter
+			m_fadeLogicFrame = now;
+			if (steps > 1000)
+				steps = 1000;
+			for (UnsignedInt i = 0; i < steps && m_enabled; ++i)
+				stepFade();
+			return;
+		}
+	}
+	stepFade();
+}
+
+void W3DDynamicLight::stepFade()
 {
 	if (!m_enabled) {
 		return;
@@ -84,4 +141,5 @@ void W3DDynamicLight::setFrameFade(UnsignedInt frameIncreaseTime, UnsignedInt de
 	m_targetAmbient = Ambient;
 	m_targetDiffuse = Diffuse;
 	m_targetRange = FarAttenEnd;
+	m_fadeLogicFrame = TheGameLogic ? TheGameLogic->getFrame() : 0;	// 0 Hour Remastered (fx track): RemasterSteadyLightPulses
 }

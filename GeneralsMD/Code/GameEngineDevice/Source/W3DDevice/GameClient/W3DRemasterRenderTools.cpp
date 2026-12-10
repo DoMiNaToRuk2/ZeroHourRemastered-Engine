@@ -3344,6 +3344,36 @@ bool W3DRemaster_FxWanted()
 #endif
 }
 
+void W3DRemaster_FxLightStats(int total, int enabled, int point, int ranged, int inView)
+{
+#if RTS_REMASTER_D3D11
+	// fx track: the light boards came out empty; this tells whether the game has no lights, or the lights are off/culled
+	static int s_calls = 0, s_total = 0, s_enabled = 0, s_point = 0, s_ranged = 0, s_inView = 0, s_maxInView = 0, s_framesWith = 0;
+	if (!s_fxOn)
+		return;
+	++s_calls;
+	s_total += total;
+	s_enabled += enabled;
+	s_point += point;
+	s_ranged += ranged;
+	s_inView += inView;
+	s_maxInView = inView > s_maxInView ? inView : s_maxInView;
+	s_framesWith += inView > 0 ? 1 : 0;
+	if (s_calls >= 600)
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Scene lights (fx): logic frame %u, last 600 drawn frames: frames with lights in view %d, most in one frame %d; "
+			"sums: listed %d, enabled %d, point %d, with range %d, in view %d", TheGameLogic != nullptr ? (unsigned)TheGameLogic->getFrame() : 0u, s_framesWith, s_maxInView, s_total, s_enabled, s_point, s_ranged, s_inView);
+		s_calls = s_total = s_enabled = s_point = s_ranged = s_inView = s_maxInView = s_framesWith = 0;
+	}
+#else
+	(void)total;
+	(void)enabled;
+	(void)point;
+	(void)ranged;
+	(void)inView;
+#endif
+}
+
 void W3DRemaster_FxSceneLights(bool sceneAllows, const float sunTowards[3], const float sunColor[3], const float ambient[3],
 	const W3DRemasterShadowLight* lights, int count)
 {

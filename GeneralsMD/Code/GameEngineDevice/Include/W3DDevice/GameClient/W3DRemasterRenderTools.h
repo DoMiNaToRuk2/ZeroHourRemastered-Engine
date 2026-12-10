@@ -106,6 +106,8 @@ void W3DRemaster_ShadowLights(const W3DRemasterShadowLight* lights, int count);
 bool W3DRemaster_FxWanted();
 /// fx track: this scene's sun (towards it, not normalised), sun diffuse and ambient (0..1) and dynamic point lights, given at the
 /// Terrain pass's begin; handed to the renderer at the Particles pass's begin. sceneAllows false (mirror and custom passes) = none.
+/// fx track: diagnostics of the dynamic light list for the release log (read only): every 600 calls one line with the totals
+void W3DRemaster_FxLightStats(int total, int enabled, int point, int ranged, int inView);
 void W3DRemaster_FxSceneLights(bool sceneAllows, const float sunTowards[3], const float sunColor[3], const float ambient[3],
 	const W3DRemasterShadowLight* lights, int count);
 /// W5/F5 chunk 4: true while the map is on and objects just off screen should cast into the view (lengthScale: RemasterShadowLength)

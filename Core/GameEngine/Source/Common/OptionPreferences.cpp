@@ -1512,6 +1512,13 @@ Int OptionPreferences::getRemasterSceneLightsShadows()
 	return remasterOnOffKey(*this, "RemasterSceneLightsShadows");
 }
 
+// 0 Hour Remastered (fx track): RemasterSteadyLightPulses = Off (default) / On: explosion and fire flashes (the game's light pulses)
+// fade once per logic frame instead of once per drawn frame, so they last as long as designed at a high frame rate. Anything else is Off.
+Int OptionPreferences::getRemasterSteadyLightPulses()
+{
+	return remasterOnOffKey(*this, "RemasterSteadyLightPulses");
+}
+
 // 0 Hour Remastered (F6): RemasterSoftParticlesStreaks = Off / On (default): missile and jet trails soften too. Only Off turns it off.
 Int OptionPreferences::getRemasterSoftParticlesStreaks()
 {
