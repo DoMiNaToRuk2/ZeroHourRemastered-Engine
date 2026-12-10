@@ -846,6 +846,9 @@ public:
 	AsciiString m_remasterTankDeathsSwitch;	///< -remasterTankDeaths <on|off>: overrides RemasterTankDeaths
 	Int m_remasterRagdolls;	///< Options.ini RemasterRagdolls = Off (default) / On (0 / 1): dying infantry go limp (client-side pose only, never read by logic)
 	AsciiString m_remasterRagdollsSwitch;	///< -remasterRagdolls <on|off>: overrides RemasterRagdolls
+	// 0 Hour Remastered weather (rain): drawing only, never read by logic
+	Int m_remasterRain;	///< Options.ini RemasterRain = 0 off (default) / 1 some maps (picked by the map name) / 2 always (never on snow maps): rain streaks, splashes, wet ground and an overcast grade (W3DRemasterRain, drawing only)
+	AsciiString m_remasterRainSwitch;	///< -remasterRain <off|some|always>: overrides RemasterRain
 	Bool m_remasterUpgradePartsForce;	///< -remasterUpgradePartsForce: testing aid, every unit in the add-on table shows its parts whether or not it has the upgrade (picture boards; client only)
 	Int m_remasterModelsFiles;	///< set by ArchiveFileSystem::loadMods: how many add-on models (art\w3d\zhr_*.w3d) were mounted from GameData\RemasterModels
 

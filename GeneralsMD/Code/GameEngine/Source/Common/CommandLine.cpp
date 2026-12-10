@@ -2044,6 +2044,16 @@ Int parseRemasterUpgradeParts(char *args[], int num)
 	return 2;
 }
 
+// 0 Hour Remastered (weather): -remasterRain <off|some|always> overrides RemasterRain. Drawing only.
+Int parseRemasterRain(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterRainSwitch = args[1];
+	}
+	return 2;
+}
+
 // 0 Hour Remastered (building break-up): -remasterBuildingDebris <on|off> overrides RemasterBuildingDebris. Client only.
 Int parseRemasterBuildingDebris(char *args[], int num)
 {
@@ -2925,6 +2935,7 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterBuildingDebris", parseRemasterBuildingDebris },
 	{ "-remasterBuildingDebrisDemo", parseRemasterBuildingDebrisDemo },
 	{ "-remasterRagdolls", parseRemasterRagdolls },
+	{ "-remasterRain", parseRemasterRain },
 	{ "-remasterHDTexturesDir", parseRemasterHDTexturesDir },
 	{ "-remasterHDTerrainScale", parseRemasterHDTerrainScale },
 	{ "-remasterSoftParticlesFade", parseRemasterSoftParticlesFade },

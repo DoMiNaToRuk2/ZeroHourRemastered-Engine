@@ -1326,6 +1326,23 @@ Int OptionPreferences::getRemasterRagdolls()
 	return remasterOnOffKey(*this, "RemasterRagdolls");
 }
 
+// 0 Hour Remastered (weather): RemasterRain = 0 off (default) / 1 some maps (picked by the map name, about 1 in 3, never
+// snow or desert-looking maps) / 2 always (never snow maps). Off / Some / Always / On (= 1) accepted. Drawing only.
+Int OptionPreferences::getRemasterRain()
+{
+	OptionPreferences::const_iterator it = find("RemasterRain");
+	if (it == end())
+		return 0;
+
+	AsciiString value = it->second;
+	value.trim();
+	if (value.compareNoCase("2") == 0 || value.compareNoCase("always") == 0)
+		return 2;
+	if (value.compareNoCase("1") == 0 || value.compareNoCase("some") == 0 || value.compareNoCase("on") == 0 || value.compareNoCase("yes") == 0)
+		return 1;
+	return 0;
+}
+
 // 0 Hour Remastered (tank deaths): RemasterTankDeaths = Off (default) / On: client-only tank death effects (turret
 // pop-off, burning hulk, secondary blasts). Drawing only, never read by logic.
 Int OptionPreferences::getRemasterTankDeaths()
