@@ -50,8 +50,8 @@ static const LayerDef kLayerDefs[kLayers] =
 {
 	// centreFrac min  max   halfFrac min  max   halfZ  min  max  spacing per  maxCol size alpha speed sway near0 near1 soft
 	{  0.16f,    35.f, 90.f, 0.0f,    45.f, 45.f, 0.0f, 40.f, 40.f, 9.0f, 2,  400,   2.6f, 0.30f, 1.35f, 2.5f, 14.f, 40.f, 1 },
-	{  0.45f,    60.f, 700.f,0.28f,   60.f, 220.f,0.0f, 90.f, 90.f, 8.0f, 2,  2200,  1.6f, 0.42f, 1.15f, 2.0f, 30.f, 70.f, 1 },
-	{  1.00f,    0.f,  1e9f, 0.80f,  150.f, 600.f,0.0f, 75.f, 75.f, 7.0f, 1,  8000,  1.1f, 0.55f, 1.00f, 1.5f, 40.f, 90.f, 0 },
+	{  0.45f,    60.f, 700.f,0.28f,   60.f, 220.f,0.0f, 90.f, 90.f, 8.0f, 2,  2200,  1.9f, 0.45f, 1.15f, 2.0f, 30.f, 70.f, 1 },
+	{  1.00f,    0.f,  1e9f, 0.80f,  150.f, 600.f,0.0f, 75.f, 75.f, 7.0f, 1,  8000,  1.4f, 0.58f, 1.00f, 1.5f, 40.f, 90.f, 0 },
 };
 
 inline uint32_t hash3(int32_t a, int32_t b, int32_t c)

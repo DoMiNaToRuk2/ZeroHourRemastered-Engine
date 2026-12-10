@@ -31,6 +31,8 @@ DX8IndexBufferClass* s_ib = nullptr;
 TextureClass* s_texSoft = nullptr;
 TextureClass* s_texCrisp = nullptr;
 Bool s_logged = FALSE;
+Int s_draws = 0;
+Int s_layerCount[3] = { 0, 0, 0 };	// flakes drawn per layer over the first 600 draws (release-log diagnostics)
 
 /// A 32x32 white flake whose alpha falls off from the centre: soft = wide Gaussian (blurred, for the big near flakes),
 /// crisp = a small bright core with a soft rim (for the small far flakes). Made in code: no new art files.
@@ -175,12 +177,13 @@ Bool W3DRemasterSnow_Render(RenderInfoClass& rinfo, const char* weatherTexture, 
 	const UnsignedInt rgb = ((UnsignedInt)(col[0] * 255.f + 0.5f) << 16) | ((UnsignedInt)(col[1] * 255.f + 0.5f) << 8)
 		| (UnsignedInt)(col[2] * 255.f + 0.5f);
 
-	// states: alpha blend, depth test on, depth write off, no culling (billboards), lit by the vertex colour only
-	Matrix4x4 oldView;
-	DX8Wrapper::Get_Transform(D3DTS_VIEW, oldView);
+	// states: alpha blend, depth test on, depth write off, no culling (billboards), lit by the vertex colour only.
+	// The quads are built in WORLD space facing the camera (camera right / up axes from the view matrix rows), so the
+	// camera's own view transform stays as it is.
 	Matrix4x4 identity(true);
 	DX8Wrapper::Set_Transform(D3DTS_WORLD, identity);
-	DX8Wrapper::Set_Transform(D3DTS_VIEW, identity);
+	const Vector3 camRight(view[0][0], view[0][1], view[0][2]);
+	const Vector3 camUp(view[1][0], view[1][1], view[1][2]);
 	ShaderClass shader = ShaderClass::_PresetAlphaShader;
 	shader.Set_Cull_Mode(ShaderClass::CULL_MODE_DISABLE);
 	DX8Wrapper::Set_Shader(shader);
@@ -226,9 +229,10 @@ Bool W3DRemasterSnow_Render(RenderInfoClass& rinfo, const char* weatherTexture, 
 							const UnsignedInt c = ((UnsignedInt)(alpha * 255.f + 0.5f) << 24) | rgb;
 							for (Int i = 0; i < 4; ++i, ++v)
 							{
-								v->x = vs.X + offs[i][0] * size;
-								v->y = vs.Y + offs[i][1] * size;
-								v->z = vs.Z;
+								const Vector3 q = w + camRight * (offs[i][0] * size) + camUp * (offs[i][1] * size);
+								v->x = q.X;
+								v->y = q.Y;
+								v->z = q.Z;
 								v->nx = 0; v->ny = 0; v->nz = 0;
 								v->diffuse = c;
 								v->u1 = uvs[i][0]; v->v1 = uvs[i][1];
@@ -258,17 +262,23 @@ Bool W3DRemasterSnow_Render(RenderInfoClass& rinfo, const char* weatherTexture, 
 				DX8Wrapper::Set_Vertex_Buffer(vb);
 				DX8Wrapper::Draw_Triangles(0, n * 2, 0, n * 4);
 				total += n;
+				if (s_draws < 600)
+					s_layerCount[L] += n;
 			}
 		}
 	}
 
-	DX8Wrapper::Set_Transform(D3DTS_VIEW, oldView);
-
+	++s_draws;
 	if (!s_logged)
 	{
 		s_logged = TRUE;
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterSnowFX: drawing upgraded snow (weather texture %s, fall %.1f, 3 layers, %d flakes on the first frame)",
 			weatherTexture, (double)fallSpeed, total);
+	}
+	if (s_draws == 600)
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterSnowFX: draw 600: %d flakes this frame; average per frame near %d, mid %d, far %d (camera %.0f above the look-at point, %.0f away)",
+			total, s_layerCount[0] / 600, s_layerCount[1] / 600, s_layerCount[2] / 600, (double)(f.cam.z - f.look.z), (double)ZhrSnow::lookDistance(f));
 	}
 	return TRUE;
 }
