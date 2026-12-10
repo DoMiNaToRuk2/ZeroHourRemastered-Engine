@@ -58,7 +58,7 @@ struct W3DRemasterDebrisModelRow
 	std::string factionSet;		///< '-' = none
 	std::string sizeClass;		///< S, M, L, XL
 	int pieces = 14;
-	int rgb[3] = { 128, 128, 128 };	///< dust colour (not used yet)
+	int rgb[3] = { 128, 128, 128 };	///< the building's wall colour (tints the landing dust)
 };
 
 inline bool W3DRemasterDebrisEqualNoCase(const std::string& a, const std::string& b)
@@ -208,6 +208,21 @@ inline void W3DRemasterParseDebrisHints(const char* text, size_t size,
 		}
 		if (!kinds.empty())
 			out.push_back(std::make_pair(W3DRemasterDebrisLower(rows[r][0]), kinds));
+	}
+}
+
+/// Dust tint from the building's wall colour: its hue at near full brightness (0.5 + 0.5 x channel / max channel), so
+/// a sandy GLA building puffs warm dust and grey concrete stays grey-white. 0..255 per channel.
+inline void W3DRemasterDebrisDustTint(const int rgb[3], int out[3])
+{
+	int m = rgb[0];
+	if (rgb[1] > m) m = rgb[1];
+	if (rgb[2] > m) m = rgb[2];
+	for (int i = 0; i < 3; ++i)
+	{
+		const float f = m > 0 ? 0.5f + 0.5f * (float)(rgb[i] < 0 ? 0 : rgb[i]) / (float)m : 1.0f;
+		int v = (int)(255.0f * f + 0.5f);
+		out[i] = v < 0 ? 0 : (v > 255 ? 255 : v);
 	}
 }
 

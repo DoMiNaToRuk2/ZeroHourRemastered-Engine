@@ -52,6 +52,7 @@ struct DebrisSlot
 	ParticleSystemID trail = INVALID_PARTICLE_SYSTEM_ID;
 	float trailLeft = 0.0f;
 	bool dust = false;	///< puff dust (TreeBounceDust) where it first hits the ground
+	Color dustTint = 0;	///< 0 = untinted, else the building's colour for that dust
 };
 
 void debrisLog(const char* fmt, const char* a = "", int n1 = 0, int n2 = 0, int n3 = 0)
@@ -321,6 +322,13 @@ void W3DRemasterDebrisManager::onBuildingDestroyed(Drawable* draw)
 	if ((int)heroes.size() > 2)
 		heroes.resize(2);
 	int heroCount = 0;
+	Color dustTint = 0;
+	if (row != nullptr)
+	{
+		int t[3];
+		W3DRemasterDebrisDustTint(row->rgb, t);
+		dustTint = GameMakeColor((UnsignedByte)t[0], (UnsignedByte)t[1], (UnsignedByte)t[2], 255);
+	}
 
 	for (int i = 0; i < count; ++i)
 	{
@@ -360,6 +368,7 @@ void W3DRemasterDebrisManager::onBuildingDestroyed(Drawable* draw)
 		s.c.serial = ++m_serial;
 		s.robj = robj;
 		s.dust = i < 6 + (int)heroes.size() && art.size != 'S';
+		s.dustTint = dustTint;
 
 		robj->Set_Transform(chunkPose(s.c));
 		W3DDisplay::m_3DScene->Add_Render_Object(robj);
@@ -427,6 +436,8 @@ void W3DRemasterDebrisManager::update()
 				ParticleSystem* sys = TheParticleSystemManager->createParticleSystem(m_dustTmpl);
 				if (sys != nullptr)
 				{
+					if (s.dustTint != 0)
+						sys->tintAllColors(s.dustTint);	// this one client dust system only
 					Coord3D pos;
 					pos.set(s.c.pos[0], s.c.pos[1], ground);
 					sys->setPosition(&pos);
