@@ -1181,10 +1181,13 @@ void W3DRemasterDebrisManager::demo()
 		{
 			const int got = burst(best[k], k >= 3 ? 1 : 0);
 			++(k >= 3 ? ns : n);
-			char line[200];
-			snprintf(line, sizeof(line), "RemasterBuildingDebris: demo: %s %s at %.0f,%.0f,%.0f: %d chunks", k >= 3 ? "shed" : "building",
+			char line[320];
+			const std::string model = currentModelName(best[k]);
+			const GeometryInfo& gi = best[k]->getObject()->getGeometryInfo();
+			snprintf(line, sizeof(line), "RemasterBuildingDebris: demo: %s %s at %.0f,%.0f,%.0f: %d chunks (model %s, radius %.0f x %.0f, row %s)", k >= 3 ? "shed" : "building",
 				best[k]->getTemplate() ? best[k]->getTemplate()->getName().str() : "?",
-				best[k]->getPosition()->x, best[k]->getPosition()->y, best[k]->getPosition()->z, got);
+				best[k]->getPosition()->x, best[k]->getPosition()->y, best[k]->getPosition()->z, got, model.empty() ? "-" : model.c_str(),
+				gi.getMajorRadius(), gi.getMinorRadius(), m_rows.count(W3DRemasterDebrisLower(model)) ? "yes" : "no");
 			debrisLog("%s", line);
 		}
 	debrisLog("RemasterBuildingDebris: demo at frame %s%d: %d buildings near start %d", "", (int)TheGameLogic->getFrame(), n, start);
