@@ -631,8 +631,8 @@ static void drawableGone(const Drawable* drawable, RenderObjClass* robj, Bool li
 		markHandled(drawable->getID());
 		w = s_watched[found];
 		s_watched.erase(s_watched.begin() + found);
-		if (generic)
-			w.light = true;	// only a log-scan entry can get here: a plain model-draw vehicle
+		if (generic || light)
+			w.light = true;	// the destructor's draw module knows it is wheeled (a log-scan entry never drawn does not)
 	}
 	else
 	{
