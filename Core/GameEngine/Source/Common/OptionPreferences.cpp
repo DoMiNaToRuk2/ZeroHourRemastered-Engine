@@ -1319,6 +1319,13 @@ Int OptionPreferences::getRemasterBuildingDebris()
 	return remasterOnOffKey(*this, "RemasterBuildingDebris");
 }
 
+// 0 Hour Remastered (ragdolls): RemasterRagdolls = Off (default) / On: dying infantry go limp and fall onto the terrain
+// (client-side pose of the corpse's render object only).
+Int OptionPreferences::getRemasterRagdolls()
+{
+	return remasterOnOffKey(*this, "RemasterRagdolls");
+}
+
 // 0 Hour Remastered (tank deaths): RemasterTankDeaths = Off (default) / On: client-only tank death effects (turret
 // pop-off, burning hulk, secondary blasts). Drawing only, never read by logic.
 Int OptionPreferences::getRemasterTankDeaths()
