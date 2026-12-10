@@ -65,6 +65,9 @@ struct Thrown
 	float age, life;
 	ParticleSystemID smoke;
 	bool landedLogged;
+	bool turret;	// the thrown turret (not a fragment): burns where it lands
+	ParticleSystemID fire;	// small fire on the landed turret
+	float fireEnd;
 };
 
 struct Pending	// a timed secondary blast
@@ -92,6 +95,7 @@ bool s_logAll = false;	// -remasterTankDeaths log: testing aid, also logs every 
 
 const char* const s_fireNames[] = { "FireTankSmall", "SmolderingFire", "TankFire", nullptr };
 const char* const s_smokeNames[] = { "SmokeBurningBarricade01", "SmolderingSmoke", "SmallLightSmokeColumn", nullptr };
+const char* const s_landFireNames[] = { "SmolderingFire", "FireTankSmall", nullptr };
 const char* const s_trailNames[] = { "SmallLightSmokeColumn", "SmolderingSmoke", nullptr };
 const char* const s_blastNames[] = { "BuggyMissileExplosion", "MammothTankSubExplosionSmoke", "HumveeSubExplosionSmoke", nullptr };
 
@@ -153,6 +157,7 @@ void removeThrown(Thrown& t)
 	}
 	t.pieces.clear();
 	endSystem(t.smoke);
+	endSystem(t.fire);
 }
 
 void endDeath(Death& d)
@@ -318,8 +323,17 @@ void stepThrown(Thrown& t, float dt)
 		t.orient.Re_Orthogonalize();
 		t.body.fly(dt, GRAVITY);
 		placeThrown(t, 0.0f);
-		if (t.body.vel[2] <= 0.0f || t.body.bounces > 0)
-			t.body.hitGround(penetration(t));
+		if ((t.body.vel[2] <= 0.0f || t.body.bounces > 0) && t.body.hitGround(penetration(t)) && t.turret
+			&& t.fire == INVALID_PARTICLE_SYSTEM_ID)
+		{
+			// the turret came to rest: a small fire burns on it for a few seconds (its smoke keeps rising)
+			Coord3D fp;
+			fp.x = t.body.pos[0];
+			fp.y = t.body.pos[1];
+			fp.z = t.body.pos[2] + 2.0f;
+			t.fire = startSystem(s_landFireNames, fp);
+			t.fireEnd = t.age + GameClientRandomValueReal(6.0f, 9.0f);
+		}
 	}
 	placeThrown(t, W3DRemasterTD_SinkDepth(t.age, t.life, SINK_TIME, 12.0f));
 	Coord3D sp;
@@ -329,9 +343,11 @@ void stepThrown(Thrown& t, float dt)
 	moveSystem(t.smoke, sp);
 	if (t.age > t.life - SINK_TIME)
 		endSystem(t.smoke);
+	if (t.fire != INVALID_PARTICLE_SYSTEM_ID && (t.age >= t.fireEnd || t.age > t.life - SINK_TIME))
+		endSystem(t.fire);
 }
 
-void throwPieces(Death& d, std::vector<Piece>& pieces, const Matrix3D& frameWorld, float life, float upSpeed)
+void throwPieces(Death& d, std::vector<Piece>& pieces, const Matrix3D& frameWorld, float life, float upSpeed, bool turret = false)
 {
 	if (pieces.empty())
 		return;
@@ -349,6 +365,9 @@ void throwPieces(Death& d, std::vector<Piece>& pieces, const Matrix3D& frameWorl
 	t.age = 0.0f;
 	t.life = life;
 	t.landedLogged = false;
+	t.turret = turret;
+	t.fire = INVALID_PARTICLE_SYSTEM_ID;
+	t.fireEnd = 0.0f;
 	Coord3D sp;
 	sp.x = p0.X;
 	sp.y = p0.Y;
@@ -495,7 +514,7 @@ void W3DRemasterTankDeaths_DrawableGone(const Drawable* drawable, RenderObjClass
 		one[0].rel.Make_Identity();
 		pieces = 1;
 		charred = true;
-		throwPieces(d, one, charredFrame, TURRET_LIFE, mass >= 2 ? 80.0f : (mass == 0 ? 105.0f : 95.0f));
+		throwPieces(d, one, charredFrame, TURRET_LIFE, mass >= 2 ? 80.0f : (mass == 0 ? 105.0f : 95.0f), true);
 	}
 	else if (!eaDebris && drawnRecently && w.turretBone > 0)
 	{
@@ -528,7 +547,7 @@ void W3DRemasterTankDeaths_DrawableGone(const Drawable* drawable, RenderObjClass
 			sub->Release_Ref();
 		}
 		pieces = (int)list.size();
-		throwPieces(d, list, turretWorld, TURRET_LIFE, 95.0f);
+		throwPieces(d, list, turretWorld, TURRET_LIFE, 95.0f, true);
 	}
 
 	// (b) burning wreck
@@ -559,9 +578,10 @@ void W3DRemasterTankDeaths_DrawableGone(const Drawable* drawable, RenderObjClass
 	if (s_logged < 20 || s_logAll)
 	{
 		++s_logged;
-		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterTankDeaths: f=%u id %u death at (%.0f,%.0f) turret %s (%d pieces), %d blasts, fire %s, smoke %s",
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterTankDeaths: f=%u id %u death at (%.0f,%.0f) turret %s (%d pieces), %d blasts, fire %s, smoke %s, %s",
 			nowFrame, (unsigned)w.id, d.pos.x, d.pos.y, eaDebris ? "kept or thrown by EA (ours skipped)" : (pieces ? (charred ? "popped (charred art)" : "popped") : "none"), pieces, blasts,
-			d.fire != INVALID_PARTICLE_SYSTEM_ID ? "yes" : "no", d.smoke != INVALID_PARTICLE_SYSTEM_ID ? "yes" : "no");
+			d.fire != INVALID_PARTICLE_SYSTEM_ID ? "yes" : "no", d.smoke != INVALID_PARTICLE_SYSTEM_ID ? "yes" : "no",
+			drawnRecently ? "drawn" : "not drawn");
 	}
 }
 
