@@ -167,6 +167,7 @@ public:
 	Int getRemasterSceneLights(); ///< 0 Hour Remastered: RemasterSceneLights = Off (default) / On: explosion and fire light on the world (fx track)
 	Real getRemasterSceneLightsStrength(); ///< 0 Hour Remastered: RemasterSceneLightsStrength = 0..4 (default 1) (fx track)
 	Int getRemasterSceneLightsShadows(); ///< 0 Hour Remastered: RemasterSceneLightsShadows = Off (default) / On (fx track)
+	Int getRemasterSteadyLightPulses(); ///< 0 Hour Remastered: RemasterSteadyLightPulses = Off (default) / On (fx track)
 	Int getRemasterSoftParticlesStreaks(); ///< 0 Hour Remastered: RemasterSoftParticlesStreaks = Off / On (default): trails soften too (F6)
 	Int getRemasterSSAO(); ///< 0 Hour Remastered: RemasterSSAO = Off (default) / Low / High (0 / 1 / 2): screen-space ambient occlusion (F4)
 	Real getRemasterSSAOStrength(); ///< 0 Hour Remastered: RemasterSSAOStrength = 0..2 (default 1) (F4)

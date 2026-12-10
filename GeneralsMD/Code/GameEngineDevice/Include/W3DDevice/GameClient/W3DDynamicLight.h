@@ -59,6 +59,9 @@ protected:
 	Real		m_targetRange;
 	Vector3 m_targetAmbient;
 	Vector3 m_targetDiffuse;
+	UnsignedInt m_fadeLogicFrame;	///< 0 Hour Remastered (fx track): the logic frame of the last fade step (RemasterSteadyLightPulses)
+
+	void stepFade();	///< 0 Hour Remastered (fx track): one step of the grow/fade (the classic On_Frame_Update body)
 
 
 public:

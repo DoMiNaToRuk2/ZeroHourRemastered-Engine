@@ -1166,6 +1166,8 @@ GlobalData::GlobalData()
 	m_remasterSceneLightsStrength.clear();
 	m_remasterSceneLightsShadows = 0;
 	m_remasterSceneLightsShadowsSwitch.clear();
+	m_remasterSteadyLightPulses = 0;
+	m_remasterSteadyLightPulsesSwitch.clear();
 	m_remasterSceneLightsMax.clear();
 	m_remasterWorldTarget.clear();
 	m_remasterWorldResolve.clear();
@@ -1555,6 +1557,7 @@ void GlobalData::parseGameDataDefinition( INI* ini )
 	TheWritableGlobalData->m_remasterSceneLights = optionPref.getRemasterSceneLights();
 	TheWritableGlobalData->m_remasterSceneLightsStrengthKey = optionPref.getRemasterSceneLightsStrength();
 	TheWritableGlobalData->m_remasterSceneLightsShadows = optionPref.getRemasterSceneLightsShadows();
+	TheWritableGlobalData->m_remasterSteadyLightPulses = optionPref.getRemasterSteadyLightPulses();
 	TheWritableGlobalData->m_remasterRenderer = optionPref.getRemasterRenderer();
 	TheWritableGlobalData->m_remasterD3D8Library = optionPref.getRemasterD3D8Library();
 	TheWritableGlobalData->m_systemTimeFontSize = optionPref.getSystemTimeFontSize();
