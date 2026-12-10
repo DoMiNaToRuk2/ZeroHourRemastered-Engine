@@ -21,6 +21,7 @@
 #include "GameClient/ParticleSys.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Object.h"
+#include "GameLogic/TerrainLogic.h"
 #include "W3DDevice/GameClient/BaseHeightMap.h"
 #include "W3DDevice/GameClient/W3DDisplay.h"
 #include "W3DDevice/GameClient/W3DScene.h"
@@ -41,6 +42,7 @@ const float FRAG_LIFE = 12.0f;
 const int MAX_WATCHED = 64;
 const int MAX_ACTIVE_DEATHS = 12;	// cap: at most this many deaths with live effects; older ones end early
 const int MAX_PIECES = 8;	// meshes cloned per turret
+const int MAX_GLOWING = 6;	// cap: only the newest this many burning wrecks flicker light onto the ground
 const UnsignedInt WATCH_TIMEOUT_FRAMES = 4 * LOGICFRAMES_PER_SECOND;	// a watched drawable not drawn for this long is forgotten
 
 struct Watched
@@ -69,6 +71,7 @@ struct Thrown
 	bool turret;	// the thrown turret (not a fragment): burns where it lands
 	ParticleSystemID fire;	// small fire on the landed turret
 	float fireEnd;
+	bool wet;	// came down in water: no fire, it goes under at once
 };
 
 struct Pending	// a timed secondary blast
@@ -85,6 +88,10 @@ struct Death
 	std::vector<Pending> blasts;
 	ParticleSystemID fire, smoke;
 	float fireEnd, smokeEnd;
+	Coord3D firePos;	// where the wreck burns (engine deck)
+	float nextGlow;	// next flicker of the fire's light
+	ParticleSystemID ringFire;	// short cook-off flame from the turret ring after a turret pop
+	float ringFireEnd;
 };
 
 std::vector<Watched> s_watched;
@@ -168,6 +175,7 @@ void endDeath(Death& d)
 	d.thrown.clear();
 	endSystem(d.fire);
 	endSystem(d.smoke);
+	endSystem(d.ringFire);
 }
 
 bool isDescendant(const HTreeClass* tree, int bone, int ancestor)
@@ -351,8 +359,32 @@ void stepThrown(Thrown& t, float dt)
 		t.orient.Re_Orthogonalize();
 		t.body.fly(dt, GRAVITY);
 		placeThrown(t, 0.0f);
-		if ((t.body.vel[2] <= 0.0f || t.body.bounces > 0) && t.body.hitGround(penetration(t)) && t.turret
-			&& t.fire == INVALID_PARTICLE_SYSTEM_ID)
+		const int bouncesBefore = t.body.bounces;
+		const bool rested = (t.body.vel[2] <= 0.0f || t.body.bounces > 0) && t.body.hitGround(penetration(t));
+		if (t.turret && bouncesBefore == 0 && t.body.bounces > 0)
+		{
+			// first contact: in a lake / river (read-only terrain query) it goes under at once; else a dust puff
+			Real waterZ = 0.0f, terrainZ = 0.0f;
+			if (TheTerrainLogic != nullptr && TheTerrainLogic->isUnderwater(t.body.pos[0], t.body.pos[1], &waterZ, &terrainZ)
+				&& waterZ > terrainZ + 2.0f)
+			{
+				t.wet = true;
+				endSystem(t.smoke);
+				if (t.life > t.age + SINK_TIME)
+					t.life = t.age + SINK_TIME;
+			}
+			else
+			{
+				Coord3D dp;
+				dp.x = t.body.pos[0];
+				dp.y = t.body.pos[1];
+				dp.z = groundHeight(dp.x, dp.y);
+				static const char* const s_dustNames[] = { "TreeBounceDust", nullptr };
+				ParticleSystemID dust = startSystem(s_dustNames, dp);
+				(void)dust;	// one-shot: ends by itself
+			}
+		}
+		if (rested && t.turret && !t.wet && t.fire == INVALID_PARTICLE_SYSTEM_ID)
 		{
 			// the turret came to rest: a small fire burns on it for a few seconds (its smoke keeps rising)
 			Coord3D fp;
@@ -396,6 +428,7 @@ void throwPieces(Death& d, std::vector<Piece>& pieces, const Matrix3D& frameWorl
 	t.turret = turret;
 	t.fire = INVALID_PARTICLE_SYSTEM_ID;
 	t.fireEnd = 0.0f;
+	t.wet = false;
 	Coord3D sp;
 	sp.x = p0.X;
 	sp.y = p0.Y;
@@ -529,7 +562,9 @@ void W3DRemasterTankDeaths_DrawableGone(const Drawable* drawable, RenderObjClass
 	d.pos = w.pos;
 	d.pos.z = groundHeight(w.pos.x, w.pos.y);
 	d.age = 0.0f;
-	d.fire = d.smoke = INVALID_PARTICLE_SYSTEM_ID;
+	d.fire = d.smoke = d.ringFire = INVALID_PARTICLE_SYSTEM_ID;
+	d.ringFireEnd = 0.0f;
+	d.nextGlow = 0.0f;
 
 	// (a) turret pop-off - only when EA's death did not throw one already
 	int pieces = 0;
@@ -583,10 +618,30 @@ void W3DRemasterTankDeaths_DrawableGone(const Drawable* drawable, RenderObjClass
 		throwPieces(d, list, turretWorld, TURRET_LIFE, 95.0f, true);
 	}
 
+	if (pieces > 0 && !d.thrown.empty())
+	{
+		// the ammo cooked off: a flash of light and a short flame jet out of the turret ring the turret flew off
+		Coord3D ring;
+		ring.x = d.thrown.back().body.pos[0];
+		ring.y = d.thrown.back().body.pos[1];
+		ring.z = d.thrown.back().body.pos[2];
+		if (TheDisplay)
+		{
+			RGBColor c;
+			c.red = 1.0f;
+			c.green = 0.7f;
+			c.blue = 0.35f;
+			TheDisplay->createLightPulse(&ring, &c, 22.0f, 55.0f, 2, 20);
+		}
+		d.ringFire = startSystem(s_fireNames, ring);
+		d.ringFireEnd = GameClientRandomValueReal(1.2f, 2.0f);
+	}
+
 	// (b) burning wreck
 	Coord3D firePos = d.pos;
 	modelPoint(robj, 0, firePos);	// over the engine deck (rear of the hull) when the model is in the art table
 	firePos.z = groundHeight(firePos.x, firePos.y) + 4.0f;
+	d.firePos = firePos;
 	d.fire = startSystem(s_fireNames, firePos);
 	d.fireEnd = GameClientRandomValueReal(7.0f, 10.0f);
 	d.smoke = startSystem(s_smokeNames, firePos);
@@ -701,11 +756,27 @@ void W3DRemasterTankDeaths_Update()
 				d.thrown.erase(d.thrown.begin() + k);
 			}
 		}
+		if (d.ringFire != INVALID_PARTICLE_SYSTEM_ID && d.age >= d.ringFireEnd)
+			endSystem(d.ringFire);
+		if (d.fire != INVALID_PARTICLE_SYSTEM_ID && d.age >= d.nextGlow && i >= (int)s_deaths.size() - MAX_GLOWING && TheDisplay)
+		{
+			// the wreck fire flickers a soft orange light onto the ground and nearby units (dims as the fire dies down)
+			const float k = GameClientRandomValueReal(0.55f, 1.0f) * (d.age < d.fireEnd - 2.0f ? 1.0f : 0.6f);
+			RGBColor c;
+			c.red = 0.85f * k;
+			c.green = 0.42f * k;
+			c.blue = 0.12f * k;
+			Coord3D lp = d.firePos;
+			lp.z += 6.0f;
+			TheDisplay->createLightPulse(&lp, &c, GameClientRandomValueReal(8.0f, 12.0f), 24.0f, 3, 12);
+			d.nextGlow = d.age + GameClientRandomValueReal(0.18f, 0.4f);
+		}
 		if (d.age >= d.fireEnd)
 			endSystem(d.fire);
 		if (d.age >= d.smokeEnd)
 			endSystem(d.smoke);
-		if (d.thrown.empty() && d.blasts.empty() && d.fire == INVALID_PARTICLE_SYSTEM_ID && d.smoke == INVALID_PARTICLE_SYSTEM_ID)
+		if (d.thrown.empty() && d.blasts.empty() && d.fire == INVALID_PARTICLE_SYSTEM_ID && d.smoke == INVALID_PARTICLE_SYSTEM_ID
+			&& d.ringFire == INVALID_PARTICLE_SYSTEM_ID)
 			s_deaths.erase(s_deaths.begin() + i);
 	}
 }
