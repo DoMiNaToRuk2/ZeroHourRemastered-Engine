@@ -512,6 +512,16 @@ int W3DRemasterDebrisManager::burst(Drawable* draw, int mode)
 			if (count > 40) count = 40;
 		}
 	}
+	// a building destroyed while still going up (read-only status / percent): pieces in proportion to how far it got
+	const bool unfinished = mode == 0 && obj->testStatus(OBJECT_STATUS_UNDER_CONSTRUCTION);
+	if (unfinished)
+	{
+		float built = obj->getConstructionPercent() / 100.0f;
+		if (built < 0.25f) built = 0.25f;
+		if (built > 1.0f) built = 1.0f;
+		count = (int)(count * built + 0.5f);
+		if (count < 3) count = 3;
+	}
 	if (mode == 1)
 		count = W3DRemasterDebrisSpallCount(count);
 	else if (mode == 2)
@@ -559,8 +569,8 @@ int W3DRemasterDebrisManager::burst(Drawable* draw, int mode)
 		return -6;
 	if ((int)heroes.size() > 2)
 		heroes.resize(2);
-	if (spall)
-		heroes.clear();	// the building is still standing: no whole wall sections
+	if (spall || (unfinished && obj->getConstructionPercent() < 60.0f))
+		heroes.clear();	// the building is still standing (or was barely up): no whole wall sections
 	int heroCount = 0;
 	int placed = 0;
 	Color dustTint = 0;
