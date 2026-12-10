@@ -114,6 +114,23 @@ public:
 		int firstBone = -1;
 		for (int i = 1; i < count; ++i)
 			if (m_parent[i] < 1 && !m_fixed[i]) { if (firstBone < 0) firstBone = i; else addLink(i, firstBone, 0.0f); }
+		// body thickness: a bone lies this far above the ground (its flesh / gear is around it, not under the terrain).
+		// Trunk bones (two or more children: pelvis, chest) are thicker than limbs. Scaled by the skeleton's size
+		// (a soldier is about 12 units from head to foot).
+		float ext = 0.0f;
+		for (int i = 1; i < count; ++i)
+			for (int j = i + 1; j < count; ++j)
+				if (!m_fixed[i] && !m_fixed[j]) { float d = dist(m_pos0[i], m_pos0[j]); if (d > ext) ext = d; }
+		float sz = ext / 12.0f;
+		if (sz < 0.5f) sz = 0.5f;
+		if (sz > 2.0f) sz = 2.0f;
+		for (int i = 0; i < count; ++i)
+		{
+			int kids = 0;
+			for (int j = i + 1; j < count; ++j)
+				if (m_parent[j] == i) ++kids;
+			m_radius[i] = ((kids >= 2) ? TRUNK_RADIUS : RADIUS) * sz;
+		}
 		return true;
 	}
 
@@ -121,6 +138,21 @@ public:
 	bool asleep() const { return m_asleep; }
 	int count() const { return m_count; }
 	const V3 &position(int i) const { return m_pos[i]; }
+	/// move the whole body (positions and verlet history together: no speed change); fixed bones stay
+	void translate(const V3 &d)
+	{
+		for (int i = 1; i < m_count; ++i)
+			if (!m_fixed[i]) { m_pos[i] = add(m_pos[i], d); m_prev[i] = add(m_prev[i], d); }
+	}
+	/// average position of the simulated (not fixed) bones
+	V3 center() const
+	{
+		V3 c = { 0.0f, 0.0f, 0.0f };
+		int k = 0;
+		for (int i = 1; i < m_count; ++i)
+			if (!m_fixed[i]) { c = add(c, m_pos[i]); ++k; }
+		return (k > 0) ? scale(c, 1.0f / (float)k) : c;
+	}
 
 	/// one simulation step. gravity in world units / s^2 (positive = down). floorZ: extra floor (e.g. a bridge deck), or
 	/// a very low value for none. shift: added to every particle (used to make the body follow the drawable).
@@ -162,7 +194,7 @@ public:
 				float gz = ground ? ground(ctx, m_pos[i].x, m_pos[i].y) : -1.0e9f;
 				if (floorZ > gz)
 					gz = floorZ;
-				gz += RADIUS;
+				gz += m_radius[i];
 				if (m_pos[i].z < gz)
 				{
 					m_pos[i].z = gz;
@@ -263,7 +295,8 @@ public:
 
 	static const int ITERATIONS = 8;
 	static constexpr float MIN_LEN = 0.05f;
-	static constexpr float RADIUS = 0.35f;
+	static constexpr float RADIUS = 0.45f;	// limbs (x skeleton size / 12)
+	static constexpr float TRUNK_RADIUS = 0.75f;	// pelvis / chest
 	static constexpr float FRICTION = 0.4f;
 	static constexpr float SLEEP_SPEED = 0.6f;
 	static const int SLEEP_STEPS = 45;
@@ -404,5 +437,6 @@ private:
 	V3 m_pos[MAX_BONES];
 	V3 m_prev[MAX_BONES];
 	V3 m_vel[MAX_BONES];
+	float m_radius[MAX_BONES];
 	Link m_link[MAX_LINKS];
 };

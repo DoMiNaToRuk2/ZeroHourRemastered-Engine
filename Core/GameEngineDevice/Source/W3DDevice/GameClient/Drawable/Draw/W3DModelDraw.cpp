@@ -4726,13 +4726,14 @@ public:
 	Real delayMs;
 	Real accum;
 	Real floorAbove;	// > 0: the corpse lies on a bridge / roof: floor = drawable height
+	Real sink;	// how far the logic corpse has sunk below the ground (stock corpses sink away before removal)
 	UnsignedInt limpStartMs;
 	Int diag;	// 1..5: this is one of the first ragdolls, log its state once more after 1.5 s (0 = no)
 	Vector3 lastObjPos;
 	W3DRemasterRagdollSim::V3 prevPos[W3DRemasterRagdollSim::MAX_BONES];
 	W3DRemasterRagdollSim sim;
 	W3DRemasterRagdoll() : robj(nullptr), phase(WATCH), startMs(0), lastMs(0), prevSampleMs(0), havePrev(FALSE),
-		counted(FALSE), wasAirborne(FALSE), boneCount(0), delayMs(0), accum(0), floorAbove(0), limpStartMs(0), diag(0), lastObjPos(0, 0, 0) {}
+		counted(FALSE), wasAirborne(FALSE), boneCount(0), delayMs(0), accum(0), floorAbove(0), sink(0), limpStartMs(0), diag(0), lastObjPos(0, 0, 0) {}
 };
 
 static Int s_remasterRagdollActive = 0;	///< ragdolls in the LIMP phase right now
@@ -4760,9 +4761,10 @@ static Bool remasterRagdollsOn()
 	return s_on > 0;
 }
 
-static float remasterRagdollGround(void *, float x, float y)
+static float remasterRagdollGround(void *ctx, float x, float y)
 {
-	return TheTerrainLogic ? TheTerrainLogic->getGroundHeight(x, y) : 0.0f;
+	const float sink = (ctx != nullptr) ? *(const float *)ctx : 0.0f;	// a sinking corpse sinks into the ground
+	return (TheTerrainLogic ? TheTerrainLogic->getGroundHeight(x, y) : 0.0f) - sink;
 }
 
 // 0..1 from the drawable ID and a salt: per-body variation without touching any random number generator
@@ -5015,13 +5017,37 @@ void W3DModelDraw::remasterRagdollUpdate()
 	shift.y = objPos.Y - rd->lastObjPos.Y;
 	shift.z = 0.0f;
 	rd->lastObjPos = objPos;
+	// the stock corpse sinks into the ground before the logic removes it: the limp body sinks with it
+	if (rd->floorAbove <= 0.0f)
+	{
+		Real sinkNow = groundHere - objPos.Z;
+		if (sinkNow < 0.0f) sinkNow = 0.0f;
+		if (sinkNow > rd->sink + 0.001f)
+		{
+			shift.z = -(sinkNow - rd->sink);
+			rd->sink = sinkNow;
+		}
+	}
+	// tether: the body never ends up far from the corpse it draws (a soft pull back beyond 14 units)
+	{
+		const W3DRemasterRagdollSim::V3 c = rd->sim.center();
+		const Real dx = c.x - objPos.X, dy = c.y - objPos.Y;
+		const Real d = sqrtf(dx * dx + dy * dy);
+		if (d > 14.0f)
+		{
+			shift.x -= dx * (d - 14.0f) / d;
+			shift.y -= dy * (d - 14.0f) / d;
+		}
+	}
 	const float floorZ = (rd->floorAbove > 0.0f) ? objPos.Z : -1.0e9f;
 	const float step = 1.0f / 60.0f;
 	Int steps = 0;
+	if (shift.x != 0.0f || shift.y != 0.0f || shift.z != 0.0f)
+		rd->sim.translate(shift);
+	const W3DRemasterRagdollSim::V3 noShift = { 0.0f, 0.0f, 0.0f };
 	while (rd->accum >= step && steps < 6)
 	{
-		rd->sim.step(step, REMASTER_RAGDOLL_GRAVITY, remasterRagdollGround, nullptr, floorZ, shift);
-		shift.x = shift.y = 0.0f;
+		rd->sim.step(step, REMASTER_RAGDOLL_GRAVITY, remasterRagdollGround, &rd->sink, floorZ, noShift);
 		rd->accum -= step;
 		++steps;
 	}
