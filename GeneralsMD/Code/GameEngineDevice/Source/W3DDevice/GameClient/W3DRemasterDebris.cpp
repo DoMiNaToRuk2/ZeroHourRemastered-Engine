@@ -336,6 +336,18 @@ int W3DRemasterDebrisManager::burst(Drawable* draw, int mode)
 		count = m_tuning.perBuildingMax;
 	if (count <= 0)
 		return -6;
+	if (mode == 0 && row != nullptr && W3DRemasterDebrisEqualNoCase(row->sizeClass, "XL"))
+	{
+		// the biggest buildings get a third more pieces (up to 40) while fewer than half the slots are in use
+		int alive = 0;
+		for (size_t k = 0; k < m_slots.size(); ++k)
+			alive += m_slots[k].c.alive ? 1 : 0;
+		if (alive < (int)m_slots.size() / 2)
+		{
+			count += count / 3;
+			if (count > 40) count = 40;
+		}
+	}
 	if (mode == 1)
 		count = W3DRemasterDebrisSpallCount(count);
 	else if (mode == 2)
@@ -433,8 +445,13 @@ int W3DRemasterDebrisManager::burst(Drawable* draw, int mode)
 			W3DRemasterDebrisLaunchSpall(s.c, rng, centre, major, minor, height, art.radius * scale * 0.35f,
 				art.halfHeight > 0.0f ? art.halfHeight * scale : -1.0f);
 		else
+		{
 			W3DRemasterDebrisLaunch(s.c, rng, centre, major, minor, height, 1.0f, art.radius * scale * 0.35f,
 				art.halfHeight > 0.0f ? art.halfHeight * scale : -1.0f, heavy);
+			// about 3 of 4 flying pieces clear the footprint (inside it the rubble model hides them); the rest pile up
+			if (!heavy && rng.unit() < 0.75f)
+				W3DRemasterDebrisAimOut(s.c, rng, centre, major, minor, m_tuning.gravity);
+		}
 		// the footprint offsets were made in the building's own axes: turn them with the building
 		const float lx = s.c.pos[0] - centre[0], ly = s.c.pos[1] - centre[1];
 		s.c.pos[0] = centre[0] + lx * cs - ly * sn;
