@@ -279,6 +279,7 @@ struct W3DRemasterDebrisChunk
 	float lieTime = 0.0f;					///< seconds lying still so far
 	float lieLimit = 12.0f;
 	float sink = 0.0f;						///< how far it has sunk
+	float sinkRate = 1.0f;				///< sink speed x this (3 = pressed in by a vehicle / hidden in a neighbouring building)
 	uint32_t serial = 0;					///< spawn order (to reuse the oldest)
 	int bounces = 0;						///< ground hits so far (the first one may puff dust)
 };
@@ -339,7 +340,7 @@ inline bool W3DRemasterDebrisStep(W3DRemasterDebrisChunk& c, float dt, float gro
 	if (c.lieTime > c.lieLimit)
 	{
 		const float depth = W3DRemasterDebrisSinkDepth(c);
-		c.sink += (depth / t.sinkTime) * dt;
+		c.sink += (depth / t.sinkTime) * c.sinkRate * dt;
 		c.pos[2] = groundZ + rest - c.sink;
 		if (c.sink >= depth)
 		{

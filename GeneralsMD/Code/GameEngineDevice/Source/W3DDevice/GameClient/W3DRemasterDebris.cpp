@@ -779,6 +779,7 @@ void W3DRemasterDebrisManager::update()
 				else if (hit == 2 && s.c.lieLimit > s.c.lieTime)
 				{
 					s.c.lieLimit = s.c.lieTime;	// lies inside a neighbour (came through its roof): sink away now
+					s.c.sinkRate = 3.0f;
 					s.burn = 0.0f;
 					++m_hidden;
 				}
@@ -792,6 +793,7 @@ void W3DRemasterDebrisManager::update()
 					if (vehicleOnTop(s) && s.c.lieLimit > s.c.lieTime)
 					{
 						s.c.lieLimit = s.c.lieTime;	// a tank / truck stands on it: pressed into the ground
+						s.c.sinkRate = 3.0f;
 						++m_crushed;
 					}
 				}
