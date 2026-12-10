@@ -48,6 +48,14 @@
 #include "W3DDevice/GameClient/W3DGameClient.h"
 #include "W3DDevice/GameClient/Module/W3DTankDraw.h"
 #include "WW3D2/matinfo.h"
+#include "WW3D2/htree.h"
+#include "WWMath/aabox.h"
+#include "Common/GlobalData.h"
+#include "GameLogic/Object.h"
+#include "W3DDevice/GameClient/W3DAssetManager.h"
+#include "W3DDevice/GameClient/W3DDisplay.h"
+#include "W3DDevice/GameClient/W3DRemasterRoadWheels.h"
+#include "GameNetwork/GeneralsOnline/NGMP_include.h"	// NetworkLog (release log)
 
 
 class Matrix3D;
@@ -97,6 +105,13 @@ W3DTankDraw::W3DTankDraw( Thing *thing, const ModuleData* moduleData )
 , m_prevRenderObj(nullptr)
 , m_treadSmoothFrame(~0u)
 , m_treadSmoothValid(false)
+, m_roadWheelHost(nullptr)
+, m_roadWheelModel(nullptr)
+, m_roadWheelCount(0)
+, m_roadWheelLastX(0.0f)
+, m_roadWheelLastY(0.0f)
+, m_roadWheelLastYaw(0.0f)
+, m_roadWheelLastValid(false)
 {
 	std::fill(m_treadDebrisIDs, m_treadDebrisIDs + ARRAY_SIZE(m_treadDebrisIDs), INVALID_PARTICLE_SYSTEM_ID);
 
@@ -167,6 +182,8 @@ W3DTankDraw::~W3DTankDraw()
 {
 	// TheSuperHackers @fix Mauller 16/04/2025 Delete particle systems
 	tossTreadEmitters();
+
+	remasterRoadWheelsDetach();
 
 	for (Int i=0; i<MAX_TREADS_PER_TANK; i++)
 		if (m_treads[i].m_robj)
@@ -314,11 +331,201 @@ void W3DTankDraw::onRenderObjRecreated()
 }
 
 //-------------------------------------------------------------------------------------------------
+// 0 Hour Remastered: turning road wheels (draw-only, docs\plans\MODELS_AND_UPGRADES.md plan G)
+//-------------------------------------------------------------------------------------------------
+
+/// RemasterRoadWheels (Options.ini, default Off) / -remasterRoadWheels on|off.
+static Bool remasterRoadWheelsOn()
+{
+	const AsciiString& sw = TheGlobalData->m_remasterRoadWheelsSwitch;
+	if (sw.compareNoCase("on") == 0 || sw.compareNoCase("yes") == 0 || sw.compareNoCase("1") == 0)
+		return TRUE;
+	if (sw.compareNoCase("off") == 0 || sw.compareNoCase("no") == 0 || sw.compareNoCase("0") == 0)
+		return FALSE;
+	return TheGlobalData->m_remasterRoadWheels != 0;
+}
+
+void W3DTankDraw::remasterRoadWheelsDetach()
+{
+	if (m_roadWheelModel != nullptr && m_roadWheelHost != nullptr)
+		m_roadWheelHost->Remove_Sub_Object(m_roadWheelModel);
+	REF_PTR_RELEASE(m_roadWheelModel);
+	REF_PTR_RELEASE(m_roadWheelHost);
+	m_roadWheelCount = 0;
+	m_roadWheelLastValid = false;
+}
+
+void W3DTankDraw::remasterRoadWheelsUpdate(const Matrix3D* transformMtx)
+{
+	static Int s_on = -1;
+	static Bool s_missing[s_remasterRoadWheelCount] = { 0 };	///< art or bone not found: don't look again
+	if (s_on < 0)
+		s_on = remasterRoadWheelsOn() ? 1 : 0;
+	if (!s_on)
+		return;
+
+	RenderObjClass* robj = getRenderObject();
+	const Object* obj = getDrawable()->getObject();
+	if (robj == nullptr || (obj != nullptr && obj->isEffectivelyDead()))
+	{
+		// no model, or the unit died: the wheels go
+		if (m_roadWheelHost != nullptr)
+			remasterRoadWheelsDetach();
+		return;
+	}
+
+	// a new render object (another condition state's model, damage, save load): look it up once
+	if (robj != m_roadWheelHost)
+	{
+		remasterRoadWheelsDetach();
+		m_roadWheelHost = robj;
+		robj->Add_Ref();	// so the pointer stays valid for the compare and the detach
+
+		const char* name = robj->Get_Name();
+		Int idx = -1;
+		for (Int i = 0; name != nullptr && i < s_remasterRoadWheelCount; ++i)
+		{
+			if (_stricmp(name, s_remasterRoadWheels[i].model) == 0)
+			{
+				idx = i;
+				break;
+			}
+		}
+		if (idx >= 0 && !s_missing[idx])
+		{
+			const W3DRemasterRoadWheelSet& e = s_remasterRoadWheels[idx];
+			Int bone = 0;
+			if (e.bone != nullptr && e.bone[0] != '\0')
+				bone = robj->Get_Bone_Index(e.bone);
+			const Real scale = getDrawable()->getScale();
+			RenderObjClass* wheels = (bone > 0 || e.bone == nullptr || e.bone[0] == '\0')
+				? W3DDisplay::m_assetManager->Create_Render_Obj(e.addOn, scale, 0) : nullptr;
+			const HTreeClass* tree = wheels ? wheels->Get_HTree() : nullptr;
+			if (wheels == nullptr || tree == nullptr)
+			{
+				s_missing[idx] = TRUE;
+#if defined(GENERALS_ONLINE)
+				NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterRoadWheels: %s for %s not used (%s)", e.addOn, e.model,
+					wheels == nullptr ? (bone > 0 || e.bone[0] == '\0' ? "model not found in GameData\\RemasterModels" : "no such bone") : "not a hierarchy model");
+#endif
+				REF_PTR_RELEASE(wheels);
+			}
+			else
+			{
+				const Matrix3D identity(1);
+				for (Int b = 1; b < wheels->Get_Num_Bones() && m_roadWheelCount < MAX_REMASTER_ROAD_WHEELS; ++b)
+				{
+					if (remasterRoadWheelSide(wheels->Get_Bone_Name(b)) == 0)
+						continue;
+					Matrix3D pivot;
+					tree->Simple_Evaluate_Pivot(b, identity, &pivot);
+					Real radius = e.radius * scale;
+					if (radius <= 0.0f && wheels->Get_Num_Sub_Objects_On_Bone(b) > 0)
+					{
+						// the wheel mesh's own size: half its height
+						RenderObjClass* mesh = wheels->Get_Sub_Object_On_Bone(0, b);
+						if (mesh != nullptr)
+						{
+							AABoxClass box;
+							mesh->Get_Obj_Space_Bounding_Box(box);
+							radius = box.Extent.Z;
+							REF_PTR_RELEASE(mesh);
+						}
+					}
+					if (radius <= 0.01f)
+						continue;
+					wheels->Capture_Bone(b);
+					wheels->Control_Bone(b, identity);
+					m_roadWheelBone[m_roadWheelCount] = b;
+					m_roadWheelY[m_roadWheelCount] = pivot.Get_Translation().Y;
+					m_roadWheelRadius[m_roadWheelCount] = radius;
+					m_roadWheelAngle[m_roadWheelCount] = 0.0f;
+					++m_roadWheelCount;
+				}
+				wheels->Set_Collision_Type(0);	// never clickable
+				robj->Add_Sub_Object_To_Bone(wheels, bone);
+				m_roadWheelModel = wheels;	// our own reference, released in remasterRoadWheelsDetach
+#if defined(GENERALS_ONLINE)
+				static Bool s_loggedFirst[s_remasterRoadWheelCount] = { 0 };
+				if (!s_loggedFirst[idx])
+				{
+					s_loggedFirst[idx] = TRUE;
+					NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterRoadWheels: %s attached to %s bone %s, %d turning wheels",
+						e.addOn, e.model, e.bone[0] ? e.bone : "(root)", m_roadWheelCount);
+				}
+#endif
+			}
+		}
+	}
+	if (m_roadWheelModel == nullptr || m_roadWheelCount == 0 || transformMtx == nullptr)
+		return;
+
+	// how far the DRAWN tank moved and turned since the last draw (so smooth motion gives smooth wheels for free)
+	const Vector3 pos = transformMtx->Get_Translation();
+	const Vector3 xv = transformMtx->Get_X_Vector();
+	const Real len = sqrtf(xv.X * xv.X + xv.Y * xv.Y);
+	if (len < 0.0001f)
+	{
+		m_roadWheelLastValid = false;
+		return;
+	}
+	const Real fx = xv.X / len;
+	const Real fy = xv.Y / len;
+	const Real yaw = atan2f(fy, fx);
+	if (m_roadWheelLastValid)
+	{
+		const Real dx = pos.X - m_roadWheelLastX;
+		const Real dy = pos.Y - m_roadWheelLastY;
+		Real dyaw = yaw - m_roadWheelLastYaw;
+		if (dyaw > PI)
+			dyaw -= 2.0f * PI;
+		else if (dyaw < -PI)
+			dyaw += 2.0f * PI;
+		// a jump (teleport, first draw after being off screen) does not spin the wheels
+		if (dx * dx + dy * dy < 400.0f && fabs(dyaw) < 0.5f && (dx != 0.0f || dy != 0.0f || dyaw != 0.0f))
+		{
+			const Real forward = dx * fx + dy * fy;
+			for (Int i = 0; i < m_roadWheelCount; ++i)
+			{
+				Real a = m_roadWheelAngle[i] + remasterRoadWheelRoll(forward, dyaw, m_roadWheelY[i], m_roadWheelRadius[i]);
+				a -= 2.0f * PI * WWMath::Floor(a / (2.0f * PI));
+				m_roadWheelAngle[i] = a;
+				Matrix3D spin(1);
+				spin.Rotate_Y(a);
+				m_roadWheelModel->Control_Bone(m_roadWheelBone[i], spin);
+			}
+#if defined(GENERALS_ONLINE)
+			// one release-log line once wheels have really turned (the in-game proof for the smoke test)
+			static Real s_turned = 0.0f;
+			static Bool s_loggedTurn = FALSE;
+			if (!s_loggedTurn)
+			{
+				s_turned += fabs(remasterRoadWheelRoll(forward, dyaw, m_roadWheelY[0], m_roadWheelRadius[0]));
+				if (s_turned > 60.0f)
+				{
+					s_loggedTurn = TRUE;
+					NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterRoadWheels: wheels are turning (%s, 60 radians so far)",
+						m_roadWheelModel->Get_Name() ? m_roadWheelModel->Get_Name() : "?");
+				}
+			}
+#endif
+		}
+	}
+	m_roadWheelLastX = pos.X;
+	m_roadWheelLastY = pos.Y;
+	m_roadWheelLastYaw = yaw;
+	m_roadWheelLastValid = true;
+}
+
+//-------------------------------------------------------------------------------------------------
 /** Map behavior states into W3D animations. */
 //-------------------------------------------------------------------------------------------------
 void W3DTankDraw::doDrawModule(const Matrix3D* transformMtx)
 {
 	W3DModelDraw::doDrawModule(transformMtx);
+
+	// 0 Hour Remastered road wheels: every drawn frame, from the drawn matrix (before the WW-sync early return below)
+	remasterRoadWheelsUpdate(transformMtx);
 
 	// 0 Hour Remastered smooth treads: between logic frames, draw the scroll between the last two logic frames.
 	const Bool smoothTreads = RemasterSmoothWheelsActive();

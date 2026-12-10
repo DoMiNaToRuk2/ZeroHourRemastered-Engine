@@ -1296,6 +1296,22 @@ Int OptionPreferences::getRemasterUpgradeParts()
 	return 0;
 }
 
+// 0 Hour Remastered (road wheels): RemasterRoadWheels = Off (default) / On: tanks show 3D road wheels that turn with the
+// tracks (draw-only ZHR_RW add-on models, client only).
+Int OptionPreferences::getRemasterRoadWheels()
+{
+	OptionPreferences::const_iterator it = find("RemasterRoadWheels");
+	if (it == end())
+		return 0;
+
+	AsciiString value = it->second;
+	value.trim();
+	if (value.compareNoCase("on") == 0 || value.compareNoCase("yes") == 0) {
+		return 1;
+	}
+	return 0;
+}
+
 Int OptionPreferences::getRemasterHDTextures()
 {
 	return remasterOnOffKey(*this, "RemasterHDTextures");

@@ -1146,6 +1146,8 @@ GlobalData::GlobalData()
 	m_remasterTaa = 0;	// F9
 	m_remasterUpgradeParts = 0;	// upgrade parts
 	m_remasterUpgradePartsSwitch.clear();
+	m_remasterRoadWheels = 0;	// road wheels
+	m_remasterRoadWheelsSwitch.clear();
 	m_remasterModelsFiles = 0;
 	m_remasterUpgradePartsForce = FALSE;
 	m_remasterTaaSwitch.clear();
@@ -1577,6 +1579,7 @@ void GlobalData::parseGameDataDefinition( INI* ini )
 	TheWritableGlobalData->m_remasterSmoothShading = optionPref.getRemasterSmoothShading();	// shade (plan B)
 	TheWritableGlobalData->m_remasterHDModels = optionPref.getRemasterHDModels();	// shade (plan E)
 	TheWritableGlobalData->m_remasterUpgradeParts = optionPref.getRemasterUpgradeParts();	// upgrade parts
+	TheWritableGlobalData->m_remasterRoadWheels = optionPref.getRemasterRoadWheels();	// road wheels
 	TheWritableGlobalData->m_remasterTaaStabilityKey = optionPref.getRemasterTaaStability();
 	TheWritableGlobalData->m_remasterTaaSharpenKey = optionPref.getRemasterTaaSharpen();
 	TheWritableGlobalData->m_remasterSmoothWheels = optionPref.getRemasterSmoothWheels();	// draw track
