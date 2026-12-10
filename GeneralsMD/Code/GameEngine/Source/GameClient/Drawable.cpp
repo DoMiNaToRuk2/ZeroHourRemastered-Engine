@@ -1097,6 +1097,7 @@ void Drawable::reactToBodyDamageStateChange(BodyDamageType newState)
 	// 0 Hour Remastered (building break-up): read before the flags change; drawing only (see below)
 	const Bool remasterWasRubble = getModelConditionFlags().test(MODELCONDITION_RUBBLE);
 	const Bool remasterWasReallyDamaged = getModelConditionFlags().test(MODELCONDITION_REALLY_DAMAGED);
+	const Bool remasterWasDamaged = getModelConditionFlags().test(MODELCONDITION_DAMAGED);
 
 	clearAndSetModelConditionFlags(
 		MAKE_MODELCONDITION_MASK3(MODELCONDITION_DAMAGED, MODELCONDITION_REALLY_DAMAGED, MODELCONDITION_RUBBLE),
@@ -1110,6 +1111,9 @@ void Drawable::reactToBodyDamageStateChange(BodyDamageType newState)
 	else if (TheRemasterDebris != nullptr && newState == BODY_REALLYDAMAGED && !remasterWasReallyDamaged && !remasterWasRubble
 		&& !TheGameLogic->isLoadingMap() && !(TheGameState != nullptr && TheGameState->isInLoadGame()))
 		TheRemasterDebris->onBuildingBadlyDamaged(this);	// same rules: a few pieces fall off the still-standing building
+	else if (TheRemasterDebris != nullptr && newState == BODY_DAMAGED && !remasterWasDamaged && !remasterWasReallyDamaged
+		&& !remasterWasRubble && !TheGameLogic->isLoadingMap() && !(TheGameState != nullptr && TheGameState->isInLoadGame()))
+		TheRemasterDebris->onBuildingDamaged(this);	// first hits: one or two bits fall off
 
   // When loading map, ambient sound starting is handled by onLevelStart(), so that we can
   // correctly react to customizations

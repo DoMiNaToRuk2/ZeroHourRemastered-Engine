@@ -840,7 +840,7 @@ public:
 	Int m_remasterRoadWheels;	///< Options.ini RemasterRoadWheels = Off (default) / On (0 / 1): tanks show turning road wheels (draw-only ZHR_RW add-ons, client only, never read by logic)
 	AsciiString m_remasterRoadWheelsSwitch;	///< -remasterRoadWheels <on|off>: overrides RemasterRoadWheels
 	Int m_remasterBuildingDebris;	///< Options.ini RemasterBuildingDebris = Off (default) / On (0 / 1): buildings throw client-only debris chunks when they turn to rubble (W3DRemasterDebris, never read by logic)
-	AsciiString m_remasterBuildingDebrisSwitch;	///< -remasterBuildingDebris <on|off>: overrides RemasterBuildingDebris
+	AsciiString m_remasterBuildingDebrisSwitch;	///< -remasterBuildingDebris <on|off|log>: overrides RemasterBuildingDebris (log = on + testing aid: one log line per building rubble / damage event)
 	AsciiString m_remasterBuildingDebrisDemo;	///< testing aid -remasterBuildingDebrisDemo <frame>[,<start>]: at that logic frame the client breaks up (drawing only) the 3 buildings nearest Player_<start>_Start (default 1), for fixed-frame pictures
 	Bool m_remasterUpgradePartsForce;	///< -remasterUpgradePartsForce: testing aid, every unit in the add-on table shows its parts whether or not it has the upgrade (picture boards; client only)
 	Int m_remasterModelsFiles;	///< set by ArchiveFileSystem::loadMods: how many add-on models (art\w3d\zhr_*.w3d) were mounted from GameData\RemasterModels

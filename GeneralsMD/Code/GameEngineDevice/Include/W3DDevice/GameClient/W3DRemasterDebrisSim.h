@@ -423,3 +423,9 @@ inline int W3DRemasterDebrisSpallCount(int breakUpCount)
 	int n = breakUpCount / 4;
 	return n < 3 ? 3 : (n > 6 ? 6 : n);
 }
+
+/// First hits (pristine -> damaged): one bit falls off, two from bigger buildings (break-up count >= 14).
+inline int W3DRemasterDebrisLightCount(int breakUpCount)
+{
+	return breakUpCount >= 14 ? 2 : 1;
+}

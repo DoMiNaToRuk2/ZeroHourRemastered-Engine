@@ -74,8 +74,9 @@ public:
 	W3DRemasterDebrisManager() : m_slots(m_tuning.totalMax) {}
 	~W3DRemasterDebrisManager() override { reset(); }
 
-	void onBuildingDestroyed(Drawable* draw) override { burst(draw, false); }
-	void onBuildingBadlyDamaged(Drawable* draw) override { burst(draw, true); }
+	void onBuildingDestroyed(Drawable* draw) override { event(draw, 0); }
+	void onBuildingBadlyDamaged(Drawable* draw) override { event(draw, 1); }
+	void onBuildingDamaged(Drawable* draw) override { event(draw, 2); }
 	void update();
 	void reset();
 	void demo();	///< testing aid -remasterBuildingDebrisDemo (see GlobalData.h)
@@ -83,7 +84,8 @@ public:
 private:
 	void loadOnce();
 	void freeSlot(DebrisSlot& s);
-	void burst(Drawable* draw, bool spall);	///< spall = a few pieces fall off a badly damaged building (it stays up)
+	int burst(Drawable* draw, int mode);	///< mode 0 break-up, 1 a few pieces fall off a badly damaged building (it stays up), 2 one or two bits (first damage); returns pieces placed or a negative skip reason
+	void event(Drawable* draw, int mode);	///< burst + the -remasterBuildingDebris log line
 	void startFire(DebrisSlot& s, float groundZ);
 	DebrisSlot& takeSlot();
 
@@ -103,6 +105,9 @@ private:
 	const ParticleSystemTemplate* m_fireTmpl = nullptr;
 	bool m_fireLooked = false;
 	bool m_loggedSpall = false;
+	bool m_loggedLight = false;
+public:
+	bool m_logAll = false;	///< -remasterBuildingDebris log
 };
 
 static bool readGameFile(const char* path, std::vector<char>& buf)
@@ -278,33 +283,34 @@ void W3DRemasterDebrisManager::startFire(DebrisSlot& s, float groundZ)
 	s.fireLeft = burn;
 }
 
-void W3DRemasterDebrisManager::burst(Drawable* draw, bool spall)
+int W3DRemasterDebrisManager::burst(Drawable* draw, int mode)
 {
+	const bool spall = mode != 0;
 	if (draw == nullptr || W3DDisplay::m_3DScene == nullptr || W3DDisplay::m_assetManager == nullptr)
-		return;
+		return -1;
 	const Object* obj = draw->getObject();
 	const ThingTemplate* tmpl = draw->getTemplate();
 	if (obj == nullptr || tmpl == nullptr)
-		return;
+		return -1;
 	if (!draw->isKindOf(KINDOF_STRUCTURE) || draw->isKindOf(KINDOF_BRIDGE) || draw->isKindOf(KINDOF_BRIDGE_TOWER)
 		|| draw->isKindOf(KINDOF_WALK_ON_TOP_OF_WALL))
-		return;
+		return -2;
 	if (draw->getFullyObscuredByShroud())
-		return;	// the player can't see it die
+		return -3;	// the player can't see it die
 	if (spall && (obj->testStatus(OBJECT_STATUS_UNDER_CONSTRUCTION) || obj->testStatus(OBJECT_STATUS_SOLD)
 		|| obj->testStatus(OBJECT_STATUS_RECONSTRUCTING) || obj->isEffectivelyDead()))
-		return;	// a foundation still going up (or being sold) is not "badly damaged"
+		return -4;	// a foundation still going up (or being sold) is not "badly damaged"
 
 	loadOnce();
 	if (m_art.empty())
-		return;
+		return -5;
 
 	const GeometryInfo& geom = obj->getGeometryInfo();
 	float major = geom.getMajorRadius();
 	float minor = geom.getMinorRadius();
 	if (minor <= 0.0f) minor = major;
 	if (major * minor * 4.0f < 200.0f)
-		return;	// fences, sandbags, tiny props
+		return -6;	// fences, sandbags, tiny props
 	float height = geom.getMaxHeightAbovePosition();
 	if (height < 10.0f) height = 10.0f;
 	if (height > 200.0f) height = 200.0f;
@@ -323,18 +329,20 @@ void W3DRemasterDebrisManager::burst(Drawable* draw, bool spall)
 	if ((f = m_art.find(upper(factionName))) != m_art.end() && !f->second.empty())
 		faction = &f->second;
 	if (own == nullptr && faction == nullptr)
-		return;
+		return -6;
 	const std::string trailName = "TsingMaTrailSmoke";
 	int count = row != nullptr ? row->pieces : W3DRemasterDebrisCount(major, minor, 1.0f, m_tuning);
 	if (count > m_tuning.perBuildingMax)
 		count = m_tuning.perBuildingMax;
 	if (count <= 0)
-		return;
-	if (spall)
+		return -6;
+	if (mode == 1)
 		count = W3DRemasterDebrisSpallCount(count);
+	else if (mode == 2)
+		count = W3DRemasterDebrisLightCount(count);
 
 	// own random numbers: seeded from the object id and the frame (same burst in a replay, no game random used)
-	W3DRemasterDebrisRng rng((uint32_t)obj->getID() * 7919u + (uint32_t)TheGameLogic->getFrame() + (spall ? 0x9E3779B9u : 0u));
+	W3DRemasterDebrisRng rng((uint32_t)obj->getID() * 7919u + (uint32_t)TheGameLogic->getFrame() + (mode == 1 ? 0x9E3779B9u : (mode == 2 ? 0x7F4A7C15u : 0u)));
 	const Coord3D* p = draw->getPosition();
 	const float centre[3] = { p->x, p->y, p->z };
 	const float yaw = draw->getOrientation();
@@ -372,12 +380,13 @@ void W3DRemasterDebrisManager::burst(Drawable* draw, bool spall)
 		}
 	}
 	if (ownSmall.empty() && facAll.empty() && heroes.empty())
-		return;
+		return -6;
 	if ((int)heroes.size() > 2)
 		heroes.resize(2);
 	if (spall)
 		heroes.clear();	// the building is still standing: no whole wall sections
 	int heroCount = 0;
+	int placed = 0;
 	Color dustTint = 0;
 	if (row != nullptr)
 	{
@@ -417,6 +426,7 @@ void W3DRemasterDebrisManager::burst(Drawable* draw, bool spall)
 			continue;
 		robj->Set_Collision_Type(0);	// never picked by the mouse, never blocks anything
 		heroCount += heavy ? 1 : 0;
+		++placed;
 
 		DebrisSlot& s = takeSlot();
 		if (spall)
@@ -461,7 +471,15 @@ void W3DRemasterDebrisManager::burst(Drawable* draw, bool spall)
 		}
 	}
 	++m_buildings;
-	if (spall)
+	if (mode == 2)
+	{
+		if (!m_loggedLight)
+		{
+			m_loggedLight = true;
+			debrisLog("RemasterBuildingDebris: first damaged building lost bits: %s, %d chunks", modelName.empty() ? tmpl->getName().str() : modelName.c_str(), count);
+		}
+	}
+	else if (spall)
 	{
 		if (!m_loggedSpall)
 		{
@@ -474,6 +492,30 @@ void W3DRemasterDebrisManager::burst(Drawable* draw, bool spall)
 		m_loggedFirst = true;
 		debrisLog("RemasterBuildingDebris: first building broke up: %s, %d chunks (%d big), %d trails", modelName.empty() ? tmpl->getName().str() : modelName.c_str(), count, heroCount, trailTmpl ? trails : 0);
 	}
+	return placed;
+}
+
+/// -remasterBuildingDebris log (testing aid): one line per real rubble / damage event, so a fixed-frame picture of a
+/// natural building death can be found ("f=<frame> rubble|badly|damaged <template> id <n> at x,y: <pieces or why not>").
+void W3DRemasterDebrisManager::event(Drawable* draw, int mode)
+{
+	const int n = burst(draw, mode);
+	if (!m_logAll || draw == nullptr || TheGameLogic == nullptr)
+		return;
+	static const char* const kinds[3] = { "rubble", "badly", "damaged" };
+	static const char* const why[6] = { "no object", "not a building / bridge / wall", "under shroud", "being built / sold / dead",
+		"no art", "too small / no pieces" };
+	const Coord3D* p = draw->getPosition();
+	char line[320];
+	char outcome[64];
+	if (n >= 0)
+		snprintf(outcome, sizeof(outcome), "%d chunks", n);
+	else
+		snprintf(outcome, sizeof(outcome), "skipped (%s)", why[(-n - 1) % 6]);
+	snprintf(line, sizeof(line), "RemasterBuildingDebris: f=%u %s %s id %u at %.0f,%.0f: %s", (unsigned)TheGameLogic->getFrame(),
+		kinds[mode < 0 || mode > 2 ? 0 : mode], draw->getTemplate() ? draw->getTemplate()->getName().str() : "?",
+		(unsigned)(draw->getObject() ? draw->getObject()->getID() : 0), p->x, p->y, outcome);
+	debrisLog("%s", line);
 }
 
 void W3DRemasterDebrisManager::update()
@@ -632,7 +674,7 @@ void W3DRemasterDebrisManager::demo()
 	for (int k = 0; k < 6; ++k)
 		if (best[k] != nullptr)
 		{
-			burst(best[k], k >= 3);
+			burst(best[k], k >= 3 ? 1 : 0);
 			++(k >= 3 ? ns : n);
 		}
 	debrisLog("RemasterBuildingDebris: demo at frame %s%d: %d buildings near start %d", "", (int)TheGameLogic->getFrame(), n, start);
@@ -657,7 +699,7 @@ int W3DRemasterDebris_IsOn()
 		return 0;
 	Bool on = TheGlobalData->m_remasterBuildingDebris != 0;
 	const AsciiString& sw = TheGlobalData->m_remasterBuildingDebrisSwitch;
-	if (sw.compareNoCase("on") == 0 || sw.compareNoCase("yes") == 0 || sw.compareNoCase("1") == 0)
+	if (sw.compareNoCase("on") == 0 || sw.compareNoCase("yes") == 0 || sw.compareNoCase("1") == 0 || sw.compareNoCase("log") == 0)
 		on = TRUE;
 	else if (sw.compareNoCase("off") == 0 || sw.compareNoCase("no") == 0 || sw.compareNoCase("0") == 0)
 		on = FALSE;
@@ -673,6 +715,7 @@ void W3DRemasterDebris_Update()
 		{
 			s_manager = new W3DRemasterDebrisManager();
 			TheRemasterDebris = s_manager;
+			s_manager->m_logAll = TheGlobalData->m_remasterBuildingDebrisSwitch.compareNoCase("log") == 0;
 			debrisLog("RemasterBuildingDebris: on%s", "");
 		}
 	}
