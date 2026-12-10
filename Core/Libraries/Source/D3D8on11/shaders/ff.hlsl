@@ -862,7 +862,10 @@ float4 LitPixel(PSInput input, const uint maxStages)
 		}
 		rgb += c.rgb * add * g_fxMisc.y;
 	}
-	return float4(rgb, saturate(c.a * (1.0 + g_fxSunColor.w)) * f);
+	// The density thickens puffs, not specks: a sprite under 6 pixels across gets none, from 24 pixels the full amount (small
+	// debris and spark sprites turned into dark opaque blocks when thickened)
+	const float thick = g_fxSunColor.w * saturate((sizePx - 6.0) / 18.0);
+	return float4(rgb, saturate(c.a * (1.0 + thick)) * f);
 }
 
 float4 ps_main_lit(PSInput input) : SV_Target
