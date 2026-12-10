@@ -114,6 +114,7 @@ protected:
 	RenderObjClass *m_roadWheelHost;			///< the render object the wheel model was looked up for (own reference)
 	RenderObjClass *m_roadWheelModel;			///< the ZHR_RW model hung on m_roadWheelHost (own reference), or nullptr
 	Int m_roadWheelCount;
+	const char *m_roadWheelAddOn;					///< add-on name of the last wheel model (a damaged hull with the same wheels keeps their angles)
 	Int m_roadWheelBone[MAX_REMASTER_ROAD_WHEELS];		///< wheel pivot in m_roadWheelModel
 	Real m_roadWheelY[MAX_REMASTER_ROAD_WHEELS];			///< wheel centre's Y (left of the tank's centre line)
 	Real m_roadWheelRadius[MAX_REMASTER_ROAD_WHEELS];

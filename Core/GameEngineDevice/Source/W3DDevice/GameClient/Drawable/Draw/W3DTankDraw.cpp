@@ -108,6 +108,7 @@ W3DTankDraw::W3DTankDraw( Thing *thing, const ModuleData* moduleData )
 , m_roadWheelHost(nullptr)
 , m_roadWheelModel(nullptr)
 , m_roadWheelCount(0)
+, m_roadWheelAddOn(nullptr)
 , m_roadWheelLastX(0.0f)
 , m_roadWheelLastY(0.0f)
 , m_roadWheelLastYaw(0.0f)
@@ -377,7 +378,15 @@ void W3DTankDraw::remasterRoadWheelsUpdate(const Matrix3D* transformMtx)
 	// a new render object (another condition state's model, damage, save load): look it up once
 	if (robj != m_roadWheelHost)
 	{
+		// the wheel angles of the model we had, so the same wheels on the next model (e.g. the damaged hull) go on turning
+		// from where they were instead of jumping back
+		const char* prevAddOn = m_roadWheelAddOn;
+		const Int prevCount = m_roadWheelCount;
+		Real prevAngle[MAX_REMASTER_ROAD_WHEELS];
+		for (Int i = 0; i < prevCount; ++i)
+			prevAngle[i] = m_roadWheelAngle[i];
 		remasterRoadWheelsDetach();
+		m_roadWheelAddOn = nullptr;
 		m_roadWheelHost = robj;
 		robj->Add_Ref();	// so the pointer stays valid for the compare and the detach
 
@@ -434,17 +443,21 @@ void W3DTankDraw::remasterRoadWheelsUpdate(const Matrix3D* transformMtx)
 					}
 					if (radius <= 0.01f)
 						continue;
+					const Real angle = (prevAddOn != nullptr && strcmp(prevAddOn, e.addOn) == 0 && m_roadWheelCount < prevCount) ? prevAngle[m_roadWheelCount] : 0.0f;
+					Matrix3D spin(1);
+					spin.Rotate_Y(angle);
 					wheels->Capture_Bone(b);
-					wheels->Control_Bone(b, identity);
+					wheels->Control_Bone(b, spin);
 					m_roadWheelBone[m_roadWheelCount] = b;
 					m_roadWheelY[m_roadWheelCount] = pivot.Get_Translation().Y;
 					m_roadWheelRadius[m_roadWheelCount] = radius;
-					m_roadWheelAngle[m_roadWheelCount] = 0.0f;
+					m_roadWheelAngle[m_roadWheelCount] = angle;
 					++m_roadWheelCount;
 				}
 				wheels->Set_Collision_Type(0);	// never clickable
 				robj->Add_Sub_Object_To_Bone(wheels, bone);
 				m_roadWheelModel = wheels;	// our own reference, released in remasterRoadWheelsDetach
+				m_roadWheelAddOn = e.addOn;	// table string (static)
 #if defined(GENERALS_ONLINE)
 				static Bool s_loggedFirst[s_remasterRoadWheelCount] = { 0 };
 				if (!s_loggedFirst[idx])
