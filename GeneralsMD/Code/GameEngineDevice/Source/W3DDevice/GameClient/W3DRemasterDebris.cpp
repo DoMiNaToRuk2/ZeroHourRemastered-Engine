@@ -471,8 +471,6 @@ int W3DRemasterDebrisManager::burst(Drawable* draw, int mode)
 	float major = geom.getMajorRadius();
 	float minor = geom.getMinorRadius();
 	if (minor <= 0.0f) minor = major;
-	if (major * minor * 4.0f < 200.0f)
-		return -6;	// fences, sandbags, tiny props
 	float height = geom.getMaxHeightAbovePosition();
 	if (height < 10.0f) height = 10.0f;
 	if (height > 200.0f) height = 200.0f;
@@ -481,6 +479,10 @@ int W3DRemasterDebrisManager::burst(Drawable* draw, int mode)
 	const std::string modelName = currentModelName(draw);
 	std::map<std::string, W3DRemasterDebrisModelRow>::const_iterator rowIt = m_rows.find(W3DRemasterDebrisLower(modelName));
 	const W3DRemasterDebrisModelRow* row = rowIt != m_rows.end() ? &rowIt->second : nullptr;
+	if (row == nullptr && major * minor * 4.0f < 200.0f)
+		return -6;	// fences, sandbags, tiny props (a small building with its own table row, e.g. a Patriot battery, still breaks up)
+	if (major < 6.0f) major = 6.0f;	// a tiny footprint: the pieces still need a little room to fly out of
+	if (minor < 6.0f) minor = 6.0f;
 	const std::vector<DebrisArt>* own = nullptr;
 	const std::vector<DebrisArt>* faction = nullptr;
 	std::map<std::string, std::vector<DebrisArt> >::const_iterator f;
