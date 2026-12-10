@@ -101,7 +101,7 @@ public:
 private:
 	void loadOnce();
 	void freeSlot(DebrisSlot& s);
-	int burst(Drawable* draw, int mode);	///< mode 0 break-up, 1 a few pieces fall off a badly damaged building (it stays up), 2 one or two bits (first damage); returns pieces placed or a negative skip reason
+	int burst(Drawable* draw, int mode);	///< mode 0 break-up, 1 a few pieces fall off a badly damaged building (it stays up), 2 one or two bits (first damage), 3 late fall (a few more pieces out of the collapse a moment after mode 0); returns pieces placed or a negative skip reason
 	void event(Drawable* draw, int mode);	///< burst + the -remasterBuildingDebris log line
 	void startFire(DebrisSlot& s, float groundZ);
 	DebrisSlot& takeSlot();
@@ -120,6 +120,10 @@ private:
 	bool m_loggedNeighbours = false;
 	struct PendingPuff { float x, y, delay; Color tint; };
 	std::vector<PendingPuff> m_puffs;	///< the dust ring rolling out round the base of a building that breaks up
+	struct PendingFall { DrawableID id; float delay; std::string model; };
+	std::vector<PendingFall> m_falls;	///< late-fall waves due after a break-up (the building's model name before it turned to rubble)
+	const std::string* m_modelOverride = nullptr;	///< set while a late fall runs: use this model's row, not the rubble model's
+	bool m_loggedLate = false;
 	const ParticleSystemTemplate* dustTemplate();
 	void puff(float x, float y, float z, Color tint);
 	std::vector<DebrisSlot> m_slots;
@@ -459,7 +463,7 @@ int W3DRemasterDebrisManager::burst(Drawable* draw, int mode)
 		return -2;
 	if (draw->getFullyObscuredByShroud())
 		return -3;	// the player can't see it die
-	if (spall && (obj->testStatus(OBJECT_STATUS_UNDER_CONSTRUCTION) || obj->testStatus(OBJECT_STATUS_SOLD)
+	if (spall && mode != 3 && (obj->testStatus(OBJECT_STATUS_UNDER_CONSTRUCTION) || obj->testStatus(OBJECT_STATUS_SOLD)
 		|| obj->testStatus(OBJECT_STATUS_RECONSTRUCTING) || obj->isEffectivelyDead()))
 		return -4;	// a foundation still going up (or being sold) is not "badly damaged"
 
@@ -476,7 +480,7 @@ int W3DRemasterDebrisManager::burst(Drawable* draw, int mode)
 	if (height > 200.0f) height = 200.0f;
 
 	// which pieces: the table row for the model it shows (its own wall/roof pieces + faction pieces), else faction pieces
-	const std::string modelName = currentModelName(draw);
+	const std::string modelName = m_modelOverride != nullptr ? *m_modelOverride : currentModelName(draw);
 	std::map<std::string, W3DRemasterDebrisModelRow>::const_iterator rowIt = m_rows.find(W3DRemasterDebrisLower(modelName));
 	const W3DRemasterDebrisModelRow* row = rowIt != m_rows.end() ? &rowIt->second : nullptr;
 	if (row == nullptr && major * minor * 4.0f < 200.0f)
@@ -522,13 +526,16 @@ int W3DRemasterDebrisManager::burst(Drawable* draw, int mode)
 		count = (int)(count * built + 0.5f);
 		if (count < 3) count = 3;
 	}
+	const int fullCount = count;
 	if (mode == 1)
 		count = W3DRemasterDebrisSpallCount(count);
+	else if (mode == 3)
+		count = W3DRemasterDebrisLateFallCount(count);
 	else if (mode == 2)
 		count = W3DRemasterDebrisLightCount(count);
 
 	// own random numbers: seeded from the object id and the frame (same burst in a replay, no game random used)
-	W3DRemasterDebrisRng rng((uint32_t)obj->getID() * 7919u + (uint32_t)TheGameLogic->getFrame() + (mode == 1 ? 0x9E3779B9u : (mode == 2 ? 0x7F4A7C15u : 0u)));
+	W3DRemasterDebrisRng rng((uint32_t)obj->getID() * 7919u + (uint32_t)TheGameLogic->getFrame() + (mode == 1 ? 0x9E3779B9u : (mode == 2 ? 0x7F4A7C15u : (mode == 3 ? 0x51ED270Bu : 0u))));
 	const Coord3D* p = draw->getPosition();
 	const float centre[3] = { p->x, p->y, p->z };
 	const float yaw = draw->getOrientation();
@@ -687,8 +694,29 @@ int W3DRemasterDebrisManager::burst(Drawable* draw, int mode)
 			m_puffs.push_back(pp);
 		}
 	}
+	if (mode == 0 && placed > 0 && !unfinished)
+	{
+		// the collapse goes on: 1-2 waves of a few more pieces drop out of it 0.4-1.6 s later (see update)
+		const int waves = W3DRemasterDebrisLateFallWaves(fullCount);
+		for (int k = 0; k < waves && m_falls.size() < 16; ++k)
+		{
+			PendingFall pf;
+			pf.id = draw->getID();
+			pf.delay = k == 0 ? rng.range(0.4f, 0.8f) : rng.range(1.0f, 1.6f);
+			pf.model = modelName;
+			m_falls.push_back(pf);
+		}
+	}
 	++m_buildings;
-	if (mode == 2)
+	if (mode == 3)
+	{
+		if (!m_loggedLate)
+		{
+			m_loggedLate = true;
+			debrisLog("RemasterBuildingDebris: first late fall out of a collapse: %s, %d chunks", modelName.empty() ? tmpl->getName().str() : modelName.c_str(), placed);
+		}
+	}
+	else if (mode == 2)
 	{
 		if (!m_loggedLight)
 		{
@@ -888,6 +916,27 @@ void W3DRemasterDebrisManager::update()
 			puff(m_puffs[k].x, m_puffs[k].y, TheTerrainLogic->getGroundHeight(m_puffs[k].x, m_puffs[k].y), m_puffs[k].tint);
 		m_puffs[k] = m_puffs.back();
 		m_puffs.pop_back();
+	}
+
+	// late-fall waves whose moment has come (the building's drawable - now its rubble - must still be there)
+	for (size_t k = 0; k < m_falls.size(); )
+	{
+		m_falls[k].delay -= dt;
+		if (m_falls[k].delay > 0.0f)
+		{
+			++k;
+			continue;
+		}
+		const PendingFall pf = m_falls[k];
+		m_falls[k] = m_falls.back();
+		m_falls.pop_back();
+		Drawable* d = TheGameClient != nullptr ? TheGameClient->findDrawableByID(pf.id) : nullptr;
+		if (d != nullptr)
+		{
+			m_modelOverride = &pf.model;
+			burst(d, 3);
+			m_modelOverride = nullptr;
+		}
 	}
 
 	for (size_t i = 0; i < m_slots.size(); ++i)
@@ -1187,6 +1236,7 @@ void W3DRemasterDebrisManager::reset()
 	for (size_t i = 0; i < m_slots.size(); ++i)
 		freeSlot(m_slots[i]);
 	m_puffs.clear();
+	m_falls.clear();
 	for (int k = 0; k < 32; ++k)
 	{
 		m_neighbours[k].used = false;
