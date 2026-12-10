@@ -71,6 +71,15 @@ inline bool W3DRemasterDebrisEqualNoCase(const std::string& a, const std::string
 	return true;
 }
 
+/// Metal piece kinds (they throw a few sparks when they first slam into the ground).
+inline bool W3DRemasterDebrisIsMetalKind(const std::string& kind)
+{
+	static const char* const metal[] = { "girder", "truss", "tin", "pipe", "barrel", "shutter", "gun", "lamp" };
+	for (size_t i = 0; i < sizeof(metal) / sizeof(metal[0]); ++i)
+		if (W3DRemasterDebrisEqualNoCase(kind, metal[i]))
+			return true;
+	return false;
+}
 inline std::string W3DRemasterDebrisLower(std::string s)
 {
 	for (size_t i = 0; i < s.size(); ++i)
@@ -672,6 +681,20 @@ inline int W3DRemasterDebrisDeckLateWaves(int deckCount)
 inline int W3DRemasterDebrisHazeCount(int breakUpCount)
 {
 	return breakUpCount < 14 ? 0 : (breakUpCount >= 30 ? 4 : (breakUpCount >= 22 ? 3 : 2));
+}
+
+/// Ember fountains left glowing in the rubble after a break-up of this many pieces: none for small buildings
+/// (under 8 pieces), 1 for medium, 2 from 14, 3 from 24.
+inline int W3DRemasterDebrisEmberCount(int breakUpCount)
+{
+	return breakUpCount < 8 ? 0 : (breakUpCount >= 24 ? 3 : (breakUpCount >= 14 ? 2 : 1));
+}
+
+/// Seconds -> particle-system lifetime frames (30 per second), clamped to 1..600 (20 s).
+inline unsigned W3DRemasterDebrisEmberFrames(float seconds)
+{
+	const float f = seconds * 30.0f + 0.5f;
+	return f < 1.0f ? 1u : (f > 600.0f ? 600u : (unsigned)f);
 }
 
 /// A piece coming to rest on a slope: the tilt (radians, max 0.6) and level axis direction that turn its 'up' (0,0,1)
