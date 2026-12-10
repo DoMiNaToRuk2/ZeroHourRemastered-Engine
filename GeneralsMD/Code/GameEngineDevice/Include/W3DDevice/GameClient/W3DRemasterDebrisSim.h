@@ -398,6 +398,70 @@ inline void W3DRemasterDebrisLaunch(W3DRemasterDebrisChunk& c, W3DRemasterDebris
 	c.yaw = rng.range(0.0f, 6.2831853f);
 }
 
+/// Distance from the footprint centre to its edge (ellipse through major/minor radius) along local direction (dx, dy).
+inline float W3DRemasterDebrisEdgeDistance(float dx, float dy, float majorRadius, float minorRadius)
+{
+	const float mn = minorRadius > 0.0f ? minorRadius : majorRadius;
+	const float len = std::sqrt(dx * dx + dy * dy);
+	if (len < 0.0001f || majorRadius <= 0.0f)
+		return majorRadius > 0.0f ? majorRadius : 0.0f;
+	const float ux = dx / len / majorRadius, uy = dy / len / mn;
+	return 1.0f / std::sqrt(ux * ux + uy * uy);
+}
+
+/// Throw a launched (non-heavy) chunk far enough out that it lands OUTSIDE the footprint (big buildings: pieces landing
+/// inside were hidden by the rubble model): target 1.05-1.45 x the edge distance along its throw direction, flight time
+/// from its start height and upward speed (flat ground at centre height). Only ever raises the outward speed, capped at
+/// maxOut. Call before the caller turns the local offsets with the building.
+inline void W3DRemasterDebrisAimOut(W3DRemasterDebrisChunk& c, W3DRemasterDebrisRng& rng, const float centre[3],
+	float majorRadius, float minorRadius, float gravity, float maxOut = 70.0f, float targetMin = 1.05f, float targetMax = 1.45f)
+{
+	float dx = c.pos[0] - centre[0], dy = c.pos[1] - centre[1];
+	float d0 = std::sqrt(dx * dx + dy * dy);
+	float hx = c.vel[0], hy = c.vel[1];
+	const float h = std::sqrt(hx * hx + hy * hy);
+	if (d0 < 0.001f)
+	{
+		if (h < 0.001f) { dx = 1.0f; dy = 0.0f; } else { dx = hx; dy = hy; }
+		d0 = 0.0f;
+	}
+	const float dl = std::sqrt(dx * dx + dy * dy);
+	const float ux = dx / dl, uy = dy / dl;
+	const float target = W3DRemasterDebrisEdgeDistance(ux, uy, majorRadius, minorRadius) * rng.range(targetMin, targetMax);
+	const float drop = c.pos[2] - (centre[2] + c.radius);	// height above where it touches down
+	const float vz = c.vel[2];
+	const float g = gravity > 1.0f ? gravity : 1.0f;
+	const float t = (vz + std::sqrt(vz * vz + 2.0f * g * (drop > 0.0f ? drop : 0.0f))) / g;
+	if (t < 0.05f)
+		return;
+	float need = (target - d0) / t;
+	if (need <= h)
+		return;	// already lands far enough out
+	if (need > maxOut)
+		need = maxOut;
+	c.vel[0] = ux * need;
+	c.vel[1] = uy * need;
+}
+
+/// A big hero piece (wall section / deck) falls off the OUTSIDE of the building instead of inside the rubble: moved out
+/// along its direction to 0.8-0.95 x the edge distance (same height) and given just enough outward speed (max 30) to
+/// come down 1.0-1.2 x the edge distance away, half over the ruin's edge.
+inline void W3DRemasterDebrisHeroToEdge(W3DRemasterDebrisChunk& c, W3DRemasterDebrisRng& rng, const float centre[3],
+	float majorRadius, float minorRadius, float gravity)
+{
+	float dx = c.pos[0] - centre[0], dy = c.pos[1] - centre[1];
+	float d = std::sqrt(dx * dx + dy * dy);
+	if (d < 0.001f) { dx = 1.0f; dy = 0.0f; d = 1.0f; }
+	const float ux = dx / d, uy = dy / d;
+	const float r = W3DRemasterDebrisEdgeDistance(ux, uy, majorRadius, minorRadius) * rng.range(0.8f, 0.95f);
+	c.pos[0] = centre[0] + ux * r;
+	c.pos[1] = centre[1] + uy * r;
+	const float h = std::sqrt(c.vel[0] * c.vel[0] + c.vel[1] * c.vel[1]);
+	c.vel[0] = ux * h;
+	c.vel[1] = uy * h;
+	W3DRemasterDebrisAimOut(c, rng, centre, majorRadius, minorRadius, gravity, 30.0f, 1.0f, 1.2f);
+}
+
 /// A piece breaking off a badly damaged (still standing) building: starts at the edge of the footprint high up on the
 /// wall, only nudged outwards and barely up, so it drops down the side of the building and lands next to it.
 inline void W3DRemasterDebrisLaunchSpall(W3DRemasterDebrisChunk& c, W3DRemasterDebrisRng& rng, const float centre[3],
