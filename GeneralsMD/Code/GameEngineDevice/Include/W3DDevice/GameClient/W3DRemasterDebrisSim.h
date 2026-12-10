@@ -395,15 +395,15 @@ inline bool W3DRemasterDebrisEntersWater(const W3DRemasterDebrisChunk& c, float 
 }
 
 /// Size multiplier for the splash (TrainWreckSplashHit grows to ~50-125 units at x1) of a chunk of this radius hitting
-/// the water at vertical speed vz (negative = falling): about 3-6 x its radius, 0.12 .. 0.6.
+/// the water at vertical speed vz (negative = falling): about 6-12 x its radius (reads at RTS zoom), 0.25 .. 0.8.
 inline float W3DRemasterDebrisSplashScale(float radius, float vz)
 {
 	float f = -vz / 150.0f;
 	if (f < 0.0f) f = 0.0f;
 	if (f > 1.0f) f = 1.0f;
-	float k = radius * 0.05f * (0.7f + 0.3f * f);
-	if (k < 0.12f) k = 0.12f;
-	if (k > 0.6f) k = 0.6f;
+	float k = radius * 0.1f * (0.7f + 0.3f * f);
+	if (k < 0.25f) k = 0.25f;
+	if (k > 0.8f) k = 0.8f;
 	return k;
 }
 

@@ -1067,7 +1067,7 @@ void W3DRemasterDebrisManager::splash(const DebrisSlot& s, float waterZ)
 	ParticleSystem* sys = TheParticleSystemManager->createParticleSystem(m_splashTmpl);
 	if (sys == nullptr)
 		return;
-	// a client-only copy of the train-wreck splash shrunk to the piece: one burst of ~8-15 drops
+	// a client-only copy of the train-wreck splash shrunk to the piece: one burst of ~14-27 drops
 	const float k = W3DRemasterDebrisSplashScale(s.c.radius, s.c.vel[2]);
 	sys->setSizeMultiplier(k);
 	sys->setBurstCountMultiplier(0.3f + k);
