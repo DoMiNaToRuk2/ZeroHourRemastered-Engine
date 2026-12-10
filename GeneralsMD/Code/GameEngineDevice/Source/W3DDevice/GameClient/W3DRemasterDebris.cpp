@@ -286,8 +286,9 @@ void W3DRemasterDebrisManager::onBuildingDestroyed(Drawable* draw)
 		// about 2 of 3 pieces from the building's own set, the rest faction pieces
 		const std::vector<DebrisArt>& set = (own != nullptr && (faction == nullptr || rng.unit() < 0.67f)) ? *own : *faction;
 		const DebrisArt& art = set[rng.next() % set.size()];
-		// pieces are made at game size; a few scale steps only (the asset manager keeps one copy per name + scale)
-		const float scale = 0.875f + 0.125f * (float)(rng.next() % 3);
+		// pieces are made at game size; shown a bit bigger so they read at RTS zoom (in-game board 2026-12-10);
+		// a few scale steps only (the asset manager keeps one copy per name + scale)
+		const float scale = 1.0f + 0.2f * (float)(rng.next() % 3);
 		RenderObjClass* robj = W3DDisplay::m_assetManager->Create_Render_Obj(art.name.c_str(), scale, 0);
 		if (robj == nullptr)
 			continue;

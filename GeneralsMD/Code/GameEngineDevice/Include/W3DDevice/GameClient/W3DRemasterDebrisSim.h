@@ -307,10 +307,10 @@ inline void W3DRemasterDebrisLaunch(W3DRemasterDebrisChunk& c, W3DRemasterDebris
 	float dx = lx, dy = ly;
 	float len = std::sqrt(dx * dx + dy * dy);
 	if (len < 0.001f) { dx = std::cos(ang); dy = std::sin(ang); len = 1.0f; }
-	const float out = rng.range(18.0f, 55.0f) * speedScale;
+	const float out = rng.range(12.0f, 40.0f) * speedScale;	// most pieces land near the rubble
 	c.vel[0] = dx / len * out;
 	c.vel[1] = dy / len * out;
-	c.vel[2] = rng.range(45.0f, 115.0f) * speedScale;
+	c.vel[2] = rng.range(50.0f, 110.0f) * speedScale;
 	float ax = rng.range(-1, 1), ay = rng.range(-1, 1), az = rng.range(-1, 1);
 	float al = std::sqrt(ax * ax + ay * ay + az * az);
 	if (al < 0.01f) { ax = 0; ay = 0; az = 1; al = 1; }
