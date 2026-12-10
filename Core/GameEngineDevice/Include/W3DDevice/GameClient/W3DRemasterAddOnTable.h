@@ -8,7 +8,8 @@
 **	GameData\RemasterModels\*.hdbig (mounted with the add-on models) or, for quick tests, loose files in
 **	GameData\remaster\addons\. Made by tools\w3d\addons_table.py from tools\w3d\addons\<faction>_<kind>.json.
 **
-**	One row per line, '#' or ';' starts a comment, tokens separated by spaces or tabs:
+**	One row per line, '#' or ';' starts a comment, tokens separated by spaces or tabs; a name with spaces goes in
+**	double quotes (infantry bones: "AIRNGR SPINE1"; shown= values cannot have spaces):
 **
 **	  <model> <upgrades> <addOn> <bone> [shown=PART] [need=FLAG,FLAG] [not=FLAG,FLAG] [hide=dead,build,rubble,sold,contained|none]
 **
@@ -117,6 +118,16 @@ inline int W3DRemasterParseAddOnTable(const char* text, size_t len, const char* 
 			{
 				while (i < line.size() && (line[i] == ' ' || line[i] == '\t'))
 					++i;
+				if (i < line.size() && line[i] == '"')
+				{
+					// "a name with spaces" (infantry bones are called e.g. "AIRNGR SPINE1")
+					size_t j = line.find('"', i + 1);
+					if (j == std::string::npos)
+						j = line.size();
+					tok.push_back(line.substr(i + 1, j - i - 1));
+					i = j + 1;
+					continue;
+				}
 				size_t j = i;
 				while (j < line.size() && line[j] != ' ' && line[j] != '\t')
 					++j;
