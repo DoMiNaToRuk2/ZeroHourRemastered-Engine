@@ -15,6 +15,8 @@ class RemasterDebrisInterface
 public:
 	virtual ~RemasterDebrisInterface() {}
 	virtual void onBuildingDestroyed(Drawable* draw) = 0;	///< the drawable just switched to rubble (not during map load)
+	virtual void onBuildingBadlyDamaged(Drawable* draw) { (void)draw; }	///< just switched to really damaged (a few pieces fall off)
+	virtual void onBuildingDamaged(Drawable* draw) { (void)draw; }	///< just switched from pristine to damaged (1-2 bits fall off)
 };
 
 extern RemasterDebrisInterface* TheRemasterDebris;	///< nullptr when the switch is off (defined in Drawable.cpp)

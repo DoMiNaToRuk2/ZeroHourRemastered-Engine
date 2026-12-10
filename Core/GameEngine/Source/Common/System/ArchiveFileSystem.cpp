@@ -718,7 +718,7 @@ Int ArchiveFileSystem::loadRemasterModels()
 	// building break-up (ZHR_D* pieces + remaster\debris\*.txt) uses the same new-names-only mount
 	Bool debris = TheGlobalData->m_remasterBuildingDebris != 0;
 	const AsciiString& db = TheGlobalData->m_remasterBuildingDebrisSwitch;
-	if (db.compareNoCase("on") == 0 || db.compareNoCase("yes") == 0 || db.compareNoCase("1") == 0)
+	if (db.compareNoCase("on") == 0 || db.compareNoCase("yes") == 0 || db.compareNoCase("1") == 0 || db.compareNoCase("log") == 0)
 		debris = TRUE;
 	else if (db.compareNoCase("off") == 0 || db.compareNoCase("no") == 0 || db.compareNoCase("0") == 0)
 		debris = FALSE;

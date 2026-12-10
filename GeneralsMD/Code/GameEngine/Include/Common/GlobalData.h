@@ -840,7 +840,7 @@ public:
 	Int m_remasterRoadWheels;	///< Options.ini RemasterRoadWheels = Off (default) / On (0 / 1): tanks show turning road wheels (draw-only ZHR_RW add-ons, client only, never read by logic)
 	AsciiString m_remasterRoadWheelsSwitch;	///< -remasterRoadWheels <on|off>: overrides RemasterRoadWheels
 	Int m_remasterBuildingDebris;	///< Options.ini RemasterBuildingDebris = Off (default) / On (0 / 1): buildings throw client-only debris chunks when they turn to rubble (W3DRemasterDebris, never read by logic)
-	AsciiString m_remasterBuildingDebrisSwitch;	///< -remasterBuildingDebris <on|off>: overrides RemasterBuildingDebris
+	AsciiString m_remasterBuildingDebrisSwitch;	///< -remasterBuildingDebris <on|off|log>: overrides RemasterBuildingDebris (log = on + testing aid: one log line per building rubble / damage event)
 	AsciiString m_remasterBuildingDebrisDemo;	///< testing aid -remasterBuildingDebrisDemo <frame>[,<start>]: at that logic frame the client breaks up (drawing only) the 3 buildings nearest Player_<start>_Start (default 1), for fixed-frame pictures
 	Int m_remasterTankDeaths;	///< Options.ini RemasterTankDeaths = Off (default) / On (0 / 1): client-only tank death effects (turret pop-off, burning hulk, secondary blasts; never read by logic)
 	AsciiString m_remasterTankDeathsSwitch;	///< -remasterTankDeaths <on|off>: overrides RemasterTankDeaths
