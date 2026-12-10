@@ -1087,7 +1087,10 @@ void W3DRemasterDebrisManager::demo()
 		|| TheGameLogic == nullptr || TheGameClient == nullptr || TheTerrainLogic == nullptr)
 		return;
 	int frame = 0, start = 1, bridge = 0;
-	if (sscanf(TheGlobalData->m_remasterBuildingDebrisDemo.str(), "%d,%d,%d", &frame, &start, &bridge) < 1 || frame <= 0)
+	char prefix[32] = "";
+	// <frame>[,<start>[,<bridge 0/1>[,<template name prefix, e.g. GLA>]]]: with a prefix only buildings whose template name
+	// starts with it are picked (nearest to the start), so a picture of one faction's break-up needs no natural death
+	if (sscanf(TheGlobalData->m_remasterBuildingDebrisDemo.str(), "%d,%d,%d,%31[^,]", &frame, &start, &bridge, prefix) < 1 || frame <= 0)
 		return;
 	if ((int)TheGameLogic->getFrame() < frame)
 		return;
@@ -1108,6 +1111,9 @@ void W3DRemasterDebrisManager::demo()
 	{
 		if (d->getObject() == nullptr || !d->isKindOf(KINDOF_STRUCTURE) || d->isKindOf(KINDOF_WALK_ON_TOP_OF_WALL))
 			continue;
+		if (prefix[0] != 0 && (d->getTemplate() == nullptr || _strnicmp(d->getTemplate()->getName().str(), prefix, strlen(prefix)) != 0
+			|| d->isKindOf(KINDOF_BRIDGE) || d->isKindOf(KINDOF_BRIDGE_TOWER)))
+			continue;
 		const float dx = d->getPosition()->x - at->x, dy = d->getPosition()->y - at->y;
 		const float dd = dx * dx + dy * dy;
 		for (int k = 0; k < 6; ++k)
@@ -1124,10 +1130,17 @@ void W3DRemasterDebrisManager::demo()
 	for (int k = 0; k < 6; ++k)
 		if (best[k] != nullptr)
 		{
-			burst(best[k], k >= 3 ? 1 : 0);
+			const int got = burst(best[k], k >= 3 ? 1 : 0);
 			++(k >= 3 ? ns : n);
+			char line[200];
+			snprintf(line, sizeof(line), "RemasterBuildingDebris: demo: %s %s at %.0f,%.0f,%.0f: %d chunks", k >= 3 ? "shed" : "building",
+				best[k]->getTemplate() ? best[k]->getTemplate()->getName().str() : "?",
+				best[k]->getPosition()->x, best[k]->getPosition()->y, best[k]->getPosition()->z, got);
+			debrisLog("%s", line);
 		}
 	debrisLog("RemasterBuildingDebris: demo at frame %s%d: %d buildings near start %d", "", (int)TheGameLogic->getFrame(), n, start);
+	if (prefix[0] != 0)
+		debrisLog("RemasterBuildingDebris: demo: only templates starting with %s", prefix);
 	debrisLog("RemasterBuildingDebris: demo: %s%d more shed pieces as if badly damaged", "", ns);
 	if (bridge == 1)
 	{
@@ -1152,9 +1165,18 @@ void W3DRemasterDebrisManager::demo()
 		else
 		{
 			const int nb = burst(bd, 0);
+			// the deck midpoint (the bridge object sits at one end on some maps): the camera spot for pictures
+			Coord3D mid = *bd->getPosition();
+			for (Bridge* b = TheTerrainLogic->getFirstBridge(); b != nullptr; b = b->getNext())
+				if (b->peekBridgeInfo()->bridgeObjectID == bd->getObject()->getID())
+				{
+					const BridgeInfo* bi = b->peekBridgeInfo();
+					mid.set((bi->from.x + bi->to.x) * 0.5f, (bi->from.y + bi->to.y) * 0.5f, (bi->from.z + bi->to.z) * 0.5f);
+					break;
+				}
 			char line[200];
-			snprintf(line, sizeof(line), "RemasterBuildingDebris: demo: bridge %s at %.0f,%.0f,%.0f: %d chunks", bd->getTemplate() ? bd->getTemplate()->getName().str() : "?",
-				bd->getPosition()->x, bd->getPosition()->y, bd->getPosition()->z, nb);
+			snprintf(line, sizeof(line), "RemasterBuildingDebris: demo: bridge %s at %.0f,%.0f,%.0f: %d chunks (deck middle %.0f,%.0f)", bd->getTemplate() ? bd->getTemplate()->getName().str() : "?",
+				bd->getPosition()->x, bd->getPosition()->y, bd->getPosition()->z, nb, mid.x, mid.y);
 			debrisLog("%s", line);
 		}
 	}
