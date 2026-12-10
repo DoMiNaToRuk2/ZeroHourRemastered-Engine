@@ -560,19 +560,44 @@ void W3DRemasterTankDeaths_DrawableGone(const Drawable* drawable, RenderObjClass
 		// Not watched: a vehicle that died and went away before it was drawn dead (e.g. a Humvee, destroyed in the same logic
 		// frame it died). Read-only checks: switch on, not headless, its object dead (not sold / disguised / contained), a
 		// ground vehicle, not hidden or under the shroud, and its position inside the camera view right now.
-		if (TheGlobalData->m_headless || !W3DRemasterTankDeaths_On() || robj == nullptr || TheTacticalView == nullptr)
+		if (TheGlobalData->m_headless || !W3DRemasterTankDeaths_On())
 			return;
 		const Object* obj = drawable->getObject();
-		if (obj == nullptr || !obj->isEffectivelyDead() || !obj->isKindOf(KINDOF_VEHICLE) || obj->isKindOf(KINDOF_AIRCRAFT)
+		if (obj == nullptr)
+		{
+			static int s_noObjLogged = 0;
+			if (s_noObjLogged < 4)
+			{
+				++s_noObjLogged;
+				NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterTankDeaths: f=%u id %u gone unwatched, no effects: no object", nowFrame, (unsigned)drawable->getID());
+			}
+			return;
+		}
+		if (!obj->isKindOf(KINDOF_VEHICLE) || obj->isKindOf(KINDOF_AIRCRAFT)
 			|| obj->isKindOf(KINDOF_HULK) || obj->isKindOf(KINDOF_DRONE) || obj->isKindOf(KINDOF_INERT))
 			return;
 		Drawable* d = const_cast<Drawable*>(drawable);	// the two getters below only read flags
-		if (d->getFullyObscuredByShroud() || d->isDrawableEffectivelyHidden())
-			return;
 		Coord3D p = *drawable->getPosition();
 		ICoord2D s;
-		if (!TheTacticalView->worldToScreen(&p, &s))
+		const char* why = nullptr;
+		if (!obj->isEffectivelyDead())
+			why = "not dead";
+		else if (robj == nullptr || TheTacticalView == nullptr)
+			why = "no render object / view";
+		else if (d->getFullyObscuredByShroud() || d->isDrawableEffectivelyHidden())
+			why = "hidden or shrouded";
+		else if (!TheTacticalView->worldToScreen(&p, &s))
+			why = "off screen";
+		if (why != nullptr)
+		{
+			static int s_whyLogged = 0;
+			if (s_whyLogged < 12 && obj->isEffectivelyDead())
+			{
+				++s_whyLogged;
+				NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterTankDeaths: f=%u id %u gone unwatched, no effects: %s", nowFrame, (unsigned)drawable->getID(), why);
+			}
 			return;
+		}
 		w.id = drawable->getID();
 		w.light = light != FALSE;
 		w.turretBone = light ? 0 : robj->Get_Bone_Index("TURRET");
