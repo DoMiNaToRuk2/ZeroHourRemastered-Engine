@@ -279,6 +279,9 @@ struct W3DRemasterDebrisChunk
 	float lieTime = 0.0f;					///< seconds lying still so far
 	float lieLimit = 12.0f;
 	float sink = 0.0f;						///< how far it has sunk
+	float restTilt = 0.0f;				///< lying still it is tipped this much (radians) about a level axis at restTiltDir (not quite flat on the ground)
+	float restTiltDir = 0.0f;
+	float sinkRate = 1.0f;				///< sink speed x this (3 = pressed in by a vehicle / hidden in a neighbouring building)
 	uint32_t serial = 0;					///< spawn order (to reuse the oldest)
 	int bounces = 0;						///< ground hits so far (the first one may puff dust)
 };
@@ -339,7 +342,7 @@ inline bool W3DRemasterDebrisStep(W3DRemasterDebrisChunk& c, float dt, float gro
 	if (c.lieTime > c.lieLimit)
 	{
 		const float depth = W3DRemasterDebrisSinkDepth(c);
-		c.sink += (depth / t.sinkTime) * dt;
+		c.sink += (depth / t.sinkTime) * c.sinkRate * dt;
 		c.pos[2] = groundZ + rest - c.sink;
 		if (c.sink >= depth)
 		{
@@ -348,6 +351,79 @@ inline bool W3DRemasterDebrisStep(W3DRemasterDebrisChunk& c, float dt, float gro
 		}
 	}
 	return true;
+}
+
+/// A bridge deck breaking: one chunk starting at 'at' (on the deck), dropping off it - a small kick up, sideways off the
+/// deck (side = unit vector across the bridge) and a little along it, tumbling. Most of them fall into the river below.
+inline void W3DRemasterDebrisLaunchDeck(W3DRemasterDebrisChunk& c, W3DRemasterDebrisRng& rng, const float at[3],
+	float sideX, float sideY, float radius, float restHeight = -1.0f)
+{
+	c = W3DRemasterDebrisChunk();
+	c.alive = true;
+	c.pos[0] = at[0];
+	c.pos[1] = at[1];
+	c.pos[2] = at[2] + rng.range(0.0f, 4.0f);
+	const float side = rng.range(14.0f, 40.0f) * (rng.unit() < 0.5f ? -1.0f : 1.0f);	// clear of the deck, so they land in view beside it
+	const float along = rng.range(-8.0f, 8.0f);
+	c.vel[0] = sideX * side - sideY * along;
+	c.vel[1] = sideY * side + sideX * along;
+	c.vel[2] = rng.range(5.0f, 40.0f);
+	float ax = rng.range(-1, 1), ay = rng.range(-1, 1), az = rng.range(-1, 1);
+	float al = std::sqrt(ax * ax + ay * ay + az * az);
+	if (al < 0.01f) { ax = 0; ay = 0; az = 1; al = 1; }
+	c.axis[0] = ax / al; c.axis[1] = ay / al; c.axis[2] = az / al;
+	c.angle = rng.range(0.0f, 6.2831853f);
+	c.spin = rng.range(1.5f, 7.0f) * (rng.unit() < 0.5f ? -1.0f : 1.0f);
+	c.radius = radius;
+	c.restHeight = restHeight > 0.0f ? restHeight : radius * 0.45f;
+	c.yaw = rng.range(0.0f, 6.2831853f);
+}
+
+/// How many chunks for a bridge deck of this length (one per ~10 units, 8 .. 30).
+inline int W3DRemasterDebrisDeckCount(float length)
+{
+	int n = (int)(length / 10.0f);
+	if (n < 8) n = 8;
+	if (n > 30) n = 30;
+	return n;
+}
+
+/// Water: true when a flying chunk's middle went from above the water surface to at / below it this step.
+inline bool W3DRemasterDebrisEntersWater(const W3DRemasterDebrisChunk& c, float prevZ, float waterZ)
+{
+	return c.alive && !c.resting && prevZ > waterZ && c.pos[2] <= waterZ;
+}
+
+/// Size multiplier for the splash (TrainWreckSplashHit grows to ~50-125 units at x1) of a chunk of this radius hitting
+/// the water at vertical speed vz (negative = falling): about 6-12 x its radius (reads at RTS zoom), 0.25 .. 0.8.
+inline float W3DRemasterDebrisSplashScale(float radius, float vz)
+{
+	float f = -vz / 150.0f;
+	if (f < 0.0f) f = 0.0f;
+	if (f > 1.0f) f = 1.0f;
+	float k = radius * 0.1f * (0.7f + 0.3f * f);
+	if (k < 0.25f) k = 0.25f;
+	if (k > 0.8f) k = 0.8f;
+	return k;
+}
+
+/// Hitting the water surface takes most of a chunk's speed (call once, on entry).
+inline void W3DRemasterDebrisWaterImpact(W3DRemasterDebrisChunk& c)
+{
+	c.vel[0] *= 0.4f;
+	c.vel[1] *= 0.4f;
+	c.vel[2] *= 0.3f;
+	c.spin *= 0.5f;
+}
+
+/// Under water a chunk's speed and spin fall off fast (drag), so it drifts down to the bed (end speed ~ gravity / 6).
+inline void W3DRemasterDebrisWaterDrag(W3DRemasterDebrisChunk& c, float dt)
+{
+	const float k = std::exp(-6.0f * dt);
+	c.vel[0] *= k;
+	c.vel[1] *= k;
+	c.vel[2] *= k;
+	c.spin *= k;
 }
 
 /// How many chunks for a building footprint (major/minor radius = half-size along x/y, box or circle).
@@ -479,6 +555,69 @@ inline void W3DRemasterDebrisLaunchSpall(W3DRemasterDebrisChunk& c, W3DRemasterD
 	c.vel[1] = sa * out;
 	c.vel[2] = rng.range(8.0f, 30.0f);
 	c.spin = rng.range(2.0f, 7.0f) * (rng.unit() < 0.5f ? -1.0f : 1.0f);
+}
+
+/// A neighbouring building's footprint box (snapshot taken when the burst starts; read-only, drawing only).
+/// Centre cx, cy; turned by (cs, sn) = cos / sin of its orientation; half sizes hx, hy; top = absolute z of its roof.
+struct W3DRemasterDebrisBox
+{
+	float cx = 0, cy = 0, cs = 1, sn = 0, hx = 0, hy = 0, top = 0;
+};
+
+/// Is world point (x, y) inside the box grown by margin? Gives its local coordinates.
+inline bool W3DRemasterDebrisInBox(const W3DRemasterDebrisBox& b, float x, float y, float margin, float& lx, float& ly)
+{
+	const float dx = x - b.cx, dy = y - b.cy;
+	lx = dx * b.cs + dy * b.sn;
+	ly = -dx * b.sn + dy * b.cs;
+	return std::fabs(lx) < b.hx + margin && std::fabs(ly) < b.hy + margin;
+}
+
+/// After a step: a flying piece that moved from outside into a neighbouring building's walls (below its roof) bounces
+/// off that wall (the wall's normal speed reversed and damped, put back where it was) instead of flying through it.
+/// A piece that lies still inside a neighbour (fell through its roof, or started over it) is hidden in that building:
+/// returns 2 so the caller lets it sink at once. Returns 1 on a wall bounce, else 0. Drawing only.
+inline int W3DRemasterDebrisCollideBoxes(W3DRemasterDebrisChunk& c, float prevX, float prevY,
+	const W3DRemasterDebrisBox* boxes, int n, float keep = 0.35f)
+{
+	const float m = c.radius * 0.5f;
+	for (int i = 0; i < n; ++i)
+	{
+		const W3DRemasterDebrisBox& b = boxes[i];
+		if (c.pos[2] - c.radius * 0.5f >= b.top)
+			continue;	// over its roof
+		float lx, ly;
+		if (!W3DRemasterDebrisInBox(b, c.pos[0], c.pos[1], m, lx, ly))
+			continue;
+		if (c.resting)
+			return 2;
+		float px, py;
+		if (W3DRemasterDebrisInBox(b, prevX, prevY, m, px, py))
+			continue;	// was already inside (came through the roof): hidden by the building, lies there and sinks
+		// which wall it crossed: the side it came from
+		float vlx = c.vel[0] * b.cs + c.vel[1] * b.sn;
+		float vly = -c.vel[0] * b.sn + c.vel[1] * b.cs;
+		if (std::fabs(px) >= b.hx + m)
+			vlx = -vlx * keep;
+		else
+			vly = -vly * keep;
+		c.vel[0] = vlx * b.cs - vly * b.sn;
+		c.vel[1] = vlx * b.sn + vly * b.cs;
+		c.pos[0] = prevX;
+		c.pos[1] = prevY;
+		c.spin *= 0.6f;
+		return 1;
+	}
+	return 0;
+}
+
+/// Dust ring round the base of a building that breaks up: one puff per ~30 units of its footprint edge, 6..14.
+inline int W3DRemasterDebrisRingCount(float majorRadius, float minorRadius)
+{
+	const float mn = minorRadius > 0.0f ? minorRadius : majorRadius;
+	const float perimeter = 6.2831853f * std::sqrt((majorRadius * majorRadius + mn * mn) * 0.5f);
+	const int n = (int)(perimeter / 30.0f + 0.5f);
+	return n < 6 ? 6 : (n > 14 ? 14 : n);
 }
 
 /// How many pieces break off a badly damaged building: about a quarter of its break-up count, 3..6.

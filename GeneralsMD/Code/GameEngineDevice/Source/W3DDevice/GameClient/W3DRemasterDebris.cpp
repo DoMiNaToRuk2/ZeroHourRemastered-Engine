@@ -57,6 +57,23 @@ struct DebrisSlot
 	float burn = 0.0f;	///< > 0: it catches fire where it first lands, burning this many seconds (FireTankSmall)
 	ParticleSystemID fire = INVALID_PARTICLE_SYSTEM_ID;
 	float fireLeft = 0.0f;
+	int nset = -1;			///< its burst's neighbour set (walls to bounce off, vehicles that flatten it), -1 = none
+	uint32_t nserial = 0;	///< that set's serial when the piece was thrown (a reused set is ignored)
+	float crushCheck = 0.0f;	///< seconds to the next "is a vehicle on top of it?" look while it lies still
+	bool wet = false;		///< it fell into a lake / river: splashed, drifts down slowly (water drag), no dust / fire / trail
+};
+
+/// The buildings and ground vehicles around one burst (read-only snapshot from the client drawables; drawing only).
+struct DebrisNeighbours
+{
+	uint32_t serial = 0;
+	float centre[2] = { 0, 0 };
+	float range = 0.0f;
+	DrawableID self = INVALID_DRAWABLE_ID;
+	std::vector<W3DRemasterDebrisBox> boxes;	///< other buildings: pieces bounce off their walls
+	std::vector<DrawableID> vehicles;			///< ground vehicles: a piece they stand on sinks away
+	float refresh = 0.0f;	///< seconds to the next vehicle list refresh
+	bool used = false;
 };
 
 void debrisLog(const char* fmt, const char* a = "", int n1 = 0, int n2 = 0, int n3 = 0)
@@ -88,8 +105,23 @@ private:
 	void event(Drawable* draw, int mode);	///< burst + the -remasterBuildingDebris log line
 	void startFire(DebrisSlot& s, float groundZ);
 	DebrisSlot& takeSlot();
+	int gatherNeighbours(Drawable* self, const float centre[3], float range);	///< fills the next neighbour set, returns its index
+	void gatherVehicles(DebrisNeighbours& n);
+	bool vehicleOnTop(const DebrisSlot& s);
 
 	W3DRemasterDebrisTuning m_tuning;
+	DebrisNeighbours m_neighbours[32];
+	int m_nextNeighbours = 0;
+	uint32_t m_neighbourSerial = 0;
+	int m_bounced = 0, m_hidden = 0, m_crushed = 0, m_splashed = 0;	///< for the log
+	const ParticleSystemTemplate* m_splashTmpl = nullptr;
+	bool m_splashLooked = false;
+	void splash(const DebrisSlot& s, float waterZ);	///< a small water splash where a piece hits a lake / river
+	bool m_loggedNeighbours = false;
+	struct PendingPuff { float x, y, delay; Color tint; };
+	std::vector<PendingPuff> m_puffs;	///< the dust ring rolling out round the base of a building that breaks up
+	const ParticleSystemTemplate* dustTemplate();
+	void puff(float x, float y, float z, Color tint);
 	std::vector<DebrisSlot> m_slots;
 	std::map<std::string, std::vector<DebrisArt> > m_art;	///< upper-case set -> chunk models
 	std::map<std::string, W3DRemasterDebrisModelRow> m_rows;	///< lower-case model name -> row
@@ -106,6 +138,8 @@ private:
 	bool m_fireLooked = false;
 	bool m_loggedSpall = false;
 	bool m_loggedLight = false;
+	bool m_loggedBridge = false;
+	int bridgeBurst(Drawable* draw, const Object* obj);	///< a bridge deck breaking: concrete slabs / girders drop off it (most into the river)
 public:
 	bool m_logAll = false;	///< -remasterBuildingDebris log
 };
@@ -177,6 +211,13 @@ void W3DRemasterDebrisManager::loadOnce()
 static Matrix3D chunkPose(const W3DRemasterDebrisChunk& c)
 {
 	Matrix3D m(Vector3(0.0f, 0.0f, 1.0f), c.yaw);
+	const float tilt = c.restTilt * c.flatten;	// lying still: tipped a little, not perfectly flat
+	if (tilt != 0.0f)
+	{
+		Matrix3D r;
+		Matrix3D::Multiply(Matrix3D(Vector3(cosf(c.restTiltDir), sinf(c.restTiltDir), 0.0f), tilt), m, &r);
+		m = r;
+	}
 	const float tumble = c.angle * (1.0f - c.flatten);
 	if (tumble != 0.0f)
 	{
@@ -222,6 +263,125 @@ void W3DRemasterDebrisManager::freeSlot(DebrisSlot& s)
 	s.trailLeft = 0.0f;
 	s.dust = false;
 	s.heavy = false;
+	s.nset = -1;
+	s.crushCheck = 0.0f;
+	s.wet = false;
+}
+
+const ParticleSystemTemplate* W3DRemasterDebrisManager::dustTemplate()
+{
+	if (m_dustTmpl == nullptr && !m_dustLooked && TheParticleSystemManager != nullptr)
+	{
+		m_dustLooked = true;
+		m_dustTmpl = TheParticleSystemManager->findTemplate("TreeBounceDust");
+	}
+	return m_dustTmpl;
+}
+
+/// One small client dust burst (TreeBounceDust, ends by itself after 25 frames), tinted for this system only.
+void W3DRemasterDebrisManager::puff(float x, float y, float z, Color tint)
+{
+	const ParticleSystemTemplate* tmpl = dustTemplate();
+	if (tmpl == nullptr)
+		return;
+	ParticleSystem* sys = TheParticleSystemManager->createParticleSystem(tmpl);
+	if (sys == nullptr)
+		return;
+	if (tint != 0)
+		sys->tintAllColors(tint);
+	Coord3D pos;
+	pos.set(x, y, z);
+	sys->setPosition(&pos);
+}
+
+void W3DRemasterDebrisManager::gatherVehicles(DebrisNeighbours& n)
+{
+	n.vehicles.clear();
+	if (TheGameClient == nullptr)
+		return;
+	const float r2 = n.range * n.range;
+	for (Drawable* d = TheGameClient->firstDrawable(); d != nullptr && n.vehicles.size() < 24; d = d->getNextDrawable())
+	{
+		if (d->getObject() == nullptr || !d->isKindOf(KINDOF_VEHICLE) || d->isKindOf(KINDOF_AIRCRAFT))
+			continue;
+		const float dx = d->getPosition()->x - n.centre[0], dy = d->getPosition()->y - n.centre[1];
+		if (dx * dx + dy * dy <= r2)
+			n.vehicles.push_back(d->getID());
+	}
+}
+
+int W3DRemasterDebrisManager::gatherNeighbours(Drawable* self, const float centre[3], float range)
+{
+	const int idx = m_nextNeighbours;
+	m_nextNeighbours = (m_nextNeighbours + 1) % 32;
+	DebrisNeighbours& n = m_neighbours[idx];
+	n.serial = ++m_neighbourSerial;
+	n.centre[0] = centre[0];
+	n.centre[1] = centre[1];
+	n.range = range;
+	n.self = self ? self->getID() : INVALID_DRAWABLE_ID;
+	n.boxes.clear();
+	n.refresh = 1.0f;
+	n.used = true;
+	if (TheGameClient == nullptr)
+		return idx;
+	for (Drawable* d = TheGameClient->firstDrawable(); d != nullptr && n.boxes.size() < 16; d = d->getNextDrawable())
+	{
+		const Object* o = d->getObject();
+		if (d == self || o == nullptr || !d->isKindOf(KINDOF_STRUCTURE) || d->isKindOf(KINDOF_BRIDGE)
+			|| d->isKindOf(KINDOF_BRIDGE_TOWER) || o->isEffectivelyDead())
+			continue;
+		const GeometryInfo& g = o->getGeometryInfo();
+		float hx = g.getMajorRadius(), hy = g.getGeomType() == GEOMETRY_BOX ? g.getMinorRadius() : g.getMajorRadius();
+		if (hy <= 0.0f) hy = hx;
+		const float h = g.getMaxHeightAbovePosition();
+		if (hx < 3.0f || hy < 3.0f || h < 6.0f)
+			continue;	// flags, plates, tiny props: pieces may lie over them
+		const Coord3D* p = d->getPosition();
+		const float dx = p->x - centre[0], dy = p->y - centre[1];
+		const float reach = range + (hx > hy ? hx : hy);
+		if (dx * dx + dy * dy > reach * reach)
+			continue;
+		W3DRemasterDebrisBox b;
+		b.cx = p->x;
+		b.cy = p->y;
+		b.cs = cosf(d->getOrientation());
+		b.sn = sinf(d->getOrientation());
+		b.hx = hx * 0.9f;	// the model's walls sit a little inside the footprint
+		b.hy = hy * 0.9f;
+		b.top = p->z + h * 0.9f;
+		n.boxes.push_back(b);
+	}
+	gatherVehicles(n);
+	if (!m_loggedNeighbours && (!n.boxes.empty() || !n.vehicles.empty()))
+	{
+		m_loggedNeighbours = true;
+		debrisLog("RemasterBuildingDebris: %sfirst neighbours: %d buildings, %d vehicles around a burst", "", (int)n.boxes.size(), (int)n.vehicles.size());
+	}
+	return idx;
+}
+
+bool W3DRemasterDebrisManager::vehicleOnTop(const DebrisSlot& s)
+{
+	if (s.nset < 0 || TheGameClient == nullptr)
+		return false;
+	const DebrisNeighbours& n = m_neighbours[s.nset];
+	if (n.serial != s.nserial)
+		return false;
+	for (size_t i = 0; i < n.vehicles.size(); ++i)
+	{
+		Drawable* d = TheGameClient->findDrawableByID(n.vehicles[i]);
+		if (d == nullptr || d->getObject() == nullptr)
+			continue;
+		const Coord3D* p = d->getPosition();
+		if (p->z > s.c.pos[2] + 12.0f)
+			continue;	// in the air above it
+		const float r = d->getObject()->getGeometryInfo().getBoundingCircleRadius() * 0.75f + s.c.radius * 0.5f;
+		const float dx = p->x - s.c.pos[0], dy = p->y - s.c.pos[1];
+		if (dx * dx + dy * dy < r * r)
+			return true;
+	}
+	return false;
 }
 
 DebrisSlot& W3DRemasterDebrisManager::takeSlot()
@@ -292,6 +452,8 @@ int W3DRemasterDebrisManager::burst(Drawable* draw, int mode)
 	const ThingTemplate* tmpl = draw->getTemplate();
 	if (obj == nullptr || tmpl == nullptr)
 		return -1;
+	if (draw->isKindOf(KINDOF_BRIDGE) && !draw->isKindOf(KINDOF_BRIDGE_TOWER))
+		return mode == 0 ? bridgeBurst(draw, obj) : -2;	// only a bridge that breaks (no bits off a damaged one)
 	if (!draw->isKindOf(KINDOF_STRUCTURE) || draw->isKindOf(KINDOF_BRIDGE) || draw->isKindOf(KINDOF_BRIDGE_TOWER)
 		|| draw->isKindOf(KINDOF_WALK_ON_TOP_OF_WALL))
 		return -2;
@@ -309,8 +471,6 @@ int W3DRemasterDebrisManager::burst(Drawable* draw, int mode)
 	float major = geom.getMajorRadius();
 	float minor = geom.getMinorRadius();
 	if (minor <= 0.0f) minor = major;
-	if (major * minor * 4.0f < 200.0f)
-		return -6;	// fences, sandbags, tiny props
 	float height = geom.getMaxHeightAbovePosition();
 	if (height < 10.0f) height = 10.0f;
 	if (height > 200.0f) height = 200.0f;
@@ -319,6 +479,10 @@ int W3DRemasterDebrisManager::burst(Drawable* draw, int mode)
 	const std::string modelName = currentModelName(draw);
 	std::map<std::string, W3DRemasterDebrisModelRow>::const_iterator rowIt = m_rows.find(W3DRemasterDebrisLower(modelName));
 	const W3DRemasterDebrisModelRow* row = rowIt != m_rows.end() ? &rowIt->second : nullptr;
+	if (row == nullptr && major * minor * 4.0f < 200.0f)
+		return -6;	// fences, sandbags, tiny props (a small building with its own table row, e.g. a Patriot battery, still breaks up)
+	if (major < 6.0f) major = 6.0f;	// a tiny footprint: the pieces still need a little room to fly out of
+	if (minor < 6.0f) minor = 6.0f;
 	const std::vector<DebrisArt>* own = nullptr;
 	const std::vector<DebrisArt>* faction = nullptr;
 	std::map<std::string, std::vector<DebrisArt> >::const_iterator f;
@@ -347,6 +511,16 @@ int W3DRemasterDebrisManager::burst(Drawable* draw, int mode)
 			count += count / 3;
 			if (count > 40) count = 40;
 		}
+	}
+	// a building destroyed while still going up (read-only status / percent): pieces in proportion to how far it got
+	const bool unfinished = mode == 0 && obj->testStatus(OBJECT_STATUS_UNDER_CONSTRUCTION);
+	if (unfinished)
+	{
+		float built = obj->getConstructionPercent() / 100.0f;
+		if (built < 0.25f) built = 0.25f;
+		if (built > 1.0f) built = 1.0f;
+		count = (int)(count * built + 0.5f);
+		if (count < 3) count = 3;
 	}
 	if (mode == 1)
 		count = W3DRemasterDebrisSpallCount(count);
@@ -395,8 +569,8 @@ int W3DRemasterDebrisManager::burst(Drawable* draw, int mode)
 		return -6;
 	if ((int)heroes.size() > 2)
 		heroes.resize(2);
-	if (spall)
-		heroes.clear();	// the building is still standing: no whole wall sections
+	if (spall || (unfinished && obj->getConstructionPercent() < 60.0f))
+		heroes.clear();	// the building is still standing (or was barely up): no whole wall sections
 	int heroCount = 0;
 	int placed = 0;
 	Color dustTint = 0;
@@ -406,6 +580,8 @@ int W3DRemasterDebrisManager::burst(Drawable* draw, int mode)
 		W3DRemasterDebrisDustTint(row->rgb, t);
 		dustTint = GameMakeColor((UnsignedByte)t[0], (UnsignedByte)t[1], (UnsignedByte)t[2], 255);
 	}
+	// the buildings (walls to bounce off) and ground vehicles (they flatten pieces) around it
+	const int nset = gatherNeighbours(draw, centre, (major > minor ? major : minor) * 1.6f + 60.0f);
 
 	for (int i = 0; i < count; ++i)
 	{
@@ -462,8 +638,13 @@ int W3DRemasterDebrisManager::burst(Drawable* draw, int mode)
 		s.c.vel[0] = vx * cs - vy * sn;
 		s.c.vel[1] = vx * sn + vy * cs;
 		s.c.lieLimit = rng.range(m_tuning.lieMin, m_tuning.lieMax);
+		s.c.restTilt = heavy ? rng.range(-0.05f, 0.05f) : rng.range(-0.14f, 0.14f);	// up to ~3 / 8 degrees off flat
+		s.c.restTiltDir = rng.range(0.0f, 6.2831853f);
 		s.c.serial = ++m_serial;
 		s.robj = robj;
+		s.nset = nset;
+		s.nserial = m_neighbours[nset].serial;
+		s.crushCheck = 0.0f;
 		s.dust = spall ? i < 2 : (i < 6 + (int)heroes.size() && art.size != 'S');
 		s.dustTint = dustTint;
 		s.heavy = heavy;
@@ -489,6 +670,23 @@ int W3DRemasterDebrisManager::burst(Drawable* draw, int mode)
 			}
 		}
 	}
+	if (mode == 0 && placed > 0)
+	{
+		// a ring of the building's dust rolling out round its base just after the blast (6-14 puffs on the footprint edge)
+		const int ring = W3DRemasterDebrisRingCount(major, minor);
+		for (int k = 0; k < ring && m_puffs.size() < 96; ++k)
+		{
+			const float a = (k + rng.range(-0.3f, 0.3f)) * 6.2831853f / (float)ring;
+			const float e = rng.range(1.0f, 1.15f);
+			const float lx = cosf(a) * major * e, ly = sinf(a) * minor * e;
+			PendingPuff pp;
+			pp.x = centre[0] + lx * cs - ly * sn;
+			pp.y = centre[1] + lx * sn + ly * cs;
+			pp.delay = rng.range(0.15f, 0.6f);
+			pp.tint = dustTint;
+			m_puffs.push_back(pp);
+		}
+	}
 	++m_buildings;
 	if (mode == 2)
 	{
@@ -510,6 +708,117 @@ int W3DRemasterDebrisManager::burst(Drawable* draw, int mode)
 	{
 		m_loggedFirst = true;
 		debrisLog("RemasterBuildingDebris: first building broke up: %s, %d chunks (%d big), %d trails", modelName.empty() ? tmpl->getName().str() : modelName.c_str(), count, heroCount, trailTmpl ? trails : 0);
+	}
+	return placed;
+}
+
+int W3DRemasterDebrisManager::bridgeBurst(Drawable* draw, const Object* obj)
+{
+	if (draw->getFullyObscuredByShroud())
+		return -3;	// the player can't see it break
+	loadOnce();
+	if (m_art.empty() || TheTerrainLogic == nullptr)
+		return -5;
+	// the terrain's bridge record for this bridge object (read-only: its ends, width and deck height)
+	Bridge* br = nullptr;
+	for (Bridge* b = TheTerrainLogic->getFirstBridge(); b != nullptr; b = b->getNext())
+		if (b->peekBridgeInfo()->bridgeObjectID == obj->getID())
+		{
+			br = b;
+			break;
+		}
+	if (br == nullptr)
+		return -6;
+	const BridgeInfo* bi = br->peekBridgeInfo();
+	// pieces: generic concrete slabs / wall bits (civilian VC set) and steel girders / trusses / slabs (USA pieces)
+	std::vector<const DebrisArt*> pool;
+	// (snow-dusted copies VCS / UXS on a snowy map, when the pack has them)
+	const bool snowy = TheGlobalData != nullptr && TheGlobalData->m_weather == WEATHER_SNOWY;
+	static const char* const sets[2] = { "VC", "UX" };
+	for (int k = 0; k < 2; ++k)
+	{
+		std::map<std::string, std::vector<DebrisArt> >::const_iterator f = m_art.end();
+		if (snowy)
+			f = m_art.find(std::string(sets[k]) + "S");
+		if (f == m_art.end() || f->second.empty())
+			f = m_art.find(sets[k]);
+		if (f == m_art.end())
+			continue;
+		for (size_t j = 0; j < f->second.size(); ++j)
+		{
+			const DebrisArt& a = f->second[j];
+			if (a.hero)
+				continue;
+			if (W3DRemasterDebrisEqualNoCase(a.kind, "slab") || W3DRemasterDebrisEqualNoCase(a.kind, "wall")
+				|| W3DRemasterDebrisEqualNoCase(a.kind, "girder") || W3DRemasterDebrisEqualNoCase(a.kind, "truss"))
+				pool.push_back(&a);
+		}
+	}
+	if (pool.empty())
+		return -5;
+	const float dx = bi->to.x - bi->from.x, dy = bi->to.y - bi->from.y;
+	const float len = sqrtf(dx * dx + dy * dy);
+	if (len < 1.0f)
+		return -6;
+	const float ux = dx / len, uy = dy / len;
+	const float sideX = -uy, sideY = ux;
+	const float width = bi->bridgeWidth > 1.0f ? bi->bridgeWidth : 30.0f;
+	const int count = W3DRemasterDebrisDeckCount(len);
+	W3DRemasterDebrisRng rng((uint32_t)obj->getID() * 7919u + (uint32_t)TheGameLogic->getFrame() + 0x51ED270Bu);
+	const ParticleSystemTemplate* trailTmpl = TheParticleSystemManager != nullptr ? TheParticleSystemManager->findTemplate("TsingMaTrailSmoke") : nullptr;
+	const Color dustTint = GameMakeColor(150, 146, 140, 255);	// concrete grey
+	int placed = 0;
+	for (int i = 0; i < count; ++i)
+	{
+		const float t = rng.range(0.08f, 0.92f);
+		const float across = rng.range(-0.4f, 0.4f) * width;
+		Coord3D pt;
+		pt.set(bi->from.x + dx * t + sideX * across, bi->from.y + dy * t + sideY * across, 0.0f);
+		float deck = br->getBridgeHeight(&pt, nullptr);
+		const float ground = TheTerrainLogic->getGroundHeight(pt.x, pt.y);
+		if (!(deck > ground + 1.0f))
+			deck = (bi->from.z + (bi->to.z - bi->from.z) * t > ground + 1.0f) ? bi->from.z + (bi->to.z - bi->from.z) * t : ground + 10.0f;
+		const DebrisArt& art = *pool[rng.next() % pool.size()];
+		const float scale = 1.3f + 0.2f * (float)(rng.next() % 3);	// a bridge is big: pieces a size up so they read from RTS zoom
+		RenderObjClass* robj = W3DDisplay::m_assetManager->Create_Render_Obj(art.name.c_str(), scale, 0);
+		if (robj == nullptr)
+			continue;
+		robj->Set_Collision_Type(0);	// never picked by the mouse, never blocks anything
+		++placed;
+		DebrisSlot& s = takeSlot();
+		const float at[3] = { pt.x, pt.y, deck };
+		W3DRemasterDebrisLaunchDeck(s.c, rng, at, sideX, sideY, art.radius * scale * 0.35f,
+			art.halfHeight > 0.0f ? art.halfHeight * scale : -1.0f);
+		s.c.lieLimit = rng.range(m_tuning.lieMin, m_tuning.lieMax);
+		s.c.restTilt = rng.range(-0.14f, 0.14f);
+		s.c.restTiltDir = rng.range(0.0f, 6.2831853f);
+		s.c.serial = ++m_serial;
+		s.robj = robj;
+		s.nset = -1;
+		s.crushCheck = 0.0f;
+		s.dust = i < 8 && art.size != 'S';
+		s.dustTint = dustTint;
+		s.heavy = false;
+		robj->Set_Transform(chunkPose(s.c));
+		W3DDisplay::m_3DScene->Add_Render_Object(robj);
+		if (i < 3 && trailTmpl != nullptr)
+		{
+			ParticleSystem* sys = TheParticleSystemManager->createParticleSystem(trailTmpl);
+			if (sys != nullptr)
+			{
+				Coord3D pos;
+				pos.set(s.c.pos[0], s.c.pos[1], s.c.pos[2]);
+				sys->setPosition(&pos);
+				s.trail = sys->getSystemID();
+				s.trailLeft = 2.0f;
+			}
+		}
+	}
+	++m_buildings;
+	if (!m_loggedBridge)
+	{
+		m_loggedBridge = true;
+		debrisLog("RemasterBuildingDebris: first bridge broke: %s, %d chunks along %d units", draw->getTemplate() ? draw->getTemplate()->getName().str() : "?", placed, (int)len);
 	}
 	return placed;
 }
@@ -549,6 +858,38 @@ void W3DRemasterDebrisManager::update()
 	if (TheTerrainLogic == nullptr)
 		return;
 
+	// vehicles move: refresh each live neighbour set's vehicle list once a second
+	for (int k = 0; k < 32; ++k)
+	{
+		DebrisNeighbours& n = m_neighbours[k];
+		if (!n.used)
+			continue;
+		n.used = false;	// set again below while a piece still uses it
+		n.refresh -= dt;
+		if (n.refresh <= 0.0f)
+		{
+			n.refresh = 1.0f;
+			gatherVehicles(n);
+		}
+	}
+	const int bouncedBefore = m_bounced, hiddenBefore = m_hidden, crushedBefore = m_crushed, splashedBefore = m_splashed;
+
+	// the dust ring puffs whose moment has come (none on water)
+	for (size_t k = 0; k < m_puffs.size(); )
+	{
+		m_puffs[k].delay -= dt;
+		if (m_puffs[k].delay > 0.0f)
+		{
+			++k;
+			continue;
+		}
+		Real waterZ = 0.0f, terrainZ = 0.0f;
+		if (!TheTerrainLogic->isUnderwater(m_puffs[k].x, m_puffs[k].y, &waterZ, &terrainZ))
+			puff(m_puffs[k].x, m_puffs[k].y, TheTerrainLogic->getGroundHeight(m_puffs[k].x, m_puffs[k].y), m_puffs[k].tint);
+		m_puffs[k] = m_puffs.back();
+		m_puffs.pop_back();
+	}
+
 	for (size_t i = 0; i < m_slots.size(); ++i)
 	{
 		DebrisSlot& s = m_slots[i];
@@ -561,10 +902,63 @@ void W3DRemasterDebrisManager::update()
 		const float ground = TheTerrainLogic->getGroundHeight(s.c.pos[0], s.c.pos[1]);
 		const int bouncesBefore = s.c.bounces;
 		const bool restingBefore = s.c.resting;
+		const float prevX = s.c.pos[0], prevY = s.c.pos[1], prevZ = s.c.pos[2], prevVz = s.c.vel[2];
 		if (!W3DRemasterDebrisStep(s.c, dt, ground, m_tuning))
 		{
 			freeSlot(s);
 			continue;
+		}
+		if (!s.wet && !restingBefore && dt > 0.0f)
+		{
+			// flying into a lake / river (read-only terrain query): a splash at the surface, then it drifts down slowly
+			Real waterZ = 0.0f, terrainZ = 0.0f;
+			if (TheTerrainLogic->isUnderwater(s.c.pos[0], s.c.pos[1], &waterZ, &terrainZ) && waterZ > terrainZ
+				&& W3DRemasterDebrisEntersWater(s.c, prevZ, waterZ))
+			{
+				s.wet = true;
+				s.dust = false;
+				s.burn = 0.0f;
+				s.trailLeft = 0.0f;	// the smoke trail stops (destroyed below)
+				DebrisSlot at = s;
+				at.c.vel[2] = prevVz;
+				splash(at, waterZ);
+				W3DRemasterDebrisWaterImpact(s.c);
+				++m_splashed;
+			}
+		}
+		if (s.wet && !s.c.resting)
+			W3DRemasterDebrisWaterDrag(s.c, dt);
+		DebrisNeighbours* nb = s.nset >= 0 && m_neighbours[s.nset].serial == s.nserial ? &m_neighbours[s.nset] : nullptr;
+		if (nb != nullptr)
+		{
+			nb->used = true;
+			if (!nb->boxes.empty() && dt > 0.0f && s.c.sink <= 0.0f)
+			{
+				const int hit = W3DRemasterDebrisCollideBoxes(s.c, prevX, prevY, &nb->boxes[0], (int)nb->boxes.size());
+				if (hit == 1)
+					++m_bounced;	// bounced off a neighbouring building's wall instead of flying through it
+				else if (hit == 2 && s.c.lieLimit > s.c.lieTime)
+				{
+					s.c.lieLimit = s.c.lieTime;	// lies inside a neighbour (came through its roof): sink away now
+					s.c.sinkRate = 3.0f;
+					s.burn = 0.0f;
+					++m_hidden;
+				}
+			}
+			if (s.c.resting && s.c.sink <= 0.0f && !nb->vehicles.empty() && dt > 0.0f)
+			{
+				s.crushCheck -= dt;
+				if (s.crushCheck <= 0.0f)
+				{
+					s.crushCheck = 0.25f;
+					if (vehicleOnTop(s) && s.c.lieLimit > s.c.lieTime)
+					{
+						s.c.lieLimit = s.c.lieTime;	// a tank / truck stands on it: pressed into the ground
+						s.c.sinkRate = 3.0f;
+						++m_crushed;
+					}
+				}
+			}
 		}
 		if ((bouncesBefore == 0 && s.c.bounces > 0) || (!restingBefore && s.c.resting))
 		{
@@ -648,6 +1042,43 @@ void W3DRemasterDebrisManager::update()
 			}
 		}
 	}
+	const unsigned frame = TheGameLogic ? (unsigned)TheGameLogic->getFrame() : 0u;
+	if (bouncedBefore == 0 && m_bounced > 0)
+		debrisLog("RemasterBuildingDebris: %sfirst piece bounced off a neighbouring building at frame %d", "", (int)frame);
+	if (hiddenBefore == 0 && m_hidden > 0)
+		debrisLog("RemasterBuildingDebris: %sfirst piece hidden inside a neighbouring building sank at frame %d", "", (int)frame);
+	if (crushedBefore == 0 && m_crushed > 0)
+		debrisLog("RemasterBuildingDebris: %sfirst piece pressed into the ground by a vehicle at frame %d", "", (int)frame);
+	if (splashedBefore == 0 && m_splashed > 0)
+		debrisLog("RemasterBuildingDebris: %sfirst piece splashed into water at frame %d", "", (int)frame);
+}
+
+void W3DRemasterDebrisManager::splash(const DebrisSlot& s, float waterZ)
+{
+	if (TheParticleSystemManager == nullptr)
+		return;
+	if (m_splashTmpl == nullptr && !m_splashLooked)
+	{
+		m_splashLooked = true;
+		m_splashTmpl = TheParticleSystemManager->findTemplate("TrainWreckSplashHit");
+	}
+	if (m_splashTmpl == nullptr)
+		return;
+	ParticleSystem* sys = TheParticleSystemManager->createParticleSystem(m_splashTmpl);
+	if (sys == nullptr)
+		return;
+	// a client-only copy of the train-wreck splash shrunk to the piece: one burst of ~14-27 drops
+	const float k = W3DRemasterDebrisSplashScale(s.c.radius, s.c.vel[2]);
+	sys->setSizeMultiplier(k);
+	sys->setBurstCountMultiplier(0.3f + k);
+	Coord3D v;
+	const float vk = 0.35f + k;
+	v.set(vk, vk, vk);
+	sys->setVelocityMultiplier(&v);
+	sys->setSystemLifetime(2);
+	Coord3D pos;
+	pos.set(s.c.pos[0], s.c.pos[1], waterZ);
+	sys->setPosition(&pos);
 }
 
 void W3DRemasterDebrisManager::demo()
@@ -655,8 +1086,8 @@ void W3DRemasterDebrisManager::demo()
 	if (m_demoDone || TheGlobalData == nullptr || TheGlobalData->m_remasterBuildingDebrisDemo.isEmpty()
 		|| TheGameLogic == nullptr || TheGameClient == nullptr || TheTerrainLogic == nullptr)
 		return;
-	int frame = 0, start = 1;
-	if (sscanf(TheGlobalData->m_remasterBuildingDebrisDemo.str(), "%d,%d", &frame, &start) < 1 || frame <= 0)
+	int frame = 0, start = 1, bridge = 0;
+	if (sscanf(TheGlobalData->m_remasterBuildingDebrisDemo.str(), "%d,%d,%d", &frame, &start, &bridge) < 1 || frame <= 0)
 		return;
 	if ((int)TheGameLogic->getFrame() < frame)
 		return;
@@ -698,12 +1129,48 @@ void W3DRemasterDebrisManager::demo()
 		}
 	debrisLog("RemasterBuildingDebris: demo at frame %s%d: %d buildings near start %d", "", (int)TheGameLogic->getFrame(), n, start);
 	debrisLog("RemasterBuildingDebris: demo: %s%d more shed pieces as if badly damaged", "", ns);
+	if (bridge == 1)
+	{
+		// third field 1: the bridge nearest the start breaks too (its deck pieces drop; the bridge itself is untouched)
+		Drawable* bd = nullptr;
+		float bdd = 1e30f;
+		for (Bridge* b = TheTerrainLogic->getFirstBridge(); b != nullptr; b = b->getNext())
+		{
+			Object* o = TheGameLogic->findObjectByID(b->peekBridgeInfo()->bridgeObjectID);
+			Drawable* d = o != nullptr ? o->getDrawable() : nullptr;
+			if (d == nullptr)
+				continue;
+			const float dx = d->getPosition()->x - at->x, dy = d->getPosition()->y - at->y;
+			if (dx * dx + dy * dy < bdd)
+			{
+				bdd = dx * dx + dy * dy;
+				bd = d;
+			}
+		}
+		if (bd == nullptr)
+			debrisLog("RemasterBuildingDebris: demo: %sno bridge on this map", "");
+		else
+		{
+			const int nb = burst(bd, 0);
+			char line[200];
+			snprintf(line, sizeof(line), "RemasterBuildingDebris: demo: bridge %s at %.0f,%.0f,%.0f: %d chunks", bd->getTemplate() ? bd->getTemplate()->getName().str() : "?",
+				bd->getPosition()->x, bd->getPosition()->y, bd->getPosition()->z, nb);
+			debrisLog("%s", line);
+		}
+	}
 }
 
 void W3DRemasterDebrisManager::reset()
 {
 	for (size_t i = 0; i < m_slots.size(); ++i)
 		freeSlot(m_slots[i]);
+	m_puffs.clear();
+	for (int k = 0; k < 32; ++k)
+	{
+		m_neighbours[k].used = false;
+		m_neighbours[k].boxes.clear();
+		m_neighbours[k].vehicles.clear();
+	}
 	m_lastTime = 0;
 }
 
