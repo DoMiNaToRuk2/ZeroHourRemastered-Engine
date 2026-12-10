@@ -4,6 +4,7 @@
 #include "W3DDevice/GameClient/W3DRemasterTankDeathTable.h"
 #include "W3DDevice/GameClient/W3DRemasterTankDeathPoints.h"
 #include "W3DDevice/GameClient/W3DRemasterTankDeathSkip.h"
+#include "W3DDevice/GameClient/W3DRemasterTankDeathScrap.h"
 
 #include <windows.h>
 #include <string.h>
@@ -480,7 +481,7 @@ void throwPieces(Death& d, std::vector<Piece>& pieces, const Matrix3D& frameWorl
 
 /// Optional art from the tankdeath-art track: small hull fragments named ZHR_TDFRAG01..ZHR_TDFRAG08 (art\w3d\zhr_tdfrag*.w3d in
 /// GameData\RemasterModels). Missing models are simply skipped.
-void throwFragments(Death& d, RenderObjClass* tank, int minCount, int maxCount)
+void throwFragments(Death& d, RenderObjClass* tank, int minCount, int maxCount, bool wheeled)
 {
 	WW3DAssetManager* am = WW3DAssetManager::Get_Instance();
 	if (am == nullptr)
@@ -499,13 +500,47 @@ void throwFragments(Death& d, RenderObjClass* tank, int minCount, int maxCount)
 		}
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterTankDeaths: %d fragment models (ZHR_TDFRAG01..)", s_fragCount);
 	}
-	if (s_fragCount == 0)
+	// tankdeath-art's scrap pieces (W3DRemasterTankDeathScrap.h, same pack): tracked vehicles get faction-matched scrap
+	// (track links, armour plates, fenders, road wheels, hatches ...) plus the ZHR_TDFRAG pieces; wheeled ones get the
+	// wheeled pieces (burnt tyre, bent door, bumper ...). Faction from the stock model name (AV = USA, NV = China, UV = GLA).
+	static std::vector<int> s_scrapOk;	// indices of scrap rows whose model file is in the mounted packs
+	static bool s_scrapScanned = false;
+	if (!s_scrapScanned)
+	{
+		s_scrapScanned = true;
+		for (int i = 0; i < (int)(sizeof(s_remasterTankScrap) / sizeof(s_remasterTankScrap[0])); ++i)
+			if (modelFileExists(s_remasterTankScrap[i].name))
+				s_scrapOk.push_back(i);
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterTankDeaths: %d scrap models", (int)s_scrapOk.size());
+	}
+	const char* model = tank ? tank->Get_Name() : nullptr;
+	const char* faction = "any";
+	if (model != nullptr && (model[0] == 'A' || model[0] == 'a') && (model[1] == 'V' || model[1] == 'v'))
+		faction = "usa";
+	else if (model != nullptr && (model[0] == 'N' || model[0] == 'n') && (model[1] == 'V' || model[1] == 'v'))
+		faction = "china";
+	else if (model != nullptr && (model[0] == 'U' || model[0] == 'u') && (model[1] == 'V' || model[1] == 'v'))
+		faction = "gla";
+	std::vector<const char*> pool;
+	for (int i : s_scrapOk)
+	{
+		const RemasterTankScrap& s = s_remasterTankScrap[i];
+		const bool wheeledPiece = strncmp(s.name, "ZHR_TDWFRAG", 11) == 0;
+		if (wheeled != wheeledPiece)
+			continue;
+		if (wheeled || strcmp(s.faction, "any") == 0 || strcmp(s.faction, faction) == 0)
+			pool.push_back(s.name);
+	}
+	if (s_fragCount == 0 && pool.empty())
 		return;
-	const int n = GameClientRandomValue(minCount, maxCount);
+	const int n = pool.empty() ? GameClientRandomValue(minCount, maxCount) : GameClientRandomValue(minCount + 1, maxCount + 1);
 	for (int k = 0; k < n; ++k)
 	{
 		char name[32];
-		snprintf(name, sizeof(name), "ZHR_TDFRAG%02d", GameClientRandomValue(1, s_fragCount));
+		if (!pool.empty())
+			snprintf(name, sizeof(name), "%s", pool[GameClientRandomValue(0, (int)pool.size() - 1)]);
+		else
+			snprintf(name, sizeof(name), "ZHR_TDFRAG%02d", GameClientRandomValue(1, s_fragCount));
 		RenderObjClass* r = am->Create_Render_Obj(name);
 		if (r == nullptr)
 			continue;
@@ -782,7 +817,7 @@ static void drawableGone(const Drawable* drawable, RenderObjClass* robj, Bool li
 		d.blasts.push_back(p);
 	}
 
-	throwFragments(d, robj, w.light ? 1 : 2, w.light ? 2 : 4);
+	throwFragments(d, robj, w.light ? 1 : 2, w.light ? 2 : 4, w.light);
 
 	if (s_logged < 20 || s_logAll)
 	{
