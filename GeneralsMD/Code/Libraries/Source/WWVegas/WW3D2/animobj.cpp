@@ -85,6 +85,8 @@ Animatable3DObjClass::Animatable3DObjClass(const char * htree_name) :
 	IsTreeValid(0),
 	CurMotionMode(BASE_POSE)
 {
+	RemasterPose = nullptr;	// 0 Hour Remastered (ragdolls)
+	RemasterPoseCount = 0;
 	// Inline struct members can't be initialized in init list for some reason...
   ModeAnim.Motion=nullptr;
 	ModeAnim.Frame=0.0f;
@@ -141,6 +143,8 @@ Animatable3DObjClass::Animatable3DObjClass(const Animatable3DObjClass & src) :
 	CurMotionMode(BASE_POSE),
 	HTree(nullptr)
 {
+	RemasterPose = nullptr;	// 0 Hour Remastered (ragdolls): never copied
+	RemasterPoseCount = 0;
    // Inline struct members can't be initialized in init list for some reason...
 	ModeAnim.Motion=nullptr;
 	ModeAnim.Frame=0.0f;
@@ -178,6 +182,7 @@ Animatable3DObjClass::~Animatable3DObjClass()
 	Release();
 
 	delete HTree;
+	delete [] RemasterPose;
 }
 
 
@@ -844,6 +849,17 @@ void Animatable3DObjClass::Update_Sub_Object_Transforms()
 		default:
 			break;
 	}
+
+	// 0 Hour Remastered (ragdolls): a client-side pose (model space, one matrix per pivot) replaces the animated
+	// pivots 1..n-1. Drawing only: Simple_Evaluate_Bone and the animation state itself are untouched.
+	if (RemasterPose != nullptr && HTree != nullptr) {
+		const int n = (RemasterPoseCount < HTree->Num_Pivots()) ? RemasterPoseCount : HTree->Num_Pivots();
+		for (int i = 1; i < n; ++i) {
+			Matrix3D world;
+			Matrix3D::Multiply(Transform, RemasterPose[i], &world);
+			HTree->Remaster_Set_Pivot_Transform(i, world);
+		}
+	}
 	Set_Hierarchy_Valid(true);
 }
 
@@ -1171,3 +1187,29 @@ bool Animatable3DObjClass::Remaster_Restore_Anim(const RemasterAnimSnapshot & s)
 }
 
 // EOF - animobj.cpp
+
+/***********************************************************************************************
+ * Animatable3DObjClass::Remaster_Set_Pose -- 0 Hour Remastered (ragdolls): client-side pose    *
+ *                                                                                             *
+ * model_space: one matrix per pivot, relative to this object's transform (pivot 0 is ignored). *
+ * nullptr / count 0 clears the pose. The matrices are copied.                                  *
+ *=============================================================================================*/
+void Animatable3DObjClass::Remaster_Set_Pose(const Matrix3D * model_space, int count)
+{
+	if (model_space == nullptr || count <= 0) {
+		delete [] RemasterPose;
+		RemasterPose = nullptr;
+		RemasterPoseCount = 0;
+		Set_Hierarchy_Valid(false);
+		return;
+	}
+	if (RemasterPose == nullptr || RemasterPoseCount != count) {
+		delete [] RemasterPose;
+		RemasterPose = W3DNEWARRAY Matrix3D[count];
+		RemasterPoseCount = count;
+	}
+	for (int i = 0; i < count; ++i) {
+		RemasterPose[i] = model_space[i];
+	}
+	Set_Hierarchy_Valid(false);
+}

@@ -137,7 +137,12 @@ public:
 		bool				TreeValid;
 	};
 	void							Remaster_Save_Anim(RemasterAnimSnapshot & s) const;
-	bool							Remaster_Restore_Anim(const RemasterAnimSnapshot & s);	///< false (nothing changed) if the animation itself changed
+	bool							Remaster_Restore_Anim(const RemasterAnimSnapshot & s);
+
+	///0 Hour Remastered (ragdolls): client-side pose, one model-space matrix per pivot (relative to this object's transform),
+	///replacing the animated pivots 1..n-1 when the hierarchy is updated. nullptr clears it. Drawing only.
+	void							Remaster_Set_Pose(const Matrix3D * model_space, int count);
+	bool							Remaster_Has_Pose() const			{ return RemasterPose != nullptr; }	///< false (nothing changed) if the animation itself changed
 
 protected:
 
@@ -184,6 +189,10 @@ protected:
 
 	// Hierarchy Tree
 	HTreeClass *					HTree;
+
+	// 0 Hour Remastered (ragdolls): optional client-side pose (see Remaster_Set_Pose)
+	Matrix3D *						RemasterPose;
+	int								RemasterPoseCount;
 
 	// Animation state for the next frame.  When we add more flexible motion
 	// compositing, add a new state and its associated data to the union below

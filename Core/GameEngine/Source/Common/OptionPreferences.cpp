@@ -1312,6 +1312,21 @@ Int OptionPreferences::getRemasterRoadWheels()
 	return 0;
 }
 
+// 0 Hour Remastered (ragdolls): RemasterRagdolls = Off (default) / On: dying infantry go limp and fall onto the terrain
+// (client-side pose of the corpse's render object only).
+Int OptionPreferences::getRemasterRagdolls()
+{
+	OptionPreferences::const_iterator it = find("RemasterRagdolls");
+	if (it == end())
+		return 0;
+
+	AsciiString value = it->second;
+	value.trim();
+	if (value.compareNoCase("on") == 0 || value.compareNoCase("yes") == 0) {
+		return 1;
+	}
+	return 0;
+}
 Int OptionPreferences::getRemasterHDTextures()
 {
 	return remasterOnOffKey(*this, "RemasterHDTextures");

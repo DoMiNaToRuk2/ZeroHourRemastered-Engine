@@ -76,6 +76,10 @@
 #include "GameLogic/Module/UpgradeModule.h"
 #include "W3DDevice/GameClient/W3DRemasterAddOns.h"
 #include "W3DDevice/GameClient/W3DRemasterAddOnTable.h"
+#include "W3DDevice/GameClient/W3DRemasterRagdollSim.h"
+#include "GameLogic/Damage.h"
+#include "GameLogic/TerrainLogic.h"
+#include "GameLogic/Module/BodyModule.h"
 #include "Common/FileSystem.h"
 #include "Common/file.h"
 #if defined(GENERALS_ONLINE)
@@ -1741,6 +1745,7 @@ W3DModelDraw::W3DModelDraw(Thing *thing, const ModuleData* moduleData) : DrawMod
 	m_animationMode = RenderObjClass::ANIM_MODE_LOOP;
 	m_remasterAddOnState = nullptr;
 	m_remasterAddOnNextCheck = 0;
+	m_remasterRagdoll = nullptr;
 	m_hideHeadlights = true;
 	m_pauseAnimation = false;
 	m_curState = nullptr;
@@ -2121,6 +2126,9 @@ void W3DModelDraw::doDrawModule(const Matrix3D* transformMtx)
 		adjustTransformMtx(mtx);
 		m_renderObject->Set_Transform(mtx);
 	}
+
+	// 0 Hour Remastered (ragdolls): after the transform is set, before the bone-attached particles read the bones
+	remasterRagdollUpdate();
 
 	handleClientTurretPositioning();
 	recalcBonesForClientParticleSystems();
@@ -3154,6 +3162,8 @@ void W3DModelDraw::nukeCurrentRender(Matrix3D* xform)
 
 	// 0 Hour Remastered: our add-ons go with the render object they hang on
 	remasterAddOnsDetachAll();
+	// 0 Hour Remastered (ragdolls): a new model means the stock animation again
+	remasterRagdollDrop();
 
 	// remove existing render object from the scene
 	if (m_renderObject)
@@ -4686,3 +4696,327 @@ void W3DModelDrawModuleData::loadPostProcess()
 {
 }
 
+//-------------------------------------------------------------------------------------------------
+// 0 Hour Remastered (ragdolls): RemasterRagdolls = On makes dying infantry go limp and fall onto the terrain.
+// DRAWING ONLY: the logic corpse, its death timing, position, removal and every logic value stay exactly as they
+// are. A short while into the canned death animation the bones of THIS drawable's render object are taken over by a
+// small verlet ragdoll (W3DRemasterRagdollSim.h) through Animatable3DObjClass::Remaster_Set_Pose (a pose override in
+// the render hierarchy; the HTree, bones and animations are not changed). No random numbers: the per-body variation
+// is a hash of the drawable ID. At most REMASTER_RAGDOLL_CAP at once; above that the stock animation plays.
+//-------------------------------------------------------------------------------------------------
+class W3DRemasterRagdoll
+{
+public:
+	enum { WATCH = 0, LIMP = 1, OFF = 2 };
+	RenderObjClass *robj;
+	Int phase;
+	UnsignedInt startMs;
+	UnsignedInt lastMs;
+	UnsignedInt prevSampleMs;
+	Bool havePrev;
+	Bool counted;
+	Bool wasAirborne;
+	Int boneCount;
+	Real delayMs;
+	Real accum;
+	Real floorAbove;	// > 0: the corpse lies on a bridge / roof: floor = drawable height
+	Vector3 lastObjPos;
+	W3DRemasterRagdollSim::V3 prevPos[W3DRemasterRagdollSim::MAX_BONES];
+	W3DRemasterRagdollSim sim;
+	W3DRemasterRagdoll() : robj(nullptr), phase(WATCH), startMs(0), lastMs(0), prevSampleMs(0), havePrev(FALSE),
+		counted(FALSE), wasAirborne(FALSE), boneCount(0), delayMs(0), accum(0), floorAbove(0), lastObjPos(0, 0, 0) {}
+};
+
+static Int s_remasterRagdollActive = 0;	///< ragdolls in the LIMP phase right now
+static const Int REMASTER_RAGDOLL_CAP = 32;
+static const Real REMASTER_RAGDOLL_GRAVITY = 120.0f;	// world units / s^2 (a soldier is ~10 high)
+static Bool s_remasterRagdollLogged = FALSE;
+
+static Bool remasterRagdollsOn()
+{
+	static Int s_on = -1;
+	if (s_on < 0 && TheGlobalData != nullptr)
+	{
+		Bool on = TheGlobalData->m_remasterRagdolls != 0;
+		const AsciiString& sw = TheGlobalData->m_remasterRagdollsSwitch;
+		if (sw.compareNoCase("on") == 0 || sw.compareNoCase("yes") == 0 || sw.compareNoCase("1") == 0)
+			on = TRUE;
+		else if (sw.compareNoCase("off") == 0 || sw.compareNoCase("no") == 0 || sw.compareNoCase("0") == 0)
+			on = FALSE;
+		s_on = on ? 1 : 0;
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterRagdolls: %s (limp bodies for dying infantry, drawing only, at most %d at once)",
+			on ? "On" : "Off", REMASTER_RAGDOLL_CAP);
+	}
+	return s_on > 0;
+}
+
+static float remasterRagdollGround(void *, float x, float y)
+{
+	return TheTerrainLogic ? TheTerrainLogic->getGroundHeight(x, y) : 0.0f;
+}
+
+// 0..1 from the drawable ID and a salt: per-body variation without touching any random number generator
+static Real remasterRagdollHash(UnsignedInt id, UnsignedInt salt)
+{
+	UnsignedInt h = id * 2654435761u + salt * 40503u + 0x9E3779B9u;
+	h ^= h >> 15; h *= 0x2C1B3C6Du; h ^= h >> 12; h *= 0x297A2D39u; h ^= h >> 15;
+	return (Real)(h & 0xFFFFu) / 65535.0f;
+}
+
+static void remasterMatrixToFloats(const Matrix3D& m, float *o)
+{
+	for (int r = 0; r < 3; ++r)
+		for (int c = 0; c < 4; ++c)
+			o[r * 4 + c] = m[r][c];
+}
+
+static void remasterFloatsToMatrix(const float *o, Matrix3D& m)
+{
+	for (int r = 0; r < 3; ++r)
+		for (int c = 0; c < 4; ++c)
+			m[r][c] = o[r * 4 + c];
+}
+
+//-------------------------------------------------------------------------------------------------
+void W3DModelDraw::remasterRagdollDrop()
+{
+	W3DRemasterRagdoll *rd = m_remasterRagdoll;
+	if (rd == nullptr)
+		return;
+	m_remasterRagdoll = nullptr;
+	if (rd->robj != nullptr)
+	{
+		if (rd->phase == W3DRemasterRagdoll::LIMP && rd->robj->Class_ID() == RenderObjClass::CLASSID_HLOD)
+			static_cast<HLodClass*>(rd->robj)->Remaster_Set_Pose(nullptr, 0);
+		REF_PTR_RELEASE(rd->robj);
+	}
+	if (rd->counted)
+		--s_remasterRagdollActive;
+	delete rd;
+}
+
+//-------------------------------------------------------------------------------------------------
+void W3DModelDraw::remasterRagdollUpdate()
+{
+	if (m_remasterRagdoll == nullptr)
+	{
+		// start watching only when a live-model infantry drawable starts dying
+		if (m_renderObject == nullptr || !getDrawable()->getModelConditionFlags().test(MODELCONDITION_DYING))
+			return;
+		if (!remasterRagdollsOn())
+			return;
+		const Object *obj = getDrawable()->getObject();
+		if (obj == nullptr || !obj->isKindOf(KINDOF_INFANTRY))
+			return;
+		m_remasterRagdoll = new W3DRemasterRagdoll;
+		W3DRemasterRagdoll *rd = m_remasterRagdoll;
+		rd->robj = m_renderObject;
+		rd->robj->Add_Ref();
+		rd->startMs = WW3D::Get_Sync_Time();
+		rd->lastMs = rd->startMs;
+		// which deaths: normal (shot) and exploded only; burned / poisoned / crushed / lasered etc keep their own animation
+		DeathType death = DEATH_NORMAL;
+		const BodyModuleInterface *body = obj->getBodyModule();
+		const DamageInfo *di = body ? body->getLastDamageInfo() : nullptr;
+		if (di != nullptr)
+			death = di->in.m_deathType;
+		const ModelConditionFlags& f = getDrawable()->getModelConditionFlags();
+		if ((death != DEATH_NORMAL && death != DEATH_EXPLODED) || f.test(MODELCONDITION_BURNED) || f.test(MODELCONDITION_SPLATTED)
+			|| m_renderObject->Class_ID() != RenderObjClass::CLASSID_HLOD || m_renderObject->Get_HTree() == nullptr)
+		{
+			rd->phase = W3DRemasterRagdoll::OFF;
+			return;
+		}
+		rd->delayMs = (death == DEATH_EXPLODED) ? 150.0f : 350.0f + 150.0f * remasterRagdollHash(getDrawable()->getID(), 1);
+		rd->boneCount = m_renderObject->Get_HTree()->Num_Pivots();
+		if (rd->boneCount < 3 || rd->boneCount > W3DRemasterRagdollSim::MAX_BONES)
+			rd->phase = W3DRemasterRagdoll::OFF;
+		return;	// first sample next frame
+	}
+
+	W3DRemasterRagdoll *rd = m_remasterRagdoll;
+	if (rd->phase == W3DRemasterRagdoll::OFF)
+		return;
+	if (rd->robj != m_renderObject)
+	{
+		// model swapped under us (should not happen: nukeCurrentRender drops us first) - give up, stock animation
+		remasterRagdollDrop();
+		m_remasterRagdoll = new W3DRemasterRagdoll;
+		m_remasterRagdoll->phase = W3DRemasterRagdoll::OFF;
+		return;
+	}
+
+	const UnsignedInt now = WW3D::Get_Sync_Time();
+	const Matrix3D& objTm = m_renderObject->Get_Transform();
+	const Vector3 objPos = objTm.Get_Translation();
+	const int n = rd->boneCount;
+	const float groundHere = remasterRagdollGround(nullptr, objPos.X, objPos.Y);
+	const Bool airborne = objPos.Z > groundHere + 1.5f;
+
+	if (rd->phase == W3DRemasterRagdoll::WATCH)
+	{
+		// sample the canned animation's bones (for the start velocity), and wait
+		const Real since = (Real)(now - rd->startMs);
+		if (airborne)
+			rd->wasAirborne = TRUE;
+		W3DRemasterRagdollSim::V3 cur[W3DRemasterRagdollSim::MAX_BONES];
+		float mats[W3DRemasterRagdollSim::MAX_BONES][12];
+		for (int i = 0; i < n; ++i)
+		{
+			const Matrix3D& w = m_renderObject->Get_Bone_Transform(i);
+			remasterMatrixToFloats(w, mats[i]);
+			cur[i].x = mats[i][3]; cur[i].y = mats[i][7]; cur[i].z = mats[i][11];
+		}
+		// a flung body (the logic throws it for some explosions) keeps its stock flailing until it is down again;
+		// a body on a bridge or roof stays up there (floor = the drawable's height)
+		Bool ready = since >= rd->delayMs && rd->havePrev;
+		if (airborne && (rd->wasAirborne && fabsf(objPos.Z - rd->lastObjPos.Z) > 0.05f))
+			ready = FALSE;
+		if (since > 4000.0f)
+			ready = FALSE, rd->phase = W3DRemasterRagdoll::OFF;	// never settled: leave it alone
+		if (ready && s_remasterRagdollActive >= REMASTER_RAGDOLL_CAP)
+		{
+			rd->phase = W3DRemasterRagdoll::OFF;	// too many at once: stock animation
+			return;
+		}
+		if (ready)
+		{
+			W3DRemasterRagdollSim::V3 vel[W3DRemasterRagdollSim::MAX_BONES];
+			int parent[W3DRemasterRagdollSim::MAX_BONES];
+			const HTreeClass *tree = m_renderObject->Get_HTree();
+			Real dt = (Real)(now - rd->prevSampleMs) * 0.001f;
+			if (dt < 0.005f) dt = 0.005f;
+			// push from the killing blow (read only): away from the shooter / along the shock wave
+			Real pushH = 0.0f, pushUp = 0.0f, dirX = 0.0f, dirY = 0.0f;
+			const Object *obj = getDrawable()->getObject();
+			const BodyModuleInterface *body = obj ? obj->getBodyModule() : nullptr;
+			const DamageInfo *di = body ? body->getLastDamageInfo() : nullptr;
+			const UnsignedInt id = getDrawable()->getID();
+			if (di != nullptr)
+			{
+				const Coord3D& sw = di->in.m_shockWaveVector;
+				Real swLen = sqrtf(sw.x * sw.x + sw.y * sw.y);
+				if (swLen > 0.01f)
+				{
+					dirX = sw.x / swLen; dirY = sw.y / swLen;
+				}
+				else
+				{
+					const Object *src = TheGameLogic ? TheGameLogic->findObjectByID(di->in.m_sourceID) : nullptr;
+					if (src != nullptr)
+					{
+						Real dx = objPos.X - src->getPosition()->x, dy = objPos.Y - src->getPosition()->y;
+						Real l = sqrtf(dx * dx + dy * dy);
+						if (l > 0.01f) { dirX = dx / l; dirY = dy / l; }
+					}
+				}
+				if (dirX == 0.0f && dirY == 0.0f)
+				{
+					// fall backwards
+					Vector3 fwd = objTm.Get_X_Vector();
+					Real l = sqrtf(fwd.X * fwd.X + fwd.Y * fwd.Y);
+					if (l > 0.01f) { dirX = -fwd.X / l; dirY = -fwd.Y / l; }
+				}
+				const Real var = 0.75f + 0.5f * remasterRagdollHash(id, 2);
+				if (di->in.m_deathType == DEATH_EXPLODED && !rd->wasAirborne)
+				{
+					Real big = (di->in.m_amount > 400.0f) ? 2.0f : 1.0f;	// superweapons and artillery throw harder
+					pushH = 30.0f * var * big;
+					pushUp = 28.0f * var * big;
+				}
+				else if (di->in.m_deathType == DEATH_EXPLODED)
+				{
+					pushH = 6.0f * var;
+				}
+				else
+				{
+					pushH = 5.0f * var;
+				}
+			}
+			// bottom / top of the body for the "higher bones get pushed more" weight
+			float zMin = 1.0e9f, zMax = -1.0e9f;
+			for (int i = 1; i < n; ++i) { if (cur[i].z < zMin) zMin = cur[i].z; if (cur[i].z > zMax) zMax = cur[i].z; }
+			const float hgt = (zMax - zMin > 0.5f) ? (zMax - zMin) : 1.0f;
+			for (int i = 0; i < n; ++i)
+			{
+				parent[i] = (i == 0) ? -1 : tree->Get_Parent_Index(i);
+				W3DRemasterRagdollSim::V3 v;
+				v.x = (cur[i].x - rd->prevPos[i].x) / dt;
+				v.y = (cur[i].y - rd->prevPos[i].y) / dt;
+				v.z = (cur[i].z - rd->prevPos[i].z) / dt;
+				const float cap = 40.0f;
+				float l = sqrtf(v.x * v.x + v.y * v.y + v.z * v.z);
+				if (l > cap) { v.x *= cap / l; v.y *= cap / l; v.z *= cap / l; }
+				const float w = 0.3f + 0.7f * (cur[i].z - zMin) / hgt;
+				v.x += dirX * pushH * w;
+				v.y += dirY * pushH * w;
+				v.z += pushUp * (0.6f + 0.4f * w);
+				vel[i] = v;
+			}
+			if (!rd->sim.init(n, parent, mats, vel))
+			{
+				rd->phase = W3DRemasterRagdoll::OFF;
+				return;
+			}
+			rd->floorAbove = (objPos.Z > groundHere + 1.0f) ? 1.0f : 0.0f;
+			rd->phase = W3DRemasterRagdoll::LIMP;
+			rd->counted = TRUE;
+			++s_remasterRagdollActive;
+			rd->lastMs = now;
+			rd->accum = 0.0f;
+			rd->lastObjPos = objPos;
+			if (!s_remasterRagdollLogged)
+			{
+				s_remasterRagdollLogged = TRUE;
+				NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterRagdolls: first ragdoll: %s, %d bones, death %d, push %.1f up %.1f",
+					getDrawable()->getTemplate()->getName().str(), n, di ? (Int)di->in.m_deathType : -1, pushH, pushUp);
+			}
+		}
+		else
+		{
+			for (int i = 0; i < n; ++i) rd->prevPos[i] = cur[i];
+			rd->prevSampleMs = now;
+			rd->havePrev = TRUE;
+			rd->lastObjPos = objPos;
+			return;
+		}
+	}
+
+	// LIMP: step the ragdoll (fixed 1/60 s steps), follow the drawable sideways, write the pose
+	Real elapsed = (Real)(now - rd->lastMs) * 0.001f;
+	rd->lastMs = now;
+	if (elapsed > 0.1f) elapsed = 0.1f;
+	if (elapsed < 0.0f) elapsed = 0.0f;
+	rd->accum += elapsed;
+	W3DRemasterRagdollSim::V3 shift;
+	shift.x = objPos.X - rd->lastObjPos.X;
+	shift.y = objPos.Y - rd->lastObjPos.Y;
+	shift.z = 0.0f;
+	rd->lastObjPos = objPos;
+	const float floorZ = (rd->floorAbove > 0.0f) ? objPos.Z : -1.0e9f;
+	const float step = 1.0f / 60.0f;
+	Int steps = 0;
+	while (rd->accum >= step && steps < 6)
+	{
+		rd->sim.step(step, REMASTER_RAGDOLL_GRAVITY, remasterRagdollGround, nullptr, floorZ, shift);
+		shift.x = shift.y = 0.0f;
+		rd->accum -= step;
+		++steps;
+	}
+	if (steps == 6)
+		rd->accum = 0.0f;
+
+	float world[W3DRemasterRagdollSim::MAX_BONES][12];
+	rd->sim.pose(world);
+	Matrix3D inv;
+	objTm.Get_Inverse(inv);
+	Matrix3D pose[W3DRemasterRagdollSim::MAX_BONES];
+	pose[0].Make_Identity();
+	for (int i = 1; i < n; ++i)
+	{
+		Matrix3D w;
+		remasterFloatsToMatrix(world[i], w);
+		Matrix3D::Multiply(inv, w, &pose[i]);
+	}
+	static_cast<HLodClass*>(m_renderObject)->Remaster_Set_Pose(pose, n);
+}

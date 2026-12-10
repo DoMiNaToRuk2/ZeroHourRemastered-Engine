@@ -2054,6 +2054,15 @@ Int parseRemasterRoadWheels(char *args[], int num)
 	return 2;
 }
 
+// 0 Hour Remastered (ragdolls): -remasterRagdolls <on|off> overrides RemasterRagdolls. Client only.
+Int parseRemasterRagdolls(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterRagdollsSwitch = args[1];
+	}
+	return 2;
+}
 // 0 Hour Remastered (upgrade parts): testing aid -remasterUpgradePartsForce, every unit in the add-on table shows its parts
 // whether or not it has the upgrade (picture boards of where the parts sit). Client only.
 Int parseRemasterUpgradePartsForce(char *args[], int num)
@@ -2882,6 +2891,7 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterUpgradeParts", parseRemasterUpgradeParts },
 	{ "-remasterUpgradePartsForce", parseRemasterUpgradePartsForce },
 	{ "-remasterRoadWheels", parseRemasterRoadWheels },
+	{ "-remasterRagdolls", parseRemasterRagdolls },
 	{ "-remasterHDTexturesDir", parseRemasterHDTexturesDir },
 	{ "-remasterHDTerrainScale", parseRemasterHDTerrainScale },
 	{ "-remasterSoftParticlesFade", parseRemasterSoftParticlesFade },

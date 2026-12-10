@@ -61,6 +61,7 @@ class RenderObjClass;
 class Shadow;
 class TerrainTracksRenderObjClass;
 class HAnimClass;
+class W3DRemasterRagdoll;
 enum GameLODLevel CPP_11(: Int);
 //-------------------------------------------------------------------------------------------------
 /** The default client update module */
@@ -518,6 +519,11 @@ private:
 	UnsignedInt										m_remasterAddOnNextCheck;					///< logic frame of the next upgrade re-check
 	void remasterAddOnsUpdate();
 	void remasterAddOnsDetachAll();
+
+	// 0 Hour Remastered (ragdolls, RemasterRagdolls): dying infantry go limp, drawing only (pose of m_renderObject)
+	W3DRemasterRagdoll*					m_remasterRagdoll;						///< nullptr unless this corpse is (or is about to be) a ragdoll
+	void remasterRagdollUpdate();
+	void remasterRagdollDrop();
 
 	void adjustAnimation(const ModelConditionInfo* prevState, Real prevAnimFraction);
 	Real getCurrentAnimFraction() const;

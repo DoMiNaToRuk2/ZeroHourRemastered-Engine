@@ -120,6 +120,9 @@ public:
 	void					Control_Bone(int boneindex,const Matrix3D & relative_tm,bool world_space_translation = false);
 	void					Get_Bone_Control(int boneindex, Matrix3D & relative_tm) const;
 
+	// 0 Hour Remastered (ragdolls): overwrite a pivot's computed world transform after an update (drawing only).
+	void					Remaster_Set_Pivot_Transform(int pivot, const Matrix3D & tm) { if (pivot > 0 && pivot < NumPivots) Pivot[pivot].Transform = tm; }
+
 
 
 	//
