@@ -8,6 +8,10 @@
 **	that model on the tank's bone `bone` ("" = the tank's root) and turns each wheel pivot (Capture_Bone /
 **	Control_Bone on OUR model only, like W3DTruckDraw turns truck tyres) by the distance the drawn tank moved.
 **
+**	Which tanks: every mounted art\w3d\zhr_rw*.w3d model names them itself with extra (mesh-less) pivots "T:<tank model>",
+**	e.g. T:AVLEOPARD and T:AVLEOPARD_D, and optionally "B:<bone>" for the tank bone to hang on (none = the tank's root).
+**	The wheel radius is each wheel mesh's own half height. The table below is only a fallback.
+**
 **	Read only by the client draw code (never by logic, never an INI, nothing saved). The art is made by our own scripts
 **	(tools\w3d) and mounted from GameData\RemasterModels\*.hdbig (art\w3d\zhr_*.w3d only) when RemasterRoadWheels = On.
 **	Names: ZHR_ prefix, under 16 characters, so they can never match a bone or part name the INIs or the draw code
@@ -24,11 +28,11 @@ struct W3DRemasterRoadWheelSet
 	float radius;					///< wheel radius in model units; 0 = each wheel's own mesh (half its height)
 };
 
+// Normally EMPTY: each wheel model names its own tanks (see below), so new art needs no code change. A row here is only a
+// fallback / override for a wheel model that does not carry its own "T:" pivots. The last row (nullptr) ends the table.
 static const W3DRemasterRoadWheelSet s_remasterRoadWheels[] =
 {
-	// (the roadwheels-art track fills this table: one row per tank model and damaged model)
-	{ "AVLeopard",		"ZHR_RWCRUS",	"",	0.0f },	// USA Crusader
-	{ "AVLeopard_D",	"ZHR_RWCRUS",	"",	0.0f },
+	{ nullptr, nullptr, nullptr, 0.0f }
 };
 
 static const int s_remasterRoadWheelCount = sizeof(s_remasterRoadWheels) / sizeof(s_remasterRoadWheels[0]);

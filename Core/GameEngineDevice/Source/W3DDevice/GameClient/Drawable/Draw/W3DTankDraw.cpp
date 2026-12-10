@@ -55,6 +55,8 @@
 #include "W3DDevice/GameClient/W3DAssetManager.h"
 #include "W3DDevice/GameClient/W3DDisplay.h"
 #include "W3DDevice/GameClient/W3DRemasterRoadWheels.h"
+#include "Common/ArchiveFileSystem.h"
+#include <vector>
 #include "W3DDevice/GameClient/W3DRemasterRoadWheelsDraw.h"
 #include "GameNetwork/GeneralsOnline/NGMP_include.h"	// NetworkLog (release log)
 
@@ -339,6 +341,87 @@ static Bool remasterRoadWheelsOn()
 	return TheGlobalData->m_remasterRoadWheels != 0;
 }
 
+/// One road-wheel row: tank model -> wheel model, bone, radius. Built once: first the rows the art carries itself (every
+/// mounted art\w3d\zhr_rw*.w3d model names its tanks in extra pivots "T:<tank model>" and optionally its bone in "B:<bone>"),
+/// then the built-in table s_remasterRoadWheels (W3DRemasterRoadWheels.h). The first row for a model wins.
+struct RemasterRoadWheelRow
+{
+	AsciiString model;
+	AsciiString addOn;
+	AsciiString bone;
+	Real radius;
+	Bool missing;	///< art or bone not found: don't look again
+	Bool logged;
+};
+
+static std::vector<RemasterRoadWheelRow>& remasterRoadWheelRows()
+{
+	static std::vector<RemasterRoadWheelRow> s_rows;
+	static Bool s_built = FALSE;
+	if (s_built)
+		return s_rows;
+	s_built = TRUE;
+
+	FilenameList files;
+	if (TheArchiveFileSystem != nullptr)
+		TheArchiveFileSystem->getFileListInDirectory("art\\w3d\\", "art\\w3d\\", "zhr_rw*.w3d", files, FALSE);
+	Int fromArt = 0;
+	for (FilenameListIter it = files.begin(); it != files.end(); ++it)
+	{
+		// "art\\w3d\\zhr_rwcrus.w3d" -> "zhr_rwcrus"
+		AsciiString name = *it;
+		const char* slash = strrchr(name.str(), '\\');
+		AsciiString base = slash ? AsciiString(slash + 1) : name;
+		if (base.endsWithNoCase(".w3d"))
+			base.truncateBy(4);
+		RenderObjClass* r = W3DDisplay::m_assetManager->Create_Render_Obj(base.str());
+		if (r == nullptr)
+			continue;
+		AsciiString bone;
+		std::vector<AsciiString> models;
+		for (Int b = 1; b < r->Get_Num_Bones(); ++b)
+		{
+			const char* bn = r->Get_Bone_Name(b);
+			if (bn == nullptr || bn[0] == '\0' || bn[1] != ':')
+				continue;
+			if (bn[0] == 'T' || bn[0] == 't')
+				models.push_back(AsciiString(bn + 2));
+			else if (bn[0] == 'B' || bn[0] == 'b')
+				bone = bn + 2;
+		}
+		for (size_t m = 0; m < models.size(); ++m)
+		{
+			RemasterRoadWheelRow row;
+			row.model = models[m];
+			row.addOn = r->Get_Name() ? AsciiString(r->Get_Name()) : base;
+			row.bone = bone;
+			row.radius = 0.0f;
+			row.missing = FALSE;
+			row.logged = FALSE;
+			s_rows.push_back(row);
+			++fromArt;
+		}
+		REF_PTR_RELEASE(r);
+	}
+	Int builtIn = 0;
+	for (Int i = 0; i < s_remasterRoadWheelCount && s_remasterRoadWheels[i].model != nullptr; ++i, ++builtIn)
+	{
+		RemasterRoadWheelRow row;
+		row.model = s_remasterRoadWheels[i].model;
+		row.addOn = s_remasterRoadWheels[i].addOn;
+		row.bone = s_remasterRoadWheels[i].bone;
+		row.radius = s_remasterRoadWheels[i].radius;
+		row.missing = FALSE;
+		row.logged = FALSE;
+		s_rows.push_back(row);
+	}
+#if defined(GENERALS_ONLINE)
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterRoadWheels: table: %d rows from %d zhr_rw*.w3d models, %d built-in rows",
+		fromArt, (Int)files.size(), builtIn);
+#endif
+	return s_rows;
+}
+
 void W3DRemasterRoadWheels::detach()
 {
 	if (m_Model != nullptr && m_Host != nullptr)
@@ -352,7 +435,6 @@ void W3DRemasterRoadWheels::detach()
 void W3DRemasterRoadWheels::update(RenderObjClass* robj, const Drawable* drawable, const Matrix3D* transformMtx)
 {
 	static Int s_on = -1;
-	static Bool s_missing[s_remasterRoadWheelCount] = { 0 };	///< art or bone not found: don't look again
 	if (s_on < 0)
 		s_on = remasterRoadWheelsOn() ? 1 : 0;
 	if (!s_on)
@@ -383,31 +465,32 @@ void W3DRemasterRoadWheels::update(RenderObjClass* robj, const Drawable* drawabl
 		robj->Add_Ref();	// so the pointer stays valid for the compare and the detach
 
 		const char* name = robj->Get_Name();
-		Int idx = -1;
-		for (Int i = 0; name != nullptr && i < s_remasterRoadWheelCount; ++i)
+		std::vector<RemasterRoadWheelRow>& rows = remasterRoadWheelRows();
+		RemasterRoadWheelRow* found = nullptr;
+		for (size_t i = 0; name != nullptr && i < rows.size(); ++i)
 		{
-			if (_stricmp(name, s_remasterRoadWheels[i].model) == 0)
+			if (rows[i].model.compareNoCase(name) == 0)
 			{
-				idx = i;
+				found = &rows[i];
 				break;
 			}
 		}
-		if (idx >= 0 && !s_missing[idx])
+		if (found != nullptr && !found->missing)
 		{
-			const W3DRemasterRoadWheelSet& e = s_remasterRoadWheels[idx];
+			RemasterRoadWheelRow& e = *found;
 			Int bone = 0;
-			if (e.bone != nullptr && e.bone[0] != '\0')
-				bone = robj->Get_Bone_Index(e.bone);
+			if (e.bone.isNotEmpty())
+				bone = robj->Get_Bone_Index(e.bone.str());
 			const Real scale = drawable->getScale();
-			RenderObjClass* wheels = (bone > 0 || e.bone == nullptr || e.bone[0] == '\0')
-				? W3DDisplay::m_assetManager->Create_Render_Obj(e.addOn, scale, 0) : nullptr;
+			RenderObjClass* wheels = (bone > 0 || e.bone.isEmpty())
+				? W3DDisplay::m_assetManager->Create_Render_Obj(e.addOn.str(), scale, 0) : nullptr;
 			const HTreeClass* tree = wheels ? wheels->Get_HTree() : nullptr;
 			if (wheels == nullptr || tree == nullptr)
 			{
-				s_missing[idx] = TRUE;
+				e.missing = TRUE;
 #if defined(GENERALS_ONLINE)
-				NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterRoadWheels: %s for %s not used (%s)", e.addOn, e.model,
-					wheels == nullptr ? (bone > 0 || e.bone[0] == '\0' ? "model not found in GameData\\RemasterModels" : "no such bone") : "not a hierarchy model");
+				NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterRoadWheels: %s for %s not used (%s)", e.addOn.str(), e.model.str(),
+					wheels == nullptr ? (bone > 0 || e.bone.isEmpty() ?"model not found in GameData\\RemasterModels" : "no such bone") : "not a hierarchy model");
 #endif
 				REF_PTR_RELEASE(wheels);
 			}
@@ -435,7 +518,7 @@ void W3DRemasterRoadWheels::update(RenderObjClass* robj, const Drawable* drawabl
 					}
 					if (radius <= 0.01f)
 						continue;
-					const Real angle = (prevAddOn != nullptr && strcmp(prevAddOn, e.addOn) == 0 && m_Count < prevCount) ? prevAngle[m_Count] : 0.0f;
+					const Real angle = (prevAddOn != nullptr && e.addOn.compareNoCase(prevAddOn) == 0 && m_Count < prevCount) ? prevAngle[m_Count] : 0.0f;
 					Matrix3D spin(1);
 					spin.Rotate_Y(angle);
 					wheels->Capture_Bone(b);
@@ -449,14 +532,13 @@ void W3DRemasterRoadWheels::update(RenderObjClass* robj, const Drawable* drawabl
 				wheels->Set_Collision_Type(0);	// never clickable
 				robj->Add_Sub_Object_To_Bone(wheels, bone);
 				m_Model = wheels;	// our own reference, released in remasterRoadWheelsDetach
-				m_AddOn = e.addOn;	// table string (static)
+				m_AddOn = e.addOn.str();	// the row's string (the row table lives for the whole run)
 #if defined(GENERALS_ONLINE)
-				static Bool s_loggedFirst[s_remasterRoadWheelCount] = { 0 };
-				if (!s_loggedFirst[idx])
+				if (!e.logged)
 				{
-					s_loggedFirst[idx] = TRUE;
+					e.logged = TRUE;
 					NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterRoadWheels: %s attached to %s bone %s, %d turning wheels",
-						e.addOn, e.model, e.bone[0] ? e.bone : "(root)", m_Count);
+						e.addOn.str(), e.model.str(), e.bone.isNotEmpty() ? e.bone.str() : "(root)", m_Count);
 				}
 #endif
 			}
