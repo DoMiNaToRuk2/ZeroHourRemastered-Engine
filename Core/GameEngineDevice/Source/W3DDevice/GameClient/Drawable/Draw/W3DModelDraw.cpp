@@ -662,6 +662,10 @@ void ModelConditionInfo::validateCachedBones(RenderObjClass* robj, Real scale) c
 		hlod = (HLodClass*)robj;
 		curAnim = hlod->Peek_Animation_And_Info(frame, numFrames, mode, mult);
 	}
+	// 0 Hour Remastered (ragdolls): the pristine bones (read by the logic) never see a ragdoll pose
+	const Bool remasterPoseSuspended = (hlod != nullptr && hlod->Remaster_Has_Pose());
+	if (remasterPoseSuspended)
+		hlod->Remaster_Suspend_Pose(true);
 
 	// if we have any animations in this state, always choose the first, since the animations
 	// vary on a per-client basis.
@@ -724,6 +728,8 @@ void ModelConditionInfo::validateCachedBones(RenderObjClass* robj, Real scale) c
 		robj->Set_Animation(curAnim, frame, mode);
 		hlod->Set_Animation_Frame_Rate_Multiplier(mult);
 	}
+	if (remasterPoseSuspended)
+		hlod->Remaster_Suspend_Pose(false);
 
 	if (tossRobj)
 	{
@@ -4720,11 +4726,13 @@ public:
 	Real delayMs;
 	Real accum;
 	Real floorAbove;	// > 0: the corpse lies on a bridge / roof: floor = drawable height
+	UnsignedInt limpStartMs;
+	Int diag;	// 1..5: this is one of the first ragdolls, log its state once more after 1.5 s (0 = no)
 	Vector3 lastObjPos;
 	W3DRemasterRagdollSim::V3 prevPos[W3DRemasterRagdollSim::MAX_BONES];
 	W3DRemasterRagdollSim sim;
 	W3DRemasterRagdoll() : robj(nullptr), phase(WATCH), startMs(0), lastMs(0), prevSampleMs(0), havePrev(FALSE),
-		counted(FALSE), wasAirborne(FALSE), boneCount(0), delayMs(0), accum(0), floorAbove(0), lastObjPos(0, 0, 0) {}
+		counted(FALSE), wasAirborne(FALSE), boneCount(0), delayMs(0), accum(0), floorAbove(0), limpStartMs(0), diag(0), lastObjPos(0, 0, 0) {}
 };
 
 static Int s_remasterRagdollActive = 0;	///< ragdolls in the LIMP phase right now
@@ -4964,6 +4972,7 @@ void W3DModelDraw::remasterRagdollUpdate()
 			rd->counted = TRUE;
 			++s_remasterRagdollActive;
 			rd->lastMs = now;
+			rd->limpStartMs = now;
 			rd->accum = 0.0f;
 			rd->lastObjPos = objPos;
 			++s_remasterRagdollStarted;
@@ -4971,6 +4980,13 @@ void W3DModelDraw::remasterRagdollUpdate()
 			{
 				NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterRagdolls: ragdoll #%d: %s, %d bones, death %d, push %.1f up %.1f, %d limp now",
 					s_remasterRagdollStarted, getDrawable()->getTemplate()->getName().str(), n, di ? (Int)di->in.m_deathType : -1, pushH, pushUp, s_remasterRagdollActive);
+			}
+			if (s_remasterRagdollStarted <= 5)
+			{
+				rd->diag = s_remasterRagdollStarted;
+				NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterRagdolls: diag %d start: %s at %.1f,%.1f,%.1f ground %.1f, bone1 %.1f,%.1f,%.1f v %.1f,%.1f,%.1f, airborne %d",
+					rd->diag, getDrawable()->getTemplate()->getName().str(), objPos.X, objPos.Y, objPos.Z, groundHere, cur[1].x, cur[1].y, cur[1].z,
+					vel[1].x, vel[1].y, vel[1].z, (Int)rd->wasAirborne);
 			}
 		}
 		else
@@ -5009,8 +5025,41 @@ void W3DModelDraw::remasterRagdollUpdate()
 
 	float world[W3DRemasterRagdollSim::MAX_BONES][12];
 	rd->sim.pose(world);
-	Matrix3D inv;
-	objTm.Get_Inverse(inv);
+	// a broken number anywhere: back to the stock animation (never draw garbage)
+	for (int i = 1; i < n; ++i)
+	{
+		for (int k = 0; k < 12; ++k)
+		{
+			const float x = world[i][k];
+			if (!(x == x) || fabsf(x) > 1.0e6f)
+			{
+				NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterRagdolls: bad number in a pose (%s bone %d), stock animation", getDrawable()->getTemplate()->getName().str(), i);
+				static_cast<HLodClass*>(m_renderObject)->Remaster_Set_Pose(nullptr, 0);
+				rd->phase = W3DRemasterRagdoll::OFF;
+				if (rd->counted) { rd->counted = FALSE; --s_remasterRagdollActive; }
+				return;
+			}
+		}
+	}
+	if (rd->diag > 0 && now - rd->limpStartMs > 1500u)
+	{
+		const W3DRemasterRagdollSim::V3& p1 = rd->sim.position(1);
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterRagdolls: diag %d after 1.5 s: obj %.1f,%.1f,%.1f ground %.1f, bone1 %.1f,%.1f,%.1f (ground there %.1f), asleep %d",
+			rd->diag, objPos.X, objPos.Y, objPos.Z, groundHere, p1.x, p1.y, p1.z, remasterRagdollGround(nullptr, p1.x, p1.y), (Int)rd->sim.asleep());
+		rd->diag = 0;
+	}
+	// inverse of the drawable's transform (rotation * uniform scale + translation), our own: no general inverse needed
+	Matrix3D inv(true);
+	{
+		Real s2 = objTm[0][0] * objTm[0][0] + objTm[1][0] * objTm[1][0] + objTm[2][0] * objTm[2][0];
+		if (s2 < 1.0e-8f)
+			s2 = 1.0f;
+		for (int r = 0; r < 3; ++r)
+			for (int c = 0; c < 3; ++c)
+				inv[r][c] = objTm[c][r] / s2;
+		for (int r = 0; r < 3; ++r)
+			inv[r][3] = -(inv[r][0] * objTm[0][3] + inv[r][1] * objTm[1][3] + inv[r][2] * objTm[2][3]);
+	}
 	Matrix3D pose[W3DRemasterRagdollSim::MAX_BONES];
 	pose[0].Make_Identity();
 	for (int i = 1; i < n; ++i)

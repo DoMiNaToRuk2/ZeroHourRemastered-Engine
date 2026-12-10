@@ -142,7 +142,9 @@ public:
 	///0 Hour Remastered (ragdolls): client-side pose, one model-space matrix per pivot (relative to this object's transform),
 	///replacing the animated pivots 1..n-1 when the hierarchy is updated. nullptr clears it. Drawing only.
 	void							Remaster_Set_Pose(const Matrix3D * model_space, int count);
-	bool							Remaster_Has_Pose() const			{ return RemasterPose != nullptr; }	///< false (nothing changed) if the animation itself changed
+	bool							Remaster_Has_Pose() const			{ return RemasterPose != nullptr; }
+	///while suspended the pose is not applied (the pristine-bone cache must only ever see the animation)
+	void							Remaster_Suspend_Pose(bool on)	{ RemasterPoseSuspended = on; Set_Hierarchy_Valid(false); }	///< false (nothing changed) if the animation itself changed
 
 protected:
 
@@ -193,6 +195,7 @@ protected:
 	// 0 Hour Remastered (ragdolls): optional client-side pose (see Remaster_Set_Pose)
 	Matrix3D *						RemasterPose;
 	int								RemasterPoseCount;
+	bool								RemasterPoseSuspended;
 
 	// Animation state for the next frame.  When we add more flexible motion
 	// compositing, add a new state and its associated data to the union below

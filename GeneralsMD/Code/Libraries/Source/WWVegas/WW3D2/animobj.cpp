@@ -87,6 +87,7 @@ Animatable3DObjClass::Animatable3DObjClass(const char * htree_name) :
 {
 	RemasterPose = nullptr;	// 0 Hour Remastered (ragdolls)
 	RemasterPoseCount = 0;
+	RemasterPoseSuspended = false;
 	// Inline struct members can't be initialized in init list for some reason...
   ModeAnim.Motion=nullptr;
 	ModeAnim.Frame=0.0f;
@@ -145,6 +146,7 @@ Animatable3DObjClass::Animatable3DObjClass(const Animatable3DObjClass & src) :
 {
 	RemasterPose = nullptr;	// 0 Hour Remastered (ragdolls): never copied
 	RemasterPoseCount = 0;
+	RemasterPoseSuspended = false;
    // Inline struct members can't be initialized in init list for some reason...
 	ModeAnim.Motion=nullptr;
 	ModeAnim.Frame=0.0f;
@@ -852,7 +854,7 @@ void Animatable3DObjClass::Update_Sub_Object_Transforms()
 
 	// 0 Hour Remastered (ragdolls): a client-side pose (model space, one matrix per pivot) replaces the animated
 	// pivots 1..n-1. Drawing only: Simple_Evaluate_Bone and the animation state itself are untouched.
-	if (RemasterPose != nullptr && HTree != nullptr) {
+	if (RemasterPose != nullptr && !RemasterPoseSuspended && HTree != nullptr) {
 		const int n = (RemasterPoseCount < HTree->Num_Pivots()) ? RemasterPoseCount : HTree->Num_Pivots();
 		for (int i = 1; i < n; ++i) {
 			Matrix3D world;
@@ -1200,6 +1202,7 @@ void Animatable3DObjClass::Remaster_Set_Pose(const Matrix3D * model_space, int c
 		delete [] RemasterPose;
 		RemasterPose = nullptr;
 		RemasterPoseCount = 0;
+		RemasterPoseSuspended = false;
 		Set_Hierarchy_Valid(false);
 		return;
 	}
