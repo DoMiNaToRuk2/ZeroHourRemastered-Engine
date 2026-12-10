@@ -2928,15 +2928,36 @@ static std::vector<W3DRemasterAddOnEntry>& remasterAddOnTable()
 			W3DRemasterParseAddOnTable(got > 0 ? &buf[0] : "", got > 0 ? (size_t)got : 0, it->str(), fileRows, errors, remasterIsModelConditionName);
 			for (size_t n = 0; n < fileRows.size(); ++n)
 			{
-				// the same add-on on the same model and bone twice (e.g. a built-in row repeated in a file): keep the first
-				Bool dup = FALSE;
-				for (size_t m = 0; m < rows.size() && !dup; ++m)
-					dup = W3DRemasterAddOnEqualNoCase(rows[m].model, fileRows[n].model) && W3DRemasterAddOnEqualNoCase(rows[m].addOn, fileRows[n].addOn)
-						&& W3DRemasterAddOnEqualNoCase(rows[m].bone, fileRows[n].bone);
-				if (dup)
-					errors.push_back(fileRows[n].source + " line " + std::to_string(fileRows[n].line) + ": " + fileRows[n].addOn + " on " + fileRows[n].model + " is already in the table (skipped)");
-				else
-					rows.push_back(fileRows[n]);
+				// the same add-on on the same model and bone again: one part, its upgrades merged (any of them shows it,
+				// e.g. a general's own copy SupW_Upgrade_...); the same upgrade again is a mistake and is skipped
+				W3DRemasterAddOnRow& add = fileRows[n];
+				W3DRemasterAddOnRow* same = nullptr;
+				for (size_t m = 0; m < rows.size() && same == nullptr; ++m)
+					if (W3DRemasterAddOnEqualNoCase(rows[m].model, add.model) && W3DRemasterAddOnEqualNoCase(rows[m].addOn, add.addOn)
+						&& W3DRemasterAddOnEqualNoCase(rows[m].bone, add.bone))
+						same = &rows[m];
+				if (same == nullptr)
+				{
+					rows.push_back(add);
+					continue;
+				}
+				Bool merged = FALSE;
+				if (!same->upgrades.empty() && !add.upgrades.empty())
+				{
+					for (size_t u = 0; u < add.upgrades.size(); ++u)
+					{
+						Bool have = FALSE;
+						for (size_t v = 0; v < same->upgrades.size() && !have; ++v)
+							have = W3DRemasterAddOnEqualNoCase(same->upgrades[v], add.upgrades[u]);
+						if (!have)
+						{
+							same->upgrades.push_back(add.upgrades[u]);
+							merged = TRUE;
+						}
+					}
+				}
+				if (!merged)
+					errors.push_back(add.source + " line " + std::to_string(add.line) + ": " + add.addOn + " on " + add.model + " is already in the table (skipped)");
 			}
 		}
 	}
@@ -3076,8 +3097,12 @@ void W3DModelDraw::remasterAddOnsUpdate()
 		const Bool stateOk = remasterAddOnStateOk(e, obj, flags);
 		if (have == nullptr && stateOk && !e.missing)
 		{
+			// Get_Bone_Index gives 0 for "not found" too, so the root bone (index 0) is taken only when the row names it
+			// and the model's bone 0 really has that name (buildings: ROOTTRANSFORM is the one bone that never moves)
 			const Int bone = m_renderObject->Get_Bone_Index(e.row.bone.c_str());
-			if (bone <= 0)
+			const char* rootName = bone == 0 ? m_renderObject->Get_Bone_Name(0) : nullptr;
+			const Bool rootOk = rootName != nullptr && _stricmp(rootName, e.row.bone.c_str()) == 0;
+			if (bone < 0 || (bone == 0 && !rootOk))
 			{
 				e.missing = TRUE;
 #if defined(GENERALS_ONLINE)
