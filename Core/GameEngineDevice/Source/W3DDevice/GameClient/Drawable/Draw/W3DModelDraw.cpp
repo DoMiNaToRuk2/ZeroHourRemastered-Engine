@@ -4827,7 +4827,7 @@ void W3DModelDraw::remasterRagdollUpdate()
 			rd->phase = W3DRemasterRagdoll::OFF;
 			return;
 		}
-		rd->delayMs = (death == DEATH_EXPLODED) ? 150.0f : 350.0f + 150.0f * remasterRagdollHash(getDrawable()->getID(), 1);
+		rd->delayMs = (death == DEATH_EXPLODED) ? 150.0f : 500.0f + 300.0f * remasterRagdollHash(getDrawable()->getID(), 1);
 		rd->boneCount = m_renderObject->Get_HTree()->Num_Pivots();
 		if (rd->boneCount < 3 || rd->boneCount > W3DRemasterRagdollSim::MAX_BONES)
 			rd->phase = W3DRemasterRagdoll::OFF;
@@ -4947,10 +4947,11 @@ void W3DModelDraw::remasterRagdollUpdate()
 				const float cap = 40.0f;
 				float l = sqrtf(v.x * v.x + v.y * v.y + v.z * v.z);
 				if (l > cap) { v.x *= cap / l; v.y *= cap / l; v.z *= cap / l; }
-				const float w = 0.3f + 0.7f * (cur[i].z - zMin) / hgt;
-				v.x += dirX * pushH * w;
-				v.y += dirY * pushH * w;
-				v.z += pushUp * (0.6f + 0.4f * w);
+				// higher bones are pushed sideways more, lower ones up more: the body tips over / flips as it flies
+				const float w = (cur[i].z - zMin) / hgt;
+				v.x += dirX * pushH * (1.2f * w - 0.2f);
+				v.y += dirY * pushH * (1.2f * w - 0.2f);
+				v.z += pushUp * (1.15f - 0.5f * w);
 				vel[i] = v;
 			}
 			if (!rd->sim.init(n, parent, mats, vel))

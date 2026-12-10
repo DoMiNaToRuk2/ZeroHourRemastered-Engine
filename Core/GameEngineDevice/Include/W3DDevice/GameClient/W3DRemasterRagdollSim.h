@@ -58,6 +58,20 @@ public:
 			m_vel[i] = v;	// turned into the verlet "previous position" by the first step
 			m_firstStep = true;
 		}
+		// "mover" dummies: bones straight on the root, AT the root, with children (EA's "DUM - MVR") carry no body part;
+		// they stay where they are and their children count as hanging on the root
+		for (int i = 0; i < count; ++i)
+			m_fixed[i] = (i == 0);
+		for (int i = 1; i < count; ++i)
+		{
+			if (m_parent[i] >= 1 || dist(m_pos0[i], m_pos0[0]) > 0.5f)
+				continue;
+			for (int j = i + 1; j < count; ++j)
+				if (m_parent[j] == i) { m_fixed[i] = true; break; }
+		}
+		for (int i = 1; i < count; ++i)
+			if (m_parent[i] >= 1 && m_fixed[m_parent[i]])
+				m_parent[i] = -1;
 		// direction children: the first and a second (not in line) child with a real distance
 		for (int i = 0; i < count; ++i)
 		{
@@ -99,7 +113,7 @@ public:
 		// bones hanging straight on the root: tie them to the first real bone so nothing floats away
 		int firstBone = -1;
 		for (int i = 1; i < count; ++i)
-			if (m_parent[i] < 1) { if (firstBone < 0) firstBone = i; else addLink(i, firstBone, 0.0f); }
+			if (m_parent[i] < 1 && !m_fixed[i]) { if (firstBone < 0) firstBone = i; else addLink(i, firstBone, 0.0f); }
 		return true;
 	}
 
@@ -119,13 +133,15 @@ public:
 		if (m_firstStep)
 		{
 			for (int i = 1; i < m_count; ++i)
-				m_prev[i] = sub(m_pos[i], scale(m_vel[i], dt));
+				m_prev[i] = m_fixed[i] ? m_pos[i] : sub(m_pos[i], scale(m_vel[i], dt));
 			m_firstStep = false;
 		}
 		const float damp = 0.995f;
 		float maxMove = 0.0f;
 		for (int i = 1; i < m_count; ++i)
 		{
+			if (m_fixed[i])
+				continue;
 			V3 p = m_pos[i];
 			V3 v = sub(p, m_prev[i]);
 			V3 n;
@@ -141,6 +157,8 @@ public:
 				solveLink(m_link[k]);
 			for (int i = 1; i < m_count; ++i)
 			{
+				if (m_fixed[i])
+					continue;
 				float gz = ground ? ground(ctx, m_pos[i].x, m_pos[i].y) : -1.0e9f;
 				if (floorZ > gz)
 					gz = floorZ;
@@ -182,6 +200,12 @@ public:
 		memcpy(out[0], m_start[0], sizeof(out[0]));
 		for (int i = 1; i < m_count; ++i)
 		{
+			if (m_fixed[i])
+			{
+				setIdentity(rot[i]);
+				memcpy(out[i], m_start[i], sizeof(out[i]));
+				continue;
+			}
 			int p = m_parent[i];
 			const float *pr = (p >= 1) ? rot[p] : rot[0];
 			int c1 = m_child1[i];
@@ -371,6 +395,7 @@ private:
 	int m_sleepSteps;
 	bool m_asleep;
 	bool m_firstStep;
+	bool m_fixed[MAX_BONES];
 	int m_parent[MAX_BONES];
 	int m_child1[MAX_BONES];
 	int m_child2[MAX_BONES];
