@@ -150,6 +150,7 @@ private:
 	int bridgeBurst(Drawable* draw, const Object* obj, bool late);	///< a bridge deck breaking: concrete slabs / girders drop off it (most into the river); late: a trickle wave a moment after
 	bool m_loggedBridgeLate = false;
 	bool m_loggedSlope = false;
+	bool m_loggedSlide = false;
 public:
 	bool m_logAll = false;	///< -remasterBuildingDebris log
 };
@@ -1070,6 +1071,11 @@ void W3DRemasterDebrisManager::update()
 			n.set(0.0f, 0.0f, 1.0f);
 			TheTerrainLogic->getGroundHeight(s.c.pos[0], s.c.pos[1], &n);
 			W3DRemasterDebrisSlope(n.x, n.y, n.z, s.c.slopeTilt, s.c.slopeDir);
+			if (W3DRemasterDebrisStartSlide(s.c, n.x, n.y, n.z) && !m_loggedSlide)
+			{
+				m_loggedSlide = true;
+				debrisLog("RemasterBuildingDebris: first piece slides down a slope%s");
+			}
 			if (s.c.slopeTilt > 0.0f && !m_loggedSlope)
 			{
 				m_loggedSlope = true;
