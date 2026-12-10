@@ -829,6 +829,8 @@ public:
 	AsciiString m_remasterSceneLightsSwitch;	///< -remasterSceneLights <on|off>: overrides RemasterSceneLights
 	Real m_remasterSceneLightsStrengthKey;	///< Options.ini RemasterSceneLightsStrength = 0..4 (default 1)
 	AsciiString m_remasterSceneLightsStrength;	///< -remasterSceneLightsStrength <0..4>: overrides it
+	Real m_remasterFogKey;	///< Options.ini RemasterFog = 0..1 (default 0 = off): distance and low height haze (fog track)
+	AsciiString m_remasterFog;	///< -remasterFog <0..1>: overrides RemasterFog
 	Int m_remasterSceneLightsShadows;	///< Options.ini RemasterSceneLightsShadows = Off (default) / On: things block the scene lights (screen-space shadows)
 	AsciiString m_remasterSceneLightsShadowsSwitch;	///< -remasterSceneLightsShadows <on|off>: overrides it
 	Int m_remasterSteadyLightPulses;	///< Options.ini RemasterSteadyLightPulses = Off (default) / On: explosion/fire flashes fade per logic frame, not per drawn frame

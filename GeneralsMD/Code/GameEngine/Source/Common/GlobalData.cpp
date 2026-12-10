@@ -1194,6 +1194,8 @@ GlobalData::GlobalData()
 	m_remasterSceneLightsSwitch.clear();
 	m_remasterSceneLightsStrengthKey = 1.0f;
 	m_remasterSceneLightsStrength.clear();
+	m_remasterFogKey = 0.0f;	// fog track
+	m_remasterFog.clear();
 	m_remasterSceneLightsShadows = 0;
 	m_remasterSceneLightsShadowsSwitch.clear();
 	m_remasterSteadyLightPulses = 0;
@@ -1604,6 +1606,7 @@ void GlobalData::parseGameDataDefinition( INI* ini )
 	TheWritableGlobalData->m_remasterParticleFireLightKey = optionPref.getRemasterParticleFireLight();
 	TheWritableGlobalData->m_remasterSceneLights = optionPref.getRemasterSceneLights();
 	TheWritableGlobalData->m_remasterSceneLightsStrengthKey = optionPref.getRemasterSceneLightsStrength();
+	TheWritableGlobalData->m_remasterFogKey = optionPref.getRemasterFog();	// fog track
 	TheWritableGlobalData->m_remasterSceneLightsShadows = optionPref.getRemasterSceneLightsShadows();
 	TheWritableGlobalData->m_remasterSteadyLightPulses = optionPref.getRemasterSteadyLightPulses();
 	TheWritableGlobalData->m_remasterRenderer = optionPref.getRemasterRenderer();

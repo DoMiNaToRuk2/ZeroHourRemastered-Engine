@@ -38,6 +38,7 @@ set(D3D8ON11_SRC
     d3d8on11_water.cpp
     d3d8on11_taa.cpp
     d3d8on11_fx.cpp
+    d3d8on11_fog.cpp
 )
 
 # HLSL is compiled at build time with the Windows SDK's fxc into headers (shader model 4.0), so the game
@@ -143,6 +144,9 @@ d3d8on11_shader(shaders/ff.hlsl ps_main_lit2 ps_4_0 ff_ps_lit2)
 # fx track: explosion and fire light on the opaque world (at OPAQUE's end of a frame given inside TERRAIN or OPAQUE)
 d3d8on11_shader(shaders/fxlight.hlsl vs_main vs_4_0 fxlight_vs)
 d3d8on11_shader(shaders/fxlight.hlsl ps_main ps_5_0 fxlight_ps)
+# fog track: distance and low height haze at WORLD's end (one term for everything drawn, from the scene's depth)
+d3d8on11_shader(shaders/fog.hlsl vs_main vs_4_0 fog_vs)
+d3d8on11_shader(shaders/fog.hlsl ps_main ps_5_0 fog_ps)
 # F4 chunk 2: screen-space ambient occlusion (our own horizon search after Jimenez et al. 2016)
 d3d8on11_shader(shaders/ao.hlsl vs_full vs_4_0 ao_vs)
 d3d8on11_shader(shaders/ao.hlsl ps_depth ps_4_0 ao_depth_ps)

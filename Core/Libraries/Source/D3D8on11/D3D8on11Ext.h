@@ -82,7 +82,8 @@ static const GUID IID_IRemasterD3D11Ext = { 0xa3c1e5f2, 0x7b4d, 0x4c8e, { 0x9f, 
 ///     field; 0 = version 20's picture; a version 20 renderer refuses anything but 0 in it); RemasterLookSettings / SetLookSettings
 ///     appended at the end (the low evening sun's colour and moving cloud shadows, both in the sun shadow map's pass).
 /// 22: fx track (lit particles: RemasterFxSettings / SetFxSettings and RemasterFxFrame / SetFxFrame appended at the end).
-#define REMASTER_D3D11_EXT_VERSION 22
+/// 23: fog track (distance and low height haze: RemasterFogFrame / SetFogFrame appended at the end).
+#define REMASTER_D3D11_EXT_VERSION 23
 
 /// The passes of a frame. WORLD is the 3D world of the tactical view (W3DDisplay::draw's drawViews(); also the menus' shell
 /// map); the UI, mouse, videos and letterbox follow it outside any pass. The others nest inside WORLD in this order (from
@@ -827,6 +828,26 @@ struct RemasterFxFrame
 	UINT reserved[4];	///< zero
 };
 
+/// fog track (version 23): one WORLD pass's haze (SetFogFrame), given inside the WORLD pass before WorldSceneDone. At
+/// WorldSceneDone (before the curve, bloom, a render scale's end and the icon UI) the world drawn so far (terrain, water, units, buildings, trees, translucent meshes and particles) is blended towards color by one
+/// shared term read from the scene's depth: a distance haze that starts at clearScale x the camera's distance to lookAt (the play
+/// area round the look-at point stays clear) and reaches distanceMax at fullScale x that distance, and a low haze over ground
+/// thickest over low ground (half at lookAt's height, see heightRange; only beyond the clear area too); nothing-drawn pixels (sky, the void beyond the map) get
+/// skyAmount. Both terms are capped below 1, so nothing is ever hidden. Nothing that is drawn changes without a frame.
+struct RemasterFogFrame
+{
+	UINT size;	///< sizeof(RemasterFogFrame), set by the caller
+	float color[3];	///< the haze colour, 0..2 per channel (the map's own light)
+	float lookAt[3];	///< world space (z up): the camera's look-at point on the ground (the clear play area's centre)
+	float clearScale;	///< 0.5..8: the haze starts at this x the camera's distance to lookAt
+	float fullScale;	///< clearScale..16 (and > clearScale): the distance haze is at its most at this x that distance
+	float distanceMax;	///< 0..0.9: the distance haze's most
+	float heightMax;	///< 0..0.9: the low height haze's most
+	float heightRange;	///< 1..5000 world units: the low haze is half at lookAt's height, full half this below it, none half this above it
+	float skyAmount;	///< 0..0.95: the haze over pixels with nothing drawn (sky, the void beyond the map)
+	UINT reserved[4];	///< zero
+};
+
 class IRemasterD3D11Ext
 {
 public:
@@ -1030,4 +1051,10 @@ public:
 	/// sceneLights on, at least one light and the scene's depth buffer bound: at OPAQUE's end the world drawn so far is lit by the
 	/// frame's point lights; FALSE: nothing is drawn for that pass.
 	virtual BOOL STDMETHODCALLTYPE SetFxFrame(const RemasterFxFrame* frame) = 0;
+
+	// Version 23 (fog track: distance and low height haze, d3d8on11_fog.cpp). Appended: call it only when Version() >= 23.
+	/// Arms this WORLD pass's haze (call inside WORLD, before WorldSceneDone). TRUE: at WorldSceneDone the haze is drawn (when the
+	/// scene's depth buffer is still the bound one; otherwise it is skipped and counted); a WORLD that ends without it draws none. FALSE (null, a wrong size, a value out of range or
+	/// NaN, a reserved field not 0, not inside WORLD): nothing is drawn for that pass. A null frame disarms.
+	virtual BOOL STDMETHODCALLTYPE SetFogFrame(const RemasterFogFrame* frame) = 0;
 };

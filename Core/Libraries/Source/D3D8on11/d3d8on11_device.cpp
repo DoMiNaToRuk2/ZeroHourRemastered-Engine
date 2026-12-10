@@ -182,6 +182,7 @@ NativeDevice8::~NativeDevice8()
 	LogShadowSummary();	// W5/F5 chunk 2
 	LogSoftSummary();	// F6
 	LogFxSummary();	// fx track
+	LogFogSummary();	// fog track
 	LogAoSummary();	// F4 chunk 2
 	LogNormalMapSummary();	// F7 chunk 2
 	LogWaterSummary();	// F8
@@ -534,6 +535,7 @@ void NativeDevice8::ReleaseSizeDependent()
 	ReleaseShadow();	// W5/F5 chunk 2: the same
 	ReleaseSoft();	// F6: the same
 	ReleaseFx();	// fx track
+	ReleaseFog();	// fog track
 	ReleaseAo();	// F4 chunk 2: the same
 	ReleaseNormalMaps();	// F7 chunk 2: the same
 	ReleaseWater();	// F8: the same

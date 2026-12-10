@@ -127,6 +127,8 @@ void W3DRemaster_ShadowCastOnlyEnd();
 /// lights are then handed over through W3DRemaster_ShadowLights for its ambient model).
 bool W3DRemaster_AoPassBegin(bool sceneAllows, const float sunTowards[3], unsigned int ambient, unsigned int diffuse);
 
+#include "W3DDevice/GameClient/W3DRemasterFogShape.h"	// fog track: the haze's shape (pure, offline self-test)
+
 /// Begins a pass for the lifetime of the object.
 class W3DRemasterPassScope
 {

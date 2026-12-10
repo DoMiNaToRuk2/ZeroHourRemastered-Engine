@@ -42,6 +42,7 @@
 #include "Common/MapObject.h"	// F7 chunk 3: MAP_XY_FACTOR (the terrain atlas's texel size in world units)
 #include "W3DDevice/GameClient/TileData.h"	// F7 chunk 3: TILE_PIXEL_EXTENT
 #include "W3DDevice/GameClient/WorldHeightMap.h"	// F7 chunk 3c: WorldHeightMap_TerrainAtlasHook
+#include "W3DDevice/GameClient/BaseHeightMap.h"	// fog track: the look-at point's ground height (read only)
 #include "WW3D2/texture.h"
 #include <stb_image_write.h>
 #if RTS_REMASTER_D3D11
@@ -3039,6 +3040,83 @@ static void W3DRemaster_TaaMeshHook(MeshClass* mesh)
 	s_rendererExt->SetTaaObject(&object);
 }
 
+
+// ---------------------------------------------------------------------------------------------------
+// fog track: RemasterFog (Options.ini, 0..1, default 0 = off) / -remasterFog <0..1>. A natural distance haze and a low height haze,
+// tinted by the map's own light (night maps dark blue, deserts warm dust, winter pale), drawn by the native renderer over the
+// complete 3D scene from its depth (one term for terrain, water, objects, particles and the sky). The play area round the camera's
+// look-at point stays clear; the haze never reaches 1. Draw only: nothing the logic reads changes. The shell map stays classic.
+static bool s_fogOn = false;
+static Real s_fogStrength = 0.0f;
+
+static void W3DRemaster_ApplyFog()
+{
+	s_fogOn = false;
+	Real strength = TheGlobalData->m_remasterFogKey;
+	if (!(strength >= 0.0f && strength <= 1.0f))
+		strength = 0.0f;
+	const char* source = "RemasterFog";
+	if (!TheGlobalData->m_remasterFog.isEmpty())
+	{
+		Real v = 0.0f;
+		if (W3DRemaster_ParseReal(TheGlobalData->m_remasterFog, 0.0f, 1.0f, false, v))
+		{
+			strength = v;
+			source = "-remasterFog";
+		}
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterFog '%s' is not 0..1; ignored", TheGlobalData->m_remasterFog.str());
+	}
+	if (!(strength > 0.0f))
+		return;
+	if (!s_rendererExt || s_rendererExt->Version() < 23u)
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: RemasterFog (%s) needs the native renderer's extension (version 23); off", source);
+		return;
+	}
+	s_fogOn = true;
+	s_fogStrength = strength;
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: fog (%s) strength %g: distance and low height haze tinted by the map's light, the play area round "
+		"the look-at point clear; the shell map behind the menus stays classic", source, (double)strength);
+}
+
+/// Each scene's TERRAIN begin: this WORLD pass's haze (the camera's look-at point and the map's light of the moment, read only)
+static void W3DRemaster_ArmFog()
+{
+	if (TheTacticalView == nullptr)
+		return;
+	float ambient[3], diffuse[3];
+	const RGBColor& a = TheGlobalData->m_terrainAmbient[0];
+	const RGBColor& d = TheGlobalData->m_terrainDiffuse[0];
+	ambient[0] = a.red;
+	ambient[1] = a.green;
+	ambient[2] = a.blue;
+	diffuse[0] = d.red;
+	diffuse[1] = d.green;
+	diffuse[2] = d.blue;
+	W3DRemasterFogShape shape;
+	W3DRemaster_FogShape((float)s_fogStrength, ambient, diffuse, shape);
+	RemasterFogFrame f = {};
+	f.size = sizeof(f);
+	const Coord3D& pos = TheTacticalView->getPosition();
+	f.lookAt[0] = pos.x;
+	f.lookAt[1] = pos.y;
+	f.lookAt[2] = TheTerrainRenderObject != nullptr ? TheTerrainRenderObject->getHeightMapHeight(pos.x, pos.y, nullptr) : pos.z;
+	for (int k = 0; k < 3; ++k)
+	{
+		f.color[k] = shape.color[k];
+		if (!(f.lookAt[k] >= -1e6f && f.lookAt[k] <= 1e6f))
+			return;
+	}
+	f.clearScale = shape.clearScale;
+	f.fullScale = shape.fullScale;
+	f.distanceMax = shape.distanceMax;
+	f.heightMax = shape.heightMax;
+	f.heightRange = shape.heightRange;
+	f.skyAmount = shape.skyAmount;
+	s_rendererExt->SetFogFrame(&f);
+}
+
 static void W3DRemaster_ApplyTaa()
 {
 	s_taaOn = false;
@@ -3501,7 +3579,8 @@ static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
 	W3DRemaster_ApplyNormalMaps();	// F7 chunk 2
 	W3DRemaster_ApplyWater();	// F8
 	W3DRemaster_ApplyTaa();	// F9
-	if (s_renderScaleOn || s_f3On || s_taaPointScene)
+	W3DRemaster_ApplyFog();	// fog track
+	if (s_renderScaleOn || s_f3On || s_taaPointScene || s_fogOn)
 		DX8Wrapper_WorldSceneDoneHook = W3DRemaster_WorldSceneDone;	// W4 / F3: the scaled or tone-mapped world ends where the view's 3D scene is complete; F9 point scene: TAA runs there
 #else
 	(void)device;
@@ -3645,6 +3724,9 @@ void W3DRemaster_MarkPass(W3DRemasterPass pass, bool begin)
 		// camera); WATER's and WORLD's end disarm it
 		if (s_waterOn && !begin && (pass == W3DREMASTER_PASS_WATER || pass == W3DREMASTER_PASS_WORLD))
 			DX8Wrapper_WaterArmed = false;
+		// fog track: each scene's TERRAIN pass arms the haze (not behind the menus: the shell map stays classic); drawn at WorldSceneDone
+		if (s_fogOn && begin && pass == W3DREMASTER_PASS_TERRAIN && !(TheShell != nullptr && TheShell->isShellActive()))
+			W3DRemaster_ArmFog();
 		// F9: each scene's TERRAIN pass arms TAA (not behind the menus: the shell map stays classic)
 		if (s_taaOn && begin && pass == W3DREMASTER_PASS_TERRAIN && !(TheShell != nullptr && TheShell->isShellActive()))
 		{
