@@ -715,7 +715,14 @@ Int ArchiveFileSystem::loadRemasterModels()
 		roadWheels = TRUE;
 	else if (rw.compareNoCase("off") == 0 || rw.compareNoCase("no") == 0 || rw.compareNoCase("0") == 0)
 		roadWheels = FALSE;
-	if (!on && !roadWheels)
+	// tank deaths (optional ZHR_TD* art: charred turrets, fragments) use the same new-names-only mount
+	Bool tankDeaths = TheGlobalData->m_remasterTankDeaths != 0;
+	const AsciiString& td = TheGlobalData->m_remasterTankDeathsSwitch;
+	if (td.compareNoCase("on") == 0 || td.compareNoCase("log") == 0 || td.compareNoCase("1") == 0)
+		tankDeaths = TRUE;
+	else if (td.compareNoCase("off") == 0 || td.compareNoCase("0") == 0)
+		tankDeaths = FALSE;
+	if (!on && !roadWheels && !tankDeaths)
 		return 0;
 
 	AsciiString dir = "RemasterModels\\";

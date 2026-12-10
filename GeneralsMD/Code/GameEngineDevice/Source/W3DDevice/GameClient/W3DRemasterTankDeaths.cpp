@@ -1,6 +1,7 @@
 // 0 Hour Remastered (tank deaths, plan H): client-only tank death effects. VISUAL ONLY - see W3DRemasterTankDeaths.h.
 #include "W3DDevice/GameClient/W3DRemasterTankDeaths.h"
 #include "W3DDevice/GameClient/W3DRemasterTankDeathsMath.h"
+#include "W3DDevice/GameClient/W3DRemasterTankDeathTable.h"
 
 #include <windows.h>
 #include <string.h>
@@ -222,6 +223,44 @@ bool eaKeepsTurret(const Coord3D& pos, DrawableID tankId)
 	return false;
 }
 
+/// The tankdeath-art pack's charred turret for this tank model (row whose turret tier is shown), or null.
+/// frameWorld = the live transform of the row's root bone. Our own render object (caller adds it to the scene).
+RenderObjClass* charredTurret(RenderObjClass* robj, Matrix3D& frameWorld, int& mass)
+{
+	WW3DAssetManager* am = WW3DAssetManager::Get_Instance();
+	const char* model = robj ? robj->Get_Name() : nullptr;
+	if (am == nullptr || model == nullptr)
+		return nullptr;
+	HLodClass* hlod = robj->Class_ID() == RenderObjClass::CLASSID_HLOD ? static_cast<HLodClass*>(robj) : nullptr;
+	const int lod = hlod ? hlod->Get_LOD_Level() : 0;
+	for (int i = 0; i < s_remasterTankDeathTurretCount; ++i)
+	{
+		const W3DRemasterTankDeathTurretRow& row = s_remasterTankDeathTurrets[i];
+		if (_stricmp(row.model, model) != 0)
+			continue;
+		// this tier's key part must be a shown sub-object of the LOD being drawn
+		bool shown = false;
+		const int n = hlod ? hlod->Get_Lod_Model_Count(lod) : 0;
+		for (int k = 0; k < n && !shown; ++k)
+		{
+			RenderObjClass* sub = hlod->Peek_Lod_Model(lod, k);
+			shown = sub != nullptr && !sub->Is_Hidden() && _stricmp(sub->Get_Name(), row.keyPart) == 0;
+		}
+		if (!shown)
+			continue;
+		const int bone = robj->Get_Bone_Index(row.rootBone);
+		if (bone <= 0 || !am->Render_Obj_Exists(row.art))
+			return nullptr;
+		RenderObjClass* art = am->Create_Render_Obj(row.art);
+		if (art == nullptr)
+			return nullptr;
+		frameWorld = robj->Get_Bone_Transform(bone);
+		mass = row.mass;
+		return art;
+	}
+	return nullptr;
+}
+
 void placeThrown(Thrown& t, float sink)
 {
 	Matrix3D frame = t.orient;
@@ -423,8 +462,23 @@ void W3DRemasterTankDeaths_DrawableGone(const Drawable* drawable, RenderObjClass
 
 	// (a) turret pop-off - only when EA's death did not throw one already
 	int pieces = 0;
+	bool charred = false;
 	const bool eaDebris = eaKeepsTurret(w.pos, w.id);
-	if (!eaDebris && robj != nullptr && w.turretBone > 0 && w.lastDrawn != 0 && nowFrame - w.lastDrawn <= WATCH_TIMEOUT_FRAMES)
+	const bool drawnRecently = robj != nullptr && w.lastDrawn != 0 && nowFrame - w.lastDrawn <= WATCH_TIMEOUT_FRAMES;
+	Matrix3D charredFrame(true);
+	int mass = 1;
+	RenderObjClass* charredArt = (!eaDebris && drawnRecently) ? charredTurret(robj, charredFrame, mass) : nullptr;
+	if (charredArt != nullptr)
+	{
+		// the tankdeath-art track's charred turret, in its root bone's space: one piece at that bone's live transform
+		std::vector<Piece> one(1);
+		one[0].robj = charredArt;
+		one[0].rel.Make_Identity();
+		pieces = 1;
+		charred = true;
+		throwPieces(d, one, charredFrame, TURRET_LIFE, mass >= 2 ? 80.0f : (mass == 0 ? 105.0f : 95.0f));
+	}
+	else if (!eaDebris && drawnRecently && w.turretBone > 0)
 	{
 		const HTreeClass* tree = robj->Get_HTree();
 		const Matrix3D turretWorld = robj->Get_Bone_Transform(w.turretBone);
@@ -487,7 +541,7 @@ void W3DRemasterTankDeaths_DrawableGone(const Drawable* drawable, RenderObjClass
 	{
 		++s_logged;
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterTankDeaths: f=%u id %u death at (%.0f,%.0f) turret %s (%d pieces), %d blasts, fire %s, smoke %s",
-			nowFrame, (unsigned)w.id, d.pos.x, d.pos.y, eaDebris ? "kept or thrown by EA (ours skipped)" : (pieces ? "popped" : "none"), pieces, blasts,
+			nowFrame, (unsigned)w.id, d.pos.x, d.pos.y, eaDebris ? "kept or thrown by EA (ours skipped)" : (pieces ? (charred ? "popped (charred art)" : "popped") : "none"), pieces, blasts,
 			d.fire != INVALID_PARTICLE_SYSTEM_ID ? "yes" : "no", d.smoke != INVALID_PARTICLE_SYSTEM_ID ? "yes" : "no");
 	}
 }

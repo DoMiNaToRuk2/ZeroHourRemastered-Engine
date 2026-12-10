@@ -1,0 +1,61 @@
+// 0 Hour Remastered (tank deaths): which charred turret (tankdeath-art pack 0HR_TankDeath.hdbig, ZHR_TDT*) replaces which
+// tank turret when it is thrown. Generated from the tankdeath-art track's testsdstage	ankdeath	ankdeath_table.h
+// (tools\w3d	ankdeath_art.py table): model, art model (drawn at the live transform of rootBone), rootBone, keyPart (the
+// turret tier's main sub-object: the row is used only while that sub-object is shown; Quad Cannon / Marauder / Scorpion
+// have upgrade tiers), mass (0 light, 1 medium, 2 heavy). Without the pack the code clones the stock turret meshes instead.
+#pragma once
+
+struct W3DRemasterTankDeathTurretRow { const char* model; const char* art; const char* rootBone; const char* keyPart; int mass; };
+static const W3DRemasterTankDeathTurretRow s_remasterTankDeathTurrets[] = {
+	{ "AVLEOPARD", "ZHR_TDTCR", "TURRET", "AVLEOPARD.TURRET", 1 },
+	{ "AVLEOPARD_D", "ZHR_TDTCR", "TURRET", "AVLEOPARD_D.TURRET", 1 },
+	{ "AVLASERTNK", "ZHR_TDTLT", "TURRET", "AVLASERTNK.TURRET", 0 },
+	{ "AVLASERTNK_D", "ZHR_TDTLT", "TURRET", "AVLASERTNK_D.TURRET", 0 },
+	{ "AVPALADIN", "ZHR_TDTPL", "TURRET01", "AVPALADIN.TURRET01", 2 },
+	{ "AVPALADIN_D", "ZHR_TDTPL", "TURRET01", "AVPALADIN_D.TURRET01", 2 },
+	{ "AVTOMAHAWK", "ZHR_TDTTH", "TURRET", "AVTOMAHAWK.TURRET", 1 },
+	{ "AVTOMAHAWK_D", "ZHR_TDTTH", "TURRET", "AVTOMAHAWK_D.TURRET", 1 },
+	{ "NVBTMSTR", "ZHR_TDTBM", "TURRET01", "NVBTMSTR.TURRET01", 1 },
+	{ "NVBTMSTR_D", "ZHR_TDTBM", "TURRET01", "NVBTMSTR_D.TURRET01", 1 },
+	{ "NVBTMSTRNG", "ZHR_TDTBN", "TURRET01", "NVBTMSTRNG.TURRET01", 1 },
+	{ "NVBTMSTRNG_D", "ZHR_TDTBN", "TURRET01", "NVBTMSTRNG_D.TURRET01", 1 },
+	{ "NVOVRLRD", "ZHR_TDTOL", "TURRET01", "NVOVRLRD.TURRET01", 2 },
+	{ "NVOVRLRD_D", "ZHR_TDTOL", "TURRET01", "NVOVRLRD_D.TURRET01", 2 },
+	{ "NVOVRLRD_D1", "ZHR_TDTOL", "TURRET01", "NVOVRLRD_D1.TURRET01", 2 },
+	{ "NVOVRLRDT", "ZHR_TDTEM", "TURRET01", "NVOVRLRDT.HANK", 2 },
+	{ "NVOVRLRDT_D", "ZHR_TDTEM", "TURRET01", "NVOVRLRDT_D.HANK", 2 },
+	{ "NVOVRLRDT_D1", "ZHR_TDTEM", "TURRET01", "NVOVRLRDT_D1.HANK", 2 },
+	{ "NVGATTTANK", "ZHR_TDTGT", "TURRET01", "NVGATTTANK.TURRET01", 1 },
+	{ "NVGATTTANK_D", "ZHR_TDTGT", "TURRET01", "NVGATTTANK_D.TURRET01", 1 },
+	{ "NVDRAGON", "ZHR_TDTDR", "TURRET", "NVDRAGON.TURRET", 0 },
+	{ "NVDRAGON_D", "ZHR_TDTDR", "TURRET", "NVDRAGON_D.TURRET", 0 },
+	{ "NVINFERNO", "ZHR_TDTIN", "TURRET", "NVINFERNO.TURRET", 2 },
+	{ "NVINFERNO_D", "ZHR_TDTIN", "TURRET", "NVINFERNO_D.TURRET", 2 },
+	{ "NVINFERNO_D1", "ZHR_TDTIN", "TURRET", "NVINFERNO_D1.TURRET", 1 },
+	{ "NVNUKECN", "ZHR_TDTNC", "TURRET01", "NVNUKECN.TURRET01", 2 },
+	{ "NVNUKECN_D", "ZHR_TDTNC", "TURRET01", "NVNUKECN_D.TURRET01", 2 },
+	{ "NVNUKECN_D1", "ZHR_TDTNC", "TURRET01", "NVNUKECN_D1.TURRET01", 2 },
+	{ "NVBANSHEE", "ZHR_TDTEC", "TURRET01", "NVBANSHEE.TURRET01", 0 },
+	{ "NVBANSHEE_D", "ZHR_TDTEC", "TURRET01", "NVBANSHEE_D.TURRET01", 0 },
+	{ "UVLITETANK", "ZHR_TDTSCU1", "TURRET", "UVLITETANK.TURRETUP01", 0 },
+	{ "UVLITETANK", "ZHR_TDTSC", "TURRET", "UVLITETANK.TURRET01", 0 },
+	{ "UVLITETANK_D", "ZHR_TDTSCU1", "TURRET", "UVLITETANK_D.TURRETUP01", 0 },
+	{ "UVLITETANK_D", "ZHR_TDTSC", "TURRET", "UVLITETANK_D.TURRET01", 0 },
+	{ "UVMARAUDER", "ZHR_TDTMAU2", "TURRETUP02", "UVMARAUDER.TURRETUP02", 2 },
+	{ "UVMARAUDER", "ZHR_TDTMAU1", "TURRETUP01", "UVMARAUDER.TURRETUP01", 1 },
+	{ "UVMARAUDER", "ZHR_TDTMA", "TURRET", "UVMARAUDER.TURRET", 1 },
+	{ "UVMARAUDER_D", "ZHR_TDTMAU2", "TURRETUP02", "UVMARAUDER_D.TURRETUP02", 2 },
+	{ "UVMARAUDER_D", "ZHR_TDTMAU1", "TURRETUP01", "UVMARAUDER_D.TURRETUP01", 1 },
+	{ "UVMARAUDER_D", "ZHR_TDTMA", "TURRET", "UVMARAUDER_D.TURRET", 1 },
+	{ "UVQUADCANN", "ZHR_TDTQCU2", "TURRETUP02", "UVQUADCANN.TURRETUP02", 2 },
+	{ "UVQUADCANN", "ZHR_TDTQCU1", "TURRETUP01", "UVQUADCANN.TURRETUP01", 1 },
+	{ "UVQUADCANN", "ZHR_TDTQC", "TURRET", "UVQUADCANN.TURRET", 1 },
+	{ "UVQUADCANN_D", "ZHR_TDTQCU2", "TURRETUP02", "UVQUADCANN_D.TURRETUP02", 2 },
+	{ "UVQUADCANN_D", "ZHR_TDTQCU1", "TURRETUP01", "UVQUADCANN_D.TURRETUP01", 1 },
+	{ "UVQUADCANN_D", "ZHR_TDTQC", "TURRET", "UVQUADCANN_D.TURRET", 1 },
+	{ "CVTANK", "ZHR_TDTMT", "TURRET01", "CVTANK.TURRET01", 1 },
+	{ "CVTANK_D", "ZHR_TDTMT", "TURRET01", "CVTANK_D.TURRET01", 1 },
+	{ "AVAVNGER", "ZHR_TDTAV", "TURRET01", "AVAVNGER.TURRET01", 1 },
+	{ "AVAVNGER_D", "ZHR_TDTAV", "TURRET01", "AVAVNGER_D.TURRET01", 1 },
+};
+static const int s_remasterTankDeathTurretCount = (int)(sizeof(s_remasterTankDeathTurrets) / sizeof(s_remasterTankDeathTurrets[0]));
