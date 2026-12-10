@@ -473,7 +473,9 @@ int W3DRemasterDebrisManager::burst(Drawable* draw, int mode)
 
 	const GeometryInfo& geom = obj->getGeometryInfo();
 	float major = geom.getMajorRadius();
-	float minor = geom.getMinorRadius();
+	// a round footprint (cylinder / sphere) has no minor radius of its own: the INI's (often 1) would squeeze the throw
+	// into a thin strip (GLA tunnel network, in-game demo 2026-12-10)
+	float minor = geom.getGeomType() == GEOMETRY_BOX ? geom.getMinorRadius() : major;
 	if (minor <= 0.0f) minor = major;
 	float height = geom.getMaxHeightAbovePosition();
 	if (height < 10.0f) height = 10.0f;
