@@ -62,6 +62,7 @@ struct DebrisSlot
 	uint32_t nserial = 0;	///< that set's serial when the piece was thrown (a reused set is ignored)
 	float crushCheck = 0.0f;	///< seconds to the next "is a vehicle on top of it?" look while it lies still
 	bool wet = false;		///< it fell into a lake / river: splashed, drifts down slowly (water drag), no dust / fire / trail
+	bool metal = false;		///< a metal piece (girder, tin sheet, pipe...): a few sparks where it first slams into the ground
 };
 
 /// The buildings and ground vehicles around one burst (read-only snapshot from the client drawables; drawing only).
@@ -125,6 +126,11 @@ private:
 	bool m_loggedEmbers = false;
 	/// glowing embers drifting up (FireStormMainEmbers, shrunk and made denser; client particles only) for 'seconds'
 	void embers(float x, float y, float z, float radius, float seconds, float density);
+	const ParticleSystemTemplate* m_sparkTmpl = nullptr;
+	bool m_sparkLooked = false;
+	bool m_loggedSparks = false;
+	/// a short shower of sparks where a metal piece slams into the ground (TankStruckSparks, a few bursts; client particles only)
+	void sparks(float x, float y, float z, bool big);
 	std::vector<PendingPuff> m_puffs;	///< the dust ring rolling out round the base of a building that breaks up
 	struct PendingFall { DrawableID id; float delay; std::string model; };
 	std::vector<PendingFall> m_falls;	///< late-fall waves due after a break-up (the building's model name before it turned to rubble)
@@ -290,6 +296,7 @@ void W3DRemasterDebrisManager::freeSlot(DebrisSlot& s)
 	s.nset = -1;
 	s.crushCheck = 0.0f;
 	s.wet = false;
+	s.metal = false;
 }
 
 const ParticleSystemTemplate* W3DRemasterDebrisManager::dustTemplate()
@@ -348,6 +355,35 @@ void W3DRemasterDebrisManager::embers(float x, float y, float z, float radius, f
 	{
 		m_loggedEmbers = true;
 		debrisLog("RemasterBuildingDebris: %sfirst embers rise (radius %d, %d s)", "", (int)radius, (int)(seconds + 0.5f));
+	}
+}
+
+void W3DRemasterDebrisManager::sparks(float x, float y, float z, bool big)
+{
+	if (TheParticleSystemManager == nullptr)
+		return;
+	if (m_sparkTmpl == nullptr && !m_sparkLooked)
+	{
+		m_sparkLooked = true;
+		m_sparkTmpl = TheParticleSystemManager->findTemplate("TankStruckSparks");
+		if (m_sparkTmpl == nullptr)
+			m_sparkTmpl = TheParticleSystemManager->findTemplate("SmallTankStruckSparks");
+	}
+	if (m_sparkTmpl == nullptr)
+		return;
+	ParticleSystem* sys = TheParticleSystemManager->createParticleSystem(m_sparkTmpl);
+	if (sys == nullptr)
+		return;
+	sys->setBurstCountMultiplier(big ? 4.0f : 2.0f);
+	sys->setSizeMultiplier(1.5f);
+	sys->setSystemLifetime(big ? 5 : 3);
+	Coord3D pos;
+	pos.set(x, y, z + 1.0f);
+	sys->setPosition(&pos);
+	if (!m_loggedSparks)
+	{
+		m_loggedSparks = true;
+		debrisLog("RemasterBuildingDebris: %sfirst metal piece sparks on the ground", "");
 	}
 }
 
@@ -714,6 +750,7 @@ int W3DRemasterDebrisManager::burst(Drawable* draw, int mode)
 		s.dust = spall ? i < 2 : (i < 6 + (int)heroes.size() && art.size != 'S');
 		s.dustTint = dustTint;
 		s.heavy = heavy;
+		s.metal = art.size != 'S' && W3DRemasterDebrisIsMetalKind(art.kind);
 		if (burning > 0 && (heavy || art.size != 'S'))
 		{
 			--burning;
@@ -916,6 +953,7 @@ int W3DRemasterDebrisManager::bridgeBurst(Drawable* draw, const Object* obj, boo
 		s.dust = (late ? i < 2 : i < 8) && art.size != 'S';
 		s.dustTint = dustTint;
 		s.heavy = false;
+		s.metal = art.size != 'S' && W3DRemasterDebrisIsMetalKind(art.kind);
 		robj->Set_Transform(chunkPose(s.c));
 		W3DDisplay::m_3DScene->Add_Render_Object(robj);
 		if (!late && i < 3 && trailTmpl != nullptr)
@@ -1083,6 +1121,7 @@ void W3DRemasterDebrisManager::update()
 				s.wet = true;
 				s.dust = false;
 				s.burn = 0.0f;
+				s.metal = false;
 				s.trailLeft = 0.0f;	// the smoke trail stops (destroyed below)
 				DebrisSlot at = s;
 				at.c.vel[2] = prevVz;
@@ -1151,6 +1190,7 @@ void W3DRemasterDebrisManager::update()
 			{
 				s.dust = false;
 				s.burn = 0.0f;
+				s.metal = false;
 				if (s.c.resting && s.c.lieLimit > 0.2f)
 					s.c.lieLimit = 0.2f;
 			}
@@ -1181,6 +1221,11 @@ void W3DRemasterDebrisManager::update()
 					sys->setPosition(&pos);
 				}
 			}
+		}
+		if (s.metal && bouncesBefore == 0 && s.c.bounces > 0)
+		{
+			s.metal = false;
+			sparks(s.c.pos[0], s.c.pos[1], ground + s.c.restHeight, s.heavy);
 		}
 		if (s.burn > 0.0f && bouncesBefore == 0 && s.c.bounces > 0)
 			startFire(s, ground);	// it caught fire: burns where it landed for 6-9 s

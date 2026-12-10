@@ -71,6 +71,15 @@ inline bool W3DRemasterDebrisEqualNoCase(const std::string& a, const std::string
 	return true;
 }
 
+/// Metal piece kinds (they throw a few sparks when they first slam into the ground).
+inline bool W3DRemasterDebrisIsMetalKind(const std::string& kind)
+{
+	static const char* const metal[] = { "girder", "truss", "tin", "pipe", "barrel", "shutter", "gun", "lamp" };
+	for (size_t i = 0; i < sizeof(metal) / sizeof(metal[0]); ++i)
+		if (W3DRemasterDebrisEqualNoCase(kind, metal[i]))
+			return true;
+	return false;
+}
 inline std::string W3DRemasterDebrisLower(std::string s)
 {
 	for (size_t i = 0; i < s.size(); ++i)
