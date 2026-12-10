@@ -9,6 +9,7 @@
 #include "Common/FramePacer.h"
 #include "Common/GlobalData.h"
 #include "Common/KindOf.h"
+#include "Common/DrawModule.h"
 #include "Common/ThingTemplate.h"
 #include "GameClient/ClientRandomValue.h"
 #include "GameClient/Display.h"
@@ -184,25 +185,39 @@ bool skipPieceName(const char* name)
 	return strstr(n, "FX") != nullptr || strstr(n, "MUZZLE") != nullptr || strstr(n, "FLASH") != nullptr;
 }
 
-/// EA's own death may already throw a turret (an OCL "CreateDebris" = a GenericDebris object made at the FINAL moment,
-/// before the dying tank is deleted). Read-only scan of the client's drawables for one near the tank.
-bool eaThrewDebris(const Coord3D& pos, DrawableID tankId)
+/// Does EA's own death keep or throw the turret? EA's FINAL object creation list runs before the dying tank is deleted, so
+/// its new objects already have drawables here (with render objects). Read-only scan of the client's drawables made after
+/// the tank, near it: a "GenericDebris" (OCL CreateDebris: Crusader/Battlemaster/Paladin... turret and scrap pieces) or any
+/// new model with a turret bone (e.g. the Overlord hulk keeps its turret) -> we do not pop a second turret.
+bool eaKeepsTurret(const Coord3D& pos, DrawableID tankId)
 {
 	if (TheGameClient == nullptr)
 		return false;
+	static const AsciiString s_turretBones[] = { AsciiString("TURRET"), AsciiString("TURRET01"), AsciiString("TURRET02") };
 	for (Drawable* d = TheGameClient->firstDrawable(); d != nullptr; d = d->getNextDrawable())
 	{
 		if (d->getID() <= tankId)
-			continue;	// made before the tank: not this death's debris
+			continue;	// made before the tank: not this death's
 		const Object* obj = d->getObject();
 		if (obj == nullptr || obj->getTemplate() == nullptr)
 			continue;
-		if (obj->getTemplate()->getName().compareNoCase("GenericDebris") != 0)
-			continue;
 		const Coord3D* p = obj->getPosition();
 		const float dx = p->x - pos.x, dy = p->y - pos.y;
-		if (dx * dx + dy * dy < 40.0f * 40.0f)
+		if (dx * dx + dy * dy > 40.0f * 40.0f)
+			continue;
+		if (obj->getTemplate()->getName().compareNoCase("GenericDebris") == 0)
 			return true;
+		DrawModule** dm = d->getDrawModulesNonDirty();	// never applies pending model states (no side effects at all)
+		for (; dm != nullptr && *dm != nullptr; ++dm)
+		{
+			const ObjectDrawInterface* di = (*dm)->getObjectDrawInterface();
+			if (di == nullptr)
+				continue;
+			Matrix3D m;
+			for (const AsciiString& bone : s_turretBones)
+				if (di->clientOnly_getRenderObjBoneTransform(bone, &m))
+					return true;
+		}
 	}
 	return false;
 }
@@ -408,7 +423,7 @@ void W3DRemasterTankDeaths_DrawableGone(const Drawable* drawable, RenderObjClass
 
 	// (a) turret pop-off - only when EA's death did not throw one already
 	int pieces = 0;
-	const bool eaDebris = eaThrewDebris(w.pos, w.id);
+	const bool eaDebris = eaKeepsTurret(w.pos, w.id);
 	if (!eaDebris && robj != nullptr && w.turretBone > 0 && w.lastDrawn != 0 && nowFrame - w.lastDrawn <= WATCH_TIMEOUT_FRAMES)
 	{
 		const HTreeClass* tree = robj->Get_HTree();
@@ -472,7 +487,7 @@ void W3DRemasterTankDeaths_DrawableGone(const Drawable* drawable, RenderObjClass
 	{
 		++s_logged;
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterTankDeaths: f=%u id %u death at (%.0f,%.0f) turret %s (%d pieces), %d blasts, fire %s, smoke %s",
-			nowFrame, (unsigned)w.id, d.pos.x, d.pos.y, eaDebris ? "thrown by EA (ours skipped)" : (pieces ? "popped" : "none"), pieces, blasts,
+			nowFrame, (unsigned)w.id, d.pos.x, d.pos.y, eaDebris ? "kept or thrown by EA (ours skipped)" : (pieces ? "popped" : "none"), pieces, blasts,
 			d.fire != INVALID_PARTICLE_SYSTEM_ID ? "yes" : "no", d.smoke != INVALID_PARTICLE_SYSTEM_ID ? "yes" : "no");
 	}
 }
