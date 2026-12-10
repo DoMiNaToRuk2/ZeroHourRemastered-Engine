@@ -1312,6 +1312,13 @@ Int OptionPreferences::getRemasterRoadWheels()
 	return 0;
 }
 
+// 0 Hour Remastered (building break-up): RemasterBuildingDebris = Off (default) / On: buildings that turn to rubble
+// throw client-only ZHR_D* debris pieces (drawing only).
+Int OptionPreferences::getRemasterBuildingDebris()
+{
+	return remasterOnOffKey(*this, "RemasterBuildingDebris");
+}
+
 Int OptionPreferences::getRemasterHDTextures()
 {
 	return remasterOnOffKey(*this, "RemasterHDTextures");

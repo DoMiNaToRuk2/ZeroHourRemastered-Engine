@@ -2044,6 +2044,16 @@ Int parseRemasterUpgradeParts(char *args[], int num)
 	return 2;
 }
 
+// 0 Hour Remastered (building break-up): -remasterBuildingDebris <on|off> overrides RemasterBuildingDebris. Client only.
+Int parseRemasterBuildingDebris(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterBuildingDebrisSwitch = args[1];
+	}
+	return 2;
+}
+
 // 0 Hour Remastered (road wheels): -remasterRoadWheels <on|off> overrides RemasterRoadWheels. Client only.
 Int parseRemasterRoadWheels(char *args[], int num)
 {
@@ -2882,6 +2892,7 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterUpgradeParts", parseRemasterUpgradeParts },
 	{ "-remasterUpgradePartsForce", parseRemasterUpgradePartsForce },
 	{ "-remasterRoadWheels", parseRemasterRoadWheels },
+	{ "-remasterBuildingDebris", parseRemasterBuildingDebris },
 	{ "-remasterHDTexturesDir", parseRemasterHDTexturesDir },
 	{ "-remasterHDTerrainScale", parseRemasterHDTerrainScale },
 	{ "-remasterSoftParticlesFade", parseRemasterSoftParticlesFade },

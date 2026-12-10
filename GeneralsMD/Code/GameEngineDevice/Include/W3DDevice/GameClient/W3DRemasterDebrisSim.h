@@ -1,0 +1,321 @@
+/*
+**	0 Hour Remastered: building break-up (RemasterBuildingDebris) - the CLIENT-ONLY debris simulation and its table format.
+**
+**	Plain C++ (std only, no engine types) so an offline self-test can compile it on its own
+**	(scratchpad\debris\debris_selftest.cpp). Used by W3DRemasterDebris.cpp (draw code only).
+**
+**	VISUAL ONLY: nothing here is read by the game logic, nothing is saved, no game random numbers (own hash RNG seeded
+**	from the object id), no logic objects, no INI. The chunks are plain render objects in the 3D scene with collision off.
+**
+**	Art and tables come from the debris-art track (tools\w3d\debris_art.py -> GameData\RemasterModels\0HR_Debris.hdbig):
+**	  art\w3d\zhr_d*.w3d        one mesh per piece (name = file name, e.g. ZHR_DC01SLM), centred on its own middle, z up
+**	  remaster\debris\debris_sets.txt    <set> <chunk> <kind> <size S|M|L> <radius>
+**	  remaster\debris\debris_table.txt   <model> <set> <factionSet> <sizeClass S|M|L|XL> <pieces> <dustR,G,B>
+**	Tokens separated by tabs or spaces, '#' or ';' starts a comment. <model> = the building's W3D model name (any damage /
+**	snow / night variant), looked up case-insensitively. A death throws <pieces> chunks from <set> and <factionSet>
+**	('-' = none). A building not in the table throws faction pieces by its side (UX / CX / GX, else VX) sized by its footprint.
+*/
+
+#pragma once
+
+#include <cctype>
+#include <cmath>
+#include <cstdint>
+#include <cstdlib>
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <vector>
+
+struct W3DRemasterDebrisPiece
+{
+	std::string set;
+	std::string name;		///< render object (mesh) name, e.g. ZHR_DC01SLM
+	std::string kind;		///< slab, wall, roof, girder, ...
+	char size = 'M';		///< S, M or L
+	float radius = 3.0f;	///< bounding radius about the origin (game units)
+};
+
+struct W3DRemasterDebrisModelRow
+{
+	std::string model;
+	std::string set;					///< '-' = none
+	std::string factionSet;		///< '-' = none
+	std::string sizeClass;		///< S, M, L, XL
+	int pieces = 14;
+	int rgb[3] = { 128, 128, 128 };	///< dust colour (not used yet)
+};
+
+inline bool W3DRemasterDebrisEqualNoCase(const std::string& a, const std::string& b)
+{
+	if (a.size() != b.size())
+		return false;
+	for (size_t i = 0; i < a.size(); ++i)
+		if (std::tolower((unsigned char)a[i]) != std::tolower((unsigned char)b[i]))
+			return false;
+	return true;
+}
+
+inline std::string W3DRemasterDebrisLower(std::string s)
+{
+	for (size_t i = 0; i < s.size(); ++i)
+		s[i] = (char)std::tolower((unsigned char)s[i]);
+	return s;
+}
+
+/// Split a table text into rows of tokens (comments and blank lines dropped). lineNos gets each row's line number.
+inline void W3DRemasterDebrisTokens(const char* text, size_t size, std::vector<std::vector<std::string> >& out,
+	std::vector<int>& lineNos)
+{
+	size_t pos = 0;
+	int lineNo = 0;
+	while (pos < size)
+	{
+		size_t end = pos;
+		while (end < size && text[end] != '\n')
+			++end;
+		std::string line(text + pos, end - pos);
+		pos = end + 1;
+		++lineNo;
+		size_t c = line.find_first_of("#;");
+		if (c != std::string::npos)
+			line.resize(c);
+		std::vector<std::string> tok;
+		size_t i = 0;
+		while (i < line.size())
+		{
+			while (i < line.size() && std::isspace((unsigned char)line[i]))
+				++i;
+			size_t s = i;
+			while (i < line.size() && !std::isspace((unsigned char)line[i]))
+				++i;
+			if (i > s)
+				tok.push_back(line.substr(s, i - s));
+		}
+		if (!tok.empty())
+		{
+			out.push_back(tok);
+			lineNos.push_back(lineNo);
+		}
+	}
+}
+
+/// debris_sets.txt: <set> <chunk> <kind> <size S|M|L> <radius>. Bad rows go to errors and are skipped.
+inline void W3DRemasterParseDebrisSets(const char* text, size_t size, const std::string& source,
+	std::vector<W3DRemasterDebrisPiece>& pieces, std::vector<std::string>& errors)
+{
+	std::vector<std::vector<std::string> > rows;
+	std::vector<int> lines;
+	W3DRemasterDebrisTokens(text, size, rows, lines);
+	for (size_t r = 0; r < rows.size(); ++r)
+	{
+		const std::vector<std::string>& t = rows[r];
+		W3DRemasterDebrisPiece p;
+		bool ok = t.size() >= 5;
+		if (ok)
+		{
+			p.set = t[0];
+			p.name = t[1];
+			p.kind = t[2];
+			p.size = (char)std::toupper((unsigned char)t[3][0]);
+			p.radius = (float)std::atof(t[4].c_str());
+			ok = p.name.size() > 5 && p.name.size() <= 15 && W3DRemasterDebrisEqualNoCase(p.name.substr(0, 5), "ZHR_D")
+				&& p.radius > 0.1f && p.radius < 60.0f && (p.size == 'S' || p.size == 'M' || p.size == 'L');
+		}
+		if (!ok)
+		{
+			errors.push_back(source + ":" + std::to_string(lines[r]) + ": bad piece row");
+			continue;
+		}
+		pieces.push_back(p);
+	}
+}
+
+/// debris_table.txt: <model> <set> <factionSet> <sizeClass> <pieces> [<R,G,B>]. Bad rows go to errors and are skipped.
+inline void W3DRemasterParseDebrisTable(const char* text, size_t size, const std::string& source,
+	std::vector<W3DRemasterDebrisModelRow>& out, std::vector<std::string>& errors)
+{
+	std::vector<std::vector<std::string> > rows;
+	std::vector<int> lines;
+	W3DRemasterDebrisTokens(text, size, rows, lines);
+	for (size_t r = 0; r < rows.size(); ++r)
+	{
+		const std::vector<std::string>& t = rows[r];
+		W3DRemasterDebrisModelRow m;
+		bool ok = t.size() >= 5;
+		if (ok)
+		{
+			m.model = t[0];
+			m.set = t[1];
+			m.factionSet = t[2];
+			m.sizeClass = t[3];
+			m.pieces = std::atoi(t[4].c_str());
+			if (t.size() >= 6)
+				std::sscanf(t[5].c_str(), "%d,%d,%d", &m.rgb[0], &m.rgb[1], &m.rgb[2]);
+			ok = m.pieces >= 0 && m.pieces <= 64 && !(m.set == "-" && m.factionSet == "-");
+		}
+		if (!ok)
+		{
+			errors.push_back(source + ":" + std::to_string(lines[r]) + ": bad model row");
+			continue;
+		}
+		out.push_back(m);
+	}
+}
+
+/// Faction pieces for a building that is not in the table, from its ThingTemplate default owning side.
+inline const char* W3DRemasterDebrisFactionSet(const std::string& side)
+{
+	std::string s = W3DRemasterDebrisLower(side);
+	if (s.size() >= 7 && s.compare(s.size() - 7, 7, "america") == 0) return "UX";
+	if (s.size() >= 5 && s.compare(s.size() - 5, 5, "china") == 0) return "CX";
+	if (s.size() >= 3 && s.compare(s.size() - 3, 3, "gla") == 0) return "GX";
+	return "VX";
+}
+
+/// Small own random generator (never the game's logic or client random streams).
+struct W3DRemasterDebrisRng
+{
+	uint32_t s;
+	explicit W3DRemasterDebrisRng(uint32_t seed) : s(seed * 2654435761u + 0x9E3779B9u) { if (s == 0) s = 1; }
+	uint32_t next() { s ^= s << 13; s ^= s >> 17; s ^= s << 5; return s; }
+	float unit() { return (float)(next() & 0xFFFFFF) / 16777216.0f; }		///< 0..1
+	float range(float a, float b) { return a + (b - a) * unit(); }
+};
+
+/// The simulation constants (game units: a building is ~40-120 wide, a tile is 10).
+struct W3DRemasterDebrisTuning
+{
+	float gravity = 220.0f;				///< units / s^2
+	float bounce = 0.32f;					///< vertical speed kept on a bounce
+	float friction = 0.55f;				///< horizontal speed kept on a bounce
+	float settleSpeed = 14.0f;		///< below this vertical speed after a bounce the chunk lies still
+	float lieMin = 10.0f;					///< seconds a chunk lies on the ground before it sinks (min, max)
+	float lieMax = 18.0f;
+	float sinkTime = 2.5f;				///< seconds to sink into the ground ("fade")
+	int perBuildingMin = 6;
+	int perBuildingMax = 30;
+	float chunksPer1000Area = 2.2f;	///< base chunk count per 1000 square units of footprint
+	int totalMax = 192;						///< all chunks alive at once (perf cap; oldest are reused)
+};
+
+struct W3DRemasterDebrisChunk
+{
+	bool alive = false;
+	bool resting = false;
+	float pos[3] = { 0, 0, 0 };
+	float vel[3] = { 0, 0, 0 };
+	float axis[3] = { 0, 0, 1 };
+	float angle = 0.0f;
+	float spin = 0.0f;						///< radians / s
+	float radius = 1.0f;					///< height of its middle above the ground while tumbling
+	float restHeight = 0.5f;			///< height of its middle once it lies flat (pieces are made lying flat, z up)
+	float yaw = 0.0f;							///< turn about z of the flat resting pose
+	float flatten = 0.0f;					///< 0 = tumbling pose, 1 = lying flat (eases in after landing)
+	float age = 0.0f;
+	float lieTime = 0.0f;					///< seconds lying still so far
+	float lieLimit = 12.0f;
+	float sink = 0.0f;						///< how far it has sunk
+	uint32_t serial = 0;					///< spawn order (to reuse the oldest)
+};
+
+/// Step one chunk. groundZ = terrain height under the chunk. Returns false once it has sunk away (free the slot).
+inline bool W3DRemasterDebrisStep(W3DRemasterDebrisChunk& c, float dt, float groundZ, const W3DRemasterDebrisTuning& t)
+{
+	if (!c.alive)
+		return false;
+	c.age += dt;
+	if (!c.resting)
+	{
+		c.vel[2] -= t.gravity * dt;
+		c.pos[0] += c.vel[0] * dt;
+		c.pos[1] += c.vel[1] * dt;
+		c.pos[2] += c.vel[2] * dt;
+		c.angle += c.spin * dt;
+		const float floorZ = groundZ + c.radius;
+		if (c.pos[2] <= floorZ)
+		{
+			c.pos[2] = floorZ;
+			if (c.vel[2] < 0.0f)
+			{
+				const float vz = -c.vel[2] * t.bounce;
+				c.vel[0] *= t.friction;
+				c.vel[1] *= t.friction;
+				c.spin *= t.friction;
+				if (vz < t.settleSpeed)
+				{
+					c.vel[0] = c.vel[1] = c.vel[2] = 0.0f;
+					c.spin = 0.0f;
+					c.resting = true;
+				}
+				else
+					c.vel[2] = vz;
+			}
+		}
+		if (c.age > 20.0f && !c.resting)	// safety: never fly forever (e.g. off the map)
+		{
+			c.resting = true;
+			c.vel[0] = c.vel[1] = c.vel[2] = 0.0f;
+		}
+		return true;
+	}
+	c.flatten += dt / 0.5f;	// ease into the flat resting pose
+	if (c.flatten > 1.0f) c.flatten = 1.0f;
+	const float rest = c.radius + (c.restHeight - c.radius) * c.flatten;
+	c.pos[2] = groundZ + rest - c.sink;	// follow the ground (e.g. a crater appearing under it)
+	c.lieTime += dt;
+	if (c.lieTime > c.lieLimit)
+	{
+		c.sink += (c.radius * 2.0f / t.sinkTime) * dt;
+		c.pos[2] = groundZ + rest - c.sink;
+		if (c.sink >= c.radius * 2.0f)
+		{
+			c.alive = false;
+			return false;
+		}
+	}
+	return true;
+}
+
+/// How many chunks for a building footprint (major/minor radius = half-size along x/y, box or circle).
+inline int W3DRemasterDebrisCount(float majorRadius, float minorRadius, float countScale, const W3DRemasterDebrisTuning& t)
+{
+	const float area = 4.0f * majorRadius * (minorRadius > 0.0f ? minorRadius : majorRadius);
+	float n = area / 1000.0f * t.chunksPer1000Area * countScale;
+	if (countScale <= 0.0f)
+		return 0;
+	if (n < (float)t.perBuildingMin) n = (float)t.perBuildingMin;
+	if (n > (float)t.perBuildingMax) n = (float)t.perBuildingMax;
+	return (int)(n + 0.5f);
+}
+
+/// Start one chunk: somewhere in the footprint (local x/y, already rotated by the caller), thrown outwards and up.
+inline void W3DRemasterDebrisLaunch(W3DRemasterDebrisChunk& c, W3DRemasterDebrisRng& rng, const float centre[3],
+	float majorRadius, float minorRadius, float height, float speedScale, float radius)
+{
+	const float ang = rng.range(0.0f, 6.2831853f);
+	const float r = std::sqrt(rng.unit());
+	const float lx = std::cos(ang) * r * majorRadius * 0.8f;
+	const float ly = std::sin(ang) * r * (minorRadius > 0.0f ? minorRadius : majorRadius) * 0.8f;
+	c = W3DRemasterDebrisChunk();
+	c.alive = true;
+	c.pos[0] = centre[0] + lx;
+	c.pos[1] = centre[1] + ly;
+	c.pos[2] = centre[2] + height * rng.range(0.25f, 0.85f);
+	float dx = lx, dy = ly;
+	float len = std::sqrt(dx * dx + dy * dy);
+	if (len < 0.001f) { dx = std::cos(ang); dy = std::sin(ang); len = 1.0f; }
+	const float out = rng.range(18.0f, 55.0f) * speedScale;
+	c.vel[0] = dx / len * out;
+	c.vel[1] = dy / len * out;
+	c.vel[2] = rng.range(45.0f, 115.0f) * speedScale;
+	float ax = rng.range(-1, 1), ay = rng.range(-1, 1), az = rng.range(-1, 1);
+	float al = std::sqrt(ax * ax + ay * ay + az * az);
+	if (al < 0.01f) { ax = 0; ay = 0; az = 1; al = 1; }
+	c.axis[0] = ax / al; c.axis[1] = ay / al; c.axis[2] = az / al;
+	c.angle = rng.range(0.0f, 6.2831853f);
+	c.spin = rng.range(3.0f, 11.0f) * (rng.unit() < 0.5f ? -1.0f : 1.0f);
+	c.radius = radius;
+	c.restHeight = radius * 0.45f;
+	c.yaw = rng.range(0.0f, 6.2831853f);
+}

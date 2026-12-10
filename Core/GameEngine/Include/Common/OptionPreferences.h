@@ -147,6 +147,7 @@ public:
 	Int getRemasterShadowInfantryDecals(); ///< 0 Hour Remastered: RemasterShadowInfantryDecals = Off (default) / On (W5/F5 chunk 4)
 	Int getRemasterShadowTerrain(); ///< 0 Hour Remastered: RemasterShadowTerrain = Off (default) / On: the terrain casts (W5/F5 chunk 4)
 	Int getRemasterHDTextures(); ///< 0 Hour Remastered: RemasterHDTextures = Off (default) / On: mount the HD texture archives (Phase 6)
+	Int getRemasterBuildingDebris(); ///< 0 Hour Remastered: RemasterBuildingDebris = Off (default) / On: client-only debris chunks from destroyed buildings
 	Int getRemasterRoadWheels(); ///< 0 Hour Remastered: RemasterRoadWheels = Off (default) / On: draw-only turning road wheels on tanks
 	Int getRemasterUpgradeParts(); ///< 0 Hour Remastered: RemasterUpgradeParts = Off (default) / On: draw-only upgrade parts on units
 	Int getRemasterSoftParticles(); ///< 0 Hour Remastered: RemasterSoftParticles = Off (default) / On: particles fade where they meet the scene (F6)

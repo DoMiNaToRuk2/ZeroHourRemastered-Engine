@@ -1,0 +1,423 @@
+/*
+**	0 Hour Remastered: building break-up (RemasterBuildingDebris). Client-only debris chunks.
+**
+**	When a building's drawable turns to rubble (Drawable::reactToBodyDamageStateChange -> TheRemasterDebris), throw a
+**	burst of ZHR_D* piece models outward and up from its footprint. They fly with simple client physics (gravity,
+**	bounce on the terrain height, spin), the bigger ones trail a client particle system for a few seconds, then they lie
+**	still for 10-18 s and sink into the ground. Count scales with the footprint and is capped (192 alive at once).
+**
+**	VISUAL ONLY: own hash random numbers (never GameLogicRandom / GameClientRandom), no logic objects, no OCL/FXList,
+**	nothing saved, chunks have collision off (never picked, never block anything). The logic building, its rubble and
+**	its death timing are untouched. Art + tables (debris-art track, 0HR_Debris.hdbig): see W3DRemasterDebrisSim.h.
+*/
+
+#include "W3DDevice/GameClient/W3DRemasterDebris.h"
+#include "W3DDevice/GameClient/W3DRemasterDebrisSim.h"
+
+#include <map>
+#include <string>
+#include <vector>
+#include <windows.h>
+#include <mmsystem.h>
+
+#include "Common/ArchiveFileSystem.h"
+#include "Common/File.h"
+#include "Common/FileSystem.h"
+#include "Common/GlobalData.h"
+#include "Common/ThingTemplate.h"
+#include "GameClient/Drawable.h"
+#include "GameClient/ParticleSys.h"
+#include "GameClient/RemasterDebris.h"
+#include "GameLogic/GameLogic.h"
+#include "GameLogic/Object.h"
+#include "GameLogic/TerrainLogic.h"
+#include "W3DDevice/GameClient/W3DAssetManager.h"
+#include "W3DDevice/GameClient/W3DDisplay.h"
+#include "W3DDevice/GameClient/W3DScene.h"
+#include "W3DDevice/GameClient/Module/W3DModelDraw.h"
+#include "Common/DrawModule.h"
+#include "WW3D2/rendobj.h"
+#include "GameNetwork/GeneralsOnline/NGMP_include.h"	// NetworkLog (release log)
+
+namespace
+{
+
+typedef W3DRemasterDebrisPiece DebrisArt;
+
+struct DebrisSlot
+{
+	W3DRemasterDebrisChunk c;
+	RenderObjClass* robj = nullptr;
+	ParticleSystemID trail = INVALID_PARTICLE_SYSTEM_ID;
+	float trailLeft = 0.0f;
+};
+
+void debrisLog(const char* fmt, const char* a = "", int n1 = 0, int n2 = 0, int n3 = 0)
+{
+#if defined(GENERALS_ONLINE)
+	NetworkLog(ELogVerbosity::LOG_RELEASE, fmt, a, n1, n2, n3);
+#else
+	(void)fmt; (void)a; (void)n1; (void)n2; (void)n3;
+#endif
+}
+
+class W3DRemasterDebrisManager : public RemasterDebrisInterface
+{
+public:
+	W3DRemasterDebrisManager() : m_slots(m_tuning.totalMax) {}
+	~W3DRemasterDebrisManager() override { reset(); }
+
+	void onBuildingDestroyed(Drawable* draw) override;
+	void update();
+	void reset();
+
+private:
+	void loadOnce();
+	void freeSlot(DebrisSlot& s);
+	DebrisSlot& takeSlot();
+
+	W3DRemasterDebrisTuning m_tuning;
+	std::vector<DebrisSlot> m_slots;
+	std::map<std::string, std::vector<DebrisArt> > m_art;	///< upper-case set -> chunk models
+	std::map<std::string, W3DRemasterDebrisModelRow> m_rows;	///< lower-case model name -> row
+	bool m_loaded = false;
+	uint32_t m_serial = 0;
+	DWORD m_lastTime = 0;
+	int m_buildings = 0;
+	bool m_loggedFirst = false;
+};
+
+static bool readGameFile(const char* path, std::vector<char>& buf)
+{
+	if (TheFileSystem == nullptr)
+		return false;
+	File* f = TheFileSystem->openFile(path, File::READ | File::BINARY);
+	if (f == nullptr)
+		return false;
+	const Int size = f->size();
+	buf.assign(size > 0 ? size : 1, 0);
+	const Int got = size > 0 ? f->read(&buf[0], size) : 0;
+	f->close();
+	buf.resize(got > 0 ? got : 0);
+	return true;
+}
+
+void W3DRemasterDebrisManager::loadOnce()
+{
+	if (m_loaded)
+		return;
+	m_loaded = true;
+
+	std::vector<std::string> errors;
+	std::vector<char> buf;
+	std::vector<W3DRemasterDebrisPiece> pieces;
+	if (readGameFile("remaster\\debris\\debris_sets.txt", buf))
+		W3DRemasterParseDebrisSets(buf.empty() ? "" : &buf[0], buf.size(), "debris_sets.txt", pieces, errors);
+	int missing = 0;
+	for (size_t i = 0; i < pieces.size(); ++i)
+	{
+		// make sure the piece exists (loads art\w3d\<name>.w3d once; the asset manager keeps it)
+		RenderObjClass* r = W3DDisplay::m_assetManager->Create_Render_Obj(pieces[i].name.c_str());
+		if (r == nullptr)
+		{
+			++missing;
+			continue;
+		}
+		REF_PTR_RELEASE(r);
+		std::string set = pieces[i].set;
+		for (size_t k = 0; k < set.size(); ++k) set[k] = (char)toupper((unsigned char)set[k]);
+		m_art[set].push_back(pieces[i]);
+	}
+	std::vector<W3DRemasterDebrisModelRow> rows;
+	if (readGameFile("remaster\\debris\\debris_table.txt", buf))
+		W3DRemasterParseDebrisTable(buf.empty() ? "" : &buf[0], buf.size(), "debris_table.txt", rows, errors);
+	for (size_t i = 0; i < rows.size(); ++i)
+		m_rows[W3DRemasterDebrisLower(rows[i].model)] = rows[i];
+	debrisLog("RemasterBuildingDebris: %s%d pieces in %d sets (%d missing)", "", (int)(pieces.size() - missing),
+		(int)m_art.size(), missing);
+	debrisLog("RemasterBuildingDebris: %s%d model rows, %d bad rows", "", (int)m_rows.size(), (int)errors.size());
+	for (size_t i = 0; i < errors.size() && i < 10; ++i)
+		debrisLog("RemasterBuildingDebris: %s", errors[i].c_str());
+}
+
+/// Tumbling pose eased into the flat resting pose (pieces are made lying flat, z up).
+static Matrix3D chunkPose(const W3DRemasterDebrisChunk& c)
+{
+	Matrix3D m(Vector3(0.0f, 0.0f, 1.0f), c.yaw);
+	const float tumble = c.angle * (1.0f - c.flatten);
+	if (tumble != 0.0f)
+	{
+		Matrix3D r;
+		Matrix3D::Multiply(m, Matrix3D(Vector3(c.axis[0], c.axis[1], c.axis[2]), tumble), &r);
+		m = r;
+	}
+	m.Set_Translation(Vector3(c.pos[0], c.pos[1], c.pos[2]));
+	return m;
+}
+
+void W3DRemasterDebrisManager::freeSlot(DebrisSlot& s)
+{
+	if (s.robj != nullptr)
+	{
+		if (W3DDisplay::m_3DScene != nullptr)
+			W3DDisplay::m_3DScene->Remove_Render_Object(s.robj);
+		REF_PTR_RELEASE(s.robj);
+	}
+	if (s.trail != INVALID_PARTICLE_SYSTEM_ID)
+	{
+		if (TheParticleSystemManager != nullptr)
+		{
+			ParticleSystem* sys = TheParticleSystemManager->findParticleSystem(s.trail);
+			if (sys != nullptr)
+				sys->destroy();
+		}
+		s.trail = INVALID_PARTICLE_SYSTEM_ID;
+	}
+	s.c.alive = false;
+	s.trailLeft = 0.0f;
+}
+
+DebrisSlot& W3DRemasterDebrisManager::takeSlot()
+{
+	DebrisSlot* oldest = &m_slots[0];
+	for (size_t i = 0; i < m_slots.size(); ++i)
+	{
+		if (!m_slots[i].c.alive && m_slots[i].robj == nullptr)
+			return m_slots[i];
+		if (m_slots[i].c.serial < oldest->c.serial)
+			oldest = &m_slots[i];
+	}
+	freeSlot(*oldest);
+	return *oldest;
+}
+
+static std::string upper(std::string s)
+{
+	for (size_t k = 0; k < s.size(); ++k) s[k] = (char)toupper((unsigned char)s[k]);
+	return s;
+}
+
+/// The W3D model name the drawable shows now (any damage / snow / night variant), or empty.
+static std::string currentModelName(Drawable* draw)
+{
+	for (DrawModule** dm = draw->getDrawModules(); dm && *dm; ++dm)
+	{
+		ObjectDrawInterface* odi = (*dm)->getObjectDrawInterface();
+		W3DModelDraw* md = odi ? dynamic_cast<W3DModelDraw*>(odi) : nullptr;
+		if (md == nullptr || md->getRenderObject() == nullptr || md->getRenderObject()->Get_Name() == nullptr)
+			continue;
+		return md->getRenderObject()->Get_Name();
+	}
+	return std::string();
+}
+
+void W3DRemasterDebrisManager::onBuildingDestroyed(Drawable* draw)
+{
+	if (draw == nullptr || W3DDisplay::m_3DScene == nullptr || W3DDisplay::m_assetManager == nullptr)
+		return;
+	const Object* obj = draw->getObject();
+	const ThingTemplate* tmpl = draw->getTemplate();
+	if (obj == nullptr || tmpl == nullptr)
+		return;
+	if (!draw->isKindOf(KINDOF_STRUCTURE) || draw->isKindOf(KINDOF_BRIDGE) || draw->isKindOf(KINDOF_BRIDGE_TOWER)
+		|| draw->isKindOf(KINDOF_WALK_ON_TOP_OF_WALL))
+		return;
+	if (draw->getFullyObscuredByShroud())
+		return;	// the player can't see it die
+
+	loadOnce();
+	if (m_art.empty())
+		return;
+
+	const GeometryInfo& geom = obj->getGeometryInfo();
+	float major = geom.getMajorRadius();
+	float minor = geom.getMinorRadius();
+	if (minor <= 0.0f) minor = major;
+	if (major * minor * 4.0f < 200.0f)
+		return;	// fences, sandbags, tiny props
+	float height = geom.getMaxHeightAbovePosition();
+	if (height < 10.0f) height = 10.0f;
+	if (height > 200.0f) height = 200.0f;
+
+	// which pieces: the table row for the model it shows (its own wall/roof pieces + faction pieces), else faction pieces
+	const std::string modelName = currentModelName(draw);
+	std::map<std::string, W3DRemasterDebrisModelRow>::const_iterator rowIt = m_rows.find(W3DRemasterDebrisLower(modelName));
+	const W3DRemasterDebrisModelRow* row = rowIt != m_rows.end() ? &rowIt->second : nullptr;
+	const std::vector<DebrisArt>* own = nullptr;
+	const std::vector<DebrisArt>* faction = nullptr;
+	std::map<std::string, std::vector<DebrisArt> >::const_iterator f;
+	if (row != nullptr && row->set != "-" && (f = m_art.find(upper(row->set))) != m_art.end() && !f->second.empty())
+		own = &f->second;
+	const std::string factionName = row != nullptr && row->factionSet != "-" ? row->factionSet
+		: std::string(W3DRemasterDebrisFactionSet(tmpl->getDefaultOwningSide().str()));
+	if ((f = m_art.find(upper(factionName))) != m_art.end() && !f->second.empty())
+		faction = &f->second;
+	if (own == nullptr && faction == nullptr)
+		return;
+	const std::string trailName = "TsingMaTrailSmoke";
+	int count = row != nullptr ? row->pieces : W3DRemasterDebrisCount(major, minor, 1.0f, m_tuning);
+	if (count > m_tuning.perBuildingMax)
+		count = m_tuning.perBuildingMax;
+	if (count <= 0)
+		return;
+
+	// own random numbers: seeded from the object id and the frame (same burst in a replay, no game random used)
+	W3DRemasterDebrisRng rng((uint32_t)obj->getID() * 7919u + (uint32_t)TheGameLogic->getFrame());
+	const Coord3D* p = draw->getPosition();
+	const float centre[3] = { p->x, p->y, p->z };
+	const float yaw = draw->getOrientation();
+	const float cs = cosf(yaw), sn = sinf(yaw);
+
+	const ParticleSystemTemplate* trailTmpl = nullptr;
+	if (TheParticleSystemManager != nullptr && !trailName.empty() && !W3DRemasterDebrisEqualNoCase(trailName, "none"))
+		trailTmpl = TheParticleSystemManager->findTemplate(AsciiString(trailName.c_str()));
+	int trails = count / 5;
+	if (trails > 4) trails = 4;
+
+	for (int i = 0; i < count; ++i)
+	{
+		// about 2 of 3 pieces from the building's own set, the rest faction pieces
+		const std::vector<DebrisArt>& set = (own != nullptr && (faction == nullptr || rng.unit() < 0.67f)) ? *own : *faction;
+		const DebrisArt& art = set[rng.next() % set.size()];
+		// pieces are made at game size; a few scale steps only (the asset manager keeps one copy per name + scale)
+		const float scale = 0.875f + 0.125f * (float)(rng.next() % 3);
+		RenderObjClass* robj = W3DDisplay::m_assetManager->Create_Render_Obj(art.name.c_str(), scale, 0);
+		if (robj == nullptr)
+			continue;
+		robj->Set_Collision_Type(0);	// never picked by the mouse, never blocks anything
+
+		DebrisSlot& s = takeSlot();
+		W3DRemasterDebrisLaunch(s.c, rng, centre, major, minor, height, 1.0f, art.radius * scale * 0.35f);
+		// the footprint offsets were made in the building's own axes: turn them with the building
+		const float lx = s.c.pos[0] - centre[0], ly = s.c.pos[1] - centre[1];
+		s.c.pos[0] = centre[0] + lx * cs - ly * sn;
+		s.c.pos[1] = centre[1] + lx * sn + ly * cs;
+		const float vx = s.c.vel[0], vy = s.c.vel[1];
+		s.c.vel[0] = vx * cs - vy * sn;
+		s.c.vel[1] = vx * sn + vy * cs;
+		s.c.lieLimit = rng.range(m_tuning.lieMin, m_tuning.lieMax);
+		s.c.serial = ++m_serial;
+		s.robj = robj;
+
+		robj->Set_Transform(chunkPose(s.c));
+		W3DDisplay::m_3DScene->Add_Render_Object(robj);
+
+		if (i < trails && trailTmpl != nullptr)
+		{
+			ParticleSystem* sys = TheParticleSystemManager->createParticleSystem(trailTmpl);
+			if (sys != nullptr)
+			{
+				Coord3D pos;
+				pos.set(s.c.pos[0], s.c.pos[1], s.c.pos[2]);
+				sys->setPosition(&pos);
+				s.trail = sys->getSystemID();
+				s.trailLeft = 2.5f;
+			}
+		}
+	}
+	++m_buildings;
+	if (!m_loggedFirst)
+	{
+		m_loggedFirst = true;
+		debrisLog("RemasterBuildingDebris: first building broke up: %s, %d chunks, %d trails", modelName.empty() ? tmpl->getName().str() : modelName.c_str(), count, trailTmpl ? trails : 0);
+	}
+}
+
+void W3DRemasterDebrisManager::update()
+{
+	const DWORD now = timeGetTime();
+	float dt = m_lastTime == 0 ? 0.0f : (float)(now - m_lastTime) / 1000.0f;
+	m_lastTime = now;
+	if (dt > 0.1f) dt = 0.1f;
+	if (dt < 0.0f) dt = 0.0f;
+	if (TheGameLogic != nullptr && TheGameLogic->isGamePaused())
+		dt = 0.0f;
+	if (TheTerrainLogic == nullptr)
+		return;
+
+	for (size_t i = 0; i < m_slots.size(); ++i)
+	{
+		DebrisSlot& s = m_slots[i];
+		if (!s.c.alive)
+		{
+			if (s.robj != nullptr || s.trail != INVALID_PARTICLE_SYSTEM_ID)
+				freeSlot(s);
+			continue;
+		}
+		const float ground = TheTerrainLogic->getGroundHeight(s.c.pos[0], s.c.pos[1]);
+		if (!W3DRemasterDebrisStep(s.c, dt, ground, m_tuning))
+		{
+			freeSlot(s);
+			continue;
+		}
+		if (s.robj != nullptr)
+		{
+			s.robj->Set_Transform(chunkPose(s.c));
+		}
+		if (s.trail != INVALID_PARTICLE_SYSTEM_ID)
+		{
+			s.trailLeft -= dt;
+			ParticleSystem* sys = TheParticleSystemManager ? TheParticleSystemManager->findParticleSystem(s.trail) : nullptr;
+			if (sys == nullptr)
+				s.trail = INVALID_PARTICLE_SYSTEM_ID;
+			else if (s.trailLeft <= 0.0f || s.c.resting)
+			{
+				sys->destroy();	// stop emitting; the puffs already out fade by themselves
+				s.trail = INVALID_PARTICLE_SYSTEM_ID;
+			}
+			else
+			{
+				Coord3D pos;
+				pos.set(s.c.pos[0], s.c.pos[1], s.c.pos[2]);
+				sys->setPosition(&pos);
+			}
+		}
+	}
+}
+
+void W3DRemasterDebrisManager::reset()
+{
+	for (size_t i = 0; i < m_slots.size(); ++i)
+		freeSlot(m_slots[i]);
+	m_lastTime = 0;
+}
+
+W3DRemasterDebrisManager* s_manager = nullptr;
+int s_checked = -1;	///< -1 = not decided yet, 0 = off, 1 = on
+
+} // namespace
+
+int W3DRemasterDebris_IsOn()
+{
+	if (TheGlobalData == nullptr)
+		return 0;
+	Bool on = TheGlobalData->m_remasterBuildingDebris != 0;
+	const AsciiString& sw = TheGlobalData->m_remasterBuildingDebrisSwitch;
+	if (sw.compareNoCase("on") == 0 || sw.compareNoCase("yes") == 0 || sw.compareNoCase("1") == 0)
+		on = TRUE;
+	else if (sw.compareNoCase("off") == 0 || sw.compareNoCase("no") == 0 || sw.compareNoCase("0") == 0)
+		on = FALSE;
+	return on ? 1 : 0;
+}
+
+void W3DRemasterDebris_Update()
+{
+	if (s_checked < 0)
+	{
+		s_checked = W3DRemasterDebris_IsOn();
+		if (s_checked)
+		{
+			s_manager = new W3DRemasterDebrisManager();
+			TheRemasterDebris = s_manager;
+			debrisLog("RemasterBuildingDebris: on%s", "");
+		}
+	}
+	if (s_manager != nullptr)
+		s_manager->update();
+}
+
+void W3DRemasterDebris_Reset()
+{
+	if (s_manager != nullptr)
+		s_manager->reset();
+}

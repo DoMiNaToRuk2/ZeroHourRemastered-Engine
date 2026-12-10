@@ -715,7 +715,14 @@ Int ArchiveFileSystem::loadRemasterModels()
 		roadWheels = TRUE;
 	else if (rw.compareNoCase("off") == 0 || rw.compareNoCase("no") == 0 || rw.compareNoCase("0") == 0)
 		roadWheels = FALSE;
-	if (!on && !roadWheels)
+	// building break-up (ZHR_D* pieces + remaster\debris\*.txt) uses the same new-names-only mount
+	Bool debris = TheGlobalData->m_remasterBuildingDebris != 0;
+	const AsciiString& db = TheGlobalData->m_remasterBuildingDebrisSwitch;
+	if (db.compareNoCase("on") == 0 || db.compareNoCase("yes") == 0 || db.compareNoCase("1") == 0)
+		debris = TRUE;
+	else if (db.compareNoCase("off") == 0 || db.compareNoCase("no") == 0 || db.compareNoCase("0") == 0)
+		debris = FALSE;
+	if (!on && !roadWheels && !debris)
 		return 0;
 
 	AsciiString dir = "RemasterModels\\";
@@ -744,7 +751,8 @@ Int ArchiveFileSystem::loadRemasterModels()
 			const Bool model = lower.startsWith("art\\w3d\\zhr_") && lower.endsWith(".w3d");
 			const Bool texture = lower.startsWith("art\\textures\\zhr_") && (lower.endsWith(".tga") || lower.endsWith(".dds"));
 			const Bool table = lower.startsWith("remaster\\addons\\") && lower.endsWith(".txt");	// add-on table rows (W3DRemasterAddOnTable.h); the game never reads this folder
-			if (!model && !texture && !table)
+			const Bool debrisTable = lower.startsWith("remaster\\debris\\") && lower.endsWith(".txt");	// building break-up table (W3DRemasterDebrisSim.h); the game never reads this folder
+			if (!model && !texture && !table && !debrisTable)
 			{
 				++skipped;
 				continue;

@@ -75,12 +75,16 @@
 #include "GameClient/InGameUI.h"
 #include "GameClient/Image.h"
 #include "GameClient/ParticleSys.h"
+#include "GameClient/RemasterDebris.h"	// 0 Hour Remastered: building break-up (client-only drawing hook)
 #include "GameClient/LanguageFilter.h"
 #include "GameClient/Shadow.h"
 #include "GameClient/GameText.h"
 
 #include "WW3D2/ww3d.h"
 #include "WWMath/quat.h"
+
+// 0 Hour Remastered (building break-up): set by the W3D device code when RemasterBuildingDebris is on, else nullptr.
+RemasterDebrisInterface* TheRemasterDebris = nullptr;
 
 #define VERY_TRANSPARENT_MATERIAL_PASS_OPACITY (0.001f)
 #define MATERIAL_PASS_OPACITY_FADE_SCALAR (0.8f)
@@ -1090,9 +1094,17 @@ void Drawable::reactToBodyDamageStateChange(BodyDamageType newState)
 	if (TheDamageMap[newState] != MODELCONDITION_INVALID)
 		newDamage.set(TheDamageMap[newState]);
 
+	// 0 Hour Remastered (building break-up): read before the flags change; drawing only (see below)
+	const Bool remasterWasRubble = getModelConditionFlags().test(MODELCONDITION_RUBBLE);
+
 	clearAndSetModelConditionFlags(
 		MAKE_MODELCONDITION_MASK3(MODELCONDITION_DAMAGED, MODELCONDITION_REALLY_DAMAGED, MODELCONDITION_RUBBLE),
 		newDamage);
+
+	// 0 Hour Remastered (building break-up, RemasterBuildingDebris): a building just turned to rubble, so the client
+	// throws its own debris chunks. Client drawing only: reads this drawable, changes nothing the logic sees.
+	if (TheRemasterDebris != nullptr && newState == BODY_RUBBLE && !remasterWasRubble && !TheGameLogic->isLoadingMap())
+		TheRemasterDebris->onBuildingDestroyed(this);
 
   // When loading map, ambient sound starting is handled by onLevelStart(), so that we can
   // correctly react to customizations

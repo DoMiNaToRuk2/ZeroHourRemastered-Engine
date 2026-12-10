@@ -93,6 +93,7 @@ static void drawFramerateBar();
 #include "WW3D2/dx8wrapper.h"
 #include "W3DDevice/GameClient/W3DRemasterRenderTools.h"
 #include "W3DDevice/GameClient/W3DRemasterCaptureList.h"
+#include "W3DDevice/GameClient/W3DRemasterDebris.h"	// building break-up (client-only debris chunks)
 #if RTS_REMASTER_D3D11
 #include "D3D8on11.h"
 #endif
@@ -1235,6 +1236,9 @@ void W3DDisplay::reset()
 
 	Display::reset();
 
+	// 0 Hour Remastered (building break-up): drop the client-only debris chunks before the scene is emptied
+	W3DRemasterDebris_Reset();
+
 	// Remove all render objects.
 
 	if (m_3DScene != nullptr)
@@ -2271,6 +2275,8 @@ AGAIN:
 			//trying to refresh the visible terrain geometry.
 //			if(TheGlobalData->m_loadScreenRender != TRUE)
 				updateViews();
+			// 0 Hour Remastered (building break-up): move the client-only debris chunks and their trails (nothing when off)
+			W3DRemasterDebris_Update();
      		TheParticleSystemManager->update();//LORENZEN AND WILCZYNSKI MOVED THIS FROM ITS NATIVE POSITION, ABOVE
                                            //FOR THE PURPOSE OF LETTING THE PARTICLE SYSTEM LOOK UP THE RENDER OBJECT"S
                                            //TRANSFORM MATRIX, WHILE IT IS STILL VALID (HAVING DONE ITS CLIENT TRANSFORMS
