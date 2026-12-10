@@ -25,7 +25,8 @@ Bool W3DRemasterTankDeaths_On();
 
 /// Called from W3DTankDraw::doDrawModule every drawn frame while the tank's object is effectively dead.
 /// turretBone = the tank's turret bone (0 = none).
-void W3DRemasterTankDeaths_Watch(const Drawable* drawable, RenderObjClass* robj, Int turretBone);
+/// light = a wheeled vehicle (W3DTruckDraw: Humvee, Technical, trucks, cars): smaller fire / smoke / blasts, no turret pop.
+void W3DRemasterTankDeaths_Watch(const Drawable* drawable, RenderObjClass* robj, Int turretBone, Bool light = FALSE);
 
 /// Called from ~W3DTankDraw while the render object still exists. Does nothing unless the drawable was watched.
 void W3DRemasterTankDeaths_DrawableGone(const Drawable* drawable, RenderObjClass* robj);

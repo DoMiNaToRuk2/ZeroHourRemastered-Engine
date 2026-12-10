@@ -52,6 +52,7 @@ struct Watched
 	UnsignedInt lastSeen;	// logic frame
 	UnsignedInt lastDrawn;	// logic frame of the last draw (0 = only found by the log scan, never drawn)
 	Coord3D pos;
+	bool light;	// wheeled vehicle: smaller effects, no turret pop
 };
 
 struct Piece
@@ -442,7 +443,7 @@ void throwPieces(Death& d, std::vector<Piece>& pieces, const Matrix3D& frameWorl
 
 /// Optional art from the tankdeath-art track: small hull fragments named ZHR_TDFRAG01..ZHR_TDFRAG08 (art\w3d\zhr_tdfrag*.w3d in
 /// GameData\RemasterModels). Missing models are simply skipped.
-void throwFragments(Death& d, RenderObjClass* tank)
+void throwFragments(Death& d, RenderObjClass* tank, int minCount, int maxCount)
 {
 	WW3DAssetManager* am = WW3DAssetManager::Get_Instance();
 	if (am == nullptr)
@@ -463,7 +464,7 @@ void throwFragments(Death& d, RenderObjClass* tank)
 	}
 	if (s_fragCount == 0)
 		return;
-	const int n = GameClientRandomValue(2, 4);
+	const int n = GameClientRandomValue(minCount, maxCount);
 	for (int k = 0; k < n; ++k)
 	{
 		char name[32];
@@ -505,7 +506,7 @@ Bool W3DRemasterTankDeaths_On()
 	return s_on != 0;
 }
 
-void W3DRemasterTankDeaths_Watch(const Drawable* drawable, RenderObjClass* robj, Int turretBone)
+void W3DRemasterTankDeaths_Watch(const Drawable* drawable, RenderObjClass* robj, Int turretBone, Bool light)
 {
 	if (drawable == nullptr || TheGlobalData->m_headless || !W3DRemasterTankDeaths_On())
 		return;
@@ -516,7 +517,10 @@ void W3DRemasterTankDeaths_Watch(const Drawable* drawable, RenderObjClass* robj,
 		{
 			w.lastSeen = now;
 			if (robj != nullptr)
+			{
 				w.lastDrawn = now;
+				w.light = light != FALSE;	// the draw module knows (the log scan does not)
+			}
 			w.pos = *drawable->getPosition();
 			if (turretBone > 0)
 				w.turretBone = turretBone;
@@ -527,6 +531,7 @@ void W3DRemasterTankDeaths_Watch(const Drawable* drawable, RenderObjClass* robj,
 		s_watched.erase(s_watched.begin());
 	Watched w;
 	w.id = drawable->getID();
+	w.light = light != FALSE;
 	w.turretBone = turretBone;
 	w.lastSeen = now;
 	w.lastDrawn = robj != nullptr ? now : 0;
@@ -569,11 +574,12 @@ void W3DRemasterTankDeaths_DrawableGone(const Drawable* drawable, RenderObjClass
 	// (a) turret pop-off - only when EA's death did not throw one already
 	int pieces = 0;
 	bool charred = false;
-	const bool eaDebris = eaKeepsTurret(w.pos, w.id);
+	const bool eaDebris = !w.light && eaKeepsTurret(w.pos, w.id);
 	const bool drawnRecently = robj != nullptr && w.lastDrawn != 0 && nowFrame - w.lastDrawn <= WATCH_TIMEOUT_FRAMES;
+	const bool canPop = !w.light && !eaDebris && drawnRecently;	// wheeled vehicles never pop a turret
 	Matrix3D charredFrame(true);
 	int mass = 1;
-	RenderObjClass* charredArt = (!eaDebris && drawnRecently) ? charredTurret(robj, charredFrame, mass) : nullptr;
+	RenderObjClass* charredArt = canPop ? charredTurret(robj, charredFrame, mass) : nullptr;
 	if (charredArt != nullptr)
 	{
 		// the tankdeath-art track's charred turret, in its root bone's space: one piece at that bone's live transform
@@ -584,7 +590,7 @@ void W3DRemasterTankDeaths_DrawableGone(const Drawable* drawable, RenderObjClass
 		charred = true;
 		throwPieces(d, one, charredFrame, TURRET_LIFE, mass >= 2 ? 80.0f : (mass == 0 ? 105.0f : 95.0f), true);
 	}
-	else if (!eaDebris && drawnRecently && w.turretBone > 0)
+	else if (canPop && w.turretBone > 0)
 	{
 		const HTreeClass* tree = robj->Get_HTree();
 		const Matrix3D turretWorld = robj->Get_Bone_Transform(w.turretBone);
@@ -643,14 +649,14 @@ void W3DRemasterTankDeaths_DrawableGone(const Drawable* drawable, RenderObjClass
 	firePos.z = groundHeight(firePos.x, firePos.y) + 4.0f;
 	d.firePos = firePos;
 	d.fire = startSystem(s_fireNames, firePos);
-	d.fireEnd = GameClientRandomValueReal(7.0f, 10.0f);
+	d.fireEnd = w.light ? GameClientRandomValueReal(4.0f, 6.0f) : GameClientRandomValueReal(7.0f, 10.0f);
 	d.smoke = startSystem(s_smokeNames, firePos);
-	d.smokeEnd = GameClientRandomValueReal(18.0f, 25.0f);
+	d.smokeEnd = w.light ? GameClientRandomValueReal(9.0f, 14.0f) : GameClientRandomValueReal(18.0f, 25.0f);
 	if (TheGameClient)
-		TheGameClient->addScorch(&d.pos, GameClientRandomValueReal(18.0f, 24.0f), (Scorches)GameClientRandomValue(SCORCH_1, SCORCH_4));
+		TheGameClient->addScorch(&d.pos, w.light ? GameClientRandomValueReal(12.0f, 16.0f) : GameClientRandomValueReal(18.0f, 24.0f), (Scorches)GameClientRandomValue(SCORCH_1, SCORCH_4));
 
 	// (c) secondary blasts
-	const int blasts = GameClientRandomValue(2, 3);
+	const int blasts = w.light ? GameClientRandomValue(1, 2) : GameClientRandomValue(2, 3);
 	for (int i = 0; i < blasts; ++i)
 	{
 		Pending p;
@@ -662,15 +668,15 @@ void W3DRemasterTankDeaths_DrawableGone(const Drawable* drawable, RenderObjClass
 		d.blasts.push_back(p);
 	}
 
-	throwFragments(d, robj);
+	throwFragments(d, robj, w.light ? 1 : 2, w.light ? 2 : 4);
 
 	if (s_logged < 20 || s_logAll)
 	{
 		++s_logged;
-		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterTankDeaths: f=%u id %u death at (%.0f,%.0f) turret %s (%d pieces), %d blasts, fire %s, smoke %s, %s",
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterTankDeaths: f=%u id %u death at (%.0f,%.0f) turret %s (%d pieces), %d blasts, fire %s, smoke %s, %s, %s",
 			nowFrame, (unsigned)w.id, d.pos.x, d.pos.y, eaDebris ? "kept or thrown by EA (ours skipped)" : (pieces ? (charred ? "popped (charred art)" : "popped") : "none"), pieces, blasts,
 			d.fire != INVALID_PARTICLE_SYSTEM_ID ? "yes" : "no", d.smoke != INVALID_PARTICLE_SYSTEM_ID ? "yes" : "no",
-			drawnRecently ? "drawn" : "not drawn");
+			drawnRecently ? "drawn" : "not drawn", w.light ? "wheeled (light)" : "tracked");
 	}
 }
 
