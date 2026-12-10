@@ -1103,7 +1103,8 @@ void Drawable::reactToBodyDamageStateChange(BodyDamageType newState)
 
 	// 0 Hour Remastered (building break-up, RemasterBuildingDebris): a building just turned to rubble, so the client
 	// throws its own debris chunks. Client drawing only: reads this drawable, changes nothing the logic sees.
-	if (TheRemasterDebris != nullptr && newState == BODY_RUBBLE && !remasterWasRubble && !TheGameLogic->isLoadingMap())
+	if (TheRemasterDebris != nullptr && newState == BODY_RUBBLE && !remasterWasRubble && !TheGameLogic->isLoadingMap()
+		&& !(TheGameState != nullptr && TheGameState->isInLoadGame()))
 		TheRemasterDebris->onBuildingDestroyed(this);
 
   // When loading map, ambient sound starting is handled by onLevelStart(), so that we can
