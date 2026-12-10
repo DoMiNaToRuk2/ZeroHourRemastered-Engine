@@ -57,6 +57,7 @@ struct DebrisSlot
 	float burn = 0.0f;	///< > 0: it catches fire where it first lands, burning this many seconds (FireTankSmall)
 	ParticleSystemID fire = INVALID_PARTICLE_SYSTEM_ID;
 	float fireLeft = 0.0f;
+	bool smoulder = false;	///< the flames are out: "fire" is now a thin smoke wisp rising off it for a few seconds
 	int nset = -1;			///< its burst's neighbour set (walls to bounce off, vehicles that flatten it), -1 = none
 	uint32_t nserial = 0;	///< that set's serial when the piece was thrown (a reused set is ignored)
 	float crushCheck = 0.0f;	///< seconds to the next "is a vehicle on top of it?" look while it lies still
@@ -101,7 +102,7 @@ public:
 private:
 	void loadOnce();
 	void freeSlot(DebrisSlot& s);
-	int burst(Drawable* draw, int mode);	///< mode 0 break-up, 1 a few pieces fall off a badly damaged building (it stays up), 2 one or two bits (first damage); returns pieces placed or a negative skip reason
+	int burst(Drawable* draw, int mode);	///< mode 0 break-up, 1 a few pieces fall off a badly damaged building (it stays up), 2 one or two bits (first damage), 3 late fall (a few more pieces out of the collapse a moment after mode 0); returns pieces placed or a negative skip reason
 	void event(Drawable* draw, int mode);	///< burst + the -remasterBuildingDebris log line
 	void startFire(DebrisSlot& s, float groundZ);
 	DebrisSlot& takeSlot();
@@ -120,6 +121,10 @@ private:
 	bool m_loggedNeighbours = false;
 	struct PendingPuff { float x, y, delay; Color tint; };
 	std::vector<PendingPuff> m_puffs;	///< the dust ring rolling out round the base of a building that breaks up
+	struct PendingFall { DrawableID id; float delay; std::string model; };
+	std::vector<PendingFall> m_falls;	///< late-fall waves due after a break-up (the building's model name before it turned to rubble)
+	const std::string* m_modelOverride = nullptr;	///< set while a late fall runs: use this model's row, not the rubble model's
+	bool m_loggedLate = false;
 	const ParticleSystemTemplate* dustTemplate();
 	void puff(float x, float y, float z, Color tint);
 	std::vector<DebrisSlot> m_slots;
@@ -136,6 +141,9 @@ private:
 	bool m_dustLooked = false;
 	const ParticleSystemTemplate* m_fireTmpl = nullptr;
 	bool m_fireLooked = false;
+	const ParticleSystemTemplate* m_smokeTmpl = nullptr;
+	bool m_smokeLooked = false;
+	bool m_loggedSmoulder = false;
 	bool m_loggedSpall = false;
 	bool m_loggedLight = false;
 	bool m_loggedBridge = false;
@@ -258,6 +266,7 @@ void W3DRemasterDebrisManager::freeSlot(DebrisSlot& s)
 		s.fire = INVALID_PARTICLE_SYSTEM_ID;
 	}
 	s.fireLeft = 0.0f;
+	s.smoulder = false;
 	s.burn = 0.0f;
 	s.c.alive = false;
 	s.trailLeft = 0.0f;
@@ -459,7 +468,7 @@ int W3DRemasterDebrisManager::burst(Drawable* draw, int mode)
 		return -2;
 	if (draw->getFullyObscuredByShroud())
 		return -3;	// the player can't see it die
-	if (spall && (obj->testStatus(OBJECT_STATUS_UNDER_CONSTRUCTION) || obj->testStatus(OBJECT_STATUS_SOLD)
+	if (spall && mode != 3 && (obj->testStatus(OBJECT_STATUS_UNDER_CONSTRUCTION) || obj->testStatus(OBJECT_STATUS_SOLD)
 		|| obj->testStatus(OBJECT_STATUS_RECONSTRUCTING) || obj->isEffectivelyDead()))
 		return -4;	// a foundation still going up (or being sold) is not "badly damaged"
 
@@ -469,14 +478,16 @@ int W3DRemasterDebrisManager::burst(Drawable* draw, int mode)
 
 	const GeometryInfo& geom = obj->getGeometryInfo();
 	float major = geom.getMajorRadius();
-	float minor = geom.getMinorRadius();
+	// a round footprint (cylinder / sphere) has no minor radius of its own: the INI's (often 1) would squeeze the throw
+	// into a thin strip (GLA tunnel network, in-game demo 2026-12-10)
+	float minor = geom.getGeomType() == GEOMETRY_BOX ? geom.getMinorRadius() : major;
 	if (minor <= 0.0f) minor = major;
 	float height = geom.getMaxHeightAbovePosition();
 	if (height < 10.0f) height = 10.0f;
 	if (height > 200.0f) height = 200.0f;
 
 	// which pieces: the table row for the model it shows (its own wall/roof pieces + faction pieces), else faction pieces
-	const std::string modelName = currentModelName(draw);
+	const std::string modelName = m_modelOverride != nullptr ? *m_modelOverride : currentModelName(draw);
 	std::map<std::string, W3DRemasterDebrisModelRow>::const_iterator rowIt = m_rows.find(W3DRemasterDebrisLower(modelName));
 	const W3DRemasterDebrisModelRow* row = rowIt != m_rows.end() ? &rowIt->second : nullptr;
 	if (row == nullptr && major * minor * 4.0f < 200.0f)
@@ -522,13 +533,16 @@ int W3DRemasterDebrisManager::burst(Drawable* draw, int mode)
 		count = (int)(count * built + 0.5f);
 		if (count < 3) count = 3;
 	}
+	const int fullCount = count;
 	if (mode == 1)
 		count = W3DRemasterDebrisSpallCount(count);
+	else if (mode == 3)
+		count = W3DRemasterDebrisLateFallCount(count);
 	else if (mode == 2)
 		count = W3DRemasterDebrisLightCount(count);
 
 	// own random numbers: seeded from the object id and the frame (same burst in a replay, no game random used)
-	W3DRemasterDebrisRng rng((uint32_t)obj->getID() * 7919u + (uint32_t)TheGameLogic->getFrame() + (mode == 1 ? 0x9E3779B9u : (mode == 2 ? 0x7F4A7C15u : 0u)));
+	W3DRemasterDebrisRng rng((uint32_t)obj->getID() * 7919u + (uint32_t)TheGameLogic->getFrame() + (mode == 1 ? 0x9E3779B9u : (mode == 2 ? 0x7F4A7C15u : (mode == 3 ? 0x51ED270Bu : 0u))));
 	const Coord3D* p = draw->getPosition();
 	const float centre[3] = { p->x, p->y, p->z };
 	const float yaw = draw->getOrientation();
@@ -637,6 +651,8 @@ int W3DRemasterDebrisManager::burst(Drawable* draw, int mode)
 		const float vx = s.c.vel[0], vy = s.c.vel[1];
 		s.c.vel[0] = vx * cs - vy * sn;
 		s.c.vel[1] = vx * sn + vy * cs;
+		if (spall && mode != 3 && placed == 1)
+			puff(s.c.pos[0], s.c.pos[1], s.c.pos[2], dustTint);	// a puff of the building's dust where the first bit breaks off the wall
 		s.c.lieLimit = rng.range(m_tuning.lieMin, m_tuning.lieMax);
 		s.c.restTilt = heavy ? rng.range(-0.05f, 0.05f) : rng.range(-0.14f, 0.14f);	// up to ~3 / 8 degrees off flat
 		s.c.restTiltDir = rng.range(0.0f, 6.2831853f);
@@ -687,8 +703,29 @@ int W3DRemasterDebrisManager::burst(Drawable* draw, int mode)
 			m_puffs.push_back(pp);
 		}
 	}
+	if (mode == 0 && placed > 0 && !unfinished)
+	{
+		// the collapse goes on: 1-2 waves of a few more pieces drop out of it 0.4-1.6 s later (see update)
+		const int waves = W3DRemasterDebrisLateFallWaves(fullCount);
+		for (int k = 0; k < waves && m_falls.size() < 16; ++k)
+		{
+			PendingFall pf;
+			pf.id = draw->getID();
+			pf.delay = k == 0 ? rng.range(0.4f, 0.8f) : rng.range(1.0f, 1.6f);
+			pf.model = modelName;
+			m_falls.push_back(pf);
+		}
+	}
 	++m_buildings;
-	if (mode == 2)
+	if (mode == 3)
+	{
+		if (!m_loggedLate)
+		{
+			m_loggedLate = true;
+			debrisLog("RemasterBuildingDebris: first late fall out of a collapse: %s, %d chunks", modelName.empty() ? tmpl->getName().str() : modelName.c_str(), placed);
+		}
+	}
+	else if (mode == 2)
 	{
 		if (!m_loggedLight)
 		{
@@ -890,6 +927,27 @@ void W3DRemasterDebrisManager::update()
 		m_puffs.pop_back();
 	}
 
+	// late-fall waves whose moment has come (the building's drawable - now its rubble - must still be there)
+	for (size_t k = 0; k < m_falls.size(); )
+	{
+		m_falls[k].delay -= dt;
+		if (m_falls[k].delay > 0.0f)
+		{
+			++k;
+			continue;
+		}
+		const PendingFall pf = m_falls[k];
+		m_falls[k] = m_falls.back();
+		m_falls.pop_back();
+		Drawable* d = TheGameClient != nullptr ? TheGameClient->findDrawableByID(pf.id) : nullptr;
+		if (d != nullptr)
+		{
+			m_modelOverride = &pf.model;
+			burst(d, 3);
+			m_modelOverride = nullptr;
+		}
+	}
+
 	for (size_t i = 0; i < m_slots.size(); ++i)
 	{
 		DebrisSlot& s = m_slots[i];
@@ -1011,6 +1069,30 @@ void W3DRemasterDebrisManager::update()
 			{
 				sys->destroy();	// stop emitting; the flames already out die down by themselves
 				s.fire = INVALID_PARTICLE_SYSTEM_ID;
+				if (!s.smoulder && s.c.sink <= 0.0f)
+				{
+					// the flames are out: a thin smoke wisp rises off the charred piece for 3-4 s more
+					s.smoulder = true;
+					if (m_smokeTmpl == nullptr && !m_smokeLooked)
+					{
+						m_smokeLooked = true;
+						m_smokeTmpl = TheParticleSystemManager->findTemplate("TsingMaTrailSmoke");
+					}
+					ParticleSystem* smoke = m_smokeTmpl != nullptr ? TheParticleSystemManager->createParticleSystem(m_smokeTmpl) : nullptr;
+					if (smoke != nullptr)
+					{
+						Coord3D pos;
+						pos.set(s.c.pos[0], s.c.pos[1], ground + s.c.restHeight);
+						smoke->setPosition(&pos);
+						s.fire = smoke->getSystemID();
+						s.fireLeft = 3.0f + 0.25f * (float)(s.c.serial % 5);
+						if (!m_loggedSmoulder)
+						{
+							m_loggedSmoulder = true;
+							debrisLog("RemasterBuildingDebris: %sfirst burning piece went out and smoulders", "");
+						}
+					}
+				}
 			}
 			else
 			{
@@ -1087,7 +1169,10 @@ void W3DRemasterDebrisManager::demo()
 		|| TheGameLogic == nullptr || TheGameClient == nullptr || TheTerrainLogic == nullptr)
 		return;
 	int frame = 0, start = 1, bridge = 0;
-	if (sscanf(TheGlobalData->m_remasterBuildingDebrisDemo.str(), "%d,%d,%d", &frame, &start, &bridge) < 1 || frame <= 0)
+	char prefix[32] = "";
+	// <frame>[,<start>[,<bridge 0/1>[,<template name prefix, e.g. GLA>]]]: with a prefix only buildings whose template name
+	// starts with it are picked (nearest to the start), so a picture of one faction's break-up needs no natural death
+	if (sscanf(TheGlobalData->m_remasterBuildingDebrisDemo.str(), "%d,%d,%d,%31[^,]", &frame, &start, &bridge, prefix) < 1 || frame <= 0)
 		return;
 	if ((int)TheGameLogic->getFrame() < frame)
 		return;
@@ -1108,6 +1193,9 @@ void W3DRemasterDebrisManager::demo()
 	{
 		if (d->getObject() == nullptr || !d->isKindOf(KINDOF_STRUCTURE) || d->isKindOf(KINDOF_WALK_ON_TOP_OF_WALL))
 			continue;
+		if (prefix[0] != 0 && (d->getTemplate() == nullptr || _strnicmp(d->getTemplate()->getName().str(), prefix, strlen(prefix)) != 0
+			|| d->isKindOf(KINDOF_BRIDGE) || d->isKindOf(KINDOF_BRIDGE_TOWER)))
+			continue;
 		const float dx = d->getPosition()->x - at->x, dy = d->getPosition()->y - at->y;
 		const float dd = dx * dx + dy * dy;
 		for (int k = 0; k < 6; ++k)
@@ -1124,10 +1212,20 @@ void W3DRemasterDebrisManager::demo()
 	for (int k = 0; k < 6; ++k)
 		if (best[k] != nullptr)
 		{
-			burst(best[k], k >= 3 ? 1 : 0);
+			const int got = burst(best[k], k >= 3 ? 1 : 0);
 			++(k >= 3 ? ns : n);
+			char line[320];
+			const std::string model = currentModelName(best[k]);
+			const GeometryInfo& gi = best[k]->getObject()->getGeometryInfo();
+			snprintf(line, sizeof(line), "RemasterBuildingDebris: demo: %s %s at %.0f,%.0f,%.0f: %d chunks (model %s, radius %.0f x %.0f, row %s)", k >= 3 ? "shed" : "building",
+				best[k]->getTemplate() ? best[k]->getTemplate()->getName().str() : "?",
+				best[k]->getPosition()->x, best[k]->getPosition()->y, best[k]->getPosition()->z, got, model.empty() ? "-" : model.c_str(),
+				gi.getMajorRadius(), gi.getMinorRadius(), m_rows.count(W3DRemasterDebrisLower(model)) ? "yes" : "no");
+			debrisLog("%s", line);
 		}
 	debrisLog("RemasterBuildingDebris: demo at frame %s%d: %d buildings near start %d", "", (int)TheGameLogic->getFrame(), n, start);
+	if (prefix[0] != 0)
+		debrisLog("RemasterBuildingDebris: demo: only templates starting with %s", prefix);
 	debrisLog("RemasterBuildingDebris: demo: %s%d more shed pieces as if badly damaged", "", ns);
 	if (bridge == 1)
 	{
@@ -1152,9 +1250,18 @@ void W3DRemasterDebrisManager::demo()
 		else
 		{
 			const int nb = burst(bd, 0);
+			// the deck midpoint (the bridge object sits at one end on some maps): the camera spot for pictures
+			Coord3D mid = *bd->getPosition();
+			for (Bridge* b = TheTerrainLogic->getFirstBridge(); b != nullptr; b = b->getNext())
+				if (b->peekBridgeInfo()->bridgeObjectID == bd->getObject()->getID())
+				{
+					const BridgeInfo* bi = b->peekBridgeInfo();
+					mid.set((bi->from.x + bi->to.x) * 0.5f, (bi->from.y + bi->to.y) * 0.5f, (bi->from.z + bi->to.z) * 0.5f);
+					break;
+				}
 			char line[200];
-			snprintf(line, sizeof(line), "RemasterBuildingDebris: demo: bridge %s at %.0f,%.0f,%.0f: %d chunks", bd->getTemplate() ? bd->getTemplate()->getName().str() : "?",
-				bd->getPosition()->x, bd->getPosition()->y, bd->getPosition()->z, nb);
+			snprintf(line, sizeof(line), "RemasterBuildingDebris: demo: bridge %s at %.0f,%.0f,%.0f: %d chunks (deck middle %.0f,%.0f)", bd->getTemplate() ? bd->getTemplate()->getName().str() : "?",
+				bd->getPosition()->x, bd->getPosition()->y, bd->getPosition()->z, nb, mid.x, mid.y);
 			debrisLog("%s", line);
 		}
 	}
@@ -1165,6 +1272,7 @@ void W3DRemasterDebrisManager::reset()
 	for (size_t i = 0; i < m_slots.size(); ++i)
 		freeSlot(m_slots[i]);
 	m_puffs.clear();
+	m_falls.clear();
 	for (int k = 0; k < 32; ++k)
 	{
 		m_neighbours[k].used = false;

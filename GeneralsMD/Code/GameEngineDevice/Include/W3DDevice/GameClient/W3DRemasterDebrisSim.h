@@ -627,6 +627,20 @@ inline int W3DRemasterDebrisSpallCount(int breakUpCount)
 	return n < 3 ? 3 : (n > 6 ? 6 : n);
 }
 
+/// Late fall: a moment after a building breaks up a few more pieces drop out of the collapse (one wave for most
+/// buildings, two for big ones, see W3DRemasterDebrisLateFallWaves): about an eighth of the break-up count each, 2..4.
+inline int W3DRemasterDebrisLateFallCount(int breakUpCount)
+{
+	int n = breakUpCount / 8;
+	return n < 2 ? 2 : (n > 4 ? 4 : n);
+}
+
+/// How many late-fall waves follow a break-up of breakUpCount pieces: none below 8, one, two from 20.
+inline int W3DRemasterDebrisLateFallWaves(int breakUpCount)
+{
+	return breakUpCount < 8 ? 0 : (breakUpCount >= 20 ? 2 : 1);
+}
+
 /// First hits (pristine -> damaged): one bit falls off, two from bigger buildings (break-up count >= 14).
 inline int W3DRemasterDebrisLightCount(int breakUpCount)
 {
