@@ -2523,7 +2523,27 @@ int HLodClass::Get_Sub_Object_Bone_Index(RenderObjClass * subobj) const
 //Custom version of above function for cases where we know the lod/model index. -MW
 int HLodClass::Get_Sub_Object_Bone_Index(int LodIndex, int ModelIndex)	const
 {
-	return Lod[LodIndex][ModelIndex].BoneIndex;
+	if (ModelIndex >= 0 && ModelIndex < Lod[LodIndex].Count()) {
+		return Lod[LodIndex][ModelIndex].BoneIndex;
+	}
+	// 0 Hour Remastered: callers (W3DModelDraw doHideShowBoneSubObjs) loop up to Get_Num_Sub_Objects(), which also counts the
+	// other LODs and the AdditionalModels (our client-only add-ons: road wheels, upgrade parts). EA's version read past the end
+	// of Lod[LodIndex] there (garbage bone index -> crash in HTreeClass::Get_Parent_Index, seen at a Quad Cannon death).
+	// Same order as Get_Sub_Object(index); out of range -> 0 (root). Drawing only.
+	int index = ModelIndex;
+	if (index < 0) {
+		return 0;
+	}
+	for (int lod = 0; lod < LodCount; lod++) {
+		if (index < Lod[lod].Count()) {
+			return Lod[lod][index].BoneIndex;
+		}
+		index -= Lod[lod].Count();
+	}
+	if (index < AdditionalModels.Count()) {
+		return AdditionalModels[index].BoneIndex;
+	}
+	return 0;
 }
 
 /***********************************************************************************************
