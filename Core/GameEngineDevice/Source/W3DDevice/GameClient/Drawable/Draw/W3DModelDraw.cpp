@@ -4917,6 +4917,8 @@ void W3DModelDraw::remasterRagdollUpdate()
 			if (dt < 0.005f) dt = 0.005f;
 			// push from the killing blow (read only): away from the shooter / along the shock wave
 			Real pushH = 0.0f, pushUp = 0.0f, dirX = 0.0f, dirY = 0.0f;
+			// height weighting of the sideways push: w -> wA * w + wB (the top of the body moves most)
+			Real wA = 1.2f, wB = -0.2f;
 			const Object *obj = getDrawable()->getObject();
 			const BodyModuleInterface *body = obj ? obj->getBodyModule() : nullptr;
 			const DamageInfo *di = body ? body->getLastDamageInfo() : nullptr;
@@ -4959,7 +4961,11 @@ void W3DModelDraw::remasterRagdollUpdate()
 				}
 				else
 				{
-					pushH = 10.0f * var;
+					// shot: the top of the body is knocked back and the feet slide forward a little, with a small lift,
+					// so the body falls backwards stretched out instead of folding into a heap (offline board variant B)
+					pushH = 22.0f * var;
+					pushUp = 4.0f;
+					wA = 1.6f; wB = -0.5f;
 				}
 			}
 			// bottom / top of the body for the "higher bones get pushed more" weight
@@ -4985,8 +4991,8 @@ void W3DModelDraw::remasterRagdollUpdate()
 				if (l > cap) { v.x *= cap / l; v.y *= cap / l; v.z *= cap / l; }
 				// higher bones are pushed sideways more, lower ones up more: the body tips over / flips as it flies
 				const float w = (cur[i].z - zMin) / hgt;
-				v.x += dirX * pushH * (1.2f * w - 0.2f);
-				v.y += dirY * pushH * (1.2f * w - 0.2f);
+				v.x += dirX * pushH * (wA * w + wB);
+				v.y += dirY * pushH * (wA * w + wB);
 				v.z += pushUp * (1.15f - 0.5f * w);
 				vel[i] = v;
 			}
