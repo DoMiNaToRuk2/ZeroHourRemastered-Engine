@@ -4839,6 +4839,18 @@ void W3DModelDraw::remasterRagdollUpdate()
 			rd->phase = W3DRemasterRagdoll::OFF;
 			return;
 		}
+		// a corpse first seen when its death animation is already well under way (it died off screen) stays as it is:
+		// pushing a body that already lies on the ground would make it jump
+		{
+			float frame = 0.0f, mult = 1.0f;
+			int numFrames = 0, mode = 0;
+			if (static_cast<HLodClass*>(m_renderObject)->Peek_Animation_And_Info(frame, numFrames, mode, mult) != nullptr
+				&& mode == RenderObjClass::ANIM_MODE_ONCE && numFrames > 4 && frame > 0.45f * (float)numFrames)
+			{
+				rd->phase = W3DRemasterRagdoll::OFF;
+				return;
+			}
+		}
 		rd->delayMs = (death == DEATH_EXPLODED) ? 150.0f : 500.0f + 300.0f * remasterRagdollHash(getDrawable()->getID(), 1);
 		rd->boneCount = m_renderObject->Get_HTree()->Num_Pivots();
 		if (rd->boneCount < 3 || rd->boneCount > W3DRemasterRagdollSim::MAX_BONES)
