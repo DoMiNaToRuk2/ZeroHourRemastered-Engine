@@ -253,7 +253,7 @@ static void updateWindowTitle()
 	{
 		extern HWND ApplicationHWnd;
 		if (ApplicationHWnd)
-			::SetWindowTextW(ApplicationHWnd, L"0 Hour Remastered");
+			::SetWindowTextW(ApplicationHWnd, L"Zero Hour Remastered");
 		return;
 	}
 #endif
