@@ -1453,6 +1453,12 @@ Int OptionPreferences::getRemasterTankDeaths()
 	return 0;
 }
 
+// 0 Hour Remastered (sharp interface): RemasterSharpHUD = Off (default, also when missing) / On. Drawing only.
+Int OptionPreferences::getRemasterSharpHUD()
+{
+	return remasterOnOffKey(*this, "RemasterSharpHUD");
+}
+
 Int OptionPreferences::getRemasterHDTextures()
 {
 	return remasterOnOffKey(*this, "RemasterHDTextures");

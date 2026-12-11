@@ -149,6 +149,7 @@ public:
 	Int getRemasterSkipIntro(); ///< 0 Hour Remastered: RemasterSkipIntro = Off (default, also when missing) / On: no start-up logos. Client only
 	Int getRemasterMasterVolume(); ///< 0 Hour Remastered: RemasterMasterVolume = 0..100 (default 100, also when missing): overall loudness. Sound output only
 	Int getRemasterHDTextures(); ///< 0 Hour Remastered: RemasterHDTextures = Off (default) / On: mount the HD texture archives (Phase 6)
+	Int getRemasterSharpHUD(); ///< 0 Hour Remastered: RemasterSharpHUD = Off (default, also when missing) / On: sharp interface (high-res interface art, crisp on-unit markers and cursors)
 	Int getRemasterBuildingDebris(); ///< 0 Hour Remastered: RemasterBuildingDebris = Off (default) / On: client-only debris chunks from destroyed buildings
 	Int getRemasterRagdolls(); ///< 0 Hour Remastered: RemasterRagdolls = Off (default) / On: draw-only limp bodies for dying infantry
 	Int getRemasterRain(); ///< 0 Hour Remastered: RemasterRain = 0 off (default) / 1 some maps / 2 always (Off / Some / Always accepted): rain, drawing only

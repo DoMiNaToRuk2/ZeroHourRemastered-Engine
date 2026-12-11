@@ -977,7 +977,7 @@ void W3DDisplay::init()
 	TheW3DFileSystem = NEW W3DFileSystem;
 
 	// 0 Hour Remastered (Phase 6): UI pages get mips when the HD texture archives are mounted
-	Render2DClass::Set_HD_UI_Pages(TheGlobalData->m_remasterHDTexturesFiles > 0);
+	Render2DClass::Set_HD_UI_Pages(TheGlobalData->m_remasterHDTexturesFiles > 0 || TheGlobalData->m_remasterSharpHUDArtFiles > 0);	// sharp interface: also with the high-res interface pages
 
 	// init the Westwood math library
 	WWMath::Init();
