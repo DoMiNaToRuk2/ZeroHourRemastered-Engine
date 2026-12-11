@@ -246,7 +246,7 @@ HRESULT NativeDevice8::CreateSwapChain()
 	else if (m_pp.Windowed && model == 3)
 		m_swapEffect = DXGI_SWAP_EFFECT_SEQUENTIAL;
 	const bool flipModel = (m_swapEffect == DXGI_SWAP_EFFECT_FLIP_DISCARD);
-	m_swapBufferCount = SwapBufferCount(flipModel, m_pp.Windowed != FALSE);
+	m_swapBufferCount = SwapBufferCount(flipModel, m_pp.Windowed != FALSE || GetConfig().borderless);
 	sd.BufferCount = m_swapBufferCount;
 	sd.Scaling = DXGI_SCALING_STRETCH;
 	sd.SwapEffect = m_swapEffect;
@@ -1041,7 +1041,7 @@ HRESULT NativeDevice8::Reset(D3DPRESENT_PARAMETERS* pPresentationParameters)
 	else
 	{
 		// G46: a window and fullscreen have different buffer counts (SwapBufferCount)
-		const UINT buffers = SwapBufferCount(m_swapEffect == DXGI_SWAP_EFFECT_FLIP_DISCARD, m_pp.Windowed != FALSE);
+		const UINT buffers = SwapBufferCount(m_swapEffect == DXGI_SWAP_EFFECT_FLIP_DISCARD, m_pp.Windowed != FALSE || GetConfig().borderless);
 		hr = m_swapChain->ResizeBuffers(buffers, m_pp.BackBufferWidth, m_pp.BackBufferHeight, DXGI_FORMAT_UNKNOWN, m_swapChainFlags);
 		if (FAILED(hr))
 		{
@@ -1171,7 +1171,8 @@ bool NativeDevice8::CurrentMonitorRect(RECT& rc) const
 void NativeDevice8::ApplyFullscreenMode()
 {
 	const AdapterOutput* a = m_parent->Adapter(m_adapter);
-	if (m_pp.Windowed || !a)
+	// Comfort options: borderless fullscreen (D3D8on11_SetBorderless) keeps the desktop's display mode, like a window
+	if (m_pp.Windowed || !a || GetConfig().borderless)
 	{
 		RestoreDisplayMode();
 		return;
@@ -1275,7 +1276,19 @@ void NativeDevice8::PlaceFullscreenWindow()
 	RECT mon;
 	if (m_pp.Windowed || !m_deviceWindow || !CurrentMonitorRect(mon))
 		return;
-	SetWindowPos(m_deviceWindow, HWND_TOPMOST, mon.left, mon.top, (int)m_pp.BackBufferWidth, (int)m_pp.BackBufferHeight, SWP_SHOWWINDOW);
+	if (GetConfig().borderless)
+	{
+		// Comfort options: borderless fullscreen. The window covers the whole monitor in the desktop's mode and is not topmost
+		// (another program can be put in front of it); the swap chain stretches the back buffer to it (DXGI_SCALING_STRETCH).
+		const LONG bw = mon.right - mon.left, bh = mon.bottom - mon.top;
+		SetWindowPos(m_deviceWindow, HWND_NOTOPMOST, mon.left, mon.top, (int)bw, (int)bh, SWP_SHOWWINDOW | SWP_FRAMECHANGED);
+		char bbuf[160];
+		snprintf(bbuf, sizeof(bbuf), "%ux%u shown on the whole %ldx%ld monitor at %ld,%ld", m_pp.BackBufferWidth, m_pp.BackBufferHeight, bw, bh, mon.left, mon.top);
+		Log("D3D8on11: borderless window %s", bbuf);
+		TraceNote("device", "borderlesswindow", bbuf);
+		return;
+	}
+	SetWindowPos(m_deviceWindow, HWND_TOPMOST, mon.left, mon.top, (int)m_pp.BackBufferWidth, (int)m_pp.BackBufferHeight, SWP_SHOWWINDOW | SWP_FRAMECHANGED);
 	const LONG mw = mon.right - mon.left, mh = mon.bottom - mon.top;
 	char buf[160];
 	snprintf(buf, sizeof(buf), "%ux%u at %ld,%ld on a %ldx%ld monitor", m_pp.BackBufferWidth, m_pp.BackBufferHeight, mon.left, mon.top, mw, mh);
@@ -1293,7 +1306,8 @@ void NativeDevice8::PlaceFullscreenWindow()
 // left alone), and getting the focus back after such a minimise places the window again.
 void NativeDevice8::TrackFullscreenFocus()
 {
-	if (m_pp.Windowed || !m_deviceWindow)
+	// Comfort options: a borderless fullscreen window stays where it is when it loses the focus, like a window
+	if (m_pp.Windowed || !m_deviceWindow || GetConfig().borderless)
 	{
 		m_hadFocus = false;
 		m_minimizedOnFocusLoss = false;

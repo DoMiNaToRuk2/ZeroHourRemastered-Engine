@@ -80,6 +80,10 @@ UnsignedByte Win32Mouse::getMouseEvent( MouseIO *result, Bool flush )
 //-------------------------------------------------------------------------------------------------
 /** Translate a win32 mouse event to our own event info */
 //-------------------------------------------------------------------------------------------------
+// 0 Hour Remastered (comfort options): set by the display mode switch while a borderless window stretches the picture
+// (window size and game resolution differ); all 0 = mouse positions are used as they are.
+Int Win32Mouse_RemasterWindowW = 0, Win32Mouse_RemasterWindowH = 0, Win32Mouse_RemasterGameW = 0, Win32Mouse_RemasterGameH = 0;
+
 void Win32Mouse::translateEvent( UnsignedInt eventIndex, MouseIO *result )
 {
 	UINT msg = m_eventBuffer[ eventIndex ].msg;
@@ -233,6 +237,20 @@ void Win32Mouse::translateEvent( UnsignedInt eventIndex, MouseIO *result )
 
 		}
 
+	}
+
+	// 0 Hour Remastered (comfort options): a borderless window larger or smaller than the game's resolution stretches the
+	// picture, so the position in window pixels becomes one in game pixels. All four are 0 otherwise (nothing changes).
+	if (Win32Mouse_RemasterWindowW > 0 && Win32Mouse_RemasterWindowH > 0 && Win32Mouse_RemasterGameW > 0 && Win32Mouse_RemasterGameH > 0)
+	{
+		Int x = (Int)(((Int64)result->pos.x * Win32Mouse_RemasterGameW) / Win32Mouse_RemasterWindowW);
+		Int y = (Int)(((Int64)result->pos.y * Win32Mouse_RemasterGameH) / Win32Mouse_RemasterWindowH);
+		if (x > Win32Mouse_RemasterGameW - 1) x = Win32Mouse_RemasterGameW - 1;
+		if (y > Win32Mouse_RemasterGameH - 1) y = Win32Mouse_RemasterGameH - 1;
+		if (x < 0) x = 0;
+		if (y < 0) y = 0;
+		result->pos.x = x;
+		result->pos.y = y;
 	}
 
 }

@@ -44,6 +44,7 @@ static void drawFramerateBar();
 
 // USER INCLUDES //////////////////////////////////////////////////////////////
 #include "Common/FramePacer.h"
+#include "W3DDevice/GameClient/W3DRemasterDisplayMode.h"
 #include "Common/ThingFactory.h"
 #include "Common/GlobalData.h"
 #include "Common/PerfTimer.h"
@@ -1045,6 +1046,8 @@ void W3DDisplay::init()
 		}
 
 		applyRemasterRendererSelection();
+		// 0 Hour Remastered (comfort options): the start display mode (Options.ini RemasterDisplayMode), before the device exists
+		W3DRemasterDisplayMode_OnStart(s_remasterRendererInUse == "dx11");
 		// 0 Hour Remastered (W1): each new device is asked once for the native renderer's extension (pass markers)
 		W3DRemaster_InstallDeviceHook();
 

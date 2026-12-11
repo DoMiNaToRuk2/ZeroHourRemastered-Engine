@@ -64,6 +64,8 @@
 #include "GameClient/IMEManager.h"
 #include "Win32Device/GameClient/Win32Mouse.h"
 #include "Win32Device/Common/Win32GameEngine.h"
+#include "W3DDevice/GameClient/W3DRemasterDisplayMode.h"
+#include "W3DDevice/GameClient/W3DRemasterDisplayModeMath.h"
 #include "Common/version.h"
 #include "BuildVersion.h"
 #include "GeneratedVersion.h"
@@ -383,6 +385,21 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message,
 					return 1;
 				break;
 			}
+			break;
+
+		//-------------------------------------------------------------------------
+		// 0 Hour Remastered (comfort options): Alt+Enter switches fullscreen / borderless / window. Only noted here; the
+		// switch itself is made between frames (Win32GameEngine::update). Every other Alt key goes on as before.
+		case WM_SYSKEYDOWN:
+			if (RemasterDisplayMode_IsAltEnter((unsigned long long)wParam, (long long)lParam))
+			{
+				W3DRemasterDisplayMode_RequestCycle();
+				return 0;
+			}
+			break;
+		case WM_SYSCHAR:
+			if (wParam == VK_RETURN)
+				return 0;	// no Windows beep for Alt+Enter
 			break;
 
 		case WM_QUERYENDSESSION:

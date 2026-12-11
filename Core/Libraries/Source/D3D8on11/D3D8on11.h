@@ -55,6 +55,13 @@ struct D3D8on11Config
 /// Must be called before one of the create functions. The strings are copied.
 void D3D8on11_Configure(const D3D8on11Config& config);
 
+/// 0 Hour Remastered (comfort options): borderless fullscreen for the native renderer. While on, a fullscreen device
+/// (Windowed = FALSE) keeps the desktop's display mode, its window covers the whole monitor without being topmost (the swap
+/// chain stretches the back buffer to it) and it is not minimised when it loses the focus. Takes effect at the next
+/// CreateDevice or Reset. Off by default: fullscreen behaves as before.
+void D3D8on11_SetBorderless(bool borderless);
+bool D3D8on11_GetBorderless();
+
 /// Milestone M1: pass-through proxy around System32's d3d8.dll. Signature of Direct3DCreate8.
 IDirect3D8* WINAPI D3D8on11_CreateProxy(UINT sdkVersion);
 

@@ -33,6 +33,7 @@
 
 #include "Win32Device/Common/Win32GameEngine.h"
 #include "Common/PerfTimer.h"
+#include "W3DDevice/GameClient/W3DRemasterDisplayMode.h"
 
 #include "GameNetwork/LANAPICallbacks.h"
 #include "../OnlineServices_Init.h"
@@ -130,6 +131,9 @@ void Win32GameEngine::update()
 
 	// allow windows to perform regular windows maintenance stuff like msgs
 	serviceWindowsOS();
+
+	// 0 Hour Remastered (comfort options): an Alt+Enter seen by the window procedure is carried out here, between frames
+	W3DRemasterDisplayMode_Update();
 
 }
 
