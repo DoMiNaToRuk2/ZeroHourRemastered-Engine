@@ -166,7 +166,7 @@ namespace ZHRWakes
 			f.age = 0.0f; f.life = (ford ? 2.2f : 3.6f) + 1.6f * s + rnd() * 0.8f;
 			f.size0 = r * (ford ? 0.40f : 0.55f); f.size1 = r * (ford ? 0.9f : 1.35f) * (0.7f + 0.5f * s);
 			f.stretch = 1.25f + 0.5f * s;
-			f.alpha = (ford ? 0.36f : 0.62f) * (0.45f + 0.55f * clampf(s, 0.0f, 1.0f));
+			f.alpha = (ford ? 0.5f : 0.85f) * (0.45f + 0.55f * clampf(s, 0.0f, 1.0f));
 			f.spin = rnd() * 6.2831853f;
 			f.drag = 1.1f;
 			f.used = true;
@@ -189,7 +189,7 @@ namespace ZHRWakes
 			f.age = 0.0f; f.life = 3.0f + 2.5f * clampf(s, 0.0f, 1.0f) + rnd() * 0.6f;
 			f.size0 = r * 0.16f; f.size1 = r * 0.42f;
 			f.stretch = 2.2f;
-			f.alpha = 0.50f * clampf(s * 1.2f, 0.0f, 1.0f);
+			f.alpha = 0.75f * clampf(s * 1.2f, 0.0f, 1.0f);
 			f.spin = 0.0f;
 			f.drag = 0.12f;
 			f.used = true;
@@ -217,8 +217,8 @@ namespace ZHRWakes
 			d.vx = hx * speed * 0.55f + px * outward; d.vy = hy * speed * 0.55f + py * outward;
 			d.vz = 9.0f + 12.0f * rnd() * clampf(s, 0.3f, 1.2f);
 			d.age = 0.0f; d.life = 0.6f + 0.6f * rnd();
-			d.size = 0.9f + 1.1f * rnd() + r * 0.03f;
-			d.alpha = 0.55f;
+			d.size = 1.4f + 1.6f * rnd() + r * 0.05f;
+			d.alpha = 0.75f;
 			d.used = true;
 		}
 		if (carry > 4.0f)
@@ -242,16 +242,16 @@ namespace ZHRWakes
 	inline void emitSplash(World& w, float x, float y, float waterZ, float strength, Rand01 rnd)
 	{
 		const float k = clampf(strength, 0.1f, 3.0f);
-		emitRing(w, x, y, waterZ, 1.0f + 1.5f * k, 10.0f + 16.0f * k, 1.6f + 0.8f * k, 0.55f);
+		emitRing(w, x, y, waterZ, 1.0f + 1.5f * k, 10.0f + 16.0f * k, 1.6f + 0.8f * k, 0.9f);
 		if (k >= 0.4f)
-			emitRing(w, x, y, waterZ, 0.5f, 6.0f + 9.0f * k, 2.4f + 1.0f * k, 0.35f);
+			emitRing(w, x, y, waterZ, 0.5f, 6.0f + 9.0f * k, 2.4f + 1.0f * k, 0.6f);
 		{
 			Foam& f = w.foam.add(); ++w.spawnedFoam;
 			f.x = x; f.y = y; f.z = waterZ;
 			f.ax = 1.0f; f.ay = 0.0f; f.vx = 0.0f; f.vy = 0.0f;
 			f.age = 0.0f; f.life = 2.5f + 1.5f * k;
 			f.size0 = 1.5f + 2.0f * k; f.size1 = 5.0f + 7.0f * k;
-			f.stretch = 1.0f; f.alpha = clampf(0.35f + 0.2f * k, 0.0f, 0.75f);
+			f.stretch = 1.0f; f.alpha = clampf(0.5f + 0.2f * k, 0.0f, 0.9f);
 			f.spin = rnd() * 6.2831853f;
 			f.drag = 1.1f;
 			f.used = true;
@@ -268,8 +268,8 @@ namespace ZHRWakes
 			d.vz = column ? (22.0f + 18.0f * rnd()) * sqrtf(k) : (10.0f + 14.0f * rnd()) * sqrtf(k);
 			if (column) { d.vx *= 0.25f; d.vy *= 0.25f; }
 			d.age = 0.0f; d.life = 0.9f + 0.9f * rnd() * sqrtf(k);
-			d.size = (column ? 1.6f : 1.0f) * (0.8f + 0.8f * rnd()) * (0.7f + 0.5f * k);
-			d.alpha = 0.6f;
+			d.size = (column ? 2.4f : 1.5f) * (0.8f + 0.8f * rnd()) * (0.7f + 0.5f * k);
+			d.alpha = 0.8f;
 			d.used = true;
 		}
 	}

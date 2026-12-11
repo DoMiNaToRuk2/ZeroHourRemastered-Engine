@@ -252,7 +252,7 @@ namespace
 		if (!d.placed)
 		{
 			d.placed = true;
-			// the deep water nearest to the start waypoint: a 50-unit circle must be water all round
+			// the open water nearest to the start waypoint: a 60-unit circle round it must be water all round
 			AsciiString wp;
 			wp.format("Player_%d_Start", d.start);
 			Coord3D from;
@@ -276,9 +276,9 @@ namespace
 					for (int k = 0; k < 12 && ok; ++k)
 					{
 						const float a = k * 0.5235988f;
-						ok = TheTerrainLogic->isUnderwater(cx + cosf(a) * 70.0f, cy + sinf(a) * 70.0f, &wz, &tz) && wz - tz > 3.0f;
+						ok = TheTerrainLogic->isUnderwater(cx + cosf(a) * 60.0f, cy + sinf(a) * 60.0f, &wz, &tz) && wz - tz > 1.5f;
 					}
-					if (ok && TheTerrainLogic->isUnderwater(cx, cy, &wz, &tz) && wz - tz > 3.0f)
+					if (ok && TheTerrainLogic->isUnderwater(cx, cy, &wz, &tz) && wz - tz > 1.5f)
 					{
 						best = dd;
 						d.cx = cx; d.cy = cy; d.waterZ = wz;
@@ -621,6 +621,9 @@ namespace
 		const float dif[3] = { l.diffuse.red, l.diffuse.green, l.diffuse.blue };
 		float fc[3];
 		ZHRWakes::foamColour(amb, dif, fc);
+		// the game's foam / drop textures are greyish: lift them so the foam reads as white as our water's own shore foam
+		for (int i = 0; i < 3; ++i)
+			fc[i] = ZHRWakes::clampf(fc[i] * 1.35f, 0.0f, 1.0f);
 
 		s_foamV.clear(); s_ringV.clear(); s_dropV.clear();
 		const float lift = 0.3f;	// above the surface (the water writes no depth; this only keeps it off the river bed)
