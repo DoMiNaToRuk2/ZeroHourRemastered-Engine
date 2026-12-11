@@ -1889,6 +1889,35 @@ Real OptionPreferences::getCameraPitchSpeedMultiplier() const
 	return clamp(0.1f, multiplier, 10.0f);
 }
 
+// 0 Hour Remastered (comfort options, camera): RemasterCameraPitch = camera tilt in degrees (20..85) and
+// RemasterScrollSpeed = scroll speed in percent (25..400), handed on as written; GameClient/RemasterCamera.h reads them
+// strictly (missing, unreadable or out of range = the classic camera). RemasterEvenScroll = Off (default) / On.
+// The view and the scroll code use them; game logic never does.
+AsciiString OptionPreferences::getRemasterCameraPitch() const
+{
+	OptionPreferences::const_iterator it = find("RemasterCameraPitch");
+	if (it == end())
+		return AsciiString::TheEmptyString;
+	AsciiString value = it->second;
+	value.trim();
+	return value;
+}
+
+AsciiString OptionPreferences::getRemasterScrollSpeed() const
+{
+	OptionPreferences::const_iterator it = find("RemasterScrollSpeed");
+	if (it == end())
+		return AsciiString::TheEmptyString;
+	AsciiString value = it->second;
+	value.trim();
+	return value;
+}
+
+Int OptionPreferences::getRemasterEvenScroll()
+{
+	return remasterOnOffKey(*this, "RemasterEvenScroll");
+}
+
 // 0 Hour Remastered (smooth shroud): RemasterSmoothShroud = Off (default, also when missing) / On: the edge between seen,
 // fogged and black shroud is drawn soft and rounded in place of cell squares. Drawing only.
 Int OptionPreferences::getRemasterSmoothShroud()

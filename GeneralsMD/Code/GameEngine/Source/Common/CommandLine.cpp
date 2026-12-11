@@ -1375,6 +1375,44 @@ Int parseRemasterPauseCamera(char *args[], int num)
 }
 
 //=============================================================================
+// 0 Hour Remastered (comfort options, camera): -remasterCameraPitch <degrees 20..85 | classic>, -remasterScrollSpeed
+// <percent 25..400> and -remasterEvenScroll <on|off> override the Options.ini keys of the same names. View only.
+Int parseRemasterCameraPitch(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterCameraPitchSwitch = args[1];
+	}
+	return 2;
+}
+
+Int parseRemasterScrollSpeed(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterScrollSpeedSwitch = args[1];
+	}
+	return 2;
+}
+
+Int parseRemasterEvenScroll(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterEvenScrollSwitch = args[1];
+	}
+	return 2;
+}
+
+// Testing aid: -remasterScrollDemo makes the client scroll the camera by itself (as if the arrow keys were held) round
+// eight directions and log how far each leg went. View only.
+Int parseRemasterScrollDemo(char *args[], int num)
+{
+	TheWritableGlobalData->m_remasterScrollDemo = TRUE;
+	return 1;
+}
+
+//=============================================================================
 // 0 Hour Remastered: testing aid, the terrain cloud shadows follow the logic frame (repeatable captures). Client only.
 // Used by W3DShaderManager / CloudMapTerrainTextureClass through W3DShaderManager::setRemasterLogicClouds.
 Int parseRemasterLogicClouds(char *args[], int num)
@@ -3011,6 +3049,10 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterFastForwardTo", parseRemasterFastForwardTo },
 	{ "-remasterPauseAtFrame", parseRemasterPauseAtFrame },
 	{ "-remasterPauseCamera", parseRemasterPauseCamera },
+	{ "-remasterCameraPitch", parseRemasterCameraPitch },
+	{ "-remasterScrollSpeed", parseRemasterScrollSpeed },
+	{ "-remasterEvenScroll", parseRemasterEvenScroll },
+	{ "-remasterScrollDemo", parseRemasterScrollDemo },
 	{ "-remasterLogicClouds", parseRemasterLogicClouds },
 	{ "-remasterLogicSnow", parseRemasterLogicSnow },
 	{ "-remasterSettleCamera", parseRemasterSettleCamera },

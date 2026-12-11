@@ -61,6 +61,7 @@
 #include "GameClient/Display.h"
 #include "GameClient/TerrainVisual.h"
 #include "GameClient/RemasterBattleScars.h"
+#include "GameClient/RemasterCamera.h"
 
 #include "GameNetwork/FirewallHelper.h"
 
@@ -1353,6 +1354,13 @@ GlobalData::GlobalData()
 	m_keyboardCameraRotateSpeed = 0.1f;
 	m_cameraRotateSpeedMultiplier = 1.0f;
 	m_cameraPitchSpeedMultiplier = 1.0f;
+	m_remasterCameraPitch.clear();	// camera tilt: classic
+	m_remasterCameraPitchSwitch.clear();
+	m_remasterScrollSpeed.clear();	// scroll speed: classic
+	m_remasterScrollSpeedSwitch.clear();
+	m_remasterEvenScroll = 0;	// even scroll speed: off
+	m_remasterEvenScrollSwitch.clear();
+	m_remasterScrollDemo = FALSE;
 
 #if RTS_REMASTER_PORTABLE
 	// 0 Hour Remastered portable mode: Options.ini, replays, saves, maps and Generals Online data
@@ -1656,6 +1664,9 @@ void GlobalData::parseGameDataDefinition( INI* ini )
 	TheWritableGlobalData->m_gameWindowTransitionSpeedMultiplier = optionPref.getGameWindowTransitionSpeedMultiplier();
 	TheWritableGlobalData->m_cameraRotateSpeedMultiplier = optionPref.getCameraRotateSpeedMultiplier();
 	TheWritableGlobalData->m_cameraPitchSpeedMultiplier = optionPref.getCameraPitchSpeedMultiplier();
+	TheWritableGlobalData->m_remasterCameraPitch = optionPref.getRemasterCameraPitch();	// camera tilt (view only)
+	TheWritableGlobalData->m_remasterScrollSpeed = optionPref.getRemasterScrollSpeed();	// scroll speed (view only)
+	TheWritableGlobalData->m_remasterEvenScroll = optionPref.getRemasterEvenScroll();	// even scroll speed (view only)
 	TheWritableGlobalData->m_observerStatsFontSize = optionPref.getObserverStatsFontSize();
 	TheWritableGlobalData->m_observerNotificationFontSize = optionPref.getObserverNotificationFontSize();
 	TheWritableGlobalData->m_observerNotificationSpecialPowerUsage = optionPref.getObserverNotificationSpecialPowerUsage();
@@ -1829,6 +1840,55 @@ AsciiString GlobalData::BuildUserDataPathFromRegistry()
 	}
 
 	return myDocumentsDirectory;
+}
+
+// 0 Hour Remastered (comfort options, camera): the camera tilt, scroll speed and even-scroll settings. Options.ini
+// RemasterCameraPitch / RemasterScrollSpeed / RemasterEvenScroll, each overridden by its command line switch when that
+// is readable. Asked by the view (W3DView) and the scroll code (LookAtXlat) only; never by game logic.
+float RemasterCamera_PitchDegrees()
+{
+	if (TheGlobalData == nullptr || TheGlobalData->m_headless)
+		return 0.0f;
+	if (TheGlobalData->m_remasterCameraPitchSwitch.isNotEmpty())
+	{
+		const AsciiString& sw = TheGlobalData->m_remasterCameraPitchSwitch;
+		if (sw.compareNoCase("classic") == 0 || sw.compareNoCase("off") == 0)
+			return 0.0f;
+		const float fromSwitch = RemasterCamera_PitchKey(sw.str());
+		if (fromSwitch > 0.0f)
+			return fromSwitch;
+	}
+	return RemasterCamera_PitchKey(TheGlobalData->m_remasterCameraPitch.str());
+}
+
+float RemasterCamera_ScrollSpeed()
+{
+	if (TheGlobalData == nullptr || TheGlobalData->m_headless)
+		return 1.0f;
+	if (TheGlobalData->m_remasterScrollSpeedSwitch.isNotEmpty())
+	{
+		// an unreadable switch gives -1 here and falls through to the Options.ini value
+		const float percent = RemasterCamera_StrictNumber(TheGlobalData->m_remasterScrollSpeedSwitch.str(), -1.0f,
+			REMASTER_SCROLL_MIN_PERCENT, REMASTER_SCROLL_MAX_PERCENT);
+		if (percent > 0.0f)
+			return RemasterCamera_ScrollKey(TheGlobalData->m_remasterScrollSpeedSwitch.str());
+	}
+	return RemasterCamera_ScrollKey(TheGlobalData->m_remasterScrollSpeed.str());
+}
+
+bool RemasterCamera_EvenScroll()
+{
+	if (TheGlobalData == nullptr || TheGlobalData->m_headless)
+		return false;
+	const AsciiString& sw = TheGlobalData->m_remasterEvenScrollSwitch;
+	if (sw.isNotEmpty())
+	{
+		if (sw.compareNoCase("on") == 0 || sw.compareNoCase("1") == 0)
+			return true;
+		if (sw.compareNoCase("off") == 0 || sw.compareNoCase("0") == 0)
+			return false;
+	}
+	return TheGlobalData->m_remasterEvenScroll != 0;
 }
 
 // 0 Hour Remastered (smooth shroud): is the switch on? Options.ini RemasterSmoothShroud, overridden by -remasterSmoothShroud
