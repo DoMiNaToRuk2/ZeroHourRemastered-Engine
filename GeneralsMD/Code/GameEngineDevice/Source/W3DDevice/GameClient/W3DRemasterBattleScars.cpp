@@ -40,7 +40,11 @@ const int MAX_TILE_INDICES = 65532;	// 16-bit index buffers
 const int MAX_TILE_VERTICES = 65000;
 const float MAX_RADIUS = 420.0f;
 const float AUTO_MAX_ABOVE_GROUND = 14.0f;	// an automatic mark only for a blast this close to the ground
-const UnsignedInt CHECK_FRAMES = LOGICFRAMES_PER_SECOND / 2;	// how often (logic frames) the fades are looked at
+const UnsignedInt CHECK_FRAMES = LOGICFRAMES_PER_SECOND / 2;	// how often (logic frames) the count limit and the dead marks are looked at
+const UnsignedInt FADE_CHECK_FRAMES = LOGICFRAMES_PER_SECOND;	// how often a patch looks whether one of its marks moved a fade step
+const UnsignedInt HURRY_CHECK_FRAMES = LOGICFRAMES_PER_SECOND / 4;	// ... while a mark in it is on its short way out (count limit)
+const Int FADE_REBUILDS_PER_FRAME = 1;	// patches rebuilt in one frame because of a fade step (new marks are never held back)
+const UnsignedInt ABSORB_FRAMES = 45 * LOGICFRAMES_PER_SECOND;	// a wreck's patch swallows another mark on its spot for this long
 const UnsignedInt LOG_FRAMES = 30 * LOGICFRAMES_PER_SECOND;	// a statistics line to the log this often (when something changed)
 const int DEDUPE_LOOKBACK = 600;	// a new mark is compared with this many of the newest ones
 
@@ -51,12 +55,14 @@ struct Mark
 	float cosA, sinA;
 	float strength;
 	UnsignedInt birth;	// logic frame
+	UnsignedInt aged;	// logic frames it is older than its birth says (testing aid: marks that are already old)
 	Int evictFrame;	// logic frame the count limit pushed it out at, -1 = not pushed out
 	Int tile;	// tile key
 	UnsignedByte variant;
 	UnsignedByte kind;
 	UnsignedByte permanent;	// painted on the map: never fades, never counted
 	UnsignedByte step;	// fade step it was last built with
+	UnsignedByte test;	// laid by the testing aid (-remasterBattleScarsFill)
 };
 
 struct Tile
@@ -65,6 +71,7 @@ struct Tile
 	Int marks;	// marks living in it
 	Bool dirty;
 	UnsignedInt checkFrame;
+	UnsignedInt hurryUntil;	// a mark in it is being pushed out: look at its fade more often until this logic frame
 	UnsignedInt signature;
 	DX8VertexBufferClass* vb;
 	DX8IndexBufferClass* ib;
@@ -116,11 +123,21 @@ UnsignedInt s_lastLog = 0;
 // statistics (for the log)
 struct Stats
 {
-	UnsignedInt classic, autoBlast, autoWreck, satellites, refreshed, expired, pushedOut, skippedAir, skippedWater, rebuilds, overflow;
+	UnsignedInt classic, autoBlast, autoWreck, satellites, refreshed, absorbed, expired, pushedOut, skippedAir, skippedWater, rebuilds, overflow, test;
 };
 Stats s_stats = {};
 Stats s_statsLogged = {};
 Int s_lastDrawnTiles = 0, s_lastDrawnTris = 0;
+bool s_loggedFirstDraw = false;
+bool s_logNow = false;
+
+// testing aid: -remasterBattleScarsFill <count> [-remasterBattleScarsFillAt <frame>] [-remasterBattleScarsFillX <x> -remasterBattleScarsFillY <y>]
+Int s_fillCount = -1;	// -1 = command line not read yet, 0 = off
+UnsignedInt s_fillAtFrame = 2;
+bool s_fillPlaced = false;
+UnsignedInt s_fillFrame = 0;
+float s_fillX = 0.0f, s_fillY = 0.0f;
+Int s_fillWantX = -1, s_fillWantY = -1;	// the middle from the command line (-1 = where the camera looks)
 
 UnsignedInt nowFrame()
 {
@@ -193,7 +210,7 @@ int stepOf(const Mark& m, UnsignedInt now)
 	if (m.permanent)
 		return ALPHA_STEPS;
 	// the fade maths counts in 30ths of a second; this game's logic may run at another rate (60 a second here)
-	const UnsignedInt age = (UnsignedInt)((unsigned long long)(now >= m.birth ? now - m.birth : 0) * FRAMES_PER_SECOND / LOGICFRAMES_PER_SECOND);
+	const UnsignedInt age = (UnsignedInt)(((unsigned long long)(now >= m.birth ? now - m.birth : 0) + m.aged) * FRAMES_PER_SECOND / LOGICFRAMES_PER_SECOND);
 	Int evictAge = -1;
 	if (m.evictFrame >= 0)
 		evictAge = (Int)now > m.evictFrame ? (Int)(((Int)now - m.evictFrame) * (Int)FRAMES_PER_SECOND / (Int)LOGICFRAMES_PER_SECOND) : 0;
@@ -426,6 +443,8 @@ void pushOutOldest(UnsignedInt now)
 		if (m.permanent || m.evictFrame >= 0)
 			continue;
 		m.evictFrame = (Int)now;
+		if (Tile* t = findTile(m.tile))
+			t->hurryUntil = now + EVICT_FRAMES * LOGICFRAMES_PER_SECOND / FRAMES_PER_SECOND + LOGICFRAMES_PER_SECOND;
 		++s_stats.pushedOut;
 		--over;
 	}
@@ -457,8 +476,9 @@ void sweep(UnsignedInt now)
 
 void logStats(UnsignedInt now)
 {
-	if (now - s_lastLog < LOG_FRAMES && now >= s_lastLog)
+	if (!s_logNow && now - s_lastLog < LOG_FRAMES && now >= s_lastLog)
 		return;
+	s_logNow = false;
 	s_lastLog = now;
 	if (memcmp(&s_stats, &s_statsLogged, sizeof(s_stats)) == 0)
 		return;
@@ -500,14 +520,15 @@ void logStats(UnsignedInt now)
 				snprintf(top + strlen(top), sizeof(top) - strlen(top), " %d,%d(%d)", (int)(tx / tn), (int)(ty / tn), (int)tn);
 		}
 	}
-	NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterBattleScars: f=%u marks %d (classic %u, blast %u, wreck %u, splatter %u, refreshed %u, faded %u, "
-		"pushed out %u, in air %u, on water %u) drawn patches %d tris %d, rebuilds %u, full patches %u, busiest patch at %d,%d (%d marks), top patches%s",
-		(unsigned)now, (int)s_marks.size(), s_stats.classic, s_stats.autoBlast, s_stats.autoWreck, s_stats.satellites, s_stats.refreshed, s_stats.expired,
-		s_stats.pushedOut, s_stats.skippedAir, s_stats.skippedWater, s_lastDrawnTiles, s_lastDrawnTris, s_stats.rebuilds, s_stats.overflow,
-		(int)bx, (int)by, (int)bn, top);
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterBattleScars: f=%u marks %d (classic %u, blast %u, wreck %u, splatter %u, test %u, refreshed %u, "
+		"merged %u, faded %u, pushed out %u, in air %u, on water %u) drawn patches %d tris %d, rebuilds %u, full patches %u, busiest patch at %d,%d (%d marks), "
+		"top patches%s",
+		(unsigned)now, (int)s_marks.size(), s_stats.classic, s_stats.autoBlast, s_stats.autoWreck, s_stats.satellites, s_stats.test, s_stats.refreshed,
+		s_stats.absorbed, s_stats.expired, s_stats.pushedOut, s_stats.skippedAir, s_stats.skippedWater, s_lastDrawnTiles, s_lastDrawnTris, s_stats.rebuilds,
+		s_stats.overflow, (int)bx, (int)by, (int)bn, top);
 }
 
-void addMark(float x, float y, float blastRadius, int kind, bool permanent, UnsignedInt now, bool satellite)
+Mark* addMark(float x, float y, float blastRadius, int kind, bool permanent, UnsignedInt now, bool satellite)
 {
 	const Pick p = pick(x, y, blastRadius, kind);
 	const int pickedKind = kindOfVariant(p.variant);
@@ -529,7 +550,24 @@ void addMark(float x, float y, float blastRadius, int kind, bool permanent, Unsi
 					t->dirty = TRUE;
 			}
 			++s_stats.refreshed;
-			return;
+			return nullptr;
+		}
+		// A wreck's burnt patch and another mark on the same spot within a short while are one burn (a vehicle's death blast,
+		// then the patch its hull leaves when it is gone): the first one stays and takes the bigger size, no doubled dark patch.
+		if (!satellite && !permanent && !m.permanent && !m.test && (pickedKind == KIND_WRECK || m.kind == KIND_WRECK) && pickedKind != KIND_BURN
+			&& m.kind != KIND_BURN && now >= m.birth && now - m.birth < ABSORB_FRAMES && m.evictFrame < 0)
+		{
+			const float reach = (m.radius > p.radius ? m.radius : p.radius) * 0.45f;
+			const float dx = m.x - x, dy = m.y - y;
+			if (dx * dx + dy * dy < reach * reach && p.radius > m.radius * 0.4f && p.radius < m.radius * 2.5f)
+			{
+				if (p.radius > m.radius)
+					m.radius = p.radius > MAX_RADIUS ? MAX_RADIUS : p.radius;
+				if (Tile* t = findTile(m.tile))
+					t->dirty = TRUE;
+				++s_stats.absorbed;
+				return nullptr;
+			}
 		}
 	}
 	Mark m = {};
@@ -553,6 +591,135 @@ void addMark(float x, float y, float blastRadius, int kind, bool permanent, Unsi
 	growTileBounds(t, m);
 	if (satellite)
 		++s_stats.satellites;
+	return &s_marks.back();
+}
+
+/// The number after a word on the game's command line (testing aids only; -1 = the word is not there).
+Int commandLineNumber(const char* word)
+{
+	const char* line = GetCommandLineA();
+	const size_t n = strlen(word);
+	for (const char* at = line; at != nullptr && (at = strstr(at, word)) != nullptr; at += n)
+	{
+		const char end = at[n];
+		if ((at == line || at[-1] == ' ' || at[-1] == '"') && (end == ' ' || end == '"'))
+		{
+			const char* v = at + n;
+			while (*v == ' ' || *v == '"')
+				++v;
+			return (*v >= '0' && *v <= '9') ? atoi(v) : -1;
+		}
+	}
+	return -1;
+}
+
+void removeTestMarks()
+{
+	size_t keep = 0;
+	for (size_t i = 0; i < s_marks.size(); ++i)
+	{
+		const Mark& m = s_marks[i];
+		if (m.test)
+		{
+			if (Tile* t = findTile(m.tile))
+			{
+				--t->marks;
+				t->dirty = TRUE;
+			}
+			continue;
+		}
+		if (keep != i)
+			s_marks[keep] = m;
+		++keep;
+	}
+	s_marks.resize(keep);
+}
+
+/// Testing aid (-remasterBattleScarsFill <count>, optional -remasterBattleScarsFillAt <frame> and -remasterBattleScarsFillX <x>
+/// -remasterBattleScarsFillY <y>): from that logic frame the ground round that place (without one: round the place the camera
+/// looks at) carries <count> marks of every kind, size and age, as after a long battle.
+/// For pictures and frame-rate runs. Drawing only like everything else here: hashes, no random numbers.
+void fillForTesting(WorldHeightMap* map, UnsignedInt now)
+{
+	if (s_fillCount < 0)
+	{
+		const Int n = commandLineNumber("-remasterBattleScarsFill");
+		s_fillCount = n <= 0 ? 0 : (n > 4000 ? 4000 : n);
+		const Int at = commandLineNumber("-remasterBattleScarsFillAt");
+		s_fillAtFrame = at > 2 ? (UnsignedInt)at : 2;
+		s_fillWantX = commandLineNumber("-remasterBattleScarsFillX");
+		s_fillWantY = commandLineNumber("-remasterBattleScarsFillY");
+	}
+	if (s_fillCount == 0 || now < s_fillAtFrame || TheTacticalView == nullptr)
+		return;
+	Coord3D look = TheTacticalView->getPosition();
+	const bool fixedPlace = s_fillWantX >= 0 && s_fillWantY >= 0;
+	if (fixedPlace)
+		look.x = (float)s_fillWantX, look.y = (float)s_fillWantY;
+	if (s_fillPlaced)
+	{
+		// laid already; only while the game stands still on the frame it was laid in (a test picture's pause) does it follow
+		// a camera that was put somewhere else after the marks were laid
+		if (fixedPlace || now != s_fillFrame || fabsf(look.x - s_fillX) + fabsf(look.y - s_fillY) < 100.0f)
+			return;
+		removeTestMarks();
+	}
+	s_fillPlaced = true;
+	s_fillFrame = now;
+	s_fillX = look.x;
+	s_fillY = look.y;
+	const Int border = map->getBorderSizeInline();
+	const float maxX = (float)(map->getXExtent() - 2 * border - 1) * MAP_XY_FACTOR, maxY = (float)(map->getYExtent() - 2 * border - 1) * MAP_XY_FACTOR;
+	// oldest first, so the list stays in order of age (the count limit pushes out from the front)
+	std::vector<Int> order((size_t)s_fillCount);
+	std::vector<float> ages((size_t)s_fillCount);
+	for (Int i = 0; i < s_fillCount; ++i)
+		order[(size_t)i] = i, ages[(size_t)i] = fillMark(i, s_fillCount).age;
+	for (size_t i = 1; i < order.size(); ++i)	// insertion sort by age, oldest first (a few thousand at most, once)
+	{
+		const Int o = order[i];
+		size_t j = i;
+		for (; j > 0 && ages[(size_t)order[j - 1]] < ages[(size_t)o]; --j)
+			order[j] = order[j - 1];
+		order[j] = o;
+	}
+	std::vector<Mark> real;	// the real marks are the youngest: they go back on top of the list afterwards
+	real.swap(s_marks);
+	for (Tile& t : s_tiles)
+		t.marks = 0, t.dirty = TRUE;
+	Int made = 0, water = 0, off = 0;
+	const UnsignedInt lifeLogic = s_lifeFrames > 0 ? (UnsignedInt)((unsigned long long)s_lifeFrames * LOGICFRAMES_PER_SECOND / FRAMES_PER_SECOND) : 900u * LOGICFRAMES_PER_SECOND;
+	for (size_t k = 0; k < order.size(); ++k)
+	{
+		const FillMark f = fillMark(order[k], s_fillCount);
+		const float x = look.x + f.dx, y = look.y + f.dy;
+		if (x < 0.0f || y < 0.0f || x > maxX || y > maxY)
+		{
+			++off;
+			continue;
+		}
+		if (TheTerrainLogic && TheTerrainLogic->isUnderwater(x, y))
+		{
+			++water;
+			continue;
+		}
+		const size_t before = s_marks.size();
+		Mark* m = addMark(x, y, f.blastRadius, f.wreck ? KIND_WRECK : -1, false, now, false);
+		if (m == nullptr || s_marks.size() == before)
+			continue;
+		m->test = 1;
+		m->aged = (UnsignedInt)(f.age * (float)lifeLogic);
+		++made;
+	}
+	for (const Mark& m : real)
+	{
+		s_marks.push_back(m);
+		++tileFor(m.tile).marks;
+	}
+	s_stats.test = (UnsignedInt)made;
+	s_logNow = true;
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterBattleScars: test battlefield: %d marks laid within %.0f of %.0f,%.0f at f=%u (%d on water, %d off the map left out)",
+		made, (double)fillSpread(s_fillCount), (double)look.x, (double)look.y, (unsigned)now, water, off);
 }
 
 }	// namespace
@@ -617,13 +784,16 @@ Bool W3DRemasterBattleScars_AddScorch(BaseHeightMapRenderObjClass* terrain, cons
 
 void W3DRemasterBattleScars_Draw(BaseHeightMapRenderObjClass* terrain)
 {
-	if (s_marks.empty() || terrain == nullptr || !RemasterBattleScars_On())
+	if (terrain == nullptr || !RemasterBattleScars_On())
 		return;
 	WorldHeightMap* map = terrain->getMap();
 	if (map == nullptr)
 		return;
 	readSettings();
 	const UnsignedInt now = nowFrame();
+	fillForTesting(map, now);
+	if (s_marks.empty())
+		return;
 	if (now < s_lastHousekeeping || now - s_lastHousekeeping >= CHECK_FRAMES)
 	{
 		s_lastHousekeeping = now;
@@ -635,6 +805,7 @@ void W3DRemasterBattleScars_Draw(BaseHeightMapRenderObjClass* terrain)
 		return;
 	CameraClass* camera = TheTacticalView ? static_cast<W3DView*>(TheTacticalView)->get3DCamera() : nullptr;
 	Int drawnTiles = 0, drawnTris = 0;
+	Int fadeBudget = FADE_REBUILDS_PER_FRAME;
 	bool statesSet = false;
 	for (Tile& t : s_tiles)
 	{
@@ -649,11 +820,17 @@ void W3DRemasterBattleScars_Draw(BaseHeightMapRenderObjClass* terrain)
 			if (camera->Cull_Box(box))
 				continue;
 		}
-		if (!t.dirty && (now - t.checkFrame >= CHECK_FRAMES || now < t.checkFrame))
+		// A fade step somewhere in the patch means cutting all its marks to the ground again: looked at once a second
+		// (four times while a mark is on its short way out), and at most one patch a frame, so a scarred battlefield
+		// never costs more than one small rebuild in any frame. New marks set dirty themselves and are never held back.
+		if (!t.dirty && fadeBudget > 0 && (now < t.checkFrame || now - t.checkFrame >= (now < t.hurryUntil ? HURRY_CHECK_FRAMES : FADE_CHECK_FRAMES)))
 		{
 			t.checkFrame = now;
 			if (tileSignature(t, now) != t.signature)
+			{
 				t.dirty = TRUE;
+				--fadeBudget;
+			}
 		}
 		if (t.dirty)
 			rebuildTile(terrain, map, t, now);
@@ -673,6 +850,12 @@ void W3DRemasterBattleScars_Draw(BaseHeightMapRenderObjClass* terrain)
 	}
 	s_lastDrawnTiles = drawnTiles;
 	s_lastDrawnTris = drawnTris;
+	if (!s_loggedFirstDraw && drawnTris > 0)
+	{
+		s_loggedFirstDraw = true;
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterBattleScars: first drawn at f=%u: %d marks on the map, %d patches / %d triangles in view",
+			(unsigned)now, (int)s_marks.size(), drawnTiles, drawnTris);
+	}
 	logStats(now);
 }
 
@@ -687,6 +870,9 @@ void W3DRemasterBattleScars_Clear()
 	s_lastHousekeeping = 0xFFFFFFFFu;
 	s_lastLog = 0;
 	s_settingsRead = false;	// Options.ini may have changed between games
+	s_loggedFirstDraw = false;
+	s_logNow = false;
+	s_fillPlaced = false;
 	memset(&s_stats, 0, sizeof(s_stats));
 	memset(&s_statsLogged, 0, sizeof(s_statsLogged));
 }

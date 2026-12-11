@@ -86,6 +86,9 @@ inline int kindForRadius(float radius)
 	return KIND_BURN;
 }
 
+/// How much wider than the blast each kind's square is drawn.
+const float WIDEN_SHELL = 1.50f, WIDEN_BLAST = 1.55f, WIDEN_BURN = 1.25f, WIDEN_WRECK = 1.40f, WIDEN_SOFT = 1.15f;
+
 /// Everything decided for a new mark from where it is and how big the blast was.
 struct Pick
 {
@@ -102,25 +105,25 @@ inline Pick pick(float x, float y, float blastRadius, int kind)
 		kind = kindForRadius(blastRadius);
 	const uint32_t h = hashPlace(x, y, 17u + (uint32_t)kind);
 	p.variant = kindFirst(kind) + (int)(hash32(h ^ 0xA511E9B3u) % (uint32_t)kindCount(kind));
-	// The soot of a picture fills only the middle of its square (the rest is thin smears, flecks and a clear border), so
-	// the square is drawn wider than the blast: the dark middle then comes out about as big as the blast itself (as big
-	// as the classic round mark was). No two marks are quite the same size.
-	static const float widen[KIND_COUNT] = { 1.90f, 1.95f, 1.30f, 1.60f, 1.15f };
+	// The dense soot of a picture fills about the middle 60% of its square (the rest is smears, flecks and a clear
+	// border), so the square is drawn wider than the blast: the dark middle then comes out about as big as the classic
+	// round mark was. No two marks are quite the same size.
+	static const float widen[KIND_COUNT] = { WIDEN_SHELL, WIDEN_BLAST, WIDEN_BURN, WIDEN_WRECK, WIDEN_SOFT };
 	p.radius = blastRadius * widen[kind] * (0.90f + 0.28f * unit(hash32(h ^ 0x68E31DA4u)));
 	if (p.radius < 6.0f)
 		p.radius = 6.0f;
 	p.angle = 6.2831853f * unit(hash32(h ^ 0xB5297A4Du));
-	static const float base[KIND_COUNT] = { 0.90f, 0.94f, 0.94f, 0.92f, 0.60f };
-	p.strength = base[kind] * (0.88f + 0.12f * unit(hash32(h ^ 0x1B56C4E9u)));
+	static const float base[KIND_COUNT] = { 0.98f, 1.00f, 0.96f, 0.97f, 0.62f };
+	p.strength = base[kind] * (0.90f + 0.10f * unit(hash32(h ^ 0x1B56C4E9u)));
 	return p;
 }
 
 // ---- the slow fade (times in logic frames, 30 a second) ----
 const uint32_t FRAMES_PER_SECOND = 30;
 const uint32_t SETTLE_FRAMES = 75 * FRAMES_PER_SECOND;	// fresh soot is darkest; it settles to SETTLED over this long
-const float SETTLED = 0.80f;
+const float SETTLED = 0.90f;
 const float FADE_FROM = 0.60f;	// the last 40% of a mark's life is the slow fade
-const uint32_t EVICT_FRAMES = 4 * FRAMES_PER_SECOND;	// a mark pushed out by the count limit fades over this long
+const uint32_t EVICT_FRAMES = 8 * FRAMES_PER_SECOND;	// a mark pushed out by the count limit fades over this long
 const int ALPHA_STEPS = 64;	// the fade moves in this many steps (so the ground is only rebuilt when a step changes)
 
 /// How visible a mark is, 0..1 (before its own strength). age = frames since it was made; lifeFrames 0 = never fades;
@@ -156,6 +159,46 @@ inline int fadeStep(uint32_t age, uint32_t lifeFrames, int32_t evictAge)
 	if (s == 0 && a > 0.0f)
 		s = 1;
 	return s;
+}
+
+// ---- testing aid: a battlefield's worth of marks (-remasterBattleScarsFill <count>) ----
+/// One mark of the test battlefield: where (from the middle), how big a blast, what and how old.
+struct FillMark
+{
+	float dx, dy;	///< from the middle of the battlefield, world units
+	float blastRadius;
+	bool wreck;	///< the burnt patch of a wreck (else by size)
+	float age;	///< 0..1 of a mark's life already gone
+};
+/// How far from the middle the test battlefield reaches.
+inline float fillSpread(int count)
+{
+	const float r = 45.0f * sqrtf((float)(count < 1 ? 1 : count));
+	return r < 300.0f ? 300.0f : (r > 2200.0f ? 2200.0f : r);
+}
+/// Mark number index of count: mostly shell hits, a good share of bigger blasts, some wrecks, a few great burns; denser
+/// towards the middle; of every age (most still fresh, about a fifth already fading). All from hashes.
+inline FillMark fillMark(int index, int count)
+{
+	FillMark f;
+	const uint32_t h = hash32(0xF111u + (uint32_t)index * 0x9E3779B9u);
+	const float ang = 6.2831853f * unit(h);
+	const float dist = fillSpread(count) * powf(unit(hash32(h ^ 0x3C6EF372u)), 0.75f);
+	f.dx = cosf(ang) * dist;
+	f.dy = sinf(ang) * dist;
+	const float roll = unit(hash32(h ^ 0xDAA66D2Bu)), size = unit(hash32(h ^ 0x7F4A7C15u));
+	f.wreck = false;
+	if (roll < 0.66f)
+		f.blastRadius = 9.0f + 15.0f * size;
+	else if (roll < 0.90f)
+		f.blastRadius = 30.0f + 50.0f * size;
+	else if (roll < 0.975f)
+		f.blastRadius = 14.0f + 8.0f * size, f.wreck = true;
+	else
+		f.blastRadius = 100.0f + 130.0f * size;
+	const float a = unit(hash32(h ^ 0x94D049BBu));
+	f.age = a * a * 0.97f;
+	return f;
 }
 
 // ---- cutting a mark out of the ground ----
@@ -283,6 +326,8 @@ inline void paint(int variant, float px, float py, float rgb[3], float* alpha)
 	float x = px, y = py;
 	if (kind == KIND_WRECK)
 		y *= 1.35f;	// a vehicle is longer than wide
+	else if (kind == KIND_SHELL || kind == KIND_BLAST)
+		y *= 0.86f + 0.40f * unit(hash32(seed ^ 0x5BD1E995u));	// no two are the same roundness (a shell comes in at an angle)
 	const float r = sqrtf(x * x + y * y);
 	const float ang = atan2f(y, x);
 	float a = 0.0f;
@@ -291,57 +336,64 @@ inline void paint(int variant, float px, float py, float rgb[3], float* alpha)
 	const float blotch = fbm(px * 5.0f, py * 5.0f, seed + 9u, 4);	// broad unevenness
 	// soot streaks are never ruler-straight: the angle they are looked up with wanders a little with distance
 	const float wander = ang + (fbm(px * 3.0f + 40.0f, py * 3.0f + 40.0f, seed + 6u, 2) - 0.5f) * 0.9f;
-	const float mottle = 0.74f + 0.26f * smooth(0.25f, 0.70f, blotch);	// the soot is never one flat black
+	const float mottle = 0.82f + 0.18f * smooth(0.25f, 0.70f, blotch);	// the soot is never one flat black
+	// a ragged outline: the distance the edges are looked up with is pushed in and out by fine noise, so the rim of the
+	// soot is torn and crisp (still readable when the mark is only 30 pixels wide) instead of a soft round blur
+	const float rag = fbm(px * 9.0f + 3.0f, py * 9.0f + 5.0f, seed + 11u, 3) - 0.5f;
+	const float rr = r + rag * 0.15f;
 	if (kind == KIND_SOFT)
 	{
 		a = smooth(0.92f, 0.10f, r) * 0.95f;
 	}
 	else if (kind == KIND_SHELL)
 	{
-		// a soft soot blob with a wobbly outline, a few broad smears thrown outwards and a faint smudge around it
-		const float outline = 0.44f + 0.20f * ringNoise(ang, 1.6f, seed + 1u, 3);
-		const float core = smooth(outline, outline * 0.20f, r);
-		const float rays = powf(ringNoise(wander, 3.2f, seed + 2u, 2), 2.0f) * 1.7f;
-		const float reach = 0.55f + 0.36f * ringNoise(ang, 2.4f, seed + 3u, 2);
-		const float streak = clamp01(rays) * smooth(reach, reach * 0.20f, r);
-		const float smudge = smooth(0.90f, 0.30f, r) * smooth(0.42f, 0.68f, fbm(px * 3.0f, py * 3.0f, seed + 7u, 3)) * 0.20f;
-		a = core * mottle + streak * 0.36f * (0.5f + 0.5f * grain) + smudge;
-		ash = smooth(outline * 0.4f, outline * 1.1f, r) * 0.60f;
+		// a dense soot patch with a torn outline, a few broad smears thrown outwards and a faint smudge around it
+		const float outline = 0.42f + 0.32f * ringNoise(ang, 1.4f, seed + 1u, 3);
+		const float core = smooth(outline, outline * 0.66f, rr);
+		const float rays = powf(ringNoise(wander, 3.2f, seed + 2u, 2), 2.0f) * 1.9f;
+		const float reach = 0.70f + 0.26f * ringNoise(ang, 2.4f, seed + 3u, 2);
+		const float streak = clamp01(rays) * smooth(reach, reach * 0.45f, rr) * 0.80f * (0.55f + 0.45f * grain);
+		const float smudge = smooth(0.95f, 0.40f, r) * (0.06f + 0.16f * smooth(0.40f, 0.66f, fbm(px * 3.0f, py * 3.0f, seed + 7u, 3)));
+		a = 1.0f - (1.0f - core * mottle) * (1.0f - streak) * (1.0f - smudge);
+		ash = smooth(outline * 0.55f, outline * 1.15f, r) * 0.55f;
 	}
 	else if (kind == KIND_BLAST)
 	{
-		// dark ragged core, soot smears reaching out, flecks of thrown soot, a thin haze over it all
-		const float outline = 0.38f + 0.16f * ringNoise(ang, 2.2f, seed + 1u, 3);
-		const float core = smooth(outline * 1.20f, outline * 0.25f, r);
-		const float rays = powf(ringNoise(wander, 5.0f, seed + 2u, 2), 2.0f) * 1.9f;
-		const float reach = 0.62f + 0.32f * ringNoise(ang, 3.0f, seed + 3u, 2);
-		const float streak = clamp01(rays) * smooth(reach, reach * 0.25f, r);
-		const float fleck = smooth(0.62f, 0.78f, fbm(px * 34.0f, py * 34.0f, seed + 4u, 2)) * smooth(0.95f, 0.45f, r) * smooth(0.10f, 0.40f, r);
-		const float haze = smooth(0.90f, 0.25f, r) * 0.20f * (0.5f + blotch);
-		a = core * mottle + streak * 0.42f * (0.5f + 0.5f * grain) + fleck * 0.30f + haze;
-		ash = smooth(outline * 0.3f, outline * 1.5f, r) * 0.65f;
+		// dark torn core, soot smears reaching out, flecks of thrown soot, a thin haze over it all
+		const float outline = 0.38f + 0.30f * ringNoise(ang, 2.0f, seed + 1u, 3);
+		const float core = smooth(outline * 1.08f, outline * 0.64f, rr);
+		const float rays = powf(ringNoise(wander, 5.0f, seed + 2u, 2), 2.0f) * 2.1f;
+		const float reach = 0.74f + 0.23f * ringNoise(ang, 3.0f, seed + 3u, 2);
+		const float streak = clamp01(rays) * smooth(reach, reach * 0.40f, rr) * 0.85f * (0.55f + 0.45f * grain);
+		const float fleck = smooth(0.62f, 0.74f, fbm(px * 34.0f, py * 34.0f, seed + 4u, 2)) * smooth(0.96f, 0.50f, r) * smooth(0.10f, 0.40f, r) * 0.42f;
+		const float haze = smooth(0.93f, 0.30f, r) * 0.20f * (0.5f + blotch);
+		a = 1.0f - (1.0f - core * mottle) * (1.0f - streak) * (1.0f - fleck) * (1.0f - haze);
+		ash = smooth(outline * 0.45f, outline * 1.5f, r) * 0.60f;
 	}
 	else if (kind == KIND_BURN)
 	{
 		// a wide charred area: ragged outline eaten into by noise, patchy inside (darker and lighter burnt ground),
 		// paler ash towards the rim
-		const float outline = 0.66f + 0.20f * ringNoise(ang, 2.6f, seed + 1u, 4);
+		const float outline = 0.68f + 0.20f * ringNoise(ang, 2.6f, seed + 1u, 4);
 		const float inside = (1.0f - r / outline) + (fbm(px * 7.0f, py * 7.0f, seed + 2u, 4) - 0.5f) * 0.55f;
-		const float body = smooth(0.0f, 0.34f, inside);
-		const float patch = 0.66f + 0.34f * smooth(0.30f, 0.70f, fbm(px * 3.3f, py * 3.3f, seed + 3u, 4));
-		const float fleck = smooth(0.64f, 0.80f, fbm(px * 40.0f, py * 40.0f, seed + 4u, 2)) * smooth(0.97f, 0.60f, r) * 0.22f;
-		a = body * patch * (0.74f + 0.26f * blotch) * (0.88f + 0.12f * grain) + fleck * (1.0f - body);
-		ash = smooth(0.15f, 0.85f, r / outline) * 0.55f * (0.6f + 0.4f * blotch);
+		const float body = smooth(0.0f, 0.20f, inside);
+		const float patch = 0.70f + 0.30f * smooth(0.30f, 0.70f, fbm(px * 3.3f, py * 3.3f, seed + 3u, 4));
+		const float fleck = smooth(0.64f, 0.78f, fbm(px * 40.0f, py * 40.0f, seed + 4u, 2)) * smooth(0.97f, 0.60f, r) * 0.30f;
+		a = body * patch * (0.78f + 0.22f * blotch) * (0.90f + 0.10f * grain) + fleck * (1.0f - body);
+		// the very middle of a great burn is burnt blackest
+		a = 1.0f - (1.0f - a) * (1.0f - smooth(outline * 0.55f, outline * 0.10f, rr) * 0.55f);
+		ash = smooth(0.25f, 0.90f, r / outline) * 0.55f * (0.6f + 0.4f * blotch);
 	}
 	else	// KIND_WRECK
 	{
 		// dense soot where the hull sat, an oily stain creeping out of it
-		const float outline = 0.52f + 0.16f * ringNoise(ang, 2.0f, seed + 1u, 3);
-		const float core = smooth(outline, outline * 0.40f, r);
-		const float oilEdge = outline * 1.25f + (fbm(px * 6.0f, py * 6.0f, seed + 2u, 3) - 0.5f) * 0.45f;
-		const float oil = smooth(oilEdge, oilEdge * 0.55f, r) * 0.45f;
-		a = core * (0.70f + 0.30f * mottle) + oil * (1.0f - core) + smooth(0.6f, 0.8f, grain) * 0.10f * smooth(0.9f, 0.5f, r);
-		ash = smooth(outline * 0.7f, outline * 1.3f, r) * 0.30f;
+		const float outline = 0.56f + 0.16f * ringNoise(ang, 2.0f, seed + 1u, 3);
+		const float core = smooth(outline, outline * 0.62f, rr);
+		const float oilEdge = outline * 1.28f + (fbm(px * 6.0f, py * 6.0f, seed + 2u, 3) - 0.5f) * 0.45f;
+		const float oil = smooth(oilEdge, oilEdge * 0.70f, r) * 0.50f;
+		const float speck = smooth(0.6f, 0.8f, grain) * 0.14f * smooth(0.95f, 0.5f, r);
+		a = 1.0f - (1.0f - core * (0.84f + 0.16f * mottle)) * (1.0f - oil) * (1.0f - speck);
+		ash = smooth(outline * 0.8f, outline * 1.35f, r) * 0.30f;
 	}
 	// every picture ends well inside its cell (so neighbours on the sheet never show at a mark's edge)
 	const float edge = px * px > py * py ? fabsf(px) : fabsf(py);
