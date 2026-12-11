@@ -6303,6 +6303,53 @@ void SelfTest::TestWaterDraws(IRemasterD3D11Ext* ext, const RemasterWaterSetting
 		else
 			m_report.Fail("ext.water.rain", buf);
 	}
+	// ext.water.caustics (RemasterWaterCaustics): a frame with caustics 1 is armed and, over a black (shrouded) ground with the
+	// shroud texture black, the water stays black (the patterns are light on the bed's own picture: no bed, no light); a
+	// value outside 0..1 (1.5, NaN) is refused (classic water); with the sun below the horizon caustics 1 changes nothing.
+	// How many pixels the patterns change in the open scene is reported only (this scene is 2.5 world units a pixel).
+	if (ok)
+	{
+		std::vector<DWORD> shrouded, open, plain, nightOn, nightOff, refusedImg;
+		WaterSceneOptions o1, o2, o3, o4, o5, o6, o7;
+		o1.ground = 0xFF000000;
+		o1.shroud = 0xFF000000;
+		RemasterWaterFrame lit = frame, tooLit = frame, nanLit = frame, plainFrame = frame;
+		lit.caustics = 1.0f;
+		tooLit.caustics = 1.5f;
+		nanLit.caustics = std::numeric_limits<float>::quiet_NaN();
+		plainFrame.caustics = 0.0f;
+		RemasterWaterFrame sunDownOn = lit, sunDownOff = plainFrame;	// the light travels upwards: the sun is under the horizon
+		sunDownOn.sunDirection[0] = sunDownOff.sunDirection[0] = 0.6f;
+		sunDownOn.sunDirection[1] = sunDownOff.sunDirection[1] = 0.0f;
+		sunDownOn.sunDirection[2] = sunDownOff.sunDirection[2] = 0.8f;
+		ok = DrawWaterScene(m_dev, ext, ps, lit, o1, shrouded, w, h, error) && DrawWaterScene(m_dev, ext, ps, lit, o2, open, w, h, error)
+			&& DrawWaterScene(m_dev, ext, ps, plainFrame, o3, plain, w, h, error) && DrawWaterScene(m_dev, ext, ps, tooLit, o4, refusedImg, w, h, error)
+			&& DrawWaterScene(m_dev, ext, ps, nanLit, o5, refusedImg, w, h, error) && DrawWaterScene(m_dev, ext, ps, sunDownOn, o6, nightOn, w, h, error)
+			&& DrawWaterScene(m_dev, ext, ps, sunDownOff, o7, nightOff, w, h, error);
+		int brightest = 0, largest = 0, nightLargest = 0;
+		size_t changed = 0;
+		for (size_t i = 0; ok && i < shrouded.size(); ++i)
+		{
+			bool differs = false;
+			for (int c = 0; c < 3; ++c)
+			{
+				brightest = (std::max)(brightest, Channel(shrouded[i], c));
+				const int d = abs(Channel(open[i], c) - Channel(plain[i], c));
+				largest = (std::max)(largest, d);
+				differs = differs || d != 0;
+				nightLargest = (std::max)(nightLargest, abs(Channel(nightOn[i], c) - Channel(nightOff[i], c)));
+			}
+			changed += differs ? 1u : 0u;
+		}
+		const bool pass = ok && o1.armed && o2.armed && o3.armed && !o4.armed && !o5.armed && o6.armed && o7.armed && brightest <= 1 && nightLargest == 0;
+		snprintf(buf, sizeof(buf), "%s (caustics 1 armed %d %d, 0 armed %d; 1.5 armed %d (0), NaN armed %d (0); brightest channel shrouded %d (<= 1); sun under the "
+			"horizon: largest change %d (0); told only: the patterns change %u pixels of the open scene, by at most %d levels)", pass ? "pass" : "FAIL", (int)o1.armed,
+			(int)o2.armed, (int)o3.armed, (int)o4.armed, (int)o5.armed, brightest, nightLargest, (unsigned)changed, largest);
+		if (pass)
+			m_report.Line("ext.water.caustics", buf);
+		else
+			m_report.Fail("ext.water.caustics", buf);
+	}
 	// ext.water.objects: a red object under half-opaque water (vertex alpha 0x80) is at least as visible as with the classic draw
 	if (ok)
 	{

@@ -166,7 +166,8 @@ BOOL NativeDevice8::SetWaterFrame(const RemasterWaterFrame* frame)
 	}
 	const RemasterWaterFrame& f = *frame;
 	bool ok = InRange(f.shoreDepth, 0.0f, 1000.0f) && InRange(f.minOpacity, 0.0f, 1.0f) && f.additive <= 1u && f.featherLayers <= 5u
-		&& InRange(f.rain, 0.0f, 1.0f);	// RemasterWaterRainRipples (NaN refused)
+		&& InRange(f.rain, 0.0f, 1.0f)	// RemasterWaterRainRipples (NaN refused)
+		&& InRange(f.caustics, 0.0f, 1.0f);	// RemasterWaterCaustics (NaN refused)
 	float sunLength = 0.0f;
 	for (int i = 0; i < 3; ++i)
 	{
@@ -774,7 +775,11 @@ void NativeDevice8::WaterBind(UINT kind)
 		else if (dst == D3DBLEND_ONE)
 			mode = 2u;
 	}
-	const UINT modeWords[4] = { mode, m_waterSettings.parts, kind, steps };
+	// RemasterWaterCaustics: the strength travels in the top 8 bits of the parts word (the constants have no free float; the
+	// parts use the low bits only: SetWaterSettings refuses anything above ALL | EXTRAS). 0 = none: the shader adds nothing.
+	static_assert(((UINT)(REMASTER_WATER_PART_ALL | REMASTER_WATER_PART_EXTRAS) & 0xFF000000u) == 0u, "the caustics' strength shares the parts word");
+	const UINT causticLevel = (UINT)(m_waterFrame.caustics * 255.0f + 0.5f) & 0xFFu;
+	const UINT modeWords[4] = { mode, m_waterSettings.parts | (causticLevel << 24), kind, steps };
 	memcpy(&c[40], modeWords, sizeof(modeWords));
 	// g_wShade (A8R8G8B8)
 	c[44] = (float)((m_waterShade >> 16) & 0xFF) / 255.0f;

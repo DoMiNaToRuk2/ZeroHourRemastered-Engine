@@ -59,7 +59,7 @@ function(d3d8on11_shader source entry profile variable)
         OUTPUT ${output}
         COMMAND ${CMAKE_COMMAND} -E make_directory ${D3D8ON11_SHADER_OUT}
         COMMAND ${D3D8ON11_FXC} /nologo /O3 /WX /Qstrip_reflect /Qstrip_debug /T ${profile} /E ${entry} /Vn g_${variable} /Fh ${output} ${CMAKE_CURRENT_SOURCE_DIR}/${source}
-        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/${source} ${CMAKE_CURRENT_SOURCE_DIR}/shaders/ff.hlsl ${CMAKE_CURRENT_SOURCE_DIR}/shaders/water_rain.hlsli
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/${source} ${CMAKE_CURRENT_SOURCE_DIR}/shaders/ff.hlsl ${CMAKE_CURRENT_SOURCE_DIR}/shaders/water_rain.hlsli ${CMAKE_CURRENT_SOURCE_DIR}/shaders/water_caustics.hlsli
         COMMENT "fxc ${source} ${entry} (${profile})"
         VERBATIM)
     set(D3D8ON11_SHADER_HEADERS ${D3D8ON11_SHADER_HEADERS} ${output} PARENT_SCOPE)

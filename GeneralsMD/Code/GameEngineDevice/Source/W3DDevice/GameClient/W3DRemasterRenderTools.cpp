@@ -1392,6 +1392,8 @@ static void W3DRemaster_ShadowMeshHook(MeshClass* mesh)
 	W3DRemaster_SetCasterMode(mode);
 }
 
+static float s_lookCloudStrength = 0.0f;	///< RemasterWaterCaustics: the cloud shadows' strength the renderer accepted (0 = none): clouds dim the underwater light
+
 /// RemasterShadows (Options.ini, default Off) / -remasterShadows on|off, with RemasterShadowQuality and RemasterShadowDarkness. Without the
 /// extension version 12 (DX8, dgVoodoo, the proxy, the automatic fallback, an older renderer) it is off, with one release-log line.
 static void W3DRemaster_ApplyShadows()
@@ -1634,6 +1636,7 @@ static void W3DRemaster_ApplyShadows()
 			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: the look settings (evening sun, cloud shadows) were refused; off");
 		else
 		{
+			s_lookCloudStrength = (float)clouds;	// RemasterWaterCaustics: a cloudy sky dims the underwater light
 			if (evening > 0.0f)
 				NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: evening sun %g (RemasterEveningSun / -remasterEveningSun): golden sunlight, cooler shadows, "
 					"shadow length %g; render only, the game's lights are unchanged", (double)evening, (double)length);
@@ -2990,6 +2993,51 @@ static float W3DRemaster_WaterRainStrength()
 	return raining ? 1.0f : 0.0f;
 }
 
+/// RemasterWaterCaustics: the strength (0..1) of the sunlight patterns on the bed of shallow water for this frame: 0 unless
+/// the switch is on; full in daylight and clear weather, dim at night (moonlight: 0.12), in the rain (x 0.25: an overcast
+/// sky has no sharp sunbeams), on snowy maps (x 0.4) and under the cloud shadows option (down to x 0.6). The sun's own
+/// colour and height are applied by the shader. Drawing only: read from options and the map's time of day / weather,
+/// never by the game logic.
+static float W3DRemaster_WaterCausticsStrength()
+{
+	static int s_mode = -1;	// the resolved switch (-1 = not read yet)
+	static int s_logged = -1;	// the last strength logged (in 1/255)
+	if (s_mode < 0)
+	{
+		s_mode = TheGlobalData->m_remasterWaterCaustics ? 1 : 0;
+		const AsciiString& sw = TheGlobalData->m_remasterWaterCausticsSwitch;
+		if (!sw.isEmpty())
+		{
+			if (sw.compareNoCase("off") == 0 || sw.compareNoCase("0") == 0 || sw.compareNoCase("no") == 0)
+				s_mode = 0;
+			else if (sw.compareNoCase("on") == 0 || sw.compareNoCase("1") == 0 || sw.compareNoCase("yes") == 0)
+				s_mode = 1;
+			else
+				NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterWaterCaustics: unknown -remasterWaterCaustics '%s' (known: on, off); the Options.ini value is used", sw.str());
+		}
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterWaterCaustics: %s", s_mode ? "on" : "off");
+	}
+	if (s_mode == 0)
+		return 0.0f;
+	const bool night = TheGlobalData->m_timeOfDay == TIME_OF_DAY_NIGHT;
+	const bool raining = W3DRemasterRain_Active();
+	const bool snowy = TheGlobalData->m_weather == WEATHER_SNOWY;
+	float strength = night ? 0.12f : 1.0f;
+	if (raining)
+		strength *= 0.25f;
+	else if (snowy)
+		strength *= 0.4f;
+	strength *= 1.0f - 0.4f * (s_lookCloudStrength >= 0.0f && s_lookCloudStrength <= 1.0f ? s_lookCloudStrength : 0.0f);
+	const int level = (int)(strength * 255.0f + 0.5f);
+	if (level != s_logged)
+	{
+		s_logged = level;
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterWaterCaustics: light patterns on the bed of shallow water at strength %.2f (%s%s%s%s)", (double)strength,
+			night ? "night" : "day", raining ? ", rain" : "", (!raining && snowy) ? ", snow" : "", s_lookCloudStrength > 0.0f ? ", cloud shadows" : "");
+	}
+	return strength;
+}
+
 static float W3DRemaster_Clamp(float v, float lo, float hi)
 {
 	return v >= lo ? (v <= hi ? v : hi) : lo;	// NaN: lo
@@ -3028,6 +3076,7 @@ static void W3DRemaster_ArmWater(const CameraClass& camera, bool sceneAllows)
 	const Int feather = TheGlobalData->m_featherWater;
 	frame.featherLayers = feather > 0 ? (UINT)(feather < 5 ? feather : 5) : 0u;
 	frame.rain = W3DRemaster_WaterRainStrength();	// RemasterWaterRainRipples (0 = none)
+	frame.caustics = W3DRemaster_WaterCausticsStrength();	// RemasterWaterCaustics (0 = none)
 	DX8Wrapper_WaterArmed = s_rendererExt->SetWaterFrame(&frame) != FALSE;
 	// chunk 3b: the time of day's sky plane (the classic reflected cloud layer) for the reflection where nothing is found on screen
 	TextureClass* skyTexture = nullptr;
