@@ -41,6 +41,10 @@
 #include "WW3D2/textureloader.h"
 #include "Common/GlobalData.h"
 #include "GameLogic/PartitionManager.h"
+#include "W3DDevice/GameClient/W3DRemasterSmoothShroud.h"	// 0 Hour Remastered: smooth fog-of-war edge (drawing only)
+#include "GameNetwork/GeneralsOnline/NGMP_include.h"	// NetworkLog (release log)
+
+bool RemasterSmoothShroud_On();	// GlobalData.cpp: Options.ini RemasterSmoothShroud / -remasterSmoothShroud on|off
 
 
 //-----------------------------------------------------------------------------
@@ -74,6 +78,16 @@ W3DShroud::W3DShroud()
 	m_currentFogData=nullptr;
 	m_pSrcTexture=nullptr;
 	m_pDstTexture=nullptr;
+	m_smoothLevels=nullptr;
+	m_smoothLow=nullptr;
+	m_smoothTmp=nullptr;
+	m_smoothHigh=nullptr;
+	m_pSmoothSrc=nullptr;
+	m_pSmoothTexture=nullptr;
+	m_smoothScale=0;
+	m_smoothBorder=-1;
+	m_smoothDirty=TRUE;
+	m_smoothActive=FALSE;
 	m_srcTextureData=nullptr;
 	m_srcTexturePitch=0;
 	m_dstTextureWidth=m_numMaxVisibleCellsX=0;
@@ -98,6 +112,7 @@ W3DShroud::~W3DShroud()
 
 	delete [] m_finalFogData;
 	delete [] m_currentFogData;
+	remasterSmoothFree();
 
 	m_drawFogOfWar=FALSE;
 }
@@ -179,6 +194,11 @@ void W3DShroud::init(WorldHeightMap *pMap, Real worldCellSizeX, Real worldCellSi
 	//clear entire texture to black
 	memset(m_srcTextureData,0,m_srcTexturePitch*srcHeight);
 
+	// 0 Hour Remastered (RemasterSmoothShroud): our own copy of the cell values, black to start with like the texture
+	remasterSmoothFree();
+	m_smoothLevels = new UnsignedByte[m_numCellsX*m_numCellsY];
+	memset(m_smoothLevels,0,m_numCellsX*m_numCellsY);
+
 #if defined(RTS_DEBUG)
 	if (TheGlobalData && TheGlobalData->m_fogOfWarOn)
 		fillShroudData(TheGlobalData->m_shroudAlpha);	//initialize shroud to a known value
@@ -215,6 +235,8 @@ void W3DShroud::reset()
 	delete [] m_currentFogData;
 	m_currentFogData=nullptr;
 
+	remasterSmoothFree();	// 0 Hour Remastered: the next map may have another size
+
 	m_clearDstTexture = TRUE;	//always refill the destination texture after a reset
 }
 
@@ -223,6 +245,8 @@ void W3DShroud::reset()
 void W3DShroud::ReleaseResources()
 {
 	REF_PTR_RELEASE (m_pDstTexture);
+	REF_PTR_RELEASE (m_pSmoothTexture);	// 0 Hour Remastered: made again (and refilled) by remasterSmoothUpdate
+	m_smoothActive = FALSE;
 }
 
 //-----------------------------------------------------------------------------
@@ -295,6 +319,13 @@ void W3DShroud::setShroudLevel(Int x, Int y, W3DShroudLevel level, Bool textureO
 	{
 		if (level < TheGlobalData->m_shroudAlpha)
 			level = TheGlobalData->m_shroudAlpha;
+
+		// 0 Hour Remastered (RemasterSmoothShroud): remember the value for the smooth picture (drawing only)
+		if (m_smoothLevels && x >= 0 && y >= 0 && m_smoothLevels[x+y*m_numCellsX] != level)
+		{
+			m_smoothLevels[x+y*m_numCellsX] = level;
+			m_smoothDirty = TRUE;
+		}
 
 #if defined(RTS_DEBUG)
 		if (TheGlobalData && TheGlobalData->m_fogOfWarOn)
@@ -392,6 +423,12 @@ void W3DShroud::fillShroudData(W3DShroudLevel level)
 			bluepixel = 255;
 		}
 		pixel=( ((bluepixel&0xf8) >> 3) | ((greenpixel&0xfc)<<3) | ((redpixel&0xf8)<<8));
+	}
+
+	if (m_smoothLevels)
+	{	// 0 Hour Remastered (RemasterSmoothShroud)
+		memset(m_smoothLevels,level,m_numCellsX*m_numCellsY);
+		m_smoothDirty = TRUE;
 	}
 
 	UnsignedShort *ptr=(UnsignedShort *)m_srcTextureData;
@@ -723,6 +760,132 @@ void W3DShroud::render(CameraClass *cam)
 	}
 
 	REF_PTR_RELEASE (pDestSurface);
+
+	remasterSmoothUpdate();	// 0 Hour Remastered (RemasterSmoothShroud): the smooth enlarged picture, when switched on
+}
+
+//-----------------------------------------------------------------------------
+/// 0 Hour Remastered (RemasterSmoothShroud): free the system-memory parts of the smooth picture.
+void W3DShroud::remasterSmoothFree()
+{
+	delete [] m_smoothLevels;	m_smoothLevels=nullptr;
+	delete [] m_smoothLow;		m_smoothLow=nullptr;
+	delete [] m_smoothTmp;		m_smoothTmp=nullptr;
+	delete [] m_smoothHigh;		m_smoothHigh=nullptr;
+	if (m_pSmoothSrc)
+	{
+		m_pSmoothSrc->Release();
+		m_pSmoothSrc=nullptr;
+	}
+	m_smoothScale=0;
+	m_smoothDirty=TRUE;
+	m_smoothActive=FALSE;
+}
+
+//-----------------------------------------------------------------------------
+/** 0 Hour Remastered (RemasterSmoothShroud): keeps a 4x (2x on very large maps) enlarged, smoothly curved copy of the shroud
+	picture up to date and marks it as the one to draw with (getShroudTexture). The cell values are the very same ones the
+	classic picture shows, so what is seen, fogged or black does not change - only how the edge between them is drawn.
+	Rebuilt only when a cell changed. With the switch off nothing here runs and the classic texture is used. */
+void W3DShroud::remasterSmoothUpdate()
+{
+	m_smoothActive = FALSE;
+	if (!m_smoothLevels || !m_pDstTexture || m_dstTextureWidth <= 0 || m_dstTextureHeight <= 0 || !RemasterSmoothShroud_On())
+		return;
+#if defined(RTS_DEBUG)
+	if (TheGlobalData && TheGlobalData->m_fogOfWarOn)
+		return;	// the debug see-through fog keeps the classic picture
+#endif
+	const Int k = RemasterSmoothShroud::pickScale(m_dstTextureWidth, m_dstTextureHeight);
+	if (k < 2)
+		return;	// a huge map: keep the classic picture
+	const Int w = m_dstTextureWidth * k;
+	const Int h = m_dstTextureHeight * k;
+
+	if (!m_pSmoothSrc || m_smoothScale != k)
+	{
+		static Bool s_logged = FALSE;
+		if (m_pSmoothSrc)
+			m_pSmoothSrc->Release();
+		delete [] m_smoothLow; delete [] m_smoothTmp; delete [] m_smoothHigh;
+		m_smoothLow = new UnsignedByte[m_dstTextureWidth * m_dstTextureHeight];
+		m_smoothTmp = new UnsignedShort[w * m_dstTextureHeight];
+		m_smoothHigh = new UnsignedByte[w * h];
+		m_pSmoothSrc = DX8Wrapper::_Create_DX8_Surface(w, h, WW3D_FORMAT_A8R8G8B8);
+		m_smoothScale = k;
+		m_smoothDirty = TRUE;
+		REF_PTR_RELEASE (m_pSmoothTexture);
+		if (!s_logged)
+		{
+			s_logged = TRUE;
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterSmoothShroud: on (%d x %d cells drawn as a smooth %d x %d picture, %dx)",
+				m_numCellsX, m_numCellsY, w, h, k);
+		}
+	}
+	if (!m_pSmoothSrc)
+		return;
+	if (!m_pSmoothTexture)
+	{
+		m_pSmoothTexture = MSGNEW("TextureClass") TextureClass(w, h, WW3D_FORMAT_A8R8G8B8, MIP_LEVELS_1, TextureClass::POOL_DEFAULT);
+		if (!m_pSmoothTexture)
+			return;
+		m_pSmoothTexture->Get_Filter().Set_U_Addr_Mode(TextureFilterClass::TEXTURE_ADDRESS_CLAMP);
+		m_pSmoothTexture->Get_Filter().Set_V_Addr_Mode(TextureFilterClass::TEXTURE_ADDRESS_CLAMP);
+		m_pSmoothTexture->Get_Filter().Set_Mip_Mapping(TextureFilterClass::FILTER_TYPE_NONE);
+		m_smoothDirty = TRUE;
+	}
+
+	Int border = m_boderShroudLevel;
+	if (border < TheGlobalData->m_shroudAlpha)
+		border = TheGlobalData->m_shroudAlpha;
+
+	if (m_smoothDirty || border != m_smoothBorder)
+	{
+		RemasterSmoothShroud::buildLow(m_smoothLevels, m_numCellsX, m_numCellsY, (UnsignedByte)border, m_smoothLow,
+			m_dstTextureWidth, m_dstTextureHeight, 30);
+		RemasterSmoothShroud::upsample(m_smoothLow, m_dstTextureWidth, m_dstTextureHeight, k, m_smoothTmp, m_smoothHigh);
+
+		// brightness -> colour, the same rule as the classic picture (shroud colour times the level, fully seen = white)
+		UnsignedInt lut[256];
+		const UnsignedInt c = (UnsignedInt)TheGlobalData->m_shroudColor.getAsInt();
+		for (Int i = 0; i < 256; ++i)
+		{
+			const UnsignedInt b = (UnsignedInt)i * (c & 0xff) / 255;
+			const UnsignedInt g = (UnsignedInt)i * ((c >> 8) & 0xff) / 255;
+			const UnsignedInt r = (UnsignedInt)i * ((c >> 16) & 0xff) / 255;
+			lut[i] = 0xff000000u | (r << 16) | (g << 8) | b;
+		}
+		lut[255] = 0xffffffffu;
+
+		D3DLOCKED_RECT lr;
+		if (m_pSmoothSrc->LockRect(&lr, nullptr, 0) != D3D_OK || lr.pBits == nullptr)
+			return;
+		for (Int y = 0; y < h; ++y)
+		{
+			UnsignedInt *dst = (UnsignedInt *)((Byte *)lr.pBits + y * lr.Pitch);
+			const UnsignedByte *src = m_smoothHigh + y * w;
+			for (Int x = 0; x < w; ++x)
+				dst[x] = lut[src[x]];
+		}
+		m_pSmoothSrc->UnlockRect();
+
+		SurfaceClass *pDest = m_pSmoothTexture->Get_Surface_Level(0);
+		if (!pDest)
+			return;
+		RECT all = { 0, 0, w, h };
+		POINT origin = { 0, 0 };
+		DX8Wrapper::_Copy_DX8_Rects(m_pSmoothSrc, &all, 1, pDest->Peek_D3D_Surface(), &origin);
+		REF_PTR_RELEASE (pDest);
+		m_smoothDirty = FALSE;
+		m_smoothBorder = border;
+	}
+
+	if (m_pSmoothTexture->Get_Filter().Get_Mag_Filter() != TextureFilterClass::FILTER_TYPE_DEFAULT)
+	{
+		m_pSmoothTexture->Get_Filter().Set_Mag_Filter(TextureFilterClass::FILTER_TYPE_DEFAULT);
+		m_pSmoothTexture->Get_Filter().Set_Min_Filter(TextureFilterClass::FILTER_TYPE_DEFAULT);
+	}
+	m_smoothActive = TRUE;
 }
 
 #define FOG_INTERPOLATION_RATE	(255.0f/1000.0f)	//take one second to go from black to fully lit.

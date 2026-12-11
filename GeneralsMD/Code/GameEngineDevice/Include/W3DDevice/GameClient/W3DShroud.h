@@ -81,7 +81,7 @@ public:
 	void render(CameraClass *cam);	///< render the current shroud state as seen from camera
 	void init(WorldHeightMap *pMap, Real worldCellSizeX, Real worldCellSizeY);
 	void reset();
-	TextureClass *getShroudTexture() { return m_pDstTexture;}	//<return shroud projection texture.
+	TextureClass *getShroudTexture() { return (m_smoothActive && m_pSmoothTexture) ? m_pSmoothTexture : m_pDstTexture;}	// 0 Hour Remastered: the enlarged smooth picture when RemasterSmoothShroud is on	//<return shroud projection texture.
 	void ReleaseResources();	///<release resources that can't survive D3D device reset.
 	Bool ReAcquireResources();	///<allocate resources that can't survive D3D device reset.
 	void fillShroudData(W3DShroudLevel level);	///<sets the state of the current shroud to some constant value
@@ -120,6 +120,20 @@ protected:
 	W3DShroudLevel m_boderShroudLevel;			///<color used to clear the shroud border
 	W3DShroudLevel *m_finalFogData;			///<copy of logical shroud in an easier to access array.
 	W3DShroudLevel *m_currentFogData;		///<copy of intermediate logical shroud while it's interpolated.
+	// 0 Hour Remastered (RemasterSmoothShroud): smooth fog-of-war edge. A copy of the cell brightness values is enlarged with a
+	// smooth curve into a second, bigger texture that is used in place of m_pDstTexture. Drawing only.
+	UnsignedByte *m_smoothLevels;			///<brightness per shroud cell as last set (numCellsX*numCellsY)
+	UnsignedByte *m_smoothLow;				///<small picture with border (dstTextureWidth*dstTextureHeight)
+	UnsignedShort *m_smoothTmp;				///<work buffer
+	UnsignedByte *m_smoothHigh;				///<enlarged brightness
+	IDirect3DSurface8 *m_pSmoothSrc;		///<sysmem copy of the enlarged picture
+	TextureClass *m_pSmoothTexture;			///<vidmem enlarged picture
+	Int m_smoothScale;						///<enlargement the buffers were made for
+	Int m_smoothBorder;						///<border value of the last rebuild
+	Bool m_smoothDirty;						///<cells changed since the last rebuild
+	Bool m_smoothActive;					///<the enlarged picture is valid and in use this frame
+	void remasterSmoothUpdate();			///<rebuild the enlarged picture when needed
+	void remasterSmoothFree();				///<free the sysmem parts
 	void interpolateFogLevels(RECT *rect);		///<fade current fog levels to actual logic side levels.
 	void fillBorderShroudData(W3DShroudLevel level, SurfaceClass* pDestSurface);	///<fill the destination texture with a known value
 };

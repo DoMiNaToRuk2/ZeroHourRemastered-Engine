@@ -2155,6 +2155,16 @@ Int parseRemasterBattleScars(char *args[], int num)
 	return 2;
 }
 
+// 0 Hour Remastered (smooth shroud): -remasterSmoothShroud <on|off> overrides RemasterSmoothShroud. Drawing only.
+Int parseRemasterSmoothShroud(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterSmoothShroudSwitch = args[1];
+	}
+	return 2;
+}
+
 Int parseRemasterBattleScarsLife(char *args[], int num)
 {
 	if (num > 1)
@@ -3060,6 +3070,7 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterRoadWheels", parseRemasterRoadWheels },
 	{ "-remasterTankDeaths", parseRemasterTankDeaths },
 	{ "-remasterBattleScars", parseRemasterBattleScars },
+	{ "-remasterSmoothShroud", parseRemasterSmoothShroud },
 	{ "-remasterBattleScarsLife", parseRemasterBattleScarsLife },
 	{ "-remasterBattleScarsMax", parseRemasterBattleScarsMax },
 	{ "-remasterSnowFX", parseRemasterSnowFX },
