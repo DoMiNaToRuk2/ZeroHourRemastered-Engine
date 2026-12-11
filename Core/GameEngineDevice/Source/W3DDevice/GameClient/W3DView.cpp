@@ -60,6 +60,8 @@
 #include "GameClient/Image.h"
 #include "GameClient/InGameUI.h"
 #include "GameClient/Line2D.h"
+#include "GameClient/RemasterCamera.h"	// 0 Hour Remastered: camera tilt setting (view only)
+#include "GameNetwork/GeneralsOnline/NGMP_include.h"	// NetworkLog (release log)
 #include "GameClient/SelectionInfo.h"
 #include "GameClient/Shell.h"
 #include "GameClient/TerrainVisual.h"
@@ -282,7 +284,32 @@ void W3DView::buildCameraPosition( Vector3& sourcePos, Vector3& targetPos )
 {
 	const Real zoom = getZoom();
 	const Real angle = getAngle();
-	const Real pitch = getPitch();
+	// 0 Hour Remastered (comfort options): RemasterCameraPitch tilts the camera the player controls. Only this drawing
+	// camera changes: the view's own pitch (saved, written into replays, moved by the pitch keys) stays the classic value,
+	// and scripted / cutscene cameras and the menu background map are left alone. Missing key = classic, untouched.
+	Real pitch = getPitch();
+	{
+		const Real wantedPitch = RemasterCamera_PitchDegrees();
+		if (wantedPitch > 0.0f)
+		{
+			const Bool playerCamera = m_isUserControlled && !(TheGameLogic != nullptr && TheGameLogic->isInShellGame());
+			pitch = RemasterCamera_BuildPitch(pitch, wantedPitch, TheGlobalData->m_cameraPitch, playerCamera);
+			// the tilt comes and goes with cutscenes: work out the map-edge scroll limits again for the new camera
+			static Bool s_lastPlayerCamera = FALSE;
+			if (playerCamera != s_lastPlayerCamera)
+			{
+				s_lastPlayerCamera = playerCamera;
+				m_cameraAreaConstraintsValid = false;
+			}
+			static Bool s_logged = FALSE;
+			if (playerCamera && !s_logged)
+			{
+				s_logged = TRUE;
+				NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterCamera: tilt %.1f degrees (classic %.1f); the camera is built at %.2f degrees",
+					wantedPitch, TheGlobalData->m_cameraPitch, pitch * 180.0f / PI);
+			}
+		}
+	}
 	Coord3D pos = getPosition();
 
 	// add in the camera shake, if any

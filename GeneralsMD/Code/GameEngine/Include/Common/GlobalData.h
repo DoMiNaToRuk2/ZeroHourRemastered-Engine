@@ -571,6 +571,14 @@ public:
 	Real				m_keyboardCameraRotateSpeed;    ///< How fast the camera rotates when rotated via keyboard controls.
 	Real				m_cameraRotateSpeedMultiplier;  ///< User scale for keyboard camera rotate speed, from Options.ini.
 	Real				m_cameraPitchSpeedMultiplier;   ///< User scale for keyboard camera pitch speed, from Options.ini.
+	AsciiString m_remasterCameraPitch;	///< 0 Hour Remastered: Options.ini RemasterCameraPitch = camera tilt in degrees, 20..85 (missing = classic). View only, never read by logic
+	AsciiString m_remasterCameraPitchSwitch;	///< -remasterCameraPitch <degrees>: overrides RemasterCameraPitch
+	AsciiString m_remasterScrollSpeed;	///< 0 Hour Remastered: Options.ini RemasterScrollSpeed = scroll speed in percent, 25..400 (missing = 100 = classic). View only
+	AsciiString m_remasterScrollSpeedSwitch;	///< -remasterScrollSpeed <percent>: overrides RemasterScrollSpeed
+	Int m_remasterEvenScroll;	///< 0 Hour Remastered: Options.ini RemasterEvenScroll = Off (default, also when missing) / On: same scroll speed in every direction. View only
+	AsciiString m_remasterEvenScrollSwitch;	///< -remasterEvenScroll <on|off>: overrides RemasterEvenScroll
+	Int m_remasterScrollDemoStart;	///< testing aid: the logic frame the scroll demo starts at (300; -remasterScrollDemoAt <frame>)
+	Bool m_remasterScrollDemo;	///< testing aid -remasterScrollDemo: in a game the client scrolls the camera by itself round eight directions and logs how far each went. View only
   Int					m_playStats;									///< Int whether we want to log play stats or not, if <= 0 then we don't log
 
 #if defined(RTS_DEBUG) || defined(_ALLOW_DEBUG_CHEATS_IN_RELEASE)

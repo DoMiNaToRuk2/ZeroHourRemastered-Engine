@@ -48,6 +48,8 @@
 #include "GameClient/View.h"
 #include "GameClient/Drawable.h"
 #include "GameClient/LookAtXlat.h"
+#include "GameClient/RemasterCamera.h"	// 0 Hour Remastered: scroll speed settings (view only)
+#include "GameNetwork/GeneralsOnline/NGMP_include.h"	// NetworkLog (release log)
 #include "GameLogic/Module/UpdateModule.h"
 #include "GameLogic/GameLogic.h"
 
@@ -439,6 +441,53 @@ GameMessageDisposition LookAtTranslator::translateGameMessage(const GameMessage*
 	{
 		Coord2D offset = { 0, 0 };
 
+		// 0 Hour Remastered testing aid (-remasterScrollDemo): hold the scroll "keys" by program, one of eight directions
+		// for 30 logic frames each (right, down-right, down, down-left, left, up-left, up, up-right), and log how far the
+		// camera went on each leg. Proves live scrolling (and RemasterScrollSpeed / RemasterEvenScroll) without a keyboard.
+		// View only: it moves the player's camera exactly as the arrow keys would.
+		const Int demoStart = TheGlobalData->m_remasterScrollDemoStart;
+		if (TheGlobalData->m_remasterScrollDemo && TheGameLogic != nullptr && TheGameLogic->isInGame() && !TheGameLogic->isInShellGame()
+			&& TheTacticalView != nullptr && (Int)TheGameLogic->getFrame() >= demoStart && (Int)TheGameLogic->getFrame() < demoStart + 25 * 30)
+		{
+			static const Bool legs[8][4] = {	// up, down, left, right
+				{ false, false, false, true }, { false, true, false, true }, { false, true, false, false }, { false, true, true, false },
+				{ false, false, true, false }, { true, false, true, false }, { true, false, false, false }, { true, false, false, true } };
+			static const char* const legNames[8] = { "right", "down-right", "down", "down-left", "left", "up-left", "up", "up-right" };
+			static Int s_leg = -1;
+			static Int s_legsLogged = 0;
+			static Coord3D s_legStart = { 0, 0, 0 };
+			const Int leg = (Int)((((Int)TheGameLogic->getFrame() - demoStart) / 30) % 8);
+			if (leg != s_leg)
+			{
+				const Coord3D now = TheTacticalView->getPosition();
+				if (s_leg >= 0 && s_legsLogged < 24)
+				{
+					++s_legsLogged;
+					const Real dx = now.x - s_legStart.x;
+					const Real dy = now.y - s_legStart.y;
+					NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterCamera scroll demo: leg %s moved %.1f map units in 30 frames (dx %.1f, dy %.1f)",
+						legNames[s_leg], sqrtf(dx * dx + dy * dy), dx, dy);
+				}
+				s_leg = leg;
+				s_legStart = now;
+			}
+			for (Int d = 0; d < 4; ++d)
+				scrollDir[d] = legs[leg][d];
+			m_isScrolling = true;
+			m_scrollType = SCROLL_KEY;
+			TheInGameUI->setScrolling(TRUE);
+		}
+		else if (TheGlobalData->m_remasterScrollDemo && m_isScrolling && m_scrollType == SCROLL_KEY && TheGameLogic != nullptr
+			&& (Int)TheGameLogic->getFrame() >= demoStart + 25 * 30 && (Int)TheGameLogic->getFrame() < demoStart + 26 * 30)
+		{
+			// the demo is over (24 legs logged): let go of the "keys" so later test pictures are not moved by it
+			for (Int d = 0; d < 4; ++d)
+				scrollDir[d] = false;
+			m_isScrolling = false;
+			m_scrollType = SCROLL_NONE;
+			TheInGameUI->setScrolling(FALSE);
+		}
+
 		if (m_isScrolling && !TheInGameUI->isScrolling())
 		{
 			// If we've been forced to stop scrolling (script action?)
@@ -525,6 +574,27 @@ GameMessageDisposition LookAtTranslator::translateGameMessage(const GameMessage*
 				}
 			}
 			break;
+			}
+
+			// 0 Hour Remastered (comfort options): RemasterScrollSpeed (percent on top of the game's own scroll speed slider)
+			// and RemasterEvenScroll (same map speed in every direction). With both at their classic values the step above is
+			// passed on untouched. View only: scrolling moves the player's camera, nothing else.
+			{
+				const Real remasterSpeed = RemasterCamera_ScrollSpeed();
+				const Bool remasterEven = RemasterCamera_EvenScroll();
+				if (remasterSpeed != 1.0f || remasterEven)
+				{
+					RemasterCamera_AdjustScroll(offset.x, offset.y, TheGlobalData->m_horizontalScrollSpeedFactor,
+						TheGlobalData->m_verticalScrollSpeedFactor, remasterSpeed, remasterEven, m_scrollType != SCROLL_RMB);
+					static Bool s_logged = FALSE;
+					if (!s_logged)
+					{
+						s_logged = TRUE;
+						NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterCamera: scroll speed %.0f%%, even scroll %s (sideways factor %.2f, up/down factor %.2f, game slider %.2f)",
+							remasterSpeed * 100.0f, remasterEven ? "on" : "off", TheGlobalData->m_horizontalScrollSpeedFactor,
+							TheGlobalData->m_verticalScrollSpeedFactor, TheGlobalData->m_keyboardScrollFactor);
+					}
+				}
 			}
 
 			TheInGameUI->setScrollAmount(offset);

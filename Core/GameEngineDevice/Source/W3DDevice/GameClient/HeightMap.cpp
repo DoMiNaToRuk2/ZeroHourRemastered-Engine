@@ -90,6 +90,8 @@
 #include "WW3D2/scene.h"
 #include "W3DDevice/GameClient/W3DPoly.h"
 #include "W3DDevice/GameClient/W3DCustomScene.h"
+#include "GameClient/RemasterCamera.h"	// 0 Hour Remastered: camera tilt setting (terrain window under a steep camera)
+#include "GameNetwork/GeneralsOnline/NGMP_include.h"	// NetworkLog (release log)
 
 #include "Common/UnitTimings.h" //Contains the DO_UNIT_TIMINGS define jba.
 
@@ -1790,6 +1792,36 @@ void HeightMapRenderObjClass::updateCenter(CameraClass *camera, const Vector3 *c
 
 		newOrgX = (visMaxX+visMinX)/2 - m_x/2;
 		newOrgY = (visMaxY+visMinY)/2 - m_y/2;
+
+		// 0 Hour Remastered (comfort options, camera tilt): the search above tests ground points against the camera's
+		// frustum, whose far plane was made from the window drawn LAST frame. After a jump of a steep, high camera that far
+		// plane can lie in front of all the ground in view: the search finds nothing, the sums above then put the window at
+		// the middle of the map, and the far plane made from that window can hide the ground again - no ground is drawn from
+		// then on. With RemasterCameraPitch set, a search that found nothing puts the window round the look-at point instead
+		// (the sum the flat camera uses below). Drawing only; without the setting this code is not reached.
+		if (RemasterCamera_PitchDegrees() > 0.0f)
+		{
+			const Bool foundNothing = RemasterCamera_TerrainSearchFoundNothing(visMinX, visMinY, visMaxX, visMaxY);
+			static Int s_logged = 0;
+			if (s_logged < 24 && (foundNothing || IABS(newOrgX - m_map->getDrawOrgX()) > m_x/2 || IABS(newOrgY - m_map->getDrawOrgY()) > m_y/2))
+			{
+				++s_logged;
+				float zNear = 0.0f, zFar = 0.0f;
+				camera->Get_Clip_Planes(zNear, zFar);
+				NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterCamera terrain window: %s; camera %.0f,%.0f,%.0f pitch %.1f far plane %.0f; view on the ground cells x %.0f..%.0f y %.0f..%.0f; "
+					"found x %d..%d y %d..%d; window was at %d,%d (size %d x %d, map %d x %d)",
+					foundNothing ? "search found NO ground, window put round the look-at point" : "window jumps",
+					camera_location.X, camera_location.Y, camera_location.Z, cameraPitch * 180.0f / PI, zFar, minX, maxX, minY, maxY,
+					visMinX, visMaxX, visMinY, visMaxY, m_map->getDrawOrgX(), m_map->getDrawOrgY(), m_x, m_y, m_map->getXExtent(), m_map->getYExtent());
+			}
+			if (foundNothing)
+			{
+				const Vector3 viewDir = camera->Get_Forward_Dir();
+				const Real shift = 0.25f * ((m_x+m_y)/2 * MAP_XY_FACTOR);
+				newOrgX = WWMath::Round((cameraPivot->X + viewDir.X * shift)/MAP_XY_FACTOR) - m_x/2 + m_map->getBorderSizeInline();
+				newOrgY = WWMath::Round((cameraPivot->Y + viewDir.Y * shift)/MAP_XY_FACTOR) - m_y/2 + m_map->getBorderSizeInline();
+			}
+		}
 	}
 	else
 	{
