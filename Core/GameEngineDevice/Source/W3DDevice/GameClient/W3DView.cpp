@@ -294,6 +294,13 @@ void W3DView::buildCameraPosition( Vector3& sourcePos, Vector3& targetPos )
 		{
 			const Bool playerCamera = m_isUserControlled && !(TheGameLogic != nullptr && TheGameLogic->isInShellGame());
 			pitch = RemasterCamera_BuildPitch(pitch, wantedPitch, TheGlobalData->m_cameraPitch, playerCamera);
+			// the tilt comes and goes with cutscenes: work out the map-edge scroll limits again for the new camera
+			static Bool s_lastPlayerCamera = FALSE;
+			if (playerCamera != s_lastPlayerCamera)
+			{
+				s_lastPlayerCamera = playerCamera;
+				m_cameraAreaConstraintsValid = false;
+			}
 			static Bool s_logged = FALSE;
 			if (playerCamera && !s_logged)
 			{

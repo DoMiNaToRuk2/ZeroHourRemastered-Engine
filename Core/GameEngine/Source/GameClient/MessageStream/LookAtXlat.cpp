@@ -446,7 +446,7 @@ GameMessageDisposition LookAtTranslator::translateGameMessage(const GameMessage*
 		// camera went on each leg. Proves live scrolling (and RemasterScrollSpeed / RemasterEvenScroll) without a keyboard.
 		// View only: it moves the player's camera exactly as the arrow keys would.
 		if (TheGlobalData->m_remasterScrollDemo && TheGameLogic != nullptr && TheGameLogic->isInGame() && !TheGameLogic->isInShellGame()
-			&& TheTacticalView != nullptr && TheGameLogic->getFrame() >= 300)
+			&& TheTacticalView != nullptr && TheGameLogic->getFrame() >= 300 && TheGameLogic->getFrame() < 300 + 25 * 30)
 		{
 			static const Bool legs[8][4] = {	// up, down, left, right
 				{ false, false, false, true }, { false, true, false, true }, { false, true, false, false }, { false, true, true, false },
@@ -475,6 +475,16 @@ GameMessageDisposition LookAtTranslator::translateGameMessage(const GameMessage*
 			m_isScrolling = true;
 			m_scrollType = SCROLL_KEY;
 			TheInGameUI->setScrolling(TRUE);
+		}
+		else if (TheGlobalData->m_remasterScrollDemo && m_isScrolling && m_scrollType == SCROLL_KEY && TheGameLogic != nullptr
+			&& TheGameLogic->getFrame() >= 300 + 25 * 30 && TheGameLogic->getFrame() < 300 + 26 * 30)
+		{
+			// the demo is over (24 legs logged): let go of the "keys" so later test pictures are not moved by it
+			for (Int d = 0; d < 4; ++d)
+				scrollDir[d] = false;
+			m_isScrolling = false;
+			m_scrollType = SCROLL_NONE;
+			TheInGameUI->setScrolling(FALSE);
 		}
 
 		if (m_isScrolling && !TheInGameUI->isScrolling())
