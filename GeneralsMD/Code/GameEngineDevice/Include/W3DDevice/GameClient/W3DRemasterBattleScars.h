@@ -13,7 +13,10 @@
 //  - explosions whose effect has no scorch mark of its own (structure deaths, SCUD / bomb truck / MOAB / daisy cutter /
 //    nuke blasts, vehicles blowing up) get one (decided in FXList.cpp from the effect's name and camera shake);
 //  - the marks are thin dark soot blended over the lit ground with the ground's own light level, so sun, shadows and
-//    the ground's detail still show through them.
+//    the ground's detail still show through them;
+//  - however many marks pile up on one spot, together they never cover more than a fixed share of the ground
+//    (stackCapAt, a little different from place to place): a much-shelled place ends up mottled charred dark
+//    brown-grey, never lighter than one mark and never flat black.
 //
 // Rules this file keeps: it only draws. It never changes the height map, pathing, objects or any game logic, it reads
 // the logic frame number only as a clock, and it uses no random numbers at all (hashes of positions). With the switch
@@ -29,6 +32,11 @@ class Vector3;
 /// A scorch mark was asked for (BaseHeightMapRenderObjClass::addScorch). Returns TRUE when battle scars are on and this
 /// file took it (the classic list must then not add it); FALSE = switch off, do the classic thing.
 Bool W3DRemasterBattleScars_AddScorch(BaseHeightMapRenderObjClass* terrain, const Vector3& location, Real radius, Int type);
+
+/// The burnt patch a wreck leaves where it sank (called by W3DRemasterWrecks, drawing side only): soft charred ground
+/// about the size of the hull and turned the way the hull lay. halfLength = half the hull's length in world units,
+/// angle = the hull's heading in radians. Any fresh blast mark right under it becomes part of it (no doubled dark patch).
+void W3DRemasterBattleScars_AddWreckPatch(BaseHeightMapRenderObjClass* terrain, Real x, Real y, Real halfLength, Real angle);
 
 /// Draw the marks (called where the classic scorch marks are drawn, inside the terrain's render).
 void W3DRemasterBattleScars_Draw(BaseHeightMapRenderObjClass* terrain);
