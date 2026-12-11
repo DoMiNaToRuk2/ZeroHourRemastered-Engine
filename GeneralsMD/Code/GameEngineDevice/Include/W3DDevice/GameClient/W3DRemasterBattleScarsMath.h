@@ -102,13 +102,15 @@ inline Pick pick(float x, float y, float blastRadius, int kind)
 		kind = kindForRadius(blastRadius);
 	const uint32_t h = hashPlace(x, y, 17u + (uint32_t)kind);
 	p.variant = kindFirst(kind) + (int)(hash32(h ^ 0xA511E9B3u) % (uint32_t)kindCount(kind));
-	// The pictures keep a clear border and soot rays reach further than the old round blob, so the mark is drawn a
-	// little wider than the blast radius, and no two are quite the same size.
-	p.radius = blastRadius * (1.10f + 0.35f * unit(hash32(h ^ 0x68E31DA4u)));
+	// The soot of a picture fills only the middle of its square (the rest is thin smears, flecks and a clear border), so
+	// the square is drawn wider than the blast: the dark middle then comes out about as big as the blast itself (as big
+	// as the classic round mark was). No two marks are quite the same size.
+	static const float widen[KIND_COUNT] = { 1.90f, 1.95f, 1.30f, 1.60f, 1.15f };
+	p.radius = blastRadius * widen[kind] * (0.90f + 0.28f * unit(hash32(h ^ 0x68E31DA4u)));
 	if (p.radius < 6.0f)
 		p.radius = 6.0f;
 	p.angle = 6.2831853f * unit(hash32(h ^ 0xB5297A4Du));
-	static const float base[KIND_COUNT] = { 0.78f, 0.88f, 0.90f, 0.86f, 0.55f };
+	static const float base[KIND_COUNT] = { 0.90f, 0.94f, 0.94f, 0.92f, 0.60f };
 	p.strength = base[kind] * (0.88f + 0.12f * unit(hash32(h ^ 0x1B56C4E9u)));
 	return p;
 }
@@ -289,7 +291,7 @@ inline void paint(int variant, float px, float py, float rgb[3], float* alpha)
 	const float blotch = fbm(px * 5.0f, py * 5.0f, seed + 9u, 4);	// broad unevenness
 	// soot streaks are never ruler-straight: the angle they are looked up with wanders a little with distance
 	const float wander = ang + (fbm(px * 3.0f + 40.0f, py * 3.0f + 40.0f, seed + 6u, 2) - 0.5f) * 0.9f;
-	const float mottle = 0.58f + 0.42f * smooth(0.25f, 0.70f, blotch);	// the soot is never one flat black
+	const float mottle = 0.74f + 0.26f * smooth(0.25f, 0.70f, blotch);	// the soot is never one flat black
 	if (kind == KIND_SOFT)
 	{
 		a = smooth(0.92f, 0.10f, r) * 0.95f;
