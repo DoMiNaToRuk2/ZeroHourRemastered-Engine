@@ -1318,6 +1318,13 @@ Int OptionPreferences::getRemasterUpgradeParts()
 	return 0;
 }
 
+// 0 Hour Remastered (glowing tracers): RemasterGlowTracers = Off (default, also when missing) / On: bullet tracers get a
+// white-hot core and a soft streak of light that feeds the bloom. Drawing only: speed, length, life and hits are unchanged.
+Int OptionPreferences::getRemasterGlowTracers()
+{
+	return remasterOnOffKey(*this, "RemasterGlowTracers");
+}
+
 // 0 Hour Remastered (road wheels): RemasterRoadWheels = Off (default) / On: tanks show 3D road wheels that turn with the
 // tracks (draw-only ZHR_RW add-on models, client only).
 Int OptionPreferences::getRemasterRoadWheels()

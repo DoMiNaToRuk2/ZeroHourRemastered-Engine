@@ -158,6 +158,7 @@ public:
 	Int getRemasterWaterRefraction(); ///< 0 Hour Remastered: RemasterWaterRefraction = Off (default, also when missing) / On (1 / Yes): the bed and things under the water wobble with the waves (drawing only)
 	Int getRemasterWaterWakes(); ///< 0 Hour Remastered: RemasterWaterWakes = Off (default, also when missing) / On (1 / Yes): wakes and splashes on water (drawing only)
 	Int getRemasterWaterRainRipples(); ///< 0 Hour Remastered: RemasterWaterRainRipples = Off (default, also when missing) / On (1 / Yes): rain rings and splash dots on the new water of rainy maps (drawing only)
+	Int getRemasterGlowTracers(); ///< 0 Hour Remastered: RemasterGlowTracers = Off (default, also when missing) / On: glowing bullet tracers (hotter core, soft streak of light). Drawing only
 	Int getRemasterRoadWheels(); ///< 0 Hour Remastered: RemasterRoadWheels = Off (default) / On: draw-only turning road wheels on tanks
 	Int getRemasterTankDeaths();  ///< 0 Hour Remastered: RemasterTankDeaths = Off (default) / On: draw-only tank death effects (turret pop-off, burning hulk, secondary blasts)
 	Int getRemasterBattleScars(); ///< 0 Hour Remastered: RemasterBattleScars = Off (default, also when missing) / On: lasting scorch marks (many more, slow fade, varied shapes). Drawing only
