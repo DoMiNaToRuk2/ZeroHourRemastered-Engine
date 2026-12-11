@@ -35,13 +35,96 @@
 #include "Common/LocalFileSystem.h"
 #include "GameClient/GameClient.h"
 #include "Win32Device/GameClient/Win32Mouse.h"
+#include "Win32Device/GameClient/RemasterSharpCursor.h"	// Zero Hour Remastered: crisp cursors on big screens
+#include "Common/OptionPreferences.h"	// Options.ini RemasterSharpHUD
+#include "GameClient/Display.h"
+#include "GameNetwork/GeneralsOnline/NGMP_include.h"	// NetworkLog (release log)
 #include "WinMain.h"
+
+#include <cstdio>
+#include <vector>
 
 
 // EXTERN /////////////////////////////////////////////////////////////////////////////////////////
 extern Win32Mouse *TheWin32Mouse;
 
 HCURSOR cursorResources[Mouse::NUM_MOUSE_CURSORS][MAX_2D_CURSOR_DIRECTIONS];
+
+// Zero Hour Remastered (sharp interface): crisp mouse cursors on big screens, see RemasterSharpCursor.h.
+// Draw only (Windows draws the cursor): nothing here is read by game logic.
+static int s_sharpCursorSize = 0;		///< pixel size the loaded cursors were made for (32 = the original files, 0 = nothing loaded yet)
+static int s_sharpCursorSwitch = -2;	///< RemasterSharpHUD: -2 = not read yet, 0 = off, 1 = on
+
+/// Is RemasterSharpHUD on? Options.ini RemasterSharpHUD = On / Off (default Off, also when missing), overridden by
+/// -remasterSharpHUD <on|off>. Read once. (Read here directly so the cursor code stands on its own.)
+static bool remasterSharpCursorOn()
+{
+	if (s_sharpCursorSwitch == -2)
+	{
+		int on = RemasterSharpCursor_FindSwitch(GetCommandLineA(), "-remasterSharpHUD");
+		if (on < 0)
+		{
+			OptionPreferences prefs;
+			OptionPreferences::const_iterator it = prefs.find("RemasterSharpHUD");
+			on = (it != prefs.end()) ? RemasterSharpCursor_ParseOnOff(it->second.str()) : 0;
+		}
+		s_sharpCursorSwitch = on;
+	}
+	return s_sharpCursorSwitch == 1;
+}
+
+/// How many lines high the picture is that the cursor is drawn over: the game window's inside once the display is
+/// up, the chosen resolution before that.
+static int remasterSharpCursorScreenHeight()
+{
+	if (TheDisplay && ApplicationHWnd)
+	{
+		RECT rect;
+		if (::GetClientRect(ApplicationHWnd, &rect) && rect.bottom - rect.top > 0)
+			return rect.bottom - rect.top;
+		return (int)TheDisplay->getHeight();
+	}
+	return TheGlobalData ? TheGlobalData->m_yResolution : 0;
+}
+
+/// The cursor size (pixels) wanted right now: 32 = the original cursor files.
+static int remasterSharpCursorWantedSize()
+{
+	if (!remasterSharpCursorOn())
+		return 32;
+	// test only: -remasterSharpCursorSize <33..128> fixes the size whatever the screen (pictures of the 1440p / 4K
+	// cursor on a smaller monitor)
+	static int forced = -2;
+	if (forced == -2)
+		forced = RemasterSharpCursor_FindNumber(GetCommandLineA(), "-remasterSharpCursorSize");
+	if (forced > 32)
+		return forced > 128 ? 128 : forced;
+	return RemasterSharpCursor_SizeForHeight(remasterSharpCursorScreenHeight());
+}
+
+/// Loads a cursor file and has every frame redrawn at size x size. nullptr = could not (the caller then loads the
+/// original file the normal way).
+static HCURSOR remasterLoadSharpCursor(const char *path, int size, int &framesOut)
+{
+	FILE *file = fopen(path, "rb");
+	if (!file)
+		return nullptr;
+	std::vector<uint8_t> original;
+	uint8_t block[4096];
+	size_t got;
+	while ((got = fread(block, 1, sizeof(block), file)) > 0 && original.size() < 4 * 1024 * 1024)
+		original.insert(original.end(), block, block + got);
+	fclose(file);
+
+	std::vector<uint8_t> sharp;
+	int frames = 0;
+	if (!RemasterSharpCursor_UpscaleAni(original.data(), original.size(), size, sharp, &frames))
+		return nullptr;
+	HCURSOR cursor = (HCURSOR)CreateIconFromResourceEx(sharp.data(), (DWORD)sharp.size(), FALSE, 0x00030000, size, size, 0);
+	if (cursor)
+		framesOut += frames;
+	return cursor;
+}
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 // PRIVATE FUNCTIONS //////////////////////////////////////////////////////////////////////////////
 ///////////////////////////////////////////////////////////////////////////////////////////////////
@@ -383,6 +466,12 @@ void Win32Mouse::regainFocus()
 is created to avoid cursor corruption on buggy ATI Radeon cards. */
 void Win32Mouse::initCursorResources()
 {
+	// Zero Hour Remastered (sharp interface): with RemasterSharpHUD on and a screen higher than 1080 lines every
+	// cursor is redrawn bigger and smooth-edged from its own file as it is loaded (off / small screen: untouched).
+	const int sharpSize = remasterSharpCursorWantedSize();
+	const DWORD sharpStart = GetTickCount();
+	Int sharpFiles = 0, sharpDone = 0, sharpFrames = 0;
+
 	for (Int cursor=FIRST_CURSOR; cursor<NUM_MOUSE_CURSORS; cursor++)
 	{
 		for (Int direction=0; direction<m_cursorInfo[cursor].numDirections; direction++)
@@ -409,18 +498,63 @@ void Win32Mouse::initCursorResources()
 
 					if (TheLocalFileSystem->doesFileExist(fname.str()))
 					{
-						cursorResources[cursor][direction]=LoadCursorFromFile(fname.str());
+						if (sharpSize > 32)
+							cursorResources[cursor][direction]=remasterLoadSharpCursor(fname.str(), sharpSize, sharpFrames);
+						if (cursorResources[cursor][direction])
+							sharpDone++;
+						else
+							cursorResources[cursor][direction]=LoadCursorFromFile(fname.str());
 						loaded = TRUE;
 					}
 				}
 
 				if (!loaded)
-					cursorResources[cursor][direction]=LoadCursorFromFile(resourcePath);
+				{
+					if (sharpSize > 32)
+						cursorResources[cursor][direction]=remasterLoadSharpCursor(resourcePath, sharpSize, sharpFrames);
+					if (cursorResources[cursor][direction])
+						sharpDone++;
+					else
+						cursorResources[cursor][direction]=LoadCursorFromFile(resourcePath);
+				}
+				sharpFiles++;
 				DEBUG_ASSERTCRASH(cursorResources[cursor][direction], ("MissingCursor %s",resourcePath));
 			}
 		}
 //		SetCursor(cursorResources[cursor][m_directionFrame]);
 	}
+
+	if (sharpFiles > 0 || s_sharpCursorSize == 0)
+	{
+		if (!remasterSharpCursorOn())
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterSharpHUD cursors: off (original 32 pixel cursors)");
+		else if (sharpSize <= 32)
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterSharpHUD cursors: on, screen %d lines high: the original 32 pixel cursors fit, nothing redrawn",
+				remasterSharpCursorScreenHeight());
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterSharpHUD cursors: on, %d pixels (screen %d lines high): %d of %d cursor files redrawn (%d frames) in %d ms",
+				sharpSize, remasterSharpCursorScreenHeight(), sharpDone, sharpFiles, sharpFrames, (int)(GetTickCount() - sharpStart));
+	}
+	s_sharpCursorSize = sharpSize;
+}
+
+/// Zero Hour Remastered (sharp interface): the screen size changed (resolution or window mode switch) so the
+/// cursors no longer fit it: let go of the loaded ones and load them again at the new size.
+static void remasterReloadCursorsForNewSize(Win32Mouse *mouse)
+{
+	SetCursor( nullptr );
+	for (Int cursor=0; cursor<Mouse::NUM_MOUSE_CURSORS; cursor++)
+	{
+		for (Int direction=0; direction<MAX_2D_CURSOR_DIRECTIONS; direction++)
+		{
+			if (cursorResources[cursor][direction])
+			{
+				DestroyCursor(cursorResources[cursor][direction]);
+				cursorResources[cursor][direction]=nullptr;
+			}
+		}
+	}
+	mouse->initCursorResources();
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -433,6 +567,10 @@ void Win32Mouse::setCursor( MouseCursor cursor )
 
 	if (m_lostFocus)
 		return;	//stop messing with mouse cursor if we don't have focus.
+
+	// Zero Hour Remastered (sharp interface): follow a resolution / window mode change
+	if (s_sharpCursorSize != 0 && remasterSharpCursorWantedSize() != s_sharpCursorSize)
+		remasterReloadCursorsForNewSize(this);
 
 	if (cursor == NONE || !m_visible)
 		SetCursor( nullptr );
