@@ -20,6 +20,7 @@
 #include "GameLogic/Object.h"
 #include "GameLogic/TerrainLogic.h"
 #include "W3DDevice/GameClient/BaseHeightMap.h"
+#include "W3DDevice/GameClient/W3DRemasterBattleScars.h"
 #include "GameNetwork/GeneralsOnline/NGMP_include.h"	// NetworkLog (release log)
 
 namespace
@@ -42,6 +43,8 @@ struct Wreck
 	Coord3D pos;	// last known position
 	float groundZ;
 	float radius;	// footprint
+	float halfLength;	// half the hull's length on the ground
+	float heading;	// which way the hull lies (radians)
 	float height;
 	float p;	// progress 0..1
 	float mul[3], add[3];	// the light right now
@@ -179,6 +182,16 @@ void readPlace(Drawable* d, const Object* obj, Wreck& w)
 	if (radius > 40.0f)
 		radius = 40.0f;
 	w.radius = radius;
+	// Half the hull's length for the burnt patch: the object's own shape (a box's long half / a cylinder's radius), kept
+	// between half and four fifths of the footprint (the footprint is a circle round the whole model, turret and gun
+	// included, so it is wider than the hull itself).
+	float half = obj->getGeometryInfo().getMajorRadius();
+	if (half < radius * 0.50f)
+		half = radius * 0.50f;
+	if (half > radius * 0.80f)
+		half = radius * 0.80f;
+	w.halfLength = half;
+	w.heading = obj->getOrientation();
 	w.height = radius * 0.45f;
 	w.groundZ = groundHeight(w.pos.x, w.pos.y);
 	Real waterZ = 0.0f, terrainZ = 0.0f;
@@ -199,21 +212,14 @@ void leaveScorch(Wreck& w, UnsignedInt frame, const char* when)
 				w.wet ? "in water" : (!onGround ? "in the air" : "hidden or under the shroud"));
 		return;
 	}
-	const unsigned id = (unsigned)w.id;
-	const float r = W3DRemasterWrecks_ScorchRadius(w.radius);
-	Coord3D at = w.pos;
-	at.z = w.groundZ;
-	TheGameClient->addScorch(&at, r, (Scorches)(SCORCH_1 + (int)(W3DRemasterWrecks_Hash01(id, 1) * 3.999f)));
-	const float ang = W3DRemasterWrecks_Hash01(id, 2) * 6.2831853f;
-	const float off = r * (0.45f + 0.3f * W3DRemasterWrecks_Hash01(id, 3));
-	Coord3D side = at;
-	side.x += cosf(ang) * off;
-	side.y += sinf(ang) * off;
-	TheGameClient->addScorch(&side, r * (0.45f + 0.2f * W3DRemasterWrecks_Hash01(id, 4)), (Scorches)(SCORCH_1 + (int)(W3DRemasterWrecks_Hash01(id, 5) * 3.999f)));
+	// One soft charred patch, about as big as the hull and lying the way the hull lay (drawing side only; the scorch
+	// marks' own long life, slow fade and stacking limit apply to it).
+	W3DRemasterBattleScars_AddWreckPatch(TheTerrainRenderObject, w.pos.x, w.pos.y, w.halfLength, w.heading);
 	if (s_logged < 40 || s_logAll)
 	{
 		++s_logged;
-		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterWrecks: f=%u wreck id %u %s: scorched patch r=%.1f at %.0f,%.0f", frame, (unsigned)w.id, when, r, at.x, at.y);
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterWrecks: f=%u wreck id %u %s: scorched patch half-length %.1f (footprint %.1f) heading %.0f deg at %.0f,%.0f", frame,
+			(unsigned)w.id, when, w.halfLength, w.radius, w.heading * 57.29578f, w.pos.x, w.pos.y);
 	}
 }
 

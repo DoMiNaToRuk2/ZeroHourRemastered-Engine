@@ -22,7 +22,7 @@ enum Kind
 	KIND_SHELL = 0,	///< a shell / rocket hit: small soot blob with a few streaks
 	KIND_BLAST,	///< a bomb / big explosion: dark core, long soot rays, speckle
 	KIND_BURN,	///< a superweapon / very large fire: a wide, patchy, ragged charred area
-	KIND_WRECK,	///< under a burnt-out vehicle: dense soot and oil, slightly oval
+	KIND_WRECK,	///< under a burnt-out vehicle: soft patchy charred ground with a few oily blotches, longer than wide
 	KIND_SOFT,	///< a plain soft dark patch (the classic "shadow" scorch)
 	KIND_COUNT
 };
@@ -87,7 +87,34 @@ inline int kindForRadius(float radius)
 }
 
 /// How much wider than the blast each kind's square is drawn.
-const float WIDEN_SHELL = 1.50f, WIDEN_BLAST = 1.55f, WIDEN_BURN = 1.25f, WIDEN_WRECK = 1.40f, WIDEN_SOFT = 1.15f;
+const float WIDEN_SHELL = 1.50f, WIDEN_BLAST = 1.55f, WIDEN_BURN = 1.25f, WIDEN_WRECK = 1.05f, WIDEN_SOFT = 1.15f;
+
+/// However many marks lie on top of each other, the soot never covers more of the ground than this: a much-shelled
+/// place settles at a charred dark brown-grey with the ground's own detail still showing, not a pool of flat black.
+/// (One mark alone is never darker than this either: see the strengths in pick.)
+const float STACK_CAP = 0.86f;
+
+/// How strong (0..1, at its darkest point) a new mark may be drawn at a place where the older marks under it already
+/// cover 'covered' of the ground, so that all of them together stay within STACK_CAP.
+inline float capAlpha(float want, float covered)
+{
+	if (covered >= STACK_CAP)
+		return 0.0f;
+	if (covered < 0.0f)
+		covered = 0.0f;
+	const float room = (STACK_CAP - covered) / (1.0f - covered);
+	return want < room ? want : room;
+}
+
+/// The burnt patch a wreck leaves (halfLength = half the hull's length, world units): half the width of the square its
+/// picture is drawn in. The picture's soot is at half strength about 0.6 of the way out along the hull and gone by
+/// 0.85, so the patch reads as a little smaller than the hull and feathers out at about the hull's own outline.
+const float WRECK_PATCH_WIDEN = 1.45f;
+inline float wreckPatchRadius(float halfLength)
+{
+	const float r = halfLength * WRECK_PATCH_WIDEN;
+	return r < 7.0f ? 7.0f : (r > 34.0f ? 34.0f : r);
+}
 
 /// Everything decided for a new mark from where it is and how big the blast was.
 struct Pick
@@ -113,7 +140,9 @@ inline Pick pick(float x, float y, float blastRadius, int kind)
 	if (p.radius < 6.0f)
 		p.radius = 6.0f;
 	p.angle = 6.2831853f * unit(hash32(h ^ 0xB5297A4Du));
-	static const float base[KIND_COUNT] = { 0.98f, 1.00f, 0.80f, 0.97f, 0.62f };	// a great burn is wide, not pitch black
+	// never above STACK_CAP: one mark alone is dark soot, not a black hole; a great burn is wide and lighter still; a wreck's
+	// patch is charred ground (its picture is thin and patchy on top of this), clearly lighter than a shell's soot
+	static const float base[KIND_COUNT] = { 0.84f, 0.86f, 0.78f, 0.80f, 0.60f };
 	p.strength = base[kind] * (0.90f + 0.10f * unit(hash32(h ^ 0x1B56C4E9u)));
 	return p;
 }
@@ -325,7 +354,7 @@ inline void paint(int variant, float px, float py, float rgb[3], float* alpha)
 	const uint32_t seed = 1000u + (uint32_t)variant * 7919u;
 	float x = px, y = py;
 	if (kind == KIND_WRECK)
-		y *= 1.35f;	// a vehicle is longer than wide
+		y *= 1.45f;	// a vehicle is longer than wide (the picture's x runs along the hull)
 	else if (kind == KIND_SHELL || kind == KIND_BLAST)
 		y *= 0.86f + 0.40f * unit(hash32(seed ^ 0x5BD1E995u));	// no two are the same roundness (a shell comes in at an angle)
 	const float r = sqrtf(x * x + y * y);
@@ -386,14 +415,20 @@ inline void paint(int variant, float px, float py, float rgb[3], float* alpha)
 	}
 	else	// KIND_WRECK
 	{
-		// dense soot where the hull sat, an oily stain creeping out of it
-		const float outline = 0.56f + 0.16f * ringNoise(ang, 2.0f, seed + 1u, 3);
-		const float core = smooth(outline, outline * 0.62f, rr);
-		const float oilEdge = outline * 1.28f + (fbm(px * 6.0f, py * 6.0f, seed + 2u, 3) - 0.5f) * 0.45f;
-		const float oil = smooth(oilEdge, oilEdge * 0.70f, r) * 0.50f;
-		const float speck = smooth(0.6f, 0.8f, grain) * 0.14f * smooth(0.95f, 0.5f, r);
-		a = 1.0f - (1.0f - core * (0.84f + 0.16f * mottle)) * (1.0f - oil) * (1.0f - speck);
-		ash = smooth(outline * 0.8f, outline * 1.35f, r) * 0.30f;
+		// Charred ground where a hull burnt out: no hard core and no outline. The soot thins out over a long, uneven
+		// feather (the distance it is looked up with wanders with broad noise, so the patch is lumpy, not an oval), it
+		// is patchy inside (the ground shows through between the darker places) and only a few blotches near the middle,
+		// where fuel and oil burnt, are properly dark.
+		const float wob = (fbm(px * 2.6f + 11.0f, py * 2.6f + 17.0f, seed + 1u, 3) - 0.5f) * 0.30f;
+		const float rw = r + wob + rag * 0.10f;
+		const float outline = 0.74f + 0.18f * ringNoise(ang, 1.6f, seed + 3u, 2);
+		const float body = smooth(outline, outline * 0.42f, rw);
+		const float patch = 0.62f + 0.38f * smooth(0.28f, 0.66f, blotch);
+		const float oil = smooth(0.46f, 0.62f, fbm(px * 4.2f + 5.0f, py * 4.2f + 9.0f, seed + 2u, 3)) * smooth(0.66f, 0.15f, r) * body;
+		const float dust = smooth(0.94f, 0.40f, rw) * 0.09f * (0.4f + blotch);
+		a = body * patch * (0.80f + 0.20f * grain) * 0.88f;
+		a = 1.0f - (1.0f - a) * (1.0f - oil * 0.62f) * (1.0f - dust);
+		ash = smooth(outline * 0.30f, outline * 0.95f, rw) * 0.80f;
 	}
 	// every picture ends well inside its cell (so neighbours on the sheet never show at a mark's edge)
 	const float edge = px * px > py * py ? fabsf(px) : fabsf(py);
@@ -402,9 +437,19 @@ inline void paint(int variant, float px, float py, float rgb[3], float* alpha)
 	// soot: near black with a little warm brown; ash: dusty grey-brown. The ground's own colour shows through the
 	// thin parts, so this only needs to be dark and slightly uneven.
 	const float t = clamp01(ash * (0.75f + 0.5f * grain));
-	rgb[0] = 0.070f + (0.200f - 0.070f) * t;
-	rgb[1] = 0.060f + (0.165f - 0.060f) * t;
-	rgb[2] = 0.052f + (0.130f - 0.052f) * t;
+	if (kind == KIND_WRECK)
+	{
+		// charred earth: dark brown-grey, paler and dustier towards the rim
+		rgb[0] = 0.115f + (0.235f - 0.115f) * t;
+		rgb[1] = 0.094f + (0.196f - 0.094f) * t;
+		rgb[2] = 0.078f + (0.158f - 0.078f) * t;
+	}
+	else
+	{
+		rgb[0] = 0.082f + (0.205f - 0.082f) * t;
+		rgb[1] = 0.069f + (0.170f - 0.069f) * t;
+		rgb[2] = 0.058f + (0.135f - 0.058f) * t;
+	}
 }
 
 /// Paint the whole sheet as ATLAS_PIXELS x ATLAS_PIXELS A8R8G8B8 pixels (alpha = how much soot).

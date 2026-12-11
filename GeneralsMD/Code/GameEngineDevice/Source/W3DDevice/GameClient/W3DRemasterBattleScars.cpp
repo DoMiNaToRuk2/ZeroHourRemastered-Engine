@@ -45,6 +45,8 @@ const UnsignedInt FADE_CHECK_FRAMES = LOGICFRAMES_PER_SECOND;	// how often a pat
 const UnsignedInt HURRY_CHECK_FRAMES = LOGICFRAMES_PER_SECOND / 4;	// ... while a mark in it is on its short way out (count limit)
 const Int FADE_REBUILDS_PER_FRAME = 1;	// patches rebuilt in one frame because of a fade step (new marks are never held back)
 const UnsignedInt ABSORB_FRAMES = 45 * LOGICFRAMES_PER_SECOND;	// a wreck's patch swallows another mark on its spot for this long
+const int CPU_MIP = 3;	// the copy of the pictures the stacking limit reads: 32 x 32 a picture
+const int CPU_PIXELS = ATLAS_PIXELS >> CPU_MIP, CPU_CELL = CELL_PIXELS >> CPU_MIP;
 const UnsignedInt LOG_FRAMES = 30 * LOGICFRAMES_PER_SECOND;	// a statistics line to the log this often (when something changed)
 const int DEDUPE_LOOKBACK = 600;	// a new mark is compared with this many of the newest ones
 
@@ -63,6 +65,7 @@ struct Mark
 	UnsignedByte permanent;	// painted on the map: never fades, never counted
 	UnsignedByte step;	// fade step it was last built with
 	UnsignedByte test;	// laid by the testing aid (-remasterBattleScarsFill)
+	UnsignedByte hull;	// the burnt patch of a wreck, sized and turned like its hull (W3DRemasterBattleScars_AddWreckPatch)
 };
 
 struct Tile
@@ -113,6 +116,7 @@ public:
 std::vector<Mark> s_marks;	// oldest first
 std::vector<Tile> s_tiles;
 ScarTextureClass* s_texture = nullptr;
+std::vector<unsigned char> s_cpuAlpha;	// how much soot each picture has where (a small copy of the sheet's alpha), for the stacking limit
 bool s_textureFailed = false;
 bool s_settingsRead = false;
 UnsignedInt s_lifeFrames = 900 * 30;	// 0 = never fade
@@ -123,7 +127,7 @@ UnsignedInt s_lastLog = 0;
 // statistics (for the log)
 struct Stats
 {
-	UnsignedInt classic, autoBlast, autoWreck, satellites, refreshed, absorbed, expired, pushedOut, skippedAir, skippedWater, rebuilds, overflow, test;
+	UnsignedInt classic, autoBlast, autoWreck, satellites, refreshed, absorbed, expired, pushedOut, skippedAir, skippedWater, rebuilds, overflow, test, hull, held;
 };
 Stats s_stats = {};
 Stats s_statsLogged = {};
@@ -244,6 +248,12 @@ void ensureTexture()
 				s_textureFailed = true;
 			break;
 		}
+		if (size == CPU_PIXELS)
+		{
+			s_cpuAlpha.resize((size_t)size * size);
+			for (size_t i = 0; i < s_cpuAlpha.size(); ++i)
+				s_cpuAlpha[i] = (unsigned char)(level[i] >> 24);
+		}
 		Int pitch = 0;
 		unsigned char* data = (unsigned char*)surf->Lock(&pitch);
 		if (data != nullptr)
@@ -282,8 +292,65 @@ unsigned lightColour()
 std::vector<VertexFormatXYZDUV1> s_buildVerts;
 std::vector<unsigned short> s_buildIndices;
 
-/// Cut one mark to the ground and add its triangles. FALSE = the tile's buffers are full.
-bool buildMark(BaseHeightMapRenderObjClass* terrain, WorldHeightMap* map, const Mark& m, unsigned diffuse, Tile& t)
+/// An older mark lying (partly) under the one being built.
+struct Under
+{
+	float x, y, inv, cosA, sinA, alpha;
+	int variant;
+};
+std::vector<Under> s_under;
+std::vector<float> s_markAlpha;	// every mark's strength right now (strength x fade), same order as s_marks
+std::vector<float> s_roomGrid;	// per ground corner under the mark being built: how much of its strength the limit leaves (-1 = not worked out yet)
+
+/// How much of the ground at this place the older marks (s_under) already cover, 0..STACK_CAP.
+float coveredAt(float x, float y)
+{
+	float clear = 1.0f;
+	for (const Under& u : s_under)
+	{
+		const float dx = x - u.x, dy = y - u.y;
+		const float lx = (dx * u.cosA + dy * u.sinA) * u.inv;
+		if (lx <= -1.0f || lx >= 1.0f)
+			continue;
+		const float ly = (-dx * u.sinA + dy * u.cosA) * u.inv;
+		if (ly <= -1.0f || ly >= 1.0f)
+			continue;
+		const int px = (u.variant % ATLAS_CELLS) * CPU_CELL + (int)((0.5f + 0.5f * lx) * (float)CPU_CELL);
+		const int py = (u.variant / ATLAS_CELLS) * CPU_CELL + (int)((0.5f + 0.5f * ly) * (float)CPU_CELL);
+		clear *= 1.0f - u.alpha * (float)s_cpuAlpha[(size_t)py * CPU_PIXELS + px] * (1.0f / 255.0f);
+		if (clear <= 1.0f - STACK_CAP)
+			return STACK_CAP;
+	}
+	return 1.0f - clear;
+}
+
+/// The older marks under mark number index (they are before it in s_marks; any patch of ground).
+void gatherUnder(size_t index)
+{
+	s_under.clear();
+	if (s_cpuAlpha.empty())
+		return;
+	const Mark& m = s_marks[index];
+	for (size_t j = 0; j < index; ++j)
+	{
+		const float a = s_markAlpha[j];
+		if (a <= 0.004f)
+			continue;
+		const Mark& o = s_marks[j];
+		const float reach = (m.radius + o.radius) * 1.4143f;
+		const float dx = o.x - m.x, dy = o.y - m.y;
+		if (dx * dx + dy * dy >= reach * reach)
+			continue;
+		Under u;
+		u.x = o.x; u.y = o.y; u.inv = 1.0f / o.radius; u.cosA = o.cosA; u.sinA = o.sinA; u.alpha = a; u.variant = o.variant;
+		s_under.push_back(u);
+	}
+}
+
+/// Cut one mark to the ground and add its triangles. alpha = its strength now; where older marks lie under it (s_under)
+/// it is drawn weaker, so that all of them together never cover more of the ground than STACK_CAP.
+/// FALSE = the tile's buffers are full.
+bool buildMark(BaseHeightMapRenderObjClass* terrain, WorldHeightMap* map, const Mark& m, float alpha, unsigned light, Tile& t, bool* held)
 {
 	const Int border = map->getBorderSizeInline();
 	const float half = m.radius * (fabsf(m.cosA) + fabsf(m.sinA));
@@ -293,6 +360,11 @@ bool buildMark(BaseHeightMapRenderObjClass* terrain, WorldHeightMap* map, const 
 	if (minY < -border) minY = -border;
 	if (maxX > map->getXExtent() - border - 2) maxX = map->getXExtent() - border - 2;
 	if (maxY > map->getYExtent() - border - 2) maxY = map->getYExtent() - border - 2;
+	const unsigned plain = ((unsigned)(alpha * 255.0f + 0.5f) << 24) | light;
+	const bool limited = !s_under.empty() && maxX >= minX && maxY >= minY;
+	const Int gridW = maxX - minX + 2;
+	if (limited)
+		s_roomGrid.assign((size_t)gridW * (size_t)(maxY - minY + 2), -1.0f);
 	for (Int j = minY; j <= maxY; ++j)
 	{
 		for (Int i = minX; i <= maxX; ++i)
@@ -336,11 +408,32 @@ bool buildMark(BaseHeightMapRenderObjClass* terrain, WorldHeightMap* map, const 
 				if ((Int)s_buildVerts.size() + n > MAX_TILE_VERTICES || (Int)s_buildIndices.size() + (n - 2) * 3 > MAX_TILE_INDICES)
 					return false;
 				const unsigned short base = (unsigned short)s_buildVerts.size();
+				float room[4] = { 1.0f, 1.0f, 1.0f, 1.0f };	// at this cell's corners 00, 10, 01, 11
+				if (limited)
+				{
+					for (int c = 0; c < 4; ++c)
+					{
+						float& slot = s_roomGrid[(size_t)(j - minY + (c >> 1)) * gridW + (size_t)(i - minX + (c & 1))];
+						if (slot < 0.0f)
+						{
+							slot = capAlpha(alpha, coveredAt((c & 1) ? x1 : x0, (c >> 1) ? y1 : y0)) / alpha;
+							if (slot < 0.98f)
+								*held = true;
+						}
+						room[c] = slot;
+					}
+				}
 				for (int v = 0; v < n; ++v)
 				{
 					VertexFormatXYZDUV1 out;
 					out.x = poly[v].x; out.y = poly[v].y; out.z = poly[v].z;
-					out.diffuse = diffuse;
+					out.diffuse = plain;
+					if (limited)
+					{
+						const float fx = clamp01((out.x - x0) / MAP_XY_FACTOR), fy = clamp01((out.y - y0) / MAP_XY_FACTOR);
+						const float r = (room[0] + (room[1] - room[0]) * fx) * (1.0f - fy) + (room[2] + (room[3] - room[2]) * fx) * fy;
+						out.diffuse = ((unsigned)(alpha * r * 255.0f + 0.5f) << 24) | light;
+					}
 					atlasUV(m.variant, poly[v].lx, poly[v].ly, &out.u1, &out.v1);
 					s_buildVerts.push_back(out);
 					if (out.z < t.minZ) t.minZ = out.z;
@@ -375,6 +468,9 @@ void rebuildTile(BaseHeightMapRenderObjClass* terrain, WorldHeightMap* map, Tile
 	t.maxX = t.maxY = t.maxZ = -1.0e30f;
 	const unsigned light = lightColour();
 	bool full = false;
+	s_markAlpha.resize(s_marks.size());
+	for (size_t i = 0; i < s_marks.size(); ++i)
+		s_markAlpha[i] = clamp01(s_marks[i].strength * (float)stepOf(s_marks[i], now) / (float)ALPHA_STEPS);
 	// newest first: if the patch of ground is so full that its buffers run out, it is the oldest marks that are left out
 	for (size_t i = s_marks.size(); i-- > 0; )
 	{
@@ -385,10 +481,16 @@ void rebuildTile(BaseHeightMapRenderObjClass* terrain, WorldHeightMap* map, Tile
 		m.step = (UnsignedByte)stepOf(m, now);
 		if (m.step == 0 || full)
 			continue;
-		const float alpha = clamp01(m.strength * (float)m.step / (float)ALPHA_STEPS);
-		const unsigned diffuse = ((unsigned)(alpha * 255.0f + 0.5f) << 24) | light;
+		const float alpha = s_markAlpha[i];
+		if (alpha <= 0.004f)
+			continue;
+		gatherUnder(i);
+		bool held = false;
 		const size_t keepV = s_buildVerts.size(), keepI = s_buildIndices.size();
-		if (!buildMark(terrain, map, m, diffuse, t))
+		const bool fits = buildMark(terrain, map, m, alpha, light, t, &held);
+		if (held)
+			++s_stats.held;
+		if (!fits)
 		{
 			s_buildVerts.resize(keepV);	// no half marks
 			s_buildIndices.resize(keepI);
@@ -528,12 +630,12 @@ void logStats(UnsignedInt now)
 				snprintf(top + strlen(top), sizeof(top) - strlen(top), " %d,%d(%d)", (int)(tx / tn), (int)(ty / tn), (int)tn);
 		}
 	}
-	NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterBattleScars: f=%u marks %d (classic %u, blast %u, wreck %u, splatter %u, test %u, refreshed %u, "
-		"merged %u, faded %u, pushed out %u, in air %u, on water %u) drawn patches %d tris %d, rebuilds %u, full patches %u, busiest patch at %d,%d (%d marks), "
-		"top patches%s",
-		(unsigned)now, (int)s_marks.size(), s_stats.classic, s_stats.autoBlast, s_stats.autoWreck, s_stats.satellites, s_stats.test, s_stats.refreshed,
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterBattleScars: f=%u marks %d (classic %u, blast %u, wreck %u, hull patch %u, splatter %u, test %u, refreshed %u, "
+		"merged %u, faded %u, pushed out %u, in air %u, on water %u) drawn patches %d tris %d, rebuilds %u (marks held back by the stacking limit %u), full patches %u, "
+		"busiest patch at %d,%d (%d marks), top patches%s",
+		(unsigned)now, (int)s_marks.size(), s_stats.classic, s_stats.autoBlast, s_stats.autoWreck, s_stats.hull, s_stats.satellites, s_stats.test, s_stats.refreshed,
 		s_stats.absorbed, s_stats.expired, s_stats.pushedOut, s_stats.skippedAir, s_stats.skippedWater, s_lastDrawnTiles, s_lastDrawnTris, s_stats.rebuilds,
-		s_stats.overflow, (int)bx, (int)by, (int)bn, top);
+		s_stats.held, s_stats.overflow, (int)bx, (int)by, (int)bn, top);
 }
 
 Mark* addMark(float x, float y, float blastRadius, int kind, bool permanent, UnsignedInt now, bool satellite)
@@ -569,7 +671,7 @@ Mark* addMark(float x, float y, float blastRadius, int kind, bool permanent, Uns
 			const float dx = m.x - x, dy = m.y - y;
 			if (dx * dx + dy * dy < reach * reach && p.radius > m.radius * 0.4f && p.radius < m.radius * 2.5f)
 			{
-				if (p.radius > m.radius)
+				if (p.radius > m.radius && !m.hull)	// a hull's patch keeps the hull's size
 					m.radius = p.radius > MAX_RADIUS ? MAX_RADIUS : p.radius;
 				if (Tile* t = findTile(m.tile))
 					t->dirty = TRUE;
@@ -788,6 +890,71 @@ Bool W3DRemasterBattleScars_AddScorch(BaseHeightMapRenderObjClass* terrain, cons
 	}
 	pushOutOldest(now);
 	return TRUE;
+}
+
+void W3DRemasterBattleScars_AddWreckPatch(BaseHeightMapRenderObjClass* terrain, Real x, Real y, Real halfLength, Real angle)
+{
+	if (terrain == nullptr || !RemasterBattleScars_On() || !(halfLength > 0.5f))
+		return;
+	readSettings();
+	const UnsignedInt now = nowFrame();
+	const float radius = wreckPatchRadius(halfLength);
+	// One burn, not two: a fresh small blast mark right under the hull (the vehicle's own death blast, a last shell) goes
+	// away quietly (the short fade of the count limit) instead of sitting under the patch as a black disc; another hull's
+	// patch on the very same spot is simply made fresh again.
+	const size_t first = s_marks.size() > (size_t)DEDUPE_LOOKBACK ? s_marks.size() - DEDUPE_LOOKBACK : 0;
+	for (size_t i = s_marks.size(); i-- > first; )
+	{
+		Mark& m = s_marks[i];
+		if (m.permanent || m.test || m.evictFrame >= 0 || now < m.birth)
+			continue;
+		const float dx = m.x - x, dy = m.y - y;
+		const float d2 = dx * dx + dy * dy;
+		if (m.hull)
+		{
+			if (d2 < radius * radius * 0.09f)
+			{
+				m.birth = now;
+				if (Tile* t = findTile(m.tile))
+					t->dirty = TRUE;
+				++s_stats.refreshed;
+				return;
+			}
+			continue;
+		}
+		if ((m.kind == KIND_SHELL || m.kind == KIND_WRECK) && now - m.birth < ABSORB_FRAMES && d2 < radius * radius * 0.30f && m.radius < radius * 1.8f)
+		{
+			m.evictFrame = (Int)now;
+			if (Tile* t = findTile(m.tile))
+			{
+				t->hurryUntil = now + EVICT_FRAMES * LOGICFRAMES_PER_SECOND / FRAMES_PER_SECOND + LOGICFRAMES_PER_SECOND;
+				t->dirty = TRUE;
+			}
+			++s_stats.absorbed;
+		}
+	}
+	const Pick p = pick(x, y, radius, KIND_WRECK);	// which of the wreck pictures and how strong, from the place
+	Mark m = {};
+	m.x = x;
+	m.y = y;
+	m.radius = radius;
+	m.cosA = cosf(angle);
+	m.sinA = sinf(angle);
+	m.strength = p.strength;
+	m.birth = now;
+	m.evictFrame = -1;
+	m.tile = tileKeyFor(x, y);
+	m.variant = (UnsignedByte)p.variant;
+	m.kind = (UnsignedByte)KIND_WRECK;
+	m.step = (UnsignedByte)ALPHA_STEPS;
+	m.hull = 1;
+	s_marks.push_back(m);
+	Tile& t = tileFor(m.tile);
+	++t.marks;
+	t.dirty = TRUE;
+	growTileBounds(t, m);
+	++s_stats.hull;
+	pushOutOldest(now);
 }
 
 void W3DRemasterBattleScars_Draw(BaseHeightMapRenderObjClass* terrain)
