@@ -48,6 +48,7 @@
 #include "Lib/BaseType.h"
 #include "VideoDevice/Bink/BinkVideoPlayer.h"
 #include "Common/AudioAffect.h"
+#include "Common/RemasterComfort.h"	// 0 Hour Remastered: RemasterMasterVolume
 #include "Common/GameAudio.h"
 #include "Common/GameMemory.h"
 #include "Common/GlobalData.h"
@@ -219,6 +220,14 @@ Int BinkVideoPlayer::calculateMovieAudioVolume( Real volume )
 {
 	// Never let volume go to 0, as Bink will interpret that as "play at full volume".
 	Int mod = (Int) ((volume * 0.8f) * 100) + 1;
+	// 0 Hour Remastered (comfort options): the master volume scales movie sound too. Unchanged at the default 100;
+	// below it never 0 (see above).
+	const int masterPercent = RemasterMasterVolume_Percent();
+	if (masterPercent < 100)
+	{
+		const Int scaled = (Int)((32768*mod)/100 * RemasterMasterVolume_LevelFromPercent(masterPercent));
+		return scaled < 1 ? 1 : scaled;
+	}
 	return (32768*mod)/100;
 }
 

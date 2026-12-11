@@ -36,6 +36,7 @@
 #include "Common/GameLOD.h"
 #include "Common/GlobalData.h"
 #include "Common/OptionPreferences.h"
+#include "Common/RemasterComfort.h"	// 0 Hour Remastered: skip intro, master volume
 
 #include "GameClient/ClientInstance.h"
 #include "GameClient/Display.h"
@@ -1276,6 +1277,24 @@ Int OptionPreferences::getRemasterShadowInfantryDecals()
 Int OptionPreferences::getRemasterShadowTerrain()
 {
 	return remasterOnOffKey(*this, "RemasterShadowTerrain");
+}
+
+// 0 Hour Remastered (comfort options): RemasterSkipIntro = Off (default, also when missing) / On: the game goes straight
+// to the main menu, without the start-up logo movie and logo screens. Client only.
+Int OptionPreferences::getRemasterSkipIntro()
+{
+	return remasterOnOffKey(*this, "RemasterSkipIntro");
+}
+
+// 0 Hour Remastered (comfort options): RemasterMasterVolume = 0..100 (default 100, also when missing or not a number):
+// one overall loudness on top of the music / sound / voice levels. Sound output only.
+Int OptionPreferences::getRemasterMasterVolume()
+{
+	Int percent = 100;
+	OptionPreferences::const_iterator it = find("RemasterMasterVolume");
+	if (it != end())
+		RemasterMasterVolume_ParsePercent(it->second.str(), percent);
+	return percent;
 }
 
 // 0 Hour Remastered (Phase 6): RemasterHDTextures = Off (default) / On: mount GameData\RemasterHD\*.hdbig (HD model, effect and UI

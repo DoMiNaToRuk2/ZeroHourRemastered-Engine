@@ -37,6 +37,7 @@
 #include "VideoDevice/FFmpeg/FFmpegFile.h"
 #include "VideoDevice/FFmpeg/FFmpegMovieAudio.h"
 #include "Common/AudioAffect.h"
+#include "Common/RemasterComfort.h"	// 0 Hour Remastered: RemasterMasterVolume
 #include "Common/GameAudio.h"
 #include "Common/GameMemory.h"
 #include "Common/GlobalData.h"
@@ -267,7 +268,8 @@ static Real movieGainFromBinkVolume( Int binkVolume )
 {
 	if ( binkVolume <= 0 )
 		return 0.0f;
-	const Real v = binkVolume / 32768.0f;
+	// 0 Hour Remastered (comfort options): the master volume scales movie sound too (exactly 1 at the default 100).
+	const Real v = binkVolume / 32768.0f * RemasterMasterVolume_LevelFromPercent(RemasterMasterVolume_Percent());
 	Real gain = 1.045f * powf( v, 5.0f / 3.0f );
 	return gain > 1.0f ? 1.0f : gain;
 }
