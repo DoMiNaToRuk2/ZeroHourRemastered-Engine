@@ -2144,6 +2144,35 @@ Int parseRemasterWaterWakesDemo(char *args[], int num)
 	return 2;
 }
 
+// 0 Hour Remastered (battle scars): -remasterBattleScars <on|off> overrides RemasterBattleScars; -remasterBattleScarsLife
+// <seconds> and -remasterBattleScarsMax <n> override the two optional keys (testing aids). Drawing only.
+Int parseRemasterBattleScars(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterBattleScarsSwitch = args[1];
+	}
+	return 2;
+}
+
+Int parseRemasterBattleScarsLife(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterBattleScarsLifeSwitch = args[1];
+	}
+	return 2;
+}
+
+Int parseRemasterBattleScarsMax(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterBattleScarsMaxSwitch = args[1];
+	}
+	return 2;
+}
+
 // 0 Hour Remastered (tank deaths): -remasterTankDeaths <on|off> overrides RemasterTankDeaths. Client only.
 Int parseRemasterTankDeaths(char *args[], int num)
 {
@@ -3030,6 +3059,9 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterUpgradePartsForce", parseRemasterUpgradePartsForce },
 	{ "-remasterRoadWheels", parseRemasterRoadWheels },
 	{ "-remasterTankDeaths", parseRemasterTankDeaths },
+	{ "-remasterBattleScars", parseRemasterBattleScars },
+	{ "-remasterBattleScarsLife", parseRemasterBattleScarsLife },
+	{ "-remasterBattleScarsMax", parseRemasterBattleScarsMax },
 	{ "-remasterSnowFX", parseRemasterSnowFX },
 	{ "-remasterWaterWakes", parseRemasterWaterWakes },
 	{ "-remasterWaterWakesDemo", parseRemasterWaterWakesDemo },

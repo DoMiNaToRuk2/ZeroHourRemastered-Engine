@@ -158,6 +158,9 @@ public:
 	Int getRemasterWaterRainRipples(); ///< 0 Hour Remastered: RemasterWaterRainRipples = Off (default, also when missing) / On (1 / Yes): rain rings and splash dots on the new water of rainy maps (drawing only)
 	Int getRemasterRoadWheels(); ///< 0 Hour Remastered: RemasterRoadWheels = Off (default) / On: draw-only turning road wheels on tanks
 	Int getRemasterTankDeaths();  ///< 0 Hour Remastered: RemasterTankDeaths = Off (default) / On: draw-only tank death effects (turret pop-off, burning hulk, secondary blasts)
+	Int getRemasterBattleScars(); ///< 0 Hour Remastered: RemasterBattleScars = Off (default, also when missing) / On: lasting scorch marks (many more, slow fade, varied shapes). Drawing only
+	Real getRemasterBattleScarsLife(); ///< 0 Hour Remastered: RemasterBattleScarsLife = seconds a scorch mark lasts, 30..7200 (default 900; 0 = never fades)
+	Int getRemasterBattleScarsMax(); ///< 0 Hour Remastered: RemasterBattleScarsMax = the most scorch marks kept, 100..4000 (default 1500)
 	Int getRemasterUpgradeParts(); ///< 0 Hour Remastered: RemasterUpgradeParts = Off (default) / On: draw-only upgrade parts on units
 	Int getRemasterSoftParticles(); ///< 0 Hour Remastered: RemasterSoftParticles = Off (default) / On: particles fade where they meet the scene (F6)
 	Real getRemasterSoftParticlesFade(); ///< 0 Hour Remastered: RemasterSoftParticlesFade = 0.05..4 (default 0.5): the fade length per particle size (F6)

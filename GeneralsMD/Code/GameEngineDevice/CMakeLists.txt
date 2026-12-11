@@ -58,6 +58,8 @@ set(GAMEENGINEDEVICE_SRC
     Include/W3DDevice/GameClient/W3DPoly.h
     Include/W3DDevice/GameClient/W3DProjectedShadow.h
 #    Include/W3DDevice/GameClient/W3DPropBuffer.h
+    Include/W3DDevice/GameClient/W3DRemasterBattleScars.h
+    Include/W3DDevice/GameClient/W3DRemasterBattleScarsMath.h
     Include/W3DDevice/GameClient/W3DRemasterCaptureList.h
     Include/W3DDevice/GameClient/W3DRemasterDebris.h
     Include/W3DDevice/GameClient/W3DRemasterDebrisSim.h
@@ -179,6 +181,7 @@ set(GAMEENGINEDEVICE_SRC
     Source/W3DDevice/GameClient/W3DRemasterWakes.cpp
     Source/W3DDevice/GameClient/W3DRemasterRenderTools.cpp
     Source/W3DDevice/GameClient/W3DRemasterSnow.cpp
+    Source/W3DDevice/GameClient/W3DRemasterBattleScars.cpp
     Source/W3DDevice/GameClient/W3DRemasterTankDeaths.cpp
 #    Source/W3DDevice/GameClient/W3DPropBuffer.cpp
     Source/W3DDevice/GameClient/W3DRoadBuffer.cpp

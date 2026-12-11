@@ -66,6 +66,8 @@
 
 #include "GameLogic/AIPathfind.h"
 #include "GameLogic/TerrainLogic.h"
+#include "W3DDevice/GameClient/W3DRemasterBattleScars.h"
+#include "GameClient/RemasterBattleScars.h"
 #include "W3DDevice/GameClient/TerrainTex.h"
 #include "W3DDevice/GameClient/W3DDynamicLight.h"
 #include "W3DDevice/GameClient/W3DScene.h"
@@ -172,6 +174,9 @@ Int BaseHeightMapRenderObjClass::freeMapResources()
 //=============================================================================
 void BaseHeightMapRenderObjClass::drawScorches()
 {
+	// 0 Hour Remastered (battle scars): with RemasterBattleScars on, the lasting marks are drawn here (the classic list
+	// below is then empty apart from marks made before the switch came on; with the switch off this call does nothing).
+	W3DRemasterBattleScars_Draw(this);
 
 	updateScorches();
 	if (m_curNumScorchIndices == 0) {
@@ -1874,6 +1879,7 @@ void BaseHeightMapRenderObjClass::freeScorchBuffers()
 	REF_PTR_RELEASE(m_vertexScorch);
 	REF_PTR_RELEASE(m_indexScorch);
 	REF_PTR_RELEASE(m_scorchTexture);
+	W3DRemasterBattleScars_ReleaseResources();	// 0 Hour Remastered (battle scars): our buffers go with the classic ones
 }
 
 //=============================================================================
@@ -2036,6 +2042,7 @@ void BaseHeightMapRenderObjClass::clearAllScorches()
 	m_numScorches=0;
 	m_scorchesInBuffer=0;
 #endif
+	W3DRemasterBattleScars_Clear();	// 0 Hour Remastered (battle scars): our lasting marks go too
 }
 
 //=============================================================================
@@ -2046,6 +2053,10 @@ void BaseHeightMapRenderObjClass::clearAllScorches()
 void BaseHeightMapRenderObjClass::addScorch(Vector3 location, Real radius, Scorches type)
 {
 #ifdef DO_SCORCH
+	// 0 Hour Remastered (battle scars): with RemasterBattleScars on, our lasting marks take every scorch mark (drawing only;
+	// switch off = FALSE and the classic list below works exactly as before). The extra type codes are ours alone.
+	if (W3DRemasterBattleScars_AddScorch(this, location, radius, (Int)type) || (Int)type >= REMASTER_SCAR_FIRST)
+		return;
 	if (m_numScorches >= MAX_SCORCH_MARKS) {
 		Int i;
 		for (i=0; i<MAX_SCORCH_MARKS-1; i++) {
@@ -2376,6 +2387,7 @@ void BaseHeightMapRenderObjClass::staticLightingChanged()
 	scheduleFullUpdate();
 
 	// Cause the scorches to get updated with new lighting.
+	W3DRemasterBattleScars_Invalidate();	// 0 Hour Remastered (battle scars): ours too
 	m_scorchesInBuffer = 0; // If we just allocated the buffers, we got no scorches in the buffer.
 	m_curNumScorchVertices=0;
 	m_curNumScorchIndices=0;

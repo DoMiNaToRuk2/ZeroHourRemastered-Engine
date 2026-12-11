@@ -169,6 +169,7 @@ set(GAMEENGINE_SRC
 #    Include/GameClient/ExtendedMessageBox.h
 #    Include/GameClient/FontDesc.h
     Include/GameClient/FXList.h
+    Include/GameClient/RemasterBattleScars.h
     Include/GameClient/Gadget.h
     Include/GameClient/GadgetCheckBox.h
     Include/GameClient/GadgetComboBox.h
