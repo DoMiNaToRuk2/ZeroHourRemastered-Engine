@@ -149,7 +149,6 @@ public:
 	Int getRemasterSkipIntro(); ///< 0 Hour Remastered: RemasterSkipIntro = Off (default, also when missing) / On: no start-up logos. Client only
 	Int getRemasterMasterVolume(); ///< 0 Hour Remastered: RemasterMasterVolume = 0..100 (default 100, also when missing): overall loudness. Sound output only
 	Int getRemasterHDTextures(); ///< 0 Hour Remastered: RemasterHDTextures = Off (default) / On: mount the HD texture archives (Phase 6)
-	Int getRemasterSharpHUD(); ///< 0 Hour Remastered: RemasterSharpHUD = Off (default, also when missing) / On: sharp interface (high-res interface art, crisp on-unit markers and cursors)
 	Int getRemasterBuildingDebris(); ///< 0 Hour Remastered: RemasterBuildingDebris = Off (default) / On: client-only debris chunks from destroyed buildings
 	Int getRemasterRagdolls(); ///< 0 Hour Remastered: RemasterRagdolls = Off (default) / On: draw-only limp bodies for dying infantry
 	Int getRemasterRain(); ///< 0 Hour Remastered: RemasterRain = 0 off (default) / 1 some maps / 2 always (Off / Some / Always accepted): rain, drawing only
@@ -163,6 +162,8 @@ public:
 	Int getRemasterTankDeaths();  ///< 0 Hour Remastered: RemasterTankDeaths = Off (default) / On: draw-only tank death effects (turret pop-off, burning hulk, secondary blasts)
 	Int getRemasterBattleScars(); ///< 0 Hour Remastered: RemasterBattleScars = Off (default, also when missing) / On: lasting scorch marks (many more, slow fade, varied shapes). Drawing only
 	Int getRemasterSmoothShroud(); ///< 0 Hour Remastered: RemasterSmoothShroud = Off (default, also when missing) / On: smooth fog-of-war edge. Drawing only
+	Int getRemasterSharpHUD();	///< Zero Hour Remastered: RemasterSharpHUD = Off (default, also when missing) / On: sharp, screen-sized on-unit markers and interface art. Drawing only
+	AsciiString getRemasterHUDScale() const;	///< Zero Hour Remastered: RemasterHUDScale = size of the on-unit markers in percent (50..300, 100 when missing), as written. Drawing only
 	Real getRemasterBattleScarsLife(); ///< 0 Hour Remastered: RemasterBattleScarsLife = seconds a scorch mark lasts, 30..7200 (default 900; 0 = never fades)
 	Int getRemasterBattleScarsMax(); ///< 0 Hour Remastered: RemasterBattleScarsMax = the most scorch marks kept, 100..4000 (default 1500)
 	Int getRemasterUpgradeParts(); ///< 0 Hour Remastered: RemasterUpgradeParts = Off (default) / On: draw-only upgrade parts on units

@@ -2256,6 +2256,34 @@ Int parseRemasterSmoothShroud(char *args[], int num)
 	return 2;
 }
 
+// Zero Hour Remastered (sharp interface): -remasterSharpHUD <on|off> overrides RemasterSharpHUD and -remasterHUDScale
+// <percent 50..300> overrides RemasterHUDScale (size of the on-unit markers). Drawing only.
+Int parseRemasterSharpHUD(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterSharpHUDSwitch = args[1];
+	}
+	return 2;
+}
+
+Int parseRemasterHUDScale(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterHUDScaleSwitch = args[1];
+	}
+	return 2;
+}
+
+// Testing aid for pictures: -remasterHudDemo makes selected units also show sample rank chevrons, ammo pips and passenger
+// pips (whatever they really have), so one picture shows every on-unit marker. Drawing only; without it nothing happens.
+Int parseRemasterHudDemo(char *args[], int num)
+{
+	TheWritableGlobalData->m_remasterHudDemo = TRUE;
+	return 1;
+}
+
 Int parseRemasterBattleScarsLife(char *args[], int num)
 {
 	if (num > 1)
@@ -2324,13 +2352,6 @@ Int parseRemasterHDTextures(char *args[], int num)
 // 0 Hour Remastered (sharp interface): -remasterSharpHUD <on|off> overrides RemasterSharpHUD;
 // -remasterSharpHUDArtDir <folder> (testing aid) takes the high-res interface pages from that folder instead of
 // GameData\RemasterHUD. Read by ArchiveFileSystem::loadMods (after the engine-init command line is parsed).
-Int parseRemasterSharpHUD(char *args[], int num)
-{
-	if (num > 1)
-		TheWritableGlobalData->m_remasterSharpHUDSwitch = args[1];
-	return 2;
-}
-
 Int parseRemasterSharpHUDArtDir(char *args[], int num)
 {
 	if (num > 1)
@@ -3197,6 +3218,9 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterTankDeaths", parseRemasterTankDeaths },
 	{ "-remasterBattleScars", parseRemasterBattleScars },
 	{ "-remasterSmoothShroud", parseRemasterSmoothShroud },
+	{ "-remasterSharpHUD", parseRemasterSharpHUD },
+	{ "-remasterHUDScale", parseRemasterHUDScale },
+	{ "-remasterHudDemo", parseRemasterHudDemo },
 	{ "-remasterBattleScarsLife", parseRemasterBattleScarsLife },
 	{ "-remasterBattleScarsMax", parseRemasterBattleScarsMax },
 	{ "-remasterSnowFX", parseRemasterSnowFX },
@@ -3211,7 +3235,6 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterRagdolls", parseRemasterRagdolls },
 	{ "-remasterRain", parseRemasterRain },
 	{ "-remasterHDTexturesDir", parseRemasterHDTexturesDir },
-	{ "-remasterSharpHUD", parseRemasterSharpHUD },
 	{ "-remasterSharpHUDArtDir", parseRemasterSharpHUDArtDir },
 	{ "-remasterHDTerrainScale", parseRemasterHDTerrainScale },
 	{ "-remasterSoftParticlesFade", parseRemasterSoftParticlesFade },

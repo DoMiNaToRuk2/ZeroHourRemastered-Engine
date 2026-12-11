@@ -749,8 +749,6 @@ public:
 	Int m_remasterHDTerrainScale;	///< -remasterHDTerrainScale <1|2|4>: terrain tile atlas scale; 0 = automatic (the HD terrain files' scale, 32-bit at most 2, else 1)
 	Int m_remasterHDTexturesFiles;	///< set by ArchiveFileSystem::loadMods: how many HD texture files were mounted (0 = HD textures off or no pack); the 2D renderer allows mips on UI pages when > 0
 	// Sharp interface (hud-art track): high-res command-bar art, cameos and emblems. Client drawing only.
-	Int m_remasterSharpHUD;	///< Options.ini RemasterSharpHUD = Off (default, also when missing) / On (0 / 1): sharp interface. hud-art part: mount the high-res interface pages GameData\RemasterHUD\*.hdbig (image files under Art\Textures only) in front of everything when the screen is larger than 1920x1080
-	AsciiString m_remasterSharpHUDSwitch;	///< -remasterSharpHUD <on|off>: overrides RemasterSharpHUD
 	AsciiString m_remasterSharpHUDArtDir;	///< -remasterSharpHUDArtDir <folder>: testing aid, mount *.hdbig and *.big from this folder instead of GameData\RemasterHUD (does NOT turn the switch on)
 	Int m_remasterSharpHUDArtFiles;	///< set by ArchiveFileSystem::loadMods: how many high-res interface pages were mounted (0 = switch off, screen not larger than 1080p, or no pack); the 2D renderer allows mips on UI pages when > 0
 	AsciiString m_remasterSoftParticlesRange;	///< -remasterSoftParticlesRange <min,max>: testing aid (F6), the shortest and longest fade lengths in world units (empty = 1,40)
@@ -872,6 +870,11 @@ public:
 	AsciiString m_remasterBattleScarsSwitch;	///< -remasterBattleScars <on|off>: overrides RemasterBattleScars
 	Int m_remasterSmoothShroud;	///< Options.ini RemasterSmoothShroud = Off (default, also when missing) / On: smooth fog-of-war edge (client drawing only, never read by logic)
 	AsciiString m_remasterSmoothShroudSwitch;	///< -remasterSmoothShroud <on|off>: overrides RemasterSmoothShroud
+	Int m_remasterSharpHUD;	///< Options.ini RemasterSharpHUD = Off (default, also when missing) / On: sharp, screen-sized on-unit markers and interface art (client drawing only, never read by logic)
+	AsciiString m_remasterSharpHUDSwitch;	///< -remasterSharpHUD <on|off>: overrides RemasterSharpHUD
+	AsciiString m_remasterHUDScale;	///< Options.ini RemasterHUDScale = on-unit marker size in percent (50..300, 100 when missing), as written (client drawing only)
+	AsciiString m_remasterHUDScaleSwitch;	///< -remasterHUDScale <percent>: overrides RemasterHUDScale
+	Bool m_remasterHudDemo;	///< -remasterHudDemo: testing aid for pictures, selected units also show sample rank chevrons, ammo pips and passenger pips (drawing only)
 	Real m_remasterBattleScarsLife;	///< Options.ini RemasterBattleScarsLife = seconds a mark lasts (default 900, 0 = never fades)
 	AsciiString m_remasterBattleScarsLifeSwitch;	///< -remasterBattleScarsLife <seconds>: overrides it (testing aid)
 	Int m_remasterBattleScarsMax;	///< Options.ini RemasterBattleScarsMax = the most marks kept (default 1500)

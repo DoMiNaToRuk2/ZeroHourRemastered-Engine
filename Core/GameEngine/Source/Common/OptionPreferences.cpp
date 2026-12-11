@@ -1453,12 +1453,6 @@ Int OptionPreferences::getRemasterTankDeaths()
 	return 0;
 }
 
-// 0 Hour Remastered (sharp interface): RemasterSharpHUD = Off (default, also when missing) / On. Drawing only.
-Int OptionPreferences::getRemasterSharpHUD()
-{
-	return remasterOnOffKey(*this, "RemasterSharpHUD");
-}
-
 Int OptionPreferences::getRemasterHDTextures()
 {
 	return remasterOnOffKey(*this, "RemasterHDTextures");
@@ -1951,6 +1945,24 @@ Int OptionPreferences::getRemasterEvenScroll()
 Int OptionPreferences::getRemasterSmoothShroud()
 {
 	return remasterOnOffKey(*this, "RemasterSmoothShroud");
+}
+
+// Zero Hour Remastered (sharp interface): RemasterSharpHUD = Off (default, also when missing) / On: health bars, rank
+// chevrons and pips are drawn sharp and sized with the screen. RemasterHUDScale = their size in percent (50..300, 100
+// when missing), handed on as written; GameClient/RemasterSharpHUD.h reads it. Drawing only.
+Int OptionPreferences::getRemasterSharpHUD()
+{
+	return remasterOnOffKey(*this, "RemasterSharpHUD");
+}
+
+AsciiString OptionPreferences::getRemasterHUDScale() const
+{
+	OptionPreferences::const_iterator it = find("RemasterHUDScale");
+	if (it == end())
+		return AsciiString::TheEmptyString;
+	AsciiString value = it->second;
+	value.trim();
+	return value;
 }
 
 // 0 Hour Remastered (battle scars): RemasterBattleScars = Off (default, also when missing) / On: the scorch marks on the
