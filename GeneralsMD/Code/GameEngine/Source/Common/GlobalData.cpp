@@ -1220,6 +1220,9 @@ GlobalData::GlobalData()
 	m_remasterSceneLightsStrength.clear();
 	m_remasterFogKey = 0.0f;	// fog track
 	m_remasterFog.clear();
+	m_remasterHeatHaze = 0;	// heat haze
+	m_remasterHeatHazeSwitch.clear();
+	m_remasterHeatHazeStrength.clear();
 	m_remasterSceneLightsShadows = 0;
 	m_remasterSceneLightsShadowsSwitch.clear();
 	m_remasterSteadyLightPulses = 0;
@@ -1661,6 +1664,7 @@ void GlobalData::parseGameDataDefinition( INI* ini )
 	TheWritableGlobalData->m_remasterSceneLights = optionPref.getRemasterSceneLights();
 	TheWritableGlobalData->m_remasterSceneLightsStrengthKey = optionPref.getRemasterSceneLightsStrength();
 	TheWritableGlobalData->m_remasterFogKey = optionPref.getRemasterFog();	// fog track
+	TheWritableGlobalData->m_remasterHeatHaze = optionPref.getRemasterHeatHaze();	// heat haze
 	TheWritableGlobalData->m_remasterSceneLightsShadows = optionPref.getRemasterSceneLightsShadows();
 	TheWritableGlobalData->m_remasterSteadyLightPulses = optionPref.getRemasterSteadyLightPulses();
 	TheWritableGlobalData->m_remasterRenderer = optionPref.getRemasterRenderer();
@@ -1949,6 +1953,23 @@ bool RemasterSmoothShroud_On()
 			return false;
 	}
 	return TheGlobalData->m_remasterSmoothShroud != 0;
+}
+
+// 0 Hour Remastered (heat haze): is the switch on? Options.ini RemasterHeatHaze, overridden by -remasterHeatHaze on|off.
+// Asked by the renderer features' set-up only (client drawing); never by game logic.
+bool RemasterHeatHaze_On()
+{
+	if (TheGlobalData == nullptr || TheGlobalData->m_headless)
+		return false;
+	const AsciiString& sw = TheGlobalData->m_remasterHeatHazeSwitch;
+	if (sw.isNotEmpty())
+	{
+		if (sw.compareNoCase("on") == 0 || sw.compareNoCase("1") == 0 || sw.compareNoCase("log") == 0)	// log: on, with the test jobs' extra log lines
+			return true;
+		if (sw.compareNoCase("off") == 0 || sw.compareNoCase("0") == 0)
+			return false;
+	}
+	return TheGlobalData->m_remasterHeatHaze != 0;
 }
 
 // 0 Hour Remastered (battle scars): is the switch on? Options.ini RemasterBattleScars, overridden by -remasterBattleScars

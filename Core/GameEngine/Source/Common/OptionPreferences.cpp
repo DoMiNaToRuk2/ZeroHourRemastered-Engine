@@ -1670,6 +1670,13 @@ Real OptionPreferences::getRemasterFog()
 	return remasterRealKey(*this, "RemasterFog", 0.0f, 0.0f, 1.0f);
 }
 
+// 0 Hour Remastered (heat haze): RemasterHeatHaze = Off (default, also when missing) / On: with the native renderer, the air
+// shimmers over fires, burning wrecks, flame weapons, laser beams and missile / jet exhausts. Drawing only.
+Int OptionPreferences::getRemasterHeatHaze()
+{
+	return remasterOnOffKey(*this, "RemasterHeatHaze");
+}
+
 // 0 Hour Remastered (fx track): RemasterSceneLightsStrength = 0..4 (default 1): how strong that light is.
 Real OptionPreferences::getRemasterSceneLightsStrength()
 {

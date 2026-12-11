@@ -43,6 +43,7 @@
 #include "GameLogic/TerrainLogic.h"
 #include "GameLogic/Module/LaserUpdate.h"
 #include "W3DDevice/GameClient/Module/W3DLaserDraw.h"
+#include "GameClient/RemasterHeatHaze.h"	// 0 Hour Remastered (heat haze): the drawn beam is noted (read only)
 #include "W3DDevice/GameClient/W3DDisplay.h"
 #include "W3DDevice/GameClient/W3DScene.h"
 #include "WW3D2/rinfo.h"
@@ -262,6 +263,10 @@ void W3DLaserDraw::doDrawModule(const Matrix3D* transformMtx)
 		DEBUG_CRASH( ("W3DLaserDraw::doDrawModule() expects its owner drawable %s to have a ClientUpdate = LaserUpdate module.", draw->getTemplate()->getName().str() ));
 		return;
 	}
+
+	// 0 Hour Remastered (heat haze): the air shimmers along a drawn beam (read only; off = one test)
+	if (g_remasterHeatHazeCollect)
+		RemasterHeatHaze_NoteBeam(update->getStartPos(), update->getEndPos(), data->m_outerBeamWidth * update->getWidthScale());
 
 	//If the update has moved the laser, it requires a reset of the laser.
 	if (update->isDirty() || m_selfDirty)

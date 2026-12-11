@@ -50,6 +50,8 @@
 #include "D3D8on11Ext.h"
 #endif
 #include "GameNetwork/GeneralsOnline/NGMP_include.h"	// NetworkLog, the release log (W1's "Renderer features:" line)
+#include "W3DDevice/GameClient/W3DRemasterHeatHaze.h"	// heat haze: the frame's heat sources (drawing only)
+#include "GameClient/RemasterHeatHaze.h"
 #include "W3DDevice/GameClient/W3DRemasterRain.h"	// RemasterWaterRainRipples: is it raining on this map (drawing only)
 
 #include <stdio.h>
@@ -1269,10 +1271,15 @@ static void W3DRemaster_ApplyCpuSets()
 /// F1: W3DView::draw reports the view's 3D scene complete (DX8Wrapper_WorldSceneDoneHook, set only while post-AA, a render scale,
 /// F3's curve or F9's -remasterTaaPoint scene is on). F3 chunk 2: while the shell map is shown behind the menus the curve is replaced by the plain clamp
 /// (the menus stay classic until the user decides otherwise); the change takes effect at this write-back.
+static void W3DRemaster_HazeSubmit();	// heat haze, defined below
+static bool s_hazeOn = false;
+
 static void W3DRemaster_WorldSceneDone()
 {
 	if (!s_rendererExt)
 		return;
+	if (s_hazeOn)
+		W3DRemaster_HazeSubmit();	// heat haze: this frame's heat sources, drawn by the renderer at WorldSceneDone below
 	if (s_f3On)
 	{
 		const bool shell = TheShell != nullptr && TheShell->isShellActive();
@@ -3241,6 +3248,115 @@ static void W3DRemaster_ArmFog()
 	s_rendererExt->SetFogFrame(&f);
 }
 
+// ---------------------------------------------------------------------------------------------------
+// heat haze: RemasterHeatHaze (Options.ini, Off when missing) / -remasterHeatHaze on|off. The air shimmers over fires, burning
+// wrecks, flame weapons, laser beams and missile / jet exhausts: the particle and laser drawing code note what they draw
+// (W3DRemasterHeatHaze.cpp), and once per frame, when the view's 3D scene is complete, the native renderer bends the picture a
+// little over those places (d3d8on11_haze.cpp; never the UI, which is drawn afterwards). Draw only: nothing the logic reads
+// changes, no random numbers. The shell map behind the menus stays classic.
+static Real s_hazeStrength = 1.0f;
+static unsigned int s_hazeFrames = 0, s_hazeFramesWithSources = 0, s_hazeSourceSum = 0, s_hazeMostSources = 0;
+static bool s_hazeLog = false;	///< -remasterHeatHaze log: the test jobs' extra lines
+static unsigned int s_hazeLogBucket = 0;
+
+static void W3DRemaster_ApplyHaze()
+{
+	s_hazeOn = false;
+	s_hazeLog = false;
+	W3DRemasterHeatHaze_Enable(false, false);
+	if (!RemasterHeatHaze_On())
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterHeatHaze: off");
+		return;
+	}
+	if (!s_rendererExt || s_rendererExt->Version() < 24u)
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterHeatHaze: needs the native renderer's extension (version 24); off");
+		return;
+	}
+	s_hazeStrength = 1.0f;
+	if (!TheGlobalData->m_remasterHeatHazeStrength.isEmpty())
+	{
+		Real v = 1.0f;
+		if (W3DRemaster_ParseReal(TheGlobalData->m_remasterHeatHazeStrength, 0.0f, 4.0f, false, v))
+			s_hazeStrength = v;
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterHeatHaze: -remasterHeatHazeStrength '%s' is not 0..4; ignored", TheGlobalData->m_remasterHeatHazeStrength.str());
+	}
+	s_hazeOn = true;
+	s_hazeFrames = s_hazeFramesWithSources = s_hazeSourceSum = s_hazeMostSources = 0;
+	s_hazeLog = TheGlobalData->m_remasterHeatHazeSwitch.compareNoCase("log") == 0;
+	s_hazeLogBucket = 0;
+	W3DRemasterHeatHaze_Enable(true, s_hazeLog);
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterHeatHaze: on (strength %g; the air shimmers over fires, flame weapons, beams and exhausts on the screen, "
+		"at most %d sources a frame, half-size mask; the shell map behind the menus stays classic)", (double)s_hazeStrength, (int)REMASTER_HAZE_MAX_SOURCES);
+}
+
+/// The view's 3D scene is complete: what the particle and laser drawing noted this frame goes to the renderer (and is forgotten)
+static void W3DRemaster_HazeSubmit()
+{
+	static W3DRemasterHazeSource sources[REMASTER_HAZE_MAX_SOURCES];
+	W3DRemasterHazeStats stats;
+	float seconds = 0.0f;
+	const bool paused = TheGameLogic != nullptr && TheGameLogic->isInGame() && TheGameLogic->isGamePaused();
+	// testing aid (-remasterHeatHaze log): every 300 logic frames, where on the whole map the fires are (read before Take empties it)
+	const unsigned int logicFrame = TheGameLogic != nullptr ? (unsigned int)TheGameLogic->getFrame() : 0u;
+	bool logNow = false;
+	char scanText[160];
+	scanText[0] = 0;
+	if (s_hazeLog && logicFrame / 300u != s_hazeLogBucket)
+	{
+		s_hazeLogBucket = logicFrame / 300u;
+		logNow = true;
+		W3DRemasterHeatHaze_ScanText(scanText, (int)sizeof(scanText));
+	}
+	const int n = W3DRemasterHeatHaze_Take(sources, (int)REMASTER_HAZE_MAX_SOURCES, paused, &seconds, &stats);
+	if (TheShell != nullptr && TheShell->isShellActive())
+		return;
+	++s_hazeFrames;
+	if (n > 0)
+	{
+		static RemasterHazeFrame f;
+		memset(&f, 0, sizeof(f));
+		f.size = sizeof(f);
+		f.time = seconds;
+		f.strength = (float)s_hazeStrength;
+		UINT count = 0;
+		for (int i = 0; i < n; ++i)
+		{
+			const W3DRemasterHazeSource& s = sources[i];
+			if (!(s.x > -1e6f && s.x < 1e6f && s.y > -1e6f && s.y < 1e6f && s.z > -1e6f && s.z < 1e6f) || !(s.radius >= 0.5f && s.radius <= 500.0f)
+				|| !(s.strength > 0.0f && s.strength <= 4.0f))
+				continue;
+			RemasterHazeSource& o = f.sources[count++];
+			o.position[0] = s.x;
+			o.position[1] = s.y;
+			o.position[2] = s.z;
+			o.radius = s.radius;
+			o.strength = s.strength;
+			o.rise = s.rise >= 0.0f && s.rise <= 2.0f ? s.rise : 0.0f;
+		}
+		f.count = count;
+		if (count > 0)
+			s_rendererExt->SetHazeFrame(&f);
+		++s_hazeFramesWithSources;
+		s_hazeSourceSum += count;
+		if (count > s_hazeMostSources)
+			s_hazeMostSources = count;
+	}
+	if (logNow && scanText[0] != 0)
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterHeatHaze: scan f=%u on screen %d hot %s", logicFrame, n, scanText);
+	// a release-log line every 1800 drawn frames in which something was hot (proof for the test jobs; nothing while idle)
+	if ((s_hazeFrames % 1800u == 0u || logNow) && s_hazeFramesWithSources > 0)
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterHeatHaze: %u drawn frames, %u with heat sources (mean %.1f, most %u); this frame %d sources "
+			"(fire %d, flame %d, exhaust %d, beam %d) from %d hot particles (%d not counted), strongest %.2f at %.0f,%.0f, logic frame %u",
+			s_hazeFrames, s_hazeFramesWithSources, (double)s_hazeSourceSum / (double)s_hazeFramesWithSources, s_hazeMostSources, n, stats.fire, stats.flame,
+			stats.exhaust, stats.beam, stats.particles, stats.dropped, (double)stats.strongest, (double)stats.strongestX, (double)stats.strongestY,
+			TheGameLogic != nullptr ? (unsigned)TheGameLogic->getFrame() : 0u);
+	}
+}
+
 static void W3DRemaster_ApplyTaa()
 {
 	s_taaOn = false;
@@ -3704,7 +3820,8 @@ static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
 	W3DRemaster_ApplyWater();	// F8
 	W3DRemaster_ApplyTaa();	// F9
 	W3DRemaster_ApplyFog();	// fog track
-	if (s_renderScaleOn || s_f3On || s_taaPointScene || s_fogOn)
+	W3DRemaster_ApplyHaze();	// heat haze
+	if (s_renderScaleOn || s_f3On || s_taaPointScene || s_fogOn || s_hazeOn)
 		DX8Wrapper_WorldSceneDoneHook = W3DRemaster_WorldSceneDone;	// W4 / F3: the scaled or tone-mapped world ends where the view's 3D scene is complete; F9 point scene: TAA runs there
 #else
 	(void)device;
