@@ -633,15 +633,42 @@ float4 WaterPixel(PSInput input, const uint kind)
 	if ((parts & WPART_SPARKLES) != 0u)
 		colour += sparkle * shroud * 0.5 * fog * max(max(opacity.r, opacity.g), opacity.b);
 
-	// RemasterWaterCaustics: the sun's flickering light patterns on the terrain under shallow water (water_caustics.hlsli).
-	// Light on the bed's own picture (a dark or shrouded bed gets none), in the sun's colour, scaled by the sun's
-	// brightness and height and by the game's strength (night, rain and snow dim it), gone in the sun's shadow, at the
-	// waterline and in deep water. The strength is 0 with the switch off: nothing below runs and the picture is unchanged.
+	// RemasterWaterCaustics: the sun's soft, slowly shifting patches of light on the terrain under very shallow water
+	// (water_caustics.hlsli). A little light on the bed's own picture (a dark or shrouded bed gets none), almost white
+	// (barely tinted by the sun), scaled by the sun's brightness and height and by the game's strength (night, rain and
+	// snow dim it), gone in the sun's shadow, at the waterline, 18 units away from it (the rim of a lake only, never its
+	// middle, however shallow the lake) and in deep water. The strength is 0 with the switch off: nothing below runs and the picture is unchanged.
 	const float caustic = (float)(g_wMode.y >> 24) * (1.0 / 255.0);
 	if (caustic > 0.0 && !object)
 	{
 		const float sunGive = WaterCausticSun(g_wSunColor.r, g_wSunColor.g, g_wSunColor.b, g_wSun.z, g_wSun.w);
-		const float amount = caustic * sunGive * lit * WaterCausticDepthFade(h, WaterCausticFadeDepth(g_wShadow.w));
+		float amount = caustic * sunGive * lit * WaterCausticDepthFade(h, WaterCausticFadeDepth(g_wShadow.w));
+		const float causticDet = dpx.x * dpy.y - dpx.y * dpy.x;
+		if (amount > 0.0)
+		{
+			// How far is the waterline? 16 looks at the terrain's depth around this place (8 directions, 7 and 18 world units
+			// away, the second ring turned by half a step); where the bed there is above the water, the crossing is taken
+			// in a straight line between here and there. Places off the screen are not looked at.
+			float shoreAway = 1e6;
+			if (hBed >= 0.3 && abs(causticDet) > 1e-8)
+			{
+				[unroll] for (uint ci = 0u; ci < 16u; ++ci)
+				{
+					const float ringR = ci < 8u ? 7.0 : WATER_CAUSTIC_SHORE_REACH;
+					const float ang = ((float)ci + (ci < 8u ? 0.0 : 0.5)) * 0.78539816;
+					const float2 v = float2(cos(ang), sin(ang)) * ringR;
+					const float2 px = float2(v.x * dpy.y - v.y * dpy.x, dpx.x * v.y - dpx.y * v.x) / causticDet;
+					const float2 qf = input.position.xy + px;
+					if (qf.x >= 0.0 && qf.y >= 0.0 && qf.x < g_wPixels.y && qf.y < g_wPixels.z)
+					{
+						const float hS = camHeight * (g_waterDepth.Load(int3(int2(qf), 0)).y / max(zSurface + dzx * px.x + dzy * px.y, 1e-3) - 1.0);
+						if (hS <= 0.0)
+							shoreAway = min(shoreAway, ringR * hBed / max(hBed - hS, 1e-3));
+					}
+				}
+			}
+			amount *= WaterCausticShoreFade(shoreAway, hBed);
+		}
 		if (amount > 0.0)
 		{
 			// where the sunbeam that lands on this bed point entered the water (towards the sun, further with depth), bent a
@@ -649,14 +676,14 @@ float4 WaterPixel(PSInput input, const uint kind)
 			const float2 beam = bedW.xy + g_wSun.xy * (h / max(g_wSun.z, 0.35)) + calmSlope * (1.5 * h);
 			const float4 cp = WaterCaustics(beam, g_wParams.y, footprint);
 			const float sunPeak = max(max(g_wSunColor.r, g_wSunColor.g), max(g_wSunColor.b, 1e-3));
-			const float3 tint = lerp(float3(1.0, 1.0, 1.0), g_wSunColor.rgb / sunPeak, 0.45);
-			// brighter on the lines, a touch darker between them; seen through the water a little better than the bed itself
-			// (the light also glows in the water above the bed), never more than half of full white
+			const float3 tint = lerp(float3(1.0, 1.0, 1.0), g_wSunColor.rgb / sunPeak, 0.15);
+			// a little brighter in the patches (nothing is darkened between them worth the name); seen through the water a
+			// little better than the bed itself (the light also glows in the water above the bed); a small, capped amount
 			const float3 through = additive ? float3(1.0, 1.0, 1.0) : sqrt(saturate(1.0 - opacity));
-			// (the bed's own colour, a third of it greyed: sunlight on yellow sand should not turn the water yellow)
-			const float3 ground = lerp(bed, (float3)dot(bed, float3(0.299, 0.587, 0.114)), 0.35);
-			const float3 light = ground * (tint * cp.rgb * 1.5 - cp.w * 0.8) * (amount * fog);
-			colour += clamp(light * through, -0.08, 0.35);
+			// (the bed's own colour, mostly greyed: sunlight on yellow sand under green water should stay close to white light)
+			const float3 ground = lerp(bed, (float3)dot(bed, float3(0.299, 0.587, 0.114)), 0.65);
+			const float3 light = ground * (tint * cp.rgb * 2.2 - cp.w * 0.3) * (amount * fog);
+			colour += clamp(light * through, -0.02, 0.20);
 		}
 	}
 
