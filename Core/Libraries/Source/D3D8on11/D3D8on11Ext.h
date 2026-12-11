@@ -595,7 +595,9 @@ enum RemasterWaterPart
 	REMASTER_WATER_PART_SPARKLES = 16,	///< the classic sparkles (WaterSurfaceBubbles x noise) on top, at half strength
 	REMASTER_WATER_PART_FOAM = 32,	///< chunk 3: shore and contact foam where the water is shallow
 	REMASTER_WATER_PART_SHADOW = 64,	///< chunk 3: the surface's glint, reflection and colour darkened by the F5 shadow map (when it is on)
-	REMASTER_WATER_PART_ALL = 127
+	REMASTER_WATER_PART_ALL = 127,
+	REMASTER_WATER_PART_SHOREWAVES = 128,	///< RemasterShoreWaves (an extra, not in ALL): small waves rolling onto the shores of standing water
+	REMASTER_WATER_PART_EXTRAS = 128	///< the extras SetWaterSettings accepts on top of ALL
 };
 
 /// F8 chunk 3: RemasterWaterSettings.reflection
