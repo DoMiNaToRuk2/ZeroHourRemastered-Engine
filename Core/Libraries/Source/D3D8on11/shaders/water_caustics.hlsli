@@ -31,10 +31,10 @@
 
 #define WATER_CAUSTIC_CELL_A 9.0	// world units per noise cell of the big network
 #define WATER_CAUSTIC_CELL_B 5.2	// ... and of the small one
-#define WATER_CAUSTIC_WIDTH 0.085	// a line's half width, as a difference of the two noise values
+#define WATER_CAUSTIC_WIDTH 0.13	// a line's half width, as a difference of the two noise values
 #define WATER_CAUSTIC_DRIFT 0.09	// noise cells per second each field drifts (the lines themselves move faster and change shape)
-#define WATER_CAUSTIC_FADE_MIN 8.0	// the patterns are gone at this depth (world units) at least ...
-#define WATER_CAUSTIC_FADE_MAX 16.0	// ... and at most (3 x the map's TransparentWaterDepth in between)
+#define WATER_CAUSTIC_FADE_MIN 4.0	// the patterns are gone at this depth (world units) at least ...
+#define WATER_CAUSTIC_FADE_MAX 10.0	// ... and at most (1.5 x the map's TransparentWaterDepth in between)
 
 float WaterCausticHash(float2 p)
 {
@@ -53,20 +53,22 @@ float WaterCausticNoise(float2 p)
 	return (a + (b - a) * u.x) + ((c + (d - c) * u.x) - (a + (b - a) * u.x)) * u.y;
 }
 
-/// one network: how far (as a difference of noise values, 0 = on a line) the point p is from the nearest line at time t.
+/// one network: x: how far (as a difference of noise values, 0 = on a line) the point p is from the nearest line at time t;
+/// y: the first field's own value (0..1), used to make the light patchy (bright knots, faint stretches).
 /// The two fields are turned by different angles (no grid shows) and drift in different directions.
-float WaterCausticNet(float2 p, float t, float cell, float seed)
+float2 WaterCausticNet(float2 p, float t, float cell, float seed)
 {
 	const float2 a = float2(p.x * 0.80 - p.y * 0.60, p.x * 0.60 + p.y * 0.80) / cell + float2(WATER_CAUSTIC_DRIFT * t + seed, 0.6 * WATER_CAUSTIC_DRIFT * t);
 	const float2 b = float2(p.x * 0.28 + p.y * 0.96, p.y * 0.28 - p.x * 0.96) / (cell * 0.77) + float2(seed * 1.7 - 0.7 * WATER_CAUSTIC_DRIFT * t, 31.0 - WATER_CAUSTIC_DRIFT * t);
-	return abs(WaterCausticNoise(a) - WaterCausticNoise(b));
+	const float na = WaterCausticNoise(a);
+	return float2(abs(na - WaterCausticNoise(b)), na);
 }
 
 /// a line's brightness (0..1) at distance d from it, for a line of half width w: a sharp bright core with a soft skirt
 float WaterCausticLine(float d, float w)
 {
 	const float x = saturate(1.0 - d / w);
-	return x * x * (0.35 + 0.65 * x);
+	return x * x * (0.6 + 0.4 * x);
 }
 
 /// The patterns' light at the bed point p (world xy; the caller has already moved it to where the sunbeam entered the water)
@@ -75,30 +77,33 @@ float WaterCausticLine(float d, float w)
 /// gentle darkening between the lines, so the bed's overall brightness hardly changes).
 float4 WaterCaustics(float2 p, float t, float footprint)
 {
-	const float dA = WaterCausticNet(p, t, WATER_CAUSTIC_CELL_A, 0.0);
-	const float dB = WaterCausticNet(p, t, WATER_CAUSTIC_CELL_B, 17.0) * 1.35;	// the small network's lines are thinner
-	const float d = min(dA, dB);
+	const float2 netA = WaterCausticNet(p, t, WATER_CAUSTIC_CELL_A, 0.0);
+	const float2 netB = WaterCausticNet(p, t, WATER_CAUSTIC_CELL_B, 17.0);
+	const float d = min(netA.x, netB.x * 1.35);	// the small network's lines are thinner
+	// patchy like the real thing: bright knots where both fields are high, faint stretches where they are low
+	const float patch = 0.25 + 3.0 * netA.y * netB.y;
 	// far away: a line never gets thinner than about a pixel and a half; it gets dimmer by the same factor
 	const float wide = WATER_CAUSTIC_WIDTH + 0.6 * footprint / WATER_CAUSTIC_CELL_B;
-	const float keep = WATER_CAUSTIC_WIDTH / wide;
-	return float4(WaterCausticLine(d, wide * 1.3) * keep, WaterCausticLine(d, wide) * keep, WaterCausticLine(d, wide * 0.75) * keep, 0.10);
+	const float thin = WATER_CAUSTIC_WIDTH / wide;	// 1 near the camera, towards 0 far away (where the patches melt too)
+	const float keep = min(thin * (0.55 + 0.45 * thin) * (1.0 + (patch - 1.0) * thin), 1.0);
+	return float4(WaterCausticLine(d, wide * 1.3) * keep, WaterCausticLine(d, wide) * keep, WaterCausticLine(d, wide * 0.75) * keep, 0.14);
 }
 
 /// how strong the patterns are with h world units of water over the bed: nothing at the waterline, full from a quarter
-/// unit of depth, fading from 15% of fadeDepth to nothing at fadeDepth and beyond
+/// unit of depth, fading from 10% of fadeDepth to nothing at fadeDepth and beyond
 float WaterCausticDepthFade(float h, float fadeDepth)
 {
 	if (h <= 0.0 || h >= fadeDepth)
 		return 0.0;
 	const float inT = saturate(h * 4.0);
-	const float outT = saturate((h - 0.15 * fadeDepth) / (0.85 * fadeDepth));
+	const float outT = saturate((h - 0.10 * fadeDepth) / (0.90 * fadeDepth));
 	return inT * inT * (3.0 - 2.0 * inT) * (1.0 - outT * outT * (3.0 - 2.0 * outT)) * (1.0 - 0.5 * outT);
 }
 
 /// the depth where the patterns are gone, from the map's TransparentWaterDepth (the depth the classic water hides its bed at)
 float WaterCausticFadeDepth(float transparentDepth)
 {
-	return min(max(3.0 * transparentDepth, WATER_CAUSTIC_FADE_MIN), WATER_CAUSTIC_FADE_MAX);
+	return min(max(1.5 * transparentDepth, WATER_CAUSTIC_FADE_MIN), WATER_CAUSTIC_FADE_MAX);
 }
 
 /// how much the sun can give (0..1): its brightness (the map's sun colour, luminance x 1.3) times its height (0 at and

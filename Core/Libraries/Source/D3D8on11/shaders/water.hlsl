@@ -561,12 +561,14 @@ float4 WaterPixel(PSInput input, const uint kind)
 			const float2 beam = bedW.xy + g_wSun.xy * (h / max(g_wSun.z, 0.35)) + calmSlope * (1.5 * h);
 			const float4 cp = WaterCaustics(beam, g_wParams.y, footprint);
 			const float sunPeak = max(max(g_wSunColor.r, g_wSunColor.g), max(g_wSunColor.b, 1e-3));
-			const float3 tint = lerp(float3(1.0, 1.0, 1.0), g_wSunColor.rgb / sunPeak, 0.7);
+			const float3 tint = lerp(float3(1.0, 1.0, 1.0), g_wSunColor.rgb / sunPeak, 0.45);
 			// brighter on the lines, a touch darker between them; seen through the water a little better than the bed itself
 			// (the light also glows in the water above the bed), never more than half of full white
 			const float3 through = additive ? float3(1.0, 1.0, 1.0) : sqrt(saturate(1.0 - opacity));
-			const float3 light = bed * (tint * cp.rgb * 1.9 - cp.w * 0.9) * (amount * fog);
-			colour += clamp(light * through, -0.1, 0.5);
+			// (the bed's own colour, a third of it greyed: sunlight on yellow sand should not turn the water yellow)
+			const float3 ground = lerp(bed, (float3)dot(bed, float3(0.299, 0.587, 0.114)), 0.35);
+			const float3 light = ground * (tint * cp.rgb * 1.5 - cp.w * 0.8) * (amount * fog);
+			colour += clamp(light * through, -0.08, 0.35);
 		}
 	}
 
