@@ -2321,6 +2321,23 @@ Int parseRemasterHDTextures(char *args[], int num)
 	return 2;
 }
 
+// 0 Hour Remastered (sharp interface): -remasterSharpHUD <on|off> overrides RemasterSharpHUD;
+// -remasterSharpHUDArtDir <folder> (testing aid) takes the high-res interface pages from that folder instead of
+// GameData\RemasterHUD. Read by ArchiveFileSystem::loadMods (after the engine-init command line is parsed).
+Int parseRemasterSharpHUD(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterSharpHUDSwitch = args[1];
+	return 2;
+}
+
+Int parseRemasterSharpHUDArtDir(char *args[], int num)
+{
+	if (num > 1)
+		TheWritableGlobalData->m_remasterSharpHUDArtDir = args[1];
+	return 2;
+}
+
 Int parseRemasterHDTexturesDir(char *args[], int num)
 {
 	if (num > 1)
@@ -3194,6 +3211,8 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterRagdolls", parseRemasterRagdolls },
 	{ "-remasterRain", parseRemasterRain },
 	{ "-remasterHDTexturesDir", parseRemasterHDTexturesDir },
+	{ "-remasterSharpHUD", parseRemasterSharpHUD },
+	{ "-remasterSharpHUDArtDir", parseRemasterSharpHUDArtDir },
 	{ "-remasterHDTerrainScale", parseRemasterHDTerrainScale },
 	{ "-remasterSoftParticlesFade", parseRemasterSoftParticlesFade },
 	{ "-remasterSoftParticlesStreaks", parseRemasterSoftParticlesStreaks },

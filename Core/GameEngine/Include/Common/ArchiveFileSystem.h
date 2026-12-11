@@ -148,6 +148,7 @@ public:
 
 	void loadMods();
 	Int loadRemasterHDTextures();	///< 0 Hour Remastered (Phase 6): mount the HD texture archives if RemasterHDTextures is on; returns the number of files mounted
+	Int loadRemasterSharpHUDArt();	///< 0 Hour Remastered (sharp interface): mount the high-res interface pages (GameData\RemasterHUD\*.hdbig) if RemasterSharpHUD is on and the screen is larger than 1920x1080; returns the number of files mounted
 	Int loadRemasterHDModels();	///< 0 Hour Remastered (shade, plan E): mount the replacement model archives if RemasterHDModels is on; returns the number of models mounted
 	Int loadRemasterHDUnitsCheck();	///< 0 Hour Remastered: if RemasterHDUnits is on, open 0HR_HDUnits*.hdbig, check its replacement models against the originals and mount its parts / table (new names); returns the parts mounted
 	Int loadRemasterHDUnitsMount();	///< 0 Hour Remastered: mount the models checked by loadRemasterHDUnitsCheck in front of everything (after the rounder-tyre pack); returns the models mounted

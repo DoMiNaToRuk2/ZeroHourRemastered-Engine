@@ -1089,6 +1089,10 @@ GlobalData::GlobalData()
 	m_remasterHDTexturesSwitch.clear();
 	m_remasterHDTexturesDir.clear();
 	m_remasterHDTexturesFiles = 0;
+	m_remasterSharpHUD = 0;	// sharp interface (hud-art)
+	m_remasterSharpHUDSwitch.clear();
+	m_remasterSharpHUDArtDir.clear();
+	m_remasterSharpHUDArtFiles = 0;
 	m_remasterHDTerrainFiles = 0;
 	m_remasterHDTerrainFileScale = 0;
 	m_remasterHDTerrainScale = 0;
@@ -1611,6 +1615,7 @@ void GlobalData::parseGameDataDefinition( INI* ini )
 	TheWritableGlobalData->m_remasterShadowTerrainKey = optionPref.getRemasterShadowTerrain();
 	TheWritableGlobalData->m_remasterSoftParticles = optionPref.getRemasterSoftParticles();	// F6
 	TheWritableGlobalData->m_remasterHDTextures = optionPref.getRemasterHDTextures();	// Phase 6
+	TheWritableGlobalData->m_remasterSharpHUD = optionPref.getRemasterSharpHUD();	// sharp interface
 	TheWritableGlobalData->m_remasterSoftParticlesFadeKey = optionPref.getRemasterSoftParticlesFade();
 	TheWritableGlobalData->m_remasterSoftParticlesStreaksKey = optionPref.getRemasterSoftParticlesStreaks();
 	TheWritableGlobalData->m_remasterSkipIntro = optionPref.getRemasterSkipIntro();	// comfort options

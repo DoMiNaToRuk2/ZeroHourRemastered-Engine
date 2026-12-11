@@ -476,6 +476,70 @@ Int ArchiveFileSystem::loadRemasterHDTextures()
 	return total;
 }
 
+// 0 Hour Remastered (sharp interface, hud-art track): high-res versions of the interface pages the player sees while
+// playing (command-bar frame, unit / building / upgrade / power buttons, general's emblems), made from the game's own art
+// by our own upscale pipeline (tools\hdtex\hud_pack.py). Folder GameData\RemasterHUD, archives *.hdbig; same filter as
+// the HD textures (image files under Art\Textures only, same names), mounted in front of them. Mounted only when
+// RemasterSharpHUD (or -remasterSharpHUD on) is on AND the screen is larger than 1920x1080 - at 1080p and below the
+// original pages are already drawn about 1:1. The pages are bigger pictures of the same art: positions and sizes on screen
+// come from the MappedImage INI (TextureWidth / Height), so the layout cannot change. Off = nothing happens.
+Int ArchiveFileSystem::loadRemasterSharpHUDArt()
+{
+	const AsciiString& sw = TheGlobalData->m_remasterSharpHUDSwitch;
+	Bool on = TheGlobalData->m_remasterSharpHUD != 0;
+	if (sw.compareNoCase("on") == 0 || sw.compareNoCase("yes") == 0 || sw.compareNoCase("1") == 0)
+		on = TRUE;
+	else if (sw.compareNoCase("off") == 0 || sw.compareNoCase("no") == 0 || sw.compareNoCase("0") == 0)
+		on = FALSE;
+	if (!on)
+		return 0;
+
+	const Int xres = TheGlobalData->m_xResolution;
+	const Int yres = TheGlobalData->m_yResolution;
+	if (xres <= 1920 && yres <= 1080)
+	{
+#if defined(GENERALS_ONLINE)
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterSharpHUD: interface art: screen %dx%d is not larger than 1920x1080, original pages kept", xres, yres);
+#endif
+		return 0;
+	}
+
+	const Bool testDir = TheGlobalData->m_remasterSharpHUDArtDir.isNotEmpty();
+	AsciiString dir = "RemasterHUD\\";
+	if (testDir)
+	{
+		dir = TheGlobalData->m_remasterSharpHUDArtDir;
+		if (!dir.endsWith("\\") && !dir.endsWith("/"))
+			dir.concat('\\');
+	}
+
+	FilenameList archives;
+	TheLocalFileSystem->getFileListInDirectory(dir, "", "*.hdbig", archives, FALSE);
+	if (testDir)
+		TheLocalFileSystem->getFileListInDirectory(dir, "", "*.big", archives, FALSE);
+
+	Int total = 0;
+	Int packs = 0;
+	for (FilenameListIter it = archives.begin(); it != archives.end(); ++it)
+	{
+		if (!it->endsWithNoCase(".hdbig") && !it->endsWithNoCase(".big"))
+			continue;
+		if (m_archiveFileMap.find(*it) != m_archiveFileMap.end())
+			continue;
+		ArchiveFile *archiveFile = openArchiveFile(it->str());
+		if (archiveFile == nullptr)
+			continue;
+		Int taken = loadTexturesIntoDirectoryTree(archiveFile);
+		m_archiveFileMap[*it] = archiveFile;
+		total += taken;
+		++packs;
+	}
+#if defined(GENERALS_ONLINE)
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterSharpHUD: interface art: %d high-res pages mounted from %d pack(s) in %s (screen %dx%d)", total, packs, dir.str(), xres, yres);
+#endif
+	return total;
+}
+
 // =============================================================================================
 // 0 Hour Remastered (shade track, plan E; docs\plans\MODELS_AND_UPGRADES.md section 5): replacement models, e.g. rounder
 // wheels. GameData\RemasterModels\*.hdbig (or -remasterHDModelsDir) when RemasterHDModels / -remasterHDModels is on. An
@@ -989,6 +1053,8 @@ void ArchiveFileSystem::loadMods()
 	// 0 Hour Remastered (Phase 6): HD textures in front of retail and the Community Patch; -mod archives below still go in
 	// front of them.
 	TheWritableGlobalData->m_remasterHDTexturesFiles = loadRemasterHDTextures();
+	// sharp interface: high-res interface pages in front of the HD textures' own (2x) interface pages
+	TheWritableGlobalData->m_remasterSharpHUDArtFiles = loadRemasterSharpHUDArt();
 	// upgrade parts: draw-only add-on models, new art\w3d\zhr_* names only (before the replacement models; each loader keeps
 	// only the archives it takes files from)
 	TheWritableGlobalData->m_remasterModelsFiles = loadRemasterModels();

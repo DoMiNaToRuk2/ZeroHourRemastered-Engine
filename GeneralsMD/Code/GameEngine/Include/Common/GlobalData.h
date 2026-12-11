@@ -748,6 +748,11 @@ public:
 	Int m_remasterHDTerrainFileScale;	///< set by ArchiveFileSystem::loadMods: 4 when a mounted HD terrain tile is about 4x its original on a side (manifest sizes), 2 for 2x, 0 = none
 	Int m_remasterHDTerrainScale;	///< -remasterHDTerrainScale <1|2|4>: terrain tile atlas scale; 0 = automatic (the HD terrain files' scale, 32-bit at most 2, else 1)
 	Int m_remasterHDTexturesFiles;	///< set by ArchiveFileSystem::loadMods: how many HD texture files were mounted (0 = HD textures off or no pack); the 2D renderer allows mips on UI pages when > 0
+	// Sharp interface (hud-art track): high-res command-bar art, cameos and emblems. Client drawing only.
+	Int m_remasterSharpHUD;	///< Options.ini RemasterSharpHUD = Off (default, also when missing) / On (0 / 1): sharp interface. hud-art part: mount the high-res interface pages GameData\RemasterHUD\*.hdbig (image files under Art\Textures only) in front of everything when the screen is larger than 1920x1080
+	AsciiString m_remasterSharpHUDSwitch;	///< -remasterSharpHUD <on|off>: overrides RemasterSharpHUD
+	AsciiString m_remasterSharpHUDArtDir;	///< -remasterSharpHUDArtDir <folder>: testing aid, mount *.hdbig and *.big from this folder instead of GameData\RemasterHUD (does NOT turn the switch on)
+	Int m_remasterSharpHUDArtFiles;	///< set by ArchiveFileSystem::loadMods: how many high-res interface pages were mounted (0 = switch off, screen not larger than 1080p, or no pack); the 2D renderer allows mips on UI pages when > 0
 	AsciiString m_remasterSoftParticlesRange;	///< -remasterSoftParticlesRange <min,max>: testing aid (F6), the shortest and longest fade lengths in world units (empty = 1,40)
 	// F4 chunk 2 (screen-space ambient occlusion; after the last remaster member, G56)
 	Int m_remasterSSAO;	///< Options.ini RemasterSSAO = Off (default) / Low / High (0 / 1 / 2): the native renderer darkens the 3D world's corners, contacts and crevices by their ambient occlusion (F4; needs the native renderer's extension version 17)
