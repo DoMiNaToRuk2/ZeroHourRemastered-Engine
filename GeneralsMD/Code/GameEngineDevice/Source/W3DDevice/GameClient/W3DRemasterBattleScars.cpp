@@ -3,6 +3,7 @@
 #include "W3DDevice/GameClient/W3DRemasterBattleScarsMath.h"
 
 #include <windows.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <vector>
@@ -39,8 +40,8 @@ const int MAX_TILE_INDICES = 65532;	// 16-bit index buffers
 const int MAX_TILE_VERTICES = 65000;
 const float MAX_RADIUS = 420.0f;
 const float AUTO_MAX_ABOVE_GROUND = 14.0f;	// an automatic mark only for a blast this close to the ground
-const UnsignedInt CHECK_FRAMES = 15;	// how often (logic frames) the fades are looked at
-const UnsignedInt LOG_FRAMES = 30 * 30;	// a statistics line to the log this often (when something changed)
+const UnsignedInt CHECK_FRAMES = LOGICFRAMES_PER_SECOND / 2;	// how often (logic frames) the fades are looked at
+const UnsignedInt LOG_FRAMES = 30 * LOGICFRAMES_PER_SECOND;	// a statistics line to the log this often (when something changed)
 const int DEDUPE_LOOKBACK = 600;	// a new mark is compared with this many of the newest ones
 
 struct Mark
@@ -191,10 +192,11 @@ int stepOf(const Mark& m, UnsignedInt now)
 {
 	if (m.permanent)
 		return ALPHA_STEPS;
-	const UnsignedInt age = now >= m.birth ? now - m.birth : 0;
+	// the fade maths counts in 30ths of a second; this game's logic may run at another rate (60 a second here)
+	const UnsignedInt age = (UnsignedInt)((unsigned long long)(now >= m.birth ? now - m.birth : 0) * FRAMES_PER_SECOND / LOGICFRAMES_PER_SECOND);
 	Int evictAge = -1;
 	if (m.evictFrame >= 0)
-		evictAge = (Int)now > m.evictFrame ? (Int)now - m.evictFrame : 0;
+		evictAge = (Int)now > m.evictFrame ? (Int)(((Int)now - m.evictFrame) * (Int)FRAMES_PER_SECOND / (Int)LOGICFRAMES_PER_SECOND) : 0;
 	return fadeStep(age, s_lifeFrames, evictAge);
 }
 
@@ -476,11 +478,33 @@ void logStats(UnsignedInt now)
 	}
 	if (bn > 0)
 		bx /= bn, by /= bn;
+	// the three fullest patches (their middles), for test pictures
+	char top[160] = "";
+	{
+		const Tile* done[3] = { nullptr, nullptr, nullptr };
+		for (int k = 0; k < 3; ++k)
+		{
+			const Tile* best = nullptr;
+			for (const Tile& t : s_tiles)
+				if (t.marks > 0 && &t != done[0] && &t != done[1] && (best == nullptr || t.marks > best->marks))
+					best = &t;
+			if (best == nullptr)
+				break;
+			done[k] = best;
+			double tx = 0.0, ty = 0.0;
+			Int tn = 0;
+			for (const Mark& m : s_marks)
+				if (m.tile == best->key)
+					tx += m.x, ty += m.y, ++tn;
+			if (tn > 0)
+				snprintf(top + strlen(top), sizeof(top) - strlen(top), " %d,%d(%d)", (int)(tx / tn), (int)(ty / tn), (int)tn);
+		}
+	}
 	NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterBattleScars: f=%u marks %d (classic %u, blast %u, wreck %u, splatter %u, refreshed %u, faded %u, "
-		"pushed out %u, in air %u, on water %u) drawn patches %d tris %d, rebuilds %u, full patches %u, busiest patch at %d,%d (%d marks)",
+		"pushed out %u, in air %u, on water %u) drawn patches %d tris %d, rebuilds %u, full patches %u, busiest patch at %d,%d (%d marks), top patches%s",
 		(unsigned)now, (int)s_marks.size(), s_stats.classic, s_stats.autoBlast, s_stats.autoWreck, s_stats.satellites, s_stats.refreshed, s_stats.expired,
 		s_stats.pushedOut, s_stats.skippedAir, s_stats.skippedWater, s_lastDrawnTiles, s_lastDrawnTris, s_stats.rebuilds, s_stats.overflow,
-		(int)bx, (int)by, (int)bn);
+		(int)bx, (int)by, (int)bn, top);
 }
 
 void addMark(float x, float y, float blastRadius, int kind, bool permanent, UnsignedInt now, bool satellite)
