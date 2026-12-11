@@ -70,6 +70,7 @@ static const uint WPART_SPARKLES = 16u;
 static const uint WPART_FOAM = 32u;
 static const uint WPART_SHADOW = 64u;
 static const uint WPART_SHOREWAVES = 128u;	// RemasterShoreWaves: small waves rolling onto the shores of standing water
+static const uint WPART_REFRACT2 = 256u;	// RemasterWaterRefraction: what is seen through the water wobbles with the waves
 static const float WATER_CLASSIC_FLOOR = 0.75;	// chunk 3f: the depth colour's opacity over terrain >= this x the classic opacity
 
 /// pixel + distance in front of the camera -> "forward" view space: the view's x and y, z = the distance (positive for any
@@ -225,6 +226,57 @@ float4 WaterShoreWave(float2 p, float h, float zone, float t, float nearShore, f
 	return float4(foam, swell, wet, lift);
 }
 // SHOREWAVE-MATHS-END
+
+// RemasterWaterRefraction: what is seen through the water (the bed, the shore under water, units wading) wobbles with the
+// waves. The block between the two marker lines is plain maths in the part of HLSL that is also C++ (scalars only): the
+// offline self-test (refraction_selftest) compiles exactly this text, so keep it that way.
+// REFRACTION-MATHS-BEGIN
+static const float REFRACT_REACH = 14.0;	// world units the bed's picture shifts per unit of surface slope under deep water
+static const float REFRACT_DEPTH = 5.0;	// the path through the water (world units) at which 63% of that reach is there
+static const float REFRACT_CALM = 1.5;	// world units of depth next to the waterline over which the wobble grows from nothing
+static const float REFRACT_MAX_PIXELS = 40.0;	// no shift is ever longer than this
+static const float REFRACT_EDGE_PIXELS = 48.0;	// the shift fades to nothing over this many pixels next to the screen's edges (more than the longest shift: no sample is ever off the screen)
+static const float REFRACT_BEHIND = 0.25;	// world units a sample must be behind the water's surface to count at all
+static const float REFRACT_BEHIND_FULL = 1.5;	// ... and to keep the whole shift
+
+/// How far (world units, per unit of surface slope) the picture of what is under the water shifts: h = the depth under the
+/// surface, pathLength = the view ray's length through the water. 0 at the waterline, growing with the depth, levelling off.
+float WaterRefractReach(float h, float pathLength)
+{
+	if (h <= 0.0 || pathLength <= 0.0)
+		return 0.0;
+	const float d = min(pathLength, 3.0 * h);	// a low camera's long path does not make the shallows swim
+	return REFRACT_REACH * (1.0 - exp(-d / REFRACT_DEPTH)) * smoothstep(0.0, REFRACT_CALM, h);
+}
+
+/// 1 inside the picture, 0 at (and beyond) its edges: the shift never reaches for pixels that are not on the screen.
+float WaterRefractEdgeFade(float px, float py, float left, float top, float width, float height)
+{
+	const float dx = min(px - left, left + width - px);
+	const float dy = min(py - top, top + height - py);
+	return saturate(min(dx, dy) / REFRACT_EDGE_PIXELS);
+}
+
+/// The factor that keeps a shift of lengthPixels within REFRACT_MAX_PIXELS.
+float WaterRefractLimit(float lengthPixels)
+{
+	return lengthPixels > REFRACT_MAX_PIXELS ? REFRACT_MAX_PIXELS / lengthPixels : 1.0;
+}
+
+/// How much of its shift a pixel keeps, from what the shifted place shows: sceneDepth = the view depth of the scene there,
+/// surfaceDepth = the water surface's there. 0 when the scene is in front of the surface or on it (the bank, a unit's part
+/// above the water: never smeared into the water), 1 when it is well behind (under water).
+float WaterRefractKeep(float sceneDepth, float surfaceDepth)
+{
+	return smoothstep(REFRACT_BEHIND, REFRACT_BEHIND_FULL, sceneDepth - surfaceDepth);
+}
+
+/// 1 if a sample of the scene at view depth sceneDepth may be used as "seen through the water" (surface at surfaceDepth).
+float WaterRefractUsable(float sceneDepth, float surfaceDepth)
+{
+	return sceneDepth - surfaceDepth > REFRACT_BEHIND ? 1.0 : 0.0;
+}
+// REFRACTION-MATHS-END
 
 /// chunk 3: a screen-space reflection: the ray from the surface (view space) along dirV is marched in screen space against the
 /// scene's depth (steps, then 4 refinements). Returns the colour drawn so far where it hits and the confidence (0 = nothing
@@ -492,7 +544,43 @@ float4 WaterPixel(PSInput input, const uint kind)
 
 	// Refraction: the bed seen through the ripples, never an object in front of the water.
 	float3 bed = bed0.rgb;
-	if ((parts & WPART_REFRACTION) != 0u && waves > 0.0)
+	if ((parts & (WPART_REFRACTION | WPART_REFRACT2)) == (WPART_REFRACTION | WPART_REFRACT2) && waves > 0.0)
+	{
+		// RemasterWaterRefraction: the picture under the water shifts along the surface's slope (the calm ripples, the shore
+		// waves' swell, the rain's rings and chop), further the deeper the water, by a whole-number-free amount (4 blended
+		// samples: it glides instead of jumping from pixel to pixel). The world shift becomes a pixel shift through the
+		// surface's own screen derivatives, so it is right for any camera turn, tilt and zoom.
+		const float2 shiftW = (calmSlope + 0.5 * rainFx.xy + chop) * WaterRefractReach(h, pathLength);
+		const float det = dpx.x * dpy.y - dpx.y * dpy.x;
+		float2 offset = abs(det) > 1e-8 ? float2(shiftW.x * dpy.y - shiftW.y * dpy.x, dpx.x * shiftW.y - dpx.y * shiftW.x) / det
+			: shiftW * (g_wPixels.x / max(zSurface, 1.0));
+		offset *= WaterRefractLimit(length(offset));
+		offset *= WaterRefractEdgeFade(input.position.x, input.position.y, g_wViewport.x, g_wViewport.y, 1.0 / g_wViewport.z, 1.0 / g_wViewport.w);
+		const int2 maxPix = int2(g_wPixels.yz) - 1;
+		// what is at the shifted place? In front of the water's surface there (the bank, a hull above the water): no shift;
+		// just behind it: part of the shift (no hard line around things standing in the water or along the waterline)
+		const int2 q1 = clamp(int2(input.position.xy + offset), int2(0, 0), maxPix);
+		offset *= WaterRefractKeep(g_waterDepth.Load(int3(q1, 0)).x, zSurface + dzx * offset.x + dzy * offset.y);
+		// 4 blended samples around the final place; each one must itself be under the water
+		const float zs = zSurface + dzx * offset.x + dzy * offset.y;
+		const float2 pf = input.position.xy + offset - 0.5;
+		const float2 fl = floor(pf);
+		const float2 fr = pf - fl;
+		float3 sum = float3(0.0, 0.0, 0.0);
+		float wsum = 0.0;
+		[unroll] for (uint k = 0u; k < 4u; ++k)
+		{
+			const int2 o = int2((int)(k & 1u), (int)(k >> 1u));
+			const int2 q = clamp(int2(fl) + o, int2(0, 0), maxPix);
+			const float w = (o.x != 0 ? fr.x : 1.0 - fr.x) * (o.y != 0 ? fr.y : 1.0 - fr.y)
+				* WaterRefractUsable(g_waterDepth.Load(int3(q, 0)).x, zs + dzx * ((float)o.x - fr.x) + dzy * ((float)o.y - fr.y));
+			sum += g_waterColor.Load(int3(q, 0)).rgb * w;
+			wsum += w;
+		}
+		if (wsum > 0.05)
+			bed = sum / wsum;
+	}
+	else if ((parts & WPART_REFRACTION) != 0u && waves > 0.0)
 	{
 		const float pxPerUnit = g_wPixels.x / max(zSurface, 1.0);
 		float2 offset = (calmSlope + 0.5 * rainFx.xy + chop) * (6.0 * saturate(h / 6.0)) * pxPerUnit;	// the rings and the chop bend the bed's picture a little

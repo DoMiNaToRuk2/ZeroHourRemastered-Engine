@@ -2836,6 +2836,8 @@ static void W3DRemaster_ApplyWater()
 				parts |= REMASTER_WATER_PART_SHADOW;
 			else if (stricmp(tok, "shorewaves") == 0)
 				parts |= REMASTER_WATER_PART_SHOREWAVES;
+			else if (stricmp(tok, "refract2") == 0)
+				parts |= REMASTER_WATER_PART_REFRACT2;
 			else if (stricmp(tok, "all") == 0)
 				parts |= REMASTER_WATER_PART_ALL;
 			else if (stricmp(tok, "none") != 0)
@@ -2859,6 +2861,24 @@ static void W3DRemaster_ApplyWater()
 		if (shoreWaves && partList.isEmpty())
 			parts |= REMASTER_WATER_PART_SHOREWAVES;
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterShoreWaves: %s", (parts & REMASTER_WATER_PART_SHOREWAVES) ? "on (waves roll onto the shores of standing water)" : "off");
+	}
+	// RemasterWaterRefraction = On / -remasterWaterRefraction on|off: the extra part "refract2" (what is seen through the water
+	// wobbles with the waves; off unless switched on; with -remasterWaterParts only when the list names it)
+	{
+		Bool refraction = TheGlobalData->m_remasterWaterRefraction != 0;
+		const AsciiString& refractionName = TheGlobalData->m_remasterWaterRefractionSwitch;
+		if (!refractionName.isEmpty())
+		{
+			if (refractionName.compareNoCase("on") == 0 || refractionName.compareNoCase("yes") == 0 || refractionName.compare("1") == 0)
+				refraction = TRUE;
+			else if (refractionName.compareNoCase("off") == 0 || refractionName.compareNoCase("no") == 0 || refractionName.compare("0") == 0)
+				refraction = FALSE;
+			else
+				NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterWaterRefraction '%s' (known: on, off); the Options.ini value is used", refractionName.str());
+		}
+		if (refraction && partList.isEmpty())
+			parts |= REMASTER_WATER_PART_REFRACT2;
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterWaterRefraction: %s", (parts & REMASTER_WATER_PART_REFRACT2) ? "on (the bed and things under the water wobble with the waves)" : "off");
 	}
 	// chunk 3: the foam, the reflection's kind and the quality
 	Real foam = TheGlobalData->m_remasterWaterFoamKey;

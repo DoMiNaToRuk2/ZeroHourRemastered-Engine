@@ -1164,6 +1164,8 @@ GlobalData::GlobalData()
 	m_remasterWaterWakesDemo.clear();
 	m_remasterWaterRainRipples = 0;	// rain ripples on water
 	m_remasterWaterRainRipplesSwitch.clear();
+	m_remasterWaterRefraction = 0;	// water refraction
+	m_remasterWaterRefractionSwitch.clear();
 	m_remasterShoreWaves = 0;	// shoreline waves
 	m_remasterShoreWavesSwitch.clear();
 	m_remasterModelsFiles = 0;
@@ -1613,6 +1615,7 @@ void GlobalData::parseGameDataDefinition( INI* ini )
 	TheWritableGlobalData->m_remasterSnowFX = optionPref.getRemasterSnowFX();	// upgraded snow
 	TheWritableGlobalData->m_remasterWaterWakes = optionPref.getRemasterWaterWakes();	// water wakes and splashes
 	TheWritableGlobalData->m_remasterWaterRainRipples = optionPref.getRemasterWaterRainRipples();	// rain ripples on water
+	TheWritableGlobalData->m_remasterWaterRefraction = optionPref.getRemasterWaterRefraction();	// water refraction
 	TheWritableGlobalData->m_remasterShoreWaves = optionPref.getRemasterShoreWaves();	// shoreline waves
 	TheWritableGlobalData->m_remasterTaaStabilityKey = optionPref.getRemasterTaaStability();
 	TheWritableGlobalData->m_remasterTaaSharpenKey = optionPref.getRemasterTaaSharpen();

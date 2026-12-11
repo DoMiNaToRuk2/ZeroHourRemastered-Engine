@@ -597,7 +597,8 @@ enum RemasterWaterPart
 	REMASTER_WATER_PART_SHADOW = 64,	///< chunk 3: the surface's glint, reflection and colour darkened by the F5 shadow map (when it is on)
 	REMASTER_WATER_PART_ALL = 127,
 	REMASTER_WATER_PART_SHOREWAVES = 128,	///< RemasterShoreWaves (an extra, not in ALL): small waves rolling onto the shores of standing water
-	REMASTER_WATER_PART_EXTRAS = 128	///< the extras SetWaterSettings accepts on top of ALL
+	REMASTER_WATER_PART_REFRACT2 = 256,	///< RemasterWaterRefraction (an extra, not in ALL): the bed and things under the water wobble with the waves (needs the part refraction)
+	REMASTER_WATER_PART_EXTRAS = 128 | 256	///< the extras SetWaterSettings accepts on top of ALL
 };
 
 /// F8 chunk 3: RemasterWaterSettings.reflection
