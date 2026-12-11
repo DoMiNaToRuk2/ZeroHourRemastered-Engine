@@ -152,6 +152,7 @@ public:
 	Int getRemasterRain(); ///< 0 Hour Remastered: RemasterRain = 0 off (default) / 1 some maps / 2 always (Off / Some / Always accepted): rain, drawing only
 	Int getRemasterSnowFX(); ///< 0 Hour Remastered: RemasterSnowFX = 0 (default) / 1 (also On / Yes): upgraded layered snow where the map snows (drawing only)
 	Int getRemasterShoreWaves(); ///< 0 Hour Remastered: RemasterShoreWaves = Off (default, also when missing) / On (1 / Yes): small waves rolling onto the shores (drawing only)
+	Int getRemasterWaterRefraction(); ///< 0 Hour Remastered: RemasterWaterRefraction = Off (default, also when missing) / On (1 / Yes): the bed and things under the water wobble with the waves (drawing only)
 	Int getRemasterWaterWakes(); ///< 0 Hour Remastered: RemasterWaterWakes = Off (default, also when missing) / On (1 / Yes): wakes and splashes on water (drawing only)
 	Int getRemasterWaterRainRipples(); ///< 0 Hour Remastered: RemasterWaterRainRipples = Off (default, also when missing) / On (1 / Yes): rain rings and splash dots on the new water of rainy maps (drawing only)
 	Int getRemasterRoadWheels(); ///< 0 Hour Remastered: RemasterRoadWheels = Off (default) / On: draw-only turning road wheels on tanks

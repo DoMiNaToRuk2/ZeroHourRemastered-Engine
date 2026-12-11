@@ -130,13 +130,14 @@ BOOL NativeDevice8::SetWaterSettings(const RemasterWaterSettings* settings)
 	}
 	if (memcmp(&s, &m_waterSettings, sizeof(s)) != 0)
 	{
-		Log("D3D8on11: water: %s, reflection %g (%s), clarity %g, waves %g, foam %g, quality %s, parts%s%s%s%s%s%s%s%s", s.enabled ? "on" : "off",
+		Log("D3D8on11: water: %s, reflection %g (%s), clarity %g, waves %g, foam %g, quality %s, parts%s%s%s%s%s%s%s%s%s", s.enabled ? "on" : "off",
 			(double)s.reflectionStrength, s.reflection == REMASTER_WATER_REFLECTION_SKY ? "sky" : (s.reflection == REMASTER_WATER_REFLECTION_PLANAR ? "planar = screen" : "screen"),
 			(double)s.clarity, (double)s.waves, (double)s.foam, s.quality ? "high" : "medium",
 			(s.parts & REMASTER_WATER_PART_DEPTH) ? " depth" : "", (s.parts & REMASTER_WATER_PART_REFRACTION) ? " refraction" : "",
 			(s.parts & REMASTER_WATER_PART_REFLECTION) ? " reflection" : "", (s.parts & REMASTER_WATER_PART_SPECULAR) ? " specular" : "",
 			(s.parts & REMASTER_WATER_PART_SPARKLES) ? " sparkles" : "", (s.parts & REMASTER_WATER_PART_FOAM) ? " foam" : "",
-			(s.parts & REMASTER_WATER_PART_SHADOW) ? " shadow" : "", (s.parts & REMASTER_WATER_PART_SHOREWAVES) ? " shorewaves" : "");
+			(s.parts & REMASTER_WATER_PART_SHADOW) ? " shadow" : "", (s.parts & REMASTER_WATER_PART_SHOREWAVES) ? " shorewaves" : "",
+			(s.parts & REMASTER_WATER_PART_REFRACT2) ? " refract2" : "");
 		m_waterSettings = s;
 		m_waterUploadedValid = false;
 	}

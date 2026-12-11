@@ -1380,6 +1380,18 @@ Int OptionPreferences::getRemasterWaterRainRipples()
 	return (value.compare("1") == 0 || value.compareNoCase("on") == 0 || value.compareNoCase("yes") == 0) ? 1 : 0;
 }
 
+// 0 Hour Remastered (water): RemasterWaterRefraction = Off (default, also when missing) / On (1 / Yes also accepted): what is
+// seen through the new water (the bed, the shore under water, units wading) wobbles with the waves. Drawing only.
+Int OptionPreferences::getRemasterWaterRefraction()
+{
+	OptionPreferences::const_iterator it = find("RemasterWaterRefraction");
+	if (it == end())
+		return 0;
+	AsciiString value = it->second;
+	value.trim();
+	return (value.compare("1") == 0 || value.compareNoCase("on") == 0 || value.compareNoCase("yes") == 0) ? 1 : 0;
+}
+
 // 0 Hour Remastered (water): RemasterShoreWaves = Off (default, also when missing) / On (1 / Yes also accepted): small waves
 // rolling onto the shores of standing water (foam fronts, run-up and backwash in the new water's shader). Drawing only.
 Int OptionPreferences::getRemasterShoreWaves()
