@@ -63,6 +63,7 @@
 #include "GameClient/TerrainVisual.h"
 #include "GameClient/RemasterBattleScars.h"
 #include "GameClient/RemasterCamera.h"
+#include "GameClient/RemasterSharpHUD.h"	// Zero Hour Remastered: sharp interface switch and marker size (drawing only)
 
 #include "GameNetwork/FirewallHelper.h"
 
@@ -1160,6 +1161,11 @@ GlobalData::GlobalData()
 	m_remasterBattleScarsSwitch.clear();
 	m_remasterSmoothShroud = 0;	// smooth fog-of-war edge
 	m_remasterSmoothShroudSwitch.clear();
+	m_remasterSharpHUD = 0;	// sharp interface: off
+	m_remasterSharpHUDSwitch.clear();
+	m_remasterHUDScale.clear();	// on-unit marker size: 100%
+	m_remasterHUDScaleSwitch.clear();
+	m_remasterHudDemo = FALSE;	// testing aid, off
 	m_remasterBattleScarsLife = 900.0f;
 	m_remasterBattleScarsLifeSwitch.clear();
 	m_remasterBattleScarsMax = 1500;
@@ -1639,6 +1645,8 @@ void GlobalData::parseGameDataDefinition( INI* ini )
 	TheWritableGlobalData->m_remasterTankDeaths = optionPref.getRemasterTankDeaths();	// tank deaths
 	TheWritableGlobalData->m_remasterBattleScars = optionPref.getRemasterBattleScars();	// battle scars
 	TheWritableGlobalData->m_remasterSmoothShroud = optionPref.getRemasterSmoothShroud();	// smooth fog-of-war edge
+	TheWritableGlobalData->m_remasterSharpHUD = optionPref.getRemasterSharpHUD();	// sharp interface (drawing only)
+	TheWritableGlobalData->m_remasterHUDScale = optionPref.getRemasterHUDScale();	// on-unit marker size in percent (drawing only)
 	TheWritableGlobalData->m_remasterBattleScarsLife = optionPref.getRemasterBattleScarsLife();
 	TheWritableGlobalData->m_remasterBattleScarsMax = optionPref.getRemasterBattleScarsMax();
 	TheWritableGlobalData->m_remasterRagdolls = optionPref.getRemasterRagdolls();	// ragdolls
@@ -1949,6 +1957,24 @@ bool RemasterSmoothShroud_On()
 			return false;
 	}
 	return TheGlobalData->m_remasterSmoothShroud != 0;
+}
+
+// Zero Hour Remastered (sharp interface): is the switch on, and how large are the on-unit markers (percent)? Options.ini
+// RemasterSharpHUD / RemasterHUDScale, each overridden by -remasterSharpHUD on|off / -remasterHUDScale <percent>. Asked by
+// client drawing code only (health bars, chevrons, pips, cursor, interface art); never by game logic.
+bool RemasterSharpHUD_On()
+{
+	if (TheGlobalData == nullptr || TheGlobalData->m_headless)
+		return false;
+	return RemasterSharpHUD::parseOnOff(TheGlobalData->m_remasterSharpHUDSwitch.str(), TheGlobalData->m_remasterSharpHUD != 0);
+}
+
+int RemasterSharpHUD_ScalePercent()
+{
+	if (TheGlobalData == nullptr)
+		return RemasterSharpHUD::SCALE_DEFAULT_PERCENT;
+	const int fromFile = RemasterSharpHUD::parseScalePercent(TheGlobalData->m_remasterHUDScale.str());
+	return RemasterSharpHUD::parseScalePercent(TheGlobalData->m_remasterHUDScaleSwitch.str(), fromFile);
 }
 
 // 0 Hour Remastered (battle scars): is the switch on? Options.ini RemasterBattleScars, overridden by -remasterBattleScars

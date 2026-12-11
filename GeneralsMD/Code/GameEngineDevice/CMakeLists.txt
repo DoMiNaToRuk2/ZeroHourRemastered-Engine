@@ -192,6 +192,7 @@ set(GAMEENGINEDEVICE_SRC
     Source/W3DDevice/GameClient/W3DRemasterTankDeaths.cpp
     Source/W3DDevice/GameClient/W3DRemasterWrecks.cpp
     Source/W3DDevice/GameClient/W3DRemasterDisplayMode.cpp
+    Source/W3DDevice/GameClient/W3DRemasterSharpHUD.cpp
 #    Source/W3DDevice/GameClient/W3DPropBuffer.cpp
     Source/W3DDevice/GameClient/W3DRoadBuffer.cpp
     Source/W3DDevice/GameClient/W3DScene.cpp

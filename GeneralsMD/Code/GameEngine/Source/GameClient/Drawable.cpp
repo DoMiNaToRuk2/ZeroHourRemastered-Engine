@@ -79,6 +79,7 @@
 #include "GameClient/LanguageFilter.h"
 #include "GameClient/Shadow.h"
 #include "GameClient/GameText.h"
+#include "GameClient/RemasterSharpHUD.h"	// Zero Hour Remastered: sharp on-unit markers (drawing only)
 
 #include "WW3D2/ww3d.h"
 #include "WWMath/quat.h"
@@ -329,6 +330,48 @@ void Drawable::saturateRGB(RGBColor& color, Real factor)
 //--- so that icons, emoticons, health bars, pips, etc, look reasonably solid and don't shimmer or tweed
 //#define CLAMP_ICON_ZOOM_FACTOR(n) (MAX(0.80f, MIN(1.00f, n)))
 #define CLAMP_ICON_ZOOM_FACTOR(n) (n)//nothing
+
+// Zero Hour Remastered (RemasterSharpHUD): sharp on-unit markers sized with the screen. Drawing only. With the switch
+// off (or at 1080p and 100%) the marker scale is exactly 1 and every line below draws as the classic game does.
+bool RemasterSharpHUD_On();				// GlobalData.cpp: Options.ini RemasterSharpHUD / -remasterSharpHUD on|off
+int RemasterSharpHUD_ScalePercent();	// GlobalData.cpp: Options.ini RemasterHUDScale / -remasterHUDScale <percent>
+const Image* RemasterSharpHUD_MarkerImage(int marker, float scale);	// W3DRemasterSharpHUD.cpp: our redraw, painted for this size
+
+/// How much larger than classic the on-unit markers are drawn right now. Exactly 1 = classic drawing.
+static Real remasterMarkerScale()
+{
+	static Bool s_asked = FALSE;
+	static Bool s_on = FALSE;
+	static Int s_percent = RemasterSharpHUD::SCALE_DEFAULT_PERCENT;
+	if (!s_asked)
+	{
+		s_asked = TRUE;
+		s_on = RemasterSharpHUD_On();
+		s_percent = RemasterSharpHUD_ScalePercent();
+	}
+	if (!s_on || TheDisplay == nullptr)
+		return 1.0f;
+	const Real scale = RemasterSharpHUD::markerScale(true, (int)TheDisplay->getHeight(), s_percent);
+	return RemasterSharpHUD::isActive(scale) ? scale : 1.0f;
+}
+
+/// Grows a classic icon size (healing, disabled, emoticon ...) with the marker scale.
+static void remasterScaleIcon(Int& width, Int& height)
+{
+	const Real scale = remasterMarkerScale();
+	if (scale != 1.0f)
+	{
+		width = RemasterSharpHUD::px((float)width, scale);
+		height = RemasterSharpHUD::px((float)height, scale);
+	}
+}
+
+/// A classic pixel offset at the marker scale.
+static Int remasterScalePixels(Int classicPixels)
+{
+	const Real scale = remasterMarkerScale();
+	return scale != 1.0f ? RemasterSharpHUD::px((float)classicPixels, scale) : classicPixels;
+}
 
 
 //-------------------------------------------------------------------------------------------------
@@ -2986,6 +3029,18 @@ static Bool computeHealthRegion( const Drawable *draw, IRegion2D& region )
 	//healthBoxHeight = max(3.0f, healthBoxHeight);
 	healthBoxHeight = 3.0f;
 
+	// Zero Hour Remastered (RemasterSharpHUD): the bar grows with the screen, in whole pixels (drawing only)
+	const Real markerScale = remasterMarkerScale();
+	if (markerScale != 1.0f)
+	{
+		const RemasterSharpHUD::BarLayout bar = RemasterSharpHUD::barLayout(screenCenter.x, screenCenter.y, healthBoxWidth, markerScale, 1.0f);
+		region.lo.x = bar.x;
+		region.lo.y = bar.y;
+		region.hi.x = bar.x + bar.width;
+		region.hi.y = bar.y + bar.height;
+		return TRUE;
+	}
+
 	// figure out the final region for the health box
 	region.lo.x = screenCenter.x - healthBoxWidth * 0.45f;
 	region.lo.y = screenCenter.y - healthBoxHeight * 0.5f;
@@ -3131,6 +3186,7 @@ void Drawable::drawEmoticon( const IRegion2D *healthBarRegion )
 			frameHeight = REAL_TO_INT((INT_TO_REAL(size) / INT_TO_REAL(frameWidth)) * frameHeight);
 			frameWidth = size;
 #endif
+			remasterScaleIcon( frameWidth, frameHeight );	// Zero Hour Remastered (RemasterSharpHUD): grows with the screen
 			// given our scaled width and height we need to find the top left point to draw the image at
 			ICoord2D screen;
 			screen.x = (Int)(healthBarRegion->lo.x + (barWidth * 0.5f) - (frameWidth * 0.5f));
@@ -3154,14 +3210,20 @@ void Drawable::drawAmmo( const IRegion2D *healthBarRegion )
 	if (!(
 				TheGlobalData->m_showObjectHealth &&
 				(isSelected() || (TheInGameUI && (TheInGameUI->getMousedOverDrawableID() == getID()))) &&
-				obj->getControllingPlayer() == rts::getObservedOrLocalPlayer()
+				(obj->getControllingPlayer() == rts::getObservedOrLocalPlayer() || TheGlobalData->m_remasterHudDemo)	// -remasterHudDemo: testing aid for pictures
 			))
 		return;
 
 	Int numTotal;
 	Int numFull;
 	if (!obj->getAmmoPipShowingInfo(numTotal, numFull))
-		return;
+	{
+		// -remasterHudDemo (testing aid for pictures): every second selected vehicle shows sample ammo pips
+		if (!(TheGlobalData->m_remasterHudDemo && healthBarRegion && obj->isKindOf(KINDOF_VEHICLE) && (getID() % 2) == 0))
+			return;
+		numTotal = 4;
+		numFull = 1 + (Int)((getID() / 2) % 4);
+	}
 
 	if (!s_fullAmmo || !s_emptyAmmo)
 		return;
@@ -3176,7 +3238,26 @@ void Drawable::drawAmmo( const IRegion2D *healthBarRegion )
 
 	Int boxWidth  = REAL_TO_INT(s_emptyAmmo->getImageWidth() * scale);
 	Int boxHeight = REAL_TO_INT(s_emptyAmmo->getImageHeight() * scale);
-	const Int SPACING = 1;
+	Int SPACING = 1;
+	Int drop = 1;
+	const Image *fullImage = s_fullAmmo;
+	const Image *emptyImage = s_emptyAmmo;
+	// Zero Hour Remastered (RemasterSharpHUD): our sharp redraw of the two pips, painted for this screen size
+	const Real markerScale = remasterMarkerScale();
+	if (markerScale != 1.0f)
+	{
+		const Image *sharpFull = RemasterSharpHUD_MarkerImage(RemasterSharpHUD::MARKER_AMMO_FULL, markerScale);
+		const Image *sharpEmpty = RemasterSharpHUD_MarkerImage(RemasterSharpHUD::MARKER_AMMO_EMPTY, markerScale);
+		if (sharpFull && sharpEmpty)
+		{
+			fullImage = sharpFull;
+			emptyImage = sharpEmpty;
+			boxWidth = sharpEmpty->getImageWidth();
+			boxHeight = sharpEmpty->getImageHeight();
+			SPACING = RemasterSharpHUD::px(1.0f, markerScale);
+			drop = RemasterSharpHUD::px(1.0f, markerScale);
+		}
+	}
 	//Int totalWidth = (boxWidth+SPACING)*numTotal;
 
 	ICoord2D screenCenter;
@@ -3195,7 +3276,7 @@ void Drawable::drawAmmo( const IRegion2D *healthBarRegion )
 	Int posy = screenCenter.y + REAL_TO_INT(TheGlobalData->m_ammoPipScreenOffset.y*bounding);
 	for (Int i = 0; i < numTotal; ++i)
 	{
-		TheDisplay->drawImage(i < numFull ? s_fullAmmo : s_emptyAmmo, posx, posy + 1, posx + boxWidth, posy + 1 + boxHeight);
+		TheDisplay->drawImage(i < numFull ? fullImage : emptyImage, posx, posy + drop, posx + boxWidth, posy + drop + boxHeight);
 		posx += boxWidth + SPACING;
 	}
 }
@@ -3207,27 +3288,33 @@ void Drawable::drawContained( const IRegion2D *healthBarRegion )
 	const Object *obj = getObject();
 
 	ContainModuleInterface* container = obj->getContain();
-	if (!container)
+	// -remasterHudDemo (testing aid for pictures): every other selected vehicle shows sample passenger pips
+	const Bool demoPips = TheGlobalData->m_remasterHudDemo && healthBarRegion && obj->isKindOf(KINDOF_VEHICLE) && (getID() % 2) == 1;
+	if (!container && !demoPips)
 		return;
 
 	if (!(
 				TheGlobalData->m_showObjectHealth &&
 				(isSelected() || (TheInGameUI && (TheInGameUI->getMousedOverDrawableID() == getID()))) &&
-				obj->getControllingPlayer() == rts::getObservedOrLocalPlayer()
+				(obj->getControllingPlayer() == rts::getObservedOrLocalPlayer() || TheGlobalData->m_remasterHudDemo)	// -remasterHudDemo: testing aid for pictures
 			))
 		return;
 
 	Int numTotal;
 	Int numFull;
-	if (!container->getContainerPipsToShow(numTotal, numFull))
-		return;
+	Bool demoCounts = FALSE;
+	if (!container || !container->getContainerPipsToShow(numTotal, numFull) || numFull == 0)
+	{
+		// if empty, don't show nothin'
+		if (!demoPips)
+			return;
+		demoCounts = TRUE;
+		numTotal = 5;
+		numFull = 3;
+	}
 
-	// if empty, don't show nothin'
-	if (numFull == 0)
-		return;
-
-	Int numInfantry = 0;
-	const ContainedItemsList* contained = container->getContainedItemsList();
+	Int numInfantry = demoCounts ? 2 : 0;
+	const ContainedItemsList* contained = (container && !demoCounts) ? container->getContainedItemsList() : nullptr;
 	if (contained)
 	{
 		for (ContainedItemsList::const_iterator it = contained->begin(); it != contained->end(); ++it)
@@ -3244,7 +3331,26 @@ void Drawable::drawContained( const IRegion2D *healthBarRegion )
 #endif
 	Int boxWidth  = REAL_TO_INT(s_emptyContainer->getImageWidth() * scale);
 	Int boxHeight = REAL_TO_INT(s_emptyContainer->getImageHeight() * scale);
-	const Int SPACING = 1;
+	Int SPACING = 1;
+	Int drop = 1;
+	const Image *fullImage = s_fullContainer;
+	const Image *emptyImage = s_emptyContainer;
+	// Zero Hour Remastered (RemasterSharpHUD): our sharp redraw of the two pips, painted for this screen size
+	const Real markerScale = remasterMarkerScale();
+	if (markerScale != 1.0f)
+	{
+		const Image *sharpFull = RemasterSharpHUD_MarkerImage(RemasterSharpHUD::MARKER_PIP_FULL, markerScale);
+		const Image *sharpEmpty = RemasterSharpHUD_MarkerImage(RemasterSharpHUD::MARKER_PIP_EMPTY, markerScale);
+		if (sharpFull && sharpEmpty)
+		{
+			fullImage = sharpFull;
+			emptyImage = sharpEmpty;
+			boxWidth = sharpEmpty->getImageWidth();
+			boxHeight = sharpEmpty->getImageHeight();
+			SPACING = RemasterSharpHUD::px(1.0f, markerScale);
+			drop = RemasterSharpHUD::px(1.0f, markerScale);
+		}
+	}
 	//Int totalWidth = (boxWidth+SPACING)*numTotal;
 
 	ICoord2D screenCenter;
@@ -3268,10 +3374,10 @@ void Drawable::drawContained( const IRegion2D *healthBarRegion )
 		const Color INFANTRY_COLOR = GameMakeColor(0, 255, 0, 255);
 		const Color NON_INFANTRY_COLOR = GameMakeColor(0, 0, 255, 255);
 		if (i < numFull)
-			TheDisplay->drawImage(s_fullContainer, posx, posy, posx + boxWidth, posy + boxHeight,
+			TheDisplay->drawImage(fullImage, posx, posy, posx + boxWidth, posy + boxHeight,
 				(i < numInfantry) ? INFANTRY_COLOR : NON_INFANTRY_COLOR);
 		else
-			TheDisplay->drawImage(s_emptyContainer, posx, posy + 1, posx + boxWidth, posy + 1 + boxHeight);
+			TheDisplay->drawImage(emptyImage, posx, posy + drop, posx + boxWidth, posy + drop + boxHeight);
 		posx += boxWidth + SPACING;
 	}
 }
@@ -3443,7 +3549,7 @@ void Drawable::drawUIText()
 			return;
 
 		Real scale = 1.3f/CLAMP_ICON_ZOOM_FACTOR( TheTacticalView->getZoom() );
-		screenCenter.x += (healthBoxWidth * scale * 0.5f) + 10 ;
+		screenCenter.x += ((healthBoxWidth * scale * 0.5f) + 10) * remasterMarkerScale();	// Zero Hour Remastered (RemasterSharpHUD): times exactly 1 when off
 
 
 		DisplayString *formationMarker = TheDisplayStringManager->getFormationLetterString();
@@ -3534,6 +3640,7 @@ void Drawable::drawHealing(const IRegion2D* healthBarRegion)
 				frameHeight = REAL_TO_INT((INT_TO_REAL(size) / INT_TO_REAL(frameWidth)) * frameHeight);
 				frameWidth = size;
 #endif
+			remasterScaleIcon( frameWidth, frameHeight );	// Zero Hour Remastered (RemasterSharpHUD): grows with the screen
 				// given our scaled width and height we need to find the top left point to draw the image at
 				ICoord2D screen;
 				screen.x = REAL_TO_INT( healthBarRegion->lo.x + (barWidth * 0.75f) - (frameWidth * 0.5f) );
@@ -3606,6 +3713,7 @@ void Drawable::drawEnthusiastic(const IRegion2D* healthBarRegion)
 			frameHeight = REAL_TO_INT((INT_TO_REAL(size) / INT_TO_REAL(frameWidth)) * frameHeight);
 			frameWidth = size;
 #endif
+			remasterScaleIcon( frameWidth, frameHeight );	// Zero Hour Remastered (RemasterSharpHUD): grows with the screen
 			// given our scaled width and height we need to find the bottom left point to draw the image at
 			ICoord2D screen;
 			screen.x = REAL_TO_INT( healthBarRegion->lo.x + (barWidth * 0.25f) - (frameWidth * 0.5f) );
@@ -3718,7 +3826,7 @@ void Drawable::drawBombed(const IRegion2D* healthBarRegion)
 				// given our scaled width and height we need to find the top left point to draw the image at
 				ICoord2D screen;
 				screen.x = REAL_TO_INT( healthBarRegion->lo.x + (barWidth * 0.5f) - (frameWidth * 0.5f) );
-				screen.y = REAL_TO_INT( healthBarRegion->lo.y + barHeight * 0.5f ) + BOMB_ICON_EXTRA_OFFSET;
+				screen.y = REAL_TO_INT( healthBarRegion->lo.y + barHeight * 0.5f ) + remasterScalePixels( BOMB_ICON_EXTRA_OFFSET );
 
 				getIconInfo()->m_icon[ ICON_CARBOMB ]->draw( screen.x, screen.y, frameWidth, frameHeight );
 				getIconInfo()->m_keepTillFrame[ ICON_CARBOMB ] = FOREVER;
@@ -3795,7 +3903,7 @@ void Drawable::drawBombed(const IRegion2D* healthBarRegion)
 						// given our scaled width and height we need to find the top left point to draw the image at
 						ICoord2D screen;
 						screen.x = REAL_TO_INT( healthBarRegion->lo.x + (barWidth * 0.5f) - (frameWidth * 0.5f) );
-						screen.y = REAL_TO_INT( healthBarRegion->lo.y + barHeight * 0.5f ) + BOMB_ICON_EXTRA_OFFSET;
+						screen.y = REAL_TO_INT( healthBarRegion->lo.y + barHeight * 0.5f ) + remasterScalePixels( BOMB_ICON_EXTRA_OFFSET );
 
 						getIconInfo()->m_icon[ ICON_BOMB_REMOTE ]->draw( screen.x, screen.y, frameWidth, frameHeight );
 						getIconInfo()->m_keepTillFrame[ ICON_BOMB_REMOTE ] = now + 1;
@@ -3835,7 +3943,7 @@ void Drawable::drawBombed(const IRegion2D* healthBarRegion)
 						// given our scaled width and height we need to find the top left point to draw the image at
 						ICoord2D screen;
 						screen.x = REAL_TO_INT( healthBarRegion->lo.x + (barWidth * 0.5f) - (frameWidth * 0.5f) );
-						screen.y = REAL_TO_INT( healthBarRegion->lo.y + barHeight * 0.5f ) + BOMB_ICON_EXTRA_OFFSET;
+						screen.y = REAL_TO_INT( healthBarRegion->lo.y + barHeight * 0.5f ) + remasterScalePixels( BOMB_ICON_EXTRA_OFFSET );
 
 						getIconInfo()->m_icon[ ICON_BOMB_REMOTE ]->draw( screen.x, screen.y, frameWidth, frameHeight );
 						getIconInfo()->m_keepTillFrame[ ICON_BOMB_REMOTE ] = now + 1;
@@ -3899,6 +4007,7 @@ void Drawable::drawDisabled(const IRegion2D* healthBarRegion)
 			frameHeight = REAL_TO_INT((INT_TO_REAL(size) / INT_TO_REAL(frameWidth)) * frameHeight);
 			frameWidth = size;
 #endif
+			remasterScaleIcon( frameWidth, frameHeight );	// Zero Hour Remastered (RemasterSharpHUD): grows with the screen
 			// given our scaled width and height we need to find the top left point to draw the image at
 			ICoord2D screen;
 			screen.x = healthBarRegion->lo.x;
@@ -4032,6 +4141,8 @@ void Drawable::drawVeterancy( const IRegion2D *healthBarRegion )
 	}
 
 	VeterancyLevel level = obj->getVeterancyLevel();
+	if (TheGlobalData->m_remasterHudDemo && level == LEVEL_REGULAR && isSelected())
+		level = (VeterancyLevel)(LEVEL_VETERAN + (Int)(getID() % 3));	// -remasterHudDemo: testing aid for pictures, sample chevrons (drawn only)
 	const Image* image = s_veterancyImage[level];
 	if (!image)
 		return;
@@ -4062,6 +4173,22 @@ void Drawable::drawVeterancy( const IRegion2D *healthBarRegion )
 	Real healthBoxWidth, healthBoxHeight;
 	if (!obj->getHealthBoxDimensions(healthBoxHeight, healthBoxWidth))
 		return;
+
+	// Zero Hour Remastered (RemasterSharpHUD): our sharp redraw of the chevrons, painted for this screen size, at the
+	// same spot beside the health bar (drawing only)
+	const Real markerScale = remasterMarkerScale();
+	if (markerScale != 1.0f && level >= LEVEL_VETERAN && level <= LEVEL_HEROIC)
+	{
+		const Image *sharp = RemasterSharpHUD_MarkerImage(RemasterSharpHUD::MARKER_VETERAN + (level - LEVEL_VETERAN), markerScale);
+		if (sharp)
+		{
+			const Int inset = RemasterSharpHUD::px(1.0f, markerScale);
+			screenCenter.x += healthBoxWidth * scale * 0.5f * markerScale;
+			TheDisplay->drawImage(sharp, screenCenter.x + inset, screenCenter.y + inset,
+				screenCenter.x + inset + sharp->getImageWidth(), screenCenter.y + inset + sharp->getImageHeight());
+			return;
+		}
+	}
 
 	screenCenter.x += healthBoxWidth * scale * 0.5f;
 
@@ -4179,6 +4306,26 @@ void Drawable::drawHealthBar(const IRegion2D* healthBarRegion)
 
 		Real healthBoxHeight = max(3, healthBarRegion->hi.y - healthBarRegion->lo.y);
 		Real healthBoxOutlineSize = 1.0f;
+
+		// Zero Hour Remastered (RemasterSharpHUD): the same bar (dark border, health colour inside) as clean whole-pixel
+		// rectangles whose thickness grows with the screen (drawing only)
+		const Real markerScale = remasterMarkerScale();
+		if (markerScale != 1.0f)
+		{
+			const RemasterSharpHUD::BarLayout bar = RemasterSharpHUD::barInBox(healthBarRegion->lo.x, healthBarRegion->lo.y,
+				healthBarRegion->hi.x - healthBarRegion->lo.x, healthBarRegion->hi.y - healthBarRegion->lo.y, markerScale, healthRatio);
+			const Int sideHeight = bar.height - 2 * bar.border;
+			TheDisplay->drawFillRect( bar.x, bar.y, bar.width, bar.border, outlineColor );
+			TheDisplay->drawFillRect( bar.x, bar.y + bar.height - bar.border, bar.width, bar.border, outlineColor );
+			if (sideHeight > 0)
+			{
+				TheDisplay->drawFillRect( bar.x, bar.y + bar.border, bar.border, sideHeight, outlineColor );
+				TheDisplay->drawFillRect( bar.x + bar.width - bar.border, bar.y + bar.border, bar.border, sideHeight, outlineColor );
+			}
+			if (bar.fillWidth > 0 && bar.fillHeight > 0)
+				TheDisplay->drawFillRect( bar.fillX, bar.fillY, bar.fillWidth, bar.fillHeight, color );
+			return;
+		}
 
 		// draw the health box outline
 		TheDisplay->drawOpenRect( healthBarRegion->lo.x, healthBarRegion->lo.y, healthBoxWidth, healthBoxHeight,

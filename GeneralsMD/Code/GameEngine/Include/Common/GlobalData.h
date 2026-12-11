@@ -867,6 +867,11 @@ public:
 	AsciiString m_remasterBattleScarsSwitch;	///< -remasterBattleScars <on|off>: overrides RemasterBattleScars
 	Int m_remasterSmoothShroud;	///< Options.ini RemasterSmoothShroud = Off (default, also when missing) / On: smooth fog-of-war edge (client drawing only, never read by logic)
 	AsciiString m_remasterSmoothShroudSwitch;	///< -remasterSmoothShroud <on|off>: overrides RemasterSmoothShroud
+	Int m_remasterSharpHUD;	///< Options.ini RemasterSharpHUD = Off (default, also when missing) / On: sharp, screen-sized on-unit markers and interface art (client drawing only, never read by logic)
+	AsciiString m_remasterSharpHUDSwitch;	///< -remasterSharpHUD <on|off>: overrides RemasterSharpHUD
+	AsciiString m_remasterHUDScale;	///< Options.ini RemasterHUDScale = on-unit marker size in percent (50..300, 100 when missing), as written (client drawing only)
+	AsciiString m_remasterHUDScaleSwitch;	///< -remasterHUDScale <percent>: overrides RemasterHUDScale
+	Bool m_remasterHudDemo;	///< -remasterHudDemo: testing aid for pictures, selected units also show sample rank chevrons, ammo pips and passenger pips (drawing only)
 	Real m_remasterBattleScarsLife;	///< Options.ini RemasterBattleScarsLife = seconds a mark lasts (default 900, 0 = never fades)
 	AsciiString m_remasterBattleScarsLifeSwitch;	///< -remasterBattleScarsLife <seconds>: overrides it (testing aid)
 	Int m_remasterBattleScarsMax;	///< Options.ini RemasterBattleScarsMax = the most marks kept (default 1500)

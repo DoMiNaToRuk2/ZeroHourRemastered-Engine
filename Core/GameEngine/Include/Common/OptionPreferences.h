@@ -162,6 +162,8 @@ public:
 	Int getRemasterTankDeaths();  ///< 0 Hour Remastered: RemasterTankDeaths = Off (default) / On: draw-only tank death effects (turret pop-off, burning hulk, secondary blasts)
 	Int getRemasterBattleScars(); ///< 0 Hour Remastered: RemasterBattleScars = Off (default, also when missing) / On: lasting scorch marks (many more, slow fade, varied shapes). Drawing only
 	Int getRemasterSmoothShroud(); ///< 0 Hour Remastered: RemasterSmoothShroud = Off (default, also when missing) / On: smooth fog-of-war edge. Drawing only
+	Int getRemasterSharpHUD();	///< Zero Hour Remastered: RemasterSharpHUD = Off (default, also when missing) / On: sharp, screen-sized on-unit markers and interface art. Drawing only
+	AsciiString getRemasterHUDScale() const;	///< Zero Hour Remastered: RemasterHUDScale = size of the on-unit markers in percent (50..300, 100 when missing), as written. Drawing only
 	Real getRemasterBattleScarsLife(); ///< 0 Hour Remastered: RemasterBattleScarsLife = seconds a scorch mark lasts, 30..7200 (default 900; 0 = never fades)
 	Int getRemasterBattleScarsMax(); ///< 0 Hour Remastered: RemasterBattleScarsMax = the most scorch marks kept, 100..4000 (default 1500)
 	Int getRemasterUpgradeParts(); ///< 0 Hour Remastered: RemasterUpgradeParts = Off (default) / On: draw-only upgrade parts on units
