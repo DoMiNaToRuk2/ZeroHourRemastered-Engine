@@ -943,7 +943,10 @@ Bool OptionPreferences::getRemasterVSync()
 	if (it == end())
 		return FALSE;
 
-	if (stricmp(it->second.str(), "yes") == 0) {
+	// Comfort options: the launcher writes On / Off; "yes" is the older spelling. Anything else (and a missing key) is off.
+	AsciiString value = it->second;
+	value.trim();
+	if (value.compareNoCase("yes") == 0 || value.compareNoCase("on") == 0) {
 		return TRUE;
 	}
 	return FALSE;

@@ -395,6 +395,16 @@ const char* D3D8on11_LastError()
 	return d3d8on11::s_lastError->c_str();
 }
 
+void D3D8on11_SetBorderless(bool borderless)
+{
+	d3d8on11::GetConfig().borderless = borderless;
+}
+
+bool D3D8on11_GetBorderless()
+{
+	return d3d8on11::GetConfig().borderless;
+}
+
 void D3D8on11_FlushTrace()
 {
 	d3d8on11::TraceFlush();

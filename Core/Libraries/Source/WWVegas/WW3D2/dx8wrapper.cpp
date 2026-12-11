@@ -97,6 +97,9 @@ DX8FrameStatistics DX8Wrapper::FrameStatistics;
 static DX8FrameStatistics LastFrameStatistics;
 
 bool DX8Wrapper_IsWindowed = true;
+// 0 Hour Remastered (comfort options): while set, Set_Device_Resolution also changes the windowed state (live display mode
+// switch with the native DX11 renderer, W3DRemasterDisplayMode.cpp). Never set otherwise: the parameter is ignored as before.
+bool DX8Wrapper_AllowWindowedChange = false;
 
 // FPU_PRESERVE
 int DX8Wrapper_PreserveFPU = 0;
@@ -1491,6 +1494,13 @@ bool DX8Wrapper::Set_Device_Resolution(int width, int height, int bits, int wind
 		}
 		if (height != -1) {
 			_PresentParameters.BackBufferHeight = ResolutionHeight = height;
+		}
+		if (DX8Wrapper_AllowWindowedChange && windowed != -1 && (windowed != 0) != IsWindowed) {
+			// 0 Hour Remastered (comfort options): live display mode switch
+			IsWindowed = (windowed != 0);
+			DX8Wrapper_IsWindowed = IsWindowed;
+			_PresentParameters.Windowed = IsWindowed;
+			_PresentParameters.BackBufferCount = IsWindowed ? 1 : 2;
 		}
 		if (resize_window)
 		{

@@ -120,8 +120,26 @@ Int parseNoLogOrCrash(char *args[], int)
 
 //=============================================================================
 //=============================================================================
+// 0 Hour Remastered (comfort options): notes for the display mode switch (W3DRemasterDisplayMode.cpp). -win / -fullscreen on
+// the command line win over Options.ini RemasterDisplayMode; -remasterDisplayMode <Fullscreen|Borderless|Windowed> wins over both.
+static Bool s_remasterWindowArgGiven = FALSE;
+static char s_remasterDisplayModeSwitch[32] = "";
+Bool RemasterDisplayMode_WindowArgGiven() { return s_remasterWindowArgGiven; }
+const char* RemasterDisplayMode_SwitchText() { return s_remasterDisplayModeSwitch; }
+
+Int parseRemasterDisplayMode(char *args[], int num)
+{
+	if (num > 1)
+	{
+		strlcpy(s_remasterDisplayModeSwitch, args[1], sizeof(s_remasterDisplayModeSwitch));
+		return 2;
+	}
+	return 1;
+}
+
 Int parseWin(char *args[], int)
 {
+	s_remasterWindowArgGiven = TRUE;
 	TheWritableGlobalData->m_windowed = true;
 
 	return 1;
@@ -381,6 +399,7 @@ Int parseNoAudio(char *args[], int)
 //=============================================================================
 Int parseNoWin(char *args[], int)
 {
+	s_remasterWindowArgGiven = TRUE;
 	TheWritableGlobalData->m_windowed = false;
 
 	return 1;
@@ -2693,9 +2712,20 @@ Int parseRemasterExposure(char *args[], int num)
 
 //=============================================================================
 // 0 Hour Remastered: the native DX11 renderer waits for the vertical blank. Overrides Options.ini RemasterVSync.
+// Comfort options: an optional word after it, on / off ("-remasterVSync off" turns an Options.ini On off); no word = on as before.
 Int parseRemasterVSync(char *args[], int num)
 {
 	TheWritableGlobalData->m_remasterVSync = TRUE;
+	if (num > 1 && args[1] != nullptr)
+	{
+		if (stricmp(args[1], "off") == 0 || stricmp(args[1], "no") == 0)
+		{
+			TheWritableGlobalData->m_remasterVSync = FALSE;
+			return 2;
+		}
+		if (stricmp(args[1], "on") == 0 || stricmp(args[1], "yes") == 0)
+			return 2;
+	}
 	return 1;
 }
 
@@ -3156,6 +3186,7 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterPausePan", parseRemasterPausePan },
 	{ "-showLowFPS", parseRemasterShowLowFPS },
 	{ "-remasterVSync", parseRemasterVSync },
+	{ "-remasterDisplayMode", parseRemasterDisplayMode },
 
 	// 0 Hour Remastered: renderer selection (see docs\DX11_DESIGN.md). Default: the GO path (System32 d3d8.dll).
 	{ "-renderer", parseRemasterRenderer },
