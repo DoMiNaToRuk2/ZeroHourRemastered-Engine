@@ -1168,6 +1168,8 @@ GlobalData::GlobalData()
 	m_remasterWaterRefractionSwitch.clear();
 	m_remasterWaterCaustics = 0;	// underwater light (caustics)
 	m_remasterWaterCausticsSwitch.clear();
+	m_remasterBattleScars = 0;	// battle scars
+	m_remasterBattleScarsSwitch.clear();
 	m_remasterShoreWaves = 0;	// shoreline waves
 	m_remasterShoreWavesSwitch.clear();
 	m_remasterModelsFiles = 0;
@@ -1619,6 +1621,7 @@ void GlobalData::parseGameDataDefinition( INI* ini )
 	TheWritableGlobalData->m_remasterWaterRainRipples = optionPref.getRemasterWaterRainRipples();	// rain ripples on water
 	TheWritableGlobalData->m_remasterWaterRefraction = optionPref.getRemasterWaterRefraction();	// water refraction
 	TheWritableGlobalData->m_remasterWaterCaustics = optionPref.getRemasterWaterCaustics();	// underwater light (caustics)
+	TheWritableGlobalData->m_remasterBattleScars = optionPref.getRemasterBattleScars();	// battle scars
 	TheWritableGlobalData->m_remasterShoreWaves = optionPref.getRemasterShoreWaves();	// shoreline waves
 	TheWritableGlobalData->m_remasterTaaStabilityKey = optionPref.getRemasterTaaStability();
 	TheWritableGlobalData->m_remasterTaaSharpenKey = optionPref.getRemasterTaaSharpen();
