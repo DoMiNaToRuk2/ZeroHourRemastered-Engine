@@ -164,7 +164,7 @@ namespace ZHRShock
 	{
 		if (t <= 0.0f || t >= 1.0f)
 			return 0.0f;
-		return clamp(0.5f * s.front * smooth(0.0f, 0.04f, t) * powf(1.0f - t, 3.5f), 0.0f, 1.0f);
+		return clamp(0.36f * s.front * smooth(0.0f, 0.04f, t) * powf(1.0f - t, 3.5f), 0.0f, 1.0f);
 	}
 	/// The bent-air ring above the ground ring (for the screen distortion pass): its strength 0..1 and its width.
 	inline float airStrength(const Spec& s, float t)
@@ -179,7 +179,7 @@ namespace ZHRShock
 	/// rings): patches of radius `patchRadius` set side by side round the circle, at most `room` of them. Returns how many
 	/// and their spacing angle; patch i sits at angle turn + i x step. Nothing for a ring too faint to see.
 	const int AIR_PATCHES_MAX = 32;
-	const float AIR_HAZE = 0.9f;	///< a full-strength ring shimmers this much of a full fire
+	const float AIR_HAZE = 1.2f;	///< a full-strength ring shimmers this much of a full fire
 	inline int airPatches(float radius, float width, float strength, int room, float* patchRadius, float* step)
 	{
 		if (strength < 0.03f || radius <= 0.0f || room < 6)
@@ -206,7 +206,7 @@ namespace ZHRShock
 	const int LAYERS = 2;			///< 0 = the dust ring, 1 = the thin pale pressure line
 	const float EDGE = 0.92f;		///< where the leading edge lies in the picture (0 = middle, 1 = the square's edge)
 	const float INNER = 0.54f;		///< nothing is drawn inside this part of the half-size (the dust layer is clear there)
-	const float FRONT_INNER = 0.84f;	///< the same for the pressure line layer
+	const float FRONT_INNER = 0.80f;	///< the same for the pressure line layer
 
 	/// One texel, u and v in -1..1. out = r, g, b (the layer's own colour, lit by the ground's light when drawn), alpha.
 	inline void texel(int layer, float u, float v, float out[4])
@@ -222,10 +222,12 @@ namespace ZHRShock
 		const float streak = 0.55f * vnoise(cx * 7.0f + 11.0f, cy * 7.0f + 5.0f, 101) + 0.45f * vnoise(cx * 19.0f + 3.0f, cy * 19.0f + 9.0f, 202);
 		if (layer == 1)
 		{
-			const float d = (r - EDGE) / 0.014f;
+			// the line wanders with the dust's leading edge (no compass circle) and is a soft pale band, not a pencil line
+			const float wander = 0.6f * vnoise(cx * 2.6f + 31.0f, cy * 2.6f + 17.0f, 505) + 0.4f * streak;
+			const float d = (r - (EDGE - 0.012f + 0.05f * (wander - 0.5f))) / 0.022f;
 			float a = expf(-d * d) * (0.04f + 0.96f * streak * streak * 1.6f);
 			a *= smooth(0.99f, 0.96f, r);
-			out[0] = 0.96f; out[1] = 0.94f; out[2] = 0.90f;
+			out[0] = 0.90f; out[1] = 0.86f; out[2] = 0.78f;
 			out[3] = clamp(a, 0.0f, 1.0f);
 			return;
 		}
