@@ -56,6 +56,7 @@
 #include "W3DDevice/GameClient/W3DShroud.h"
 #include "W3DDevice/GameClient/W3DRemasterRenderTools.h"	// 0 Hour Remastered (W1): pass markers
 #include "W3DDevice/GameClient/W3DRemasterRain.h"	// 0 Hour Remastered (weather: rain, drawing only)
+#include "W3DDevice/GameClient/W3DRemasterWakes.h"	// 0 Hour Remastered (water wakes and splashes, drawing only)
 #include "WW3D2/camera.h"
 #include "WWMath/colmath.h"	// 0 Hour Remastered (W5/F5 chunk 4): CollisionMath::Overlap_Test
 #include "WW3D2/dx8renderer.h"
@@ -1249,6 +1250,9 @@ void RTS3DScene::Flush(RenderInfoClass & rinfo)
 	W3DRemaster_MarkPass(W3DREMASTER_PASS_WATER, true);
 	WW3D::Render_And_Clear_Static_Sort_Lists(rinfo);	//draws things like water
 	W3DRemaster_MarkPass(W3DREMASTER_PASS_WATER, false);
+	// 0 Hour Remastered (RemasterWaterWakes): wakes, spray, splashes and rings on the water just drawn (nothing unless on)
+	if (m_customPassMode == SCENE_PASS_DEFAULT && Get_Extra_Pass_Polygon_Mode() == EXTRA_PASS_DISABLE)
+		W3DRemasterWakes_AfterWater(rinfo);
 
 	W3DRemaster_MarkPass(W3DREMASTER_PASS_TRANSLUCENT, true);
 	if (m_customPassMode == SCENE_PASS_DEFAULT && Get_Extra_Pass_Polygon_Mode() == EXTRA_PASS_DISABLE)
