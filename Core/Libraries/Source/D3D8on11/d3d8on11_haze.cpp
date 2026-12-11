@@ -82,9 +82,9 @@ struct HazeConstants
 /// A source smaller than this on the screen (its radius in pixels of a 1080-line picture) adds nothing; at kHazeFullPx it is at full strength
 const float kHazeMinPx = 5.0f, kHazeFullPx = 16.0f;
 /// The most a pixel is read aside, in pixels of a 1080-line picture, at strength 1
-const float kHazeShiftPx = 2.5f;
+const float kHazeShiftPx = 4.0f;
 /// The fine noise cell's width in pixels of a 1080-line picture
-const float kHazeCellPx = 7.0f;
+const float kHazeCellPx = 9.0f;
 /// The composite's weight is 1 from mask 1 / kHazeEdge on
 const float kHazeEdge = 6.0f;
 
