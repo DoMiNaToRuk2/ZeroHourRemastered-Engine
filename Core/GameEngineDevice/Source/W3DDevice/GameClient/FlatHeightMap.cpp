@@ -48,6 +48,7 @@
 
 #include "W3DDevice/GameClient/FlatHeightMap.h"
 #include "W3DDevice/GameClient/W3DRemasterCraters.h"	// 0 Hour Remastered (battle scars: craters, drawing only)
+#include "W3DDevice/GameClient/W3DRemasterShockwaves.h"	// 0 Hour Remastered (shockwave rings, drawing only)
 
 #include <stdlib.h>
 #include <WW3D2/assetmgr.h>
@@ -617,6 +618,7 @@ void FlatHeightMapRenderObjClass::Render(RenderInfoClass & rinfo)
 	if (!ShaderClass::Is_Backface_Culling_Inverted()) {
 		drawScorches();
 		W3DRemasterCraters_Draw(this, &rinfo.Camera);	// 0 Hour Remastered (RemasterBattleScars): crater pictures on the ground (nothing unless on)
+		W3DRemasterShockwaves_Draw(this, &rinfo.Camera);	// 0 Hour Remastered (RemasterShockwaves): running dust rings on the ground (nothing unless on)
 	}
 #endif
 	DX8Wrapper::Set_Texture(0,nullptr);

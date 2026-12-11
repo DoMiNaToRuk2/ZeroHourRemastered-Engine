@@ -183,6 +183,7 @@ public:
 	Int m_remasterShake;
 	typedef void (*RemasterBlastHook)(UnsignedInt nameKey, Real scorchRadius, Int shake, const Coord3D *pos);
 	static RemasterBlastHook s_remasterBlastHook;	///< set by the device layer (W3DRemasterCraters); null = nothing happens
+	static RemasterBlastHook s_remasterShockwaveHook;	///< 0 Hour Remastered (RemasterShockwaves): set by W3DRemasterShockwaves; also told about effects shown on an object; null = nothing happens
 
 private:
 
