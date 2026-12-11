@@ -82,6 +82,13 @@ inline float RemasterCamera_BuildPitch(float viewPitch, float wantedDegrees, flo
 	return pitch;
 }
 
+/// Terrain window (HeightMap.cpp, steep cameras): the search for visible ground starts with min = map size and max = 0
+/// and widens the box with every ground point it sees. A box still inside out afterwards = it saw no ground at all.
+inline bool RemasterCamera_TerrainSearchFoundNothing(int visMinX, int visMinY, int visMaxX, int visMaxY)
+{
+	return visMaxX < visMinX || visMaxY < visMinY;
+}
+
 /// Changes one frame's scroll step (screen units, x = sideways, y = up/down) after the classic code has built it.
 ///   horizontalFactor / verticalFactor   GameData.ini HorizontalScrollSpeedFactor / VerticalScrollSpeedFactor
 ///   speed          RemasterScrollSpeed multiplier (1 = classic)
