@@ -164,7 +164,7 @@ namespace ZHRShock
 	{
 		if (t <= 0.0f || t >= 1.0f)
 			return 0.0f;
-		return clamp(s.front * smooth(0.0f, 0.04f, t) * powf(1.0f - t, 3.0f), 0.0f, 1.0f);
+		return clamp(0.5f * s.front * smooth(0.0f, 0.04f, t) * powf(1.0f - t, 3.5f), 0.0f, 1.0f);
 	}
 	/// The bent-air ring above the ground ring (for the screen distortion pass): its strength 0..1 and its width.
 	inline float airStrength(const Spec& s, float t)
@@ -181,7 +181,7 @@ namespace ZHRShock
 	// ------------------------------------------------------------------------------------------------------------------
 	const int LAYERS = 2;			///< 0 = the dust ring, 1 = the thin pale pressure line
 	const float EDGE = 0.92f;		///< where the leading edge lies in the picture (0 = middle, 1 = the square's edge)
-	const float INNER = 0.36f;		///< nothing is drawn inside this part of the half-size (the dust layer is clear there)
+	const float INNER = 0.54f;		///< nothing is drawn inside this part of the half-size (the dust layer is clear there)
 	const float FRONT_INNER = 0.84f;	///< the same for the pressure line layer
 
 	/// One texel, u and v in -1..1. out = r, g, b (the layer's own colour, lit by the ground's light when drawn), alpha.
@@ -199,7 +199,7 @@ namespace ZHRShock
 		if (layer == 1)
 		{
 			const float d = (r - EDGE) / 0.014f;
-			float a = expf(-d * d) * (0.20f + 0.80f * streak * streak * 1.6f);
+			float a = expf(-d * d) * (0.04f + 0.96f * streak * streak * 1.6f);
 			a *= smooth(0.99f, 0.96f, r);
 			out[0] = 0.96f; out[1] = 0.94f; out[2] = 0.90f;
 			out[3] = clamp(a, 0.0f, 1.0f);
@@ -214,13 +214,13 @@ namespace ZHRShock
 		const float fine = vnoise(u * 38.0f, v * 38.0f, 404);
 		const float lead = smooth(edge + 0.045f, edge - 0.055f, r + 0.05f * (puffs - 0.5f));	// soft, puffy outer edge
 		const float tail = powf(smooth(INNER + 0.03f, edge - 0.05f, r), 1.25f);	// thickest behind the edge, thinning inwards
-		const float lumps = smooth(0.30f, 0.72f, 0.55f * lumpy + 0.45f * puffs + 0.38f * tail - 0.12f);
+		const float lumps = smooth(0.34f, 0.74f, 0.55f * lumpy + 0.45f * puffs + 0.42f * tail - 0.16f);
 		float a = lead * tail * lumps * (0.55f + 0.60f * streak);
 		a *= 0.86f + 0.28f * fine;
 		const float tone = 0.88f + 0.24f * lumpy;
-		out[0] = clamp(0.76f * tone, 0.0f, 1.0f);
-		out[1] = clamp(0.72f * tone, 0.0f, 1.0f);
-		out[2] = clamp(0.66f * tone, 0.0f, 1.0f);
+		out[0] = clamp(0.78f * tone, 0.0f, 1.0f);
+		out[1] = clamp(0.71f * tone, 0.0f, 1.0f);
+		out[2] = clamp(0.60f * tone, 0.0f, 1.0f);
 		out[3] = clamp(a, 0.0f, 1.0f);
 	}
 

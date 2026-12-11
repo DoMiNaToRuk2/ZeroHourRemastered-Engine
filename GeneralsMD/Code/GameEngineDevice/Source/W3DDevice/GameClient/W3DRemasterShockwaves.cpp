@@ -277,8 +277,8 @@ namespace
 			int born = s_demoFrame;
 			if (count > 1)
 			{
-				// the storm's warheads land scattered over about 150 units, a third of a second apart
-				const float a = 6.2831853f * ZHRShock::hash01(i, 3, 911), d = 30.0f + 120.0f * ZHRShock::hash01(i, 7, 912);
+				// the storm's warheads land scattered over about 100 units, a third of a second apart
+				const float a = 6.2831853f * ZHRShock::hash01(i, 3, 911), d = 20.0f + 75.0f * ZHRShock::hash01(i, 7, 912);
 				x += cosf(a) * d; y += sinf(a) * d;
 				born += i * (s_pool.fps / 3);
 			}
