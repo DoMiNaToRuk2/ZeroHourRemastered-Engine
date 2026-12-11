@@ -1361,6 +1361,7 @@ GlobalData::GlobalData()
 	m_remasterEvenScroll = 0;	// even scroll speed: off
 	m_remasterEvenScrollSwitch.clear();
 	m_remasterScrollDemo = FALSE;
+	m_remasterScrollDemoStart = 300;
 
 #if RTS_REMASTER_PORTABLE
 	// 0 Hour Remastered portable mode: Options.ini, replays, saves, maps and Generals Online data

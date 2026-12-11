@@ -573,6 +573,7 @@ public:
 	AsciiString m_remasterScrollSpeedSwitch;	///< -remasterScrollSpeed <percent>: overrides RemasterScrollSpeed
 	Int m_remasterEvenScroll;	///< 0 Hour Remastered: Options.ini RemasterEvenScroll = Off (default, also when missing) / On: same scroll speed in every direction. View only
 	AsciiString m_remasterEvenScrollSwitch;	///< -remasterEvenScroll <on|off>: overrides RemasterEvenScroll
+	Int m_remasterScrollDemoStart;	///< testing aid: the logic frame the scroll demo starts at (300; -remasterScrollDemoAt <frame>)
 	Bool m_remasterScrollDemo;	///< testing aid -remasterScrollDemo: in a game the client scrolls the camera by itself round eight directions and logs how far each went. View only
   Int					m_playStats;									///< Int whether we want to log play stats or not, if <= 0 then we don't log
 

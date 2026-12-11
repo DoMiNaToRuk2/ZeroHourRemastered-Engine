@@ -445,8 +445,9 @@ GameMessageDisposition LookAtTranslator::translateGameMessage(const GameMessage*
 		// for 30 logic frames each (right, down-right, down, down-left, left, up-left, up, up-right), and log how far the
 		// camera went on each leg. Proves live scrolling (and RemasterScrollSpeed / RemasterEvenScroll) without a keyboard.
 		// View only: it moves the player's camera exactly as the arrow keys would.
+		const Int demoStart = TheGlobalData->m_remasterScrollDemoStart;
 		if (TheGlobalData->m_remasterScrollDemo && TheGameLogic != nullptr && TheGameLogic->isInGame() && !TheGameLogic->isInShellGame()
-			&& TheTacticalView != nullptr && TheGameLogic->getFrame() >= 300 && TheGameLogic->getFrame() < 300 + 25 * 30)
+			&& TheTacticalView != nullptr && (Int)TheGameLogic->getFrame() >= demoStart && (Int)TheGameLogic->getFrame() < demoStart + 25 * 30)
 		{
 			static const Bool legs[8][4] = {	// up, down, left, right
 				{ false, false, false, true }, { false, true, false, true }, { false, true, false, false }, { false, true, true, false },
@@ -455,7 +456,7 @@ GameMessageDisposition LookAtTranslator::translateGameMessage(const GameMessage*
 			static Int s_leg = -1;
 			static Int s_legsLogged = 0;
 			static Coord3D s_legStart = { 0, 0, 0 };
-			const Int leg = (Int)(((TheGameLogic->getFrame() - 300) / 30) % 8);
+			const Int leg = (Int)((((Int)TheGameLogic->getFrame() - demoStart) / 30) % 8);
 			if (leg != s_leg)
 			{
 				const Coord3D now = TheTacticalView->getPosition();
@@ -477,7 +478,7 @@ GameMessageDisposition LookAtTranslator::translateGameMessage(const GameMessage*
 			TheInGameUI->setScrolling(TRUE);
 		}
 		else if (TheGlobalData->m_remasterScrollDemo && m_isScrolling && m_scrollType == SCROLL_KEY && TheGameLogic != nullptr
-			&& TheGameLogic->getFrame() >= 300 + 25 * 30 && TheGameLogic->getFrame() < 300 + 26 * 30)
+			&& (Int)TheGameLogic->getFrame() >= demoStart + 25 * 30 && (Int)TheGameLogic->getFrame() < demoStart + 26 * 30)
 		{
 			// the demo is over (24 legs logged): let go of the "keys" so later test pictures are not moved by it
 			for (Int d = 0; d < 4; ++d)

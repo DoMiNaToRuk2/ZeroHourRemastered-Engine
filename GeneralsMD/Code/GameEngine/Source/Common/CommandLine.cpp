@@ -1412,6 +1412,20 @@ Int parseRemasterScrollDemo(char *args[], int num)
 	return 1;
 }
 
+// Testing aid: -remasterScrollDemoAt <frame> is -remasterScrollDemo starting at that logic frame (default 300), e.g. after a
+// mission's opening film, so the test has "moved the camera" as a player would. View only.
+Int parseRemasterScrollDemoAt(char *args[], int num)
+{
+	TheWritableGlobalData->m_remasterScrollDemo = TRUE;
+	if (num > 1)
+	{
+		const Int frame = atoi(args[1]);
+		if (frame >= 1 && frame <= 1000000)
+			TheWritableGlobalData->m_remasterScrollDemoStart = frame;
+	}
+	return 2;
+}
+
 //=============================================================================
 // 0 Hour Remastered: testing aid, the terrain cloud shadows follow the logic frame (repeatable captures). Client only.
 // Used by W3DShaderManager / CloudMapTerrainTextureClass through W3DShaderManager::setRemasterLogicClouds.
@@ -3053,6 +3067,7 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterScrollSpeed", parseRemasterScrollSpeed },
 	{ "-remasterEvenScroll", parseRemasterEvenScroll },
 	{ "-remasterScrollDemo", parseRemasterScrollDemo },
+	{ "-remasterScrollDemoAt", parseRemasterScrollDemoAt },
 	{ "-remasterLogicClouds", parseRemasterLogicClouds },
 	{ "-remasterLogicSnow", parseRemasterLogicSnow },
 	{ "-remasterSettleCamera", parseRemasterSettleCamera },
