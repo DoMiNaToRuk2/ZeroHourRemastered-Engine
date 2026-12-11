@@ -228,7 +228,9 @@ namespace
 			return false;
 		if (s_mode < 0)
 			s_mode = resolveMode();
-		if (s_mode == 0 || TheGameLogic->isInShellGame() || TheGlobalData->m_mapName.isEmpty())
+		// switch off: nothing, except that the testing aid -remasterWaterWakesDemo still points the pause camera at its water
+		// (so an Off picture shows the same view as the On one); no effect is made or drawn then
+		if ((s_mode == 0 && TheGlobalData->m_remasterWaterWakesDemo.isEmpty()) || TheGameLogic->isInShellGame() || TheGlobalData->m_mapName.isEmpty())
 			return false;
 		if (TheGlobalData->m_mapName != s_gridMap)
 			onMapChange();
@@ -295,7 +297,7 @@ namespace
 			else
 				NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterWaterWakes: demo: no open water found near %s", wp.str());
 		}
-		if (!d.active || !(dt > 0.0f))
+		if (!d.active || !(dt > 0.0f) || s_mode == 0)
 			return;
 		// boat 1 circles (radius 50, speed 34, size 14); boat 2 stands still beside it; shells keep landing around
 		const float R = 50.0f, speed = 34.0f, size = 14.0f;
@@ -349,6 +351,8 @@ namespace
 		if (!s_gridDone || s_wetCells == 0)
 			return;
 		demoStep(dt);
+		if (s_mode == 0)
+			return;	// the demo's camera only
 
 		++s_tick;
 		const unsigned int frame = TheGameLogic->getFrame();
@@ -694,7 +698,7 @@ bool W3DRemasterWakes_On()
 
 void W3DRemasterWakes_Splash(float x, float y, float waterZ, float strength)
 {
-	if (!active())
+	if (!active() || s_mode == 0)
 		return;
 	splashAt(x, y, waterZ, strength);
 }
@@ -706,7 +710,7 @@ void W3DRemasterWakes_AfterWater(RenderInfoClass &rinfo)
 	if (!active())
 		return;
 	update();
-	if (s_wetCells == 0)
+	if (s_mode == 0 || s_wetCells == 0)
 		return;
 	draw(rinfo);
 }
