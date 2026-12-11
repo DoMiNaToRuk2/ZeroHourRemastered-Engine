@@ -149,6 +149,8 @@ public:
 	void loadMods();
 	Int loadRemasterHDTextures();	///< 0 Hour Remastered (Phase 6): mount the HD texture archives if RemasterHDTextures is on; returns the number of files mounted
 	Int loadRemasterHDModels();	///< 0 Hour Remastered (shade, plan E): mount the replacement model archives if RemasterHDModels is on; returns the number of models mounted
+	Int loadRemasterHDUnitsCheck();	///< 0 Hour Remastered: if RemasterHDUnits is on, open 0HR_HDUnits*.hdbig, check its replacement models against the originals and mount its parts / table (new names); returns the parts mounted
+	Int loadRemasterHDUnitsMount();	///< 0 Hour Remastered: mount the models checked by loadRemasterHDUnitsCheck in front of everything (after the rounder-tyre pack); returns the models mounted
 	Int loadRemasterModels();	///< 0 Hour Remastered (upgrade parts): mount the add-on models (art\w3d\zhr_*.w3d and art\textures\zhr_* only) from GameData\RemasterModels\*.hdbig if RemasterUpgradeParts is on
 
 	ArchivedDirectoryInfo* friend_getArchivedDirectoryInfo(const Char* directory);
@@ -165,6 +167,8 @@ protected:
 
 	ArchivedDirectoryInfoResult getArchivedDirectoryInfo(const Char* directory);
 
+	void checkRemasterModelManifest(ArchiveFile *archiveFile, std::vector<AsciiString>& mount, Int& listed, Int& skippedOriginal, Int& skippedLogic, Int& skippedOther);	///< 0 Hour Remastered: the replacement-model manifest check of one archive
+	void mountRemasterFileInFront(ArchiveFile *archiveFile, const AsciiString& lowerPath);	///< 0 Hour Remastered: put one file of the archive in front of the same path
 	Int loadTexturesIntoDirectoryTree(ArchiveFile *archiveFile);	///< 0 Hour Remastered (Phase 6): like loadIntoDirectoryTree(overwrite TRUE), but only image files (.dds, .tga) under Art\Textures\ or Data\<language>\Art\Textures\; returns how many were taken
 
 	virtual void loadIntoDirectoryTree(ArchiveFile *archiveFile, Bool overwrite = FALSE, Bool sortedByName = FALSE);	///< load the archive file's header information and apply it to the global archive directory tree. sortedByName inserts by archive filename order (addon number convention), ignoring overwrite.

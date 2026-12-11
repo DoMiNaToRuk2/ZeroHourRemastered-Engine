@@ -169,6 +169,7 @@ public:
 	Int getRemasterWaterQuality(); ///< 0 Hour Remastered: RemasterWaterQuality = Medium | High (default): 0, 1 (F8 chunk 3)
 	Int getRemasterTAA(); ///< 0 Hour Remastered: RemasterTAA = Off (default) / On: temporal anti-aliasing of the opaque 3D world (F9)
 	Int getRemasterHDModels(); ///< 0 Hour Remastered: RemasterHDModels = Off (default) / On: mount the replacement models in GameData\RemasterModels (shade, plan E)
+	Int getRemasterHDUnits(); ///< 0 Hour Remastered: RemasterHDUnits = Off (default) / On: mount the HD unit models GameData\RemasterModels\0HR_HDUnits*.hdbig after the rounder tyres
 	Int getRemasterSmoothShading(); ///< 0 Hour Remastered: RemasterSmoothShading = Off (default) / On: smooth normals on round parts at load (shade, plan B)
 	Real getRemasterTaaStability(); ///< 0 Hour Remastered: RemasterTaaStability = 0..1 (default 0.5): how much history TAA keeps (F9)
 	Int getRemasterSmoothWheels(); ///< 0 Hour Remastered: RemasterSmoothWheels = Off (default) / On: wheels, steering and treads drawn between logic frames in smooth mode (draw track)

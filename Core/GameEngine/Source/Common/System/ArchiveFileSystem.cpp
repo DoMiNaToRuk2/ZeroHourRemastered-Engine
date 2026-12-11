@@ -51,6 +51,7 @@
 #include "Common/AsciiString.h"
 #include "Common/LocalFileSystem.h"
 #include "Common/PerfTimer.h"
+#include "Common/RemasterHDUnits.h"
 
 #include <map>
 #include <string>
@@ -573,6 +574,89 @@ static Bool isRemasterModelPath(const AsciiString& lowerPath)
 	return len > 4 && strcmp(rest + len - 4, ".w3d") == 0 && strpbrk(rest, "\\/") == nullptr && strstr(rest, "..") == nullptr;
 }
 
+// The manifest check of one replacement-model archive (see above): the art\w3d paths that may be mounted from it. Every check
+// reads the original as the game would load it now (loose file first, then the archive tree), so call this before any of
+// the archive's models go into the tree.
+void ArchiveFileSystem::checkRemasterModelManifest(ArchiveFile *archiveFile, std::vector<AsciiString>& mount, Int& listed,
+	Int& skippedOriginal, Int& skippedLogic, Int& skippedOther)
+{
+	mount.clear();
+	listed = skippedOriginal = skippedLogic = skippedOther = 0;
+	std::vector<unsigned char> text;
+	remasterReadWholeFile(archiveFile->openFile("0hr_modelmanifest.txt"), text);
+	text.push_back(0);
+	const char* p = (const char*)&text[0];
+	while (*p)
+	{
+		const char* eol = strpbrk(p, "\r\n");
+		std::string line(p, eol ? eol - p : strlen(p));
+		p = eol ? eol + 1 : p + line.size();
+		size_t a = line.find('|');
+		size_t b = a == std::string::npos ? std::string::npos : line.find('|', a + 1);
+		size_t c = b == std::string::npos ? std::string::npos : line.find('|', b + 1);
+		if (c == std::string::npos)
+			continue;
+		++listed;
+		AsciiString path(line.substr(0, a).c_str());
+		AsciiString origPath(line.substr(a + 1, b - a - 1).c_str());
+		path.toLower();
+		origPath.toLower();
+		const UnsignedInt origBytes = (UnsignedInt)strtoul(line.c_str() + b + 1, nullptr, 10);
+		const UnsignedInt origCrc = (UnsignedInt)strtoul(line.c_str() + c + 1, nullptr, 16);
+		if (!isRemasterModelPath(path) || path.compare(origPath) != 0)
+		{
+			++skippedOther;
+			continue;
+		}
+		// the original, as the game would load it without this archive (loose file first, then the archive tree)
+		std::vector<unsigned char> orig, repl;
+		File* of = TheLocalFileSystem->doesFileExist(path.str()) ? TheLocalFileSystem->openFile(path.str(), File::READ | File::BINARY) : openFile(path.str());
+		if (!remasterReadWholeFile(of, orig) || orig.size() != origBytes || remasterCrc32(orig.empty() ? nullptr : &orig[0], orig.size()) != origCrc)
+		{
+			++skippedOriginal;
+			continue;
+		}
+		std::string sigOrig, sigRepl;
+		if (!remasterReadWholeFile(archiveFile->openFile(path.str()), repl) || !remasterW3DLogicSignature(orig, sigOrig)
+			|| !remasterW3DLogicSignature(repl, sigRepl) || sigOrig != sigRepl)
+		{
+			++skippedLogic;
+			continue;
+		}
+		mount.push_back(path);
+	}
+}
+
+// The same walk as loadIntoDirectoryTree with overwrite TRUE: the file (lower-case path) goes in front of the same path in
+// every archive mounted so far (retail, the Community Patch, earlier remaster packs).
+void ArchiveFileSystem::mountRemasterFileInFront(ArchiveFile *archiveFile, const AsciiString& lowerPath)
+{
+	ArchivedDirectoryInfo *dirInfo = &m_rootDirectory;
+	AsciiString dpath;
+	AsciiString token;
+	AsciiString tokenizer = lowerPath;
+	Bool infoInPath = tokenizer.nextToken(&token, "\\/");
+	while (infoInPath && (!token.find('.') || tokenizer.find('.')))
+	{
+		dpath.concat(token);
+		dpath.concat('\\');
+		ArchivedDirectoryInfoMap::iterator tempiter = dirInfo->m_directories.find(token);
+		if (tempiter == dirInfo->m_directories.end())
+		{
+			dirInfo = &(dirInfo->m_directories[token]);
+			dirInfo->m_path = dpath;
+			dirInfo->m_directoryName = token;
+		}
+		else
+		{
+			dirInfo = &tempiter->second;
+		}
+		infoInPath = tokenizer.nextToken(&token, "\\/");
+	}
+	ArchivedFileLocationMap::iterator fileIt = dirInfo->m_files.find(token);
+	dirInfo->m_files.insert(fileIt, std::make_pair(token, archiveFile));
+}
+
 Int ArchiveFileSystem::loadRemasterHDModels()
 {
 	const AsciiString& sw = TheGlobalData->m_remasterHDModelsSwitch;
@@ -599,84 +683,22 @@ Int ArchiveFileSystem::loadRemasterHDModels()
 	{
 		if (!it->endsWithNoCase(".hdbig") || m_archiveFileMap.find(*it) != m_archiveFileMap.end())
 			continue;
+		// the "HD unit models" pack (0HR_HDUnits*.hdbig) has its own switch: loadRemasterHDUnitsCheck / Mount
+		if (RemasterHDUnits_IsPackArchive(it->str()))
+			continue;
 		ArchiveFile *archiveFile = openArchiveFile(it->str());
 		if (archiveFile == nullptr)
 			continue;
 
-		std::vector<unsigned char> text;
-		remasterReadWholeFile(archiveFile->openFile("0hr_modelmanifest.txt"), text);
-		text.push_back(0);
 		Int taken = 0, listed = 0, skippedOriginal = 0, skippedLogic = 0, skippedOther = 0;
 		std::vector<AsciiString> mount;
-		const char* p = (const char*)&text[0];
-		while (*p)
-		{
-			const char* eol = strpbrk(p, "\r\n");
-			std::string line(p, eol ? eol - p : strlen(p));
-			p = eol ? eol + 1 : p + line.size();
-			size_t a = line.find('|');
-			size_t b = a == std::string::npos ? std::string::npos : line.find('|', a + 1);
-			size_t c = b == std::string::npos ? std::string::npos : line.find('|', b + 1);
-			if (c == std::string::npos)
-				continue;
-			++listed;
-			AsciiString path(line.substr(0, a).c_str());
-			AsciiString origPath(line.substr(a + 1, b - a - 1).c_str());
-			path.toLower();
-			origPath.toLower();
-			const UnsignedInt origBytes = (UnsignedInt)strtoul(line.c_str() + b + 1, nullptr, 10);
-			const UnsignedInt origCrc = (UnsignedInt)strtoul(line.c_str() + c + 1, nullptr, 16);
-			if (!isRemasterModelPath(path) || path.compare(origPath) != 0)
-			{
-				++skippedOther;
-				continue;
-			}
-			// the original, as the game would load it without this archive (loose file first, then the archive tree)
-			std::vector<unsigned char> orig, repl;
-			File* of = TheLocalFileSystem->doesFileExist(path.str()) ? TheLocalFileSystem->openFile(path.str(), File::READ | File::BINARY) : openFile(path.str());
-			if (!remasterReadWholeFile(of, orig) || orig.size() != origBytes || remasterCrc32(orig.empty() ? nullptr : &orig[0], orig.size()) != origCrc)
-			{
-				++skippedOriginal;
-				continue;
-			}
-			std::string sigOrig, sigRepl;
-			if (!remasterReadWholeFile(archiveFile->openFile(path.str()), repl) || !remasterW3DLogicSignature(orig, sigOrig)
-				|| !remasterW3DLogicSignature(repl, sigRepl) || sigOrig != sigRepl)
-			{
-				++skippedLogic;
-				continue;
-			}
-			mount.push_back(path);
-		}
+		checkRemasterModelManifest(archiveFile, mount, listed, skippedOriginal, skippedLogic, skippedOther);
 
-		// The same walk as loadIntoDirectoryTree with overwrite TRUE: the model goes in front of the same path in retail and
-		// the Community Patch. Done after all the checks above, so every check saw the original.
+		// The model goes in front of the same path in retail and the Community Patch. Done after all the checks above, so
+		// every check saw the original.
 		for (size_t i = 0; i < mount.size(); ++i)
 		{
-			ArchivedDirectoryInfo *dirInfo = &m_rootDirectory;
-			AsciiString dpath;
-			AsciiString token;
-			AsciiString tokenizer = mount[i];
-			Bool infoInPath = tokenizer.nextToken(&token, "\\/");
-			while (infoInPath && (!token.find('.') || tokenizer.find('.')))
-			{
-				dpath.concat(token);
-				dpath.concat('\\');
-				ArchivedDirectoryInfoMap::iterator tempiter = dirInfo->m_directories.find(token);
-				if (tempiter == dirInfo->m_directories.end())
-				{
-					dirInfo = &(dirInfo->m_directories[token]);
-					dirInfo->m_path = dpath;
-					dirInfo->m_directoryName = token;
-				}
-				else
-				{
-					dirInfo = &tempiter->second;
-				}
-				infoInPath = tokenizer.nextToken(&token, "\\/");
-			}
-			ArchivedFileLocationMap::iterator fileIt = dirInfo->m_files.find(token);
-			dirInfo->m_files.insert(fileIt, std::make_pair(token, archiveFile));
+			mountRemasterFileInFront(archiveFile, mount[i]);
 			++taken;
 		}
 		if (taken == 0)
@@ -694,6 +716,129 @@ Int ArchiveFileSystem::loadRemasterHDModels()
 #endif
 	}
 	return total;
+}
+
+// =============================================================================================
+// 0 Hour Remastered: "HD unit models" (RemasterHDUnits / -remasterHDUnits on|off; rules in Common\RemasterHDUnits.h).
+// GameData\RemasterModels\0HR_HDUnits*.hdbig (or -remasterHDUnitsDir <folder>, testing aid). Off = never opened. On:
+//   loadRemasterHDUnitsCheck (before the rounder-tyre pack): the replacement models are checked against the ORIGINAL
+//     models with the same rule as the rounder-tyre pack (checkRemasterModelManifest); the ZHR_ parts, their textures
+//     and the add-on table remaster\addons\hd_*.txt mount as new names only (never shadow a file that exists).
+//   loadRemasterHDUnitsMount (after the rounder-tyre pack): the checked models go in front of everything, so an HD unit
+//     wins over the rounder-tyre copy of the same model.
+// =============================================================================================
+struct RemasterHDUnitsPending
+{
+	ArchiveFile *archiveFile;
+	AsciiString path;
+};
+static std::vector<RemasterHDUnitsPending> s_remasterHDUnitsPending;
+
+static Bool remasterHDUnitsSwitchOn()
+{
+	// -remasterHDUnitsDir implies on unless -remasterHDUnits off is given (as -remasterHDModelsDir)
+	const Int option = TheGlobalData->m_remasterHDUnitsDir.isNotEmpty() ? 1 : TheGlobalData->m_remasterHDUnits;
+	return RemasterHDUnits_SwitchOn(option, TheGlobalData->m_remasterHDUnitsSwitch.str()) ? TRUE : FALSE;
+}
+
+Int ArchiveFileSystem::loadRemasterHDUnitsCheck()
+{
+	s_remasterHDUnitsPending.clear();
+	if (!remasterHDUnitsSwitchOn())
+		return 0;
+	AsciiString dir = "RemasterModels\\";
+	if (TheGlobalData->m_remasterHDUnitsDir.isNotEmpty())
+	{
+		dir = TheGlobalData->m_remasterHDUnitsDir;
+		if (!dir.endsWith("\\") && !dir.endsWith("/"))
+			dir.concat('\\');
+	}
+
+	FilenameList archives;
+	TheLocalFileSystem->getFileListInDirectory(dir, "", "*.hdbig", archives, FALSE);
+	Int totalParts = 0;
+	Int archivesSeen = 0;
+	for (FilenameListIter it = archives.begin(); it != archives.end(); ++it)
+	{
+		if (!RemasterHDUnits_IsPackArchive(it->str()) || m_archiveFileMap.find(*it) != m_archiveFileMap.end())
+			continue;
+		ArchiveFile *archiveFile = openArchiveFile(it->str());
+		if (archiveFile == nullptr)
+			continue;
+		++archivesSeen;
+
+		// replacement models: checked now (the tree has no rounder-tyre or HD-unit model yet), mounted by Mount
+		Int listed = 0, skippedOriginal = 0, skippedLogic = 0, skippedOther = 0;
+		std::vector<AsciiString> models;
+		checkRemasterModelManifest(archiveFile, models, listed, skippedOriginal, skippedLogic, skippedOther);
+
+		// parts, their textures and the hd_*.txt table: new names only
+		FilenameList filenameList;
+		archiveFile->getFileListInDirectory("", "", "*", filenameList, TRUE);
+		Int parts = 0, partsSkipped = 0;
+		for (FilenameListIter f = filenameList.begin(); f != filenameList.end(); ++f)
+		{
+			AsciiString lower = *f;
+			lower.toLower();
+			if (!RemasterHDUnits_IsPartPath(lower.str()))
+				continue;
+			FileInfo info;
+			if (TheLocalFileSystem->getFileInfo(lower, &info) || getFileInfo(lower, &info))
+			{
+				++partsSkipped;
+				continue;
+			}
+			mountRemasterFileInFront(archiveFile, lower);
+			++parts;
+		}
+
+		if (models.empty() && parts == 0)
+		{
+			delete archiveFile;
+#if defined(GENERALS_ONLINE)
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterHDUnits: %s: nothing usable (%d models listed, %d skipped (original changed or missing), %d skipped (bones/names not identical), %d skipped (bad entry), %d parts skipped (name exists))",
+				it->str(), listed, skippedOriginal, skippedLogic, skippedOther, partsSkipped);
+#endif
+			continue;
+		}
+		m_archiveFileMap[*it] = archiveFile;
+		for (size_t i = 0; i < models.size(); ++i)
+		{
+			RemasterHDUnitsPending pending;
+			pending.archiveFile = archiveFile;
+			pending.path = models[i];
+			s_remasterHDUnitsPending.push_back(pending);
+		}
+		totalParts += parts;
+#if defined(GENERALS_ONLINE)
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterHDUnits: %s: %d models checked of %d listed, %d skipped (original changed or missing), %d skipped (bones/names not identical), %d skipped (bad entry); %d parts/textures/tables mounted, %d skipped (name exists)",
+			it->str(), (Int)models.size(), listed, skippedOriginal, skippedLogic, skippedOther, parts, partsSkipped);
+#endif
+	}
+#if defined(GENERALS_ONLINE)
+	if (archivesSeen == 0)
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterHDUnits: on, but no %s*.hdbig in %s", ZHR_HDUNITS_ARCHIVE_PREFIX, dir.str());
+#endif
+	return totalParts;
+}
+
+Int ArchiveFileSystem::loadRemasterHDUnitsMount()
+{
+	Int taken = 0;
+	for (size_t i = 0; i < s_remasterHDUnitsPending.size(); ++i)
+	{
+		mountRemasterFileInFront(s_remasterHDUnitsPending[i].archiveFile, s_remasterHDUnitsPending[i].path);
+		++taken;
+	}
+	const Bool on = remasterHDUnitsSwitchOn();
+	s_remasterHDUnitsPending.clear();
+#if defined(GENERALS_ONLINE)
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterHDUnits: %s, %d HD unit models mounted in front of the rounder-tyre pack (RemasterHDModels %s, %d tyre models)",
+		on ? "on" : "off", taken, TheGlobalData->m_remasterHDModelsFiles > 0 ? "mounted" : "not mounted", TheGlobalData->m_remasterHDModelsFiles);
+#else
+	(void)on;
+#endif
+	return taken;
 }
 
 // 0 Hour Remastered (upgrade parts, docs\plans\MODELS_AND_UPGRADES.md section 3): mount the draw-only add-on models when
@@ -742,6 +887,9 @@ Int ArchiveFileSystem::loadRemasterModels()
 		if (!it->endsWithNoCase(".hdbig"))
 			continue;
 		if (m_archiveFileMap.find(*it) != m_archiveFileMap.end())
+			continue;
+		// the "HD unit models" pack (0HR_HDUnits*.hdbig) mounts its parts only through its own switch (loadRemasterHDUnitsCheck)
+		if (RemasterHDUnits_IsPackArchive(it->str()))
 			continue;
 		ArchiveFile *archiveFile = openArchiveFile(it->str());
 		if (archiveFile == nullptr)
@@ -844,8 +992,12 @@ void ArchiveFileSystem::loadMods()
 	// upgrade parts: draw-only add-on models, new art\w3d\zhr_* names only (before the replacement models; each loader keeps
 	// only the archives it takes files from)
 	TheWritableGlobalData->m_remasterModelsFiles = loadRemasterModels();
+	// HD unit models (RemasterHDUnits): models checked against the originals now, parts / table mounted now (new names)
+	TheWritableGlobalData->m_remasterHDUnitsParts = loadRemasterHDUnitsCheck();
 	// shade (plan E): replacement models (rounder wheels), whitelisted and checked against their originals
 	TheWritableGlobalData->m_remasterHDModelsFiles = loadRemasterHDModels();
+	// HD unit models: in front of the rounder-tyre copies (AFTER them, so an HD unit's own model and tyres win)
+	TheWritableGlobalData->m_remasterHDUnitsFiles = loadRemasterHDUnitsMount();
 
 	if (TheGlobalData->m_modBIG.isNotEmpty())
 	{

@@ -76,6 +76,7 @@
 #include "GameLogic/Module/UpgradeModule.h"
 #include "W3DDevice/GameClient/W3DRemasterAddOns.h"
 #include "W3DDevice/GameClient/W3DRemasterAddOnTable.h"
+#include "Common/RemasterHDUnits.h"
 #include "W3DDevice/GameClient/W3DRemasterRagdollSim.h"
 #include "GameLogic/Damage.h"
 #include "GameLogic/TerrainLogic.h"
@@ -2836,6 +2837,14 @@ static Bool remasterUpgradePartsOn()
 	return TheGlobalData->m_remasterUpgradeParts != 0;
 }
 
+/// RemasterHDUnits (Options.ini, default Off) / -remasterHDUnits on|off ("HD unit models": their ZHR_ detail parts come from
+/// remaster\addons\hd_*.txt; Common\RemasterHDUnits.h).
+static Bool remasterHDUnitsOn()
+{
+	const Int option = TheGlobalData->m_remasterHDUnitsDir.isNotEmpty() ? 1 : TheGlobalData->m_remasterHDUnits;
+	return RemasterHDUnits_SwitchOn(option, TheGlobalData->m_remasterHDUnitsSwitch.str()) ? TRUE : FALSE;
+}
+
 /// Does this unit show `upgradeName`? Const reads only: the unit's own upgrade module that the upgrade triggers (the
 /// module's "done" flag is what changes the unit's numbers), else the controlling player's completed upgrades.
 static Bool remasterObjectHasUpgrade(const Object* obj, const char* upgradeName)
@@ -2911,8 +2920,14 @@ static std::vector<W3DRemasterAddOnEntry>& remasterAddOnTable()
 		return s_table;
 	s_loaded = TRUE;
 
+	// each switch shows only its own parts: the built-in rows and every table file's rows with RemasterUpgradeParts, the
+	// rows of remaster\addons\hd_*.txt (HD unit models' detail parts) with RemasterHDUnits
+	const bool upgradePartsOn = remasterUpgradePartsOn() != FALSE;
+	const bool hdUnitsOn = remasterHDUnitsOn() != FALSE;
+	Int filesSkipped = 0;
+	Int hdUnitRows = 0;
 	std::vector<W3DRemasterAddOnRow> rows;
-	for (Int i = 0; i < s_remasterAddOnCount; ++i)
+	for (Int i = 0; i < s_remasterAddOnCount && RemasterHDUnits_UseTableRows("", true, upgradePartsOn, hdUnitsOn); ++i)
 	{
 		const W3DRemasterAddOn& c = s_remasterAddOns[i];
 		W3DRemasterAddOnRow r;
@@ -2935,6 +2950,12 @@ static std::vector<W3DRemasterAddOnEntry>& remasterAddOnTable()
 		TheFileSystem->getFileListInDirectory("remaster\\addons\\", "*.txt", list, TRUE);
 		for (FilenameListIter it = list.begin(); it != list.end(); ++it)
 		{
+			if (!RemasterHDUnits_UseTableRows(it->str(), false, upgradePartsOn, hdUnitsOn))
+			{
+				++filesSkipped;
+				continue;
+			}
+			const Bool hdUnitsFile = RemasterHDUnits_IsTableFile(it->str()) ? TRUE : FALSE;
 			File* f = TheFileSystem->openFile(it->str(), File::READ | File::BINARY);
 			if (f == nullptr)
 				continue;
@@ -2958,6 +2979,8 @@ static std::vector<W3DRemasterAddOnEntry>& remasterAddOnTable()
 				if (same == nullptr)
 				{
 					rows.push_back(add);
+					if (hdUnitsFile)
+						++hdUnitRows;
 					continue;
 				}
 				Bool merged = FALSE;
@@ -2992,8 +3015,8 @@ static std::vector<W3DRemasterAddOnEntry>& remasterAddOnTable()
 			e.notFlags.set(ModelConditionFlags::getSingleBitFromName(e.row.notFlags[n].c_str()));
 	}
 #if defined(GENERALS_ONLINE)
-	NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterUpgradeParts: add-on table: %d built-in rows, %d rows from %d files (remaster\\addons\\*.txt), %d problems",
-		(Int)builtIn, (Int)(rows.size() - builtIn), files, (Int)errors.size());
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterUpgradeParts: add-on table: %d built-in rows, %d rows from %d files (remaster\\addons\\*.txt; %d of them HD unit rows from hd_*.txt), %d problems; %d files skipped (switch off); RemasterUpgradeParts %s, RemasterHDUnits %s",
+		(Int)builtIn, (Int)(rows.size() - builtIn), files, hdUnitRows, (Int)errors.size(), filesSkipped, upgradePartsOn ? "on" : "off", hdUnitsOn ? "on" : "off");
 	for (size_t i = 0; i < errors.size() && i < 40; ++i)
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterUpgradeParts: table problem: %s", errors[i].c_str());
 #endif
@@ -3056,7 +3079,7 @@ void W3DModelDraw::remasterAddOnsUpdate()
 {
 	static Int s_on = -1;
 	if (s_on < 0)
-		s_on = remasterUpgradePartsOn() ? 1 : 0;
+		s_on = (remasterUpgradePartsOn() || remasterHDUnitsOn()) ? 1 : 0;
 	if (!s_on || m_renderObject == nullptr || m_curState == nullptr)
 		return;
 	std::vector<W3DRemasterAddOnEntry>& table = remasterAddOnTable();

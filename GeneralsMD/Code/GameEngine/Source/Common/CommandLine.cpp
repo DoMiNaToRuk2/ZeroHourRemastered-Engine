@@ -2532,6 +2532,26 @@ Int parseRemasterHDModelsDir(char *args[], int num)
 	return 2;
 }
 
+// HD unit models: -remasterHDUnits <on|off> overrides RemasterHDUnits; -remasterHDUnitsDir <folder> (testing aid) mounts
+// 0HR_HDUnits*.hdbig from that folder instead of GameData\RemasterModels.
+Int parseRemasterHDUnits(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterHDUnitsSwitch = args[1];
+	}
+	return 2;
+}
+
+Int parseRemasterHDUnitsDir(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterHDUnitsDir = args[1];
+	}
+	return 2;
+}
+
 // F9 chunk 4 board aid: -remasterTaaPoint <opaque|scene> (scene: TAA at the end of the 3D scene, effects jittered and reactive)
 Int parseRemasterTaaPoint(char *args[], int num)
 {
@@ -3020,6 +3040,8 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterSceneLightsShadows", parseRemasterSceneLightsShadows },
 	{ "-remasterHDModels", parseRemasterHDModels },
 	{ "-remasterHDModelsDir", parseRemasterHDModelsDir },
+	{ "-remasterHDUnits", parseRemasterHDUnits },
+	{ "-remasterHDUnitsDir", parseRemasterHDUnitsDir },
 	{ "-remasterSteadyLightPulses", parseRemasterSteadyLightPulses },
 	{ "-remasterRenderClock", parseRemasterRenderClock },
 	{ "-remasterPausePan", parseRemasterPausePan },

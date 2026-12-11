@@ -1509,6 +1509,13 @@ Int OptionPreferences::getRemasterHDModels()
 	return remasterOnOffKey(*this, "RemasterHDModels");
 }
 
+// 0 Hour Remastered: RemasterHDUnits = Off (default, also when missing) / On: "HD unit models", mount
+// GameData\RemasterModels\0HR_HDUnits*.hdbig after the rounder-tyre pack (ArchiveFileSystem::loadRemasterHDUnitsCheck / Mount).
+Int OptionPreferences::getRemasterHDUnits()
+{
+	return remasterOnOffKey(*this, "RemasterHDUnits");
+}
+
 // 0 Hour Remastered (F9): RemasterTaaStability = 0..1 (default 0.5): how much history TAA keeps (higher = stiller and smoother).
 Real OptionPreferences::getRemasterTaaStability()
 {

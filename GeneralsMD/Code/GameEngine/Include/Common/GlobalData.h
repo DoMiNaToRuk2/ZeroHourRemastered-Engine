@@ -808,6 +808,11 @@ public:
 	AsciiString m_remasterHDModelsSwitch;	///< -remasterHDModels <on|off>: overrides RemasterHDModels
 	AsciiString m_remasterHDModelsDir;	///< -remasterHDModelsDir <folder>: testing aid, mount *.hdbig from this folder instead of GameData\RemasterModels (implies on unless -remasterHDModels off)
 	Int m_remasterHDModelsFiles;	///< set by ArchiveFileSystem::loadMods: how many replacement models were mounted
+	Int m_remasterHDUnits;	///< Options.ini RemasterHDUnits = Off (default, also when missing) / On (0 / 1): "HD unit models", mount GameData\RemasterModels\0HR_HDUnits*.hdbig (replacement models checked like RemasterHDModels' and mounted in front of the rounder-tyre pack, plus their ZHR_ parts and remaster\addons\hd_*.txt table); Common\RemasterHDUnits.h
+	AsciiString m_remasterHDUnitsSwitch;	///< -remasterHDUnits <on|off>: overrides RemasterHDUnits
+	AsciiString m_remasterHDUnitsDir;	///< -remasterHDUnitsDir <folder>: testing aid, mount 0HR_HDUnits*.hdbig from this folder instead of GameData\RemasterModels (implies on unless -remasterHDUnits off)
+	Int m_remasterHDUnitsFiles;	///< set by ArchiveFileSystem::loadMods: how many HD unit models were mounted
+	Int m_remasterHDUnitsParts;	///< set by ArchiveFileSystem::loadMods: how many HD unit parts / textures / tables were mounted
 	AsciiString m_remasterSmoothShadingSwitch;	///< -remasterSmoothShading <on|off|log>: overrides RemasterSmoothShading (log = on, and each smoothed mesh is written to the release log)
 	// Draw track (plan A / G): client drawing only, never read by the logic.
 	Int m_remasterSmoothWheels;	///< Options.ini RemasterSmoothWheels = Off (default) / On: in smooth mode, wheel spin, steering, cab turn and tread scroll are drawn between logic frames like the unit itself

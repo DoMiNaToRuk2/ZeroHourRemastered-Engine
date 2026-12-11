@@ -1207,6 +1207,11 @@ GlobalData::GlobalData()
 	m_remasterHDModelsSwitch.clear();
 	m_remasterHDModelsDir.clear();
 	m_remasterHDModelsFiles = 0;
+	m_remasterHDUnits = 0;	// HD unit models
+	m_remasterHDUnitsSwitch.clear();
+	m_remasterHDUnitsDir.clear();
+	m_remasterHDUnitsFiles = 0;
+	m_remasterHDUnitsParts = 0;
 	m_remasterWorldTarget.clear();
 	m_remasterWorldResolve.clear();
 	m_remasterExposure = 1.0f;
@@ -1591,6 +1596,7 @@ void GlobalData::parseGameDataDefinition( INI* ini )
 	TheWritableGlobalData->m_remasterTaa = optionPref.getRemasterTAA();	// F9
 	TheWritableGlobalData->m_remasterSmoothShading = optionPref.getRemasterSmoothShading();	// shade (plan B)
 	TheWritableGlobalData->m_remasterHDModels = optionPref.getRemasterHDModels();	// shade (plan E)
+	TheWritableGlobalData->m_remasterHDUnits = optionPref.getRemasterHDUnits();	// HD unit models
 	TheWritableGlobalData->m_remasterUpgradeParts = optionPref.getRemasterUpgradeParts();	// upgrade parts
 	TheWritableGlobalData->m_remasterRoadWheels = optionPref.getRemasterRoadWheels();	// road wheels
 	TheWritableGlobalData->m_remasterBuildingDebris = optionPref.getRemasterBuildingDebris();	// building break-up
