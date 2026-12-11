@@ -182,15 +182,10 @@ void readPlace(Drawable* d, const Object* obj, Wreck& w)
 	if (radius > 40.0f)
 		radius = 40.0f;
 	w.radius = radius;
-	// Half the hull's length for the burnt patch: the object's own shape (a box's long half / a cylinder's radius), kept
-	// between half and four fifths of the footprint (the footprint is a circle round the whole model, turret and gun
-	// included, so it is wider than the hull itself).
-	float half = obj->getGeometryInfo().getMajorRadius();
-	if (half < radius * 0.50f)
-		half = radius * 0.50f;
-	if (half > radius * 0.80f)
-		half = radius * 0.80f;
-	w.halfLength = half;
+	// Half the hull's length for the burnt patch: four fifths of the footprint. (Seen in the game: the footprint - the
+	// circle round the drawn model - is the hull's real half-length give or take a little, while the object's own
+	// collision shape is much smaller for some wrecks, e.g. the Quad Cannon's, and gave a patch half the hull's size.)
+	w.halfLength = radius * 0.80f;
 	w.heading = obj->getOrientation();
 	w.height = radius * 0.45f;
 	w.groundZ = groundHeight(w.pos.x, w.pos.y);
