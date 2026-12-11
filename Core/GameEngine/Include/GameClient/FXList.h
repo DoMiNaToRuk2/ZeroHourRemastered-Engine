@@ -174,6 +174,16 @@ protected:
 	*/
 	void doFXObj(const Object* primary, const Object* secondary = nullptr) const;
 
+public:
+	// 0 Hour Remastered (RemasterBattleScars, craters): what the drawing code needs to know about a blast effect that was just
+	// played at a position. Filled while the FXList is read (its name, the radius of its TerrainScorch, the strength of its
+	// ViewShake: 0 none, 1 subtle .. 4 severe, 5 cinematic). Nothing here changes what the effect does.
+	UnsignedInt m_remasterNameKey;
+	Real m_remasterScorchRadius;
+	Int m_remasterShake;
+	typedef void (*RemasterBlastHook)(UnsignedInt nameKey, Real scorchRadius, Int shake, const Coord3D *pos);
+	static RemasterBlastHook s_remasterBlastHook;	///< set by the device layer (W3DRemasterCraters); null = nothing happens
+
 private:
 
 	typedef std::list< FXNugget* > FXNuggetList;
