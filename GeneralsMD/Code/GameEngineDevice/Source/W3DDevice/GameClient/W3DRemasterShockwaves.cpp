@@ -334,6 +334,48 @@ Int W3DRemasterShockwaves_AirRings(W3DRemasterShockAirRing* out, Int max)
 	return n;
 }
 
+Int W3DRemasterShockwaves_AirPatches(float* out6, Int room)
+{
+	if (s_mode != 1 || out6 == nullptr || room <= 0 || TheGameLogic == nullptr)
+		return 0;
+	const int frame = (int)TheGameLogic->getFrame();
+	Int n = 0;
+	static bool logged = false;
+	// several rings at once (a SCUD storm) share the room evenly, so the first does not take it all
+	int alive = 0;
+	for (int i = 0; i < s_pool.count; ++i)
+		if (ZHRShock::airStrength(s_pool.r[i].s, s_pool.t(s_pool.r[i], frame)) >= 0.03f)
+			++alive;
+	const int share = alive > 0 ? (room / alive < 8 ? 8 : room / alive) : 0;
+	for (int i = 0; i < s_pool.count; ++i)
+	{
+		const ZHRShock::Ring& k = s_pool.r[i];
+		const float t = s_pool.t(k, frame);
+		const float strength = ZHRShock::airStrength(k.s, t);
+		const float radius = ZHRShock::radiusAt(k.s, t);
+		float pr = 0.0f, step = 0.0f;
+		const int count = ZHRShock::airPatches(radius, ZHRShock::airWidth(k.s, t), strength, room - n < share ? room - n : share, &pr, &step);
+		for (int j = 0; j < count; ++j)
+		{
+			const float a = k.turn + step * (float)j;
+			float* o = out6 + 6 * n++;
+			o[0] = k.x + cosf(a) * radius;
+			o[1] = k.y + sinf(a) * radius;
+			o[2] = TheTerrainLogic != nullptr ? TheTerrainLogic->getGroundHeight(o[0], o[1]) + 3.0f : k.z + 3.0f;
+			o[3] = pr;
+			o[4] = strength * ZHRShock::AIR_HAZE;
+			o[5] = 0.25f;
+		}
+		if (count > 0 && !logged)
+		{
+			logged = true;
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterShockwaves: air ring: first %d patches of bent air (radius %.0f, strength %.2f) round a ring %.0f wide given to the heat haze pass (frame %d)",
+				count, (double)pr, (double)(strength * ZHRShock::AIR_HAZE), (double)(2.0f * radius), frame);
+		}
+	}
+	return n;
+}
+
 void W3DRemasterShockwaves_Draw(BaseHeightMapRenderObjClass* terrain, CameraClass* camera)
 {
 	if (!W3DRemasterShockwaves_On() || terrain == nullptr || TheGameLogic == nullptr || TheGlobalData == nullptr)

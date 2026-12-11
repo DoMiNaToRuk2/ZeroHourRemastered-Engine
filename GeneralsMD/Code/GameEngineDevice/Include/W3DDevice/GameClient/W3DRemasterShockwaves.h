@@ -32,3 +32,7 @@ struct W3DRemasterShockAirRing
 
 /// Fills out[0 .. max-1] with the rings running at this logic frame and returns how many (0 when off).
 Int W3DRemasterShockwaves_AirRings(W3DRemasterShockAirRing* out, Int max);
+
+/// The same rings as soft round patches of shimmering air for the heat haze pass: writes up to `room` patches as
+/// x, y, z, radius, strength (0..1 of a full fire), rise - six floats each - and returns how many (0 when off).
+Int W3DRemasterShockwaves_AirPatches(float* out6, Int room);

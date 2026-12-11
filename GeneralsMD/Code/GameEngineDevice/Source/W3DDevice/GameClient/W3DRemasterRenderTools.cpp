@@ -51,6 +51,7 @@
 #endif
 #include "GameNetwork/GeneralsOnline/NGMP_include.h"	// NetworkLog, the release log (W1's "Renderer features:" line)
 #include "W3DDevice/GameClient/W3DRemasterHeatHaze.h"	// heat haze: the frame's heat sources (drawing only)
+#include "W3DDevice/GameClient/W3DRemasterShockwaves.h"	// shockwave rings: their ring of bent air goes through the heat haze pass (drawing only)
 #include "GameClient/RemasterHeatHaze.h"
 #include "W3DDevice/GameClient/W3DRemasterRain.h"	// RemasterWaterRainRipples: is it raining on this map (drawing only)
 
@@ -3310,7 +3311,26 @@ static void W3DRemaster_HazeSubmit()
 		logNow = true;
 		W3DRemasterHeatHaze_ScanText(scanText, (int)sizeof(scanText));
 	}
-	const int n = W3DRemasterHeatHaze_Take(sources, (int)REMASTER_HAZE_MAX_SOURCES, paused, &seconds, &stats);
+	int n = W3DRemasterHeatHaze_Take(sources, (int)REMASTER_HAZE_MAX_SOURCES, paused, &seconds, &stats);
+	if (W3DRemasterShockwaves_On())
+	{
+		// RemasterShockwaves: the ring of bent air above each running shockwave ring, as round patches set side by side. The
+		// fires come strongest first; while a ring runs the weakest ones beyond 32 make room for it.
+		static float patches[6 * 32];
+		const int room = (int)REMASTER_HAZE_MAX_SOURCES - (n < 32 ? n : 32);
+		const int added = (int)W3DRemasterShockwaves_AirPatches(patches, room < 32 ? room : 32);
+		if (added > 0)
+		{
+			if (n > (int)REMASTER_HAZE_MAX_SOURCES - added)
+				n = (int)REMASTER_HAZE_MAX_SOURCES - added;
+			for (int i = 0; i < added; ++i)
+			{
+				W3DRemasterHazeSource& s = sources[n++];
+				s.x = patches[6 * i]; s.y = patches[6 * i + 1]; s.z = patches[6 * i + 2];
+				s.radius = patches[6 * i + 3]; s.strength = patches[6 * i + 4]; s.rise = patches[6 * i + 5];
+			}
+		}
+	}
 	if (TheShell != nullptr && TheShell->isShellActive())
 		return;
 	++s_hazeFrames;

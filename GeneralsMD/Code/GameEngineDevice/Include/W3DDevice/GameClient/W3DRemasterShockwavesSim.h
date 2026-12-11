@@ -175,6 +175,30 @@ namespace ZHRShock
 	}
 	inline float airWidth(const Spec& s, float t) { return 6.0f + 0.12f * radiusAt(s, t); }
 
+	/// The bent-air ring as soft round patches of shimmering air for the heat haze pass (which draws round patches, not
+	/// rings): patches of radius `patchRadius` set side by side round the circle, at most `room` of them. Returns how many
+	/// and their spacing angle; patch i sits at angle turn + i x step. Nothing for a ring too faint to see.
+	const int AIR_PATCHES_MAX = 32;
+	const float AIR_HAZE = 0.9f;	///< a full-strength ring shimmers this much of a full fire
+	inline int airPatches(float radius, float width, float strength, int room, float* patchRadius, float* step)
+	{
+		if (strength < 0.03f || radius <= 0.0f || room < 6)
+			return 0;
+		float pr = clamp(width * 0.9f, 6.0f, 60.0f);
+		int n = (int)(6.2831853f * radius / (1.4f * pr) + 0.5f);
+		if (n < 8) n = 8;
+		if (n > AIR_PATCHES_MAX) n = AIR_PATCHES_MAX;
+		if (n > room) n = room;
+		// too few patches for the circle (a wide ring, or several rings sharing the room): wider patches close the gaps, but
+		// never so wide that the ring turns into a disc
+		const float gap = 6.2831853f * radius / (float)n / 1.5f;
+		if (gap > pr)
+			pr = clamp(gap < width * 1.6f ? gap : width * 1.6f, pr, 70.0f);
+		*patchRadius = pr;
+		*step = 6.2831853f / (float)n;
+		return n;
+	}
+
 	// ------------------------------------------------------------------------------------------------------------------
 	// The ring pictures. One square picture per layer; the ring's leading edge lies at EDGE of the half-size, so a ring
 	// of radius R is drawn on a square of half-size R / EDGE and simply grows with it.
