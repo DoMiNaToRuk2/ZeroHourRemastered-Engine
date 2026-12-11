@@ -877,6 +877,8 @@ struct RemasterHazeFrame
 	float time;	///< seconds, 0..1e7: the noise's clock (the caller stops it while the game is paused)
 	float strength;	///< 0..8: scales every shift (1 = the designed look)
 	UINT reserved[4];	///< zero
+	float view[12];	///< the camera's world-to-view matrix, three rows of four (x right, y up, the camera looks along -z; row . (x, y, z, 1)).
+				///< Given by the caller because the device's own view matrix is stale here (the particles are drawn with an identity view)
 	RemasterHazeSource sources[REMASTER_HAZE_MAX_SOURCES];
 };
 

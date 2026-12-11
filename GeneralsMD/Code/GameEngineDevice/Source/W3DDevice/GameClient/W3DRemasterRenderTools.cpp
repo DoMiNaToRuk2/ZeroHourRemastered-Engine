@@ -50,6 +50,7 @@
 #include "D3D8on11Ext.h"
 #endif
 #include "GameNetwork/GeneralsOnline/NGMP_include.h"	// NetworkLog, the release log (W1's "Renderer features:" line)
+#include "W3DDevice/GameClient/W3DView.h"	// heat haze: the tactical view's camera
 #include "W3DDevice/GameClient/W3DRemasterHeatHaze.h"	// heat haze: the frame's heat sources (drawing only)
 #include "GameClient/RemasterHeatHaze.h"
 #include "W3DDevice/GameClient/W3DRemasterRain.h"	// RemasterWaterRainRipples: is it raining on this map (drawing only)
@@ -3337,6 +3338,18 @@ static void W3DRemaster_HazeSubmit()
 			o.rise = s.rise >= 0.0f && s.rise <= 2.0f ? s.rise : 0.0f;
 		}
 		f.count = count;
+		// the camera's own world-to-view matrix (the device's view is stale here: particles are drawn with an identity view)
+		CameraClass* const camera = TheTacticalView != nullptr ? static_cast<W3DView*>(TheTacticalView)->get3DCamera() : nullptr;
+		if (camera == nullptr)
+			count = 0;
+		else
+		{
+			Matrix3D view;
+			camera->Get_View_Matrix(&view);
+			for (int r = 0; r < 3; ++r)
+				for (int k = 0; k < 4; ++k)
+					f.view[r * 4 + k] = view[r][k];
+		}
 		if (count > 0)
 			s_rendererExt->SetHazeFrame(&f);
 		++s_hazeFramesWithSources;

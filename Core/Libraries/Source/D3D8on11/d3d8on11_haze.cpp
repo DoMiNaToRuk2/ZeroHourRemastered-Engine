@@ -59,12 +59,13 @@ bool HazeInRange(float v, float lo, float hi)
 	return v >= lo && v <= hi;	// false for NaN
 }
 
-void HazeTransformRow(const D3DMATRIX& m, const float v[3], bool point, float out[3])
+/// The frame's own world-to-view matrix (three rows of four) applied to a point or a direction
+void HazeTransformRow(const float m[12], const float v[3], bool point, float out[3])
 {
 	const float w = point ? 1.0f : 0.0f;
-	out[0] = v[0] * m._11 + v[1] * m._21 + v[2] * m._31 + w * m._41;
-	out[1] = v[0] * m._12 + v[1] * m._22 + v[2] * m._32 + w * m._42;
-	out[2] = v[0] * m._13 + v[1] * m._23 + v[2] * m._33 + w * m._43;
+	out[0] = v[0] * m[0] + v[1] * m[1] + v[2] * m[2] + w * m[3];
+	out[1] = v[0] * m[4] + v[1] * m[5] + v[2] * m[6] + w * m[7];
+	out[2] = v[0] * m[8] + v[1] * m[9] + v[2] * m[10] + w * m[11];
 }
 
 struct HazeConstants
@@ -98,6 +99,8 @@ BOOL NativeDevice8::SetHazeFrame(const RemasterHazeFrame* frame)
 	bool ok = f.size == sizeof(RemasterHazeFrame) && f.count <= REMASTER_HAZE_MAX_SOURCES && HazeInRange(f.strength, 0.0f, 8.0f) && HazeInRange(f.time, 0.0f, 1e7f);
 	for (UINT r : f.reserved)
 		ok = ok && r == 0;
+	for (float v : f.view)
+		ok = ok && HazeInRange(v, -1e7f, 1e7f);
 	for (UINT i = 0; ok && i < f.count; ++i)
 	{
 		const RemasterHazeSource& s = f.sources[i];
@@ -322,9 +325,11 @@ void NativeDevice8::HazeApply()
 		return;
 	}
 
-	const D3DMATRIX& view = Transform(D3DTS_VIEW);
-	const float flip = proj._34 < 0.0f ? -1.0f : 1.0f;
 	const RemasterHazeFrame& f = m_hazeFrame;
+	// the camera comes with the frame: the device's view matrix is an identity here whenever particles were drawn last (they are
+	// drawn ready-transformed and the engine restores its view lazily, at the next draw), which is exactly when there is heat
+	const float* const view = f.view;
+	const float flip = proj._34 < 0.0f ? -1.0f : 1.0f;
 	HazeConstants c = {};
 	c.lin[0] = proj._33;
 	c.lin[1] = proj._34;
@@ -405,6 +410,8 @@ void NativeDevice8::HazeApply()
 	{
 		source->Release();
 		++m_hazeEmpty;
+		LogOnce("haze.empty", "heat haze: first frame whose %u sources are all off the screen, behind the camera or too small (present %llu); "
+			"not drawn (counted)", f.count, m_presents);
 		return;
 	}
 	// the rectangle the composite covers (the sources' ellipses), and the one the copy holds (a shifted read stays inside it)
