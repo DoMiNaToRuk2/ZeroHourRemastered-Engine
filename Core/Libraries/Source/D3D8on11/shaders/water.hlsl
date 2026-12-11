@@ -203,7 +203,7 @@ float4 WaterShoreWave(float2 p, float h, float zone, float t, float nearShore, f
 	const float x = saturate(h / zone);	// 0 at the waterline, 1 at the zone's outer end
 	const float area = WaterNoise(p * 0.011);	// about 90 world units from one arrival time to another
 	const float sets = WaterNoise(p * 0.021 + float2(37.0, 11.0) + float2(0.013, -0.009) * t);
-	const float strength = (0.55 + 0.45 * sets) * nearShore;
+	const float strength = (0.7 + 0.3 * sets) * nearShore;
 	const float clock = t / SHORE_PERIOD + 1.7 * area;
 	const float phase = SHORE_FRONTS * sqrt(x) + clock;
 	const float f = phase - floor(phase);	// 0 on a crest, growing towards the open water behind it
@@ -214,10 +214,10 @@ float4 WaterShoreWave(float2 p, float h, float zone, float t, float nearShore, f
 	const float s = clock - floor(clock);
 	const float lead = SHORE_SWASH * smoothstep(0.0, 0.55, s);
 	const float sheet = smoothstep(lead - 0.03, lead + 0.01, x) * (1.0 - smoothstep(0.9 * SHORE_SWASH, 1.5 * SHORE_SWASH, x)) * (1.0 - smoothstep(0.05, 0.6, s));
-	const float cover = max(crest, 0.9 * sheet) * strength;
+	const float cover = saturate(1.5 * max(crest, 0.9 * sheet)) * strength;	// a solid crest line with a thinning trail
 	// broken up by the foam's noise: solid where the coverage is high, lace where it is low
-	const float threshold = lerp(0.8, 0.22, cover);
-	const float foam = cover * smoothstep(threshold - 0.12, threshold + 0.12, n);
+	const float threshold = lerp(0.8, 0.05, cover);
+	const float foam = saturate(1.25 * cover) * smoothstep(threshold - 0.12, threshold + 0.12, n);
 	const float swell = 0.05 * grow * strength * sin(6.2831853 * f);
 	const float wet = (1.0 - smoothstep(0.7 * SHORE_SWASH, 1.6 * SHORE_SWASH, x)) * max(1.0 - 0.5 * s, smoothstep(0.85, 1.0, s)) * nearShore;	// dries by half, wetted again as the next crest arrives
 	const float lift = foam * (1.0 - smoothstep(1.5 * SHORE_SWASH, 2.5 * SHORE_SWASH, x));
@@ -432,13 +432,14 @@ float4 WaterPixel(PSInput input, const uint kind)
 	const float hBed = max((camera.z - surfaceW.z) * (depth.y / max(zSurface, 1e-3) - 1.0), 0.0);
 	const float2 dpx = ddx(surfaceW.xy), dpy = ddy(surfaceW.xy);
 	const float dhx = ddx(hBed), dhy = ddy(hBed);
-	const float shoreZone = (kind == 1u && (parts & WPART_SHOREWAVES) != 0u) ? clamp(1.25 * g_wShadow.w, 3.0, 8.0) : 0.0;
+	const float shoreZone = (kind == 1u && (parts & WPART_SHOREWAVES) != 0u) ? clamp(2.0 * g_wShadow.w, 4.0, 10.0) : 0.0;
 	const bool foamOn = (parts & WPART_FOAM) != 0u && g_wParams.w > 0.0;
 	// chunk 3h: the shore search only inside the foam band or the waves' zone (both are 0 beyond them)
 	float shoreDist = 2.0 * WATER_SHORE_RADIUS;
 	if ((foamOn && h < g_wParams.w) || hBed < shoreZone)
 		shoreDist = WaterShoreDistance(input.position.xy, surfaceW, footprint);
 	float4 shore = float4(0.0, 0.0, 0.0, 0.0);
+	float shoreNear = 0.0;
 	if (hBed < shoreZone)
 	{
 		const float det = dpx.x * dpy.y - dpx.y * dpy.x;
@@ -448,6 +449,7 @@ float4 WaterPixel(PSInput input, const uint kind)
 		const float bedSlope = length(bedGrad);
 		// beside a real shore (as the foam band: within 8-16 units) and on a sloping bed: a wide flat shelf would flash as a whole
 		const float nearShore = (1.0 - smoothstep(0.5 * WATER_SHORE_RADIUS, WATER_SHORE_RADIUS, shoreDist)) * smoothstep(0.03, 0.10, bedSlope);
+		shoreNear = nearShore;
 		if (nearShore > 0.0)
 		{
 			const float t = g_wParams.y;
@@ -552,7 +554,9 @@ float4 WaterPixel(PSInput input, const uint kind)
 		// chunk 3h: foam is white: keep only a third of the light's tint (Tournament Desert's orange light made it sand-coloured)
 		foamLight = lerp((float3)dot(foamLight, float3(0.299, 0.587, 0.114)), foamLight, 0.35);
 		const float3 foamColour = lerp(g_fogColor.rgb, foamLight * shroud, fog);
-		colour = additive ? colour + foamColour * (foam * 0.4) : lerp(colour, foamColour, foam * 0.6);
+		// the waves' crests are a little more solid than the standing band (shore.x = 0 without them: the band's 0.4 / 0.6)
+		const float crestMix = saturate(shore.x);
+		colour = additive ? colour + foamColour * (foam * (0.4 + 0.17 * crestMix)) : lerp(colour, foamColour, foam * (0.6 + 0.25 * crestMix));
 	}
 
 	// RemasterWaterRainRipples: the rings' crests catch a little of the sky's light and each new drop shows as a tiny pale
@@ -595,7 +599,9 @@ float4 WaterPixel(PSInput input, const uint kind)
 		{
 			// the foam (white) inside its band (dark blue)
 			const float band = g_wParams.w;
-			shown = (band > 0.0 && h < band) ? lerp(float3(0.0, 0.0, 0.35), float3(1.0, 1.0, 1.0), foam) : float3(0.0, 0.0, 0.0);
+			// (RemasterShoreWaves: the waves' zone in dark green, dark red where it is not 'near a sloping shore')
+			shown = (band > 0.0 && h < band) ? lerp(float3(0.0, 0.0, 0.35), float3(1.0, 1.0, 1.0), foam)
+				: (hBed < shoreZone ? lerp(shoreNear > 0.0 ? float3(0.0, 0.3, 0.0) : float3(0.3, 0.0, 0.0), float3(1.0, 1.0, 1.0), foam) : float3(0.0, 0.0, 0.0));
 		}
 		return float4(shown, bed0.a);
 	}
