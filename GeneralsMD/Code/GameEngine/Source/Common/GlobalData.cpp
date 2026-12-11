@@ -1156,6 +1156,8 @@ GlobalData::GlobalData()
 	m_remasterTankDeathsSwitch.clear();
 	m_remasterBattleScars = 0;	// battle scars
 	m_remasterBattleScarsSwitch.clear();
+	m_remasterSmoothShroud = 0;	// smooth fog-of-war edge
+	m_remasterSmoothShroudSwitch.clear();
 	m_remasterBattleScarsLife = 900.0f;
 	m_remasterBattleScarsLifeSwitch.clear();
 	m_remasterBattleScarsMax = 1500;
@@ -1620,6 +1622,7 @@ void GlobalData::parseGameDataDefinition( INI* ini )
 	TheWritableGlobalData->m_remasterBuildingDebris = optionPref.getRemasterBuildingDebris();	// building break-up
 	TheWritableGlobalData->m_remasterTankDeaths = optionPref.getRemasterTankDeaths();	// tank deaths
 	TheWritableGlobalData->m_remasterBattleScars = optionPref.getRemasterBattleScars();	// battle scars
+	TheWritableGlobalData->m_remasterSmoothShroud = optionPref.getRemasterSmoothShroud();	// smooth fog-of-war edge
 	TheWritableGlobalData->m_remasterBattleScarsLife = optionPref.getRemasterBattleScarsLife();
 	TheWritableGlobalData->m_remasterBattleScarsMax = optionPref.getRemasterBattleScarsMax();
 	TheWritableGlobalData->m_remasterRagdolls = optionPref.getRemasterRagdolls();	// ragdolls
@@ -1826,6 +1829,23 @@ AsciiString GlobalData::BuildUserDataPathFromRegistry()
 	}
 
 	return myDocumentsDirectory;
+}
+
+// 0 Hour Remastered (smooth shroud): is the switch on? Options.ini RemasterSmoothShroud, overridden by -remasterSmoothShroud
+// on|off. Asked by the shroud drawing code only (W3DShroud); never by game logic.
+bool RemasterSmoothShroud_On()
+{
+	if (TheGlobalData == nullptr || TheGlobalData->m_headless)
+		return false;
+	const AsciiString& sw = TheGlobalData->m_remasterSmoothShroudSwitch;
+	if (sw.isNotEmpty())
+	{
+		if (sw.compareNoCase("on") == 0 || sw.compareNoCase("1") == 0)
+			return true;
+		if (sw.compareNoCase("off") == 0 || sw.compareNoCase("0") == 0)
+			return false;
+	}
+	return TheGlobalData->m_remasterSmoothShroud != 0;
 }
 
 // 0 Hour Remastered (battle scars): is the switch on? Options.ini RemasterBattleScars, overridden by -remasterBattleScars

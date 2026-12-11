@@ -853,6 +853,8 @@ public:
 	AsciiString m_remasterTankDeathsSwitch;	///< -remasterTankDeaths <on|off>: overrides RemasterTankDeaths
 	Int m_remasterBattleScars;	///< Options.ini RemasterBattleScars = Off (default, also when missing) / On: lasting scorch marks (client drawing only, never read by logic)
 	AsciiString m_remasterBattleScarsSwitch;	///< -remasterBattleScars <on|off>: overrides RemasterBattleScars
+	Int m_remasterSmoothShroud;	///< Options.ini RemasterSmoothShroud = Off (default, also when missing) / On: smooth fog-of-war edge (client drawing only, never read by logic)
+	AsciiString m_remasterSmoothShroudSwitch;	///< -remasterSmoothShroud <on|off>: overrides RemasterSmoothShroud
 	Real m_remasterBattleScarsLife;	///< Options.ini RemasterBattleScarsLife = seconds a mark lasts (default 900, 0 = never fades)
 	AsciiString m_remasterBattleScarsLifeSwitch;	///< -remasterBattleScarsLife <seconds>: overrides it (testing aid)
 	Int m_remasterBattleScarsMax;	///< Options.ini RemasterBattleScarsMax = the most marks kept (default 1500)

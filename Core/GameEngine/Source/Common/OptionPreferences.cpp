@@ -1889,6 +1889,13 @@ Real OptionPreferences::getCameraPitchSpeedMultiplier() const
 	return clamp(0.1f, multiplier, 10.0f);
 }
 
+// 0 Hour Remastered (smooth shroud): RemasterSmoothShroud = Off (default, also when missing) / On: the edge between seen,
+// fogged and black shroud is drawn soft and rounded in place of cell squares. Drawing only.
+Int OptionPreferences::getRemasterSmoothShroud()
+{
+	return remasterOnOffKey(*this, "RemasterSmoothShroud");
+}
+
 // 0 Hour Remastered (battle scars): RemasterBattleScars = Off (default, also when missing) / On: the scorch marks on the
 // ground last far longer, fade slowly, there can be many more and their shapes vary with the blast. Drawing only.
 Int OptionPreferences::getRemasterBattleScars()
