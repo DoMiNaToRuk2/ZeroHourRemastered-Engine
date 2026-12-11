@@ -408,6 +408,11 @@ public:
 
 		ViewShakeFXNugget* nugget = newInstance( ViewShakeFXNugget );
 		ini->initFromINI(nugget, myFieldParse);
+		{	// 0 Hour Remastered (craters): remember the list's strongest shake (read only by the drawing code)
+			const Int level = nugget->m_shake == View::SHAKE_SUBTLE ? 1 : nugget->m_shake == View::SHAKE_NORMAL ? 2 : nugget->m_shake == View::SHAKE_STRONG ? 3 : nugget->m_shake == View::SHAKE_SEVERE ? 4 : 5;
+			if (level > ((FXList*)instance)->m_remasterShake)
+				((FXList*)instance)->m_remasterShake = level;
+		}
 		((FXList*)instance)->addFXNugget(nugget);
 	}
 
@@ -473,6 +478,8 @@ public:
 
 		TerrainScorchFXNugget* nugget = newInstance( TerrainScorchFXNugget );
 		ini->initFromINI(nugget, myFieldParse);
+		if (nugget->m_radius > ((FXList*)instance)->m_remasterScorchRadius)	// 0 Hour Remastered (craters): the list's largest scorch
+			((FXList*)instance)->m_remasterScorchRadius = nugget->m_radius;
 		((FXList*)instance)->addFXNugget(nugget);
 	}
 
@@ -786,7 +793,9 @@ static const FieldParse TheFXListFieldParse[] =
 };
 
 //-------------------------------------------------------------------------------------------------
-FXList::FXList()
+FXList::RemasterBlastHook FXList::s_remasterBlastHook = nullptr;	// 0 Hour Remastered (craters)
+
+FXList::FXList() : m_remasterNameKey(0), m_remasterScorchRadius(0.0f), m_remasterShake(0)
 {
 }
 
@@ -819,6 +828,10 @@ void FXList::doFXPos(const Coord3D *primary, const Matrix3D* primaryMtx, const R
 	{
 		(*it)->doFXPos(primary, primaryMtx, primarySpeed, secondary, overrideRadius);
 	}
+
+	// 0 Hour Remastered (RemasterBattleScars): tell the drawing code that this effect was shown here (crater decals; look only)
+	if (s_remasterBlastHook != nullptr && primary != nullptr)
+		s_remasterBlastHook(m_remasterNameKey, m_remasterScorchRadius, m_remasterShake, primary);
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -876,6 +889,9 @@ const FXList *FXListStore::findFXList(const char* name) const
 	NameKeyType key = TheNameKeyGenerator->nameToKey(c);
 	FXList& fxl = TheFXListStore->m_fxmap[key];
 	fxl.clear();
+	fxl.m_remasterNameKey = (UnsignedInt)key;	// 0 Hour Remastered (craters): see FXList.h
+	fxl.m_remasterScorchRadius = 0.0f;
+	fxl.m_remasterShake = 0;
 	ini->initFromINI(&fxl, TheFXListFieldParse);
 }
 
