@@ -851,6 +851,12 @@ public:
 	AsciiString m_remasterBuildingDebrisDemo;	///< testing aid -remasterBuildingDebrisDemo <frame>[,<start>]: at that logic frame the client breaks up (drawing only) the 3 buildings nearest Player_<start>_Start (default 1), for fixed-frame pictures
 	Int m_remasterTankDeaths;	///< Options.ini RemasterTankDeaths = Off (default) / On (0 / 1): client-only tank death effects (turret pop-off, burning hulk, secondary blasts; never read by logic)
 	AsciiString m_remasterTankDeathsSwitch;	///< -remasterTankDeaths <on|off>: overrides RemasterTankDeaths
+	Int m_remasterBattleScars;	///< Options.ini RemasterBattleScars = Off (default, also when missing) / On: lasting scorch marks (client drawing only, never read by logic)
+	AsciiString m_remasterBattleScarsSwitch;	///< -remasterBattleScars <on|off>: overrides RemasterBattleScars
+	Real m_remasterBattleScarsLife;	///< Options.ini RemasterBattleScarsLife = seconds a mark lasts (default 900, 0 = never fades)
+	AsciiString m_remasterBattleScarsLifeSwitch;	///< -remasterBattleScarsLife <seconds>: overrides it (testing aid)
+	Int m_remasterBattleScarsMax;	///< Options.ini RemasterBattleScarsMax = the most marks kept (default 1500)
+	AsciiString m_remasterBattleScarsMaxSwitch;	///< -remasterBattleScarsMax <n>: overrides it (testing aid)
 	Int m_remasterRagdolls;	///< Options.ini RemasterRagdolls = Off (default) / On (0 / 1): dying infantry go limp (client-side pose only, never read by logic)
 	AsciiString m_remasterRagdollsSwitch;	///< -remasterRagdolls <on|off>: overrides RemasterRagdolls
 	// 0 Hour Remastered weather (rain): drawing only, never read by logic
@@ -863,8 +869,6 @@ public:
 	Int m_remasterWaterRainRipples;	///< Options.ini RemasterWaterRainRipples = Off (default, also when missing) / On: rain rings, splash dots and a rougher surface on the new water while RemasterRain rains on the map (water.hlsl, drawing only, never read by logic)
 	Int m_remasterWaterCaustics;	///< Options.ini RemasterWaterCaustics = Off (default, also when missing) / On: flickering sunlight patterns on the bed of shallow water (the new water's shader, drawing only, never read by logic)
 	AsciiString m_remasterWaterCausticsSwitch;	///< -remasterWaterCaustics <on|off>: overrides RemasterWaterCaustics
-	Int m_remasterBattleScars;	///< Options.ini RemasterBattleScars = Off (default, also when missing) / On: battle scars - lasting scorch marks, craters, wrecks that burn out (client drawing only, never read by logic)
-	AsciiString m_remasterBattleScarsSwitch;	///< -remasterBattleScars <on|off>: overrides RemasterBattleScars
 	AsciiString m_remasterWaterRainRipplesSwitch;	///< -remasterWaterRainRipples <on|off>: overrides RemasterWaterRainRipples
 	Int m_remasterWaterRefraction;	///< Options.ini RemasterWaterRefraction = Off (default, also when missing) / On: the bed and things under the water wobble with the waves (the new water's shader, drawing only, never read by logic)
 	AsciiString m_remasterWaterRefractionSwitch;	///< -remasterWaterRefraction <on|off>: overrides RemasterWaterRefraction

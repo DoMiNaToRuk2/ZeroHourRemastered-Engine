@@ -151,7 +151,6 @@ public:
 	Int getRemasterRagdolls(); ///< 0 Hour Remastered: RemasterRagdolls = Off (default) / On: draw-only limp bodies for dying infantry
 	Int getRemasterRain(); ///< 0 Hour Remastered: RemasterRain = 0 off (default) / 1 some maps / 2 always (Off / Some / Always accepted): rain, drawing only
 	Int getRemasterSnowFX(); ///< 0 Hour Remastered: RemasterSnowFX = 0 (default) / 1 (also On / Yes): upgraded layered snow where the map snows (drawing only)
-	Int getRemasterBattleScars(); ///< 0 Hour Remastered: RemasterBattleScars = Off (default, also when missing) / On (1 / Yes): lasting scorch marks, craters, wrecks that burn out (drawing only)
 	Int getRemasterWaterCaustics(); ///< 0 Hour Remastered: RemasterWaterCaustics = Off (default, also when missing) / On (1 / Yes): sunlight patterns on the bed of shallow water (drawing only)
 	Int getRemasterShoreWaves(); ///< 0 Hour Remastered: RemasterShoreWaves = Off (default, also when missing) / On (1 / Yes): small waves rolling onto the shores (drawing only)
 	Int getRemasterWaterRefraction(); ///< 0 Hour Remastered: RemasterWaterRefraction = Off (default, also when missing) / On (1 / Yes): the bed and things under the water wobble with the waves (drawing only)
@@ -159,6 +158,9 @@ public:
 	Int getRemasterWaterRainRipples(); ///< 0 Hour Remastered: RemasterWaterRainRipples = Off (default, also when missing) / On (1 / Yes): rain rings and splash dots on the new water of rainy maps (drawing only)
 	Int getRemasterRoadWheels(); ///< 0 Hour Remastered: RemasterRoadWheels = Off (default) / On: draw-only turning road wheels on tanks
 	Int getRemasterTankDeaths();  ///< 0 Hour Remastered: RemasterTankDeaths = Off (default) / On: draw-only tank death effects (turret pop-off, burning hulk, secondary blasts)
+	Int getRemasterBattleScars(); ///< 0 Hour Remastered: RemasterBattleScars = Off (default, also when missing) / On: lasting scorch marks (many more, slow fade, varied shapes). Drawing only
+	Real getRemasterBattleScarsLife(); ///< 0 Hour Remastered: RemasterBattleScarsLife = seconds a scorch mark lasts, 30..7200 (default 900; 0 = never fades)
+	Int getRemasterBattleScarsMax(); ///< 0 Hour Remastered: RemasterBattleScarsMax = the most scorch marks kept, 100..4000 (default 1500)
 	Int getRemasterUpgradeParts(); ///< 0 Hour Remastered: RemasterUpgradeParts = Off (default) / On: draw-only upgrade parts on units
 	Int getRemasterSoftParticles(); ///< 0 Hour Remastered: RemasterSoftParticles = Off (default) / On: particles fade where they meet the scene (F6)
 	Real getRemasterSoftParticlesFade(); ///< 0 Hour Remastered: RemasterSoftParticlesFade = 0.05..4 (default 0.5): the fade length per particle size (F6)

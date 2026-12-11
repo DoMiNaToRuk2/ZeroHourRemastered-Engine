@@ -60,6 +60,7 @@
 #include "GameClient/Color.h"
 #include "GameClient/Display.h"
 #include "GameClient/TerrainVisual.h"
+#include "GameClient/RemasterBattleScars.h"
 
 #include "GameNetwork/FirewallHelper.h"
 
@@ -1153,6 +1154,12 @@ GlobalData::GlobalData()
 	m_remasterBuildingDebrisDemo.clear();
 	m_remasterTankDeaths = 0;	// tank deaths
 	m_remasterTankDeathsSwitch.clear();
+	m_remasterBattleScars = 0;	// battle scars
+	m_remasterBattleScarsSwitch.clear();
+	m_remasterBattleScarsLife = 900.0f;
+	m_remasterBattleScarsLifeSwitch.clear();
+	m_remasterBattleScarsMax = 1500;
+	m_remasterBattleScarsMaxSwitch.clear();
 	m_remasterRagdolls = 0;	// ragdolls
 	m_remasterRagdollsSwitch.clear();
 	m_remasterRain = 0;	// weather: rain
@@ -1168,8 +1175,6 @@ GlobalData::GlobalData()
 	m_remasterWaterRefractionSwitch.clear();
 	m_remasterWaterCaustics = 0;	// underwater light (caustics)
 	m_remasterWaterCausticsSwitch.clear();
-	m_remasterBattleScars = 0;	// battle scars
-	m_remasterBattleScarsSwitch.clear();
 	m_remasterShoreWaves = 0;	// shoreline waves
 	m_remasterShoreWavesSwitch.clear();
 	m_remasterModelsFiles = 0;
@@ -1614,6 +1619,9 @@ void GlobalData::parseGameDataDefinition( INI* ini )
 	TheWritableGlobalData->m_remasterRoadWheels = optionPref.getRemasterRoadWheels();	// road wheels
 	TheWritableGlobalData->m_remasterBuildingDebris = optionPref.getRemasterBuildingDebris();	// building break-up
 	TheWritableGlobalData->m_remasterTankDeaths = optionPref.getRemasterTankDeaths();	// tank deaths
+	TheWritableGlobalData->m_remasterBattleScars = optionPref.getRemasterBattleScars();	// battle scars
+	TheWritableGlobalData->m_remasterBattleScarsLife = optionPref.getRemasterBattleScarsLife();
+	TheWritableGlobalData->m_remasterBattleScarsMax = optionPref.getRemasterBattleScarsMax();
 	TheWritableGlobalData->m_remasterRagdolls = optionPref.getRemasterRagdolls();	// ragdolls
 	TheWritableGlobalData->m_remasterRain = optionPref.getRemasterRain();	// weather: rain
 	TheWritableGlobalData->m_remasterSnowFX = optionPref.getRemasterSnowFX();	// upgraded snow
@@ -1621,7 +1629,6 @@ void GlobalData::parseGameDataDefinition( INI* ini )
 	TheWritableGlobalData->m_remasterWaterRainRipples = optionPref.getRemasterWaterRainRipples();	// rain ripples on water
 	TheWritableGlobalData->m_remasterWaterRefraction = optionPref.getRemasterWaterRefraction();	// water refraction
 	TheWritableGlobalData->m_remasterWaterCaustics = optionPref.getRemasterWaterCaustics();	// underwater light (caustics)
-	TheWritableGlobalData->m_remasterBattleScars = optionPref.getRemasterBattleScars();	// battle scars
 	TheWritableGlobalData->m_remasterShoreWaves = optionPref.getRemasterShoreWaves();	// shoreline waves
 	TheWritableGlobalData->m_remasterTaaStabilityKey = optionPref.getRemasterTaaStability();
 	TheWritableGlobalData->m_remasterTaaSharpenKey = optionPref.getRemasterTaaSharpen();
@@ -1819,4 +1826,22 @@ AsciiString GlobalData::BuildUserDataPathFromRegistry()
 	}
 
 	return myDocumentsDirectory;
+}
+
+// 0 Hour Remastered (battle scars): is the switch on? Options.ini RemasterBattleScars, overridden by -remasterBattleScars
+// on|off. Asked by client drawing code only (effect lists, terrain scorch drawing); never by game logic. Not cached: both
+// values are set before the first effect plays, and a string compare per call is nothing.
+bool RemasterBattleScars_On()
+{
+	if (TheGlobalData == nullptr || TheGlobalData->m_headless)
+		return false;
+	const AsciiString& sw = TheGlobalData->m_remasterBattleScarsSwitch;
+	if (sw.isNotEmpty())
+	{
+		if (sw.compareNoCase("on") == 0 || sw.compareNoCase("1") == 0 || sw.compareNoCase("log") == 0)
+			return true;	// "log" = on (the other battle scar parts use it for extra log lines)
+		if (sw.compareNoCase("off") == 0 || sw.compareNoCase("0") == 0)
+			return false;
+	}
+	return TheGlobalData->m_remasterBattleScars != 0;
 }

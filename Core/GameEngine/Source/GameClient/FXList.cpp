@@ -30,6 +30,8 @@
 // INCLUDES ///////////////////////////////////////////////////////////////////////////////////////
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
 
+#include <map>
+#include "GameClient/RemasterBattleScars.h"
 #include "GameClient/FXList.h"
 
 #include "Common/DrawModule.h"
@@ -376,6 +378,30 @@ private:
 EMPTY_DTOR(LightPulseFXNugget)
 
 //-------------------------------------------------------------------------------------------------
+// 0 Hour Remastered (battle scars): an effect list that has NO scorch mark of its own but shakes the camera (big
+// explosions, superweapon blasts, vehicles blowing up) leaves one of our lasting marks when RemasterBattleScars is on.
+// What each list leaves is worked out once, when the list is read, from its name and strongest shake
+// (RemasterBattleScars::autoRadius), and kept in a side table so the FXList class itself is unchanged. Drawing only: the
+// mark goes through the ordinary GameClient::addScorch call, and nothing here runs with the switch off.
+struct RemasterScarAuto
+{
+	Real radius;
+	Bool wreck;
+};
+static std::map<const FXList*, RemasterScarAuto> s_remasterScarAuto;
+static Int s_remasterScarParseShake = REMASTER_SCAR_SHAKE_NONE;
+static Bool s_remasterScarParseHasScorch = false;
+
+static void remasterScarAutoMark(const FXList* list, const Coord3D* pos)
+{
+	if (pos == nullptr || s_remasterScarAuto.empty() || TheGameClient == nullptr || !RemasterBattleScars_On())
+		return;
+	std::map<const FXList*, RemasterScarAuto>::const_iterator it = s_remasterScarAuto.find(list);
+	if (it == s_remasterScarAuto.end())
+		return;
+	TheGameClient->addScorch(pos, it->second.radius, (Scorches)(it->second.wreck ? REMASTER_SCAR_AUTO_WRECK : REMASTER_SCAR_AUTO_BLAST));
+}
+
 class ViewShakeFXNugget : public FXNugget
 {
 	MEMORY_POOL_GLUE_WITH_USERLOOKUP_CREATE(ViewShakeFXNugget, "ViewShakeFXNugget")
@@ -413,6 +439,8 @@ public:
 			if (level > ((FXList*)instance)->m_remasterShake)
 				((FXList*)instance)->m_remasterShake = level;
 		}
+		if ((Int)nugget->m_shake > s_remasterScarParseShake)
+			s_remasterScarParseShake = (Int)nugget->m_shake;	// 0 Hour Remastered (battle scars): the list's strongest shake
 		((FXList*)instance)->addFXNugget(nugget);
 	}
 
@@ -477,6 +505,7 @@ public:
 		};
 
 		TerrainScorchFXNugget* nugget = newInstance( TerrainScorchFXNugget );
+		s_remasterScarParseHasScorch = true;	// 0 Hour Remastered (battle scars): this list has its own mark
 		ini->initFromINI(nugget, myFieldParse);
 		if (nugget->m_radius > ((FXList*)instance)->m_remasterScorchRadius)	// 0 Hour Remastered (craters): the list's largest scorch
 			((FXList*)instance)->m_remasterScorchRadius = nugget->m_radius;
@@ -829,6 +858,7 @@ void FXList::doFXPos(const Coord3D *primary, const Matrix3D* primaryMtx, const R
 		(*it)->doFXPos(primary, primaryMtx, primarySpeed, secondary, overrideRadius);
 	}
 
+	remasterScarAutoMark(this, primary);	// 0 Hour Remastered (battle scars): drawing only, nothing with the switch off
 	// 0 Hour Remastered (RemasterBattleScars): tell the drawing code that this effect was shown here (crater decals; look only)
 	if (s_remasterBlastHook != nullptr && primary != nullptr)
 		s_remasterBlastHook(m_remasterNameKey, m_remasterScorchRadius, m_remasterShake, primary);
@@ -848,6 +878,8 @@ void FXList::doFXObj(const Object* primary, const Object* secondary) const
 		// HERE THE PRIMARY IS THE GUY RECEIVING THE FX, AND SECONDARY MIGHT BE THE GUY DEALING IT
 		(*it)->doFXObj(primary, secondary);
 	}
+	if (primary)
+		remasterScarAutoMark(this, primary->getPosition());	// 0 Hour Remastered (battle scars): drawing only
 }
 
 
@@ -889,10 +921,24 @@ const FXList *FXListStore::findFXList(const char* name) const
 	NameKeyType key = TheNameKeyGenerator->nameToKey(c);
 	FXList& fxl = TheFXListStore->m_fxmap[key];
 	fxl.clear();
+	// 0 Hour Remastered (battle scars): note what this list would leave on the ground (see remasterScarAutoMark)
+	const AsciiString remasterScarName(c);
+	s_remasterScarParseShake = REMASTER_SCAR_SHAKE_NONE;
+	s_remasterScarParseHasScorch = false;
 	fxl.m_remasterNameKey = (UnsignedInt)key;	// 0 Hour Remastered (craters): see FXList.h
 	fxl.m_remasterScorchRadius = 0.0f;
 	fxl.m_remasterShake = 0;
 	ini->initFromINI(&fxl, TheFXListFieldParse);
+	s_remasterScarAuto.erase(&fxl);
+	bool remasterScarWreck = false;
+	const float remasterScarRadius = RemasterBattleScars::autoRadius(remasterScarName.str(), s_remasterScarParseShake, s_remasterScarParseHasScorch, &remasterScarWreck);
+	if (remasterScarRadius > 0.0f)
+	{
+		RemasterScarAuto entry;
+		entry.radius = remasterScarRadius;
+		entry.wreck = remasterScarWreck;
+		s_remasterScarAuto[&fxl] = entry;
+	}
 }
 
 //-------------------------------------------------------------------------------------------------

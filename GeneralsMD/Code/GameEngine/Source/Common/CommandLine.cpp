@@ -2094,16 +2094,6 @@ Int parseRemasterWaterWakes(char *args[], int num)
 	return 2;
 }
 
-// 0 Hour Remastered (battle scars): -remasterBattleScars <on|off> overrides RemasterBattleScars. Client drawing only.
-Int parseRemasterBattleScars(char *args[], int num)
-{
-	if (num > 1)
-	{
-		TheWritableGlobalData->m_remasterBattleScarsSwitch = args[1];
-	}
-	return 2;
-}
-
 // 0 Hour Remastered (water): -remasterWaterCaustics <on|off> overrides RemasterWaterCaustics. Drawing only.
 Int parseRemasterWaterCaustics(char *args[], int num)
 {
@@ -2150,6 +2140,35 @@ Int parseRemasterWaterWakesDemo(char *args[], int num)
 	if (num > 1)
 	{
 		TheWritableGlobalData->m_remasterWaterWakesDemo = args[1];
+	}
+	return 2;
+}
+
+// 0 Hour Remastered (battle scars): -remasterBattleScars <on|off> overrides RemasterBattleScars; -remasterBattleScarsLife
+// <seconds> and -remasterBattleScarsMax <n> override the two optional keys (testing aids). Drawing only.
+Int parseRemasterBattleScars(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterBattleScarsSwitch = args[1];
+	}
+	return 2;
+}
+
+Int parseRemasterBattleScarsLife(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterBattleScarsLifeSwitch = args[1];
+	}
+	return 2;
+}
+
+Int parseRemasterBattleScarsMax(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterBattleScarsMaxSwitch = args[1];
 	}
 	return 2;
 }
@@ -3040,12 +3059,14 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterUpgradePartsForce", parseRemasterUpgradePartsForce },
 	{ "-remasterRoadWheels", parseRemasterRoadWheels },
 	{ "-remasterTankDeaths", parseRemasterTankDeaths },
+	{ "-remasterBattleScars", parseRemasterBattleScars },
+	{ "-remasterBattleScarsLife", parseRemasterBattleScarsLife },
+	{ "-remasterBattleScarsMax", parseRemasterBattleScarsMax },
 	{ "-remasterSnowFX", parseRemasterSnowFX },
 	{ "-remasterWaterWakes", parseRemasterWaterWakes },
 	{ "-remasterWaterWakesDemo", parseRemasterWaterWakesDemo },
 	{ "-remasterWaterRainRipples", parseRemasterWaterRainRipples },
 	{ "-remasterWaterCaustics", parseRemasterWaterCaustics },
-	{ "-remasterBattleScars", parseRemasterBattleScars },
 	{ "-remasterShoreWaves", parseRemasterShoreWaves },
 	{ "-remasterWaterRefraction", parseRemasterWaterRefraction },
 	{ "-remasterBuildingDebris", parseRemasterBuildingDebris },

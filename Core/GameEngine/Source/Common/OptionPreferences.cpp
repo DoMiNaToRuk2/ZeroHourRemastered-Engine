@@ -1367,18 +1367,6 @@ Int OptionPreferences::getRemasterWaterWakes()
 	return (value.compare("1") == 0 || value.compareNoCase("on") == 0 || value.compareNoCase("yes") == 0) ? 1 : 0;
 }
 
-// 0 Hour Remastered (battle scars): RemasterBattleScars = Off (default, also when missing) / On (1 / Yes also accepted):
-// lasting scorch marks, craters and wrecks that burn out. Client drawing only, never read by logic.
-Int OptionPreferences::getRemasterBattleScars()
-{
-	OptionPreferences::const_iterator it = find("RemasterBattleScars");
-	if (it == end())
-		return 0;
-	AsciiString value = it->second;
-	value.trim();
-	return (value.compare("1") == 0 || value.compareNoCase("on") == 0 || value.compareNoCase("yes") == 0) ? 1 : 0;
-}
-
 // 0 Hour Remastered (water): RemasterWaterRainRipples = Off (default, also when missing) / On (1 / Yes also accepted): on maps
 // where RemasterRain makes it rain, the new water shows small spreading rings, tiny splash dots and a slightly rougher,
 // less mirror-like surface. Drawing only (the water's pixel shader).
@@ -1899,4 +1887,34 @@ Real OptionPreferences::getCameraPitchSpeedMultiplier() const
 
 	Real multiplier = (Real) atof(it->second.str());
 	return clamp(0.1f, multiplier, 10.0f);
+}
+
+// 0 Hour Remastered (battle scars): RemasterBattleScars = Off (default, also when missing) / On: the scorch marks on the
+// ground last far longer, fade slowly, there can be many more and their shapes vary with the blast. Drawing only.
+Int OptionPreferences::getRemasterBattleScars()
+{
+	return remasterOnOffKey(*this, "RemasterBattleScars");
+}
+
+// 0 Hour Remastered (battle scars): RemasterBattleScarsLife = how many seconds of game time a mark lasts (the last 40% is
+// the slow fade), 30..7200, default 900; 0 = marks never fade (only the count limit removes them).
+Real OptionPreferences::getRemasterBattleScarsLife()
+{
+	OptionPreferences::const_iterator it = find("RemasterBattleScarsLife");
+	if (it == end())
+		return 900.0f;
+	const Real v = (Real)atof(it->second.str());
+	if (!(v > 0.0f))
+		return 0.0f;
+	return v < 30.0f ? 30.0f : (v > 7200.0f ? 7200.0f : v);
+}
+
+// 0 Hour Remastered (battle scars): RemasterBattleScarsMax = the most marks kept at once, 100..4000, default 1500.
+Int OptionPreferences::getRemasterBattleScarsMax()
+{
+	OptionPreferences::const_iterator it = find("RemasterBattleScarsMax");
+	if (it == end())
+		return 1500;
+	const Int v = atoi(it->second.str());
+	return v < 100 ? 100 : (v > 4000 ? 4000 : v);
 }
