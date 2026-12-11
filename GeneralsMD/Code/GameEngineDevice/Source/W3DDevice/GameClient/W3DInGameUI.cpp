@@ -50,6 +50,9 @@
 #include "WW3D2/ww3d.h"
 #include "WW3D2/Renderer.h"
 #include "WW3D2/hanim.h"
+#include "GameClient/RemasterSharpHUD.h"	// Zero Hour Remastered: sharp drag-select rectangle (drawing only)
+
+float RemasterSharpHUD_MarkerScale();	// Drawable.cpp: how much larger than classic the on-unit markers and the drag-select line are drawn (exactly 1 = classic)
 
 #include "../OnlineServices_Init.h"
 
@@ -455,6 +458,18 @@ void W3DInGameUI::drawSelectionRegion()
 {
 	Real width = 2.0f;
 	UnsignedInt color = 0x9933FF33;  //0xAARRGGBB
+
+	// Zero Hour Remastered (RemasterSharpHUD): the same green rectangle as clean whole-pixel strips whose thickness grows
+	// with the screen (2 pixels at 1080 lines). Drawing only; at a marker scale of exactly 1 the classic line is drawn.
+	const float markerScale = RemasterSharpHUD_MarkerScale();
+	if (markerScale != 1.0f)
+	{
+		const RemasterSharpHUD::FrameRects frame = RemasterSharpHUD::frameRects(m_dragSelectRegion.lo.x, m_dragSelectRegion.lo.y,
+			m_dragSelectRegion.hi.x, m_dragSelectRegion.hi.y, RemasterSharpHUD::px(width, markerScale));
+		for (Int i = 0; i < frame.count; ++i)
+			TheDisplay->drawFillRect( frame.x[i], frame.y[i], frame.width[i], frame.height[i], color );
+		return;
+	}
 
 	TheDisplay->drawOpenRect( m_dragSelectRegion.lo.x,
 														m_dragSelectRegion.lo.y,

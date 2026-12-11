@@ -163,6 +163,39 @@ inline BarLayout barLayout(int centreX, int centreY, float classicWidth, float s
 	return barInBox(x, y, width, height, scale, healthRatio);
 }
 
+/// An open box (the drag-select rectangle) as four whole-pixel strips that never overlap, so a see-through colour is
+/// not doubled in the corners. The line is centred on the box edge like the classic line; thickness in pixels.
+struct FrameRects
+{
+	int count;				// 1 (the box is too small to be hollow) or 4
+	int x[4], y[4], width[4], height[4];	// top, bottom, left, right
+};
+
+inline FrameRects frameRects(int x0, int y0, int x1, int y1, int thickness)
+{
+	if (x1 < x0) { const int t = x0; x0 = x1; x1 = t; }
+	if (y1 < y0) { const int t = y0; y0 = y1; y1 = t; }
+	if (thickness < 1)
+		thickness = 1;
+	const int before = thickness / 2;
+	const int ox0 = x0 - before, oy0 = y0 - before;
+	const int ox1 = x1 - before + thickness, oy1 = y1 - before + thickness;
+	FrameRects f;
+	if (ox1 - ox0 <= 2 * thickness || oy1 - oy0 <= 2 * thickness)
+	{
+		f.count = 1;
+		f.x[0] = ox0; f.y[0] = oy0; f.width[0] = ox1 - ox0; f.height[0] = oy1 - oy0;
+		for (int i = 1; i < 4; ++i) { f.x[i] = f.y[i] = f.width[i] = f.height[i] = 0; }
+		return f;
+	}
+	f.count = 4;
+	f.x[0] = ox0; f.y[0] = oy0; f.width[0] = ox1 - ox0; f.height[0] = thickness;
+	f.x[1] = ox0; f.y[1] = oy1 - thickness; f.width[1] = ox1 - ox0; f.height[1] = thickness;
+	f.x[2] = ox0; f.y[2] = oy0 + thickness; f.width[2] = thickness; f.height[2] = oy1 - oy0 - 2 * thickness;
+	f.x[3] = ox1 - thickness; f.y[3] = oy0 + thickness; f.width[3] = thickness; f.height[3] = oy1 - oy0 - 2 * thickness;
+	return f;
+}
+
 // ------------------------------------------------------------------------------------------------------------------
 // Our redraw of the classic marker pictures. Each one is described as a shape in "classic pixels" (the size the
 // classic picture has), then painted for any pixel size with smooth edges.
