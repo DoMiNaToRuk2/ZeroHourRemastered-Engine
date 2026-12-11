@@ -17,6 +17,7 @@
 
 #include "W3DDevice/GameClient/W3DRemasterWakes.h"
 #include "W3DDevice/GameClient/W3DRemasterWakesSim.h"
+#include "W3DDevice/GameClient/W3DRemasterRotorWash.h"	// its spray on water uses these pools
 
 #include <math.h>
 #include <stdio.h>
@@ -230,7 +231,8 @@ namespace
 			s_mode = resolveMode();
 		// switch off: nothing, except that the testing aid -remasterWaterWakesDemo still points the pause camera at its water
 		// (so an Off picture shows the same view as the On one); no effect is made or drawn then
-		if ((s_mode == 0 && TheGlobalData->m_remasterWaterWakesDemo.isEmpty()) || TheGameLogic->isInShellGame() || TheGlobalData->m_mapName.isEmpty())
+		// (RemasterRotorWash on: the pools still run for its spray, the wakes' own effects stay off)
+		if ((s_mode == 0 && TheGlobalData->m_remasterWaterWakesDemo.isEmpty() && !W3DRemasterRotorWash_On()) || TheGameLogic->isInShellGame() || TheGlobalData->m_mapName.isEmpty())
 			return false;
 		if (TheGlobalData->m_mapName != s_gridMap)
 			onMapChange();
@@ -713,7 +715,14 @@ void W3DRemasterWakes_AfterWater(RenderInfoClass &rinfo)
 	if (!active())
 		return;
 	update();
-	if (s_mode == 0 || s_wetCells == 0)
+	if ((s_mode == 0 && !W3DRemasterRotorWash_On()) || s_wetCells == 0)
 		return;
 	draw(rinfo);
+}
+
+ZHRWakes::World* W3DRemasterWakes_WorldForRotorWash()
+{
+	if (!active())
+		return nullptr;
+	return &s_world;
 }

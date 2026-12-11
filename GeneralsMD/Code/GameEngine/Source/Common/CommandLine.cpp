@@ -2235,6 +2235,26 @@ Int parseRemasterWaterWakesDemo(char *args[], int num)
 	return 2;
 }
 
+// 0 Hour Remastered (explosion polish): -remasterRotorWash <on|off> overrides RemasterRotorWash. Drawing only.
+Int parseRemasterRotorWash(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterRotorWashSwitch = args[1];
+	}
+	return 2;
+}
+
+// 0 Hour Remastered testing aid (rotor wash): -remasterRotorWashDemo <frame>[,<mode>[,<start>[,<camera height>]]] (effects / pause camera only).
+Int parseRemasterRotorWashDemo(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterRotorWashDemo = args[1];
+	}
+	return 2;
+}
+
 // 0 Hour Remastered (battle scars): -remasterBattleScars <on|off> overrides RemasterBattleScars; -remasterBattleScarsLife
 // <seconds> and -remasterBattleScarsMax <n> override the two optional keys (testing aids). Drawing only.
 Int parseRemasterBattleScars(char *args[], int num)
@@ -3185,6 +3205,8 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterSnowFX", parseRemasterSnowFX },
 	{ "-remasterWaterWakes", parseRemasterWaterWakes },
 	{ "-remasterWaterWakesDemo", parseRemasterWaterWakesDemo },
+	{ "-remasterRotorWash", parseRemasterRotorWash },
+	{ "-remasterRotorWashDemo", parseRemasterRotorWashDemo },
 	{ "-remasterWaterRainRipples", parseRemasterWaterRainRipples },
 	{ "-remasterWaterCaustics", parseRemasterWaterCaustics },
 	{ "-remasterShoreWaves", parseRemasterShoreWaves },

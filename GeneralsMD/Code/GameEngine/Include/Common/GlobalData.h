@@ -880,6 +880,9 @@ public:
 	AsciiString m_remasterSnowFXSwitch;	///< -remasterSnowFX <on|off|1|0>: overrides RemasterSnowFX
 	Int m_remasterWaterWakes;	///< Options.ini RemasterWaterWakes = Off (default, also when missing) / On: foam wakes, bow spray, splashes and rings on water (W3DRemasterWakes, drawing only, never read by logic)
 	AsciiString m_remasterWaterWakesSwitch;	///< -remasterWaterWakes <on|off>: overrides RemasterWaterWakes
+	Int m_remasterRotorWash;	///< Options.ini RemasterRotorWash = Off (default, also when missing) / On: dust on the ground and spray on water under low helicopters (W3DRemasterRotorWash, drawing only, never read by logic)
+	AsciiString m_remasterRotorWashSwitch;	///< -remasterRotorWash <on|off>: overrides RemasterRotorWash
+	AsciiString m_remasterRotorWashDemo;	///< testing aid -remasterRotorWashDemo <frame>[,<mode>[,<start>[,<camera height>]]]: the pause camera looks at a low helicopter (mode 0) or client-only virtual helicopters make the wash (1 ground, 2 water; effects only)
 	Int m_remasterWaterRainRipples;	///< Options.ini RemasterWaterRainRipples = Off (default, also when missing) / On: rain rings, splash dots and a rougher surface on the new water while RemasterRain rains on the map (water.hlsl, drawing only, never read by logic)
 	Int m_remasterWaterCaustics;	///< Options.ini RemasterWaterCaustics = Off (default, also when missing) / On: flickering sunlight patterns on the bed of shallow water (the new water's shader, drawing only, never read by logic)
 	AsciiString m_remasterWaterCausticsSwitch;	///< -remasterWaterCaustics <on|off>: overrides RemasterWaterCaustics
