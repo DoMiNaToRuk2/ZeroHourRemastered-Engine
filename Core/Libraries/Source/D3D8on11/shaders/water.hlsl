@@ -467,7 +467,7 @@ float4 WaterPixel(PSInput input, const uint kind)
 	if ((parts & WPART_REFRACTION) != 0u && waves > 0.0)
 	{
 		const float pxPerUnit = g_wPixels.x / max(zSurface, 1.0);
-		float2 offset = (calmSlope + 0.5 * rainFx.xy) * (6.0 * saturate(h / 6.0)) * pxPerUnit;	// the rings bend the bed's picture a little
+		float2 offset = (calmSlope + 0.5 * rainFx.xy + chop) * (6.0 * saturate(h / 6.0)) * pxPerUnit;	// the rings and the chop bend the bed's picture a little
 		const float len = length(offset);
 		if (len > 24.0)
 			offset *= 24.0 / len;
@@ -559,13 +559,16 @@ float4 WaterPixel(PSInput input, const uint kind)
 		colour = additive ? colour + foamColour * (foam * (0.4 + 0.17 * crestMix)) : lerp(colour, foamColour, foam * (0.6 + 0.25 * crestMix));
 	}
 
-	// RemasterWaterRainRipples: the rings' crests catch a little of the sky's light and each new drop shows as a tiny pale
+	// RemasterWaterRainRipples: the rings' crests catch some of the sky's light and each new drop shows as a tiny pale
 	// splash; white-ish like the foam (a third of the light's tint), shrouded, fogged and gone where the water is 0 deep.
 	if (rain > 0.0)
 	{
 		float3 rainLight = saturate(g_wAmbient.rgb + 0.5 * g_wSunColor.rgb) * 0.85;
 		rainLight = lerp((float3)dot(rainLight, float3(0.299, 0.587, 0.114)), rainLight, 0.35);
-		colour += rainLight * shroud * ((rainFx.z * 0.09 + rainFx.w * 0.30) * fog * edge);
+		// each ring is lit like a small wave: its side towards the sun a little lighter, the other a little darker
+		const float2 sunSide = normalize(g_wSun.xy + float2(1e-3, 2e-3));
+		const float ringShade = -dot(rainFx.xy, sunSide);
+		colour += rainLight * shroud * ((rainFx.z * 0.22 + ringShade * 0.55 + rainFx.w * 0.45) * fog * edge);
 	}
 
 	// The sun's glint on the ripples.

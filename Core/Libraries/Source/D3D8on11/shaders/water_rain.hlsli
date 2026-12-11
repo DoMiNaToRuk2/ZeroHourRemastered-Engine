@@ -30,7 +30,7 @@
 #define WATER_RAIN_CENTRE_MIN 0.35	// the hit lies in the middle 30% of its cell ...
 #define WATER_RAIN_CENTRE_SPAN 0.30
 #define WATER_RAIN_RADIUS 0.30	// ... and the ring ends 0.30 cells from it: always inside the cell (0.35 - 0.30 > 0)
-#define WATER_RAIN_WIDTH 0.07	// the ring's width (cells)
+#define WATER_RAIN_WIDTH 0.075	// the ring's width (cells)
 #define WATER_RAIN_SLOPE 0.30	// the ring's steepest slope when it is new
 #define WATER_RAIN_SPLASH_LIFE 0.16	// the splash dot shows for this first part of the drop's life
 
@@ -47,7 +47,7 @@ float WaterRainEnvelope(float life)
 {
 	const float a = saturate(life / 0.08);
 	const float b = 1.0 - saturate(life);
-	return a * b * b;
+	return a * b * sqrt(b);	// lingers a little longer than a square fall-off, still 0 at the end
 }
 
 /// The share of a layer's cells that get a drop each period at a rain strength of 0..1 (0 = none).
@@ -88,10 +88,14 @@ float4 WaterRainLayer(float2 p, float t, float cell, float period, float density
 	const float b2 = 0.5 * exp(-x2 * x2);
 	// far away, where a ring is thinner than about a pixel, it fades out (no shimmer)
 	const float fade = saturate((WATER_RAIN_WIDTH * cell / max(footprint, 1e-4) - 0.45) * 1.25);
-	const float amp = env * fade;
+	// the last trace of a ring is taken to exactly 0 over the outer 6% of the cell: no seam between cells
+	const float edgeX = 0.5 - abs(f.x - 0.5);
+	const float edgeY = 0.5 - abs(f.y - 0.5);
+	const float window = saturate((edgeX < edgeY ? edgeX : edgeY) / 0.06);
+	const float amp = env * fade * window;
 	const float m = -2.0 * (x1 * b1 + x2 * b2) * WATER_RAIN_SLOPE * amp;	// the bump's slope along the radius
-	// the splash dot: bright for the first moments at the hit, about a seventh of the ring's reach wide
-	const float sd = d / (0.14 * WATER_RAIN_RADIUS);
+	// the splash dot: bright for the first moments at the hit, about a fifth of the ring's reach wide
+	const float sd = d / (0.20 * WATER_RAIN_RADIUS);
 	const float splash = exp(-sd * sd) * saturate(1.0 - life / WATER_RAIN_SPLASH_LIFE) * saturate(life / 0.02) * fade;
 	return float4(dv.x * inv * m, dv.y * inv * m, (b1 + b2) * amp, splash);
 }
@@ -106,9 +110,9 @@ float4 WaterRain(float2 p, float t, float strength, float footprint)
 	// layer 0: straight; layer 1: turned 37 degrees; layer 2: turned -61 degrees (cos, sin)
 	const float2 p1 = float2(0.7986 * p.x + 0.6018 * p.y + 3.1, -0.6018 * p.x + 0.7986 * p.y + 1.7);
 	const float2 p2 = float2(0.4848 * p.x - 0.8746 * p.y - 2.3, 0.8746 * p.x + 0.4848 * p.y + 4.9);
-	const float4 a = WaterRainLayer(p, t, 6.0, 0.90, density, 1.0, footprint);
-	const float4 b = WaterRainLayer(p1, t, 8.5, 1.25, density, 2.0, footprint);
-	const float4 c = WaterRainLayer(p2, t, 12.0, 1.70, density, 3.0, footprint);
+	const float4 a = WaterRainLayer(p, t, 7.0, 0.95, density, 1.0, footprint);
+	const float4 b = WaterRainLayer(p1, t, 10.0, 1.30, density, 2.0, footprint);
+	const float4 c = WaterRainLayer(p2, t, 14.0, 1.75, density, 3.0, footprint);
 	// the slopes back into world axes (the turns' transposes)
 	return float4(a.x + 0.7986 * b.x - 0.6018 * b.y + 0.4848 * c.x + 0.8746 * c.y,
 		a.y + 0.6018 * b.x + 0.7986 * b.y - 0.8746 * c.x + 0.4848 * c.y,
