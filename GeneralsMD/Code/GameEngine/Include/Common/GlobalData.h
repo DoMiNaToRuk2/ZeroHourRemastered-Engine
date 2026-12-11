@@ -861,6 +861,8 @@ public:
 	Int m_remasterWaterWakes;	///< Options.ini RemasterWaterWakes = Off (default, also when missing) / On: foam wakes, bow spray, splashes and rings on water (W3DRemasterWakes, drawing only, never read by logic)
 	AsciiString m_remasterWaterWakesSwitch;	///< -remasterWaterWakes <on|off>: overrides RemasterWaterWakes
 	Int m_remasterWaterRainRipples;	///< Options.ini RemasterWaterRainRipples = Off (default, also when missing) / On: rain rings, splash dots and a rougher surface on the new water while RemasterRain rains on the map (water.hlsl, drawing only, never read by logic)
+	Int m_remasterWaterCaustics;	///< Options.ini RemasterWaterCaustics = Off (default, also when missing) / On: flickering sunlight patterns on the bed of shallow water (the new water's shader, drawing only, never read by logic)
+	AsciiString m_remasterWaterCausticsSwitch;	///< -remasterWaterCaustics <on|off>: overrides RemasterWaterCaustics
 	AsciiString m_remasterWaterRainRipplesSwitch;	///< -remasterWaterRainRipples <on|off>: overrides RemasterWaterRainRipples
 	Int m_remasterWaterRefraction;	///< Options.ini RemasterWaterRefraction = Off (default, also when missing) / On: the bed and things under the water wobble with the waves (the new water's shader, drawing only, never read by logic)
 	AsciiString m_remasterWaterRefractionSwitch;	///< -remasterWaterRefraction <on|off>: overrides RemasterWaterRefraction

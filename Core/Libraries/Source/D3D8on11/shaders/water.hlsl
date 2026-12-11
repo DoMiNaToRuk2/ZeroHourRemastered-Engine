@@ -33,6 +33,7 @@
 
 #include "legacy.hlsl"
 #include "water_rain.hlsli"	// RemasterWaterRainRipples: rain rings and splash dots
+#include "water_caustics.hlsli"	// RemasterWaterCaustics: the sun's light patterns on the bed of shallow water
 
 cbuffer WaterConstants : register(b8)
 {
@@ -46,7 +47,7 @@ cbuffer WaterConstants : register(b8)
 	float4 g_wSunColor;	// rgb: the sun's colour, w: reflection strength
 	float4 g_wAmbient;	// rgb: the ambient colour, w: clarity
 	float4 g_wParams;	// x: waves, y: time (seconds), z: feather layers (combined classic opacity), w: the foam band's depth (world units, 0 = none)
-	uint4 g_wMode;	// x: classic blend (0 alpha, 1 destination alpha, 2 additive, 3 destination alpha additive), y: parts, z: kind, w: screen reflection steps (0 = sky only)
+	uint4 g_wMode;	// x: classic blend (0 alpha, 1 destination alpha, 2 additive, 3 destination alpha additive), y: parts (low bits; the top 8 bits: RemasterWaterCaustics' strength in 1/255, 0 = none: nothing changes), z: kind, w: screen reflection steps (0 = sky only)
 	float4 g_wShade;	// the classic shade the vertex colours were made from (rivers: before the shroud), 0..1
 	row_major float4x4 g_wLight;	// chunk 3: world -> F5's light clip (valid when g_wShadow.x > 0)
 	float4 g_wShadow;	// x: 1 if the shadow map is bound, y: bias towards the sun (world units), z: 1 / map size, w: chunk 3d: the map's TransparentWaterDepth (at least 2; always set)
@@ -631,6 +632,33 @@ float4 WaterPixel(PSInput input, const uint kind)
 		colour = lerp(bed, deepFogged, opacity);
 	if ((parts & WPART_SPARKLES) != 0u)
 		colour += sparkle * shroud * 0.5 * fog * max(max(opacity.r, opacity.g), opacity.b);
+
+	// RemasterWaterCaustics: the sun's flickering light patterns on the terrain under shallow water (water_caustics.hlsli).
+	// Light on the bed's own picture (a dark or shrouded bed gets none), in the sun's colour, scaled by the sun's
+	// brightness and height and by the game's strength (night, rain and snow dim it), gone in the sun's shadow, at the
+	// waterline and in deep water. The strength is 0 with the switch off: nothing below runs and the picture is unchanged.
+	const float caustic = (float)(g_wMode.y >> 24) * (1.0 / 255.0);
+	if (caustic > 0.0 && !object)
+	{
+		const float sunGive = WaterCausticSun(g_wSunColor.r, g_wSunColor.g, g_wSunColor.b, g_wSun.z, g_wSun.w);
+		const float amount = caustic * sunGive * lit * WaterCausticDepthFade(h, WaterCausticFadeDepth(g_wShadow.w));
+		if (amount > 0.0)
+		{
+			// where the sunbeam that lands on this bed point entered the water (towards the sun, further with depth), bent a
+			// little by the ripples above it
+			const float2 beam = bedW.xy + g_wSun.xy * (h / max(g_wSun.z, 0.35)) + calmSlope * (1.5 * h);
+			const float4 cp = WaterCaustics(beam, g_wParams.y, footprint);
+			const float sunPeak = max(max(g_wSunColor.r, g_wSunColor.g), max(g_wSunColor.b, 1e-3));
+			const float3 tint = lerp(float3(1.0, 1.0, 1.0), g_wSunColor.rgb / sunPeak, 0.45);
+			// brighter on the lines, a touch darker between them; seen through the water a little better than the bed itself
+			// (the light also glows in the water above the bed), never more than half of full white
+			const float3 through = additive ? float3(1.0, 1.0, 1.0) : sqrt(saturate(1.0 - opacity));
+			// (the bed's own colour, a third of it greyed: sunlight on yellow sand should not turn the water yellow)
+			const float3 ground = lerp(bed, (float3)dot(bed, float3(0.299, 0.587, 0.114)), 0.35);
+			const float3 light = ground * (tint * cp.rgb * 1.5 - cp.w * 0.8) * (amount * fog);
+			colour += clamp(light * through, -0.08, 0.35);
+		}
+	}
 
 	// Reflection of the sky (the map's own light colours), by the Fresnel term.
 	const float3 I = normalize(surfaceW - camera);

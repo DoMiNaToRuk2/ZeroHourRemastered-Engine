@@ -1370,6 +1370,17 @@ Int OptionPreferences::getRemasterWaterWakes()
 // 0 Hour Remastered (water): RemasterWaterRainRipples = Off (default, also when missing) / On (1 / Yes also accepted): on maps
 // where RemasterRain makes it rain, the new water shows small spreading rings, tiny splash dots and a slightly rougher,
 // less mirror-like surface. Drawing only (the water's pixel shader).
+Int OptionPreferences::getRemasterWaterCaustics()
+{
+	OptionPreferences::const_iterator it = find("RemasterWaterCaustics");
+	if (it == end())
+		return 0;
+	AsciiString value = it->second;
+	value.trim();
+	return (value.compare("1") == 0 || value.compareNoCase("on") == 0 || value.compareNoCase("yes") == 0) ? 1 : 0;
+}
+
+// 0 Hour Remastered (water): RemasterWaterRainRipples (see the header). Drawing only.
 Int OptionPreferences::getRemasterWaterRainRipples()
 {
 	OptionPreferences::const_iterator it = find("RemasterWaterRainRipples");

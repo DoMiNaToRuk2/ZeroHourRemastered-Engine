@@ -2094,6 +2094,16 @@ Int parseRemasterWaterWakes(char *args[], int num)
 	return 2;
 }
 
+// 0 Hour Remastered (water): -remasterWaterCaustics <on|off> overrides RemasterWaterCaustics. Drawing only.
+Int parseRemasterWaterCaustics(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterWaterCausticsSwitch = args[1];
+	}
+	return 2;
+}
+
 // 0 Hour Remastered (water): -remasterWaterRainRipples <on|off> overrides RemasterWaterRainRipples. Drawing only.
 Int parseRemasterWaterRainRipples(char *args[], int num)
 {
@@ -3024,6 +3034,7 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterWaterWakes", parseRemasterWaterWakes },
 	{ "-remasterWaterWakesDemo", parseRemasterWaterWakesDemo },
 	{ "-remasterWaterRainRipples", parseRemasterWaterRainRipples },
+	{ "-remasterWaterCaustics", parseRemasterWaterCaustics },
 	{ "-remasterShoreWaves", parseRemasterShoreWaves },
 	{ "-remasterWaterRefraction", parseRemasterWaterRefraction },
 	{ "-remasterBuildingDebris", parseRemasterBuildingDebris },
