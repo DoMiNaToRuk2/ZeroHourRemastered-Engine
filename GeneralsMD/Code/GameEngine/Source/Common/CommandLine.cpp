@@ -2657,6 +2657,26 @@ Int parseRemasterParticleFireLight(char *args[], int num)
 	return 2;
 }
 
+// 0 Hour Remastered (heat haze): -remasterHeatHaze <on|off> overrides RemasterHeatHaze. Drawing only.
+Int parseRemasterHeatHaze(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterHeatHazeSwitch = args[1];
+	}
+	return 2;
+}
+
+// 0 Hour Remastered (heat haze): -remasterHeatHazeStrength <0..4>, a testing aid (1 = the designed look). Drawing only.
+Int parseRemasterHeatHazeStrength(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterHeatHazeStrength = args[1];
+	}
+	return 2;
+}
+
 // fog track: -remasterFog <0..1> overrides RemasterFog (0 = off)
 Int parseRemasterFog(char *args[], int num)
 {
@@ -3254,6 +3274,8 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterSceneLights", parseRemasterSceneLights },
 	{ "-remasterSceneLightsStrength", parseRemasterSceneLightsStrength },
 	{ "-remasterFog", parseRemasterFog },
+	{ "-remasterHeatHaze", parseRemasterHeatHaze },
+	{ "-remasterHeatHazeStrength", parseRemasterHeatHazeStrength },
 	{ "-remasterSceneLightsMax", parseRemasterSceneLightsMax },
 	{ "-remasterSceneLightsShadows", parseRemasterSceneLightsShadows },
 	{ "-remasterHDModels", parseRemasterHDModels },

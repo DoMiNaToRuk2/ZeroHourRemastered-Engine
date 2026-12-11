@@ -61,6 +61,8 @@ set(GAMEENGINEDEVICE_SRC
     Include/W3DDevice/GameClient/W3DRemasterBattleScars.h
     Include/W3DDevice/GameClient/W3DRemasterBattleScarsMath.h
     Include/W3DDevice/GameClient/W3DRemasterCaptureList.h
+    Include/W3DDevice/GameClient/W3DRemasterHeatHaze.h
+    Include/W3DDevice/GameClient/W3DRemasterHeatHazeMath.h
     Include/W3DDevice/GameClient/W3DRemasterDebris.h
     Include/W3DDevice/GameClient/W3DRemasterDebrisSim.h
     Include/W3DDevice/GameClient/W3DRemasterRain.h
@@ -192,6 +194,7 @@ set(GAMEENGINEDEVICE_SRC
     Source/W3DDevice/GameClient/W3DRemasterRenderTools.cpp
     Source/W3DDevice/GameClient/W3DRemasterSnow.cpp
     Source/W3DDevice/GameClient/W3DRemasterBattleScars.cpp
+    Source/W3DDevice/GameClient/W3DRemasterHeatHaze.cpp
     Source/W3DDevice/GameClient/W3DRemasterTankDeaths.cpp
     Source/W3DDevice/GameClient/W3DRemasterWrecks.cpp
     Source/W3DDevice/GameClient/W3DRemasterDisplayMode.cpp

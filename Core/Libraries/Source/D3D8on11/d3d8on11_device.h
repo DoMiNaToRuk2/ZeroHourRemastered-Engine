@@ -258,6 +258,8 @@ public:
 	BOOL STDMETHODCALLTYPE SetFxFrame(const RemasterFxFrame* frame) override;
 	// fog track: IRemasterD3D11Ext version 23, distance and low height haze (d3d8on11_fog.cpp)
 	BOOL STDMETHODCALLTYPE SetFogFrame(const RemasterFogFrame* frame) override;
+	// heat haze track: IRemasterD3D11Ext version 24 (d3d8on11_haze.cpp)
+	BOOL STDMETHODCALLTYPE SetHazeFrame(const RemasterHazeFrame* frame) override;
 	// SelfTestAccess (W2)
 	bool ReadSceneDepth(std::vector<float>& linear, UINT& width, UINT& height, std::string& error) override;
 	// SelfTestAccess (W3c, G53; d3d8on11_pixelhistory.cpp)
@@ -1299,6 +1301,36 @@ private:
 	void FogAtMarker(RemasterPass pass, BOOL begin);	///< MarkPass: WORLD's end disarms a haze that was not drawn
 	void ReleaseFog();	///< device objects (ReleaseSizeDependent)
 	void LogFogSummary();	///< device release
+
+	// heat haze track (shimmering air over heat sources, d3d8on11_haze.cpp). Nothing here runs unless SetHazeFrame armed a WORLD pass.
+	RemasterHazeFrame m_hazeFrame = {};	///< the armed WORLD pass's sources
+	bool m_hazeArmed = false;	///< SetHazeFrame accepted this WORLD pass (WorldSceneDone draws it)
+	bool m_hazeFailed = false;	///< an object could not be created (logged once); retried after the next Reset
+	ID3D11VertexShader* m_hazeMaskVS = nullptr;	///< shaders\haze.hlsl
+	ID3D11PixelShader* m_hazeMaskPS = nullptr;
+	ID3D11VertexShader* m_hazeFullVS = nullptr;
+	ID3D11PixelShader* m_hazeCompositePS = nullptr;
+	ID3D11Buffer* m_hazeConstants = nullptr;
+	ID3D11BlendState* m_hazeAddBlend = nullptr;	///< ONE / ONE (the mask)
+	ID3D11BlendState* m_hazeBlend = nullptr;	///< SRCALPHA / INVSRCALPHA, colour only (the composite)
+	ID3D11SamplerState* m_hazeSampler = nullptr;	///< linear, clamped
+	ID3D11RasterizerState* m_hazeRaster = nullptr;	///< no culling
+	ID3D11ShaderResourceView* m_hazeDepthSRV = nullptr;	///< the automatic depth buffer as R24_UNORM_X8_TYPELESS (size-dependent)
+	ID3D11Texture2D* m_hazeCopy = nullptr;	///< the world's picture, one sample (size-dependent)
+	ID3D11ShaderResourceView* m_hazeCopySRV = nullptr;
+	ID3D11Texture2D* m_hazeMask = nullptr;	///< half size, R16_FLOAT: the sources' summed strength
+	ID3D11RenderTargetView* m_hazeMaskRTV = nullptr;
+	ID3D11ShaderResourceView* m_hazeMaskSRV = nullptr;
+	UINT m_hazeWidth = 0, m_hazeHeight = 0;	///< the copy's size
+	DXGI_FORMAT m_hazeFormat = DXGI_FORMAT_UNKNOWN;	///< the copy's format
+	unsigned long long m_hazeFrames = 0, m_hazeRefused = 0, m_hazeApplies = 0, m_hazeEmpty = 0, m_hazeSkipped = 0;	///< summary line
+	unsigned long long m_hazeSourcesSeen = 0, m_hazeSourcesDrawn = 0, m_hazeArea = 0;	///< summary line
+	bool HazeEnsureObjects();	///< false (logged once) when an object cannot be created
+	bool HazeEnsureTargets(UINT width, UINT height, DXGI_FORMAT format);	///< the copy and the mask at the world's size
+	void HazeApply();	///< WorldSceneDone of an armed pass (the view's 3D scene complete)
+	void HazeAtMarker(RemasterPass pass, BOOL begin);	///< MarkPass: WORLD's end disarms a haze that was not drawn
+	void ReleaseHaze();	///< device objects (ReleaseSizeDependent)
+	void LogHazeSummary();	///< device release
 
 	// F4 chunk 2 (the F4 plan; after the last member above): screen-space ambient occlusion (d3d8on11_ao.cpp). Nothing here runs unless
 	// SetAoSettings turned it on and SetAoFrame armed a WORLD pass; with it off a marker and a draw do one more flag test each.
