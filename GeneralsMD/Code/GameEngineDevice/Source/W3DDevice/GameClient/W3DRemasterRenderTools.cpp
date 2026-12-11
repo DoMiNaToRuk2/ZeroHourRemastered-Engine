@@ -3350,9 +3350,10 @@ static void W3DRemaster_HazeSubmit()
 	if ((s_hazeFrames % 1800u == 0u || logNow) && s_hazeFramesWithSources > 0)
 	{
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterHeatHaze: %u drawn frames, %u with heat sources (mean %.1f, most %u); this frame %d sources "
-			"(fire %d, flame %d, exhaust %d, beam %d) from %d hot particles (%d not counted), strongest %.2f at %.0f,%.0f, logic frame %u",
+			"(fire %d, flame %d, exhaust %d, beam %d) from %d hot particles (%d not counted), strongest %.2f at %.0f,%.0f, most heat from '%s', logic frame %u",
 			s_hazeFrames, s_hazeFramesWithSources, (double)s_hazeSourceSum / (double)s_hazeFramesWithSources, s_hazeMostSources, n, stats.fire, stats.flame,
 			stats.exhaust, stats.beam, stats.particles, stats.dropped, (double)stats.strongest, (double)stats.strongestX, (double)stats.strongestY,
+			stats.topSystem != nullptr ? stats.topSystem : "",
 			TheGameLogic != nullptr ? (unsigned)TheGameLogic->getFrame() : 0u);
 	}
 }

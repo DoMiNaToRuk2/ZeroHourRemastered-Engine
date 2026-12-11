@@ -36,6 +36,7 @@ struct W3DRemasterHazeStats
 	int dropped;	///< particles the table had no room for
 	float strongest;	///< the strongest source's strength
 	float strongestX, strongestY;	///< and where it is
+	const char* topSystem;	///< the on-screen particle system that added the most heat ("" when none)
 };
 
 /// Turns the collecting on or off (off also empties it). scan: the testing aid that also notes hot systems off the screen.

@@ -65,6 +65,32 @@ struct ScanCell
 };
 ScanCell s_scan[kScanCells];
 int s_scanCount = 0;
+const char* s_scanTopName = "";	///< testing aid: the system (anywhere on the map) with the most heat this frame
+double s_scanTopWeight = 0.0;
+const char* s_topName = "";	///< testing aid: the on-screen system that added the most heat this frame
+double s_topWeight = 0.0;
+
+/// How much a particle glows, 0..1. A glowing (additive) picture is as bright as its colour: many fade to black with their
+/// opacity still 1, and some are drawn black on purpose, so the colour counts. A blended picture is as strong as its opacity.
+float hazeGlow(Particle* p, bool additive)
+{
+	float a = p->getAlpha();
+	if (!(a > 0.0f))
+		return 0.0f;
+	if (a > 1.0f)
+		a = 1.0f;
+	if (additive)
+	{
+		const RGBColor* c = p->getColor();
+		float m = c->red > c->green ? c->red : c->green;
+		if (c->blue > m)
+			m = c->blue;
+		if (!(m > 0.0f))
+			return 0.0f;
+		a *= m < 1.0f ? m : 1.0f;
+	}
+	return a;
+}
 
 int hazeClassOf(ParticleSystem* sys)
 {
@@ -104,6 +130,8 @@ void RemasterHeatHaze_NoteParticles(ParticleSystem* sys)
 	const int cls = hazeClassOf(sys);
 	if (cls == HAZE_NONE)
 		return;
+	const bool additive = sys->getShaderType() == ParticleSystemInfo::ADDITIVE;
+	double weight = 0.0;
 	// an exhaust only heats the air at the nozzle: its newest particles (each new particle's number is one higher)
 	UnsignedInt newest = 0;
 	if (cls == HAZE_EXHAUST)
@@ -122,7 +150,14 @@ void RemasterHeatHaze_NoteParticles(ParticleSystem* sys)
 		Real size = p->getSize();
 		if (cls == HAZE_EXHAUST && size < 2.0f)
 			size = 2.0f;	// streak trails are hair-thin; the hot air round them is not
-		s_grid.add(pos->x, pos->y, pos->z, size, p->getAlpha(), cls);
+		const float glow = hazeGlow(p, additive);
+		s_grid.add(pos->x, pos->y, pos->z, size, glow, cls);
+		weight += glow * (size < 60.0f ? size : 60.0f) * (size < 60.0f ? size : 60.0f);
+	}
+	if (weight > s_topWeight)
+	{
+		s_topWeight = weight;
+		s_topName = sys->getTemplate()->getName().str();	// the template outlives the frame
 	}
 }
 
@@ -133,13 +168,18 @@ void RemasterHeatHaze_ScanParticles(ParticleSystem* sys)
 	const int cls = hazeClassOf(sys);
 	if (cls != HAZE_FIRE && cls != HAZE_FLAME)
 		return;
+	const bool scanAdditive = sys->getShaderType() == ParticleSystemInfo::ADDITIVE;
+	double total = 0.0;
 	for (Particle* p = sys->getFirstParticle(); p; p = p->m_systemNext)
 	{
 		const Coord3D* pos = p->getPosition();
-		const Real a = p->getAlpha(), size = p->getSize();
+		const Real a = hazeGlow(p, scanAdditive);
+		Real size = p->getSize();
 		if (!(a > 0.0f) || !(size > 0.0f))
 			continue;
-		const double w = (a < 1.0f ? a : 1.0f) * size * size;
+		if (size > 60.0f)
+			size = 60.0f;
+		const double w = a * size * size;
 		const int ix = (int)floorf(pos->x / kScanCell), iy = (int)floorf(pos->y / kScanCell);
 		int k = 0;
 		while (k < s_scanCount && (s_scan[k].ix != ix || s_scan[k].iy != iy))
@@ -154,8 +194,14 @@ void RemasterHeatHaze_ScanParticles(ParticleSystem* sys)
 			++s_scanCount;
 		}
 		s_scan[k].w += w;
+		total += w;
 		s_scan[k].x += w * pos->x;
 		s_scan[k].y += w * pos->y;
+	}
+	if (total > s_scanTopWeight)
+	{
+		s_scanTopWeight = total;
+		s_scanTopName = sys->getTemplate()->getName().str();
 	}
 }
 
@@ -179,6 +225,8 @@ void W3DRemasterHeatHaze_ScanText(char* text, int size)
 		used += wrote;
 		s_scan[best].w = 0.0;
 	}
+	if (used > 0 && used < size - 2)
+		snprintf(text + used, (size_t)(size - used), " top %s", s_scanTopName);
 }
 
 void RemasterHeatHaze_NoteBeam(const Coord3D* start, const Coord3D* end, Real width)
@@ -272,10 +320,15 @@ int W3DRemasterHeatHaze_Take(W3DRemasterHazeSource* out, int max, bool paused, f
 			}
 		}
 	}
+	st.topSystem = s_topName;
 	if (stats)
 		*stats = st;
+	s_topName = "";
+	s_topWeight = 0.0;
 	s_grid.clear();
 	s_beamCount = 0;
 	s_scanCount = 0;	// (the test job's scan text, if wanted, was read before this call)
+	s_scanTopName = "";
+	s_scanTopWeight = 0.0;
 	return n;
 }
