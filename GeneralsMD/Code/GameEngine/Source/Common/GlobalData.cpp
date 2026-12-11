@@ -51,6 +51,7 @@
 #include "Common/INI.h"
 #include "Common/Registry.h"
 #include "Common/OptionPreferences.h"
+#include "Common/RemasterComfort.h"	// 0 Hour Remastered: skip intro, master volume
 #include "Common/version.h"
 
 #include "GameLogic/AI.h"
@@ -1323,6 +1324,10 @@ GlobalData::GlobalData()
 #else
 	m_playSizzle = TRUE;
 #endif
+	m_remasterSkipIntro = 0;	// comfort options: skip the start-up logos
+	m_remasterSkipIntroSwitch.clear();
+	m_remasterMasterVolume = 100;	// comfort options: master volume
+	m_remasterMasterVolumeSwitch.clear();
 	m_loadScreenRender = FALSE;
 
 	m_keyboardDefaultScrollFactor = m_keyboardScrollFactor = 0.5f;
@@ -1599,6 +1604,8 @@ void GlobalData::parseGameDataDefinition( INI* ini )
 	TheWritableGlobalData->m_remasterHDTextures = optionPref.getRemasterHDTextures();	// Phase 6
 	TheWritableGlobalData->m_remasterSoftParticlesFadeKey = optionPref.getRemasterSoftParticlesFade();
 	TheWritableGlobalData->m_remasterSoftParticlesStreaksKey = optionPref.getRemasterSoftParticlesStreaks();
+	TheWritableGlobalData->m_remasterSkipIntro = optionPref.getRemasterSkipIntro();	// comfort options
+	TheWritableGlobalData->m_remasterMasterVolume = optionPref.getRemasterMasterVolume();
 	TheWritableGlobalData->m_remasterSSAO = optionPref.getRemasterSSAO();	// F4 chunk 2
 	TheWritableGlobalData->m_remasterSSAOStrengthKey = optionPref.getRemasterSSAOStrength();
 	TheWritableGlobalData->m_remasterSSAORadiusKey = optionPref.getRemasterSSAORadius();
@@ -1829,6 +1836,41 @@ AsciiString GlobalData::BuildUserDataPathFromRegistry()
 	}
 
 	return myDocumentsDirectory;
+}
+
+// 0 Hour Remastered (comfort options): skip the start-up logos? Options.ini RemasterSkipIntro, overridden by
+// -remasterSkipIntro on|off. Asked once by the intro screen code (Intro); never by game logic.
+bool RemasterSkipIntro_On()
+{
+	if (TheGlobalData == nullptr)
+		return false;
+	const AsciiString& sw = TheGlobalData->m_remasterSkipIntroSwitch;
+	if (sw.isNotEmpty())
+	{
+		if (sw.compareNoCase("on") == 0 || sw.compareNoCase("1") == 0)
+			return true;
+		if (sw.compareNoCase("off") == 0 || sw.compareNoCase("0") == 0)
+			return false;
+	}
+	return TheGlobalData->m_remasterSkipIntro != 0;
+}
+
+// 0 Hour Remastered (comfort options): the master volume, 0..100. Options.ini RemasterMasterVolume, overridden by
+// -remasterMasterVolume <0..100>. Asked by the sound output code only (OpenAL listener, movie sound); never by game logic.
+int RemasterMasterVolume_Percent()
+{
+	if (TheGlobalData == nullptr)
+		return 100;
+	int percent = TheGlobalData->m_remasterMasterVolume;
+	const AsciiString& sw = TheGlobalData->m_remasterMasterVolumeSwitch;
+	if (sw.isNotEmpty())
+		RemasterMasterVolume_ParsePercent(sw.str(), percent);
+	return percent < 0 ? 0 : (percent > 100 ? 100 : percent);
+}
+
+float RemasterMasterVolume_Gain()
+{
+	return RemasterMasterVolume_GainFromPercent(RemasterMasterVolume_Percent());
 }
 
 // 0 Hour Remastered (smooth shroud): is the switch on? Options.ini RemasterSmoothShroud, overridden by -remasterSmoothShroud

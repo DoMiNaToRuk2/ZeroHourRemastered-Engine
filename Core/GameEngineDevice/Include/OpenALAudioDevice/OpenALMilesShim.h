@@ -229,6 +229,11 @@ U32 AIL_shim_callbacks_started();
 U32 AIL_shim_callbacks_finished();
 /// True inside an end callback whose handle the main thread has taken away meanwhile.
 bool AIL_shim_in_revoked_callback();
+/// 0 Hour Remastered (comfort options): the master volume as a gain 0..1 on the OpenAL listener (scales every
+/// source). May be called before or after the device is opened; 1 = unchanged.
+void AIL_shim_set_master_gain(F32 gain);
+/// The listener gain OpenAL reports right now, or -1 if the device is not running.
+F32 AIL_shim_master_gain();
 
 } // namespace OpenALAudio
 

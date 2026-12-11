@@ -62,6 +62,8 @@
 #include "Common/GlobalData.h"
 #include "Common/ScopedMutex.h"
 #include "Common/OptionPreferences.h"
+#include "Common/RemasterComfort.h"	// 0 Hour Remastered: RemasterMasterVolume
+#include "GameNetwork/GeneralsOnline/NGMP_include.h"	// NetworkLog (release log)
 
 #include "GameClient/DebugDisplay.h"
 #include "GameClient/Drawable.h"
@@ -1468,6 +1470,11 @@ void OpenALAudioManager::openDevice()
 	AIL_startup();
 	Int retval = 0;
 
+	// 0 Hour Remastered (comfort options): the master volume (Options.ini RemasterMasterVolume, default 100) is set
+	// on the OpenAL listener before the device opens. At 100 the gain is exactly 1, as it always was.
+	const int masterPercent = RemasterMasterVolume_Percent();
+	AIL_shim_set_master_gain(RemasterMasterVolume_GainFromPercent(masterPercent));
+
 	// AIL_quick_startup should be replaced later with a call to actually pick which device to use, etc
 	const AudioSettings *audioSettings = getAudioSettings();
 	m_selectedSpeakerType = TheAudio->translateSpeakerTypeToUnsignedInt(m_prefSpeaker);
@@ -1476,6 +1483,11 @@ void OpenALAudioManager::openDevice()
 
 	// Quick handles tells us where to store the various devices. For now, we're only interested in the digital handle.
 	AIL_quick_handles(&m_digitalHandle, nullptr, nullptr);
+
+	if (retval && masterPercent < 100) {
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterMasterVolume: %d (gain %.4f wanted, OpenAL listener gain %.4f)",
+			masterPercent, RemasterMasterVolume_GainFromPercent(masterPercent), AIL_shim_master_gain());
+	}
 
 	if (retval) {
 		buildProviderList();

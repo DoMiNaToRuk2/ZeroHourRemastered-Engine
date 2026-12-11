@@ -218,6 +218,7 @@ struct ALFunctions
 	LPALDISTANCEMODEL alDistanceModel;
 	LPALDOPPLERFACTOR alDopplerFactor;
 	LPALLISTENERF alListenerf;
+	LPALGETLISTENERF alGetListenerf; // 0 Hour Remastered: master volume read-back
 	LPALLISTENER3F alListener3f;
 	LPALLISTENERFV alListenerfv;
 	LPALGENSOURCES alGenSources;
@@ -293,6 +294,7 @@ static bool loadOpenAL()
 	LOAD_AL(alDistanceModel)
 	LOAD_AL(alDopplerFactor)
 	LOAD_AL(alListenerf)
+	LOAD_AL(alGetListenerf)
 	LOAD_AL(alListener3f)
 	LOAD_AL(alListenerfv)
 	LOAD_AL(alGenSources)
@@ -496,6 +498,10 @@ struct ShimState
 };
 
 static ShimState g;
+
+// 0 Hour Remastered (comfort options): the master volume as a plain gain on the OpenAL listener, so it scales
+// every source (sound effects, voices, music streams, ambient) on top of their own levels. 1 = unchanged.
+static F32 s_masterGain = 1.0f;
 
 static void initLocks()
 {
@@ -1145,6 +1151,30 @@ void AIL_mem_free_lock(void *ptr)
 	}
 }
 
+void AIL_shim_set_master_gain(F32 gain)
+{
+	if (!(gain >= 0.0f))
+		gain = 0.0f;
+	if (gain > 1.0f)
+		gain = 1.0f;
+	initLocks();
+	ShimLock lock;
+	s_masterGain = gain;
+	if (running())
+		al.alListenerf(AL_GAIN, gain);
+}
+
+F32 AIL_shim_master_gain()
+{
+	initLocks();
+	ShimLock lock;
+	if (!running())
+		return -1.0f;
+	ALfloat gain = -1.0f;
+	al.alGetListenerf(AL_GAIN, &gain);
+	return gain;
+}
+
 U32 AIL_shim_callbacks_started()
 {
 	return (U32)InterlockedCompareExchange(&g.cbStarted, 0, 0);
@@ -1730,7 +1760,7 @@ int AIL_quick_startup(int useDigital, int useMidi, U32 outputRate, int outputBit
 
 	al.alDistanceModel(AL_NONE);
 	al.alDopplerFactor(0.0f);
-	al.alListenerf(AL_GAIN, 1.0f);
+	al.alListenerf(AL_GAIN, s_masterGain); // 1 unless RemasterMasterVolume is below 100
 	al.alListener3f(AL_POSITION, 0.0f, 0.0f, 0.0f);
 	const ALfloat orientation[6] = { 0.0f, 0.0f, -1.0f, 0.0f, 1.0f, 0.0f };
 	al.alListenerfv(AL_ORIENTATION, orientation);

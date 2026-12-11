@@ -21,6 +21,8 @@
 
 #include "Common/FramePacer.h"
 #include "Common/GameLOD.h"
+#include "Common/RemasterComfort.h"	// 0 Hour Remastered: RemasterSkipIntro
+#include "GameNetwork/GeneralsOnline/NGMP_include.h"	// NetworkLog (release log)
 
 #include "GameClient/Display.h"
 #include "GameClient/DisplayStringManager.h"
@@ -41,6 +43,15 @@ Intro::Intro()
 	, m_waitUntilMs(0)
 	, m_fadeValue(0.0f)
 {
+	// 0 Hour Remastered (comfort options): with RemasterSkipIntro on (the player's own choice in the launcher; off by
+	// default, so the logos play as always) no logo stage is allowed and the first update goes straight to the menu,
+	// exactly as the game's own -nologo switch does.
+	if (RemasterSkipIntro_On())
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterSkipIntro: on (start-up logos skipped, straight to the main menu)");
+		return;
+	}
+
 	if (TheGlobalData->m_playIntro)
 	{
 		// Please be kind and do not remove the EA logo movie. This game was built by EA. It lasts just 3 seconds.

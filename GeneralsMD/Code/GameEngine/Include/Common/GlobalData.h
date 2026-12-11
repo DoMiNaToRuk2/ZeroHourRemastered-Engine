@@ -379,6 +379,10 @@ public:
 	Bool m_shellMapOn;								///< User can set the shell map not to load
 	Bool m_playIntro;									///< Flag to say if we're to play the intro or not
 	Bool m_playSizzle;								///< Flag to say whether we play the sizzle movie after the logo movie.
+	Int m_remasterSkipIntro;	///< Options.ini RemasterSkipIntro = Off (default, also when missing) / On: no start-up logo movie or logo screens (client only, never read by logic)
+	AsciiString m_remasterSkipIntroSwitch;	///< -remasterSkipIntro <on|off>: overrides RemasterSkipIntro
+	Int m_remasterMasterVolume;	///< Options.ini RemasterMasterVolume = 0..100 (default 100, also when missing): overall loudness on top of the music / sound / voice levels (sound output only, never read by logic)
+	AsciiString m_remasterMasterVolumeSwitch;	///< -remasterMasterVolume <0..100>: overrides RemasterMasterVolume
 
 	Bool m_loadScreenRender;						///< flag to disallow rendering of almost everything during a loadscreen
 

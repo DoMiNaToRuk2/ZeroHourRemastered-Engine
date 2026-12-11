@@ -972,6 +972,26 @@ Int parseNoLogo(char *args[], int)
 	return 1;
 }
 
+// 0 Hour Remastered (comfort options): -remasterSkipIntro <on|off> overrides RemasterSkipIntro. Client only.
+Int parseRemasterSkipIntro(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterSkipIntroSwitch = args[1];
+	}
+	return 2;
+}
+
+// 0 Hour Remastered (comfort options): -remasterMasterVolume <0..100> overrides RemasterMasterVolume. Sound output only.
+Int parseRemasterMasterVolume(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterMasterVolumeSwitch = args[1];
+	}
+	return 2;
+}
+
 Int parseShellMap(char *args[], int num)
 {
 	if (num > 1)
@@ -2988,6 +3008,8 @@ static CommandLineParam paramsForEngineInit[] =
 {
 	{ "-nologo", parseNoLogo }, // TheSuperHackers @tweak Is now available in Release builds.
 	{ "-noshellmap", parseNoShellMap },
+	{ "-remasterSkipIntro", parseRemasterSkipIntro },
+	{ "-remasterMasterVolume", parseRemasterMasterVolume },
 	{ "-noShellAnim", parseNoWindowAnimation }, // TheSuperHackers @tweak Is now available in Release builds.
 	{ "-xres", parseXRes },
 	{ "-yres", parseYRes },
