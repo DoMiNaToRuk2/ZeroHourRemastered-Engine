@@ -66,7 +66,7 @@ bool RemasterGlowTracers_On();	// GlobalData.cpp: Options.ini RemasterGlowTracer
 //-------------------------------------------------------------------------------------------------
 class W3DRemasterTracerGlow : public RenderObjClass
 {
-	W3DMPO_CODE(W3DRemasterTracerGlow)
+	// no W3DMPO_CODE here: that needs a pool entry in the game's memory table (MemoryInit.cpp); the plain operator new is fine
 
 public:
 
