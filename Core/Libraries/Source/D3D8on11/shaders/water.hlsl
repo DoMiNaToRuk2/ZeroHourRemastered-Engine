@@ -32,6 +32,7 @@
 // water's opacity over it never exceeds the classic opacity (fairness: nothing is harder to see than in classic).
 
 #include "legacy.hlsl"
+#include "water_rain.hlsli"	// RemasterWaterRainRipples: rain rings and splash dots
 
 cbuffer WaterConstants : register(b8)
 {
@@ -49,7 +50,7 @@ cbuffer WaterConstants : register(b8)
 	float4 g_wShade;	// the classic shade the vertex colours were made from (rivers: before the shroud), 0..1
 	row_major float4x4 g_wLight;	// chunk 3: world -> F5's light clip (valid when g_wShadow.x > 0)
 	float4 g_wShadow;	// x: 1 if the shadow map is bound, y: bias towards the sun (world units), z: 1 / map size, w: chunk 3d: the map's TransparentWaterDepth (at least 2; always set)
-	float4 g_wShadowShade;	// rgb: F5's darkness x (1 - the shadow colour)
+	float4 g_wShadowShade;	// rgb: F5's darkness x (1 - the shadow colour), w: RemasterWaterRainRipples: the rain's strength on the water (0 = none: nothing changes)
 	float4 g_wSpare;	// x: chunk 3b's debug view (0 the picture, 1 depth, 2 reflection, 3 foam), yzw: the sky plane's tint
 	float4 g_wSky;	// chunk 3b: the sky plane: x texture coordinates per world unit (0 = none: the gradient), yz the scroll offset (0..1, wrapped on the CPU), w height
 };
@@ -360,9 +361,24 @@ float4 WaterPixel(PSInput input, const uint kind)
 	// Ripples: world xy for standing water; for rivers the same, so the banks and the standing water match (the river's own
 	// texture still flows with its coordinates).
 	const float waves = g_wParams.x;
-	const float2 slope = WaterSlope(surfaceW.xy, g_wParams.y) * waves;
+	const float2 calmSlope = WaterSlope(surfaceW.xy, g_wParams.y) * waves;
 	const float2 fwp = fwidth(surfaceW.xy);	// outside any branch (the foam's distance fade)
 	const float footprint = max(fwp.x, fwp.y);
+	// RemasterWaterRainRipples: on a rainy map every drop makes a small ring and a splash dot (water_rain.hlsli), and a fine
+	// restless chop roughens the whole surface (near the camera; far away it averages out and only the mirror gets duller).
+	// g_wShadowShade.w is 0 without rain: rainFx stays 0 and every line below gives the picture it gave before.
+	const float rain = g_wShadowShade.w;
+	float4 rainFx = float4(0.0, 0.0, 0.0, 0.0);	// xy: slope, z: ring crests, w: splash dots
+	float2 chop = float2(0.0, 0.0);
+	if (rain > 0.0)
+	{
+		rainFx = WaterRain(surfaceW.xy, g_wParams.y, rain, footprint);
+		const float chopFade = saturate(0.55 / max(footprint, 1e-4) - 1.0);	// 1 near, 0 where a chop cell (0.55 units) is a pixel
+		const float2 cp = surfaceW.xy * 1.8;
+		chop = float2(WaterNoise(cp + float2(1.3, -0.9) * g_wParams.y) - 0.5, WaterNoise(cp.yx + 17.0 - float2(0.8, 1.1) * g_wParams.y) - 0.5)
+			* (0.14 * rain * chopFade);
+	}
+	const float2 slope = calmSlope + rainFx.xy + chop;
 	const float3 n = normalize(float3(-slope, 1.0));
 
 	// Refraction: the bed seen through the ripples, never an object in front of the water.
@@ -370,7 +386,7 @@ float4 WaterPixel(PSInput input, const uint kind)
 	if ((parts & WPART_REFRACTION) != 0u && waves > 0.0)
 	{
 		const float pxPerUnit = g_wPixels.x / max(zSurface, 1.0);
-		float2 offset = slope * (6.0 * saturate(h / 6.0)) * pxPerUnit;
+		float2 offset = (calmSlope + 0.5 * rainFx.xy) * (6.0 * saturate(h / 6.0)) * pxPerUnit;	// the rings bend the bed's picture a little
 		const float len = length(offset);
 		if (len > 24.0)
 			offset *= 24.0 / len;
@@ -434,11 +450,12 @@ float4 WaterPixel(PSInput input, const uint kind)
 		// A calmer normal than the glint's keeps the reflected picture from breaking up.
 		if (g_wMode.w > 0u)
 		{
-			const float3 Rs = reflect(I, normalize(float3(-slope * 0.35, 1.0)));
+			const float3 Rs = reflect(I, normalize(float3(-(calmSlope * 0.35 + rainFx.xy * 0.5 + chop), 1.0)));
 			// world -> forward view space (the transpose of the inverse view's rotation, z column already signed)
 			const float3 Rv = Rs.x * g_wInvView0.xyz + Rs.y * g_wInvView1.xyz + Rs.z * g_wInvView2.xyz;
 			const float4 ssr = WaterScreenReflect(surfaceV, Rv, surfaceW.z, g_wMode.w);
-			reflected = lerp(reflected, ssr.rgb, ssr.a);	// the copy is already fogged and shrouded
+			// rain: a rough surface mirrors less sharply: the reflected picture gives way to the plain sky by up to 30%
+			reflected = lerp(reflected, ssr.rgb, ssr.a * (1.0 - 0.3 * rain));	// the copy is already fogged and shrouded
 			ssrSeen = ssr;
 		}
 		colour = lerp(colour, reflected, saturate(f) * edge);
@@ -462,13 +479,23 @@ float4 WaterPixel(PSInput input, const uint kind)
 		}
 	}
 
+	// RemasterWaterRainRipples: the rings' crests catch a little of the sky's light and each new drop shows as a tiny pale
+	// splash; white-ish like the foam (a third of the light's tint), shrouded, fogged and gone where the water is 0 deep.
+	if (rain > 0.0)
+	{
+		float3 rainLight = saturate(g_wAmbient.rgb + 0.5 * g_wSunColor.rgb) * 0.85;
+		rainLight = lerp((float3)dot(rainLight, float3(0.299, 0.587, 0.114)), rainLight, 0.35);
+		colour += rainLight * shroud * ((rainFx.z * 0.09 + rainFx.w * 0.30) * fog * edge);
+	}
+
 	// The sun's glint on the ripples.
 	if ((parts & WPART_SPECULAR) != 0u && g_wSun.w > 0.0)
 	{
 		const float3 H = normalize(g_wSun.xyz - I);
 		const float nh = saturate(dot(n, H));
 		const float sunUp = saturate(g_wSun.z * 4.0);
-		const float3 glint = g_wSunColor.rgb * (pow(nh, 600.0) * 5.0 + pow(nh, 60.0) * 0.12) * sunUp;
+		// rain: the sharp mirror-like spark mostly goes, the broad sheen stays (a rougher surface)
+		const float3 glint = g_wSunColor.rgb * (pow(nh, 600.0) * 5.0 * (1.0 - 0.7 * rain) + pow(nh, 60.0) * 0.12) * sunUp;
 		colour += min(glint, g_wPixels.www) * shroud * fog * edge * lit;
 	}
 

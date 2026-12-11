@@ -165,7 +165,8 @@ BOOL NativeDevice8::SetWaterFrame(const RemasterWaterFrame* frame)
 		return FALSE;
 	}
 	const RemasterWaterFrame& f = *frame;
-	bool ok = InRange(f.shoreDepth, 0.0f, 1000.0f) && InRange(f.minOpacity, 0.0f, 1.0f) && f.additive <= 1u && f.featherLayers <= 5u;
+	bool ok = InRange(f.shoreDepth, 0.0f, 1000.0f) && InRange(f.minOpacity, 0.0f, 1.0f) && f.additive <= 1u && f.featherLayers <= 5u
+		&& InRange(f.rain, 0.0f, 1.0f);	// RemasterWaterRainRipples (NaN refused)
 	float sunLength = 0.0f;
 	for (int i = 0; i < 3; ++i)
 	{
@@ -738,6 +739,7 @@ void NativeDevice8::WaterBind(UINT kind)
 		c[70] = m_shadowShade[2];
 	}
 	c[67] = shoreRef;	// chunk 3d: g_wShadow.w
+	c[71] = m_waterFrame.rain;	// RemasterWaterRainRipples: g_wShadowShade.w (0 = no rain: the shader's rain lines add nothing)
 	// chunk 3b: g_wSpare.x, the water debug view (1 depth, 2 reflection, 3 foam; 0 = the picture)
 	c[72] = m_debugView >= REMASTER_DEBUG_VIEW_WATER_DEPTH && m_debugView <= REMASTER_DEBUG_VIEW_WATER_FOAM
 		? (float)(m_debugView - REMASTER_DEBUG_VIEW_WATER_DEPTH + 1) : 0.0f;

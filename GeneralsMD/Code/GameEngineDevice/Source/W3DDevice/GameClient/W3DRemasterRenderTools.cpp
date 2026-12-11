@@ -50,6 +50,7 @@
 #include "D3D8on11Ext.h"
 #endif
 #include "GameNetwork/GeneralsOnline/NGMP_include.h"	// NetworkLog, the release log (W1's "Renderer features:" line)
+#include "W3DDevice/GameClient/W3DRemasterRain.h"	// RemasterWaterRainRipples: is it raining on this map (drawing only)
 
 #include <stdio.h>
 #include <math.h>
@@ -2936,6 +2937,39 @@ static bool W3DRemaster_WaterInView(const CameraClass& camera)
 	return false;
 }
 
+/// RemasterWaterRainRipples: the rain's strength on the water for this frame: 0 unless the switch is on AND RemasterRain is
+/// raining on this map (W3DRemasterRain_Active: a pure function of the map's name and the rain option). The rain has one
+/// strength today, so 1 while it rains. Drawing only: read from options, never from or by the game logic.
+static float W3DRemaster_WaterRainStrength()
+{
+	static int s_mode = -1;	// the resolved switch (-1 = not read yet)
+	static int s_logged = -1;	// the last state logged (0 dry, 1 rain)
+	if (s_mode < 0)
+	{
+		s_mode = TheGlobalData->m_remasterWaterRainRipples ? 1 : 0;
+		const AsciiString& sw = TheGlobalData->m_remasterWaterRainRipplesSwitch;
+		if (!sw.isEmpty())
+		{
+			if (sw.compareNoCase("off") == 0 || sw.compareNoCase("0") == 0 || sw.compareNoCase("no") == 0)
+				s_mode = 0;
+			else if (sw.compareNoCase("on") == 0 || sw.compareNoCase("1") == 0 || sw.compareNoCase("yes") == 0)
+				s_mode = 1;
+			else
+				NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterWaterRainRipples: unknown -remasterWaterRainRipples '%s' (known: on, off); the Options.ini value is used", sw.str());
+		}
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterWaterRainRipples: %s", s_mode ? "on" : "off");
+	}
+	if (s_mode == 0)
+		return 0.0f;
+	const int raining = W3DRemasterRain_Active() ? 1 : 0;
+	if (raining != s_logged)
+	{
+		s_logged = raining;
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterWaterRainRipples: %s", raining ? "it rains on this map: rings and splashes on the water" : "no rain on this map: the water is unchanged");
+	}
+	return raining ? 1.0f : 0.0f;
+}
+
 static float W3DRemaster_Clamp(float v, float lo, float hi)
 {
 	return v >= lo ? (v <= hi ? v : hi) : lo;	// NaN: lo
@@ -2973,6 +3007,7 @@ static void W3DRemaster_ArmWater(const CameraClass& camera, bool sceneAllows)
 	frame.additive = TheWaterTransparency->m_additiveBlend ? 1u : 0u;
 	const Int feather = TheGlobalData->m_featherWater;
 	frame.featherLayers = feather > 0 ? (UINT)(feather < 5 ? feather : 5) : 0u;
+	frame.rain = W3DRemaster_WaterRainStrength();	// RemasterWaterRainRipples (0 = none)
 	DX8Wrapper_WaterArmed = s_rendererExt->SetWaterFrame(&frame) != FALSE;
 	// chunk 3b: the time of day's sky plane (the classic reflected cloud layer) for the reflection where nothing is found on screen
 	TextureClass* skyTexture = nullptr;

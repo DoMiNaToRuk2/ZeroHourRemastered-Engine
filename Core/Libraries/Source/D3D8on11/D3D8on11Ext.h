@@ -633,7 +633,8 @@ struct RemasterWaterFrame
 	float minOpacity;	///< the map's MinWaterOpacity (0..1)
 	UINT additive;	///< the map uses additive water (AdditiveBlending)
 	UINT featherLayers;	///< TheGlobalData->m_featherWater (0..5): only the first layer is drawn while armed; its alpha is that layer's
-	UINT reserved[3];	///< zero
+	float rain;	///< RemasterWaterRainRipples: the rain's strength on the water, 0..1 (0 = none: the picture is unchanged). Was reserved[0] (zero), so the size and older callers are unchanged
+	UINT reserved[2];	///< zero
 };
 
 /// F8 chunk 3b (version 19): the map's sky plane for the reflection (SetWaterSky): the classic reflected cloud layer of the time
