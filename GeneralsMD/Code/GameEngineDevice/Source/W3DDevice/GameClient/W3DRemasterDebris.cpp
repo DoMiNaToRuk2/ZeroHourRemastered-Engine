@@ -13,6 +13,7 @@
 
 #include "W3DDevice/GameClient/W3DRemasterDebris.h"
 #include "W3DDevice/GameClient/W3DRemasterDebrisSim.h"
+#include "W3DDevice/GameClient/W3DRemasterWakes.h"	// rings and white water at a piece's splash (RemasterWaterWakes)
 
 #include <map>
 #include <string>
@@ -1454,6 +1455,7 @@ void W3DRemasterDebrisManager::splash(const DebrisSlot& s, float waterZ)
 	Coord3D pos;
 	pos.set(s.c.pos[0], s.c.pos[1], waterZ);
 	sys->setPosition(&pos);
+	W3DRemasterWakes_Splash(s.c.pos[0], s.c.pos[1], waterZ, 0.15f + 0.8f * k);	// RemasterWaterWakes: the same rings / white water as other splashes
 }
 
 void W3DRemasterDebrisManager::demo()
