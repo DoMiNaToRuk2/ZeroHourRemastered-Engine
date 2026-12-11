@@ -860,6 +860,8 @@ public:
 	AsciiString m_remasterSnowFXSwitch;	///< -remasterSnowFX <on|off|1|0>: overrides RemasterSnowFX
 	Int m_remasterWaterWakes;	///< Options.ini RemasterWaterWakes = Off (default, also when missing) / On: foam wakes, bow spray, splashes and rings on water (W3DRemasterWakes, drawing only, never read by logic)
 	AsciiString m_remasterWaterWakesSwitch;	///< -remasterWaterWakes <on|off>: overrides RemasterWaterWakes
+	Int m_remasterWaterRainRipples;	///< Options.ini RemasterWaterRainRipples = Off (default, also when missing) / On: rain rings, splash dots and a rougher surface on the new water while RemasterRain rains on the map (water.hlsl, drawing only, never read by logic)
+	AsciiString m_remasterWaterRainRipplesSwitch;	///< -remasterWaterRainRipples <on|off>: overrides RemasterWaterRainRipples
 	AsciiString m_remasterWaterWakesDemo;	///< testing aid -remasterWaterWakesDemo <frame>[,<start>]: from that logic frame a client-only virtual boat circles on the water nearest the camera (effects only, no object)
 	Bool m_remasterUpgradePartsForce;	///< -remasterUpgradePartsForce: testing aid, every unit in the add-on table shows its parts whether or not it has the upgrade (picture boards; client only)
 	Int m_remasterModelsFiles;	///< set by ArchiveFileSystem::loadMods: how many add-on models (art\w3d\zhr_*.w3d) were mounted from GameData\RemasterModels

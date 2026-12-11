@@ -2094,6 +2094,16 @@ Int parseRemasterWaterWakes(char *args[], int num)
 	return 2;
 }
 
+// 0 Hour Remastered (water): -remasterWaterRainRipples <on|off> overrides RemasterWaterRainRipples. Drawing only.
+Int parseRemasterWaterRainRipples(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterWaterRainRipplesSwitch = args[1];
+	}
+	return 2;
+}
+
 // 0 Hour Remastered testing aid (water): -remasterWaterWakesDemo <frame>[,<start>]: a client-only virtual boat (effects only).
 Int parseRemasterWaterWakesDemo(char *args[], int num)
 {
@@ -2993,6 +3003,7 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterSnowFX", parseRemasterSnowFX },
 	{ "-remasterWaterWakes", parseRemasterWaterWakes },
 	{ "-remasterWaterWakesDemo", parseRemasterWaterWakesDemo },
+	{ "-remasterWaterRainRipples", parseRemasterWaterRainRipples },
 	{ "-remasterBuildingDebris", parseRemasterBuildingDebris },
 	{ "-remasterBuildingDebrisDemo", parseRemasterBuildingDebrisDemo },
 	{ "-remasterRagdolls", parseRemasterRagdolls },

@@ -6261,6 +6261,48 @@ void SelfTest::TestWaterDraws(IRemasterD3D11Ext* ext, const RemasterWaterSetting
 		else
 			m_report.Fail("ext.water.shroud", buf);
 	}
+	// ext.water.rain (RemasterWaterRainRipples): a frame with rain 1 is armed and, over a black (shrouded) ground with the shroud
+	// texture black, the water stays black (rings, splash dots and the rougher mirror are all shrouded); a rain value outside
+	// 0..1 (1.5, NaN) is refused (classic water); rain 0 gives exactly the picture without the field. The count of pixels the
+	// rain changes in the open scene is reported only (this scene is 2.5 world units a pixel: the rings are faded out there).
+	if (ok)
+	{
+		std::vector<DWORD> shrouded, open, dry, refusedImg;
+		WaterSceneOptions o1, o2, o3, o4, o5;
+		o1.ground = 0xFF000000;
+		o1.shroud = 0xFF000000;
+		o1.sparkles = o2.sparkles = o3.sparkles = 0xFFFFFFFF;
+		RemasterWaterFrame wet = frame, tooWet = frame, nanWet = frame, dryFrame = frame;
+		wet.rain = 1.0f;
+		tooWet.rain = 1.5f;
+		nanWet.rain = std::numeric_limits<float>::quiet_NaN();
+		dryFrame.rain = 0.0f;
+		ok = DrawWaterScene(m_dev, ext, ps, wet, o1, shrouded, w, h, error) && DrawWaterScene(m_dev, ext, ps, wet, o2, open, w, h, error)
+			&& DrawWaterScene(m_dev, ext, ps, dryFrame, o3, dry, w, h, error) && DrawWaterScene(m_dev, ext, ps, tooWet, o4, refusedImg, w, h, error)
+			&& DrawWaterScene(m_dev, ext, ps, nanWet, o5, refusedImg, w, h, error);
+		int brightest = 0, largest = 0;
+		size_t changed = 0;
+		for (size_t i = 0; ok && i < shrouded.size(); ++i)
+		{
+			bool differs = false;
+			for (int c = 0; c < 3; ++c)
+			{
+				brightest = (std::max)(brightest, Channel(shrouded[i], c));
+				const int d = abs(Channel(open[i], c) - Channel(dry[i], c));
+				largest = (std::max)(largest, d);
+				differs = differs || d != 0;
+			}
+			changed += differs ? 1u : 0u;
+		}
+		const bool pass = ok && o1.armed && o2.armed && o3.armed && !o4.armed && !o5.armed && brightest <= 1;
+		snprintf(buf, sizeof(buf), "%s (rain 1 armed %d %d, rain 0 armed %d; rain 1.5 armed %d (0), NaN armed %d (0); brightest channel shrouded in rain %d (<= 1); "
+			"told only: rain changes %u pixels of the open scene, by at most %d levels)", pass ? "pass" : "FAIL", (int)o1.armed, (int)o2.armed, (int)o3.armed,
+			(int)o4.armed, (int)o5.armed, brightest, (unsigned)changed, largest);
+		if (pass)
+			m_report.Line("ext.water.rain", buf);
+		else
+			m_report.Fail("ext.water.rain", buf);
+	}
 	// ext.water.objects: a red object under half-opaque water (vertex alpha 0x80) is at least as visible as with the classic draw
 	if (ok)
 	{
