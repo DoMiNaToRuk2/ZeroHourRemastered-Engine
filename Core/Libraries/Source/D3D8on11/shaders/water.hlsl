@@ -183,15 +183,16 @@ float WaterFoam(float2 p, float h, float t, float footprint, float shoreDist)
 // SHOREWAVE-MATHS-BEGIN
 static const float SHORE_PERIOD = 6.0;	// seconds from one wave to the next at a point of the shore
 static const float SHORE_FRONTS = 1.6;	// wave fronts between the outer end of the zone and the shore
-static const float SHORE_SWASH = 0.16;	// the part of the zone (by depth) next to the waterline the foam sheet runs up and drains from
+static const float SHORE_SWASH = 0.16;	// the part of the zone next to the waterline the foam sheet runs up and drains from
+static const float SHORE_WIDTH = 16.0;	// the zone the shader uses: world units from the waterline
 
-/// p: world xy; h: the bed's depth under the surface there (world units, the terrain alone); zone: the depth where the
-/// waves begin (deeper water is untouched); t: seconds; nearShore: 0..1, 1 beside a real, sloping shore (0 on flat shelves
+/// p: world xy; h: how far from the waterline the point is (any measure that is 0 at the waterline and grows towards the
+/// open water: the shader gives the distance in world units); zone: where the waves begin (water beyond is untouched); t: seconds; nearShore: 0..1, 1 beside a real, sloping shore (0 on flat shelves
 /// and far from any shore); n: the foam's own break-up noise (0..1).
 /// Returns x: the foam's coverage (0..1); y: the swell's slope along the seaward direction; z: how wet the bed at the
 /// waterline is (0..1); w: the foam's coverage that also shows inside the soft edge (the sheet that runs up to the waterline).
-/// A wave front is a line of equal depth, so it lies along the shore whatever the shore's shape; it travels towards the
-/// shallow side, slower as the water shallows (sqrt of the depth, like real swell), its foam crest growing from nothing at
+/// A wave front is a line of equal h, so it lies along the shore whatever the shore's shape; it travels towards the
+/// waterline, slower as it gets close (sqrt, like real swell in shallowing water), its foam crest growing from nothing at
 /// the zone's outer end. When it reaches the waterline the foam becomes a thin sheet that drains back and fades, leaving the
 /// bed wet until the next wave. Each area of the map has its own arrival time and its sets swell and calm slowly, so a long
 /// beach never moves as one.
@@ -414,14 +415,16 @@ float4 WaterPixel(PSInput input, const uint kind)
 
 	// RemasterShoreWaves (standing water only; rivers flow along their banks): the terrain's depth under the surface on this
 	// view ray (not the units standing in the water) and its slope in the world, from screen derivatives taken outside any branch
-	const float hBed = max((camera.z - surfaceW.z) * (depth.y / max(zSurface, 1e-3) - 1.0), 0.0);
+	const float camHeight = camera.z - surfaceW.z;
+	const float hBed = max(camHeight * (depth.y / max(zSurface, 1e-3) - 1.0), 0.0);
 	const float2 dpx = ddx(surfaceW.xy), dpy = ddy(surfaceW.xy);
 	const float dhx = ddx(hBed), dhy = ddy(hBed);
+	const float dzx = ddx(zSurface), dzy = ddy(zSurface);
 	const float shoreZone = (kind == 1u && (parts & WPART_SHOREWAVES) != 0u) ? clamp(2.0 * g_wShadow.w, 4.0, 10.0) : 0.0;
 	const bool foamOn = (parts & WPART_FOAM) != 0u && g_wParams.w > 0.0;
-	// chunk 3h: the shore search only inside the foam band or the waves' zone (both are 0 beyond them)
+	// chunk 3h: the shore search only inside the band (WaterFoam returns 0 beyond it)
 	float shoreDist = 2.0 * WATER_SHORE_RADIUS;
-	if ((foamOn && h < g_wParams.w) || hBed < shoreZone)
+	if (foamOn && h < g_wParams.w)
 		shoreDist = WaterShoreDistance(input.position.xy, surfaceW, footprint);
 	float4 shore = float4(0.0, 0.0, 0.0, 0.0);
 	float shoreNear = 0.0;
@@ -432,15 +435,40 @@ float4 WaterPixel(PSInput input, const uint kind)
 		if (abs(det) > 1e-8)
 			bedGrad = float2(dhx * dpy.y - dhy * dpx.y, dpx.x * dhy - dpy.x * dhx) / det;
 		const float bedSlope = length(bedGrad);
-		// beside a real shore (as the foam band: within 8-16 units) and on a sloping bed: a wide flat shelf would flash as a whole
-		const float nearShore = (1.0 - smoothstep(0.5 * WATER_SHORE_RADIUS, WATER_SHORE_RADIUS, shoreDist)) * smoothstep(0.03, 0.10, bedSlope);
+		// The distance to the waterline (world units): 8 steps of 2 units up the bed's slope, in screen space (the terrain's
+		// depth against the water plane's), the crossing found by interpolation: smooth along a beach whatever its steepness,
+		// and nothing on a flat shelf whose shore is further than 16 units (it would flash as a whole).
+		float dist = -1.0;
+		if (bedSlope > 0.01)
+		{
+			const float2 dir = bedGrad * (-1.0 / bedSlope);
+			const float2 pixPerUnit = float2(dir.x * dpy.y - dir.y * dpy.x, dpx.x * dir.y - dpx.y * dir.x) / det;
+			const float zPerUnit = dzx * pixPerUnit.x + dzy * pixPerUnit.y;
+			const int2 maxPix = int2(g_wPixels.yz) - 1;
+			float prevH = hBed, prevS = 0.0;
+			[unroll] for (uint i = 1u; i <= 8u; ++i)
+			{
+				const float sStep = 2.0 * (float)i;
+				const int2 q = clamp(int2(input.position.xy + pixPerUnit * sStep), int2(0, 0), maxPix);
+				const float hS = camHeight * (g_waterDepth.Load(int3(q, 0)).y / max(zSurface + zPerUnit * sStep, 1e-3) - 1.0);
+				if (dist < 0.0)
+				{
+					if (hS <= 0.0)
+						dist = prevS + (sStep - prevS) * prevH / max(prevH - hS, 1e-4);
+					prevH = hS;
+					prevS = sStep;
+				}
+			}
+		}
+		// fades out towards 16 units from the shore and where the water gets deep (steep banks)
+		const float nearShore = dist >= 0.0 ? (1.0 - smoothstep(0.75 * SHORE_WIDTH, SHORE_WIDTH, dist)) * (1.0 - smoothstep(0.6 * shoreZone, shoreZone, hBed)) : 0.0;
 		shoreNear = nearShore;
 		if (nearShore > 0.0)
 		{
 			const float t = g_wParams.y;
 			const float detail = saturate((5.5 / max(footprint, 1e-4) - 2.0) * 0.3);	// the foam's own noise and distance fade
 			const float fn = WaterNoise(surfaceW.xy * 0.18 + float2(0.11, 0.07) * t) * 0.6 + WaterNoise(surfaceW.xy * 0.45 - float2(0.05, 0.13) * t) * 0.4;
-			shore = WaterShoreWave(surfaceW.xy, hBed, shoreZone, t, nearShore, lerp(0.5, fn, detail));
+			shore = WaterShoreWave(surfaceW.xy, dist, SHORE_WIDTH, t, nearShore, lerp(0.5, fn, detail));
 			slope += bedGrad * (shore.y * waves / max(bedSlope, 1e-4));	// a subtle swell under each crest
 		}
 	}
