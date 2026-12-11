@@ -5800,7 +5800,7 @@ void SelfTest::TestWater(IRemasterD3D11Ext* ext)
 	bad.reflectionStrength = -0.1f;
 	accepted += ext->SetWaterSettings(&bad) ? 1 : 0;
 	bad = on;
-	bad.parts = 0x80;
+	bad.parts = 0x8000;	// an unknown part (0x80 is RemasterShoreWaves)
 	accepted += ext->SetWaterSettings(&bad) ? 1 : 0;
 	bad = on;
 	bad.reserved[0] = 1;

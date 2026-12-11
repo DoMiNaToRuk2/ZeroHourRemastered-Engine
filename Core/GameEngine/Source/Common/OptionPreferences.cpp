@@ -1380,6 +1380,18 @@ Int OptionPreferences::getRemasterWaterRainRipples()
 	return (value.compare("1") == 0 || value.compareNoCase("on") == 0 || value.compareNoCase("yes") == 0) ? 1 : 0;
 }
 
+// 0 Hour Remastered (water): RemasterShoreWaves = Off (default, also when missing) / On (1 / Yes also accepted): small waves
+// rolling onto the shores of standing water (foam fronts, run-up and backwash in the new water's shader). Drawing only.
+Int OptionPreferences::getRemasterShoreWaves()
+{
+	OptionPreferences::const_iterator it = find("RemasterShoreWaves");
+	if (it == end())
+		return 0;
+	AsciiString value = it->second;
+	value.trim();
+	return (value.compare("1") == 0 || value.compareNoCase("on") == 0 || value.compareNoCase("yes") == 0) ? 1 : 0;
+}
+
 // 0 Hour Remastered (tank deaths): RemasterTankDeaths = Off (default) / On: client-only tank death effects (turret
 // pop-off, burning hulk, secondary blasts). Drawing only, never read by logic.
 Int OptionPreferences::getRemasterTankDeaths()

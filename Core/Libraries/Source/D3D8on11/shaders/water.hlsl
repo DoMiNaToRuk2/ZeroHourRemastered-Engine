@@ -69,6 +69,7 @@ static const uint WPART_SPECULAR = 8u;
 static const uint WPART_SPARKLES = 16u;
 static const uint WPART_FOAM = 32u;
 static const uint WPART_SHADOW = 64u;
+static const uint WPART_SHOREWAVES = 128u;	// RemasterShoreWaves: small waves rolling onto the shores of standing water
 static const float WATER_CLASSIC_FLOOR = 0.75;	// chunk 3f: the depth colour's opacity over terrain >= this x the classic opacity
 
 /// pixel + distance in front of the camera -> "forward" view space: the view's x and y, z = the distance (positive for any
@@ -176,6 +177,53 @@ float WaterFoam(float2 p, float h, float t, float footprint, float shoreDist)
 	const float threshold = lerp(0.25, 0.75, saturate(x + lap));
 	return edge * smoothstep(threshold - 0.12, threshold + 0.12, n);
 }
+
+// RemasterShoreWaves: small waves that roll onto the shores of standing water. The block between the two marker lines is
+// plain maths in the part of HLSL that is also C++ (no swizzles, no textures, no semantics): the offline self-test
+// (shorewaves_selftest) compiles exactly this text, so keep it that way.
+// SHOREWAVE-MATHS-BEGIN
+static const float SHORE_PERIOD = 6.0;	// seconds from one wave to the next at a point of the shore
+static const float SHORE_FRONTS = 1.6;	// wave fronts between the outer end of the zone and the shore
+static const float SHORE_SWASH = 0.16;	// the part of the zone (by depth) next to the waterline the foam sheet runs up and drains from
+
+/// p: world xy; h: the bed's depth under the surface there (world units, the terrain alone); zone: the depth where the
+/// waves begin (deeper water is untouched); t: seconds; nearShore: 0..1, 1 beside a real, sloping shore (0 on flat shelves
+/// and far from any shore); n: the foam's own break-up noise (0..1).
+/// Returns x: the foam's coverage (0..1); y: the swell's slope along the seaward direction; z: how wet the bed at the
+/// waterline is (0..1); w: the foam's coverage that also shows inside the soft edge (the sheet that runs up to the waterline).
+/// A wave front is a line of equal depth, so it lies along the shore whatever the shore's shape; it travels towards the
+/// shallow side, slower as the water shallows (sqrt of the depth, like real swell), its foam crest growing from nothing at
+/// the zone's outer end. When it reaches the waterline the foam becomes a thin sheet that drains back and fades, leaving the
+/// bed wet until the next wave. Each area of the map has its own arrival time and its sets swell and calm slowly, so a long
+/// beach never moves as one.
+float4 WaterShoreWave(float2 p, float h, float zone, float t, float nearShore, float n)
+{
+	if (zone <= 0.0 || h >= zone || nearShore <= 0.0)
+		return float4(0.0, 0.0, 0.0, 0.0);
+	const float x = saturate(h / zone);	// 0 at the waterline, 1 at the zone's outer end
+	const float area = WaterNoise(p * 0.011);	// about 90 world units from one arrival time to another
+	const float sets = WaterNoise(p * 0.021 + float2(37.0, 11.0) + float2(0.013, -0.009) * t);
+	const float strength = (0.55 + 0.45 * sets) * nearShore;
+	const float clock = t / SHORE_PERIOD + 1.7 * area;
+	const float phase = SHORE_FRONTS * sqrt(x) + clock;
+	const float f = phase - floor(phase);	// 0 on a crest, growing towards the open water behind it
+	const float grow = 1.0 - smoothstep(0.2, 1.0, x);
+	const float trail = lerp(0.42, 0.16, x);	// the foam left behind the crest: longer in the shallows
+	const float crest = max(smoothstep(0.93, 1.0, f), 1.0 - smoothstep(0.0, trail, f)) * grow;
+	// the swash: s = 0 when a crest reaches the waterline; the sheet's upper edge then drains back down and the sheet fades
+	const float s = clock - floor(clock);
+	const float lead = SHORE_SWASH * smoothstep(0.0, 0.55, s);
+	const float sheet = smoothstep(lead - 0.03, lead + 0.01, x) * (1.0 - smoothstep(0.9 * SHORE_SWASH, 1.5 * SHORE_SWASH, x)) * (1.0 - smoothstep(0.05, 0.6, s));
+	const float cover = max(crest, 0.9 * sheet) * strength;
+	// broken up by the foam's noise: solid where the coverage is high, lace where it is low
+	const float threshold = lerp(0.8, 0.22, cover);
+	const float foam = cover * smoothstep(threshold - 0.12, threshold + 0.12, n);
+	const float swell = 0.05 * grow * strength * sin(6.2831853 * f);
+	const float wet = (1.0 - smoothstep(0.7 * SHORE_SWASH, 1.6 * SHORE_SWASH, x)) * max(1.0 - 0.5 * s, smoothstep(0.85, 1.0, s)) * nearShore;	// dries by half, wetted again as the next crest arrives
+	const float lift = foam * (1.0 - smoothstep(1.5 * SHORE_SWASH, 2.5 * SHORE_SWASH, x));
+	return float4(foam, swell, wet, lift);
+}
+// SHOREWAVE-MATHS-END
 
 /// chunk 3: a screen-space reflection: the ray from the surface (view space) along dirV is marched in screen space against the
 /// scene's depth (steps, then 4 refinements). Returns the colour drawn so far where it hits and the confidence (0 = nothing
@@ -361,7 +409,7 @@ float4 WaterPixel(PSInput input, const uint kind)
 	// Ripples: world xy for standing water; for rivers the same, so the banks and the standing water match (the river's own
 	// texture still flows with its coordinates).
 	const float waves = g_wParams.x;
-	const float2 calmSlope = WaterSlope(surfaceW.xy, g_wParams.y) * waves;
+	float2 calmSlope = WaterSlope(surfaceW.xy, g_wParams.y) * waves;	// the calm ripples (plus the shore waves' swell, added below)
 	const float2 fwp = fwidth(surfaceW.xy);	// outside any branch (the foam's distance fade)
 	const float footprint = max(fwp.x, fwp.y);
 	// RemasterWaterRainRipples: on a rainy map every drop makes a small ring and a splash dot (water_rain.hlsli), and a fine
@@ -378,7 +426,38 @@ float4 WaterPixel(PSInput input, const uint kind)
 		chop = float2(WaterNoise(cp + float2(1.3, -0.9) * g_wParams.y) - 0.5, WaterNoise(cp.yx + 17.0 - float2(0.8, 1.1) * g_wParams.y) - 0.5)
 			* (0.14 * rain * chopFade);
 	}
-	const float2 slope = calmSlope + rainFx.xy + chop;
+
+	// RemasterShoreWaves (standing water only; rivers flow along their banks): the terrain's depth under the surface on this
+	// view ray (not the units standing in the water) and its slope in the world, from screen derivatives taken outside any branch
+	const float hBed = max((camera.z - surfaceW.z) * (depth.y / max(zSurface, 1e-3) - 1.0), 0.0);
+	const float2 dpx = ddx(surfaceW.xy), dpy = ddy(surfaceW.xy);
+	const float dhx = ddx(hBed), dhy = ddy(hBed);
+	const float shoreZone = (kind == 1u && (parts & WPART_SHOREWAVES) != 0u) ? clamp(1.25 * g_wShadow.w, 3.0, 8.0) : 0.0;
+	const bool foamOn = (parts & WPART_FOAM) != 0u && g_wParams.w > 0.0;
+	// chunk 3h: the shore search only inside the foam band or the waves' zone (both are 0 beyond them)
+	float shoreDist = 2.0 * WATER_SHORE_RADIUS;
+	if ((foamOn && h < g_wParams.w) || hBed < shoreZone)
+		shoreDist = WaterShoreDistance(input.position.xy, surfaceW, footprint);
+	float4 shore = float4(0.0, 0.0, 0.0, 0.0);
+	if (hBed < shoreZone)
+	{
+		const float det = dpx.x * dpy.y - dpx.y * dpy.x;
+		float2 bedGrad = float2(0.0, 0.0);	// d depth / d world xy: points to the open water
+		if (abs(det) > 1e-8)
+			bedGrad = float2(dhx * dpy.y - dhy * dpx.y, dpx.x * dhy - dpy.x * dhx) / det;
+		const float bedSlope = length(bedGrad);
+		// beside a real shore (as the foam band: within 8-16 units) and on a sloping bed: a wide flat shelf would flash as a whole
+		const float nearShore = (1.0 - smoothstep(0.5 * WATER_SHORE_RADIUS, WATER_SHORE_RADIUS, shoreDist)) * smoothstep(0.03, 0.10, bedSlope);
+		if (nearShore > 0.0)
+		{
+			const float t = g_wParams.y;
+			const float detail = saturate((5.5 / max(footprint, 1e-4) - 2.0) * 0.3);	// the foam's own noise and distance fade
+			const float fn = WaterNoise(surfaceW.xy * 0.18 + float2(0.11, 0.07) * t) * 0.6 + WaterNoise(surfaceW.xy * 0.45 - float2(0.05, 0.13) * t) * 0.4;
+			shore = WaterShoreWave(surfaceW.xy, hBed, shoreZone, t, nearShore, lerp(0.5, fn, detail));
+			calmSlope += bedGrad * (shore.y * waves / max(bedSlope, 1e-4));	// a subtle swell under each crest
+		}
+	}
+	const float2 slope = calmSlope + rainFx.xy + chop;	// merge8: both effects; each adds 0 when its switch is off
 	const float3 n = normalize(float3(-slope, 1.0));
 
 	// Refraction: the bed seen through the ripples, never an object in front of the water.
@@ -464,19 +543,16 @@ float4 WaterPixel(PSInput input, const uint kind)
 	// chunk 3: shore and contact foam where the water is shallow (the same rule around anything standing in the water), lit
 	// by the sun (in its shadow, the ambient alone) and the ambient
 	float foam = 0.0;
-	if ((parts & WPART_FOAM) != 0u && g_wParams.w > 0.0)
-	{
-		// chunk 3h: the shore search only inside the band (WaterFoam returns 0 beyond it)
-		const float shoreDist = h < g_wParams.w ? WaterShoreDistance(input.position.xy, surfaceW, footprint) : 2.0 * WATER_SHORE_RADIUS;
+	if (foamOn)
 		foam = WaterFoam(surfaceW.xy, h, g_wParams.y, footprint, shoreDist);
-		if (foam > 0.0)
-		{
-			float3 foamLight = saturate(g_wAmbient.rgb + g_wSunColor.rgb * (saturate(g_wSun.z) * g_wSun.w * lit)) * 0.85;
-			// chunk 3h: foam is white: keep only a third of the light's tint (Tournament Desert's orange light made it sand-coloured)
-			foamLight = lerp((float3)dot(foamLight, float3(0.299, 0.587, 0.114)), foamLight, 0.35);
-			const float3 foamColour = lerp(g_fogColor.rgb, foamLight * shroud, fog);
-			colour = additive ? colour + foamColour * (foam * 0.4) : lerp(colour, foamColour, foam * 0.6);
-		}
+	foam = max(foam, shore.x);	// RemasterShoreWaves: the waves' crests and run-up are the same foam
+	if (foam > 0.0)
+	{
+		float3 foamLight = saturate(g_wAmbient.rgb + g_wSunColor.rgb * (saturate(g_wSun.z) * g_wSun.w * lit)) * 0.85;
+		// chunk 3h: foam is white: keep only a third of the light's tint (Tournament Desert's orange light made it sand-coloured)
+		foamLight = lerp((float3)dot(foamLight, float3(0.299, 0.587, 0.114)), foamLight, 0.35);
+		const float3 foamColour = lerp(g_fogColor.rgb, foamLight * shroud, fog);
+		colour = additive ? colour + foamColour * (foam * 0.4) : lerp(colour, foamColour, foam * 0.6);
 	}
 
 	// RemasterWaterRainRipples: the rings' crests catch a little of the sky's light and each new drop shows as a tiny pale
@@ -525,7 +601,10 @@ float4 WaterPixel(PSInput input, const uint kind)
 	}
 
 	// The soft edge: the bed as it was, where the water is 0 deep.
-	colour = lerp(bed0.rgb, colour, edge);
+	// RemasterShoreWaves: the bed at the waterline is wet (a little darker) after each wave, and the foam sheet shows right up
+	// to the waterline; both fade out over the last quarter unit of depth, so the water polygon's cut stays invisible
+	const float atLine = saturate(h * 4.0);
+	colour = lerp(bed0.rgb * (1.0 - 0.16 * shore.z * atLine), colour, max(edge, shore.w * atLine));
 	if (kind == 2u)
 		colour = lerp(bed0.rgb, colour, saturate(t3.a));	// the river's banks
 	return float4(max(colour, 0.0), bed0.a);

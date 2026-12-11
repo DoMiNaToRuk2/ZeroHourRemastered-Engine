@@ -2834,11 +2834,31 @@ static void W3DRemaster_ApplyWater()
 				parts |= REMASTER_WATER_PART_FOAM;
 			else if (stricmp(tok, "shadow") == 0)
 				parts |= REMASTER_WATER_PART_SHADOW;
+			else if (stricmp(tok, "shorewaves") == 0)
+				parts |= REMASTER_WATER_PART_SHOREWAVES;
 			else if (stricmp(tok, "all") == 0)
 				parts |= REMASTER_WATER_PART_ALL;
 			else if (stricmp(tok, "none") != 0)
 				NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterWaterParts part '%s' (known: depth, refraction, reflection, specular, sparkles, foam, shadow, all, none); ignored", tok);
 		}
+	}
+	// RemasterShoreWaves = On / -remasterShoreWaves on|off: the extra part "shorewaves" (small waves rolling onto the shores;
+	// off unless switched on; with -remasterWaterParts only when the list names it)
+	{
+		Bool shoreWaves = TheGlobalData->m_remasterShoreWaves != 0;
+		const AsciiString& shoreName = TheGlobalData->m_remasterShoreWavesSwitch;
+		if (!shoreName.isEmpty())
+		{
+			if (shoreName.compareNoCase("on") == 0 || shoreName.compareNoCase("yes") == 0 || shoreName.compare("1") == 0)
+				shoreWaves = TRUE;
+			else if (shoreName.compareNoCase("off") == 0 || shoreName.compareNoCase("no") == 0 || shoreName.compare("0") == 0)
+				shoreWaves = FALSE;
+			else
+				NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterShoreWaves '%s' (known: on, off); the Options.ini value is used", shoreName.str());
+		}
+		if (shoreWaves && partList.isEmpty())
+			parts |= REMASTER_WATER_PART_SHOREWAVES;
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterShoreWaves: %s", (parts & REMASTER_WATER_PART_SHOREWAVES) ? "on (waves roll onto the shores of standing water)" : "off");
 	}
 	// chunk 3: the foam, the reflection's kind and the quality
 	Real foam = TheGlobalData->m_remasterWaterFoamKey;
