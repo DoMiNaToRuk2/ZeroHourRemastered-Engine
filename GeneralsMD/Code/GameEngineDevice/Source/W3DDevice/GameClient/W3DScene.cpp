@@ -70,6 +70,7 @@
 #include "WW3D2/colorspace.h"
 
 #include "WW3D2/shdlib.h"
+#include "W3DDevice/GameClient/W3DRemasterWrecks.h"	// 0 Hour Remastered battle scars: wrecks that burn out (drawing only)
 
 ///////////////////////////////////////////////////////////////////////////////
 // DEFINITIONS ////////////////////////////////////////////////////////////////
@@ -1024,6 +1025,25 @@ void RTS3DScene::renderOneObject(RenderInfoClass &rinfo, RenderObjClass *robj, I
 			sceneLights = m_infantryLight;
 		}
 
+		// 0 Hour Remastered (battle scars, wrecks that burn out): a wreck (KINDOF_HULK) is lit less and less as it chars
+		// (multiplier <= 1 on the ambient and global lights, plus a faint hot-metal glow at first). Drawing only: the
+		// lights are put back right after this object's light environment is built.
+		float wreckMul[3], wreckAdd[3];
+		Vector3 wreckSaved[LightEnvironmentClass::MAX_LIGHTS];
+		const Bool wreckLit = draw->isKindOf(KINDOF_HULK) && W3DRemasterWrecks_LightFor(draw, wreckMul, wreckAdd);
+		if (wreckLit)
+		{
+			ambient.Set(ambient.X * wreckMul[0] + wreckAdd[0], ambient.Y * wreckMul[1] + wreckAdd[1], ambient.Z * wreckMul[2] + wreckAdd[2]);
+			for (Int globalLightIndex = 0; globalLightIndex < m_numGlobalLights; globalLightIndex++)
+			{
+				Vector3 diffuse;
+				sceneLights[globalLightIndex]->Get_Diffuse( &diffuse );
+				wreckSaved[globalLightIndex] = diffuse;
+				diffuse.Set(diffuse.X * wreckMul[0], diffuse.Y * wreckMul[1], diffuse.Z * wreckMul[2]);
+				sceneLights[globalLightIndex]->Set_Diffuse( diffuse );
+			}
+		}
+
 		lightEnv.Reset(sph.Center, ambient);
 
 
@@ -1071,6 +1091,12 @@ void RTS3DScene::renderOneObject(RenderInfoClass &rinfo, RenderObjClass *robj, I
 			{
 				lightEnv.Add_Light(*sceneLights[globalLightIndex]);
 			}
+		}
+
+		if (wreckLit)	// 0 Hour Remastered (battle scars): the global lights go back to what they were
+		{
+			for (Int globalLightIndex = 0; globalLightIndex < m_numGlobalLights; globalLightIndex++)
+				sceneLights[globalLightIndex]->Set_Diffuse( wreckSaved[globalLightIndex] );
 		}
 
 		//Apply custom render pass for any drawables with heatvision enabled

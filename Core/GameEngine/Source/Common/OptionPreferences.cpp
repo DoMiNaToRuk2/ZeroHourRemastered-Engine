@@ -1367,6 +1367,18 @@ Int OptionPreferences::getRemasterWaterWakes()
 	return (value.compare("1") == 0 || value.compareNoCase("on") == 0 || value.compareNoCase("yes") == 0) ? 1 : 0;
 }
 
+// 0 Hour Remastered (battle scars): RemasterBattleScars = Off (default, also when missing) / On (1 / Yes also accepted):
+// lasting scorch marks, craters and wrecks that burn out. Client drawing only, never read by logic.
+Int OptionPreferences::getRemasterBattleScars()
+{
+	OptionPreferences::const_iterator it = find("RemasterBattleScars");
+	if (it == end())
+		return 0;
+	AsciiString value = it->second;
+	value.trim();
+	return (value.compare("1") == 0 || value.compareNoCase("on") == 0 || value.compareNoCase("yes") == 0) ? 1 : 0;
+}
+
 // 0 Hour Remastered (water): RemasterWaterRainRipples = Off (default, also when missing) / On (1 / Yes also accepted): on maps
 // where RemasterRain makes it rain, the new water shows small spreading rings, tiny splash dots and a slightly rougher,
 // less mirror-like surface. Drawing only (the water's pixel shader).

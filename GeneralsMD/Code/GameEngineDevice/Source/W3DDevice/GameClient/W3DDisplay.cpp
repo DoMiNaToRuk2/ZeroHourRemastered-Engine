@@ -95,6 +95,7 @@ static void drawFramerateBar();
 #include "W3DDevice/GameClient/W3DRemasterCaptureList.h"
 #include "W3DDevice/GameClient/W3DRemasterDebris.h"	// building break-up (client-only debris chunks)
 #include "W3DDevice/GameClient/W3DRemasterTankDeaths.h"
+#include "W3DDevice/GameClient/W3DRemasterWrecks.h"
 #if RTS_REMASTER_D3D11
 #include "D3D8on11.h"
 #endif
@@ -1240,6 +1241,7 @@ void W3DDisplay::reset()
 	// 0 Hour Remastered (building break-up): drop the client-only debris chunks before the scene is emptied
 	W3DRemasterDebris_Reset();
 	W3DRemasterTankDeaths_Reset();	// 0 Hour Remastered tank deaths: our client-only pieces leave the scene
+	W3DRemasterWrecks_Reset();	// 0 Hour Remastered battle scars (wrecks that burn out): forget the watched wrecks
 
 	// Remove all render objects.
 
@@ -2135,6 +2137,7 @@ void W3DDisplay::draw()
 
 	updatePerformanceMetrics();
 	W3DRemasterTankDeaths_Update();	// 0 Hour Remastered tank deaths (client-only effects)
+	W3DRemasterWrecks_Update();	// 0 Hour Remastered battle scars: wrecks that burn out (client-only drawing)
 	if (TheGlobalData->m_enableDynamicLOD && TheGameLogic->getShowDynamicLOD())
 	{
 		DynamicGameLODLevel lod=TheGameLODManager->findDynamicLODLevel(m_averageFPS);
