@@ -337,8 +337,9 @@ bool RemasterSharpHUD_On();				// GlobalData.cpp: Options.ini RemasterSharpHUD /
 int RemasterSharpHUD_ScalePercent();	// GlobalData.cpp: Options.ini RemasterHUDScale / -remasterHUDScale <percent>
 const Image* RemasterSharpHUD_MarkerImage(int marker, float scale);	// W3DRemasterSharpHUD.cpp: our redraw, painted for this size
 
-/// How much larger than classic the on-unit markers are drawn right now. Exactly 1 = classic drawing.
-static Real remasterMarkerScale()
+/// How much larger than classic the on-unit markers are drawn right now. Exactly 1 = classic drawing. Also asked by
+/// W3DInGameUI (the drag-select rectangle).
+float RemasterSharpHUD_MarkerScale()
 {
 	static Bool s_asked = FALSE;
 	static Bool s_on = FALSE;
@@ -354,6 +355,8 @@ static Real remasterMarkerScale()
 	const Real scale = RemasterSharpHUD::markerScale(true, (int)TheDisplay->getHeight(), s_percent);
 	return RemasterSharpHUD::isActive(scale) ? scale : 1.0f;
 }
+
+static Real remasterMarkerScale() { return RemasterSharpHUD_MarkerScale(); }
 
 /// Grows a classic icon size (healing, disabled, emoticon ...) with the marker scale.
 static void remasterScaleIcon(Int& width, Int& height)
