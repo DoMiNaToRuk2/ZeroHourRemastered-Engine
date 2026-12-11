@@ -113,7 +113,7 @@ inline Pick pick(float x, float y, float blastRadius, int kind)
 	if (p.radius < 6.0f)
 		p.radius = 6.0f;
 	p.angle = 6.2831853f * unit(hash32(h ^ 0xB5297A4Du));
-	static const float base[KIND_COUNT] = { 0.98f, 1.00f, 0.96f, 0.97f, 0.62f };
+	static const float base[KIND_COUNT] = { 0.98f, 1.00f, 0.80f, 0.97f, 0.62f };	// a great burn is wide, not pitch black
 	p.strength = base[kind] * (0.90f + 0.10f * unit(hash32(h ^ 0x1B56C4E9u)));
 	return p;
 }
@@ -173,10 +173,10 @@ struct FillMark
 /// How far from the middle the test battlefield reaches.
 inline float fillSpread(int count)
 {
-	const float r = 45.0f * sqrtf((float)(count < 1 ? 1 : count));
-	return r < 300.0f ? 300.0f : (r > 2200.0f ? 2200.0f : r);
+	const float r = 60.0f * sqrtf((float)(count < 1 ? 1 : count));
+	return r < 300.0f ? 300.0f : (r > 2600.0f ? 2600.0f : r);
 }
-/// Mark number index of count: mostly shell hits, a good share of bigger blasts, some wrecks, a few great burns; denser
+/// Mark number index of count: mostly shell hits, a good share of bigger blasts, some wrecks, a handful of great burns; denser
 /// towards the middle; of every age (most still fresh, about a fifth already fading). All from hashes.
 inline FillMark fillMark(int index, int count)
 {
@@ -188,11 +188,11 @@ inline FillMark fillMark(int index, int count)
 	f.dy = sinf(ang) * dist;
 	const float roll = unit(hash32(h ^ 0xDAA66D2Bu)), size = unit(hash32(h ^ 0x7F4A7C15u));
 	f.wreck = false;
-	if (roll < 0.66f)
+	if (roll < 0.74f)
 		f.blastRadius = 9.0f + 15.0f * size;
-	else if (roll < 0.90f)
+	else if (roll < 0.91f)
 		f.blastRadius = 30.0f + 50.0f * size;
-	else if (roll < 0.975f)
+	else if (roll < 0.994f)
 		f.blastRadius = 14.0f + 8.0f * size, f.wreck = true;
 	else
 		f.blastRadius = 100.0f + 130.0f * size;

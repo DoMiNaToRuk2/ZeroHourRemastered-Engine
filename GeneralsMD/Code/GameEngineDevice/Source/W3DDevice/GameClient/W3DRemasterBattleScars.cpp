@@ -299,6 +299,14 @@ bool buildMark(BaseHeightMapRenderObjClass* terrain, WorldHeightMap* map, const 
 		{
 			const float x0 = (float)i * MAP_XY_FACTOR, x1 = x0 + MAP_XY_FACTOR;
 			const float y0 = (float)j * MAP_XY_FACTOR, y1 = y0 + MAP_XY_FACTOR;
+			{
+				// every picture is clear outside the circle that fits its square: cells wholly out there are left out
+				// (a fifth fewer triangles, which counts for the great burns)
+				const float dx = x0 + MAP_XY_FACTOR * 0.5f - m.x, dy = y0 + MAP_XY_FACTOR * 0.5f - m.y;
+				const float reach = m.radius + MAP_XY_FACTOR * 0.7072f;
+				if (dx * dx + dy * dy > reach * reach)
+					continue;
+			}
 			const float z00 = (float)terrain->getClipHeight(i + border, j + border) * MAP_HEIGHT_SCALE + LIFT;
 			const float z10 = (float)terrain->getClipHeight(i + 1 + border, j + border) * MAP_HEIGHT_SCALE + LIFT;
 			const float z01 = (float)terrain->getClipHeight(i + border, j + 1 + border) * MAP_HEIGHT_SCALE + LIFT;
