@@ -1173,6 +1173,9 @@ GlobalData::GlobalData()
 	m_remasterWaterWakes = 0;	// water wakes and splashes
 	m_remasterWaterWakesSwitch.clear();
 	m_remasterWaterWakesDemo.clear();
+	m_remasterRotorWash = 0;	// helicopter rotor wash
+	m_remasterRotorWashSwitch.clear();
+	m_remasterRotorWashDemo.clear();
 	m_remasterWaterRainRipples = 0;	// rain ripples on water
 	m_remasterWaterRainRipplesSwitch.clear();
 	m_remasterWaterRefraction = 0;	// water refraction
@@ -1645,6 +1648,7 @@ void GlobalData::parseGameDataDefinition( INI* ini )
 	TheWritableGlobalData->m_remasterRain = optionPref.getRemasterRain();	// weather: rain
 	TheWritableGlobalData->m_remasterSnowFX = optionPref.getRemasterSnowFX();	// upgraded snow
 	TheWritableGlobalData->m_remasterWaterWakes = optionPref.getRemasterWaterWakes();	// water wakes and splashes
+	TheWritableGlobalData->m_remasterRotorWash = optionPref.getRemasterRotorWash();	// helicopter rotor wash
 	TheWritableGlobalData->m_remasterWaterRainRipples = optionPref.getRemasterWaterRainRipples();	// rain ripples on water
 	TheWritableGlobalData->m_remasterWaterRefraction = optionPref.getRemasterWaterRefraction();	// water refraction
 	TheWritableGlobalData->m_remasterWaterCaustics = optionPref.getRemasterWaterCaustics();	// underwater light (caustics)
