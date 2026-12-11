@@ -57,7 +57,8 @@ int s_logged = 0;
 int s_fxCount = 0;
 
 const char* const s_sparkNames[] = { "BurningEmberTrail", nullptr };
-const char* const s_smokeNames[] = { "SmolderingSmoke", "SmallLightSmokeColumn", nullptr };
+// dark, small, rising puffs (EA's own templates; a light-grey smoke would hide the charring)
+const char* const s_smokeNames[] = { "ChimneySmokeSmall", "SmolderingSmoke", "SmallLightSmokeColumn", nullptr };
 
 float groundHeight(float x, float y)
 {
@@ -292,11 +293,16 @@ void runFx(Wreck& w, UnsignedInt frame)
 			sys = startSystem(s_smokeNames, w.pos, w.smoke);
 		if (sys != nullptr)
 		{
+			// from a fixed spot towards one end of the hull, just above it (so the puffs do not sit on the hull)
+			const float ang = W3DRemasterWrecks_Hash01(id, 21) * 6.2831853f;
+			const float off = w.radius * 0.3f * W3DRemasterWrecks_Hash01(id, 22);
 			Coord3D sp = w.pos;
-			sp.z = topZ;
+			sp.x += cosf(ang) * off;
+			sp.y += sinf(ang) * off;
+			sp.z = topZ + 1.5f;
 			sys->setPosition(&sp);
 			sys->setBurstDelayMultiplier(W3DRemasterWrecks_DelayMultiplier(s));
-			sys->setSizeMultiplier(0.75f + 0.45f * s);
+			sys->setSizeMultiplier(0.6f + 0.5f * s);
 		}
 	}
 	else
