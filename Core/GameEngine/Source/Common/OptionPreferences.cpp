@@ -1940,6 +1940,25 @@ Int OptionPreferences::getRemasterEvenScroll()
 	return remasterOnOffKey(*this, "RemasterEvenScroll");
 }
 
+// 0 Hour Remastered (explosion polish, camera shake): RemasterCameraShake = Off (default, also when missing) / On: big nearby
+// blasts push the drawing camera with a smooth, quickly dying sway in place of the classic jitter. RemasterCameraShakeStrength
+// = 0..200 percent, handed on as written (GameClient/RemasterCameraShake.h reads it strictly; missing or unreadable = 100).
+// Only the view uses them; game logic never does.
+Int OptionPreferences::getRemasterCameraShake()
+{
+	return remasterOnOffKey(*this, "RemasterCameraShake");
+}
+
+AsciiString OptionPreferences::getRemasterCameraShakeStrength() const
+{
+	OptionPreferences::const_iterator it = find("RemasterCameraShakeStrength");
+	if (it == end())
+		return AsciiString::TheEmptyString;
+	AsciiString value = it->second;
+	value.trim();
+	return value;
+}
+
 // 0 Hour Remastered (smooth shroud): RemasterSmoothShroud = Off (default, also when missing) / On: the edge between seen,
 // fogged and black shroud is drawn soft and rounded in place of cell squares. Drawing only.
 Int OptionPreferences::getRemasterSmoothShroud()

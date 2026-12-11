@@ -1443,6 +1443,47 @@ Int parseRemasterEvenScroll(char *args[], int num)
 	return 2;
 }
 
+// 0 Hour Remastered (explosion polish, camera shake): -remasterCameraShake <on|off> and -remasterCameraShakeStrength
+// <percent 0..200> override the Options.ini keys of the same names. Drawing camera only.
+Int parseRemasterCameraShake(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterCameraShakeSwitch = args[1];
+	}
+	return 2;
+}
+
+Int parseRemasterCameraShakeStrength(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterCameraShakeStrengthSwitch = args[1];
+	}
+	return 2;
+}
+
+// Testing aid: -remasterCameraShakeDemoAt <frame>[,<level 0..5>] gives the view ONE test push at that logic frame, as if a
+// blast of that size (0 subtle .. 3 severe .. 5) had gone off where the camera looks. No effect is shown and nothing in the
+// game happens: only the drawing camera moves (and only with RemasterCameraShake on).
+Int parseRemasterCameraShakeDemoAt(char *args[], int num)
+{
+	if (num > 1)
+	{
+		const Int frame = atoi(args[1]);
+		if (frame > 0)
+			TheWritableGlobalData->m_remasterCameraShakeDemoFrame = frame;
+		const char* comma = strchr(args[1], ',');
+		if (comma != nullptr)
+		{
+			const Int level = atoi(comma + 1);
+			if (level >= 0 && level <= 5)
+				TheWritableGlobalData->m_remasterCameraShakeDemoLevel = level;
+		}
+	}
+	return 2;
+}
+
 // Testing aid: -remasterScrollDemo makes the client scroll the camera by itself (as if the arrow keys were held) round
 // eight directions and log how far each leg went. View only.
 Int parseRemasterScrollDemo(char *args[], int num)
@@ -3120,6 +3161,9 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterEvenScroll", parseRemasterEvenScroll },
 	{ "-remasterScrollDemo", parseRemasterScrollDemo },
 	{ "-remasterScrollDemoAt", parseRemasterScrollDemoAt },
+	{ "-remasterCameraShake", parseRemasterCameraShake },
+	{ "-remasterCameraShakeStrength", parseRemasterCameraShakeStrength },
+	{ "-remasterCameraShakeDemoAt", parseRemasterCameraShakeDemoAt },
 	{ "-remasterLogicClouds", parseRemasterLogicClouds },
 	{ "-remasterLogicSnow", parseRemasterLogicSnow },
 	{ "-remasterSettleCamera", parseRemasterSettleCamera },

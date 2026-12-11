@@ -63,6 +63,7 @@
 #include "GameClient/TerrainVisual.h"
 #include "GameClient/RemasterBattleScars.h"
 #include "GameClient/RemasterCamera.h"
+#include "GameClient/RemasterCameraShake.h"
 
 #include "GameNetwork/FirewallHelper.h"
 
@@ -1365,6 +1366,12 @@ GlobalData::GlobalData()
 	m_remasterScrollSpeedSwitch.clear();
 	m_remasterEvenScroll = 0;	// even scroll speed: off
 	m_remasterEvenScrollSwitch.clear();
+	m_remasterCameraShake = 0;	// smooth camera shake: off (the classic shake)
+	m_remasterCameraShakeSwitch.clear();
+	m_remasterCameraShakeStrength.clear();	// 100 percent
+	m_remasterCameraShakeStrengthSwitch.clear();
+	m_remasterCameraShakeDemoFrame = 0;
+	m_remasterCameraShakeDemoLevel = 3;
 	m_remasterScrollDemo = FALSE;
 	m_remasterScrollDemoStart = 300;
 
@@ -1675,6 +1682,8 @@ void GlobalData::parseGameDataDefinition( INI* ini )
 	TheWritableGlobalData->m_remasterCameraPitch = optionPref.getRemasterCameraPitch();	// camera tilt (view only)
 	TheWritableGlobalData->m_remasterScrollSpeed = optionPref.getRemasterScrollSpeed();	// scroll speed (view only)
 	TheWritableGlobalData->m_remasterEvenScroll = optionPref.getRemasterEvenScroll();	// even scroll speed (view only)
+	TheWritableGlobalData->m_remasterCameraShake = optionPref.getRemasterCameraShake();	// smooth camera shake (drawing camera only)
+	TheWritableGlobalData->m_remasterCameraShakeStrength = optionPref.getRemasterCameraShakeStrength();
 	TheWritableGlobalData->m_observerStatsFontSize = optionPref.getObserverStatsFontSize();
 	TheWritableGlobalData->m_observerNotificationFontSize = optionPref.getObserverNotificationFontSize();
 	TheWritableGlobalData->m_observerNotificationSpecialPowerUsage = optionPref.getObserverNotificationSpecialPowerUsage();
@@ -1932,6 +1941,41 @@ bool RemasterCamera_EvenScroll()
 			return false;
 	}
 	return TheGlobalData->m_remasterEvenScroll != 0;
+}
+
+// 0 Hour Remastered (explosion polish, camera shake): is the smooth shake on, and how strong? Options.ini RemasterCameraShake /
+// RemasterCameraShakeStrength, each overridden by its command line switch when that is readable. Asked by the view
+// (W3DView) only; never by game logic. Off in a headless run.
+bool RemasterCameraShake_On()
+{
+	if (TheGlobalData == nullptr || TheGlobalData->m_headless)
+		return false;
+	const AsciiString& sw = TheGlobalData->m_remasterCameraShakeSwitch;
+	if (sw.isNotEmpty())
+	{
+		if (sw.compareNoCase("on") == 0 || sw.compareNoCase("1") == 0)
+			return true;
+		if (sw.compareNoCase("off") == 0 || sw.compareNoCase("0") == 0)
+			return false;
+	}
+	return TheGlobalData->m_remasterCameraShake != 0;
+}
+
+float RemasterCameraShake_Strength()
+{
+	if (TheGlobalData == nullptr || TheGlobalData->m_headless)
+		return 1.0f;
+	const AsciiString& sw = TheGlobalData->m_remasterCameraShakeStrengthSwitch;
+	if (sw.isNotEmpty())
+	{
+		// an unreadable switch falls through to the Options.ini value
+		const char* text = sw.str();
+		char* endp = nullptr;
+		const double v = strtod(text, &endp);
+		if (endp != text && *endp == 0 && v >= 0.0 && v <= (double)REMASTER_SHAKE_STRENGTH_MAX_PERCENT)
+			return RemasterCameraShake_StrengthKey(text);
+	}
+	return RemasterCameraShake_StrengthKey(TheGlobalData->m_remasterCameraShakeStrength.str());
 }
 
 // 0 Hour Remastered (smooth shroud): is the switch on? Options.ini RemasterSmoothShroud, overridden by -remasterSmoothShroud

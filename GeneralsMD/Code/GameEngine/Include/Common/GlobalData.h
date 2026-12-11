@@ -577,6 +577,12 @@ public:
 	AsciiString m_remasterScrollSpeedSwitch;	///< -remasterScrollSpeed <percent>: overrides RemasterScrollSpeed
 	Int m_remasterEvenScroll;	///< 0 Hour Remastered: Options.ini RemasterEvenScroll = Off (default, also when missing) / On: same scroll speed in every direction. View only
 	AsciiString m_remasterEvenScrollSwitch;	///< -remasterEvenScroll <on|off>: overrides RemasterEvenScroll
+	Int m_remasterCameraShake;	///< 0 Hour Remastered: Options.ini RemasterCameraShake = Off (default, also when missing) / On: smooth camera shake from big nearby blasts, drawn in place of the classic one. Drawing camera only, never read by logic
+	AsciiString m_remasterCameraShakeSwitch;	///< -remasterCameraShake <on|off>: overrides RemasterCameraShake
+	AsciiString m_remasterCameraShakeStrength;	///< 0 Hour Remastered: Options.ini RemasterCameraShakeStrength = 0..200 percent (missing = 100). Drawing camera only
+	AsciiString m_remasterCameraShakeStrengthSwitch;	///< -remasterCameraShakeStrength <0..200>: overrides RemasterCameraShakeStrength
+	Int m_remasterCameraShakeDemoFrame;	///< testing aid -remasterCameraShakeDemoAt <frame>[,<level 0..5>]: the view is given one test push at that logic frame (0 = none). Drawing camera only
+	Int m_remasterCameraShakeDemoLevel;	///< the test push's size (3 = severe)
 	Int m_remasterScrollDemoStart;	///< testing aid: the logic frame the scroll demo starts at (300; -remasterScrollDemoAt <frame>)
 	Bool m_remasterScrollDemo;	///< testing aid -remasterScrollDemo: in a game the client scrolls the camera by itself round eight directions and logs how far each went. View only
   Int					m_playStats;									///< Int whether we want to log play stats or not, if <= 0 then we don't log
