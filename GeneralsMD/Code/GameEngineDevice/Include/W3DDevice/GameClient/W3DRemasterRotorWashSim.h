@@ -126,7 +126,15 @@ namespace ZHRRotor
 	/// Dust puffs per second at strength s for a rotor of that radius.
 	inline float dustRate(float s, float rotor)
 	{
-		return 46.0f * s * (0.6f + 0.4f * rotor / 20.0f);
+		return 85.0f * s * (0.6f + 0.4f * rotor / 20.0f);
+	}
+
+	/// How much dust the ground gives (0.4..1) from its colour: grass and other green ground gives much less than bare
+	/// sand, dirt, rock or snow.
+	inline float dustAmount(const float rgb[3])
+	{
+		const float green = rgb[1] - (rgb[0] > rgb[2] ? rgb[0] : rgb[2]);	// how far green leads the other two
+		return 1.0f - 0.6f * clampf(green / 0.06f, 0.0f, 1.0f);
 	}
 
 	/// One dust puff's start values; (px, py) = where on the ground it starts (already chosen by the caller, so the caller
@@ -135,14 +143,14 @@ namespace ZHRRotor
 	{
 		const float out = (9.0f + 13.0f * rnd()) * (0.45f + 0.55f * s) * (0.7f + 0.3f * rotor / 20.0f);
 		const float swirl = out * (0.45f + 0.25f * rnd());	// round the helicopter, always the same way (the rotor's turn)
-		p.size0 = rotor * (0.16f + 0.08f * rnd());
-		p.size1 = rotor * (0.50f + 0.30f * rnd()) * (0.75f + 0.25f * s);
+		p.size0 = rotor * (0.12f + 0.06f * rnd());
+		p.size1 = rotor * (0.34f + 0.22f * rnd()) * (0.75f + 0.25f * s);
 		p.lift = p.size0 * 0.55f;
 		p.x = px; p.y = py; p.z = groundZ + p.lift;
 		p.vx = ox * out - oy * swirl; p.vy = oy * out + ox * swirl;
 		p.vz = 1.5f + 4.5f * rnd() * s;
 		p.age = 0.0f; p.life = 1.1f + 0.9f * rnd();
-		p.alpha = (0.16f + 0.30f * s) * (0.75f + 0.25f * rnd());
+		p.alpha = (0.10f + 0.21f * s) * (0.75f + 0.25f * rnd()) * dustAmount(rgb);
 		p.spin = rnd() * 6.2831853f; p.spinRate = (rnd() - 0.5f) * 1.6f;
 		p.rgb[0] = rgb[0]; p.rgb[1] = rgb[1]; p.rgb[2] = rgb[2];
 		p.used = true;
@@ -155,7 +163,7 @@ namespace ZHRRotor
 			return 0;
 		e.dustCarry += dustRate(s, rotor) * dt;
 		int n = (int)e.dustCarry;
-		if (n > 6) n = 6;
+		if (n > 8) n = 8;
 		e.dustCarry -= (float)n;
 		if (e.dustCarry > 2.0f)
 			e.dustCarry = 2.0f;
@@ -174,12 +182,12 @@ namespace ZHRRotor
 		if (e.ringTimer <= 0.0f)
 		{
 			e.ringTimer = (0.45f + 0.35f * rnd()) / (0.35f + 0.65f * s);
-			ZHRWakes::emitRing(w, x, y, waterZ, ring * 0.55f, ring * (1.5f + 0.7f * s), 1.5f + 0.5f * rnd(), 0.10f + 0.30f * s);
+			ZHRWakes::emitRing(w, x, y, waterZ, ring * 0.55f, ring * (1.5f + 0.7f * s), 1.5f + 0.5f * rnd(), 0.22f + 0.48f * s);
 			++stats.spawnedRings; ++made;
 		}
-		e.dropCarry += 44.0f * s * (0.6f + 0.4f * rotor / 20.0f) * dt;
+		e.dropCarry += 90.0f * s * (0.6f + 0.4f * rotor / 20.0f) * dt;
 		int drops = (int)e.dropCarry;
-		if (drops > 8) drops = 8;
+		if (drops > 10) drops = 10;
 		e.dropCarry -= (float)drops;
 		if (e.dropCarry > 2.0f) e.dropCarry = 2.0f;
 		for (int i = 0; i < drops; ++i)
@@ -191,15 +199,15 @@ namespace ZHRRotor
 			const float out = (10.0f + 14.0f * rnd()) * (0.5f + 0.5f * s);
 			const float swirl = out * 0.5f;
 			d.vx = ox * out - oy * swirl; d.vy = oy * out + ox * swirl;
-			d.vz = (5.0f + 9.0f * rnd()) * (0.5f + 0.5f * s);	// low: the spray is blown flat along the water
+			d.vz = (14.0f + 12.0f * rnd()) * (0.5f + 0.5f * s);	// low: the spray is blown flat along the water (it falls back within half a second)
 			d.age = 0.0f; d.life = 0.5f + 0.5f * rnd();
-			d.size = (1.3f + 1.5f * rnd()) * (0.8f + 0.2f * rotor / 20.0f);
-			d.alpha = 0.30f + 0.40f * s;
+			d.size = (2.0f + 2.2f * rnd()) * (0.8f + 0.2f * rotor / 20.0f);
+			d.alpha = 0.35f + 0.40f * s;
 			d.used = true;
 		}
-		e.foamCarry += 5.0f * s * dt;
+		e.foamCarry += 26.0f * s * dt;
 		int foam = (int)e.foamCarry;
-		if (foam > 2) foam = 2;
+		if (foam > 3) foam = 3;
 		e.foamCarry -= (float)foam;
 		for (int i = 0; i < foam; ++i)
 		{
@@ -209,10 +217,10 @@ namespace ZHRRotor
 			f.x = x + ox * r; f.y = y + oy * r; f.z = waterZ;
 			f.ax = -oy; f.ay = ox;	// lying along the ring
 			f.vx = ox * 7.0f * s; f.vy = oy * 7.0f * s;
-			f.age = 0.0f; f.life = 1.4f + 0.8f * rnd();
-			f.size0 = rotor * 0.10f; f.size1 = rotor * 0.26f;
+			f.age = 0.0f; f.life = 1.3f + 0.9f * rnd();
+			f.size0 = rotor * 0.14f; f.size1 = rotor * 0.34f;
 			f.stretch = 1.9f;
-			f.alpha = 0.22f + 0.38f * s;
+			f.alpha = 0.30f + 0.50f * s;
 			f.spin = 0.0f;
 			f.drag = 0.9f;
 			f.used = true;
@@ -268,10 +276,13 @@ namespace ZHRRotor
 			g[0] = 0.50f; g[1] = 0.45f; g[2] = 0.38f;
 		}
 		const float y = 0.299f * g[0] + 0.587f * g[1] + 0.114f * g[2];
+		const float veg = (1.0f - dustAmount(g)) / 0.6f;
 		for (int i = 0; i < 3; ++i)
 		{
-			float c = lerpf(g[i], y, 0.30f);			// a little greyer
-			c = c + (1.0f - c) * 0.28f;				// a little paler
+			static const float tan[3] = { 1.08f, 1.0f, 0.88f };	// dry dust is warm grey whatever grows on the ground
+			const float warm = lerpf(1.0f, tan[i], clampf((0.9f - y) / 0.4f, 0.0f, 1.0f));	// snow stays white
+			float c = lerpf(g[i], y * warm, 0.50f + 0.35f * veg);	// half the ground's own colour (little of it over grass)
+			c = c + (1.0f - c) * 0.30f;				// paler than the ground
 			const float light = clampf((ambient[i] + diffuse[i] * 0.8f) * 0.9f, 0.0f, 1.15f);
 			out[i] = clampf(c * light, 0.0f, 1.0f);
 		}
