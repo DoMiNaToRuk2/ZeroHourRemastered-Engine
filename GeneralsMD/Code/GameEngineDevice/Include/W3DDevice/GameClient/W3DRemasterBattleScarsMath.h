@@ -91,29 +91,46 @@ const float WIDEN_SHELL = 1.50f, WIDEN_BLAST = 1.55f, WIDEN_BURN = 1.25f, WIDEN_
 
 /// However many marks lie on top of each other, the soot never covers more of the ground than this: a much-shelled
 /// place settles at a charred dark brown-grey with the ground's own detail still showing, not a pool of flat black.
-/// (One mark alone is never darker than this either: see the strengths in pick.)
-const float STACK_CAP = 0.86f;
+/// The limit is not the same everywhere (stackCapAt): it wanders between STACK_CAP_LOW and STACK_CAP from place to
+/// place, so heavily shelled ground comes out mottled - darker and lighter charred places - not one flat dark sheet.
+/// One mark alone is held to the same limit, so a pool of marks is never lighter than a single one.
+const float STACK_CAP = 0.80f;
+const float STACK_CAP_LOW = 0.60f;
+
+inline float noise2(float x, float y, uint32_t seed);
+
+/// The stacking limit at a place on the map (world units), STACK_CAP_LOW..STACK_CAP: broad patches some 40 units
+/// across, smaller ones inside them and a little difference from one ground corner to the next. A hash of the place.
+inline float stackCapAt(float x, float y)
+{
+	const float broad = noise2(x * (1.0f / 46.0f) + 71.0f, y * (1.0f / 46.0f) + 13.0f, 0x5CA2u);
+	const float mid = noise2(x * (1.0f / 17.0f) + 5.0f, y * (1.0f / 17.0f) + 91.0f, 0x5CA3u);
+	const float fine = unit(hashPlace(x, y, 0x5CA4u));
+	const float t = clamp01(0.50f * smooth(0.20f, 0.80f, broad) + 0.34f * mid + 0.16f * fine);
+	return STACK_CAP_LOW + (STACK_CAP - STACK_CAP_LOW) * t;
+}
 
 /// How strong (0..1, at its darkest point) a new mark may be drawn at a place where the older marks under it already
-/// cover 'covered' of the ground, so that all of them together stay within STACK_CAP.
-inline float capAlpha(float want, float covered)
+/// cover 'covered' of the ground, so that all of them together stay within cap (the limit at that place).
+inline float capAlpha(float want, float covered, float cap = STACK_CAP)
 {
-	if (covered >= STACK_CAP)
+	if (covered >= cap)
 		return 0.0f;
 	if (covered < 0.0f)
 		covered = 0.0f;
-	const float room = (STACK_CAP - covered) / (1.0f - covered);
+	const float room = (cap - covered) / (1.0f - covered);
 	return want < room ? want : room;
 }
 
 /// The burnt patch a wreck leaves (halfLength = half the hull's length, world units): half the width of the square its
-/// picture is drawn in. The picture's soot is at half strength about 0.6 of the way out along the hull and gone by
-/// 0.85, so the patch reads as a little smaller than the hull and feathers out at about the hull's own outline.
-const float WRECK_PATCH_WIDEN = 1.45f;
+/// picture is drawn in. The picture's soot is at half strength about two thirds of the way out and gone by about 0.8, and
+/// the picture is 1.7 times longer than wide, so the patch reads as about nine tenths of the hull, long the way the
+/// hull lay, and feathers out at about the hull's own outline.
+const float WRECK_PATCH_WIDEN = 1.80f;
 inline float wreckPatchRadius(float halfLength)
 {
 	const float r = halfLength * WRECK_PATCH_WIDEN;
-	return r < 7.0f ? 7.0f : (r > 34.0f ? 34.0f : r);
+	return r < 8.0f ? 8.0f : (r > 42.0f ? 42.0f : r);
 }
 
 /// Everything decided for a new mark from where it is and how big the blast was.
@@ -136,14 +153,15 @@ inline Pick pick(float x, float y, float blastRadius, int kind)
 	// border), so the square is drawn wider than the blast: the dark middle then comes out about as big as the classic
 	// round mark was. No two marks are quite the same size.
 	static const float widen[KIND_COUNT] = { WIDEN_SHELL, WIDEN_BLAST, WIDEN_BURN, WIDEN_WRECK, WIDEN_SOFT };
-	p.radius = blastRadius * widen[kind] * (0.90f + 0.28f * unit(hash32(h ^ 0x68E31DA4u)));
+	p.radius = blastRadius * widen[kind] * (0.80f + 0.44f * unit(hash32(h ^ 0x68E31DA4u)));
 	if (p.radius < 6.0f)
 		p.radius = 6.0f;
 	p.angle = 6.2831853f * unit(hash32(h ^ 0xB5297A4Du));
-	// never above STACK_CAP: one mark alone is dark soot, not a black hole; a great burn is wide and lighter still; a wreck's
-	// patch is charred ground (its picture is thin and patchy on top of this), clearly lighter than a shell's soot
-	static const float base[KIND_COUNT] = { 0.84f, 0.86f, 0.78f, 0.80f, 0.60f };
-	p.strength = base[kind] * (0.90f + 0.10f * unit(hash32(h ^ 0x1B56C4E9u)));
+	// (when drawn, every mark is also held to the stacking limit of its place) one mark alone is dark soot, not a black hole; a great burn is wide and lighter still; a wreck's
+	// patch is charred ground: its picture is thin, patchy and full of gaps, so it comes out clearly lighter than a shell's soot
+	// (no two marks are quite as dark as each other either)
+	static const float base[KIND_COUNT] = { 0.82f, 0.84f, 0.78f, 0.88f, 0.60f };
+	p.strength = base[kind] * (0.85f + 0.15f * unit(hash32(h ^ 0x1B56C4E9u)));
 	return p;
 }
 
@@ -354,7 +372,7 @@ inline void paint(int variant, float px, float py, float rgb[3], float* alpha)
 	const uint32_t seed = 1000u + (uint32_t)variant * 7919u;
 	float x = px, y = py;
 	if (kind == KIND_WRECK)
-		y *= 1.45f;	// a vehicle is longer than wide (the picture's x runs along the hull)
+		y *= 1.70f;	// a vehicle is longer than wide (the picture's x runs along the hull)
 	else if (kind == KIND_SHELL || kind == KIND_BLAST)
 		y *= 0.86f + 0.40f * unit(hash32(seed ^ 0x5BD1E995u));	// no two are the same roundness (a shell comes in at an angle)
 	const float r = sqrtf(x * x + y * y);
@@ -377,8 +395,9 @@ inline void paint(int variant, float px, float py, float rgb[3], float* alpha)
 	else if (kind == KIND_SHELL)
 	{
 		// a dense soot patch with a torn outline, a few broad smears thrown outwards and a faint smudge around it
-		const float outline = 0.42f + 0.32f * ringNoise(ang, 1.4f, seed + 1u, 3);
-		const float core = smooth(outline, outline * 0.66f, rr);
+		// (each picture has its own size of soot patch and its own rim: some crisp and torn, some soft and smoky)
+		const float outline = 0.36f + 0.10f * unit(hash32(seed ^ 0x2C1B3C6Du)) + 0.32f * ringNoise(ang, 1.4f, seed + 1u, 3);
+		const float core = smooth(outline, outline * (0.36f + 0.34f * unit(hash32(seed ^ 0x297A2D39u))), rr);
 		const float rays = powf(ringNoise(wander, 3.2f, seed + 2u, 2), 2.0f) * 1.9f;
 		const float reach = 0.70f + 0.26f * ringNoise(ang, 2.4f, seed + 3u, 2);
 		const float streak = clamp01(rays) * smooth(reach, reach * 0.45f, rr) * 0.80f * (0.55f + 0.45f * grain);
@@ -415,20 +434,27 @@ inline void paint(int variant, float px, float py, float rgb[3], float* alpha)
 	}
 	else	// KIND_WRECK
 	{
-		// Charred ground where a hull burnt out: no hard core and no outline. The soot thins out over a long, uneven
-		// feather (the distance it is looked up with wanders with broad noise, so the patch is lumpy, not an oval), it
-		// is patchy inside (the ground shows through between the darker places) and only a few blotches near the middle,
-		// where fuel and oil burnt, are properly dark.
-		const float wob = (fbm(px * 2.6f + 11.0f, py * 2.6f + 17.0f, seed + 1u, 3) - 0.5f) * 0.30f;
-		const float rw = r + wob + rag * 0.10f;
-		const float outline = 0.74f + 0.18f * ringNoise(ang, 1.6f, seed + 3u, 2);
-		const float body = smooth(outline, outline * 0.42f, rw);
-		const float patch = 0.62f + 0.38f * smooth(0.28f, 0.66f, blotch);
-		const float oil = smooth(0.46f, 0.62f, fbm(px * 4.2f + 5.0f, py * 4.2f + 9.0f, seed + 2u, 3)) * smooth(0.66f, 0.15f, r) * body;
-		const float dust = smooth(0.94f, 0.40f, rw) * 0.09f * (0.4f + blotch);
-		a = body * patch * (0.80f + 0.20f * grain) * 0.88f;
-		a = 1.0f - (1.0f - a) * (1.0f - oil * 0.62f) * (1.0f - dust);
+		// Charred ground where a hull burnt out: no hard core and no clean outline. The outline has a few broad lobes
+		// and bays (the distance it is looked up with wanders with broad noise and its reach changes round the patch),
+		// its rim is torn by fine noise, bare ground shows through in gaps towards the rim, it is patchy inside, flecks
+		// of pale ash lie on it and a little thrown soot lies just outside it. Only a few blotches near the middle,
+		// where fuel and oil burnt, are a little darker.
+		const float wob = (fbm(px * 2.4f + 11.0f, py * 2.4f + 17.0f, seed + 1u, 3) - 0.5f) * 0.52f;
+		const float rw = r + wob + rag * 0.24f;
+		const float outline = 0.60f + 0.34f * ringNoise(ang, 2.1f, seed + 3u, 3);
+		float body = smooth(outline, outline * 0.72f, rw);
+		const float gaps = smooth(0.54f, 0.70f, fbm(px * 6.5f + 2.0f, py * 6.5f + 8.0f, seed + 12u, 3)) * smooth(0.18f, 0.60f, rw / outline);
+		body *= 1.0f - 0.55f * gaps;
+		const float patch = 0.76f + 0.24f * smooth(0.28f, 0.66f, blotch);
+		const float oil = smooth(0.46f, 0.62f, fbm(px * 4.2f + 5.0f, py * 4.2f + 9.0f, seed + 2u, 3)) * smooth(0.60f, 0.12f, r) * body;
+		const float fleck = smooth(0.69f, 0.79f, fbm(px * 24.0f + 1.0f, py * 24.0f + 4.0f, seed + 13u, 2));
+		const float thrown = smooth(0.62f, 0.76f, fbm(px * 21.0f + 9.0f, py * 21.0f + 3.0f, seed + 14u, 2)) * smooth(outline * 1.30f, outline * 0.70f, rw) * 0.26f;
+		const float dust = smooth(0.94f, 0.40f, rw) * 0.07f * (0.4f + blotch);
+		a = body * patch * (0.86f + 0.14f * grain);
+		a = 1.0f - (1.0f - a) * (1.0f - oil * 0.42f) * (1.0f - dust);
+		a = a * (1.0f - 0.25f * fleck) + thrown * (1.0f - body);
 		ash = smooth(outline * 0.30f, outline * 0.95f, rw) * 0.80f;
+		ash = ash + (1.45f - ash) * fleck * body;	// ash flecks are paler than the rim's dust
 	}
 	// every picture ends well inside its cell (so neighbours on the sheet never show at a mark's edge)
 	const float edge = px * px > py * py ? fabsf(px) : fabsf(py);
@@ -439,16 +465,19 @@ inline void paint(int variant, float px, float py, float rgb[3], float* alpha)
 	const float t = clamp01(ash * (0.75f + 0.5f * grain));
 	if (kind == KIND_WRECK)
 	{
-		// charred earth: dark brown-grey, paler and dustier towards the rim
-		rgb[0] = 0.115f + (0.235f - 0.115f) * t;
-		rgb[1] = 0.094f + (0.196f - 0.094f) * t;
-		rgb[2] = 0.078f + (0.158f - 0.078f) * t;
+		// charred earth: dark brown-grey, paler and dustier towards the rim, with flecks of pale grey ash
+		const float t2 = ash * (0.75f + 0.5f * grain);
+		const float pale = t2 > 1.0f ? (t2 - 1.0f > 0.6f ? 0.6f : t2 - 1.0f) : 0.0f;
+		rgb[0] = 0.115f + (0.235f - 0.115f) * t + 0.20f * pale;
+		rgb[1] = 0.094f + (0.196f - 0.094f) * t + 0.19f * pale;
+		rgb[2] = 0.078f + (0.158f - 0.078f) * t + 0.17f * pale;
 	}
 	else
 	{
-		rgb[0] = 0.082f + (0.205f - 0.082f) * t;
-		rgb[1] = 0.069f + (0.170f - 0.069f) * t;
-		rgb[2] = 0.058f + (0.135f - 0.058f) * t;
+		// (charred, not pitch black: where many marks lie on each other the ground ends up this colour, lit by the sun)
+		rgb[0] = 0.112f + (0.215f - 0.112f) * t;
+		rgb[1] = 0.094f + (0.180f - 0.094f) * t;
+		rgb[2] = 0.078f + (0.145f - 0.078f) * t;
 	}
 }
 

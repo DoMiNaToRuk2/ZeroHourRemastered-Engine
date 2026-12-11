@@ -302,8 +302,8 @@ std::vector<Under> s_under;
 std::vector<float> s_markAlpha;	// every mark's strength right now (strength x fade), same order as s_marks
 std::vector<float> s_roomGrid;	// per ground corner under the mark being built: how much of its strength the limit leaves (-1 = not worked out yet)
 
-/// How much of the ground at this place the older marks (s_under) already cover, 0..STACK_CAP.
-float coveredAt(float x, float y)
+/// How much of the ground at this place the older marks (s_under) already cover, 0..cap (the stacking limit there).
+float coveredAt(float x, float y, float cap)
 {
 	float clear = 1.0f;
 	for (const Under& u : s_under)
@@ -318,8 +318,8 @@ float coveredAt(float x, float y)
 		const int px = (u.variant % ATLAS_CELLS) * CPU_CELL + (int)((0.5f + 0.5f * lx) * (float)CPU_CELL);
 		const int py = (u.variant / ATLAS_CELLS) * CPU_CELL + (int)((0.5f + 0.5f * ly) * (float)CPU_CELL);
 		clear *= 1.0f - u.alpha * (float)s_cpuAlpha[(size_t)py * CPU_PIXELS + px] * (1.0f / 255.0f);
-		if (clear <= 1.0f - STACK_CAP)
-			return STACK_CAP;
+		if (clear <= 1.0f - cap)
+			return cap;
 	}
 	return 1.0f - clear;
 }
@@ -348,7 +348,7 @@ void gatherUnder(size_t index)
 }
 
 /// Cut one mark to the ground and add its triangles. alpha = its strength now; where older marks lie under it (s_under)
-/// it is drawn weaker, so that all of them together never cover more of the ground than STACK_CAP.
+/// it is drawn weaker, so that all of them together never cover more of the ground than the stacking limit of the place (stackCapAt).
 /// FALSE = the tile's buffers are full.
 bool buildMark(BaseHeightMapRenderObjClass* terrain, WorldHeightMap* map, const Mark& m, float alpha, unsigned light, Tile& t, bool* held)
 {
@@ -361,7 +361,8 @@ bool buildMark(BaseHeightMapRenderObjClass* terrain, WorldHeightMap* map, const 
 	if (maxX > map->getXExtent() - border - 2) maxX = map->getXExtent() - border - 2;
 	if (maxY > map->getYExtent() - border - 2) maxY = map->getYExtent() - border - 2;
 	const unsigned plain = ((unsigned)(alpha * 255.0f + 0.5f) << 24) | light;
-	const bool limited = !s_under.empty() && maxX >= minX && maxY >= minY;
+	// (a mark with nothing under it is held to the limit of its place too: a pool of marks is never lighter than one mark)
+	const bool limited = !s_cpuAlpha.empty() && maxX >= minX && maxY >= minY;
 	const Int gridW = maxX - minX + 2;
 	if (limited)
 		s_roomGrid.assign((size_t)gridW * (size_t)(maxY - minY + 2), -1.0f);
@@ -416,8 +417,11 @@ bool buildMark(BaseHeightMapRenderObjClass* terrain, WorldHeightMap* map, const 
 						float& slot = s_roomGrid[(size_t)(j - minY + (c >> 1)) * gridW + (size_t)(i - minX + (c & 1))];
 						if (slot < 0.0f)
 						{
-							slot = capAlpha(alpha, coveredAt((c & 1) ? x1 : x0, (c >> 1) ? y1 : y0)) / alpha;
-							if (slot < 0.98f)
+							const float px = (c & 1) ? x1 : x0, py = (c >> 1) ? y1 : y0;
+							const float cap = stackCapAt(px, py);
+							const float covered = coveredAt(px, py, cap);
+							slot = capAlpha(alpha, covered, cap) / alpha;
+							if (slot < 0.98f && covered > 0.02f)
 								*held = true;
 						}
 						room[c] = slot;

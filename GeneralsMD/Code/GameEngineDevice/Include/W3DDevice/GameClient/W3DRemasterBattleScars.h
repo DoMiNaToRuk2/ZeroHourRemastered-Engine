@@ -15,7 +15,8 @@
 //  - the marks are thin dark soot blended over the lit ground with the ground's own light level, so sun, shadows and
 //    the ground's detail still show through them;
 //  - however many marks pile up on one spot, together they never cover more than a fixed share of the ground
-//    (STACK_CAP): a much-shelled place ends up charred dark brown-grey, darker than one mark, never flat black.
+//    (stackCapAt, a little different from place to place): a much-shelled place ends up mottled charred dark
+//    brown-grey, never lighter than one mark and never flat black.
 //
 // Rules this file keeps: it only draws. It never changes the height map, pathing, objects or any game logic, it reads
 // the logic frame number only as a clock, and it uses no random numbers at all (hashes of positions). With the switch
