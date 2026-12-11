@@ -33,7 +33,7 @@ float RemasterCameraShake_Strength();	///< 0 .. 2 (percent / 100)
 constexpr const float REMASTER_SHAKE_STRENGTH_MAX_PERCENT = 200.0f;
 constexpr const int REMASTER_SHAKE_LEVELS = 6;	///< subtle, normal, strong, severe, cine extreme, cine insane (View::CameraShakeType order)
 constexpr const int REMASTER_SHAKE_SLOTS = 8;	///< blasts felt at the same time
-constexpr const float REMASTER_SHAKE_CAP_UNITS = 4.0f;	///< the largest push at strength 100, in map units (about 1% of the screen width at the default zoom)
+constexpr const float REMASTER_SHAKE_CAP_UNITS = 5.5f;	///< the largest push at strength 100, in map units (about 12 pixels of a 1600 wide picture at the default zoom)
 constexpr const float REMASTER_SHAKE_LOGIC_FPS = 30.0f;
 constexpr const float REMASTER_SHAKE_LIFE_IN_DECAYS = 5.0f;	///< a push is dropped after 5 decay times (0.7% left)
 
@@ -63,7 +63,7 @@ inline int RemasterCameraShake_ClampLevel(int level)
 /// The push of a blast right under the camera's look-at point, in map units, at strength 100.
 inline float RemasterCameraShake_LevelPush(int level)
 {
-	static const float push[REMASTER_SHAKE_LEVELS] = { 0.30f, 0.60f, 1.25f, 2.30f, 3.10f, 3.70f };
+	static const float push[REMASTER_SHAKE_LEVELS] = { 0.40f, 0.85f, 1.75f, 3.20f, 4.30f, 5.00f };
 	return push[RemasterCameraShake_ClampLevel(level)];
 }
 
@@ -220,7 +220,7 @@ public:
 			o.x += env * (s.dirX * main - s.dirY * side);
 			o.y += env * (s.dirY * main + s.dirX * side);
 			o.z += env * up;
-			o.roll += env * 0.0011f * s.rollSign * sinf(0.83f * w);	// 2.3 units -> at most 0.15 degrees
+			o.roll += env * 0.0011f * s.rollSign * sinf(0.83f * w);	// 3.2 units -> at most 0.2 degrees
 		}
 		return o;
 	}
