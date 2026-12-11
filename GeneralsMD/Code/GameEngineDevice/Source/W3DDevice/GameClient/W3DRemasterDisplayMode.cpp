@@ -134,6 +134,9 @@ void W3DRemasterDisplayMode_OnStart(bool nativeRenderer)
 		// The device does not exist yet and the window is still hidden: only the window style and the notes change here;
 		// the device is then created in this mode (the window is sized and placed with it).
 		prepareMode(s_mode);
+		// WinMain made a fullscreen window topmost; a window or a borderless window must not stay on top of other programs
+		if (s_mode != REMASTER_DISPLAY_FULLSCREEN && ApplicationHWnd)
+			SetWindowPos(ApplicationHWnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED);
 	}
 	NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterDisplayMode: start mode %s (Options.ini %s, switch %s, -win/-fullscreen %s, renderer %s); Alt+Enter switches",
 		RemasterDisplayMode_Name(s_mode), RemasterDisplayMode_Name(optionsMode), RemasterDisplayMode_Name(switchMode),
