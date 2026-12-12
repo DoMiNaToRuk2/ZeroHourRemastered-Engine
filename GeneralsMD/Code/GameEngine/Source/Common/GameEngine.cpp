@@ -96,6 +96,7 @@
 #include "GameClient/Water.h"
 #include "GameClient/TerrainRoads.h"
 #include "GameClient/MetaEvent.h"
+#include "GameClient/RemasterKeyBindings.h"
 #include "GameClient/MapUtil.h"
 #include "GameClient/GameWindowManager.h"
 #include "GameClient/GlobalLanguage.h"
@@ -729,6 +730,7 @@ void GameEngine::init()
 #endif
 
 		TheMetaMap->generateMetaMap();
+		RemasterKeyBindings_Apply(TheMetaMap);	// Zero Hour Remastered (hotkeys): the player's own keys, UserData\ZHR_KeyBindings.ini
 		TheMetaMap->verifyMetaMap();
 
 

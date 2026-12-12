@@ -62,6 +62,7 @@
 #endif
 
 MetaMap *TheMetaMap = nullptr;
+RemasterKeyHooks TheRemasterKeyHooks = { nullptr, nullptr };	// Zero Hour Remastered (hotkeys): test hooks, null in play
 
 
 
@@ -418,6 +419,26 @@ static const char * findGameMessageNameByType(GameMessage::Type type)
 }
 
 //-------------------------------------------------------------------------------------------------
+// Zero Hour Remastered (hotkeys): quiet lookups for the player's own key file (RemasterKeyBindings.cpp).
+GameMessage::Type MetaMapFindMetaTypeQuiet(const char* name)
+{
+	if (name == nullptr)
+		return GameMessage::MSG_INVALID;
+	for (const LookupListRec* metaNames = GameMessageMetaTypeNames; metaNames->name; metaNames++)
+		if (stricmp(metaNames->name, name) == 0)
+			return (GameMessage::Type)metaNames->value;
+	return GameMessage::MSG_INVALID;
+}
+
+const char* MetaMapMetaTypeNameQuiet(GameMessage::Type type)
+{
+	for (const LookupListRec* metaNames = GameMessageMetaTypeNames; metaNames->name; metaNames++)
+		if (metaNames->value == (Int)type)
+			return metaNames->name;
+	return nullptr;
+}
+
+//-------------------------------------------------------------------------------------------------
 static Bool isMessageUsable(CommandUsableInType usableIn)
 {
 	// We will ignore all commands if the game client has not yet incremented to frame 1.
@@ -455,6 +476,10 @@ GameMessageDisposition MetaEventTranslator::translateGameMessage(const GameMessa
 	if (t == GameMessage::MSG_RAW_KEY_DOWN || t == GameMessage::MSG_RAW_KEY_UP)
 	{
 		onKeyEvent(msg, disp);
+	}
+	else if (t == GameMessage::MSG_FRAME_TICK && TheRemasterKeyHooks.onFrameTick != nullptr)
+	{
+		TheRemasterKeyHooks.onFrameTick();
 	}
 	else if (t > GameMessage::MSG_RAW_MOUSE_BEGIN && t < GameMessage::MSG_RAW_MOUSE_END )
 	{
@@ -659,7 +684,11 @@ void MetaEventTranslator::onKeyPressed(GameMessageDisposition &disp, Int systemK
 					break;
 				}
 
-				/*GameMessage *metaMsg =*/ TheMessageStream->appendMessage(map->m_meta);
+				// Zero Hour Remastered (hotkeys): test hook (null in play); a headless key test does not pass the command on
+				const Bool swallowForTest = TheRemasterKeyHooks.onKeyResult != nullptr &&
+					TheRemasterKeyHooks.onKeyResult(keyType, keyModState, systemKeyState, map->m_meta);
+				if (!swallowForTest)
+					/*GameMessage *metaMsg =*/ TheMessageStream->appendMessage(map->m_meta);
 				//DEBUG_LOG(("Frame %d: MetaEventTranslator::translateGameMessage() normal: %s", TheGameLogic->getFrame(), findGameMessageNameByType(map->m_meta)));
 			}
 
@@ -667,6 +696,9 @@ void MetaEventTranslator::onKeyPressed(GameMessageDisposition &disp, Int systemK
 			break;
 		}
 	}
+
+	if (TheRemasterKeyHooks.onKeyResult != nullptr && disp == KEEP_MESSAGE && (systemKeyState & KEY_STATE_AUTOREPEAT) == 0)
+		TheRemasterKeyHooks.onKeyResult(keyType, keyModState, systemKeyState, GameMessage::MSG_INVALID);
 
 	if (systemKeyState & KEY_STATE_DOWN)
 	{
