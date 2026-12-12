@@ -705,6 +705,7 @@ float4 ps_main(VsOut i, bool front : SV_IsFrontFace) : SV_Target
 		// cell's class is found by its name, getTerrainNameAt)
 		std::vector<ZhrGrass::ClassEntry> classes;
 		std::vector<AsciiString> classNames;
+		std::vector<unsigned char> classGreenMask;	// grassart's greenMask rows: grass only where the ground itself is green
 		for (int i = 0; i < NUM_TEXTURE_CLASSES; ++i)
 		{
 			TXTextureClass tc = hm->getTextureFromIndex(i);
@@ -724,7 +725,7 @@ float4 ps_main(VsOut i, bool front : SV_IsFrontFace) : SV_Target
 				if (row >= 0)
 				{
 					e.set = kZhrGrassTerrain[row].fineSet;
-					e.density = kZhrGrassTerrain[row].density * (kZhrGrassTerrain[row].greenMask ? 0.5f : 1.0f);
+					e.density = kZhrGrassTerrain[row].density;
 				}
 				else
 				{
@@ -743,6 +744,16 @@ float4 ps_main(VsOut i, bool front : SV_IsFrontFace) : SV_Target
 			}
 			classes.push_back(e);
 			classNames.push_back(tc.name);
+			{
+				bool gm = false;
+				for (int r = 0; r < (int)(sizeof(kZhrGrassTerrain) / sizeof(kZhrGrassTerrain[0])) && !tc.name.isEmpty(); ++r)
+					if (_stricmp(kZhrGrassTerrain[r].name, tc.name.str()) == 0)
+					{
+						gm = kZhrGrassTerrain[r].greenMask != 0;
+						break;
+					}
+				classGreenMask.push_back(gm ? 1 : 0);
+			}
 		}
 		int namedCells = 0;
 		std::vector<unsigned char> cellSet((size_t)W * H, 0);
@@ -759,8 +770,18 @@ float4 ps_main(VsOut i, bool front : SV_IsFrontFace) : SV_Target
 						c = k;
 				if (c < 0)
 					continue;
-				cellSet[(size_t)cy * W + cx] = (unsigned char)classes[c].set;
-				cellDensity[(size_t)cy * W + cx] = classes[c].density;
+				float cd = classes[c].density;
+				if (classGreenMask[c])
+				{
+					// sand / snow / dirt tiles with grass patches painted in: keep the tufts on the green parts only (the cell's own
+					// texture colour: greenness g - (r + b) / 2, fading in from 0.02 to 0.06)
+					RGBColor gc;
+					hm->getTerrainColorAt(((float)(cx - border) + 0.5f) * MAP_XY_FACTOR, ((float)(cy - border) + 0.5f) * MAP_XY_FACTOR, &gc);
+					const float gn = gc.green - 0.5f * (gc.red + gc.blue);
+					cd = (gc.green > gc.red * 0.95f) ? cd * ZhrGrass::sat((gn - 0.02f) / 0.04f) : 0.0f;
+				}
+				cellSet[(size_t)cy * W + cx] = cd > 0.0f ? (unsigned char)classes[c].set : 0;
+				cellDensity[(size_t)cy * W + cx] = cd;
 				++namedCells;
 			}
 		std::vector<unsigned char> road((size_t)W * H, 0);

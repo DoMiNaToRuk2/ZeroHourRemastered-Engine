@@ -74,7 +74,7 @@ namespace ZhrGrass
 	/// Candidate tufts per 10 x 10 cell at full density (each kept with the cell's density x the noise)
 	inline int candidatesPerCell(int density)
 	{
-		static const int n[4] = { 2, 4, 7, 11 };
+		static const int n[4] = { 2, 5, 9, 14 };
 		return n[density < 0 ? 0 : (density > 3 ? 3 : density)];
 	}
 
@@ -314,7 +314,7 @@ namespace ZhrGrass
 	{
 		switch (fine)
 		{
-		case 4: return 0.7f;
+		case 4: return 0.55f;
 		case 6: return 0.35f;
 		default: return 1.0f;
 		}
