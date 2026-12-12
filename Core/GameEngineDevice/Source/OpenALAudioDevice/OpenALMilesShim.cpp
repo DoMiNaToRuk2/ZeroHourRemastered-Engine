@@ -78,6 +78,8 @@
 #include <algorithm>
 
 #define AL_NO_PROTOTYPES
+#include "OpenALAudioDevice/RemasterSoundMath.h"	// Zero Hour Remastered (sound track): device matching
+#define ALC_ALL_DEVICES_SPECIFIER_ZHR 0x1013	// ALC_ENUMERATE_ALL_EXT's ALC_ALL_DEVICES_SPECIFIER
 #define ALC_NO_PROTOTYPES
 #include <AL/al.h>
 #include <AL/alc.h>
@@ -342,6 +344,7 @@ struct ShimSound
 	std::vector<uint8_t> pcm;
 	ALuint bufferNative; // as stored (3-D samples; stereo 2-D samples)
 	ALuint buffer2D;     // mono duplicated to stereo, for 2-D samples
+	float peak;          // Zero Hour Remastered (sound track): loudest sample 0..1, -1 = not measured yet (peak meter)
 };
 
 struct Voice
@@ -443,6 +446,7 @@ struct ShimStream
 	F32 pan;
 	AILSTREAMCB callback;
 	unsigned generation;
+	float chunkPeak;            // Zero Hour Remastered (sound track): loudest sample of the last chunk queued (peak meter)
 };
 
 //-------------------------------------------------------------------------------------------------
@@ -502,6 +506,37 @@ static ShimState g;
 // 0 Hour Remastered (comfort options): the master volume as a plain gain on the OpenAL listener, so it scales
 // every source (sound effects, voices, music streams, ambient) on top of their own levels. 1 = unchanged.
 static F32 s_masterGain = 1.0f;
+
+// Zero Hour Remastered (sound track): the output device the player picked (RemasterAudioDevice; empty = the Windows
+// default, as before) and the soft limiter on the final mix (RemasterAudioLimiter; off = Miles-style hard clipping, as
+// before). Set by the manager before AIL_quick_startup; read only here.
+static std::string s_wantDevice;
+static bool s_wantLimiter = false;
+static std::string s_openedDevice;   // what OpenAL says it opened
+static int s_deviceResult = 0;       // 0 default asked, 1 picked device opened, -1 picked device not found, -2 found but failed
+static int s_limiterResult = 0;      // 0 off, 1 on, -1 asked but the DLL has no ALC_SOFT_output_limiter
+
+// Zero Hour Remastered (sound track): lost output device. When the device the game plays on goes away (headset or USB
+// speakers unplugged, the device disabled) OpenAL Soft marks it disconnected and every sound is silent for the rest of
+// the game. The service thread checks once a second and moves the sound to the Windows default device
+// (ALC_SOFT_reopen_device keeps every source, buffer and setting). Sound output only.
+#define ALC_CONNECTED_ZHR 0x313	// ALC_EXT_disconnect
+typedef ALCboolean (ALC_APIENTRY *ZhrReopenDeviceFn)(ALCdevice *device, const ALCchar *name, const ALCint *attribs);
+typedef void (ALC_APIENTRY *ZhrGetIntegervFn)(ALCdevice *device, ALCenum param, ALCsizei size, ALCint *values);
+static ZhrReopenDeviceFn s_reopenDevice = nullptr;
+static ZhrGetIntegervFn s_getIntegerv = nullptr;
+static std::vector<ALCint> s_deviceAttrs;   // the attributes the context was made with (reopen keeps them)
+static unsigned s_watchTicks = 0;
+static bool s_deviceLost = false;           // disconnected and not reopened yet
+static int s_reopenCount = 0;
+static unsigned s_reopenFailures = 0;
+
+// Zero Hour Remastered (sound track): audio peak meter (tests only, -remasterAudioPeakLog).
+static bool s_peakOn = false;
+static float s_peakMax = 0.0f;
+static U32 s_peakTicks = 0;
+static U32 s_peakOver = 0;
+static U32 s_peakVoices = 0;
 
 static void initLocks()
 {
@@ -1051,6 +1086,7 @@ static ShimSound *newSound(uint32_t rate, uint16_t channels, uint16_t bits)
 	s->bits = bits;
 	s->bufferNative = 0;
 	s->buffer2D = 0;
+	s->peak = -1.0f;
 	initLocks();
 	EnterCriticalSection(&g.graveLock);
 	g.liveSounds.insert(s);
@@ -1162,6 +1198,64 @@ void AIL_shim_set_master_gain(F32 gain)
 	s_masterGain = gain;
 	if (running())
 		al.alListenerf(AL_GAIN, gain);
+}
+
+void AIL_shim_set_output_device(const char *name)
+{
+	initLocks();
+	ShimLock lock;
+	s_wantDevice = name ? name : "";
+}
+
+void AIL_shim_set_output_limiter(bool on)
+{
+	initLocks();
+	ShimLock lock;
+	s_wantLimiter = on;
+}
+
+int AIL_shim_output_device_result(const char **openedName)
+{
+	if (openedName)
+		*openedName = s_openedDevice.c_str();
+	return s_deviceResult;
+}
+
+int AIL_shim_output_limiter_result()
+{
+	return s_limiterResult;
+}
+
+int AIL_shim_device_reopens(const char **name)
+{
+	initLocks();
+	ShimLock lock;
+	static std::string copy;
+	copy = s_openedDevice;
+	if (name)
+		*name = copy.c_str();
+	return s_reopenCount;
+}
+
+void AIL_shim_set_peak_meter(bool on)
+{
+	initLocks();
+	ShimLock lock;
+	s_peakOn = on;
+}
+
+bool AIL_shim_take_peak(F32 *maxPeak, U32 *ticks, U32 *ticksOver, U32 *maxVoices)
+{
+	initLocks();
+	ShimLock lock;
+	if (maxPeak) *maxPeak = s_peakMax;
+	if (ticks) *ticks = s_peakTicks;
+	if (ticksOver) *ticksOver = s_peakOver;
+	if (maxVoices) *maxVoices = s_peakVoices;
+	const bool any = s_peakTicks != 0;
+	s_peakMax = 0.0f;
+	s_peakTicks = s_peakOver = s_peakVoices = 0;
+	return any;
 }
 
 F32 AIL_shim_master_gain()
@@ -1514,6 +1608,15 @@ static void streamFill(ShimStream *s)
 		}
 		if (have == 0)
 			break;
+		if (s_peakOn) {
+			int m = 0;
+			for (size_t i = 0; i < have * 2; ++i) {
+				const int a = chunk[i] < 0 ? -(int)chunk[i] : (int)chunk[i];
+				if (a > m)
+					m = a;
+			}
+			s->chunkPeak = (float)m / 32768.0f;
+		}
 		ALuint b = s->freeBuffers.back();
 		s->freeBuffers.pop_back();
 		al.alBufferData(b, AL_FORMAT_STEREO16, chunk.data(), (ALsizei)(have * 2 * sizeof(int16_t)), (ALsizei)s->decoder->rate());
@@ -1542,8 +1645,8 @@ static bool streamService(ShimStream *s)
 		s->started = false;
 		return true;
 	}
-	if (!s->hasAL)
-		return false;
+	if (!s->hasAL || s_deviceLost)
+		return false; // Zero Hour Remastered (sound track): device lost - hold the stream until the sound is back
 	ALint processed = 0;
 	al.alGetSourcei(s->source, AL_BUFFERS_PROCESSED, &processed);
 	while (processed-- > 0 && !s->queued.empty()) {
@@ -1580,6 +1683,104 @@ struct PendingCallback
 	void *handle;
 };
 
+/// Zero Hour Remastered (sound track): once a second, a lost output device -> the Windows default. Shim lock held.
+static void watchDevice()
+{
+	if (!s_getIntegerv || !s_reopenDevice || !g.device)
+		return;
+	ALCint connected = 1;
+	s_getIntegerv(g.device, ALC_CONNECTED_ZHR, 1, &connected); // an atomic read in OpenAL Soft: cheap every tick
+	if (connected != 0) {
+		s_deviceLost = false;
+		return;
+	}
+	// Lost: streams hold their place (streamService) instead of racing through the music while nothing plays.
+	if (s_deviceLost && ++s_watchTicks < 1000 / SERVICE_PERIOD_MS)
+		return;
+	s_deviceLost = true;
+	s_watchTicks = 0;
+	// nullptr = the Windows default device (OpenAL Soft follows it from then on)
+	if (s_reopenDevice(g.device, nullptr, s_deviceAttrs.empty() ? nullptr : s_deviceAttrs.data())) {
+		++s_reopenCount;
+		s_deviceLost = false;
+		const ALCenum nameEnum = al.alcIsExtensionPresent(nullptr, "ALC_ENUMERATE_ALL_EXT") ? ALC_ALL_DEVICES_SPECIFIER_ZHR : ALC_DEVICE_SPECIFIER;
+		const ALCchar *opened = al.alcGetString(g.device, nameEnum);
+		s_openedDevice = opened ? opened : "";
+	} else {
+		++s_reopenFailures; // no device at all right now: try again next second
+	}
+}
+
+/// Loudest sample of a sound, 0..1 (measured once). Shim lock held.
+static float soundPeak(ShimSound *s)
+{
+	if (s->peak >= 0.0f)
+		return s->peak;
+	int m = 0;
+	if (s->bits == 16) {
+		const int16_t *p = (const int16_t *)s->pcm.data();
+		const size_t n = s->pcm.size() / 2;
+		for (size_t i = 0; i < n; ++i) {
+			const int a = p[i] < 0 ? -(int)p[i] : (int)p[i];
+			if (a > m)
+				m = a;
+		}
+		s->peak = (float)m / 32768.0f;
+	} else {
+		for (size_t i = 0; i < s->pcm.size(); ++i) {
+			const int a = abs((int)s->pcm[i] - 128);
+			if (a > m)
+				m = a;
+		}
+		s->peak = (float)m / 128.0f;
+	}
+	return s->peak;
+}
+
+/// Zero Hour Remastered (sound track): one peak meter reading (worst case: every voice's loudest sample at once).
+static void meterPeak()
+{
+	float sumL = 0.0f, sumR = 0.0f;
+	U32 voices = 0;
+	for (size_t i = 0; i < g.samples2D.size(); ++i) {
+		const Voice *v = &g.samples2D[i]->v;
+		if (!v->alive || !v->started || v->paused || !v->sound)
+			continue;
+		const float a = milesGain2D(v->volume, v->pan) * soundPeak(v->sound);
+		sumL += a;
+		sumR += a;
+		++voices;
+	}
+	for (size_t i = 0; i < g.samples3D.size(); ++i) {
+		const Voice *v = &g.samples3D[i]->v;
+		if (!v->alive || !v->started || v->paused || !v->sound)
+			continue;
+		float l, r;
+		milesGains3D(v, l, r);
+		const float pk = soundPeak(v->sound);
+		sumL += l * pk;
+		sumR += r * pk;
+		++voices;
+	}
+	for (size_t i = 0; i < g.streams.size(); ++i) {
+		const ShimStream *s = g.streams[i];
+		if (!s->alive || !s->started || s->paused || s->silent)
+			continue;
+		const float a = milesGain2D(s->volume, s->pan) * s->chunkPeak;
+		sumL += a;
+		sumR += a;
+		++voices;
+	}
+	const float peak = (sumL > sumR ? sumL : sumR) * s_masterGain;
+	if (peak > s_peakMax)
+		s_peakMax = peak;
+	if (peak > 1.0f)
+		++s_peakOver;
+	if (voices > s_peakVoices)
+		s_peakVoices = voices;
+	++s_peakTicks;
+}
+
 static void serviceTick()
 {
 	std::vector<PendingCallback> pending;
@@ -1587,6 +1788,9 @@ static void serviceTick()
 		ShimLock lock;
 		if (!running())
 			return;
+		watchDevice();
+		if (s_peakOn)
+			meterPeak();
 		// Streams closed since the last tick: no callback in flight can refer to them any more.
 		for (size_t i = 0; i < g.closedStreams.size(); ++i)
 			delete g.closedStreams[i];
@@ -1696,9 +1900,32 @@ int AIL_quick_startup(int useDigital, int useMidi, U32 outputRate, int outputBit
 	if (g.started)
 		return 1;
 
-	g.device = al.alcOpenDevice(nullptr);
+	// Zero Hour Remastered (sound track): RemasterAudioDevice - open the picked device by its OpenAL name; when it is
+	// missing (unplugged, renamed) or fails, the Windows default is used, exactly as without the option.
+	g.device = nullptr;
+	s_deviceResult = 0;
+	if (!ZhrSound::isDefaultName(s_wantDevice.c_str())) {
+		const ALCenum listEnum = al.alcIsExtensionPresent(nullptr, "ALC_ENUMERATE_ALL_EXT") ? ALC_ALL_DEVICES_SPECIFIER_ZHR : ALC_DEVICE_SPECIFIER;
+		const char *names[64];
+		const int count = ZhrSound::splitDeviceList(al.alcGetString(nullptr, listEnum), names, 64);
+		const int pick = ZhrSound::matchDevice(names, count, s_wantDevice.c_str());
+		if (pick >= 0) {
+			const std::string name = names[pick]; // copy: the list belongs to OpenAL
+			g.device = al.alcOpenDevice(name.c_str());
+			s_deviceResult = g.device ? 1 : -2;
+		} else {
+			s_deviceResult = -1;
+		}
+	}
+	if (!g.device)
+		g.device = al.alcOpenDevice(nullptr);
 	if (!g.device)
 		return 0;
+	{
+		const ALCenum nameEnum = al.alcIsExtensionPresent(nullptr, "ALC_ENUMERATE_ALL_EXT") ? ALC_ALL_DEVICES_SPECIFIER_ZHR : ALC_DEVICE_SPECIFIER;
+		const ALCchar *opened = al.alcGetString(g.device, nameEnum);
+		s_openedDevice = opened ? opened : "";
+	}
 
 	std::vector<ALCint> attrs;
 	attrs.push_back(ALC_FREQUENCY);
@@ -1716,9 +1943,16 @@ int AIL_quick_startup(int useDigital, int useMidi, U32 outputRate, int outputBit
 		attrs.push_back(ALC_OUTPUT_MODE_SOFT);
 		attrs.push_back(outputChannels == 1 ? ALC_MONO_SOFT : ALC_STEREO_BASIC_SOFT);
 	}
+	// Zero Hour Remastered (sound track): RemasterAudioLimiter on = OpenAL Soft's look-ahead output limiter turns the
+	// whole mix down smoothly for the moments it would go over full scale (huge battles) instead of clipping them;
+	// off = hard clipping like Miles (the classic sound).
+	s_limiterResult = 0;
 	if (al.alcIsExtensionPresent(g.device, "ALC_SOFT_output_limiter")) {
 		attrs.push_back(ALC_OUTPUT_LIMITER_SOFT);
-		attrs.push_back(ALC_FALSE);
+		attrs.push_back(s_wantLimiter ? ALC_TRUE : ALC_FALSE);
+		s_limiterResult = s_wantLimiter ? 1 : 0;
+	} else if (s_wantLimiter) {
+		s_limiterResult = -1;
 	}
 	attrs.push_back(0);
 	g.context = al.alcCreateContext(g.device, attrs.data());
@@ -1729,6 +1963,19 @@ int AIL_quick_startup(int useDigital, int useMidi, U32 outputRate, int outputBit
 	}
 	al.alcMakeContextCurrent(g.context);
 	al.alGetError();
+
+	// Zero Hour Remastered (sound track): lost-device recovery (watchDevice) needs these two OpenAL Soft extensions.
+	s_deviceAttrs = attrs;
+	s_watchTicks = 0;
+	s_deviceLost = false;
+	s_reopenCount = 0;
+	s_reopenFailures = 0;
+	s_getIntegerv = nullptr;
+	s_reopenDevice = nullptr;
+	if (al.alcIsExtensionPresent(g.device, "ALC_EXT_disconnect") && al.alcIsExtensionPresent(g.device, "ALC_SOFT_reopen_device")) {
+		s_getIntegerv = reinterpret_cast<ZhrGetIntegervFn>(reinterpret_cast<void *>(GetProcAddress(s_alModule, "alcGetIntegerv")));
+		s_reopenDevice = reinterpret_cast<ZhrReopenDeviceFn>(reinterpret_cast<void *>(GetProcAddress(s_alModule, "alcReopenDeviceSOFT")));
+	}
 
 	g.directChannels = al.alIsExtensionPresent("AL_SOFT_direct_channels") != AL_FALSE;
 	g.efx = false;
@@ -2491,6 +2738,7 @@ HSTREAM AIL_open_stream(HDIGDRIVER dig, const char *fileName, S32)
 	s->passFrames = 0;
 	s->volume = 1.0f;
 	s->pan = 0.5f;
+	s->chunkPeak = 0.0f;
 	s->callback = nullptr;
 	s->generation = 0;
 

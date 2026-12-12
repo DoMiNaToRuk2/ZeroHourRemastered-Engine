@@ -234,6 +234,24 @@ bool AIL_shim_in_revoked_callback();
 void AIL_shim_set_master_gain(F32 gain);
 /// The listener gain OpenAL reports right now, or -1 if the device is not running.
 F32 AIL_shim_master_gain();
+/// Zero Hour Remastered (sound track): the output device to open (OpenAL or Windows name; empty / "Default" = the
+/// Windows default) and the soft output limiter. Call before AIL_quick_startup.
+void AIL_shim_set_output_device(const char *name);
+void AIL_shim_set_output_limiter(bool on);
+/// After start-up: 0 default asked, 1 picked device opened, -1 picked device not in the list, -2 found but would not
+/// open (both fall back to the default). openedName gets the device OpenAL opened.
+int AIL_shim_output_device_result(const char **openedName);
+/// 0 off, 1 on, -1 asked for but the OpenAL DLL has no output limiter.
+int AIL_shim_output_limiter_result();
+/// Zero Hour Remastered (sound track): how many times the output device was lost (headset unplugged, USB device
+/// gone) and the sound moved to the Windows default device; name gets the device now playing. 0 = never.
+int AIL_shim_device_reopens(const char **name);
+/// Zero Hour Remastered (sound track): audio peak meter for tests (-remasterAudioPeakLog). Every 5 ms tick the shim adds
+/// up gain x loudest sample of every playing voice and stream per channel (master volume included): a worst-case
+/// estimate of the mix before the limiter (1.0 = full scale; above 1.0 Miles-style output would clip).
+void AIL_shim_set_peak_meter(bool on);
+/// Takes the figures since the last call: highest peak, ticks counted, ticks above 1.0, most voices playing at once.
+bool AIL_shim_take_peak(F32 *maxPeak, U32 *ticks, U32 *ticksOver, U32 *maxVoices);
 
 } // namespace OpenALAudio
 
