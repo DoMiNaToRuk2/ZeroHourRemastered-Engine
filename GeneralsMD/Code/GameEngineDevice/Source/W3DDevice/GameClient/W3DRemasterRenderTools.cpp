@@ -56,6 +56,7 @@
 #include "GameClient/RemasterHeatHaze.h"
 #include "W3DDevice/GameClient/W3DRemasterSkyShape.h"	// sky track: the sky's colours (pure)
 #include "GameLogic/TerrainLogic.h"	// sky track: the play area (read only)
+#include "GameClient/TerrainVisual.h"	// sky track: the map's ground colours (read only, as the radar reads them)
 #include "W3DDevice/GameClient/W3DRemasterRain.h"	// RemasterWaterRainRipples: is it raining on this map (drawing only)
 
 #include <stdio.h>
@@ -3186,6 +3187,54 @@ static Real s_fogStrength = 0.0f;
 static bool s_skyOn = false;	///< sky track: RemasterSkyDome is on and the renderer can draw it
 static bool s_skyArmedPass = false;	///< sky track: this scene's sky was accepted (the fog then leaves the untouched pixels to it)
 static unsigned int s_skyLogged = 0;
+static const void* s_skyGroundMap = nullptr;	///< sky track: the map whose ground colour is cached
+static float s_skyGroundExtent[4] = {};
+static float s_skyGroundTex[3] = {};	///< the average unlit colour of the ground near the play area's edges (0 = unknown)
+
+/// sky track: the average colour of the map's ground along the inside of the play area's edges (unlit texture colours, read only
+/// through the terrain visual the radar also reads), once per map
+static void W3DRemaster_SkyMapGround(const void* map, const float lo[2], const float hi[2])
+{
+	if (map == s_skyGroundMap && s_skyGroundExtent[0] == lo[0] && s_skyGroundExtent[1] == lo[1] && s_skyGroundExtent[2] == hi[0] && s_skyGroundExtent[3] == hi[1])
+		return;
+	s_skyGroundMap = map;
+	s_skyGroundExtent[0] = lo[0]; s_skyGroundExtent[1] = lo[1]; s_skyGroundExtent[2] = hi[0]; s_skyGroundExtent[3] = hi[1];
+	s_skyGroundTex[0] = s_skyGroundTex[1] = s_skyGroundTex[2] = 0.0f;
+	if (TheTerrainVisual == nullptr)
+		return;
+	double sum[3] = { 0.0, 0.0, 0.0 };
+	int n = 0;
+	const int steps = 48;
+	for (int ring = 0; ring < 3; ++ring)
+	{
+		const float in = 30.0f + 120.0f * (float)ring;	// three rings just inside the edges
+		const float x0 = lo[0] + in, y0 = lo[1] + in, x1 = hi[0] - in, y1 = hi[1] - in;
+		if (!(x1 > x0 && y1 > y0))
+			break;
+		for (int i = 0; i < steps; ++i)
+		{
+			const float t = ((float)i + 0.5f) / (float)steps;
+			const float pts[4][2] = { { x0 + (x1 - x0) * t, y0 }, { x0 + (x1 - x0) * t, y1 }, { x0, y0 + (y1 - y0) * t }, { x1, y0 + (y1 - y0) * t } };
+			for (int e = 0; e < 4; ++e)
+			{
+				RGBColor c;
+				c.red = c.green = c.blue = 0.0f;
+				TheTerrainVisual->getTerrainColorAt(pts[e][0], pts[e][1], &c);
+				if (!(c.red >= 0.0f && c.red <= 1.0f && c.green >= 0.0f && c.green <= 1.0f && c.blue >= 0.0f && c.blue <= 1.0f))
+					continue;
+				if (c.red + c.green + c.blue < 0.02f)
+					continue;	// no texture there
+				sum[0] += c.red; sum[1] += c.green; sum[2] += c.blue;
+				++n;
+			}
+		}
+	}
+	if (n > 16)
+		for (int k = 0; k < 3; ++k)
+			s_skyGroundTex[k] = (float)(sum[k] / n);
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterSkyDome: the map's ground near its edges %.2f %.2f %.2f (%d samples)", (double)s_skyGroundTex[0],
+		(double)s_skyGroundTex[1], (double)s_skyGroundTex[2], n);
+}
 
 static void W3DRemaster_ApplyFog()
 {
@@ -3342,6 +3391,11 @@ static void W3DRemaster_ArmSky()
 			f.playMax[0] = extent.hi.x;
 			f.playMax[1] = extent.hi.y;
 			border = (Real)TheTerrainRenderObject->getMap()->getBorderSizeInline() * MAP_XY_FACTOR;
+			// the far land in the map's own ground colour
+			W3DRemaster_SkyMapGround(TheTerrainRenderObject->getMap(), f.playMin, f.playMax);
+			W3DRemaster_SkyGroundFromMap(s_skyGroundTex, ambient, diffuse, travel, shape);
+			for (int k = 0; k < 3; ++k)
+				f.ground[k] = shape.ground[k];
 		}
 	}
 	f.edgeWidth = W3DRemaster_SkyEdgeWidth((float)border);

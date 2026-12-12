@@ -158,6 +158,32 @@ inline void W3DRemaster_SkyShape(W3DRemasterSkyTime time, bool snowy, float fog,
 		out.sunDirection[k] = d[k];
 }
 
+/// The far land in the map's own ground colour: tex is the average unlit colour of the map's ground near its edges (0..1, from the
+/// terrain textures, read only), lit like flat ground by the map's light and washed a little towards the haze. Leaves out.ground as it
+/// is when tex is missing or black (the haze-based colour then stays).
+inline void W3DRemaster_SkyGroundFromMap(const float tex[3], const float ambient[3], const float diffuse[3], const float lightTravel[3],
+	W3DRemasterSkyShape& out)
+{
+	float t[3], sum = 0.0f;
+	for (int k = 0; k < 3; ++k)
+	{
+		t[k] = W3DRemaster_SkyClamp(tex[k], 0.0f, 1.0f);
+		sum += t[k];
+	}
+	if (!(sum > 0.03f))
+		return;
+	// how much the sun lights flat ground: the light's travel points down
+	float len = sqrtf(lightTravel[0] * lightTravel[0] + lightTravel[1] * lightTravel[1] + lightTravel[2] * lightTravel[2]);
+	float down = (len > 1e-4f && len < 1e12f) ? -lightTravel[2] / len : 0.7f;
+	down = W3DRemaster_SkyClamp(down, 0.0f, 1.0f);
+	for (int k = 0; k < 3; ++k)
+	{
+		const float light = W3DRemaster_SkyClamp(ambient[k], 0.0f, 2.0f) + W3DRemaster_SkyClamp(diffuse[k], 0.0f, 2.0f) * down;
+		const float lit = t[k] * W3DRemaster_SkyClamp(light, 0.15f, 1.6f);
+		out.ground[k] = W3DRemaster_SkyClamp(lit + (out.haze[k] - lit) * 0.18f, 0.0f, 2.0f);
+	}
+}
+
 /// The edge fade's width for a map border of border world units: most of the border strip (nothing when the map has none)
 inline float W3DRemaster_SkyEdgeWidth(float border)
 {
