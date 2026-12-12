@@ -127,4 +127,17 @@ namespace ZhrSound
 			gameZoomVolume = 0.0f;
 		return 1.0f - 0.5f * (1.0f - gameZoomVolume);
 	}
+
+	// ---- More voices -------------------------------------------------------------------------------------------
+	/// The 3-D voice pool with RemasterAudioLimiter on: double the game's count, at least 48, at most 96 (the shim
+	/// opens 128 mono sources; the 2-D pool and the briefing voice need the rest).
+	inline int moreVoices3D(int classicCount)
+	{
+		int n = classicCount * 2;
+		if (n < 48)
+			n = 48;
+		if (n > 96)
+			n = 96;
+		return n < classicCount ? classicCount : n;
+	}
 }

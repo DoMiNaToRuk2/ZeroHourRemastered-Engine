@@ -476,7 +476,7 @@ void OpenALAudioManager::reset()
   removeLevelSpecificAudioEventInfos();
 }
 
-namespace { void zhrZoomUpdate(); }	// Zero Hour Remastered (sound track): defined before openDevice
+namespace { void zhrZoomUpdate(); void zhrSoundWatch(); }	// Zero Hour Remastered (sound track): defined before openDevice
 
 //-------------------------------------------------------------------------------------------------
 void OpenALAudioManager::update()
@@ -484,6 +484,7 @@ void OpenALAudioManager::update()
 	AudioManager::update();
 	releasePlayingAudioAfterCallbacks(FALSE);	// 0 Hour Remastered (OpenAL)
 	zhrZoomUpdate();	// Zero Hour Remastered (sound track): RemasterZoomedOutAudio factor for this frame
+	zhrSoundWatch();	// Zero Hour Remastered (sound track): lost-device log, peak log
 	setDeviceListenerPosition();
 	processRequestList();
 	processPlayingList();
@@ -1554,6 +1555,41 @@ namespace
 		s_zoomK = ZhrSound::zoomFactor(cam.z - pivot.z, kZoomReferenceHeight, kZoomMaxFactor);
 	}
 
+	// RemasterAudioLimiter on also doubles the 3-D voice pool (at least 48 instead of the classic 24): in big battles
+	// fewer sounds are cut off for lack of a free voice, and the limiter keeps the fuller mix from clipping.
+	bool s_moreVoices = false;
+	// -remasterAudioPeakLog on (tests): the shim's peak meter, logged every 10 seconds.
+	bool s_peakLog = false;
+	ULONGLONG s_peakLogNext = 0;
+	unsigned s_watchFrames = 0;
+	int s_reopensLogged = 0;
+
+	void zhrSoundWatch()
+	{
+		if (++s_watchFrames < 30)
+			return;
+		s_watchFrames = 0;
+		const char *now = "";
+		const int reopens = AIL_shim_device_reopens(&now);
+		if (reopens > s_reopensLogged) {
+			s_reopensLogged = reopens;
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterAudioDevice: the output device was lost (unplugged?) -> sound moved to the Windows default '%s' (%d time(s))", now, reopens);
+		}
+		if (s_peakLog) {
+			const ULONGLONG t = GetTickCount64();
+			if (s_peakLogNext == 0)
+				s_peakLogNext = t + 10000;
+			if (t >= s_peakLogNext) {
+				s_peakLogNext = t + 10000;
+				F32 peak = 0.0f;
+				U32 ticks = 0, over = 0, voices = 0;
+				if (AIL_shim_take_peak(&peak, &ticks, &over, &voices))
+					NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterAudioPeak: max %.3f, over 1.0 in %u of %u ticks (%.1f%%), most voices %u, limiter %s",
+						peak, over, ticks, ticks ? 100.0 * over / ticks : 0.0, voices, s_moreVoices ? "on" : "off");
+			}
+		}
+	}
+
 	/// A 3-D sound position as the sound output should hear it: pulled towards the microphone by the zoom factor.
 	void zhrZoomPosition(const Coord3D &mic, const Coord3D &pos, Real &x, Real &y, Real &z)
 	{
@@ -1602,6 +1638,12 @@ void OpenALAudioManager::openDevice()
 	}
 	AIL_shim_set_output_device(wantDevice.str());
 	AIL_shim_set_output_limiter(wantLimiter);
+	s_moreVoices = wantLimiter;
+	{
+		char word[32];
+		s_peakLog = zhrSoundCommandLine("-remasterAudioPeakLog", word, sizeof(word)) && zhrSoundOnWord(word);
+		AIL_shim_set_peak_meter(s_peakLog);
+	}
 
 	// AIL_quick_startup should be replaced later with a call to actually pick which device to use, etc
 	const AudioSettings *audioSettings = getAudioSettings();
@@ -1622,7 +1664,8 @@ void OpenALAudioManager::openDevice()
 				wantDevice.str(), deviceResult == -1 ? "not found (unplugged or renamed?)" : "would not open", opened);
 		const int limiterResult = AIL_shim_output_limiter_result();
 		if (limiterResult == 1)
-			NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterAudioLimiter: on (soft output limiter: loud moments are turned down smoothly instead of clipping)");
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterAudioLimiter: on (soft output limiter: loud moments are turned down smoothly instead of clipping; 3-D voices %d)",
+				ZhrSound::moreVoices3D(audioSettings->m_sampleCount3D));
 		else if (limiterResult < 0)
 			NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterAudioLimiter: asked for, but this OpenAL32.dll has no output limiter (hard clipping as before)");
 	}
@@ -3105,7 +3148,9 @@ void OpenALAudioManager::initSamplePools()
 	}
 
 	m_availableSamples.reserve(getAudioSettings()->m_sampleCount2D);
-	m_available3DSamples.reserve(getAudioSettings()->m_sampleCount3D);
+	// Zero Hour Remastered (sound track): more 3-D voices with RemasterAudioLimiter on (s_moreVoices); classic count off.
+	const Int count3D = s_moreVoices ? ZhrSound::moreVoices3D(getAudioSettings()->m_sampleCount3D) : getAudioSettings()->m_sampleCount3D;
+	m_available3DSamples.reserve(count3D);
 
 	int i = 0;
 	for (i = 0; i < getAudioSettings()->m_sampleCount2D; ++i) {
@@ -3119,7 +3164,7 @@ void OpenALAudioManager::initSamplePools()
 		}
 	}
 
-	for (i = 0; i < getAudioSettings()->m_sampleCount3D; ++i) {
+	for (i = 0; i < count3D; ++i) {
 		H3DSAMPLE sample = AIL_allocate_3D_sample_handle(m_provider3D[m_selectedProvider].id);
 		DEBUG_ASSERTCRASH(sample, ("Couldn't get %d 3D samples", i + 1));
 		if (sample) {
