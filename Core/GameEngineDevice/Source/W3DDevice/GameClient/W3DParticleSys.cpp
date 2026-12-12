@@ -35,6 +35,7 @@
 #include "W3DDevice/GameClient/W3DSmudge.h"
 #include "W3DDevice/GameClient/W3DSnow.h"
 #include "GameClient/RemasterNewFire.h"	// Zero Hour Remastered (new fire): our own pictures on the fire / fireball particles (drawing only)
+#include "GameClient/RemasterNukeCloud.h"	// 0 Hour Remastered (nuke clouds): the mushroom drawn as a 3D cloud (drawing only)
 #include "GameClient/RemasterHeatHaze.h"	// 0 Hour Remastered (heat haze): the drawn fire / flame / exhaust systems are noted (read only)
 #include "WW3D2/camera.h"
 #include "WW3D2/dx8wrapper.h"
@@ -356,6 +357,9 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 		s_newFireFrames = NEW_REF( ShareBufferClass<uint8>, (MAX_POINTS_PER_GROUP, "W3DParticleSystemManager::s_newFireFrames") );
 
 	// 0 Hour Remastered (wind): off (or missing) = one test here and one per system below
+	// 0 Hour Remastered (nuke clouds): moves the mushroom clouds on (off / no renderer = classic, nothing drawn)
+	RemasterNukeCloud_FrameBegin();
+
 	const Bool windDrift = W3DRemasterWindDrift_FrameBegin();
 
 	// 0 Hour Remastered (smoke shadows / smoke budget): the budget for the particle code; the soft shadow spots of the smoke
@@ -382,6 +386,11 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 		if (!sys) {
 			continue;
 		}
+
+		// 0 Hour Remastered (nuke clouds): notes nuke systems; while the new cloud is drawn the classic cap / stem / rolling ring
+		// systems are not (they still run as before)
+		if (RemasterNukeCloud_SkipSystem(sys))
+			continue;
 
 		// only look at particle/point style systems
 		if (sys->isUsingDrawables())

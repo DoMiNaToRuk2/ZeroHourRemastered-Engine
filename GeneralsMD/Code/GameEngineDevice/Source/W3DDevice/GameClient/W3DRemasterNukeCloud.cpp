@@ -1,0 +1,295 @@
+/*
+**	Command & Conquer Generals Zero Hour(tm)
+**	Copyright 2026 0 Hour Remastered contributors
+**
+**	This program is free software: you can redistribute it and/or modify
+**	it under the terms of the GNU General Public License as published by
+**	the Free Software Foundation, either version 3 of the License, or
+**	(at your option) any later version.
+**
+**	This program is distributed in the hope that it will be useful,
+**	but WITHOUT ANY WARRANTY; without even the implied warranty of
+**	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+**	GNU General Public License for more details.
+**
+**	You should have received a copy of the GNU General Public License
+**	along with this program.  If not, see <http://www.gnu.org/licenses/>.
+*/
+
+// 0 Hour Remastered (nuke clouds): see GameClient/RemasterNukeCloud.h and W3DRemasterNukeCloudMath.h.
+// DRAWING ONLY: reads the game's particle systems while they are drawn; no random numbers; nothing the logic reads.
+
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+#include <unordered_map>
+#include <vector>
+#include <windows.h>
+
+#include "Common/FramePacer.h"
+#include "GameClient/FXList.h"
+#include "GameClient/GameClient.h"
+#include "GameClient/ParticleSys.h"
+#include "GameClient/RemasterNukeCloud.h"
+#include "GameLogic/GameLogic.h"
+#include "GameLogic/TerrainLogic.h"
+#include "W3DDevice/GameClient/W3DRemasterNukeCloudMath.h"
+#include "W3DDevice/GameClient/W3DRemasterWind.h"
+#include "GameNetwork/GeneralsOnline/NGMP_include.h"	// NetworkLog (release log)
+
+namespace
+{
+	// which part of the classic effect a system is (the FX lists' own delays in seconds, so the blast time is known
+	// whichever part is seen first)
+	enum Part { PART_NONE = 0, PART_FLARE, PART_RING, PART_EXPLOSION, PART_MRING, PART_CLOUDRING, PART_STEM };
+
+	struct Kind
+	{
+		unsigned char family;	///< ZHRNuke::Family
+		unsigned char part;		///< Part
+	};
+
+	struct Event
+	{
+		int family;
+		float x, y, z;		///< blast point on the ground
+		float age;			///< seconds since the blast
+		float life;			///< the classic effect's life
+		float windX, windY;	///< how far the wind has carried the cap so far
+		int handle;			///< the cloud renderer's handle (-1 = none)
+	};
+
+	std::unordered_map<const ParticleSystemTemplate*, Kind> s_kinds;	///< template -> kind (templates live as long as the game)
+	std::unordered_map<unsigned int, UnsignedInt> s_seen;	///< system id -> client frame last seen (only nuke systems)
+	std::vector<Event> s_events;
+	unsigned int s_eventCount = 0;
+	UnsignedInt s_frame = 0;
+	bool s_available = false;	///< the cloud renderer draws this frame (else everything stays classic)
+
+	bool commandLineValue(const char* name, char* out, size_t outSize)
+	{
+		const char* cl = GetCommandLineA();
+		if (cl == nullptr)
+			return false;
+		const size_t n = strlen(name);
+		for (const char* p = cl; *p != 0; ++p)
+		{
+			if ((p == cl || p[-1] == ' ' || p[-1] == '\t') && _strnicmp(p, name, n) == 0 && (p[n] == ' ' || p[n] == '\t'))
+			{
+				p += n;
+				while (*p == ' ' || *p == '\t')
+					++p;
+				size_t i = 0;
+				for (; *p != 0 && *p != ' ' && *p != '\t' && i + 1 < outSize; ++p)
+					out[i++] = *p;
+				out[i] = 0;
+				return i > 0;
+			}
+		}
+		return false;
+	}
+
+	float partDelay(int family, int part)
+	{
+		switch (part)
+		{
+			case PART_EXPLOSION: return 0.2f;
+			case PART_MRING: return 1.0f;
+			case PART_CLOUDRING: return 2.0f;
+			case PART_STEM: return family == ZHRNuke::FAMILY_BIG ? 2.0f : 0.2f;
+			default: return 0.0f;
+		}
+	}
+
+	Kind classify(const AsciiString& name)
+	{
+		Kind k = { ZHRNuke::FAMILY_NONE, PART_NONE };
+		const char* n = name.str();
+		const char* rest = nullptr;
+		if (_strnicmp(n, "NukeCannon", 10) == 0) { k.family = ZHRNuke::FAMILY_SMALL; rest = n + 10; }
+		else if (_strnicmp(n, "NukeGLA", 7) == 0) { k.family = ZHRNuke::FAMILY_BIG; rest = n + 7; }
+		else if (_strnicmp(n, "NukeBaikonur", 12) == 0) return k;	// green campaign nuke: stays classic
+		else if (_strnicmp(n, "Nuke", 4) == 0) { k.family = ZHRNuke::FAMILY_BIG; rest = n + 4; }
+		else return k;
+		if (_stricmp(rest, "Flare") == 0) k.part = PART_FLARE;
+		else if (_stricmp(rest, "Ring") == 0) k.part = PART_RING;
+		else if (_stricmp(rest, "MushroomExplosion") == 0) k.part = PART_EXPLOSION;
+		else if (_stricmp(rest, "MushroomRing") == 0) k.part = PART_MRING;
+		else if (_stricmp(rest, "MushroomCloudRing") == 0) k.part = PART_CLOUDRING;
+		else if (_stricmp(rest, "MushroomStem") == 0) k.part = PART_STEM;
+		if (k.part == PART_NONE)
+			k.family = ZHRNuke::FAMILY_NONE;
+		return k;
+	}
+
+	// ---- the shared cloud renderer (cloudcore). Until its API is merged, nothing is drawn and everything stays classic. ----
+	bool cloudsAvailable() { return false; }
+	int cloudSubmit(int handle, const ZHRNuke::Shape& shape) { (void)shape; return handle; }
+	void cloudRelease(int handle) { (void)handle; }
+
+	/// Testing aid: -remasterNukeCloudDemo <frame>@<x>@<y>@big|small[/...] plays the real FX list (FX_Nuke or
+	/// WeaponFX_NukeCannon: flash, sound, shake, the classic systems) at that place - client effects only.
+	void demo()
+	{
+		struct Group { int frame; float x, y; char kind[16]; bool done; };
+		static Group s_groups[8];
+		static int s_groupCount = -1;
+		if (s_groupCount < 0)
+		{
+			s_groupCount = 0;
+			char spec[600];
+			if (commandLineValue("-remasterNukeCloudDemo", spec, sizeof(spec)))
+			{
+				char* p = spec;
+				while (p != nullptr && *p != 0 && s_groupCount < 8)
+				{
+					char* next = strchr(p, '/');
+					if (next != nullptr)
+						*next++ = 0;
+					Group g = { 0, 0.0f, 0.0f, { 0 }, false };
+					if (sscanf(p, "%d@%f@%f@%15s", &g.frame, &g.x, &g.y, g.kind) == 4)
+						s_groups[s_groupCount++] = g;
+					else
+						NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterNukeCloud: demo: cannot read '%s' (want frame@x@y@big|small)", p);
+					p = next;
+				}
+				NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterNukeCloud: demo: %d test nuke(s) asked for (testing aid)", s_groupCount);
+			}
+		}
+		if (s_groupCount == 0 || TheGameLogic == nullptr || TheFXListStore == nullptr || TheTerrainLogic == nullptr)
+			return;
+		const int now = (int)TheGameLogic->getFrame();
+		for (int i = 0; i < s_groupCount; ++i)
+		{
+			Group& g = s_groups[i];
+			if (g.done || now < g.frame || now > g.frame + 30)
+				continue;
+			g.done = true;
+			const char* fx = _stricmp(g.kind, "small") == 0 ? "WeaponFX_NukeCannon" : "FX_Nuke";
+			const FXList* list = TheFXListStore->findFXList(fx);
+			Coord3D pos;
+			pos.x = g.x;
+			pos.y = g.y;
+			pos.z = TheTerrainLogic->getGroundHeight(g.x, g.y);
+			if (list != nullptr)
+				FXList::doFXPos(list, &pos);
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterNukeCloud: demo: frame %d, %s at (%.0f, %.0f, %.0f)%s", now, fx, pos.x, pos.y, pos.z,
+				list != nullptr ? "" : " - no such FX list");
+		}
+	}
+}
+
+void RemasterNukeCloud_FrameBegin()
+{
+	demo();
+	if (TheGameClient == nullptr)
+		return;
+	const UnsignedInt frame = TheGameClient->getFrame();
+	if (frame == s_frame)
+		return;
+	s_frame = frame;
+	s_available = cloudsAvailable();
+	const float dt = TheFramePacer != nullptr ? (float)TheFramePacer->getLogicTimeStepSeconds() : 0.0f;
+
+	for (size_t i = 0; i < s_events.size();)
+	{
+		Event& e = s_events[i];
+		e.age += dt;
+		if (W3DRemasterWind_On())
+		{
+			// the cap rides the wind at about 0.6 x the air speed (it is a heavy, rising mass)
+			const ZhrWind::Sample w = W3DRemasterWind_Sample(e.x + e.windX, e.y + e.windY);
+			const float k = 0.6f * w.airSpeed * W3DRemasterWind_Weight() * dt * (e.family == ZHRNuke::FAMILY_BIG ? 1.0f : 0.7f);
+			e.windX += w.dirX * k;
+			e.windY += w.dirY * k;
+		}
+		ZHRNuke::Shape shape;
+		if (!ZHRNuke::shapeAt(e.family, e.age, e.life, e.x, e.y, e.z, e.windX, e.windY, shape))
+		{
+			if (e.handle >= 0)
+				cloudRelease(e.handle);
+			s_events[i] = s_events.back();
+			s_events.pop_back();
+			continue;
+		}
+		if (s_available)
+			e.handle = cloudSubmit(e.handle, shape);
+		else if (e.handle >= 0)
+		{
+			cloudRelease(e.handle);
+			e.handle = -1;
+		}
+		++i;
+	}
+
+	// forget nuke systems that are gone (ids are not reused for a long time; this only keeps the table small)
+	if ((frame & 63) == 0)
+	{
+		for (std::unordered_map<unsigned int, UnsignedInt>::iterator it = s_seen.begin(); it != s_seen.end();)
+		{
+			if (frame - it->second > 120)
+				it = s_seen.erase(it);
+			else
+				++it;
+		}
+	}
+}
+
+Bool RemasterNukeCloud_SkipSystem(ParticleSystem* sys)
+{
+	const ParticleSystemTemplate* tmpl = sys->getTemplate();
+	if (tmpl == nullptr)
+		return FALSE;
+	std::unordered_map<const ParticleSystemTemplate*, Kind>::iterator it = s_kinds.find(tmpl);
+	if (it == s_kinds.end())
+		it = s_kinds.emplace(tmpl, classify(tmpl->getName())).first;
+	const Kind k = it->second;
+	if (k.family == ZHRNuke::FAMILY_NONE)
+		return FALSE;
+
+	const unsigned int id = (unsigned int)sys->getSystemID();
+	std::unordered_map<unsigned int, UnsignedInt>::iterator seen = s_seen.find(id);
+	if (seen == s_seen.end())
+	{
+		s_seen.emplace(id, s_frame);
+		// a new system of a nuke: part of a blast we know, or a new blast?
+		Coord3D pos;
+		sys->getPosition(&pos);
+		const float delay = partDelay(k.family, k.part);
+		const float reach = k.family == ZHRNuke::FAMILY_BIG ? 250.0f : 120.0f;
+		bool known = false;
+		for (size_t i = 0; i < s_events.size(); ++i)
+		{
+			const Event& e = s_events[i];
+			const float dx = e.x - pos.x, dy = e.y - pos.y;
+			if (e.family == k.family && dx * dx + dy * dy < reach * reach && fabsf(e.age - delay) < 1.5f)
+			{
+				known = true;
+				break;
+			}
+		}
+		if (!known && s_events.size() < 16)
+		{
+			Event e;
+			e.family = k.family;
+			e.x = pos.x;
+			e.y = pos.y;
+			e.z = TheTerrainLogic != nullptr ? TheTerrainLogic->getGroundHeight(pos.x, pos.y) : pos.z;
+			e.age = delay;
+			e.life = ZHRNuke::classicLife(k.family);
+			e.windX = e.windY = 0.0f;
+			e.handle = -1;
+			s_events.push_back(e);
+			++s_eventCount;
+			if (s_eventCount <= 20)
+				NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterNukeCloud: nuke %u (%s, from '%s') at (%.0f, %.0f, %.0f), %.1f s, renderer %s",
+					s_eventCount, k.family == ZHRNuke::FAMILY_BIG ? "big" : "small", tmpl->getName().str(), e.x, e.y, e.z, e.life,
+					s_available ? "on" : "off (classic)");
+		}
+	}
+	else
+		seen->second = s_frame;
+
+	// while the new cloud is drawn, the classic flat cap, stem and rolling ring are not
+	return s_available && (k.part == PART_CLOUDRING || k.part == PART_STEM || k.part == PART_MRING);
+}
