@@ -155,6 +155,7 @@ int W3DRemasterSmokeShadow_Fill(const float boxCenter[3], const float boxExtent[
 			continue;
 		const bool drifts = W3DRemasterWindDrift_SystemDrifts(shader, priority, billboard, ground, plain);
 		const int stride = ZHRSmokeShadow::strideFor((int)count);
+		const float share = ZHRSmokeShadow::shareFor(((int)count + stride - 1) / stride);
 		int k = 0;
 		bool any = false;
 		for (Particle* p = sys->getFirstParticle(); p && n < budget; p = p->m_systemNext, ++k)
@@ -178,7 +179,7 @@ int W3DRemasterSmokeShadow_Fill(const float boxCenter[3], const float boxExtent[
 			const float height = at->z - groundHere;
 			const float dx = sun.X - px, dy = sun.Y - py, dz = sun.Z - at->z;
 			const float dl = sqrtf(dx * dx + dy * dy + dz * dz);
-			const float a = ZHRSmokeShadow::spotAlpha(p->getAlpha(), p->getSize(), height, dl > 1.0f ? dz / dl : 1.0f);
+			const float a = share * ZHRSmokeShadow::spotAlpha(p->getAlpha(), p->getSize(), height, dl > 1.0f ? dz / dl : 1.0f);
 			if (a < 0.004f)
 				continue;
 			float gx = 0.0f, gy = 0.0f;

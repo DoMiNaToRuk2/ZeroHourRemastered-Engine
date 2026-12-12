@@ -47,12 +47,12 @@ namespace ZHRSmokeShadow
 	const int MAX_SPOTS = 280;				// per frame at trim level 0
 	const int MAX_PER_SYSTEM = 12;			// spots per smoke system (spread over its puffs)
 	const float MIN_SIZE = 6.0f;			// puffs smaller than this (half-width) cast nothing
-	const float MIN_ALPHA = 0.08f;			// fainter puffs cast nothing
-	const float HEIGHT_IN0 = 4.0f, HEIGHT_IN1 = 22.0f;	// puffs this high over the ground fade in their shadow
-	const float SPOT_ALPHA_MAX = 0.12f;		// darkest a single spot gets (black at this alpha)
-	const float SPOT_GROW = 1.35f;			// spot half-width = puff half-width x this + height x BLUR
+	const float MIN_ALPHA = 0.05f;			// fainter puffs cast nothing
+	const float HEIGHT_IN0 = 2.0f, HEIGHT_IN1 = 14.0f;	// puffs this high over the ground fade in their shadow
+	const float SPOT_ALPHA_MAX = 0.24f;		// darkest a single spot gets (black at this alpha)
+	const float SPOT_GROW = 1.6f;			// spot half-width = puff half-width x this + height x BLUR
 	const float BLUR = 0.10f;				// higher puffs: wider, softer spots
-	const float MAX_SPOT = 90.0f;			// largest spot half-width
+	const float MAX_SPOT = 110.0f;			// largest spot half-width
 	const float MAX_REACH = 420.0f;			// longest sideways reach of a shadow (low sun)
 	const float LIFT = 8.0f;				// spots lie this high over the ground: what is lower (ground, infantry, hulls) is darkened
 
@@ -110,11 +110,20 @@ namespace ZHRSmokeShadow
 	{
 		if (puffAlpha < MIN_ALPHA || size < MIN_SIZE)
 			return 0.0f;
-		const float thick = smooth01((puffAlpha - MIN_ALPHA) / 0.5f);
+		const float thick = smooth01((puffAlpha - MIN_ALPHA) / 0.35f);
 		const float high = smooth01((height - HEIGHT_IN0) / (HEIGHT_IN1 - HEIGHT_IN0));
 		const float big = smooth01((size - MIN_SIZE) / 14.0f);
 		const float sun = 0.55f + 0.45f * clamp01(sunUp);
 		return SPOT_ALPHA_MAX * thick * high * big * sun;
+	}
+
+	// a system with many spots: each one fainter, so a whole plume stays a soft shadow (iteration 2: 4 spots keep full
+	// darkness, 12 spots get 0.58 of it each)
+	inline float shareFor(int spotsInSystem)
+	{
+		if (spotsInSystem <= 4)
+			return 1.0f;
+		return sqrtf(4.0f / (float)spotsInSystem);
 	}
 
 	inline float spotSize(float size, float height)
