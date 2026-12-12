@@ -56,6 +56,7 @@
 #include "GameClient/GameWindowManager.h"
 #include "GameClient/GadgetListBox.h"
 #include "GameClient/MapUtil.h"
+#include "GameClient/RemasterMapSelect.h"	// 0 Hour Remastered (mapselect track): search + favourites
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/FPUControl.h"
 #include "GameNetwork/GameInfo.h"
@@ -810,6 +811,7 @@ struct MapListBoxData
 		, mapToSelect()
 		, selectionIndex(0) // always select *something*
 		, isMultiplayer(false)
+		, pass(-1)
 	{
 	}
 
@@ -827,6 +829,7 @@ struct MapListBoxData
 	AsciiString mapToSelect;
 	Int selectionIndex;
 	Bool isMultiplayer;
+	Int pass;	///< 0 Hour Remastered (mapselect): -1 classic (every map), 0 favourites only, 1 the other maps
 };
 
 //-------------------------------------------------------------------------------------------------
@@ -836,7 +839,11 @@ static Bool addMapToMapListbox(
 	const AsciiString& mapName,
 	const MapMetaData& mapMetaData)
 {
-	const Bool mapOk = mapName.startsWithNoCase(mapDir.str()) && lbData.isMultiplayer == mapMetaData.m_isMultiplayer && !mapMetaData.m_displayName.isEmpty();
+	Bool mapOk = mapName.startsWithNoCase(mapDir.str()) && lbData.isMultiplayer == mapMetaData.m_isMultiplayer && !mapMetaData.m_displayName.isEmpty();
+
+	// 0 Hour Remastered (mapselect track): with RemasterMapSelect on, favourites come first and the search box filters
+	if (mapOk && lbData.pass >= 0 && !ZhrMapSelect::keep(mapName, mapMetaData.m_displayName, lbData.pass))
+		mapOk = FALSE;
 
 	if (mapOk)
 	{
@@ -882,7 +889,7 @@ static Bool addMapToMapListbox(
 			}
 		}
 
-		index = GadgetListBoxAddEntryText( lbData.listbox, mapDisplayName, lbData.color, index, lbData.numColumns-1 );
+		index = GadgetListBoxAddEntryText( lbData.listbox, mapDisplayName, lbData.pass == 0 ? ZhrMapSelect::favouriteColor() : lbData.color, index, lbData.numColumns-1 );
 		DEBUG_ASSERTCRASH(index >= 0, ("Expects valid index"));
 
 		if (mapName == lbData.mapToSelect)
@@ -957,7 +964,15 @@ static Bool addMapCollectionToMapListbox(
 //-------------------------------------------------------------------------------------------------
 /** Load the listbox with all the map files available to play */
 //-------------------------------------------------------------------------------------------------
+static Int doPopulateMapListbox( GameWindow *listbox, Bool useSystemMaps, Bool isMultiplayer, AsciiString mapToSelect );
+
 Int populateMapListboxNoReset( GameWindow *listbox, Bool useSystemMaps, Bool isMultiplayer, AsciiString mapToSelect )
+{
+	ZhrMapSelect::notePopulate( listbox, useSystemMaps, isMultiplayer, FALSE );	// 0 Hour Remastered (mapselect)
+	return doPopulateMapListbox( listbox, useSystemMaps, isMultiplayer, mapToSelect );
+}
+
+static Int doPopulateMapListbox( GameWindow *listbox, Bool useSystemMaps, Bool isMultiplayer, AsciiString mapToSelect )
 {
 	if(!TheMapCache)
 		return -1;
@@ -999,20 +1014,36 @@ Int populateMapListboxNoReset( GameWindow *listbox, Bool useSystemMaps, Bool isM
 
 	MapNameList mapNames;
 	MapDisplayToFileNameList fileNames;
-	Int curNumPlayersInMap = 1;
 
-	for (; curNumPlayersInMap <= MAX_SLOTS; ++curNumPlayersInMap)
+	// 0 Hour Remastered (mapselect track): two passes (favourites, then the rest) when the switch is on; one classic pass otherwise
+	const Bool remasterList = ZhrMapSelect::listActive(listbox);
+	const Int numPasses = remasterList ? 2 : 1;
+	Bool listFull = FALSE;
+	for (Int pass = 0; pass < numPasses && !listFull; ++pass)
 	{
-		buildMapListForNumPlayers(mapNames, fileNames, curNumPlayersInMap);
+		lbData.pass = remasterList ? pass : -1;
+		Int curNumPlayersInMap = 1;
 
-		const Bool ok = addMapCollectionToMapListbox(lbData, mapDir, mapNames, fileNames);
+		for (; curNumPlayersInMap <= MAX_SLOTS; ++curNumPlayersInMap)
+		{
+			buildMapListForNumPlayers(mapNames, fileNames, curNumPlayersInMap);
 
-		mapNames.clear();
-		fileNames.clear();
+			const Bool ok = addMapCollectionToMapListbox(lbData, mapDir, mapNames, fileNames);
 
-		if (!ok)
-			break;
+			mapNames.clear();
+			fileNames.clear();
+
+			if (!ok)
+			{
+				listFull = TRUE;
+				break;
+			}
+		}
 	}
+
+	// the search can leave the list empty: then nothing is selected (instead of a row that is not there)
+	if (remasterList && GadgetListBoxGetNumEntries(listbox) <= 0)
+		lbData.selectionIndex = -1;
 
 	delete lbData.battleHonors;
 	lbData.battleHonors = nullptr;
@@ -1050,7 +1081,8 @@ Int populateMapListbox( GameWindow *listbox, Bool useSystemMaps, Bool isMultipla
 	// reset the listbox content
 	GadgetListBoxReset( listbox );
 
-	return populateMapListboxNoReset( listbox, useSystemMaps, isMultiplayer, mapToSelect );
+	ZhrMapSelect::notePopulate( listbox, useSystemMaps, isMultiplayer, TRUE );	// 0 Hour Remastered (mapselect)
+	return doPopulateMapListbox( listbox, useSystemMaps, isMultiplayer, mapToSelect );
 }
 
 

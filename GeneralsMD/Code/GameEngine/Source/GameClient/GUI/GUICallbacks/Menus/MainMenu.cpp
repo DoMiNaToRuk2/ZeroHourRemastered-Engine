@@ -51,6 +51,7 @@
 #include "GameClient/HeaderTemplate.h"
 #include "GameClient/MapUtil.h"
 #include "GameClient/Shell.h"
+#include "GameClient/RemasterMapSelect.h"	// 0 Hour Remastered (mapselect track)
 #include "GameClient/ShellHooks.h"
 #include "GameClient/KeyDefs.h"
 #include "GameClient/GameWindowManager.h"
@@ -834,6 +835,7 @@ void MainMenuUpdate( WindowLayout *layout, void *userData )
 	{
 		return;
 	}
+	ZhrMapSelect::demoMainMenuTick();	// 0 Hour Remastered (mapselect) testing aid: only with -remasterMapSelectDemo
 	// Shell transitions and the drop-down code can show menu buttons again; re-hide every frame (cheap).
 	hideCustomMissionButton();
 	if(DontShowMainMenu && justEntered)
