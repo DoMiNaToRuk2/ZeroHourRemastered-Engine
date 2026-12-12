@@ -42,7 +42,7 @@ namespace
 {
 	// which part of the classic effect a system is (the FX lists' own delays in seconds, so the blast time is known
 	// whichever part is seen first)
-	enum Part { PART_NONE = 0, PART_FLARE, PART_RING, PART_EXPLOSION, PART_MRING, PART_CLOUDRING, PART_STEM };
+	enum Part { PART_NONE = 0, PART_FLARE, PART_RING, PART_EXPLOSION, PART_MRING, PART_CLOUDRING, PART_STEM, PART_SHOCK };
 
 	struct Kind
 	{
@@ -99,7 +99,7 @@ namespace
 
 	/// Testing aid -remasterNukeCloudDebug <n> (diagnosis only; 0 / missing = normal): 1 = the core's own nukeKeys mushroom (size
 	/// 100) at this blast instead of ours, 2 = ours at half size, 3 = ours without the inner light, 4 = ours with big steady billows
-	/// (0.35 x radius, no rise / scroll), 5 = ours with seed 0 and no wind, 6 = ours without the fireball puff
+	/// (0.35 x radius, no rise / scroll), 5 = ours with seed 0 and no wind, 6 = ours without the fireball puff, 7 = ours 450 units east
 	void debugVariant(W3DRemasterCloudDesc* clouds, int& n, float age, float life, float x, float y, float z)
 	{
 		static int s_debug = -1;
@@ -145,6 +145,14 @@ namespace
 		}
 		else if (s_debug == 6)
 			n = 1;
+		else if (s_debug == 7)
+		{
+			for (int c = 0; c < n; ++c)
+			{
+				clouds[c].x += 450.0f;
+				clouds[c].glowX += 450.0f;
+			}
+		}
 	}
 
 	/// Seconds between the blast and the moment this system is first seen. The FX list makes ALL its systems at the blast and
@@ -167,6 +175,7 @@ namespace
 		else if (_stricmp(rest, "MushroomRing") == 0) k.part = PART_MRING;
 		else if (_stricmp(rest, "MushroomCloudRing") == 0) k.part = PART_CLOUDRING;
 		else if (_stricmp(rest, "MushroomStem") == 0) k.part = PART_STEM;
+		else if (_stricmp(rest, "Shockwave") == 0 || _stricmp(rest, "ShockwaveInverted") == 0) k.part = PART_SHOCK;
 		if (k.part == PART_NONE)
 			k.family = ZHRNuke::FAMILY_NONE;
 		return k;
@@ -232,9 +241,11 @@ void RemasterNukeCloud_FrameBegin()
 	demo();
 	if (TheGameClient == nullptr)
 		return;
+	// The cloud renderer's immediate list is emptied by every submit, so the clouds are given again on EVERY drawn frame - also
+	// when the client frame has not moved on (a paused game, or more pictures than client frames with smooth motion); giving
+	// them only once per client frame made them vanish (paused: never drawn at all)
 	const UnsignedInt frame = TheGameClient->getFrame();
-	if (frame == s_frame)
-		return;
+	const bool newFrame = frame != s_frame;
 	s_frame = frame;
 	s_available = cloudsAvailable();
 	// time from the logic frame counter (+ the smooth-motion phase): follows game speed and pause, same in every replay speed
@@ -280,7 +291,7 @@ void RemasterNukeCloud_FrameBegin()
 	}
 
 	// forget nuke systems that are gone (ids are not reused for a long time; this only keeps the table small)
-	if ((frame & 63) == 0)
+	if (newFrame && (frame & 63) == 0)
 	{
 		for (std::unordered_map<unsigned int, Seen>::iterator it = s_seen.begin(); it != s_seen.end();)
 		{
@@ -355,6 +366,7 @@ Bool RemasterNukeCloud_SkipSystem(ParticleSystem* sys)
 
 	// while the new cloud is drawn, the classic cap, stem, rolling ring and the huge flat additive "fireball" disc are not
 	// the lens flare keeps its first flash, then its huge white glow (it lives 23 s) would wash the cloud out
-	return s_available && (k.part == PART_CLOUDRING || k.part == PART_STEM || k.part == PART_MRING || k.part == PART_EXPLOSION ||
+	// the grey dust sheets of the shock wave (alpha EXCloud01, 250 puffs living 20 s) are drawn by the cloud's ground surge instead
+	return s_available && (k.part == PART_CLOUDRING || k.part == PART_STEM || k.part == PART_MRING || k.part == PART_EXPLOSION || k.part == PART_SHOCK ||
 		(k.part == PART_FLARE && sysAge > 1.2f));
 }
