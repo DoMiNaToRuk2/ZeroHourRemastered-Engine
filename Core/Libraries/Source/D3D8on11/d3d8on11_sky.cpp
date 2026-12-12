@@ -124,14 +124,31 @@ BOOL NativeDevice8::SetSkyFrame(const RemasterSkyFrame* frame)
 	}
 	m_skyFrame = f;
 	m_skyArmed = true;
+	m_skyCamValid = false;
+	if (m_passDepth > 0 && m_passStack[m_passDepth - 1] == (int)REMASTER_PASS_OPAQUE)
+		SkyTakeCamera();	// armed inside OPAQUE: its begin has passed, so the camera is taken now
 	++m_skyFrames;
 	return TRUE;
+}
+
+void NativeDevice8::SkyTakeCamera()
+{
+	m_skyProj = Transform(D3DTS_PROJECTION);
+	m_skyView = Transform(D3DTS_VIEW);
+	m_skyViewport = m_viewport;
+	m_skyCamValid = true;
 }
 
 void NativeDevice8::SkyAtMarker(RemasterPass pass, BOOL begin)
 {
 	if (begin)
+	{
+		// the scene camera, as the ambient occlusion takes it: later draws in the pass (projected shadows, reflections, overlays) may
+		// leave other transforms set by the time the sky and the edge fade are drawn
+		if (pass == REMASTER_PASS_OPAQUE && m_skyArmed)
+			SkyTakeCamera();
 		return;
+	}
 	if (pass == REMASTER_PASS_OPAQUE)
 	{
 		if (SkyDraw(false))
@@ -142,6 +159,7 @@ void NativeDevice8::SkyAtMarker(RemasterPass pass, BOOL begin)
 	{
 		m_skyArmed = false;	// a WORLD without an OPAQUE pass: nothing drawn
 		m_skyEdgeArmed = false;
+		m_skyCamValid = false;
 	}
 }
 
@@ -245,7 +263,7 @@ bool NativeDevice8::SkyDraw(bool edge)
 	MsaaRunClose();
 	ID3D11Texture2D* const depth = BoundSceneDepth();
 	ID3D11ShaderResourceView* const depthSRV = m_targetScaled ? m_worldDepthSRV : m_skySRV;
-	const D3DMATRIX& proj = Transform(D3DTS_PROJECTION);
+	const D3DMATRIX& proj = m_skyCamValid ? m_skyProj : Transform(D3DTS_PROJECTION);
 	if (!depth || !m_targetDSV || (edge && !depthSRV) || !m_targetRTV || m_lost || !m_context || m_nativeDrawActive || proj._34 == 0.0f || proj._11 == 0.0f
 		|| proj._22 == 0.0f)
 	{
@@ -253,7 +271,14 @@ bool NativeDevice8::SkyDraw(bool edge)
 		LogOnce("sky.skipped", "sky: no scene depth buffer bound, another target or no perspective camera (present %llu); not drawn (counted)", m_presents);
 		return false;
 	}
-	const D3DMATRIX& view = Transform(D3DTS_VIEW);
+	const D3DMATRIX& view = m_skyCamValid ? m_skyView : Transform(D3DTS_VIEW);
+	const D3DVIEWPORT8& viewport = m_skyCamValid ? m_skyViewport : m_viewport;
+	if (m_skyCamValid && (memcmp(&view, &Transform(D3DTS_VIEW), sizeof(D3DMATRIX)) != 0 || memcmp(&proj, &Transform(D3DTS_PROJECTION), sizeof(D3DMATRIX)) != 0))
+	{
+		++m_skyCamMoved;
+		LogOnce("sky.camera.moved", "sky: the transforms changed after OPAQUE began (present %llu, %s); the scene camera taken then is used (counted)", m_presents,
+			edge ? "edge fade" : "sky");
+	}
 	const float flip = proj._34 < 0.0f ? -1.0f : 1.0f;
 	const RemasterSkyFrame& f = m_skyFrame;
 	SkyConstants c = {};
@@ -261,14 +286,14 @@ bool NativeDevice8::SkyDraw(bool edge)
 	c.lin[1] = proj._34;
 	c.lin[2] = proj._43;
 	c.lin[3] = proj._44;
-	const float minZ = m_viewport.MinZ, maxZ = m_viewport.MaxZ;
+	const float minZ = viewport.MinZ, maxZ = viewport.MaxZ;
 	c.depthMap[0] = minZ;
 	c.depthMap[1] = maxZ > minZ ? 1.0f / (maxZ - minZ) : 1.0f;
 	c.depthMap[2] = (float)m_sampleCount;
 	c.depthMap[3] = f.time;
 	const UINT width = m_targetScaled ? m_worldScaledWidth : m_pp.BackBufferWidth, height = m_targetScaled ? m_worldScaledHeight : m_pp.BackBufferHeight;
 	const double sx = m_targetScaled ? (double)m_worldScaledWidth / m_pp.BackBufferWidth : 1.0, sy = m_targetScaled ? (double)m_worldScaledHeight / m_pp.BackBufferHeight : 1.0;
-	const double vx = m_viewport.X * sx, vy = m_viewport.Y * sy, vw = (m_viewport.Width ? m_viewport.Width : width) * sx, vh = (m_viewport.Height ? m_viewport.Height : height) * sy;
+	const double vx = viewport.X * sx, vy = viewport.Y * sy, vw = (viewport.Width ? viewport.Width : width) * sx, vh = (viewport.Height ? viewport.Height : height) * sy;
 	c.pixel[0] = (float)(2.0 / (vw * proj._11));
 	c.pixel[1] = (float)((-2.0 * vx / vw - 1.0 - flip * proj._31) / proj._11);
 	c.pixel[2] = (float)(-2.0 / (vh * proj._22));
@@ -379,6 +404,7 @@ void NativeDevice8::ReleaseSky()
 	SafeRelease(m_skySRV);
 	m_skyArmed = false;
 	m_skyEdgeArmed = false;
+	m_skyCamValid = false;
 	m_skyFailed = false;	// a new size or device tries again
 }
 
@@ -387,8 +413,8 @@ void NativeDevice8::LogSkySummary()
 	if (!m_skyFrames && !m_skyRefused)
 		return;
 	char buf[256];
-	snprintf(buf, sizeof(buf), "%llu frames (%llu refused), %llu drawn, %llu edge fades (%llu skipped)", m_skyFrames, m_skyRefused, m_skyDraws, m_skyEdgeDraws,
-		m_skySkipped);
+	snprintf(buf, sizeof(buf), "%llu frames (%llu refused), %llu drawn, %llu edge fades (%llu skipped), camera moved after OPAQUE began %llu", m_skyFrames,
+		m_skyRefused, m_skyDraws, m_skyEdgeDraws, m_skySkipped, m_skyCamMoved);
 	Log("D3D8on11: sky: %s", buf);
 	TraceNote("device", "sky", buf);
 }

@@ -1339,6 +1339,10 @@ private:
 	bool m_skyArmed = false;	///< SetSkyFrame accepted this WORLD pass (OPAQUE's end draws it)
 	bool m_skyEdgeArmed = false;	///< the sky was drawn and the frame has an edge fade (WorldSceneDone draws it)
 	bool m_skyFailed = false;	///< an object could not be created (logged once); retried after the next Reset
+	bool m_skyCamValid = false;	///< m_skyProj / m_skyView / m_skyViewport hold the scene camera (taken when OPAQUE begins)
+	D3DMATRIX m_skyProj = {}, m_skyView = {};	///< the scene camera: later draws (shadows, reflections, overlays) may change the transforms
+	D3DVIEWPORT8 m_skyViewport = {};
+	unsigned long long m_skyCamMoved = 0;	///< edge fades where the transforms no longer matched the scene camera (summary line)
 	ID3D11VertexShader* m_skyFarVS = nullptr;	///< shaders\sky.hlsl
 	ID3D11VertexShader* m_skyVS = nullptr;
 	ID3D11PixelShader* m_skyPS = nullptr;
@@ -1352,6 +1356,7 @@ private:
 	unsigned long long m_skyFrames = 0, m_skyRefused = 0, m_skyDraws = 0, m_skyEdgeDraws = 0, m_skySkipped = 0;	///< summary line
 	bool SkyEnsureObjects();	///< false (logged once) when an object cannot be created
 	bool SkyDraw(bool edge);	///< the sky on untouched pixels (false) or the border strip's fade (true)
+	void SkyTakeCamera();	///< keeps the scene camera (projection, view, viewport) for the sky and the edge fade
 	void SkyEdgeApply();	///< WorldSceneDone of a pass whose sky was drawn
 	void SkyAtMarker(RemasterPass pass, BOOL begin);	///< MarkPass: OPAQUE's end draws the sky; WORLD's end disarms
 	void ReleaseSky();	///< device objects (ReleaseSizeDependent)
