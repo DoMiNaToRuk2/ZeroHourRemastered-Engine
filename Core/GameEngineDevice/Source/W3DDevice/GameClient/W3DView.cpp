@@ -61,6 +61,7 @@
 #include "GameClient/InGameUI.h"
 #include "GameClient/Line2D.h"
 #include "GameClient/RemasterCamera.h"	// 0 Hour Remastered: camera tilt setting (view only)
+#include "GameClient/RemasterCameraShake.h"	// 0 Hour Remastered: smooth camera shake (drawing camera only)
 #include "GameNetwork/GeneralsOnline/NGMP_include.h"	// NetworkLog (release log)
 #include "GameClient/SelectionInfo.h"
 #include "GameClient/Shell.h"
@@ -277,6 +278,146 @@ void W3DView::setOrigin( Int x, Int y)
 }
 
 //-------------------------------------------------------------------------------------------------
+// 0 Hour Remastered (explosion polish): smooth camera shake. See GameClient/RemasterCameraShake.h. Everything here moves
+// only the matrix of the 3D drawing camera (updateCameraTransform); the view's position, angle, pitch and zoom are never
+// changed, no game random numbers are used, and none of it runs with RemasterCameraShake off or in a headless run.
+//-------------------------------------------------------------------------------------------------
+static RemasterCameraShakeState s_remasterShake;
+static Int s_remasterShakeLastFrame = -1;				///< the last logic frame seen (a smaller one = a new game)
+static UnsignedInt s_remasterShakeFrameChangedMs = 0;	///< when the logic frame last changed (for pictures between logic frames)
+static Bool s_remasterShakeWasActive = FALSE;
+static Int s_remasterShakeActiveSince = 0;
+static Real s_remasterShakePeak = 0.0f;					///< the largest move of the current shake, map units
+static Real s_remasterShakePeakRoll = 0.0f;
+static Int s_remasterShakeLoggedPushes = 0;
+static Int s_remasterShakeLoggedSettles = 0;
+static Int s_remasterShakeDemoDoneFrame = -1;
+static Bool s_remasterShakeDemoCall = FALSE;				///< the classic call being made right now is the testing aid
+static Int s_remasterShakeLoggedFar = 0;
+
+/// The smooth shake is drawn only while the player has the camera: not during scripted / cutscene camera moves and not
+/// in the menu background map (there the classic shake is drawn exactly as before).
+static Bool remasterShakeInCharge(Bool userControlled, Bool scripted)
+{
+	if (!RemasterCameraShake_On())
+		return FALSE;
+	if (!userControlled || scripted)
+		return FALSE;
+	if (TheGameLogic == nullptr || TheGameLogic->isInShellGame())
+		return FALSE;
+	return TRUE;
+}
+
+/// The logic time being drawn: the frame, and how far into it (0 while the game is paused, so a paused picture of a
+/// frame is always the same picture).
+static void remasterShakeNow(Int& frame, Real& sub)
+{
+	frame = TheGameLogic != nullptr ? (Int)TheGameLogic->getFrame() : 0;
+	sub = 0.0f;
+	if (TheGameLogic == nullptr || TheGameLogic->isGamePaused())
+		return;
+	if (TheFramePacer != nullptr && TheFramePacer->isSmoothMotion())
+	{
+		sub = TheFramePacer->getLogicFramePhase() - 1.0f;
+		return;
+	}
+	const Real since = (Real)(timeGetTime() - s_remasterShakeFrameChangedMs) * 0.001f * REMASTER_SHAKE_LOGIC_FPS;
+	sub = since < 0.0f ? 0.0f : (since > 1.0f ? 1.0f : since);
+}
+
+static const char* remasterShakeLevelName(Int level)
+{
+	static const char* const names[REMASTER_SHAKE_LEVELS] = { "subtle", "normal", "strong", "severe", "cine extreme", "cine insane" };
+	return names[RemasterCameraShake_ClampLevel(level)];
+}
+
+/// A blast effect asked for a camera shake (the classic call). Remember it for the smooth shake.
+static void remasterShakeFeed(Int level, const Coord3D* epicenter, const Coord2D& viewPos, Real zoom, Int frame, Bool demo)
+{
+	if (epicenter == nullptr || TheGameLogic == nullptr || TheGlobalData == nullptr)
+		return;
+	const Real strength = RemasterCameraShake_Strength();
+	const Real dx = epicenter->x - viewPos.x;
+	const Real dy = epicenter->y - viewPos.y;
+	const Real dist = (Real)sqrt(dx * dx + dy * dy);
+	const Real wanted = RemasterCameraShake_Push(level, dist, TheGlobalData->m_maxShakeRange, strength, zoom);
+	s_remasterShake.forgetIfBefore(frame);
+	const UnsignedInt seed = (UnsignedInt)((Int)epicenter->x * 73856093) ^ (UnsignedInt)((Int)epicenter->y * 19349663);
+	const Real taken = s_remasterShake.add(level, wanted, REMASTER_SHAKE_CAP_UNITS * strength, frame, seed);
+	if (taken <= 0.0f && s_remasterShakeLoggedFar < 12)
+	{
+		++s_remasterShakeLoggedFar;
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterCameraShake: blast (%s) at frame %d not felt: %.0f map units from where the camera looks (felt up to %.0f)%s",
+			remasterShakeLevelName(level), frame, dist, TheGlobalData->m_maxShakeRange * RemasterCameraShake_LevelRangeFactor(level),
+			wanted > 0.0f ? ", or enough shake already" : "");
+	}
+	if (taken > 0.0f && s_remasterShakeLoggedPushes < 40)
+	{
+		++s_remasterShakeLoggedPushes;
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterCameraShake: %s blast (%s) at frame %d, %.0f map units from where the camera looks -> push %.2f units (asked %.2f, strength %.0f%%, zoom %.2f), dies away in %.1f s",
+			demo ? "TEST" : "a", remasterShakeLevelName(level), frame, dist, taken, wanted, strength * 100.0f, zoom,
+			RemasterCameraShake_LevelDecay(level) * REMASTER_SHAKE_LIFE_IN_DECAYS);
+	}
+}
+
+/// Once per view update with the switch on. Returns true while the drawing camera has to be rebuilt every picture.
+static Bool remasterShakeUpdate(Bool inCharge, const Coord3D& lookAt, Real zoom)
+{
+	if (TheGameLogic == nullptr)
+		return FALSE;
+	static Bool s_logged = FALSE;
+	if (!s_logged)
+	{
+		s_logged = TRUE;
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterCameraShake: on, strength %.0f%% (largest push %.1f map units; smooth shake while you have the camera, classic shake in cutscenes)",
+			RemasterCameraShake_Strength() * 100.0f, REMASTER_SHAKE_CAP_UNITS * RemasterCameraShake_Strength());
+	}
+	const Int logicFrame = (Int)TheGameLogic->getFrame();
+	if (logicFrame != s_remasterShakeLastFrame)
+	{
+		if (logicFrame < s_remasterShakeLastFrame)
+			s_remasterShake.forgetIfBefore(logicFrame);	// a new game
+		s_remasterShakeLastFrame = logicFrame;
+		s_remasterShakeFrameChangedMs = timeGetTime();
+	}
+	// testing aid: one push at a chosen frame, as if a blast had gone off where the camera looks
+	const Int demoFrame = TheGlobalData->m_remasterCameraShakeDemoFrame;
+	if (demoFrame > 0 && logicFrame >= demoFrame && logicFrame < demoFrame + 30
+		&& s_remasterShakeDemoDoneFrame != demoFrame && TheGameLogic->isInGame() && !TheGameLogic->isInShellGame())
+	{
+		s_remasterShakeDemoDoneFrame = demoFrame;	// (the push is dated at the asked frame even when this picture is a little late)
+		const Coord2D viewPos = { lookAt.x, lookAt.y };
+		// through the game's own call (the same one a blast effect makes), so the test takes the real road
+		(void)viewPos; (void)zoom;
+		if (TheTacticalView != nullptr)
+		{
+			s_remasterShakeDemoCall = TRUE;
+			TheTacticalView->shake(&lookAt, (View::CameraShakeType)RemasterCameraShake_ClampLevel(TheGlobalData->m_remasterCameraShakeDemoLevel));
+			s_remasterShakeDemoCall = FALSE;
+		}
+	}
+	Int frame;
+	Real sub;
+	remasterShakeNow(frame, sub);
+	const Bool active = inCharge && s_remasterShake.active(frame, sub);
+	if (active && !s_remasterShakeWasActive)
+	{
+		s_remasterShakeActiveSince = frame;
+		s_remasterShakePeak = 0.0f;
+		s_remasterShakePeakRoll = 0.0f;
+	}
+	const Bool rebuild = active || s_remasterShakeWasActive;	// one more picture after the end puts the camera back at rest
+	if (!active && s_remasterShakeWasActive && s_remasterShakeLoggedSettles < 24)
+	{
+		++s_remasterShakeLoggedSettles;
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterCameraShake: settled at frame %d after %d frames; largest move %.2f map units, largest roll %.3f degrees",
+			frame, frame - s_remasterShakeActiveSince, s_remasterShakePeak, s_remasterShakePeakRoll * 180.0f / PI);
+	}
+	s_remasterShakeWasActive = active;
+	return rebuild;
+}
+
+//-------------------------------------------------------------------------------------------------
 /** @todo This is inefficient. We should construct the matrix directly using vectors. */
 //-------------------------------------------------------------------------------------------------
 #define MIN_CAPPED_ZOOM (0.5f) //WST 10.19.2002. JSC integrated 5/20/03.
@@ -313,8 +454,13 @@ void W3DView::buildCameraPosition( Vector3& sourcePos, Vector3& targetPos )
 	Coord3D pos = getPosition();
 
 	// add in the camera shake, if any
-	pos.x += m_shakeOffset.x;
-	pos.y += m_shakeOffset.y;
+	// 0 Hour Remastered: with RemasterCameraShake on and the player in control, the smooth shake is drawn in its place
+	// (added to the finished camera matrix in updateCameraTransform).
+	if (!remasterShakeInCharge(m_isUserControlled, m_scriptedState != 0))
+	{
+		pos.x += m_shakeOffset.x;
+		pos.y += m_shakeOffset.y;
+	}
 
 	// TheSuperHackers @info The default pitch affects the look-at distance to the target.
 	// This is strange math which would need special attention when changed.
@@ -812,6 +958,25 @@ void W3DView::updateCameraTransform()
 
 	Matrix3D cameraTransform;
 	buildCameraTransform(&cameraTransform, sourcePos, targetPos);
+
+	// 0 Hour Remastered (camera shake): move the finished drawing camera a little. Nothing the game stores is changed.
+	if (remasterShakeInCharge(m_isUserControlled, m_scriptedState != 0))
+	{
+		Int frame;
+		Real sub;
+		remasterShakeNow(frame, sub);
+		if (s_remasterShake.active(frame, sub))
+		{
+			const RemasterCameraShakeOffset shakeBy = s_remasterShake.sample(frame, sub);
+			cameraTransform.Adjust_Translation(Vector3(shakeBy.x, shakeBy.y, shakeBy.z));
+			cameraTransform.Rotate_Z(shakeBy.roll);
+			const Real moved = (Real)sqrt(shakeBy.x * shakeBy.x + shakeBy.y * shakeBy.y + shakeBy.z * shakeBy.z);
+			if (moved > s_remasterShakePeak)
+				s_remasterShakePeak = moved;
+			if (fabs(shakeBy.roll) > s_remasterShakePeakRoll)
+				s_remasterShakePeakRoll = (Real)fabs(shakeBy.roll);
+		}
+	}
 
 	setCameraTransform(cameraTransform);
 }
@@ -1683,6 +1848,12 @@ void W3DView::update()
 
 	//Process New C3 Camera Shaker system
 	if (CameraShakerSystem.IsCameraShaking())
+	{
+		m_recalcCamera = true;
+	}
+
+	// 0 Hour Remastered (camera shake): while the smooth shake is felt the drawing camera is rebuilt every picture
+	if (RemasterCameraShake_On() && remasterShakeUpdate(remasterShakeInCharge(m_isUserControlled, m_scriptedState != 0), getPosition(), getZoom()))
 	{
 		m_recalcCamera = true;
 	}
@@ -3732,6 +3903,13 @@ void W3DView::shake( const Coord3D *epicenter, CameraShakeType shakeType )
 
 	m_shakeAngleCos = (Real)cos( angle );
 	m_shakeAngleSin = (Real)sin( angle );
+
+	// 0 Hour Remastered (camera shake): the same call also feeds the smooth shake (its own reach by blast size). The classic
+	// shake below is worked out as always; which of the two is drawn is decided where the camera is built.
+	if (RemasterCameraShake_On())
+	{
+		remasterShakeFeed((Int)shakeType, epicenter, getPosition2D(), getZoom(), TheGameLogic != nullptr ? (Int)TheGameLogic->getFrame() : 0, s_remasterShakeDemoCall);
+	}
 
 	Real intensity = 0.0f;
 	switch( shakeType )

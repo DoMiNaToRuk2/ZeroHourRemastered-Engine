@@ -224,6 +224,8 @@ public:
 	AsciiString getRemasterCameraPitch() const;	///< 0 Hour Remastered: RemasterCameraPitch = camera tilt in degrees, 20..85 (text as written; empty when missing = classic). View only
 	AsciiString getRemasterScrollSpeed() const;	///< 0 Hour Remastered: RemasterScrollSpeed = scroll speed in percent, 25..400 (text as written; empty when missing = classic). View only
 	Int getRemasterEvenScroll();	///< 0 Hour Remastered: RemasterEvenScroll = Off (default, also when missing) / On: same scroll speed in every direction. View only
+	Int getRemasterCameraShake();	///< 0 Hour Remastered: RemasterCameraShake = Off (default, also when missing) / On: smooth camera shake from big nearby blasts. Drawing camera only
+	AsciiString getRemasterCameraShakeStrength() const;	///< 0 Hour Remastered: RemasterCameraShakeStrength = 0..200 percent (text as written; empty when missing = 100). Drawing camera only
 
     Int getObserverStatsFontSize(void);
     Int getObserverNotificationFontSize(void);
