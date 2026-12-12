@@ -53,6 +53,7 @@ namespace
 	{
 		int family;
 		float x, y, z;		///< blast point on the ground
+		float blastFrame;	///< logic frame of the blast (fractional)
 		float age;			///< seconds since the blast
 		float life;			///< the classic effect's life
 		float windX, windY;	///< how far the wind has carried the cap so far
@@ -64,6 +65,7 @@ namespace
 	std::vector<Event> s_events;
 	unsigned int s_eventCount = 0;
 	UnsignedInt s_frame = 0;
+	float s_now = 0.0f;	///< logic time now in frames (with the smooth-motion phase)
 	bool s_available = false;	///< the cloud renderer draws this frame (else everything stays classic)
 
 	bool commandLineValue(const char* name, char* out, size_t outSize)
@@ -189,12 +191,21 @@ void RemasterNukeCloud_FrameBegin()
 		return;
 	s_frame = frame;
 	s_available = cloudsAvailable();
-	const float dt = TheFramePacer != nullptr ? (float)TheFramePacer->getLogicTimeStepSeconds() : 0.0f;
+	// time from the logic frame counter (+ the smooth-motion phase): follows game speed and pause, same in every replay speed
+	if (TheGameLogic != nullptr)
+	{
+		const float phase = (TheFramePacer != nullptr && TheFramePacer->isSmoothMotion()) ? (float)TheFramePacer->getLogicFramePhase() : 1.0f;
+		s_now = (float)TheGameLogic->getFrame() - 1.0f + phase;
+	}
 
 	for (size_t i = 0; i < s_events.size();)
 	{
 		Event& e = s_events[i];
-		e.age += dt;
+		float age = (s_now - e.blastFrame) * (1.0f / (float)LOGICFRAMES_PER_SECOND);
+		if (age < e.age)
+			age = e.age;	// never backwards
+		const float dt = age - e.age;
+		e.age = age;
 		if (W3DRemasterWind_On())
 		{
 			// the cap rides the wind at about 0.6 x the air speed (it is a heavy, rising mass)
@@ -262,7 +273,7 @@ Bool RemasterNukeCloud_SkipSystem(ParticleSystem* sys)
 		{
 			const Event& e = s_events[i];
 			const float dx = e.x - pos.x, dy = e.y - pos.y;
-			if (e.family == k.family && dx * dx + dy * dy < reach * reach && fabsf(e.age - delay) < 1.5f)
+			if (e.family == k.family && dx * dx + dy * dy < reach * reach && fabsf((s_now - e.blastFrame) * (1.0f / (float)LOGICFRAMES_PER_SECOND) - delay) < 1.5f)
 			{
 				known = true;
 				break;
@@ -276,6 +287,7 @@ Bool RemasterNukeCloud_SkipSystem(ParticleSystem* sys)
 			e.y = pos.y;
 			e.z = TheTerrainLogic != nullptr ? TheTerrainLogic->getGroundHeight(pos.x, pos.y) : pos.z;
 			e.age = delay;
+			e.blastFrame = s_now - delay * (float)LOGICFRAMES_PER_SECOND;
 			e.life = ZHRNuke::classicLife(k.family);
 			e.windX = e.windY = 0.0f;
 			e.handle = -1;
