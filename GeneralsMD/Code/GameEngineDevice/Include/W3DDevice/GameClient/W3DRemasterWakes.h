@@ -7,6 +7,7 @@
 #pragma once
 
 class RenderInfoClass;
+namespace ZHRWakes { struct World; }
 
 /// Right after the water of the main 3D view is drawn: updates the effects (once per frame) and draws them on the water.
 void W3DRemasterWakes_AfterWater(RenderInfoClass &rinfo);
@@ -17,3 +18,8 @@ void W3DRemasterWakes_Splash(float x, float y, float waterZ, float strength);
 
 /// True when the switch is on.
 bool W3DRemasterWakes_On();
+
+/// For RemasterRotorWash (spray under low helicopters): the foam / ring / drop pools to add to, or null when there is no
+/// game or map. With RemasterRotorWash on, the pools are stepped and drawn even when RemasterWaterWakes itself is off
+/// (the wakes' own effects stay off then).
+ZHRWakes::World* W3DRemasterWakes_WorldForRotorWash();

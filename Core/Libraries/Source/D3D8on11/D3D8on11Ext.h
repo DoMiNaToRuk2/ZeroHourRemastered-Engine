@@ -83,7 +83,8 @@ static const GUID IID_IRemasterD3D11Ext = { 0xa3c1e5f2, 0x7b4d, 0x4c8e, { 0x9f, 
 ///     appended at the end (the low evening sun's colour and moving cloud shadows, both in the sun shadow map's pass).
 /// 22: fx track (lit particles: RemasterFxSettings / SetFxSettings and RemasterFxFrame / SetFxFrame appended at the end).
 /// 23: fog track (distance and low height haze: RemasterFogFrame / SetFogFrame appended at the end).
-#define REMASTER_D3D11_EXT_VERSION 23
+/// 24: heat haze track (shimmering air over heat sources: RemasterHazeFrame / SetHazeFrame appended at the end).
+#define REMASTER_D3D11_EXT_VERSION 24
 
 /// The passes of a frame. WORLD is the 3D world of the tactical view (W3DDisplay::draw's drawViews(); also the menus' shell
 /// map); the UI, mouse, videos and letterbox follow it outside any pass. The others nest inside WORLD in this order (from
@@ -853,6 +854,34 @@ struct RemasterFogFrame
 	UINT reserved[4];	///< zero
 };
 
+/// heat haze track (version 24): one heat source (a fire, a burning wreck, a flame weapon's stream, a piece of a beam, an exhaust).
+#define REMASTER_HAZE_MAX_SOURCES 64
+struct RemasterHazeSource
+{
+	float position[3];	///< world space (z up): the source's middle
+	float radius;	///< 0.5..500 world units
+	float strength;	///< 0..4 (1 = a full fire)
+	float rise;	///< 0..2: how far the shimmering column stands above the source and how much taller than wide it is (0 = a round blob)
+	float reserved[2];	///< zero
+};
+
+/// heat haze track (version 24): one WORLD pass's heat sources (SetHazeFrame), given inside the WORLD pass before WorldSceneDone. At
+/// WorldSceneDone (before the fog track's haze, the curve, bloom, a render scale's end and the icon UI) the world's picture is
+/// read a little to the side through moving noise where a source's soft ellipse lies (at most about 4 pixels of a 1080-line
+/// picture x strength). A source behind the solid scene, off the screen or smaller than a few pixels adds nothing; pixels no
+/// source covers are never written. Nothing that is drawn changes without a frame.
+struct RemasterHazeFrame
+{
+	UINT size;	///< sizeof(RemasterHazeFrame), set by the caller
+	UINT count;	///< 0..REMASTER_HAZE_MAX_SOURCES
+	float time;	///< seconds, 0..1e7: the noise's clock (the caller stops it while the game is paused)
+	float strength;	///< 0..8: scales every shift (1 = the designed look)
+	UINT reserved[4];	///< zero
+	float view[12];	///< the camera's world-to-view matrix, three rows of four (x right, y up, the camera looks along -z; row . (x, y, z, 1)).
+				///< Given by the caller because the device's own view matrix is stale here (the particles are drawn with an identity view)
+	RemasterHazeSource sources[REMASTER_HAZE_MAX_SOURCES];
+};
+
 class IRemasterD3D11Ext
 {
 public:
@@ -1062,4 +1091,10 @@ public:
 	/// scene's depth buffer is still the bound one; otherwise it is skipped and counted); a WORLD that ends without it draws none. FALSE (null, a wrong size, a value out of range or
 	/// NaN, a reserved field not 0, not inside WORLD): nothing is drawn for that pass. A null frame disarms.
 	virtual BOOL STDMETHODCALLTYPE SetFogFrame(const RemasterFogFrame* frame) = 0;
+
+	// Version 24 (heat haze track, d3d8on11_haze.cpp). Appended: call it only when Version() >= 24.
+	/// Arms this WORLD pass's heat haze (call inside WORLD, before WorldSceneDone). TRUE: at WorldSceneDone the sources on the screen
+	/// are drawn (when the scene's depth buffer is still the bound one; otherwise skipped and counted). FALSE (null, no source,
+	/// strength 0, a wrong size, a value out of range or NaN, a reserved field not 0, not inside WORLD): nothing is drawn.
+	virtual BOOL STDMETHODCALLTYPE SetHazeFrame(const RemasterHazeFrame* frame) = 0;
 };

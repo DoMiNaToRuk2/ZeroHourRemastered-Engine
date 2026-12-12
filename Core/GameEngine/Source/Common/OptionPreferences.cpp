@@ -1389,6 +1389,18 @@ Int OptionPreferences::getRemasterWaterWakes()
 	return (value.compare("1") == 0 || value.compareNoCase("on") == 0 || value.compareNoCase("yes") == 0) ? 1 : 0;
 }
 
+// 0 Hour Remastered (explosion polish): RemasterRotorWash = Off (default, also when missing) / On (1 / Yes also accepted): dust
+// swirling on the ground and spray on water under helicopters that hover or land low. Drawing only.
+Int OptionPreferences::getRemasterRotorWash()
+{
+	OptionPreferences::const_iterator it = find("RemasterRotorWash");
+	if (it == end())
+		return 0;
+	AsciiString value = it->second;
+	value.trim();
+	return (value.compare("1") == 0 || value.compareNoCase("on") == 0 || value.compareNoCase("yes") == 0) ? 1 : 0;
+}
+
 // 0 Hour Remastered (water): RemasterWaterRainRipples = Off (default, also when missing) / On (1 / Yes also accepted): on maps
 // where RemasterRain makes it rain, the new water shows small spreading rings, tiny splash dots and a slightly rougher,
 // less mirror-like surface. Drawing only (the water's pixel shader).
@@ -1670,6 +1682,13 @@ Real OptionPreferences::getRemasterFog()
 	return remasterRealKey(*this, "RemasterFog", 0.0f, 0.0f, 1.0f);
 }
 
+// 0 Hour Remastered (heat haze): RemasterHeatHaze = Off (default, also when missing) / On: with the native renderer, the air
+// shimmers over fires, burning wrecks, flame weapons, laser beams and missile / jet exhausts. Drawing only.
+Int OptionPreferences::getRemasterHeatHaze()
+{
+	return remasterOnOffKey(*this, "RemasterHeatHaze");
+}
+
 // 0 Hour Remastered (fx track): RemasterSceneLightsStrength = 0..4 (default 1): how strong that light is.
 Real OptionPreferences::getRemasterSceneLightsStrength()
 {
@@ -1938,6 +1957,25 @@ AsciiString OptionPreferences::getRemasterScrollSpeed() const
 Int OptionPreferences::getRemasterEvenScroll()
 {
 	return remasterOnOffKey(*this, "RemasterEvenScroll");
+}
+
+// 0 Hour Remastered (explosion polish, camera shake): RemasterCameraShake = Off (default, also when missing) / On: big nearby
+// blasts push the drawing camera with a smooth, quickly dying sway in place of the classic jitter. RemasterCameraShakeStrength
+// = 0..200 percent, handed on as written (GameClient/RemasterCameraShake.h reads it strictly; missing or unreadable = 100).
+// Only the view uses them; game logic never does.
+Int OptionPreferences::getRemasterCameraShake()
+{
+	return remasterOnOffKey(*this, "RemasterCameraShake");
+}
+
+AsciiString OptionPreferences::getRemasterCameraShakeStrength() const
+{
+	OptionPreferences::const_iterator it = find("RemasterCameraShakeStrength");
+	if (it == end())
+		return AsciiString::TheEmptyString;
+	AsciiString value = it->second;
+	value.trim();
+	return value;
 }
 
 // 0 Hour Remastered (smooth shroud): RemasterSmoothShroud = Off (default, also when missing) / On: the edge between seen,

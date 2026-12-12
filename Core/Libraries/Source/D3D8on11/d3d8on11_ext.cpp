@@ -99,6 +99,9 @@ void NativeDevice8::MarkPass(RemasterPass pass, BOOL begin)
 	// fog track: WORLD's end disarms a haze WorldSceneDone did not draw (counted). Off, this test is all.
 	if (m_fogArmed)
 		FogAtMarker(pass, begin);
+	// heat haze track: the same
+	if (m_hazeArmed)
+		HazeAtMarker(pass, begin);
 	// F7 chunk 2: OPAQUE's end disarms the normal maps. Off, this test is all.
 	if (m_nmArmed)
 		NmAtMarker(pass, begin);

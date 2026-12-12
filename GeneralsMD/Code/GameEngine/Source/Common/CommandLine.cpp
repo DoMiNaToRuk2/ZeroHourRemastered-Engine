@@ -1443,6 +1443,47 @@ Int parseRemasterEvenScroll(char *args[], int num)
 	return 2;
 }
 
+// 0 Hour Remastered (explosion polish, camera shake): -remasterCameraShake <on|off> and -remasterCameraShakeStrength
+// <percent 0..200> override the Options.ini keys of the same names. Drawing camera only.
+Int parseRemasterCameraShake(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterCameraShakeSwitch = args[1];
+	}
+	return 2;
+}
+
+Int parseRemasterCameraShakeStrength(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterCameraShakeStrengthSwitch = args[1];
+	}
+	return 2;
+}
+
+// Testing aid: -remasterCameraShakeDemoAt <frame>[,<level 0..5>] gives the view ONE test push at that logic frame, as if a
+// blast of that size (0 subtle .. 3 severe .. 5) had gone off where the camera looks. No effect is shown and nothing in the
+// game happens: only the drawing camera moves (and only with RemasterCameraShake on).
+Int parseRemasterCameraShakeDemoAt(char *args[], int num)
+{
+	if (num > 1)
+	{
+		const Int frame = atoi(args[1]);
+		if (frame > 0)
+			TheWritableGlobalData->m_remasterCameraShakeDemoFrame = frame;
+		const char* comma = strchr(args[1], ',');
+		if (comma != nullptr)
+		{
+			const Int level = atoi(comma + 1);
+			if (level >= 0 && level <= 5)
+				TheWritableGlobalData->m_remasterCameraShakeDemoLevel = level;
+		}
+	}
+	return 2;
+}
+
 // Testing aid: -remasterScrollDemo makes the client scroll the camera by itself (as if the arrow keys were held) round
 // eight directions and log how far each leg went. View only.
 Int parseRemasterScrollDemo(char *args[], int num)
@@ -2235,6 +2276,26 @@ Int parseRemasterWaterWakesDemo(char *args[], int num)
 	return 2;
 }
 
+// 0 Hour Remastered (explosion polish): -remasterRotorWash <on|off> overrides RemasterRotorWash. Drawing only.
+Int parseRemasterRotorWash(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterRotorWashSwitch = args[1];
+	}
+	return 2;
+}
+
+// 0 Hour Remastered testing aid (rotor wash): -remasterRotorWashDemo <frame>[,<mode>[,<start>[,<camera height>]]] (effects / pause camera only).
+Int parseRemasterRotorWashDemo(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterRotorWashDemo = args[1];
+	}
+	return 2;
+}
+
 // 0 Hour Remastered (battle scars): -remasterBattleScars <on|off> overrides RemasterBattleScars; -remasterBattleScarsLife
 // <seconds> and -remasterBattleScarsMax <n> override the two optional keys (testing aids). Drawing only.
 Int parseRemasterBattleScars(char *args[], int num)
@@ -2692,6 +2753,26 @@ Int parseRemasterParticleFireLight(char *args[], int num)
 {
 	if (num > 1)
 		TheWritableGlobalData->m_remasterParticleFireLight = args[1];
+	return 2;
+}
+
+// 0 Hour Remastered (heat haze): -remasterHeatHaze <on|off> overrides RemasterHeatHaze. Drawing only.
+Int parseRemasterHeatHaze(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterHeatHazeSwitch = args[1];
+	}
+	return 2;
+}
+
+// 0 Hour Remastered (heat haze): -remasterHeatHazeStrength <0..4>, a testing aid (1 = the designed look). Drawing only.
+Int parseRemasterHeatHazeStrength(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterHeatHazeStrength = args[1];
+	}
 	return 2;
 }
 
@@ -3158,6 +3239,9 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterEvenScroll", parseRemasterEvenScroll },
 	{ "-remasterScrollDemo", parseRemasterScrollDemo },
 	{ "-remasterScrollDemoAt", parseRemasterScrollDemoAt },
+	{ "-remasterCameraShake", parseRemasterCameraShake },
+	{ "-remasterCameraShakeStrength", parseRemasterCameraShakeStrength },
+	{ "-remasterCameraShakeDemoAt", parseRemasterCameraShakeDemoAt },
 	{ "-remasterLogicClouds", parseRemasterLogicClouds },
 	{ "-remasterLogicSnow", parseRemasterLogicSnow },
 	{ "-remasterSettleCamera", parseRemasterSettleCamera },
@@ -3226,6 +3310,8 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterSnowFX", parseRemasterSnowFX },
 	{ "-remasterWaterWakes", parseRemasterWaterWakes },
 	{ "-remasterWaterWakesDemo", parseRemasterWaterWakesDemo },
+	{ "-remasterRotorWash", parseRemasterRotorWash },
+	{ "-remasterRotorWashDemo", parseRemasterRotorWashDemo },
 	{ "-remasterWaterRainRipples", parseRemasterWaterRainRipples },
 	{ "-remasterWaterCaustics", parseRemasterWaterCaustics },
 	{ "-remasterShoreWaves", parseRemasterShoreWaves },
@@ -3296,6 +3382,8 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterSceneLights", parseRemasterSceneLights },
 	{ "-remasterSceneLightsStrength", parseRemasterSceneLightsStrength },
 	{ "-remasterFog", parseRemasterFog },
+	{ "-remasterHeatHaze", parseRemasterHeatHaze },
+	{ "-remasterHeatHazeStrength", parseRemasterHeatHazeStrength },
 	{ "-remasterSceneLightsMax", parseRemasterSceneLightsMax },
 	{ "-remasterSceneLightsShadows", parseRemasterSceneLightsShadows },
 	{ "-remasterHDModels", parseRemasterHDModels },

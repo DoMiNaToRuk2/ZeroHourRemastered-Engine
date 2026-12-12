@@ -64,6 +64,7 @@
 #include "GameClient/RemasterBattleScars.h"
 #include "GameClient/RemasterCamera.h"
 #include "GameClient/RemasterSharpHUD.h"	// Zero Hour Remastered: sharp interface switch and marker size (drawing only)
+#include "GameClient/RemasterCameraShake.h"
 
 #include "GameNetwork/FirewallHelper.h"
 
@@ -1181,6 +1182,9 @@ GlobalData::GlobalData()
 	m_remasterWaterWakes = 0;	// water wakes and splashes
 	m_remasterWaterWakesSwitch.clear();
 	m_remasterWaterWakesDemo.clear();
+	m_remasterRotorWash = 0;	// helicopter rotor wash
+	m_remasterRotorWashSwitch.clear();
+	m_remasterRotorWashDemo.clear();
 	m_remasterWaterRainRipples = 0;	// rain ripples on water
 	m_remasterWaterRainRipplesSwitch.clear();
 	m_remasterWaterRefraction = 0;	// water refraction
@@ -1228,6 +1232,9 @@ GlobalData::GlobalData()
 	m_remasterSceneLightsStrength.clear();
 	m_remasterFogKey = 0.0f;	// fog track
 	m_remasterFog.clear();
+	m_remasterHeatHaze = 0;	// heat haze
+	m_remasterHeatHazeSwitch.clear();
+	m_remasterHeatHazeStrength.clear();
 	m_remasterSceneLightsShadows = 0;
 	m_remasterSceneLightsShadowsSwitch.clear();
 	m_remasterSteadyLightPulses = 0;
@@ -1373,6 +1380,12 @@ GlobalData::GlobalData()
 	m_remasterScrollSpeedSwitch.clear();
 	m_remasterEvenScroll = 0;	// even scroll speed: off
 	m_remasterEvenScrollSwitch.clear();
+	m_remasterCameraShake = 0;	// smooth camera shake: off (the classic shake)
+	m_remasterCameraShakeSwitch.clear();
+	m_remasterCameraShakeStrength.clear();	// 100 percent
+	m_remasterCameraShakeStrengthSwitch.clear();
+	m_remasterCameraShakeDemoFrame = 0;
+	m_remasterCameraShakeDemoLevel = 3;
 	m_remasterScrollDemo = FALSE;
 	m_remasterScrollDemoStart = 300;
 
@@ -1655,6 +1668,7 @@ void GlobalData::parseGameDataDefinition( INI* ini )
 	TheWritableGlobalData->m_remasterRain = optionPref.getRemasterRain();	// weather: rain
 	TheWritableGlobalData->m_remasterSnowFX = optionPref.getRemasterSnowFX();	// upgraded snow
 	TheWritableGlobalData->m_remasterWaterWakes = optionPref.getRemasterWaterWakes();	// water wakes and splashes
+	TheWritableGlobalData->m_remasterRotorWash = optionPref.getRemasterRotorWash();	// helicopter rotor wash
 	TheWritableGlobalData->m_remasterWaterRainRipples = optionPref.getRemasterWaterRainRipples();	// rain ripples on water
 	TheWritableGlobalData->m_remasterWaterRefraction = optionPref.getRemasterWaterRefraction();	// water refraction
 	TheWritableGlobalData->m_remasterWaterCaustics = optionPref.getRemasterWaterCaustics();	// underwater light (caustics)
@@ -1671,6 +1685,7 @@ void GlobalData::parseGameDataDefinition( INI* ini )
 	TheWritableGlobalData->m_remasterSceneLights = optionPref.getRemasterSceneLights();
 	TheWritableGlobalData->m_remasterSceneLightsStrengthKey = optionPref.getRemasterSceneLightsStrength();
 	TheWritableGlobalData->m_remasterFogKey = optionPref.getRemasterFog();	// fog track
+	TheWritableGlobalData->m_remasterHeatHaze = optionPref.getRemasterHeatHaze();	// heat haze
 	TheWritableGlobalData->m_remasterSceneLightsShadows = optionPref.getRemasterSceneLightsShadows();
 	TheWritableGlobalData->m_remasterSteadyLightPulses = optionPref.getRemasterSteadyLightPulses();
 	TheWritableGlobalData->m_remasterRenderer = optionPref.getRemasterRenderer();
@@ -1685,6 +1700,8 @@ void GlobalData::parseGameDataDefinition( INI* ini )
 	TheWritableGlobalData->m_remasterCameraPitch = optionPref.getRemasterCameraPitch();	// camera tilt (view only)
 	TheWritableGlobalData->m_remasterScrollSpeed = optionPref.getRemasterScrollSpeed();	// scroll speed (view only)
 	TheWritableGlobalData->m_remasterEvenScroll = optionPref.getRemasterEvenScroll();	// even scroll speed (view only)
+	TheWritableGlobalData->m_remasterCameraShake = optionPref.getRemasterCameraShake();	// smooth camera shake (drawing camera only)
+	TheWritableGlobalData->m_remasterCameraShakeStrength = optionPref.getRemasterCameraShakeStrength();
 	TheWritableGlobalData->m_observerStatsFontSize = optionPref.getObserverStatsFontSize();
 	TheWritableGlobalData->m_observerNotificationFontSize = optionPref.getObserverNotificationFontSize();
 	TheWritableGlobalData->m_observerNotificationSpecialPowerUsage = optionPref.getObserverNotificationSpecialPowerUsage();
@@ -1944,6 +1961,41 @@ bool RemasterCamera_EvenScroll()
 	return TheGlobalData->m_remasterEvenScroll != 0;
 }
 
+// 0 Hour Remastered (explosion polish, camera shake): is the smooth shake on, and how strong? Options.ini RemasterCameraShake /
+// RemasterCameraShakeStrength, each overridden by its command line switch when that is readable. Asked by the view
+// (W3DView) only; never by game logic. Off in a headless run.
+bool RemasterCameraShake_On()
+{
+	if (TheGlobalData == nullptr || TheGlobalData->m_headless)
+		return false;
+	const AsciiString& sw = TheGlobalData->m_remasterCameraShakeSwitch;
+	if (sw.isNotEmpty())
+	{
+		if (sw.compareNoCase("on") == 0 || sw.compareNoCase("1") == 0)
+			return true;
+		if (sw.compareNoCase("off") == 0 || sw.compareNoCase("0") == 0)
+			return false;
+	}
+	return TheGlobalData->m_remasterCameraShake != 0;
+}
+
+float RemasterCameraShake_Strength()
+{
+	if (TheGlobalData == nullptr || TheGlobalData->m_headless)
+		return 1.0f;
+	const AsciiString& sw = TheGlobalData->m_remasterCameraShakeStrengthSwitch;
+	if (sw.isNotEmpty())
+	{
+		// an unreadable switch falls through to the Options.ini value
+		const char* text = sw.str();
+		char* endp = nullptr;
+		const double v = strtod(text, &endp);
+		if (endp != text && *endp == 0 && v >= 0.0 && v <= (double)REMASTER_SHAKE_STRENGTH_MAX_PERCENT)
+			return RemasterCameraShake_StrengthKey(text);
+	}
+	return RemasterCameraShake_StrengthKey(TheGlobalData->m_remasterCameraShakeStrength.str());
+}
+
 // 0 Hour Remastered (smooth shroud): is the switch on? Options.ini RemasterSmoothShroud, overridden by -remasterSmoothShroud
 // on|off. Asked by the shroud drawing code only (W3DShroud); never by game logic.
 bool RemasterSmoothShroud_On()
@@ -1977,6 +2029,23 @@ int RemasterSharpHUD_ScalePercent()
 		return RemasterSharpHUD::SCALE_DEFAULT_PERCENT;
 	const int fromFile = RemasterSharpHUD::parseScalePercent(TheGlobalData->m_remasterHUDScale.str());
 	return RemasterSharpHUD::parseScalePercent(TheGlobalData->m_remasterHUDScaleSwitch.str(), fromFile);
+}
+
+// 0 Hour Remastered (heat haze): is the switch on? Options.ini RemasterHeatHaze, overridden by -remasterHeatHaze on|off.
+// Asked by the renderer features' set-up only (client drawing); never by game logic.
+bool RemasterHeatHaze_On()
+{
+	if (TheGlobalData == nullptr || TheGlobalData->m_headless)
+		return false;
+	const AsciiString& sw = TheGlobalData->m_remasterHeatHazeSwitch;
+	if (sw.isNotEmpty())
+	{
+		if (sw.compareNoCase("on") == 0 || sw.compareNoCase("1") == 0 || sw.compareNoCase("log") == 0)	// log: on, with the test jobs' extra log lines
+			return true;
+		if (sw.compareNoCase("off") == 0 || sw.compareNoCase("0") == 0)
+			return false;
+	}
+	return TheGlobalData->m_remasterHeatHaze != 0;
 }
 
 // 0 Hour Remastered (battle scars): is the switch on? Options.ini RemasterBattleScars, overridden by -remasterBattleScars

@@ -823,6 +823,7 @@ static const FieldParse TheFXListFieldParse[] =
 
 //-------------------------------------------------------------------------------------------------
 FXList::RemasterBlastHook FXList::s_remasterBlastHook = nullptr;	// 0 Hour Remastered (craters)
+FXList::RemasterBlastHook FXList::s_remasterShockwaveHook = nullptr;	// 0 Hour Remastered (RemasterShockwaves: ring pictures; look only)
 
 FXList::FXList() : m_remasterNameKey(0), m_remasterScorchRadius(0.0f), m_remasterShake(0)
 {
@@ -862,6 +863,8 @@ void FXList::doFXPos(const Coord3D *primary, const Matrix3D* primaryMtx, const R
 	// 0 Hour Remastered (RemasterBattleScars): tell the drawing code that this effect was shown here (crater decals; look only)
 	if (s_remasterBlastHook != nullptr && primary != nullptr)
 		s_remasterBlastHook(m_remasterNameKey, m_remasterScorchRadius, m_remasterShake, primary);
+	if (s_remasterShockwaveHook != nullptr && primary != nullptr)	// 0 Hour Remastered (RemasterShockwaves): drawing only, null with the switch off
+		s_remasterShockwaveHook(m_remasterNameKey, m_remasterScorchRadius, m_remasterShake, primary);
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -880,6 +883,8 @@ void FXList::doFXObj(const Object* primary, const Object* secondary) const
 	}
 	if (primary)
 		remasterScarAutoMark(this, primary->getPosition());	// 0 Hour Remastered (battle scars): drawing only
+	if (primary && s_remasterShockwaveHook != nullptr)	// 0 Hour Remastered (RemasterShockwaves): drawing only, null with the switch off
+		s_remasterShockwaveHook(m_remasterNameKey, m_remasterScorchRadius, m_remasterShake, primary->getPosition());
 }
 
 

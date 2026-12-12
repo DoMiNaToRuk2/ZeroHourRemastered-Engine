@@ -82,6 +82,12 @@ void NativeDevice8::WorldSceneDone()
 	MsaaRunClose();	// G64 chunk 3
 	if (m_taaArmed)
 		TaaAtSceneDone();	// F9 chunk 4 boards (-remasterTaaPoint scene): TAA here, before the curve, bloom and a render scale's end
+	// heat haze track: the shimmering air over heat sources, on the complete 3D scene, before the distance haze and everything after it
+	if (m_hazeArmed)
+	{
+		HazeApply();
+		m_hazeArmed = false;
+	}
 	// fog track: the haze over the complete 3D scene, before the curve, bloom, a render scale's end and the drawables' icon UI
 	if (m_fogArmed)
 	{

@@ -34,6 +34,7 @@
 #include "W3DDevice/GameClient/HeightMap.h"
 #include "W3DDevice/GameClient/W3DSmudge.h"
 #include "W3DDevice/GameClient/W3DSnow.h"
+#include "GameClient/RemasterHeatHaze.h"	// 0 Hour Remastered (heat haze): the drawn fire / flame / exhaust systems are noted (read only)
 #include "WW3D2/camera.h"
 #include "WW3D2/dx8wrapper.h"
 
@@ -192,9 +193,17 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 			particleCount++;
 		}
 
+		// 0 Hour Remastered (heat haze, testing aid -remasterHeatHaze log): where on the map the hot systems are (read only)
+		if (g_remasterHeatHazeScan)
+			RemasterHeatHaze_ScanParticles(sys);
+
 		// Particle system has no particles on screen
 		if (particleCount == 0)
 			continue;
+
+		// 0 Hour Remastered (heat haze): a hot system's on-screen particles are noted for the shimmer (read only; off = one test)
+		if (g_remasterHeatHazeCollect)
+			RemasterHeatHaze_NoteParticles(sys);
 
 		//temporary hack that checks if texture name starts with "SMUD" - if so, we can assume it's a smudge type
 		// 0 Hour Remastered: GO detects smudge systems by texture name, kept as is.
