@@ -929,6 +929,21 @@ def preview(L, alb, nrm, tiles):
                     [cv2.IMWRITE_JPEG_QUALITY, 88])
 
 
+def write_pack(pack_dir):
+    """Install pack 0HR_Grass.hdbig (goes to GameData\\RemasterModels\\): art\\textures\\ZHR_GrassAtlas.dds + _N.dds, the
+    paths the renderer (grasscore) looks up through the game file system. Not in git (assets stay out of git)."""
+    sys.path.insert(0, os.path.join(HERE, "..", "..", "..", "tools", "hdtex"))
+    import zhfs  # our own BIG reader / writer (main repo tools\\hdtex\\zhfs.py)
+    os.makedirs(pack_dir, exist_ok=True)
+    files = [("art\\textures\\" + n, open(os.path.join(OUT, n), "rb").read())
+             for n in ("ZHR_GrassAtlas.dds", "ZHR_GrassAtlas_N.dds")]
+    path = os.path.join(pack_dir, "0HR_Grass.hdbig")
+    zhfs.write_big(path, files)
+    got = sorted(p.lower() for p, _, _ in zhfs.read_big_index(path))
+    assert got == ["art\\textures\\zhr_grassatlas.dds", "art\\textures\\zhr_grassatlas_n.dds"], got
+    print("PACK", path, os.path.getsize(path))
+
+
 def main():
     if len(sys.argv) < 2 or sys.argv[1] != "build":
         print(__doc__)
@@ -939,6 +954,10 @@ def main():
     L, alb, nrm, tiles = build(gd)
     if "--no-board" not in sys.argv:
         preview(L, alb, nrm, tiles)
+    pack_dir = os.path.abspath(os.path.join(HERE, "..", "..", "..", "tests", "x64stage", "grass"))
+    if "--pack-out" in sys.argv:
+        pack_dir = sys.argv[sys.argv.index("--pack-out") + 1]
+    write_pack(pack_dir)
     print("BUILD OK", OUT)
     return 0
 
