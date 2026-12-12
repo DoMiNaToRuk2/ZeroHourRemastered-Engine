@@ -188,6 +188,7 @@ NativeDevice8::~NativeDevice8()
 	LogNormalMapSummary();	// F7 chunk 2
 	LogWaterSummary();	// F8
 	LogTaaSummary();	// F9
+	LogSmallVisSummary();	// small visuals track
 	if (m_profile.enabled && m_context)
 	{
 		EndGpuFrame();

@@ -110,10 +110,19 @@ UINT NativeDevice8::SmallVisAlphaMode() const
 UINT NativeDevice8::SmallVisSkyAmbient(const D3DMATRIX& view, float* globalAmbient, void* lightsOut, UINT count)
 {
 	if (count + 2 > SMALLVIS_MAX_LIGHTS)
+	{
+		++m_smallVisSkySkipLights;
 		return count;
+	}
 	const float a[3] = { globalAmbient[0], globalAmbient[1], globalAmbient[2] };
 	if (a[0] <= 0.0f && a[1] <= 0.0f && a[2] <= 0.0f)
+	{
+		++m_smallVisSkySkipDark;
 		return count;	// no ambient: nothing to shape
+	}
+	for (int i = 0; i < 3; ++i)
+		if (a[i] > m_smallVisSkyAmbientMax)
+			m_smallVisSkyAmbientMax = a[i];
 	SmallVisLight* lights = static_cast<SmallVisLight*>(lightsOut);
 	// the world's up (0, 0, 1) in view space
 	float ux = view._31, uy = view._32, uz = view._33;
@@ -185,12 +194,15 @@ BOOL NativeDevice8::SetCompanionTeamGlow(IDirect3DBaseTexture8* diffuse, IDirect
 
 void NativeDevice8::LogSmallVisSummary()
 {
-	if (!m_smallVisSkyDraws && !m_smallVisA2CDraws && !m_smallVisGlowDraws)
+	if (!m_smallVisSkyDraws && !m_smallVisA2CDraws && !m_smallVisGlowDraws && !m_smallVisSkySkipLights && !m_smallVisSkySkipDark)
 		return;
 	char buf[260];
 	snprintf(buf, sizeof(buf), "%llu lighting set-ups with the hemisphere ambient, %llu draws with alpha to coverage, %llu pixel set-ups with a team colour glow map "
 		"(%llu maps linked)", m_smallVisSkyDraws, m_smallVisA2CDraws, m_smallVisGlowDraws, m_smallVisGlowLinks);
 	Log("D3D8on11: small visuals: %s", buf);
+	if (m_smallVis.skyAmbient || m_smallVisSkySkipLights || m_smallVisSkySkipDark)
+		Log("D3D8on11: small visuals: hemisphere ambient skipped %llu times (too many lights) and %llu times (no ambient); brightest ambient shaped %.3f",
+			m_smallVisSkySkipLights, m_smallVisSkySkipDark, m_smallVisSkyAmbientMax);
 	TraceNote("device", "smallvis", buf);
 }
 

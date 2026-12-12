@@ -621,6 +621,8 @@ private:
 	UINT m_psBuiltA2C = 0;	///< the alpha-to-coverage mode the pixel constants were last built with
 	unsigned long long m_smallVisSkyDraws = 0, m_smallVisA2CDraws = 0;	///< summary
 	unsigned long long m_smallVisGlowLinks = 0, m_smallVisGlowDraws = 0;	///< summary (team colour glow maps)
+	unsigned long long m_smallVisSkySkipLights = 0, m_smallVisSkySkipDark = 0;	///< summary: hemisphere ambient skipped (too many lights / no ambient)
+	float m_smallVisSkyAmbientMax = 0.0f;	///< summary: the brightest ambient channel the hemisphere ambient shaped
 	/// 1 when the draw about to be made gets alpha to coverage (see RemasterSmallVisSettings), else 0
 	UINT SmallVisAlphaMode() const;
 	/// the hemisphere ambient: rewrites the ambient and appends the two lights (constants = FFVSConstants; returns the light count)
