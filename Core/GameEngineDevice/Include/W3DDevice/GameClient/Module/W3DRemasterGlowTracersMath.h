@@ -29,15 +29,16 @@ namespace RemasterGlowTracers
 	// The streak, as multiples of the classic tracer's own length and width.
 	const float GLOW_LENGTH = 2.0f;				// the streak reaches this many classic lengths back from the bullet's nose
 	const float HOT_HALF_WIDTH = 1.1f;			// half width of the white-hot middle, in classic widths
-	const float GLOW_HALF_WIDTH = 5.0f;			// half width of the whole soft streak, in classic widths
-	const float GLOW_HALF_WIDTH_MIN = 0.9f;		// world units: never thinner than this (a 0.3 wide tracer would vanish)
-	const float GLOW_HALF_WIDTH_MAX = 2.2f;		// world units: never a fat bar (the tank shell's streak is 0.5 wide)
+	const float GLOW_HALF_WIDTH = 3.6f;			// half width of the whole soft streak, in classic widths
+	const float GLOW_HALF_WIDTH_MIN = 0.7f;		// world units: never thinner than this (a 0.3 wide tracer would vanish)
+	const float GLOW_HALF_WIDTH_MAX = 1.8f;		// world units: never a fat bar (the tank shell's streak is 0.5 wide)
 	const float HOT_STRENGTH = 1.0f;			// how much light the middle adds (1 = a full white on top of the core)
 	const float GLOW_STRENGTH = 0.5f;			// how much light is added where the hot middle ends
 	const float MID_ROW_AT = 0.5f;				// where along the tail the brightness is MID_ROW_LIGHT
 	const float MID_ROW_LIGHT = 0.45f;
 	const float NOSE_CAP = 0.6f;				// the rounded front: this many glow half widths past the nose
 	const float HOT_WHITE = 0.65f;				// how far the core goes from its own colour to white
+	const float HOT_WHITE_KEEP_HUE = 0.55f;		// a pure colour (the red veteran tracers) goes this much less far, so red stays red
 	const float WARM_SAT = 0.4f;				// colours less saturated than this count as "white-ish"
 	const float WARM_MIX = 0.75f;				// and get this much of the warm amber in their glow
 	const float WARM_R = 1.0f, WARM_G = 0.62f, WARM_B = 0.22f;
@@ -96,7 +97,7 @@ namespace RemasterGlowTracers
 	inline Color hotColor(const Color& in)
 	{
 		const Color white = { 1.0f, 1.0f, 1.0f };
-		return mix(fullBright(in), white, HOT_WHITE);
+		return mix(fullBright(in), white, HOT_WHITE * (1.0f - HOT_WHITE_KEEP_HUE * saturation(in)));
 	}
 
 	// The colour of the soft light at the streak's sides: the tracer's own hue, or a warm amber for the white-ish ones (a
