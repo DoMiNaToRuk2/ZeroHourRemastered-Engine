@@ -1006,6 +1006,11 @@ extern NGMPGame* TheNGMPGame;
 #endif
 
 static void writeRemasterFrameLog();
+static void remasterBenchmarkStep();
+
+/// 0 Hour Remastered built-in benchmark: a line the frame log writes once, as "# benchmark <text> <frameTimesWritten> <logicFrame>
+/// <seconds>", after the frame time of the current update (so the frames after a "start" line are the measured ones).
+static const char* s_remasterFrameLogNote = nullptr;
 
 /// 0 Hour Remastered testing aid: where -remasterPauseAtFrame points the camera. The map centre, or -remasterPauseCamera
 /// "x,y,height" / "startN,height[,dx,dy]" (the start waypoint, moved by dx, dy world units). Reads the terrain logic only.
@@ -1328,11 +1333,126 @@ void GameEngine::update()
 			}
 		}
 
+		// 0 Hour Remastered built-in benchmark (-remasterBenchmark <seconds>): camera path, start / end marks, then quit.
+		if (TheGlobalData->m_remasterBenchmarkSeconds > 0)
+			remasterBenchmarkStep();
+
 		if (TheGlobalData->m_remasterFrameLogFile.isNotEmpty())
 		{
 			writeRemasterFrameLog();
 		}
 	}
+}
+
+/// -----------------------------------------------------------------------------------------------
+/// 0 Hour Remastered built-in benchmark (the launcher's "Run benchmark"; -remasterBenchmark <seconds>, -remasterBenchmarkCamera).
+/// In a replay, once it is in game and out of the fast mode (-remasterFastForwardTo), the camera rests on the first point for
+/// 2 seconds (the first frames after the fast mode are not typical), then glides through the points (Catmull-Rom curve, the
+/// points passed at even times, by the wall clock so the path is the same at any frame rate) while the frames are measured;
+/// the frame log gets "# benchmark start" and "# benchmark end" lines; then the game quits as the original game's own
+/// benchmark timer did. Only the camera (a client object the logic never reads) moves; the replay plays as it always does.
+static void remasterBenchmarkStep()
+{
+	enum { MAX_POINTS = 32 };
+	static Int s_state = 0;	// 0 waiting for the replay, 1 settling, 2 measuring, 3 done
+	static LARGE_INTEGER s_freq, s_t0;
+	static Int s_count = -1;
+	static Real s_pts[MAX_POINTS][4];
+
+	if (s_state == 3)
+		return;
+	if (s_count < 0)
+	{
+		s_count = 0;
+		const char* spec = TheGlobalData->m_remasterBenchmarkCamera.str();
+		while (spec != nullptr && *spec != '\0' && s_count < MAX_POINTS)
+		{
+			Real x = 0.0f, y = 0.0f, h = 0.0f, a = 0.0f;
+			const Int n = sscanf(spec, "%f,%f,%f,%f", &x, &y, &h, &a);
+			if (n >= 2)
+			{
+				s_pts[s_count][0] = x;
+				s_pts[s_count][1] = y;
+				s_pts[s_count][2] = n >= 3 ? h : 0.0f;
+				s_pts[s_count][3] = n >= 4 ? a : 0.0f;
+				++s_count;
+			}
+			spec = strchr(spec, ';');
+			if (spec != nullptr)
+				++spec;
+		}
+		QueryPerformanceFrequency(&s_freq);
+	}
+
+	const Bool inReplay = TheGameLogic->isInGame() && TheGameLogic->isInReplayGame();
+	LARGE_INTEGER now;
+	QueryPerformanceCounter(&now);
+	if (s_state == 0)
+	{
+		if (!inReplay || TheGlobalData->m_TiVOFastMode || TheGameLogic->getFrame() < TheGlobalData->m_remasterFastForwardTo)
+			return;
+		s_state = 1;
+		s_t0 = now;
+		// complete camera steps, as -remasterPauseCamera does: the view is where the path says in every frame
+		TheWritableGlobalData->m_cameraAdjustSpeed = 1000.0f;
+	}
+	Real t = (Real)((double)(now.QuadPart - s_t0.QuadPart) / (double)s_freq.QuadPart);
+	if (s_state == 1 && t >= 2.0f)
+	{
+		s_state = 2;
+		s_t0 = now;
+		t = 0.0f;
+		s_remasterFrameLogNote = "start";
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterBenchmark: start at logic frame %u, %d seconds, %d camera points", TheGameLogic->getFrame(),
+			TheGlobalData->m_remasterBenchmarkSeconds, s_count);
+	}
+	else if (s_state == 1)
+	{
+		t = 0.0f;
+	}
+	const Real total = (Real)TheGlobalData->m_remasterBenchmarkSeconds;
+	if (s_state == 2 && (t >= total || !inReplay))
+	{
+		s_state = 3;
+		s_remasterFrameLogNote = inReplay ? "end" : "end-replay-over";
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterBenchmark: end at logic frame %u after %.1f s", TheGameLogic->getFrame(), (double)t);
+		if (TheGameLogic->isInGame())
+		{
+			if (TheRecorder->getMode() == RECORDERMODETYPE_RECORD)
+				TheRecorder->stopRecording();
+			TheGameLogic->clearGameData();
+		}
+		TheGameEngine->setQuitting(TRUE);
+		return;
+	}
+
+	if (s_count == 0 || TheTacticalView == nullptr)
+		return;
+	// where on the path: segment i, fraction f (Catmull-Rom through the points, ends held)
+	Real pos = s_count > 1 ? (t / total) * (Real)(s_count - 1) : 0.0f;
+	if (pos < 0.0f)
+		pos = 0.0f;
+	if (pos > (Real)(s_count - 1))
+		pos = (Real)(s_count - 1);
+	Int i = (Int)pos;
+	if (i > s_count - 2)
+		i = s_count > 1 ? s_count - 2 : 0;
+	const Real f = s_count > 1 ? pos - (Real)i : 0.0f;
+	const Int i0 = i > 0 ? i - 1 : 0, i1 = i, i2 = s_count > 1 ? i + 1 : 0, i3 = (i + 2 < s_count) ? i + 2 : (s_count - 1);
+	Real v[4];
+	for (Int k = 0; k < 4; ++k)
+	{
+		const Real p0 = s_pts[i0][k], p1 = s_pts[i1][k], p2 = s_pts[i2][k], p3 = s_pts[i3][k];
+		v[k] = 0.5f * ((2.0f * p1) + (-p0 + p2) * f + (2.0f * p0 - 5.0f * p1 + 4.0f * p2 - p3) * f * f + (-p0 + 3.0f * p1 - 3.0f * p2 + p3) * f * f * f);
+	}
+	Coord3D centre;
+	centre.x = v[0];
+	centre.y = v[1];
+	centre.z = 0.0f;
+	TheTacticalView->lookAt(&centre);
+	if (v[2] > 0.0f)
+		TheTacticalView->setHeightAboveGround(v[2]);
+	TheTacticalView->setAngle(v[3] * 0.0174532925f);
 }
 
 /// -----------------------------------------------------------------------------------------------
@@ -1393,6 +1513,14 @@ static void writeRemasterFrameLog()
 		const double us = (double)(now.QuadPart - s_previous.QuadPart) * 1000000.0 / (double)s_freq.QuadPart;
 		fprintf(s_times, "%u\n", (unsigned)(us + 0.5));
 		++s_timesWritten;
+		// the built-in benchmark's start / end mark (a comment line: tools\frame-rate.ps1 skips lines starting with #)
+		if (s_remasterFrameLogNote != nullptr)
+		{
+			fprintf(s_file, "# benchmark %s %u %u %.3f\n", s_remasterFrameLogNote, s_timesWritten, TheGameLogic->getFrame(), seconds);
+			fflush(s_file);
+			fflush(s_times);
+			s_remasterFrameLogNote = nullptr;
+		}
 		// -remasterFrameLog with -d3d11Profile: "<frame us> <client update us> <logic step us>" per frame (G46 testing aid)
 		static FILE* s_parts = nullptr;
 		static Bool s_partsTried = FALSE;

@@ -444,6 +444,8 @@ public:
 	Bool m_remasterVSync;	///< Options.ini RemasterVSync / -remasterVSync: the native DX11 renderer presents on the vertical blank in a window and in fullscreen (default off: DX8's behaviour on this PC)
 	Bool m_remasterShowLowFPS;	///< Options.ini RemasterShowLowFPS / -showLowFPS: show the 1% low FPS in the render FPS counter (default off)
 	AsciiString m_remasterFrameLogFile;	///< -remasterFrameLog <file>: once per second, log wall time, logic frame and render frames (testing aid)
+	Int m_remasterBenchmarkSeconds;	///< -remasterBenchmark <seconds>: built-in benchmark (the launcher's "Run benchmark"): in a replay, once it is out of the fast mode, glide the camera along -remasterBenchmarkCamera for this many seconds, mark the start and end in the -remasterFrameLog file, then quit (client only, 0 = off)
+	AsciiString m_remasterBenchmarkCamera;	///< -remasterBenchmarkCamera "x,y,height,angleDeg;...": the benchmark's camera path (points passed at even times; empty = the camera stays where it is)
 	UnsignedInt m_remasterFastForwardTo;	///< -remasterFastForwardTo <N>: in a replay, run the replay's fast mode (the F key) until logic frame N, then normal speed (testing aid for late-game frame rates, M10b, 0 = off)
 	UnsignedInt m_remasterPauseAtFrame;	///< -remasterPauseAtFrame <N>: pause the game once at logic frame N, for repeatable screenshots (testing aid, 0 = off)
 	AsciiString m_remasterPauseCamera;	///< -remasterPauseCamera <x,y,height | startN,height[,dx,dy]>: where -remasterPauseAtFrame points the camera instead of the map centre (testing aid)

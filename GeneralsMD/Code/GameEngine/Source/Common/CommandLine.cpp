@@ -1375,6 +1375,32 @@ Int parseRemasterFrameLog(char *args[], int num)
 }
 
 //=============================================================================
+// 0 Hour Remastered built-in benchmark (the launcher's "Run benchmark"): -remasterBenchmark <seconds 10..600> with a replay,
+// -remasterFastForwardTo and -remasterFrameLog; -remasterBenchmarkCamera "x,y,height,angleDeg;..." is the camera path. Client only.
+Int parseRemasterBenchmark(char *args[], int num)
+{
+	if (num > 1)
+	{
+		Int seconds = atoi(args[1]);
+		if (seconds < 0)
+			seconds = 0;
+		if (seconds > 600)
+			seconds = 600;
+		TheWritableGlobalData->m_remasterBenchmarkSeconds = seconds;
+	}
+	return 2;
+}
+
+Int parseRemasterBenchmarkCamera(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterBenchmarkCamera = args[1];
+	}
+	return 2;
+}
+
+//=============================================================================
 // 0 Hour Remastered: testing aid (M10b), plays a replay in its fast mode (the F key) up to the given logic frame, then at
 // normal speed, so that late-game frame rates can be measured without waiting for the whole replay.
 Int parseRemasterFastForwardTo(char *args[], int num)
@@ -3341,6 +3367,8 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-maxFPS", parseRemasterMaxFPS },
 	{ "-remasterFrameLog", parseRemasterFrameLog },
 	{ "-remasterFastForwardTo", parseRemasterFastForwardTo },
+	{ "-remasterBenchmark", parseRemasterBenchmark },
+	{ "-remasterBenchmarkCamera", parseRemasterBenchmarkCamera },
 	{ "-remasterPauseAtFrame", parseRemasterPauseAtFrame },
 	{ "-remasterPauseCamera", parseRemasterPauseCamera },
 	{ "-remasterCameraPitch", parseRemasterCameraPitch },
