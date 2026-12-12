@@ -195,7 +195,7 @@ struct VelocityConstants
 	float prevWvp[16];
 	float motionScale[4];
 	INT skin[4];	///< vs_velocity_skin (chunk 3b)
-	float prevSway[11][4];	///< vs_velocity_trees (chunk 3c)
+	float prevSway[24][4];	///< vs_velocity_trees (chunk 3c); c8..c31 (the wind's sway table uses c9..c29)
 };
 
 const char* const s_taaClipNames[REMASTER_TAA_CLIP_COUNT] = { "variance", "off (testing aid)", "aabb (testing aid)" };

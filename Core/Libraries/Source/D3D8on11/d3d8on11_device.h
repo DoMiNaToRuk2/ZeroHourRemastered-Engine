@@ -1642,7 +1642,7 @@ private:
 	unsigned long long m_taaSkinRedraws = 0, m_taaArenaOverflows = 0, m_taaArenaPeak = 0;	///< summary
 	// F9 chunk 3c: trees (Trees.vso): this frame's and the previous frame's sway table (c8..c18)
 	ID3D11VertexShader* m_taaVelocityTreesVS = nullptr;
-	float m_taaSway[2][11][4] = {};	///< [0] this frame's (the first tree draw's), [1] the previous frame's
+	float m_taaSway[2][24][4] = {};	// c8..c31 (Zero Hour Remastered wind: the tree sway table grew from c8..c18 to c8..c29)	///< [0] this frame's (the first tree draw's), [1] the previous frame's
 	unsigned long long m_taaSwayFrame[2] = {};
 	unsigned long long m_taaTreeRedraws = 0;	///< summary
 	bool TaaEnsureVelocity();	///< false (logged once) when the velocity objects cannot be created

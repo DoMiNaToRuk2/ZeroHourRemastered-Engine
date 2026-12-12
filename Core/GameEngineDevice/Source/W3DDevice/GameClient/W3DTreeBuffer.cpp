@@ -90,6 +90,7 @@ enum
 #include "WW3D2/meshmdl.h"
 #include "d3dx8tex.h"
 #include "GameNetwork/GeneralsOnline/NGMP_include.h"	// NetworkLog (release log)
+#include "W3DDevice/GameClient/W3DRemasterWind.h"	// Zero Hour Remastered (wind): the shared client wind, drawing only
 
 // 0 Hour Remastered (smoothness checks): say so in the release log (first 3 times) when the tree list overflows,
 // so "the far trees vanished" can be seen or ruled out from a log.
@@ -735,6 +736,9 @@ void W3DTreeBuffer::loadTreesInVertexAndIndexBuffers(RefRenderObjListIterator* p
 		m_trees[t].bufferNdx = -1;
 	}
 	m_anythingChanged = false;
+	// Zero Hour Remastered (wind): RemasterWind is fixed for the whole run, so the slots written here match drawTrees' table.
+	const bool windSlots = W3DRemasterWind_On();
+	const ZhrWind::Params windParams = W3DRemasterWind_Params();
 	Int curTree = 0;
 	Int bNdx;
 	const GlobalData::TerrainLighting* objectLighting = TheGlobalData->m_terrainObjectsLighting[TheGlobalData->m_timeOfDay];
@@ -894,7 +898,10 @@ void W3DTreeBuffer::loadTreesInVertexAndIndexBuffers(RefRenderObjListIterator* p
 				curVb->x = vLoc.X;
 				curVb->y = vLoc.Y;
 				curVb->z = vLoc.Z;
-				curVb->nx = m_trees[curTree].swayType;
+				// Zero Hour Remastered (wind, RemasterWind): the tree uses the sway table entry of its band across the wind and its own
+				// phase (1..21, Trees.vso c9..c29, filled in drawTrees); off = the classic sway type (1..10). Drawing only.
+				curVb->nx = windSlots ? (Real)ZhrWind::treeSlot(windParams, m_trees[curTree].location.X, m_trees[curTree].location.Y)
+					: (Real)m_trees[curTree].swayType;
 				curVb->ny = 1.0f - m_treeTypes[type].m_data->m_darkening * m_trees[curTree].pushAside;
 				curVb->nz = loc.Z;
 				if (doVertexLighting) {
@@ -1733,6 +1740,26 @@ void W3DTreeBuffer::drawTrees(CameraClass* camera, RefRenderObjListIterator* pDy
 		for (i = 0; i < MAX_SWAY_TYPES; i++) {
 			Vector4 sway4(swayFactor[i].X, swayFactor[i].Y, swayFactor[i].Z, 0);
 			DX8Wrapper::_Get_D3D_Device8()->SetVertexShaderConstant(9 + i, &sway4, 1);
+		}
+
+		// Zero Hour Remastered (wind, RemasterWind): c9..c29 = the shared client wind's 21 entries (7 bands across the wind x 3
+		// phases; loadTreesInVertexAndIndexBuffers gave every tree its entry): trees lean downwind and flutter, harder while a
+		// gust front rolls through their band. Blended with the classic entry by W3DRemasterWind_Weight() (0 while
+		// RemasterAutoTrim is at level 3+, so trimmed frames sway the classic way). Drawing only; no random numbers.
+		if (W3DRemasterWind_On()) {
+			const ZhrWind::Params& windParams = W3DRemasterWind_Params();
+			const float windTime = W3DRemasterWind_Time();
+			const float windWeight = W3DRemasterWind_Weight();
+			for (Int slot = 1; slot <= ZhrWind::TREE_SLOTS; slot++) {
+				const Vector3& classic = swayFactor[(slot - 1) % MAX_SWAY_TYPES];
+				float wind[3] = { classic.X, classic.Y, classic.Z };
+				if (windWeight > 0.0f) {
+					ZhrWind::treeSlotSway(windParams, slot, windTime, wind);
+				}
+				Vector4 sway4(classic.X + windWeight * (wind[0] - classic.X), classic.Y + windWeight * (wind[1] - classic.Y),
+					classic.Z + windWeight * (wind[2] - classic.Z), 0);
+				DX8Wrapper::_Get_D3D_Device8()->SetVertexShaderConstant(8 + slot, &sway4, 1);
+			}
 		}
 
 		W3DShroud* shroud;

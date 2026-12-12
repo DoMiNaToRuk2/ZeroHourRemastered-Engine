@@ -22,6 +22,7 @@ namespace
 	ZhrWind::Params s_params = ZhrWind::makeParams("", 50);
 	uint32_t s_mapHash = 0;
 	bool s_mapKnown = false;
+	const char* s_mapPtr = nullptr;	///< TheGlobalData->m_mapName's text when last looked at
 	float s_time = 0.0f;
 	UnsignedInt s_lastFrame = 0xffffffffu;
 	float s_weight = 1.0f;
@@ -112,12 +113,10 @@ namespace
 		if (TheGameClient == nullptr || TheGlobalData == nullptr)
 			return;
 		const UnsignedInt frame = TheGameClient->getFrame();
-		if (frame == s_lastFrame)
-			return;
-		const bool first = s_lastFrame == 0xffffffffu;
-		s_lastFrame = frame;
-
 		const char* mapName = TheGlobalData->m_mapName.str();
+		if (frame == s_lastFrame && mapName == s_mapPtr)
+			return;
+		s_mapPtr = mapName;
 		const uint32_t h = ZhrWind::nameHash(mapName);
 		if (!s_mapKnown || h != s_mapHash)
 		{
@@ -133,6 +132,11 @@ namespace
 					mapName, deg, s_params.mapBase, s_percent, s_params.strength);
 			}
 		}
+
+		if (frame == s_lastFrame)
+			return;	// only the map name was looked at again (a new map loads within one client frame)
+		const bool first = s_lastFrame == 0xffffffffu;
+		s_lastFrame = frame;
 
 		const float dt = (TheFramePacer != nullptr && !first) ? (float)TheFramePacer->getLogicTimeStepSeconds() : 0.0f;
 		if (dt > 0.0f && dt < 1.0f)
