@@ -61,6 +61,12 @@ bool W3DRemasterWindDrift_SystemDrifts(int shader, int priority, bool billboard,
 void W3DRemasterWindDrift_Offset(float x, float y, float ageSeconds, float* ox, float* oy);
 int W3DRemasterWindDrift_FillSand(const float cam[3], const float fwd[3], Vector3* pos, Vector4* rgba, float* sizes, unsigned char* angles, int maxCount, TextureClass** texture);
 
+// 0 Hour Remastered (W3DRemasterSmokeShadow.cpp): soft smoke shadows on the ground (RemasterSmokeShadows) and the extra smoke
+// budget past the particle cap (RemasterSmokeCap). Drawing only.
+void W3DRemasterSmokeShadow_FrameBegin();
+int W3DRemasterSmokeShadow_Fill(const float boxCenter[3], const float boxExtent[3], Vector3* pos, Vector4* rgba, float* sizes,
+	unsigned char* angles, int maxCount, TextureClass** texture);
+
 
 //------------------------------------------------------------------------------ Performance Timers
 //#include "Common/PerfMetrics.h"
@@ -85,7 +91,7 @@ static ShareBufferClass<uint8>* s_newFireFrames = nullptr;
 // draw; only the height of the squares' inner points differs. Reads the drawn height map and the water's height; changes
 // nothing in the game. Returns false (nothing drawn) when it cannot run, so the caller falls back to the classic draw.
 static Bool W3DRemaster_DrawGroundParticles(TextureClass *texture, ParticleSystemInfo::ParticleShaderType shaderType,
-	const Vector3 *pos, const Vector4 *rgba, const Real *sizes, const uint8 *angles, UnsignedInt count)
+	const Vector3 *pos, const Vector4 *rgba, const Real *sizes, const uint8 *angles, UnsignedInt count, Bool quiet = false)
 {
 	if (TheTerrainRenderObject == nullptr || count == 0)
 		return false;
@@ -107,7 +113,7 @@ static Bool W3DRemaster_DrawGroundParticles(TextureClass *texture, ParticleSyste
 	static UnsignedInt s_followed = 0, s_flat = 0, s_saidFollowed = 0, s_nextSay = 0;
 	static Int s_every = 0;
 	static Bool s_said = false;
-	if (!s_said)
+	if (!s_said && !quiet)	// (smoke shadows draw quietly: not counted as the game's ground particles)
 	{
 		s_said = true;
 		s_every = (strstr(GetCommandLineA(), "-remasterGroundParticlesLog") != nullptr ? 2 : 30) * LOGICFRAMES_PER_SECOND;
@@ -198,7 +204,9 @@ static Bool W3DRemaster_DrawGroundParticles(TextureClass *texture, ParticleSyste
 				}
 				usedInds += (UnsignedInt)RemasterGroundParticles::indices(n, (unsigned short)usedVerts, mem + usedInds);
 				usedVerts += (UnsignedInt)made;
-				if (RemasterGroundParticles::follows(at.Z, ground(at.X, at.Y)))
+				if (quiet)
+					;
+				else if (RemasterGroundParticles::follows(at.Z, ground(at.X, at.Y)))
 					++s_followed;
 				else
 					++s_flat;
@@ -219,7 +227,7 @@ static Bool W3DRemaster_DrawGroundParticles(TextureClass *texture, ParticleSyste
 
 	// a count for the log, at most every 30 seconds of game time (testing aid -remasterGroundParticlesLog: every 2 seconds,
 	// so a picture job can find when and where ground particles are drawn)
-	if (TheGameLogic != nullptr)
+	if (TheGameLogic != nullptr && !quiet)
 	{
 		const UnsignedInt frame = TheGameLogic->getFrame();
 		if (s_followed != s_saidFollowed && (frame >= s_nextSay || frame + 2 * s_every < s_nextSay))
@@ -349,6 +357,23 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 
 	// 0 Hour Remastered (wind): off (or missing) = one test here and one per system below
 	const Bool windDrift = W3DRemasterWindDrift_FrameBegin();
+
+	// 0 Hour Remastered (smoke shadows / smoke budget): the budget for the particle code; the soft shadow spots of the smoke
+	// in view are laid on the ground BEFORE any particle is drawn (so the smoke is never darkened by its own shadow), with the
+	// shared buffers while they are still empty. Off = one test and nothing drawn.
+	W3DRemasterSmokeShadow_FrameBegin();
+	{
+		TextureClass *spotTexture = nullptr;
+		const float boxC[3] = { bcX, bcY, bcZ }, boxE[3] = { beX, beY, beZ };
+		const Int spots = W3DRemasterSmokeShadow_Fill(boxC, boxE, m_posBuffer->Get_Array(), m_RGBABuffer->Get_Array(), m_sizeBuffer->Get_Array(),
+			m_angleBuffer->Get_Array(), MAX_POINTS_PER_GROUP, &spotTexture);
+		if (spots > 0 && spotTexture != nullptr)
+		{
+			DX8Wrapper_SoftParticleClass = 0;
+			W3DRemaster_DrawGroundParticles(spotTexture, ParticleSystemInfo::ALPHA, m_posBuffer->Get_Array(), m_RGBABuffer->Get_Array(),
+				m_sizeBuffer->Get_Array(), m_angleBuffer->Get_Array(), (UnsignedInt)spots, true);
+		}
+	}
 
 	ParticleSystemManager::ParticleSystemList &particleSysList = TheParticleSystemManager->getAllParticleSystems();
 	for( ParticleSystemManager::ParticleSystemListIt it = particleSysList.begin(); it != particleSysList.end(); ++it)

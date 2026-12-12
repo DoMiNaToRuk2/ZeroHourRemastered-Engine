@@ -202,6 +202,7 @@ set(GAMEENGINEDEVICE_SRC
     Source/W3DDevice/GameClient/W3DRemasterSnow.cpp
     Source/W3DDevice/GameClient/W3DRemasterWind.cpp
     Source/W3DDevice/GameClient/W3DRemasterWindDrift.cpp
+    Source/W3DDevice/GameClient/W3DRemasterSmokeShadow.cpp
     Source/W3DDevice/GameClient/W3DRemasterBattleScars.cpp
     Source/W3DDevice/GameClient/W3DRemasterHeatHaze.cpp
     Source/W3DDevice/GameClient/W3DRemasterTankDeaths.cpp

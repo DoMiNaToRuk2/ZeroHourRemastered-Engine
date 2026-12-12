@@ -50,6 +50,14 @@
 #include "GameLogic/Object.h"
 #include "GameLogic/TerrainLogic.h"
 
+// 0 Hour Remastered (RemasterSmokeCap): the extra smoke budget (see W3DRemasterSmokeShadowMath.h). The percent is set every
+// drawn frame by the drawing code (W3DParticleSys.cpp: 0 while the switch is off, smaller while RemasterAutoTrim trims);
+// 0 = the classic cap sum exactly. Particles are client-only pictures; game logic never reads them.
+#include "../../../../GameEngineDevice/Include/W3DDevice/GameClient/W3DRemasterSmokeShadowMath.h"
+Int g_remasterSmokeCapExtraPercent = 0;
+static UnsignedInt s_remasterSmokeCount = 0;	///< smoke particles alive (Particle::m_remasterSmoke)
+UnsignedInt RemasterSmokeCap_SmokeCount() { return s_remasterSmokeCount; }	///< for the smoke shadow log line
+
 
 //------------------------------------------------------------------------------ Performance Timers
 //#include "Common/PerfMetrics.h"
@@ -334,6 +342,9 @@ Particle::Particle( ParticleSystem *system, const ParticleInfo *info )
 	m_colorScale = info->m_colorScale;
 
 	m_inSystemList = m_inOverallList = FALSE;
+	// 0 Hour Remastered (RemasterSmokeCap): is this a smoke particle? (decided once, so the smoke count stays exact)
+	m_remasterSmoke = ZHRSmokeShadow::isSmoke((int)system->getShaderType(), (int)system->getPriority(), system->shouldBillboard() != FALSE,
+		system->m_isGroundAligned != FALSE, system->isUsingParticles() != FALSE) ? TRUE : FALSE;
 	m_systemPrev = m_systemNext = m_overallPrev = m_overallNext = nullptr;
 
 	// add this particle to the global list, retaining particle creation order
@@ -1799,7 +1810,13 @@ Particle *ParticleSystem::createParticle( const ParticleInfo *info,
 		// ALWAYS_RENDER particles are exempt from all count limits, and are always created, regardless of LOD issues.
 		if (priority != ALWAYS_RENDER)
 		{
-			int numInExcess = TheParticleSystemManager->getParticleCount() - (UnsignedInt)TheGlobalData->m_maxParticleCount;
+			// 0 Hour Remastered (RemasterSmokeCap): with the extra smoke budget (0 = off = the classic sum exactly) smoke may go
+			// past the cap; every other particle meets the classic cap with the smoke in the extra budget not counted
+			int numInExcess = g_remasterSmokeCapExtraPercent > 0
+				? ZHRSmokeShadow::excess((int)TheParticleSystemManager->getParticleCount(), (int)TheGlobalData->m_maxParticleCount,
+					(int)s_remasterSmokeCount, g_remasterSmokeCapExtraPercent, ZHRSmokeShadow::isSmoke((int)getShaderType(), (int)priority,
+						shouldBillboard() != FALSE, m_isGroundAligned != FALSE, isUsingParticles() != FALSE))
+				: (int)(TheParticleSystemManager->getParticleCount() - (UnsignedInt)TheGlobalData->m_maxParticleCount);
 			if ( numInExcess > 0)
 			{
 				if( TheParticleSystemManager->removeOldestParticles((UnsignedInt) numInExcess, priority) != numInExcess )
@@ -2940,6 +2957,7 @@ ParticleSystemManager::ParticleSystemManager()
 
 	m_lastLogicFrameUpdate = 0;
 	m_particleCount = 0;
+	s_remasterSmokeCount = 0;	// 0 Hour Remastered (RemasterSmokeCap)
 	m_fieldParticleCount = 0;
 	m_particleSystemCount = 0;
 
@@ -3019,6 +3037,7 @@ void ParticleSystemManager::reset()
 	}
 
 	m_particleCount = 0;
+	s_remasterSmokeCount = 0;	// 0 Hour Remastered (RemasterSmokeCap)
 	m_fieldParticleCount = 0;
 	m_particleSystemCount = 0;
 
@@ -3273,6 +3292,8 @@ void ParticleSystemManager::addParticle( Particle *particleToAdd, ParticlePriori
 	particleToAdd->m_inOverallList = TRUE;
 
 	++m_particleCount;
+	if (particleToAdd->m_remasterSmoke)	// 0 Hour Remastered (RemasterSmokeCap)
+		++s_remasterSmokeCount;
 
 
 }
@@ -3303,6 +3324,8 @@ void ParticleSystemManager::removeParticle( Particle *particleToRemove)
 	particleToRemove->m_overallNext = particleToRemove->m_overallPrev = nullptr;
 	particleToRemove->m_inOverallList = FALSE;
 	--m_particleCount;
+	if (particleToRemove->m_remasterSmoke && s_remasterSmokeCount > 0)	// 0 Hour Remastered (RemasterSmokeCap)
+		--s_remasterSmokeCount;
 
 
 }

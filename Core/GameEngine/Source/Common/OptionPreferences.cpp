@@ -1355,6 +1355,18 @@ Int OptionPreferences::getRemasterBlowingSand()
 	return remasterOnOffKey(*this, "RemasterBlowingSand");
 }
 
+// 0 Hour Remastered (smoke shadows): RemasterSmokeShadows = Off (default, also when missing) / On: thick smoke throws soft faint shadows on the ground. Drawing only.
+Int OptionPreferences::getRemasterSmokeShadows()
+{
+	return remasterOnOffKey(*this, "RemasterSmokeShadows");
+}
+
+// 0 Hour Remastered (smoke budget): RemasterSmokeCap = Off (default, also when missing) / On: smoke particles get an extra budget past the particle cap. Client particles only.
+Int OptionPreferences::getRemasterSmokeCap()
+{
+	return remasterOnOffKey(*this, "RemasterSmokeCap");
+}
+
 // 0 Hour Remastered (road wheels): RemasterRoadWheels = Off (default) / On: tanks show 3D road wheels that turn with the
 // tracks (draw-only ZHR_RW add-on models, client only).
 Int OptionPreferences::getRemasterRoadWheels()

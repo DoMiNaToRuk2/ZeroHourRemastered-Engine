@@ -1165,6 +1165,10 @@ GlobalData::GlobalData()
 	m_remasterGroundParticlesSwitch.clear();
 	m_remasterBlowingSand = 0;	// wind: blowing sand
 	m_remasterBlowingSandSwitch.clear();
+	m_remasterSmokeShadows = 0;	// smoke shadows
+	m_remasterSmokeShadowsSwitch.clear();
+	m_remasterSmokeCap = 0;	// extra smoke budget
+	m_remasterSmokeCapSwitch.clear();
 	m_remasterSkyAmbientStrength.clear();
 	m_remasterRoadWheels = 0;	// road wheels
 	m_remasterRoadWheelsSwitch.clear();
@@ -1680,6 +1684,8 @@ void GlobalData::parseGameDataDefinition( INI* ini )
 	TheWritableGlobalData->m_remasterTeamGlow = optionPref.getRemasterTeamGlow();	// team colour glow
 	TheWritableGlobalData->m_remasterGroundParticles = optionPref.getRemasterGroundParticles();	// ground particles
 	TheWritableGlobalData->m_remasterBlowingSand = optionPref.getRemasterBlowingSand();	// wind: blowing sand
+	TheWritableGlobalData->m_remasterSmokeShadows = optionPref.getRemasterSmokeShadows();	// smoke shadows
+	TheWritableGlobalData->m_remasterSmokeCap = optionPref.getRemasterSmokeCap();	// extra smoke budget
 	TheWritableGlobalData->m_remasterRoadWheels = optionPref.getRemasterRoadWheels();	// road wheels
 	TheWritableGlobalData->m_remasterBuildingDebris = optionPref.getRemasterBuildingDebris();	// building break-up
 	TheWritableGlobalData->m_remasterTankDeaths = optionPref.getRemasterTankDeaths();	// tank deaths
@@ -1946,6 +1952,42 @@ bool RemasterBlowingSand_On()
 			return false;
 	}
 	return TheGlobalData->m_remasterBlowingSand != 0;
+}
+
+// 0 Hour Remastered (smoke shadows): Options.ini RemasterSmokeShadows, overridden by -remasterSmokeShadows on|off|log (log = on +
+// a count line every 10 s). Returns 0 off, 1 on, 2 on with log. Asked by drawing code only; never by game logic. Off headless.
+int RemasterSmokeShadows_Mode()
+{
+	if (TheGlobalData == nullptr || TheGlobalData->m_headless)
+		return 0;
+	const AsciiString& sw = TheGlobalData->m_remasterSmokeShadowsSwitch;
+	if (sw.isNotEmpty())
+	{
+		if (sw.compareNoCase("log") == 0)
+			return 2;
+		if (sw.compareNoCase("on") == 0 || sw.compareNoCase("1") == 0)
+			return 1;
+		if (sw.compareNoCase("off") == 0 || sw.compareNoCase("0") == 0)
+			return 0;
+	}
+	return TheGlobalData->m_remasterSmokeShadows != 0 ? 1 : 0;
+}
+
+// 0 Hour Remastered (extra smoke budget): Options.ini RemasterSmokeCap, overridden by -remasterSmokeCap on|off. Asked by drawing
+// code only (it sets the budget the client particle code uses); never by game logic. Off headless.
+bool RemasterSmokeCap_On()
+{
+	if (TheGlobalData == nullptr || TheGlobalData->m_headless)
+		return false;
+	const AsciiString& sw = TheGlobalData->m_remasterSmokeCapSwitch;
+	if (sw.isNotEmpty())
+	{
+		if (sw.compareNoCase("on") == 0 || sw.compareNoCase("1") == 0)
+			return true;
+		if (sw.compareNoCase("off") == 0 || sw.compareNoCase("0") == 0)
+			return false;
+	}
+	return TheGlobalData->m_remasterSmokeCap != 0;
 }
 
 AsciiString GlobalData::BuildUserDataPathFromRegistry()
