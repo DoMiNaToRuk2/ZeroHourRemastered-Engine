@@ -52,6 +52,7 @@
 #include "Common/LocalFileSystem.h"
 #include "Common/PerfTimer.h"
 #include "Common/RemasterHDUnits.h"
+#include "Common/OptionPreferences.h"
 
 #include <map>
 #include <string>
@@ -919,6 +920,57 @@ Int ArchiveFileSystem::loadRemasterHDUnitsMount()
 	return taken;
 }
 
+// 0 Hour Remastered (ground grass): RemasterGrass (Options.ini) or -remasterGrass <on|off|log> - the same reading as
+// W3DRemasterGrass.cpp resolve(); off when headless. Used only to mount the grass art pack (0HR_Grass*.hdbig) on its own.
+static Bool remasterGrassSwitchOn()
+{
+	if (TheGlobalData != nullptr && TheGlobalData->m_headless)
+		return FALSE;
+	Bool on = FALSE;
+	{
+		OptionPreferences pref;
+		OptionPreferences::const_iterator it = pref.find("RemasterGrass");
+		if (it != pref.end())
+		{
+			AsciiString v = it->second;
+			v.trim();
+			on = v.compareNoCase("on") == 0 || v.compareNoCase("1") == 0 || v.compareNoCase("yes") == 0 || v.compareNoCase("log") == 0;
+		}
+	}
+	const char* cl = GetCommandLineA();
+	const char* name = "-remasterGrass";
+	const size_t n = strlen(name);
+	for (const char* p = cl; p != nullptr && *p != 0; ++p)
+	{
+		if ((p == cl || p[-1] == ' ' || p[-1] == '\t') && _strnicmp(p, name, n) == 0 && (p[n] == ' ' || p[n] == '\t'))
+		{
+			p += n;
+			while (*p == ' ' || *p == '\t')
+				++p;
+			AsciiString w;
+			for (; *p != 0 && *p != ' ' && *p != '\t'; ++p)
+				w.concat(*p);
+			if (w.compareNoCase("on") == 0 || w.compareNoCase("1") == 0 || w.compareNoCase("yes") == 0 || w.compareNoCase("log") == 0)
+				on = TRUE;
+			else if (w.compareNoCase("off") == 0 || w.compareNoCase("0") == 0 || w.compareNoCase("no") == 0)
+				on = FALSE;
+			break;
+		}
+	}
+	return on;
+}
+
+static Bool isRemasterGrassPack(const AsciiString& path)
+{
+	const char* s = path.str();
+	const char* slash = strrchr(s, '\\');
+	const char* slash2 = strrchr(s, '/');
+	if (slash2 != nullptr && (slash == nullptr || slash2 > slash))
+		slash = slash2;
+	const char* base = slash != nullptr ? slash + 1 : s;
+	return _strnicmp(base, "0HR_Grass", 9) == 0;
+}
+
 // 0 Hour Remastered (upgrade parts, docs\plans\MODELS_AND_UPGRADES.md section 3): mount the draw-only add-on models when
 // RemasterUpgradeParts (or -remasterUpgradeParts) is on. Folder GameData\RemasterModels, archives *.hdbig (never seen by
 // the game folder's "*.big" scan). Only NEW names are taken: art\w3d\zhr_*.w3d and their textures art\textures\zhr_*.tga/.dds, and only when no other archive or loose
@@ -952,7 +1004,10 @@ Int ArchiveFileSystem::loadRemasterModels()
 		tankDeaths = TRUE;
 	else if (td.compareNoCase("off") == 0 || td.compareNoCase("0") == 0)
 		tankDeaths = FALSE;
-	if (!on && !roadWheels && !debris && !tankDeaths)
+	// ground grass: its art pack (0HR_Grass*.hdbig) also mounts when only RemasterGrass is on; then nothing else from this
+	// folder is opened (the other packs still load exactly when they did before)
+	const Bool grassOnly = !on && !roadWheels && !debris && !tankDeaths && remasterGrassSwitchOn();
+	if (!on && !roadWheels && !debris && !tankDeaths && !grassOnly)
 		return 0;
 
 	AsciiString dir = "RemasterModels\\";
@@ -968,6 +1023,8 @@ Int ArchiveFileSystem::loadRemasterModels()
 			continue;
 		// the "HD unit models" pack (0HR_HDUnits*.hdbig) mounts its parts only through its own switch (loadRemasterHDUnitsCheck)
 		if (RemasterHDUnits_IsPackArchive(it->str()))
+			continue;
+		if (grassOnly && !isRemasterGrassPack(*it))
 			continue;
 		ArchiveFile *archiveFile = openArchiveFile(it->str());
 		if (archiveFile == nullptr)
@@ -1033,7 +1090,7 @@ Int ArchiveFileSystem::loadRemasterModels()
 		m_archiveFileMap[*it] = archiveFile;
 		total += taken;
 #if defined(GENERALS_ONLINE)
-		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterUpgradeParts: %s: %d add-on models mounted, %d skipped (not art\\w3d\\zhr_*.w3d or art\\textures\\zhr_*, or the name already exists)",
+		NetworkLog(ELogVerbosity::LOG_RELEASE, grassOnly ? "RemasterGrass: %s: %d files mounted (grass art pack only), %d skipped" : "RemasterUpgradeParts: %s: %d add-on models mounted, %d skipped (not art\\w3d\\zhr_*.w3d or art\\textures\\zhr_*, or the name already exists)",
 			archiveFile->getName().str(), taken, skipped);
 #endif
 	}
