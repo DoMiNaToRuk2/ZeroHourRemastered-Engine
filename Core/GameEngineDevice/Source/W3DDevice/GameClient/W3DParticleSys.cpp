@@ -730,7 +730,10 @@ void W3DParticleSystemManager::flushParticleBatch(RenderInfoClass& rinfo, Unsign
 	// 0 Hour Remastered (RemasterGroundParticles): a batch of ground-aligned particles is laid on the ground (drawing only;
 	// off = one test and the classic draw below)
 	static const Bool s_groundParticles = RemasterGroundParticles_On();
-	if (pointCount > 0 && s_groundParticles && !m_batchBillboard
+	// (merge of new fire + ground particles: a batch that uses one of our fire flipbook pictures keeps the point-group draw
+	// below - the ground grid shows the whole picture, which for a flipbook would be all 16 moments at once)
+	const Bool fireBatch = s_newFireFrames != nullptr && RemasterNewFire_KindOfTexture(m_batchTexture.Peek()) != 0;
+	if (pointCount > 0 && s_groundParticles && !m_batchBillboard && !fireBatch
 		&& W3DRemaster_DrawGroundParticles(m_batchTexture.Peek(), m_batchShaderType, m_posBuffer->Get_Array(), m_RGBABuffer->Get_Array(),
 			m_sizeBuffer->Get_Array(), m_angleBuffer->Get_Array(), pointCount))
 	{

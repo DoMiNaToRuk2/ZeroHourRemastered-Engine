@@ -1395,7 +1395,7 @@ void SelfTest::TestExtension()
 		TestFx(ext);
 	if (ext->Version() >= 23)
 		TestFog(ext);
-	if (ext->Version() >= 25)
+	if (ext->Version() >= 26)
 		TestSmallVis(ext);
 }
 
