@@ -3261,6 +3261,59 @@ static unsigned int s_hazeFrames = 0, s_hazeFramesWithSources = 0, s_hazeSourceS
 static bool s_hazeLog = false;	///< -remasterHeatHaze log: the test jobs' extra lines
 static unsigned int s_hazeLogBucket = 0;
 
+// small visuals track (IRemasterD3D11Ext version 25): hemisphere sky / ground ambient (RemasterSkyAmbient) and alpha to coverage
+// (RemasterAlphaToCoverage). Drawing only. Off (the default) = the renderer is not told anything and nothing changes.
+bool RemasterSkyAmbient_On();	// GlobalData.cpp
+bool RemasterAlphaToCoverage_On();
+
+static void W3DRemaster_ApplySmallVis()
+{
+	const bool sky = RemasterSkyAmbient_On();
+	const bool coverage = RemasterAlphaToCoverage_On();
+	if (!sky && !coverage)
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterSkyAmbient: off; RemasterAlphaToCoverage: off");
+		return;
+	}
+	if (!s_rendererExt || s_rendererExt->Version() < 25u)
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterSkyAmbient / RemasterAlphaToCoverage: need the native renderer's extension (version 25); off");
+		return;
+	}
+	Real strength = 1.0f;
+	if (!TheGlobalData->m_remasterSkyAmbientStrength.isEmpty() && !W3DRemaster_ParseReal(TheGlobalData->m_remasterSkyAmbientStrength, 0.0f, 3.0f, false, strength))
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterSkyAmbient: -remasterSkyAmbientStrength '%s' is not 0..3; ignored", TheGlobalData->m_remasterSkyAmbientStrength.str());
+		strength = 1.0f;
+	}
+	// The designed look: each model's own ambient (which the game makes from the map's lighting) is split into light from the sky
+	// (a little stronger and cooler, onto faces looking up) and light bounced off the ground (weaker and warmer, onto faces looking
+	// down). The two average to exactly the classic ambient, so walls keep their brightness and nothing gets brighter overall.
+	static const float SKY[3] = { 1.14f, 1.22f, 1.38f };
+	static const float GROUND[3] = { 0.86f, 0.78f, 0.62f };
+	RemasterSmallVisSettings settings = {};
+	settings.size = sizeof(settings);
+	settings.skyAmbient = sky ? 1u : 0u;
+	settings.alphaToCoverage = coverage ? 1u : 0u;
+	for (int i = 0; i < 3; ++i)
+	{
+		settings.skyScale[i] = 1.0f + (float)strength * (SKY[i] - 1.0f);
+		settings.groundScale[i] = 1.0f + (float)strength * (GROUND[i] - 1.0f);
+		if (settings.groundScale[i] < 0.0f)
+			settings.groundScale[i] = 0.0f;
+	}
+	if (!s_rendererExt->SetSmallVisSettings(&settings))
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterSkyAmbient / RemasterAlphaToCoverage: the settings were refused; off");
+		return;
+	}
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterSkyAmbient: %s (strength %g: faces looking up get the ambient x %.2f %.2f %.2f, faces looking down x %.2f %.2f %.2f)",
+		sky ? "on" : "off", (double)strength, (double)settings.skyScale[0], (double)settings.skyScale[1], (double)settings.skyScale[2],
+		(double)settings.groundScale[0], (double)settings.groundScale[1], (double)settings.groundScale[2]);
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterAlphaToCoverage: %s (cut-out edges of fences and foliage get the multisampling's steps; needs anti-aliasing 2x or more)",
+		coverage ? "on" : "off");
+}
+
 static void W3DRemaster_ApplyHaze()
 {
 	s_hazeOn = false;
@@ -3854,6 +3907,7 @@ static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
 	W3DRemaster_ApplyWater();	// F8
 	W3DRemaster_ApplyTaa();	// F9
 	W3DRemaster_ApplyFog();	// fog track
+	W3DRemaster_ApplySmallVis();	// small visuals track
 	W3DRemaster_ApplyHaze();	// heat haze
 	if (s_renderScaleOn || s_f3On || s_taaPointScene || s_fogOn || s_hazeOn)
 		DX8Wrapper_WorldSceneDoneHook = W3DRemaster_WorldSceneDone;	// W4 / F3: the scaled or tone-mapped world ends where the view's 3D scene is complete; F9 point scene: TAA runs there

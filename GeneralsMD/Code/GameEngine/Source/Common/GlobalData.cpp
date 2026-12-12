@@ -1155,6 +1155,15 @@ GlobalData::GlobalData()
 	m_remasterUpgradePartsSwitch.clear();
 	m_remasterGlowTracers = 0;	// glowing tracers
 	m_remasterGlowTracersSwitch.clear();
+	m_remasterSkyAmbient = 0;	// sky ambient
+	m_remasterSkyAmbientSwitch.clear();
+	m_remasterAlphaToCoverage = 0;	// smooth cut-out edges
+	m_remasterAlphaToCoverageSwitch.clear();
+	m_remasterTeamGlow = 0;	// team colour glow
+	m_remasterTeamGlowSwitch.clear();
+	m_remasterGroundParticles = 0;	// ground particles
+	m_remasterGroundParticlesSwitch.clear();
+	m_remasterSkyAmbientStrength.clear();
 	m_remasterRoadWheels = 0;	// road wheels
 	m_remasterRoadWheelsSwitch.clear();
 	m_remasterBuildingDebris = 0;	// building break-up
@@ -1658,6 +1667,10 @@ void GlobalData::parseGameDataDefinition( INI* ini )
 	TheWritableGlobalData->m_remasterHDUnits = optionPref.getRemasterHDUnits();	// HD unit models
 	TheWritableGlobalData->m_remasterUpgradeParts = optionPref.getRemasterUpgradeParts();	// upgrade parts
 	TheWritableGlobalData->m_remasterGlowTracers = optionPref.getRemasterGlowTracers();	// glowing tracers
+	TheWritableGlobalData->m_remasterSkyAmbient = optionPref.getRemasterSkyAmbient();	// sky ambient
+	TheWritableGlobalData->m_remasterAlphaToCoverage = optionPref.getRemasterAlphaToCoverage();	// smooth cut-out edges
+	TheWritableGlobalData->m_remasterTeamGlow = optionPref.getRemasterTeamGlow();	// team colour glow
+	TheWritableGlobalData->m_remasterGroundParticles = optionPref.getRemasterGroundParticles();	// ground particles
 	TheWritableGlobalData->m_remasterRoadWheels = optionPref.getRemasterRoadWheels();	// road wheels
 	TheWritableGlobalData->m_remasterBuildingDebris = optionPref.getRemasterBuildingDebris();	// building break-up
 	TheWritableGlobalData->m_remasterTankDeaths = optionPref.getRemasterTankDeaths();	// tank deaths
@@ -1837,6 +1850,74 @@ bool RemasterGlowTracers_On()
 			return false;
 	}
 	return TheGlobalData->m_remasterGlowTracers != 0;
+}
+
+// 0 Hour Remastered (sky ambient): is the switch on? Options.ini RemasterSkyAmbient, overridden by -remasterSkyAmbient on|off. Asked by
+// drawing code only; never by game logic. Always off without a picture (headless).
+bool RemasterSkyAmbient_On()
+{
+	if (TheGlobalData == nullptr || TheGlobalData->m_headless)
+		return false;
+	const AsciiString& sw = TheGlobalData->m_remasterSkyAmbientSwitch;
+	if (sw.isNotEmpty())
+	{
+		if (sw.compareNoCase("on") == 0 || sw.compareNoCase("1") == 0)
+			return true;
+		if (sw.compareNoCase("off") == 0 || sw.compareNoCase("0") == 0)
+			return false;
+	}
+	return TheGlobalData->m_remasterSkyAmbient != 0;
+}
+
+// 0 Hour Remastered (smooth cut-out edges): is the switch on? Options.ini RemasterAlphaToCoverage, overridden by -remasterAlphaToCoverage on|off. Asked by
+// drawing code only; never by game logic. Always off without a picture (headless).
+bool RemasterAlphaToCoverage_On()
+{
+	if (TheGlobalData == nullptr || TheGlobalData->m_headless)
+		return false;
+	const AsciiString& sw = TheGlobalData->m_remasterAlphaToCoverageSwitch;
+	if (sw.isNotEmpty())
+	{
+		if (sw.compareNoCase("on") == 0 || sw.compareNoCase("1") == 0)
+			return true;
+		if (sw.compareNoCase("off") == 0 || sw.compareNoCase("0") == 0)
+			return false;
+	}
+	return TheGlobalData->m_remasterAlphaToCoverage != 0;
+}
+
+// 0 Hour Remastered (team colour glow): is the switch on? Options.ini RemasterTeamGlow, overridden by -remasterTeamGlow on|off. Asked by
+// drawing code only; never by game logic. Always off without a picture (headless).
+bool RemasterTeamGlow_On()
+{
+	if (TheGlobalData == nullptr || TheGlobalData->m_headless)
+		return false;
+	const AsciiString& sw = TheGlobalData->m_remasterTeamGlowSwitch;
+	if (sw.isNotEmpty())
+	{
+		if (sw.compareNoCase("on") == 0 || sw.compareNoCase("1") == 0)
+			return true;
+		if (sw.compareNoCase("off") == 0 || sw.compareNoCase("0") == 0)
+			return false;
+	}
+	return TheGlobalData->m_remasterTeamGlow != 0;
+}
+
+// 0 Hour Remastered (ground particles): is the switch on? Options.ini RemasterGroundParticles, overridden by -remasterGroundParticles on|off. Asked by
+// drawing code only; never by game logic. Always off without a picture (headless).
+bool RemasterGroundParticles_On()
+{
+	if (TheGlobalData == nullptr || TheGlobalData->m_headless)
+		return false;
+	const AsciiString& sw = TheGlobalData->m_remasterGroundParticlesSwitch;
+	if (sw.isNotEmpty())
+	{
+		if (sw.compareNoCase("on") == 0 || sw.compareNoCase("1") == 0)
+			return true;
+		if (sw.compareNoCase("off") == 0 || sw.compareNoCase("0") == 0)
+			return false;
+	}
+	return TheGlobalData->m_remasterGroundParticles != 0;
 }
 
 AsciiString GlobalData::BuildUserDataPathFromRegistry()

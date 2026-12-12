@@ -378,6 +378,8 @@ void NativeDevice8::BindTargets()
 	m_targetWidth = rt ? rt->Desc().Width : 0;	// the D3D8 sizes (Clear clips to them; W4 scales the result)
 	m_targetHeight = rt ? rt->Desc().Height : 0;
 	m_targetNoAlpha = rt == m_backBuffer && m_pp.BackBufferFormat == D3DFMT_X8R8G8B8;
+	// small visuals track: is the colour target multisampled? (inside WORLD the back buffer is the world target, m_sampleCount samples)
+	m_targetMsaa = rt != nullptr && !twinOf && ((rt == m_backBuffer && m_worldActive && m_worldRTV) ? m_sampleCount > 1 : rt->Samples() > 1);
 	m_targetDSV = nullptr;
 	m_targetDepthResource = nullptr;
 	if (ds && rt && scaled)

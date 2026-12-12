@@ -160,6 +160,10 @@ public:
 	Int getRemasterRotorWash(); ///< 0 Hour Remastered: RemasterRotorWash = Off (default, also when missing) / On (1 / Yes): dust and spray under low helicopters (drawing only)
 	Int getRemasterWaterRainRipples(); ///< 0 Hour Remastered: RemasterWaterRainRipples = Off (default, also when missing) / On (1 / Yes): rain rings and splash dots on the new water of rainy maps (drawing only)
 	Int getRemasterGlowTracers(); ///< 0 Hour Remastered: RemasterGlowTracers = Off (default, also when missing) / On: glowing bullet tracers (hotter core, soft streak of light). Drawing only
+	Int getRemasterSkyAmbient(); ///< 0 Hour Remastered: RemasterSkyAmbient = Off (default, also when missing) / On: sky / ground hemisphere ambient light on lit models. Drawing only
+	Int getRemasterAlphaToCoverage(); ///< 0 Hour Remastered: RemasterAlphaToCoverage = Off (default, also when missing) / On: alpha-to-coverage on fences, foliage and other cut-out textures (MSAA). Drawing only
+	Int getRemasterTeamGlow(); ///< 0 Hour Remastered: RemasterTeamGlow = Off (default, also when missing) / On: a soft glow of the team colour on team-colour parts, feeding the bloom. Drawing only
+	Int getRemasterGroundParticles(); ///< 0 Hour Remastered: RemasterGroundParticles = Off (default, also when missing) / On: ground-aligned particles follow the shape of the terrain. Drawing only
 	Int getRemasterRoadWheels(); ///< 0 Hour Remastered: RemasterRoadWheels = Off (default) / On: draw-only turning road wheels on tanks
 	Int getRemasterTankDeaths();  ///< 0 Hour Remastered: RemasterTankDeaths = Off (default) / On: draw-only tank death effects (turret pop-off, burning hulk, secondary blasts)
 	Int getRemasterBattleScars(); ///< 0 Hour Remastered: RemasterBattleScars = Off (default, also when missing) / On: lasting scorch marks (many more, slow fade, varied shapes). Drawing only

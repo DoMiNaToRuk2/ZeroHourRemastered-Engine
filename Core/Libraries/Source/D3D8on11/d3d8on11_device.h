@@ -260,6 +260,8 @@ public:
 	BOOL STDMETHODCALLTYPE SetFogFrame(const RemasterFogFrame* frame) override;
 	// heat haze track: IRemasterD3D11Ext version 24 (d3d8on11_haze.cpp)
 	BOOL STDMETHODCALLTYPE SetHazeFrame(const RemasterHazeFrame* frame) override;
+	// small visuals track: IRemasterD3D11Ext version 25 (d3d8on11_smallvis.cpp)
+	BOOL STDMETHODCALLTYPE SetSmallVisSettings(const RemasterSmallVisSettings* settings) override;
 	// SelfTestAccess (W2)
 	bool ReadSceneDepth(std::vector<float>& linear, UINT& width, UINT& height, std::string& error) override;
 	// SelfTestAccess (W3c, G53; d3d8on11_pixelhistory.cpp)
@@ -612,6 +614,16 @@ private:
 	ID3D11Resource* m_targetDepthResource = nullptr;
 	UINT m_targetWidth = 0, m_targetHeight = 0;
 	bool m_targetNoAlpha = false;	///< the back buffer is X8R8G8B8 and is the target: alpha writes are masked
+	// small visuals track (d3d8on11_smallvis.cpp). All zero = nothing changes.
+	RemasterSmallVisSettings m_smallVis = {};
+	bool m_targetMsaa = false;	///< BindTargets: the bound colour target is multisampled
+	UINT m_psBuiltA2C = 0;	///< the alpha-to-coverage mode the pixel constants were last built with
+	unsigned long long m_smallVisSkyDraws = 0, m_smallVisA2CDraws = 0;	///< summary
+	/// 1 when the draw about to be made gets alpha to coverage (see RemasterSmallVisSettings), else 0
+	UINT SmallVisAlphaMode() const;
+	/// the hemisphere ambient: rewrites the ambient and appends the two lights (constants = FFVSConstants; returns the light count)
+	UINT SmallVisSkyAmbient(const D3DMATRIX& view, float* globalAmbient, void* lights, UINT count);
+	void LogSmallVisSummary();	///< device release
 	struct SubstituteDepthBuffer
 	{
 		UINT width, height, samples;

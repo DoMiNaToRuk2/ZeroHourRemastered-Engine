@@ -2383,6 +2383,56 @@ Int parseRemasterGlowTracers(char *args[], int num)
 	return 2;
 }
 
+// 0 Hour Remastered (sky ambient): -remasterSkyAmbient <on|off> overrides RemasterSkyAmbient. Drawing only.
+Int parseRemasterSkyAmbient(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterSkyAmbientSwitch = args[1];
+	}
+	return 2;
+}
+
+// 0 Hour Remastered (smooth cut-out edges): -remasterAlphaToCoverage <on|off> overrides RemasterAlphaToCoverage. Drawing only.
+Int parseRemasterAlphaToCoverage(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterAlphaToCoverageSwitch = args[1];
+	}
+	return 2;
+}
+
+// 0 Hour Remastered (team colour glow): -remasterTeamGlow <on|off> overrides RemasterTeamGlow. Drawing only.
+Int parseRemasterTeamGlow(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterTeamGlowSwitch = args[1];
+	}
+	return 2;
+}
+
+// 0 Hour Remastered (ground particles): -remasterGroundParticles <on|off> overrides RemasterGroundParticles. Drawing only.
+Int parseRemasterGroundParticles(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterGroundParticlesSwitch = args[1];
+	}
+	return 2;
+}
+
+// 0 Hour Remastered testing aid: -remasterSkyAmbientStrength <0..3> (1 = the designed look). Drawing only.
+Int parseRemasterSkyAmbientStrength(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterSkyAmbientStrength = args[1];
+	}
+	return 2;
+}
+
 // 0 Hour Remastered (road wheels): -remasterRoadWheels <on|off> overrides RemasterRoadWheels. Client only.
 Int parseRemasterRoadWheels(char *args[], int num)
 {
@@ -3309,6 +3359,11 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterUpgradeParts", parseRemasterUpgradeParts },
 	{ "-remasterUpgradePartsForce", parseRemasterUpgradePartsForce },
 	{ "-remasterGlowTracers", parseRemasterGlowTracers },
+	{ "-remasterSkyAmbient", parseRemasterSkyAmbient },
+	{ "-remasterAlphaToCoverage", parseRemasterAlphaToCoverage },
+	{ "-remasterTeamGlow", parseRemasterTeamGlow },
+	{ "-remasterGroundParticles", parseRemasterGroundParticles },
+	{ "-remasterSkyAmbientStrength", parseRemasterSkyAmbientStrength },
 	{ "-remasterRoadWheels", parseRemasterRoadWheels },
 	{ "-remasterTankDeaths", parseRemasterTankDeaths },
 	{ "-remasterBattleScars", parseRemasterBattleScars },

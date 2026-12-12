@@ -425,6 +425,7 @@ void gs_wrap(triangle VSOutput input[3], inout TriangleStream<VSOutput> stream)
 // g_psFlags.w
 #define PSF_SPECULAR_ADD 1u
 #define PSF_FLAT 2u
+#define PSF_A2C 8u	// small visuals track: alpha to coverage (FinishPixel)
 #define PSF_SPRITE 4u	// M7: a point list with D3DRS_POINTSPRITEENABLE; diffuseFlat holds the square (gs_point)
 
 // g_stage[s].y: what is bound to the stage
@@ -682,7 +683,20 @@ float4 FinishPixel(float4 current, PSInput input)
 	// after the fog blend), so the colour is clamped at the end. The fixed-function cascade is already within 0..1.
 	current.a = saturate(current.a);
 	const uint func = g_psFlags.y;
-	if (func != 0u)
+	// small visuals track (alpha to coverage; the draw is GREATER or GREATEREQUAL, unblended, into a multisampled target): the
+	// alpha is sharpened to one pixel of width around the reference, so the cut-out keeps its size and the coverage mask the
+	// output merger makes of it steps across the edge. The alpha's slope is taken outside the branch (gradients may not sit in
+	// flow control).
+	const float alphaSlope = fwidth(current.a);
+	if ((g_psFlags.w & PSF_A2C) != 0u)
+	{
+		const float ref = ((float)g_psFlags.z + (func == 5u ? 0.5 : -0.5)) / 255.0;
+		const float sharp = saturate((current.a - ref) / max(alphaSlope, 1.0 / 4096.0) + 0.5);
+		if (sharp <= 0.0)
+			discard;
+		current.a = sharp;
+	}
+	else if (func != 0u)
 	{
 		// D3D8 alpha test compares the 8-bit alpha with D3DRS_ALPHAREF
 		const uint a = (uint)(saturate(current.a) * 255.0 + 0.5);
