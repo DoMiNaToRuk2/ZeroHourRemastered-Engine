@@ -53,9 +53,11 @@
 //-----------------------------------------------------------------------------
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
 
+#include "Common/FramePacer.h"
 #include "Common/Player.h"
 #include "Common/PlayerTemplate.h"
 #include "Common/Recorder.h"
+#include "GameClient/GameClient.h"
 #include "GameClient/ControlBarScheme.h"
 #include "GameClient/Display.h"
 #include "GameClient/ControlBar.h"
@@ -723,6 +725,17 @@ void ControlBarScheme::updateAnim (ControlBarSchemeAnimation * anim)
 //-----------------------------------------------------------------------------
 void ControlBarScheme::update()
 {
+	// 0 Hour Remastered smooth mode: the animated parts of the command bar count game steps, not drawn frames, so they
+	// move at the same speed at 144 or 240 fps as at 60.
+	if (TheFramePacer != nullptr && TheFramePacer->isSmoothMotion() && TheGameClient != nullptr)
+	{
+		static UnsignedInt s_remasterLastAnimFrame = 0xFFFFFFFF;
+		const UnsignedInt frame = TheGameClient->getFrame();
+		if (frame == s_remasterLastAnimFrame)
+			return;
+		s_remasterLastAnimFrame = frame;
+	}
+
 	ControlBarSchemeAnimationList::iterator it = m_animations.begin();
 
 	while (it != m_animations.end())

@@ -89,6 +89,20 @@ enum
 #include "WW3D2/mesh.h"
 #include "WW3D2/meshmdl.h"
 #include "d3dx8tex.h"
+#include "GameNetwork/GeneralsOnline/NGMP_include.h"	// NetworkLog (release log)
+
+// 0 Hour Remastered (smoothness checks): say so in the release log (first 3 times) when the tree list overflows,
+// so "the far trees vanished" can be seen or ruled out from a log.
+static void remasterTreeBufferFull(const char *what, Int used, Int drawnTrees, Int allTrees)
+{
+	static Int s_times = 0;
+	if (s_times < 3)
+	{
+		++s_times;
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterTrees: the tree buffer is full (%s: %d used) - only the first %d of %d trees are drawn",
+			what, used, drawnTrees, allTrees);
+	}
+}
 
 
 // If TEST_AND_BLEND is defined, it will do an alpha test and blend.  Otherwise just alpha test. jba. [5/30/2003]
@@ -802,11 +816,13 @@ void W3DTreeBuffer::loadTreesInVertexAndIndexBuffers(RefRenderObjListIterator* p
 
 			// If we happen to have too many trees, stop.
 			if (m_curNumTreeVertices[bNdx] + numVertex + 2 >= MAX_TREE_VERTEX) {
+				remasterTreeBufferFull("corners", m_curNumTreeVertices[bNdx], curTree, m_numTrees);
 				break;
 			}
 			Int numIndex = m_treeTypes[type].m_mesh->Peek_Model()->Get_Polygon_Count();
 			const TriIndex* pPoly = m_treeTypes[type].m_mesh->Peek_Model()->Get_Polygon_Array();
 			if (m_curNumTreeIndices[bNdx] + 3 * numIndex + 6 >= MAX_TREE_INDEX) {
+				remasterTreeBufferFull("triangle corners", m_curNumTreeIndices[bNdx], curTree, m_numTrees);
 				break;
 			}
 
@@ -1348,6 +1364,7 @@ void W3DTreeBuffer::addTree(DrawableID id, Coord3D location, Real scale, Real an
 	Real randomScaleAmount, const W3DTreeDrawModuleData* data)
 {
 	if (m_numTrees >= MAX_TREES) {
+		remasterTreeBufferFull("trees on the map", m_numTrees, m_numTrees, m_numTrees + 1);
 		return;
 	}
 	if (!m_initialized) {

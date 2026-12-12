@@ -130,7 +130,7 @@ protected:
 	virtual void loadPostProcess() override;
 
 protected:
-	enum { MAX_PROPS=4000};
+	enum { MAX_PROPS=16000};	// 0 Hour Remastered (smoothness checks): was 4000; props past the limit were silently not drawn
 	enum {MAX_TYPES = 64};
 
 	TProp	m_props[MAX_PROPS];			///< The prop buffer.  All props are stored here.

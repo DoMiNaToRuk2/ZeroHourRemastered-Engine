@@ -15,6 +15,7 @@
 #include "W3DDevice/GameClient/W3DRemasterRotorWash.h"
 #include "W3DDevice/GameClient/W3DRemasterRotorWashSim.h"
 #include "W3DDevice/GameClient/W3DRemasterWakes.h"
+#include "W3DDevice/GameClient/W3DRemasterRenderTools.h"	// RemasterAutoTrim: the trim level (drawing only)
 
 #include <math.h>
 #include <stdio.h>
@@ -169,7 +170,7 @@ namespace
 			}
 			return s;
 		}
-		const int n = ZHRRotor::dustCount(e, s, rotor, dt);
+		const int n = W3DRemaster_AutoTrimLevel() >= 1 ? 0 : ZHRRotor::dustCount(e, s, rotor, dt);	// RemasterAutoTrim: no new dust while the frame rate is low (live puffs fade out as usual)
 		const float ring = ZHRRotor::ringRadius(rotor, height);
 		for (int i = 0; i < n; ++i)
 		{

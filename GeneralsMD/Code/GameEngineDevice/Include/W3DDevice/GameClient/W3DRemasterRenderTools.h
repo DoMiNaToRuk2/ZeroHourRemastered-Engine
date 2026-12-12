@@ -36,6 +36,15 @@ void W3DRemaster_SelfTestIfRequested();
 /// <dir>\f<frame>_<jj>.png. Call right before the frame is presented (once per rendered frame).
 void W3DRemaster_CaptureFrameIfRequested();
 
+/// Smooth track (RemasterAutoTrim): called once per drawn frame (from W3DRemaster_CaptureFrameIfRequested). Watches the frame
+/// rate and moves the trim level. Drawing only.
+void W3DRemaster_AutoTrimFrame();
+/// The trim level now: 0 = everything drawn .. 4 (RemasterAutoTrim::levelText). Read by client drawing code only.
+int W3DRemaster_AutoTrimLevel();
+/// Smoothness checks: tell the long-frame log that this much of the current frame went on a first-time load (sound files).
+/// Any thread. Only feeds the "RemasterLongFrame" release-log lines.
+void W3DRemaster_NoteLoadStall(double milliseconds);
+
 /// -remasterCaptureList (W3DRemasterCaptureList.cpp): saves the finished back buffer as a PNG (the same code as the captures
 /// above); false when it could not be read or written.
 bool W3DRemaster_SaveBackBufferPNG(const char* pathname);
