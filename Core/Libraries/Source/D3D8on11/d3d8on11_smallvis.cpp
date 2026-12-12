@@ -148,7 +148,8 @@ UINT NativeDevice8::SmallVisSkyAmbient(const D3DMATRIX& view, float* globalAmbie
 	up.atten[0] = down.atten[0] = 1.0f;
 	up.spot[0] = down.spot[0] = 1.0f;
 	up.spot[1] = down.spot[1] = 1.0f;
-	++m_smallVisSkyDraws;
+	if (++m_smallVisSkyDraws == 1 || m_smallVisSkyDraws == 50000)
+		LogSmallVisSummary();	// proof that it runs (first set-up, then once more)
 	return count + 2;
 }
 
