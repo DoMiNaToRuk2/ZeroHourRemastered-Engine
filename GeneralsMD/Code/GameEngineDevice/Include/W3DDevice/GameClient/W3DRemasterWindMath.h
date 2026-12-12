@@ -158,8 +158,8 @@ inline void treeSlotSway(const Params& p, int slot, float t, float out[3])
 	static const float kPeriod[TREE_PHASES] = { 2.35f, 1.90f, 1.55f };	// seconds of one flutter
 	const float w = PI2 / kPeriod[phase];
 	const float ph = (float)band * 1.37f + (float)phase * 2.09f + h01(p.seed) * PI2;
-	const float lean = S * (0.040f + 0.105f * gust);	// the tree leans downwind, more while a gust passes
-	const float amp = S * (0.020f + 0.038f * gust);	// and flutters around that lean
+	const float lean = S * (0.045f + 0.120f * gust);	// the tree leans downwind, more while a gust passes
+	const float amp = S * (0.026f + 0.050f * gust);	// and flutters around that lean
 	float a = lean + amp * sinf(w * t + ph);
 	float c = 0.42f * amp * sinf(w * 1.37f * t + ph * 1.9f + 0.7f);	// a little cross-wind
 	if (a > MAX_ANGLE) a = MAX_ANGLE;
