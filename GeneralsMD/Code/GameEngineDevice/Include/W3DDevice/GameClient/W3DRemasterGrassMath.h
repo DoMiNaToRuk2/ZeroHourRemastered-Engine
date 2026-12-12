@@ -268,11 +268,57 @@ namespace ZhrGrass
 	{
 		float x, y, z;	///< the tuft's foot on the ground
 		float yaw;	///< radians
-		unsigned int color;	///< 0xAABBGGRR: rgb = the ground's colour under it (tint), a = card index
-		float height;
-		float width;
+		unsigned int tint;	///< 0xAABBGGRR: rgb = (the ground's colour / the card's mean colour) / 1.6, a = the set's tint strength
+		unsigned int card;	///< bits 0-7 = card index (ZhrGrassArt::kCards), bit 8 = mirrored
+		float scale;	///< 0.75..1.15 x the card's size
 		float seed;	///< 0..1: per-tuft variation and the distance thinning
 	};
+
+	/// The ground colour over the card's mean colour, clamped 0.5..1.6 (grassart's tint rule), per channel
+	inline float tintRatio(float ground, float mean)
+	{
+		const float r = ground / (mean > 0.02f ? mean : 0.02f);
+		return r < 0.5f ? 0.5f : (r > 1.6f ? 1.6f : r);
+	}
+
+	/// Pick an index from weights by r = 0..1
+	inline int pickWeighted(const float* w, int n, float r)
+	{
+		float total = 0.0f;
+		for (int i = 0; i < n; ++i)
+			total += w[i];
+		float t = r * total;
+		for (int i = 0; i < n; ++i)
+		{
+			if (t < w[i])
+				return i;
+			t -= w[i];
+		}
+		return n - 1;
+	}
+
+	/// grassart's fine sets (1 GREEN 2 MEADOW 3 STEPPE 4 SCRUB 5 DIRT 6 FROZEN) from the coarse set (class / name fallback)
+	inline int fineFromCoarse(int coarse)
+	{
+		switch (coarse)
+		{
+		case SET_LUSH: return 1;
+		case SET_FIELD: return 5;
+		case SET_DRY: return 4;
+		case SET_FROZEN: return 6;
+		default: return 0;
+		}
+	}
+	/// The look's density factor per fine set on top of the table (snow very sparse, desert sparse)
+	inline float fineSetFactor(int fine)
+	{
+		switch (fine)
+		{
+		case 4: return 0.7f;
+		case 6: return 0.35f;
+		default: return 1.0f;
+		}
+	}
 
 	inline unsigned int packColor(float r, float g, float b, int card)
 	{
