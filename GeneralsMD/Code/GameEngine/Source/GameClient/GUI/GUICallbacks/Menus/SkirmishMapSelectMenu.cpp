@@ -44,6 +44,7 @@
 #include "GameClient/GadgetStaticText.h"
 #include "GameNetwork/LANAPICallbacks.h"
 #include "GameClient/MapUtil.h"
+#include "GameClient/RemasterMapSelect.h"	// 0 Hour Remastered (mapselect track)
 
 // PRIVATE DATA ///////////////////////////////////////////////////////////////////////////////////
 static NameKeyType buttonBack = NAMEKEY_INVALID;
@@ -66,6 +67,7 @@ static NameKeyType winMapPreviewID = NAMEKEY_INVALID;
 
 static void NullifyControls()
 {
+	ZhrMapSelect::release();	// 0 Hour Remastered (mapselect track): forget the windows of this menu
 	parent = nullptr;
 	mapList = nullptr;
 	if (winMapPreview)
@@ -297,6 +299,16 @@ void SkirmishMapSelectMenuInit( WindowLayout *layout, void *userData )
 	// get the listbox window
 	NameKeyType mapListID = TheNameKeyGenerator->nameToKey( "SkirmishMapSelectMenu.wnd:ListboxMap" );
 	mapList = TheWindowManager->winGetWindowFromId( parent, mapListID );
+	// 0 Hour Remastered (mapselect track): with RemasterMapSelect on, add a search box, a favourite button and a larger
+	// preview in empty space (nothing of the game's own layout is moved). Needs the list window; must come before the list is filled.
+	// The game's own lookup above spells the parent "Skrimish..." and finds nothing (the menu works without it), so the
+	// real menu window is taken from the layout here; the game's own 'parent' is left exactly as it was.
+	GameWindow *zhrMenuWindow = parent ? parent : TheWindowManager->winGetWindowFromId( nullptr, TheNameKeyGenerator->nameToKey( "SkirmishMapSelectMenu.wnd:SkirmishMapSelectMenuParent" ) );
+	if (zhrMenuWindow == nullptr && layout)
+		zhrMenuWindow = layout->getFirstWindow();
+	ZhrMapSelect::attach( zhrMenuWindow, mapList, winMapPreview,
+		TheWindowManager->winGetWindowFromId( parent, TheNameKeyGenerator->nameToKey( "SkirmishMapSelectMenu.wnd:WinGadgetBorder" ) ),
+		TheWindowManager->winGetWindowFromId( parent, TheNameKeyGenerator->nameToKey( "SkirmishMapSelectMenu.wnd:RadioButtonSystemMaps" ) ) );
 	if( mapList )
 	{
 		if (TheMapCache)
@@ -397,6 +409,12 @@ WindowMsgHandledType SkirmishMapSelectMenuInput( GameWindow *window, UnsignedInt
 WindowMsgHandledType SkirmishMapSelectMenuSystem( GameWindow *window, UnsignedInt msg,
 																				  WindowMsgData mData1, WindowMsgData mData2 )
 {
+	// 0 Hour Remastered (mapselect track): the search box, favourite button and empty-search OK guard
+	{
+		WindowMsgHandledType zhrResult = MSG_IGNORED;
+		if (ZhrMapSelect::handleSystem( window, msg, mData1, mData2, &zhrResult ))
+			return zhrResult;
+	}
 
 	switch( msg )
 	{

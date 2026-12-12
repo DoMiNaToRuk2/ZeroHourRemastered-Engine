@@ -42,6 +42,7 @@
 #include "GameNetwork/GameSpy/PeerDefs.h"
 #include "GameNetwork/GameSpyOverlay.h"
 #include "GameClient/MapUtil.h"
+#include "GameClient/RemasterMapSelect.h"	// 0 Hour Remastered (mapselect track)
 #include "GameNetwork/GUIUtil.h"
 
 
@@ -74,6 +75,7 @@ extern NGMPGame* TheNGMPGame;
 
 static void NullifyControls(void)
 {
+	ZhrMapSelect::release();	// 0 Hour Remastered (mapselect track): forget the windows of this menu
 	parent = nullptr;
 	mapList = nullptr;
 	if (winMapPreview)
@@ -199,6 +201,12 @@ void WOLMapSelectMenuInit( WindowLayout *layout, void *userData )
 	GadgetListBoxSetListLength(mapList, TheMapCache->size());
 #endif
 	
+	// 0 Hour Remastered (mapselect track): with RemasterMapSelect on, add a search box, a favourite button and a larger
+	// preview in empty space (nothing of the game's own layout is moved). Must come before the list is filled.
+	ZhrMapSelect::attach( parent, mapList, winMapPreview,
+		TheWindowManager->winGetWindowFromId( parent, TheNameKeyGenerator->nameToKey( "WOLMapSelectMenu.wnd:WinGadgetBorder" ) ),
+		TheWindowManager->winGetWindowFromId( parent, TheNameKeyGenerator->nameToKey( "WOLMapSelectMenu.wnd:RadioButtonSystemMaps" ) ) );
+
 	if( mapList )
 	{
 		if (TheMapCache)
@@ -298,6 +306,12 @@ void WOLPositionStartSpots();
 WindowMsgHandledType WOLMapSelectMenuSystem( GameWindow *window, UnsignedInt msg,
 																				  WindowMsgData mData1, WindowMsgData mData2 )
 {
+	// 0 Hour Remastered (mapselect track): the search box, favourite button and empty-search OK guard
+	{
+		WindowMsgHandledType zhrResult = MSG_IGNORED;
+		if (ZhrMapSelect::handleSystem( window, msg, mData1, mData2, &zhrResult ))
+			return zhrResult;
+	}
 
 	switch( msg )
 	{

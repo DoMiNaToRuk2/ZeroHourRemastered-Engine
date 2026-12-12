@@ -42,6 +42,7 @@
 #include "GameClient/GadgetRadioButton.h"
 #include "GameNetwork/LANAPICallbacks.h"
 #include "GameClient/MapUtil.h"
+#include "GameClient/RemasterMapSelect.h"	// 0 Hour Remastered (mapselect track)
 #include "GameNetwork/GUIUtil.h"
 
 
@@ -100,6 +101,7 @@ static void showLANGameOptionsUnderlyingGUIElements( Bool show )
 
 static void NullifyControls()
 {
+	ZhrMapSelect::release();	// 0 Hour Remastered (mapselect track): forget the windows of this menu
 	parent = nullptr;
 	mapList = nullptr;
 	if (winMapPreview)
@@ -165,6 +167,11 @@ void LanMapSelectMenuInit( WindowLayout *layout, void *userData )
 	// get the listbox window
 	NameKeyType mapListID = TheNameKeyGenerator->nameToKey( "LanMapSelectMenu.wnd:ListboxMap" );
 	mapList = TheWindowManager->winGetWindowFromId( parent, mapListID );
+	// 0 Hour Remastered (mapselect track): with RemasterMapSelect on, add a search box, a favourite button and a larger
+	// preview in empty space (nothing of the game's own layout is moved). Needs the list window; must come before the list is filled.
+	ZhrMapSelect::attach( parent, mapList, winMapPreview,
+		TheWindowManager->winGetWindowFromId( parent, TheNameKeyGenerator->nameToKey( "LanMapSelectMenu.wnd:WinGadgetBorder" ) ),
+		TheWindowManager->winGetWindowFromId( parent, TheNameKeyGenerator->nameToKey( "LanMapSelectMenu.wnd:RadioButtonSystemMaps" ) ) );
 	if( mapList )
 	{
 		if (TheMapCache)
@@ -254,6 +261,12 @@ WindowMsgHandledType LanMapSelectMenuInput( GameWindow *window, UnsignedInt msg,
 WindowMsgHandledType LanMapSelectMenuSystem( GameWindow *window, UnsignedInt msg,
 																				  WindowMsgData mData1, WindowMsgData mData2 )
 {
+	// 0 Hour Remastered (mapselect track): the search box, favourite button and empty-search OK guard
+	{
+		WindowMsgHandledType zhrResult = MSG_IGNORED;
+		if (ZhrMapSelect::handleSystem( window, msg, mData1, mData2, &zhrResult ))
+			return zhrResult;
+	}
 	GameWindow *mapWindow = nullptr;
 	if (listboxMap != NAMEKEY_INVALID)
 	{
