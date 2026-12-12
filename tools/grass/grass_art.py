@@ -32,6 +32,8 @@ COLS, ROWS = 8, 4
 MIPS = 7
 ALPHA_REF = 128
 MARGIN = 0.94               # content kept inside the cell (no bleeding between cells in the mips)
+FIT = [MARGIN]              # drawing scale of the card being painted (build() shrinks a card until nothing is cut off)
+EDGE = 0.04                 # left / right / top band of a cell that must stay empty (no cut-off tips, no mip bleeding)
 
 
 # ------------------------------------------------------------------------------------------------ drawing
@@ -47,11 +49,11 @@ class Card:
         """A tapered ribbon along a centre line (blade, leaf, stem, twig, petal). pts: (K,2) in card units 0..1
         (x right, y up, root at y=0); widths: (K,) in card units. col0 at the root, col1 at the tip."""
         P = np.asarray(pts, np.float64).copy()
-        P[:, 0] = 0.5 + (P[:, 0] - 0.5) * MARGIN
-        P[:, 1] *= MARGIN
+        P[:, 0] = 0.5 + (P[:, 0] - 0.5) * FIT[0]
+        P[:, 1] *= FIT[0]
         P *= BIG
         P[:, 1] = BIG - P[:, 1]
-        W = np.asarray(widths, np.float64) * BIG * 0.5 * MARGIN
+        W = np.asarray(widths, np.float64) * BIG * 0.5 * FIT[0]
         d = np.gradient(P, axis=0)
         d /= np.maximum(np.linalg.norm(d, axis=1, keepdims=True), 1e-9)
         perp = np.stack([-d[:, 1], d[:, 0]], 1)
@@ -106,7 +108,7 @@ class Card:
         self.tint[yy, xx] = tv
 
     def disc(self, cx, cy, r, col, tint=0.0, bump=0.6):
-        cx, cy, r = (0.5 + (cx - 0.5) * MARGIN) * BIG, (1 - cy * MARGIN) * BIG, r * BIG * MARGIN
+        cx, cy, r = (0.5 + (cx - 0.5) * FIT[0]) * BIG, (1 - cy * FIT[0]) * BIG, r * BIG * FIT[0]
         x0, x1 = int(max(cx - r - 2, 0)), int(min(cx + r + 2, BIG))
         y0, y1 = int(max(cy - r - 2, 0)), int(min(cy + r + 2, BIG))
         if x1 <= x0 or y1 <= y0:
@@ -576,9 +578,20 @@ def build(gamedata):
     nrm = np.zeros((ROWS * CELL, COLS * CELL, 4), np.uint8)
     card_rows = []
     for i, (kind, tag, w, h, sway, fn) in enumerate(L):
-        rng = np.random.default_rng(1000 + i)
-        c = Card()
-        fn(c, rng)
+        # paint; if anything reaches the left / right / top edge band (a cut-off tip, or bleeding into the next cell in
+        # the small mips) paint again a little smaller. The card's game size grows by the same factor, so the plant
+        # keeps its size in the world and is no longer cut off.
+        FIT[0] = MARGIN
+        while True:
+            rng = np.random.default_rng(1000 + i)
+            c = Card()
+            fn(c, rng)
+            e = int(EDGE * BIG)
+            if FIT[0] < 0.55 or not ((c.a[:, :e] > 0).any() or (c.a[:, -e:] > 0).any() or (c.a[:e, :] > 0).any()):
+                break
+            FIT[0] *= 0.93
+        w, h = w * MARGIN / FIT[0], h * MARGIN / FIT[0]
+        FIT[0] = MARGIN
         rgb, a, n, tint = downsample(c)
         r, col = divmod(i, COLS)
         ys, xs = slice(r * CELL, (r + 1) * CELL), slice(col * CELL, (col + 1) * CELL)
