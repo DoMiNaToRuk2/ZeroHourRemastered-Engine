@@ -102,7 +102,7 @@ namespace ZHRNuke
 
 		// cap: rises fast then slows; grows wide; the classic cap sits ~105 + 90 units up and drifts 0.4 a frame
 		const float capR = S * (34.0f + 118.0f * rise(u, 3.2f) + 1.6f * u);
-		const float capZ = groundZ + S * (70.0f + 230.0f * rise(u, 4.0f) + 5.0f * u);
+		const float capZ = groundZ + S * (80.0f + 285.0f * rise(u, 4.0f) + 5.0f * u);
 		const float wk = 1.0f;		// cap gets the full wind
 		const float cx = x + windX * wk, cy = y + windY * wk;
 
@@ -121,7 +121,7 @@ namespace ZHRNuke
 		fb.c[2] = mixf(groundZ + fbR * 0.7f, capZ - capR * 0.15f, smooth(0.2f, 3.5f, u));
 		fb.rx = fbR * mixf(1.0f, 0.85f, smooth(1.0f, 4.0f, u)); fb.rz = fbR * mixf(1.0f, 0.7f, smooth(1.0f, 4.0f, u));
 		fb.squash = 1.0f;
-		fb.density = s.fade * (1.0f - smooth(2.5f, 6.0f, u));
+		fb.density = s.fade * (1.0f - smooth(1.4f, 3.4f, u));	// melts into the cap (no ball-in-a-ball look)
 		fb.albedo[0] = capAlb[0]; fb.albedo[1] = capAlb[1]; fb.albedo[2] = capAlb[2];
 		const float fbE = 5.0f * expf(-u / 1.4f) + 0.6f * heat;
 		fb.emit[0] = hc[0] * fbE; fb.emit[1] = hc[1] * fbE; fb.emit[2] = hc[2] * fbE;
@@ -131,7 +131,7 @@ namespace ZHRNuke
 		Prim& cap = s.prim[P_CAP];
 		cap.type = PRIM_ELLIPSOID;
 		cap.c[0] = cx; cap.c[1] = cy; cap.c[2] = capZ + capR * 0.12f;
-		cap.rx = capR * 0.95f; cap.rz = capR * 0.46f;
+		cap.rx = capR * 0.95f; cap.rz = capR * mixf(0.56f, 0.44f, cool);	// domed first, flatter and wider as it cools
 		cap.squash = 1.0f;
 		cap.density = s.fade * smooth(0.6f, 2.2f, u);
 		cap.albedo[0] = capAlb[0]; cap.albedo[1] = capAlb[1]; cap.albedo[2] = capAlb[2];
@@ -256,10 +256,10 @@ namespace ZHRNuke
 			ZhrCloudsMath::defaults(d, W3DREMASTER_CLOUD_MUSHROOM);
 			d.x = x; d.y = y; d.z = groundZ;
 			const float capTop = cap.c[2] + cap.rz - groundZ;
-			float R = cap.rx * 1.05f;
+			float R = cap.rx * 1.18f;	// room for the billows: the density box must not cut the outline flat
 			if (su.rx + su.rz > R) R = su.rx + su.rz;
 			d.radius = R;
-			d.height = capTop > 10.0f ? capTop : 10.0f;
+			d.height = capTop > 10.0f ? capTop * 1.14f : 10.0f;
 			d.shapeParams[0] = st.rx / R;
 			d.shapeParams[1] = (cap.c[2] - groundZ) / d.height;
 			d.shapeParams[2] = cap.rz / d.height;
@@ -276,7 +276,7 @@ namespace ZHRNuke
 			}
 			d.glowRadius = s.light.radius;
 			d.glowX = s.light.p[0]; d.glowY = s.light.p[1]; d.glowZ = s.light.p[2];
-			d.noiseScale = R * 0.26f;
+			d.noiseScale = R * 0.23f;
 			d.churn = 1.0f + 2.0f * cap.billow;
 			d.shadow = 0.45f;
 			d.seed = seed;
