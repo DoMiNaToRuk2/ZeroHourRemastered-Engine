@@ -2373,6 +2373,16 @@ Int parseRemasterTankDeaths(char *args[], int num)
 	return 2;
 }
 
+// 0 Hour Remastered (glowing tracers): -remasterGlowTracers <on|off> overrides RemasterGlowTracers. Drawing only.
+Int parseRemasterGlowTracers(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterGlowTracersSwitch = args[1];
+	}
+	return 2;
+}
+
 // 0 Hour Remastered (road wheels): -remasterRoadWheels <on|off> overrides RemasterRoadWheels. Client only.
 Int parseRemasterRoadWheels(char *args[], int num)
 {
@@ -3298,6 +3308,7 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterHDTextures", parseRemasterHDTextures },
 	{ "-remasterUpgradeParts", parseRemasterUpgradeParts },
 	{ "-remasterUpgradePartsForce", parseRemasterUpgradePartsForce },
+	{ "-remasterGlowTracers", parseRemasterGlowTracers },
 	{ "-remasterRoadWheels", parseRemasterRoadWheels },
 	{ "-remasterTankDeaths", parseRemasterTankDeaths },
 	{ "-remasterBattleScars", parseRemasterBattleScars },
