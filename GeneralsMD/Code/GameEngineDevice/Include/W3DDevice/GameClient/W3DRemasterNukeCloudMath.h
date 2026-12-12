@@ -98,7 +98,7 @@ namespace ZHRNuke
 		s.fade = smooth(0.0f, 0.15f, u) * (1.0f - smooth(0.65f * 22.33f, 22.33f, u));
 
 		const float heat = expf(-u / 2.6f);						// 1 at the blast, 0.21 at 4 s, ~0 by 12 s
-		const float glow = 7.0f * expf(-u / 1.6f) + 0.9f * expf(-u / 6.0f);	// inner light strength
+		const float glow = 7.0f * expf(-u / 1.5f) + 0.5f * expf(-u / 3.5f);	// inner light strength
 
 		// cap: rises fast then slows; grows wide; the classic cap sits ~105 + 90 units up and drifts 0.4 a frame
 		const float capR = S * (34.0f + 118.0f * rise(u, 3.2f) + 1.6f * u);
@@ -107,7 +107,7 @@ namespace ZHRNuke
 		const float cx = x + windX * wk, cy = y + windY * wk;
 
 		// smoke colour: hot dusty tan first, then cooling to grey-brown
-		const float cool = smooth(1.5f, 12.0f, u);
+		const float cool = smooth(1.0f, 8.0f, u);
 		const float capAlb[3] = { mixf(0.70f, 0.40f, cool), mixf(0.55f, 0.36f, cool), mixf(0.40f, 0.33f, cool) };
 		const float dustAlb[3] = { mixf(0.64f, 0.46f, cool), mixf(0.52f, 0.40f, cool), mixf(0.39f, 0.34f, cool) };
 		float hc[3];
@@ -156,7 +156,7 @@ namespace ZHRNuke
 		st.type = PRIM_CAPSULE;
 		st.c[0] = mixf(x, cx, 0.25f); st.c[1] = mixf(y, cy, 0.25f); st.c[2] = groundZ;
 		const float stemTop = capZ - capR * 0.30f - groundZ;
-		st.rx = capR * 0.30f + S * 8.0f;
+		st.rx = capR * 0.34f + S * 9.0f;
 		st.rz = stemTop > 1.0f ? stemTop : 1.0f;
 		st.squash = 0.62f;		// thinner at the top
 		st.density = s.fade * smooth(1.2f, 3.4f, u) * (1.0f - 0.55f * smooth(8.0f, 18.0f, u)) * 0.8f;
@@ -266,19 +266,19 @@ namespace ZHRNuke
 			d.shapeParams[3] = cap.rx / R;
 			d.shapeParams[4] = su.density > 0.01f ? su.rx / R : 0.0f;
 			d.shapeParams[5] = su.rz * su.squash / d.height;
-			d.density = 1.7f * dens / s.fade;
+			d.density = 2.2f * dens / s.fade;
 			d.opacity = s.fade;
 			for (int k = 0; k < 3; ++k)
 			{
-				d.litColor[k] = cap4(cap.albedo[k] * 1.3f);
-				d.shadeColor[k] = cap4(cap.albedo[k] * 0.42f + cap.emit[k] * 0.25f);
-				d.glowColor[k] = cap64(s.light.col[k] * 1.4f);
+				d.litColor[k] = cap4(cap.albedo[k] * 1.9f);
+				d.shadeColor[k] = cap4(cap.albedo[k] * 0.55f + cap.emit[k] * 0.25f);
+				d.glowColor[k] = cap64(s.light.col[k] * 1.2f);
 			}
 			d.glowRadius = s.light.radius;
 			d.glowX = s.light.p[0]; d.glowY = s.light.p[1]; d.glowZ = s.light.p[2];
-			d.noiseScale = R * 0.33f;
+			d.noiseScale = R * 0.26f;
 			d.churn = 1.0f + 2.0f * cap.billow;
-			d.shadow = 0.65f;
+			d.shadow = 0.45f;
 			d.seed = seed;
 			d.rise = S * (6.0f + 34.0f * expf(-u / 4.0f));
 			d.windDrift = 0.45f;
