@@ -183,7 +183,7 @@ void W3DRemasterWindDrift_Offset(float x, float y, float ageSeconds, float* ox, 
 
 /// Blowing sand: fills the arrays with this frame's wisps (at most maxCount). Returns how many and the picture to draw them
 /// with (laid flat, alpha blended). 0 = nothing to draw.
-int W3DRemasterWindDrift_FillSand(Vector3* pos, Vector4* rgba, float* sizes, unsigned char* angles, int maxCount, TextureClass** texture)
+int W3DRemasterWindDrift_FillSand(const float cam[3], const float fwd[3], Vector3* pos, Vector4* rgba, float* sizes, unsigned char* angles, int maxCount, TextureClass** texture)
 {
 	*texture = nullptr;
 	if (!s_frameOn || s_ground == 0 || !RemasterBlowingSand_On() || TheTacticalView == nullptr || TheTerrainRenderObject == nullptr)
@@ -191,7 +191,26 @@ int W3DRemasterWindDrift_FillSand(Vector3* pos, Vector4* rgba, float* sizes, uns
 
 	const ZhrWind::Params& P = W3DRemasterWind_Params();
 	const float t = W3DRemasterWind_Time();
-	const Coord3D middle = TheTacticalView->getPosition();
+	// the ground point in the middle of the picture: the drawing camera's view line meets the ground (two steps, so hills
+	// count); the tactical view's own middle if the camera looks too flat
+	Coord3D middle = TheTacticalView->getPosition();
+	{
+		const float len = sqrtf(fwd[0] * fwd[0] + fwd[1] * fwd[1] + fwd[2] * fwd[2]);
+		if (len > 1e-4f && fwd[2] / len < -0.1f)
+		{
+			const float fx = fwd[0] / len, fy = fwd[1] / len, fz = fwd[2] / len;
+			float gz = TheTerrainRenderObject->getHeightMapHeight(cam[0], cam[1], nullptr);
+			for (int k = 0; k < 2; ++k)
+			{
+				float d = (gz - cam[2]) / fz;
+				if (d < 0.0f) d = 0.0f;
+				if (d > 3000.0f) d = 3000.0f;
+				middle.x = cam[0] + fx * d;
+				middle.y = cam[1] + fy * d;
+				gz = TheTerrainRenderObject->getHeightMapHeight(middle.x, middle.y, nullptr);
+			}
+		}
+	}
 	// strength in the air over the view's middle (the map's swell and the passing gust)
 	const ZhrWind::Sample mid = W3DRemasterWind_Sample(middle.x, middle.y);
 	const float strength = mid.strength * s_weight * (s_ground == 2 ? 0.7f : 1.0f);
@@ -243,8 +262,28 @@ int W3DRemasterWindDrift_FillSand(Vector3* pos, Vector4* rgba, float* sizes, uns
 			s_wispColor[i][2] = clamp01(lift + (1.0f - lift) * (0.8f * c.blue + 0.2f * lum));
 		}
 		const float travel = speed * u * life;
-		const float x = w.startX + P.dirX * travel;
-		const float y = w.startY + P.dirY * travel;
+		float x = w.startX + P.dirX * travel;
+		float y = w.startY + P.dirY * travel;
+		// kept inside the square around the picture's middle (wrapped round): after a camera jump, or while paused, the
+		// wisps are at once where the camera looks; a wrapped wisp takes the ground colour of its new place
+		const float span = 2.0f * ZHRWindDrift::WISP_AREA;
+		const float wx = span * floorf((x - middle.x + ZHRWindDrift::WISP_AREA) / span);
+		const float wy = span * floorf((y - middle.y + ZHRWindDrift::WISP_AREA) / span);
+		float col[3] = { s_wispColor[i][0], s_wispColor[i][1], s_wispColor[i][2] };
+		if (wx != 0.0f || wy != 0.0f)
+		{
+			x -= wx;
+			y -= wy;
+			RGBColor c;
+			c.red = c.green = c.blue = 0.8f;
+			if (map != nullptr)
+				map->getTerrainColorAt(x, y, &c);
+			const float lum = 0.299f * c.red + 0.587f * c.green + 0.114f * c.blue;
+			const float lift = s_ground == 2 ? 0.35f : 0.30f;
+			col[0] = clamp01(lift + (1.0f - lift) * (0.8f * c.red + 0.2f * lum));
+			col[1] = clamp01(lift + (1.0f - lift) * (0.8f * c.green + 0.2f * lum));
+			col[2] = clamp01(lift + (1.0f - lift) * (0.8f * c.blue + 0.2f * lum));
+		}
 		const float a = ZHRWindDrift::WISP_ALPHA_MAX * ZHRWindDrift::fade(u) * (s_ground == 2 ? 0.8f : 1.0f);
 		if (a < 0.004f)
 			continue;
@@ -259,7 +298,7 @@ int W3DRemasterWindDrift_FillSand(Vector3* pos, Vector4* rgba, float* sizes, uns
 		z = z1 > z ? z1 : z;
 		z = z2 > z ? z2 : z;
 		pos[n].Set(x, y, z + ZHRWindDrift::WISP_LIFT);
-		rgba[n].Set(clamp01(s_wispColor[i][0] * light[0]), clamp01(s_wispColor[i][1] * light[1]), clamp01(s_wispColor[i][2] * light[2]), a);
+		rgba[n].Set(clamp01(col[0] * light[0]), clamp01(col[1] * light[1]), clamp01(col[2] * light[2]), a);
 		sizes[n] = w.size;
 		angles[n] = ang;
 		++n;

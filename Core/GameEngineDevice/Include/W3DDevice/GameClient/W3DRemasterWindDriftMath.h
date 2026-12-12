@@ -159,13 +159,15 @@ namespace ZHRWindDrift
 		return (int)(n * trim[l] + 0.5f);
 	}
 
-	// the picture's turn (0..255 = 0..360 degrees) that lays the streak (along the picture's u) along the wind
+	// the picture's turn (0..255 = 0..360 degrees, the game's ground-particle convention: turn t lays the picture's u along
+	// (-cos t, sin t), see W3DRemasterGroundParticlesMath.h place()) that lays the streak along the wind with u growing
+	// UPWIND (u = 0 is the picture's downwind head): t = minus the wind's angle
 	inline unsigned char angleByte(float dirX, float dirY)
 	{
-		float a = atan2f(dirY, dirX);
+		float a = -atan2f(dirY, dirX);
 		if (a < 0.0f)
 			a += 6.28318530718f;
-		int b = (int)(a / 6.28318530718f * 256.0f + 0.5f);
-		return (unsigned char)(b & 255);
+		int b = (int)(a / 6.28318530718f * 255.0f + 0.5f);
+		return (unsigned char)(b % 255);
 	}
 }

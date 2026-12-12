@@ -59,7 +59,7 @@ bool RemasterGroundParticles_On();	// GlobalData.cpp: Options.ini RemasterGround
 bool W3DRemasterWindDrift_FrameBegin();
 bool W3DRemasterWindDrift_SystemDrifts(int shader, int priority, bool billboard, bool groundAligned, bool plainParticles);
 void W3DRemasterWindDrift_Offset(float x, float y, float ageSeconds, float* ox, float* oy);
-int W3DRemasterWindDrift_FillSand(Vector3* pos, Vector4* rgba, float* sizes, unsigned char* angles, int maxCount, TextureClass** texture);
+int W3DRemasterWindDrift_FillSand(const float cam[3], const float fwd[3], Vector3* pos, Vector4* rgba, float* sizes, unsigned char* angles, int maxCount, TextureClass** texture);
 
 
 //------------------------------------------------------------------------------ Performance Timers
@@ -723,7 +723,12 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 	if (windDrift)
 	{
 		TextureClass *sandTexture = nullptr;
-		const Int n = W3DRemasterWindDrift_FillSand(m_posBuffer->Get_Array(), m_RGBABuffer->Get_Array(), m_sizeBuffer->Get_Array(),
+		// the camera this frame is drawn with (the wisps go where the picture looks, whoever placed the camera)
+		const Matrix3D& camTm = rinfo.Camera.Get_Transform();
+		const Vector3 camAt = camTm.Get_Translation();
+		const Vector3 camFwd = -camTm.Get_Z_Vector();
+		const float cam3[3] = { camAt.X, camAt.Y, camAt.Z }, fwd3[3] = { camFwd.X, camFwd.Y, camFwd.Z };
+		const Int n = W3DRemasterWindDrift_FillSand(cam3, fwd3, m_posBuffer->Get_Array(), m_RGBABuffer->Get_Array(), m_sizeBuffer->Get_Array(),
 			m_angleBuffer->Get_Array(), MAX_POINTS_PER_GROUP, &sandTexture);
 		// laid on the drawn ground with the ground-particle grid (follows slopes); the flat point-group squares only if
 		// that cannot run
