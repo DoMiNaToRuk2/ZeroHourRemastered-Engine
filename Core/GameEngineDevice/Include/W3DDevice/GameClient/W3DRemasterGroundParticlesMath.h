@@ -123,13 +123,17 @@ namespace RemasterGroundParticles
 
 // Hemisphere ambient (RemasterSkyAmbient): the two tints from the map's sun colour. The light bounced off the ground is weaker than
 // the classic ambient and takes half of its hue from the sun (warm sun = warm bounce, blue moon = bluish bounce), half from the
-// designed warm tint; the sky tint is what is left, so the two always average to exactly 1 (the classic ambient) per channel.
-// strength 0 = both 1 (nothing changes), 1 = designed. Results: ground 0..1, sky 1..2.
+// designed warm tint. A wall (half sky, half ground) gets the average of the two, which is the designed SIDE tint: a little darker
+// and cooler than the classic ambient (sky fill in the shade). The sky tint is 2 x SIDE - ground, so faces looking up get the cool
+// sky light (their red stays at about the classic value: tops are already near white in the sun).
+// (Iteration 8: the first design kept the average at exactly the classic ambient; walls then looked identical and the tops are
+// clamped at white, so nothing showed.) strength 0 = both 1 (nothing changes), 1 = designed. Results: ground 0..1, sky 0..4.
 namespace W3DRemasterSkyAmbientMath
 {
 	inline void tints(const float sun[3], float strength, float sky[3], float ground[3])
 	{
 		static const float GROUND[3] = { 0.86f, 0.78f, 0.62f };
+		static const float SIDE[3] = { 0.88f, 0.92f, 1.02f };
 		float top = sun[0] > sun[1] ? sun[0] : sun[1];
 		if (sun[2] > top)
 			top = sun[2];
@@ -141,8 +145,16 @@ namespace W3DRemasterSkyAmbientMath
 				g = 0.0f;
 			if (g > 1.0f)
 				g = 1.0f;
+			float side = 1.0f + strength * (SIDE[i] - 1.0f);
+			if (!(side > 0.0f))
+				side = 0.0f;
+			float k = 2.0f * side - g;
+			if (!(k > 0.0f))
+				k = 0.0f;
+			if (k > 4.0f)
+				k = 4.0f;
 			ground[i] = g;
-			sky[i] = 2.0f - g;
+			sky[i] = k;
 		}
 	}
 }
