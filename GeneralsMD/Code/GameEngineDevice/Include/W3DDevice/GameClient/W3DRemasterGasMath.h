@@ -108,22 +108,22 @@ namespace ZHRGas
 		return s * s * (3.0f - 2.0f * s);
 	}
 
-	/// Fog layer height for a field radius: low and heavy (0.28 x the radius, 8..45 units - tall enough for rolling billows
-	/// on its top, still below a building's roof).
+	/// Fog layer height for a field radius: low and heavy (0.28 x the radius, 8..32 units - tall enough for rolling billows
+	/// on its top, low enough that infantry and vehicles stay readable).
 	inline float fogHeight(float radius)
 	{
 		float h = radius * 0.28f;
-		return h < 8.0f ? 8.0f : (h > 45.0f ? 45.0f : h);
+		return h < 8.0f ? 8.0f : (h > 32.0f ? 32.0f : h);
 	}
 
 	/// How strongly the fog glows from within for the map's sun brightness (the brightest diffuse channel, 0..2): 0.4 x the
-	/// colour on day maps, rising to 1.2 on dark night maps (the sun-lit colour fades there and the toxic glow carries it).
+	/// colour on day maps, rising to 1.0 on dark night maps (the sun-lit colour fades there and the toxic glow carries it).
 	inline float glowForSun(float sunBrightness)
 	{
 		float t = (sunBrightness - 0.35f) / (0.8f - 0.35f);
 		t = t < 0.0f ? 0.0f : (t > 1.0f ? 1.0f : t);
 		t = t * t * (3.0f - 2.0f * t);
-		return 1.2f - 0.8f * t;
+		return 1.0f - 0.6f * t;
 	}
 
 	/// The fog colour from the system's brightest colour key (0..1 each): the game's own hue, a little calmer (mixed 20%

@@ -41,9 +41,9 @@ void W3DRemasterGasSink_Draw(const W3DRemasterGasCloud& c)
 	d.radius = c.radius * 0.94f;
 	d.height = c.height;
 	// thick enough for lit billows with shaded hollows on the top; units inside still show through (judged
-	// offline gas harness: 0.42 read as a flat sheet, 1.0 hid the units)
+	// offline gas harness: 0.42 read as a flat sheet, 0.7 hid units in close views)
 	d.opacity = c.strength * 0.85f;
-	d.density = 0.7f;
+	d.density = 0.55f;
 	// sunlit tops a little paler than the game's colour, shaded parts deep
 	d.litColor[0] = c.r * 0.8f + 0.2f;
 	d.litColor[1] = c.g * 0.8f + 0.2f;
