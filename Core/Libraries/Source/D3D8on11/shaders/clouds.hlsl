@@ -203,6 +203,18 @@ float Density(uint s, float3 p, out float prof)
 	// the inside stays thick; near the outline the small billows eat the edge
 	float d = saturate(prof * (0.55 + 0.9 * n.r));
 	d = saturate(Remap(d, (1.0 - detail) * 0.45 * (1.0 - prof), 1.0, 0.0, 1.0));
+	if ((uint)g_c1[s].y != 0u)
+	{
+		// smoke heaps (not fog): a crisp billow surface - a finer octave on the outer shell and a steep rise from nothing to
+		// thick, so the outline reads as rolling cauliflower heaps instead of a blurred blob
+		const float shell = saturate(1.0 - prof) * (1.0 - smoothstep(0.0, 0.5, d));
+		if (shell > 0.02)
+		{
+			const float fine = g_noise.SampleLevel(g_wrap, np * 8.7 + float3(0.31, 0.17, -0.09 * g_camPos.w * g_c3[s].w), 0).b;
+			d = saturate(d - (1.0 - fine) * 0.3 * shell);
+		}
+		d = saturate((d - 0.1) * 2.6);
+	}
 	return d * g_c6[s].w;
 }
 
@@ -286,13 +298,14 @@ CloudOut ps_main(CloudVertex input)
 				const float sunDepth = SunDepth(s, p, lightSteps);
 				// Beer's law plus two softer octaves (light scattered many times gets deeper into thick clouds) - a strong
 				// sun side and a deep shaded side, so the billows read as round 3D heaps
-				const float sunT = exp(-sunDepth) + 0.22 * exp(-sunDepth * 0.3) + 0.06 * exp(-sunDepth * 0.08);
+				const float sunT = exp(-sunDepth) + 0.16 * exp(-sunDepth * 0.3) + 0.04 * exp(-sunDepth * 0.08);
 				// "powder": the edges facing the sun are a touch darker than a thin veil would be
 				const float powder = 1.0 - 0.5 * exp(-ext * 40.0);
 				const float hf = saturate((p.z - footZ) / H);
 				// the sky lights the tops more than the undersides; deep inside sees little of it
-				const float3 amb = (g_sky.rgb * (0.4 + 0.7 * hf * hf) + g_ground.rgb * (0.3 * (1.0 - hf))) * (0.45 + 0.55 * exp(-sunDepth * 0.35));
-				float3 L = lit * sunT * powder * 1.08 + shade * amb;
+				const float3 amb = (g_sky.rgb * (0.4 + 0.7 * hf * hf) + g_ground.rgb * (0.3 * (1.0 - hf))) * (0.32 + 0.68 * exp(-sunDepth * 0.45));
+				// a strong sunlit side against a darker shaded side (the main 3D cue); a silver lining where the sun is behind
+				float3 L = lit * sunT * powder * 1.3 + shade * amb;
 				if (hasGlow)
 				{
 					const float3 gv = (p - g_c5[s].xyz) * glowInv;
