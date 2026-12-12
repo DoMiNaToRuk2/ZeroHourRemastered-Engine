@@ -218,11 +218,11 @@ inline void toxinFog(W3DRemasterCloudDesc& d, float x, float y, float z, float r
 	d.windDrift = 0.6f;
 }
 
-/// An anthrax field's fog (beta: purple-blue; gamma: deeper blue)
+/// An anthrax field's fog (the game's own colours: beta deeper blue, gamma purple)
 inline void anthraxFog(W3DRemasterCloudDesc& d, float x, float y, float z, float radius, bool gamma)
 {
 	toxinFog(d, x, y, z, radius);
-	if (gamma)
+	if (!gamma)
 	{
 		setColor(d.litColor, 0.45f, 0.55f, 1.0f);
 		setColor(d.shadeColor, 0.20f, 0.20f, 0.55f);
