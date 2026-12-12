@@ -144,7 +144,7 @@ cbuffer VelocityConstants : register(b4)
 	float4 g_motionScale;	// x: viewport width / 2, y: -viewport height / 2
 	int4 g_skin;	// vs_velocity_skin: x: the previous frame's first float of this skin in the arena, y: floats per vertex,
 	            	// z: this draw's base vertex - the skin's first vertex, w: the skin's vertex count
-	float4 g_prevSway[11];	// vs_velocity_trees: the previous frame's sway table (Trees.vso's c8..c18)
+	float4 g_prevSway[24];	// vs_velocity_trees: the previous frame's sway table (Trees.vso's c8..c31; the wind uses c9..c29)
 };
 
 Buffer<float> g_arena : register(t9);	// vs_velocity_skin: the previous frame's skin positions (whole vertices, R32_FLOAT view)
@@ -217,7 +217,7 @@ VelocityOutput vs_velocity_trees(TreeVelocityInput input)
 	o.current = pos;
 	pos.xy += g_pixelOffset.xy * pos.w;
 	o.position = pos;
-	const float4 r0p = g_prevSway[clamp(a0, 0, 10)];
+	const float4 r0p = g_prevSway[clamp(a0, 0, 23)];
 	const float4 r1p = r2.zzzw * r0p + input.v0;
 	o.previous = mul(float4(r1p.xyz, 1.0), g_prevWvp);
 	return o;
