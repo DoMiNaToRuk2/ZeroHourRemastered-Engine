@@ -168,6 +168,7 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 	UnsignedInt pointCount = 0;
 
 	// Zero Hour Remastered (new fire): off (or missing) = one test here and nothing else of it runs
+	RemasterNewFire_Demo();	// testing aid: nothing without -remasterNewFireDemo
 	const Bool newFire = RemasterNewFire_On();
 	if (newFire && s_newFireFrames == nullptr)
 		s_newFireFrames = NEW_REF( ShareBufferClass<uint8>, (MAX_POINTS_PER_GROUP, "W3DParticleSystemManager::s_newFireFrames") );
@@ -315,7 +316,7 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 
 			if (fireKind)	// Zero Hour Remastered (new fire): the colour to draw and the flipbook moment for the particle's age
 				RemasterNewFire_Particle(fireKind, color, p->m_lifetime, p->getLifetimeLeft(), p->getPersonality(),
-					&RGBAArray[pointCount].X, &s_newFireFrames->Get_Array()[pointCount]);
+					&RGBAArray[pointCount].X, &s_newFireFrames->Get_Array()[pointCount], &angleArray[pointCount]);
 
 			if (++pointCount == MAX_POINTS_PER_GROUP)
 			{

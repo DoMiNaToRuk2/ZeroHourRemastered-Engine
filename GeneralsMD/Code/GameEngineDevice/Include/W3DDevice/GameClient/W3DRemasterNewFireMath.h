@@ -55,7 +55,7 @@ const int ATLAS = CELL << FRAMES_LOG2;			///< 512 x 512
 /// How strongly a particle covers what is behind it (the picture's alpha is multiplied by this and by the particle's glow)
 const float COVER_BALL = 0.70f, COVER_FLAME = 0.50f;
 /// Young particles are pushed towards white-hot, old ones towards deep red (0 = the game's own colour only)
-const float BASE_PUSH = 0.35f, HOT_PUSH = 0.50f, COOL_PUSH = 0.15f;
+const float BASE_PUSH = 0.35f, HOT_PUSH = 0.50f, COOL_PUSH = 0.08f;
 
 inline char lower(char c) { return (c >= 'A' && c <= 'Z') ? (char)(c - 'A' + 'a') : c; }
 
@@ -109,8 +109,19 @@ inline Kind classify(const char* systemName, const char* pictureName, int shader
 			return KIND_NONE;
 	if (!warm(r, g, b))
 		return KIND_NONE;
+	// Nearly every fire in the game uses the explosion picture (EXExplo03), so the NAME says which is which: a blast is a
+	// fireball; a fire that keeps burning (building / wreck / napalm / fire storm / flame weapon) is an upright flame.
+	static const char* const blast[] = { "Explo", "Mushroom", "Slave", "ArmsFlame", "Fireball", "Firebase", "Ring" };
+	static const char* const lasting[] = { "Fire", "Flame", "Burn", "Napalm", "Molotov", "Inferno", "Smolder", "Magma" };
+	bool isBlast = false, isLasting = false;
+	for (size_t i = 0; i < sizeof(blast) / sizeof(blast[0]); ++i)
+		isBlast = isBlast || has(systemName, blast[i]);
+	for (size_t i = 0; i < sizeof(lasting) / sizeof(lasting[0]); ++i)
+		isLasting = isLasting || has(systemName, lasting[i]);
+	if (has(systemName, "FireStorm"))	// the fire storm's ring is fire too
+		isBlast = false;
 	if (starts(pictureName, "EXexplo01") || starts(pictureName, "EXexplo03") || starts(pictureName, "EXFireball"))
-		return KIND_BALL;
+		return (isLasting && !isBlast) ? KIND_FLAME : KIND_BALL;
 	if (starts(pictureName, "EXFire01") || starts(pictureName, "EXFthrower01") || starts(pictureName, "EXFthrower02") || starts(pictureName, "EXFthrower06"))
 		return KIND_FLAME;
 	return KIND_NONE;
@@ -178,8 +189,8 @@ inline void heatColour(float t, float* rgb)
 {
 	static const float key[6][4] = {
 		{ 0.00f, 0.00f, 0.00f, 0.00f },
-		{ 0.16f, 0.40f, 0.055f, 0.012f },
-		{ 0.38f, 0.93f, 0.29f, 0.04f },
+		{ 0.16f, 0.36f, 0.085f, 0.02f },
+		{ 0.38f, 0.90f, 0.33f, 0.06f },
 		{ 0.62f, 1.00f, 0.56f, 0.10f },
 		{ 0.82f, 1.00f, 0.86f, 0.40f },
 		{ 1.00f, 1.00f, 0.97f, 0.84f } };
@@ -231,14 +242,24 @@ inline void texel(int kind, int frame, float u, float v, float* out)
 	}
 	else
 	{
-		// looser: tongues and curls with gaps between them
-		// (the noise is stretched one way so the gaps run along the tongues)
-		const float curl = fbm(pu * 3.1f + 13.0f, pv * 1.7f + 29.0f, roll * 1.8f + seed, 4);
-		const float fall = 1.0f - smooth(0.15f, 0.92f, r + (curl - 0.5f) * 0.5f);
-		body = smooth(0.50f + 0.06f * t, 0.72f, curl * 0.85f + fall * 0.42f) * smooth(0.0f, 0.35f, fall);
-		const float lick = fbm(pu * 4.3f + 3.0f, pv * 4.3f + 47.0f, roll * 2.4f, 3);
-		temp = body * (0.45f + 0.75f * lick) * (0.16f + 0.99f * powf(1.0f - t, 1.1f)) * (1.15f - 0.65f * smooth(0.0f, 0.8f, r));
-		soot = smooth(0.45f, 0.95f, t) * 0.4f;
+		// an upright flame (the top of the square is up on the screen): round at the foot, tongues that lick upwards, sway
+		// more the higher they are and tear into loose licks; the whole pattern climbs as the particle ages
+		const float climb = t * 1.1f;
+		const float h = clamp01((0.74f - v) / 1.56f);	// 0 = foot, 1 = tip
+		const float sway = fbm(u * 1.3f + seed, v * 1.1f + climb * 2.0f, roll + 3.0f, 3) - 0.5f;
+		const float uu = u + sway * (0.12f + 0.62f * h);
+		const float tongue = fbm(uu * 3.8f + 13.0f, v * 1.2f + climb * 2.6f + 29.0f, roll * 1.5f + seed, 4);
+		float width = 0.72f * sqrtf(clamp01(h * 4.5f)) * powf(1.0f - h, 0.70f) * (0.50f + 1.0f * tongue);
+		if (width < 0.001f)
+			width = 0.001f;
+		const float across = fabsf(uu) / width;	// 0 = the middle of the flame, 1 = its edge
+		const float shape = (v < 0.74f) ? (1.0f - smooth(0.40f, 1.0f, across)) * smooth(0.0f, 0.20f, h) : 0.0f;	// soft foot: no hard round bottoms
+		const float gaps = fbm(uu * 4.8f + 57.0f, v * 2.0f + climb * 3.4f + 71.0f, roll * 2.0f, 4);
+		const float open = 0.40f + 0.16f * t;
+		body = shape * smooth(open, open + 0.18f, gaps + 0.50f * (1.0f - h) * (1.0f - 0.4f * t));
+		const float lick = fbm(uu * 5.2f + 3.0f, v * 2.6f + climb * 4.0f + 47.0f, roll * 2.4f, 3);
+		temp = body * (0.40f + 0.80f * lick) * (0.20f + 0.98f * powf(1.0f - t, 1.1f)) * (1.22f - 0.80f * h) * (1.0f - 0.30f * clamp01(across));
+		soot = smooth(0.50f, 1.0f, t) * (0.25f + 0.45f * h);
 	}
 	temp = clamp01(temp);
 
@@ -314,12 +335,21 @@ inline void particleColour(int kind, float r, float g, float b, float age, float
 	cb *= 1.0f - 0.75f * cold;
 	// the picture's own colours are darker than the classic flat picture in the cooler parts: lift so the whole reads as bright
 	// and old particles give less light, so a pile of burnt-out ones does not add up to a flat red sheet
-	const float lift = 1.25f * (1.0f - 0.35f * smooth(0.5f, 1.0f, age));
+	// (a lasting fire is many particles on one spot all the time: less each, or the flame shapes burn out to a flat sheet)
+	const float lift = (kind == KIND_FLAME ? 0.92f : 1.25f) * (1.0f - 0.50f * smooth(0.45f, 1.0f, age));
 	out[0] = clamp01(cr * lift);
 	out[1] = clamp01(cg * lift);
 	out[2] = clamp01(cb * lift);
 	const float cover = kind == KIND_BALL ? COVER_BALL : COVER_FLAME;
 	out[3] = cover * clamp01(sqrtf(glow) * 1.35f);
+}
+
+/// The turn a flame particle is drawn with. The game gives its fire particles any turn at all (fine for a round blob); a
+/// flame has an up, so it only leans: the game's turn (0..255 = a full circle) becomes a lean of at most about 25 degrees.
+inline unsigned char flameLean(unsigned char gameTurn)
+{
+	const int lean = ((int)gameTurn - 128) * 18 / 128;	// -18..17 of 256
+	return (unsigned char)(lean & 0xFF);
 }
 
 } // namespace ZHRFire

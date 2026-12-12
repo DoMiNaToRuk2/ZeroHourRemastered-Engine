@@ -46,9 +46,15 @@ TextureClass* RemasterNewFire_Texture(Int kind);
 Int RemasterNewFire_KindOfTexture(const TextureClass* texture);
 
 /// One particle: from the game's colour, its total life and the life it has left (same unit), and its number, the colour to
-/// draw (rgba: 4 floats; a = how much it covers) and the flipbook moment (0..15).
+/// draw (rgba: 4 floats; a = how much it covers) and the flipbook moment (0..15). turn = the particle's drawn turn (0..255 = a
+/// full circle): a flame has an up, so its turn becomes a small lean; a fireball's is left alone.
 void RemasterNewFire_Particle(Int kind, const RGBColor* color, UnsignedInt lifetime, UnsignedInt lifetimeLeft, UnsignedInt personality,
-	Real* rgba, UnsignedByte* frame);
+	Real* rgba, UnsignedByte* frame, UnsignedByte* turn);
 
 /// Counted for the log line (particles drawn our way this frame).
 void RemasterNewFire_NoteDrawn(Int kind, UnsignedInt particles);
+
+/// TESTING AID (nothing without -remasterNewFireDemo on the command line): starts named particle systems of the game at a set
+/// frame and place, so fires the test replays do not have (napalm, fire storm, SCUD, nuclear mushroom) can be pictured, with
+/// the switch on or off. -remasterNewFireDemo <frame>@<x>@<y>@<System>+<System>[/<frame>@<x>@<y>@<System>...]
+void RemasterNewFire_Demo();

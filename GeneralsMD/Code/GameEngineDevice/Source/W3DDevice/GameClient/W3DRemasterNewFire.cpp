@@ -29,6 +29,8 @@
 #include "Common/OptionPreferences.h"
 #include "GameClient/ParticleSys.h"
 #include "GameClient/RemasterNewFire.h"
+#include "GameLogic/GameLogic.h"
+#include "GameLogic/TerrainLogic.h"
 #include "W3DDevice/GameClient/W3DRemasterNewFireMath.h"
 #include "WW3D2/surfaceclass.h"
 #include "WW3D2/texture.h"
@@ -225,8 +227,10 @@ Int RemasterNewFire_KindOfTexture(const TextureClass* texture)
 }
 
 void RemasterNewFire_Particle(Int kind, const RGBColor* color, UnsignedInt lifetime, UnsignedInt lifetimeLeft, UnsignedInt personality,
-	Real* rgba, UnsignedByte* frame)
+	Real* rgba, UnsignedByte* frame, UnsignedByte* turn)
 {
+	if (kind == ZHRFire::KIND_FLAME)
+		*turn = ZHRFire::flameLean(*turn);
 	float age = 0.0f;
 	if (lifetime > 0)
 	{
@@ -250,5 +254,71 @@ void RemasterNewFire_NoteDrawn(Int kind, UnsignedInt particles)
 		s_nextReport = total * 8 + 2000;
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterNewFire: %llu fireball and %llu flame particles drawn our way so far (%u fireball and %u flame systems; %u other systems stay classic)",
 			s_drawn[ZHRFire::KIND_BALL], s_drawn[ZHRFire::KIND_FLAME], s_systems[ZHRFire::KIND_BALL], s_systems[ZHRFire::KIND_FLAME], s_classicSystems);
+	}
+}
+
+// ------------------------------------------------------------------------------------------------------- testing aid
+// -remasterNewFireDemo <frame>@<x>@<y>@<System>+<System>[/<frame>@<x>@<y>@...]: at that game frame the named particle
+// systems of the game are started at that place (on the ground). Client-side particle systems only, exactly what the game's
+// own effects start; nothing without the argument.
+void RemasterNewFire_Demo()
+{
+	struct Group { int frame; float x, y; char names[200]; bool done; };
+	static Group s_groups[8];
+	static int s_groupCount = -1;	// -1 = command line not read yet
+	if (s_groupCount < 0)
+	{
+		s_groupCount = 0;
+		char spec[1200];
+		if (commandLineValue("-remasterNewFireDemo", spec, sizeof(spec)))
+		{
+			char* p = spec;
+			while (p != nullptr && *p != 0 && s_groupCount < 8)
+			{
+				char* next = strchr(p, '/');
+				if (next != nullptr)
+					*next++ = 0;
+				Group g = { 0, 0.0f, 0.0f, { 0 }, false };
+				if (sscanf(p, "%d@%f@%f@%199s", &g.frame, &g.x, &g.y, g.names) == 4)
+					s_groups[s_groupCount++] = g;
+				else
+					NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterNewFire: demo: cannot read '%s' (want frame@x@y@System+System)", p);
+				p = next;
+			}
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterNewFire: demo: %d group(s) of test fires asked for (testing aid)", s_groupCount);
+		}
+	}
+	if (s_groupCount == 0 || TheGameLogic == nullptr || TheParticleSystemManager == nullptr || TheTerrainLogic == nullptr)
+		return;
+	const int now = (int)TheGameLogic->getFrame();
+	for (int i = 0; i < s_groupCount; ++i)
+	{
+		Group& g = s_groups[i];
+		if (g.done || now < g.frame || now > g.frame + 30)
+			continue;
+		g.done = true;
+		Coord3D pos;
+		pos.x = g.x;
+		pos.y = g.y;
+		pos.z = TheTerrainLogic->getGroundHeight(g.x, g.y);
+		int started = 0, missing = 0;
+		char names[200];
+		strcpy(names, g.names);
+		for (char* n = strtok(names, "+"); n != nullptr; n = strtok(nullptr, "+"))
+		{
+			const ParticleSystemTemplate* tmpl = TheParticleSystemManager->findTemplate(AsciiString(n));
+			ParticleSystem* sys = tmpl ? TheParticleSystemManager->createParticleSystem(tmpl) : nullptr;
+			if (sys != nullptr)
+			{
+				sys->setPosition(&pos);
+				++started;
+			}
+			else
+			{
+				++missing;
+				NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterNewFire: demo: no particle system called '%s'", n);
+			}
+		}
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterNewFire: demo: frame %d, %d system(s) started at (%.0f, %.0f) (%s), %d not found", now, started, g.x, g.y, g.names, missing);
 	}
 }
