@@ -426,6 +426,7 @@ void gs_wrap(triangle VSOutput input[3], inout TriangleStream<VSOutput> stream)
 #define PSF_SPECULAR_ADD 1u
 #define PSF_FLAT 2u
 #define PSF_A2C 8u	// small visuals track: alpha to coverage (FinishPixel)
+#define PSF_TEAMGLOW 16u	// small visuals track: stage 0's team colour glow map (t27) added before fog (FinishPixel)
 #define PSF_SPRITE 4u	// M7: a point list with D3DRS_POINTSPRITEENABLE; diffuseFlat holds the square (gs_point)
 
 // g_stage[s].y: what is bound to the stage
@@ -464,6 +465,7 @@ TextureCube<float4> g_cube4 : register(t12);
 TextureCube<float4> g_cube5 : register(t13);
 TextureCube<float4> g_cube6 : register(t14);
 TextureCube<float4> g_cube7 : register(t15);
+Texture2D<float4> g_teamGlow : register(t27);	// small visuals track: the team colour glow map of stage 0's texture (PSF_TEAMGLOW)
 SamplerState g_samp0 : register(s0);
 SamplerState g_samp1 : register(s1);
 SamplerState g_samp2 : register(s2);
@@ -688,6 +690,13 @@ float4 FinishPixel(float4 current, PSInput input)
 	// output merger makes of it steps across the edge. The alpha's slope is taken outside the branch (gradients may not sit in
 	// flow control).
 	const float alphaSlope = fwidth(current.a);
+	// small visuals track (team colour glow): the team-colour parts give off a little light of their own, sampled like stage 0
+	// (its sampler, its coordinates; the gradients are taken outside the branch)
+	const float2 glowUV = input.tc[0].xy;
+	const float2 glowDX = ddx(glowUV);
+	const float2 glowDY = ddy(glowUV);
+	[branch] if ((g_psFlags.w & PSF_TEAMGLOW) != 0u)
+		current.rgb = saturate(current.rgb + g_teamGlow.SampleGrad(g_samp0, glowUV, glowDX, glowDY).rgb);
 	if ((g_psFlags.w & PSF_A2C) != 0u)
 	{
 		const float ref = ((float)g_psFlags.z + (func == 5u ? 0.5 : -0.5)) / 255.0;

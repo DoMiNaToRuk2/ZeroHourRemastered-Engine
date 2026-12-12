@@ -153,12 +153,43 @@ UINT NativeDevice8::SmallVisSkyAmbient(const D3DMATRIX& view, float* globalAmbie
 	return count + 2;
 }
 
+BOOL NativeDevice8::SetCompanionTeamGlow(IDirect3DBaseTexture8* diffuse, IDirect3DBaseTexture8* glow)
+{
+	GpuTexture* d = (diffuse && diffuse->GetType() == D3DRTYPE_TEXTURE) ? GetGpuTexture(diffuse) : nullptr;
+	if (!d)
+	{
+		LogOnce("smallvis.glow.diffuse", "SetCompanionTeamGlow: the texture is not a 2D texture of this device; nothing linked");
+		return FALSE;
+	}
+	if (glow)
+	{
+		GpuTexture* g = glow->GetType() == D3DRTYPE_TEXTURE ? GetGpuTexture(glow) : nullptr;
+		const D3DFORMAT f = g ? g->Format() : D3DFMT_UNKNOWN;
+		D3DSURFACE_DESC dd = {}, gd = {};
+		const bool sized = g && SUCCEEDED(static_cast<IDirect3DTexture8*>(diffuse)->GetLevelDesc(0, &dd))
+			&& SUCCEEDED(static_cast<IDirect3DTexture8*>(glow)->GetLevelDesc(0, &gd)) && dd.Width == gd.Width && dd.Height == gd.Height;
+		if (!g || g == d || (f != D3DFMT_A8R8G8B8 && f != D3DFMT_X8R8G8B8) || !sized)
+		{
+			LogOnce("smallvis.glow.format", "SetCompanionTeamGlow: the glow map is not a 2D A8R8G8B8 or X8R8G8B8 texture of this device of the texture's size "
+				"(format %d); nothing linked", (int)f);
+			return FALSE;
+		}
+		if (++m_smallVisGlowLinks == 1)
+			Log("D3D8on11: small visuals: the first team colour glow map is linked");
+	}
+	d->SetGlowCompanion(glow);
+	++m_psSerial;	// the draws that use this texture rebuild their pixel state
+	m_bound.valid = false;
+	return TRUE;
+}
+
 void NativeDevice8::LogSmallVisSummary()
 {
-	if (!m_smallVisSkyDraws && !m_smallVisA2CDraws)
+	if (!m_smallVisSkyDraws && !m_smallVisA2CDraws && !m_smallVisGlowDraws)
 		return;
-	char buf[200];
-	snprintf(buf, sizeof(buf), "%llu lighting set-ups with the hemisphere ambient, %llu draws with alpha to coverage", m_smallVisSkyDraws, m_smallVisA2CDraws);
+	char buf[260];
+	snprintf(buf, sizeof(buf), "%llu lighting set-ups with the hemisphere ambient, %llu draws with alpha to coverage, %llu pixel set-ups with a team colour glow map "
+		"(%llu maps linked)", m_smallVisSkyDraws, m_smallVisA2CDraws, m_smallVisGlowDraws, m_smallVisGlowLinks);
 	Log("D3D8on11: small visuals: %s", buf);
 	TraceNote("device", "smallvis", buf);
 }

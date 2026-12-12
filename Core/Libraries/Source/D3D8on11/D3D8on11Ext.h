@@ -84,7 +84,8 @@ static const GUID IID_IRemasterD3D11Ext = { 0xa3c1e5f2, 0x7b4d, 0x4c8e, { 0x9f, 
 /// 22: fx track (lit particles: RemasterFxSettings / SetFxSettings and RemasterFxFrame / SetFxFrame appended at the end).
 /// 23: fog track (distance and low height haze: RemasterFogFrame / SetFogFrame appended at the end).
 /// 24: heat haze track (shimmering air over heat sources: RemasterHazeFrame / SetHazeFrame appended at the end).
-/// 25: small visuals track (hemisphere sky / ground ambient, alpha to coverage: RemasterSmallVisSettings / SetSmallVisSettings appended at the end).
+/// 25: small visuals track (hemisphere sky / ground ambient, alpha to coverage: RemasterSmallVisSettings / SetSmallVisSettings appended at the end;
+///     team colour glow maps: SetCompanionTeamGlow appended after it).
 #define REMASTER_D3D11_EXT_VERSION 25
 
 /// The passes of a frame. WORLD is the 3D world of the tactical view (W3DDisplay::draw's drawViews(); also the menus' shell
@@ -1123,4 +1124,9 @@ public:
 	/// The small visual extras' settings; they take effect at the next draw. FALSE (null, a wrong size, a value out of range or NaN,
 	/// a reserved field not 0): the settings are unchanged.
 	virtual BOOL STDMETHODCALLTYPE SetSmallVisSettings(const RemasterSmallVisSettings* settings) = 0;
+	/// Team colour glow: links a glow map to a 2D texture of this device (glow null unlinks). Each draw whose stage-0 texture has
+	/// one adds the glow map's colour (sampled like stage 0) to the pixel before fog: the team-colour parts give off a little
+	/// light of their own. A8R8G8B8 or X8R8G8B8, the same size as the texture. FALSE (nothing changed, logged once): not 2D
+	/// textures of this device, the same texture, another format or size.
+	virtual BOOL STDMETHODCALLTYPE SetCompanionTeamGlow(IDirect3DBaseTexture8* diffuse, IDirect3DBaseTexture8* glow) = 0;
 };

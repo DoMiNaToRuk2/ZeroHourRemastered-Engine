@@ -3265,6 +3265,15 @@ static unsigned int s_hazeLogBucket = 0;
 // small visuals track (IRemasterD3D11Ext version 25): hemisphere sky / ground ambient (RemasterSkyAmbient) and alpha to coverage
 // (RemasterAlphaToCoverage). Drawing only. Off (the default) = the renderer is not told anything and nothing changes.
 bool RemasterSkyAmbient_On();	// GlobalData.cpp
+bool RemasterTeamGlow_On();	// GlobalData.cpp
+extern void (*W3DAssetManager_TeamGlowHook)(IDirect3DBaseTexture8* recolored, IDirect3DBaseTexture8* glow);	// W3DAssetManager.cpp
+
+// RemasterTeamGlow (textures): each team copy of a ZHC* texture gets its glow map linked (W3DAssetManager.cpp makes it)
+static void W3DRemaster_LinkTeamGlow(IDirect3DBaseTexture8* recolored, IDirect3DBaseTexture8* glow)
+{
+	if (s_rendererExt != nullptr && recolored != nullptr && glow != nullptr)
+		s_rendererExt->SetCompanionTeamGlow(recolored, glow);
+}
 bool RemasterAlphaToCoverage_On();
 
 static bool s_smallVisSky = false, s_smallVisCoverage = false;
@@ -3308,6 +3317,16 @@ static void W3DRemaster_SmallVisSceneBegin()
 static void W3DRemaster_ApplySmallVis()
 {
 	s_smallVisSky = s_smallVisCoverage = false;
+	// Team colour glow on the ZHC* textures: needs the glow maps of the extension (version 25); the HOUSECOLOR meshes' part
+	// (W3DAssetManager.cpp, the material's own light) works without it
+	W3DAssetManager_TeamGlowHook = nullptr;
+	if (RemasterTeamGlow_On())
+	{
+		if (s_rendererExt != nullptr && s_rendererExt->Version() >= 25u)
+			W3DAssetManager_TeamGlowHook = W3DRemaster_LinkTeamGlow;
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterTeamGlow: team-colour textures %s", W3DAssetManager_TeamGlowHook != nullptr ?
+			"get glow maps (the renderer adds them to the lit picture)" : "unchanged (needs the native renderer's extension version 25)");
+	}
 	const bool sky = RemasterSkyAmbient_On();
 	const bool coverage = RemasterAlphaToCoverage_On();
 	if (!sky && !coverage)

@@ -175,6 +175,7 @@ enum : UINT
 	PSF_SPECULAR_ADD = 1,
 	PSF_FLAT = 2,
 	PSF_A2C = 8,	///< small visuals track: alpha to coverage (the alpha sharpened around the reference; FinishPixel)
+	PSF_TEAMGLOW = 16,	///< small visuals track: stage 0's team colour glow map at t27 is added before fog (FinishPixel)
 	PSF_SPRITE = 4,	///< M7: point sprite coordinates from the pixel position (gs_point puts the square in diffuseFlat)
 	STAGE_NONE = 0,
 	STAGE_2D = 1,
@@ -1271,6 +1272,21 @@ void NativeDevice8::ApplyPixelState(int legacyTextures, bool pointSprite)
 	c.flags[2] = rs[D3DRS_ALPHAREF] & 0xFF;
 	c.flags[3] = (rs[D3DRS_SPECULARENABLE] ? PSF_SPECULAR_ADD : 0) | (rs[D3DRS_SHADEMODE] == D3DSHADE_FLAT ? PSF_FLAT : 0)
 		| (pointSprite ? PSF_SPRITE : 0) | (a2c ? PSF_A2C : 0);
+	// small visuals track (team colour glow, SetCompanionTeamGlow): stage 0's linked glow map, bound at t27
+	ID3D11ShaderResourceView* glowSrv = nullptr;
+	if (!legacy && !pointSprite && stages > 0 && c.stage[0][1] == STAGE_2D && m_textures[0] && m_textures[0]->GetType() == D3DRTYPE_TEXTURE)
+	{
+		GpuTexture* d = GetGpuTexture(m_textures[0]);
+		IDirect3DBaseTexture8* glow = d ? d->GlowCompanion() : nullptr;
+		GpuTexture* g = glow ? GetGpuTexture(glow) : nullptr;
+		glowSrv = g ? g->SRV() : nullptr;
+		if (glowSrv)
+		{
+			c.flags[3] |= PSF_TEAMGLOW;
+			if (++m_smallVisGlowDraws == 1 || m_smallVisGlowDraws == 20000)
+				LogSmallVisSummary();	// proof that it runs (first, then once more)
+		}
+	}
 	for (int i = 0; i < 4; ++i)
 		c.missingTexture[i] = MISSING_TEXTURE[i];
 
@@ -1335,6 +1351,8 @@ void NativeDevice8::ApplyPixelState(int legacyTextures, bool pointSprite)
 			m_bound.sampler[s] = samplers[s];
 		}
 	}
+	if (glowSrv)
+		m_context->PSSetShaderResources(27, 1, &glowSrv);	// small visuals track: the team colour glow map (PSF_TEAMGLOW)
 	if (uploaded)
 	{
 		m_psBuiltSerial = serial;

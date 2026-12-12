@@ -251,6 +251,9 @@ public:
 	/// F7 chunk 4 (SetCompanionRoughness): the roughness map (red roughness, green metallic) linked to this texture, or null
 	IDirect3DBaseTexture8* RoughCompanion() const { return m_rghCompanion; }
 	void SetRoughCompanion(IDirect3DBaseTexture8* rough);
+	/// small visuals track (SetCompanionTeamGlow): the team colour glow map linked to this texture, or null
+	IDirect3DBaseTexture8* GlowCompanion() const { return m_glowCompanion; }
+	void SetGlowCompanion(IDirect3DBaseTexture8* glow);
 
 private:
 	bool EnsureGpu();
@@ -284,6 +287,7 @@ private:
 	// F7 (after the last member, G56)
 	IDirect3DBaseTexture8* m_nmCompanion = nullptr;
 	IDirect3DBaseTexture8* m_rghCompanion = nullptr;	// F7 chunk 4
+	IDirect3DBaseTexture8* m_glowCompanion = nullptr;	// small visuals track (team colour glow)
 };
 
 /// Returns the GpuTexture behind a texture created by the native device (2D or cube), else null.

@@ -8525,6 +8525,33 @@ void SelfTest::TestSmallVis(IRemasterD3D11Ext* ext)
 		m_report.Fail("ext.smallvis.settings", buf);
 	else
 		m_report.Line("ext.smallvis.settings", buf);
+
+	// team colour glow maps (SetCompanionTeamGlow): a same-size A8R8G8B8 map links and unlinks; null, the same texture and
+	// another size are refused
+	IDirect3DTexture8 *tex = nullptr, *glow = nullptr, *smallTex = nullptr;
+	const bool made = SUCCEEDED(m_dev->CreateTexture(16, 16, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &tex))
+		&& SUCCEEDED(m_dev->CreateTexture(16, 16, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &glow))
+		&& SUCCEEDED(m_dev->CreateTexture(8, 8, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &smallTex));
+	if (!made)
+		m_report.Fail("ext.smallvis.glow", "the test textures could not be made");
+	else
+	{
+		const int badTaken = (ext->SetCompanionTeamGlow(nullptr, glow) ? 1 : 0) + (ext->SetCompanionTeamGlow(tex, tex) ? 1 : 0)
+			+ (ext->SetCompanionTeamGlow(tex, smallTex) ? 1 : 0);
+		const BOOL linked = ext->SetCompanionTeamGlow(tex, glow);
+		const BOOL unlinked = ext->SetCompanionTeamGlow(tex, nullptr);
+		snprintf(buf, sizeof(buf), "%d of 3 bad links accepted, link %s, unlink %s", badTaken, linked ? "accepted" : "refused", unlinked ? "accepted" : "refused");
+		if (badTaken || !linked || !unlinked)
+			m_report.Fail("ext.smallvis.glow", buf);
+		else
+			m_report.Line("ext.smallvis.glow", buf);
+	}
+	if (smallTex)
+		smallTex->Release();
+	if (glow)
+		glow->Release();
+	if (tex)
+		tex->Release();
 }
 
 void SelfTest::TestFog(IRemasterD3D11Ext* ext)

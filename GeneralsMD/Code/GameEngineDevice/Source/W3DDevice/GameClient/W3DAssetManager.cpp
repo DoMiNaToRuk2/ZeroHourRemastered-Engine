@@ -81,6 +81,12 @@ void (*W3DAssetManager_RecolorHook)(IDirect3DBaseTexture8* recolored, const char
 bool RemasterTeamGlow_On();	// GlobalData.cpp: Options.ini RemasterTeamGlow / -remasterTeamGlow on|off
 static const float REMASTER_TEAM_GLOW = 0.35f;	// the designed strength: this share of the team colour is given off as light
 
+// 0 Hour Remastered (RemasterTeamGlow, textures): most models carry their team colour inside a ZHC* texture that the recolour below
+// makes a team copy of. Set by W3DRemasterRenderTools.cpp only while the switch is on and the native renderer can draw glow maps:
+// called with each team copy and its glow map (the copy's team-colour texels times the glow strength, black elsewhere), which the
+// renderer adds to the lit pixel. Null (the default): no glow map is made.
+void (*W3DAssetManager_TeamGlowHook)(IDirect3DBaseTexture8* recolored, IDirect3DBaseTexture8* glow) = nullptr;
+
 // 0 when off, else the strength (testing aid -remasterTeamGlowStrength 0..1, read straight from the command line)
 static float W3DRemaster_TeamGlowStrength()
 {
@@ -683,6 +689,74 @@ void W3DAssetManager::Remap_Palette(SurfaceClass *surface, const int color, Bool
 }
 
 //---------------------------------------------------------------------
+// 0 Hour Remastered (RemasterTeamGlow): a glow map for a team copy of a ZHC* texture. Team-colour texels: the 16-texel palette in
+// the top row of a ZHCD* texture (its models only point there), or the texels a ZHCA* texture's source marks with its alpha (the
+// more transparent, the more team colour). Each gets the team copy's own colour times the mask times the glow strength; all
+// other texels are black (nothing added). Null when the surfaces are not 16 or 32 bits per texel or nothing is team colour.
+static TextureClass *W3DRemaster_MakeTeamGlowTexture(SurfaceClass *recolored, SurfaceClass *source, Bool paletteOnly, Int mipCount)
+{
+	static unsigned s_made = 0;
+	const float strength = W3DRemaster_TeamGlowStrength();
+	SurfaceClass::SurfaceDescription sd, srcd;
+	recolored->Get_Description(sd);
+	source->Get_Description(srcd);
+	const int size = Get_Bytes_Per_Pixel(sd.Format);
+	const int srcSize = Get_Bytes_Per_Pixel(srcd.Format);
+	if ((size != 2 && size != 4) || (srcSize != 2 && srcSize != 4) || sd.Width != srcd.Width || sd.Height != srcd.Height)
+		return nullptr;
+	SurfaceClass *glowsurf = NEW_REF(SurfaceClass, (sd.Width, sd.Height, WW3D_FORMAT_A8R8G8B8));
+	int pitch = 0, srcPitch = 0, glowPitch = 0;
+	const unsigned char *bits = (const unsigned char *)recolored->Lock(&pitch);
+	const unsigned char *srcBits = paletteOnly ? nullptr : (const unsigned char *)source->Lock(&srcPitch);
+	unsigned char *glowBits = (unsigned char *)glowsurf->Lock(&glowPitch);
+	unsigned lit = 0;
+	if (bits != nullptr && glowBits != nullptr && (paletteOnly || srcBits != nullptr))
+	{
+		for (unsigned y = 0; y < sd.Height; ++y)
+		{
+			UnsignedInt *out = (UnsignedInt *)(glowBits + (size_t)y * glowPitch);
+			for (unsigned x = 0; x < sd.Width; ++x)
+			{
+				float mask = 0.0f;
+				if (paletteOnly)
+					mask = (y == 0 && x < (unsigned)TEAM_COLOR_PALETTE_SIZE) ? 1.0f : 0.0f;
+				else if (srcSize == 2)
+					mask = (float)(15 - (((const UnsignedShort *)(srcBits + (size_t)y * srcPitch))[x] >> 12)) / 15.0f;
+				else
+					mask = (float)(255 - (((const UnsignedInt *)(srcBits + (size_t)y * srcPitch))[x] >> 24)) / 255.0f;
+				UnsignedInt value = 0xff000000;
+				if (mask > 0.0f)
+				{
+					Vector3 rgb;
+					Convert_Pixel(rgb, sd, bits + (size_t)y * pitch + (size_t)x * size);
+					const float k = mask * strength * 255.0f;
+					const UnsignedInt r = (UnsignedInt)WWMath::Clamp(rgb.X * k + 0.5f, 0.0f, 255.0f);
+					const UnsignedInt g = (UnsignedInt)WWMath::Clamp(rgb.Y * k + 0.5f, 0.0f, 255.0f);
+					const UnsignedInt b = (UnsignedInt)WWMath::Clamp(rgb.Z * k + 0.5f, 0.0f, 255.0f);
+					value |= (r << 16) | (g << 8) | b;
+					++lit;
+				}
+				out[x] = value;
+			}
+		}
+	}
+	if (srcBits != nullptr)
+		source->Unlock();
+	if (bits != nullptr)
+		recolored->Unlock();
+	if (glowBits != nullptr)
+		glowsurf->Unlock();
+	TextureClass *glowtex = nullptr;
+	if (lit > 0)
+		glowtex = NEW_REF(TextureClass, (glowsurf, (MipCountType)mipCount));
+	REF_PTR_RELEASE(glowsurf);
+	if (glowtex != nullptr && (++s_made == 1 || s_made == 20 || s_made == 100))
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterTeamGlow: %u team-colour textures given a glow map so far (last %ux%u, %u team-colour texels)", s_made,
+			(unsigned)sd.Width, (unsigned)sd.Height, lit);
+	return glowtex;
+}
+
+//---------------------------------------------------------------------
 TextureClass * W3DAssetManager::Recolor_Texture_One_Time(TextureClass *texture, const int color)
 {
 	const char *name=texture->Get_Texture_Name();
@@ -713,6 +787,16 @@ TextureClass * W3DAssetManager::Recolor_Texture_One_Time(TextureClass *texture, 
 	if (*(name+3) == 'A' || *(name+3) == 'a')
 		Remap_Palette(newsurf,color, false, true );	//texture only contains a palette stored in top row.
 
+	// 0 Hour Remastered (RemasterTeamGlow): the glow map of this team copy (drawing only)
+	TextureClass *glowtex = nullptr;
+	if (W3DAssetManager_TeamGlowHook != nullptr && W3DRemaster_TeamGlowStrength() > 0.0f)
+	{
+		const Bool paletteOnly = (*(name+3) == 'D' || *(name+3) == 'd');
+		const Bool alphaMask = (*(name+3) == 'A' || *(name+3) == 'a');
+		if (paletteOnly || alphaMask)
+			glowtex = W3DRemaster_MakeTeamGlowTexture(newsurf, oldsurf, paletteOnly, (Int)texture->Get_Mip_Level_Count());
+	}
+
 	TextureClass * newtex=NEW_REF(TextureClass,(newsurf,(MipCountType)texture->Get_Mip_Level_Count()));
 	newtex->Get_Filter().Set_Mag_Filter(texture->Get_Filter().Get_Mag_Filter());
 	newtex->Get_Filter().Set_Min_Filter(texture->Get_Filter().Get_Min_Filter());
@@ -728,6 +812,12 @@ TextureClass * W3DAssetManager::Recolor_Texture_One_Time(TextureClass *texture, 
 	newtex->Add_Ref();
 	if (W3DAssetManager_RecolorHook != nullptr)
 		W3DAssetManager_RecolorHook(newtex->Peek_D3D_Base_Texture(), name);	// 0 Hour Remastered (F7)
+	if (glowtex != nullptr)
+	{
+		// 0 Hour Remastered (RemasterTeamGlow): the renderer keeps its own reference to the glow map's texture
+		W3DAssetManager_TeamGlowHook(newtex->Peek_D3D_Base_Texture(), glowtex->Peek_D3D_Base_Texture());
+		REF_PTR_RELEASE(glowtex);
+	}
 
 	REF_PTR_RELEASE(oldsurf);
 	REF_PTR_RELEASE(newsurf);

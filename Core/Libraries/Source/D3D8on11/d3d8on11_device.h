@@ -262,6 +262,7 @@ public:
 	BOOL STDMETHODCALLTYPE SetHazeFrame(const RemasterHazeFrame* frame) override;
 	// small visuals track: IRemasterD3D11Ext version 25 (d3d8on11_smallvis.cpp)
 	BOOL STDMETHODCALLTYPE SetSmallVisSettings(const RemasterSmallVisSettings* settings) override;
+	BOOL STDMETHODCALLTYPE SetCompanionTeamGlow(IDirect3DBaseTexture8* diffuse, IDirect3DBaseTexture8* glow) override;	// small visuals track
 	// SelfTestAccess (W2)
 	bool ReadSceneDepth(std::vector<float>& linear, UINT& width, UINT& height, std::string& error) override;
 	// SelfTestAccess (W3c, G53; d3d8on11_pixelhistory.cpp)
@@ -619,6 +620,7 @@ private:
 	bool m_targetMsaa = false;	///< BindTargets: the bound colour target is multisampled
 	UINT m_psBuiltA2C = 0;	///< the alpha-to-coverage mode the pixel constants were last built with
 	unsigned long long m_smallVisSkyDraws = 0, m_smallVisA2CDraws = 0;	///< summary
+	unsigned long long m_smallVisGlowLinks = 0, m_smallVisGlowDraws = 0;	///< summary (team colour glow maps)
 	/// 1 when the draw about to be made gets alpha to coverage (see RemasterSmallVisSettings), else 0
 	UINT SmallVisAlphaMode() const;
 	/// the hemisphere ambient: rewrites the ambient and appends the two lights (constants = FFVSConstants; returns the light count)
