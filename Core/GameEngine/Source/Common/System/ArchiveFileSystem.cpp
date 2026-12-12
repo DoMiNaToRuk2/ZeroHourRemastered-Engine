@@ -323,6 +323,12 @@ static Bool readRemasterHDManifest(ArchiveFile *archiveFile, RemasterHDManifest&
 	return TRUE;
 }
 
+// 0 Hour Remastered (sharp interface): originals that an earlier Remaster texture pack already checked and now stands in
+// front of (path -> the original's size it was checked against). A later pack made from the same original (the sharp
+// interface pages whose original is already a .dds, e.g. the general's-power pages) would otherwise see the earlier
+// pack's bigger file where it expects the original and be skipped.
+static std::map<AsciiString, UnsignedInt> s_remasterHDCheckedOriginals;
+
 Int ArchiveFileSystem::loadTexturesIntoDirectoryTree(ArchiveFile *archiveFile)
 {
 	FilenameList filenameList;
@@ -360,9 +366,17 @@ Int ArchiveFileSystem::loadTexturesIntoDirectoryTree(ArchiveFile *archiveFile)
 				found = getFileInfo(m->second.originalPath, &info);
 			if (!found || info.sizeHigh != 0 || info.sizeLow != m->second.originalBytes)
 			{
-				++skippedChanged;
-				continue;
+				// Not the original's size: fine only if what stands there is an earlier Remaster pack's file that was
+				// itself checked against this very original.
+				std::map<AsciiString, UnsignedInt>::const_iterator c = s_remasterHDCheckedOriginals.find(m->second.originalPath);
+				if (c == s_remasterHDCheckedOriginals.end() || c->second != (UnsignedInt)m->second.originalBytes)
+				{
+					++skippedChanged;
+					continue;
+				}
 			}
+			if (m->second.originalPath == lower)
+				s_remasterHDCheckedOriginals[lower] = (UnsignedInt)m->second.originalBytes;
 		}
 
 		// HD terrain tiles: how much bigger than the original (docs\HD_TEXTURES.md section 13). pack.py keeps a terrain TGA's
