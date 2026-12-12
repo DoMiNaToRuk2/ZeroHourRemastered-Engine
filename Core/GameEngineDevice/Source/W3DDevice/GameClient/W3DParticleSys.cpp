@@ -725,7 +725,13 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 		TextureClass *sandTexture = nullptr;
 		const Int n = W3DRemasterWindDrift_FillSand(m_posBuffer->Get_Array(), m_RGBABuffer->Get_Array(), m_sizeBuffer->Get_Array(),
 			m_angleBuffer->Get_Array(), MAX_POINTS_PER_GROUP, &sandTexture);
-		if (n > 0 && sandTexture != nullptr && m_pointGroup != nullptr)
+		// laid on the drawn ground with the ground-particle grid (follows slopes); the flat point-group squares only if
+		// that cannot run
+		if (n > 0 && sandTexture != nullptr && W3DRemaster_DrawGroundParticles(sandTexture, ParticleSystemInfo::ALPHA,
+			m_posBuffer->Get_Array(), m_RGBABuffer->Get_Array(), m_sizeBuffer->Get_Array(), m_angleBuffer->Get_Array(), (UnsignedInt)n))
+		{
+		}
+		else if (n > 0 && sandTexture != nullptr && m_pointGroup != nullptr)
 		{
 			m_pointGroup->Set_Texture(sandTexture);
 			m_pointGroup->Set_Shader(ShaderClass::_PresetAlphaSpriteShader);

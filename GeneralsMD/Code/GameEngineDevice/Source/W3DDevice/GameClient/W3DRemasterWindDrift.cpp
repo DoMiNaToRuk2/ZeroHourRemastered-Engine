@@ -24,6 +24,7 @@
 #include "GameClient/View.h"
 #include "GameClient/Snow.h"
 #include "GameLogic/GameLogic.h"
+#include "GameLogic/TerrainLogic.h"
 #include "W3DDevice/GameClient/HeightMap.h"
 #include "W3DDevice/GameClient/WorldHeightMap.h"
 #include "WW3D2/surfaceclass.h"
@@ -236,7 +237,7 @@ int W3DRemasterWindDrift_FillSand(Vector3* pos, Vector4* rgba, float* sizes, uns
 				map->getTerrainColorAt(w.startX, w.startY, &c);
 			// lifted grains look a little lighter and less saturated than the ground they come from
 			const float lum = 0.299f * c.red + 0.587f * c.green + 0.114f * c.blue;
-			const float lift = s_ground == 2 ? 0.25f : 0.12f;
+			const float lift = s_ground == 2 ? 0.35f : 0.30f;
 			s_wispColor[i][0] = clamp01(lift + (1.0f - lift) * (0.8f * c.red + 0.2f * lum));
 			s_wispColor[i][1] = clamp01(lift + (1.0f - lift) * (0.8f * c.green + 0.2f * lum));
 			s_wispColor[i][2] = clamp01(lift + (1.0f - lift) * (0.8f * c.blue + 0.2f * lum));
@@ -246,6 +247,9 @@ int W3DRemasterWindDrift_FillSand(Vector3* pos, Vector4* rgba, float* sizes, uns
 		const float y = w.startY + P.dirY * travel;
 		const float a = ZHRWindDrift::WISP_ALPHA_MAX * ZHRWindDrift::fade(u) * (s_ground == 2 ? 0.8f : 1.0f);
 		if (a < 0.004f)
+			continue;
+		// no sand over water (a read-only question to the terrain; nothing is changed)
+		if (TheTerrainLogic != nullptr && TheTerrainLogic->isUnderwater(x, y, nullptr))
 			continue;
 		// a flat wisp: lifted over the highest of its middle and both ends, so it never cuts into a slope
 		const float reach = w.size * 0.8f;
