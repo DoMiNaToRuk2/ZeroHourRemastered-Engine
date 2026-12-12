@@ -28,6 +28,7 @@
 #include <windows.h>
 
 #include "Common/FramePacer.h"
+#include "Common/GlobalData.h"
 #include "GameClient/FXList.h"
 #include "GameClient/GameClient.h"
 #include "GameClient/ParticleSys.h"
@@ -273,7 +274,17 @@ void RemasterNukeCloud_FrameBegin()
 		if (s_available)
 		{
 			W3DRemasterCloudDesc clouds[2];
-			int n = ZHRNuke::toClouds(e.family, shape, e.age, e.life, e.x, e.y, e.z, e.seed, clouds);
+			// night maps: the fire glows deep orange / red and the smoke is darker (0 on day maps = the day look exactly)
+			float night = 0.0f;
+			if (TheGlobalData != nullptr)
+			{
+				const RGBColor& dl = TheGlobalData->m_terrainDiffuse[0];
+				night = ZHRNuke::nightAmount(dl.red, dl.green, dl.blue, TheGlobalData->m_timeOfDay == TIME_OF_DAY_NIGHT);
+				if (e.nextLog < 0.6f && e.age >= e.nextLog && s_eventCount <= 8)
+					NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterNukeCloud: scene light diffuse (%.2f, %.2f, %.2f) time of day %d -> night %.2f",
+						(double)dl.red, (double)dl.green, (double)dl.blue, (int)TheGlobalData->m_timeOfDay, (double)night);
+			}
+			int n = ZHRNuke::toClouds(e.family, shape, e.age, e.life, e.x, e.y, e.z, e.seed, clouds, night);
 			debugVariant(clouds, n, e.age, e.life, e.x, e.y, e.z);
 			int added = 0;
 			for (int c = 0; c < n; ++c)

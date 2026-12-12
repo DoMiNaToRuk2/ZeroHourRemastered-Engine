@@ -82,6 +82,26 @@ namespace ZHRNuke
 		out[2] = clamp01(-0.15f + 1.05f * h * h * h);
 	}
 
+	/// The fire colour used at night, h 1 = white-hot .. 0 = deep red-orange. Green never drops below ~0.34 of red and blue stays
+	/// at 0 until white-hot: a pure red glow on top of the blue-grey moonlit smoke read as salmon pink (r17_1 night pictures).
+	inline void heatColourNight(float h, float out[3])
+	{
+		h = clamp01(h);
+		out[0] = 1.0f;
+		out[1] = clamp01(0.34f + 0.26f * h + 0.36f * h * h);
+		out[2] = clamp01(-0.30f + 1.15f * h * h * h);
+	}
+
+	/// How much "night" the scene light is, 0 (day) .. 1 (night), from the map's terrain diffuse light (0..1 per channel) and
+	/// whether the map is set to night. A day map (diffuse brightness >= 0.55) always gives exactly 0, so the day look is unchanged.
+	inline float nightAmount(float diffuseR, float diffuseG, float diffuseB, bool nightMap)
+	{
+		if (nightMap)
+			return 1.0f;
+		const float lum = 0.3f * diffuseR + 0.59f * diffuseG + 0.11f * diffuseB;
+		return 1.0f - smooth(0.25f, 0.55f, lum);
+	}
+
 	/// The shape at age t seconds. life = the classic effect's life in seconds; groundZ = ground height under the blast;
 	/// windX / windY = how far the wind has carried something at cap height by now (units; the caller works it out from the
 	/// shared client wind; lower parts get less of it). Returns false once the cloud is gone (t >= life).
@@ -157,7 +177,7 @@ namespace ZHRNuke
 		st.type = PRIM_CAPSULE;
 		st.c[0] = mixf(x, cx, 0.25f); st.c[1] = mixf(y, cy, 0.25f); st.c[2] = groundZ;
 		const float stemTop = capZ - capR * 0.30f - groundZ;
-		st.rx = capR * 0.28f + S * 8.0f;
+		st.rx = (capR * 0.28f + S * 8.0f) * (big ? 1.0f : 0.78f);	// the nuke cannon's stem a little slimmer (it read as a thick column)
 		st.rz = stemTop > 1.0f ? stemTop : 1.0f;
 		st.squash = 0.62f;		// thinner at the top
 		st.density = s.fade * smooth(1.2f, 3.4f, u) * (1.0f - 0.55f * smooth(8.0f, 18.0f, u)) * 0.8f;
@@ -239,11 +259,25 @@ namespace ZHRNuke
 
 	/// The shape as clouds for the shared cloud renderer (W3DRemasterClouds_Add, immediate mode): [0] the mushroom (stem, cap,
 	/// ground ring), [1] the fireball (a glowing ball). Returns how many to draw (0..2); groundZ = the ground under the blast.
-	inline int toClouds(int family, const Shape& s, float t, float life, float x, float y, float groundZ, float seed, W3DRemasterCloudDesc out[2])
+	/// night = nightAmount() of the scene: 0 = the day look exactly; at night the fire glows deep orange / red from the core
+	/// (tighter glow, no blue in it) and the smoke is darker, so it cools to dark grey and never reads salmon pink.
+	inline int toClouds(int family, const Shape& s, float t, float life, float x, float y, float groundZ, float seed, W3DRemasterCloudDesc out[2], float night = 0.0f)
 	{
 		const float S = family == FAMILY_BIG ? 1.0f : 0.40f;
 		const float u = t / (life / 22.33f);
 		int n = 0;
+		night = clamp01(night);
+		// fire hue mixed toward the night ramp (the strength stays the day one: the red channel of the day colour is the strength)
+		float hueDay[3], hueNight[3], hue[3];
+		heatColour(expf(-u / 2.6f), hueDay);
+		heatColourNight(expf(-u / 2.6f), hueNight);
+		for (int k = 0; k < 3; ++k)
+			hue[k] = mixf(hueDay[k], hueNight[k], night);
+		const float smokeDark = mixf(1.0f, 0.62f, night);	// moonlit smoke: darker, so the end is dark grey
+		// moonlight is blue: a red glow on blue-lit smoke reads mauve / pink, so at night the smoke is warmed a little (less blue)
+		// while the fire is still alive - it then lights a neutral grey, and the glow on it reads orange
+		const float warm = night * (1.0f - smooth(8.0f, 16.0f, u));
+		const float tint[3] = { smokeDark * mixf(1.0f, 1.06f, warm), smokeDark, smokeDark * mixf(1.0f, 0.72f, warm) };
 		const Prim& cap = s.prim[P_CAP];
 		const Prim& st = s.prim[P_STEM];
 		const Prim& su = s.prim[P_SURGE];
@@ -271,11 +305,12 @@ namespace ZHRNuke
 			d.opacity = s.fade;
 			for (int k = 0; k < 3; ++k)
 			{
-				d.litColor[k] = cap4(cap.albedo[k] * 1.9f);
-				d.shadeColor[k] = cap4(cap.albedo[k] * 0.55f + cap.emit[k] * 0.25f);
-				d.glowColor[k] = cap64(s.light.col[k] * 0.8f);
+				d.litColor[k] = cap4(cap.albedo[k] * 1.9f * tint[k]);
+				// the emit share of the shade is lit by the (blue) night sky - dropped at night (it tinted the cap pink)
+				d.shadeColor[k] = cap4(cap.albedo[k] * 0.55f * tint[k] + cap.emit[k] * 0.25f * (1.0f - night));
+				d.glowColor[k] = cap64(s.light.col[0] * hue[k] * mixf(0.8f, 1.0f, night));
 			}
-			d.glowRadius = s.light.radius;
+			d.glowRadius = s.light.radius * mixf(1.0f, 0.72f, night);	// night: the fire glows from the core, edges stay dark
 			d.glowX = s.light.p[0]; d.glowY = s.light.p[1]; d.glowZ = s.light.p[2];
 			// the noise must not change scale or speed from frame to frame: the game's TAA blends frames, and billows that
 			// slide (a growing noiseScale far from the map origin, a changing rise times the cloud clock) blur into a flat haze
@@ -298,9 +333,10 @@ namespace ZHRNuke
 			d.opacity = fb.density;
 			for (int k = 0; k < 3; ++k)
 			{
-				d.litColor[k] = cap4(fb.albedo[k] * 1.2f + fb.emit[k] * 0.3f);
-				d.shadeColor[k] = cap4(fb.albedo[k] * 0.4f + fb.emit[k] * 0.5f);
-				d.glowColor[k] = cap64(fb.emit[k] * 2.0f);
+				const float em = fb.emit[0] * hue[k];	// day: hue = the day ramp, so this is fb.emit[k] exactly
+				d.litColor[k] = cap4(fb.albedo[k] * 1.2f * tint[k] + em * 0.3f);
+				d.shadeColor[k] = cap4(fb.albedo[k] * 0.4f * tint[k] + em * 0.5f);
+				d.glowColor[k] = cap64(em * 2.0f);
 			}
 			d.glowRadius = fb.rx * 1.6f;
 			d.glowX = fb.c[0]; d.glowY = fb.c[1]; d.glowZ = fb.c[2];
