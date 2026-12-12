@@ -27,7 +27,8 @@
 // turns false, so the callers show the game's own particles again).
 //
 // Shape parameters (W3DRemasterCloudDesc.shapeParams):
-//   FOG:      [0] top softness 0..1 (part of the height that fades), [1] edge softness 0..1 (part of the radius), [2] heaviness 0..1
+//   FOG:      [0] top softness 0..1 (part of the height that fades), [1] edge softness 0..1 (part of the radius), [2] heaviness 0..1,
+//             [3] see-through 0..1 (units standing in the fog show through this much more); desc.ground = the ground under it
 //   MUSHROOM: [0] stem radius, [1] cap centre height, [2] cap half thickness (x height), [3] cap radius (x radius),
 //             [4] ground ring radius (x radius, 0 = none), [5] ground ring thickness (x height)
 //   PUFF:     none (a heap; height = 2 x radius gives a ball)

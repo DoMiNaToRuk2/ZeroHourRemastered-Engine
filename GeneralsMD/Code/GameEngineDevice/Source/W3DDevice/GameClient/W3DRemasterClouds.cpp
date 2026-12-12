@@ -341,6 +341,10 @@ namespace
 		o.seed = clampf(d.seed, 0.0f, 1000.0f);
 		for (int k = 0; k < 6; ++k)
 			o.shapeParams[k] = clampf(d.shapeParams[k], -4.0f, 4.0f);
+		static_assert(sizeof(o.ground) == sizeof(d.ground), "the fog's ground grid");
+		if (o.shape == (UINT)REMASTER_CLOUD_SHAPE_FOG)
+			for (int k = 0; k < REMASTER_CLOUD_GROUND_N * REMASTER_CLOUD_GROUND_N; ++k)
+				o.ground[k] = clampf(d.ground[k], -5000.0f, 5000.0f);
 	}
 
 	bool finite3(float a, float b, float c) { return a > -1e6f && a < 1e6f && b > -1e6f && b < 1e6f && c > -1e6f && c < 1e6f; }

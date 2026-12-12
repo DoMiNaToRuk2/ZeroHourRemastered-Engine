@@ -38,7 +38,7 @@ void W3DRemasterGasSink_Draw(const W3DRemasterGasCloud& c)
 	W3DRemasterCloudDesc d;
 	ZhrCloudsMath::toxinFog(d, c.x, c.y, c.z, c.radius);
 	// the renderer's density box reaches 1.08 x radius with a soft edge: keep the visible fog on the field's own circle
-	d.radius = c.radius * 0.94f;
+	d.radius = c.radius * ZHRGas::FOG_RADIUS;
 	d.height = c.height;
 	// thick enough for lit billows with shaded hollows on the top; units inside still show through (judged
 	// offline gas harness: 0.42 read as a flat sheet, 0.7 hid units in close views)
@@ -68,5 +68,9 @@ void W3DRemasterGasSink_Draw(const W3DRemasterGasCloud& c)
 	d.shapeParams[0] = 0.35f;	// a firmer top: the billows show as lit heaps
 	d.shapeParams[1] = 0.25f;	// soft rim, inside the field
 	d.shapeParams[2] = 0.5f;	// heavy: thickest at the ground, but the top keeps its heaps
+	d.shapeParams[3] = 0.5f;	// infantry / vehicles standing in the fog show through it half as thick (readable up close)
+	// the ground under the fog (the renderer's grid matches ZHRGas::groundNode): it follows slopes and dips
+	static_assert(sizeof(d.ground) == sizeof(c.ground), "ground grid");
+	memcpy(d.ground, c.ground, sizeof(d.ground));
 	W3DRemasterClouds_Add(d);
 }

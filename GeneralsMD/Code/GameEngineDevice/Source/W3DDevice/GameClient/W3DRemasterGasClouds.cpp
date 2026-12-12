@@ -49,6 +49,7 @@ namespace
 		int kind;
 		float x, y, z, radius;
 		float colour[3], glow;
+		float ground[ZHRGas::GROUND_N * ZHRGas::GROUND_N];	///< the ground minus z under the fog (6 x 6 grid)
 		int firstFrame, lastNewFrame, lastSeenFrame;
 		unsigned int maxSystemId;
 		float lastStrength;
@@ -312,7 +313,7 @@ bool W3DRemasterGas_System(ParticleSystem* sys)
 		f.kind = kind;
 		f.x = pos.x;
 		f.y = pos.y;
-		// the fog's foot: the mean ground height over the field (the renderer measures the fog's height from one plane)
+		// the fog's foot: the mean ground height over the field (its glow sits there; the fog itself follows the ground grid below)
 		f.z = pos.z;
 		if (TheTerrainLogic)
 		{
@@ -320,6 +321,16 @@ bool W3DRemasterGas_System(ParticleSystem* sys)
 			for (int k = 0; k < 8; ++k)
 				sum += TheTerrainLogic->getGroundHeight(pos.x + radius * 0.6f * cosf(k * 0.785398f), pos.y + radius * 0.6f * sinf(k * 0.785398f));
 			f.z = sum / 9.0f;
+			// the ground under the whole fog (the renderer measures the fog's height from it: no floating / sinking on slopes)
+			for (int j = 0; j < ZHRGas::GROUND_N; ++j)
+				for (int i = 0; i < ZHRGas::GROUND_N; ++i)
+				{
+					// (over water the fog lies on the water, not on the bed)
+					const Real gx = pos.x + ZHRGas::groundNode(i, radius), gy = pos.y + ZHRGas::groundNode(j, radius);
+					Real waterZ = 0.0f;
+					const Real z = TheTerrainLogic->isUnderwater(gx, gy, &waterZ) ? waterZ : TheTerrainLogic->getGroundHeight(gx, gy);
+					f.ground[j * ZHRGas::GROUND_N + i] = z - f.z;
+				}
 		}
 		f.radius = radius;
 		float r, g, b;
@@ -332,8 +343,14 @@ bool W3DRemasterGas_System(ParticleSystem* sys)
 		if (s_log > 0 || s_fieldsLogged < 6)
 		{
 			++s_fieldsLogged;
-			NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterGasClouds: new %s field at %.0f,%.0f,%.0f radius %.0f (system '%s', frame %d, %u so far)",
-				kindName(kind), f.x, f.y, f.z, radius, sys->getTemplate()->getName().str(), now, s_fieldsTotal);
+			float gLo = 0.0f, gHi = 0.0f;
+			for (float g : f.ground)
+			{
+				gLo = g < gLo ? g : gLo;
+				gHi = g > gHi ? g : gHi;
+			}
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterGasClouds: new %s field at %.0f,%.0f,%.0f radius %.0f ground %.0f..%.0f (system '%s', frame %d, %u so far)",
+				kindName(kind), f.x, f.y, f.z, radius, gLo, gHi, sys->getTemplate()->getName().str(), now, s_fieldsTotal);
 		}
 		found = freeSlot;
 	}
@@ -386,6 +403,8 @@ void W3DRemasterGas_FrameEnd()
 		c.b = f.colour[2];
 		c.glow = f.glow;
 		c.seed = (unsigned int)i * 2654435761u + (unsigned int)f.firstFrame;
+		static_assert(sizeof(c.ground) == sizeof(f.ground), "ground grid");
+		memcpy(c.ground, f.ground, sizeof(c.ground));
 		W3DRemasterGasSink_Draw(c);
 	}
 }

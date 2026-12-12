@@ -46,6 +46,14 @@ namespace ZHRGas
 	const int FADE_OUT_FRAMES = 60;		///< the classic puddle particles fade over 60 frames (2 s) - so do we
 	const int MAX_FIELDS = 96;
 
+	// the fog's ground grid (gaspolish): GROUND_N x GROUND_N heights over the renderer's density box, so the fog follows slopes
+	const int GROUND_N = 6;
+	const float FOG_RADIUS = 0.94f;	///< the drawn fog's radius x the field's (the renderer's soft rim then ends on the field's circle)
+	/// half the side of the ground grid for a field of this radius (the renderer's box: 1.08 x the drawn fog's radius)
+	inline float groundHalf(float fieldRadius) { return 1.08f * FOG_RADIUS * fieldRadius; }
+	/// the world offset of grid node i (0..GROUND_N-1) from the field's centre on one axis
+	inline float groundNode(int i, float fieldRadius) { const float h = groundHalf(fieldRadius); return -h + (2.0f * h) * (float)i / (float)(GROUND_N - 1); }
+
 	inline bool containsNoCase(const char* s, const char* what)
 	{
 		if (s == 0 || what == 0)

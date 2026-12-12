@@ -35,6 +35,8 @@ namespace ZhrClouds
 
 const int kNoiseSize = 64;	///< the noise texture's side (64^3 RGBA8 = 1 MB)
 const int kMax = REMASTER_CLOUD_MAX;
+const int kGroundN = REMASTER_CLOUD_GROUND_N;	///< the fog's ground grid's side
+const int kGroundVec = (kGroundN * kGroundN + 3) / 4;	///< float4 per cloud
 
 /// Steps through a cloud and towards the sun, by quality (low, medium, high)
 inline int marchSteps(unsigned quality) { return quality >= 2 ? 64 : (quality == 1 ? 40 : 24); }
@@ -65,6 +67,7 @@ struct Constants
 	float c8[kMax][4];	///< shapeParams 4..5, the light march's length, 0
 	float boxMin[kMax][4];	///< the density's box (world)
 	float boxMax[kMax][4];
+	float terrain[kMax * kGroundVec][4];	///< FOG: the ground grid (RemasterCloud.ground), kGroundVec float4 per cloud
 };
 
 inline bool inRange(float v, float lo, float hi) { return v >= lo && v <= hi; }	// false for NaN
@@ -90,6 +93,8 @@ inline bool checkFrame(const RemasterCloudFrame& f)
 				&& inRange(c.glowColor[k], 0.0f, 64.0f) && inRange(c.glowPosition[k], -1e6f, 1e6f) && inRange(c.offset[k], -1e7f, 1e7f);
 		for (int k = 0; k < 6 && ok; ++k)
 			ok = inRange(c.shapeParams[k], -4.0f, 4.0f);
+		for (float g : c.ground)
+			ok = ok && inRange(g, -5000.0f, 5000.0f);
 	}
 	return ok;
 }
@@ -226,10 +231,17 @@ inline void densityBox(const RemasterCloud& c, float mn[3], float mx[3])
 	const float r = c.radius * 1.08f * wide;
 	mn[0] = c.position[0] - r;
 	mn[1] = c.position[1] - r;
-	mn[2] = c.position[2] - c.height * 0.04f - 2.0f;
+	float gLo = 0.0f, gHi = 0.0f;
+	if (c.shape == (unsigned)REMASTER_CLOUD_SHAPE_FOG)
+		for (float g : c.ground)
+		{
+			gLo = g < gLo ? g : gLo;
+			gHi = g > gHi ? g : gHi;
+		}
+	mn[2] = c.position[2] + gLo - c.height * 0.04f - 2.0f;
 	mx[0] = c.position[0] + r;
 	mx[1] = c.position[1] + r;
-	mx[2] = c.position[2] + c.height * 1.06f;
+	mx[2] = c.position[2] + gHi + c.height * 1.06f;
 }
 
 /// Builds the constants; returns how many clouds are drawn (on the screen, back to front in the arrays). rect* = the union of
@@ -411,6 +423,9 @@ inline int build(const RemasterCloudFrame& f, const View& v, Constants& c, int& 
 		c.c8[s][0] = cl.shapeParams[4];
 		c.c8[s][1] = cl.shapeParams[5];
 		c.c8[s][2] = narrow * 0.8f;	// the light march's length
+		if (cl.shape == (unsigned)REMASTER_CLOUD_SHAPE_FOG)
+			for (int g = 0; g < kGroundN * kGroundN; ++g)
+				c.terrain[s * kGroundVec + g / 4][g % 4] = cl.ground[g];
 	}
 	rx0 = n ? (int)ux0 : 0;
 	ry0 = n ? (int)uy0 : 0;

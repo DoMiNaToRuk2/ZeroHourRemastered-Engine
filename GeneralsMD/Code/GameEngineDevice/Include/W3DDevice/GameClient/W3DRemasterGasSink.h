@@ -30,6 +30,7 @@ struct W3DRemasterGasCloud
 	float r, g, b;		///< base colour 0..1
 	float glow;			///< small self-light 0..1 (reads at night)
 	unsigned int seed;	///< per-field look (not random: from the slot and the first frame)
+	float ground[36];	///< the ground minus z on ZHRGas' 6 x 6 grid (x fastest): the fog follows slopes
 };
 
 bool W3DRemasterGasSink_Available();				///< the renderer draws clouds this frame (switch on, not trimmed to classic)

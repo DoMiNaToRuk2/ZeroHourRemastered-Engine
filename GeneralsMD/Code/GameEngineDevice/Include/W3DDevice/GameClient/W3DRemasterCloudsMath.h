@@ -56,6 +56,8 @@ struct W3DRemasterCloudDesc
 	float windDrift;	///< 0..1: how much the shared client wind carries the billows (the cloud itself stays put)
 	float shapeParams[6];	///< see W3DRemasterClouds.h
 	float scrollX, scrollY, scrollZ;	///< world units added to the billows' place (set it yourself per frame for your own roll / scroll)
+	/// FOG only: the ground's height minus z on a 6 x 6 grid over x, y +- 1.08 x radius (x fastest); the fog follows it. 0 = flat.
+	float ground[36];
 };
 
 /// A key of a timed cloud: at = 0..1 of its life
