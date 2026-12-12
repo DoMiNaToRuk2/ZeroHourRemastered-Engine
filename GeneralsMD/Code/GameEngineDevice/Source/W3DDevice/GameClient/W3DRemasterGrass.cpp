@@ -219,7 +219,7 @@ namespace
 		float ambient[4];	// rgb, keep fraction (density trim)
 		float shroud[4];	// origin x, y, 1 / (cell w x cells), 1 / (cell h x cells)
 		float misc[4];	// x = shroud on, y = MSAA a2c, z = zoom fade 0..1, w = 0
-		float circles[kMaxCircles][4];	// x, y, radius, kind (0 = flatten, 1 = clear)
+		float circles[kMaxCircles][4];	// x, y, radius, kind (0 = flatten, 1 = clear, 2 = infantry: pressed flat)
 		float circleCount[4];
 		float cardRect[ZhrGrassArt::kCardCount][4];	// u0, u1 (atlas), v top (atlas), v bottom (atlas)
 		float cardSize[ZhrGrassArt::kCardCount][4];	// the cell's width, height x y1 / cell, sway, x0 / cell
@@ -310,8 +310,16 @@ VsOut vs_main(VsIn i)
 		float4 ci = circles[c];
 		float2 d = i.pos.xy - ci.xy;
 		float dl = length(d);
-		if (ci.w > 0.5)
+		if (ci.w > 0.5 && ci.w < 1.5)
 			s *= saturate((dl - ci.z) / 6.0);
+		else if (ci.w > 1.5)
+		{
+			// infantry: pressed almost flat in a wider ring, so the soldier and the selection ring stay readable in tall grass
+			float rr = max(ci.z, 4.0) * 1.3;
+			float k = 1.0 - saturate((dl - rr) / (rr * 0.6 + 5.0));
+			flat = min(flat, 1.0 - 0.85 * k);
+			push += (dl > 0.01 ? d / dl : float2(0, 0)) * k * 0.6;
+		}
 		else
 		{
 			float k = 1.0 - saturate((dl - ci.z * 0.6) / (ci.z * 0.9 + 4.0));
@@ -323,7 +331,7 @@ VsOut vs_main(VsIn i)
 	float yaw = i.yaw + (float)quad * 2.0944;
 	float2 side = float2(cos(yaw), sin(yaw)) * (mirrored ? -1.0 : 1.0);
 	float w = size.x * i.scale * grow * s * misc.w;
-	float h = size.y * i.scale * grow * s * flat * misc.w;
+	float h = size.y * i.scale * grow * s * flat * misc.w * 1.25;	// grasstune: taller than wide (+43 % height, +15 % width vs r19)
 	float3 p = i.pos;
 	// the tight quad: only the drawn part of the cell (x0..x1), the root stays at the cell's bottom centre
 	float fx = lerp(size.w, size.w + (rect.y - rect.x) * 8.0, u);
@@ -357,17 +365,23 @@ float4 ps_main(VsOut i, bool front : SV_IsFrontFace) : SV_Target
 		clip(t.a - 0.1);
 	float4 nm = atlasN.Sample(linearClamp, i.uv);
 	// colour: the card's own colour pulled towards the ground's (grassart's rule)
-	float3 col = t.rgb * lerp(float3(1, 1, 1), i.tint.rgb, i.tint.a * nm.a * 0.7);
+	float wgt = i.tint.a * nm.a * 0.85;	// grasstune: closer to the ground's own colour (was 0.7)
+	float3 full = t.rgb * i.tint.rgb;
+	float3 col = lerp(t.rgb, full, wgt);
+	// grasstune: as bright as the ground under it (the hue keeps some of the card's own green; flower heads keep their colour)
+	float lumK = clamp(dot(full, float3(0.3, 0.59, 0.11)) / max(dot(col, float3(0.3, 0.59, 0.11)), 0.001), 0.8, 1.5);
+	col *= lerp(1.0, lumK, saturate(i.tint.a * nm.a * 1.5));
 	// normal: card space (x right, y up, z towards the viewer) to the world, half way to straight up (like the ground's light)
 	float3 nc = nm.rgb * 2.0 - 1.0;
 	float3 right = float3(i.side.xy, 0);
 	float3 facing = float3(-i.side.y, i.side.x, 0) * (front ? 1.0 : -1.0);
 	float3 nw = normalize(right * nc.x + float3(0, 0, 1) * nc.y + facing * nc.z);
-	nw = normalize(lerp(float3(0, 0, 1), nw, 0.45));
+	nw = normalize(lerp(float3(0, 0, 1), nw, 0.35));
 	float3 L = ambient.rgb;
 	[unroll] for (int k = 0; k < 3; ++k)
 		L += lightCol[k].rgb * saturate(dot(nw, lightDir[k].xyz));
-	L *= lerp(0.72, 1.18, i.side.z) * lerp(0.35, 1.0, i.side.w);	// dark roots, sunlit tips: the tufts read against the ground
+	L *= lerp(0.86, 1.24, i.side.z) * lerp(0.35, 1.0, i.side.w);	// darker roots, sunlit tips: the tufts read against the ground
+	L *= 1.31;	// grasstune: a green field as bright as (a touch brighter than) the bare ground it stands on (measured in game)
 	float a = misc.y > 0.5 ? saturate((t.a - 0.5) / max(fwidth(t.a), 0.0001) + 0.5) : 1.0;
 	return float4(col * L, a);
 }
@@ -761,6 +775,8 @@ float4 ps_main(VsOut i, bool front : SV_IsFrontFace) : SV_Target
 		for (int cy = 0; cy < H - 1; ++cy)
 			for (int cx = 0; cx < W - 1; ++cx)
 			{
+				if (cx < border || cy < border || cx >= W - 1 - border || cy >= H - 1 - border)
+					continue;	// grasstune: nothing in the map's border (drawn black past the playable edge; tufts showed there)
 				const AsciiString name = hm->getTerrainNameAt(((float)(cx - border) + 0.5f) * MAP_XY_FACTOR, ((float)(cy - border) + 0.5f) * MAP_XY_FACTOR);
 				if (name.isEmpty())
 					continue;
@@ -1011,7 +1027,7 @@ float4 ps_main(VsOut i, bool front : SV_IsFrontFace) : SV_Target
 			if (structure)
 				r = t->getTemplateGeometryInfo().getMajorRadius() > 0.0f ? std::max(t->getTemplateGeometryInfo().getMajorRadius(), t->getTemplateGeometryInfo().getMinorRadius()) * 1.05f : r;
 			r = std::min(std::max(r, 3.0f), 160.0f);
-			Cand c = { d2, p->x, p->y, r, structure ? 1.0f : 0.0f };
+			Cand c = { d2, p->x, p->y, r, structure ? 1.0f : (t->isKindOf(KINDOF_INFANTRY) ? 2.0f : 0.0f) };
 			if (n < 256)
 				cands[n++] = c;
 			else
@@ -1329,7 +1345,7 @@ void W3DRemasterGrass_Draw(CameraClass& camera)
 		c.misc[0] = updateShroud(ctx, c.shroud) ? 1.0f : 0.0f;
 		c.misc[1] = samples > 1 ? 1.0f : 0.0f;
 		c.misc[2] = zoomFade;
-		c.misc[3] = 1.7f;	// the cards' sizes x 1.7: grass 3-6 units, shrubs up to ~7 (infantry ~10, and flattened round units)
+		c.misc[3] = 1.95f;	// the cards' sizes x 1.95 wide, x 2.44 high (shader): grass ~5-11 units, shrubs up to ~13 (infantry ~10: pressed flat round infantry, low round vehicles)
 		const UINT stride = sizeof(ZhrGrass::Instance), offset = 0;
 		ctx->IASetInputLayout(s_layout);
 		ctx->IASetVertexBuffers(0, 1, &s_instances, &stride, &offset);

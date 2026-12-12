@@ -1,6 +1,7 @@
 // 0 Hour Remastered (battle scars): lasting scorch marks on the ground. VISUAL ONLY - see W3DRemasterBattleScars.h.
 #include "W3DDevice/GameClient/W3DRemasterBattleScars.h"
 #include "W3DDevice/GameClient/W3DRemasterBattleScarsMath.h"
+#include "W3DDevice/GameClient/W3DRemasterGrass.h"	// grasstune: test marks burn the grass
 
 #include <windows.h>
 #include <stdio.h>
@@ -824,6 +825,7 @@ void fillForTesting(WorldHeightMap* map, UnsignedInt now)
 		m->test = 1;
 		m->aged = (UnsignedInt)(f.age * (float)lifeLogic);
 		++made;
+		W3DRemasterGrass_AddScorch(x, y, f.blastRadius);	// grasstune: the test marks burn the ground cover too, as real ones do (picture aid)
 	}
 	for (const Mark& m : real)
 	{

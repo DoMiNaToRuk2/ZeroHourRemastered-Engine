@@ -352,6 +352,10 @@ void RemasterThingCentre(const char* spec, Coord3D& centre, Real& height)
 	Int seen = 0;
 	// ragdolls board: the special name DEADINFANTRY looks at the n-th dying / dead infantry instead (read only)
 	const Bool deadInfantry = _stricmp(name, "DEADINFANTRY") == 0 || _stricmp(name, "LASTRAGDOLL") == 0;
+	// LIVEINFANTRY<n> (the list format allows no '#'): the n-th one
+	const Bool liveInfantry = _strnicmp(name, "LIVEINFANTRY", 12) == 0;
+	if (liveInfantry && isdigit((unsigned char)name[12]) != 0)
+		nth = atoi(name + 12);
 	// ragdolls board: LASTRAGDOLL looks where the most recent ragdoll started (client data, read only); else as DEADINFANTRY
 	if (_stricmp(name, "LASTRAGDOLL") == 0 && TheRemasterLastRagdollPos.z > -1.0e8f)
 	{
@@ -362,6 +366,18 @@ void RemasterThingCentre(const char* spec, Coord3D& centre, Real& height)
 	}
 	for (Object* obj = TheGameLogic->getFirstObject(); obj != nullptr; obj = obj->getNextObject())
 	{
+		// grasstune board: LIVEINFANTRY looks at the n-th live infantry standing in the open (not inside a building or vehicle)
+		if (liveInfantry)
+		{
+			if (obj->isEffectivelyDead() || !obj->isKindOf(KINDOF_INFANTRY) || obj->getContainedBy() != nullptr)
+				continue;
+			if (++seen < nth)
+				continue;
+			centre.x = obj->getPosition()->x + x;
+			centre.y = obj->getPosition()->y + y;
+			Log("camera thing:%s #%d at %.1f,%.1f (%s)", name, nth, centre.x, centre.y, obj->getTemplate() ? obj->getTemplate()->getName().str() : "?");
+			return;
+		}
 		if (deadInfantry)
 		{
 			if (!obj->isEffectivelyDead() || !obj->isKindOf(KINDOF_INFANTRY))
