@@ -310,7 +310,15 @@ bool W3DRemasterGas_System(ParticleSystem* sys)
 		f.kind = kind;
 		f.x = pos.x;
 		f.y = pos.y;
-		f.z = TheTerrainLogic ? TheTerrainLogic->getGroundHeight(pos.x, pos.y) : pos.z;
+		// the fog's foot: the mean ground height over the field (the renderer measures the fog's height from one plane)
+		f.z = pos.z;
+		if (TheTerrainLogic)
+		{
+			float sum = TheTerrainLogic->getGroundHeight(pos.x, pos.y);
+			for (int k = 0; k < 8; ++k)
+				sum += TheTerrainLogic->getGroundHeight(pos.x + radius * 0.6f * cosf(k * 0.785398f), pos.y + radius * 0.6f * sinf(k * 0.785398f));
+			f.z = sum / 9.0f;
+		}
 		f.radius = radius;
 		float r, g, b;
 		brightestKey(sys, &r, &g, &b);
