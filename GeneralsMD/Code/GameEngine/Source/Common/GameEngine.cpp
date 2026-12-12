@@ -1011,6 +1011,7 @@ static void remasterBenchmarkStep();
 /// 0 Hour Remastered built-in benchmark: a line the frame log writes once, as "# benchmark <text> <frameTimesWritten> <logicFrame>
 /// <seconds>", after the frame time of the current update (so the frames after a "start" line are the measured ones).
 static const char* s_remasterFrameLogNote = nullptr;
+static UnsignedInt s_remasterFrameLogNoteFrame = 0;	// the logic frame at the mark (the end mark is taken before the game data is cleared)
 
 /// 0 Hour Remastered testing aid: where -remasterPauseAtFrame points the camera. The map centre, or -remasterPauseCamera
 /// "x,y,height" / "startN,height[,dx,dy]" (the start waypoint, moved by dx, dy world units). Reads the terrain logic only.
@@ -1403,6 +1404,7 @@ static void remasterBenchmarkStep()
 		s_t0 = now;
 		t = 0.0f;
 		s_remasterFrameLogNote = "start";
+		s_remasterFrameLogNoteFrame = TheGameLogic->getFrame();
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterBenchmark: start at logic frame %u, %d seconds, %d camera points", TheGameLogic->getFrame(),
 			TheGlobalData->m_remasterBenchmarkSeconds, s_count);
 	}
@@ -1415,6 +1417,7 @@ static void remasterBenchmarkStep()
 	{
 		s_state = 3;
 		s_remasterFrameLogNote = inReplay ? "end" : "end-replay-over";
+		s_remasterFrameLogNoteFrame = TheGameLogic->getFrame();
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterBenchmark: end at logic frame %u after %.1f s", TheGameLogic->getFrame(), (double)t);
 		if (TheGameLogic->isInGame())
 		{
@@ -1516,7 +1519,7 @@ static void writeRemasterFrameLog()
 		// the built-in benchmark's start / end mark (a comment line: tools\frame-rate.ps1 skips lines starting with #)
 		if (s_remasterFrameLogNote != nullptr)
 		{
-			fprintf(s_file, "# benchmark %s %u %u %.3f\n", s_remasterFrameLogNote, s_timesWritten, TheGameLogic->getFrame(), seconds);
+			fprintf(s_file, "# benchmark %s %u %u %.3f\n", s_remasterFrameLogNote, s_timesWritten, s_remasterFrameLogNoteFrame, seconds);
 			fflush(s_file);
 			fflush(s_times);
 			s_remasterFrameLogNote = nullptr;
