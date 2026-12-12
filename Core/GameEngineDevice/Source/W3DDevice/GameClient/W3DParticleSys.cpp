@@ -38,6 +38,21 @@
 #include "WW3D2/camera.h"
 #include "WW3D2/dx8wrapper.h"
 
+// 0 Hour Remastered (RemasterGroundParticles): ground particles that follow the shape of the ground. Drawing only.
+#include "W3DDevice/GameClient/W3DRemasterGroundParticlesMath.h"
+#include "GameNetwork/GeneralsOnline/NGMP_include.h"	// NetworkLog (release log)
+#include "GameLogic/GameLogic.h"
+#include "GameLogic/TerrainLogic.h"
+#include "GameClient/View.h"
+#include "WW3D2/dx8fvf.h"
+#include "WW3D2/dx8indexbuffer.h"
+#include "WW3D2/dx8vertexbuffer.h"
+#include "WW3D2/Renderer.h"
+#include "WW3D2/shader.h"
+#include "WW3D2/vertmaterial.h"
+
+bool RemasterGroundParticles_On();	// GlobalData.cpp: Options.ini RemasterGroundParticles / -remasterGroundParticles on|off
+
 
 //------------------------------------------------------------------------------ Performance Timers
 //#include "Common/PerfMetrics.h"
@@ -52,6 +67,159 @@
 static Bool W3DParticle_SoftClassic(const ParticleSystem& system)
 {
 	return system.getPriority() == BUILDUP;
+}
+
+// 0 Hour Remastered (RemasterGroundParticles): draws a batch of ground-aligned particles as small grids laid on the drawn
+// ground, in place of the point group's flat squares. Same texture, blending, colours, places, sizes and turns as the classic
+// draw; only the height of the squares' inner points differs. Reads the drawn height map and the water's height; changes
+// nothing in the game. Returns false (nothing drawn) when it cannot run, so the caller falls back to the classic draw.
+static Bool W3DRemaster_DrawGroundParticles(TextureClass *texture, ParticleSystemInfo::ParticleShaderType shaderType,
+	const Vector3 *pos, const Vector4 *rgba, const Real *sizes, const uint8 *angles, UnsignedInt count)
+{
+	if (TheTerrainRenderObject == nullptr || count == 0)
+		return false;
+
+	ShaderClass shader;
+	switch (shaderType)
+	{
+		case ParticleSystemInfo::ADDITIVE: shader = ShaderClass::_PresetAdditiveSpriteShader; break;
+		case ParticleSystemInfo::ALPHA: shader = ShaderClass::_PresetAlphaSpriteShader; break;
+		case ParticleSystemInfo::ALPHA_TEST: shader = ShaderClass::_PresetATestSpriteShader; break;
+		case ParticleSystemInfo::MULTIPLY: shader = ShaderClass::_PresetMultiplicativeSpriteShader; break;
+		default: return false;
+	}
+	// as PointGroupClass::Render sets them
+	shader.Set_Cull_Mode(ShaderClass::CULL_MODE_DISABLE);
+	shader.Set_Primary_Gradient(ShaderClass::GRADIENT_MODULATE);
+	shader.Set_Texturing(texture ? ShaderClass::TEXTURING_ENABLE : ShaderClass::TEXTURING_DISABLE);
+
+	static UnsignedInt s_followed = 0, s_flat = 0, s_saidFollowed = 0, s_nextSay = 0;
+	static Int s_every = 0;
+	static Bool s_said = false;
+	if (!s_said)
+	{
+		s_said = true;
+		s_every = (strstr(GetCommandLineA(), "-remasterGroundParticlesLog") != nullptr ? 2 : 30) * LOGICFRAMES_PER_SECOND;
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterGroundParticles: on (ground-aligned particles are laid on the ground in squares of at most %.0f units, up to %d per side; further than %.0f units from the ground they stay flat)",
+			RemasterGroundParticles::CELL, RemasterGroundParticles::MAX_CELLS, RemasterGroundParticles::MAX_OFFSET);
+	}
+
+	struct Ground
+	{
+		Real operator()(Real x, Real y) const { return TheTerrainRenderObject->getHeightMapHeight(x, y, nullptr); }
+	};
+	const Ground ground;
+
+	const UnsignedInt MAX_VERTS = 2048;	// per draw, as the point group
+	static RemasterGroundParticles::Vertex s_grid[RemasterGroundParticles::MAX_VERTICES];
+	Vector3 lastPos(0.0f, 0.0f, 0.0f);
+
+	VertexMaterialClass *vm = VertexMaterialClass::Get_Preset(VertexMaterialClass::PRELIT_DIFFUSE);
+
+	UnsignedInt next = 0;
+	while (next < count)
+	{
+		// how many particles fit this draw
+		UnsignedInt last = next, verts = 0, inds = 0;
+		while (last < count)
+		{
+			// the worst case for this particle (a flat one needs less; the buffers are simply not filled then)
+			const Int n = RemasterGroundParticles::cellsFor(sizes[last]);
+			const UnsignedInt v = (UnsignedInt)((n + 1) * (n + 1));
+			if (verts + v > MAX_VERTS)
+				break;
+			verts += v;
+			inds += (UnsignedInt)(n * n * 6);
+			++last;
+		}
+		if (last == next)
+			break;	// cannot happen (one particle needs at most 169 points)
+
+		DynamicVBAccessClass vb(BUFFER_TYPE_DYNAMIC_DX8, dynamic_fvf_type, (unsigned short)verts);
+		DynamicIBAccessClass ib(BUFFER_TYPE_DYNAMIC_DX8, (unsigned short)inds);
+		UnsignedInt usedVerts = 0, usedInds = 0;
+		{
+			DynamicVBAccessClass::WriteLockClass vlock(&vb);
+			DynamicIBAccessClass::WriteLockClass ilock(&ib);
+			VertexFormatXYZNDUV2 *v = vlock.Get_Formatted_Vertex_Array();
+			unsigned short *mem = ilock.Get_Index_Array();
+			if (!v || !mem)
+			{
+				REF_PTR_RELEASE(vm);
+				return next != 0;	// nothing drawn yet: the caller draws the classic squares
+			}
+			for (UnsignedInt p = next; p < last; ++p)
+			{
+				const Vector3& at = pos[p];
+				const Real size = sizes[p];
+				// the water under the particle's middle and corners (the highest found): the grid never sinks below it
+				Bool hasFloor = false;
+				Real floorZ = 0.0f;
+				if (TheTerrainLogic != nullptr)
+				{
+					static const Real probe[5][2] = { { 0.0f, 0.0f }, { 1.0f, 1.0f }, { 1.0f, -1.0f }, { -1.0f, -1.0f }, { -1.0f, 1.0f } };
+					for (Int k = 0; k < 5; ++k)
+					{
+						Real waterZ = 0.0f;
+						if (TheTerrainLogic->isUnderwater(at.X + probe[k][0] * size, at.Y + probe[k][1] * size, &waterZ))
+						{
+							if (!hasFloor || waterZ > floorZ)
+								floorZ = waterZ;
+							hasFloor = true;
+						}
+					}
+				}
+				const Int n = RemasterGroundParticles::build(at.X, at.Y, at.Z, size, angles[p], ground, hasFloor, floorZ, s_grid);
+				const Int made = (n + 1) * (n + 1);
+				const unsigned int color = DX8Wrapper::Convert_Color_Clamp(rgba[p]);
+				for (Int i = 0; i < made; ++i, ++v)
+				{
+					v->x = s_grid[i].x;
+					v->y = s_grid[i].y;
+					v->z = s_grid[i].z;
+					v->nx = 0.0f;
+					v->ny = 0.0f;
+					v->nz = 1.0f;
+					v->diffuse = color;
+					v->u1 = s_grid[i].u;
+					v->v1 = s_grid[i].v;
+					v->u2 = v->v2 = 0.0f;
+				}
+				usedInds += (UnsignedInt)RemasterGroundParticles::indices(n, (unsigned short)usedVerts, mem + usedInds);
+				usedVerts += (UnsignedInt)made;
+				if (RemasterGroundParticles::follows(at.Z, ground(at.X, at.Y)))
+					++s_followed;
+				else
+					++s_flat;
+				lastPos = at;
+			}
+		}
+
+		DX8Wrapper::Set_Material(vm);
+		DX8Wrapper::Set_Shader(shader);
+		DX8Wrapper::Set_Texture(0, texture);
+		Renderer::Set_Transform(RenderTransform_World, Matrix3D(true));	// the points are world places already
+		DX8Wrapper::Set_Vertex_Buffer(vb);
+		DX8Wrapper::Set_Index_Buffer(ib, 0);
+		DX8Wrapper::Draw_Triangles(0, usedInds / 3, 0, usedVerts);
+		next = last;
+	}
+	REF_PTR_RELEASE(vm);
+
+	// a count for the log, at most every 30 seconds of game time (testing aid -remasterGroundParticlesLog: every 2 seconds,
+	// so a picture job can find when and where ground particles are drawn)
+	if (TheGameLogic != nullptr)
+	{
+		const UnsignedInt frame = TheGameLogic->getFrame();
+		if (s_followed != s_saidFollowed && (frame >= s_nextSay || frame + 2 * s_every < s_nextSay))
+		{
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterGroundParticles: f=%u particle draws laid on the ground %u (+%u), kept flat %u, last at %d,%d size %d",
+				frame, s_followed, s_followed - s_saidFollowed, s_flat, (Int)lastPos.X, (Int)lastPos.Y, (Int)sizes[count - 1]);
+			s_saidFollowed = s_followed;
+			s_nextSay = frame + s_every;
+		}
+	}
+	return true;
 }
 
 W3DParticleSystemManager::W3DParticleSystemManager()
@@ -446,6 +614,55 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 	// TheSuperHackers @info Flush the last batch if one is pending.
 	flushParticleBatch(rinfo, pointCount);
 
+	// 0 Hour Remastered testing aid (-remasterGroundParticlesDemo, read straight from the command line): a 3 x 3 block of test
+	// ground particles around the middle of the view, drawn with the pictures and blending of the game's own ground-aligned
+	// effects (the shock wave ring and the toxin puddle). It works with RemasterGroundParticles on or off, so pictures can
+	// compare the two. Drawing only: nothing is added to the game's particle lists; no random numbers.
+	{
+		static Int s_demo = -1;
+		if (s_demo < 0)
+		{
+			s_demo = strstr(GetCommandLineA(), "-remasterGroundParticlesDemo") != nullptr ? 1 : 0;
+			if (s_demo)
+				NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterGroundParticles: demo on (9 test particles around the middle of the view)");
+		}
+		if (s_demo == 1 && TheTacticalView != nullptr && TheTerrainRenderObject != nullptr && TheGameLogic != nullptr
+			&& TheGameLogic->isInGame() && !TheGameLogic->isInShellGame())
+		{
+			const Coord3D middle = TheTacticalView->getPosition();
+			Vector3 *posArray = m_posBuffer->Get_Array();
+			Real *sizeArray = m_sizeBuffer->Get_Array();
+			Vector4 *RGBAArray = m_RGBABuffer->Get_Array();
+			uint8 *angleArray = m_angleBuffer->Get_Array();
+			static const Real demoSize[9] = { 16.0f, 34.0f, 22.0f, 40.0f, 46.0f, 28.0f, 20.0f, 36.0f, 26.0f };
+			for (Int pass = 0; pass < 2; ++pass)
+			{
+				RefCountPtr<TextureClass> texture;
+				texture.Assign_No_Add_Ref(W3DDisplay::m_assetManager->Get_Texture(pass == 0 ? "EXShockWav.tga" : "EXPuddle.tga"));
+				UnsignedInt n = 0;
+				for (Int k = 0; k < 9; ++k)
+				{
+					if ((k & 1) != pass)
+						continue;
+					const Real x = middle.x + 95.0f * (Real)(k % 3 - 1), y = middle.y + 95.0f * (Real)(k / 3 - 1);
+					posArray[n].Set(x, y, TheTerrainRenderObject->getHeightMapHeight(x, y, nullptr) + 1.0f);
+					sizeArray[n] = demoSize[k];
+					if (pass == 0)
+						RGBAArray[n].Set(1.0f, 0.85f, 0.6f, 1.0f);
+					else
+						RGBAArray[n].Set(0.35f, 1.0f, 0.25f, 1.0f);
+					angleArray[n] = (uint8)(k * 23);
+					++n;
+				}
+				m_batchTexture = texture;
+				m_batchShaderType = ParticleSystemInfo::ADDITIVE;
+				m_batchBillboard = false;
+				m_batchSoftClassic = false;
+				flushParticleBatch(rinfo, n);
+			}
+		}
+	}
+
 		/// @todo lorenzen sez: this should be debug only:
 	TheParticleSystemManager->setOnScreenParticleCount(m_onScreenParticleCount);
 
@@ -479,6 +696,16 @@ void W3DParticleSystemManager::initializeBatch(const ParticleSystem& system, con
 
 void W3DParticleSystemManager::flushParticleBatch(RenderInfoClass& rinfo, UnsignedInt& pointCount)
 {
+	// 0 Hour Remastered (RemasterGroundParticles): a batch of ground-aligned particles is laid on the ground (drawing only;
+	// off = one test and the classic draw below)
+	static const Bool s_groundParticles = RemasterGroundParticles_On();
+	if (pointCount > 0 && s_groundParticles && !m_batchBillboard
+		&& W3DRemaster_DrawGroundParticles(m_batchTexture.Peek(), m_batchShaderType, m_posBuffer->Get_Array(), m_RGBABuffer->Get_Array(),
+			m_sizeBuffer->Get_Array(), m_angleBuffer->Get_Array(), pointCount))
+	{
+		pointCount = 0;
+	}
+
 	if (pointCount > 0)
 	{
 		m_pointGroup->Set_Texture(m_batchTexture.Peek());

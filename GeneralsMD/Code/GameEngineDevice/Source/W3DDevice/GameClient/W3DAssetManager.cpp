@@ -73,6 +73,37 @@
 // so the copy gets the source's normal map. Null (the default) unless normal maps are on with a normal-map folder; client only.
 void (*W3DAssetManager_RecolorHook)(IDirect3DBaseTexture8* recolored, const char* sourceName) = nullptr;
 
+// 0 Hour Remastered (RemasterTeamGlow): the team-colour parts of a model (its HOUSECOLOR meshes) give off a little light of
+// their own colour, so the stripes, flags and panels keep their colour in shade and at night like lit paint, and the brightest
+// ones reach the bloom. Drawing only: it sets the "emissive" colour of the team-colour copy of the model's material, which the
+// classic recolour below already makes for each team colour. Off (the default) = nothing is set.
+#include "GameNetwork/GeneralsOnline/NGMP_include.h"	// NetworkLog (release log)
+bool RemasterTeamGlow_On();	// GlobalData.cpp: Options.ini RemasterTeamGlow / -remasterTeamGlow on|off
+static const float REMASTER_TEAM_GLOW = 0.35f;	// the designed strength: this share of the team colour is given off as light
+
+// 0 when off, else the strength (testing aid -remasterTeamGlowStrength 0..1, read straight from the command line)
+static float W3DRemaster_TeamGlowStrength()
+{
+	static float s_strength = -1.0f;
+	if (s_strength < 0.0f)
+	{
+		s_strength = 0.0f;
+		if (RemasterTeamGlow_On())
+		{
+			s_strength = REMASTER_TEAM_GLOW;
+			const char *arg = strstr(GetCommandLineA(), "-remasterTeamGlowStrength ");
+			if (arg != nullptr)
+			{
+				const float v = (float)atof(arg + 26);
+				if (v >= 0.0f && v <= 1.0f)
+					s_strength = v;
+			}
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterTeamGlow: on (team-colour parts give off %.0f%% of their colour as their own light)", s_strength * 100.0f);
+		}
+	}
+	return s_strength;
+}
+
 
 //---------------------------------------------------------------------
 // Constants
@@ -963,6 +994,21 @@ void W3DAssetManager::Recolor_Vertex_Material(VertexMaterialClass *vmat, const i
 	rgb2.Y = rgb.Y;	//scale colors
 	rgb2.Z = rgb.Z;	//scale colors
 	vmat->Set_Diffuse(rgb2);
+
+	// 0 Hour Remastered (RemasterTeamGlow): a share of the team colour as the material's own light (never less than it had)
+	const float glow = W3DRemaster_TeamGlowStrength();
+	if (glow > 0.0f)
+	{
+		Vector3 emissive;
+		vmat->Get_Emissive(&emissive);
+		emissive.X = MAX(emissive.X, rgb.X * glow);
+		emissive.Y = MAX(emissive.Y, rgb.Y * glow);
+		emissive.Z = MAX(emissive.Z, rgb.Z * glow);
+		vmat->Set_Emissive(emissive);
+		static unsigned int s_count = 0;
+		if (++s_count == 1 || (s_count % 500) == 0)
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterTeamGlow: %u team-colour materials given their glow so far", s_count);
+	}
 }
 
 #ifdef DUMP_PERF_STATS
