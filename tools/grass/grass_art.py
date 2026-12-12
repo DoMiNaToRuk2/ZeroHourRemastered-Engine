@@ -32,6 +32,9 @@ COLS, ROWS = 8, 4
 MIPS = 7
 ALPHA_REF = 128
 MARGIN = 0.94               # content kept inside the cell (no bleeding between cells in the mips)
+FIT = [MARGIN]              # drawing scale of the card being painted (build() shrinks a card until nothing is cut off)
+TIP_FREE = 0.45             # how much of the ground tint the top of a live blade drops (0 = all ground colour)
+EDGE = 0.04                 # left / right / top band of a cell that must stay empty (no cut-off tips, no mip bleeding)
 
 
 # ------------------------------------------------------------------------------------------------ drawing
@@ -47,11 +50,11 @@ class Card:
         """A tapered ribbon along a centre line (blade, leaf, stem, twig, petal). pts: (K,2) in card units 0..1
         (x right, y up, root at y=0); widths: (K,) in card units. col0 at the root, col1 at the tip."""
         P = np.asarray(pts, np.float64).copy()
-        P[:, 0] = 0.5 + (P[:, 0] - 0.5) * MARGIN
-        P[:, 1] *= MARGIN
+        P[:, 0] = 0.5 + (P[:, 0] - 0.5) * FIT[0]
+        P[:, 1] *= FIT[0]
         P *= BIG
         P[:, 1] = BIG - P[:, 1]
-        W = np.asarray(widths, np.float64) * BIG * 0.5 * MARGIN
+        W = np.asarray(widths, np.float64) * BIG * 0.5 * FIT[0]
         d = np.gradient(P, axis=0)
         d /= np.maximum(np.linalg.norm(d, axis=1, keepdims=True), 1e-9)
         perp = np.stack([-d[:, 1], d[:, 0]], 1)
@@ -101,12 +104,14 @@ class Card:
         self.a[yy, xx] = 1.0
         self.n[yy, xx] = nn
         tv = np.full(len(t), tint, np.float32)
+        if tint >= 0.9:                              # round 2: blade tips keep part of their own fresh colour (TIP_FREE),
+            tv *= 1.0 - TIP_FREE * np.clip((t - 0.35) / 0.65, 0, 1) ** 1.2   # so tufts read against the ground
         if root_tint and P[0, 1] > BIG * 0.9:        # parts rooted on the ground: the lowest 15 % blend into the ground colour
             tv = np.maximum(tv, np.clip(1 - t / 0.15, 0, 1))
         self.tint[yy, xx] = tv
 
     def disc(self, cx, cy, r, col, tint=0.0, bump=0.6):
-        cx, cy, r = (0.5 + (cx - 0.5) * MARGIN) * BIG, (1 - cy * MARGIN) * BIG, r * BIG * MARGIN
+        cx, cy, r = (0.5 + (cx - 0.5) * FIT[0]) * BIG, (1 - cy * FIT[0]) * BIG, r * BIG * FIT[0]
         x0, x1 = int(max(cx - r - 2, 0)), int(min(cx + r + 2, BIG))
         y0, y1 = int(max(cy - r - 2, 0)), int(min(cy + r + 2, BIG))
         if x1 <= x0 or y1 <= y0:
@@ -199,7 +204,7 @@ def tuft(c, rng, n, h, spread, w, c0, c1, droop=0.5, tint=1.0, seedheads=0, base
 def flowers(c, rng, petal, centre, n_heads, h, kind="daisy"):
     tuft(c, rng, 14, h * 0.55, 0.5, 0.045, GREEN0, GREEN1, tint=1.0)
     for _ in range(n_heads):
-        ang = rng.normal(0, 0.35)
+        ang = float(np.clip(rng.normal(0, 0.3), -0.45, 0.45))
         L = h * rng.uniform(0.6, 1.0)
         pts = curve((0.5 + rng.normal(0, 0.06), 0.02), ang, L, rng.normal(0, 0.25), k=16)
         c.ribbon(pts, taper(16, 0.014, 0.009), GREEN0, GREEN1, tint=1.0)
@@ -576,9 +581,20 @@ def build(gamedata):
     nrm = np.zeros((ROWS * CELL, COLS * CELL, 4), np.uint8)
     card_rows = []
     for i, (kind, tag, w, h, sway, fn) in enumerate(L):
-        rng = np.random.default_rng(1000 + i)
-        c = Card()
-        fn(c, rng)
+        # paint; if anything reaches the left / right / top edge band (a cut-off tip, or bleeding into the next cell in
+        # the small mips) paint again a little smaller. The card's game size grows by the same factor, so the plant
+        # keeps its size in the world and is no longer cut off.
+        FIT[0] = MARGIN
+        while True:
+            rng = np.random.default_rng(1000 + i)
+            c = Card()
+            fn(c, rng)
+            e = int(EDGE * BIG)
+            if FIT[0] < 0.55 or not ((c.a[:, :e] > 0).any() or (c.a[:, -e:] > 0).any() or (c.a[:e, :] > 0).any()):
+                break
+            FIT[0] *= 0.93
+        w, h = w * MARGIN / FIT[0], h * MARGIN / FIT[0]
+        FIT[0] = MARGIN
         rgb, a, n, tint = downsample(c)
         r, col = divmod(i, COLS)
         ys, xs = slice(r * CELL, (r + 1) * CELL), slice(col * CELL, (col + 1) * CELL)
@@ -644,8 +660,206 @@ def build(gamedata):
                                                                        1 if r[5] == "green" else 0))
         h += ["};", "static const int kZhrGrassTerrainCount = (int)(sizeof(kZhrGrassTerrain) / sizeof(kZhrGrassTerrain[0]));", ""]
         open(os.path.join(OUT, "grass_terrain_table.h"), "w", newline="\r\n").write("\n".join(h))
+        build_api(rows)
     return L, alb, nrm, tiles
 
+
+
+# ------------------------------------------------------------------------------------------------ grasscore API drop
+# tracks\grass-api.md (grasscore e44256a8a): Art\Textures\ZHR_GrassAtlas.dds 2048 x 1024, 4 x 2 cards of 512, A8R8G8B8,
+# full mip chain with per-card coverage-preserving alpha; RGB = albedo MULTIPLIER (0.6..1.0, near neutral; the renderer
+# multiplies by the ground colour x 1.25); alpha 254 = keep own colour (flower heads only); plant on the bottom edge, 10 %
+# side margin; top at ~90 % (GRASS_B, SHRUB) or ~75 % of the card. Art\Textures\ZHR_GrassSets.txt = name / class rules.
+API_CELL = 512
+API_COLS, API_ROWS = 4, 2
+
+
+def api_cards():
+    def flowers_mix(c, r):
+        flowers(c, r, (0.94, 0.94, 0.90), (0.95, 0.75, 0.15), 3, 0.85)
+        flowers(c, r, (0.97, 0.82, 0.12), (0.90, 0.55, 0.05), 2, 0.80, "cup")
+        flowers(c, r, (0.58, 0.36, 0.72), (0.45, 0.25, 0.55), 1, 0.90, "spike")
+
+    def weeds_mix(c, r):
+        broadleaf(c, r, 9, 0.42, LUSH0, GREEN1, upright=0.9)
+        tuft(c, r, 8, 0.45, 0.6, 0.04, GREEN0, GREEN1)
+    # (name, painter, top fill, hue: 'live' | 'dry' | 'cool')
+    return [
+        ("GRASS_A", lambda c, r: tuft(c, r, 44, 0.78, 0.48, 0.040, GREEN0, GREEN1, base_w=0.45), 0.75, "live"),
+        ("GRASS_B", lambda c, r: tuft(c, r, 26, 0.92, 0.30, 0.034, LUSH0, LUSH1, seedheads=4), 0.90, "live"),
+        ("FLOWERS", flowers_mix, 0.75, "live"),
+        ("WEEDS", weeds_mix, 0.75, "live"),
+        ("SHRUB", lambda c, r: shrub(c, r, 0.80, LUSH0, GREEN1, leaves=320), 0.90, "live"),
+        ("DRY_A", lambda c, r: scrub(c, r, 0.85), 0.75, "dry"),
+        ("DRY_B", lambda c, r: (tuft(c, r, 30, 0.80, 0.50, 0.038, DRY0, DRY1, droop=0.8, tint=0.55, seedheads=2)), 0.75, "dry"),
+        ("FROZEN", lambda c, r: frozen(c, r, 24, 0.70), 0.75, "cool"),
+    ]
+
+
+def to_multiplier(rgb, tint, hue, keep):
+    """Natural colours -> the renderer's near-neutral multiplier (0.6..1.0 by brightness, a hint of hue)."""
+    lum = rgb @ np.array([0.30, 0.59, 0.11], np.float32)
+    lo, hi = np.percentile(lum[lum > 0], 5), np.percentile(lum[lum > 0], 98)
+    v = np.clip((lum - lo) / max(hi - lo, 1e-3), 0, 1)
+    v = 0.58 + 0.42 * v
+    h = {"live": (0.94, 1.0, 0.86), "dry": (1.0, 0.96, 0.86), "cool": (0.93, 0.98, 1.0)}[hue]
+    out = v[..., None] * np.array(h, np.float32)[None, None]
+    # a little of the card's own colour variation (relative to its average) so blades are not all one tone
+    mean = rgb.reshape(-1, 3).mean(0) + 1e-3
+    out *= np.clip(1 + 0.25 * (rgb / mean - 1), 0.8, 1.2)
+    out = np.clip(out, 0, 1)
+    out[keep] = rgb[keep]
+    return out
+
+
+def fit_card(rgb, a, n, keep, top):
+    """Crop the plant to its covered box and place it on the bottom edge: 80 % of the width at most, its top at `top`."""
+    S = API_CELL
+    yy, xx = np.nonzero(a > 0.02)
+    y0, y1, x0, x1 = yy.min(), yy.max() + 1, xx.min(), xx.max() + 1
+    cx = (x0 + x1) / 2.0
+    half = max(cx - x0, x1 - cx)
+    x0, x1 = int(np.floor(cx - half)), int(np.ceil(cx + half))
+    pad = lambda img: np.pad(img, ((0, 0), (max(-x0, 0), max(x1 - img.shape[1], 0))) + ((0, 0),) * (img.ndim - 2))
+    off = max(-x0, 0)
+    crop = [pad(x)[y0:y1, x0 + off:x1 + off] for x in (rgb, a, n, keep.astype(np.float32))]
+    h, w = crop[1].shape
+    sc = min(top * S / h, 0.80 * S / w)
+    nh, nw = max(int(round(h * sc)), 1), max(int(round(w * sc)), 1)
+    out = [np.zeros((S, S, 3), np.float32), np.zeros((S, S), np.float32), np.zeros((S, S, 3), np.float32),
+           np.zeros((S, S), np.float32)]
+    out[2][...] = (0, 0, 1)
+    ox = (S - nw) // 2
+    for i, x in enumerate(crop):
+        r = cv2.resize(x * (crop[1][..., None] if x.ndim == 3 else 1) if i != 1 else x, (nw, nh),
+                       interpolation=cv2.INTER_AREA)
+        out[i][S - nh:, ox:ox + nw] = r
+    w = np.maximum(out[1], 1e-6)
+    out[0] = out[0] / w[..., None]
+    out[2] = out[2] / w[..., None]
+    filled = out[1] > 0.004
+    out[0] = bleed(out[0], filled)
+    out[2] = bleed(out[2], filled)
+    out[2][~filled] = (0, 0, 1)
+    out[2] /= np.maximum(np.linalg.norm(out[2], axis=2, keepdims=True), 1e-6)
+    return out[0], out[1], out[2], out[3] > 0.5
+
+
+def full_mips(atlas, cutout, cols, rows, cell):
+    levels = [atlas]
+    cur = atlas.astype(np.float32)
+    cov0 = [[(atlas[r * cell:(r + 1) * cell, c * cell:(c + 1) * cell, 3] >= ALPHA_REF).mean() for c in range(cols)]
+            for r in range(rows)] if cutout else None
+    lv = 0
+    while cur.shape[0] > 1 or cur.shape[1] > 1:
+        lv += 1
+        h, w = max(cur.shape[0] // 2, 1), max(cur.shape[1] // 2, 1)
+        cur = cv2.resize(cur, (w, h), interpolation=cv2.INTER_AREA).reshape(h, w, 4)
+        lvl = np.clip(np.rint(cur), 0, 255).astype(np.uint8)
+        if cutout:
+            cs = cell >> lv
+            for r in range(rows):
+                for c in range(cols):
+                    sl = (slice(r * cs, (r + 1) * cs), slice(c * cs, (c + 1) * cs)) if cs >= 1 else (slice(None), slice(None))
+                    a = cur[sl + (3,)]
+                    target = cov0[r][c] if cs >= 1 else np.mean(cov0)
+                    lo, hi = 0.0, 8.0
+                    for _ in range(24):
+                        mid = (lo + hi) / 2
+                        if (np.clip(a * mid, 0, 255) >= ALPHA_REF).mean() < target:
+                            lo = mid
+                        else:
+                            hi = mid
+                    v = np.clip(np.rint(a * hi), 0, 255)
+                    v[(v == 254)] = 255                  # 254 is the renderer's "keep own colour" marker
+                    lvl[sl + (3,)] = v
+                    if cs < 1:
+                        break
+                if cs < 1:
+                    break
+        levels.append(lvl)
+    return levels
+
+
+def write_dds_argb(path, levels):
+    """Uncompressed A8R8G8B8 DDS (BGRA byte order), full mip chain."""
+    h, w = levels[0].shape[:2]
+    DDSD = 0x1 | 0x2 | 0x4 | 0x1000 | 0x8 | 0x20000      # CAPS HEIGHT WIDTH PIXELFORMAT PITCH MIPMAPCOUNT
+    caps = 0x1000 | 0x8 | 0x400000
+    head = struct.pack("<4s7I", b"DDS ", 124, DDSD, h, w, w * 4, 0, len(levels)) + b"\0" * 44
+    head += struct.pack("<2I4s5I", 32, 0x41, b"\0\0\0\0", 32, 0x00FF0000, 0x0000FF00, 0x000000FF, 0xFF000000)
+    head += struct.pack("<5I", caps, 0, 0, 0, 0)
+    assert len(head) == 128
+    with open(path, "wb") as f:
+        f.write(head)
+        for l in levels:
+            f.write(np.ascontiguousarray(l[..., [2, 1, 0, 3]]).tobytes())
+
+
+SET_API = {"GREEN": ("lush", 1.0), "MEADOW": ("lush", 1.0), "STEPPE": ("field", 1.0), "DIRT": ("field", 1.0),
+           "SCRUB": ("dry", 0.5), "FROZEN": ("frozen", 0.25)}
+
+
+def build_api(rows):
+    out = os.path.join(OUT, "api", "Art", "Textures")
+    os.makedirs(out, exist_ok=True)
+    S = API_CELL
+    alb = np.zeros((API_ROWS * S, API_COLS * S, 4), np.uint8)
+    nrm = np.zeros((API_ROWS * S, API_COLS * S, 4), np.uint8)
+    for i, (name, fn, top, hue) in enumerate(api_cards()):
+        c = Card()
+        fn(c, np.random.default_rng(5000 + i))
+        keep_big = (c.tint < 0.01) & (c.a > 0) & (name == "FLOWERS")
+        keep = cv2.resize(keep_big.astype(np.float32), (S * 2, S * 2), interpolation=cv2.INTER_AREA)
+        def half(x):
+            return cv2.resize(x, (S * 2, S * 2), interpolation=cv2.INTER_AREA)
+        a = half(c.a)
+        w = np.maximum(a, 1e-6)
+        rgb = half(c.rgb * c.a[..., None]) / w[..., None]
+        n = half(c.n * c.a[..., None]) / w[..., None]
+        rgb, a, n, keepm = fit_card(rgb, a, n, keep > 0.5, top)
+        mult = to_multiplier(rgb, None, hue, keepm & (a > 0.5))
+        r_, col = divmod(i, API_COLS)
+        ys, xs = slice(r_ * S, (r_ + 1) * S), slice(col * S, (col + 1) * S)
+        al = srgb8(a)
+        al[al == 254] = 255
+        al[keepm & (al >= ALPHA_REF)] = 254
+        alb[ys, xs, :3] = srgb8(mult)
+        alb[ys, xs, 3] = al
+        nrm[ys, xs, :3] = srgb8(n * 0.5 + 0.5)
+        nrm[ys, xs, 3] = 255
+    write_dds_argb(os.path.join(out, "ZHR_GrassAtlas.dds"), full_mips(alb, True, API_COLS, API_ROWS, S))
+    write_dds_argb(os.path.join(out, "ZHR_GrassAtlas_n.dds"), full_mips(nrm, False, API_COLS, API_ROWS, S))
+    lines = ["# 0 Hour Remastered ground cover: terrain type -> set + density (client-only, grassart track,",
+             "# generated by tools/grass/grass_art.py from every Terrain.ini terrain type, checked on contact sheets).",
+             "# name rules first (exact type names, longest first so GrassMediumType13 wins over GrassMediumType1),",
+             "# then class rules for custom maps' unknown names. Sets: none lush field dry frozen."]
+    named = sorted(rows, key=lambda r: -len(r[0]))
+    for r in named:
+        if r[3] == "-":
+            lines.append("name %s none 0" % r[0])
+        else:
+            st, k = SET_API[r[3]]
+            lines.append("name %s %s %.2f" % (r[0], st, round(r[4] * k, 3)))
+    lines += ["# classes (fallback)",
+              "class GRASS lush 0.9", "class ACCENT_GRASS lush 0.8", "class RESIDENTIAL lush 0.6", "class FIELD field 0.5",
+              "class BEACH_PARK lush 0.4", "class COBBLESTONE_GRASS lush 0.3", "class EASTERN_EUROPE_1 lush 0.6",
+              "class EASTERN_EUROPE_2 lush 0.6", "class EASTERN_EUROPE_3 field 0.4", "class SWISS_1 lush 0.7",
+              "class SWISS_2 lush 0.7", "class SWISS_3 lush 0.5", "class DIRT field 0.3", "class LIVE_DESERT dry 0.15",
+              "class DESERT_1 dry 0.06", "class DESERT_2 dry 0.06", "class DESERT_3 dry 0.05", "class DRY_DESERT dry 0.04",
+              "class SNOW_1 frozen 0.03", "class SNOW_2 frozen 0.03", "class SNOW_3 frozen 0.02", "class FLAT_SNOW frozen 0.03",
+              "class CHINA field 0.2", "class TRANSITION none 0"]
+    open(os.path.join(out, "ZHR_GrassSets.txt"), "w", newline="\r\n").write("\n".join(lines) + "\n")
+    # preview of the drop: albedo over a mid ground colour (tinted x1.25 like the renderer) + raw multiplier + normals
+    H, W = alb.shape[:2]
+    ground = np.array([110, 120, 70], np.float32)
+    a = (alb[..., 3:4] >= ALPHA_REF).astype(np.float32)
+    keepv = (alb[..., 3:4] == 254)
+    tinted = np.where(keepv, alb[..., :3], np.clip(alb[..., :3] / 255.0 * ground * 1.25, 0, 255))
+    chk = ((np.indices((H, W)).sum(0) // 16) % 2 * 30 + 70).astype(np.float32)[..., None]
+    img = np.concatenate([tinted * a + chk * (1 - a), alb[..., :3] * a + chk * (1 - a), nrm[..., :3] * a + chk * (1 - a)], 0)
+    cv2.imwrite(os.path.join(OUT, "api_preview.png"), cv2.cvtColor(cv2.resize(img.astype(np.uint8), (W // 2, img.shape[0] // 2),
+                                                                             interpolation=cv2.INTER_AREA), cv2.COLOR_RGB2BGR))
 
 # ------------------------------------------------------------------------------------------------ boards
 def preview(L, alb, nrm, tiles):
@@ -718,6 +932,21 @@ def preview(L, alb, nrm, tiles):
                     [cv2.IMWRITE_JPEG_QUALITY, 88])
 
 
+def write_pack(pack_dir):
+    """Install pack 0HR_Grass.hdbig (goes to GameData\\RemasterModels\\): art\\textures\\ZHR_GrassAtlas.dds + _N.dds, the
+    paths the renderer (grasscore) looks up through the game file system. Not in git (assets stay out of git)."""
+    sys.path.insert(0, os.path.join(HERE, "..", "..", "..", "tools", "hdtex"))
+    import zhfs  # our own BIG reader / writer (main repo tools\\hdtex\\zhfs.py)
+    os.makedirs(pack_dir, exist_ok=True)
+    files = [("art\\textures\\" + n, open(os.path.join(OUT, n), "rb").read())
+             for n in ("ZHR_GrassAtlas.dds", "ZHR_GrassAtlas_N.dds")]
+    path = os.path.join(pack_dir, "0HR_Grass.hdbig")
+    zhfs.write_big(path, files)
+    got = sorted(p.lower() for p, _, _ in zhfs.read_big_index(path))
+    assert got == ["art\\textures\\zhr_grassatlas.dds", "art\\textures\\zhr_grassatlas_n.dds"], got
+    print("PACK", path, os.path.getsize(path))
+
+
 def main():
     if len(sys.argv) < 2 or sys.argv[1] != "build":
         print(__doc__)
@@ -728,6 +957,10 @@ def main():
     L, alb, nrm, tiles = build(gd)
     if "--no-board" not in sys.argv:
         preview(L, alb, nrm, tiles)
+    pack_dir = os.path.abspath(os.path.join(HERE, "..", "..", "..", "tests", "x64stage", "grass"))
+    if "--pack-out" in sys.argv:
+        pack_dir = sys.argv[sys.argv.index("--pack-out") + 1]
+    write_pack(pack_dir)
     print("BUILD OK", OUT)
     return 0
 
