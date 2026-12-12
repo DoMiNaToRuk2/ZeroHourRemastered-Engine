@@ -2423,6 +2423,16 @@ Int parseRemasterGroundParticles(char *args[], int num)
 	return 2;
 }
 
+// 0 Hour Remastered (wind): -remasterBlowingSand <on|off> overrides RemasterBlowingSand. Drawing only.
+Int parseRemasterBlowingSand(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterBlowingSandSwitch = args[1];
+	}
+	return 2;
+}
+
 // 0 Hour Remastered testing aid: -remasterSkyAmbientStrength <0..3> (1 = the designed look). Drawing only.
 Int parseRemasterSkyAmbientStrength(char *args[], int num)
 {
@@ -3402,6 +3412,7 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterAlphaToCoverage", parseRemasterAlphaToCoverage },
 	{ "-remasterTeamGlow", parseRemasterTeamGlow },
 	{ "-remasterGroundParticles", parseRemasterGroundParticles },
+	{ "-remasterBlowingSand", parseRemasterBlowingSand },
 	{ "-remasterSkyAmbientStrength", parseRemasterSkyAmbientStrength },
 	{ "-remasterRoadWheels", parseRemasterRoadWheels },
 	{ "-remasterTankDeaths", parseRemasterTankDeaths },

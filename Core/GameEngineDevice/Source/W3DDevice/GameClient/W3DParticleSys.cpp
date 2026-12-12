@@ -54,6 +54,13 @@
 
 bool RemasterGroundParticles_On();	// GlobalData.cpp: Options.ini RemasterGroundParticles / -remasterGroundParticles on|off
 
+// 0 Hour Remastered (wind, W3DRemasterWindDrift.cpp): smoke / dust is DRAWN a little downwind (the copy of the position that
+// goes to the screen; the game's particles are never moved) and blowing sand wisps near the camera. Drawing only.
+bool W3DRemasterWindDrift_FrameBegin();
+bool W3DRemasterWindDrift_SystemDrifts(int shader, int priority, bool billboard, bool groundAligned, bool plainParticles);
+void W3DRemasterWindDrift_Offset(float x, float y, float ageSeconds, float* ox, float* oy);
+int W3DRemasterWindDrift_FillSand(const float cam[3], const float fwd[3], Vector3* pos, Vector4* rgba, float* sizes, unsigned char* angles, int maxCount, TextureClass** texture);
+
 
 //------------------------------------------------------------------------------ Performance Timers
 //#include "Common/PerfMetrics.h"
@@ -340,6 +347,9 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 	if (newFire && s_newFireFrames == nullptr)
 		s_newFireFrames = NEW_REF( ShareBufferClass<uint8>, (MAX_POINTS_PER_GROUP, "W3DParticleSystemManager::s_newFireFrames") );
 
+	// 0 Hour Remastered (wind): off (or missing) = one test here and one per system below
+	const Bool windDrift = W3DRemasterWindDrift_FrameBegin();
+
 	ParticleSystemManager::ParticleSystemList &particleSysList = TheParticleSystemManager->getAllParticleSystems();
 	for( ParticleSystemManager::ParticleSystemListIt it = particleSysList.begin(); it != particleSysList.end(); ++it)
 	{
@@ -442,6 +452,10 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 
 		UnsignedInt startCount = pointCount;
 
+		// 0 Hour Remastered (wind): does this system's smoke / dust drift downwind? (drawn copy only)
+		const Bool drifts = windDrift && W3DRemasterWindDrift_SystemDrifts((int)sys->getShaderType(), (int)sys->getPriority(),
+			sys->shouldBillboard() != FALSE, sys->m_isGroundAligned != FALSE, !sys->isUsingStreak() && !sys->isUsingDrawables());
+
 		// build W3D particle buffer
 		Vector3 *posArray = m_posBuffer->Get_Array();
 		Real *sizeArray = m_sizeBuffer->Get_Array();
@@ -470,6 +484,16 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 			posArray[pointCount].X = pos->x;
 			posArray[pointCount].Y = pos->y;
 			posArray[pointCount].Z = pos->z;
+
+			if (drifts)	// 0 Hour Remastered (wind): drawn downwind by the particle's age (the particle itself stays where it is)
+			{
+				const UnsignedInt left = p->getLifetimeLeft();
+				const Real age = (p->m_lifetime > left ? (Real)(p->m_lifetime - left) : 0.0f) * (1.0f / (Real)LOGICFRAMES_PER_SECOND);
+				Real ox = 0.0f, oy = 0.0f;
+				W3DRemasterWindDrift_Offset(pos->x, pos->y, age, &ox, &oy);
+				posArray[pointCount].X += ox;
+				posArray[pointCount].Y += oy;
+			}
 
 			sizeArray[pointCount] = psize;
 
@@ -691,6 +715,38 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 				m_batchSoftClassic = false;
 				flushParticleBatch(rinfo, n);
 			}
+		}
+	}
+
+	// 0 Hour Remastered (wind): blowing sand (snow) wisps lying just over the ground near the camera, downwind. Not part of
+	// the game's particle lists; drawn with the shared buffers after every batch was flushed. Drawing only.
+	if (windDrift)
+	{
+		TextureClass *sandTexture = nullptr;
+		// the camera this frame is drawn with (the wisps go where the picture looks, whoever placed the camera)
+		const Matrix3D& camTm = rinfo.Camera.Get_Transform();
+		const Vector3 camAt = camTm.Get_Translation();
+		const Vector3 camFwd = -camTm.Get_Z_Vector();
+		const float cam3[3] = { camAt.X, camAt.Y, camAt.Z }, fwd3[3] = { camFwd.X, camFwd.Y, camFwd.Z };
+		const Int n = W3DRemasterWindDrift_FillSand(cam3, fwd3, m_posBuffer->Get_Array(), m_RGBABuffer->Get_Array(), m_sizeBuffer->Get_Array(),
+			m_angleBuffer->Get_Array(), MAX_POINTS_PER_GROUP, &sandTexture);
+		// laid on the drawn ground with the ground-particle grid (follows slopes); the flat point-group squares only if
+		// that cannot run
+		if (n > 0 && sandTexture != nullptr && W3DRemaster_DrawGroundParticles(sandTexture, ParticleSystemInfo::ALPHA,
+			m_posBuffer->Get_Array(), m_RGBABuffer->Get_Array(), m_sizeBuffer->Get_Array(), m_angleBuffer->Get_Array(), (UnsignedInt)n))
+		{
+		}
+		else if (n > 0 && sandTexture != nullptr && m_pointGroup != nullptr)
+		{
+			m_pointGroup->Set_Texture(sandTexture);
+			m_pointGroup->Set_Shader(ShaderClass::_PresetAlphaSpriteShader);
+			m_pointGroup->Set_Flag(PointGroupClass::TRANSFORM, true);
+			m_pointGroup->Set_Point_Mode(PointGroupClass::QUADS);
+			m_pointGroup->Set_Arrays(m_posBuffer, m_RGBABuffer, nullptr, m_sizeBuffer, m_angleBuffer, nullptr, n);
+			m_pointGroup->Set_Billboard(false);	// laid flat, turned along the wind
+			m_pointGroup->Set_Point_Frame(0);
+			DX8Wrapper_SoftParticleClass = 0;
+			m_pointGroup->Render(rinfo);
 		}
 	}
 
