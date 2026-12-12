@@ -363,7 +363,7 @@ namespace
 			s = 0.7f;
 		Layout& L = s_layout;
 		L.s = s;
-		const Int barW = (Int)(700.0f * s), barH = (Int)(30.0f * s);
+		const Int barW = (Int)(800.0f * s), barH = (Int)(30.0f * s);
 		L.bar = { (W - barW) / 2, (Int)(6.0f * s), barW, barH };
 		const Int pad = (Int)(3.0f * s) > 1 ? (Int)(3.0f * s) : 1;
 		const Int bh = barH - 2 * pad;
@@ -372,11 +372,11 @@ namespace
 		x += L.play.w + (Int)(8.0f * s);
 		for (Int i = 0; i < kNumSpeeds; ++i)
 		{
-			L.speed[i] = { x, L.bar.y + pad, (Int)(38.0f * s), bh };
-			x += L.speed[i].w + (Int)(2.0f * s);
+			L.speed[i] = { x, L.bar.y + pad, (Int)(48.0f * s), bh };
+			x += L.speed[i].w + (Int)(4.0f * s);
 		}
-		x += (Int)(10.0f * s);
-		const Int timeW = (Int)(130.0f * s);
+		x += (Int)(12.0f * s);
+		const Int timeW = (Int)(140.0f * s);
 		L.track = { x, L.bar.y, L.bar.x + barW - timeW - (Int)(10.0f * s) - x, barH };
 		L.time = { L.bar.x + barW - timeW, L.bar.y, timeW - pad, barH };
 		L.valid = TRUE;
