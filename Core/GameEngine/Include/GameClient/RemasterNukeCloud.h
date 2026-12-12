@@ -21,8 +21,8 @@
 // DRAWING ONLY. The particle drawing code (W3DParticleSystemManager::doParticles) shows us every particle system once per
 // drawn frame. The game's own mushroom systems (Nuke*, NukeCannon*, NukeGLA*) tell us where and when a nuke went off; we then
 // hand a mushroom shape (W3DRemasterNukeCloudMath.h) to the shared cloud renderer and, while that renderer is drawing, the
-// classic flat cap / stem / rolling ring systems are not drawn (they still run exactly as before - nothing about the particles
-// changes). Flash, ground fire ring, blast / shock waves, the fireball and the radiation glow stay.
+// classic cap / stem / rolling ring / flat fireball-disc systems are not drawn (they still run exactly as before - nothing about the particles
+// changes). Flash, ground fire ring, blast / shock waves and the radiation glow stay (our cloud draws its own glowing fireball).
 // Nothing the game logic reads is touched, no random numbers are drawn, nothing is saved.
 // Switch: the cloud renderer's RemasterVolumetricClouds (Off when missing). Implementation: W3DRemasterNukeCloud.cpp.
 

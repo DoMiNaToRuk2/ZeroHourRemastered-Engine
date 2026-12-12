@@ -90,17 +90,9 @@ namespace
 		return false;
 	}
 
-	float partDelay(int family, int part)
-	{
-		switch (part)
-		{
-			case PART_EXPLOSION: return 0.2f;
-			case PART_MRING: return 1.0f;
-			case PART_CLOUDRING: return 2.0f;
-			case PART_STEM: return family == ZHRNuke::FAMILY_BIG ? 2.0f : 0.2f;
-			default: return 0.0f;
-		}
-	}
+	/// Seconds between the blast and the moment this system is first seen. The FX list makes ALL its systems at the blast and
+	/// gives the later ones an initial delay inside the system, so every part is seen at the blast itself.
+	float partDelay(int family, int part) { (void)family; (void)part; return 0.0f; }
 
 	Kind classify(const AsciiString& name)
 	{
@@ -288,6 +280,6 @@ Bool RemasterNukeCloud_SkipSystem(ParticleSystem* sys)
 	else
 		seen->second = s_frame;
 
-	// while the new cloud is drawn, the classic flat cap, stem and rolling ring are not
-	return s_available && (k.part == PART_CLOUDRING || k.part == PART_STEM || k.part == PART_MRING);
+	// while the new cloud is drawn, the classic cap, stem, rolling ring and the huge flat additive "fireball" disc are not
+	return s_available && (k.part == PART_CLOUDRING || k.part == PART_STEM || k.part == PART_MRING || k.part == PART_EXPLOSION);
 }
