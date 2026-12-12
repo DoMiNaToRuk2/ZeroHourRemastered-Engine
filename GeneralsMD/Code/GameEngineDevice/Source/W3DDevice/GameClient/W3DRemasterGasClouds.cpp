@@ -51,7 +51,6 @@ namespace
 		float colour[3], glow;
 		int firstFrame, lastNewFrame, lastSeenFrame;
 		unsigned int maxSystemId;
-		int handle;			///< cloud renderer handle (0 = none yet)
 		float lastStrength;
 	};
 
@@ -147,13 +146,10 @@ namespace
 
 	void forget(Field& f, const char* why)
 	{
-		if (f.handle != 0)
-			W3DRemasterGasSink_Destroy(f.handle);
 		if (s_log > 0)
 			NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterGasClouds: %s field at %.0f,%.0f (radius %.0f) %s, frames %d..%d",
 				kindName(f.kind), f.x, f.y, f.radius, why, f.firstFrame, f.lastNewFrame);
 		f.used = false;
-		f.handle = 0;
 	}
 
 	// ------------------------------------------------------------------------------------------------ testing aid
@@ -266,17 +262,8 @@ bool W3DRemasterGas_FrameBegin()
 		s_log = (commandLineValue("-remasterGasLog", word, sizeof(word)) && (_stricmp(word, "on") == 0 || _stricmp(word, "1") == 0)) ? 1 : 0;
 	}
 	runDemo();	// testing aid: nothing without -remasterGasDemo
-	const bool was = s_active;
+	// switched off / trimmed to classic: no fog is handed over, the classic puddles show again
 	s_active = W3DRemasterGasSink_Available();
-	if (was && !s_active)	// switched off / trimmed to classic: drop every cloud, the classic puddles show again
-	{
-		for (int i = 0; i < ZHRGas::MAX_FIELDS; ++i)
-			if (s_fields[i].used && s_fields[i].handle != 0)
-			{
-				W3DRemasterGasSink_Destroy(s_fields[i].handle);
-				s_fields[i].handle = 0;
-			}
-	}
 	return s_active;
 }
 
@@ -389,9 +376,6 @@ void W3DRemasterGas_FrameEnd()
 		c.b = f.colour[2];
 		c.glow = f.glow;
 		c.seed = (unsigned int)i * 2654435761u + (unsigned int)f.firstFrame;
-		if (f.handle == 0)
-			f.handle = W3DRemasterGasSink_Create(c);
-		else
-			W3DRemasterGasSink_Update(f.handle, c);
+		W3DRemasterGasSink_Draw(c);
 	}
 }

@@ -108,11 +108,11 @@ namespace ZHRGas
 		return s * s * (3.0f - 2.0f * s);
 	}
 
-	/// Fog slab height for a field radius: low and heavy (about a fifth of the radius, 6..40 units).
+	/// Fog slab height for a field radius: low and heavy (about a fifth of the radius, 8..40 units).
 	inline float fogHeight(float radius)
 	{
 		float h = radius * 0.2f;
-		return h < 6.0f ? 6.0f : (h > 40.0f ? 40.0f : h);
+		return h < 8.0f ? 8.0f : (h > 40.0f ? 40.0f : h);
 	}
 
 	/// The fog colour from the system's brightest colour key (0..1 each): the game's own hue, a little calmer (mixed 20%

@@ -17,7 +17,7 @@
 */
 
 // 0 Hour Remastered (gas clouds): the small adapter between the gas field tracker (W3DRemasterGasClouds.cpp) and the shared
-// volumetric cloud renderer (cloudcore). Only W3DRemasterGasSink.cpp knows the renderer's API. DRAWING ONLY.
+// volumetric cloud renderer (cloudcore, W3DRemasterClouds.h). Only W3DRemasterGasSink.cpp knows the renderer's API. DRAWING ONLY.
 
 #pragma once
 
@@ -29,10 +29,8 @@ struct W3DRemasterGasCloud
 	float strength;		///< 0..1 overall density (fade in / out with the field's life)
 	float r, g, b;		///< base colour 0..1
 	float glow;			///< small self-light 0..1 (reads at night)
-	unsigned int seed;	///< per-field noise offset (not random: from the slot and the first frame)
+	unsigned int seed;	///< per-field look (not random: from the slot and the first frame)
 };
 
-bool W3DRemasterGasSink_Available();					///< the renderer draws clouds this frame (switch on, not trimmed to classic)
-int W3DRemasterGasSink_Create(const W3DRemasterGasCloud& c);	///< returns a handle (0 = could not)
-void W3DRemasterGasSink_Update(int handle, const W3DRemasterGasCloud& c);
-void W3DRemasterGasSink_Destroy(int handle);
+bool W3DRemasterGasSink_Available();				///< the renderer draws clouds this frame (switch on, not trimmed to classic)
+void W3DRemasterGasSink_Draw(const W3DRemasterGasCloud& c);	///< draw this field's fog in the current frame (call every drawn frame)

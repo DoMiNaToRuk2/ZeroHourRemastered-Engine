@@ -16,25 +16,48 @@
 **	along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-// 0 Hour Remastered (gas clouds): adapter to the shared volumetric cloud renderer. Until the renderer's API is merged in,
-// the renderer is "not available", so the classic puddles are drawn exactly as before.
+// 0 Hour Remastered (gas clouds): adapter to the shared volumetric cloud renderer (cloudcore). Immediate mode: every drawn
+// frame each live field is handed over as a FOG cloud; the renderer lights it with the map's sun / sky (night maps get dark
+// fog by themselves; the small glow keeps it readable), self-shadows it, blends it softly into the scene and lets the shared
+// wind carry the billows (the fog itself stays on the field). DRAWING ONLY.
 
 #include "W3DDevice/GameClient/W3DRemasterGasSink.h"
+#include "W3DDevice/GameClient/W3DRemasterClouds.h"
 
 bool W3DRemasterGasSink_Available()
 {
-	return false;
+	return W3DRemasterClouds_Drawing();
 }
 
-int W3DRemasterGasSink_Create(const W3DRemasterGasCloud&)
+void W3DRemasterGasSink_Draw(const W3DRemasterGasCloud& c)
 {
-	return 0;
-}
-
-void W3DRemasterGasSink_Update(int, const W3DRemasterGasCloud&)
-{
-}
-
-void W3DRemasterGasSink_Destroy(int)
-{
+	if (c.strength <= 0.001f)
+		return;
+	W3DRemasterCloudDesc d;
+	ZhrCloudsMath::toxinFog(d, c.x, c.y, c.z, c.radius);
+	// the renderer's density box reaches 1.08 x radius with a soft edge: keep the visible fog on the field's own circle
+	d.radius = c.radius * 0.94f;
+	d.height = c.height;
+	d.opacity = c.strength;
+	d.density = 1.0f;
+	d.litColor[0] = c.r;
+	d.litColor[1] = c.g;
+	d.litColor[2] = c.b;
+	d.shadeColor[0] = c.r * 0.42f;
+	d.shadeColor[1] = c.g * 0.42f;
+	d.shadeColor[2] = c.b * 0.42f;
+	d.glowColor[0] = c.r * c.glow;
+	d.glowColor[1] = c.g * c.glow;
+	d.glowColor[2] = c.b * c.glow;
+	d.glowRadius = c.radius * 1.1f;
+	d.glowZ = c.z + c.height * 0.15f;
+	d.noiseScale = c.radius * 0.4f + 8.0f;
+	d.churn = 0.8f;			// slow, heavy rolling
+	d.windDrift = 0.35f;	// drifts a little with the wind; the fog stays on the field
+	d.shadow = 0.2f;
+	d.seed = (float)(c.seed % 1000u);
+	d.shapeParams[0] = 0.7f;	// soft top
+	d.shapeParams[1] = 0.25f;	// soft rim, inside the field
+	d.shapeParams[2] = 0.85f;	// heavy: hugs the ground
+	W3DRemasterClouds_Add(d);
 }
