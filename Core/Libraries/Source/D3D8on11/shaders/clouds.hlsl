@@ -102,6 +102,22 @@ float Jitter(float2 p)
 	return frac(52.9829189 * frac(dot(p, float2(0.06711056, 0.00583715))));
 }
 
+/// The fog's shape (see ShapeProfile)
+float FogProfile(float4 sp, float R, float H, float r, float h, float warp, float bump, float rough, float foot)
+{
+	// fog: p0 top softness, p1 edge softness, p2 heaviness (thickest at the ground)
+	const float edgeSoft = clamp(sp.y, 0.05, 1.0), topSoft = clamp(sp.x, 0.05, 1.0);
+	// a ragged rim: the last ~15 % of the radius frays out with the billows
+	const float edge = 1.0 - smoothstep(1.0 - max(edgeSoft, 0.15), 1.0, r / R + rough * 0.6);
+	// a lumpy top: the big slow warp and the billows lift the top between about 0.45 and 1.5 x the height, so the sun
+	// lights rolling heaps with shaded hollows between them instead of one flat sheet
+	const float topH = H * clamp(1.0 + 0.4 * warp + 0.9 * bump, 0.45, 1.5);
+	const float top = 1.0 - smoothstep(1.0 - topSoft, 1.0, h / topH);
+	const float vert = top * lerp(1.0, exp(-1.6 * max(h / H, 0.0)), saturate(sp.z));
+	// never past the radius (+ a 5 % feather), whatever the billows do
+	return edge * vert * foot * (1.0 - smoothstep(0.95, 1.05, r / R));
+}
+
 /// The cloud's shape: 0..1 coverage at q (world, relative to the cloud's foot). warp (-1..1, large and slow) bends the outline,
 /// bump (-0.5..0.5, the billows) pushes it in and out: round heaps on the outline instead of a smooth ball.
 float ShapeProfile(uint s, float3 q, float warp, float bump)
@@ -114,21 +130,11 @@ float ShapeProfile(uint s, float3 q, float warp, float bump)
 	const float h = q.z;
 	const float foot = smoothstep(-0.04 * H - 2.0, 0.0, h);
 	const float rough = warp * 0.22 - bump * 0.55;	// added to a normalised distance (1 = the outline)
-	if (shape == 0)
-	{
-		// fog: p0 top softness, p1 edge softness, p2 heaviness (thickest at the ground)
-		const float edgeSoft = clamp(sp.y, 0.05, 1.0), topSoft = clamp(sp.x, 0.05, 1.0);
-		// a ragged rim: the last ~15 % of the radius frays out with the billows
-		const float edge = 1.0 - smoothstep(1.0 - max(edgeSoft, 0.15), 1.0, r / R + rough * 0.6);
-		// a lumpy top: the big slow warp and the billows lift the top between about 0.45 and 1.5 x the height, so the sun
-		// lights rolling heaps with shaded hollows between them instead of one flat sheet
-		const float topH = H * clamp(1.0 + 0.4 * warp + 0.9 * bump, 0.45, 1.5);
-		const float top = 1.0 - smoothstep(1.0 - topSoft, 1.0, h / topH);
-		const float vert = top * lerp(1.0, exp(-1.6 * max(h / H, 0.0)), saturate(sp.z));
-		// never past the radius (+ a 5 % feather), whatever the billows do
-		return edge * vert * foot * (1.0 - smoothstep(0.95, 1.05, r / R));
-	}
-	if (shape == 1)
+	// one exit at the end (fxc's uninitialised-value check trips over the early exits here)
+	float res;
+	[branch] if (shape == 0)
+		res = FogProfile(sp, R, H, r, h, warp, bump, rough, foot);
+	else if (shape == 1)
 	{
 		// mushroom: p0 stem radius, p1 cap centre height, p2 cap half thickness, p3 cap radius, p4 ring radius, p5 ring thickness
 		const float stemR = max(sp.x, 0.02) * R, capZ = sp.y * H, capT = max(sp.z, 0.02) * H, capR = max(sp.w, 0.05) * R;
@@ -150,30 +156,34 @@ float ShapeProfile(uint s, float3 q, float warp, float bump)
 			const float skirt = (1.0 - smoothstep(0.7, 1.15, r / ringR + rough * 0.3)) * (1.0 - smoothstep(0.0, ringT * 0.8, h + bump * ringT)) * 0.6;
 			v = max(v, max(1.0 - smoothstep(0.5, 1.0, tr + rough), skirt) * foot * 0.65);	// thinner than the cloud above
 		}
-		return v;
+		res = v;
 	}
-	if (shape == 3)
+	else if (shape == 3)
 	{
 		// torus: p0 the ring's middle radius (x radius); the tube reaches the radius sideways and the height up
 		const float ringR = clamp(sp.x, 0.05, 0.95) * R;
 		const float tube = R - ringR;
 		const float hc = H * 0.5;
 		const float e = length(float2((r - ringR) / tube, (h - hc) / hc));
-		return 1.0 - smoothstep(0.6, 1.0, e + rough);
+		res = 1.0 - smoothstep(0.6, 1.0, e + rough);
 	}
-	if (shape == 4)
+	else if (shape == 4)
 	{
 		// column: radius at the foot, p0 x radius at the top, soft round ends
 		const float hn = saturate(h / H);
 		const float cr = R * lerp(1.0, clamp(sp.x, 0.05, 4.0), hn);
 		const float side = 1.0 - smoothstep(0.6, 1.0, r / cr + rough * 0.8);
 		const float ends = smoothstep(-0.02, 0.06, h / H) * (1.0 - smoothstep(0.9, 1.0, h / H + rough * 0.1));
-		return side * ends;
+		res = side * ends;
 	}
-	// puff: a rounded heap standing on its foot
-	const float hc = H * 0.5;
-	const float e = length(float3(q.xy / R, (h - hc) / hc));
-	return (1.0 - smoothstep(0.6, 1.0, e + rough)) * foot;
+	else
+	{
+		// puff: a rounded heap standing on its foot
+		const float hc = H * 0.5;
+		const float e = length(float3(q.xy / R, (h - hc) / hc));
+		res = (1.0 - smoothstep(0.6, 1.0, e + rough)) * foot;
+	}
+	return res;
 }
 
 float3 NoisePoint(uint s, float3 p)
