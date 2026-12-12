@@ -946,6 +946,8 @@ enum RemasterCloudShape
 	REMASTER_CLOUD_SHAPE_FOG = 0,	///< a ground-hugging layer: a soft-edged disc of radius x height, thickest at the ground
 	REMASTER_CLOUD_SHAPE_MUSHROOM,	///< stem + cap + ground ring (shape[0..5]); with a small cap high up = a rising fireball
 	REMASTER_CLOUD_SHAPE_PUFF,	///< one soft rounded heap (a ball when height = 2 x radius, flatter when lower)
+	REMASTER_CLOUD_SHAPE_TORUS,	///< a ring standing on its foot: shape[0] = the ring's middle radius (x radius), its tube reaches radius
+	REMASTER_CLOUD_SHAPE_COLUMN,	///< an upright column from the foot to height: radius at the foot, shape[0] x radius at the top
 	REMASTER_CLOUD_SHAPE_COUNT
 };
 struct RemasterCloud

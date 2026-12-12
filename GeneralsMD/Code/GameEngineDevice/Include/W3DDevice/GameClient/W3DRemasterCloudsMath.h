@@ -29,7 +29,9 @@ enum W3DRemasterCloudShape
 {
 	W3DREMASTER_CLOUD_FOG = 0,	///< ground-hugging layer (toxin, anthrax fields)
 	W3DREMASTER_CLOUD_MUSHROOM = 1,	///< stem + cap + ground ring (nuke); small high cap = rising fireball
-	W3DREMASTER_CLOUD_PUFF = 2,	///< one rounded heap (gas shell bursts, small clouds)
+	W3DREMASTER_CLOUD_PUFF = 2,	///< one rounded heap (gas shell bursts, small clouds); an ellipsoid: foot z = centre - rz, height = 2 rz
+	W3DREMASTER_CLOUD_TORUS = 3,	///< a ring (cap rim, ground surge): shapeParams[0] = ring middle radius (x radius), tube reaches radius
+	W3DREMASTER_CLOUD_COLUMN = 4,	///< an upright column (stem): radius at the foot, shapeParams[0] x radius at the top
 };
 
 /// One cloud as the game side describes it (world units, z up). Every field blends between keys (shape comes from the first key).
@@ -53,6 +55,7 @@ struct W3DRemasterCloudDesc
 	float rise;	///< world units per second the billows climb through the shape (a rising column); 0 = none
 	float windDrift;	///< 0..1: how much the shared client wind carries the billows (the cloud itself stays put)
 	float shapeParams[6];	///< see W3DRemasterClouds.h
+	float scrollX, scrollY, scrollZ;	///< world units added to the billows' place (set it yourself per frame for your own roll / scroll)
 };
 
 /// A key of a timed cloud: at = 0..1 of its life
@@ -199,24 +202,27 @@ inline void toxinFog(W3DRemasterCloudDesc& d, float x, float y, float z, float r
 	defaults(d, W3DREMASTER_CLOUD_FOG);
 	d.x = x; d.y = y; d.z = z;
 	d.radius = radius;
-	d.height = radius * 0.32f + 12.0f;
-	d.density = 0.9f;
+	d.height = radius * 0.2f + 10.0f;
+	d.density = 0.75f;
+	d.shapeParams[0] = 0.8f;	// a soft top
+	d.shapeParams[1] = 0.5f;	// a wide soft edge
+	d.shapeParams[2] = 0.8f;	// heavy: thickest at the ground
 	setColor(d.litColor, 0.55f, 0.95f, 0.30f);
 	setColor(d.shadeColor, 0.22f, 0.48f, 0.12f);
 	setColor(d.glowColor, 0.05f, 0.14f, 0.02f);	// a faint sickly glow from within (also readable at night)
 	d.glowRadius = radius * 1.2f;
 	d.glowX = x; d.glowY = y; d.glowZ = z + d.height * 0.2f;
-	d.noiseScale = radius * 0.45f + 10.0f;
+	d.noiseScale = radius * 0.6f + 10.0f;
 	d.churn = 1.2f;
 	d.shadow = 0.25f;
 	d.windDrift = 0.6f;
 }
 
-/// An anthrax field's fog (beta: purple-blue; gamma: deeper blue)
+/// An anthrax field's fog (the game's own colours: beta deeper blue, gamma purple)
 inline void anthraxFog(W3DRemasterCloudDesc& d, float x, float y, float z, float radius, bool gamma)
 {
 	toxinFog(d, x, y, z, radius);
-	if (gamma)
+	if (!gamma)
 	{
 		setColor(d.litColor, 0.45f, 0.55f, 1.0f);
 		setColor(d.shadeColor, 0.20f, 0.20f, 0.55f);
@@ -248,7 +254,7 @@ inline int nukeKeys(W3DRemasterCloudKey* keys, float x, float y, float z, float 
 	k0.height = size * 0.7f;
 	k0.density = 2.0f;
 	k0.rise = size * 0.25f;
-	k0.shapeParams[0] = 0.12f; k0.shapeParams[1] = 0.5f; k0.shapeParams[2] = 0.42f; k0.shapeParams[3] = 0.8f; k0.shapeParams[4] = 0.6f; k0.shapeParams[5] = 0.12f;
+	k0.shapeParams[0] = 0.12f; k0.shapeParams[1] = 0.5f; k0.shapeParams[2] = 0.42f; k0.shapeParams[3] = 0.8f; k0.shapeParams[4] = 0.5f; k0.shapeParams[5] = 0.12f;
 	setColor(k0.litColor, 1.0f, 0.7f, 0.35f);
 	setColor(k0.shadeColor, 0.9f, 0.35f, 0.1f);
 	setColor(k0.glowColor, 14.0f, 6.0f, 1.6f);
@@ -260,7 +266,7 @@ inline int nukeKeys(W3DRemasterCloudKey* keys, float x, float y, float z, float 
 	k1.height = size * 2.4f;
 	k1.density = 1.6f;
 	k1.rise = size * 0.12f;
-	k1.shapeParams[0] = 0.14f; k1.shapeParams[1] = 0.8f; k1.shapeParams[2] = 0.15f; k1.shapeParams[3] = 0.62f; k1.shapeParams[4] = 0.95f; k1.shapeParams[5] = 0.06f;
+	k1.shapeParams[0] = 0.14f; k1.shapeParams[1] = 0.8f; k1.shapeParams[2] = 0.15f; k1.shapeParams[3] = 0.62f; k1.shapeParams[4] = 0.62f; k1.shapeParams[5] = 0.05f;
 	setColor(k1.litColor, 0.95f, 0.72f, 0.5f);
 	setColor(k1.shadeColor, 0.5f, 0.3f, 0.2f);
 	setColor(k1.glowColor, 4.0f, 1.4f, 0.35f);
@@ -272,7 +278,7 @@ inline int nukeKeys(W3DRemasterCloudKey* keys, float x, float y, float z, float 
 	k2.height = size * 2.7f;
 	k2.density = 1.2f;
 	k2.rise = size * 0.05f;
-	k2.shapeParams[0] = 0.13f; k2.shapeParams[1] = 0.82f; k2.shapeParams[2] = 0.14f; k2.shapeParams[3] = 0.66f; k2.shapeParams[4] = 1.0f; k2.shapeParams[5] = 0.05f;
+	k2.shapeParams[0] = 0.13f; k2.shapeParams[1] = 0.82f; k2.shapeParams[2] = 0.14f; k2.shapeParams[3] = 0.66f; k2.shapeParams[4] = 0.68f; k2.shapeParams[5] = 0.045f;
 	setColor(k2.litColor, 0.72f, 0.66f, 0.6f);
 	setColor(k2.shadeColor, 0.36f, 0.32f, 0.3f);
 	setColor(k2.glowColor, 0.0f, 0.0f, 0.0f);
@@ -283,7 +289,7 @@ inline int nukeKeys(W3DRemasterCloudKey* keys, float x, float y, float z, float 
 	k3.height = size * 2.8f;
 	k3.density = 0.45f;
 	k3.shapeParams[3] = 0.72f;
-	k3.shapeParams[4] = 1.0f;
+	k3.shapeParams[4] = 0.72f;
 	keys[0].at = 0.0f;  keys[0].desc = k0;
 	keys[1].at = 0.12f; keys[1].desc = k1;
 	keys[2].at = 0.45f; keys[2].desc = k2;
