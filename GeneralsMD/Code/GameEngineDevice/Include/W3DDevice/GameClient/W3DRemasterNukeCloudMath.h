@@ -100,9 +100,10 @@ namespace ZHRNuke
 		const float heat = expf(-u / 2.6f);						// 1 at the blast, 0.21 at 4 s, ~0 by 12 s
 		const float glow = 7.0f * expf(-u / 1.5f) + 0.5f * expf(-u / 3.5f);	// inner light strength
 
-		// cap: rises fast then slows; grows wide; the classic cap sits ~105 + 90 units up and drifts 0.4 a frame
-		const float capR = S * (34.0f + 118.0f * rise(u, 3.2f) + 1.6f * u);
-		const float capZ = groundZ + S * (80.0f + 285.0f * rise(u, 4.0f) + 5.0f * u);
+		// cap: rises fast then slows; grows wide. Kept fairly low (top ~320 units on the big one): the RTS camera sits only ~300-760 units
+		// up, so a taller cloud reaches the camera and is seen only as a flat grey ceiling (nk5p)
+		const float capR = S * (30.0f + 104.0f * rise(u, 3.2f) + 1.6f * u);
+		const float capZ = groundZ + S * (60.0f + 170.0f * rise(u, 3.5f) + 3.0f * u);
 		const float wk = 1.0f;		// cap gets the full wind
 		const float cx = x + windX * wk, cy = y + windY * wk;
 
@@ -156,7 +157,7 @@ namespace ZHRNuke
 		st.type = PRIM_CAPSULE;
 		st.c[0] = mixf(x, cx, 0.25f); st.c[1] = mixf(y, cy, 0.25f); st.c[2] = groundZ;
 		const float stemTop = capZ - capR * 0.30f - groundZ;
-		st.rx = capR * 0.34f + S * 9.0f;
+		st.rx = capR * 0.28f + S * 8.0f;
 		st.rz = stemTop > 1.0f ? stemTop : 1.0f;
 		st.squash = 0.62f;		// thinner at the top
 		st.density = s.fade * smooth(1.2f, 3.4f, u) * (1.0f - 0.55f * smooth(8.0f, 18.0f, u)) * 0.8f;
