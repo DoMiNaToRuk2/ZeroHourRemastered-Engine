@@ -27,12 +27,14 @@
 
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unordered_map>
 #include <windows.h>
 
 #include "Common/GlobalData.h"
 #include "GameClient/ParticleSys.h"
+#include "GameClient/View.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/TerrainLogic.h"
 #include "W3DDevice/GameClient/W3DRemasterGasMath.h"
@@ -158,7 +160,8 @@ namespace
 	// -remasterGasDemo <frame>@<x>@<y>@<System>@<radius>@<seconds>[/...]: from that game frame on, the named field particle
 	// system of the game is started at that place every 15 frames with that emission radius, for that many seconds - exactly
 	// what a field's weapon FX does (client particle systems only; nothing in the game logic). Nothing without the argument.
-	struct DemoField { int frame; float x, y, radius; int seconds; char name[64]; int lastStart; };
+	// x written as v<dx> (e.g. v-120@40): the place is the point the camera looks at when the field starts, + (dx, y).
+	struct DemoField { int frame; float x, y, radius; int seconds; char name[64]; int lastStart; bool fromView; };
 	DemoField s_demo[8];
 	int s_demoCount = -1;
 
@@ -181,8 +184,11 @@ namespace
 					for (char* c = p; *c; ++c)
 						if (*c == '@')
 							*c = ' ';
-					if (sscanf(p, "%d %f %f %63s %f %d", &g.frame, &g.x, &g.y, g.name, &g.radius, &g.seconds) == 6)
+					char xs[32];
+					if (sscanf(p, "%d %31s %f %63s %f %d", &g.frame, xs, &g.y, g.name, &g.radius, &g.seconds) == 6)
 					{
+						g.fromView = xs[0] == 'v' || xs[0] == 'V';
+						g.x = (float)atof(g.fromView ? xs + 1 : xs);
 						g.lastStart = -1000;
 						s_demo[s_demoCount++] = g;
 					}
@@ -202,7 +208,15 @@ namespace
 			if (now < g.frame || now >= g.frame + g.seconds * 30 || now - g.lastStart < 15)
 				continue;
 			const bool first = g.lastStart < 0;
+			if (first && g.fromView && TheTacticalView == nullptr)
+				continue;
 			g.lastStart = now;
+			if (first && g.fromView)
+			{
+				g.x += TheTacticalView->getPosition().x;
+				g.y += TheTacticalView->getPosition().y;
+				g.fromView = false;
+			}
 			const ParticleSystemTemplate* tmpl = TheParticleSystemManager->findTemplate(AsciiString(g.name));
 			ParticleSystem* sys = tmpl ? TheParticleSystemManager->createParticleSystem(tmpl) : nullptr;
 			if (sys == nullptr)
