@@ -323,12 +323,13 @@ namespace
 		o.shape = (UINT)(d.shape >= 0 && d.shape < (int)REMASTER_CLOUD_SHAPE_COUNT ? d.shape : 0);
 		o.density = clampf(d.density, 0.0f, 8.0f);
 		o.opacity = clampf(d.opacity, 0.0f, 1.0f);
+		const float scroll[3] = { d.scrollX, d.scrollY, d.scrollZ };
 		for (int k = 0; k < 3; ++k)
 		{
 			o.litColor[k] = clampf(d.litColor[k], 0.0f, 4.0f);
 			o.shadeColor[k] = clampf(d.shadeColor[k], 0.0f, 4.0f);
 			o.glowColor[k] = clampf(d.glowColor[k], 0.0f, 64.0f);
-			o.offset[k] = drift[k];
+			o.offset[k] = clampf(drift[k] + scroll[k], -1e7f, 1e7f);
 		}
 		o.glowPosition[0] = d.glowX;
 		o.glowPosition[1] = d.glowY;

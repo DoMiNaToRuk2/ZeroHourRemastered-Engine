@@ -122,7 +122,8 @@ float ShapeProfile(uint s, float3 q, float warp, float bump)
 		const float hn = h / H;
 		const float top = 1.0 - smoothstep(1.0 - topSoft, 1.0, hn + rough * 0.6);
 		const float vert = top * lerp(1.0, exp(-1.6 * max(hn, 0.0)), saturate(sp.z));
-		return edge * vert * foot;
+		// never past the radius (+ a 5 % feather), whatever the billows do
+		return edge * vert * foot * (1.0 - smoothstep(0.95, 1.05, r / R));
 	}
 	if (shape == 1)
 	{
@@ -147,6 +148,24 @@ float ShapeProfile(uint s, float3 q, float warp, float bump)
 			v = max(v, max(1.0 - smoothstep(0.5, 1.0, tr + rough), skirt) * foot * 0.65);	// thinner than the cloud above
 		}
 		return v;
+	}
+	if (shape == 3)
+	{
+		// torus: p0 the ring's middle radius (x radius); the tube reaches the radius sideways and the height up
+		const float ringR = clamp(sp.x, 0.05, 0.95) * R;
+		const float tube = R - ringR;
+		const float hc = H * 0.5;
+		const float e = length(float2((r - ringR) / tube, (h - hc) / hc));
+		return 1.0 - smoothstep(0.6, 1.0, e + rough);
+	}
+	if (shape == 4)
+	{
+		// column: radius at the foot, p0 x radius at the top, soft round ends
+		const float hn = saturate(h / H);
+		const float cr = R * lerp(1.0, clamp(sp.x, 0.05, 4.0), hn);
+		const float side = 1.0 - smoothstep(0.6, 1.0, r / cr + rough * 0.8);
+		const float ends = smoothstep(-0.02, 0.06, h / H) * (1.0 - smoothstep(0.9, 1.0, h / H + rough * 0.1));
+		return side * ends;
 	}
 	// puff: a rounded heap standing on its foot
 	const float hc = H * 0.5;

@@ -29,7 +29,9 @@ enum W3DRemasterCloudShape
 {
 	W3DREMASTER_CLOUD_FOG = 0,	///< ground-hugging layer (toxin, anthrax fields)
 	W3DREMASTER_CLOUD_MUSHROOM = 1,	///< stem + cap + ground ring (nuke); small high cap = rising fireball
-	W3DREMASTER_CLOUD_PUFF = 2,	///< one rounded heap (gas shell bursts, small clouds)
+	W3DREMASTER_CLOUD_PUFF = 2,	///< one rounded heap (gas shell bursts, small clouds); an ellipsoid: foot z = centre - rz, height = 2 rz
+	W3DREMASTER_CLOUD_TORUS = 3,	///< a ring (cap rim, ground surge): shapeParams[0] = ring middle radius (x radius), tube reaches radius
+	W3DREMASTER_CLOUD_COLUMN = 4,	///< an upright column (stem): radius at the foot, shapeParams[0] x radius at the top
 };
 
 /// One cloud as the game side describes it (world units, z up). Every field blends between keys (shape comes from the first key).
@@ -53,6 +55,7 @@ struct W3DRemasterCloudDesc
 	float rise;	///< world units per second the billows climb through the shape (a rising column); 0 = none
 	float windDrift;	///< 0..1: how much the shared client wind carries the billows (the cloud itself stays put)
 	float shapeParams[6];	///< see W3DRemasterClouds.h
+	float scrollX, scrollY, scrollZ;	///< world units added to the billows' place (set it yourself per frame for your own roll / scroll)
 };
 
 /// A key of a timed cloud: at = 0..1 of its life

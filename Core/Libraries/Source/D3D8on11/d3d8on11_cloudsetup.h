@@ -222,7 +222,8 @@ struct View
 /// The cloud's density box (world): the noise may push it a little beyond radius / height
 inline void densityBox(const RemasterCloud& c, float mn[3], float mx[3])
 {
-	const float r = c.radius * 1.08f;
+	const float wide = (c.shape == (unsigned)REMASTER_CLOUD_SHAPE_COLUMN && c.shapeParams[0] > 1.0f) ? c.shapeParams[0] : 1.0f;
+	const float r = c.radius * 1.08f * wide;
 	mn[0] = c.position[0] - r;
 	mn[1] = c.position[1] - r;
 	mn[2] = c.position[2] - c.height * 0.04f - 2.0f;
