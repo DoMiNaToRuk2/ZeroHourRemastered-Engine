@@ -23,6 +23,8 @@ namespace ZhrMapSelect
 	// ---- used by the map-select menus ----
 	/// Call from the menu's Init before the list is filled. Adds the search box, the favourite button and the larger preview.
 	void attach(GameWindow* parent, GameWindow* listbox, GameWindow* preview, GameWindow* border, GameWindow* rowSizeRef);
+	/// Call from the menu's shutdown: forgets the menu's windows (they are destroyed with the menu).
+	void release();
 	/// Call first in the menu's system callback. Returns true when the message was ours (then return *result).
 	bool handleSystem(GameWindow* window, UnsignedInt msg, WindowMsgData mData1, WindowMsgData mData2, WindowMsgHandledType* result);
 	/// True when the OK button must do nothing because the search shows no map.

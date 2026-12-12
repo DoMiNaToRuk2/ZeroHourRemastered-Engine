@@ -75,6 +75,7 @@ extern NGMPGame* TheNGMPGame;
 
 static void NullifyControls(void)
 {
+	ZhrMapSelect::release();	// 0 Hour Remastered (mapselect track): forget the windows of this menu
 	parent = nullptr;
 	mapList = nullptr;
 	if (winMapPreview)

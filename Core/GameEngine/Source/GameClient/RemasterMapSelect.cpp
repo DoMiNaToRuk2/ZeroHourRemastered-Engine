@@ -477,6 +477,11 @@ namespace ZhrMapSelect
 		// a new fill (e.g. the official / custom maps switch) updates the favourite button after the selection is set
 	}
 
+	void release()
+	{
+		detach();
+	}
+
 	void attach(GameWindow* parent, GameWindow* listbox, GameWindow* preview, GameWindow* border, GameWindow* rowSizeRef)
 	{
 		detach();
