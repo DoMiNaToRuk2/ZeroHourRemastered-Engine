@@ -33,8 +33,8 @@
 #include "GameClient/RemasterNukeCloud.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/TerrainLogic.h"
+#include "W3DDevice/GameClient/W3DRemasterClouds.h"
 #include "W3DDevice/GameClient/W3DRemasterNukeCloudMath.h"
-#include "W3DDevice/GameClient/W3DRemasterWind.h"
 #include "GameNetwork/GeneralsOnline/NGMP_include.h"	// NetworkLog (release log)
 
 namespace
@@ -56,8 +56,7 @@ namespace
 		float blastFrame;	///< logic frame of the blast (fractional)
 		float age;			///< seconds since the blast
 		float life;			///< the classic effect's life
-		float windX, windY;	///< how far the wind has carried the cap so far
-		int handle;			///< the cloud renderer's handle (-1 = none)
+		float seed;			///< 0..1000: another look per blast (from its place, no random numbers)
 	};
 
 	std::unordered_map<const ParticleSystemTemplate*, Kind> s_kinds;	///< template -> kind (templates live as long as the game)
@@ -124,10 +123,8 @@ namespace
 		return k;
 	}
 
-	// ---- the shared cloud renderer (cloudcore). Until its API is merged, nothing is drawn and everything stays classic. ----
-	bool cloudsAvailable() { return false; }
-	int cloudSubmit(int handle, const ZHRNuke::Shape& shape) { (void)shape; return handle; }
-	void cloudRelease(int handle) { (void)handle; }
+	// ---- the shared cloud renderer (cloudcore, W3DRemasterClouds.h): drawn in immediate mode, every drawn frame ----
+	bool cloudsAvailable() { return W3DRemasterClouds_Drawing(); }
 
 	/// Testing aid: -remasterNukeCloudDemo <frame>@<x>@<y>@big|small[/...] plays the real FX list (FX_Nuke or
 	/// WeaponFX_NukeCannon: flash, sound, shake, the classic systems) at that place - client effects only.
@@ -204,31 +201,21 @@ void RemasterNukeCloud_FrameBegin()
 		float age = (s_now - e.blastFrame) * (1.0f / (float)LOGICFRAMES_PER_SECOND);
 		if (age < e.age)
 			age = e.age;	// never backwards
-		const float dt = age - e.age;
 		e.age = age;
-		if (W3DRemasterWind_On())
-		{
-			// the cap rides the wind at about 0.6 x the air speed (it is a heavy, rising mass)
-			const ZhrWind::Sample w = W3DRemasterWind_Sample(e.x + e.windX, e.y + e.windY);
-			const float k = 0.6f * w.airSpeed * W3DRemasterWind_Weight() * dt * (e.family == ZHRNuke::FAMILY_BIG ? 1.0f : 0.7f);
-			e.windX += w.dirX * k;
-			e.windY += w.dirY * k;
-		}
 		ZHRNuke::Shape shape;
-		if (!ZHRNuke::shapeAt(e.family, e.age, e.life, e.x, e.y, e.z, e.windX, e.windY, shape))
+		// the cloud stays where the game's effect is; the shared wind moves its billows (windDrift), not the cloud
+		if (!ZHRNuke::shapeAt(e.family, e.age, e.life, e.x, e.y, e.z, 0.0f, 0.0f, shape))
 		{
-			if (e.handle >= 0)
-				cloudRelease(e.handle);
 			s_events[i] = s_events.back();
 			s_events.pop_back();
 			continue;
 		}
 		if (s_available)
-			e.handle = cloudSubmit(e.handle, shape);
-		else if (e.handle >= 0)
 		{
-			cloudRelease(e.handle);
-			e.handle = -1;
+			W3DRemasterCloudDesc clouds[2];
+			const int n = ZHRNuke::toClouds(e.family, shape, e.age, e.life, e.x, e.y, e.z, e.seed, clouds);
+			for (int c = 0; c < n; ++c)
+				W3DRemasterClouds_Add(clouds[c]);
 		}
 		++i;
 	}
@@ -289,8 +276,7 @@ Bool RemasterNukeCloud_SkipSystem(ParticleSystem* sys)
 			e.age = delay;
 			e.blastFrame = s_now - delay * (float)LOGICFRAMES_PER_SECOND;
 			e.life = ZHRNuke::classicLife(k.family);
-			e.windX = e.windY = 0.0f;
-			e.handle = -1;
+			e.seed = fmodf(fabsf(pos.x * 0.37f + pos.y * 0.73f), 1000.0f);
 			s_events.push_back(e);
 			++s_eventCount;
 			if (s_eventCount <= 20)

@@ -28,6 +28,8 @@
 
 #include <math.h>
 
+#include "W3DDevice/GameClient/W3DRemasterCloudsMath.h"
+
 namespace ZHRNuke
 {
 	enum Family { FAMILY_NONE = 0, FAMILY_BIG = 1, FAMILY_SMALL = 2, FAMILY_COUNT = 3 };
@@ -229,5 +231,82 @@ namespace ZHRNuke
 		const float h = dz / p.rz;
 		const float r = p.rx * mixf(1.0f, p.squash, h) * (1.0f - 0.18f * expf(-((h - 0.6f) * (h - 0.6f)) / 0.04f)) * (1.0f + 0.5f * expf(-h / 0.06f));
 		return 1.0f - sqrtf(dx * dx + dy * dy) / r;
+	}
+
+	inline float cap4(float v) { return v < 0.0f ? 0.0f : (v > 4.0f ? 4.0f : v); }
+	inline float cap64(float v) { return v < 0.0f ? 0.0f : (v > 64.0f ? 64.0f : v); }
+
+	/// The shape as clouds for the shared cloud renderer (W3DRemasterClouds_Add, immediate mode): [0] the mushroom (stem, cap,
+	/// ground ring), [1] the fireball (a glowing ball). Returns how many to draw (0..2); groundZ = the ground under the blast.
+	inline int toClouds(int family, const Shape& s, float t, float life, float x, float y, float groundZ, float seed, W3DRemasterCloudDesc out[2])
+	{
+		const float S = family == FAMILY_BIG ? 1.0f : 0.40f;
+		const float u = t / (life / 22.33f);
+		int n = 0;
+		const Prim& cap = s.prim[P_CAP];
+		const Prim& st = s.prim[P_STEM];
+		const Prim& su = s.prim[P_SURGE];
+		const Prim& fb = s.prim[P_FIREBALL];
+		float dens = cap.density;
+		if (st.density > dens) dens = st.density;
+		if (su.density > dens) dens = su.density;
+		if (dens > 0.004f && s.fade > 0.004f)
+		{
+			W3DRemasterCloudDesc& d = out[n++];
+			ZhrCloudsMath::defaults(d, W3DREMASTER_CLOUD_MUSHROOM);
+			d.x = x; d.y = y; d.z = groundZ;
+			const float capTop = cap.c[2] + cap.rz - groundZ;
+			float R = cap.rx * 1.05f;
+			if (su.rx + su.rz > R) R = su.rx + su.rz;
+			d.radius = R;
+			d.height = capTop > 10.0f ? capTop : 10.0f;
+			d.shapeParams[0] = st.rx / R;
+			d.shapeParams[1] = (cap.c[2] - groundZ) / d.height;
+			d.shapeParams[2] = cap.rz / d.height;
+			d.shapeParams[3] = cap.rx / R;
+			d.shapeParams[4] = su.density > 0.01f ? su.rx / R : 0.0f;
+			d.shapeParams[5] = su.rz * su.squash / d.height;
+			d.density = 1.7f * dens / s.fade;
+			d.opacity = s.fade;
+			for (int k = 0; k < 3; ++k)
+			{
+				d.litColor[k] = cap4(cap.albedo[k] * 1.3f);
+				d.shadeColor[k] = cap4(cap.albedo[k] * 0.42f + cap.emit[k] * 0.25f);
+				d.glowColor[k] = cap64(s.light.col[k] * 1.4f);
+			}
+			d.glowRadius = s.light.radius;
+			d.glowX = s.light.p[0]; d.glowY = s.light.p[1]; d.glowZ = s.light.p[2];
+			d.noiseScale = R * 0.33f;
+			d.churn = 1.0f + 2.0f * cap.billow;
+			d.shadow = 0.65f;
+			d.seed = seed;
+			d.rise = S * (6.0f + 34.0f * expf(-u / 4.0f));
+			d.windDrift = 0.45f;
+		}
+		if (fb.density > 0.004f)
+		{
+			W3DRemasterCloudDesc& d = out[n++];
+			ZhrCloudsMath::defaults(d, W3DREMASTER_CLOUD_PUFF);
+			d.x = fb.c[0]; d.y = fb.c[1]; d.z = fb.c[2] - fb.rz;
+			d.radius = fb.rx;
+			d.height = 2.0f * fb.rz;
+			d.density = 2.6f;
+			d.opacity = fb.density;
+			for (int k = 0; k < 3; ++k)
+			{
+				d.litColor[k] = cap4(fb.albedo[k] * 1.2f + fb.emit[k] * 0.3f);
+				d.shadeColor[k] = cap4(fb.albedo[k] * 0.4f + fb.emit[k] * 0.5f);
+				d.glowColor[k] = cap64(fb.emit[k] * 3.0f);
+			}
+			d.glowRadius = fb.rx * 1.6f;
+			d.glowX = fb.c[0]; d.glowY = fb.c[1]; d.glowZ = fb.c[2];
+			d.noiseScale = fb.rx * 0.5f;
+			d.churn = 3.0f;
+			d.shadow = 0.3f;
+			d.seed = seed + 500.0f;
+			d.rise = S * 30.0f;
+			d.windDrift = 0.2f;
+		}
+		return n;
 	}
 }
