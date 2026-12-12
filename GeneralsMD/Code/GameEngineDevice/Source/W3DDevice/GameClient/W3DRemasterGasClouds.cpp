@@ -160,8 +160,9 @@ namespace
 	// -remasterGasDemo <frame>@<x>@<y>@<System>@<radius>@<seconds>[/...]: from that game frame on, the named field particle
 	// system of the game is started at that place every 15 frames with that emission radius, for that many seconds - exactly
 	// what a field's weapon FX does (client particle systems only; nothing in the game logic). Nothing without the argument.
-	// x written as v<dx> (e.g. v-120@40): the place is the point the camera looks at when the field starts, + (dx, y).
-	struct DemoField { int frame; float x, y, radius; int seconds; char name[64]; int lastStart; bool fromView; };
+	// x written as v<dx> (e.g. v-120@40): the place is the point the camera looks at when the field starts, + (dx, y);
+	// x written as s<n>:<dx> (e.g. s1:-120@40): player n's start position + (dx, y) (same as the capture camera 'start<n>,h,dx,dy').
+	struct DemoField { int frame; float x, y, radius; int seconds; char name[64]; int lastStart; bool fromView; int start; };
 	DemoField s_demo[8];
 	int s_demoCount = -1;
 
@@ -189,6 +190,11 @@ namespace
 					{
 						g.fromView = xs[0] == 'v' || xs[0] == 'V';
 						g.x = (float)atof(g.fromView ? xs + 1 : xs);
+						if ((xs[0] == 's' || xs[0] == 'S') && strchr(xs, ':') != nullptr)
+						{
+							g.start = atoi(xs + 1);
+							g.x = (float)atof(strchr(xs, ':') + 1);
+						}
 						g.lastStart = -1000;
 						s_demo[s_demoCount++] = g;
 					}
@@ -211,6 +217,19 @@ namespace
 			if (first && g.fromView && TheTacticalView == nullptr)
 				continue;
 			g.lastStart = now;
+			if (first && g.start > 0)
+			{
+				AsciiString wname;
+				wname.format("Player_%d_Start", g.start);
+				if (Waypoint* way = TheTerrainLogic->getWaypointByName(wname))
+				{
+					g.x += way->getLocation()->x;
+					g.y += way->getLocation()->y;
+				}
+				else
+					NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterGasClouds: demo: no start position %d on this map", g.start);
+				g.start = 0;
+			}
 			if (first && g.fromView)
 			{
 				g.x += TheTacticalView->getPosition().x;
