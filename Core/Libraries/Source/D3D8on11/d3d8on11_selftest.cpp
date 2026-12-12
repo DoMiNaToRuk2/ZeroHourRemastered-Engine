@@ -4893,7 +4893,7 @@ void SelfTest::TestSoftParticles(IRemasterD3D11Ext* ext)
 				m_report.Fail(key, buf);
 		}
 	}
-	// ext.soft.glow: with a glow floor of 0.5 the additive draw is faded to no less than half (f = max(f, 0.5)); the alpha draw is
+	// ext.soft.glow: a glow floor of 0.5 is accepted; glowfix: a big additive sprite (this quad) gets no floor, so it fades as before; the alpha draw is
 	// not additive and fades as before
 	if (ok)
 	{
@@ -4919,8 +4919,9 @@ void SelfTest::TestSoftParticles(IRemasterD3D11Ext* ext)
 			{
 				const double behind = 1000.0 / (1.0 + 0.1 * ndc[i]) - 1000.0;
 				double f = ndc[i] >= 0.0 ? 1.0 : (behind <= 0.0 ? 0.0 : (behind >= 50.0 ? 1.0 : behind / 50.0));
-				if (k == 0)
-					f = f > 0.5 ? f : 0.5;
+				// glowfix: the floor is kept only for small glow sprites (under 10..25 world units) in front of wall-like
+				// surfaces; this quad is 1000 units wide, so it fades like any other draw (the floor setting is still accepted)
+				(void)k;
 				const int expect = (int)floor(64.0 + (classicRed[k][i] - 64.0) * f + 0.5);
 				pass = pass && abs(soft[i] - expect) <= 2;
 				char part[64];
