@@ -83,6 +83,8 @@ set(GAMEENGINEDEVICE_SRC
     Include/W3DDevice/GameClient/W3DRemasterSnowSim.h
     Include/W3DDevice/GameClient/W3DRemasterWind.h
     Include/W3DDevice/GameClient/W3DRemasterWindMath.h
+    Include/W3DDevice/GameClient/W3DRemasterClouds.h
+    Include/W3DDevice/GameClient/W3DRemasterCloudsMath.h
     Include/W3DDevice/GameClient/W3DRemasterTankDeaths.h
     Include/W3DDevice/GameClient/W3DRemasterTankDeathTable.h
     Include/W3DDevice/GameClient/W3DRemasterTankDeathPoints.h
@@ -207,6 +209,7 @@ set(GAMEENGINEDEVICE_SRC
     Source/W3DDevice/GameClient/W3DRemasterWind.cpp
     Source/W3DDevice/GameClient/W3DRemasterWindDrift.cpp
     Source/W3DDevice/GameClient/W3DRemasterSmokeShadow.cpp
+    Source/W3DDevice/GameClient/W3DRemasterClouds.cpp
     Source/W3DDevice/GameClient/W3DRemasterBattleScars.cpp
     Source/W3DDevice/GameClient/W3DRemasterHeatHaze.cpp
     Source/W3DDevice/GameClient/W3DRemasterTankDeaths.cpp

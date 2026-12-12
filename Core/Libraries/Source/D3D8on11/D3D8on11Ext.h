@@ -87,7 +87,8 @@ static const GUID IID_IRemasterD3D11Ext = { 0xa3c1e5f2, 0x7b4d, 0x4c8e, { 0x9f, 
 /// 25: sky track (a sky and far land where nothing of the map is drawn: RemasterSkyFrame / SetSkyFrame appended at the end).
 /// 26: small visuals track (hemisphere sky / ground ambient, alpha to coverage: RemasterSmallVisSettings / SetSmallVisSettings appended at the end;
 ///     team colour glow maps: SetCompanionTeamGlow appended after it).
-#define REMASTER_D3D11_EXT_VERSION 26
+/// 27: cloudcore track (volumetric clouds: RemasterCloud / RemasterCloudFrame / SetCloudFrame appended at the end).
+#define REMASTER_D3D11_EXT_VERSION 27
 
 /// The passes of a frame. WORLD is the 3D world of the tactical view (W3DDisplay::draw's drawViews(); also the menus' shell
 /// map); the UI, mouse, videos and letterbox follow it outside any pass. The others nest inside WORLD in this order (from
@@ -936,6 +937,62 @@ struct RemasterSmallVisSettings
 	UINT reserved[3];	///< zero
 };
 
+/// cloudcore track (version 27): one volumetric cloud (a nuke's mushroom, a toxin or anthrax field's ground fog, a gas puff).
+/// The renderer marches through a soft density made of the shape below and our own 3D noise (billows), lit by the sun (with
+/// self-shadowing), the sky and ground light and an optional light inside (a fireball). Drawing only: it never changes the game.
+#define REMASTER_CLOUD_MAX 128
+enum RemasterCloudShape
+{
+	REMASTER_CLOUD_SHAPE_FOG = 0,	///< a ground-hugging layer: a soft-edged disc of radius x height, thickest at the ground
+	REMASTER_CLOUD_SHAPE_MUSHROOM,	///< stem + cap + ground ring (shape[0..5]); with a small cap high up = a rising fireball
+	REMASTER_CLOUD_SHAPE_PUFF,	///< one soft rounded heap (a ball when height = 2 x radius, flatter when lower)
+	REMASTER_CLOUD_SHAPE_COUNT
+};
+struct RemasterCloud
+{
+	float position[3];	///< world (z up): the middle of the cloud's foot (z = the ground there)
+	float radius;	///< 1..5000 world units: how far it reaches sideways from the middle
+	float height;	///< 1..5000 world units: how high it reaches above position z
+	UINT shape;	///< RemasterCloudShape
+	float density;	///< 0..8: thickness (1 = the designed thick smoke: about 6 optical depths through its narrow side)
+	float opacity;	///< 0..1: overall fade (the lifetime's fade in / out)
+	float litColor[3];	///< 0..4: the colour where the sun lights it (its albedo)
+	float noiseScale;	///< 4..5000 world units: the size of the largest billows
+	float shadeColor[3];	///< 0..4: the colour deep inside / on the side away from the sun (multiplies the sky light)
+	float churn;	///< 0..8: how fast the billows roll and change (1 = the designed slow roll)
+	float glowColor[3];	///< 0..64 (HDR): the light of a fire inside (0 = none); it lights the cloud from within
+	float glowRadius;	///< 0..5000 world units: that light's reach
+	float glowPosition[3];	///< world: where that light sits
+	float shadow;	///< 0..1: how much the cloud darkens the ground and units under it (sun light through it)
+	float offset[3];	///< world units the billows are moved by (wind drift, rising); change it smoothly
+	float seed;	///< 0..1000: another look of the same cloud
+	float shapeParams[6];	///< by shape, see RemasterCloudShape and docs (cloud-api.md); unused ones 0
+	float reserved[2];	///< zero
+};
+/// RemasterCloudFrame.flags
+enum RemasterCloudFrameFlags
+{
+	REMASTER_CLOUD_FRAME_PREPARE = 1,	///< make the noise and shaders now (count may be 0): no first-cloud hitch later
+};
+/// cloudcore track (version 27): one WORLD pass's clouds (SetCloudFrame), given inside the WORLD pass before WorldSceneDone. At
+/// WorldSceneDone (before the heat haze, the fog track's haze, the curve, bloom, a render scale's end and the icon UI) every cloud on
+/// the screen is drawn over the complete 3D scene, back to front, hidden by the solid scene in front of it.
+struct RemasterCloudFrame
+{
+	UINT size;	///< sizeof(RemasterCloudFrame), set by the caller
+	UINT count;	///< 0..REMASTER_CLOUD_MAX
+	UINT quality;	///< 0 = low, 1 = medium, 2 = high (march steps and light steps)
+	UINT flags;	///< RemasterCloudFrameFlags
+	float time;	///< seconds, 0..1e7: the billows' clock (the caller stops it while the game is paused)
+	float sunTowards[3];	///< world direction towards the sun (not normalised; z > 0)
+	float sunColor[3];	///< 0..4: the sun's light (the map's diffuse light)
+	float skyColor[3];	///< 0..4: the light from the sky (the map's ambient light)
+	float groundColor[3];	///< 0..4: light bounced up from the ground
+	float view[12];	///< the camera's world-to-view matrix, three rows of four (as RemasterHazeFrame.view)
+	UINT reserved[4];	///< zero
+	RemasterCloud clouds[REMASTER_CLOUD_MAX];
+};
+
 class IRemasterD3D11Ext
 {
 public:
@@ -1167,4 +1224,10 @@ public:
 	/// light of their own. A8R8G8B8 or X8R8G8B8, the same size as the texture. FALSE (nothing changed, logged once): not 2D
 	/// textures of this device, the same texture, another format or size.
 	virtual BOOL STDMETHODCALLTYPE SetCompanionTeamGlow(IDirect3DBaseTexture8* diffuse, IDirect3DBaseTexture8* glow) = 0;
+	// Version 27 (cloudcore track, d3d8on11_clouds.cpp). Appended: call it only when Version() >= 27.
+	/// Arms this WORLD pass's volumetric clouds (call inside WORLD, before WorldSceneDone). TRUE: at WorldSceneDone the clouds on
+	/// the screen are drawn (when the scene's depth buffer is still the bound one; otherwise skipped and counted). FALSE (null, no
+	/// cloud, a wrong size, a value out of range or NaN, a reserved field not 0, not inside WORLD): nothing is drawn. A frame with
+	/// REMASTER_CLOUD_FRAME_PREPARE makes the noise and shaders (TRUE when they exist) and draws nothing when count is 0.
+	virtual BOOL STDMETHODCALLTYPE SetCloudFrame(const RemasterCloudFrame* frame) = 0;
 };
