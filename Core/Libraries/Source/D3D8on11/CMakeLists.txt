@@ -39,6 +39,7 @@ set(D3D8ON11_SRC
     d3d8on11_taa.cpp
     d3d8on11_fx.cpp
     d3d8on11_fog.cpp
+    d3d8on11_haze.cpp
 )
 
 # HLSL is compiled at build time with the Windows SDK's fxc into headers (shader model 4.0), so the game
@@ -147,6 +148,11 @@ d3d8on11_shader(shaders/fxlight.hlsl ps_main ps_5_0 fxlight_ps)
 # fog track: distance and low height haze at WORLD's end (one term for everything drawn, from the scene's depth)
 d3d8on11_shader(shaders/fog.hlsl vs_main vs_4_0 fog_vs)
 d3d8on11_shader(shaders/fog.hlsl ps_main ps_5_0 fog_ps)
+# heat haze track: shimmering air over heat sources (a half-size mask of soft ellipses, then the picture read aside through noise)
+d3d8on11_shader(shaders/haze.hlsl vs_mask vs_4_0 haze_mask_vs)
+d3d8on11_shader(shaders/haze.hlsl ps_mask ps_5_0 haze_mask_ps)
+d3d8on11_shader(shaders/haze.hlsl vs_full vs_4_0 haze_full_vs)
+d3d8on11_shader(shaders/haze.hlsl ps_composite ps_4_0 haze_composite_ps)
 # F4 chunk 2: screen-space ambient occlusion (our own horizon search after Jimenez et al. 2016)
 d3d8on11_shader(shaders/ao.hlsl vs_full vs_4_0 ao_vs)
 d3d8on11_shader(shaders/ao.hlsl ps_depth ps_4_0 ao_depth_ps)

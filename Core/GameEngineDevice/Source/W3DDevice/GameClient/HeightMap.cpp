@@ -47,6 +47,7 @@
 //-----------------------------------------------------------------------------
 #include "W3DDevice/GameClient/HeightMap.h"
 #include "W3DDevice/GameClient/W3DRemasterCraters.h"	// 0 Hour Remastered (battle scars: craters, drawing only)
+#include "W3DDevice/GameClient/W3DRemasterShockwaves.h"	// 0 Hour Remastered (shockwave rings, drawing only)
 
 #ifndef USE_FLAT_HEIGHT_MAP // Flat height map uses flattened textures. jba. [3/20/2003]
 
@@ -2175,6 +2176,7 @@ void HeightMapRenderObjClass::Render(RenderInfoClass & rinfo)
 		if (!ShaderClass::Is_Backface_Culling_Inverted()) {
 			drawScorches();
 			W3DRemasterCraters_Draw(this, &rinfo.Camera);	// 0 Hour Remastered (RemasterBattleScars): crater pictures on the ground (nothing unless on)
+			W3DRemasterShockwaves_Draw(this, &rinfo.Camera);	// 0 Hour Remastered (RemasterShockwaves): running dust rings on the ground (nothing unless on)
 		}
 	#endif
 		DX8Wrapper::Set_Texture(0,nullptr);
