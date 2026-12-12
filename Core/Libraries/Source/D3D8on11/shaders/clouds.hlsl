@@ -284,13 +284,15 @@ CloudOut ps_main(CloudVertex input)
 			{
 				const float ext = sigma * d;
 				const float sunDepth = SunDepth(s, p, lightSteps);
-				// Beer's law with a softer tail (light scattered many times gets deeper into thick clouds)
-				const float sunT = max(exp(-sunDepth), 0.25 * exp(-sunDepth * 0.25));
+				// Beer's law plus two softer octaves (light scattered many times gets deeper into thick clouds) - a strong
+				// sun side and a deep shaded side, so the billows read as round 3D heaps
+				const float sunT = exp(-sunDepth) + 0.22 * exp(-sunDepth * 0.3) + 0.06 * exp(-sunDepth * 0.08);
 				// "powder": the edges facing the sun are a touch darker than a thin veil would be
-				const float powder = 1.0 - 0.45 * exp(-ext * 40.0);
+				const float powder = 1.0 - 0.5 * exp(-ext * 40.0);
 				const float hf = saturate((p.z - footZ) / H);
-				const float3 amb = (g_sky.rgb * (0.55 + 0.55 * hf) + g_ground.rgb * (0.35 * (1.0 - hf))) * (0.55 + 0.45 * exp(-sunDepth * 0.3));
-				float3 L = lit * sunT * powder + shade * amb;
+				// the sky lights the tops more than the undersides; deep inside sees little of it
+				const float3 amb = (g_sky.rgb * (0.4 + 0.7 * hf * hf) + g_ground.rgb * (0.3 * (1.0 - hf))) * (0.45 + 0.55 * exp(-sunDepth * 0.35));
+				float3 L = lit * sunT * powder * 1.08 + shade * amb;
 				if (hasGlow)
 				{
 					const float3 gv = (p - g_c5[s].xyz) * glowInv;
@@ -323,8 +325,10 @@ CloudOut ps_main(CloudVertex input)
 			float sum = 0.0;
 			[loop] for (int j = 0; j < n; ++j)
 				sum += DensityCoarse(s, P + g_sun.xyz * (b0 + dl * (j + 0.5)));
-			const float depth = sum * dl * g_c1[s].z;
-			groundKeep = lerp(1.0, max(exp(-depth), 0.2), shadowAmount);
+			// the coarse density has no fine detail eating the thin parts: count it at 0.6, and some sky light always
+			// gets under a cloud (never darker than 40 %), so a fading cloud never leaves a black patch behind
+			const float depth = sum * dl * g_c1[s].z * 0.6;
+			groundKeep = lerp(1.0, lerp(0.4, 1.0, exp(-depth)), shadowAmount);
 		}
 	}
 	const float cover = (1.0 - T) * opacity;
