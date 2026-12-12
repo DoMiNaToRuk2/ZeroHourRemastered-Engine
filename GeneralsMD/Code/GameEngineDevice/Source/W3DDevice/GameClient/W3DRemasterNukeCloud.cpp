@@ -21,6 +21,7 @@
 
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unordered_map>
 #include <vector>
@@ -94,6 +95,56 @@ namespace
 			}
 		}
 		return false;
+	}
+
+	/// Testing aid -remasterNukeCloudDebug <n> (diagnosis only; 0 / missing = normal): 1 = the core's own nukeKeys mushroom (size
+	/// 100) at this blast instead of ours, 2 = ours at half size, 3 = ours without the inner light, 4 = ours with big steady billows
+	/// (0.35 x radius, no rise / scroll), 5 = ours with seed 0 and no wind, 6 = ours without the fireball puff
+	void debugVariant(W3DRemasterCloudDesc* clouds, int& n, float age, float life, float x, float y, float z)
+	{
+		static int s_debug = -1;
+		if (s_debug < 0)
+		{
+			char v[16];
+			s_debug = commandLineValue("-remasterNukeCloudDebug", v, sizeof(v)) ? atoi(v) : 0;
+			if (s_debug != 0)
+				NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterNukeCloud: debug variant %d (testing aid)", s_debug);
+		}
+		if (s_debug == 0 || n <= 0 || clouds[0].shape != W3DREMASTER_CLOUD_MUSHROOM)
+			return;
+		W3DRemasterCloudDesc& d = clouds[0];
+		if (s_debug == 1)
+		{
+			W3DRemasterCloudKey keys[5];
+			const int k = ZhrCloudsMath::nukeKeys(keys, x, y, z, 100.0f);
+			const float a = age / life;
+			ZhrCloudsMath::evaluate(keys, k, a > 1.0f ? 1.0f : a, d);
+			d.opacity *= ZhrCloudsMath::lifeFade(a > 1.0f ? 1.0f : a, 0.02f, 0.15f);
+			n = 1;
+		}
+		else if (s_debug == 2)
+		{
+			d.radius *= 0.5f;
+			d.height *= 0.5f;
+		}
+		else if (s_debug == 3)
+		{
+			d.glowColor[0] = d.glowColor[1] = d.glowColor[2] = 0.0f;
+			d.glowRadius = 0.0f;
+		}
+		else if (s_debug == 4)
+		{
+			d.noiseScale = d.radius * 0.35f;
+			d.rise = 0.0f;
+			d.scrollX = d.scrollY = d.scrollZ = 0.0f;
+		}
+		else if (s_debug == 5)
+		{
+			d.seed = 0.0f;
+			d.windDrift = 0.0f;
+		}
+		else if (s_debug == 6)
+			n = 1;
 	}
 
 	/// Seconds between the blast and the moment this system is first seen. The FX list makes ALL its systems at the blast and
@@ -211,7 +262,8 @@ void RemasterNukeCloud_FrameBegin()
 		if (s_available)
 		{
 			W3DRemasterCloudDesc clouds[2];
-			const int n = ZHRNuke::toClouds(e.family, shape, e.age, e.life, e.x, e.y, e.z, e.seed, clouds);
+			int n = ZHRNuke::toClouds(e.family, shape, e.age, e.life, e.x, e.y, e.z, e.seed, clouds);
+			debugVariant(clouds, n, e.age, e.life, e.x, e.y, e.z);
 			int added = 0;
 			for (int c = 0; c < n; ++c)
 				added += W3DRemasterClouds_Add(clouds[c]) ? 1 : 0;
