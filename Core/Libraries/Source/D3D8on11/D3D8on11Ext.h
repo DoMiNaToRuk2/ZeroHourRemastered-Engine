@@ -943,7 +943,8 @@ struct RemasterSmallVisSettings
 #define REMASTER_CLOUD_MAX 128
 enum RemasterCloudShape
 {
-	REMASTER_CLOUD_SHAPE_FOG = 0,	///< a ground-hugging layer: a soft-edged disc of radius x height, thickest at the ground
+	REMASTER_CLOUD_SHAPE_FOG = 0,	///< a ground-hugging layer: a soft-edged disc of radius x height, thickest at the ground; it follows
+	///< RemasterCloud.ground; shape[3] 0..1 = how much thinner it is in front of units standing in it (they stay readable)
 	REMASTER_CLOUD_SHAPE_MUSHROOM,	///< stem + cap + ground ring (shape[0..5]); with a small cap high up = a rising fireball
 	REMASTER_CLOUD_SHAPE_PUFF,	///< one soft rounded heap (a ball when height = 2 x radius, flatter when lower)
 	REMASTER_CLOUD_SHAPE_TORUS,	///< a ring standing on its foot: shape[0] = the ring's middle radius (x radius), its tube reaches radius
@@ -970,7 +971,12 @@ struct RemasterCloud
 	float seed;	///< 0..1000: another look of the same cloud
 	float shapeParams[6];	///< by shape, see RemasterCloudShape and docs (cloud-api.md); unused ones 0
 	float reserved[2];	///< zero
+	/// FOG only (gaspolish): the ground's height minus position z on a REMASTER_CLOUD_GROUND_N x REMASTER_CLOUD_GROUND_N grid over
+	/// the density box (x fastest; from position - 1.08 x radius to position + 1.08 x radius on x and y): the fog's foot follows
+	/// it (slopes, dips), so the fog never floats or sinks. -5000..5000; all 0 = flat (every other shape ignores it).
+	float ground[36];
 };
+#define REMASTER_CLOUD_GROUND_N 6
 /// RemasterCloudFrame.flags
 enum RemasterCloudFrameFlags
 {

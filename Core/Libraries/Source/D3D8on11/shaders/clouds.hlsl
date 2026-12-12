@@ -27,6 +27,8 @@
 // output darkens the ground the ray hit where the cloud stands between it and the sun (dual-source blending).
 
 #define CLOUD_MAX 128
+#define GROUND_N 6
+#define GROUND_VEC 9
 
 cbuffer CloudConstants : register(b0)
 {
@@ -53,6 +55,7 @@ cbuffer CloudConstants : register(b0)
 	float4 g_c8[CLOUD_MAX];	// shape parameters 4..5, light march length
 	float4 g_boxMin[CLOUD_MAX];
 	float4 g_boxMax[CLOUD_MAX];
+	float4 g_terrain[CLOUD_MAX * GROUND_VEC];	// FOG: the ground minus the foot on a 6 x 6 grid over the box (x fastest)
 };
 
 Texture2DMS<float> g_depthMS : register(t0);
@@ -102,6 +105,25 @@ float Jitter(float2 p)
 	return frac(52.9829189 * frac(dot(p, float2(0.06711056, 0.00583715))));
 }
 
+float GroundNode(uint s, int i, int j)
+{
+	const int g = j * GROUND_N + i;
+	return g_terrain[s * GROUND_VEC + (g >> 2)][g & 3];
+}
+
+/// FOG: the ground's height above (below) the cloud's foot at q (relative to the foot), bilinear over the 6 x 6 grid that spans the
+/// density box (1.08 x radius each side): the fog follows slopes and dips
+float GroundAt(uint s, float2 q)
+{
+	const float span = 1.08 * g_c0[s].w;
+	const float2 u = clamp((q / span * 0.5 + 0.5) * (GROUND_N - 1), 0.0, GROUND_N - 1.001);
+	const int2 i = (int2)u;
+	const float2 f = u - i;
+	const float a = lerp(GroundNode(s, i.x, i.y), GroundNode(s, i.x + 1, i.y), f.x);
+	const float b = lerp(GroundNode(s, i.x, i.y + 1), GroundNode(s, i.x + 1, i.y + 1), f.x);
+	return lerp(a, b, f.y);
+}
+
 /// The fog's shape (see ShapeProfile)
 float FogProfile(float4 sp, float R, float H, float r, float h, float warp, float bump, float rough, float foot)
 {
@@ -133,7 +155,11 @@ float ShapeProfile(uint s, float3 q, float warp, float bump)
 	// one exit at the end (fxc's uninitialised-value check trips over the early exits here)
 	float res;
 	[branch] if (shape == 0)
-		res = FogProfile(sp, R, H, r, h, warp, bump, rough, foot);
+	{
+		// the fog's height is measured from the ground under it, not from one plane
+		const float hg = h - GroundAt(s, q.xy);
+		res = FogProfile(sp, R, H, r, hg, warp, bump, rough, smoothstep(-0.04 * H - 2.0, 0.0, hg));
+	}
 	else if (shape == 1)
 	{
 		// mushroom: p0 stem radius, p1 cap centre height, p2 cap half thickness, p3 cap radius, p4 ring radius, p5 ring thickness
@@ -300,6 +326,7 @@ CloudOut ps_main(CloudVertex input)
 		const float phase = Phase(dot(dir, g_sun.xyz));
 		const float H = g_c1[s].x;
 		const float footZ = g_c0[s].z;
+		const bool isFog = (uint)g_c1[s].y == 0u;
 		const float3 lit = g_c2[s].rgb * g_sunColor.rgb * phase;
 		const float3 shade = g_c3[s].rgb;
 		const float3 glow = g_c4[s].rgb;
@@ -319,7 +346,7 @@ CloudOut ps_main(CloudVertex input)
 				const float sunT = exp(-sunDepth) + 0.16 * exp(-sunDepth * 0.3) + 0.04 * exp(-sunDepth * 0.08);
 				// "powder": the edges facing the sun are a touch darker than a thin veil would be
 				const float powder = 1.0 - 0.5 * exp(-ext * 40.0);
-				const float hf = saturate((p.z - footZ) / H);
+				const float hf = saturate((p.z - footZ - (isFog ? GroundAt(s, p.xy - g_c0[s].xy) : 0.0)) / H);
 				// the sky lights the tops more than the undersides; deep inside sees little of it
 				const float3 amb = (g_sky.rgb * (0.4 + 0.7 * hf * hf) + g_ground.rgb * (0.3 * (1.0 - hf))) * (0.32 + 0.68 * exp(-sunDepth * 0.45));
 				// a strong sunlit side against a darker shaded side (the main 3D cue); a silver lining where the sun is behind
@@ -365,7 +392,18 @@ CloudOut ps_main(CloudVertex input)
 			groundKeep = lerp(1.0, lerp(0.4, 1.0, exp(-depth)), shadowAmount);
 		}
 	}
-	const float cover = (1.0 - T) * opacity;
+	float cover = (1.0 - T) * opacity;
+	// FOG: a unit (or anything else standing up) in or behind the fog shows through it a little more, so infantry stay readable in a
+	// thick field; the ground itself keeps the full fog (the scene point's height above the ground grid tells them apart)
+	const float seeThrough = (uint)g_c1[s].y == 0u ? saturate(g_c7[s].w) : 0.0;
+	if (seeThrough > 0.0 && tScene < 1e8 && cover > 0.0005)
+	{
+		const float3 P = O + D * tScene;
+		const float standing = P.z - g_c0[s].z - GroundAt(s, P.xy - g_c0[s].xy);
+		const float clear = 1.0 - seeThrough * smoothstep(3.0, 9.0, standing);
+		cover *= clear;
+		col *= clear;
+	}
 	if (cover <= 0.0005 && groundKeep >= 0.999)
 		discard;
 	CloudOut o;
