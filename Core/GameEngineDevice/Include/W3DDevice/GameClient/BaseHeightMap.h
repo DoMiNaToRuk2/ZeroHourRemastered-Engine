@@ -36,7 +36,8 @@
 #include "Common/GameType.h"
 #include "W3DDevice/GameClient/WorldHeightMap.h"
 
-#define MAX_ENABLED_DYNAMIC_LIGHTS 20
+#define MAX_ENABLED_DYNAMIC_LIGHTS 64	// 0 Hour Remastered (glowfix): was 20; with more lights on screen the extra ones were left out of the
+										// terrain update, so their glow was cut by straight lines where another light's square was redrawn
 typedef UnsignedByte HeightSampleType;	//type of data to store in heightmap
 class W3DTreeBuffer;
 class W3DBibBuffer;

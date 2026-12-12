@@ -768,8 +768,9 @@ void RTS3DScene::remasterBeginShadowFrame(RenderInfoClass &rinfo)
 			++statPoint;
 			double inner = 0.0, outer = 0.0;
 			light->Get_Far_Attenuation_Range(inner, outer);
-			if (inner < 0.1 || outer <= inner)
+			if (inner < 0.1 || !(outer > 0.0))
 				continue;	// as the terrain's dynamic lighting skips them
+			inner = W3DDynamicLight_SoftInner((Real)inner, (Real)outer);	// 0 Hour Remastered (glowfix): the terrain's soft round edge
 			++statRanged;
 			const Vector3 pos = light->Get_Position();
 			const bool culled = rinfo.Camera.Cull_Sphere(SphereClass(pos, (Real)outer)) != 0;

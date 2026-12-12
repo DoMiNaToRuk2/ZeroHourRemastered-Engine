@@ -82,3 +82,24 @@ public:
 	// Cull returns true if the terrain vertex at x,y is outside of the light's influence.
 	Bool cull(Int x, Int y ) {return (x<m_minX||y<m_minY||x>m_maxX||y>m_maxY);}
 };
+
+// 0 Hour Remastered (glowfix, drawing only): a soft round edge for the light pulses' glow on the ground. Classic: full light
+// inside the inner range, a straight fade to nothing at the outer range - and while a pulse decays its outer range shrinks down
+// to the inner range, so for most of its life the glow was a hard-edged disc, drawn on the 10-unit terrain grid as a blocky
+// patch with straight edges (the yellow ground glow under a Nuke Cannon blast). Now the fade always spans at least the outer
+// 45 % of the outer range and follows a smooth curve; the outer range (how far the light reaches) is unchanged.
+inline Real W3DDynamicLight_SoftInner(Real inner, Real outer)
+{
+	const Real cap = outer * 0.55f;
+	return inner < cap ? inner : cap;
+}
+inline Real W3DDynamicLight_SoftFalloff(Real dist, Real inner, Real outer)
+{
+	if (!(dist < outer))
+		return 0.0f;
+	const Real start = W3DDynamicLight_SoftInner(inner, outer);
+	if (dist <= start)
+		return 1.0f;
+	const Real x = (outer - dist) / (outer - start);
+	return x * x * (3.0f - 2.0f * x);
+}
