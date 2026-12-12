@@ -55,6 +55,9 @@
 #include "WW3D2/shader.h"
 #include "WW3D2/vertmaterial.h"
 #include "WW3D2/ww3d.h"
+#include "Common/ThingFactory.h"
+#include "GameClient/View.h"
+#include "GameLogic/TerrainLogic.h"
 
 bool RemasterGlowTracers_On();	// GlobalData.cpp: Options.ini RemasterGlowTracers / -remasterGlowTracers on|off
 
@@ -385,6 +388,76 @@ void W3DTracerDraw::doDrawModule(const Matrix3D* transformMtx)
 		}
 	}
 
+}
+
+//-------------------------------------------------------------------------------------------------
+// 0 Hour Remastered testing aid (-remasterGlowTracersDemo, read straight from the command line): every 4th game frame a row
+// of six test tracers (white, red and tan machine gun, the Comanche's grey, a tank shell's streak, the gunship's gatling)
+// is fired across the middle of the view, made exactly the way the game's own effects make a tracer. It works with the
+// glow on or off, so pictures can compare the two. Drawing only (client drawables, like every tracer); no random numbers.
+//-------------------------------------------------------------------------------------------------
+void W3DRemasterGlowTracers_Demo()
+{
+	static Int s_demo = -1;
+	if (s_demo < 0)
+		s_demo = strstr(GetCommandLineA(), "-remasterGlowTracersDemo") != nullptr ? 1 : 0;
+	if (s_demo == 0 || TheGameLogic == nullptr || TheTacticalView == nullptr || TheThingFactory == nullptr || TheTerrainLogic == nullptr)
+		return;
+	if (!TheGameLogic->isInGame() || TheGameLogic->isInShellGame())
+		return;
+	static UnsignedInt s_lastFrame = 0;
+	const UnsignedInt frame = TheGameLogic->getFrame();
+	if (frame == s_lastFrame || (frame % 4) != 0)
+		return;
+	s_lastFrame = frame;
+
+	struct Style { Real length, width, speed, r, g, b; };
+	static const Style styles[6] =
+	{
+		{ 10.0f, 0.3f, 10.0f, 1.0f, 1.0f, 1.0f },			// machine gun, white
+		{ 10.0f, 0.3f, 10.0f, 1.0f, 0.2f, 0.15f },		// machine gun, red (veteran)
+		{ 10.0f, 0.3f, 10.0f, 0.9f, 0.8f, 0.7f },			// machine gun, tan
+		{ 10.0f, 0.3f, 10.0f, 0.5f, 0.5f, 0.5f },			// Comanche, grey
+		{ 20.0f, 0.5f, 10.0f, 0.9f, 0.8f, 0.7f },			// tank shell's streak
+		{ 20.0f, 0.6f, 40.0f, 1.0f, 1.0f, 1.0f },			// gunship gatling
+	};
+	const ThingTemplate *tmpl = TheThingFactory->findTemplate("GenericTracer");
+	if (tmpl == nullptr)
+		return;
+	const Coord3D mid = TheTacticalView->getPosition();
+	for (Int i = 0; i < 6; ++i)
+	{
+		Coord3D from, to;
+		from.x = mid.x - 75.0f + 30.0f * i;
+		from.y = mid.y - 70.0f;
+		from.z = TheTerrainLogic->getGroundHeight(from.x, from.y) + 8.0f;
+		to.x = from.x + 20.0f;
+		to.y = mid.y + 90.0f;
+		to.z = TheTerrainLogic->getGroundHeight(to.x, to.y) + 4.0f;
+		Drawable *tracer = TheThingFactory->newDrawable(tmpl);
+		if (tracer == nullptr)
+			continue;
+		Matrix3D tracerMtx;
+		Vector3 pos(from.x, from.y, from.z);
+		Vector3 dir(to.x - from.x, to.y - from.y, to.z - from.z);
+		const Real dist = dir.Length();
+		dir.Normalize();
+		tracerMtx.buildTransformMatrix(pos, dir);
+		tracer->setTransformMatrix(&tracerMtx);
+		tracer->setPosition(&from);
+		RGBColor color;
+		color.red = styles[i].r;
+		color.green = styles[i].g;
+		color.blue = styles[i].b;
+		for (DrawModule **d = tracer->getDrawModules(); *d; ++d)
+		{
+			TracerDrawInterface *tdi = (*d)->getTracerDrawInterface();
+			if (tdi != nullptr)
+				tdi->setTracerParms(styles[i].speed, styles[i].length, styles[i].width, color, 1.0f);
+		}
+		const Real frames = (dist - styles[i].length) / styles[i].speed;
+		tracer->setExpirationDate(frame + (frames > 1.0f ? REAL_TO_INT_CEIL(frames) : 1));
+	}
 }
 
 // ------------------------------------------------------------------------------------------------

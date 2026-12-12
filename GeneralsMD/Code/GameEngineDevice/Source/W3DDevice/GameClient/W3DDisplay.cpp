@@ -95,6 +95,7 @@ static void drawFramerateBar();
 #include "W3DDevice/GameClient/W3DRemasterRenderTools.h"
 #include "W3DDevice/GameClient/W3DRemasterCaptureList.h"
 #include "W3DDevice/GameClient/W3DRemasterDebris.h"	// building break-up (client-only debris chunks)
+void W3DRemasterGlowTracers_Demo();	// W3DTracerDraw.cpp (glowing tracers testing aid)
 #include "W3DDevice/GameClient/W3DRemasterTankDeaths.h"
 #include "W3DDevice/GameClient/W3DRemasterWrecks.h"
 #if RTS_REMASTER_D3D11
@@ -2286,6 +2287,8 @@ AGAIN:
 				updateViews();
 			// 0 Hour Remastered (building break-up): move the client-only debris chunks and their trails (nothing when off)
 			W3DRemasterDebris_Update();
+			// 0 Hour Remastered testing aid (-remasterGlowTracersDemo): a row of test tracers at the middle of the view (nothing without the switch)
+			W3DRemasterGlowTracers_Demo();
      		TheParticleSystemManager->update();//LORENZEN AND WILCZYNSKI MOVED THIS FROM ITS NATIVE POSITION, ABOVE
                                            //FOR THE PURPOSE OF LETTING THE PARTICLE SYSTEM LOOK UP THE RENDER OBJECT"S
                                            //TRANSFORM MATRIX, WHILE IT IS STILL VALID (HAVING DONE ITS CLIENT TRANSFORMS
