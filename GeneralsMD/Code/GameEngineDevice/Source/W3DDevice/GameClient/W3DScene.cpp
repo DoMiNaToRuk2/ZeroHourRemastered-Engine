@@ -54,6 +54,7 @@
 #include "W3DDevice/GameClient/W3DStatusCircle.h"
 #include "W3DDevice/GameClient/W3DCustomScene.h"
 #include "W3DDevice/GameClient/W3DShroud.h"
+#include "W3DDevice/GameClient/W3DRemasterGrass.h"
 #include "W3DDevice/GameClient/W3DRemasterRenderTools.h"	// 0 Hour Remastered (W1): pass markers
 #include "W3DDevice/GameClient/W3DRemasterRain.h"	// 0 Hour Remastered (weather: rain, drawing only)
 #include "W3DDevice/GameClient/W3DRemasterWakes.h"	// 0 Hour Remastered (water wakes and splashes, drawing only)
@@ -1241,6 +1242,9 @@ void RTS3DScene::Flush(RenderInfoClass & rinfo)
 	// 0 Hour Remastered (W1): pass markers for the native renderer's features (nothing without its extension).
 	// Opaque: shadow decals, opaque meshes, occluded objects, shader meshes, trees, stencil shadows.
 	W3DRemaster_MarkPass(W3DREMASTER_PASS_OPAQUE, true);
+	// 0 Hour Remastered (grasscore track): ground cover, right after the terrain (nothing while RemasterGrass is off)
+	if (m_customPassMode == SCENE_PASS_DEFAULT && Get_Extra_Pass_Polygon_Mode() == EXTRA_PASS_DISABLE)
+		W3DRemasterGrass_Draw(rinfo.Camera);
 
 	// 0 Hour Remastered (W5/F5 chunk 4): the sun shadow map's frame is armed at the Terrain pass's begin (remasterBeginShadowFrame)
 
