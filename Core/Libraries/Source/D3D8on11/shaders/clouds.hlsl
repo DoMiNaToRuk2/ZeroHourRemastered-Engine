@@ -328,10 +328,8 @@ CloudOut ps_main(CloudVertex input)
 				{
 					const float3 gv = (p - g_c5[s].xyz) * glowInv;
 					const float g2 = dot(gv, gv);
-					if ((uint)g_c1[s].y == 0u)
-						L += glow * 2.5 * exp(-g2 * 0.8);	// fog: a dim glow of its own all through (a toxic glow at night)
-					else
-						L += glow * exp(-g2 * 2.2) * (0.4 + 0.6 * exp(-ext * 30.0));
+					// (the gas track sets its fog glow strength and radius itself - one rule for every shape)
+					L += glow * exp(-g2 * 2.2) * (0.4 + 0.6 * exp(-ext * 30.0));
 				}
 				const float stepT = exp(-ext * stepW);
 				col += T * L * (1.0 - stepT);
