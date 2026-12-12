@@ -1575,6 +1575,27 @@ namespace
 			s_reopensLogged = reopens;
 			NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterAudioDevice: the output device was lost (unplugged?) -> sound moved to the Windows default '%s' (%d time(s))", now, reopens);
 		}
+		// -remasterAudioCamera "x,y,height" (tests only, with -remasterAudioPeakLog): keep the camera over a battle in a replay so
+		// the peak meter hears it (a replay's camera stays at the start). Camera only - the logic never reads it.
+		if (s_peakLog && TheTacticalView != nullptr && TheGameLogic != nullptr && TheGameLogic->isInGame()) {
+			static int s_camState = -1;
+			static Coord3D s_camAt;
+			static Real s_camHeight = 0.0f;
+			if (s_camState < 0) {
+				char word[64];
+				s_camState = 0;
+				if (zhrSoundCommandLine("-remasterAudioCamera", word, sizeof(word)) && sscanf(word, "%f,%f,%f", &s_camAt.x, &s_camAt.y, &s_camHeight) >= 2) {
+					s_camAt.z = 0.0f;
+					s_camState = 1;
+					NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterAudioPeak: test camera at %.0f,%.0f height %.0f", s_camAt.x, s_camAt.y, s_camHeight);
+				}
+			}
+			if (s_camState == 1) {
+				TheTacticalView->lookAt(&s_camAt);
+				if (s_camHeight > 0.0f)
+					TheTacticalView->setHeightAboveGround(s_camHeight);
+			}
+		}
 		if (s_peakLog) {
 			const ULONGLONG t = GetTickCount64();
 			if (s_peakLogNext == 0)
