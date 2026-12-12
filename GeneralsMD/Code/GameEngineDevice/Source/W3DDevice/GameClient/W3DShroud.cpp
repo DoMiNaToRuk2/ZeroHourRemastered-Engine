@@ -43,8 +43,54 @@
 #include "GameLogic/PartitionManager.h"
 #include "W3DDevice/GameClient/W3DRemasterSmoothShroud.h"	// 0 Hour Remastered: smooth fog-of-war edge (drawing only)
 #include "GameNetwork/GeneralsOnline/NGMP_include.h"	// NetworkLog (release log)
+#include "Common/OptionPreferences.h"	// 0 Hour Remastered: RemasterSmoothShroudStrength
 
 bool RemasterSmoothShroud_On();	// GlobalData.cpp: Options.ini RemasterSmoothShroud / -remasterSmoothShroud on|off
+
+// 0 Hour Remastered (RemasterSmoothShroud strength): how soft the smooth edge is. Options.ini RemasterSmoothShroudStrength =
+// Low | Medium | High (High when missing), overridden by -remasterSmoothShroudStrength <low|medium|high>. Read once. Drawing only.
+static Int remasterSmoothShroudStrength()
+{
+	static Int s_strength = -1;
+	if (s_strength >= 0)
+		return s_strength;
+	Int strength = 2;
+	{
+		OptionPreferences pref;
+		OptionPreferences::const_iterator it = pref.find("RemasterSmoothShroudStrength");
+		if (it != pref.end())
+		{
+			AsciiString v = it->second;
+			v.trim();
+			const int p = RemasterSmoothShroud::parseStrength(v.str());
+			if (p >= 0)
+				strength = p;
+		}
+	}
+	const char* cl = GetCommandLineA();
+	const char* name = "-remasterSmoothShroudStrength";
+	const size_t n = strlen(name);
+	for (const char* p = cl; p != nullptr && *p != 0; ++p)
+	{
+		if ((p == cl || p[-1] == ' ' || p[-1] == '\t') && _strnicmp(p, name, n) == 0 && (p[n] == ' ' || p[n] == '\t'))
+		{
+			p += n;
+			while (*p == ' ' || *p == '\t')
+				++p;
+			char word[16];
+			size_t i = 0;
+			for (; *p != 0 && *p != ' ' && *p != '\t' && i + 1 < sizeof(word); ++p)
+				word[i++] = *p;
+			word[i] = 0;
+			const int v = RemasterSmoothShroud::parseStrength(word);
+			if (v >= 0)
+				strength = v;
+			break;
+		}
+	}
+	s_strength = strength;
+	return s_strength;
+}
 
 
 //-----------------------------------------------------------------------------
@@ -818,8 +864,9 @@ void W3DShroud::remasterSmoothUpdate()
 		if (!s_logged)
 		{
 			s_logged = TRUE;
-			NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterSmoothShroud: on (%d x %d cells drawn as a smooth %d x %d picture, %dx)",
-				m_numCellsX, m_numCellsY, w, h, k);
+			static const char* const s_names[3] = { "Low", "Medium", "High" };
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterSmoothShroud: on (%d x %d cells drawn as a smooth %d x %d picture, %dx, strength %s)",
+				m_numCellsX, m_numCellsY, w, h, k, s_names[remasterSmoothShroudStrength()]);
 		}
 	}
 	if (!m_pSmoothSrc)
@@ -843,6 +890,7 @@ void W3DShroud::remasterSmoothUpdate()
 	{
 		RemasterSmoothShroud::buildLow(m_smoothLevels, m_numCellsX, m_numCellsY, (UnsignedByte)border, m_smoothLow,
 			m_dstTextureWidth, m_dstTextureHeight, 30);
+		RemasterSmoothShroud::soften(m_smoothLow, m_dstTextureWidth, m_dstTextureHeight, remasterSmoothShroudStrength(), m_smoothTmp);	// wider, softer edge (Medium / High)
 		RemasterSmoothShroud::upsample(m_smoothLow, m_dstTextureWidth, m_dstTextureHeight, k, m_smoothTmp, m_smoothHigh);
 
 		// brightness -> colour, the same rule as the classic picture (shroud colour times the level, fully seen = white)
