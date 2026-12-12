@@ -49,6 +49,7 @@ namespace
 	ZHRWindDrift::Wisp s_wisps[ZHRWindDrift::MAX_WISPS];
 	float s_wispColor[ZHRWindDrift::MAX_WISPS][3];
 	bool s_wispValid[ZHRWindDrift::MAX_WISPS];
+bool s_wispWet[ZHRWindDrift::MAX_WISPS];	// over water at the start or end of this life (asked once per life, not per frame)
 	unsigned int s_frames = 0;
 	unsigned int s_drawnTotal = 0;
 
@@ -250,6 +251,9 @@ int W3DRemasterWindDrift_FillSand(const float cam[3], const float fwd[3], Vector
 			ZHRWindDrift::place(i, s_seed, cycle, middle.x, middle.y, P.dirX, P.dirY, speed * life, &w.startX, &w.startY, &w.size);
 			w.cycle = cycle;
 			s_wispValid[i] = true;
+			// no sand over water: a read-only question to the terrain, asked once per life for both ends of its path
+			s_wispWet[i] = TheTerrainLogic != nullptr && (TheTerrainLogic->isUnderwater(w.startX, w.startY, nullptr)
+				|| TheTerrainLogic->isUnderwater(w.startX + P.dirX * speed * life, w.startY + P.dirY * speed * life, nullptr));
 			RGBColor c;
 			c.red = c.green = c.blue = 0.8f;
 			if (map != nullptr)
@@ -270,8 +274,10 @@ int W3DRemasterWindDrift_FillSand(const float cam[3], const float fwd[3], Vector
 		const float wx = span * floorf((x - middle.x + ZHRWindDrift::WISP_AREA) / span);
 		const float wy = span * floorf((y - middle.y + ZHRWindDrift::WISP_AREA) / span);
 		float col[3] = { s_wispColor[i][0], s_wispColor[i][1], s_wispColor[i][2] };
+		bool wet = s_wispWet[i];
 		if (wx != 0.0f || wy != 0.0f)
 		{
+			wet = TheTerrainLogic != nullptr && TheTerrainLogic->isUnderwater(x - wx, y - wy, nullptr);
 			x -= wx;
 			y -= wy;
 			RGBColor c;
@@ -288,7 +294,7 @@ int W3DRemasterWindDrift_FillSand(const float cam[3], const float fwd[3], Vector
 		if (a < 0.004f)
 			continue;
 		// no sand over water (a read-only question to the terrain; nothing is changed)
-		if (TheTerrainLogic != nullptr && TheTerrainLogic->isUnderwater(x, y, nullptr))
+		if (wet)
 			continue;
 		// a flat wisp: lifted over the highest of its middle and both ends, so it never cuts into a slope
 		const float reach = w.size * 0.8f;

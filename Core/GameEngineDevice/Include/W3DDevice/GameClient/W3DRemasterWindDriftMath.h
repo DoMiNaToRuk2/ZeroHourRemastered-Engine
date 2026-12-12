@@ -68,7 +68,7 @@ namespace ZHRWindDrift
 
 	// ---------------- blowing sand ----------------
 
-	const int MAX_WISPS = 320;			// at wind strength 1 and no trimming
+	const int MAX_WISPS = 240;			// at wind strength 1 and no trimming (merge15: 320 cost 6% fps in the big battle and looked busy)
 	const float WISP_AREA = 520.0f;			// world units: wisps start inside a square of this half-width around the view's middle
 	const float WISP_LIFE_MIN = 1.8f, WISP_LIFE_MAX = 3.6f;	// seconds
 	const float WISP_SIZE_MIN = 16.0f, WISP_SIZE_MAX = 30.0f;	// half-width of the drawn square (the picture's streak runs along it)
