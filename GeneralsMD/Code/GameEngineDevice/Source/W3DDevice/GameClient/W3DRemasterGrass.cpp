@@ -173,6 +173,13 @@ namespace
 	int s_shroudW = 0, s_shroudH = 0;
 	std::vector<unsigned char> s_shroudData;
 	unsigned int s_shroudTick = 0;
+	// burnt ground (scorch marks): 2 texels per 10 x 10 cell over the whole height map, 0 = untouched, 255 = burnt
+	ID3D11Texture2D* s_burn = nullptr;
+	ID3D11ShaderResourceView* s_burnSRV = nullptr;
+	std::vector<unsigned char> s_burnData;
+	int s_burnW = 0, s_burnH = 0, s_burnBorder = 0;
+	bool s_burnDirty = false;
+	unsigned int s_burnMarks = 0;
 	ID3D11SamplerState* s_sampler = nullptr;
 	ID3D11SamplerState* s_pointClamp = nullptr;
 	ID3D11BlendState* s_blend = nullptr;
@@ -216,6 +223,7 @@ namespace
 		float circleCount[4];
 		float cardRect[ZhrGrassArt::kCardCount][4];	// u0, u1 (atlas), v top (atlas), v bottom (atlas)
 		float cardSize[ZhrGrassArt::kCardCount][4];	// the cell's width, height x y1 / cell, sway, x0 / cell
+		float burnMap[4];	// world to burn uv: (x + [0], y + [1]) x ([2], [3]); [2] 0 = no burn map
 	};
 	static_assert(sizeof(Constants) % 16 == 0, "constant buffer size");
 
@@ -236,10 +244,12 @@ cbuffer C : register(b0)
 	float4 circleCount;
 	float4 cardRect[32];
 	float4 cardSize[32];
+	float4 burnMap;	// world to burn uv: (x + xy) * zw
 };
 Texture2D atlas : register(t0);
 Texture2D<float> shroudTex : register(t1);
 Texture2D atlasN : register(t2);
+Texture2D<float> burnTex : register(t3);
 SamplerState linearClamp : register(s0);
 SamplerState shroudSampler : register(s1);
 
@@ -287,6 +297,10 @@ VsOut vs_main(VsIn i)
 	float sh = misc.x > 0.5 ? shroudTex.SampleLevel(shroudSampler, suv, 0) : 1.0;
 	s *= saturate(sh * 6.0);
 
+	// burnt ground (scorch marks, craters, wrecks): low, sparse and dark
+	float burn = burnMap.z > 0.0 ? burnTex.SampleLevel(shroudSampler, (i.pos.xy + burnMap.xy) * burnMap.zw, 0) : 0.0;
+	s *= 1.0 - burn * (i.seed > 0.35 ? 1.0 : 0.6);
+
 	// flattening round units, clearing under structures
 	float flat = 1.0;
 	float2 push = 0;
@@ -308,8 +322,8 @@ VsOut vs_main(VsIn i)
 
 	float yaw = i.yaw + (float)quad * 2.0944;
 	float2 side = float2(cos(yaw), sin(yaw)) * (mirrored ? -1.0 : 1.0);
-	float w = size.x * i.scale * grow * s;
-	float h = size.y * i.scale * grow * s * flat;
+	float w = size.x * i.scale * grow * s * misc.w;
+	float h = size.y * i.scale * grow * s * flat * misc.w;
 	float3 p = i.pos;
 	// the tight quad: only the drawn part of the cell (x0..x1), the root stays at the cell's bottom centre
 	float fx = lerp(size.w, size.w + (rect.y - rect.x) * 8.0, u);
@@ -328,6 +342,8 @@ VsOut vs_main(VsIn i)
 	o.uv = float2(lerp(rect.x, rect.y, u), lerp(rect.w, rect.z, v));
 	o.tint = i.tint;
 	o.tint.rgb *= 1.6 * (0.94 + 0.12 * frac(i.seed * 7.31));	// +-6 % brightness jitter
+	o.tint.rgb *= lerp(float3(1, 1, 1), float3(0.32, 0.27, 0.22), burn);	// scorched stubble
+	o.tint.a = lerp(o.tint.a, 1.0, burn);
 	o.side = float4(side, v, saturate(sh));
 	return o;
 }
@@ -341,7 +357,7 @@ float4 ps_main(VsOut i, bool front : SV_IsFrontFace) : SV_Target
 		clip(t.a - 0.1);
 	float4 nm = atlasN.Sample(linearClamp, i.uv);
 	// colour: the card's own colour pulled towards the ground's (grassart's rule)
-	float3 col = t.rgb * lerp(float3(1, 1, 1), i.tint.rgb, i.tint.a * nm.a);
+	float3 col = t.rgb * lerp(float3(1, 1, 1), i.tint.rgb, i.tint.a * nm.a * 0.7);
 	// normal: card space (x right, y up, z towards the viewer) to the world, half way to straight up (like the ground's light)
 	float3 nc = nm.rgb * 2.0 - 1.0;
 	float3 right = float3(i.side.xy, 0);
@@ -351,7 +367,7 @@ float4 ps_main(VsOut i, bool front : SV_IsFrontFace) : SV_Target
 	float3 L = ambient.rgb;
 	[unroll] for (int k = 0; k < 3; ++k)
 		L += lightCol[k].rgb * saturate(dot(nw, lightDir[k].xyz));
-	L *= lerp(0.78, 1.04, i.side.z) * lerp(0.35, 1.0, i.side.w);
+	L *= lerp(0.72, 1.18, i.side.z) * lerp(0.35, 1.0, i.side.w);	// dark roots, sunlit tips: the tufts read against the ground
 	float a = misc.y > 0.5 ? saturate((t.a - 0.5) / max(fwidth(t.a), 0.0001) + 0.5) : 1.0;
 	return float4(col * L, a);
 }
@@ -375,6 +391,9 @@ float4 ps_main(VsOut i, bool front : SV_IsFrontFace) : SV_Target
 		SafeRelease(s_shroudSRV);
 		SafeRelease(s_shroud);
 		s_shroudW = s_shroudH = 0;
+		SafeRelease(s_burnSRV);
+		SafeRelease(s_burn);
+		s_burnDirty = !s_burnData.empty();
 		SafeRelease(s_sampler);
 		SafeRelease(s_pointClamp);
 		SafeRelease(s_blend);
@@ -682,10 +701,16 @@ float4 ps_main(VsOut i, bool front : SV_IsFrontFace) : SV_Target
 		const unsigned int mapSeed = ZhrGrass::nameHash(TheGlobalData != nullptr ? TheGlobalData->m_mapName.str() : "");
 		// per texture class: grassart's fine set (1 GREEN 2 MEADOW 3 STEPPE 4 SCRUB 5 DIRT 6 FROZEN) + density, by the terrain type's
 		// name (kZhrGrassTerrain, all 247 Terrain.ini types); custom names fall back to the class table / name words
-		ZhrGrass::ClassEntry classes[NUM_TEXTURE_CLASSES];
+		// (getTextureClass returns TXTextureClass.globalTextureClass, which is -1 in the game (set by the editor only), so each
+		// cell's class is found by its name, getTerrainNameAt)
+		std::vector<ZhrGrass::ClassEntry> classes;
+		std::vector<AsciiString> classNames;
+		std::vector<unsigned char> classGreenMask;	// grassart's greenMask rows: grass only where the ground itself is green
 		for (int i = 0; i < NUM_TEXTURE_CLASSES; ++i)
 		{
 			TXTextureClass tc = hm->getTextureFromIndex(i);
+			if (tc.name.isEmpty())
+				continue;
 			ZhrGrass::ClassEntry e = { 0, 0.0f };
 			if (!tc.name.isEmpty())
 			{
@@ -700,7 +725,7 @@ float4 ps_main(VsOut i, bool front : SV_IsFrontFace) : SV_Target
 				if (row >= 0)
 				{
 					e.set = kZhrGrassTerrain[row].fineSet;
-					e.density = kZhrGrassTerrain[row].density * (kZhrGrassTerrain[row].greenMask ? 0.5f : 1.0f);
+					e.density = kZhrGrassTerrain[row].density;
 				}
 				else
 				{
@@ -717,24 +742,59 @@ float4 ps_main(VsOut i, bool front : SV_IsFrontFace) : SV_Target
 					NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterGrass: terrain '%s' %s -> set %s density %.2f", tc.name.str(), row >= 0 ? "(table)" : "(not in the table: by class / name)",
 						e.set > 0 ? ZhrGrassArt::kSets[e.set - 1].name : "none", (double)e.density);
 			}
-			classes[i] = e;
+			classes.push_back(e);
+			classNames.push_back(tc.name);
+			{
+				bool gm = false;
+				for (int r = 0; r < (int)(sizeof(kZhrGrassTerrain) / sizeof(kZhrGrassTerrain[0])) && !tc.name.isEmpty(); ++r)
+					if (_stricmp(kZhrGrassTerrain[r].name, tc.name.str()) == 0)
+					{
+						gm = kZhrGrassTerrain[r].greenMask != 0;
+						break;
+					}
+				classGreenMask.push_back(gm ? 1 : 0);
+			}
 		}
+		int namedCells = 0;
 		std::vector<unsigned char> cellSet((size_t)W * H, 0);
 		std::vector<float> cellDensity((size_t)W * H, 0.0f);
 		for (int cy = 0; cy < H - 1; ++cy)
 			for (int cx = 0; cx < W - 1; ++cx)
 			{
-				const int c = hm->getTextureClass(cx, cy, true);
-				if (c < 0 || c >= NUM_TEXTURE_CLASSES)
+				const AsciiString name = hm->getTerrainNameAt(((float)(cx - border) + 0.5f) * MAP_XY_FACTOR, ((float)(cy - border) + 0.5f) * MAP_XY_FACTOR);
+				if (name.isEmpty())
 					continue;
-				cellSet[(size_t)cy * W + cx] = (unsigned char)classes[c].set;
-				float d = classes[c].density;
-				if (hm->getTextureClass(cx, cy, false) < 0)
-					d *= 0.6f;	// blended with another texture
-				cellDensity[(size_t)cy * W + cx] = d;
+				int c = -1;
+				for (int k = 0; k < (int)classNames.size() && c < 0; ++k)
+					if (classNames[k].str() == name.str() || _stricmp(classNames[k].str(), name.str()) == 0)
+						c = k;
+				if (c < 0)
+					continue;
+				float cd = classes[c].density;
+				if (classGreenMask[c])
+				{
+					// sand / snow / dirt tiles with grass patches painted in: keep the tufts on the green parts only (the cell's own
+					// texture colour: greenness g - (r + b) / 2, fading in from 0.02 to 0.06)
+					RGBColor gc;
+					hm->getTerrainColorAt(((float)(cx - border) + 0.5f) * MAP_XY_FACTOR, ((float)(cy - border) + 0.5f) * MAP_XY_FACTOR, &gc);
+					const float gn = gc.green - 0.5f * (gc.red + gc.blue);
+					cd = (gc.green > gc.red * 0.95f) ? cd * ZhrGrass::sat((gn - 0.02f) / 0.04f) : 0.0f;
+				}
+				cellSet[(size_t)cy * W + cx] = cd > 0.0f ? (unsigned char)classes[c].set : 0;
+				cellDensity[(size_t)cy * W + cx] = cd;
+				++namedCells;
 			}
 		std::vector<unsigned char> road((size_t)W * H, 0);
 		markRoads(road, W, H, border);
+		if (s_burnW != W * 2 || s_burnH != H * 2 || s_burnBorder != border)
+		{
+			s_burnW = W * 2;
+			s_burnH = H * 2;
+			s_burnBorder = border;
+			s_burnData.assign((size_t)s_burnW * s_burnH, 0);
+			s_burnMarks = 0;
+			s_burnDirty = false;
+		}
 		const int candidates = ZhrGrass::candidatesPerCell(density);
 		const int patchesX = (W + kPatchCells - 1) / kPatchCells, patchesY = (H + kPatchCells - 1) / kPatchCells;
 		std::vector<std::vector<ZhrGrass::Instance> > byPatch((size_t)patchesX * patchesY);
@@ -812,8 +872,8 @@ float4 ps_main(VsOut i, bool front : SV_IsFrontFace) : SV_Target
 				s_inst.insert(s_inst.end(), v.begin(), v.end());
 				s_patches.push_back(p);
 			}
-		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterGrass: map '%s': %u tufts in %u patches at %s (%lu ms)", TheGlobalData != nullptr ? TheGlobalData->m_mapName.str() : "?",
-			(unsigned)s_inst.size(), (unsigned)s_patches.size(), ZhrGrass::densityName(density), (unsigned long)(timeGetTime() - t0));
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterGrass: map '%s': %u tufts in %u patches at %s (%lu ms; %d x %d cells, %d named, %u terrain types)", TheGlobalData != nullptr ? TheGlobalData->m_mapName.str() : "?",
+			(unsigned)s_inst.size(), (unsigned)s_patches.size(), ZhrGrass::densityName(density), (unsigned long)(timeGetTime() - t0), W, H, namedCells, (unsigned)classes.size());
 	}
 
 	bool upload()
@@ -882,6 +942,41 @@ float4 ps_main(VsOut i, bool front : SV_IsFrontFace) : SV_Target
 		shroudConst[1] = shroud->getDrawOriginY();
 		shroudConst[2] = 1.0f / (shroud->getCellWidth() * (float)w);
 		shroudConst[3] = 1.0f / (shroud->getCellHeight() * (float)h);
+		return true;
+	}
+
+	/// The burn map into its texture when a mark was added (or the device was made again)
+	bool updateBurn(ID3D11DeviceContext* ctx, float* burnConst)
+	{
+		if (s_burnMarks == 0 || s_burnData.empty())
+			return false;
+		if (s_burn == nullptr)
+		{
+			D3D11_TEXTURE2D_DESC td = {};
+			td.Width = (UINT)s_burnW;
+			td.Height = (UINT)s_burnH;
+			td.MipLevels = 1;
+			td.ArraySize = 1;
+			td.Format = DXGI_FORMAT_R8_UNORM;
+			td.SampleDesc.Count = 1;
+			td.Usage = D3D11_USAGE_DEFAULT;
+			td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+			if (FAILED(s_device->CreateTexture2D(&td, nullptr, &s_burn)) || FAILED(s_device->CreateShaderResourceView(s_burn, nullptr, &s_burnSRV)))
+			{
+				SafeRelease(s_burn);
+				return false;
+			}
+			s_burnDirty = true;
+		}
+		if (s_burnDirty)
+		{
+			ctx->UpdateSubresource(s_burn, 0, nullptr, s_burnData.data(), (UINT)s_burnW, 0);
+			s_burnDirty = false;
+		}
+		burnConst[0] = (float)s_burnBorder * MAP_XY_FACTOR;
+		burnConst[1] = (float)s_burnBorder * MAP_XY_FACTOR;
+		burnConst[2] = 1.0f / ((float)s_burnW * MAP_XY_FACTOR * 0.5f);
+		burnConst[3] = 1.0f / ((float)s_burnH * MAP_XY_FACTOR * 0.5f);
 		return true;
 	}
 
@@ -974,6 +1069,37 @@ void W3DRemasterGrass_DeviceReady(IRemasterD3D11Ext* ext)
 	(void)ext;
 	if (W3DRemasterGrass_On())
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterGrass: this build has no native renderer; off");
+#endif
+}
+
+void W3DRemasterGrass_AddScorch(float x, float y, float radius)
+{
+#if RTS_REMASTER_D3D11
+	if (s_mode <= 0 || s_burnData.empty() || !(radius > 0.0f) || !(radius < 2000.0f) || x != x || y != y)
+		return;
+	// the burn: full inside 0.75 x the radius, fading to nothing at 1.05 x (texels of 5 world units)
+	const float texel = MAP_XY_FACTOR * 0.5f;
+	const float cx = x / texel + (float)s_burnBorder * 2.0f, cy = y / texel + (float)s_burnBorder * 2.0f;
+	const float r0 = radius * 0.75f / texel, r1 = radius * 1.05f / texel + 0.5f;
+	const int x0 = std::max(0, (int)floorf(cx - r1)), x1 = std::min(s_burnW - 1, (int)ceilf(cx + r1));
+	const int y0 = std::max(0, (int)floorf(cy - r1)), y1 = std::min(s_burnH - 1, (int)ceilf(cy + r1));
+	for (int ty = y0; ty <= y1; ++ty)
+		for (int tx = x0; tx <= x1; ++tx)
+		{
+			const float dx = (float)tx + 0.5f - cx, dy = (float)ty + 0.5f - cy;
+			const float d = sqrtf(dx * dx + dy * dy);
+			const float k = d <= r0 ? 1.0f : (d >= r1 ? 0.0f : 1.0f - (d - r0) / (r1 - r0));
+			unsigned char& b = s_burnData[(size_t)ty * s_burnW + tx];
+			const unsigned char v = (unsigned char)(k * 255.0f + 0.5f);
+			if (v > b)
+				b = v;
+		}
+	++s_burnMarks;
+	s_burnDirty = true;
+#else
+	(void)x;
+	(void)y;
+	(void)radius;
 #endif
 }
 
@@ -1203,8 +1329,7 @@ void W3DRemasterGrass_Draw(CameraClass& camera)
 		c.misc[0] = updateShroud(ctx, c.shroud) ? 1.0f : 0.0f;
 		c.misc[1] = samples > 1 ? 1.0f : 0.0f;
 		c.misc[2] = zoomFade;
-		c.misc[3] = 0.0f;
-		ctx->UpdateSubresource(s_constants, 0, nullptr, &c, 0, 0);
+		c.misc[3] = 1.7f;	// the cards' sizes x 1.7: grass 3-6 units, shrubs up to ~7 (infantry ~10, and flattened round units)
 		const UINT stride = sizeof(ZhrGrass::Instance), offset = 0;
 		ctx->IASetInputLayout(s_layout);
 		ctx->IASetVertexBuffers(0, 1, &s_instances, &stride, &offset);
@@ -1215,8 +1340,12 @@ void W3DRemasterGrass_Draw(CameraClass& camera)
 		ctx->PSSetShader(s_ps, nullptr, 0);
 		ctx->VSSetConstantBuffers(0, 1, &s_constants);
 		ctx->PSSetConstantBuffers(0, 1, &s_constants);
-		ID3D11ShaderResourceView* vsViews[2] = { nullptr, c.misc[0] > 0.5f ? s_shroudSRV : nullptr };
-		ctx->VSSetShaderResources(0, 2, vsViews);
+		const bool burnOn = updateBurn(ctx, c.burnMap);
+		if (!burnOn)
+			c.burnMap[0] = c.burnMap[1] = c.burnMap[2] = c.burnMap[3] = 0.0f;
+		ctx->UpdateSubresource(s_constants, 0, nullptr, &c, 0, 0);
+		ID3D11ShaderResourceView* vsViews[4] = { nullptr, c.misc[0] > 0.5f ? s_shroudSRV : nullptr, nullptr, burnOn ? s_burnSRV : nullptr };
+		ctx->VSSetShaderResources(0, 4, vsViews);
 		ID3D11SamplerState* samplers[2] = { s_sampler, s_pointClamp };
 		ctx->VSSetSamplers(0, 2, samplers);
 		ID3D11ShaderResourceView* psViews[3] = { s_atlasSRV, nullptr, s_atlasNSRV };

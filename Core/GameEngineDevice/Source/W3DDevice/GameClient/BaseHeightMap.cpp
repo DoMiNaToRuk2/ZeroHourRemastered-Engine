@@ -67,6 +67,7 @@
 #include "GameLogic/AIPathfind.h"
 #include "GameLogic/TerrainLogic.h"
 #include "W3DDevice/GameClient/W3DRemasterBattleScars.h"
+#include "W3DDevice/GameClient/W3DRemasterGrass.h"	// 0 Hour Remastered (grasscore: burnt ground cover)
 #include "GameClient/RemasterBattleScars.h"
 #include "W3DDevice/GameClient/TerrainTex.h"
 #include "W3DDevice/GameClient/W3DDynamicLight.h"
@@ -2053,6 +2054,7 @@ void BaseHeightMapRenderObjClass::clearAllScorches()
 void BaseHeightMapRenderObjClass::addScorch(Vector3 location, Real radius, Scorches type)
 {
 #ifdef DO_SCORCH
+	W3DRemasterGrass_AddScorch(location.X, location.Y, radius);	// 0 Hour Remastered (grasscore): the ground cover burns away there (drawing only)
 	// 0 Hour Remastered (battle scars): with RemasterBattleScars on, our lasting marks take every scorch mark (drawing only;
 	// switch off = FALSE and the classic list below works exactly as before). The extra type codes are ours alone.
 	if (W3DRemasterBattleScars_AddScorch(this, location, radius, (Int)type) || (Int)type >= REMASTER_SCAR_FIRST)
