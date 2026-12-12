@@ -114,7 +114,7 @@ namespace RemasterAutoTrim
 		case 1: return "no heat haze / air ring, no new rotor-wash dust";
 		case 2: return "+ ambient occlusion at Low";
 		case 3: return "+ sun shadow map one size smaller";
-		default: return "+ shadow map two sizes smaller (never below 2048), classic particle edges";
+		default: return "+ shadow map two sizes smaller (never below 2048)";
 		}
 	}
 

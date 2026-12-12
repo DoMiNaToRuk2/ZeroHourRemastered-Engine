@@ -3205,7 +3205,7 @@ static bool s_fogOn = false;
 static Real s_fogStrength = 0.0f;
 
 /// The level changed: the renderer gets the shadow map size and the occlusion quality of that level (they take effect at the
-/// next armed frame); the haze, the rotor wash and the soft particles read s_trimLevel themselves.
+/// next armed frame); the haze and the rotor wash read s_trimLevel themselves.
 static void W3DRemaster_AutoTrimApply(int level)
 {
 	s_trimLevel = level;
@@ -4159,7 +4159,7 @@ void W3DRemaster_MarkPass(W3DRemasterPass pass, bool begin)
 	{
 		s_rendererExt->MarkPass((RemasterPass)pass, begin ? TRUE : FALSE);
 		// F6: each scene's PARTICLES pass is armed for the soft particles (not behind the menus: the shell map stays classic)
-		if (s_softOn && s_trimLevel < 4 && begin && pass == W3DREMASTER_PASS_PARTICLES && !(TheShell != nullptr && TheShell->isShellActive()))	// (RemasterAutoTrim level 4: classic edges)
+		if (s_softOn && begin && pass == W3DREMASTER_PASS_PARTICLES && !(TheShell != nullptr && TheShell->isShellActive()))	// (kept at every RemasterAutoTrim level: classic edges made ground dust a thick wall over the units)
 		{
 			const BOOL softArmed = s_rendererExt->SetSoftParticleFrame(TRUE);
 			// fx track: and lit with this scene's lights (from its Terrain pass's begin)
