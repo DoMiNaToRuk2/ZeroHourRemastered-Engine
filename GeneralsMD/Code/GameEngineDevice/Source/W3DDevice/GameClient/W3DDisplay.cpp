@@ -62,6 +62,7 @@ static void drawFramerateBar();
 #include "GameClient/GameText.h"
 #include "GameClient/GraphDraw.h"
 #include "GameClient/Line2D.h"
+#include "GameClient/RemasterReplayControls.h"
 #include "GameClient/Mouse.h"
 #include "GameClient/GlobalLanguage.h"
 #include "GameClient/Water.h"
@@ -2316,9 +2317,10 @@ AGAIN:
 
 		// start render block
 		#if defined(_ALLOW_DEBUG_CHEATS_IN_RELEASE)
-    if ( (TheGameLogic->getFrame() % 30 == 1) || ( ! ( !TheGameLogic->isGamePaused() && TheGlobalData->m_TiVOFastMode) ) )
+    if ( ((TheGameLogic->getFrame() % 30 == 1) || ( ! ( !TheGameLogic->isGamePaused() && TheGlobalData->m_TiVOFastMode) )) && !RemasterReplayControls::skipDraw() )
 		#else
-	    if ( (TheGameLogic->getFrame() % 30 == 1) || ( ! (!TheGameLogic->isGamePaused() && TheGlobalData->m_TiVOFastMode && TheGameLogic->isInReplayGame())) )
+	    if ( ((TheGameLogic->getFrame() % 30 == 1) || ( ! (!TheGameLogic->isGamePaused() && TheGlobalData->m_TiVOFastMode && TheGameLogic->isInReplayGame())))
+				&& !RemasterReplayControls::skipDraw() )	// 0 Hour Remastered replay controls: above 1x, draw at the display rate only
     #endif
 		{
 			//USE_PERF_TIMER(BigAssRenderLoop)

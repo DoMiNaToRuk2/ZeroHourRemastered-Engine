@@ -30,6 +30,16 @@
 
 FramePacer* TheFramePacer = nullptr;
 
+// 0 Hour Remastered (replay controls, RemasterReplayControls.cpp): the speed a replay is watched at (1 = normal). Only used
+// while a replay is watched outside a network game; it changes how many logic steps run per second, never what a step does.
+Real TheRemasterReplaySpeed = 1.0f;
+
+static Bool remasterReplaySpeedActive()
+{
+	return TheRemasterReplaySpeed != 1.0f && TheNetwork == nullptr && TheGameLogic != nullptr
+		&& TheGameLogic->isInReplayGame() && !TheGameLogic->isGamePaused();
+}
+
 FramePacer::FramePacer()
 {
 	// Set the time slice size to 1 ms.
@@ -118,6 +128,11 @@ Bool FramePacer::isActualFramesPerSecondLimitEnabled() const
 	allowFpsLimit &= TheGlobalData->m_useFpsLimit;
 	allowFpsLimit &= isFramesPerSecondLimitEnabled();
 
+	// 0 Hour Remastered replay controls: above 1x the logic steps faster than the display (RemasterReplayControls::skipDraw
+	// keeps the draws at the display rate).
+	if (TheRemasterReplaySpeed > 1.0f && remasterReplaySpeedActive())
+		allowFpsLimit = false;
+
 	return allowFpsLimit;
 }
 
@@ -156,6 +171,10 @@ Bool FramePacer::isFastForwardActive() const
 			return TRUE;
 #endif
 	}
+
+	// 0 Hour Remastered replay controls: 2x, 4x, 8x step the logic faster than the display, like the fast mode.
+	if (TheRemasterReplaySpeed > 1.0f && remasterReplaySpeedActive())
+		return TRUE;
 
 	return FALSE;
 }
@@ -249,6 +268,12 @@ Int FramePacer::getActualLogicTimeScaleFps(LogicTimeQueryFlags flags) const
 	if (TheNetwork != nullptr)
 	{
 		return TheNetwork->getFrameRate();
+	}
+
+	// 0 Hour Remastered replay controls: a replay watched at 0.5x / 2x / 4x / 8x (not in the replay fast mode).
+	if (remasterReplaySpeedActive() && !TheGlobalData->m_TiVOFastMode)
+	{
+		return (Int)((Real)LOGICFRAMES_PER_SECOND * TheRemasterReplaySpeed + 0.5f);
 	}
 
 	if (isLogicTimeScaleEnabled())
