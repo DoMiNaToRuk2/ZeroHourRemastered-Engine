@@ -336,7 +336,14 @@ inline void particleColour(int kind, float r, float g, float b, float age, float
 	// the picture's own colours are darker than the classic flat picture in the cooler parts: lift so the whole reads as bright
 	// and old particles give less light, so a pile of burnt-out ones does not add up to a flat red sheet
 	// (a lasting fire is many particles on one spot all the time: less each, or the flame shapes burn out to a flat sheet)
-	const float lift = (kind == KIND_FLAME ? 0.92f : 1.25f) * (1.0f - 0.50f * smooth(0.45f, 1.0f, age));
+	// cooling fire also loses its colour: old particles drift towards a warm smoky grey-brown (no neon red or orange sheet
+	// where a burnt-out blast or a wreck fire piles up), fireballs more than flames
+	const float grey = (kind == KIND_FLAME ? 0.20f : 0.35f) * smooth(0.50f, 1.0f, age);
+	const float lum = 0.30f * cr + 0.59f * cg + 0.11f * cb;
+	cr = mix(cr, lum, grey);
+	cg = mix(cg, lum * 0.85f, grey);
+	cb = mix(cb, lum * 0.70f, grey);
+	const float lift = (kind == KIND_FLAME ? 0.92f : 1.10f) * (1.0f - (kind == KIND_FLAME ? 0.50f : 0.68f) * smooth(0.45f, 1.0f, age));
 	out[0] = clamp01(cr * lift);
 	out[1] = clamp01(cg * lift);
 	out[2] = clamp01(cb * lift);
