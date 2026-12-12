@@ -1163,6 +1163,8 @@ GlobalData::GlobalData()
 	m_remasterTeamGlowSwitch.clear();
 	m_remasterGroundParticles = 0;	// ground particles
 	m_remasterGroundParticlesSwitch.clear();
+	m_remasterBlowingSand = 0;	// wind: blowing sand
+	m_remasterBlowingSandSwitch.clear();
 	m_remasterSkyAmbientStrength.clear();
 	m_remasterRoadWheels = 0;	// road wheels
 	m_remasterRoadWheelsSwitch.clear();
@@ -1677,6 +1679,7 @@ void GlobalData::parseGameDataDefinition( INI* ini )
 	TheWritableGlobalData->m_remasterAlphaToCoverage = optionPref.getRemasterAlphaToCoverage();	// smooth cut-out edges
 	TheWritableGlobalData->m_remasterTeamGlow = optionPref.getRemasterTeamGlow();	// team colour glow
 	TheWritableGlobalData->m_remasterGroundParticles = optionPref.getRemasterGroundParticles();	// ground particles
+	TheWritableGlobalData->m_remasterBlowingSand = optionPref.getRemasterBlowingSand();	// wind: blowing sand
 	TheWritableGlobalData->m_remasterRoadWheels = optionPref.getRemasterRoadWheels();	// road wheels
 	TheWritableGlobalData->m_remasterBuildingDebris = optionPref.getRemasterBuildingDebris();	// building break-up
 	TheWritableGlobalData->m_remasterTankDeaths = optionPref.getRemasterTankDeaths();	// tank deaths
@@ -1926,6 +1929,23 @@ bool RemasterGroundParticles_On()
 			return false;
 	}
 	return TheGlobalData->m_remasterGroundParticles != 0;
+}
+
+// 0 Hour Remastered (wind): blowing sand on? Options.ini RemasterBlowingSand, overridden by -remasterBlowingSand on|off. Asked by
+// drawing code only; never by game logic. Always off without a picture (headless).
+bool RemasterBlowingSand_On()
+{
+	if (TheGlobalData == nullptr || TheGlobalData->m_headless)
+		return false;
+	const AsciiString& sw = TheGlobalData->m_remasterBlowingSandSwitch;
+	if (sw.isNotEmpty())
+	{
+		if (sw.compareNoCase("on") == 0 || sw.compareNoCase("1") == 0)
+			return true;
+		if (sw.compareNoCase("off") == 0 || sw.compareNoCase("0") == 0)
+			return false;
+	}
+	return TheGlobalData->m_remasterBlowingSand != 0;
 }
 
 AsciiString GlobalData::BuildUserDataPathFromRegistry()

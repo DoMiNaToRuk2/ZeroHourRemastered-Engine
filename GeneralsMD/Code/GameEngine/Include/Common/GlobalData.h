@@ -884,6 +884,8 @@ public:
 	AsciiString m_remasterTeamGlowSwitch;	///< -remasterTeamGlow <on|off>: overrides RemasterTeamGlow
 	Int m_remasterGroundParticles;	///< Options.ini RemasterGroundParticles = Off (default, also when missing) / On: ground-aligned particles follow the shape of the terrain (client drawing only, never read by logic)
 	AsciiString m_remasterGroundParticlesSwitch;	///< -remasterGroundParticles <on|off>: overrides RemasterGroundParticles
+	Int m_remasterBlowingSand;	///< Options.ini RemasterBlowingSand = Off (default, also when missing) / On: blowing sand (snow) wisps near the camera on desert (snow) maps (client drawing only, never read by logic)
+	AsciiString m_remasterBlowingSandSwitch;	///< -remasterBlowingSand <on|off>: overrides RemasterBlowingSand
 	AsciiString m_remasterSkyAmbientStrength;	///< testing aid -remasterSkyAmbientStrength <0..3> (1 = the designed look)
 	Int m_remasterRoadWheels;	///< Options.ini RemasterRoadWheels = Off (default) / On (0 / 1): tanks show turning road wheels (draw-only ZHR_RW add-ons, client only, never read by logic)
 	AsciiString m_remasterRoadWheelsSwitch;	///< -remasterRoadWheels <on|off>: overrides RemasterRoadWheels

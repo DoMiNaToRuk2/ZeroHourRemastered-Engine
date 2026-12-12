@@ -1349,6 +1349,12 @@ Int OptionPreferences::getRemasterGroundParticles()
 	return remasterOnOffKey(*this, "RemasterGroundParticles");
 }
 
+// 0 Hour Remastered (wind): RemasterBlowingSand = Off (default, also when missing) / On: sand (snow) wisps blow along the ground on desert (snow) maps. Drawing only.
+Int OptionPreferences::getRemasterBlowingSand()
+{
+	return remasterOnOffKey(*this, "RemasterBlowingSand");
+}
+
 // 0 Hour Remastered (road wheels): RemasterRoadWheels = Off (default) / On: tanks show 3D road wheels that turn with the
 // tracks (draw-only ZHR_RW add-on models, client only).
 Int OptionPreferences::getRemasterRoadWheels()
