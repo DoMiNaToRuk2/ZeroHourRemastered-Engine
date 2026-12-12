@@ -21,7 +21,9 @@
 // fog by themselves; the small glow keeps it readable), self-shadows it, blends it softly into the scene and lets the shared
 // wind carry the billows (the fog itself stays on the field). DRAWING ONLY.
 
+#include "Common/GlobalData.h"
 #include "W3DDevice/GameClient/W3DRemasterGasSink.h"
+#include "W3DDevice/GameClient/W3DRemasterGasMath.h"
 #include "W3DDevice/GameClient/W3DRemasterClouds.h"
 
 bool W3DRemasterGasSink_Available()
@@ -38,9 +40,10 @@ void W3DRemasterGasSink_Draw(const W3DRemasterGasCloud& c)
 	// the renderer's density box reaches 1.08 x radius with a soft edge: keep the visible fog on the field's own circle
 	d.radius = c.radius * 0.94f;
 	d.height = c.height;
-	// see-through: units inside stay visible (the classic puddles never hid them either)
+	// thick enough for lit billows with shaded hollows on the top; units inside still show through (judged
+	// offline gas harness: 0.42 read as a flat sheet, 1.0 hid the units)
 	d.opacity = c.strength * 0.85f;
-	d.density = 0.42f;
+	d.density = 0.7f;
 	// sunlit tops a little paler than the game's colour, shaded parts deep
 	d.litColor[0] = c.r * 0.8f + 0.2f;
 	d.litColor[1] = c.g * 0.8f + 0.2f;
@@ -48,18 +51,22 @@ void W3DRemasterGasSink_Draw(const W3DRemasterGasCloud& c)
 	d.shadeColor[0] = c.r * 0.3f;
 	d.shadeColor[1] = c.g * 0.3f;
 	d.shadeColor[2] = c.b * 0.3f;
-	d.glowColor[0] = c.r * c.glow;
-	d.glowColor[1] = c.g * c.glow;
-	d.glowColor[2] = c.b * c.glow;
-	d.glowRadius = c.radius * 1.1f;
+	// the glow from within: stronger on dark maps (the sun-lit colour is gone there), spread evenly over the whole field
+	const RGBColor& sun = TheGlobalData->m_terrainDiffuse[0];
+	const float sunMax = sun.red > sun.green ? (sun.red > sun.blue ? sun.red : sun.blue) : (sun.green > sun.blue ? sun.green : sun.blue);
+	const float glow = c.glow * ZHRGas::glowForSun(sunMax) / 0.4f;
+	d.glowColor[0] = c.r * glow;
+	d.glowColor[1] = c.g * glow;
+	d.glowColor[2] = c.b * glow;
+	d.glowRadius = c.radius * 2.0f;
 	d.glowZ = c.z + c.height * 0.15f;
-	d.noiseScale = c.radius * 0.3f + 6.0f;
+	d.noiseScale = c.radius * 0.22f + 6.0f;	// smaller billows: more lumps across the field
 	d.churn = 1.0f;			// slow, heavy rolling
 	d.windDrift = 0.35f;	// drifts a little with the wind; the fog stays on the field
 	d.shadow = 0.2f;
 	d.seed = (float)(c.seed % 1000u);
-	d.shapeParams[0] = 0.7f;	// soft top
+	d.shapeParams[0] = 0.35f;	// a firmer top: the billows show as lit heaps
 	d.shapeParams[1] = 0.25f;	// soft rim, inside the field
-	d.shapeParams[2] = 0.85f;	// heavy: hugs the ground
+	d.shapeParams[2] = 0.5f;	// heavy: thickest at the ground, but the top keeps its heaps
 	W3DRemasterClouds_Add(d);
 }
