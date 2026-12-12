@@ -886,6 +886,10 @@ public:
 	AsciiString m_remasterGroundParticlesSwitch;	///< -remasterGroundParticles <on|off>: overrides RemasterGroundParticles
 	Int m_remasterBlowingSand;	///< Options.ini RemasterBlowingSand = Off (default, also when missing) / On: blowing sand (snow) wisps near the camera on desert (snow) maps (client drawing only, never read by logic)
 	AsciiString m_remasterBlowingSandSwitch;	///< -remasterBlowingSand <on|off>: overrides RemasterBlowingSand
+	Int m_remasterSmokeShadows;	///< Options.ini RemasterSmokeShadows = Off (default, also when missing) / On: thick smoke throws soft faint shadows on the ground (client drawing only, never read by logic)
+	AsciiString m_remasterSmokeShadowsSwitch;	///< -remasterSmokeShadows <on|off|log>: overrides RemasterSmokeShadows
+	Int m_remasterSmokeCap;	///< Options.ini RemasterSmokeCap = Off (default, also when missing) / On: smoke particles get an extra budget past the particle cap (client particles only, never read by logic)
+	AsciiString m_remasterSmokeCapSwitch;	///< -remasterSmokeCap <on|off>: overrides RemasterSmokeCap
 	AsciiString m_remasterSkyAmbientStrength;	///< testing aid -remasterSkyAmbientStrength <0..3> (1 = the designed look)
 	Int m_remasterRoadWheels;	///< Options.ini RemasterRoadWheels = Off (default) / On (0 / 1): tanks show turning road wheels (draw-only ZHR_RW add-ons, client only, never read by logic)
 	AsciiString m_remasterRoadWheelsSwitch;	///< -remasterRoadWheels <on|off>: overrides RemasterRoadWheels

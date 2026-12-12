@@ -2433,6 +2433,26 @@ Int parseRemasterBlowingSand(char *args[], int num)
 	return 2;
 }
 
+// 0 Hour Remastered (smoke shadows): -remasterSmokeShadows <on|off|log> overrides RemasterSmokeShadows. Drawing only.
+Int parseRemasterSmokeShadows(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterSmokeShadowsSwitch = args[1];
+	}
+	return 2;
+}
+
+// 0 Hour Remastered (smoke budget): -remasterSmokeCap <on|off> overrides RemasterSmokeCap. Client particles only.
+Int parseRemasterSmokeCap(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterSmokeCapSwitch = args[1];
+	}
+	return 2;
+}
+
 // 0 Hour Remastered testing aid: -remasterSkyAmbientStrength <0..3> (1 = the designed look). Drawing only.
 Int parseRemasterSkyAmbientStrength(char *args[], int num)
 {
@@ -3413,6 +3433,8 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterTeamGlow", parseRemasterTeamGlow },
 	{ "-remasterGroundParticles", parseRemasterGroundParticles },
 	{ "-remasterBlowingSand", parseRemasterBlowingSand },
+	{ "-remasterSmokeShadows", parseRemasterSmokeShadows },
+	{ "-remasterSmokeCap", parseRemasterSmokeCap },
 	{ "-remasterSkyAmbientStrength", parseRemasterSkyAmbientStrength },
 	{ "-remasterRoadWheels", parseRemasterRoadWheels },
 	{ "-remasterTankDeaths", parseRemasterTankDeaths },

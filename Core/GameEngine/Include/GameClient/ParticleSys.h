@@ -244,6 +244,7 @@ protected:
 public:
 	Bool							m_inSystemList;
 	Bool							m_inOverallList;
+	Bool							m_remasterSmoke;	///< 0 Hour Remastered (RemasterSmokeCap): a smoke particle (counted for the extra smoke budget; drawing only)
 
 	union
 	{
