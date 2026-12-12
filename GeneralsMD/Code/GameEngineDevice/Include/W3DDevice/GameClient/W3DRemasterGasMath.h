@@ -133,6 +133,6 @@ namespace ZHRGas
 		out[0] = clamp01((r * 0.8f + grey * 0.2f) * k);
 		out[1] = clamp01((g * 0.8f + grey * 0.2f) * k);
 		out[2] = clamp01((b * 0.8f + grey * 0.2f) * k);
-		*glow = kind == KIND_RADIATION ? 0.30f : 0.18f;
+		*glow = kind == KIND_RADIATION ? 0.50f : 0.40f;	// a toxic glow from within (reads at night)
 	}
 }

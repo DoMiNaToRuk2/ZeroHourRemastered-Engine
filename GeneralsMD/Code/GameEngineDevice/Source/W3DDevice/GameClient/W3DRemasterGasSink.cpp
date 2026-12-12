@@ -38,21 +38,23 @@ void W3DRemasterGasSink_Draw(const W3DRemasterGasCloud& c)
 	// the renderer's density box reaches 1.08 x radius with a soft edge: keep the visible fog on the field's own circle
 	d.radius = c.radius * 0.94f;
 	d.height = c.height;
-	d.opacity = c.strength;
-	d.density = 1.0f;
-	d.litColor[0] = c.r;
-	d.litColor[1] = c.g;
-	d.litColor[2] = c.b;
-	d.shadeColor[0] = c.r * 0.42f;
-	d.shadeColor[1] = c.g * 0.42f;
-	d.shadeColor[2] = c.b * 0.42f;
+	// see-through: units inside stay visible (the classic puddles never hid them either)
+	d.opacity = c.strength * 0.85f;
+	d.density = 0.42f;
+	// sunlit tops a little paler than the game's colour, shaded parts deep
+	d.litColor[0] = c.r * 0.8f + 0.2f;
+	d.litColor[1] = c.g * 0.8f + 0.2f;
+	d.litColor[2] = c.b * 0.8f + 0.2f;
+	d.shadeColor[0] = c.r * 0.3f;
+	d.shadeColor[1] = c.g * 0.3f;
+	d.shadeColor[2] = c.b * 0.3f;
 	d.glowColor[0] = c.r * c.glow;
 	d.glowColor[1] = c.g * c.glow;
 	d.glowColor[2] = c.b * c.glow;
 	d.glowRadius = c.radius * 1.1f;
 	d.glowZ = c.z + c.height * 0.15f;
-	d.noiseScale = c.radius * 0.4f + 8.0f;
-	d.churn = 0.8f;			// slow, heavy rolling
+	d.noiseScale = c.radius * 0.3f + 6.0f;
+	d.churn = 1.0f;			// slow, heavy rolling
 	d.windDrift = 0.35f;	// drifts a little with the wind; the fog stays on the field
 	d.shadow = 0.2f;
 	d.seed = (float)(c.seed % 1000u);
