@@ -346,7 +346,8 @@ CloudOut ps_main(CloudVertex input)
 	}
 	// the ground (or unit) the ray hit, in the cloud's shadow
 	float groundKeep = 1.0;
-	const float shadowAmount = g_c5[s].w * opacity;
+	// a weak sun (night, the moon) casts a weaker shadow: no black disc next to a cloud at night
+	const float shadowAmount = g_c5[s].w * opacity * saturate(dot(g_sunColor.rgb, float3(0.3, 0.59, 0.11)) * 1.6);
 	if (shadowAmount > 0.0 && tScene < 1e8)
 	{
 		const float3 P = O + D * tScene;
