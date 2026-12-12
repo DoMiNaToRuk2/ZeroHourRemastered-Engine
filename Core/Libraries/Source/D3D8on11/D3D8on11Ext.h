@@ -867,7 +867,7 @@ struct RemasterHazeSource
 
 /// heat haze track (version 24): one WORLD pass's heat sources (SetHazeFrame), given inside the WORLD pass before WorldSceneDone. At
 /// WorldSceneDone (before the fog track's haze, the curve, bloom, a render scale's end and the icon UI) the world's picture is
-/// read a little to the side through moving noise where a source's soft ellipse lies (at most about 2.5 pixels of a 1080-line
+/// read a little to the side through moving noise where a source's soft ellipse lies (at most about 4 pixels of a 1080-line
 /// picture x strength). A source behind the solid scene, off the screen or smaller than a few pixels adds nothing; pixels no
 /// source covers are never written. Nothing that is drawn changes without a frame.
 struct RemasterHazeFrame
@@ -877,6 +877,8 @@ struct RemasterHazeFrame
 	float time;	///< seconds, 0..1e7: the noise's clock (the caller stops it while the game is paused)
 	float strength;	///< 0..8: scales every shift (1 = the designed look)
 	UINT reserved[4];	///< zero
+	float view[12];	///< the camera's world-to-view matrix, three rows of four (x right, y up, the camera looks along -z; row . (x, y, z, 1)).
+				///< Given by the caller because the device's own view matrix is stale here (the particles are drawn with an identity view)
 	RemasterHazeSource sources[REMASTER_HAZE_MAX_SOURCES];
 };
 

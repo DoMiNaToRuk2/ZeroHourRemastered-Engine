@@ -226,7 +226,7 @@ public:
 			o.radius = r;
 			o.cls = c.cls;
 			o.strength = HazeStrength((float)c.w, c.cls);
-			o.rise = c.cls == HAZE_EXHAUST ? 0.15f : (c.cls == HAZE_FLAME ? 0.35f : 0.6f);
+			o.rise = c.cls == HAZE_EXHAUST ? 0.15f : (c.cls == HAZE_FLAME ? 0.45f : 0.9f);
 			if (!(o.strength > 0.01f))
 				continue;
 			// insertion by weight, strongest first; the weakest falls off the end when full
