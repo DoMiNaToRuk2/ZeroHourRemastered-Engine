@@ -796,7 +796,13 @@ float SoftFloorShare(PSInput input)
 	const float rows = (float)(px.y - up.y);
 	const float worldPerRow = max(z0 * g_softView.x, 1e-4);
 	const float slope = rows > 0.5 ? (z1 - z0) / (rows * worldPerRow) : 0.0;
-	return 1.0 - smoothstep(0.05, 0.3, slope);
+	// Big sprites (fire, fireballs: wider than about 10-25 world units) get no floor at all, so a fire behind a ridge or on a
+	// camera-facing slope fades softly too; the small glow sprites on walls keep it.
+	const float2 du = ddx(input.tc[0].xy);
+	const float2 dv = ddy(input.tc[0].xy);
+	const float det = abs(du.x * dv.y - du.y * dv.x);
+	const float size = det > 1e-20 ? input.fog.y * g_softView.x * rsqrt(det) : 0.0;
+	return (1.0 - smoothstep(0.05, 0.3, slope)) * (1.0 - smoothstep(10.0, 25.0, size));
 }
 
 float4 SoftPixel(PSInput input, const uint maxStages)
@@ -805,8 +811,9 @@ float4 SoftPixel(PSInput input, const uint maxStages)
 	// Additive draws (glows, fire, sparks) keep at least the glow floor, so a glow sprite placed on or inside a model is not
 	// faded away (0 = no floor: the same as without it). glowfix: not against the ground (SoftFloorShare).
 	float f = SoftFade(input);
+	const float floorShare = SoftFloorShare(input);	// outside the branch (it takes screen derivatives)
 	if (kind == 1u || kind == 3u)
-		f = max(f, g_softView.z * SoftFloorShare(input));
+		f = max(f, g_softView.z * floorShare);
 	float4 c = PixelMain(input, maxStages);
 	if ((g_softMode.w & 0x100u) != 0u)
 	{
