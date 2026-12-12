@@ -32,6 +32,7 @@
 #include "Common/AudioAffect.h"
 #include "Common/BuildAssistant.h"
 #include "Common/CRCDebug.h"
+#include "GameClient/RemasterReplayControls.h"
 #include "Common/FramePacer.h"
 #include "Common/Radar.h"
 #include "Common/PlayerTemplate.h"
@@ -1161,6 +1162,10 @@ void GameEngine::update()
 				}
 			}
 		}
+
+		// 0 Hour Remastered replay controls (RemasterReplayControls): pause, speed and seek of a watched replay. Client only;
+		// changes when the logic is stepped, never what a step does. Nothing without the switch.
+		RemasterReplayControls::update();
 
 		// TheSuperHackers @info Ignores frozen time because the script engine needs updating in the logic update regardless.
 		const Bool canUpdateLogic = canUpdateGameLogic(FramePacer::IgnoreFrozenTime);

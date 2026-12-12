@@ -84,6 +84,7 @@
 #include "GameLogic/GhostObject.h"
 #include "GameLogic/Object.h"
 #include "GameLogic/ScriptEngine.h"		// For TheScriptEngine - jkmcd
+#include "GameClient/RemasterReplayControls.h"
 
 #include "../NextGenMP_defines.h"
 #include <chrono>
@@ -303,6 +304,8 @@ void GameClient::init()
 		//
 
 		// since we only allocate one of each, don't bother pooling 'em
+		// 0 Hour Remastered replay controls: the strip's mouse clicks, just before the windows (nothing without the switch)
+		m_translators[ m_numTranslators++ ] =	TheMessageStream->attachTranslator( RemasterReplayControls::createTranslator(), 9 );
 		m_translators[ m_numTranslators++ ] =	TheMessageStream->attachTranslator( MSGNEW("GameClientSubsystem") WindowTranslator,     10 );
 		m_translators[ m_numTranslators++ ] =	TheMessageStream->attachTranslator( MSGNEW("GameClientSubsystem") MetaEventTranslator,	20 );
 		m_translators[ m_numTranslators++ ] =	TheMessageStream->attachTranslator( MSGNEW("GameClientSubsystem") HotKeyTranslator,	25 );
