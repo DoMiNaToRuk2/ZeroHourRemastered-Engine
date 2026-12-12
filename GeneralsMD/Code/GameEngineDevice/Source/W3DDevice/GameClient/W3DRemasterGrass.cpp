@@ -61,6 +61,9 @@
 #include "W3DDevice/GameClient/W3DRemasterWind.h"
 #include "W3DDevice/GameClient/W3DRemasterGrass.h"
 #include "W3DDevice/GameClient/W3DRemasterGrassMath.h"
+#include "W3DDevice/GameClient/W3DRemasterGrassArt.h"
+#include "Common/FileSystem.h"
+#include "Common/File.h"
 #include "GameNetwork/GeneralsOnline/NGMP_include.h"	// NetworkLog (release log)
 
 #if RTS_REMASTER_D3D11
@@ -163,6 +166,8 @@ namespace
 	UINT s_instanceCapacity = 0;
 	ID3D11Texture2D* s_atlas = nullptr;
 	ID3D11ShaderResourceView* s_atlasSRV = nullptr;
+	ID3D11Texture2D* s_atlasN = nullptr;
+	ID3D11ShaderResourceView* s_atlasNSRV = nullptr;
 	ID3D11Texture2D* s_shroud = nullptr;
 	ID3D11ShaderResourceView* s_shroudSRV = nullptr;
 	int s_shroudW = 0, s_shroudH = 0;
@@ -209,6 +214,8 @@ namespace
 		float misc[4];	// x = shroud on, y = MSAA a2c, z = zoom fade 0..1, w = 0
 		float circles[kMaxCircles][4];	// x, y, radius, kind (0 = flatten, 1 = clear)
 		float circleCount[4];
+		float cardRect[ZhrGrassArt::kCardCount][4];	// u0, u1 (atlas), v top (atlas), v bottom (atlas)
+		float cardSize[ZhrGrassArt::kCardCount][4];	// the cell's width, height x y1 / cell, sway, x0 / cell
 	};
 	static_assert(sizeof(Constants) % 16 == 0, "constant buffer size");
 
@@ -227,19 +234,22 @@ cbuffer C : register(b0)
 	float4 misc;
 	float4 circles[32];
 	float4 circleCount;
+	float4 cardRect[32];
+	float4 cardSize[32];
 };
 Texture2D atlas : register(t0);
 Texture2D<float> shroudTex : register(t1);
-SamplerState linearWrap : register(s0);
-SamplerState pointClamp : register(s1);
+Texture2D atlasN : register(t2);
+SamplerState linearClamp : register(s0);
+SamplerState shroudSampler : register(s1);
 
 struct VsIn
 {
 	float3 pos : POSITION;
 	float yaw : TEXCOORD0;
-	float4 color : COLOR0;
-	float height : TEXCOORD1;
-	float width : TEXCOORD2;
+	float4 tint : COLOR0;
+	uint card : TEXCOORD1;
+	float scale : TEXCOORD2;
 	float seed : TEXCOORD3;
 	uint vid : SV_VertexID;
 };
@@ -247,11 +257,9 @@ struct VsOut
 {
 	float4 pos : SV_Position;
 	float2 uv : TEXCOORD0;
-	float3 tint : TEXCOORD1;
-	float3 light : TEXCOORD2;
+	float4 tint : TEXCOORD1;	// rgb = ground / mean ratio, a = tint strength
+	float4 side : TEXCOORD2;	// xy = the card's right in the world, z = height on the card 0..1, w = shroud 0..1
 };
-
-float hash1(float n) { return frac(sin(n) * 43758.5453); }
 
 VsOut vs_main(VsIn i)
 {
@@ -260,21 +268,23 @@ VsOut vs_main(VsIn i)
 	uint corner = i.vid & 3u;
 	float u = (corner & 1u) ? 1.0 : 0.0;
 	float v = (corner & 2u) ? 1.0 : 0.0;
-	float card = round(i.color.a * 255.0);
+	uint card = i.card & 0xFFu;
+	bool mirrored = (i.card & 0x100u) != 0u;
+	float4 rect = cardRect[card];
+	float4 size = cardSize[card];
 
-	float3 toCam = camPos.xyz - i.pos;
-	float dist = length(toCam.xy);
+	float dist = length(camPos.xy - i.pos.xy);
 	// distance thinning (the tufts above the keep fraction shrink away, never pop), then the last ones shrink at the fade end
 	float keepAt = lerp(1.0, fade.z, saturate((dist - fade.x) / max(fade.y - fade.x, 1.0)));
 	keepAt *= ambient.w;	// the trim's density
 	float thin = saturate((keepAt - i.seed) * 12.0);
 	float far = 1.0 - saturate((dist - fade.w) / max(camPos.w - fade.w, 1.0));
-	float grow = lerp(1.0, 1.35, saturate((dist - fade.x) / max(fade.y - fade.x, 1.0)));	// fewer but larger far away
+	float grow = lerp(1.0, 1.3, saturate((dist - fade.x) / max(fade.y - fade.x, 1.0)));	// fewer but larger far away
 	float s = thin * far * misc.z;
 
 	// the shroud: none in black shroud, as dark as the ground in the grey
 	float2 suv = (i.pos.xy - shroudMap.xy) * shroudMap.zw;
-	float sh = misc.x > 0.5 ? shroudTex.SampleLevel(pointClamp, suv, 0) : 1.0;
+	float sh = misc.x > 0.5 ? shroudTex.SampleLevel(shroudSampler, suv, 0) : 1.0;
 	s *= saturate(sh * 6.0);
 
 	// flattening round units, clearing under structures
@@ -297,48 +307,53 @@ VsOut vs_main(VsIn i)
 	}
 
 	float yaw = i.yaw + (float)quad * 2.0944;
-	float2 side = float2(cos(yaw), sin(yaw));
-	float w = i.width * grow * s;
-	float h = i.height * grow * s * flat;
+	float2 side = float2(cos(yaw), sin(yaw)) * (mirrored ? -1.0 : 1.0);
+	float w = size.x * i.scale * grow * s;
+	float h = size.y * i.scale * grow * s * flat;
 	float3 p = i.pos;
-	p.xy += side * (u - 0.5) * w;
+	// the tight quad: only the drawn part of the cell (x0..x1), the root stays at the cell's bottom centre
+	float fx = lerp(size.w, size.w + (rect.y - rect.x) * 8.0, u);
+	p.xy += side * (fx - 0.5) * w;
 	p.z += v * h;
-	// wind: a slow sway plus gusts rolling downwind; tops only
+	// wind: a slow sway plus gusts rolling downwind; tops only, by the card's sway
 	float2 wd = wind.xy;
 	float along = dot(i.pos.xy, wd);
 	float gust = 0.5 + 0.5 * sin(along * wind2.y - wind.w * wind2.x);
-	float sway = wind.z * (0.35 + 0.65 * gust) * (0.6 + 0.4 * sin(wind.w * 2.3 + i.seed * 40.0));
+	float sway = wind.z * size.z * (0.35 + 0.65 * gust) * (0.6 + 0.4 * sin(wind.w * 2.3 + i.seed * 40.0));
 	float bend = v * v;
 	p.xy += (wd * sway * 1.6 + push * 2.2) * bend * h;
 	p.z -= (sway * 0.25 + length(push) * 0.4) * bend * h * 0.5;
 
 	o.pos = mul(float4(p, 1.0), viewProj);
-	float col = fmod(card, 4.0), row = floor(card / 4.0);
-	o.uv = float2((col + u) * 0.25, (row + 1.0 - v) * 0.5);
-	o.uv = float2(clamp(o.uv.x, col * 0.25 + 0.002, col * 0.25 + 0.248), clamp(o.uv.y, row * 0.5 + 0.004, row * 0.5 + 0.496));
-	// tint: the ground's own colour with a little per-tuft variation; brighter at the tips
-	float var = 0.9 + 0.2 * hash1(i.seed * 91.0);
-	o.tint = i.color.rgb * var;
-	// light: like the terrain (ambient + the map's lights on a mostly upward normal)
-	float3 nrm = normalize(float3(side.y * 0.35, -side.x * 0.35, 1.0));
-	float3 L = ambient.rgb;
-	[unroll] for (int k = 0; k < 3; ++k)
-		L += lightCol[k].rgb * saturate(dot(nrm, lightDir[k].xyz));
-	o.light = L * lerp(0.62, 1.08, v) * lerp(0.35, 1.0, saturate(sh));
+	o.uv = float2(lerp(rect.x, rect.y, u), lerp(rect.w, rect.z, v));
+	o.tint = i.tint;
+	o.tint.rgb *= 1.6 * (0.94 + 0.12 * frac(i.seed * 7.31));	// +-6 % brightness jitter
+	o.side = float4(side, v, saturate(sh));
 	return o;
 }
 
-float4 ps_main(VsOut i) : SV_Target
+float4 ps_main(VsOut i, bool front : SV_IsFrontFace) : SV_Target
 {
-	float4 t = atlas.Sample(linearWrap, i.uv);
+	float4 t = atlas.Sample(linearClamp, i.uv);
 	if (misc.y < 0.5)
 		clip(t.a - 0.5);
 	else
-		clip(t.a - 0.08);
-	// alpha 254 in the art = keeps its own colour (flowers)
-	float own = (t.a > 0.993 && t.a < 0.9975) ? 1.0 : 0.0;
-	float3 albedo = lerp(t.rgb * i.tint * 1.25, t.rgb * 0.8, own);
-	return float4(albedo * i.light, misc.y > 0.5 ? saturate((t.a - 0.5) / max(fwidth(t.a), 0.0001) + 0.5) : 1.0);
+		clip(t.a - 0.1);
+	float4 nm = atlasN.Sample(linearClamp, i.uv);
+	// colour: the card's own colour pulled towards the ground's (grassart's rule)
+	float3 col = t.rgb * lerp(float3(1, 1, 1), i.tint.rgb, i.tint.a * nm.a);
+	// normal: card space (x right, y up, z towards the viewer) to the world, half way to straight up (like the ground's light)
+	float3 nc = nm.rgb * 2.0 - 1.0;
+	float3 right = float3(i.side.xy, 0);
+	float3 facing = float3(-i.side.y, i.side.x, 0) * (front ? 1.0 : -1.0);
+	float3 nw = normalize(right * nc.x + float3(0, 0, 1) * nc.y + facing * nc.z);
+	nw = normalize(lerp(float3(0, 0, 1), nw, 0.45));
+	float3 L = ambient.rgb;
+	[unroll] for (int k = 0; k < 3; ++k)
+		L += lightCol[k].rgb * saturate(dot(nw, lightDir[k].xyz));
+	L *= lerp(0.78, 1.04, i.side.z) * lerp(0.35, 1.0, i.side.w);
+	float a = misc.y > 0.5 ? saturate((t.a - 0.5) / max(fwidth(t.a), 0.0001) + 0.5) : 1.0;
+	return float4(col * L, a);
 }
 )HLSL";
 
@@ -355,6 +370,8 @@ float4 ps_main(VsOut i) : SV_Target
 		s_instanceCapacity = 0;
 		SafeRelease(s_atlasSRV);
 		SafeRelease(s_atlas);
+		SafeRelease(s_atlasNSRV);
+		SafeRelease(s_atlasN);
 		SafeRelease(s_shroudSRV);
 		SafeRelease(s_shroud);
 		s_shroudW = s_shroudH = 0;
@@ -367,43 +384,119 @@ float4 ps_main(VsOut i) : SV_Target
 		s_uploaded = false;
 	}
 
-	bool makeAtlas()
+	/// A DDS (DXT5 / DXT1 / A8R8G8B8, legacy header, with mips) from the game's file system (packs and loose files) or, for tests,
+	/// GameData\RemasterGrass\<file>. Returns false when it is not there or not understood.
+	bool loadDds(const char* file, ID3D11Texture2D** tex, ID3D11ShaderResourceView** srv, AsciiString& from)
 	{
-		const int cell = 128;
-		const int W = cell * ZhrGrass::kAtlasCols, H = cell * ZhrGrass::kAtlasRows;
-		std::vector<std::vector<unsigned char> > levels;
-		levels.push_back(std::vector<unsigned char>((size_t)W * H * 4));
-		ZhrGrass::makePlaceholderAtlas(levels[0].data(), cell);
-		const float cov0 = ZhrGrass::coverage(levels[0].data(), W, H);
-		int w = W, h = H;
-		while (w > 1 || h > 1)
+		const char* const dirs[] = { "Art\\Textures\\", "RemasterGrass\\" };
+		char* data = nullptr;
+		Int bytes = 0;
+		for (int d = 0; d < 2 && data == nullptr; ++d)
 		{
-			const int nw = w > 1 ? w / 2 : 1, nh = h > 1 ? h / 2 : 1;
-			levels.push_back(std::vector<unsigned char>((size_t)nw * nh * 4));
-			ZhrGrass::downsampleCoverage(levels[levels.size() - 2].data(), w, h, levels.back().data(), cov0);
-			w = nw;
-			h = nh;
+			AsciiString path;
+			path.format("%s%s", dirs[d], file);
+			File* f = TheFileSystem != nullptr ? TheFileSystem->openFile(path.str(), File::READ | File::BINARY) : nullptr;
+			if (f == nullptr)
+				continue;
+			bytes = f->size();
+			data = f->readEntireAndClose();
+			from = path;
 		}
-		D3D11_TEXTURE2D_DESC td = {};
-		td.Width = (UINT)W;
-		td.Height = (UINT)H;
-		td.MipLevels = (UINT)levels.size();
-		td.ArraySize = 1;
-		td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-		td.SampleDesc.Count = 1;
-		td.Usage = D3D11_USAGE_IMMUTABLE;
-		td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-		std::vector<D3D11_SUBRESOURCE_DATA> init(levels.size());
-		w = W;
-		for (size_t i = 0; i < levels.size(); ++i)
-		{
-			init[i].pSysMem = levels[i].data();
-			init[i].SysMemPitch = (UINT)w * 4;
-			w = w > 1 ? w / 2 : 1;
-		}
-		if (FAILED(s_device->CreateTexture2D(&td, init.data(), &s_atlas)))
+		if (data == nullptr)
 			return false;
-		return SUCCEEDED(s_device->CreateShaderResourceView(s_atlas, nullptr, &s_atlasSRV));
+		bool ok = false;
+		const unsigned char* u = (const unsigned char*)data;
+		auto rd = [&](int at) -> unsigned int { return at + 4 <= bytes ? (unsigned int)u[at] | ((unsigned int)u[at + 1] << 8) | ((unsigned int)u[at + 2] << 16) | ((unsigned int)u[at + 3] << 24) : 0u; };
+		if (bytes > 128 && memcmp(data, "DDS ", 4) == 0)
+		{
+			const UINT height = rd(12), width = rd(16);
+			UINT mips = rd(28);
+			mips = mips == 0 ? 1 : mips;
+			const unsigned int pfFlags = rd(80), fourCC = rd(84), rgbBits = rd(88);
+			DXGI_FORMAT fmt = DXGI_FORMAT_UNKNOWN;
+			int blockBytes = 0;
+			if ((pfFlags & 4u) && fourCC == 0x35545844u)	// DXT5
+			{
+				fmt = DXGI_FORMAT_BC3_UNORM;
+				blockBytes = 16;
+			}
+			else if ((pfFlags & 4u) && fourCC == 0x31545844u)	// DXT1
+			{
+				fmt = DXGI_FORMAT_BC1_UNORM;
+				blockBytes = 8;
+			}
+			else if ((pfFlags & 0x40u) && rgbBits == 32u && rd(92) == 0x00FF0000u)	// A8R8G8B8
+				fmt = DXGI_FORMAT_B8G8R8A8_UNORM;
+			if (fmt != DXGI_FORMAT_UNKNOWN && width > 0 && height > 0 && width <= 8192 && height <= 8192 && mips <= 14)
+			{
+				std::vector<D3D11_SUBRESOURCE_DATA> init(mips);
+				size_t at = 128;
+				UINT w = width, h = height;
+				ok = true;
+				for (UINT m = 0; m < mips && ok; ++m)
+				{
+					const size_t pitch = blockBytes ? (size_t)((w + 3) / 4) * blockBytes : (size_t)w * 4;
+					const size_t rows = blockBytes ? (size_t)((h + 3) / 4) : (size_t)h;
+					if (at + pitch * rows > (size_t)bytes)
+						ok = false;
+					else
+					{
+						init[m].pSysMem = u + at;
+						init[m].SysMemPitch = (UINT)pitch;
+						at += pitch * rows;
+					}
+					w = w > 1 ? w / 2 : 1;
+					h = h > 1 ? h / 2 : 1;
+				}
+				if (ok)
+				{
+					D3D11_TEXTURE2D_DESC td = {};
+					td.Width = width;
+					td.Height = height;
+					td.MipLevels = mips;
+					td.ArraySize = 1;
+					td.Format = fmt;
+					td.SampleDesc.Count = 1;
+					td.Usage = D3D11_USAGE_IMMUTABLE;
+					td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+					ok = SUCCEEDED(s_device->CreateTexture2D(&td, init.data(), tex)) && SUCCEEDED(s_device->CreateShaderResourceView(*tex, nullptr, srv));
+				}
+			}
+			if (ok)
+				NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterGrass: %s %ux%u, %u mips", from.str(), width, height, mips);
+			else
+				NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterGrass: %s is not a DDS this loader knows (DXT5 / DXT1 / A8R8G8B8 with a legacy header) or is cut short", from.str());
+		}
+		delete[] data;
+		return ok;
+	}
+
+	bool loadArt()
+	{
+		AsciiString a, n;
+		if (!loadDds("ZHR_GrassAtlas.dds", &s_atlas, &s_atlasSRV, a))
+		{
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterGrass: ZHR_GrassAtlas.dds not found (Art\\Textures in a pack, or GameData\\RemasterGrass)");
+			return false;
+		}
+		if (!loadDds("ZHR_GrassAtlas_N.dds", &s_atlasN, &s_atlasNSRV, n))
+		{
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterGrass: ZHR_GrassAtlas_N.dds not found; flat lighting, full ground tint");
+			// a 1x1 stand-in: normal straight out of the card, tint weight 1
+			const unsigned char px[4] = { 128, 128, 255, 255 };
+			D3D11_TEXTURE2D_DESC td = {};
+			td.Width = td.Height = 1;
+			td.MipLevels = 1;
+			td.ArraySize = 1;
+			td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+			td.SampleDesc.Count = 1;
+			td.Usage = D3D11_USAGE_IMMUTABLE;
+			td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+			D3D11_SUBRESOURCE_DATA init = { px, 4, 0 };
+			if (FAILED(s_device->CreateTexture2D(&td, &init, &s_atlasN)) || FAILED(s_device->CreateShaderResourceView(s_atlasN, nullptr, &s_atlasNSRV)))
+				return false;
+		}
+		return true;
 	}
 
 	bool ensureObjects()
@@ -454,7 +547,7 @@ float4 ps_main(VsOut i) : SV_Target
 				{ "POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D11_INPUT_PER_INSTANCE_DATA, 1 },
 				{ "TEXCOORD", 0, DXGI_FORMAT_R32_FLOAT, 0, 12, D3D11_INPUT_PER_INSTANCE_DATA, 1 },
 				{ "COLOR", 0, DXGI_FORMAT_R8G8B8A8_UNORM, 0, 16, D3D11_INPUT_PER_INSTANCE_DATA, 1 },
-				{ "TEXCOORD", 1, DXGI_FORMAT_R32_FLOAT, 0, 20, D3D11_INPUT_PER_INSTANCE_DATA, 1 },
+				{ "TEXCOORD", 1, DXGI_FORMAT_R32_UINT, 0, 20, D3D11_INPUT_PER_INSTANCE_DATA, 1 },
 				{ "TEXCOORD", 2, DXGI_FORMAT_R32_FLOAT, 0, 24, D3D11_INPUT_PER_INSTANCE_DATA, 1 },
 				{ "TEXCOORD", 3, DXGI_FORMAT_R32_FLOAT, 0, 28, D3D11_INPUT_PER_INSTANCE_DATA, 1 },
 			};
@@ -526,8 +619,8 @@ float4 ps_main(VsOut i) : SV_Target
 		}
 		if (SUCCEEDED(hr))
 		{
-			what = "atlas";
-			hr = makeAtlas() ? S_OK : E_FAIL;
+			what = "art (ZHR_GrassAtlas.dds)";
+			hr = loadArt() ? S_OK : E_FAIL;
 		}
 		if (FAILED(hr))
 		{
@@ -587,21 +680,42 @@ float4 ps_main(VsOut i) : SV_Target
 		s_uploaded = false;
 		const int W = hm->getXExtent(), H = hm->getYExtent(), border = hm->getBorderSizeInline();
 		const unsigned int mapSeed = ZhrGrass::nameHash(TheGlobalData != nullptr ? TheGlobalData->m_mapName.str() : "");
-		// per texture class: set + density
+		// per texture class: grassart's fine set (1 GREEN 2 MEADOW 3 STEPPE 4 SCRUB 5 DIRT 6 FROZEN) + density, by the terrain type's
+		// name (kZhrGrassTerrain, all 247 Terrain.ini types); custom names fall back to the class table / name words
 		ZhrGrass::ClassEntry classes[NUM_TEXTURE_CLASSES];
 		for (int i = 0; i < NUM_TEXTURE_CLASSES; ++i)
 		{
 			TXTextureClass tc = hm->getTextureFromIndex(i);
-			ZhrGrass::ClassEntry e = { ZhrGrass::SET_NONE, 0.0f };
+			ZhrGrass::ClassEntry e = { 0, 0.0f };
 			if (!tc.name.isEmpty())
 			{
-				TerrainType* tt = TheTerrainTypes != nullptr ? TheTerrainTypes->findTerrain(tc.name) : nullptr;
-				const int cls = tt != nullptr ? (int)tt->getClass() : 0;
-				e = ZhrGrass::fromTerrainClass(cls);
-				if (cls == 0)
-					e = ZhrGrass::fromName(tc.name.str());
+				int row = -1;
+				for (int r = 0; r < (int)(sizeof(kZhrGrassTerrain) / sizeof(kZhrGrassTerrain[0])); ++r)
+					if (_stricmp(kZhrGrassTerrain[r].name, tc.name.str()) == 0)
+					{
+						row = r;
+						break;
+					}
+				int cls = -1;
+				if (row >= 0)
+				{
+					e.set = kZhrGrassTerrain[row].fineSet;
+					e.density = kZhrGrassTerrain[row].density * (kZhrGrassTerrain[row].greenMask ? 0.5f : 1.0f);
+				}
+				else
+				{
+					TerrainType* tt = TheTerrainTypes != nullptr ? TheTerrainTypes->findTerrain(tc.name) : nullptr;
+					cls = tt != nullptr ? (int)tt->getClass() : 0;
+					ZhrGrass::ClassEntry c = cls != 0 ? ZhrGrass::fromTerrainClass(cls) : ZhrGrass::fromName(tc.name.str());
+					e.set = ZhrGrass::fineFromCoarse(c.set);
+					e.density = c.density;
+				}
+				if (e.set < 0 || e.set > ZhrGrassArt::kSetCount)
+					e.set = 0;
+				e.density *= ZhrGrass::fineSetFactor(e.set);
 				if (s_log && tc.numTiles > 0)
-					NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterGrass: terrain '%s' class %d -> set %d density %.2f", tc.name.str(), cls, e.set, (double)e.density);
+					NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterGrass: terrain '%s' %s -> set %s density %.2f", tc.name.str(), row >= 0 ? "(table)" : "(not in the table: by class / name)",
+						e.set > 0 ? ZhrGrassArt::kSets[e.set - 1].name : "none", (double)e.density);
 			}
 			classes[i] = e;
 		}
@@ -630,7 +744,7 @@ float4 ps_main(VsOut i) : SV_Target
 				const size_t ci = (size_t)cy * W + cx;
 				const int set = cellSet[ci];
 				float d = cellDensity[ci];
-				if (set == ZhrGrass::SET_NONE || !(d > 0.0f) || road[ci])
+				if (set <= 0 || set > ZhrGrassArt::kSetCount || !(d > 0.0f) || road[ci])
 					continue;
 				if (hm->getCliffState(cx, cy))
 					continue;
@@ -660,23 +774,17 @@ float4 ps_main(VsOut i) : SV_Target
 					if (TheTerrainLogic != nullptr && TheTerrainLogic->isUnderwater(px, py))
 						continue;
 					ZhrGrass::Instance in;
-					const float r = ZhrGrass::h01(ZhrGrass::hash(h + 3u));
-					const int card = ZhrGrass::pickCard(set, r);
-					ZhrGrass::cardSize(card, ZhrGrass::h01(ZhrGrass::hash(h + 4u)), in.height, in.width);
+					const ZhrGrassArt::SetDef& sd = ZhrGrassArt::kSets[set - 1];
+					const int card = sd.card[ZhrGrass::pickWeighted(sd.weight, sd.count, ZhrGrass::h01(ZhrGrass::hash(h + 3u)))];
+					const ZhrGrassArt::Card& cd = ZhrGrassArt::kCards[card];
 					in.x = px;
 					in.y = py;
-					in.z = pz - 0.15f;
+					in.z = pz - 0.1f;
 					in.yaw = ZhrGrass::h01(ZhrGrass::hash(h + 5u)) * 6.2831853f;
-					// the tint: the ground's colour, a little greener / lighter for live grass so it reads over its own ground
-					float tr = ground.red, tg = ground.green, tb = ground.blue;
-					if (set == ZhrGrass::SET_LUSH || set == ZhrGrass::SET_FIELD)
-					{
-						const float lum = 0.3f * tr + 0.59f * tg + 0.11f * tb;
-						tr = lum + (tr - lum) * 1.25f;
-						tg = lum + (tg - lum) * 1.25f + 0.03f;
-						tb = lum + (tb - lum) * 1.25f;
-					}
-					in.color = ZhrGrass::packColor(tr, tg, tb, card);
+					in.scale = 0.78f + 0.37f * ZhrGrass::h01(ZhrGrass::hash(h + 4u));
+					in.card = (unsigned int)card | ((ZhrGrass::hash(h + 7u) & 1u) << 8);
+					in.tint = ZhrGrass::packColor(ZhrGrass::tintRatio(ground.red, cd.mean[0] / 255.0f) / 1.6f, ZhrGrass::tintRatio(ground.green, cd.mean[1] / 255.0f) / 1.6f,
+						ZhrGrass::tintRatio(ground.blue, cd.mean[2] / 255.0f) / 1.6f, 0) | ((unsigned int)(ZhrGrass::sat(sd.tintStrength) * 255.0f + 0.5f) << 24);
 					in.seed = ZhrGrass::h01(ZhrGrass::hash(h + 6u));
 					byPatch[(size_t)(cy / kPatchCells) * patchesX + (cx / kPatchCells)].push_back(in);
 				}
@@ -1051,6 +1159,21 @@ void W3DRemasterGrass_Draw(CameraClass& camera)
 	const int circles = gatherCircles(c.circles, look.x, look.y, fadeEnd);
 	c.circleCount[0] = (float)circles;
 	c.circleCount[1] = c.circleCount[2] = c.circleCount[3] = 0.0f;
+	// the cards (grassart's table): the drawn part of each cell in the atlas, its size and sway
+	for (int k = 0; k < ZhrGrassArt::kCardCount; ++k)
+	{
+		const ZhrGrassArt::Card& cd = ZhrGrassArt::kCards[k];
+		const float cw = 1.0f / (float)ZhrGrassArt::kCols, ch = 1.0f / (float)ZhrGrassArt::kRows, px = 1.0f / (float)ZhrGrassArt::kCellPx;
+		const float x0 = (float)cd.x0, x1 = (float)std::max<int>(cd.x1, cd.x0 + 1), y1 = (float)std::max<int>(cd.y1, 8);
+		c.cardRect[k][0] = (cd.col + x0 * px) * cw;
+		c.cardRect[k][1] = (cd.col + x1 * px) * cw;
+		c.cardRect[k][2] = (cd.row + 1.0f - y1 * px) * ch;	// top of the drawn part (atlas v grows downwards; y from the cell's bottom)
+		c.cardRect[k][3] = (cd.row + 1.0f) * ch - 0.5f / 1024.0f;	// the cell's bottom row
+		c.cardSize[k][0] = cd.width;	// the whole cell's width (the quad spans x0..x1 of it)
+		c.cardSize[k][1] = cd.height * y1 * px;
+		c.cardSize[k][2] = cd.sway;
+		c.cardSize[k][3] = x0 * px;
+	}
 
 	if (!s_ext->BeginNativeDraw())
 		return;
@@ -1096,7 +1219,8 @@ void W3DRemasterGrass_Draw(CameraClass& camera)
 		ctx->VSSetShaderResources(0, 2, vsViews);
 		ID3D11SamplerState* samplers[2] = { s_sampler, s_pointClamp };
 		ctx->VSSetSamplers(0, 2, samplers);
-		ctx->PSSetShaderResources(0, 1, &s_atlasSRV);
+		ID3D11ShaderResourceView* psViews[3] = { s_atlasSRV, nullptr, s_atlasNSRV };
+		ctx->PSSetShaderResources(0, 3, psViews);
 		ctx->PSSetSamplers(0, 2, samplers);
 		ctx->RSSetState(s_raster);
 		ctx->OMSetBlendState(samples > 1 ? s_blendA2C : s_blend, nullptr, 0xFFFFFFFF);

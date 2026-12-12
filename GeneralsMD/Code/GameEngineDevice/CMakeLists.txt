@@ -87,6 +87,7 @@ set(GAMEENGINEDEVICE_SRC
     Include/W3DDevice/GameClient/W3DRemasterClouds.h
     Include/W3DDevice/GameClient/W3DRemasterCloudsMath.h
     Include/W3DDevice/GameClient/W3DRemasterGrass.h
+    Include/W3DDevice/GameClient/W3DRemasterGrassArt.h
     Include/W3DDevice/GameClient/W3DRemasterGrassMath.h
     Include/W3DDevice/GameClient/W3DRemasterTankDeaths.h
     Include/W3DDevice/GameClient/W3DRemasterTankDeathTable.h
