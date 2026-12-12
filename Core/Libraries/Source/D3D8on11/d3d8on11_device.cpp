@@ -184,6 +184,7 @@ NativeDevice8::~NativeDevice8()
 	LogFxSummary();	// fx track
 	LogFogSummary();	// fog track
 	LogHazeSummary();	// heat haze track
+	LogSkySummary();	// sky track
 	LogAoSummary();	// F4 chunk 2
 	LogNormalMapSummary();	// F7 chunk 2
 	LogWaterSummary();	// F8
@@ -538,6 +539,7 @@ void NativeDevice8::ReleaseSizeDependent()
 	ReleaseFx();	// fx track
 	ReleaseFog();	// fog track
 	ReleaseHaze();	// heat haze track
+	ReleaseSky();	// sky track
 	ReleaseAo();	// F4 chunk 2: the same
 	ReleaseNormalMaps();	// F7 chunk 2: the same
 	ReleaseWater();	// F8: the same

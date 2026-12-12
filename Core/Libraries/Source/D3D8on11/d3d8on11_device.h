@@ -260,6 +260,8 @@ public:
 	BOOL STDMETHODCALLTYPE SetFogFrame(const RemasterFogFrame* frame) override;
 	// heat haze track: IRemasterD3D11Ext version 24 (d3d8on11_haze.cpp)
 	BOOL STDMETHODCALLTYPE SetHazeFrame(const RemasterHazeFrame* frame) override;
+	// sky track: IRemasterD3D11Ext version 25 (d3d8on11_sky.cpp)
+	BOOL STDMETHODCALLTYPE SetSkyFrame(const RemasterSkyFrame* frame) override;
 	// SelfTestAccess (W2)
 	bool ReadSceneDepth(std::vector<float>& linear, UINT& width, UINT& height, std::string& error) override;
 	// SelfTestAccess (W3c, G53; d3d8on11_pixelhistory.cpp)
@@ -1331,6 +1333,29 @@ private:
 	void HazeAtMarker(RemasterPass pass, BOOL begin);	///< MarkPass: WORLD's end disarms a haze that was not drawn
 	void ReleaseHaze();	///< device objects (ReleaseSizeDependent)
 	void LogHazeSummary();	///< device release
+
+	// sky track (a sky and far land where nothing of the map is drawn, d3d8on11_sky.cpp). Nothing here runs unless SetSkyFrame armed a WORLD pass.
+	RemasterSkyFrame m_skyFrame = {};	///< the armed WORLD pass's sky
+	bool m_skyArmed = false;	///< SetSkyFrame accepted this WORLD pass (OPAQUE's end draws it)
+	bool m_skyEdgeArmed = false;	///< the sky was drawn and the frame has an edge fade (WorldSceneDone draws it)
+	bool m_skyFailed = false;	///< an object could not be created (logged once); retried after the next Reset
+	ID3D11VertexShader* m_skyFarVS = nullptr;	///< shaders\sky.hlsl
+	ID3D11VertexShader* m_skyVS = nullptr;
+	ID3D11PixelShader* m_skyPS = nullptr;
+	ID3D11PixelShader* m_skyEdgePS = nullptr;
+	ID3D11Buffer* m_skyConstants = nullptr;
+	ID3D11BlendState* m_skyOpaqueBlend = nullptr;	///< no blending, colour only
+	ID3D11BlendState* m_skyEdgeBlend = nullptr;	///< SRCALPHA / INVSRCALPHA, colour only
+	ID3D11DepthStencilState* m_skyDepthState = nullptr;	///< LESS_EQUAL, no write
+	ID3D11RasterizerState* m_skyRaster = nullptr;	///< no culling, no depth clip
+	ID3D11ShaderResourceView* m_skySRV = nullptr;	///< the automatic depth buffer as R24_UNORM_X8_TYPELESS (size-dependent)
+	unsigned long long m_skyFrames = 0, m_skyRefused = 0, m_skyDraws = 0, m_skyEdgeDraws = 0, m_skySkipped = 0;	///< summary line
+	bool SkyEnsureObjects();	///< false (logged once) when an object cannot be created
+	bool SkyDraw(bool edge);	///< the sky on untouched pixels (false) or the border strip's fade (true)
+	void SkyEdgeApply();	///< WorldSceneDone of a pass whose sky was drawn
+	void SkyAtMarker(RemasterPass pass, BOOL begin);	///< MarkPass: OPAQUE's end draws the sky; WORLD's end disarms
+	void ReleaseSky();	///< device objects (ReleaseSizeDependent)
+	void LogSkySummary();	///< device release
 
 	// F4 chunk 2 (the F4 plan; after the last member above): screen-space ambient occlusion (d3d8on11_ao.cpp). Nothing here runs unless
 	// SetAoSettings turned it on and SetAoFrame armed a WORLD pass; with it off a marker and a draw do one more flag test each.

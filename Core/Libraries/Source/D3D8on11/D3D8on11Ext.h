@@ -84,7 +84,8 @@ static const GUID IID_IRemasterD3D11Ext = { 0xa3c1e5f2, 0x7b4d, 0x4c8e, { 0x9f, 
 /// 22: fx track (lit particles: RemasterFxSettings / SetFxSettings and RemasterFxFrame / SetFxFrame appended at the end).
 /// 23: fog track (distance and low height haze: RemasterFogFrame / SetFogFrame appended at the end).
 /// 24: heat haze track (shimmering air over heat sources: RemasterHazeFrame / SetHazeFrame appended at the end).
-#define REMASTER_D3D11_EXT_VERSION 24
+/// 25: sky track (a sky and far land where nothing of the map is drawn: RemasterSkyFrame / SetSkyFrame appended at the end).
+#define REMASTER_D3D11_EXT_VERSION 25
 
 /// The passes of a frame. WORLD is the 3D world of the tactical view (W3DDisplay::draw's drawViews(); also the menus' shell
 /// map); the UI, mouse, videos and letterbox follow it outside any pass. The others nest inside WORLD in this order (from
@@ -854,6 +855,37 @@ struct RemasterFogFrame
 	UINT reserved[4];	///< zero
 };
 
+/// sky track (version 25): one WORLD pass's sky (SetSkyFrame), given inside the WORLD pass before OPAQUE ends. At OPAQUE's end the
+/// pixels nothing was drawn on (depth-tested at the far plane) get a sky above the horizon (a gradient from horizon to zenith, a
+/// glow round the sun or moon, stars, moving clouds of computed noise, a haze band on the horizon, a far ridge of hills) and far land
+/// below it (fading into haze with distance); the water, translucent meshes and particles are then drawn over it. At WorldSceneDone
+/// what was drawn outside the play area (playMin..playMax) is blended into the same far land over edgeWidth, at most edgeMax.
+/// Nothing inside the play area changes; nothing changes without a frame.
+struct RemasterSkyFrame
+{
+	UINT size;	///< sizeof(RemasterSkyFrame), set by the caller
+	float zenith[3];	///< 0..2 per channel: the sky overhead
+	float horizon[3];	///< 0..2: the sky at the horizon
+	float haze[3];	///< 0..2: the haze lying on the horizon and over the far land (the fog track's colour)
+	float ground[3];	///< 0..2: the far land near the map
+	float cloudLit[3];	///< 0..2: the clouds' sunlit side
+	float cloudDark[3];	///< 0..2: the clouds' shaded side
+	float glow[3];	///< 0..4: the glow round the sun (or the moon)
+	float sunDirection[3];	///< world space (z up), a unit vector TOWARDS the sun
+	float cloudCover;	///< 0..1
+	float cloudOpacity;	///< 0..1 (0 = no clouds)
+	float stars;	///< 0..1
+	float hazeAmount;	///< 0..1: the horizon band's most
+	float hills;	///< 0..1: the far ridge's opacity
+	float time;	///< 0..1e6 seconds: the clouds' clock
+	float groundHeight;	///< world z of the far land's plane (the ground height where the camera looks)
+	float landHazeDistance;	///< 100..1e6 world units: the far land is about two thirds haze at this distance
+	float playMin[2], playMax[2];	///< world x, y: the play area (inside it nothing is touched)
+	float edgeWidth;	///< 0..1e5 world units: what is drawn outside the play area is fully faded this far out (0 = no edge fade)
+	float edgeMax;	///< 0..1: that fade's most
+	UINT reserved[4];	///< zero
+};
+
 /// heat haze track (version 24): one heat source (a fire, a burning wreck, a flame weapon's stream, a piece of a beam, an exhaust).
 #define REMASTER_HAZE_MAX_SOURCES 64
 struct RemasterHazeSource
@@ -1097,4 +1129,11 @@ public:
 	/// are drawn (when the scene's depth buffer is still the bound one; otherwise skipped and counted). FALSE (null, no source,
 	/// strength 0, a wrong size, a value out of range or NaN, a reserved field not 0, not inside WORLD): nothing is drawn.
 	virtual BOOL STDMETHODCALLTYPE SetHazeFrame(const RemasterHazeFrame* frame) = 0;
+
+	// Version 25 (sky track, d3d8on11_sky.cpp). Appended: call it only when Version() >= 25.
+	/// Arms this WORLD pass's sky (call inside WORLD, before OPAQUE ends). TRUE: at OPAQUE's end the untouched pixels get the sky /
+	/// far land (when the scene's depth buffer is the bound one; otherwise skipped and counted), and at WorldSceneDone the border
+	/// strip fades into it. FALSE (null, a wrong size, a value out of range or NaN, a reserved field not 0, not inside WORLD):
+	/// nothing is drawn for that pass. A null frame disarms.
+	virtual BOOL STDMETHODCALLTYPE SetSkyFrame(const RemasterSkyFrame* frame) = 0;
 };

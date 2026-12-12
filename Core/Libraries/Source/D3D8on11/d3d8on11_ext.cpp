@@ -88,6 +88,10 @@ void NativeDevice8::MarkPass(RemasterPass pass, BOOL begin)
 		ShadowAtMarker(pass, begin);
 	if (accepted && m_aoArmed)
 		AoAtMarker(pass, begin, aoMask, aoTerrain);
+	// sky track: OPAQUE's end draws an armed sky on the pixels nothing was drawn on (after the shadows' and the ambient occlusion's
+	// passes, before the water and everything translucent); WORLD's end disarms. Off, this test is all.
+	if (accepted && (m_skyArmed || m_skyEdgeArmed))
+		SkyAtMarker(pass, begin);
 	if (accepted && SceneDepthWanted())
 		SceneDepthAtMarker(pass, begin);
 	// F6: PARTICLES' end disarms the soft particles; WORLD's end draws their depth's debug view. Off, this test is all.

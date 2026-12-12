@@ -40,6 +40,7 @@ set(D3D8ON11_SRC
     d3d8on11_fx.cpp
     d3d8on11_fog.cpp
     d3d8on11_haze.cpp
+    d3d8on11_sky.cpp
 )
 
 # HLSL is compiled at build time with the Windows SDK's fxc into headers (shader model 4.0), so the game
@@ -153,6 +154,11 @@ d3d8on11_shader(shaders/haze.hlsl vs_mask vs_4_0 haze_mask_vs)
 d3d8on11_shader(shaders/haze.hlsl ps_mask ps_5_0 haze_mask_ps)
 d3d8on11_shader(shaders/haze.hlsl vs_full vs_4_0 haze_full_vs)
 d3d8on11_shader(shaders/haze.hlsl ps_composite ps_4_0 haze_composite_ps)
+# sky track: a sky and far land where nothing of the map is drawn (computed noise; the border strip's fade from the scene's depth)
+d3d8on11_shader(shaders/sky.hlsl vs_far vs_4_0 sky_far_vs)
+d3d8on11_shader(shaders/sky.hlsl vs_main vs_4_0 sky_vs)
+d3d8on11_shader(shaders/sky.hlsl ps_sky ps_5_0 sky_ps)
+d3d8on11_shader(shaders/sky.hlsl ps_edge ps_5_0 sky_edge_ps)
 # F4 chunk 2: screen-space ambient occlusion (our own horizon search after Jimenez et al. 2016)
 d3d8on11_shader(shaders/ao.hlsl vs_full vs_4_0 ao_vs)
 d3d8on11_shader(shaders/ao.hlsl ps_depth ps_4_0 ao_depth_ps)

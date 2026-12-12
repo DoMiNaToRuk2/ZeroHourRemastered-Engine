@@ -54,6 +54,8 @@
 #include "W3DDevice/GameClient/W3DRemasterHeatHaze.h"	// heat haze: the frame's heat sources (drawing only)
 #include "W3DDevice/GameClient/W3DRemasterShockwaves.h"	// shockwave rings: their ring of bent air goes through the heat haze pass (drawing only)
 #include "GameClient/RemasterHeatHaze.h"
+#include "W3DDevice/GameClient/W3DRemasterSkyShape.h"	// sky track: the sky's colours (pure)
+#include "GameLogic/TerrainLogic.h"	// sky track: the play area (read only)
 #include "W3DDevice/GameClient/W3DRemasterRain.h"	// RemasterWaterRainRipples: is it raining on this map (drawing only)
 
 #include <stdio.h>
@@ -3181,6 +3183,9 @@ static void W3DRemaster_TaaMeshHook(MeshClass* mesh)
 // look-at point stays clear; the haze never reaches 1. Draw only: nothing the logic reads changes. The shell map stays classic.
 static bool s_fogOn = false;
 static Real s_fogStrength = 0.0f;
+static bool s_skyOn = false;	///< sky track: RemasterSkyDome is on and the renderer can draw it
+static bool s_skyArmedPass = false;	///< sky track: this scene's sky was accepted (the fog then leaves the untouched pixels to it)
+static unsigned int s_skyLogged = 0;
 
 static void W3DRemaster_ApplyFog()
 {
@@ -3246,8 +3251,112 @@ static void W3DRemaster_ArmFog()
 	f.distanceMax = shape.distanceMax;
 	f.heightMax = shape.heightMax;
 	f.heightRange = shape.heightRange;
-	f.skyAmount = shape.skyAmount;
+	f.skyAmount = s_skyArmedPass ? 0.0f : shape.skyAmount;	// sky track: a drawn sky carries its own haze band
 	s_rendererExt->SetFogFrame(&f);
+}
+
+// ---------------------------------------------------------------------------------------------------
+// sky track: RemasterSkyDome (Options.ini, Off when missing) / -remasterSkyDome on|off. Where the view shows past the map (a tilted
+// camera, the map's edges) the native renderer draws a sky matching the map's light, time of day and weather (our own computed
+// clouds, a haze band running into the fog track's haze, far hills) and far land below the horizon, and the map's border strip fades
+// into that land. Draw only: nothing the logic reads changes. Not on the shell map, not on maps that draw the game's own sky box.
+static void W3DRemaster_ApplySky()
+{
+	s_skyOn = false;
+	s_skyArmedPass = false;
+	if (!RemasterSkyDome_On())
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterSkyDome: off");
+		return;
+	}
+	if (!s_rendererExt || s_rendererExt->Version() < 25u)
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterSkyDome: needs the native renderer's extension (version 25); off");
+		return;
+	}
+	s_skyOn = true;
+	s_skyLogged = 0;
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterSkyDome: on (a sky and far land where nothing of the map is drawn; the map's border strip fades into it)");
+}
+
+/// Each scene's TERRAIN begin (before the fog's frame): this WORLD pass's sky from the map's light of the moment (read only)
+static void W3DRemaster_ArmSky()
+{
+	s_skyArmedPass = false;
+	if (TheTacticalView == nullptr || TheGlobalData->m_drawSkyBox > 0.0f)
+		return;
+	float ambient[3], diffuse[3], travel[3];
+	const RGBColor& a = TheGlobalData->m_terrainAmbient[0];
+	const RGBColor& d = TheGlobalData->m_terrainDiffuse[0];
+	const Coord3D& l = TheGlobalData->m_terrainLightPos[0];
+	ambient[0] = a.red; ambient[1] = a.green; ambient[2] = a.blue;
+	diffuse[0] = d.red; diffuse[1] = d.green; diffuse[2] = d.blue;
+	travel[0] = l.x; travel[1] = l.y; travel[2] = l.z;
+	W3DRemasterSkyTime time = W3DREMASTER_SKY_AFTERNOON;
+	switch (TheGlobalData->m_timeOfDay)
+	{
+		case TIME_OF_DAY_MORNING: time = W3DREMASTER_SKY_MORNING; break;
+		case TIME_OF_DAY_EVENING: time = W3DREMASTER_SKY_EVENING; break;
+		case TIME_OF_DAY_NIGHT: time = W3DREMASTER_SKY_NIGHT; break;
+		default: break;
+	}
+	const bool snowy = TheGlobalData->m_weather == WEATHER_SNOWY;
+	W3DRemasterSkyShape shape;
+	W3DRemaster_SkyShape(time, snowy, s_fogOn ? (float)s_fogStrength : 0.0f, ambient, diffuse, travel, shape);
+	RemasterSkyFrame f = {};
+	f.size = sizeof(f);
+	for (int k = 0; k < 3; ++k)
+	{
+		f.zenith[k] = shape.zenith[k];
+		f.horizon[k] = shape.horizon[k];
+		f.haze[k] = shape.haze[k];
+		f.ground[k] = shape.ground[k];
+		f.cloudLit[k] = shape.cloudLit[k];
+		f.cloudDark[k] = shape.cloudDark[k];
+		f.glow[k] = shape.glow[k];
+		f.sunDirection[k] = shape.sunDirection[k];
+	}
+	f.cloudCover = shape.cloudCover;
+	f.cloudOpacity = shape.cloudOpacity;
+	f.stars = shape.stars;
+	f.hazeAmount = shape.hazeAmount;
+	f.hills = shape.hills;
+	f.landHazeDistance = shape.landHazeDistance;
+	f.time = (float)((timeGetTime() / 10u) % 60000000u) * 0.01f;	// the clouds drift with the wall clock (drawing only)
+	const Coord3D& pos = TheTacticalView->getPosition();
+	f.groundHeight = TheTerrainRenderObject != nullptr ? TheTerrainRenderObject->getHeightMapHeight(pos.x, pos.y, nullptr) : pos.z;
+	if (!(f.groundHeight >= -1e6f && f.groundHeight <= 1e6f))
+		return;
+	// the play area and the border strip round it (no edge fade when either is unknown)
+	Real border = 0.0f;
+	f.playMin[0] = f.playMin[1] = -1.0e6f;
+	f.playMax[0] = f.playMax[1] = 1.0e6f;
+	if (TheTerrainLogic != nullptr && TheTerrainRenderObject != nullptr && TheTerrainRenderObject->getMap() != nullptr)
+	{
+		Region3D extent;
+		TheTerrainLogic->getExtent(&extent);
+		if (extent.hi.x > extent.lo.x && extent.hi.y > extent.lo.y && extent.lo.x > -1.0e6f && extent.hi.x < 1.0e6f && extent.lo.y > -1.0e6f && extent.hi.y < 1.0e6f)
+		{
+			f.playMin[0] = extent.lo.x;
+			f.playMin[1] = extent.lo.y;
+			f.playMax[0] = extent.hi.x;
+			f.playMax[1] = extent.hi.y;
+			border = (Real)TheTerrainRenderObject->getMap()->getBorderSizeInline() * MAP_XY_FACTOR;
+		}
+	}
+	f.edgeWidth = W3DRemaster_SkyEdgeWidth((float)border);
+	f.edgeMax = f.edgeWidth > 0.0f ? 0.92f : 0.0f;
+	s_skyArmedPass = s_rendererExt->SetSkyFrame(&f) ? true : false;
+	if (s_skyLogged < 2u && s_skyArmedPass)
+	{
+		++s_skyLogged;
+		static const char* const times[4] = { "morning", "afternoon", "evening", "night" };
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterSkyDome: %s%s sky: zenith %.2f %.2f %.2f, horizon %.2f %.2f %.2f, haze %.2f %.2f %.2f, clouds %.2f, "
+			"stars %.2f, sun towards %.2f %.2f %.2f; play area %.0f,%.0f..%.0f,%.0f, border %.0f, edge fade over %.0f", times[time], snowy ? " snow" : "",
+			(double)f.zenith[0], (double)f.zenith[1], (double)f.zenith[2], (double)f.horizon[0], (double)f.horizon[1], (double)f.horizon[2], (double)f.haze[0],
+			(double)f.haze[1], (double)f.haze[2], (double)f.cloudCover, (double)f.stars, (double)f.sunDirection[0], (double)f.sunDirection[1],
+			(double)f.sunDirection[2], (double)f.playMin[0], (double)f.playMin[1], (double)f.playMax[0], (double)f.playMax[1], (double)border, (double)f.edgeWidth);
+	}
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -3854,8 +3963,9 @@ static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
 	W3DRemaster_ApplyWater();	// F8
 	W3DRemaster_ApplyTaa();	// F9
 	W3DRemaster_ApplyFog();	// fog track
+	W3DRemaster_ApplySky();	// sky track
 	W3DRemaster_ApplyHaze();	// heat haze
-	if (s_renderScaleOn || s_f3On || s_taaPointScene || s_fogOn || s_hazeOn)
+	if (s_renderScaleOn || s_f3On || s_taaPointScene || s_fogOn || s_hazeOn || s_skyOn)
 		DX8Wrapper_WorldSceneDoneHook = W3DRemaster_WorldSceneDone;	// W4 / F3: the scaled or tone-mapped world ends where the view's 3D scene is complete; F9 point scene: TAA runs there
 #else
 	(void)device;
@@ -3999,6 +4109,13 @@ void W3DRemaster_MarkPass(W3DRemasterPass pass, bool begin)
 		// camera); WATER's and WORLD's end disarm it
 		if (s_waterOn && !begin && (pass == W3DREMASTER_PASS_WATER || pass == W3DREMASTER_PASS_WORLD))
 			DX8Wrapper_WaterArmed = false;
+		// sky track: each scene's TERRAIN pass arms the sky, before the haze (not behind the menus)
+		if (s_skyOn && begin && pass == W3DREMASTER_PASS_TERRAIN)
+		{
+			s_skyArmedPass = false;
+			if (!(TheShell != nullptr && TheShell->isShellActive()))
+				W3DRemaster_ArmSky();
+		}
 		// fog track: each scene's TERRAIN pass arms the haze (not behind the menus: the shell map stays classic); drawn at WorldSceneDone
 		if (s_fogOn && begin && pass == W3DREMASTER_PASS_TERRAIN && !(TheShell != nullptr && TheShell->isShellActive()))
 			W3DRemaster_ArmFog();
