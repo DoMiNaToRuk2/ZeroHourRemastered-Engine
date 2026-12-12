@@ -701,12 +701,14 @@ float4 ps_main(VsOut i, bool front : SV_IsFrontFace) : SV_Target
 		const unsigned int mapSeed = ZhrGrass::nameHash(TheGlobalData != nullptr ? TheGlobalData->m_mapName.str() : "");
 		// per texture class: grassart's fine set (1 GREEN 2 MEADOW 3 STEPPE 4 SCRUB 5 DIRT 6 FROZEN) + density, by the terrain type's
 		// name (kZhrGrassTerrain, all 247 Terrain.ini types); custom names fall back to the class table / name words
-		// (getTextureClass returns the class's GLOBAL index, TXTextureClass.globalTextureClass, not the map's local one)
+		// (getTextureClass returns TXTextureClass.globalTextureClass, which is -1 in the game (set by the editor only), so each
+		// cell's class is found by its name, getTerrainNameAt)
 		std::vector<ZhrGrass::ClassEntry> classes;
+		std::vector<AsciiString> classNames;
 		for (int i = 0; i < NUM_TEXTURE_CLASSES; ++i)
 		{
 			TXTextureClass tc = hm->getTextureFromIndex(i);
-			if (tc.name.isEmpty() || tc.firstTile < 0 || tc.globalTextureClass < 0 || tc.globalTextureClass > 100000)
+			if (tc.name.isEmpty())
 				continue;
 			ZhrGrass::ClassEntry e = { 0, 0.0f };
 			if (!tc.name.isEmpty())
@@ -739,23 +741,27 @@ float4 ps_main(VsOut i, bool front : SV_IsFrontFace) : SV_Target
 					NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterGrass: terrain '%s' %s -> set %s density %.2f", tc.name.str(), row >= 0 ? "(table)" : "(not in the table: by class / name)",
 						e.set > 0 ? ZhrGrassArt::kSets[e.set - 1].name : "none", (double)e.density);
 			}
-			if ((int)classes.size() <= tc.globalTextureClass)
-				classes.resize((size_t)tc.globalTextureClass + 1, ZhrGrass::ClassEntry{ 0, 0.0f });
-			classes[(size_t)tc.globalTextureClass] = e;
+			classes.push_back(e);
+			classNames.push_back(tc.name);
 		}
+		int namedCells = 0;
 		std::vector<unsigned char> cellSet((size_t)W * H, 0);
 		std::vector<float> cellDensity((size_t)W * H, 0.0f);
 		for (int cy = 0; cy < H - 1; ++cy)
 			for (int cx = 0; cx < W - 1; ++cx)
 			{
-				const int c = hm->getTextureClass(cx, cy, true);
-				if (c < 0 || c >= (int)classes.size())
+				const AsciiString name = hm->getTerrainNameAt(((float)(cx - border) + 0.5f) * MAP_XY_FACTOR, ((float)(cy - border) + 0.5f) * MAP_XY_FACTOR);
+				if (name.isEmpty())
+					continue;
+				int c = -1;
+				for (int k = 0; k < (int)classNames.size() && c < 0; ++k)
+					if (classNames[k].str() == name.str() || _stricmp(classNames[k].str(), name.str()) == 0)
+						c = k;
+				if (c < 0)
 					continue;
 				cellSet[(size_t)cy * W + cx] = (unsigned char)classes[c].set;
-				float d = classes[c].density;
-				if (hm->getTextureClass(cx, cy, false) < 0)
-					d *= 0.6f;	// blended with another texture
-				cellDensity[(size_t)cy * W + cx] = d;
+				cellDensity[(size_t)cy * W + cx] = classes[c].density;
+				++namedCells;
 			}
 		std::vector<unsigned char> road((size_t)W * H, 0);
 		markRoads(road, W, H, border);
@@ -845,8 +851,8 @@ float4 ps_main(VsOut i, bool front : SV_IsFrontFace) : SV_Target
 				s_inst.insert(s_inst.end(), v.begin(), v.end());
 				s_patches.push_back(p);
 			}
-		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterGrass: map '%s': %u tufts in %u patches at %s (%lu ms)", TheGlobalData != nullptr ? TheGlobalData->m_mapName.str() : "?",
-			(unsigned)s_inst.size(), (unsigned)s_patches.size(), ZhrGrass::densityName(density), (unsigned long)(timeGetTime() - t0));
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterGrass: map '%s': %u tufts in %u patches at %s (%lu ms; %d x %d cells, %d named, %u terrain types)", TheGlobalData != nullptr ? TheGlobalData->m_mapName.str() : "?",
+			(unsigned)s_inst.size(), (unsigned)s_patches.size(), ZhrGrass::densityName(density), (unsigned long)(timeGetTime() - t0), W, H, namedCells, (unsigned)classes.size());
 	}
 
 	bool upload()
