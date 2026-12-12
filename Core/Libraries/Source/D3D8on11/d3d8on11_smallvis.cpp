@@ -107,6 +107,25 @@ UINT NativeDevice8::SmallVisAlphaMode() const
 	return 1;
 }
 
+void NativeDevice8::SmallVisCountA2CMiss()
+{
+	const DWORD* rs = m_renderStates;
+	if (!rs[D3DRS_ALPHATESTENABLE])
+		return;	// not a cut-out draw
+	int why = 5;
+	if (!m_targetMsaa)
+		why = 0;
+	else if (!(m_passOpen & (1u << REMASTER_PASS_WORLD)))
+		why = 1;
+	else if (rs[D3DRS_ALPHAFUNC] != D3DCMP_GREATER && rs[D3DRS_ALPHAFUNC] != D3DCMP_GREATEREQUAL)
+		why = 2;
+	else if (rs[D3DRS_ALPHABLENDENABLE])
+		why = 3;
+	else if (!rs[D3DRS_ZWRITEENABLE] || (rs[D3DRS_COLORWRITEENABLE] & 0x7) == 0)
+		why = 4;
+	++m_smallVisA2CMiss[why];
+}
+
 UINT NativeDevice8::SmallVisSkyAmbient(const D3DMATRIX& view, float* globalAmbient, void* lightsOut, UINT count)
 {
 	if (count + 2 > SMALLVIS_MAX_LIGHTS)
@@ -194,7 +213,8 @@ BOOL NativeDevice8::SetCompanionTeamGlow(IDirect3DBaseTexture8* diffuse, IDirect
 
 void NativeDevice8::LogSmallVisSummary()
 {
-	if (!m_smallVisSkyDraws && !m_smallVisA2CDraws && !m_smallVisGlowDraws && !m_smallVisSkySkipLights && !m_smallVisSkySkipDark)
+	if (!m_smallVisSkyDraws && !m_smallVisA2CDraws && !m_smallVisGlowDraws && !m_smallVisSkySkipLights && !m_smallVisSkySkipDark
+		&& !m_smallVisA2CMiss[0] && !m_smallVisA2CMiss[1] && !m_smallVisA2CMiss[2] && !m_smallVisA2CMiss[3] && !m_smallVisA2CMiss[4] && !m_smallVisA2CMiss[5])
 		return;
 	char buf[260];
 	snprintf(buf, sizeof(buf), "%llu lighting set-ups with the hemisphere ambient, %llu draws with alpha to coverage, %llu pixel set-ups with a team colour glow map "
@@ -203,6 +223,10 @@ void NativeDevice8::LogSmallVisSummary()
 	if (m_smallVis.skyAmbient || m_smallVisSkySkipLights || m_smallVisSkySkipDark)
 		Log("D3D8on11: small visuals: hemisphere ambient skipped %llu times (too many lights) and %llu times (no ambient); brightest ambient shaped %.3f",
 			m_smallVisSkySkipLights, m_smallVisSkySkipDark, m_smallVisSkyAmbientMax);
+	if (m_smallVis.alphaToCoverage)
+		Log("D3D8on11: small visuals: alpha-tested state set-ups without alpha to coverage: %llu no MSAA target, %llu outside the world pass, "
+			"%llu other alpha test, %llu blended, %llu no depth or colour write, %llu reference below 8",
+			m_smallVisA2CMiss[0], m_smallVisA2CMiss[1], m_smallVisA2CMiss[2], m_smallVisA2CMiss[3], m_smallVisA2CMiss[4], m_smallVisA2CMiss[5]);
 	TraceNote("device", "smallvis", buf);
 }
 

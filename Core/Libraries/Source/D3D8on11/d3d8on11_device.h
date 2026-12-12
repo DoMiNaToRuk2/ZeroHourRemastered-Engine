@@ -625,6 +625,9 @@ private:
 	float m_smallVisSkyAmbientMax = 0.0f;	///< summary: the brightest ambient channel the hemisphere ambient shaped
 	/// 1 when the draw about to be made gets alpha to coverage (see RemasterSmallVisSettings), else 0
 	UINT SmallVisAlphaMode() const;
+	/// summary: why alpha-tested draws did not get alpha to coverage (0 no MSAA target, 1 not the world pass, 2 alpha func, 3 blended, 4 no depth write / no colour, 5 reference < 8)
+	unsigned long long m_smallVisA2CMiss[6] = {};
+	void SmallVisCountA2CMiss();
 	/// the hemisphere ambient: rewrites the ambient and appends the two lights (constants = FFVSConstants; returns the light count)
 	UINT SmallVisSkyAmbient(const D3DMATRIX& view, float* globalAmbient, void* lights, UINT count);
 	void LogSmallVisSummary();	///< device release

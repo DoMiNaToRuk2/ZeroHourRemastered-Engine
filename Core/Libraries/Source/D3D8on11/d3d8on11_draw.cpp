@@ -1420,6 +1420,8 @@ void NativeDevice8::ApplyOutputState(bool points)
 		writeMask &= 0x7;	// an X8 back buffer has no alpha: keep it at 1 (the clear writes 1), as D3D8 reads it
 	const bool blend = rs[D3DRS_ALPHABLENDENABLE] != 0;
 	const bool coverage = m_smallVis.alphaToCoverage && SmallVisAlphaMode() != 0;	// small visuals track: alpha to coverage
+	if (!coverage && m_smallVis.alphaToCoverage)
+		SmallVisCountA2CMiss();	// summary: why not
 	if (coverage && (++m_smallVisA2CDraws == 1 || m_smallVisA2CDraws == 5000))
 		LogSmallVisSummary();	// small visuals track: proof that it runs (first draw, then once more)
 	const unsigned long long blendKey = (blend ? 1ull : 0ull) | ((unsigned long long)(src & 0xF) << 1) | ((unsigned long long)(dst & 0xF) << 5)
