@@ -211,8 +211,7 @@ UnsignedInt HeightMapRenderObjClass::doTheDynamicLight(VERTEX_FORMAT *vb, VERTEX
 				Real dist = lightDirection.Length();
 				if (dist >= range) continue;
 				if (midRange < 0.1) continue;
-				factor = 1.0f - (dist - midRange) / (range - midRange);
-				factor = WWMath::Clamp(factor,0.0f,1.0f);
+				factor = W3DDynamicLight_SoftFalloff(dist, (Real)midRange, (Real)range);	// 0 Hour Remastered (glowfix): soft round edge
 
 				// (gth) normalize here since we have the length
 				lightDirection /= dist;

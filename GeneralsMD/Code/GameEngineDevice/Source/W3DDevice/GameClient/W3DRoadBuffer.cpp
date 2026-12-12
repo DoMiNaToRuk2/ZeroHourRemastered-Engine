@@ -951,7 +951,7 @@ void W3DRoadBuffer::loadLit4PtSection(RoadSegment *pRoad, UnsignedShort *ib, Ver
 						if (dist >= range) continue;
 						if (midRange < 0.1) continue;
 	#if 1
-						factor = 1.0f - (dist - midRange) / (range - midRange);
+						factor = W3DDynamicLight_SoftFalloff(dist, (Real)midRange, (Real)range);	// 0 Hour Remastered (glowfix): as the terrain
 	#else
 						// f = 1.0 / (atten0 + d*atten1 + d*d/atten2);
 						if (fabs(range-midRange)<1e-5)	{

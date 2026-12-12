@@ -65,6 +65,71 @@ namespace RemasterSmoothShroud
 		}
 	}
 
+	inline int clampiS(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
+
+	/// RemasterSmoothShroudStrength: 0 = Low (the first smooth edge, about one cell wide), 1 = Medium, 2 = High (default).
+	/// Returns -1 for an unknown word.
+	inline int parseStrength(const char* s)
+	{
+		if (s == 0)
+			return -1;
+		char w[16];
+		int n = 0;
+		for (; s[n] != 0 && n < 15; ++n)
+			w[n] = (char)((s[n] >= 'A' && s[n] <= 'Z') ? s[n] - 'A' + 'a' : s[n]);
+		w[n] = 0;
+		const char* names[3] = { "low", "medium", "high" };
+		for (int i = 0; i < 3; ++i)
+		{
+			const char* a = names[i];
+			int j = 0;
+			while (a[j] != 0 && a[j] == w[j]) ++j;
+			if (a[j] == 0 && w[j] == 0)
+				return i;
+		}
+		if (w[0] >= '0' && w[0] <= '2' && w[1] == 0)
+			return w[0] - '0';
+		return -1;
+	}
+
+	/// The extra softening on the small picture before it is enlarged: a binomial blur (weights summing to a power of two, so
+	/// a flat area - fully seen, fog or black - keeps exactly its value). Medium = 5 taps (about 1 cell), High = 9 taps (about
+	/// 1.4 cells). Together with the enlarging curve the edge is then about 2x (Medium) or 2.6x (High) as wide as at Low.
+	/// tmp needs texW*texH u16. Low (0) does nothing.
+	inline void soften(u8* low, int texW, int texH, int strength, u16* tmp)
+	{
+		static const int k5[5] = { 1, 4, 6, 4, 1 };							// sum 16
+		static const int k9[9] = { 1, 8, 28, 56, 70, 56, 28, 8, 1 };		// sum 256
+		if (strength <= 0 || texW <= 0 || texH <= 0)
+			return;
+		const int* k = strength == 1 ? k5 : k9;
+		const int r = strength == 1 ? 2 : 4;
+		const int shift = strength == 1 ? 4 : 8;
+		for (int y = 0; y < texH; ++y)			// across: low -> tmp (sum << shift, fits in u16: 255 * 256 = 65280)
+		{
+			const u8* row = low + y * texW;
+			u16* dst = tmp + y * texW;
+			for (int x = 0; x < texW; ++x)
+			{
+				int s = 0;
+				for (int i = -r; i <= r; ++i)
+					s += k[i + r] * row[clampiS(x + i, 0, texW - 1)];
+				dst[x] = (u16)s;
+			}
+		}
+		const unsigned half = 1u << (2 * shift - 1);
+		for (int y = 0; y < texH; ++y)			// down: tmp -> low, rounded back to 0..255
+		{
+			for (int x = 0; x < texW; ++x)
+			{
+				unsigned s = 0;
+				for (int i = -r; i <= r; ++i)
+					s += (unsigned)k[i + r] * tmp[x + clampiS(y + i, 0, texH - 1) * texW];
+				low[x + y * texW] = (u8)((s + half) >> (2 * shift));
+			}
+		}
+	}
+
 	/// the four cubic B-spline weights (sum 256) and the first of the four cells for sub-position s of k
 	inline void phase(int s, int k, int w[4], int& firstOffset)
 	{

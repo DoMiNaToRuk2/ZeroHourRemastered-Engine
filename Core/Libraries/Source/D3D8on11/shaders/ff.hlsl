@@ -781,14 +781,32 @@ float SoftFade(PSInput input)
 	return x;
 }
 
+// glowfix: how much of the glow floor a pixel keeps, from the shape of the opaque surface behind it. The floor is meant for
+// glows on walls and models (a light on a building wall); against the ground it held a low fire at half strength right down to
+// where the ground hides it, so fires were cut off by a straight line at ground level. Going up the screen, the depth of the
+// ground (and of anything facing up) grows - by about cot(camera pitch) per world unit across the view - while the depth of a
+// wall shrinks or stays. So: no floor where the surface behind is ground-like (the fire fades softly into the ground), the
+// full floor against walls and models, a smooth blend between.
+float SoftFloorShare(PSInput input)
+{
+	const int2 px = int2(input.position.xy);
+	const int2 up = int2(px.x, max(px.y - 3, 0));
+	const float z0 = g_softDepth.Load(int3(px, 0)).x;
+	const float z1 = g_softDepth.Load(int3(up, 0)).x;
+	const float rows = (float)(px.y - up.y);
+	const float worldPerRow = max(z0 * g_softView.x, 1e-4);
+	const float slope = rows > 0.5 ? (z1 - z0) / (rows * worldPerRow) : 0.0;
+	return 1.0 - smoothstep(0.05, 0.3, slope);
+}
+
 float4 SoftPixel(PSInput input, const uint maxStages)
 {
 	const uint kind = g_softMode.x;
 	// Additive draws (glows, fire, sparks) keep at least the glow floor, so a glow sprite placed on or inside a model is not
-	// faded away (0 = no floor: the same as without it).
+	// faded away (0 = no floor: the same as without it). glowfix: not against the ground (SoftFloorShare).
 	float f = SoftFade(input);
 	if (kind == 1u || kind == 3u)
-		f = max(f, g_softView.z);
+		f = max(f, g_softView.z * SoftFloorShare(input));
 	float4 c = PixelMain(input, maxStages);
 	if ((g_softMode.w & 0x100u) != 0u)
 	{
