@@ -53,9 +53,9 @@ const int CELL = 128;							///< one moment is 128 x 128
 const int ATLAS = CELL << FRAMES_LOG2;			///< 512 x 512
 
 /// How strongly a particle covers what is behind it (the picture's alpha is multiplied by this and by the particle's glow)
-const float COVER_BALL = 0.85f, COVER_FLAME = 0.55f;
+const float COVER_BALL = 0.70f, COVER_FLAME = 0.50f;
 /// Young particles are pushed towards white-hot, old ones towards deep red (0 = the game's own colour only)
-const float BASE_PUSH = 0.35f, HOT_PUSH = 0.50f, COOL_PUSH = 0.30f;
+const float BASE_PUSH = 0.35f, HOT_PUSH = 0.50f, COOL_PUSH = 0.15f;
 
 inline char lower(char c) { return (c >= 'A' && c <= 'Z') ? (char)(c - 'A' + 'a') : c; }
 
@@ -223,7 +223,7 @@ inline void texel(int kind, int frame, float u, float v, float* out)
 		const float crease = smooth(0.02f, 0.22f + 0.30f * t, vein);
 		const float cool = powf(1.0f - t, 1.35f);
 		const float core = 1.0f - 0.55f * smooth(0.0f, edge, rr);
-		temp = body * core * (0.30f + 0.70f * crease) * (0.16f + 1.10f * cool) * (0.75f + 0.5f * lumps);
+		temp = body * core * (0.30f + 0.70f * crease) * (0.07f + 1.19f * cool) * (0.75f + 0.5f * lumps);
 		// burnt-out moments break up into wisps
 		const float holes = smooth(0.30f + 0.15f * t, 0.62f, fbm(pu * 2.9f + 57.0f, pv * 2.9f + 71.0f, roll * 2.0f, 4) + 0.38f * (1.0f - t * t));
 		body *= mix(1.0f, holes, smooth(0.35f, 1.0f, t));
@@ -237,7 +237,7 @@ inline void texel(int kind, int frame, float u, float v, float* out)
 		const float fall = 1.0f - smooth(0.15f, 0.92f, r + (curl - 0.5f) * 0.5f);
 		body = smooth(0.50f + 0.06f * t, 0.72f, curl * 0.85f + fall * 0.42f) * smooth(0.0f, 0.35f, fall);
 		const float lick = fbm(pu * 4.3f + 3.0f, pv * 4.3f + 47.0f, roll * 2.4f, 3);
-		temp = body * (0.45f + 0.75f * lick) * (0.30f + 0.85f * powf(1.0f - t, 1.1f)) * (1.15f - 0.65f * smooth(0.0f, 0.8f, r));
+		temp = body * (0.45f + 0.75f * lick) * (0.16f + 0.99f * powf(1.0f - t, 1.1f)) * (1.15f - 0.65f * smooth(0.0f, 0.8f, r));
 		soot = smooth(0.45f, 0.95f, t) * 0.4f;
 	}
 	temp = clamp01(temp);
@@ -246,10 +246,10 @@ inline void texel(int kind, int frame, float u, float v, float* out)
 	heatColour(temp, rgb);
 	// cover: the bright fire is fairly solid, the cooling parts turn to patchy soot
 	const float sootPatch = smooth(0.35f, 0.70f, fbm(pu * 3.1f + 91.0f, pv * 3.1f + 77.0f, roll, 3));
-	float a = body * (kind == KIND_BALL ? 1.0f : 0.8f) * (0.34f * smooth(0.05f, 0.5f, temp) + soot * (0.10f + 0.24f * sootPatch) * (1.0f - smooth(0.25f, 0.7f, temp)));
+	float a = body * (kind == KIND_BALL ? 1.0f : 0.8f) * (0.34f * smooth(0.05f, 0.5f, temp) + soot * (0.08f + 0.20f * sootPatch) * (1.0f - smooth(0.25f, 0.7f, temp)));
 
 	// embers: a few bright specks flying out of the older moments
-	const int specks = kind == KIND_BALL ? 9 : 6;
+	const int specks = kind == KIND_BALL ? 4 : 3;	// few and small: on a big particle a speck is a big dot
 	if (t > 0.2f)
 	{
 		for (int i = 0; i < specks; ++i)
@@ -258,8 +258,8 @@ inline void texel(int kind, int frame, float u, float v, float* out)
 			const float reach = (0.30f + 0.52f * hash01(i, 9, kind)) * (0.45f + 0.55f * t);
 			const float ex = cosf(ang) * reach, ey = sinf(ang) * reach - (kind == KIND_FLAME ? 0.25f * t : 0.0f);
 			const float d2 = (u - ex) * (u - ex) + (v - ey) * (v - ey);
-			const float size = 0.016f + 0.012f * hash01(i, 11, kind);
-			const float glow = expf(-d2 / (size * size)) * (1.0f - smooth(0.6f, 1.0f, t)) * smooth(0.2f, 0.35f, t);
+			const float size = 0.009f + 0.006f * hash01(i, 11, kind);
+			const float glow = expf(-d2 / (size * size)) * (1.0f - smooth(0.6f, 1.0f, t)) * smooth(0.2f, 0.35f, t) * 0.6f;
 			rgb[0] += glow * 1.0f;
 			rgb[1] += glow * 0.62f;
 			rgb[2] += glow * 0.18f;
@@ -313,7 +313,8 @@ inline void particleColour(int kind, float r, float g, float b, float age, float
 	cg *= 1.0f - 0.45f * cold;
 	cb *= 1.0f - 0.75f * cold;
 	// the picture's own colours are darker than the classic flat picture in the cooler parts: lift so the whole reads as bright
-	const float lift = 1.25f;
+	// and old particles give less light, so a pile of burnt-out ones does not add up to a flat red sheet
+	const float lift = 1.25f * (1.0f - 0.35f * smooth(0.5f, 1.0f, age));
 	out[0] = clamp01(cr * lift);
 	out[1] = clamp01(cg * lift);
 	out[2] = clamp01(cb * lift);
