@@ -86,6 +86,7 @@
 #include "GameClient/GUICallbacks.h"
 #include "GameClient/InGameUI.h"
 #include "GameClient/ControlBar.h"
+#include "GameClient/RemasterButtonKeys.h"	// 0 Hour Remastered (uifix)
 #include "GameClient/DisplayStringManager.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Module/OverchargeBehavior.h"
@@ -402,6 +403,7 @@ void ControlBar::populateBuildTooltipLayout( const CommandButton *commandButton,
 		}
 
 		name = TheGameText->fetch(commandButton->getTextLabel().str());
+		RemasterButtonKeys_Relabel(commandButton->getTextLabel(), name);	// 0 Hour Remastered (uifix): show the player's own letter
 
 		if( thingTemplate && commandButton->getCommandType() != GUI_COMMAND_PURCHASE_SCIENCE )
 		{

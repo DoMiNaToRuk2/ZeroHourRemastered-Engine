@@ -98,6 +98,9 @@ public:
 	AsciiString searchHotKey( const AsciiString& label);
 	AsciiString searchHotKey( const UnicodeString& uStr );
 
+	/// 0 Hour Remastered (uifix): the button window a key presses right now (nullptr = none). Testing aid / read only.
+	GameWindow *findHotKeyWindow( const AsciiString& key ) const;
+
 private:
 	typedef std::map<AsciiString, HotKey> HotKeyMap;
 	HotKeyMap m_hotKeyMap;
