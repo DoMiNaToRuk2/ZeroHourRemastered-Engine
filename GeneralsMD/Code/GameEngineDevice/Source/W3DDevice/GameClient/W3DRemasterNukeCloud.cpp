@@ -60,7 +60,12 @@ namespace
 	};
 
 	std::unordered_map<const ParticleSystemTemplate*, Kind> s_kinds;	///< template -> kind (templates live as long as the game)
-	std::unordered_map<unsigned int, UnsignedInt> s_seen;	///< system id -> client frame last seen (only nuke systems)
+	struct Seen
+	{
+		UnsignedInt lastFrame;	///< client frame last seen
+		float firstNow;		///< logic time (frames) when first seen
+	};
+	std::unordered_map<unsigned int, Seen> s_seen;	///< system id -> when seen (only nuke systems)
 	std::vector<Event> s_events;
 	unsigned int s_eventCount = 0;
 	UnsignedInt s_frame = 0;
@@ -215,9 +220,9 @@ void RemasterNukeCloud_FrameBegin()
 	// forget nuke systems that are gone (ids are not reused for a long time; this only keeps the table small)
 	if ((frame & 63) == 0)
 	{
-		for (std::unordered_map<unsigned int, UnsignedInt>::iterator it = s_seen.begin(); it != s_seen.end();)
+		for (std::unordered_map<unsigned int, Seen>::iterator it = s_seen.begin(); it != s_seen.end();)
 		{
-			if (frame - it->second > 120)
+			if (frame - it->second.lastFrame > 120)
 				it = s_seen.erase(it);
 			else
 				++it;
@@ -238,10 +243,12 @@ Bool RemasterNukeCloud_SkipSystem(ParticleSystem* sys)
 		return FALSE;
 
 	const unsigned int id = (unsigned int)sys->getSystemID();
-	std::unordered_map<unsigned int, UnsignedInt>::iterator seen = s_seen.find(id);
+	std::unordered_map<unsigned int, Seen>::iterator seen = s_seen.find(id);
+	float sysAge = 0.0f;	// seconds since this system was first seen
 	if (seen == s_seen.end())
 	{
-		s_seen.emplace(id, s_frame);
+		Seen sn = { s_frame, s_now };
+		s_seen.emplace(id, sn);
 		// a new system of a nuke: part of a blast we know, or a new blast?
 		Coord3D pos;
 		sys->getPosition(&pos);
@@ -278,8 +285,13 @@ Bool RemasterNukeCloud_SkipSystem(ParticleSystem* sys)
 		}
 	}
 	else
-		seen->second = s_frame;
+	{
+		seen->second.lastFrame = s_frame;
+		sysAge = (s_now - seen->second.firstNow) * (1.0f / (float)LOGICFRAMES_PER_SECOND);
+	}
 
 	// while the new cloud is drawn, the classic cap, stem, rolling ring and the huge flat additive "fireball" disc are not
-	return s_available && (k.part == PART_CLOUDRING || k.part == PART_STEM || k.part == PART_MRING || k.part == PART_EXPLOSION);
+	// the lens flare keeps its first flash, then its huge white glow (it lives 23 s) would wash the cloud out
+	return s_available && (k.part == PART_CLOUDRING || k.part == PART_STEM || k.part == PART_MRING || k.part == PART_EXPLOSION ||
+		(k.part == PART_FLARE && sysAge > 1.2f));
 }

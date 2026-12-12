@@ -272,7 +272,7 @@ namespace ZHRNuke
 			{
 				d.litColor[k] = cap4(cap.albedo[k] * 1.9f);
 				d.shadeColor[k] = cap4(cap.albedo[k] * 0.55f + cap.emit[k] * 0.25f);
-				d.glowColor[k] = cap64(s.light.col[k] * 1.2f);
+				d.glowColor[k] = cap64(s.light.col[k] * 0.8f);
 			}
 			d.glowRadius = s.light.radius;
 			d.glowX = s.light.p[0]; d.glowY = s.light.p[1]; d.glowZ = s.light.p[2];
@@ -296,7 +296,7 @@ namespace ZHRNuke
 			{
 				d.litColor[k] = cap4(fb.albedo[k] * 1.2f + fb.emit[k] * 0.3f);
 				d.shadeColor[k] = cap4(fb.albedo[k] * 0.4f + fb.emit[k] * 0.5f);
-				d.glowColor[k] = cap64(fb.emit[k] * 3.0f);
+				d.glowColor[k] = cap64(fb.emit[k] * 2.0f);
 			}
 			d.glowRadius = fb.rx * 1.6f;
 			d.glowX = fb.c[0]; d.glowY = fb.c[1]; d.glowZ = fb.c[2];
