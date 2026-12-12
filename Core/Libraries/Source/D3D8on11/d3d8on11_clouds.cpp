@@ -271,7 +271,10 @@ void NativeDevice8::CloudApply()
 	m_context->PSSetShaderResources(0, 3, nulls);
 	const bool ms = sd.SampleDesc.Count > 1;
 	m_context->OMSetRenderTargets(1, &m_targetRTV, nullptr);	// the depth buffer is read
-	const D3D11_VIEWPORT vp = { (float)v.vx, (float)v.vy, (float)v.vw, (float)v.vh, 0.0f, 1.0f };
+	// the rectangles are in the whole target's clip space (ZhrClouds::build divides by the target's size, already clamped to the
+	// world's viewport), so draw over the whole target: with the world's viewport (the game's is 1600x720 on a 1600x900 screen)
+	// every rectangle was squeezed into it and the clouds were cut off by a straight line low on the screen
+	const D3D11_VIEWPORT vp = { 0.0f, 0.0f, (float)width, (float)height, 0.0f, 1.0f };
 	m_context->RSSetViewports(1, &vp);
 	m_context->IASetInputLayout(nullptr);
 	m_context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
