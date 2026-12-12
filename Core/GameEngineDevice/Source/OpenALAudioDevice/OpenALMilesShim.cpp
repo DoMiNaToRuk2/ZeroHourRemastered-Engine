@@ -78,6 +78,8 @@
 #include <algorithm>
 
 #define AL_NO_PROTOTYPES
+#include "OpenALAudioDevice/RemasterSoundMath.h"	// Zero Hour Remastered (sound track): device matching
+#define ALC_ALL_DEVICES_SPECIFIER_ZHR 0x1013	// ALC_ENUMERATE_ALL_EXT's ALC_ALL_DEVICES_SPECIFIER
 #define ALC_NO_PROTOTYPES
 #include <AL/al.h>
 #include <AL/alc.h>
@@ -502,6 +504,15 @@ static ShimState g;
 // 0 Hour Remastered (comfort options): the master volume as a plain gain on the OpenAL listener, so it scales
 // every source (sound effects, voices, music streams, ambient) on top of their own levels. 1 = unchanged.
 static F32 s_masterGain = 1.0f;
+
+// Zero Hour Remastered (sound track): the output device the player picked (RemasterAudioDevice; empty = the Windows
+// default, as before) and the soft limiter on the final mix (RemasterAudioLimiter; off = Miles-style hard clipping, as
+// before). Set by the manager before AIL_quick_startup; read only here.
+static std::string s_wantDevice;
+static bool s_wantLimiter = false;
+static std::string s_openedDevice;   // what OpenAL says it opened
+static int s_deviceResult = 0;       // 0 default asked, 1 picked device opened, -1 picked device not found, -2 found but failed
+static int s_limiterResult = 0;      // 0 off, 1 on, -1 asked but the DLL has no ALC_SOFT_output_limiter
 
 static void initLocks()
 {
@@ -1164,6 +1175,32 @@ void AIL_shim_set_master_gain(F32 gain)
 		al.alListenerf(AL_GAIN, gain);
 }
 
+void AIL_shim_set_output_device(const char *name)
+{
+	initLocks();
+	ShimLock lock;
+	s_wantDevice = name ? name : "";
+}
+
+void AIL_shim_set_output_limiter(bool on)
+{
+	initLocks();
+	ShimLock lock;
+	s_wantLimiter = on;
+}
+
+int AIL_shim_output_device_result(const char **openedName)
+{
+	if (openedName)
+		*openedName = s_openedDevice.c_str();
+	return s_deviceResult;
+}
+
+int AIL_shim_output_limiter_result()
+{
+	return s_limiterResult;
+}
+
 F32 AIL_shim_master_gain()
 {
 	initLocks();
@@ -1696,9 +1733,32 @@ int AIL_quick_startup(int useDigital, int useMidi, U32 outputRate, int outputBit
 	if (g.started)
 		return 1;
 
-	g.device = al.alcOpenDevice(nullptr);
+	// Zero Hour Remastered (sound track): RemasterAudioDevice - open the picked device by its OpenAL name; when it is
+	// missing (unplugged, renamed) or fails, the Windows default is used, exactly as without the option.
+	g.device = nullptr;
+	s_deviceResult = 0;
+	if (!ZhrSound::isDefaultName(s_wantDevice.c_str())) {
+		const ALCenum listEnum = al.alcIsExtensionPresent(nullptr, "ALC_ENUMERATE_ALL_EXT") ? ALC_ALL_DEVICES_SPECIFIER_ZHR : ALC_DEVICE_SPECIFIER;
+		const char *names[64];
+		const int count = ZhrSound::splitDeviceList(al.alcGetString(nullptr, listEnum), names, 64);
+		const int pick = ZhrSound::matchDevice(names, count, s_wantDevice.c_str());
+		if (pick >= 0) {
+			const std::string name = names[pick]; // copy: the list belongs to OpenAL
+			g.device = al.alcOpenDevice(name.c_str());
+			s_deviceResult = g.device ? 1 : -2;
+		} else {
+			s_deviceResult = -1;
+		}
+	}
+	if (!g.device)
+		g.device = al.alcOpenDevice(nullptr);
 	if (!g.device)
 		return 0;
+	{
+		const ALCenum nameEnum = al.alcIsExtensionPresent(nullptr, "ALC_ENUMERATE_ALL_EXT") ? ALC_ALL_DEVICES_SPECIFIER_ZHR : ALC_DEVICE_SPECIFIER;
+		const ALCchar *opened = al.alcGetString(g.device, nameEnum);
+		s_openedDevice = opened ? opened : "";
+	}
 
 	std::vector<ALCint> attrs;
 	attrs.push_back(ALC_FREQUENCY);
@@ -1716,9 +1776,16 @@ int AIL_quick_startup(int useDigital, int useMidi, U32 outputRate, int outputBit
 		attrs.push_back(ALC_OUTPUT_MODE_SOFT);
 		attrs.push_back(outputChannels == 1 ? ALC_MONO_SOFT : ALC_STEREO_BASIC_SOFT);
 	}
+	// Zero Hour Remastered (sound track): RemasterAudioLimiter on = OpenAL Soft's look-ahead output limiter turns the
+	// whole mix down smoothly for the moments it would go over full scale (huge battles) instead of clipping them;
+	// off = hard clipping like Miles (the classic sound).
+	s_limiterResult = 0;
 	if (al.alcIsExtensionPresent(g.device, "ALC_SOFT_output_limiter")) {
 		attrs.push_back(ALC_OUTPUT_LIMITER_SOFT);
-		attrs.push_back(ALC_FALSE);
+		attrs.push_back(s_wantLimiter ? ALC_TRUE : ALC_FALSE);
+		s_limiterResult = s_wantLimiter ? 1 : 0;
+	} else if (s_wantLimiter) {
+		s_limiterResult = -1;
 	}
 	attrs.push_back(0);
 	g.context = al.alcCreateContext(g.device, attrs.data());

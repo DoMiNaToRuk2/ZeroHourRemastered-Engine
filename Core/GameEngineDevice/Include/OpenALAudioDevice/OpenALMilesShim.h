@@ -234,6 +234,15 @@ bool AIL_shim_in_revoked_callback();
 void AIL_shim_set_master_gain(F32 gain);
 /// The listener gain OpenAL reports right now, or -1 if the device is not running.
 F32 AIL_shim_master_gain();
+/// Zero Hour Remastered (sound track): the output device to open (OpenAL or Windows name; empty / "Default" = the
+/// Windows default) and the soft output limiter. Call before AIL_quick_startup.
+void AIL_shim_set_output_device(const char *name);
+void AIL_shim_set_output_limiter(bool on);
+/// After start-up: 0 default asked, 1 picked device opened, -1 picked device not in the list, -2 found but would not
+/// open (both fall back to the default). openedName gets the device OpenAL opened.
+int AIL_shim_output_device_result(const char **openedName);
+/// 0 off, 1 on, -1 asked for but the OpenAL DLL has no output limiter.
+int AIL_shim_output_limiter_result();
 
 } // namespace OpenALAudio
 

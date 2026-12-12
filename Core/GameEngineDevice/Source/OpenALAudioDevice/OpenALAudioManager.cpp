@@ -63,6 +63,7 @@
 #include "Common/ScopedMutex.h"
 #include "Common/OptionPreferences.h"
 #include "Common/RemasterComfort.h"	// 0 Hour Remastered: RemasterMasterVolume
+#include "OpenALAudioDevice/RemasterSoundMath.h"	// Zero Hour Remastered (sound track)
 #include "GameNetwork/GeneralsOnline/NGMP_include.h"	// NetworkLog (release log)
 #include "W3DDevice/GameClient/W3DRemasterRenderTools.h"	// W3DRemaster_NoteLoadStall (smoothness checks: long-frame log)
 
@@ -475,11 +476,14 @@ void OpenALAudioManager::reset()
   removeLevelSpecificAudioEventInfos();
 }
 
+namespace { void zhrZoomUpdate(); }	// Zero Hour Remastered (sound track): defined before openDevice
+
 //-------------------------------------------------------------------------------------------------
 void OpenALAudioManager::update()
 {
 	AudioManager::update();
 	releasePlayingAudioAfterCallbacks(FALSE);	// 0 Hour Remastered (OpenAL)
+	zhrZoomUpdate();	// Zero Hour Remastered (sound track): RemasterZoomedOutAudio factor for this frame
 	setDeviceListenerPosition();
 	processRequestList();
 	processPlayingList();
@@ -1461,6 +1465,109 @@ Bool OpenALAudioManager::hasMusicTrackCompleted( const AsciiString& trackName, I
 }
 
 //-------------------------------------------------------------------------------------------------
+// Zero Hour Remastered (sound track): the sound options. Options.ini RemasterAudioDevice (text, empty / Default =
+// the Windows default), RemasterAudioLimiter (On|Off, off when missing); each overridden by its command line switch
+// (-remasterAudioDevice "<name>", -remasterAudioLimiter on|off). Sound output only; never read by game logic.
+//-------------------------------------------------------------------------------------------------
+namespace
+{
+	/// "-name value" or -name "value with spaces" from the process command line.
+	bool zhrSoundCommandLine(const char *name, char *out, size_t outSize)
+	{
+		const char *cl = GetCommandLineA();
+		if (cl == nullptr || outSize == 0)
+			return false;
+		const size_t n = strlen(name);
+		for (const char *p = cl; *p != 0; ++p) {
+			if ((p == cl || p[-1] == ' ' || p[-1] == '\t') && _strnicmp(p, name, n) == 0 && (p[n] == ' ' || p[n] == '\t')) {
+				p += n;
+				while (*p == ' ' || *p == '\t')
+					++p;
+				size_t i = 0;
+				if (*p == '"') {
+					for (++p; *p != 0 && *p != '"' && i + 1 < outSize; ++p)
+						out[i++] = *p;
+				} else {
+					for (; *p != 0 && *p != ' ' && *p != '\t' && i + 1 < outSize; ++p)
+						out[i++] = *p;
+				}
+				out[i] = 0;
+				return true;
+			}
+		}
+		return false;
+	}
+
+	bool zhrSoundOnWord(const char *s) { return _stricmp(s, "on") == 0 || _stricmp(s, "1") == 0 || _stricmp(s, "yes") == 0; }
+	bool zhrSoundOffWord(const char *s) { return _stricmp(s, "off") == 0 || _stricmp(s, "0") == 0 || _stricmp(s, "no") == 0; }
+
+	/// On|Off option with its switch; off when missing.
+	bool zhrSoundSwitch(OptionPreferences &pref, const char *key, const char *cmd)
+	{
+		bool on = false;
+		OptionPreferences::const_iterator it = pref.find(key);
+		if (it != pref.end()) {
+			AsciiString v = it->second;
+			v.trim();
+			on = zhrSoundOnWord(v.str());
+		}
+		char word[32];
+		if (zhrSoundCommandLine(cmd, word, sizeof(word))) {
+			if (zhrSoundOnWord(word))
+				on = true;
+			else if (zhrSoundOffWord(word))
+				on = false;
+		}
+		return on;
+	}
+
+	// RemasterZoomedOutAudio (Options.ini On|Off, -remasterZoomedOutAudio on|off; off when missing). SOUND OUTPUT ONLY:
+	// the sound card hears 3-D sounds as if they were zoomFactor times nearer to the microphone, and only half of the
+	// game's zoom-out volume penalty. What the game knows (positions, the microphone, which sounds exist) is unchanged.
+	int s_zoomedOutMode = -1;		///< -1 = not read yet
+	float s_zoomK = 1.0f;			///< this frame's factor (1 = classic)
+	const float kZoomReferenceHeight = 300.0f;	///< the classic farthest camera height (GlobalData m_maxCameraHeight default)
+	const float kZoomMaxFactor = 3.0f;
+
+	bool zhrZoomedOutOn()
+	{
+		if (s_zoomedOutMode < 0) {
+			OptionPreferences pref;
+			s_zoomedOutMode = zhrSoundSwitch(pref, "RemasterZoomedOutAudio", "-remasterZoomedOutAudio") ? 1 : 0;
+			if (TheGlobalData != nullptr && TheGlobalData->m_headless)
+				s_zoomedOutMode = 0;
+			if (s_zoomedOutMode)
+				NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterZoomedOutAudio: on (zoomed out past height %.0f, 3-D sounds are heard up to %.1fx farther and the zoom-out volume drop is halved; sound output only)",
+					kZoomReferenceHeight, kZoomMaxFactor);
+		}
+		return s_zoomedOutMode == 1;
+	}
+
+	/// Once per audio update: the zoom factor from the camera height over the point it looks at.
+	void zhrZoomUpdate()
+	{
+		s_zoomK = 1.0f;
+		if (!zhrZoomedOutOn() || TheTacticalView == nullptr)
+			return;
+		const Coord3D cam = TheTacticalView->get3DCameraPosition();
+		const Coord3D pivot = TheTacticalView->getPosition();
+		s_zoomK = ZhrSound::zoomFactor(cam.z - pivot.z, kZoomReferenceHeight, kZoomMaxFactor);
+	}
+
+	/// A 3-D sound position as the sound output should hear it: pulled towards the microphone by the zoom factor.
+	void zhrZoomPosition(const Coord3D &mic, const Coord3D &pos, Real &x, Real &y, Real &z)
+	{
+		x = pos.x; y = pos.y; z = pos.z;
+		if (s_zoomK > 1.0f) {
+			const Real inv = 1.0f / s_zoomK;
+			x = mic.x + (pos.x - mic.x) * inv;
+			y = mic.y + (pos.y - mic.y) * inv;
+			z = mic.z + (pos.z - mic.z) * inv;
+		}
+	}
+}
+
+//-------------------------------------------------------------------------------------------------
 void OpenALAudioManager::openDevice()
 {
 	if (!TheGlobalData->m_audioOn) {
@@ -1476,6 +1583,26 @@ void OpenALAudioManager::openDevice()
 	const int masterPercent = RemasterMasterVolume_Percent();
 	AIL_shim_set_master_gain(RemasterMasterVolume_GainFromPercent(masterPercent));
 
+	// Zero Hour Remastered (sound track): output device and soft limiter, given to the shim before the device opens.
+	AsciiString wantDevice;
+	bool wantLimiter = false;
+	{
+		OptionPreferences pref;
+		OptionPreferences::const_iterator it = pref.find("RemasterAudioDevice");
+		if (it != pref.end()) {
+			wantDevice = it->second;
+			wantDevice.trim();
+		}
+		char word[512];
+		if (zhrSoundCommandLine("-remasterAudioDevice", word, sizeof(word))) {
+			wantDevice = word;
+			wantDevice.trim();
+		}
+		wantLimiter = zhrSoundSwitch(pref, "RemasterAudioLimiter", "-remasterAudioLimiter");
+	}
+	AIL_shim_set_output_device(wantDevice.str());
+	AIL_shim_set_output_limiter(wantLimiter);
+
 	// AIL_quick_startup should be replaced later with a call to actually pick which device to use, etc
 	const AudioSettings *audioSettings = getAudioSettings();
 	m_selectedSpeakerType = TheAudio->translateSpeakerTypeToUnsignedInt(m_prefSpeaker);
@@ -1484,6 +1611,21 @@ void OpenALAudioManager::openDevice()
 
 	// Quick handles tells us where to store the various devices. For now, we're only interested in the digital handle.
 	AIL_quick_handles(&m_digitalHandle, nullptr, nullptr);
+
+	if (retval) {
+		const char *opened = "";
+		const int deviceResult = AIL_shim_output_device_result(&opened);
+		if (deviceResult == 1)
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterAudioDevice: '%s' -> playing on '%s'", wantDevice.str(), opened);
+		else if (deviceResult < 0)
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterAudioDevice: '%s' %s -> playing on the Windows default '%s'",
+				wantDevice.str(), deviceResult == -1 ? "not found (unplugged or renamed?)" : "would not open", opened);
+		const int limiterResult = AIL_shim_output_limiter_result();
+		if (limiterResult == 1)
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterAudioLimiter: on (soft output limiter: loud moments are turned down smoothly instead of clipping)");
+		else if (limiterResult < 0)
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterAudioLimiter: asked for, but this OpenAL32.dll has no output limiter (hard clipping as before)");
+	}
 
 	if (retval && masterPercent < 100) {
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterMasterVolume: %d (gain %.4f wanted, OpenAL listener gain %.4f)",
@@ -2405,9 +2547,8 @@ void OpenALAudioManager::processPlayingList()
 				}
 				else
 				{
-					Real x = pos->x;
-					Real y = pos->y;
-					Real z = pos->z;
+					Real x, y, z;
+					zhrZoomPosition(m_listenerPosition, *pos, x, y, z);	// Zero Hour Remastered: = *pos unless zoomed-out audio
 					DEBUG_ASSERTCRASH(playing->m_3DSample, ("3D Sample is not expected to be null"));
 					// 0 Hour Remastered (W3b): Miles is given the position only when it is not the one it has (bit for bit),
 					// so Miles' state is the same as when it is given every frame, without its mutex every frame.
@@ -2742,7 +2883,13 @@ Real OpenALAudioManager::getEffectiveVolume(AudioEventRTS *event) const
 	{
 		if (event->isPositionalAudio())
 		{
-			volume *= m_sound3DVolume;
+			// Zero Hour Remastered (sound track): with RemasterZoomedOutAudio on and zoomed out past the classic limit,
+			// only half of the game's zoom-out penalty (m_sound3DVolume = zoom volume x script x system 3-D level).
+			Real sound3D = m_sound3DVolume;
+			const Real zoomVolume = TheAudio->getZoomVolume();
+			if (s_zoomK > 1.0f && zoomVolume > 0.0f && zoomVolume < 1.0f)
+				sound3D = clamp(0.0f, m_sound3DVolume / zoomVolume * ZhrSound::softenZoomVolume(zoomVolume), 1.0f);
+			volume *= sound3D;
 			const Coord3D *pos = event->getCurrentPosition();
 			if (pos)
 			{
@@ -2764,7 +2911,7 @@ Real OpenALAudioManager::getEffectiveVolume(AudioEventRTS *event) const
 					objMaxDistance = event->getAudioEventInfo()->m_maxDistance;
 				}
 
-				const Real objDistance = distance.length();
+				const Real objDistance = distance.length() / s_zoomK;	// Zero Hour Remastered: s_zoomK = 1 unless zoomed-out audio
 
 				if( objDistance >= objMaxDistance )
 				{
@@ -2883,9 +3030,8 @@ void *OpenALAudioManager::playSample3D( AudioEventRTS *event, H3DSAMPLE sample3D
 			}
 
 			// Set the position of the sample here
-			Real x = pos->x;
-			Real y = pos->y;
-			Real z = pos->z;
+			Real x, y, z;
+			zhrZoomPosition(m_listenerPosition, *pos, x, y, z);	// Zero Hour Remastered: = *pos unless zoomed-out audio
 			AIL_set_3D_position( sample3D, x, y, z );
 			initFilters3D(sample3D, event, pos);
 
