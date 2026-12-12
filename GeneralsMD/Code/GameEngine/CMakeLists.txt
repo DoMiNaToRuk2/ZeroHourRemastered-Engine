@@ -690,6 +690,7 @@ set(GAMEENGINE_SRC
 #    Source/GameClient/DisplayString.cpp
 #    Source/GameClient/DisplayStringManager.cpp
     Source/GameClient/Drawable.cpp
+    Source/GameClient/RemasterKeyBindings.cpp
 #    Source/GameClient/Drawable/Update/AnimatedParticleSysBoneClientUpdate.cpp
 #    Source/GameClient/Drawable/Update/BeaconClientUpdate.cpp
 #    Source/GameClient/Drawable/Update/SwayClientUpdate.cpp

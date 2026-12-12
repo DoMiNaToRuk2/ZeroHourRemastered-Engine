@@ -486,3 +486,14 @@ public:
 };
 
 extern MetaMap *TheMetaMap;
+
+// Zero Hour Remastered (hotkeys): quiet name lookups (no debug crash for unknown names) for the player's own key file,
+// and two test hooks (both null unless -remasterKeyBindingsTest is given; see RemasterKeyBindings.h).
+GameMessage::Type MetaMapFindMetaTypeQuiet(const char* name);	///< MSG_INVALID when unknown
+const char* MetaMapMetaTypeNameQuiet(GameMessage::Type t);		///< nullptr when unknown
+struct RemasterKeyHooks
+{
+	void (*onFrameTick)();	///< once per MSG_FRAME_TICK seen by the meta-event translator
+	Bool (*onKeyResult)(Int key, Int modState, Int keyState, GameMessage::Type meta);	///< meta = MSG_INVALID when no command; true = do not pass the command on
+};
+extern RemasterKeyHooks TheRemasterKeyHooks;
