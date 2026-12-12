@@ -57,6 +57,9 @@ namespace
 	bool s_testPlaced = false;
 	float s_testX = 0.0f, s_testY = 0.0f, s_testZ = 0.0f;
 	unsigned int s_testStart = 0;
+	bool s_testAtGiven = false;	///< -remasterCloudTestAt x,y[,frame]: the show's place (and the nuke's start frame)
+	float s_testAtX = 0.0f, s_testAtY = 0.0f;
+	unsigned int s_testAtFrame = 0;
 	bool s_log = false;
 
 	double s_clock = 0.0;
@@ -163,6 +166,19 @@ namespace
 					s_testCount = 100;
 			}
 		}
+		if (commandLineValue("-remasterCloudTestAt", word, sizeof(word)))
+		{
+			float x = 0.0f, y = 0.0f;
+			unsigned int fr = 0;
+			const int got = sscanf(word, "%f,%f,%u", &x, &y, &fr);
+			if (got >= 2)
+			{
+				s_testAtGiven = true;
+				s_testAtX = x;
+				s_testAtY = y;
+				s_testAtFrame = got >= 3 ? fr : 0u;
+			}
+		}
 		if (TheGlobalData != nullptr && TheGlobalData->m_headless)
 			mode = 0;
 		s_mode = mode;
@@ -214,17 +230,27 @@ namespace
 		return TheTerrainRenderObject != nullptr ? TheTerrainRenderObject->getHeightMapHeight(x, y, nullptr) : 0.0f;
 	}
 
-	/// The testing aid's clouds round the first look-at point (fixed there, so the camera can move round them)
+	/// The testing aid's clouds: 'show' at -remasterCloudTestAt (fixed, so the camera can move round them; from its frame) or
+	/// round the first look-at point; the grid follows the camera's look-at (always on the screen: the perf test)
 	void addTestClouds(unsigned int logicFrame)
 	{
 		if (TheTacticalView == nullptr)
 			return;
-		if (!s_testPlaced)
+		if (s_test == 2)
 		{
 			const Coord3D& pos = TheTacticalView->getPosition();
 			s_testX = pos.x;
 			s_testY = pos.y;
 			s_testZ = groundZ(pos.x, pos.y);
+		}
+		if (s_test == 1 && s_testAtGiven && logicFrame < s_testAtFrame)
+			return;
+		if (!s_testPlaced)
+		{
+			const Coord3D& pos = TheTacticalView->getPosition();
+			s_testX = s_testAtGiven ? s_testAtX : pos.x;
+			s_testY = s_testAtGiven ? s_testAtY : pos.y;
+			s_testZ = groundZ(s_testX, s_testY);
 			s_testStart = logicFrame;
 			s_testPlaced = true;
 			NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterVolumetricClouds: test clouds (%s) at %.0f,%.0f,%.0f from logic frame %u",
@@ -233,7 +259,7 @@ namespace
 			{
 				// a nuke-like mushroom over 40 s (1200 logic frames) in the middle
 				W3DRemasterCloudKey keys[5];
-				const int n = ZhrCloudsMath::nukeKeys(keys, s_testX, s_testY, s_testZ, 150.0f);
+				const int n = ZhrCloudsMath::nukeKeys(keys, s_testX, s_testY, s_testZ, 100.0f);
 				W3DRemasterClouds_Spawn(keys, n, logicFrame, 1200u, 0.02f, 0.15f);
 			}
 		}

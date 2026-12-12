@@ -156,9 +156,12 @@ inline float worley(float x, float y, float z, int p, uint32_t salt)
 inline float clamp01(float v) { return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v); }
 inline float remap(float v, float lo0, float hi0, float lo1, float hi1) { return lo1 + (v - lo0) / (hi0 - lo0 > 1e-6f ? hi0 - lo0 : 1e-6f) * (hi1 - lo1); }
 
-/// Fills rgba (n^3 x 4 bytes, x fastest) with ZHR_CloudNoise
+/// Fills rgba (n^3 x 4 bytes, x fastest) with ZHR_CloudNoise. Each channel is then stretched to the full range (its mean to
+/// the middle, two standard deviations to either end), so the billows have strong contrast whatever the mixes give.
 inline void makeNoise(unsigned char* rgba, int n)
 {
+	const size_t count = (size_t)n * n * n;
+	float* vals = new float[count * 4];
 	for (int z = 0; z < n; ++z)
 		for (int y = 0; y < n; ++y)
 			for (int x = 0; x < n; ++x)
@@ -178,14 +181,29 @@ inline void makeNoise(unsigned char* rgba, int n)
 				const float wl = w1 * 0.625f + w2 * 0.25f + w3 * 0.125f;
 				// Perlin-Worley: the Perlin's soft shapes, made round and billowy by the cells
 				const float pw = clamp01(remap(pf, wl - 1.0f, 1.0f, 0.0f, 1.0f));
-				const float g = w2 * 0.625f + w3 * 0.25f + w4 * 0.125f;
-				const float b = w3 * 0.625f + w4 * 0.375f;
-				unsigned char* o = rgba + 4 * ((size_t)(z * n + y) * n + x);
-				o[0] = (unsigned char)(pw * 255.0f + 0.5f);
-				o[1] = (unsigned char)(clamp01(g) * 255.0f + 0.5f);
-				o[2] = (unsigned char)(clamp01(b) * 255.0f + 0.5f);
-				o[3] = (unsigned char)(pf * 255.0f + 0.5f);
+				float* o = vals + 4 * ((size_t)(z * n + y) * n + x);
+				o[0] = pw * 0.5f + wl * 0.5f;
+				o[1] = w2 * 0.625f + w3 * 0.25f + w4 * 0.125f;
+				o[2] = w3 * 0.625f + w4 * 0.375f;
+				o[3] = pf;
 			}
+	for (int ch = 0; ch < 4; ++ch)
+	{
+		double s = 0.0, s2 = 0.0;
+		for (size_t i = 0; i < count; ++i)
+		{
+			s += vals[i * 4 + ch];
+			s2 += (double)vals[i * 4 + ch] * vals[i * 4 + ch];
+		}
+		const double mean = s / count, var = s2 / count - mean * mean;
+		const float sd = var > 1e-12 ? (float)sqrt(var) : 1.0f;
+		for (size_t i = 0; i < count; ++i)
+		{
+			const float v = clamp01(0.5f + (vals[i * 4 + ch] - (float)mean) / (4.0f * sd));
+			rgba[i * 4 + ch] = (unsigned char)(v * 255.0f + 0.5f);
+		}
+	}
+	delete[] vals;
 }
 
 // ---------------------------------------------------------------------------------------------------

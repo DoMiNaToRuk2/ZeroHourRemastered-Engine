@@ -102,8 +102,9 @@ float Jitter(float2 p)
 	return frac(52.9829189 * frac(dot(p, float2(0.06711056, 0.00583715))));
 }
 
-/// The cloud's shape: 0..1 coverage at q (world, relative to the cloud's foot); warp -1..1 roughens the outline
-float ShapeProfile(uint s, float3 q, float warp)
+/// The cloud's shape: 0..1 coverage at q (world, relative to the cloud's foot). warp (-1..1, large and slow) bends the outline,
+/// bump (-0.5..0.5, the billows) pushes it in and out: round heaps on the outline instead of a smooth ball.
+float ShapeProfile(uint s, float3 q, float warp, float bump)
 {
 	const float R = g_c0[s].w, H = g_c1[s].x;
 	const uint shape = (uint)g_c1[s].y;
@@ -112,13 +113,15 @@ float ShapeProfile(uint s, float3 q, float warp)
 	const float r = length(q.xy);
 	const float h = q.z;
 	const float foot = smoothstep(-0.04 * H - 2.0, 0.0, h);
+	const float rough = warp * 0.22 - bump * 0.55;	// added to a normalised distance (1 = the outline)
 	if (shape == 0)
 	{
 		// fog: p0 top softness, p1 edge softness, p2 heaviness (thickest at the ground)
 		const float edgeSoft = clamp(sp.y, 0.05, 1.0), topSoft = clamp(sp.x, 0.05, 1.0);
-		const float edge = 1.0 - smoothstep(R * (1.0 - edgeSoft), R, r + warp * R * 0.18);
+		const float edge = 1.0 - smoothstep(1.0 - edgeSoft, 1.0, r / R + rough * 0.45);
 		const float hn = h / H;
-		const float vert = (1.0 - smoothstep(1.0 - topSoft, 1.0, hn + warp * 0.3)) * lerp(1.0, exp(-2.2 * max(hn, 0.0)), saturate(sp.z));
+		const float top = 1.0 - smoothstep(1.0 - topSoft, 1.0, hn + rough * 0.6);
+		const float vert = top * lerp(1.0, exp(-1.6 * max(hn, 0.0)), saturate(sp.z));
 		return edge * vert * foot;
 	}
 	if (shape == 1)
@@ -127,27 +130,28 @@ float ShapeProfile(uint s, float3 q, float warp)
 		const float stemR = max(sp.x, 0.02) * R, capZ = sp.y * H, capT = max(sp.z, 0.02) * H, capR = max(sp.w, 0.05) * R;
 		const float ringR = sp2.x * R, ringT = max(sp2.y, 0.01) * H;
 		const float hz = saturate(h / max(capZ, 1.0));
-		const float sr = stemR * (1.0 + 0.7 * (1.0 - hz) * (1.0 - hz) * (1.0 - hz) + 0.6 * hz * hz * hz);
-		float v = (1.0 - smoothstep(sr * 0.5, sr, r + warp * sr * 0.45)) * (1.0 - smoothstep(capZ - capT * 0.3, capZ + capT * 0.2, h)) * foot;
+		const float sr = stemR * (1.0 + 0.8 * (1.0 - hz) * (1.0 - hz) * (1.0 - hz) + 0.7 * hz * hz * hz * hz);
+		float v = (1.0 - smoothstep(0.55, 1.0, r / sr + rough * 0.8)) * (1.0 - smoothstep(capZ - capT * 0.3, capZ + capT * 0.2, h)) * foot;
 		const float dz = h - capZ;
-		const float e = length(float2(r / capR, dz > 0.0 ? dz / capT : dz / (capT * 0.75)));
-		v = max(v, 1.0 - smoothstep(0.5, 1.0, e + warp * 0.3));
+		const float e = length(float2(r / capR, dz > 0.0 ? dz / capT : dz / (capT * 0.8)));
+		v = max(v, 1.0 - smoothstep(0.6, 1.0, e + rough));
 		// the rolling ring round the cap's lower edge
-		const float tor = length(float2((r - capR * 0.7) / (capR * 0.34), (dz + capT * 0.3) / (capT * 0.6)));
-		v = max(v, 1.0 - smoothstep(0.45, 1.0, tor + warp * 0.3));
+		const float tor = length(float2((r - capR * 0.72) / (capR * 0.36), (dz + capT * 0.35) / (capT * 0.62)));
+		v = max(v, 1.0 - smoothstep(0.55, 1.0, tor + rough));
 		if (ringR > 1.0)
 		{
-			const float rw = max(ringR * 0.3, R * 0.06);
+			// the ground surge: a low rolling ring of dust round the foot, thinner inside
+			const float rw = max(ringR * 0.32, R * 0.06);
 			const float tr = length(float2((r - ringR) / rw, h / ringT));
-			const float skirt = (1.0 - smoothstep(ringR * 0.85, ringR * 1.15, r + warp * rw)) * (1.0 - smoothstep(0.0, ringT * 0.7, h + warp * ringT * 0.3)) * 0.8;
-			v = max(v, max(1.0 - smoothstep(0.45, 1.0, tr + warp * 0.35), skirt) * foot);
+			const float skirt = (1.0 - smoothstep(0.7, 1.15, r / ringR + rough * 0.3)) * (1.0 - smoothstep(0.0, ringT * 0.8, h + bump * ringT)) * 0.6;
+			v = max(v, max(1.0 - smoothstep(0.5, 1.0, tr + rough), skirt) * foot * 0.65);	// thinner than the cloud above
 		}
 		return v;
 	}
 	// puff: a rounded heap standing on its foot
 	const float hc = H * 0.5;
 	const float e = length(float3(q.xy / R, (h - hc) / hc));
-	return (1.0 - smoothstep(0.5, 1.0, e + warp * 0.3)) * foot;
+	return (1.0 - smoothstep(0.6, 1.0, e + rough)) * foot;
 }
 
 float3 NoisePoint(uint s, float3 p)
@@ -161,10 +165,10 @@ float3 NoisePoint(uint s, float3 p)
 float DensityCoarse(uint s, float3 p)
 {
 	const float4 n = g_noise.SampleLevel(g_wrap, NoisePoint(s, p), 0);
-	const float prof = ShapeProfile(s, p - g_c0[s].xyz, (n.a - 0.5) * 2.0);
+	const float prof = ShapeProfile(s, p - g_c0[s].xyz, (n.a - 0.5) * 2.0, (n.r - 0.5) * 0.8 + (n.g - 0.5) * 0.35);
 	if (prof <= 0.002)
 		return 0.0;
-	return saturate(Remap(n.r, 1.0 - prof, 1.0, 0.0, 1.0)) * g_c6[s].w;
+	return saturate(prof * (0.55 + 0.9 * n.r)) * g_c6[s].w;
 }
 
 /// Density at p with the fine detail eating the edges; prof = the shape's coverage there
@@ -172,15 +176,14 @@ float Density(uint s, float3 p, out float prof)
 {
 	const float3 np = NoisePoint(s, p);
 	const float4 n = g_noise.SampleLevel(g_wrap, np, 0);
-	prof = ShapeProfile(s, p - g_c0[s].xyz, (n.a - 0.5) * 2.0);
+	prof = ShapeProfile(s, p - g_c0[s].xyz, (n.a - 0.5) * 2.0, (n.r - 0.5) * 0.8 + (n.g - 0.5) * 0.35);
 	if (prof <= 0.002)
-		return 0.0;
-	float d = saturate(Remap(n.r, 1.0 - prof, 1.0, 0.0, 1.0));
-	if (d <= 0.0)
 		return 0.0;
 	const float4 dn = g_noise.SampleLevel(g_wrap, np * 3.3 + float3(0.0, 0.0, -0.05 * g_camPos.w * g_c3[s].w), 0);
 	const float detail = lerp(dn.g, dn.b, 0.4);
-	d = saturate(Remap(d, (1.0 - detail) * 0.4 * (1.0 - d), 1.0, 0.0, 1.0));
+	// the inside stays thick; near the outline the small billows eat the edge
+	float d = saturate(prof * (0.55 + 0.9 * n.r));
+	d = saturate(Remap(d, (1.0 - detail) * 0.45 * (1.0 - prof), 1.0, 0.0, 1.0));
 	return d * g_c6[s].w;
 }
 
