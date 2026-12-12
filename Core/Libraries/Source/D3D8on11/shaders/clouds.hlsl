@@ -155,11 +155,7 @@ float ShapeProfile(uint s, float3 q, float warp, float bump)
 	// one exit at the end (fxc's uninitialised-value check trips over the early exits here)
 	float res;
 	[branch] if (shape == 0)
-	{
-		// the fog's height is measured from the ground under it, not from one plane
-		const float hg = h - GroundAt(s, q.xy);
-		res = FogProfile(sp, R, H, r, hg, warp, bump, rough, smoothstep(-0.04 * H - 2.0, 0.0, hg));
-	}
+		res = FogProfile(sp, R, H, r, h, warp, bump, rough, foot);	// (q is already above the ground: GroundRelative)
 	else if (shape == 1)
 	{
 		// mushroom: p0 stem radius, p1 cap centre height, p2 cap half thickness, p3 cap radius, p4 ring radius, p5 ring thickness
@@ -212,6 +208,15 @@ float ShapeProfile(uint s, float3 q, float warp, float bump)
 	return res;
 }
 
+/// FOG: p moved down by the ground under it, so the fog's shape AND its billows follow slopes and dips (a fog slab cut out of
+/// world-fixed billows on a steep slope showed stretched streaks); other shapes: p unchanged
+float3 GroundRelative(uint s, float3 p)
+{
+	[branch] if ((uint)g_c1[s].y == 0u)
+		p.z -= GroundAt(s, p.xy - g_c0[s].xy);
+	return p;
+}
+
 float3 NoisePoint(uint s, float3 p)
 {
 	const float t = g_camPos.w * g_c3[s].w;
@@ -220,8 +225,9 @@ float3 NoisePoint(uint s, float3 p)
 }
 
 /// Density at p (world) without the fine detail (the light march's cheap version)
-float DensityCoarse(uint s, float3 p)
+float DensityCoarse(uint s, float3 pw)
 {
+	const float3 p = GroundRelative(s, pw);
 	const float4 n = g_noise.SampleLevel(g_wrap, NoisePoint(s, p), 0);
 	const float prof = ShapeProfile(s, p - g_c0[s].xyz, (n.a - 0.5) * 2.0, (n.r - 0.5) * 0.8 + (n.g - 0.5) * 0.35);
 	if (prof <= 0.002)
@@ -230,8 +236,9 @@ float DensityCoarse(uint s, float3 p)
 }
 
 /// Density at p with the fine detail eating the edges; prof = the shape's coverage there
-float Density(uint s, float3 p, out float prof)
+float Density(uint s, float3 pw, out float prof)
 {
+	const float3 p = GroundRelative(s, pw);
 	const float3 np = NoisePoint(s, p);
 	const float4 n = g_noise.SampleLevel(g_wrap, np, 0);
 	prof = ShapeProfile(s, p - g_c0[s].xyz, (n.a - 0.5) * 2.0, (n.r - 0.5) * 0.8 + (n.g - 0.5) * 0.35);
