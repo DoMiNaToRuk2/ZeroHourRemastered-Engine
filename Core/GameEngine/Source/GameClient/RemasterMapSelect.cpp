@@ -440,8 +440,7 @@ namespace ZhrMapSelect
 		if (TheGlobalData && TheGlobalData->m_headless)
 			mode = 0;
 		s_mode = mode;
-		if (mode)
-			NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterMapSelect: on (map search box, favourites first, larger preview on hover; menus only)");
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterMapSelect: %s (map search box, favourites first, larger preview on hover; menus only)", mode ? "on" : "off");
 		return mode == 1;
 	}
 
@@ -485,8 +484,12 @@ namespace ZhrMapSelect
 	void attach(GameWindow* parent, GameWindow* listbox, GameWindow* preview, GameWindow* border, GameWindow* rowSizeRef)
 	{
 		detach();
-		if (!on() || parent == nullptr || listbox == nullptr || TheWindowManager == nullptr || TheDisplayStringManager == nullptr)
+		const bool switchOn = on();
+		if (!switchOn || parent == nullptr || listbox == nullptr || TheWindowManager == nullptr || TheDisplayStringManager == nullptr)
+		{
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterMapSelect: map screen left as it is (switch %s, menu %s, list %s)", switchOn ? "on" : "off", parent ? "found" : "missing", listbox ? "found" : "missing");
 			return;
+		}
 		loadFavourites();
 		s_parent = parent;
 		s_list = listbox;
