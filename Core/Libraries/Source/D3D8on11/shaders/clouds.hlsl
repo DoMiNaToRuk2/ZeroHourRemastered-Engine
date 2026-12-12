@@ -118,10 +118,13 @@ float ShapeProfile(uint s, float3 q, float warp, float bump)
 	{
 		// fog: p0 top softness, p1 edge softness, p2 heaviness (thickest at the ground)
 		const float edgeSoft = clamp(sp.y, 0.05, 1.0), topSoft = clamp(sp.x, 0.05, 1.0);
-		const float edge = 1.0 - smoothstep(1.0 - edgeSoft, 1.0, r / R + rough * 0.45);
-		const float hn = h / H;
-		const float top = 1.0 - smoothstep(1.0 - topSoft, 1.0, hn + rough * 0.6);
-		const float vert = top * lerp(1.0, exp(-1.6 * max(hn, 0.0)), saturate(sp.z));
+		// a ragged rim: the last ~15 % of the radius frays out with the billows
+		const float edge = 1.0 - smoothstep(1.0 - max(edgeSoft, 0.15), 1.0, r / R + rough * 0.6);
+		// a lumpy top: the big slow warp and the billows lift the top between about 0.45 and 1.5 x the height, so the sun
+		// lights rolling heaps with shaded hollows between them instead of one flat sheet
+		const float topH = H * clamp(1.0 + 0.4 * warp + 0.9 * bump, 0.45, 1.5);
+		const float top = 1.0 - smoothstep(1.0 - topSoft, 1.0, h / topH);
+		const float vert = top * lerp(1.0, exp(-1.6 * max(h / H, 0.0)), saturate(sp.z));
 		// never past the radius (+ a 5 % feather), whatever the billows do
 		return edge * vert * foot * (1.0 - smoothstep(0.95, 1.05, r / R));
 	}
@@ -203,7 +206,12 @@ float Density(uint s, float3 p, out float prof)
 	// the inside stays thick; near the outline the small billows eat the edge
 	float d = saturate(prof * (0.55 + 0.9 * n.r));
 	d = saturate(Remap(d, (1.0 - detail) * 0.45 * (1.0 - prof), 1.0, 0.0, 1.0));
-	if ((uint)g_c1[s].y != 0u)
+	if ((uint)g_c1[s].y == 0u)
+	{
+		// fog: thin gaps where the ground shows through, denser pockets elsewhere
+		d = saturate(Remap(d, (1.0 - detail) * 0.35, 1.0, 0.0, 1.15));
+	}
+	else
 	{
 		// smoke heaps (not fog): a crisp billow surface - a finer octave on the outer shell and a steep rise from nothing to
 		// thick, so the outline reads as rolling cauliflower heaps instead of a blurred blob
@@ -310,7 +318,10 @@ CloudOut ps_main(CloudVertex input)
 				{
 					const float3 gv = (p - g_c5[s].xyz) * glowInv;
 					const float g2 = dot(gv, gv);
-					L += glow * exp(-g2 * 2.2) * (0.4 + 0.6 * exp(-ext * 30.0));
+					if ((uint)g_c1[s].y == 0u)
+						L += glow * 2.5 * exp(-g2 * 0.8);	// fog: a dim glow of its own all through (a toxic glow at night)
+					else
+						L += glow * exp(-g2 * 2.2) * (0.4 + 0.6 * exp(-ext * 30.0));
 				}
 				const float stepT = exp(-ext * stepW);
 				col += T * L * (1.0 - stepT);
@@ -336,8 +347,9 @@ CloudOut ps_main(CloudVertex input)
 			const int n = 6;
 			const float dl = (a1 - b0) / n;
 			float sum = 0.0;
+			const float sj = Jitter(px + 17.0);	// jittered steps (TAA smooths them): no stair-steps in the shadow
 			[loop] for (int j = 0; j < n; ++j)
-				sum += DensityCoarse(s, P + g_sun.xyz * (b0 + dl * (j + 0.5)));
+				sum += DensityCoarse(s, P + g_sun.xyz * (b0 + dl * (j + sj)));
 			// the coarse density has no fine detail eating the thin parts: count it at 0.6, and some sky light always
 			// gets under a cloud (never darker than 40 %), so a fading cloud never leaves a black patch behind
 			const float depth = sum * dl * g_c1[s].z * 0.6;
