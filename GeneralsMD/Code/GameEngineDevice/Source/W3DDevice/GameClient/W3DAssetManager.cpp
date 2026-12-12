@@ -79,7 +79,7 @@ void (*W3DAssetManager_RecolorHook)(IDirect3DBaseTexture8* recolored, const char
 // classic recolour below already makes for each team colour. Off (the default) = nothing is set.
 #include "GameNetwork/GeneralsOnline/NGMP_include.h"	// NetworkLog (release log)
 bool RemasterTeamGlow_On();	// GlobalData.cpp: Options.ini RemasterTeamGlow / -remasterTeamGlow on|off
-static const float REMASTER_TEAM_GLOW = 0.35f;	// the designed strength: this share of the team colour is given off as light
+static const float REMASTER_TEAM_GLOW = 0.6f;	// the designed strength (0.35 was invisible on the sv5q board; 0.6 = lit paint, not neon): this share of the team colour is given off as light
 
 // 0 Hour Remastered (RemasterTeamGlow, textures): most models carry their team colour inside a ZHC* texture that the recolour below
 // makes a team copy of. Set by W3DRemasterRenderTools.cpp only while the switch is on and the native renderer can draw glow maps:
