@@ -69,6 +69,7 @@ set(GAMEENGINEDEVICE_SRC
     Include/W3DDevice/GameClient/W3DRemasterRainPick.h
     Include/W3DDevice/GameClient/W3DRemasterCraters.h
     Include/W3DDevice/GameClient/W3DRemasterCratersSim.h
+    Include/W3DDevice/GameClient/W3DRemasterNewFireMath.h
     Include/W3DDevice/GameClient/W3DRemasterShockwaves.h
     Include/W3DDevice/GameClient/W3DRemasterShockwavesSim.h
     Include/W3DDevice/GameClient/W3DRemasterWakes.h
@@ -191,6 +192,7 @@ set(GAMEENGINEDEVICE_SRC
     Source/W3DDevice/GameClient/W3DRemasterDebris.cpp
     Source/W3DDevice/GameClient/W3DRemasterRain.cpp
     Source/W3DDevice/GameClient/W3DRemasterCraters.cpp
+    Source/W3DDevice/GameClient/W3DRemasterNewFire.cpp
     Source/W3DDevice/GameClient/W3DRemasterShockwaves.cpp
     Source/W3DDevice/GameClient/W3DRemasterWakes.cpp
     Source/W3DDevice/GameClient/W3DRemasterRotorWash.cpp

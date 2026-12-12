@@ -256,8 +256,8 @@ UINT NativeDevice8::SoftDrawKind(D3DPRIMITIVETYPE type, DWORD fvf, bool legacy)
 	else
 	{
 		const DWORD src = rs[D3DRS_SRCBLEND], dst = rs[D3DRS_DESTBLEND];
-		if (src == D3DBLEND_ONE && (dst == D3DBLEND_ONE || dst == D3DBLEND_INVSRCCOLOR))
-			kind = 1;	// additive, screen: rgba x f
+		if (src == D3DBLEND_ONE && (dst == D3DBLEND_ONE || dst == D3DBLEND_INVSRCCOLOR || dst == D3DBLEND_INVSRCALPHA))
+			kind = 1;	// additive, screen, glow plus cover (premultiplied; new fire): rgba x f
 		else if (src == D3DBLEND_SRCALPHA && dst == D3DBLEND_INVSRCALPHA)
 			kind = 2;	// alpha: alpha x f
 		else if (src == D3DBLEND_SRCALPHA && dst == D3DBLEND_ONE)

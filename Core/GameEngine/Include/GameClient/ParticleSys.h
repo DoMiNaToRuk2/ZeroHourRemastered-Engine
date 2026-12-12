@@ -201,6 +201,7 @@ public:
 	ParticlePriorityType getPriority();
 
 	UnsignedInt getPersonality() { return m_personality; };
+	UnsignedInt getLifetimeLeft() const { return m_lifetimeLeft; }	///< Zero Hour Remastered (new fire): read only, for drawing
 	void setPersonality(UnsignedInt p) { m_personality = p; };
 
 protected:
