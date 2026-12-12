@@ -277,11 +277,14 @@ namespace ZHRNuke
 			}
 			d.glowRadius = s.light.radius;
 			d.glowX = s.light.p[0]; d.glowY = s.light.p[1]; d.glowZ = s.light.p[2];
-			d.noiseScale = R * 0.23f;
+			// the noise must not change scale or speed from frame to frame: the game's TAA blends frames, and billows that
+			// slide (a growing noiseScale far from the map origin, a changing rise times the cloud clock) blur into a flat haze
+			d.noiseScale = S * 40.0f;
 			d.churn = 1.0f + 2.0f * cap.billow;
 			d.shadow = 0.45f;
 			d.seed = seed;
-			d.rise = S * (6.0f + 34.0f * expf(-u / 4.0f));
+			d.rise = S * 6.0f;
+			d.scrollZ = -S * 34.0f * 4.0f * (life / 22.33f) * (1.0f - expf(-u / 4.0f));	// the fast early climb, integrated
 			d.windDrift = 0.45f;
 		}
 		if (fb.density > 0.004f)
@@ -301,7 +304,7 @@ namespace ZHRNuke
 			}
 			d.glowRadius = fb.rx * 1.6f;
 			d.glowX = fb.c[0]; d.glowY = fb.c[1]; d.glowZ = fb.c[2];
-			d.noiseScale = fb.rx * 0.5f;
+			d.noiseScale = S * 26.0f;
 			d.churn = 3.0f;
 			d.shadow = 0.3f;
 			d.seed = seed + 500.0f;
