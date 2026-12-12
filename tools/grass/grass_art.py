@@ -33,6 +33,7 @@ MIPS = 7
 ALPHA_REF = 128
 MARGIN = 0.94               # content kept inside the cell (no bleeding between cells in the mips)
 FIT = [MARGIN]              # drawing scale of the card being painted (build() shrinks a card until nothing is cut off)
+TIP_FREE = 0.45             # how much of the ground tint the top of a live blade drops (0 = all ground colour)
 EDGE = 0.04                 # left / right / top band of a cell that must stay empty (no cut-off tips, no mip bleeding)
 
 
@@ -103,6 +104,8 @@ class Card:
         self.a[yy, xx] = 1.0
         self.n[yy, xx] = nn
         tv = np.full(len(t), tint, np.float32)
+        if tint >= 0.9:                              # round 2: blade tips keep part of their own fresh colour (TIP_FREE),
+            tv *= 1.0 - TIP_FREE * np.clip((t - 0.35) / 0.65, 0, 1) ** 1.2   # so tufts read against the ground
         if root_tint and P[0, 1] > BIG * 0.9:        # parts rooted on the ground: the lowest 15 % blend into the ground colour
             tv = np.maximum(tv, np.clip(1 - t / 0.15, 0, 1))
         self.tint[yy, xx] = tv
