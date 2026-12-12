@@ -1150,6 +1150,8 @@ GlobalData::GlobalData()
 	m_remasterTaa = 0;	// F9
 	m_remasterUpgradeParts = 0;	// upgrade parts
 	m_remasterUpgradePartsSwitch.clear();
+	m_remasterGlowTracers = 0;	// glowing tracers
+	m_remasterGlowTracersSwitch.clear();
 	m_remasterRoadWheels = 0;	// road wheels
 	m_remasterRoadWheelsSwitch.clear();
 	m_remasterBuildingDebris = 0;	// building break-up
@@ -1647,6 +1649,7 @@ void GlobalData::parseGameDataDefinition( INI* ini )
 	TheWritableGlobalData->m_remasterHDModels = optionPref.getRemasterHDModels();	// shade (plan E)
 	TheWritableGlobalData->m_remasterHDUnits = optionPref.getRemasterHDUnits();	// HD unit models
 	TheWritableGlobalData->m_remasterUpgradeParts = optionPref.getRemasterUpgradeParts();	// upgrade parts
+	TheWritableGlobalData->m_remasterGlowTracers = optionPref.getRemasterGlowTracers();	// glowing tracers
 	TheWritableGlobalData->m_remasterRoadWheels = optionPref.getRemasterRoadWheels();	// road wheels
 	TheWritableGlobalData->m_remasterBuildingDebris = optionPref.getRemasterBuildingDebris();	// building break-up
 	TheWritableGlobalData->m_remasterTankDeaths = optionPref.getRemasterTankDeaths();	// tank deaths
@@ -1807,6 +1810,23 @@ UnsignedInt GlobalData::generateExeCRC()
 	DEBUG_LOG(("EXE+Version(%d.%d)+SCB CRC is 0x%8.8X", version >> 16, version & 0xffff, exeCRC.get()));
 
 	return exeCRC.get();
+}
+
+// 0 Hour Remastered (glowing tracers): is the switch on? Options.ini RemasterGlowTracers, overridden by -remasterGlowTracers
+// on|off. Asked by the tracer drawing code only (W3DTracerDraw); never by game logic. Always off without a picture (headless).
+bool RemasterGlowTracers_On()
+{
+	if (TheGlobalData == nullptr || TheGlobalData->m_headless)
+		return false;
+	const AsciiString& sw = TheGlobalData->m_remasterGlowTracersSwitch;
+	if (sw.isNotEmpty())
+	{
+		if (sw.compareNoCase("on") == 0 || sw.compareNoCase("1") == 0)
+			return true;
+		if (sw.compareNoCase("off") == 0 || sw.compareNoCase("0") == 0)
+			return false;
+	}
+	return TheGlobalData->m_remasterGlowTracers != 0;
 }
 
 AsciiString GlobalData::BuildUserDataPathFromRegistry()

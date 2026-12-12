@@ -69,4 +69,9 @@ protected:
 	Real m_speedInDistPerFrame;		///< speed of tracer (in dist/frame)
 	Real m_opacity;								///< opacity of the tracer
 
+	// 0 Hour Remastered (RemasterGlowTracers): drawing only. Off = none of this is used and the tracer is the classic one.
+	RenderObjClass *m_glow;				///< the soft streak of light drawn over the tracer (null when the switch is off)
+	Real m_travelled;							///< how far the tracer has flown since it was made (the streak's tail stops at the muzzle)
+	Bool m_glowOn;								///< RemasterGlowTracers, asked once when the tracer is made
+
 };

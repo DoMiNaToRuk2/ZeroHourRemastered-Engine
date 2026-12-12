@@ -865,6 +865,8 @@ public:
 	// Upgrade parts (draw-only add-ons, docs\plans\MODELS_AND_UPGRADES.md section 3; after the last remaster member, G56)
 	Int m_remasterUpgradeParts;	///< Options.ini RemasterUpgradeParts = Off (default) / On (0 / 1): units show small extra parts for upgrades they have (client only, never read by logic)
 	AsciiString m_remasterUpgradePartsSwitch;	///< -remasterUpgradeParts <on|off>: overrides RemasterUpgradeParts
+	Int m_remasterGlowTracers;	///< Options.ini RemasterGlowTracers = Off (default, also when missing) / On: glowing bullet tracers (client drawing only, never read by logic)
+	AsciiString m_remasterGlowTracersSwitch;	///< -remasterGlowTracers <on|off>: overrides RemasterGlowTracers
 	Int m_remasterRoadWheels;	///< Options.ini RemasterRoadWheels = Off (default) / On (0 / 1): tanks show turning road wheels (draw-only ZHR_RW add-ons, client only, never read by logic)
 	AsciiString m_remasterRoadWheelsSwitch;	///< -remasterRoadWheels <on|off>: overrides RemasterRoadWheels
 	Int m_remasterBuildingDebris;	///< Options.ini RemasterBuildingDebris = Off (default) / On (0 / 1): buildings throw client-only debris chunks when they turn to rubble (W3DRemasterDebris, never read by logic)
