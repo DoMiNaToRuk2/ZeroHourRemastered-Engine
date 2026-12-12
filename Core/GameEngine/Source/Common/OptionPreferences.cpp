@@ -1696,6 +1696,13 @@ Int OptionPreferences::getRemasterHeatHaze()
 	return remasterOnOffKey(*this, "RemasterHeatHaze");
 }
 
+// 0 Hour Remastered (smooth track): RemasterAutoTrim = Off (default, also when missing) / On: while the frame rate stays
+// below the target, the client leaves out visual extras step by step and brings them back when it recovers. Drawing only.
+Int OptionPreferences::getRemasterAutoTrim()
+{
+	return remasterOnOffKey(*this, "RemasterAutoTrim");
+}
+
 // 0 Hour Remastered (fx track): RemasterSceneLightsStrength = 0..4 (default 1): how strong that light is.
 Real OptionPreferences::getRemasterSceneLightsStrength()
 {

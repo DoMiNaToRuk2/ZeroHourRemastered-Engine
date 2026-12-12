@@ -199,6 +199,7 @@ public:
 	Real getRemasterSceneLightsStrength(); ///< 0 Hour Remastered: RemasterSceneLightsStrength = 0..4 (default 1) (fx track)
 	Real getRemasterFog(); ///< 0 Hour Remastered: RemasterFog = 0..1 (default 0 = off) (fog track)
 	Int getRemasterHeatHaze(); ///< 0 Hour Remastered: RemasterHeatHaze = Off (default, also when missing) / On: shimmering air over fires, flame weapons, beams and exhausts. Drawing only
+	Int getRemasterAutoTrim(); ///< 0 Hour Remastered: RemasterAutoTrim = Off (default, also when missing) / On: trim visual extras while the frame rate is low. Drawing only
 	Int getRemasterSceneLightsShadows(); ///< 0 Hour Remastered: RemasterSceneLightsShadows = Off (default) / On (fx track)
 	Int getRemasterSteadyLightPulses(); ///< 0 Hour Remastered: RemasterSteadyLightPulses = Off (default) / On (fx track)
 	Int getRemasterSoftParticlesStreaks(); ///< 0 Hour Remastered: RemasterSoftParticlesStreaks = Off / On (default): trails soften too (F6)

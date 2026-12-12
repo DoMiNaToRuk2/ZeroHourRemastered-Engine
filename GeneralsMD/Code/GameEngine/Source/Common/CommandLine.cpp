@@ -2776,6 +2776,35 @@ Int parseRemasterHeatHaze(char *args[], int num)
 	return 2;
 }
 
+// 0 Hour Remastered (smooth track): -remasterAutoTrim <on|off|log> overrides RemasterAutoTrim; -remasterAutoTrimTarget <fps>
+// and -remasterAutoTrimForce <0..4> are testing aids. Drawing only.
+Int parseRemasterAutoTrim(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterAutoTrimSwitch = args[1];
+	}
+	return 2;
+}
+
+Int parseRemasterAutoTrimTarget(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterAutoTrimTarget = args[1];
+	}
+	return 2;
+}
+
+Int parseRemasterAutoTrimForce(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterAutoTrimForce = args[1];
+	}
+	return 2;
+}
+
 // 0 Hour Remastered (heat haze): -remasterHeatHazeStrength <0..4>, a testing aid (1 = the designed look). Drawing only.
 Int parseRemasterHeatHazeStrength(char *args[], int num)
 {
@@ -3395,6 +3424,9 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterFog", parseRemasterFog },
 	{ "-remasterHeatHaze", parseRemasterHeatHaze },
 	{ "-remasterHeatHazeStrength", parseRemasterHeatHazeStrength },
+	{ "-remasterAutoTrim", parseRemasterAutoTrim },
+	{ "-remasterAutoTrimTarget", parseRemasterAutoTrimTarget },
+	{ "-remasterAutoTrimForce", parseRemasterAutoTrimForce },
 	{ "-remasterSceneLightsMax", parseRemasterSceneLightsMax },
 	{ "-remasterSceneLightsShadows", parseRemasterSceneLightsShadows },
 	{ "-remasterHDModels", parseRemasterHDModels },

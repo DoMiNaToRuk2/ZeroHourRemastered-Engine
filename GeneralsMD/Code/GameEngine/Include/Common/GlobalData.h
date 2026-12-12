@@ -860,6 +860,10 @@ public:
 	Int m_remasterHeatHaze;	///< Options.ini RemasterHeatHaze = Off (default, also when missing) / On: shimmering air over heat sources (client drawing only, never read by logic)
 	AsciiString m_remasterHeatHazeSwitch;	///< -remasterHeatHaze <on|off>: overrides RemasterHeatHaze
 	AsciiString m_remasterHeatHazeStrength;	///< -remasterHeatHazeStrength <0..4>: testing aid, scales the shimmer (1 = the designed look)
+	Int m_remasterAutoTrim;	///< Options.ini RemasterAutoTrim = Off (default, also when missing) / On: while the frame rate stays low, the client drops visual extras step by step and brings them back when it recovers (drawing only, never read by logic)
+	AsciiString m_remasterAutoTrimSwitch;	///< -remasterAutoTrim <on|off|log>: overrides RemasterAutoTrim (log = on + a line for every change)
+	AsciiString m_remasterAutoTrimTarget;	///< -remasterAutoTrimTarget <fps>: testing aid, the frame rate to hold (empty = 55)
+	AsciiString m_remasterAutoTrimForce;	///< -remasterAutoTrimForce <0..4>: testing aid, that trim level all the time (pictures of each level)
 	Int m_remasterSceneLightsShadows;	///< Options.ini RemasterSceneLightsShadows = Off (default) / On: things block the scene lights (screen-space shadows)
 	AsciiString m_remasterSceneLightsShadowsSwitch;	///< -remasterSceneLightsShadows <on|off>: overrides it
 	Int m_remasterSteadyLightPulses;	///< Options.ini RemasterSteadyLightPulses = Off (default) / On: explosion/fire flashes fade per logic frame, not per drawn frame

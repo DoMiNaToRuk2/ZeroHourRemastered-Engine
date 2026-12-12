@@ -1237,6 +1237,10 @@ GlobalData::GlobalData()
 	m_remasterHeatHaze = 0;	// heat haze
 	m_remasterHeatHazeSwitch.clear();
 	m_remasterHeatHazeStrength.clear();
+	m_remasterAutoTrim = 0;	// smooth track: effect trimming
+	m_remasterAutoTrimSwitch.clear();
+	m_remasterAutoTrimTarget.clear();
+	m_remasterAutoTrimForce.clear();
 	m_remasterSceneLightsShadows = 0;
 	m_remasterSceneLightsShadowsSwitch.clear();
 	m_remasterSteadyLightPulses = 0;
@@ -1689,6 +1693,7 @@ void GlobalData::parseGameDataDefinition( INI* ini )
 	TheWritableGlobalData->m_remasterSceneLightsStrengthKey = optionPref.getRemasterSceneLightsStrength();
 	TheWritableGlobalData->m_remasterFogKey = optionPref.getRemasterFog();	// fog track
 	TheWritableGlobalData->m_remasterHeatHaze = optionPref.getRemasterHeatHaze();	// heat haze
+	TheWritableGlobalData->m_remasterAutoTrim = optionPref.getRemasterAutoTrim();	// smooth track: effect trimming
 	TheWritableGlobalData->m_remasterSceneLightsShadows = optionPref.getRemasterSceneLightsShadows();
 	TheWritableGlobalData->m_remasterSteadyLightPulses = optionPref.getRemasterSteadyLightPulses();
 	TheWritableGlobalData->m_remasterRenderer = optionPref.getRemasterRenderer();

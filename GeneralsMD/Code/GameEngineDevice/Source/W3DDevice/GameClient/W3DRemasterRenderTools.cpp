@@ -54,6 +54,7 @@
 #include "W3DDevice/GameClient/W3DRemasterHeatHaze.h"	// heat haze: the frame's heat sources (drawing only)
 #include "W3DDevice/GameClient/W3DRemasterShockwaves.h"	// shockwave rings: their ring of bent air goes through the heat haze pass (drawing only)
 #include "GameClient/RemasterHeatHaze.h"
+#include "W3DDevice/GameClient/W3DRemasterAutoTrim.h"	// smooth track: effect trimming (drawing only)
 #include "W3DDevice/GameClient/W3DRemasterRain.h"	// RemasterWaterRainRipples: is it raining on this map (drawing only)
 
 #include <stdio.h>
@@ -476,6 +477,7 @@ static void W3DRemaster_PausePanStep(UnsignedInt pausedDraws)
 
 void W3DRemaster_CaptureFrameIfRequested()
 {
+	W3DRemaster_AutoTrimFrame();	// smooth track (RemasterAutoTrim): once per drawn frame; does nothing with the switch off
 	// With -remasterPauseAtFrame N and -remasterCaptureDir: save <dir>\p<N>.png once, 90 draws after the pause, when the
 	// camera has moved (-remasterPauseCamera) and the view has settled (M6 close-ups).
 	if (TheGlobalData->m_remasterPauseAtFrame != 0 && TheGlobalData->m_remasterCaptureDir.isNotEmpty())
@@ -1364,6 +1366,18 @@ static bool s_shadowsOn = false;	///< the renderer accepted RemasterShadows = On
 static int s_shadowClassic = 0;	///< testing aid -remasterShadowClassic: 0 = replaced by the map, 1 = both, 2 = no shadows at all
 // W5/F5 chunk 4 (docs\DX11_DESIGN.md section 0.72)
 static bool s_shadowInfantryDecals = false;	///< RemasterShadowInfantryDecals = On: infantry keep their decal and cast no map shadow
+// Smooth track (RemasterAutoTrim): the trim level and what the renderer was last given. Drawing only.
+static int s_trimLevel = 0;	///< 0 = everything drawn (also with the switch off)
+static bool s_trimOn = false, s_trimLog = false, s_trimForced = false;
+static RemasterAutoTrim::Controller s_trim = {};
+static bool s_trimShadowValid = false, s_trimAoValid = false;
+static RemasterShadowSettings s_trimShadowBase = {};	///< the shadow settings the options chose (accepted by the renderer)
+static RemasterAoSettings s_trimAoBase = {};
+static UINT s_trimShadowSent = 0, s_trimAoSent = 0;	///< the map size / quality the renderer has now
+static LARGE_INTEGER s_trimLast = {};
+static double s_trimLevelSeconds[RemasterAutoTrim::MAX_LEVEL + 1] = {};
+static unsigned s_trimFrames = 0;
+
 static bool s_shadowOffscreen = true;	///< objects just off screen cast into the view (testing aid -remasterShadowOffscreen off)
 static float s_shadowLength = 1.0f;	///< RemasterShadowLength (the off-screen sweep uses it)
 static bool s_shadowFrameArmed = false;	///< this pass's SetShadowFrame was accepted (from the Terrain pass's begin to Opaque's end)
@@ -1409,6 +1423,7 @@ static void W3DRemaster_ApplyShadows()
 {
 	s_shadowsOn = false;
 	s_shadowClassic = 0;
+	s_trimShadowValid = false;	// smooth track
 	DX8Wrapper_ClassicShadowsReplaced = false;
 	DX8Wrapper_ShadowCastOnly = false;	// W5/F5 chunk 4
 	DX8Wrapper_ShadowMeshHook = nullptr;
@@ -1631,6 +1646,9 @@ static void W3DRemaster_ApplyShadows()
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: the shadow settings were refused; off");
 		return;
 	}
+	s_trimShadowBase = settings;	// smooth track: what RemasterAutoTrim scales the map size from
+	s_trimShadowSent = settings.mapSize;
+	s_trimShadowValid = true;
 	s_shadowsOn = true;
 	if (shadowExtVersion >= 21u)
 	{
@@ -1693,6 +1711,7 @@ static bool W3DRemaster_ParseUInt(const AsciiString& text, UINT lo, UINT hi, UIN
 static void W3DRemaster_ApplySSAO()
 {
 	s_aoOn = false;
+	s_trimAoValid = false;	// smooth track
 	Int level = TheGlobalData->m_remasterSSAO;
 	const char* source = "RemasterSSAO";
 	const AsciiString& name = TheGlobalData->m_remasterSSAOSwitch;
@@ -1833,6 +1852,9 @@ static void W3DRemaster_ApplySSAO()
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: the ambient occlusion's settings were refused; off");
 		return;
 	}
+	s_trimAoBase = settings;	// smooth track: RemasterAutoTrim may lower the quality while the frame rate is low
+	s_trimAoSent = settings.quality;
+	s_trimAoValid = true;
 	s_aoOn = true;
 	NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: screen-space ambient occlusion (%s): %s, strength %g, radius %g, falloff %g, thickness %g, "
 		"model %s, slices %u, steps %u, denoise %u, terrain %s, MSAA edges %s, multi-bounce %s, edge fade %g; the 3D world only, the shell map behind the "
@@ -3182,6 +3204,99 @@ static void W3DRemaster_TaaMeshHook(MeshClass* mesh)
 static bool s_fogOn = false;
 static Real s_fogStrength = 0.0f;
 
+/// The level changed: the renderer gets the shadow map size and the occlusion quality of that level (they take effect at the
+/// next armed frame); the haze, the rotor wash and the soft particles read s_trimLevel themselves.
+static void W3DRemaster_AutoTrimApply(int level)
+{
+	s_trimLevel = level;
+	if (!s_rendererExt)
+		return;
+	if (s_trimAoValid)
+	{
+		RemasterAoSettings ao = s_trimAoBase;
+		if (level >= 2)
+			ao.quality = (UINT)REMASTER_AO_LOW;
+		if (ao.quality != s_trimAoSent && s_rendererExt->SetAoSettings(&ao))
+			s_trimAoSent = ao.quality;
+	}
+	if (s_trimShadowValid)
+	{
+		RemasterShadowSettings shadow = s_trimShadowBase;
+		shadow.mapSize = RemasterAutoTrim::shadowMapSize(s_trimShadowBase.mapSize, level);
+		if (shadow.mapSize != s_trimShadowSent && s_rendererExt->SetShadowSettings(&shadow))
+			s_trimShadowSent = shadow.mapSize;
+	}
+}
+
+static void W3DRemaster_ApplyAutoTrim()
+{
+	s_trimOn = s_trimLog = s_trimForced = false;
+	s_trimLevel = 0;
+	s_trimLast.QuadPart = 0;
+	s_trimFrames = 0;
+	for (int i = 0; i <= RemasterAutoTrim::MAX_LEVEL; ++i)
+		s_trimLevelSeconds[i] = 0.0;
+	bool on = TheGlobalData->m_remasterAutoTrim != 0;
+	const AsciiString& sw = TheGlobalData->m_remasterAutoTrimSwitch;
+	if (sw.isNotEmpty())
+	{
+		if (sw.compareNoCase("on") == 0 || sw.compareNoCase("1") == 0)
+			on = true;
+		else if (sw.compareNoCase("log") == 0)
+			on = s_trimLog = true;
+		else if (sw.compareNoCase("off") == 0 || sw.compareNoCase("0") == 0)
+			on = false;
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterAutoTrim: unknown -remasterAutoTrim '%s' (known: on, off, log); ignored", sw.str());
+	}
+	UINT forced = 0;
+	if (!TheGlobalData->m_remasterAutoTrimForce.isEmpty())
+	{
+		if (W3DRemaster_ParseUInt(TheGlobalData->m_remasterAutoTrimForce, 0u, (UINT)RemasterAutoTrim::MAX_LEVEL, forced))
+			s_trimForced = true;
+		else
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterAutoTrim: -remasterAutoTrimForce '%s' is not 0..%d; ignored", TheGlobalData->m_remasterAutoTrimForce.str(),
+				(int)RemasterAutoTrim::MAX_LEVEL);
+	}
+	if (!on && !s_trimForced)
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterAutoTrim: off");
+		return;
+	}
+	if (!s_rendererExt)
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterAutoTrim: needs the native renderer; off");
+		return;
+	}
+	Real target = 0.0f;
+	if (!TheGlobalData->m_remasterAutoTrimTarget.isEmpty() && !W3DRemaster_ParseReal(TheGlobalData->m_remasterAutoTrimTarget, 10.0f, 100000.0f, false, target))
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterAutoTrim: -remasterAutoTrimTarget '%s' is not 10..100000; the default is used", TheGlobalData->m_remasterAutoTrimTarget.str());
+		target = 0.0f;
+	}
+	const Int cap = TheGlobalData->m_remasterMaxFPS;
+	s_trim.reset((float)target, cap > 0 ? (float)cap : 0.0f);
+	s_trimOn = true;
+	if (s_trimForced)
+	{
+		W3DRemaster_AutoTrimApply((int)forced);
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterAutoTrim: level %d all the time (-remasterAutoTrimForce, testing aid): %s", (int)forced, RemasterAutoTrim::levelText((int)forced));
+		return;
+	}
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterAutoTrim: on (below %.1f fps for %g s = one step of visual extras less, up to %d steps; above %.1f fps for %g s = one step back, "
+		"longer when a step back did not hold; frames over %g s, menus, pauses and fast-forward are not counted; drawing only)", (double)s_trim.targetFps,
+		(double)RemasterAutoTrim::TRIM_SECONDS, (int)RemasterAutoTrim::MAX_LEVEL, (double)s_trim.restoreFps, (double)RemasterAutoTrim::RESTORE_SECONDS,
+		(double)RemasterAutoTrim::HITCH_SECONDS);
+}
+
+static void W3DRemaster_AutoTrimSummary()
+{
+	if (!s_trimOn || s_trimForced)
+		return;
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterAutoTrim: summary: %u frames watched, %d steps down, %d steps back; seconds at level 0..4: %.1f / %.1f / %.1f / %.1f / %.1f",
+		s_trimFrames, s_trim.trims, s_trim.restores, s_trimLevelSeconds[0], s_trimLevelSeconds[1], s_trimLevelSeconds[2], s_trimLevelSeconds[3], s_trimLevelSeconds[4]);
+}
+
 static void W3DRemaster_ApplyFog()
 {
 	s_fogOn = false;
@@ -3313,7 +3428,9 @@ static void W3DRemaster_HazeSubmit()
 		W3DRemasterHeatHaze_ScanText(scanText, (int)sizeof(scanText));
 	}
 	int n = W3DRemasterHeatHaze_Take(sources, (int)REMASTER_HAZE_MAX_SOURCES, paused, &seconds, &stats);
-	if (W3DRemasterShockwaves_On())
+	if (s_trimLevel >= 1)
+		n = 0;	// RemasterAutoTrim: the frame rate is low, no shimmer for now (the sources were taken, so nothing piles up)
+	else if (W3DRemasterShockwaves_On())
 	{
 		// RemasterShockwaves: the ring of bent air above each running shockwave ring, as round patches set side by side. The
 		// fires come strongest first; while a ring runs the weakest ones beyond 32 make room for it.
@@ -3812,6 +3929,10 @@ static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
 		s_shadowCasterMode = 0;
 		s_shadowBatchMode = 0;
 		s_softOn = false;	// F6
+		W3DRemaster_AutoTrimSummary();	// smooth track
+		s_trimOn = false;
+		s_trimLevel = 0;
+		s_trimShadowValid = s_trimAoValid = false;
 		s_nmOn = false;	// F7 chunk 2
 		s_nmTerrain = false;	// F7 chunk 3
 		W3DAssetManager_RecolorHook = nullptr;
@@ -3855,6 +3976,7 @@ static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
 	W3DRemaster_ApplyTaa();	// F9
 	W3DRemaster_ApplyFog();	// fog track
 	W3DRemaster_ApplyHaze();	// heat haze
+	W3DRemaster_ApplyAutoTrim();	// smooth track (after the shadows and the occlusion: it scales their settings)
 	if (s_renderScaleOn || s_f3On || s_taaPointScene || s_fogOn || s_hazeOn)
 		DX8Wrapper_WorldSceneDoneHook = W3DRemaster_WorldSceneDone;	// W4 / F3: the scaled or tone-mapped world ends where the view's 3D scene is complete; F9 point scene: TAA runs there
 #else
@@ -3946,6 +4068,49 @@ void W3DRemaster_WaterSceneBegin(const CameraClass& camera, bool sceneAllows)
 #endif
 }
 
+// Smooth track (RemasterAutoTrim): once per drawn frame. In a running game (not the menus, not paused, not fast-forward)
+// each frame's length goes to the controller; when it moves the level, the renderer's settings follow. Drawing only: reads
+// the clock and whether the game is paused, writes nothing the logic reads.
+void W3DRemaster_AutoTrimFrame()
+{
+#if RTS_REMASTER_D3D11
+	if (!s_trimOn || s_trimForced)
+		return;
+	LARGE_INTEGER now, freq;
+	QueryPerformanceCounter(&now);
+	QueryPerformanceFrequency(&freq);
+	const LONGLONG last = s_trimLast.QuadPart;
+	s_trimLast = now;
+	const bool counted = TheGameLogic != nullptr && TheGameLogic->isInGame() && !TheGameLogic->isInShellGame() && !TheGameLogic->isGamePaused()
+		&& !(TheShell != nullptr && TheShell->isShellActive()) && !TheGlobalData->m_TiVOFastMode;
+	if (!counted || last == 0 || freq.QuadPart <= 0)
+		return;
+	const float dt = (float)((double)(now.QuadPart - last) / (double)freq.QuadPart);
+	++s_trimFrames;
+	if (dt > 0.0f && dt <= RemasterAutoTrim::HITCH_SECONDS)
+		s_trimLevelSeconds[s_trimLevel] += dt;
+	const int moved = s_trim.step(dt);
+	if (moved != 0)
+	{
+		const int was = s_trimLevel;
+		W3DRemaster_AutoTrimApply(s_trim.level);
+		if (s_trimLog || s_trim.trims + s_trim.restores <= 8)
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterAutoTrim: level %d -> %d at %.1f fps (logic frame %u): %s%s", was, s_trimLevel, (double)s_trim.fps(),
+				(unsigned)TheGameLogic->getFrame(), RemasterAutoTrim::levelText(s_trimLevel),
+				(!s_trimLog && s_trim.trims + s_trim.restores == 8) ? " (further changes are not logged; the summary counts them)" : "");
+	}
+#endif
+}
+
+int W3DRemaster_AutoTrimLevel()
+{
+#if RTS_REMASTER_D3D11
+	return s_trimLevel;
+#else
+	return 0;
+#endif
+}
+
 void W3DRemaster_MarkPass(W3DRemasterPass pass, bool begin)
 {
 #if RTS_REMASTER_D3D11
@@ -3953,7 +4118,7 @@ void W3DRemaster_MarkPass(W3DRemasterPass pass, bool begin)
 	{
 		s_rendererExt->MarkPass((RemasterPass)pass, begin ? TRUE : FALSE);
 		// F6: each scene's PARTICLES pass is armed for the soft particles (not behind the menus: the shell map stays classic)
-		if (s_softOn && begin && pass == W3DREMASTER_PASS_PARTICLES && !(TheShell != nullptr && TheShell->isShellActive()))
+		if (s_softOn && s_trimLevel < 4 && begin && pass == W3DREMASTER_PASS_PARTICLES && !(TheShell != nullptr && TheShell->isShellActive()))	// (RemasterAutoTrim level 4: classic edges)
 		{
 			const BOOL softArmed = s_rendererExt->SetSoftParticleFrame(TRUE);
 			// fx track: and lit with this scene's lights (from its Terrain pass's begin)
