@@ -55,6 +55,7 @@
 #include "W3DDevice/GameClient/W3DRemasterShockwaves.h"	// shockwave rings: their ring of bent air goes through the heat haze pass (drawing only)
 #include "GameClient/RemasterHeatHaze.h"
 #include "W3DDevice/GameClient/W3DRemasterRain.h"	// RemasterWaterRainRipples: is it raining on this map (drawing only)
+#include "W3DDevice/GameClient/W3DRemasterGroundParticlesMath.h"	// small visuals track: W3DRemasterSkyAmbientMath::tints
 
 #include <stdio.h>
 #include <math.h>
@@ -3266,8 +3267,47 @@ static unsigned int s_hazeLogBucket = 0;
 bool RemasterSkyAmbient_On();	// GlobalData.cpp
 bool RemasterAlphaToCoverage_On();
 
+static bool s_smallVisSky = false, s_smallVisCoverage = false;
+static Real s_smallVisStrength = 1.0f;
+static float s_smallVisSun[3] = { -1.0f, -1.0f, -1.0f };	///< the sun colour the renderer's tints were made from
+
+/// Gives the renderer the two switches and the hemisphere tints made from this sun colour. Called at start-up (a white sun) and
+/// again from each scene's TERRAIN begin when the map's sun colour is another one (a new map, a time-of-day change). Read only.
+static void W3DRemaster_SendSmallVis(const float sun[3])
+{
+	RemasterSmallVisSettings settings = {};
+	settings.size = sizeof(settings);
+	settings.skyAmbient = s_smallVisSky ? 1u : 0u;
+	settings.alphaToCoverage = s_smallVisCoverage ? 1u : 0u;
+	W3DRemasterSkyAmbientMath::tints(sun, (float)s_smallVisStrength, settings.skyScale, settings.groundScale);
+	s_smallVisSun[0] = sun[0];
+	s_smallVisSun[1] = sun[1];
+	s_smallVisSun[2] = sun[2];
+	if (!s_rendererExt->SetSmallVisSettings(&settings))
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterSkyAmbient / RemasterAlphaToCoverage: the settings were refused; off");
+		s_smallVisSky = s_smallVisCoverage = false;
+		return;
+	}
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterSkyAmbient: %s (strength %g, sun colour %.2f %.2f %.2f: faces looking up get the ambient x %.2f %.2f %.2f, faces looking down x %.2f %.2f %.2f)",
+		s_smallVisSky ? "on" : "off", (double)s_smallVisStrength, (double)sun[0], (double)sun[1], (double)sun[2],
+		(double)settings.skyScale[0], (double)settings.skyScale[1], (double)settings.skyScale[2],
+		(double)settings.groundScale[0], (double)settings.groundScale[1], (double)settings.groundScale[2]);
+}
+
+/// Each scene's TERRAIN begin: follow the map's sun colour (a few float compares; the renderer is told only when it changed)
+static void W3DRemaster_SmallVisSceneBegin()
+{
+	const RGBColor& d = TheGlobalData->m_terrainDiffuse[0];
+	const float sun[3] = { d.red, d.green, d.blue };
+	if (sun[0] == s_smallVisSun[0] && sun[1] == s_smallVisSun[1] && sun[2] == s_smallVisSun[2])
+		return;
+	W3DRemaster_SendSmallVis(sun);
+}
+
 static void W3DRemaster_ApplySmallVis()
 {
+	s_smallVisSky = s_smallVisCoverage = false;
 	const bool sky = RemasterSkyAmbient_On();
 	const bool coverage = RemasterAlphaToCoverage_On();
 	if (!sky && !coverage)
@@ -3287,31 +3327,16 @@ static void W3DRemaster_ApplySmallVis()
 		strength = 1.0f;
 	}
 	// The designed look: each model's own ambient (which the game makes from the map's lighting) is split into light from the sky
-	// (a little stronger and cooler, onto faces looking up) and light bounced off the ground (weaker and warmer, onto faces looking
+	// (stronger, onto faces looking up) and light bounced off the ground (weaker, tinted by the map's sun, onto faces looking
 	// down). The two average to exactly the classic ambient, so walls keep their brightness and nothing gets brighter overall.
-	static const float SKY[3] = { 1.14f, 1.22f, 1.38f };
-	static const float GROUND[3] = { 0.86f, 0.78f, 0.62f };
-	RemasterSmallVisSettings settings = {};
-	settings.size = sizeof(settings);
-	settings.skyAmbient = sky ? 1u : 0u;
-	settings.alphaToCoverage = coverage ? 1u : 0u;
-	for (int i = 0; i < 3; ++i)
-	{
-		settings.skyScale[i] = 1.0f + (float)strength * (SKY[i] - 1.0f);
-		settings.groundScale[i] = 1.0f + (float)strength * (GROUND[i] - 1.0f);
-		if (settings.groundScale[i] < 0.0f)
-			settings.groundScale[i] = 0.0f;
-	}
-	if (!s_rendererExt->SetSmallVisSettings(&settings))
-	{
-		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterSkyAmbient / RemasterAlphaToCoverage: the settings were refused; off");
-		return;
-	}
-	NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterSkyAmbient: %s (strength %g: faces looking up get the ambient x %.2f %.2f %.2f, faces looking down x %.2f %.2f %.2f)",
-		sky ? "on" : "off", (double)strength, (double)settings.skyScale[0], (double)settings.skyScale[1], (double)settings.skyScale[2],
-		(double)settings.groundScale[0], (double)settings.groundScale[1], (double)settings.groundScale[2]);
+	// The tints: W3DRemasterSkyAmbientMath::tints (W3DRemasterGroundParticlesMath.h).
+	s_smallVisSky = sky;
+	s_smallVisCoverage = coverage;
+	s_smallVisStrength = strength;
+	const float white[3] = { 1.0f, 1.0f, 1.0f };
+	W3DRemaster_SendSmallVis(white);
 	NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterAlphaToCoverage: %s (cut-out edges of fences and foliage get the multisampling's steps; needs anti-aliasing 2x or more)",
-		coverage ? "on" : "off");
+		s_smallVisCoverage ? "on" : "off");
 }
 
 static void W3DRemaster_ApplyHaze()
@@ -4056,6 +4081,9 @@ void W3DRemaster_MarkPass(W3DRemasterPass pass, bool begin)
 		// fog track: each scene's TERRAIN pass arms the haze (not behind the menus: the shell map stays classic); drawn at WorldSceneDone
 		if (s_fogOn && begin && pass == W3DREMASTER_PASS_TERRAIN && !(TheShell != nullptr && TheShell->isShellActive()))
 			W3DRemaster_ArmFog();
+		// small visuals track: the hemisphere ambient's tints follow the map's sun colour
+		if (s_smallVisSky && begin && pass == W3DREMASTER_PASS_TERRAIN)
+			W3DRemaster_SmallVisSceneBegin();
 		// F9: each scene's TERRAIN pass arms TAA (not behind the menus: the shell map stays classic)
 		if (s_taaOn && begin && pass == W3DREMASTER_PASS_TERRAIN && !(TheShell != nullptr && TheShell->isShellActive()))
 		{

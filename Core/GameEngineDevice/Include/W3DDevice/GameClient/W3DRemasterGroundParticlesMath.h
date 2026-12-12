@@ -120,3 +120,29 @@ namespace RemasterGroundParticles
 		return count;
 	}
 }
+
+// Hemisphere ambient (RemasterSkyAmbient): the two tints from the map's sun colour. The light bounced off the ground is weaker than
+// the classic ambient and takes half of its hue from the sun (warm sun = warm bounce, blue moon = bluish bounce), half from the
+// designed warm tint; the sky tint is what is left, so the two always average to exactly 1 (the classic ambient) per channel.
+// strength 0 = both 1 (nothing changes), 1 = designed. Results: ground 0..1, sky 1..2.
+namespace W3DRemasterSkyAmbientMath
+{
+	inline void tints(const float sun[3], float strength, float sky[3], float ground[3])
+	{
+		static const float GROUND[3] = { 0.86f, 0.78f, 0.62f };
+		float top = sun[0] > sun[1] ? sun[0] : sun[1];
+		if (sun[2] > top)
+			top = sun[2];
+		for (int i = 0; i < 3; ++i)
+		{
+			const float hue = top > 0.001f && sun[i] > 0.0f ? sun[i] / top : (top > 0.001f ? 0.0f : 1.0f);
+			float g = 1.0f + strength * (0.5f * (GROUND[i] + 0.75f * hue) - 1.0f);
+			if (!(g > 0.0f))
+				g = 0.0f;
+			if (g > 1.0f)
+				g = 1.0f;
+			ground[i] = g;
+			sky[i] = 2.0f - g;
+		}
+	}
+}
