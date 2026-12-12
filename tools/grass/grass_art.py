@@ -172,6 +172,7 @@ DRY0, DRY1 = (0.30, 0.25, 0.13), (0.80, 0.70, 0.43)
 OLIVE0, OLIVE1 = (0.20, 0.21, 0.08), (0.62, 0.62, 0.30)
 FROST0, FROST1 = (0.22, 0.27, 0.22), (0.70, 0.76, 0.74)
 TWIG = (0.33, 0.25, 0.17)
+BLEACHED = (0.60, 0.52, 0.40)   # sun-bleached desert twigs (round 3: dark twigs read as black blobs on sand)
 SAGE = (0.46, 0.50, 0.37)
 
 
@@ -291,19 +292,20 @@ def scrub(c, rng, size, ball=False, leaves=True):
             a = a0 + np.linspace(0, rng.uniform(1.5, 3.5), k) * rng.choice([-1, 1])
             pts = np.stack([cx + ox + np.cos(a) * rr, cy + oy * 0.85 + np.sin(a) * rr * 0.85], 1)
             pts += rng.normal(0, 0.006, pts.shape)
-            c.ribbon(pts, taper(k, 0.006, 0.004), np.array(TWIG) * 0.8, np.array(DRY1) * 0.85, tint=0.15, ao=0.75)
+            c.ribbon(pts, taper(k, 0.006, 0.004), np.array(BLEACHED) * 0.85, np.array(DRY1) * 0.95, tint=0.5, ao=0.85)
         return
 
     def branch(p, ang, ln, depth):
         q = curve(p, ang, ln, rng.normal(0, 0.5), k=8, wobble=0.06, rng=rng)
-        c.ribbon(q, taper(8, 0.004 + 0.004 * depth, 0.003 + 0.002 * depth), TWIG, np.array(TWIG) * 1.35, tint=0.1)
+        c.ribbon(q, taper(8, 0.004 + 0.004 * depth, 0.003 + 0.002 * depth), BLEACHED, np.minimum(np.array(BLEACHED) * 1.25, 1), tint=0.5,
+                 ao=0.85)
         if depth > 0:
             for _ in range(rng.integers(2, 4)):
                 j = rng.integers(3, 8)
                 branch(q[j], ang + rng.normal(0, 0.7), ln * rng.uniform(0.45, 0.7), depth - 1)
         elif leaves and rng.uniform() < 0.8:
             for j in (4, 7):
-                c.disc(q[j][0], q[j][1], rng.uniform(0.008, 0.014), jitter(rng, SAGE, 0.1), tint=0.35)
+                c.disc(q[j][0], q[j][1], rng.uniform(0.008, 0.014), jitter(rng, SAGE, 0.1) * 1.1, tint=0.5)
     for _ in range(6):
         branch((0.5 + rng.normal(0, 0.03), 0.02), rng.normal(0, 0.65), size * rng.uniform(0.35, 0.5), 2)
 
@@ -353,8 +355,8 @@ def cards():
     add("scrub", "X", 4.0, 3.2, 0.25, lambda c, r: scrub(c, r, 0.85))
     add("scrub", "X", 3.4, 2.6, 0.25, lambda c, r: scrub(c, r, 0.70))
     add("scrub", "X", 3.2, 2.8, 0.15, lambda c, r: scrub(c, r, 0.80, ball=True))
-    add("scrub", "X", 3.6, 2.2, 0.30, lambda c, r: shrub(c, r, 0.55, (0.20, 0.20, 0.13), SAGE, leaves=160, width=0.9,
-                                                       twig=TWIG, tint=0.35, dry=True))
+    add("scrub", "X", 3.6, 2.2, 0.30, lambda c, r: shrub(c, r, 0.55, (0.36, 0.36, 0.25), SAGE, leaves=160, width=0.9,
+                                                       twig=BLEACHED, tint=0.55, dry=True))
     add("frozen", "Z", 2.6, 1.8, 0.6, lambda c, r: frozen(c, r, 22, 0.60))
     add("frozen", "Z", 2.2, 2.2, 0.6, lambda c, r: frozen(c, r, 16, 0.75))
     add("frozen", "Z", 3.0, 1.4, 0.5, lambda c, r: frozen(c, r, 30, 0.45))
@@ -369,7 +371,7 @@ SETS = [
      [("G", 70), ("F", 7), ("W", 13), ("S", 4), ("D", 6)]),
     ("MEADOW", "lush park / residential lawn, more flowers", 0.65, [("G", 65), ("F", 18), ("W", 12), ("S", 5)]),
     ("STEPPE", "olive / yellow grassland, mostly dry grass", 0.60, [("D", 60), ("G", 25), ("W", 8), ("X", 4), ("S", 3)]),
-    ("SCRUB", "desert: sparse dry scrub, tumbleweed-like tufts, dry grass", 0.45, [("X", 55), ("D", 45)]),
+    ("SCRUB", "desert: sparse dry scrub, tumbleweed-like tufts, dry grass", 0.60, [("X", 35), ("D", 65)]),
     ("DIRT", "dirt / field edges: weeds and stubble", 0.60, [("W", 40), ("D", 40), ("G", 20)]),
     ("FROZEN", "snow maps: very sparse frozen tufts", 0.35, [("Z", 85), ("D", 15)]),
 ]
