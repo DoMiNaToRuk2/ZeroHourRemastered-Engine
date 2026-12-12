@@ -88,6 +88,12 @@ void NativeDevice8::WorldSceneDone()
 		HazeApply();
 		m_hazeArmed = false;
 	}
+	// sky track: the map's border strip fades into the far land (before the distance haze, which then lies over both)
+	if (m_skyEdgeArmed)
+	{
+		SkyEdgeApply();
+		m_skyEdgeArmed = false;
+	}
 	// fog track: the haze over the complete 3D scene, before the curve, bloom, a render scale's end and the drawables' icon UI
 	if (m_fogArmed)
 	{

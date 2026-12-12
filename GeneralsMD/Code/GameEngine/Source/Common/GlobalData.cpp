@@ -1236,6 +1236,8 @@ GlobalData::GlobalData()
 	m_remasterFog.clear();
 	m_remasterHeatHaze = 0;	// heat haze
 	m_remasterHeatHazeSwitch.clear();
+	m_remasterSkyDome = 0;	// sky track
+	m_remasterSkyDomeSwitch.clear();
 	m_remasterHeatHazeStrength.clear();
 	m_remasterAutoTrim = 0;	// smooth track: effect trimming
 	m_remasterAutoTrimSwitch.clear();
@@ -1693,6 +1695,7 @@ void GlobalData::parseGameDataDefinition( INI* ini )
 	TheWritableGlobalData->m_remasterSceneLightsStrengthKey = optionPref.getRemasterSceneLightsStrength();
 	TheWritableGlobalData->m_remasterFogKey = optionPref.getRemasterFog();	// fog track
 	TheWritableGlobalData->m_remasterHeatHaze = optionPref.getRemasterHeatHaze();	// heat haze
+	TheWritableGlobalData->m_remasterSkyDome = optionPref.getRemasterSkyDome();	// sky track
 	TheWritableGlobalData->m_remasterAutoTrim = optionPref.getRemasterAutoTrim();	// smooth track: effect trimming
 	TheWritableGlobalData->m_remasterSceneLightsShadows = optionPref.getRemasterSceneLightsShadows();
 	TheWritableGlobalData->m_remasterSteadyLightPulses = optionPref.getRemasterSteadyLightPulses();
@@ -2054,6 +2057,23 @@ int RemasterSharpHUD_ScalePercent()
 		return RemasterSharpHUD::SCALE_DEFAULT_PERCENT;
 	const int fromFile = RemasterSharpHUD::parseScalePercent(TheGlobalData->m_remasterHUDScale.str());
 	return RemasterSharpHUD::parseScalePercent(TheGlobalData->m_remasterHUDScaleSwitch.str(), fromFile);
+}
+
+// 0 Hour Remastered (sky track): is the switch on? Options.ini RemasterSkyDome, overridden by -remasterSkyDome on|off.
+// Asked by the renderer features' set-up only (client drawing); never by game logic.
+bool RemasterSkyDome_On()
+{
+	if (TheGlobalData == nullptr || TheGlobalData->m_headless)
+		return false;
+	const AsciiString& sw = TheGlobalData->m_remasterSkyDomeSwitch;
+	if (sw.isNotEmpty())
+	{
+		if (sw.compareNoCase("on") == 0 || sw.compareNoCase("1") == 0)
+			return true;
+		if (sw.compareNoCase("off") == 0 || sw.compareNoCase("0") == 0)
+			return false;
+	}
+	return TheGlobalData->m_remasterSkyDome != 0;
 }
 
 // 0 Hour Remastered (heat haze): is the switch on? Options.ini RemasterHeatHaze, overridden by -remasterHeatHaze on|off.

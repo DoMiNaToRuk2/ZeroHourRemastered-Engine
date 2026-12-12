@@ -1689,6 +1689,13 @@ Real OptionPreferences::getRemasterFog()
 	return remasterRealKey(*this, "RemasterFog", 0.0f, 0.0f, 1.0f);
 }
 
+// 0 Hour Remastered (sky track): RemasterSkyDome = Off (default, also when missing) / On: with the native renderer, a sky and
+// far land are drawn where the view shows past the map (a tilted camera, the map's edges). Drawing only.
+Int OptionPreferences::getRemasterSkyDome()
+{
+	return remasterOnOffKey(*this, "RemasterSkyDome");
+}
+
 // 0 Hour Remastered (heat haze): RemasterHeatHaze = Off (default, also when missing) / On: with the native renderer, the air
 // shimmers over fires, burning wrecks, flame weapons, laser beams and missile / jet exhausts. Drawing only.
 Int OptionPreferences::getRemasterHeatHaze()

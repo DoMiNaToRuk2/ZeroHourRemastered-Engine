@@ -198,6 +198,7 @@ public:
 	Int getRemasterSceneLights(); ///< 0 Hour Remastered: RemasterSceneLights = Off (default) / On: explosion and fire light on the world (fx track)
 	Real getRemasterSceneLightsStrength(); ///< 0 Hour Remastered: RemasterSceneLightsStrength = 0..4 (default 1) (fx track)
 	Real getRemasterFog(); ///< 0 Hour Remastered: RemasterFog = 0..1 (default 0 = off) (fog track)
+	Int getRemasterSkyDome(); ///< 0 Hour Remastered: RemasterSkyDome = Off (default, also when missing) / On: a sky and far land where the view shows past the map. Drawing only
 	Int getRemasterHeatHaze(); ///< 0 Hour Remastered: RemasterHeatHaze = Off (default, also when missing) / On: shimmering air over fires, flame weapons, beams and exhausts. Drawing only
 	Int getRemasterAutoTrim(); ///< 0 Hour Remastered: RemasterAutoTrim = Off (default, also when missing) / On: trim visual extras while the frame rate is low. Drawing only
 	Int getRemasterSceneLightsShadows(); ///< 0 Hour Remastered: RemasterSceneLightsShadows = Off (default) / On (fx track)

@@ -2766,6 +2766,16 @@ Int parseRemasterParticleFireLight(char *args[], int num)
 	return 2;
 }
 
+// 0 Hour Remastered (sky track): -remasterSkyDome <on|off> overrides RemasterSkyDome. Drawing only.
+Int parseRemasterSkyDome(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterSkyDomeSwitch = args[1];
+	}
+	return 2;
+}
+
 // 0 Hour Remastered (heat haze): -remasterHeatHaze <on|off> overrides RemasterHeatHaze. Drawing only.
 Int parseRemasterHeatHaze(char *args[], int num)
 {
@@ -3423,6 +3433,7 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterSceneLightsStrength", parseRemasterSceneLightsStrength },
 	{ "-remasterFog", parseRemasterFog },
 	{ "-remasterHeatHaze", parseRemasterHeatHaze },
+	{ "-remasterSkyDome", parseRemasterSkyDome },
 	{ "-remasterHeatHazeStrength", parseRemasterHeatHazeStrength },
 	{ "-remasterAutoTrim", parseRemasterAutoTrim },
 	{ "-remasterAutoTrimTarget", parseRemasterAutoTrimTarget },

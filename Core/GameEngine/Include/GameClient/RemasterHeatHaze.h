@@ -40,6 +40,7 @@ void RemasterHeatHaze_ScanParticles(ParticleSystem* sys);
 
 /// Is the switch on? (GlobalData.cpp; false in headless runs)
 bool RemasterHeatHaze_On();
+bool RemasterSkyDome_On();	///< sky track: Options.ini RemasterSkyDome / -remasterSkyDome (GlobalData.cpp); drawing only
 
 /// Particle drawing (W3DParticleSystemManager::doParticles), once per drawn system whose particles were just culled against the
 /// screen: a fire, flame or exhaust system adds its on-screen particles to this frame's heat.

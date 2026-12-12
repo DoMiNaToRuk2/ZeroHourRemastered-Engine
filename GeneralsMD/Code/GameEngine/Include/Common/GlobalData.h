@@ -859,6 +859,8 @@ public:
 	AsciiString m_remasterFog;	///< -remasterFog <0..1>: overrides RemasterFog
 	Int m_remasterHeatHaze;	///< Options.ini RemasterHeatHaze = Off (default, also when missing) / On: shimmering air over heat sources (client drawing only, never read by logic)
 	AsciiString m_remasterHeatHazeSwitch;	///< -remasterHeatHaze <on|off>: overrides RemasterHeatHaze
+	Int m_remasterSkyDome;	///< Options.ini RemasterSkyDome = Off (default, also when missing) / On: a sky and far land where the view shows past the map (client drawing only, never read by logic)
+	AsciiString m_remasterSkyDomeSwitch;	///< -remasterSkyDome <on|off>: overrides RemasterSkyDome
 	AsciiString m_remasterHeatHazeStrength;	///< -remasterHeatHazeStrength <0..4>: testing aid, scales the shimmer (1 = the designed look)
 	Int m_remasterAutoTrim;	///< Options.ini RemasterAutoTrim = Off (default, also when missing) / On: while the frame rate stays low, the client drops visual extras step by step and brings them back when it recovers (drawing only, never read by logic)
 	AsciiString m_remasterAutoTrimSwitch;	///< -remasterAutoTrim <on|off|log>: overrides RemasterAutoTrim (log = on + a line for every change)
