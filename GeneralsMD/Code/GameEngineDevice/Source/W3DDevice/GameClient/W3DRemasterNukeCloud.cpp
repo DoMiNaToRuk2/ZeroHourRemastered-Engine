@@ -57,6 +57,7 @@ namespace
 		float age;			///< seconds since the blast
 		float life;			///< the classic effect's life
 		float seed;			///< 0..1000: another look per blast (from its place, no random numbers)
+		float nextLog;		///< age (s) of the next "cloud" log line (release log, a few per blast)
 	};
 
 	std::unordered_map<const ParticleSystemTemplate*, Kind> s_kinds;	///< template -> kind (templates live as long as the game)
@@ -211,8 +212,17 @@ void RemasterNukeCloud_FrameBegin()
 		{
 			W3DRemasterCloudDesc clouds[2];
 			const int n = ZHRNuke::toClouds(e.family, shape, e.age, e.life, e.x, e.y, e.z, e.seed, clouds);
+			int added = 0;
 			for (int c = 0; c < n; ++c)
-				W3DRemasterClouds_Add(clouds[c]);
+				added += W3DRemasterClouds_Add(clouds[c]) ? 1 : 0;
+			// what is handed to the renderer, a few lines per blast (at 0.5, 3, 6, 12 s) - to check the game against the harness
+			if (n > 0 && e.age >= e.nextLog && s_eventCount <= 8)
+			{
+				const W3DRemasterCloudDesc& d = clouds[0];
+				NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterNukeCloud: cloud at %.1f s: %d of %d added; [0] shape %d at (%.0f, %.0f, %.0f) radius %.0f height %.0f density %.2f opacity %.2f",
+					(double)e.age, added, n, (int)d.shape, (double)d.x, (double)d.y, (double)d.z, (double)d.radius, (double)d.height, (double)d.density, (double)d.opacity);
+				e.nextLog = e.nextLog < 0.6f ? 3.0f : e.nextLog * 2.0f;
+			}
 		}
 		++i;
 	}
@@ -276,6 +286,7 @@ Bool RemasterNukeCloud_SkipSystem(ParticleSystem* sys)
 			e.blastFrame = s_now - delay * (float)LOGICFRAMES_PER_SECOND;
 			e.life = ZHRNuke::classicLife(k.family);
 			e.seed = fmodf(fabsf(pos.x * 0.37f + pos.y * 0.73f), 1000.0f);
+			e.nextLog = 0.5f;
 			s_events.push_back(e);
 			++s_eventCount;
 			if (s_eventCount <= 20)
