@@ -67,6 +67,12 @@ void W3DRemasterSmokeShadow_FrameBegin();
 int W3DRemasterSmokeShadow_Fill(const float boxCenter[3], const float boxExtent[3], Vector3* pos, Vector4* rgba, float* sizes,
 	unsigned char* angles, int maxCount, TextureClass** texture);
 
+// 0 Hour Remastered (W3DRemasterGasClouds.cpp): toxin / anthrax fields drawn as volumetric ground fog by the shared cloud
+// renderer (RemasterVolumetricClouds). The field systems are read here; with the clouds on they are not drawn (still simulated).
+bool W3DRemasterGas_FrameBegin();
+bool W3DRemasterGas_System(ParticleSystem* sys);
+void W3DRemasterGas_FrameEnd();
+
 
 //------------------------------------------------------------------------------ Performance Timers
 //#include "Common/PerfMetrics.h"
@@ -375,6 +381,9 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 		}
 	}
 
+	// 0 Hour Remastered (gas clouds): off / trimmed / no renderer = the classic puddles (one test per field system)
+	W3DRemasterGas_FrameBegin();
+
 	ParticleSystemManager::ParticleSystemList &particleSysList = TheParticleSystemManager->getAllParticleSystems();
 	for( ParticleSystemManager::ParticleSystemListIt it = particleSysList.begin(); it != particleSysList.end(); ++it)
 	{
@@ -385,6 +394,10 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 
 		// only look at particle/point style systems
 		if (sys->isUsingDrawables())
+			continue;
+
+		// 0 Hour Remastered (gas clouds): a toxin / anthrax field system is followed (also off screen); drawn as fog instead
+		if (W3DRemasterGas_System(sys))
 			continue;
 
 		// TheSuperHackers @performance Mauller 16/08/2026 Skip processing particle system if no particles are in view.
@@ -693,6 +706,9 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 
 	// TheSuperHackers @info Flush the last batch if one is pending.
 	flushParticleBatch(rinfo, pointCount);
+
+	// 0 Hour Remastered (gas clouds): fade the fields we follow and hand them to the cloud renderer
+	W3DRemasterGas_FrameEnd();
 
 	// 0 Hour Remastered testing aid (-remasterGroundParticlesDemo, read straight from the command line): a 3 x 3 block of test
 	// ground particles around the middle of the view, drawn with the pictures and blending of the game's own ground-aligned

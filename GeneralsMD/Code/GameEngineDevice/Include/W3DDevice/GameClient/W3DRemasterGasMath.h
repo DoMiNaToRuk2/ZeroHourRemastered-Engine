@@ -1,0 +1,138 @@
+/*
+**	Command & Conquer Generals Zero Hour(tm)
+**	Copyright 2026 0 Hour Remastered contributors
+**
+**	This program is free software: you can redistribute it and/or modify
+**	it under the terms of the GNU General Public License as published by
+**	the Free Software Foundation, either version 3 of the License, or
+**	(at your option) any later version.
+**
+**	This program is distributed in the hope that it will be useful,
+**	but WITHOUT ANY WARRANTY; without even the implied warranty of
+**	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+**	GNU General Public License for more details.
+**
+**	You should have received a copy of the GNU General Public License
+**	along with this program.  If not, see <http://www.gnu.org/licenses/>.
+*/
+
+// 0 Hour Remastered (gas clouds: toxin / anthrax fields drawn as volumetric ground fog). Plain sums only (no engine types),
+// so the offline self-test can check them. DRAWING ONLY: the game's poison fields are logic objects that fire a weapon every
+// 500 ms; that weapon's FX starts one of the field particle systems below with the emission radius set to the weapon's damage
+// radius. We read those (client) particle systems: where they are, how wide, what colour, and when new ones stop coming.
+// No random numbers.
+
+#pragma once
+
+#include <math.h>
+#include <string.h>
+#include <ctype.h>
+
+namespace ZHRGas
+{
+	enum Kind
+	{
+		KIND_NONE = 0,
+		KIND_TOXIN,		///< PoisonFieldSmall / Medium / Large (green)
+		KIND_ANTHRAX,	///< AnthraxFieldSmall / Medium / Large (anthrax beta: blue-violet)
+		KIND_GAMMA,		///< GC_Chem_Anthrax...Gamma... (anthrax gamma: purple)
+		KIND_RADIATION,	///< RadiationFieldSmall / Medium / Large (orange; only when radiation is handed to us)
+		KIND_COUNT
+	};
+
+	// field life (logic frames, 30 a second)
+	const int FADE_IN_FRAMES = 36;		///< the fog grows in over 1.2 s while the first puddles spread
+	const int NEW_SYSTEM_GAP = 24;		///< the weapon fires every 15 frames; 24 without a new system = the field is gone
+	const int FADE_OUT_FRAMES = 60;		///< the classic puddle particles fade over 60 frames (2 s) - so do we
+	const int MAX_FIELDS = 96;
+
+	inline bool containsNoCase(const char* s, const char* what)
+	{
+		if (s == 0 || what == 0)
+			return false;
+		const size_t n = strlen(what);
+		for (; *s != 0; ++s)
+		{
+			size_t i = 0;
+			while (i < n && s[i] != 0 && tolower((unsigned char)s[i]) == tolower((unsigned char)what[i]))
+				++i;
+			if (i == n)
+				return true;
+		}
+		return false;
+	}
+
+	/// Which gas a particle system template is (by its name). Only the field systems (the ones the field weapons start);
+	/// sprays, trails, puddles of the shells, lens flares and explosions stay classic.
+	inline int classify(const char* templateName, bool withRadiation)
+	{
+		if (!containsNoCase(templateName, "Field") || containsNoCase(templateName, "Fire"))
+			return KIND_NONE;
+		if (containsNoCase(templateName, "Poison"))
+			return KIND_TOXIN;
+		if (containsNoCase(templateName, "Anthrax"))
+			return containsNoCase(templateName, "Gamma") ? KIND_GAMMA : KIND_ANTHRAX;
+		if (withRadiation && containsNoCase(templateName, "Radiation"))
+			return KIND_RADIATION;
+		return KIND_NONE;
+	}
+
+	inline float clamp01(float v) { return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v); }
+
+	/// Is a field system at (x, y) with this radius the same field as one we already follow?
+	inline bool sameField(float fx, float fy, float fr, float x, float y, float r)
+	{
+		const float dx = fx - x, dy = fy - y;
+		float tol = 0.35f * (fr < r ? fr : r);
+		if (tol < 3.0f)
+			tol = 3.0f;
+		const float rr = fr > r ? fr - r : r - fr;
+		return dx * dx + dy * dy <= tol * tol && rr <= 0.25f * (fr > r ? fr : r) + 0.5f;
+	}
+
+	/// How strong the fog is (0..1) at logic frame `now`: grows in from the first system, holds while new systems keep
+	/// coming, then fades exactly like the last classic puddles do (60 frames after the field stopped making new ones).
+	/// Returns < 0 when the field is completely gone (forget it).
+	inline float strength(int now, int firstFrame, int lastNewFrame)
+	{
+		if (now < firstFrame)
+			now = firstFrame;
+		const float in = clamp01((float)(now - firstFrame + 1) / (float)FADE_IN_FRAMES);
+		const int quiet = now - lastNewFrame - NEW_SYSTEM_GAP;
+		if (quiet <= 0)
+			return in * in * (3.0f - 2.0f * in);
+		if (quiet >= FADE_OUT_FRAMES)
+			return -1.0f;
+		const float out = 1.0f - (float)quiet / (float)FADE_OUT_FRAMES;
+		const float s = in < out ? in : out;
+		return s * s * (3.0f - 2.0f * s);
+	}
+
+	/// Fog slab height for a field radius: low and heavy (about a fifth of the radius, 6..40 units).
+	inline float fogHeight(float radius)
+	{
+		float h = radius * 0.2f;
+		return h < 6.0f ? 6.0f : (h > 40.0f ? 40.0f : h);
+	}
+
+	/// The fog colour from the system's brightest colour key (0..1 each): the game's own hue, a little calmer (mixed 20%
+	/// toward its own grey) and never too dark to read. glow = small self-light so it still reads at night.
+	inline void fogColour(int kind, float r, float g, float b, float out[3], float* glow)
+	{
+		float top = r > g ? (r > b ? r : b) : (g > b ? g : b);
+		if (top < 0.05f)	// no usable colour key: our defaults
+		{
+			if (kind == KIND_TOXIN) { r = 0.18f; g = 0.79f; b = 0.26f; }
+			else if (kind == KIND_ANTHRAX) { r = 0.34f; g = 0.38f; b = 0.82f; }
+			else if (kind == KIND_GAMMA) { r = 0.50f; g = 0.22f; b = 0.85f; }
+			else { r = 1.0f; g = 0.66f; b = 0.32f; }
+			top = r > g ? (r > b ? r : b) : (g > b ? g : b);
+		}
+		const float grey = (r + g + b) / 3.0f;
+		const float k = 0.85f / top;	// brightest channel to 0.85
+		out[0] = clamp01((r * 0.8f + grey * 0.2f) * k);
+		out[1] = clamp01((g * 0.8f + grey * 0.2f) * k);
+		out[2] = clamp01((b * 0.8f + grey * 0.2f) * k);
+		*glow = kind == KIND_RADIATION ? 0.30f : 0.18f;
+	}
+}
