@@ -322,8 +322,8 @@ VsOut vs_main(VsIn i)
 
 	float yaw = i.yaw + (float)quad * 2.0944;
 	float2 side = float2(cos(yaw), sin(yaw)) * (mirrored ? -1.0 : 1.0);
-	float w = size.x * i.scale * grow * s;
-	float h = size.y * i.scale * grow * s * flat;
+	float w = size.x * i.scale * grow * s * misc.w;
+	float h = size.y * i.scale * grow * s * flat * misc.w;
 	float3 p = i.pos;
 	// the tight quad: only the drawn part of the cell (x0..x1), the root stays at the cell's bottom centre
 	float fx = lerp(size.w, size.w + (rect.y - rect.x) * 8.0, u);
@@ -357,7 +357,7 @@ float4 ps_main(VsOut i, bool front : SV_IsFrontFace) : SV_Target
 		clip(t.a - 0.1);
 	float4 nm = atlasN.Sample(linearClamp, i.uv);
 	// colour: the card's own colour pulled towards the ground's (grassart's rule)
-	float3 col = t.rgb * lerp(float3(1, 1, 1), i.tint.rgb, i.tint.a * nm.a);
+	float3 col = t.rgb * lerp(float3(1, 1, 1), i.tint.rgb, i.tint.a * nm.a * 0.7);
 	// normal: card space (x right, y up, z towards the viewer) to the world, half way to straight up (like the ground's light)
 	float3 nc = nm.rgb * 2.0 - 1.0;
 	float3 right = float3(i.side.xy, 0);
@@ -367,7 +367,7 @@ float4 ps_main(VsOut i, bool front : SV_IsFrontFace) : SV_Target
 	float3 L = ambient.rgb;
 	[unroll] for (int k = 0; k < 3; ++k)
 		L += lightCol[k].rgb * saturate(dot(nw, lightDir[k].xyz));
-	L *= lerp(0.78, 1.04, i.side.z) * lerp(0.35, 1.0, i.side.w);
+	L *= lerp(0.72, 1.18, i.side.z) * lerp(0.35, 1.0, i.side.w);	// dark roots, sunlit tips: the tufts read against the ground
 	float a = misc.y > 0.5 ? saturate((t.a - 0.5) / max(fwidth(t.a), 0.0001) + 0.5) : 1.0;
 	return float4(col * L, a);
 }
@@ -1308,7 +1308,7 @@ void W3DRemasterGrass_Draw(CameraClass& camera)
 		c.misc[0] = updateShroud(ctx, c.shroud) ? 1.0f : 0.0f;
 		c.misc[1] = samples > 1 ? 1.0f : 0.0f;
 		c.misc[2] = zoomFade;
-		c.misc[3] = 0.0f;
+		c.misc[3] = 1.7f;	// the cards' sizes x 1.7: grass 3-6 units, shrubs up to ~7 (infantry ~10, and flattened round units)
 		const UINT stride = sizeof(ZhrGrass::Instance), offset = 0;
 		ctx->IASetInputLayout(s_layout);
 		ctx->IASetVertexBuffers(0, 1, &s_instances, &stride, &offset);
