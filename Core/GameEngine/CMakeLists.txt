@@ -172,6 +172,7 @@ set(GAMEENGINE_SRC
     Include/GameClient/RemasterBattleScars.h
     Include/GameClient/RemasterSharpHUD.h
     Include/GameClient/RemasterHeatHaze.h
+    Include/GameClient/RemasterButtonKeys.h
     Include/GameClient/RemasterMapSelect.h
     Include/GameClient/RemasterMapSelectMath.h
     Include/GameClient/Gadget.h
@@ -818,6 +819,7 @@ set(GAMEENGINE_SRC
     Source/GameClient/LanguageFilter.cpp
     Source/GameClient/Line2D.cpp
     Source/GameClient/MapUtil.cpp
+    Source/GameClient/RemasterButtonKeys.cpp
     Source/GameClient/RemasterMapSelect.cpp
     Source/GameClient/MessageStream/CommandXlat.cpp
     Source/GameClient/MessageStream/GUICommandTranslator.cpp

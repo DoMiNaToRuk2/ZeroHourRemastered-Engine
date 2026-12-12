@@ -58,6 +58,7 @@
 #include "GameClient/Keyboard.h"
 #include "GameClient/GameText.h"
 #include "Common/AudioEventRTS.h"
+#include "GameClient/RemasterButtonKeys.h"	// 0 Hour Remastered (uifix): the player's own button letters
 //-----------------------------------------------------------------------------
 // DEFINES ////////////////////////////////////////////////////////////////////
 //-----------------------------------------------------------------------------
@@ -164,10 +165,16 @@ Bool HotKeyManager::executeHotKey( const AsciiString& keyIn )
 	key.toLower();
 	HotKeyMap::iterator it = m_hotKeyMap.find(key);
 	if( it == m_hotKeyMap.end() )
+	{
+		if (TheRemasterButtonKeyPressed)
+			TheRemasterButtonKeyPressed(nullptr, key);	// testing aid only (null in play)
 		return FALSE;
+	}
 	GameWindow *win = it->second.m_win;
 	if( !win )
 		return FALSE;
+	if (TheRemasterButtonKeyPressed)
+		TheRemasterButtonKeyPressed(win, key);	// testing aid only (null in play)
 	if( !BitIsSet( win->winGetStatus(), WIN_STATUS_HIDDEN ) )
 	{
 		if( BitIsSet( win->winGetStatus(), WIN_STATUS_ENABLED ) )
@@ -196,7 +203,19 @@ Bool HotKeyManager::executeHotKey( const AsciiString& keyIn )
 //-----------------------------------------------------------------------------
 AsciiString HotKeyManager::searchHotKey( const AsciiString& label)
 {
-	return searchHotKey(TheGameText->fetch(label));
+	// 0 Hour Remastered (uifix): with UserData\ZHR_KeyBindings.ini [Buttons] the '&' moves to the player's letter; else the
+	// game's own text, as before.
+	UnicodeString text = TheGameText->fetch(label);
+	RemasterButtonKeys_Relabel(label, text);
+	return searchHotKey(text);
+}
+
+GameWindow *HotKeyManager::findHotKeyWindow( const AsciiString& keyIn ) const
+{
+	AsciiString key = keyIn;
+	key.toLower();
+	HotKeyMap::const_iterator it = m_hotKeyMap.find(key);
+	return it == m_hotKeyMap.end() ? nullptr : it->second.m_win;
 }
 
 //-----------------------------------------------------------------------------

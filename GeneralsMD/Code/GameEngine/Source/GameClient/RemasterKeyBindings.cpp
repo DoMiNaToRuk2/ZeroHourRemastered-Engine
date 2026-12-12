@@ -24,10 +24,22 @@
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
 
 #include "GameClient/RemasterKeyBindings.h"
+#include "GameClient/RemasterButtonKeys.h"	// uifix: [Buttons] = the command-bar button letters
 
 #include "Common/GlobalData.h"
 #include "Common/MessageStream.h"
 #include "GameClient/GameClient.h"
+#include "GameClient/ControlBar.h"
+#include "GameClient/Drawable.h"
+#include "GameClient/GadgetPushButton.h"
+#include "GameClient/GameText.h"
+#include "GameClient/GameWindow.h"
+#include "GameClient/HotKey.h"
+#include "GameClient/InGameUI.h"
+#include "Common/Player.h"
+#include "Common/PlayerList.h"
+#include "Common/ThingTemplate.h"
+#include "GameLogic/Object.h"
 #include "GameClient/KeyDefs.h"
 #include "GameClient/MetaEvent.h"
 #include "GameClient/Shell.h"
@@ -131,7 +143,35 @@ namespace
 	{
 		int changed = 0;
 		int skipped = 0;
+		int buttons = 0;	///< [Buttons] lines taken (uifix)
 	};
+
+	/// uifix: one [Buttons] line "BUTTON TEXT LABEL = KEY" (a letter / digit key, or KEY_NONE = no letter).
+	void applyButtonLine(const std::string& rawLine, bool log, ApplyResult& res)
+	{
+		std::string line = rawLine;
+		const size_t cut = line.find_first_of(";#");
+		if (cut != std::string::npos)
+			line.erase(cut);
+		line = trim(line);
+		if (line.empty())
+			return;
+		const size_t eq = line.find('=');
+		const std::string name = eq == std::string::npos ? std::string() : trim(line.substr(0, eq));
+		char keyWord[64] = { 0 };
+		const int words = eq == std::string::npos ? 0 : sscanf(line.substr(eq + 1).c_str(), "%63s", keyWord);
+		const int key = words >= 1 ? lookupName(KeyNames, keyWord) : -1;
+		if (name.empty() || key < 0 || !RemasterButtonKeys_Set(name.c_str(), key))
+		{
+			++res.skipped;
+			if (log)
+				klog("RemasterKeys: button line '%s' skipped (needs BUTTON TEXT LABEL = a letter or digit key, or KEY_NONE)", line.c_str());
+			return;
+		}
+		++res.buttons;
+		if (log)
+			klog("RemasterKeys: button %s -> %s", name.c_str(), keyWord);
+	}
 
 	/// One line "COMMAND = KEY [MODIFIER]". Returns true when it changed a command (or set it to what it already was).
 	bool applyLine(MetaMap* map, const std::string& rawLine, bool log, ApplyResult& res)
@@ -197,12 +237,20 @@ namespace
 	{
 		ApplyResult res;
 		size_t pos = 0;
+		bool buttons = false;	// uifix: inside [Buttons]
 		while (pos <= text.size())
 		{
 			size_t nl = text.find('\n', pos);
 			if (nl == std::string::npos)
 				nl = text.size();
-			applyLine(map, text.substr(pos, nl - pos), log, res);
+			const std::string line = text.substr(pos, nl - pos);
+			const std::string t = trim(line);
+			if (!t.empty() && t[0] == '[')
+				buttons = _strnicmp(t.c_str(), "[Buttons]", 9) == 0;
+			else if (buttons)
+				applyButtonLine(line, log, res);
+			else
+				applyLine(map, line, log, res);
 			pos = nl + 1;
 		}
 		return res;
@@ -291,6 +339,27 @@ namespace
 			++count;
 		check(count == (int)saved.size(), "no command added or removed");
 
+		// uifix: [Buttons] (the command-bar button letters)
+		check(r.buttons == 0 && RemasterButtonKeys_Count() == 0, "no button lines outside [Buttons]");
+		ApplyResult b = applyText(map, "[KeyBindings]\r\nSCATTER = KEY_X\r\n[Buttons]\r\nCONTROLBAR:ConstructAmericaPowerPlant = KEY_J\r\n"
+			"CONTROLBAR:ConstructAmericaBarracks = KEY_F1\r\nCONTROLBAR:Stop = KEY_NONE\r\nSELECT_ALL = KEY_K\r\n[KeyBindings]\r\n", false);
+		check(b.buttons == 3 && b.skipped == 1 && RemasterButtonKeys_Count() == 3, "[Buttons]: 3 good lines (a letter, KEY_NONE, a command name is a label there), F1 skipped");
+		check(recIs(map, "SELECT_ALL", MK_J, NONE), "a command name inside [Buttons] never changes the command's key");
+		{
+			UnicodeString t = L"Powe&r Plant";
+			check(RemasterButtonKeys_Relabel("controlbar:constructamericapowerplant", t) && t.compare(L"Power Plant (&J)") == 0,
+				"Powe&r Plant -> J: not in the text, so ' (&J)' is added (labels not case sensitive)");
+			UnicodeString u = L"&Barracks";
+			check(!RemasterButtonKeys_Relabel("CONTROLBAR:ConstructAmericaBarracks", u) && u.compare(L"&Barracks") == 0, "a skipped line keeps the game's letter");
+			check(RemasterButtonKeys_MoveAmp(L"&Power Plant", L'l').compare(L"Power P&lant") == 0, "the '&' moves to the first matching letter");
+			check(RemasterButtonKeys_MoveAmp(L"Powe&r Plant", L'P').compare(L"&Power Plant") == 0, "upper / lower case both match");
+			check(RemasterButtonKeys_MoveAmp(L"&Stop", 0).compare(L"Stop") == 0, "no key = no letter");
+			check(RemasterButtonKeys_MoveAmp(L"Cluster M&ines", L'7').compare(L"Cluster Mines (&7)") == 0, "a digit works");
+			check(TheHotKeyManager == nullptr || TheHotKeyManager->searchHotKey(UnicodeString(L"Power Plant (&J)")).compareNoCase("j") == 0,
+				"the game's own letter search finds the new letter");
+		}
+		RemasterButtonKeys_Clear();
+
 		for (const Saved& s : saved)
 		{
 			s.rec->m_key = s.key;
@@ -350,6 +419,140 @@ namespace
 			klog("RemasterKeys test: done (%d presses)", n);
 	}
 
+	// ---------------------------------------------------------------------------------------------------------------
+	// uifix in-game test (-remasterButtonKeysTest <logic frame>): from that game frame, selects the local player's object whose
+	// buttons include the first [Buttons] label (a dozer / worker first), presses the game's own letter, then the new letter,
+	// through the real key path, logs what each pressed, and keeps the pressed button's tooltip shown (pictures).
+	int s_btnStart = 0;
+	int s_btnStage = 0;
+	AsciiString s_btnLabel;
+	Int s_btnKey = KEY_NONE;
+	AsciiString s_btnOldLetter, s_btnNewLetter;
+	GameWindow* s_btnWin = nullptr;
+	const char* s_btnPressing = "";
+
+	void btnPressed(GameWindow* win, const AsciiString& key)
+	{
+		const CommandButton* cb = win ? (const CommandButton*)GadgetButtonGetData(win) : nullptr;
+		klog("RemasterButtonKeys test: %s letter '%s' -> %s%s", s_btnPressing, key.str(), win ? "pressed button " : "no button",
+			win ? (cb ? cb->getTextLabel().str() : "(not a command button)") : "");
+	}
+
+	bool objectHasLabel(const Object* obj, const AsciiString& label)
+	{
+		if (TheControlBar == nullptr || obj == nullptr)
+			return false;
+		const CommandSet* cs = TheControlBar->findCommandSet(obj->getCommandSetString());
+		if (cs == nullptr)
+			return false;
+		for (Int i = 0; i < MAX_COMMANDS_PER_SET; ++i)
+		{
+			const CommandButton* b = cs->getCommandButton(i);
+			if (b && b->getTextLabel().compareNoCase(label) == 0)
+				return true;
+		}
+		return false;
+	}
+
+	void pressLetter(const AsciiString& letter, const char* what)
+	{
+		char name[16];
+		snprintf(name, sizeof(name), "KEY_%c", (char)toupper((unsigned char)letter.getCharAt(0)));
+		const int key = lookupName(KeyNames, name);
+		s_btnPressing = what;
+		klog("RemasterButtonKeys test: pressing %s letter %s", what, name);
+		appendRawKey(key, KEY_STATE_DOWN);
+		appendRawKey(key, KEY_STATE_UP);
+	}
+
+	void buttonTestTick()
+	{
+		if (TheGameLogic == nullptr || !TheGameLogic->isInGame() || (TheShell != nullptr && TheShell->isShellActive()) || TheInGameUI == nullptr)
+			return;
+		const int f = (int)TheGameLogic->getFrame();
+		if (s_btnStage == 0 && f >= s_btnStart)
+		{
+			s_btnStage = 1;
+			Player* me = ThePlayerList ? ThePlayerList->getLocalPlayer() : nullptr;
+			const Object* pick = nullptr;
+			for (int pass = 0; pass < 2 && pick == nullptr; ++pass)
+			{
+				for (Int n = 0; pick == nullptr && RemasterButtonKeys_Get(n, s_btnLabel, s_btnKey); ++n)
+				{
+					for (Object* o = TheGameLogic->getFirstObject(); o != nullptr; o = o->getNextObject())
+					{
+						if (o->getControllingPlayer() != me || o->isEffectivelyDead() || !o->isSelectable() || o->getDrawable() == nullptr)
+							continue;
+						if (pass == 0 && !o->isKindOf(KINDOF_DOZER))
+							continue;
+						if (objectHasLabel(o, s_btnLabel))
+						{
+							pick = o;
+							break;
+						}
+					}
+				}
+			}
+			if (pick == nullptr)
+			{
+				klog("RemasterButtonKeys test: FAILED - no object of the local player has a button from the [Buttons] lines");
+				s_btnStage = 9;
+				return;
+			}
+			s_btnOldLetter = TheHotKeyManager ? TheHotKeyManager->searchHotKey(TheGameText->fetch(s_btnLabel)) : AsciiString::TheEmptyString;
+			UnicodeString now = TheGameText->fetch(s_btnLabel);
+			RemasterButtonKeys_Relabel(s_btnLabel, now);
+			s_btnNewLetter = TheHotKeyManager ? TheHotKeyManager->searchHotKey(now) : AsciiString::TheEmptyString;
+			AsciiString a1, a2;
+			a1.translate(TheGameText->fetch(s_btnLabel));
+			a2.translate(now);
+			klog("RemasterButtonKeys test: frame %d, selecting %s (%s) for button %s: text '%s' -> '%s', letter '%s' -> '%s'", f,
+				pick->getTemplate()->getName().str(), pick->isKindOf(KINDOF_DOZER) ? "a worker" : "not a worker", s_btnLabel.str(),
+				a1.str(), a2.str(), s_btnOldLetter.str(), s_btnNewLetter.str());
+			TheInGameUI->deselectAllDrawables();
+			TheInGameUI->selectDrawable(pick->getDrawable());
+			TheRemasterButtonKeyPressed = &btnPressed;
+			return;
+		}
+		if (s_btnStage == 1 && f >= s_btnStart + 6)
+		{
+			s_btnStage = 2;
+			GameWindow* w = TheHotKeyManager ? TheHotKeyManager->findHotKeyWindow(s_btnNewLetter) : nullptr;
+			const CommandButton* cb = w ? (const CommandButton*)GadgetButtonGetData(w) : nullptr;
+			klog("RemasterButtonKeys test: the command bar has the new letter '%s' on %s", s_btnNewLetter.str(),
+				cb ? cb->getTextLabel().str() : "NO BUTTON");
+			GameWindow* o = TheHotKeyManager ? TheHotKeyManager->findHotKeyWindow(s_btnOldLetter) : nullptr;
+			const CommandButton* ob = o ? (const CommandButton*)GadgetButtonGetData(o) : nullptr;
+			klog("RemasterButtonKeys test: the old letter '%s' is on %s", s_btnOldLetter.str(), ob ? ob->getTextLabel().str() : "no button");
+			s_btnWin = w;
+			if (s_btnOldLetter.isNotEmpty() && s_btnOldLetter.compareNoCase(s_btnNewLetter) != 0)
+				pressLetter(s_btnOldLetter, "the game's own");
+			return;
+		}
+		if (s_btnStage == 2 && f >= s_btnStart + 12)
+		{
+			s_btnStage = 3;
+			pressLetter(s_btnNewLetter, "the new");
+			return;
+		}
+		if (s_btnStage == 3 && f >= s_btnStart + 15)
+		{
+			s_btnStage = 4;
+			const ThingTemplate* place = TheInGameUI->getPendingPlaceType();
+			klog("RemasterButtonKeys test: after the new letter: placing a building = %s", place ? place->getName().str() : "none");
+			TheRemasterButtonKeyPressed = nullptr;
+			klog("RemasterButtonKeys test: done");
+		}
+		if (s_btnStage == 4 && s_btnWin != nullptr && TheControlBar != nullptr)
+			TheControlBar->showBuildTooltipLayout(s_btnWin);	// keep the tooltip up for the pictures
+	}
+
+	void frameTickBoth()
+	{
+		testFrameTick();
+		buttonTestTick();
+	}
+
 	Bool testKeyResult(Int key, Int modState, Int keyState, GameMessage::Type meta)
 	{
 		if ((keyState & KEY_STATE_DOWN) == 0 && meta == GameMessage::MSG_INVALID)
@@ -386,6 +589,8 @@ void RemasterKeyBindings_Apply(MetaMap* map)
 		fclose(f);
 		const ApplyResult res = applyText(map, text, true);
 		klog("RemasterKeys: %d key(s) changed from %s (%d line(s) skipped)", res.changed, path.c_str(), res.skipped);
+		if (res.buttons > 0)
+			klog("RemasterKeys: %d button letter(s) changed (build / ability buttons)", res.buttons);
 	}
 	else
 	{
@@ -397,5 +602,13 @@ void RemasterKeyBindings_Apply(MetaMap* map)
 		TheRemasterKeyHooks.onFrameTick = &testFrameTick;
 		TheRemasterKeyHooks.onKeyResult = &testKeyResult;
 		klog("RemasterKeys test: on - test key presses from game frame 120");
+	}
+
+	std::string btnFrame;
+	if (commandLineArg("-remasterButtonKeysTest", &btnFrame))
+	{
+		s_btnStart = atoi(btnFrame.c_str());
+		TheRemasterKeyHooks.onFrameTick = TheRemasterKeyHooks.onFrameTick ? &frameTickBoth : &buttonTestTick;
+		klog("RemasterButtonKeys test: on - from game frame %d (%d button label(s) in the file)", s_btnStart, RemasterButtonKeys_Count());
 	}
 }

@@ -5,6 +5,9 @@
 
 #include "GameClient/RemasterMapSelect.h"
 #include "GameClient/RemasterMapSelectMath.h"
+#include "GameClient/RemasterPreviewUpscale.h"	// uifix: sharper larger preview
+#include "Common/FileSystem.h"
+#include "Common/file.h"
 
 #include "Common/GlobalData.h"
 #include "Common/NameKeyGenerator.h"
@@ -23,6 +26,7 @@
 #include "GameClient/Shell.h"
 #include "GameNetwork/GeneralsOnline/NGMP_include.h"	// NetworkLog (release log)
 
+#include <map>
 #include <set>
 #include <stdio.h>
 
@@ -41,6 +45,7 @@ namespace
 	GameWindow* s_search = nullptr;
 	GameWindow* s_favButton = nullptr;
 	GameWindow* s_big = nullptr;
+	bool s_noSharp = false;	///< uifix testing aid -remasterMapSelectDemo ...,nosharp: the game's own (soft) picture, for before/after pictures
 	GameWinDrawFunc s_previewDraw = nullptr;	///< the preview's own draw function (W3DDrawMapPreview)
 	GameWinDrawFunc s_searchDraw = nullptr;	///< the text entry's own draw function
 	DisplayString* s_hint = nullptr;	///< "Search maps" shown in the empty box
@@ -119,6 +124,8 @@ namespace
 			pos = end + 1;
 			if (_stricmp(tok.c_str(), "hover") == 0)
 				s_demo.hover = true;
+			else if (_stricmp(tok.c_str(), "nosharp") == 0)
+				s_noSharp = true;	// uifix: the game's own picture in the larger preview (before/after)
 			else if (_strnicmp(tok.c_str(), "search=", 7) == 0)
 				s_demo.search = widen(tok.substr(7));
 			else if (_strnicmp(tok.c_str(), "fav=", 4) == 0)
@@ -274,6 +281,81 @@ namespace
 			s_big->winHide(!show);
 	}
 
+	/// uifix: a 4x sharper copy of a map's preview picture for the larger preview (made once per map, kept next to the game's
+	/// own copy in UserData\MapPreviews as <name>_zhr4x.tga). nullptr = use the game's picture (file missing or not a TGA).
+	const Image* sharpPreview(const Image* src)
+	{
+		static std::map<std::string, const Image*> s_made;
+		if (src == nullptr || TheGlobalData == nullptr || TheFileSystem == nullptr || TheMappedImageCollection == nullptr)
+			return nullptr;
+		const std::string key = src->getName().str();
+		auto it = s_made.find(key);
+		if (it != s_made.end())
+			return it->second;
+		s_made[key] = nullptr;
+
+		AsciiString fn = src->getFilename();
+		if (fn.isEmpty() || fn.getLength() < 5)
+			return nullptr;
+		AsciiString dir;
+		dir.format(MAP_PREVIEW_DIR_PATH, TheGlobalData->getPath_UserData().str());
+		AsciiString srcPath = dir;
+		srcPath.concat(fn);
+		File* in = TheFileSystem->openFile(srcPath.str(), File::READ | File::BINARY);
+		if (in == nullptr)
+		{
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterMapSelect: sharp preview: %s not found - the game's picture is used", srcPath.str());
+			return nullptr;
+		}
+		const Int size = in->seek(0, File::END);
+		in->seek(0, File::START);
+		std::vector<uint8_t> bytes(size > 0 ? (size_t)size : 0);
+		const bool readOk = size > 0 && in->read(bytes.data(), size) == size;
+		in->close();
+		std::vector<uint8_t> px;
+		int w = 0, h = 0;
+		uint8_t desc = 0;
+		if (!readOk || !ZhrPreviewUpscale::readTga(bytes, px, w, h, desc))
+		{
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterMapSelect: sharp preview: %s is not a picture we read - the game's picture is used", srcPath.str());
+			return nullptr;
+		}
+		const int scale = (w <= 256 && h <= 256) ? 4 : 2;
+		const std::vector<uint8_t> big = ZhrPreviewUpscale::upscale(px, w, h, scale, 1.2f);
+		const std::vector<uint8_t> tga = ZhrPreviewUpscale::writeTga(big, w * scale, h * scale, desc);
+
+		AsciiString outName = fn;
+		outName.truncateBy(4);	// ".tga"
+		outName.concat("_zhr4x.tga");
+		AsciiString outPath = dir;
+		outPath.concat(outName);
+		File* out = TheFileSystem->openFile(outPath.str(), File::WRITE | File::CREATE | File::BINARY);
+		const bool wrote = out != nullptr && out->write(tga.data(), (Int)tga.size()) == (Int)tga.size();
+		if (out)
+			out->close();
+		if (!wrote)
+		{
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterMapSelect: sharp preview: could not write %s - the game's picture is used", outPath.str());
+			return nullptr;
+		}
+		AsciiString imageName = src->getName();
+		imageName.concat("_zhr4x");
+		Image* image = newInstance(Image);
+		image->setName(imageName);
+		image->setFilename(outName);
+		image->setStatus(IMAGE_STATUS_NONE);
+		Region2D uv;
+		uv.lo.x = 0.0f; uv.lo.y = 0.0f; uv.hi.x = 1.0f; uv.hi.y = 1.0f;
+		image->setUV(&uv);
+		image->setTextureWidth(w * scale);
+		image->setTextureHeight(h * scale);
+		TheMappedImageCollection->addImage(image);
+		s_made[key] = image;
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterMapSelect: sharp preview %s: %dx%d -> %dx%d (bicubic x%d + sharpen)", outName.str(), w, h,
+			w * scale, h * scale, scale);
+		return image;
+	}
+
 	void bigDraw(GameWindow* window, WinInstanceData*)
 	{
 		if (s_preview == nullptr)
@@ -291,6 +373,12 @@ namespace
 		ICoord2D ul, lr;
 		findDrawPositions(x + 4, y + 4, w - 8, h - 8, mmd->m_extent, &ul, &lr);
 		const Image* image = s_preview->winGetEnabledImage(0);
+		if (image && !s_noSharp)
+		{
+			const Image* sharp = sharpPreview(image);	// uifix: 4x sharper copy of the same picture
+			if (sharp)
+				image = sharp;
+		}
 		if (BitIsSet(s_preview->winGetStatus(), WIN_STATUS_IMAGE) && image)
 			TheDisplay->drawImage(image, ul.x, ul.y, lr.x, lr.y);
 		else
