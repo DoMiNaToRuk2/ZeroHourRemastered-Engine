@@ -173,6 +173,13 @@ namespace
 	int s_shroudW = 0, s_shroudH = 0;
 	std::vector<unsigned char> s_shroudData;
 	unsigned int s_shroudTick = 0;
+	// burnt ground (scorch marks): 2 texels per 10 x 10 cell over the whole height map, 0 = untouched, 255 = burnt
+	ID3D11Texture2D* s_burn = nullptr;
+	ID3D11ShaderResourceView* s_burnSRV = nullptr;
+	std::vector<unsigned char> s_burnData;
+	int s_burnW = 0, s_burnH = 0, s_burnBorder = 0;
+	bool s_burnDirty = false;
+	unsigned int s_burnMarks = 0;
 	ID3D11SamplerState* s_sampler = nullptr;
 	ID3D11SamplerState* s_pointClamp = nullptr;
 	ID3D11BlendState* s_blend = nullptr;
@@ -216,6 +223,7 @@ namespace
 		float circleCount[4];
 		float cardRect[ZhrGrassArt::kCardCount][4];	// u0, u1 (atlas), v top (atlas), v bottom (atlas)
 		float cardSize[ZhrGrassArt::kCardCount][4];	// the cell's width, height x y1 / cell, sway, x0 / cell
+		float burnMap[4];	// world to burn uv: (x + [0], y + [1]) x ([2], [3]); [2] 0 = no burn map
 	};
 	static_assert(sizeof(Constants) % 16 == 0, "constant buffer size");
 
@@ -236,10 +244,12 @@ cbuffer C : register(b0)
 	float4 circleCount;
 	float4 cardRect[32];
 	float4 cardSize[32];
+	float4 burnMap;	// world to burn uv: (x + xy) * zw
 };
 Texture2D atlas : register(t0);
 Texture2D<float> shroudTex : register(t1);
 Texture2D atlasN : register(t2);
+Texture2D<float> burnTex : register(t3);
 SamplerState linearClamp : register(s0);
 SamplerState shroudSampler : register(s1);
 
@@ -287,6 +297,10 @@ VsOut vs_main(VsIn i)
 	float sh = misc.x > 0.5 ? shroudTex.SampleLevel(shroudSampler, suv, 0) : 1.0;
 	s *= saturate(sh * 6.0);
 
+	// burnt ground (scorch marks, craters, wrecks): low, sparse and dark
+	float burn = burnMap.z > 0.0 ? burnTex.SampleLevel(shroudSampler, (i.pos.xy + burnMap.xy) * burnMap.zw, 0) : 0.0;
+	s *= 1.0 - burn * (i.seed > 0.35 ? 1.0 : 0.6);
+
 	// flattening round units, clearing under structures
 	float flat = 1.0;
 	float2 push = 0;
@@ -328,6 +342,8 @@ VsOut vs_main(VsIn i)
 	o.uv = float2(lerp(rect.x, rect.y, u), lerp(rect.w, rect.z, v));
 	o.tint = i.tint;
 	o.tint.rgb *= 1.6 * (0.94 + 0.12 * frac(i.seed * 7.31));	// +-6 % brightness jitter
+	o.tint.rgb *= lerp(float3(1, 1, 1), float3(0.32, 0.27, 0.22), burn);	// scorched stubble
+	o.tint.a = lerp(o.tint.a, 1.0, burn);
 	o.side = float4(side, v, saturate(sh));
 	return o;
 }
@@ -375,6 +391,9 @@ float4 ps_main(VsOut i, bool front : SV_IsFrontFace) : SV_Target
 		SafeRelease(s_shroudSRV);
 		SafeRelease(s_shroud);
 		s_shroudW = s_shroudH = 0;
+		SafeRelease(s_burnSRV);
+		SafeRelease(s_burn);
+		s_burnDirty = !s_burnData.empty();
 		SafeRelease(s_sampler);
 		SafeRelease(s_pointClamp);
 		SafeRelease(s_blend);
@@ -735,6 +754,15 @@ float4 ps_main(VsOut i, bool front : SV_IsFrontFace) : SV_Target
 			}
 		std::vector<unsigned char> road((size_t)W * H, 0);
 		markRoads(road, W, H, border);
+		if (s_burnW != W * 2 || s_burnH != H * 2 || s_burnBorder != border)
+		{
+			s_burnW = W * 2;
+			s_burnH = H * 2;
+			s_burnBorder = border;
+			s_burnData.assign((size_t)s_burnW * s_burnH, 0);
+			s_burnMarks = 0;
+			s_burnDirty = false;
+		}
 		const int candidates = ZhrGrass::candidatesPerCell(density);
 		const int patchesX = (W + kPatchCells - 1) / kPatchCells, patchesY = (H + kPatchCells - 1) / kPatchCells;
 		std::vector<std::vector<ZhrGrass::Instance> > byPatch((size_t)patchesX * patchesY);
@@ -885,6 +913,41 @@ float4 ps_main(VsOut i, bool front : SV_IsFrontFace) : SV_Target
 		return true;
 	}
 
+	/// The burn map into its texture when a mark was added (or the device was made again)
+	bool updateBurn(ID3D11DeviceContext* ctx, float* burnConst)
+	{
+		if (s_burnMarks == 0 || s_burnData.empty())
+			return false;
+		if (s_burn == nullptr)
+		{
+			D3D11_TEXTURE2D_DESC td = {};
+			td.Width = (UINT)s_burnW;
+			td.Height = (UINT)s_burnH;
+			td.MipLevels = 1;
+			td.ArraySize = 1;
+			td.Format = DXGI_FORMAT_R8_UNORM;
+			td.SampleDesc.Count = 1;
+			td.Usage = D3D11_USAGE_DEFAULT;
+			td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+			if (FAILED(s_device->CreateTexture2D(&td, nullptr, &s_burn)) || FAILED(s_device->CreateShaderResourceView(s_burn, nullptr, &s_burnSRV)))
+			{
+				SafeRelease(s_burn);
+				return false;
+			}
+			s_burnDirty = true;
+		}
+		if (s_burnDirty)
+		{
+			ctx->UpdateSubresource(s_burn, 0, nullptr, s_burnData.data(), (UINT)s_burnW, 0);
+			s_burnDirty = false;
+		}
+		burnConst[0] = (float)s_burnBorder * MAP_XY_FACTOR;
+		burnConst[1] = (float)s_burnBorder * MAP_XY_FACTOR;
+		burnConst[2] = 1.0f / ((float)s_burnW * MAP_XY_FACTOR * 0.5f);
+		burnConst[3] = 1.0f / ((float)s_burnH * MAP_XY_FACTOR * 0.5f);
+		return true;
+	}
+
 	/// Up to kMaxCircles drawables near the camera's look-at: units flatten the grass, structures clear it. Only drawables the
 	/// player sees (not hidden, not under the shroud), so the grass never gives anything away.
 	int gatherCircles(float (*out)[4], float lookX, float lookY, float reach)
@@ -974,6 +1037,37 @@ void W3DRemasterGrass_DeviceReady(IRemasterD3D11Ext* ext)
 	(void)ext;
 	if (W3DRemasterGrass_On())
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterGrass: this build has no native renderer; off");
+#endif
+}
+
+void W3DRemasterGrass_AddScorch(float x, float y, float radius)
+{
+#if RTS_REMASTER_D3D11
+	if (s_mode <= 0 || s_burnData.empty() || !(radius > 0.0f) || !(radius < 2000.0f) || x != x || y != y)
+		return;
+	// the burn: full inside 0.75 x the radius, fading to nothing at 1.05 x (texels of 5 world units)
+	const float texel = MAP_XY_FACTOR * 0.5f;
+	const float cx = x / texel + (float)s_burnBorder * 2.0f, cy = y / texel + (float)s_burnBorder * 2.0f;
+	const float r0 = radius * 0.75f / texel, r1 = radius * 1.05f / texel + 0.5f;
+	const int x0 = std::max(0, (int)floorf(cx - r1)), x1 = std::min(s_burnW - 1, (int)ceilf(cx + r1));
+	const int y0 = std::max(0, (int)floorf(cy - r1)), y1 = std::min(s_burnH - 1, (int)ceilf(cy + r1));
+	for (int ty = y0; ty <= y1; ++ty)
+		for (int tx = x0; tx <= x1; ++tx)
+		{
+			const float dx = (float)tx + 0.5f - cx, dy = (float)ty + 0.5f - cy;
+			const float d = sqrtf(dx * dx + dy * dy);
+			const float k = d <= r0 ? 1.0f : (d >= r1 ? 0.0f : 1.0f - (d - r0) / (r1 - r0));
+			unsigned char& b = s_burnData[(size_t)ty * s_burnW + tx];
+			const unsigned char v = (unsigned char)(k * 255.0f + 0.5f);
+			if (v > b)
+				b = v;
+		}
+	++s_burnMarks;
+	s_burnDirty = true;
+#else
+	(void)x;
+	(void)y;
+	(void)radius;
 #endif
 }
 
@@ -1204,7 +1298,6 @@ void W3DRemasterGrass_Draw(CameraClass& camera)
 		c.misc[1] = samples > 1 ? 1.0f : 0.0f;
 		c.misc[2] = zoomFade;
 		c.misc[3] = 0.0f;
-		ctx->UpdateSubresource(s_constants, 0, nullptr, &c, 0, 0);
 		const UINT stride = sizeof(ZhrGrass::Instance), offset = 0;
 		ctx->IASetInputLayout(s_layout);
 		ctx->IASetVertexBuffers(0, 1, &s_instances, &stride, &offset);
@@ -1215,8 +1308,12 @@ void W3DRemasterGrass_Draw(CameraClass& camera)
 		ctx->PSSetShader(s_ps, nullptr, 0);
 		ctx->VSSetConstantBuffers(0, 1, &s_constants);
 		ctx->PSSetConstantBuffers(0, 1, &s_constants);
-		ID3D11ShaderResourceView* vsViews[2] = { nullptr, c.misc[0] > 0.5f ? s_shroudSRV : nullptr };
-		ctx->VSSetShaderResources(0, 2, vsViews);
+		const bool burnOn = updateBurn(ctx, c.burnMap);
+		if (!burnOn)
+			c.burnMap[0] = c.burnMap[1] = c.burnMap[2] = c.burnMap[3] = 0.0f;
+		ctx->UpdateSubresource(s_constants, 0, nullptr, &c, 0, 0);
+		ID3D11ShaderResourceView* vsViews[4] = { nullptr, c.misc[0] > 0.5f ? s_shroudSRV : nullptr, nullptr, burnOn ? s_burnSRV : nullptr };
+		ctx->VSSetShaderResources(0, 4, vsViews);
 		ID3D11SamplerState* samplers[2] = { s_sampler, s_pointClamp };
 		ctx->VSSetSamplers(0, 2, samplers);
 		ID3D11ShaderResourceView* psViews[3] = { s_atlasSRV, nullptr, s_atlasNSRV };

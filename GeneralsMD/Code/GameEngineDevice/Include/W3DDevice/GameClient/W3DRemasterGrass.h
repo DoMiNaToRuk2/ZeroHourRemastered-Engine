@@ -33,3 +33,5 @@ bool W3DRemasterGrass_On();	///< the switch (false when headless)
 void W3DRemasterGrass_DeviceReady(IRemasterD3D11Ext* ext);	///< once the renderer's extension is known (W3DRemaster_InitRendererFeatures)
 void W3DRemasterGrass_Draw(CameraClass& camera);	///< inside the OPAQUE pass's begin of the tactical view's scene
 void W3DRemasterGrass_Shutdown();
+/// A scorch mark / crater / wreck patch at x, y (BaseHeightMapRenderObjClass::addScorch): the ground cover there burns low and dark
+void W3DRemasterGrass_AddScorch(float x, float y, float radius);
