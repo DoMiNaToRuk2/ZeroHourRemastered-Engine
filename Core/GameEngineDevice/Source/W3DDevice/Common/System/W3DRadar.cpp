@@ -31,6 +31,7 @@
 // INCLUDES ///////////////////////////////////////////////////////////////////////////////////////
 #include "Common/AudioEventRTS.h"
 #include "Common/Debug.h"
+#include "Common/FramePacer.h"
 #include "Common/GlobalData.h"
 #include "Common/GameUtility.h"
 #include "Common/Player.h"
@@ -1483,7 +1484,14 @@ void W3DRadar::draw( Int pixelX, Int pixelY, Int width, Int height )
 	TheDisplay->drawImage( m_terrainImage, ul.x, ul.y, lr.x, lr.y );
 
 	// refresh the overlay texture once every so many frames
-	if( TheGameClient->getFrame() % OVERLAY_REFRESH_RATE == 0 )
+	// 0 Hour Remastered smooth mode: several frames are drawn per game step; redraw the dots once
+	// per due game step, not once per drawn frame of it (saves the repeat work at 120-240 fps).
+	static UnsignedInt s_remasterLastOverlayFrame = 0xFFFFFFFF;
+	const UnsignedInt remasterOverlayFrame = TheGameClient->getFrame();
+	const Bool remasterOverlayRepeat = TheFramePacer->isSmoothMotion() && remasterOverlayFrame == s_remasterLastOverlayFrame
+		&& !TheFramePacer->isTimeFrozen() && !TheFramePacer->isGameHalted();
+	s_remasterLastOverlayFrame = remasterOverlayFrame;
+	if( remasterOverlayFrame % OVERLAY_REFRESH_RATE == 0 && !remasterOverlayRepeat )
 	{
 		updateObjectTexture(m_overlayTexture);
 	}

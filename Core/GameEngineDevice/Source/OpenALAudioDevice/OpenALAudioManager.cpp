@@ -64,6 +64,7 @@
 #include "Common/OptionPreferences.h"
 #include "Common/RemasterComfort.h"	// 0 Hour Remastered: RemasterMasterVolume
 #include "GameNetwork/GeneralsOnline/NGMP_include.h"	// NetworkLog (release log)
+#include "W3DDevice/GameClient/W3DRemasterRenderTools.h"	// W3DRemaster_NoteLoadStall (smoothness checks: long-frame log)
 
 #include "GameClient/DebugDisplay.h"
 #include "GameClient/Drawable.h"
@@ -3170,6 +3171,39 @@ AudioFileCache::~AudioFileCache()
 }
 
 //-------------------------------------------------------------------------------------------------
+// 0 Hour Remastered (smoothness checks): how long first-time sound loads hold up the game. A sound is read and
+// unpacked the first time it plays; this times that work and writes the slow ones (2 ms or more: first 12) and a
+// running total (every 64 loads) to the release log, so a "sound loading stall" can be seen or ruled out from a log.
+// Timing only: what is loaded and when is unchanged.
+namespace
+{
+	struct RemasterSoundLoadTimer
+	{
+		LARGE_INTEGER m_start;
+		const AsciiString &m_name;
+		RemasterSoundLoadTimer(const AsciiString &name) : m_name(name) { QueryPerformanceCounter(&m_start); }
+		~RemasterSoundLoadTimer()
+		{
+			static unsigned s_loads = 0, s_slow = 0;
+			static double s_totalMs = 0.0, s_longestMs = 0.0;
+			LARGE_INTEGER now, freq;
+			QueryPerformanceCounter(&now);
+			QueryPerformanceFrequency(&freq);
+			const double ms = (double)(now.QuadPart - m_start.QuadPart) * 1000.0 / (double)freq.QuadPart;
+			++s_loads;
+			s_totalMs += ms;
+			W3DRemaster_NoteLoadStall(ms);
+			if (ms > s_longestMs)
+				s_longestMs = ms;
+			if (ms >= 2.0 && s_slow++ < 12)
+				NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterSoundLoad: slow first load %.1f ms: %s", ms, m_name.str());
+			if ((s_loads % 64) == 0)
+				NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterSoundLoad: %u sounds loaded so far, %.1f ms in total, longest %.1f ms, %u of 2 ms or more",
+					s_loads, s_totalMs, s_longestMs, s_slow);
+		}
+	};
+}
+
 void *AudioFileCache::openFile( AudioEventRTS *eventToOpenFrom )
 {
 	// Protect the entire openFile function
@@ -3200,6 +3234,7 @@ void *AudioFileCache::openFile( AudioEventRTS *eventToOpenFrom )
 	}
 
 	// Couldn't find the file, so actually open it.
+	RemasterSoundLoadTimer remasterSoundLoadTimer(strToFind);
 	File *file = TheFileSystem->openFile(strToFind.str());
 	if (!file) {
 		DEBUG_ASSERTLOG(strToFind.isEmpty(), ("Missing Audio File: '%s'", strToFind.str()));

@@ -1484,7 +1484,14 @@ void ControlBar::update()
 
 
 	// check flashing
-	if( m_flash )
+	// 0 Hour Remastered smooth mode: several frames are drawn per game step, so "frame % 10 == 0"
+	// stays true for all of them. Count each game step once, or a flashing button blinks 2-4x too
+	// fast (and stops too early) at 120-240 fps.
+	static UnsignedInt s_remasterLastFlashFrame = 0xFFFFFFFF;
+	const UnsignedInt remasterFlashFrame = TheGameClient->getFrame();
+	const Bool remasterFlashRepeat = TheFramePacer->isSmoothMotion() && remasterFlashFrame == s_remasterLastFlashFrame;
+	s_remasterLastFlashFrame = remasterFlashFrame;
+	if( m_flash && !remasterFlashRepeat )
 	{
 		// go through all the command buttons to see which one needs to flash
 		for( Int i = 0; i < MAX_COMMANDS_PER_SET; ++i )
@@ -3230,6 +3237,16 @@ void ControlBar::updateRadarAttackGlow ()
 {
 	if(!m_radarAttackGlowOn || !m_radarAttackGlowWindow)
 		return;
+	// 0 Hour Remastered smooth mode: count game steps, not drawn frames, so the "under attack" glow
+	// on the radar lasts and blinks the same at 144 or 240 fps as it does at 60.
+	if (TheFramePacer->isSmoothMotion())
+	{
+		static UnsignedInt s_remasterLastGlowFrame = 0xFFFFFFFF;
+		const UnsignedInt frame = TheGameClient->getFrame();
+		if (frame == s_remasterLastGlowFrame)
+			return;
+		s_remasterLastGlowFrame = frame;
+	}
 	m_remainingRadarAttackGlowFrames--;
 	if(m_remainingRadarAttackGlowFrames <= 0)
 	{

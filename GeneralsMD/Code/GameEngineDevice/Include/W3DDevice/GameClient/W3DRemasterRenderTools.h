@@ -41,6 +41,9 @@ void W3DRemaster_CaptureFrameIfRequested();
 void W3DRemaster_AutoTrimFrame();
 /// The trim level now: 0 = everything drawn .. 4 (RemasterAutoTrim::levelText). Read by client drawing code only.
 int W3DRemaster_AutoTrimLevel();
+/// Smoothness checks: tell the long-frame log that this much of the current frame went on a first-time load (sound files).
+/// Any thread. Only feeds the "RemasterLongFrame" release-log lines.
+void W3DRemaster_NoteLoadStall(double milliseconds);
 
 /// -remasterCaptureList (W3DRemasterCaptureList.cpp): saves the finished back buffer as a PNG (the same code as the captures
 /// above); false when it could not be read or written.

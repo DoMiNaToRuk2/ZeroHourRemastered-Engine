@@ -215,9 +215,13 @@ public:
 	void freeTreeBuffers();									 ///< Frees the index and vertex buffers.
 
 private:
-	enum { MAX_TREE_VERTEX=30000,
-					MAX_TREE_INDEX=60000,
-					MAX_TREES=4000};
+	// 0 Hour Remastered (smoothness checks): these were 30000 / 60000 / 4000. With a far or tilted camera over thick
+	// woodland the trees past the 30000th corner were silently left out (the far side of a forest vanished), and a map
+	// could only hold 4000 trees. Drawing only: the trees' game objects never depended on this list. 64000 corners still
+	// fit the 16-bit index buffer (startVertex + index < 65536).
+	enum { MAX_TREE_VERTEX=64000,
+					MAX_TREE_INDEX=192000,
+					MAX_TREES=16000};
 	// 0 Hour Remastered (Phase 6, HD trees; docs/HD_TEXTURES.md section 11): MAX_TILES was 512. An HD tree TGA (2x / 4x)
 	// is read as 4x / 16x as many 64-pixel tiles, so the tile list and the atlas (MAX_TEX_WIDTH in updateTexture) are
 	// bigger. Classic files never reach the old limits, so they build the same atlas as before.

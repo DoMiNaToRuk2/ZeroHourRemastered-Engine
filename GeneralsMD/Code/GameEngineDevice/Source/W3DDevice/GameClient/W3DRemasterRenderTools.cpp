@@ -4068,11 +4068,52 @@ void W3DRemaster_WaterSceneBegin(const CameraClass& camera, bool sceneAllows)
 #endif
 }
 
+// Smoothness checks: the long-frame log. Every drawn frame of a running game (not the menus, not paused, not fast-forward)
+// that took 25 ms or more (and less than 2 s) is written to the release log with the game step it happened in and how much
+// of it was first-time sound loading - the first 40 of a session. It answers "what caused that hitch" from a log. Reads the
+// clock only.
+static volatile LONG s_loadStallMicroseconds = 0;
+
+void W3DRemaster_NoteLoadStall(double milliseconds)
+{
+	if (milliseconds > 0.0 && milliseconds < 60000.0)
+		InterlockedExchangeAdd(&s_loadStallMicroseconds, (LONG)(milliseconds * 1000.0));
+}
+
+static void W3DRemaster_LongFrameLog()
+{
+	static LARGE_INTEGER s_last = {};
+	static unsigned s_logged = 0;
+	LARGE_INTEGER now, freq;
+	QueryPerformanceCounter(&now);
+	QueryPerformanceFrequency(&freq);
+	const LONGLONG last = s_last.QuadPart;
+	s_last = now;
+	const LONG loadUs = InterlockedExchange(&s_loadStallMicroseconds, 0);
+	if (last == 0 || freq.QuadPart <= 0 || s_logged >= 40)
+		return;
+	if (TheGameLogic == nullptr || !TheGameLogic->isInGame() || TheGameLogic->isInShellGame() || TheGameLogic->isGamePaused()
+		|| (TheShell != nullptr && TheShell->isShellActive()) || TheGlobalData->m_TiVOFastMode)
+		return;
+	const double ms = (double)(now.QuadPart - last) * 1000.0 / (double)freq.QuadPart;
+	// "long" = 25 ms or more and at least half as long again as the usual frame just now (so a 30 fps limit is not a hitch)
+	static double s_usualMs = 0.0;
+	const double usual = s_usualMs;
+	if (ms <= 2000.0)
+		s_usualMs = usual <= 0.0 ? ms : usual + (ms - usual) * 0.05;
+	if (ms < 25.0 || ms > 2000.0 || (usual > 0.0 && ms < usual * 1.5))
+		return;
+	++s_logged;
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterLongFrame: %.1f ms between two drawn frames (usual %.1f ms) at logic frame %u; first-time sound loading: %.1f ms of it",
+		ms, usual, TheGameLogic->getFrame(), (double)loadUs / 1000.0);
+}
+
 // Smooth track (RemasterAutoTrim): once per drawn frame. In a running game (not the menus, not paused, not fast-forward)
 // each frame's length goes to the controller; when it moves the level, the renderer's settings follow. Drawing only: reads
 // the clock and whether the game is paused, writes nothing the logic reads.
 void W3DRemaster_AutoTrimFrame()
 {
+	W3DRemaster_LongFrameLog();
 #if RTS_REMASTER_D3D11
 	if (!s_trimOn || s_trimForced)
 		return;
