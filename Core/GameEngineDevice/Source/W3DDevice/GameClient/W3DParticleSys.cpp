@@ -34,6 +34,7 @@
 #include "W3DDevice/GameClient/HeightMap.h"
 #include "W3DDevice/GameClient/W3DSmudge.h"
 #include "W3DDevice/GameClient/W3DSnow.h"
+#include "GameClient/RemasterNewFire.h"	// Zero Hour Remastered (new fire): our own pictures on the fire / fireball particles (drawing only)
 #include "GameClient/RemasterHeatHaze.h"	// 0 Hour Remastered (heat haze): the drawn fire / flame / exhaust systems are noted (read only)
 #include "WW3D2/camera.h"
 #include "WW3D2/dx8wrapper.h"
@@ -53,6 +54,10 @@ static Bool W3DParticle_SoftClassic(const ParticleSystem& system)
 {
 	return system.getPriority() == BUILDUP;
 }
+
+// Zero Hour Remastered (new fire): each fire particle's flipbook moment, next to the manager's own per-particle arrays
+// (made the first time the switch is found on; never used while it is off).
+static ShareBufferClass<uint8>* s_newFireFrames = nullptr;
 
 W3DParticleSystemManager::W3DParticleSystemManager()
 {
@@ -95,6 +100,7 @@ W3DParticleSystemManager::~W3DParticleSystemManager()
 	REF_PTR_RELEASE(m_RGBABuffer);
 	REF_PTR_RELEASE(m_sizeBuffer);
 	REF_PTR_RELEASE(m_angleBuffer);
+	REF_PTR_RELEASE(s_newFireFrames);	// Zero Hour Remastered (new fire)
 }
 
 /**
@@ -160,6 +166,11 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 
 	// Number of particles/points being rendered.
 	UnsignedInt pointCount = 0;
+
+	// Zero Hour Remastered (new fire): off (or missing) = one test here and nothing else of it runs
+	const Bool newFire = RemasterNewFire_On();
+	if (newFire && s_newFireFrames == nullptr)
+		s_newFireFrames = NEW_REF( ShareBufferClass<uint8>, (MAX_POINTS_PER_GROUP, "W3DParticleSystemManager::s_newFireFrames") );
 
 	ParticleSystemManager::ParticleSystemList &particleSysList = TheParticleSystemManager->getAllParticleSystems();
 	for( ParticleSystemManager::ParticleSystemListIt it = particleSysList.begin(); it != particleSysList.end(); ++it)
@@ -233,6 +244,22 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 		texture.Assign_No_Add_Ref(W3DDisplay::m_assetManager->Get_Texture(sys->getParticleTypeName().str()));
 
 		const Bool canBatch = sys->isUsingParticles();
+
+		// Zero Hour Remastered (new fire): a fire / fireball system is drawn with our flipbook picture instead of its own.
+		// Only the picture and the colours change - the particles are the game's.
+		Int fireKind = 0;
+		if (newFire && canBatch && s_newFireFrames != nullptr)
+		{
+			fireKind = RemasterNewFire_KindOf(sys);
+			TextureClass *fireTexture = fireKind ? RemasterNewFire_Texture(fireKind) : nullptr;
+			if (fireTexture != nullptr)
+			{
+				fireTexture->Add_Ref();
+				texture.Assign_No_Add_Ref(fireTexture);
+			}
+			else
+				fireKind = 0;
+		}
 		const Bool batchDone = finishedBatch(*sys, texture);
 		if (!canBatch || batchDone)
 		{
@@ -285,6 +312,10 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 			RGBAArray[pointCount].W = p->getAlpha();
 
 			angleArray[pointCount] = (uint8)(p->getAngle() * 255.0f / (2.0f * PI));
+
+			if (fireKind)	// Zero Hour Remastered (new fire): the colour to draw and the flipbook moment for the particle's age
+				RemasterNewFire_Particle(fireKind, color, p->m_lifetime, p->getLifetimeLeft(), p->getPersonality(),
+					&RGBAArray[pointCount].X, &s_newFireFrames->Get_Array()[pointCount]);
 
 			if (++pointCount == MAX_POINTS_PER_GROUP)
 			{
@@ -499,15 +530,30 @@ void W3DParticleSystemManager::flushParticleBatch(RenderInfoClass& rinfo, Unsign
 			break;
 		}
 
+		// Zero Hour Remastered (new fire): a batch that uses one of our pictures is drawn "glow plus cover" (the picture's
+		// colour adds light, its alpha covers what is behind) with a flipbook moment per particle. Every other batch: as before.
+		const Int fireKind = s_newFireFrames != nullptr ? RemasterNewFire_KindOfTexture(m_batchTexture.Peek()) : 0;
+		if (fireKind)
+		{
+			ShaderClass fireShader = ShaderClass::_PresetAlphaSpriteShader;
+			fireShader.Set_Src_Blend_Func(ShaderClass::SRCBLEND_ONE);
+			m_pointGroup->Set_Shader(fireShader);
+			m_pointGroup->Set_Frame_Row_Column_Count_Log2(2);
+			RemasterNewFire_NoteDrawn(fireKind, pointCount);
+		}
+
 		m_pointGroup->Set_Flag(PointGroupClass::TRANSFORM, true);
 		m_pointGroup->Set_Point_Mode(PointGroupClass::QUADS);
-		m_pointGroup->Set_Arrays(m_posBuffer, m_RGBABuffer, nullptr, m_sizeBuffer, m_angleBuffer, nullptr, pointCount);
+		m_pointGroup->Set_Arrays(m_posBuffer, m_RGBABuffer, nullptr, m_sizeBuffer, m_angleBuffer, fireKind ? s_newFireFrames : nullptr, pointCount);
 		m_pointGroup->Set_Billboard(m_batchBillboard);
 		m_pointGroup->Set_Point_Frame(0);
 		// 0 Hour Remastered (F6): camera-facing, not alpha-tested batches are marked as soft particles (client render flag only)
 		DX8Wrapper_SoftParticleClass = (m_batchBillboard && m_batchShaderType != ParticleSystemInfo::ALPHA_TEST && !m_batchSoftClassic) ? 1u : 0u;
 		m_pointGroup->Render(rinfo);
 		DX8Wrapper_SoftParticleClass = 0;
+
+		if (fireKind)	// Zero Hour Remastered (new fire): back to whole-picture particles for everything else
+			m_pointGroup->Set_Frame_Row_Column_Count_Log2(0);
 
 		pointCount = 0;
 	}
