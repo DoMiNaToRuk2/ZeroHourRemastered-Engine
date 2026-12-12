@@ -260,6 +260,8 @@ public:
 	BOOL STDMETHODCALLTYPE SetFogFrame(const RemasterFogFrame* frame) override;
 	// heat haze track: IRemasterD3D11Ext version 24 (d3d8on11_haze.cpp)
 	BOOL STDMETHODCALLTYPE SetHazeFrame(const RemasterHazeFrame* frame) override;
+	// cloudcore track: IRemasterD3D11Ext version 27 (d3d8on11_clouds.cpp)
+	BOOL STDMETHODCALLTYPE SetCloudFrame(const RemasterCloudFrame* frame) override;
 	// sky track: IRemasterD3D11Ext version 25 (d3d8on11_sky.cpp)
 	BOOL STDMETHODCALLTYPE SetSkyFrame(const RemasterSkyFrame* frame) override;
 	// small visuals track: IRemasterD3D11Ext version 26 (d3d8on11_smallvis.cpp)
@@ -1352,6 +1354,27 @@ private:
 	void HazeAtMarker(RemasterPass pass, BOOL begin);	///< MarkPass: WORLD's end disarms a haze that was not drawn
 	void ReleaseHaze();	///< device objects (ReleaseSizeDependent)
 	void LogHazeSummary();	///< device release
+
+	// cloudcore track (volumetric clouds, d3d8on11_clouds.cpp). Nothing here runs unless SetCloudFrame armed a WORLD pass.
+	RemasterCloudFrame m_cloudFrame = {};	///< the armed WORLD pass's clouds
+	bool m_cloudArmed = false;	///< SetCloudFrame accepted this WORLD pass (WorldSceneDone draws it)
+	bool m_cloudFailed = false;	///< an object could not be created (logged once); retried after the next Reset
+	ID3D11VertexShader* m_cloudVS = nullptr;	///< shaders\clouds.hlsl
+	ID3D11PixelShader* m_cloudPS = nullptr;
+	ID3D11Buffer* m_cloudConstants = nullptr;
+	ID3D11BlendState* m_cloudBlend = nullptr;	///< ONE / SRC1_COLOR (premultiplied cloud, the ground shadow), colour only
+	ID3D11SamplerState* m_cloudSampler = nullptr;	///< linear, wrapped (the noise)
+	ID3D11RasterizerState* m_cloudRaster = nullptr;	///< no culling
+	ID3D11Texture3D* m_cloudNoise = nullptr;	///< ZHR_CloudNoise, 64^3 RGBA8
+	ID3D11ShaderResourceView* m_cloudNoiseSRV = nullptr;
+	ID3D11ShaderResourceView* m_cloudDepthSRV = nullptr;	///< the automatic depth buffer as R24_UNORM_X8_TYPELESS (size-dependent)
+	unsigned long long m_cloudFrames = 0, m_cloudRefused = 0, m_cloudApplies = 0, m_cloudEmpty = 0, m_cloudSkipped = 0;	///< summary line
+	unsigned long long m_cloudsSeen = 0, m_cloudsDrawn = 0, m_cloudArea = 0;	///< summary line
+	bool CloudEnsureObjects();	///< false (logged once) when an object cannot be created
+	void CloudApply();	///< WorldSceneDone of an armed pass (the view's 3D scene complete)
+	void CloudAtMarker(RemasterPass pass, BOOL begin);	///< MarkPass: WORLD's end disarms clouds that were not drawn
+	void ReleaseClouds();	///< device objects (ReleaseSizeDependent)
+	void LogCloudSummary();	///< device release
 
 	// sky track (a sky and far land where nothing of the map is drawn, d3d8on11_sky.cpp). Nothing here runs unless SetSkyFrame armed a WORLD pass.
 	RemasterSkyFrame m_skyFrame = {};	///< the armed WORLD pass's sky

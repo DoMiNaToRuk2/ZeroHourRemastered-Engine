@@ -1,0 +1,315 @@
+/*
+**	Command & Conquer Generals Zero Hour(tm)
+**	Copyright 2026 0 Hour Remastered contributors
+**
+**	This program is free software: you can redistribute it and/or modify
+**	it under the terms of the GNU General Public License as published by
+**	the Free Software Foundation, either version 3 of the License, or
+**	(at your option) any later version.
+**
+**	This program is distributed in the hope that it will be useful,
+**	but WITHOUT ANY WARRANTY; without even the implied warranty of
+**	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+**	GNU General Public License for more details.
+**
+**	You should have received a copy of the GNU General Public License
+**	along with this program.  If not, see <http://www.gnu.org/licenses/>.
+*/
+
+
+// D3D8on11 cloudcore track (d3d8on11_clouds.cpp, d3d8on11_cloudsetup.h): volumetric clouds over the complete 3D scene.
+//
+// One rectangle per cloud (six vertices from SV_VertexID, the rectangle ready in clip space from the CPU), back to front. Each
+// pixel follows its view ray through the cloud's box up to the solid scene (the scene's depth), in g_right.w steps (jittered by
+// a fixed per-pixel pattern), and adds up a soft density: the cloud's shape (fog layer, mushroom, puff) made billowy by our own
+// noise ZHR_CloudNoise. Each step is lit by the sun through the cloud (g_up.w steps towards the sun: self-shadowing), by the sky
+// and the ground, and by an optional light inside (a fireball). The result is blended over the scene premultiplied; the second
+// output darkens the ground the ray hit where the cloud stands between it and the sun (dual-source blending).
+
+#define CLOUD_MAX 128
+
+cbuffer CloudConstants : register(b0)
+{
+	float4 g_lin;	// the projection's _33, _34, _43, _44
+	float4 g_depthMap;	// x: viewport MinZ, y: 1 / (MaxZ - MinZ), z: samples
+	float4 g_k;	// pixel to view slope: x / d = px * k.x + k.y, y / d = py * k.z + k.w
+	float4 g_camPos;	// xyz: the camera in the world, w: the clock in seconds
+	float4 g_right;	// xyz: the camera's right (world), w: march steps
+	float4 g_up;	// xyz: the camera's up, w: light steps
+	float4 g_fwd;	// xyz: one unit of view depth along the view (world), w: 1 / noise size
+	float4 g_sun;	// xyz: towards the sun (unit)
+	float4 g_sunColor;
+	float4 g_sky;
+	float4 g_ground;
+	float4 g_rect[CLOUD_MAX];	// clip space x0, y0, x1, y1
+	float4 g_c0[CLOUD_MAX];	// position, radius
+	float4 g_c1[CLOUD_MAX];	// height, shape, extinction per world unit at density 1, opacity
+	float4 g_c2[CLOUD_MAX];	// lit colour, 1 / noise scale
+	float4 g_c3[CLOUD_MAX];	// shade colour, churn
+	float4 g_c4[CLOUD_MAX];	// glow colour, 1 / glow radius
+	float4 g_c5[CLOUD_MAX];	// glow position, ground shadow
+	float4 g_c6[CLOUD_MAX];	// noise offset, density
+	float4 g_c7[CLOUD_MAX];	// shape parameters 0..3
+	float4 g_c8[CLOUD_MAX];	// shape parameters 4..5, light march length
+	float4 g_boxMin[CLOUD_MAX];
+	float4 g_boxMax[CLOUD_MAX];
+};
+
+Texture2DMS<float> g_depthMS : register(t0);
+Texture2D<float> g_depth : register(t1);
+Texture3D<float4> g_noise : register(t2);
+SamplerState g_wrap : register(s0);
+
+struct CloudVertex
+{
+	float4 position : SV_Position;
+	nointerpolation uint cloud : TEXCOORD0;
+};
+
+CloudVertex vs_main(uint id : SV_VertexID)
+{
+	static const float2 corners[6] = { float2(0, 0), float2(1, 0), float2(0, 1), float2(0, 1), float2(1, 0), float2(1, 1) };
+	const uint s = id / 6;
+	const float2 c = corners[id % 6];
+	const float4 r = g_rect[s];
+	CloudVertex o;
+	o.position = float4(lerp(r.x, r.z, c.x), lerp(r.y, r.w, c.y), 0.0, 1.0);
+	o.cloud = s;
+	return o;
+}
+
+float RawDepth(int2 p)
+{
+	const float ms = g_depthMS.Load(p, 0);
+	const float single = g_depth.Load(int3(p, 0));
+	return g_depthMap.z > 1.0 ? ms : single;
+}
+
+float Linearise(float d)
+{
+	const float ndc = (d - g_depthMap.x) * g_depthMap.y;
+	return abs((g_lin.z - ndc * g_lin.w) / (ndc * g_lin.y - g_lin.x));
+}
+
+float Remap(float v, float lo0, float hi0, float lo1, float hi1)
+{
+	return lo1 + (v - lo0) / max(hi0 - lo0, 1e-4) * (hi1 - lo1);
+}
+
+/// The fixed per-pixel jitter of the march's start (interleaved gradient noise; no frame index: still pictures stay still)
+float Jitter(float2 p)
+{
+	return frac(52.9829189 * frac(dot(p, float2(0.06711056, 0.00583715))));
+}
+
+/// The cloud's shape: 0..1 coverage at q (world, relative to the cloud's foot); warp -1..1 roughens the outline
+float ShapeProfile(uint s, float3 q, float warp)
+{
+	const float R = g_c0[s].w, H = g_c1[s].x;
+	const uint shape = (uint)g_c1[s].y;
+	const float4 sp = g_c7[s];
+	const float2 sp2 = g_c8[s].xy;
+	const float r = length(q.xy);
+	const float h = q.z;
+	const float foot = smoothstep(-0.04 * H - 2.0, 0.0, h);
+	if (shape == 0)
+	{
+		// fog: p0 top softness, p1 edge softness, p2 heaviness (thickest at the ground)
+		const float edgeSoft = clamp(sp.y, 0.05, 1.0), topSoft = clamp(sp.x, 0.05, 1.0);
+		const float edge = 1.0 - smoothstep(R * (1.0 - edgeSoft), R, r + warp * R * 0.18);
+		const float hn = h / H;
+		const float vert = (1.0 - smoothstep(1.0 - topSoft, 1.0, hn + warp * 0.3)) * lerp(1.0, exp(-2.2 * max(hn, 0.0)), saturate(sp.z));
+		return edge * vert * foot;
+	}
+	if (shape == 1)
+	{
+		// mushroom: p0 stem radius, p1 cap centre height, p2 cap half thickness, p3 cap radius, p4 ring radius, p5 ring thickness
+		const float stemR = max(sp.x, 0.02) * R, capZ = sp.y * H, capT = max(sp.z, 0.02) * H, capR = max(sp.w, 0.05) * R;
+		const float ringR = sp2.x * R, ringT = max(sp2.y, 0.01) * H;
+		const float hz = saturate(h / max(capZ, 1.0));
+		const float sr = stemR * (1.0 + 0.7 * (1.0 - hz) * (1.0 - hz) * (1.0 - hz) + 0.6 * hz * hz * hz);
+		float v = (1.0 - smoothstep(sr * 0.5, sr, r + warp * sr * 0.45)) * (1.0 - smoothstep(capZ - capT * 0.3, capZ + capT * 0.2, h)) * foot;
+		const float dz = h - capZ;
+		const float e = length(float2(r / capR, dz > 0.0 ? dz / capT : dz / (capT * 0.75)));
+		v = max(v, 1.0 - smoothstep(0.5, 1.0, e + warp * 0.3));
+		// the rolling ring round the cap's lower edge
+		const float tor = length(float2((r - capR * 0.7) / (capR * 0.34), (dz + capT * 0.3) / (capT * 0.6)));
+		v = max(v, 1.0 - smoothstep(0.45, 1.0, tor + warp * 0.3));
+		if (ringR > 1.0)
+		{
+			const float rw = max(ringR * 0.3, R * 0.06);
+			const float tr = length(float2((r - ringR) / rw, h / ringT));
+			const float skirt = (1.0 - smoothstep(ringR * 0.85, ringR * 1.15, r + warp * rw)) * (1.0 - smoothstep(0.0, ringT * 0.7, h + warp * ringT * 0.3)) * 0.8;
+			v = max(v, max(1.0 - smoothstep(0.45, 1.0, tr + warp * 0.35), skirt) * foot);
+		}
+		return v;
+	}
+	// puff: a rounded heap standing on its foot
+	const float hc = H * 0.5;
+	const float e = length(float3(q.xy / R, (h - hc) / hc));
+	return (1.0 - smoothstep(0.5, 1.0, e + warp * 0.3)) * foot;
+}
+
+float3 NoisePoint(uint s, float3 p)
+{
+	const float t = g_camPos.w * g_c3[s].w;
+	// the billows roll: the noise drifts slowly up and sideways through the shape (0.25: four billows per noise tile)
+	return (p + g_c6[s].xyz) * (g_c2[s].w * 0.25) + float3(0.011, -0.007, -0.017) * t;
+}
+
+/// Density at p (world) without the fine detail (the light march's cheap version)
+float DensityCoarse(uint s, float3 p)
+{
+	const float4 n = g_noise.SampleLevel(g_wrap, NoisePoint(s, p), 0);
+	const float prof = ShapeProfile(s, p - g_c0[s].xyz, (n.a - 0.5) * 2.0);
+	if (prof <= 0.002)
+		return 0.0;
+	return saturate(Remap(n.r, 1.0 - prof, 1.0, 0.0, 1.0)) * g_c6[s].w;
+}
+
+/// Density at p with the fine detail eating the edges; prof = the shape's coverage there
+float Density(uint s, float3 p, out float prof)
+{
+	const float3 np = NoisePoint(s, p);
+	const float4 n = g_noise.SampleLevel(g_wrap, np, 0);
+	prof = ShapeProfile(s, p - g_c0[s].xyz, (n.a - 0.5) * 2.0);
+	if (prof <= 0.002)
+		return 0.0;
+	float d = saturate(Remap(n.r, 1.0 - prof, 1.0, 0.0, 1.0));
+	if (d <= 0.0)
+		return 0.0;
+	const float4 dn = g_noise.SampleLevel(g_wrap, np * 3.3 + float3(0.0, 0.0, -0.05 * g_camPos.w * g_c3[s].w), 0);
+	const float detail = lerp(dn.g, dn.b, 0.4);
+	d = saturate(Remap(d, (1.0 - detail) * 0.4 * (1.0 - d), 1.0, 0.0, 1.0));
+	return d * g_c6[s].w;
+}
+
+/// Optical depth from p towards the sun
+float SunDepth(uint s, float3 p, int steps)
+{
+	const float len = g_c8[s].z;
+	const float dl = len / steps;
+	float sum = 0.0;
+	[loop] for (int j = 0; j < steps; ++j)
+		sum += DensityCoarse(s, p + g_sun.xyz * (dl * (j + 0.5)));
+	return sum * dl * g_c1[s].z;
+}
+
+bool BoxSpan(uint s, float3 o, float3 d, out float t0, out float t1)
+{
+	const float3 inv = 1.0 / (abs(d) > 1e-6 ? d : (d >= 0.0 ? 1e-6 : -1e-6));
+	const float3 a = (g_boxMin[s].xyz - o) * inv, b = (g_boxMax[s].xyz - o) * inv;
+	const float3 lo = min(a, b), hi = max(a, b);
+	t0 = max(max(lo.x, lo.y), lo.z);
+	t1 = min(min(hi.x, hi.y), hi.z);
+	return t1 > max(t0, 0.0);
+}
+
+float Phase(float c)
+{
+	// Henyey-Greenstein, a little forward scattering, mixed with an even part (the clouds stay readable from every side)
+	const float g = 0.35;
+	const float hg = (1.0 - g * g) / pow(abs(1.0 + g * g - 2.0 * g * c), 1.5);
+	return lerp(1.0, hg, 0.5);
+}
+
+struct CloudOut
+{
+	float4 colour : SV_Target0;	// premultiplied colour, coverage
+	float4 keep : SV_Target1;	// how much of the scene stays: (1 - coverage) x the ground shadow
+};
+
+CloudOut ps_main(CloudVertex input)
+{
+	const uint s = input.cloud;
+	const float2 px = input.position.xy;
+	const float3 D = (px.x * g_k.x + g_k.y) * g_right.xyz + (px.y * g_k.z + g_k.w) * g_up.xyz + g_fwd.xyz;
+	const float3 O = g_camPos.xyz;
+	const float raw = RawDepth(int2(px));
+	const float tScene = raw >= 0.999999 ? 1e9 : Linearise(raw);
+	const float opacity = g_c1[s].w;
+	const float lenW = length(D);
+	const float3 dir = D / lenW;
+
+	float T = 1.0;
+	float3 col = 0.0;
+	float t0, t1;
+	const bool hit = BoxSpan(s, O, D, t0, t1);
+	const float tStart = max(t0, 0.5);
+	const float tEnd = min(t1, tScene);
+	if (hit && tEnd > tStart)
+	{
+		const int steps = (int)g_right.w;
+		const int lightSteps = (int)g_up.w;
+		const float dt = (tEnd - tStart) / steps;
+		const float jitter = Jitter(px);
+		const float sigma = g_c1[s].z;	// per world unit at density 1
+		const float stepW = dt * lenW;
+		const float phase = Phase(dot(dir, g_sun.xyz));
+		const float H = g_c1[s].x;
+		const float footZ = g_c0[s].z;
+		const float3 lit = g_c2[s].rgb * g_sunColor.rgb * phase;
+		const float3 shade = g_c3[s].rgb;
+		const float3 glow = g_c4[s].rgb;
+		const float glowInv = g_c4[s].w;
+		const bool hasGlow = glowInv > 0.0 && dot(glow, glow) > 0.0;
+		[loop] for (int k = 0; k < steps; ++k)
+		{
+			const float3 p = O + D * (tStart + (k + jitter) * dt);
+			float prof;
+			const float d = Density(s, p, prof);
+			if (d > 0.003)
+			{
+				const float ext = sigma * d;
+				const float sunDepth = SunDepth(s, p, lightSteps);
+				// Beer's law with a softer tail (light scattered many times gets deeper into thick clouds)
+				const float sunT = max(exp(-sunDepth), 0.25 * exp(-sunDepth * 0.25));
+				// "powder": the edges facing the sun are a touch darker than a thin veil would be
+				const float powder = 1.0 - 0.45 * exp(-ext * 40.0);
+				const float hf = saturate((p.z - footZ) / H);
+				const float3 amb = (g_sky.rgb * (0.55 + 0.55 * hf) + g_ground.rgb * (0.35 * (1.0 - hf))) * (0.55 + 0.45 * exp(-sunDepth * 0.3));
+				float3 L = lit * sunT * powder + shade * amb;
+				if (hasGlow)
+				{
+					const float3 gv = (p - g_c5[s].xyz) * glowInv;
+					const float g2 = dot(gv, gv);
+					L += glow * exp(-g2 * 2.2) * (0.4 + 0.6 * exp(-ext * 30.0));
+				}
+				const float stepT = exp(-ext * stepW);
+				col += T * L * (1.0 - stepT);
+				T *= stepT;
+				if (T < 0.008)
+				{
+					T = 0.0;
+					break;
+				}
+			}
+		}
+	}
+	// the ground (or unit) the ray hit, in the cloud's shadow
+	float groundKeep = 1.0;
+	const float shadowAmount = g_c5[s].w * opacity;
+	if (shadowAmount > 0.0 && tScene < 1e8)
+	{
+		const float3 P = O + D * tScene;
+		float a0, a1;
+		if (BoxSpan(s, P, g_sun.xyz, a0, a1))
+		{
+			const float b0 = max(a0, 0.0);
+			const int n = 6;
+			const float dl = (a1 - b0) / n;
+			float sum = 0.0;
+			[loop] for (int j = 0; j < n; ++j)
+				sum += DensityCoarse(s, P + g_sun.xyz * (b0 + dl * (j + 0.5)));
+			const float depth = sum * dl * g_c1[s].z;
+			groundKeep = lerp(1.0, max(exp(-depth), 0.2), shadowAmount);
+		}
+	}
+	const float cover = (1.0 - T) * opacity;
+	if (cover <= 0.0005 && groundKeep >= 0.999)
+		discard;
+	CloudOut o;
+	o.colour = float4(col * opacity, cover);
+	o.keep = float4((1.0 - cover) * groundKeep.xxx, 1.0);
+	return o;
+}

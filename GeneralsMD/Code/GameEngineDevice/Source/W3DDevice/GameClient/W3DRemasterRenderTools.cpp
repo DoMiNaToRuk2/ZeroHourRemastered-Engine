@@ -52,6 +52,7 @@
 #include "GameNetwork/GeneralsOnline/NGMP_include.h"	// NetworkLog, the release log (W1's "Renderer features:" line)
 #include "W3DDevice/GameClient/W3DView.h"	// heat haze: the tactical view's camera
 #include "W3DDevice/GameClient/W3DRemasterHeatHaze.h"	// heat haze: the frame's heat sources (drawing only)
+#include "W3DDevice/GameClient/W3DRemasterClouds.h"	// cloudcore track: volumetric clouds (drawing only)
 #include "W3DDevice/GameClient/W3DRemasterShockwaves.h"	// shockwave rings: their ring of bent air goes through the heat haze pass (drawing only)
 #include "GameClient/RemasterHeatHaze.h"
 #include "W3DDevice/GameClient/W3DRemasterAutoTrim.h"	// smooth track: effect trimming (drawing only)
@@ -1288,6 +1289,7 @@ static void W3DRemaster_WorldSceneDone()
 		return;
 	if (s_hazeOn)
 		W3DRemaster_HazeSubmit();	// heat haze: this frame's heat sources, drawn by the renderer at WorldSceneDone below
+	W3DRemasterClouds_Submit(s_rendererExt);	// cloudcore track: this frame's volumetric clouds (nothing while RemasterVolumetricClouds is off)
 	if (s_f3On)
 	{
 		const bool shell = TheShell != nullptr && TheShell->isShellActive();
@@ -4238,8 +4240,9 @@ static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
 	W3DRemaster_ApplySky();	// sky track
 	W3DRemaster_ApplySmallVis();	// small visuals track
 	W3DRemaster_ApplyHaze();	// heat haze
+	W3DRemasterClouds_DeviceReady(s_rendererExt);	// cloudcore track
 	W3DRemaster_ApplyAutoTrim();	// smooth track (after the shadows and the occlusion: it scales their settings)
-	if (s_renderScaleOn || s_f3On || s_taaPointScene || s_fogOn || s_hazeOn || s_skyOn)
+	if (s_renderScaleOn || s_f3On || s_taaPointScene || s_fogOn || s_hazeOn || s_skyOn || W3DRemasterClouds_Drawing())
 		DX8Wrapper_WorldSceneDoneHook = W3DRemaster_WorldSceneDone;	// W4 / F3: the scaled or tone-mapped world ends where the view's 3D scene is complete; F9 point scene: TAA runs there
 #else
 	(void)device;
