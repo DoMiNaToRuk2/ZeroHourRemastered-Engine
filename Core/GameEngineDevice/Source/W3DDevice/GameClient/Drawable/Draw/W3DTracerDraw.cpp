@@ -405,11 +405,41 @@ void W3DRemasterGlowTracers_Demo()
 		return;
 	if (!TheGameLogic->isInGame() || TheGameLogic->isInShellGame())
 		return;
-	static UnsignedInt s_lastFrame = 0;
+	// While the game is paused (the picture jobs pause it) the classic tracers still fly on with every drawn frame and
+	// never run out, so there the test fire goes by drawn frames instead: a new row every 4th drawn frame, each taken
+	// away again after 15 drawn frames. Any paused picture then shows the same steady stream as a running game.
+	static UnsignedInt s_lastFrame = 0, s_drawnFrames = 0;
+	static DrawableID s_heldId[64];
+	static UnsignedInt s_heldBorn[64];
+	static Int s_held = 0;
 	const UnsignedInt frame = TheGameLogic->getFrame();
-	if (frame == s_lastFrame || (frame % 4) != 0)
-		return;
-	s_lastFrame = frame;
+	const Bool paused = TheGameLogic->isGamePaused();
+	++s_drawnFrames;
+	for (Int h = 0; h < s_held; )
+	{
+		if (!paused || s_drawnFrames - s_heldBorn[h] >= 15)
+		{
+			Drawable *old = TheGameClient->findDrawableByID(s_heldId[h]);
+			if (old != nullptr)
+				TheGameClient->destroyDrawable(old);
+			--s_held;
+			s_heldId[h] = s_heldId[s_held];
+			s_heldBorn[h] = s_heldBorn[s_held];
+		}
+		else
+			++h;
+	}
+	if (paused)
+	{
+		if ((s_drawnFrames % 4) != 0)
+			return;
+	}
+	else
+	{
+		if (frame == s_lastFrame || (frame % 4) != 0)
+			return;
+		s_lastFrame = frame;
+	}
 
 	struct Style { Real length, width, speed, r, g, b; };
 	static const Style styles[6] =
@@ -455,8 +485,22 @@ void W3DRemasterGlowTracers_Demo()
 			if (tdi != nullptr)
 				tdi->setTracerParms(styles[i].speed, styles[i].length, styles[i].width, color, 1.0f);
 		}
-		const Real frames = (dist - styles[i].length) / styles[i].speed;
-		tracer->setExpirationDate(frame + (frames > 1.0f ? REAL_TO_INT_CEIL(frames) : 1));
+		if (paused)
+		{
+			if (s_held < 64)
+			{
+				s_heldId[s_held] = tracer->getID();
+				s_heldBorn[s_held] = s_drawnFrames;
+				++s_held;
+			}
+			else
+				TheGameClient->destroyDrawable(tracer);
+		}
+		else
+		{
+			const Real frames = (dist - styles[i].length) / styles[i].speed;
+			tracer->setExpirationDate(frame + (frames > 1.0f ? REAL_TO_INT_CEIL(frames) : 1));
+		}
 	}
 }
 
