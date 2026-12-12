@@ -57,7 +57,7 @@ namespace
 	Field s_fields[ZHRGas::MAX_FIELDS];
 	std::unordered_map<const ParticleSystemTemplate*, unsigned char> s_kinds;	///< template -> kind (templates live as long as the game)
 	int s_log = -1;			///< -remasterGasLog on: a line per new / ended field
-	int s_puddles = -1;		///< testing aid -remasterGasPuddles on: the classic puddles stay drawn under the fog
+	int s_puddles = -1;		///< the classic puddles stay drawn under the fog (ground stain + its glow at night); -remasterGasPuddles off hides them
 	bool s_active = false;	///< clouds drawn this frame (decided in FrameBegin)
 	unsigned int s_fieldsTotal = 0, s_fieldsLogged = 0;
 	int s_lastFrame = -1;
@@ -261,7 +261,7 @@ bool W3DRemasterGas_FrameBegin()
 	{
 		char word[16];
 		s_log = (commandLineValue("-remasterGasLog", word, sizeof(word)) && (_stricmp(word, "on") == 0 || _stricmp(word, "1") == 0)) ? 1 : 0;
-		s_puddles = (commandLineValue("-remasterGasPuddles", word, sizeof(word)) && (_stricmp(word, "on") == 0 || _stricmp(word, "1") == 0)) ? 1 : 0;
+		s_puddles = (commandLineValue("-remasterGasPuddles", word, sizeof(word)) && (_stricmp(word, "off") == 0 || _stricmp(word, "0") == 0)) ? 0 : 1;
 	}
 	runDemo();	// testing aid: nothing without -remasterGasDemo
 	// switched off / trimmed to classic: no fog is handed over, the classic puddles show again
