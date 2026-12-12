@@ -184,11 +184,12 @@ inline void W3DRemaster_SkyGroundFromMap(const float tex[3], const float ambient
 	}
 }
 
-/// The edge fade's width for a map border of border world units: most of the border strip (nothing when the map has none)
+/// The edge fade's width for a map border of border world units: short, so the border strip turns into far land just past the play
+/// area's edge, where the game's own border shroud has already gone black (nothing when the map has none)
 inline float W3DRemaster_SkyEdgeWidth(float border)
 {
 	if (!(border > 20.0f))
 		return 0.0f;
-	const float w = border * 0.85f;
-	return w < 600.0f ? w : 600.0f;
+	const float w = border * 0.3f;
+	return w < 40.0f ? 40.0f : (w < 200.0f ? w : 200.0f);
 }

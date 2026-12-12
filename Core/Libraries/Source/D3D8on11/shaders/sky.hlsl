@@ -183,8 +183,9 @@ float4 ps_edge(float4 position : SV_Position) : SV_Target
 	const float2 w = float2(g_axisX.w, g_axisY.w) + WorldDir(P).xy;
 	const float2 outside = max(g_play.xy - w, w - g_play.zw);
 	const float o = max(max(outside.x, outside.y), 0.0) * g_cloudDark.w;
-	float f = saturate(o);
-	f = f * f * (3.0 - 2.0 * f) * g_cloudLit.w;
+	// rises fast just past the edge (where the border shroud goes black), then eases into full far land
+	const float r = 1.0 - saturate(o);
+	const float f = (1.0 - r * r * r) * g_cloudLit.w;
 	if (f <= 0.0)
 		discard;
 	return float4(FarLand(w, length(P)), f);
