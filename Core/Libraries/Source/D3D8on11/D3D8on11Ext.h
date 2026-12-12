@@ -85,7 +85,9 @@ static const GUID IID_IRemasterD3D11Ext = { 0xa3c1e5f2, 0x7b4d, 0x4c8e, { 0x9f, 
 /// 23: fog track (distance and low height haze: RemasterFogFrame / SetFogFrame appended at the end).
 /// 24: heat haze track (shimmering air over heat sources: RemasterHazeFrame / SetHazeFrame appended at the end).
 /// 25: sky track (a sky and far land where nothing of the map is drawn: RemasterSkyFrame / SetSkyFrame appended at the end).
-#define REMASTER_D3D11_EXT_VERSION 25
+/// 26: small visuals track (hemisphere sky / ground ambient, alpha to coverage: RemasterSmallVisSettings / SetSmallVisSettings appended at the end;
+///     team colour glow maps: SetCompanionTeamGlow appended after it).
+#define REMASTER_D3D11_EXT_VERSION 26
 
 /// The passes of a frame. WORLD is the 3D world of the tactical view (W3DDisplay::draw's drawViews(); also the menus' shell
 /// map); the UI, mouse, videos and letterbox follow it outside any pass. The others nest inside WORLD in this order (from
@@ -914,6 +916,26 @@ struct RemasterHazeFrame
 	RemasterHazeSource sources[REMASTER_HAZE_MAX_SOURCES];
 };
 
+/// small visuals track (version 26, SetSmallVisSettings). All zero (the default) = nothing changes.
+/// skyAmbient: every draw lit by the fixed-function lighting gets a hemisphere ambient in place of the flat one. With A the
+/// draw's own ambient (D3DRS_AMBIENT), a face looking straight up gets A x skyScale, one looking straight down A x groundScale
+/// and the others the straight line between them by the world-space height (z) of their normal. It is done with the classic
+/// lighting sum (the ambient becomes the mean of the two and two directional lights along +z / -z carry the difference), so the
+/// normal-mapped draws get it per pixel. Draws that already use more than 8 lights keep the flat ambient. Ground that is lit on
+/// the CPU (the terrain, trees) is not changed.
+/// alphaToCoverage: inside WORLD, an alpha-tested (GREATER / GREATEREQUAL), unblended, depth-writing draw into a multisampled
+/// target is drawn with alpha to coverage: the alpha is sharpened around the reference to one pixel of width, so the cut-out
+/// keeps its size and its edge gets as many steps as the target has samples. Without multisampling nothing changes.
+struct RemasterSmallVisSettings
+{
+	UINT size;	///< sizeof(RemasterSmallVisSettings), set by the caller
+	UINT skyAmbient;	///< 0 = off, 1 = on
+	float skyScale[3];	///< 0..4 per channel: the ambient of a face looking up, as a multiple of the draw's ambient
+	float groundScale[3];	///< 0..4 per channel: the same for a face looking down
+	UINT alphaToCoverage;	///< 0 = off, 1 = on
+	UINT reserved[3];	///< zero
+};
+
 class IRemasterD3D11Ext
 {
 public:
@@ -1136,4 +1158,13 @@ public:
 	/// strip fades into it. FALSE (null, a wrong size, a value out of range or NaN, a reserved field not 0, not inside WORLD):
 	/// nothing is drawn for that pass. A null frame disarms.
 	virtual BOOL STDMETHODCALLTYPE SetSkyFrame(const RemasterSkyFrame* frame) = 0;
+	// Version 26 (small visuals track, d3d8on11_smallvis.cpp). Appended: call it only when Version() >= 26.
+	/// The small visual extras' settings; they take effect at the next draw. FALSE (null, a wrong size, a value out of range or NaN,
+	/// a reserved field not 0): the settings are unchanged.
+	virtual BOOL STDMETHODCALLTYPE SetSmallVisSettings(const RemasterSmallVisSettings* settings) = 0;
+	/// Team colour glow: links a glow map to a 2D texture of this device (glow null unlinks). Each draw whose stage-0 texture has
+	/// one adds the glow map's colour (sampled like stage 0) to the pixel before fog: the team-colour parts give off a little
+	/// light of their own. A8R8G8B8 or X8R8G8B8, the same size as the texture. FALSE (nothing changed, logged once): not 2D
+	/// textures of this device, the same texture, another format or size.
+	virtual BOOL STDMETHODCALLTYPE SetCompanionTeamGlow(IDirect3DBaseTexture8* diffuse, IDirect3DBaseTexture8* glow) = 0;
 };

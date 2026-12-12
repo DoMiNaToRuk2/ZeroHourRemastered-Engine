@@ -59,6 +59,7 @@
 #include "GameLogic/TerrainLogic.h"	// sky track: the play area (read only)
 #include "GameClient/TerrainVisual.h"	// sky track: the map's ground colours (read only, as the radar reads them)
 #include "W3DDevice/GameClient/W3DRemasterRain.h"	// RemasterWaterRainRipples: is it raining on this map (drawing only)
+#include "W3DDevice/GameClient/W3DRemasterGroundParticlesMath.h"	// small visuals track: W3DRemasterSkyAmbientMath::tints
 
 #include <stdio.h>
 #include <math.h>
@@ -3539,6 +3540,102 @@ static unsigned int s_hazeFrames = 0, s_hazeFramesWithSources = 0, s_hazeSourceS
 static bool s_hazeLog = false;	///< -remasterHeatHaze log: the test jobs' extra lines
 static unsigned int s_hazeLogBucket = 0;
 
+// small visuals track (IRemasterD3D11Ext version 26): hemisphere sky / ground ambient (RemasterSkyAmbient) and alpha to coverage
+// (RemasterAlphaToCoverage). Drawing only. Off (the default) = the renderer is not told anything and nothing changes.
+bool RemasterSkyAmbient_On();	// GlobalData.cpp
+bool RemasterTeamGlow_On();	// GlobalData.cpp
+extern void (*W3DAssetManager_TeamGlowHook)(IDirect3DBaseTexture8* recolored, IDirect3DBaseTexture8* glow);	// W3DAssetManager.cpp
+
+// RemasterTeamGlow (textures): each team copy of a ZHC* texture gets its glow map linked (W3DAssetManager.cpp makes it)
+static void W3DRemaster_LinkTeamGlow(IDirect3DBaseTexture8* recolored, IDirect3DBaseTexture8* glow)
+{
+	if (s_rendererExt != nullptr && recolored != nullptr && glow != nullptr)
+		s_rendererExt->SetCompanionTeamGlow(recolored, glow);
+}
+bool RemasterAlphaToCoverage_On();
+
+static bool s_smallVisSky = false, s_smallVisCoverage = false;
+static Real s_smallVisStrength = 1.0f;
+static float s_smallVisSun[3] = { -1.0f, -1.0f, -1.0f };	///< the sun colour the renderer's tints were made from
+
+/// Gives the renderer the two switches and the hemisphere tints made from this sun colour. Called at start-up (a white sun) and
+/// again from each scene's TERRAIN begin when the map's sun colour is another one (a new map, a time-of-day change). Read only.
+static void W3DRemaster_SendSmallVis(const float sun[3])
+{
+	RemasterSmallVisSettings settings = {};
+	settings.size = sizeof(settings);
+	settings.skyAmbient = s_smallVisSky ? 1u : 0u;
+	settings.alphaToCoverage = s_smallVisCoverage ? 1u : 0u;
+	W3DRemasterSkyAmbientMath::tints(sun, (float)s_smallVisStrength, settings.skyScale, settings.groundScale);
+	s_smallVisSun[0] = sun[0];
+	s_smallVisSun[1] = sun[1];
+	s_smallVisSun[2] = sun[2];
+	if (!s_rendererExt->SetSmallVisSettings(&settings))
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterSkyAmbient / RemasterAlphaToCoverage: the settings were refused; off");
+		s_smallVisSky = s_smallVisCoverage = false;
+		return;
+	}
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterSkyAmbient: %s (strength %g, sun colour %.2f %.2f %.2f: faces looking up get the ambient x %.2f %.2f %.2f, faces looking down x %.2f %.2f %.2f)",
+		s_smallVisSky ? "on" : "off", (double)s_smallVisStrength, (double)sun[0], (double)sun[1], (double)sun[2],
+		(double)settings.skyScale[0], (double)settings.skyScale[1], (double)settings.skyScale[2],
+		(double)settings.groundScale[0], (double)settings.groundScale[1], (double)settings.groundScale[2]);
+}
+
+/// Each scene's TERRAIN begin: follow the map's sun colour (a few float compares; the renderer is told only when it changed)
+static void W3DRemaster_SmallVisSceneBegin()
+{
+	const RGBColor& d = TheGlobalData->m_terrainDiffuse[0];
+	const float sun[3] = { d.red, d.green, d.blue };
+	if (sun[0] == s_smallVisSun[0] && sun[1] == s_smallVisSun[1] && sun[2] == s_smallVisSun[2])
+		return;
+	W3DRemaster_SendSmallVis(sun);
+}
+
+static void W3DRemaster_ApplySmallVis()
+{
+	s_smallVisSky = s_smallVisCoverage = false;
+	// Team colour glow on the ZHC* textures: needs the glow maps of the extension (version 26); the HOUSECOLOR meshes' part
+	// (W3DAssetManager.cpp, the material's own light) works without it
+	W3DAssetManager_TeamGlowHook = nullptr;
+	if (RemasterTeamGlow_On())
+	{
+		if (s_rendererExt != nullptr && s_rendererExt->Version() >= 26u)
+			W3DAssetManager_TeamGlowHook = W3DRemaster_LinkTeamGlow;
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterTeamGlow: team-colour textures %s", W3DAssetManager_TeamGlowHook != nullptr ?
+			"get glow maps (the renderer adds them to the lit picture)" : "unchanged (needs the native renderer's extension version 26)");
+	}
+	const bool sky = RemasterSkyAmbient_On();
+	const bool coverage = RemasterAlphaToCoverage_On();
+	if (!sky && !coverage)
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterSkyAmbient: off; RemasterAlphaToCoverage: off");
+		return;
+	}
+	if (!s_rendererExt || s_rendererExt->Version() < 26u)
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterSkyAmbient / RemasterAlphaToCoverage: need the native renderer's extension (version 26); off");
+		return;
+	}
+	Real strength = 1.0f;
+	if (!TheGlobalData->m_remasterSkyAmbientStrength.isEmpty() && !W3DRemaster_ParseReal(TheGlobalData->m_remasterSkyAmbientStrength, 0.0f, 3.0f, false, strength))
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterSkyAmbient: -remasterSkyAmbientStrength '%s' is not 0..3; ignored", TheGlobalData->m_remasterSkyAmbientStrength.str());
+		strength = 1.0f;
+	}
+	// The designed look: each model's own ambient (which the game makes from the map's lighting) is split into light from the sky
+	// (stronger, onto faces looking up) and light bounced off the ground (weaker, tinted by the map's sun, onto faces looking
+	// down). The two average to exactly the classic ambient, so walls keep their brightness and nothing gets brighter overall.
+	// The tints: W3DRemasterSkyAmbientMath::tints (W3DRemasterGroundParticlesMath.h).
+	s_smallVisSky = sky;
+	s_smallVisCoverage = coverage;
+	s_smallVisStrength = strength;
+	const float white[3] = { 1.0f, 1.0f, 1.0f };
+	W3DRemaster_SendSmallVis(white);
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterAlphaToCoverage: %s (cut-out edges of fences and foliage get the multisampling's steps; needs anti-aliasing 2x or more)",
+		s_smallVisCoverage ? "on" : "off");
+}
+
 static void W3DRemaster_ApplyHaze()
 {
 	s_hazeOn = false;
@@ -4139,6 +4236,7 @@ static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
 	W3DRemaster_ApplyTaa();	// F9
 	W3DRemaster_ApplyFog();	// fog track
 	W3DRemaster_ApplySky();	// sky track
+	W3DRemaster_ApplySmallVis();	// small visuals track
 	W3DRemaster_ApplyHaze();	// heat haze
 	W3DRemaster_ApplyAutoTrim();	// smooth track (after the shadows and the occlusion: it scales their settings)
 	if (s_renderScaleOn || s_f3On || s_taaPointScene || s_fogOn || s_hazeOn || s_skyOn)
@@ -4379,6 +4477,9 @@ void W3DRemaster_MarkPass(W3DRemasterPass pass, bool begin)
 		// fog track: each scene's TERRAIN pass arms the haze (not behind the menus: the shell map stays classic); drawn at WorldSceneDone
 		if (s_fogOn && begin && pass == W3DREMASTER_PASS_TERRAIN && !(TheShell != nullptr && TheShell->isShellActive()))
 			W3DRemaster_ArmFog();
+		// small visuals track: the hemisphere ambient's tints follow the map's sun colour
+		if (s_smallVisSky && begin && pass == W3DREMASTER_PASS_TERRAIN)
+			W3DRemaster_SmallVisSceneBegin();
 		// F9: each scene's TERRAIN pass arms TAA (not behind the menus: the shell map stays classic)
 		if (s_taaOn && begin && pass == W3DREMASTER_PASS_TERRAIN && !(TheShell != nullptr && TheShell->isShellActive()))
 		{

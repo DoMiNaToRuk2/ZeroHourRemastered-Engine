@@ -876,6 +876,15 @@ public:
 	AsciiString m_remasterUpgradePartsSwitch;	///< -remasterUpgradeParts <on|off>: overrides RemasterUpgradeParts
 	Int m_remasterGlowTracers;	///< Options.ini RemasterGlowTracers = Off (default, also when missing) / On: glowing bullet tracers (client drawing only, never read by logic)
 	AsciiString m_remasterGlowTracersSwitch;	///< -remasterGlowTracers <on|off>: overrides RemasterGlowTracers
+	Int m_remasterSkyAmbient;	///< Options.ini RemasterSkyAmbient = Off (default, also when missing) / On: sky / ground hemisphere ambient light on lit models (client drawing only, never read by logic)
+	AsciiString m_remasterSkyAmbientSwitch;	///< -remasterSkyAmbient <on|off>: overrides RemasterSkyAmbient
+	Int m_remasterAlphaToCoverage;	///< Options.ini RemasterAlphaToCoverage = Off (default, also when missing) / On: alpha-to-coverage on fences, foliage and other cut-out textures (MSAA) (client drawing only, never read by logic)
+	AsciiString m_remasterAlphaToCoverageSwitch;	///< -remasterAlphaToCoverage <on|off>: overrides RemasterAlphaToCoverage
+	Int m_remasterTeamGlow;	///< Options.ini RemasterTeamGlow = Off (default, also when missing) / On: a soft glow of the team colour on team-colour parts, feeding the bloom (client drawing only, never read by logic)
+	AsciiString m_remasterTeamGlowSwitch;	///< -remasterTeamGlow <on|off>: overrides RemasterTeamGlow
+	Int m_remasterGroundParticles;	///< Options.ini RemasterGroundParticles = Off (default, also when missing) / On: ground-aligned particles follow the shape of the terrain (client drawing only, never read by logic)
+	AsciiString m_remasterGroundParticlesSwitch;	///< -remasterGroundParticles <on|off>: overrides RemasterGroundParticles
+	AsciiString m_remasterSkyAmbientStrength;	///< testing aid -remasterSkyAmbientStrength <0..3> (1 = the designed look)
 	Int m_remasterRoadWheels;	///< Options.ini RemasterRoadWheels = Off (default) / On (0 / 1): tanks show turning road wheels (draw-only ZHR_RW add-ons, client only, never read by logic)
 	AsciiString m_remasterRoadWheelsSwitch;	///< -remasterRoadWheels <on|off>: overrides RemasterRoadWheels
 	Int m_remasterBuildingDebris;	///< Options.ini RemasterBuildingDebris = Off (default) / On (0 / 1): buildings throw client-only debris chunks when they turn to rubble (W3DRemasterDebris, never read by logic)

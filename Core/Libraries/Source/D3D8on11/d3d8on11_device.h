@@ -262,6 +262,9 @@ public:
 	BOOL STDMETHODCALLTYPE SetHazeFrame(const RemasterHazeFrame* frame) override;
 	// sky track: IRemasterD3D11Ext version 25 (d3d8on11_sky.cpp)
 	BOOL STDMETHODCALLTYPE SetSkyFrame(const RemasterSkyFrame* frame) override;
+	// small visuals track: IRemasterD3D11Ext version 26 (d3d8on11_smallvis.cpp)
+	BOOL STDMETHODCALLTYPE SetSmallVisSettings(const RemasterSmallVisSettings* settings) override;
+	BOOL STDMETHODCALLTYPE SetCompanionTeamGlow(IDirect3DBaseTexture8* diffuse, IDirect3DBaseTexture8* glow) override;	// small visuals track
 	// SelfTestAccess (W2)
 	bool ReadSceneDepth(std::vector<float>& linear, UINT& width, UINT& height, std::string& error) override;
 	// SelfTestAccess (W3c, G53; d3d8on11_pixelhistory.cpp)
@@ -614,6 +617,22 @@ private:
 	ID3D11Resource* m_targetDepthResource = nullptr;
 	UINT m_targetWidth = 0, m_targetHeight = 0;
 	bool m_targetNoAlpha = false;	///< the back buffer is X8R8G8B8 and is the target: alpha writes are masked
+	// small visuals track (d3d8on11_smallvis.cpp). All zero = nothing changes.
+	RemasterSmallVisSettings m_smallVis = {};
+	bool m_targetMsaa = false;	///< BindTargets: the bound colour target is multisampled
+	UINT m_psBuiltA2C = 0;	///< the alpha-to-coverage mode the pixel constants were last built with
+	unsigned long long m_smallVisSkyDraws = 0, m_smallVisA2CDraws = 0;	///< summary
+	unsigned long long m_smallVisGlowLinks = 0, m_smallVisGlowDraws = 0;	///< summary (team colour glow maps)
+	unsigned long long m_smallVisSkySkipLights = 0, m_smallVisSkySkipDark = 0;	///< summary: hemisphere ambient skipped (too many lights / no ambient)
+	float m_smallVisSkyAmbientMax = 0.0f;	///< summary: the brightest ambient channel the hemisphere ambient shaped
+	/// 1 when the draw about to be made gets alpha to coverage (see RemasterSmallVisSettings), else 0
+	UINT SmallVisAlphaMode() const;
+	/// summary: why alpha-tested draws did not get alpha to coverage (0 no MSAA target, 1 not the world pass, 2 alpha func, 3 blended, 4 no depth write / no colour, 5 reference < 8)
+	unsigned long long m_smallVisA2CMiss[6] = {};
+	void SmallVisCountA2CMiss();
+	/// the hemisphere ambient: rewrites the ambient and appends the two lights (constants = FFVSConstants; returns the light count)
+	UINT SmallVisSkyAmbient(const D3DMATRIX& view, float* globalAmbient, void* lights, UINT count);
+	void LogSmallVisSummary();	///< device release
 	struct SubstituteDepthBuffer
 	{
 		UINT width, height, samples;

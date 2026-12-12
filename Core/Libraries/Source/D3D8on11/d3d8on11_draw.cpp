@@ -174,6 +174,8 @@ enum : UINT
 	VSF_HAS_PSIZE = 256,
 	PSF_SPECULAR_ADD = 1,
 	PSF_FLAT = 2,
+	PSF_A2C = 8,	///< small visuals track: alpha to coverage (the alpha sharpened around the reference; FinishPixel)
+	PSF_TEAMGLOW = 16,	///< small visuals track: stage 0's team colour glow map at t27 is added before fog (FinishPixel)
 	PSF_SPRITE = 4,	///< M7: point sprite coordinates from the pixel position (gs_point puts the square in diffuseFlat)
 	STAGE_NONE = 0,
 	STAGE_2D = 1,
@@ -823,6 +825,8 @@ void NativeDevice8::ApplyVertexConstants(DWORD fvf)
 		}
 		memcpy(c.lights, m_lightCache.data(), sizeof(c.lights));
 		c.flags[2] = m_lightCacheCount;
+		if (m_smallVis.skyAmbient)	// small visuals track: hemisphere ambient
+			c.flags[2] = SmallVisSkyAmbient(view, c.globalAmbient, c.lights, m_lightCacheCount);
 	}
 	BuildRestOfVertexConstants(&c, fvf, rhw, view);
 	if (memcmp(m_vsBuild.data(), m_vsShadow.data(), sizeof(FFVSConstants)) != 0)
@@ -1125,7 +1129,8 @@ void NativeDevice8::ApplyPixelState(int legacyTextures, bool pointSprite)
 	ProfileScope prof(m_profile, PROF_PIXEL_STATE);
 	// M10b (G17): nothing this builder reads changed since the last build (TouchPixelState lists the inputs), and what it
 	// bound is still bound (m_bound.valid: Present, target changes and other passes clear it), so the result is the same.
-	if (m_bound.valid && m_psBuiltSerial == m_psSerial && m_psBuiltLegacyTextures == legacyTextures && m_psBuiltPointSprite == pointSprite)
+	const UINT a2c = m_smallVis.alphaToCoverage ? SmallVisAlphaMode() : 0u;	// small visuals track
+	if (m_bound.valid && m_psBuiltSerial == m_psSerial && m_psBuiltLegacyTextures == legacyTextures && m_psBuiltPointSprite == pointSprite && m_psBuiltA2C == a2c)
 	{
 		++m_psSkips;
 		return;
@@ -1266,7 +1271,22 @@ void NativeDevice8::ApplyPixelState(int legacyTextures, bool pointSprite)
 		c.flags[1] = rs[D3DRS_ALPHAFUNC] >= D3DCMP_NEVER && rs[D3DRS_ALPHAFUNC] <= D3DCMP_ALWAYS ? rs[D3DRS_ALPHAFUNC] : 0;
 	c.flags[2] = rs[D3DRS_ALPHAREF] & 0xFF;
 	c.flags[3] = (rs[D3DRS_SPECULARENABLE] ? PSF_SPECULAR_ADD : 0) | (rs[D3DRS_SHADEMODE] == D3DSHADE_FLAT ? PSF_FLAT : 0)
-		| (pointSprite ? PSF_SPRITE : 0);
+		| (pointSprite ? PSF_SPRITE : 0) | (a2c ? PSF_A2C : 0);
+	// small visuals track (team colour glow, SetCompanionTeamGlow): stage 0's linked glow map, bound at t27
+	ID3D11ShaderResourceView* glowSrv = nullptr;
+	if (!legacy && !pointSprite && stages > 0 && c.stage[0][1] == STAGE_2D && m_textures[0] && m_textures[0]->GetType() == D3DRTYPE_TEXTURE)
+	{
+		GpuTexture* d = GetGpuTexture(m_textures[0]);
+		IDirect3DBaseTexture8* glow = d ? d->GlowCompanion() : nullptr;
+		GpuTexture* g = glow ? GetGpuTexture(glow) : nullptr;
+		glowSrv = g ? g->SRV() : nullptr;
+		if (glowSrv)
+		{
+			c.flags[3] |= PSF_TEAMGLOW;
+			if (++m_smallVisGlowDraws == 1 || m_smallVisGlowDraws == 20000)
+				LogSmallVisSummary();	// proof that it runs (first, then once more)
+		}
+	}
 	for (int i = 0; i < 4; ++i)
 		c.missingTexture[i] = MISSING_TEXTURE[i];
 
@@ -1331,11 +1351,14 @@ void NativeDevice8::ApplyPixelState(int legacyTextures, bool pointSprite)
 			m_bound.sampler[s] = samplers[s];
 		}
 	}
+	if (glowSrv)
+		m_context->PSSetShaderResources(27, 1, &glowSrv);	// small visuals track: the team colour glow map (PSF_TEAMGLOW)
 	if (uploaded)
 	{
 		m_psBuiltSerial = serial;
 		m_psBuiltLegacyTextures = legacyTextures;
 		m_psBuiltPointSprite = pointSprite;
+		m_psBuiltA2C = a2c;
 	}
 }
 
@@ -1396,8 +1419,13 @@ void NativeDevice8::ApplyOutputState(bool points)
 	if (m_targetNoAlpha)
 		writeMask &= 0x7;	// an X8 back buffer has no alpha: keep it at 1 (the clear writes 1), as D3D8 reads it
 	const bool blend = rs[D3DRS_ALPHABLENDENABLE] != 0;
+	const bool coverage = m_smallVis.alphaToCoverage && SmallVisAlphaMode() != 0;	// small visuals track: alpha to coverage
+	if (!coverage && m_smallVis.alphaToCoverage)
+		SmallVisCountA2CMiss();	// summary: why not
+	if (coverage && (++m_smallVisA2CDraws == 1 || m_smallVisA2CDraws == 5000))
+		LogSmallVisSummary();	// small visuals track: proof that it runs (first draw, then once more)
 	const unsigned long long blendKey = (blend ? 1ull : 0ull) | ((unsigned long long)(src & 0xF) << 1) | ((unsigned long long)(dst & 0xF) << 5)
-		| ((unsigned long long)op << 9) | ((unsigned long long)writeMask << 12);
+		| ((unsigned long long)op << 9) | ((unsigned long long)writeMask << 12) | (coverage ? 1ull << 16 : 0ull);
 	ID3D11BlendState* bs = nullptr;
 	auto bit = m_blendStates.find(blendKey);
 	if (bit != m_blendStates.end())
@@ -1407,6 +1435,7 @@ void NativeDevice8::ApplyOutputState(bool points)
 	else
 	{
 		D3D11_BLEND_DESC bd = {};
+		bd.AlphaToCoverageEnable = coverage ? TRUE : FALSE;
 		D3D11_RENDER_TARGET_BLEND_DESC& t = bd.RenderTarget[0];
 		t.BlendEnable = blend ? TRUE : FALSE;
 		t.SrcBlend = BlendFactor(src);

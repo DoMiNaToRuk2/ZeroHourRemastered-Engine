@@ -781,6 +781,7 @@ private:
 	void TestTaa(IRemasterD3D11Ext* ext);	///< F9: SetTaaSettings / SetTaaFrame (ext.taa.* lines)
 	void TestFx(IRemasterD3D11Ext* ext);	///< fx track: SetFxSettings / SetFxFrame, lit particles (ext.fx.* lines)
 	void TestFog(IRemasterD3D11Ext* ext);	///< fog track: SetFogFrame, distance and low height haze (ext.fog.* lines)
+	void TestSmallVis(IRemasterD3D11Ext* ext);	///< small visuals track: SetSmallVisSettings (ext.smallvis.settings)
 
 	IDirect3DDevice8* m_dev;
 	IDirect3D8* m_d3d = nullptr;
@@ -1394,6 +1395,8 @@ void SelfTest::TestExtension()
 		TestFx(ext);
 	if (ext->Version() >= 23)
 		TestFog(ext);
+	if (ext->Version() >= 25)
+		TestSmallVis(ext);
 }
 
 // W2: draws one frame's World + Opaque into the back buffer and its automatic depth buffer: quad A at view-space depth zA
@@ -8478,6 +8481,79 @@ const std::vector<DWORD>* SelfTestShaderFile(const std::string& name)
 // the world origin (view depth 1000): the screen's middle (distance 1000) is inside the clear area and keeps its grey; x -0.9
 // (distance about 1480, beyond fullScale 1.4 x 1000) gets the distance haze's most, 0.5: red 64 x 0.5 + 255 x 0.5 = 160. Without a
 // frame nothing changes. Bad frames and a frame outside WORLD are refused.
+// small visuals track: the settings call takes only whole, in-range settings, and ends switched off again (all zero), so the
+// lines after it are the classic ones.
+void SelfTest::TestSmallVis(IRemasterD3D11Ext* ext)
+{
+	char buf[512];
+	RemasterSmallVisSettings good = {};
+	good.size = sizeof(good);
+	good.skyAmbient = 1;
+	good.alphaToCoverage = 1;
+	for (int i = 0; i < 3; ++i)
+	{
+		good.skyScale[i] = 1.2f;
+		good.groundScale[i] = 0.8f;
+	}
+	int accepted = 0;
+	RemasterSmallVisSettings bad = good;
+	bad.size = sizeof(bad) - 4;
+	accepted += ext->SetSmallVisSettings(&bad) ? 1 : 0;
+	bad = good;
+	bad.skyAmbient = 2;
+	accepted += ext->SetSmallVisSettings(&bad) ? 1 : 0;
+	bad = good;
+	bad.alphaToCoverage = 7;
+	accepted += ext->SetSmallVisSettings(&bad) ? 1 : 0;
+	bad = good;
+	bad.skyScale[1] = sqrtf(-1.0f);
+	accepted += ext->SetSmallVisSettings(&bad) ? 1 : 0;
+	bad = good;
+	bad.groundScale[2] = 4.5f;
+	accepted += ext->SetSmallVisSettings(&bad) ? 1 : 0;
+	bad = good;
+	bad.reserved[1] = 1;
+	accepted += ext->SetSmallVisSettings(&bad) ? 1 : 0;
+	const BOOL nullSettings = ext->SetSmallVisSettings(nullptr);
+	const BOOL goodTaken = ext->SetSmallVisSettings(&good);
+	RemasterSmallVisSettings off = {};
+	off.size = sizeof(off);
+	const BOOL offTaken = ext->SetSmallVisSettings(&off);
+	snprintf(buf, sizeof(buf), "%d of 6 bad settings accepted, null %s, good settings %s, all-off settings %s", accepted, nullSettings ? "accepted" : "refused",
+		goodTaken ? "accepted" : "refused", offTaken ? "accepted" : "refused");
+	if (accepted || nullSettings || !goodTaken || !offTaken)
+		m_report.Fail("ext.smallvis.settings", buf);
+	else
+		m_report.Line("ext.smallvis.settings", buf);
+
+	// team colour glow maps (SetCompanionTeamGlow): a same-size A8R8G8B8 map links and unlinks; null, the same texture and
+	// another size are refused
+	IDirect3DTexture8 *tex = nullptr, *glow = nullptr, *smallTex = nullptr;
+	const bool made = SUCCEEDED(m_dev->CreateTexture(16, 16, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &tex))
+		&& SUCCEEDED(m_dev->CreateTexture(16, 16, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &glow))
+		&& SUCCEEDED(m_dev->CreateTexture(8, 8, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &smallTex));
+	if (!made)
+		m_report.Fail("ext.smallvis.glow", "the test textures could not be made");
+	else
+	{
+		const int badTaken = (ext->SetCompanionTeamGlow(nullptr, glow) ? 1 : 0) + (ext->SetCompanionTeamGlow(tex, tex) ? 1 : 0)
+			+ (ext->SetCompanionTeamGlow(tex, smallTex) ? 1 : 0);
+		const BOOL linked = ext->SetCompanionTeamGlow(tex, glow);
+		const BOOL unlinked = ext->SetCompanionTeamGlow(tex, nullptr);
+		snprintf(buf, sizeof(buf), "%d of 3 bad links accepted, link %s, unlink %s", badTaken, linked ? "accepted" : "refused", unlinked ? "accepted" : "refused");
+		if (badTaken || !linked || !unlinked)
+			m_report.Fail("ext.smallvis.glow", buf);
+		else
+			m_report.Line("ext.smallvis.glow", buf);
+	}
+	if (smallTex)
+		smallTex->Release();
+	if (glow)
+		glow->Release();
+	if (tex)
+		tex->Release();
+}
+
 void SelfTest::TestFog(IRemasterD3D11Ext* ext)
 {
 	char buf[1024];

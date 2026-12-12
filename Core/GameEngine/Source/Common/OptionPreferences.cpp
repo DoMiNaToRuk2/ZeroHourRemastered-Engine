@@ -1325,6 +1325,30 @@ Int OptionPreferences::getRemasterGlowTracers()
 	return remasterOnOffKey(*this, "RemasterGlowTracers");
 }
 
+// 0 Hour Remastered (sky ambient): RemasterSkyAmbient = Off (default, also when missing) / On: sky / ground hemisphere ambient light on lit models. Drawing only.
+Int OptionPreferences::getRemasterSkyAmbient()
+{
+	return remasterOnOffKey(*this, "RemasterSkyAmbient");
+}
+
+// 0 Hour Remastered (smooth cut-out edges): RemasterAlphaToCoverage = Off (default, also when missing) / On: alpha-to-coverage on fences, foliage and other cut-out textures (MSAA). Drawing only.
+Int OptionPreferences::getRemasterAlphaToCoverage()
+{
+	return remasterOnOffKey(*this, "RemasterAlphaToCoverage");
+}
+
+// 0 Hour Remastered (team colour glow): RemasterTeamGlow = Off (default, also when missing) / On: a soft glow of the team colour on team-colour parts, feeding the bloom. Drawing only.
+Int OptionPreferences::getRemasterTeamGlow()
+{
+	return remasterOnOffKey(*this, "RemasterTeamGlow");
+}
+
+// 0 Hour Remastered (ground particles): RemasterGroundParticles = Off (default, also when missing) / On: ground-aligned particles follow the shape of the terrain. Drawing only.
+Int OptionPreferences::getRemasterGroundParticles()
+{
+	return remasterOnOffKey(*this, "RemasterGroundParticles");
+}
+
 // 0 Hour Remastered (road wheels): RemasterRoadWheels = Off (default) / On: tanks show 3D road wheels that turn with the
 // tracks (draw-only ZHR_RW add-on models, client only).
 Int OptionPreferences::getRemasterRoadWheels()

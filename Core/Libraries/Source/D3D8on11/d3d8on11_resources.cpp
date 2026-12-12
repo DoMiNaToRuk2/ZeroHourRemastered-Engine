@@ -194,10 +194,22 @@ void GpuTexture::SetRoughCompanion(IDirect3DBaseTexture8* rough)
 	m_rghCompanion = rough;
 }
 
+void GpuTexture::SetGlowCompanion(IDirect3DBaseTexture8* glow)
+{
+	if (glow == m_glowCompanion)
+		return;
+	if (glow)
+		glow->AddRef();
+	if (m_glowCompanion)
+		m_glowCompanion->Release();
+	m_glowCompanion = glow;
+}
+
 void GpuTexture::Destroy()
 {
 	SetNormalCompanion(nullptr);	// F7
 	SetRoughCompanion(nullptr);	// F7 chunk 4
+	SetGlowCompanion(nullptr);	// small visuals track
 	CountCpu(-1);
 	if (m_cpuDropped && m_device)
 	{
