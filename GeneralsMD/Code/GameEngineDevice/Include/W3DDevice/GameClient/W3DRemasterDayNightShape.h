@@ -71,15 +71,15 @@ inline float W3DRemaster_DayNightNightFactor(float phase)
 inline void W3DRemaster_DayNightLight(float phase, int darkness, float out[3])
 {
 	const float h = W3DRemaster_DayNightSunHeight(phase);
-	static const float keyH[6] = { -1.0f, -0.20f, -0.04f, 0.08f, 0.32f, 1.0f };
+	static const float keyH[6] = { -1.0f, -0.22f, -0.06f, 0.10f, 0.40f, 1.0f };
 	static const float light[6][3] = {
-		{ 0.50f, 0.57f, 0.80f },	// night (Light)
-		{ 0.50f, 0.57f, 0.80f },
-		{ 0.66f, 0.60f, 0.74f },	// blue / violet twilight
+		{ 0.52f, 0.58f, 0.74f },	// night (Light): moonlight, cool but not saturated blue (0.80 blue was too blue on snow)
+		{ 0.52f, 0.58f, 0.74f },
+		{ 0.64f, 0.61f, 0.70f },	// blue twilight (less magenta than the first try)
 		{ 1.00f, 0.80f, 0.60f },	// golden low sun
 		{ 1.00f, 1.00f, 1.00f },	// day
 		{ 1.00f, 1.00f, 1.00f } };
-	static const float nightNormal[3] = { 0.37f, 0.43f, 0.68f };
+	static const float nightNormal[3] = { 0.38f, 0.44f, 0.62f };
 	int i = 0;
 	while (i < 4 && h > keyH[i + 1])
 		++i;
