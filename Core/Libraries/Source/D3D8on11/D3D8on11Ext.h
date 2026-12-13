@@ -88,7 +88,8 @@ static const GUID IID_IRemasterD3D11Ext = { 0xa3c1e5f2, 0x7b4d, 0x4c8e, { 0x9f, 
 /// 26: small visuals track (hemisphere sky / ground ambient, alpha to coverage: RemasterSmallVisSettings / SetSmallVisSettings appended at the end;
 ///     team colour glow maps: SetCompanionTeamGlow appended after it).
 /// 27: cloudcore track (volumetric clouds: RemasterCloud / RemasterCloudFrame / SetCloudFrame appended at the end).
-#define REMASTER_D3D11_EXT_VERSION 27
+/// 28: dnlights track (night lights: RemasterNightLight / RemasterNightLightFrame / SetNightLightFrame appended at the end).
+#define REMASTER_D3D11_EXT_VERSION 28
 
 /// The passes of a frame. WORLD is the 3D world of the tactical view (W3DDisplay::draw's drawViews(); also the menus' shell
 /// map); the UI, mouse, videos and letterbox follow it outside any pass. The others nest inside WORLD in this order (from
@@ -1001,6 +1002,45 @@ struct RemasterCloudFrame
 	RemasterCloud clouds[REMASTER_CLOUD_MAX];
 };
 
+/// dnlights track (version 28): the most lights one RemasterNightLightFrame carries.
+#define REMASTER_NIGHT_LIGHT_MAX 192
+
+/// RemasterNightLight.kind
+enum RemasterNightLightKind
+{
+	REMASTER_NIGHT_LIGHT_POOL = 0,	///< a soft point light: the opaque world round it is lit (multiplied by 1 + the light it gets)
+	REMASTER_NIGHT_LIGHT_WINDOWS = 1,	///< a building's box: its walls inside the box get lit windows (added light of their own)
+	REMASTER_NIGHT_LIGHT_GLOW = 2,	///< a lamp's bulb: a small soft halo round the point (added), hidden by what stands in front of it
+	REMASTER_NIGHT_LIGHT_KIND_COUNT
+};
+
+/// dnlights track (version 28): one night light, in world space (z up).
+struct RemasterNightLight
+{
+	UINT kind;	///< RemasterNightLightKind
+	float position[3];	///< POOL / GLOW: the light's centre; WINDOWS: the middle of the box's floor (ground level)
+	float radius;	///< POOL: the light's reach (> 0, world units; full inside a quarter of it); GLOW: the halo's radius; WINDOWS: ignored
+	float color[3];	///< 0..8 per channel: the light's colour times its strength (0 = off)
+	float axisX[2];	///< WINDOWS: the box's local x direction on the ground (normalised by the renderer); otherwise ignored
+	float half[3];	///< WINDOWS: half the box's length (x), half its width (y) and its full height (z), world units; otherwise ignored
+	float seed;	///< WINDOWS: 0..1000, which windows are lit; otherwise ignored
+	float lit;	///< WINDOWS: 0..1, the share of windows that are lit; otherwise ignored
+};
+
+/// dnlights track (version 28): one WORLD pass's night lights (SetNightLightFrame), given inside the WORLD pass before OPAQUE ends. At
+/// OPAQUE's end (after the sun's shadows, the ambient occlusion and the explosion light, before the water and everything translucent)
+/// each light on the screen is drawn over its screen rectangle from the scene's depth: pools light what is drawn round them, window
+/// boxes put lit windows on the vertical walls inside the box, glows add a soft halo. Sky / nothing-drawn pixels only get the glows.
+/// Nothing changes without a frame.
+struct RemasterNightLightFrame
+{
+	UINT size;	///< sizeof(RemasterNightLightFrame), set by the caller
+	UINT count;	///< 0..REMASTER_NIGHT_LIGHT_MAX
+	float strength;	///< 0..4: everything times this (the caller's night amount)
+	UINT reserved[4];	///< zero
+	RemasterNightLight lights[REMASTER_NIGHT_LIGHT_MAX];	///< (the camera is the scene's own: the device's view and projection at OPAQUE's end)
+};
+
 class IRemasterD3D11Ext
 {
 public:
@@ -1238,4 +1278,9 @@ public:
 	/// cloud, a wrong size, a value out of range or NaN, a reserved field not 0, not inside WORLD): nothing is drawn. A frame with
 	/// REMASTER_CLOUD_FRAME_PREPARE makes the noise and shaders (TRUE when they exist) and draws nothing when count is 0.
 	virtual BOOL STDMETHODCALLTYPE SetCloudFrame(const RemasterCloudFrame* frame) = 0;
+	// Version 28 (dnlights track, d3d8on11_nightlights.cpp). Appended: call it only when Version() >= 28.
+	/// Arms this WORLD pass's night lights (call inside WORLD, before OPAQUE ends). TRUE: drawn at OPAQUE's end (when the scene's depth
+	/// buffer is the bound one; otherwise skipped and counted). FALSE (null, count 0, a wrong size, a value out of range or NaN, a
+	/// reserved field not 0, not inside WORLD, or OPAQUE already ended): nothing is drawn.
+	virtual BOOL STDMETHODCALLTYPE SetNightLightFrame(const RemasterNightLightFrame* frame) = 0;
 };

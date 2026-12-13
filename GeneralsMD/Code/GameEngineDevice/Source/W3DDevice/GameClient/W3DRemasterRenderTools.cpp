@@ -54,6 +54,7 @@
 #include "W3DDevice/GameClient/W3DRemasterHeatHaze.h"	// heat haze: the frame's heat sources (drawing only)
 #include "W3DDevice/GameClient/W3DRemasterGrass.h"
 #include "W3DDevice/GameClient/W3DRemasterClouds.h"	// cloudcore track: volumetric clouds (drawing only)
+#include "W3DDevice/GameClient/W3DRemasterNightLights.h"	// dnlights track: night lights (drawing only)
 #include "W3DDevice/GameClient/W3DRemasterShockwaves.h"	// shockwave rings: their ring of bent air goes through the heat haze pass (drawing only)
 #include "GameClient/RemasterHeatHaze.h"
 #include "W3DDevice/GameClient/W3DRemasterAutoTrim.h"	// smooth track: effect trimming (drawing only)
@@ -4479,6 +4480,10 @@ void W3DRemaster_MarkPass(W3DRemasterPass pass, bool begin)
 			if (!(TheShell != nullptr && TheShell->isShellActive()))
 				W3DRemaster_ArmSky();
 		}
+		// dnlights track: each scene's TERRAIN pass collects and arms the night lights (drawn at OPAQUE's end; nothing while no
+		// day / night cycle gives a night amount and the testing aid is off)
+		if (begin && pass == W3DREMASTER_PASS_TERRAIN && !(TheShell != nullptr && TheShell->isShellActive()))
+			W3DRemasterNightLights_SceneBegin(s_rendererExt);
 		// fog track: each scene's TERRAIN pass arms the haze (not behind the menus: the shell map stays classic); drawn at WorldSceneDone
 		if (s_fogOn && begin && pass == W3DREMASTER_PASS_TERRAIN && !(TheShell != nullptr && TheShell->isShellActive()))
 			W3DRemaster_ArmFog();
