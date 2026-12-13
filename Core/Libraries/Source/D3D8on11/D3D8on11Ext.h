@@ -88,7 +88,8 @@ static const GUID IID_IRemasterD3D11Ext = { 0xa3c1e5f2, 0x7b4d, 0x4c8e, { 0x9f, 
 /// 26: small visuals track (hemisphere sky / ground ambient, alpha to coverage: RemasterSmallVisSettings / SetSmallVisSettings appended at the end;
 ///     team colour glow maps: SetCompanionTeamGlow appended after it).
 /// 27: cloudcore track (volumetric clouds: RemasterCloud / RemasterCloudFrame / SetCloudFrame appended at the end).
-#define REMASTER_D3D11_EXT_VERSION 27
+/// 28: dncore track (day and night cycle: RemasterDayNightFrame / SetDayNightFrame appended at the end).
+#define REMASTER_D3D11_EXT_VERSION 28
 
 /// The passes of a frame. WORLD is the 3D world of the tactical view (W3DDisplay::draw's drawViews(); also the menus' shell
 /// map); the UI, mouse, videos and letterbox follow it outside any pass. The others nest inside WORLD in this order (from
@@ -1001,6 +1002,19 @@ struct RemasterCloudFrame
 	RemasterCloud clouds[REMASTER_CLOUD_MAX];
 };
 
+/// dncore track (version 28): one WORLD pass's day and night light (SetDayNightFrame), given inside the WORLD pass before OPAQUE
+/// ends. At OPAQUE's end (after the shadows' multiply, the ambient occlusion and the scene lights, BEFORE the sky track's sky, the
+/// water, translucent meshes, particles and the UI) every pixel drawn so far becomes pixel x multiply + add (one full-screen pass,
+/// dual-source blending, nothing read): the terrain, units, buildings and trees take the light of the hour, while fires, glows,
+/// explosions, water, selection and health bars drawn later keep their own brightness. multiply 1,1,1 and add 0 = no change.
+struct RemasterDayNightFrame
+{
+	UINT size;	///< sizeof(RemasterDayNightFrame), set by the caller
+	float multiply[3];	///< 0..2 per channel
+	float add[3];	///< 0..0.25 per channel (a little moon / sky light so night is never pitch black)
+	UINT reserved[3];	///< zero
+};
+
 class IRemasterD3D11Ext
 {
 public:
@@ -1238,4 +1252,9 @@ public:
 	/// cloud, a wrong size, a value out of range or NaN, a reserved field not 0, not inside WORLD): nothing is drawn. A frame with
 	/// REMASTER_CLOUD_FRAME_PREPARE makes the noise and shaders (TRUE when they exist) and draws nothing when count is 0.
 	virtual BOOL STDMETHODCALLTYPE SetCloudFrame(const RemasterCloudFrame* frame) = 0;
+	// Version 28 (dncore track, d3d8on11_daynight.cpp). Appended: call it only when Version() >= 28.
+	/// Arms this WORLD pass's day and night light (call inside WORLD, before OPAQUE ends). TRUE: at OPAQUE's end the pixels drawn so far
+	/// are multiplied and lifted (RemasterDayNightFrame). FALSE (null, a wrong size, a value out of range or NaN, a reserved field not 0,
+	/// not inside WORLD): nothing is drawn for that pass. A null frame disarms.
+	virtual BOOL STDMETHODCALLTYPE SetDayNightFrame(const RemasterDayNightFrame* frame) = 0;
 };
