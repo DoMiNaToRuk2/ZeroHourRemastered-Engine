@@ -32,17 +32,95 @@
 #include "GameClient/Image.h"
 #include "GameClient/VideoPlayer.h"	// 0 Hour Remastered (logo intro): register our movie entry
 
+extern HWND ApplicationHWnd;	// 0 Hour Remastered (logo intro): the game window (is it in front?)
+
 namespace
 {
 	// 0 Hour Remastered (logo intro): the intro that is showing our logo movie right now (nullptr otherwise), and
 	// whether the logo movie was already started in this run of the game (it plays once per game start, never again).
 	const Intro* s_remasterLogoIntro = nullptr;
 	bool s_remasterLogoPlayedThisSession = false;
+
+	// 0 Hour Remastered (logo intro): only a real Esc / Space / click from the player skips the movie. A skip input counts
+	// when it was pressed AND released while the logo played, and the press came while the game window had been in front
+	// for at least kRemasterLogoFocusSettleMs (so the click that brings the window to the front, a button or key released
+	// that was pressed before the movie or in another window, or keys typed while the window was behind do nothing).
+	const UnsignedInt kRemasterLogoFocusSettleMs = 500;
+	unsigned s_remasterLogoPressMask = 0;		// skip inputs pressed (validly) during the logo, waiting for their release
+	bool s_remasterLogoFocused = false;			// was the game window in front at the last check
+	UnsignedInt s_remasterLogoFocusSinceMs = 0;	// since when it is in front
+	int s_remasterLogoStrayLogs = 0;			// at most a few "ignored" log lines per run
+	const char* s_remasterLogoSkipInput = "Esc";	// what skipped it (for the log line)
+
+	// 0 Hour Remastered (logo intro + TheSuperHackers credit): the logo movie carries the "Game improved by THE SUPER HACKERS"
+	// credit (with the China Hacker portrait) in its bottom-right corner from ~1.6 s to the end. When the movie was on screen
+	// long enough to show it (played to the end, or skipped after kRemasterLogoCreditShownMs), the separate credit screen is
+	// not shown again; in every other case (logo intro off, movie missing / cannot be played, 32-bit Bink build, skipped
+	// before the credit appeared) the original credit screen stays exactly as before.
+	const UnsignedInt kRemasterLogoCreditShownMs = 2000;
+
+	const char* remasterLogoInputName(int input)
+	{
+		switch (input)
+		{
+		case RemasterLogoInput_LeftButton: return "left click";
+		case RemasterLogoInput_RightButton: return "right click";
+		case RemasterLogoInput_Space: return "Space";
+		default: return "Esc";
+		}
+	}
+
+	bool remasterLogoTrackFocus(UnsignedInt now)
+	{
+		const bool focused = ApplicationHWnd != nullptr && ::GetForegroundWindow() == ApplicationHWnd;
+		if (focused && !s_remasterLogoFocused)
+			s_remasterLogoFocusSinceMs = now;
+		if (!focused)
+			s_remasterLogoPressMask = 0;	// the window went behind: a half-done press no longer counts
+		s_remasterLogoFocused = focused;
+		return focused;
+	}
 }
 
 bool RemasterLogoIntro_IsPlaying()
 {
 	return s_remasterLogoIntro != nullptr && TheDisplay != nullptr && TheDisplay->isMoviePlaying();
+}
+
+bool RemasterLogoIntro_HandleInput(int input, bool isPress)
+{
+	if (s_remasterLogoIntro == nullptr)
+		return false;
+	const UnsignedInt now = timeGetTime();
+	const bool focused = remasterLogoTrackFocus(now);
+	const unsigned bit = 1u << input;
+	if (isPress)
+	{
+		if (focused && now - s_remasterLogoFocusSinceMs >= kRemasterLogoFocusSettleMs)
+		{
+			s_remasterLogoPressMask |= bit;
+		}
+		else if (s_remasterLogoStrayLogs < 4)
+		{
+			++s_remasterLogoStrayLogs;
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterLogoIntro: ignored a %s press (game window %s, in front for %u ms)",
+				remasterLogoInputName(input), focused ? "in front" : "behind", focused ? now - s_remasterLogoFocusSinceMs : 0u);
+		}
+		return false;
+	}
+	if (s_remasterLogoPressMask & bit)
+	{
+		s_remasterLogoPressMask = 0;
+		s_remasterLogoSkipInput = remasterLogoInputName(input);
+		return true;
+	}
+	if (s_remasterLogoStrayLogs < 4)
+	{
+		++s_remasterLogoStrayLogs;
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterLogoIntro: ignored a %s release without its press during the logo (game window %s)",
+			remasterLogoInputName(input), focused ? "in front" : "behind");
+	}
+	return false;
 }
 
 
@@ -81,6 +159,9 @@ Intro::Intro()
 		// Please be kind and do not remove the EA logo movie. This game was built by EA. It lasts just 3 seconds.
 		m_allowedStateFlags |= 1u << IntroState_EALogoMovie;
 		// Please be kind and do not remove the custom logo screen when building on top of the work of The Super Hackers.
+		// 0 Hour Remastered: the same credit ("Game improved by THE SUPER HACKERS" + the China Hacker portrait) is also inside
+		// our logo movie (bottom-right corner, from ~1.6 s). Only when that movie really showed it is this screen left out
+		// (see remasterLogoCreditShown); otherwise - logo intro off, movie missing, 32-bit - this screen plays as always.
 		m_allowedStateFlags |= 1u << IntroState_TheSuperHackersWait;
 		m_allowedStateFlags |= 1u << IntroState_TheSuperHackers;
         // Please be kind and do not remove the custom logo screen when building a client that includes GeneralsOnline.
@@ -112,12 +193,16 @@ void Intro::enterNextState()
 
 void Intro::update()
 {
+	if (m_currentState == IntroState_RemasterLogoMovie && s_remasterLogoIntro == this)
+		remasterLogoTrackFocus(timeGetTime());
+
 	if (!TheDisplay->isMoviePlaying() && m_waitUntilMs < timeGetTime())
 	{
 		if (m_currentState == IntroState_RemasterLogoMovie && s_remasterLogoIntro == this)
 		{
 			s_remasterLogoIntro = nullptr;
 			NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterLogoIntro: finished after %u ms", timeGetTime() - m_remasterLogoStartMs);
+			remasterLogoCreditShown();
 		}
 
 		enterNextState();
@@ -160,7 +245,10 @@ Bool Intro::skipCurrentIntroStage()
 		if (s_remasterLogoIntro == this)
 		{
 			s_remasterLogoIntro = nullptr;
-			NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterLogoIntro: skipped by the player after %u ms", timeGetTime() - m_remasterLogoStartMs);
+			const UnsignedInt shownMs = timeGetTime() - m_remasterLogoStartMs;
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterLogoIntro: skipped by the player after %u ms (%s)", shownMs, s_remasterLogoSkipInput);
+			if (shownMs >= kRemasterLogoCreditShownMs)
+				remasterLogoCreditShown();
 		}
 		TheDisplay->stopMovie();
 		enterNextState();
@@ -182,6 +270,18 @@ Bool Intro::skipCurrentIntroStage()
 	}
 
 	return isSkipping;
+}
+
+// 0 Hour Remastered (logo intro + TheSuperHackers credit): the movie showed the credit, so the separate credit screen
+// (and its wait) is left out of this start-up.
+void Intro::remasterLogoCreditShown()
+{
+	const UnsignedInt creditStages = (1u << IntroState_TheSuperHackersWait) | (1u << IntroState_TheSuperHackers);
+	if (m_allowedStateFlags & creditStages)
+	{
+		m_allowedStateFlags &= ~creditStages;
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterLogoIntro: TheSuperHackers credit was shown inside the logo movie, separate credit screen left out");
+	}
 }
 
 // 0 Hour Remastered (logo intro): the Zero Hour Remastered logo movie (Data\Movies\ZHR_LogoIntro.mp4), full screen in its
@@ -210,6 +310,12 @@ void Intro::doRemasterLogoMovie()
 	}
 	s_remasterLogoIntro = this;
 	m_remasterLogoStartMs = timeGetTime();
+	// Skip filter: no press seen yet; if the window is already in front, a press counts at once.
+	s_remasterLogoPressMask = 0;
+	s_remasterLogoSkipInput = "Esc";
+	s_remasterLogoFocused = remasterLogoTrackFocus(m_remasterLogoStartMs);
+	if (s_remasterLogoFocused)
+		s_remasterLogoFocusSinceMs = m_remasterLogoStartMs - kRemasterLogoFocusSettleMs;
 	NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterLogoIntro: playing Data\\Movies\\%s (screen %dx%d)", REMASTER_LOGO_INTRO_MOVIE_FILE,
 		TheDisplay->getWidth(), TheDisplay->getHeight());
 }
@@ -337,6 +443,8 @@ void Intro::doGeneralsOnlineLogo()
 
 void Intro::doTheSuperHackers()
 {
+	// 0 Hour Remastered: one log line, so tests can see whether the separate credit screen came (see remasterLogoCreditShown).
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "Intro: TheSuperHackers credit screen shown");
 	std::vector<DisplaySetting> settings;
 
 	const Real resolutionScale = GlobalLanguage::getResolutionFontSizeScale(GlobalLanguage::ResolutionFontSizeMethod_Strict);

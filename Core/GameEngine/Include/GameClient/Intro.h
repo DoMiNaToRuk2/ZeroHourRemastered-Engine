@@ -72,6 +72,7 @@ private:
 	void enterNextState();
 
 	void doRemasterLogoMovie();
+	void remasterLogoCreditShown();	// 0 Hour Remastered: the logo movie showed TheSuperHackers credit
 	void doEALogoMovie();
 	void doTheSuperHackers();
 	void doSizzleMovie();

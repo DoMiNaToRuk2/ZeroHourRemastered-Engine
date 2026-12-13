@@ -62,6 +62,13 @@ bool RemasterSkipIntro_On();
 bool RemasterLogoIntro_On();
 /// True while the logo intro movie is on screen (Space or a mouse click then skips it, like Esc does).
 bool RemasterLogoIntro_IsPlaying();
+/// The skip inputs of the logo intro (Esc, Space, left or right mouse button).
+enum RemasterLogoIntroInput { RemasterLogoInput_LeftButton, RemasterLogoInput_RightButton, RemasterLogoInput_Space, RemasterLogoInput_Esc };
+/// Logo intro skip filter (WindowXlat, only while RemasterLogoIntro_IsPlaying): every press / release of a skip input goes
+/// here and is then dropped. Returns true only for a REAL skip: the release of a press that started while the game window
+/// was in front (for at least half a second, so the click that brings the window to the front does not count). A lone
+/// release (button or key pressed before the movie / in another window) or a press while the window is behind is ignored.
+bool RemasterLogoIntro_HandleInput(int input, bool isPress);
 /// The movie: Data\Movies\ZHR_LogoIntro.mp4 (H.264 + AAC; a loose file or inside any .big the game loads).
 /// Movie entry name used with TheDisplay->playMovie (registered in code, no INI entry needed).
 #define REMASTER_LOGO_INTRO_MOVIE_NAME	"ZHRLogoIntro"
