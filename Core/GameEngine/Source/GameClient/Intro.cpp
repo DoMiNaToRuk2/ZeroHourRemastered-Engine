@@ -21,7 +21,7 @@
 
 #include "Common/FramePacer.h"
 #include "Common/GameLOD.h"
-#include "Common/RemasterComfort.h"	// 0 Hour Remastered: RemasterSkipIntro
+#include "Common/RemasterComfort.h"	// 0 Hour Remastered: RemasterSkipIntro, RemasterLogoIntro
 #include "GameNetwork/GeneralsOnline/NGMP_include.h"	// NetworkLog (release log)
 
 #include "GameClient/Display.h"
@@ -30,6 +30,20 @@
 #include "GameClient/GameWindowManager.h"
 #include "GameClient/GlobalLanguage.h"
 #include "GameClient/Image.h"
+#include "GameClient/VideoPlayer.h"	// 0 Hour Remastered (logo intro): register our movie entry
+
+namespace
+{
+	// 0 Hour Remastered (logo intro): the intro that is showing our logo movie right now (nullptr otherwise), and
+	// whether the logo movie was already started in this run of the game (it plays once per game start, never again).
+	const Intro* s_remasterLogoIntro = nullptr;
+	bool s_remasterLogoPlayedThisSession = false;
+}
+
+bool RemasterLogoIntro_IsPlaying()
+{
+	return s_remasterLogoIntro != nullptr && TheDisplay != nullptr && TheDisplay->isMoviePlaying();
+}
 
 
 Intro::DisplayEntity::~DisplayEntity()
@@ -42,7 +56,17 @@ Intro::Intro()
 	, m_allowedStateFlags(0)
 	, m_waitUntilMs(0)
 	, m_fadeValue(0.0f)
+	, m_remasterLogoStartMs(0)
 {
+	// 0 Hour Remastered (logo intro): with RemasterLogoIntro on (launcher "Logo intro at start"; off when missing) our logo
+	// movie plays first, once per game start - also when the start-up logos are skipped. Never for headless runs,
+	// replays / autotests (they clear m_playIntro, as does the game's own -nologo) or a map started from the command line.
+	if (RemasterLogoIntro_On() && !s_remasterLogoPlayedThisSession && TheGlobalData->m_playIntro
+		&& !TheGlobalData->m_headless && TheGlobalData->m_initialFile.isEmpty())
+	{
+		m_allowedStateFlags |= 1u << IntroState_RemasterLogoMovie;
+	}
+
 	// 0 Hour Remastered (comfort options): with RemasterSkipIntro on (the player's own choice in the launcher; off by
 	// default, so the logos play as always) no logo stage is allowed and the first update goes straight to the menu,
 	// exactly as the game's own -nologo switch does.
@@ -90,10 +114,17 @@ void Intro::update()
 {
 	if (!TheDisplay->isMoviePlaying() && m_waitUntilMs < timeGetTime())
 	{
+		if (m_currentState == IntroState_RemasterLogoMovie && s_remasterLogoIntro == this)
+		{
+			s_remasterLogoIntro = nullptr;
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterLogoIntro: finished after %u ms", timeGetTime() - m_remasterLogoStartMs);
+		}
+
 		enterNextState();
 
 		switch (m_currentState)
 		{
+		case IntroState_RemasterLogoMovie: doRemasterLogoMovie(); break;
 		case IntroState_EALogoMovie: doEALogoMovie(); break;
 		case IntroState_TheSuperHackersWait: doAsyncWait(800); break;
 		case IntroState_TheSuperHackers: doTheSuperHackers(); break;
@@ -125,6 +156,16 @@ Bool Intro::skipCurrentIntroStage()
 
 	switch (m_currentState)
 	{
+	case IntroState_RemasterLogoMovie:
+		if (s_remasterLogoIntro == this)
+		{
+			s_remasterLogoIntro = nullptr;
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterLogoIntro: skipped by the player after %u ms", timeGetTime() - m_remasterLogoStartMs);
+		}
+		TheDisplay->stopMovie();
+		enterNextState();
+		break;
+
 	case IntroState_EALogoMovie:
 	case IntroState_SizzleMovie:
 		TheDisplay->stopMovie();
@@ -141,6 +182,36 @@ Bool Intro::skipCurrentIntroStage()
 	}
 
 	return isSkipping;
+}
+
+// 0 Hour Remastered (logo intro): the Zero Hour Remastered logo movie (Data\Movies\ZHR_LogoIntro.mp4), full screen in its
+// own aspect (the display draws black bars on other screen shapes), with sound through the normal movie sound path and
+// volume. A missing file, or a player that cannot decode it (the 32-bit Bink player), simply moves on to the next stage.
+void Intro::doRemasterLogoMovie()
+{
+	s_remasterLogoPlayedThisSession = true;
+	if (TheVideoPlayer == nullptr)
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterLogoIntro: no video player, skipped");
+		return;
+	}
+	if (TheVideoPlayer->getVideo(REMASTER_LOGO_INTRO_MOVIE_NAME) == nullptr)
+	{
+		Video video;
+		video.m_filename = REMASTER_LOGO_INTRO_MOVIE_FILE;
+		video.m_internalName = REMASTER_LOGO_INTRO_MOVIE_NAME;
+		TheVideoPlayer->addVideo(&video);
+	}
+	TheDisplay->playMovie(REMASTER_LOGO_INTRO_MOVIE_NAME);
+	if (!TheDisplay->isMoviePlaying())
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterLogoIntro: Data\\Movies\\%s missing or cannot be played, skipped", REMASTER_LOGO_INTRO_MOVIE_FILE);
+		return;
+	}
+	s_remasterLogoIntro = this;
+	m_remasterLogoStartMs = timeGetTime();
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterLogoIntro: playing Data\\Movies\\%s (screen %dx%d)", REMASTER_LOGO_INTRO_MOVIE_FILE,
+		TheDisplay->getWidth(), TheDisplay->getHeight());
 }
 
 void Intro::doEALogoMovie()

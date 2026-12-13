@@ -381,6 +381,8 @@ public:
 	Bool m_playSizzle;								///< Flag to say whether we play the sizzle movie after the logo movie.
 	Int m_remasterSkipIntro;	///< Options.ini RemasterSkipIntro = Off (default, also when missing) / On: no start-up logo movie or logo screens (client only, never read by logic)
 	AsciiString m_remasterSkipIntroSwitch;	///< -remasterSkipIntro <on|off>: overrides RemasterSkipIntro
+	Int m_remasterLogoIntro;	///< Options.ini RemasterLogoIntro = Off (default, also when missing) / On: our logo movie once at game start (client only, never read by logic)
+	AsciiString m_remasterLogoIntroSwitch;	///< -remasterLogoIntro <on|off>: overrides RemasterLogoIntro
 	Int m_remasterMasterVolume;	///< Options.ini RemasterMasterVolume = 0..100 (default 100, also when missing): overall loudness on top of the music / sound / voice levels (sound output only, never read by logic)
 	AsciiString m_remasterMasterVolumeSwitch;	///< -remasterMasterVolume <0..100>: overrides RemasterMasterVolume
 

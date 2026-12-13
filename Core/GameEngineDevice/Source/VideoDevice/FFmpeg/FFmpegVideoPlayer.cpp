@@ -49,6 +49,7 @@
 #if !defined(_WIN64)
 #include "VideoDevice/Bink/BinkVideoPlayer.h"
 #endif
+#include "GameNetwork/GeneralsOnline/NGMP_include.h"	// NetworkLog (release log): our own movies' close line
 
 extern "C" {
 	#include <libavcodec/avcodec.h>
@@ -151,6 +152,19 @@ namespace
 			return false;
 		}
 #endif
+	}
+
+	// 0 Hour Remastered: our own movies (entries named "ZHR_<name>.<ext>", e.g. the logo intro ZHR_LogoIntro.mp4) carry
+	// their real file extension; every game movie entry is a bare name that gets ".bik", exactly as before.
+	AsciiString movieFileName(const AsciiString &filename)
+	{
+		AsciiString name = filename;
+		if (!(filename.startsWith("ZHR_") && strchr(filename.str(), '.') != nullptr))
+		{
+			name.concat('.');
+			name.concat(VIDEO_EXT);
+		}
+		return name;
 	}
 
 	File *openMovieFile(const char *path)
@@ -328,12 +342,13 @@ VideoStreamInterface*	FFmpegVideoPlayer::open( AsciiString movieTitle )
 	const Video* pVideo = getVideo(movieTitle);
 	if (pVideo) {
 		DEBUG_LOG(("FFmpegVideoPlayer::open() - About to open movie file"));
+		const AsciiString fileName = movieFileName(pVideo->m_filename);	// name + ".bik" (our ZHR_ movies: as given)
 
 		// The same three places, in the same order, as BinkVideoPlayer::open.
 		if (TheGlobalData->m_modDir.isNotEmpty())
 		{
 			char filePath[ _MAX_PATH ];
-			snprintf( filePath, ARRAY_SIZE(filePath), "%s%s\\%s.%s", TheGlobalData->m_modDir.str(), VIDEO_PATH, pVideo->m_filename.str(), VIDEO_EXT );
+			snprintf( filePath, ARRAY_SIZE(filePath), "%s%s\\%s", TheGlobalData->m_modDir.str(), VIDEO_PATH, fileName.str() );
 			File* file = openMovieFile(filePath);
 			DEBUG_ASSERTLOG(!file, ("opened movie file %s", filePath));
 			if (file)
@@ -345,7 +360,7 @@ VideoStreamInterface*	FFmpegVideoPlayer::open( AsciiString movieTitle )
 		}
 
 		char localizedFilePath[ _MAX_PATH ];
-		snprintf( localizedFilePath, ARRAY_SIZE(localizedFilePath), VIDEO_LANG_PATH_FORMAT, GetRegistryLanguage().str(), pVideo->m_filename.str(), VIDEO_EXT );
+		snprintf( localizedFilePath, ARRAY_SIZE(localizedFilePath), "Data/%s/Movies/%s", GetRegistryLanguage().str(), fileName.str() );
 		File* file = openMovieFile(localizedFilePath);
 		DEBUG_ASSERTLOG(!file, ("opened localized movie file %s", localizedFilePath));
 		if (file)
@@ -355,11 +370,13 @@ VideoStreamInterface*	FFmpegVideoPlayer::open( AsciiString movieTitle )
 		if (!stream)
 		{
 			char filePath[ _MAX_PATH ];
-			snprintf( filePath, ARRAY_SIZE(filePath), "%s\\%s.%s", VIDEO_PATH, pVideo->m_filename.str(), VIDEO_EXT );
+			snprintf( filePath, ARRAY_SIZE(filePath), "%s\\%s", VIDEO_PATH, fileName.str() );
 			file = openMovieFile(filePath);
 			DEBUG_ASSERTLOG(!file, ("opened movie file %s", filePath));
 			stream = createStream( file );
 		}
+		if (stream != nullptr && fileName.startsWith("ZHR_"))
+			static_cast<FFmpegVideoStream*>(stream)->m_remasterLogName = fileName;
 	}
 
 	return stream;
@@ -506,6 +523,12 @@ FFmpegVideoStream::FFmpegVideoStream(FFmpegFile* file, Bool withSound, Real gain
 
 FFmpegVideoStream::~FFmpegVideoStream()
 {
+	if (m_remasterLogName.isNotEmpty())
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "FFmpeg movie %s closed: %d of %d pictures shown, %lld sound frames played (%s, %d Hz, %d channels)",
+			m_remasterLogName.str(), m_remasterFramesShown, m_frameCount, (long long)m_remasterAudioFramesQueued,
+			m_audio != nullptr ? "sound on" : "no sound", m_audioRate, m_audioChannels);
+	}
 	delete m_audio;
 	m_audio = nullptr;
 	swr_free(&m_swrContext);
@@ -621,6 +644,7 @@ void FFmpegVideoStream::onAudioFrame(AVFrame *frame)
 
 	if (skip < produced)
 		m_audio->queue(m_audioBuffer + (size_t)skip * m_audioChannels, produced - skip);
+		m_remasterAudioFramesQueued += produced - skip;
 }
 
 //============================================================================
@@ -729,6 +753,7 @@ void FFmpegVideoStream::frameRender( VideoBuffer *buffer )
 	if (m_frame == nullptr || m_frame->data[0] == nullptr) {
 		return;
 	}
+	++m_remasterFramesShown;
 
 	AVPixelFormat dstFormat;
 	Int bytesPerPixel;
