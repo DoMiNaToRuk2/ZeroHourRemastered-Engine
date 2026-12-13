@@ -31,6 +31,7 @@
 #include "nightlights_vs.h"
 #include "nightlights_ps.h"
 #include "nightlights_pool_ps.h"
+#include "nightlights_pool_vs.h"
 
 #include <math.h>
 #include <stddef.h>
@@ -156,6 +157,8 @@ bool NativeDevice8::NightLightEnsureObjects()
 			hr = m_device->CreatePixelShader(g_nightlights_ps, sizeof(g_nightlights_ps), nullptr, &m_nlPS);
 		if (SUCCEEDED(hr))
 			hr = m_device->CreatePixelShader(g_nightlights_pool_ps, sizeof(g_nightlights_pool_ps), nullptr, &m_nlPoolPS);
+		if (SUCCEEDED(hr))
+			hr = m_device->CreateVertexShader(g_nightlights_pool_vs, sizeof(g_nightlights_pool_vs), nullptr, &m_nlPoolVS);
 		if (SUCCEEDED(hr))
 		{
 			what = "night light constants";
@@ -344,6 +347,7 @@ void NativeDevice8::NightLightApply()
 	if (n == 0)
 		return;
 	c.misc[0] = (float)n;
+	c.misc[1] = (float)others;	// merge24: the first pool (vs_pool)
 	{
 		// dntune: map (discard) and write the header, the n lights' rows and their extras only
 		D3D11_MAPPED_SUBRESOURCE map = {};
@@ -374,16 +378,17 @@ void NativeDevice8::NightLightApply()
 	m_context->RSSetState(nullptr);
 	m_context->RSSetViewports(1, &vp);
 	m_context->OMSetDepthStencilState(nullptr, 0);
-	// pass 1: the pools (all lights drawn, the pool shader discards the windows' and glows' small rectangles); pass 2: windows and
-	// glows on top - only instances 0 .. others - 1 (no pool rectangles)
+	// pass 1: the pools only (vs_pool: lights others .. n - 1); pass 2: windows and glows on top (vs_main: lights 0 .. others - 1)
 	if (n > others)
 	{
+		m_context->VSSetShader(m_nlPoolVS, nullptr, 0);
 		m_context->PSSetShader(m_nlPoolPS, nullptr, 0);
 		m_context->OMSetBlendState(m_nlPoolBlend, nullptr, 0xFFFFFFFF);
-		m_context->DrawInstanced(6, n, 0, 0);
+		m_context->DrawInstanced(6, n - others, 0, 0);
 	}
 	if (others > 0)
 	{
+		m_context->VSSetShader(m_nlVS, nullptr, 0);
 		m_context->PSSetShader(m_nlPS, nullptr, 0);
 		m_context->OMSetBlendState(m_nlBlend, nullptr, 0xFFFFFFFF);
 		m_context->DrawInstanced(6, others, 0, 0);
@@ -404,6 +409,7 @@ void NativeDevice8::ReleaseNightLights()
 	SafeRelease(m_nlVS);
 	SafeRelease(m_nlPS);
 	SafeRelease(m_nlPoolPS);
+	SafeRelease(m_nlPoolVS);
 	SafeRelease(m_nlConstants);
 	SafeRelease(m_nlBlend);
 	SafeRelease(m_nlPoolBlend);

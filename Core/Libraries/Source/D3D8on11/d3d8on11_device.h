@@ -1414,6 +1414,7 @@ private:
 	ID3D11Buffer* m_nlConstants = nullptr;
 	ID3D11BlendState* m_nlBlend = nullptr;	///< ONE / ONE (windows and glows: added light), colour only
 	ID3D11PixelShader* m_nlPoolPS = nullptr;	///< ps_pool: the pools' light
+	ID3D11VertexShader* m_nlPoolVS = nullptr;	///< vs_pool: the pools only (lights others .. n - 1)
 	ID3D11BlendState* m_nlPoolBlend = nullptr;	///< DEST_COLOR / ONE (the pixel x (1 + the pools' light)), colour only
 	ID3D11ShaderResourceView* m_nlDepthSRV = nullptr;	///< the automatic depth buffer as R24_UNORM_X8_TYPELESS (size-dependent)
 	unsigned long long m_nlFrames = 0, m_nlRefused = 0, m_nlApplies = 0, m_nlSkipped = 0, m_nlSeen = 0, m_nlDrawn = 0;	///< summary line

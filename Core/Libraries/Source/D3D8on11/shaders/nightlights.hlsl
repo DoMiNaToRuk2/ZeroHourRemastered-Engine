@@ -30,7 +30,7 @@ cbuffer NightLightConstants : register(b0)
 	float4 g_lin;	// the projection's _33, _34, _43, _44
 	float4 g_depthMap;	// x: viewport MinZ, y: 1 / (MaxZ - MinZ), z: samples, w: strength
 	float4 g_pixel;	// pixel -> view space (x right, y up, positive depth)
-	float4 g_misc;	// x: count, z: the target's width, w: height
+	float4 g_misc;	// x: count, y: the first pool (windows and glows are 0 .. y - 1), z: the target's width, w: height
 	float4 g_item[NL_MAX * 6];	// rect; pos + radius; colour + kind; axisX + half x; axisY + half y; up + height
 	float4 g_extra[NL_MAX];	// x: seed, y: lit share, z: centre depth
 };
@@ -44,16 +44,27 @@ struct NlVertex
 	nointerpolation uint light : TEXCOORD0;
 };
 
-NlVertex vs_main(uint id : SV_VertexID, uint inst : SV_InstanceID)
+NlVertex Corner(uint id, uint inst)
 {
-	// one instance per light (merge24 fix: windows and glows are lights 0 .. others - 1, the pools after them); two triangles:
-	// corners 0 1 2, 2 1 3 of the rectangle
+	// two triangles: corners 0 1 2, 2 1 3 of the light's screen rectangle
 	const uint corner = id < 3u ? id : (id == 3u ? 2u : (id == 4u ? 1u : 3u));
 	const float4 r = g_item[inst * 6u];
 	NlVertex o;
 	o.position = float4((corner & 1u) ? r.z : r.x, (corner & 2u) ? r.y : r.w, 0.0, 1.0);
 	o.light = inst;
 	return o;
+}
+
+/// windows and glows: lights 0 .. g_misc.y - 1, one instance each
+NlVertex vs_main(uint id : SV_VertexID, uint inst : SV_InstanceID)
+{
+	return Corner(id, inst);
+}
+
+/// merge24: the pools: lights g_misc.y .. count - 1, one instance each (SV_InstanceID always starts at 0)
+NlVertex vs_pool(uint id : SV_VertexID, uint inst : SV_InstanceID)
+{
+	return Corner(id, inst + (uint)(g_misc.y + 0.5));
 }
 
 float RawDepth(int2 p)
