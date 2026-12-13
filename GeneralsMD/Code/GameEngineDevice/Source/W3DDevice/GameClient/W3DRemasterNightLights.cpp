@@ -289,9 +289,9 @@ void W3DRemasterNightLights_SceneBegin(IRemasterD3D11Ext* ext)
 			l.kind = REMASTER_NIGHT_LIGHT_POOL;
 			l.position[0] = c.x;
 			l.position[1] = c.y;
-			l.position[2] = c.z + std::min(c.height * 0.45f, 22.0f);
-			l.radius = std::max(c.major, c.minor) * 1.45f + 28.0f;
-			const float s = 0.75f * c.on * c.damaged;
+			l.position[2] = c.z + std::min(c.height * 0.25f, 12.0f);
+			l.radius = std::max(c.major, c.minor) * 1.6f + 45.0f;
+			const float s = 1.0f * c.on * c.damaged;
 			l.color[0] = 1.0f * s;
 			l.color[1] = 0.62f * s;
 			l.color[2] = 0.30f * s;
@@ -302,9 +302,9 @@ void W3DRemasterNightLights_SceneBegin(IRemasterD3D11Ext* ext)
 			l.kind = REMASTER_NIGHT_LIGHT_POOL;
 			l.position[0] = c.x;
 			l.position[1] = c.y;
-			l.position[2] = c.z + std::min(c.height * 0.6f, 35.0f);
-			l.radius = std::max(c.major, c.minor) * 1.35f + 35.0f;
-			const float s = 0.55f * c.on * c.damaged;
+			l.position[2] = c.z + std::min(c.height * 0.3f, 16.0f);
+			l.radius = std::max(c.major, c.minor) * 1.5f + 45.0f;
+			const float s = 0.70f * c.on * c.damaged;
 			l.color[0] = 0.86f * s;
 			l.color[1] = 0.90f * s;
 			l.color[2] = 1.0f * s;
@@ -317,8 +317,8 @@ void W3DRemasterNightLights_SceneBegin(IRemasterD3D11Ext* ext)
 			l.position[0] = c.x;
 			l.position[1] = c.y;
 			l.position[2] = top - 2.0f;
-			l.radius = 80.0f;
-			const float s = 1.1f * c.on * c.damaged;
+			l.radius = 90.0f;
+			const float s = 1.0f * c.on * c.damaged;
 			l.color[0] = 1.0f * s;
 			l.color[1] = 0.64f * s;
 			l.color[2] = 0.30f * s;

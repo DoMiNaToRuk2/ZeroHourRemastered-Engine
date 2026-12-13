@@ -22,7 +22,7 @@
 // shadows, the ambient occlusion and the explosion light; before the water and everything translucent) each light on the screen is
 // drawn as one instanced quad over its screen rectangle (shaders\nightlights.hlsl): the pixel's position and normal come from the
 // scene's depth; a POOL multiplies what it falls on by 1 + its light, a WINDOWS box adds lit windows on the vertical walls inside it,
-// a GLOW adds a small halo round a lamp's bulb. One dual-source blend does both (out = added + dest x (1 + light)).
+// a GLOW adds a small halo round a lamp's bulb. Two passes: pools (DEST_COLOR / ONE: dest x (1 + light)), then windows and glows (ONE / ONE: dest + added).
 // Without a frame nothing is made or drawn: the cost is one test of m_nlArmed.
 
 #include "d3d8on11_device.h"
@@ -30,6 +30,7 @@
 
 #include "nightlights_vs.h"
 #include "nightlights_ps.h"
+#include "nightlights_pool_ps.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -152,6 +153,8 @@ bool NativeDevice8::NightLightEnsureObjects()
 		if (SUCCEEDED(hr))
 			hr = m_device->CreatePixelShader(g_nightlights_ps, sizeof(g_nightlights_ps), nullptr, &m_nlPS);
 		if (SUCCEEDED(hr))
+			hr = m_device->CreatePixelShader(g_nightlights_pool_ps, sizeof(g_nightlights_pool_ps), nullptr, &m_nlPoolPS);
+		if (SUCCEEDED(hr))
 		{
 			what = "night light constants";
 			D3D11_BUFFER_DESC bd = {};
@@ -167,13 +170,20 @@ bool NativeDevice8::NightLightEnsureObjects()
 			D3D11_RENDER_TARGET_BLEND_DESC& t = bd.RenderTarget[0];
 			t.BlendEnable = TRUE;
 			t.SrcBlend = D3D11_BLEND_ONE;
-			t.DestBlend = D3D11_BLEND_SRC1_COLOR;	// added light + the pixel x (1 + the pools' light)
+			t.DestBlend = D3D11_BLEND_ONE;	// windows and glows: the pixel + added light
 			t.BlendOp = D3D11_BLEND_OP_ADD;
 			t.SrcBlendAlpha = D3D11_BLEND_ZERO;
 			t.DestBlendAlpha = D3D11_BLEND_ONE;
 			t.BlendOpAlpha = D3D11_BLEND_OP_ADD;
 			t.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_RED | D3D11_COLOR_WRITE_ENABLE_GREEN | D3D11_COLOR_WRITE_ENABLE_BLUE;
 			hr = m_device->CreateBlendState(&bd, &m_nlBlend);
+			if (SUCCEEDED(hr))
+			{
+				// pools: light x pixel + pixel (the scene target is UNORM, so a dual-source factor above 1 would be clamped to 1)
+				t.SrcBlend = D3D11_BLEND_DEST_COLOR;
+				t.DestBlend = D3D11_BLEND_ONE;
+				hr = m_device->CreateBlendState(&bd, &m_nlPoolBlend);
+			}
 		}
 	}
 	if (SUCCEEDED(hr) && !m_nlDepthSRV && m_sceneDepth)
@@ -340,8 +350,13 @@ void NativeDevice8::NightLightApply()
 	m_context->PSSetShaderResources(ms ? 0 : 1, 1, &depthSRV);
 	m_context->RSSetState(nullptr);
 	m_context->RSSetViewports(1, &vp);
-	m_context->OMSetBlendState(m_nlBlend, nullptr, 0xFFFFFFFF);
 	m_context->OMSetDepthStencilState(nullptr, 0);
+	// pass 1: the pools (each shader discards the other kinds); pass 2: windows and glows on top
+	m_context->PSSetShader(m_nlPoolPS, nullptr, 0);
+	m_context->OMSetBlendState(m_nlPoolBlend, nullptr, 0xFFFFFFFF);
+	m_context->DrawInstanced(6, n, 0, 0);
+	m_context->PSSetShader(m_nlPS, nullptr, 0);
+	m_context->OMSetBlendState(m_nlBlend, nullptr, 0xFFFFFFFF);
 	m_context->DrawInstanced(6, n, 0, 0);
 	m_context->PSSetShaderResources(0, 2, nulls);
 	m_context->OMSetRenderTargets(1, &m_targetRTV, m_targetDSV);
@@ -358,8 +373,10 @@ void NativeDevice8::ReleaseNightLights()
 {
 	SafeRelease(m_nlVS);
 	SafeRelease(m_nlPS);
+	SafeRelease(m_nlPoolPS);
 	SafeRelease(m_nlConstants);
 	SafeRelease(m_nlBlend);
+	SafeRelease(m_nlPoolBlend);
 	SafeRelease(m_nlDepthSRV);
 	m_nlArmed = false;
 	m_nlFailed = false;	// a new size or device tries again
