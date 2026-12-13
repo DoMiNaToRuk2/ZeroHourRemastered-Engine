@@ -150,7 +150,10 @@ inline void W3DRemaster_DayNightSunTowards(float phase, float startPhase, const 
 	const float dH = W3DRemaster_DayNightSunHeight(phase) - W3DRemaster_DayNightSunHeight(startPhase);
 	const float deg = 0.017453293f;
 	float el = el0 + dH * 40.0f * deg;
-	const float lo = 28.0f * deg, hi = 75.0f * deg;
+	// dntune: the moon stands higher than the low sun (45 degrees at full night): short, soft-looking night shadows, and the
+	// shadow map covers less ground (a 28-degree night sun cost frame rate in a big battle)
+	const float moonUp = 1.0f - W3DRemaster_DayNightSmooth(-0.55f, -0.22f, W3DRemaster_DayNightSunHeight(phase));
+	const float lo = (28.0f + 17.0f * moonUp) * deg, hi = 75.0f * deg;
 	if (el < lo)
 		el = el0 < lo ? (el < el0 ? el0 : el) : lo;	// a map whose own sun is lower keeps its own height as the floor
 	if (el > hi)
