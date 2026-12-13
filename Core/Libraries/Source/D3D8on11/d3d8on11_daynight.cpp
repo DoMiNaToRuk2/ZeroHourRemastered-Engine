@@ -318,7 +318,7 @@ void NativeDevice8::DayNightMeasure()
 
 // dntune: the multiply with the colour balance: on a warm scene (red well above blue: sand, desert) each channel is scaled
 // towards the average's grey (luminance / channel) by balance x warmth, so moonlight reads blue-grey instead of brown and a low
-// sun is not an extra strong orange. A neutral, green or snowy scene (red / blue below 1.15) is not touched.
+// sun is not an extra strong orange. A neutral, green or snowy scene (red / blue below 1.15, or red not above green) is not touched.
 void NativeDevice8::DayNightBalanced(float m[3]) const
 {
 	const RemasterDayNightFrame& f = m_dnFrame;
@@ -329,6 +329,11 @@ void NativeDevice8::DayNightBalanced(float m[3]) const
 		return;
 	float warmth = (a[0] / a[2] - 1.15f) / 0.45f;
 	warmth = warmth > 0.0f ? (warmth < 1.0f ? warmth : 1.0f) : 0.0f;
+	// sand, not grass: red must also be above green (a green map's grass is warm against blue too: r/g 0.95 on Alpine Assault,
+	// 1.17 on Golden Oasis)
+	float sandy = (a[0] / a[1] - 1.0f) / 0.12f;
+	sandy = sandy > 0.0f ? (sandy < 1.0f ? sandy : 1.0f) : 0.0f;
+	warmth *= sandy;
 	const float e = f.balance * warmth;
 	if (e <= 0.0f)
 		return;
