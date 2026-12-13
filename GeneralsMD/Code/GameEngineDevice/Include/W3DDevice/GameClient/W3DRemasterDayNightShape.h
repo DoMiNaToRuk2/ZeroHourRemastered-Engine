@@ -77,8 +77,8 @@ inline void W3DRemaster_DayNightLight(float phase, int darkness, float out[3])
 	static const float light[6][3] = {
 		{ 0.52f, 0.58f, 0.74f },	// night (Light): moonlight, cool but not saturated blue (0.80 blue was too blue on snow)
 		{ 0.52f, 0.58f, 0.74f },
-		{ 0.86f, 0.75f, 0.72f },	// warm twilight: clearly brighter than night
-		{ 1.00f, 0.85f, 0.69f },	// golden low sun
+		{ 0.82f, 0.75f, 0.76f },	// twilight: clearly brighter than night, a little warm (0.86 / 0.72 was a strong orange on sand)
+		{ 1.00f, 0.87f, 0.73f },	// golden low sun (softer)
 		{ 1.00f, 1.00f, 1.00f },	// day
 		{ 1.00f, 1.00f, 1.00f } };
 	static const float nightNormal[3] = { 0.38f, 0.44f, 0.62f };
@@ -117,16 +117,17 @@ inline float W3DRemaster_DayNightMoon(float phase)
 /// dntune: the renderer's colour balance for the hour (RemasterDayNightFrame.balance, 0..1): on a warm-coloured map (sand,
 /// desert) the renderer turns the scene's measured average colour towards grey by this much, so moonlight reads blue-grey (not
 /// brown) and a low sun is not a strong orange on top of the map's own warm colour. Relative to the start phase (0 there).
+inline float W3DRemaster_DayNightBalanceAt(float phase)
+{
+	// 0.85 once the sun is at or below the horizon (twilight and night), easing to 0 as it climbs to 0.30 (the golden hour between)
+	return 0.85f * (1.0f - W3DRemaster_DayNightSmooth(-0.05f, 0.30f, W3DRemaster_DayNightSunHeight(phase)));
+}
+
 inline float W3DRemaster_DayNightBalance(float phase, float startPhase, int darkness)
 {
-	float m[3];
-	W3DRemaster_DayNightMultiply(phase, startPhase, darkness, m);
-	float moon = W3DRemaster_DayNightMoon(phase) - W3DRemaster_DayNightMoon(startPhase);
-	moon = moon > 0.0f ? moon : 0.0f;
-	float golden = (m[0] - m[2]) / 0.35f;	// a warm multiply: red above blue
-	golden = golden > 0.0f ? (golden < 1.0f ? golden : 1.0f) : 0.0f;
-	const float b = 0.85f * moon > 0.6f * golden ? 0.85f * moon : 0.6f * golden;
-	return b < 1.0f ? b : 1.0f;
+	(void)darkness;
+	const float b = W3DRemaster_DayNightBalanceAt(phase) - W3DRemaster_DayNightBalanceAt(startPhase);
+	return b > 0.0f ? (b < 1.0f ? b : 1.0f) : 0.0f;
 }
 
 /// towards the sun (or the moon at night) for the shadows: the map's own direction (classicTowards, any length, z > 0) turned round

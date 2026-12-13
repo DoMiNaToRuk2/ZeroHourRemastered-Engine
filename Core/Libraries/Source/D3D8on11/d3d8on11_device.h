@@ -1394,6 +1394,10 @@ private:
 	bool m_dnMeasurePending[2] = {};
 	int m_dnMeasureNext = 0;
 	DXGI_FORMAT m_dnMeasureFormat = DXGI_FORMAT_UNKNOWN;
+	UINT m_dnMeasureSamples = 0;
+	bool m_dnMeasureFailed = false;	///< this target cannot be measured (logged once); retried after the next Reset
+	ID3D11Texture2D* m_dnMeasureMS = nullptr;	///< MSAA target: the boxes, 32 x 32 at the target's samples
+	ID3D11Texture2D* m_dnMeasureResolved = nullptr;	///< ... resolved, then copied to the read-back texture
 	float m_dnAverage[3] = { 0.0f, 0.0f, 0.0f };	///< 0 = nothing measured yet
 	unsigned long long m_dnMeasured = 0;
 	void DayNightMeasure();	///< OPAQUE's end, before the multiply: read back an earlier copy, now and then copy the boxes
