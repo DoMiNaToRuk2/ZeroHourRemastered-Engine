@@ -21,6 +21,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <string.h>
 #include <math.h>
@@ -329,10 +330,11 @@ void W3DRemasterNightLights_SceneBegin(IRemasterD3D11Ext* ext)
 	}
 
 	static RemasterNightLightFrame f;
-	memset(&f, 0, sizeof(f));
+	memset(&f, 0, offsetof(RemasterNightLightFrame, lights));	// dntune: the header; each light is cleared when it is taken (next)
 	f.size = sizeof(f);
 	f.strength = 1.0f;
 	UINT& n = f.count;
+	auto next = [&n]() -> RemasterNightLight& { RemasterNightLight& r = f.lights[n++]; memset(&r, 0, sizeof(r)); return r; };
 	int basePools = 0;
 	const UINT maxN = trim >= 3 ? 48u : (trim >= 2 ? 96u : (UINT)REMASTER_NIGHT_LIGHT_MAX);
 	for (int i = 0; i < count && n + 2 <= maxN; ++i)
@@ -344,7 +346,7 @@ void W3DRemasterNightLights_SceneBegin(IRemasterD3D11Ext* ext)
 		const float h1 = hashPos(c.x, c.y, 2u), h2 = hashPos(c.x, c.y, 3u);
 		if (c.kind == 0)
 		{
-			RemasterNightLight& w = f.lights[n++];
+			RemasterNightLight& w = next();
 			w.kind = REMASTER_NIGHT_LIGHT_WINDOWS;
 			w.position[0] = c.x;
 			w.position[1] = c.y;
@@ -358,7 +360,7 @@ void W3DRemasterNightLights_SceneBegin(IRemasterD3D11Ext* ext)
 			w.lit = clamp01((0.30f + 0.35f * h2) * c.on * c.damaged);
 			const float e = 1.15f * (0.5f + 0.5f * c.on);
 			w.color[0] = w.color[1] = w.color[2] = e;
-			RemasterNightLight& l = f.lights[n++];
+			RemasterNightLight& l = next();
 			l.kind = REMASTER_NIGHT_LIGHT_POOL;
 			l.position[0] = c.x;
 			l.position[1] = c.y;
@@ -374,7 +376,7 @@ void W3DRemasterNightLights_SceneBegin(IRemasterD3D11Ext* ext)
 			if (basePools >= 32)
 				continue;	// dntune: the nearest 32 base floodlight pools only (subtle, and in a big battle there are many)
 			++basePools;
-			RemasterNightLight& l = f.lights[n++];
+			RemasterNightLight& l = next();
 			l.kind = REMASTER_NIGHT_LIGHT_POOL;
 			l.position[0] = c.x;
 			l.position[1] = c.y;
@@ -388,7 +390,7 @@ void W3DRemasterNightLights_SceneBegin(IRemasterD3D11Ext* ext)
 		else
 		{
 			const float top = c.z + std::max(c.height * 0.93f, 8.0f);
-			RemasterNightLight& l = f.lights[n++];
+			RemasterNightLight& l = next();
 			l.kind = REMASTER_NIGHT_LIGHT_POOL;
 			l.position[0] = c.x;
 			l.position[1] = c.y;
@@ -398,7 +400,7 @@ void W3DRemasterNightLights_SceneBegin(IRemasterD3D11Ext* ext)
 			l.color[0] = 1.0f * s;
 			l.color[1] = 0.64f * s;
 			l.color[2] = 0.30f * s;
-			RemasterNightLight& gl = f.lights[n++];
+			RemasterNightLight& gl = next();
 			gl.kind = REMASTER_NIGHT_LIGHT_GLOW;
 			gl.position[0] = c.x;
 			gl.position[1] = c.y;

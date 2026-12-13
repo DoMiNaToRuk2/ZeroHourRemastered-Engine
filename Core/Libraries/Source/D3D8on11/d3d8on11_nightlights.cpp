@@ -33,6 +33,7 @@
 #include "nightlights_pool_ps.h"
 
 #include <math.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -119,7 +120,8 @@ BOOL NativeDevice8::SetNightLightFrame(const RemasterNightLightFrame* frame)
 		++m_nlRefused;
 		return FALSE;
 	}
-	m_nlFrame = f;
+	// dntune: only the header and the lights given (the whole frame is 15 KB)
+	memcpy(&m_nlFrame, &f, offsetof(RemasterNightLightFrame, lights) + (size_t)f.count * sizeof(RemasterNightLight));
 	m_nlArmed = true;
 	++m_nlFrames;
 	m_nlSeen += f.count;
@@ -159,7 +161,8 @@ bool NativeDevice8::NightLightEnsureObjects()
 			what = "night light constants";
 			D3D11_BUFFER_DESC bd = {};
 			bd.ByteWidth = (UINT)((sizeof(NightLightConstants) + 15u) & ~15u);
-			bd.Usage = D3D11_USAGE_DEFAULT;
+			bd.Usage = D3D11_USAGE_DYNAMIC;	// dntune: mapped and only the lights on the screen written (was 22 KB uploaded every frame)
+			bd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
 			bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
 			hr = m_device->CreateBuffer(&bd, nullptr, &m_nlConstants);
 		}
@@ -229,7 +232,7 @@ void NativeDevice8::NightLightApply()
 	const D3DMATRIX& view = Transform(D3DTS_VIEW);
 	const float flip = proj._34 < 0.0f ? -1.0f : 1.0f;
 	static NightLightConstants c;	// 22 KB: kept off the stack
-	memset(&c, 0, sizeof(c));
+	memset(&c, 0, offsetof(NightLightConstants, item));	// dntune: the header only; each light's rows are all written below
 	c.lin[0] = proj._33;
 	c.lin[1] = proj._34;
 	c.lin[2] = proj._43;
@@ -333,13 +336,27 @@ void NativeDevice8::NightLightApply()
 		c.extra[n][0] = l.seed;
 		c.extra[n][1] = l.lit;
 		c.extra[n][2] = p[2];
+		c.extra[n][3] = 0.0f;
 		++n;
 		pools += pass == 0 ? 1u : 0u;
 	}
 	if (n == 0)
 		return;
 	c.misc[0] = (float)n;
-	m_context->UpdateSubresource(m_nlConstants, 0, nullptr, &c, 0, 0);
+	{
+		// dntune: map (discard) and write the header, the n lights' rows and their extras only
+		D3D11_MAPPED_SUBRESOURCE map = {};
+		if (FAILED(m_context->Map(m_nlConstants, 0, D3D11_MAP_WRITE_DISCARD, 0, &map)) || !map.pData)
+		{
+			++m_nlSkipped;
+			return;
+		}
+		unsigned char* const dst = (unsigned char*)map.pData;
+		memcpy(dst, &c, offsetof(NightLightConstants, item));
+		memcpy(dst + offsetof(NightLightConstants, item), c.item, (size_t)n * sizeof(c.item[0]));
+		memcpy(dst + offsetof(NightLightConstants, extra), c.extra, (size_t)n * sizeof(c.extra[0]));
+		m_context->Unmap(m_nlConstants, 0);
+	}
 	const bool ms = m_sampleCount > 1;
 	ID3D11ShaderResourceView* nulls[2] = {};
 	m_context->PSSetShaderResources(0, 2, nulls);

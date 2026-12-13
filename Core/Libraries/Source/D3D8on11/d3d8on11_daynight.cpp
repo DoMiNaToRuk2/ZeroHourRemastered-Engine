@@ -153,8 +153,9 @@ void NativeDevice8::DayNightAtMarker(RemasterPass pass, BOOL begin)
 
 // dntune: the scene's average colour. Every 48th apply 16 boxes of 8 x 8 (a 4 x 4 grid over the middle of the view) are copied
 // into a small read-back texture (2 in turn); a later apply maps it without waiting (DO_NOT_WAIT: not ready = try next time).
-// An MSAA target: the boxes go into a small MSAA texture first, which is resolved (32 x 32 only). 8-bit and 16-bit float targets
-// (anything else: no balance, logged once). The cost: 16 tiny copies (and a 32 x 32 resolve) now and then.
+// An MSAA target is resolved whole into a texture of its own first (a box of an MSAA texture cannot be copied; D3D11 copies MSAA
+// subresources whole only). 8-bit and 16-bit float targets (anything else: no balance, logged once). The cost: 16 tiny copies (and
+// with MSAA one resolve) every 48th frame.
 namespace
 {
 float DnHalf(unsigned short h)
@@ -252,7 +253,6 @@ void NativeDevice8::DayNightMeasure()
 			SafeRelease(m_dnMeasure[i]);
 			m_dnMeasurePending[i] = false;
 		}
-		SafeRelease(m_dnMeasureMS);
 		SafeRelease(m_dnMeasureResolved);
 	}
 	const int k = m_dnMeasureNext;
@@ -272,13 +272,18 @@ void NativeDevice8::DayNightMeasure()
 		td.Usage = D3D11_USAGE_DEFAULT;
 		td.CPUAccessFlags = 0;
 	}
-	if (SUCCEEDED(hr) && ms && !m_dnMeasureResolved)
-		hr = m_device->CreateTexture2D(&td, nullptr, &m_dnMeasureResolved);
-	if (SUCCEEDED(hr) && ms && !m_dnMeasureMS)
+	if (m_dnMeasureResolved)
 	{
-		td.SampleDesc = sd.SampleDesc;
-		td.BindFlags = D3D11_BIND_RENDER_TARGET;	// an MSAA texture must be a target or a resource
-		hr = m_device->CreateTexture2D(&td, nullptr, &m_dnMeasureMS);
+		D3D11_TEXTURE2D_DESC cd = {};
+		m_dnMeasureResolved->GetDesc(&cd);
+		if (cd.Width != sd.Width || cd.Height != sd.Height)
+			SafeRelease(m_dnMeasureResolved);
+	}
+	if (SUCCEEDED(hr) && ms && !m_dnMeasureResolved)
+	{
+		td.Width = sd.Width;
+		td.Height = sd.Height;
+		hr = m_device->CreateTexture2D(&td, nullptr, &m_dnMeasureResolved);
 	}
 	if (FAILED(hr))
 	{
@@ -294,7 +299,9 @@ void NativeDevice8::DayNightMeasure()
 	const double vx = m_viewport.X * sx, vy = m_viewport.Y * sy;
 	const double vw = (m_viewport.Width ? m_viewport.Width : sd.Width) * sx, vh = (m_viewport.Height ? m_viewport.Height : sd.Height) * sy;
 	static const double at[4] = { 0.15, 0.38, 0.62, 0.85 };
-	ID3D11Texture2D* const boxes = ms ? m_dnMeasureMS : m_dnMeasure[k];
+	ID3D11Texture2D* const from = ms ? m_dnMeasureResolved : src;
+	if (ms)
+		m_context->ResolveSubresource(m_dnMeasureResolved, 0, src, 0, format);
 	for (int by = 0; by < 4; ++by)
 		for (int bx = 0; bx < 4; ++bx)
 		{
@@ -302,13 +309,8 @@ void NativeDevice8::DayNightMeasure()
 			x = x < 0 ? 0 : (x > (int)sd.Width - 8 ? (int)sd.Width - 8 : x);
 			y = y < 0 ? 0 : (y > (int)sd.Height - 8 ? (int)sd.Height - 8 : y);
 			const D3D11_BOX box = { (UINT)x, (UINT)y, 0, (UINT)x + 8u, (UINT)y + 8u, 1 };
-			m_context->CopySubresourceRegion(boxes, 0, (UINT)bx * 8u, (UINT)by * 8u, 0, src, 0, &box);
+			m_context->CopySubresourceRegion(m_dnMeasure[k], 0, (UINT)bx * 8u, (UINT)by * 8u, 0, from, 0, &box);
 		}
-	if (ms)
-	{
-		m_context->ResolveSubresource(m_dnMeasureResolved, 0, m_dnMeasureMS, 0, format);
-		m_context->CopyResource(m_dnMeasure[k], m_dnMeasureResolved);
-	}
 	src->Release();
 	m_dnMeasurePending[k] = true;
 	m_dnMeasureNext = 1 - k;
@@ -316,7 +318,7 @@ void NativeDevice8::DayNightMeasure()
 
 // dntune: the multiply with the colour balance: on a warm scene (red well above blue: sand, desert) each channel is scaled
 // towards the average's grey (luminance / channel) by balance x warmth, so moonlight reads blue-grey instead of brown and a low
-// sun is not an extra strong orange. A neutral, green or snowy scene (red / blue below 1.15) is not touched.
+// sun is not an extra strong orange. A neutral, green or snowy scene (red / blue below 1.15, or red not above green) is not touched.
 void NativeDevice8::DayNightBalanced(float m[3]) const
 {
 	const RemasterDayNightFrame& f = m_dnFrame;
@@ -327,6 +329,11 @@ void NativeDevice8::DayNightBalanced(float m[3]) const
 		return;
 	float warmth = (a[0] / a[2] - 1.15f) / 0.45f;
 	warmth = warmth > 0.0f ? (warmth < 1.0f ? warmth : 1.0f) : 0.0f;
+	// sand, not grass: red must also be above green (a green map's grass is warm against blue too: r/g 0.95 on Alpine Assault,
+	// 1.17 on Golden Oasis)
+	float sandy = (a[0] / a[1] - 1.0f) / 0.12f;
+	sandy = sandy > 0.0f ? (sandy < 1.0f ? sandy : 1.0f) : 0.0f;
+	warmth *= sandy;
 	const float e = f.balance * warmth;
 	if (e <= 0.0f)
 		return;
@@ -396,7 +403,6 @@ void NativeDevice8::ReleaseDayNight()
 		SafeRelease(m_dnMeasure[i]);
 		m_dnMeasurePending[i] = false;
 	}
-	SafeRelease(m_dnMeasureMS);
 	SafeRelease(m_dnMeasureResolved);
 	m_dnMeasureFormat = DXGI_FORMAT_UNKNOWN;
 	m_dnMeasureSamples = 0;
