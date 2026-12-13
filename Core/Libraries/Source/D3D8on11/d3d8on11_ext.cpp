@@ -90,6 +90,10 @@ void NativeDevice8::MarkPass(RemasterPass pass, BOOL begin)
 		AoAtMarker(pass, begin, aoMask, aoTerrain);
 	// sky track: OPAQUE's end draws an armed sky on the pixels nothing was drawn on (after the shadows' and the ambient occlusion's
 	// passes, before the water and everything translucent); WORLD's end disarms. Off, this test is all.
+	// dncore track: OPAQUE's end gives the pixels drawn so far the light of the hour (before the sky, which takes its own colours);
+	// WORLD's end disarms. Off, this test is all.
+	if (accepted && m_dnArmed)
+		DayNightAtMarker(pass, begin);
 	if (accepted && (m_skyArmed || m_skyEdgeArmed))
 		SkyAtMarker(pass, begin);
 	if (accepted && SceneDepthWanted())

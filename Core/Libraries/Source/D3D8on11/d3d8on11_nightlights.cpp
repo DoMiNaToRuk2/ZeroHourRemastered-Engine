@@ -16,7 +16,7 @@
 **	along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-// D3D8on11 native renderer, dnlights track: night lights (extension version 28).
+// D3D8on11 native renderer, dnlights track: night lights (extension version 29).
 //
 // The game gives a WORLD pass a frame (SetNightLightFrame: up to 192 lights in world space). At OPAQUE's end (after the sun's
 // shadows, the ambient occlusion and the explosion light; before the water and everything translucent) each light on the screen is

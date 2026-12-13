@@ -59,6 +59,8 @@
 #include "GameClient/RemasterHeatHaze.h"
 #include "W3DDevice/GameClient/W3DRemasterAutoTrim.h"	// smooth track: effect trimming (drawing only)
 #include "W3DDevice/GameClient/W3DRemasterSkyShape.h"	// sky track: the sky's colours (pure)
+#include "W3DDevice/GameClient/W3DRemasterDayNight.h"	// dncore track: the day and night cycle's render-side clock (drawing only)
+#include "W3DDevice/GameClient/W3DRemasterDayNightShape.h"
 #include "GameLogic/TerrainLogic.h"	// sky track: the play area (read only)
 #include "GameClient/TerrainVisual.h"	// sky track: the map's ground colours (read only, as the radar reads them)
 #include "W3DDevice/GameClient/W3DRemasterRain.h"	// RemasterWaterRainRipples: is it raining on this map (drawing only)
@@ -3356,6 +3358,7 @@ static void W3DRemaster_AutoTrimSummary()
 		s_trimFrames, s_trim.trims, s_trim.restores, s_trimLevelSeconds[0], s_trimLevelSeconds[1], s_trimLevelSeconds[2], s_trimLevelSeconds[3], s_trimLevelSeconds[4]);
 }
 
+static void W3DRemaster_DayNightAdjustLight(float ambient[3], float diffuse[3]);	// dncore track, below
 static void W3DRemaster_ApplyFog()
 {
 	s_fogOn = false;
@@ -3401,6 +3404,7 @@ static void W3DRemaster_ArmFog()
 	diffuse[0] = d.red;
 	diffuse[1] = d.green;
 	diffuse[2] = d.blue;
+	W3DRemaster_DayNightAdjustLight(ambient, diffuse);	// dncore track: the haze takes the light of the hour
 	W3DRemasterFogShape shape;
 	W3DRemaster_FogShape((float)s_fogStrength, ambient, diffuse, shape);
 	RemasterFogFrame f = {};
@@ -3422,6 +3426,53 @@ static void W3DRemaster_ArmFog()
 	f.heightRange = shape.heightRange;
 	f.skyAmount = s_skyArmedPass ? 0.0f : shape.skyAmount;	// sky track: a drawn sky carries its own haze band
 	s_rendererExt->SetFogFrame(&f);
+}
+
+// ---------------------------------------------------------------------------------------------------
+// dncore track: RemasterDayNight (Options.ini, Off when missing) / -remasterDayNight on|off|log. During a match the DRAWN light moves
+// through dawn, day, dusk and night from the map's own time of day, on a render-side clock (W3DRemasterDayNight.cpp). Each scene's
+// TERRAIN begin gives the renderer the world's multiply (applied at OPAQUE's end, before the sky, water, particles and the UI); the
+// sky, the haze and the shadow map's sun follow the same clock. Draw only: nothing the logic reads changes.
+static bool s_dnOn = false;
+static void W3DRemaster_ApplyDayNight()
+{
+	s_dnOn = false;
+	if (!W3DRemaster_DayNightOn())
+		return;
+	if (!s_rendererExt || s_rendererExt->Version() < 28u)
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterDayNight: needs the native renderer's extension (version 28); off");
+		return;
+	}
+	s_dnOn = true;
+}
+
+/// dncore track: the map's light (ambient, sun) as the cycle has it now (the classic light while the cycle is off or not running)
+static void W3DRemaster_DayNightAdjustLight(float ambient[3], float diffuse[3])
+{
+	if (!s_dnOn || !W3DRemaster_DayNightActive())
+		return;
+	float m[3];
+	W3DRemaster_DayNightMultiply(m);
+	for (int k = 0; k < 3; ++k)
+	{
+		ambient[k] *= m[k];
+		diffuse[k] *= m[k];
+	}
+}
+
+/// dncore track: each scene's TERRAIN begin (before the sky and the haze): advance the clock and arm the world's light
+static void W3DRemaster_ArmDayNight()
+{
+	W3DRemaster_DayNightTick();
+	if (!W3DRemaster_DayNightActive())
+		return;
+	RemasterDayNightFrame f = {};
+	f.size = sizeof(f);
+	W3DRemaster_DayNightMultiply(f.multiply);
+	if (f.multiply[0] == 1.0f && f.multiply[1] == 1.0f && f.multiply[2] == 1.0f)
+		return;	// the map's own light: nothing to draw
+	s_rendererExt->SetDayNightFrame(&f);
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -3472,6 +3523,30 @@ static void W3DRemaster_ArmSky()
 	const bool snowy = TheGlobalData->m_weather == WEATHER_SNOWY;
 	W3DRemasterSkyShape shape;
 	W3DRemaster_SkyShape(time, snowy, s_fogOn ? (float)s_fogStrength : 0.0f, ambient, diffuse, travel, shape);
+	// dncore track: the cycle's hour (its light, its sun, a mix of the two nearest skies); the map's own sky while it is off
+	if (s_dnOn && W3DRemaster_DayNightActive())
+	{
+		W3DRemaster_DayNightAdjustLight(ambient, diffuse);
+		const float towards[3] = { -travel[0], -travel[1], -travel[2] };
+		float now[3];
+		W3DRemaster_DayNightSunTowards(towards, now);
+		for (int k = 0; k < 3; ++k)
+			travel[k] = -now[k];
+		int first = 1, second = 1;
+		float mix = 0.0f;
+		W3DRemaster_DayNightSkyTimes(W3DRemaster_DayNightPhase(), first, second, mix);
+		time = (W3DRemasterSkyTime)(mix < 0.5f ? first : second);
+		W3DRemaster_SkyShape((W3DRemasterSkyTime)first, snowy, s_fogOn ? (float)s_fogStrength : 0.0f, ambient, diffuse, travel, shape);
+		if (second != first && mix > 0.0f)
+		{
+			W3DRemasterSkyShape other;
+			W3DRemaster_SkyShape((W3DRemasterSkyTime)second, snowy, s_fogOn ? (float)s_fogStrength : 0.0f, ambient, diffuse, travel, other);
+			float* const a = &shape.zenith[0];
+			const float* const b = &other.zenith[0];
+			for (size_t n = 0; n < sizeof(W3DRemasterSkyShape) / sizeof(float); ++n)
+				a[n] += (b[n] - a[n]) * mix;
+		}
+	}
 	RemasterSkyFrame f = {};
 	f.size = sizeof(f);
 	for (int k = 0; k < 3; ++k)
@@ -4240,6 +4315,7 @@ static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
 	W3DRemaster_ApplyTaa();	// F9
 	W3DRemaster_ApplyFog();	// fog track
 	W3DRemaster_ApplySky();	// sky track
+	W3DRemaster_ApplyDayNight();	// dncore track
 	W3DRemaster_ApplySmallVis();	// small visuals track
 	W3DRemaster_ApplyHaze();	// heat haze
 	W3DRemasterClouds_DeviceReady(s_rendererExt);	// cloudcore track
@@ -4473,6 +4549,9 @@ void W3DRemaster_MarkPass(W3DRemasterPass pass, bool begin)
 		// camera); WATER's and WORLD's end disarm it
 		if (s_waterOn && !begin && (pass == W3DREMASTER_PASS_WATER || pass == W3DREMASTER_PASS_WORLD))
 			DX8Wrapper_WaterArmed = false;
+		// dncore track: each scene's TERRAIN pass advances the cycle's clock and arms the world's light (before the sky and the haze)
+		if (s_dnOn && begin && pass == W3DREMASTER_PASS_TERRAIN && !(TheShell != nullptr && TheShell->isShellActive()))
+			W3DRemaster_ArmDayNight();
 		// sky track: each scene's TERRAIN pass arms the sky, before the haze (not behind the menus)
 		if (s_skyOn && begin && pass == W3DREMASTER_PASS_TERRAIN)
 		{

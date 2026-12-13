@@ -262,7 +262,8 @@ public:
 	BOOL STDMETHODCALLTYPE SetHazeFrame(const RemasterHazeFrame* frame) override;
 	// cloudcore track: IRemasterD3D11Ext version 27 (d3d8on11_clouds.cpp)
 	BOOL STDMETHODCALLTYPE SetCloudFrame(const RemasterCloudFrame* frame) override;
-	// dnlights track: IRemasterD3D11Ext version 28 (d3d8on11_nightlights.cpp)
+	BOOL STDMETHODCALLTYPE SetDayNightFrame(const RemasterDayNightFrame* frame) override;	// dncore track
+	// dnlights track: IRemasterD3D11Ext version 29 (d3d8on11_nightlights.cpp)
 	BOOL STDMETHODCALLTYPE SetNightLightFrame(const RemasterNightLightFrame* frame) override;
 	// sky track: IRemasterD3D11Ext version 25 (d3d8on11_sky.cpp)
 	BOOL STDMETHODCALLTYPE SetSkyFrame(const RemasterSkyFrame* frame) override;
@@ -1378,6 +1379,19 @@ private:
 	void ReleaseClouds();	///< device objects (ReleaseSizeDependent)
 	void LogCloudSummary();	///< device release
 
+	// dncore track (day and night light, d3d8on11_daynight.cpp). Nothing here runs unless SetDayNightFrame armed a WORLD pass.
+	RemasterDayNightFrame m_dnFrame = {};	///< the armed WORLD pass's light
+	bool m_dnArmed = false;	///< SetDayNightFrame accepted this WORLD pass (OPAQUE's end applies it)
+	bool m_dnFailed = false;	///< an object could not be created (logged once); retried after the next Reset
+	ID3D11VertexShader* m_dnVS = nullptr;	///< shaders\daynight.hlsl
+	ID3D11PixelShader* m_dnPS = nullptr;
+	ID3D11Buffer* m_dnConstants = nullptr;
+	ID3D11BlendState* m_dnBlend = nullptr;	///< ONE / SRC1_COLOR, colour only
+	unsigned long long m_dnFrames = 0, m_dnRefused = 0, m_dnApplies = 0, m_dnSkipped = 0;	///< summary line
+	bool DayNightEnsureObjects();	///< false (logged once) when an object cannot be created
+	void DayNightAtMarker(RemasterPass pass, BOOL begin);	///< MarkPass: OPAQUE's end applies, WORLD's end disarms
+	void ReleaseDayNight();	///< device objects (ReleaseSizeDependent)
+	void LogDayNightSummary();	///< device release
 	// dnlights track (night lights, d3d8on11_nightlights.cpp). Nothing here runs unless SetNightLightFrame armed a WORLD pass.
 	RemasterNightLightFrame m_nlFrame = {};	///< the armed WORLD pass's lights
 	bool m_nlArmed = false;	///< SetNightLightFrame accepted this WORLD pass (OPAQUE's end draws it)

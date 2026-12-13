@@ -37,6 +37,7 @@
 #include "GameLogic/Object.h"
 #include "W3DDevice/GameClient/W3DRemasterRenderTools.h"
 #include "W3DDevice/GameClient/W3DRemasterNightLights.h"
+#include "W3DDevice/GameClient/W3DRemasterDayNight.h"	// dncore: the render-side clock's night amount (read only)
 #include "GameNetwork/GeneralsOnline/NGMP_include.h"	// NetworkLog (release log)
 
 #if RTS_REMASTER_D3D11
@@ -128,6 +129,8 @@ namespace
 	{
 		if (s_test < 0)
 			resolve();
+		if (W3DRemaster_DayNightActive())
+			return W3DRemaster_DayNightNight();	// the day and night cycle (RemasterDayNight) owns the lights
 		if (s_cycleGiven)
 			return s_cycleNight;
 		if (s_test == 2)
@@ -181,7 +184,7 @@ bool W3DRemasterNightLights_Active()
 {
 	if (s_test < 0)
 		resolve();
-	return (s_cycleGiven || s_test != 0) && s_rendererOk;
+	return (W3DRemaster_DayNightActive() || s_cycleGiven || s_test != 0) && s_rendererOk;
 }
 
 void W3DRemasterNightLights_SceneBegin(IRemasterD3D11Ext* ext)
@@ -189,9 +192,9 @@ void W3DRemasterNightLights_SceneBegin(IRemasterD3D11Ext* ext)
 #if RTS_REMASTER_D3D11
 	if (s_test < 0)
 		resolve();
-	if (ext == nullptr || (!s_cycleGiven && s_test == 0))
+	if (ext == nullptr || (!s_cycleGiven && s_test == 0 && !W3DRemaster_DayNightActive()))
 		return;
-	s_rendererOk = ext->Version() >= 28u;
+	s_rendererOk = ext->Version() >= 29u;
 	if (!s_rendererOk || TheGameClient == nullptr || TheGameLogic == nullptr || !TheGameLogic->isInGame() || (TheShell != nullptr && TheShell->isShellActive())
 		|| TheTacticalView == nullptr)
 		return;

@@ -88,6 +88,8 @@ set(GAMEENGINEDEVICE_SRC
     Include/W3DDevice/GameClient/W3DRemasterNightLights.h
     Include/W3DDevice/GameClient/W3DRemasterCloudsMath.h
     Include/W3DDevice/GameClient/W3DRemasterGrass.h
+    Include/W3DDevice/GameClient/W3DRemasterDayNight.h
+    Include/W3DDevice/GameClient/W3DRemasterDayNightShape.h
     Include/W3DDevice/GameClient/W3DRemasterGrassArt.h
     Include/W3DDevice/GameClient/W3DRemasterGrassMath.h
     Include/W3DDevice/GameClient/W3DRemasterTankDeaths.h
@@ -218,6 +220,7 @@ set(GAMEENGINEDEVICE_SRC
     Source/W3DDevice/GameClient/W3DRemasterClouds.cpp
     Source/W3DDevice/GameClient/W3DRemasterNightLights.cpp
     Source/W3DDevice/GameClient/W3DRemasterGrass.cpp
+    Source/W3DDevice/GameClient/W3DRemasterDayNight.cpp
     Source/W3DDevice/GameClient/W3DRemasterBattleScars.cpp
     Source/W3DDevice/GameClient/W3DRemasterHeatHaze.cpp
     Source/W3DDevice/GameClient/W3DRemasterTankDeaths.cpp
