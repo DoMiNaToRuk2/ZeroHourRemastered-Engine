@@ -28,6 +28,7 @@ class Intro
 	enum IntroState
 	{
 		IntroState_Start,
+		IntroState_RemasterLogoMovie,	// 0 Hour Remastered (logo intro): our logo movie, first of all
 		IntroState_EALogoMovie,
 		IntroState_TheSuperHackersWait,
 		IntroState_TheSuperHackers,
@@ -70,6 +71,7 @@ private:
 
 	void enterNextState();
 
+	void doRemasterLogoMovie();
 	void doEALogoMovie();
 	void doTheSuperHackers();
 	void doSizzleMovie();
@@ -88,4 +90,5 @@ private:
 	UnicodeString m_unicodeStrings[1];
 	std::vector<DisplayEntity> m_displayEntities;
 	Real m_fadeValue;
+	UnsignedInt m_remasterLogoStartMs;	// 0 Hour Remastered (logo intro): when the logo movie started (for the log)
 };

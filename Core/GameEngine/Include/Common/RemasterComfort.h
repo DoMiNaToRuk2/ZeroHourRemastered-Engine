@@ -56,6 +56,16 @@ inline float RemasterMasterVolume_LevelFromPercent(int percent)
 
 /// Is "skip the start-up logos" on? Options.ini RemasterSkipIntro, overridden by -remasterSkipIntro on|off.
 bool RemasterSkipIntro_On();
+/// Logo intro: play the Zero Hour Remastered logo movie once at game start (before the EA logo, and also when the
+/// start-up logos are skipped)? Options.ini RemasterLogoIntro = On / Off (missing = Off), overridden by
+/// -remasterLogoIntro on|off. Client only (start-up screen), never read by game logic.
+bool RemasterLogoIntro_On();
+/// True while the logo intro movie is on screen (Space or a mouse click then skips it, like Esc does).
+bool RemasterLogoIntro_IsPlaying();
+/// The movie: Data\Movies\ZHR_LogoIntro.mp4 (H.264 + AAC; a loose file or inside any .big the game loads).
+/// Movie entry name used with TheDisplay->playMovie (registered in code, no INI entry needed).
+#define REMASTER_LOGO_INTRO_MOVIE_NAME	"ZHRLogoIntro"
+#define REMASTER_LOGO_INTRO_MOVIE_FILE	"ZHR_LogoIntro.mp4"
 /// The master volume in percent (0..100): Options.ini RemasterMasterVolume, overridden by -remasterMasterVolume.
 int RemasterMasterVolume_Percent();
 /// RemasterMasterVolume_GainFromPercent of the above (1 when the setting is missing).

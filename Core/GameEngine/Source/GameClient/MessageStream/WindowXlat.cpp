@@ -55,6 +55,7 @@
 #include "GameClient/WindowXlat.h"
 #include "GameClient/Shell.h"
 #include "GameClient/Display.h"
+#include "Common/RemasterComfort.h"	// 0 Hour Remastered (logo intro): Space / click skip the logo movie
 
 
 // DEFINES ////////////////////////////////////////////////////////////////////
@@ -171,6 +172,22 @@ GameMessageDisposition WindowTranslator::translateGameMessage(const GameMessage 
 	GameMessageDisposition disp = KEEP_MESSAGE;
 	Bool forceKeepMessage = FALSE;
 	WinInputReturnCode returnCode = WIN_INPUT_NOT_USED;
+
+	// 0 Hour Remastered (logo intro): while our logo movie plays, Space or a mouse click skips it (Esc already does,
+	// below, as for every start-up stage). Only at game start, before any menu exists.
+	if (RemasterLogoIntro_IsPlaying())
+	{
+		const GameMessage::Type type = msg->getType();
+		Bool skip = (type == GameMessage::MSG_RAW_MOUSE_LEFT_BUTTON_UP || type == GameMessage::MSG_RAW_MOUSE_RIGHT_BUTTON_UP);
+		if (type == GameMessage::MSG_RAW_KEY_DOWN || type == GameMessage::MSG_RAW_KEY_UP)
+		{
+			const UnsignedByte key = msg->getArgument( 0 )->integer;
+			const UnsignedByte state = msg->getArgument( 1 )->integer;
+			skip = (key == KEY_SPACE && BitIsSet( state, KEY_STATE_UP ));
+		}
+		if (skip && TheGameClient && TheGameClient->skipCurrentIntroStage())
+			return DESTROY_MESSAGE;
+	}
 
 	if (TheTacticalView && TheTacticalView->isMouseLocked())
 	{

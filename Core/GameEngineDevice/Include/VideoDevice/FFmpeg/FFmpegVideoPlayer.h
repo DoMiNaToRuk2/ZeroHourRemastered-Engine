@@ -91,6 +91,11 @@ class FFmpegVideoStream : public VideoStream
 		float			*m_audioBuffer = nullptr;
 		Int				m_audioBufferFrames = 0;
 
+		// 0 Hour Remastered: our own movies (ZHR_*, e.g. the logo intro) write one release-log line when they close
+		AsciiString		m_remasterLogName;				///< file name for that line; empty for every game movie
+		Int64			m_remasterAudioFramesQueued = 0;	///< sound frames handed to the sound output
+		Int				m_remasterFramesShown = 0;		///< pictures put into the video buffer
+
 		FFmpegVideoStream(FFmpegFile* file, Bool withSound, Real gain);	///< only FFmpegVideoPlayer can create these
 		virtual ~FFmpegVideoStream() override;
 
