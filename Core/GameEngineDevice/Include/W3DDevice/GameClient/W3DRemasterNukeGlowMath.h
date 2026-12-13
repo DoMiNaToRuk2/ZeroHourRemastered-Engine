@@ -1,4 +1,4 @@
-/*
+﻿/*
 **	Command & Conquer Generals Zero Hour(tm)
 **	Copyright 2025 Electronic Arts Inc.
 **
@@ -25,12 +25,12 @@
 // (red and green both clipped), and the outline of the pile of nearly axis-aligned squares reads square in a wide view.
 //
 // Drawn now (the particles, their number, place, size and timing are the game's, untouched):
-//  - our own round picture with a smooth falloff to nothing at the rim (no corners), drawn 1.4x wider so the soft pictures
+//  - our own round picture with a smooth falloff to nothing at the rim (no corners), drawn 1.25x wider so the soft pictures
 //    still cover the same ground;
 //  - each puddle a little dimmer near the middle of its field (the game scatters them densest in the middle), so the glow is
 //    even inside and fades out naturally towards the edge;
-//  - the brightness of all the glow systems that overlap at one place is limited together to a target (about 0.3 of full
-//    added light on average, peaks about 0.8): a deep orange glow instead of a clipped yellow sheet.
+//  - the brightness of all the glow systems that overlap at one place is limited together to a target (about 0.16 of full
+//    added light on average, peaks about 0.45), tinted a little deeper orange: a deep orange glow instead of a clipped yellow sheet.
 // Pure maths, no engine types: checked offline.
 
 #pragma once
@@ -40,10 +40,12 @@
 
 namespace ZHRNukeGlow
 {
-	const float SIZE_SCALE = 1.4f;		///< drawn size x this (the soft picture covers ~1/3 of its square)
+	const float SIZE_SCALE = 1.25f;		///< drawn size x this (the soft picture covers ~1/3 of its square)
 	const float KERNEL_AREA = 1.0f / 3.0f;	///< the picture's light over its square's area (falloff (1 - d^2)^2 on a disc)
-	const float TARGET = 0.30f;		///< average added light (red) over a field's area at most
-	const float SCALE = 0.72f;		///< all glow particles x this
+	const float TARGET = 0.16f;		///< average added light (red) over a field's area at most
+	const float SCALE = 0.55f;		///< all glow particles x this
+	const float GREEN = 0.80f;		///< green x this, blue x BLUE: a deeper orange, not a lemon-yellow sheet
+	const float BLUE = 0.50f;
 	const int TEX = 64;			///< the picture's size
 	const int MAX_SYSTEMS = 96;		///< glow systems looked at per frame (more are drawn with the gain 1 x SCALE)
 

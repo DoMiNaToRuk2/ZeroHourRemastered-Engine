@@ -1,4 +1,4 @@
-/*
+﻿/*
 **	Command & Conquer Generals Zero Hour(tm)
 **	Copyright 2025 Electronic Arts Inc.
 **
@@ -251,15 +251,18 @@ static void W3DRemasterNukeGlow_FrameBegin(ParticleSystemManager::ParticleSystem
 				density += s_nukeGlow[j].share / s_nukeGlow[j].foot;
 		s_nukeGlow[i].gain = ZHRNukeGlow::gainFor(density);
 	}
-	// a line in the log now and then while glow fields are about (every 10 seconds of game time at most)
+	// a line in the log now and then while glow fields are about (every 3 seconds of game time at most)
 	if (s_nukeGlowCount > 0 && TheGameLogic != nullptr && TheGameLogic->getFrame() >= s_nukeGlowNextReport)
 	{
-		s_nukeGlowNextReport = TheGameLogic->getFrame() + 10 * LOGICFRAMES_PER_SECOND;
-		Real minGain = 1.0f;
+		s_nukeGlowNextReport = TheGameLogic->getFrame() + 3 * LOGICFRAMES_PER_SECOND;
+		Real minGain = 1.0f, density = 0.0f;
 		for (Int i = 0; i < s_nukeGlowCount; ++i)
+		{
 			minGain = s_nukeGlow[i].gain < minGain ? s_nukeGlow[i].gain : minGain;
-		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterNukeGlow: f=%u glow fields %d, first at %.0f,%.0f radius %.0f, lowest gain %.2f",
-			TheGameLogic->getFrame(), s_nukeGlowCount, s_nukeGlow[0].x, s_nukeGlow[0].y, s_nukeGlow[0].radius, minGain);
+			density += s_nukeGlow[i].share / s_nukeGlow[i].foot;
+		}
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterNukeGlow: f=%u glow fields %d, first at %.0f,%.0f radius %.0f, lowest gain %.2f, summed light %.2f",
+			TheGameLogic->getFrame(), s_nukeGlowCount, s_nukeGlow[0].x, s_nukeGlow[0].y, s_nukeGlow[0].radius, minGain, density);
 	}
 }
 
