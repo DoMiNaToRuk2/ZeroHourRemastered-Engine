@@ -253,11 +253,23 @@ void W3DRemasterNightLights_SceneBegin(IRemasterD3D11Ext* ext)
 
 	// Candidates round the camera's look-at point (the renderer drops what is off the screen)
 	const Coord3D& look = TheTacticalView->getPosition();
-	int count = 0;
 	const int cap = (int)(sizeof(s_cands) / sizeof(s_cands[0]));
 	// dntune: RemasterAutoTrim steps the night lights down when the frame rate is low (level 1: no base floodlight pools;
 	// 2: at most 96 lights; 3 and up: at most 48)
 	const int trim = W3DRemaster_AutoTrimLevel();
+	// dntune: the drawables are walked every 4th frame only (or at once when the camera moved 60+, the trim level changed; a new
+	// game's map is at most 3 frames late); in between the last list (positions and values, no pointers) is reused - buildings do not move
+	static int s_count = 0, s_age = 1000, s_trimSeen = -1;
+	static float s_lookX = 0.0f, s_lookY = 0.0f;
+	const float mx = look.x - s_lookX, my = look.y - s_lookY;
+	const bool collect = ++s_age >= 4 || mx * mx + my * my > 60.0f * 60.0f || trim != s_trimSeen;
+	int count = collect ? 0 : s_count;
+	if (collect)
+	{
+	s_age = 0;
+	s_trimSeen = trim;
+	s_lookX = look.x;
+	s_lookY = look.y;
 	for (Drawable* d = TheGameClient->firstDrawable(); d != nullptr && count < cap; d = d->getNextDrawable())
 	{
 		const ThingTemplate* t = d->getTemplate();
@@ -307,14 +319,14 @@ void W3DRemasterNightLights_SceneBegin(IRemasterD3D11Ext* ext)
 		else
 			continue;
 		// each building switches on at its own moment of the dusk (lamps first, all of them by night 0.7)
-		const float th = (lamp ? 0.10f : 0.18f) + (lamp ? 0.15f : 0.40f) * hashPos(c.x, c.y, 1u);
-		c.on = smooth(th, th + 0.12f, night);
-		if (c.on <= 0.0f)
-			continue;
+		// (dntune: the moment is kept as c.on's threshold and applied each frame below, so a reused list follows the dusk)
+		c.on = (lamp ? 0.10f : 0.18f) + (lamp ? 0.15f : 0.40f) * hashPos(c.x, c.y, 1u);
 		c.damaged = mc.test(MODELCONDITION_REALLY_DAMAGED) ? 0.35f : (mc.test(MODELCONDITION_DAMAGED) ? 0.75f : 1.0f);
 		++count;
 	}
 	std::sort(s_cands, s_cands + count, [](const Cand& a, const Cand& b) { return a.dist2 < b.dist2; });
+	s_count = count;
+	}
 
 	static RemasterNightLightFrame f;
 	memset(&f, 0, sizeof(f));
@@ -325,7 +337,10 @@ void W3DRemasterNightLights_SceneBegin(IRemasterD3D11Ext* ext)
 	const UINT maxN = trim >= 3 ? 48u : (trim >= 2 ? 96u : (UINT)REMASTER_NIGHT_LIGHT_MAX);
 	for (int i = 0; i < count && n + 2 <= maxN; ++i)
 	{
-		const Cand& c = s_cands[i];
+		Cand c = s_cands[i];
+		c.on = smooth(c.on, c.on + 0.12f, night);	// the threshold -> how far on this building is now
+		if (c.on <= 0.0f)
+			continue;
 		const float h1 = hashPos(c.x, c.y, 2u), h2 = hashPos(c.x, c.y, 3u);
 		if (c.kind == 0)
 		{
