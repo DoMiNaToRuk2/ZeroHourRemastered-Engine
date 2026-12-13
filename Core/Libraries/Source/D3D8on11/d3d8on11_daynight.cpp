@@ -153,7 +153,18 @@ void NativeDevice8::DayNightAtMarker(RemasterPass pass, BOOL begin)
 
 // dntune: the scene's average colour. Every 48th apply 16 boxes of 8 x 8 (a 4 x 4 grid over the middle of the view) are copied
 // into a small read-back texture (2 in turn); a later apply maps it without waiting (DO_NOT_WAIT: not ready = try next time).
-// One-sample 8-bit targets only (anything else: no balance, logged once). The cost: 16 tiny copies now and then.
+// An MSAA target: the boxes go into a small MSAA texture first, which is resolved (32 x 32 only). 8-bit and 16-bit float targets
+// (anything else: no balance, logged once). The cost: 16 tiny copies (and a 32 x 32 resolve) now and then.
+namespace
+{
+float DnHalf(unsigned short h)
+{
+	const unsigned e = (h >> 10) & 31u, m = h & 1023u;
+	float v = e == 0 ? ldexpf((float)m, -24) : (e == 31 ? 65504.0f : ldexpf((float)(m | 1024u), (int)e - 25));
+	return (h & 0x8000u) ? -v : v;
+}
+}
+
 void NativeDevice8::DayNightMeasure()
 {
 	for (int i = 0; i < 2; ++i)
@@ -164,30 +175,46 @@ void NativeDevice8::DayNightMeasure()
 		if (m_context->Map(m_dnMeasure[i], 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &map) != S_OK)
 			continue;
 		m_dnMeasurePending[i] = false;
-		const bool bgr = m_dnMeasureFormat == DXGI_FORMAT_B8G8R8A8_UNORM || m_dnMeasureFormat == DXGI_FORMAT_B8G8R8X8_UNORM
-			|| m_dnMeasureFormat == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
+		const DXGI_FORMAT mf = m_dnMeasureFormat;
+		const bool half = mf == DXGI_FORMAT_R16G16B16A16_FLOAT;
+		const bool bgr = mf == DXGI_FORMAT_B8G8R8A8_UNORM || mf == DXGI_FORMAT_B8G8R8X8_UNORM || mf == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
 		double sum[3] = { 0.0, 0.0, 0.0 };
 		for (UINT y = 0; y < 32; ++y)
 		{
 			const unsigned char* row = (const unsigned char*)map.pData + (size_t)y * map.RowPitch;
 			for (UINT x = 0; x < 32; ++x)
 			{
-				const unsigned char* px = row + x * 4u;
-				sum[0] += bgr ? px[2] : px[0];
-				sum[1] += px[1];
-				sum[2] += bgr ? px[0] : px[2];
+				float c[3];
+				if (half)
+				{
+					const unsigned short* px = (const unsigned short*)(row + x * 8u);
+					for (int k = 0; k < 3; ++k)
+					{
+						const float v = DnHalf(px[k]);
+						c[k] = v > 0.0f ? (v < 4.0f ? v : 4.0f) : 0.0f;	// NaN / negative 0, a very bright spot held to 4
+					}
+				}
+				else
+				{
+					const unsigned char* px = row + x * 4u;
+					c[0] = (bgr ? px[2] : px[0]) / 255.0f;
+					c[1] = px[1] / 255.0f;
+					c[2] = (bgr ? px[0] : px[2]) / 255.0f;
+				}
+				for (int k = 0; k < 3; ++k)
+					sum[k] += c[k];
 			}
 		}
 		m_context->Unmap(m_dnMeasure[i], 0);
 		for (int k = 0; k < 3; ++k)
 		{
-			const float v = (float)(sum[k] / (1024.0 * 255.0));
+			const float v = (float)(sum[k] / 1024.0);
 			m_dnAverage[k] = m_dnMeasured == 0 ? v : m_dnAverage[k] + (v - m_dnAverage[k]) * 0.25f;	// slow: a passing explosion does not swing it
 		}
-		if (++m_dnMeasured == 1)
-			Log("D3D8on11: day / night: first colour measure %.3f %.3f %.3f", (double)m_dnAverage[0], (double)m_dnAverage[1], (double)m_dnAverage[2]);
+		if (++m_dnMeasured == 1 || m_dnMeasured % 64u == 0u)
+			Log("D3D8on11: day / night: colour measure %llu: average %.3f %.3f %.3f", m_dnMeasured, (double)m_dnAverage[0], (double)m_dnAverage[1], (double)m_dnAverage[2]);
 	}
-	if (m_dnApplies % 48u != 0u)
+	if (m_dnApplies % 48u != 0u || m_dnMeasureFailed)
 		return;
 	ID3D11Resource* res = nullptr;
 	m_targetRTV->GetResource(&res);
@@ -203,44 +230,69 @@ void NativeDevice8::DayNightMeasure()
 	src->GetDesc(&sd);
 	D3D11_RENDER_TARGET_VIEW_DESC rd = {};
 	m_targetRTV->GetDesc(&rd);
-	const DXGI_FORMAT format = rd.Format;
-	const bool eightBit = format == DXGI_FORMAT_B8G8R8A8_UNORM || format == DXGI_FORMAT_B8G8R8X8_UNORM || format == DXGI_FORMAT_R8G8B8A8_UNORM
-		|| format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB || format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
-	if (sd.SampleDesc.Count > 1 || !eightBit || rd.ViewDimension != D3D11_RTV_DIMENSION_TEXTURE2D || sd.MipLevels > 1 || sd.ArraySize > 1 || sd.Width < 64 || sd.Height < 64)
+	const DXGI_FORMAT format = rd.Format;	// typed (the world target may be typeless)
+	const bool known = format == DXGI_FORMAT_B8G8R8A8_UNORM || format == DXGI_FORMAT_B8G8R8X8_UNORM || format == DXGI_FORMAT_R8G8B8A8_UNORM
+		|| format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB || format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB || format == DXGI_FORMAT_R16G16B16A16_FLOAT;
+	const bool ms = sd.SampleDesc.Count > 1;
+	const bool viewOk = rd.ViewDimension == (ms ? D3D11_RTV_DIMENSION_TEXTURE2DMS : D3D11_RTV_DIMENSION_TEXTURE2D) && (ms || rd.Texture2D.MipSlice == 0);
+	if (!known || !viewOk || sd.MipLevels > 1 || sd.ArraySize > 1 || sd.Width < 64 || sd.Height < 64)
 	{
-		LogOnce("daynight.measure", "day / night: the scene's colour cannot be measured on this target (samples %u, format %u); no colour balance",
-			sd.SampleDesc.Count, (unsigned)format);
+		LogOnce("daynight.measure", "day / night: the scene's colour cannot be measured on this target (samples %u, format %u, view %u); no colour balance",
+			sd.SampleDesc.Count, (unsigned)format, (unsigned)rd.ViewDimension);
 		src->Release();
+		m_dnMeasureFailed = true;
 		return;
 	}
+	if (m_dnMeasureFormat != format || m_dnMeasureSamples != sd.SampleDesc.Count)
+	{
+		for (int i = 0; i < 2; ++i)
+		{
+			SafeRelease(m_dnMeasure[i]);
+			m_dnMeasurePending[i] = false;
+		}
+		SafeRelease(m_dnMeasureMS);
+		SafeRelease(m_dnMeasureResolved);
+	}
 	const int k = m_dnMeasureNext;
-	if (m_dnMeasure[k] && m_dnMeasureFormat != sd.Format)
-		SafeRelease(m_dnMeasure[k]);
+	D3D11_TEXTURE2D_DESC td = {};
+	td.Width = 32;
+	td.Height = 32;
+	td.MipLevels = 1;
+	td.ArraySize = 1;
+	td.Format = sd.Format;
+	td.SampleDesc.Count = 1;
+	HRESULT hr = S_OK;
 	if (!m_dnMeasure[k])
 	{
-		D3D11_TEXTURE2D_DESC td = {};
-		td.Width = 32;
-		td.Height = 32;
-		td.MipLevels = 1;
-		td.ArraySize = 1;
-		td.Format = sd.Format;
-		td.SampleDesc.Count = 1;
 		td.Usage = D3D11_USAGE_STAGING;
 		td.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-		if (FAILED(m_device->CreateTexture2D(&td, nullptr, &m_dnMeasure[k])))
-		{
-			m_dnMeasure[k] = nullptr;
-			src->Release();
-			LogOnce("daynight.measure.staging", "day / night: the colour read-back texture could not be made; no colour balance");
-			return;
-		}
+		hr = m_device->CreateTexture2D(&td, nullptr, &m_dnMeasure[k]);
+		td.Usage = D3D11_USAGE_DEFAULT;
+		td.CPUAccessFlags = 0;
+	}
+	if (SUCCEEDED(hr) && ms && !m_dnMeasureResolved)
+		hr = m_device->CreateTexture2D(&td, nullptr, &m_dnMeasureResolved);
+	if (SUCCEEDED(hr) && ms && !m_dnMeasureMS)
+	{
+		td.SampleDesc = sd.SampleDesc;
+		td.BindFlags = D3D11_BIND_RENDER_TARGET;	// an MSAA texture must be a target or a resource
+		hr = m_device->CreateTexture2D(&td, nullptr, &m_dnMeasureMS);
+	}
+	if (FAILED(hr))
+	{
+		src->Release();
+		LogOnce("daynight.measure.staging", "day / night: the colour read-back textures could not be made (hr 0x%08lX); no colour balance", (unsigned long)hr);
+		m_dnMeasureFailed = true;
+		return;
 	}
 	m_dnMeasureFormat = format;
+	m_dnMeasureSamples = sd.SampleDesc.Count;
 	// the view's rectangle in the target's pixels; the boxes sit at 15 %, 38 %, 62 %, 85 % across and down
 	const double sx = m_targetScaled ? (double)m_worldScaledWidth / m_pp.BackBufferWidth : 1.0, sy = m_targetScaled ? (double)m_worldScaledHeight / m_pp.BackBufferHeight : 1.0;
 	const double vx = m_viewport.X * sx, vy = m_viewport.Y * sy;
 	const double vw = (m_viewport.Width ? m_viewport.Width : sd.Width) * sx, vh = (m_viewport.Height ? m_viewport.Height : sd.Height) * sy;
 	static const double at[4] = { 0.15, 0.38, 0.62, 0.85 };
+	ID3D11Texture2D* const boxes = ms ? m_dnMeasureMS : m_dnMeasure[k];
 	for (int by = 0; by < 4; ++by)
 		for (int bx = 0; bx < 4; ++bx)
 		{
@@ -248,8 +300,13 @@ void NativeDevice8::DayNightMeasure()
 			x = x < 0 ? 0 : (x > (int)sd.Width - 8 ? (int)sd.Width - 8 : x);
 			y = y < 0 ? 0 : (y > (int)sd.Height - 8 ? (int)sd.Height - 8 : y);
 			const D3D11_BOX box = { (UINT)x, (UINT)y, 0, (UINT)x + 8u, (UINT)y + 8u, 1 };
-			m_context->CopySubresourceRegion(m_dnMeasure[k], 0, (UINT)bx * 8u, (UINT)by * 8u, 0, src, 0, &box);
+			m_context->CopySubresourceRegion(boxes, 0, (UINT)bx * 8u, (UINT)by * 8u, 0, src, 0, &box);
 		}
+	if (ms)
+	{
+		m_context->ResolveSubresource(m_dnMeasureResolved, 0, m_dnMeasureMS, 0, format);
+		m_context->CopyResource(m_dnMeasure[k], m_dnMeasureResolved);
+	}
 	src->Release();
 	m_dnMeasurePending[k] = true;
 	m_dnMeasureNext = 1 - k;
@@ -337,6 +394,11 @@ void NativeDevice8::ReleaseDayNight()
 		SafeRelease(m_dnMeasure[i]);
 		m_dnMeasurePending[i] = false;
 	}
+	SafeRelease(m_dnMeasureMS);
+	SafeRelease(m_dnMeasureResolved);
+	m_dnMeasureFormat = DXGI_FORMAT_UNKNOWN;
+	m_dnMeasureSamples = 0;
+	m_dnMeasureFailed = false;
 	m_dnArmed = false;
 	m_dnFailed = false;	// a new size or device tries again
 }

@@ -29,8 +29,8 @@
 //    still cover the same ground;
 //  - each puddle a little dimmer near the middle of its field (the game scatters them densest in the middle), so the glow is
 //    even inside and fades out naturally towards the edge;
-//  - the brightness of all the glow systems that overlap at one place is limited together to a target (about 0.16 of full
-//    added light on average, peaks about 0.45), tinted a little deeper orange: a deep orange glow instead of a clipped yellow sheet.
+//  - the brightness of all the glow systems that overlap at one place is limited together to a target (about 0.21 of full
+//    added light on average, peaks about 0.6), tinted a little deeper orange: a deep orange glow instead of a clipped yellow sheet.
 // Pure maths, no engine types: checked offline.
 
 #pragma once
@@ -42,8 +42,8 @@ namespace ZHRNukeGlow
 {
 	const float SIZE_SCALE = 1.25f;		///< drawn size x this (the soft picture covers ~1/3 of its square)
 	const float KERNEL_AREA = 1.0f / 3.0f;	///< the picture's light over its square's area (falloff (1 - d^2)^2 on a disc)
-	const float TARGET = 0.16f;		///< average added light (red) over a field's area at most
-	const float SCALE = 0.55f;		///< all glow particles x this
+	const float TARGET = 0.21f;		///< average added light (red) over a field's area at most
+	const float SCALE = 0.68f;		///< all glow particles x this
 	const float GREEN = 0.80f;		///< green x this, blue x BLUE: a deeper orange, not a lemon-yellow sheet
 	const float BLUE = 0.50f;
 	const int TEX = 64;			///< the picture's size
