@@ -43,6 +43,7 @@ set(D3D8ON11_SRC
     d3d8on11_clouds.cpp
     d3d8on11_sky.cpp
     d3d8on11_smallvis.cpp
+    d3d8on11_daynight.cpp
 )
 
 # HLSL is compiled at build time with the Windows SDK's fxc into headers (shader model 4.0), so the game
@@ -164,6 +165,9 @@ d3d8on11_shader(shaders/sky.hlsl vs_far vs_4_0 sky_far_vs)
 d3d8on11_shader(shaders/sky.hlsl vs_main vs_4_0 sky_vs)
 d3d8on11_shader(shaders/sky.hlsl ps_sky ps_5_0 sky_ps)
 d3d8on11_shader(shaders/sky.hlsl ps_edge ps_5_0 sky_edge_ps)
+# dncore track: the day and night light at OPAQUE's end (a multiply and a lift, dual-source blending)
+d3d8on11_shader(shaders/daynight.hlsl vs_main vs_4_0 daynight_vs)
+d3d8on11_shader(shaders/daynight.hlsl ps_main ps_5_0 daynight_ps)
 # F4 chunk 2: screen-space ambient occlusion (our own horizon search after Jimenez et al. 2016)
 d3d8on11_shader(shaders/ao.hlsl vs_full vs_4_0 ao_vs)
 d3d8on11_shader(shaders/ao.hlsl ps_depth ps_4_0 ao_depth_ps)

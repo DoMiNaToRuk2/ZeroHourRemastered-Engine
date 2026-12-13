@@ -54,6 +54,7 @@
 #include "W3DDevice/GameClient/W3DStatusCircle.h"
 #include "W3DDevice/GameClient/W3DCustomScene.h"
 #include "W3DDevice/GameClient/W3DShroud.h"
+#include "W3DDevice/GameClient/W3DRemasterDayNight.h"	// dncore track
 #include "W3DDevice/GameClient/W3DRemasterGrass.h"
 #include "W3DDevice/GameClient/W3DRemasterRenderTools.h"	// 0 Hour Remastered (W1): pass markers
 #include "W3DDevice/GameClient/W3DRemasterRain.h"	// 0 Hour Remastered (weather: rain, drawing only)
@@ -89,6 +90,7 @@ extern void DoParticles(RenderInfoClass & rinfo);
 	ShaderClass::SRCBLEND_ONE, ShaderClass::DSTBLEND_ZERO, ShaderClass::FOG_DISABLE, ShaderClass::GRADIENT_MODULATE, ShaderClass::SECONDARY_GRADIENT_DISABLE, \
 	ShaderClass::TEXTURING_DISABLE, ShaderClass::ALPHATEST_DISABLE, ShaderClass::CULL_MODE_ENABLE, \
 	ShaderClass::DETAILCOLOR_DISABLE, ShaderClass::DETAILALPHA_DISABLE) )
+static Vector3 remasterDayNightSun(const Vector3 &classic);	// dncore track, below
 static ShaderClass PlayerColorShader(SC_PLAYER_COLOR);
 
 //=============================================================================
@@ -473,7 +475,7 @@ void RTS3DScene::Visibility_Check(CameraClass * camera)
 		Real shadowLength = 1.0f;
 		const bool shadowCasters = W3DRemaster_ShadowOffscreenWanted(&shadowLength) && m_customPassMode == SCENE_PASS_DEFAULT
 			&& Get_Extra_Pass_Polygon_Mode() == EXTRA_PASS_DISABLE && TheTerrainRenderObject != nullptr && TheW3DShadowManager != nullptr;
-		const Vector3 shadowSun = shadowCasters ? TheW3DShadowManager->getLightPosWorld(0) : Vector3(0.0f, 0.0f, 1.0f);
+		const Vector3 shadowSun = shadowCasters ? remasterDayNightSun(TheW3DShadowManager->getLightPosWorld(0)) : Vector3(0.0f, 0.0f, 1.0f);
 		const bool shadowInfantryDecals = W3DRemaster_ShadowInfantryDecalsKept();
 		s_remasterShadowSun = shadowSun;
 		s_remasterShadowLength = shadowLength;
@@ -623,6 +625,15 @@ static bool remasterShadowReachesView(const SphereClass &sphere, const CameraCla
 	return false;
 }
 
+/// dncore track: the classic sun point turned to the day and night cycle's sun or moon (the same point while the cycle is off)
+static Vector3 remasterDayNightSun(const Vector3 &classic)
+{
+	const float c[3] = { classic.X, classic.Y, classic.Z };
+	float out[3];
+	W3DRemaster_DayNightSunTowards(c, out);
+	return Vector3(out[0], out[1], out[2]);
+}
+
 static bool remasterShadowReachHook(const SphereClass &sphere, const CameraClass *camera)
 {
 	return remasterShadowReachesView(sphere, camera, s_remasterShadowSun, s_remasterShadowLength);
@@ -631,7 +642,8 @@ static bool remasterShadowReachHook(const SphereClass &sphere, const CameraClass
 //=============================================================================
 void RTS3DScene::remasterBeginShadowFrame(RenderInfoClass &rinfo)
 {
-	const Vector3 lightPos = TheW3DShadowManager ? TheW3DShadowManager->getLightPosWorld(0) : Vector3(0.0f, 0.0f, 1.0f);
+	// dncore track: the shadow map's sun (or moon) follows the day and night cycle (drawing only; the classic shadows keep the map's own)
+	const Vector3 lightPos = TheW3DShadowManager ? remasterDayNightSun(TheW3DShadowManager->getLightPosWorld(0)) : Vector3(0.0f, 0.0f, 1.0f);
 	const unsigned int shadowColor = TheW3DShadowManager ? TheW3DShadowManager->getShadowColor() : 0x7fa0a0a0;
 	const float minZ = TheTerrainRenderObject ? TheTerrainRenderObject->getMinHeight() : 0.0f;
 	const float maxZ = TheTerrainRenderObject ? TheTerrainRenderObject->getMaxHeight() : 0.0f;
