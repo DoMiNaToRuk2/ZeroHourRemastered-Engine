@@ -41,6 +41,7 @@ set(D3D8ON11_SRC
     d3d8on11_fog.cpp
     d3d8on11_haze.cpp
     d3d8on11_clouds.cpp
+    d3d8on11_nightlights.cpp
     d3d8on11_sky.cpp
     d3d8on11_smallvis.cpp
     d3d8on11_daynight.cpp
@@ -160,6 +161,9 @@ d3d8on11_shader(shaders/haze.hlsl ps_composite ps_4_0 haze_composite_ps)
 # cloudcore track: volumetric clouds (a ray march through our own 3D noise, lit by the sun with self-shadowing; dual-source blending)
 d3d8on11_shader(shaders/clouds.hlsl vs_main vs_4_0 clouds_vs)
 d3d8on11_shader(shaders/clouds.hlsl ps_main ps_5_0 clouds_ps)
+# dnlights track: night lights at OPAQUE's end (light pools, lit windows on building walls, lamp halos; dual-source blending)
+d3d8on11_shader(shaders/nightlights.hlsl vs_main vs_4_0 nightlights_vs)
+d3d8on11_shader(shaders/nightlights.hlsl ps_main ps_5_0 nightlights_ps)
 # sky track: a sky and far land where nothing of the map is drawn (computed noise; the border strip's fade from the scene's depth)
 d3d8on11_shader(shaders/sky.hlsl vs_far vs_4_0 sky_far_vs)
 d3d8on11_shader(shaders/sky.hlsl vs_main vs_4_0 sky_vs)

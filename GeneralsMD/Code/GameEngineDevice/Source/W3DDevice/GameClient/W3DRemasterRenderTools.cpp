@@ -54,6 +54,7 @@
 #include "W3DDevice/GameClient/W3DRemasterHeatHaze.h"	// heat haze: the frame's heat sources (drawing only)
 #include "W3DDevice/GameClient/W3DRemasterGrass.h"
 #include "W3DDevice/GameClient/W3DRemasterClouds.h"	// cloudcore track: volumetric clouds (drawing only)
+#include "W3DDevice/GameClient/W3DRemasterNightLights.h"	// dnlights track: night lights (drawing only)
 #include "W3DDevice/GameClient/W3DRemasterShockwaves.h"	// shockwave rings: their ring of bent air goes through the heat haze pass (drawing only)
 #include "GameClient/RemasterHeatHaze.h"
 #include "W3DDevice/GameClient/W3DRemasterAutoTrim.h"	// smooth track: effect trimming (drawing only)
@@ -3105,6 +3106,7 @@ static float W3DRemaster_Clamp(float v, float lo, float hi)
 
 /// F8: arms this scene's water at the TERRAIN pass's begin (the frame's light and the map's water settings). Chunk 3: only
 /// the default scene pass, and only when a water area is in the camera's view.
+static void W3DRemaster_DayNightAdjustLight(float ambient[3], float diffuse[3]);	// dncore track, below
 static void W3DRemaster_ArmWater(const CameraClass& camera, bool sceneAllows)
 {
 	DX8Wrapper_WaterArmed = false;
@@ -3130,6 +3132,17 @@ static void W3DRemaster_ArmWater(const CameraClass& camera, bool sceneAllows)
 	frame.ambient[0] = W3DRemaster_Clamp(ambient.red, 0.0f, 2.0f);
 	frame.ambient[1] = W3DRemaster_Clamp(ambient.green, 0.0f, 2.0f);
 	frame.ambient[2] = W3DRemaster_Clamp(ambient.blue, 0.0f, 2.0f);
+	// dncore track: the water is drawn after the world's day / night multiply, so it takes the light of the hour itself (its sun turns
+	// with the cycle's); the map's own light while the cycle is off
+	W3DRemaster_DayNightAdjustLight(frame.ambient, frame.sunColor);
+	if (W3DRemaster_DayNightActive())
+	{
+		const float towards[3] = { -frame.sunDirection[0], -frame.sunDirection[1], -frame.sunDirection[2] };
+		float now[3];
+		W3DRemaster_DayNightSunTowards(towards, now);
+		for (int k = 0; k < 3; ++k)
+			frame.sunDirection[k] = -now[k];
+	}
 	frame.shoreDepth = W3DRemaster_Clamp(TheWaterTransparency->m_transparentWaterDepth, 0.0f, 1000.0f);
 	frame.minOpacity = W3DRemaster_Clamp(TheWaterTransparency->m_minWaterOpacity, 0.0f, 1.0f);
 	frame.additive = TheWaterTransparency->m_additiveBlend ? 1u : 0u;
@@ -3155,6 +3168,10 @@ static void W3DRemaster_ArmWater(const CameraClass& camera, bool sceneAllows)
 		sky.tint[0] = (float)((mean >> 16) & 0xFF) / 255.0f;
 		sky.tint[1] = (float)((mean >> 8) & 0xFF) / 255.0f;
 		sky.tint[2] = (float)(mean & 0xFF) / 255.0f;
+		float dnMul[3];
+		W3DRemaster_DayNightMultiply(dnMul);	// dncore track: the reflected sky darkens with the hour (1,1,1 while off)
+		for (int k = 0; k < 3; ++k)
+			sky.tint[k] = W3DRemaster_Clamp(sky.tint[k] * dnMul[k], 0.0f, 1.0f);
 		s_rendererExt->SetWaterSky(&sky);
 	}
 }
@@ -3357,7 +3374,6 @@ static void W3DRemaster_AutoTrimSummary()
 		s_trimFrames, s_trim.trims, s_trim.restores, s_trimLevelSeconds[0], s_trimLevelSeconds[1], s_trimLevelSeconds[2], s_trimLevelSeconds[3], s_trimLevelSeconds[4]);
 }
 
-static void W3DRemaster_DayNightAdjustLight(float ambient[3], float diffuse[3]);	// dncore track, below
 static void W3DRemaster_ApplyFog()
 {
 	s_fogOn = false;
@@ -4558,6 +4574,10 @@ void W3DRemaster_MarkPass(W3DRemasterPass pass, bool begin)
 			if (!(TheShell != nullptr && TheShell->isShellActive()))
 				W3DRemaster_ArmSky();
 		}
+		// dnlights track: each scene's TERRAIN pass collects and arms the night lights (drawn at OPAQUE's end; nothing while no
+		// day / night cycle gives a night amount and the testing aid is off)
+		if (begin && pass == W3DREMASTER_PASS_TERRAIN && !(TheShell != nullptr && TheShell->isShellActive()))
+			W3DRemasterNightLights_SceneBegin(s_rendererExt);
 		// fog track: each scene's TERRAIN pass arms the haze (not behind the menus: the shell map stays classic); drawn at WorldSceneDone
 		if (s_fogOn && begin && pass == W3DREMASTER_PASS_TERRAIN && !(TheShell != nullptr && TheShell->isShellActive()))
 			W3DRemaster_ArmFog();

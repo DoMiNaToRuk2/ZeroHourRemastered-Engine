@@ -104,6 +104,9 @@ void NativeDevice8::MarkPass(RemasterPass pass, BOOL begin)
 	// fx track: PARTICLES' or WORLD's end disarms the lit particles. Off, this test is all.
 	if (m_fxArmed || m_fxSceneArmed)
 		FxAtMarker(pass, begin);
+	// dnlights track: OPAQUE's end draws the armed night lights (after the explosion light), WORLD's end disarms. Off, this test is all.
+	if (m_nlArmed)
+		NightLightAtMarker(pass, begin);
 	// fog track: WORLD's end disarms a haze WorldSceneDone did not draw (counted). Off, this test is all.
 	if (m_fogArmed)
 		FogAtMarker(pass, begin);

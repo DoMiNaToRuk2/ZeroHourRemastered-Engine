@@ -364,6 +364,37 @@ void RemasterThingCentre(const char* spec, Coord3D& centre, Real& height)
 		Log("camera thing:%s at %.1f,%.1f", name, centre.x, centre.y);
 		return;
 	}
+	// dnlights board: CIVBUILDING<n> looks at the n-th live civilian building (side Civilian, a structure at least 16 high, not a tech
+	// building), STREETLAMP<n> at the n-th street lamp (template name with StreetLamp / StreetLight / Lamppost) (read only)
+	const Bool civBuilding = _strnicmp(name, "CIVBUILDING", 11) == 0 && isdigit((unsigned char)name[11]) != 0;
+	const Bool streetLamp = _strnicmp(name, "STREETLAMP", 10) == 0 && isdigit((unsigned char)name[10]) != 0;
+	if (civBuilding || streetLamp)
+	{
+		nth = atoi(name + (civBuilding ? 11 : 10));
+		for (Object* obj = TheGameLogic->getFirstObject(); obj != nullptr; obj = obj->getNextObject())
+		{
+			const ThingTemplate* t = obj->getTemplate();
+			if (obj->isEffectivelyDead() || t == nullptr)
+				continue;
+			const char* tn = t->getName().str();
+			Bool ok = FALSE;
+			if (civBuilding)
+				ok = t->isKindOf(KINDOF_STRUCTURE) && !t->isKindOf(KINDOF_TECH_BUILDING) && !t->isKindOf(KINDOF_BRIDGE) && !t->isKindOf(KINDOF_LINEBUILD)
+					&& t->getDefaultOwningSide().compareNoCase("Civilian") == 0 && obj->getGeometryInfo().getMaxHeightAbovePosition() >= 16.0f
+					&& obj->getGeometryInfo().getMajorRadius() >= 8.0f;
+			else
+				for (const char* q = tn; *q != 0 && !ok; ++q)
+					ok = _strnicmp(q, "StreetLamp", 10) == 0 || _strnicmp(q, "StreetLight", 11) == 0 || _strnicmp(q, "Lamppost", 8) == 0;
+			if (!ok || ++seen < nth)
+				continue;
+			centre.x = obj->getPosition()->x + x;
+			centre.y = obj->getPosition()->y + y;
+			Log("camera thing:%s #%d at %.1f,%.1f (%s)", name, nth, centre.x, centre.y, tn);
+			return;
+		}
+		Log("camera thing:%s: only %d found; map centre", name, seen);
+		return;
+	}
 	for (Object* obj = TheGameLogic->getFirstObject(); obj != nullptr; obj = obj->getNextObject())
 	{
 		// grasstune board: LIVEINFANTRY looks at the n-th live infantry standing in the open (not inside a building or vehicle)

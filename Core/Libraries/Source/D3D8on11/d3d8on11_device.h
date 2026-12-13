@@ -263,6 +263,8 @@ public:
 	// cloudcore track: IRemasterD3D11Ext version 27 (d3d8on11_clouds.cpp)
 	BOOL STDMETHODCALLTYPE SetCloudFrame(const RemasterCloudFrame* frame) override;
 	BOOL STDMETHODCALLTYPE SetDayNightFrame(const RemasterDayNightFrame* frame) override;	// dncore track
+	// dnlights track: IRemasterD3D11Ext version 29 (d3d8on11_nightlights.cpp)
+	BOOL STDMETHODCALLTYPE SetNightLightFrame(const RemasterNightLightFrame* frame) override;
 	// sky track: IRemasterD3D11Ext version 25 (d3d8on11_sky.cpp)
 	BOOL STDMETHODCALLTYPE SetSkyFrame(const RemasterSkyFrame* frame) override;
 	// small visuals track: IRemasterD3D11Ext version 26 (d3d8on11_smallvis.cpp)
@@ -1390,6 +1392,21 @@ private:
 	void DayNightAtMarker(RemasterPass pass, BOOL begin);	///< MarkPass: OPAQUE's end applies, WORLD's end disarms
 	void ReleaseDayNight();	///< device objects (ReleaseSizeDependent)
 	void LogDayNightSummary();	///< device release
+	// dnlights track (night lights, d3d8on11_nightlights.cpp). Nothing here runs unless SetNightLightFrame armed a WORLD pass.
+	RemasterNightLightFrame m_nlFrame = {};	///< the armed WORLD pass's lights
+	bool m_nlArmed = false;	///< SetNightLightFrame accepted this WORLD pass (OPAQUE's end draws it)
+	bool m_nlFailed = false;	///< an object could not be created (logged once); retried after the next Reset
+	ID3D11VertexShader* m_nlVS = nullptr;	///< shaders\nightlights.hlsl
+	ID3D11PixelShader* m_nlPS = nullptr;
+	ID3D11Buffer* m_nlConstants = nullptr;
+	ID3D11BlendState* m_nlBlend = nullptr;	///< ONE / SRC1_COLOR (added light, the pools' 1 + light), colour only
+	ID3D11ShaderResourceView* m_nlDepthSRV = nullptr;	///< the automatic depth buffer as R24_UNORM_X8_TYPELESS (size-dependent)
+	unsigned long long m_nlFrames = 0, m_nlRefused = 0, m_nlApplies = 0, m_nlSkipped = 0, m_nlSeen = 0, m_nlDrawn = 0;	///< summary line
+	bool NightLightEnsureObjects();	///< false (logged once) when an object cannot be created
+	void NightLightApply();	///< OPAQUE's end of an armed pass
+	void NightLightAtMarker(RemasterPass pass, BOOL begin);	///< MarkPass: OPAQUE's end draws, WORLD's end disarms
+	void ReleaseNightLights();	///< device objects (ReleaseSizeDependent)
+	void LogNightLightSummary();	///< device release
 
 	// sky track (a sky and far land where nothing of the map is drawn, d3d8on11_sky.cpp). Nothing here runs unless SetSkyFrame armed a WORLD pass.
 	RemasterSkyFrame m_skyFrame = {};	///< the armed WORLD pass's sky

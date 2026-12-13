@@ -185,6 +185,7 @@ NativeDevice8::~NativeDevice8()
 	LogFogSummary();	// fog track
 	LogHazeSummary();	// heat haze track
 	LogCloudSummary();	// cloudcore track
+	LogNightLightSummary();	// dnlights track
 	LogSkySummary();	// sky track
 	LogDayNightSummary();	// dncore track
 	LogAoSummary();	// F4 chunk 2
@@ -543,6 +544,7 @@ void NativeDevice8::ReleaseSizeDependent()
 	ReleaseFog();	// fog track
 	ReleaseHaze();	// heat haze track
 	ReleaseClouds();	// cloudcore track
+	ReleaseNightLights();	// dnlights track
 	ReleaseSky();	// sky track
 	ReleaseDayNight();	// dncore track
 	ReleaseAo();	// F4 chunk 2: the same
