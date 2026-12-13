@@ -49,6 +49,7 @@ namespace
 	int s_test = -1;	///< -1 not read; 0 off; 1 from the map's time of day; 2 forced amount
 	float s_testNight = 0.0f;
 	bool s_log = false;
+	bool s_off = false;	///< -remasterNightLights off: no night lights at all, also while the day and night cycle runs (testing aid: before / after)
 	bool s_cycleGiven = false;	///< the day / night cycle called SetNight at least once
 	float s_cycleNight = 0.0f;
 	bool s_rendererOk = false;
@@ -86,7 +87,10 @@ namespace
 			if (_stricmp(word, "on") == 0 || _stricmp(word, "log") == 0)
 				s_test = 1;
 			else if (_stricmp(word, "off") == 0)
+			{
 				s_test = 0;
+				s_off = true;
+			}
 			else
 			{
 				char* end = nullptr;
@@ -103,6 +107,8 @@ namespace
 		}
 		if (TheGlobalData != nullptr && TheGlobalData->m_headless)
 			s_test = 0;
+		if (s_off)
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterNightLights: testing aid off (no night lights, also with the day and night cycle)");
 		if (s_test != 0)
 			NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterNightLights: testing aid %s", s_test == 1 ? "on (the map's time of day)" : word);
 	}
@@ -184,7 +190,7 @@ bool W3DRemasterNightLights_Active()
 {
 	if (s_test < 0)
 		resolve();
-	return (W3DRemaster_DayNightActive() || s_cycleGiven || s_test != 0) && s_rendererOk;
+	return !s_off && (W3DRemaster_DayNightActive() || s_cycleGiven || s_test != 0) && s_rendererOk;
 }
 
 void W3DRemasterNightLights_SceneBegin(IRemasterD3D11Ext* ext)
@@ -192,7 +198,7 @@ void W3DRemasterNightLights_SceneBegin(IRemasterD3D11Ext* ext)
 #if RTS_REMASTER_D3D11
 	if (s_test < 0)
 		resolve();
-	if (ext == nullptr || (!s_cycleGiven && s_test == 0 && !W3DRemaster_DayNightActive()))
+	if (ext == nullptr || s_off || (!s_cycleGiven && s_test == 0 && !W3DRemaster_DayNightActive()))
 		return;
 	s_rendererOk = ext->Version() >= 29u;
 	if (!s_rendererOk || TheGameClient == nullptr || TheGameLogic == nullptr || !TheGameLogic->isInGame() || (TheShell != nullptr && TheShell->isShellActive())
