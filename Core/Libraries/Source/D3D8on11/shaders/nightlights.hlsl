@@ -44,11 +44,10 @@ struct NlVertex
 	nointerpolation uint light : TEXCOORD0;
 };
 
-NlVertex vs_main(uint vid : SV_VertexID)
+NlVertex vs_main(uint id : SV_VertexID, uint inst : SV_InstanceID)
 {
-	// dntune: one plain Draw per pass, 6 vertices per light (the pools first, then the rest: each pass draws only its own range;
-	// a Draw's SV_VertexID counts from its StartVertexLocation). Two triangles: corners 0 1 2, 2 1 3 of the rectangle
-	const uint inst = vid / 6u, id = vid - inst * 6u;
+	// one instance per light (merge24 fix: windows and glows are lights 0 .. others - 1, the pools after them); two triangles:
+	// corners 0 1 2, 2 1 3 of the rectangle
 	const uint corner = id < 3u ? id : (id == 3u ? 2u : (id == 4u ? 1u : 3u));
 	const float4 r = g_item[inst * 6u];
 	NlVertex o;
