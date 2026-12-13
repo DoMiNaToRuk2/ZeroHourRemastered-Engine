@@ -18,7 +18,9 @@
 
 // D3D8on11 dnlights track (night lights, d3d8on11_nightlights.cpp): at OPAQUE's end each light is one quad over its screen rectangle.
 // The pixel's view-space position and normal come from the scene's depth (as fxlight.hlsl). Dual-source blend ONE / SRC1_COLOR:
-// out = added + dest x keep, with keep = 1 + the pools' light (the light takes the colour of what it falls on) and added = lit
+// Two passes (the scene target is UNORM: a blend factor above 1 would be clamped, so one dual-source pass could not brighten):
+// ps_pool with DEST_COLOR / ONE: out = dest x (1 + the pools' light) (the light takes the colour of what it falls on);
+// ps_main with ONE / ONE: out = dest + added, added = lit
 // windows / a lamp's halo (light of their own). Our own code; no textures.
 
 #define NL_MAX 192
@@ -89,15 +91,15 @@ float Hash(float3 p)
 
 struct NlOut
 {
-	float4 added : SV_Target0;
-	float4 keep : SV_Target1;
+	float4 added;
+	float4 keep;	///< the pools' light (0..1; the pool pass multiplies the pixel by 1 + this)
 };
 
-NlOut ps_main(NlVertex input)
+NlOut Shade(NlVertex input)
 {
 	NlOut o;
 	o.added = float4(0.0, 0.0, 0.0, 0.0);
-	o.keep = float4(1.0, 1.0, 1.0, 1.0);
+	o.keep = float4(0.0, 0.0, 0.0, 0.0);
 	const uint i = input.light;
 	const float4 lpos = g_item[i * 6u + 1u];
 	const float4 col = g_item[i * 6u + 2u];
@@ -146,7 +148,7 @@ NlOut ps_main(NlVertex input)
 		const float inner = lpos.w * 0.25;
 		const float a = saturate(1.0 - (d - inner) / max(lpos.w - inner, 1e-3));
 		const float w = a * a * saturate((dot(n, v / max(d, 1e-4)) + 0.3) / 1.3);
-		o.keep = float4(1.0 + colour * w, 1.0);
+		o.keep = float4(saturate(colour * w), 0.0);
 		return o;
 	}
 
@@ -193,4 +195,25 @@ NlOut ps_main(NlVertex input)
 	const float facing = saturate(abs(n.z) * 1.6 + 0.35);
 	o.added = float4(colour * tint * (bright * glow * pane * facing), 0.0);
 	return o;
+}
+
+uint KindOf(NlVertex input)
+{
+	return (uint)(g_item[input.light * 6u + 2u].w + 0.5);
+}
+
+/// windows and glows (added light of their own); blend ONE / ONE
+float4 ps_main(NlVertex input) : SV_Target0
+{
+	if (KindOf(input) == 0u)
+		discard;
+	return float4(Shade(input).added.rgb, 0.0);
+}
+
+/// pools; blend DEST_COLOR / ONE: the pixel x (1 + light)
+float4 ps_pool(NlVertex input) : SV_Target0
+{
+	if (KindOf(input) != 0u)
+		discard;
+	return float4(Shade(input).keep.rgb, 0.0);
 }
