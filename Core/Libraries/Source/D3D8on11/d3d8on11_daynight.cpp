@@ -206,6 +206,8 @@ void NativeDevice8::DayNightMeasure()
 			}
 		}
 		m_context->Unmap(m_dnMeasure[i], 0);
+		if ((sum[0] * 0.30 + sum[1] * 0.59 + sum[2] * 0.11) / 1024.0 < 0.03)
+			continue;	// a black (fading in, loading) or nearly black view says nothing about the map's colour
 		for (int k = 0; k < 3; ++k)
 		{
 			const float v = (float)(sum[k] / 1024.0);
