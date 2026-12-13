@@ -45,6 +45,9 @@ namespace
 	// when it was pressed AND released while the logo played, and the press came while the game window had been in front
 	// for at least kRemasterLogoFocusSettleMs (so the click that brings the window to the front, a button or key released
 	// that was pressed before the movie or in another window, or keys typed while the window was behind do nothing).
+	// The time is counted from the movie's start at the earliest: keys and clicks that waited in the input queue while the
+	// game was loading (blocked) arrive in the movie's first frames as a press + release within a few ms - r25_1 saw a
+	// queued Space "skip" the logo after 31 ms - so nothing pressed in the first kRemasterLogoFocusSettleMs counts.
 	const UnsignedInt kRemasterLogoFocusSettleMs = 500;
 	unsigned s_remasterLogoPressMask = 0;		// skip inputs pressed (validly) during the logo, waiting for their release
 	bool s_remasterLogoFocused = false;			// was the game window in front at the last check
@@ -310,12 +313,12 @@ void Intro::doRemasterLogoMovie()
 	}
 	s_remasterLogoIntro = this;
 	m_remasterLogoStartMs = timeGetTime();
-	// Skip filter: no press seen yet; if the window is already in front, a press counts at once.
+	// Skip filter: no press seen yet; a press counts only once the window has been in front for kRemasterLogoFocusSettleMs
+	// during the movie (window already in front now -> from now on), so input queued while loading cannot skip it.
 	s_remasterLogoPressMask = 0;
 	s_remasterLogoSkipInput = "Esc";
-	s_remasterLogoFocused = remasterLogoTrackFocus(m_remasterLogoStartMs);
-	if (s_remasterLogoFocused)
-		s_remasterLogoFocusSinceMs = m_remasterLogoStartMs - kRemasterLogoFocusSettleMs;
+	s_remasterLogoFocused = false;
+	remasterLogoTrackFocus(m_remasterLogoStartMs);
 	NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterLogoIntro: playing Data\\Movies\\%s (screen %dx%d)", REMASTER_LOGO_INTRO_MOVIE_FILE,
 		TheDisplay->getWidth(), TheDisplay->getHeight());
 }
