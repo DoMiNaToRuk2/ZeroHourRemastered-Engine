@@ -173,20 +173,53 @@ GameMessageDisposition WindowTranslator::translateGameMessage(const GameMessage 
 	Bool forceKeepMessage = FALSE;
 	WinInputReturnCode returnCode = WIN_INPUT_NOT_USED;
 
-	// 0 Hour Remastered (logo intro): while our logo movie plays, Space or a mouse click skips it (Esc already does,
-	// below, as for every start-up stage). Only at game start, before any menu exists.
+	// 0 Hour Remastered (logo intro): while our logo movie plays, Esc, Space or a left / right mouse click skips it - but
+	// only a real one from the player: pressed and released during the logo while the game window is in front (see
+	// RemasterLogoIntro_HandleInput). Every press / release of these inputs is dropped here while the logo plays, so a
+	// stray release (a click that brought the window to the front, a key let go that was pressed elsewhere) does nothing.
+	// Only at game start, before any menu exists.
 	if (RemasterLogoIntro_IsPlaying())
 	{
 		const GameMessage::Type type = msg->getType();
-		Bool skip = (type == GameMessage::MSG_RAW_MOUSE_LEFT_BUTTON_UP || type == GameMessage::MSG_RAW_MOUSE_RIGHT_BUTTON_UP);
-		if (type == GameMessage::MSG_RAW_KEY_DOWN || type == GameMessage::MSG_RAW_KEY_UP)
+		Int input = -1;
+		Bool isPress = FALSE;
+		switch (type)
+		{
+		case GameMessage::MSG_RAW_MOUSE_LEFT_BUTTON_DOWN:
+		case GameMessage::MSG_RAW_MOUSE_LEFT_DOUBLE_CLICK:
+			isPress = TRUE;
+			FALLTHROUGH;
+		case GameMessage::MSG_RAW_MOUSE_LEFT_BUTTON_UP:
+			input = RemasterLogoInput_LeftButton;
+			break;
+		case GameMessage::MSG_RAW_MOUSE_RIGHT_BUTTON_DOWN:
+		case GameMessage::MSG_RAW_MOUSE_RIGHT_DOUBLE_CLICK:
+			isPress = TRUE;
+			FALLTHROUGH;
+		case GameMessage::MSG_RAW_MOUSE_RIGHT_BUTTON_UP:
+			input = RemasterLogoInput_RightButton;
+			break;
+		case GameMessage::MSG_RAW_KEY_DOWN:
+		case GameMessage::MSG_RAW_KEY_UP:
 		{
 			const UnsignedByte key = msg->getArgument( 0 )->integer;
 			const UnsignedByte state = msg->getArgument( 1 )->integer;
-			skip = (key == KEY_SPACE && BitIsSet( state, KEY_STATE_UP ));
+			if (key == KEY_SPACE || key == KEY_ESC)
+			{
+				input = (key == KEY_SPACE) ? RemasterLogoInput_Space : RemasterLogoInput_Esc;
+				isPress = !BitIsSet( state, KEY_STATE_UP );
+			}
+			break;
 		}
-		if (skip && TheGameClient && TheGameClient->skipCurrentIntroStage())
+		default:
+			break;
+		}
+		if (input >= 0)
+		{
+			if (RemasterLogoIntro_HandleInput(input, isPress != FALSE) && TheGameClient)
+				TheGameClient->skipCurrentIntroStage();
 			return DESTROY_MESSAGE;
+		}
 	}
 
 	if (TheTacticalView && TheTacticalView->isMouseLocked())
