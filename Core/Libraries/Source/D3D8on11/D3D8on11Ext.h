@@ -1013,7 +1013,8 @@ struct RemasterDayNightFrame
 	UINT size;	///< sizeof(RemasterDayNightFrame), set by the caller
 	float multiply[3];	///< 0..2 per channel
 	float add[3];	///< 0..0.25 per channel (a little moon / sky light so night is never pitch black)
-	UINT reserved[3];	///< zero
+	float balance;	///< 0..1 (dntune): turn a warm-coloured scene's measured average colour this much towards grey (0 = none)
+	UINT reserved[2];	///< zero
 };
 
 /// dnlights track (version 29): the most lights one RemasterNightLightFrame carries.

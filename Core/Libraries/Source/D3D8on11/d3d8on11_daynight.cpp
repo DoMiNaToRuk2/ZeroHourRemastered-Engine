@@ -31,6 +31,7 @@
 #include "daynight_vs.h"
 #include "daynight_ps.h"
 
+#include <math.h>
 #include <stdio.h>
 
 namespace d3d8on11
@@ -71,6 +72,7 @@ BOOL NativeDevice8::SetDayNightFrame(const RemasterDayNightFrame* frame)
 	bool ok = f.size == sizeof(RemasterDayNightFrame);
 	for (int k = 0; ok && k < 3; ++k)
 		ok = DnInRange(f.multiply[k], 0.0f, 2.0f) && DnInRange(f.add[k], 0.0f, 0.25f);
+	ok = ok && DnInRange(f.balance, 0.0f, 1.0f);
 	for (UINT r : f.reserved)
 		ok = ok && r == 0;
 	if (!ok)
@@ -116,12 +118,11 @@ void NativeDevice8::DayNightAtMarker(RemasterPass pass, BOOL begin)
 		return;
 	}
 	const RemasterDayNightFrame& f = m_dnFrame;
+	DayNightMeasure();
 	DayNightConstants c = {};
+	DayNightBalanced(c.multiply);
 	for (int k = 0; k < 3; ++k)
-	{
-		c.multiply[k] = f.multiply[k];
 		c.add[k] = f.add[k];
-	}
 	c.multiply[3] = 1.0f;
 	m_context->UpdateSubresource(m_dnConstants, 0, nullptr, &c, 0, 0);
 	const UINT width = m_targetScaled ? m_worldScaledWidth : m_pp.BackBufferWidth, height = m_targetScaled ? m_worldScaledHeight : m_pp.BackBufferHeight;
@@ -145,9 +146,139 @@ void NativeDevice8::DayNightAtMarker(RemasterPass pass, BOOL begin)
 	++m_dnApplies;
 	NotePassEvent("daynight");
 	if (m_dnApplies == 1)
-		Log("D3D8on11: day / night: first frame at present %llu: %ux%u%s, multiply %.2f %.2f %.2f, add %.3f %.3f %.3f", m_presents, width, height,
+		Log("D3D8on11: day / night: first frame at present %llu: %ux%u%s, multiply %.2f %.2f %.2f, add %.3f %.3f %.3f, balance %.2f", m_presents, width, height,
 			m_targetScaled ? " (the scaled world)" : "", (double)f.multiply[0], (double)f.multiply[1], (double)f.multiply[2], (double)f.add[0], (double)f.add[1],
-			(double)f.add[2]);
+			(double)f.add[2], (double)f.balance);
+}
+
+// dntune: the scene's average colour. Every 48th apply 16 boxes of 8 x 8 (a 4 x 4 grid over the middle of the view) are copied
+// into a small read-back texture (2 in turn); a later apply maps it without waiting (DO_NOT_WAIT: not ready = try next time).
+// One-sample 8-bit targets only (anything else: no balance, logged once). The cost: 16 tiny copies now and then.
+void NativeDevice8::DayNightMeasure()
+{
+	for (int i = 0; i < 2; ++i)
+	{
+		if (!m_dnMeasurePending[i] || !m_dnMeasure[i])
+			continue;
+		D3D11_MAPPED_SUBRESOURCE map = {};
+		if (m_context->Map(m_dnMeasure[i], 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &map) != S_OK)
+			continue;
+		m_dnMeasurePending[i] = false;
+		const bool bgr = m_dnMeasureFormat == DXGI_FORMAT_B8G8R8A8_UNORM || m_dnMeasureFormat == DXGI_FORMAT_B8G8R8X8_UNORM
+			|| m_dnMeasureFormat == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
+		double sum[3] = { 0.0, 0.0, 0.0 };
+		for (UINT y = 0; y < 32; ++y)
+		{
+			const unsigned char* row = (const unsigned char*)map.pData + (size_t)y * map.RowPitch;
+			for (UINT x = 0; x < 32; ++x)
+			{
+				const unsigned char* px = row + x * 4u;
+				sum[0] += bgr ? px[2] : px[0];
+				sum[1] += px[1];
+				sum[2] += bgr ? px[0] : px[2];
+			}
+		}
+		m_context->Unmap(m_dnMeasure[i], 0);
+		for (int k = 0; k < 3; ++k)
+		{
+			const float v = (float)(sum[k] / (1024.0 * 255.0));
+			m_dnAverage[k] = m_dnMeasured == 0 ? v : m_dnAverage[k] + (v - m_dnAverage[k]) * 0.25f;	// slow: a passing explosion does not swing it
+		}
+		if (++m_dnMeasured == 1)
+			Log("D3D8on11: day / night: first colour measure %.3f %.3f %.3f", (double)m_dnAverage[0], (double)m_dnAverage[1], (double)m_dnAverage[2]);
+	}
+	if (m_dnApplies % 48u != 0u)
+		return;
+	ID3D11Resource* res = nullptr;
+	m_targetRTV->GetResource(&res);
+	ID3D11Texture2D* src = nullptr;
+	if (res)
+	{
+		res->QueryInterface(__uuidof(ID3D11Texture2D), (void**)&src);
+		res->Release();
+	}
+	if (!src)
+		return;
+	D3D11_TEXTURE2D_DESC sd = {};
+	src->GetDesc(&sd);
+	D3D11_RENDER_TARGET_VIEW_DESC rd = {};
+	m_targetRTV->GetDesc(&rd);
+	const DXGI_FORMAT format = rd.Format;
+	const bool eightBit = format == DXGI_FORMAT_B8G8R8A8_UNORM || format == DXGI_FORMAT_B8G8R8X8_UNORM || format == DXGI_FORMAT_R8G8B8A8_UNORM
+		|| format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB || format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+	if (sd.SampleDesc.Count > 1 || !eightBit || rd.ViewDimension != D3D11_RTV_DIMENSION_TEXTURE2D || sd.MipLevels > 1 || sd.ArraySize > 1 || sd.Width < 64 || sd.Height < 64)
+	{
+		LogOnce("daynight.measure", "day / night: the scene's colour cannot be measured on this target (samples %u, format %u); no colour balance",
+			sd.SampleDesc.Count, (unsigned)format);
+		src->Release();
+		return;
+	}
+	const int k = m_dnMeasureNext;
+	if (m_dnMeasure[k] && m_dnMeasureFormat != sd.Format)
+		SafeRelease(m_dnMeasure[k]);
+	if (!m_dnMeasure[k])
+	{
+		D3D11_TEXTURE2D_DESC td = {};
+		td.Width = 32;
+		td.Height = 32;
+		td.MipLevels = 1;
+		td.ArraySize = 1;
+		td.Format = sd.Format;
+		td.SampleDesc.Count = 1;
+		td.Usage = D3D11_USAGE_STAGING;
+		td.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+		if (FAILED(m_device->CreateTexture2D(&td, nullptr, &m_dnMeasure[k])))
+		{
+			m_dnMeasure[k] = nullptr;
+			src->Release();
+			LogOnce("daynight.measure.staging", "day / night: the colour read-back texture could not be made; no colour balance");
+			return;
+		}
+	}
+	m_dnMeasureFormat = format;
+	// the view's rectangle in the target's pixels; the boxes sit at 15 %, 38 %, 62 %, 85 % across and down
+	const double sx = m_targetScaled ? (double)m_worldScaledWidth / m_pp.BackBufferWidth : 1.0, sy = m_targetScaled ? (double)m_worldScaledHeight / m_pp.BackBufferHeight : 1.0;
+	const double vx = m_viewport.X * sx, vy = m_viewport.Y * sy;
+	const double vw = (m_viewport.Width ? m_viewport.Width : sd.Width) * sx, vh = (m_viewport.Height ? m_viewport.Height : sd.Height) * sy;
+	static const double at[4] = { 0.15, 0.38, 0.62, 0.85 };
+	for (int by = 0; by < 4; ++by)
+		for (int bx = 0; bx < 4; ++bx)
+		{
+			int x = (int)(vx + vw * at[bx]) - 4, y = (int)(vy + vh * at[by]) - 4;
+			x = x < 0 ? 0 : (x > (int)sd.Width - 8 ? (int)sd.Width - 8 : x);
+			y = y < 0 ? 0 : (y > (int)sd.Height - 8 ? (int)sd.Height - 8 : y);
+			const D3D11_BOX box = { (UINT)x, (UINT)y, 0, (UINT)x + 8u, (UINT)y + 8u, 1 };
+			m_context->CopySubresourceRegion(m_dnMeasure[k], 0, (UINT)bx * 8u, (UINT)by * 8u, 0, src, 0, &box);
+		}
+	src->Release();
+	m_dnMeasurePending[k] = true;
+	m_dnMeasureNext = 1 - k;
+}
+
+// dntune: the multiply with the colour balance: on a warm scene (red well above blue: sand, desert) each channel is scaled
+// towards the average's grey (luminance / channel) by balance x warmth, so moonlight reads blue-grey instead of brown and a low
+// sun is not an extra strong orange. A neutral, green or snowy scene (red / blue below 1.15) is not touched.
+void NativeDevice8::DayNightBalanced(float m[3]) const
+{
+	const RemasterDayNightFrame& f = m_dnFrame;
+	for (int k = 0; k < 3; ++k)
+		m[k] = f.multiply[k];
+	const float* a = m_dnAverage;
+	if (f.balance <= 0.0f || m_dnMeasured == 0 || a[0] < 0.02f || a[1] < 0.02f || a[2] < 0.02f)
+		return;
+	float warmth = (a[0] / a[2] - 1.15f) / 0.45f;
+	warmth = warmth > 0.0f ? (warmth < 1.0f ? warmth : 1.0f) : 0.0f;
+	const float e = f.balance * warmth;
+	if (e <= 0.0f)
+		return;
+	const float lum = 0.30f * a[0] + 0.59f * a[1] + 0.11f * a[2];
+	for (int k = 0; k < 3; ++k)
+	{
+		float w = lum / a[k];
+		w = w < 0.7f ? 0.7f : (w > 1.6f ? 1.6f : w);
+		const float v = m[k] * powf(w, e);
+		m[k] = v < 2.0f ? v : 2.0f;
+	}
 }
 
 bool NativeDevice8::DayNightEnsureObjects()
@@ -201,6 +332,11 @@ void NativeDevice8::ReleaseDayNight()
 	SafeRelease(m_dnPS);
 	SafeRelease(m_dnConstants);
 	SafeRelease(m_dnBlend);
+	for (int i = 0; i < 2; ++i)
+	{
+		SafeRelease(m_dnMeasure[i]);
+		m_dnMeasurePending[i] = false;
+	}
 	m_dnArmed = false;
 	m_dnFailed = false;	// a new size or device tries again
 }
@@ -209,8 +345,9 @@ void NativeDevice8::LogDayNightSummary()
 {
 	if (!m_dnFrames && !m_dnRefused)
 		return;
-	char buf[192];
-	snprintf(buf, sizeof(buf), "%llu frames (%llu refused), %llu drawn (%llu skipped)", m_dnFrames, m_dnRefused, m_dnApplies, m_dnSkipped);
+	char buf[256];
+	snprintf(buf, sizeof(buf), "%llu frames (%llu refused), %llu drawn (%llu skipped), %llu colour measures (average %.3f %.3f %.3f)", m_dnFrames, m_dnRefused,
+		m_dnApplies, m_dnSkipped, m_dnMeasured, (double)m_dnAverage[0], (double)m_dnAverage[1], (double)m_dnAverage[2]);
 	Log("D3D8on11: day / night: %s", buf);
 	TraceNote("device", "daynight", buf);
 }

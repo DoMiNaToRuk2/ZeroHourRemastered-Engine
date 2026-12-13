@@ -1388,6 +1388,16 @@ private:
 	ID3D11Buffer* m_dnConstants = nullptr;
 	ID3D11BlendState* m_dnBlend = nullptr;	///< ONE / SRC1_COLOR, colour only
 	unsigned long long m_dnFrames = 0, m_dnRefused = 0, m_dnApplies = 0, m_dnSkipped = 0;	///< summary line
+	// dntune: the scene's average colour (before the day / night multiply), measured now and then from 16 small boxes read back
+	// a few frames later without waiting; RemasterDayNightFrame.balance turns a warm average towards grey
+	ID3D11Texture2D* m_dnMeasure[2] = {};	///< staging 32 x 32 (the boxes), two in turn
+	bool m_dnMeasurePending[2] = {};
+	int m_dnMeasureNext = 0;
+	DXGI_FORMAT m_dnMeasureFormat = DXGI_FORMAT_UNKNOWN;
+	float m_dnAverage[3] = { 0.0f, 0.0f, 0.0f };	///< 0 = nothing measured yet
+	unsigned long long m_dnMeasured = 0;
+	void DayNightMeasure();	///< OPAQUE's end, before the multiply: read back an earlier copy, now and then copy the boxes
+	void DayNightBalanced(float m[3]) const;	///< the frame's multiply with the balance applied
 	bool DayNightEnsureObjects();	///< false (logged once) when an object cannot be created
 	void DayNightAtMarker(RemasterPass pass, BOOL begin);	///< MarkPass: OPAQUE's end applies, WORLD's end disarms
 	void ReleaseDayNight();	///< device objects (ReleaseSizeDependent)

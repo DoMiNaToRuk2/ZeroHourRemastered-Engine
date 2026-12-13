@@ -262,6 +262,11 @@ void W3DRemaster_DayNightMultiply(float out[3])
 	W3DRemaster_DayNightMultiply(W3DRemaster_DayNightPhase(), s_start, s_darkness, out);
 }
 
+float W3DRemaster_DayNightBalance()
+{
+	return s_active ? W3DRemaster_DayNightBalance(W3DRemaster_DayNightPhase(), s_start, s_darkness) : 0.0f;
+}
+
 void W3DRemaster_DayNightSunTowards(const float classic[3], float out[3])
 {
 	if (!s_active)

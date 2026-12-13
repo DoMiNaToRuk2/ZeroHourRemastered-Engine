@@ -250,11 +250,15 @@ void NativeDevice8::NightLightApply()
 	c.misc[3] = (float)height;
 	// The near plane in view depth (the shaders' space: positive depth): what reaches in front of it gets the whole screen
 	const float nearZ = 1.0f;
-	UINT n = 0;
+	UINT n = 0, pools = 0;
 	const RemasterNightLightFrame& f = m_nlFrame;
+	// dntune: the pools first, then windows and glows, so each pass draws only its own lights
+	for (UINT pass = 0; pass < 2; ++pass)
 	for (UINT i = 0; i < f.count; ++i)
 	{
 		const RemasterNightLight& l = f.lights[i];
+		if ((l.kind == (UINT)REMASTER_NIGHT_LIGHT_POOL) != (pass == 0))
+			continue;
 		float centre[3], ax[3] = { 0.0f, 0.0f, 0.0f }, ay[3] = { 0.0f, 0.0f, 0.0f }, up[3] = { 0.0f, 0.0f, 0.0f };
 		float reach = l.radius;
 		float mid[3] = { l.position[0], l.position[1], l.position[2] };
@@ -330,6 +334,7 @@ void NativeDevice8::NightLightApply()
 		c.extra[n][1] = l.lit;
 		c.extra[n][2] = p[2];
 		++n;
+		pools += pass == 0 ? 1u : 0u;
 	}
 	if (n == 0)
 		return;
@@ -342,7 +347,7 @@ void NativeDevice8::NightLightApply()
 	const D3D11_VIEWPORT vp = { (float)vx, (float)vy, (float)vw, (float)vh, 0.0f, 1.0f };
 	m_context->IASetInputLayout(nullptr);
 	m_context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-	m_context->VSSetShader(m_nlVS, nullptr, 0);
+	m_context->VSSetShader(m_nlVS, nullptr, 0);	// plain Draws: 6 vertices per light, SV_VertexID / 6 = the light
 	m_context->VSSetConstantBuffers(0, 1, &m_nlConstants);
 	m_context->GSSetShader(nullptr, nullptr, 0);
 	m_context->PSSetShader(m_nlPS, nullptr, 0);
@@ -351,13 +356,20 @@ void NativeDevice8::NightLightApply()
 	m_context->RSSetState(nullptr);
 	m_context->RSSetViewports(1, &vp);
 	m_context->OMSetDepthStencilState(nullptr, 0);
-	// pass 1: the pools (each shader discards the other kinds); pass 2: windows and glows on top
-	m_context->PSSetShader(m_nlPoolPS, nullptr, 0);
-	m_context->OMSetBlendState(m_nlPoolBlend, nullptr, 0xFFFFFFFF);
-	m_context->DrawInstanced(6, n, 0, 0);
-	m_context->PSSetShader(m_nlPS, nullptr, 0);
-	m_context->OMSetBlendState(m_nlBlend, nullptr, 0xFFFFFFFF);
-	m_context->DrawInstanced(6, n, 0, 0);
+	// pass 1: the pools (lights 0 .. pools - 1); pass 2: windows and glows on top (the rest). dntune: each pass draws only its
+	// own lights (before, both passes drew every light's rectangle and the shader discarded the other kinds)
+	if (pools > 0)
+	{
+		m_context->PSSetShader(m_nlPoolPS, nullptr, 0);
+		m_context->OMSetBlendState(m_nlPoolBlend, nullptr, 0xFFFFFFFF);
+		m_context->Draw(6u * pools, 0);
+	}
+	if (n > pools)
+	{
+		m_context->PSSetShader(m_nlPS, nullptr, 0);
+		m_context->OMSetBlendState(m_nlBlend, nullptr, 0xFFFFFFFF);
+		m_context->Draw(6u * (n - pools), 6u * pools);
+	}
 	m_context->PSSetShaderResources(0, 2, nulls);
 	m_context->OMSetRenderTargets(1, &m_targetRTV, m_targetDSV);
 	InvalidateBoundState();

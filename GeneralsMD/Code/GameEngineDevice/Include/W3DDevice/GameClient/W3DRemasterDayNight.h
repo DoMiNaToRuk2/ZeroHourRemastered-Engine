@@ -39,5 +39,7 @@ float W3DRemaster_DayNightNight();
 int W3DRemaster_DayNightDarkness();
 /// the multiply for the world (1,1,1 when inactive)
 void W3DRemaster_DayNightMultiply(float out[3]);
+/// dntune: the renderer's colour balance now (RemasterDayNightFrame.balance, 0..1; 0 when inactive)
+float W3DRemaster_DayNightBalance();
 /// towards the sun or moon now from the map's own direction (classic returned when inactive)
 void W3DRemaster_DayNightSunTowards(const float classic[3], float out[3]);

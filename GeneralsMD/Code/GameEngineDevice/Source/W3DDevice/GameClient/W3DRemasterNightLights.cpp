@@ -21,6 +21,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <stdint.h>
 #include <string.h>
 #include <math.h>
 #include <algorithm>
@@ -177,6 +178,47 @@ namespace
 		float x, y, z, angle, major, minor, height, on, damaged;
 	};
 	Cand s_cands[1024];
+
+	/// dntune: what each template is, worked out once (the name tests and the kind-of checks were done for every drawable every
+	/// frame). Keyed by the template's address; templates live for the whole run.
+	enum { CLASS_NONE = 0, CLASS_STRUCTURE = 1, CLASS_LAMP = 2 };
+	struct TemplateClass
+	{
+		const ThingTemplate* t;
+		unsigned char cls, civilian, tech;
+	};
+	TemplateClass s_classes[2048];
+	int s_classCount = 0;
+
+	const TemplateClass* classOf(const ThingTemplate* t)
+	{
+		const unsigned mask = (unsigned)(sizeof(s_classes) / sizeof(s_classes[0])) - 1u;
+		unsigned h = (unsigned)(((uintptr_t)t >> 4) * 2654435761u) & mask;
+		for (unsigned probe = 0; probe <= mask; ++probe, h = (h + 1u) & mask)
+		{
+			TemplateClass& e = s_classes[h];
+			if (e.t == t)
+				return &e;
+			if (e.t != nullptr)
+				continue;
+			if (s_classCount >= (int)mask)
+				return nullptr;	// full (never in practice): treated as nothing to light
+			const char* name = t->getName().str();
+			const bool lamp = isLamp(name);
+			e.t = t;
+			e.cls = CLASS_NONE;
+			if (lamp)
+				e.cls = CLASS_LAMP;
+			else if (t->isKindOf(KINDOF_STRUCTURE) && !t->isKindOf(KINDOF_BRIDGE) && !t->isKindOf(KINDOF_BRIDGE_TOWER) && !t->isKindOf(KINDOF_WALK_ON_TOP_OF_WALL)
+				&& !t->isKindOf(KINDOF_LINEBUILD) && !t->isKindOf(KINDOF_PROP))
+				e.cls = CLASS_STRUCTURE;
+			e.civilian = (t->getDefaultOwningSide().compareNoCase("Civilian") == 0 || nameHas(name, "Civilian")) ? 1 : 0;
+			e.tech = t->isKindOf(KINDOF_TECH_BUILDING) ? 1 : 0;
+			++s_classCount;
+			return &e;
+		}
+		return nullptr;
+	}
 #endif
 }
 
@@ -213,15 +255,25 @@ void W3DRemasterNightLights_SceneBegin(IRemasterD3D11Ext* ext)
 	const Coord3D& look = TheTacticalView->getPosition();
 	int count = 0;
 	const int cap = (int)(sizeof(s_cands) / sizeof(s_cands[0]));
+	// dntune: RemasterAutoTrim steps the night lights down when the frame rate is low (level 1: no base floodlight pools;
+	// 2: at most 96 lights; 3 and up: at most 48)
+	const int trim = W3DRemaster_AutoTrimLevel();
 	for (Drawable* d = TheGameClient->firstDrawable(); d != nullptr && count < cap; d = d->getNextDrawable())
 	{
 		const ThingTemplate* t = d->getTemplate();
-		if (t == nullptr || d->isDrawableEffectivelyHidden() || d->getFullyObscuredByShroud())
+		if (t == nullptr)
 			continue;
-		const char* name = t->getName().str();
-		const bool lamp = isLamp(name);
-		if (!lamp && (!t->isKindOf(KINDOF_STRUCTURE) || t->isKindOf(KINDOF_BRIDGE) || t->isKindOf(KINDOF_BRIDGE_TOWER) || t->isKindOf(KINDOF_WALK_ON_TOP_OF_WALL)
-			|| t->isKindOf(KINDOF_LINEBUILD) || t->isKindOf(KINDOF_PROP)))
+		// dntune: the cheap tests first (the template's class from the cache, the distance), the drawable's state after
+		const TemplateClass* tc = classOf(t);
+		if (tc == nullptr || tc->cls == CLASS_NONE)
+			continue;
+		const bool lamp = tc->cls == CLASS_LAMP;
+		const Coord3D* p = d->getPosition();
+		const float dx = p->x - look.x, dy = p->y - look.y;
+		const float dist2 = dx * dx + dy * dy;
+		if (dist2 > 1400.0f * 1400.0f)
+			continue;
+		if (d->isDrawableEffectivelyHidden() || d->getFullyObscuredByShroud())
 			continue;
 		const ModelConditionFlags& mc = d->getModelConditionFlags();
 		if (mc.test(MODELCONDITION_RUBBLE) || mc.test(MODELCONDITION_POST_COLLAPSE))
@@ -230,11 +282,6 @@ void W3DRemasterNightLights_SceneBegin(IRemasterD3D11Ext* ext)
 		if (o != nullptr && (o->isEffectivelyDead() || o->testStatus(OBJECT_STATUS_UNDER_CONSTRUCTION) || o->testStatus(OBJECT_STATUS_SOLD)))
 			continue;
 		const GeometryInfo& g = o != nullptr ? o->getGeometryInfo() : t->getTemplateGeometryInfo();
-		const Coord3D* p = d->getPosition();
-		const float dx = p->x - look.x, dy = p->y - look.y;
-		const float dist2 = dx * dx + dy * dy;
-		if (dist2 > 1400.0f * 1400.0f)
-			continue;
 		Cand& c = s_cands[count];
 		c.dist2 = dist2;
 		c.x = p->x;
@@ -244,13 +291,17 @@ void W3DRemasterNightLights_SceneBegin(IRemasterD3D11Ext* ext)
 		c.major = std::max(g.getMajorRadius(), 1.0f);
 		c.minor = g.getGeomType() == GEOMETRY_BOX ? std::max(g.getMinorRadius(), 1.0f) : c.major;
 		c.height = std::max(g.getMaxHeightAbovePosition(), 2.0f);
-		const bool civilian = t->getDefaultOwningSide().compareNoCase("Civilian") == 0 || nameHas(name, "Civilian");
+		const bool civilian = tc->civilian != 0;
 		if (lamp)
 			c.kind = 2;
-		else if (civilian && !t->isKindOf(KINDOF_TECH_BUILDING) && c.height >= 16.0f && c.major >= 8.0f)
+		else if (civilian && !tc->tech && c.height >= 16.0f && c.major >= 8.0f)
 			c.kind = 0;
 		else if (!civilian && c.height >= 10.0f)
+		{
+			if (trim >= 1)
+				continue;	// RemasterAutoTrim: no base floodlight pools
 			c.kind = 1;
+		}
 		else if (civilian && c.height >= 10.0f && c.major >= 8.0f)
 			c.kind = 1;	// tech buildings: a pool only
 		else
@@ -270,7 +321,8 @@ void W3DRemasterNightLights_SceneBegin(IRemasterD3D11Ext* ext)
 	f.size = sizeof(f);
 	f.strength = 1.0f;
 	UINT& n = f.count;
-	const UINT maxN = (UINT)REMASTER_NIGHT_LIGHT_MAX;
+	int basePools = 0;
+	const UINT maxN = trim >= 3 ? 48u : (trim >= 2 ? 96u : (UINT)REMASTER_NIGHT_LIGHT_MAX);
 	for (int i = 0; i < count && n + 2 <= maxN; ++i)
 	{
 		const Cand& c = s_cands[i];
@@ -304,6 +356,9 @@ void W3DRemasterNightLights_SceneBegin(IRemasterD3D11Ext* ext)
 		}
 		else if (c.kind == 1)
 		{
+			if (basePools >= 32)
+				continue;	// dntune: the nearest 32 base floodlight pools only (subtle, and in a big battle there are many)
+			++basePools;
 			RemasterNightLight& l = f.lights[n++];
 			l.kind = REMASTER_NIGHT_LIGHT_POOL;
 			l.position[0] = c.x;

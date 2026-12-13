@@ -3487,6 +3487,7 @@ static void W3DRemaster_ArmDayNight()
 	W3DRemaster_DayNightMultiply(f.multiply);
 	if (f.multiply[0] == 1.0f && f.multiply[1] == 1.0f && f.multiply[2] == 1.0f)
 		return;	// the map's own light: nothing to draw
+	f.balance = W3DRemaster_DayNightBalance();	// dntune: warm (sand) maps' night reads blue-grey, desert dawn less orange
 	s_rendererExt->SetDayNightFrame(&f);
 }
 

@@ -44,9 +44,11 @@ struct NlVertex
 	nointerpolation uint light : TEXCOORD0;
 };
 
-NlVertex vs_main(uint id : SV_VertexID, uint inst : SV_InstanceID)
+NlVertex vs_main(uint vid : SV_VertexID)
 {
-	// two triangles: corners 0 1 2, 2 1 3 of the rectangle
+	// dntune: one plain Draw per pass, 6 vertices per light (the pools first, then the rest: each pass draws only its own range;
+	// a Draw's SV_VertexID counts from its StartVertexLocation). Two triangles: corners 0 1 2, 2 1 3 of the rectangle
+	const uint inst = vid / 6u, id = vid - inst * 6u;
 	const uint corner = id < 3u ? id : (id == 3u ? 2u : (id == 4u ? 1u : 3u));
 	const float4 r = g_item[inst * 6u];
 	NlVertex o;
@@ -57,9 +59,13 @@ NlVertex vs_main(uint id : SV_VertexID, uint inst : SV_InstanceID)
 
 float RawDepth(int2 p)
 {
-	const float ms = g_depthMS.Load(p, 0);
-	const float single = g_depth.Load(int3(p, 0));
-	return g_depthMap.z > 1.0 ? ms : single;
+	// dntune: one read (a uniform branch), not both
+	float d;
+	[branch] if (g_depthMap.z > 1.0)
+		d = g_depthMS.Load(p, 0);
+	else
+		d = g_depth.Load(int3(p, 0));
+	return d;
 }
 
 float Linearise(float d)
@@ -126,6 +132,19 @@ NlOut Shade(NlVertex input)
 	if (raw >= 1.0)
 		return o;
 	const float3 P = ViewPos(input.position.xy, sceneZ);
+	// dntune: out of reach (most of a pool's rectangle) or outside a windows box: done before the 4 neighbour reads
+	const float3 rel = P - lpos.xyz;
+	const float4 ax = g_item[i * 6u + 3u];
+	const float4 ay = g_item[i * 6u + 4u];
+	const float4 up = g_item[i * 6u + 5u];
+	const float3 L = float3(dot(rel, ax.xyz), dot(rel, ay.xyz), dot(rel, up.xyz));
+	if (kind == 0u)
+	{
+		if (dot(rel, rel) >= lpos.w * lpos.w)
+			return o;
+	}
+	else if (abs(L.x) > ax.w * 1.06 || abs(L.y) > ay.w * 1.06 || L.z < 2.0 || L.z > up.w * 0.9)
+		return o;
 	// The normal from the neighbours on the side whose depth is closer (no smearing across an object's edge)
 	float gr, gl, gd, gu;
 	const float3 R = NeighbourPos(p, int2(1, 0), P, gr);
@@ -152,14 +171,7 @@ NlOut Shade(NlVertex input)
 		return o;
 	}
 
-	// WINDOWS: the pixel in the building's box (local x / y on the ground, z up from the floor)
-	const float4 ax = g_item[i * 6u + 3u];
-	const float4 ay = g_item[i * 6u + 4u];
-	const float4 up = g_item[i * 6u + 5u];
-	const float3 rel = P - lpos.xyz;
-	const float3 L = float3(dot(rel, ax.xyz), dot(rel, ay.xyz), dot(rel, up.xyz));
-	if (abs(L.x) > ax.w * 1.06 || abs(L.y) > ay.w * 1.06 || L.z < 2.0 || L.z > up.w * 0.9)
-		return o;
+	// WINDOWS: the pixel in the building's box (local x / y on the ground, z up from the floor; L above)
 	const float nUp = dot(n, up.xyz);
 	if (abs(nUp) > 0.45)
 		return o;	// roofs and the ground: no windows
