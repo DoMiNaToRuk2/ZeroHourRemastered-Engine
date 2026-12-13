@@ -1,4 +1,4 @@
-/*
+﻿/*
 **	Command & Conquer Generals Zero Hour(tm)
 **	Copyright 2025 Electronic Arts Inc.
 **
@@ -52,6 +52,11 @@
 #include "WW3D2/Renderer.h"
 #include "WW3D2/shader.h"
 #include "WW3D2/vertmaterial.h"
+#include "WW3D2/surfaceclass.h"
+#include "WW3D2/texture.h"
+#include "W3DDevice/GameClient/W3DRemasterNukeGlowMath.h"	// 0 Hour Remastered (nukeglow): the nuclear ground glow, round and soft
+#include <unordered_map>
+#include <math.h>
 
 bool RemasterGroundParticles_On();	// GlobalData.cpp: Options.ini RemasterGroundParticles / -remasterGroundParticles on|off
 
@@ -88,6 +93,186 @@ void W3DRemasterGas_FrameEnd();
 static Bool W3DParticle_SoftClassic(const ParticleSystem& system)
 {
 	return system.getPriority() == BUILDUP;
+}
+
+// 0 Hour Remastered (nukeglow, with RemasterNewFire on): the nuclear ground glow (nuke, radiation field, Nuke Cannon shell) is
+// drawn with our own round soft picture, dimmer in the middle of its field and with the brightness of overlapping fields
+// limited together - a round, softly fading deep-orange glow instead of a clipped yellow sheet with a squarish outline. The
+// particles themselves (number, place, size, colour keys, timing) are the game's and are not touched. See W3DRemasterNukeGlowMath.h.
+namespace
+{
+	struct NukeGlowField
+	{
+		const ParticleSystem* sys;
+		float x, y, radius, share, foot, gain;
+	};
+	NukeGlowField s_nukeGlow[ZHRNukeGlow::MAX_SYSTEMS];
+	Int s_nukeGlowCount = 0;
+	std::unordered_map<const ParticleSystemTemplate*, unsigned char> s_nukeGlowKinds;	///< template -> 1 glow / 0 not
+	TextureClass* s_nukeGlowTexture = nullptr;
+	Bool s_nukeGlowTextureTried = false;
+	UnsignedInt s_nukeGlowLogged = 0;
+	UnsignedInt s_nukeGlowNextReport = 0;
+}
+
+static Bool W3DRemasterNukeGlow_Is(ParticleSystem* sys)
+{
+	const ParticleSystemTemplate* tmpl = sys->getTemplate();
+	if (tmpl == nullptr)
+		return false;
+	const auto it = s_nukeGlowKinds.find(tmpl);
+	if (it != s_nukeGlowKinds.end())
+		return it->second != 0;
+	Real r = 0.0f, g = 0.0f, b = 0.0f, best = -1.0f;
+	for (Int i = 0; i < MAX_KEYFRAMES; ++i)
+	{
+		const RGBColor& c = sys->m_colorKey[i].color;
+		const Real top = c.red > c.green ? (c.red > c.blue ? c.red : c.blue) : (c.green > c.blue ? c.green : c.blue);
+		if (top > best)
+		{
+			best = top;
+			r = c.red;
+			g = c.green;
+			b = c.blue;
+		}
+	}
+	const Bool glow = ZHRNukeGlow::classify(tmpl->getName().str(), sys->getParticleTypeName().str(),
+		sys->getShaderType() == ParticleSystemInfo::ADDITIVE, sys->m_isGroundAligned != FALSE, r, g, b);
+	s_nukeGlowKinds[tmpl] = glow ? 1 : 0;
+	if (glow && ++s_nukeGlowLogged <= 8)
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterNukeGlow: system '%s' (picture %s, tint %.2f %.2f %.2f) is drawn as a round soft ground glow",
+			tmpl->getName().str(), sys->getParticleTypeName().str(), r, g, b);
+	return glow;
+}
+
+static TextureClass* W3DRemasterNukeGlow_Texture()
+{
+	if (s_nukeGlowTextureTried)
+		return s_nukeGlowTexture;
+	s_nukeGlowTextureTried = true;
+	const Int N = ZHRNukeGlow::TEX;
+	SurfaceClass* surf = NEW_REF(SurfaceClass, (N, N, WW3D_FORMAT_A8R8G8B8));
+	if (surf == nullptr)
+		return nullptr;
+	int pitch = 0;
+	unsigned char* bits = (unsigned char*)surf->Lock(&pitch);
+	if (bits == nullptr)
+	{
+		REF_PTR_RELEASE(surf);
+		return nullptr;
+	}
+	for (Int y = 0; y < N; ++y)
+	{
+		UnsignedInt* row = (UnsignedInt*)(bits + y * pitch);
+		for (Int x = 0; x < N; ++x)
+		{
+			const UnsignedInt v = (UnsignedInt)(ZHRNukeGlow::texel(x, y) * 255.0f + 0.5f);
+			row[x] = (v << 24) | (v << 16) | (v << 8) | v;
+		}
+	}
+	surf->Unlock();
+	s_nukeGlowTexture = NEW_REF(TextureClass, (surf, MIP_LEVELS_ALL));
+	REF_PTR_RELEASE(surf);
+	if (s_nukeGlowTexture)
+	{
+		s_nukeGlowTexture->Get_Filter().Set_Min_Filter(TextureFilterClass::FILTER_TYPE_BEST);
+		s_nukeGlowTexture->Get_Filter().Set_Mag_Filter(TextureFilterClass::FILTER_TYPE_BEST);
+		s_nukeGlowTexture->Get_Filter().Set_Mip_Mapping(TextureFilterClass::FILTER_TYPE_BEST);
+		s_nukeGlowTexture->Get_Filter().Set_U_Addr_Mode(TextureFilterClass::TEXTURE_ADDRESS_CLAMP);
+		s_nukeGlowTexture->Get_Filter().Set_V_Addr_Mode(TextureFilterClass::TEXTURE_ADDRESS_CLAMP);
+	}
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterNukeGlow: on (nuclear ground glow: round soft picture ZHR_NukeGlow %d x %d made in code: %s; size x%.2f, brightness x%.2f, overlapping fields limited to %.2f)",
+		N, N, s_nukeGlowTexture ? "ok" : "FAILED", ZHRNukeGlow::SIZE_SCALE, ZHRNukeGlow::SCALE, ZHRNukeGlow::TARGET);
+	return s_nukeGlowTexture;
+}
+
+/// Once a frame, before drawing: every glow field's middle, radius and light, then the shared brightness limit per place.
+/// Uses all the field's particles (also off screen), so the glow does not change as the camera moves.
+static void W3DRemasterNukeGlow_FrameBegin(ParticleSystemManager::ParticleSystemList& list)
+{
+	s_nukeGlowCount = 0;
+	for (ParticleSystemManager::ParticleSystemListIt it = list.begin(); it != list.end() && s_nukeGlowCount < ZHRNukeGlow::MAX_SYSTEMS; ++it)
+	{
+		ParticleSystem* sys = *it;
+		if (sys == nullptr || sys->isUsingDrawables() || !sys->isUsingParticles() || sys->getFirstParticle() == nullptr)
+			continue;
+		if (!W3DRemasterNukeGlow_Is(sys))
+			continue;
+		Coord3D at;
+		sys->getPosition(&at);
+		Real mx = 0.0f, my = 0.0f, sizeSum = 0.0f;
+		Int n = 0;
+		for (Particle* p = sys->getFirstParticle(); p; p = p->m_systemNext)
+		{
+			mx += p->getPosition()->x;
+			my += p->getPosition()->y;
+			sizeSum += p->getSize();
+			++n;
+		}
+		mx /= (Real)n;
+		my /= (Real)n;
+		Real radius = sys->getEmisionVolumeType() == ParticleSystemInfo::CYLINDER ? sys->m_emissionVolume.cylinder.radius : 0.0f;
+		Real far2 = 0.0f;
+		for (Particle* p = sys->getFirstParticle(); p; p = p->m_systemNext)
+		{
+			const Real dx = p->getPosition()->x - mx, dy = p->getPosition()->y - my;
+			if (dx * dx + dy * dy > far2)
+				far2 = dx * dx + dy * dy;
+		}
+		if (radius < 1.0f)
+			radius = sqrtf(far2) > 1.0f ? sqrtf(far2) : 1.0f;
+		// the system's own place is the field's middle, unless it is attached somewhere else (then the particles' mean)
+		const Real ddx = at.x - mx, ddy = at.y - my;
+		if (ddx * ddx + ddy * ddy > radius * radius)
+		{
+			at.x = mx;
+			at.y = my;
+		}
+		NukeGlowField& f = s_nukeGlow[s_nukeGlowCount++];
+		f.sys = sys;
+		f.x = at.x;
+		f.y = at.y;
+		f.radius = radius;
+		f.share = 0.0f;
+		for (Particle* p = sys->getFirstParticle(); p; p = p->m_systemNext)
+		{
+			const Real dx = p->getPosition()->x - f.x, dy = p->getPosition()->y - f.y;
+			const Real q = sqrtf(dx * dx + dy * dy) / radius;
+			f.share += ZHRNukeGlow::lightShare(p->getColor()->red, ZHRNukeGlow::placeWeight(q), p->getSize());
+		}
+		f.foot = ZHRNukeGlow::footprint(radius, sizeSum / (Real)n);
+		f.gain = 1.0f;
+	}
+	for (Int i = 0; i < s_nukeGlowCount; ++i)
+	{
+		Real density = 0.0f;
+		for (Int j = 0; j < s_nukeGlowCount; ++j)
+			if (ZHRNukeGlow::overlaps(s_nukeGlow[i].x, s_nukeGlow[i].y, s_nukeGlow[i].radius, s_nukeGlow[j].x, s_nukeGlow[j].y, s_nukeGlow[j].radius))
+				density += s_nukeGlow[j].share / s_nukeGlow[j].foot;
+		s_nukeGlow[i].gain = ZHRNukeGlow::gainFor(density);
+	}
+	// a line in the log now and then while glow fields are about (every 3 seconds of game time at most)
+	if (s_nukeGlowCount > 0 && TheGameLogic != nullptr && TheGameLogic->getFrame() >= s_nukeGlowNextReport)
+	{
+		s_nukeGlowNextReport = TheGameLogic->getFrame() + 3 * LOGICFRAMES_PER_SECOND;
+		Real minGain = 1.0f, density = 0.0f;
+		for (Int i = 0; i < s_nukeGlowCount; ++i)
+		{
+			minGain = s_nukeGlow[i].gain < minGain ? s_nukeGlow[i].gain : minGain;
+			density += s_nukeGlow[i].share / s_nukeGlow[i].foot;
+		}
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterNukeGlow: f=%u glow fields %d, first at %.0f,%.0f radius %.0f, lowest gain %.2f, summed light %.2f",
+			TheGameLogic->getFrame(), s_nukeGlowCount, s_nukeGlow[0].x, s_nukeGlow[0].y, s_nukeGlow[0].radius, minGain, density);
+	}
+}
+
+/// The field of a glow system this frame (nullptr = not looked at: drawn with gain 1).
+static const NukeGlowField* W3DRemasterNukeGlow_Field(const ParticleSystem* sys)
+{
+	for (Int i = 0; i < s_nukeGlowCount; ++i)
+		if (s_nukeGlow[i].sys == sys)
+			return &s_nukeGlow[i];
+	return nullptr;
 }
 
 // Zero Hour Remastered (new fire): each fire particle's flipbook moment, next to the manager's own per-particle arrays
@@ -389,6 +574,12 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 	W3DRemasterGas_FrameBegin();
 
 	ParticleSystemManager::ParticleSystemList &particleSysList = TheParticleSystemManager->getAllParticleSystems();
+
+	// 0 Hour Remastered (nukeglow): the glow fields' shared brightness limit (only with RemasterNewFire on; off = nothing)
+	s_nukeGlowCount = 0;
+	if (newFire)
+		W3DRemasterNukeGlow_FrameBegin(particleSysList);
+
 	for( ParticleSystemManager::ParticleSystemListIt it = particleSysList.begin(); it != particleSysList.end(); ++it)
 	{
 		ParticleSystem *sys = (*it);
@@ -472,8 +663,23 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 
 		// Zero Hour Remastered (new fire): a fire / fireball system is drawn with our flipbook picture instead of its own.
 		// Only the picture and the colours change - the particles are the game's.
+		// 0 Hour Remastered (nukeglow): a nuclear ground glow system gets our round soft picture (its colours are set below)
+		const NukeGlowField *glowField = nullptr;
+		Bool nukeGlow = false;
+		if (newFire && canBatch && W3DRemasterNukeGlow_Is(sys))
+		{
+			TextureClass *glowTexture = W3DRemasterNukeGlow_Texture();
+			if (glowTexture != nullptr)
+			{
+				glowTexture->Add_Ref();
+				texture.Assign_No_Add_Ref(glowTexture);
+				nukeGlow = true;
+				glowField = W3DRemasterNukeGlow_Field(sys);
+			}
+		}
+
 		Int fireKind = 0;
-		if (newFire && canBatch && s_newFireFrames != nullptr)
+		if (!nukeGlow && newFire && canBatch && s_newFireFrames != nullptr)
 		{
 			fireKind = RemasterNewFire_KindOf(sys);
 			TextureClass *fireTexture = fireKind ? RemasterNewFire_Texture(fireKind) : nullptr;
@@ -551,6 +757,20 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 			RGBAArray[pointCount].W = p->getAlpha();
 
 			angleArray[pointCount] = (uint8)(p->getAngle() * 255.0f / (2.0f * PI));
+
+			if (nukeGlow)	// 0 Hour Remastered (nukeglow): dimmer in the middle of the field, the shared limit, drawn wider
+			{
+				Real k = ZHRNukeGlow::SCALE;
+				if (glowField != nullptr)
+				{
+					const Real dx = pos->x - glowField->x, dy = pos->y - glowField->y;
+					k *= glowField->gain * ZHRNukeGlow::placeWeight(sqrtf(dx * dx + dy * dy) / glowField->radius);
+				}
+				RGBAArray[pointCount].X *= k;
+				RGBAArray[pointCount].Y *= k;
+				RGBAArray[pointCount].Z *= k;
+				sizeArray[pointCount] = psize * ZHRNukeGlow::SIZE_SCALE;
+			}
 
 			if (fireKind)	// Zero Hour Remastered (new fire): the colour to draw and the flipbook moment for the particle's age
 				RemasterNewFire_Particle(fireKind, color, p->m_lifetime, p->getLifetimeLeft(), p->getPersonality(),
