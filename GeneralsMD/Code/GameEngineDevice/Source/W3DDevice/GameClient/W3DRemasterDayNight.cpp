@@ -45,6 +45,7 @@ namespace
 	double s_speed = 1.0;	///< testing aid -remasterDayNightSpeed (1..1000)
 	float s_fixedPhase = -1.0f;	///< testing aid -remasterDayNightPhase 0..1 (below 0 = the clock runs)
 	float s_offset = 0.0f;	///< testing aid -remasterDayNightOffset: added to the start phase
+	double s_framesPerCycle = 0.0;	///< testing aid -remasterDayNightFrames: a full cycle every N logic frames (repeatable pictures; read only)
 
 	double s_elapsed = 0.0;	///< seconds of drawn, unpaused game since the start (times the speed)
 	DWORD s_lastTick = 0;
@@ -140,6 +141,11 @@ namespace
 			const double v = atof(word);
 			s_fixedPhase = v >= 0.0 && v <= 1.0 ? (float)v : -1.0f;
 		}
+		if (commandLineValue("-remasterDayNightFrames", word, sizeof(word)))
+		{
+			const double v = atof(word);
+			s_framesPerCycle = v >= 300.0 && v <= 1.0e7 ? v : 0.0;
+		}
 		if (commandLineValue("-remasterDayNightOffset", word, sizeof(word)))
 		{
 			const double v = atof(word);
@@ -225,6 +231,8 @@ float W3DRemaster_DayNightPhase()
 {
 	if (s_fixedPhase >= 0.0f)
 		return s_fixedPhase;
+	if (s_framesPerCycle > 0.0)
+		return W3DRemaster_DayNightWrap(s_start + (float)fmod((double)s_lastLogicFrame / s_framesPerCycle, 1.0));
 	const double cycle = (double)s_lengthMin * 60.0;
 	return W3DRemaster_DayNightWrap(s_start + (float)fmod(s_elapsed / cycle, 1.0));
 }
