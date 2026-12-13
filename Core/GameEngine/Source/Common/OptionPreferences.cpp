@@ -1289,6 +1289,13 @@ Int OptionPreferences::getRemasterSkipIntro()
 	return remasterOnOffKey(*this, "RemasterSkipIntro");
 }
 
+// 0 Hour Remastered (logo intro): RemasterLogoIntro = Off (default, also when missing, so old Options.ini files keep the
+// classic start) / On: the Zero Hour Remastered logo movie plays once at game start. Client only.
+Int OptionPreferences::getRemasterLogoIntro()
+{
+	return remasterOnOffKey(*this, "RemasterLogoIntro");
+}
+
 // 0 Hour Remastered (comfort options): RemasterMasterVolume = 0..100 (default 100, also when missing or not a number):
 // one overall loudness on top of the music / sound / voice levels. Sound output only.
 Int OptionPreferences::getRemasterMasterVolume()

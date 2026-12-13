@@ -147,6 +147,7 @@ public:
 	Int getRemasterShadowInfantryDecals(); ///< 0 Hour Remastered: RemasterShadowInfantryDecals = Off (default) / On (W5/F5 chunk 4)
 	Int getRemasterShadowTerrain(); ///< 0 Hour Remastered: RemasterShadowTerrain = Off (default) / On: the terrain casts (W5/F5 chunk 4)
 	Int getRemasterSkipIntro(); ///< 0 Hour Remastered: RemasterSkipIntro = Off (default, also when missing) / On: no start-up logos. Client only
+	Int getRemasterLogoIntro(); ///< 0 Hour Remastered: RemasterLogoIntro = Off (default, also when missing) / On: our logo movie at game start. Client only
 	Int getRemasterMasterVolume(); ///< 0 Hour Remastered: RemasterMasterVolume = 0..100 (default 100, also when missing): overall loudness. Sound output only
 	Int getRemasterHDTextures(); ///< 0 Hour Remastered: RemasterHDTextures = Off (default) / On: mount the HD texture archives (Phase 6)
 	Int getRemasterBuildingDebris(); ///< 0 Hour Remastered: RemasterBuildingDebris = Off (default) / On: client-only debris chunks from destroyed buildings

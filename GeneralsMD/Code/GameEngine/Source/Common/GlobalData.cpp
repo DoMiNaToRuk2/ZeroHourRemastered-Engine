@@ -1367,6 +1367,8 @@ GlobalData::GlobalData()
 #endif
 	m_remasterSkipIntro = 0;	// comfort options: skip the start-up logos
 	m_remasterSkipIntroSwitch.clear();
+	m_remasterLogoIntro = 0;	// logo intro: our logo movie at game start (off when missing)
+	m_remasterLogoIntroSwitch.clear();
 	m_remasterMasterVolume = 100;	// comfort options: master volume
 	m_remasterMasterVolumeSwitch.clear();
 	m_loadScreenRender = FALSE;
@@ -1660,6 +1662,7 @@ void GlobalData::parseGameDataDefinition( INI* ini )
 	TheWritableGlobalData->m_remasterSoftParticlesFadeKey = optionPref.getRemasterSoftParticlesFade();
 	TheWritableGlobalData->m_remasterSoftParticlesStreaksKey = optionPref.getRemasterSoftParticlesStreaks();
 	TheWritableGlobalData->m_remasterSkipIntro = optionPref.getRemasterSkipIntro();	// comfort options
+	TheWritableGlobalData->m_remasterLogoIntro = optionPref.getRemasterLogoIntro();	// logo intro
 	TheWritableGlobalData->m_remasterMasterVolume = optionPref.getRemasterMasterVolume();
 	TheWritableGlobalData->m_remasterSSAO = optionPref.getRemasterSSAO();	// F4 chunk 2
 	TheWritableGlobalData->m_remasterSSAOStrengthKey = optionPref.getRemasterSSAOStrength();
@@ -2065,6 +2068,23 @@ bool RemasterSkipIntro_On()
 			return false;
 	}
 	return TheGlobalData->m_remasterSkipIntro != 0;
+}
+
+// 0 Hour Remastered (logo intro): play our logo movie once at game start? Options.ini RemasterLogoIntro, overridden by
+// -remasterLogoIntro on|off. Asked once by the intro screen code (Intro); never by game logic.
+bool RemasterLogoIntro_On()
+{
+	if (TheGlobalData == nullptr)
+		return false;
+	const AsciiString& sw = TheGlobalData->m_remasterLogoIntroSwitch;
+	if (sw.isNotEmpty())
+	{
+		if (sw.compareNoCase("on") == 0 || sw.compareNoCase("1") == 0)
+			return true;
+		if (sw.compareNoCase("off") == 0 || sw.compareNoCase("0") == 0)
+			return false;
+	}
+	return TheGlobalData->m_remasterLogoIntro != 0;
 }
 
 // 0 Hour Remastered (comfort options): the master volume, 0..100. Options.ini RemasterMasterVolume, overridden by

@@ -1001,6 +1001,16 @@ Int parseRemasterSkipIntro(char *args[], int num)
 	return 2;
 }
 
+// 0 Hour Remastered (logo intro): -remasterLogoIntro <on|off> overrides RemasterLogoIntro. Client only.
+Int parseRemasterLogoIntro(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterLogoIntroSwitch = args[1];
+	}
+	return 2;
+}
+
 // 0 Hour Remastered (comfort options): -remasterMasterVolume <0..100> overrides RemasterMasterVolume. Sound output only.
 Int parseRemasterMasterVolume(char *args[], int num)
 {
@@ -3365,6 +3375,7 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-nologo", parseNoLogo }, // TheSuperHackers @tweak Is now available in Release builds.
 	{ "-noshellmap", parseNoShellMap },
 	{ "-remasterSkipIntro", parseRemasterSkipIntro },
+	{ "-remasterLogoIntro", parseRemasterLogoIntro },
 	{ "-remasterMasterVolume", parseRemasterMasterVolume },
 	{ "-noShellAnim", parseNoWindowAnimation }, // TheSuperHackers @tweak Is now available in Release builds.
 	{ "-xres", parseXRes },
