@@ -88,6 +88,7 @@
 #include "GameNetwork/GeneralsOnline/NGMP_include.h"	// NetworkLog (release log)
 #endif
 #include <string>
+#include <map>
 
 
 //-------------------------------------------------------------------------------------------------
@@ -3102,12 +3103,24 @@ void W3DModelDraw::remasterAddOnsUpdate()
 	// model, same entries, nothing is detached.
 	if (m_remasterAddOnState != m_curState)
 	{
-		std::vector<Int> entries;
-		for (size_t i = 0; i < table.size(); ++i)
+		// big-army smoothness: the rows for a model name are found once and kept (the table never changes after it is
+		// built); infantry change state with every animation, and a whole-table text compare for each was a CPU spike
+		static std::map<std::string, std::vector<Int> > s_rowsByModel;
+		std::string key = m_curState->m_modelName.str();
+		for (size_t c = 0; c < key.size(); ++c)
+			key[c] = (char)tolower((unsigned char)key[c]);
+		std::map<std::string, std::vector<Int> >::iterator found = s_rowsByModel.find(key);
+		if (found == s_rowsByModel.end())
 		{
-			if (m_curState->m_modelName.compareNoCase(table[i].row.model.c_str()) == 0)
-				entries.push_back((Int)i);
+			std::vector<Int> rows;
+			for (size_t i = 0; i < table.size(); ++i)
+			{
+				if (m_curState->m_modelName.compareNoCase(table[i].row.model.c_str()) == 0)
+					rows.push_back((Int)i);
+			}
+			found = s_rowsByModel.insert(std::make_pair(key, rows)).first;
 		}
+		const std::vector<Int>& entries = found->second;
 		if (entries != m_remasterAddOnEntries)
 		{
 			remasterAddOnsDetachAll();
@@ -3125,8 +3138,8 @@ void W3DModelDraw::remasterAddOnsUpdate()
 	// rubble, sold, garrisoned, damage flags) is looked at every draw so a part never floats for a moment.
 	const UnsignedInt now = TheGameLogic ? TheGameLogic->getFrame() : 0;
 	const Bool recheck = now >= m_remasterAddOnNextCheck;
-	if (recheck)
-		m_remasterAddOnNextCheck = now + 8;
+	if (recheck)	// big-army smoothness: each unit on its own frame of 8 (never later than before), not all on the same one
+		m_remasterAddOnNextCheck = now + 8 - ((now + (UnsignedInt)getDrawable()->getID()) & 7u);
 
 	const Drawable* draw = getDrawable();
 	const Object* obj = draw->getObject();
