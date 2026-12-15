@@ -476,6 +476,11 @@ Coord3D DockUpdate::computeApproachPosition( Int positionIndex, Object *forWhom 
 	fpOptions.minRadius = 0.0f;
 	fpOptions.maxRadius = 100.0f;
 	fpOptions.sourceToPathToDest = forWhom;// This makes it find a place forWhom can get to.
+	// Zero Hour Remastered (user-approved logic fix, 2026-12-15): China's mines round its own buildings were taken as
+	// obstacles, so the trucks' wait spots on that dock face moved every trip and they drove round the dock. Own and
+	// allied mines are ignored now (pathing already ignores mines; nothing is set off). No random number is added.
+	fpOptions.relationshipObject = forWhom;
+	fpOptions.flags = FPF_IGNORE_ALLIED_MINES;
 	if( forWhom->isUsingAirborneLocomotor() )
 		fpOptions.ignoreObject = getObject();// Flyers can ignore us, so they can approach right over us if they want.
 

@@ -3901,6 +3901,13 @@ Bool PartitionManager::tryPosition( const Coord3D *center,
 						them->isKindOf( KINDOF_STRUCTURE ) )
 					continue;
 
+				// Zero Hour Remastered (user-approved logic fix, 2026-12-15): your own / an ally's minefield no longer blocks a
+				// friendly unit's spot (a supply truck's wait spot at a dock); enemy and neutral mines still block as before
+				if( BitIsSet( options->flags, FPF_IGNORE_ALLIED_MINES ) == TRUE &&
+						them->isKindOf( KINDOF_MINE ) &&
+						options->relationshipObject->getRelationship( them ) == ALLIES )
+					continue;
+
 			}
 
 			//
