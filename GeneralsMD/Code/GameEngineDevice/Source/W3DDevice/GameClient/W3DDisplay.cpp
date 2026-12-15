@@ -1080,6 +1080,22 @@ void W3DDisplay::init()
 			{
 			case 0:
 			{
+				// Zero Hour Remastered: a resolution larger than the screen (Options.ini from a bigger monitor, or the desktop
+				// made smaller) gave a window larger than the screen: the picture was cut off and the depth-based effects (soft
+				// particles, shore foam) were drawn wrong. Such a resolution now uses the screen's own size, as other games do.
+				{
+					DEVMODEA screen;
+					memset(&screen, 0, sizeof(screen));
+					screen.dmSize = sizeof(screen);
+					if (EnumDisplaySettingsA(nullptr, ENUM_CURRENT_SETTINGS, &screen) && screen.dmPelsWidth >= 800 && screen.dmPelsHeight >= 600
+						&& (TheGlobalData->m_xResolution > (Int)screen.dmPelsWidth || TheGlobalData->m_yResolution > (Int)screen.dmPelsHeight))
+					{
+						NetworkLog(ELogVerbosity::LOG_RELEASE, "Display: %dx%d is larger than the screen (%lux%lu); the screen's size is used",
+							TheGlobalData->m_xResolution, TheGlobalData->m_yResolution, screen.dmPelsWidth, screen.dmPelsHeight);
+						TheWritableGlobalData->m_xResolution = (Int)screen.dmPelsWidth;
+						TheWritableGlobalData->m_yResolution = (Int)screen.dmPelsHeight;
+					}
+				}
 				// set our default width and height and bit depth
 				setWidth( TheGlobalData->m_xResolution );
 				setHeight( TheGlobalData->m_yResolution );
