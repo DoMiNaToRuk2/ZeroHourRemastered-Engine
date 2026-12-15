@@ -64,6 +64,7 @@
 #include "WW3D2/coltype.h"
 #include "WW3D2/coltest.h"
 #include "WW3D2/assetmgr.h"
+#include "GameClient/RemasterNewFire.h"
 
 
 
@@ -630,6 +631,10 @@ Bool W3DTerrainVisual::load( AsciiString filename )
 	// add our terrain render object to the scene
 	if (W3DDisplay::m_3DScene != nullptr)
 		W3DDisplay::m_3DScene->Add_Render_Object( m_terrainRenderObject );
+
+	// Zero Hour Remastered (new fire): make the fire pictures during loading, not on the first fire of the match (a ~170 ms
+	// freeze there). Drawing only.
+	RemasterNewFire_Prepare();
 
 #if defined(RTS_DEBUG)
 	// Icon drawing utility object for pathfinding.

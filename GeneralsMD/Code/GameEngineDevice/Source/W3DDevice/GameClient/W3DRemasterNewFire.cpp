@@ -207,6 +207,12 @@ Int RemasterNewFire_KindOf(ParticleSystem* sys)
 	return kind;
 }
 
+void RemasterNewFire_Prepare()
+{
+	if (RemasterNewFire_On())
+		makeTextures();
+}
+
 TextureClass* RemasterNewFire_Texture(Int kind)
 {
 	if (kind <= 0 || kind >= ZHRFire::KIND_COUNT)

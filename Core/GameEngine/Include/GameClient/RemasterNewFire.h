@@ -36,6 +36,10 @@ struct RGBColor;
 /// Is the switch on? (read once, at the first drawn particle frame)
 Bool RemasterNewFire_On();
 
+/// While a map loads: makes the two fire pictures now (about 170 ms), so the first fire of the match does not freeze the
+/// game for that long. Does nothing when new fire is off or the pictures exist already.
+void RemasterNewFire_Prepare();
+
 /// 0 = draw this system the classic way; otherwise which of our pictures it gets (remembered per system template).
 Int RemasterNewFire_KindOf(ParticleSystem* sys);
 
