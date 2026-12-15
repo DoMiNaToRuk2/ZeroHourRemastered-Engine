@@ -246,6 +246,9 @@ void W3DRemasterRain_AfterTerrain(RenderInfoClass &rinfo)
 	ZHRRain::Look look;
 	ZHRRain::look(brightness, night, look);
 	fullScreenQuad(argb(look.wetFar[0], look.wetFar[1], look.wetFar[2], 1.0f), argb(look.wetNear[0], look.wetNear[1], look.wetNear[2], 1.0f), 1);
+	// The projection is restored immediately, but the view is deferred.
+	// Flush it before the opaque pass snapshots the camera for sky and fog.
+	DX8Wrapper::Apply_Render_State_Changes();
 }
 
 void W3DRemasterRain_BeforeParticles(RenderInfoClass &rinfo)

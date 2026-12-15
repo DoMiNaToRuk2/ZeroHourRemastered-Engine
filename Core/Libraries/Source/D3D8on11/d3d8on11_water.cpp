@@ -178,6 +178,8 @@ struct WaterResolveConstants
 {
 	float proj[4];	///< _33, _34, _43, _44
 	float viewport[4];	///< MinZ, 1 / (MaxZ - MinZ), samples, 0
+	float play[4];	///< WaterPassConstants b9: playable world bounds
+	float edge[4];	///< inverse fade width, fade amount, clear view depth, unused
 };
 
 bool InRange(float v, float lo, float hi)
@@ -710,6 +712,24 @@ bool NativeDevice8::WaterPrepare()
 	c.viewport[0] = minZ;
 	c.viewport[1] = maxZ > minZ ? 1.0f / (maxZ - minZ) : 1.0f;
 	c.viewport[2] = (float)m_sampleCount;
+	// The sky edge pass can fade the bed, but not the strip of raised water
+	// visible beyond its silhouette. Pass the same bounds to the surface shader.
+	if (m_skyEdgeArmed)
+	{
+		const float ndc = (1.0f - minZ) * c.viewport[1];
+		const float denom = ndc * p._34 - p._33;
+		if (denom != 0.0f)
+		{
+			c.play[0] = m_skyFrame.playMin[0];
+			c.play[1] = m_skyFrame.playMin[1];
+			c.play[2] = m_skyFrame.playMax[0];
+			c.play[3] = m_skyFrame.playMax[1];
+			c.edge[0] = 1.0f / m_skyFrame.edgeWidth;
+			c.edge[1] = m_skyFrame.edgeMax;
+			// Linearise(1) as in waterresolve.hlsl, allowing for GPU reciprocal rounding.
+			c.edge[2] = fabsf((p._43 - ndc * p._44) / denom) * 0.99999f;
+		}
+	}
 	m_context->UpdateSubresource(m_waterResolveConstants, 0, nullptr, &c, 0, 0);
 	m_context->OMSetRenderTargets(1, &m_waterDepthRTV, nullptr);
 	const D3D11_VIEWPORT vp = { 0.0f, 0.0f, (float)width, (float)height, 0.0f, 1.0f };
@@ -881,7 +901,8 @@ void NativeDevice8::WaterBind(UINT kind)
 		memcpy(m_waterUploaded, c, sizeof(c));
 		m_waterUploadedValid = true;
 	}
-	m_context->PSSetConstantBuffers(WATER_CONSTANT_SLOT, 1, &m_waterConstants);
+	ID3D11Buffer* constants[2] = { m_waterConstants, m_waterResolveConstants };
+	m_context->PSSetConstantBuffers(WATER_CONSTANT_SLOT, 2, constants);
 	ID3D11ShaderResourceView* views[3] = { m_waterDepthSRV, m_waterColorSRV, m_waterShadowBound ? m_shadowSRV : nullptr };
 	m_context->PSSetShaderResources(WATER_DEPTH_SLOT, 3, views);
 	// chunk 3d: s8 always holds a comparison sampler and s9 the sky's sampler (the shader declares both; an empty or wrong-type

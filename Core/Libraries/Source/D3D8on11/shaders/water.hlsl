@@ -56,6 +56,13 @@ cbuffer WaterConstants : register(b8)
 	float4 g_wSky;	// chunk 3b: the sky plane: x texture coordinates per world unit (0 = none: the gradient), yz the scroll offset (0..1, wrapped on the CPU), w height
 };
 
+// Tail of the per-pass depth-resolve buffer, shared by standing water and rivers.
+cbuffer WaterPassConstants : register(b9)
+{
+	float4 g_wPlay : packoffset(c2);
+	float4 g_wEdge : packoffset(c3);
+};
+
 Texture2D<float2> g_waterDepth : register(t21);	// x: the scene's closest view depth, y: the terrain's
 Texture2D<float4> g_waterColor : register(t22);	// the world drawn so far (single sample)
 Texture2D<float> g_waterShadowMap : register(t23);	// chunk 3: F5's shadow map (when g_wShadow.x > 0)
@@ -845,6 +852,16 @@ float4 WaterPixel(PSInput input, const uint kind)
 	colour = lerp(bed0.rgb * (1.0 - 0.16 * shore.z * atLine), colour, max(edge, shore.w * atLine));
 	if (kind == 2u)
 		colour = lerp(bed0.rgb, colour, saturate(t3.a));	// the river's banks
+
+	// Outside the map, water can project above the last terrain sample. With
+	// clear scene depth ps_edge cannot see it, so fade to the pre-water sky
+	// here. A distant bed alone is never a reason to remove in-bounds water.
+	if (g_wEdge.y > 0.0 && depth.x >= g_wEdge.z)
+	{
+		const float2 outside = max(g_wPlay.xy - surfaceW.xy, surfaceW.xy - g_wPlay.zw);
+		const float r = 1.0 - saturate(max(outside.x, outside.y) * g_wEdge.x);
+		colour = lerp(colour, bed0.rgb, (1.0 - r * r * r) * g_wEdge.y);
+	}
 	return float4(max(colour, 0.0), bed0.a);
 }
 
