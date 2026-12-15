@@ -363,7 +363,16 @@ CloudOut ps_main(CloudVertex input)
 					const float3 gv = (p - g_c5[s].xyz) * glowInv;
 					const float g2 = dot(gv, gv);
 					// (the gas track sets its fog glow strength and radius itself - one rule for every shape)
-					L += glow * exp(-g2 * 2.2) * (0.4 + 0.6 * exp(-ext * 30.0));
+					// Split cool rolling billows from the hotter fissures in the cap.
+                    [branch] if ((uint)g_c1[s].y == 1u) {
+                        const float3 uv = NoisePoint(s,p);
+                        const float mottling = g_noise.SampleLevel(g_wrap, uv * 1.74, 0).g;
+                        const float coal = smoothstep(.29, .74, mottling + .15*sunT - .07);
+                        const float energy = exp(-g2 * 2.37) * (.18 + .82 * exp(-ext * 27.0));
+                        L += glow * energy * lerp(.12, 1.92, coal) * float3(1., .55+1.34*coal*coal, 1.);
+                    } else {
+                        L += glow * exp(-g2 * 2.2) * (0.4 + 0.6 * exp(-ext * 30.0));
+                    }
 				}
 				const float stepT = exp(-ext * stepW);
 				col += T * L * (1.0 - stepT);

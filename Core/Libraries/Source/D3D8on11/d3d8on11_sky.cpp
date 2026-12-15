@@ -22,7 +22,7 @@
 // clouds, the play area). Two draws (shaders\sky.hlsl):
 //  - at OPAQUE's end one full-screen triangle on the far plane, depth-tested (LESS_EQUAL, no depth write): only pixels nothing was
 //    drawn on get the sky / far land. The water, translucent meshes and particles are drawn over it afterwards, as over any backdrop.
-//  - at WorldSceneDone (before the fog track's haze) what was drawn outside the play area (the map's border strip) is blended into the
+//  - at WorldSceneDone (after distance fog, before cloud volumes) what was drawn outside the play area (the map's border strip) is blended into the
 //    same far land from the scene's depth, so the map does not end in a hard line. Skipped when the frame's edge fade is 0.
 // Without a frame (the default) nothing is made and a marker's whole cost is one test of m_skyArmed.
 
@@ -145,6 +145,18 @@ void NativeDevice8::SkyAtMarker(RemasterPass pass, BOOL begin)
 	{
 		// the scene camera, as the ambient occlusion takes it: later draws in the pass (projected shadows, reflections, overlays) may
 		// leave other transforms set by the time the sky and the edge fade are drawn
+		// Border depth belongs to terrain. Finish it before transparent beams and dust.
+		// WorldSceneDone remains the fallback for scenes without this marker.
+		if (pass == REMASTER_PASS_TRANSLUCENT && m_skyEdgeArmed)
+		{
+			if (m_fogArmed)
+			{
+				FogApply();
+				m_fogArmed = false;
+			}
+			SkyEdgeApply();
+			m_skyEdgeArmed = false;
+		}
 		if (pass == REMASTER_PASS_OPAQUE && m_skyArmed)
 			SkyTakeCamera();
 		return;

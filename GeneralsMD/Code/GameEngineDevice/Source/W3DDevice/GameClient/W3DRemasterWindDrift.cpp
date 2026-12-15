@@ -218,6 +218,8 @@ int W3DRemasterWindDrift_FillSand(const float cam[3], const float fwd[3], Vector
 	int count = ZHRWindDrift::wispCount(strength, W3DRemaster_AutoTrimLevel());
 	if (s_ground == 2)
 		count = count * 2 / 3;	// snow: fewer
+	if (s_ground == 1)
+		count = count / 3; // Sparse desert drift. The snow budget stays independent.
 	if (count > maxCount)
 		count = maxCount;
 	if (count <= 0)
@@ -235,7 +237,10 @@ int W3DRemasterWindDrift_FillSand(const float cam[3], const float fwd[3], Vector
 	float light[3];
 	mapLight(light);
 	WorldHeightMap* map = TheTerrainRenderObject->getMap();
-	const float speed = ZHRWindDrift::sandSpeed(strength) * (s_ground == 2 ? 0.75f : 1.0f);
+	// Keep blowing sand low and slow even during a gust. Smoke and snow are separate.
+	const float breeze = ZHRWindDrift::sandSpeed(strength);
+	const float desertSpeed = breeze * 0.16f;
+	const float speed = s_ground == 2 ? breeze * 0.75f : (desertSpeed > 18.0f ? 18.0f : desertSpeed);
 	const unsigned char ang = ZHRWindDrift::angleByte(P.dirX, P.dirY);
 
 	int n = 0;
@@ -290,7 +295,7 @@ int W3DRemasterWindDrift_FillSand(const float cam[3], const float fwd[3], Vector
 			col[1] = clamp01(lift + (1.0f - lift) * (0.8f * c.green + 0.2f * lum));
 			col[2] = clamp01(lift + (1.0f - lift) * (0.8f * c.blue + 0.2f * lum));
 		}
-		const float a = ZHRWindDrift::WISP_ALPHA_MAX * ZHRWindDrift::fade(u) * (s_ground == 2 ? 0.8f : 1.0f);
+		const float a = ZHRWindDrift::WISP_ALPHA_MAX * ZHRWindDrift::fade(u) * (s_ground == 2 ? 0.8f : 0.22f);
 		if (a < 0.004f)
 			continue;
 		// no sand over water (a read-only question to the terrain; nothing is changed)

@@ -62,6 +62,7 @@ Texture2D<float> g_waterShadowMap : register(t23);	// chunk 3: F5's shadow map (
 SamplerComparisonState g_waterShadowCmp : register(s8);
 Texture2D<float4> g_waterSky : register(t25);	// chunk 3b: the map's sky plane (the classic reflected cloud layer)
 SamplerState g_waterSkySampler : register(s9);
+Texture2D<float4> g_windSlopes : register(t31);
 
 static const uint WPART_DEPTH = 1u;
 static const uint WPART_REFRACTION = 2u;
@@ -378,33 +379,24 @@ float WaterFog(PSInput input)
 	return saturate(f);
 }
 
-// The ripples' slope (d height / dx, d height / dy) at p (world units for standing water, the river's own coordinates scaled
-// to world units for rivers): a fixed sum of directional waves, each faded out where it is smaller than a few pixels.
-float2 WaterSlope(float2 p, float t)
+// The long swell and wind sea travel at different phase speeds. Vary the
+// directions and phase continuously in world space, not in screen space.
+float2 WaterSlope(float2 p, float t, out float2 micro, out float wind)
 {
-	static const float4 waves[6] =
-	{
-		// direction xy (unit), wavelength (world units), slope amplitude
-		float4(0.80, 0.60, 31.0, 0.050),
-		float4(-0.50, 0.87, 19.0, 0.045),
-		float4(0.97, -0.26, 12.5, 0.040),
-		float4(-0.92, -0.39, 8.3, 0.035),
-		float4(0.31, 0.95, 5.4, 0.030),
-		float4(-0.17, -0.98, 3.6, 0.025),
-	};
-	const float2 fw = fwidth(p);
-	const float footprint = max(fw.x, fw.y);
-	float2 g = float2(0.0, 0.0);
-	[unroll] for (uint i = 0; i < 6; ++i)
-	{
-		const float4 w = waves[i];
-		const float k = 6.2831853 / w.z;
-		const float speed = 1.1 * sqrt(w.z);
-		const float phase = k * (dot(w.xy, p) - speed * t);
-		const float fade = saturate(w.z / (6.0 * max(footprint, 1e-4)) - 0.5);
-		g += w.xy * (w.w * fade * cos(phase));
-	}
-	return g;
+    const float2 swell = sin(float2(dot(p,float2(.037,.018))-.52*t,
+                                    dot(p,float2(-.024,.051))-.65*t));
+    const float2 q = p + swell*float2(3.67,2.26);
+    const float2 uv0 = (q - float2(6.4,2.35)*t)/443.7;
+    const float2 uv1 = (q - float2(3.45,-1.54)*t)/174.1;
+    const float2 a = g_windSlopes.Sample(g_waterSkySampler,uv0).xy - .5;
+    const float2 b = g_windSlopes.Sample(g_waterSkySampler,uv1).zw - .5;
+    const float2 shortP = q + a*1.95 + b*.65;
+    const float2 c = g_windSlopes.Sample(g_waterSkySampler,(shortP - float2(2.35,.65)*t)/71.65).xy - .5;
+    const float2 d = g_windSlopes.Sample(g_waterSkySampler,(shortP - float2(1.29,-.48)*t)/27.85).zw - .5;
+    wind = saturate(.49 + .21*swell.x + .15*swell.y + .34*dot(a,float2(.88,.47)));
+    micro = (.16*c + .102*d)*(.67+.66*wind);
+    return float2(.017,.008)*swell.x + float2(-.006,.012)*swell.y +
+           (.229*a + .211*b)*(.75+.50*wind);
 }
 
 float4 WaterPixel(PSInput input, const uint kind)
@@ -463,7 +455,9 @@ float4 WaterPixel(PSInput input, const uint kind)
 	// Ripples: world xy for standing water; for rivers the same, so the banks and the standing water match (the river's own
 	// texture still flows with its coordinates).
 	const float waves = g_wParams.x;
-	float2 calmSlope = WaterSlope(surfaceW.xy, g_wParams.y) * waves;	// the calm ripples (plus the shore waves' swell, added below)
+	float2 micro;
+	float wind;
+	float2 calmSlope = WaterSlope(surfaceW.xy, g_wParams.y, micro, wind) * waves;	// the calm ripples (plus the shore waves' swell, added below)
 	const float2 fwp = fwidth(surfaceW.xy);	// outside any branch (the foam's distance fade)
 	const float footprint = max(fwp.x, fwp.y);
 	// RemasterWaterRainRipples: on a rainy map every drop makes a small ring and a splash dot (water_rain.hlsli), and a fine
@@ -540,7 +534,8 @@ float4 WaterPixel(PSInput input, const uint kind)
 			calmSlope += bedGrad * (shore.y * waves / max(bedSlope, 1e-4));	// a subtle swell under each crest
 		}
 	}
-	const float2 slope = calmSlope + rainFx.xy + chop;	// merge8: both effects; each adds 0 when its switch is off
+	const float2 detailSlope = micro * waves;
+    const float2 slope = calmSlope + rainFx.xy + chop + detailSlope;	// merge8: both effects; each adds 0 when its switch is off
 	const float3 n = normalize(float3(-slope, 1.0));
 
 	// Refraction: the bed seen through the ripples, never an object in front of the water.
@@ -612,7 +607,7 @@ float4 WaterPixel(PSInput input, const uint kind)
 		else
 			// chunk 3f: over the terrain at least 3/4 of the classic opacity, so beds the maps hid under opaque classic water
 			// (Tournament Desert's sand-and-gravel river bed) show only faintly, as a lighter shallow tint
-			opacity = max(opacity, (float3)(WATER_CLASSIC_FLOOR * classicAlpha));
+			opacity = max(opacity, (float3)(WATER_CLASSIC_FLOOR * classicAlpha * ((parts & WPART_REFRACTION) != 0u ? smoothstep(0.,2.,h) : 1.)));
 	}
 	else
 	{
@@ -621,7 +616,14 @@ float4 WaterPixel(PSInput input, const uint kind)
 
 	// chunk 3: the sun's shadow at the surface (F5's map): the water's own colour is lit less, the glint goes
 	const float lit = WaterShadowLit(surfaceW);
-	deep *= 1.0 - g_wShadowShade.rgb * ((1.0 - lit) * 0.6);
+	// Less red light returns from a long path. Keep additive, shrouded and stylised maps intact.
+    if(!additive && !object && (parts & (WPART_DEPTH|WPART_REFRACTION))==(WPART_DEPTH|WPART_REFRACTION)) {
+        float optical = smoothstep(.5,16.,h);
+        float daylight = saturate(g_wSun.z*2.) * saturate(g_wSun.w);
+        deep *= lerp(float3(1.,1.,1.),float3(.61,.96,1.075),optical*daylight);
+        bed *= lerp(float3(1.,1.,1.),float3(.80,1.025,1.055),smoothstep(.4,6.,h)*daylight);
+    }
+    deep *= 1.0 - g_wShadowShade.rgb * ((1.0 - lit) * 0.6);
 
 	const float fog = WaterFog(input);
 	const float3 deepFogged = lerp(g_fogColor.rgb, deep * shroud, fog);
@@ -630,7 +632,38 @@ float4 WaterPixel(PSInput input, const uint kind)
 		colour = bed + deepFogged * opacity;	// additive maps: the water only adds light
 	else
 		colour = lerp(bed, deepFogged, opacity);
-	if ((parts & WPART_SPARKLES) != 0u)
+	// Surface scattering over terrain only. Units retain the native visibility rules.
+    if (kind==1u && !additive && !object && (parts & (WPART_DEPTH|WPART_REFRACTION))==(WPART_DEPTH|WPART_REFRACTION)) {
+        float2 p=surfaceW.xy;
+        float t=g_wParams.y;
+        float macro=WaterNoise(p*.022+float2(.043,-.029)*t);
+        float fine=WaterNoise(p*.071+float2(-.074,.042)*t+calmSlope);
+        float patch=.72*macro+.28*fine;
+        float day=saturate(g_wSun.w*g_wSun.z*2.);
+        float3 lighting=lerp(float3(.23,.29,.49),float3(1.,1.,1.),day);
+        float optical=h*(1.+.28*(patch-.5));
+        float shelf=smoothstep(.12,1.9,optical);
+        float deepMix=smoothstep(.68,4.15,optical);
+        float3 sea=lerp(float3(.063,.47,.49),float3(.027,.205,.304),deepMix);
+        sea += float3(.024,.121,.145)*(patch-.5);
+        sea += float3(.014,.049,.057)*(wind-.5)*saturate(waves);
+        sea *= lerp(1.,.78,smoothstep(4.,20.,h));
+        float depthFade=saturate(.87-.25*(g_wAmbient.w-1.));
+        float3 scatter=sea*lighting*shroud*(.56+.44*lit)*fog + g_fogColor.rgb*(1.-fog);
+        colour=lerp(colour,scatter,depthFade*shelf);
+        if ((parts & WPART_SPECULAR)!=0u) {
+            // Very sparse, wind-aligned broken caps on the steep faces.
+            float crest = dot(slope, float2(.87,.49));
+            float froth = smoothstep(.123,.215,crest)*smoothstep(.38,.86,wind);
+            colour += float3(.45,.65,.69)*froth*shroud*lit*fog*day*edge*.39;
+        }
+    }
+
+
+
+
+
+    if ((parts & WPART_SPARKLES) != 0u)
 		colour += sparkle * shroud * 0.5 * fog * max(max(opacity.r, opacity.g), opacity.b);
 
 	// RemasterWaterCaustics: the sun's soft, slowly shifting patches of light on the terrain under very shallow water
@@ -698,7 +731,7 @@ float4 WaterPixel(PSInput input, const uint kind)
 	{
 		const float3 R = reflect(I, n);
 		const float cosTheta = saturate(dot(-I, n));
-		const float f = (0.02 + 0.98 * pow(1.0 - cosTheta, 5.0)) * g_wSunColor.w;
+		const float f = (0.056 + 0.944 * pow(1.0 - cosTheta, 4.05)) * g_wSunColor.w;
 		const float3 light = g_wAmbient.rgb + 0.5 * g_wSunColor.rgb;
 		const float3 sky = lerp(light * float3(0.85, 0.90, 1.0), light * float3(0.50, 0.66, 1.0), saturate(R.z));
 		float3 reflected = lerp(g_fogColor.rgb, WaterSky(surfaceW, R, sky, g_wParams.y) * shroud, fog);
@@ -706,7 +739,7 @@ float4 WaterPixel(PSInput input, const uint kind)
 		// A calmer normal than the glint's keeps the reflected picture from breaking up.
 		if (g_wMode.w > 0u)
 		{
-			const float3 Rs = reflect(I, normalize(float3(-(calmSlope * 0.35 + rainFx.xy * 0.5 + chop), 1.0)));
+			const float3 Rs = reflect(I, normalize(float3(-(calmSlope * 0.278 + detailSlope * .065 + rainFx.xy * 0.5 + chop), 1.0)));
 			// world -> forward view space (the transpose of the inverse view's rotation, z column already signed)
 			const float3 Rv = Rs.x * g_wInvView0.xyz + Rs.y * g_wInvView1.xyz + Rs.z * g_wInvView2.xyz;
 			const float4 ssr = WaterScreenReflect(surfaceV, Rv, surfaceW.z, g_wMode.w);
@@ -714,7 +747,9 @@ float4 WaterPixel(PSInput input, const uint kind)
 			reflected = lerp(reflected, ssr.rgb, ssr.a * (1.0 - 0.3 * rain));	// the copy is already fogged and shrouded
 			ssrSeen = ssr;
 		}
-		colour = lerp(colour, reflected, saturate(f) * edge);
+		// Preserve a readable silhouette near hulls and piers.
+        const float contact = .15 * ssrSeen.a * (1.-.5*rain) * g_wSunColor.w;
+        colour = lerp(colour, reflected, saturate(f + contact) * edge);
 	}
 
 	// chunk 3: shore and contact foam where the water is shallow (the same rule around anything standing in the water), lit
@@ -722,16 +757,27 @@ float4 WaterPixel(PSInput input, const uint kind)
 	float foam = 0.0;
 	if (foamOn)
 		foam = WaterFoam(surfaceW.xy, h, g_wParams.y, footprint, shoreDist);
-	foam = max(foam, shore.x);	// RemasterShoreWaves: the waves' crests and run-up are the same foam
+	foam = max(foam, shore.x);
+    if(shoreZone>0. && !object  && hBed<2.0 && foamOn) {
+        float2 p=surfaceW.xy;
+        float wash=WaterNoise(p*.067+g_wParams.y*.091);
+        float foamN=WaterNoise(p*.49+g_wParams.y*float2(.2,-.05)+wash);
+        float run=.72+.235*sin(1.44*g_wParams.y+wash*3.5)+.32*wash;
+        float froth=1.-smoothstep(.11,.47,abs(hBed-run)+.40*(.5-foamN));
+                float coast=smoothstep(.013,.048,length(float2(dhx,dhy))/max(.0001,footprint))*smoothstep(.06,.58,h);
+        float lace=coast*max(froth*(.65+.35*foamN),(.18+.64*foamN)*(1.-smoothstep(.18,1.25,hBed-run+foamN*.43)));
+        foam=lerp(foam,lace,saturate(1.-smoothstep(1.25,2.,hBed)))*smoothstep(.05,.58,hBed);
+        shore.w=lerp(shore.w,lace,1.-smoothstep(1.25,2.,hBed))*smoothstep(.08,.75,hBed);
+    }	// RemasterShoreWaves: the waves' crests and run-up are the same foam
 	if (foam > 0.0)
 	{
 		float3 foamLight = saturate(g_wAmbient.rgb + g_wSunColor.rgb * (saturate(g_wSun.z) * g_wSun.w * lit)) * 0.85;
 		// chunk 3h: foam is white: keep only a third of the light's tint (Tournament Desert's orange light made it sand-coloured)
 		foamLight = lerp((float3)dot(foamLight, float3(0.299, 0.587, 0.114)), foamLight, 0.35);
-		const float3 foamColour = lerp(g_fogColor.rgb, foamLight * shroud, fog);
+		const float3 foamColour = lerp(g_fogColor.rgb, (foamLight + .26*g_wSun.w*shore.w*lit) * shroud, fog);
 		// the waves' crests are a little more solid than the standing band (shore.x = 0 without them: the band's 0.4 / 0.6)
 		const float crestMix = saturate(shore.x);
-		colour = additive ? colour + foamColour * (foam * (0.4 + 0.17 * crestMix)) : lerp(colour, foamColour, foam * (0.6 + 0.25 * crestMix));
+		colour = additive ? colour + foamColour * (foam * (0.4 + 0.17 * crestMix)) : lerp(colour, foamColour, foam * (0.68 + 0.26 * crestMix));
 	}
 
 	// RemasterWaterRainRipples: the rings' crests catch some of the sky's light and each new drop shows as a tiny pale
@@ -753,8 +799,16 @@ float4 WaterPixel(PSInput input, const uint kind)
 		const float nh = saturate(dot(n, H));
 		const float sunUp = saturate(g_wSun.z * 4.0);
 		// rain: the sharp mirror-like spark mostly goes, the broad sheen stays (a rougher surface)
-		const float3 glint = g_wSunColor.rgb * (pow(nh, 600.0) * 5.0 * (1.0 - 0.7 * rain) + pow(nh, 60.0) * 0.12) * sunUp;
-		colour += min(glint, g_wPixels.www) * shroud * fog * edge * lit;
+		        // Conserve a broad low-energy lobe when tiny wavelets fall below one
+        // pixel. A soft shoulder rolls off highlights before the HDR bloom pass.
+        const float unresolved = smoothstep(.18,1.9,footprint);
+        const float width = lerp(1590.,215.,unresolved);
+        const float pin = pow(nh,width) * lerp(1.35,.205,unresolved) * (1.-.72*rain);
+        const float sheen = .158*pow(nh,104.) + .037*pow(nh,16.);
+        const float3 glint = g_wSunColor.rgb*(pin+sheen)*sunUp;
+        const float peak = max(glint.r,max(glint.g,glint.b));
+        const float cap = min(g_wPixels.w, .92);
+        colour += glint * (cap/(cap+peak)) * shroud * fog * edge * lit;
 	}
 
 	// chunk 3b: the debug views (-remasterDebugView waterdepth | waterreflect | waterfoam) replace the colour

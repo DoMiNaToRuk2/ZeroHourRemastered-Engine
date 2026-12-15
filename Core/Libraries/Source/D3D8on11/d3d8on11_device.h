@@ -1595,6 +1595,7 @@ private:
 	ID3D11PixelShader* m_waterResolveMSPS = nullptr;
 	ID3D11PixelShader* m_waterPS[2] = {};	///< trapezoid, river
 	ID3D11BlendState* m_waterBlend = nullptr;	///< no blend, rgb written, alpha kept
+	ID3D11ShaderResourceView* m_waterWindSRV = nullptr; // immutable mipmapped gradients (t31)
 	ID3D11SamplerState* m_waterSampler = nullptr;	///< chunk 3b: linear wrap for the sky plane (s9)
 	ID3D11SamplerState* m_waterCmpSampler = nullptr;	///< chunk 3d: a comparison sampler for s8 while F5's map is not bound (no #390)
 	RemasterWaterSky m_waterSky = {};	///< chunk 3b: the armed frame's sky plane (texture null = the gradient)

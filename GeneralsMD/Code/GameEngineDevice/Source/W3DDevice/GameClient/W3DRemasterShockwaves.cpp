@@ -17,6 +17,7 @@
 #include "W3DDevice/GameClient/W3DRemasterShockwaves.h"
 #include "W3DDevice/GameClient/W3DRemasterShockwavesSim.h"
 
+#include "W3DDevice/GameClient/W3DRemasterClouds.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -47,6 +48,28 @@ namespace
 {
 	int s_mode = -1;	///< the resolved switch (-1 = not read yet)
 	ZHRShock::Pool s_pool;
+    // The second flash reuses a common FXList name. Match it back to the first
+    // picture at this location so the standalone Daisy animation keeps its own art.
+    struct AuroraFlash { float x,y; unsigned int frame; bool active; };
+    AuroraFlash s_aurora[64] = {};
+    unsigned s_nextFlash = 0;
+    bool isAuroraFlash(const char* fx, const Coord3D* pos, unsigned frame)
+    {
+        if (!_stricmp(fx,"AirF_FX_AuroraBombExplode")) {
+            s_aurora[s_nextFlash++ % 64] = {pos->x,pos->y,frame,true};
+            return true;
+        }
+        if (_stricmp(fx,"FX_DaisyCutterFinalExplosion")) return false;
+        for (auto& mark : s_aurora) {
+            if (!mark.active || frame-mark.frame>140u) continue;
+            const float dx=mark.x-pos->x, dy=mark.y-pos->y;
+            if (dx*dx+dy*dy<16.f) {
+                mark.active=false;
+                return true;
+            }
+        }
+        return false;
+    }
 	std::unordered_map<unsigned int, ZHRShock::Spec> s_pick;	///< FXList name key -> its ring (kind 0 = none)
 	AsciiString s_map;
 	unsigned int s_lastFrame = 0;
@@ -185,6 +208,7 @@ namespace
 		{
 			s_map = TheGlobalData->m_mapName;
 			s_pool.clear();
+            for (auto& mark : s_aurora) mark.active=false;
 			s_loggedFirst = s_loggedDraw = false;
 			s_lastReport = 0;
 			s_reportedAdded = 0;
@@ -196,7 +220,76 @@ namespace
 	}
 
 	/// FXList tells us an effect was shown at pos (only where the watching player can see it).
-	void blastHook(UnsignedInt nameKey, Real /*scorchRadius*/, Int /*shake*/, const Coord3D* pos)
+	// Rendering only. The existing FX event owns the timing. One low bloom and one rolling rim.
+    void RemasterFireBloom(float x, float y, float ground, unsigned int frame, bool large, bool aurora)
+    {
+        if (!W3DRemasterClouds_Drawing()) return;
+        static const float at[] = { 0.f, .067f, .19f, .44f, 1.f };
+        static const float wide[] = { 24.f, 97.f, 140.f, 163.f, 179.f };
+        static const float tall[] = { 31.f, 58.f, 76.f, 92.f, 114.f };
+        static const float lift[] = { 8.f, 0.f, 0.f, 13.f, 56.f };
+        static const float heat[] = { 10.f, 5.8f, 2.2f, .26f, 0.f };
+        const float scale = large ? 1.18f : .9f;
+        const float seed = fmodf(fabsf(x*.72f+y*.48f), 922.f);
+        for (int rim=0; rim<2; ++rim) {
+            W3DRemasterCloudKey keys[5];
+            for (int i=0; i<5; ++i) {
+                keys[i].at=at[i];
+                W3DRemasterCloudDesc& d=keys[i].desc;
+                ZhrCloudsMath::defaults(d, rim ? W3DREMASTER_CLOUD_TORUS : W3DREMASTER_CLOUD_PUFF);
+                d.x=x; d.y=y;
+                d.z=ground + (rim ? 0.f : lift[i]*scale+(large ? 0.f : 3.f));
+                d.height=tall[i]*scale*(rim ? .42f : (large ? 1.07f : 1.09f));
+                d.radius=wide[i]*scale*(rim ? 1.34f : (large ? 1.f : 1.08f));
+                d.shapeParams[0] = rim ? .72f+.16f*at[i] : 0.f;
+                d.density=rim ? 1.35f : 2.75f;
+                d.opacity=rim ? .59f : .91f-.45f*at[i];
+                d.noiseScale=scale*(rim ? 17.f : 25.f);
+                d.churn = 1.8f;
+                d.rise = rim ? 3.f : 13.f;
+                d.shadow = rim ? .12f : .40f;
+                d.seed=seed+37.f*rim;
+                d.glowX=x; d.glowY=y; d.glowZ=d.z+d.height*.47f;
+                d.glowRadius=d.radius*(rim ? 1.34f : 1.09f);
+                d.glowColor[0]=heat[i]*(rim ? .54f : (large ? 1.f : 1.42f));
+                d.glowColor[1]=d.glowColor[0]*(i==0 ? .8f : i==1 ? .42f : .18f);
+                d.glowColor[2]=d.glowColor[0]*(i==0 ? .33f : .021f);
+                d.litColor[0]=.55f; d.litColor[1]=.39f; d.litColor[2]=.28f;
+                d.shadeColor[0]=.26f; d.shadeColor[1]=.19f; d.shadeColor[2]=.16f;
+            // A short, thin flash hugs the impact. Let the stock particles
+            // and their separate dust fronts stay visible through the glow.
+            if (aurora) {
+                static const float fire[]  = {10.f, 7.f, 3.1f, .62f, 0.f};
+                static const float alpha[] = {.78f, .65f, .47f, .22f, 0.f};
+                d.radius=wide[i]*(rim ? .61f : .43f);
+                d.height=tall[i]*(rim ? .16f : .56f);
+                d.z=ground+(rim ? 1.f : 4.f+lift[i]*.36f);
+                d.density=(rim ? .66f : 1.38f)*(1.f-.75f*at[i]);
+                d.opacity=alpha[i]*(rim ? .48f : 1.f);
+                d.shadow=rim ? .04f : .12f;
+                d.churn=2.3f;
+                d.noiseScale=rim ? 9.f : 14.f;
+                d.rise=rim ? 1.5f : 8.f;
+                d.glowZ=d.z+d.height*.44f;
+                d.glowRadius=d.radius*(rim ? 1.16f : 1.06f);
+                d.glowColor[0]=fire[i]*(rim ? .28f : 1.f);
+                d.glowColor[1]=d.glowColor[0]*(i==0 ? .91f : i==1 ? .55f : .27f);
+                d.glowColor[2]=d.glowColor[0]*(i==0 ? .58f : i==1 ? .15f : .045f);
+                d.litColor[0]=.60f; d.litColor[1]=.54f; d.litColor[2]=.48f;
+                d.shadeColor[0]=.25f; d.shadeColor[1]=.22f; d.shadeColor[2]=.21f;
+            }
+            }
+            if (aurora)
+                W3DRemasterClouds_Spawn(keys,5,frame,rim ? 32u : 47u,.012f,.42f);
+            else
+                W3DRemasterClouds_Spawn(keys,5,frame,rim ? 103u : (large ? 201u : 157u),.012f,.49f);
+        }
+    }
+
+
+
+
+    void blastHook(UnsignedInt nameKey, Real /*scorchRadius*/, Int /*shake*/, const Coord3D* pos)
 	{
 		if (s_mode != 1 || pos == nullptr || TheGameLogic == nullptr || TheTerrainLogic == nullptr || TheNameKeyGenerator == nullptr)
 			return;
@@ -217,7 +310,9 @@ namespace
 		checkMap();
 		// only blasts at ground level (read only): a warhead shot down high in the air leaves no ring on the ground
 		const Real ground = TheTerrainLogic->getGroundHeight(pos->x, pos->y);
-		if (pos->z - ground > 40.0f)
+		// The Daisy Cutter animation ends above rooftops. Preserve the default ground filter elsewhere.
+        const bool raisedBloom = spec.kind == ZHRShock::KIND_BIGBOMB && spec.radius < 285.f;
+        if (pos->z - ground > (raisedBloom ? 95.f : 40.f))
 		{
 			++s_skipAir;
 			return;
@@ -226,6 +321,12 @@ namespace
 		if (s_pool.add(pos->x, pos->y, ground, spec, (int)frame))
 		{
 			++s_byKind[spec.kind];
+            if (spec.kind == ZHRShock::KIND_BIGBOMB)
+                {
+                const AsciiString fx = TheNameKeyGenerator->keyToName((NameKeyType)nameKey);
+                const bool aurora = isAuroraFlash(fx.str(),pos,frame);
+                RemasterFireBloom(pos->x,pos->y,ground,frame,spec.radius > 285.f,aurora);
+            }
 			if (!s_loggedFirst)
 			{
 				s_loggedFirst = true;
@@ -309,6 +410,7 @@ Bool W3DRemasterShockwaves_On()
 void W3DRemasterShockwaves_Reset()
 {
 	s_pool.clear();
+            for (auto& mark : s_aurora) mark.active=false;
 	s_map.clear();
 }
 

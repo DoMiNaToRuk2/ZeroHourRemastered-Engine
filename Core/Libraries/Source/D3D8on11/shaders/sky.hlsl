@@ -167,9 +167,16 @@ float4 ps_sky(float4 position : SV_Position) : SV_Target
 
 float RawDepth(int2 p)
 {
-	const float ms = g_depthMS.Load(p, 0);
 	const float single = g_depth.Load(int3(p, 0));
-	return g_depthMap.z > 1.0 ? ms : single;
+	// A partially covered pixel may have sky at sample zero and black terrain
+	// border at another sample. Find coverage before discarding that pixel.
+	float z = g_depthMS.Load(p, 0);
+	[branch] if (z >= 1.0)
+	{
+		[loop] for (int i = 1; i < (int)g_depthMap.z; ++i)
+			z = min(z, g_depthMS.Load(p, i));
+	}
+	return g_depthMap.z > 1.0 ? z : single;
 }
 
 float4 ps_edge(float4 position : SV_Position) : SV_Target

@@ -2036,6 +2036,19 @@ void W3DModelDraw::adjustTransformMtx(Matrix3D& mtx) const
 	const Vector3* offset = d->getAttachToDrawableBoneOffset(getDrawable());
 	if (offset)
 	{
+		// The Technical variants share a rider but mount it at different heights.
+		// A failed pristine lookup caches the origin. Recover the visual anchor
+		// from this vehicle, retaining the rider's own orientation and scale.
+		if (offset->X == 0.0f && offset->Y == 0.0f && offset->Z == 0.0f &&
+			_stricmp(d->m_attachToDrawableBone.str(), "DUM_TURRET") == 0)
+		{
+			Matrix3D joint(true);
+			if (getDrawable()->getCurrentWorldspaceClientBonePositions("DUM_TURRET", joint))
+			{
+				mtx.Set_Translation(joint.Get_Translation());
+				return;
+			}
+		}
 		Vector3 tmp = mtx.Rotate_Vector(*offset);
 		mtx.Adjust_X_Translation(tmp.X);
 		mtx.Adjust_Y_Translation(tmp.Y);

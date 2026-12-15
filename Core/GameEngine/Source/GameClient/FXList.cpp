@@ -387,19 +387,39 @@ struct RemasterScarAuto
 {
 	Real radius;
 	Bool wreck;
+	Real projectionHeight; // zero for ordinary ground FX
 };
 static std::map<const FXList*, RemasterScarAuto> s_remasterScarAuto;
 static Int s_remasterScarParseShake = REMASTER_SCAR_SHAKE_NONE;
 static Bool s_remasterScarParseHasScorch = false;
 
-static void remasterScarAutoMark(const FXList* list, const Coord3D* pos)
+// True if this effect also handled the crater hook (including a rejected projection).
+static bool remasterScarAutoMark(const FXList* list, const Coord3D* pos)
 {
 	if (pos == nullptr || s_remasterScarAuto.empty() || TheGameClient == nullptr || !RemasterBattleScars_On())
-		return;
+		return false;
 	std::map<const FXList*, RemasterScarAuto>::const_iterator it = s_remasterScarAuto.find(list);
 	if (it == s_remasterScarAuto.end())
-		return;
-	TheGameClient->addScorch(pos, it->second.radius, (Scorches)(it->second.wreck ? REMASTER_SCAR_AUTO_WRECK : REMASTER_SCAR_AUTO_BLAST));
+		return false;
+	const RemasterScarAuto& mark = it->second;
+	if (mark.projectionHeight > 0.0f)
+	{
+		// The final bloom is drawn above the surface. Only move the decal, never the effect
+		// or its owner. Both object and positional FX arrive here after the visibility check.
+		if (!TheTerrainLogic || !TheGameLogic || TheGameLogic->isInShellGame())
+			return true;
+		Coord3D floor = *pos;
+		floor.z = TheTerrainLogic->getGroundHeight(pos->x, pos->y);
+		if (pos->z - floor.z > mark.projectionHeight || TheTerrainLogic->isUnderwater(pos->x, pos->y)
+			|| TheTerrainLogic->getLayerForDestination(pos) != LAYER_GROUND)
+			return true;
+		TheGameClient->addScorch(&floor, mark.radius, (Scorches)REMASTER_SCAR_AUTO_BLAST);
+		if (FXList::s_remasterBlastHook)
+			FXList::s_remasterBlastHook(list->m_remasterNameKey, list->m_remasterScorchRadius, list->m_remasterShake, &floor);
+		return true;
+	}
+	TheGameClient->addScorch(pos, mark.radius, (Scorches)(mark.wreck ? REMASTER_SCAR_AUTO_WRECK : REMASTER_SCAR_AUTO_BLAST));
+	return false;
 }
 
 class ViewShakeFXNugget : public FXNugget
@@ -859,9 +879,9 @@ void FXList::doFXPos(const Coord3D *primary, const Matrix3D* primaryMtx, const R
 		(*it)->doFXPos(primary, primaryMtx, primarySpeed, secondary, overrideRadius);
 	}
 
-	remasterScarAutoMark(this, primary);	// 0 Hour Remastered (battle scars): drawing only, nothing with the switch off
+	const bool projected = remasterScarAutoMark(this, primary);	// 0 Hour Remastered (battle scars): drawing only, nothing with the switch off
 	// 0 Hour Remastered (RemasterBattleScars): tell the drawing code that this effect was shown here (crater decals; look only)
-	if (s_remasterBlastHook != nullptr && primary != nullptr)
+	if (!projected && s_remasterBlastHook != nullptr && primary != nullptr)
 		s_remasterBlastHook(m_remasterNameKey, m_remasterScorchRadius, m_remasterShake, primary);
 	if (s_remasterShockwaveHook != nullptr && primary != nullptr)	// 0 Hour Remastered (RemasterShockwaves): drawing only, null with the switch off
 		s_remasterShockwaveHook(m_remasterNameKey, m_remasterScorchRadius, m_remasterShake, primary);
@@ -937,11 +957,17 @@ const FXList *FXListStore::findFXList(const char* name) const
 	s_remasterScarAuto.erase(&fxl);
 	bool remasterScarWreck = false;
 	const float remasterScarRadius = RemasterBattleScars::autoRadius(remasterScarName.str(), s_remasterScarParseShake, s_remasterScarParseHasScorch, &remasterScarWreck);
-	if (remasterScarRadius > 0.0f)
+	// Only the final visual gets a footprint. The MOAB already has a broad TerrainScorch,
+	// so add just a smaller radial char centre. The existing pools merge coincident FX.
+	const bool fuel = _stricmp(remasterScarName.str(), "FX_DaisyCutterFinalExplosion") == 0;
+	const bool moab = _stricmp(remasterScarName.str(), "WeaponFX_MOAB_Blast") == 0
+		|| _stricmp(remasterScarName.str(), "FX_MOABFinalExplosion") == 0;
+	if (remasterScarRadius > 0.0f || fuel || moab)
 	{
 		RemasterScarAuto entry;
-		entry.radius = remasterScarRadius;
+		entry.radius = moab ? 43.0f : fuel ? 116.0f : remasterScarRadius;
 		entry.wreck = remasterScarWreck;
+		entry.projectionHeight = fuel ? 95.0f : moab ? 40.0f : 0.0f;
 		s_remasterScarAuto[&fxl] = entry;
 	}
 }

@@ -48,10 +48,11 @@ namespace
 {
 	int s_mode = -1;	///< the resolved switch (-1 = not read yet)
 	ZHRCraters::Pool s_pool;
-	std::unordered_map<unsigned int, float> s_pick;	///< FXList name key -> crater radius (0 = none)
+	struct GroundMark { float radius; bool shallow; };
+	std::unordered_map<unsigned int, GroundMark> s_pick;	///< FXList name key -> crater radius (0 = none)
 	AsciiString s_map;
 	unsigned int s_lastFrame = 0;
-	TextureClass* s_tex[ZHRCraters::VARIANTS] = { nullptr, nullptr, nullptr, nullptr };
+	TextureClass* s_tex[ZHRCraters::VARIANTS] = {};
 	float s_texSun[3] = { 0, 0, 0 };
 	bool s_texMade = false;
 	bool s_loggedFirst = false, s_loggedDraw = false, s_demoPlaced = false;
@@ -227,17 +228,17 @@ namespace
 			return;
 		if (TheGameLogic->isInShellGame())
 			return;
-		float radius;
-		std::unordered_map<unsigned int, float>::const_iterator it = s_pick.find(nameKey);
+		GroundMark mark = {};
+		const auto it = s_pick.find(nameKey);
 		if (it != s_pick.end())
-			radius = it->second;
+			mark = it->second;
 		else
 		{
 			const AsciiString name = TheNameKeyGenerator->keyToName((NameKeyType)nameKey);
-			radius = ZHRCraters::pick(name.str(), scorchRadius, shake);
-			s_pick[nameKey] = radius;
+			mark.radius = ZHRCraters::pick(name.str(), scorchRadius, shake, &mark.shallow);
+			s_pick[nameKey] = mark;
 		}
-		if (radius <= 0.0f)
+		if (mark.radius <= 0.0f)
 			return;
 		checkMap();
 		// only blasts on open ground: not in the air or up a building's wall, not on water, bridges or buildings (all read only)
@@ -267,7 +268,7 @@ namespace
 			}
 		}
 		const unsigned int frame = TheGameLogic->getFrame();
-		if (s_pool.add(pos->x, pos->y, ground, radius, frame) && !s_loggedFirst)
+		if (s_pool.add(pos->x, pos->y, ground, mark.radius, frame, mark.shallow) && !s_loggedFirst)
 		{
 			s_loggedFirst = true;
 			const AsciiString name = TheNameKeyGenerator->keyToName((NameKeyType)nameKey);

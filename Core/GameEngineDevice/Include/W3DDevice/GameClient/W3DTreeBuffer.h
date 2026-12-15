@@ -215,12 +215,13 @@ public:
 	void freeTreeBuffers();									 ///< Frees the index and vertex buffers.
 
 private:
-	// 0 Hour Remastered (smoothness checks): these were 30000 / 60000 / 4000. With a far or tilted camera over thick
-	// woodland the trees past the 30000th corner were silently left out (the far side of a forest vanished), and a map
-	// could only hold 4000 trees. Drawing only: the trees' game objects never depended on this list. 64000 corners still
-	// fit the 16-bit index buffer (startVertex + index < 65536).
+	// Both DX8 buffer constructors take 16-bit element counts, including the
+	// guard elements. Pack complete trees into lazily allocated pages.
+	Bool ensureTreePage(Int page);
+	struct StaticFoliage;
+	StaticFoliage* m_staticFoliage;
 	enum { MAX_TREE_VERTEX=64000,
-					MAX_TREE_INDEX=192000,
+					MAX_TREE_INDEX=65520,
 					MAX_TREES=16000};
 	// 0 Hour Remastered (Phase 6, HD trees; docs/HD_TEXTURES.md section 11): MAX_TILES was 512. An HD tree TGA (2x / 4x)
 	// is read as 4x / 16x as many 64-pixel tiles, so the tile list and the atlas (MAX_TEX_WIDTH in updateTexture) are
@@ -229,7 +230,7 @@ private:
 				MAX_TILES = 4096,
 				NUM_SWAY_ENTRIES = 100,
 				MAX_SWAY_TYPES = 10,
-				MAX_BUFFERS = 1,
+				MAX_BUFFERS = 64,
 				SORT_ITERATIONS_PER_FRAME=10};
 	enum {PARTITION_WIDTH_HEIGHT = 100};
 	DX8VertexBufferClass	*m_vertexTree[MAX_BUFFERS];	///<Tree vertex buffer.

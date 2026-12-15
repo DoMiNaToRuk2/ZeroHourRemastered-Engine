@@ -3610,7 +3610,7 @@ static void W3DRemaster_ArmSky()
 		}
 	}
 	f.edgeWidth = W3DRemaster_SkyEdgeWidth((float)border);
-	f.edgeMax = f.edgeWidth > 0.0f ? 0.92f : 0.0f;
+	f.edgeMax = f.edgeWidth > 0.0f ? 1.0f : 0.0f; // Fully replace the outer black shroud at the terrain seam.
 	s_skyArmedPass = s_rendererExt->SetSkyFrame(&f) ? true : false;
 	if (s_skyLogged < 2u && s_skyArmedPass)
 	{

@@ -47,6 +47,7 @@
 #include "water_river_ps.h"
 
 #include <math.h>
+#include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -72,6 +73,88 @@ const UINT WATER_COLOR_SLOT = 22;
 const UINT WATER_CONSTANT_SLOT = 8;
 const UINT WATER_SHADOW_SLOT = 23;	///< chunk 3: F5's shadow map (t23) and its comparison sampler (s8)
 const UINT WATER_SAMPLER_SLOT = 8;
+// Two independent periodic wind-wave slope fields. Integer harmonics wrap without
+// seams, even in the low mip levels. This is built once per device, never on a
+// game update or with the simulation RNG. RG and BA carry the two gradients.
+static HRESULT CreateWindSlopes(ID3D11Device* device, ID3D11ShaderResourceView** result)
+{
+    const int side = 256, levels = 9;
+    const int count = (side * side * 4 - 1) / 3;
+    unsigned char* bytes = static_cast<unsigned char*>(malloc(count * 4));
+    if (!bytes) return E_OUTOFMEMORY;
+    float cs[side];
+    for (int i = 0; i < side; ++i)
+        cs[i] = cosf(i * (6.28318531f / side));
+    unsigned seed = 0x34d91c07u;
+    for (int band = 0; band < 2; ++band)
+    {
+        const int harmonics = 112;
+        struct Mode { int k, l, phase; float dx, dy; } mode[harmonics];
+        for (int i = 0; i < harmonics; ++i)
+        {
+            seed = 1664525u * seed + 1013904223u;
+            // Log-spaced wavelengths, with an oblique secondary wind direction.
+            float theta = (int(seed >> 16) - 32768) * (1.34f / 32768.0f) + (band ? -0.46f : 0.38f);
+            float radius = 5.5f * expf(2.28f * (i + 0.5f) / harmonics);
+            int k = int(floorf(radius * cosf(theta) + 0.5f));
+            int l = int(floorf(radius * sinf(theta) + 0.5f));
+            seed = 1664525u * seed + 1013904223u;
+            float amp = (7.85f - 2.15f * i / harmonics) / sqrtf(float(k*k + l*l));
+            mode[i] = {k, l, int(seed >> 24), amp * k, amp * l};
+        }
+        for (int y = 0; y < side; ++y)
+        for (int x = 0; x < side; ++x)
+        {
+            float dx = 128.f, dy = 128.f;
+            for (int i = 0; i < harmonics; ++i)
+            {
+                const Mode& m = mode[i];
+                float a = cs[(x*m.k + y*m.l + m.phase) & (side-1)];
+                dx += a*m.dx;
+                dy += a*m.dy;
+            }
+            unsigned char* dest = bytes + 4*(y*side+x) + 2*band;
+            dest[0] = (unsigned char)(dx < 0.f ? 0.f : dx > 255.f ? 255.f : dx);
+            dest[1] = (unsigned char)(dy < 0.f ? 0.f : dy > 255.f ? 255.f : dy);
+        }
+    }
+    D3D11_SUBRESOURCE_DATA images[levels] = {};
+    unsigned char* level = bytes;
+    for (int i = 0; i < levels; ++i)
+    {
+        int w = side >> i;
+        images[i].pSysMem = level;
+        images[i].SysMemPitch = UINT(4*w);
+        unsigned char* next = level + 4*w*w;
+        for (int y = 0; y < w/2; ++y)
+        for (int x = 0; x < w/2; ++x)
+        for (int c = 0; c < 4; ++c)
+        {
+            unsigned char* src = level + 8*(y*w+x) + c;
+            next[4*(y*(w/2)+x)+c] = (unsigned char)((src[0] + src[4] + src[4*w] + src[4*w+4] + 2) >> 2);
+        }
+        level = next;
+    }
+    D3D11_TEXTURE2D_DESC desc = {};
+    desc.Width = desc.Height = side;
+    desc.MipLevels = levels;
+    desc.ArraySize = 1;
+    desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    desc.SampleDesc.Count = 1;
+    desc.Usage = D3D11_USAGE_IMMUTABLE;
+    desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    ID3D11Texture2D* tex = nullptr;
+    HRESULT hr = device->CreateTexture2D(&desc, images, &tex);
+    free(bytes);
+    if (SUCCEEDED(hr))
+    {
+        hr = device->CreateShaderResourceView(tex, nullptr, result);
+        tex->Release();
+    }
+    return hr;
+}
+
+const UINT WATER_WIND_SLOT = 31;
 const UINT WATER_SKY_SLOT = 25;	///< chunk 3b: the sky plane's texture (t25; t24 is F7's) and its sampler (s9)
 const UINT WATER_SKY_SAMPLER_SLOT = 9;
 
@@ -404,6 +487,11 @@ bool NativeDevice8::WaterEnsureObjects(UINT width, UINT height)
 			hr = m_device->CreatePixelShader(g_water_trapezoid_ps, sizeof(g_water_trapezoid_ps), nullptr, &m_waterPS[0]);
 		if (SUCCEEDED(hr))
 			hr = m_device->CreatePixelShader(g_water_river_ps, sizeof(g_water_river_ps), nullptr, &m_waterPS[1]);
+		if (SUCCEEDED(hr))
+		{
+			what = "wind-wave slopes";
+			hr = CreateWindSlopes(m_device, &m_waterWindSRV);
+		}
 		if (SUCCEEDED(hr))
 		{
 			what = "constant buffers";
@@ -799,6 +887,7 @@ void NativeDevice8::WaterBind(UINT kind)
 	// chunk 3d: s8 always holds a comparison sampler and s9 the sky's sampler (the shader declares both; an empty or wrong-type
 	// slot is D3D11 #390 in the debug layer even where the branch that samples it is not taken)
 	m_context->PSSetSamplers(WATER_SAMPLER_SLOT, 1, m_waterShadowBound ? &m_shadowCmpSampler : &m_waterCmpSampler);
+	m_context->PSSetShaderResources(WATER_WIND_SLOT, 1, &m_waterWindSRV);
 	m_context->PSSetSamplers(WATER_SKY_SAMPLER_SLOT, 1, &m_waterSampler);
 	if (skySRV)
 		m_context->PSSetShaderResources(WATER_SKY_SLOT, 1, &skySRV);
@@ -825,6 +914,7 @@ void NativeDevice8::ReleaseWater()
 	SafeRelease(m_waterPS[0]);
 	SafeRelease(m_waterPS[1]);
 	SafeRelease(m_waterBlend);
+	SafeRelease(m_waterWindSRV);
 	SafeRelease(m_waterSampler);
 	SafeRelease(m_waterCmpSampler);
 	SafeRelease(m_waterResolveConstants);

@@ -54,6 +54,7 @@
 #include "GameLogic/Object.h"
 #include "W3DDevice/GameClient/W3DAssetManager.h"
 #include "W3DDevice/GameClient/W3DDisplay.h"
+#include "Common/RemasterHDUnits.h"
 #include "W3DDevice/GameClient/W3DRemasterRoadWheels.h"
 #include "Common/ArchiveFileSystem.h"
 #include <vector>
@@ -250,6 +251,27 @@ void W3DTankDraw::updateTreadPositions(Real uvDelta)
 	}
 }
 
+// Keep the stock hierarchy and the model manifest intact. The new HD running
+// surfaces are non-colliding visual parts on the same bone as the chassis.
+// A CVTank already has linear-mapped strips, but its INI supplies no rate.
+static Int remasterBeltFamily(RenderObjClass *model)
+{
+	if (!model || !model->Get_Name() || !TheGlobalData)
+		return 0;
+	const Int option = TheGlobalData->m_remasterHDUnitsDir.isNotEmpty() ? 1 : TheGlobalData->m_remasterHDUnits;
+	if (!RemasterHDUnits_SwitchOn(option, TheGlobalData->m_remasterHDUnitsSwitch.str()))
+		return 0;
+	static const char* const hosts[] = {
+		"AVGuardDr", "AVTomahawk", "AVTomahawk_D",
+		"NVBtmstr", "NVBtmstr_D", "NVBtmstrNG", "NVBtmstrNG_D",
+		"CVTank", "CVTank_D"
+	};
+	for (Int i = 0; i < 9; ++i)
+		if (_stricmp(model->Get_Name(), hosts[i]) == 0)
+			return i + 1;
+	return 0;
+}
+
 /**Grab pointers to the sub-meshes for each tread*/
 void W3DTankDraw::updateTreadObjects()
 {
@@ -260,48 +282,76 @@ void W3DTankDraw::updateTreadObjects()
 		REF_PTR_RELEASE(m_treads[i].m_robj);
 	m_treadCount = 0;
 
-	//Make sure this object has defined a speed for tread scrolling.
-	if (getW3DTankDrawModuleData() && getW3DTankDrawModuleData()->m_treadAnimationRate && robj)
+	const Int family = remasterBeltFamily(robj);
+	if (getW3DTankDrawModuleData() && robj && (getW3DTankDrawModuleData()->m_treadAnimationRate || family))
 	{
-		for (Int i=0; i < robj->Get_Num_Sub_Objects() && m_treadCount < MAX_TREADS_PER_TANK; i++)
-		{
-			RenderObjClass *subObj=robj->Get_Sub_Object(i);
-			const char *meshName;
-			//Check if subobject name starts with "TREADS".
-			if (subObj && subObj->Class_ID() == RenderObjClass::CLASSID_MESH && subObj->Get_Name()
-				&& ( (meshName=strchr(subObj->Get_Name(),'.') ) != nullptr && *(meshName++))
-				&&_strnicmp(meshName,"TREADS", 6) == 0)
-			{	//check if sub-object has the correct material to do texture scrolling.
-				MaterialInfoClass *mat=subObj->Get_Material_Info();
-				if (mat)
-				{	for (Int j=0; j<mat->Vertex_Material_Count(); j++)
-					{
-						VertexMaterialClass *vmaterial=mat->Peek_Vertex_Material(j);
-						LinearOffsetTextureMapperClass *mapper=(LinearOffsetTextureMapperClass *)vmaterial->Peek_Mapper();
-						if (mapper && mapper->Mapper_ID() == TextureMapperClass::MAPPER_ID_LINEAR_OFFSET)
-						{	mapper->Set_UV_Offset_Delta(Vector2(0,0));	//disable automatic scrolling
-							subObj->Add_Ref();	//increase reference since we're storing the pointer
-							m_treads[m_treadCount].m_robj=subObj;
-							m_treads[m_treadCount].m_type = TREAD_MIDDLE;	//default type
-							subObj->Set_User_Data(&m_treads[m_treadCount].m_materialSettings);	//tell W3D about custom material settings
-							m_treads[m_treadCount].m_materialSettings.customUVOffset=Vector2(0,0);
-							switch (meshName[6])	//check next character after 'TREADS'
-							{
-								case 'L':
-								case 'l':	m_treads[m_treadCount].m_type = TREAD_LEFT;
-										break;
-								case 'R':
-								case 'r':	m_treads[m_treadCount].m_type = TREAD_RIGHT;
-										break;
-							}
-							m_treadCount++;
-						}
-					}
-					REF_PTR_RELEASE(mat);
-				}
+		auto bindBelt = [this](RenderObjClass* mesh, char side) {
+			if (!mesh || mesh->Class_ID() != RenderObjClass::CLASSID_MESH || m_treadCount >= MAX_TREADS_PER_TANK)
+				return;
+			MaterialInfoClass* mat = mesh->Get_Material_Info();
+			if (!mat)
+				return;
+			for (Int j = 0; j < mat->Vertex_Material_Count(); ++j)
+			{
+				VertexMaterialClass* material = mat->Peek_Vertex_Material(j);
+				if (!material || !material->Peek_Mapper() || material->Peek_Mapper()->Mapper_ID() != TextureMapperClass::MAPPER_ID_LINEAR_OFFSET)
+					continue;
+				auto* mapper = static_cast<LinearOffsetTextureMapperClass*>(material->Peek_Mapper());
+				mapper->Set_UV_Offset_Delta(Vector2(0, 0));
+				TreadObjectInfo& strip = m_treads[m_treadCount++];
+				mesh->Add_Ref();
+				strip.m_robj = mesh;
+				strip.m_type = (side == 'L' || side == 'l') ? TREAD_LEFT :
+					(side == 'R' || side == 'r') ? TREAD_RIGHT : TREAD_MIDDLE;
+				strip.m_materialSettings.customUVOffset.Set(0, 0);
+				mesh->Set_User_Data(&strip.m_materialSettings);
+				break;
 			}
-			REF_PTR_RELEASE(subObj);
+			REF_PTR_RELEASE(mat);
+		};
+
+		for (Int i = 0; i < robj->Get_Num_Sub_Objects() && m_treadCount < MAX_TREADS_PER_TANK; ++i)
+		{
+			RenderObjClass* sub = robj->Get_Sub_Object(i);
+			const char* dot = sub && sub->Get_Name() ? strchr(sub->Get_Name(), '.') : nullptr;
+			if (dot && _strnicmp(dot + 1, "TREADS", 6) == 0)
+				bindBelt(sub, dot[7]);
+			REF_PTR_RELEASE(sub);
 		}
+
+		if (family >= 1 && family <= 7 && m_treadCount == 0 && W3DDisplay::m_assetManager && getDrawable())
+		{
+			const Int bone = robj->Get_Bone_Index("CHASSIS");
+			for (Int side = 0; bone > 0 && side < 2; ++side)
+			{
+				char part[] = "ZHR_B01L";
+				part[6] = static_cast<char>('0' + family);
+				part[7] = side ? 'R' : 'L';
+				RenderObjClass* belt = robj->Get_Sub_Object_By_Name(part);
+				if (!belt)
+				{
+					belt = W3DDisplay::m_assetManager->Create_Render_Obj(part, getDrawable()->getScale(), 0);
+					if (belt && belt->Class_ID() == RenderObjClass::CLASSID_MESH)
+					{
+						belt->Set_Collision_Type(0);
+						robj->Add_Sub_Object_To_Bone(belt, bone);
+					}
+				}
+				bindBelt(belt, part[7]);
+				REF_PTR_RELEASE(belt);
+			}
+		}
+#if defined(GENERALS_ONLINE)
+		if (family)
+		{
+			static Bool logged[10] = {};
+			if (!logged[family])
+			{
+				NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterTreads: %s, %d scrolling strips", robj->Get_Name(), m_treadCount);
+				logged[family] = TRUE;
+			}
+		}
+#endif
 	}
 
 	m_prevRenderObj = robj;
@@ -426,9 +476,28 @@ static std::vector<RemasterRoadWheelRow>& remasterRoadWheelRows()
 	return s_rows;
 }
 
+// Three W3DTankDraw condition models already carry physical tyres on independent
+// pivots. They never pass through W3DTruckDraw. The axes here are mesh-local.
+// Stable labels also preserve the crawler's angles across a damage transition.
+static const char s_nativeCrawler[] = "NVTCrawler";
+static const char s_nativeRepairDrone[] = "AVRepairDr";
+
+static void setNativeTyreRotation(Matrix3D& rotation, const char* family, Real angle)
+{
+	if (family == s_nativeRepairDrone)
+		rotation.Rotate_Z(-angle); // the repair drone's local -Z points along model +Y
+	else
+		rotation.Rotate_Y(angle);
+}
+
 void W3DRemasterRoadWheels::detach()
 {
-	if (m_Model != nullptr && m_Host != nullptr)
+	if (m_Model != nullptr && m_Model == m_Host)
+	{
+		for (Int i = 0; i < m_Count; ++i)
+			m_Host->Release_Bone(m_Bone[i]);
+	}
+	else if (m_Model != nullptr && m_Host != nullptr)
 		m_Host->Remove_Sub_Object(m_Model);
 	REF_PTR_RELEASE(m_Model);
 	REF_PTR_RELEASE(m_Host);
@@ -547,6 +616,69 @@ void W3DRemasterRoadWheels::update(RenderObjClass* robj, const Drawable* drawabl
 #endif
 			}
 		}
+		else if (found == nullptr && name != nullptr && robj->Get_HTree() != nullptr)
+		{
+			const AsciiString modelName(name);
+			const Bool repair = modelName.compareNoCase("AVRepairDr") == 0;
+			const Bool crawler = modelName.compareNoCase("NVTCrawler") == 0 ||
+				modelName.compareNoCase("NVTCrawler_D") == 0;
+			if (repair || crawler)
+			{
+				static const char* const tires[] = { "TIRE01", "TIRE02", "TIRE03", "TIRE04" };
+				static const char* const wheels[] = { "WHEEL01", "WHEEL02", "WHEEL03", "WHEEL04",
+					"WHEEL05", "WHEEL06", "WHEEL07", "WHEEL08" };
+				const Int total = repair ? 4 : 8;
+				const char* family = repair ? s_nativeRepairDrone : s_nativeCrawler;
+				const Matrix3D identity(1);
+				// Validate the full set first. Never claim a pivot controlled by another draw module.
+				Int i = 0;
+				for (; i < total; ++i)
+				{
+					const Int b = robj->Get_Bone_Index(repair ? tires[i] : wheels[i]);
+					if (b <= 0 || robj->Is_Bone_Captured(b) || robj->Get_Num_Sub_Objects_On_Bone(b) < 1)
+						break;
+					RenderObjClass* mesh = robj->Get_Sub_Object_On_Bone(0, b);
+					if (mesh == nullptr)
+						break;
+					AABoxClass box;
+					mesh->Get_Obj_Space_Bounding_Box(box);
+					REF_PTR_RELEASE(mesh);
+					const Real radius = repair ? box.Extent.Y : box.Extent.Z;
+					if (radius <= 0.01f)
+						break;
+					Matrix3D pivot;
+					robj->Get_HTree()->Simple_Evaluate_Pivot(b, identity, &pivot);
+					m_Bone[i] = b;
+					m_Radius[i] = radius;
+					m_Y[i] = pivot.Get_Translation().Y + (repair ? -box.Center.Z : box.Center.Y);
+					m_Angle[i] = prevAddOn == family && i < prevCount ? prevAngle[i] : 0.0f;
+				}
+				if (i == total)
+				{
+					m_Model = m_Host;
+					m_Model->Add_Ref(); // balances the second release in detach(), never self-attach
+					m_AddOn = family;
+					m_Count = total;
+					for (Int j = 0; j < total; ++j)
+					{
+						Matrix3D spin(1);
+						setNativeTyreRotation(spin, family, m_Angle[j]);
+						m_Model->Capture_Bone(m_Bone[j]);
+						m_Model->Control_Bone(m_Bone[j], spin);
+					}
+#if defined(GENERALS_ONLINE)
+					static Bool logged[3] = { FALSE, FALSE, FALSE };
+					const Int variant = repair ? 0 : (modelName.compareNoCase("NVTCrawler_D") == 0 ? 2 : 1);
+					if (!logged[variant])
+					{
+						logged[variant] = TRUE;
+						NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterRoadWheels: %s, %d native turning tyres",
+							name, total);
+					}
+#endif
+				}
+			}
+		}
 	}
 	if (m_Model == nullptr || m_Count == 0 || transformMtx == nullptr)
 		return;
@@ -576,13 +708,19 @@ void W3DRemasterRoadWheels::update(RenderObjClass* robj, const Drawable* drawabl
 		if (dx * dx + dy * dy < 400.0f && fabs(dyaw) < 0.5f && (dx != 0.0f || dy != 0.0f || dyaw != 0.0f))
 		{
 			const Real forward = dx * fx + dy * fy;
+			// Only the tracked road-wheel overlays use half speed. Native tyres
+			// (the repair drone and troop crawler) still travel at their original rate.
+			const Real rollScale = m_Model == m_Host ? 1.0f : 0.5f;
 			for (Int i = 0; i < m_Count; ++i)
 			{
-				Real a = m_Angle[i] + remasterRoadWheelRoll(forward, dyaw, m_Y[i], m_Radius[i]);
+				Real a = m_Angle[i] + rollScale * remasterRoadWheelRoll(forward, dyaw, m_Y[i], m_Radius[i]);
 				a -= 2.0f * PI * WWMath::Floor(a / (2.0f * PI));
 				m_Angle[i] = a;
 				Matrix3D spin(1);
-				spin.Rotate_Y(a);
+				if (m_Model == m_Host)
+					setNativeTyreRotation(spin, m_AddOn, a);
+				else
+					spin.Rotate_Y(a);
 				m_Model->Control_Bone(m_Bone[i], spin);
 			}
 #if defined(GENERALS_ONLINE)
@@ -591,12 +729,12 @@ void W3DRemasterRoadWheels::update(RenderObjClass* robj, const Drawable* drawabl
 			static Bool s_loggedTurn = FALSE;
 			if (!s_loggedTurn)
 			{
-				s_turned += fabs(remasterRoadWheelRoll(forward, dyaw, m_Y[0], m_Radius[0]));
+				s_turned += fabs(rollScale * remasterRoadWheelRoll(forward, dyaw, m_Y[0], m_Radius[0]));
 				if (s_turned > 60.0f)
 				{
 					s_loggedTurn = TRUE;
-					NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterRoadWheels: wheels are turning (%s, 60 radians so far)",
-						m_Model->Get_Name() ? m_Model->Get_Name() : "?");
+					NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterRoadWheels: wheels are turning (%s, 60 radians so far, scale %.2f)",
+						m_Model->Get_Name() ? m_Model->Get_Name() : "?", rollScale);
 				}
 			}
 #endif
@@ -714,7 +852,10 @@ void W3DTankDraw::doDrawModule(const Matrix3D* transformMtx)
 	{
 		PhysicsTurningType turn=physics->getTurning();
 		Real offset_u;
-		Real treadScrollSpeed=getW3DTankDrawModuleData()->m_treadAnimationRate;
+		// A zero rate can reach this branch only for the allowlisted models
+		// with real scrolling strips. Use the same units as the Crusader's INI.
+		const Real configuredRate = getW3DTankDrawModuleData()->m_treadAnimationRate;
+		const Real treadScrollSpeed = configuredRate != 0.0f ? configuredRate : ConvertVelocityInSecsToFrames(2.0f);
 		TreadObjectInfo *pTread=m_treads;
 		Real maxSpeed=obj->getAIUpdateInterface()->getCurLocomotorSpeed();
 

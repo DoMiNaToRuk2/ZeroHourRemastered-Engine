@@ -65,13 +65,23 @@ namespace ZHRCraters
 
 	/// The crater radius for a blast effect (FXList) that was shown on the ground, 0 = no crater. `name` = the FXList's
 	/// name, scorchRadius = its TerrainScorch radius (0 = none), shake = its camera shake (0 none, 1 subtle .. 4 severe, 5 cine).
-	inline float pick(const char* name, float scorchRadius, int shake)
+	inline float pick(const char* name, float scorchRadius, int shake, bool* shallow = nullptr)
 	{
+		if (shallow) *shallow = false;
 		char n[96];
 		size_t i = 0;
 		for (; name != nullptr && name[i] != 0 && i < sizeof(n) - 1; ++i)
 			n[i] = (char)tolower((unsigned char)name[i]);
 		n[i] = 0;
+		// A shallow, smaller centre inside the wider soot layer. No crater during setup.
+		if (!strcmp(n, "fx_daisycutterexplode") || !strcmp(n, "fx_moabexplode"))
+			return 0.0f;
+		const bool fuel = !strcmp(n, "fx_daisycutterfinalexplosion");
+		if (fuel || !strcmp(n, "fx_moabfinalexplosion") || !strcmp(n, "weaponfx_moab_blast"))
+		{
+			if (shallow) *shallow = true;
+			return fuel ? 17.0f : 24.0f;
+		}
 		// only things that go off: shells, bombs, missiles, mines and the like ...
 		const bool weapon = has(n, "detonat") || has(n, "bomb") || has(n, "barrage") || has(n, "blast") || has(n, "howitzer") || has(n, "shell")
 			|| has(n, "missile") || has(n, "rocket") || has(n, "artillery") || has(n, "nuke") || has(n, "daisycutter") || has(n, "moab")
@@ -109,7 +119,8 @@ namespace ZHRCraters
 	// ------------------------------------------------------------------------------------------------------------------
 	// The capped list
 	// ------------------------------------------------------------------------------------------------------------------
-	const int VARIANTS = 4;				///< different crater pictures
+	const int SHALLOW = 4; // indices 0..3 are the original ground impacts
+	const int VARIANTS = SHALLOW + 1;				///< different crater pictures
 	const int MAX_CAP = 256;
 	const int SPARE = 16;				///< craters still fading out may sit on top of the cap
 	const unsigned int FADE_IN = 10;	///< logic frames (the explosion's flash hides it)
@@ -176,7 +187,7 @@ namespace ZHRCraters
 
 		/// A blast at (x, y). Returns true when the list changed. A blast on top of an existing crater only makes that one
 		/// bigger (never a pile of identical pictures); a full list starts fading its oldest crater out.
-		bool add(float x, float y, float z, float radius, unsigned int frame)
+		bool add(float x, float y, float z, float radius, unsigned int frame, bool shallow = false)
 		{
 			if (cap <= 0 || radius <= 0.0f)
 				return false;
@@ -191,6 +202,7 @@ namespace ZHRCraters
 					bool changed = false;
 					if (radius > c[i].radius * 1.15f)
 					{
+						if (shallow) c[i].variant = SHALLOW;
 						c[i].radius = radius;		// a bigger blast in the same hole: the hole grows
 						changed = true;
 					}
@@ -228,7 +240,7 @@ namespace ZHRCraters
 			const unsigned int h = hash2(qx, qy, 0xC4A7E5u);
 			k.x = x; k.y = y; k.z = z;
 			k.radius = clamp(radius * (0.88f + 0.24f * (float)(h & 0xFF) / 255.0f), RADIUS_MIN, RADIUS_MAX);
-			k.variant = (int)((h >> 8) % (unsigned int)VARIANTS);
+			k.variant = shallow ? SHALLOW : (int)((h >> 8) % (unsigned int)SHALLOW);
 			k.tint = 0.88f + 0.18f * (float)((h >> 16) & 0xFF) / 255.0f;
 			k.born = frame;
 			k.fadeFrom = 0;
@@ -350,6 +362,26 @@ namespace ZHRCraters
 				shade = mix(shade, 1.0f, t);
 				a = fa;
 			}
+		}
+		if (variant == SHALLOW)
+		{
+			// Airburst: keep the local soil visible through a shallow, broken ash rim.
+			// Baked once with the other decals. Directional noise is continuous across +/- pi.
+			const float grit = fbm(u * 49.0f, v * 49.0f, seed + 261);
+			const float fan = fbm(cosf(ang) * 13.0f + r, sinf(ang) * 13.0f - r, seed + 101);
+			const float edge = q + (fan - 0.5f) * 0.46f + (grain - 0.5f) * 0.42f;
+			const float lip = smooth(0.52f, 1.0f, edge) * smooth(1.54f, 1.0f, edge);
+			const float ash = smooth(0.37f, 0.78f, patch * 0.38f + grain * 0.35f + grit * 0.27f);
+			const float body = smooth(1.68f, 0.63f, edge);
+			const float dust = smooth(1.99f, 0.94f, edge) * smooth(0.48f, 0.75f, fan);
+			const float tone = 0.13f + 0.24f * ash + 0.19f * lip + 0.12f * (grit - 0.5f);
+			const float coverage = body * (0.68f + 0.22f * (grain - 0.5f)) + lip * 0.15f + dust * 0.26f;
+			const float blend = smooth(0.0f, 0.32f, coverage);
+			col[0] = mix(col[0], tone, blend);
+			col[1] = mix(col[1], tone * (0.94f - 0.08f * lip), blend);
+			col[2] = mix(col[2], tone * (0.87f - 0.15f * lip), blend);
+			a = a * (1.0f - blend) * 0.58f + coverage;
+			shade = mix(1.0f, shade, 0.58f);
 		}
 		a *= smooth(0.985f, 0.90f, r);		// exactly nothing at the picture's edge
 		const float mx = fabsf(u) > fabsf(v) ? fabsf(u) : fabsf(v);

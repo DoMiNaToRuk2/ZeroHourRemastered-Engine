@@ -82,29 +82,31 @@ void NativeDevice8::WorldSceneDone()
 	MsaaRunClose();	// G64 chunk 3
 	if (m_taaArmed)
 		TaaAtSceneDone();	// F9 chunk 4 boards (-remasterTaaPoint scene): TAA here, before the curve, bloom and a render scale's end
-	// cloudcore track: the volumetric clouds over the complete 3D scene, before the heat haze (which then shimmers over them) and the distance haze
-	if (m_cloudArmed)
-	{
-		CloudApply();
-		m_cloudArmed = false;
-	}
-	// heat haze track: the shimmering air over heat sources, on the complete 3D scene, before the distance haze and everything after it
-	if (m_hazeArmed)
-	{
-		HazeApply();
-		m_hazeArmed = false;
-	}
-	// sky track: the map's border strip fades into the far land (before the distance haze, which then lies over both)
-	if (m_skyEdgeArmed)
-	{
-		SkyEdgeApply();
-		m_skyEdgeArmed = false;
-	}
+	// Border fade and distance fog read opaque depth. Composite both before the
+	// volume so the map outline cannot be painted across foreground clouds.
 	// fog track: the haze over the complete 3D scene, before the curve, bloom, a render scale's end and the drawables' icon UI
 	if (m_fogArmed)
 	{
 		FogApply();
 		m_fogArmed = false;
+	}
+	// sky track: the map's border strip fades into the far land (after fog, matching the already hazed sky beyond the terrain)
+	if (m_skyEdgeArmed)
+	{
+		SkyEdgeApply();
+		m_skyEdgeArmed = false;
+	}
+	// cloudcore track: the volumetric clouds over the complete 3D scene, before the heat haze (which then shimmers over them)
+	if (m_cloudArmed)
+	{
+		CloudApply();
+		m_cloudArmed = false;
+	}
+	// heat haze track: the shimmering air over heat sources, after the fog, border fade and cloud volume
+	if (m_hazeArmed)
+	{
+		HazeApply();
+		m_hazeArmed = false;
 	}
 	// W4: the view's 3D scene is complete. A scaled world (render scale) ends here: it is downsampled into the back buffer,
 	// so the drawables' icon UI, the floating text, the 2D scene and the UI that follow are drawn at the back buffer's size

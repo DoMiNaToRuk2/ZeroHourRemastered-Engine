@@ -56,6 +56,8 @@
 #include "WW3D2/texture.h"
 #include "W3DDevice/GameClient/W3DRemasterNukeGlowMath.h"	// 0 Hour Remastered (nukeglow): the nuclear ground glow, round and soft
 #include <unordered_map>
+#include "GameClient/Snow.h"
+#include "W3DDevice/GameClient/W3DRemasterSnowSim.h"
 #include <math.h>
 
 bool RemasterGroundParticles_On();	// GlobalData.cpp: Options.ini RemasterGroundParticles / -remasterGroundParticles on|off
@@ -143,6 +145,235 @@ static Bool W3DRemasterNukeGlow_Is(ParticleSystem* sys)
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterNukeGlow: system '%s' (picture %s, tint %.2f %.2f %.2f) is drawn as a round soft ground glow",
 			tmpl->getName().str(), sys->getParticleTypeName().str(), r, g, b);
 	return glow;
+}
+
+// Render-only track dust. No simulation RNG or emitter changes.
+static float DustNoise(float x, float y)
+{
+	auto value = [](unsigned i, unsigned j) {
+		unsigned h = i*0x1f123bb5u ^ j*0x9e3779b9u;
+		h ^= h >> 16; h *= 0x7feb352du; h ^= h >> 15;
+		return float(h & 65535u) / 65535.f;
+	};
+	const unsigned i = unsigned(x), j = unsigned(y);
+	float u = x-i, v = y-j;
+	u *= u*(3.f-2.f*u); v *= v*(3.f-2.f*v);
+	return (1.f-v)*((1.f-u)*value(i,j)+u*value(i+1,j)) + v*((1.f-u)*value(i,j+1)+u*value(i+1,j+1));
+}
+
+// Renderer-only portrait of one soft suspended cloud. Keep the shared
+// DaisyExplosionGas wisps on their own path (they also accompany other FX).
+static TextureClass* RemasterMistTexture()
+{
+    static TextureClass* image = nullptr;
+    static bool tried = false;
+    if (tried) return image;
+    tried = true;
+    const Int N = 256;
+    SurfaceClass* surface = NEW_REF(SurfaceClass, (N, N, WW3D_FORMAT_A8R8G8B8));
+    if (!surface) return nullptr;
+    int pitch = 0;
+    unsigned char* pixels = (unsigned char*)surface->Lock(&pitch);
+    if (!pixels) { REF_PTR_RELEASE(surface); return nullptr; }
+
+    auto saturate = [](float f) { return f < 0.f ? 0.f : f > 1.f ? 1.f : f; };
+    for (int y=0; y<N; ++y) {
+        UnsignedInt* row = (UnsignedInt*)(pixels + y*pitch);
+        for (int x=0; x<N; ++x) {
+            const float u = (x+.5f)/N, v = (y+.5f)/N;
+            const float a = u*2.f-1.f, b = v*2.f-1.f;
+            const float envelope = saturate(1.f - a*a - b*b);
+            float px = u + .29f*(DustNoise(5.f+4.f*u, 4.f*v)-.5f);
+            float py = v + .29f*(DustNoise(4.f*u, 8.f+4.f*v)-.5f);
+            float n = 0.f;
+            for (float f=4.3f, w=.54f; f<43.f; f*=2.08f,w*=.45f)
+            {
+                n += w*(DustNoise((2.f+px)*f,(2.f+py)*f)-.5f);
+                const float next = .8f*px - .6f*py;
+                py = .6f*px+.8f*py;
+                px = next;
+            }
+            // Soft extinction in the hollows and a pale luminous fringe
+            // around thinner lobes. The feather reaches zero on every edge.
+            const float column = saturate(envelope*.91f+1.7f*n-.10f);
+            const float alpha = envelope*(.07f+.93f*column*column*(3.f-2.f*column));
+            const float rim = saturate(1.25f-column*.89f+.22f*n);
+            const unsigned shade = unsigned(255.f*(.47f+.53f*rim));
+            row[x]=(unsigned(alpha*255.f)<<24)|(shade*0x010101u);
+        }
+    }
+    surface->Unlock();
+    image=NEW_REF(TextureClass, (surface, MIP_LEVELS_ALL));
+    REF_PTR_RELEASE(surface);
+    if (image) {
+        auto& filter=image->Get_Filter();
+        filter.Set_Min_Filter(TextureFilterClass::FILTER_TYPE_BEST);
+        filter.Set_Mag_Filter(TextureFilterClass::FILTER_TYPE_BEST);
+        filter.Set_Mip_Mapping(TextureFilterClass::FILTER_TYPE_BEST);
+        filter.Set_U_Addr_Mode(TextureFilterClass::TEXTURE_ADDRESS_CLAMP);
+        filter.Set_V_Addr_Mode(TextureFilterClass::TEXTURE_ADDRESS_CLAMP);
+    }
+    return image;
+}
+
+// Existing render-side day/night light. No new world clock.
+bool W3DRemaster_DayNightActive();
+float W3DRemaster_DayNightNight();
+
+static void RemasterDrawMist(unsigned seed, float age, const Coord3D& centre, float night,
+                             Vector3& pos, float& radius, Vector4& c, uint8& angle)
+{
+    // Only the displayed copies roll and rise. The original emission, drift,
+    // fade, lifetime and depth-tested sprite ordering remain in the engine.
+    const unsigned h=(seed*2654435761u) ^ (seed*1597334677u >> 7);
+    const float layer=float(h&255u)/255.f;
+    const float phase=float((h>>8)&255u)*.02454f;
+    const float grow=age<23.f ? age/23.f : 1.f;
+    const float lift=grow*(2.f-grow);
+    const float roll=phase+age*(.027f+.012f*layer);
+    const float lit=.70f+.27f*layer+.05f*sinf(roll);
+    // Group nearby sprites into patches of vapour with glimpses through
+    // to the scene. World-space sampling avoids swimming on camera pans.
+    const float patch = .5f+.5f*sinf(pos.X*.087f+1.4f*sinf(pos.Y*.064f))*
+                                      cosf(pos.Y*.113f+.7f*cosf(pos.X*.079f));
+    const float veil = age < 45.f ? 0.f : age > 82.f ? 1.f : (age-45.f)/37.f;
+    // Leave a view of the existing flash through the middle, with a warmer
+    // edge while the original alpha fades down to zero.
+    const float dx=pos.X-centre.x, dy=pos.Y-centre.y;
+    const float d2=dx*dx+dy*dy;
+    const float core=1.f/(1.f+d2/1450.f);
+    const float warm=veil*veil;
+    pos.Z += lift*(7.f+17.f*layer+4.5f*sinf(roll));
+    pos.X += 5.f*lift*cosf(roll);
+    pos.Y += 4.f*lift*sinf(roll);
+    radius *= (1.06f+.38f*lift+.11f*veil)*(.88f+.24f*layer);
+    angle = (uint8)(angle+((h>>16)&255u)+int(age*((h&256u)?1.05f:-1.05f)));
+    c.X = lit*(1.f-.32f*night)+.13f*warm;
+    c.Y = lit*(.96f-.28f*night)+.018f*warm;
+    c.Z = lit*(.92f-.19f*night-.16f*warm);
+    c.W *= (.24f+.52f*lift)*(.23f+1.05f*patch)*(1.f+veil*(.27f-.84f*core));
+}
+
+
+// The Aurora and the large standalone fire effect both create DaisyExplosionSmoke.
+// Remember only the children of the Aurora, even after the parent sprite has expired.
+// The draw pass borrows no particle pointers across frames.
+namespace AuroraArt {
+    static std::unordered_map<int,UnsignedInt> children;
+    static UnsignedInt lastFrame = 0, nextSweep = 0;
+    static void beginFrame()
+    {
+        const UnsignedInt frame = TheGameLogic ? TheGameLogic->getFrame() : 0;
+        if (frame < lastFrame || !frame) { children.clear(); nextSweep = 0; }
+        lastFrame = frame;
+        if (children.empty() || frame < nextSweep) return;
+        nextSweep = frame+30;
+        for (auto it=children.begin(); it!=children.end(); ) {
+            ParticleSystem* live = TheParticleSystemManager->findParticleSystem(ParticleSystemID(it->first));
+            if (!live || live->getStartFrame()!=it->second) it=children.erase(it);
+            else ++it;
+        }
+    }
+    static void note(ParticleSystem* parent)
+    {
+        const auto* src = parent->getTemplate();
+        if (!src || _stricmp(src->getName().str(),"AirF_AuroraBombExplosion")) return;
+        for (Particle* p=parent->getFirstParticle(); p; p=p->m_systemNext) {
+            ParticleSystem* s=p->m_systemUnderControl;
+            if (s) children[int(s->getSystemID())]=s->getStartFrame();
+        }
+    }
+    static bool owns(ParticleSystem* s)
+    {
+        const auto it=children.find(int(s->getSystemID()));
+        return it!=children.end() && it->second==s->getStartFrame();
+    }
+    static float falloff(float t,float a,float b)
+    {
+        if (t<=a) return 1.f;
+        if (t>=b) return 0.f;
+        const float q=(t-a)/(b-a);
+        return 1.f-q*q*(3.f-2.f*q);
+    }
+    enum Layer { Ordinary, Hot, Ash, Rim, Mist };
+    static void shade(Layer layer, Particle* p, Vector4& c, Real& radius, uint8& angle)
+    {
+        const float age = p->m_lifetime > p->getLifetimeLeft() ? float(p->m_lifetime-p->getLifetimeLeft()) : 0.f;
+        switch (layer) {
+        case Hot: {
+            // Classic additive centre. Keep a short luminous edge but avoid a sheet
+            // of multiplying soot from hundreds of overlapping flipbook sprites.
+            const float v = float((p->getPersonality()*2654435761u)>>24)*(1.f/255.f);
+            const float tail=falloff(age,8.f,32.f+12.f*v);
+            const float light=(.35f+.21f*v)*tail;
+            radius*=.60f+.14f*v;
+            c.X*=light; c.Y*=light*1.05f; c.Z*=light*1.24f;
+            c.W*=.23f*tail;
+            break;
+        }
+        case Ash:
+            radius*=.70f;
+            c.X=.53f; c.Y=.46f; c.Z=.41f;
+            c.W*=.070f*falloff(age,11.f,72.f);
+            angle+=uint8(p->getPersonality()*121u);
+            break;
+        case Rim:
+            radius*=.82f;
+            c.W*=.44f*falloff(age,13.f,52.f);
+            break;
+        case Mist:
+            c.W*=.58f;
+            break;
+        default: break;
+        }
+    }
+}
+static TextureClass* TrackDustTexture()
+{
+	static TextureClass* dustImage = nullptr;
+	static bool dustImageTried = false;
+	if (dustImageTried)
+		return dustImage;
+	dustImageTried = true;
+	const Int N = 512;
+	SurfaceClass* surf = NEW_REF(SurfaceClass, (N, N, WW3D_FORMAT_A8R8G8B8));
+	if (surf == nullptr)
+		return nullptr;
+	int pitch = 0;
+	unsigned char* bits = (unsigned char*)surf->Lock(&pitch);
+	if (bits == nullptr)
+	{
+		REF_PTR_RELEASE(surf);
+		return nullptr;
+	}
+	for (Int y = 0; y < N; ++y)
+	{
+		UnsignedInt* row = (UnsignedInt*)(bits + y * pitch);
+		for (Int x = 0; x < N; ++x)
+		{
+			// Smooth coverage with irregular billows. White RGB keeps the particle tint.
+			const float u = (x + .5f) * (2.f/N) - 1.f, v = (y + .5f) * (2.f/N) - 1.f;
+			float n = 0.f, weight = .56f;
+			for (float freq = 3.5f; freq < 120.f; freq *= 2.07f, weight *= .48f)
+				n += weight * (DustNoise(15.f + (u+1.f)*freq, 8.f + (v+1.f)*freq) - .5f);
+			const float radial = 1.f - (u*u+v*v);
+			const float edge = radial > 0.f ? radial*radial : 0.f;
+			const float density = edge * (.63f + .67f*n);
+			row[x] = (UnsignedInt(255.f * (density > 1.f ? 1.f : density)) << 24) | 0x00ffffffu;
+		}
+	}
+	surf->Unlock();
+	dustImage = NEW_REF(TextureClass, (surf, MIP_LEVELS_ALL));
+	REF_PTR_RELEASE(surf);
+	if (dustImage)
+	{
+		dustImage->Get_Filter().Set_Min_Filter(TextureFilterClass::FILTER_TYPE_BEST);
+		dustImage->Get_Filter().Set_Mag_Filter(TextureFilterClass::FILTER_TYPE_BEST);
+		dustImage->Get_Filter().Set_Mip_Mapping(TextureFilterClass::FILTER_TYPE_BEST);
+		dustImage->Get_Filter().Set_U_Addr_Mode(TextureFilterClass::TEXTURE_ADDRESS_CLAMP);
+		dustImage->Get_Filter().Set_V_Addr_Mode(TextureFilterClass::TEXTURE_ADDRESS_CLAMP);
+	}
+	return dustImage;
 }
 
 static TextureClass* W3DRemasterNukeGlow_Texture()
@@ -579,6 +810,7 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 	s_nukeGlowCount = 0;
 	if (newFire)
 		W3DRemasterNukeGlow_FrameBegin(particleSysList);
+	if (newFire) AuroraArt::beginFrame();
 
 	for( ParticleSystemManager::ParticleSystemListIt it = particleSysList.begin(); it != particleSysList.end(); ++it)
 	{
@@ -587,6 +819,7 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 			continue;
 		}
 
+		if (newFire) AuroraArt::note(sys);
 		// 0 Hour Remastered (nuke clouds): notes nuke systems; while the new cloud is drawn the classic cap / stem / rolling ring
 		// systems are not (they still run as before)
 		if (RemasterNukeCloud_SkipSystem(sys))
@@ -691,6 +924,59 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 			else
 				fireKind = 0;
 		}
+		// Remaster large explosion particles. Keep the original game emitters and timings.
+        bool mist = false;
+        Coord3D mistCentre;
+        float mistNight = 0.f;
+        auto aurora = AuroraArt::Ordinary;
+        int bloom = 0;
+        if (newFire && canBatch && sys->getTemplate()) {
+            const auto fx = sys->getTemplate()->getName();
+            const char* tag=fx.str();
+            if (!_stricmp(tag,"DaisyExplosionGasSpray") || !_stricmp(tag,"DaisyExplosionGas")) bloom=1;
+            if (!_stricmp(tag,"DaisyFlameShockwaveSmoke") || !_stricmp(tag,"DaisyExplosionSmoke")) bloom=2;
+            if (!_stricmp(tag,"MOABExplosionGasSpray") || !_stricmp(tag,"MOABMushroomStem") || !_stricmp(tag,"MOABDustWave")) bloom=3;
+            if (!_stricmp(tag,"MOABRing") || !_stricmp(tag,"MOABsparks") || !_stricmp(tag,"MOABExplosionArms")) bloom=4;
+            if (!_stricmp(tag,"MOABstarburst")) bloom=5;
+            if (!_stricmp(tag,"DaisyExplosionScatter")) bloom=6;
+            if (!_stricmp(tag,"AirF_AuroraBombExplosion")) aurora=AuroraArt::Hot;
+              else if (!_stricmp(tag,"DaisyExplosionSmoke") && AuroraArt::owns(sys)) aurora=AuroraArt::Ash;
+              else if (!_stricmp(tag,"AirF_AuroraDustRing")) aurora=AuroraArt::Rim;
+              else if (!_stricmp(tag,"AirF_AuroraBombGas1") || !_stricmp(tag,"AirF_AuroraBombGas")) aurora=AuroraArt::Mist;
+              TextureClass* soft = nullptr;
+            if (bloom == 1 && !_stricmp(tag, "DaisyExplosionGasSpray")) {
+                soft = RemasterMistTexture();
+                mist = soft != nullptr;
+                if (mist) {
+                    sys->getPosition(&mistCentre);
+                    mistNight = W3DRemaster_DayNightActive() ? W3DRemaster_DayNightNight() :
+                        (TheGlobalData->m_timeOfDay == TIME_OF_DAY_NIGHT ? 1.f : 0.f);
+                }
+            }
+            if (!soft) soft = bloom>=1 && bloom<=3 ? TrackDustTexture() :
+                (bloom==4 || bloom==5 ? W3DRemasterNukeGlow_Texture() : nullptr);
+            if (soft) {
+                soft->Add_Ref();
+                texture.Assign_No_Add_Ref(soft);
+                fireKind=0;
+            }
+        }
+        bool trackDust = false, snowyTrail = false;
+		if (canBatch && DX8Wrapper_SoftParticleClassHook && sys->getTemplate() && sys->getShaderType() == ParticleSystemInfo::ALPHA)
+		{
+			const auto name = sys->getTemplate()->getName();
+			if (!_stricmp(name.str(), "TrackDebrisDirtLeft") || !_stricmp(name.str(), "TrackDebrisDirtRight") || !_stricmp(name.str(), "RocketBuggyDust"))
+			{
+				if (TextureClass* dust = TrackDustTexture())
+				{
+					dust->Add_Ref();
+					texture.Assign_No_Add_Ref(dust);
+					trackDust = true;
+					snowyTrail = TheWeatherSetting && TheWeatherSetting->m_snowEnabled
+						&& ZhrSnow::isSnowTexture(TheWeatherSetting->m_snowTexture.str());
+				}
+			}
+		}
 		const Bool batchDone = finishedBatch(*sys, texture);
 		if (!canBatch || batchDone)
 		{
@@ -758,6 +1044,40 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 
 			angleArray[pointCount] = (uint8)(p->getAngle() * 255.0f / (2.0f * PI));
 
+			if (bloom && aurora!=AuroraArt::Ash) {
+                Vector4& c = RGBAArray[pointCount];
+                if (mist) {
+                    const unsigned left = p->getLifetimeLeft();
+                    const float age = left < p->m_lifetime ? float(p->m_lifetime-left) : 0.f;
+                    RemasterDrawMist(p->getPersonality(),age,mistCentre,mistNight,posArray[pointCount],sizeArray[pointCount],c,angleArray[pointCount]);
+                } else if (bloom<=3) {
+                    c.W *= bloom==3 ? .28f : .53f;
+                    sizeArray[pointCount] *= 1.23f;
+                    angleArray[pointCount] += (uint8)(p->getPersonality()*121u);
+                    if (bloom==1) {c.X=.82f;c.Y=.61f;c.Z=.34f;}
+                    if (bloom==3) {c.X=.55f;c.Y=.37f;c.Z=.26f;}
+                } else if(bloom==6) {
+                    c.W *= .1f;
+                } else {
+                    c.X *= .39f; c.Y *= .26f; c.Z *= .16f;
+                    sizeArray[pointCount] *= .82f;
+                }
+            }
+            if (trackDust)
+			{
+				// Break up repeated stamps without changing particle state. On winter maps
+				// mix in the colour of disturbed snow instead of bright yellow sand.
+				angleArray[pointCount] += (uint8)(p->getPersonality() * 149u);
+				sizeArray[pointCount] *= 1.12f;
+				Vector4& tint = RGBAArray[pointCount];
+				tint.W *= snowyTrail ? .24f : .35f;
+				const Real grey = .25f*color->red + .6f*color->green + .15f*color->blue;
+				const Real amount = snowyTrail ? .86f : .22f;
+				tint.X += amount * (grey - tint.X);
+				tint.Y += amount * (grey - tint.Y);
+				tint.Z += amount * (grey - tint.Z);
+			}
+
 			if (nukeGlow)	// 0 Hour Remastered (nukeglow): dimmer in the middle of the field, the shared limit, drawn wider
 			{
 				Real k = ZHRNukeGlow::SCALE;
@@ -776,7 +1096,10 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 				RemasterNewFire_Particle(fireKind, color, p->m_lifetime, p->getLifetimeLeft(), p->getPersonality(),
 					&RGBAArray[pointCount].X, &s_newFireFrames->Get_Array()[pointCount], &angleArray[pointCount]);
 
-			if (++pointCount == MAX_POINTS_PER_GROUP)
+			if (aurora!=AuroraArt::Ordinary)
+                  AuroraArt::shade(aurora,p,RGBAArray[pointCount],sizeArray[pointCount],angleArray[pointCount]);
+  
+              if (++pointCount == MAX_POINTS_PER_GROUP)
 			{
 				if (!canBatch)
 				{
