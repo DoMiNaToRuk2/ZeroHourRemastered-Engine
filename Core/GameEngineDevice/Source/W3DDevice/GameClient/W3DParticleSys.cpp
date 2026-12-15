@@ -1087,8 +1087,8 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 					k *= glowField->gain * ZHRNukeGlow::placeWeight(sqrtf(dx * dx + dy * dy) / glowField->radius);
 				}
 				RGBAArray[pointCount].X *= k;
-				RGBAArray[pointCount].Y *= k;
-				RGBAArray[pointCount].Z *= k;
+				RGBAArray[pointCount].Y *= k * ZHRNukeGlow::GREEN;	// the deeper orange tint (was declared, never applied: golden on sand)
+				RGBAArray[pointCount].Z *= k * ZHRNukeGlow::BLUE;
 				sizeArray[pointCount] = psize * ZHRNukeGlow::SIZE_SCALE;
 			}
 

@@ -381,10 +381,11 @@ void W3DRemasterNightLights_SceneBegin(IRemasterD3D11Ext* ext)
 			l.position[0] = c.x;
 			l.position[1] = c.y;
 			l.position[2] = c.z + std::min(c.height * 0.3f, 16.0f);
-			l.radius = std::max(c.major, c.minor) * 1.5f + 45.0f;
-			const float s = 0.70f * c.on * c.damaged;
-			l.color[0] = 0.86f * s;
-			l.color[1] = 0.90f * s;
+			// floodlights (user 2026-12-15 list: the pools were too subtle at 0.70 x and 1.5 x the size + 45; 1.30 measured only +8-10 % ground light): brighter and wider
+			l.radius = std::max(c.major, c.minor) * 1.8f + 60.0f;
+			const float s = 1.60f * c.on * c.damaged;
+			l.color[0] = 0.92f * s;
+			l.color[1] = 0.94f * s;
 			l.color[2] = 1.0f * s;
 		}
 		else

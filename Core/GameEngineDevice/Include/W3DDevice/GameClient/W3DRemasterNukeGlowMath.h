@@ -42,10 +42,10 @@ namespace ZHRNukeGlow
 {
 	const float SIZE_SCALE = 1.25f;		///< drawn size x this (the soft picture covers ~1/3 of its square)
 	const float KERNEL_AREA = 1.0f / 3.0f;	///< the picture's light over its square's area (falloff (1 - d^2)^2 on a disc)
-	const float TARGET = 0.21f;		///< average added light (red) over a field's area at most
+	const float TARGET = 0.19f;		///< average added light (red) over a field's area at most (0.21 read golden on light sand)
 	const float SCALE = 0.68f;		///< all glow particles x this
-	const float GREEN = 0.80f;		///< green x this, blue x BLUE: a deeper orange, not a lemon-yellow sheet
-	const float BLUE = 0.50f;
+	const float GREEN = 0.72f;		///< green x this, blue x BLUE: deep orange even on light sand (0.80 / 0.50 before the tint was applied)
+	const float BLUE = 0.45f;
 	const int TEX = 64;			///< the picture's size
 	const int MAX_SYSTEMS = 96;		///< glow systems looked at per frame (more are drawn with the gain 1 x SCALE)
 
