@@ -226,8 +226,6 @@ namespace
 	{
 		if (s_mode != 1 || pos == nullptr || TheGameLogic == nullptr || TheTerrainLogic == nullptr || TheNameKeyGenerator == nullptr)
 			return;
-		if (TheGameLogic->isInShellGame())
-			return;
 		GroundMark mark = {};
 		const auto it = s_pick.find(nameKey);
 		if (it != s_pick.end())
@@ -368,11 +366,12 @@ void W3DRemasterCraters_Draw(BaseHeightMapRenderObjClass* terrain, CameraClass* 
 	if (!W3DRemasterCraters_On() || terrain == nullptr || TheGameLogic == nullptr || TheGlobalData == nullptr)
 		return;
 	WorldHeightMap* map = terrain->getMap();
-	if (map == nullptr || TheGameLogic->isInShellGame())
-		return;
+	if (map == nullptr)
+		return;	// (the shell map behind the menus gets the craters like every map, user 2026-12-16)
 	checkMap();
 	const unsigned int frame = TheGameLogic->getFrame();
-	demo(frame);
+	if (!TheGameLogic->isInShellGame())
+		demo(frame);	// kept: the testing aid places its marks on the match's map only, not on the menu background
 	s_pool.age(frame);
 	if (s_pool.count == 0)
 		return;

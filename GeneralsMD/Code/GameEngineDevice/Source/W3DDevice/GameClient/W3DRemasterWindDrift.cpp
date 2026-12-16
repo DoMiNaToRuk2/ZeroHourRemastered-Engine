@@ -153,13 +153,13 @@ bool s_wispWet[ZHRWindDrift::MAX_WISPS];	// over water at the start or end of th
 	}
 }
 
-/// Once per drawn frame before the particles: is smoke drift on now? (switch on, real game, not the menu map)
+/// Once per drawn frame before the particles: is smoke drift on now? (switch on, a map loaded - the shell map behind the menus included)
 bool W3DRemasterWindDrift_FrameBegin()
 {
 	s_frameOn = false;
 	if (TheGlobalData == nullptr || TheGameLogic == nullptr || !W3DRemasterWind_On())
 		return false;
-	if (!TheGameLogic->isInGame() || TheGameLogic->isInShellGame())
+	if (!TheGameLogic->isInGame())
 		return false;
 	checkMap();
 	s_weight = W3DRemasterWind_Weight();

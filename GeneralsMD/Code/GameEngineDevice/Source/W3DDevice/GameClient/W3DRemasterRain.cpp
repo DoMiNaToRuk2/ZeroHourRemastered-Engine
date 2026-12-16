@@ -62,14 +62,14 @@ namespace
 		return mode;
 	}
 
-	/// Re-decides when the map changes. Main 3D view of a real game only (never the menu's shell map).
+	/// Re-decides when the map changes. Main 3D view of any loaded map (the shell map behind the menus included, user 2026-12-16).
 	bool rainingNow()
 	{
 		if (TheGlobalData == nullptr || TheGameLogic == nullptr || TheTacticalView == nullptr || TheTerrainRenderObject == nullptr)
 			return false;
 		if (s_mode < 0)
 			s_mode = resolveMode();
-		if (s_mode == 0 || TheGameLogic->isInShellGame())
+		if (s_mode == 0)
 			return false;
 		const AsciiString& map = TheGlobalData->m_mapName;
 		if (map.isEmpty())

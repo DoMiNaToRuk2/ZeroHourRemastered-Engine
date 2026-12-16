@@ -239,7 +239,10 @@ namespace
 		// switch off: nothing, except that the testing aid -remasterWaterWakesDemo still points the pause camera at its water
 		// (so an Off picture shows the same view as the On one); no effect is made or drawn then
 		// (RemasterRotorWash on: the pools still run for its spray, the wakes' own effects stay off)
-		if ((s_mode == 0 && TheGlobalData->m_remasterWaterWakesDemo.isEmpty() && !W3DRemasterRotorWash_On()) || TheGameLogic->isInShellGame() || TheGlobalData->m_mapName.isEmpty())
+		// The shell map behind the menus gets the wakes like every map (user 2026-12-16); the testing aid never runs there (kept:
+		// it points the camera, which the shell map's own script drives).
+		const bool demoHere = !TheGlobalData->m_remasterWaterWakesDemo.isEmpty() && !TheGameLogic->isInShellGame();
+		if ((s_mode == 0 && !demoHere && !W3DRemasterRotorWash_On()) || TheGlobalData->m_mapName.isEmpty())
 			return false;
 		if (TheGlobalData->m_mapName != s_gridMap)
 			onMapChange();
@@ -362,7 +365,8 @@ namespace
 			s_wetValid = false;
 			return;
 		}
-		demoStep(dt);
+		if (!TheGameLogic->isInShellGame())	// kept: no testing aid on the shell map (see active())
+			demoStep(dt);
 		if (s_mode == 0)
 		{
 			s_wetValid = false;

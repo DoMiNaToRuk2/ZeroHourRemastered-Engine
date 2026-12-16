@@ -244,7 +244,7 @@ void W3DRemasterNightLights_SceneBegin(IRemasterD3D11Ext* ext)
 	if (ext == nullptr || s_off || (!s_cycleGiven && s_test == 0 && !W3DRemaster_DayNightActive()))
 		return;
 	s_rendererOk = ext->Version() >= 29u;
-	if (!s_rendererOk || TheGameClient == nullptr || TheGameLogic == nullptr || !TheGameLogic->isInGame() || (TheShell != nullptr && TheShell->isShellActive())
+	if (!s_rendererOk || TheGameClient == nullptr || TheGameLogic == nullptr || !TheGameLogic->isInGame()
 		|| TheTacticalView == nullptr)
 		return;
 	const float night = nightNow();

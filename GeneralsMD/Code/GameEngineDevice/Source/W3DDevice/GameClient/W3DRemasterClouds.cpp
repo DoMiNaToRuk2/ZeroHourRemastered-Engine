@@ -187,9 +187,11 @@ namespace
 
 	const char* qualityName(int q) { return q >= 2 ? "High" : (q == 1 ? "Medium" : "Low"); }
 
+	/// A map is loaded (the shell map behind the menus included, user 2026-12-16); nothing with no map (the menus before the
+	/// shell map loads, or with it switched off)
 	bool inGame()
 	{
-		return TheGameLogic != nullptr && TheGameLogic->isInGame() && !(TheShell != nullptr && TheShell->isShellActive());
+		return TheGameLogic != nullptr && TheGameLogic->isInGame();
 	}
 
 	/// The clouds' clock: real time (smooth at any frame rate), standing still while paused; never read by the logic

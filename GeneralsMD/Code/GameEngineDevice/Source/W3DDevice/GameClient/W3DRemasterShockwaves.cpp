@@ -293,8 +293,6 @@ namespace
 	{
 		if (s_mode != 1 || pos == nullptr || TheGameLogic == nullptr || TheTerrainLogic == nullptr || TheNameKeyGenerator == nullptr)
 			return;
-		if (TheGameLogic->isInShellGame())
-			return;
 		ZHRShock::Spec spec;
 		std::unordered_map<unsigned int, ZHRShock::Spec>::const_iterator it = s_pick.find(nameKey);
 		if (it != s_pick.end())
@@ -483,11 +481,12 @@ void W3DRemasterShockwaves_Draw(BaseHeightMapRenderObjClass* terrain, CameraClas
 	if (!W3DRemasterShockwaves_On() || terrain == nullptr || TheGameLogic == nullptr || TheGlobalData == nullptr)
 		return;
 	WorldHeightMap* map = terrain->getMap();
-	if (map == nullptr || TheGameLogic->isInShellGame())
-		return;
+	if (map == nullptr)
+		return;	// (the shell map behind the menus gets the shockwaves like every map, user 2026-12-16)
 	checkMap();
 	const unsigned int frame = TheGameLogic->getFrame();
-	demo(frame);
+	if (!TheGameLogic->isInShellGame())
+		demo(frame);	// kept: the testing aid fires once, on the match's map only, not on the menu background
 	s_pool.age((int)frame);
 	if (frame >= s_lastReport + 1800 && s_pool.added != s_reportedAdded)
 	{

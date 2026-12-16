@@ -405,8 +405,9 @@ static bool remasterScarAutoMark(const FXList* list, const Coord3D* pos)
 	if (mark.projectionHeight > 0.0f)
 	{
 		// The final bloom is drawn above the surface. Only move the decal, never the effect
-		// or its owner. Both object and positional FX arrive here after the visibility check.
-		if (!TheTerrainLogic || !TheGameLogic || TheGameLogic->isInShellGame())
+		// or its owner. Both object and positional FX arrive here after the visibility check. (The shell map behind the menus
+		// gets the mark like every map, user 2026-12-16.)
+		if (!TheTerrainLogic || !TheGameLogic)
 			return true;
 		Coord3D floor = *pos;
 		floor.z = TheTerrainLogic->getGroundHeight(pos->x, pos->y);

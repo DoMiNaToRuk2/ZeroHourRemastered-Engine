@@ -82,8 +82,7 @@ namespace
 
 	bool inGame()
 	{
-		return TheGameLogic != nullptr && TheGameLogic->isInGame() && !TheGameLogic->isInShellGame()
-			&& !(TheShell != nullptr && TheShell->isShellActive());
+		return TheGameLogic != nullptr && TheGameLogic->isInGame();	// the shell map behind the menus included (user 2026-12-16)
 	}
 }
 

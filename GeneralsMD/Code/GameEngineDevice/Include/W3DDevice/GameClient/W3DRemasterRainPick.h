@@ -71,10 +71,11 @@ namespace ZHRRain
 		return containsAny(lowerBase, words);
 	}
 
-	/// Shell maps behind the menus and test maps never get rain.
+	/// Test maps never get rain. (The shell map behind the menus is a map like any other since 2026-12-16 - user: every map
+	/// including the shell map gets everything set by the launcher - so it is no longer on this list.)
 	inline bool isShellOrTest(const char* lowerBase)
 	{
-		static const char* const words[] = { "shellmap", "md_shellmap", "unittest", "bug_", "_art review", nullptr };
+		static const char* const words[] = { "unittest", "bug_", "_art review", nullptr };
 		return lowerBase[0] == 0 || containsAny(lowerBase, words);
 	}
 
@@ -109,7 +110,7 @@ namespace ZHRRain
 		switch (w)
 		{
 			case RAIN_OFF_SWITCH: return "off (RemasterRain = 0)";
-			case RAIN_OFF_SHELL: return "off (menu / test map)";
+			case RAIN_OFF_SHELL: return "off (test map)";
 			case RAIN_OFF_SNOW: return "off (snow / winter map)";
 			case RAIN_OFF_DESERT: return "off (desert-looking map)";
 			case RAIN_OFF_HASH: return "off (not picked: the map name's hash)";

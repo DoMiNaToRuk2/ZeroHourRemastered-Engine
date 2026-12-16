@@ -18,7 +18,7 @@
 
 // dncore track (RemasterDayNight): the day and night cycle's render-side clock and switches. See W3DRemasterDayNight.h,
 // W3DRemasterDayNightShape.h (the pure shape) and tracks\daynight-api.md.
-// DRAWING ONLY: reads TheGlobalData's map time of day once per game (read only), the shell and pause state; writes nothing back;
+// DRAWING ONLY: reads TheGlobalData's map time of day and map name once per game (read only), the pause state; writes nothing back;
 // no random generator.
 
 #include <stdio.h>
@@ -51,6 +51,8 @@ namespace
 	DWORD s_lastTick = 0;
 	bool s_haveTick = false;
 	UnsignedInt s_lastLogicFrame = 0;
+	AsciiString s_lastMap;	///< the map the clock runs for (the shell map and the match's map are told apart by name, not only by frame)
+	bool s_lastShellGame = false;
 	float s_start = 0.52f;
 	bool s_active = false;
 	int s_logBucket = -1;
@@ -174,17 +176,21 @@ void W3DRemaster_DayNightTick()
 	s_active = false;
 	if (!W3DRemaster_DayNightOn())
 		return;
-	if (TheGameLogic == nullptr || !TheGameLogic->isInGame() || TheGlobalData == nullptr || TheTerrainRenderObject == nullptr
-		|| (TheShell != nullptr && TheShell->isShellActive()))
+	// the shell map behind the menus runs the cycle like every map (user 2026-12-16); nothing while no map is loaded
+	if (TheGameLogic == nullptr || !TheGameLogic->isInGame() || TheGlobalData == nullptr || TheTerrainRenderObject == nullptr)
 	{
 		s_haveTick = false;
 		return;
 	}
 	const DWORD now = timeGetTime();
 	const UnsignedInt frame = TheGameLogic->getFrame();	// read only: a smaller frame than last time = a new game
-	if (!s_haveTick || frame < s_lastLogicFrame || s_gameLogged == 0)
+	const bool shellGame = TheGameLogic->isInShellGame();
+	const bool otherMap = shellGame != s_lastShellGame || TheGlobalData->m_mapName != s_lastMap;	// shell map <-> match: a new game
+	s_lastShellGame = shellGame;
+	s_lastMap = TheGlobalData->m_mapName;
+	if (!s_haveTick || frame < s_lastLogicFrame || s_gameLogged == 0 || otherMap)
 	{
-		if (!s_haveTick && frame >= s_lastLogicFrame && s_gameLogged != 0)
+		if (!s_haveTick && frame >= s_lastLogicFrame && s_gameLogged != 0 && !otherMap)
 		{
 			// back from the menus in the same game (a pause menu or a shell trip): keep the clock
 		}

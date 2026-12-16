@@ -1162,8 +1162,6 @@ void W3DRemasterGrass_Draw(CameraClass& camera)
 #if RTS_REMASTER_D3D11
 	if (s_ext == nullptr || s_failed || TheTerrainRenderObject == nullptr || TheGameLogic == nullptr || !TheGameLogic->isInGame())
 		return;
-	if (TheShell != nullptr && TheShell->isShellActive())
-		return;
 	const int drawDensity = ZhrGrass::trimmedDensity(s_density, W3DRemaster_AutoTrimLevel());
 	if (drawDensity < 0)
 		return;

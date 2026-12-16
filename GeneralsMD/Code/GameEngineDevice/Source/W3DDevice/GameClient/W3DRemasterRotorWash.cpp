@@ -143,8 +143,11 @@ namespace
 		if (s_mode < 0)
 			s_mode = resolveMode();
 		// switch off: nothing, except that the testing aid -remasterRotorWashDemo still points the pause camera (so an Off
-		// picture shows the same view as the On one); no effect is made or drawn then
-		if ((s_mode == 0 && TheGlobalData->m_remasterRotorWashDemo.isEmpty()) || TheGameLogic->isInShellGame() || TheGlobalData->m_mapName.isEmpty())
+		// picture shows the same view as the On one); no effect is made or drawn then. The shell map behind the menus gets the
+		// wash like every map (user 2026-12-16); the testing aid never runs there (kept: it points the camera, which the shell
+		// map's own script drives).
+		const bool demoHere = !TheGlobalData->m_remasterRotorWashDemo.isEmpty() && !TheGameLogic->isInShellGame();
+		if ((s_mode == 0 && !demoHere) || TheGlobalData->m_mapName.isEmpty())
 			return false;
 		if (TheGlobalData->m_mapName != s_map)
 			onMapChange();
@@ -315,9 +318,13 @@ namespace
 			dt = 0.0f;
 
 		ZHRRotor::step(s_world, dt);
-		demoStep(dt);
-		demoParse();
-		const bool demoReal = s_demo.frame > 0 && s_demo.mode == 0 && (int)TheGameLogic->getFrame() >= s_demo.frame && !TheGameLogic->isGamePaused();
+		const bool shellMap = TheGameLogic->isInShellGame();	// kept: no testing aid on the shell map (see active())
+		if (!shellMap)
+		{
+			demoStep(dt);
+			demoParse();
+		}
+		const bool demoReal = !shellMap && s_demo.frame > 0 && s_demo.mode == 0 && (int)TheGameLogic->getFrame() >= s_demo.frame && !TheGameLogic->isGamePaused();
 		if (s_mode == 0 && !demoReal)
 			return;	// the demo's camera only
 

@@ -643,12 +643,12 @@ static bool s_renderScaleOn = false;	///< W4: the native renderer draws the worl
 // F3 chunk 2: the HDR world's write-back through a curve at WorldSceneDone (W3DRemaster_DeviceHook sets the hook for it)
 static bool s_f3On = false;	///< a curve (RemasterTonemap, or the clamp for HDR with post-AA or a render scale) is set
 static UINT s_f3Variant = 0;	///< the RemasterTonemap set for the game (REMASTER_TONEMAP_*)
-static UINT s_f3Current = 0;	///< the one the renderer has now (the clamp while the shell map is shown)
+static UINT s_f3Current = 0;	///< the one the renderer has now
 #if RTS_REMASTER_D3D11
 static RemasterWorldSettings s_f3Settings = {};	///< the world settings set with it
 static RemasterHdrSettings s_f3Hdr = {};	///< F3 chunk 3: the HDR settings set with it (the bloom)
 #endif
-static bool s_f3BloomCurrent = false;	///< F3 chunk 3: the renderer has the bloom on now (off while the shell map is shown)
+static bool s_f3BloomCurrent = false;	///< F3 chunk 3: the renderer has the bloom on now
 
 /// F1: the post-AA request (RemasterPostAA / -remasterPostAA), read as W3DRemaster_ApplyPostAA reads it (no log)
 static Int W3DRemaster_PostAAWanted()
@@ -696,12 +696,12 @@ static bool W3DRemaster_ParseReal(const AsciiString& text, Real lo, Real hi, boo
 /// write the HDR world back through the curve where the view's 3D scene is complete (WorldSceneDone), so the health bars, the
 /// floating text, the UI and the mouse are drawn untouched; RemasterTonemapStrength (0..1, default 1) blends it with the
 /// plain clamp; testing aids -remasterTonemapKnee and -remasterTonemapWhite. The HDR world target with post-AA or a render
-/// scale and no curve is written back the same way through the plain clamp. While the shell map is shown behind the menus
-/// the clamp is used (the menus stay classic). Needs the native renderer's extension version 9 (else off, one line).
+/// scale and no curve is written back the same way through the plain clamp. The shell map behind the menus gets the same
+/// curve as every map (user 2026-12-16); the menus themselves are drawn after WorldSceneDone, untouched. Needs the native renderer's extension version 9 (else off, one line).
 /// F3 chunk 3 (section 0.66): RemasterBloom = Off (default) | On / -remasterBloom on|off adds a glow of the HDR world's values
 /// above RemasterBloomThreshold (default 1) at RemasterBloomStrength (0..2, default 1; 0 = no passes) before the curve, the 3D
 /// world only (testing aids -remasterBloomKnee 0..1, -remasterBloomRadius 3..7 levels); without a curve it runs with the plain
-/// clamp at the scene's end; off behind the menus. Needs the extension version 10 (else off, one line).
+/// clamp at the scene's end; the shell map gets it like every map. Needs the extension version 10 (else off, one line).
 static void W3DRemaster_ApplyWorldTarget()
 {
 	s_renderScaleOn = false;
@@ -1075,7 +1075,7 @@ static void W3DRemaster_ApplyWorldTarget()
 		if (tonemap != REMASTER_TONEMAP_NEUTRAL)
 		{
 			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: tone mapping (%s): curve strength %g, knee %g, white point %g; the 3D world only, the UI is "
-				"drawn after it untouched; the shell map behind the menus keeps the plain clamp", tonemapSource, (double)strength, (double)knee, (double)white);
+				"drawn after it untouched; the shell map behind the menus gets it too", tonemapSource, (double)strength, (double)knee, (double)white);
 			if (filmExposure != 0.0f || filmToe != 0.0f)
 				NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: the filmic curve's exposure %+g stops, toe %g (%s; the filmic curve only)",
 					(double)filmExposure, (double)filmToe, filmLook ? "the film look, RemasterFilmExposure / RemasterFilmToe" : "RemasterFilmExposure / RemasterFilmToe");
@@ -1282,8 +1282,8 @@ static void W3DRemaster_ApplyCpuSets()
 }
 
 /// F1: W3DView::draw reports the view's 3D scene complete (DX8Wrapper_WorldSceneDoneHook, set only while post-AA, a render scale,
-/// F3's curve or F9's -remasterTaaPoint scene is on). F3 chunk 2: while the shell map is shown behind the menus the curve is replaced by the plain clamp
-/// (the menus stay classic until the user decides otherwise); the change takes effect at this write-back.
+/// F3's curve or F9's -remasterTaaPoint scene is on). The shell map behind the menus gets the launcher's curve and bloom like every map
+/// (user 2026-12-16: every map including the shell map); the menus are drawn after this point, so they are never tone-mapped.
 static void W3DRemaster_HazeSubmit();	// heat haze, defined below
 static bool s_hazeOn = false;
 
@@ -1296,8 +1296,7 @@ static void W3DRemaster_WorldSceneDone()
 	W3DRemasterClouds_Submit(s_rendererExt);	// cloudcore track: this frame's volumetric clouds (nothing while RemasterVolumetricClouds is off)
 	if (s_f3On)
 	{
-		const bool shell = TheShell != nullptr && TheShell->isShellActive();
-		const UINT want = shell ? (UINT)REMASTER_TONEMAP_CLAMP : s_f3Variant;
+		const UINT want = s_f3Variant;
 		if (want != s_f3Current)
 		{
 			RemasterWorldSettings settings = s_f3Settings;
@@ -1305,8 +1304,8 @@ static void W3DRemaster_WorldSceneDone()
 			if (s_rendererExt->SetWorldSettings(&settings))
 				s_f3Current = want;
 		}
-		// F3 chunk 3: no bloom behind the menus
-		const bool bloomWant = !shell && s_f3Hdr.bloom == 1;
+		// F3 chunk 3: the bloom as set (the shell map included)
+		const bool bloomWant = s_f3Hdr.bloom == 1;
 		if (bloomWant != s_f3BloomCurrent)
 		{
 			RemasterHdrSettings hdr = s_f3Hdr;
@@ -1691,8 +1690,8 @@ static void W3DRemaster_ApplyShadows()
 		DX8Wrapper_ShadowMeshHook = W3DRemaster_ShadowMeshHook;
 	static const char* const filterNames[3] = { "soft", "pcf", "hard" };
 	NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: sun shadow map (%s): %ux%u, darkness %g (%s), softness %g, length %g, terrain %s, infantry %s, "
-		"off-screen casters %s, filter %s, fit %s; replaces the classic stencil shadows and shadow decals in the 3D world%s; the shell map behind the menus keeps "
-		"the classic shadows", source, settings.mapSize, settings.mapSize, (double)darkness, model ? "physical" : "classic", (double)softness, (double)length,
+		"off-screen casters %s, filter %s, fit %s; replaces the classic stencil shadows and shadow decals in the 3D world%s; the shell map behind the menus "
+		"gets them too", source, settings.mapSize, settings.mapSize, (double)darkness, model ? "physical" : "classic", (double)softness, (double)length,
 		terrain ? "casts" : "does not cast", infantryDecals ? "keep their decals" : "cast real shadows", s_shadowOffscreen ? "on" : "off (testing aid)",
 		fit == 1 ? "hard" : filterNames[filter], fit == 1 ? "chunk2 (testing aid)" : "stable",
 		s_shadowClassic == 1 ? " (-remasterShadowClassic both: the classic shadows are drawn as well, testing aid)" : "");
@@ -1720,7 +1719,7 @@ static bool W3DRemaster_ParseUInt(const AsciiString& text, UINT lo, UINT hi, UIN
 /// RemasterSSAORadius (4..32 world units, default 12) and their switches; testing aids -remasterSSAOModel multiply|ambient,
 /// -remasterSSAOSlices, -remasterSSAOSteps, -remasterSSAOFalloff, -remasterSSAOThickness, -remasterSSAODenoise, -remasterSSAOTerrain and
 /// -remasterSSAOEdges. Without the extension version 17 (DX8, dgVoodoo, the proxy, the automatic fallback, an older renderer) it is
-/// off, with one release-log line. The shell map behind the menus stays classic.
+/// off, with one release-log line. The shell map behind the menus gets it too.
 static void W3DRemaster_ApplySSAO()
 {
 	s_aoOn = false;
@@ -1871,7 +1870,7 @@ static void W3DRemaster_ApplySSAO()
 	s_aoOn = true;
 	NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: screen-space ambient occlusion (%s): %s, strength %g, radius %g, falloff %g, thickness %g, "
 		"model %s, slices %u, steps %u, denoise %u, terrain %s, MSAA edges %s, multi-bounce %s, edge fade %g; the 3D world only, the shell map behind the "
-		"menus stays classic", source,
+		"menus included", source,
 		level == 2 ? "high" : "low", (double)settings.strength, (double)settings.radius, (double)settings.falloff, (double)settings.thickness,
 		settings.model == REMASTER_AO_AMBIENT ? "ambient" : "multiply", settings.slices, settings.steps, settings.denoise,
 		(settings.flags & REMASTER_AO_FLAG_NO_TERRAIN) ? "off (testing aid)" : "on", (settings.flags & REMASTER_AO_FLAG_PIXEL_EDGES) ? "per pixel (testing aid)" : "per sample",
@@ -1884,7 +1883,7 @@ static void W3DRemaster_ApplySSAO()
 // on|off|resolveonly. The game marks its particle draws (DX8Wrapper_SoftParticleClass, W3DParticleSys.cpp and the sorting
 // renderer) and arms each scene's PARTICLES pass; the native renderer fades them against the scene's depth. The hook that
 // tells the renderer the class is set only while the feature is on, so with it off nothing new runs. The shell map behind the
-// menus stays classic. Needs the extension version 16 (else off, one line).
+// menus gets it too. Needs the extension version 16 (else off, one line).
 static bool s_softOn = false;	///< the renderer accepted the soft particle settings
 static UINT s_softClassSent = 0;	///< the class last given to the renderer
 
@@ -1900,7 +1899,7 @@ static void W3DRemaster_SoftParticleClassHook(unsigned cls)
 // fx track (lit particles): RemasterLitParticles = Off (default) | On / -remasterLitParticles on|off. Rides on F6: inside each scene's
 // PARTICLES pass armed for the soft particles, the scene's sun, ambient and dynamic point lights (read only, client objects) are
 // handed to the renderer, which lights the soft alpha-blended billboards (smoke, dust). Needs the extension version 22 (else off,
-// one line). The shell map behind the menus stays classic.
+// one line). The shell map behind the menus gets it too.
 static bool s_fxOn = false;	///< the renderer accepted the fx settings (lit particles or scene lights)
 static bool s_fxLit = false;	///< lit particles on
 static bool s_fxScene = false;	///< scene lights on
@@ -2016,10 +2015,10 @@ static void W3DRemaster_ApplyFx()
 	s_fxScene = scene != 0;
 	if (lit)
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: lit particles (%s): sun strength %g, density +%g, fire light %g; smoke and dust only (fire, glows, sparks "
-			"and trails stay as the soft particles draw them); the shell map behind the menus stays classic", source, (double)strength, (double)density, (double)fire);
+			"and trails stay as the soft particles draw them); the shell map behind the menus gets it too", source, (double)strength, (double)density, (double)fire);
 	if (scene)
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: scene lights (%s): explosions and fires light the ground, units and buildings per pixel, strength %g, "
-			"at most %u lights, shadows %s; the shell map behind the menus stays classic", sceneSource, (double)sceneStrength, sceneMax ? sceneMax : (UINT)REMASTER_FX_MAX_LIGHTS,
+			"at most %u lights, shadows %s; the shell map behind the menus gets it too", sceneSource, (double)sceneStrength, sceneMax ? sceneMax : (UINT)REMASTER_FX_MAX_LIGHTS,
 			sceneShadows ? "on" : "off");
 }
 
@@ -2134,7 +2133,7 @@ static void W3DRemaster_ApplySoftParticles()
 	static const char* const curves[3] = { "linear", "smooth", "contrast" };
 	static const char* const rules[3] = { "min/max", "closest (testing aid)", "farthest (testing aid)" };
 	NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: soft particles (%s)%s: fade %g of each particle's size (%g..%g units)%s, streaks %s, curve %s, MSAA depth %s, glows at least %g; "
-		"ground-aligned and alpha-tested particles, snow and heat haze stay classic; the shell map behind the menus stays classic", source,
+		"ground-aligned and alpha-tested particles, snow and heat haze stay classic; the shell map behind the menus gets it too", source,
 		enabled == 2 ? " resolveonly (testing aid: nothing is softened)" : "", (double)fade, (double)settings.minDistance, (double)settings.maxDistance,
 		settings.constDistance > 0.0f ? " (constant length, testing aid)" : "", streaks ? "soften" : "classic", curves[settings.curve], rules[settings.depthRule],
 		(double)settings.glowFloor);
@@ -2145,7 +2144,7 @@ bool W3DRemaster_AoPassBegin(bool sceneAllows, const float sunTowards[3], unsign
 {
 #if RTS_REMASTER_D3D11
 	s_aoFrameArmed = false;
-	if (!s_aoOn || !s_rendererExt || !sceneAllows || (TheShell != nullptr && TheShell->isShellActive()))
+	if (!s_aoOn || !s_rendererExt || !sceneAllows)
 		return false;
 	RemasterAoFrame frame = {};
 	frame.size = sizeof(frame);
@@ -2196,7 +2195,7 @@ void W3DRemaster_WriteCaptureDepth(const char* pngPath)
 // -remasterNormalMaps on|off, RemasterNormalMapStrength (0..2, default 1). The game arms each scene's OPAQUE pass; the native renderer
 // draws the lit, textured, opaque mesh draws there with a twin of its shaders that lights them per pixel with a normal derived from
 // their own texture (its luminance as a height field: nothing is loaded). Testing aids: -remasterNormalMapTest flat|bumps|derived,
-// -remasterNormalMapScale, -remasterNormalMapFlipY. The shell map behind the menus stays classic. Needs the extension version 18.
+// -remasterNormalMapScale, -remasterNormalMapFlipY. The shell map behind the menus gets it too. Needs the extension version 18.
 static bool s_nmOn = false;	///< the renderer accepted the normal map settings
 static bool s_nmTerrain = false;	///< F7 chunk 3: the terrain too (RemasterNormalMapTerrain)
 /// F7 chunk 5a: the current map's terrain tile size in atlas pixels (from the atlas hook; TILE_PIXEL_EXTENT unless the HD terrain
@@ -2786,7 +2785,7 @@ static void W3DRemaster_ApplyNormalMaps()
 	}
 	static const char* const sources[3] = { "flat (testing aid: the classic picture through the new shaders)", "derived from each texture", "bumps (testing aid)" };
 	NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: normal maps (%s): %s, strength %g, height scale %g, specular %g%s; lit, textured, opaque models%s (water, "
-		"effects and the UI stay classic); the shell map behind the menus stays classic", source, sources[settings.source], (double)strength,
+		"effects and the UI stay classic); the shell map behind the menus gets it too", source, sources[settings.source], (double)strength,
 		(double)settings.derivedScale, (double)settings.specular, settings.flipY ? ", green flipped (testing aid)" : "",
 		terrain ? " and the terrain with its roads and blend tiles (RemasterNormalMapTerrain = On)" : " only (RemasterNormalMapTerrain = Off)");
 }
@@ -2797,7 +2796,7 @@ static void W3DRemaster_ApplyNormalMaps()
 // standing-water and river draws (W3DWater.cpp, through DX8Wrapper_WaterDrawHook) and arms each scene's frame at the TERRAIN
 // pass's begin when the map has water; the native renderer shades the marked draws with depth colour, ripples, refraction, a
 // sky reflection and a sun glint. The hook is set only while the feature is on, so with it off nothing new runs. The shell map
-// behind the menus stays classic. Needs the extension version 19 (else off, one line).
+// behind the menus gets it too. Needs the extension version 19 (else off, one line).
 static bool s_waterOn = false;	///< the renderer accepted the water settings
 static bool s_waterFixedTime = false;	///< chunk 3b: -remasterWaterTime (testing aid)
 static float s_waterFixedClock = 0.0f;	///< the water clock it gives (the renderer's seconds / 16)
@@ -2990,7 +2989,7 @@ static void W3DRemaster_ApplyWater()
 			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterWaterTime '%s' is out of range (0..4096); ignored", TheGlobalData->m_remasterWaterTime.str());
 	}
 	NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: water (%s): clarity %g, waves %g, reflection %g (%s), foam %g, quality %s, parts 0x%X; the "
-		"water grid, water tracks and the shell map behind the menus stay classic", source, (double)clarity, (double)waves, (double)reflection,
+		"water grid and water tracks stay classic; the shell map behind the menus gets it too", source, (double)clarity, (double)waves, (double)reflection,
 		reflectionMode == REMASTER_WATER_REFLECTION_SKY ? "sky" : (reflectionMode == REMASTER_WATER_REFLECTION_PLANAR ? "planar = screen" : "screen"),
 		(double)foam, quality ? "high" : "medium", parts);
 }
@@ -3113,7 +3112,7 @@ static void W3DRemaster_DayNightAdjustLight(float ambient[3], float diffuse[3]);
 static void W3DRemaster_ArmWater(const CameraClass& camera, bool sceneAllows)
 {
 	DX8Wrapper_WaterArmed = false;
-	if (!s_waterOn || s_rendererExt == nullptr || !sceneAllows || (TheShell != nullptr && TheShell->isShellActive()) || !W3DRemaster_WaterInView(camera))
+	if (!s_waterOn || s_rendererExt == nullptr || !sceneAllows || !W3DRemaster_WaterInView(camera))
 		return;
 	RemasterWaterFrame frame = {};
 	frame.size = sizeof(frame);
@@ -3186,7 +3185,7 @@ static void W3DRemaster_ArmWater(const CameraClass& camera, bool sceneAllows)
 // testing aids -remasterTaaJitter off|8|16, -remasterTaaClip variance|aabb|off, -remasterTaaHistory catmull|bilinear,
 // -remasterTaaMotion camera|rigid|full, -remasterTaaReference <n>, -remasterTaaPoint opaque|scene and -remasterTaaWithPostAA. The game arms each scene's TERRAIN pass; the native renderer jitters the opaque world and blends it with
 // the previous frames at TRANSLUCENT's begin, so effects, health bars, text and the UI are never touched. The shell map behind
-// the menus stays classic. Needs the extension version 20 (else off, one line).
+// the menus gets it too. Needs the extension version 20 (else off, one line).
 static bool s_taaOn = false;	///< the renderer accepted the TAA settings
 static bool s_taaFrameArmed = false;	///< this scene's SetTaaFrame was accepted (from the Terrain pass's begin to Translucent's)
 static bool s_taaPointScene = false;	///< chunk 4 boards: -remasterTaaPoint scene was accepted (TAA runs at WorldSceneDone, so the hook is needed)
@@ -3229,7 +3228,7 @@ static void W3DRemaster_TaaMeshHook(MeshClass* mesh)
 // fog track: RemasterFog (Options.ini, 0..1, default 0 = off) / -remasterFog <0..1>. A natural distance haze and a low height haze,
 // tinted by the map's own light (night maps dark blue, deserts warm dust, winter pale), drawn by the native renderer over the
 // complete 3D scene from its depth (one term for terrain, water, objects, particles and the sky). The play area round the camera's
-// look-at point stays clear; the haze never reaches 1. Draw only: nothing the logic reads changes. The shell map stays classic.
+// look-at point stays clear; the haze never reaches 1. Draw only: nothing the logic reads changes. The shell map gets it too.
 static bool s_fogOn = false;
 static Real s_fogStrength = 0.0f;
 static bool s_skyOn = false;	///< sky track: RemasterSkyDome is on and the renderer can draw it
@@ -3405,7 +3404,7 @@ static void W3DRemaster_ApplyFog()
 	s_fogOn = true;
 	s_fogStrength = strength;
 	NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: fog (%s) strength %g: distance and low height haze tinted by the map's light, the play area round "
-		"the look-at point clear; the shell map behind the menus stays classic", source, (double)strength);
+		"the look-at point clear; the shell map behind the menus gets it too", source, (double)strength);
 }
 
 /// Each scene's TERRAIN begin: this WORLD pass's haze (the camera's look-at point and the map's light of the moment, read only)
@@ -3498,7 +3497,7 @@ static void W3DRemaster_ArmDayNight()
 // sky track: RemasterSkyDome (Options.ini, Off when missing) / -remasterSkyDome on|off. Where the view shows past the map (a tilted
 // camera, the map's edges) the native renderer draws a sky matching the map's light, time of day and weather (our own computed
 // clouds, a haze band running into the fog track's haze, far hills) and far land below the horizon, and the map's border strip fades
-// into that land. Draw only: nothing the logic reads changes. Not on the shell map, not on maps that draw the game's own sky box.
+// into that land. Draw only: nothing the logic reads changes. The shell map included; not on maps that draw the game's own sky box.
 static void W3DRemaster_ApplySky()
 {
 	s_skyOn = false;
@@ -3632,7 +3631,7 @@ static void W3DRemaster_ArmSky()
 // wrecks, flame weapons, laser beams and missile / jet exhausts: the particle and laser drawing code note what they draw
 // (W3DRemasterHeatHaze.cpp), and once per frame, when the view's 3D scene is complete, the native renderer bends the picture a
 // little over those places (d3d8on11_haze.cpp; never the UI, which is drawn afterwards). Draw only: nothing the logic reads
-// changes, no random numbers. The shell map behind the menus stays classic.
+// changes, no random numbers. The shell map behind the menus gets it too.
 static Real s_hazeStrength = 1.0f;
 static unsigned int s_hazeFrames = 0, s_hazeFramesWithSources = 0, s_hazeSourceSum = 0, s_hazeMostSources = 0;
 static bool s_hazeLog = false;	///< -remasterHeatHaze log: the test jobs' extra lines
@@ -3764,7 +3763,7 @@ static void W3DRemaster_ApplyHaze()
 	s_hazeLogBucket = 0;
 	W3DRemasterHeatHaze_Enable(true, s_hazeLog);
 	NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterHeatHaze: on (strength %g; the air shimmers over fires, flame weapons, beams and exhausts on the screen, "
-		"at most %d sources a frame, half-size mask; the shell map behind the menus stays classic)", (double)s_hazeStrength, (int)REMASTER_HAZE_MAX_SOURCES);
+		"at most %d sources a frame, half-size mask; the shell map behind the menus gets it too)", (double)s_hazeStrength, (int)REMASTER_HAZE_MAX_SOURCES);
 }
 
 /// The view's 3D scene is complete: what the particle and laser drawing noted this frame goes to the renderer (and is forgotten)
@@ -3807,8 +3806,6 @@ static void W3DRemaster_HazeSubmit()
 			}
 		}
 	}
-	if (TheShell != nullptr && TheShell->isShellActive())
-		return;
 	++s_hazeFrames;
 	if (n > 0)
 	{
@@ -4000,7 +3997,7 @@ static void W3DRemaster_ApplyTaa()
 	s_taaOn = true;
 	s_taaPointScene = settings.point == REMASTER_TAA_POINT_SCENE;
 	DX8Wrapper_TaaMeshHook = W3DRemaster_TaaMeshHook;	// chunk 3: moving meshes get their own motion
-	NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: TAA (%s): stability %g, sharpen %g, jitter %u%s%s%s%s%s; %s; with a render scale it works on the scaled world; screen filters keep the classic frame; the shell map behind the menus stays classic", source,
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: TAA (%s): stability %g, sharpen %g, jitter %u%s%s%s%s%s; %s; with a render scale it works on the scaled world; screen filters keep the classic frame; the shell map behind the menus gets it too", source,
 		(double)stability, (double)sharpen, settings.jitter, settings.clip == REMASTER_TAA_CLIP_OFF ? ", clip off (testing aid)" : (settings.clip == REMASTER_TAA_CLIP_AABB ? ", aabb clip (testing aid)" : ""),
 		settings.history == REMASTER_TAA_HISTORY_BILINEAR ? ", bilinear history (testing aid)" : "",
 		settings.motion == REMASTER_TAA_MOTION_CAMERA ? ", camera motion only (testing aid)" : (settings.motion == REMASTER_TAA_MOTION_RIGID ? ", camera and rigid meshes only (testing aid)" : ""),
@@ -4027,7 +4024,7 @@ static bool W3DRemaster_ShadowOptionAllows()
 bool W3DRemaster_ShadowsWanted()
 {
 #if RTS_REMASTER_D3D11
-	return s_shadowsOn && s_rendererExt != nullptr && !(TheShell != nullptr && TheShell->isShellActive()) && W3DRemaster_ShadowOptionAllows();
+	return s_shadowsOn && s_rendererExt != nullptr && W3DRemaster_ShadowOptionAllows();
 #else
 	return false;
 #endif
@@ -4098,7 +4095,7 @@ void W3DRemaster_ShadowPassBegin(bool sceneAllows, const float sunTowards[3], co
 		DX8Wrapper_ClassicShadowsReplaced = true;	// testing aid: no shadows at all
 		return;
 	}
-	if (!s_shadowsOn || !s_rendererExt || !sceneAllows || (TheShell != nullptr && TheShell->isShellActive()) || !W3DRemaster_ShadowOptionAllows())
+	if (!s_shadowsOn || !s_rendererExt || !sceneAllows || !W3DRemaster_ShadowOptionAllows())
 		return;
 	RemasterShadowFrame frame = {};
 	frame.size = sizeof(frame);
@@ -4166,7 +4163,7 @@ void W3DRemaster_ShadowLights(const W3DRemasterShadowLight* lights, int count)
 bool W3DRemaster_FxWanted()
 {
 #if RTS_REMASTER_D3D11
-	return s_fxOn && s_rendererExt != nullptr && !(TheShell != nullptr && TheShell->isShellActive());
+	return s_fxOn && s_rendererExt != nullptr;
 #else
 	return false;
 #endif
@@ -4458,6 +4455,8 @@ static void W3DRemaster_LongFrameLog()
 	const LONG loadUs = InterlockedExchange(&s_loadStallMicroseconds, 0);
 	if (last == 0 || freq.QuadPart <= 0 || s_logged >= 40)
 		return;
+	// (kept: the shell check stays here on purpose - this log measures a running match; menu frames carry window
+	// transitions and map loading, which are not game hitches. Diagnostics only, nothing is drawn differently.)
 	if (TheGameLogic == nullptr || !TheGameLogic->isInGame() || TheGameLogic->isInShellGame() || TheGameLogic->isGamePaused()
 		|| (TheShell != nullptr && TheShell->isShellActive()) || TheGlobalData->m_TiVOFastMode)
 		return;
@@ -4488,6 +4487,9 @@ void W3DRemaster_AutoTrimFrame()
 	QueryPerformanceFrequency(&freq);
 	const LONGLONG last = s_trimLast.QuadPart;
 	s_trimLast = now;
+	// (kept: the shell check stays here on purpose - the controller measures a running match's frame rate; menu frames carry
+	// window transitions and map loading, and counting them would trim the next match's visuals for no reason. The level it
+	// last chose still applies to the shell map like to every map.)
 	const bool counted = TheGameLogic != nullptr && TheGameLogic->isInGame() && !TheGameLogic->isInShellGame() && !TheGameLogic->isGamePaused()
 		&& !(TheShell != nullptr && TheShell->isShellActive()) && !TheGlobalData->m_TiVOFastMode;
 	if (!counted || last == 0 || freq.QuadPart <= 0)
@@ -4524,8 +4526,8 @@ void W3DRemaster_MarkPass(W3DRemasterPass pass, bool begin)
 	if (s_rendererExt)
 	{
 		s_rendererExt->MarkPass((RemasterPass)pass, begin ? TRUE : FALSE);
-		// F6: each scene's PARTICLES pass is armed for the soft particles (not behind the menus: the shell map stays classic)
-		if (s_softOn && begin && pass == W3DREMASTER_PASS_PARTICLES && !(TheShell != nullptr && TheShell->isShellActive()))	// (kept at every RemasterAutoTrim level: classic edges made ground dust a thick wall over the units)
+		// F6: each scene's PARTICLES pass is armed for the soft particles (the shell map behind the menus included)
+		if (s_softOn && begin && pass == W3DREMASTER_PASS_PARTICLES)	// (kept at every RemasterAutoTrim level: classic edges made ground dust a thick wall over the units)
 		{
 			const BOOL softArmed = s_rendererExt->SetSoftParticleFrame(TRUE);
 			// fx track: and lit with this scene's lights (from its Terrain pass's begin)
@@ -4534,12 +4536,12 @@ void W3DRemaster_MarkPass(W3DRemasterPass pass, bool begin)
 		}
 		if (pass == W3DREMASTER_PASS_PARTICLES && !begin)
 			s_fxFrameValid = false;
-		// F7 chunk 2: each scene's OPAQUE pass is armed for the normal maps (not behind the menus: the shell map stays classic)
-		if (s_nmOn && begin && pass == W3DREMASTER_PASS_OPAQUE && !(TheShell != nullptr && TheShell->isShellActive()))
+		// F7 chunk 2: each scene's OPAQUE pass is armed for the normal maps (the shell map behind the menus included)
+		if (s_nmOn && begin && pass == W3DREMASTER_PASS_OPAQUE)
 			s_rendererExt->SetNormalMapFrame(TRUE);
 		// F7 chunk 3: and each scene's TERRAIN pass, with the terrain's global lights of this frame (read only; the same ones
 		// BaseHeightMapRenderObjClass::doTheLight bakes into the terrain's vertex colours)
-		if (s_nmTerrain && begin && pass == W3DREMASTER_PASS_TERRAIN && !(TheShell != nullptr && TheShell->isShellActive()))
+		if (s_nmTerrain && begin && pass == W3DREMASTER_PASS_TERRAIN)
 		{
 			RemasterNormalMapTerrainLights lights = {};
 			lights.size = sizeof(lights);
@@ -4572,27 +4574,26 @@ void W3DRemaster_MarkPass(W3DRemasterPass pass, bool begin)
 		if (s_waterOn && !begin && (pass == W3DREMASTER_PASS_WATER || pass == W3DREMASTER_PASS_WORLD))
 			DX8Wrapper_WaterArmed = false;
 		// dncore track: each scene's TERRAIN pass advances the cycle's clock and arms the world's light (before the sky and the haze)
-		if (s_dnOn && begin && pass == W3DREMASTER_PASS_TERRAIN && !(TheShell != nullptr && TheShell->isShellActive()))
+		if (s_dnOn && begin && pass == W3DREMASTER_PASS_TERRAIN)
 			W3DRemaster_ArmDayNight();
-		// sky track: each scene's TERRAIN pass arms the sky, before the haze (not behind the menus)
+		// sky track: each scene's TERRAIN pass arms the sky, before the haze (the shell map included)
 		if (s_skyOn && begin && pass == W3DREMASTER_PASS_TERRAIN)
 		{
 			s_skyArmedPass = false;
-			if (!(TheShell != nullptr && TheShell->isShellActive()))
-				W3DRemaster_ArmSky();
+			W3DRemaster_ArmSky();
 		}
 		// dnlights track: each scene's TERRAIN pass collects and arms the night lights (drawn at OPAQUE's end; nothing while no
 		// day / night cycle gives a night amount and the testing aid is off)
-		if (begin && pass == W3DREMASTER_PASS_TERRAIN && !(TheShell != nullptr && TheShell->isShellActive()))
+		if (begin && pass == W3DREMASTER_PASS_TERRAIN)
 			W3DRemasterNightLights_SceneBegin(s_rendererExt);
-		// fog track: each scene's TERRAIN pass arms the haze (not behind the menus: the shell map stays classic); drawn at WorldSceneDone
-		if (s_fogOn && begin && pass == W3DREMASTER_PASS_TERRAIN && !(TheShell != nullptr && TheShell->isShellActive()))
+		// fog track: each scene's TERRAIN pass arms the haze (the shell map behind the menus included); drawn at WorldSceneDone
+		if (s_fogOn && begin && pass == W3DREMASTER_PASS_TERRAIN)
 			W3DRemaster_ArmFog();
 		// small visuals track: the hemisphere ambient's tints follow the map's sun colour
 		if (s_smallVisSky && begin && pass == W3DREMASTER_PASS_TERRAIN)
 			W3DRemaster_SmallVisSceneBegin();
-		// F9: each scene's TERRAIN pass arms TAA (not behind the menus: the shell map stays classic)
-		if (s_taaOn && begin && pass == W3DREMASTER_PASS_TERRAIN && !(TheShell != nullptr && TheShell->isShellActive()))
+		// F9: each scene's TERRAIN pass arms TAA (the shell map behind the menus included)
+		if (s_taaOn && begin && pass == W3DREMASTER_PASS_TERRAIN)
 		{
 			// (chunk 3f: a camera jump since the last frame, W3DView::lookAt, is a CUT: the history is thrown away)
 			UINT flags = (TheGameLogic != nullptr && TheGameLogic->isInGame() && TheGameLogic->isGamePaused()) ? (UINT)REMASTER_TAA_FRAME_STILL : 0u;
