@@ -623,12 +623,39 @@ float4 WaterPixel(PSInput input, const uint kind)
 
 	// chunk 3: the sun's shadow at the surface (F5's map): the water's own colour is lit less, the glint goes
 	const float lit = WaterShadowLit(surfaceW);
+	// The depth for the water's colour (not its waterline): the terrain's depth averaged over a circle of about 2 cells (radius
+	// 9 world units, two rings of 6), so the maps' 8-bit heights (flat terraces 0.625 units apart, joined by a staircase of
+	// cells) shade as a smooth slope instead of a hard zig-zag line. Places off the screen are left out; land counts as 0.
+	float hSmooth = h;
+	if (!additive && !object && (parts & (WPART_DEPTH|WPART_REFRACTION))==(WPART_DEPTH|WPART_REFRACTION))
+	{
+		const float sDet = dpx.x * dpy.y - dpx.y * dpy.x;
+		if (abs(sDet) > 1e-8)
+		{
+			float sum = hBed, cnt = 1.0;
+			[unroll] for (uint si = 0u; si < 12u; ++si)
+			{
+				const float ringR = si < 6u ? 4.5 : 9.0;
+				const float ang = ((float)si + (si < 6u ? 0.0 : 0.5)) * 1.04719755;
+				const float2 v = float2(cos(ang), sin(ang)) * ringR;
+				const float2 px = float2(v.x * dpy.y - v.y * dpy.x, dpx.x * v.y - dpx.y * v.x) / sDet;
+				const float2 qf = input.position.xy + px;
+				if (qf.x >= 0.0 && qf.y >= 0.0 && qf.x < g_wPixels.y && qf.y < g_wPixels.z)
+				{
+					const float hS = camHeight * (g_waterDepth.Load(int3(int2(qf), 0)).y / max(zSurface + dzx * px.x + dzy * px.y, 1e-3) - 1.0);
+					sum += max(hS, 0.0);
+					cnt += 1.0;
+				}
+			}
+			hSmooth = sum / cnt;
+		}
+	}
 	// Less red light returns from a long path. Keep additive, shrouded and stylised maps intact.
     if(!additive && !object && (parts & (WPART_DEPTH|WPART_REFRACTION))==(WPART_DEPTH|WPART_REFRACTION)) {
-        float optical = smoothstep(.5,16.,h);
+        float optical = smoothstep(.5,16.,hSmooth);
         float daylight = saturate(g_wSun.z*2.) * saturate(g_wSun.w);
         deep *= lerp(float3(1.,1.,1.),float3(.61,.96,1.075),optical*daylight);
-        bed *= lerp(float3(1.,1.,1.),float3(.80,1.025,1.055),smoothstep(.4,6.,h)*daylight);
+        bed *= lerp(float3(1.,1.,1.),float3(.80,1.025,1.055),smoothstep(.4,6.,hSmooth)*daylight);
     }
     deep *= 1.0 - g_wShadowShade.rgb * ((1.0 - lit) * 0.6);
 
@@ -648,13 +675,13 @@ float4 WaterPixel(PSInput input, const uint kind)
         float patch=.72*macro+.28*fine;
         float day=saturate(g_wSun.w*g_wSun.z*2.);
         float3 lighting=lerp(float3(.23,.29,.49),float3(1.,1.,1.),day);
-        float optical=h*(1.+.28*(patch-.5));
-        float shelf=smoothstep(.12,1.9,optical);
-        float deepMix=smoothstep(.68,4.15,optical);
+        float optical=hSmooth*(1.+.28*(patch-.5));
+        float shelf=smoothstep(.1,2.6,optical);
+        float deepMix=smoothstep(.68,5.6,optical);
         float3 sea=lerp(float3(.063,.47,.49),float3(.027,.205,.304),deepMix);
         sea += float3(.024,.121,.145)*(patch-.5);
         sea += float3(.014,.049,.057)*(wind-.5)*saturate(waves);
-        sea *= lerp(1.,.78,smoothstep(4.,20.,h));
+        sea *= lerp(1.,.78,smoothstep(4.,20.,hSmooth));
         float depthFade=saturate(.87-.25*(g_wAmbient.w-1.));
         float3 scatter=sea*lighting*shroud*(.56+.44*lit)*fog + g_fogColor.rgb*(1.-fog);
         colour=lerp(colour,scatter,depthFade*shelf);
@@ -772,9 +799,10 @@ float4 WaterPixel(PSInput input, const uint kind)
         float run=.72+.235*sin(1.44*g_wParams.y+wash*3.5)+.32*wash;
         float froth=1.-smoothstep(.11,.47,abs(hBed-run)+.40*(.5-foamN));
                 float coast=smoothstep(.013,.048,length(float2(dhx,dhy))/max(.0001,footprint))*smoothstep(.06,.58,h);
-        float lace=coast*max(froth*(.65+.35*foamN),(.18+.64*foamN)*(1.-smoothstep(.18,1.25,hBed-run+foamN*.43)));
-        foam=lerp(foam,lace,saturate(1.-smoothstep(1.25,2.,hBed)))*smoothstep(.05,.58,hBed);
-        shore.w=lerp(shore.w,lace,1.-smoothstep(1.25,2.,hBed))*smoothstep(.08,.75,hBed);
+        // only next to land (the shore search above): a ramp between two flat terraces of the sea floor is no coast
+        float lace=shoreNear*coast*max(froth*(.65+.35*foamN),(.18+.64*foamN)*(1.-smoothstep(.18,1.25,hBed-run+foamN*.43)));
+        foam=lerp(foam,lace,saturate(1.-smoothstep(1.25,2.,hBed))*shoreNear)*smoothstep(.05,.58,hBed);
+        shore.w=lerp(shore.w,lace,(1.-smoothstep(1.25,2.,hBed))*shoreNear)*smoothstep(.08,.75,hBed);
     }	// RemasterShoreWaves: the waves' crests and run-up are the same foam
 	if (foam > 0.0)
 	{
