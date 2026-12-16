@@ -3113,6 +3113,26 @@ static float W3DRemaster_Clamp(float v, float lo, float hi)
 /// gradient from the beach to open water. Drawing only: nothing the logic reads changes, no random numbers.
 static bool s_waterBedDirty = true;	///< a map was loaded since the bed was made (W3DRemasterFeatures_Prepare)
 static const void* s_waterBedMap = nullptr;	///< the height map the bed was made from
+static double s_waterBedLevels = 0.0;	///< the standing water areas' heights it was made with (W3DRemaster_WaterBedLevels)
+static unsigned s_waterBedTime = 0;	///< timeGetTime() when it was made
+
+/// A sum of the standing water areas' point heights (and counts): it changes when a script raises or lowers a water area
+/// (TerrainLogic::setWaterHeight / changeWaterHeightOverTime move the polygon's points), so the bed is made again for the new level.
+static double W3DRemaster_WaterBedLevels()
+{
+	double sum = 0.0;
+	Int index = 0;
+	for (PolygonTrigger* trigger = PolygonTrigger::getFirstPolygonTrigger(); trigger != nullptr; trigger = trigger->getNext())
+	{
+		const Int count = trigger->getNumPoints();
+		if (!trigger->isWaterArea() || trigger->isRiver() || count <= 2)
+			continue;
+		++index;
+		for (Int i = 0; i < count; ++i)
+			sum += (double)trigger->getPoint(i)->z * (double)index + 0.001 * (double)index;
+	}
+	return sum;
+}
 
 static void W3DRemaster_WaterBedBlur(std::vector<float>& v, Int w, Int h, const std::vector<float>& kernel)
 {
@@ -3162,10 +3182,20 @@ static void W3DRemaster_WaterBedUpdate()
 	if (s_rendererExt == nullptr || s_rendererExt->Version() < 31u)
 		return;
 	WorldHeightMap* map = TheTerrainRenderObject != nullptr ? TheTerrainRenderObject->getMap() : nullptr;
-	if (map == nullptr || (!s_waterBedDirty && map == s_waterBedMap))
+	if (map == nullptr)
 		return;
+	const double levels = W3DRemaster_WaterBedLevels();
+	const unsigned now = timeGetTime();
+	if (!s_waterBedDirty && map == s_waterBedMap)
+	{
+		// a script moved a water area's level: made again, at most once a second while the level is changing over time
+		if (levels == s_waterBedLevels || now - s_waterBedTime < 1000u)
+			return;
+	}
 	s_waterBedDirty = false;
 	s_waterBedMap = map;
+	s_waterBedLevels = levels;
+	s_waterBedTime = now;
 	const Int w = map->getXExtent(), h = map->getYExtent();
 	if (w < 2 || h < 2 || w > 2048 || h > 2048)
 	{
