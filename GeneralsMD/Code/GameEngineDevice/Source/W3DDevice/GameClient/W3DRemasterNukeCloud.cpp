@@ -360,15 +360,19 @@ void RemasterNukeCloud_FrameBegin()
 			W3DRemasterCloudDesc clouds[ZHRNuke::PRIM_COUNT];
 			// night maps: the fire glows deep orange / red and the smoke is darker (0 on day maps = the day look exactly)
 			float night = 0.0f;
+			float sunRGB[3] = { 1.0f, 1.0f, 1.0f }, ambRGB[3] = { 1.0f, 1.0f, 1.0f };
 			if (TheGlobalData != nullptr)
 			{
 				const RGBColor& dl = TheGlobalData->m_terrainDiffuse[0];
+				const RGBColor& al = TheGlobalData->m_terrainAmbient[0];
+				sunRGB[0] = dl.red; sunRGB[1] = dl.green; sunRGB[2] = dl.blue;
+				ambRGB[0] = al.red; ambRGB[1] = al.green; ambRGB[2] = al.blue;
 				night = ZHRNuke::nightAmount(dl.red, dl.green, dl.blue, TheGlobalData->m_timeOfDay == TIME_OF_DAY_NIGHT);
 				if (e.nextLog < 0.6f && e.age >= e.nextLog && s_eventCount <= 8)
 					NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterNukeCloud: scene light diffuse (%.2f, %.2f, %.2f) time of day %d -> night %.2f",
 						(double)dl.red, (double)dl.green, (double)dl.blue, (int)TheGlobalData->m_timeOfDay, (double)night);
 			}
-			int n = ZHRNuke::toClouds(shape, e.age, e.life, e.x, e.y, e.z, e.seed, clouds, night);
+			int n = ZHRNuke::toClouds(shape, e.age, e.life, e.x, e.y, e.z, e.seed, clouds, night, sunRGB, ambRGB);
 			debugVariant(clouds, n, e.age, e.life, e.x, e.y, e.z);
 			int added = 0;
 			for (int c = 0; c < n; ++c)

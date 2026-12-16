@@ -335,10 +335,10 @@ namespace ZHRNuke
 		const float Ef = E - 6.0f * flash;
 		const float cool = smooth(0.3f, 0.85f, 1.0f - h);
 		// the Nuclear Missile's smoke turns light grey once the fire dies (0 at +3 s, all grey by about +7 s) and the ball's
-		// glow fades into it a little later (the classic still shows a hot core at +6 s)
+		// glow fades into it from about +4.5 s to +11 s (the classic still shows a hot core at +6 s)
 		const float L = P.paleSmoke;
 		const float pg = L * smooth(0.16f * life, 0.31f * life, t);
-		const float pb = L * smooth(0.25f * life, 0.6f * life, t);
+		const float pb = L * smooth(0.2f * life, 0.5f * life, t);
 		s.pale = pg;
 		const float paleA[3] = { 0.74f, 0.73f, 0.71f };
 
@@ -357,7 +357,7 @@ namespace ZHRNuke
 		fb.rx = Rb; fb.rz = Rb * mixf(0.96f, 0.84f, cool);
 		fb.density = s.fade;
 		setAlbedo(fb, mixf(0.76f, mixf(0.24f, paleA[0], L), cool), mixf(0.60f, mixf(0.22f, paleA[1], L), cool), mixf(0.45f, mixf(0.20f, paleA[2], L), cool));
-		setEmit(fb, hc, E * (1.0f - 0.8f * pb));
+		setEmit(fb, hc, E * (1.0f - 0.9f * pb));
 		fb.billow = mixf(1.0f, 0.5f, cool);
 
 		// the dark collar round the ball's lower half, rolling outward
@@ -410,7 +410,7 @@ namespace ZHRNuke
 		su.billow = 0.7f;
 
 		s.light.p[0] = x; s.light.p[1] = y; s.light.p[2] = zb;
-		const float g = (4.0f * flash + 2.2f * powf(h, 1.5f)) * s.fade * (1.0f - 0.7f * pb);
+		const float g = (4.0f * flash + 2.2f * powf(h, 1.5f)) * s.fade * (1.0f - 0.85f * pb);
 		s.light.col[0] = hc[0] * g; s.light.col[1] = hc[1] * g; s.light.col[2] = hc[2] * g;
 		s.light.radius = Rb * 2.5f;
 	}
@@ -578,7 +578,10 @@ namespace ZHRNuke
 	/// groundZ = the ground under the blast.
 	/// night = nightAmount() of the scene: 0 = the day look exactly; at night the fire glows deep orange / red from the core
 	/// (tighter glow, no blue in it) and the smoke is darker, so it cools to dark grey and never reads salmon pink.
-	inline int toClouds(const Shape& s, float t, float life, float x, float y, float groundZ, float seed, W3DRemasterCloudDesc out[PRIM_COUNT], float night = 0.0f)
+	/// sunRGB / ambRGB = the map's terrain diffuse / ambient light: pale smoke takes out their tint so it stays neutral grey
+	/// under a warm desert sun, as the classic unlit smoke sprites do.
+	inline int toClouds(const Shape& s, float t, float life, float x, float y, float groundZ, float seed, W3DRemasterCloudDesc out[PRIM_COUNT], float night = 0.0f,
+		const float* sunRGB = nullptr, const float* ambRGB = nullptr)
 	{
 		const float S = s.scale;
 		const float u = t * s.uScale;
@@ -603,6 +606,20 @@ namespace ZHRNuke
 			heatColourNight(s.heat, hn);
 			heatColour(s.heat, hd);
 			static const int order[PRIM_COUNT] = { P_FIREBALL, P_RIM, P_CAP, P_STEM, P_SURGE };
+			float sunN[3] = { 1.0f, 1.0f, 1.0f }, ambN[3] = { 1.0f, 1.0f, 1.0f };
+			for (int pass = 0; pass < 2; ++pass)
+			{
+				const float* c = pass == 0 ? sunRGB : ambRGB;
+				float* o = pass == 0 ? sunN : ambN;
+				if (c == nullptr || s.pale <= 0.0f)
+					continue;
+				const float lum = 0.3f * c[0] + 0.59f * c[1] + 0.11f * c[2];
+				for (int k = 0; k < 3; ++k)
+				{
+					const float r = c[k] > 0.02f ? lum / c[k] : 1.6f;
+					o[k] = mixf(1.0f, r < 0.6f ? 0.6f : (r > 1.6f ? 1.6f : r), 0.9f * s.pale);
+				}
+			}
 			for (int i = 0; i < PRIM_COUNT; ++i)
 			{
 				const int id = order[i];
@@ -644,9 +661,9 @@ namespace ZHRNuke
 				const float emShade = ball ? 0.55f : (id == P_STEM ? 0.5f : 0.35f);
 				for (int k = 0; k < 3; ++k)
 				{
-					d.litColor[k] = cap4(p.albedo[k] * 1.3f * tint[k] + em[k] * emLit);
+					d.litColor[k] = cap4(p.albedo[k] * 1.3f * tint[k] * sunN[k] + em[k] * emLit);
 					// light grey smoke is soft: its shaded side stays light (the classic sprites have no deep shadow)
-					d.shadeColor[k] = cap4(p.albedo[k] * mixf(0.38f, 0.62f, s.pale) * tint[k] + em[k] * emShade);
+					d.shadeColor[k] = cap4(p.albedo[k] * mixf(0.38f, 0.62f, s.pale) * tint[k] * ambN[k] + em[k] * emShade);
 				}
 				if (ball)
 				{
@@ -666,7 +683,7 @@ namespace ZHRNuke
 				{
 					// the rest is lit by the ball (the collar's underside, the base smoke from above)
 					for (int k = 0; k < 3; ++k)
-						d.glowColor[k] = cap64(s.light.col[k] * (id == P_RIM ? 0.4f : 0.6f) + em[k] * 1.2f);
+						d.glowColor[k] = cap64(s.light.col[k] * (id == P_RIM ? 0.4f : 0.6f) * (1.0f - 0.7f * s.pale) + em[k] * 1.2f);
 					d.glowX = s.light.p[0]; d.glowY = s.light.p[1];
 					d.glowZ = id == P_CAP || id == P_SURGE ? p.c[2] + p.rz : s.light.p[2];
 					d.glowRadius = id == P_SURGE ? p.rx + p.rz : (id == P_CAP ? p.rx * 1.3f : s.light.radius * 0.8f);
