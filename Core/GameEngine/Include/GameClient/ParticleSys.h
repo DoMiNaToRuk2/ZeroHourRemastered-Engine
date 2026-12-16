@@ -679,6 +679,7 @@ public:
 	void trigger () { m_burstDelayLeft = 0; m_delayLeft = 0;}
 
 	void setInitialDelay( UnsignedInt delay ) { m_delayLeft = delay; }
+	UnsignedInt getDelayLeft() const { return m_delayLeft; }	///< Zero Hour Remastered (nuke clouds): read only, for drawing
 
 	const AsciiString& getParticleTypeName() const { return m_particleTypeName; }	///< return the name of the particles
 	Bool isUsingParticles() const { return m_particleType == PARTICLE; }

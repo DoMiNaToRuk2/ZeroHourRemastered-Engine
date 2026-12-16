@@ -69,6 +69,7 @@ namespace
 	{
 		UnsignedInt lastFrame;	///< client frame last seen
 		float firstNow;		///< logic time (frames) when first seen
+		bool covered;		///< a cloud draws this system's blast (else it stays classic: the event table was full)
 	};
 	std::unordered_map<unsigned int, Seen> s_seen;	///< system id -> when seen (only nuke systems)
 	std::vector<Event> s_events;
@@ -76,6 +77,7 @@ namespace
 	UnsignedInt s_frame = 0;
 	float s_now = 0.0f;	///< logic time now in frames (with the smooth-motion phase)
 	bool s_available = false;	///< the cloud renderer draws this frame (else everything stays classic)
+	float s_lastNow = 0.0f;	///< s_now of the previous call (a jump back = a new game / map: old clouds are dropped)
 
 	bool commandLineValue(const char* name, char* out, size_t outSize)
 	{
@@ -162,19 +164,9 @@ namespace
 	/// gives the later ones an initial delay inside the system, so every part is seen at the blast itself.
 	float partDelay(int family, int part) { (void)family; (void)part; return 0.0f; }
 
-	/// The FX lists' own start delay of each part (seconds; the same in every mushroom FX list of the game's data).
-	float fxDelay(int family, int part)
-	{
-		switch (part)
-		{
-		case PART_EXPLOSION: return 0.2f;
-		case PART_STEM: return family == ZHRNuke::FAMILY_SMALL ? 0.2f : 2.0f;
-		case PART_MRING: return 1.0f;
-		case PART_CLOUDRING: return 2.0f;
-		case PART_SHOCK: return 0.2f;
-		default: return 0.0f;
-		}
-	}
+	/// The start delay the FX list gave this system (seconds; the FX list sets it with setInitialDelay, and it differs per
+	/// FX list: the power plant death stem starts at 2 s, the Nuke Cannon stem at 0.2 s). Particle frames run 30 per second.
+	float startDelay(const ParticleSystem& sys) { return (float)sys.getDelayLeft() * (1.0f / 30.0f); }
 
 	/// How far something moves in n particle frames that starts at speed v and is multiplied by d every frame (the particle
 	/// update: v *= d; p += v).
@@ -191,7 +183,7 @@ namespace
 
 	/// Measures one classic part of a blast into its profile, read only from the system's settings (no random numbers drawn).
 	/// offZ = the system's height above the ground (the FX list's offset). Particle frames are 30 per second.
-	void measurePart(ZHRNuke::Profile& P, int family, int part, const ParticleSystemInfo& t, float offZ)
+	void measurePart(ZHRNuke::Profile& P, int part, const ParticleSystemInfo& t, float offZ, float delay)
 	{
 		const float L = t.m_lifetime.getMaximumValue();
 		if (L < 1.0f || L > 5000.0f)
@@ -216,7 +208,6 @@ namespace
 		// the particles have mostly faded by 60% of their life: that is where the visible edge is
 		const float rad = fabsf(emitR + travel(vr, vd, L * 0.6f));
 		const float rise = t.m_driftVelocity.z * L + travel(vup, vd, L);
-		const float delay = fxDelay(family, part);
 		const float end = delay + ((float)t.m_systemLifetime + L) * (1.0f / 30.0f);
 		if (offZ < 0.0f)
 			offZ = 0.0f;
@@ -341,6 +332,12 @@ void RemasterNukeCloud_FrameBegin()
 		const float phase = (TheFramePacer != nullptr && TheFramePacer->isSmoothMotion()) ? (float)TheFramePacer->getLogicFramePhase() : 1.0f;
 		s_now = (float)TheGameLogic->getFrame() - 1.0f + phase;
 	}
+	if (s_now + 2.0f < s_lastNow)
+	{
+		s_events.clear();
+		s_seen.clear();
+	}
+	s_lastNow = s_now;
 
 	for (size_t i = 0; i < s_events.size();)
 	{
@@ -423,36 +420,43 @@ Bool RemasterNukeCloud_SkipSystem(ParticleSystem* sys)
 	const unsigned int id = (unsigned int)sys->getSystemID();
 	std::unordered_map<unsigned int, Seen>::iterator seen = s_seen.find(id);
 	float sysAge = 0.0f;	// seconds since this system was first seen
+	bool covered = false;
 	if (seen == s_seen.end())
 	{
-		Seen sn = { s_frame, s_now };
-		s_seen.emplace(id, sn);
+		Seen sn = { s_frame, s_now, false };
 		// a new system of a nuke: part of a blast we know, or a new blast?
 		Coord3D pos;
 		sys->getPosition(&pos);
 		const float delay = partDelay(k.family, k.part);
-		const float reach = k.family == ZHRNuke::FAMILY_SMALL ? 120.0f : 250.0f;
+		const float sysDelay = startDelay(*sys);
 		const float groundZ = TheTerrainLogic != nullptr ? TheTerrainLogic->getGroundHeight(pos.x, pos.y) : pos.z;
 		bool known = false;
 		for (size_t i = 0; i < s_events.size(); ++i)
 		{
 			Event& e = s_events[i];
 			const float dx = e.x - pos.x, dy = e.y - pos.y;
-			if (e.family == k.family && dx * dx + dy * dy < reach * reach && fabsf((s_now - e.blastFrame) * (1.0f / (float)LOGICFRAMES_PER_SECOND) - delay) < 1.5f)
+			// the same blast only: every part of one FX list is made in the same frame at the same X / Y (its offsets are
+			// height only), and a part already measured means another blast close by (Battlemasters dying together, a salvo).
+			// Both shock wave systems of FX_Nuke / FX_NukeGLA are PART_SHOCK
+			if (e.family == k.family && dx * dx + dy * dy < 16.0f * 16.0f &&
+				fabsf((s_now - e.blastFrame) * (1.0f / (float)LOGICFRAMES_PER_SECOND) - delay) < 0.1f &&
+				(k.part == PART_SHOCK || (e.partsSeen & (1u << k.part)) == 0))
 			{
 				known = true;
 				// another part of this blast: measure it (the FX list makes all its parts in one frame, before the cloud is drawn)
 				if ((e.partsSeen & (1u << k.part)) == 0)
 				{
 					e.partsSeen |= 1u << k.part;
-					measurePart(e.prof, k.family, k.part, *sys, pos.z - e.z);
+					measurePart(e.prof, k.part, *sys, pos.z - e.z, sysDelay);
 					e.life = e.prof.life;
 				}
 				break;
 			}
 		}
+		sn.covered = known;
 		if (!known && s_events.size() < 16)
 		{
+			sn.covered = true;
 			Event e;
 			e.family = k.family;
 			e.x = pos.x;
@@ -462,7 +466,7 @@ Bool RemasterNukeCloud_SkipSystem(ParticleSystem* sys)
 			e.blastFrame = s_now - delay * (float)LOGICFRAMES_PER_SECOND;
 			ZHRNuke::defaultProfile(k.family, e.prof);
 			e.partsSeen = 1u << k.part;
-			measurePart(e.prof, k.family, k.part, *sys, pos.z - groundZ);
+			measurePart(e.prof, k.part, *sys, pos.z - groundZ, sysDelay);
 			ZHRNuke::finishProfile(e.prof);
 			e.life = e.prof.life;
 			e.seed = fmodf(fabsf(pos.x * 0.37f + pos.y * 0.73f), 1000.0f);
@@ -474,9 +478,12 @@ Bool RemasterNukeCloud_SkipSystem(ParticleSystem* sys)
 					s_eventCount, familyName(k.family), tmpl->getName().str(), e.x, e.y, e.z, e.life,
 					s_available ? "on" : "off (classic)");
 		}
+		s_seen.emplace(id, sn);
+		covered = sn.covered;
 	}
 	else
 	{
+		covered = seen->second.covered;
 		seen->second.lastFrame = s_frame;
 		sysAge = (s_now - seen->second.firstNow) * (1.0f / (float)LOGICFRAMES_PER_SECOND);
 	}
@@ -484,6 +491,6 @@ Bool RemasterNukeCloud_SkipSystem(ParticleSystem* sys)
 	// while the new cloud is drawn, the classic cap, stem, rolling ring and the huge flat additive "fireball" disc are not
 	// the lens flare keeps its first flash, then its huge white glow (it lives 23 s) would wash the cloud out
 	// the grey dust sheets of the shock wave (alpha EXCloud01, 250 puffs living 20 s) are drawn by the cloud's ground surge instead
-	return s_available && (k.part == PART_CLOUDRING || k.part == PART_STEM || k.part == PART_MRING || k.part == PART_EXPLOSION || k.part == PART_SHOCK ||
+	return s_available && covered && (k.part == PART_CLOUDRING || k.part == PART_STEM || k.part == PART_MRING || k.part == PART_EXPLOSION || k.part == PART_SHOCK ||
 		(k.part == PART_FLARE && sysAge > 1.2f));
 }

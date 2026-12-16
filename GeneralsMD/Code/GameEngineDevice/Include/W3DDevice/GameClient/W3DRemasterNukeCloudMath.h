@@ -62,6 +62,7 @@ namespace ZHRNuke
 		float fade;			///< overall 0..1 (already multiplied into every density)
 		float scale;		///< profileScale(): billow size and light reach
 		float uScale;		///< age -> "Nuclear Missile fireball seconds" (the colour and heat clock)
+		float grey;			///< Profile::grey
 		float bounds[3];	///< centre of a box that holds everything
 		float extent[3];	///< half sizes of that box
 	};
@@ -84,6 +85,12 @@ namespace ZHRNuke
 		float stemR, stemTop, stemT0, stemT1;			///< stem (MushroomStem): outer radius, top, start / end
 		float surgeR;									///< ground ring (Shockwave)
 		float life;										///< when the last part is gone
+		// family look (set by defaultProfile, never measured): side by side with the classic effect (nuke\other boards)
+		float fireK;		///< fireball radius / measured fireR (the classic particles are soft: their visible edge is inside fireR)
+		float capK;			///< cap width / measured capR (the classic Nuclear Missile cap spreads into a wide smoke mass)
+		float surgeK;		///< ground ring strength (0 = none: the small mushrooms have no dust ring)
+		float fadeA, fadeB;	///< the cloud fades out from fadeA x life to fadeB x life
+		float grey;			///< 0..1 how grey the smoke is (the classic Nuclear Missile smoke is grey, the small ones warm)
 	};
 
 	/// The classic numbers of each family (INIZH.big, FX list offsets and delays included), used for any part that is not seen.
@@ -97,6 +104,7 @@ namespace ZHRNuke
 			p.ringR = 30.0f; p.ringZ0 = 35.0f; p.ringZ1 = 65.0f; p.ringT0 = 1.0f; p.ringT1 = 4.83f;
 			p.stemR = 20.0f; p.stemTop = 80.0f; p.stemT0 = 0.2f; p.stemT1 = 5.7f;
 			p.surgeR = 34.0f; p.life = 8.17f;
+			p.fireK = 0.8f; p.capK = 1.0f; p.surgeK = 0.0f; p.fadeA = 0.4f; p.fadeB = 0.9f; p.grey = 0.0f;
 		}
 		else if (family == FAMILY_GLA)
 		{
@@ -105,6 +113,7 @@ namespace ZHRNuke
 			p.ringR = 45.0f; p.ringZ0 = 50.0f; p.ringZ1 = 170.0f; p.ringT0 = 1.0f; p.ringT1 = 14.8f;
 			p.stemR = 40.0f; p.stemTop = 207.0f; p.stemT0 = 2.0f; p.stemT1 = 16.2f;
 			p.surgeR = 120.0f; p.life = 22.33f;
+			p.fireK = 1.1f; p.capK = 1.0f; p.surgeK = 1.0f; p.fadeA = 0.3f; p.fadeB = 0.8f; p.grey = 0.3f;
 		}
 		else
 		{
@@ -114,6 +123,7 @@ namespace ZHRNuke
 			p.ringR = 50.0f; p.ringZ0 = 50.0f; p.ringZ1 = 250.0f; p.ringT0 = 1.0f; p.ringT1 = 14.8f;
 			p.stemR = 45.0f; p.stemTop = 280.0f; p.stemT0 = 2.0f; p.stemT1 = 16.2f;
 			p.surgeR = 150.0f; p.life = 22.33f;
+			p.fireK = 1.3f; p.capK = 1.35f; p.surgeK = 1.6f; p.fadeA = 0.3f; p.fadeB = 0.8f; p.grey = 0.7f;
 		}
 	}
 
@@ -189,7 +199,8 @@ namespace ZHRNuke
 		const float u = t * s.uScale;
 
 		// overall fade: in over 0.15 s, out over the second half of the classic life (the classic particles fade the same way)
-		s.fade = smooth(0.0f, 0.15f, t) * (1.0f - smooth(0.5f * life, life, t));
+		s.fade = smooth(0.0f, 0.15f, t) * (1.0f - smooth(P.fadeA * life, P.fadeB * life, t));
+		s.grey = P.grey;
 
 		const float heat = expf(-u / 2.6f);
 		const float glow = 7.0f * expf(-u / 1.5f) + 0.5f * expf(-u / 3.5f) + 0.6f * expf(-u / 5.0f);
@@ -207,7 +218,7 @@ namespace ZHRNuke
 		fb.type = PRIM_ELLIPSOID;
 		const float tf = t - P.fireT0;
 		const float tauF = clamp01(tf / fireDur);
-		const float fbR = 1.1f * P.fireR * (0.3f + 0.7f * rise(tf > 0.0f ? tf : 0.0f, 0.3f + 0.03f * fireDur));
+		const float fbR = P.fireK * P.fireR * (0.3f + 0.7f * rise(tf > 0.0f ? tf : 0.0f, 0.3f + 0.03f * fireDur));
 		float fbZ = groundZ + mixf(P.fireZ0, P.fireZ1, 1.0f - (1.0f - tauF) * (1.0f - tauF));
 		if (fbZ < groundZ + fbR * 0.7f) fbZ = groundZ + fbR * 0.7f;
 		fb.c[0] = mixf(x, cx, 0.5f); fb.c[1] = mixf(y, cy, 0.5f); fb.c[2] = fbZ;
@@ -224,7 +235,7 @@ namespace ZHRNuke
 		const float tauC = clamp01((t - P.capT0) / (P.capT1 - P.capT0));
 		const float b = smooth(P.capT0 - 0.6f, P.capT0 + 0.15f * (P.capT1 - P.capT0), t);
 		const float zc = groundZ + P.capZ0 + (P.capZ1 - P.capZ0) * 0.85f * (1.0f - powf(1.0f - tauC, 1.5f));
-		const float capR = mixf(fbR * 0.55f, P.capR * (0.6f + 0.4f * rise(tauC, 0.3f)), b);
+		const float capR = mixf(fbR * 0.55f, P.capK * P.capR * (0.6f + 0.4f * rise(tauC, 0.3f)), b);
 		const float capZ = mixf(fbZ, zc, b);
 		Prim& cap = s.prim[P_CAP];
 		cap.type = PRIM_ELLIPSOID;
@@ -254,7 +265,9 @@ namespace ZHRNuke
 		st.type = PRIM_CAPSULE;
 		st.c[0] = mixf(x, cx, 0.25f); st.c[1] = mixf(y, cy, 0.25f); st.c[2] = groundZ;
 		const float stemTop = capZ - capR * 0.30f - groundZ;
-		st.rx = P.stemR * 0.8f * smooth(P.stemT0, P.stemT0 + 1.2f, t) * (1.0f - 0.4f * smooth(P.stemT1 - 1.5f, P.stemT1 + 1.0f, t));
+		// the classic stem is gone at stemT1: the new one thins over the last 40% of its life (it lingered at +15 s), but never
+		// below a third (the renderer always draws a stem with the cap's density, and a hairline one glowed like a beam)
+		st.rx = P.stemR * 0.8f * smooth(P.stemT0, P.stemT0 + 1.2f, t) * (1.0f - 0.65f * smooth(P.stemT0 + 0.6f * (P.stemT1 - P.stemT0), P.stemT1, t));
 		st.rz = stemTop > 1.0f ? stemTop : 1.0f;
 		st.squash = 0.62f;
 		st.density = s.fade * smooth(P.stemT0, P.stemT0 + 1.2f, t) * 0.8f;
@@ -266,12 +279,12 @@ namespace ZHRNuke
 		// ground ring: the classic shock wave ring's size
 		Prim& su = s.prim[P_SURGE];
 		su.type = PRIM_TORUS;
-		const float surgeR = P.surgeR * (0.45f + 0.4f * rise(t, 0.12f * life));
+		const float surgeR = P.surgeR * (P.capK > 1.0f ? 0.65f : 0.45f + 0.4f * rise(t, 0.12f * life));
 		const float tube = P.surgeR * (0.18f + 0.1f * rise(t, 0.15f * life));
 		su.c[0] = mixf(x, cx, 0.12f); su.c[1] = mixf(y, cy, 0.12f); su.c[2] = groundZ + tube * 0.45f;
 		su.rx = surgeR; su.rz = tube;
 		su.squash = 0.45f;
-		su.density = s.fade * smooth(0.1f, 0.5f, t) * (1.0f - smooth(0.25f * life, 0.6f * life, t)) * 0.5f;
+		su.density = s.fade * smooth(0.1f, 0.5f, t) * (1.0f - smooth(0.25f * life, 0.6f * life, t)) * 0.5f * P.surgeK;
 		su.albedo[0] = dustAlb[0]; su.albedo[1] = dustAlb[1]; su.albedo[2] = dustAlb[2];
 		su.emit[0] = su.emit[1] = su.emit[2] = 0.0f;
 		su.billow = 0.8f;
@@ -349,7 +362,7 @@ namespace ZHRNuke
         const float hot = expf(-u * 1.22f);
         const float hue[3] = { 1.0f, 0.22f + 0.55f * hot + 0.23f * flash, 0.02f + 0.12f * hot + 0.66f * flash };
         const float cooling = smooth(3.4f, 9.8f, u);
-        const float coals = expf(-u / 3.7f) * (1.f - smooth(6.f,12.f,u));
+        const float coals = expf(-u / 3.7f) * (1.f - smooth(6.f,12.f,u)) * (1.0f - 0.5f * s.grey);
         const float shell[3] = { mixf(.92f,1.f,cooling), mixf(.72f,1.f,cooling), mixf(.58f,1.f,cooling) };	// warm tan, not red: the classic smoke is grey
         const float smokeDark = mixf(1.0f, 0.62f, night);	// moonlit smoke: darker, so the end is dark grey
 		// moonlight is blue: a red glow on blue-lit smoke reads mauve / pink, so at night the smoke is warmed a little (less blue)
@@ -370,7 +383,7 @@ namespace ZHRNuke
 			d.x = x; d.y = y; d.z = groundZ;
 			const float capTop = cap.c[2] + cap.rz - groundZ;
 			float R = cap.rx * 1.18f;	// room for the billows: the density box must not cut the outline flat
-			if (su.rx + su.rz > R) R = su.rx + su.rz;
+			if (su.density > 0.01f && su.rx + su.rz > R) R = su.rx + su.rz;
 			d.radius = R;
 			d.height = capTop > 10.0f ? capTop * 1.14f : 10.0f;
 			d.shapeParams[0] = st.rx / R;
@@ -387,6 +400,14 @@ namespace ZHRNuke
 				// the emit share of the shade is lit by the (blue) night sky - dropped at night (it tinted the cap pink)
 				d.shadeColor[k] = cap4(cap.albedo[k] * 0.43f * tint[k] * shell[k] + cap.emit[0] * hue[k] * .1f);
 				d.glowColor[k] = cap64((s.light.col[0]*.73f + 1.68f*coals) * hue[k]);
+			}
+			// grey smoke (the classic Nuclear Missile): lit and shade colours pulled towards their own brightness
+			const float gl = 0.3f * d.litColor[0] + 0.59f * d.litColor[1] + 0.11f * d.litColor[2];
+			const float gs = 0.3f * d.shadeColor[0] + 0.59f * d.shadeColor[1] + 0.11f * d.shadeColor[2];
+			for (int k = 0; k < 3; ++k)
+			{
+				d.litColor[k] = mixf(d.litColor[k], gl, s.grey);
+				d.shadeColor[k] = mixf(d.shadeColor[k], gs, s.grey);
 			}
 			d.glowRadius = s.light.radius * mixf(0.91f, 0.78f, night);	// night: the fire glows from the core, edges stay dark
 			d.glowX = s.light.p[0]; d.glowY = s.light.p[1]; d.glowZ = s.light.p[2];
