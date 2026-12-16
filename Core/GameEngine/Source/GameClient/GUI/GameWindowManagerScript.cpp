@@ -270,7 +270,12 @@ static GameFont *zhrPickShellFont( GameFont *font, const char *templateName )
 	if( !generals && !body && !font->nameString.startsWithNoCase( "IBM Plex" ) )
 		return font;	// a GO template in some other face (icons, symbols): keep it
 	GameFont *modern = nullptr;
-	if( generals || zhrIsHeadingTemplate( templateName ) )
+	// GOLabelSmall (8 pt: column and field captions such as Players, Map Preview, Name) is unreadably small in the condensed
+	// face, so it is drawn a few points larger
+	const Bool smallLabel = templateName != nullptr && stricmp( templateName, "GOLabelSmall" ) == 0;
+	if( smallLabel )
+		modern = TheFontLibrary->getFont( ZHR_MODERN_MENU_FACE, font->pointSize + 3, FALSE );
+	else if( generals || zhrIsHeadingTemplate( templateName ) )
 		modern = TheFontLibrary->getFont( ZHR_MODERN_MENU_FACE, font->pointSize, FALSE );	// the face is SemiBold already
 	else
 		modern = TheFontLibrary->getFont( "Bahnschrift", font->pointSize, font->bold );
@@ -306,6 +311,9 @@ static Bool zhrIsExitButtonName( const AsciiString &decorated )
 	const char *name = decorated.str();
 	if( name == nullptr || strnicmp( name, "MainMenu.wnd:", 13 ) == 0 )
 		return FALSE;
+	// the score screen's Exit button is named ButtonOk
+	if( stricmp( name, "ScoreScreen.wnd:ButtonOk" ) == 0 )
+		return TRUE;
 	static const char *const s_ends[] = { "Back", "Cancel", "Exit", "Quit" };
 	const size_t len = strlen( name );
 	for( Int i = 0; i < ARRAY_SIZE( s_ends ); ++i )
@@ -1334,7 +1342,9 @@ static Bool parseTextColor( const char *token, WinInstanceData *instData,
 			if( i == 2 && r == 186 && g == 255 && b == 12 && s_zhrModernShellWnd )
 				textData->color = GameMakeColor( 255, 255, 255, 255 );	// modern shell: white hover text
 			else if( i == 1 && r == 133 && g == 137 && b == 197 && s_zhrModernShellWnd )
-				textData->color = GameMakeColor( 85, 99, 110, 255 );	// modern shell: grey disabled text
+				textData->color = GameMakeColor( 128, 140, 158, 255 );	// modern shell: grey disabled text, readable over the scene
+			else if( i == 0 && ( r == 186 || r == 168 ) && g == 255 && b == 12 && s_zhrModernShellWnd )
+				textData->color = GameMakeColor( ZHR_COLOR_LIGHT_RGB, 255 );	// modern shell: lime headings (score screen) take the light blue
 			else if( i == 2 && r == 186 && g == 255 && b == 12 && GOUIColorFindTheme( GOUICOLOR_HILITE, &themed ) )
 				textData->color = themed;
 			else if( i == 1 && r == 133 && g == 137 && b == 197 && GOUIColorFindTheme( GOUICOLOR_DISABLED, &themed ) )

@@ -61,6 +61,7 @@
 #include "W3DDevice/GameClient/W3DGameWindow.h"
 #include "W3DDevice/GameClient/W3DGameWindowManager.h"
 #include "W3DDevice/GameClient/W3DDisplay.h"
+#include "WW3D2/ww3d.h"
 
 // DEFINES ////////////////////////////////////////////////////////////////////
 enum
@@ -119,7 +120,7 @@ namespace
 		zhrAdd( out, xb - t, ya + t, t, yb - ya - 2 * t, color );
 	}
 
-	void zhrBuildGridFrame( std::vector<ZhrRect> &out, Int x0, Int y0, Int W, Int H )
+	void zhrBuildGridFrame( std::vector<ZhrRect> &out, Int x0, Int y0, Int W, Int H, Bool brackets )
 	{
 		out.clear();
 		if( W < 64 || H < 64 )
@@ -199,7 +200,10 @@ namespace
 		}
 		zhrAddRing( out, ia, ib, ic, id, lw, INNER );
 
-		// light-blue corner brackets at the four inner corners
+		// light-blue corner brackets at the four inner corners, on the main menu only: the other menus put their own panel
+		// frame right against the inner line, where a bracket sits a few pixels off the panel corner and reads as a doubled frame
+		if( !brackets )
+			return;
 		const Int len = (Int)( (Real)b * 1.6f );
 		const Int bw = ( zhrRound( 3.0f * (Real)H / 1080.0f ) > 3 ) ? zhrRound( 3.0f * (Real)H / 1080.0f ) : 3;
 		const Int inset = zhrRound( 4.0f * s ) > 2 ? zhrRound( 4.0f * s ) : 2;
@@ -238,7 +242,7 @@ namespace
 			TheDisplay->endBatch();
 	}
 
-	void zhrDrawGridFrame( Int x0, Int y0, Int W, Int H, UnsignedInt alphaScale )
+	void zhrDrawGridFrameEx( Int x0, Int y0, Int W, Int H, UnsignedInt alphaScale, Bool brackets )
 	{
 		// a ruler window that (nearly) covers the screen gets the frame on the exact screen edges: the menu WNDs are not all
 		// 0,0-800x600 (saveload 798x599, lanlobby/replay 799x600, mapselect/skirmish options start at x=1), so the band and
@@ -250,13 +254,19 @@ namespace
 			x0 = 0; y0 = 0; W = sw; H = sh;
 		}
 		static std::vector<ZhrRect> s_rects;
-		static Int s_key[ 4 ] = { -1, -1, -1, -1 };
-		if( s_key[ 0 ] != x0 || s_key[ 1 ] != y0 || s_key[ 2 ] != W || s_key[ 3 ] != H )
+		static Int s_key[ 5 ] = { -1, -1, -1, -1, -1 };
+		if( s_key[ 0 ] != x0 || s_key[ 1 ] != y0 || s_key[ 2 ] != W || s_key[ 3 ] != H || s_key[ 4 ] != (Int)brackets )
 		{
-			zhrBuildGridFrame( s_rects, x0, y0, W, H );
-			s_key[ 0 ] = x0; s_key[ 1 ] = y0; s_key[ 2 ] = W; s_key[ 3 ] = H;
+			zhrBuildGridFrame( s_rects, x0, y0, W, H, brackets );
+			s_key[ 0 ] = x0; s_key[ 1 ] = y0; s_key[ 2 ] = W; s_key[ 3 ] = H; s_key[ 4 ] = (Int)brackets;
 		}
 		zhrDrawRects( s_rects, alphaScale );
+	}
+
+	// the fade hook serves the main menu ruler only (MainMenuFade)
+	void zhrDrawGridFrame( Int x0, Int y0, Int W, Int H, UnsignedInt alphaScale )
+	{
+		zhrDrawGridFrameEx( x0, y0, W, H, alphaScale, TRUE );
 	}
 
 	// GameWindowTransitionsStyles.cpp FadeTransition (MainMenuFade) fades the ruler window through this hook
@@ -272,6 +282,28 @@ namespace
 
 	// B5: shell panel boxes with the classic blue border (47,55,168) get small light-blue corner ticks over their
 	// 1-px line. Shell only (in-game windows keep their look).
+	// A corner a neighbouring panel already ticked this frame (two boxes sharing an edge, as the Skirmish medals and stats
+	// boxes) is not ticked again, so the two Ls do not pile up into a blot.
+	Bool zhrCornerTaken( Int px, Int py, Int tol )
+	{
+		static std::vector<ICoord2D> s_corners;
+		static unsigned int s_frame = 0xFFFFFFFFu;
+		const unsigned int frame = WW3D::Get_Frame_Count();
+		if( frame != s_frame )
+		{
+			s_corners.clear();
+			s_frame = frame;
+		}
+		for( size_t i = 0; i < s_corners.size(); ++i )
+			if( abs( s_corners[ i ].x - px ) <= tol && abs( s_corners[ i ].y - py ) <= tol )
+				return TRUE;
+		ICoord2D c;
+		c.x = px;
+		c.y = py;
+		s_corners.push_back( c );
+		return FALSE;
+	}
+
 	void zhrDrawPanelCorners( Int x, Int y, Int w, Int h )
 	{
 		if( w < 24 || h < 24 )
@@ -288,15 +320,28 @@ namespace
 		const Bool wasBatching = TheDisplay->isBatching();
 		if( !wasBatching )
 			TheDisplay->beginBatch();
+		const Int tol = len / 2;
 		// top-left, top-right, bottom-left, bottom-right (each an L of two bars)
-		TheDisplay->drawFillRect( x, y, len, t, C );
-		TheDisplay->drawFillRect( x, y + t, t, len - t, C );
-		TheDisplay->drawFillRect( x + w - len, y, len, t, C );
-		TheDisplay->drawFillRect( x + w - t, y + t, t, len - t, C );
-		TheDisplay->drawFillRect( x, y + h - t, len, t, C );
-		TheDisplay->drawFillRect( x, y + h - len, t, len - t, C );
-		TheDisplay->drawFillRect( x + w - len, y + h - t, len, t, C );
-		TheDisplay->drawFillRect( x + w - t, y + h - len, t, len - t, C );
+		if( !zhrCornerTaken( x, y, tol ) )
+		{
+			TheDisplay->drawFillRect( x, y, len, t, C );
+			TheDisplay->drawFillRect( x, y + t, t, len - t, C );
+		}
+		if( !zhrCornerTaken( x + w, y, tol ) )
+		{
+			TheDisplay->drawFillRect( x + w - len, y, len, t, C );
+			TheDisplay->drawFillRect( x + w - t, y + t, t, len - t, C );
+		}
+		if( !zhrCornerTaken( x, y + h, tol ) )
+		{
+			TheDisplay->drawFillRect( x, y + h - t, len, t, C );
+			TheDisplay->drawFillRect( x, y + h - len, t, len - t, C );
+		}
+		if( !zhrCornerTaken( x + w, y + h, tol ) )
+		{
+			TheDisplay->drawFillRect( x + w - len, y + h - t, len, t, C );
+			TheDisplay->drawFillRect( x + w - t, y + h - len, t, len - t, C );
+		}
 		if( !wasBatching )
 			TheDisplay->endBatch();
 	}
@@ -553,7 +598,8 @@ void W3DGameWinDefaultDraw( GameWindow *window, WinInstanceData *instData )
 		if( image && zhrIsGridFrameImage( image ) && RemasterModernMenu_On() )
 		{
 			// modern menus: the grid frame is drawn sharp at screen resolution in place of the stretched image
-			zhrDrawGridFrame( origin.x + instData->m_imageOffset.x, origin.y + instData->m_imageOffset.y, size.x, size.y, 255 );
+			zhrDrawGridFrameEx( origin.x + instData->m_imageOffset.x, origin.y + instData->m_imageOffset.y, size.x, size.y, 255,
+				strnicmp( instData->m_decoratedNameString.str(), "MainMenu.wnd:", 13 ) == 0 );
 		}
 		else if( image )
 		{

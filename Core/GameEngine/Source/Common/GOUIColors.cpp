@@ -212,7 +212,7 @@ static Bool zhrModernShellColor( GOUIColorRole role, Color *color )
 	{
 		case GOUICOLOR_HILITE:					*color = GameMakeColor( 255, 255, 255, 255 ); return TRUE;
 		case GOUICOLOR_MUTED:						*color = GameMakeColor( 160, 176, 200, 255 ); return TRUE;
-		case GOUICOLOR_DISABLED:				*color = GameMakeColor( 85, 99, 110, 255 ); return TRUE;
+		case GOUICOLOR_DISABLED:				*color = GameMakeColor( 128, 140, 158, 255 ); return TRUE;
 		case GOUICOLOR_LINE:						*color = GameMakeColor( ZHR_COLOR_BLUE_RGB, 255 ); return TRUE;
 		case GOUICOLOR_LINE_HILITE:			*color = GameMakeColor( ZHR_COLOR_ACCENT_RGB, 255 ); return TRUE;
 		case GOUICOLOR_CONNECTION_SPINNER:	*color = GameMakeColor( ZHR_COLOR_ACCENT_RGB, 255 ); return TRUE;

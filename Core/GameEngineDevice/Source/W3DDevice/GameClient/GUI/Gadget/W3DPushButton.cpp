@@ -86,6 +86,7 @@ Bool ZhrIsModernButtonImage( const Image *image );
 void ZhrDrawThreeScaled( const Image *left, const Image *middle, const Image *right, Int x, Int y, Int w, Int h, UnsignedInt alpha );
 const Image *ZhrShellImage( const char *name );	// the Modern menu pack's ZHR- twin in the modern shell, else the image itself
 Real ZhrImageBorder( const Image *image );	// border rows; ZHR- art has them only in the modern shell
+Bool ZhrModernShell();	// modern menu switch on and the shell up
 
 // PRIVATE FUNCTIONS //////////////////////////////////////////////////////////
 
@@ -207,6 +208,14 @@ static void drawButtonText( GameWindow *window, WinInstanceData *instData, float
 	{
 		textColor = window->winGetDisabledTextColor();
 		dropColor = window->winGetDisabledTextBorderColor();
+		// modern menus: a disabled Command Tech button of a Generals Online menu shows its label in a readable grey over the
+		// scene (the main menu keeps its own colours)
+		if( ZhrModernShell() && ZhrIsModernButtonImage( GadgetButtonGetLeftDisabledImage( window ) )
+				&& strnicmp( instData->m_decoratedNameString.str(), "MainMenu.wnd:", 13 ) != 0 )
+		{
+			textColor = GameMakeColor( 140, 152, 170, 255 );
+			dropColor = GameMakeColor( 0, 0, 0, 255 );
+		}
 	}
 	else if( hoverMix >= 0.0f )
 	{
@@ -839,6 +848,9 @@ void W3DGadgetPushButtonImageDrawThree(GameWindow *window, WinInstanceData *inst
 				yNudge = size.y >= 50 ? size.y / 50 : 1;	// pressed: text sinks a pixel (inset look)
 			}
 			ZhrDrawThreeScaled( leftImage, centerImage, rightImage, x, y, size.x, size.y, 255 );
+			// the faint disabled plate is drawn twice in Generals Online's menus so it still reads as a button over a bright scene
+			if( !enabled && ZhrModernShell() && strnicmp( instData->m_decoratedNameString.str(), "MainMenu.wnd:", 13 ) != 0 )
+				ZhrDrawThreeScaled( leftImage, centerImage, rightImage, x, y, size.x, size.y, 255 );
 		}
 
 		if( instData->getTextLength() )

@@ -59,9 +59,9 @@ void drawModernStripTab(Int x, Int y, Int width, Int height, Bool first, Bool op
 	if (open)
 		fill = GameMakeColor(ZHR_COLOR_HOVER_RGB, 150);
 	else if (lit)
-		fill = GameMakeColor(ZHR_COLOR_HOVER_RGB, 90);
+		fill = GameMakeColor(ZHR_COLOR_HOVER_RGB, 120);
 	TheWindowManager->winFillRect(fill, 1.0f, x, y, x + width, y + height);
-	TheWindowManager->winFillRect(open ? light : frame, 1.0f, x, y, x + width, y + line);
+	TheWindowManager->winFillRect(open || lit ? light : frame, 1.0f, x, y, x + width, y + line);
 	if (!open)
 		TheWindowManager->winFillRect(frame, 1.0f, x, y + height - line, x + width, y + height);
 	if (first)

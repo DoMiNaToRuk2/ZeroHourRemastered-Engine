@@ -60,6 +60,7 @@
 #if defined(GENONLINE)
 #include "GameClient/GadgetTextEntry.h"
 #include "GameClient/Mouse.h"
+#include "GameClient/ZhrMenuStyle.h"
 #endif
 #include "W3DDevice/GameClient/W3DGadget.h"
 #include "W3DDevice/GameClient/W3DDisplay.h"
@@ -129,6 +130,18 @@ static Int getListTextOffsetX( GameWindow *window )
 
 static void drawKitComboFrame( Int x, Int y, Int width, Int height )
 {
+	// Zero Hour Remastered (modern menus): in the modern shell the open drop-down is a navy panel in the panel blue, with a
+	// top edge under the field
+	if( ZhrModernShell() )
+	{
+		TheDisplay->drawFillRect( x, y, width, height, GameMakeColor( ZHR_COLOR_NAVY_RGB, 250 ) );
+		const Color blue = GameMakeColor( ZHR_COLOR_BLUE_RGB, 255 );
+		TheDisplay->drawFillRect( x, y, width, 1, blue );
+		TheDisplay->drawFillRect( x, y, 1, height, blue );
+		TheDisplay->drawFillRect( x + width - 1, y, 1, height, blue );
+		TheDisplay->drawFillRect( x, y + height - 1, width, 1, blue );
+		return;
+	}
 	// GenOnline @bugfix arcticdolphin 08/11/2026 An open drop-down hides the controls under it, the kit field fill is translucent.
 	TheDisplay->drawFillRect( x, y, width, height, GOUIColor( GOUICOLOR_FIELD_FILL, GameMakeColor( 5, 7, 15, 255 ) ) );
 	// GenOnline @tweak arcticdolphin 11/12/2026 Like the retail list, a faint one pixel edge runs down both sides and along the bottom.
