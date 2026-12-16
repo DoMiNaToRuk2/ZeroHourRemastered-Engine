@@ -757,6 +757,7 @@ private:
 	int m_psBuiltLegacyTextures = 0;
 	bool m_psBuiltPointSprite = false;
 	bool m_outBuiltPoints = false;
+	UINT m_outBuiltA2C = 0;	///< Perf (A5): the alpha-to-coverage mode the output state was last built with
 	unsigned long long m_lightSerial = 1;	///< SetLight / LightEnable
 	unsigned long long m_lightCacheSerial = 0;	///< 0: not built
 	D3DMATRIX m_lightCacheView = {};

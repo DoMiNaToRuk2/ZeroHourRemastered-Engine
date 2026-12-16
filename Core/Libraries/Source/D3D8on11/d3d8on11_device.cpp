@@ -2207,6 +2207,50 @@ HRESULT NativeDevice8::GetClipPlane(DWORD Index, float* pPlane)
 	return D3D_OK;
 }
 
+// Perf (A5): which builders read each render state (d3d8on11_draw.cpp: ApplyVertexConstants with BuildRestOfVertexConstants
+// and StageWrapMask, ApplyPixelState, ApplyOutputState with SmallVisAlphaMode). A changed state touches only those; a
+// state not listed here touches all three. No render state feeds the per-object matrices or the shadow caster's world
+// constants (its alpha key carries ALPHAREF, ALPHAFUNC and the coordinate set), so none bumps m_worldSerial.
+enum : unsigned char { RS_VS = 1, RS_PS = 2, RS_OUT = 4, RS_ALL = RS_VS | RS_PS | RS_OUT };
+static const unsigned char* RenderStateTouchMasks()
+{
+	static unsigned char masks[256];
+	static bool built = false;
+	if (!built)
+	{
+		for (unsigned char& m : masks)
+			m = RS_ALL;
+		const struct { D3DRENDERSTATETYPE state; unsigned char mask; } reads[] = {
+			// vertex constants
+			{ D3DRS_LIGHTING, RS_VS }, { D3DRS_NORMALIZENORMALS, RS_VS }, { D3DRS_LOCALVIEWER, RS_VS }, { D3DRS_COLORVERTEX, RS_VS },
+			{ D3DRS_DIFFUSEMATERIALSOURCE, RS_VS }, { D3DRS_AMBIENTMATERIALSOURCE, RS_VS }, { D3DRS_SPECULARMATERIALSOURCE, RS_VS },
+			{ D3DRS_EMISSIVEMATERIALSOURCE, RS_VS }, { D3DRS_AMBIENT, RS_VS }, { D3DRS_FOGVERTEXMODE, RS_VS }, { D3DRS_RANGEFOGENABLE, RS_VS },
+			{ D3DRS_CLIPPLANEENABLE, RS_VS }, { D3DRS_POINTSIZE, RS_VS }, { D3DRS_POINTSIZE_MIN, RS_VS }, { D3DRS_POINTSIZE_MAX, RS_VS },
+			{ D3DRS_POINTSCALE_A, RS_VS }, { D3DRS_POINTSCALE_B, RS_VS }, { D3DRS_POINTSCALE_C, RS_VS }, { D3DRS_POINTSCALEENABLE, RS_VS },
+			{ D3DRS_POINTSPRITEENABLE, RS_VS },
+			{ D3DRS_WRAP0, RS_VS }, { D3DRS_WRAP1, RS_VS }, { D3DRS_WRAP2, RS_VS }, { D3DRS_WRAP3, RS_VS },
+			{ D3DRS_WRAP4, RS_VS }, { D3DRS_WRAP5, RS_VS }, { D3DRS_WRAP6, RS_VS }, { D3DRS_WRAP7, RS_VS },
+			// vertex constants and pixel state
+			{ D3DRS_SPECULARENABLE, RS_VS | RS_PS }, { D3DRS_FOGENABLE, RS_VS | RS_PS }, { D3DRS_FOGTABLEMODE, RS_VS | RS_PS },
+			{ D3DRS_FOGSTART, RS_VS | RS_PS }, { D3DRS_FOGEND, RS_VS | RS_PS }, { D3DRS_FOGDENSITY, RS_VS | RS_PS },
+			// pixel state (its alpha-to-coverage mode is part of its skip key)
+			{ D3DRS_TEXTUREFACTOR, RS_PS }, { D3DRS_SHADEMODE, RS_PS }, { D3DRS_FOGCOLOR, RS_PS },
+			// pixel state and output state (SmallVisAlphaMode)
+			{ D3DRS_ALPHATESTENABLE, RS_PS | RS_OUT }, { D3DRS_ALPHAFUNC, RS_PS | RS_OUT }, { D3DRS_ALPHAREF, RS_PS | RS_OUT },
+			// output state
+			{ D3DRS_SRCBLEND, RS_OUT }, { D3DRS_DESTBLEND, RS_OUT }, { D3DRS_BLENDOP, RS_OUT }, { D3DRS_COLORWRITEENABLE, RS_OUT },
+			{ D3DRS_ALPHABLENDENABLE, RS_OUT }, { D3DRS_MULTISAMPLEMASK, RS_OUT }, { D3DRS_ZENABLE, RS_OUT }, { D3DRS_ZWRITEENABLE, RS_OUT },
+			{ D3DRS_ZFUNC, RS_OUT }, { D3DRS_STENCILENABLE, RS_OUT }, { D3DRS_STENCILFAIL, RS_OUT }, { D3DRS_STENCILZFAIL, RS_OUT },
+			{ D3DRS_STENCILPASS, RS_OUT }, { D3DRS_STENCILFUNC, RS_OUT }, { D3DRS_STENCILMASK, RS_OUT }, { D3DRS_STENCILWRITEMASK, RS_OUT },
+			{ D3DRS_STENCILREF, RS_OUT }, { D3DRS_CULLMODE, RS_OUT }, { D3DRS_FILLMODE, RS_OUT }, { D3DRS_ZBIAS, RS_OUT },
+		};
+		for (const auto& r : reads)
+			masks[(DWORD)r.state] = r.mask;
+		built = true;
+	}
+	return masks;
+}
+
 HRESULT NativeDevice8::SetRenderState(D3DRENDERSTATETYPE State, DWORD Value)
 {
 	TraceCall(M_Dev_SetRenderState);
@@ -2216,7 +2260,14 @@ HRESULT NativeDevice8::SetRenderState(D3DRENDERSTATETYPE State, DWORD Value)
 	if (m_renderStates[State] != Value)
 	{
 		NoteRenderState(State, Value);
-		TouchAllState();
+		static const unsigned char* const s_masks = RenderStateTouchMasks();
+		const unsigned char mask = s_masks[(DWORD)State];
+		if (mask & RS_VS)
+			++m_vsSerial;
+		if (mask & RS_PS)
+			++m_psSerial;
+		if (mask & RS_OUT)
+			++m_outSerial;
 	}
 	m_renderStates[State] = Value;
 	return D3D_OK;

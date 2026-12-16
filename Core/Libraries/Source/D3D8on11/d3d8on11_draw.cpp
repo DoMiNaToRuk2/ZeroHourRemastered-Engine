@@ -1390,8 +1390,10 @@ void NativeDevice8::ApplyOutputState(bool points)
 {
 	ProfileScope prof(m_profile, PROF_OUTPUT_STATE);
 	const DWORD* rs = m_renderStates;
-	// M10b (G17): no render state and no target changed since the last build, and its states are still bound.
-	if (m_bound.valid && m_outBuiltSerial == m_outSerial && m_outBuiltPoints == points)
+	// M10b (G17): no render state and no target changed since the last build, and its states are still bound. Perf (A5): the
+	// alpha-to-coverage mode is part of the key, as in ApplyPixelState (it also reads the open passes).
+	const UINT a2c = m_smallVis.alphaToCoverage ? SmallVisAlphaMode() : 0u;	// small visuals track
+	if (m_bound.valid && m_outBuiltSerial == m_outSerial && m_outBuiltPoints == points && m_outBuiltA2C == a2c)
 	{
 		++m_outSkips;
 		if (rs[D3DRS_ZBIAS] & 0xFF)
@@ -1419,7 +1421,7 @@ void NativeDevice8::ApplyOutputState(bool points)
 	if (m_targetNoAlpha)
 		writeMask &= 0x7;	// an X8 back buffer has no alpha: keep it at 1 (the clear writes 1), as D3D8 reads it
 	const bool blend = rs[D3DRS_ALPHABLENDENABLE] != 0;
-	const bool coverage = m_smallVis.alphaToCoverage && SmallVisAlphaMode() != 0;	// small visuals track: alpha to coverage
+	const bool coverage = a2c != 0;	// small visuals track: alpha to coverage
 	if (!coverage && m_smallVis.alphaToCoverage)
 		SmallVisCountA2CMiss();	// summary: why not
 	if (coverage && (++m_smallVisA2CDraws == 1 || m_smallVisA2CDraws == 5000))
@@ -1596,6 +1598,7 @@ void NativeDevice8::ApplyOutputState(bool points)
 	}
 	m_outBuiltSerial = serial;
 	m_outBuiltPoints = points;
+	m_outBuiltA2C = a2c;
 }
 
 // ---------------------------------------------------------------------------------------------------
