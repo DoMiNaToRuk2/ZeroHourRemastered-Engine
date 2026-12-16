@@ -92,7 +92,9 @@ static const GUID IID_IRemasterD3D11Ext = { 0xa3c1e5f2, 0x7b4d, 0x4c8e, { 0x9f, 
 /// 29: dnlights track (night lights: RemasterNightLight / RemasterNightLightFrame / SetNightLightFrame appended at the end).
 /// 30: prewarm (PrepareFeatures appended at the end: the lit particles', scene lights', heat haze's and night lights' objects made while a
 ///     map loads instead of at their first use in the match).
-#define REMASTER_D3D11_EXT_VERSION 30
+/// 31: water bed (RemasterWaterBed / SetWaterBed appended at the end: the map's smoothed standing-water depth and distance to the
+///     shore, made once per map, for the water's colour: one smooth gradient from the beach to open water).
+#define REMASTER_D3D11_EXT_VERSION 31
 
 /// The passes of a frame. WORLD is the 3D world of the tactical view (W3DDisplay::draw's drawViews(); also the menus' shell
 /// map); the UI, mouse, videos and letterbox follow it outside any pass. The others nest inside WORLD in this order (from
@@ -663,6 +665,22 @@ struct RemasterWaterSky
 	float scroll[2];	///< texture coordinates per second (u, v; -10..10)
 	float height;	///< the plane's height above the water (world units, 10..10000)
 	float tint[3];	///< the classic sky plane's mean corner colour (0..1)
+	UINT reserved[2];	///< zero
+};
+
+/// Version 31: the map's water bed (SetWaterBed), made once per map by the game from its height map and standing water areas.
+/// A grid of texels, texel (i, j) at world (origin[0] + i / texelsPerUnit, origin[1] + j / texelsPerUnit), two floats each: the
+/// smoothed depth of standing water there (world units, 0 on land) and the smoothed distance to the nearest shore (world units).
+/// The standing water's colour (its shelf, depth tint and darkening) reads it instead of the depth around each pixel: the maps'
+/// flat stepped shallow sea floors shade as one smooth gradient. The waterline, foam, shore waves, caustics and clarity keep the
+/// depth under each pixel.
+struct RemasterWaterBed
+{
+	UINT size;	///< sizeof(RemasterWaterBed), set by the caller
+	UINT width, height;	///< texels (1..2048 each)
+	const float* texels;	///< width x height x 2 floats (row j = width texels), copied by the call
+	float origin[2];	///< world x, y of texel (0, 0)
+	float texelsPerUnit;	///< texels per world unit (0..1]
 	UINT reserved[2];	///< zero
 };
 
@@ -1313,4 +1331,9 @@ public:
 	/// source or night. Draws nothing and changes no picture. FALSE when the device is not ready or an object could not be made (that
 	/// feature is then off until the next Reset, as it would have been at its first use). A Reset or a device loss drops them again.
 	virtual BOOL STDMETHODCALLTYPE PrepareFeatures() = 0;
+	// Version 31 (water bed). Appended: call it only when Version() >= 31.
+	/// The map's water bed (RemasterWaterBed) for the standing water's colour, kept until the next call (outside any pass, e.g.
+	/// once per map). Null releases it (the colour then uses the depth around each pixel, as version 30). FALSE (nothing kept,
+	/// logged once): a wrong size, a value out of range or NaN, a reserved field not 0, or the texture could not be made.
+	virtual BOOL STDMETHODCALLTYPE SetWaterBed(const RemasterWaterBed* bed) = 0;
 };

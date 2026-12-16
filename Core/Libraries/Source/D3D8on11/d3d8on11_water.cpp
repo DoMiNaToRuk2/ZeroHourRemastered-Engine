@@ -157,6 +157,7 @@ static HRESULT CreateWindSlopes(ID3D11Device* device, ID3D11ShaderResourceView**
 const UINT WATER_WIND_SLOT = 31;
 const UINT WATER_SKY_SLOT = 25;	///< chunk 3b: the sky plane's texture (t25; t24 is F7's) and its sampler (s9)
 const UINT WATER_SKY_SAMPLER_SLOT = 9;
+const UINT WATER_BED_SLOT = 28;	///< version 31: the map's water bed (t28; t26 / t27 are the fixed-function shaders')
 
 /// The classic pixel shaders of the marked draws (d3d8on11_legacy.cpp's registry)
 const unsigned long long WATER_PS_TRAPEZOID = 0xDFFC98B068DE7A82ull;
@@ -342,6 +343,43 @@ BOOL NativeDevice8::SetWaterSky(const RemasterWaterSky* sky)
 		return FALSE;
 	}
 	m_waterSky = s;
+	return TRUE;
+}
+
+BOOL NativeDevice8::SetWaterBed(const RemasterWaterBed* bed)
+{
+	m_waterBedTexels.clear();
+	m_waterBedTexels.shrink_to_fit();
+	m_waterBedSize[0] = m_waterBedSize[1] = 0;
+	m_waterBedFailed = false;
+	SafeRelease(m_waterBedSRV);
+	m_waterUploadedValid = false;
+	if (!bed)
+		return TRUE;
+	if (bed->size != sizeof(RemasterWaterBed))
+	{
+		LogOnce("water.bed.size", "SetWaterBed: wrong size %u (expected %u); no water bed", bed->size, (unsigned)sizeof(RemasterWaterBed));
+		return FALSE;
+	}
+	const RemasterWaterBed& b = *bed;
+	bool ok = b.texels != nullptr && b.width >= 1 && b.width <= 2048 && b.height >= 1 && b.height <= 2048 && b.texelsPerUnit > 0.0f && b.texelsPerUnit <= 1.0f
+		&& InRange(b.origin[0], -100000.0f, 100000.0f) && InRange(b.origin[1], -100000.0f, 100000.0f) && b.reserved[0] == 0 && b.reserved[1] == 0;
+	const size_t count = ok ? (size_t)b.width * b.height * 2 : 0;
+	for (size_t i = 0; ok && i < count; ++i)
+		ok = InRange(b.texels[i], 0.0f, 100000.0f);
+	if (!ok)
+	{
+		LogOnce("water.bed.invalid", "SetWaterBed: refused (%ux%u, %g texels per unit, origin %g %g); no water bed", b.width, b.height, (double)b.texelsPerUnit,
+			(double)b.origin[0], (double)b.origin[1]);
+		return FALSE;
+	}
+	m_waterBedTexels.assign(b.texels, b.texels + count);
+	m_waterBedSize[0] = b.width;
+	m_waterBedSize[1] = b.height;
+	m_waterBedOrigin[0] = b.origin[0];
+	m_waterBedOrigin[1] = b.origin[1];
+	m_waterBedTexelsPerUnit = b.texelsPerUnit;
+	Log("D3D8on11: water: bed %ux%u (%g world units per texel) for the standing water's colour", b.width, b.height, 1.0 / (double)b.texelsPerUnit);
 	return TRUE;
 }
 
@@ -797,7 +835,7 @@ void NativeDevice8::WaterBind(UINT kind)
 	const D3DMATRIX& p = Transform(D3DTS_PROJECTION);
 	const D3DMATRIX& v = Transform(D3DTS_VIEW);
 	const DWORD* rs = m_renderStates;
-	float c[80] = {};
+	float c[88] = {};
 	static_assert(sizeof(c) == sizeof(m_waterUploaded), "the water constants' size");
 	// g_wProj, g_wViewport, g_wPixels. The shader works in a "forward" view space: x and y as the view's, z the distance in
 	// front of the camera (the depths it reads are positive). W3D's camera is right-handed (_34 = -1: visible points have
@@ -905,6 +943,44 @@ void NativeDevice8::WaterBind(UINT kind)
 		c[78] = (float)(off1 - floor(off1));
 		c[79] = m_waterSky.height;
 	}
+	// version 31: the map's water bed (g_wBed: origin, texels per unit, 1 when bound); made from the copy at its first bind
+	if (!m_waterBedSRV && !m_waterBedFailed && !m_waterBedTexels.empty() && m_device)
+	{
+		D3D11_TEXTURE2D_DESC td = {};
+		td.Width = m_waterBedSize[0];
+		td.Height = m_waterBedSize[1];
+		td.MipLevels = 1;
+		td.ArraySize = 1;
+		td.Format = DXGI_FORMAT_R32G32_FLOAT;
+		td.SampleDesc.Count = 1;
+		td.Usage = D3D11_USAGE_IMMUTABLE;
+		td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+		D3D11_SUBRESOURCE_DATA init = {};
+		init.pSysMem = m_waterBedTexels.data();
+		init.SysMemPitch = m_waterBedSize[0] * 2 * sizeof(float);
+		ID3D11Texture2D* tex = nullptr;
+		HRESULT hr = m_device->CreateTexture2D(&td, &init, &tex);
+		if (SUCCEEDED(hr))
+		{
+			hr = m_device->CreateShaderResourceView(tex, nullptr, &m_waterBedSRV);
+			tex->Release();
+		}
+		if (FAILED(hr) || !m_waterBedSRV)
+		{
+			LogOnce("water.bed.create", "water: the bed texture could not be made (hr 0x%08lX); the colour uses the depth around each pixel", (unsigned long)hr);
+			SafeRelease(m_waterBedSRV);
+			m_waterBedFailed = true;
+		}
+	}
+	if (m_waterBedSRV)
+	{
+		c[80] = m_waterBedOrigin[0];
+		c[81] = m_waterBedOrigin[1];
+		c[82] = m_waterBedTexelsPerUnit;
+		c[83] = 1.0f;
+		c[84] = m_waterFrame.minOpacity;
+		c[85] = m_waterFrame.shoreDepth;
+	}
 	// g_wMode: the classic blend of this draw
 	UINT mode = 0;
 	const DWORD src = rs[D3DRS_SRCBLEND], dst = rs[D3DRS_DESTBLEND];
@@ -943,6 +1019,8 @@ void NativeDevice8::WaterBind(UINT kind)
 	m_context->PSSetSamplers(WATER_SKY_SAMPLER_SLOT, 1, &m_waterSampler);
 	if (skySRV)
 		m_context->PSSetShaderResources(WATER_SKY_SLOT, 1, &skySRV);
+	if (m_waterBedSRV)
+		m_context->PSSetShaderResources(WATER_BED_SLOT, 1, &m_waterBedSRV);
 	// The shader writes the final colour: no blend, rgb only (the alpha, the classic soft edge's opacity, is kept)
 	const UINT sampleMask = rs[D3DRS_MULTISAMPLEMASK];
 	m_context->OMSetBlendState(m_waterBlend, nullptr, sampleMask);
@@ -972,6 +1050,8 @@ void NativeDevice8::ReleaseWater()
 	SafeRelease(m_waterCmpSampler);
 	SafeRelease(m_waterResolveConstants);
 	SafeRelease(m_waterConstants);
+	SafeRelease(m_waterBedSRV);	// version 31: made again from the kept copy at the next bind
+	m_waterBedFailed = false;
 	m_waterColorFormat = DXGI_FORMAT_UNKNOWN;
 	m_waterUploadedValid = false;
 	m_waterArmed = false;

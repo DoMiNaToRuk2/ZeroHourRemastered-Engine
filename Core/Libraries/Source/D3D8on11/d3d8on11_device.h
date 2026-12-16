@@ -286,6 +286,7 @@ public:
 	// dnlights track: IRemasterD3D11Ext version 29 (d3d8on11_nightlights.cpp)
 	BOOL STDMETHODCALLTYPE SetNightLightFrame(const RemasterNightLightFrame* frame) override;
 	BOOL STDMETHODCALLTYPE PrepareFeatures() override;	// prewarm: IRemasterD3D11Ext version 30 (d3d8on11_ext.cpp)
+	BOOL STDMETHODCALLTYPE SetWaterBed(const RemasterWaterBed* bed) override;	// version 31 (d3d8on11_water.cpp)
 	// sky track: IRemasterD3D11Ext version 25 (d3d8on11_sky.cpp)
 	BOOL STDMETHODCALLTYPE SetSkyFrame(const RemasterSkyFrame* frame) override;
 	// small visuals track: IRemasterD3D11Ext version 26 (d3d8on11_smallvis.cpp)
@@ -1626,9 +1627,15 @@ private:
 	ID3D11SamplerState* m_waterSampler = nullptr;	///< chunk 3b: linear wrap for the sky plane (s9)
 	ID3D11SamplerState* m_waterCmpSampler = nullptr;	///< chunk 3d: a comparison sampler for s8 while F5's map is not bound (no #390)
 	RemasterWaterSky m_waterSky = {};	///< chunk 3b: the armed frame's sky plane (texture null = the gradient)
+	std::vector<float> m_waterBedTexels;	///< version 31: the map's water bed (SetWaterBed's copy; empty = none)
+	UINT m_waterBedSize[2] = {};	///< its width and height (texels)
+	float m_waterBedOrigin[2] = {};	///< world x, y of texel (0, 0)
+	float m_waterBedTexelsPerUnit = 0.0f;
+	ID3D11ShaderResourceView* m_waterBedSRV = nullptr;	///< R32G32_FLOAT at t28, made from the copy at the first bind (again after a Reset)
+	bool m_waterBedFailed = false;	///< the texture could not be made (logged once); none until the next SetWaterBed
 	ID3D11Buffer* m_waterResolveConstants = nullptr;
 	ID3D11Buffer* m_waterConstants = nullptr;	///< b8 of the water pixel shaders
-	float m_waterUploaded[80] = {};
+	float m_waterUploaded[88] = {};
 	unsigned long long m_waterShadowAppliesAtArm = 0;	///< chunk 3: m_shadowApplies at SetWaterFrame (the map is this frame's if it grew by WATER)
 	bool m_waterShadowBound = false;	///< chunk 3: this draw binds the shadow map (t23, s8)
 	bool m_waterUploadedValid = false;

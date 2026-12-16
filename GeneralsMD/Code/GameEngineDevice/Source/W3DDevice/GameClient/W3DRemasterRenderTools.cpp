@@ -3106,6 +3106,191 @@ static float W3DRemaster_Clamp(float v, float lo, float hi)
 	return v >= lo ? (v <= hi ? v : hi) : lo;	// NaN: lo
 }
 
+/// Water bed (extension version 31): the map's smoothed standing-water depth and distance to the shore, made once per map from
+/// the height map and the standing water areas (read only) and handed to the renderer for the water's colour. The maps' shallow
+/// sea floors are flat terraces 0.625 units apart (8-bit heights), so the depth under each pixel steps; smoothed over about 40
+/// world units where the floor is flat (and over about one cell on steep shores, which look as before) the colour is one smooth
+/// gradient from the beach to open water. Drawing only: nothing the logic reads changes, no random numbers.
+static bool s_waterBedDirty = true;	///< a map was loaded since the bed was made (W3DRemasterFeatures_Prepare)
+static const void* s_waterBedMap = nullptr;	///< the height map the bed was made from
+
+static void W3DRemaster_WaterBedBlur(std::vector<float>& v, Int w, Int h, const std::vector<float>& kernel)
+{
+	const Int r = (Int)kernel.size() / 2;
+	std::vector<float> tmp((size_t)w * h);
+	for (Int y = 0; y < h; ++y)
+		for (Int x = 0; x < w; ++x)
+		{
+			float sum = 0.0f;
+			for (Int k = -r; k <= r; ++k)
+			{
+				const Int xx = x + k < 0 ? 0 : (x + k >= w ? w - 1 : x + k);
+				sum += kernel[(size_t)(k + r)] * v[(size_t)y * w + xx];
+			}
+			tmp[(size_t)y * w + x] = sum;
+		}
+	for (Int y = 0; y < h; ++y)
+		for (Int x = 0; x < w; ++x)
+		{
+			float sum = 0.0f;
+			for (Int k = -r; k <= r; ++k)
+			{
+				const Int yy = y + k < 0 ? 0 : (y + k >= h ? h - 1 : y + k);
+				sum += kernel[(size_t)(k + r)] * tmp[(size_t)yy * w + x];
+			}
+			v[(size_t)y * w + x] = sum;
+		}
+}
+
+static std::vector<float> W3DRemaster_WaterBedKernel(float sigma)
+{
+	const Int r = (Int)ceilf(sigma * 3.0f);
+	std::vector<float> k((size_t)(2 * r + 1));
+	float sum = 0.0f;
+	for (Int i = -r; i <= r; ++i)
+	{
+		k[(size_t)(i + r)] = expf(-0.5f * (float)(i * i) / (sigma * sigma));
+		sum += k[(size_t)(i + r)];
+	}
+	for (float& f : k)
+		f /= sum;
+	return k;
+}
+
+static void W3DRemaster_WaterBedUpdate()
+{
+	if (s_rendererExt == nullptr || s_rendererExt->Version() < 31u)
+		return;
+	WorldHeightMap* map = TheTerrainRenderObject != nullptr ? TheTerrainRenderObject->getMap() : nullptr;
+	if (map == nullptr || (!s_waterBedDirty && map == s_waterBedMap))
+		return;
+	s_waterBedDirty = false;
+	s_waterBedMap = map;
+	const Int w = map->getXExtent(), h = map->getYExtent();
+	if (w < 2 || h < 2 || w > 2048 || h > 2048)
+	{
+		s_rendererExt->SetWaterBed(nullptr);
+		return;
+	}
+	const Int border = map->getBorderSizeInline();
+	const size_t n = (size_t)w * h;
+	// the depth of standing water at each height map vertex (the deepest of the areas it is in; 0 on land and outside them)
+	std::vector<float> depth(n, 0.0f);
+	Int areas = 0;
+	for (PolygonTrigger* trigger = PolygonTrigger::getFirstPolygonTrigger(); trigger != nullptr; trigger = trigger->getNext())
+	{
+		const Int count = trigger->getNumPoints();
+		if (!trigger->isWaterArea() || trigger->isRiver() || count <= 2)
+			continue;
+		++areas;
+		float minX = 1e9f, maxX = -1e9f, minY = 1e9f, maxY = -1e9f, z = 0.0f;
+		for (Int i = 0; i < count; ++i)
+		{
+			const ICoord3D* p = trigger->getPoint(i);
+			minX = (float)p->x < minX ? (float)p->x : minX;
+			maxX = (float)p->x > maxX ? (float)p->x : maxX;
+			minY = (float)p->y < minY ? (float)p->y : minY;
+			maxY = (float)p->y > maxY ? (float)p->y : maxY;
+			z += (float)p->z;
+		}
+		z /= (float)count;
+		const Int x0 = std::max<Int>(0, (Int)floorf(minX / MAP_XY_FACTOR) + border), x1 = std::min<Int>(w - 1, (Int)ceilf(maxX / MAP_XY_FACTOR) + border);
+		const Int y0 = std::max<Int>(0, (Int)floorf(minY / MAP_XY_FACTOR) + border), y1 = std::min<Int>(h - 1, (Int)ceilf(maxY / MAP_XY_FACTOR) + border);
+		for (Int y = y0; y <= y1; ++y)
+		{
+			const float wy = (float)(y - border) * MAP_XY_FACTOR;
+			for (Int x = x0; x <= x1; ++x)
+			{
+				const float wx = (float)(x - border) * MAP_XY_FACTOR;
+				bool inside = false;	// even-odd rule
+				for (Int i = 0, j = count - 1; i < count; j = i++)
+				{
+					const ICoord3D* a = trigger->getPoint(i);
+					const ICoord3D* b = trigger->getPoint(j);
+					if (((float)a->y > wy) != ((float)b->y > wy)
+						&& wx < (float)(b->x - a->x) * (wy - (float)a->y) / (float)(b->y - a->y) + (float)a->x)
+						inside = !inside;
+				}
+				if (!inside)
+					continue;
+				const float d = z - (float)map->getHeight(x, y) * MAP_HEIGHT_SCALE;
+				float& out = depth[(size_t)y * w + x];
+				out = d > out ? d : out;
+			}
+		}
+	}
+	if (areas == 0)
+	{
+		s_rendererExt->SetWaterBed(nullptr);
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Remaster water bed: no standing water on this map");
+		return;
+	}
+	// the distance to the nearest vertex not under water (two-pass chamfer, world units); the grid's edge is not a shore
+	const float big = 1e6f, side = MAP_XY_FACTOR, diag = MAP_XY_FACTOR * 1.41421356f;
+	std::vector<float> dist(n);
+	for (size_t i = 0; i < n; ++i)
+		dist[i] = depth[i] > 0.0f ? big : 0.0f;
+	for (Int y = 0; y < h; ++y)
+		for (Int x = 0; x < w; ++x)
+		{
+			float& d = dist[(size_t)y * w + x];
+			if (x > 0) d = std::min(d, dist[(size_t)y * w + x - 1] + side);
+			if (y > 0)
+			{
+				d = std::min(d, dist[(size_t)(y - 1) * w + x] + side);
+				if (x > 0) d = std::min(d, dist[(size_t)(y - 1) * w + x - 1] + diag);
+				if (x < w - 1) d = std::min(d, dist[(size_t)(y - 1) * w + x + 1] + diag);
+			}
+		}
+	for (Int y = h - 1; y >= 0; --y)
+		for (Int x = w - 1; x >= 0; --x)
+		{
+			float& d = dist[(size_t)y * w + x];
+			if (x < w - 1) d = std::min(d, dist[(size_t)y * w + x + 1] + side);
+			if (y < h - 1)
+			{
+				d = std::min(d, dist[(size_t)(y + 1) * w + x] + side);
+				if (x < w - 1) d = std::min(d, dist[(size_t)(y + 1) * w + x + 1] + diag);
+				if (x > 0) d = std::min(d, dist[(size_t)(y + 1) * w + x - 1] + diag);
+			}
+		}
+	for (float& d : dist)
+		d = d > 5000.0f ? 5000.0f : d;	// a map with no shore at all
+	W3DRemaster_WaterBedBlur(dist, w, h, W3DRemaster_WaterBedKernel(2.0f));
+	// the depth smoothed widely (sigma 40 world units) and lightly (about one cell); the wide one where the floor is flat or
+	// stepped, the light one where it falls steeply (its slope over 0.02 .. 0.06 units per unit)
+	std::vector<float> wide = depth, light = depth;
+	W3DRemaster_WaterBedBlur(wide, w, h, W3DRemaster_WaterBedKernel(4.0f));
+	W3DRemaster_WaterBedBlur(light, w, h, W3DRemaster_WaterBedKernel(0.7f));
+	std::vector<float> texels(n * 2);
+	Int steep = 0;
+	for (Int y = 0; y < h; ++y)
+		for (Int x = 0; x < w; ++x)
+		{
+			const size_t i = (size_t)y * w + x;
+			const float gx = (wide[(size_t)y * w + std::min(x + 1, w - 1)] - wide[(size_t)y * w + std::max(x - 1, 0)]) / (2.0f * MAP_XY_FACTOR);
+			const float gy = (wide[(size_t)std::min(y + 1, h - 1) * w + x] - wide[(size_t)std::max(y - 1, 0) * w + x]) / (2.0f * MAP_XY_FACTOR);
+			const float g = sqrtf(gx * gx + gy * gy);
+			float t = (g - 0.02f) / 0.04f;
+			t = t < 0.0f ? 0.0f : (t > 1.0f ? 1.0f : t);
+			t = t * t * (3.0f - 2.0f * t);
+			steep += t > 0.5f && depth[i] > 0.0f ? 1 : 0;
+			const float v = wide[i] + (light[i] - wide[i]) * t;
+			texels[i * 2] = v > 0.0f ? v : 0.0f;
+			texels[i * 2 + 1] = dist[i] > 0.0f ? dist[i] : 0.0f;
+		}
+	RemasterWaterBed bed = {};
+	bed.size = sizeof(bed);
+	bed.width = (UINT)w;
+	bed.height = (UINT)h;
+	bed.texels = texels.data();
+	bed.origin[0] = -(float)border * MAP_XY_FACTOR;
+	bed.origin[1] = -(float)border * MAP_XY_FACTOR;
+	bed.texelsPerUnit = 1.0f / MAP_XY_FACTOR;
+	const BOOL ok = s_rendererExt->SetWaterBed(&bed);
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "Remaster water bed: %dx%d, %d standing water area(s), %d steep-shore cells%s", w, h, areas, steep, ok ? "" : " (refused)");
+}
+
 /// F8: arms this scene's water at the TERRAIN pass's begin (the frame's light and the map's water settings). Chunk 3: only
 /// the default scene pass, and only when a water area is in the camera's view.
 static void W3DRemaster_DayNightAdjustLight(float ambient[3], float diffuse[3]);	// dncore track, below
@@ -3114,6 +3299,7 @@ static void W3DRemaster_ArmWater(const CameraClass& camera, bool sceneAllows)
 	DX8Wrapper_WaterArmed = false;
 	if (!s_waterOn || s_rendererExt == nullptr || !sceneAllows || !W3DRemaster_WaterInView(camera))
 		return;
+	W3DRemaster_WaterBedUpdate();	// version 31: once per map
 	RemasterWaterFrame frame = {};
 	frame.size = sizeof(frame);
 	const Coord3D& d = TheGlobalData->m_terrainLightPos[0];
@@ -4689,6 +4875,7 @@ void W3DRemasterFeatures_Prepare()
 	if (TheGlobalData != nullptr && TheGlobalData->m_headless)
 		return;	// no drawing device without a window
 #if RTS_REMASTER_D3D11
+	s_waterBedDirty = true;	// version 31: the water bed is made again for this map at its first water frame
 	if (s_rendererExt == nullptr || s_rendererExt->Version() < 30u)
 		return;
 	if (!s_rendererExt->PrepareFeatures())

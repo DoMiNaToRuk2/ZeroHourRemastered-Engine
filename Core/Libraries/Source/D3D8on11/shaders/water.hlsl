@@ -54,6 +54,8 @@ cbuffer WaterConstants : register(b8)
 	float4 g_wShadowShade;	// rgb: F5's darkness x (1 - the shadow colour), w: RemasterWaterRainRipples: the rain's strength on the water (0 = none: nothing changes)
 	float4 g_wSpare;	// x: chunk 3b's debug view (0 the picture, 1 depth, 2 reflection, 3 foam), yzw: the sky plane's tint
 	float4 g_wSky;	// chunk 3b: the sky plane: x texture coordinates per world unit (0 = none: the gradient), yz the scroll offset (0..1, wrapped on the CPU), w height
+	float4 g_wBed;	// version 31: the map's water bed (t28): xy world position of texel (0, 0), z texels per world unit, w 1 when bound (0 = none)
+	float4 g_wBed2;	// version 31: x the map's MinWaterOpacity, y its TransparentWaterDepth (the classic soft edge: opacity min(depth / y, x))
 };
 
 // Tail of the per-pass depth-resolve buffer, shared by standing water and rivers.
@@ -70,6 +72,7 @@ SamplerComparisonState g_waterShadowCmp : register(s8);
 Texture2D<float4> g_waterSky : register(t25);	// chunk 3b: the map's sky plane (the classic reflected cloud layer)
 SamplerState g_waterSkySampler : register(s9);
 Texture2D<float4> g_windSlopes : register(t31);
+Texture2D<float2> g_waterBed : register(t28);	// version 31: x the smoothed standing-water depth, y the smoothed distance to the shore (world units)
 
 static const uint WPART_DEPTH = 1u;
 static const uint WPART_REFRACTION = 2u;
@@ -406,6 +409,27 @@ float2 WaterSlope(float2 p, float t, out float2 micro, out float wind)
            (.229*a + .211*b)*(.75+.50*wind);
 }
 
+/// version 31: the map's water bed at a world position, bilinear between its 4 nearest texels (clamped at the grid's edges)
+float2 WaterBedAt(float2 world)
+{
+	uint w, hgt;
+	g_waterBed.GetDimensions(w, hgt);
+	const float2 t = (world - g_wBed.xy) * g_wBed.z;
+	const float2 fl = floor(t);
+	const float2 fr = t - fl;
+	const int2 maxT = int2((int)w - 1, (int)hgt - 1);
+	const int2 a = clamp(int2(fl), int2(0, 0), maxT);
+	const int2 b = clamp(int2(fl) + 1, int2(0, 0), maxT);
+	const float2 v00 = g_waterBed.Load(int3(a.x, a.y, 0));
+	const float2 v10 = g_waterBed.Load(int3(b.x, a.y, 0));
+	const float2 v01 = g_waterBed.Load(int3(a.x, b.y, 0));
+	const float2 v11 = g_waterBed.Load(int3(b.x, b.y, 0));
+	return lerp(lerp(v00, v10, fr.x), lerp(v01, v11, fr.x), fr.y);
+}
+
+static const float WATER_BED_OPEN = 0.016;	///< version 31: the colour's depth grows by this per world unit away from the shore (open water turns a deeper blue)
+static const float WATER_BED_OPEN_MAX = 20.0;	///< ... up to this depth
+
 float4 WaterPixel(PSInput input, const uint kind)
 {
 	const uint parts = g_wMode.y;
@@ -457,7 +481,21 @@ float4 WaterPixel(PSInput input, const uint kind)
 	const float3 camera = float3(g_wInvView0.w, g_wInvView1.w, g_wInvView2.w);
 	const float h = max(surfaceW.z - bedW.z, 0.0);
 	const float pathLength = length(bedV - surfaceV);
-	const float edge = (parts & WPART_DEPTH) != 0u ? saturate(h / 1.5) : 1.0;
+	// version 31: standing water over the terrain reads the map's water bed (made once per map: the depth under its water areas
+	// smoothed over about 40 world units where the floor is flat and stepped). The maps' shallow floors are flat terraces 0.625
+	// units apart, so the depth under each pixel steps, and the bed's clarity, the classic soft edge and the colour all stepped
+	// with it (a pale band, then a hard wavy line). Their depth hO follows the bed's (kept near the depth under the pixel, and
+	// equal to it at the waterline); the waterline, foam, shore waves, refraction and caustics keep the depth under the pixel.
+	const bool useBed = kind == 1u && g_wBed.w > 0.5 && !additive && !object && (parts & (WPART_DEPTH|WPART_REFRACTION))==(WPART_DEPTH|WPART_REFRACTION);
+	const float2 bedS = useBed ? WaterBedAt(surfaceW.xy) : float2(h, 0.0);
+	const float hO = useBed ? lerp(h, clamp(bedS.x, 0.5 * h, 1.5 * h + 0.75), smoothstep(0.15, 1.0, h)) : h;
+	const float pathO = useBed ? pathLength * (hO / max(h, 1e-3)) : pathLength;
+	if (useBed && (mode == 1u || mode == 3u) && g_wBed2.y > 0.0)
+		classicAlpha = 1.0 - pow(saturate(1.0 - min(hO / g_wBed2.y, g_wBed2.x)), layers);	// the classic soft edge at that depth
+	// The soft edge (the bed as it was shows where the water is 0 deep, fading out with the depth). Over the water bed it fades
+	// with hO over 1 unit: the bed showed a third through the maps' first terrace (1 unit deep) and not at all past the next
+	// one, the pale band and its hard wavy edge; hO equals the depth under the pixel at the waterline, so the line stays soft.
+	const float edge = (parts & WPART_DEPTH) == 0u ? 1.0 : (useBed ? saturate(hO) : saturate(h / 1.5));
 
 	// Ripples: world xy for standing water; for rivers the same, so the banks and the standing water match (the river's own
 	// texture still flows with its coordinates).
@@ -607,14 +645,14 @@ float4 WaterPixel(PSInput input, const uint kind)
 		// opaque): at clarity 1 a path of that length lets through about a third of the bed in the water's own colour and
 		// about a tenth or less in the others, so the maps' shallow lakes keep their colour and only their shores show the bed
 		const float3 sigma = (1.25 - 0.75 * tint) * 2.0 / max(clarity * g_wShadow.w, 1e-3);
-		opacity = 1.0 - exp(-sigma * pathLength);
+		opacity = 1.0 - exp(-sigma * pathO);
 		// Never more opaque than the classic water over anything that is not the terrain, nor than the classic floor at the bed.
 		if (object)
 			opacity = min(opacity, classicAlpha);
 		else
 			// chunk 3f: over the terrain at least 3/4 of the classic opacity, so beds the maps hid under opaque classic water
 			// (Tournament Desert's sand-and-gravel river bed) show only faintly, as a lighter shallow tint
-			opacity = max(opacity, (float3)(WATER_CLASSIC_FLOOR * classicAlpha * ((parts & WPART_REFRACTION) != 0u ? smoothstep(0.,2.,h) : 1.)));
+			opacity = max(opacity, (float3)(WATER_CLASSIC_FLOOR * classicAlpha * ((parts & WPART_REFRACTION) != 0u ? smoothstep(0.,2.,hO) : 1.)));
 	}
 	else
 	{
@@ -627,7 +665,18 @@ float4 WaterPixel(PSInput input, const uint kind)
 	// 9 world units, two rings of 6), so the maps' 8-bit heights (flat terraces 0.625 units apart, joined by a staircase of
 	// cells) shade as a smooth slope instead of a hard zig-zag line. Places off the screen are left out; land counts as 0.
 	float hSmooth = h;
-	if (!additive && !object && (parts & (WPART_DEPTH|WPART_REFRACTION))==(WPART_DEPTH|WPART_REFRACTION))
+	float hColour = h;	// version 31: the depth for the water's colour (with the open water term on standing water)
+	if (useBed)
+	{
+		// version 31: the water bed's depth (less smoothed on steep shores): one smooth gradient. Away from the shore the colour's
+		// depth grows on (a smooth maximum), so the open water of all-shallow maps turns a deeper blue; steep shores are deeper
+		// than that anyway.
+		hSmooth = bedS.x;
+		const float open = min(bedS.y * WATER_BED_OPEN, WATER_BED_OPEN_MAX);
+		const float dd = hSmooth - open;
+		hColour = 0.5 * (hSmooth + open + sqrt(dd * dd + 0.25));
+	}
+	else if (!additive && !object && (parts & (WPART_DEPTH|WPART_REFRACTION))==(WPART_DEPTH|WPART_REFRACTION))
 	{
 		const float sDet = dpx.x * dpy.y - dpx.y * dpy.x;
 		if (abs(sDet) > 1e-8)
@@ -648,11 +697,12 @@ float4 WaterPixel(PSInput input, const uint kind)
 				}
 			}
 			hSmooth = sum / cnt;
+			hColour = hSmooth;
 		}
 	}
 	// Less red light returns from a long path. Keep additive, shrouded and stylised maps intact.
     if(!additive && !object && (parts & (WPART_DEPTH|WPART_REFRACTION))==(WPART_DEPTH|WPART_REFRACTION)) {
-        float optical = smoothstep(.5,16.,hSmooth);
+        float optical = smoothstep(.5,16.,hColour);
         float daylight = saturate(g_wSun.z*2.) * saturate(g_wSun.w);
         deep *= lerp(float3(1.,1.,1.),float3(.61,.96,1.075),optical*daylight);
         bed *= lerp(float3(1.,1.,1.),float3(.80,1.025,1.055),smoothstep(.4,6.,hSmooth)*daylight);
@@ -675,13 +725,13 @@ float4 WaterPixel(PSInput input, const uint kind)
         float patch=.72*macro+.28*fine;
         float day=saturate(g_wSun.w*g_wSun.z*2.);
         float3 lighting=lerp(float3(.23,.29,.49),float3(1.,1.,1.),day);
-        float optical=hSmooth*(1.+.28*(patch-.5));
+        float optical=hColour*(1.+.28*(patch-.5));
         float shelf=smoothstep(.1,2.6,optical);
         float deepMix=smoothstep(.68,5.6,optical);
         float3 sea=lerp(float3(.063,.47,.49),float3(.027,.205,.304),deepMix);
         sea += float3(.024,.121,.145)*(patch-.5);
         sea += float3(.014,.049,.057)*(wind-.5)*saturate(waves);
-        sea *= lerp(1.,.78,smoothstep(4.,20.,hSmooth));
+        sea *= lerp(1.,.78,smoothstep(4.,20.,hColour));
         float depthFade=saturate(.87-.25*(g_wAmbient.w-1.));
         float3 scatter=sea*lighting*shroud*(.56+.44*lit)*fog + g_fogColor.rgb*(1.-fog);
         colour=lerp(colour,scatter,depthFade*shelf);
