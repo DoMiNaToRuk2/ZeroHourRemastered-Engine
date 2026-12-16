@@ -647,6 +647,10 @@ static UINT s_f3Current = 0;	///< the one the renderer has now
 #if RTS_REMASTER_D3D11
 static RemasterWorldSettings s_f3Settings = {};	///< the world settings set with it
 static RemasterHdrSettings s_f3Hdr = {};	///< F3 chunk 3: the HDR settings set with it (the bloom)
+// perffix (RemasterAutoTrim level 5+): the accepted world settings with a render scale, and the scale the renderer has now
+static bool s_trimWorldValid = false;
+static RemasterWorldSettings s_trimWorldBase = {};
+static bool s_trimWorldUnscaled = false;	///< the renderer was given the world without the render scale
 #endif
 static bool s_f3BloomCurrent = false;	///< F3 chunk 3: the renderer has the bloom on now
 
@@ -705,6 +709,7 @@ static bool W3DRemaster_ParseReal(const AsciiString& text, Real lo, Real hi, boo
 static void W3DRemaster_ApplyWorldTarget()
 {
 	s_renderScaleOn = false;
+	s_trimWorldValid = s_trimWorldUnscaled = false;	// perffix
 	s_f3On = false;
 	s_f3Variant = s_f3Current = 0;
 	s_f3BloomCurrent = false;
@@ -1101,6 +1106,8 @@ static void W3DRemaster_ApplyWorldTarget()
 				"before the UI, mip LOD bias %g (%s), sharpen %g (%s)", (double)scale, scaleSource, (double)scale, (double)lodBias, biasSource, (double)sharpen,
 				sharpenSource);
 			s_renderScaleOn = true;
+			s_trimWorldBase = settings;	// perffix: RemasterAutoTrim level 5+ sends it without the scale
+			s_trimWorldValid = true;
 		}
 	}
 	else
@@ -1383,6 +1390,8 @@ static bool s_trimShadowValid = false, s_trimAoValid = false;
 static RemasterShadowSettings s_trimShadowBase = {};	///< the shadow settings the options chose (accepted by the renderer)
 static RemasterAoSettings s_trimAoBase = {};
 static UINT s_trimShadowSent = 0, s_trimAoSent = 0;	///< the map size / quality the renderer has now
+static UINT s_trimShadowEdgesSent = 0;	///< perffix: the shadow edges the renderer has now (1 = simple)
+static bool s_taaTrimSkipped = false;	///< perffix: TAA was left out for RemasterAutoTrim; the next armed frame starts a new history
 static LARGE_INTEGER s_trimLast = {};
 static double s_trimLevelSeconds[RemasterAutoTrim::MAX_LEVEL + 1] = {};
 static unsigned s_trimFrames = 0;
@@ -1660,6 +1669,7 @@ static void W3DRemaster_ApplyShadows()
 	}
 	s_trimShadowBase = settings;	// smooth track: what RemasterAutoTrim scales the map size from
 	s_trimShadowSent = settings.mapSize;
+	s_trimShadowEdgesSent = settings.edges;
 	s_trimShadowValid = true;
 	s_shadowsOn = true;
 	if (shadowExtVersion >= 21u)
@@ -2144,7 +2154,7 @@ bool W3DRemaster_AoPassBegin(bool sceneAllows, const float sunTowards[3], unsign
 {
 #if RTS_REMASTER_D3D11
 	s_aoFrameArmed = false;
-	if (!s_aoOn || !s_rendererExt || !sceneAllows)
+	if (!s_aoOn || !s_rendererExt || !sceneAllows || RemasterAutoTrim::noAo(s_trimLevel))	// perffix: none at trim level 6+
 		return false;
 	RemasterAoFrame frame = {};
 	frame.size = sizeof(frame);
@@ -3327,8 +3337,8 @@ static void W3DRemaster_DayNightAdjustLight(float ambient[3], float diffuse[3]);
 static void W3DRemaster_ArmWater(const CameraClass& camera, bool sceneAllows)
 {
 	DX8Wrapper_WaterArmed = false;
-	if (!s_waterOn || s_rendererExt == nullptr || !sceneAllows || !W3DRemaster_WaterInView(camera))
-		return;
+	if (!s_waterOn || s_rendererExt == nullptr || !sceneAllows || RemasterAutoTrim::noWater(s_trimLevel) || !W3DRemaster_WaterInView(camera))
+		return;	// (perffix: RemasterAutoTrim level 7+ draws the classic water)
 	W3DRemaster_WaterBedUpdate();	// version 31: once per map
 	RemasterWaterFrame frame = {};
 	frame.size = sizeof(frame);
@@ -3499,8 +3509,9 @@ static void W3DRemaster_SkyMapGround(const void* map, const float lo[2], const f
 		(double)s_skyGroundTex[1], (double)s_skyGroundTex[2], n);
 }
 
-/// The level changed: the renderer gets the shadow map size and the occlusion quality of that level (they take effect at the
-/// next armed frame); the haze and the rotor wash read s_trimLevel themselves.
+/// The level changed: the renderer gets the shadow map size and edges, the occlusion quality and (perffix, level 5+) the world
+/// without its render scale (they take effect at the next armed frame / World pass); the haze, the rotor wash, the occlusion's,
+/// the water's and TAA's arming read s_trimLevel themselves.
 static void W3DRemaster_AutoTrimApply(int level)
 {
 	s_trimLevel = level;
@@ -3509,7 +3520,7 @@ static void W3DRemaster_AutoTrimApply(int level)
 	if (s_trimAoValid)
 	{
 		RemasterAoSettings ao = s_trimAoBase;
-		if (level >= 2)
+		if (RemasterAutoTrim::aoLow(level))
 			ao.quality = (UINT)REMASTER_AO_LOW;
 		if (ao.quality != s_trimAoSent && s_rendererExt->SetAoSettings(&ao))
 			s_trimAoSent = ao.quality;
@@ -3518,8 +3529,37 @@ static void W3DRemaster_AutoTrimApply(int level)
 	{
 		RemasterShadowSettings shadow = s_trimShadowBase;
 		shadow.mapSize = RemasterAutoTrim::shadowMapSize(s_trimShadowBase.mapSize, level);
-		if (shadow.mapSize != s_trimShadowSent && s_rendererExt->SetShadowSettings(&shadow))
+		if (RemasterAutoTrim::simpleShadowEdges(level))
+			shadow.edges = 1u;	// perffix: Low's simple edges (with MSAA ~10 ms a frame on an integrated GPU at 720p)
+		if ((shadow.mapSize != s_trimShadowSent || shadow.edges != s_trimShadowEdgesSent) && s_rendererExt->SetShadowSettings(&shadow))
+		{
 			s_trimShadowSent = shadow.mapSize;
+			s_trimShadowEdgesSent = shadow.edges;
+		}
+	}
+	if (s_trimWorldValid)
+	{
+		// perffix: the render scale (1.5 in Remastered: about half the GPU time of a weak GPU) goes at level 5; the renderer makes
+		// the world's targets again at the next World pass. The curve the WorldSceneDone hook resends keeps the same scale.
+		const bool unscaled = RemasterAutoTrim::noRenderScale(level);
+		if (unscaled != s_trimWorldUnscaled)
+		{
+			RemasterWorldSettings world = s_trimWorldBase;
+			if (s_f3On)
+				world.tonemap = s_f3Current;
+			if (unscaled)
+				world.renderScale = world.lodBias = world.sharpen = 0.0f;
+			if (s_rendererExt->SetWorldSettings(&world))
+			{
+				s_trimWorldUnscaled = unscaled;
+				if (s_f3On)
+				{
+					s_f3Settings.renderScale = world.renderScale;
+					s_f3Settings.lodBias = world.lodBias;
+					s_f3Settings.sharpen = world.sharpen;
+				}
+			}
+		}
 	}
 }
 
@@ -3527,6 +3567,7 @@ static void W3DRemaster_ApplyAutoTrim()
 {
 	s_trimOn = s_trimLog = s_trimForced = false;
 	s_trimLevel = 0;
+	s_taaTrimSkipped = false;
 	s_trimLast.QuadPart = 0;
 	s_trimFrames = 0;
 	for (int i = 0; i <= RemasterAutoTrim::MAX_LEVEL; ++i)
@@ -3579,17 +3620,21 @@ static void W3DRemaster_ApplyAutoTrim()
 		return;
 	}
 	NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterAutoTrim: on (below %.1f fps for %g s = one step of visual extras less, up to %d steps; above %.1f fps for %g s = one step back, "
-		"longer when a step back did not hold; frames over %g s, menus, pauses and fast-forward are not counted; drawing only)", (double)s_trim.targetFps,
+		"longer when a step back did not hold; a frame over %g s is a hitch and not counted unless it is under %g x the smoothed frame or the %dth in a "
+		"row, never over %g s; menus, pauses and fast-forward are not counted; drawing only)", (double)s_trim.targetFps,
 		(double)RemasterAutoTrim::TRIM_SECONDS, (int)RemasterAutoTrim::MAX_LEVEL, (double)s_trim.restoreFps, (double)RemasterAutoTrim::RESTORE_SECONDS,
-		(double)RemasterAutoTrim::HITCH_SECONDS);
+		(double)RemasterAutoTrim::HITCH_SECONDS, (double)RemasterAutoTrim::HITCH_EMA_FACTOR, RemasterAutoTrim::HITCH_RUN, (double)RemasterAutoTrim::STALL_SECONDS);
 }
 
 static void W3DRemaster_AutoTrimSummary()
 {
 	if (!s_trimOn || s_trimForced)
 		return;
-	NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterAutoTrim: summary: %u frames watched, %d steps down, %d steps back; seconds at level 0..4: %.1f / %.1f / %.1f / %.1f / %.1f",
-		s_trimFrames, s_trim.trims, s_trim.restores, s_trimLevelSeconds[0], s_trimLevelSeconds[1], s_trimLevelSeconds[2], s_trimLevelSeconds[3], s_trimLevelSeconds[4]);
+	char secs[160] = "";
+	for (int i = 0, used = 0; i <= RemasterAutoTrim::MAX_LEVEL && used >= 0 && used < (int)sizeof(secs); ++i)
+		used += snprintf(secs + used, sizeof(secs) - used, i ? " / %.1f" : "%.1f", s_trimLevelSeconds[i]);
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterAutoTrim: summary: %u frames watched, %d steps down, %d steps back; seconds at level 0..%d: %s",
+		s_trimFrames, s_trim.trims, s_trim.restores, (int)RemasterAutoTrim::MAX_LEVEL, secs);
 }
 
 static void W3DRemaster_ApplyFog()
@@ -4507,6 +4552,7 @@ static void W3DRemaster_DeviceHook(IDirect3DDevice8* device, bool created)
 		s_trimOn = false;
 		s_trimLevel = 0;
 		s_trimShadowValid = s_trimAoValid = false;
+		s_trimWorldValid = s_trimWorldUnscaled = false;	// perffix
 		s_nmOn = false;	// F7 chunk 2
 		s_nmTerrain = false;	// F7 chunk 3
 		W3DAssetManager_RecolorHook = nullptr;
@@ -4712,9 +4758,10 @@ void W3DRemaster_AutoTrimFrame()
 		return;
 	const float dt = (float)((double)(now.QuadPart - last) / (double)freq.QuadPart);
 	++s_trimFrames;
-	if (dt > 0.0f && dt <= RemasterAutoTrim::HITCH_SECONDS)
-		s_trimLevelSeconds[s_trimLevel] += dt;
+	const int levelBefore = s_trimLevel;
 	const int moved = s_trim.step(dt);
+	if (s_trim.counted)
+		s_trimLevelSeconds[levelBefore] += dt;
 	if (moved != 0)
 	{
 		const int was = s_trimLevel;
@@ -4809,13 +4856,19 @@ void W3DRemaster_MarkPass(W3DRemasterPass pass, bool begin)
 		if (s_smallVisSky && begin && pass == W3DREMASTER_PASS_TERRAIN)
 			W3DRemaster_SmallVisSceneBegin();
 		// F9: each scene's TERRAIN pass arms TAA (the shell map behind the menus included)
-		if (s_taaOn && begin && pass == W3DREMASTER_PASS_TERRAIN)
+		if (s_taaOn && begin && pass == W3DREMASTER_PASS_TERRAIN && RemasterAutoTrim::noTaa(s_trimLevel))
+		{
+			s_taaFrameArmed = false;	// perffix: RemasterAutoTrim level 7+ draws the frame without TAA
+			s_taaTrimSkipped = true;
+		}
+		else if (s_taaOn && begin && pass == W3DREMASTER_PASS_TERRAIN)
 		{
 			// (chunk 3f: a camera jump since the last frame, W3DView::lookAt, is a CUT: the history is thrown away)
 			UINT flags = (TheGameLogic != nullptr && TheGameLogic->isInGame() && TheGameLogic->isGamePaused()) ? (UINT)REMASTER_TAA_FRAME_STILL : 0u;
-			if (DX8Wrapper_CameraCuts != s_taaCameraCuts)
+			if (DX8Wrapper_CameraCuts != s_taaCameraCuts || s_taaTrimSkipped)
 			{
 				s_taaCameraCuts = DX8Wrapper_CameraCuts;
+				s_taaTrimSkipped = false;	// perffix: TAA back after a trim: a new history
 				flags |= (UINT)REMASTER_TAA_FRAME_CUT;
 			}
 			s_taaFrameArmed = s_rendererExt->SetTaaFrame(flags) != FALSE;
