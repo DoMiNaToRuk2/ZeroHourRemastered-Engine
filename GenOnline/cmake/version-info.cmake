@@ -103,6 +103,8 @@ function(genonline_version_info target game description)
     _genonline_rc_string(GENONLINE_SHA "${_sha}")
     _genonline_rc_string(GENONLINE_DATE "${_date}")
     _genonline_rc_string(GENONLINE_BASELINE_PACK "genonline_${game}@${_compat}.gpk")
+    # 0 Hour Remastered: the build packs the baseline data pack under this version (zerohour-main.cmake).
+    set(GENONLINE_COMPAT_VERSION "${_compat}" PARENT_SCOPE)
 
     set(_out "${CMAKE_CURRENT_BINARY_DIR}/genonline_version.rc")
     configure_file("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/Version.rc.in" "${_out}" @ONLY)

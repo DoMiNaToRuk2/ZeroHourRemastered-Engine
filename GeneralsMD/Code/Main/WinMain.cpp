@@ -1711,6 +1711,24 @@ Int APIENTRY WinMain( HINSTANCE hInstance, HINSTANCE hPrevInstance,
 		// initialize the memory manager early
 		initMemoryManager();
 
+#if defined(GENONLINE) && defined(RTS_REMASTER_PORTABLE) && RTS_REMASTER_PORTABLE
+		// 0 Hour Remastered: the portable exe keeps the Generals Online client folder (settings.client.json, logs, the
+		// per game preference files, mapcache.json, crashes) in <exe folder>\UserData\genonline, never in
+		// %LOCALAPPDATA%\genonline, which belongs to the player's own Generals Online install.
+		{
+			wchar_t exePath[MAX_PATH];
+			const DWORD exeLength = GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+			if (exeLength > 0 && exeLength < MAX_PATH)
+			{
+				std::wstring folder(exePath, exeLength);
+				folder = folder.substr(0, folder.find_last_of(L"\\/") + 1);
+				const std::wstring userData = folder + L"UserData";
+				CreateDirectoryW(userData.c_str(), nullptr);
+				GenOnlineClientFile::SetRootFolderOverride(userData + L"\\genonline");
+			}
+		}
+#endif
+
 		CommandLine::parseCommandLineForStartup();
 
 

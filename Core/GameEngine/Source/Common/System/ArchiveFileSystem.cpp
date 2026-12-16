@@ -595,6 +595,14 @@ static Bool isGenOnlineShellLayout(char* path)
 	{
 		return FALSE;
 	}
+#if defined(RTS_REMASTER_PORTABLE) && RTS_REMASTER_PORTABLE
+	// 0 Hour Remastered: the main menu belongs to the Modern menu skin (GameData\340_ZHR_MainMenu.big: our logo, navy
+	// panels), so GO's MainMenu.wnd stays in the data tier below the BIGs of the game folder instead of ranking above them.
+	if (strcmp(name, "mainmenu.wnd") == 0)
+	{
+		return FALSE;
+	}
+#endif
 	for (size_t i = 0; i < ARRAY_SIZE(inGameLayouts); ++i)
 	{
 		if (strcmp(name, inGameLayouts[i]) == 0)
@@ -702,7 +710,16 @@ static Bool hasArchiveExtension(const std::string& path)
 
 void ArchiveFileSystem::mountDataPacks(const std::vector<std::string>* include)
 {
+#if defined(RTS_REMASTER_PORTABLE) && RTS_REMASTER_PORTABLE
+	// 0 Hour Remastered: no Generals Online launcher writes data.include for the portable exe (its client folder is
+	// <exe folder>\UserData\genonline), so without the list it mounts what a Generals Online player gets from theirs:
+	// the Community Patch INI first (PLAN.md hard rule 4, pinned by tools\community-patch.sha256), then GO's baseline pack.
+	std::vector<std::string> baseline;
+	baseline.push_back(std::string(TheGlobalData->getPath_UserData().str()) + "GeneralsOnlineGameData\\500_900_CommunityPatch_CoreINI.big");
+	baseline.push_back(getBaselineDataPackPath());
+#else
 	const std::vector<std::string> baseline(1, getBaselineDataPackPath());
+#endif
 	const std::vector<std::string>& entries = include != nullptr ? *include : baseline;
 	const std::string executableFolder = getExecutableFolder();
 	NetworkLog(ELogVerbosity::LOG_RELEASE, "Data packs: %d entries%s", static_cast<int>(entries.size()), include != nullptr ? "" : ", the baseline");

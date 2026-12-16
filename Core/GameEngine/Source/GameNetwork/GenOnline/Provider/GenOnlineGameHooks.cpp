@@ -211,7 +211,9 @@ GenOnlineGameHooks::~GenOnlineGameHooks()
 
 void GenOnlineGameHooks::onGlobalDataLoaded()
 {
+#if !RTS_REMASTER_OFFLINE
 	GenOnlineServicesManager::InitSentry();
+#endif
 }
 
 void GenOnlineGameHooks::loadSettings()

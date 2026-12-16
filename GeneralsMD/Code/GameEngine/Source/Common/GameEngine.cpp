@@ -513,9 +513,10 @@ void GameEngine::init()
 #if defined(GENONLINE)
 		TheWritableGlobalData->applyGenOnlineClientSettings();
 #endif
-#if defined(GENONLINE)
+#if defined(GENONLINE) && !RTS_REMASTER_OFFLINE
 
 		// Init sentry ASAP to catch early crashes
+		// 0 Hour Remastered: the offline exe never starts Sentry, so no crash report goes to the Generals Online server.
 		GetOnlineGameHooks()->onGlobalDataLoaded();
 #endif
 

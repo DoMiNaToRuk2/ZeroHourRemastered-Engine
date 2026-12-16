@@ -279,6 +279,7 @@
                 "RTS_BUILD_OPTION_OPENAL": "ON",
                 "RTS_BUILD_OPTION_MODERN_MEDIA": "OFF",
                 "RTS_BUILD_OPTION_LEGACY_MEDIA": "ON",
+                "GENONLINE_SENTRY_DSN": "",
                 "GGC_RENDER_BACKEND": "dx8",
                 "RTS_BUILD_ZEROHOUR": "ON",
                 "RTS_BUILD_GENERALS": "OFF",

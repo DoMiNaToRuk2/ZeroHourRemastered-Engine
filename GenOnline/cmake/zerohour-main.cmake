@@ -26,6 +26,20 @@ macro(genonline_zerohour_main_targets)
             )
         endif()
 
+        # 0 Hour Remastered: the baseline data pack (GO's menus, fonts, cursors, UI kit, 12 player colours, beacon smoke)
+        # next to the exe as data\genonline_zerohour@<compat>.gpk, the name ArchiveFileSystem mounts when data.include is
+        # absent. GO's CI packs it when it stages the client folder; our build does it here.
+        find_package(Python3 COMPONENTS Interpreter QUIET)
+        if(Python3_Interpreter_FOUND AND NOT "${GENONLINE_COMPAT_VERSION}" STREQUAL "")
+            add_custom_command(TARGET z_generals POST_BUILD
+                COMMAND Python3::Interpreter -I "${CMAKE_SOURCE_DIR}/GenOnline/tools/pack_genonline_data.py"
+                    zerohour "${GENONLINE_COMPAT_VERSION}" "$<TARGET_FILE_DIR:z_generals>/data"
+                VERBATIM
+            )
+        else()
+            message(WARNING "No Python 3: the baseline data pack genonline_zerohour@<compat>.gpk is not built")
+        endif()
+
         if(EXISTS "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/tools/sentry-native/sentry-crash.exe")
             # sentry's native backend runs its crash daemon as a separate process next to the game.
             # The daemon is renamed to CrashReportHandler.exe because EAC lets a process whose name starts with CrashReport
