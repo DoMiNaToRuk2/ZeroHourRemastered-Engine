@@ -46,6 +46,9 @@
 
 // SYSTEM INCLUDES ////////////////////////////////////////////////////////////
 #include <stdlib.h>
+#include <string.h>
+#include <unordered_map>
+#include <windows.h>
 
 // USER INCLUDES //////////////////////////////////////////////////////////////
 #include "GameClient/Gadget.h"
@@ -73,12 +76,122 @@
 void W3DGadgetPushButtonImageDrawThree(GameWindow *window, WinInstanceData *instData );
 void W3DGadgetPushButtonImageDrawOne(GameWindow *window, WinInstanceData *instData );
 
+bool RemasterModernMenu_On();	// GlobalData.cpp: Options.ini RemasterModernMenu / -remasterModernMenu on|off
+
 // PRIVATE FUNCTIONS //////////////////////////////////////////////////////////
+
+// Zero Hour Remastered (modern menus) ========================================
+// Only the shell button art (MappedImages named "Buttons-...": Buttons-Left/Middle/Right and the HiLite, Pushed and
+// Disabled sets) gets the modern drawing, so the in-game control bar buttons look exactly as before. Client drawing only.
+//=============================================================================
+namespace
+{
+	bool zhrIsShellButtonImage( const Image *image )
+	{
+		return image != nullptr && strncmp( image->getName().str(), "Buttons-", 8 ) == 0;
+	}
+
+	double zhrNowSeconds()
+	{
+		static LARGE_INTEGER s_freq = { 0 };
+		if( s_freq.QuadPart == 0 )
+			QueryPerformanceFrequency( &s_freq );
+		LARGE_INTEGER now;
+		QueryPerformanceCounter( &now );
+		return s_freq.QuadPart ? (double)now.QuadPart / (double)s_freq.QuadPart : 0.0;
+	}
+
+	struct ZhrHoverState
+	{
+		float t;				// 0 = normal art, 1 = hilite art (linear, eased when drawn)
+		double last;		// real time of the last draw (seconds)
+	};
+
+	// Per-window hover fade (real time, about 120 ms, not logic frames). Stale entries of destroyed windows are harmless
+	// (at worst a short fade) and the table is cleared when it grows large.
+	float zhrHoverAmount( const GameWindow *window, bool hilited )
+	{
+		static std::unordered_map<const GameWindow *, ZhrHoverState> s_hover;
+		const double now = zhrNowSeconds();
+		std::unordered_map<const GameWindow *, ZhrHoverState>::iterator it = s_hover.find( window );
+		if( it == s_hover.end() )
+		{
+			if( s_hover.size() > 512 )
+				s_hover.clear();
+			ZhrHoverState fresh;
+			fresh.t = 0.0f;
+			fresh.last = now;
+			it = s_hover.insert( std::make_pair( window, fresh ) ).first;
+		}
+		ZhrHoverState &state = it->second;
+		double dt = now - state.last;
+		if( dt < 0.0 )
+			dt = 0.0;
+		if( dt > 0.1 )
+			dt = 0.1;
+		state.last = now;
+		const float step = (float)( dt / 0.12 );
+		if( hilited )
+			state.t = ( state.t + step > 1.0f ) ? 1.0f : state.t + step;
+		else
+			state.t = ( state.t - step < 0.0f ) ? 0.0f : state.t - step;
+		const float t = state.t;
+		return t * t * ( 3.0f - 2.0f * t );	// smoothstep ease
+	}
+
+	Color zhrLerpColor( Color a, Color b, float t )
+	{
+		if( a == WIN_COLOR_UNDEFINED || b == WIN_COLOR_UNDEFINED )
+			return t < 0.5f ? a : b;
+		UnsignedInt ua = (UnsignedInt)a, ub = (UnsignedInt)b, out = 0;
+		for( int shift = 0; shift < 32; shift += 8 )
+		{
+			const int ca = (int)( ( ua >> shift ) & 0xFF );
+			const int cb = (int)( ( ub >> shift ) & 0xFF );
+			const int c = ca + (int)( ( cb - ca ) * t + ( cb >= ca ? 0.5f : -0.5f ) );
+			out |= (UnsignedInt)( c & 0xFF ) << shift;
+		}
+		return (Color)out;
+	}
+
+	int zhrScaledCapWidth( const Image *cap, Int height )
+	{
+		const Int w = cap->getImageWidth();
+		const Int h = cap->getImageHeight();
+		if( h <= 0 || w <= 0 )
+			return w > 0 ? w : 0;
+		return (Int)( (Real)w * (Real)height / (Real)h + 0.5f );
+	}
+
+	// Three-part draw that keeps the art's proportions: the end caps are as wide as their image scaled to the button
+	// height, and the middle is stretched once (no tiling) between them.
+	void zhrDrawThreeScaled( const Image *left, const Image *middle, const Image *right,
+													 Int x, Int y, Int w, Int h, UnsignedInt alpha )
+	{
+		if( w <= 0 || h <= 0 || alpha == 0 )
+			return;
+		const Color color = (Color)( ( alpha << 24 ) | 0x00FFFFFF );
+		Int lw = zhrScaledCapWidth( left, h );
+		Int rw = zhrScaledCapWidth( right, h );
+		if( lw + rw > w )
+		{
+			const Real s = (Real)w / (Real)( lw + rw );
+			lw = (Int)( lw * s );
+			rw = w - lw;
+		}
+		if( w - lw - rw > 0 )
+			TheDisplay->drawImage( middle, x + lw, y, x + w - rw, y + h, color );
+		if( lw > 0 )
+			TheDisplay->drawImage( left, x, y, x + lw, y + h, color );
+		if( rw > 0 )
+			TheDisplay->drawImage( right, x + w - rw, y, x + w, y + h, color );
+	}
+}
 
 // drawButtonText =============================================================
 /** Draw button text to the screen */
 //=============================================================================
-static void drawButtonText( GameWindow *window, WinInstanceData *instData )
+static void drawButtonText( GameWindow *window, WinInstanceData *instData, float hoverMix = -1.0f, Int yNudge = 0 )
 {
 	ICoord2D origin, size, textPos;
 	Int width, height;
@@ -101,6 +214,12 @@ static void drawButtonText( GameWindow *window, WinInstanceData *instData )
 	{
 		textColor = window->winGetDisabledTextColor();
 		dropColor = window->winGetDisabledTextBorderColor();
+	}
+	else if( hoverMix >= 0.0f )
+	{
+		// modern menus: the text colour fades with the hover art
+		textColor = zhrLerpColor( window->winGetEnabledTextColor(), window->winGetHiliteTextColor(), hoverMix );
+		dropColor = zhrLerpColor( window->winGetEnabledTextBorderColor(), window->winGetHiliteTextBorderColor(), hoverMix );
 	}
 	else if( BitIsSet( instData->getState(), WIN_STATE_HILITED ) )
 	{
@@ -130,7 +249,7 @@ static void drawButtonText( GameWindow *window, WinInstanceData *instData )
 	else
 	{
 		textPos.x = origin.x + (size.x / 2) - (width / 2);
-		textPos.y = origin.y + (size.y / 2) - (height / 2);
+		textPos.y = origin.y + (size.y / 2) - (height / 2) + yNudge;
 	}
 
 	// draw it
@@ -568,6 +687,56 @@ void W3DGadgetPushButtonImageDrawThree(GameWindow *window, WinInstanceData *inst
 			centerImage == nullptr )
 		return;
 
+	// Zero Hour Remastered (modern menus): shell buttons ("Buttons-..." art) keep their proportions and fade on hover
+	if( zhrIsShellButtonImage( leftImage ) && RemasterModernMenu_On() )
+	{
+		const Int x = origin.x + xOffset;
+		const Int y = origin.y + yOffset;
+		const Bool enabled = BitIsSet( window->winGetStatus(), WIN_STATUS_ENABLED );
+		const Bool selected = BitIsSet( instData->getState(), WIN_STATE_SELECTED );
+		const Bool hilited = BitIsSet( instData->getState(), WIN_STATE_HILITED );
+		float hoverMix = -1.0f;
+		Int yNudge = 0;
+
+		if( enabled && !selected )
+		{
+			const Image *nL = GadgetButtonGetLeftEnabledImage( window );
+			const Image *nM = GadgetButtonGetMiddleEnabledImage( window );
+			const Image *nR = GadgetButtonGetRightEnabledImage( window );
+			const Image *hL = GadgetButtonGetLeftHiliteImage( window );
+			const Image *hM = GadgetButtonGetMiddleHiliteImage( window );
+			const Image *hR = GadgetButtonGetRightHiliteImage( window );
+			hoverMix = zhrHoverAmount( window, hilited != FALSE );
+			if( nL && nM && nR && hL && hM && hR )
+			{
+				// cross-fade normal -> hilite art
+				const UnsignedInt hiA = (UnsignedInt)( hoverMix * 255.0f + 0.5f );
+				if( hiA < 255 )
+					zhrDrawThreeScaled( nL, nM, nR, x, y, size.x, size.y, 255 - hiA );
+				if( hiA > 0 )
+					zhrDrawThreeScaled( hL, hM, hR, x, y, size.x, size.y, hiA );
+			}
+			else
+			{
+				zhrDrawThreeScaled( leftImage, centerImage, rightImage, x, y, size.x, size.y, 255 );
+				hoverMix = -1.0f;
+			}
+		}
+		else
+		{
+			if( enabled )
+			{
+				zhrHoverAmount( window, hilited != FALSE );	// keep the fade state current while pressed
+				yNudge = size.y >= 50 ? size.y / 50 : 1;	// pressed: text sinks a pixel (inset look)
+			}
+			zhrDrawThreeScaled( leftImage, centerImage, rightImage, x, y, size.x, size.y, 255 );
+		}
+
+		if( instData->getTextLength() )
+			drawButtonText( window, instData, hoverMix, yNudge );
+	}
+	else
+	{
 	// get image sizes for the ends
 	ICoord2D leftSize, rightSize;
 	leftSize.x = leftImage->getImageWidth();
@@ -658,6 +827,8 @@ void W3DGadgetPushButtonImageDrawThree(GameWindow *window, WinInstanceData *inst
 	// draw the button text
 	if( instData->getTextLength() )
 		drawButtonText( window, instData );
+
+	}	// classic (not modern-menu) drawing
 
 	// get window position
 	window->winGetScreenPosition( &start.x, &start.y );

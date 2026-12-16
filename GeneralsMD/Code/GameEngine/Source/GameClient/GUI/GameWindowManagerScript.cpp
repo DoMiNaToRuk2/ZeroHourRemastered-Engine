@@ -155,6 +155,60 @@ const char *const WindowStyleNames[] = { "PUSHBUTTON",	"RADIOBUTTON",	"CHECKBOX"
 														 nullptr };
 
 // Implement a stack to keep track of parent/child nested window descriptions.
+// Zero Hour Remastered (modern menus) ========================================
+// Font choice: the face "Generals" (squashed Arial, render2dsentence.cpp) is swapped for Bahnschrift SemiBold Condensed
+// (built into Windows 10 1709+ and 11), at the same point size, ONLY for windows loaded from WND files in the Menus folder
+// (shell menus and the in-game popups that share the shell buttons: quit menu, message boxes). ControlBar.wnd,
+// Diplomacy.wnd and every other in-game WND keep the old face, so the HUD text is unchanged - "Generals" is used there by
+// the Classic control bar (cancel-construction button, observer player name) and the diplomacy screen. The swap is not
+// done in render2dsentence.cpp because fonts are cached by name and size, so a global remap would also change those.
+// When the face is missing (Windows 7/8) the old Arial path stays. Client drawing only.
+//=============================================================================
+bool RemasterModernMenu_On();	// GlobalData.cpp: Options.ini RemasterModernMenu / -remasterModernMenu on|off
+
+static const char *const ZHR_MODERN_MENU_FACE = "Bahnschrift SemiBold Condensed";
+static Bool s_zhrMenuWnd = FALSE;	///< the WND being parsed is in the Menus folder
+
+static int CALLBACK zhrFontFaceFound( const LOGFONTA *, const TEXTMETRICA *, DWORD, LPARAM found )
+{
+	*(Bool *)found = TRUE;
+	return 0;	// stop at the first match
+}
+
+static Bool zhrModernMenuFaceInstalled()
+{
+	static Int s_state = -1;	// -1 unknown, 0 missing, 1 installed
+	if( s_state < 0 )
+	{
+		Bool found = FALSE;
+		HDC dc = ::GetDC( nullptr );
+		if( dc )
+		{
+			LOGFONTA lf;
+			memset( &lf, 0, sizeof( lf ) );
+			lf.lfCharSet = DEFAULT_CHARSET;
+			strlcpy( lf.lfFaceName, ZHR_MODERN_MENU_FACE, ARRAY_SIZE( lf.lfFaceName ) );
+			::EnumFontFamiliesExA( dc, &lf, (FONTENUMPROCA)zhrFontFaceFound, (LPARAM)&found, 0 );
+			::ReleaseDC( nullptr, dc );
+		}
+		s_state = found ? 1 : 0;
+		DEBUG_LOG(( "RemasterModernMenu: menu face '%s' %s", ZHR_MODERN_MENU_FACE, found ? "found" : "missing, keeping Arial" ));
+	}
+	return s_state == 1;
+}
+
+static GameFont *zhrModernMenuFont( GameFont *font )
+{
+	if( !s_zhrMenuWnd || font == nullptr || TheFontLibrary == nullptr )
+		return font;
+	if( font->nameString.compareNoCase( "Generals" ) != 0 )
+		return font;
+	if( !RemasterModernMenu_On() || !zhrModernMenuFaceInstalled() )
+		return font;
+	GameFont *modern = TheFontLibrary->getFont( ZHR_MODERN_MENU_FACE, font->pointSize, FALSE );	// the face is SemiBold already
+	return modern ? modern : font;
+}
+
 static GameWindow *windowStack[ WIN_STACK_DEPTH ];
 static GameWindow **stackPtr;
 
@@ -2442,6 +2496,9 @@ static GameWindow *parseWindow( File *inFile, char *buffer )
 				if(TheHeaderTemplateManager->getFontFromTemplate(instData.m_headerTemplateName))
 					instData.m_font = TheHeaderTemplateManager->getFontFromTemplate(instData.m_headerTemplateName);
 
+				// Zero Hour Remastered (modern menus): menu WNDs show "Generals" text in Bahnschrift SemiBold Condensed
+				instData.m_font = zhrModernMenuFont( instData.m_font );
+
 				// Create a window using the current description
 				if( window == nullptr )
 					window = createWindow( type, instData.m_id, instData.getStatus(), x, y,
@@ -2725,6 +2782,13 @@ GameWindow *GameWindowManager::winCreateFromScript( AsciiString filenameString,
 		snprintf( filepath, ARRAY_SIZE(filepath), "Window\\%s", filename );
 	else
 		strlcpy(filepath, filename, ARRAY_SIZE(filepath));
+
+	// Zero Hour Remastered (modern menus): is this a WND from the Menus folder?
+	{
+		AsciiString lower( filepath );
+		lower.toLower();
+		s_zhrMenuWnd = ( strstr( lower.str(), "menus\\" ) != nullptr || strstr( lower.str(), "menus/" ) != nullptr );
+	}
 
 #if defined(GENERALS_ONLINE)
 	// check Generals Online first

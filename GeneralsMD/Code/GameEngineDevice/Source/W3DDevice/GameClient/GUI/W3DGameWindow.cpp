@@ -45,10 +45,14 @@
 
 // SYSTEM INCLUDES ////////////////////////////////////////////////////////////
 #include <stdlib.h>
+#include <string.h>
+#include <vector>
 
 // USER INCLUDES //////////////////////////////////////////////////////////////
 #include "GameClient/Gadget.h"
 #include "GameClient/GameWindowGlobal.h"
+#include "GameClient/Image.h"
+#include "GameClient/Shell.h"
 #include "W3DDevice/GameClient/W3DGameWindow.h"
 #include "W3DDevice/GameClient/W3DGameWindowManager.h"
 #include "W3DDevice/GameClient/W3DDisplay.h"
@@ -71,6 +75,204 @@ static const Image *borderPieces[NUM_BORDER_PIECES] = { nullptr };
 // PUBLIC DATA ////////////////////////////////////////////////////////////////
 
 // PRIVATE PROTOTYPES /////////////////////////////////////////////////////////
+
+bool RemasterModernMenu_On();	// GlobalData.cpp: Options.ini RemasterModernMenu / -remasterModernMenu on|off
+
+// Zero Hour Remastered (modern menus) ========================================
+// The blue grid frame of the shell menus (every window whose image is "MainMenuRuler", 15 menu WNDs) is drawn here at
+// screen resolution instead of the stretched 800x600 texture: crisp 1-px grid lines with SQUARE cells in a dark band on
+// all four edges (band = 43/600 of the window height, as the old art), ruler ticks along the inner edge, a bright inner
+// line with a soft glow and light-blue corner brackets. The geometry is a list of plain rectangles built once per window
+// rectangle and drawn in one 2D batch (one draw call). Client drawing only.
+//=============================================================================
+namespace
+{
+	struct ZhrRect
+	{
+		Int x, y, w, h;
+		UnsignedInt color;
+	};
+
+	inline Int zhrRound( Real v ) { return (Int)( v + 0.5f ); }
+	inline UnsignedInt zhrArgb( UnsignedInt a, UnsignedInt rgb ) { return ( a << 24 ) | ( rgb & 0x00FFFFFF ); }
+
+	void zhrAdd( std::vector<ZhrRect> &out, Int x, Int y, Int w, Int h, UnsignedInt color )
+	{
+		if( w <= 0 || h <= 0 )
+			return;
+		ZhrRect r = { x, y, w, h, color };
+		out.push_back( r );
+	}
+
+	// rectangle outline of thickness t whose OUTER edge is (xa,ya)-(xb,yb)
+	void zhrAddRing( std::vector<ZhrRect> &out, Int xa, Int ya, Int xb, Int yb, Int t, UnsignedInt color )
+	{
+		zhrAdd( out, xa, ya, xb - xa, t, color );
+		zhrAdd( out, xa, yb - t, xb - xa, t, color );
+		zhrAdd( out, xa, ya + t, t, yb - ya - 2 * t, color );
+		zhrAdd( out, xb - t, ya + t, t, yb - ya - 2 * t, color );
+	}
+
+	void zhrBuildGridFrame( std::vector<ZhrRect> &out, Int x0, Int y0, Int W, Int H )
+	{
+		out.clear();
+		if( W < 64 || H < 64 )
+			return;
+		const Real s = (Real)H / 900.0f;			// the approved mock-up was drawn at 1600x900
+		const Int b = (Int)( (Real)H * 43.0f / 600.0f );	// band, as the old art (43 of 600)
+		const Int c = ( (Int)( (Real)b / 2.2f ) > 4 ) ? (Int)( (Real)b / 2.2f ) : 4;	// square cell
+		const UnsignedInt BAND = zhrArgb( 150, 0x06091A );
+		const UnsignedInt GRID = zhrArgb( 150, 0x2F37A8 );
+		const UnsignedInt TICK = zhrArgb( 230, 0x4655E6 );
+		const UnsignedInt GLOW = 0x3C50FF;
+		const UnsignedInt INNER = zhrArgb( 255, 0x788CFF );
+		const UnsignedInt BRACKET = zhrArgb( 255, 0xAABEFF );
+
+		// dark translucent band on all four edges
+		zhrAdd( out, x0, y0, W, b, BAND );
+		zhrAdd( out, x0, y0 + H - b, W, b, BAND );
+		zhrAdd( out, x0, y0 + b, b, H - 2 * b, BAND );
+		zhrAdd( out, x0 + W - b, y0 + b, b, H - 2 * b, BAND );
+
+		// 1-px grid with square cells, only inside the band
+		for( Int gx = 0; gx < W; gx += c )
+		{
+			if( gx < b || gx >= W - b )
+				zhrAdd( out, x0 + gx, y0, 1, H, GRID );
+			else
+			{
+				zhrAdd( out, x0 + gx, y0, 1, b, GRID );
+				zhrAdd( out, x0 + gx, y0 + H - b, 1, b, GRID );
+			}
+		}
+		for( Int gy = 0; gy < H; gy += c )
+		{
+			if( gy < b || gy >= H - b )
+				zhrAdd( out, x0, y0 + gy, W, 1, GRID );	// full rows; the crossings read as grid nodes
+			else
+			{
+				zhrAdd( out, x0, y0 + gy, b, 1, GRID );
+				zhrAdd( out, x0 + W - b, y0 + gy, b, 1, GRID );
+			}
+		}
+
+		// ruler ticks along the inner edge of the band (long every 10th, medium every 5th)
+		const Int sp = zhrRound( 6.0f * s ) > 4 ? zhrRound( 6.0f * s ) : 4;
+		const Int lLong = zhrRound( 10.0f * s ) > 4 ? zhrRound( 10.0f * s ) : 4;
+		const Int lMed = zhrRound( 6.0f * s ) > 3 ? zhrRound( 6.0f * s ) : 3;
+		const Int lShort = zhrRound( 3.0f * s ) > 2 ? zhrRound( 3.0f * s ) : 2;
+		const Int tw = H >= 2000 ? 2 : 1;
+		Int k = 0;
+		for( Int x = x0 + b; x < x0 + W - b; x += sp, ++k )
+		{
+			const Int L = ( k % 10 == 0 ) ? lLong : ( ( k % 5 == 0 ) ? lMed : lShort );
+			zhrAdd( out, x, y0 + b - L, tw, L, TICK );
+			zhrAdd( out, x, y0 + H - b, tw, L, TICK );
+		}
+		k = 0;
+		for( Int y = y0 + b; y < y0 + H - b; y += sp, ++k )
+		{
+			const Int L = ( k % 10 == 0 ) ? lLong : ( ( k % 5 == 0 ) ? lMed : lShort );
+			zhrAdd( out, x0 + b - L, y, L, tw, TICK );
+			zhrAdd( out, x0 + W - b, y, L, tw, TICK );
+		}
+
+		// bright inner line with a soft blue glow on both sides
+		const Int lw = ( (Int)( 2.0f * (Real)H / 1080.0f ) > 2 ) ? (Int)( 2.0f * (Real)H / 1080.0f ) : 2;
+		const Int ia = x0 + b - lw / 2, ib = y0 + b - lw / 2;
+		const Int ic = x0 + W - b + ( lw - lw / 2 ), id = y0 + H - b + ( lw - lw / 2 );
+		const Int gw = zhrRound( 4.0f * s ) > 3 ? zhrRound( 4.0f * s ) : 3;
+		for( Int i = 1; i <= gw; ++i )
+		{
+			const Real f = 1.0f - (Real)i / (Real)( gw + 1 );
+			const UnsignedInt a = (UnsignedInt)( 120.0f * f * f + 0.5f );
+			if( a == 0 )
+				continue;
+			zhrAddRing( out, ia - i, ib - i, ic + i, id + i, 1, zhrArgb( a, GLOW ) );	// outside
+			zhrAddRing( out, ia + lw + i - 1, ib + lw + i - 1, ic - lw - i + 1, id - lw - i + 1, 1, zhrArgb( a, GLOW ) );	// inside
+		}
+		zhrAddRing( out, ia, ib, ic, id, lw, INNER );
+
+		// light-blue corner brackets at the four inner corners
+		const Int len = (Int)( (Real)b * 1.6f );
+		const Int bw = ( zhrRound( 3.0f * (Real)H / 1080.0f ) > 3 ) ? zhrRound( 3.0f * (Real)H / 1080.0f ) : 3;
+		const Int inset = zhrRound( 4.0f * s ) > 2 ? zhrRound( 4.0f * s ) : 2;
+		const Int cx[ 4 ] = { x0 + b, x0 + W - b, x0 + b, x0 + W - b };
+		const Int cy[ 4 ] = { y0 + b, y0 + b, y0 + H - b, y0 + H - b };
+		const Int dx[ 4 ] = { 1, -1, 1, -1 };
+		const Int dy[ 4 ] = { 1, 1, -1, -1 };
+		for( Int i = 0; i < 4; ++i )
+		{
+			// horizontal arm: from cx+dx*inset to cx+dx*len, at row cy+dy*inset
+			const Int hx = dx[ i ] > 0 ? cx[ i ] + inset : cx[ i ] - len;
+			const Int hy = dy[ i ] > 0 ? cy[ i ] + inset : cy[ i ] - inset - bw;
+			zhrAdd( out, hx, hy, len - inset, bw, BRACKET );
+			// vertical arm (without the shared corner square)
+			const Int vx = dx[ i ] > 0 ? cx[ i ] + inset : cx[ i ] - inset - bw;
+			const Int vy = dy[ i ] > 0 ? cy[ i ] + inset + bw : cy[ i ] - len;
+			zhrAdd( out, vx, vy, bw, len - inset - bw, BRACKET );
+		}
+	}
+
+	void zhrDrawRects( const std::vector<ZhrRect> &rects )
+	{
+		const Bool wasBatching = TheDisplay->isBatching();
+		if( !wasBatching )
+			TheDisplay->beginBatch();
+		for( size_t i = 0; i < rects.size(); ++i )
+			TheDisplay->drawFillRect( rects[ i ].x, rects[ i ].y, rects[ i ].w, rects[ i ].h, rects[ i ].color );
+		if( !wasBatching )
+			TheDisplay->endBatch();
+	}
+
+	void zhrDrawGridFrame( Int x0, Int y0, Int W, Int H )
+	{
+		static std::vector<ZhrRect> s_rects;
+		static Int s_key[ 4 ] = { -1, -1, -1, -1 };
+		if( s_key[ 0 ] != x0 || s_key[ 1 ] != y0 || s_key[ 2 ] != W || s_key[ 3 ] != H )
+		{
+			zhrBuildGridFrame( s_rects, x0, y0, W, H );
+			s_key[ 0 ] = x0; s_key[ 1 ] = y0; s_key[ 2 ] = W; s_key[ 3 ] = H;
+		}
+		zhrDrawRects( s_rects );
+	}
+
+	bool zhrIsGridFrameImage( const Image *image )
+	{
+		return image != nullptr && strcmp( image->getName().str(), "MainMenuRuler" ) == 0;
+	}
+
+	// B5: shell panel boxes with the classic blue border (47,55,168) get small light-blue corner ticks over their
+	// 1-px line. Shell only (in-game windows keep their look).
+	void zhrDrawPanelCorners( Int x, Int y, Int w, Int h )
+	{
+		if( w < 24 || h < 24 )
+			return;
+		const Int H = (Int)TheDisplay->getHeight();
+		const Int t = H >= 2000 ? 3 : 2;
+		Int len = ( w < h ? w : h ) / 10;
+		const Int maxLen = zhrRound( 14.0f * (Real)H / 1080.0f );
+		if( len > maxLen )
+			len = maxLen;
+		if( len < 5 )
+			len = 5;
+		const UnsignedInt C = zhrArgb( 255, 0x788CFF );
+		const Bool wasBatching = TheDisplay->isBatching();
+		if( !wasBatching )
+			TheDisplay->beginBatch();
+		// top-left, top-right, bottom-left, bottom-right (each an L of two bars)
+		TheDisplay->drawFillRect( x, y, len, t, C );
+		TheDisplay->drawFillRect( x, y + t, t, len - t, C );
+		TheDisplay->drawFillRect( x + w - len, y, len, t, C );
+		TheDisplay->drawFillRect( x + w - t, y + t, t, len - t, C );
+		TheDisplay->drawFillRect( x, y + h - t, len, t, C );
+		TheDisplay->drawFillRect( x, y + h - len, t, len - t, C );
+		TheDisplay->drawFillRect( x + w - len, y + h - t, len, t, C );
+		TheDisplay->drawFillRect( x + w - t, y + h - len, t, len - t, C );
+		if( !wasBatching )
+			TheDisplay->endBatch();
+	}
+}
 
 ///////////////////////////////////////////////////////////////////////////////
 // PRIVATE FUNCTIONS //////////////////////////////////////////////////////////
@@ -320,7 +522,12 @@ void W3DGameWinDefaultDraw( GameWindow *window, WinInstanceData *instData )
 		else
 			image = window->winGetEnabledImage( 0 );
 
-		if( image )
+		if( image && zhrIsGridFrameImage( image ) && RemasterModernMenu_On() )
+		{
+			// modern menus: the grid frame is drawn sharp at screen resolution in place of the stretched image
+			zhrDrawGridFrame( origin.x + instData->m_imageOffset.x, origin.y + instData->m_imageOffset.y, size.x, size.y );
+		}
+		else if( image )
 		{
 			ICoord2D start, end;
 
@@ -375,6 +582,10 @@ void W3DGameWinDefaultDraw( GameWindow *window, WinInstanceData *instData )
 																		 origin.y + borderWidth,
 																		 origin.x + size.x - borderWidth,
 																		 origin.y + size.y - borderWidth );
+
+		// Zero Hour Remastered (modern menus): classic blue shell panel borders get light-blue corner ticks
+		if( borderColor == GameMakeColor( 47, 55, 168, 255 ) && TheShell && TheShell->isShellActive() && RemasterModernMenu_On() )
+			zhrDrawPanelCorners( origin.x, origin.y, size.x, size.y );
 
 	}
 

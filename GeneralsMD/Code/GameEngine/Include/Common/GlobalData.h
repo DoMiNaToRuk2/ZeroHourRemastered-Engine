@@ -908,6 +908,8 @@ public:
 	AsciiString m_remasterSmoothShroudSwitch;	///< -remasterSmoothShroud <on|off>: overrides RemasterSmoothShroud
 	Int m_remasterSharpHUD;	///< Options.ini RemasterSharpHUD = Off (default, also when missing) / On: sharp, screen-sized on-unit markers and interface art (client drawing only, never read by logic)
 	AsciiString m_remasterSharpHUDSwitch;	///< -remasterSharpHUD <on|off>: overrides RemasterSharpHUD
+	Int m_remasterModernMenu;	///< Options.ini RemasterModernMenu = On (default, also when missing) / Off: modern shell menu drawing (client drawing only, never read by logic)
+	AsciiString m_remasterModernMenuSwitch;	///< -remasterModernMenu <on|off>: overrides RemasterModernMenu
 	AsciiString m_remasterHUDScale;	///< Options.ini RemasterHUDScale = on-unit marker size in percent (50..300, 100 when missing), as written (client drawing only)
 	AsciiString m_remasterHUDScaleSwitch;	///< -remasterHUDScale <percent>: overrides RemasterHUDScale
 	Bool m_remasterHudDemo;	///< -remasterHudDemo: testing aid for pictures, selected units also show sample rank chevrons, ammo pips and passenger pips (drawing only)

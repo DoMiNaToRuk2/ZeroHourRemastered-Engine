@@ -2364,6 +2364,16 @@ Int parseRemasterSharpHUD(char *args[], int num)
 	return 2;
 }
 
+// Zero Hour Remastered (modern menus): -remasterModernMenu <on|off> overrides RemasterModernMenu. Drawing only.
+Int parseRemasterModernMenu(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterModernMenuSwitch = args[1];
+	}
+	return 2;
+}
+
 Int parseRemasterHUDScale(char *args[], int num)
 {
 	if (num > 1)
@@ -3480,6 +3490,7 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterBattleScars", parseRemasterBattleScars },
 	{ "-remasterSmoothShroud", parseRemasterSmoothShroud },
 	{ "-remasterSharpHUD", parseRemasterSharpHUD },
+	{ "-remasterModernMenu", parseRemasterModernMenu },
 	{ "-remasterHUDScale", parseRemasterHUDScale },
 	{ "-remasterHudDemo", parseRemasterHudDemo },
 	{ "-remasterBattleScarsLife", parseRemasterBattleScarsLife },

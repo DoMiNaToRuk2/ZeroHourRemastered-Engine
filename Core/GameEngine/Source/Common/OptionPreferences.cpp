@@ -2067,6 +2067,19 @@ Int OptionPreferences::getRemasterSharpHUD()
 	return remasterOnOffKey(*this, "RemasterSharpHUD");
 }
 
+// Zero Hour Remastered (modern menus): RemasterModernMenu = On (default, also when missing) / Off. On: shell menu buttons keep
+// their proportions (end caps scale with the button height, middle stretched once), hover fades in, the grid frame
+// (image MainMenuRuler) is drawn sharp at screen resolution, and shell button/title text uses Bahnschrift. Drawing only.
+Int OptionPreferences::getRemasterModernMenu()
+{
+	OptionPreferences::const_iterator it = find("RemasterModernMenu");
+	if (it == end())
+		return 1;
+	AsciiString value = it->second;
+	value.trim();
+	return (value.compareNoCase("off") == 0 || value.compareNoCase("no") == 0 || value.compareNoCase("0") == 0) ? 0 : 1;
+}
+
 AsciiString OptionPreferences::getRemasterHUDScale() const
 {
 	OptionPreferences::const_iterator it = find("RemasterHUDScale");
