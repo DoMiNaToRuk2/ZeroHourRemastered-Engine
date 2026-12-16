@@ -174,7 +174,7 @@ bool particleBudgetOk(float share)
 		return false;	// particles off
 	if ((float)TheParticleSystemManager->getParticleCount() <= share * (float)maxCount)
 		return true;
-	if (++s_budgetSkips <= 6 || (s_budgetSkips % 200) == 0)
+	if (++s_budgetSkips <= 6 || (s_logAll && (s_budgetSkips % 200) == 0))	// perf: the repeats only with -remasterTankDeaths log
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterTankDeaths: particle budget full (%u of %d), extra effect skipped (%d skips)",
 			TheParticleSystemManager->getParticleCount(), maxCount, s_budgetSkips);
 	return false;

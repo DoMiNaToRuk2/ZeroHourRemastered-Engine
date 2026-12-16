@@ -3851,8 +3851,9 @@ static void W3DRemaster_HazeSubmit()
 	}
 	if (logNow && scanText[0] != 0)
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterHeatHaze: scan f=%u on screen %d hot %s", logicFrame, n, scanText);
-	// a release-log line every 1800 drawn frames in which something was hot (proof for the test jobs; nothing while idle)
-	if ((s_hazeFrames % 1800u == 0u || logNow) && s_hazeFramesWithSources > 0)
+	// a release-log line every 1800 drawn frames in which something was hot (proof for the test jobs; nothing while idle;
+	// perf: only with -remasterHeatHaze log)
+	if (s_hazeLog && (s_hazeFrames % 1800u == 0u || logNow) && s_hazeFramesWithSources > 0)
 	{
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterHeatHaze: %u drawn frames, %u with heat sources (mean %.1f, most %u); this frame %d sources "
 			"(fire %d, flame %d, exhaust %d, beam %d) from %d hot particles (%d not counted), strongest %.2f at %.0f,%.0f, most heat from '%s', logic frame %u",
@@ -4173,7 +4174,9 @@ void W3DRemaster_FxLightStats(int total, int enabled, int point, int ranged, int
 #if RTS_REMASTER_D3D11
 	// fx track: the light boards came out empty; this tells whether the game has no lights, or the lights are off/culled
 	static int s_calls = 0, s_total = 0, s_enabled = 0, s_point = 0, s_ranged = 0, s_inView = 0, s_maxInView = 0, s_framesWith = 0;
-	if (!s_fxOn)
+	// perf: the 600-frame line is a testing aid, written only with -remasterFxLog (it was in every game's log)
+	static const bool s_fxLog = strstr(GetCommandLineA(), "-remasterFxLog") != nullptr;
+	if (!s_fxOn || !s_fxLog)
 		return;
 	++s_calls;
 	s_total += total;

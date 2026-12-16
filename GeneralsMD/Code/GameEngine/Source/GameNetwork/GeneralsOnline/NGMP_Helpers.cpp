@@ -3,6 +3,8 @@
 #include <cwctype>
 #include <ctime>
 #include <mutex>
+#include <share.h>
+#include <cstdio>
 #include <string>
 #include "../OnlineServices_Init.h"
 #include "../OnlineServices_Auth.h"
@@ -182,11 +184,16 @@ void NetworkLog(ELogVerbosity logVerbosity, const char* fmt, ...)
 
 	std::string strLogBuffer = std::format("[{}] {}", timebuf, buffer);
 
-	// TODO_NGMP: Keep open and flush regularly
-	std::ofstream logFile;
-	logFile.open(m_strNetworkLogFileName, std::ios_base::app);
-	logFile << strLogBuffer.c_str() << std::endl;
-	logFile.close();
+	// 0 Hour Remastered (perf): kept open for the session (was opened and closed per line); flushed per line, so a crash keeps the log
+	static FILE* s_logFile = nullptr;
+	if (s_logFile == nullptr)
+		s_logFile = _fsopen(m_strNetworkLogFileName.c_str(), "a", _SH_DENYNO);
+	if (s_logFile != nullptr)
+	{
+		fputs(strLogBuffer.c_str(), s_logFile);
+		fputc('\n', s_logFile);
+		fflush(s_logFile);
+	}
 
 #if defined(GENERALS_ONLINE_BRANCH_JMARSHALL)
 	DevConsole.AddLog(strLogBuffer.c_str());
