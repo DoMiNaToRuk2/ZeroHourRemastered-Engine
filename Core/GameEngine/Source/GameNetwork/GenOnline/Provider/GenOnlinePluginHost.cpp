@@ -622,6 +622,11 @@ void GENONLINE_PLUGIN_CALL OnRefreshStatus(void* /*userData*/, int32_t success)
 
 void GenOnlinePluginHost::LoadPlugin(const std::vector<GenOnlinePluginRoles::PluginEntry>& plugins)
 {
+#if RTS_REMASTER_OFFLINE
+	// 0 Hour Remastered (offline build): no plugin (anticheat, transport) is ever loaded.
+	(void)plugins;
+	return;
+#endif
 	if (s_bPluginLoaded || s_hPluginModule != nullptr)
 	{
 		return;

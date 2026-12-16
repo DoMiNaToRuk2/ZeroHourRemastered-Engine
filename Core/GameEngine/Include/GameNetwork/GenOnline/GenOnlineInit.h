@@ -575,6 +575,10 @@ public:
 
 	static void CreateInstance()
 	{
+#if RTS_REMASTER_OFFLINE
+		// 0 Hour Remastered (offline build): the online services (sign in, credentials, uploads) never start.
+		return;
+#endif
 		std::scoped_lock<std::recursive_mutex> lock(m_singletonMutex);
 		if (m_pOnlineServicesManager == nullptr)
 		{

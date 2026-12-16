@@ -33,6 +33,13 @@ static bool m_bNetworkLogRotateFailed = false;
 static std::string GetNetworkLogFolder()
 {
 	const std::wstring root = GenOnlineClientFile::RootFolder();
+#if defined(RTS_REMASTER_PORTABLE) && RTS_REMASTER_PORTABLE
+	// 0 Hour Remastered: the network log never goes to the player's own Generals Online folder.
+	if (GenOnlineClientFile::IsRealGoPath(root))
+	{
+		return std::string();
+	}
+#endif
 	if (!root.empty())
 	{
 #if !defined(_WIN32)

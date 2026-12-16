@@ -10,6 +10,12 @@
 
 #if defined(SAGE_USE_SDL3)
 
+#if defined(GENONLINE) && defined(RTS_REMASTER_PORTABLE) && RTS_REMASTER_PORTABLE
+// 0 Hour Remastered: this entry point does not set GenOnlineClientFile's root folder override (WinMain.cpp sets
+// <exe folder>\UserData\genonline), so a portable SDL3 build would need the same redirect first.
+#error "0 Hour Remastered: the portable build must use WinMain.cpp (SDL3Main.cpp has no UserData redirect)"
+#endif
+
 // TheSuperHackers @build bobtista 29/04/2026 Pull in the Win compat shim
 // before any engine header so AsciiString.h's inline _stricmp resolves
 // (compat/win32_shims/windows.h maps it to strcasecmp on non-Win).

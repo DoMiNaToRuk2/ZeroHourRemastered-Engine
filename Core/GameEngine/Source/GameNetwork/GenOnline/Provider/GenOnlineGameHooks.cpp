@@ -25,6 +25,7 @@
 #include "GameNetwork/GenOnline/Provider/GenOnlinePluginHost.h"
 #include "GameNetwork/GenOnline/GenOnlineCrashReport.h"
 #include "GameNetwork/GenOnline/GenOnlineBotRunner.h"
+#include "GameNetwork/GenOnline/GenOnlineClientFile.h"
 
 #include "Common/FileSystem.h"
 #include "GameClient/Color.h"
@@ -220,6 +221,28 @@ void GenOnlineGameHooks::loadSettings()
 {
 	GenOnlineServicesManager::Settings.Initialize();
 	NetworkLog(ELogVerbosity::LOG_RELEASE, "[Settings] Services: %s, chosen by %s", GenOnlineServicesManager::EnvironmentName(), GenOnlineServicesManager::EnvironmentReason());
+#if defined(RTS_REMASTER_PORTABLE) && RTS_REMASTER_PORTABLE
+	// 0 Hour Remastered: one line that shows the client folder is the exe's own and the player's Generals Online folder is never used.
+	{
+		const std::wstring root = GenOnlineClientFile::RootFolder();
+		std::string rootUtf8;
+		const int size = root.empty() ? 0 : WideCharToMultiByte(CP_UTF8, 0, root.c_str(), -1, nullptr, 0, nullptr, nullptr);
+		if (size > 1)
+		{
+			rootUtf8.resize(size);
+			WideCharToMultiByte(CP_UTF8, 0, root.c_str(), -1, &rootUtf8[0], size, nullptr, nullptr);
+			rootUtf8.resize(size - 1);
+		}
+#if RTS_REMASTER_OFFLINE
+		const int offline = 1;
+#else
+		const int offline = 0;
+#endif
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "[Remaster] GO isolation: client folder %s (in the player's Generals Online folder: %s), offline build %d, refused paths %d",
+			rootUtf8.empty() ? "(none)" : rootUtf8.c_str(), GenOnlineClientFile::IsRealGoPath(root) ? "YES" : "no", offline,
+			GenOnlineClientFile::RefusedRealGoPathCount());
+	}
+#endif
 }
 
 void GenOnlineGameHooks::onDisplayCreated()
@@ -304,10 +327,12 @@ void GenOnlineGameHooks::onEngineUpdate()
 		GenOnlineServicesManager::GetInstance()->Tick();
 	}
 
+#if !RTS_REMASTER_OFFLINE
 	if (GenOnlineBotRunner::IsActive())
 	{
 		GenOnlineBotRunner::Tick();
 	}
+#endif
 
 	if (m_discordRichPresence != nullptr)
 	{
@@ -457,6 +482,11 @@ void GenOnlineGameHooks::onCloseAllOverlays()
 
 void GenOnlineGameHooks::startOnline()
 {
+#if RTS_REMASTER_OFFLINE
+	// 0 Hour Remastered (offline build): no Generals Online services, no sign in.
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "[Remaster] Online is not available in the offline build");
+	return;
+#endif
 	// Two instances must never share the mesh and the plugin.
 	if (GenOnlineServicesManager::IsDestroyPending())
 	{

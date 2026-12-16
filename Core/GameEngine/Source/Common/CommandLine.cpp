@@ -3453,7 +3453,9 @@ static CommandLineParam paramsForStartup[] =
 	// If you do not call this, all replays will be simulated in sequence in the same process.
 	{ "-jobs", parseJobs },
 
-#if defined(GENONLINE)
+#if defined(GENONLINE) && !RTS_REMASTER_OFFLINE
+	// 0 Hour Remastered (offline build): no stats export/POST and no bot runner, whose login and uploads use Generals Online's
+	// services and the player's credentials.
 	// Export game stats as JSON alongside replay file.
 	{ "-exportStats", parseExportStats },
 

@@ -345,8 +345,28 @@ static const REGSAM kRegistry32BitView = KEY_WOW64_32KEY;
 static const REGSAM kRegistry32BitView = 0;
 #endif
 
+#if defined(RTS_REMASTER_PORTABLE) && RTS_REMASTER_PORTABLE
+// 0 Hour Remastered: the portable exe never opens, reads or writes a Generals Online registry key
+// (HKCU\Software\GeneralsOnline belongs to the player's own Generals Online install).
+static Bool isGeneralsOnlineKey(const AsciiString& path)
+{
+	static const char kName[] = "generalsonline";
+	const size_t nameLength = sizeof(kName) - 1;
+	for (const char* text = path.str(); text != nullptr && *text != '\0'; ++text)
+	{
+		if (_strnicmp(text, kName, nameLength) == 0)
+			return TRUE;
+	}
+	return FALSE;
+}
+#define REMASTER_REFUSE_GO_KEY(path) do { if (isGeneralsOnlineKey(path)) return FALSE; } while (0)
+#else
+#define REMASTER_REFUSE_GO_KEY(path) do { } while (0)
+#endif
+
 Bool  getStringFromRegistry(HKEY root, AsciiString path, AsciiString key, AsciiString& val)
 {
+	REMASTER_REFUSE_GO_KEY(path);
 	HKEY handle;
 	// GenOnline @fix bobtista 14/10/2026 One byte past the retail 256 byte read keeps the value NUL terminated.
 	unsigned char buffer[257] = {0};
@@ -371,6 +391,7 @@ Bool  getStringFromRegistry(HKEY root, AsciiString path, AsciiString key, AsciiS
 
 Bool getUnsignedIntFromRegistry(HKEY root, AsciiString path, AsciiString key, UnsignedInt& val)
 {
+	REMASTER_REFUSE_GO_KEY(path);
 	HKEY handle;
 	unsigned char buffer[4];
 	unsigned long size = 4;
@@ -394,6 +415,7 @@ Bool getUnsignedIntFromRegistry(HKEY root, AsciiString path, AsciiString key, Un
 
 Bool setStringInRegistry( HKEY root, AsciiString path, AsciiString key, AsciiString val)
 {
+	REMASTER_REFUSE_GO_KEY(path);
 	HKEY handle;
 	unsigned long type;
 	unsigned long returnValue;
@@ -413,6 +435,7 @@ Bool setStringInRegistry( HKEY root, AsciiString path, AsciiString key, AsciiStr
 
 Bool setUnsignedIntInRegistry( HKEY root, AsciiString path, AsciiString key, UnsignedInt val)
 {
+	REMASTER_REFUSE_GO_KEY(path);
 	HKEY handle;
 	unsigned long type;
 	unsigned long returnValue;

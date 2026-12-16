@@ -343,7 +343,12 @@ void tickMatch()
 
 bool GenOnlineBotRunner::IsActive()
 {
+#if RTS_REMASTER_OFFLINE
+	// 0 Hour Remastered (offline build): the bot runner signs in to Generals Online, so it never runs.
+	return false;
+#else
 	return TheGlobalData != nullptr && TheGlobalData->m_botRunner;
+#endif
 }
 
 int GenOnlineBotRunner::ExitCode()
@@ -414,6 +419,9 @@ bool GenOnlineBotRunner::SaveRefreshToken(const std::string& token)
 
 void GenOnlineBotRunner::Tick()
 {
+#if RTS_REMASTER_OFFLINE
+	return;
+#endif
 	if (!IsActive() || s_state == BOT_DONE)
 	{
 		return;

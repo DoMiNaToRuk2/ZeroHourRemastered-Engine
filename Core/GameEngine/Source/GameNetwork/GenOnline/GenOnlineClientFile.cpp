@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <mutex>
 
 namespace GenOnlineClientFile
 {
@@ -156,8 +157,190 @@ static std::wstring& RootFolderOverride()
 	return folder;
 }
 
+#if defined(_WIN32)
+static std::wstring LowerPath(std::wstring path)
+{
+	if (!path.empty())
+		CharLowerBuffW(&path[0], static_cast<DWORD>(path.size()));
+	return path;
+}
+
+// The absolute, lower case form of path with backslashes, no \\?\ prefix and no trailing separator. Text only, no file access.
+static std::wstring NormalizePath(const std::wstring& path)
+{
+	std::wstring in = path;
+	for (wchar_t& c : in)
+	{
+		if (c == L'/')
+			c = L'\\';
+	}
+	if (in.compare(0, 4, L"\\\\?\\") == 0 || in.compare(0, 4, L"\\??\\") == 0)
+		in = in.substr(4);
+	std::wstring full;
+	const DWORD needed = GetFullPathNameW(in.c_str(), 0, nullptr, nullptr);
+	if (needed > 0)
+	{
+		full.resize(needed);
+		const DWORD length = GetFullPathNameW(in.c_str(), needed, &full[0], nullptr);
+		full.resize(length > 0 && length < needed ? length : 0);
+	}
+	if (full.empty())
+		full = in;
+	while (full.size() > 3 && full.back() == L'\\')
+		full.pop_back();
+	return LowerPath(full);
+}
+
+// The folders the player's own Generals Online install uses: <LocalAppData>\genonline, in the long and the 8.3 form, from the
+// known folder and from %LOCALAPPDATA%. Resolved once; only LocalAppData itself is looked at, never the genonline folder.
+static const std::vector<std::wstring>& RealGoPrefixes()
+{
+	static const std::vector<std::wstring> prefixes = []()
+	{
+		std::vector<std::wstring> bases;
+		PWSTR known = nullptr;
+		if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, KF_FLAG_DEFAULT, nullptr, &known)) && known != nullptr && known[0] != L'\0')
+			bases.push_back(known);
+		CoTaskMemFree(known);
+		wchar_t env[32768];
+		const DWORD envLength = GetEnvironmentVariableW(L"LOCALAPPDATA", env, 32768);
+		if (envLength > 0 && envLength < 32768)
+			bases.push_back(std::wstring(env, envLength));
+		std::vector<std::wstring> result;
+		for (const std::wstring& base : bases)
+		{
+			result.push_back(NormalizePath(base));
+			const DWORD shortNeeded = GetShortPathNameW(base.c_str(), nullptr, 0);
+			if (shortNeeded > 0)
+			{
+				std::wstring shortPath(shortNeeded, L'\0');
+				const DWORD shortLength = GetShortPathNameW(base.c_str(), &shortPath[0], shortNeeded);
+				if (shortLength > 0 && shortLength < shortNeeded)
+				{
+					shortPath.resize(shortLength);
+					result.push_back(NormalizePath(shortPath));
+				}
+			}
+		}
+		// "genonl" also covers the 8.3 name of the folder (GENONL~1) and anything else named like it in LocalAppData.
+		for (std::wstring& prefix : result)
+			prefix += L"\\genonl";
+		return result;
+	}();
+	return prefixes;
+}
+#endif
+
+bool IsRealGoPath(const std::wstring& path)
+{
+	if (path.empty())
+		return false;
+#if defined(_WIN32)
+	const std::wstring normalized = NormalizePath(path);
+	for (const std::wstring& prefix : RealGoPrefixes())
+	{
+		if (prefix.size() > 7 && normalized.compare(0, prefix.size(), prefix) == 0)
+			return true;
+	}
+	return false;
+#else
+	return false;
+#endif
+}
+
+bool IsRealGoPathA(const std::string& path)
+{
+	if (path.empty())
+		return false;
+#if defined(_WIN32)
+	const int size = MultiByteToWideChar(CP_ACP, 0, path.c_str(), -1, nullptr, 0);
+	if (size <= 1)
+		return false;
+	std::wstring wide(size, L'\0');
+	MultiByteToWideChar(CP_ACP, 0, path.c_str(), -1, &wide[0], size);
+	wide.resize(size - 1);
+	return IsRealGoPath(wide);
+#else
+	return false;
+#endif
+}
+
+static std::mutex& RefusedMutex()
+{
+	static std::mutex mutex;
+	return mutex;
+}
+
+static int s_refusedCount = 0;
+static std::wstring s_lastRefused;
+
+static void CountRefused(const std::wstring& path)
+{
+	std::lock_guard<std::mutex> lock(RefusedMutex());
+	++s_refusedCount;
+	s_lastRefused = path;
+}
+
+// Returns TRUE (and counts it) when path is inside the player's own Generals Online folder.
+static bool Refuse(const std::wstring& path)
+{
+	if (!IsRealGoPath(path))
+		return false;
+	CountRefused(path);
+	return true;
+}
+
+int RefusedRealGoPathCount()
+{
+	std::lock_guard<std::mutex> lock(RefusedMutex());
+	return s_refusedCount;
+}
+
+std::wstring LastRefusedRealGoPath()
+{
+	std::lock_guard<std::mutex> lock(RefusedMutex());
+	return s_lastRefused;
+}
+
+std::wstring PortableRootFolder()
+{
+#if defined(_WIN32)
+	// The exe path can be longer than MAX_PATH, so the buffer grows until the whole path fits.
+	std::wstring exePath(MAX_PATH, L'\0');
+	for (;;)
+	{
+		const DWORD length = GetModuleFileNameW(nullptr, &exePath[0], static_cast<DWORD>(exePath.size()));
+		if (length == 0)
+			return std::wstring();
+		if (length < exePath.size())
+		{
+			exePath.resize(length);
+			break;
+		}
+		if (exePath.size() >= 32768)
+			return std::wstring();
+		exePath.resize(exePath.size() * 2);
+	}
+	const size_t slash = exePath.find_last_of(L"\\/");
+	if (slash == std::wstring::npos)
+		return std::wstring();
+	const std::wstring folder = exePath.substr(0, slash + 1) + L"UserData\\genonline";
+	return IsRealGoPath(folder) ? std::wstring() : folder;
+#else
+	return std::wstring();
+#endif
+}
+
 void SetRootFolderOverride(const std::wstring& folder)
 {
+#if defined(RTS_REMASTER_PORTABLE) && RTS_REMASTER_PORTABLE
+	// 0 Hour Remastered: the player's own Generals Online folder is never the client folder of the portable exe.
+	if (Refuse(folder))
+	{
+		RootFolderOverride().clear();
+		return;
+	}
+#endif
 	RootFolderOverride() = folder;
 }
 
@@ -167,7 +350,11 @@ std::wstring RootFolder()
 	{
 		return RootFolderOverride();
 	}
-#if !defined(_WIN32)
+#if defined(RTS_REMASTER_PORTABLE) && RTS_REMASTER_PORTABLE
+	// 0 Hour Remastered: never %LOCALAPPDATA%\genonline. Without an override the folder is <exe folder>\UserData\genonline,
+	// and empty (nothing is read or written) when that cannot be resolved.
+	return PortableRootFolder();
+#elif !defined(_WIN32)
 	// The per user application data folder of macOS and of the XDG layout on Linux.
 	std::filesystem::path folder;
 #if defined(__APPLE__)
@@ -320,6 +507,14 @@ bool ParseOverlay(const std::string& value, nlohmann::json& overlay, std::string
 	}
 	else
 	{
+#if defined(RTS_REMASTER_PORTABLE) && RTS_REMASTER_PORTABLE
+		if (IsRealGoPathA(value))
+		{
+			CountRefused(std::wstring(L"-settings file"));
+			reason = "the file is in the Generals Online folder of the player, which this exe never reads";
+			return false;
+		}
+#endif
 		std::error_code ec;
 		const std::uintmax_t size = std::filesystem::file_size(value, ec);
 		if (ec || size > static_cast<std::uintmax_t>(kMaxFileBytes))
@@ -348,6 +543,12 @@ bool ParseOverlay(const std::string& value, nlohmann::json& overlay, std::string
 
 ReadResult Read(const std::wstring& path, const std::vector<KnownKey>& knownKeys)
 {
+#if defined(RTS_REMASTER_PORTABLE) && RTS_REMASTER_PORTABLE
+	if (Refuse(path))
+	{
+		return Classify(false, false, std::string(), knownKeys);
+	}
+#endif
 #if !defined(_WIN32)
 	std::error_code error;
 	const std::filesystem::path filePath(path);
@@ -515,6 +716,12 @@ static bool WriteAndSync(FILE* file, const std::string& bytes)
 
 bool CreateNew(const std::wstring& path, const std::string& bytes)
 {
+#if defined(RTS_REMASTER_PORTABLE) && RTS_REMASTER_PORTABLE
+	if (Refuse(path))
+	{
+		return false;
+	}
+#endif
 	if (path.empty())
 	{
 		return false;
@@ -538,6 +745,12 @@ bool CreateNew(const std::wstring& path, const std::string& bytes)
 
 bool WriteExisting(const std::wstring& path, const std::string& bytes)
 {
+#if defined(RTS_REMASTER_PORTABLE) && RTS_REMASTER_PORTABLE
+	if (Refuse(path))
+	{
+		return false;
+	}
+#endif
 	std::error_code error;
 	const std::filesystem::path filePath(path);
 	if (path.empty() || !std::filesystem::exists(filePath, error))
@@ -566,6 +779,12 @@ bool WriteExisting(const std::wstring& path, const std::string& bytes)
 #else
 bool CreateNew(const std::wstring& path, const std::string& bytes)
 {
+#if defined(RTS_REMASTER_PORTABLE) && RTS_REMASTER_PORTABLE
+	if (Refuse(path))
+	{
+		return false;
+	}
+#endif
 	const size_t slash = path.find_last_of(L"\\/");
 	if (path.empty() || slash == std::wstring::npos)
 	{
@@ -612,6 +831,12 @@ bool CreateNew(const std::wstring& path, const std::string& bytes)
 
 bool WriteExisting(const std::wstring& path, const std::string& bytes)
 {
+#if defined(RTS_REMASTER_PORTABLE) && RTS_REMASTER_PORTABLE
+	if (Refuse(path))
+	{
+		return false;
+	}
+#endif
 	if (path.empty() || GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES)
 	{
 		return false;

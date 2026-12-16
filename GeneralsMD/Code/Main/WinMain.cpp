@@ -80,6 +80,155 @@
 #include "../GenOnlineInit.h"
 #include "GameNetwork/GenOnline/GenOnlineClientFile.h"
 #endif
+#if defined(GENONLINE) && defined(RTS_REMASTER_PORTABLE) && RTS_REMASTER_PORTABLE
+#include "GameNetwork/GenOnline/GenOnlineAuth.h"
+#include "GameNetwork/GenOnline/GenOnlineBotRunner.h"
+#include "GameNetwork/GenOnline/GenOnlineDefines.h"
+#include <shlobj.h>
+#include <knownfolders.h>
+#include <string>
+#include <vector>
+
+// 0 Hour Remastered: -remasterSelfTest goisolation checks that this exe keeps away from the player's own Generals Online
+// install (%LOCALAPPDATA%\genonline). It only compares path text and asks GenOnlineClientFile for this exe's own paths; it
+// never opens anything in the real folder. Report: <exe folder>\UserData\remaster_selftest_goisolation.txt. Exit 0 = pass, 1 = fail.
+static Bool remasterSelfTestRequested(const char* name)
+{
+	for (int i = 1; i + 1 < __argc; ++i)
+	{
+		if (_stricmp(__argv[i], "-remasterSelfTest") == 0 && _stricmp(__argv[i + 1], name) == 0)
+			return TRUE;
+	}
+	return FALSE;
+}
+
+static std::string remasterUtf8(const std::wstring& text)
+{
+	const int size = text.empty() ? 0 : WideCharToMultiByte(CP_UTF8, 0, text.c_str(), -1, nullptr, 0, nullptr, nullptr);
+	if (size <= 1)
+		return std::string();
+	std::string result(size, '\0');
+	WideCharToMultiByte(CP_UTF8, 0, text.c_str(), -1, &result[0], size, nullptr, nullptr);
+	result.resize(size - 1);
+	return result;
+}
+
+static std::wstring remasterWide(const std::string& text)
+{
+	const int size = text.empty() ? 0 : MultiByteToWideChar(CP_ACP, 0, text.c_str(), -1, nullptr, 0);
+	if (size <= 1)
+		return std::wstring();
+	std::wstring result(size, L'\0');
+	MultiByteToWideChar(CP_ACP, 0, text.c_str(), -1, &result[0], size);
+	result.resize(size - 1);
+	return result;
+}
+
+static int remasterGoIsolationSelfTest()
+{
+	std::vector<std::string> lines;
+	bool bFail = false;
+	auto check = [&](const char* what, bool bOk, const std::string& detail)
+	{
+		lines.push_back(std::string(bOk ? "PASS " : "FAIL ") + what + (detail.empty() ? "" : ": " + detail));
+		if (!bOk)
+			bFail = true;
+	};
+	// An own path must be set, must not be in the real folder and must be inside this exe's UserData\genonline.
+	const std::wstring portable = GenOnlineClientFile::PortableRootFolder();
+	auto ownPath = [&](const char* what, const std::wstring& path)
+	{
+		const bool bOk = !path.empty() && !GenOnlineClientFile::IsRealGoPath(path) && !portable.empty()
+			&& _wcsnicmp(path.c_str(), portable.c_str(), portable.size()) == 0;
+		check(what, bOk, path.empty() ? std::string("(empty)") : remasterUtf8(path));
+	};
+
+	check("portable root resolves", !portable.empty(), remasterUtf8(portable));
+	const std::wstring root = GenOnlineClientFile::RootFolder();
+	ownPath("RootFolder", root);
+	ownPath("DefaultPath (settings.client.json)", GenOnlineClientFile::DefaultPath());
+	ownPath("network log folder", root.empty() ? root : root + L"\\logs");
+	ownPath("GameFile(mapcache.json)", remasterWide(GenOnlineClientFile::GameFile("mapcache.json")));
+	ownPath("crash dump folder", remasterWide(GenOnlineClientFile::CrashDumpParentFolder()));
+	ownPath("credentials path (never used: the offline build has no credential store)", remasterWide(GenOnlineAuthInterface::GetCredentialsFilePath()));
+
+	// The guard must recognise the real folder in every spelling, and nothing else.
+	std::wstring localAppData;
+	PWSTR known = nullptr;
+	if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, KF_FLAG_DEFAULT, nullptr, &known)) && known != nullptr)
+		localAppData = known;
+	CoTaskMemFree(known);
+	check("LocalAppData resolves", !localAppData.empty(), remasterUtf8(localAppData));
+	if (!localAppData.empty())
+	{
+		std::wstring upper = localAppData + L"\\GENONLINE\\Settings.Client.json";
+		std::wstring slashes = localAppData + L"/genonline/credentials.json";
+		for (wchar_t& c : slashes)
+		{
+			if (c == L'\\')
+				c = L'/';
+		}
+		const std::wstring real[] =
+		{
+			localAppData + L"\\genonline",
+			localAppData + L"\\genonline\\",
+			localAppData + L"\\genonline\\credentials.json",
+			localAppData + L"\\genonline\\zerohour\\live\\data\\x.big",
+			localAppData + L"\\zhr\\..\\genonline\\logs",
+			L"\\\\?\\" + localAppData + L"\\genonline\\settings.client.json",
+			upper,
+			slashes,
+		};
+		for (const std::wstring& path : real)
+			check("guard refuses", GenOnlineClientFile::IsRealGoPath(path), remasterUtf8(path));
+		check("guard refuses (char path)", GenOnlineClientFile::IsRealGoPathA("C:\\x") == false && GenOnlineClientFile::IsRealGoPathA(remasterUtf8(localAppData + L"\\genonline\\crashes")), "");
+		const std::wstring allowed[] = { localAppData, localAppData + L"\\zhr", localAppData + L"\\Temp\\genonline", root };
+		for (const std::wstring& path : allowed)
+			check("guard allows", !GenOnlineClientFile::IsRealGoPath(path), remasterUtf8(path));
+
+		// SetRootFolderOverride must refuse the real folder; the root stays this exe's own.
+		GenOnlineClientFile::SetRootFolderOverride(localAppData + L"\\genonline");
+		ownPath("override to the real folder is refused", GenOnlineClientFile::RootFolder());
+		GenOnlineClientFile::SetRootFolderOverride(root);
+	}
+
+#if !RTS_REMASTER_OFFLINE
+	check("offline build (no online services, no bot runner, no plugins, no uploads)", false, "");
+#else
+	check("offline build (no online services, no bot runner, no plugins, no uploads)", true, "");
+#endif
+#if defined(GENONLINE_USE_SENTRY)
+	check("Sentry compiled out", false, "");
+#else
+	check("Sentry compiled out", true, "");
+#endif
+	check("bot runner inactive", !GenOnlineBotRunner::IsActive(), "");
+	char refused[64];
+	snprintf(refused, sizeof(refused), "%d", GenOnlineClientFile::RefusedRealGoPathCount());
+	lines.push_back(std::string("INFO refused paths in this run: ") + refused);
+	lines.push_back(bFail ? "RESULT FAIL" : "RESULT PASS");
+
+	if (!portable.empty())
+	{
+		const std::wstring report = portable.substr(0, portable.find_last_of(L"\\/")) + L"\\remaster_selftest_goisolation.txt";
+		if (!GenOnlineClientFile::IsRealGoPath(report))
+		{
+			HANDLE file = CreateFileW(report.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+			if (file != INVALID_HANDLE_VALUE)
+			{
+				for (const std::string& line : lines)
+				{
+					const std::string text = line + "\r\n";
+					DWORD written = 0;
+					WriteFile(file, text.data(), static_cast<DWORD>(text.size()), &written, nullptr);
+				}
+				CloseHandle(file);
+			}
+		}
+	}
+	return bFail ? 1 : 0;
+}
+#endif
 
 
 // GLOBALS ////////////////////////////////////////////////////////////////////
@@ -1715,21 +1864,26 @@ Int APIENTRY WinMain( HINSTANCE hInstance, HINSTANCE hPrevInstance,
 		// 0 Hour Remastered: the portable exe keeps the Generals Online client folder (settings.client.json, logs, the
 		// per game preference files, mapcache.json, crashes) in <exe folder>\UserData\genonline, never in
 		// %LOCALAPPDATA%\genonline, which belongs to the player's own Generals Online install.
+		// PortableRootFolder takes an exe path of any length; when it cannot be resolved, RootFolder() of the portable exe
+		// stays empty and nothing is read or written (it never falls back to %LOCALAPPDATA%).
 		{
-			wchar_t exePath[MAX_PATH];
-			const DWORD exeLength = GetModuleFileNameW(nullptr, exePath, MAX_PATH);
-			if (exeLength > 0 && exeLength < MAX_PATH)
+			const std::wstring root = GenOnlineClientFile::PortableRootFolder();
+			if (!root.empty())
 			{
-				std::wstring folder(exePath, exeLength);
-				folder = folder.substr(0, folder.find_last_of(L"\\/") + 1);
-				const std::wstring userData = folder + L"UserData";
-				CreateDirectoryW(userData.c_str(), nullptr);
-				GenOnlineClientFile::SetRootFolderOverride(userData + L"\\genonline");
+				CreateDirectoryW(root.substr(0, root.find_last_of(L"\\/")).c_str(), nullptr);
+				GenOnlineClientFile::SetRootFolderOverride(root);
 			}
 		}
 #endif
 
 		CommandLine::parseCommandLineForStartup();
+
+#if defined(GENONLINE) && defined(RTS_REMASTER_PORTABLE) && RTS_REMASTER_PORTABLE
+		if (remasterSelfTestRequested("goisolation"))
+		{
+			::TerminateProcess(::GetCurrentProcess(), (UINT)remasterGoIsolationSelfTest());
+		}
+#endif
 
 
 		#ifdef RTS_DEBUG

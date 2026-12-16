@@ -51,6 +51,18 @@ namespace GenOnlineClientFile
 	// %LOCALAPPDATA%\genonline without a trailing separator, empty when the folder cannot be resolved.
 	std::wstring RootFolder();
 
+	// 0 Hour Remastered: TRUE when path (absolute or relative, any case or separator) is inside the player's own Generals Online
+	// folder, <LocalAppData>\genonline. Text comparison only, the folder itself is never opened. The portable exe refuses every
+	// read and write there (RootFolder, Read, CreateNew, WriteExisting, ParseOverlay, the network log, the data packs).
+	bool IsRealGoPath(const std::wstring& path);
+	// The same for a path in the code page of the char file APIs.
+	bool IsRealGoPathA(const std::string& path);
+	// How many paths were refused by IsRealGoPath so far in this process, and the last one.
+	int RefusedRealGoPathCount();
+	std::wstring LastRefusedRealGoPath();
+	// <exe folder>\UserData\genonline (any path length), empty when the exe path cannot be resolved or lies in the real folder.
+	std::wstring PortableRootFolder();
+
 	// Replaces RootFolder() for this process, so the unit tests never write into the profile of the player. Empty restores the default.
 	void SetRootFolderOverride(const std::wstring& folder);
 

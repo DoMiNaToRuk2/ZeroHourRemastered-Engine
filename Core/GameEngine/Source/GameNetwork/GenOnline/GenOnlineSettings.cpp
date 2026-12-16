@@ -221,7 +221,12 @@ static const std::vector<GenOnlineClientFile::KnownKey>& ClientFileKeys()
 
 void GenOnlineSettings::Load(void)
 {
+#if RTS_REMASTER_OFFLINE
+	// 0 Hour Remastered (offline build): no credentials file at all, so no login token is ever read or written.
+	ServiceConnection::ConfigureCredentialStore(nullptr);
+#else
 	ServiceConnection::ConfigureCredentialStore(&GenOnlineAuthInterface::GetCredentialsFilePath);
+#endif
 	ServiceConnection::SetCredentialLogSink([](const std::string& line) { NetworkLog(ELogVerbosity::LOG_RELEASE, "%s", line.c_str()); });
 
 	m_ClientFilePath = GenOnlineClientFile::DefaultPath();

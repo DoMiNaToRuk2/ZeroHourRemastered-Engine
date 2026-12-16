@@ -40,7 +40,8 @@ macro(genonline_zerohour_main_targets)
             message(WARNING "No Python 3: the baseline data pack genonline_zerohour@<compat>.gpk is not built")
         endif()
 
-        if(EXISTS "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/tools/sentry-native/sentry-crash.exe")
+        # 0 Hour Remastered: the offline build never starts Sentry, so its crash daemon is not copied next to the game.
+        if(NOT RTS_BUILD_OPTION_REMASTER_OFFLINE AND EXISTS "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/tools/sentry-native/sentry-crash.exe")
             # sentry's native backend runs its crash daemon as a separate process next to the game.
             # The daemon is renamed to CrashReportHandler.exe because EAC lets a process whose name starts with CrashReport
             # read the game after a crash. InitSentry passes this name to sentry_options_set_handler_pathw.
@@ -78,7 +79,7 @@ endmacro()
 macro(genonline_zerohour_install)
     if(RTS_INSTALL_PREFIX_ZEROHOUR)
         rts_install_license_files(z_generals "${RTS_INSTALL_PREFIX_ZEROHOUR}")
-        if(EXISTS "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/tools/sentry-native/sentry-crash.exe")
+        if(NOT RTS_BUILD_OPTION_REMASTER_OFFLINE AND EXISTS "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/tools/sentry-native/sentry-crash.exe")
             # sentry's native backend needs its crash daemon next to the game, see the post build step above.
             install(PROGRAMS "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/tools/sentry-native/sentry-crash.exe"
                 DESTINATION "${RTS_INSTALL_PREFIX_ZEROHOUR}" RENAME CrashReportHandler.exe)

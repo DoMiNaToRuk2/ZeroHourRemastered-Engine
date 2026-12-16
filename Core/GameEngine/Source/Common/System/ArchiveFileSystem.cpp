@@ -72,6 +72,7 @@
 #include "Common/Registry.h"
 #include "../GenOnlineInclude.h"
 #include "../GenOnlineInit.h"
+#include "GameNetwork/GenOnline/GenOnlineClientFile.h"
 #endif
 #if defined(GENONLINE)
 #include "gitinfo.h"
@@ -746,6 +747,14 @@ void ArchiveFileSystem::mountDataPacks(const std::vector<std::string>* include)
 		}
 		if (!isAbsoluteWindowsPath(path))
 			path = executableFolder + path;
+#if defined(RTS_REMASTER_PORTABLE) && RTS_REMASTER_PORTABLE
+		// 0 Hour Remastered: nothing is read from the player's own Generals Online folder (%LOCALAPPDATA%\genonline).
+		if (GenOnlineClientFile::IsRealGoPathA(path))
+		{
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Data pack ignored (in the Generals Online folder of the player): %s", path.c_str());
+			continue;
+		}
+#endif
 
 		const Bool archive = hasArchiveExtension(path);
 		if (!archive && path.back() != '\\')

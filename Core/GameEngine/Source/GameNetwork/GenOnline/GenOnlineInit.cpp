@@ -1027,6 +1027,13 @@ static void DeletePendingUploadRecord(uint64_t matchID)
 
 void GenOnlineServicesManager::WritePendingUploadRecord(uint64_t matchID, const std::string& replayPath, const std::vector<uint8_t>& stats)
 {
+#if RTS_REMASTER_OFFLINE
+	// 0 Hour Remastered (offline build): nothing is uploaded, so no upload is queued.
+	(void)matchID;
+	(void)replayPath;
+	(void)stats;
+	return;
+#endif
 	GenOnlineAuthInterface* pAuthInterface = GetInterface<GenOnlineAuthInterface>();
 	GenOnlineStatsInterface* pStatsInterface = GetInterface<GenOnlineStatsInterface>();
 	const std::wstring folder = PendingUploadFolder();
