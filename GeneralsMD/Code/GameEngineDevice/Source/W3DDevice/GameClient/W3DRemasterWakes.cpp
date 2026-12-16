@@ -166,6 +166,13 @@ namespace
 	std::unordered_map<unsigned int, Track> s_tracks;
 	unsigned int s_tick = 0;
 	unsigned int s_lastLogicFrame = 0;
+	/// The drawables update() looks at (an object, not a structure / immobile / bridge, standing on a wet cell), in
+	/// drawable-list order. They depend on the logic only (positions), so the list is made once per logic frame and
+	/// again when a drawable joins or leaves the list; the draws in between reuse it.
+	std::vector<Drawable*> s_wetDrawables;
+	unsigned int s_wetFrame = 0;
+	UnsignedInt s_wetVersion = 0;
+	bool s_wetValid = false;
 	DWORD s_lastTime = 0;
 
 	ZHRWakes::World s_world;
@@ -351,32 +358,59 @@ namespace
 		gridBuildSome();
 		ZHRWakes::step(s_world, dt);
 		if (!s_gridDone || s_wetCells == 0)
+		{
+			s_wetValid = false;
 			return;
+		}
 		demoStep(dt);
 		if (s_mode == 0)
+		{
+			s_wetValid = false;
 			return;	// the demo's camera only
+		}
 
 		++s_tick;
 		const unsigned int frame = TheGameLogic->getFrame();
 		const bool newLogic = frame != s_lastLogicFrame;
 		s_lastLogicFrame = frame;
 
-		for (Drawable* draw = TheGameClient->firstDrawable(); draw != nullptr; draw = draw->getNextDrawable())
+		// Walk the whole list (and note the wet drawables) on a new logic frame or a changed list, else only the noted
+		// ones: the dry ones were already handled on this logic frame and nothing they depend on has changed.
+		const bool rebuild = !s_wetValid || s_wetFrame != frame || s_wetVersion != TheRemasterDrawableListVersion;
+		if (rebuild)
+		{
+			s_wetDrawables.clear();
+			s_wetFrame = frame;
+			s_wetVersion = TheRemasterDrawableListVersion;
+			s_wetValid = true;
+		}
+		const size_t wetCount = s_wetDrawables.size();
+		size_t wetIndex = 0;
+		for (Drawable* draw = rebuild ? TheGameClient->firstDrawable() : (wetCount > 0 ? s_wetDrawables[0] : nullptr); draw != nullptr;
+			draw = rebuild ? draw->getNextDrawable() : (++wetIndex < wetCount ? s_wetDrawables[wetIndex] : nullptr))
 		{
 			const Object* obj = draw->getObject();
 			if (obj == nullptr)
 				continue;
-			if (draw->isKindOf(KINDOF_STRUCTURE) || draw->isKindOf(KINDOF_IMMOBILE) || draw->isKindOf(KINDOF_BRIDGE))
-				continue;
 			const Coord3D* pos = draw->getPosition();
 			const unsigned int id = (unsigned int)draw->getID();
-			auto it = s_tracks.find(id);
-			if (!gridWet(pos->x, pos->y))
+			if (rebuild)
 			{
-				if (it != s_tracks.end())
-					s_tracks.erase(it);	// left the wet part of the map (not a disappearance)
-				continue;
+				if (draw->isKindOf(KINDOF_STRUCTURE) || draw->isKindOf(KINDOF_IMMOBILE) || draw->isKindOf(KINDOF_BRIDGE))
+					continue;
+				if (!gridWet(pos->x, pos->y))
+				{
+					if (!s_tracks.empty())
+					{
+						auto dry = s_tracks.find(id);
+						if (dry != s_tracks.end())
+							s_tracks.erase(dry);	// left the wet part of the map (not a disappearance)
+					}
+					continue;
+				}
+				s_wetDrawables.push_back(draw);
 			}
+			auto it = s_tracks.find(id);
 			Real waterZ = 0.0f, terrainZ = 0.0f;
 			const bool under = TheTerrainLogic->isUnderwater(pos->x, pos->y, &waterZ, &terrainZ);
 			const int state = ZHRWakes::classify(under, pos->z, waterZ, terrainZ);

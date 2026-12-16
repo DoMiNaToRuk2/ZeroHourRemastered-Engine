@@ -278,6 +278,10 @@ inline Drawable* GameClient::findDrawableByID( const DrawableID id )
 // the singleton
 extern GameClient *TheGameClient;
 
+/// 0 Hour Remastered: bumped whenever a drawable joins or leaves the drawable list (client-side lists of
+/// candidate drawables are kept until it changes). Never read by the game logic.
+extern UnsignedInt TheRemasterDrawableListVersion;
+
 
 // TheSuperHackers @logic-client-separation helmutbuhler 11/04/2025
 // Some information about the architecture and headless mode:

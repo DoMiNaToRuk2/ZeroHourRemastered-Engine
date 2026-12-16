@@ -998,6 +998,42 @@ float4 ps_main(VsOut i, bool front : SV_IsFrontFace) : SV_Target
 
 	/// Up to kMaxCircles drawables near the camera's look-at: units flatten the grass, structures clear it. Only drawables the
 	/// player sees (not hidden, not under the shroud), so the grass never gives anything away.
+	/// The drawables that can touch the grass (units and structures), in drawable-list order, with their template's
+	/// circle. Only the template decides who is in it, so it stays right until a drawable joins or leaves the list.
+	struct CircleSource
+	{
+		Drawable* d;
+		float r, kind;
+	};
+	std::vector<CircleSource> s_circleSources;
+	UnsignedInt s_circleSourcesVersion = 0;
+	bool s_circleSourcesValid = false;
+
+	void refreshCircleSources()
+	{
+		if (s_circleSourcesValid && s_circleSourcesVersion == TheRemasterDrawableListVersion)
+			return;
+		s_circleSources.clear();
+		s_circleSourcesVersion = TheRemasterDrawableListVersion;
+		s_circleSourcesValid = true;
+		for (Drawable* d = TheGameClient->firstDrawable(); d != nullptr; d = d->getNextDrawable())
+		{
+			const ThingTemplate* t = d->getTemplate();
+			if (t == nullptr)
+				continue;
+			const bool structure = t->isKindOf(KINDOF_STRUCTURE);
+			const bool unit = t->isKindOf(KINDOF_VEHICLE) || t->isKindOf(KINDOF_INFANTRY) || t->isKindOf(KINDOF_MINE);
+			if (!structure && !unit)
+				continue;
+			float r = t->getTemplateGeometryInfo().getBoundingCircleRadius();
+			if (structure)
+				r = t->getTemplateGeometryInfo().getMajorRadius() > 0.0f ? std::max(t->getTemplateGeometryInfo().getMajorRadius(), t->getTemplateGeometryInfo().getMinorRadius()) * 1.05f : r;
+			r = std::min(std::max(r, 3.0f), 160.0f);
+			const CircleSource c = { d, r, structure ? 1.0f : (t->isKindOf(KINDOF_INFANTRY) ? 2.0f : 0.0f) };
+			s_circleSources.push_back(c);
+		}
+	}
+
 	int gatherCircles(float (*out)[4], float lookX, float lookY, float reach)
 	{
 		struct Cand
@@ -1008,26 +1044,17 @@ float4 ps_main(VsOut i, bool front : SV_IsFrontFace) : SV_Target
 		int n = 0;
 		if (TheGameClient == nullptr)
 			return 0;
-		for (Drawable* d = TheGameClient->firstDrawable(); d != nullptr; d = d->getNextDrawable())
+		refreshCircleSources();
+		for (const CircleSource& src : s_circleSources)
 		{
+			Drawable* d = src.d;
 			if (d->isDrawableEffectivelyHidden() || d->getFullyObscuredByShroud())
-				continue;
-			const ThingTemplate* t = d->getTemplate();
-			if (t == nullptr)
-				continue;
-			const bool structure = t->isKindOf(KINDOF_STRUCTURE);
-			const bool unit = t->isKindOf(KINDOF_VEHICLE) || t->isKindOf(KINDOF_INFANTRY) || t->isKindOf(KINDOF_MINE);
-			if (!structure && !unit)
 				continue;
 			const Coord3D* p = d->getPosition();
 			const float dx = p->x - lookX, dy = p->y - lookY, d2 = dx * dx + dy * dy;
 			if (d2 > reach * reach)
 				continue;
-			float r = t->getTemplateGeometryInfo().getBoundingCircleRadius();
-			if (structure)
-				r = t->getTemplateGeometryInfo().getMajorRadius() > 0.0f ? std::max(t->getTemplateGeometryInfo().getMajorRadius(), t->getTemplateGeometryInfo().getMinorRadius()) * 1.05f : r;
-			r = std::min(std::max(r, 3.0f), 160.0f);
-			Cand c = { d2, p->x, p->y, r, structure ? 1.0f : (t->isKindOf(KINDOF_INFANTRY) ? 2.0f : 0.0f) };
+			Cand c = { d2, p->x, p->y, src.r, src.kind };
 			if (n < 256)
 				cands[n++] = c;
 			else

@@ -81,6 +81,12 @@ namespace
 	std::unordered_map<const ThingTemplate*, bool> s_isRotor;			///< is this kind of object a helicopter (asked once per kind)
 	unsigned int s_tick = 0;
 	DWORD s_lastTime = 0;
+	/// The helicopters update() looks at (an aircraft with an object and a rotor template, not a projectile), in
+	/// drawable-list order. Only the template and the bound object decide it, and both are set when the drawable
+	/// joins the list, so the list stays right until a drawable joins or leaves it.
+	std::vector<Drawable*> s_rotorDrawables;
+	UnsignedInt s_rotorVersion = 0;
+	bool s_rotorValid = false;
 	AsciiString s_map;
 
 	ZHRRotor::World s_world;
@@ -321,21 +327,32 @@ namespace
 		float bestS = 0.0f, bestX = 0.0f, bestY = 0.0f, bestH = 0.0f;
 		unsigned int bestId = 0;
 		const char* bestName = "";
-		for (Drawable* draw = TheGameClient->firstDrawable(); draw != nullptr; draw = draw->getNextDrawable())
+		if (!s_rotorValid || s_rotorVersion != TheRemasterDrawableListVersion)
 		{
-			if (!draw->isKindOf(KINDOF_AIRCRAFT) || draw->isKindOf(KINDOF_PROJECTILE))
-				continue;
+			s_rotorDrawables.clear();
+			s_rotorVersion = TheRemasterDrawableListVersion;
+			s_rotorValid = true;
+			for (Drawable* draw = TheGameClient->firstDrawable(); draw != nullptr; draw = draw->getNextDrawable())
+			{
+				if (!draw->isKindOf(KINDOF_AIRCRAFT) || draw->isKindOf(KINDOF_PROJECTILE))
+					continue;
+				if (draw->getObject() == nullptr)
+					continue;
+				const ThingTemplate* tmpl = draw->getTemplate();
+				if (tmpl == nullptr)
+					continue;
+				auto kind = s_isRotor.find(tmpl);
+				if (kind == s_isRotor.end())
+					kind = s_isRotor.emplace(tmpl, ZHRRotor::isRotorName(tmpl->getName().str())).first;
+				if (!kind->second)
+					continue;
+				s_rotorDrawables.push_back(draw);
+			}
+		}
+		for (Drawable* draw : s_rotorDrawables)
+		{
 			const Object* obj = draw->getObject();
-			if (obj == nullptr)
-				continue;
 			const ThingTemplate* tmpl = draw->getTemplate();
-			if (tmpl == nullptr)
-				continue;
-			auto kind = s_isRotor.find(tmpl);
-			if (kind == s_isRotor.end())
-				kind = s_isRotor.emplace(tmpl, ZHRRotor::isRotorName(tmpl->getName().str())).first;
-			if (!kind->second)
-				continue;
 			++s_watched;
 			if (obj->isEffectivelyDead())
 				continue;	// shot down: it is falling, the rotor no longer pushes air down

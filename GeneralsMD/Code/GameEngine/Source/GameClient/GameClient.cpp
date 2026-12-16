@@ -509,6 +509,8 @@ DrawableID GameClient::allocDrawableID()
 	return ret;
 }
 
+UnsignedInt TheRemasterDrawableListVersion = 0;
+
 /** -----------------------------------------------------------------------------------------------
  * Given a drawable, register it with the GameClient and give it a unique ID.
  */
@@ -520,6 +522,7 @@ void GameClient::registerDrawable( Drawable *draw )
 
 	// add the drawable to the master list
 	draw->prependToList( &m_drawableList );
+	++TheRemasterDrawableListVersion;
 
 }
 
@@ -957,6 +960,7 @@ void GameClient::destroyDrawable( Drawable *draw )
 
 	// remove from the master list
 	draw->removeFromList(&m_drawableList);
+	++TheRemasterDrawableListVersion;
 
 	//
 	// because drawables and objects are tightly coupled, not only MUST we maintain
