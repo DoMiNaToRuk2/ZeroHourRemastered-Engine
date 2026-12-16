@@ -408,7 +408,8 @@ private:
 	// F1: the post chain (d3d8on11_post.cpp). Nothing is made or run while m_postSettings.postAA is off.
 	bool EnsurePostObjects(UINT postAA);	///< false (logged once) when an object cannot be created
 	/// One full-screen pass of the post chain: the shader resources from slot 0 (count of them) into rtv
-	void PostPass(ID3D11PixelShader* ps, ID3D11ShaderResourceView* const* srvs, UINT count, ID3D11RenderTargetView* rtv);
+	void PostPass(ID3D11PixelShader* ps, ID3D11ShaderResourceView* const* srvs, UINT count, ID3D11RenderTargetView* rtv,
+		ID3D11DepthStencilView* dsv = nullptr);
 	void ReleasePostChain();	///< size-dependent and device objects (ReleaseSizeDependent)
 	void LogPostSummary();	///< device release
 	// Testing aid -d3d11PixelHistory x,y (G53, d3d8on11_pixelhistory.cpp): off unless m_phEnabled
@@ -1805,6 +1806,31 @@ private:
 	/// The recorded casters' run: draw = false only releases them (the map is cleared or not used); early = before OPAQUE's end
 	void ShadowCasterFlushDeferred(bool draw, bool early);
 	bool ShadowCasterDefer(bool indexed, bool alphaTest, UINT count, UINT start, INT baseVertex);	///< true: recorded
+	// Perf P1 (docs\plans\PERF-FINDINGS.md; after the last member above): with MSAA the shadow receivers' per-pixel pass marks the
+	// pixels it shades in a stencil of the bound scene depth's size and sample count, so the per-sample pass runs only on the rest
+	// (the edges) instead of every sample of the screen just to discard. Same shaders, same pixels each: the picture is unchanged.
+	ID3D11Texture2D* m_shadowPxStencil = nullptr;	///< D24S8, the bound scene depth's size and sample count (only the stencil is used)
+	ID3D11DepthStencilView* m_shadowPxStencilDSV = nullptr;
+	ID3D11DepthStencilState* m_shadowPxMarkDS = nullptr;	///< no depth; stencil always, replace with 1
+	ID3D11DepthStencilState* m_shadowPxTestDS = nullptr;	///< no depth; stencil equal 0 (not shaded per pixel), no writes
+	UINT m_shadowPxStencilWidth = 0, m_shadowPxStencilHeight = 0, m_shadowPxStencilSamples = 0;
+	bool m_shadowPxStencilFailed = false;	///< creation failed (logged once): the per-sample pass runs everywhere as before
+	unsigned long long m_shadowPxStencilApplies = 0;	///< summary line
+	bool EnsureShadowPxStencil();
+	// Perf P1 trim: the caster constants are bound to b6 once until the bound state is invalidated (nothing else uses b6), and
+	// a cast-only run sets the shadow map's viewport once until a draw sets the scene's viewport again
+	bool m_shadowCasterCBBound = false;
+	bool m_shadowCasterVpBound = false;
+	// Perf P2: SMAA's edge pass marks the pixels with an edge in a 1x stencil of the back buffer's size and the weights pass runs
+	// only there (its targets cleared to 0, the value the full passes write everywhere else)
+	ID3D11PixelShader* m_smaaEdgesMaskedPS = nullptr;	///< ps_edges_masked: ps_edges, a pixel without an edge is not written
+	ID3D11Texture2D* m_smaaStencil = nullptr;	///< size-dependent: D24S8, single sample (only the stencil is used)
+	ID3D11DepthStencilView* m_smaaStencilDSV = nullptr;
+	ID3D11DepthStencilState* m_smaaMarkDS = nullptr;	///< no depth; stencil always, replace with 1
+	ID3D11DepthStencilState* m_smaaTestDS = nullptr;	///< no depth; stencil equal 1, no writes
+	bool m_smaaStencilFailed = false;	///< creation failed (logged once): the passes run on every pixel as before
+	unsigned long long m_smaaStencilRuns = 0;	///< summary line
+	bool EnsureSmaaStencil();
 };
 
 } // namespace d3d8on11

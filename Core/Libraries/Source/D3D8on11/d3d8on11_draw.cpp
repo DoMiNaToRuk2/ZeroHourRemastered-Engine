@@ -1541,6 +1541,7 @@ void NativeDevice8::ApplyOutputState(bool points)
 		m_bound.rtv = m_targetRTV;
 		m_bound.dsv = m_targetDSV;
 		m_shadowCasterTargetBound = false;	// W5/F5 chunk 4: the shadow map of a cast-only run is no longer bound
+		m_shadowCasterVpBound = false;
 	}
 
 	// Rasteriser: D3DCULL_CCW culls counter-clockwise triangles, D3D11's default front face is clockwise. Points are never
@@ -1685,6 +1686,7 @@ bool NativeDevice8::PrepareDraw(D3DPRIMITIVETYPE type, UINT primitiveCount)
 
 	if (!m_bound.valid)
 	{
+		m_shadowCasterCBBound = false;	// perf P1 trim: the shadow caster binds b6 again at its next draw
 		ID3D11Buffer* vsBuffers[3] = { m_vsConstants11, m_vsLegacyConstants11, m_vsMatrices11 };
 		ID3D11Buffer* psBuffers[2] = { m_psConstants11, m_psLegacyConstants11 };
 		m_context->VSSetConstantBuffers(0, 3, vsBuffers);
@@ -1816,6 +1818,7 @@ bool NativeDevice8::PrepareDraw(D3DPRIMITIVETYPE type, UINT primitiveCount)
 	{
 		m_context->RSSetViewports(1, &vp);
 		m_bound.viewport = vp;
+		m_shadowCasterVpBound = false;	// perf P1 trim: a cast-only run's shadow map viewport is gone
 	}
 
 	// A vertex shader port still reads the viewport constants (half-pixel offset) of the fixed-function constants.

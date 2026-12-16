@@ -39,6 +39,7 @@
 #include "post_vs.h"
 #include "post_fxaa_ps.h"
 #include "smaa_edges_ps.h"
+#include "smaa_edges_masked_ps.h"
 #include "smaa_weights_ps.h"
 #include "smaa_blend_ps.h"
 #include "d3d8on11_smaa_tables.h"
@@ -210,6 +211,25 @@ void NativeDevice8::WorldSceneDone()
 		ID3D11ShaderResourceView* const views[1] = { m_postInputSRV };
 		PostPass(m_postFxaaPS, views, 1, target);
 	}
+	else if (EnsureSmaaStencil())
+	{
+		// perf P2: the edge pass writes only the pixels with an edge and marks them in the stencil; the weights pass runs only
+		// there. Both targets start at 0, which is what the full passes write everywhere else (the blend pass is unchanged).
+		const float zero[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+		m_context->ClearRenderTargetView(m_smaaEdgesRTV, zero);
+		m_context->ClearRenderTargetView(m_smaaBlendRTV, zero);
+		m_context->ClearDepthStencilView(m_smaaStencilDSV, D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0);
+		ID3D11ShaderResourceView* const edgeViews[1] = { m_postInputSRV };
+		m_context->OMSetDepthStencilState(m_smaaMarkDS, 1);
+		PostPass(m_smaaEdgesMaskedPS, edgeViews, 1, m_smaaEdgesRTV, m_smaaStencilDSV);
+		ID3D11ShaderResourceView* const weightViews[4] = { nullptr, m_smaaEdgesSRV, m_smaaAreaSRV, m_smaaSearchSRV };
+		m_context->OMSetDepthStencilState(m_smaaTestDS, 1);
+		PostPass(m_smaaWeightsPS, weightViews, 4, m_smaaBlendRTV, m_smaaStencilDSV);
+		m_context->OMSetDepthStencilState(nullptr, 0);
+		ID3D11ShaderResourceView* const blendViews[5] = { m_postInputSRV, nullptr, nullptr, nullptr, m_smaaBlendSRV };
+		PostPass(m_smaaBlendPS, blendViews, 5, target);
+		++m_smaaStencilRuns;
+	}
 	else
 	{
 		ID3D11ShaderResourceView* const edgeViews[1] = { m_postInputSRV };
@@ -241,12 +261,13 @@ void NativeDevice8::WorldSceneDone()
 // ---------------------------------------------------------------------------------------------------
 // The passes
 
-void NativeDevice8::PostPass(ID3D11PixelShader* ps, ID3D11ShaderResourceView* const* srvs, UINT count, ID3D11RenderTargetView* rtv)
+void NativeDevice8::PostPass(ID3D11PixelShader* ps, ID3D11ShaderResourceView* const* srvs, UINT count, ID3D11RenderTargetView* rtv,
+	ID3D11DepthStencilView* dsv)
 {
 	// The previous pass's target may be one of this pass's inputs: no view is bound while the target changes.
 	ID3D11ShaderResourceView* nulls[5] = {};
 	m_context->PSSetShaderResources(0, 5, nulls);
-	m_context->OMSetRenderTargets(1, &rtv, nullptr);
+	m_context->OMSetRenderTargets(1, &rtv, dsv);
 	m_context->PSSetShader(ps, nullptr, 0);
 	m_context->PSSetShaderResources(0, count, srvs);
 	m_context->Draw(3, 0);
@@ -389,8 +410,78 @@ bool NativeDevice8::EnsurePostObjects(UINT postAA)
 	return true;
 }
 
+// perf P2: the edge pass's shader variant, the 1x stencil and its two states
+bool NativeDevice8::EnsureSmaaStencil()
+{
+	if (m_smaaStencilFailed || !m_smaaEdgesRTV || !m_smaaBlendRTV)
+		return false;
+	if (m_smaaStencilDSV && m_smaaMarkDS && m_smaaTestDS && m_smaaEdgesMaskedPS)
+		return true;
+	HRESULT hr = S_OK;
+	if (!m_smaaEdgesMaskedPS)
+		hr = m_device->CreatePixelShader(g_smaa_edges_masked_ps, sizeof(g_smaa_edges_masked_ps), nullptr, &m_smaaEdgesMaskedPS);
+	if (SUCCEEDED(hr) && !m_smaaStencil)
+	{
+		D3D11_TEXTURE2D_DESC td = {};
+		td.Width = m_pp.BackBufferWidth;
+		td.Height = m_pp.BackBufferHeight;
+		td.MipLevels = 1;
+		td.ArraySize = 1;
+		td.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
+		td.SampleDesc.Count = 1;
+		td.Usage = D3D11_USAGE_DEFAULT;
+		td.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+		hr = m_device->CreateTexture2D(&td, nullptr, &m_smaaStencil);
+		if (SUCCEEDED(hr))
+			hr = m_device->CreateDepthStencilView(m_smaaStencil, nullptr, &m_smaaStencilDSV);
+	}
+	if (SUCCEEDED(hr) && !m_smaaMarkDS)
+	{
+		D3D11_DEPTH_STENCIL_DESC d = {};
+		d.DepthEnable = FALSE;
+		d.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;
+		d.DepthFunc = D3D11_COMPARISON_ALWAYS;
+		d.StencilEnable = TRUE;
+		d.StencilReadMask = 0xFF;
+		d.StencilWriteMask = 0xFF;
+		d.FrontFace.StencilFailOp = D3D11_STENCIL_OP_KEEP;
+		d.FrontFace.StencilDepthFailOp = D3D11_STENCIL_OP_KEEP;
+		d.FrontFace.StencilPassOp = D3D11_STENCIL_OP_REPLACE;
+		d.FrontFace.StencilFunc = D3D11_COMPARISON_ALWAYS;
+		d.BackFace = d.FrontFace;
+		hr = m_device->CreateDepthStencilState(&d, &m_smaaMarkDS);
+		if (SUCCEEDED(hr))
+		{
+			d.StencilWriteMask = 0;
+			d.FrontFace.StencilPassOp = D3D11_STENCIL_OP_KEEP;
+			d.FrontFace.StencilFunc = D3D11_COMPARISON_EQUAL;
+			d.BackFace = d.FrontFace;
+			hr = m_device->CreateDepthStencilState(&d, &m_smaaTestDS);
+		}
+	}
+	if (FAILED(hr) || !m_smaaStencilDSV || !m_smaaMarkDS || !m_smaaTestDS || !m_smaaEdgesMaskedPS)
+	{
+		LogOnce("post.smaa.stencil", "post chain: the SMAA stencil could not be made (hr 0x%08lX); the weights pass runs on every pixel",
+			(unsigned long)hr);
+		SafeRelease(m_smaaTestDS);
+		SafeRelease(m_smaaMarkDS);
+		SafeRelease(m_smaaStencilDSV);
+		SafeRelease(m_smaaStencil);
+		SafeRelease(m_smaaEdgesMaskedPS);
+		m_smaaStencilFailed = true;
+		return false;
+	}
+	return true;
+}
+
 void NativeDevice8::ReleasePostChain()
 {
+	SafeRelease(m_smaaTestDS);	// perf P2
+	SafeRelease(m_smaaMarkDS);
+	SafeRelease(m_smaaStencilDSV);
+	SafeRelease(m_smaaStencil);
+	SafeRelease(m_smaaEdgesMaskedPS);
+	m_smaaStencilFailed = false;
 	SafeRelease(m_smaaBlendSRV);
 	SafeRelease(m_smaaBlendRTV);
 	SafeRelease(m_smaaBlend);
@@ -425,6 +516,9 @@ void NativeDevice8::LogPostSummary()
 		m_postRuns[REMASTER_POST_AA_SMAA], m_postSkipOutsideWorld, m_postSkipRepeat, m_postSkipNotBackBuffer, m_postSkipHdr, m_postSkipNotReady);
 	Log("D3D8on11: post chain: %s", buf);
 	TraceNote("device", "postchain", buf);
+	if (m_smaaStencilRuns || m_smaaStencilFailed)
+		Log("D3D8on11: post chain: %llu SMAA chains with the edge stencil (weights pass on edge pixels only)%s", m_smaaStencilRuns,
+			m_smaaStencilFailed ? ", the stencil failed" : "");
 }
 
 } // namespace d3d8on11
