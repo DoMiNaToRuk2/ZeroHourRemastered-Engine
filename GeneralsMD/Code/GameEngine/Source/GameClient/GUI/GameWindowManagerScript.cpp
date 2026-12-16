@@ -209,6 +209,17 @@ static GameFont *zhrModernMenuFont( GameFont *font )
 	return modern ? modern : font;
 }
 
+// Modern skin art: the Modern menu pack defines its art under NEW names ("ZHR-" + retail name) so the retail images that
+// ControlBar.wnd, ReplayControl.wnd and the other HUD WNDs use stay untouched. Menus WNDs pick the ZHR- twin when it exists.
+static const Image *zhrModernMenuImage( const char *name )
+{
+	if( !s_zhrMenuWnd || name == nullptr || TheMappedImageCollection == nullptr || !RemasterModernMenu_On() )
+		return nullptr;
+	AsciiString modern( "ZHR-" );
+	modern.concat( name );
+	return TheMappedImageCollection->findImageByName( modern );
+}
+
 static GameWindow *windowStack[ WIN_STACK_DEPTH ];
 static GameWindow **stackPtr;
 
@@ -1377,7 +1388,11 @@ static Bool parseDrawData( const char *token, WinInstanceData *instData,
 
 		c = strtok( nullptr, seps );  // value
 		if( strcmp( c, "NoImage" ) != 0 )
-			drawData->image = TheMappedImageCollection->findImageByName( AsciiString( c ) );
+		{
+			drawData->image = zhrModernMenuImage( c );	// Zero Hour Remastered (modern menus): ZHR- twin in Menus WNDs
+			if( drawData->image == nullptr )
+				drawData->image = TheMappedImageCollection->findImageByName( AsciiString( c ) );
+		}
 		else
 			drawData->image = nullptr;
 		// COLOR: R G B A

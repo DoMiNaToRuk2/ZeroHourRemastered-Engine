@@ -77,20 +77,19 @@ void W3DGadgetPushButtonImageDrawThree(GameWindow *window, WinInstanceData *inst
 void W3DGadgetPushButtonImageDrawOne(GameWindow *window, WinInstanceData *instData );
 
 bool RemasterModernMenu_On();	// GlobalData.cpp: Options.ini RemasterModernMenu / -remasterModernMenu on|off
+// GameWindowTransitionsStyles.cpp (shared with the shell button flash transition so both draw the same shape)
+Bool ZhrIsModernButtonImage( const Image *image );
+void ZhrDrawThreeScaled( const Image *left, const Image *middle, const Image *right, Int x, Int y, Int w, Int h, UnsignedInt alpha );
 
 // PRIVATE FUNCTIONS //////////////////////////////////////////////////////////
 
 // Zero Hour Remastered (modern menus) ========================================
-// Only the shell button art (MappedImages named "Buttons-...": Buttons-Left/Middle/Right and the HiLite, Pushed and
-// Disabled sets) gets the modern drawing, so the in-game control bar buttons look exactly as before. Client drawing only.
+// Only the modern skin's button art ("ZHR-Buttons-..." images, which only windows from Window\Menus WNDs get, see
+// GameWindowManagerScript.cpp parseDrawData) gets the modern drawing, so the in-game control bar buttons look exactly as
+// before. Client drawing only.
 //=============================================================================
 namespace
 {
-	bool zhrIsShellButtonImage( const Image *image )
-	{
-		return image != nullptr && strncmp( image->getName().str(), "Buttons-", 8 ) == 0;
-	}
-
 	double zhrNowSeconds()
 	{
 		static LARGE_INTEGER s_freq = { 0 };
@@ -107,8 +106,9 @@ namespace
 		double last;		// real time of the last draw (seconds)
 	};
 
-	// Per-window hover fade (real time, about 120 ms, not logic frames). Stale entries of destroyed windows are harmless
-	// (at worst a short fade) and the table is cleared when it grows large.
+	// Per-window hover fade (real time, about 120 ms, not logic frames). An entry not drawn for over 0.25 s starts again from
+	// the normal art, so a new button at the address of a destroyed one never inherits its hover. The table is cleared when
+	// it grows large.
 	float zhrHoverAmount( const GameWindow *window, bool hilited )
 	{
 		static std::unordered_map<const GameWindow *, ZhrHoverState> s_hover;
@@ -125,6 +125,11 @@ namespace
 		}
 		ZhrHoverState &state = it->second;
 		double dt = now - state.last;
+		if( dt > 0.25 )
+		{
+			state.t = 0.0f;	// stale (window not drawn for a while, or a destroyed window's address reused)
+			dt = 0.0;
+		}
 		if( dt < 0.0 )
 			dt = 0.0;
 		if( dt > 0.1 )
@@ -154,38 +159,6 @@ namespace
 		return (Color)out;
 	}
 
-	int zhrScaledCapWidth( const Image *cap, Int height )
-	{
-		const Int w = cap->getImageWidth();
-		const Int h = cap->getImageHeight();
-		if( h <= 0 || w <= 0 )
-			return w > 0 ? w : 0;
-		return (Int)( (Real)w * (Real)height / (Real)h + 0.5f );
-	}
-
-	// Three-part draw that keeps the art's proportions: the end caps are as wide as their image scaled to the button
-	// height, and the middle is stretched once (no tiling) between them.
-	void zhrDrawThreeScaled( const Image *left, const Image *middle, const Image *right,
-													 Int x, Int y, Int w, Int h, UnsignedInt alpha )
-	{
-		if( w <= 0 || h <= 0 || alpha == 0 )
-			return;
-		const Color color = (Color)( ( alpha << 24 ) | 0x00FFFFFF );
-		Int lw = zhrScaledCapWidth( left, h );
-		Int rw = zhrScaledCapWidth( right, h );
-		if( lw + rw > w )
-		{
-			const Real s = (Real)w / (Real)( lw + rw );
-			lw = (Int)( lw * s );
-			rw = w - lw;
-		}
-		if( w - lw - rw > 0 )
-			TheDisplay->drawImage( middle, x + lw, y, x + w - rw, y + h, color );
-		if( lw > 0 )
-			TheDisplay->drawImage( left, x, y, x + lw, y + h, color );
-		if( rw > 0 )
-			TheDisplay->drawImage( right, x + w - rw, y, x + w, y + h, color );
-	}
 }
 
 // drawButtonText =============================================================
@@ -688,7 +661,7 @@ void W3DGadgetPushButtonImageDrawThree(GameWindow *window, WinInstanceData *inst
 		return;
 
 	// Zero Hour Remastered (modern menus): shell buttons ("Buttons-..." art) keep their proportions and fade on hover
-	if( zhrIsShellButtonImage( leftImage ) && RemasterModernMenu_On() )
+	if( ZhrIsModernButtonImage( leftImage ) )
 	{
 		const Int x = origin.x + xOffset;
 		const Int y = origin.y + yOffset;
@@ -709,16 +682,19 @@ void W3DGadgetPushButtonImageDrawThree(GameWindow *window, WinInstanceData *inst
 			hoverMix = zhrHoverAmount( window, hilited != FALSE );
 			if( nL && nM && nR && hL && hM && hR )
 			{
-				// cross-fade normal -> hilite art
+				// cross-fade normal -> hilite art: the normal art stays at full strength under the hilite art until halfway and
+				// only then fades out, so the translucent plates never get more see-through mid-fade; at the end only the
+				// hilite art shows
 				const UnsignedInt hiA = (UnsignedInt)( hoverMix * 255.0f + 0.5f );
-				if( hiA < 255 )
-					zhrDrawThreeScaled( nL, nM, nR, x, y, size.x, size.y, 255 - hiA );
+				const UnsignedInt loA = hoverMix <= 0.5f ? 255 : (UnsignedInt)( ( 1.0f - hoverMix ) * 2.0f * 255.0f + 0.5f );
+				if( loA > 0 )
+					ZhrDrawThreeScaled( nL, nM, nR, x, y, size.x, size.y, loA );
 				if( hiA > 0 )
-					zhrDrawThreeScaled( hL, hM, hR, x, y, size.x, size.y, hiA );
+					ZhrDrawThreeScaled( hL, hM, hR, x, y, size.x, size.y, hiA );
 			}
 			else
 			{
-				zhrDrawThreeScaled( leftImage, centerImage, rightImage, x, y, size.x, size.y, 255 );
+				ZhrDrawThreeScaled( leftImage, centerImage, rightImage, x, y, size.x, size.y, 255 );
 				hoverMix = -1.0f;
 			}
 		}
@@ -729,7 +705,7 @@ void W3DGadgetPushButtonImageDrawThree(GameWindow *window, WinInstanceData *inst
 				zhrHoverAmount( window, hilited != FALSE );	// keep the fade state current while pressed
 				yNudge = size.y >= 50 ? size.y / 50 : 1;	// pressed: text sinks a pixel (inset look)
 			}
-			zhrDrawThreeScaled( leftImage, centerImage, rightImage, x, y, size.x, size.y, 255 );
+			ZhrDrawThreeScaled( leftImage, centerImage, rightImage, x, y, size.x, size.y, 255 );
 		}
 
 		if( instData->getTextLength() )

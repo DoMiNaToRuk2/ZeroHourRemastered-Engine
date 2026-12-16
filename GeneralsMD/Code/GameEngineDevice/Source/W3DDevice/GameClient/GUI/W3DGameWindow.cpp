@@ -77,6 +77,7 @@ static const Image *borderPieces[NUM_BORDER_PIECES] = { nullptr };
 // PRIVATE PROTOTYPES /////////////////////////////////////////////////////////
 
 bool RemasterModernMenu_On();	// GlobalData.cpp: Options.ini RemasterModernMenu / -remasterModernMenu on|off
+extern void (*TheZhrGridFrameDraw)( Int x, Int y, Int w, Int h, UnsignedInt alphaScale );	// GameWindowTransitionsStyles.cpp
 
 // Zero Hour Remastered (modern menus) ========================================
 // The blue grid frame of the shell menus (every window whose image is "MainMenuRuler", 15 menu WNDs) is drawn here at
@@ -214,19 +215,35 @@ namespace
 		}
 	}
 
-	void zhrDrawRects( const std::vector<ZhrRect> &rects )
+	void zhrDrawRects( const std::vector<ZhrRect> &rects, UnsignedInt alphaScale )
 	{
+		if( alphaScale == 0 )
+			return;
 		const Bool wasBatching = TheDisplay->isBatching();
 		if( !wasBatching )
 			TheDisplay->beginBatch();
 		for( size_t i = 0; i < rects.size(); ++i )
-			TheDisplay->drawFillRect( rects[ i ].x, rects[ i ].y, rects[ i ].w, rects[ i ].h, rects[ i ].color );
+		{
+			UnsignedInt color = rects[ i ].color;
+			if( alphaScale < 255 )
+				color = ( ( ( ( color >> 24 ) * alphaScale + 127 ) / 255 ) << 24 ) | ( color & 0x00FFFFFF );
+			TheDisplay->drawFillRect( rects[ i ].x, rects[ i ].y, rects[ i ].w, rects[ i ].h, color );
+		}
 		if( !wasBatching )
 			TheDisplay->endBatch();
 	}
 
-	void zhrDrawGridFrame( Int x0, Int y0, Int W, Int H )
+	void zhrDrawGridFrame( Int x0, Int y0, Int W, Int H, UnsignedInt alphaScale )
 	{
+		// a ruler window that (nearly) covers the screen gets the frame on the exact screen edges: the menu WNDs are not all
+		// 0,0-800x600 (saveload 798x599, lanlobby/replay 799x600, mapselect/skirmish options start at x=1), so the band and
+		// the grid pattern would otherwise stop short of the edge and shift from menu to menu
+		const Int sw = (Int)TheDisplay->getWidth();
+		const Int sh = (Int)TheDisplay->getHeight();
+		if( sw > 0 && sh > 0 && W * 100 >= sw * 98 && H * 100 >= sh * 98 )
+		{
+			x0 = 0; y0 = 0; W = sw; H = sh;
+		}
 		static std::vector<ZhrRect> s_rects;
 		static Int s_key[ 4 ] = { -1, -1, -1, -1 };
 		if( s_key[ 0 ] != x0 || s_key[ 1 ] != y0 || s_key[ 2 ] != W || s_key[ 3 ] != H )
@@ -234,8 +251,14 @@ namespace
 			zhrBuildGridFrame( s_rects, x0, y0, W, H );
 			s_key[ 0 ] = x0; s_key[ 1 ] = y0; s_key[ 2 ] = W; s_key[ 3 ] = H;
 		}
-		zhrDrawRects( s_rects );
+		zhrDrawRects( s_rects, alphaScale );
 	}
+
+	// GameWindowTransitionsStyles.cpp FadeTransition (MainMenuFade) fades the ruler window through this hook
+	struct ZhrGridFrameHookInit
+	{
+		ZhrGridFrameHookInit() { TheZhrGridFrameDraw = &zhrDrawGridFrame; }
+	} s_zhrGridFrameHookInit;
 
 	bool zhrIsGridFrameImage( const Image *image )
 	{
@@ -525,7 +548,7 @@ void W3DGameWinDefaultDraw( GameWindow *window, WinInstanceData *instData )
 		if( image && zhrIsGridFrameImage( image ) && RemasterModernMenu_On() )
 		{
 			// modern menus: the grid frame is drawn sharp at screen resolution in place of the stretched image
-			zhrDrawGridFrame( origin.x + instData->m_imageOffset.x, origin.y + instData->m_imageOffset.y, size.x, size.y );
+			zhrDrawGridFrame( origin.x + instData->m_imageOffset.x, origin.y + instData->m_imageOffset.y, size.x, size.y, 255 );
 		}
 		else if( image )
 		{

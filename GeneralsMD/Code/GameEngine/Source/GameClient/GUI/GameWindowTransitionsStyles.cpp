@@ -66,6 +66,56 @@
 // DEFINES ////////////////////////////////////////////////////////////////////
 //-----------------------------------------------------------------------------
 static void drawTypeText( GameWindow *window, DisplayString *str);
+
+// Zero Hour Remastered (modern menus) ========================================
+// Shared by the shell transitions here and the W3D gadget drawers (W3DPushButton.cpp, W3DGameWindow.cpp). Client drawing only.
+//=============================================================================
+bool RemasterModernMenu_On();	// GlobalData.cpp: Options.ini RemasterModernMenu / -remasterModernMenu on|off
+
+/// Set by W3DGameWindow.cpp: draws the sharp blue grid frame (the MainMenuRuler window) with every alpha scaled by alphaScale/255.
+void (*TheZhrGridFrameDraw)( Int x, Int y, Int w, Int h, UnsignedInt alphaScale ) = nullptr;
+
+/// Modern button art: "ZHR-Buttons-..." images. Only windows loaded from WNDs in Window\Menus get them (parseDrawData swaps X for
+/// ZHR-X when the modern skin defines it), so ControlBar.wnd and the other HUD WNDs can never match.
+Bool ZhrIsModernButtonImage( const Image *image )
+{
+	return image != nullptr && strncmp( image->getName().str(), "ZHR-Buttons-", 12 ) == 0 && RemasterModernMenu_On();
+}
+
+static Int zhrScaledCapWidth( const Image *cap, Int height )
+{
+	const Int w = cap->getImageWidth();
+	const Int h = cap->getImageHeight();
+	if( h <= 0 || w <= 0 )
+		return w > 0 ? w : 0;
+	return (Int)( (Real)w * (Real)height / (Real)h + 0.5f );
+}
+
+/// Three-part draw that keeps the art's proportions: the end caps are as wide as their image scaled to the button height,
+/// and the middle is stretched once (no tiling) between them.
+void ZhrDrawThreeScaled( const Image *left, const Image *middle, const Image *right, Int x, Int y, Int w, Int h, UnsignedInt alpha )
+{
+	if( w <= 0 || h <= 0 || alpha == 0 || left == nullptr || middle == nullptr || right == nullptr )
+		return;
+	if( alpha > 255 )
+		alpha = 255;
+	const Color color = (Color)( ( alpha << 24 ) | 0x00FFFFFF );
+	Int lw = zhrScaledCapWidth( left, h );
+	Int rw = zhrScaledCapWidth( right, h );
+	if( lw + rw > w )
+	{
+		const Real s = (Real)w / (Real)( lw + rw );
+		lw = (Int)( lw * s );
+		rw = w - lw;
+	}
+	if( w - lw - rw > 0 )
+		TheDisplay->drawImage( middle, x + lw, y, x + w - rw, y + h, color );
+	if( lw > 0 )
+		TheDisplay->drawImage( left, x, y, x + lw, y + h, color );
+	if( rw > 0 )
+		TheDisplay->drawImage( right, x + w - rw, y, x + w, y + h, color );
+}
+
 //-----------------------------------------------------------------------------
 // PUBLIC FUNCTIONS ///////////////////////////////////////////////////////////
 //-----------------------------------------------------------------------------
@@ -692,6 +742,14 @@ void FadeTransition::draw()
 	if(m_drawState <= FADETRANSITION_START || m_drawState >= FADETRANSITION_END)
 		return;
 	const Image *image = m_win->winGetEnabledImage(0);
+	// Zero Hour Remastered (modern menus): the MainMenuRuler window is the procedural grid frame, so fade that in its place
+	if( image && TheZhrGridFrameDraw && strcmp( image->getName().str(), "MainMenuRuler" ) == 0 && RemasterModernMenu_On() )
+	{
+		const Int step = m_drawState - FADETRANSITION_FADE_IN_1 + 1;	// FADE_IN_1..9 -> alpha 25..225, as below
+		if( step >= 1 && step <= 9 )
+			TheZhrGridFrameDraw( m_pos.x, m_pos.y, m_size.x, m_size.y, (UnsignedInt)( step * 25 ) );
+		return;
+	}
 	switch (m_drawState)
 	{
 		case FADETRANSITION_FADE_IN_1:
@@ -2083,6 +2141,14 @@ void PushButtonImageDrawThree(GameWindow *window, Int alpha )
 	if( leftImage == nullptr || rightImage == nullptr ||
 			centerImage == nullptr )
 		return;
+
+	// Zero Hour Remastered (modern menus): same proportions as the real button draw (W3DPushButton.cpp), so nothing jumps
+	if( ZhrIsModernButtonImage( leftImage ) )
+	{
+		ZhrDrawThreeScaled( leftImage, centerImage, rightImage, origin.x + xOffset, origin.y + yOffset, size.x, size.y,
+												(UnsignedInt)( alpha < 0 ? 0 : alpha ) );
+		return;
+	}
 
 	// get image sizes for the ends
 	ICoord2D leftSize, rightSize;
