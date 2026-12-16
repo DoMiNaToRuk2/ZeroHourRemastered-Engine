@@ -1088,7 +1088,7 @@ static void W3DRemaster_ApplyWorldTarget()
 			if (bloom)
 			{
 				NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: bloom (%s): strength %g, threshold %g, knee %g, %d levels; added to the 3D world before "
-					"the curve, the UI is drawn after it untouched; off behind the menus", bloomSource, (double)bloomStrength, (double)bloomThreshold,
+					"the curve, the UI is drawn after it untouched; the shell map behind the menus gets it too", bloomSource, (double)bloomStrength, (double)bloomThreshold,
 					(double)bloomKnee, (int)bloomRadius);
 				if (bloomScatter != 1.0f)
 					NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: bloom scatter %g (RemasterBloomScatter)", (double)bloomScatter);

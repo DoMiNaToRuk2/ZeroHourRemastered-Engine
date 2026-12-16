@@ -703,7 +703,7 @@ enum RemasterTaaFrameFlags
 /// frame (chunk 3f). The result is
 /// written back into the world's target (colour only: alpha keeps the shore opacity). Translucent meshes, particles, the
 /// health bars, text and the UI are drawn after it without jitter. F1's post-process anti-aliasing is skipped in frames TAA ran
-/// (unless withPostAA). A world drawn into a texture (screen filters) and the shell map are refused. With a render scale above 1
+/// (unless withPostAA). A world drawn into a texture (screen filters) is refused. With a render scale above 1
 /// (chunk 4) TAA works on the scaled world at its size (jitter in scaled pixels) before the downsample.
 struct RemasterTaaSettings
 {
