@@ -109,8 +109,33 @@ void NativeDevice8::NoteShaderCreated(bool pixel, DWORD handle)
 	auto it = functions.find(handle);
 	if (it == functions.end() || it->second.empty())
 		return;
-	const unsigned long long hash = HashShaderTokens(it->second.data(), nullptr);
+	unsigned long long hash = HashShaderTokens(it->second.data(), nullptr);
 	const LegacyEntry* entry = FindEntry(hash, !pixel);
+	if (!entry && pixel)
+	{
+		// merge27: Generals Online 2026.12.4 creates the game's four built-in pixel shaders (W3DWater x3, W3DProfilerFrameCapture)
+		// from hand-written token arrays instead of D3DXAssembleShader. Those are the same instructions without the comment block
+		// d3dx8 puts after the version token, so the registry hashes (taken from the assembler's output) did not match and the water
+		// fell back to the fixed-function stages. The stream is hashed again with that comment inserted: identical programs find
+		// their port under the hash they always had (the water draws keep WATER_PS_TRAPEZOID / WATER_PS_RIVER).
+		static const DWORD kD3DXComment[] = { 0x0009FFFE, 0x58443344, 0x68532038, 0x72656461, 0x73734120, 0x6C626D65, 0x56207265,
+			0x69737265, 0x30206E6F, 0x0031392E };
+		const std::vector<DWORD>& t = it->second;
+		if (t.size() >= 2 && (t[1] & 0xFFFF) != 0xFFFE)
+		{
+			std::vector<DWORD> withComment;
+			withComment.reserve(t.size() + sizeof(kD3DXComment) / sizeof(kD3DXComment[0]));
+			withComment.push_back(t[0]);
+			withComment.insert(withComment.end(), kD3DXComment, kD3DXComment + sizeof(kD3DXComment) / sizeof(kD3DXComment[0]));
+			withComment.insert(withComment.end(), t.begin() + 1, t.end());
+			const unsigned long long assembled = HashShaderTokens(withComment.data(), nullptr);
+			if (const LegacyEntry* e = FindEntry(assembled, false))
+			{
+				entry = e;
+				hash = assembled;
+			}
+		}
+	}
 	auto& map = pixel ? m_legacyPS : m_legacyVS;
 	if (entry)
 	{
