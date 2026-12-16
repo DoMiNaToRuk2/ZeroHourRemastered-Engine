@@ -598,6 +598,23 @@ float4 ps_apply_ms(float4 position : SV_Position, uint sampleIndex : SV_SampleIn
 	return Masked(ShadeSample(px, sampleIndex), m);
 }
 
+// RemasterShadowQuality = Low (weak PCs): ps_apply_px_ms for every pixel, edges included (sample 0's surface); the per-sample
+// pass is skipped. Shadow edges along object outlines are slightly rougher; most of a weak GPU's shadow cost is gone.
+float4 ps_apply_px_ms_all(float4 position : SV_Position) : SV_Target
+{
+	const int2 px = int2(position.xy);
+	float m = 0.0;
+	if (g_realSun.w > 0.5)
+	{
+		uint w, h, count;
+		g_maskMS.GetDimensions(w, h, count);
+		for (uint s = 0; s < count; ++s)
+			m += MaskValue(g_maskMS.Load(px, s));
+		m /= (float)max(count, 1u);
+	}
+	return Masked(ShadeSample(px, 0), m);
+}
+
 // perf (weak GPUs): the per-sample pass when the per-pixel pass has marked its pixels in a stencil (perf P1). The stencil test
 // (stencil 0 = exactly the pixels IsEdge picks: the per-pixel pass discards those and marks every other one) now runs BEFORE
 // the shader, so the shader runs only on edge pixels; with the IsEdge discard the GPU had to run it on every sample first
@@ -665,6 +682,24 @@ LitOut ps_apply_ms_lit(float4 position : SV_Position, uint sampleIndex : SV_Samp
 	const float m = g_realSun.w > 0.5 ? MaskValue(g_maskMS.Load(px, sampleIndex)) : 0.0;
 	LitOut o;
 	o.colour = Masked(ShadeSampleL(px, sampleIndex, o.lit), m);
+	return o;
+}
+
+/// RemasterShadowQuality = Low: ps_apply_px_ms_lit for every pixel (see ps_apply_px_ms_all)
+LitOut ps_apply_px_ms_all_lit(float4 position : SV_Position)
+{
+	const int2 px = int2(position.xy);
+	float m = 0.0;
+	if (g_realSun.w > 0.5)
+	{
+		uint w, h, count;
+		g_maskMS.GetDimensions(w, h, count);
+		for (uint s = 0; s < count; ++s)
+			m += MaskValue(g_maskMS.Load(px, s));
+		m /= (float)max(count, 1u);
+	}
+	LitOut o;
+	o.colour = Masked(ShadeSampleL(px, 0, o.lit), m);
 	return o;
 }
 

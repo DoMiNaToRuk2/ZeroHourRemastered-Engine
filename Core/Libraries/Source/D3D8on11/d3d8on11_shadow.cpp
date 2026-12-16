@@ -63,6 +63,7 @@
 #include "shadow_apply_ps.h"
 #include "shadow_apply_ms_ps.h"
 #include "shadow_apply_ms_st_ps.h"
+#include "shadow_apply_px_ms_all_ps.h"
 #include "shadow_apply_px_ms_ps.h"
 #include "shadow_min_ps.h"
 
@@ -250,7 +251,7 @@ BOOL NativeDevice8::SetShadowSettings(const RemasterShadowSettings* settings)
 	if (settings->enabled > 1 || !sizeOk || !(settings->darkness >= 0.0f && settings->darkness <= 1.5f) || !(settings->depthBias >= 0.0f && settings->depthBias <= 16.0f)
 		|| !(settings->normalBias >= 0.0f && settings->normalBias <= 8.0f) || !(settings->slopeBias >= 0.0f && settings->slopeBias <= 16.0f) || settings->filter > 2
 		|| !(settings->softness >= 0.0f && settings->softness <= 2.0f) || settings->fit > 1 || !offsetOk || !reservedZero || settings->model > 1 || !lengthOk
-		|| settings->terrain > 1)
+		|| settings->terrain > 1 || settings->edges > 1)
 	{
 		++m_shadowSettingsRefused;
 		LogOnce("shadow.settings.invalid", "SetShadowSettings: enabled %u, map %u, darkness %g, bias %g / %g / %g, filter %u, softness %g, fit %u, offset %g, %g, model %u, "
@@ -709,6 +710,8 @@ bool NativeDevice8::EnsureShadowObjects()
 			hr = m_device->CreatePixelShader(g_shadow_apply_ms_ps, sizeof(g_shadow_apply_ms_ps), nullptr, &m_shadowApplyMSPS);
 		if (SUCCEEDED(hr))
 			hr = m_device->CreatePixelShader(g_shadow_apply_ms_st_ps, sizeof(g_shadow_apply_ms_st_ps), nullptr, &m_shadowApplyMSStPS);
+		if (SUCCEEDED(hr))
+			hr = m_device->CreatePixelShader(g_shadow_apply_px_ms_all_ps, sizeof(g_shadow_apply_px_ms_all_ps), nullptr, &m_shadowApplyPxMSAllPS);
 		if (SUCCEEDED(hr))
 			hr = m_device->CreatePixelShader(g_shadow_apply_px_ms_ps, sizeof(g_shadow_apply_px_ms_ps), nullptr, &m_shadowApplyPxMSPS);
 		if (SUCCEEDED(hr))
@@ -1663,7 +1666,9 @@ void NativeDevice8::ShadowApply()
 		m_context->OMSetRenderTargets(1, &m_targetRTV, nullptr);	// the depth buffer is read below
 	// perf P1: with MSAA the per-pixel pass marks the pixels it shades in a stencil of its own (the scene's depth buffer is read
 	// below and left alone), so the per-sample pass skips them before its shader runs (its shader discards exactly those)
-	const bool pxStencil = ms && EnsureShadowPxStencil();
+	// RemasterShadowQuality = Low (weak PCs): every pixel shaded once by the per-pixel pass, no per-sample pass
+	const bool simpleEdges = ms && m_shadowSettings.edges == 1 && (litRTV ? m_aoShadowPxMSAllPS : m_shadowApplyPxMSAllPS) != nullptr;
+	const bool pxStencil = ms && !simpleEdges && EnsureShadowPxStencil();
 	if (pxStencil)
 	{
 		m_context->ClearDepthStencilView(m_shadowPxStencilDSV, D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0);
@@ -1677,9 +1682,9 @@ void NativeDevice8::ShadowApply()
 		m_context->OMSetDepthStencilState(m_shadowPxMarkDS, 1);
 	}
 	if (litRTV)
-		m_context->PSSetShader(ms ? m_aoShadowPxMSPS : m_aoShadowPS, nullptr, 0);
+		m_context->PSSetShader(simpleEdges ? m_aoShadowPxMSAllPS : ms ? m_aoShadowPxMSPS : m_aoShadowPS, nullptr, 0);
 	else
-		m_context->PSSetShader(ms ? m_shadowApplyPxMSPS : m_shadowApplyPS, nullptr, 0);
+		m_context->PSSetShader(simpleEdges ? m_shadowApplyPxMSAllPS : ms ? m_shadowApplyPxMSPS : m_shadowApplyPS, nullptr, 0);
 	ID3D11ShaderResourceView* terrain = c.flags[0] > 0.5f ? m_shadowTerrainSRV : nullptr;
 	ID3D11ShaderResourceView* maskSRV = mask ? m_shadowMaskSRV : nullptr;
 	ID3D11ShaderResourceView* srvs[8] = { m_shadowSRV, ms ? depthSRV : nullptr, ms ? nullptr : depthSRV,
@@ -1688,7 +1693,7 @@ void NativeDevice8::ShadowApply()
 	m_context->RSSetViewports(1, &vp);
 	m_context->OMSetBlendState(debugView ? nullptr : (litRTV ? m_aoShadowBlend : m_shadowMultiply), nullptr, 0xFFFFFFFF);
 	m_context->Draw(3, 0);
-	if (ms)
+	if (ms && !simpleEdges)
 	{
 		// W5/F5 chunk 3: the pixels whose samples lie on more than one surface, per sample (the first draw left them out)
 		m_context->PSSetShader(litRTV ? m_aoShadowMSPS : m_shadowApplyMSPS, nullptr, 0);
@@ -1820,6 +1825,7 @@ void NativeDevice8::ReleaseShadow()
 	SafeRelease(m_shadowApplyPS);
 	SafeRelease(m_shadowApplyMSPS);
 	SafeRelease(m_shadowApplyMSStPS);
+	SafeRelease(m_shadowApplyPxMSAllPS);
 	SafeRelease(m_shadowApplyPxMSPS);
 	SafeRelease(m_shadowMinPS);
 	SafeRelease(m_shadowPointSampler);

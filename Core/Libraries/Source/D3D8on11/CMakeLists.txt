@@ -132,6 +132,9 @@ d3d8on11_shader(shaders/shadow.hlsl ps_apply_ms ps_5_0 shadow_apply_ms_ps)
 d3d8on11_shader(shaders/shadow.hlsl ps_apply_ms_st ps_5_0 shadow_apply_ms_st_ps)
 # W5/F5 chunk 3: MSAA pixels whose samples lie on one surface, once per pixel
 d3d8on11_shader(shaders/shadow.hlsl ps_apply_px_ms ps_5_0 shadow_apply_px_ms_ps)
+# RemasterShadowQuality = Low (weak PCs): every MSAA pixel once, no per-sample pass
+d3d8on11_shader(shaders/shadow.hlsl ps_apply_px_ms_all ps_5_0 shadow_apply_px_ms_all_ps)
+d3d8on11_shader(shaders/shadow.hlsl ps_apply_px_ms_all_lit ps_5_0 shadow_apply_px_ms_all_lit_ps)
 d3d8on11_shader(shaders/shadow.hlsl ps_shadow_min ps_5_0 shadow_min_ps)
 # F4 chunk 3: the receivers' pass with the sun's visibility for the ambient occlusion (only while it is armed)
 d3d8on11_shader(shaders/shadow.hlsl ps_apply_lit ps_5_0 shadow_apply_lit_ps)

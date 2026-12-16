@@ -1164,6 +1164,7 @@ Int OptionPreferences::getRemasterShadows()
 }
 
 // 0 Hour Remastered (W5/F5 chunk 2): RemasterShadowQuality = Medium / High (default) / Ultra: the shadow map 2048 / 4096 / 8192 square.
+// Low (3, weak PCs, the launcher's Light preset): the Medium map with simple edges (no per-sample shading along outlines).
 Int OptionPreferences::getRemasterShadowQuality()
 {
 	OptionPreferences::const_iterator it = find("RemasterShadowQuality");
@@ -1177,6 +1178,9 @@ Int OptionPreferences::getRemasterShadowQuality()
 	}
 	if (value.compareNoCase("ultra") == 0) {
 		return 2;
+	}
+	if (value.compareNoCase("low") == 0) {
+		return 3;
 	}
 	return 1;
 }

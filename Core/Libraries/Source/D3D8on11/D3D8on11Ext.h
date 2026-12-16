@@ -380,6 +380,8 @@ struct RemasterShadowSettings
 	float length;	///< version 14: 0.5..2, the shadows' length (the sun's horizontal distance scaled about the ground under the screen's
 	             	///< centre; 0 = 1, the map's sun); render only, the game's light is not changed
 	UINT terrain;	///< version 14: 1 = the terrain (every caster-like draw of the TERRAIN pass of an armed frame) casts too; 0 = it does not
+	UINT edges;	///< weak-PC option (RemasterShadowQuality = Low): with MSAA, 0 = fine (pixels on object outlines shaded per sample), 1 = simple
+	           	///< (every pixel shaded once; slightly rougher shadow edges along outlines, much cheaper on weak GPUs)
 	UINT reserved[1];	///< zero
 };
 

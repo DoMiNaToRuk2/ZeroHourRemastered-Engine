@@ -1490,10 +1490,12 @@ static void W3DRemaster_ApplyShadows()
 			quality = 1;
 		else if (qualityName.compareNoCase("ultra") == 0)
 			quality = 2;
+		else if (qualityName.compareNoCase("low") == 0)
+			quality = 3;
 		else
-			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterShadowQuality '%s' (known: medium, high, ultra); ignored", qualityName.str());
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: unknown -remasterShadowQuality '%s' (known: low, medium, high, ultra); ignored", qualityName.str());
 	}
-	if (quality < 0 || quality > 2)
+	if (quality < 0 || quality > 3)
 		quality = 1;
 	Real darkness = TheGlobalData->m_remasterShadowDarknessKey;
 	if (!(darkness >= 0.0f && darkness <= 1.5f))
@@ -1623,7 +1625,8 @@ static void W3DRemaster_ApplyShadows()
 	RemasterShadowSettings settings = {};
 	settings.size = sizeof(settings);
 	settings.enabled = 1;
-	settings.mapSize = quality == 0 ? 2048u : quality == 2 ? 8192u : 4096u;
+	settings.mapSize = (quality == 0 || quality == 3) ? 2048u : quality == 2 ? 8192u : 4096u;
+	settings.edges = quality == 3 ? 1u : 0u;	// Low (weak PCs): simple shadow edges with MSAA
 	settings.darkness = (float)darkness;
 	settings.softness = (float)softness;
 	settings.filter = filter;

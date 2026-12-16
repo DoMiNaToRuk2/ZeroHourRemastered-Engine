@@ -717,7 +717,7 @@ public:
 	// W5/F5 chunk 2 (the sun shadow map; after the last remaster member, G56)
 	Int m_remasterShadows;	///< Options.ini RemasterShadows = Off (default) / On (0 / 1): the native renderer draws real sun shadows from a shadow map instead of the classic stencil volumes and shadow decals, the 3D world only (W5/F5; needs the native renderer's extension version 12)
 	AsciiString m_remasterShadowsSwitch;	///< -remasterShadows <on|off>: overrides RemasterShadows (empty = the Options.ini value)
-	Int m_remasterShadowQuality;	///< Options.ini RemasterShadowQuality = Medium / High (default) / Ultra (0 / 1 / 2): the shadow map 2048 / 4096 / 8192 texels square
+	Int m_remasterShadowQuality;	///< Options.ini RemasterShadowQuality = Low / Medium / High (default) / Ultra (3 / 0 / 1 / 2): the shadow map 2048 / 2048 / 4096 / 8192 texels square; Low = simple edges (weak PCs)
 	AsciiString m_remasterShadowQualitySwitch;	///< -remasterShadowQuality <medium|high|ultra>: overrides RemasterShadowQuality
 	Real m_remasterShadowDarknessKey;	///< Options.ini RemasterShadowDarkness = 0..1.5 (default 1 = the map's classic shadow colour on sunlit flat ground)
 	AsciiString m_remasterShadowDarkness;	///< -remasterShadowDarkness <0..1.5>: overrides RemasterShadowDarkness
