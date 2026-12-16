@@ -617,7 +617,9 @@ namespace ZHRNuke
 				for (int k = 0; k < 3; ++k)
 				{
 					const float r = c[k] > 0.02f ? lum / c[k] : 1.6f;
-					o[k] = mixf(1.0f, r < 0.6f ? 0.6f : (r > 1.6f ? 1.6f : r), 0.9f * s.pale);
+					// the shaded side only half way: the sky light in it is already cooler, fully neutralised it turned blue
+					const float lo = pass == 0 ? 0.6f : 0.8f, hi = pass == 0 ? 1.6f : 1.25f;
+					o[k] = mixf(1.0f, r < lo ? lo : (r > hi ? hi : r), (pass == 0 ? 0.9f : 0.5f) * s.pale);
 				}
 			}
 			for (int i = 0; i < PRIM_COUNT; ++i)
