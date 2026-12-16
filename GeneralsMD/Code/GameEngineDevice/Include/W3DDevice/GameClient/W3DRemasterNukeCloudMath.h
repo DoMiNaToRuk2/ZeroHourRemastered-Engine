@@ -322,7 +322,7 @@ namespace ZHRNuke
 		float hc[3], hcBase[3], hcCol[3];
 		heatColour(h, hc);
 		heatColour(h * 0.58f, hcBase);
-		heatColour(h * 1.5f, hcCol);	// the column is the hot updraft: it stays yellow longer than the ball's surface
+		heatColour(h * 1.15f > 0.8f ? 0.8f : h * 1.15f, hcCol);	// the hot updraft stays yellow-orange longer than the ball (never white)
 		const float flash = expf(-t / 0.5f);
 		const float E = 6.0f * flash + 3.4f * powf(h, 1.8f);
 		const float Ef = E - 6.0f * flash;
@@ -379,7 +379,7 @@ namespace ZHRNuke
 		fc.squash = 1.25f;
 		fc.density = s.fade * smooth(baseTop * 0.8f, baseTop + 0.5f * Rb, colTop) * smooth(0.12f, 0.32f, h) * 0.8f;
 		setAlbedo(fc, mixf(0.62f, 0.40f, cool), mixf(0.46f, 0.36f, cool), mixf(0.34f, 0.32f, cool));
-		setEmit(fc, hcCol, 2.4f * powf(h, 0.9f) * (1.0f - flash));
+		setEmit(fc, hcCol, 1.3f * powf(h, 0.9f) * (1.0f - flash));
 		fc.billow = 1.0f;
 
 		// the wide grey dust ring the classic Nuclear Missile throws along the ground
