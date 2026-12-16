@@ -50,6 +50,7 @@
 #include "GameClient/GlobalLanguage.h"
 #if defined(GENONLINE)
 #include "GameClient/Shell.h"
+#include "GameClient/ZhrMenuStyle.h"
 #endif
 
 #include "GameLogic/GameLogic.h"
@@ -590,6 +591,10 @@ static Color shellTooltipColor( GOUIColorRole role, Color iniColor )
 }
 
 #endif
+// Zero Hour Remastered (modern menus): the tooltip font set for the resolution; in the modern shell (Modern menu switch on,
+// shell up) tooltips are drawn in Bahnschrift like the menus, everywhere else (Classic, in a match) in this font.
+static GameFont *s_zhrTooltipBaseFont = nullptr;
+
 /**Had to move this out of main init() because I need this data to properly initialize
 the Win32 version of the mouse (by preloading resources before D3D device is created).*/
 void Mouse::parseIni()
@@ -676,6 +681,7 @@ void Mouse::onResolutionChanged()
 	}
 
 	m_tooltipDisplayString->setWordWrap(120);
+	s_zhrTooltipBaseFont = m_tooltipDisplayString->getFont();	// Zero Hour Remastered (modern menus)
 
 }
 
@@ -1247,6 +1253,13 @@ void Mouse::drawTooltip()
 	/// @todo: Still need to put in display logic so it puts the tool tips in a visible position on the edge of the screen
 	if( m_displayTooltip && TheDisplay && m_tooltipDisplayString && (m_tooltipDisplayString->getTextLength() > 0) && !m_isTooltipEmpty)
 	{
+		// Zero Hour Remastered (modern menus): Bahnschrift in the modern shell, the tooltip font everywhere else
+		if( s_zhrTooltipBaseFont != nullptr )
+		{
+			GameFont *zhrFont = ZhrModernShellFont( s_zhrTooltipBaseFont, "GOTooltip" );
+			if( zhrFont != nullptr && zhrFont != m_tooltipDisplayString->getFont() )
+				m_tooltipDisplayString->setFont( zhrFont );
+		}
 		Int width, xPos;
 		Int height, yPos;
 		m_tooltipDisplayString->getSize(&width,&height);

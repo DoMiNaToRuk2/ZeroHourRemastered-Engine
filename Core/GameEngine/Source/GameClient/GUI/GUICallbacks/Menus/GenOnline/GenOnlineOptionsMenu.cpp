@@ -1809,6 +1809,51 @@ static void optionInfoInit()
 	optionInfoDefault();
 }
 
+#if defined(RTS_REMASTER_OFFLINE)
+// Zero Hour Remastered: the offline exe has no Generals Online services, so the ONLINE tab becomes a LAN tab: the friend
+// notifications and the Generals Online server / proxy rows (and their section rules) are hidden and the LAN section (the
+// adapter used for LAN games) moves up to the top of the page. The hidden settings keep their saved values. Menu only.
+static void optionOfflineNetworkPage()
+{
+	if (GameWindow *tab = optionControl("ButtonTabNetwork"))
+	{
+		GadgetButtonSetText(tab, UnicodeString(L"LAN"));
+	}
+	GameWindow *page = optionControl("PageNetwork");
+	GameWindow *first = optionControl("SectionInterface3");
+	GameWindow *lan = optionControl("SectionNetwork2");
+	if (page == nullptr || first == nullptr || lan == nullptr || lan->winGetParent() != page || first->winGetParent() != page)
+	{
+		return;
+	}
+	Int x = 0;
+	Int firstY = 0;
+	Int lanY = 0;
+	first->winGetPosition(&x, &firstY);
+	lan->winGetPosition(&x, &lanY);
+	const Int shift = lanY - firstY;
+	if (shift <= 0)
+	{
+		return;
+	}
+	// everything above the LAN section is online only (section labels, their rules, rows); the LAN section moves up
+	for (GameWindow *window = page->winGetChild(); window != nullptr; window = window->winGetNext())
+	{
+		Int windowX = 0;
+		Int windowY = 0;
+		window->winGetPosition(&windowX, &windowY);
+		if (windowY < lanY)
+		{
+			window->winHide(TRUE);
+		}
+		else
+		{
+			window->winSetPosition(windowX, windowY - shift);
+		}
+	}
+}
+#endif
+
 void GenOnlineOptionsMenuInit( Bool locked, OptionPreferences &pref )
 {
 	OptionUpdateScope scope;
@@ -1830,6 +1875,9 @@ void GenOnlineOptionsMenuInit( Bool locked, OptionPreferences &pref )
 	{
 		networkLock();
 	}
+#if defined(RTS_REMASTER_OFFLINE)
+	optionOfflineNetworkPage();
+#endif
 	optionJoinTabs();
 	optionSliderValuesShow();
 	optionInfoInit();

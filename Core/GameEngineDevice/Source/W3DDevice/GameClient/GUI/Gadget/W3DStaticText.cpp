@@ -54,6 +54,7 @@
 #include "GameClient/GadgetListBox.h"
 #endif
 #include "GameClient/GadgetStaticText.h"
+#include "GameClient/ZhrMenuStyle.h"
 #include "W3DDevice/GameClient/W3DGameWindow.h"
 #include "W3DDevice/GameClient/W3DGadget.h"
 #include "W3DDevice/GameClient/W3DDisplay.h"
@@ -186,6 +187,20 @@ void W3DGadgetStaticTextDraw( GameWindow *window, WinInstanceData *instData )
 	}
 
 #if defined(GENONLINE)
+	// Zero Hour Remastered (modern menus): a filled near-black text box of the LAN lobby, LAN game setup or Direct Connect
+	// (Direct Connect's Local IP) takes the navy and panel-blue edge of the modern fields in the modern shell.
+	if( backColor != WIN_COLOR_UNDEFINED && (backColor >> 24) != 0 && ZhrModernLanWindow( window ) )
+	{
+		UnsignedByte red, green, blue, alpha;
+		GameGetColorComponents( backColor, &red, &green, &blue, &alpha );
+		if( red < 24 && green < 24 && blue < 48 )
+		{
+			backColor = GameMakeColor( 18, 28, 70, 205 );
+			if( backBorder != WIN_COLOR_UNDEFINED && (backBorder >> 24) != 0 )
+				backBorder = GameMakeColor( ZHR_COLOR_BLUE_RGB, 255 );
+		}
+	}
+
 	// GenOnline @tweak arcticdolphin 08/11/2026 With the GO kit, a layout border in a kit or palette line colour draws at the kit line weight.
 	Color kitFrameColor;
 	Bool kitFrame = GadgetListBoxGetKitFrameColor( backBorder, &kitFrameColor );

@@ -45,6 +45,7 @@
 #include "Common/PlayerTemplate.h"
 #include "GameNetwork/LANAPICallbacks.h" // for acceptTrueColor, etc
 #include "GameClient/ChallengeGenerals.h"
+#include "GameClient/ZhrMenuStyle.h"
 
 
 // -----------------------------------------------------------------------------
@@ -219,8 +220,10 @@ void PopulateColorComboBox(Int comboBox, GameWindow *comboArray[], GameInfo *myG
 	GadgetComboBoxReset(comboArray[comboBox]);
 
 	MultiplayerColorDefinition *def = TheMultiplayerSettings->getColor(PLAYERTEMPLATE_RANDOM);
+	// Zero Hour Remastered (modern menus): in the modern shell the random colour reads "Any" instead of the retail "???"
+	// ("Random" does not fit the narrow colour column); Classic keeps "???". Menu text only.
 	Int newIndex = GadgetComboBoxAddEntry(comboArray[comboBox],
-		(isObserver)?TheGameText->fetch("GUI:None"):TheGameText->fetch("GUI:???"), def->getColor());
+		(isObserver)?TheGameText->fetch("GUI:None"):(ZhrModernShell() ? UnicodeString(L"Any") : TheGameText->fetch("GUI:???")), def->getColor());
 	GadgetComboBoxSetItemData(comboArray[comboBox], newIndex, (void *)-1);
 
 	if (isObserver)

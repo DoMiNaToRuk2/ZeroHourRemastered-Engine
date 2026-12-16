@@ -528,6 +528,13 @@ namespace ZhrMapSelect
 		}
 		if (TheGlobalData && TheGlobalData->m_headless)
 			mode = 0;
+#if defined(GENONLINE)
+		// Generals Online's own map list (MapSelectList) has its own search field and favourites in its own layout; our search
+		// box and favourite button were placed for the retail layout and showed as a stray box over GO's map screen.
+		if (mode)
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterMapSelect: off, Generals Online's map list has its own search and favourites");
+		mode = 0;
+#endif
 		s_mode = mode;
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterMapSelect: %s (map search box, favourites first, larger preview on hover; menus only)", mode ? "on" : "off");
 		return mode == 1;
