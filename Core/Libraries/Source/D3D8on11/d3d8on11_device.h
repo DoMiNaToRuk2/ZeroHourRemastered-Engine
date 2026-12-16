@@ -1168,6 +1168,7 @@ private:
 	ID3D11VertexShader* m_shadowFullVS = nullptr;	///< the full-screen triangle of the multiply
 	ID3D11PixelShader* m_shadowApplyPS = nullptr;
 	ID3D11PixelShader* m_shadowApplyMSPS = nullptr;	///< per sample, the multisampled scene depth
+	ID3D11PixelShader* m_shadowApplyMSStPS = nullptr;	///< the same for the stencil path (no discard, early stencil test)
 	ID3D11Buffer* m_shadowCasterCB = nullptr;	///< dynamic: world x light view-projection, the alpha test
 	ID3D11Buffer* m_shadowApplyCB = nullptr;
 	ID3D11RasterizerState* m_shadowCasterRS = nullptr;	///< no culling, slope-scaled bias, no depth clip
@@ -1537,6 +1538,7 @@ private:
 	ID3D11PixelShader* m_aoShadowPS = nullptr;	///< shadows' ps_apply_lit, ps_apply_px_ms_lit, ps_apply_ms_lit
 	ID3D11PixelShader* m_aoShadowPxMSPS = nullptr;
 	ID3D11PixelShader* m_aoShadowMSPS = nullptr;
+	ID3D11PixelShader* m_aoShadowMSStPS = nullptr;	///< perf: its stencil-path twin (ps_apply_ms_lit_st)
 	ID3D11BlendState* m_aoShadowBlend = nullptr;	///< target 0 the shadows' multiply, target 1 written
 	ID3D11Texture2D* m_aoColor = nullptr;	///< one sample per pixel: the world drawn so far (multi-bounce's albedo)
 	ID3D11ShaderResourceView* m_aoColorSRV = nullptr;

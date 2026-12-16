@@ -598,6 +598,18 @@ float4 ps_apply_ms(float4 position : SV_Position, uint sampleIndex : SV_SampleIn
 	return Masked(ShadeSample(px, sampleIndex), m);
 }
 
+// perf (weak GPUs): the per-sample pass when the per-pixel pass has marked its pixels in a stencil (perf P1). The stencil test
+// (stencil 0 = exactly the pixels IsEdge picks: the per-pixel pass discards those and marks every other one) now runs BEFORE
+// the shader, so the shader runs only on edge pixels; with the IsEdge discard the GPU had to run it on every sample first
+// (a discard turns off the early stencil test). Same samples shaded with the same values: the picture is identical.
+[earlydepthstencil]
+float4 ps_apply_ms_st(float4 position : SV_Position, uint sampleIndex : SV_SampleIndex) : SV_Target
+{
+	const int2 px = int2(position.xy);
+	const float m = g_realSun.w > 0.5 ? MaskValue(g_maskMS.Load(px, sampleIndex)) : 0.0;
+	return Masked(ShadeSample(px, sampleIndex), m);
+}
+
 // ---------------------------------------------------------------------------------------------------
 // F4 chunk 3: the receivers' pass while the ambient occlusion is armed with its ambient model. The same multiply into the world
 // (SV_Target0, the same blend) and the sun's visibility into the occlusion's R8 "lit" target (SV_Target1, written, not blended),
@@ -650,6 +662,17 @@ LitOut ps_apply_ms_lit(float4 position : SV_Position, uint sampleIndex : SV_Samp
 	const int2 px = int2(position.xy);
 	if (!IsEdge(px))
 		discard;
+	const float m = g_realSun.w > 0.5 ? MaskValue(g_maskMS.Load(px, sampleIndex)) : 0.0;
+	LitOut o;
+	o.colour = Masked(ShadeSampleL(px, sampleIndex, o.lit), m);
+	return o;
+}
+
+/// perf (weak GPUs): ps_apply_ms_lit for the stencil path (see ps_apply_ms_st)
+[earlydepthstencil]
+LitOut ps_apply_ms_lit_st(float4 position : SV_Position, uint sampleIndex : SV_SampleIndex)
+{
+	const int2 px = int2(position.xy);
 	const float m = g_realSun.w > 0.5 ? MaskValue(g_maskMS.Load(px, sampleIndex)) : 0.0;
 	LitOut o;
 	o.colour = Masked(ShadeSampleL(px, sampleIndex, o.lit), m);

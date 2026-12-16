@@ -62,6 +62,7 @@
 #include "shadow_full_vs.h"
 #include "shadow_apply_ps.h"
 #include "shadow_apply_ms_ps.h"
+#include "shadow_apply_ms_st_ps.h"
 #include "shadow_apply_px_ms_ps.h"
 #include "shadow_min_ps.h"
 
@@ -706,6 +707,8 @@ bool NativeDevice8::EnsureShadowObjects()
 			hr = m_device->CreatePixelShader(g_shadow_apply_ps, sizeof(g_shadow_apply_ps), nullptr, &m_shadowApplyPS);
 		if (SUCCEEDED(hr))
 			hr = m_device->CreatePixelShader(g_shadow_apply_ms_ps, sizeof(g_shadow_apply_ms_ps), nullptr, &m_shadowApplyMSPS);
+		if (SUCCEEDED(hr))
+			hr = m_device->CreatePixelShader(g_shadow_apply_ms_st_ps, sizeof(g_shadow_apply_ms_st_ps), nullptr, &m_shadowApplyMSStPS);
 		if (SUCCEEDED(hr))
 			hr = m_device->CreatePixelShader(g_shadow_apply_px_ms_ps, sizeof(g_shadow_apply_px_ms_ps), nullptr, &m_shadowApplyPxMSPS);
 		if (SUCCEEDED(hr))
@@ -1691,6 +1694,11 @@ void NativeDevice8::ShadowApply()
 		m_context->PSSetShader(litRTV ? m_aoShadowMSPS : m_shadowApplyMSPS, nullptr, 0);
 		if (pxStencil)
 		{
+			// perf (weak GPUs): the twin without the IsEdge discard, so the stencil test runs before the shader (~40% of the frame on
+			// an integrated GPU was this pass running on every sample)
+			ID3D11PixelShader* st = litRTV ? m_aoShadowMSStPS : m_shadowApplyMSStPS;
+			if (st)
+				m_context->PSSetShader(st, nullptr, 0);
 			m_context->OMSetDepthStencilState(m_shadowPxTestDS, 0);	// stencil 0: the pixels the first draw left out
 			++m_shadowPxStencilApplies;
 		}
@@ -1811,6 +1819,7 @@ void NativeDevice8::ReleaseShadow()
 	SafeRelease(m_shadowFullVS);
 	SafeRelease(m_shadowApplyPS);
 	SafeRelease(m_shadowApplyMSPS);
+	SafeRelease(m_shadowApplyMSStPS);
 	SafeRelease(m_shadowApplyPxMSPS);
 	SafeRelease(m_shadowMinPS);
 	SafeRelease(m_shadowPointSampler);

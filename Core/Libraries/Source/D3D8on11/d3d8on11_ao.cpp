@@ -51,6 +51,7 @@
 #include "shadow_apply_lit_ps.h"
 #include "shadow_apply_px_ms_lit_ps.h"
 #include "shadow_apply_ms_lit_ps.h"
+#include "shadow_apply_ms_lit_st_ps.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -827,6 +828,7 @@ void NativeDevice8::ReleaseAo()
 	SafeRelease(m_aoShadowPS);
 	SafeRelease(m_aoShadowPxMSPS);
 	SafeRelease(m_aoShadowMSPS);
+	SafeRelease(m_aoShadowMSStPS);
 	SafeRelease(m_aoShadowBlend);
 	SafeRelease(m_aoColorSRV);
 	SafeRelease(m_aoColor);
@@ -922,6 +924,8 @@ bool NativeDevice8::EnsureAoShadowVariant()
 	if (SUCCEEDED(hr))
 		hr = m_device->CreatePixelShader(g_shadow_apply_ms_lit_ps, sizeof(g_shadow_apply_ms_lit_ps), nullptr, &m_aoShadowMSPS);
 	if (SUCCEEDED(hr))
+		hr = m_device->CreatePixelShader(g_shadow_apply_ms_lit_st_ps, sizeof(g_shadow_apply_ms_lit_st_ps), nullptr, &m_aoShadowMSStPS);
+	if (SUCCEEDED(hr))
 	{
 		D3D11_BLEND_DESC bd = {};
 		m_shadowMultiply->GetDesc(&bd);	// target 0 exactly the shadows' multiply
@@ -945,6 +949,7 @@ bool NativeDevice8::EnsureAoShadowVariant()
 		SafeRelease(m_aoShadowPS);
 		SafeRelease(m_aoShadowPxMSPS);
 		SafeRelease(m_aoShadowMSPS);
+		SafeRelease(m_aoShadowMSStPS);
 		SafeRelease(m_aoShadowBlend);
 		m_aoLitFailed = true;
 		return false;
