@@ -357,7 +357,7 @@ void RemasterNukeCloud_FrameBegin()
 		}
 		if (s_available)
 		{
-			W3DRemasterCloudDesc clouds[2];
+			W3DRemasterCloudDesc clouds[ZHRNuke::PRIM_COUNT];
 			// night maps: the fire glows deep orange / red and the smoke is darker (0 on day maps = the day look exactly)
 			float night = 0.0f;
 			if (TheGlobalData != nullptr)

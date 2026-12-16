@@ -63,7 +63,9 @@ namespace ZHRNuke
 		float scale;		///< profileScale(): billow size and light reach
 		float uScale;		///< age -> "Nuclear Missile fireball seconds" (the colour and heat clock)
 		float grey;			///< Profile::grey
-		int fireOnly;		///< Profile::fireOnly (P_FIREBALL = the fireball, P_CAP = the low smoke puff, the rest unused)
+		int fireOnly;		///< Profile::fireOnly (1: P_FIREBALL = the fireball, P_CAP = the low smoke puff, the rest unused;
+							///< 2: P_FIREBALL ball, P_RIM dark collar, P_CAP fiery base smoke, P_STEM fire column, P_SURGE dust ring)
+		float heat;			///< FIREBALL_COLLAR: 1 white-hot .. 0 cold smoke (the night colour ramp is chosen from it)
 		float bounds[3];	///< centre of a box that holds everything
 		float extent[3];	///< half sizes of that box
 	};
@@ -94,6 +96,11 @@ namespace ZHRNuke
 		float grey;			///< 0..1 how grey the smoke is (the classic Nuclear Missile smoke is grey, the small ones warm)
 		int fireOnly;		///< 1 = no mushroom: one round fireball that climbs a little and cools to dark smoke, plus a faint low
 							///< smoke puff (the classic NukeCannon* effect has no visible stem, cap on a stalk or dust ring)
+							///< 2 = FIREBALL_COLLAR: a big glowing ball in a dark rolling smoke collar over low fiery base smoke
+		// FIREBALL_COLLAR look (fireOnly 2)
+		float ballK;		///< ball radius / measured capR (the classic ball's visible size at +3 s)
+		float baseK;		///< base smoke radius / ball radius
+		float heatTau;		///< heat falls as exp(-t / (heatTau x life)): white-yellow -> orange -> red -> smoke
 	};
 
 	/// The classic numbers of each family (INIZH.big, FX list offsets and delays included), used for any part that is not seen.
@@ -109,6 +116,7 @@ namespace ZHRNuke
 			p.surgeR = 34.0f; p.life = 8.17f;
 			p.fireK = 0.8f; p.capK = 1.0f; p.surgeK = 0.0f; p.fadeA = 0.5f; p.fadeB = 1.0f; p.grey = 0.0f;
 			p.fireOnly = 1;
+			p.ballK = 1.0f; p.baseK = 1.0f; p.heatTau = 0.3f;
 		}
 		else if (family == FAMILY_GLA)
 		{
@@ -117,8 +125,11 @@ namespace ZHRNuke
 			p.ringR = 45.0f; p.ringZ0 = 50.0f; p.ringZ1 = 170.0f; p.ringT0 = 1.0f; p.ringT1 = 14.8f;
 			p.stemR = 40.0f; p.stemTop = 207.0f; p.stemT0 = 2.0f; p.stemT1 = 16.2f;
 			p.surgeR = 120.0f; p.life = 22.33f;
-			p.fireK = 1.1f; p.capK = 1.0f; p.surgeK = 1.0f; p.fadeA = 0.3f; p.fadeB = 0.8f; p.grey = 0.3f;
-			p.fireOnly = 0;
+			p.fireK = 1.1f; p.capK = 1.0f; p.surgeK = 0.0f; p.fadeA = 0.45f; p.fadeB = 0.95f; p.grey = 0.15f;
+			// the classic GLA nuke (user's reference picture, 2026-12-16): a yellow ball in a dark smoke collar over red-orange
+			// smoke at the foot, no dust ring
+			p.fireOnly = 2;
+			p.ballK = 0.9f; p.baseK = 1.4f; p.heatTau = 0.36f;
 		}
 		else
 		{
@@ -128,8 +139,10 @@ namespace ZHRNuke
 			p.ringR = 50.0f; p.ringZ0 = 50.0f; p.ringZ1 = 250.0f; p.ringT0 = 1.0f; p.ringT1 = 14.8f;
 			p.stemR = 45.0f; p.stemTop = 280.0f; p.stemT0 = 2.0f; p.stemT1 = 16.2f;
 			p.surgeR = 150.0f; p.life = 22.33f;
-			p.fireK = 1.3f; p.capK = 1.35f; p.surgeK = 1.6f; p.fadeA = 0.3f; p.fadeB = 0.8f; p.grey = 0.7f;
-			p.fireOnly = 0;
+			p.fireK = 1.3f; p.capK = 1.35f; p.surgeK = 1.0f; p.fadeA = 0.45f; p.fadeB = 0.95f; p.grey = 0.6f;
+			// the GLA nuke's look at the Nuclear Missile's own size: a bigger, whiter ball and the wide grey ground smoke
+			p.fireOnly = 2;
+			p.ballK = 0.95f; p.baseK = 1.3f; p.heatTau = 0.45f;
 		}
 	}
 
@@ -275,6 +288,118 @@ namespace ZHRNuke
 		s.light.radius = fbR * 3.0f;
 	}
 
+	inline void clearPrims(float x, float y, float groundZ, Shape& s)
+	{
+		for (int i = 0; i < PRIM_COUNT; ++i)
+		{
+			Prim& p = s.prim[i];
+			p.type = PRIM_ELLIPSOID;
+			p.c[0] = x; p.c[1] = y; p.c[2] = groundZ;
+			p.rx = p.rz = 1.0f;
+			p.squash = 1.0f;
+			p.density = 0.0f;
+			p.albedo[0] = p.albedo[1] = p.albedo[2] = 0.0f;
+			p.emit[0] = p.emit[1] = p.emit[2] = 0.0f;
+			p.billow = 0.0f;
+		}
+	}
+
+	inline void setEmit(Prim& p, const float hc[3], float e) { p.emit[0] = hc[0] * e; p.emit[1] = hc[1] * e; p.emit[2] = hc[2] * e; }
+	inline void setAlbedo(Prim& p, float r, float g, float b) { p.albedo[0] = r; p.albedo[1] = g; p.albedo[2] = b; }
+
+	/// FIREBALL_COLLAR (the big family, Nuke* and NukeGLA*): the classic GLA nuke's look at each effect's own size, height and
+	/// timing. A big ball lit from inside climbs from the classic fireball height towards the classic cap height and cools from
+	/// white-yellow through orange and red to dark smoke; a dark smoke collar rolls outward round its lower half; fiery smoke
+	/// billows low round the foot; a short wide fire column joins them once the ball has lifted off; the Nuclear Missile also
+	/// throws a wide grey dust ring along the ground. No thin mushroom stem.
+	inline void fireballCollarShape(const Profile& P, float t, float x, float y, float groundZ, Shape& s)
+	{
+		clearPrims(x, y, groundZ, s);
+		const float life = P.life;
+		const float tl = t / life;
+		const float h = expf(-t / (P.heatTau * life));
+		s.heat = h;
+		float hc[3], hcBase[3], hcCol[3];
+		heatColour(h, hc);
+		heatColour(h * 0.58f, hcBase);
+		heatColour(h * 1.5f, hcCol);	// the column is the hot updraft: it stays yellow longer than the ball's surface
+		const float flash = expf(-t / 0.5f);
+		const float E = 6.0f * flash + 3.4f * powf(h, 1.8f);
+		const float Ef = E - 6.0f * flash;
+		const float cool = smooth(0.3f, 0.85f, 1.0f - h);
+
+		// the ball: full size in about a second, then it swells a little as it climbs
+		const float R0 = P.ballK * P.capR;
+		const float Rb = R0 * (0.3f + 0.7f * rise(t, 0.45f)) * (1.0f + 0.18f * smooth(0.0f, 1.0f, tl));
+		// the RTS camera sits ~450 up: the ball's top stays below ~310 (higher reads as a flat ceiling)
+		float zTop = 0.85f * P.capZ1;
+		if (zTop > 310.0f - 1.18f * R0) zTop = 310.0f - 1.18f * R0;
+		if (zTop < P.fireZ0) zTop = P.fireZ0;
+		const float tau = clamp01(t / (0.85f * life));
+		float zb = groundZ + P.fireZ0 + (zTop - P.fireZ0) * (1.0f - powf(1.0f - tau, 1.6f));
+		if (zb < groundZ + 0.75f * Rb) zb = groundZ + 0.75f * Rb;
+		Prim& fb = s.prim[P_FIREBALL];
+		fb.c[2] = zb;
+		fb.rx = Rb; fb.rz = Rb * mixf(0.96f, 0.84f, cool);
+		fb.density = s.fade;
+		setAlbedo(fb, mixf(0.76f, 0.24f, cool), mixf(0.60f, 0.22f, cool), mixf(0.45f, 0.20f, cool));
+		setEmit(fb, hc, E);
+		fb.billow = mixf(1.0f, 0.5f, cool);
+
+		// the dark collar round the ball's lower half, rolling outward
+		Prim& co = s.prim[P_RIM];
+		co.type = PRIM_TORUS;
+		co.rx = Rb * (0.74f + 0.2f * rise(t, 4.0f));
+		co.rz = Rb * (0.38f + 0.06f * rise(t, 4.0f));
+		co.squash = 0.8f;
+		co.c[2] = zb - 0.32f * Rb;
+		co.density = s.fade * smooth(0.3f, 1.6f, t);
+		setAlbedo(co, mixf(0.2f, 0.26f, cool), mixf(0.2f, 0.25f, cool), mixf(0.15f, 0.23f, cool));
+		setEmit(co, hcBase, 0.05f * E);
+		co.billow = 0.8f;
+
+		// the fiery smoke billowing low round the foot (red-orange while the fire burns, then dust; the missile's greys more)
+		Prim& ba = s.prim[P_CAP];
+		const float Rs = P.baseK * R0 * (0.5f + 0.5f * rise(t, 1.2f)) * (1.0f + 0.15f * smooth(0.0f, 1.0f, tl));
+		ba.rx = Rs; ba.rz = Rs * 0.27f;
+		ba.c[2] = groundZ + ba.rz * 0.8f;
+		ba.density = s.fade * smooth(0.15f, 1.0f, t) * (1.0f - smooth(0.3f * life, 0.7f * life, t));
+		const float dg = P.grey * cool;
+		setAlbedo(ba, mixf(mixf(0.66f, 0.46f, cool), 0.50f, dg), mixf(mixf(0.47f, 0.40f, cool), 0.48f, dg), mixf(mixf(0.33f, 0.35f, cool), 0.45f, dg));
+		setEmit(ba, hcBase, 0.6f * Ef + 1.5f * flash);
+		ba.billow = 0.9f;
+
+		// a short wide fire column under the ball once it has lifted clear of the base smoke
+		Prim& fc = s.prim[P_STEM];
+		fc.type = PRIM_CAPSULE;
+		const float colTop = zb - 0.55f * Rb - groundZ;
+		const float baseTop = 2.0f * ba.rz;
+		fc.rx = Rb * 0.48f;
+		fc.rz = colTop > 1.0f ? colTop : 1.0f;
+		fc.squash = 1.25f;
+		fc.density = s.fade * smooth(baseTop * 0.8f, baseTop + 0.5f * Rb, colTop) * smooth(0.12f, 0.32f, h) * 0.8f;
+		setAlbedo(fc, mixf(0.62f, 0.40f, cool), mixf(0.46f, 0.36f, cool), mixf(0.34f, 0.32f, cool));
+		setEmit(fc, hcCol, 2.4f * powf(h, 0.9f) * (1.0f - flash));
+		fc.billow = 1.0f;
+
+		// the wide grey dust ring the classic Nuclear Missile throws along the ground
+		Prim& su = s.prim[P_SURGE];
+		su.type = PRIM_TORUS;
+		su.rx = P.surgeR * 0.55f * (0.35f + 0.65f * rise(t, 1.6f));
+		su.rz = P.surgeR * 0.3f * (0.6f + 0.4f * rise(t, 3.0f));
+		su.squash = 0.5f;
+		su.c[2] = groundZ + su.rz * su.squash * 0.8f;
+		su.density = s.fade * P.surgeK * smooth(0.1f, 0.7f, t) * (1.0f - smooth(0.45f * life, 0.85f * life, t)) * 0.75f;
+		setAlbedo(su, mixf(0.64f, 0.62f, P.grey), mixf(0.55f, 0.60f, P.grey), mixf(0.45f, 0.57f, P.grey));
+		setEmit(su, hcBase, 0.12f * Ef + 0.8f * flash);
+		su.billow = 0.7f;
+
+		s.light.p[0] = x; s.light.p[1] = y; s.light.p[2] = zb;
+		const float g = (4.0f * flash + 2.2f * powf(h, 1.5f)) * s.fade;
+		s.light.col[0] = hc[0] * g; s.light.col[1] = hc[1] * g; s.light.col[2] = hc[2] * g;
+		s.light.radius = Rb * 2.5f;
+	}
+
 	/// The shape at age t seconds, following the classic effect P of this blast; groundZ = ground height under the blast;
 	/// windX / windY = how far the wind has carried something at cap height by now (units). Returns false once the cloud is gone.
 	inline bool shapeAt(const Profile& P, float t, float x, float y, float groundZ, float windX, float windY, Shape& s)
@@ -294,6 +419,13 @@ namespace ZHRNuke
 		s.fade = smooth(0.0f, 0.15f, t) * (1.0f - smooth(P.fadeA * life, P.fadeB * life, t));
 		s.grey = P.grey;
 		s.fireOnly = P.fireOnly;
+		s.heat = 0.0f;
+		if (P.fireOnly == 2)
+		{
+			fireballCollarShape(P, t, x, y, groundZ, s);
+			finishBounds(s);
+			return true;
+		}
 		if (P.fireOnly)
 		{
 			fireOnlyShape(P, t, x, y, groundZ, s);
@@ -426,10 +558,11 @@ namespace ZHRNuke
 	inline float cap64(float v) { return v < 0.0f ? 0.0f : (v > 64.0f ? 64.0f : v); }
 
 	/// The shape as clouds for the shared cloud renderer (W3DRemasterClouds_Add, immediate mode): [0] the mushroom (stem, cap,
-	/// ground ring), [1] the fireball (a glowing ball). Returns how many to draw (0..2); groundZ = the ground under the blast.
+	/// ground ring), [1] the fireball (a glowing ball); FIREBALL_COLLAR: up to PRIM_COUNT. Returns how many to draw;
+	/// groundZ = the ground under the blast.
 	/// night = nightAmount() of the scene: 0 = the day look exactly; at night the fire glows deep orange / red from the core
 	/// (tighter glow, no blue in it) and the smoke is darker, so it cools to dark grey and never reads salmon pink.
-	inline int toClouds(const Shape& s, float t, float life, float x, float y, float groundZ, float seed, W3DRemasterCloudDesc out[2], float night = 0.0f)
+	inline int toClouds(const Shape& s, float t, float life, float x, float y, float groundZ, float seed, W3DRemasterCloudDesc out[PRIM_COUNT], float night = 0.0f)
 	{
 		const float S = s.scale;
 		const float u = t * s.uScale;
@@ -447,6 +580,90 @@ namespace ZHRNuke
 		// while the fire is still alive - it then lights a neutral grey, and the glow on it reads orange
 		const float warm = night * (1.0f - smooth(8.0f, 16.0f, u));
 		const float tint[3] = { smokeDark * mixf(1.0f, 1.06f, warm), smokeDark, smokeDark * mixf(1.0f, 0.72f, warm) };
+		if (s.fireOnly == 2)
+		{
+			// ball, collar, base smoke, fire column, dust ring; at night the fire takes the deep orange ramp
+			float hn[3], hd[3];
+			heatColourNight(s.heat, hn);
+			heatColour(s.heat, hd);
+			static const int order[PRIM_COUNT] = { P_FIREBALL, P_RIM, P_CAP, P_STEM, P_SURGE };
+			for (int i = 0; i < PRIM_COUNT; ++i)
+			{
+				const int id = order[i];
+				const Prim& p = s.prim[id];
+				if (p.density <= 0.004f || (id == P_STEM && p.rz < 4.0f))
+					continue;
+				W3DRemasterCloudDesc& d = out[n++];
+				float em[3];
+				for (int k = 0; k < 3; ++k)
+					em[k] = mixf(p.emit[k], hd[k] > 0.01f ? p.emit[k] / hd[k] * hn[k] : p.emit[0] * hn[k], night);
+				if (p.type == PRIM_TORUS)
+				{
+					ZhrCloudsMath::defaults(d, W3DREMASTER_CLOUD_TORUS);
+					d.radius = p.rx + p.rz;
+					d.shapeParams[0] = p.rx / d.radius;
+					d.height = 2.0f * p.rz * p.squash;
+					d.z = p.c[2] - p.rz * p.squash;
+				}
+				else if (p.type == PRIM_CAPSULE)
+				{
+					ZhrCloudsMath::defaults(d, W3DREMASTER_CLOUD_COLUMN);
+					d.radius = p.rx;
+					d.shapeParams[0] = p.squash;
+					d.height = p.rz;
+					d.z = p.c[2];
+				}
+				else
+				{
+					ZhrCloudsMath::defaults(d, W3DREMASTER_CLOUD_PUFF);
+					d.radius = p.rx;
+					d.height = 2.0f * p.rz;
+					d.z = p.c[2] - p.rz;
+				}
+				d.x = p.c[0]; d.y = p.c[1];
+				d.opacity = p.density;
+				const bool ball = id == P_FIREBALL;
+				// how much of the fire's own light shows on the lit and shaded sides (the collar and the dust stay smoke)
+				const float emLit = ball || id == P_STEM ? 0.3f : 0.18f;
+				const float emShade = ball ? 0.55f : (id == P_STEM ? 0.5f : 0.35f);
+				for (int k = 0; k < 3; ++k)
+				{
+					d.litColor[k] = cap4(p.albedo[k] * 1.3f * tint[k] + em[k] * emLit);
+					d.shadeColor[k] = cap4(p.albedo[k] * 0.38f * tint[k] + em[k] * emShade);
+				}
+				if (ball)
+				{
+					// the ball's own glow, with dark veins and hotter cells through its surface (cloud shader: puff p0)
+					for (int k = 0; k < 3; ++k)
+						d.glowColor[k] = cap64(em[k] * 1.6f);
+					d.glowRadius = p.rx * 1.55f;
+					d.glowX = p.c[0]; d.glowY = p.c[1]; d.glowZ = p.c[2];
+					d.shapeParams[0] = 1.0f;
+					d.density = mixf(3.0f, 1.8f, 1.0f - s.heat);
+					d.noiseScale = S * 46.0f;
+					d.shadow = 0.35f;
+					d.rise = S * 22.0f;
+					d.windDrift = 0.2f;
+				}
+				else
+				{
+					// the rest is lit by the ball (the collar's underside, the base smoke from above)
+					for (int k = 0; k < 3; ++k)
+						d.glowColor[k] = cap64(s.light.col[k] * (id == P_RIM ? 0.9f : 0.6f) + em[k] * 1.2f);
+					d.glowX = s.light.p[0]; d.glowY = s.light.p[1];
+					d.glowZ = id == P_CAP || id == P_SURGE ? p.c[2] + p.rz : s.light.p[2];
+					d.glowRadius = id == P_SURGE ? p.rx + p.rz : (id == P_CAP ? p.rx * 1.3f : s.light.radius * 0.8f);
+					d.density = id == P_RIM ? 2.6f : (id == P_STEM ? 1.6f : 2.0f);
+					d.noiseScale = S * (id == P_RIM ? 30.0f : (id == P_STEM ? 30.0f : 40.0f));
+					d.shadow = id == P_SURGE ? 0.3f : 0.4f;
+					d.rise = S * (id == P_STEM ? 40.0f : (id == P_RIM ? 6.0f : (id == P_CAP ? 9.0f : 3.0f)));
+					d.windDrift = id == P_SURGE ? 0.5f : 0.3f;
+				}
+				d.churn = 1.0f + 2.0f * p.billow;
+				d.seed = seed + 130.0f * (float)i;
+			}
+			return n;
+		}
 		if (s.fireOnly)
 		{
 			// [0] the fireball, [1] the low smoke puff: plain colours, the night look only darkens the smoke

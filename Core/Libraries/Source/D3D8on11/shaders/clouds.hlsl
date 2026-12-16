@@ -374,7 +374,20 @@ CloudOut ps_main(CloudVertex input)
                         const float energy = exp(-g2 * 2.37) * (.18 + .82 * exp(-ext * 27.0));
                         L += glow * energy * lerp(.12, 1.92, coal) * float3(1., .55+1.34*coal*coal, 1.);
                     } else {
-                        L += glow * exp(-g2 * 2.2) * (0.4 + 0.6 * exp(-ext * 30.0));
+						// a fire ball (puff, p0 > 0): thin dark veins where the noise crosses its middle and hotter
+						// yellow cells between them, so the glowing surface looks turbulent instead of a flat lamp
+						float fk = 1.0;
+						float3 ft = 1.0;
+						const float fm = (uint)g_c1[s].y == 2u ? saturate(g_c7[s].x) : 0.0;
+						[branch] if (fm > 0.0)
+						{
+							const float4 m = g_noise.SampleLevel(g_wrap, NoisePoint(s, p) * 1.6, 0);
+							const float vein = smoothstep(0.02, 0.11, abs(m.g - 0.5));
+							const float cell = smoothstep(0.35, 0.8, m.b + 0.15 * sunT);
+							fk = lerp(1.0, (0.22 + 0.78 * vein) * lerp(0.65, 1.55, cell), fm);
+							ft = float3(1.0, lerp(1.0, 0.8 + 0.35 * cell * vein, fm), lerp(1.0, 0.6 + 0.7 * cell * vein, fm));
+						}
+                        L += glow * ft * fk * exp(-g2 * 2.2) * (0.4 + 0.6 * exp(-ext * 30.0));
                     }
 				}
 				const float stepT = exp(-ext * stepW);

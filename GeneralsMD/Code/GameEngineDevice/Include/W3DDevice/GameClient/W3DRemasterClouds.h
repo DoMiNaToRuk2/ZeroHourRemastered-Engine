@@ -31,7 +31,7 @@
 //             [3] see-through 0..1 (units standing in the fog show through this much more); desc.ground = the ground under it
 //   MUSHROOM: [0] stem radius, [1] cap centre height, [2] cap half thickness (x height), [3] cap radius (x radius),
 //             [4] ground ring radius (x radius, 0 = none), [5] ground ring thickness (x height)
-//   PUFF:     none (a heap; height = 2 x radius gives a ball)
+//   PUFF:     [0] fire ball surface 0..1 (dark veins and hot cells in its glow; 0 = plain glow). A heap; height = 2 x radius gives a ball
 
 #pragma once
 
