@@ -37,7 +37,7 @@
 #include "GameLogic/TerrainLogic.h"
 #include "W3DDevice/GameClient/W3DRemasterClouds.h"
 #include "W3DDevice/GameClient/W3DRemasterNukeCloudMath.h"
-#include "GameNetwork/GeneralsOnline/NGMP_include.h"	// NetworkLog (release log)
+#include "GameNetwork/GenOnline/GenOnlineInclude.h"	// NetworkLog (release log)
 
 namespace
 {

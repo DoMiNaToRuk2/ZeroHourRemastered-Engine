@@ -24,8 +24,9 @@
 #include "GameClient/MapUtil.h"
 #include "GameClient/Mouse.h"
 #include "GameClient/Shell.h"
-#include "GameNetwork/GeneralsOnline/NGMP_include.h"	// NetworkLog (release log)
+#include "GameNetwork/GenOnline/GenOnlineInclude.h"	// NetworkLog (release log)
 
+#include <algorithm>
 #include <map>
 #include <set>
 #include <stdio.h>
@@ -389,7 +390,7 @@ namespace
 		if (ex > 0.0f && ey > 0.0f)
 		{
 			const Int iw = lr.x - ul.x, ih = lr.y - ul.y;
-			const Int icon = max(12, (Int)((Real)SUPPLY_TECH_SIZE * (Real)h / 300.0f));
+			const Int icon = std::max(12, (Int)((Real)SUPPLY_TECH_SIZE * (Real)h / 300.0f));
 			struct Icons { const Coord3DList* list; const char* name; };
 			const Icons icons[2] = { { &mmd->m_techPositions, "TecBuilding" }, { &mmd->m_supplyPositions, "Cash" } };
 			for (int k = 0; k < 2; ++k)
@@ -405,7 +406,7 @@ namespace
 				}
 			}
 			// start positions: numbered boxes
-			const Int box = max(14, (Int)(18.0f * (Real)h / 300.0f));
+			const Int box = std::max(14, (Int)(18.0f * (Real)h / 300.0f));
 			AsciiString wp;
 			for (Int i = 0; i < mmd->m_numPlayers && i < MAX_SLOTS && mmd->m_isMultiplayer; ++i)
 			{
@@ -598,7 +599,7 @@ namespace ZhrMapSelect
 		{
 			Int bx, by, bw, bh;
 			screenRect(border, bx, by, bw, bh);
-			top = by - max(2, rowH / 10) - rowH;
+			top = by - std::max(2, rowH / 10) - rowH;
 		}
 		GameFont* font = listbox->winGetFont();
 
@@ -640,12 +641,12 @@ namespace ZhrMapSelect
 			}
 
 			// larger preview, shown while the mouse rests on the preview, to the left of it over the list
-			Int side = (Int)(2.2f * (Real)max(vw, vh));
-			side = min(side, vx - lx - 6);
+			Int side = (Int)(2.2f * (Real)std::max(vw, vh));
+			side = std::min(side, vx - lx - 6);
 			const Int screenH = TheDisplay->getHeight();
 			Int bx = vx - 6 - side;
 			Int by = vy + vh / 2 - side / 2;
-			by = max(4, min(by, screenH - 4 - side));
+			by = std::max(4, std::min(by, screenH - 4 - side));
 			if (side > vw)
 			{
 				s_big = TheWindowManager->winCreate(parent, WIN_STATUS_ENABLED | WIN_STATUS_NO_INPUT | WIN_STATUS_HIDDEN, bx - px, by - py, side, side, nullptr, nullptr);

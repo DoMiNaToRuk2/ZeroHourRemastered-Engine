@@ -1,5 +1,5 @@
 /*
-**	Command & Conquer Generals(tm)
+**	Command & Conquer Generals Zero Hour(tm)
 **	Copyright 2025 Electronic Arts Inc.
 **
 **	This program is free software: you can redistribute it and/or modify
@@ -32,9 +32,17 @@
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
 
 #include "Common/GameEngine.h"
+#if defined(GENONLINE)
+#include "Common/GlobalData.h"
+#include "Common/GOUIColors.h"
+#endif
 #include "Common/MultiplayerSettings.h"
 #include "Common/PlayerTemplate.h"
-#include "Common/Version.h"
+#if defined(GENONLINE)
+#include "Common/version.h"
+#else
+#include "Common/version.h"
+#endif
 #include "GameClient/AnimateWindowManager.h"
 #include "GameClient/WindowLayout.h"
 #include "GameClient/Gadget.h"
@@ -42,8 +50,21 @@
 #include "GameClient/Shell.h"
 #include "GameClient/KeyDefs.h"
 #include "GameClient/GameWindowManager.h"
+#if defined(GENONLINE)
+#include "GameClient/GadgetCheckBox.h"
+#endif
 #include "GameClient/GadgetComboBox.h"
 #include "GameClient/GadgetListBox.h"
+#if defined(GENONLINE)
+#include "GameClient/GadgetStaticText.h"
+#endif
+#include "GameClient/GadgetTextEntry.h"
+#if defined(GENONLINE)
+#include "GameClient/Display.h"
+#include "GameClient/DisplayString.h"
+#include "GameClient/DisplayStringManager.h"
+#include "GameClient/HeaderTemplate.h"
+#endif
 #include "GameClient/GameText.h"
 #include "GameClient/MapUtil.h"
 #include "GameClient/MessageBox.h"
@@ -60,23 +81,37 @@
 #include "GameNetwork/GameSpy/GSConfig.h"
 
 #include "Common/STLTypedefs.h"
-#include "GameNetwork/GeneralsOnline/NGMP_interfaces.h"
-#include "GameNetwork/GeneralsOnline/OnlineServices_LobbyInterface.h"
+#if defined(GENONLINE)
+#include "GameNetwork/GenOnline/GenOnlineInterfaces.h"
+#include "GameNetwork/GenOnline/GenOnlineLobbyInterface.h"
+#include "GameClient/GenOnlineMenus.h"
+#include "GameNetwork/GenOnline/GenOnlineAnticheatKind.h"
+#include "GameNetwork/GenOnline/GenOnlineGameFolder.h"
+#include "GameNetwork/GenOnline/GenOnlineDefines.h"
+#include "GameClient/GenOnlineUIKit.h"
+#include "GameClient/GenOnlineMiniProfile.h"
+#endif
 
 
 // PRIVATE DATA ///////////////////////////////////////////////////////////////////////////////////
 // Note: if you add more columns, you must modify the .wnd files and change the listbox properties (yuck!)
+#if defined(GENONLINE)
 
-// TODO_NGMP: We probably need to modify this in the WND... they set the width for observer to 0, for now we dont show ping, but we should show box
-#if defined(GENERALS_ONLINE)
+// TODO_GENONLINE: We probably need to modify this in the WND... they set the width for observer to 0, for now we dont show ping, but we should show box
+#endif
+#if defined(GENONLINE)
 enum {
-	COLUMN_NAME = 0,
+	// GenOnline @feature arcticdolphin 01/12/2026 A logo column shows the game of the lobby host.
+	COLUMN_GAME = 0,
+	COLUMN_NAME,
 	COLUMN_MAP,
 	COLUMN_LADDER,
 	COLUMN_NUMPLAYERS,
 	COLUMN_PASSWORD,
 	COLUMN_OBSERVER,
   COLUMN_USE_STATS,
+  // GenOnline @feature arcticdolphin 22/11/2026 A shield column shows the anti-cheat the lobby requires.
+  COLUMN_ANTICHEAT,
   COLUMN_PING
 };
 #else
@@ -108,8 +143,41 @@ static GameWindow *windowSortAlpha = nullptr;
 static GameWindow *windowSortPing = nullptr;
 static GameWindow *windowSortBuddies = nullptr;
 
-static GameSortType theGameSortType = GAMESORT_MAP_ASCENDING; // was ping
+#if defined(GENONLINE)
+// GenOnline @feature arcticdolphin 08/11/2026 The game list starts newest first, the order a third header click returns to.
+static GameSortType theGameSortType = GAMESORT_AGE_ASCENDING;
+#else
+static GameSortType theGameSortType = GAMESORT_ALPHA_ASCENDING;
+#endif
 static Bool sortBuddies = TRUE;
+#if defined(GENONLINE)
+
+// GenOnline @feature arcticdolphin 08/11/2026 Header labels over the game list columns, a sorting push button cycles ascending, descending, newest first.
+struct GameListHeader
+{
+	const char *name;
+	Int column;
+	Bool sorts;
+	GameSortType ascending;
+	GameSortType descending;
+	const char *label;
+	const WideChar *text;
+};
+
+static const GameListHeader gameListHeaders[] =
+{
+	{ "WOLCustomLobby.wnd:StaticTextHeaderLogo", COLUMN_GAME, FALSE, GAMESORT_AGE_ASCENDING, GAMESORT_AGE_ASCENDING, nullptr, nullptr },
+	{ "WOLCustomLobby.wnd:ButtonHeaderName", COLUMN_NAME, TRUE, GAMESORT_ALPHA_ASCENDING, GAMESORT_ALPHA_DESCENDING, "GUI:GOHeaderName", L"Name" },
+	{ "WOLCustomLobby.wnd:ButtonHeaderMap", COLUMN_MAP, TRUE, GAMESORT_MAP_ASCENDING, GAMESORT_MAP_DESCENDING, "GUI:GOHeaderMap", L"Map" },
+	{ "WOLCustomLobby.wnd:ButtonHeaderPlayers", COLUMN_NUMPLAYERS, TRUE, GAMESORT_PLAYERS_ASCENDING, GAMESORT_PLAYERS_DESCENDING, "GUI:GOHeaderPlayers", L"Players" },
+	{ "WOLCustomLobby.wnd:ButtonHeaderPing", COLUMN_PING, TRUE, GAMESORT_PING_ASCENDING, GAMESORT_PING_DESCENDING, "GUI:GOHeaderConnection", L"Connection" },
+};
+static const Int GAME_LIST_HEADER_COUNT = ARRAY_SIZE(gameListHeaders);
+
+static NameKeyType gameListHeaderIDs[ARRAY_SIZE(gameListHeaders)];
+static GameWindow *gameListHeaderWindows[ARRAY_SIZE(gameListHeaders)];
+static GameWindow *windowHeaderArrow = nullptr;
+static GameWindow *windowHeaderCorner = nullptr;
 
 // The .wnd supplies the ascending arrow as the enabled image and the descending arrow as the disabled image.
 static void showSortArrow(GameWindow *window, Bool ascending)
@@ -121,12 +189,113 @@ static void showSortArrow(GameWindow *window, Bool ascending)
 	window->winEnable(ascending);
 }
 
+// GenOnline @feature arcticdolphin 08/11/2026 Move a window to a screen position inside its parent.
+static void setScreenPosition(GameWindow *window, Int x, Int y)
+{
+	Int parentX = 0;
+	Int parentY = 0;
+	GameWindow *parentWindow = window->winGetParent();
+	if (parentWindow != nullptr)
+		parentWindow->winGetScreenPosition(&parentX, &parentY);
+	window->winSetPosition(x - parentX, y - parentY);
+}
+
+// GenOnline @tweak arcticdolphin 22/11/2026 The game list header cell that currently sorts the list, or null.
+static const GameListHeader *activeSortHeader(GameWindow *window)
+{
+	for (Int i = 0; i < GAME_LIST_HEADER_COUNT; ++i)
+	{
+		const GameListHeader &header = gameListHeaders[i];
+		if (window == gameListHeaderWindows[i] && header.sorts && (theGameSortType == header.ascending || theGameSortType == header.descending))
+			return &header;
+	}
+	return nullptr;
+}
+
+// GenOnline @tweak arcticdolphin 26/11/2026 The header cells draw like every other sortable list header.
+static void drawGameListHeaderCell(GameWindow *window, WinInstanceData *instData)
+{
+	const GameListHeader *active = activeSortHeader(window);
+	const Int sort = active == nullptr ? 0 : (theGameSortType == active->descending ? 2 : 1);
+	GadgetListBoxDrawHeaderCell(window, instData, 0, sort, window == gameListHeaderWindows[0], window == windowHeaderCorner);
+}
+
+// GenOnline @feature arcticdolphin 08/11/2026 Snap the header cells onto the list columns as the engine sized them.
+static void alignGameListHeaders(GameWindow *list)
+{
+	if (list == nullptr)
+		return;
+
+	Int listX, listY;
+	list->winGetScreenPosition(&listX, &listY);
+	const Int columns = GadgetListBoxGetNumColumns(list);
+	for (Int i = 0; i < GAME_LIST_HEADER_COUNT; ++i)
+	{
+		GameWindow *cell = gameListHeaderWindows[i];
+		if (cell == nullptr)
+			continue;
+
+		// A cell spans the columns up to the next cell, so the header bar has no gaps over unlabelled columns.
+		const Int column = gameListHeaders[i].column;
+		const Int nextColumn = (i + 1 < GAME_LIST_HEADER_COUNT) ? gameListHeaders[i + 1].column : columns;
+		Int width = 0;
+		for (Int c = column; c < nextColumn && c < columns; ++c)
+			width += GadgetListBoxGetColumnWidth(list, c);
+		if (width <= 0)
+		{
+			cell->winHide(TRUE);
+			continue;
+		}
+
+		Int left = 0;
+		for (Int c = 0; c < column; ++c)
+			left += GadgetListBoxGetColumnWidth(list, c);
+
+		Int cellX, cellY, cellWidth, cellHeight;
+		cell->winGetScreenPosition(&cellX, &cellY);
+		cell->winGetSize(&cellWidth, &cellHeight);
+		setScreenPosition(cell, listX + left, cellY);
+		cell->winSetSize(width, cellHeight);
+
+		cell->winSetDrawFunc(drawGameListHeaderCell);
+	}
+
+	// The corner cell covers the scroll bar column from the last list column to the list edge.
+	GameWindow *corner = TheWindowManager->winGetWindowFromId(nullptr, NAMEKEY("WOLCustomLobby.wnd:StaticTextHeaderCorner"));
+	windowHeaderCorner = corner;
+	if (corner != nullptr)
+	{
+		Int columnsWidth = 0;
+		for (Int c = 0; c < columns; ++c)
+			columnsWidth += GadgetListBoxGetColumnWidth(list, c);
+		Int listWidth, listHeight, cornerX, cornerY, cornerWidth, cornerHeight;
+		list->winGetSize(&listWidth, &listHeight);
+		corner->winGetScreenPosition(&cornerX, &cornerY);
+		corner->winGetSize(&cornerWidth, &cornerHeight);
+		corner->winSetDrawFunc(drawGameListHeaderCell);
+		if (listWidth > columnsWidth)
+		{
+			setScreenPosition(corner, listX + columnsWidth, cornerY);
+			corner->winSetSize(listWidth - columnsWidth, cornerHeight);
+		}
+	}
+}
+
+// GenOnline @tweak arcticdolphin 22/11/2026 The header cells draw their own sort triangle, so the arrow window stays hidden.
+static void showHeaderArrow()
+{
+	if (windowHeaderArrow != nullptr)
+		windowHeaderArrow->winHide(TRUE);
+}
+
+#endif
 static void showSortIcons()
 {
 	if (windowSortAlpha && windowSortPing)
 	{
-		switch (theGameSortType)
+		switch(theGameSortType)
 		{
+#if defined(GENONLINE)
 		case GAMESORT_AGE_ASCENDING: // was alpha
 			showSortArrow(windowSortAlpha, TRUE);
 			windowSortPing->winHide(TRUE);
@@ -143,91 +312,213 @@ static void showSortIcons()
 			showSortArrow(windowSortPing, FALSE);
 			windowSortAlpha->winHide(TRUE);
 			break;
+		// GenOnline @feature arcticdolphin 08/11/2026 The old sort buttons have no arrow for the header sorts.
+		default:
+			windowSortAlpha->winHide(TRUE);
+			windowSortPing->winHide(TRUE);
+			break;
+#else
+			case GAMESORT_ALPHA_ASCENDING:
+				windowSortAlpha->winHide(FALSE);
+				windowSortAlpha->winEnable(TRUE);
+				windowSortPing->winHide(TRUE);
+				break;
+			case GAMESORT_ALPHA_DESCENDING:
+				windowSortAlpha->winHide(FALSE);
+				windowSortAlpha->winEnable(FALSE);
+				windowSortPing->winHide(TRUE);
+				break;
+			case GAMESORT_PING_ASCENDING:
+				windowSortPing->winHide(FALSE);
+				windowSortPing->winEnable(TRUE);
+				windowSortAlpha->winHide(TRUE);
+				break;
+			case GAMESORT_PING_DESCENDING:
+				windowSortPing->winHide(FALSE);
+				windowSortPing->winEnable(FALSE);
+				windowSortAlpha->winHide(TRUE);
+				break;
+#endif
 		}
 	}
 
+#if defined(GENONLINE)
 	if (windowSortBuddies)
+#else
+	if (sortBuddies)
+#endif
 	{
+#if defined(GENONLINE)
 		if (sortBuddies)
 		{
 			// true sorts before false.
 			showSortArrow(windowSortBuddies, FALSE);
 		}
 		else
+#else
+		if (windowSortBuddies)
+#endif
+		{
+#if defined(GENONLINE)
+			windowSortBuddies->winHide(TRUE);
+#else
+			windowSortBuddies->winHide(FALSE);
+#endif
+		}
+	}
+#if defined(GENONLINE)
+
+	showHeaderArrow();
+}
+
+// GenOnline @feature arcticdolphin 22/11/2026 The lobby menu search text filters the list by lobby and map name.
+extern UnicodeString theLobbySearchText;
+
+static UnicodeString lobbyMapDisplayName(const LobbyEntry& lobby)
+{
+	const MapMetaData* md = TheMapCache->findMap(AsciiString(lobby.map_name.c_str()));
+	if (md)
+#else
+	else
+#endif
+	{
+#if defined(GENONLINE)
+		return md->m_displayName;
+	}
+
+	const char* start = lobby.map_name.c_str();
+	const char* slashPos = strrchr(start, '\\');
+	if (slashPos)
+	{
+		start = slashPos + 1;
+	}
+
+	UnicodeString mapName;
+	mapName.format(L"%s", from_utf8(start).c_str());
+	return mapName;
+}
+
+static std::wstring toLowerWide(const WideChar* text)
+{
+	std::wstring lower(text);
+	std::transform(lower.begin(), lower.end(), lower.begin(), [](wchar_t c) { return static_cast<wchar_t>(towlower(c)); });
+	return lower;
+}
+
+static Bool lobbyMatchesSearch(const LobbyEntry& lobby, const std::wstring& lowerSearch)
+{
+	return toLowerWide(from_utf8(lobby.name).c_str()).find(lowerSearch) != std::wstring::npos
+		|| toLowerWide(lobbyMapDisplayName(lobby).str()).find(lowerSearch) != std::wstring::npos;
+}
+
+// GenOnline @feature arcticdolphin 09/12/2026 The Filters menu of the lobby hides the games that fail its toggles.
+static Bool lobbyPassesFilter(const LobbyEntry& lobby)
+{
+	GenOnlineLobbyFilterFacts facts;
+	facts.currentPlayers = lobby.current_players;
+	facts.maxPlayers = lobby.max_players;
+	facts.passworded = lobby.passworded;
+	facts.easyAnticheat = ParseAnticheatKind(lobby.anticheat) == EAnticheatKind::Eac;
+	facts.ranked = lobby.track_stats;
+	facts.game = lobby.game;
+	facts.name = lobby.name;
+	facts.map = to_utf8(lobbyMapDisplayName(lobby).str());
+	return GenOnlineLobbyPassesFilter(GenOnlineServicesManager::Settings.Lobby_Filter(), facts, GenOnlineGameFolder::RunningGameKey());
+}
+
+#else
+		if (windowSortBuddies)
 		{
 			windowSortBuddies->winHide(TRUE);
 		}
 	}
 }
+#endif
+#if !defined(GENONLINE)
+void setSortMode( GameSortType sortType ) { theGameSortType = sortType; showSortIcons(); RefreshGameListBoxes(); }
+void sortByBuddies( Bool doSort ) { sortBuddies = doSort; showSortIcons(); RefreshGameListBoxes(); }
+#endif
 
-LobbyGameModeFilter theLobbyFilter = LOBBY_FILTER_ALL;
-static LobbyGameModeFilter detectGameMode(const std::string& name)
-{
-	std::string modeName = name;
-	std::transform(modeName.begin(), modeName.end(), modeName.begin(), tolower);
-
-	// remove spaces
-	modeName.erase(std::remove(modeName.begin(), modeName.end(), ' '), modeName.end());
-
-	// handle common variations
-	for (size_t i = 0; i < modeName.size(); ++i)
-	{
-		if (modeName.compare(i, 2, "vs") == 0)
-		{
-			modeName.erase(i + 1, 1);
-			continue;
-		}
-
-		if (modeName[i] == 'x')
-			modeName[i] = 'v';
-	}
-
-	if (modeName.find("aod") != -1)
-		return LOBBY_FILTER_AOD;
-	if (modeName.find("ffa") != -1 || modeName.find("1v1v1") != -1)
-		return LOBBY_FILTER_FFA;
-	if (modeName.find("1v1") != -1)
-		return LOBBY_FILTER_1V1;
-	if (modeName.find("2v2") != -1 || modeName.find("3v3") != -1 || modeName.find("4v4") != -1)
-		return LOBBY_FILTER_TEAM;
-
-	return LOBBY_FILTER_ALL;
-}
-
+#if defined(GENONLINE)
 void setSortMode(GameSortType sortType) { theGameSortType = sortType; showSortIcons(); RefreshGameListBoxes(); }
 void sortByBuddies(Bool doSort) { sortBuddies = doSort; showSortIcons(); RefreshGameListBoxes(); }
 
 Bool HandleSortButton(NameKeyType sortButton)
+#else
+Bool HandleSortButton( NameKeyType sortButton )
+#endif
 {
 	if (sortButton == buttonSortBuddiesID)
 	{
-		sortByBuddies(!sortBuddies);
+		sortByBuddies( !sortBuddies );
 		return TRUE;
 	}
 	else if (sortButton == buttonSortAlphaID)
 	{
+#if defined(GENONLINE)
 		if (theGameSortType == GAMESORT_AGE_ASCENDING) // was alpha
+#else
+		if (theGameSortType == GAMESORT_ALPHA_ASCENDING)
+#endif
 		{
+#if defined(GENONLINE)
 			setSortMode(GAMESORT_AGE_DESCENDING); // was alpha
+#else
+			setSortMode(GAMESORT_ALPHA_DESCENDING);
+#endif
 		}
 		else
 		{
+#if defined(GENONLINE)
 			setSortMode(GAMESORT_AGE_ASCENDING); // was alpha
+#else
+			setSortMode(GAMESORT_ALPHA_ASCENDING);
+#endif
 		}
 		return TRUE;
 	}
 	else if (sortButton == buttonSortPingID)
 	{
+#if defined(GENONLINE)
 		if (theGameSortType == GAMESORT_MAP_ASCENDING) // was ping
+#else
+		if (theGameSortType == GAMESORT_PING_ASCENDING)
+#endif
 		{
+#if defined(GENONLINE)
 			setSortMode(GAMESORT_MAP_DESCENDING); // was ping
+#else
+			setSortMode(GAMESORT_PING_DESCENDING);
+#endif
 		}
 		else
 		{
+#if defined(GENONLINE)
 			setSortMode(GAMESORT_MAP_ASCENDING); // was ping
+#else
+			setSortMode(GAMESORT_PING_ASCENDING);
+#endif
 		}
 		return TRUE;
 	}
+#if defined(GENONLINE)
+
+	// GenOnline @feature arcticdolphin 08/11/2026 The sorting header cells of the game list.
+	for (Int i = 0; i < GAME_LIST_HEADER_COUNT; ++i)
+	{
+		const GameListHeader &header = gameListHeaders[i];
+		if (gameListHeaderWindows[i] == nullptr || !header.sorts || sortButton != gameListHeaderIDs[i])
+			continue;
+
+		if (theGameSortType == header.ascending)
+			setSortMode(header.descending);
+		else if (theGameSortType == header.descending)
+			setSortMode(GAMESORT_AGE_ASCENDING);
+		else
+			setSortMode(header.ascending);
+		return TRUE;
+	}
+#endif
 	return FALSE;
 }
 
@@ -249,9 +540,87 @@ static GameWindow *parentGameListLarge = nullptr;
 
 static const Image *pingImages[3] = { nullptr, nullptr, nullptr };
 
+#if defined(GENONLINE)
+// GenOnline @tweak arcticdolphin 22/11/2026 Every list icon is scaled to the same box and the list centres it in its column.
+// GenOnline @tweak arcticdolphin 28/11/2026 The box fills the text row less a small margin, so the icons read at the size of the row.
+static void addListIcon(GameWindow *win, const Image *img, Int index, Int column, Color color = 0xFFFFFFFF)
+{
+	const Int box = (std::max)(GameWindowManager::winScaleLayoutSize(10), TheWindowManager->winFontHeight(win->winGetFont()) - GameWindowManager::winScaleLayoutSize(3));
+	const Int side = (std::max)(1, (std::max)(img->getImageWidth(), img->getImageHeight()));
+	GadgetListBoxAddEntryImage(win, img, index, column, (std::max)(1, img->getImageWidth() * box / side), (std::max)(1, img->getImageHeight() * box / side), TRUE, color);
+}
+
+// GenOnline @feature arcticdolphin 24/11/2026 The lobby symbols come from the GenOnline UI kit and the retail image is the fallback when the kit is left out.
+static const Image *findLobbySymbol(const char *genOnlineName, const char *retailName)
+{
+	const Image *img = TheMappedImageCollection->findImageByName(genOnlineName);
+	return img != nullptr ? img : TheMappedImageCollection->findImageByName(retailName);
+}
+
+// GenOnline @feature arcticdolphin 22/11/2026 The ping column draws five signal bars over the list, the latency per row index is kept here.
+static std::vector<Int> s_lobbyRowPings;
+static GameWinDrawFunc s_gameListDraw = nullptr;
+
+#if defined(GENONLINE)
+static Int LatencyBars(Int ms)
+{
+	return ms < 80 ? 5 : ms < 150 ? 4 : ms < 250 ? 3 : ms < 400 ? 2 : 1;
+}
+#endif
+
+static void drawGameListPing(GameWindow *window, WinInstanceData *instData)
+{
+	if (s_gameListDraw != nullptr)
+		s_gameListDraw(window, instData);
+
+	ListboxData *list = (ListboxData *)window->winGetUserData();
+	if (list == nullptr || list->columns <= COLUMN_PING || list->columnWidth[COLUMN_PING] <= 0)
+		return;
+
+	Int x, y, width, height;
+	window->winGetScreenPosition(&x, &y);
+	window->winGetSize(&width, &height);
+	Int columnX = x + GadgetListBoxGetKitScrollLineWidth();
+	for (Int j = 0; j < COLUMN_PING; ++j)
+		columnX += list->columnWidth[j];
+
+	const Int top = y + 4;
+	const Int bottom = y + height - 1;
+	Int rowY = top - list->displayPos;
+	const Color unlit = GameMakeColor(52, 57, 88, 255);
+	for (Int i = 0; i < list->endPos; ++i)
+	{
+		const Int rowHeight = list->listData[i].height + 1;
+		const Int rowTop = rowY;
+		rowY += rowHeight;
+		if (rowTop < top || rowTop + rowHeight > bottom || (size_t)i >= s_lobbyRowPings.size() || s_lobbyRowPings[i] < 0)
+			continue;
+
+		const Int ms = s_lobbyRowPings[i];
+		const Int lit = LatencyBars(ms);
+		const Color lamp = lit >= 4 ? GameMakeColor(56, 224, 122, 255) : lit == 3 ? GameMakeColor(255, 194, 15, 255) : GameMakeColor(255, 106, 74, 255);
+		const Int unit = rowHeight >= 36 ? rowHeight / 18 : 1;
+		const Int barWidth = unit * 3;
+		const Int pitch = barWidth + unit;
+		const Int baseline = rowTop + (rowHeight + unit * 12) / 2;
+		const Int left = columnX - GadgetListBoxGetKitScrollLineWidth() + GameWindowManager::winScaleLayoutSize(TEXT_X_OFFSET);
+		for (Int bar = 0; bar < 5; ++bar)
+		{
+			const Int barHeight = unit * (3 + bar * 2);
+			const Int barLeft = left + bar * pitch;
+			TheWindowManager->winFillRect(bar < lit ? lamp : unlit, 1.0f, barLeft, baseline - barHeight, barLeft + barWidth, baseline);
+		}
+	}
+}
+
 static void gameTooltip(GameWindow* window,
 	WinInstanceData* instData,
 	UnsignedInt mouse)
+#else
+static void gameTooltip(GameWindow *window,
+													WinInstanceData *instData,
+													UnsignedInt mouse)
+#endif
 {
 	Int x, y, row, col;
 	x = LOLONGTOSHORT(mouse);
@@ -262,12 +631,15 @@ static void gameTooltip(GameWindow* window,
 	if (row == -1 || col == -1)
 	{
 		TheMouse->setCursorTooltip( UnicodeString::TheEmptyString);//TheGameText->fetch("TOOLTIP:GamesBeingFormed") );
+#if defined(GENONLINE)
+		GenOnlineHidePlayerCard();
+#endif
 		return;
 	}
 
-	Int gameID = (Int)GadgetListBoxGetItemData(window, row, 0);
-#if defined(GENERALS_ONLINE)
-	NGMP_OnlineServices_LobbyInterface* pLobbyInterface = NGMP_OnlineServicesManager::GetInterface<NGMP_OnlineServices_LobbyInterface>();
+	Int gameID = (Int)(intptr_t)GadgetListBoxGetItemData(window, row, 0);
+#if defined(GENONLINE)
+	GenOnlineLobbyInterface* pLobbyInterface = GenOnlineServicesManager::GetInterface<GenOnlineLobbyInterface>();
 	if (pLobbyInterface == nullptr)
 	{
 		return;
@@ -276,7 +648,13 @@ static void gameTooltip(GameWindow* window,
 	LobbyEntry lobbyEntry = pLobbyInterface->GetLobbyFromID(ResolveGameListLobbyID(gameID));
 	if (lobbyEntry.lobbyID == -1)
 	{
+		GenOnlineHidePlayerCard();
 		return;
+	}
+	// GenOnline @feature arcticdolphin 04/12/2026 Columns with a short tooltip of their own hide the game card.
+	if (col == COLUMN_PING || col == COLUMN_NUMPLAYERS || col == COLUMN_PASSWORD || col == COLUMN_GAME || col == COLUMN_ANTICHEAT || col == COLUMN_USE_STATS || col == COLUMN_OBSERVER)
+	{
+		GenOnlineHidePlayerCard();
 	}
 #else
 	GameSpyStagingRoom *room = TheGameSpyInfo->findStagingRoomByID(gameID);
@@ -289,6 +667,14 @@ static void gameTooltip(GameWindow* window,
 
 	if (col == COLUMN_PING)
 	{
+#if defined(GENONLINE)
+		// GenOnline @feature arcticdolphin 28/11/2026 The ping tooltip tells a beacon measurement apart from a location estimate.
+		// GenOnline @feature arcticdolphin 02/12/2026 The service reports the slowest link to any player of the lobby, so the column reads as the expected connection.
+		UnicodeString pingTooltip;
+		pingTooltip.format(L"%ls\n%d ms %ls", TheGameText->FETCH_OR_SUBSTITUTE("TOOLTIP:GOLobbyConnection", L"Expected connection to the furthest player in the lobby").str(), lobbyEntry.latency, (lobbyEntry.latency_measured ? TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOPingMeasured", L"(measured)") : TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOPingEstimated", L"(estimated)")).str());
+		TheMouse->setCursorTooltip( pingTooltip, 10, nullptr, 2.0f );
+		return;
+#endif
 #if 0 //def DEBUG_LOGGING
 		UnicodeString s;
 		s.format(L"Ping is %d ms (cutoffs are %d ms and %d ms\n%hs local pings\n%hs remote pings",
@@ -308,7 +694,7 @@ static void gameTooltip(GameWindow* window,
 	}
 	if (col == COLUMN_PASSWORD)
 	{
-#if defined(GENERALS_ONLINE)
+#if defined(GENONLINE)
 		if (lobbyEntry.passworded)
 #else
 		if (room->getHasPassword())
@@ -323,13 +709,35 @@ static void gameTooltip(GameWindow* window,
 			TheMouse->setCursorTooltip( UnicodeString::TheEmptyString );
 		return;
 	}
+#if defined(GENONLINE)
+	// GenOnline @feature arcticdolphin 01/12/2026 The logo column names the game of the lobby.
+	if (col == COLUMN_GAME)
+	{
+		TheMouse->setCursorTooltip( lobbyEntry.game == "generals" ? TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOGameGenerals", L"Generals")
+			: lobbyEntry.game == "zerohour" ? TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOGameZeroHour", L"Zero Hour") : UnicodeString::TheEmptyString, 10, nullptr, 2.0f );
+		return;
+	}
+	// GenOnline @feature arcticdolphin 09/12/2026 The eye column tells that the lobby takes observers.
+	if (col == COLUMN_OBSERVER)
+	{
+		TheMouse->setCursorTooltip( lobbyEntry.allow_observers ? TheGameText->FETCH_OR_SUBSTITUTE("TOOLTIP:GOObserversAllowed", L"Observers allowed") : UnicodeString::TheEmptyString, 10, nullptr, 2.0f );
+		return;
+	}
+	// GenOnline @feature arcticdolphin 22/11/2026 The shield column names the anti-cheat the lobby requires.
+	if (col == COLUMN_ANTICHEAT)
+	{
+		const EAnticheatKind kind = ParseAnticheatKind(lobbyEntry.anticheat);
+		TheMouse->setCursorTooltip( kind == EAnticheatKind::Eac ? AnticheatKindText(kind) : UnicodeString::TheEmptyString, 10, nullptr, 2.0f );
+		return;
+	}
+#endif
 #if !RTS_GENERALS
   if (col == COLUMN_USE_STATS)
   {
-#if defined(GENERALS_ONLINE)
+#if defined(GENONLINE)
 	  if (lobbyEntry.track_stats)
 #else
-	  if (room->getUseStats())
+    if ( room->getUseStats() )
 #endif
     {
       TheMouse->setCursorTooltip( TheGameText->fetch("TOOLTIP:UseStatsOn") );
@@ -342,11 +750,105 @@ static void gameTooltip(GameWindow* window,
   }
 #endif
 
+#if defined(GENONLINE)
+	// GenOnline @feature arcticdolphin 04/12/2026 The other columns show the game as a hover card in the style of the player card.
+	{
+		std::vector<GenOnlineProfileLine> lines;
+		auto add = [&lines](const wchar_t *label, const UnicodeString &value, Int bars = 0, Bool bright = FALSE)
+		{
+			GenOnlineProfileLine line;
+			line.label = label;
+			line.value = value;
+			line.bars = bars;
+			line.bright = bright;
+			lines.push_back(line);
+		};
+		UnicodeString value;
+		std::wstring owner;
+		for (const LobbyMemberEntry &member : lobbyEntry.members)
+		{
+			if (member.user_id == lobbyEntry.owner)
+			{
+				owner = from_utf8(member.display_name);
+			}
+		}
+		auto section = [&lines](const UnicodeString &label)
+		{
+			GenOnlineProfileLine line;
+			line.label = label;
+			line.section = TRUE;
+			lines.push_back(line);
+		};
+		if (lobbyEntry.exe_crc != TheGlobalData->m_exeCRC || lobbyEntry.ini_crc != TheGlobalData->m_iniCRC)
+		{
+			GenOnlineProfileLine warning;
+			warning.label = L"Your game version differs from this lobby";
+			warning.warning = TRUE;
+			lines.push_back(warning);
+		}
+		section(UnicodeString(L"MATCH"));
+		value.format(L"%d ms", lobbyEntry.latency);
+		add(L"Connection", value, LatencyBars(lobbyEntry.latency));
+		const EAnticheatKind anticheat = ParseAnticheatKind(lobbyEntry.anticheat);
+		add(L"Anti-cheat", anticheat == EAnticheatKind::Eac ? AnticheatKindText(anticheat) : UnicodeString(L"Not required"));
+		add(L"Stats", UnicodeString(lobbyEntry.track_stats ? L"Recorded" : L"Not recorded"));
+		value.format(L"%ls%ls", lobbyEntry.friends_only ? L"Friends only" : L"Anyone", lobbyEntry.passworded ? L", password" : L"");
+		add(L"Access", value);
+		add(L"Observers", UnicodeString(lobbyEntry.allow_observers ? L"Allowed" : L"Not allowed"));
+		section(UnicodeString(L"SETTINGS"));
+		value.format(L"$%u", (unsigned)lobbyEntry.starting_cash);
+		add(L"Starting cash", value);
+		add(L"Superweapons", UnicodeString(lobbyEntry.limit_superweapons ? L"Limited" : L"Unlimited"));
+		value.format(L"%d", lobbyEntry.max_cam_height == 0 ? GENONLINE_DEFAULT_LOBBY_CAMERA_ZOOM : (Int)lobbyEntry.max_cam_height);
+		add(L"Camera height", value);
+#if !RTS_GENERALS
+		add(L"Armies", UnicodeString(lobbyEntry.vanilla_teams ? L"Limited" : L"Unlimited"));
+#endif
+		value.format(L"PLAYERS  %d / %d", lobbyEntry.current_players, lobbyEntry.max_players);
+		section(value);
+		for (const LobbyMemberEntry &member : lobbyEntry.members)
+		{
+			if (member.IsHuman())
+			{
+				// The connection line above carries the only estimate the list has, so the players show no latency of their own.
+				add(from_utf8(member.display_name).c_str(), UnicodeString::TheEmptyString, 0, TRUE);
+			}
+			else if (member.m_SlotState == SLOT_EASY_AI || member.m_SlotState == SLOT_MED_AI || member.m_SlotState == SLOT_BRUTAL_AI)
+			{
+				const char *key = member.m_SlotState == SLOT_EASY_AI ? "GUI:EasyAI" : member.m_SlotState == SLOT_MED_AI ? "GUI:MediumAI" : "GUI:HardAI";
+				add(TheGameText->fetch(key).str(), UnicodeString::TheEmptyString, 0, TRUE);
+			}
+		}
+		UnicodeString title;
+		title = UnicodeString(from_utf8(lobbyEntry.name).c_str());
+		UnicodeString subtitle;
+		subtitle.translate(lobbyEntry.map_name.c_str());
+		UnicodeString detail;
+		detail.format(L"Hosted by %ls", owner.c_str());
+		Int left, top, width, height;
+		window->winGetScreenPosition(&left, &top);
+		window->winGetSize(&width, &height);
+		TheMouse->setCursorTooltip(UnicodeString::TheEmptyString);
+		// The list carries the map path only from services that send it, and a map this client lacks has no preview.
+		const Image *map = nullptr;
+		const std::string mapPath = GenOnlineLobbyMapPath(lobbyEntry.map_path, lobbyEntry.map_official);
+		const MapMetaData *mapData = mapPath.empty() ? nullptr : TheMapCache->findMap(AsciiString(mapPath.c_str()));
+		if (mapData != nullptr)
+		{
+			map = getMapPreviewImage(mapData->m_fileName);
+		}
+		GenOnlineShowGameCard(lobbyEntry.lobbyID, title, subtitle, detail, map, lines, left, top, left + width, top + height);
+		return;
+	}
+#endif
+
 	UnicodeString tooltip;
 
 	UnicodeString mapName;
+#if defined(GENONLINE)
 
-#if defined(GENERALS_ONLINE)
+#endif
+#if defined(GENONLINE)
 	// GO already has the full map info, don't need the cache
 	mapName.translate(lobbyEntry.map_name.c_str());
 #else
@@ -357,42 +859,32 @@ static void gameTooltip(GameWindow* window,
 	}
 	else
 	{
-		const char *start = room->getMap().reverseFind('\\');
-		if (start)
-		{
-			++start;
-		}
-		else
-		{
-			start = room->getMap().str();
-		}
-		mapName.translate( start );
+		mapName.translate( getFileName(room->getMap().str()) );
 	}
 #endif
 	UnicodeString tmp;
+#if defined(GENONLINE)
 
-#if defined(GENERALS_ONLINE)
+#endif
+#if defined(GENONLINE)
 	UnicodeString gameName;
 	gameName.format(L"%s", from_utf8(lobbyEntry.name).c_str());
 	tooltip.format(TheGameText->fetch("TOOLTIP:GameInfoGameName"), gameName.str());
 
-	UnicodeString region;
-	region.format(L"\n\nRegion: %s", from_utf8(lobbyEntry.region).c_str());
-	tooltip.concat(region);
-
 	UnicodeString latency;
-	latency.format(L"\nLatency: %d (%d frames)\n", lobbyEntry.latency, ConvertMSLatencyToGenToolFrames(lobbyEntry.latency));
+	latency.format(L"\n\nLatency: %d [%dms]\n", ConvertMSLatencyToFrames(lobbyEntry.latency), lobbyEntry.latency);
 	tooltip.concat(latency);
 #else
 	tooltip.format(TheGameText->fetch("TOOLTIP:GameInfoGameName"), room->getGameName().str());
 #endif
+#if defined(GENONLINE)
 	
-#if defined(GENERALS_ONLINE)
+#endif
+#if defined(GENONLINE)
 	// TODO_QUICKMATCH
 	if (false)
 #else
 	if (room->getLadderPort() != 0)
-
 	{
 		const LadderInfo *linfo = TheLadderList->findLadder(room->getLadderIP(), room->getLadderPort());
 		if (linfo)
@@ -402,7 +894,7 @@ static void gameTooltip(GameWindow* window,
 		}
 	}
 #endif
-#if defined(GENERALS_ONLINE)
+#if defined(GENONLINE)
 	if (lobbyEntry.exe_crc != TheGlobalData->m_exeCRC || lobbyEntry.ini_crc != TheGlobalData->m_iniCRC)
 #else
 	if (room->getExeCRC() != TheGlobalData->m_exeCRC || room->getIniCRC() != TheGlobalData->m_iniCRC)
@@ -413,17 +905,47 @@ static void gameTooltip(GameWindow* window,
 	}
 	tmp.format(TheGameText->fetch("TOOLTIP:GameInfoMap"), mapName.str());
 	tooltip.concat(tmp);
+#if defined(GENONLINE)
+	// GenOnline @feature arcticdolphin 01/12/2026 The hover card carries the lobby settings the details panel showed.
+	{
+		std::wstring owner;
+		for (const LobbyMemberEntry &member : lobbyEntry.members)
+		{
+			if (member.user_id == lobbyEntry.owner)
+			{
+				owner = from_utf8(member.display_name);
+			}
+		}
+		const EAnticheatKind anticheat = ParseAnticheatKind(lobbyEntry.anticheat);
+		UnicodeString details;
+		details.format(L"\nHost: %s\nPlayers: %d / %d\nAnti-cheat: %s\nStarting cash: $%u\nSuperweapons: %s\nCamera height: %d\nStats: %s\nObservers: %s\nAccess: %s%s",
+			owner.c_str(), lobbyEntry.current_players, lobbyEntry.max_players,
+			anticheat == EAnticheatKind::Eac ? AnticheatKindText(anticheat).str() : L"Not required",
+			(unsigned)lobbyEntry.starting_cash, lobbyEntry.limit_superweapons ? L"Limited" : L"Unlimited",
+			lobbyEntry.max_cam_height == 0 ? GENONLINE_DEFAULT_LOBBY_CAMERA_ZOOM : (Int)lobbyEntry.max_cam_height,
+			lobbyEntry.track_stats ? L"Recorded" : L"Not recorded", lobbyEntry.allow_observers ? L"Allowed" : L"Not allowed",
+			lobbyEntry.friends_only ? L"Friends only" : L"Anyone", lobbyEntry.passworded ? L", password" : L"");
+		tooltip.concat(details);
+#if !RTS_GENERALS
+		details.format(L"\nArmies: %s", lobbyEntry.vanilla_teams ? L"Limited" : L"Unlimited");
+		tooltip.concat(details);
+#endif
+	}
 	tooltip.concat(L"\n");
+#endif
 
-#if defined(GENERALS_ONLINE)
+#if defined(GENONLINE)
 	for (LobbyMemberEntry& member : lobbyEntry.members)
 	{
 		if (member.IsHuman())
 		{
 			UnicodeString plrName;
-			plrName.format(L"%s [%hs, %dms latency]", from_utf8(member.display_name).c_str(), member.region.c_str(), member.latency);
+			if (member.user_id == lobbyEntry.owner)
+				plrName.format(L"%s [%dms latency]", from_utf8(member.display_name).c_str(), member.latency);
+			else
+				plrName.format(L"%s", from_utf8(member.display_name).c_str());
 
-			// TODO_NGMP: We don't have stats info
+			// TODO_GENONLINE: We don't have stats info
 			//tmp.format(TheGameText->fetch("TOOLTIP:GameInfoPlayer"), plrName.str(), slot->getWins(), slot->getLosses());
 			tooltip.concat(L'\n');
 			tooltip.concat(plrName);
@@ -538,7 +1060,13 @@ void GrabWindowInfo()
 	listboxLobbyGamesLargeID = NAMEKEY( "WOLCustomLobby.wnd:ListboxGamesLarge" );
 	listboxLobbyGamesLarge = TheWindowManager->winGetWindowFromId(nullptr, listboxLobbyGamesLargeID);
 	listboxLobbyGamesLarge->winSetTooltipFunc(gameTooltip);
+#if defined(GENONLINE)
 	SetListBoxRowAnimMode(listboxLobbyGamesLarge, LIST_ROW_ANIM_ID);
+
+	// GenOnline @feature arcticdolphin 22/11/2026 The game list draws its ping bars after the list itself.
+	s_gameListDraw = listboxLobbyGamesLarge->winGetDrawFunc();
+	listboxLobbyGamesLarge->winSetDrawFunc(drawGameListPing);
+#endif
 //
 //	listboxLobbyGameInfoID = NAMEKEY( "WOLCustomLobby.wnd:ListboxGameInfo" );
 //	listboxLobbyGameInfo = TheWindowManager->winGetWindowFromId(nullptr, listboxLobbyGameInfoID);
@@ -551,28 +1079,55 @@ void GrabWindowInfo()
 	windowSortBuddiesID = NAMEKEY("WOLCustomLobby.wnd:WindowSortBuddies");
 
 	buttonSortAlpha = TheWindowManager->winGetWindowFromId(parent, buttonSortAlphaID);
+#if defined(GENONLINE)
 	if (buttonSortAlpha)
 	{
 		buttonSortAlpha->winSetText(UnicodeString(L"Sort by Newest"));
 		buttonSortAlpha->winSetTooltip(UnicodeString::TheEmptyString);
 	}
+#endif
 	buttonSortPing = TheWindowManager->winGetWindowFromId(parent, buttonSortPingID);
+#if defined(GENONLINE)
 	if (buttonSortPing)
 	{
 		buttonSortPing->winSetText(UnicodeString(L"Sort by Map"));
 		buttonSortPing->winSetTooltip(UnicodeString::TheEmptyString);
 	}
+#endif
 	buttonSortBuddies = TheWindowManager->winGetWindowFromId(parent, buttonSortBuddiesID);
+#if defined(GENONLINE)
 	if (buttonSortBuddies)
 	{
-		buttonSortBuddies->winSetText(UnicodeString(L"Sort by Buddies"));
+		buttonSortBuddies->winSetText(UnicodeString(L"Sort by Friends"));
 		buttonSortBuddies->winSetTooltip(UnicodeString::TheEmptyString);
 	}
 
+#endif
 	windowSortAlpha = TheWindowManager->winGetWindowFromId(parent, windowSortAlphaID);
 	windowSortPing = TheWindowManager->winGetWindowFromId(parent, windowSortPingID);
 	windowSortBuddies = TheWindowManager->winGetWindowFromId(parent, windowSortBuddiesID);
 
+#if defined(GENONLINE)
+	// GenOnline @feature arcticdolphin 08/11/2026 Look up the header cells and the buddies first check box, a retail or mod layout has the sort buttons instead.
+	for (Int i = 0; i < GAME_LIST_HEADER_COUNT; ++i)
+	{
+		const GameListHeader &header = gameListHeaders[i];
+		gameListHeaderIDs[i] = NAMEKEY(header.name);
+		gameListHeaderWindows[i] = TheWindowManager->winGetWindowFromId(parent, gameListHeaderIDs[i]);
+		if (gameListHeaderWindows[i] == nullptr || header.label == nullptr)
+			continue;
+
+		// GenOnline @tweak arcticdolphin 22/11/2026 Every header cell keeps its label as window text, drawGameListHeaderCell draws it.
+		gameListHeaderWindows[i]->winSetText(TheGameText->FETCH_OR_SUBSTITUTE(header.label, header.text));
+	}
+	alignGameListHeaders(listboxLobbyGamesLarge);
+	windowHeaderArrow = TheWindowManager->winGetWindowFromId(parent, NAMEKEY("WOLCustomLobby.wnd:WindowHeaderArrow"));
+
+	GameWindow *searchEntry = TheWindowManager->winGetWindowFromId(parent, NAMEKEY("WOLCustomLobby.wnd:TextEntrySearch"));
+	// GenOnline @feature arcticdolphin 28/11/2026 The search field takes the kit hint and clear button.
+	GenOnlineMakeKitSearchField(searchEntry, TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOSearchGamesHint", L"Search games..."));
+
+#endif
 	showSortIcons();
 }
 
@@ -586,15 +1141,27 @@ void ReleaseWindowInfo()
 	listboxLobbyGamesLarge = nullptr;
 //	listboxLobbyGameInfo = nullptr;
 
+#if defined(GENONLINE)
+	s_gameListDraw = nullptr;
+
+#endif
 	buttonSortAlpha = nullptr;
 	buttonSortPing = nullptr;
 	buttonSortBuddies = nullptr;
 	windowSortAlpha = nullptr;
 	windowSortPing = nullptr;
 	windowSortBuddies = nullptr;
+#if defined(GENONLINE)
+
+	for (Int i = 0; i < GAME_LIST_HEADER_COUNT; ++i)
+		gameListHeaderWindows[i] = nullptr;
+	windowHeaderArrow = nullptr;
+	windowHeaderCorner = nullptr;
+#endif
 }
 
-#if defined(GENERALS_ONLINE)
+#if defined(GENONLINE)
+#if defined(GENONLINE)
 typedef std::set<int64_t> BuddyGameSet;
 #else
 typedef std::set<GameSpyStagingRoom*> BuddyGameSet;
@@ -602,7 +1169,7 @@ typedef std::set<GameSpyStagingRoom*> BuddyGameSet;
 
 static BuddyGameSet *theBuddyGames = nullptr;
 
-#if defined(GENERALS_ONLINE)
+#if defined(GENONLINE)
 static Bool lobbyHasBuddy(int64_t lobbyID)
 {
 	return theBuddyGames != nullptr && theBuddyGames->count(lobbyID) != 0;
@@ -628,16 +1195,21 @@ int64_t ResolveGameListLobbyID(Int rowItemData)
 	return s_lobbyRowIDs[rowItemData];
 }
 
-#if defined(GENERALS_ONLINE)
+#if defined(GENONLINE)
 static void populateBuddyGames(std::vector<LobbyEntry>& vecLobbies)
 #else
 static void populateBuddyGames(void)
 #endif
+#else
+typedef std::set<GameSpyStagingRoom *> BuddyGameSet;
+static BuddyGameSet *theBuddyGames = nullptr;
+static void populateBuddyGames()
+#endif
 {
-#if defined(GENERALS_ONLINE)
+#if defined(GENONLINE)
 	theBuddyGames = NEW BuddyGameSet;
 
-	NGMP_OnlineServices_SocialInterface* pSocialInterface = NGMP_OnlineServicesManager::GetInterface<NGMP_OnlineServices_SocialInterface>();
+	GenOnlineSocialInterface* pSocialInterface = GenOnlineServicesManager::GetInterface<GenOnlineSocialInterface>();
 	if (pSocialInterface == nullptr)
 	{
 		return;
@@ -704,7 +1276,7 @@ static void clearBuddyGames()
 	theBuddyGames = nullptr;
 }
 
-#if defined(GENERALS_ONLINE)
+#if defined(GENONLINE)
 struct GameSortStruct
 {
 	bool operator()(const LobbyEntry& g1, const LobbyEntry& g2) const
@@ -751,10 +1323,38 @@ struct GameSortStruct
 				return g1.map_name > g2.map_name;
 			break;
 
+		// GenOnline @feature arcticdolphin 01/12/2026 The Name header sorts by lobby name without regard to case, ties fall through to newest first.
+		case GAMESORT_ALPHA_ASCENDING:
+		case GAMESORT_ALPHA_DESCENDING:
+		{
+			const int order = wcsicmp(from_utf8(g1.name).c_str(), from_utf8(g2.name).c_str());
+			if (order != 0)
+				return theGameSortType == GAMESORT_ALPHA_ASCENDING ? order < 0 : order > 0;
+			break;
+		}
+
 		case GAMESORT_AGE_ASCENDING:  // was alpha
 			return g1.lobbyID > g2.lobbyID;
 		case GAMESORT_AGE_DESCENDING: // was alpha
 			return g1.lobbyID < g2.lobbyID;
+
+		// GenOnline @feature arcticdolphin 08/11/2026 Player count and ping sorts of the column headers, ties fall through to newest first.
+		case GAMESORT_PLAYERS_ASCENDING:
+			if (g1.current_players != g2.current_players)
+				return g1.current_players < g2.current_players;
+			break;
+		case GAMESORT_PLAYERS_DESCENDING:
+			if (g1.current_players != g2.current_players)
+				return g1.current_players > g2.current_players;
+			break;
+		case GAMESORT_PING_ASCENDING:
+			if (g1.latency != g2.latency)
+				return g1.latency < g2.latency;
+			break;
+		case GAMESORT_PING_DESCENDING:
+			if (g1.latency != g2.latency)
+				return g1.latency > g2.latency;
+			break;
 		}
 		return g1.lobbyID > g2.lobbyID;
 	}
@@ -790,8 +1390,8 @@ struct GameSortStruct
 
 		if (sortBuddies)
 		{
-			Bool g1HasBuddies = lobbyHasBuddy(g1);
-			Bool g2HasBuddies = lobbyHasBuddy(g2);
+			Bool g1HasBuddies = (theBuddyGames->find(g1) != theBuddyGames->end());
+			Bool g2HasBuddies = (theBuddyGames->find(g2) != theBuddyGames->end());
 			if ( g1HasBuddies ^ g2HasBuddies )
 			{
 				return g1HasBuddies;
@@ -817,26 +1417,27 @@ struct GameSortStruct
 	}
 };
 #endif
+#if defined(GENONLINE)
 
 static Int insertGame(GameWindow* win, LobbyEntry& lobbyInfo, Bool showMap)
 {
 	Color gameColor = GameSpyColor[GSCOLOR_GAME];
-	if (lobbyInfo.exe_crc != TheGlobalData->m_exeCRC || lobbyInfo.ini_crc != TheGlobalData->m_iniCRC)
+	const bool sameBuild = lobbyInfo.exe_crc == TheGlobalData->m_exeCRC && lobbyInfo.ini_crc == TheGlobalData->m_iniCRC;
+	if (!sameBuild)
 	{
 		gameColor = GameSpyColor[GSCOLOR_GAME_CRCMISMATCH];
 	}
-#if defined(GENERALS_ONLINE)
 	// Buddy lobby highlight:
 	if (lobbyHasBuddy(lobbyInfo.lobbyID))
 	{
 		const bool nonJoinable =
 				(gameColor == GameSpyColor[GSCOLOR_GAME_CRCMISMATCH]);
 
+		// GenOnline @feature arcticdolphin 09/11/2026 Lobby row colours come from the GO UI colour table, these colours without it.
 		gameColor = nonJoinable
-			? GameMakeColor(0, 98, 130, 255)   // darker cyan
-			: GameMakeColor(20, 177, 255, 255); // lighter cyan
+			? GOUIColor(GOUICOLOR_LOBBY_NOT_JOINABLE, GameMakeColor(0, 98, 130, 255))   // darker cyan
+			: GOUIColor(GOUICOLOR_LOBBY_JOINABLE, GameMakeColor(20, 177, 255, 255)); // lighter cyan
 	}
-#endif
 	std::wstring strOwnerName = L"";
 	for (LobbyMemberEntry& member : lobbyInfo.members)
 	{
@@ -852,8 +1453,7 @@ static Int insertGame(GameWindow* win, LobbyEntry& lobbyInfo, Bool showMap)
 	int numPlayers = lobbyInfo.current_players;
 	int maxPlayers = lobbyInfo.max_players;
 
-	AsciiString lobbyMapName = AsciiString(lobbyInfo.map_name.c_str());
-	AsciiString ladder = AsciiString("TODO_NGMP");
+	AsciiString ladder = AsciiString("TODO_GENONLINE");
 	USHORT ladderPort = 1;
 
 	bool bHasPassword = lobbyInfo.passworded;
@@ -863,7 +1463,7 @@ static Int insertGame(GameWindow* win, LobbyEntry& lobbyInfo, Bool showMap)
 
 	int latency = lobbyInfo.latency;
 
-	// TODO_NGMP: Asian text
+	// TODO_GENONLINE: Asian text
 	/*
 	if (TheGameSpyInfo->getDisallowAsianText())
 	{
@@ -898,7 +1498,7 @@ static Int insertGame(GameWindow* win, LobbyEntry& lobbyInfo, Bool showMap)
 	bool bAlternate = (rowCount % 2 == 0);
 	if (bAlternate && gameColor == GameSpyColor[GSCOLOR_GAME])
 	{
-		gameColor = GameMakeColor(191, 198, 201, 255);
+		gameColor = GOUIColor(GOUICOLOR_LOBBY_ALT_ROW, GameMakeColor(191, 198, 201, 255));
 	}
 	Int index = GadgetListBoxAddEntryText(win, gameName, gameColor, -1, COLUMN_NAME);
 	if ((size_t)index >= s_lobbyRowIDs.size())
@@ -908,28 +1508,21 @@ static Int insertGame(GameWindow* win, LobbyEntry& lobbyInfo, Bool showMap)
 	s_lobbyRowIDs[index] = lobbyInfo.lobbyID;
 	GadgetListBoxSetItemData(win, (void*)(intptr_t)index, index);
 
+	// GenOnline @feature arcticdolphin 01/12/2026 A lobby of the other game is listed greyed out, the service refuses the join of another build.
+	const Image* logo = lobbyInfo.game == "generals" ? TheMappedImageCollection->findImageByName("GOLobbyIconGenerals")
+		: lobbyInfo.game == "zerohour" ? TheMappedImageCollection->findImageByName("GOLobbyIconZeroHour") : nullptr;
+	if (logo != nullptr)
+		addListIcon(win, logo, index, COLUMN_GAME, sameBuild ? 0xFFFFFFFF : GameMakeColor(110, 110, 110, 255));
+	else
+		GadgetListBoxAddEntryText(win, UnicodeString(L" "), gameColor, index, COLUMN_GAME);
+
 	UnicodeString s;
 
 	if (showMap)
 	{
-		UnicodeString mapName;
-		const MapMetaData* md = TheMapCache->findMap(lobbyMapName);
-		if (md)
-		{
-			mapName = md->m_displayName;
-		}
-		else
-		{
-			const char* start = lobbyInfo.map_name.c_str();
-			const char* slashPos = strrchr(start, '\\');
-			if (slashPos)
-				start = slashPos + 1;
+		GadgetListBoxAddEntryText(win, lobbyMapDisplayName(lobbyInfo), gameColor, index, COLUMN_MAP);
 
-			mapName.format(L"%s", from_utf8(start).c_str());
-		}
-		GadgetListBoxAddEntryText(win, mapName, gameColor, index, COLUMN_MAP);
-
-		// TODO_NGMP: Support ladder again
+		// TODO_GENONLINE: Support ladder again
 		if (TheLadderList != nullptr)
 		{
 			const LadderInfo* li = TheLadderList->findLadder(ladder, ladderPort);
@@ -960,21 +1553,16 @@ static Int insertGame(GameWindow* win, LobbyEntry& lobbyInfo, Bool showMap)
 	s.format(L"%d/%d", numPlayers, maxPlayers);
 	const bool bIsFull = (lobbyInfo.current_players == lobbyInfo.max_players || lobbyInfo.current_players == MAX_SLOTS);
 	const bool bIsAlmostFull = !bIsFull && (maxPlayers > 0) && ((float)numPlayers / (float)maxPlayers >= 0.6f);
-	Color numPlayersColor = bIsFull ? GameMakeColor(255, 80, 80, 255) 
-		: bIsAlmostFull ? GameMakeColor(16, 173, 144, 255) 
+	Color numPlayersColor = bIsFull ? GOUIColor(GOUICOLOR_ERROR, GameMakeColor(255, 80, 80, 255))
+		: bIsAlmostFull ? GOUIColor(GOUICOLOR_LOBBY_ALMOST_FULL, GameMakeColor(16, 173, 144, 255))
 		: gameColor;
 	GadgetListBoxAddEntryText(win, s, numPlayersColor, index, COLUMN_NUMPLAYERS);
 
 	if (bHasPassword)
 	{
-		const Image* img = TheMappedImageCollection->findImageByName("Password");
-		Int width = 10, height = 10;
+		const Image* img = findLobbySymbol("GOLobbyIconPassword", "Password");
 		if (img)
-		{
-			width = img->getImageWidth();
-			height = img->getImageHeight();
-		}
-		GadgetListBoxAddEntryImage(win, img, index, COLUMN_PASSWORD, width, height);
+			addListIcon(win, img, index, COLUMN_PASSWORD);
 	}
 	else
 	{
@@ -983,8 +1571,11 @@ static Int insertGame(GameWindow* win, LobbyEntry& lobbyInfo, Bool showMap)
 
 	if (bAllowSpectators)
 	{
-		const Image* img = TheMappedImageCollection->findImageByName("Observer");
-		GadgetListBoxAddEntryImage(win, img, index, COLUMN_OBSERVER, img->getImageHeight()/2, img->getImageWidth()/2);
+		const Image* img = findLobbySymbol("GOLobbyIconObserver", "Observer");
+		if (img)
+		{
+			addListIcon(win, img, index, COLUMN_OBSERVER);
+		}
 	}
 	else
 	{
@@ -993,33 +1584,29 @@ static Int insertGame(GameWindow* win, LobbyEntry& lobbyInfo, Bool showMap)
 
 	if (bTrackStats)
 	{
-		const Image* img = TheMappedImageCollection->findImageByName("GoodStatsIcon");
-		GadgetListBoxAddEntryImage(win, img, index, COLUMN_USE_STATS, img->getImageHeight(), img->getImageWidth());
+		// GenOnline @bugfix arcticdolphin 21/11/2026 The Generals retail images have no GoodStatsIcon and a missing image crashed the lobby list.
+		const Image* img = findLobbySymbol("GOLobbyIconStats", "GoodStatsIcon");
+		if (img)
+		{
+			addListIcon(win, img, index, COLUMN_USE_STATS);
+		}
 	}
 
-	s.format(L"%d", latency);
-	GadgetListBoxAddEntryText(win, s, gameColor, index, COLUMN_PING);
-	Int ping = latency;
-	Int width = 10, height = 10;
-	if (pingImages[0])
+	// GenOnline @feature arcticdolphin 22/11/2026 Only an Easy Anti-Cheat lobby shows a shield, dimmed when this client does not run it.
+	const EAnticheatKind lobbyAnticheat = ParseAnticheatKind(lobbyInfo.anticheat);
+	const Image* shield = lobbyAnticheat == EAnticheatKind::Eac ? TheMappedImageCollection->findImageByName(AnticheatKindImageName(lobbyAnticheat, LocalAnticheatKind() != EAnticheatKind::Eac)) : nullptr;
+	if (shield)
 	{
-		width = pingImages[0]->getImageWidth();
-		height = pingImages[0]->getImageHeight();
+		addListIcon(win, shield, index, COLUMN_ANTICHEAT);
 	}
-	// CLH picking an arbitrary number for our ping display
-	// TODO_NGMP: Better values for this
-	if (ping < 250)
+
+	// GenOnline @feature arcticdolphin 22/11/2026 The ping cell stays blank, drawGameListPing draws the bars and the latency.
+	GadgetListBoxAddEntryText(win, UnicodeString(L" "), gameColor, index, COLUMN_PING);
+	if ((size_t)index >= s_lobbyRowPings.size())
 	{
-		GadgetListBoxAddEntryImage(win, pingImages[0], index, COLUMN_PING, width, height);
+		s_lobbyRowPings.resize(index + 1, -1);
 	}
-	else if (ping < 500)
-	{
-		GadgetListBoxAddEntryImage(win, pingImages[1], index, COLUMN_PING, width, height);
-	}
-	else
-	{
-		GadgetListBoxAddEntryImage(win, pingImages[2], index, COLUMN_PING, width, height);
-	}
+	s_lobbyRowPings[index] = latency;
 
 	return index;
 
@@ -1080,16 +1667,159 @@ static Int insertGame(GameWindow* win, LobbyEntry& lobbyInfo, Bool showMap)
 		}
 		else
 		{
-			const char *start = game->getMap().reverseFind('\\');
-			if (start)
+			mapName.translate( getFileName(game->getMap().str()) );
+		}
+		GadgetListBoxAddEntryText(win, mapName, gameColor, index, COLUMN_MAP);
+
+		const LadderInfo * li = TheLadderList->findLadder(game->getLadderIP(), game->getLadderPort());
+		if (li)
+		{
+			GadgetListBoxAddEntryText(win, li->name, gameColor, index, COLUMN_LADDER);
+		}
+		else if (game->getLadderPort())
+		{
+			GadgetListBoxAddEntryText(win, TheGameText->fetch("GUI:UnknownLadder"), gameColor, index, COLUMN_LADDER);
+		}
+		else
+		{
+			GadgetListBoxAddEntryText(win, TheGameText->fetch("GUI:NoLadder"), gameColor, index, COLUMN_LADDER);
+		}
+	}
+	else
+	{
+		GadgetListBoxAddEntryText(win, L" ", gameColor, index, COLUMN_MAP);
+		GadgetListBoxAddEntryText(win, L" ", gameColor, index, COLUMN_LADDER);
+	}
+
+	s.format(L"%d/%d", game->getReportedNumPlayers(), game->getReportedMaxPlayers());
+	GadgetListBoxAddEntryText(win, s, gameColor, index, COLUMN_NUMPLAYERS);
+
+	if (game->getHasPassword())
+	{
+		const Image *img = findLobbySymbol("GOLobbyIconPassword", "Password");
+		Int width = 10, height = 10;
+		if (img)
+		{
+			width = img->getImageWidth();
+			height = img->getImageHeight();
+		}
+		GadgetListBoxAddEntryImage(win, img, index, COLUMN_PASSWORD, width, height);
+	}
+	else
+	{
+		GadgetListBoxAddEntryText(win, L" ", gameColor, index, COLUMN_PASSWORD);
+	}
+
+	if (game->getAllowObservers())
+	{
+		const Image *img = findLobbySymbol("GOLobbyIconObserver", "Observer");
+		GadgetListBoxAddEntryImage(win, img, index, COLUMN_OBSERVER);
+	}
+	else
+	{
+		GadgetListBoxAddEntryText(win, L" ", gameColor, index, COLUMN_OBSERVER);
+	}
+
+#if !RTS_GENERALS
+  {
+    if (game->getUseStats())
+    {
+      if (const Image *img = findLobbySymbol("GOLobbyIconStats", "GoodStatsIcon"))
+      {
+        GadgetListBoxAddEntryImage(win, img, index, COLUMN_USE_STATS, img->getImageHeight(), img->getImageWidth());
+      }
+    }
+  }
+#endif
+
+	s.format(L"%d", game->getPingAsInt());
+	GadgetListBoxAddEntryText(win, s, gameColor, index, COLUMN_PING);
+	Int ping = game->getPingAsInt();
+	Int width = 10, height = 10;
+	if (pingImages[0])
+	{
+		width = pingImages[0]->getImageWidth();
+		height = pingImages[0]->getImageHeight();
+	}
+	// CLH picking an arbitrary number for our ping display
+	if (ping < TheGameSpyConfig->getPingCutoffGood())
+	{
+		GadgetListBoxAddEntryImage(win, pingImages[0], index, COLUMN_PING, width, height);
+	}
+	else if (ping < TheGameSpyConfig->getPingCutoffBad())
+	{
+		GadgetListBoxAddEntryImage(win, pingImages[1], index, COLUMN_PING, width, height);
+	}
+	else
+	{
+		GadgetListBoxAddEntryImage(win, pingImages[2], index, COLUMN_PING, width, height);
+	}
+
+	return index;
+	*/
+
+}
+#else
+
+static Int insertGame( GameWindow *win, GameSpyStagingRoom *game, Bool showMap )
+{
+	game->cleanUpSlotPointers();
+	Color gameColor = GameSpyColor[GSCOLOR_GAME];
+	if (game->getNumNonObserverPlayers() == game->getMaxPlayers() || game->getNumPlayers() == MAX_SLOTS)
+	{
+		gameColor = GameSpyColor[GSCOLOR_GAME_FULL];
+	}
+	if (game->getExeCRC() != TheGlobalData->m_exeCRC || game->getIniCRC() != TheGlobalData->m_iniCRC)
+	{
+		gameColor = GameSpyColor[GSCOLOR_GAME_CRCMISMATCH];
+	}
+	UnicodeString gameName = game->getGameName();
+
+	if(TheGameSpyInfo->getDisallowAsianText())
+	{
+		const WideChar *buff = gameName.str();
+		Int length =  gameName.getLength();
+		for(Int i = 0; i < length; ++i)
+		{
+			if(buff[i] >= 256)
+				return -1;
+		}
+	}
+	else if(TheGameSpyInfo->getDisallowNonAsianText())
+	{
+		const WideChar *buff = gameName.str();
+		Int length =  gameName.getLength();
+		Bool hasUnicode = FALSE;
+		for(Int i = 0; i < length; ++i)
+		{
+			if(buff[i] >= 256)
 			{
-				++start;
+				hasUnicode = TRUE;
+				break;
 			}
-			else
-			{
-				start = game->getMap().str();
-			}
-			mapName.translate( start );
+		}
+		if(!hasUnicode)
+			return -1;
+	}
+
+
+
+	Int index = GadgetListBoxAddEntryText(win, game->getGameName(), gameColor, -1, COLUMN_NAME);
+	GadgetListBoxSetItemData(win, (void *)game->getID(), index);
+
+	UnicodeString s;
+
+	if (showMap)
+	{
+		UnicodeString mapName;
+		const MapMetaData *md = TheMapCache->findMap(game->getMap());
+		if (md)
+		{
+			mapName = md->m_displayName;
+		}
+		else
+		{
+			mapName.translate( getFileName(game->getMap().str()) );
 		}
 		GadgetListBoxAddEntryText(win, mapName, gameColor, index, COLUMN_MAP);
 
@@ -1178,16 +1908,16 @@ static Int insertGame(GameWindow* win, LobbyEntry& lobbyInfo, Bool showMap)
 	}
 
 	return index;
-	*/
-
 }
+#endif
 
-void RefreshGameListBox(GameWindow* win, Bool showMap)
+#if defined(GENONLINE)
+void RefreshGameListBox( GameWindow *win, Bool showMap )
 {
 	if (!win)
 		return;
 
-	NGMP_OnlineServices_LobbyInterface* pLobbyInterface = NGMP_OnlineServicesManager::GetInterface<NGMP_OnlineServices_LobbyInterface>();
+	GenOnlineLobbyInterface* pLobbyInterface = GenOnlineServicesManager::GetInterface<GenOnlineLobbyInterface>();
 	if (pLobbyInterface == nullptr)
 	{
 		return;
@@ -1197,11 +1927,11 @@ void RefreshGameListBox(GameWindow* win, Bool showMap)
 	Int selectedIndex = -1;
 	int64_t selectedID = -1;
 	GadgetListBoxGetSelected(win, &selectedIndex);
-	if (selectedIndex != -1)
+	if (selectedIndex != -1 )
 	{
-		selectedID = ResolveGameListLobbyID((Int)GadgetListBoxGetItemData(win, selectedIndex));
+		selectedID = ResolveGameListLobbyID((Int)(intptr_t)GadgetListBoxGetItemData(win, selectedIndex));
 	}
-	int prevPos = GadgetListBoxGetTopVisibleEntry(win);
+	int prevPos = GadgetListBoxGetTopVisibleEntry( win );
 
 	pLobbyInterface->SearchForLobbies(
 		[=]()
@@ -1209,7 +1939,7 @@ void RefreshGameListBox(GameWindow* win, Bool showMap)
 			win->winEnable(true);
 			if (GadgetListBoxGetNumEntries(win) == 0)
 			{
-				GadgetListBoxAddEntryText(win, UnicodeString(L"Searching for public lobbies..."), GameMakeColor(255, 194, 15, 255), -1, -1);
+				GenOnlineSetGameListEmptyText(UnicodeString(L"Searching for public lobbies..."));
 				GadgetListBoxSetSelected(win, -1);
 			}
 		},
@@ -1218,39 +1948,37 @@ void RefreshGameListBox(GameWindow* win, Bool showMap)
 			// empty listbox
 			GadgetListBoxReset(win);
 			s_lobbyRowIDs.clear();
+			s_lobbyRowPings.clear();
 
 			size_t numResults = vecLobbies.size();
 
 			if (numResults == 0)
 			{
-				GadgetListBoxAddEntryText(win, UnicodeString(L"No lobbies were found"), GameMakeColor(255, 194, 15, 255), -1, -1);
+				GenOnlineSetGameListEmptyText(UnicodeString(L"No lobbies were found"));
 				GadgetListBoxSetSelected(win, -1);
 
 			}
 			else
 			{
 				win->winEnable(true);
+				GenOnlineSetGameListEmptyText(UnicodeString::TheEmptyString);
 
 				populateBuddyGames(vecLobbies);
 
-				// filter lobbies by game mode
-				if (theLobbyFilter != LOBBY_FILTER_ALL)
+				if (!theLobbySearchText.isEmpty() || GenOnlineServicesManager::Settings.Lobby_Filter().ActiveCount() > 0)
 				{
-					std::vector<LobbyEntry> filtered;
-					filtered.reserve(vecLobbies.size());
-					for (Int i = 0; i < (Int)vecLobbies.size(); ++i)
+					const std::wstring lowerSearch = toLowerWide(theLobbySearchText.str());
+					std::vector<LobbyEntry> matching;
+					matching.reserve(vecLobbies.size());
+					for (const LobbyEntry& lobby : vecLobbies)
 					{
-						const Bool matchesFilter = (theLobbyFilter == LOBBY_FILTER_BUDDIES)
-							? lobbyHasBuddy(vecLobbies[i].lobbyID)
-							: (detectGameMode(vecLobbies[i].name) == theLobbyFilter);
-
-						if (matchesFilter)
-							filtered.push_back(vecLobbies[i]);
+						if (lobbyMatchesSearch(lobby, lowerSearch) && lobbyPassesFilter(lobby))
+							matching.push_back(lobby);
 					}
-					vecLobbies = filtered;
+					vecLobbies = matching;
 					if (vecLobbies.empty())
 					{
-						GadgetListBoxAddEntryText(win, UnicodeString(L"No lobbies currently match this filter"), GameMakeColor(255, 194, 15, 255), -1, -1);
+						GenOnlineSetGameListEmptyText(UnicodeString(L"No lobbies match your search and filters"));
 						GadgetListBoxSetSelected(win, -1);
 						clearBuddyGames();
 						return;
@@ -1276,7 +2004,7 @@ void RefreshGameListBox(GameWindow* win, Bool showMap)
 					Int index = insertGame(win, lobby, showMap);
 					if (lobby.lobbyID == selectedID)
 					{
-						indexToSelect = (int)index; // TODO_NGMP: downcast
+						indexToSelect = (int)index; // TODO_GENONLINE: downcast
 					}
 
 					++i;
@@ -1301,6 +2029,63 @@ void RefreshGameListBox(GameWindow* win, Bool showMap)
 	// The code below was removed to fix a race condition where these operations executed on the
 	// empty/reset listbox before the async callback populated it, causing crashes.
 }
+#else
+void RefreshGameListBox( GameWindow *win, Bool showMap )
+{
+	if (!win)
+		return;
+
+	// save off selection
+	Int selectedIndex = -1;
+	Int indexToSelect = -1;
+	Int selectedID = 0;
+	GadgetListBoxGetSelected(win, &selectedIndex);
+	if (selectedIndex != -1 )
+	{
+		selectedID = (Int)(intptr_t)GadgetListBoxGetItemData(win, selectedIndex);
+	}
+	int prevPos = GadgetListBoxGetTopVisibleEntry( win );
+
+	// empty listbox
+	GadgetListBoxReset(win);
+
+	// sort our games
+	typedef std::multiset<GameSpyStagingRoom *, GameSortStruct> SortedGameList;
+	SortedGameList sgl;
+	StagingRoomMap *srm = TheGameSpyInfo->getStagingRoomList();
+	populateBuddyGames();
+	for (StagingRoomMap::iterator srmIt = srm->begin(); srmIt != srm->end(); ++srmIt)
+	{
+		sgl.insert(srmIt->second);
+	}
+
+	// populate listbox
+	for (SortedGameList::iterator sglIt = sgl.begin(); sglIt != sgl.end(); ++sglIt)
+	{
+		GameSpyStagingRoom *game = *sglIt;
+		if (game)
+		{
+			Int index = insertGame(win, game, showMap);
+			if (game->getID() == selectedID)
+			{
+				indexToSelect = index;
+			}
+		}
+	}
+
+	clearBuddyGames();
+
+	// restore selection
+	GadgetListBoxSetSelected(win, indexToSelect); // even for -1, so we can disable the 'Join Game' button
+//	if(prevPos > 10)
+		GadgetListBoxSetTopVisibleEntry( win, prevPos  );//+ 1
+
+	if (indexToSelect < 0 && selectedID)
+	{
+		TheWindowManager->winSetLoneWindow(nullptr);
+	}
+}
+#endif
 
 void RefreshGameInfoListBox( GameWindow *mainWin, GameWindow *win )
 {
@@ -1413,7 +2198,11 @@ void RefreshGameInfoListBox( GameWindow *mainWin, GameWindow *win )
 
 }
 
+#if defined(GENONLINE)
 void RefreshGameListBoxes( void )
+#else
+void RefreshGameListBoxes()
+#endif
 {
 	GameWindow *main = GetGameListBox();
 	GameWindow *info = GetGameInfoListBox();
@@ -1449,7 +2238,7 @@ void playerTemplateComboBoxTooltip(GameWindow *wndComboBox, WinInstanceData *ins
 {
 	Int index = 0;
 	GadgetComboBoxGetSelectedPos(wndComboBox, &index);
-	Int templateNum = (Int)GadgetComboBoxGetItemData(wndComboBox, index);
+	Int templateNum = (Int)(intptr_t)GadgetComboBoxGetItemData(wndComboBox, index);
 	UnicodeString ustringTooltip;
 	if (templateNum == -1)
 	{
@@ -1480,7 +2269,7 @@ void playerTemplateListBoxTooltip(GameWindow *wndListBox, WinInstanceData *instD
 	if (row == -1 || col == -1)
 		return;
 
-	Int templateNum = (Int)GadgetListBoxGetItemData(wndListBox, row, col);
+	Int templateNum = (Int)(intptr_t)GadgetListBoxGetItemData(wndListBox, row, col);
 	UnicodeString ustringTooltip;
 	if (templateNum == -1)
 	{
@@ -1499,3 +2288,10 @@ void playerTemplateListBoxTooltip(GameWindow *wndListBox, WinInstanceData *instD
 	// use no tooltip delay here
 	TheMouse->setCursorTooltip(ustringTooltip, 0);
 }
+
+#if defined(GENONLINE)
+void GenOnlineAlignGameListHeaders()
+{
+	alignGameListHeaders(listboxLobbyGamesLarge);
+}
+#endif

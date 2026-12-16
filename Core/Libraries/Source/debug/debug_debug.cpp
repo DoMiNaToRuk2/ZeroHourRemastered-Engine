@@ -27,21 +27,19 @@
 // Debug class implementation
 //////////////////////////////////////////////////////////////////////////////
 
-#include "debug.h"
+#include "debug/debug.h"
 #include "internal.h"
 #include "internal_except.h"
 #include "internal_io.h"
 #include <stdlib.h>
 #include <windows.h>
-#include <WWLib/WWCommon.h>
-#include <new>      // needed for placement new prototype
-#if !defined(_M_IX86) || defined(REMASTER_PORTABLE_ASM)
-// 0 Hour Remastered (x64 prep): the portable replacements for the inline asm below
-#include <stdint.h>
+// TheSuperHackers @build bobtista 12/06/2026 _ReturnAddress intrinsic for the x64 frame capture.
 #if defined(_MSC_VER)
-#include <intrin.h> // _ReturnAddress, __debugbreak
+#include <intrin.h>
 #endif
-#endif
+#include <Utility/stdio_adapter.h>
+#include <Utility/stringex.h>
+#include <new>      // needed for placement new prototype
 
 // a little dummy variable that makes the linker actually include
 // us...
@@ -303,7 +301,7 @@ void Debug::InstallExceptionHandler()
 #endif
 }
 
-#if defined(_MSC_VER) && (!defined(_M_IX86) || defined(REMASTER_PORTABLE_ASM))
+#if defined(_MSC_VER) && !defined(_M_IX86)
 __declspec(noinline) // 0 Hour Remastered (x64 prep): _ReturnAddress() must see SkipNext's own caller
 #endif
 bool Debug::SkipNext()
@@ -316,13 +314,17 @@ bool Debug::SkipNext()
   // do not implement this function inline, we do need
   // a valid frame pointer here!
   unsigned help;
-#if defined(_MSC_VER) && defined(_M_IX86) && !defined(REMASTER_PORTABLE_ASM)
+#if defined(_MSC_VER) && (defined(_M_IX86) || defined(__i386__))
   _asm
   {
     mov eax,[ebp+4]   // return address
     mov help,eax
   };
-#elif (defined(__GNUC__) || defined(__clang__)) && (defined(__i386__) || defined(_M_IX86)) && !defined(REMASTER_PORTABLE_ASM)
+#elif defined(_MSC_VER)
+  // TheSuperHackers @build bobtista 12/06/2026 MSVC x64 has no inline asm; the intrinsic returns
+  // this function's return address (the [ebp+4] equivalent), truncated to the 32-bit frame key.
+  help = (unsigned)(size_t)_ReturnAddress();
+#elif (defined(__GNUC__) || defined(__clang__)) && (defined(__i386__) || defined(_M_IX86))
   // GCC/Clang inline assembly for x86-32
   __asm__ __volatile__(
     "mov 4(%%ebp), %0"
@@ -330,12 +332,8 @@ bool Debug::SkipNext()
     :
     : "memory"
   );
-#elif defined(_MSC_VER)
-  // 0 Hour Remastered (x64 prep): the same return address without inline asm. On x86 this is the exact
-  // value [ebp+4] gave; on x64 the frame hash keeps the low 32 bits of it (curStackFrame is 'unsigned').
-  help=(unsigned)(uintptr_t)_ReturnAddress();
 #elif defined(__GNUC__) || defined(__clang__)
-  help=(unsigned)(uintptr_t)__builtin_return_address(0);
+  help=(unsigned)(size_t)__builtin_return_address(0);	// 0 Hour Remastered (x64 prep)
 #else
   #error "Unsupported compiler or architecture for inline assembly"
 #endif
@@ -450,10 +448,13 @@ bool Debug::AssertDone()
           }
           break;
         case IDRETRY:
-#if defined(_MSC_VER) && defined(_M_IX86) && !defined(REMASTER_PORTABLE_ASM)
-          _asm int 0x03
+#if defined(_MSC_VER) && (defined(_M_IX86) || defined(__i386__))
+          __asm
+          {
+            int 0x03
+          }
 #elif defined(_MSC_VER)
-          __debugbreak(); // 0 Hour Remastered (x64 prep): emits the same single-byte int 3 (0xCC)
+          __debugbreak();
 #elif defined(__GNUC__)
           __builtin_trap();
 #else
@@ -726,10 +727,13 @@ bool Debug::CrashDone(bool die)
             }
             break;
           case IDRETRY:
-#if defined(_MSC_VER) && defined(_M_IX86) && !defined(REMASTER_PORTABLE_ASM)
-            _asm int 0x03
+#if defined(_MSC_VER) && (defined(_M_IX86) || defined(__i386__))
+            __asm
+            {
+              int 0x03
+            }
 #elif defined(_MSC_VER)
-            __debugbreak(); // 0 Hour Remastered (x64 prep): emits the same single-byte int 3 (0xCC)
+            __debugbreak();
 #elif defined(__GNUC__)
             __builtin_trap();
 #else
@@ -1258,7 +1262,7 @@ Debug::FrameHashEntry* Debug::AddFrameEntry(unsigned addr, unsigned type,
   else
   {
     // no, just add file name (without path though)
-    e->fileOrGroup=fileOrGroup?strrchr(fileOrGroup,'\\'):nullptr;
+    e->fileOrGroup=fileOrGroup?strrpbrk(fileOrGroup,"/\\"):nullptr;
     e->fileOrGroup=e->fileOrGroup?e->fileOrGroup+1:fileOrGroup;
   }
 
@@ -1275,7 +1279,7 @@ void Debug::UpdateFrameStatus(FrameHashEntry &entry)
       entry.frameType==FrameTypeCheck)
     wsprintf(help,"%s(%i)",entry.fileOrGroup,entry.line);
   else
-    strlcpy(help, entry.fileOrGroup, ARRAY_SIZE(help));
+    strlcpy(help, entry.fileOrGroup, sizeof(help));
 
   // update frame status
   bool active=entry.frameType!=FrameTypeLog;
@@ -1295,7 +1299,7 @@ const char *Debug::AddLogGroup(const char *fileOrGroup, const char *descr)
   char help[200];
 
   // do we need to strip down fileOrGroup?
-  const char *p=strrchr(fileOrGroup,'\\');
+  const char *p=strrpbrk(fileOrGroup,"/\\");
   const char *q=strchr(p?p:fileOrGroup,'.');
   if (p||q)
   {
@@ -1528,7 +1532,7 @@ void Debug::WriteBuildInfo()
     (*this) << " internal " << m_intVersion;
   #if defined(RTS_DEBUG)
     operator<<(" debug");
-  #elif defined(RTS_PROFILE_LEGACY) || defined(RTS_PROFILE_TRACY)
+  #elif defined(RTS_PROFILE_TRACY)
     operator<<(" profile");
   #else
     operator<<(" release");

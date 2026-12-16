@@ -39,7 +39,7 @@
 #include "W3DDevice/GameClient/Module/W3DModelDraw.h"
 #include "Common/DrawModule.h"
 #include "WW3D2/rendobj.h"
-#include "GameNetwork/GeneralsOnline/NGMP_include.h"	// NetworkLog (release log)
+#include "GameNetwork/GenOnline/GenOnlineInclude.h"	// NetworkLog (release log)
 
 namespace
 {
@@ -85,7 +85,7 @@ struct DebrisNeighbours
 
 void debrisLog(const char* fmt, const char* a = "", int n1 = 0, int n2 = 0, int n3 = 0)
 {
-#if defined(GENERALS_ONLINE)
+#if defined(GENONLINE)
 	NetworkLog(ELogVerbosity::LOG_RELEASE, fmt, a, n1, n2, n3);
 #else
 	(void)fmt; (void)a; (void)n1; (void)n2; (void)n3;

@@ -1,5 +1,3 @@
-cmake_minimum_required(VERSION 3.25)
-
 project(z_generals LANGUAGES C CXX)
 
 if (RTS_BUILD_ZEROHOUR_DOCS)
@@ -9,6 +7,13 @@ endif()
 
 # Set where the build results will end up
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+
+set(ZEROHOUR_FILEINFO_VERSION 1.4.601)
+
+set_common_file_info(
+    PRODUCT_NAME "Community C&C Generals Zero Hour"
+    VERSION ${ZEROHOUR_FILEINFO_VERSION}
+)
 
 # Add main build targets
 add_subdirectory(Code)
@@ -30,16 +35,8 @@ endif()
 if(RTS_INSTALL_PREFIX_ZEROHOUR)
     install(TARGETS z_generals RUNTIME DESTINATION "${RTS_INSTALL_PREFIX_ZEROHOUR}")
     install(FILES $<TARGET_PDB_FILE:z_generals> DESTINATION "${RTS_INSTALL_PREFIX_ZEROHOUR}" OPTIONAL)
-    if(EXISTS "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/tools/sentry-native/crashpad_handler.exe")
-        # sentry's crashpad backend needs this watcher executable next to the game (see Main/CMakeLists.txt).
-        install(PROGRAMS "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/tools/sentry-native/crashpad_handler.exe"
-            DESTINATION "${RTS_INSTALL_PREFIX_ZEROHOUR}")
-    endif()
+    # crashpad/sentry's crash daemon and discord-rpc.dll are installed by GenOnline/cmake/zerohour-main.cmake.
     if(WIN32)
-        # discord-rpc.dll is copied next to the build output in Main/CMakeLists.txt.
-        set(DISCORD_RPC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Code/GameEngine/Source/GameNetwork/GeneralsOnline/Vendor/DiscordRPC")
-        install(FILES "${DISCORD_RPC_DIR}/discord-rpc.dll" DESTINATION "${RTS_INSTALL_PREFIX_ZEROHOUR}")
-        install(FILES "${DISCORD_RPC_DIR}/LICENSE.txt" DESTINATION "${RTS_INSTALL_PREFIX_ZEROHOUR}" RENAME discord-rpc-LICENSE.txt)
         # 0 Hour Remastered (Phase 5 chunk 3): OpenAL Soft's DLL (LGPL, see THIRD_PARTY.md) with the OpenAL back end.
         if(RTS_OPENAL_SOFT_DIR)
             set(OPENAL_SOFT_INSTALL_PREFIX "${RTS_OPENAL_SOFT_DIR}")

@@ -167,7 +167,7 @@ void PointDefenseLaserUpdate::fireWhenReady()
 		bonus.clear();
 		Real fireRange = data->m_weaponTemplate->getAttackRange( bonus );
 		Object *me = getObject();
-		Real fDist = sqrt( ThePartitionManager->getDistanceSquared( me, target, FROM_CENTER_2D ) );
+		Real fDist = WWMath::Sqrt( ThePartitionManager->getDistanceSquared( me, target, FROM_CENTER_2D ) );
 		if( fDist < fireRange )
 		{
 			//We are currently in range!
@@ -179,7 +179,12 @@ void PointDefenseLaserUpdate::fireWhenReady()
 			{
 				//We were in range last frame, but the target has moved out of firing range, so
 				//re-evaluate by forcing a new scan.
+#if defined(GENONLINE)
+				// GenOnline @bugfix arcticdolphin 09/12/2026 The rescan delay is authored in base frames.
+				m_nextScanFrames = ConvertBaseFramesToFrames( GameLogicRandomValue( 0, 3 ) );
+#else
 				m_nextScanFrames = GameLogicRandomValue( 0, 3 );
+#endif
 				m_bestTargetID = INVALID_ID;
 				if( !m_nextScanFrames )
 				{
@@ -224,7 +229,11 @@ void PointDefenseLaserUpdate::fireWhenReady()
 
 			if( target->isEffectivelyDead() )
 			{
+#if defined(GENONLINE)
+				m_nextScanFrames = ConvertBaseFramesToFrames( GameLogicRandomValue( 0, 3 ) );
+#else
 				m_nextScanFrames = GameLogicRandomValue( 0, 3 );
+#endif
 				m_bestTargetID = INVALID_ID;
 				if( !m_nextScanFrames )
 				{
@@ -285,7 +294,7 @@ Object* PointDefenseLaserUpdate::scanClosestTarget()
 			continue;
 		}
 
-		Real fDist = sqrt( ThePartitionManager->getDistanceSquared( me, other, FROM_CENTER_2D ) );
+		Real fDist = WWMath::Sqrt( ThePartitionManager->getDistanceSquared( me, other, FROM_CENTER_2D ) );
 
 		if( fDist <= fireRange )
 		{
@@ -312,7 +321,7 @@ Object* PointDefenseLaserUpdate::scanClosestTarget()
 					pos.add( *other->getPosition() );
 
 					//Recalculate the distance.
-					fDist = sqrt( ThePartitionManager->getDistanceSquared( me, other, FROM_CENTER_2D ) );
+					fDist = WWMath::Sqrt( ThePartitionManager->getDistanceSquared( me, other, FROM_CENTER_2D ) );
 				}
 			}
 

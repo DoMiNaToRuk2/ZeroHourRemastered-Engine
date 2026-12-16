@@ -62,7 +62,7 @@
 #include "GameClient/Line2D.h"
 #include "GameClient/RemasterCamera.h"	// 0 Hour Remastered: camera tilt setting (view only)
 #include "GameClient/RemasterCameraShake.h"	// 0 Hour Remastered: smooth camera shake (drawing camera only)
-#include "GameNetwork/GeneralsOnline/NGMP_include.h"	// NetworkLog (release log)
+#include "GameNetwork/GenOnline/GenOnlineInclude.h"	// NetworkLog (release log)
 #include "GameClient/SelectionInfo.h"
 #include "GameClient/Shell.h"
 #include "GameClient/TerrainVisual.h"
@@ -76,6 +76,7 @@
 #include "GameLogic/Module/BodyModule.h"
 #include "GameLogic/Module/ContainModule.h"
 #include "GameLogic/Module/OpenContain.h"
+#include "GameLogic/VictoryConditions.h"
 #include "GameLogic/Object.h"
 #include "GameLogic/ScriptEngine.h"
 #include "GameLogic/TerrainLogic.h"									///< @todo This should be TerrainVisual (client side)
@@ -102,20 +103,21 @@
 
 #include "W3DDevice/GameClient/CameraShakeSystem.h"
 
+#include <Utility/algorithm_adapter.h>
+
 // 30 fps
 Real TheW3DFrameLengthInMsec = MSEC_PER_LOGICFRAME_REAL; // default is 33msec/frame == 30fps. but we may change it depending on sys config.
 static const Real DRAWABLE_OVERSCAN = 75.0f;  ///< 3D world coords of how much to overscan in the 3D screen region
 
 constexpr const Real NearZ = MAP_XY_FACTOR; ///< Set the near to MAP_XY_FACTOR. Improves z buffer resolution.
+#if defined(GENONLINE)
 
-#if defined(GENERALS_ONLINE)
-#include "GameNetwork/GeneralsOnline/OnlineServices_Init.h"
-class NGMP_OnlineServices_LobbyInterface;
 #endif
-
-//=================================================================================================
-inline Real minf(Real a, Real b) { if (a < b) return a; else return b; }
-inline Real maxf(Real a, Real b) { if (a > b) return a; else return b; }
+#if defined(GENONLINE)
+#include "GameNetwork/GenOnline/GenOnlineInit.h"
+#include "GameClient/GenOnlineInGamePanel.h"
+class GenOnlineLobbyInterface;
+#endif
 
 //-------------------------------------------------------------------------------------------------
 // Normalizes angle to +- PI.
@@ -153,10 +155,10 @@ Real W3DView::getHeightAroundPos(Real x, Real y, Real terrainSampleSize) const
 	else
 	{
 		// find best approximation of max terrain height we can see
-		terrainHeight = max(terrainHeight, TheTerrainLogic->getGroundHeight(x+terrainSampleSize, y-terrainSampleSize));
-		terrainHeight = max(terrainHeight, TheTerrainLogic->getGroundHeight(x-terrainSampleSize, y-terrainSampleSize));
-		terrainHeight = max(terrainHeight, TheTerrainLogic->getGroundHeight(x+terrainSampleSize, y+terrainSampleSize));
-		terrainHeight = max(terrainHeight, TheTerrainLogic->getGroundHeight(x-terrainSampleSize, y+terrainSampleSize));
+		terrainHeight = std::max(TheTerrainLogic->getGroundHeight(x+terrainSampleSize, y-terrainSampleSize), terrainHeight);
+		terrainHeight = std::max(TheTerrainLogic->getGroundHeight(x-terrainSampleSize, y-terrainSampleSize), terrainHeight);
+		terrainHeight = std::max(TheTerrainLogic->getGroundHeight(x+terrainSampleSize, y+terrainSampleSize), terrainHeight);
+		terrainHeight = std::max(TheTerrainLogic->getGroundHeight(x-terrainSampleSize, y+terrainSampleSize), terrainHeight);
 	}
 
 	return terrainHeight;
@@ -170,7 +172,10 @@ W3DView::W3DView()
 
 	m_3DCamera = nullptr;
 	m_2DCamera = nullptr;
+#if defined(GENONLINE)
 	m_defaultMaxHeightAboveGround = 0.0f;
+	m_scrollStartHeight = 0.0f;
+#endif
 
 #if PRESERVE_RETAIL_SCRIPTED_CAMERA
 	m_initialGroundLevel = 10.0f;
@@ -208,9 +213,11 @@ W3DView::~W3DView()
 	REF_PTR_RELEASE( m_2DCamera );
 	REF_PTR_RELEASE( m_3DCamera );
 
+#if defined(GENONLINE)
 	// Empty the global shaker list while its pools are alive; its static destructor runs too late at exit.
 	CameraShakerSystem.Reset();
 
+#endif
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -558,8 +565,6 @@ void W3DView::buildCameraPosition( Vector3& sourcePos, Vector3& targetPos )
 void W3DView::buildCameraTransform( Matrix3D *transform, const Vector3 &sourcePos, const Vector3 &targetPos )
 {
 	//m_3DCamera->Set_View_Plane(DEG_TO_RADF(50.0f));
-	//DEBUG_LOG(("zoom %f, SourceZ %f, posZ %f, groundLevel %f CamOffZ %f",
-	//			zoom, sourcePos.Z, pos.z, groundLevel, getCameraOffsetZ()));
 
 	// build new camera transform
 	transform->Make_Identity();
@@ -810,7 +815,7 @@ void W3DView::clipCameraIntoAreaConstraints()
 Bool W3DView::isWithinCameraAreaConstraints() const
 {
 	const Coord3D &pos = getPosition();
-	return m_cameraAreaConstraints.isInRegion(pos.x, pos.y);
+	return m_cameraAreaConstraints.containsWithin(pos.x, pos.y);
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -905,6 +910,7 @@ Real W3DView::getMaxZoom(Real x, Real y) const
 	return getMaxHeight(x, y) / getCameraOffsetZ();
 }
 
+#if defined(GENONLINE)
 //-------------------------------------------------------------------------------------------------
 //-------------------------------------------------------------------------------------------------
 Real W3DView::getDefaultMaxHeight(Real x, Real y) const
@@ -926,6 +932,7 @@ Real W3DView::getDefaultMaxZoom(Real x, Real y) const
 	return getDefaultMaxHeight(x, y) / getCameraOffsetZ();
 }
 
+#endif
 //-------------------------------------------------------------------------------------------------
 /** set the transform matrix of m_3DCamera, based on m_pos & m_angle */
 //-------------------------------------------------------------------------------------------------
@@ -1021,7 +1028,7 @@ void W3DView::updateCameraClipPlanes(const Matrix3D &transform)
 		const Real projectedRadiusToEdge = fabs(dx * camDir.X) + fabs(dy * camDir.Y);
 
 		// Final far plane
-		farZ = projectedDistanceToCenter + projectedRadiusToEdge;
+		farZ = std::max(projectedDistanceToCenter + projectedRadiusToEdge, 0.0f);
 	}
 	else
 	{
@@ -1460,6 +1467,11 @@ static void drawablePostDraw( Drawable *draw, void *userData )
 	Real FXPitch = TheTacticalView->getFXPitch();
 	if (draw->isDrawableEffectivelyHidden() || FXPitch < 0.0f)
 		return;
+#if defined(GENONLINE)
+	// GenOnline @feature arcticdolphin 01/12/2026 TOGGLE_ALL_INTERFACE hides the health bars and other unit icons with the interface.
+	if (GenOnlineInGamePanelIsInterfaceHidden())
+		return;
+#endif
 
 	Object* obj = draw->getObject();
 	const Int localPlayerIndex = rts::getObservedOrLocalPlayerIndex_Safe();
@@ -1794,7 +1806,7 @@ void W3DView::update()
 					if (cameraLockObj->isUsingAirborneLocomotor() && cameraLockObj->isAboveTerrainOrWater())
 					{
 						Matrix3D camXForm;
-						Real idealZRot = cameraLockObj->getOrientation() - M_PI_2;
+						Real idealZRot = cameraLockObj->getOrientation() - WWMATH_HALF_PI;
 
 						if (m_snapImmediate)
 						{
@@ -1950,6 +1962,14 @@ void W3DView::update()
 		updateCameraAreaConstraints();
 	}
 
+#if defined(GENONLINE)
+	// GenOnline @bugfix arcticdolphin 28/11/2026 The terrain defers part of a large recenter to its next update, so a single camera jump such as a reset needs one more pass to fill the edge.
+	if (TheTerrainRenderObject && TheTerrainRenderObject->hasPendingCenterUpdate())
+	{
+		m_recalcCamera = true;
+	}
+#endif
+
 	// (gth) C&C3 if m_isCameraSlaved then force the camera to update each frame
 	if (m_recalcCamera || m_isCameraSlaved)
 	{
@@ -2052,7 +2072,8 @@ Bool W3DView::setViewFilterMode(FilterModes filterMode)
 	if (m_viewFilterMode != FM_NULL_MODE &&
 		m_viewFilter != FT_NULL_FILTER) {
 		if (!W3DShaderManager::filterSetup(m_viewFilter, m_viewFilterMode))
-		{	//setup failed so restore previous mode.
+		{
+			//setup failed so restore previous mode.
 			m_viewFilterMode = oldMode;
 			return FALSE;
 		}
@@ -2070,7 +2091,8 @@ Bool W3DView::setViewFilter(FilterTypes filter)
 	if (m_viewFilterMode != FM_NULL_MODE &&
 		m_viewFilter != FT_NULL_FILTER) {
 		if (!W3DShaderManager::filterSetup(m_viewFilter, m_viewFilterMode))
-		{	//setup failed so restore previous mode.
+		{
+			//setup failed so restore previous mode.
 			m_viewFilter = oldFilter;
 			return FALSE;
 		};
@@ -2511,18 +2533,19 @@ void W3DView::setPitchToDefault()
 
 //-------------------------------------------------------------------------------------------------
 //-------------------------------------------------------------------------------------------------
-#if defined(GENERALS_ONLINE)
+#if defined(GENONLINE)
 void W3DView::setDefaultView(Real pitch, Real angle, Real maxHeight, bool bForceDefaultCam)
 #else
 void W3DView::setDefaultView(Real pitch, Real angle, Real maxHeight)
 #endif
 {
 	// MDC - we no longer want to rotate maps (design made all of them right to begin with)
-	//	m_defaultAngle = angle * M_PI/180.0f;
+	//	m_defaultAngle = angle * WWMATH_PI/180.0f;
 	setDefaultPitch(pitch);
+#if defined(GENONLINE)
 
-    // TODO_NGMP: Better way of doing this
-#if defined(GENERALS_ONLINE)
+    // TODO_GENONLINE: Better way of doing this
+#if defined(GENONLINE)
     if (bForceDefaultCam)
     {
         // safety for shellmap, etc
@@ -2531,41 +2554,51 @@ void W3DView::setDefaultView(Real pitch, Real angle, Real maxHeight)
     }
     else
     {
-        TheWritableGlobalData->m_minCameraHeight = NGMP_OnlineServicesManager::Settings.Camera_GetMinHeight();
-        TheWritableGlobalData->m_maxCameraHeight = NGMP_OnlineServicesManager::Settings.DetermineCameraMaxHeight();
+        TheWritableGlobalData->m_minCameraHeight = GenOnlineServicesManager::Settings.Camera_GetMinHeight();
+        TheWritableGlobalData->m_maxCameraHeight = GenOnlineServicesManager::Settings.DetermineCameraMaxHeight();
     }
 
 #endif
 
-#if defined(GENERALS_ONLINE)
+#if defined(GENONLINE)
     Real baseAspectRatio = 800.0f / 600.0f;
     Real currentAspectRatio = (float)TheDisplay->getWidth() / (float)TheDisplay->getHeight();
     Real aspectWidthScale = fabs((1 + (currentAspectRatio - baseAspectRatio)));
 
     m_maxHeightAboveGround = TheGlobalData->m_maxCameraHeight * maxHeight * aspectWidthScale;
+    // GenOnline @tweak arcticdolphin 01/12/2026 Scroll speed is referenced to the default lobby camera height so the launcher scroll ratio matches the legacy client in every lobby.
+    m_scrollStartHeight = GENONLINE_DEFAULT_LOBBY_CAMERA_ZOOM * aspectWidthScale;
 #else
     m_maxHeightAboveGround = TheGlobalData->m_maxCameraHeight * maxHeight;
 #endif
 
 	//m_maxHeightAboveGround = TheGlobalData->m_maxCameraHeight*maxHeight;
+#else
+	m_maxHeightAboveGround = TheGlobalData->m_maxCameraHeight*maxHeight;
+#endif
 	if (m_minHeightAboveGround > m_maxHeightAboveGround)
 		m_maxHeightAboveGround = m_minHeightAboveGround;
+#if defined(GENONLINE)
 
 	m_defaultMaxHeightAboveGround = m_maxHeightAboveGround;
+#endif
 }
 
 //-------------------------------------------------------------------------------------------------
 //-------------------------------------------------------------------------------------------------
 void W3DView::setHeightAboveGround(Real z)
 {
-#if defined(GENERALS_ONLINE)
-	if (ThePlayerList && ThePlayerList->getLocalPlayer() && ThePlayerList->getLocalPlayer()->isPlayerObserver())
+#if defined(GENONLINE)
+	// GenOnline @bugfix arcticdolphin 11/12/2026 A player who surrendered or was defeated watches on like an observer, so the camera height limit lifts for them too.
+	if (ThePlayerList && ThePlayerList->getLocalPlayer() && (ThePlayerList->getLocalPlayer()->isPlayerObserver() || (TheVictoryConditions && TheVictoryConditions->isLocalDefeat())))
 	{
 		const Real cameraHeightForReset = 500.0f;
-		m_maxHeightAboveGround = z > cameraHeightForReset ? (float)GENERALS_ONLINE_MAX_LOBBY_CAMERA_ZOOM : cameraHeightForReset;
+		m_maxHeightAboveGround = z > cameraHeightForReset ? (float)GENONLINE_MAX_LOBBY_CAMERA_ZOOM : cameraHeightForReset;
 	}
 #endif
+#if defined(GENONLINE)
 
+#endif
 	View::setHeightAboveGround(z);
 
 	stopDoingScriptedCamera();
@@ -2596,8 +2629,13 @@ void W3DView::setZoom(Real z)
 void W3DView::setZoomToDefault()
 {
 	// default zoom has to be max, otherwise players will just zoom to max always
+#if defined(GENONLINE)
 	m_heightAboveGround = m_defaultMaxHeightAboveGround;
 	m_zoom = getDefaultMaxZoom(m_pos.x, m_pos.y);
+#else
+	m_heightAboveGround = m_maxHeightAboveGround;
+	m_zoom = getMaxZoom(m_pos.x, m_pos.y);
+#endif
 
 	stopDoingScriptedCamera();
 	m_CameraArrivedAtWaypointOnPathFlag = false;
@@ -2946,8 +2984,7 @@ void W3DView::lookAt( const Coord3D *o )
 		}
 	}
 
-	Coord2D pos2D = { pos.x, pos.y };
-	setPosition2D(pos2D);
+	setPosition2D(pos.asCoord2D());
 
 	resetPivotToGround();
 
@@ -2973,7 +3010,7 @@ void W3DView::initHeightForMap()
 	// jba - starting ground level can't exceed this height.
 	constexpr const Real MAX_GROUND_LEVEL = 120.0f;
 	const Real accurateGroundLevel = TheTerrainLogic->getGroundHeight(m_pos.x, m_pos.y);
-	m_initialGroundLevel = min(MAX_GROUND_LEVEL, accurateGroundLevel);
+	m_initialGroundLevel = std::min(accurateGroundLevel, MAX_GROUND_LEVEL);
 #endif
 
 	resetPivotToGround();
@@ -3175,13 +3212,21 @@ void W3DView::cameraModFinalZoom( Real finalZoom, Real easeIn, Real easeOut )
 	if (hasScriptedState(Scripted_Rotate))
 	{
 		Real time = (m_rcInfo.numFrames + m_rcInfo.numHoldFrames - m_rcInfo.curFrame)*TheW3DFrameLengthInMsec;
+#if defined(GENONLINE)
 		zoomCamera( finalZoom*getDefaultMaxZoom(m_pos.x, m_pos.y), time, time*easeIn, time*easeOut );
+#else
+		zoomCamera( finalZoom*getMaxZoom(m_pos.x, m_pos.y), time, time*easeIn, time*easeOut );
+#endif
 	}
 	if (hasScriptedState(Scripted_MoveOnWaypointPath))
 	{
 		Coord3D pos = m_mcwpInfo.waypoints[m_mcwpInfo.numWaypoints];
 		Real time = m_mcwpInfo.totalTimeMilliseconds - m_mcwpInfo.elapsedTimeMilliseconds;
+#if defined(GENONLINE)
 		zoomCamera( finalZoom*getDefaultMaxZoom(pos.x, pos.y), time, time*easeIn, time*easeOut );
+#else
+		zoomCamera( finalZoom*getMaxZoom(pos.x, pos.y), time, time*easeIn, time*easeOut );
+#endif
 	}
 }
 
@@ -3416,7 +3461,11 @@ void W3DView::resetCamera(const Coord3D *location, Int milliseconds, Real easeIn
 	// m_mcwpInfo.cameraAngle[2] = m_defaultAngle;
 	View::setAngle(m_mcwpInfo.cameraAngle[0]);
 
+#if defined(GENONLINE)
 	zoomCamera( getDefaultMaxZoom(location->x, location->y), milliseconds, easeIn, easeOut );
+#else
+	zoomCamera( getMaxZoom(location->x, location->y), milliseconds, easeIn, easeOut );
+#endif
 
 	pitchCamera( 1.0f, milliseconds, easeIn, easeOut );
 }
@@ -3775,10 +3824,10 @@ void W3DView::moveAlongWaypointPath(Real milliseconds)
 		setPosition(pos);
 		// Note - assuming that the scripter knows what he is doing, we adjust the constraints so that
 		// the scripted action can occur.
-		m_cameraAreaConstraints.lo.x = minf(m_cameraAreaConstraints.lo.x, pos.x);
-		m_cameraAreaConstraints.hi.x = maxf(m_cameraAreaConstraints.hi.x, pos.x);
-		m_cameraAreaConstraints.lo.y = minf(m_cameraAreaConstraints.lo.y, pos.y);
-		m_cameraAreaConstraints.hi.y = maxf(m_cameraAreaConstraints.hi.y, pos.y);
+		m_cameraAreaConstraints.lo.x = std::min(pos.x, m_cameraAreaConstraints.lo.x);
+		m_cameraAreaConstraints.hi.x = std::max(pos.x, m_cameraAreaConstraints.hi.x);
+		m_cameraAreaConstraints.lo.y = std::min(pos.y, m_cameraAreaConstraints.lo.y);
+		m_cameraAreaConstraints.hi.y = std::max(pos.y, m_cameraAreaConstraints.hi.y);
 		return;
 	}
 
@@ -3882,10 +3931,10 @@ void W3DView::moveAlongWaypointPath(Real milliseconds)
 	setPosition(result);
 	// Note - assuming that the scripter knows what he is doing, we adjust the constraints so that
 	// the scripted action can occur.
-	m_cameraAreaConstraints.lo.x = minf(m_cameraAreaConstraints.lo.x, result.x);
-	m_cameraAreaConstraints.hi.x = maxf(m_cameraAreaConstraints.hi.x, result.x);
-	m_cameraAreaConstraints.lo.y = minf(m_cameraAreaConstraints.lo.y, result.y);
-	m_cameraAreaConstraints.hi.y = maxf(m_cameraAreaConstraints.hi.y, result.y);
+	m_cameraAreaConstraints.lo.x = std::min(result.x, m_cameraAreaConstraints.lo.x);
+	m_cameraAreaConstraints.hi.x = std::max(result.x, m_cameraAreaConstraints.hi.x);
+	m_cameraAreaConstraints.lo.y = std::min(result.y, m_cameraAreaConstraints.lo.y);
+	m_cameraAreaConstraints.hi.y = std::max(result.y, m_cameraAreaConstraints.hi.y);
 
 }
 
@@ -4078,16 +4127,11 @@ void W3DView::updateTerrain()
 		TheTerrainRenderObject->setTerrainDrawSize(drawSize.x, drawSize.y);
 	}
 
-	RefRenderObjListIterator *it = W3DDisplay::m_3DScene->createLightsIterator();
+	RefRenderObjListClass* lightlist = W3DDisplay::m_3DScene->getLightList();
+	RefRenderObjListIterator it(lightlist);
 
 	const Vector3 cameraPivot(m_pos.x, m_pos.y, m_pos.z);
-	TheTerrainRenderObject->updateCenter(m_3DCamera, &cameraPivot, it);
-
-	if (it)
-	{
-		W3DDisplay::m_3DScene->destroyLightsIterator(it);
-		it = nullptr;
-	}
+	TheTerrainRenderObject->updateCenter(m_3DCamera, &cameraPivot, &it);
 }
 
 //-------------------------------------------------------------------------------------------------

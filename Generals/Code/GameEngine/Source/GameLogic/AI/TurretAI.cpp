@@ -328,8 +328,12 @@ TurretAI::~TurretAI()
 {
 	stopRotOrPitchSound();
 
+#if defined(GENONLINE)
 	if (m_turretStateMachine)
 		deleteInstance(m_turretStateMachine);
+#else
+	deleteInstance(m_turretStateMachine);
+#endif
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -399,10 +403,13 @@ Bool TurretAI::friend_turnTowardsAngle(Real desiredAngle, Real rateModifier, Rea
 	Real origAngle = getTurretAngle();
 	Real actualAngle = origAngle;
 	Real turnRate = getTurnRate() * rateModifier;
+#if defined(GENONLINE)
+	turnRate *= (Real)LOGICFRAMES_PER_BASEFRAME;
+#endif
 	Real angleDiff = normalizeAngle(desiredAngle - actualAngle);
 
 	// Are we close enough to the desired angle to just snap there?
-	if (fabs(angleDiff) < turnRate)
+	if (WWMath::Fabs(angleDiff) < turnRate)
 	{
 		// we are centered
 		actualAngle = desiredAngle;
@@ -425,7 +432,7 @@ Bool TurretAI::friend_turnTowardsAngle(Real desiredAngle, Real rateModifier, Rea
 	if( m_angle != origAngle )
 		getOwner()->reactToTurretChange( m_whichTurret, origAngle, m_pitch );
 
-	Bool aligned = fabs(m_angle - desiredAngle) <= relThresh;
+	Bool aligned = WWMath::Fabs(m_angle - desiredAngle) <= relThresh;
 
 	return aligned;
 }
@@ -441,9 +448,13 @@ Bool TurretAI::friend_turnTowardsPitch(Real desiredPitch, Real rateModifier)
 	// rotate turret back to zero angle
 	Real actualPitch = getTurretPitch();
 	Real pitchRate = getPitchRate() * rateModifier;
+#if defined(GENONLINE)
+	// GenOnline @bugfix arcticdolphin 09/12/2026 The turret updates on base frames only, so the pitch step covers a whole base frame like the turn step.
+	pitchRate *= (Real)LOGICFRAMES_PER_BASEFRAME;
+#endif
 	Real pitchDiff = normalizeAngle(desiredPitch - actualPitch);
 
-	if (fabs(pitchDiff) < pitchRate)
+	if (WWMath::Fabs(pitchDiff) < pitchRate)
 	{
 		// we are centered
 		actualPitch = desiredPitch;
@@ -672,6 +683,13 @@ void TurretAI::friend_notifyStateMachineChanged()
 DECLARE_PERF_TIMER(TurretAI)
 UpdateSleepTime TurretAI::updateTurretAI()
 {
+#if defined(GENONLINE)
+	if (!TheGameLogic->IsBaseFrame())
+	{
+		return UPDATE_SLEEP_NONE;
+	}
+
+#endif
 	USE_PERF_TIMER(TurretAI)
 
 #if defined(RTS_DEBUG)
@@ -706,7 +724,12 @@ UpdateSleepTime TurretAI::updateTurretAI()
 		if (m_didFire)
 		{
 			// if we fired, enable sweeping for a few frames.
+#if defined(GENONLINE)
+			// GenOnline @bugfix arcticdolphin 09/12/2026 The sweep window is authored in base frames.
+			const Int ENABLE_SWEEP_FRAME_COUNT = ConvertBaseFramesToFrames(3);
+#else
 			const Int ENABLE_SWEEP_FRAME_COUNT = 3;
+#endif
 			m_enableSweepUntil = now + ENABLE_SWEEP_FRAME_COUNT;
 			m_continuousFireExpirationFrame = now + ENABLE_SWEEP_FRAME_COUNT;// so the recent firing will not interrupt the moving sound
 		}
@@ -1086,7 +1109,7 @@ StateReturnType TurretAIAimTurretState::update()
 			turret->friend_setPositiveSweep(!turret->friend_getPositiveSweep());
 
 		Real angleDiff = normalizeAngle(relAngle - turret->getTurretAngle());
-		turnAlignedToNemesis = (fabs(angleDiff) < sweep);
+		turnAlignedToNemesis = (WWMath::Fabs(angleDiff) < sweep);
 	}
 
 	Bool pitchAlignedToNemesis = true;
@@ -1265,7 +1288,11 @@ void TurretAIIdleState::loadPostProcess()
 void TurretAIIdleState::resetIdleScan()
 {
 	UnsignedInt now = TheGameLogic->getFrame();
+#if defined(GENONLINE)
+	UnsignedInt delay = GameLogicRandomFramesInBaseFrames(getTurretAI()->getMinIdleScanInterval(), getTurretAI()->getMaxIdleScanInterval());
+#else
 	UnsignedInt delay = GameLogicRandomValue(getTurretAI()->getMinIdleScanInterval(), getTurretAI()->getMaxIdleScanInterval());
+#endif
 	m_nextIdleScan = now + delay;
 }
 

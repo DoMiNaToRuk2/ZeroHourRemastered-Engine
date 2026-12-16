@@ -32,6 +32,9 @@
 #include "Common/BitFlagsIO.h"
 #include "Common/CRCDebug.h"
 #include "Common/DamageFX.h"
+#if defined(GENONLINE)
+#include "Common/LocalApiLive.h"
+#endif
 #include "Common/Player.h"
 #include "Common/GameState.h"
 #include "Common/GlobalData.h"
@@ -56,9 +59,13 @@
 #include "GameLogic/Module/DamageModule.h"
 #include "GameLogic/Module/DieModule.h"
 
+#include <Utility/algorithm_adapter.h>
+
 
 
 #define YELLOW_DAMAGE_PERCENT (0.25f)
+
+constexpr const UnsignedInt InvalidBodyTimestamp = ~0u; ///< damage or healing timestamp that has not been recorded yet
 
 // FORWARD REFERENCES /////////////////////////////////////////////////////////////////////////////
 
@@ -149,8 +156,8 @@ ActiveBody::ActiveBody( Thing *thing, const ModuleData* moduleData ) :
 	m_curArmorSet(nullptr),
 	m_frontCrushed(false),
 	m_backCrushed(false),
-	m_lastDamageTimestamp(0xffffffff),// So we don't think we just got damaged on the first frame
-	m_lastHealingTimestamp(0xffffffff),// So we don't think we just got healed on the first frame
+	m_lastDamageTimestamp(InvalidBodyTimestamp),// So we don't think we just got damaged on the first frame
+	m_lastHealingTimestamp(InvalidBodyTimestamp),// So we don't think we just got healed on the first frame
 	m_curDamageState(BODY_PRISTINE),
 	m_nextDamageFXTime(0),
 	m_lastDamageFXDone((DamageType)-1),
@@ -239,7 +246,7 @@ void ActiveBody::setDamageState( BodyDamageType newState )
 		ratio = 0.0f;
 	}
 	Real desiredHealth = m_maxHealth * ratio - 1;// -1 because < not <= in calcState
-	desiredHealth = max( desiredHealth, 0.0f );
+	desiredHealth = std::max( 0.0f, desiredHealth );
 	internalChangeHealth( desiredHealth - m_currentHealth );
 	setCorrectDamageState();
 }
@@ -421,11 +428,24 @@ void ActiveBody::attemptDamage( DamageInfo *damageInfo )
 		damageInfo->out.m_actualDamageDealt = amount;
 		damageInfo->out.m_actualDamageClipped = m_prevHealth - m_currentHealth;
 
+#if defined(GENONLINE)
+		// GenOnline @feature arcticdolphin 21/11/2026 Read only tap for the stats pipe that reports the health this hit actually took, not subdual or status damage
+		if (!alreadyHandled)
+		{
+			LocalApiLiveDamage(obj, damageInfo->in.m_sourceID, damageInfo->out.m_actualDamageClipped);
+		}
+
+#endif
 		// then copy the whole DamageInfo struct for easy lookup
 		// (object pointer loses scope as soon as atteptdamage's caller ends)
 		// m_lastDamageTimestamp is initialized to FFFFFFFFFF, so doing a < compare is problematic.
 		// jba.
+#if defined(GENONLINE)
+		// GenOnline @bugfix arcticdolphin 09/12/2026 Damage within the current or the previous base frame counts as one event.
+		if (TheGameLogic->getFrame() - m_lastDamageTimestamp >= (UnsignedInt)(2 * LOGICFRAMES_PER_BASEFRAME)) {
+#else
 		if (m_lastDamageTimestamp!=TheGameLogic->getFrame() && m_lastDamageTimestamp != TheGameLogic->getFrame()-1) {
+#endif
 			m_lastDamageInfo = *damageInfo;
 			m_lastDamageCleared = false;
 			m_lastDamageTimestamp = TheGameLogic->getFrame();
@@ -661,7 +681,7 @@ void ActiveBody::setMaxHealth( Real maxHealth, MaxHealthChangeType healthChangeT
 		{
 			//400/500 (80%) + 100 becomes 480/600 (80%)
 			//200/500 (40%) - 100 becomes 160/400 (40%)
-			Real ratio = m_currentHealth / prevMaxHealth;
+			Real ratio = WWMath::Div_Safe(m_currentHealth, prevMaxHealth);
 			Real newHealth = maxHealth * ratio;
 			internalChangeHealth( newHealth - m_currentHealth );
 			break;
@@ -1004,6 +1024,30 @@ void ActiveBody::internalChangeHealth( Real delta )
 
 //-------------------------------------------------------------------------------------------------
 //-------------------------------------------------------------------------------------------------
+const UnsignedInt *ActiveBody::getLastDamageTimestamp() const
+{
+#if RETAIL_COMPATIBLE_CRC
+	return &m_lastDamageTimestamp;
+#else
+	// TheSuperHackers @fix WebbontheWeb 03/10/2026 Avoid treating never-damaged sentinels as an attack timestamp.
+	return m_lastDamageTimestamp != InvalidBodyTimestamp ? &m_lastDamageTimestamp : nullptr;
+#endif
+}
+
+//-------------------------------------------------------------------------------------------------
+//-------------------------------------------------------------------------------------------------
+const UnsignedInt *ActiveBody::getLastHealingTimestamp() const
+{
+#if RETAIL_COMPATIBLE_CRC
+	return &m_lastHealingTimestamp;
+#else
+	// TheSuperHackers @fix WebbontheWeb 04/10/2026 Avoid treating never-healed sentinels as a healing timestamp.
+	return m_lastHealingTimestamp != InvalidBodyTimestamp ? &m_lastHealingTimestamp : nullptr;
+#endif
+}
+
+//-------------------------------------------------------------------------------------------------
+//-------------------------------------------------------------------------------------------------
 Real ActiveBody::getHealth() const
 {
 	return m_currentHealth;
@@ -1072,29 +1116,32 @@ void ActiveBody::setIndestructible( Bool indestructible )
 
 //-------------------------------------------------------------------------------------------------
 //-------------------------------------------------------------------------------------------------
-void ActiveBody::onVeterancyLevelChanged( VeterancyLevel oldLevel, VeterancyLevel newLevel )
+void ActiveBody::onVeterancyLevelChanged( VeterancyLevel oldLevel, VeterancyLevel newLevel, Bool provideFeedback )
 {
 	if (oldLevel == newLevel)
 		return;
 
 	if (oldLevel < newLevel)
 	{
-		AudioEventRTS veterancyChanged;
-		switch (newLevel)
+		if (provideFeedback)
 		{
-			case LEVEL_VETERAN:
-				veterancyChanged = *getObject()->getTemplate()->getSoundPromotedVeteran();
-				break;
-			case LEVEL_ELITE:
-				veterancyChanged = *getObject()->getTemplate()->getSoundPromotedElite();
-				break;
-			case LEVEL_HEROIC:
-				veterancyChanged = *getObject()->getTemplate()->getSoundPromotedHero();
-				break;
-		}
+			AudioEventRTS veterancyChanged;
+			switch (newLevel)
+			{
+				case LEVEL_VETERAN:
+					veterancyChanged = *getObject()->getTemplate()->getSoundPromotedVeteran();
+					break;
+				case LEVEL_ELITE:
+					veterancyChanged = *getObject()->getTemplate()->getSoundPromotedElite();
+					break;
+				case LEVEL_HEROIC:
+					veterancyChanged = *getObject()->getTemplate()->getSoundPromotedHero();
+					break;
+			}
 
-		veterancyChanged.setObjectID(getObject()->getID());
-		TheAudio->addAudioEvent(&veterancyChanged);
+			veterancyChanged.setObjectID(getObject()->getID());
+			TheAudio->addAudioEvent(&veterancyChanged);
+		}
 
 		//Also mark the UI dirty -- incase the object is selected or contained.
 		Object *obj = getObject();

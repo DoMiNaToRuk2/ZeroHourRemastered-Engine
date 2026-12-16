@@ -412,7 +412,7 @@ void W3DTankTruckDraw::updateTreadPositions(Real uvDelta)
 		}
 
 		// ensure coordinates of offset are in [0, 1] range:
-		offset_u = offset_u - WWMath::Floor(offset_u);
+		offset_u = offset_u - WWMath::Floorf(offset_u);
 		pTread->m_materialSettings.customUVOffset.Set(offset_u,0);
 		pTread++;
 	}
@@ -436,10 +436,11 @@ void W3DTankTruckDraw::updateTreadObjects()
 			RenderObjClass *subObj=robj->Get_Sub_Object(i);
 			const char *meshName;
 			//Check if subobject name starts with "TREADS".
-			if (subObj && subObj->Class_ID() == RenderObjClass::CLASSID_MESH && subObj->Get_Name()
-				&& ( (meshName=strchr(subObj->Get_Name(),'.') ) != nullptr && *(meshName++))
-				&&_strnicmp(meshName,"TREADS", 6) == 0)
-			{	//check if sub-object has the correct material to do texture scrolling.
+			if (subObj && subObj->Class_ID() == RenderObjClass::CLASSID_MESH && subObj->Get_Name() &&
+				( (meshName=strchr(subObj->Get_Name(),'.') ) != nullptr && *(meshName++)) &&
+				_strnicmp(meshName,"TREADS", 6) == 0)
+			{
+				//check if sub-object has the correct material to do texture scrolling.
 				MaterialInfoClass *mat=subObj->Get_Material_Info();
 				if (mat)
 				{	for (Int j=0; j<mat->Vertex_Material_Count(); j++)
@@ -553,8 +554,9 @@ void W3DTankTruckDraw::applySmoothBonePose()
 	const WheelBonePose& a = m_smoothPrev;
 	const WheelBonePose& b = m_smoothCur;
 	WheelBonePose pose = b;
-	pose.m_front = remasterLerp(a.m_front, b.m_front, t);
-	pose.m_rear = remasterLerp(a.m_rear, b.m_rear, t);
+	// (merge27: GO keeps the wheel angles in -PI..PI, so they are blended the shorter way round)
+	pose.m_front = a.m_front + WWMath::Normalize_Angle(b.m_front - a.m_front) * t;
+	pose.m_rear = a.m_rear + WWMath::Normalize_Angle(b.m_rear - a.m_rear) * t;
 	pose.m_midFront = remasterLerp(a.m_midFront, b.m_midFront, t);
 	pose.m_midRear = remasterLerp(a.m_midRear, b.m_midRear, t);
 	pose.m_wheel.m_frontLeftHeightOffset = remasterLerp(a.m_wheel.m_frontLeftHeightOffset, b.m_wheel.m_frontLeftHeightOffset, t);
@@ -584,9 +586,6 @@ void W3DTankTruckDraw::applySmoothTreads()
 //-------------------------------------------------------------------------------------------------
 void W3DTankTruckDraw::onRenderObjRecreated()
 {
-	//DEBUG_LOG(("Old obj %x, newObj %x, new bones %d, old bones %d",
-	//	m_prevRenderObj, getRenderObject(), getRenderObject()->Get_Num_Bones(),
-	//	m_prevNumBones));
 	m_prevRenderObj = nullptr;
 	m_frontLeftTireBone = 0;
 	m_frontRightTireBone = 0;
@@ -669,21 +668,21 @@ void W3DTankTruckDraw::doDrawModule(const Matrix3D* transformMtx)
 	const Coord3D *vel = physics->getVelocity();
 	Real speed = physics->getVelocityMagnitude();
 
-
 	const TWheelInfo *wheelInfo = getDrawable()->getWheelInfo();	// note, can return null!
 	if (wheelInfo && (m_frontLeftTireBone || m_rearLeftTireBone))
 	{
-		static Real rotation = 0;
 		const Real rotationFactor = getW3DTankTruckDrawModuleData()->m_rotationSpeedMultiplier;
+#if defined(GENONLINE)
+		// GenOnline @bugfix arcticdolphin 09/12/2026 The powerslide spin is authored per base frame.
+		const Real powerslideRotationAddition = getW3DTankTruckDrawModuleData()->m_powerslideRotationAddition / (Real)LOGICFRAMES_PER_BASEFRAME * m_isPowersliding;
+#else
+		const Real powerslideRotationAddition = getW3DTankTruckDrawModuleData()->m_powerslideRotationAddition * m_isPowersliding;
+#endif
+
 		m_frontWheelRotation += rotationFactor*speed;
-		if (m_isPowersliding)
-		{
-			m_rearWheelRotation += rotationFactor*(speed+getW3DTankTruckDrawModuleData()->m_powerslideRotationAddition);
-		}
-		else
-		{
-			m_rearWheelRotation += rotationFactor*speed;
-		}
+		m_rearWheelRotation += rotationFactor*(speed+powerslideRotationAddition);
+		m_frontWheelRotation = WWMath::Normalize_Angle(m_frontWheelRotation);
+		m_rearWheelRotation = WWMath::Normalize_Angle(m_rearWheelRotation);
 	}
 
 	// Set the wheel bones (GO: this logic frame's values; smooth wheels: blended with the previous logic frame's values).
@@ -779,6 +778,10 @@ void W3DTankTruckDraw::doDrawModule(const Matrix3D* transformMtx)
 	// kick debris higher the faster we move
 	Coord3D velMult;
 	velMag = (Real)sqrt( velMag );
+#if defined(GENONLINE)
+	// GenOnline @bugfix arcticdolphin 08/12/2026 The dust scales with the speed per base frame, the unit its multipliers are written for.
+	velMag *= (Real)LOGICFRAMES_PER_BASEFRAME;
+#endif
 
 	velMult.x = 0.5f * velMag + 0.1f;
 	if (velMult.x > 1.0f)
@@ -835,7 +838,8 @@ void W3DTankTruckDraw::doDrawModule(const Matrix3D* transformMtx)
 		}
 		else*/
 		if (physics->isMotive() && physics->getVelocityMagnitude()/maxSpeed >= getW3DTankTruckDrawModuleData()->m_treadDriveSpeedFraction)
-		{	//do simple scrolling based only on speed when tank is moving straight at high speed.
+		{
+			//do simple scrolling based only on speed when tank is moving straight at high speed.
 			//we stop scrolling when tank slows down to reduce the appearance of sliding
 			//tread scrolling speed was not directly tied into tank velocity because it looked odd
 			//under certain situations when tank moved sideways.
@@ -843,7 +847,7 @@ void W3DTankTruckDraw::doDrawModule(const Matrix3D* transformMtx)
 			{
 				offset_u = pTread->m_materialSettings.customUVOffset.X - treadScrollSpeed;
 				// ensure coordinates of offset are in [0, 1] range:
-				offset_u = offset_u - WWMath::Floor(offset_u);
+				offset_u = offset_u - WWMath::Floorf(offset_u);
 				pTread->m_materialSettings.customUVOffset.Set(offset_u,0);
 				pTread++;
 			}

@@ -24,14 +24,11 @@
 
 //////// FFmpegFile.h ///////////////////////////
 // Stephan Vedder, April 2025
-// 0 Hour Remastered (Phase 5 chunk 4): the whole movie is held in memory (as BINKPRELOADALL did), the frame
-// count comes from the Bink header (Bink's own HBINK::Frames), audio frames are delivered, rewinding works.
 /////////////////////////////////////////////////
 
 #pragma once
 
-#include <Lib/BaseType.h>
-
+#include <functional>
 #include <vector>
 
 struct AVFormatContext;
@@ -40,77 +37,92 @@ struct AVCodec;
 struct AVCodecContext;
 struct AVFrame;
 struct AVPacket;
-class File;
+struct File;
 
-/// Called for every decoded frame: frame, stream index, AVMediaType of the stream, user data.
-typedef void (*FFmpegFrameCallback)(AVFrame *frame, Int streamIndex, Int streamType, void *userData);
+using FFmpegFrameCallback = std::function<void(AVFrame *, int, int, void *)>;
 
 class FFmpegFile
 {
 public:
 	FFmpegFile();
+#if defined(GENONLINE)
+	// open and the constructor take ownership, including on failure.
+#endif
+	// The constructur takes ownership of the file
+	explicit FFmpegFile(File *file);
 	~FFmpegFile();
+#if defined(GENONLINE)
+	FFmpegFile(const FFmpegFile &) = delete;
+	FFmpegFile &operator=(const FFmpegFile &) = delete;
+#endif
 
-	/// Reads the whole file into memory and closes it (the File is always closed, also on failure).
 	Bool open(File *file);
 	void close();
-	void setFrameCallback(FFmpegFrameCallback callback, void *userData) { m_frameCallback = callback; m_userData = userData; }
-
-	/// Reads one packet and decodes it; decoded frames go to the callback. Returns false at the end of the
-	/// file (after the decoders were drained) or on a read error. Packets of streams that are not decoded
-	/// (a second audio track, data streams) are skipped.
+#if defined(GENONLINE)
+	void setErrorLogging(Bool enabled) { m_errorLogging = enabled; }
+#endif
+	void setFrameCallback(FFmpegFrameCallback callback) { m_frameCallback = callback; }
+	void setUserData(void *user_data) { m_userData = user_data; }
+	// Read & decode a packet from the container. Note that we could/should split this step
 	Bool decodePacket();
-	/// Back to the first frame: seeks the demuxer (or reopens it from memory) and flushes the decoders.
+#if defined(GENONLINE)
+	// Seeks to a preceding keyframe, from where callers decode forward to an exact frame.
+	Bool seekFrame(int frame_idx);
 	Bool rewind();
+	Bool hasError() const { return m_decodeFailed; }
+	Int getAudioStreamIndex() const;
+	Int getVideoStreamIndex() const;
+	Int64 getFrameTimestampUS(const AVFrame *frame, Int stream) const;
+	Int64 getVideoFrameTimeUS(Int index) const;
+#else
+	void seekFrame(int frame_idx);
+#endif
+	Bool hasAudio() const;
 
-	Bool hasAudio() const { return m_audioStream >= 0; }
-
-	// Audio specific (the first audio track only, like Bink's default sound track 0)
+	// Audio specific
+	Int getSizeForSamples(Int numSamples) const;
 	Int getNumChannels() const;
 	Int getSampleRate() const;
-	/// Time base of the audio stream, as num/den seconds per tick.
-	void getAudioTimeBase(Int &num, Int &den) const;
+	Int getBytesPerSample() const;
 
 	// Video specific
-	/// Size of the video as the header gives it (kept from open, also if a later rewind fails).
-	Int getWidth() const { return m_width; }
-	Int getHeight() const { return m_height; }
-	/// The number of frames exactly as Bink reports it (HBINK::Frames, the header's frame count). For other
-	/// containers: the stream's frame count, else its duration in frames. Never below 1.
-	Int getNumFrames() const { return m_numFrames; }
-	/// Frame rate as an exact fraction (frames per second = num / den).
-	Int getFrameRateNum() const { return m_fpsNum; }
-	Int getFrameRateDen() const { return m_fpsDen; }
+	Int getWidth() const;
+	Int getHeight() const;
+	Int getNumFrames() const;
+	Int getCurrentFrame() const;
+	Int getPixelFormat() const;
+	UnsignedInt getFrameTime() const;
 
 private:
 	struct FFmpegStream
 	{
 		AVCodecContext *codec_ctx = nullptr;
+		const AVCodec *codec = nullptr;
+		Int stream_idx = -1;
 		Int stream_type = -1;
 		AVFrame *frame = nullptr;
 	};
 
-	Bool openDemuxer();
-	void closeDemuxer();
-	Bool drainDecoder(FFmpegStream &stream, Int streamIndex);
-	void readBinkHeader();
-	static int readPacket(void *opaque, UnsignedByte *buf, int bufSize);
-	static Int64 seekPacket(void *opaque, Int64 offset, int whence);
+	static Int readPacket(void *opaque, UnsignedByte *buf, Int buf_size);
+#if defined(GENONLINE)
+	static Int64 seekPacket(void *opaque, Int64 offset, Int whence);
+	Bool receiveFrames(FFmpegStream &stream, Bool &produced);
+	Bool submitPacket(FFmpegStream &stream, const AVPacket *packet, Bool &produced);
+	Bool seek(Int streamIndex, Int64 timestamp);
+#endif
+	const FFmpegStream *findMatch(int type) const;
 
-	FFmpegFrameCallback			m_frameCallback = nullptr;	///< Callback for decoded frames
-	void						*m_userData = nullptr;		///< User data for the callback
-	AVFormatContext				*m_fmtCtx = nullptr;		///< Format context for AVFormat
-	AVIOContext					*m_avioCtx = nullptr;		///< IO context reading from m_data
-	AVPacket					*m_packet = nullptr;		///< Current packet
-	std::vector<FFmpegStream>	m_streams;					///< One entry per container stream (unused ones stay empty)
-	std::vector<UnsignedByte>	m_data;						///< The whole file
-	Int64						m_readPos = 0;				///< Read position in m_data
-	Int							m_videoStream = -1;			///< Index of the decoded video stream
-	Int							m_audioStream = -1;			///< Index of the decoded audio stream, -1 = none
-	Bool						m_draining = false;			///< End of file reached, decoders are being drained
-	Int							m_numFrames = 1;
-	Int							m_fpsNum = 30;
-	Int							m_fpsDen = 1;
-	Int							m_width = 0;
-	Int							m_height = 0;
+#if defined(GENONLINE)
+	void logError(const char *operation, Int error);
+	Bool m_errorLogging = true;
+	Bool m_endOfInput = false;
+	Bool m_decodeFailed = false;
+#endif
+	FFmpegFrameCallback 		m_frameCallback = nullptr; ///< Callback for frame processing
+	AVFormatContext 			*m_fmtCtx = nullptr; ///< Format context for AVFormat
+	AVIOContext 				*m_avioCtx = nullptr; ///< IO context for AVFormat
+	AVPacket 					*m_packet = nullptr; ///< Current packet
+	std::vector<FFmpegStream> 	m_streams; ///< List of streams in the file
+	File 						*m_file = nullptr;	///< File handle for the file
+	void 						*m_userData = nullptr; ///< User data for the callback
 };

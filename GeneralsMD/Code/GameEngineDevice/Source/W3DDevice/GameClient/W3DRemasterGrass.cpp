@@ -64,7 +64,7 @@
 #include "W3DDevice/GameClient/W3DRemasterGrassArt.h"
 #include "Common/FileSystem.h"
 #include "Common/File.h"
-#include "GameNetwork/GeneralsOnline/NGMP_include.h"	// NetworkLog (release log)
+#include "GameNetwork/GenOnline/GenOnlineInclude.h"	// NetworkLog (release log)
 
 #if RTS_REMASTER_D3D11
 #include <d3d11.h>

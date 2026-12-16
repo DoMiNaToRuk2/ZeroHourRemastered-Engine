@@ -49,7 +49,7 @@
 #include "D3D8on11.h"
 #include "D3D8on11Ext.h"
 #endif
-#include "GameNetwork/GeneralsOnline/NGMP_include.h"	// NetworkLog, the release log (W1's "Renderer features:" line)
+#include "GameNetwork/GenOnline/GenOnlineInclude.h"	// NetworkLog, the release log (W1's "Renderer features:" line)
 #include "W3DDevice/GameClient/W3DView.h"	// heat haze: the tactical view's camera
 #include "W3DDevice/GameClient/W3DRemasterHeatHaze.h"	// heat haze: the frame's heat sources (drawing only)
 #include "W3DDevice/GameClient/W3DRemasterGrass.h"

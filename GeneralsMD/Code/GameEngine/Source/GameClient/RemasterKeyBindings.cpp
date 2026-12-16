@@ -44,7 +44,7 @@
 #include "GameClient/MetaEvent.h"
 #include "GameClient/Shell.h"
 #include "GameLogic/GameLogic.h"
-#include "GameNetwork/GeneralsOnline/NGMP_include.h"	// NetworkLog (release log)
+#include "GameNetwork/GenOnline/GenOnlineInclude.h"	// NetworkLog (release log)
 
 #include <ctype.h>
 #include <stdarg.h>

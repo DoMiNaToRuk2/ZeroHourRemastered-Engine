@@ -76,6 +76,9 @@
 #include "GameLogic/Module/PhysicsUpdate.h"
 #include "GameLogic/Module/SpawnBehavior.h"
 #include "GameLogic/TerrainLogic.h"
+#include <Utility/erase_adapter.h>
+
+#include <Utility/algorithm_adapter.h>
 
 #define RATIONALIZE_ATTACK_RANGE
 #define ATTACK_RANGE_IS_2D
@@ -322,6 +325,10 @@ WeaponTemplate::WeaponTemplate() : m_nextTemplate(nullptr)
 	m_infantryInaccuracyDist				= 0.0f;
 	m_damageStatusType							= OBJECT_STATUS_NONE;
 	m_suspendFXDelay								= 0;
+#if defined(GENONLINE)
+	// GenOnline @bugfix arcticdolphin 23/11/2026 The flag is read by the weapon logic before any INI field sets it.
+#endif
+	m_dieOnDetonate						= FALSE;
 
 	m_historicDamageTriggerId = 0;
 }
@@ -329,13 +336,10 @@ WeaponTemplate::WeaponTemplate() : m_nextTemplate(nullptr)
 //-------------------------------------------------------------------------------------------------
 WeaponTemplate::~WeaponTemplate()
 {
-	if (m_nextTemplate) {
-		deleteInstance(m_nextTemplate);
-	}
+	deleteInstance(m_nextTemplate);
 
 	// delete any extra-bonus that's present
-	if (m_extraBonus)
-		deleteInstance(m_extraBonus);
+	deleteInstance(m_extraBonus);
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -400,8 +404,13 @@ void WeaponTemplate::reset()
 
 	// No matter what we have now, we want to convert it to frames from msec.
 	// ShotDelay used to use parseDurationUnsignedInt, and we are expanding on that.
-	self->m_minDelayBetweenShots = ceilf(ConvertDurationFromMsecsToFrames((Real)self->m_minDelayBetweenShots));
-	self->m_maxDelayBetweenShots = ceilf(ConvertDurationFromMsecsToFrames((Real)self->m_maxDelayBetweenShots));
+#if defined(GENONLINE)
+	self->m_minDelayBetweenShots = ConvertDurationFromMsecsToFramesRoundedUp((Real)self->m_minDelayBetweenShots);
+	self->m_maxDelayBetweenShots = ConvertDurationFromMsecsToFramesRoundedUp((Real)self->m_maxDelayBetweenShots);
+#else
+	self->m_minDelayBetweenShots = WWMath::Ceilf(ConvertDurationFromMsecsToFrames((Real)self->m_minDelayBetweenShots));
+	self->m_maxDelayBetweenShots = WWMath::Ceilf(ConvertDurationFromMsecsToFrames((Real)self->m_maxDelayBetweenShots));
+#endif
 
 }
 
@@ -422,6 +431,15 @@ void WeaponTemplate::postProcessLoad()
 	{
 		m_projectileTmpl = TheThingFactory->findTemplate(m_projectileName);
 		DEBUG_ASSERTCRASH(m_projectileTmpl, ("projectile %s not found!",m_projectileName.str()));
+
+#ifdef DEBUG_LOGGING
+		if (m_projectileTmpl && m_primaryDamage > 0.0)
+		{
+			const Real projectileRadius = m_projectileTmpl->getTemplateGeometryInfo().getMajorRadius();
+			if (m_primaryDamageRadius < projectileRadius)
+				DEBUG_LOG(("Weapon template %s has a PrimaryDamageRadius (%f) smaller than its projectile object's GeometryMajorRadius (%f)! This may lead to inconsistent damage application.", getName().str(), m_primaryDamageRadius, projectileRadius));
+		}
+#endif
 	}
 
 	for (Int i = LEVEL_FIRST; i <= LEVEL_LAST; ++i)
@@ -500,30 +518,21 @@ Int WeaponTemplate::getDelayBetweenShots(const WeaponBonus& bonus) const
 	if( m_minDelayBetweenShots == m_maxDelayBetweenShots )
 		delayToUse = m_minDelayBetweenShots; // Random number thing doesn't like this case
 	else
+#if defined(GENONLINE)
+		delayToUse = GameLogicRandomFramesInBaseFrames( m_minDelayBetweenShots, m_maxDelayBetweenShots );
+#else
 		delayToUse = GameLogicRandomValue( m_minDelayBetweenShots, m_maxDelayBetweenShots );
-
-// TODO_NGMP: Better solution, less hackyness
-#if defined(GENERALS_ONLINE_HIGH_FPS_SERVER)
-	if (delayToUse != 0 && delayToUse < (2*GENERALS_ONLINE_HIGH_FPS_FRAME_MULTIPLIER))
-	{
-		delayToUse = 2*GENERALS_ONLINE_HIGH_FPS_FRAME_MULTIPLIER;
-	}
-
-	// HACK
-	// TODO_NGMP: Better solution for this, seems like an ini data bug
-	if (getName().compareNoCase("GattlingBuilding") == 0
-		|| getName().compareNoCase("GattlingBuildingGun") == 0
-		|| getName().compareNoCase("GattlingBuildingGunAir") == 0
-		|| getName().compareNoCase("GattlingBuildingGunAirDummy") == 0)
-	{
-		delayToUse /= 1.5;
-	}
 #endif
+
 	Real bonusROF = bonus.getField(WeaponBonus::RATE_OF_FIRE);
 	//CRCDEBUG_LOG(("WeaponTemplate::getDelayBetweenShots() - min:%d max:%d val:%d, bonusROF=%g/%8.8X",
 		//m_minDelayBetweenShots, m_maxDelayBetweenShots, delayToUse, bonusROF, AS_INT(bonusROF)));
 
+#if defined(GENONLINE)
+	return DivideFramesInBaseFrames(delayToUse, bonusROF);
+#else
 	return REAL_TO_INT_FLOOR(delayToUse / bonusROF);
+#endif
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -531,13 +540,21 @@ Int WeaponTemplate::getClipReloadTime(const WeaponBonus& bonus) const
 {
 	// yes, divide, not multiply; the larger the rate-of-fire bonus, the shorter
 	// we want the reload time to be.
+#if defined(GENONLINE)
+	return DivideFramesInBaseFrames(m_clipReloadTime, bonus.getField(WeaponBonus::RATE_OF_FIRE));
+#else
 	return REAL_TO_INT_FLOOR(m_clipReloadTime / bonus.getField(WeaponBonus::RATE_OF_FIRE));
+#endif
 }
 
 //-------------------------------------------------------------------------------------------------
 Int WeaponTemplate::getPreAttackDelay( const WeaponBonus& bonus ) const
 {
+#if defined(GENONLINE)
+	return MultiplyFramesInBaseFrames(m_preAttackDelay, bonus.getField( WeaponBonus::PRE_ATTACK ));
+#else
 	return m_preAttackDelay * bonus.getField( WeaponBonus::PRE_ATTACK );
+#endif
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -909,7 +926,7 @@ UnsignedInt WeaponTemplate::fireWeaponTemplate
 		if (distSqr < minAttackRangeSqr-0.5f && !isProjectileDetonation)
 #endif
 		{
-			DEBUG_ASSERTCRASH(distSqr > minAttackRangeSqr*0.8f, ("*** victim is closer than min attack range (%f vs %f) of this weapon -- why did we attempt to fire?",sqrtf(distSqr),sqrtf(minAttackRangeSqr)));
+			DEBUG_ASSERTCRASH(distSqr > minAttackRangeSqr*0.8f, ("*** victim is closer than min attack range (%f vs %f) of this weapon -- why did we attempt to fire?",WWMath::Sqrtf(distSqr),WWMath::Sqrtf(minAttackRangeSqr)));
 
 			//-extraLogging
 			#if defined(RTS_DEBUG)
@@ -935,7 +952,7 @@ UnsignedInt WeaponTemplate::fireWeaponTemplate
 			targetPos.set( *victimPos );
 		}
 		Real reAngle = getWeaponRecoilAmount();
-		Real reDir = reAngle != 0.0f ? (atan2(victimPos->y - sourcePos->y, victimPos->x - sourcePos->x)) : 0.0f;
+		Real reDir = reAngle != 0.0f ? (WWMath::Atan2(victimPos->y - sourcePos->y, victimPos->x - sourcePos->x)) : 0.0f;
 		VeterancyLevel v = sourceObj->getVeterancyLevel();
 		const FXList* fx = isProjectileDetonation ? getProjectileDetonateFX(v) : getFireFX(v);
 
@@ -946,9 +963,9 @@ UnsignedInt WeaponTemplate::fireWeaponTemplate
 
 		// TheSuperHackers @todo: Remove hardcoded KINDOF_MINE check and apply PlayFXWhenStealthed = Yes to the mine weapons instead.
 
-		if (!sourceObj->isLogicallyVisible()									// if user watching cannot see us
-			&& !sourceObj->isKindOf(KINDOF_MINE)								// and not a mine (which always do the FX, even if hidden)...
-			&& !isPlayFXWhenStealthed()													// and not a weapon marked to playwhenstealthed
+		if (!sourceObj->isLogicallyVisible() &&									// if user watching cannot see us
+			!sourceObj->isKindOf(KINDOF_MINE) &&								// and not a mine (which always do the FX, even if hidden)...
+			!isPlayFXWhenStealthed()													// and not a weapon marked to playwhenstealthed
 			)
 		{
 			handled = TRUE;		// then let's just pretend like we did the fx by returning true
@@ -1038,7 +1055,7 @@ UnsignedInt WeaponTemplate::fireWeaponTemplate
 		v.y = victimPos->y - sourcePos->y;
 		v.z = victimPos->z - sourcePos->z;
 		// don't round the result; we WANT a fractional-frame-delay in this case.
-		Real delayInFrames = (v.length() / getWeaponSpeed());
+		Real delayInFrames = WWMath::Div_Safe(v.length(), getWeaponSpeed());
 
 		ObjectID damageID = getDamageDealtAtSelfPosition() ? INVALID_ID : victimID;
 
@@ -1068,7 +1085,12 @@ UnsignedInt WeaponTemplate::fireWeaponTemplate
 		}
 
 		const Coord3D* damagePos = getDamageDealtAtSelfPosition() ? sourcePos : victimPos;
+#if defined(GENONLINE)
+		// GenOnline @bugfix arcticdolphin 09/12/2026 A hit under one base frame away lands at once as in retail.
+		if (ConvertFramesToBaseFramesReal(delayInFrames) < 1.0f)
+#else
 		if (delayInFrames < 1.0f)
+#endif
 		{
 			// go ahead and do it now
 			//DEBUG_LOG(("WeaponTemplate::fireWeaponTemplate: firing weapon immediately!"));
@@ -1092,7 +1114,11 @@ UnsignedInt WeaponTemplate::fireWeaponTemplate
 			UnsignedInt when = 0;
 			if( TheWeaponStore && inflictDamage )
 			{
+#if defined(GENONLINE)
+				UnsignedInt delayInWholeFrames = ConvertBaseFramesToFrames(REAL_TO_INT_CEIL(ConvertFramesToBaseFramesReal(delayInFrames)));
+#else
 				UnsignedInt delayInWholeFrames = REAL_TO_INT_CEIL(delayInFrames);
+#endif
 				when = TheGameLogic->getFrame() + delayInWholeFrames;
 				//DEBUG_LOG(("WeaponTemplate::fireWeaponTemplate: firing weapon in %d frames (= %d)!", delayInWholeFrames,when));
 				TheWeaponStore->setDelayedDamage(this, damagePos, when, sourceID, damageID, bonus);
@@ -1243,17 +1269,22 @@ void WeaponTemplate::trimOldHistoricDamage() const
 #endif
 
 //-------------------------------------------------------------------------------------------------
+struct HistoricDamageHasTriggerId
+{
+	explicit HistoricDamageHasTriggerId(UnsignedInt triggerId) : m_triggerId(triggerId) {}
+
+	Bool operator()(const HistoricWeaponDamageInfo& info) const
+	{
+		return info.triggerId == m_triggerId;
+	}
+
+	UnsignedInt m_triggerId;
+};
+
+//-------------------------------------------------------------------------------------------------
 void WeaponTemplate::trimTriggeredHistoricDamage() const
 {
-	HistoricWeaponDamageList::iterator it = m_historicDamage.begin();
-
-	while (it != m_historicDamage.end())
-	{
-		if (it->triggerId == m_historicDamageTriggerId)
-			it = m_historicDamage.erase(it);
-		else
-			++it;
-	}
+	std::erase_if(m_historicDamage, HistoricDamageHasTriggerId(m_historicDamageTriggerId));
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -1392,7 +1423,7 @@ void WeaponTemplate::dealDamageInternal(ObjectID sourceID, ObjectID victimID, co
 		DEBUG_ASSERTCRASH(secondaryRadius >= primaryRadius || secondaryRadius == 0.0f, ("secondary radius should be >= primary radius (or zero)"));
 
 		Real primaryRadiusSqr = sqr(primaryRadius);
-		Real radius = max(primaryRadius, secondaryRadius);
+		Real radius = std::max(secondaryRadius, primaryRadius);
 		if (radius > 0.0f)
 		{
 			iter = ThePartitionManager->iterateObjectsInRange(pos, radius, DAMAGE_RANGE_CALC_TYPE);
@@ -1532,9 +1563,9 @@ void WeaponTemplate::dealDamageInternal(ObjectID sourceID, ObjectID victimID, co
 				Coord3D shockWaveVector = damageDirection;
 
 				// Guard against zero vector. Make vector straight up if that is the case
-				if (fabs(shockWaveVector.x) < WWMATH_EPSILON &&
-						fabs(shockWaveVector.y) < WWMATH_EPSILON &&
-						fabs(shockWaveVector.z) < WWMATH_EPSILON)
+				if (WWMath::Fabs(shockWaveVector.x) < WWMATH_EPSILON &&
+						WWMath::Fabs(shockWaveVector.y) < WWMATH_EPSILON &&
+						WWMath::Fabs(shockWaveVector.z) < WWMATH_EPSILON)
 				{
 					shockWaveVector.z = 1.0f;
 				}
@@ -1563,7 +1594,7 @@ void WeaponTemplate::dealDamageInternal(ObjectID sourceID, ObjectID victimID, co
 				//if( body )
 				//{
 				//	Real curVictimHealth = curVictim->getBodyModule()->getHealth();
-				//	damageInfo.in.m_amount = __max( damageInfo.in.m_amount, curVictimHealth );
+				//	damageInfo.in.m_amount = std::max( curVictimHealth, damageInfo.in.m_amount );
 				//}
 			}
 
@@ -1609,8 +1640,7 @@ WeaponStore::~WeaponStore()
 	for (size_t i = 0; i < m_weaponTemplateVector.size(); i++)
 	{
 		WeaponTemplate* wt = m_weaponTemplateVector[i];
-		if (wt)
-			deleteInstance(wt);
+		deleteInstance(wt);
 	}
 	m_weaponTemplateVector.clear();
 	m_weaponTemplateHashMap.clear();
@@ -1692,6 +1722,7 @@ WeaponTemplate *WeaponStore::newWeaponTemplate(AsciiString name)
 	WeaponTemplate *wt = newInstance(WeaponTemplate);
 	wt->m_name = name;
 	wt->m_nameKey = TheNameKeyGenerator->nameToKey( name );
+#if defined(GENONLINE)
 
 	if (strcmp(name.str(), "SupW_AuroraFuelBombWeapon") == 0)
 	{
@@ -1703,6 +1734,7 @@ WeaponTemplate *WeaponStore::newWeaponTemplate(AsciiString name)
         wt->m_dieOnDetonate = TRUE;
 	}
 
+#endif
 	m_weaponTemplateVector.push_back(wt);
 	m_weaponTemplateHashMap[wt->m_nameKey] = wt;
 
@@ -1952,20 +1984,6 @@ void Weapon::computeBonus(const Object *source, WeaponBonusConditionFlags extraB
 	const WeaponBonusSet* extra = m_template->getExtraBonus();
 	if (extra)
 		extra->appendBonuses(flags, bonus);
-#if defined(GENERALS_ONLINE_HIGH_FPS_SERVER)
-     // Fix v1 quad cannon damage this way for now
-     const char* weaponName = m_template->getName().str();
-     if (source->getVeterancyLevel() == 1 &&
-     (strcmp(weaponName, "QuadCannonGun") == 0 ||
-     strcmp(weaponName, "QuadCannonGunAir") == 0 ||
-     strcmp(weaponName, "QuadCannonGunUpgradeOne") == 0 ||
-     strcmp(weaponName, "QuadCannonGunUpgradeOneAir") == 0 ||
-     strcmp(weaponName, "QuadCannonGunUpgradeTwo") == 0 ||
-     strcmp(weaponName, "QuadCannonGunUpgradeTwoAir") == 0))
-     {
-     bonus.setField(WeaponBonus::RATE_OF_FIRE, 1.25f);
-     }
-#endif
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -2028,9 +2046,9 @@ void Weapon::rebuildScatterTargets()
 //-------------------------------------------------------------------------------------------------
 void Weapon::reloadWithBonus(const Object *sourceObj, const WeaponBonus& bonus, Bool loadInstantly)
 {
-	if (m_template->getClipSize() > 0
-			&& m_ammoInClip == m_template->getClipSize()
-			&& !sourceObj->isReloadTimeShared())
+	if (m_template->getClipSize() > 0 &&
+			m_ammoInClip == m_template->getClipSize() &&
+			!sourceObj->isReloadTimeShared())
 		return;	// don't restart our reload delay.
 
 	m_ammoInClip = m_template->getClipSize();
@@ -2173,11 +2191,11 @@ Bool Weapon::computeApproachTarget(const Object *source, const Object *target, c
 		if (source->isAboveTerrain())
 		{
 			// Don't do a 180 degree turn.
-			Real angle = atan2(-dir.y, -dir.x);
+			Real angle = WWMath::Atan2(-dir.y, -dir.x);
 			Real relAngle = source->getOrientation()- angle;
 			if (relAngle>2*PI) relAngle -= 2*PI;
 			if (relAngle<-2*PI) relAngle += 2*PI;
-			if (fabs(relAngle)<PI/2) {
+			if (WWMath::Fabs(relAngle)<PI/2) {
 				dir.x = -dir.x;
 				dir.y = -dir.y;
 				dir.z = -dir.z;
@@ -2186,7 +2204,7 @@ Bool Weapon::computeApproachTarget(const Object *source, const Object *target, c
 
 		if (angleOffset != 0.0f)
 		{
-			Real angle = atan2(dir.y, dir.x);
+			Real angle = WWMath::Atan2(dir.y, dir.x);
 			dir.x = (Real)Cos(angle + angleOffset);
 			dir.y = (Real)Sin(angle + angleOffset);
 		}
@@ -2233,7 +2251,7 @@ Bool Weapon::computeApproachTarget(const Object *source, const Object *target, c
 
 		if (angleOffset != 0.0f)
 		{
-			Real angle = atan2(dir.y, dir.x);
+			Real angle = WWMath::Atan2(dir.y, dir.x);
 			dir.x = (Real)Cos(angle + angleOffset);
 			dir.y = (Real)Sin(angle + angleOffset);
 		}
@@ -2797,7 +2815,6 @@ Bool Weapon::privateFireWeapon(
 			m_status = BETWEEN_FIRING_SHOTS;
 			//CRCDEBUG_LOG(("Weapon::privateFireWeapon() just set m_status to BETWEEN_FIRING_SHOTS"));
 			Int delay = m_template->getDelayBetweenShots(bonus);
-
 			m_whenLastReloadStarted = now;
 			m_whenWeCanFireAgain = now + delay;
 			//CRCDEBUG_LOG(("Just set m_whenWeCanFireAgain to %d (delay is %d) in Weapon::privateFireWeapon", m_whenWeCanFireAgain, delay));
@@ -2916,7 +2933,7 @@ Bool Weapon::isWithinTargetPitch(const Object *source, const Object *victim) con
 	const Coord3D* dst = victim->getPosition();
 
 	const Real ACCEPTABLE_DZ = 10.0f;
-	if (fabs(dst->z - src->z) < ACCEPTABLE_DZ)
+	if (WWMath::Fabs(dst->z - src->z) < ACCEPTABLE_DZ)
 		return true;	// always good enough if dz is small, regardless of pitch
 
 	Real minPitch, maxPitch;
@@ -3659,6 +3676,4 @@ void WeaponBonusSet::appendBonuses(WeaponBonusConditionFlags flags, WeaponBonus&
 		this->m_bonus[i].appendBonuses(bonus);
 	}
 }
-
-
 

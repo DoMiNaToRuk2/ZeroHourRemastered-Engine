@@ -80,6 +80,12 @@ public:
 
 	virtual Bool allow(Object *objOther) override
 	{
+#if !RETAIL_COMPATIBLE_CRC
+		// TheSuperHackers @bugfix Stubbjax 07/08/2026 Prevent dead units from being considered for horde membership.
+		if (objOther->isEffectivelyDead())
+			return false;
+#endif
+
 		// must be exact same type as us (well, maybe)
 		if (m_data->m_exactMatch && m_obj->getTemplate() != objOther->getTemplate())
 			return false;
@@ -160,7 +166,12 @@ HordeUpdate::HordeUpdate( Thing *thing, const ModuleData* moduleData ) : UpdateM
 	m_trueHordeMember = FALSE;
 
 	UnsignedInt delay = getHordeUpdateModuleData()->m_updateRate;
+#if defined(GENONLINE)
+	// GenOnline @bugfix arcticdolphin 09/12/2026 The random delay keeps the retail base frame steps.
+	setWakeFrame(getObject(), UPDATE_SLEEP(GameLogicRandomFramesInBaseFrames(1, delay)));
+#else
 	setWakeFrame(getObject(), UPDATE_SLEEP(GameLogicRandomValue(1, delay)));
+#endif
 }
 
 //-------------------------------------------------------------------------------------------------

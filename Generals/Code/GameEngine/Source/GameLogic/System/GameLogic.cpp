@@ -42,7 +42,6 @@
 #include "Common/LatchRestore.h"
 #include "Common/MapObject.h"
 #include "Common/MultiplayerSettings.h"
-#include "Common/OSDisplay.h"
 #include "Common/PerfTimer.h"
 #include "Common/Player.h"
 #include "Common/PlayerList.h"
@@ -54,7 +53,9 @@
 #include "Common/ThingFactory.h"
 #include "Common/Team.h"
 #include "Common/ThingTemplate.h"
-#include "GameClient/Water.h"
+#if RTS_GENERALS && RETAIL_COMPATIBLE_CRC
+#include "Common/TunnelTracker.h"
+#endif
 #include "Common/WellKnownKeys.h"
 #include "Common/Xfer.h"
 #include "Common/XferCRC.h"
@@ -73,6 +74,7 @@
 #include "GameClient/View.h"
 #include "GameClient/CampaignManager.h"
 #include "GameClient/GameWindowTransitions.h"
+#include "GameClient/Water.h"
 
 #include "GameLogic/AI.h"
 #include "GameLogic/AIPathfind.h"
@@ -105,6 +107,14 @@
 #include "GameNetwork/GameSpy/ThreadUtils.h"
 #include "GameNetwork/LANAPICallbacks.h"
 #include "GameNetwork/NetworkInterface.h"
+#if defined(GENONLINE)
+#include "GameNetwork/GenOnline/GenOnlineMapArchive.h"
+#endif
+#if defined(GENONLINE)
+#include "GameNetwork/Online/IOnlineGameHooks.h"
+#include "Common/LocalApiLive.h"
+#include "Common/MatchEvents.h"
+#endif
 
 struct QuitGameException {};
 
@@ -202,30 +212,20 @@ void setFPMode()
 	newVal = (newVal & ~_MCW_PC) | (_PC_24   & _MCW_PC);
 
 	_controlfp(newVal, _MCW_PC | _MCW_RC);
+#if defined(GENONLINE)
+
+#endif
+#if defined(GENONLINE)
+	// GenOnline @bugfix arcticdolphin 21/11/2026 Mask all floating point exceptions so a stray NaN cannot crash the game.
+	unsigned int cw;
+	_controlfp_s(&cw, _MCW_EM, _MCW_EM);
+#endif
 }
 
-//-------------------------------------------------------------------------------------------------
-const char* toString(GameMode mode)
+// ------------------------------------------------------------------------------------------------
+UnsignedShort GameLogic::getSuperweaponRestriction() const
 {
-	switch (mode)
-	{
-		case GAME_SINGLE_PLAYER:
-			return "GAME_SINGLE_PLAYER";
-		case GAME_LAN:
-			return "GAME_LAN";
-		case GAME_SKIRMISH:
-			return "GAME_SKIRMISH";
-		case GAME_REPLAY:
-			return "GAME_REPLAY";
-		case GAME_SHELL:
-			return "GAME_SHELL";
-		case GAME_INTERNET:
-			return "GAME_INTERNET";
-		case GAME_NONE:
-			return "GAME_NONE";
-		default:
-			return "GAME_UNKNOWN";
-	}
+  return TheGameInfo ? TheGameInfo->getSuperweaponRestriction() : 0;
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -243,6 +243,9 @@ GameLogic::GameLogic()
 	{
 		m_progressComplete[i] = FALSE;
 		m_progressCompleteTimeout[i] = 0;
+#if defined(GENONLINE)
+		m_progressMade[i] = 0;
+#endif
 	}
 
 	m_shouldValidateCRCs = FALSE;
@@ -267,6 +270,7 @@ GameLogic::GameLogic()
 	m_pauseInput = FALSE;
 	m_inputEnabledMemory = TRUE;
 	m_mouseVisibleMemory = TRUE;
+	m_logicTimeScaleEnabledMemory = FALSE;
 	m_loadScreen = nullptr;
 	m_forceGameStartByTimeOut = FALSE;
 	m_quitToDesktopAfterMatch = FALSE;
@@ -277,16 +281,24 @@ GameLogic::GameLogic()
 	m_loadingMap = FALSE;
 	m_loadingSave = FALSE;
 	m_clearingGameData = FALSE;
+
+#if RTS_GENERALS && defined(_MSC_VER) && _MSC_VER < 1300
+	m_onUnitProducedZeroInit = false;
+#endif
 }
 
 //-------------------------------------------------------------------------------------------------
 //-------------------------------------------------------------------------------------------------
-Bool GameLogic::isInSinglePlayerGame()
+Bool GameLogic::isInSinglePlayerGame() const
 {
-	return (m_gameMode == GAME_SINGLE_PLAYER ||
-		(TheRecorder && TheRecorder->isPlaybackMode() && TheRecorder->getGameMode() == GAME_SINGLE_PLAYER));
-}
+	if (rts::isSinglePlayerGame(m_gameMode))
+		return true;
 
+	if (TheRecorder && TheRecorder->isPlaybackMode() && rts::isSinglePlayerGame(TheRecorder->getGameMode()))
+		return true;
+
+	return false;
+}
 
 //-------------------------------------------------------------------------------------------------
 /** Destroy all objects immediately */
@@ -310,10 +322,23 @@ void GameLogic::destroyAllObjectsImmediate()
 		nextObj = obj->getNextObject();
 		destroyObject( obj );
 	}
+#if defined(GENONLINE)
+
+#endif
+#if defined(GENONLINE)
+	// GenOnline @bugfix arcticdolphin 21/11/2026 Clearing the heap first stops destructor chains from rebalancing it mid destruction.
+	for (std::vector<UpdateModulePtr>::iterator it = m_sleepyUpdates.begin(); it != m_sleepyUpdates.end(); ++it)
+	{
+		(*it)->friend_setIndexInLogic(-1);
+	}
+	m_sleepyUpdates.clear();
+#endif
 
 	// process the destroy list immediately
 	processDestroyList();
 	DEBUG_ASSERTCRASH( m_objList == nullptr, ("destroyAllObjectsImmediate: Object list not cleared") );
+
+	m_objHash.clear();
 
 }
 
@@ -409,14 +434,6 @@ void GameLogic::reset()
 	m_thingTemplateBuildableOverrides.clear();
 	m_controlBarOverrides.clear();
 
-	// set the hash to be rather large. We need to optimize this value later.
-	m_objHash.clear();
-#if USING_STLPORT
-	m_objHash.resize(OBJ_HASH_SIZE);
-#else
-	m_objHash.reserve(OBJ_HASH_SIZE);
-#endif
-
 	m_pauseFrame = 0;
 	m_pauseSound = FALSE;
 	m_pauseMusic = FALSE;
@@ -430,6 +447,13 @@ void GameLogic::reset()
 
 	// destroy all objects
 	destroyAllObjectsImmediate();
+
+	// set the hash to be rather large. We need to optimize this value later.
+#if USING_STLPORT
+	m_objHash.resize(OBJ_HASH_SIZE);
+#else
+	m_objHash.reserve(OBJ_HASH_SIZE);
+#endif
 
 	m_nextObjID = (ObjectID)1;
 
@@ -446,6 +470,9 @@ void GameLogic::reset()
 	{
 		m_progressComplete[i] = FALSE;
 		m_progressCompleteTimeout[i] = 0;
+#if defined(GENONLINE)
+		m_progressMade[i] = 0;
+#endif
 	}
 	m_forceGameStartByTimeOut = FALSE;
 
@@ -495,7 +522,6 @@ static Object * placeObjectAtPosition(Int slotNum, AsciiString objectTemplateNam
 		obj->setOrientation(obj->getTemplate()->getPlacementViewAngle());
 		obj->setPosition( &pos );
 
-		//DEBUG_LOG(("Placed a starting building for %s at waypoint %s", playerName.str(), waypointName.str()));
 		CRCDEBUG_LOG(("Placed an object for %ls at pos (%g,%g,%g)", pPlayer->getPlayerDisplayName().str(),
 			pos.x, pos.y, pos.z));
 		DUMPCOORD3D(&pos);
@@ -529,6 +555,16 @@ static Object * placeObjectAtPosition(Int slotNum, AsciiString objectTemplateNam
 	return obj;
 }
 
+#if defined(GENONLINE)
+// GenOnline @feature arcticdolphin 21/11/2026 The stats exporter needs the same local slot test as Zero Hour.
+Bool GameLogicIsLocalSlot(GameInfo* game, GameSlot* slot)
+{
+	AsciiString slotNameAscii;
+	slotNameAscii.translate(slot->getName());
+	return slot->isHuman() && game->getSlotNum(slotNameAscii) == game->getLocalSlotNum();
+}
+
+#endif
 static void placeNetworkBuildingsForPlayer(Int slotNum, const GameSlot *pSlot, Player *pPlayer, const PlayerTemplate *pTemplate)
 {
 	Int startPos = pSlot->getStartPos();
@@ -754,9 +790,26 @@ static void populateRandomSideAndColor( GameInfo *game )
 		if (colorIdx < 0 || colorIdx >= TheMultiplayerSettings->getNumColors())
 		{
 			DEBUG_ASSERTCRASH(colorIdx == -1, ("Non-random bad color %d in slot %d", colorIdx, i));
+#if defined(GENONLINE)
+			// GenOnline @bugfix arcticdolphin 24/11/2026 A color outside the palette is drawn at random like an unset color so a bad lobby value cannot crash the match start.
+			colorIdx = -1;
+#endif
+#if defined(GENONLINE)
+			// GenOnline @feature arcticdolphin 28/11/2026 An 8 slot game draws from the retail colours, and a slot shares a colour when every colour is taken.
+			const Int randomColors = GenOnlineColorCount(game);
+			Bool hasFreeColor = FALSE;
+			for (Int freeIdx = 0; freeIdx < randomColors && !hasFreeColor; ++freeIdx)
+				hasFreeColor = !game->isColorTaken(freeIdx);
+			if (!hasFreeColor)
+				colorIdx = i % randomColors;
+#endif
 			while (colorIdx == -1)
 			{
+#if defined(GENONLINE)
+				colorIdx = GameLogicRandomValue(0, randomColors-1);
+#else
 				colorIdx = GameLogicRandomValue(0, TheMultiplayerSettings->getNumColors()-1);
+#endif
 				if (game->isColorTaken(colorIdx))
 					colorIdx = -1;
 			}
@@ -807,7 +860,7 @@ static void populateRandomStartPosition( GameInfo *game )
 				{
 					Coord3D p1 = c1->second;
 					Coord3D p2 = c2->second;
-					startSpotDistance[i][j] = sqrt( sqr(p1.x-p2.x) + sqr(p1.y-p2.y) );
+					startSpotDistance[i][j] = WWMath::Sqrt( sqr(p1.x-p2.x) + sqr(p1.y-p2.y) );
 				}
 			}
 			else
@@ -824,6 +877,59 @@ static void populateRandomStartPosition( GameInfo *game )
 	{
 		taken[i] = (i<numPlayers)?FALSE:TRUE;
 	}
+#if defined(GENONLINE)
+	for (i=0; i<MAX_SLOTS; ++i)
+	{
+		GameSlot *slot = game->getSlot(i);
+
+		if (!slot || !slot->isOccupied() || slot->getPlayerTemplate() == PLAYERTEMPLATE_OBSERVER)
+			continue;
+
+#if defined(GENONLINE_IBRA_STARTING_POS_LOGIC)
+		// GenOnline @bugfix arcticdolphin 21/11/2026 A duplicate or out of range explicit start position is reassigned as random.
+		Int posIdx = slot->getStartPos();
+		if (posIdx >= 0 && posIdx < numPlayers)
+		{
+			if (taken[posIdx])
+			{
+				slot->setStartPos(-1);
+			}
+			else
+			{
+				hasStartSpotBeenPicked = TRUE;
+				taken[posIdx] = TRUE;
+			}
+		}
+#else
+		Int posIdx = slot->getStartPos();
+		if (posIdx >= 0 || posIdx >= numPlayers)
+		{
+			hasStartSpotBeenPicked = TRUE;
+			taken[posIdx] = TRUE;
+		}
+#endif
+	}
+
+	// now pick non-observer spots
+	for (i=0; i<MAX_SLOTS; ++i)
+	{
+		GameSlot *slot = game->getSlot(i);
+
+		if (!slot || !slot->isOccupied() || slot->getPlayerTemplate() == PLAYERTEMPLATE_OBSERVER)
+			continue;
+
+		// clean up random start spots
+		Int posIdx = slot->getStartPos();
+		if (posIdx < 0 || posIdx >= numPlayers)
+		{
+			DEBUG_ASSERTCRASH(posIdx == -1, ("Non-random bad start position %d in slot %d", posIdx, i));
+			if (hasStartSpotBeenPicked)
+			{
+				// pick the farthest spot away
+				Real farthestDistance = 0.0f;
+				Int farthestIndex = -1;
+				for (posIdx = 0; posIdx < numPlayers; ++posIdx)
+#else
 	for (i=0; i<MAX_SLOTS; ++i)
 	{
 		GameSlot *slot = game->getSlot(i);
@@ -858,6 +964,7 @@ static void populateRandomStartPosition( GameInfo *game )
 				Real farthestDistance = 0.0f;
 				Int farthestIndex = -1;
 				for (posIdx = 0; posIdx < numPlayers; ++posIdx)
+#endif
 				{
 					if (!taken[posIdx])
 					{
@@ -956,6 +1063,48 @@ void GameLogic::updateLoadProgress( Int progress )
 	}
 }
 
+#if defined(GENONLINE)
+// ------------------------------------------------------------------------------------------------
+/** Fades the load screen out and deletes it */
+// ------------------------------------------------------------------------------------------------
+void GameLogic::revealFromLoadScreen(Bool loadingSaveGame)
+{
+	// if we're in a load game, don't fade yet
+	if(loadingSaveGame == FALSE && TheTransitionHandler != nullptr && m_loadScreen)
+	{
+		TheFramePacer->reset();
+		TheTransitionHandler->setGroup("FadeWholeScreen");
+		while(!TheTransitionHandler->isFinished())
+		{
+			TheWindowManager->update();
+			if(!TheTransitionHandler->isFinished())
+			{
+				TheDisplay->draw();
+				setFPMode();
+				TheFramePacer->update();
+			}
+
+		}
+	}
+
+	if(m_loadScreen)
+	{
+		TheMouse->setVisibility(TRUE);
+
+/*
+		//
+		// delete load screen only when not loading a save game, for save games we still
+		// have more work to do and the load screen will be deleted elsewhere after
+		// we're all done with the load game progress
+		//
+		if( loadingSaveGame == FALSE )
+*/
+			deleteLoadScreen();
+
+	}
+}
+
+#endif
 // ------------------------------------------------------------------------------------------------
 /** Delete the load screen */
 // ------------------------------------------------------------------------------------------------
@@ -974,7 +1123,7 @@ void GameLogic::updateDisplayBusyState()
 	const Bool busySystem = isInInteractiveGame() && !isGamePaused();
 	const Bool busyDisplay = busySystem && !TheGlobalData->m_headless;
 
-	OSDisplaySetBusyState(busyDisplay, busySystem);
+	TheGameEngine->setBusyState(busyDisplay, busySystem);
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -1101,7 +1250,11 @@ void GameLogic::tryStartNewGame( Bool loadingSaveGame )
 		else
 		{
 			DEBUG_LOG(("Starting gamespy game"));
+#if defined(GENONLINE)
+			TheGameInfo = GetOnlineGameHooks()->getGameInfo();	/// @todo: MDC add back in after demo
+#else
 			TheGameInfo = TheGameSpyGame;	/// @todo: MDC add back in after demo
+#endif
 		}
 	}
 	else
@@ -1152,9 +1305,19 @@ void GameLogic::tryStartNewGame( Bool loadingSaveGame )
 		}
 	}
 
+#if defined(GENONLINE)
+	// GenOnline @feature arcticdolphin 21/11/2026 Read only state of the logic generator going into the resolution, for the lobby prediction check of the exporter
+	const UnsignedInt randomCrcBeforeResolve = GetGameLogicRandomSeedCRC();
+
+#endif
 	populateRandomSideAndColor( TheGameInfo );
 	populateRandomStartPosition( TheGameInfo );
 
+#if defined(GENONLINE)
+	// GenOnline @feature arcticdolphin 21/11/2026 The resolved sides, colors and start positions are in the slots now and the exporter only reads them
+	LocalApiLiveMatchLoading( TheGameInfo, randomCrcBeforeResolve, loadingSaveGame );
+
+#endif
 	//****************************//
 	// Start the LoadScreen Now!	//
 	//****************************//
@@ -1201,10 +1364,7 @@ void GameLogic::tryStartNewGame( Bool loadingSaveGame )
 
 	#ifdef DUMP_PERF_STATS
 	GetPrecisionTimer(&endTime64);
-	char Buf[256];
-	sprintf(Buf,"After terrainlogic->loadmap=%f",((double)(endTime64-startTime64)/(double)(freq64)*1000.0));
-		//DEBUG_LOG(("Placed a starting building for %s at waypoint %s", playerName.str(), waypointName.str()));
-	DEBUG_LOG(("%s", Buf));
+	DEBUG_LOG(("After terrainlogic->loadmap=%f", ((double)(endTime64-startTime64)/(double)(freq64)*1000.0)));
 	#endif
 
 	Int localSlot = 0;
@@ -1227,6 +1387,9 @@ void GameLogic::tryStartNewGame( Bool loadingSaveGame )
 			if (!slot || !slot->isHuman())
 			{
 				m_progressComplete[i] = TRUE;
+#if defined(GENONLINE)
+				m_progressMade[i] = 100;
+#endif
 				lastHeardFrom(i);
 			}
 
@@ -1314,7 +1477,8 @@ void GameLogic::tryStartNewGame( Bool loadingSaveGame )
 			d.setInt(TheKey_multiplayerStartIndex, slot->getStartPos());
 //			d.setBool(TheKey_multiplayerIsLocal, slot->isLocalPlayer());
 //			d.setBool(TheKey_multiplayerIsLocal, slot->getIP() == game->getLocalIP());
-			d.setBool(TheKey_multiplayerIsLocal, slot->isHuman() && (slot->getName().compare(TheGameInfo->getSlot(TheGameInfo->getLocalSlotNum())->getName().str()) == 0));
+			const Bool isLocalPlayer = slot->isHuman() && i == TheGameInfo->getLocalSlotNum();
+			d.setBool(TheKey_multiplayerIsLocal, isLocalPlayer);
 
 /*
 			if (slot->getIP() == game->getLocalIP())
@@ -1335,9 +1499,8 @@ void GameLogic::tryStartNewGame( Bool loadingSaveGame )
 				}
 			}
 
-			AsciiString slotNameAscii;
-			slotNameAscii.translate(slot->getName());
-			if (slot->isHuman() && TheGameInfo->getSlotNum(slotNameAscii) == TheGameInfo->getLocalSlotNum()) {
+			if (isLocalPlayer)
+			{
 				localSlot = i;
 			}
 			TheSidesList->addSide(&d);
@@ -1575,8 +1738,7 @@ void GameLogic::tryStartNewGame( Bool loadingSaveGame )
 
 	#ifdef DUMP_PERF_STATS
 	GetPrecisionTimer(&endTime64);
-	sprintf(Buf,"After terrainlogic->newmap=%f",((double)(endTime64-startTime64)/(double)(freq64)*1000.0));
-	DEBUG_LOG(("%s", Buf));
+	DEBUG_LOG(("After terrainlogic->newmap=%f", ((double)(endTime64-startTime64)/(double)(freq64)*1000.0)));
 	#endif
 
 		// Special case, load any bridge map objects.
@@ -1647,13 +1809,11 @@ void GameLogic::tryStartNewGame( Bool loadingSaveGame )
 			if (!slot || !slot->isOccupied())
 				continue;
 
-			AsciiString playerName;
-			playerName.format("player%d", i);
-			Player *player = ThePlayerList->findPlayerWithNameKey(TheNameKeyGenerator->nameToKey(playerName));
+			Player *player = ThePlayerList->getPlayerFromSlotIndex(i);
 
 			if (slot->getPlayerTemplate() == PLAYERTEMPLATE_OBSERVER)
 			{
-				DEBUG_LOG(("Clearing shroud for observer %s in playerList slot %d", playerName.str(), player->getPlayerIndex()));
+				DEBUG_LOG(("Clearing shroud for observer in slot %d with player index %d", i, player->getPlayerIndex()));
 				ThePartitionManager->revealMapForPlayerPermanently( player->getPlayerIndex() );
 			}
 			else
@@ -1667,8 +1827,7 @@ void GameLogic::tryStartNewGame( Bool loadingSaveGame )
 
 	#ifdef DUMP_PERF_STATS
 	GetPrecisionTimer(&endTime64);
-	sprintf(Buf,"Before loading objects=%f",((double)(endTime64-startTime64)/(double)(freq64)*1000.0));
-	DEBUG_LOG(("%s", Buf));
+	DEBUG_LOG(("Before loading objects=%f", ((double)(endTime64-startTime64)/(double)(freq64)*1000.0)));
 	#endif
 
 	if( loadingSaveGame == FALSE )
@@ -1769,8 +1928,7 @@ void GameLogic::tryStartNewGame( Bool loadingSaveGame )
 
 	#ifdef DUMP_PERF_STATS
 	GetPrecisionTimer(&endTime64);
-	sprintf(Buf,"After loading objects=%f",((double)(endTime64-startTime64)/(double)(freq64)*1000.0));
-	DEBUG_LOG(("%s", Buf));
+	DEBUG_LOG(("After loading objects=%f", ((double)(endTime64-startTime64)/(double)(freq64)*1000.0)));
 	#endif
 
 	// place initial network buildings/units
@@ -1784,9 +1942,7 @@ void GameLogic::tryStartNewGame( Bool loadingSaveGame )
 			if (!slot || !slot->isOccupied())
 				continue;
 
-			AsciiString playerName;
-			playerName.format("player%d", i);
-			Player *player = ThePlayerList->findPlayerWithNameKey(TheNameKeyGenerator->nameToKey(playerName));
+			Player *player = ThePlayerList->getPlayerFromSlotIndex(i);
 
 			if (slot->getPlayerTemplate() == PLAYERTEMPLATE_OBSERVER)
 			{
@@ -1889,6 +2045,13 @@ void GameLogic::tryStartNewGame( Bool loadingSaveGame )
 		DEBUG_LOG(("Failed to find initial camera position waypoint %s", startingCamName.str()));
 	}
 
+#if defined(GENONLINE)
+	// GenOnline @bugfix arcticdolphin 15/12/2026 A skirmish or LAN match takes the camera height its setup chose, as an online match takes the height of its lobby.
+	if (m_gameMode == GAME_SKIRMISH || m_gameMode == GAME_LAN)
+	{
+		TheTacticalView->setDefaultView(DEG_TO_RADF(TheGlobalData->m_cameraPitch), DEG_TO_RADF(TheGlobalData->m_cameraYaw), 1.0f, false);
+	}
+#endif
 	// Set up the camera height based on the map height & globalData.
 	TheTacticalView->initHeightForMap();
 	TheTacticalView->setAngleToDefault();
@@ -1904,8 +2067,7 @@ void GameLogic::tryStartNewGame( Bool loadingSaveGame )
 
 	#ifdef DUMP_PERF_STATS
 	GetPrecisionTimer(&endTime64);
-	sprintf(Buf,"After partition manager update=%f",((double)(endTime64-startTime64)/(double)(freq64)*1000.0));
-	DEBUG_LOG(("%s", Buf));
+	DEBUG_LOG(("After partition manager update=%f", ((double)(endTime64-startTime64)/(double)(freq64)*1000.0)));
 	#endif
 
 
@@ -1939,6 +2101,42 @@ void GameLogic::tryStartNewGame( Bool loadingSaveGame )
 		TheNetwork->liteupdate();
 	}
 
+#if defined(GENONLINE)
+	// GenOnline @feature arcticdolphin 21/11/2026 Internet games keep the load screen up for a minimum time and start the first frames together.
+	const UnsignedInt minLoadScreenDisplayTime = 2000;
+	UnsignedInt minLoadScreenEndTime = isInInternetGame() ? (timeGetTime() + minLoadScreenDisplayTime) : 0;
+
+	while (!isProgressComplete() || (minLoadScreenEndTime != 0 && timeGetTime() < minLoadScreenEndTime))
+	{
+		updateLoadProgress(101); // keep greater then 100
+		testTimeOut();
+		Sleep(100);
+	}
+
+	Bool syncedStart = FALSE;
+	unsigned openingUnitOrders = 0;
+	// stay on the load screen until every player is ready to run frames, so nobody runs ahead into a stall
+	if (isInInternetGame() && !m_forceGameStartByTimeOut)
+	{
+		if (GetOnlineGameHooks()->beginSyncedStart(0))
+		{
+			syncedStart = TRUE;
+			while (!GetOnlineGameHooks()->isSyncedStartDone(0))
+			{
+				updateLoadProgress(101);
+				Sleep(5);
+			}
+
+		}
+	}
+
+	if (!syncedStart)
+	{
+		// skirmish and LAN take the queued opening units with them as the load screen closes
+		openingUnitOrders = m_loadScreen && !loadingSaveGame ? m_loadScreen->takeOpeningUnitOrders(!TheGameEngine->getQuitting()) : 0;
+		revealFromLoadScreen(loadingSaveGame);
+	}
+#else
 	while(!isProgressComplete())
 	{
 		updateLoadProgress(101); // keep greater then 100
@@ -1979,11 +2177,11 @@ void GameLogic::tryStartNewGame( Bool loadingSaveGame )
 			deleteLoadScreen();
 
 	}
+#endif
 
 	#ifdef DUMP_PERF_STATS
 	GetPrecisionTimer(&endTime64);
-	sprintf(Buf,"After delete load screen=%f",((double)(endTime64-startTime64)/(double)(freq64)*1000.0));
-	DEBUG_LOG(("%s", Buf));
+	DEBUG_LOG(("After delete load screen=%f", ((double)(endTime64-startTime64)/(double)(freq64)*1000.0)));
 	#endif
 
 	if(m_gameMode == GAME_SHELL)
@@ -2083,7 +2281,11 @@ void GameLogic::tryStartNewGame( Bool loadingSaveGame )
 	{
 		HideControlBar();
 	}
+#if defined(GENONLINE)
+	else if (!syncedStart)
+#else
 	else
+#endif
 	{
 		ShowControlBar(FALSE);
 	}
@@ -2092,7 +2294,16 @@ void GameLogic::tryStartNewGame( Bool loadingSaveGame )
 	// Turn off the UI
 	HideControlBar();
 #endif
+#if defined(GENONLINE)
+	if (!syncedStart)
+#endif
+#if defined(GENONLINE)
+	{
+		TheWritableGlobalData->m_loadScreenRender = FALSE;	///< mark to resume rendering as normal
+	}
+#else
 	TheWritableGlobalData->m_loadScreenRender = FALSE;	///< mark to resume rendering as normal
+#endif
 
 	// if we're in a gamespy game, mark us as playing
 	if (TheGameSpyBuddyMessageQueue && TheGameSpyGame && isInInternetGame())
@@ -2117,6 +2328,35 @@ void GameLogic::tryStartNewGame( Bool loadingSaveGame )
       drawable = drawable->getNextDrawable();
     }
   }
+#if defined(GENONLINE)
+
+#endif
+#if defined(GENONLINE)
+	// the local setup took a different time on every machine, start the first frames together while the load screen is still up
+	if (syncedStart)
+	{
+		const Bool secondBarrierStarted = GetOnlineGameHooks()->beginSyncedStart(1);
+		if (secondBarrierStarted)
+		{
+			while (!GetOnlineGameHooks()->isSyncedStartDone(1))
+			{
+				updateLoadProgress(101);
+				Sleep(2);
+			}
+		}
+
+		openingUnitOrders = m_loadScreen ?
+			m_loadScreen->takeOpeningUnitOrders(secondBarrierStarted && TheNetwork &&
+				!m_forceGameStartByTimeOut && !TheGameEngine->getQuitting() && !m_quitToDesktopAfterMatch) : 0;
+		revealFromLoadScreen(loadingSaveGame);
+		ShowControlBar(FALSE);
+		if (openingUnitOrders > 0)
+			LoadScreen::submitOpeningUnitOrders(openingUnitOrders);
+		TheWritableGlobalData->m_loadScreenRender = FALSE;	///< mark to resume rendering as normal
+	}
+	else if (openingUnitOrders > 0)
+		LoadScreen::submitOpeningUnitOrders(openingUnitOrders);
+#endif
 
 	//ReAllows quit menu to work during loading scene
 	//setGameLoading(FALSE);
@@ -2124,8 +2364,7 @@ void GameLogic::tryStartNewGame( Bool loadingSaveGame )
 
 #ifdef DUMP_PERF_STATS
 	GetPrecisionTimer(&endTime64);
-	sprintf(Buf,"Total startnewgame=%f",((double)(endTime64-startTime64)/(double)(freq64)*1000.0));
-	DEBUG_LOG(("%s", Buf));
+	DEBUG_LOG(("Total startnewgame=%f", ((double)(endTime64-startTime64)/(double)(freq64)*1000.0)));
 #endif
 
 	//Assume that getting this far means we've successfully entered an online game.
@@ -2192,14 +2431,20 @@ void GameLogic::loadMapINI( AsciiString mapName )
 		return;
 	}
 
-	// back up over the ".map" extension and to the first directory separator
-	char *extension = filename + length - 4;
-	while ((extension > filename) && (*extension != '\\') && (*extension != '/')) {
-		--extension;
+	// cut the map file name off to get the map directory
+	char *separator = getLastPathSeparator(filename);
+	if (separator) {
+		*separator = 0;
+	} else {
+		filename[0] = 0;
 	}
-	*extension = 0;
 
 
+#if defined(GENONLINE)
+	// GenOnline @feature arcticdolphin 15/12/2026 The archive of the map is mounted before its map.ini names files of it.
+	GenOnlineMapArchive::Mount(filename);
+
+#endif
 	char fullFledgeFilename[_MAX_PATH];
 	snprintf(fullFledgeFilename, ARRAY_SIZE(fullFledgeFilename), "%s\\map.ini", filename);
 	if (TheFileSystem->doesFileExist(fullFledgeFilename)) {
@@ -2207,6 +2452,9 @@ void GameLogic::loadMapINI( AsciiString mapName )
 		INI ini;
 		ini.load( AsciiString(fullFledgeFilename), INI_LOAD_CREATE_OVERRIDES, nullptr );
 	}
+
+	// TheSuperHackers @todo Implement ini load directory for map folder.
+	// Requires adjustments in map transfer.
 
 	snprintf(fullFledgeFilename, ARRAY_SIZE(fullFledgeFilename), "%s\\solo.ini", filename);
 	if (TheFileSystem->doesFileExist(fullFledgeFilename)) {
@@ -2387,7 +2635,50 @@ void GameLogic::processCommandList( CommandList *list )
 					player?player->getPlayerDisplayName().str():L"<NONE>", crcIt->second));
 			}
 #endif // DEBUG_LOGGING
+#if defined(GENONLINE)
+			// GenOnline @feature arcticdolphin 21/11/2026 The mismatch details name the players whose CRC differs from the most common one.
+			UnicodeString strMismatchDetails;
+			strMismatchDetails.format(L"GameLogic frame %d, latest frame %d, GetGameLogicRandomSeedCRC was %d\nHad %d CRCs from %d players\nMismatched Players:\n",
+				TheGameLogic->getFrame(),
+				TheGameLogic->getFrame() - TheNetwork->getRunAhead() - 1,
+				GetGameLogicRandomSeedCRC(),
+				m_cachedCRCs.size(),
+				numPlayers);
+
+			std::map<UnsignedInt, Int> mapCRCOccurences;
+			for (CachedCRCMap::const_iterator crcIt = m_cachedCRCs.begin(); crcIt != m_cachedCRCs.end(); ++crcIt)
+			{
+				++mapCRCOccurences[crcIt->second];
+			}
+
+			// the most frequent CRC counts as the correct one
+			Int biggestCRCCount = -1;
+			UnsignedInt biggestCRC = 0;
+			for (std::map<UnsignedInt, Int>::const_iterator crcIter = mapCRCOccurences.begin(); crcIter != mapCRCOccurences.end(); ++crcIter)
+			{
+				if (crcIter->second > biggestCRCCount)
+				{
+					biggestCRC = crcIter->first;
+					biggestCRCCount = crcIter->second;
+				}
+			}
+
+			for (CachedCRCMap::const_iterator crcIt = m_cachedCRCs.begin(); crcIt != m_cachedCRCs.end(); ++crcIt)
+			{
+				if (crcIt->second != biggestCRC)
+				{
+					Player *player = ThePlayerList->getNthPlayer(crcIt->first);
+					UnicodeString strPlayerInfo;
+					strPlayerInfo.format(L"player %d (%s) = %X [MISMATCH]\n", crcIt->first, player ? player->getPlayerDisplayName().str() : L"<NONE>", crcIt->second);
+					strMismatchDetails.concat(strPlayerInfo);
+				}
+			}
+
+			TheNetwork->setSawCRCMismatch(strMismatchDetails);
+			GetOnlineGameHooks()->onCRCMismatch(strMismatchDetails);
+#else
 			TheNetwork->setSawCRCMismatch();
+#endif
 		}
 	}
 
@@ -2838,6 +3129,40 @@ void GameLogic::friend_awakenUpdateModule(Object* obj, UpdateModulePtr u, Unsign
 	}
 }
 
+#if RTS_GENERALS && RETAIL_COMPATIBLE_CRC
+// ------------------------------------------------------------------------------------------------
+// Find the tunnel tracker that contains the object and destroy all objects in the contain list
+// ------------------------------------------------------------------------------------------------
+void GameLogic::friend_destroyInTunnelContain(const Object* strandedObject)
+{
+	for (Int i = 0; i < ThePlayerList->getPlayerCount(); ++i)
+	{
+		TunnelTracker* tracker = ThePlayerList->getNthPlayer(i)->getTunnelSystem();
+		if (!tracker)
+			continue;
+
+		const ContainedItemsList& list = *tracker->getContainedItemsList();
+
+		const ContainedItemsList::const_iterator it = std::find(list.begin(), list.end(), strandedObject);
+		if (it == list.end())
+			continue;
+
+		while (!list.empty())
+		{
+			Object* obj = list.front();
+
+			tracker->removeFromContain(obj);
+
+			obj->onRemovedFrom(nullptr);
+
+			destroyObject(obj);
+		}
+
+		break;
+	}
+}
+#endif
+
 // ------------------------------------------------------------------------------------------------
 #ifdef DO_UNIT_TIMINGS
 	enum {TIME_FRAMES=100};
@@ -2962,13 +3287,12 @@ static void unitTimings()
 		if (veryFirstTime) {
 			thingName = "No Object";
 		}
-		sprintf(foo, "\nTime %f, %d ms for 100 %s , noPart %f, noSpawn %f logic %f \n", timeAll,
+		DEBUG_LOG(("\nTime %f, %d ms for 100 %s , noPart %f, noSpawn %f logic %f \n", timeAll,
 			(Int)(timeAll*1000/TIME_FRAMES), thingName.str(), timeNoPart,
-			timeNoSpawn, timeLogic);
-		DEBUG_LOG((foo));
+			timeNoSpawn, timeLogic));
 		sprintf(foo, "\nDrawCalls for 100 %s , all %d, noPart %d, noSpawn %d logic %d \n", thingName.str(),
 			drawCallAll,drawCallNoPart,drawCallNoSpawn, drawCallLogic);
-		DEBUG_LOG((foo));
+		DEBUG_LOG(("%s", foo));
 
 		if (g_UT_timingLog) {
 			fputs(foo, g_UT_timingLog);
@@ -3019,8 +3343,8 @@ static void unitTimings()
 		if (g_UT_curThing->getName()==SINGLE_UNIT) {
 			return;
 		}
-		while (g_UT_curThing->friend_getNextTemplate()
-			&& g_UT_curThing->friend_getNextTemplate()->getName()!=SINGLE_UNIT)
+		while (g_UT_curThing->friend_getNextTemplate() &&
+			g_UT_curThing->friend_getNextTemplate()->getName()!=SINGLE_UNIT)
 			g_UT_curThing = g_UT_curThing->friend_getNextTemplate();
 
 	}
@@ -3188,18 +3512,19 @@ void GameLogic::update()
 		startNewGame( FALSE );
 		m_startNewGame = FALSE;
 
+#if defined(GENONLINE)
+		// GenOnline @feature arcticdolphin 21/11/2026 Players are fully set up now and nothing happens for the shell map
+		LocalApiLiveMatchStarted();
+
+#endif
 	#ifdef DUMP_PERF_STATS
-		char Buf[1024];
 		__int64 freq64;
 		GetPrecisionTimerTicksPerSec(&freq64);
 
-		sprintf(Buf,"Texture=%f, Anim=%f, CreateRobj=%f, Load3DAssets=%f",
-			((double)Total_Get_Texture_Time/(double)(freq64)*1000.0),
+		DEBUG_LOG(("Texture=%f, Anim=%f, CreateRobj=%f, Load3DAssets=%f", ((double)Total_Get_Texture_Time/(double)(freq64)*1000.0),
 			((double)Total_Get_HAnim_Time/(double)(freq64)*1000.0),
 			((double)Total_Create_Render_Obj_Time/(double)(freq64)*1000.0),
-			((double)Total_Load_3D_Assets/(double)(freq64)*1000.0));
-
-	DEBUG_LOG(("%s", Buf));
+			((double)Total_Load_3D_Assets/(double)(freq64)*1000.0)));
 	#endif
 	}
 
@@ -3230,22 +3555,45 @@ void GameLogic::update()
 	// would be getting the CRC anyway, so replays can get the CRCs from the exact instant in time as the original.
 	Bool isMPGameOrReplay = (TheRecorder && TheRecorder->isMultiplayer() && getGameMode() != GAME_SHELL && getGameMode() != GAME_NONE);
 	Bool isSoloGameOrReplay = (TheRecorder && !TheRecorder->isMultiplayer() && getGameMode() != GAME_SHELL && getGameMode() != GAME_NONE);
-	Bool generateForMP = (isMPGameOrReplay && TheGameInfo->getCRCInterval() > 0 && (m_frame % TheGameInfo->getCRCInterval()) == 0);
+#if defined(GENONLINE)
+	// GenOnline @bugfix arcticdolphin 15/12/2026 The game info can be gone on the last frames of a multiplayer game, which then make no CRC.
+	Bool generateForMP = (isMPGameOrReplay && TheGameInfo != nullptr && TheGameInfo->getCRCInterval() > 0 && (m_frame % TheGameInfo->getCRCInterval()) == 0);
+#else
+	Bool generateForMP = (isMPGameOrReplay && (m_frame % TheGameInfo->getCRCInterval()) == 0);
+#endif
+#if RETAIL_COMPATIBLE_CRC
+	// TheSuperHackers @info The local player of a network game only goes in game on logic frame 1.
+	// Retail clients therefore never sent the CRC of logic frame 0, and their replays do not contain it.
+	if (generateForMP && m_frame == 0 && rts::isMultiplayerGame(TheRecorder->getGameMode()))
+		generateForMP = FALSE;
+#endif
 #ifdef DEBUG_CRC
+#if defined(GENONLINE)
 	Bool generateForSolo = isSoloGameOrReplay && ((m_frame && (m_frame%100 == 0)) ||
 		(getFrame() >= TheCRCFirstFrameToLog && getFrame() < TheCRCLastFrameToLog && (REPLAY_CRC_INTERVAL > 0 && (m_frame % REPLAY_CRC_INTERVAL) == 0)));
 #else
+	Bool generateForSolo = isSoloGameOrReplay && ((m_frame && (m_frame%100 == 0)) ||
+		(getFrame() >= TheCRCFirstFrameToLog && getFrame() < TheCRCLastFrameToLog && ((m_frame % REPLAY_CRC_INTERVAL) == 0)));
+#endif
+#else
+#if defined(GENONLINE)
 	Bool generateForSolo = isSoloGameOrReplay && (REPLAY_CRC_INTERVAL > 0 && (m_frame % REPLAY_CRC_INTERVAL) == 0);
+#else
+	Bool generateForSolo = isSoloGameOrReplay && ((m_frame % REPLAY_CRC_INTERVAL) == 0);
+#endif
 #endif // DEBUG_CRC
 
 	if (generateForSolo || generateForMP)
 	{
 		m_CRC = getCRC( CRC_RECALC );
-		bool isPlayback = (TheRecorder && TheRecorder->isPlaybackMode());
 
-		GameMessage *msg = newInstance(GameMessage)(GameMessage::MSG_LOGIC_CRC);
+		// TheSuperHackers @tweak Caball009 30/09/2026 Playback CRC is now separate from regular CRC,
+		// removing the need for the second parameter used to distinguish them. Older clients can still
+		// parse newer replays because GameMessage::getArgument returns false for the missing playback argument.
+		const bool isPlayback = TheRecorder && TheRecorder->isPlaybackMode();
+		const GameMessage::Type msgType = isPlayback ? GameMessage::MSG_LOGIC_CRC_PLAYBACK : GameMessage::MSG_LOGIC_CRC;
+		GameMessage *msg = newInstance(GameMessage)(msgType);
 		msg->appendIntegerArgument(m_CRC);
-		msg->appendBooleanArgument(isPlayback);
 
 		// TheSuperHackers @info helmutbuhler 13/04/2025
 		// During replay simulation, we bypass TheMessageStream and instead put the CRC message
@@ -3264,6 +3612,11 @@ void GameLogic::update()
 		TheStatsCollector->update();
 	}
 
+#if defined(GENONLINE)
+	// GenOnline @feature arcticdolphin 26/11/2026 Live stats pipe sample and stats export snapshot of the state at the end of the previous frame
+	MatchEvents::frameSample();
+
+#endif
 	// Update the Recorder
 	{
 		TheRecorder->UPDATE();
@@ -3340,7 +3693,7 @@ void GameLogic::update()
 			{
 				USE_PERF_TIMER(GameLogic_update_sleepy)
 
-				//DEBUG_LOG(("calling update %08lx (%d %d)...",update,update->friend_getNextCallFrame(),update->friend_getNextCallPhase()));
+				//DEBUG_LOG(("calling update %08lx (%d %d)...",u,u->friend_getNextCallFrame(),u->friend_getNextCallPhase()));
 				m_curUpdateModule = u;
 
 				sleepLen = u->update();
@@ -3400,6 +3753,16 @@ void GameLogic::update()
 		}
 	}
 
+#if defined(GENONLINE)
+	if (GetOnlineGameHooks()->shouldLeaveGame())
+	{
+		TheGameLogic->exitGame();
+	}
+
+	// GenOnline @feature arcticdolphin 21/11/2026 Send the events of this logic frame to the live stats pipe
+	LocalApiLiveFrameEnd();
+
+#endif
 	// increment world time
 	if (!m_startNewGame)
 	{
@@ -3453,7 +3816,7 @@ void GameLogic::addObjectToLookupTable( Object *obj )
 	if( obj == nullptr )
 		return;
 
-	// add to lookup
+	// add to lookup table
 	m_objHash[ obj->getID() ] = obj;
 
 }
@@ -3864,7 +4227,7 @@ Bool GameLogic::isGamePaused()
 
 // ------------------------------------------------------------------------------------------------
 // ------------------------------------------------------------------------------------------------
-void GameLogic::setGamePausedInFrame( UnsignedInt frame )
+void GameLogic::setGamePausedInFrame( UnsignedInt frame, Bool disableLogicTimeScale )
 {
 	if (frame >= m_frame)
 	{
@@ -3979,6 +4342,8 @@ void GameLogic::pauseGameInput(Bool paused)
 
 	m_pauseInput = paused;
 
+	TheMouse->onGamePaused(paused);
+
 	if(paused)
 	{
 		// remember the state of the mouse/input so we can return to the same state once we "unpause"
@@ -4078,8 +4443,15 @@ void GameLogic::testTimeOut()
 		// If they've completed their progress, ignore them
 		if(m_progressComplete[i])
 			continue;
+#if defined(GENONLINE)
+		// GenOnline @tweak arcticdolphin 21/11/2026 Players that made no load progress get a much shorter grace period.
+		const Int timeoutValToUse = m_progressMade[i] > 0 ? PROGRESS_COMPLETE_TIMEOUT_PROGRESS_MADE : PROGRESS_COMPLETE_TIMEOUT_ZERO_PROGRESS_MADE;
+		if(	m_progressCompleteTimeout[i] + timeoutValToUse > curTime )
+			return;
+#else
 		if(	m_progressCompleteTimeout[i] + PROGRESS_COMPLETE_TIMEOUT > curTime )
 			return;
+#endif
 	}
 	// if we made it this far, that means everyone has timed out.
 	m_forceGameStartByTimeOut = TRUE;

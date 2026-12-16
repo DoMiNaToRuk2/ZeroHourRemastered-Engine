@@ -25,7 +25,7 @@
 #include "W3DDevice/GameClient/W3DShadow.h"
 #include "WW3D2/surfaceclass.h"
 #include "WW3D2/texture.h"
-#include "GameNetwork/GeneralsOnline/NGMP_include.h"	// NetworkLog (release log)
+#include "GameNetwork/GenOnline/GenOnlineInclude.h"	// NetworkLog (release log)
 
 int RemasterSmokeShadows_Mode();	// GlobalData.cpp: 0 off, 1 on, 2 on + log
 bool RemasterSmokeCap_On();		// GlobalData.cpp
@@ -145,7 +145,7 @@ int W3DRemasterSmokeShadow_Fill(const float boxCenter[3], const float boxExtent[
 		if (sys == nullptr)
 			continue;
 		const int shader = (int)sys->getShaderType(), priority = (int)sys->getPriority();
-		const bool billboard = sys->shouldBillboard() != FALSE, ground = sys->m_isGroundAligned != FALSE;
+		const bool billboard = sys->shouldBillboard() != FALSE, ground = sys->isFieldParticle() != FALSE;
 		const bool plain = sys->isUsingParticles() != FALSE;
 		if (!ZHRSmokeShadow::isSmoke(shader, priority, billboard, ground, plain))
 			continue;

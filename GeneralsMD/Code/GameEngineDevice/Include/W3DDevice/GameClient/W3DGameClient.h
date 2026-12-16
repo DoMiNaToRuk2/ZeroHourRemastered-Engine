@@ -45,14 +45,28 @@
 #include "W3DDevice/GameClient/W3DGameWindowManager.h"
 #include "W3DDevice/GameClient/W3DGameFont.h"
 #include "W3DDevice/GameClient/W3DDisplayStringManager.h"
+#if !defined(GENONLINE)
 #include "VideoDevice/Bink/BinkVideoPlayer.h"
+#endif
 #ifdef RTS_HAS_FFMPEG
-#include "VideoDevice/FFmpeg/FFmpegVideoPlayer.h"
+#include "VideoDevice/FFmpeg/RemasterFFmpegVideoPlayer.h"	// 0 Hour Remastered (Phase 5 chunk 4)
+#endif
+#if defined(GENONLINE)
+#ifdef RTS_HAS_LEGACY_MEDIA
+#include "VideoDevice/Bink/BinkVideoPlayer.h"
+#endif
+#if defined(RTS_HAS_MODERN_MEDIA) && defined(RTS_HAS_LEGACY_MEDIA)
+#include "OpenALAudioDevice/MediaBackend.h"
+#endif
 #endif
 #include "Win32Device/GameClient/Win32DIKeyboard.h"
 #include "Win32Device/GameClient/Win32DIMouse.h"
 #include "Win32Device/GameClient/Win32Mouse.h"
 #include "W3DDevice/GameClient/W3DMouse.h"
+#if defined(SAGE_USE_SDL3)
+#include "SDL3Device/GameClient/SDL3Keyboard.h"
+#include "SDL3Device/GameClient/SDL3Mouse.h"
+#endif
 #include "W3DDevice/GameClient/W3DSnow.h"
 
 class ThingTemplate;
@@ -111,12 +125,24 @@ protected:
 
   /// Manager for display strings
 	virtual DisplayStringManager *createDisplayStringManager() override { return NEW W3DDisplayStringManager; }
+#if defined(GENONLINE)
+	virtual VideoPlayerInterface *createVideoPlayer() override
+	{
 #ifdef RTS_HAS_FFMPEG
-	// 0 Hour Remastered (Phase 5 chunk 4): 32-bit keeps Bink unless Options.ini says RemasterVideo = FFmpeg;
-	// 64-bit has no Bink and always uses FFmpeg. See FFmpegVideoPlayer::createSelectedPlayer.
-	virtual VideoPlayerInterface *createVideoPlayer() override { return FFmpegVideoPlayer::createSelectedPlayer(); }
+		// 0 Hour Remastered (Phase 5 chunk 4): 32-bit keeps Bink unless Options.ini says RemasterVideo = FFmpeg;
+		// 64-bit has no Bink and always uses FFmpeg. See RemasterFFmpegVideoPlayer::createSelectedPlayer.
+		// GO's own FFmpegVideoPlayer (media.legacy choice) is not used here.
+		return RemasterFFmpegVideoPlayer::createSelectedPlayer();
+#else
+		return NEW BinkVideoPlayer;
+#endif
+	}
+#else
+#ifdef RTS_HAS_FFMPEG
+	virtual VideoPlayerInterface *createVideoPlayer() override { return RemasterFFmpegVideoPlayer::createSelectedPlayer(); }
 #else
 	virtual VideoPlayerInterface *createVideoPlayer() override { return NEW BinkVideoPlayer; }
+#endif
 #endif
 	/// factory for creating the TerrainVisual
 	virtual TerrainVisual *createTerrainVisual() override { return NEW W3DTerrainVisual; }
@@ -128,6 +154,10 @@ protected:
 
 };
 
+#if defined(SAGE_USE_SDL3)
+inline Keyboard *W3DGameClient::createKeyboard() { return NEW SDL3Keyboard; }
+inline Mouse *W3DGameClient::createMouse() { return NEW SDL3Mouse; }
+#else
 inline Keyboard *W3DGameClient::createKeyboard() { return NEW DirectInputKeyboard; }
 inline Mouse *W3DGameClient::createMouse()
 {
@@ -136,3 +166,4 @@ inline Mouse *W3DGameClient::createMouse()
 	TheWin32Mouse = mouse;   ///< global cheat for the WndProc()
 	return mouse;
 }
+#endif

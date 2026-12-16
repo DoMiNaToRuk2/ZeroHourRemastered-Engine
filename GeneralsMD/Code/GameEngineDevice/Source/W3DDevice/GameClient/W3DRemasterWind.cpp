@@ -13,7 +13,7 @@
 #include "GameClient/GameClient.h"
 #include "W3DDevice/GameClient/W3DRemasterRenderTools.h"
 #include "W3DDevice/GameClient/W3DRemasterWind.h"
-#include "GameNetwork/GeneralsOnline/NGMP_include.h"	// NetworkLog (release log)
+#include "GameNetwork/GenOnline/GenOnlineInclude.h"	// NetworkLog (release log)
 
 namespace
 {

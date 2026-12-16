@@ -35,7 +35,7 @@
 #include "WW3D2/hlod.h"
 #include "WW3D2/assetmgr.h"
 #include "WWMath/aabox.h"
-#include "GameNetwork/GeneralsOnline/NGMP_include.h"	// NetworkLog (release log)
+#include "GameNetwork/GenOnline/GenOnlineInclude.h"	// NetworkLog (release log)
 
 namespace
 {

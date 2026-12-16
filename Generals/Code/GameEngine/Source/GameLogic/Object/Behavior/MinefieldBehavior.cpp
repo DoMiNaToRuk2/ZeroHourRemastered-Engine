@@ -45,6 +45,8 @@
 #include "GameLogic/Module/AutoHealBehavior.h"
 #include "GameLogic/Weapon.h"
 
+#include <Utility/algorithm_adapter.h>
+
 
 // detonation never puts our health below this, since we probably auto-regen
 const Real MIN_HEALTH = 0.1f;
@@ -155,7 +157,7 @@ UpdateSleepTime MinefieldBehavior::calcSleepTime()
 	// about it (that is, when our creator dies)
 	//
 	if (m_regenerates && d->m_stopsRegenAfterCreatorDies)
-		sleepTime = min( sleepTime, m_nextDeathCheckFrame - now );
+		sleepTime = std::min( m_nextDeathCheckFrame - now, sleepTime );
 
 	// if we don't want to sleep forever, prevent 0 frame sleeps
 	if( sleepTime == 0 )
@@ -277,6 +279,7 @@ void MinefieldBehavior::detonateOnce(const Coord3D& position)
 	if (m_virtualMinesRemaining > 0)
 		--m_virtualMinesRemaining;
 
+#if defined(GENONLINE)
 	// Calculate the desired health based on remaining virtual mines
 	Real percent = (Real)m_virtualMinesRemaining / (Real)d->m_numVirtualMines;
 	BodyModuleInterface* body = getObject()->getBodyModule();
@@ -285,28 +288,49 @@ void MinefieldBehavior::detonateOnce(const Coord3D& position)
 	
 	// If we don't regenerate and have no mines left, health should go to 0 to trigger natural death
 	// Otherwise, keep a minimum health for regenerating minefields
+#endif
 	if (!m_regenerates && m_virtualMinesRemaining == 0)
+#if defined(GENONLINE)
 		desired = 0.0f;
 	else if (desired < MIN_HEALTH)
 		desired = MIN_HEALTH;
 	
 	Real amount = health - desired;
-
-	if (amount > 0.0f)
+#else
 	{
-		m_ignoreDamage = true;
+		TheGameLogic->destroyObject(getObject());
+	}
+	else
+	{
+		Real percent = (Real)m_virtualMinesRemaining / (Real)d->m_numVirtualMines;
+		BodyModuleInterface* body = getObject()->getBodyModule();
+		Real health = body->getHealth();
+		Real desired = percent * body->getMaxHealth();
+		if (desired < MIN_HEALTH)
+			desired = MIN_HEALTH;
+		Real amount = health - desired;
+#endif
 
-		//body->internalChangeHealth(desired - health);
-		//can't use this, AutoHeal won't work unless we go thru normal damage stuff
+		if (amount > 0.0f)
+		{
+			m_ignoreDamage = true;
 
-		DamageInfo extraDamageInfo;
-		extraDamageInfo.in.m_damageType = DAMAGE_UNRESISTABLE;
-		extraDamageInfo.in.m_deathType = DEATH_NONE;
-		extraDamageInfo.in.m_sourceID = getObject()->getID();
-		extraDamageInfo.in.m_amount = amount;
-		getObject()->attemptDamage(&extraDamageInfo);
+			//body->internalChangeHealth(desired - health);
+			//can't use this, AutoHeal won't work unless we go thru normal damage stuff
 
+			DamageInfo extraDamageInfo;
+			extraDamageInfo.in.m_damageType = DAMAGE_UNRESISTABLE;
+			extraDamageInfo.in.m_deathType = DEATH_NONE;
+			extraDamageInfo.in.m_sourceID = getObject()->getID();
+			extraDamageInfo.in.m_amount = amount;
+			getObject()->attemptDamage(&extraDamageInfo);
+
+#if defined(GENONLINE)
 		m_ignoreDamage = false;
+#else
+			m_ignoreDamage = false;
+		}
+#endif
 	}
 
 	if (m_virtualMinesRemaining == 0)
@@ -562,7 +586,11 @@ void MinefieldBehavior::setScootParms(const Coord3D& start, const Coord3D& end)
 	if (start.z > endOnGround.z)
 	{
 		// figure out how long it will take to fall, and replace scoot time with that
-		UnsignedInt fallingTime = REAL_TO_INT_CEIL(sqrtf(2.0f * (start.z - endOnGround.z) / fabs(TheGlobalData->m_gravity)));
+#if defined(GENONLINE)
+		UnsignedInt fallingTime = ConvertBaseFramesToFrames(REAL_TO_INT_CEIL(ConvertFramesToBaseFramesReal(WWMath::Sqrtf(2.0f * (start.z - endOnGround.z) / WWMath::Fabs(TheGlobalData->m_gravity)))));
+#else
+		UnsignedInt fallingTime = REAL_TO_INT_CEIL(WWMath::Sqrtf(2.0f * (start.z - endOnGround.z) / WWMath::Fabs(TheGlobalData->m_gravity)));
+#endif
 		// we can scoot after we land, but don't want to stop scooting before we land
 		if (scootFromStartingPointTime < fallingTime)
 			scootFromStartingPointTime = fallingTime;
@@ -580,8 +608,8 @@ void MinefieldBehavior::setScootParms(const Coord3D& start, const Coord3D& end)
 		Real dx = endOnGround.x - start.x;
 		Real dy = endOnGround.y - start.y;
 		Real dz = endOnGround.z - start.z;
-		Real dist = sqrt(sqr(dx) + sqr(dy));
-		if (dist <= 0.1f && fabs(dz) <= 0.1f)
+		Real dist = WWMath::Sqrt(sqr(dx) + sqr(dy));
+		if (dist <= 0.1f && WWMath::Fabs(dz) <= 0.1f)
 		{
 			obj->setPosition(&endOnGround);
 			m_scootFramesLeft = 0;
@@ -590,7 +618,7 @@ void MinefieldBehavior::setScootParms(const Coord3D& start, const Coord3D& end)
 		{
 			Real t = (Real)scootFromStartingPointTime;
 			Real scootFromStartingPointSpeed = dist / t;
-			Real accelMag = fabs(2.0f * (dist - scootFromStartingPointSpeed*t)/sqr(t));
+			Real accelMag = WWMath::Fabs(2.0f * (dist - scootFromStartingPointSpeed*t)/sqr(t));
 			Real dxNorm = (dist <= 0.1f) ? 0.0f : (dx / dist);
 			Real dyNorm = (dist <= 0.1f) ? 0.0f : (dy / dist);
 			m_scootVel.x = dxNorm * scootFromStartingPointSpeed;

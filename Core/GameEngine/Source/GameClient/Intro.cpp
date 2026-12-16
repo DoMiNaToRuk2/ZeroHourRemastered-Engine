@@ -22,7 +22,7 @@
 #include "Common/FramePacer.h"
 #include "Common/GameLOD.h"
 #include "Common/RemasterComfort.h"	// 0 Hour Remastered: RemasterSkipIntro, RemasterLogoIntro
-#include "GameNetwork/GeneralsOnline/NGMP_include.h"	// NetworkLog (release log)
+#include "GameNetwork/GenOnline/GenOnlineInclude.h"	// NetworkLog (release log)
 
 #include "GameClient/Display.h"
 #include "GameClient/DisplayStringManager.h"
@@ -167,9 +167,11 @@ Intro::Intro()
 		// (see remasterLogoCreditShown); otherwise - logo intro off, movie missing, 32-bit - this screen plays as always.
 		m_allowedStateFlags |= 1u << IntroState_TheSuperHackersWait;
 		m_allowedStateFlags |= 1u << IntroState_TheSuperHackers;
-        // Please be kind and do not remove the custom logo screen when building a client that includes GeneralsOnline.
+#if defined(GENONLINE)
+        // Please be kind and do not remove the custom logo screen when building a client that includes Generals Online.
         m_allowedStateFlags |= 1u << IntroState_GOWait;
         m_allowedStateFlags |= 1u << IntroState_GO;
+#endif
 	}
 
 	if (TheGlobalData->m_playSizzle)
@@ -216,8 +218,10 @@ void Intro::update()
 		case IntroState_EALogoMovie: doEALogoMovie(); break;
 		case IntroState_TheSuperHackersWait: doAsyncWait(800); break;
 		case IntroState_TheSuperHackers: doTheSuperHackers(); break;
+#if defined(GENONLINE)
         case IntroState_GOWait: doAsyncWait(1200); break;
-        case IntroState_GO: doGeneralsOnlineLogo(); break;
+        case IntroState_GO: doGenOnlineLogo(); break;
+#endif
 		case IntroState_SizzleMovieWait: doAsyncWait(1000); break;
 		case IntroState_SizzleMovie: doSizzleMovie(); break;
 		case IntroState_Done: doPostIntro(); break;
@@ -230,7 +234,9 @@ void Intro::draw()
 	switch (m_currentState)
 	{
 		case IntroState_TheSuperHackers: drawDisplayEntities(); break;
+#if defined(GENONLINE)
 		case IntroState_GO: drawDisplayEntities(); break;
+#endif
 	}
 }
 
@@ -266,10 +272,12 @@ Bool Intro::skipCurrentIntroStage()
 	case IntroState_TheSuperHackers:
 		enterNextState();
 		break;
+#if defined(GENONLINE)
 
 	case IntroState_GO:
 		enterNextState();
 		break;
+#endif
 	}
 
 	return isSkipping;
@@ -354,96 +362,91 @@ struct DisplaySetting
 	Bool centered;
 };
 
-void Intro::doGeneralsOnlineLogo()
+#if defined(GENONLINE)
+void Intro::doGenOnlineLogo()
 {
 	m_displayEntities.clear();
 
-    std::vector<DisplaySetting> settings;
+	std::vector<DisplaySetting> settings;
 
-    const Real resolutionScale = GlobalLanguage::getResolutionFontSizeScale(GlobalLanguage::ResolutionFontSizeMethod_Strict);
-    const Int screenWidth = TheDisplay->getWidth();
-    const Int screenHeight = TheDisplay->getHeight();
-    Int centerOffsetY = -(screenHeight * 0.05f);
+	const Real resolutionScale = GlobalLanguage::getResolutionFontSizeScale(GlobalLanguage::ResolutionFontSizeMethod_Strict);
+	const Int screenWidth = TheDisplay->getWidth();
 
-    // "Consolas" is Windows Vista native, can be installed in 2000, XP
+	// GenOnline @feature arcticdolphin 21/11/2026 The page is one centred column: the credit line, the Generals Online logo with its radar van and the website.
+	// The sizes are in units of the 1x font scale and the logo keeps the 1282x494 texel shape of its image.
+	const Int creditHeight = 16;
+	const Int logoWidth = 360;
+	const Int logoHeight = 139;
+	const Int websiteHeight = 16;
+	const Int gap = 24;
+	const Int pageHeight = creditHeight + gap + logoHeight + gap + websiteHeight;
+	Int centerOffsetY = -(Int)(pageHeight * resolutionScale) / 2;
 
-    {
-        // Pretext
-        m_unicodeStrings[0] = TheGameText->FETCH_OR_SUBSTITUTE("CREDITS:CustomIntroPretext", L"Modernized Multiplayer Experience by");
-        DisplaySetting setting;
-        setting.font = "Consolas";
-        setting.text = m_unicodeStrings[0].str();
-        setting.sizeY = 16;
-        centerOffsetY -= setting.sizeY * resolutionScale * 2;
-        setting.centerOffsetY = centerOffsetY;
-        centerOffsetY += setting.sizeY * resolutionScale * 2;
-        setting.bold = false;
-        setting.centered = true;
-        settings.push_back(setting);
-    }
-    {
-        // Team name
-        DisplaySetting setting;
-        setting.font = "Consolas";
-        setting.text = L"GeneralsOnline";
-        setting.sizeY = 32;
-        setting.centerOffsetY = centerOffsetY;
-        centerOffsetY += setting.sizeY * resolutionScale * 2;
-        setting.bold = true;
-        setting.centered = true;
-        settings.push_back(setting);
-    }
+	// "Consolas" is Windows Vista native, can be installed in 2000, XP
+	{
+		// Pretext
+		m_unicodeStrings[0] = TheGameText->FETCH_OR_SUBSTITUTE("CREDITS:CustomIntroPretext", L"Modernized Multiplayer Experience by");
+		DisplaySetting setting;
+		setting.font = "Consolas";
+		setting.text = m_unicodeStrings[0].str();
+		setting.sizeY = creditHeight;
+		setting.centerOffsetY = centerOffsetY;
+		setting.bold = false;
+		setting.centered = true;
+		settings.push_back(setting);
+		centerOffsetY += (Int)((creditHeight + gap) * resolutionScale);
+	}
+	{
+		DisplaySetting setting;
+		setting.imageName = "GOLoadLogo";
+		setting.sizeX = logoWidth;
+		setting.sizeY = logoHeight;
+		setting.centerOffsetY = centerOffsetY;
+		settings.push_back(setting);
+		centerOffsetY += (Int)((logoHeight + gap) * resolutionScale);
+	}
+	{
+		// Website
+		DisplaySetting setting;
+		setting.font = "Consolas";
+		setting.text = L"www.generals.online";
+		setting.sizeY = websiteHeight;
+		setting.centerOffsetY = centerOffsetY;
+		setting.bold = false;
+		setting.centered = true;
+		settings.push_back(setting);
+	}
 
-	// Website
-	DisplaySetting setting;
-	setting.font = "Consolas";
-	setting.text = L"www.playgenerals.online";
-	setting.sizeY = 16;
-	setting.centerOffsetY = centerOffsetY;
-	centerOffsetY += setting.sizeY * resolutionScale * 2;
-	setting.bold = false;
-	setting.centered = true;
-	settings.push_back(setting);
+	m_displayEntities.resize(settings.size());
 
-    {
-        // globe image
-        DisplaySetting setting;
-        setting.imageName = "GlobalGen";
-        setting.centerOffsetY = centerOffsetY;
-        setting.sizeX = (Int)(124 * 0.50f);
-        setting.sizeY = (Int)(124 * 0.50f);
-        settings.push_back(setting);
-    }
+	for (size_t i = 0; i < m_displayEntities.size(); ++i)
+	{
+		const DisplaySetting& s = settings[i];
+		DisplayEntity& e = m_displayEntities[i];
+		e.sizeX = Int(s.sizeX * resolutionScale);
+		e.sizeY = Int(s.sizeY * resolutionScale);
 
-    m_displayEntities.resize(settings.size());
+		if (s.text != nullptr)
+		{
+			e.displayString = TheDisplayStringManager->newDisplayString();
+			e.displayString->setText(s.text);
+			e.displayString->setFont(TheFontLibrary->getFont(s.font, e.sizeY, s.bold));
+			e.displayString->setWordWrap(screenWidth);
+		}
 
-    for (size_t i = 0; i < m_displayEntities.size(); ++i)
-    {
-        const DisplaySetting& s = settings[i];
-        DisplayEntity& e = m_displayEntities[i];
-        e.sizeX = Int(s.sizeX * resolutionScale);
-        e.sizeY = Int(s.sizeY * resolutionScale);
+		if (s.imageName != nullptr)
+		{
+			e.image = TheMappedImageCollection->findImageByName(s.imageName);
+		}
 
-        if (s.text != nullptr)
-        {
-            e.displayString = TheDisplayStringManager->newDisplayString();
-            e.displayString->setText(s.text);
-            e.displayString->setFont(TheFontLibrary->getFont(s.font, e.sizeY, s.bold));
-            e.displayString->setWordWrap(screenWidth);
-        }
+		e.centerOffsetY = s.centerOffsetY;
+	}
 
-        if (s.imageName != nullptr)
-        {
-            e.image = TheMappedImageCollection->findImageByName(s.imageName);
-        }
-
-        e.centerOffsetY = s.centerOffsetY;
-    }
-
-    doAsyncWait(3000);
-    m_fadeValue = 0.0f;
+	doAsyncWait(3000);
+	m_fadeValue = 0.0f;
 }
 
+#endif
 void Intro::doTheSuperHackers()
 {
 	// 0 Hour Remastered: one log line, so tests can see whether the separate credit screen came (see remasterLogoCreditShown).

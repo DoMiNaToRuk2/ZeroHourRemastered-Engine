@@ -33,6 +33,9 @@
 #include "GameNetwork/NetworkDefs.h"
 #include "GameNetwork/LANPlayer.h"
 #include "GameNetwork/LANGameInfo.h"
+#include <cwchar>
+#include <vector>
+#include "Common/UnicodeString.h"
 
 //static const Int g_lanPlayerNameLength = 20;
 static const Int g_lanPlayerNameLength = 12; // reduced length because of game option length
@@ -78,6 +81,7 @@ public:
 	virtual void RequestAccept() = 0;																						///< Indicate we're OK with the game options
 	virtual void RequestHasMap() = 0;																						///< Send our map status
 	virtual void RequestChat( UnicodeString message, ChatType format ) = 0;						///< Send a chat message
+	virtual void RequestPlayerChat( UnicodeString message ) = 0;
 	virtual void RequestGameStart() = 0;																				///< Tell everyone the game is starting
 	virtual void RequestGameStartTimer( Int seconds ) = 0;
 	virtual void RequestGameOptions( AsciiString gameOptions, Bool isPublic, UnsignedInt ip = 0 ) = 0;		///< Change the game options
@@ -171,9 +175,9 @@ struct LANMessage
 		MSG_REQUEST_GAME_INFO,	///< For direct connect, get the game info from a specific IP Address
 	} messageType;
 
-	WideChar name[g_lanPlayerNameLength + 1]; ///< My name, for convenience
-	char userName[g_lanLoginNameLength + 1];	///< login name, for convenience
-	char hostName[g_lanHostNameLength + 1];		///< machine name, for convenience
+	UnsignedShort name[g_lanPlayerNameLength+1]; ///< My name, for convenience
+	char userName[g_lanLoginNameLength+1];	///< login name, for convenience
+	char hostName[g_lanHostNameLength+1];		///< machine name, for convenience
 
 	// No additional data is required for REQUEST_LOCATIONS, LOBBY_ANNOUNCE,
 	// REQUEST_LOBBY_LEAVE, GAME_START.
@@ -188,15 +192,15 @@ struct LANMessage
 		// GameJoined is sent with REQUEST_GAME_LEAVE
 		struct
 		{
-			WideChar gameName[g_lanGameNameLength + 1];
+			UnsignedShort gameName[g_lanGameNameLength+1];
 		} GameToLeave;
 
 		// GameInfo if sent with GAME_ANNOUNCE
 		struct
 		{
-			WideChar gameName[g_lanGameNameLength + 1];
+			UnsignedShort gameName[g_lanGameNameLength+1];
 			Bool inProgress;
-			char options[m_lanMaxOptionsLength + 1];
+			char options[m_lanMaxOptionsLength+1];
 			Bool isDirectConnect;
 		} GameInfo;
 
@@ -204,7 +208,7 @@ struct LANMessage
 		struct
 		{
 			UnsignedInt ip;
-			WideChar playerName[g_lanPlayerNameLength + 1];
+			UnsignedShort playerName[g_lanPlayerNameLength+1];
 		} PlayerInfo;
 
 		// GameToJoin is sent with REQUEST_JOIN
@@ -219,7 +223,7 @@ struct LANMessage
 		// GameJoined is sent with JOIN_ACCEPT
 		struct
 		{
-			WideChar gameName[g_lanGameNameLength + 1];
+			UnsignedShort gameName[g_lanGameNameLength+1];
 			UnsignedInt gameIP;
 			UnsignedInt playerIP;
 			Int slotPosition;
@@ -228,7 +232,7 @@ struct LANMessage
 		// GameNotJoined is sent with JOIN_DENY
 		struct
 		{
-			WideChar gameName[g_lanGameNameLength + 1];
+			UnsignedShort gameName[g_lanGameNameLength+1];
 			UnsignedInt gameIP;
 			UnsignedInt playerIP;
 			LANAPIInterface::ReturnType reason;
@@ -237,37 +241,69 @@ struct LANMessage
 		// Accept is sent with SET_ACCEPT
 		struct
 		{
-			WideChar gameName[g_lanGameNameLength + 1];
+			UnsignedShort gameName[g_lanGameNameLength+1];
 			Bool isAccepted;
 		} Accept;
 
 		// Accept is sent with MAP_AVAILABILITY
 		struct
 		{
-			WideChar gameName[g_lanGameNameLength + 1];
+			UnsignedShort gameName[g_lanGameNameLength+1];
 			UnsignedInt mapCRC;	// to make sure we're talking about the same map
 			Bool hasMap;
 		} MapStatus;
 
 		// Chat is sent with CHAT
-        struct
-        {
-            WideChar gameName[g_lanGameNameLength + 1];
-            LANAPIInterface::ChatType chatType;
-            WideChar message[g_lanMaxChatLength + 1];
-        } Chat;
+		struct
+		{
+			UnsignedShort gameName[g_lanGameNameLength+1];
+			LANAPIInterface::ChatType chatType;
+			UnsignedShort message[g_lanMaxChatLength+1];
+		} Chat;
 
 		// GameOptions is sent with GAME_OPTIONS
 		struct
 		{
 			char options[m_lanMaxOptionsLength+1];
 		} GameOptions;
+		static_assert(ARRAY_SIZE(GameOptions.options) > m_lanMaxOptionsLength, "GameOptions.options buffer must be larger than m_lanMaxOptionsLength");
 
 	};
 };
 #pragma pack(pop)
 
 static_assert(sizeof(LANMessage) <= MAX_LANAPI_PACKET_SIZE, "LANMessage struct cannot be larger than the max packet size");
+
+// GenOnline @bugfix bobtista 09/06/2026 The LAN wire protocol stores wide
+// strings as fixed 16-bit UTF-16 code units (the retail Win32 wire format) so the
+// byte layout of LANMessage is identical on every platform. WideChar is wchar_t,
+// which is 2 bytes on Windows but 4 bytes on macOS/Linux; copying it onto the wire
+// raw corrupted player/game names and shifted every following field, which broke
+// cross-platform LAN discovery and direct-connect joins.
+inline void lanWideStrCopy(UnsignedShort *dst, const WideChar *src, Int dstCount)
+{
+	Int i = 0;
+	for (; i < dstCount - 1 && src[i] != 0; ++i)
+	{
+#if WCHAR_MAX > 0xFFFF
+		dst[i] = (UnsignedShort)(src[i] > 0xFFFF ? 0xFFFD : src[i]);
+#else
+		dst[i] = (UnsignedShort)src[i];
+#endif
+	}
+	dst[i] = 0;
+}
+
+inline UnicodeString lanWideStrToUnicode(const UnsignedShort *src)
+{
+	UnicodeString result;
+	while (*src != 0)
+	{
+		result.concat((WideChar)*src);
+		++src;
+	}
+	return result;
+}
 
 
 /**
@@ -295,6 +331,7 @@ public:
 	virtual void RequestAccept() override;																						///< Indicate we're OK with the game options
 	virtual void RequestHasMap() override;																						///< Send our map status
 	virtual void RequestChat( UnicodeString message, ChatType format ) override;						///< Send a chat message
+	virtual void RequestPlayerChat( UnicodeString message ) override;
 	virtual void RequestGameStart() override;																				///< Tell everyone the game is starting
 	virtual void RequestGameStartTimer( Int seconds ) override;
 	virtual void RequestGameOptions( AsciiString gameOptions, Bool isPublic, UnsignedInt ip = 0 ) override;		///< Change the game options
@@ -333,6 +370,11 @@ public:
 	virtual Bool SetLocalIP( UnsignedInt localIP ) override;																		///< For multiple NIC machines
 	virtual void SetLocalIP( AsciiString localIP ) override;																		///< For multiple NIC machines
 	virtual Bool AmIHost() override;																											///< Am I hosting a game?
+#if defined(GENONLINE)
+	// GenOnline @feature arcticdolphin 11/12/2026 The host of a LAN game keeps a player out and hands the game to another player.
+	void KeepOut( UnsignedInt ip );	///< the host refuses this address for as long as it hosts this game
+	void MakeHost( Int slot );			///< the host trades slots with the human in a slot, who hosts from then on
+#endif
 	virtual UnicodeString GetMyName() override { return m_name; }                 ///< What's my name?
 	virtual LANGameInfo* GetMyGame() override { return m_currentGame; }					      ///< What's my Game?
 	virtual UnsignedInt GetLocalIP() { return m_localIP; }								///< What's my IP?
@@ -357,6 +399,9 @@ protected:
 	AsciiString					m_userName;						///< login name
 	AsciiString					m_hostName;						///< machine name
 	UnsignedInt					m_gameStartTime;
+#if defined(GENONLINE)
+	std::vector<UnsignedInt>	m_keptOut;	///< the addresses the host of this game refuses
+#endif
 	Int									m_gameStartSeconds;
 
 	PendingActionType		m_pendingAction;	///< What action are we performing?

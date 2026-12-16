@@ -13,7 +13,7 @@
 #include "W3DDevice/GameClient/W3DRemasterRenderTools.h"	// W3DRemaster_HasRendererExtension
 #include "WW3D2/ww3d.h"
 #include "D3D8on11.h"
-#include "GameNetwork/GeneralsOnline/NGMP_include.h"	// NetworkLog (release log)
+#include "GameNetwork/GenOnline/GenOnlineInclude.h"	// NetworkLog (release log)
 
 extern HWND ApplicationHWnd;
 

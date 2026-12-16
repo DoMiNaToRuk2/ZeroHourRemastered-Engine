@@ -11,7 +11,7 @@
 #include "GameClient/Image.h"
 #include "WW3D2/surfaceclass.h"
 #include "WW3D2/texture.h"
-#include "GameNetwork/GeneralsOnline/NGMP_include.h"	// NetworkLog (release log)
+#include "GameNetwork/GenOnline/GenOnlineInclude.h"	// NetworkLog (release log)
 
 namespace
 {

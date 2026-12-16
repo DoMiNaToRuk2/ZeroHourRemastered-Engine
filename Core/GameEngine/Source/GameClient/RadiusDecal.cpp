@@ -66,14 +66,17 @@ void RadiusDecalTemplate::createRadiusDecal(const Coord3D& pos, Real radius, con
 	// it is now considered nonEmpty, regardless of the state of m_decal, etc
 	result.m_empty = false;
 
-	// 0 Hour Remastered @bugfix There is no projected shadow manager in headless mode (-headless), so there is no
-	// decal to draw. Previously this dereferenced a null pointer, e.g. when a headless replay or autotest ran a
-	// DynamicShroudClearingRangeUpdate with an observer as the local player. Decals are client-only visuals.
+#if defined(GENONLINE)
+	// GenOnline @bugfix arcticdolphin 28/11/2026 Observers reach the decal for every player, and headless replays have no shadow manager.
 	if (TheProjectedShadowManager == nullptr)
 		return;
 
 	if (!m_onlyVisibleToOwningPlayer || owningPlayer->getPlayerIndex() == ThePlayerList->getLocalPlayer()->getPlayerIndex()
 									 || ThePlayerList->getLocalPlayer()->isPlayerObserver())
+#else
+	if (!m_onlyVisibleToOwningPlayer ||
+			owningPlayer->getPlayerIndex() == ThePlayerList->getLocalPlayer()->getPlayerIndex())
+#endif
 	{
 		Shadow::ShadowTypeInfo decalInfo;
 		decalInfo.allowUpdates = FALSE;										// shadow texture will never update

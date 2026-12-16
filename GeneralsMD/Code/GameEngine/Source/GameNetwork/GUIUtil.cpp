@@ -68,8 +68,17 @@ void EnableAcceptControls(Bool Enabled, GameInfo *myGame, GameWindow *comboPlaye
 										GameWindow *comboTeam[], GameWindow *buttonAccept[], GameWindow *buttonStart,
 										GameWindow *buttonMapStartPosition[], Int slotNum)
 {
+#if defined(GENONLINE)
+	// GenOnline @bugfix arcticdolphin 15/12/2026 A click after the player left the LAN game has no game or seat to read.
+	if (myGame == nullptr)
+		return;
+#endif
 	if(slotNum == -1 || slotNum >= MAX_SLOTS )
 		slotNum = myGame->getLocalSlotNum();
+#if defined(GENONLINE)
+	if (slotNum < 0 || slotNum >= MAX_SLOTS || myGame->getConstSlot(slotNum) == nullptr)
+		return;
+#endif
 
 	Bool isObserver = myGame->getConstSlot(slotNum)->getPlayerTemplate() == PLAYERTEMPLATE_OBSERVER;
 
@@ -97,7 +106,7 @@ void EnableAcceptControls(Bool Enabled, GameInfo *myGame, GameWindow *comboPlaye
 	Bool canChooseStartSpot = FALSE;
 	if (!isObserver)
 		canChooseStartSpot = TRUE;
-	for (Int i=0; i<MAX_SLOTS && !canChooseStartSpot && myGame->amIHost(); ++i)
+	for (Int i=0; i<myGame->getSlotCount() && !canChooseStartSpot && myGame->amIHost(); ++i)
 	{
 		if (myGame->getConstSlot(i) && myGame->getConstSlot(i)->isAI())
 			canChooseStartSpot = TRUE;
@@ -107,7 +116,7 @@ void EnableAcceptControls(Bool Enabled, GameInfo *myGame, GameWindow *comboPlaye
 	{
 		if (myGame->getConstSlot(myGame->getLocalSlotNum())->hasMap())
 		{
-			for (Int i=0; i<MAX_SLOTS; ++i)
+			for (Int i=0; i<myGame->getSlotCount(); ++i)
 			{
 				if (buttonMapStartPosition[i])
 				{
@@ -117,7 +126,7 @@ void EnableAcceptControls(Bool Enabled, GameInfo *myGame, GameWindow *comboPlaye
 		}
 		else
 		{
-			for (Int i=0; i<MAX_SLOTS; ++i)
+			for (Int i=0; i<myGame->getSlotCount(); ++i)
 			{
 				if (buttonMapStartPosition[i])
 					buttonMapStartPosition[i]->winEnable(FALSE);
@@ -183,8 +192,12 @@ void ShowUnderlyingGUIElements( Bool show, const char *layoutFilename, const cha
 
 void PopulateColorComboBox(Int comboBox, GameWindow *comboArray[], GameInfo *myGame, Bool isObserver)
 {
+#if defined(GENONLINE)
+	// GenOnline @feature arcticdolphin 28/11/2026 The colours past the retail eight belong to 12 slot games, where every player can pick any of them.
+	Int numColors = GenOnlineIsWideSlotCount(GenOnlineOfferedSlotCount(myGame)) ? TheMultiplayerSettings->getNumColors() : GenOnlineColorCount(myGame);
+#else
 	Int numColors = TheMultiplayerSettings->getNumColors();
-
+#endif
 	UnicodeString colorName;
 	std::vector<bool> availableColors;
 
@@ -192,7 +205,7 @@ void PopulateColorComboBox(Int comboBox, GameWindow *comboArray[], GameInfo *myG
 	for (; i < numColors; i++)
 		availableColors.push_back(true);
 
-	for (i = 0; i < MAX_SLOTS; i++)
+	for (i = 0; i < myGame->getSlotCount(); i++)
 	{
 		GameSlot *slot = myGame->getSlot(i);
 		if( slot && (i != comboBox) && (slot->getColor() >= 0 )&& (slot->getColor() < numColors))
@@ -222,13 +235,19 @@ void PopulateColorComboBox(Int comboBox, GameWindow *comboArray[], GameInfo *myG
 		if (!def || availableColors[c] == false)
 			continue;
 
+#if defined(GENONLINE)
 		bool bFoundColorName = false;
 		colorName = TheGameText->fetch(def->getTooltipName().str(), &bFoundColorName);
 
 		if (!bFoundColorName) // use raw instead
 		{
-			colorName.format(L"%hs", def->getTooltipName().str());
+			// A colour name missing from the game text shows the part of its key after the colon.
+			const char *rawName = strchr(def->getTooltipName().str(), ':');
+			colorName.format(L"%hs", rawName != nullptr ? rawName + 1 : def->getTooltipName().str());
 		}
+#else
+		colorName = TheGameText->fetch(def->getTooltipName().str());
+#endif
 		newIndex = GadgetComboBoxAddEntry(comboArray[comboBox], colorName, def->getColor());
 		GadgetComboBoxSetItemData(comboArray[comboBox], newIndex, (void *)c);
 	}
@@ -298,6 +317,7 @@ void PopulatePlayerTemplateComboBox(Int comboBox, GameWindow *comboArray[], Game
 
 // -----------------------------------------------------------------------------
 
+#if defined(GENONLINE)
 // team colors for UI (team combo + minimap start positions).
 UnsignedInt GetTeamUiColor(Int teamNumber)
 {
@@ -314,15 +334,28 @@ UnsignedInt GetTeamUiColor(Int teamNumber)
 
         case 3:
             return GameMakeColor(255, 220, 60, 255);  // Yellow
+
+        // GenOnline @feature arcticdolphin 28/11/2026 Teams 5 and 6 exist in 12 slot games.
+        case 4:
+            return GameMakeColor(60, 230, 230, 255);  // Cyan
+
+        case 5:
+            return GameMakeColor(230, 60, 230, 255);  // Magenta
     }
 
     // Default: white (none) 
     return GameMakeColor(255, 255, 255, 255);
 }
 
+#endif
 void PopulateTeamComboBox(Int comboBox, GameWindow *comboArray[], GameInfo *myGame, Bool isObserver)
 {
-	Int numTeams = MAX_SLOTS/2;
+#if defined(GENONLINE)
+	// GenOnline @bugfix arcticdolphin 11/12/2026 A game that keeps to the retail eight slots offers the retail four teams.
+	Int numTeams = GenOnlineOfferedSlotCount(myGame)/2;
+#else
+	Int numTeams = myGame->getSlotCount()/2;
+#endif
 	UnicodeString teamName;
 
 	GadgetComboBoxReset(comboArray[comboBox]);
@@ -341,11 +374,23 @@ void PopulateTeamComboBox(Int comboBox, GameWindow *comboArray[], GameInfo *myGa
 	{
 		AsciiString teamStr;
 		teamStr.format("Team:%d", c + 1);
+#if defined(GENONLINE)
+		// GenOnline @feature arcticdolphin 28/11/2026 Retail strings stop at Team:4, so teams 5 and 6 of 12 slot games take the bare number the retail teams show.
+		teamName = TheGameText->fetchOrSubstituteFormat(teamStr.str(), L"%d", c + 1);
+#else
 		teamName = TheGameText->fetch(teamStr.str());
+#endif
+#if defined(GENONLINE)
         UnsignedInt teamColor = GetTeamUiColor(c);
         newIndex = GadgetComboBoxAddEntry(comboArray[comboBox],teamName,teamColor);
         GadgetComboBoxSetItemData(comboArray[comboBox], newIndex, (void *)c);
     }
+#else
+		newIndex = GadgetComboBoxAddEntry(comboArray[comboBox], teamName, def->getColor());
+		GadgetComboBoxSetItemData(comboArray[comboBox], newIndex, (void *)c);
+	}
+	GadgetComboBoxSetSelectedPos(comboArray[comboBox], 0);
+#endif
 }
 
 // -----------------------------------------------------------------------------
@@ -360,7 +405,14 @@ void PopulateStartingCashComboBox(GameWindow *comboBox, GameInfo *myGame)
 {
   GadgetComboBoxReset(comboBox);
 
+#if defined(GENONLINE)
+  // GenOnline @bugfix arcticdolphin 26/11/2026 The online amounts follow the INI amounts, so the list sorts them and shows each once.
+  MultiplayerStartingMoneyList startingCashMap = TheMultiplayerSettings->getStartingMoneyList();
+  std::sort(startingCashMap.begin(), startingCashMap.end(), [](const Money &a, const Money &b) { return a.countMoney() < b.countMoney(); });
+  startingCashMap.erase(std::unique(startingCashMap.begin(), startingCashMap.end(), [](const Money &a, const Money &b) { return a.amountEqual(b); }), startingCashMap.end());
+#else
   const MultiplayerStartingMoneyList & startingCashMap = TheMultiplayerSettings->getStartingMoneyList();
+#endif
   Int currentSelectionIndex = -1;
 
   for (MultiplayerStartingMoneyList::const_iterator it = startingCashMap.begin(); it != startingCashMap.end(); it++ )
@@ -375,13 +427,14 @@ void PopulateStartingCashComboBox(GameWindow *comboBox, GameInfo *myGame)
     }
   }
 
-  // NGMP: safety
-  // TODO_NGMP: Why can we get in here with no data during lobby creation? async?
+#if defined(GENONLINE)
+  // TODO_GENONLINE: Find why lobby creation can get here with no data, maybe async.
   if (myGame->getStartingCash().countMoney() == 0)
   {
 	  currentSelectionIndex = 0;
   }
 
+#endif
   if ( currentSelectionIndex == -1 )
   {
     DEBUG_CRASH( ("Current selection for starting cash not found in list") );
@@ -420,7 +473,7 @@ void UpdateSlotList( GameInfo *myGame, GameWindow *comboPlayer[],
 
 	if (myGame)
 	{
-		for( int i =0; i < MAX_SLOTS; i++ )
+		for( int i =0; i < myGame->getSlotCount(); i++ )
 		{
 			GameSlot * slot = myGame->getSlot(i);
 
@@ -487,11 +540,16 @@ void UpdateSlotList( GameInfo *myGame, GameWindow *comboPlayer[],
 			else
 			{
 				GadgetComboBoxSetSelectedPos(comboPlayer[i], slot->getState(), TRUE);
+#if defined(GENONLINE)
 				if (buttonAccept && buttonAccept[i])
 					buttonAccept[i]->winHide(TRUE);
 
-				// NGMP: Support host migration, names can change for non-human occupied slots during migration
+				// GenOnline: Support host migration, names can change for non-human occupied slots during migration
 				GadgetComboBoxSetText(comboPlayer[i], slot->getName());
+#else
+        if( buttonAccept &&  buttonAccept[i] )
+				  buttonAccept[i]->winHide(TRUE);
+#endif
 			}
 /*
 			if (myGame->getLocalSlotNum() == i && i!=0)
@@ -512,7 +570,7 @@ void UpdateSlotList( GameInfo *myGame, GameWindow *comboPlayer[],
 				max = GadgetComboBoxGetLength(comboColor[i]);
 				for (idx=0; idx<max; ++idx)
 				{
-					Int color = (Int)GadgetComboBoxGetItemData(comboColor[i], idx);
+					Int color = (Int)(intptr_t)GadgetComboBoxGetItemData(comboColor[i], idx);
 					if (color == slot->getColor())
 					{
 						GadgetComboBoxSetSelectedPos(comboColor[i], idx, TRUE);
@@ -525,7 +583,7 @@ void UpdateSlotList( GameInfo *myGame, GameWindow *comboPlayer[],
 				max = GadgetComboBoxGetLength(comboTeam[i]);
 				for (idx=0; idx<max; ++idx)
 				{
-					Int team = (Int)GadgetComboBoxGetItemData(comboTeam[i], idx);
+					Int team = (Int)(intptr_t)GadgetComboBoxGetItemData(comboTeam[i], idx);
 					if (team == slot->getTeamNumber())
 					{
 						GadgetComboBoxSetSelectedPos(comboTeam[i], idx, TRUE);
@@ -538,7 +596,7 @@ void UpdateSlotList( GameInfo *myGame, GameWindow *comboPlayer[],
 				max = GadgetComboBoxGetLength(comboPlayerTemplate[i]);
 				for (idx=0; idx<max; ++idx)
 				{
-					Int playerTemplate = (Int)GadgetComboBoxGetItemData(comboPlayerTemplate[i], idx);
+					Int playerTemplate = (Int)(intptr_t)GadgetComboBoxGetItemData(comboPlayerTemplate[i], idx);
 					if (playerTemplate == slot->getPlayerTemplate())
 					{
 						GadgetComboBoxSetSelectedPos(comboPlayerTemplate[i], idx, TRUE);
@@ -551,4 +609,3 @@ void UpdateSlotList( GameInfo *myGame, GameWindow *comboPlayer[],
 }
 
 // -----------------------------------------------------------------------------
-

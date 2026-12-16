@@ -1,52 +1,60 @@
 {
-    "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
-    "builtin-baseline": "b61d33065508ba0d5e393206abb3cb2366299699",
-    "vcpkg-configuration": {
-      "registries": [
+  "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
+  "builtin-baseline": "b61d33065508ba0d5e393206abb3cb2366299699",
+  "dependencies": [
+    "zlib",
+    { "name": "icu", "platform": "!windows" },
+    "stb",
+    "genonline-plugin-sdk",
+    "protobuf",
+    {
+      "name": "curl",
+      "default-features": false,
+      "features": [ "openssl", "websockets", "http2", "http3", { "name": "sspi", "platform": "windows" } ]
+    },
+    {
+      "name": "gamenetworkingsockets",
+      "version>=": "1.6.1#1",
+      "default-features": false,
+      "features": [ "ice", "webrtc" ]
+    },
+    {
+      "name": "sentry-native",
+      "version>=": "0.17.6",
+      "default-features": false,
+      "features": [ "backend", "transport" ]
+    }
+  ],
+  "features": {
+    "tracy": {
+      "description": "Enable Tracy profiling",
+      "dependencies": [ "tracy" ]
+    },
+    "ffmpeg": {
+      "description": "Use FFmpeg instead of Bink for video rendering. 0 Hour Remastered: no default features, so the stock port (presets win64-vcpkg, win32-vcpkg-ffmpeg) only builds what remaster-ffmpeg asks for.",
+      "dependencies": [ { "name": "ffmpeg", "default-features": false } ]
+    },
+    "openal-audio": {
+      "description": "Trimmed static FFmpeg and OpenAL Soft for the OpenAL audio backend",
+      "dependencies": [ "ffmpeg", "openal-soft" ]
+    },
+    "tests": {
+      "description": "Link ICU into the unit tests to compare it with IcuLoader",
+      "dependencies": [ "icu" ]
+    },
+    "remaster-ffmpeg": {
+      "description": "0 Hour Remastered: the FFmpeg video player (RTS_BUILD_OPTION_FFMPEG) and the OpenAL back end's MP3 decoder (RTS_BUILD_OPTION_OPENAL). LGPL only: no gpl or nonfree feature; linked as DLLs (triplets x86-windows-static-md-ffmpeg, x64-windows-static-md). Needs the stock vcpkg ffmpeg port, which the presets win64-vcpkg and win32-vcpkg-ffmpeg put first with VCPKG_OVERLAY_PORTS (GO's trimmed overlay port in GenOnline/cmake/ports has no features and is static only).",
+      "dependencies": [
         {
-          "kind": "git",
-          "repository": "https://github.com/tintinhamans/GNS",
-          "reference": "vcpkg-registry",
-          "baseline": "e62d241df714253c66aaf900fed05f30c3fd433a",
-          "packages": [ "gamenetworkingsockets" ]
+          "name": "ffmpeg",
+          "default-features": false,
+          "features": [ "avcodec", "avformat", "swresample", "swscale" ]
         }
       ]
     },
-    "dependencies": [
-      "zlib",
-      "stb",
-      {
-        "name": "curl",
-        "default-features": false,
-        "features": [ "openssl", "websockets" ]
-      },
-      {
-        "name": "gamenetworkingsockets",
-        "version>=": "1.6.0",
-        "default-features": false,
-        "features": [ "ice", "webrtc" ]
-      },
-      {
-        "name": "sentry-native",
-        "version>=": "0.17.0",
-        "default-features": false,
-        "features": [ "backend", "transport" ]
-      }
-    ],
-    "features": {
-      "ffmpeg": {
-        "description": "0 Hour Remastered: the FFmpeg video player (RTS_BUILD_OPTION_FFMPEG) and the OpenAL back end's MP3 decoder (RTS_BUILD_OPTION_OPENAL). LGPL only: no gpl or nonfree feature; the video player's triplet must link ffmpeg as DLLs (x86-windows-static-md-ffmpeg, x64-windows-static-md).",
-        "dependencies": [
-          {
-            "name": "ffmpeg",
-            "default-features": false,
-            "features": [ "avcodec", "avformat", "swresample", "swscale" ]
-          }
-        ]
-      },
-      "openal": {
-        "description": "0 Hour Remastered: OpenAL Soft audio back end (RTS_BUILD_OPTION_OPENAL)",
-        "dependencies": [ "openal-soft" ]
-      }
+    "openal": {
+      "description": "0 Hour Remastered: OpenAL Soft audio back end (RTS_BUILD_OPTION_OPENAL)",
+      "dependencies": [ "openal-soft" ]
     }
   }
+}

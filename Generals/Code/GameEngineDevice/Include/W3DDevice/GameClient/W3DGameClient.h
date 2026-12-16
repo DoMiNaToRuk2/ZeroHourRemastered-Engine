@@ -43,10 +43,25 @@
 #include "W3DDevice/GameClient/W3DInGameUI.h"
 #include "W3DDevice/GameClient/W3DTerrainVisual.h"
 #include "W3DDevice/GameClient/W3DGameWindowManager.h"
+#if defined(GENONLINE)
+#include "W3DDevice/GameClient/W3DGameFont.h"
+#include "W3DDevice/GameClient/W3DDisplayStringManager.h"
+#ifdef RTS_HAS_FFMPEG
+#include "VideoDevice/FFmpeg/FFmpegVideoPlayer.h"
+#endif
+#ifdef RTS_HAS_LEGACY_MEDIA
+#include "VideoDevice/Bink/BinkVideoPlayer.h"
+#endif
+#if defined(RTS_HAS_MODERN_MEDIA) && defined(RTS_HAS_LEGACY_MEDIA)
+#include "OpenALAudioDevice/MediaBackend.h"
+#endif
+#include "Win32Device/GameClient/Win32DIKeyboard.h"
+#else
 #include "W3DDevice/GameClient/W3DGameFont.h"
 #include "W3DDevice/GameClient/W3DDisplayStringManager.h"
 #include "VideoDevice/Bink/BinkVideoPlayer.h"
 #include "Win32Device/GameClient/Win32DIKeyboard.h"
+#endif
 #include "Win32Device/GameClient/Win32DIMouse.h"
 #include "Win32Device/GameClient/Win32Mouse.h"
 #include "W3DDevice/GameClient/W3DMouse.h"
@@ -107,7 +122,23 @@ protected:
   /// Manager for display strings
 	virtual DisplayStringManager *createDisplayStringManager() override { return NEW W3DDisplayStringManager; }
 
+#if defined(GENONLINE)
+	virtual VideoPlayerInterface *createVideoPlayer() override
+	{
+#if defined(RTS_HAS_MODERN_MEDIA) && defined(RTS_HAS_LEGACY_MEDIA)
+		// Bink movie audio needs Miles
+		if (!isOpenALMediaSelected())
+			return NEW BinkVideoPlayer;
+#endif
+#ifdef RTS_HAS_FFMPEG
+		return NEW FFmpegVideoPlayer;
+#else
+		return NEW BinkVideoPlayer;
+#endif
+	}
+#else
 	virtual VideoPlayerInterface *createVideoPlayer() override { return NEW BinkVideoPlayer; }
+#endif
 	/// factory for creating the TerrainVisual
 	virtual TerrainVisual *createTerrainVisual() override { return NEW W3DTerrainVisual; }
 

@@ -672,6 +672,14 @@ typedef enum _D3DVSD_TOKENTYPE
 #define D3DVS_ADDRMODE_ABSOLUTE (0 << D3DVS_ADDRESSMODE_SHIFT)
 #define D3DVS_ADDRMODE_RELATIVE (1 << D3DVS_ADDRESSMODE_SHIFT)
 
+// Shader version and end tokens (GO 2026.12.4 W3DWater.cpp builds its pixel shaders from token arrays)
+#define D3DPS_VERSION(_Major,_Minor) (0xFFFF0000|((_Major)<<8)|(_Minor))
+#define D3DVS_VERSION(_Major,_Minor) (0xFFFE0000|((_Major)<<8)|(_Minor))
+#define D3DSHADER_VERSION_MAJOR(_Version) (((_Version)>>8)&0xFF)
+#define D3DSHADER_VERSION_MINOR(_Version) (((_Version)>>0)&0xFF)
+#define D3DPS_END()  0x0000FFFF
+#define D3DVS_END()  0x0000FFFF
+
 // Higher-order primitives ---------------------------------------------------------------------------------------
 
 typedef enum _D3DBASISTYPE

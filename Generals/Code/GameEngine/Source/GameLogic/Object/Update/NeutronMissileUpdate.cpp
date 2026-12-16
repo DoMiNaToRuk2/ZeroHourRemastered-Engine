@@ -32,6 +32,9 @@
 #include "Common/Thing.h"
 #include "Common/ThingTemplate.h"
 #include "Common/RandomValue.h"
+#if defined(GENONLINE)
+#include "Common/LocalApiLive.h"
+#endif
 #include "Common/Xfer.h"
 
 #include "GameLogic/ExperienceTracker.h"
@@ -187,6 +190,31 @@ void NeutronMissileUpdate::projectileFireAtObjectOrPosition( const Object *victi
 		m_intermedPos.z += getNeutronMissileUpdateModuleData()->m_targetFromDirectlyAbove;
 	}
 
+#if defined(GENONLINE)
+	// GenOnline @feature arcticdolphin 21/11/2026 Read only tap for the stats pipe that reports the flight time the missile data predicts
+	{
+		const NeutronMissileUpdateModuleData* d = getNeutronMissileUpdateModuleData();
+		const Real topSpeed = (d->m_forwardDamping > 0.001f) ? d->m_relativeSpeed / d->m_forwardDamping : 0.0f;
+		if (topSpeed > 0.001f)
+		{
+			const Coord3D* from = getObject()->getPosition();
+			const Coord3D* approach = (d->m_targetFromDirectlyAbove != 0.0f) ? &m_intermedPos : &m_targetPos;
+			const Real toApproach = sqrtf(sqr(approach->x - from->x) + sqr(approach->y - from->y) + sqr(approach->z - from->z));
+#if defined(GENONLINE)
+			// GenOnline @bugfix arcticdolphin 09/12/2026 The special speed time is a logic frame duration.
+			Real legacyFrames = ConvertFramesToBaseFramesReal((Real)d->m_specialSpeedTime) + toApproach / topSpeed;
+#else
+			Real legacyFrames = (Real)d->m_specialSpeedTime + toApproach / topSpeed;
+#endif
+			if (d->m_targetFromDirectlyAbove != 0.0f)
+			{
+				legacyFrames += d->m_targetFromDirectlyAbove / (topSpeed * STRAIGHT_DOWN_SLOW_FACTOR);
+			}
+			LocalApiLiveMissileLaunched(getObject(), &m_targetPos, legacyFrames / (Real)BaseFps);
+		}
+	}
+
+#endif
 	m_deliveryDecal.clear();
 	getNeutronMissileUpdateModuleData()->m_deliveryDecalTemplate.createRadiusDecal(m_targetPos,
 		getNeutronMissileUpdateModuleData()->m_deliveryDecalRadius, getObject()->getControllingPlayer(), m_deliveryDecal);
@@ -297,7 +325,7 @@ static Real calcTransform(const Object* obj, const Coord3D *pos, Real maxTurnRat
 	Real angle = (Real)ACos( c );
 
 	Vector3 newDir;
-	if (fabs(angle) < maxTurnRate)
+	if (WWMath::Fabs(angle) < maxTurnRate)
 	{
 		// close enough -- point exactly in the right dir
 		newDir = otherDir;
@@ -350,12 +378,17 @@ void NeutronMissileUpdate::doAttack()
 			//
 			// Orient toward destination
 			//
+#if defined(GENONLINE)
+			// GenOnline @bugfix arcticdolphin 09/12/2026 The missile steers on base frames only, so each turn covers a whole base frame.
+			Real relAngle = calcTransform(getObject(), m_reachedIntermediatePos ? &m_targetPos : &m_intermedPos, getNeutronMissileUpdateModuleData()->m_maxTurnRate * (Real)LOGICFRAMES_PER_BASEFRAME, &mx);
+#else
 			Real relAngle = calcTransform(getObject(), m_reachedIntermediatePos ? &m_targetPos : &m_intermedPos, getNeutronMissileUpdateModuleData()->m_maxTurnRate, &mx);
+#endif
 
 			//
 			// Modulate speed according to turning. The more we have to turn, the slower we go
 			//
-			Real angleCoeff = (Real)fabs( relAngle ) / (PI / 2.0f);
+			Real angleCoeff = (Real)WWMath::Fabs( relAngle ) / (PI / 2.0f);
 			if (angleCoeff > 1.0f)
 				angleCoeff = 1.0;
 		}
@@ -471,6 +504,13 @@ void NeutronMissileUpdate::detonate()
  */
 UpdateSleepTime NeutronMissileUpdate::update()
 {
+#if defined(GENONLINE)
+	if (!TheGameLogic->IsBaseFrame())
+	{
+		return UPDATE_SLEEP_NONE;
+	}
+
+#endif
 	m_deliveryDecal.update();
 
 	if (!m_reachedIntermediatePos)
@@ -512,7 +552,7 @@ UpdateSleepTime NeutronMissileUpdate::update()
 	if (m_noTurnDistLeft > 0.0f && oldPosValid)
 	{
 		Coord3D newPos = *getObject()->getPosition();
-		Real distThisTurn = sqrt(sqr(newPos.x-oldPos.x) + sqr(newPos.y-oldPos.y) + sqr(newPos.z-oldPos.z));
+		Real distThisTurn = WWMath::Sqrt(sqr(newPos.x-oldPos.x) + sqr(newPos.y-oldPos.y) + sqr(newPos.z-oldPos.z));
 		//DEBUG_LOG(("noTurnDist goes from %f to %f",m_noTurnDistLeft,m_noTurnDistLeft-distThisTurn));
 		m_noTurnDistLeft -= distThisTurn;
 	}

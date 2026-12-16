@@ -60,7 +60,7 @@
 #include <vector>
 #include "W3DDevice/GameClient/W3DRemasterRoadWheelsDraw.h"
 #include "W3DDevice/GameClient/W3DRemasterTankDeaths.h"
-#include "GameNetwork/GeneralsOnline/NGMP_include.h"	// NetworkLog (release log)
+#include "GameNetwork/GenOnline/GenOnlineInclude.h"	// NetworkLog (release log)
 
 
 class Matrix3D;
@@ -245,7 +245,7 @@ void W3DTankDraw::updateTreadPositions(Real uvDelta)
 		}
 
 		// ensure coordinates of offset are in [0, 1] range:
-		offset_u = offset_u - WWMath::Floor(offset_u);
+		offset_u = offset_u - WWMath::Floorf(offset_u);
 		pTread->m_materialSettings.customUVOffset.Set(offset_u,0);
 		pTread++;
 	}
@@ -341,7 +341,7 @@ void W3DTankDraw::updateTreadObjects()
 				REF_PTR_RELEASE(belt);
 			}
 		}
-#if defined(GENERALS_ONLINE)
+#if defined(GENONLINE)
 		if (family)
 		{
 			static Bool logged[10] = {};
@@ -469,7 +469,7 @@ static std::vector<RemasterRoadWheelRow>& remasterRoadWheelRows()
 		row.logged = FALSE;
 		s_rows.push_back(row);
 	}
-#if defined(GENERALS_ONLINE)
+#if defined(GENONLINE)
 	NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterRoadWheels: table: %d rows from %d zhr_rw*.w3d models, %d built-in rows",
 		fromArt, (Int)files.size(), builtIn);
 #endif
@@ -561,7 +561,7 @@ void W3DRemasterRoadWheels::update(RenderObjClass* robj, const Drawable* drawabl
 			if (wheels == nullptr || tree == nullptr)
 			{
 				e.missing = TRUE;
-#if defined(GENERALS_ONLINE)
+#if defined(GENONLINE)
 				NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterRoadWheels: %s for %s not used (%s)", e.addOn.str(), e.model.str(),
 					wheels == nullptr ? (bone > 0 || e.bone.isEmpty() ?"model not found in GameData\\RemasterModels" : "no such bone") : "not a hierarchy model");
 #endif
@@ -606,7 +606,7 @@ void W3DRemasterRoadWheels::update(RenderObjClass* robj, const Drawable* drawabl
 				robj->Add_Sub_Object_To_Bone(wheels, bone);
 				m_Model = wheels;	// our own reference, released in remasterRoadWheelsDetach
 				m_AddOn = e.addOn.str();	// the row's string (the row table lives for the whole run)
-#if defined(GENERALS_ONLINE)
+#if defined(GENONLINE)
 				if (!e.logged)
 				{
 					e.logged = TRUE;
@@ -666,7 +666,7 @@ void W3DRemasterRoadWheels::update(RenderObjClass* robj, const Drawable* drawabl
 						m_Model->Capture_Bone(m_Bone[j]);
 						m_Model->Control_Bone(m_Bone[j], spin);
 					}
-#if defined(GENERALS_ONLINE)
+#if defined(GENONLINE)
 					static Bool logged[3] = { FALSE, FALSE, FALSE };
 					const Int variant = repair ? 0 : (modelName.compareNoCase("NVTCrawler_D") == 0 ? 2 : 1);
 					if (!logged[variant])
@@ -723,7 +723,7 @@ void W3DRemasterRoadWheels::update(RenderObjClass* robj, const Drawable* drawabl
 					spin.Rotate_Y(a);
 				m_Model->Control_Bone(m_Bone[i], spin);
 			}
-#if defined(GENERALS_ONLINE)
+#if defined(GENONLINE)
 			// one release-log line once wheels have really turned (the in-game proof for the smoke test)
 			static Real s_turned = 0.0f;
 			static Bool s_loggedTurn = FALSE;
@@ -811,6 +811,10 @@ void W3DTankDraw::doDrawModule(const Matrix3D* transformMtx)
 	// kick debris higher the faster we move
 	Coord3D velMult;
 	velMag = (Real)sqrt( velMag );
+#if defined(GENONLINE)
+	// GenOnline @bugfix arcticdolphin 08/12/2026 The dust scales with the speed per base frame, the unit its multipliers are written for.
+	velMag *= (Real)LOGICFRAMES_PER_BASEFRAME;
+#endif
 
 	velMult.x = 0.5f * velMag + 0.1f;
 	if (velMult.x > 1.0f)
@@ -879,7 +883,8 @@ void W3DTankDraw::doDrawModule(const Matrix3D* transformMtx)
 		}
 		else
 		if (physics->isMotive() && physics->getVelocityMagnitude()/maxSpeed >= getW3DTankDrawModuleData()->m_treadDriveSpeedFraction)
-		{	//do simple scrolling based only on speed when tank is moving straight at high speed.
+		{
+			//do simple scrolling based only on speed when tank is moving straight at high speed.
 			//we stop scrolling when tank slows down to reduce the appearance of sliding
 			//tread scrolling speed was not directly tied into tank velocity because it looked odd
 			//under certain situations when tank moved sideways.
@@ -887,7 +892,7 @@ void W3DTankDraw::doDrawModule(const Matrix3D* transformMtx)
 			{
 				offset_u = pTread->m_materialSettings.customUVOffset.X - treadScrollSpeed;
 				// ensure coordinates of offset are in [0, 1] range:
-				offset_u = offset_u - WWMath::Floor(offset_u);
+				offset_u = offset_u - WWMath::Floorf(offset_u);
 				pTread->m_materialSettings.customUVOffset.Set(offset_u,0);
 				pTread++;
 			}

@@ -31,15 +31,13 @@
 #include "Common/StackDump.h"
 #include "Common/Debug.h"
 
-#include "WWLib/DbgHelpLoader.h"
-#include "WWLib/stackcapture.h"	// 0 Hour Remastered (x64 prep): portable register capture
+#include "DbgHelpLoader.h"
 
 //*****************************************************************************
 //	Prototypes
 //*****************************************************************************
 BOOL InitSymbolInfo();
-// 0 Hour Remastered (x64 prep): DWORD_PTR is the same type as DWORD on x86 and 64-bit on x64.
-void MakeStackTrace(DWORD_PTR myeip,DWORD_PTR myesp,DWORD_PTR myebp, int skipFrames, void (*callback)(const char*));
+void MakeStackTrace(DWORD myeip,DWORD myesp,DWORD myebp, int skipFrames, void (*callback)(const char*));
 void GetFunctionDetails(void *pointer, char*name, char*filename, unsigned int* linenumber, unsigned int* address);
 void WriteStackLine(void*address, void (*callback)(const char*));
 
@@ -53,13 +51,13 @@ static CONTEXT gsContext;
 //*****************************************************************************
 void StackDumpDefaultHandler(const char*line)
 {
-	DEBUG_LOG((line));
+	DEBUG_LOG(("%s", line));
 }
 
 
 //*****************************************************************************
 //*****************************************************************************
-REMASTER_CAPTURE_NOINLINE void StackDump(void (*callback)(const char*))
+void StackDump(void (*callback)(const char*))
 {
 	if (callback == nullptr)
 	{
@@ -69,10 +67,10 @@ REMASTER_CAPTURE_NOINLINE void StackDump(void (*callback)(const char*))
 	if (!InitSymbolInfo())
 		return;
 
-	DWORD_PTR myeip,myesp,myebp;
+	DWORD myeip,myesp,myebp;
 
-#if defined(_MSC_VER) && defined(_M_IX86) && !defined(REMASTER_PORTABLE_ASM)
-_asm
+#if defined(_MSC_VER)
+__asm
 {
 MYEIP1:
  mov eax, MYEIP1
@@ -82,7 +80,7 @@ MYEIP1:
  mov eax, ebp
  mov dword ptr [myebp] , eax
 }
-#elif (defined(__GNUC__) || defined(__clang__)) && (defined(__i386__) || defined(_M_IX86)) && !defined(REMASTER_PORTABLE_ASM)
+#elif (defined(__GNUC__) || defined(__clang__)) && (defined(__i386__) || defined(_M_IX86))
 	// GCC/Clang inline assembly for x86-32
 	__asm__ __volatile__(
 		"call 1f\n\t"
@@ -93,10 +91,6 @@ MYEIP1:
 		:
 		: "memory"
 	);
-#elif defined(_WIN32)
-	// 0 Hour Remastered (x64 prep): portable register capture, no inline asm (WWLib/stackcapture.h). It stores
-	// this function's own PC, EBP/RBP and ESP/RSP: the same start point for the walk as the asm above.
-	REMASTER_CAPTURE_REGS(myeip, myebp, myesp);
 #else
 	#error "Unsupported compiler or architecture for register capture"
 #endif
@@ -143,7 +137,7 @@ BOOL InitSymbolInfo()
 	char directory[_MAX_PATH+1];
 	HANDLE process;
 
-	DbgHelpLoader::symSetOptions(SYMOPT_DEFERRED_LOADS | SYMOPT_UNDNAME | SYMOPT_LOAD_LINES | SYMOPT_OMAP_FIND_NEAREST);
+	DbgHelp::SymSetOptions(SYMOPT_DEFERRED_LOADS | SYMOPT_UNDNAME | SYMOPT_LOAD_LINES | SYMOPT_OMAP_FIND_NEAREST);
 
 	process = GetCurrentProcess();
 
@@ -157,11 +151,11 @@ BOOL InitSymbolInfo()
 	// append the current directory to build a search path for SymInit
 	::lstrcat(pathname, ";.;");
 
-	if(DbgHelpLoader::symInitialize(process, pathname, FALSE))
+	if(DbgHelp::SymInitialize(process, pathname, FALSE))
 	{
 		// regenerate the name of the app
 		::GetModuleFileName(nullptr, pathname, _MAX_PATH);
-		if(DbgHelpLoader::symLoadModule(process, nullptr, pathname, nullptr, 0, 0))
+		if(DbgHelp::SymLoadModule(process, nullptr, pathname, nullptr, 0, 0))
 		{
 				//Load any other relevant modules (ie dlls) here
 				atexit(DbgHelpLoader::unload);
@@ -176,7 +170,7 @@ BOOL InitSymbolInfo()
 
 //*****************************************************************************
 //*****************************************************************************
-void MakeStackTrace(DWORD_PTR myeip,DWORD_PTR myesp,DWORD_PTR myebp, int skipFrames, void (*callback)(const char*))
+void MakeStackTrace(DWORD myeip,DWORD myesp,DWORD myebp, int skipFrames, void (*callback)(const char*))
 {
 STACKFRAME      stack_frame;
 BOOL            b_ret = TRUE;
@@ -214,14 +208,14 @@ stack_frame.AddrFrame.Offset = myebp;
 			unsigned int skip = skipFrames;
 			while (b_ret&&skip)
 			{
-					b_ret = DbgHelpLoader::stackWalk(      IMAGE_FILE_MACHINE_I386,
+					b_ret = DbgHelp::StackWalk(      IMAGE_FILE_MACHINE_I386,
 											process,
 											thread,
 											&stack_frame,
 											nullptr, //&gsContext,
 											nullptr,
-											DbgHelpLoader::symFunctionTableAccess,
-											DbgHelpLoader::symGetModuleBase,
+											DbgHelp::SymFunctionTableAccess,
+											DbgHelp::SymGetModuleBase,
 											nullptr);
 					skip--;
 			}
@@ -230,14 +224,14 @@ stack_frame.AddrFrame.Offset = myebp;
 			while(b_ret&&skip)
 			{
 
-					b_ret = DbgHelpLoader::stackWalk(      IMAGE_FILE_MACHINE_I386,
+					b_ret = DbgHelp::StackWalk(      IMAGE_FILE_MACHINE_I386,
 											process,
 											thread,
 											&stack_frame,
 											nullptr, //&gsContext,
 											nullptr,
-											DbgHelpLoader::symFunctionTableAccess,
-											DbgHelpLoader::symGetModuleBase,
+											DbgHelp::SymFunctionTableAccess,
+											DbgHelp::SymGetModuleBase,
 											nullptr);
 
 
@@ -284,7 +278,7 @@ void GetFunctionDetails(void *pointer, char*name, char*filename, unsigned int* l
     psymbol->SizeOfStruct = sizeof(symbol_buffer);
     psymbol->MaxNameLength = 512;
 
-	if (DbgHelpLoader::symGetSymFromAddr(process, (DWORD) pointer, &displacement, psymbol))
+	if (DbgHelp::SymGetSymFromAddr(process, (DWORD) pointer, &displacement, psymbol))
 	{
 		if (name)
 		{
@@ -298,7 +292,7 @@ void GetFunctionDetails(void *pointer, char*name, char*filename, unsigned int* l
 		memset(&line,0,sizeof(line));
 		line.SizeOfStruct = sizeof(line);
 
-		if (DbgHelpLoader::symGetLineFromAddr(process, (DWORD) pointer, &displacement, &line))
+		if (DbgHelp::SymGetLineFromAddr(process, (DWORD) pointer, &displacement, &line))
 		{
 			if (filename)
 			{
@@ -320,7 +314,7 @@ void GetFunctionDetails(void *pointer, char*name, char*filename, unsigned int* l
 //*****************************************************************************
 // Gets last x addresses from the stack
 //*****************************************************************************
-REMASTER_CAPTURE_NOINLINE void FillStackAddresses(void**addresses, unsigned int count, unsigned int skip)
+void FillStackAddresses(void**addresses, unsigned int count, unsigned int skip)
 {
 	if (!InitSymbolInfo())
 		return;
@@ -334,9 +328,9 @@ REMASTER_CAPTURE_NOINLINE void FillStackAddresses(void**addresses, unsigned int 
     memset(&gsContext, 0, sizeof(CONTEXT));
     gsContext.ContextFlags = CONTEXT_FULL;
 
-	DWORD_PTR myeip,myesp,myebp;
-#if defined(_MSC_VER) && defined(_M_IX86) && !defined(REMASTER_PORTABLE_ASM)
-_asm
+	DWORD myeip,myesp,myebp;
+#if defined(_MSC_VER)
+__asm
 {
 MYEIP2:
  mov eax, MYEIP2
@@ -347,7 +341,7 @@ MYEIP2:
  mov dword ptr [myebp] , eax
  xor eax,eax
 }
-#elif (defined(__GNUC__) || defined(__clang__)) && (defined(__i386__) || defined(_M_IX86)) && !defined(REMASTER_PORTABLE_ASM)
+#elif (defined(__GNUC__) || defined(__clang__)) && (defined(__i386__) || defined(_M_IX86))
 	// GCC/Clang inline assembly for x86-32
 	__asm__ __volatile__(
 		"call 1f\n\t"
@@ -359,10 +353,6 @@ MYEIP2:
 		:
 		: "eax", "memory"
 	);
-#elif defined(_WIN32)
-	// 0 Hour Remastered (x64 prep): portable register capture, no inline asm (WWLib/stackcapture.h). It stores
-	// this function's own PC, EBP/RBP and ESP/RSP: the same start point for the walk as the asm above.
-	REMASTER_CAPTURE_REGS(myeip, myebp, myesp);
 #else
 	#error "Unsupported compiler or architecture for register capture"
 #endif
@@ -393,28 +383,28 @@ stack_frame.AddrFrame.Offset = myebp;
 		// Skip some?
 		while (stillgoing&&skip)
 		{
-			stillgoing = DbgHelpLoader::stackWalk(IMAGE_FILE_MACHINE_I386,
+			stillgoing = DbgHelp::StackWalk(IMAGE_FILE_MACHINE_I386,
 								process,
 								thread,
 								&stack_frame,
 								nullptr,	//&gsContext,
 								nullptr,
-								DbgHelpLoader::symFunctionTableAccess,
-								DbgHelpLoader::symGetModuleBase,
+								DbgHelp::SymFunctionTableAccess,
+								DbgHelp::SymGetModuleBase,
 								nullptr) != 0;
 			skip--;
 		}
 
 		while(stillgoing&&count)
 		{
-			stillgoing = DbgHelpLoader::stackWalk(IMAGE_FILE_MACHINE_I386,
+			stillgoing = DbgHelp::StackWalk(IMAGE_FILE_MACHINE_I386,
 								process,
 								thread,
 								&stack_frame,
 								nullptr, //&gsContext,
 								nullptr,
-								DbgHelpLoader::symFunctionTableAccess,
-								DbgHelpLoader::symGetModuleBase,
+								DbgHelp::SymFunctionTableAccess,
+								DbgHelp::SymGetModuleBase,
 								nullptr) != 0;
 			if (stillgoing)
 			{
@@ -482,7 +472,9 @@ void WriteStackLine(void*address, void (*callback)(const char*))
 			g_LastErrorDump.concat("\n");
 		}
 	callback(line);
+#if defined(GENONLINE)
 	callback("\n");
+#endif
 }
 
 
@@ -618,7 +610,11 @@ void DumpExceptionInfo( unsigned int u, EXCEPTION_POINTERS* e_info )
 	/*
 	** Dump the bytes at EIP. This will make it easier to match the crash address with later versions of the game.
 	*/
+#if defined(GENONLINE)
 	char scrap[512] = {};
+#else
+	char scrap[512];
+#endif
 	DOUBLE_DEBUG ( ("EIP bytes dump..."));
 	wsprintf (scrap, "\nBytes at CS:EIP (%08X)  : ", context->Eip);
 
@@ -629,7 +625,11 @@ void DumpExceptionInfo( unsigned int u, EXCEPTION_POINTERS* e_info )
 	{
 		if (IsBadReadPtr(eip_ptr, 1))
 		{
+#if defined(GENONLINE)
 			strlcat(scrap, "?? ", ARRAY_SIZE(scrap));
+#else
+			lstrcat (scrap, "?? ");
+#endif
 		}
 		else
 		{

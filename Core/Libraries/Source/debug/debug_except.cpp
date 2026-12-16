@@ -26,14 +26,14 @@
 //
 // Unhandled exception handler
 //////////////////////////////////////////////////////////////////////////////
-#include "debug.h"
+#include "debug/debug.h"
 #include "internal_except.h"
 #include <windows.h>
 #include <commctrl.h>
 #if defined(_WIN64)
 #include <stdio.h>	// sprintf for the 64-bit address formats (x64 only, so the 32-bit object stays the same)
 #endif
-#include "WWLib/stackcapture.h"	// 0 Hour Remastered (x64 prep): REMASTER_CTX_PC
+#include "../WWVegas/WWLib/stackcapture.h"	// 0 Hour Remastered (x64 prep): REMASTER_CTX_PC (relative: core_debug has no WWVegas include path)
 
 DebugExceptionhandler::DebugExceptionhandler()
 {
@@ -132,8 +132,9 @@ void DebugExceptionhandler::LogRegisters(Debug &dbg, struct _EXCEPTION_POINTERS 
 {
   struct _CONTEXT &ctx=*exptr->ContextRecord;
 
-#if defined(_WIN64)
-  // 0 Hour Remastered (x64 prep): the x64 register set.
+  // TheSuperHackers @build bobtista 12/06/2026 x64 _CONTEXT exposes the 64-bit R* registers (the
+  // Debug stream has unsigned __int64 support); the x86 E* dump is preserved verbatim under its guard.
+#if defined(_M_X64) || defined(__x86_64__)
   dbg << Debug::FillChar('0')
       << Debug::Hex()
       <<  "RAX:" << Debug::Width(16) << ctx.Rax
@@ -142,6 +143,9 @@ void DebugExceptionhandler::LogRegisters(Debug &dbg, struct _EXCEPTION_POINTERS 
       <<  "RDX:" << Debug::Width(16) << ctx.Rdx
       << " RSI:" << Debug::Width(16) << ctx.Rsi
       << " RDI:" << Debug::Width(16) << ctx.Rdi << "\n"
+      <<  "RIP:" << Debug::Width(16) << ctx.Rip
+      << " RSP:" << Debug::Width(16) << ctx.Rsp
+      << " RBP:" << Debug::Width(16) << ctx.Rbp << "\n"
       <<  "R8: " << Debug::Width(16) << ctx.R8
       << " R9: " << Debug::Width(16) << ctx.R9
       << " R10:" << Debug::Width(16) << ctx.R10 << "\n"
@@ -150,9 +154,6 @@ void DebugExceptionhandler::LogRegisters(Debug &dbg, struct _EXCEPTION_POINTERS 
       << " R13:" << Debug::Width(16) << ctx.R13 << "\n"
       <<  "R14:" << Debug::Width(16) << ctx.R14
       << " R15:" << Debug::Width(16) << ctx.R15 << "\n"
-      <<  "RIP:" << Debug::Width(16) << ctx.Rip
-      << " RSP:" << Debug::Width(16) << ctx.Rsp
-      << " RBP:" << Debug::Width(16) << ctx.Rbp << "\n"
       <<  "Flags:" << Debug::Bin() << Debug::Width(32) << ctx.EFlags << Debug::Hex() << "\n"
       <<  "CS:" << Debug::Width(4) << ctx.SegCs
       << " DS:" << Debug::Width(4) << ctx.SegDs
@@ -192,14 +193,15 @@ void DebugExceptionhandler::LogFPURegisters(Debug &dbg, struct _EXCEPTION_POINTE
     return;
   }
 
-#if defined(_WIN64)
-  // 0 Hour Remastered (x64 prep): on x64 the x87 and SSE state is in FltSave (XMM_SAVE_AREA32). The eight x87
-  // registers are the first 10 bytes of each FloatRegisters entry; they are printed as raw bytes only.
+  // TheSuperHackers @build bobtista 12/06/2026 x64 stores the legacy x87 state in ctx.FltSave
+  // (XMM_SAVE_AREA32) rather than the x86 ctx.FloatSave (FLOATING_SAVE_AREA); long double is 8 bytes
+  // on MSVC x64 so the 80-bit->double conversion is x86-only. The x86 dump is preserved verbatim.
+#if defined(_M_X64) || defined(__x86_64__)
   XMM_SAVE_AREA32 &flt=ctx.FltSave;
   dbg << Debug::Bin() << Debug::FillChar('0')
       << "CW:" << Debug::Width(16) << (flt.ControlWord&0xffff) << "\n"
       << "SW:" << Debug::Width(16) << (flt.StatusWord&0xffff) << "\n"
-      << "TW:" << Debug::Width(16) << (flt.TagWord&0xffff) << "\n"
+      << "TW:" << Debug::Width(16) << (flt.TagWord&0xff) << "\n"
       << Debug::Hex()
       << "ErrOfs:      " << Debug::Width(8) << flt.ErrorOffset
       << " ErrSel:  "    << Debug::Width(8) << flt.ErrorSelector << "\n"
@@ -213,7 +215,7 @@ void DebugExceptionhandler::LogFPURegisters(Debug &dbg, struct _EXCEPTION_POINTE
     dbg << Debug::Dec() << "ST(" << k << ") ";
     dbg.SetPrefixAndRadix("",16);
 
-    const BYTE *value=(const BYTE *)&flt.FloatRegisters[k];
+    BYTE *value=(BYTE *)&flt.FloatRegisters[k];
     for (unsigned i=0;i<10;i++)
       dbg << Debug::Width(2) << value[i];
 
@@ -269,7 +271,8 @@ static char regInfo[1024],verInfo[256];
 // and this saves us from doing a stack walk twice
 static DebugStackwalk::Signature sig;
 
-// 0 Hour Remastered (x64 prep): INT_PTR is what DLGPROC returns (the same type as BOOL on x86).
+// TheSuperHackers @build bobtista 12/06/2026 DLGPROC returns INT_PTR (64-bit on x64); BOOL no longer
+// matches the DialogBoxIndirect signature on x64. INT_PTR is identical to BOOL's int ABI on x86.
 static INT_PTR CALLBACK ExceptionDlgProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 {
   switch(uMsg)
@@ -471,7 +474,11 @@ LONG __stdcall DebugExceptionhandler::ExceptionFilter(struct _EXCEPTION_POINTERS
   dbg.m_stackWalk.StackWalk(sig,pExPtrs->ContextRecord);
   dbg << sig << "\n";
 
-  dbg << "Bytes around EIP:" << Debug::MemDump::Char(((char *)(REMASTER_CTX_PC(pExPtrs->ContextRecord)))-32,80);
+#if defined(_M_X64) || defined(__x86_64__)
+  dbg << "Bytes around RIP:" << Debug::MemDump::Char(((char *)(pExPtrs->ContextRecord->Rip))-32,80);
+#else
+  dbg << "Bytes around EIP:" << Debug::MemDump::Char(((char *)(pExPtrs->ContextRecord->Eip))-32,80);
+#endif
 
   dbg.FlushOutput();
 

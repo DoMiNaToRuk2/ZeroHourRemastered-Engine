@@ -172,7 +172,7 @@ UpdateSleepTime CleanupHazardUpdate::update()
 		AIUpdateInterface *ai = obj->getAI();
 		if( ai && (ai->isIdle() || ai->isBusy()) )
 		{
-			Real fDist = sqrt( ThePartitionManager->getDistanceSquared( obj, &m_pos, FROM_CENTER_2D ) );
+			Real fDist = WWMath::Sqrt( ThePartitionManager->getDistanceSquared( obj, &m_pos, FROM_CENTER_2D ) );
 			if( fDist < 25.0f )
 			{
 				//Abort clean area because there's nothing left to clean!
@@ -204,7 +204,7 @@ void CleanupHazardUpdate::fireWhenReady()
 		bonus.clear();
 		Real fireRange = m_weaponTemplate->getAttackRange( bonus );
 		Object *me = getObject();
-		Real fDist = sqrt( ThePartitionManager->getDistanceSquared( me, target, FROM_CENTER_2D ) );
+		Real fDist = WWMath::Sqrt( ThePartitionManager->getDistanceSquared( me, target, FROM_CENTER_2D ) );
 		if( fDist < fireRange )
 		{
 			//We are currently in range!
@@ -216,7 +216,12 @@ void CleanupHazardUpdate::fireWhenReady()
 			{
 				//We were in range last frame, but the target has moved out of firing range, so
 				//re-evaluate by forcing a new scan.
+#if defined(GENONLINE)
+				// GenOnline @bugfix arcticdolphin 09/12/2026 The rescan delay is authored in base frames.
+				m_nextScanFrames = ConvertBaseFramesToFrames( GameLogicRandomValue( 0, 3 ) );
+#else
 				m_nextScanFrames = GameLogicRandomValue( 0, 3 );
+#endif
 				m_bestTargetID = INVALID_ID;
 				if( !m_nextScanFrames )
 				{

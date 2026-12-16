@@ -39,7 +39,7 @@
 #include "GameLogic/TerrainLogic.h"
 #include "W3DDevice/GameClient/W3DRemasterGasMath.h"
 #include "W3DDevice/GameClient/W3DRemasterGasSink.h"
-#include "GameNetwork/GeneralsOnline/NGMP_include.h"	// NetworkLog (release log)
+#include "GameNetwork/GenOnline/GenOnlineInclude.h"	// NetworkLog (release log)
 
 namespace
 {
@@ -120,7 +120,7 @@ namespace
 			return it->second;
 		int kind = ZHRGas::classify(tmpl->getName().str(), false);
 		// only the ground puddle systems of a field (ground-aligned, cylinder emission): anything else stays classic
-		if (kind && (!sys->m_isGroundAligned || sys->getEmisionVolumeType() != ParticleSystemInfo::CYLINDER))
+		if (kind && (sys->shouldBillboard() || sys->getEmisionVolumeType() != ParticleSystemInfo::CYLINDER))
 			kind = 0;
 		s_kinds[tmpl] = (unsigned char)kind;
 		if (kind && s_log > 0)

@@ -50,12 +50,15 @@
 #include <fcntl.h>
 #include <io.h>
 #include <sys/stat.h>
+#if defined(GENONLINE) && defined(_WIN32)
+// GenOnline @fix bobtista 03/12/2026 share.h and _fsopen exist only in the Windows runtime.
+#include <share.h>
+#endif
 #include <stdlib.h>
 #include <ctype.h>
 
 #include "Common/LocalFile.h"
 #include "Common/RAMFile.h"
-#include "Lib/BaseType.h"
 #include "Common/PerfTimer.h"
 
 
@@ -190,6 +193,12 @@ Bool LocalFile::open( const Char *filename, Int access, size_t bufferSize )
 		mode = binary ? "rb" : "r";
 	}
 
+#if defined(GENONLINE) && defined(_WIN32)
+	// GenOnline @bugfix arcticdolphin 12/12/2026 A program that reads the last replay, such as a backup or a virus scan, does not stop the game from opening it
+	if (m_access & DENYWRITE)
+		m_file = _fsopen(filename, mode, _SH_DENYWR);
+	else
+#endif
 	m_file = fopen(filename, mode);
 	if (m_file == nullptr)
 	{
@@ -369,8 +378,9 @@ Int LocalFile::readChar()
 
 	Int ret = read( &character, sizeof(character) );
 
+	// GenOnline @fix bobtista 14/10/2026 Return the byte as unsigned so 0xFF is not mistaken for EOF.
 	if (ret == sizeof(character))
-		return (Int)character;
+		return (Int)(UnsignedByte)character;
 
 	return EOF;
 }
@@ -381,12 +391,21 @@ Int LocalFile::readChar()
 
 Int LocalFile::readWideChar()
 {
+#ifdef _WIN32
 	WideChar character = L'\0';
 
 	Int ret = read( &character, sizeof(character) );
 
 	if (ret == sizeof(character))
+		return (Int)(intptr_t)character;
+#else
+	UnsignedShort character = 0;
+
+	Int ret = read( &character, sizeof(character) );
+
+	if (ret == sizeof(character))
 		return (Int)character;
+#endif
 
 	return WEOF;
 }
@@ -440,7 +459,14 @@ Int LocalFile::writeFormat( const WideChar* format, ... )
 	Int length = vswprintf(buffer, sizeof(buffer) / sizeof(WideChar), format, args);
 	va_end(args);
 
+#ifdef _WIN32
 	return write( buffer, length * sizeof(WideChar) );
+#else
+	UnsignedShort diskBuffer[1024];
+	for( Int i = 0; i < length; ++i )
+		diskBuffer[ i ] = (UnsignedShort)buffer[ i ];
+	return write( diskBuffer, length * sizeof(UnsignedShort) );
+#endif
 }
 
 //=================================================================
@@ -449,8 +475,9 @@ Int LocalFile::writeFormat( const WideChar* format, ... )
 
 Int LocalFile::writeChar( const Char* character )
 {
+	// GenOnline @fix bobtista 14/10/2026 Return the character written instead of its address.
 	if ( write( character, sizeof(Char) ) == sizeof(Char) ) {
-		return (Int)character;
+		return (UnsignedByte)*character;
 	}
 
 	return EOF;
@@ -462,9 +489,17 @@ Int LocalFile::writeChar( const Char* character )
 
 Int LocalFile::writeChar( const WideChar* character )
 {
+	// GenOnline @fix bobtista 14/10/2026 Return the character written instead of its address.
+#ifdef _WIN32
 	if ( write( character, sizeof(WideChar) ) == sizeof(WideChar) ) {
-		return (Int)character;
+		return *character;
 	}
+#else
+	UnsignedShort diskCharacter = (UnsignedShort)(*character);
+	if ( write( &diskCharacter, sizeof(diskCharacter) ) == sizeof(diskCharacter) ) {
+		return (Int)diskCharacter;
+	}
+#endif
 
 	return WEOF;
 }
@@ -731,10 +766,15 @@ char* LocalFile::readEntireAndClose()
 	UnsignedInt fileSize = size();
 	char* buffer = NEW char[fileSize];
 
+#if defined(GENONLINE)
 	const Int bytesRead = read(buffer, fileSize);
+#else
+	read(buffer, fileSize);
+#endif
 
 	close();
 
+#if defined(GENONLINE)
 	// a short read leaves uninitialized bytes in the buffer, which callers would parse as file content
 	if (bytesRead < 0 || (UnsignedInt)bytesRead != fileSize)
 	{
@@ -742,5 +782,6 @@ char* LocalFile::readEntireAndClose()
 		return nullptr;
 	}
 
+#endif
 	return buffer;
 }

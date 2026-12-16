@@ -5,6 +5,9 @@ set(VCPKG_CRT_LINKAGE dynamic)
 set(VCPKG_LIBRARY_LINKAGE static)
 
 # The LGPL media libraries replacing the 32-bit-only Miles and Bink on x64 are linked as DLLs.
+# ffmpeg: the stock vcpkg port (preset win64-vcpkg puts $VCPKG_ROOT/ports/ffmpeg first in VCPKG_OVERLAY_PORTS); GO's
+# trimmed overlay port in GenOnline/cmake/ports stops on dynamic linkage, so GO's own x64 preset (win64-vcpkg-bgfx-sdl3,
+# modern media, static FFmpeg) does not build with this triplet. openal-soft: GO's overlay port, which builds a DLL too.
 if(PORT STREQUAL "ffmpeg" OR PORT STREQUAL "openal-soft")
     set(VCPKG_LIBRARY_LINKAGE dynamic)
 endif()
@@ -55,6 +58,14 @@ endif()
 # updates don't invalidate the binary cache. Minor MSVC version bumps do not
 # cause ABI incompatibilities for this project.
 set(VCPKG_DISABLE_COMPILER_TRACKING ON)
+
+# 0 Hour Remastered: GO's triplet pins the v143 toolset 14.44 here; ours keeps building every port with MSVC 14.51
+# (the same toolset as the 32-bit triplet in root tools/triplets; the game links with 14.51 or newer, see below).
+
+# The pinned curl port exposes SSPI but leaves NTLM disabled without this option.
+if(PORT STREQUAL "curl")
+    list(APPEND VCPKG_CMAKE_CONFIGURE_OPTIONS "-DCURL_ENABLE_NTLM=ON")
+endif()
 
 # The gamenetworkingsockets port does not forward static linkage to its
 # protobuf lookup, so it would otherwise compile with PROTOBUF_USE_DLLS.

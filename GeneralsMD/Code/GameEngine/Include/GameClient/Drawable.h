@@ -204,7 +204,7 @@ private:
 	Vector3							m_decayRate;			///< step amount to make tint turn off slow or fast
 	Vector3							m_peakColor;			///< um, the peak color, what color we are headed toward during attack
 	Vector3							m_currentColor;		///< um, the current color, how we are colored, now
-	Real								m_sustainCounter;
+	double							m_sustainCounter;
 	Byte								m_envState;				///< a randomly switchable SUSTAIN state, release is compliment
 	Bool								m_affect;         ///< set TRUE if this has any effect (has a non 0,0,0 color).
 };
@@ -414,7 +414,7 @@ public:
 	void draw();													///< render the drawable to the given view
 	void getRenderInterpolatedPosition(Coord3D *pos) const;	///< 0 Hour Remastered smooth mode: position as drawn this render update (logic position otherwise)
 	void addRenderOffset(Coord3D *pos) const;	///< 0 Hour Remastered smooth mode: moves a logic position (e.g. of a health bar) to where the drawable was drawn this render update
-	void updateDrawable();														///< update the drawable
+	void updateDrawable(Real timeScale);														///< update the drawable
 
 	void drawIconUI();													///< draw "icon"(s) needed on drawable (health bars, veterency, etc)
 
@@ -624,15 +624,22 @@ protected:
 		Real m_totalYaw;						///< Current total yaw for this frame
 		Real m_totalZ;
 
-		// 0 Hour Remastered smooth mode: result of the previous logic frame, to interpolate between.
 		Real m_prevTotalPitch;
 		Real m_prevTotalRoll;
 		Real m_prevTotalYaw;
 		Real m_prevTotalZ;
-		UnsignedInt m_calcLogicFrame;	///< logic frame of the last calculation (smooth mode only)
+
+		UnsignedInt m_syncTime;			///< WW3D sync time of the last calculation.
+#if defined(GENONLINE)
+		UnsignedInt m_baseFrame;		///< Logic base frame of the last calculation.
+#endif
 
 		PhysicsXformInfo() : m_totalPitch(0), m_totalRoll(0), m_totalYaw(0), m_totalZ(0),
-			m_prevTotalPitch(0), m_prevTotalRoll(0), m_prevTotalYaw(0), m_prevTotalZ(0), m_calcLogicFrame(~0u) { }
+			m_prevTotalPitch(0), m_prevTotalRoll(0), m_prevTotalYaw(0), m_prevTotalZ(0), m_syncTime(~0u)
+#if defined(GENONLINE)
+			, m_baseFrame(~0u)
+#endif
+			{ }
 
 		void setPrevTotals()
 		{
@@ -719,7 +726,7 @@ private:
 		FADING_OUT
 	};
 	FadingMode		m_fadeMode;
-	UnsignedInt		m_timeElapsedFade;			///< for how many frames have i been fading
+	Real			m_timeElapsedFade;			///< for how many logic frames - incl. fractional ones - have i been fading
 	UnsignedInt		m_timeToFade;						///< how slowly am I fading
 
 	UnsignedInt		m_shroudClearFrame;						///< Last frame the local player saw this drawable "OBJECTSHROUD_CLEAR"
@@ -738,6 +745,9 @@ private:
 	StealthLookType m_stealthLook;
 
 	Int m_flashCount;           ///< number of times to flash the drawable
+#if defined(GENONLINE)
+	UnsignedInt m_lastFlashFrame = ~0u; ///< logic frame of the last flash
+#endif
 	Color m_flashColor;					///< color to flash the drawable
 
 	Matrix3D m_instance;				///< The instance matrix that holds the initial/default position & orientation

@@ -29,8 +29,8 @@
 
 #include "W3DDevice/GameClient/W3DDynamicLight.h"
 #include "Common/GlobalData.h"	// 0 Hour Remastered (fx track): RemasterSteadyLightPulses (read only)
-#include "GameLogic/GameLogic.h"	// 0 Hour Remastered (fx track): the logic frame (read only)
-#include "GameNetwork/GeneralsOnline/NGMP_include.h"	// NetworkLog, the release log
+#include "GameLogic/GameLogic.h"
+#include "GameNetwork/GenOnline/GenOnlineInclude.h"	// NetworkLog, the release log
 
 W3DDynamicLight::W3DDynamicLight():
 LightClass(LightClass::POINT)
@@ -38,6 +38,12 @@ LightClass(LightClass::POINT)
 
 	m_priorEnable = false;
 	m_enabled = true;
+	m_castsShadows = FALSE;
+	m_shadowBias = 0.0f;
+	m_shadowStrength = 1.0f;
+	m_targetShadowStrength = 1.0f;
+	m_excludeFromLightEnv = FALSE;
+	m_lastFadeLogicFrame = 0xFFFFFFFF;
 	m_fadeLogicFrame = 0;
 
 }
@@ -96,6 +102,17 @@ void W3DDynamicLight::On_Frame_Update()
 			return;
 		}
 	}
+	// TheSuperHackers @bugfix bobtista 17/07/2026 Advance a shadow-casting pulse's fade at most once
+	// per logic frame so its ramp/decay tracks real time, not render framerate. Without this a
+	// load-settle or high-fps burst runs the whole pulse in a handful of render frames, flashing the
+	// cast shadow on and off. Vanilla (non-shadow) lights keep their original per-render-frame fade.
+	if (m_castsShadows && TheGameLogic != NULL) {
+		UnsignedInt logicFrame = TheGameLogic->getFrame();
+		if (logicFrame == m_lastFadeLogicFrame) {
+			return;
+		}
+		m_lastFadeLogicFrame = logicFrame;
+	}
 	stepFade();
 }
 
@@ -129,6 +146,7 @@ void W3DDynamicLight::stepFade()
 	if (m_decayColor) {
 		this->Ambient = m_targetAmbient*factor;
 		this->Diffuse = m_targetDiffuse*factor;
+		m_shadowStrength = m_targetShadowStrength*factor;
 	}
 }
 
@@ -138,6 +156,7 @@ void W3DDynamicLight::setFrameFade(UnsignedInt frameIncreaseTime, UnsignedInt de
 	m_curDecayFrameCount = decayFrameTime;
 	m_curIncreaseFrameCount = frameIncreaseTime;
 	m_increaseFrameCount = frameIncreaseTime;
+	m_lastFadeLogicFrame = 0xFFFFFFFF;
 	m_targetAmbient = Ambient;
 	m_targetDiffuse = Diffuse;
 	m_targetRange = FarAttenEnd;

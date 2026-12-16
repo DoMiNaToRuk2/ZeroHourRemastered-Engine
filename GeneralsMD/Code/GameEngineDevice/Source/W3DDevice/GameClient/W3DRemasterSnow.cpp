@@ -19,7 +19,7 @@
 #include "WW3D2/texture.h"
 #include "WW3D2/vertmaterial.h"
 #include "WW3D2/ww3d.h"
-#include "GameNetwork/GeneralsOnline/NGMP_include.h"	// NetworkLog (release log)
+#include "GameNetwork/GenOnline/GenOnlineInclude.h"	// NetworkLog (release log)
 
 namespace
 {

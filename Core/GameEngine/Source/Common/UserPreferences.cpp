@@ -38,6 +38,7 @@
 //-----------------------------------------------------------------------------
 #include "Common/GameSpyMiscPreferences.h"
 #include "Common/UserPreferences.h"
+#include "Common/FileSystem.h"
 #include "Common/LadderPreferences.h"
 #include "Common/Player.h"
 #include "Common/PlayerTemplate.h"
@@ -50,9 +51,19 @@
 #include "GameClient/MapUtil.h"
 #include "GameClient/ChallengeGenerals.h"
 #include "GameNetwork/GameSpy/PeerDefs.h"
+#if defined(GENONLINE)
 
-#if defined(GENERALS_ONLINE)
-#include "GameNetwork/GeneralsOnline/ngmp_interfaces.h"
+#endif
+#if defined(GENONLINE)
+#include "GameNetwork/GenOnline/GenOnlineClientFile.h"
+#include "GameNetwork/GenOnline/GenOnlineInterfaces.h"
+
+// GenOnline @feature arcticdolphin 04/12/2026 The preference files live in the per game GenOnline client folder, with the user data folder as the fallback.
+static AsciiString genOnlinePrefFile(const AsciiString& leaf)
+{
+	const std::string path = GenOnlineClientFile::GameFile(leaf.str());
+	return path.empty() ? leaf : AsciiString(path.c_str());
+}
 #endif
 
 
@@ -110,7 +121,11 @@ static AsciiString realAsStr(Real val)
 // UserPreferences Class
 //-----------------------------------------------------------------------------
 
+#if defined(GENONLINE)
 UserPreferences::UserPreferences() : m_loadFailed(FALSE)
+#else
+UserPreferences::UserPreferences()
+#endif
 {
 }
 
@@ -124,16 +139,32 @@ Bool UserPreferences::load(AsciiString fname)
 //	if (strstr(fname.str(), "\\"))
 //		throw INI_INVALID_DATA;	// must be a leaf name
 
+#if defined(GENONLINE)
+	if (fname.getLength() > 1 && fname.getCharAt(1) == ':')
+	{
+		m_filename = fname;
+	}
+	else
+	{
+		m_filename = TheGlobalData->getPath_UserData();
+		m_filename.concat(fname);
+	}
+#else
 	m_filename = TheGlobalData->getPath_UserData();
 	m_filename.concat(fname);
+#endif
+#if defined(GENONLINE)
 	m_loadFailed = FALSE;
+#endif
 
 	FILE *fp = fopen(m_filename.str(), "r");
+#if defined(GENONLINE)
 	if (fp == nullptr && errno != ENOENT)
 	{
 		DEBUG_LOG(("UserPreferences::load - could not open '%s', errno %d", m_filename.str(), errno));
 		m_loadFailed = TRUE;
 	}
+#endif
 	if (fp)
 	{
 		char buf[LINE_LEN];
@@ -144,8 +175,10 @@ Bool UserPreferences::load(AsciiString fname)
 
 			AsciiString key, val;
 			line.nextToken(&key, "=");
+#if defined(GENONLINE)
 			if (line.isEmpty())	// no '=' in the line, nothing follows the key
 				continue;
+#endif
 			val = line.str() + 1;
 
 			key.trim();
@@ -156,14 +189,18 @@ Bool UserPreferences::load(AsciiString fname)
 
 			(*this)[key] = val;
 		}
+#if defined(GENONLINE)
 		const Bool readFailed = ferror(fp) != 0;
+#endif
 		fclose(fp);
+#if defined(GENONLINE)
 		if (readFailed)
 		{
 			DEBUG_LOG(("UserPreferences::load - read error in '%s'", m_filename.str()));
 			m_loadFailed = TRUE;
 			return false;
 		}
+#endif
 		return true;
 	}
 	return false;
@@ -174,6 +211,7 @@ Bool UserPreferences::write()
 	if (m_filename.isEmpty())
 		return false;
 
+#if defined(GENONLINE)
 	// the existing file is unreadable, replacing it with what we hold would lose the user's settings
 	if (m_loadFailed)
 		return false;
@@ -183,16 +221,26 @@ Bool UserPreferences::write()
 	tempFilename.concat(".tmp");
 
 	FILE *fp = fopen(tempFilename.str(), "w");
+#else
+	FILE *fp = fopen(m_filename.str(), "w");
+#endif
 	if (fp)
 	{
+#if defined(GENONLINE)
 		Bool ok = TRUE;
+#endif
 		PreferenceMap::const_iterator it = begin();
 		while (it != end())
 		{
+#if defined(GENONLINE)
 			if (fprintf(fp, "%s = %s\n", it->first.str(), it->second.str()) < 0)
 				ok = FALSE;
+#else
+			fprintf(fp, "%s = %s\n", it->first.str(), it->second.str());
+#endif
 			++it;
 		}
+#if defined(GENONLINE)
 		if (fflush(fp) != 0 || ferror(fp))
 			ok = FALSE;
 		if (fclose(fp) != 0)
@@ -211,6 +259,10 @@ Bool UserPreferences::write()
 			remove(tempFilename.str());
 		}
 		return ok;
+#else
+		fclose(fp);
+		return true;
+#endif
 	}
 	return false;
 }
@@ -260,6 +312,21 @@ AsciiString UserPreferences::getAsciiString(AsciiString key, AsciiString default
 	return it->second;
 }
 
+#if defined(GENONLINE)
+UnicodeString UserPreferences::getUnicodeString(AsciiString key, UnicodeString defaultValue) const
+{
+	UserPreferences::const_iterator it = find(key);
+	if (it == end())
+	{
+		return defaultValue;
+	}
+
+	UnicodeString ret;
+	ret.translate(it->second);
+	return ret;
+}
+
+#endif
 void UserPreferences::setBool(AsciiString key, Bool val)
 {
 	(*this)[key] = boolAsStr(val);
@@ -280,6 +347,15 @@ void UserPreferences::setAsciiString(AsciiString key, AsciiString val)
 	(*this)[key] = val;
 }
 
+#if defined(GENONLINE)
+void UserPreferences::setUnicodeString(AsciiString key, UnicodeString val)
+{
+	AsciiString str;
+	str.translate(val);
+	(*this)[key] = str;
+}
+
+#endif
 //-----------------------------------------------------------------------------
 // QuickMatchPreferences base class
 //-----------------------------------------------------------------------------
@@ -287,15 +363,18 @@ void UserPreferences::setAsciiString(AsciiString key, AsciiString val)
 QuickMatchPreferences::QuickMatchPreferences()
 {
 	AsciiString userPrefFilename;
+#if defined(GENONLINE)
 	
-#if defined(GENERALS_ONLINE)
-	NGMP_OnlineServices_AuthInterface* pAuthInterface = NGMP_OnlineServicesManager::GetInterface<NGMP_OnlineServices_AuthInterface>();
+#endif
+#if defined(GENONLINE)
+	GenOnlineAuthInterface* pAuthInterface = GenOnlineServicesManager::GetInterface<GenOnlineAuthInterface>();
 
 	int64_t localProfile = pAuthInterface != nullptr ? pAuthInterface->GetUserID() : -1;
-	userPrefFilename.format("GeneralsOnlineData\\QMPref%lld.ini", localProfile);
+	userPrefFilename.format("QMPref%lld.ini", localProfile);
+	userPrefFilename = genOnlinePrefFile(userPrefFilename);
 #else
 	Int localProfile = TheGameSpyInfo->getLocalProfileID();
-	userPrefFilename.format("GeneralsOnline\\QMPref%d.ini", profileID);
+	userPrefFilename.format("GeneralsOnline\\QMPref%d.ini", localProfile);
 #endif
 	load(userPrefFilename);
 }
@@ -477,28 +556,22 @@ Int QuickMatchPreferences::getSide()
 // CustomMatchPreferences base class
 //-----------------------------------------------------------------------------
 
-#include <filesystem>
 CustomMatchPreferences::CustomMatchPreferences()
 {
 	AsciiString userPrefFilename;
+#if defined(GENONLINE)
 
-#if defined(GENERALS_ONLINE)
+#endif
+#if defined(GENONLINE)
 	// NOTE: We need to use a different folder to avoid conflict with GS/Revora
-	NGMP_OnlineServices_AuthInterface* pAuthInterface = NGMP_OnlineServicesManager::GetInterface<NGMP_OnlineServices_AuthInterface>();
+	GenOnlineAuthInterface* pAuthInterface = GenOnlineServicesManager::GetInterface<GenOnlineAuthInterface>();
 
 	int64_t user_id = pAuthInterface != nullptr ? pAuthInterface->GetUserID() : -1;
-	userPrefFilename.format("GeneralsOnlineData\\CustomPref%lld.ini", user_id);
-
-	AsciiString prefsDirectory = TheGlobalData->getPath_UserData();
-	prefsDirectory.concat("GeneralsOnlineData");
-
-	if (!std::filesystem::exists(prefsDirectory.str()))
-	{
-		std::filesystem::create_directory(prefsDirectory.str());
-	}
+	userPrefFilename.format("CustomPref%lld.ini", user_id);
+	userPrefFilename = genOnlinePrefFile(userPrefFilename);
 #else
 	Int localProfile = TheGameSpyInfo->getLocalProfileID();
-	userPrefFilename.format("GeneralsOnline\\CustomPref%.ini", localProfile);
+	userPrefFilename.format("GeneralsOnline\\CustomPref%d.ini", localProfile);
 #endif
 	load(userPrefFilename);
 }
@@ -515,25 +588,23 @@ void CustomMatchPreferences::setLastLadder(const AsciiString& addr, UnsignedShor
 	(*this)["LastLadderPort"] = strVal;
 }
 
-AsciiString CustomMatchPreferences::getLastLobbyName() const
+#if defined(GENONLINE)
+UnicodeString CustomMatchPreferences::getLastLobbyName() const
 {
-	CustomMatchPreferences::const_iterator it = find("LastLobbyName");
-	if (it == end())
-	{
-		return AsciiString::TheEmptyString;
-	}
-
-	AsciiString ret = it->second;
+	UnicodeString ret = getUnicodeString("LastLobbyName", UnicodeString::TheEmptyString);
 	ret.trim();
 	return ret;
 }
 
-void CustomMatchPreferences::setLastLobbyName(const AsciiString& name)
+void CustomMatchPreferences::setLastLobbyName(const UnicodeString& name)
 {
-	(*this)["LastLobbyName"] = name;
+	setUnicodeString("LastLobbyName", name);
 }
 
 AsciiString CustomMatchPreferences::getLastLadderAddr( void )
+#else
+AsciiString CustomMatchPreferences::getLastLadderAddr()
+#endif
 {
 	QuickMatchPreferences::const_iterator it = find("LastLadderAddr");
 	if (it == end())
@@ -626,7 +697,12 @@ Int CustomMatchPreferences::getPreferredFaction()
 			// This is also enforced at GUI setup (GUIUtil.cpp and GameLogic.cpp).
 			// @todo: unlock these when something rad happens
 			Bool disallowLockedGenerals = TRUE;
+#if defined(GENONLINE)
+			// GenOnline @bugfix arcticdolphin 21/11/2026 Generals has no challenge generals.
+			const GeneralPersona *general = TheChallengeGenerals ? TheChallengeGenerals->getGeneralByTemplateName(fac->getName()) : nullptr;
+#else
 			const GeneralPersona *general = TheChallengeGenerals->getGeneralByTemplateName(fac->getName());
+#endif
 			Bool startsLocked = general ? !general->isStartingEnabled() : FALSE;
 			if (disallowLockedGenerals && startsLocked)
 				ret = PLAYERTEMPLATE_RANDOM;
@@ -752,15 +828,17 @@ AsciiString CustomMatchPreferences::getPreferredMap()
 	AsciiString ret;
 	CustomMatchPreferences::const_iterator it = find("Map");
 	if (it == end())
-	{	//map not found, use default instead
+	{
+		//map not found, use default instead
 		ret = getDefaultOfficialMap();
 		return ret;
 	}
 
-	ret = QuotedPrintableToAsciiString(it->second);
+	ret = FileSystem::normalizePathSeparators(QuotedPrintableToAsciiString(it->second));
 	ret.trim();
 	if (ret.isEmpty() || !isValidMap(ret, TRUE))
-	{	//map is invalid, use default instead
+	{
+		//map is invalid, use default instead
 		ret = getDefaultOfficialMap();
 		return ret;
 	}
@@ -865,11 +943,14 @@ void CustomMatchPreferences::setUseStats( Bool useStats )
 GameSpyMiscPreferences::GameSpyMiscPreferences()
 {
 	AsciiString userPrefFilename;
+#if defined(GENONLINE)
 	
-#if defined(GENERALS_ONLINE)
-	NGMP_OnlineServices_AuthInterface* pAuthInterface = NGMP_OnlineServicesManager::GetInterface<NGMP_OnlineServices_AuthInterface>();
+#endif
+#if defined(GENONLINE)
+	GenOnlineAuthInterface* pAuthInterface = GenOnlineServicesManager::GetInterface<GenOnlineAuthInterface>();
 	int64_t localProfile = pAuthInterface == nullptr ? -1 : pAuthInterface->GetUserID();
-	userPrefFilename.format("GeneralsOnlineData\\GSMiscPref%lld.ini", localProfile);
+	userPrefFilename.format("GSMiscPref%lld.ini", localProfile);
+	userPrefFilename = genOnlinePrefFile(userPrefFilename);
 #else
 	Int localProfile = TheGameSpyInfo->getLocalProfileID();
 	userPrefFilename.format("GeneralsOnline\\GSMiscPref%d.ini", localProfile);
@@ -919,11 +1000,14 @@ IgnorePreferences::IgnorePreferences()
 {
 	AsciiString userPrefFilename;
 //	if(!TheGameSpyInfo)
+#if defined(GENONLINE)
 	
-#if defined(GENERALS_ONLINE)
-	NGMP_OnlineServices_AuthInterface* pAuthInterface = NGMP_OnlineServicesManager::GetInterface<NGMP_OnlineServices_AuthInterface>();
+#endif
+#if defined(GENONLINE)
+	GenOnlineAuthInterface* pAuthInterface = GenOnlineServicesManager::GetInterface<GenOnlineAuthInterface>();
 	int64_t localProfile = pAuthInterface == nullptr ? -1 : pAuthInterface->GetUserID();
-	userPrefFilename.format("GeneralsOnlineData\\IgnorePref%lld.ini", localProfile);
+	userPrefFilename.format("IgnorePref%lld.ini", localProfile);
+	userPrefFilename = genOnlinePrefFile(userPrefFilename);
 #else
 	Int localProfile = TheGameSpyInfo->getLocalProfileID();
 	userPrefFilename.format("GeneralsOnline\\IgnorePref%d.ini", localProfile);
@@ -983,13 +1067,18 @@ Bool LadderPreferences::loadProfile( Int profileID )
 	clear();
 	m_ladders.clear();
 	AsciiString userPrefFilename;
+#if defined(GENONLINE)
 
-#if defined(GENERALS_ONLINE)
-	userPrefFilename.format("GeneralsOnlineData\\Ladders%d.ini", profileID);
+#endif
+#if defined(GENONLINE)
+	userPrefFilename.format("Ladders%d.ini", profileID);
+	userPrefFilename = genOnlinePrefFile(userPrefFilename);
 #else
 	userPrefFilename.format("GeneralsOnline\\Ladders%d.ini", profileID);
 #endif
+#if defined(GENONLINE)
 
+#endif
 	Bool success = load(userPrefFilename);
 	if (!success)
 		return success;
@@ -1065,4 +1154,3 @@ void LadderPreferences::addRecentLadder( LadderPref ladder )
 
 	m_ladders[ladder.lastPlayDate] = ladder;
 }
-

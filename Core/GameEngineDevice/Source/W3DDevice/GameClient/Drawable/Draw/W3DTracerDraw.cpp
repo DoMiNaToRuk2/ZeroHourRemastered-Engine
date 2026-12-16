@@ -44,7 +44,7 @@
 
 // 0 Hour Remastered (RemasterGlowTracers)
 #include "W3DDevice/GameClient/Module/W3DRemasterGlowTracersMath.h"
-#include "GameNetwork/GeneralsOnline/NGMP_include.h"	// NetworkLog (release log)
+#include "GameNetwork/GenOnline/GenOnlineInclude.h"	// NetworkLog (release log)
 #include "WW3D2/camera.h"
 #include "WW3D2/dx8fvf.h"
 #include "WW3D2/dx8indexbuffer.h"
@@ -324,6 +324,12 @@ void W3DTracerDraw::doDrawModule(const Matrix3D* transformMtx)
 	// update, so it keeps the GO speed (one logic frame per render update) but moves smoothly.
 	const Real timeScale = TheFramePacer->isSmoothMotion() ? TheFramePacer->getActualLogicTimeScaleOverFpsRatio() : 1.0f;
 
+#if defined(GENONLINE)
+	// GenOnline @bugfix arcticdolphin 09/12/2026 The fade and the travel are per logic frame, so the tracer advances once per logic frame.
+	// (0 Hour Remastered smooth mode scales the step by the logic time instead, see timeScale above.)
+	if (!TheFramePacer->isSmoothMotion() && WW3D::Get_Sync_Frame_Time() == 0)
+		return;
+#endif
 	UnsignedInt expDate = getDrawable()->getExpirationDate();
 	if (expDate != 0)
 	{

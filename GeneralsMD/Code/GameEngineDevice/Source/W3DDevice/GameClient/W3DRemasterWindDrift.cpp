@@ -29,7 +29,7 @@
 #include "W3DDevice/GameClient/WorldHeightMap.h"
 #include "WW3D2/surfaceclass.h"
 #include "WW3D2/texture.h"
-#include "GameNetwork/GeneralsOnline/NGMP_include.h"	// NetworkLog (release log)
+#include "GameNetwork/GenOnline/GenOnlineInclude.h"	// NetworkLog (release log)
 
 bool RemasterBlowingSand_On();	// GlobalData.cpp: Options.ini RemasterBlowingSand / -remasterBlowingSand on|off
 

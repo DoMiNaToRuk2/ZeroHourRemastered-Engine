@@ -36,6 +36,7 @@
 #include "Common/FramePacer.h"
 #include "Common/GameEngine.h"
 #include "Common/GameState.h"
+#include "Common/Recorder.h"
 #include "Common/GameUtility.h"
 #include "Common/GlobalData.h"
 #include "Common/PerfTimer.h"
@@ -86,10 +87,11 @@
 #include "GameLogic/ScriptEngine.h"		// For TheScriptEngine - jkmcd
 #include "GameClient/RemasterReplayControls.h"
 
-#include "../NextGenMP_defines.h"
-#include <chrono>
+#if defined(GENONLINE)
+#include "../GenOnlineDefines.h"
 
 
+#endif
 #define DRAWABLE_HASH_SIZE	8192
 
 /// The GameClient singleton instance
@@ -109,11 +111,8 @@ GameClient::GameClient()
 	m_textBearingDrawableList.clear();
 
 	m_frame = 0;
+#if defined(GENONLINE)
 
-#if defined(GENERALS_ONLINE_HIGH_FPS_RENDER)
-	m_legacyFrameMSAccured = 0;
-	m_frameLegacy = 0;
-	m_frameLegacyLast = 0;
 #endif
 
 	m_drawableList = nullptr;
@@ -140,18 +139,6 @@ GameClient::~GameClient()
 
 	// clear any drawable TOC we might have
 	m_drawableTOC.clear();
-
-	//DEBUG_LOG(("Preloaded texture files ------------------------------------------"));
-	//for (Int oog=0; oog<preloadTextureNamesGlobalHack2.size(); ++oog)
-	//{
-	//	DEBUG_LOG(("%s", preloadTextureNamesGlobalHack2[oog]));
-	//}
-	//DEBUG_LOG(("------------------------------------------------------------------"));
-	//for (oog=0; oog<preloadTextureNamesGlobalHack.size(); ++oog)
-	//{
-	//	DEBUG_LOG(("%s", preloadTextureNamesGlobalHack[oog]));
-	//}
-	//DEBUG_LOG(("End Texture files ------------------------------------------------"));
 
 	delete TheCampaignManager;
 	TheCampaignManager = nullptr;
@@ -200,6 +187,7 @@ GameClient::~GameClient()
 	delete TheFontLibrary;
 	TheFontLibrary = nullptr;
 
+	TheMouse->reset();
 	delete TheMouse;
 	TheMouse = nullptr;
 
@@ -271,7 +259,7 @@ void GameClient::init()
 	}
 
 	// create the display string factory
-	TheDisplayStringManager = createDisplayStringManager();
+	TheDisplayStringManager = TheGlobalData->m_headless ? NEW DisplayStringManagerDummy : createDisplayStringManager();
 	if( TheDisplayStringManager )	{
 		TheDisplayStringManager->init();
 		TheDisplayStringManager->setName("TheDisplayStringManager");
@@ -329,7 +317,7 @@ void GameClient::init()
 	}
 
 	// create the font library
-	TheFontLibrary = createFontLibrary();
+	TheFontLibrary = TheGlobalData->m_headless ? NEW FontLibraryDummy : createFontLibrary();
 	if( TheFontLibrary )
 		TheFontLibrary->init();
 
@@ -415,7 +403,11 @@ void GameClient::init()
 		// finish initializing the mouse.
 		TheMouse->init();
 		TheMouse->initCapture();
+#if defined(SAGE_USE_SDL3)
+		TheMouse->syncPositionToSystemCursor();
+#else
 		TheMouse->setPosition( 0, 0 );
+#endif
 		TheMouse->setMouseLimits();
 		TheMouse->setName("TheMouse");
 	}
@@ -464,18 +456,18 @@ void GameClient::init()
 /** Reset the game client for a new game */
 void GameClient::reset()
 {
-	Drawable *draw, *nextDraw;
-//	m_drawableHash.clear();
-//	m_drawableHash.resize(DRAWABLE_HASH_SIZE);
-
-	m_drawableVector.clear();
-	m_drawableVector.resize(DRAWABLE_HASH_SIZE, nullptr);
+	m_drawableHash.clear();
+#if USING_STLPORT
+	m_drawableHash.resize(DRAWABLE_HASH_SIZE);
+#else
+	m_drawableHash.reserve(DRAWABLE_HASH_SIZE);
+#endif
 
 	// need to reset the in game UI to clear drawables before they are destroyed
 	TheInGameUI->reset();
 
 	// destroy all Drawables
-	for( draw = m_drawableList; draw; draw = nextDraw )
+	for( Drawable *draw = m_drawableList, *nextDraw = nullptr; draw; draw = nextDraw )
 	{
 		nextDraw = draw->getNextDrawable();
 		destroyDrawable( draw );
@@ -552,6 +544,15 @@ void GameClient::update()
 
 			TheShell->showShellMap(TRUE);
 			TheShell->showShell();
+
+			if (TheGlobalData->m_loadSaveGame.isNotEmpty())
+			{
+				TheGameState->loadQueuedSaveGame();
+			}
+			else if (TheGlobalData->m_loadReplayGame.isNotEmpty())
+			{
+				TheRecorder->loadQueuedReplay();
+			}
 		}
 	}
 
@@ -563,7 +564,13 @@ void GameClient::update()
 	TheAnim2DCollection->UPDATE();
 
 	// update the keyboard
+#if defined(GENONLINE)
+	const Bool inputSuspended = TheGameEngine != nullptr && TheGameEngine->isInputSuspended();
+
+	if( TheKeyboard && !inputSuspended )
+#else
 	if( TheKeyboard )
+#endif
 	{
 		TheKeyboard->UPDATE();
 		TheKeyboard->createStreamMessages();
@@ -574,7 +581,11 @@ void GameClient::update()
 	TheEva->UPDATE();
 
 	// update the mouse
+#if defined(GENONLINE)
+	if( TheMouse && !inputSuspended )
+#else
 	if( TheMouse )
+#endif
 	{
 		TheMouse->UPDATE();
 		TheMouse->createStreamMessages();
@@ -633,7 +644,8 @@ void GameClient::update()
 
 	if (!freezeTime && updateDrawables)
 	{
-		// Code in here runs once per logic frame in smooth mode, so it sees a full logic time step.
+		// Code in here runs once per logic frame in smooth mode, so it sees a full logic time step
+		// (the unit scope makes getActualLogicTimeScaleOverFpsRatio return 1 for the timeScale below).
 		if (smoothMotion)
 			TheFramePacer->setUnitLogicStepScope(TRUE);
 
@@ -667,9 +679,11 @@ void GameClient::update()
 
 
 		// call the update for all client drawables
+		const Real timeScale = TheFramePacer->getActualLogicTimeScaleOverFpsRatio();
 		Drawable* draw = firstDrawable();
 		while (draw)
-		{	// update() could free the Drawable, so go ahead and grab 'next'
+		{
+			// update() could free the Drawable, so go ahead and grab 'next'
 			Drawable* next = draw->getNextDrawable();
 #if ENABLE_CONFIGURABLE_SHROUD
 			if (TheGlobalData->m_shroudOn)
@@ -714,7 +728,7 @@ void GameClient::update()
 					draw->setFullyObscuredByShroud(ss >= OBJECTSHROUD_FOGGED);
 				}
 			}
-			draw->updateDrawable();
+			draw->updateDrawable(timeScale);
 			draw = next;
 		}
 
@@ -730,15 +744,6 @@ void GameClient::update()
 	}
 #endif
 
-	// update all particle systems
-	if( !freezeTime )
-	{
-		// update particle systems
-		TheParticleSystemManager->setLocalPlayerIndex(localPlayerIndex);
-//		TheParticleSystemManager->update();
-
-	}
-
 	// update the terrain visuals
 	{
 		TheTerrainVisual->UPDATE();
@@ -747,6 +752,15 @@ void GameClient::update()
 	// update display
 	{
 		TheDisplay->UPDATE();
+	}
+
+	// update all particle systems
+	// TheSuperHackers @info The particle update follows the display update, because that
+	// moves bone-attached particle systems to the current client bone transforms of their drawables.
+	if( !freezeTime && TheGameLogic->hasUpdated() )
+	{
+		TheParticleSystemManager->setLocalPlayerIndex(localPlayerIndex);
+		TheParticleSystemManager->UPDATE();
 	}
 
 	{
@@ -763,7 +777,6 @@ void GameClient::update()
 		TheDisplayStringManager->update();
 	}
 
-
 	{
 		// update the shell
 		TheShell->UPDATE();
@@ -773,78 +786,8 @@ void GameClient::update()
 		// update the in game UI
 		TheInGameUI->UPDATE();
 	}
+#if defined(GENONLINE)
 
-#if defined(GENERALS_ONLINE_HIGH_FPS_RENDER)
-	if (smoothMotion)
-	{
-		// 0 Hour Remastered smooth mode: the particle clock steps deterministically on every 2nd logic
-		// frame, i.e. 30 Hz at the 60 Hz logic rate. This is the rate GO's wall-clock algorithm (a step
-		// once 33 ms have accumulated, remainder dropped, checked once per render update = logic frame)
-		// yields at a perfectly steady 60 FPS. GO's algorithm itself, checked on the render updates that
-		// follow a logic step, gave a render-rate dependent ~24-26 Hz in smooth mode. The wall-clock
-		// timestamp is still maintained so the accumulator stays consistent.
-		int64_t currTime = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::utc_clock::now().time_since_epoch()).count();
-		m_LegacyFrameEndLastFrame = currTime;
-		m_legacyFrameMSAccured = 0;
-
-		Bool stepParticleClock = FALSE;
-		if (!freezeTime && updateDrawables)
-		{
-			++m_remasterParticleLogicSteps;
-			stepParticleClock = (m_remasterParticleLogicSteps % 2) == 0;
-		}
-
-		if (stepParticleClock)
-		{
-			m_frameLegacy++;
-		}
-		else
-		{
-			m_frameLegacyLast = m_frameLegacy;
-		}
-	}
-	else if (TheGlobalData->m_remasterLogicParticles)
-	{
-		// 0 Hour Remastered testing aid (-remasterLogicParticles, M10c): in GO mode the particle clock steps once per two
-		// logic frames (on passing an even logic frame), the rate GO's wall-clock algorithm gives at a steady 60 FPS, so two
-		// runs and both renderers reach the same particle states at the same logic frame, and a paused game keeps them
-		// still. Off by default; GO's own algorithm below is unchanged.
-		static UnsignedInt s_remasterParticleLastHalfFrame = 0;
-		int64_t currTime = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::utc_clock::now().time_since_epoch()).count();
-		m_LegacyFrameEndLastFrame = currTime;
-		m_legacyFrameMSAccured = 0;
-		const UnsignedInt halfFrame = TheGameLogic->getFrame() / 2;
-		if (!freezeTime && halfFrame != s_remasterParticleLastHalfFrame)
-		{
-			s_remasterParticleLastHalfFrame = halfFrame;
-			m_frameLegacy++;
-		}
-		else
-		{
-			m_frameLegacyLast = m_frameLegacy;
-		}
-	}
-	else
-	{
-	int64_t currTime = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::utc_clock::now().time_since_epoch()).count();
-
-	if (!freezeTime)
-	{
-		m_legacyFrameMSAccured += currTime - m_LegacyFrameEndLastFrame;
-	}
-	m_LegacyFrameEndLastFrame = currTime;
-
-	// TODO_NGMP: This should really use partial frame intervals instead of a fixed 60hz update
-	if (m_legacyFrameMSAccured >= 33)
-	{
-		m_legacyFrameMSAccured = 0;
-		m_frameLegacy++;
-	}
-	else
-	{
-		m_frameLegacyLast = m_frameLegacy;
-	}
-	}
 #endif
 }
 
@@ -950,6 +893,22 @@ void GameClient::updateFakeDrawables()
 }
 
 /** -----------------------------------------------------------------------------------------------
+ * Given an object id, return the associated object.
+ * This method is the primary interface for accessing objects, and should be used
+ * instead of pointers to "attach" objects to each other.
+ */
+Drawable* GameClient::findDrawableByID( const DrawableID id )
+{
+	DrawablePtrHashIt it = m_drawableHash.find(id);
+	if (it == m_drawableHash.end()) {
+		// no such drawable
+		return nullptr;
+	}
+
+	return (*it).second;
+}
+
+/** -----------------------------------------------------------------------------------------------
  * Destroy the drawable immediately.
  */
 void GameClient::destroyDrawable( Drawable *draw )
@@ -984,7 +943,6 @@ void GameClient::destroyDrawable( Drawable *draw )
 
 }
 
-
 // ------------------------------------------------------------------------------------------------
 /** Add drawable to lookup table for fast id searching */
 // ------------------------------------------------------------------------------------------------
@@ -995,13 +953,8 @@ void GameClient::addDrawableToLookupTable(Drawable *draw )
 	if( draw == nullptr )
 		return;
 
-	// add to lookup
-//	m_drawableHash[ draw->getID() ] = draw;
-	DrawableID newID = draw->getID();
-	while( newID >= m_drawableVector.size() ) // Fail case is hella rare, so faster to double up on size() call
-		m_drawableVector.resize(m_drawableVector.size() * 2, nullptr);
-
-	m_drawableVector[ newID ] = draw;
+	// add to lookup table
+	m_drawableHash[ draw->getID() ] = draw;
 
 }
 
@@ -1012,13 +965,11 @@ void GameClient::removeDrawableFromLookupTable( Drawable *draw )
 {
 
 	// sanity
-	// TheSuperHackers @fix Mauller/Xezon 24/04/2025 Prevent out of range access to vector lookup table
-	if( draw == nullptr || static_cast<size_t>(draw->getID()) >= m_drawableVector.size() )
+	if( draw == nullptr )
 		return;
 
-	// remove from table
-//	m_drawableHash.erase( draw->getID() );
-	m_drawableVector[ draw->getID() ] = nullptr;
+	// remove from lookup table
+	m_drawableHash.erase( draw->getID() );
 
 }
 

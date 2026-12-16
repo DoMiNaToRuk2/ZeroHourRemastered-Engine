@@ -36,7 +36,7 @@
 #include "W3DDevice/GameClient/W3DView.h"
 #include "WW3D2/hlod.h"
 #include "WW3D2/ww3d.h"
-#include "GameNetwork/GeneralsOnline/NGMP_include.h"	// NetworkLog, the release log
+#include "GameNetwork/GenOnline/GenOnlineInclude.h"	// NetworkLog, the release log
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -498,11 +498,11 @@ void RestoreTerrain()
 {
 	if (!s_terrain.valid || !TerrainIsHeightMap())
 		return;
-	RefRenderObjListIterator* lights = W3DDisplay::m_3DScene != nullptr ? W3DDisplay::m_3DScene->createLightsIterator() : nullptr;
+	// GO 2026.12.4 removed RTS3DScene::createLightsIterator; iterate the scene light list directly (as W3DTerrainVisual does)
+	RefRenderObjListIterator* lights = W3DDisplay::m_3DScene != nullptr ? NEW RefRenderObjListIterator(W3DDisplay::m_3DScene->getLightList()) : nullptr;
 	if (!TheHeightMap->remasterRestoreWindow(s_terrain, lights))
 		Log("  note: the terrain window was not put back (its size changed)");
-	if (lights != nullptr)
-		W3DDisplay::m_3DScene->destroyLightsIterator(lights);
+	delete lights;
 }
 
 void SaveAnimsOf(RenderObjClass* robj, int depth)

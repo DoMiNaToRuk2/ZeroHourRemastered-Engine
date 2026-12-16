@@ -89,7 +89,11 @@ enum
 #include "WW3D2/mesh.h"
 #include "WW3D2/meshmdl.h"
 #include "d3dx8tex.h"
-#include "GameNetwork/GeneralsOnline/NGMP_include.h"	// NetworkLog (release log)
+#if defined(GGC_RENDER_BACKEND_BGFX)
+#include "WW3D2/formconv.h"
+#endif
+#include <algorithm>
+#include "GameNetwork/GenOnline/GenOnlineInclude.h"	// NetworkLog (release log)
 #include "W3DDevice/GameClient/W3DRemasterWind.h"	// Zero Hour Remastered (wind): the shared client wind, drawing only
 
 // 0 Hour Remastered (smoothness checks): say so in the release log (first 3 times) when the tree list overflows,
@@ -151,10 +155,24 @@ int W3DTreeBuffer::W3DTreeTextureClass::update(W3DTreeBuffer* buffer)
 	IDirect3DSurface8* surface_level;
 	D3DSURFACE_DESC surface_desc;
 	D3DLOCKED_RECT locked_rect;
+#if defined(GGC_RENDER_BACKEND_BGFX)
+	MutableTextureMipView mip = Begin_Mip_Write(0);
+	if (!mip.Is_Valid())
+	{
+		return 0;
+	}
+	surface_level = nullptr;
+	surface_desc.Format = WW3DFormat_To_D3DFormat(mip.Format);
+	surface_desc.Width = mip.Width;
+	surface_desc.Height = mip.Height;
+	locked_rect.pBits = mip.Data;
+	locked_rect.Pitch = mip.Pitch;
+#else
 	DX8_ErrorCode(Peek_D3D_Texture()->GetSurfaceLevel(0, &surface_level));
 	DX8_ErrorCode(surface_level->GetDesc(&surface_desc));
 
 	DX8_ErrorCode(surface_level->LockRect(&locked_rect, nullptr, 0));
+#endif
 
 	Int tilePixelExtent = TILE_PIXEL_EXTENT;
 	//	Int numRows = surface_desc.Height/(tilePixelExtent+TILE_OFFSET);
@@ -203,12 +221,17 @@ int W3DTreeBuffer::W3DTreeTextureClass::update(W3DTreeBuffer* buffer)
 		}
 
 	}
+#if defined(GGC_RENDER_BACKEND_BGFX)
+	End_Mip_Write(0);
+	Generate_Mip_Levels();
+#else
 	DX8_ErrorCode(surface_level->UnlockRect());
 	surface_level->Release();
 	DX8_ErrorCode(D3DXFilterTexture(Peek_D3D_Texture(), nullptr, (UINT)0, D3DX_FILTER_BOX));
 	if (WW3D::Get_Texture_Reduction()) {
 		DX8_ErrorCode(Peek_D3D_Texture()->SetLOD((DWORD)WW3D::Get_Texture_Reduction()));
 	}
+#endif
 	return(surface_desc.Height);
 }
 
@@ -315,7 +338,7 @@ void W3DTreeBuffer::cull(const CameraClass* camera)
 	Int curTree;
 
 	// Calculate the vector direction that the camera is looking at.
-	Matrix3D camera_matrix = camera->Get_Transform();
+	const Matrix3D &camera_matrix = camera->Get_Transform();
 	float zmod = -1;
 	float x = zmod * camera_matrix[0][2];
 	float y = zmod * camera_matrix[1][2];
@@ -417,9 +440,7 @@ void W3DTreeBuffer::sort(Int numIterations)
 		for (i = cur + 1; i < m_numTrees - iter; i++) {
 			if (m_trees[i].visible) {
 				if (m_trees[cur].sortKey > m_trees[i].sortKey) {
-					TTree tmp = m_trees[cur];
-					m_trees[cur] = m_trees[i];
-					m_trees[i] = tmp;
+					std::swap(m_trees[cur], m_trees[i]);
 					swap = true;
 				}
 				cur = i;
@@ -1159,11 +1180,11 @@ void W3DTreeBuffer::freeTreeBuffers()
 	}
 
 	if (m_dwTreePixelShader)
-		DX8Wrapper::_Get_D3D_Device8()->DeletePixelShader(m_dwTreePixelShader);
+		Renderer::Delete_Pixel_Shader(m_dwTreePixelShader);
 	m_dwTreePixelShader = 0;
 
 	if (m_dwTreeVertexShader)
-		DX8Wrapper::_Get_D3D_Device8()->DeleteVertexShader(m_dwTreeVertexShader);
+		Renderer::Delete_Vertex_Shader(m_dwTreeVertexShader);
 	m_dwTreeVertexShader = 0;
 }
 
@@ -1226,6 +1247,13 @@ void W3DTreeBuffer::unitMoved(Object* unit)
 					treeNdx = m_trees[treeNdx].nextInPartition;
 					continue;	//  Tree is deleted. [7/11/2003]
 				}
+#if defined(GENONLINE)
+				// GenOnline @bugfix arcticdolphin 15/12/2026 A tree of a type without data, which a map can place, neither topples nor moves aside.
+				if (m_trees[treeNdx].treeType >= m_numTreeTypes || m_treeTypes[m_trees[treeNdx].treeType].m_data == nullptr) {
+					treeNdx = m_trees[treeNdx].nextInPartition;
+					continue;
+				}
+#endif
 				Coord3D delta;
 				delta.set(m_trees[treeNdx].location.X, m_trees[treeNdx].location.Y, m_trees[treeNdx].location.Z);
 				delta.sub(pos);
@@ -1395,11 +1423,13 @@ Int W3DTreeBuffer::addTreeType(const W3DTreeDrawModuleData* data)
 
 	m_treeTypes[m_numTreeTypes].m_mesh = nullptr;
 
+	const Int fallbackTreeType = m_numTreeTypes > 0 ? 0 : DELETED_TREE_TYPE;
+
 	RenderObjClass* robj = WW3DAssetManager::Get_Instance()->Create_Render_Obj(data->m_modelName.str());
 
 	if (robj == nullptr) {
 		DEBUG_CRASH(("Unable to find model for tree %s", data->m_modelName.str()));
-		return 0;
+		return fallbackTreeType;
 	}
 	AABoxClass box;
 
@@ -1408,7 +1438,7 @@ Int W3DTreeBuffer::addTreeType(const W3DTreeDrawModuleData* data)
 	if (robj->Class_ID() == RenderObjClass::CLASSID_HLOD) {
 		RenderObjClass* hlod = robj;
 		robj = hlod->Get_Sub_Object(0);
-		const Matrix3D xfm = robj->Get_Bone_Transform(0);
+		const Matrix3D& xfm = robj->Get_Bone_Transform(0);
 		xfm.Get_Translation(&offset);
 		REF_PTR_RELEASE(hlod);
 	}
@@ -1418,13 +1448,12 @@ Int W3DTreeBuffer::addTreeType(const W3DTreeDrawModuleData* data)
 
 	if (m_treeTypes[m_numTreeTypes].m_mesh == nullptr) {
 		DEBUG_CRASH(("Tree %s is not simple mesh. Tell artist to re-export. Don't Ignore!!!", data->m_modelName.str()));
-		return 0;
+		return fallbackTreeType;
 	}
 
 	Int numVertex = m_treeTypes[m_numTreeTypes].m_mesh->Peek_Model()->Get_Vertex_Count();
 	Vector3* pVert = m_treeTypes[m_numTreeTypes].m_mesh->Peek_Model()->Get_Vertex_Array();
 
-	const Matrix3D xfm = m_treeTypes[m_numTreeTypes].m_mesh->Get_Transform();
 	SphereClass bounds(pVert, numVertex);
 	bounds.Center += offset;
 	m_treeTypes[m_numTreeTypes].m_bounds = bounds;
@@ -1481,8 +1510,8 @@ void W3DTreeBuffer::addTree(DrawableID id, Coord3D location, Real scale, Real an
 	}
 
 	Real randomScale = GameClientRandomValueReal(1.0f - randomScaleAmount, 1.0f + randomScaleAmount);
-	m_trees[m_numTrees].sin = WWMath::Sin(angle);
-	m_trees[m_numTrees].cos = WWMath::Cos(angle);
+	m_trees[m_numTrees].sin = WWMath::Sinf_Legacy(angle);
+	m_trees[m_numTrees].cos = WWMath::Cosf_Legacy(angle);
 	if (randomScaleAmount > 0.0f) {
 		// Randomizes the scale and orientation of trees.
 		m_trees[m_numTrees].scale = scale * randomScale;
@@ -1530,8 +1559,8 @@ Bool W3DTreeBuffer::updateTreePosition(DrawableID id, Coord3D location, Real ang
 		if (m_trees[i].drawableID == id && m_trees[i].treeType >= 0) {
 			m_staticFoliage->entries[i] = nullptr;
 			m_trees[i].location = Vector3(location.x, location.y, location.z);
-			m_trees[i].sin = WWMath::Sin(angle);
-			m_trees[i].cos = WWMath::Cos(angle);
+			m_trees[i].sin = WWMath::Sinf_Legacy(angle);
+			m_trees[i].cos = WWMath::Cosf_Legacy(angle);
 			// Translate the bounding sphere of the model.
 			m_trees[i].bounds = m_treeTypes[m_trees[i].treeType].m_bounds;
 			m_trees[i].bounds.Center *= m_trees[i].scale;
@@ -1658,7 +1687,11 @@ void W3DTreeBuffer::drawTrees(CameraClass* camera, RefRenderObjListIterator* pDy
 	Int curTree;
 	// Draw tree shadows.
 	// 0 Hour Remastered (W5/F5 chunk 2): the native renderer's shadow map replaces the trees' round decals in this pass
+#if defined(GENONLINE)
+	if (m_shadow && TheW3DProjectedShadowManager && TheGlobalData->drawsShadowDecals() && !DX8Wrapper_ClassicShadowsReplaced) {
+#else
 	if (m_shadow && TheW3DProjectedShadowManager && TheGlobalData->m_useShadowDecals && !DX8Wrapper_ClassicShadowsReplaced) {
+#endif
 		for (curTree = 0; curTree < m_numTrees; curTree++) {
 			Int type = m_trees[curTree].treeType;
 			if (type < 0) { // deleted.
@@ -1891,6 +1924,35 @@ void W3DTreeBuffer::drawTrees(CameraClass* camera, RefRenderObjListIterator* pDy
 		}
 
 		DX8Wrapper::Set_Vertex_Shader(m_dwTreeVertexShader);
+		if (Renderer::Has_Shader_Pipeline())
+		{
+			// GenOnline bgfx tree shader constants (classic sway table; the RemasterWind table above is D3D-only).
+			float swayTable[MAX_SWAY_TYPES + 1][4];
+			swayTable[0][0] = 0.0f;
+			swayTable[0][1] = 0.0f;
+			swayTable[0][2] = 0.0f;
+			swayTable[0][3] = 0.0f;
+			for (i = 0; i < MAX_SWAY_TYPES; i++)
+			{
+				swayTable[i + 1][0] = swayFactor[i].X;
+				swayTable[i + 1][1] = swayFactor[i].Y;
+				swayTable[i + 1][2] = swayFactor[i].Z;
+				swayTable[i + 1][3] = 0.0f;
+			}
+			float shroudOffset[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+			float shroudScale[4] = { 0.0f, 0.0f, 1.0f, 1.0f };
+			if (shroud != nullptr)
+			{
+				const Real cellWidth = shroud->getCellWidth();
+				const Real cellHeight = shroud->getCellHeight();
+				shroudOffset[0] = -(float)shroud->getDrawOriginX() + cellWidth;
+				shroudOffset[1] = -(float)shroud->getDrawOriginY() + cellHeight;
+				shroudScale[0] = 1.0f / (cellWidth * shroud->getTextureWidth());
+				shroudScale[1] = 1.0f / (cellHeight * shroud->getTextureHeight());
+			}
+			Renderer::Set_Tree_Shader_Constants(swayTable, shroudOffset, shroudScale);
+			Renderer::Set_Tree_Vertex_Shader_Active(true);
+		}
 #if 0
 		DX8Wrapper::Set_Pixel_Shader(m_dwTreePixelShader);
 		// a.c. 6/16 - allow switching between normal and 2X mode for terrain
@@ -1916,16 +1978,24 @@ void W3DTreeBuffer::drawTrees(CameraClass* camera, RefRenderObjListIterator* pDy
 		// Render the waving grass
 		DX8Wrapper::Apply_Render_State_Changes();
 		if (m_dwTreeVertexShader) {
+#if defined(GGC_RENDER_BACKEND_BGFX)
+			Renderer::Set_Vertex_Shader(m_dwTreeVertexShader);
+			Renderer::Set_Texture_Coord_Source(0, RenderTexcoordSource_MeshUV, 0);
+			Renderer::Set_Texture_Coord_Source(1, RenderTexcoordSource_MeshUV, 1);
+			Renderer::Set_Texture_Transform_Count(1, 0);
+#else
 			DX8Wrapper::_Get_D3D_Device8()->SetVertexShader(m_dwTreeVertexShader);
 			DX8Wrapper::_Get_D3D_Device8()->SetTextureStageState(0, D3DTSS_TEXCOORDINDEX, 0);
 			DX8Wrapper::_Get_D3D_Device8()->SetTextureStageState(1, D3DTSS_TEXCOORDINDEX, 1);
 			DX8Wrapper::_Get_D3D_Device8()->SetTextureStageState(1, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
+#endif
 		}
 		DX8Wrapper::Draw_Triangles(0, m_curNumTreeIndices[bNdx] / 3, 0, m_curNumTreeVertices[bNdx]);
 	}
 
 	DX8Wrapper::Set_Vertex_Shader(DX8_FVF_XYZNDUV1);
 	DX8Wrapper::Set_Pixel_Shader(0);
+	Renderer::Set_Tree_Vertex_Shader_Active(false);
 	DX8Wrapper::Invalidate_Cached_Render_States();	//code above mucks around with W3D states so make sure we reset
 
 }

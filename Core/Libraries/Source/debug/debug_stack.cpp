@@ -27,21 +27,15 @@
 // Stack walker
 //////////////////////////////////////////////////////////////////////////////
 
-#include "debug.h"
-#include "debug_stack.h"
+#include "debug/debug.h"
+#include "debug/debug_stack.h"
 #include <windows.h>
 #if defined(_WIN64)
 #include <stdio.h>	// sprintf for the 64-bit address formats (x64 only, so the 32-bit object stays the same)
 #endif
-#include "WWLib/stringex.h"
+#include "Utility/stringex.h"
 #include <imagehlp.h>
-#include "WWLib/stackcapture.h"	// 0 Hour Remastered (x64 prep): portable register capture
-
-#if defined(_WIN64)
-// 0 Hour Remastered (x64 prep): dbghelp.h maps StackWalk to StackWalk64 on x64, which would rename the
-// DebugStackwalk::StackWalk member defined below. The dbghelp functions are only called through gDbg here.
-#undef StackWalk
-#endif
+#include "../WWVegas/WWLib/stackcapture.h"	// 0 Hour Remastered (x64 prep): portable register capture (relative: core_debug has no WWVegas include path)
 
 // Definitions to allow run-time linking to the dbghelp.dll functions.
 
@@ -59,7 +53,7 @@ static union
   {
 #include "debug_stack.inl"
   };
-  uintptr_t funcPtr[1];	// 0 Hour Remastered (x64 prep): pointer-sized slots (unsigned int on x86, as before)
+  uintptr_t funcPtr[1];
 } gDbg;
 #undef DBGHELP64
 #undef DBGHELP
@@ -90,7 +84,7 @@ static void InitDbghelp()
 	char dbgHelpPath[256];
 	if (GetModuleFileName(nullptr,dbgHelpPath,sizeof(dbgHelpPath)))
 	{
-		char *slash=strrchr(dbgHelpPath,'\\');
+		char *slash=strrpbrk(dbgHelpPath,"/\\");
 		if (slash)
 		{
 			strcpy(slash+1,"DBGHELP.DLL");
@@ -190,7 +184,7 @@ void DebugStackwalk::Signature::GetSymbol(Address addr, char *buf, unsigned bufS
   char symbolBuffer[512];
   GetModuleFileName((HMODULE)modBase,symbolBuffer,sizeof(symbolBuffer));
 
-  char *p=strrchr(symbolBuffer,'\\'); // use filename only, strip off path
+  const char *p=strrpbrk(symbolBuffer,"/\\"); // use filename only, strip off path
   p=p?p+1:symbolBuffer;
   *buf++=' ';
   strcpy(buf,p);
@@ -225,7 +219,7 @@ void DebugStackwalk::Signature::GetSymbol(Address addr, char *buf, unsigned bufS
     return;
 #endif
 
-  p=strrchr(line.FileName,'\\'); // use filename only, strip off path
+  p=strrpbrk(line.FileName,"/\\"); // use filename only, strip off path
   p=p?p+1:line.FileName;
 
   if ((unsigned int)(bufEnd-buf)<strlen(p)+16)
@@ -279,7 +273,7 @@ void DebugStackwalk::Signature::GetSymbol(Address addr,
   {
     GetModuleFileName((HMODULE)modBase,symbolBuffer,sizeof(symbolBuffer));
 
-    char *p=strrchr(symbolBuffer,'\\'); // use filename only, strip off path
+    const char *p=strrpbrk(symbolBuffer,"/\\"); // use filename only, strip off path
     p=p?p+1:symbolBuffer;
     strlcpy(bufMod,p,sizeMod);
   }
@@ -315,7 +309,7 @@ void DebugStackwalk::Signature::GetSymbol(Address addr,
       strcpy(bufFile,"(unknown)");
     else
     {
-      char *p=strrchr(line.FileName,'\\'); // use filename only, strip off path
+      const char *p=strrpbrk(line.FileName,"/\\"); // use filename only, strip off path
       p=p?p+1:line.FileName;
       strlcpy(bufFile,p,sizeFile);
       if (linePtr)
@@ -361,6 +355,11 @@ bool DebugStackwalk::IsOldDbghelp()
 {
   return g_oldDbghelp;
 }
+
+// TheSuperHackers @build bobtista 12/06/2026 On x64 <imagehlp.h> does #define StackWalk StackWalk64,
+// which mangles this class method's name. The dbghelp API itself is called via the gDbg._StackWalk
+// function pointer, not the macro, so undefining it is safe (and a no-op on x86).
+#undef StackWalk
 
 REMASTER_CAPTURE_NOINLINE int DebugStackwalk::StackWalk(Signature &sig, struct _CONTEXT *ctx)
 {

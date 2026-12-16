@@ -31,7 +31,7 @@
 #include "GameClient/Mouse.h"
 #include "GameClient/RemasterReplayControls.h"
 #include "GameLogic/GameLogic.h"
-#include "GameNetwork/GeneralsOnline/NGMP_include.h"	// NetworkLog (release log)
+#include "GameNetwork/GenOnline/GenOnlineInclude.h"	// NetworkLog (release log)
 
 namespace
 {

@@ -34,6 +34,7 @@
 #include "W3DDevice/GameClient/HeightMap.h"
 #include "W3DDevice/GameClient/W3DSmudge.h"
 #include "W3DDevice/GameClient/W3DSnow.h"
+#include "W3DDevice/GameClient/W3DTerrainParticles.h"	// GO: terrain-conforming particles
 #include "GameClient/RemasterNewFire.h"	// Zero Hour Remastered (new fire): our own pictures on the fire / fireball particles (drawing only)
 #include "GameClient/RemasterNukeCloud.h"	// 0 Hour Remastered (nuke clouds): the mushroom drawn as a 3D cloud (drawing only)
 #include "GameClient/RemasterHeatHaze.h"	// 0 Hour Remastered (heat haze): the drawn fire / flame / exhaust systems are noted (read only)
@@ -42,7 +43,7 @@
 
 // 0 Hour Remastered (RemasterGroundParticles): ground particles that follow the shape of the ground. Drawing only.
 #include "W3DDevice/GameClient/W3DRemasterGroundParticlesMath.h"
-#include "GameNetwork/GeneralsOnline/NGMP_include.h"	// NetworkLog (release log)
+#include "GameNetwork/GenOnline/GenOnlineInclude.h"	// NetworkLog (release log)
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/TerrainLogic.h"
 #include "GameClient/View.h"
@@ -87,6 +88,24 @@ void W3DRemasterGas_FrameEnd();
 //#include "Common/PerfTimer.h"
 
 //-------------------------------------------------------------------------------------------------
+
+// GO (terrain-conforming particles): the sprite shader of a particle shader type.
+static ShaderClass getParticleShader(ParticleSystemInfo::ParticleShaderType shaderType)
+{
+	switch (shaderType)
+	{
+		case ParticleSystemInfo::ADDITIVE:
+			return ShaderClass::_PresetAdditiveSpriteShader;
+		case ParticleSystemInfo::ALPHA:
+			return ShaderClass::_PresetAlphaSpriteShader;
+		case ParticleSystemInfo::ALPHA_TEST:
+			return ShaderClass::_PresetATestSpriteShader;
+		case ParticleSystemInfo::MULTIPLY:
+			return ShaderClass::_PresetMultiplicativeSpriteShader;
+		default:
+			return ShaderClass();
+	}
+}
 
 
 // 0 Hour Remastered (F6): construction effects (Priority = BUILDUP: the dust, smoke and sparks of a building going up) stay
@@ -139,7 +158,7 @@ static Bool W3DRemasterNukeGlow_Is(ParticleSystem* sys)
 		}
 	}
 	const Bool glow = ZHRNukeGlow::classify(tmpl->getName().str(), sys->getParticleTypeName().str(),
-		sys->getShaderType() == ParticleSystemInfo::ADDITIVE, sys->m_isGroundAligned != FALSE, r, g, b);
+		sys->getShaderType() == ParticleSystemInfo::ADDITIVE, sys->isFieldParticle() != FALSE, r, g, b);
 	s_nukeGlowKinds[tmpl] = glow ? 1 : 0;
 	if (glow && ++s_nukeGlowLogged <= 8)
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterNukeGlow: system '%s' (picture %s, tint %.2f %.2f %.2f) is drawn as a round soft ground glow",
@@ -668,10 +687,12 @@ W3DParticleSystemManager::W3DParticleSystemManager()
 {
 	m_batchBillboard = true;
 	m_batchShaderType = ParticleSystemInfo::INVALID_SHADER;
+	m_batchParticleAlignment = ParticleSystemInfo::PARTICLE_ALIGNMENT_BILLBOARD;
 	m_batchSoftClassic = false;
 
 	m_pointGroup = nullptr;
 	m_streakLine = nullptr;
+	m_terrainParticles = nullptr;
 	m_posBuffer = nullptr;
 	m_RGBABuffer = nullptr;
 	m_sizeBuffer = nullptr;
@@ -683,6 +704,7 @@ W3DParticleSystemManager::W3DParticleSystemManager()
 	m_pointGroup = NEW PointGroupClass();
 	//m_streakLine = nullptr;
 	m_streakLine = NEW StreakLineClass();
+	m_terrainParticles = NEW W3DTerrainParticles();
 
 	m_posBuffer = NEW_REF( ShareBufferClass<Vector3>, (MAX_POINTS_PER_GROUP, "W3DParticleSystemManager::m_posBuffer") );
 	m_RGBABuffer = NEW_REF( ShareBufferClass<Vector4>, (MAX_POINTS_PER_GROUP, "W3DParticleSystemManager::m_RGBABuffer") );
@@ -701,11 +723,20 @@ W3DParticleSystemManager::~W3DParticleSystemManager()
 		REF_PTR_RELEASE(m_streakLine);
 	}
 
+	delete m_terrainParticles;
+	m_terrainParticles = nullptr;
+
 	REF_PTR_RELEASE(m_posBuffer);
 	REF_PTR_RELEASE(m_RGBABuffer);
 	REF_PTR_RELEASE(m_sizeBuffer);
 	REF_PTR_RELEASE(m_angleBuffer);
 	REF_PTR_RELEASE(s_newFireFrames);	// Zero Hour Remastered (new fire)
+}
+
+void W3DParticleSystemManager::reset()
+{
+	// (GO resets its particle texture atlas here; this build has no atlas, see W3DParticleSys.h)
+	ParticleSystemManager::reset();
 }
 
 /**
@@ -748,6 +779,7 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 	//particles falling under the ground.
 
  	TheTerrainRenderObject->getMaximumVisibleBox(frustum, &bbox, TRUE);
+	m_currentBoundingBox = bbox;
 
 	//@todo lorenzen sez: put these in registers for sure
 	Real bcX = bbox.Center.X;
@@ -762,7 +794,11 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 
 	m_fieldParticleCount = 0;
 
+#if defined(GENONLINE)
+	const Bool drawSmudge = TheSmudgeManager && TheSmudgeManager->getHardwareSupport() && TheGlobalData->drawsHeatEffects();
+#else
 	const Bool drawSmudge = TheSmudgeManager && TheSmudgeManager->getHardwareSupport() && TheGlobalData->m_useHeatEffects;
+#endif
 
 	if (drawSmudge)
 	{
@@ -865,9 +901,8 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 		if (g_remasterHeatHazeCollect)
 			RemasterHeatHaze_NoteParticles(sys);
 
-		//temporary hack that checks if texture name starts with "SMUD" - if so, we can assume it's a smudge type
-		// 0 Hour Remastered: GO detects smudge systems by texture name, kept as is.
-		if (/*sys->isUsingSmudge()*/ *((DWORD *)sys->getParticleTypeName().str()) == 0x44554D53)
+		// Handle smudge type particles (GO / TheSuperHackers #3162: the smudge type is identified when the template is parsed)
+		if (sys->isUsingSmudge())
 		{
 			if (drawSmudge)
 			{
@@ -1001,7 +1036,7 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 
 		// 0 Hour Remastered (wind): does this system's smoke / dust drift downwind? (drawn copy only)
 		const Bool drifts = windDrift && W3DRemasterWindDrift_SystemDrifts((int)sys->getShaderType(), (int)sys->getPriority(),
-			sys->shouldBillboard() != FALSE, sys->m_isGroundAligned != FALSE, !sys->isUsingStreak() && !sys->isUsingDrawables());
+			sys->shouldBillboard() != FALSE, sys->isFieldParticle() != FALSE, !sys->isUsingStreak() && !sys->isUsingDrawables());
 
 		// build W3D particle buffer
 		Vector3 *posArray = m_posBuffer->Get_Array();
@@ -1023,7 +1058,7 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 			pos = p->getPosition();
 			psize = p->getSize();
 
-			m_fieldParticleCount += ( sys->getPriority() == AREA_EFFECT && sys->m_isGroundAligned != FALSE );
+			m_fieldParticleCount += ( sys->getPriority() == AREA_EFFECT && sys->isFieldParticle() );
 
 			//@todo lorenzen sez: use pointer arithmetic for these arrays
 			personalities[pointCount] = p->getPersonality();
@@ -1214,7 +1249,7 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 				/// @todo Use both QUADS and TRIS for particles
 				m_pointGroup->Set_Point_Mode( PointGroupClass::QUADS );
 				m_pointGroup->Set_Arrays( m_posBuffer, m_RGBABuffer, nullptr, m_sizeBuffer, m_angleBuffer, nullptr, count );
-				m_pointGroup->Set_Billboard(sys->shouldBillboard());
+				m_pointGroup->Set_Billboard(sys->getParticleAlignment() == ParticleSystemInfo::PARTICLE_ALIGNMENT_BILLBOARD);
 
 				/// @todo Support animated texture particles
 				/// @todo lorenzen sez: unimplemented code wastes cpu cycles
@@ -1224,8 +1259,9 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 				// 0 Hour Remastered (F6): camera-facing, not alpha-tested draws are marked as soft particles (volume layers as their
 				// own class); ground-aligned ones (scorch rings, shock waves) stay classic. A client render flag only.
 				DX8Wrapper_SoftParticleClass = (sys->shouldBillboard() && sys->getShaderType() != ParticleSystemInfo::ALPHA_TEST && !W3DParticle_SoftClassic(*sys))
-					? (sys->getVolumeParticleDepth() > 1 ? 3u : 1u) : 0u;
-				if( sys->getVolumeParticleDepth() > 1 )
+					? ((sys->isUsingVolumeParticles() && sys->getVolumeParticleDepth() > DEFAULT_VOLUME_PARTICLE_DEPTH) ? 3u : 1u) : 0u;
+				// GO / TheSuperHackers #3188: only volume particle systems are drawn in volume layers
+				if( sys->isUsingVolumeParticles() && sys->getVolumeParticleDepth() > DEFAULT_VOLUME_PARTICLE_DEPTH )
 				{
 					m_pointGroup->RenderVolumeParticle( rinfo, sys->getVolumeParticleDepth() );
 				}
@@ -1313,6 +1349,7 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 				m_batchTexture = texture;
 				m_batchShaderType = ParticleSystemInfo::ADDITIVE;
 				m_batchBillboard = false;
+				m_batchParticleAlignment = ParticleSystemInfo::PARTICLE_ALIGNMENT_XYPLANAR;
 				m_batchSoftClassic = false;
 				flushParticleBatch(rinfo, n);
 			}
@@ -1369,7 +1406,7 @@ Bool W3DParticleSystemManager::finishedBatch(const ParticleSystem& system, const
 {
 	return texture.Peek() != m_batchTexture.Peek() ||
 		system.getShaderType() != m_batchShaderType ||
-		system.shouldBillboard() != m_batchBillboard ||
+		system.getParticleAlignment() != m_batchParticleAlignment ||	// GO: billboard / flat / terrain-conforming batches apart
 		// 0 Hour Remastered (F6): only while soft particles are on, so the classic batches are unchanged
 		(DX8Wrapper_SoftParticleClassHook != nullptr && W3DParticle_SoftClassic(system) != m_batchSoftClassic);
 }
@@ -1378,7 +1415,8 @@ void W3DParticleSystemManager::initializeBatch(const ParticleSystem& system, con
 {
 	m_batchTexture = texture;
 	m_batchShaderType = system.getShaderType();
-	m_batchBillboard = system.shouldBillboard();
+	m_batchParticleAlignment = system.getParticleAlignment();
+	m_batchBillboard = (m_batchParticleAlignment == ParticleSystemInfo::PARTICLE_ALIGNMENT_BILLBOARD);
 	m_batchSoftClassic = W3DParticle_SoftClassic(system);
 }
 
@@ -1390,6 +1428,17 @@ void W3DParticleSystemManager::flushParticleBatch(RenderInfoClass& rinfo, Unsign
 	// (merge of new fire + ground particles: a batch that uses one of our fire flipbook pictures keeps the point-group draw
 	// below - the ground grid shows the whole picture, which for a flipbook would be all 16 moments at once)
 	const Bool fireBatch = s_newFireFrames != nullptr && RemasterNewFire_KindOfTexture(m_batchTexture.Peek()) != 0;
+	// GO (TheSuperHackers #3245): terrain-conforming particles are drawn by W3DTerrainParticles
+	if (pointCount > 0 && m_batchParticleAlignment == ParticleSystemInfo::PARTICLE_ALIGNMENT_CONFORMING && !fireBatch && m_terrainParticles != nullptr)
+	{
+		m_terrainParticles->setTexture(m_batchTexture.Peek());
+		m_terrainParticles->setShader(getParticleShader(m_batchShaderType));
+		m_terrainParticles->setArrays(m_posBuffer, m_RGBABuffer, m_sizeBuffer, m_angleBuffer, pointCount);
+		m_terrainParticles->setBoundingBox(m_currentBoundingBox);
+		DX8Wrapper_SoftParticleClass = 0;
+		m_terrainParticles->render();
+		pointCount = 0;
+	}
 	if (pointCount > 0 && s_groundParticles && !m_batchBillboard && !fireBatch
 		&& W3DRemaster_DrawGroundParticles(m_batchTexture.Peek(), m_batchShaderType, m_posBuffer->Get_Array(), m_RGBABuffer->Get_Array(),
 			m_sizeBuffer->Get_Array(), m_angleBuffer->Get_Array(), pointCount))
@@ -1447,6 +1496,7 @@ void W3DParticleSystemManager::flushParticleBatch(RenderInfoClass& rinfo, Unsign
 
 	m_batchTexture.Clear();
 	m_batchBillboard = false;
+	m_batchParticleAlignment = ParticleSystemInfo::PARTICLE_ALIGNMENT_BILLBOARD;
 	m_batchShaderType = ParticleSystemInfo::INVALID_SHADER;
 	m_batchSoftClassic = false;
 }

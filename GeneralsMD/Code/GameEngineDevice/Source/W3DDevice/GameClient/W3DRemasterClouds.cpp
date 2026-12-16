@@ -40,7 +40,7 @@
 #include "W3DDevice/GameClient/W3DRemasterRenderTools.h"
 #include "W3DDevice/GameClient/W3DRemasterWind.h"
 #include "W3DDevice/GameClient/W3DRemasterClouds.h"
-#include "GameNetwork/GeneralsOnline/NGMP_include.h"	// NetworkLog (release log)
+#include "GameNetwork/GenOnline/GenOnlineInclude.h"	// NetworkLog (release log)
 
 #if RTS_REMASTER_D3D11
 #include "D3D8on11Ext.h"

@@ -62,8 +62,17 @@
 #include "GameNetwork/GameInfo.h"
 #include "GameNetwork/NetworkDefs.h"
 
-#include "../NextGenMP_defines.h"
-#include "../NGMP_interfaces.h"
+#if defined(GENONLINE)
+#include "../GenOnlineDefines.h"
+#include "../GenOnlineInterfaces.h"
+
+#if defined(GENONLINE)
+#include "GameClient/MapCacheJson.h"
+#include "GameClient/MapPreviewIcons.h"
+#endif
+
+#endif
+#include <Utility/algorithm_adapter.h>
 
 
 //-------------------------------------------------------------------------------
@@ -81,6 +90,9 @@ static Dict worldDict = 0;
 static WaypointMap *m_waypoints = nullptr;
 static Coord3DList	m_supplyPositions;
 static Coord3DList	m_techPositions;
+#if defined(GENONLINE)
+static MapTypedObjectVector m_parsedTypedObjects;	///< typed supply and tech objects of the parsed map
+#endif
 
 static Int m_mapDX = 0;
 static Int m_mapDY = 0;
@@ -109,6 +121,21 @@ static UnsignedInt calcCRC( AsciiString fname )
 
 	return theCRC.get();
 }
+#if defined(GENONLINE)
+
+#endif
+#if defined(GENONLINE)
+// GenOnline @feature arcticdolphin 08/11/2026 Records a supply or tech object with its icon category for mapcache.json.
+static void addTypedObject(const ThingTemplate *thingTemplate, const Coord3D &loc, Bool isTech)
+{
+	MapTypedObject obj;
+	obj.m_templateName = thingTemplate->getName();
+	obj.m_category = resolveMapPreviewCategory(obj.m_templateName, thingTemplate);
+	obj.m_isTech = isTech;
+	obj.m_pos = loc;
+	m_parsedTypedObjects.push_back(obj);
+}
+#endif
 
 static Bool ParseObjectDataChunk(DataChunkInput &file, DataChunkInfo *info, void *userData)
 {
@@ -149,10 +176,16 @@ static Bool ParseObjectDataChunk(DataChunkInput &file, DataChunkInfo *info, void
 	else if (pThisOne->getThingTemplate() && pThisOne->getThingTemplate()->isKindOf(KINDOF_TECH_BUILDING))
 	{
 		m_techPositions.push_back(loc);
+#if defined(GENONLINE)
+		addTypedObject(pThisOne->getThingTemplate(), loc, TRUE);
+#endif
 	}
 	else if (pThisOne->getThingTemplate() && pThisOne->getThingTemplate()->isKindOf(KINDOF_SUPPLY_SOURCE_ON_PREVIEW))
 	{
 		m_supplyPositions.push_back(loc);
+#if defined(GENONLINE)
+		addTypedObject(pThisOne->getThingTemplate(), loc, FALSE);
+#endif
 	}
 
 	deleteInstance(pThisOne);
@@ -257,6 +290,9 @@ static void resetMap()
 
 	m_techPositions.clear();
 	m_supplyPositions.clear();
+#if defined(GENONLINE)
+	m_parsedTypedObjects.clear();
+#endif
 }
 
 static void getExtent( Region3D *extent )
@@ -311,22 +347,37 @@ void WaypointMap::update()
 		}
 	}
 
-	m_numStartSpots = max(1, m_numStartSpots);
+	m_numStartSpots = std::max(m_numStartSpots, 1);
 }
 
 const char *const MapCache::m_mapCacheName = "MapCache.ini";
+#if defined(GENONLINE)
+const char *const MapCache::m_genOnlineMapCacheName = "MapCache_GenOnline.ini";
+#endif
 
+#if defined(GENONLINE)
 AsciiString MapCache::getMapDir(bool bCustomMapDebug) const
+#else
+AsciiString MapCache::getMapDir() const
+#endif
 {
 	return "Maps";
 }
 
+#if defined(GENONLINE)
 
 AsciiString MapCache::getUserMapDir(bool bCustomMapDebug) const
+#else
+AsciiString MapCache::getUserMapDir() const
+#endif
 {
 	AsciiString tmp = TheGlobalData->getPath_UserData();
+#if defined(GENONLINE)
 
 	tmp.concat(getMapDir(bCustomMapDebug));
+#else
+	tmp.concat(getMapDir());
+#endif
 	return tmp;
 }
 
@@ -335,20 +386,30 @@ AsciiString MapCache::getMapExtension() const
 	return "map";
 }
 
+AsciiString MapCache::getCachePath( const AsciiString &mapDir )
+{
+	AsciiString path = mapDir;
+	FileSystem::ensureTrailingPathSeparatorInPath(path);
+	path.concat(m_mapCacheName);
+	return path;
+}
+
 void MapCache::writeCacheINI( const AsciiString &mapDir )
 {
-	AsciiString filepath = mapDir;
-	filepath.concat('\\');
+	AsciiString filepath = getCachePath(mapDir);
 
 	TheFileSystem->createDirectory(mapDir);
 
-	filepath.concat(m_mapCacheName);
-
+#if defined(GENONLINE)
 	// write to a temp file and swap it in so a failed write never leaves a truncated MapCache.ini
 	AsciiString tempFilepath = filepath;
 	tempFilepath.concat(".tmp");
 	FILE *fp = fopen(tempFilepath.str(), "w");
 	DEBUG_ASSERTCRASH(fp != nullptr, ("Failed to create %s", tempFilepath.str()));
+#else
+	FILE *fp = fopen(filepath.str(), "w");
+	DEBUG_ASSERTCRASH(fp != nullptr, ("Failed to create %s", filepath.str()));
+#endif
 	if (fp == nullptr) {
 		return;
 	}
@@ -371,7 +432,12 @@ void MapCache::writeCacheINI( const AsciiString &mapDir )
 			fprintf(fp, "  isOfficial = %s\n", (md.m_isOfficial)?"yes":"no");
 
 			fprintf(fp, "  isMultiplayer = %s\n", (md.m_isMultiplayer)?"yes":"no");
+#if defined(GENONLINE)
+			// GenOnline @tweak arcticdolphin 27/11/2026 Retail builds reject more than eight players, so mapcache.json holds the other starts.
+			fprintf(fp, "  numPlayers = %d\n", std::min(md.m_numPlayers, (Int)MAP_CACHE_INI_MAX_PLAYERS));
+#else
 			fprintf(fp, "  numPlayers = %d\n", md.m_numPlayers);
+#endif
 
 			fprintf(fp, "  extentMin = X:%2.2f Y:%2.2f Z:%2.2f\n", md.m_extent.lo.x, md.m_extent.lo.y, md.m_extent.lo.z);
 			fprintf(fp, "  extentMax = X:%2.2f Y:%2.2f Z:%2.2f\n", md.m_extent.hi.x, md.m_extent.hi.y, md.m_extent.hi.z);
@@ -387,6 +453,11 @@ void MapCache::writeCacheINI( const AsciiString &mapDir )
 			WaypointMap::const_iterator itw = md.m_waypoints.begin();
 			for (; itw != md.m_waypoints.end(); ++itw)
 			{
+#if defined(GENONLINE)
+				Int startNumber = 0;
+				if (sscanf(itw->first.str(), "Player_%d_Start", &startNumber) == 1 && startNumber > MAP_CACHE_INI_MAX_PLAYERS)
+					continue;
+#endif
 				pos = itw->second;
 				fprintf(fp, "  %s = X:%2.2f Y:%2.2f Z:%2.2f\n", itw->first.str(), pos.x, pos.y, pos.z);
 			}
@@ -411,6 +482,7 @@ void MapCache::writeCacheINI( const AsciiString &mapDir )
 		}
 	}
 
+#if defined(GENONLINE)
 	Bool ok = fflush(fp) == 0 && !ferror(fp);
 	if (fclose(fp) != 0)
 		ok = FALSE;
@@ -427,6 +499,9 @@ void MapCache::writeCacheINI( const AsciiString &mapDir )
 		DEBUG_LOG(("MapCache::writeCacheINI - failed to write '%s'", filepath.str()));
 		remove(tempFilepath.str());
 	}
+#else
+	fclose(fp);
+#endif
 }
 
 void MapCache::updateCache()
@@ -462,14 +537,23 @@ void MapCache::updateCache()
 	// Load user map cache first.
 	if (m_doLoadUserMapCacheINI)
 	{
+#if defined(GENONLINE)
+		// GenOnline @feature arcticdolphin 04/12/2026 The user map cache lives in mapcache.json only, the user MapCache.ini is never read or written.
+		loadUserMapsFromMapCacheJson(*this);
+#else
 		loadMapsFromMapCacheINI(userMapDir);
+#endif
 		m_doLoadUserMapCacheINI = FALSE;
 	}
 
 	// Load user maps from disk and update any discrepancies from the map cache.
 	if (loadMapsFromDisk(userMapDir, FALSE))
 	{
+#if defined(GENONLINE)
+		markMapCacheJsonDirty();
+#else
 		writeCacheINI(userMapDir);
+#endif
 		m_doLoadStandardMapCacheINI = TRUE;
 	}
 
@@ -478,8 +562,16 @@ void MapCache::updateCache()
 	if (m_doLoadStandardMapCacheINI)
 	{
 		loadMapsFromMapCacheINI(mapDir);
+#if defined(GENONLINE)
+		// GenOnline @feature arcticdolphin 28/11/2026 The maps of the GenOnline data pack have their own cache, read after the retail one.
+		loadGenOnlineMapCacheINI(mapDir);
+#endif
 		m_doLoadStandardMapCacheINI = FALSE;
 	}
+#if defined(GENONLINE)
+	// GenOnline @feature arcticdolphin 08/11/2026 Drop the standard maps of mapcache.json that no MapCache.ini lists and save the changes to mapcache.json.
+	syncMapCacheJson(*this);
+#endif
 }
 
 void MapCache::prepareUnseenMaps( const AsciiString &mapDir )
@@ -521,14 +613,18 @@ Bool MapCache::clearUnseenMaps( const AsciiString &mapDir )
 	return erasedSomething;
 }
 
+#if defined(GENONLINE)
 Bool MapCache::loadMapsFromMapCacheINI( const AsciiString &mapDir )
+#else
+void MapCache::loadMapsFromMapCacheINI( const AsciiString &mapDir )
+#endif
 {
 	INI ini;
-	AsciiString fname;
-	fname.format("%s\\%s", mapDir.str(), m_mapCacheName);
+	AsciiString fname = getCachePath(mapDir);
 
 	if (TheFileSystem->doesFileExist(fname.str()))
 	{
+#if defined(GENONLINE)
 		// a partial or unreadable cache must not abort startup, the disk scan re-caches the maps and rewrites it
 		try
 		{
@@ -539,9 +635,34 @@ Bool MapCache::loadMapsFromMapCacheINI( const AsciiString &mapDir )
 			DEBUG_LOG(("MapCache::loadMapsFromMapCacheINI - ignoring unreadable '%s'", fname.str()));
 			return FALSE;
 		}
+#else
+		ini.load( fname, INI_LOAD_OVERWRITE, nullptr );
+#endif
 	}
+#if defined(GENONLINE)
 	return TRUE;
+#endif
 }
+
+#if defined(GENONLINE)
+void MapCache::loadGenOnlineMapCacheINI( const AsciiString &mapDir )
+{
+	AsciiString fname = mapDir;
+	FileSystem::ensureTrailingPathSeparatorInPath(fname);
+	fname.concat(m_genOnlineMapCacheName);
+	if (!TheFileSystem->doesFileExist(fname.str()))
+		return;
+	INI ini;
+	try
+	{
+		ini.load( fname, INI_LOAD_OVERWRITE, nullptr );
+	}
+	catch (...)
+	{
+		DEBUG_LOG(("MapCache::loadGenOnlineMapCacheINI - ignoring unreadable '%s'", fname.str()));
+	}
+}
+#endif
 
 Bool MapCache::loadMapsFromDisk( const AsciiString &mapDir, Bool isOfficial, Bool filterByAllowedMaps )
 {
@@ -550,7 +671,7 @@ Bool MapCache::loadMapsFromDisk( const AsciiString &mapDir, Bool isOfficial, Boo
 	FilenameList filepathList;
 	FilenameListIter filepathIt;
 	AsciiString toplevelPattern;
-	toplevelPattern.format("%s\\", mapDir.str());
+	toplevelPattern.format("%s%c", mapDir.str(), getNativePathSeparator());
 	Bool mapListChanged = FALSE;
 	AsciiString filenamepattern;
 	filenamepattern.format("*.%s", getMapExtension().str());
@@ -564,15 +685,23 @@ Bool MapCache::loadMapsFromDisk( const AsciiString &mapDir, Bool isOfficial, Boo
 		FileInfo fileInfo;
 		AsciiString filepathLower = *filepathIt;
 		filepathLower.toLower();
+#ifndef _WIN32
+		// GenOnline @bugfix bobtista 05/12/2026 Key the cache with single '/' separators like MapCache::findMap, so archive paths that mix or repeat separators still match.
+		{
+			std::string normalized(filepathLower.str());
+			std::replace(normalized.begin(), normalized.end(), '\\', '/');
+			normalized.erase(std::unique(normalized.begin(), normalized.end(), [](char a, char b) { return a == '/' && b == '/'; }), normalized.end());
+			filepathLower.set(normalized.c_str());
+		}
+#endif
 
-		const char *szFilenameLower = filepathLower.reverseFind('\\');
+		const char *szFilenameLower = getLastPathSeparator(filepathLower.str());
 		if (!szFilenameLower)
 		{
-			DEBUG_CRASH(("Couldn't find \\ in map name!"));
+			DEBUG_CRASH(("Couldn't find / or \\ in map name!"));
 			continue;
 		}
 
-		AsciiString endingStr;
 		AsciiString filenameLower = szFilenameLower+1;
 		filenameLower.truncateBy(strlen(mapExtension));
 
@@ -582,9 +711,11 @@ Bool MapCache::loadMapsFromDisk( const AsciiString &mapDir, Bool isOfficial, Boo
 			continue;
 		}
 
-		endingStr.format("%s\\%s%s", filenameLower.str(), filenameLower.str(), mapExtension);
+		// The map must sit in a folder of the same name
+		const AsciiString fullMapFolderLower(filepathLower.str(), szFilenameLower - filepathLower.str());
+		const char* lastMapFolderLower = getFileName(fullMapFolderLower.str());
 
-		if (!filepathLower.endsWithNoCase(endingStr.str()))
+		if (strcmp(lastMapFolderLower, filenameLower.str()) != 0)
 		{
 			DEBUG_CRASH(("Found map '%s' in wrong spot (%s)", filenameLower.str(), filepathLower.str()));
 			continue;
@@ -596,7 +727,7 @@ Bool MapCache::loadMapsFromDisk( const AsciiString &mapDir, Bool isOfficial, Boo
 			continue;
 		}
 
-		mapListChanged |= addMap(mapDir, *filepathIt, filepathLower, fileInfo, isOfficial);
+		mapListChanged |= addMap(mapDir, *filepathIt, FileSystem::normalizePathSeparators(filepathLower), fileInfo, isOfficial);
 	}
 
 	if (clearUnseenMaps(mapDir))
@@ -626,9 +757,14 @@ Bool MapCache::addMap(
 			if (md.m_nameLookupTag.isEmpty())
 			{
 				// unofficial maps or maps without names
+#if defined(GENONLINE)
+				// GenOnline @tweak arcticdolphin 09/11/2026 Without the .map extension.
+				(*this)[lowerFname].m_displayName = getMapNameFromPath(fname);
+#else
 				AsciiString tempdisplayname;
-				tempdisplayname = fname.reverseFind('\\') + 1;
+				tempdisplayname = getFileName(fname.str());
 				(*this)[lowerFname].m_displayName.translate(tempdisplayname);
+#endif
 				if (md.m_numPlayers >= 2)
 				{
 					UnicodeString extension;
@@ -657,13 +793,11 @@ Bool MapCache::addMap(
 		DEBUG_LOG(("size: %d / %d", fileInfo.sizeLow, md.m_filesize));
 		DEBUG_LOG(("time1: %d / %d", fileInfo.timestampHigh, md.m_timestamp.m_highTimeStamp));
 		DEBUG_LOG(("time2: %d / %d", fileInfo.timestampLow, md.m_timestamp.m_lowTimeStamp));
-//		DEBUG_LOG(("size: %d / %d", filesize, md.m_filesize));
-//		DEBUG_LOG(("time1: %d / %d", timestamp.m_highTimeStamp, md.m_timestamp.m_highTimeStamp));
-//		DEBUG_LOG(("time2: %d / %d", timestamp.m_lowTimeStamp, md.m_timestamp.m_lowTimeStamp));
 	}
 
 	DEBUG_LOG(("MapCache::addMap(): caching '%s' because '%s' was not found", fname.str(), lowerFname.str()));
 
+#if defined(GENONLINE)
 	// Just load for querying the data, since we aren't playing this map.
 	Bool loaded = FALSE;
 	try
@@ -683,6 +817,9 @@ Bool MapCache::addMap(
 		resetMap();
 		return erase(lowerFname) > 0;
 	}
+#else
+	loadMap(fname); // Just load for querying the data, since we aren't playing this map.
+#endif
 
 	// The map is now loaded.  Pick out what we need.
 	MapMetaData md;
@@ -697,7 +834,15 @@ Bool MapCache::addMap(
 	md.m_timestamp.m_lowTimeStamp = fileInfo.timestampLow;
 	md.m_supplyPositions = m_supplyPositions;
 	md.m_techPositions = m_techPositions;
+#if defined(GENONLINE)
+	md.m_typedObjects.m_objects = std::move(m_parsedTypedObjects);
+	md.m_typedObjects.m_isKnown = TRUE;
+#endif
+#if defined(GENONLINE)
 	md.m_CRC = mapCRC;
+#else
+	md.m_CRC = calcCRC(fname);
+#endif
 
 	Bool exists = false;
 	AsciiString nameLookupTag = worldDict.getAsciiString(TheKey_mapName, &exists);
@@ -706,9 +851,14 @@ Bool MapCache::addMap(
 	if (!exists || nameLookupTag.isEmpty())
 	{
 		DEBUG_LOG(("Missing TheKey_mapName!"));
+#if defined(GENONLINE)
+		// GenOnline @tweak arcticdolphin 09/11/2026 Without the .map extension.
+		md.m_displayName = getMapNameFromPath(fname);
+#else
 		AsciiString tempdisplayname;
-		tempdisplayname = fname.reverseFind('\\') + 1;
+		tempdisplayname = getFileName(fname.str());
 		md.m_displayName.translate(tempdisplayname);
+#endif
 		if (md.m_numPlayers >= 2)
 		{
 			UnicodeString extension;
@@ -768,6 +918,43 @@ Bool MapCache::addMap(
 MapCache *TheMapCache = nullptr;
 
 // PUBLIC FUNCTIONS //////////////////////////////////////////////////////////////////////////////
+#if defined(GENONLINE)
+
+// GenOnline @bugfix arcticdolphin 09/11/2026 The map name is the file name without folders or the .map extension.
+UnicodeString getMapNameFromPath( const AsciiString& mapPath )
+{
+	AsciiString name = getFileName(mapPath.str());
+	if (name.endsWithNoCase(".map"))
+	{
+		name.truncateBy(4);
+	}
+	UnicodeString result;
+	result.translate(name);
+	return result;
+}
+#endif
+#if defined(GENONLINE)
+// GenOnline @feature arcticdolphin 08/11/2026 Parses a map for its typed objects only, for maps cached before mapcache.json had them.
+Bool loadMapTypedObjects( const AsciiString &mapPath, MapTypedObjectVector &outObjects )
+{
+	Bool loaded = FALSE;
+	try
+	{
+		loaded = loadMap(mapPath);
+	}
+	catch (...)
+	{
+		loaded = FALSE;
+	}
+
+	if (loaded)
+	{
+		outObjects = std::move(m_parsedTypedObjects);
+	}
+	resetMap();
+	return loaded;
+}
+#endif
 
 Bool WouldMapTransfer( const AsciiString& mapName )
 {
@@ -775,10 +962,19 @@ Bool WouldMapTransfer( const AsciiString& mapName )
 }
 
 //-------------------------------------------------------------------------------------------------
+#if defined(GENONLINE)
+// Maps that share a display name each keep their own row.
+typedef std::multimap<UnicodeString, AsciiString, rts::less_than_nocase<UnicodeString> > MapDisplayToFileNameList;
+#else
 typedef std::set<UnicodeString, rts::less_than_nocase<UnicodeString>/**/> MapNameList;
 typedef std::map<UnicodeString, AsciiString> MapDisplayToFileNameList;
+#endif
 
+#if defined(GENONLINE)
+static void buildMapListForNumPlayers(MapDisplayToFileNameList &outFileNames, Int numPlayers)
+#else
 static void buildMapListForNumPlayers(MapNameList &outMapNames, MapDisplayToFileNameList &outFileNames, Int numPlayers)
+#endif
 {
 	MapCache::iterator it = TheMapCache->begin();
 
@@ -787,8 +983,12 @@ static void buildMapListForNumPlayers(MapNameList &outMapNames, MapDisplayToFile
 		const MapMetaData &mapData = it->second;
 		if (mapData.m_numPlayers == numPlayers)
 		{
+#if defined(GENONLINE)
+			outFileNames.insert(MapDisplayToFileNameList::value_type(it->second.m_displayName, it->first));
+#else
 			outMapNames.insert(it->second.m_displayName);
 			outFileNames[it->second.m_displayName] = it->first;
+#endif
 		}
 	}
 }
@@ -917,32 +1117,53 @@ static Bool addMapToMapListbox(
 }
 
 //-------------------------------------------------------------------------------------------------
+#if !defined(GENONLINE)
 static Bool addMapCollectionToMapListbox(
 	MapListBoxData& lbData,
 	const AsciiString& mapDir,
 	const MapNameList& mapNames,
 	const MapDisplayToFileNameList& fileNames)
+#else
+static Bool addMapCollectionToMapListbox(
+	MapListBoxData& lbData,
+	const AsciiString& mapDir,
+	const MapDisplayToFileNameList& fileNames)
+#endif
 {
+#if defined(GENONLINE)
+	MapDisplayToFileNameList::const_iterator fileNameIt = fileNames.begin();
+#else
 	MapNameList::const_iterator mapNameIt = mapNames.begin();
+#endif
 
+#if defined(GENONLINE)
+	for (; fileNameIt != fileNames.end(); ++fileNameIt)
+#else
 	for (; mapNameIt != mapNames.end(); ++mapNameIt)
+#endif
 	{
+#if !defined(GENONLINE)
 		MapDisplayToFileNameList::const_iterator fileNameIt = fileNames.find(*mapNameIt);
 		DEBUG_ASSERTCRASH(fileNameIt != fileNames.end(), ("Map '%s' not found in file names map", mapNameIt->str()));
 
+#endif
 		const AsciiString& asciiMapName = fileNameIt->second;
 
 #if RTS_ZEROHOUR
 		//Patch 1.03 -- Purposely filter out these broken maps that exist in Generals.
-		if( !asciiMapName.compare( "maps\\armored fury\\armored fury.map" ) ||
-			!asciiMapName.compare( "maps\\scorched earth\\scorched earth.map" ) )
+		if( !asciiMapName.compare( FileSystem::normalizePathSeparators("maps\\armored fury\\armored fury.map") ) ||
+			!asciiMapName.compare( FileSystem::normalizePathSeparators("maps\\scorched earth\\scorched earth.map") ) )
 		{
 			continue;
 		}
 #endif
 
 		MapCache::iterator mapCacheIt = TheMapCache->find(asciiMapName);
+#if defined(GENONLINE)
+		DEBUG_ASSERTCRASH(mapCacheIt != TheMapCache->end(), ("Map '%s' not found in map cache.", asciiMapName.str()));
+#else
 		DEBUG_ASSERTCRASH(mapCacheIt != TheMapCache->end(), ("Map '%s' not found in map cache.", mapNameIt->str()));
+#endif
 		/*
 		if (it != TheMapCache->end())
 		{
@@ -996,7 +1217,7 @@ static Int doPopulateMapListbox( GameWindow *listbox, Bool useSystemMaps, Bool i
 		lbData.battleHonors = new SkirmishBattleHonors;
 
 		lbData.w = lbData.brutalImage ? lbData.brutalImage->getImageWidth() : 10;
-		lbData.w = min(GadgetListBoxGetColumnWidth(listbox, 0), lbData.w);
+		lbData.w = std::min(lbData.w, GadgetListBoxGetColumnWidth(listbox, 0));
 		lbData.h = lbData.w;
 	}
 
@@ -1012,7 +1233,9 @@ static Int doPopulateMapListbox( GameWindow *listbox, Bool useSystemMaps, Bool i
 	}
 	mapDir.toLower();
 
+#if !defined(GENONLINE)
 	MapNameList mapNames;
+#endif
 	MapDisplayToFileNameList fileNames;
 
 	// 0 Hour Remastered (mapselect track): two passes (favourites, then the rest) when the switch is on; one classic pass otherwise
@@ -1026,11 +1249,21 @@ static Int doPopulateMapListbox( GameWindow *listbox, Bool useSystemMaps, Bool i
 
 		for (; curNumPlayersInMap <= MAX_SLOTS; ++curNumPlayersInMap)
 		{
+#if defined(GENONLINE)
+			buildMapListForNumPlayers(fileNames, curNumPlayersInMap);
+#else
 			buildMapListForNumPlayers(mapNames, fileNames, curNumPlayersInMap);
+#endif
 
+#if defined(GENONLINE)
+			const Bool ok = addMapCollectionToMapListbox(lbData, mapDir, fileNames);
+#else
 			const Bool ok = addMapCollectionToMapListbox(lbData, mapDir, mapNames, fileNames);
+#endif
 
+#if !defined(GENONLINE)
 			mapNames.clear();
+#endif
 			fileNames.clear();
 
 			if (!ok)
@@ -1058,7 +1291,7 @@ static Int doPopulateMapListbox( GameWindow *listbox, Bool useSystemMaps, Bool i
 
 		if (lbData.selectionIndex >= bottomIndex)
 		{
-			Int newTop = max( 0, lbData.selectionIndex - max( 1, rowsOnScreen / 2 ) );
+			Int newTop = std::max( lbData.selectionIndex - std::max( rowsOnScreen / 2, 1 ), 0 );
 			//The trouble is that rowsOnScreen/2 can be zero if bottom is 1 and top is zero
 			GadgetListBoxSetTopVisibleEntry( listbox, newTop );
 		}
@@ -1096,17 +1329,8 @@ Bool isValidMap( AsciiString mapName, Bool isMultiplayer )
 		return FALSE;
 	TheMapCache->updateCache();
 
-	mapName.toLower();
-	MapCache::iterator it = TheMapCache->find(mapName);
-	if (it != TheMapCache->end())
-	{
-		if (isMultiplayer == it->second.m_isMultiplayer)
-		{
-			return TRUE;
-		}
-	}
-
-	return FALSE;
+	const MapMetaData *mapData = TheMapCache->findMap(mapName);
+	return mapData != nullptr && isMultiplayer == mapData->m_isMultiplayer;
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -1121,6 +1345,11 @@ AsciiString getDefaultMap( Bool isMultiplayer )
 	MapCache::iterator it = TheMapCache->begin();
 	for (; it != TheMapCache->end(); ++it)
 	{
+#if defined(GENONLINE)
+		// GenOnline @feature arcticdolphin 28/11/2026 The default map fits an 8 slot game.
+		if (!GenOnlineMapFitsSlots(it->second.m_numPlayers, GENONLINE_RETAIL_SLOTS))
+			continue;
+#endif
 		if (isMultiplayer == it->second.m_isMultiplayer)
 		{
 			return it->first;
@@ -1140,6 +1369,10 @@ AsciiString getDefaultOfficialMap()
 	MapCache::iterator it = TheMapCache->begin();
 	for (; it != TheMapCache->end(); ++it)
 	{
+#if defined(GENONLINE)
+		if (!GenOnlineMapFitsSlots(it->second.m_numPlayers, GENONLINE_RETAIL_SLOTS))
+			continue;
+#endif
 		if (it->second.m_isMultiplayer && it->second.m_isOfficial)
 		{
 			return it->first;
@@ -1154,17 +1387,44 @@ Bool isOfficialMap( AsciiString mapName )
 	if(!TheMapCache || mapName.isEmpty())
 		return FALSE;
 	TheMapCache->updateCache();
-	mapName.toLower();
-	MapCache::iterator it = TheMapCache->find(mapName);
-	if (it != TheMapCache->end())
-		return it->second.m_isOfficial;
-	return FALSE;
+	const MapMetaData *mapData = TheMapCache->findMap(mapName);
+	return mapData != nullptr && mapData->m_isOfficial;
 }
 
+
+#if defined(GENONLINE) && !defined(_WIN32)
+MapCache::iterator MapCache::find(const AsciiString& mapName)
+{
+	typedef std::map<AsciiString, MapMetaData> Base;
+	Base::iterator it = Base::find(mapName);
+	if (it != end())
+	{
+		return it;
+	}
+	const char separators[2][2] = { { '\\', '/' }, { '/', '\\' } };
+	for (Int i = 0; i < 2; ++i)
+	{
+		std::string converted(mapName.str());
+		std::replace(converted.begin(), converted.end(), separators[i][0], separators[i][1]);
+		AsciiString key;
+		key.set(converted.c_str());
+		it = Base::find(key);
+		if (it != end())
+		{
+			return it;
+		}
+	}
+	return end();
+}
+#endif
 
 const MapMetaData *MapCache::findMap(AsciiString mapName)
 {
 	mapName.toLower();
+
+	// TheSuperHackers @bugfix bobtista 14/09/2026 Use the same separators for cache keys and lookups.
+	mapName = FileSystem::normalizePathSeparators(mapName);
+
 	MapCache::iterator it = find(mapName);
 	if (it == end())
 		return nullptr;
@@ -1174,53 +1434,38 @@ const MapMetaData *MapCache::findMap(AsciiString mapName)
 // ------------------------------------------------------------------------------------------------
 /** Embed the pristine map into the xfer stream */
 // ------------------------------------------------------------------------------------------------
-static void copyFromBigToDir( const AsciiString& infile, const AsciiString& outfile )
+static Bool copyFromBigToDir( const AsciiString& infile, const AsciiString& outfile )
 {
-	// open the map file
-
 	File *file = TheFileSystem->openFile( infile.str(), File::READ | File::BINARY );
 	if( file == nullptr )
 	{
 		DEBUG_CRASH(( "copyFromBigToDir - Error opening source file '%s'", infile.str() ));
-		throw SC_INVALID_DATA;
+		return FALSE;
 	}
 
-	// how big is the map file
-	Int fileSize = file->seek( 0, File::END );
-
-
-	// rewind to beginning of file
+	const Int fileSize = file->seek( 0, File::END );
 	file->seek( 0, File::START );
 
-	// allocate buffer big enough to hold the entire map file
 	char *buffer = NEW char[ fileSize ];
-	if( buffer == nullptr )
-	{
-		DEBUG_CRASH(( "copyFromBigToDir - Unable to allocate buffer for file '%s'", infile.str() ));
-		throw SC_INVALID_DATA;
-	}
-
-	// copy the file to the buffer
-	if( file->read( buffer, fileSize ) < fileSize )
-	{
-		DEBUG_CRASH(( "copyFromBigToDir - Error reading from file '%s'", infile.str() ));
-		throw SC_INVALID_DATA;
-	}
-	// close the BIG file
+	const Bool readOk = file->read( buffer, fileSize ) == fileSize;
 	file->close();
+	DEBUG_ASSERTCRASH( readOk, ( "copyFromBigToDir - Error reading from file '%s'", infile.str() ) );
 
-	File *filenew = TheFileSystem->openFile( outfile.str(), File::WRITE | File::CREATE | File::BINARY );
-
-	if( !filenew || filenew->write(buffer, fileSize) < fileSize)
+	Bool writeOk = FALSE;
+	if( readOk )
 	{
-		DEBUG_CRASH(( "copyFromBigToDir - Error writing to file '%s'", outfile.str() ));
-		throw SC_INVALID_DATA;
+		File *filenew = TheFileSystem->openFile( outfile.str(), File::WRITE | File::CREATE | File::BINARY );
+		if( filenew != nullptr )
+		{
+			writeOk = filenew->write( buffer, fileSize ) == fileSize;
+			filenew->close();
+		}
+		DEBUG_ASSERTCRASH( writeOk, ( "copyFromBigToDir - Error writing to file '%s'", outfile.str() ) );
 	}
 
-	filenew->close();
-
-	// delete the buffer
 	delete [] buffer;
+
+	return writeOk;
 }
 
 Image *getMapPreviewImage( AsciiString mapName )
@@ -1240,7 +1485,7 @@ Image *getMapPreviewImage( AsciiString mapName )
 	for(Int i = 0; i < portableName.getLength(); ++i)
 	{
 		char c = portableName.getCharAt(i);
-		if (c == '\\' || c == ':')
+		if (isPathSeparator(c) || c == ':')
 			tempName.concat('_');
 		else
 			tempName.concat(c);
@@ -1265,16 +1510,7 @@ Image *getMapPreviewImage( AsciiString mapName )
 
 		mapPreviewDir.concat(name);
 
-		Bool success = false;
-		try
-		{
-			copyFromBigToDir(tgaName, mapPreviewDir);
-			success = true;
-		}
-		catch (...)
-		{
-			success = false;	// no rethrow
-		}
+		const Bool success = copyFromBigToDir(tgaName, mapPreviewDir);
 
 		if (success)
 		{
@@ -1336,7 +1572,8 @@ Image *getMapPreviewImage( AsciiString mapName )
 		ChunkInputStream *pStrm = &theInputStream;
 		pStrm->absoluteSeek(0);
 		DataChunkInput file( pStrm );
-		if (file.isValidFileType()) {	// Backwards compatible files aren't valid data chunk files.
+		if (file.isValidFileType()) {
+			// Backwards compatible files aren't valid data chunk files.
 			// Read the waypoints.
 			file.registerParser( "MapPreview", AsciiString::TheEmptyString, parseMapPreviewChunk );
 			if (!file.parse(nullptr)) {
