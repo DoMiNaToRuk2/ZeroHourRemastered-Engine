@@ -322,7 +322,9 @@ namespace ZHRNuke
 		float hc[3], hcBase[3], hcCol[3];
 		heatColour(h, hc);
 		heatColour(h * 0.58f, hcBase);
-		heatColour(h * 1.15f > 0.8f ? 0.8f : h * 1.15f, hcCol);	// the hot updraft stays yellow-orange longer than the ball (never white)
+		// the hot updraft stays yellow-orange longer than the ball (never white), like the classic GLA nuke's yellow column
+		const float hk = sqrtf(h);
+		heatColour(hk > 0.8f ? 0.8f : hk, hcCol);
 		const float flash = expf(-t / 0.5f);
 		const float E = 6.0f * flash + 3.4f * powf(h, 1.8f);
 		const float Ef = E - 6.0f * flash;
@@ -354,7 +356,7 @@ namespace ZHRNuke
 		co.squash = 0.8f;
 		co.c[2] = zb - 0.32f * Rb;
 		co.density = s.fade * smooth(0.3f, 1.6f, t);
-		setAlbedo(co, mixf(0.2f, 0.26f, cool), mixf(0.2f, 0.25f, cool), mixf(0.15f, 0.23f, cool));
+		setAlbedo(co, mixf(0.13f, 0.2f, cool), mixf(0.12f, 0.19f, cool), mixf(0.11f, 0.18f, cool));
 		setEmit(co, hcBase, 0.05f * E);
 		co.billow = 0.8f;
 
@@ -377,9 +379,9 @@ namespace ZHRNuke
 		fc.rx = Rb * 0.48f;
 		fc.rz = colTop > 1.0f ? colTop : 1.0f;
 		fc.squash = 1.25f;
-		fc.density = s.fade * smooth(baseTop * 0.8f, baseTop + 0.5f * Rb, colTop) * smooth(0.12f, 0.32f, h) * 0.8f;
-		setAlbedo(fc, mixf(0.62f, 0.40f, cool), mixf(0.46f, 0.36f, cool), mixf(0.34f, 0.32f, cool));
-		setEmit(fc, hcCol, 1.3f * powf(h, 0.9f) * (1.0f - flash));
+		fc.density = s.fade * smooth(baseTop * 0.8f, baseTop + 0.5f * Rb, colTop) * smooth(0.2f, 0.4f, h) * 0.8f;
+		setAlbedo(fc, 0.62f, 0.46f, 0.30f);
+		setEmit(fc, hcCol, 1.3f * hk * (1.0f - flash));
 		fc.billow = 1.0f;
 
 		// the wide grey dust ring the classic Nuclear Missile throws along the ground
@@ -649,7 +651,7 @@ namespace ZHRNuke
 				{
 					// the rest is lit by the ball (the collar's underside, the base smoke from above)
 					for (int k = 0; k < 3; ++k)
-						d.glowColor[k] = cap64(s.light.col[k] * (id == P_RIM ? 0.9f : 0.6f) + em[k] * 1.2f);
+						d.glowColor[k] = cap64(s.light.col[k] * (id == P_RIM ? 0.4f : 0.6f) + em[k] * 1.2f);
 					d.glowX = s.light.p[0]; d.glowY = s.light.p[1];
 					d.glowZ = id == P_CAP || id == P_SURGE ? p.c[2] + p.rz : s.light.p[2];
 					d.glowRadius = id == P_SURGE ? p.rx + p.rz : (id == P_CAP ? p.rx * 1.3f : s.light.radius * 0.8f);
