@@ -262,6 +262,7 @@ const Int MAX_ENABLED_MODULES								= 16;
 /*static*/ Anim2DTemplate**	Drawable::s_animationTemplates = nullptr;
 #ifdef DIRTY_CONDITION_FLAGS
 /*static*/ Int							Drawable::s_modelLockCount = 0;
+/*static*/ Int							Drawable::s_dirtyModelCount = 0;
 #endif
 
 // ------------------------------------------------------------------------------------------------
@@ -471,6 +472,7 @@ Drawable::Drawable( const ThingTemplate *thingTemplate, DrawableStatusBits statu
 
 #ifdef DIRTY_CONDITION_FLAGS
 	m_isModelDirty = true;
+	++s_dirtyModelCount;
 #endif
 
 	m_hidden = false;
@@ -573,6 +575,10 @@ Drawable::Drawable( const ThingTemplate *thingTemplate, DrawableStatusBits statu
 Drawable::~Drawable()
 {
 	Int i;
+
+#ifdef DIRTY_CONDITION_FLAGS
+	setModelDirtyFlag(false);	// 0 Hour Remastered perf: keep s_dirtyModelCount in step
+#endif
 
 	if( m_constructDisplayString )
 		TheDisplayStringManager->freeDisplayString( m_constructDisplayString );
@@ -4426,7 +4432,7 @@ void Drawable::clearAndSetModelConditionFlags(const ModelConditionFlags& clr, co
 		return;
 
 #ifdef DIRTY_CONDITION_FLAGS
-	m_isModelDirty = true;
+	setModelDirtyFlag(true);
 #else
 	replaceModelConditionStateInDrawable();
 #endif
@@ -4454,7 +4460,7 @@ void Drawable::replaceModelConditionFlags( const ModelConditionFlags &flags, Boo
 	}
 	else
 	{
-		m_isModelDirty = true;
+		setModelDirtyFlag(true);
 	}
 #else
 	replaceModelConditionStateInDrawable();
@@ -4465,7 +4471,7 @@ void Drawable::replaceModelConditionFlags( const ModelConditionFlags &flags, Boo
 void Drawable::replaceModelConditionStateInDrawable()
 {
 	// TheSuperHackers @info Set not dirty early to avoid recursive calls from within getDrawModules().
-	m_isModelDirty = false;
+	setModelDirtyFlag(false);
 
 	// TheSuperHackers @bugfix Remove and re-add the terrain decal before processing the individual draw
 	// modules, because the terrain decal is applied to the first draw module only, and the new first
@@ -5713,7 +5719,7 @@ void Drawable::xfer( Xfer *xfer )
 	if( xfer->getXferMode() == XFER_SAVE )
 		DEBUG_ASSERTCRASH( m_isModelDirty == FALSE, ("Drawable::xfer - m_isModelDirty is not FALSE!") );
 	else
-		m_isModelDirty = TRUE;
+		setModelDirtyFlag(TRUE);
 #endif
 
   if( xfer->getXferMode() == XFER_LOAD )
@@ -5863,7 +5869,15 @@ const Locomotor* Drawable::getLocomotor() const
 #ifdef DIRTY_CONDITION_FLAGS
 /*static*/ void Drawable::friend_lockDirtyStuffForIteration()
 {
-	if (s_modelLockCount == 0)
+	// 0 Hour Remastered perf: when no drawable is dirty every getDrawModules() call below is a no-op, so skip the walk.
+#ifdef RTS_DEBUG
+	if (s_modelLockCount == 0 && s_dirtyModelCount <= 0 && TheGameClient)
+	{
+		for (Drawable* d = TheGameClient->firstDrawable(); d != nullptr; d = d->getNextDrawable())
+			DEBUG_ASSERTCRASH(!d->m_isModelDirty, ("Drawable dirty count out of step"));
+	}
+#endif
+	if (s_modelLockCount == 0 && s_dirtyModelCount > 0)
 	{
 		if (TheGameClient)	// WB has no GameClient!
 		{

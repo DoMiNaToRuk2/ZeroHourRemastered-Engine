@@ -816,6 +816,8 @@ private:
 
 #ifdef DIRTY_CONDITION_FLAGS
 	static Int							s_modelLockCount;
+	static Int							s_dirtyModelCount;	///< 0 Hour Remastered perf: how many drawables have m_isModelDirty set; the lock walk is skipped when 0
+	void setModelDirtyFlag(Bool dirty) { if (dirty != m_isModelDirty) { m_isModelDirty = dirty; s_dirtyModelCount += dirty ? 1 : -1; } }
 #endif
 
 
