@@ -104,9 +104,9 @@ public:
 	void update();
 	void reset();
 	void demo();	///< testing aid -remasterBuildingDebrisDemo (see GlobalData.h)
+	void loadOnce();	///< also called while a map loads (W3DRemasterDebris_Prepare)
 
 private:
-	void loadOnce();
 	void freeSlot(DebrisSlot& s);
 	int burst(Drawable* draw, int mode);	///< mode 0 break-up, 1 a few pieces fall off a badly damaged building (it stays up), 2 one or two bits (first damage), 3 late fall (a few more pieces out of the collapse a moment after mode 0); returns pieces placed or a negative skip reason
 	void event(Drawable* draw, int mode);	///< burst + the -remasterBuildingDebris log line
@@ -1597,7 +1597,7 @@ int W3DRemasterDebris_IsOn()
 	return on ? 1 : 0;
 }
 
-void W3DRemasterDebris_Update()
+static void W3DRemasterDebris_Create()
 {
 	if (s_checked < 0)
 	{
@@ -1610,6 +1610,20 @@ void W3DRemasterDebris_Update()
 			debrisLog("RemasterBuildingDebris: on%s", "");
 		}
 	}
+}
+
+void W3DRemasterDebris_Prepare()
+{
+	if (TheGlobalData != nullptr && TheGlobalData->m_headless)
+		return;	// headless: no asset manager to load models with, and nothing is drawn
+	W3DRemasterDebris_Create();
+	if (s_manager != nullptr)
+		s_manager->loadOnce();
+}
+
+void W3DRemasterDebris_Update()
+{
+	W3DRemasterDebris_Create();
 	if (s_manager != nullptr)
 	{
 		s_manager->demo();

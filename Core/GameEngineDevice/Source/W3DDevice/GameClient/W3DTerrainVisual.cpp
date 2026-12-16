@@ -65,6 +65,7 @@
 #include "WW3D2/coltest.h"
 #include "WW3D2/assetmgr.h"
 #include "GameClient/RemasterNewFire.h"
+#include "GameClient/RemasterMapPrepare.h"
 
 
 
@@ -635,6 +636,7 @@ Bool W3DTerrainVisual::load( AsciiString filename )
 	// Zero Hour Remastered (new fire): make the fire pictures during loading, not on the first fire of the match (a ~170 ms
 	// freeze there). Drawing only.
 	RemasterNewFire_Prepare();
+	W3DRemasterDebris_Prepare();	// the debris models now, not at the first building collapse (100+ ms)
 
 #if defined(RTS_DEBUG)
 	// Icon drawing utility object for pathfinding.

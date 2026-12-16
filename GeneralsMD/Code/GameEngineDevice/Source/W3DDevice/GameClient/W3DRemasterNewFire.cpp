@@ -209,6 +209,8 @@ Int RemasterNewFire_KindOf(ParticleSystem* sys)
 
 void RemasterNewFire_Prepare()
 {
+	if (TheGlobalData != nullptr && TheGlobalData->m_headless)
+		return;	// no drawing device without a window (autotests, headless replays): nothing to make, nothing to draw
 	if (RemasterNewFire_On())
 		makeTextures();
 }
