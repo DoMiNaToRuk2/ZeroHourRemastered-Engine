@@ -6,13 +6,19 @@
 
 namespace RemasterAutoTrim
 {
-	enum { MAX_LEVEL = 4 };
+	// perffix (weak PCs, 2026-12-16): levels 5..8 take out the big costs (render scale, occlusion, water shading, TAA, the
+	// shadow map below 2048); level 2 also gives the shadows simple edges. A fast GPU never trims, so its picture is unchanged.
+	enum { MAX_LEVEL = 8 };
 	const float DEFAULT_TARGET_FPS = 55.0f;	///< slower than this for TRIM_SECONDS = one step down
 	const float TRIM_SECONDS = 1.0f;
+	const float TRIM_SECONDS_FAST = 0.5f;	///< perffix: below half the target a step goes after this (8 steps take seconds, not half a minute)
 	const float SETTLE_SECONDS = 0.5f;	///< after a change the next second starts counting only after this
 	const float RESTORE_SECONDS = 3.0f;	///< comfortably fast for this long = one step back (doubles when a restore did not hold)
 	const float RESTORE_SECONDS_MAX = 60.0f;
-	const float HITCH_SECONDS = 0.25f;	///< a frame longer than this is a load or a one-off stall: trimming cannot help it, not counted
+	const float HITCH_SECONDS = 0.25f;	///< a frame longer than this is a load or a one-off stall: trimming cannot help it, not counted...
+	const float HITCH_EMA_FACTOR = 3.0f;	///< perffix: ...unless it is no longer than this x the smoothed frame (a steady 3 fps is not a hitch)
+	const int HITCH_RUN = 3;	///< perffix: ...or the HITCH_RUN-th long frame in a row (the first frames of a game already that slow)
+	const float STALL_SECONDS = 1.0f;	///< perffix: a frame longer than this is never counted (a load, a window drag)
 
 	struct Controller
 	{
@@ -23,6 +29,8 @@ namespace RemasterAutoTrim
 		float sinceRestore;	///< seconds since the last step came back
 		float calm;	///< seconds at level 0 without a trim
 		int level, trims, restores;
+		int longRun;	///< perffix: long frames (over HITCH_SECONDS) in a row
+		bool counted;	///< perffix: the last frame given to step() was counted
 
 		/// target: frames per second wanted (0 = the default 55); cap: the frame-rate limit in use (0 = none)
 		void reset(float target, float cap)
@@ -38,6 +46,28 @@ namespace RemasterAutoTrim
 			restoreWait = RESTORE_SECONDS;
 			sinceRestore = 1000.0f;
 			level = trims = restores = 0;
+			longRun = 0;
+			counted = false;
+		}
+
+		/// perffix: whether a frame of dt seconds counts. Before 2026-12-16 every frame over HITCH_SECONDS was skipped, so a GPU
+		/// at 3-4 fps never trimmed (Remastered at 1600x900 on an integrated GPU stayed at level 1 at 3 fps).
+		bool counts(float dt)
+		{
+			if (!(dt > 0.0f) || dt > STALL_SECONDS)
+			{
+				longRun = 0;
+				return false;
+			}
+			if (dt <= HITCH_SECONDS)
+			{
+				longRun = 0;
+				return true;
+			}
+			++longRun;
+			if (ema > 0.0f && dt <= ema * HITCH_EMA_FACTOR)
+				return true;
+			return longRun >= HITCH_RUN;
 		}
 
 		float fps() const { return ema > 0.0f ? 1.0f / ema : 0.0f; }
@@ -45,7 +75,8 @@ namespace RemasterAutoTrim
 		/// One drawn frame of dt seconds. Returns +1 when one more step was trimmed, -1 when one came back, else 0.
 		int step(float dt)
 		{
-			if (!(dt > 0.0f) || dt > HITCH_SECONDS)
+			counted = counts(dt);
+			if (!counted)
 				return 0;
 			if (ema <= 0.0f)
 				ema = dt;
@@ -68,11 +99,11 @@ namespace RemasterAutoTrim
 					slow = slow + dt > 0.0f ? 0.0f : slow + dt;
 				fast = now >= restoreFps ? fast + dt : 0.0f;
 			}
-			if (slow >= TRIM_SECONDS)
+			if (slow >= (now < targetFps * 0.5f ? TRIM_SECONDS_FAST : TRIM_SECONDS))
 			{
 				if (level >= MAX_LEVEL)
 				{
-					slow = TRIM_SECONDS;	// nothing left to drop
+					slow = TRIM_SECONDS_FAST;	// nothing left to drop
 					return 0;
 				}
 				++level;
@@ -112,13 +143,17 @@ namespace RemasterAutoTrim
 		{
 		case 0: return "everything drawn";
 		case 1: return "no heat haze / air ring, no new rotor-wash dust";
-		case 2: return "+ ambient occlusion at Low";
+		case 2: return "+ ambient occlusion at Low, simple shadow edges";
 		case 3: return "+ sun shadow map one size smaller";
-		default: return "+ shadow map two sizes smaller (never below 2048)";
+		case 4: return "+ shadow map two sizes smaller (not below 2048 yet)";
+		case 5: return "+ render scale 1.0";
+		case 6: return "+ no ambient occlusion";
+		case 7: return "+ classic water, no TAA";
+		default: return "+ shadow map down to 1024";
 		}
 	}
 
-	/// The shadow map's side at a level (never below 2048, never above the chosen size)
+	/// The shadow map's side at a level (never above the chosen size; not below 2048 before level 8, never below 1024)
 	inline unsigned shadowMapSize(unsigned chosen, int level)
 	{
 		unsigned size = chosen ? chosen : 4096u;
@@ -126,6 +161,16 @@ namespace RemasterAutoTrim
 			size /= 2u;
 		if (level >= 4 && size > 2048u)
 			size /= 2u;
+		if (level >= 8 && size > 1024u)
+			size = 1024u;
 		return size;
 	}
+
+	// perffix: what each level takes out (the renderer set-up code reads these)
+	inline bool simpleShadowEdges(int level) { return level >= 2; }
+	inline bool aoLow(int level) { return level >= 2; }
+	inline bool noRenderScale(int level) { return level >= 5; }
+	inline bool noAo(int level) { return level >= 6; }
+	inline bool noWater(int level) { return level >= 7; }
+	inline bool noTaa(int level) { return level >= 7; }
 }
