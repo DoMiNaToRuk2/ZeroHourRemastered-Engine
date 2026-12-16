@@ -58,6 +58,8 @@ namespace
 		float blastFrame;	///< logic frame of the blast (fractional)
 		float age;			///< seconds since the blast
 		float life;			///< the classic effect's life
+		ZHRNuke::Profile prof;	///< the classic effect of this blast, measured from its own particle systems
+		unsigned int partsSeen;	///< bit per Part already measured into prof
 		float seed;			///< 0..1000: another look per blast (from its place, no random numbers)
 		float nextLog;		///< age (s) of the next "cloud" log line (release log, a few per blast)
 	};
@@ -160,13 +162,96 @@ namespace
 	/// gives the later ones an initial delay inside the system, so every part is seen at the blast itself.
 	float partDelay(int family, int part) { (void)family; (void)part; return 0.0f; }
 
+	/// The FX lists' own start delay of each part (seconds; the same in every mushroom FX list of the game's data).
+	float fxDelay(int family, int part)
+	{
+		switch (part)
+		{
+		case PART_EXPLOSION: return 0.2f;
+		case PART_STEM: return family == ZHRNuke::FAMILY_SMALL ? 0.2f : 2.0f;
+		case PART_MRING: return 1.0f;
+		case PART_CLOUDRING: return 2.0f;
+		case PART_SHOCK: return 0.2f;
+		default: return 0.0f;
+		}
+	}
+
+	/// How far something moves in n particle frames that starts at speed v and is multiplied by d every frame (the particle
+	/// update: v *= d; p += v).
+	float travel(float v, float d, float n)
+	{
+		if (d <= 0.0f || n <= 0.0f)
+			return 0.0f;
+		if (d >= 0.9999f)
+			return v * n;
+		return v * d * (1.0f - powf(d, n)) / (1.0f - d);
+	}
+
+	float midValue(const GameClientRandomVariable& r) { return 0.5f * (r.getMinimumValue() + r.getMaximumValue()); }
+
+	/// Measures one classic part of a blast into its profile, read only from the system's settings (no random numbers drawn).
+	/// offZ = the system's height above the ground (the FX list's offset). Particle frames are 30 per second.
+	void measurePart(ZHRNuke::Profile& P, int family, int part, const ParticleSystemInfo& t, float offZ)
+	{
+		const float L = t.m_lifetime.getMaximumValue();
+		if (L < 1.0f || L > 5000.0f)
+			return;
+		const float size = midValue(t.m_startSize) + travel(midValue(t.m_sizeRate), midValue(t.m_sizeRateDamping), L);
+		const float half = 0.5f * (size > 0.0f ? size : 0.0f);
+		const float vd = midValue(t.m_velDamping);
+		float emitR = 0.0f;
+		if (t.m_emissionVolumeType == ParticleSystemInfo::CYLINDER)
+			emitR = t.m_emissionVolume.cylinder.radius;
+		else if (t.m_emissionVolumeType == ParticleSystemInfo::SPHERE)
+			emitR = t.m_emissionVolume.sphere.radius;
+		float vr = 0.0f, vup = 0.0f;
+		switch (t.m_emissionVelocityType)
+		{
+		case ParticleSystemInfo::CYLINDRICAL: vr = midValue(t.m_emissionVelocity.cylindrical.radial); vup = midValue(t.m_emissionVelocity.cylindrical.normal); break;
+		case ParticleSystemInfo::OUTWARD: vr = midValue(t.m_emissionVelocity.outward.speed); break;
+		case ParticleSystemInfo::HEMISPHERICAL: vr = vup = 0.7f * midValue(t.m_emissionVelocity.hemispherical.speed); break;
+		case ParticleSystemInfo::SPHERICAL: vr = midValue(t.m_emissionVelocity.spherical.speed); break;
+		default: break;
+		}
+		// the particles have mostly faded by 60% of their life: that is where the visible edge is
+		const float rad = fabsf(emitR + travel(vr, vd, L * 0.6f));
+		const float rise = t.m_driftVelocity.z * L + travel(vup, vd, L);
+		const float delay = fxDelay(family, part);
+		const float end = delay + ((float)t.m_systemLifetime + L) * (1.0f / 30.0f);
+		if (offZ < 0.0f)
+			offZ = 0.0f;
+		switch (part)
+		{
+		case PART_EXPLOSION:
+			P.fireR = rad + half; P.fireZ0 = offZ; P.fireZ1 = offZ + rise * 0.75f; P.fireT0 = delay; P.fireT1 = end;
+			break;
+		case PART_CLOUDRING:
+			P.capR = rad + half; P.capZ0 = offZ; P.capZ1 = offZ + rise; P.capT0 = delay; P.capT1 = end;
+			break;
+		case PART_MRING:
+			P.ringR = rad; P.ringZ0 = offZ; P.ringZ1 = offZ + rise; P.ringT0 = delay; P.ringT1 = end;
+			break;
+		case PART_STEM:
+			P.stemR = half + 0.5f * emitR; P.stemTop = offZ + rise; P.stemT0 = delay; P.stemT1 = end;
+			break;
+		case PART_SHOCK:
+			P.surgeR = emitR + (vr > 0.0f ? travel(vr, vd, L * 0.6f) : 0.0f) + half * 0.5f;
+			break;
+		default:
+			return;
+		}
+		ZHRNuke::finishProfile(P);
+	}
+
+	const char* familyName(int f) { return f == ZHRNuke::FAMILY_BIG ? "big" : (f == ZHRNuke::FAMILY_GLA ? "gla" : "small"); }
+
 	Kind classify(const AsciiString& name)
 	{
 		Kind k = { ZHRNuke::FAMILY_NONE, PART_NONE };
 		const char* n = name.str();
 		const char* rest = nullptr;
 		if (_strnicmp(n, "NukeCannon", 10) == 0) { k.family = ZHRNuke::FAMILY_SMALL; rest = n + 10; }
-		else if (_strnicmp(n, "NukeGLA", 7) == 0) { k.family = ZHRNuke::FAMILY_BIG; rest = n + 7; }
+		else if (_strnicmp(n, "NukeGLA", 7) == 0) { k.family = ZHRNuke::FAMILY_GLA; rest = n + 7; }
 		else if (_strnicmp(n, "NukeBaikonur", 12) == 0) return k;	// green campaign nuke: stays classic
 		else if (_strnicmp(n, "Nuke", 4) == 0) { k.family = ZHRNuke::FAMILY_BIG; rest = n + 4; }
 		else return k;
@@ -185,11 +270,11 @@ namespace
 	// ---- the shared cloud renderer (cloudcore, W3DRemasterClouds.h): drawn in immediate mode, every drawn frame ----
 	bool cloudsAvailable() { return W3DRemasterClouds_Drawing(); }
 
-	/// Testing aid: -remasterNukeCloudDemo <frame>@<x>@<y>@big|small[/...] plays the real FX list (FX_Nuke or
-	/// WeaponFX_NukeCannon: flash, sound, shake, the classic systems) at that place - client effects only.
+	/// Testing aid: -remasterNukeCloudDemo <frame>@<x>@<y>@big|small|<FX list name>[/...] plays the real FX list (FX_Nuke,
+	/// WeaponFX_NukeCannon or the one named: flash, sound, shake, the classic systems) at that place - client effects only.
 	void demo()
 	{
-		struct Group { int frame; float x, y; char kind[16]; bool done; };
+		struct Group { int frame; float x, y; char kind[64]; bool done; };
 		static Group s_groups[8];
 		static int s_groupCount = -1;
 		if (s_groupCount < 0)
@@ -205,7 +290,7 @@ namespace
 					if (next != nullptr)
 						*next++ = 0;
 					Group g = { 0, 0.0f, 0.0f, { 0 }, false };
-					if (sscanf(p, "%d@%f@%f@%15s", &g.frame, &g.x, &g.y, g.kind) == 4)
+					if (sscanf(p, "%d@%f@%f@%63s", &g.frame, &g.x, &g.y, g.kind) == 4)
 						s_groups[s_groupCount++] = g;
 					else
 						NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterNukeCloud: demo: cannot read '%s' (want frame@x@y@big|small)", p);
@@ -223,7 +308,8 @@ namespace
 			if (g.done || now < g.frame || now > g.frame + 30)
 				continue;
 			g.done = true;
-			const char* fx = _stricmp(g.kind, "small") == 0 ? "WeaponFX_NukeCannon" : "FX_Nuke";
+			// big, small, or the name of any FX list (e.g. Nuke_WeaponFX_NapalmMissileDetonation, the Nuke Battlemaster death)
+			const char* fx = _stricmp(g.kind, "small") == 0 ? "WeaponFX_NukeCannon" : (_stricmp(g.kind, "big") == 0 ? "FX_Nuke" : g.kind);
 			const FXList* list = TheFXListStore->findFXList(fx);
 			Coord3D pos;
 			pos.x = g.x;
@@ -265,7 +351,8 @@ void RemasterNukeCloud_FrameBegin()
 		e.age = age;
 		ZHRNuke::Shape shape;
 		// the cloud stays where the game's effect is; the shared wind moves its billows (windDrift), not the cloud
-		if (!ZHRNuke::shapeAt(e.family, e.age, e.life, e.x, e.y, e.z, 0.0f, 0.0f, shape))
+		e.life = e.prof.life;
+		if (!ZHRNuke::shapeAt(e.prof, e.age, e.x, e.y, e.z, 0.0f, 0.0f, shape))
 		{
 			s_events[i] = s_events.back();
 			s_events.pop_back();
@@ -284,7 +371,7 @@ void RemasterNukeCloud_FrameBegin()
 					NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterNukeCloud: scene light diffuse (%.2f, %.2f, %.2f) time of day %d -> night %.2f",
 						(double)dl.red, (double)dl.green, (double)dl.blue, (int)TheGlobalData->m_timeOfDay, (double)night);
 			}
-			int n = ZHRNuke::toClouds(e.family, shape, e.age, e.life, e.x, e.y, e.z, e.seed, clouds, night);
+			int n = ZHRNuke::toClouds(shape, e.age, e.life, e.x, e.y, e.z, e.seed, clouds, night);
 			debugVariant(clouds, n, e.age, e.life, e.x, e.y, e.z);
 			int added = 0;
 			for (int c = 0; c < n; ++c)
@@ -292,6 +379,13 @@ void RemasterNukeCloud_FrameBegin()
 			// what is handed to the renderer, a few lines per blast (at 0.5, 3, 6, 12 s) - to check the game against the harness
 			if (n > 0 && e.age >= e.nextLog && s_eventCount <= 8)
 			{
+				if (e.nextLog < 0.6f)
+				{
+					const ZHRNuke::Profile& P = e.prof;
+					NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterNukeCloud: %s profile (parts %x): fire r%.0f z%.0f-%.0f %.1f-%.1f s, cap r%.0f z%.0f-%.0f %.1f-%.1f s, ring r%.0f, stem r%.0f top %.0f, ground r%.0f, life %.1f s",
+						familyName(e.family), e.partsSeen, P.fireR, P.fireZ0, P.fireZ1, P.fireT0, P.fireT1, P.capR, P.capZ0, P.capZ1, P.capT0, P.capT1,
+						P.ringR, P.stemR, P.stemTop, P.surgeR, P.life);
+				}
 				const W3DRemasterCloudDesc& d = clouds[0];
 				NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterNukeCloud: cloud at %.1f s: %d of %d added; [0] shape %d at (%.0f, %.0f, %.0f) radius %.0f height %.0f density %.2f opacity %.2f",
 					(double)e.age, added, n, (int)d.shape, (double)d.x, (double)d.y, (double)d.z, (double)d.radius, (double)d.height, (double)d.density, (double)d.opacity);
@@ -337,15 +431,23 @@ Bool RemasterNukeCloud_SkipSystem(ParticleSystem* sys)
 		Coord3D pos;
 		sys->getPosition(&pos);
 		const float delay = partDelay(k.family, k.part);
-		const float reach = k.family == ZHRNuke::FAMILY_BIG ? 250.0f : 120.0f;
+		const float reach = k.family == ZHRNuke::FAMILY_SMALL ? 120.0f : 250.0f;
+		const float groundZ = TheTerrainLogic != nullptr ? TheTerrainLogic->getGroundHeight(pos.x, pos.y) : pos.z;
 		bool known = false;
 		for (size_t i = 0; i < s_events.size(); ++i)
 		{
-			const Event& e = s_events[i];
+			Event& e = s_events[i];
 			const float dx = e.x - pos.x, dy = e.y - pos.y;
 			if (e.family == k.family && dx * dx + dy * dy < reach * reach && fabsf((s_now - e.blastFrame) * (1.0f / (float)LOGICFRAMES_PER_SECOND) - delay) < 1.5f)
 			{
 				known = true;
+				// another part of this blast: measure it (the FX list makes all its parts in one frame, before the cloud is drawn)
+				if ((e.partsSeen & (1u << k.part)) == 0)
+				{
+					e.partsSeen |= 1u << k.part;
+					measurePart(e.prof, k.family, k.part, *sys, pos.z - e.z);
+					e.life = e.prof.life;
+				}
 				break;
 			}
 		}
@@ -355,17 +457,21 @@ Bool RemasterNukeCloud_SkipSystem(ParticleSystem* sys)
 			e.family = k.family;
 			e.x = pos.x;
 			e.y = pos.y;
-			e.z = TheTerrainLogic != nullptr ? TheTerrainLogic->getGroundHeight(pos.x, pos.y) : pos.z;
+			e.z = groundZ;
 			e.age = delay;
 			e.blastFrame = s_now - delay * (float)LOGICFRAMES_PER_SECOND;
-			e.life = ZHRNuke::classicLife(k.family);
+			ZHRNuke::defaultProfile(k.family, e.prof);
+			e.partsSeen = 1u << k.part;
+			measurePart(e.prof, k.family, k.part, *sys, pos.z - groundZ);
+			ZHRNuke::finishProfile(e.prof);
+			e.life = e.prof.life;
 			e.seed = fmodf(fabsf(pos.x * 0.37f + pos.y * 0.73f), 1000.0f);
 			e.nextLog = 0.5f;
 			s_events.push_back(e);
 			++s_eventCount;
 			if (s_eventCount <= 20)
 				NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterNukeCloud: nuke %u (%s, from '%s') at (%.0f, %.0f, %.0f), %.1f s, renderer %s",
-					s_eventCount, k.family == ZHRNuke::FAMILY_BIG ? "big" : "small", tmpl->getName().str(), e.x, e.y, e.z, e.life,
+					s_eventCount, familyName(k.family), tmpl->getName().str(), e.x, e.y, e.z, e.life,
 					s_available ? "on" : "off (classic)");
 		}
 	}

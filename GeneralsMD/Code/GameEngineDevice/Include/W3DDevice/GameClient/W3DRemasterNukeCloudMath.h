@@ -32,7 +32,7 @@
 
 namespace ZHRNuke
 {
-	enum Family { FAMILY_NONE = 0, FAMILY_BIG = 1, FAMILY_SMALL = 2, FAMILY_COUNT = 3 };
+	enum Family { FAMILY_NONE = 0, FAMILY_BIG = 1, FAMILY_SMALL = 2, FAMILY_GLA = 3, FAMILY_COUNT = 4 };
 	enum PrimType { PRIM_ELLIPSOID = 0, PRIM_TORUS = 1, PRIM_CAPSULE = 2 };
 	enum PrimId { P_FIREBALL = 0, P_CAP = 1, P_RIM = 2, P_STEM = 3, P_SURGE = 4, PRIM_COUNT = 5 };
 
@@ -60,6 +60,8 @@ namespace ZHRNuke
 		Prim prim[PRIM_COUNT];
 		Light light;
 		float fade;			///< overall 0..1 (already multiplied into every density)
+		float scale;		///< profileScale(): billow size and light reach
+		float uScale;		///< age -> "Nuclear Missile fireball seconds" (the colour and heat clock)
 		float bounds[3];	///< centre of a box that holds everything
 		float extent[3];	///< half sizes of that box
 	};
@@ -69,9 +71,78 @@ namespace ZHRNuke
 	inline float rise(float t, float tau) { return 1.0f - expf(-t / tau); }
 	inline float mixf(float a, float b, float t) { return a + (b - a) * t; }
 
-	/// Classic life of each family in seconds (fallback when the templates cannot be read): big = 2 s delay + (10 + 600) frames,
-	/// small = 2 s + (10 + 175) frames.
-	inline float classicLife(int family) { return family == FAMILY_BIG ? 22.33f : 8.17f; }
+	/// The classic effect of ONE blast, measured from the game's own particle systems (W3DRemasterNukeCloud.cpp reads each
+	/// system's template: lifetime, size growth, drift, emission radius and speed, and its height above the ground). Heights are
+	/// above the ground, times are seconds since the blast. The new cloud follows these, so every mushroom source keeps the
+	/// size, height, timing and proportions of its own classic effect (Nuke Cannon shell / Nuke Battlemaster death small and
+	/// low and short, Nuclear Missile big and long).
+	struct Profile
+	{
+		float fireR, fireZ0, fireZ1, fireT0, fireT1;	///< fireball (MushroomExplosion): outer radius, centre height start / end, start / end
+		float capR, capZ0, capZ1, capT0, capT1;			///< cap (MushroomCloudRing): outer radius, height start / end, start / end
+		float ringR, ringZ0, ringZ1, ringT0, ringT1;	///< hot rolling ring (MushroomRing)
+		float stemR, stemTop, stemT0, stemT1;			///< stem (MushroomStem): outer radius, top, start / end
+		float surgeR;									///< ground ring (Shockwave)
+		float life;										///< when the last part is gone
+	};
+
+	/// The classic numbers of each family (INIZH.big, FX list offsets and delays included), used for any part that is not seen.
+	inline void defaultProfile(int family, Profile& p)
+	{
+		if (family == FAMILY_SMALL)
+		{
+			// NukeCannon* (Nuke Cannon shell, Nuke Battlemaster / Overlord death, nuke MiG, Helix bomb, carpet bomb, power plant)
+			p.fireR = 31.0f; p.fireZ0 = 40.0f; p.fireZ1 = 74.0f; p.fireT0 = 0.2f; p.fireT1 = 6.87f;
+			p.capR = 24.0f; p.capZ0 = 45.0f; p.capZ1 = 106.0f; p.capT0 = 2.0f; p.capT1 = 8.17f;
+			p.ringR = 30.0f; p.ringZ0 = 35.0f; p.ringZ1 = 65.0f; p.ringT0 = 1.0f; p.ringT1 = 4.83f;
+			p.stemR = 20.0f; p.stemTop = 80.0f; p.stemT0 = 0.2f; p.stemT1 = 5.7f;
+			p.surgeR = 34.0f; p.life = 8.17f;
+		}
+		else if (family == FAMILY_GLA)
+		{
+			p.fireR = 57.0f; p.fireZ0 = 90.0f; p.fireZ1 = 190.0f; p.fireT0 = 0.2f; p.fireT1 = 18.5f;
+			p.capR = 80.0f; p.capZ0 = 105.0f; p.capZ1 = 255.0f; p.capT0 = 2.0f; p.capT1 = 22.33f;
+			p.ringR = 45.0f; p.ringZ0 = 50.0f; p.ringZ1 = 170.0f; p.ringT0 = 1.0f; p.ringT1 = 14.8f;
+			p.stemR = 40.0f; p.stemTop = 207.0f; p.stemT0 = 2.0f; p.stemT1 = 16.2f;
+			p.surgeR = 120.0f; p.life = 22.33f;
+		}
+		else
+		{
+			// Nuke* (Nuclear Missile)
+			p.fireR = 57.0f; p.fireZ0 = 90.0f; p.fireZ1 = 180.0f; p.fireT0 = 0.2f; p.fireT1 = 13.5f;
+			p.capR = 88.0f; p.capZ0 = 105.0f; p.capZ1 = 345.0f; p.capT0 = 2.0f; p.capT1 = 22.33f;
+			p.ringR = 50.0f; p.ringZ0 = 50.0f; p.ringZ1 = 250.0f; p.ringT0 = 1.0f; p.ringT1 = 14.8f;
+			p.stemR = 45.0f; p.stemTop = 280.0f; p.stemT0 = 2.0f; p.stemT1 = 16.2f;
+			p.surgeR = 150.0f; p.life = 22.33f;
+		}
+	}
+
+	/// Keeps a measured profile sane (odd mod data) and works out its life. Safe to call again after more parts are seen.
+	inline void finishProfile(Profile& p)
+	{
+		p.capR = p.capR < 10.0f ? 10.0f : (p.capR > 160.0f ? 160.0f : p.capR);
+		if (p.fireR < 8.0f) p.fireR = 8.0f;
+		if (p.fireR > p.capR * 1.3f + 20.0f) p.fireR = p.capR * 1.3f + 20.0f;
+		// the RTS camera sits only ~300-760 units up: a taller cap reaches the camera and is seen as a flat grey ceiling (nk5p)
+		if (p.capZ1 > 280.0f) p.capZ1 = 280.0f;
+		if (p.capZ1 < p.capZ0 + 10.0f) p.capZ1 = p.capZ0 + 10.0f;
+		if (p.fireZ1 > p.capZ1) p.fireZ1 = p.capZ1;
+		if (p.stemTop > p.capZ1) p.stemTop = p.capZ1;
+		if (p.stemR < p.capR * 0.15f) p.stemR = p.capR * 0.15f;
+		if (p.stemR > p.capR * 0.6f) p.stemR = p.capR * 0.6f;
+		if (p.surgeR < p.capR * 0.9f) p.surgeR = p.capR * 0.9f;
+		if (p.surgeR > p.capR * 2.5f) p.surgeR = p.capR * 2.5f;
+		if (p.capT1 < p.capT0 + 1.0f) p.capT1 = p.capT0 + 1.0f;
+		if (p.fireT1 < p.fireT0 + 1.0f) p.fireT1 = p.fireT0 + 1.0f;
+		if (p.stemT1 < p.stemT0 + 1.0f) p.stemT1 = p.stemT0 + 1.0f;
+		float life = p.capT1;
+		if (p.fireT1 > life) life = p.fireT1;
+		if (p.stemT1 > life) life = p.stemT1;
+		p.life = life < 3.0f ? 3.0f : (life > 30.0f ? 30.0f : life);
+	}
+
+	/// The size of the billows and the light for a cloud of this profile (1 = the Nuclear Missile).
+	inline float profileScale(const Profile& p) { return powf(p.capR / 88.0f, 0.75f); }
 
 	/// Blackbody-ish heat colour, h 1 = white-hot .. 0 = dark red (multiply by an intensity).
 	inline void heatColour(float h, float out[3])
@@ -102,105 +173,111 @@ namespace ZHRNuke
 		return 1.0f - smooth(0.25f, 0.55f, lum);
 	}
 
-	/// The shape at age t seconds. life = the classic effect's life in seconds; groundZ = ground height under the blast;
-	/// windX / windY = how far the wind has carried something at cap height by now (units; the caller works it out from the
-	/// shared client wind; lower parts get less of it). Returns false once the cloud is gone (t >= life).
-	inline bool shapeAt(int family, float t, float life, float x, float y, float groundZ, float windX, float windY, Shape& s)
+	/// The shape at age t seconds, following the classic effect P of this blast; groundZ = ground height under the blast;
+	/// windX / windY = how far the wind has carried something at cap height by now (units). Returns false once the cloud is gone.
+	inline bool shapeAt(const Profile& P, float t, float x, float y, float groundZ, float windX, float windY, Shape& s)
 	{
+		const float life = P.life;
 		if (t < 0.0f || life <= 0.0f || t >= life)
 			return false;
-		const bool big = family == FAMILY_BIG;
-		const float S = big ? 1.0f : 0.40f;		// size scale
-		const float T = life / 22.33f;			// time scale: the small one plays its whole life in ~8 s
-		const float u = t / T;					// "big nuke seconds"
+		const float S = profileScale(P);
+		s.scale = S;
+		// colour and heat run on the fireball's own clock, slower than the old look: the classic fireball stays yellow-orange
+		// for most of its life
+		const float fireDur = P.fireT1 - P.fireT0;
+		s.uScale = 0.6f * 13.3f / fireDur;
+		const float u = t * s.uScale;
 
-		// overall fade: in over 0.15 s, out over the last 35% of the classic life (the classic cap fades the same way)
-		s.fade = smooth(0.0f, 0.15f, u) * (1.0f - smooth(0.65f * 22.33f, 22.33f, u));
+		// overall fade: in over 0.15 s, out over the second half of the classic life (the classic particles fade the same way)
+		s.fade = smooth(0.0f, 0.15f, t) * (1.0f - smooth(0.5f * life, life, t));
 
-		const float heat = expf(-u / 2.6f);						// 1 at the blast, 0.21 at 4 s, ~0 by 12 s
-		const float glow = 7.0f * expf(-u / 1.5f) + 0.5f * expf(-u / 3.5f);	// inner light strength
-
-		// cap: rises fast then slows; grows wide. Kept fairly low (top ~320 units on the big one): the RTS camera sits only ~300-760 units
-		// up, so a taller cloud reaches the camera and is seen only as a flat grey ceiling (nk5p)
-		const float capR = S * (30.0f + 104.0f * rise(u, 3.2f) + 1.6f * u);
-		const float capZ = groundZ + S * (60.0f + 170.0f * rise(u, 3.5f) + 3.0f * u);
-		const float wk = 1.0f;		// cap gets the full wind
+		const float heat = expf(-u / 2.6f);
+		const float glow = 7.0f * expf(-u / 1.5f) + 0.5f * expf(-u / 3.5f) + 0.6f * expf(-u / 5.0f);
+		const float wk = 1.0f;
 		const float cx = x + windX * wk, cy = y + windY * wk;
 
-		// smoke colour: hot dusty tan first, then cooling to grey-brown
 		const float cool = smooth(1.0f, 8.0f, u);
 		const float capAlb[3] = { mixf(0.70f, 0.40f, cool), mixf(0.55f, 0.36f, cool), mixf(0.40f, 0.33f, cool) };
 		const float dustAlb[3] = { mixf(0.64f, 0.46f, cool), mixf(0.52f, 0.40f, cool), mixf(0.39f, 0.34f, cool) };
 		float hc[3];
 		heatColour(heat, hc);
 
-		// fireball: a bright ball that rises and swells into the cap during the first seconds
+		// fireball: the classic MushroomExplosion, a glowing ball at its own height that drifts up and fades out over its life
 		Prim& fb = s.prim[P_FIREBALL];
 		fb.type = PRIM_ELLIPSOID;
-		const float fbR = S * (14.0f + 62.0f * rise(u, 0.55f));
-		fb.c[0] = mixf(x, cx, 0.5f); fb.c[1] = mixf(y, cy, 0.5f);
-		fb.c[2] = mixf(groundZ + fbR * 0.7f, capZ - capR * 0.15f, smooth(0.2f, 3.5f, u));
-		fb.rx = fbR * mixf(1.0f, 0.85f, smooth(1.0f, 4.0f, u)); fb.rz = fbR * mixf(1.0f, 0.7f, smooth(1.0f, 4.0f, u));
+		const float tf = t - P.fireT0;
+		const float tauF = clamp01(tf / fireDur);
+		const float fbR = 1.1f * P.fireR * (0.3f + 0.7f * rise(tf > 0.0f ? tf : 0.0f, 0.3f + 0.03f * fireDur));
+		float fbZ = groundZ + mixf(P.fireZ0, P.fireZ1, 1.0f - (1.0f - tauF) * (1.0f - tauF));
+		if (fbZ < groundZ + fbR * 0.7f) fbZ = groundZ + fbR * 0.7f;
+		fb.c[0] = mixf(x, cx, 0.5f); fb.c[1] = mixf(y, cy, 0.5f); fb.c[2] = fbZ;
+		fb.rx = fbR; fb.rz = fbR * mixf(1.0f, 0.8f, tauF);
 		fb.squash = 1.0f;
-		fb.density = s.fade * (1.0f - smooth(1.4f, 3.4f, u));	// melts into the cap (no ball-in-a-ball look)
+		fb.density = s.fade * (1.0f - smooth(0.45f, 0.95f, tauF));
 		fb.albedo[0] = capAlb[0]; fb.albedo[1] = capAlb[1]; fb.albedo[2] = capAlb[2];
-		const float fbE = 5.0f * expf(-u / 1.4f) + 0.6f * heat;
+		const float fbE = 5.0f * expf(-u / 1.4f) + 0.6f * heat + 1.2f * expf(-u / 4.5f);
 		fb.emit[0] = hc[0] * fbE; fb.emit[1] = hc[1] * fbE; fb.emit[2] = hc[2] * fbE;
 		fb.billow = 1.0f;
 
-		// cap dome: wide flattened ball on top
+		// cap: the classic MushroomCloudRing. Before it starts it hides inside the fireball (the renderer always draws a cap),
+		// then it grows to the classic radius and climbs from its start height towards the classic top
+		const float tauC = clamp01((t - P.capT0) / (P.capT1 - P.capT0));
+		const float b = smooth(P.capT0 - 0.6f, P.capT0 + 0.15f * (P.capT1 - P.capT0), t);
+		const float zc = groundZ + P.capZ0 + (P.capZ1 - P.capZ0) * 0.85f * (1.0f - powf(1.0f - tauC, 1.5f));
+		const float capR = mixf(fbR * 0.55f, P.capR * (0.6f + 0.4f * rise(tauC, 0.3f)), b);
+		const float capZ = mixf(fbZ, zc, b);
 		Prim& cap = s.prim[P_CAP];
 		cap.type = PRIM_ELLIPSOID;
-		cap.c[0] = cx; cap.c[1] = cy; cap.c[2] = capZ + capR * 0.12f;
-		cap.rx = capR * 0.95f; cap.rz = capR * mixf(0.56f, 0.44f, cool);	// domed first, flatter and wider as it cools
+		cap.c[0] = cx; cap.c[1] = cy; cap.c[2] = capZ;
+		cap.rx = capR; cap.rz = capR * mixf(0.56f, 0.46f, cool);
 		cap.squash = 1.0f;
-		cap.density = s.fade * smooth(0.6f, 2.2f, u);
+		cap.density = s.fade * smooth(0.1f, 0.6f, t);
 		cap.albedo[0] = capAlb[0]; cap.albedo[1] = capAlb[1]; cap.albedo[2] = capAlb[2];
 		const float capE = 1.6f * heat * heat;
 		cap.emit[0] = hc[0] * capE; cap.emit[1] = hc[1] * capE; cap.emit[2] = hc[2] * capE;
 		cap.billow = mixf(1.0f, 0.35f, cool);
 
-		// cap rim: the rolling doughnut under the dome (the toroidal vortex of a real mushroom)
+		// cap rim: the rolling doughnut under the dome (the renderer draws its own from the cap; kept for the offline preview)
 		Prim& rim = s.prim[P_RIM];
 		rim.type = PRIM_TORUS;
 		rim.c[0] = cx; rim.c[1] = cy; rim.c[2] = capZ - capR * 0.18f;
 		rim.rx = capR * 0.72f; rim.rz = capR * 0.38f;
 		rim.squash = 0.8f;
-		rim.density = s.fade * smooth(0.9f, 2.6f, u);
+		rim.density = s.fade * smooth(P.ringT0, P.ringT0 + 1.0f, t);
 		rim.albedo[0] = capAlb[0] * 0.95f; rim.albedo[1] = capAlb[1] * 0.95f; rim.albedo[2] = capAlb[2] * 0.95f;
 		const float rimE = 1.1f * heat * heat;
 		rim.emit[0] = hc[0] * rimE; rim.emit[1] = hc[1] * rimE; rim.emit[2] = hc[2] * rimE;
 		rim.billow = mixf(1.0f, 0.4f, cool);
 
-		// stem: from the ground up into the rim, sucked in at the waist, leaning with the wind (bottom stays put)
+		// stem: the classic MushroomStem's width; it thins away once the classic stem is gone
 		Prim& st = s.prim[P_STEM];
 		st.type = PRIM_CAPSULE;
 		st.c[0] = mixf(x, cx, 0.25f); st.c[1] = mixf(y, cy, 0.25f); st.c[2] = groundZ;
 		const float stemTop = capZ - capR * 0.30f - groundZ;
-		st.rx = (capR * 0.28f + S * 8.0f) * (big ? 1.0f : 0.78f);	// the nuke cannon's stem a little slimmer (it read as a thick column)
+		st.rx = P.stemR * 0.8f * smooth(P.stemT0, P.stemT0 + 1.2f, t) * (1.0f - 0.4f * smooth(P.stemT1 - 1.5f, P.stemT1 + 1.0f, t));
 		st.rz = stemTop > 1.0f ? stemTop : 1.0f;
-		st.squash = 0.62f;		// thinner at the top
-		st.density = s.fade * smooth(1.2f, 3.4f, u) * (1.0f - 0.55f * smooth(8.0f, 18.0f, u)) * 0.8f;
+		st.squash = 0.62f;
+		st.density = s.fade * smooth(P.stemT0, P.stemT0 + 1.2f, t) * 0.8f;
 		st.albedo[0] = dustAlb[0]; st.albedo[1] = dustAlb[1]; st.albedo[2] = dustAlb[2];
 		const float stE = 0.6f * heat * heat;
 		st.emit[0] = hc[0] * stE; st.emit[1] = hc[1] * stE; st.emit[2] = hc[2] * stE;
 		st.billow = 0.6f;
 
-		// base surge: a low dust ring rolling outward over the ground
+		// ground ring: the classic shock wave ring's size
 		Prim& su = s.prim[P_SURGE];
 		su.type = PRIM_TORUS;
-		const float surgeR = S * (40.0f + 230.0f * rise(u, 3.0f));
-		const float tube = S * (20.0f + 38.0f * rise(u, 4.0f));
+		const float surgeR = P.surgeR * (0.45f + 0.4f * rise(t, 0.12f * life));
+		const float tube = P.surgeR * (0.18f + 0.1f * rise(t, 0.15f * life));
 		su.c[0] = mixf(x, cx, 0.12f); su.c[1] = mixf(y, cy, 0.12f); su.c[2] = groundZ + tube * 0.45f;
 		su.rx = surgeR; su.rz = tube;
 		su.squash = 0.45f;
-		su.density = s.fade * smooth(0.25f, 1.2f, u) * (1.0f - smooth(6.0f, 14.0f, u)) * 0.7f;
+		su.density = s.fade * smooth(0.1f, 0.5f, t) * (1.0f - smooth(0.25f * life, 0.6f * life, t)) * 0.5f;
 		su.albedo[0] = dustAlb[0]; su.albedo[1] = dustAlb[1]; su.albedo[2] = dustAlb[2];
 		su.emit[0] = su.emit[1] = su.emit[2] = 0.0f;
 		su.billow = 0.8f;
 
-		// the light inside: at the fireball / cap core
-		s.light.p[0] = fb.c[0]; s.light.p[1] = fb.c[1]; s.light.p[2] = mixf(fb.c[2], capZ, smooth(2.0f, 5.0f, u));
+		// the light inside: at the fireball, moving into the cap once it has formed
+		s.light.p[0] = fb.c[0]; s.light.p[1] = fb.c[1]; s.light.p[2] = mixf(fb.c[2], capZ, b * 0.6f);
 		const float g = glow * s.fade;
 		s.light.col[0] = hc[0] * g; s.light.col[1] = hc[1] * g; s.light.col[2] = hc[2] * g;
 		s.light.radius = S * 120.0f + capR * 1.3f;
@@ -261,19 +338,19 @@ namespace ZHRNuke
 	/// ground ring), [1] the fireball (a glowing ball). Returns how many to draw (0..2); groundZ = the ground under the blast.
 	/// night = nightAmount() of the scene: 0 = the day look exactly; at night the fire glows deep orange / red from the core
 	/// (tighter glow, no blue in it) and the smoke is darker, so it cools to dark grey and never reads salmon pink.
-	inline int toClouds(int family, const Shape& s, float t, float life, float x, float y, float groundZ, float seed, W3DRemasterCloudDesc out[2], float night = 0.0f)
+	inline int toClouds(const Shape& s, float t, float life, float x, float y, float groundZ, float seed, W3DRemasterCloudDesc out[2], float night = 0.0f)
 	{
-		const float S = family == FAMILY_BIG ? 1.0f : 0.40f;
-		const float u = t / (life / 22.33f);
+		const float S = s.scale;
+		const float u = t * s.uScale;
 		int n = 0;
 		night = clamp01(night);
 		// Preserve a short incandescent flash. Let red embers persist inside a cooling smoke shell.
         const float flash = expf(-u * 3.6f);
         const float hot = expf(-u * 1.22f);
-        const float hue[3] = { 1.0f, 0.105f + 0.58f * hot + 0.35f * flash, 0.009f + 0.79f * flash };
+        const float hue[3] = { 1.0f, 0.22f + 0.55f * hot + 0.23f * flash, 0.02f + 0.12f * hot + 0.66f * flash };
         const float cooling = smooth(3.4f, 9.8f, u);
         const float coals = expf(-u / 3.7f) * (1.f - smooth(6.f,12.f,u));
-        const float shell[3] = { mixf(.74f,1.f,cooling), mixf(.43f,1.f,cooling), mixf(.38f,1.f,cooling) };
+        const float shell[3] = { mixf(.92f,1.f,cooling), mixf(.72f,1.f,cooling), mixf(.58f,1.f,cooling) };	// warm tan, not red: the classic smoke is grey
         const float smokeDark = mixf(1.0f, 0.62f, night);	// moonlit smoke: darker, so the end is dark grey
 		// moonlight is blue: a red glow on blue-lit smoke reads mauve / pink, so at night the smoke is warmed a little (less blue)
 		// while the fire is still alive - it then lights a neutral grey, and the glow on it reads orange
