@@ -84,6 +84,8 @@ bool RemasterModernMenu_On();	// GlobalData.cpp: Options.ini RemasterModernMenu 
 // GameWindowTransitionsStyles.cpp (shared with the shell button flash transition so both draw the same shape)
 Bool ZhrIsModernButtonImage( const Image *image );
 void ZhrDrawThreeScaled( const Image *left, const Image *middle, const Image *right, Int x, Int y, Int w, Int h, UnsignedInt alpha );
+const Image *ZhrShellImage( const char *name );	// the Modern menu pack's ZHR- twin in the modern shell, else the image itself
+Real ZhrImageBorder( const Image *image );	// border rows; ZHR- art has them only in the modern shell
 
 // PRIVATE FUNCTIONS //////////////////////////////////////////////////////////
 
@@ -173,7 +175,9 @@ static Bool isOpenKitTab( GameWindow *window, WinInstanceData *instData )
 		return FALSE;
 
 	const Image *chosen = GadgetButtonGetHiliteSelectedImage( window );
-	return chosen != nullptr && chosen == TheMappedImageCollection->findImageByName( "RadioButtonHilightedLeft" );
+	// Zero Hour Remastered (modern menus): the open tab art may be the Modern menu pack's twin
+	return chosen != nullptr && ( chosen == TheMappedImageCollection->findImageByName( "RadioButtonHilightedLeft" )
+		|| chosen == TheMappedImageCollection->findImageByName( "ZHR-RadioButtonHilightedLeft" ) );
 }
 
 #endif
@@ -542,13 +546,13 @@ void W3DGadgetPushButtonImageDrawOne( GameWindow *window,
 					image = GadgetButtonGetEnabledImage( window );
 			}
 			// GenOnline @tweak arcticdolphin 09/12/2026 A kit drop-down arrow takes the ComboFieldArrow art of its state, which closes the field edge.
-			const Image *kitArrow = TheMappedImageCollection->findImageByName( !enabled ? "ComboFieldArrowDisabled" : lit ? "ComboFieldArrowHilite" : "ComboFieldArrowEnabled" );
+			const Image *kitArrow = ZhrShellImage( !enabled ? "ComboFieldArrowDisabled" : lit ? "ComboFieldArrowHilite" : "ComboFieldArrowEnabled" );
 			// GenOnline @tweak arcticdolphin 11/12/2026 The arrow of a combo that is typed in takes the TextEntryArrow art of its field state, so field and arrow read as one text field.
 			if( ( (ComboBoxData *)combo->winGetUserData() )->isEditable )
 			{
 				GameWindow *editBox = GadgetComboBoxGetEditBox( combo );
 				const Bool focused = editBox == TheWindowManager->winGetFocus() || combo == TheWindowManager->winGetFocus();
-				const Image *fieldArrow = TheMappedImageCollection->findImageByName( !enabled ? "TextEntryArrowDisabled"
+				const Image *fieldArrow = ZhrShellImage( !enabled ? "TextEntryArrowDisabled"
 					: focused ? "TextEntryArrowFocus" : lit ? "TextEntryArrowHilite" : "TextEntryArrowEnabled" );
 				if( fieldArrow != nullptr )
 					kitArrow = fieldArrow;
@@ -602,7 +606,7 @@ void W3DGadgetPushButtonImageDrawOne( GameWindow *window,
 		}
 #if defined(GENONLINE)
 		// GenOnline @tweak arcticdolphin 08/11/2026 Kit symbol and arrow images keep their border at the kit line weight.
-		if( image->getBorder() > 0.0f && drawMode == Display::DRAW_IMAGE_ALPHA && colorMultiplier == (Int)0xffffffff )
+		if( ZhrImageBorder( image ) > 0.0f && drawMode == Display::DRAW_IMAGE_ALPHA && colorMultiplier == (Int)0xffffffff )
 			TheWindowManager->winDrawImage( image, start.x, start.y, end.x, end.y );
 		else
 			TheDisplay->drawImage( image, start.x, start.y, end.x, end.y, colorMultiplier, drawMode );

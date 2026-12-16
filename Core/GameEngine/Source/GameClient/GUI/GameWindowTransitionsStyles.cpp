@@ -61,6 +61,9 @@
 #include "GameClient/GadgetPushButton.h"
 #include "GameClient/GadgetStaticText.h"
 #include "GameClient/ControlBar.h"
+#include "GameClient/Shell.h"
+#include "GameClient/Image.h"
+#include "GameClient/ZhrMenuStyle.h"
 
 //-----------------------------------------------------------------------------
 // DEFINES ////////////////////////////////////////////////////////////////////
@@ -98,6 +101,42 @@ void (*TheZhrGridFrameDraw)( Int x, Int y, Int w, Int h, UnsignedInt alphaScale 
 Bool ZhrIsModernButtonImage( const Image *image )
 {
 	return image != nullptr && strncmp( image->getName().str(), "ZHR-Buttons-", 12 ) == 0 && RemasterModernMenu_On();
+}
+
+/// Modern menu switch on and the shell up (Shell.cpp showShell / hideShell): FALSE for the whole of a match, so the in-game
+/// HUD, in-game panel and in-game options keep Generals Online's look.
+Bool ZhrModernShell()
+{
+	return TheShell != nullptr && TheShell->isShellActive() && RemasterModernMenu_On();
+}
+
+Real ZhrImageBorder( const Image *image )
+{
+	if( image == nullptr )
+		return 0.0f;
+	const Real border = image->getBorder();
+	if( border > 0.0f && strncmp( image->getName().str(), "ZHR-", 4 ) == 0 && !ZhrModernShell() )
+		return 0.0f;
+	return border;
+}
+
+/// Fixed-name kit art that Generals Online looks up while drawing (tabs, fields, combo arrows, sliders, scroll bars): in the
+/// modern shell the Modern menu pack's "ZHR-" twin when it exists, else the image itself (Classic, in a match, missing art).
+const Image *ZhrShellImage( const char *name )
+{
+	if( name == nullptr || TheMappedImageCollection == nullptr )
+		return nullptr;
+	if( ZhrModernShell() )
+	{
+		char modern[ 128 ];
+		if( snprintf( modern, sizeof( modern ), "ZHR-%s", name ) < (int)sizeof( modern ) )
+		{
+			const Image *image = TheMappedImageCollection->findImageByName( AsciiString( modern ) );
+			if( image != nullptr )
+				return image;
+		}
+	}
+	return TheMappedImageCollection->findImageByName( AsciiString( name ) );
 }
 
 static Int zhrScaledCapWidth( const Image *cap, Int height )

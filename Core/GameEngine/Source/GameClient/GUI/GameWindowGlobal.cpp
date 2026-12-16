@@ -52,6 +52,7 @@
 #include "GameClient/Display.h"
 #include "GameClient/GameWindowManager.h"
 #include "GameClient/GameFont.h"
+#include "GameClient/ZhrMenuStyle.h"
 
 // DEFINES ////////////////////////////////////////////////////////////////////
 
@@ -119,7 +120,7 @@ struct BarBands
 
 static Bool hasBorderRows( const Image *image )
 {
-	Real border = image->getBorder();
+	Real border = ZhrImageBorder( image );	// Zero Hour Remastered (modern menus): ZHR- art has border rows only in the modern shell
 
 	return border > 0.0f && image->getImageHeight() > 2.0f * (border + BORDER_INTERIOR_INSET);
 }
@@ -241,7 +242,7 @@ static void nineSliceAxis( Int start, Int end, Int imageSize, Real border, Int l
 
 static Bool drawBorderedImage( const Image *image, Int startX, Int startY, Int endX, Int endY, Color color )
 {
-	Real border = image->getBorder();
+	Real border = ZhrImageBorder( image );	// Zero Hour Remastered (modern menus): ZHR- art has border rows only in the modern shell
 	if( border <= 0.0f || TheDisplay == nullptr )
 		return FALSE;
 

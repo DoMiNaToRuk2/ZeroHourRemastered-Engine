@@ -18,6 +18,7 @@
 #include "GameClient/HeaderTemplate.h"
 #include "GameClient/Image.h"
 #include "GameClient/Mouse.h"
+#include "GameClient/ZhrMenuStyle.h"
 
 #include <algorithm>
 #include <iterator>
@@ -29,12 +30,51 @@ const Image *kitImage(const char *prefix, const char *piece)
 {
 	AsciiString name;
 	name.format("%s%s", prefix, piece);
-	return TheMappedImageCollection->findImageByName(name);
+	// Zero Hour Remastered (modern menus): in the modern shell the kit takes the Modern menu pack's ZHR- twin of its art.
+	return ZhrShellImage(name.str());
 }
 
 void drawBar(const char *prefix, const char *left, const char *center, const char *right, Int x, Int y, Int width, Int height)
 {
-	TheWindowManager->winDrawThreePieceImage(kitImage(prefix, left), kitImage(prefix, center), nullptr, kitImage(prefix, right), x, y, width, height);
+	const Image *leftImage = kitImage(prefix, left);
+	const Image *centerImage = kitImage(prefix, center);
+	const Image *rightImage = kitImage(prefix, right);
+	// Zero Hour Remastered (modern menus): Command Tech button art keeps its chamfered caps at the bar height.
+	if (ZhrIsModernButtonImage(leftImage) && centerImage != nullptr && rightImage != nullptr)
+	{
+		ZhrDrawThreeScaled(leftImage, centerImage, rightImage, x, y, width, height, 255);
+		return;
+	}
+	TheWindowManager->winDrawThreePieceImage(leftImage, centerImage, nullptr, rightImage, x, y, width, height);
+}
+
+// Zero Hour Remastered (modern menus): a tab of a joined strip as a Command Tech plate. Closed: navy plate in the panel blue;
+// under the mouse: the button hover blue; open: the lit plate with the light edge and the accent underline.
+void drawModernStripTab(Int x, Int y, Int width, Int height, Bool first, Bool open, Bool nextOpen, Bool lit)
+{
+	const Int line = (std::max)(1, GameWindowManager::winScaleLayoutSize(1));
+	const Color frame = GameMakeColor(ZHR_COLOR_BLUE_RGB, 255);
+	const Color light = GameMakeColor(ZHR_COLOR_LIGHT_RGB, 255);
+	Color fill = GameMakeColor(ZHR_COLOR_NAVY_RGB, 200);
+	if (open)
+		fill = GameMakeColor(ZHR_COLOR_HOVER_RGB, 150);
+	else if (lit)
+		fill = GameMakeColor(ZHR_COLOR_HOVER_RGB, 90);
+	TheWindowManager->winFillRect(fill, 1.0f, x, y, x + width, y + height);
+	TheWindowManager->winFillRect(open ? light : frame, 1.0f, x, y, x + width, y + line);
+	if (!open)
+		TheWindowManager->winFillRect(frame, 1.0f, x, y + height - line, x + width, y + height);
+	if (first)
+		TheWindowManager->winFillRect(open ? light : frame, 1.0f, x, y, x + line, y + height);
+	TheWindowManager->winFillRect(open || nextOpen ? light : frame, 1.0f, x + width - line, y, x + width, y + height);
+	if (open)
+	{
+		// accent underline across the open tab
+		const Int under = (std::max)(2, GameWindowManager::winScaleLayoutSize(2));
+		const Int inset = GameWindowManager::winScaleLayoutSize(6);
+		TheWindowManager->winFillRect(GameMakeColor(ZHR_COLOR_ACCENT_RGB, 255), 1.0f, x + inset, y + height - under - line,
+			x + width - inset, y + height - line);
+	}
 }
 
 // An empty field shows its window text as a muted hint where the typed text starts.
@@ -194,6 +234,11 @@ void GenOnlineSetKitTabEnds(GameWindow *tab, Bool plainLeft, Bool plainRight)
 
 void GenOnlineDrawKitStripTab(Int x, Int y, Int width, Int height, Bool first, Bool open, Bool nextOpen, Bool lit)
 {
+	if (ZhrModernShell())
+	{
+		drawModernStripTab(x, y, width, height, first, open, nextOpen, lit);
+		return;
+	}
 	const Int line = (std::max)(1, GadgetListBoxGetKitScrollLineWidth());
 	const Color frame = GOUIColor(GOUICOLOR_LINE, GameMakeColor(47, 55, 168, 255));
 	const Color edge = GOUIColor(GOUICOLOR_LINE_HILITE, GameMakeColor(37, 52, 255, 255));

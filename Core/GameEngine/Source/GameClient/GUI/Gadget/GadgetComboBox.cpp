@@ -63,6 +63,7 @@
 #include "GameClient/GadgetPushButton.h"
 #include "GameClient/GadgetSlider.h"
 #include "GameClient/GameWindowGlobal.h"
+#include "GameClient/ZhrMenuStyle.h"
 #if defined(GENONLINE)
 #include "GameClient/Mouse.h"
 #endif
@@ -1259,7 +1260,7 @@ Bool GadgetComboBoxIsKitField( GameWindow *comboBox )
 
 	// the arrow art must carry border rows like the field art the kit drop-down frame checks
 	const Image *arrow = GadgetButtonGetEnabledImage( button );
-	if( arrow == nullptr || arrow->getBorder() <= 0.0f )
+	if( arrow == nullptr || ZhrImageBorder( arrow ) <= 0.0f )	// Zero Hour Remastered: ZHR- art counts only in the modern shell
 		return FALSE;
 
 	return GadgetListBoxGetKitComboFrame( GadgetComboBoxGetListBox( comboBox ) ) > 0;

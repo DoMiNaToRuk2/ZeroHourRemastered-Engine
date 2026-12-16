@@ -76,6 +76,7 @@
 #include "GameClient/GenOnlineUIKit.h"
 #include "GameClient/HeaderTemplate.h"
 #include "GameClient/Image.h"
+#include "GameClient/ZhrMenuStyle.h"
 #endif
 #include "GameClient/Keyboard.h"
 
@@ -147,7 +148,9 @@ static const char *const s_kitScrollImageNames[KIT_SCROLL_IMAGE_COUNT] =
 	"GOScrollCellDisabled"
 };
 
-static const Image *s_kitScrollImages[KIT_SCROLL_IMAGE_COUNT];
+// Zero Hour Remastered (modern menus): one cached set per look (0 = Generals Online's art, 1 = the modern shell's ZHR- twins)
+static const Image *s_kitScrollImageSets[2][KIT_SCROLL_IMAGE_COUNT];
+static const Image **s_kitScrollImages = s_kitScrollImageSets[0];
 
 // GenOnline @tweak arcticdolphin 09/12/2026 The kit scroll column has the retail width in screen pixels at every resolution, with square arrow boxes.
 static const Int KIT_SCROLL_COLUMN_WIDTH = 21;
@@ -2729,10 +2732,13 @@ Bool GadgetListBoxHasKitScrollBar( void )
 		return FALSE;
 
 	Int i;
+	const Bool modern = ZhrModernShell();
+	s_kitScrollImages = s_kitScrollImageSets[modern ? 1 : 0];
 	for( i = 0; i < KIT_SCROLL_IMAGE_COUNT; ++i )
 	{
 		if( s_kitScrollImages[i] == nullptr )
-			s_kitScrollImages[i] = TheMappedImageCollection->findImageByName( s_kitScrollImageNames[i] );
+			s_kitScrollImages[i] = modern ? ZhrShellImage( s_kitScrollImageNames[i] )
+				: TheMappedImageCollection->findImageByName( s_kitScrollImageNames[i] );
 
 		if( s_kitScrollImages[i] == nullptr )
 			return FALSE;
@@ -2969,7 +2975,8 @@ Bool GadgetListBoxGetKitFrameColor( Color layoutBorder, Color *frameColor )
 	if( isEdge || (red == 186 && green == 255 && blue == 12) )
 	{
 		Color themed;
-		if( GOUIColorFind( isEdge ? GOUICOLOR_LINE_HILITE : GOUICOLOR_HILITE, &themed ) )
+		// Zero Hour Remastered (modern menus): a lime accent frame takes the accent blue in the modern shell (hover text is white there)
+		if( GOUIColorFind( isEdge || ZhrModernShell() ? GOUICOLOR_LINE_HILITE : GOUICOLOR_HILITE, &themed ) )
 		{
 			*frameColor = (themed & 0x00FFFFFF) | (layoutBorder & 0xFF000000);
 			return TRUE;
@@ -3051,7 +3058,7 @@ Int GadgetListBoxGetKitComboFrame( GameWindow *listbox )
 	const Image *center = GadgetTextEntryGetEnabledImageCenter( editBox );
 	const Image *right = GadgetTextEntryGetEnabledImageRight( editBox );
 	if( left == nullptr || center == nullptr || right == nullptr ||
-			left->getBorder() <= 0.0f || center->getBorder() <= 0.0f || right->getBorder() <= 0.0f )
+			ZhrImageBorder( left ) <= 0.0f || ZhrImageBorder( center ) <= 0.0f || ZhrImageBorder( right ) <= 0.0f )	// Zero Hour Remastered: ZHR- art counts only in the modern shell
 		return 0;
 
 	Real layoutScale = (Real)TheDisplay->getHeight() / 600.0f;

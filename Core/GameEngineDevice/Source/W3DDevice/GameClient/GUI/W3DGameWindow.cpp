@@ -57,6 +57,7 @@
 #include "GameClient/GameWindowGlobal.h"
 #include "GameClient/Image.h"
 #include "GameClient/Shell.h"
+#include "GameClient/ZhrMenuStyle.h"
 #include "W3DDevice/GameClient/W3DGameWindow.h"
 #include "W3DDevice/GameClient/W3DGameWindowManager.h"
 #include "W3DDevice/GameClient/W3DDisplay.h"
@@ -637,6 +638,20 @@ void W3DGameWinDefaultDraw( GameWindow *window, WinInstanceData *instData )
 				color = (themed & 0x00FFFFFF) | (color & 0xFF000000);
 		}
 
+		// Zero Hour Remastered (modern menus): in the modern shell a black panel fill inside a blue frame takes the navy of
+		// the main menu panels at its own alpha.
+		if( color != WIN_COLOR_UNDEFINED && ( kitFrame || borderColor != WIN_COLOR_UNDEFINED ) && ZhrModernShell() )
+		{
+			UnsignedByte fr, fg, fb, fa;
+			GameGetColorComponents( color, &fr, &fg, &fb, &fa );
+			UnsignedByte br = 0, bg = 0, bb = 0, ba = 0;
+			if( borderColor != WIN_COLOR_UNDEFINED )
+				GameGetColorComponents( borderColor, &br, &bg, &bb, &ba );
+			const Bool blueFrame = kitFrame || ( ba > 0 && bb >= 150 && br < 160 && bg < 180 );
+			if( blueFrame && fa > 0 && fr <= 12 && fg <= 12 && fb <= 28 )
+				color = GameMakeColor( ZHR_COLOR_NAVY_RGB, fa );
+		}
+
 #endif
 		// draw filled background
 		if( color != WIN_COLOR_UNDEFINED )
@@ -660,6 +675,12 @@ void W3DGameWinDefaultDraw( GameWindow *window, WinInstanceData *instData )
 		// Zero Hour Remastered (modern menus): classic blue shell panel borders get light-blue corner ticks
 		if( borderColor == GameMakeColor( 47, 55, 168, 255 ) && TheShell && TheShell->isShellActive() && RemasterModernMenu_On() )
 			zhrDrawPanelCorners( origin.x, origin.y, size.x, size.y );
+#if defined(GENONLINE)
+		// ... and so do Generals Online's kit-framed panels, when they are large (at least 12% of the screen each way)
+		else if( kitFrame && TheDisplay != nullptr && ZhrModernShell()
+				&& size.x * 100 >= (Int)TheDisplay->getWidth() * 12 && size.y * 100 >= (Int)TheDisplay->getHeight() * 12 )
+			zhrDrawPanelCorners( origin.x, origin.y, size.x, size.y );
+#endif
 
 	}
 

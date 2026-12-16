@@ -21,6 +21,7 @@
 #include "Common/GOUIColors.h"
 #include "Common/file.h"
 #include "Common/FileSystem.h"
+#include "GameClient/ZhrMenuStyle.h"
 
 // The table has the INI block syntax:
 //   GOUIColors
@@ -200,8 +201,47 @@ static void loadTable( void )
 	delete[] buffer;
 }
 
+// Zero Hour Remastered (modern menus): in the modern shell (switch on, shell up) the kit colours of Generals Online's menus
+// take the Command Tech palette: white hover text (was lime), panel-blue lines, accent-blue control edges, navy fills,
+// navy tooltips. In a match and in Classic every role keeps the table colour. Client drawing only.
+static Bool zhrModernShellColor( GOUIColorRole role, Color *color )
+{
+	if( !ZhrModernShell() )
+		return FALSE;
+	switch( role )
+	{
+		case GOUICOLOR_HILITE:					*color = GameMakeColor( 255, 255, 255, 255 ); return TRUE;
+		case GOUICOLOR_MUTED:						*color = GameMakeColor( 160, 176, 200, 255 ); return TRUE;
+		case GOUICOLOR_DISABLED:				*color = GameMakeColor( 85, 99, 110, 255 ); return TRUE;
+		case GOUICOLOR_LINE:						*color = GameMakeColor( ZHR_COLOR_BLUE_RGB, 255 ); return TRUE;
+		case GOUICOLOR_LINE_HILITE:			*color = GameMakeColor( ZHR_COLOR_ACCENT_RGB, 255 ); return TRUE;
+		case GOUICOLOR_CONNECTION_SPINNER:	*color = GameMakeColor( ZHR_COLOR_ACCENT_RGB, 255 ); return TRUE;
+		case GOUICOLOR_POPUP_FILL:			*color = GameMakeColor( ZHR_COLOR_NAVY_RGB, 240 ); return TRUE;
+		case GOUICOLOR_WINDOW_FILL:			*color = GameMakeColor( ZHR_COLOR_NAVY_RGB, 230 ); return TRUE;
+		case GOUICOLOR_PANEL_FILL:			*color = GameMakeColor( ZHR_COLOR_NAVY_RGB, 126 ); return TRUE;
+		case GOUICOLOR_FIELD_FILL:			*color = GameMakeColor( 6, 9, 26, 255 ); return TRUE;
+		case GOUICOLOR_TOOLTIP_FILL:		*color = GameMakeColor( ZHR_COLOR_NAVY_RGB, 245 ); return TRUE;
+		case GOUICOLOR_TOOLTIP_BORDER:	*color = GameMakeColor( ZHR_COLOR_LIGHT_RGB, 255 ); return TRUE;
+		case GOUICOLOR_TOOLTIP_TEXT:		*color = GameMakeColor( ZHR_COLOR_TEXT_RGB, 255 ); return TRUE;
+		case GOUICOLOR_TOOLTIP_SWEEP:		*color = GameMakeColor( 110, 200, 255, 255 ); return TRUE;
+		default:												return FALSE;
+	}
+}
+
+Bool GOUIColorFindTheme( GOUIColorRole role, Color *color )
+{
+	loadTable();
+	if( role < 0 || role >= GOUICOLOR_COUNT || s_present[ role ] == FALSE )
+		return FALSE;
+
+	*color = s_colors[ role ];
+	return TRUE;
+}
+
 Bool GOUIColorFind( GOUIColorRole role, Color *color )
 {
+	if( role >= 0 && role < GOUICOLOR_COUNT && zhrModernShellColor( role, color ) )
+		return TRUE;
 	loadTable();
 	if( role < 0 || role >= GOUICOLOR_COUNT || s_present[ role ] == FALSE )
 		return FALSE;

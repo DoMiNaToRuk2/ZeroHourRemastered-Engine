@@ -94,6 +94,7 @@ public:
 	HeaderTemplate *newHeaderTemplate( AsciiString name );
 
 	GameFont *getFontFromTemplate( AsciiString name );
+	GameFont *getFontFromTemplateNoZhr( AsciiString name );	///< Zero Hour Remastered: the template's own font (never the modern shell face)
 	HeaderTemplate *getFirstHeader();
 	HeaderTemplate *getNextHeader( HeaderTemplate *ht );
 

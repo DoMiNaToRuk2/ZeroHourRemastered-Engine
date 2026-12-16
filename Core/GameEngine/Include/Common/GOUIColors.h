@@ -64,3 +64,4 @@ enum GOUIColorRole CPP_11(: Int)
 
 Bool GOUIColorFind( GOUIColorRole role, Color *color );	///< TRUE when the table sets the role, color gets its colour
 Color GOUIColor( GOUIColorRole role, Color fallback );	///< The role's colour, or fallback when the table does not set it
+Bool GOUIColorFindTheme( GOUIColorRole role, Color *color );	///< Zero Hour Remastered: the table colour only (never the modern shell palette)

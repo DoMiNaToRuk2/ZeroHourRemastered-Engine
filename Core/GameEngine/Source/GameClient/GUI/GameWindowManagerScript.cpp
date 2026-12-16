@@ -206,10 +206,12 @@ static_assert(equalsEnumBitFlagsCount(ARRAY_SIZE(WindowStyleNames) - 1, GWS_END)
 // done in render2dsentence.cpp because fonts are cached by name and size, so a global remap would also change those.
 // When the face is missing (Windows 7/8) the old Arial path stays. Client drawing only.
 //=============================================================================
-bool RemasterModernMenu_On();	// GlobalData.cpp: Options.ini RemasterModernMenu / -remasterModernMenu on|off
+#include "GameClient/ZhrMenuStyle.h"
 
 static const char *const ZHR_MODERN_MENU_FACE = "Bahnschrift SemiBold Condensed";
 static Bool s_zhrMenuWnd = FALSE;	///< the WND being parsed is in the Menus folder
+/// ... and it is loaded for the modern shell: the shell is up, or it is the score screen (pushed just before showShell)
+static Bool s_zhrModernShellWnd = FALSE;
 
 static int CALLBACK zhrFontFaceFound( const LOGFONTA *, const TEXTMETRICA *, DWORD, LPARAM found )
 {
@@ -239,10 +241,54 @@ static Bool zhrModernMenuFaceInstalled()
 	return s_state == 1;
 }
 
-static GameFont *zhrModernMenuFont( GameFont *font )
+// Generals Online's header templates that are titles, buttons, tabs or section labels: these take the condensed menu face
+// in the modern shell; every other GO template (fields, lists, body text) takes plain Bahnschrift.
+static Bool zhrIsHeadingTemplate( const char *templateName )
+{
+	static const char *const s_headings[] = { "GOTitle", "GOMainButton", "GOButton", "GOButtonSmall", "GOMinorTitle", "GOLabelSmall" };
+	if( templateName == nullptr )
+		return FALSE;
+	for( Int i = 0; i < ARRAY_SIZE( s_headings ); ++i )
+		if( stricmp( templateName, s_headings[ i ] ) == 0 )
+			return TRUE;
+	return FALSE;
+}
+
+// Zero Hour Remastered (modern menus): in the modern shell (switch on, shell up) Generals Online's menu text takes
+// Bahnschrift: "Generals" and the heading templates the condensed SemiBold face, Arial / Times New Roman (GO draws those as
+// IBM Plex Sans) and the other GO templates plain Bahnschrift at the same point size. Never in a match, never in Classic,
+// and the old face stays when Bahnschrift is missing (Windows 7/8). Client drawing only.
+static GameFont *zhrPickShellFont( GameFont *font, const char *templateName )
+{
+	if( font == nullptr || TheFontLibrary == nullptr || !zhrModernMenuFaceInstalled() )
+		return font;
+	const Bool goTemplate = templateName != nullptr && strnicmp( templateName, "GO", 2 ) == 0;
+	const Bool generals = font->nameString.compareNoCase( "Generals" ) == 0;
+	const Bool body = font->nameString.compareNoCase( "Arial" ) == 0 || font->nameString.compareNoCase( "Times New Roman" ) == 0;
+	if( !generals && !body && !goTemplate )
+		return font;
+	if( !generals && !body && !font->nameString.startsWithNoCase( "IBM Plex" ) )
+		return font;	// a GO template in some other face (icons, symbols): keep it
+	GameFont *modern = nullptr;
+	if( generals || zhrIsHeadingTemplate( templateName ) )
+		modern = TheFontLibrary->getFont( ZHR_MODERN_MENU_FACE, font->pointSize, FALSE );	// the face is SemiBold already
+	else
+		modern = TheFontLibrary->getFont( "Bahnschrift", font->pointSize, font->bold );
+	return modern ? modern : font;
+}
+
+GameFont *ZhrModernShellFont( GameFont *font, const char *templateName )
+{
+	return ZhrModernShell() ? zhrPickShellFont( font, templateName ) : font;
+}
+
+static GameFont *zhrModernMenuFont( GameFont *font, const char *templateName )
 {
 	if( !s_zhrMenuWnd || font == nullptr || TheFontLibrary == nullptr )
 		return font;
+	// in the modern shell the menu WNDs of Generals Online take Bahnschrift for all their text
+	if( s_zhrModernShellWnd )
+		return zhrPickShellFont( font, templateName );
 	if( font->nameString.compareNoCase( "Generals" ) != 0 )
 		return font;
 	if( !RemasterModernMenu_On() || !zhrModernMenuFaceInstalled() )
@@ -253,9 +299,47 @@ static GameFont *zhrModernMenuFont( GameFont *font )
 
 // Modern skin art: the Modern menu pack defines its art under NEW names ("ZHR-" + retail name) so the retail images that
 // ControlBar.wnd, ReplayControl.wnd and the other HUD WNDs use stay untouched. Menus WNDs pick the ZHR- twin when it exists.
-static const Image *zhrModernMenuImage( const char *name )
+// Red accent: in the modern shell a Back / Cancel / Exit / Quit button of a menu WND (window name ending so) takes the red right
+// cap ZHR-Buttons-Exit-*Right. MainMenu.wnd names its own Exit / Back caps, so it is left as it is.
+static Bool zhrIsExitButtonName( const AsciiString &decorated )
+{
+	const char *name = decorated.str();
+	if( name == nullptr || strnicmp( name, "MainMenu.wnd:", 13 ) == 0 )
+		return FALSE;
+	static const char *const s_ends[] = { "Back", "Cancel", "Exit", "Quit" };
+	const size_t len = strlen( name );
+	for( Int i = 0; i < ARRAY_SIZE( s_ends ); ++i )
+	{
+		const size_t n = strlen( s_ends[ i ] );
+		if( len >= n && stricmp( name + len - n, s_ends[ i ] ) == 0 )
+			return TRUE;
+	}
+	return FALSE;
+}
+
+static const Image *zhrModernMenuImage( const char *name, const WinInstanceData *instData )
 {
 	if( !s_zhrMenuWnd || name == nullptr || TheMappedImageCollection == nullptr || !RemasterModernMenu_On() )
+		return nullptr;
+	if( instData != nullptr && s_zhrModernShellWnd && zhrIsExitButtonName( instData->m_decoratedNameString ) )
+	{
+		static const char *const s_rights[][ 2 ] = {
+			{ "Buttons-Right", "ZHR-Buttons-Exit-Right" }, { "Buttons-HiLite-Right", "ZHR-Buttons-Exit-HiLite-Right" },
+			{ "Buttons-Pushed-Right", "ZHR-Buttons-Exit-Pushed-Right" }, { "Buttons-Disabled-Right", "ZHR-Buttons-Exit-Disabled-Right" } };
+		for( Int i = 0; i < ARRAY_SIZE( s_rights ); ++i )
+		{
+			if( stricmp( name, s_rights[ i ][ 0 ] ) == 0 )
+			{
+				const Image *red = TheMappedImageCollection->findImageByName( s_rights[ i ][ 1 ] );
+				if( red != nullptr )
+					return red;
+				break;
+			}
+		}
+	}
+	// art the Modern menu pack gained for Generals Online's kit (tab hover, hovered checked box): only for WNDs loaded in the
+	// modern shell, so menus opened in a match keep the art they had before
+	if( ( stricmp( name, "Active-HiLighted-Checked" ) == 0 || strnicmp( name, "RadioButtonHover", 16 ) == 0 ) && !s_zhrModernShellWnd )
 		return nullptr;
 	AsciiString modern( "ZHR-" );
 	modern.concat( name );
@@ -1244,10 +1328,18 @@ static Bool parseTextColor( const char *token, WinInstanceData *instData,
 		textData->color = GameMakeColor( r, g, b, a );
 #if defined(GENONLINE)
 		// GenOnline @tweak arcticdolphin 27/11/2026 The hover green and the disabled grey of the layouts show as those colours of the theme.
-		if( i == 2 && r == 186 && g == 255 && b == 12 )
-			textData->color = GOUIColor( GOUICOLOR_HILITE, textData->color );
-		else if( i == 1 && r == 133 && g == 137 && b == 197 )
-			textData->color = GOUIColor( GOUICOLOR_DISABLED, textData->color );
+		// Zero Hour Remastered (modern menus): only Menus WNDs loaded for the modern shell take its palette; any other WND keeps the table colour.
+		{
+			Color themed;
+			if( i == 2 && r == 186 && g == 255 && b == 12 && s_zhrModernShellWnd )
+				textData->color = GameMakeColor( 255, 255, 255, 255 );	// modern shell: white hover text
+			else if( i == 1 && r == 133 && g == 137 && b == 197 && s_zhrModernShellWnd )
+				textData->color = GameMakeColor( 85, 99, 110, 255 );	// modern shell: grey disabled text
+			else if( i == 2 && r == 186 && g == 255 && b == 12 && GOUIColorFindTheme( GOUICOLOR_HILITE, &themed ) )
+				textData->color = themed;
+			else if( i == 1 && r == 133 && g == 137 && b == 197 && GOUIColorFindTheme( GOUICOLOR_DISABLED, &themed ) )
+				textData->color = themed;
+		}
 #endif
 
 		// border color
@@ -1478,7 +1570,7 @@ static Bool parseDrawData( const char *token, WinInstanceData *instData,
 		c = strtok( nullptr, seps );  // value
 		if( strcmp( c, "NoImage" ) != 0 )
 		{
-			drawData->image = zhrModernMenuImage( c );	// Zero Hour Remastered (modern menus): ZHR- twin in Menus WNDs
+			drawData->image = zhrModernMenuImage( c, instData );	// Zero Hour Remastered (modern menus): ZHR- twin in Menus WNDs
 			if( drawData->image == nullptr )
 				drawData->image = TheMappedImageCollection->findImageByName( AsciiString( c ) );
 		}
@@ -2602,11 +2694,13 @@ static GameWindow *parseWindow( File *inFile, char *buffer )
 			else if (asciibuf.compare("END") == 0)
 			{
 				// Check to see if we have a header template, if so, set the font equal to that.
-				if(TheHeaderTemplateManager->getFontFromTemplate(instData.m_headerTemplateName))
-					instData.m_font = TheHeaderTemplateManager->getFontFromTemplate(instData.m_headerTemplateName);
+				// Zero Hour Remastered (modern menus): the template's own font here (the modern shell face is chosen below, for Menus WNDs only)
+				if(TheHeaderTemplateManager->getFontFromTemplateNoZhr(instData.m_headerTemplateName))
+					instData.m_font = TheHeaderTemplateManager->getFontFromTemplateNoZhr(instData.m_headerTemplateName);
 
-				// Zero Hour Remastered (modern menus): menu WNDs show "Generals" text in Bahnschrift SemiBold Condensed
-				instData.m_font = zhrModernMenuFont( instData.m_font );
+				// Zero Hour Remastered (modern menus): menu WNDs show "Generals" text in Bahnschrift SemiBold Condensed, and in the
+				// modern shell all their text in Bahnschrift
+				instData.m_font = zhrModernMenuFont( instData.m_font, instData.m_headerTemplateName.str() );
 
 				// Create a window using the current description
 				if( window == nullptr )
@@ -2897,6 +2991,7 @@ GameWindow *GameWindowManager::winCreateFromScript( AsciiString filenameString,
 		AsciiString lower( filepath );
 		lower.toLower();
 		s_zhrMenuWnd = ( strstr( lower.str(), "menus\\" ) != nullptr || strstr( lower.str(), "menus/" ) != nullptr );
+		s_zhrModernShellWnd = s_zhrMenuWnd && ( ZhrModernShell() || ( strstr( lower.str(), "scorescreen" ) != nullptr && RemasterModernMenu_On() ) );
 	}
 
   // Open the input file

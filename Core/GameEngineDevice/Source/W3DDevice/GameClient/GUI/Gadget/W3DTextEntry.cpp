@@ -64,6 +64,7 @@
 #include "GameClient/IMEManager.h"
 #include "W3DDevice/GameClient/W3DGadget.h"
 #include "W3DDevice/GameClient/W3DDisplay.h"
+#include "GameClient/ZhrMenuStyle.h"
 #if defined(GENONLINE)
 #include "GameClient/GenOnlineChatWrap.h"
 #endif
@@ -608,13 +609,13 @@ void W3DGadgetTextEntryImageDraw( GameWindow *window, WinInstanceData *instData 
 			: GadgetComboBoxIsKitFieldLit( combo ) ? "Hilite" : "Enabled";
 		AsciiString name;
 		name.format( "%s%sLeftEnd", art, state );
-		const Image *fieldLeft = TheMappedImageCollection->findImageByName( name );
+		const Image *fieldLeft = ZhrShellImage( name.str() );
 		name.format( "%s%sRepeatingCenter", art, state );
-		const Image *fieldCenter = TheMappedImageCollection->findImageByName( name );
+		const Image *fieldCenter = ZhrShellImage( name.str() );
 		name.format( "%s%sSmallRepeatingCenter", art, state );
-		const Image *fieldSmallCenter = TheMappedImageCollection->findImageByName( name );
+		const Image *fieldSmallCenter = ZhrShellImage( name.str() );
 		name.format( "TextEntry%sRightEnd", state );
-		const Image *fieldRight = clickOnly ? nullptr : TheMappedImageCollection->findImageByName( name );
+		const Image *fieldRight = clickOnly ? nullptr : ZhrShellImage( name.str() );
 		if( fieldLeft != nullptr && fieldCenter != nullptr && fieldSmallCenter != nullptr )
 		{
 			leftImage = fieldLeft;
@@ -630,10 +631,10 @@ void W3DGadgetTextEntryImageDraw( GameWindow *window, WinInstanceData *instData 
 	if( BitIsSet( window->winGetStatus(), WIN_STATUS_ENABLED ) && ( window == TheWindowManager->winGetFocus() || comboFocused )
 			&& !clickOnly )
 	{
-		const Image *focusLeft = TheMappedImageCollection->findImageByName( "TextEntryFocusLeftEnd" );
-		const Image *focusRight = TheMappedImageCollection->findImageByName( "TextEntryFocusRightEnd" );
-		const Image *focusCenter = TheMappedImageCollection->findImageByName( "TextEntryFocusRepeatingCenter" );
-		const Image *focusSmallCenter = TheMappedImageCollection->findImageByName( "TextEntryFocusSmallRepeatingCenter" );
+		const Image *focusLeft = ZhrShellImage( "TextEntryFocusLeftEnd" );
+		const Image *focusRight = ZhrShellImage( "TextEntryFocusRightEnd" );
+		const Image *focusCenter = ZhrShellImage( "TextEntryFocusRepeatingCenter" );
+		const Image *focusSmallCenter = ZhrShellImage( "TextEntryFocusSmallRepeatingCenter" );
 		if( focusLeft != nullptr && focusRight != nullptr && focusCenter != nullptr && focusSmallCenter != nullptr )
 		{
 			leftImage = focusLeft;

@@ -55,6 +55,7 @@
 #endif
 #include "W3DDevice/GameClient/W3DGadget.h"
 #include "W3DDevice/GameClient/W3DDisplay.h"
+#include "GameClient/ZhrMenuStyle.h"
 
 // DEFINES ////////////////////////////////////////////////////////////////////
 
@@ -93,7 +94,9 @@ static const char *const s_kitSliderImageNames[KIT_SLIDER_IMAGE_COUNT] =
 	"GOSliderThumbDisabled"
 };
 
-static const Image *s_kitSliderImages[KIT_SLIDER_IMAGE_COUNT];
+// Zero Hour Remastered (modern menus): one cached set per look (0 = Generals Online's art, 1 = the modern shell's ZHR- twins)
+static const Image *s_kitSliderImageSets[2][KIT_SLIDER_IMAGE_COUNT];
+static const Image **s_kitSliderImages = s_kitSliderImageSets[0];
 
 #endif
 // PUBLIC DATA ////////////////////////////////////////////////////////////////
@@ -106,10 +109,13 @@ static const Image *s_kitSliderImages[KIT_SLIDER_IMAGE_COUNT];
 static Bool findKitSliderImages()
 {
 	Int i;
+	const Bool modern = ZhrModernShell();
+	s_kitSliderImages = s_kitSliderImageSets[modern ? 1 : 0];
 	for( i = 0; i < KIT_SLIDER_IMAGE_COUNT; ++i )
 	{
 		if( s_kitSliderImages[i] == nullptr )
-			s_kitSliderImages[i] = TheMappedImageCollection->findImageByName( s_kitSliderImageNames[i] );
+			s_kitSliderImages[i] = modern ? ZhrShellImage( s_kitSliderImageNames[i] )
+				: TheMappedImageCollection->findImageByName( s_kitSliderImageNames[i] );
 
 		if( s_kitSliderImages[i] == nullptr )
 			return FALSE;

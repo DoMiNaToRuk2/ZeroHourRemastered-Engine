@@ -59,6 +59,7 @@
 #include "Common/Registry.h"
 #include "GameClient/HeaderTemplate.h"
 #include "GameClient/GameFont.h"
+#include "GameClient/ZhrMenuStyle.h"
 #if defined(GENONLINE)
 #include "GameClient/GameWindowManager.h"
 #endif
@@ -195,7 +196,15 @@ GameFont *HeaderTemplateManager::getFontFromTemplate( AsciiString name )
 		return nullptr;
 	}
 
-	return ht->m_font;
+	// Zero Hour Remastered (modern menus): Generals Online's menu code asks for its "GO..." templates while building its
+	// shell menus; in the modern shell those show Bahnschrift (ZhrModernShellFont keeps the font in a match and in Classic).
+	return ZhrModernShellFont( ht->m_font, name.str() );
+}
+
+GameFont *HeaderTemplateManager::getFontFromTemplateNoZhr( AsciiString name )
+{
+	HeaderTemplate *ht = findHeaderTemplate( name );
+	return ht ? ht->m_font : nullptr;
 }
 
 HeaderTemplate *HeaderTemplateManager::getFirstHeader()
