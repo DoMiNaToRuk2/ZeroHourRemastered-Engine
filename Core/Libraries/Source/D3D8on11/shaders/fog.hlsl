@@ -60,7 +60,11 @@ float4 ps_main(float4 position : SV_Position) : SV_Target
 	const int2 p = int2(position.xy);
 	const float raw = RawDepth(p);
 	if (raw >= 1.0)
+	{
+		if (!(g_depthMap.w > 0.0))
+			discard;	// perf (weak GPUs): no sky haze - blending 0 would leave the pixel exactly as it is
 		return float4(g_color.rgb, g_depthMap.w);
+	}
 	const float d = Linearise(raw);
 	const float3 P = float3((position.x * g_pixel.x + g_pixel.y) * d, (position.y * g_pixel.z + g_pixel.w) * d, d);
 	const float dist = length(P);
@@ -75,5 +79,7 @@ float4 ps_main(float4 position : SV_Position) : SV_Target
 	const float g = saturate((dist - g_range.z) * g_range.y);
 	const float lowHaze = g_look.w * low * low * g;
 	const float f = 1.0 - (1.0 - far) * (1.0 - lowHaze);
+	if (!(f > 0.0))
+		discard;	// perf (weak GPUs): no haze here (near the camera, most of the screen) - same pixel, no blend
 	return float4(g_color.rgb, f);
 }
