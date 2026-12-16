@@ -84,6 +84,8 @@ void NativeDevice8::MarkPass(RemasterPass pass, BOOL begin)
 		aoMask = m_shadowMaskUsed;
 		aoTerrain = m_shadowTerrainValid;
 	}
+	// perf (A7): water's TERRAIN end reuses a terrain depth copy the shadows or the AO made in this very marker call
+	m_waterShadowCopiesAtMarker = m_shadowTerrainCopies;
 	if (accepted && m_shadowArmed)
 		ShadowAtMarker(pass, begin);
 	if (accepted && m_aoArmed)

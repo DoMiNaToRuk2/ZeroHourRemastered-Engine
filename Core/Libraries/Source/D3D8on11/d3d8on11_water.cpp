@@ -235,6 +235,7 @@ BOOL NativeDevice8::SetWaterFrame(const RemasterWaterFrame* frame)
 {
 	m_waterArmed = false;
 	m_waterTerrainValid = false;
+	SafeRelease(m_waterTerrainShared);
 	m_waterPrepared = false;
 	m_waterSky.texture = nullptr;	// chunk 3b: SetWaterSky follows an accepted frame
 	if (!frame)
@@ -368,6 +369,25 @@ void NativeDevice8::WaterAtMarker(RemasterPass pass, BOOL begin)
 		}
 		D3D11_TEXTURE2D_DESC dd = {};
 		depth->GetDesc(&dd);
+		SafeRelease(m_waterTerrainShared);
+		// perf (A7): the shadows (or the AO) copied this same depth buffer earlier in this marker call, with no draw in between,
+		// into a texture of the same description and view format: the same bytes, so that copy is read instead of making a second
+		if (m_shadowTerrainCopies != m_waterShadowCopiesAtMarker && m_shadowTerrainValid && m_shadowTerrainSRV && m_shadowTerrainDepth)
+		{
+			D3D11_TEXTURE2D_DESC sd = {};
+			m_shadowTerrainDepth->GetDesc(&sd);
+			if (sd.Width == dd.Width && sd.Height == dd.Height && sd.SampleDesc.Count == dd.SampleDesc.Count
+				&& sd.SampleDesc.Quality == dd.SampleDesc.Quality && sd.Format == dd.Format && sd.MipLevels == dd.MipLevels && sd.ArraySize == dd.ArraySize)
+			{
+				ID3D11ShaderResourceView* none[3] = { nullptr, nullptr, nullptr };
+				m_context->PSSetShaderResources(WATER_DEPTH_SLOT, 3, none);
+				m_waterTerrainShared = m_shadowTerrainSRV;
+				m_waterTerrainShared->AddRef();
+				m_waterTerrainValid = true;
+				++m_waterTerrainShares;
+				return;
+			}
+		}
 		if (m_waterTerrainDepth)
 		{
 			// G60: made again when the bound depth's size changes (the render scale switched on or off)
@@ -431,6 +451,7 @@ void NativeDevice8::WaterAtMarker(RemasterPass pass, BOOL begin)
 		m_waterArmed = false;
 		m_waterPrepared = false;
 		m_waterTerrainValid = false;
+		SafeRelease(m_waterTerrainShared);
 		m_waterSky.texture = nullptr;
 	}
 }
@@ -595,10 +616,20 @@ bool NativeDevice8::WaterPrepare()
 	// G60: the copies have the bound depth's size: the back buffer's, or the scaled world's with a render scale
 	const UINT width = m_targetScaled ? m_worldScaledWidth : m_pp.BackBufferWidth;
 	const UINT height = m_targetScaled ? m_worldScaledHeight : m_pp.BackBufferHeight;
-	if (m_waterTerrainDepth)
+	// perf (A7): the copy read is the shadows' when shared this frame, else water's own
+	ID3D11Texture2D* terrainCopy = m_waterTerrainDepth;
+	ID3D11Resource* sharedRes = nullptr;
+	if (m_waterTerrainShared)
 	{
-		D3D11_TEXTURE2D_DESC cd = {};
-		m_waterTerrainDepth->GetDesc(&cd);
+		m_waterTerrainShared->GetResource(&sharedRes);
+		terrainCopy = static_cast<ID3D11Texture2D*>(sharedRes);
+	}
+	D3D11_TEXTURE2D_DESC cd = {};
+	if (terrainCopy)
+		terrainCopy->GetDesc(&cd);
+	SafeRelease(sharedRes);
+	if (terrainCopy)
+	{
 		if (cd.Width != width || cd.Height != height)
 		{
 			LogOnce("water.size", "water: the terrain depth copy (%ux%u) is not the target's size (%ux%u) at the first water draw (present %llu); classic water in that pass",
@@ -734,7 +765,7 @@ bool NativeDevice8::WaterPrepare()
 	m_context->OMSetRenderTargets(1, &m_waterDepthRTV, nullptr);
 	const D3D11_VIEWPORT vp = { 0.0f, 0.0f, (float)width, (float)height, 0.0f, 1.0f };
 	const bool ms = m_sampleCount > 1;
-	ID3D11ShaderResourceView* depths[2] = { m_targetScaled ? m_worldDepthSRV : m_waterSceneSRV, m_waterTerrainSRV };	// G60: the scaled world's own depth
+	ID3D11ShaderResourceView* depths[2] = { m_targetScaled ? m_worldDepthSRV : m_waterSceneSRV, m_waterTerrainShared ? m_waterTerrainShared : m_waterTerrainSRV };	// G60: the scaled world's own depth
 	const UINT slot = ms ? 0 : 2;
 	m_context->IASetInputLayout(nullptr);
 	m_context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
@@ -921,6 +952,7 @@ void NativeDevice8::WaterBind(UINT kind)
 
 void NativeDevice8::ReleaseWater()
 {
+	SafeRelease(m_waterTerrainShared);
 	SafeRelease(m_waterTerrainSRV);
 	SafeRelease(m_waterTerrainDepth);
 	SafeRelease(m_waterSceneSRV);
@@ -962,8 +994,8 @@ void NativeDevice8::LogWaterSummary()
 		strncat(refused, part, sizeof(refused) - strlen(refused) - 1);
 	}
 	char buf[768];
-	snprintf(buf, sizeof(buf), "%llu armed frames (%llu refused), %llu terrain depth copies, %llu preparations, %llu water draws; marked draws kept classic: %s",
-		m_waterFrames, m_waterFramesRefused, m_waterTerrainCopies, m_waterPreps, m_waterDraws, refused[0] ? refused : "none");
+	snprintf(buf, sizeof(buf), "%llu armed frames (%llu refused), %llu terrain depth copies (%llu more read the shadows' copy), %llu preparations, %llu water draws; marked draws kept classic: %s",
+		m_waterFrames, m_waterFramesRefused, m_waterTerrainCopies, m_waterTerrainShares, m_waterPreps, m_waterDraws, refused[0] ? refused : "none");
 	Log("D3D8on11: water: %s", buf);
 	TraceNote("device", "water", buf);
 }

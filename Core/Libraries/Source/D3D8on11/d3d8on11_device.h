@@ -1603,6 +1603,9 @@ private:
 	DWORD m_waterShade = 0;
 	ID3D11Texture2D* m_waterTerrainDepth = nullptr;	///< the scene depth buffer's copy at TERRAIN's end (same description)
 	ID3D11ShaderResourceView* m_waterTerrainSRV = nullptr;
+	ID3D11ShaderResourceView* m_waterTerrainShared = nullptr;	///< perf (A7): the shadows' terrain copy made at this same TERRAIN end (own reference), used instead of a second copy
+	unsigned long long m_waterShadowCopiesAtMarker = 0;	///< perf (A7): m_shadowTerrainCopies before this marker's shadow and AO calls (MarkPass)
+	unsigned long long m_waterTerrainShares = 0;	///< summary: TERRAIN ends that used the shadows' copy
 	ID3D11ShaderResourceView* m_waterSceneSRV = nullptr;	///< the scene depth read as R24_UNORM_X8_TYPELESS
 	ID3D11Texture2D* m_waterDepth = nullptr;	///< R32G32_FLOAT: x the scene's closest view depth, y the terrain's
 	ID3D11RenderTargetView* m_waterDepthRTV = nullptr;
