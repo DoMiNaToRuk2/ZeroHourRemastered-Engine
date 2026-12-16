@@ -1214,6 +1214,8 @@ GlobalData::GlobalData()
 	m_remasterSmoothShroudSwitch.clear();
 	m_remasterSharpHUD = 0;	// sharp interface: off
 	m_remasterSharpHUDSwitch.clear();
+	m_remasterClassicHealthBars = 0;	// old HP bars: off (GO's health bars)
+	m_remasterClassicHealthBarsSwitch.clear();
 	m_remasterModernMenu = 1;	// modern shell menus: on
 	m_remasterModernMenuSwitch.clear();
 	m_remasterHUDScale.clear();	// on-unit marker size: 100%
@@ -1715,6 +1717,7 @@ void GlobalData::parseGameDataDefinition( INI* ini )
 	TheWritableGlobalData->m_remasterBattleScars = optionPref.getRemasterBattleScars();	// battle scars
 	TheWritableGlobalData->m_remasterSmoothShroud = optionPref.getRemasterSmoothShroud();	// smooth fog-of-war edge
 	TheWritableGlobalData->m_remasterSharpHUD = optionPref.getRemasterSharpHUD();	// sharp interface (drawing only)
+	TheWritableGlobalData->m_remasterClassicHealthBars = optionPref.getRemasterClassicHealthBars();	// old HP bars (drawing only)
 	TheWritableGlobalData->m_remasterModernMenu = optionPref.getRemasterModernMenu();	// modern shell menus (drawing only)
 	TheWritableGlobalData->m_remasterHUDScale = optionPref.getRemasterHUDScale();	// on-unit marker size in percent (drawing only)
 	TheWritableGlobalData->m_remasterBattleScarsLife = optionPref.getRemasterBattleScarsLife();
@@ -2363,6 +2366,16 @@ bool RemasterSharpHUD_On()
 	if (TheGlobalData == nullptr || TheGlobalData->m_headless)
 		return false;
 	return RemasterSharpHUD::parseOnOff(TheGlobalData->m_remasterSharpHUDSwitch.str(), TheGlobalData->m_remasterSharpHUD != 0);
+}
+
+// Zero Hour Remastered (old HP bars): is the switch on? Options.ini RemasterClassicHealthBars (Off when missing), overridden
+// by -remasterClassicHealthBars on|off. Off = Generals Online 2026.12.4's unit health bars, pips and chevrons; On = ours
+// from before the merge. Asked by client drawing code only (Drawable.cpp, InGameUI.cpp); never by game logic.
+bool RemasterClassicHealthBars_On()
+{
+	if (TheGlobalData == nullptr || TheGlobalData->m_headless)
+		return false;
+	return RemasterSharpHUD::parseOnOff(TheGlobalData->m_remasterClassicHealthBarsSwitch.str(), TheGlobalData->m_remasterClassicHealthBars != 0);
 }
 
 // Zero Hour Remastered (modern menus): is the switch on? Options.ini RemasterModernMenu (On when missing), overridden by

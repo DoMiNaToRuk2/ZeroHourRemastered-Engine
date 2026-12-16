@@ -1982,6 +1982,15 @@ Int OptionPreferences::getRemasterSharpHUD()
 	return remasterOnOffKey(*this, "RemasterSharpHUD");
 }
 
+// Zero Hour Remastered (old HP bars): RemasterClassicHealthBars = Off (default, also when missing) / On. Off: unit health
+// bars, pips, rank chevrons and status icons are drawn as Generals Online 2026.12.4 draws them (its kit look, sized with
+// the camera). On: they are drawn as Zero Hour Remastered drew them before (retail size, grown by RemasterSharpHUD).
+// Drawing only.
+Int OptionPreferences::getRemasterClassicHealthBars()
+{
+	return remasterOnOffKey(*this, "RemasterClassicHealthBars");
+}
+
 // Zero Hour Remastered (modern menus): RemasterModernMenu = On (default, also when missing) / Off. On: shell menu buttons keep
 // their proportions (end caps scale with the button height, middle stretched once), hover fades in, the grid frame
 // (image MainMenuRuler) is drawn sharp at screen resolution, and shell button/title text uses Bahnschrift. Drawing only.

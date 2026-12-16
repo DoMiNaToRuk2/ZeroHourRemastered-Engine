@@ -173,6 +173,7 @@ public:
 	Int getRemasterBattleScars(); ///< 0 Hour Remastered: RemasterBattleScars = Off (default, also when missing) / On: lasting scorch marks (many more, slow fade, varied shapes). Drawing only
 	Int getRemasterSmoothShroud(); ///< 0 Hour Remastered: RemasterSmoothShroud = Off (default, also when missing) / On: smooth fog-of-war edge. Drawing only
 	Int getRemasterSharpHUD();	///< Zero Hour Remastered: RemasterSharpHUD = Off (default, also when missing) / On: sharp, screen-sized on-unit markers and interface art. Drawing only
+	Int getRemasterClassicHealthBars();	///< Zero Hour Remastered: RemasterClassicHealthBars = Off (default, also when missing: GO 2026.12.4's unit health bars) / On: our old health bars, pips and chevrons. Drawing only
 	Int getRemasterModernMenu();	///< Zero Hour Remastered: RemasterModernMenu = On (default, also when missing) / Off: modern shell menu drawing (sharp buttons, hover fade, grid frame, Bahnschrift). Drawing only
 	AsciiString getRemasterHUDScale() const;	///< Zero Hour Remastered: RemasterHUDScale = size of the on-unit markers in percent (50..300, 100 when missing), as written. Drawing only
 	Real getRemasterBattleScarsLife(); ///< 0 Hour Remastered: RemasterBattleScarsLife = seconds a scorch mark lasts, 30..7200 (default 900; 0 = never fades)

@@ -2464,6 +2464,16 @@ Int parseRemasterSharpHUD(char *args[], int num)
 	return 2;
 }
 
+// Zero Hour Remastered (old HP bars): -remasterClassicHealthBars <on|off> overrides RemasterClassicHealthBars. Drawing only.
+Int parseRemasterClassicHealthBars(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheWritableGlobalData->m_remasterClassicHealthBarsSwitch = args[1];
+	}
+	return 2;
+}
+
 // Zero Hour Remastered (modern menus): -remasterModernMenu <on|off> overrides RemasterModernMenu. Drawing only.
 Int parseRemasterModernMenu(char *args[], int num)
 {
@@ -3619,6 +3629,7 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterBattleScars", parseRemasterBattleScars },
 	{ "-remasterSmoothShroud", parseRemasterSmoothShroud },
 	{ "-remasterSharpHUD", parseRemasterSharpHUD },
+	{ "-remasterClassicHealthBars", parseRemasterClassicHealthBars },
 	{ "-remasterModernMenu", parseRemasterModernMenu },
 	{ "-remasterHUDScale", parseRemasterHUDScale },
 	{ "-remasterHudDemo", parseRemasterHudDemo },

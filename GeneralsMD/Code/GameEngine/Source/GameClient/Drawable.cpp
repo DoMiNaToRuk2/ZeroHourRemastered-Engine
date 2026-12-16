@@ -267,6 +267,8 @@ const Int MAX_ENABLED_MODULES								= 16;
 /*static*/ Int							Drawable::s_dirtyModelCount = 0;
 #endif
 
+static Bool remasterClassicBars();	// Zero Hour Remastered (RemasterClassicHealthBars), defined below
+
 // ------------------------------------------------------------------------------------------------
 /*static*/ void Drawable::initStaticImages()
 {
@@ -283,6 +285,10 @@ const Int MAX_ENABLED_MODULES								= 16;
 	s_fullContainer	= TheMappedImageCollection->findImageByName("SCPPipFull");
 	s_emptyContainer	= TheMappedImageCollection->findImageByName("SCPPipEmpty");
 #if defined(GENONLINE)
+	// Zero Hour Remastered (RemasterClassicHealthBars): GO's edge sampling belongs to GO's scaled pips and chevrons; our old
+	// bars draw the art at its own size as before the merge.
+	if (!remasterClassicBars())
+	{
 	// GenOnline @tweak arcticdolphin 03/12/2026 The pips fade into their transparent padding when scaled, so the outline keeps its retail look.
 	for (const Image* pip : { s_fullAmmo, s_emptyAmmo, s_fullContainer, s_emptyContainer })
 	{
@@ -294,6 +300,7 @@ const Int MAX_ENABLED_MODULES								= 16;
 	{
 		if (s_veterancyImage[level] != nullptr)
 			const_cast<Image*>(s_veterancyImage[level])->setStatus(IMAGE_STATUS_SAMPLE_EDGES);
+	}
 	}
 #endif
 
@@ -375,34 +382,50 @@ float RemasterSharpHUD_MarkerScale()
 
 static Real remasterMarkerScale() { return RemasterSharpHUD_MarkerScale(); }
 
-/// Grows a classic icon size (healing, disabled, emoticon ...) with the marker scale.
+// Zero Hour Remastered (RemasterClassicHealthBars): which unit health bars are drawn. Drawing only, never read by logic.
+//   Off (default, also when missing) = Generals Online 2026.12.4's bars: its kit look (shaded rows in a thin border, a dark
+//     track for lost health), pips, rank chevrons and status icons sized with the camera height and the screen.
+//   On = our bars from before the merge (merge26): retail size and place, grown with the screen by RemasterSharpHUD when
+//     that is on (our sharp redraw of pips and chevrons, whole-pixel bar).
+// Options.ini RemasterClassicHealthBars, overridden by -remasterClassicHealthBars on|off. Read once (set before a game).
+bool RemasterClassicHealthBars_On();	// GlobalData.cpp
+static Bool remasterClassicBars()
+{
+	static Int s_state = -1;
+	if (s_state < 0)
+		s_state = RemasterClassicHealthBars_On() ? 1 : 0;
+	return s_state != 0;
+}
+
+/// GO's unit information scale (camera height and screen) for GO's bars; 1 for our old bars, which were drawn at the
+/// retail size and grown only by RemasterSharpHUD.
+static Real remasterUnitInfoScale()
+{
+	return remasterClassicBars() ? 1.0f : TheInGameUI->getUnitInfoScaleFactor();
+}
+
+/// Grows a classic icon size (healing, disabled, emoticon ...) with the marker scale. Old bars only: GO 2026.12.4 sizes
+/// the status icons with its own status art scale (camera and screen), so they are not grown twice.
 static void remasterScaleIcon(Int& width, Int& height)
 {
-#if defined(GENONLINE)
-	// GO 2026.12.4 sizes the status icons with its own status art scale (camera and screen), so they are not grown twice.
-	(void)width;
-	(void)height;
-	return;
-#else
+	if (!remasterClassicBars())
+		return;
 	const Real scale = remasterMarkerScale();
 	if (scale != 1.0f)
 	{
 		width = RemasterSharpHUD::px((float)width, scale);
 		height = RemasterSharpHUD::px((float)height, scale);
 	}
-#endif
 }
 
-/// A classic pixel offset at the marker scale.
+/// A classic pixel offset at the marker scale. Old bars only: GO 2026.12.4 places the status icons with its own status
+/// art scale, so the classic offset stays as it is.
 static Int remasterScalePixels(Int classicPixels)
 {
-#if defined(GENONLINE)
-	// GO 2026.12.4 places the status icons with its own status art scale; the classic offset stays as it is.
-	return classicPixels;
-#else
+	if (!remasterClassicBars())
+		return classicPixels;
 	const Real scale = remasterMarkerScale();
 	return scale != 1.0f ? RemasterSharpHUD::px((float)classicPixels, scale) : classicPixels;
-#endif
 }
 
 
@@ -3172,6 +3195,8 @@ static Bool computeHealthRegion( const Drawable *draw, IRegion2D& region )
 	if (!obj->getHealthBoxDimensions(healthBoxHeight, healthBoxWidth))
 		return FALSE;
 
+	if (!remasterClassicBars())
+	{
 	// scale the health bars according to the zoom and resolution
 	// TheSuperHacker @info Original zoom at default height had a value of ~1.35
 	// Recent changes rebased the zoom to be 1.0 at default height, therefore 1.0 / 1.35 = ~0.74
@@ -3195,9 +3220,28 @@ static Bool computeHealthRegion( const Drawable *draw, IRegion2D& region )
 	healthBoxHeight = INT_TO_REAL(HealthBarLayout(getHealthBarHeight(healthBoxHeight)).rows());
 #endif
 
-#if !defined(GENONLINE)
-	// Zero Hour Remastered (RemasterSharpHUD): the bar grows with the screen, in whole pixels (drawing only). Classic bar
-	// path only: GO 2026.12.4's health bar keeps its own layout (rows and status art scale).
+	// figure out the final region for the health box
+	region.lo.x = screenCenter.x - healthBoxWidth * 0.5f;
+	region.lo.y = screenCenter.y - healthBoxHeight * 0.5f;
+	region.hi.x = region.lo.x + healthBoxWidth;
+	region.hi.y = region.lo.y + healthBoxHeight;
+
+	return TRUE;
+	}
+
+	// Zero Hour Remastered (RemasterClassicHealthBars on): our health bar from before the merge (the retail bar).
+	// scale the health bars according to the zoom
+	Real zoom = TheTacticalView->getZoom();
+	Real widthScale = 1.0f / zoom;
+	Real heightScale = 1.0f;
+
+	healthBoxWidth *= widthScale;
+	healthBoxHeight *= heightScale;
+
+	// do this so health bar doesn't get too skinny or fat after scaling
+	healthBoxHeight = 3.0f;
+
+	// Zero Hour Remastered (RemasterSharpHUD): the bar grows with the screen, in whole pixels (drawing only)
 	const Real markerScale = remasterMarkerScale();
 	if (markerScale != 1.0f)
 	{
@@ -3208,10 +3252,9 @@ static Bool computeHealthRegion( const Drawable *draw, IRegion2D& region )
 		region.hi.y = bar.y + bar.height;
 		return TRUE;
 	}
-#endif
 
 	// figure out the final region for the health box
-	region.lo.x = screenCenter.x - healthBoxWidth * 0.5f;
+	region.lo.x = screenCenter.x - healthBoxWidth * 0.45f;
 	region.lo.y = screenCenter.y - healthBoxHeight * 0.5f;
 	region.hi.x = region.lo.x + healthBoxWidth;
 	region.hi.y = region.lo.y + healthBoxHeight;
@@ -3346,8 +3389,8 @@ void Drawable::drawEmoticon( const IRegion2D *healthBarRegion )
 			//Draw the emoticon.
 			Int barWidth = healthBarRegion->width();
 			//Int barHeight = healthBarRegion.hi.y - healthBarRegion.lo.y;
-			Int frameWidth = getIconInfo()->m_icon[ ICON_EMOTICON ]->getCurrentFrameWidth() * TheInGameUI->getUnitInfoScaleFactor();
-			Int frameHeight = getIconInfo()->m_icon[ ICON_EMOTICON ]->getCurrentFrameHeight() * TheInGameUI->getUnitInfoScaleFactor();
+			Int frameWidth = getIconInfo()->m_icon[ ICON_EMOTICON ]->getCurrentFrameWidth() * remasterUnitInfoScale();
+			Int frameHeight = getIconInfo()->m_icon[ ICON_EMOTICON ]->getCurrentFrameHeight() * remasterUnitInfoScale();
 
 #ifdef SCALE_ICONS_WITH_ZOOM_ML
 			// adjust the width to be a % of the health bar region size
@@ -3405,28 +3448,20 @@ void Drawable::drawAmmo( const IRegion2D *healthBarRegion )
 	Real scale = 1.0f;
 #endif
 
+	const Bool classicBars = remasterClassicBars();
 	Int boxWidth  = s_emptyAmmo->getImageWidth() * scale * TheInGameUI->getUnitInfoScaleFactor();
 	Int boxHeight = s_emptyAmmo->getImageHeight() * scale * TheInGameUI->getUnitInfoScaleFactor();
-#if !defined(GENONLINE)
-	Real SPACING = 1.0f * TheInGameUI->getUnitInfoScaleFactor();
-#endif
-#if defined(GENONLINE)
-	Int pipStep = 0;
-	// GenOnline @tweak arcticdolphin 30/11/2026 The pips follow the camera on the health bar curve at one scale for width and height, so the outline stays even.
-	{
-		const Real pipScale = getStatusArtScale();
-		boxHeight = std::max(1, REAL_TO_INT(s_emptyAmmo->getImageHeight() * pipScale + 0.5f));
-		const Real pipWidth = boxHeight * INT_TO_REAL(s_emptyAmmo->getImageWidth()) / INT_TO_REAL(s_emptyAmmo->getImageHeight());
-		boxWidth = std::max(1, REAL_TO_INT(pipWidth + 0.5f));
-		pipStep = boxWidth + std::max(1, REAL_TO_INT(pipScale * 0.3f + 0.5f));
-	}
-#endif
-	// Zero Hour Remastered (RemasterSharpHUD): our sharp redraw of the two pips, painted for this screen size. Under
-	// GenOnline the pips keep GO's size and spacing (its status art scale); only the art is swapped.
 	const Image *fullImage = s_fullAmmo;
 	const Image *emptyImage = s_emptyAmmo;
 	Int drop = 1;
+	Int pipStep = 0;
+	if (classicBars)
 	{
+		// Zero Hour Remastered (RemasterClassicHealthBars on): our pips from before the merge, the retail art at its own
+		// size under the retail spot, or our sharp redraw of them painted for this screen size (RemasterSharpHUD).
+		boxWidth  = REAL_TO_INT(s_emptyAmmo->getImageWidth() * scale);
+		boxHeight = REAL_TO_INT(s_emptyAmmo->getImageHeight() * scale);
+		Int SPACING = 1;
 		const Real markerScale = remasterMarkerScale();
 		if (markerScale != 1.0f)
 		{
@@ -3436,14 +3471,28 @@ void Drawable::drawAmmo( const IRegion2D *healthBarRegion )
 			{
 				fullImage = sharpFull;
 				emptyImage = sharpEmpty;
-#if !defined(GENONLINE)
 				boxWidth = sharpEmpty->getImageWidth();
 				boxHeight = sharpEmpty->getImageHeight();
-				SPACING = (Real)RemasterSharpHUD::px(1.0f, markerScale);
+				SPACING = RemasterSharpHUD::px(1.0f, markerScale);
 				drop = RemasterSharpHUD::px(1.0f, markerScale);
-#endif
 			}
 		}
+		pipStep = boxWidth + SPACING;
+	}
+	else
+	{
+#if defined(GENONLINE)
+	// GenOnline @tweak arcticdolphin 30/11/2026 The pips follow the camera on the health bar curve at one scale for width and height, so the outline stays even.
+	{
+		const Real pipScale = getStatusArtScale();
+		boxHeight = std::max(1, REAL_TO_INT(s_emptyAmmo->getImageHeight() * pipScale + 0.5f));
+		const Real pipWidth = boxHeight * INT_TO_REAL(s_emptyAmmo->getImageWidth()) / INT_TO_REAL(s_emptyAmmo->getImageHeight());
+		boxWidth = std::max(1, REAL_TO_INT(pipWidth + 0.5f));
+		pipStep = boxWidth + std::max(1, REAL_TO_INT(pipScale * 0.3f + 0.5f));
+	}
+#else
+		pipStep = boxWidth + REAL_TO_INT(1.0f * TheInGameUI->getUnitInfoScaleFactor());
+#endif
 	}
 	//Int totalWidth = (boxWidth+SPACING)*numTotal;
 
@@ -3463,17 +3512,15 @@ void Drawable::drawAmmo( const IRegion2D *healthBarRegion )
 	Int posy = screenCenter.y + REAL_TO_INT(TheGlobalData->m_ammoPipScreenOffset.y*bounding);
 #if defined(GENONLINE)
 	// GenOnline @tweak arcticdolphin 30/11/2026 The pips hang one pixel under the GenOnline health bar.
-	posy = healthBarRegion->hi.y + 1;
+	if (!classicBars)
+		posy = healthBarRegion->hi.y + 1;
 #endif
 	for (Int i = 0; i < numTotal; ++i)
 	{
 		TheDisplay->drawImage(i < numFull ? fullImage : emptyImage, posx, posy + drop, posx + boxWidth, posy + drop + boxHeight);
-#if defined(GENONLINE)
-		// A whole pixel step keeps every gap equal, so the pips do not shift as the camera moves.
+		// A whole pixel step keeps every gap equal, so the pips do not shift as the camera moves (GO); our old bars step
+		// by the pip width and the gap as before the merge.
 		posx += pipStep;
-#else
-		posx += boxWidth + SPACING;
-#endif
 	}
 }
 
@@ -3525,28 +3572,20 @@ void Drawable::drawContained( const IRegion2D *healthBarRegion )
 #else
 	Real scale = 1.0f;
 #endif
+	const Bool classicBars = remasterClassicBars();
 	Int boxWidth  = s_emptyContainer->getImageWidth() * scale * TheInGameUI->getUnitInfoScaleFactor();
 	Int boxHeight = s_emptyContainer->getImageHeight() * scale * TheInGameUI->getUnitInfoScaleFactor();
-#if !defined(GENONLINE)
-	Real SPACING = 1.0f * TheInGameUI->getUnitInfoScaleFactor();
-#endif
-#if defined(GENONLINE)
-	Int pipStep = 0;
-	// GenOnline @tweak arcticdolphin 30/11/2026 The pips follow the camera on the health bar curve at one scale for width and height, so the outline stays even.
-	{
-		const Real pipScale = getStatusArtScale();
-		boxHeight = std::max(1, REAL_TO_INT(s_emptyContainer->getImageHeight() * pipScale + 0.5f));
-		const Real pipWidth = boxHeight * INT_TO_REAL(s_emptyContainer->getImageWidth()) / INT_TO_REAL(s_emptyContainer->getImageHeight());
-		boxWidth = std::max(1, REAL_TO_INT(pipWidth + 0.5f));
-		pipStep = boxWidth + std::max(1, REAL_TO_INT(pipScale * 0.3f + 0.5f));
-	}
-#endif
-	// Zero Hour Remastered (RemasterSharpHUD): our sharp redraw of the two pips, painted for this screen size. Under
-	// GenOnline the pips keep GO's size and spacing (its status art scale); only the art is swapped.
 	const Image *fullImage = s_fullContainer;
 	const Image *emptyImage = s_emptyContainer;
 	Int drop = 1;
+	Int pipStep = 0;
+	if (classicBars)
 	{
+		// Zero Hour Remastered (RemasterClassicHealthBars on): our pips from before the merge, the retail art at its own
+		// size under the retail spot, or our sharp redraw of them painted for this screen size (RemasterSharpHUD).
+		boxWidth  = REAL_TO_INT(s_emptyContainer->getImageWidth() * scale);
+		boxHeight = REAL_TO_INT(s_emptyContainer->getImageHeight() * scale);
+		Int SPACING = 1;
 		const Real markerScale = remasterMarkerScale();
 		if (markerScale != 1.0f)
 		{
@@ -3556,14 +3595,28 @@ void Drawable::drawContained( const IRegion2D *healthBarRegion )
 			{
 				fullImage = sharpFull;
 				emptyImage = sharpEmpty;
-#if !defined(GENONLINE)
 				boxWidth = sharpEmpty->getImageWidth();
 				boxHeight = sharpEmpty->getImageHeight();
-				SPACING = (Real)RemasterSharpHUD::px(1.0f, markerScale);
+				SPACING = RemasterSharpHUD::px(1.0f, markerScale);
 				drop = RemasterSharpHUD::px(1.0f, markerScale);
-#endif
 			}
 		}
+		pipStep = boxWidth + SPACING;
+	}
+	else
+	{
+#if defined(GENONLINE)
+	// GenOnline @tweak arcticdolphin 30/11/2026 The pips follow the camera on the health bar curve at one scale for width and height, so the outline stays even.
+	{
+		const Real pipScale = getStatusArtScale();
+		boxHeight = std::max(1, REAL_TO_INT(s_emptyContainer->getImageHeight() * pipScale + 0.5f));
+		const Real pipWidth = boxHeight * INT_TO_REAL(s_emptyContainer->getImageWidth()) / INT_TO_REAL(s_emptyContainer->getImageHeight());
+		boxWidth = std::max(1, REAL_TO_INT(pipWidth + 0.5f));
+		pipStep = boxWidth + std::max(1, REAL_TO_INT(pipScale * 0.3f + 0.5f));
+	}
+#else
+		pipStep = boxWidth + REAL_TO_INT(1.0f * TheInGameUI->getUnitInfoScaleFactor());
+#endif
 	}
 	//Int totalWidth = (boxWidth+SPACING)*numTotal;
 
@@ -3584,7 +3637,8 @@ void Drawable::drawContained( const IRegion2D *healthBarRegion )
 	Int posy = screenCenter.y + REAL_TO_INT(TheGlobalData->m_containerPipScreenOffset.y*bounding);
 #if defined(GENONLINE)
 	// GenOnline @tweak arcticdolphin 30/11/2026 The pips hang one pixel under the GenOnline health bar.
-	posy = healthBarRegion->hi.y + 1;
+	if (!classicBars)
+		posy = healthBarRegion->hi.y + 1;
 #endif
 
 	for (Int i = 0; i < numTotal; ++i)
@@ -3598,12 +3652,9 @@ void Drawable::drawContained( const IRegion2D *healthBarRegion )
 		{
 			TheDisplay->drawImage(emptyImage, posx, posy + drop, posx + boxWidth, posy + drop + boxHeight);
 		}
-#if defined(GENONLINE)
-		// A whole pixel step keeps every gap equal, so the pips do not shift as the camera moves.
+		// A whole pixel step keeps every gap equal, so the pips do not shift as the camera moves (GO); our old bars step
+		// by the pip width and the gap as before the merge.
 		posx += pipStep;
-#else
-		posx += boxWidth + SPACING;
-#endif
 	}
 }
 
@@ -3627,8 +3678,8 @@ void Drawable::drawBattlePlans( const IRegion2D *healthBarRegion )
 				getIconInfo()->m_icon[ ICON_BATTLEPLAN_BOMBARD ] = newInstance(Anim2D)( s_animationTemplates[ ICON_BATTLEPLAN_BOMBARD ], TheAnim2DCollection );
 			}
 			//Int barHeight = healthBarRegion.hi.y - healthBarRegion.lo.y;
-			Int frameWidth = getIconInfo()->m_icon[ ICON_BATTLEPLAN_BOMBARD ]->getCurrentFrameWidth() * TheInGameUI->getUnitInfoScaleFactor();
-			Int frameHeight = getIconInfo()->m_icon[ ICON_BATTLEPLAN_BOMBARD ]->getCurrentFrameHeight() * TheInGameUI->getUnitInfoScaleFactor();
+			Int frameWidth = getIconInfo()->m_icon[ ICON_BATTLEPLAN_BOMBARD ]->getCurrentFrameWidth() * remasterUnitInfoScale();
+			Int frameHeight = getIconInfo()->m_icon[ ICON_BATTLEPLAN_BOMBARD ]->getCurrentFrameHeight() * remasterUnitInfoScale();
 
 #ifdef SCALE_ICONS_WITH_ZOOM_ML
 			// adjust the width to be a % of the health bar region size
@@ -3655,8 +3706,8 @@ void Drawable::drawBattlePlans( const IRegion2D *healthBarRegion )
 				getIconInfo()->m_icon[ ICON_BATTLEPLAN_HOLDTHELINE ] = newInstance(Anim2D)( s_animationTemplates[ ICON_BATTLEPLAN_HOLDTHELINE ], TheAnim2DCollection );
 			}
 			// draw the icon
-			Int frameWidth = getIconInfo()->m_icon[ ICON_BATTLEPLAN_HOLDTHELINE ]->getCurrentFrameWidth() * TheInGameUI->getUnitInfoScaleFactor();
-			Int frameHeight = getIconInfo()->m_icon[ ICON_BATTLEPLAN_HOLDTHELINE ]->getCurrentFrameHeight() * TheInGameUI->getUnitInfoScaleFactor();
+			Int frameWidth = getIconInfo()->m_icon[ ICON_BATTLEPLAN_HOLDTHELINE ]->getCurrentFrameWidth() * remasterUnitInfoScale();
+			Int frameHeight = getIconInfo()->m_icon[ ICON_BATTLEPLAN_HOLDTHELINE ]->getCurrentFrameHeight() * remasterUnitInfoScale();
 
 #ifdef SCALE_ICONS_WITH_ZOOM_ML
 			// adjust the width to be a % of the health bar region size
@@ -3683,8 +3734,8 @@ void Drawable::drawBattlePlans( const IRegion2D *healthBarRegion )
 				getIconInfo()->m_icon[ ICON_BATTLEPLAN_SEARCHANDDESTROY ] = newInstance(Anim2D)( s_animationTemplates[ ICON_BATTLEPLAN_SEARCHANDDESTROY ], TheAnim2DCollection );
 			}
 			// draw the icon
-			Int frameWidth = getIconInfo()->m_icon[ ICON_BATTLEPLAN_SEARCHANDDESTROY ]->getCurrentFrameWidth() * TheInGameUI->getUnitInfoScaleFactor();
-			Int frameHeight = getIconInfo()->m_icon[ ICON_BATTLEPLAN_SEARCHANDDESTROY ]->getCurrentFrameHeight() * TheInGameUI->getUnitInfoScaleFactor();
+			Int frameWidth = getIconInfo()->m_icon[ ICON_BATTLEPLAN_SEARCHANDDESTROY ]->getCurrentFrameWidth() * remasterUnitInfoScale();
+			Int frameHeight = getIconInfo()->m_icon[ ICON_BATTLEPLAN_SEARCHANDDESTROY ]->getCurrentFrameHeight() * remasterUnitInfoScale();
 
 #ifdef SCALE_ICONS_WITH_ZOOM_ML
 			// adjust the width to be a % of the health bar region size
@@ -3774,13 +3825,19 @@ void Drawable::drawUIText()
 			return;
 
 #if defined(GENONLINE)
+		if (!remasterClassicBars())
+		{
 		// GenOnline @tweak arcticdolphin 28/11/2026 The formation letter follows the unit information scale so it stays beside the health bar at every camera height.
 		const Real scale = 1.3f * TheInGameUI->getUnitInfoScaleFactor();
 		screenCenter.x += REAL_TO_INT((healthBoxWidth * scale * 0.5f) + (10.0f * TheInGameUI->getUnitInfoScaleFactor()));
-#else
+		}
+		else
+#endif
+		{
+		// Zero Hour Remastered (RemasterClassicHealthBars on): the formation letter where our old bars put it.
 		Real scale = 1.3f/CLAMP_ICON_ZOOM_FACTOR( TheTacticalView->getZoom() );
 		screenCenter.x += ((healthBoxWidth * scale * 0.5f) + 10) * remasterMarkerScale();	// Zero Hour Remastered (RemasterSharpHUD): times exactly 1 when off
-#endif
+		}
 
 
 		DisplayString *formationMarker = TheDisplayStringManager->getFormationLetterString();
@@ -3864,8 +3921,8 @@ void Drawable::drawHealing(const IRegion2D* healthBarRegion)
 				//
 				Int barWidth = healthBarRegion->width();
 
-				Int frameWidth = getIconInfo()->m_icon[ typeIndex ]->getCurrentFrameWidth() * TheInGameUI->getUnitInfoScaleFactor();
-				Int frameHeight = getIconInfo()->m_icon[ typeIndex ]->getCurrentFrameHeight() * TheInGameUI->getUnitInfoScaleFactor();
+				Int frameWidth = getIconInfo()->m_icon[ typeIndex ]->getCurrentFrameWidth() * remasterUnitInfoScale();
+				Int frameHeight = getIconInfo()->m_icon[ typeIndex ]->getCurrentFrameHeight() * remasterUnitInfoScale();
 
 #ifdef SCALE_ICONS_WITH_ZOOM_ML
 				// adjust the width to be a % of the health bar region size
@@ -3879,7 +3936,8 @@ void Drawable::drawHealing(const IRegion2D* healthBarRegion)
 				screen.x = REAL_TO_INT( healthBarRegion->lo.x + (barWidth * 0.75f) - (frameWidth * 0.5f) );
 				screen.y = REAL_TO_INT( healthBarRegion->lo.y - frameHeight );
 #if defined(GENONLINE)
-				placeStatusIcon(healthBarRegion, getIconInfo()->m_icon[ typeIndex ], 1.0f, 0.75f, FALSE, frameWidth, frameHeight, screen);
+				if (!remasterClassicBars())
+					placeStatusIcon(healthBarRegion, getIconInfo()->m_icon[ typeIndex ], 1.0f, 0.75f, FALSE, frameWidth, frameHeight, screen);
 #endif
 				getIconInfo()->m_icon[ typeIndex ]->draw( screen.x, screen.y, frameWidth, frameHeight );
 
@@ -3940,8 +3998,8 @@ void Drawable::drawEnthusiastic(const IRegion2D* healthBarRegion)
 			else
 				scale = 0.5f;
 
-			Int frameWidth = getIconInfo()->m_icon[ iconIndex ]->getCurrentFrameWidth() * scale * TheInGameUI->getUnitInfoScaleFactor();
-			Int frameHeight = getIconInfo()->m_icon[ iconIndex ]->getCurrentFrameHeight() * scale * TheInGameUI->getUnitInfoScaleFactor();
+			Int frameWidth = getIconInfo()->m_icon[ iconIndex ]->getCurrentFrameWidth() * scale * remasterUnitInfoScale();
+			Int frameHeight = getIconInfo()->m_icon[ iconIndex ]->getCurrentFrameHeight() * scale * remasterUnitInfoScale();
 
 #ifdef SCALE_ICONS_WITH_ZOOM_ML
 			// adjust the width to be a % of the health bar region size
@@ -3955,7 +4013,8 @@ void Drawable::drawEnthusiastic(const IRegion2D* healthBarRegion)
 			screen.x = REAL_TO_INT( healthBarRegion->lo.x + (barWidth * 0.25f) - (frameWidth * 0.5f) );
 			screen.y = healthBarRegion->hi.y + (frameHeight * 0.25);
 #if defined(GENONLINE)
-			placeStatusIcon(healthBarRegion, getIconInfo()->m_icon[ iconIndex ], scale, 0.25f, TRUE, frameWidth, frameHeight, screen);
+			if (!remasterClassicBars())
+				placeStatusIcon(healthBarRegion, getIconInfo()->m_icon[ iconIndex ], scale, 0.25f, TRUE, frameWidth, frameHeight, screen);
 #endif
 			getIconInfo()->m_icon[ iconIndex ]->draw( screen.x, screen.y, frameWidth, frameHeight );
 
@@ -4068,7 +4127,8 @@ void Drawable::drawBombed(const IRegion2D* healthBarRegion)
 				screen.y = REAL_TO_INT( healthBarRegion->lo.y + barHeight * 0.5f ) + remasterScalePixels( BOMB_ICON_EXTRA_OFFSET );
 
 #if defined(GENONLINE)
-				placeStatusIcon(healthBarRegion, getIconInfo()->m_icon[ ICON_CARBOMB ], BOMB_ICON_ART_SIZE, 0.5f, FALSE, frameWidth, frameHeight, screen);
+				if (!remasterClassicBars())
+					placeStatusIcon(healthBarRegion, getIconInfo()->m_icon[ ICON_CARBOMB ], BOMB_ICON_ART_SIZE, 0.5f, FALSE, frameWidth, frameHeight, screen);
 #endif
 				getIconInfo()->m_icon[ ICON_CARBOMB ]->draw( screen.x, screen.y, frameWidth, frameHeight );
 				getIconInfo()->m_keepTillFrame[ ICON_CARBOMB ] = FOREVER;
@@ -4148,7 +4208,8 @@ void Drawable::drawBombed(const IRegion2D* healthBarRegion)
 						screen.y = REAL_TO_INT( healthBarRegion->lo.y + barHeight * 0.5f ) + remasterScalePixels( BOMB_ICON_EXTRA_OFFSET );
 
 #if defined(GENONLINE)
-						placeStatusIcon(healthBarRegion, getIconInfo()->m_icon[ ICON_BOMB_REMOTE ], BOMB_ICON_ART_SIZE, 0.5f, FALSE, frameWidth, frameHeight, screen);
+						if (!remasterClassicBars())
+							placeStatusIcon(healthBarRegion, getIconInfo()->m_icon[ ICON_BOMB_REMOTE ], BOMB_ICON_ART_SIZE, 0.5f, FALSE, frameWidth, frameHeight, screen);
 #endif
 						getIconInfo()->m_icon[ ICON_BOMB_REMOTE ]->draw( screen.x, screen.y, frameWidth, frameHeight );
 						getIconInfo()->m_keepTillFrame[ ICON_BOMB_REMOTE ] = now + 1;
@@ -4191,7 +4252,8 @@ void Drawable::drawBombed(const IRegion2D* healthBarRegion)
 						screen.y = REAL_TO_INT( healthBarRegion->lo.y + barHeight * 0.5f ) + remasterScalePixels( BOMB_ICON_EXTRA_OFFSET );
 
 #if defined(GENONLINE)
-						placeStatusIcon(healthBarRegion, getIconInfo()->m_icon[ ICON_BOMB_REMOTE ], BOMB_ICON_ART_SIZE, 0.5f, FALSE, frameWidth, frameHeight, screen);
+						if (!remasterClassicBars())
+							placeStatusIcon(healthBarRegion, getIconInfo()->m_icon[ ICON_BOMB_REMOTE ], BOMB_ICON_ART_SIZE, 0.5f, FALSE, frameWidth, frameHeight, screen);
 #endif
 						getIconInfo()->m_icon[ ICON_BOMB_REMOTE ]->draw( screen.x, screen.y, frameWidth, frameHeight );
 						getIconInfo()->m_keepTillFrame[ ICON_BOMB_REMOTE ] = now + 1;
@@ -4245,8 +4307,8 @@ void Drawable::drawDisabled(const IRegion2D* healthBarRegion)
 		{
 			Int barHeight = healthBarRegion->height();
 
-			Int frameWidth = getIconInfo()->m_icon[ ICON_DISABLED ]->getCurrentFrameWidth() * TheInGameUI->getUnitInfoScaleFactor();
-			Int frameHeight = getIconInfo()->m_icon[ ICON_DISABLED ]->getCurrentFrameHeight() * TheInGameUI->getUnitInfoScaleFactor();
+			Int frameWidth = getIconInfo()->m_icon[ ICON_DISABLED ]->getCurrentFrameWidth() * remasterUnitInfoScale();
+			Int frameHeight = getIconInfo()->m_icon[ ICON_DISABLED ]->getCurrentFrameHeight() * remasterUnitInfoScale();
 
 #ifdef SCALE_ICONS_WITH_ZOOM_ML
 			// adjust the width to be a % of the health bar region size
@@ -4261,7 +4323,8 @@ void Drawable::drawDisabled(const IRegion2D* healthBarRegion)
 			screen.x = healthBarRegion->lo.x;
 			screen.y = healthBarRegion->hi.y - (frameHeight + barHeight);
 #if defined(GENONLINE)
-			placeStatusIcon(healthBarRegion, getIconInfo()->m_icon[ ICON_DISABLED ], 1.0f, 0.5f, FALSE, frameWidth, frameHeight, screen);
+			if (!remasterClassicBars())
+				placeStatusIcon(healthBarRegion, getIconInfo()->m_icon[ ICON_DISABLED ], 1.0f, 0.5f, FALSE, frameWidth, frameHeight, screen);
 #endif
 			getIconInfo()->m_icon[ ICON_DISABLED ]->draw( screen.x, screen.y, frameWidth, frameHeight );
 
@@ -4406,8 +4469,8 @@ void Drawable::drawVeterancy( const IRegion2D *healthBarRegion )
 #endif
 
 
-	Real vetBoxWidth  = image->getImageWidth() * objScale * TheInGameUI->getUnitInfoScaleFactor();
-	Real vetBoxHeight = image->getImageHeight() * objScale * TheInGameUI->getUnitInfoScaleFactor();
+	Real vetBoxWidth  = image->getImageWidth() * objScale * remasterUnitInfoScale();
+	Real vetBoxHeight = image->getImageHeight() * objScale * remasterUnitInfoScale();
 
 	//
 	// take the center position of the health region, go down to it's bottom extent, and project
@@ -4420,6 +4483,37 @@ void Drawable::drawVeterancy( const IRegion2D *healthBarRegion )
 	addRenderOffset(&p);
 	if( !TheTacticalView->worldToScreen( &p, &screenCenter ) )
 		return;
+
+	if (remasterClassicBars())
+	{
+		// Zero Hour Remastered (RemasterClassicHealthBars on): our chevrons from before the merge, beside the retail bar.
+		const Real classicScale = 1.3f/CLAMP_ICON_ZOOM_FACTOR( TheTacticalView->getZoom() );
+		Real healthBoxWidth, healthBoxHeight;
+		if (!obj->getHealthBoxDimensions(healthBoxHeight, healthBoxWidth))
+			return;
+
+		// Zero Hour Remastered (RemasterSharpHUD): our sharp redraw of the chevrons, painted for this screen size, at the
+		// same spot beside the health bar (drawing only)
+		const Real markerScale = remasterMarkerScale();
+		if (markerScale != 1.0f && level >= LEVEL_VETERAN && level <= LEVEL_HEROIC)
+		{
+			const Image *sharp = RemasterSharpHUD_MarkerImage(RemasterSharpHUD::MARKER_VETERAN + (level - LEVEL_VETERAN), markerScale);
+			if (sharp)
+			{
+				const Int inset = RemasterSharpHUD::px(1.0f, markerScale);
+				screenCenter.x += healthBoxWidth * classicScale * 0.5f * markerScale;
+				TheDisplay->drawImage(sharp, screenCenter.x + inset, screenCenter.y + inset,
+					screenCenter.x + inset + sharp->getImageWidth(), screenCenter.y + inset + sharp->getImageHeight());
+				return;
+			}
+		}
+
+		screenCenter.x += healthBoxWidth * classicScale * 0.5f;
+
+		// draw the image
+		TheDisplay->drawImage(image, screenCenter.x + 1, screenCenter.y + 1, screenCenter.x + 1 + vetBoxWidth, screenCenter.y + 1 + vetBoxHeight);
+		return;
+	}
 
 	// draw the image
 	if (healthBarRegion)
@@ -4438,18 +4532,7 @@ void Drawable::drawVeterancy( const IRegion2D *healthBarRegion )
 		}
 #endif
 
-		// Zero Hour Remastered (RemasterSharpHUD): our sharp redraw of the chevrons, painted for this screen size, drawn at
-		// GO's size and place (only the art is swapped; drawing only)
-		const Image *drawnImage = image;
-		const Real markerScale = remasterMarkerScale();
-		if (markerScale != 1.0f && level >= LEVEL_VETERAN && level <= LEVEL_HEROIC)
-		{
-			const Image *sharp = RemasterSharpHUD_MarkerImage(RemasterSharpHUD::MARKER_VETERAN + (level - LEVEL_VETERAN), markerScale);
-			if (sharp)
-				drawnImage = sharp;
-		}
-
-		TheDisplay->drawImage(drawnImage, screenCenter.x + 1, screenCenter.y + 1, screenCenter.x + 1 + vetBoxWidth, screenCenter.y + 1 + vetBoxHeight);
+		TheDisplay->drawImage(image, screenCenter.x + 1, screenCenter.y + 1, screenCenter.x + 1 + vetBoxWidth, screenCenter.y + 1 + vetBoxHeight);
 	}
 }
 
@@ -4556,6 +4639,45 @@ void Drawable::drawHealthBar(const IRegion2D* healthBarRegion)
 
 		}
 
+		if (remasterClassicBars())
+		{
+		// Zero Hour Remastered (RemasterClassicHealthBars on): our bar from before the merge (the retail bar).
+		Real healthBoxWidth = healthBarRegion->hi.x - healthBarRegion->lo.x;
+
+		Real healthBoxHeight = std::max(3, healthBarRegion->hi.y - healthBarRegion->lo.y);
+		Real healthBoxOutlineSize = 1.0f;
+
+		// Zero Hour Remastered (RemasterSharpHUD): the same bar (dark border, health colour inside) as clean whole-pixel
+		// rectangles whose thickness grows with the screen (drawing only)
+		const Real markerScale = remasterMarkerScale();
+		if (markerScale != 1.0f)
+		{
+			const RemasterSharpHUD::BarLayout bar = RemasterSharpHUD::barInBox(healthBarRegion->lo.x, healthBarRegion->lo.y,
+				healthBarRegion->hi.x - healthBarRegion->lo.x, healthBarRegion->hi.y - healthBarRegion->lo.y, markerScale, healthRatio);
+			const Int sideHeight = bar.height - 2 * bar.border;
+			TheDisplay->drawFillRect( bar.x, bar.y, bar.width, bar.border, outlineColor );
+			TheDisplay->drawFillRect( bar.x, bar.y + bar.height - bar.border, bar.width, bar.border, outlineColor );
+			if (sideHeight > 0)
+			{
+				TheDisplay->drawFillRect( bar.x, bar.y + bar.border, bar.border, sideHeight, outlineColor );
+				TheDisplay->drawFillRect( bar.x + bar.width - bar.border, bar.y + bar.border, bar.border, sideHeight, outlineColor );
+			}
+			if (bar.fillWidth > 0 && bar.fillHeight > 0)
+				TheDisplay->drawFillRect( bar.fillX, bar.fillY, bar.fillWidth, bar.fillHeight, color );
+			return;
+		}
+
+		// draw the health box outline
+		TheDisplay->drawOpenRect( healthBarRegion->lo.x, healthBarRegion->lo.y, healthBoxWidth, healthBoxHeight,
+															healthBoxOutlineSize, outlineColor );
+
+		// draw a filled bar for the health
+		TheDisplay->drawFillRect( healthBarRegion->lo.x + 1, healthBarRegion->lo.y + 1,
+															(healthBoxWidth - 2) * healthRatio, healthBoxHeight - 2,
+															color );
+		return;
+		}
+
 #if defined(GENONLINE)
 		// GenOnline @tweak arcticdolphin 30/11/2026 The bar follows the unit info curve inside a thin border in the retail outline colour, the colour solid in whole rows and shaded in rows like the pips where it has the rows for it, the lost health a dark track.
 		{
@@ -4588,26 +4710,6 @@ void Drawable::drawHealthBar(const IRegion2D* healthBarRegion)
 		TheDisplay->drawFillRect( healthBarRegion->lo.x, healthBarRegion->lo.y,
 															healthBoxWidth * healthRatio, healthBoxHeight,
 															color );
-
-		// Zero Hour Remastered (RemasterSharpHUD): the same bar (dark border, health colour inside) as clean whole-pixel
-		// rectangles whose thickness grows with the screen (drawing only)
-		const Real markerScale = remasterMarkerScale();
-		if (markerScale != 1.0f)
-		{
-			const RemasterSharpHUD::BarLayout bar = RemasterSharpHUD::barInBox(healthBarRegion->lo.x, healthBarRegion->lo.y,
-				healthBarRegion->hi.x - healthBarRegion->lo.x, healthBarRegion->hi.y - healthBarRegion->lo.y, markerScale, healthRatio);
-			const Int sideHeight = bar.height - 2 * bar.border;
-			TheDisplay->drawFillRect( bar.x, bar.y, bar.width, bar.border, outlineColor );
-			TheDisplay->drawFillRect( bar.x, bar.y + bar.height - bar.border, bar.width, bar.border, outlineColor );
-			if (sideHeight > 0)
-			{
-				TheDisplay->drawFillRect( bar.x, bar.y + bar.border, bar.border, sideHeight, outlineColor );
-				TheDisplay->drawFillRect( bar.x + bar.width - bar.border, bar.y + bar.border, bar.border, sideHeight, outlineColor );
-			}
-			if (bar.fillWidth > 0 && bar.fillHeight > 0)
-				TheDisplay->drawFillRect( bar.fillX, bar.fillY, bar.fillWidth, bar.fillHeight, color );
-			return;
-		}
 
 		// draw the health box outline
 		// TheSuperHackers @info when drawing the outline, the underlying function grows the outline towards the center of the region
