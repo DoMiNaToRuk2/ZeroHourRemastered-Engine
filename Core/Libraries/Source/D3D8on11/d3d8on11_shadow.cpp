@@ -62,7 +62,6 @@
 #include "shadow_full_vs.h"
 #include "shadow_apply_ps.h"
 #include "shadow_apply_ms_ps.h"
-#include "shadow_apply_ms_st_ps.h"
 #include "shadow_apply_px_ms_all_ps.h"
 #include "shadow_apply_px_ms_ps.h"
 #include "shadow_min_ps.h"
@@ -681,7 +680,6 @@ void NativeDevice8::ShadowCasterTargetRestore()
 	if (!m_shadowCasterTargetBound)
 		return;
 	m_shadowCasterTargetBound = false;
-	m_shadowCasterVpBound = false;
 	if (!m_context)
 		return;
 	m_context->OMSetRenderTargets(1, &m_targetRTV, m_targetDSV);
@@ -708,8 +706,6 @@ bool NativeDevice8::EnsureShadowObjects()
 			hr = m_device->CreatePixelShader(g_shadow_apply_ps, sizeof(g_shadow_apply_ps), nullptr, &m_shadowApplyPS);
 		if (SUCCEEDED(hr))
 			hr = m_device->CreatePixelShader(g_shadow_apply_ms_ps, sizeof(g_shadow_apply_ms_ps), nullptr, &m_shadowApplyMSPS);
-		if (SUCCEEDED(hr))
-			hr = m_device->CreatePixelShader(g_shadow_apply_ms_st_ps, sizeof(g_shadow_apply_ms_st_ps), nullptr, &m_shadowApplyMSStPS);
 		if (SUCCEEDED(hr))
 			hr = m_device->CreatePixelShader(g_shadow_apply_px_ms_all_ps, sizeof(g_shadow_apply_px_ms_all_ps), nullptr, &m_shadowApplyPxMSAllPS);
 		if (SUCCEEDED(hr))
@@ -995,27 +991,18 @@ void NativeDevice8::ShadowCasterAfterDraw(D3DPRIMITIVETYPE type, bool indexed, U
 
 	const D3D11_VIEWPORT vp = { 0.0f, 0.0f, (float)m_shadowMapSize, (float)m_shadowMapSize, 0.0f, 1.0f };
 	if (!m_shadowCasterTargetBound)
-	{
 		m_context->OMSetRenderTargets(0, nullptr, m_shadowDSV);
-		m_shadowCasterVpBound = false;
-	}
-	if (!m_shadowCasterVpBound)	// perf P1 trim: a cast-only run keeps the shadow map's viewport until a draw sets the scene's
-		m_context->RSSetViewports(1, &vp);
+	m_context->RSSetViewports(1, &vp);
 	m_context->RSSetState(m_shadowCasterRS);
 	m_context->OMSetDepthStencilState(m_shadowCasterDS, 0);
 	m_context->VSSetShader(tree ? m_shadowTreeVS : m_shadowCasterVS, nullptr, 0);
-	if (!m_shadowCasterCBBound)
-	{
-		// perf P1 trim: no other stage binds b6; bound again after the bound state is invalidated (PrepareDraw) or a new buffer
-		m_context->VSSetConstantBuffers(6, 1, &m_shadowCasterCB);
-		m_context->PSSetConstantBuffers(6, 1, &m_shadowCasterCB);	// read only by the alpha-tested caster's pixel shader
-		m_shadowCasterCBBound = true;
-	}
+	m_context->VSSetConstantBuffers(6, 1, &m_shadowCasterCB);
 	if (m_bound.gs)
 		m_context->GSSetShader(nullptr, nullptr, 0);
 	if (alphaTest)
 	{
 		m_context->PSSetShader(m_shadowAlphaPS, nullptr, 0);
+		m_context->PSSetConstantBuffers(6, 1, &m_shadowCasterCB);
 	}
 	else
 	{
@@ -1029,13 +1016,11 @@ void NativeDevice8::ShadowCasterAfterDraw(D3DPRIMITIVETYPE type, bool indexed, U
 	if (m_shadowCasterMode == 2u)
 	{
 		m_shadowCasterTargetBound = true;
-		m_shadowCasterVpBound = true;
 	}
 	else
 	{
 		m_context->OMSetRenderTargets(1, &m_targetRTV, m_targetDSV);
 		m_context->RSSetViewports(1, &m_bound.viewport);
-		m_shadowCasterVpBound = false;
 	}
 	m_context->RSSetState(m_bound.raster);
 	m_context->OMSetDepthStencilState(m_bound.depth, m_bound.stencilRef);
@@ -1275,78 +1260,6 @@ bool NativeDevice8::EnsureShadowMask()
 	m_shadowMaskWidth = dd.Width;
 	m_shadowMaskHeight = dd.Height;
 	m_shadowMaskSamples = dd.SampleDesc.Count;
-	return true;
-}
-
-// perf P1: the stencil that limits the MSAA receivers' per-sample pass to the edges
-bool NativeDevice8::EnsureShadowPxStencil()
-{
-	ID3D11Texture2D* depth = BoundSceneDepth();	// the bound target's size and sample count (the scaled world's with a render scale)
-	if (m_shadowPxStencilFailed || !depth)
-		return false;
-	D3D11_TEXTURE2D_DESC dd = {};
-	depth->GetDesc(&dd);
-	if (dd.SampleDesc.Count <= 1)
-		return false;
-	if (m_shadowPxStencil && (m_shadowPxStencilWidth != dd.Width || m_shadowPxStencilHeight != dd.Height || m_shadowPxStencilSamples != dd.SampleDesc.Count))
-	{
-		SafeRelease(m_shadowPxStencilDSV);
-		SafeRelease(m_shadowPxStencil);
-	}
-	HRESULT hr = S_OK;
-	if (!m_shadowPxStencil)
-	{
-		D3D11_TEXTURE2D_DESC td = {};
-		td.Width = dd.Width;
-		td.Height = dd.Height;
-		td.MipLevels = 1;
-		td.ArraySize = 1;
-		td.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
-		td.SampleDesc = dd.SampleDesc;
-		td.Usage = D3D11_USAGE_DEFAULT;
-		td.BindFlags = D3D11_BIND_DEPTH_STENCIL;
-		hr = m_device->CreateTexture2D(&td, nullptr, &m_shadowPxStencil);
-		if (SUCCEEDED(hr))
-			hr = m_device->CreateDepthStencilView(m_shadowPxStencil, nullptr, &m_shadowPxStencilDSV);
-	}
-	if (SUCCEEDED(hr) && !m_shadowPxMarkDS)
-	{
-		D3D11_DEPTH_STENCIL_DESC d = {};
-		d.DepthEnable = FALSE;
-		d.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;
-		d.DepthFunc = D3D11_COMPARISON_ALWAYS;
-		d.StencilEnable = TRUE;
-		d.StencilReadMask = 0xFF;
-		d.StencilWriteMask = 0xFF;
-		d.FrontFace.StencilFailOp = D3D11_STENCIL_OP_KEEP;
-		d.FrontFace.StencilDepthFailOp = D3D11_STENCIL_OP_KEEP;
-		d.FrontFace.StencilPassOp = D3D11_STENCIL_OP_REPLACE;
-		d.FrontFace.StencilFunc = D3D11_COMPARISON_ALWAYS;
-		d.BackFace = d.FrontFace;
-		hr = m_device->CreateDepthStencilState(&d, &m_shadowPxMarkDS);
-		if (SUCCEEDED(hr))
-		{
-			d.StencilWriteMask = 0;
-			d.FrontFace.StencilPassOp = D3D11_STENCIL_OP_KEEP;
-			d.FrontFace.StencilFunc = D3D11_COMPARISON_EQUAL;
-			d.BackFace = d.FrontFace;
-			hr = m_device->CreateDepthStencilState(&d, &m_shadowPxTestDS);
-		}
-	}
-	if (FAILED(hr) || !m_shadowPxStencilDSV || !m_shadowPxMarkDS || !m_shadowPxTestDS)
-	{
-		LogOnce("shadow.pxstencil", "shadow map: the MSAA edge stencil could not be made (hr 0x%08lX); the per-sample pass runs on every pixel",
-			(unsigned long)hr);
-		SafeRelease(m_shadowPxTestDS);
-		SafeRelease(m_shadowPxMarkDS);
-		SafeRelease(m_shadowPxStencilDSV);
-		SafeRelease(m_shadowPxStencil);
-		m_shadowPxStencilFailed = true;
-		return false;
-	}
-	m_shadowPxStencilWidth = dd.Width;
-	m_shadowPxStencilHeight = dd.Height;
-	m_shadowPxStencilSamples = dd.SampleDesc.Count;
 	return true;
 }
 
@@ -1664,23 +1577,8 @@ void NativeDevice8::ShadowApply()
 	}
 	else
 		m_context->OMSetRenderTargets(1, &m_targetRTV, nullptr);	// the depth buffer is read below
-	// perf P1: with MSAA the per-pixel pass marks the pixels it shades in a stencil of its own (the scene's depth buffer is read
-	// below and left alone), so the per-sample pass skips them before its shader runs (its shader discards exactly those)
 	// RemasterShadowQuality = Low (weak PCs): every pixel shaded once by the per-pixel pass, no per-sample pass
 	const bool simpleEdges = ms && m_shadowSettings.edges == 1 && (litRTV ? m_aoShadowPxMSAllPS : m_shadowApplyPxMSAllPS) != nullptr;
-	const bool pxStencil = ms && !simpleEdges && EnsureShadowPxStencil();
-	if (pxStencil)
-	{
-		m_context->ClearDepthStencilView(m_shadowPxStencilDSV, D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0);
-		if (litRTV)
-		{
-			ID3D11RenderTargetView* rtvs[2] = { m_targetRTV, litRTV };
-			m_context->OMSetRenderTargets(2, rtvs, m_shadowPxStencilDSV);
-		}
-		else
-			m_context->OMSetRenderTargets(1, &m_targetRTV, m_shadowPxStencilDSV);
-		m_context->OMSetDepthStencilState(m_shadowPxMarkDS, 1);
-	}
 	if (litRTV)
 		m_context->PSSetShader(simpleEdges ? m_aoShadowPxMSAllPS : ms ? m_aoShadowPxMSPS : m_aoShadowPS, nullptr, 0);
 	else
@@ -1697,19 +1595,7 @@ void NativeDevice8::ShadowApply()
 	{
 		// W5/F5 chunk 3: the pixels whose samples lie on more than one surface, per sample (the first draw left them out)
 		m_context->PSSetShader(litRTV ? m_aoShadowMSPS : m_shadowApplyMSPS, nullptr, 0);
-		if (pxStencil)
-		{
-			// perf (weak GPUs): the twin without the IsEdge discard, so the stencil test runs before the shader (~40% of the frame on
-			// an integrated GPU was this pass running on every sample)
-			ID3D11PixelShader* st = litRTV ? m_aoShadowMSStPS : m_shadowApplyMSStPS;
-			if (st)
-				m_context->PSSetShader(st, nullptr, 0);
-			m_context->OMSetDepthStencilState(m_shadowPxTestDS, 0);	// stencil 0: the pixels the first draw left out
-			++m_shadowPxStencilApplies;
-		}
 		m_context->Draw(3, 0);
-		if (pxStencil)
-			m_context->OMSetDepthStencilState(nullptr, 0);
 	}
 	ShadowGpuTimer(false);
 	m_context->PSSetShaderResources(0, 8, nulls);
@@ -1790,14 +1676,6 @@ void NativeDevice8::ReleaseShadow()
 	SafeRelease(m_shadowMask);
 	m_shadowMaskWidth = m_shadowMaskHeight = m_shadowMaskSamples = 0;
 	m_shadowMaskFailed = false;
-	SafeRelease(m_shadowPxTestDS);	// perf P1
-	SafeRelease(m_shadowPxMarkDS);
-	SafeRelease(m_shadowPxStencilDSV);
-	SafeRelease(m_shadowPxStencil);
-	m_shadowPxStencilWidth = m_shadowPxStencilHeight = m_shadowPxStencilSamples = 0;
-	m_shadowPxStencilFailed = false;
-	m_shadowCasterCBBound = false;
-	m_shadowCasterVpBound = false;
 	m_shadowMaskUsed = false;
 	for (ID3D11BlendState*& b : m_shadowMaskBlend)
 		SafeRelease(b);
@@ -1824,7 +1702,6 @@ void NativeDevice8::ReleaseShadow()
 	SafeRelease(m_shadowFullVS);
 	SafeRelease(m_shadowApplyPS);
 	SafeRelease(m_shadowApplyMSPS);
-	SafeRelease(m_shadowApplyMSStPS);
 	SafeRelease(m_shadowApplyPxMSAllPS);
 	SafeRelease(m_shadowApplyPxMSPS);
 	SafeRelease(m_shadowMinPS);
@@ -1863,9 +1740,6 @@ void NativeDevice8::LogShadowSummary()
 		"preparation (expected 0)", m_shadowDeferredDraws, m_shadowDeferredRuns, m_shadowDeferredEarlyRuns, m_shadowDeferredDiscarded,
 		m_shadowDeferredInlineDynamic, m_shadowDeferredInlineTexture, m_shadowDeferredUnsafeWrites);
 	TraceNote("device", "shadow", buf);
-	if (m_shadowPxStencilApplies || m_shadowPxStencilFailed)
-		Log("D3D8on11: shadow map: %llu MSAA applies with the edge stencil (per-sample pass on the edges only)%s", m_shadowPxStencilApplies,
-			m_shadowPxStencilFailed ? ", the edge stencil failed" : "");
 	if (m_lookSettings.evening > 0.0f || m_lookSettings.cloudStrength > 0.0f || m_lookRefused || m_lookCloudPasses || m_lookEveningPasses)
 	{
 		snprintf(buf, sizeof(buf), "evening %g (%llu shadow passes), clouds %g, size %g, speed %g (%llu shadow passes), %llu settings refused",

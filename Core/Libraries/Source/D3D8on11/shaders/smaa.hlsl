@@ -129,39 +129,6 @@ float4 ps_edges(PostVSOut i) : SV_Target
 	return float4(edges, 0.0, 0.0);
 }
 
-// Perf P2 (docs\plans\PERF-FINDINGS.md): ps_edges, but a pixel without an edge is not written (the target was cleared
-// to 0, the value ps_edges writes there), so the stencil the pass writes marks the pixels the weights pass has work for
-// (ps_edges's body with its two "no edge" results turned into discards)
-float4 ps_edges_masked(PostVSOut i) : SV_Target
-{
-	const float2 uv = i.uv;
-	const float4 offset0 = mad(g_rt.xyxy, float4(-1.0, 0.0, 0.0, -1.0), uv.xyxy);
-	const float4 offset1 = mad(g_rt.xyxy, float4(1.0, 0.0, 0.0, 1.0), uv.xyxy);
-	const float4 offset2 = mad(g_rt.xyxy, float4(-2.0, 0.0, 0.0, -2.0), uv.xyxy);
-	const float3 weights = float3(0.2126, 0.7152, 0.0722);
-	const float L = dot(SamplePoint(g_colorTex, uv).rgb, weights);
-	const float Lleft = dot(SamplePoint(g_colorTex, offset0.xy).rgb, weights);
-	const float Ltop = dot(SamplePoint(g_colorTex, offset0.zw).rgb, weights);
-	float4 delta;
-	delta.xy = abs(L - float2(Lleft, Ltop));
-	float2 edges = step(SMAA_THRESHOLD, delta.xy);
-	if (dot(edges, float2(1.0, 1.0)) == 0.0)
-		discard;
-	const float Lright = dot(SamplePoint(g_colorTex, offset1.xy).rgb, weights);
-	const float Lbottom = dot(SamplePoint(g_colorTex, offset1.zw).rgb, weights);
-	delta.zw = abs(L - float2(Lright, Lbottom));
-	float2 maxDelta = max(delta.xy, delta.zw);
-	const float Lleftleft = dot(SamplePoint(g_colorTex, offset2.xy).rgb, weights);
-	const float Ltoptop = dot(SamplePoint(g_colorTex, offset2.zw).rgb, weights);
-	delta.zw = abs(float2(Lleft, Ltop) - float2(Lleftleft, Ltoptop));
-	maxDelta = max(maxDelta.xy, delta.zw);
-	const float finalDelta = max(maxDelta.x, maxDelta.y);
-	edges.xy *= step(finalDelta, SMAA_LOCAL_CONTRAST_ADAPTATION_FACTOR * delta.xy);
-	if (edges.x == 0.0 && edges.y == 0.0)
-		discard;
-	return float4(edges, 0.0, 0.0);
-}
-
 // ---------------------------------------------------------------------------------------------------------------------
 // Pass 2: blending weights. Diagonal search
 
