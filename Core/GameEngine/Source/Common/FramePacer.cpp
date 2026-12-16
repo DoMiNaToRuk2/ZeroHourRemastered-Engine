@@ -211,7 +211,9 @@ Int FramePacer::getSituationCappedFramesPerSecondLimit(Int fps) const
 {
 	// A match renders at the chosen limit, uncapped included, the menus and the shell map gain nothing from more than 60.
 	const Bool inMatch = TheGameLogic != nullptr && TheGameLogic->isInGame() && TheGameLogic->getGameMode() != GAME_SHELL;
-	if (!inMatch)
+	// 0 Hour Remastered smooth mode: the player's own render limit (RemasterMaxFPS) also holds in the menus and on the shell map,
+	// which draws every Remaster feature behind the menus (as before merge27). Without smooth mode Generals Online's 60 stays.
+	if (!inMatch && !m_smoothMotion)
 	{
 		fps = std::min<Int>(fps, MENU_FPS_LIMIT);
 	}
