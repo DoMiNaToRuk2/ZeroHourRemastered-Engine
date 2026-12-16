@@ -933,16 +933,23 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
         if (newFire && canBatch && sys->getTemplate()) {
             const auto fx = sys->getTemplate()->getName();
             const char* tag=fx.str();
-            if (!_stricmp(tag,"DaisyExplosionGasSpray") || !_stricmp(tag,"DaisyExplosionGas")) bloom=1;
-            if (!_stricmp(tag,"DaisyFlameShockwaveSmoke") || !_stricmp(tag,"DaisyExplosionSmoke")) bloom=2;
-            if (!_stricmp(tag,"MOABExplosionGasSpray") || !_stricmp(tag,"MOABMushroomStem") || !_stricmp(tag,"MOABDustWave")) bloom=3;
-            if (!_stricmp(tag,"MOABRing") || !_stricmp(tag,"MOABsparks") || !_stricmp(tag,"MOABExplosionArms")) bloom=4;
-            if (!_stricmp(tag,"MOABstarburst")) bloom=5;
-            if (!_stricmp(tag,"DaisyExplosionScatter")) bloom=6;
-            if (!_stricmp(tag,"AirF_AuroraBombExplosion")) aurora=AuroraArt::Hot;
-              else if (!_stricmp(tag,"DaisyExplosionSmoke") && AuroraArt::owns(sys)) aurora=AuroraArt::Ash;
-              else if (!_stricmp(tag,"AirF_AuroraDustRing")) aurora=AuroraArt::Rim;
-              else if (!_stricmp(tag,"AirF_AuroraBombGas1") || !_stricmp(tag,"AirF_AuroraBombGas")) aurora=AuroraArt::Mist;
+            // 0 Hour Remastered (perf): every name below starts with D, M or A (any case), so the ~20 compares run only
+            // for those systems; the result is the same as testing them all (the names are all different).
+            const char first = (char)(tag[0] | 0x20);
+            if (first == 'd') {
+                if (!_stricmp(tag,"DaisyExplosionGasSpray") || !_stricmp(tag,"DaisyExplosionGas")) bloom=1;
+                else if (!_stricmp(tag,"DaisyFlameShockwaveSmoke")) bloom=2;
+                else if (!_stricmp(tag,"DaisyExplosionSmoke")) { bloom=2; if (AuroraArt::owns(sys)) aurora=AuroraArt::Ash; }
+                else if (!_stricmp(tag,"DaisyExplosionScatter")) bloom=6;
+            } else if (first == 'm') {
+                if (!_stricmp(tag,"MOABExplosionGasSpray") || !_stricmp(tag,"MOABMushroomStem") || !_stricmp(tag,"MOABDustWave")) bloom=3;
+                else if (!_stricmp(tag,"MOABRing") || !_stricmp(tag,"MOABsparks") || !_stricmp(tag,"MOABExplosionArms")) bloom=4;
+                else if (!_stricmp(tag,"MOABstarburst")) bloom=5;
+            } else if (first == 'a') {
+                if (!_stricmp(tag,"AirF_AuroraBombExplosion")) aurora=AuroraArt::Hot;
+                else if (!_stricmp(tag,"AirF_AuroraDustRing")) aurora=AuroraArt::Rim;
+                else if (!_stricmp(tag,"AirF_AuroraBombGas1") || !_stricmp(tag,"AirF_AuroraBombGas")) aurora=AuroraArt::Mist;
+            }
               TextureClass* soft = nullptr;
             if (bloom == 1 && !_stricmp(tag, "DaisyExplosionGasSpray")) {
                 soft = RemasterMistTexture();
@@ -965,7 +972,8 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 		if (canBatch && DX8Wrapper_SoftParticleClassHook && sys->getTemplate() && sys->getShaderType() == ParticleSystemInfo::ALPHA)
 		{
 			const auto name = sys->getTemplate()->getName();
-			if (!_stricmp(name.str(), "TrackDebrisDirtLeft") || !_stricmp(name.str(), "TrackDebrisDirtRight") || !_stricmp(name.str(), "RocketBuggyDust"))
+			const char first = (char)(name.str()[0] | 0x20);	// 0 Hour Remastered (perf): the names start with T or R
+			if ((first == 't' || first == 'r') && (!_stricmp(name.str(), "TrackDebrisDirtLeft") || !_stricmp(name.str(), "TrackDebrisDirtRight") || !_stricmp(name.str(), "RocketBuggyDust")))
 			{
 				if (TextureClass* dust = TrackDustTexture())
 				{
