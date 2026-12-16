@@ -1604,6 +1604,12 @@ void NativeDevice8::ApplyOutputState(bool points)
 bool NativeDevice8::PrepareDraw(D3DPRIMITIVETYPE type, UINT primitiveCount)
 {
 	ProfileScope prof(m_profile, PROF_PREPARE);
+	struct InPrepare	// Phase 7 perf (P3): BeforeGpuResourceWrite does not run the recorded casters in here
+	{
+		bool& flag;
+		explicit InPrepare(bool& f) : flag(f) { flag = true; }
+		~InPrepare() { flag = false; }
+	} inPrepare(m_inPrepareDraw);
 	if (m_lost)
 	{
 		++m_lostDraws;	// device loss: draws are dropped until Reset (see TestCooperativeLevel)

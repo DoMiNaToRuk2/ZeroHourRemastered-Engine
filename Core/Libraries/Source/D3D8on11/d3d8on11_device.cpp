@@ -1636,7 +1636,7 @@ bool NativeDevice8::TakePooledTexture(const D3D11_TEXTURE2D_DESC& desc, ID3D11Te
 {
 	for (size_t i = m_texturePool.size(); i-- > 0;)
 	{
-		if (SameTextureDesc(m_texturePool[i].desc, desc))
+		if (SameTextureDesc(m_texturePool[i].desc, desc) && !ShadowDeferredUses(m_texturePool[i].srv))
 		{
 			*texture = m_texturePool[i].texture;
 			*srv = m_texturePool[i].srv;

@@ -250,6 +250,7 @@ BOOL NativeDevice8::BeginNativeDraw()
 	}
 	if (m_lost || !m_drawReady || !m_context)
 		return FALSE;
+	ShadowCasterFlushDeferred(true, true);	// Phase 7 perf (P3): recorded casters drawn before the native pass binds its own state
 	m_nativeDrawActive = true;
 	// A D3D8 draw before EndNativeDraw (a caller error) then binds the renderer's whole state again too.
 	InvalidateBoundState();

@@ -271,6 +271,7 @@ BOOL NativeDevice8::SetShadowSettings(const RemasterShadowSettings* settings)
 			settings->fitOffset[0], settings->fitOffset[1]);
 		m_shadowFitExtent = 0.0;	// the box's size is chosen afresh
 	}
+	ShadowCasterFlushDeferred(true, true);	// Phase 7 perf (P3): the casters recorded so far with the settings they were drawn under
 	const bool rasterChanged = settings->slopeBias != m_shadowSettings.slopeBias;
 	m_shadowSettings = *settings;
 	if (rasterChanged)
@@ -282,6 +283,7 @@ BOOL NativeDevice8::SetShadowSettings(const RemasterShadowSettings* settings)
 
 BOOL NativeDevice8::SetShadowFrame(const RemasterShadowFrame* frame)
 {
+	ShadowCasterFlushDeferred(false, false);	// Phase 7 perf (P3): an earlier frame's recorded casters (never applied) are dropped
 	m_shadowArmed = false;
 	if (!m_shadowSettings.enabled)
 		return FALSE;
@@ -611,7 +613,10 @@ void NativeDevice8::ShadowAtMarker(RemasterPass pass, BOOL begin)
 		return;
 	}
 	if (!begin)
+	{
 		m_shadowArmed = false;	// another pass ended first (a mismatch): nothing is applied
+		ShadowCasterFlushDeferred(false, false);	// Phase 7 perf (P3)
+	}
 }
 
 BOOL NativeDevice8::SetShadowCasterMode(UINT mode)
@@ -945,22 +950,40 @@ void NativeDevice8::ShadowCasterAfterDraw(D3DPRIMITIVETYPE type, bool indexed, U
 		for (int i = 0; i < 16; ++i)
 			l[i] = m_shadowLight[i];
 		Mul(w, l, wl);
+		float* c = m_shadowCasterConstants;	// CasterConstants: worldLight[16], alpha[4]
+		for (int i = 0; i < 16; ++i)
+			c[i] = (float)wl[i];
+		c[16] = (float)(rs[D3DRS_ALPHAREF] & 0xFF) / 255.0f;
+		c[17] = (float)rs[D3DRS_ALPHAFUNC];
+		c[18] = (float)tcSet;
+		c[19] = 0.0f;
+		m_shadowCasterWorldSerial = m_worldSerial;
+		m_shadowCasterKey = key;
+		m_shadowCasterCBStale = true;
+	}
+
+	// Phase 7 perf (P3): a static-buffer fixed-function caster is drawn later, in one run with the map bound
+	if (!tree && m_shadowCasterMode != 2u && ShadowCasterDefer(indexed, alphaTest, count, start, baseVertex))
+	{
+		++m_shadowCasters;
+		if (terrainPass)
+			++m_shadowTerrainCasters;
+		if (alphaTest)
+			++m_shadowAlphaCasters;
+		return;
+	}
+	if (m_shadowCasterCBStale)
+	{
+		static_assert(sizeof(CasterConstants) == sizeof(m_shadowCasterConstants), "CasterConstants layout");
 		D3D11_MAPPED_SUBRESOURCE mapped;
 		if (FAILED(m_context->Map(m_shadowCasterCB, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
 		{
 			LogOnce("shadow.cb.map", "shadow map: Map of the caster constants failed; that caster is left out");
 			return;
 		}
-		CasterConstants* c = static_cast<CasterConstants*>(mapped.pData);
-		for (int i = 0; i < 16; ++i)
-			c->worldLight[i] = (float)wl[i];
-		c->alpha[0] = (float)(rs[D3DRS_ALPHAREF] & 0xFF) / 255.0f;
-		c->alpha[1] = (float)rs[D3DRS_ALPHAFUNC];
-		c->alpha[2] = (float)tcSet;
-		c->alpha[3] = 0.0f;
+		memcpy(mapped.pData, m_shadowCasterConstants, sizeof(m_shadowCasterConstants));
 		m_context->Unmap(m_shadowCasterCB, 0);
-		m_shadowCasterWorldSerial = m_worldSerial;
-		m_shadowCasterKey = key;
+		m_shadowCasterCBStale = false;
 	}
 
 	const D3D11_VIEWPORT vp = { 0.0f, 0.0f, (float)m_shadowMapSize, (float)m_shadowMapSize, 0.0f, 1.0f };
@@ -1009,6 +1032,182 @@ void NativeDevice8::ShadowCasterAfterDraw(D3DPRIMITIVETYPE type, bool indexed, U
 		++m_shadowAlphaCasters;
 	if (tree)
 		++m_shadowTreeCasters;
+}
+
+// Phase 7 perf (PERF-FINDINGS.md P3; device.h ShadowDeferredCaster)
+namespace
+{
+bool StaticBuffer(ID3D11Buffer* b)
+{
+	D3D11_BUFFER_DESC d;
+	b->GetDesc(&d);
+	return d.Usage == D3D11_USAGE_DEFAULT || d.Usage == D3D11_USAGE_IMMUTABLE;
+}
+
+bool StaticTexture(ID3D11ShaderResourceView* srv)
+{
+	ID3D11Resource* r = nullptr;
+	srv->GetResource(&r);
+	if (!r)
+		return false;
+	D3D11_RESOURCE_DIMENSION dim = D3D11_RESOURCE_DIMENSION_UNKNOWN;
+	r->GetType(&dim);
+	bool ok = false;
+	if (dim == D3D11_RESOURCE_DIMENSION_TEXTURE2D)
+	{
+		D3D11_TEXTURE2D_DESC d;
+		static_cast<ID3D11Texture2D*>(r)->GetDesc(&d);
+		ok = (d.Usage == D3D11_USAGE_DEFAULT || d.Usage == D3D11_USAGE_IMMUTABLE)
+			&& !(d.BindFlags & (D3D11_BIND_RENDER_TARGET | D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_UNORDERED_ACCESS));
+	}
+	r->Release();
+	return ok;
+}
+
+template <typename T>
+void AddRefIf(T* p)
+{
+	if (p)
+		p->AddRef();
+}
+} // namespace
+
+bool NativeDevice8::ShadowCasterDefer(bool indexed, bool alphaTest, UINT count, UINT start, INT baseVertex)
+{
+	static const size_t kMaxDeferred = 16384;	// a safety cap: past it the casters are drawn inline as before
+	if (!m_context || m_lost || m_nativeDrawActive || !m_bound.valid || !m_bound.layout || !m_bound.vb || (indexed && !m_bound.ib)
+		|| m_shadowDeferred.size() >= kMaxDeferred)
+		return false;
+	if (!StaticBuffer(m_bound.vb) || (indexed && !StaticBuffer(m_bound.ib)))
+	{
+		++m_shadowDeferredInlineDynamic;
+		return false;
+	}
+	ID3D11ShaderResourceView* srv = alphaTest ? m_bound.srv[0] : nullptr;
+	ID3D11SamplerState* sampler = alphaTest ? m_bound.sampler[0] : nullptr;
+	if (alphaTest && (!srv || !sampler || !StaticTexture(srv)))
+	{
+		++m_shadowDeferredInlineTexture;
+		return false;
+	}
+	ShadowDeferredCaster d;
+	d.layout = m_bound.layout;
+	d.vb = m_bound.vb;
+	d.vbStride = m_bound.vbStride;
+	d.vbOffset = m_bound.vbOffset;
+	d.ib = indexed ? m_bound.ib : nullptr;
+	d.ibFormat = m_bound.ibFormat;
+	d.ibOffset = m_bound.ibOffset;
+	d.topology = m_bound.topology;
+	d.srv = srv;
+	d.sampler = sampler;
+	memcpy(d.constants, m_shadowCasterConstants, sizeof(d.constants));
+	d.count = count;
+	d.start = start;
+	d.baseVertex = baseVertex;
+	AddRefIf(d.layout);
+	AddRefIf(d.vb);
+	AddRefIf(d.ib);
+	AddRefIf(d.srv);
+	AddRefIf(d.sampler);
+	m_shadowDeferred.push_back(d);
+	++m_shadowDeferredDraws;
+	return true;
+}
+
+void NativeDevice8::ShadowCasterFlushDeferred(bool draw, bool early)
+{
+	if (m_shadowDeferred.empty())
+		return;
+	if (!draw || !m_context || m_lost || !m_shadowDSV || !m_shadowCasterCB || !m_shadowCasterRS || !m_shadowCasterDS || !m_shadowCasterVS
+		|| !m_shadowAlphaPS)
+	{
+		m_shadowDeferredDiscarded += m_shadowDeferred.size();
+	}
+	else
+	{
+		MsaaRunClose();	// as before any target change (it also ends a cast-only run's binding)
+		const D3D11_VIEWPORT vp = { 0.0f, 0.0f, (float)m_shadowMapSize, (float)m_shadowMapSize, 0.0f, 1.0f };
+		m_context->OMSetRenderTargets(0, nullptr, m_shadowDSV);
+		m_context->RSSetViewports(1, &vp);
+		m_context->RSSetState(m_shadowCasterRS);
+		m_context->OMSetDepthStencilState(m_shadowCasterDS, 0);
+		m_context->VSSetShader(m_shadowCasterVS, nullptr, 0);
+		m_context->VSSetConstantBuffers(6, 1, &m_shadowCasterCB);
+		m_context->PSSetConstantBuffers(6, 1, &m_shadowCasterCB);
+		m_context->GSSetShader(nullptr, nullptr, 0);
+		const float* uploaded = nullptr;	// the constants m_shadowCasterCB holds in this run
+		ID3D11InputLayout* layout = nullptr;
+		D3D11_PRIMITIVE_TOPOLOGY topology = D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED;
+		int alpha = -1;
+		for (size_t i = 0; i < m_shadowDeferred.size(); ++i)
+		{
+			const ShadowDeferredCaster& d = m_shadowDeferred[i];
+			if (!uploaded || memcmp(uploaded, d.constants, sizeof(d.constants)) != 0)
+			{
+				D3D11_MAPPED_SUBRESOURCE mapped;
+				if (FAILED(m_context->Map(m_shadowCasterCB, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
+				{
+					LogOnce("shadow.cb.map", "shadow map: Map of the caster constants failed; that caster is left out");
+					uploaded = nullptr;
+					continue;
+				}
+				memcpy(mapped.pData, d.constants, sizeof(d.constants));
+				m_context->Unmap(m_shadowCasterCB, 0);
+				uploaded = d.constants;
+			}
+			if (d.layout != layout)
+			{
+				m_context->IASetInputLayout(d.layout);
+				layout = d.layout;
+			}
+			if (d.topology != topology)
+			{
+				m_context->IASetPrimitiveTopology(d.topology);
+				topology = d.topology;
+			}
+			m_context->IASetVertexBuffers(0, 1, &d.vb, &d.vbStride, &d.vbOffset);
+			if (d.srv)
+			{
+				if (alpha != 1)
+					m_context->PSSetShader(m_shadowAlphaPS, nullptr, 0);
+				alpha = 1;
+				m_context->PSSetShaderResources(0, 1, &d.srv);
+				m_context->PSSetSamplers(0, 1, &d.sampler);
+			}
+			else if (alpha != 0)
+			{
+				m_context->PSSetShader(nullptr, nullptr, 0);
+				alpha = 0;
+			}
+			if (d.ib)
+			{
+				m_context->IASetIndexBuffer(d.ib, d.ibFormat, d.ibOffset);
+				m_context->DrawIndexed(d.count, d.start, d.baseVertex);
+			}
+			else
+			{
+				m_context->Draw(d.count, d.start);
+			}
+		}
+		// The scene's target back; everything else is bound again by the next draw
+		m_context->OMSetRenderTargets(1, &m_targetRTV, m_targetDSV);
+		m_context->RSSetViewports(1, &m_bound.viewport);
+		InvalidateBoundState();
+		m_shadowCasterCBStale = true;
+		++m_shadowDeferredRuns;
+		if (early)
+			++m_shadowDeferredEarlyRuns;
+	}
+	for (ShadowDeferredCaster& d : m_shadowDeferred)
+	{
+		SafeRelease(d.layout);
+		SafeRelease(d.vb);
+		SafeRelease(d.ib);
+		SafeRelease(d.srv);
+		SafeRelease(d.sampler);
+	}
+	m_shadowDeferred.clear();
 }
 
 // W5/F5 chunk 5 gates (docs\DX11_DESIGN.md section 0.74): the shadow multiplies the world drawn so far at OPAQUE's end, so the
@@ -1196,6 +1395,7 @@ void NativeDevice8::ShadowTerrainAtMarker()
 
 void NativeDevice8::ShadowApply()
 {
+	ShadowCasterFlushDeferred(true, false);	// Phase 7 perf (P3): the recorded casters, in one run with the map bound
 	ShadowCasterTargetRestore();	// W5/F5 chunk 4
 	ID3D11ShaderResourceView* depthSRV = m_targetScaled ? m_worldDepthSRV : m_shadowDepthSRV;	// rscale: the scaled world's own depth
 	if (m_lost || !m_context || m_nativeDrawActive || !m_targetRTV || !BoundSceneDepth() || !depthSRV)
@@ -1462,6 +1662,8 @@ void NativeDevice8::ReleaseShadowGpuTimers()
 
 void NativeDevice8::ReleaseShadow()
 {
+	ShadowCasterFlushDeferred(false, false);	// Phase 7 perf (P3): their references released
+	m_shadowCasterCBStale = true;
 	m_shadowArmed = false;
 	m_shadowCasterTargetBound = false;	// W5/F5 chunk 5 gates (the game keeps its own caster mode; it returns it to 0 at each pass's end)
 	SafeRelease(m_shadowMaskSRV);
@@ -1527,6 +1729,10 @@ void NativeDevice8::LogShadowSummary()
 		m_shadowSettings.length > 0.0f ? (double)m_shadowSettings.length : 1.0, m_shadowSettings.terrain ? "casts" : "off", m_shadowLightFrames,
 		m_shadowLightsGiven, m_shadowLightsRefused, m_shadowMaskDraws, m_shadowSkipAdditive);
 	Log("D3D8on11: shadow map: %s", buf);
+	Log("D3D8on11: shadow map: %llu caster draws recorded and drawn in %llu runs (%llu runs before Opaque's end for a resource write or a settings "
+		"change), %llu dropped with an unused frame; inline: %llu dynamic buffers, %llu target or dynamic alpha textures; %llu resource writes inside a draw's "
+		"preparation (expected 0)", m_shadowDeferredDraws, m_shadowDeferredRuns, m_shadowDeferredEarlyRuns, m_shadowDeferredDiscarded,
+		m_shadowDeferredInlineDynamic, m_shadowDeferredInlineTexture, m_shadowDeferredUnsafeWrites);
 	TraceNote("device", "shadow", buf);
 	if (m_lookSettings.evening > 0.0f || m_lookSettings.cloudStrength > 0.0f || m_lookRefused || m_lookCloudPasses || m_lookEveningPasses)
 	{

@@ -168,6 +168,26 @@ public:
 	TexCpuStats& TexStats() { return m_texStats; }	///< Phase 6 prerequisites 1-2 (G56: the device's last member)
 	unsigned long long PresentCount() const { return m_presents; }
 	Profiler& Profile() { return m_profile; }
+	/// Phase 7 perf (PERF-FINDINGS.md P3): every GPU write into a static buffer or a texture comes here first, so the shadow
+	/// casters recorded for OPAQUE's end are drawn into the map while their buffers and textures still hold what they drew with
+	/// (never from inside PrepareDraw, whose bound-state cache a run would break: counted, expected 0)
+	void BeforeGpuResourceWrite()
+	{
+		if (m_shadowDeferred.empty())
+			return;
+		if (m_inPrepareDraw || m_nativeDrawActive)	// never inside a native pass (BeginNativeDraw runs them first): counted, expected 0
+			++m_shadowDeferredUnsafeWrites;
+		else
+			ShadowCasterFlushDeferred(true, true);
+	}
+	/// A recorded caster samples this view: the texture pool does not hand its texture to a new texture until the run
+	bool ShadowDeferredUses(ID3D11ShaderResourceView* srv) const
+	{
+		for (const ShadowDeferredCaster& d : m_shadowDeferred)
+			if (d.srv == srv)
+				return true;
+		return false;
+	}
 	/// Device loss: incremented each time a new D3D11 device replaces a lost one; resources rebuild their D3D11 copies
 	/// when theirs were made under another generation (GpuTexture::EnsureGpu, GpuBuffer::EnsureGpu, Surface8).
 	unsigned Generation() const { return m_generation; }
@@ -1750,6 +1770,36 @@ private:
 	unsigned long long m_taaDecalChecks = 0, m_taaDecalReactive = 0, m_taaSkinReactive = 0;	///< summary
 	unsigned long long m_taaSceneReactive = 0, m_taaSceneRuns = 0;	///< summary (chunk 4, point scene): effect draws marked reactive, TAA passes at WorldSceneDone
 	void TaaDecalAfterDraw(D3DPRIMITIVETYPE type, bool indexed, UINT count, UINT start, INT baseVertex);	///< an OPAQUE decal draw: marked when its vertices changed
+	// Phase 7 perf (PERF-FINDINGS.md P3): a fixed-function caster whose vertex and index buffers are static (and whose
+	// alpha-test texture is neither a target nor dynamic) is not drawn into the map right after its draw (two target switches
+	// per caster) but recorded and drawn with the others in one run with the map bound: at OPAQUE's end before the receivers,
+	// or earlier when a static buffer or texture is written (BeforeGpuResourceWrite) or the settings change. The map keeps the
+	// nearest depth per texel (depth test, no blending), which does not depend on the order of the draws: the same map.
+	struct ShadowDeferredCaster
+	{
+		ID3D11InputLayout* layout;	///< each pointer here holds a reference until the run (or a discard) releases it
+		ID3D11Buffer* vb;
+		UINT vbStride, vbOffset;
+		ID3D11Buffer* ib;	///< null: not indexed
+		DXGI_FORMAT ibFormat;
+		UINT ibOffset;
+		D3D11_PRIMITIVE_TOPOLOGY topology;
+		ID3D11ShaderResourceView* srv;	///< null: not alpha-tested
+		ID3D11SamplerState* sampler;
+		float constants[20];	///< CasterConstants: world x light, the alpha test
+		UINT count, start;
+		INT baseVertex;
+	};
+	std::vector<ShadowDeferredCaster> m_shadowDeferred;
+	float m_shadowCasterConstants[20] = {};	///< the constants for m_shadowCasterWorldSerial / m_shadowCasterKey
+	bool m_shadowCasterCBStale = true;	///< m_shadowCasterCB does not hold m_shadowCasterConstants
+	unsigned long long m_shadowDeferredDraws = 0, m_shadowDeferredRuns = 0, m_shadowDeferredEarlyRuns = 0, m_shadowDeferredDiscarded = 0;
+	unsigned long long m_shadowDeferredInlineDynamic = 0, m_shadowDeferredInlineTexture = 0;	///< summary line: casters drawn inline, why
+	unsigned long long m_shadowDeferredUnsafeWrites = 0;	///< a resource write inside PrepareDraw while casters were recorded (expected 0)
+	bool m_inPrepareDraw = false;	///< PrepareDraw is running (BeforeGpuResourceWrite)
+	/// The recorded casters' run: draw = false only releases them (the map is cleared or not used); early = before OPAQUE's end
+	void ShadowCasterFlushDeferred(bool draw, bool early);
+	bool ShadowCasterDefer(bool indexed, bool alphaTest, UINT count, UINT start, INT baseVertex);	///< true: recorded
 };
 
 } // namespace d3d8on11

@@ -790,6 +790,7 @@ bool NativeDevice8::BlitRect(ID3D11Texture2D* src, UINT srcSub, const RECT& rect
 
 HRESULT NativeDevice8::CopyGpuRect(ID3D11Texture2D* src, UINT srcSub, const RECT& rect, Surface8* dst, POINT point)
 {
+	BeforeGpuResourceWrite();	// Phase 7 perf (P3)
 	ID3D11Texture2D* dstTex = dst->GpuTexture2D();
 	const UINT dstSub = dst->GpuSubresource();
 	if (!dstTex)
@@ -831,6 +832,7 @@ HRESULT NativeDevice8::CopyGpuRect(ID3D11Texture2D* src, UINT srcSub, const RECT
 
 HRESULT NativeDevice8::WriteGpuRect(const unsigned char* bits, UINT pitch, const RECT& rect, Surface8* dst, POINT point)
 {
+	BeforeGpuResourceWrite();	// Phase 7 perf (P3)
 	ID3D11Texture2D* dstTex = dst->GpuTexture2D();
 	if (!dstTex || !bits)
 		return D3DERR_INVALIDCALL;
@@ -1026,6 +1028,7 @@ HRESULT NativeDevice8::CopyRectsImpl(Surface8* src, CONST RECT* rects, UINT coun
 
 void NativeDevice8::ScaleTwinFromWorld(GpuTexture* g, Surface8* level, const std::vector<RECT>& rects, const std::vector<POINT>& points)
 {
+	BeforeGpuResourceWrite();	// Phase 7 perf (P3)
 	ID3D11Texture2D* world = m_sampleCount > 1 ? m_worldResolved : m_worldColor;	// resolved by the downsample of the read
 	if (!world || !ScaleTwinEnsure(g, level))
 	{

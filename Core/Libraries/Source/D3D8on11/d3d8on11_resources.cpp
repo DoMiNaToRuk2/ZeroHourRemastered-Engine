@@ -524,6 +524,7 @@ void GpuTexture::Upload(Surface8* surface, const RECT& rect)
 	if (!WantsGpuCopy() || !surface->Bits())
 		return;
 	ProfileScope prof(m_device->Profile(), PROF_TEXTURE_UPLOAD);
+	m_device->BeforeGpuResourceWrite();	// Phase 7 perf (P3)
 	UploadRect(surface, rect);
 }
 
@@ -1158,6 +1159,7 @@ void GpuBuffer::Upload(UINT start, UINT end, DWORD flags)
 	++stats.bufferUploads;
 	if (!m_dynamic)
 	{
+		m_device->BeforeGpuResourceWrite();	// Phase 7 perf (P3): recorded shadow casters may read this buffer
 		const D3D11_BOX box = { start, 0, 0, end, 1, 1 };
 		ctx->UpdateSubresource(m_buffer, 0, &box, m_data.data() + start, 0, 0);
 		stats.bufferUploadBytes += end - start;
