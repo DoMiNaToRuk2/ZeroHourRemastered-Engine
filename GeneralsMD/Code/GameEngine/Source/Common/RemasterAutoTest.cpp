@@ -35,6 +35,9 @@
 #include "Common/Recorder.h"
 #include "Common/ScoreKeeper.h"
 #include "Common/version.h"
+#if defined(GENONLINE)
+#include "GameNetwork/GenOnline/GenOnlineSlots.h"
+#endif
 #include "GameClient/MapUtil.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Object.h"
@@ -285,7 +288,12 @@ public:
 		Bool flag = FALSE;
 		raw(&flag, sizeof(flag));	// desync
 		raw(&flag, sizeof(flag));	// quit early
+#if defined(GENONLINE)
+		// "GENREP" is Generals Online's 8 slot replay layout: exactly 8 disconnect flags (MAX_SLOTS is 12 there).
+		for (Int i = 0; i < GENONLINE_RETAIL_SLOTS; ++i)
+#else
 		for (Int i = 0; i < MAX_SLOTS; ++i)
+#endif
 			raw(&flag, sizeof(flag));	// player disconnects
 		wide(replayName.str());
 
