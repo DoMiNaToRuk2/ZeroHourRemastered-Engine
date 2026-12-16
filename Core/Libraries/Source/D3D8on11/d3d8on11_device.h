@@ -285,6 +285,7 @@ public:
 	BOOL STDMETHODCALLTYPE SetDayNightFrame(const RemasterDayNightFrame* frame) override;	// dncore track
 	// dnlights track: IRemasterD3D11Ext version 29 (d3d8on11_nightlights.cpp)
 	BOOL STDMETHODCALLTYPE SetNightLightFrame(const RemasterNightLightFrame* frame) override;
+	BOOL STDMETHODCALLTYPE PrepareFeatures() override;	// prewarm: IRemasterD3D11Ext version 30 (d3d8on11_ext.cpp)
 	// sky track: IRemasterD3D11Ext version 25 (d3d8on11_sky.cpp)
 	BOOL STDMETHODCALLTYPE SetSkyFrame(const RemasterSkyFrame* frame) override;
 	// small visuals track: IRemasterD3D11Ext version 26 (d3d8on11_smallvis.cpp)

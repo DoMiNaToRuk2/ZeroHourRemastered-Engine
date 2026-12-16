@@ -90,7 +90,9 @@ static const GUID IID_IRemasterD3D11Ext = { 0xa3c1e5f2, 0x7b4d, 0x4c8e, { 0x9f, 
 /// 27: cloudcore track (volumetric clouds: RemasterCloud / RemasterCloudFrame / SetCloudFrame appended at the end).
 /// 28: dncore track (day and night cycle: RemasterDayNightFrame / SetDayNightFrame appended at the end).
 /// 29: dnlights track (night lights: RemasterNightLight / RemasterNightLightFrame / SetNightLightFrame appended at the end).
-#define REMASTER_D3D11_EXT_VERSION 29
+/// 30: prewarm (PrepareFeatures appended at the end: the lit particles', scene lights', heat haze's and night lights' objects made while a
+///     map loads instead of at their first use in the match).
+#define REMASTER_D3D11_EXT_VERSION 30
 
 /// The passes of a frame. WORLD is the 3D world of the tactical view (W3DDisplay::draw's drawViews(); also the menus' shell
 /// map); the UI, mouse, videos and letterbox follow it outside any pass. The others nest inside WORLD in this order (from
@@ -1303,4 +1305,10 @@ public:
 	/// buffer is the bound one; otherwise skipped and counted). FALSE (null, count 0, a wrong size, a value out of range or NaN, a
 	/// reserved field not 0, not inside WORLD, or OPAQUE already ended): nothing is drawn.
 	virtual BOOL STDMETHODCALLTYPE SetNightLightFrame(const RemasterNightLightFrame* frame) = 0;
+	// Version 30 (prewarm). Appended: call it only when Version() >= 30.
+	/// Makes now the device objects the lit particles and scene lights (as their settings stand), the heat haze and the night lights
+	/// would otherwise make at their first use (outside any pass, e.g. while a map loads): no hitch at the first explosion, heat
+	/// source or night. Draws nothing and changes no picture. FALSE when the device is not ready or an object could not be made (that
+	/// feature is then off until the next Reset, as it would have been at its first use). A Reset or a device loss drops them again.
+	virtual BOOL STDMETHODCALLTYPE PrepareFeatures() = 0;
 };

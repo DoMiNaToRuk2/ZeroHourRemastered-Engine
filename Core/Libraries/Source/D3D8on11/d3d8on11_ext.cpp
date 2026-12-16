@@ -52,6 +52,24 @@ UINT NativeDevice8::Version()
 	return REMASTER_D3D11_EXT_VERSION;
 }
 
+// prewarm (version 30): the objects the fx, heat haze and night lights tracks make at their first use, made now. Each Ensure is
+// the very call the first use would make (same objects, same failure handling), so nothing drawn changes, only when they are made.
+BOOL NativeDevice8::PrepareFeatures()
+{
+	if (m_lost || !m_drawReady || !m_device || !m_context || m_nativeDrawActive)
+		return FALSE;
+	bool ok = true;
+	if (m_fxSettings.litParticles && !m_fxFailed)
+		ok = FxEnsureObjects() && ok;
+	if (m_fxSettings.sceneLights && !m_fxFailed)
+		ok = FxSceneEnsureObjects() && ok;
+	if (!m_hazeFailed)
+		ok = HazeEnsureObjects() && ok;
+	if (!m_nlFailed)
+		ok = NightLightEnsureObjects() && ok;
+	return ok ? TRUE : FALSE;
+}
+
 ID3D11Device* NativeDevice8::GetDevice()
 {
 	return m_device;

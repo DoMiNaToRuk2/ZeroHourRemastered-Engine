@@ -4677,3 +4677,18 @@ int W3DRemaster_SetDebugViewByName(const char* name)
 	return -1;
 #endif
 }
+
+// prewarm (ext version 30): the lit particles', scene lights', heat haze's and night lights' renderer objects are made while the map
+// loads (W3DTerrainVisual::load, RemasterMapPrepare.h), not at the first explosion, heat source or night of the match. Drawing only.
+void W3DRemasterFeatures_Prepare()
+{
+	if (TheGlobalData != nullptr && TheGlobalData->m_headless)
+		return;	// no drawing device without a window
+#if RTS_REMASTER_D3D11
+	if (s_rendererExt == nullptr || s_rendererExt->Version() < 30u)
+		return;
+	if (!s_rendererExt->PrepareFeatures())
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Remaster: the renderer's effect objects were not all made during loading (device not ready or a "
+			"creation failed); they are made, or stay off, at their first use as before");
+#endif
+}
