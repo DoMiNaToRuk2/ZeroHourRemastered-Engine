@@ -164,6 +164,9 @@ float ShapeProfile(uint s, float3 q, float warp, float bump)
 		const float hz = saturate(h / max(capZ, 1.0));
 		const float sr = stemR * (1.0 + 0.8 * (1.0 - hz) * (1.0 - hz) * (1.0 - hz) + 0.7 * hz * hz * hz * hz);
 		float v = (1.0 - smoothstep(0.55, 1.0, r / sr + rough * 0.8)) * (1.0 - smoothstep(capZ - capT * 0.3, capZ + capT * 0.2, h)) * foot;
+		// a stem that has not formed yet (p0 near 0: the GLA nuke and power plant stems start at 2 s) is not drawn at all: the
+		// 0.02 floor alone left a thin glowing line under the fireball
+		v *= smoothstep(0.004, 0.04, sp.x);
 		const float dz = h - capZ;
 		const float e = length(float2(r / capR, dz > 0.0 ? dz / capT : dz / (capT * 0.8)));
 		v = max(v, 1.0 - smoothstep(0.6, 1.0, e + rough));

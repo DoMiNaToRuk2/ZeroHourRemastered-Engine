@@ -63,6 +63,7 @@ namespace ZHRNuke
 		float scale;		///< profileScale(): billow size and light reach
 		float uScale;		///< age -> "Nuclear Missile fireball seconds" (the colour and heat clock)
 		float grey;			///< Profile::grey
+		int fireOnly;		///< Profile::fireOnly (P_FIREBALL = the fireball, P_CAP = the low smoke puff, the rest unused)
 		float bounds[3];	///< centre of a box that holds everything
 		float extent[3];	///< half sizes of that box
 	};
@@ -91,6 +92,8 @@ namespace ZHRNuke
 		float surgeK;		///< ground ring strength (0 = none: the small mushrooms have no dust ring)
 		float fadeA, fadeB;	///< the cloud fades out from fadeA x life to fadeB x life
 		float grey;			///< 0..1 how grey the smoke is (the classic Nuclear Missile smoke is grey, the small ones warm)
+		int fireOnly;		///< 1 = no mushroom: one round fireball that climbs a little and cools to dark smoke, plus a faint low
+							///< smoke puff (the classic NukeCannon* effect has no visible stem, cap on a stalk or dust ring)
 	};
 
 	/// The classic numbers of each family (INIZH.big, FX list offsets and delays included), used for any part that is not seen.
@@ -104,7 +107,8 @@ namespace ZHRNuke
 			p.ringR = 30.0f; p.ringZ0 = 35.0f; p.ringZ1 = 65.0f; p.ringT0 = 1.0f; p.ringT1 = 4.83f;
 			p.stemR = 20.0f; p.stemTop = 80.0f; p.stemT0 = 0.2f; p.stemT1 = 5.7f;
 			p.surgeR = 34.0f; p.life = 8.17f;
-			p.fireK = 0.8f; p.capK = 1.0f; p.surgeK = 0.0f; p.fadeA = 0.4f; p.fadeB = 0.9f; p.grey = 0.0f;
+			p.fireK = 0.8f; p.capK = 1.0f; p.surgeK = 0.0f; p.fadeA = 0.5f; p.fadeB = 1.0f; p.grey = 0.0f;
+			p.fireOnly = 1;
 		}
 		else if (family == FAMILY_GLA)
 		{
@@ -114,6 +118,7 @@ namespace ZHRNuke
 			p.stemR = 40.0f; p.stemTop = 207.0f; p.stemT0 = 2.0f; p.stemT1 = 16.2f;
 			p.surgeR = 120.0f; p.life = 22.33f;
 			p.fireK = 1.1f; p.capK = 1.0f; p.surgeK = 1.0f; p.fadeA = 0.3f; p.fadeB = 0.8f; p.grey = 0.3f;
+			p.fireOnly = 0;
 		}
 		else
 		{
@@ -124,6 +129,7 @@ namespace ZHRNuke
 			p.stemR = 45.0f; p.stemTop = 280.0f; p.stemT0 = 2.0f; p.stemT1 = 16.2f;
 			p.surgeR = 150.0f; p.life = 22.33f;
 			p.fireK = 1.3f; p.capK = 1.35f; p.surgeK = 1.6f; p.fadeA = 0.3f; p.fadeB = 0.8f; p.grey = 0.7f;
+			p.fireOnly = 0;
 		}
 	}
 
@@ -183,6 +189,92 @@ namespace ZHRNuke
 		return 1.0f - smooth(0.25f, 0.55f, lum);
 	}
 
+	/// A box that holds every primitive (for culling / the volume's bounds).
+	inline void finishBounds(Shape& s)
+	{
+		float lo[3] = { 1e30f, 1e30f, 1e30f }, hi[3] = { -1e30f, -1e30f, -1e30f };
+		for (int i = 0; i < PRIM_COUNT; ++i)
+		{
+			const Prim& p = s.prim[i];
+			float r, zlo, zhi;
+			if (p.type == PRIM_ELLIPSOID) { r = p.rx; zlo = p.c[2] - p.rz; zhi = p.c[2] + p.rz; }
+			else if (p.type == PRIM_TORUS) { r = p.rx + p.rz; zlo = p.c[2] - p.rz * p.squash; zhi = p.c[2] + p.rz * p.squash; }
+			else { r = p.rx; zlo = p.c[2]; zhi = p.c[2] + p.rz; }
+			const float pad = r * 0.15f;	// the noise pushes the surface out a little
+			if (p.c[0] - r - pad < lo[0]) lo[0] = p.c[0] - r - pad;
+			if (p.c[1] - r - pad < lo[1]) lo[1] = p.c[1] - r - pad;
+			if (zlo - pad < lo[2]) lo[2] = zlo - pad;
+			if (p.c[0] + r + pad > hi[0]) hi[0] = p.c[0] + r + pad;
+			if (p.c[1] + r + pad > hi[1]) hi[1] = p.c[1] + r + pad;
+			if (zhi + pad > hi[2]) hi[2] = zhi + pad;
+		}
+		for (int k = 0; k < 3; ++k)
+		{
+			s.bounds[k] = 0.5f * (lo[k] + hi[k]);
+			s.extent[k] = 0.5f * (hi[k] - lo[k]);
+		}
+	}
+
+	/// The small family (NukeCannon*): the classic effect is a round glowing fireball that starts about 40 up, climbs about 45,
+	/// turns orange-red then dark and is gone by about 8 s, with a faint low smoke puff under it. No stem, no cap, no dust ring.
+	/// P_FIREBALL = the fireball, P_CAP = the low smoke puff; everything else is off.
+	inline void fireOnlyShape(const Profile& P, float t, float x, float y, float groundZ, Shape& s)
+	{
+		const float life = P.life;
+		const float tl = t / life;
+		for (int i = 0; i < PRIM_COUNT; ++i)
+		{
+			Prim& p = s.prim[i];
+			p.type = PRIM_ELLIPSOID;
+			p.c[0] = x; p.c[1] = y; p.c[2] = groundZ;
+			p.rx = p.rz = 1.0f;
+			p.squash = 1.0f;
+			p.density = 0.0f;
+			p.albedo[0] = p.albedo[1] = p.albedo[2] = 0.0f;
+			p.emit[0] = p.emit[1] = p.emit[2] = 0.0f;
+			p.billow = 0.0f;
+		}
+		// heat 1 (white-yellow) at the blast, yellow-orange at 2 s, orange-red at 4 s, dark from about 5 s (classic timing)
+		const float heat = clamp01(1.0f - 1.6f * tl);
+		float hc[3];
+		heatColour(heat, hc);
+		const float E = 5.0f * expf(-tl / 0.06f) + 2.4f * (1.0f - smooth(0.3f, 0.72f, tl));
+		const float cool = smooth(0.25f, 0.7f, tl);
+
+		Prim& fb = s.prim[P_FIREBALL];
+		const float R = P.fireK * P.fireR;
+		// fast bloom to full size in about a second, then the smoke keeps swelling a little
+		const float fbR = R * (0.35f + 0.65f * rise(t, 0.35f)) * (1.0f + 0.12f * smooth(0.3f, 1.0f, tl));
+		// the classic ball's soft particles reach well below its centre: drawn a third of a radius lower, it sits on the
+		// ground like the classic one, then climbs steadily about 45 up
+		const float z0 = P.fireZ0 - 0.35f * R;
+		const float z1 = z0 + 45.0f * (R / 25.0f > 1.4f ? 1.4f : R / 25.0f);
+		float fbZ = groundZ + mixf(z0, z1, tl);
+		if (fbZ < groundZ + fbR * 0.75f) fbZ = groundZ + fbR * 0.75f;
+		fb.c[2] = fbZ;
+		fb.rx = fbR; fb.rz = fbR * mixf(1.0f, 0.88f, cool);
+		fb.density = s.fade;
+		fb.albedo[0] = mixf(0.72f, 0.34f, cool); fb.albedo[1] = mixf(0.56f, 0.32f, cool); fb.albedo[2] = mixf(0.42f, 0.31f, cool);
+		fb.emit[0] = hc[0] * E; fb.emit[1] = hc[1] * E; fb.emit[2] = hc[2] * E;
+		fb.billow = mixf(1.0f, 0.5f, cool);
+
+		// the faint low smoke puff the classic leaves at the foot, lit warm by the fire above while it burns
+		Prim& sm = s.prim[P_CAP];
+		const float smR = R * (0.7f + 0.5f * rise(t, 1.5f));
+		sm.c[2] = groundZ + smR * 0.2f;
+		sm.rx = smR; sm.rz = smR * 0.36f;
+		sm.density = s.fade * smooth(0.8f, 2.2f, t) * 0.45f;
+		sm.albedo[0] = mixf(0.55f, 0.30f, cool); sm.albedo[1] = mixf(0.40f, 0.26f, cool); sm.albedo[2] = mixf(0.30f, 0.23f, cool);
+		const float smE = 0.25f * E;
+		sm.emit[0] = hc[0] * smE; sm.emit[1] = hc[1] * smE; sm.emit[2] = hc[2] * smE;
+		sm.billow = 0.6f;
+
+		s.light.p[0] = x; s.light.p[1] = y; s.light.p[2] = fbZ;
+		const float g = (3.0f * expf(-tl / 0.08f) + 1.0f * (1.0f - smooth(0.3f, 0.7f, tl))) * s.fade;
+		s.light.col[0] = hc[0] * g; s.light.col[1] = hc[1] * g; s.light.col[2] = hc[2] * g;
+		s.light.radius = fbR * 3.0f;
+	}
+
 	/// The shape at age t seconds, following the classic effect P of this blast; groundZ = ground height under the blast;
 	/// windX / windY = how far the wind has carried something at cap height by now (units). Returns false once the cloud is gone.
 	inline bool shapeAt(const Profile& P, float t, float x, float y, float groundZ, float windX, float windY, Shape& s)
@@ -201,6 +293,13 @@ namespace ZHRNuke
 		// overall fade: in over 0.15 s, out over the second half of the classic life (the classic particles fade the same way)
 		s.fade = smooth(0.0f, 0.15f, t) * (1.0f - smooth(P.fadeA * life, P.fadeB * life, t));
 		s.grey = P.grey;
+		s.fireOnly = P.fireOnly;
+		if (P.fireOnly)
+		{
+			fireOnlyShape(P, t, x, y, groundZ, s);
+			finishBounds(s);
+			return true;
+		}
 
 		const float heat = expf(-u / 2.6f);
 		const float glow = 7.0f * expf(-u / 1.5f) + 0.5f * expf(-u / 3.5f) + 0.6f * expf(-u / 5.0f);
@@ -295,28 +394,7 @@ namespace ZHRNuke
 		s.light.col[0] = hc[0] * g; s.light.col[1] = hc[1] * g; s.light.col[2] = hc[2] * g;
 		s.light.radius = S * 120.0f + capR * 1.3f;
 
-		// a box that holds everything (for culling / the volume's bounds)
-		float lo[3] = { 1e30f, 1e30f, 1e30f }, hi[3] = { -1e30f, -1e30f, -1e30f };
-		for (int i = 0; i < PRIM_COUNT; ++i)
-		{
-			const Prim& p = s.prim[i];
-			float r, zlo, zhi;
-			if (p.type == PRIM_ELLIPSOID) { r = p.rx; zlo = p.c[2] - p.rz; zhi = p.c[2] + p.rz; }
-			else if (p.type == PRIM_TORUS) { r = p.rx + p.rz; zlo = p.c[2] - p.rz * p.squash; zhi = p.c[2] + p.rz * p.squash; }
-			else { r = p.rx; zlo = p.c[2]; zhi = p.c[2] + p.rz; }
-			const float pad = r * 0.15f;	// the noise pushes the surface out a little
-			if (p.c[0] - r - pad < lo[0]) lo[0] = p.c[0] - r - pad;
-			if (p.c[1] - r - pad < lo[1]) lo[1] = p.c[1] - r - pad;
-			if (zlo - pad < lo[2]) lo[2] = zlo - pad;
-			if (p.c[0] + r + pad > hi[0]) hi[0] = p.c[0] + r + pad;
-			if (p.c[1] + r + pad > hi[1]) hi[1] = p.c[1] + r + pad;
-			if (zhi + pad > hi[2]) hi[2] = zhi + pad;
-		}
-		for (int k = 0; k < 3; ++k)
-		{
-			s.bounds[k] = 0.5f * (lo[k] + hi[k]);
-			s.extent[k] = 0.5f * (hi[k] - lo[k]);
-		}
+		finishBounds(s);
 		return true;
 	}
 
@@ -369,6 +447,38 @@ namespace ZHRNuke
 		// while the fire is still alive - it then lights a neutral grey, and the glow on it reads orange
 		const float warm = night * (1.0f - smooth(8.0f, 16.0f, u));
 		const float tint[3] = { smokeDark * mixf(1.0f, 1.06f, warm), smokeDark, smokeDark * mixf(1.0f, 0.72f, warm) };
+		if (s.fireOnly)
+		{
+			// [0] the fireball, [1] the low smoke puff: plain colours, the night look only darkens the smoke
+			for (int i = 0; i < 2; ++i)
+			{
+				const Prim& p = s.prim[i == 0 ? P_FIREBALL : P_CAP];
+				if (p.density <= 0.004f)
+					continue;
+				W3DRemasterCloudDesc& d = out[n++];
+				ZhrCloudsMath::defaults(d, W3DREMASTER_CLOUD_PUFF);
+				d.x = p.c[0]; d.y = p.c[1]; d.z = p.c[2] - p.rz;
+				d.radius = p.rx;
+				d.height = 2.0f * p.rz;
+				d.density = i == 0 ? mixf(2.8f, 1.5f, smooth(4.0f, 8.0f, t)) : 1.2f;
+				d.opacity = p.density;
+				for (int k = 0; k < 3; ++k)
+				{
+					d.litColor[k] = cap4(p.albedo[k] * 1.3f * smokeDark + p.emit[k] * 0.3f);
+					d.shadeColor[k] = cap4(p.albedo[k] * 0.38f * smokeDark + p.emit[k] * 0.55f);
+					d.glowColor[k] = cap64(p.emit[k] * (i == 0 ? 1.6f : 1.0f));
+				}
+				d.glowRadius = p.rx * (i == 0 ? 1.5f : 1.2f);
+				d.glowX = p.c[0]; d.glowY = p.c[1]; d.glowZ = i == 0 ? p.c[2] : p.c[2] + p.rz;
+				d.noiseScale = S * (i == 0 ? 38.0f : 30.0f);
+				d.churn = 1.0f + 2.0f * p.billow;
+				d.shadow = i == 0 ? 0.3f : 0.2f;
+				d.seed = seed + (i == 0 ? 500.0f : 250.0f);
+				d.rise = S * (i == 0 ? 22.0f : 6.0f);
+				d.windDrift = i == 0 ? 0.2f : 0.4f;
+			}
+			return n;
+		}
 		const Prim& cap = s.prim[P_CAP];
 		const Prim& st = s.prim[P_STEM];
 		const Prim& su = s.prim[P_SURGE];
