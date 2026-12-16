@@ -281,8 +281,14 @@ void RTS3DScene::flagOccludedObjects(CameraClass * camera)
 
 		RenderObjClass **occluder=m_potentialOccluders;
 
+		// Remaster perf: 'hit' is never reset per occludee (original behaviour, kept on purpose so the
+		// picture stays identical), so once it is TRUE every later occludee is flagged whatever the
+		// ray casts below find. Skip the casts in that case; the result is the same.
+		const Int numOccluders = hit ? 0 : m_numPotentialOccluders;
+		const Real segLength = raytest.Ray.Get_Length();
+
 		//Check this object against all other possible blocking objects
-		for (Int j=0; j<m_numPotentialOccluders; j++,occluder++)
+		for (Int j=0; j<numOccluders; j++,occluder++)
 		{
 			// Do a quick ray-sphere test (Graphics Gems I,  p388)
 			RenderObjClass *robj=*occluder;
@@ -299,6 +305,12 @@ void RTS3DScene::flagOccludedObjects(CameraClass * camera)
 
 			if(Beta < 0.0f)
 				continue;	//no intersection
+
+			// Remaster perf: the sphere lies wholly before the camera end or past the occludee end of the
+			// segment (with a 1 unit margin), so the segment cannot touch it. Same sphere test as above.
+			const Real reach = sphere->Radius + 1.0f;
+			if (Alpha < -reach || Alpha > segLength + reach)
+				continue;	//no intersection with the segment
 
 			//Do a more accurate test against object geometry
 			if (robj->Cast_Ray(raytest))
