@@ -110,6 +110,7 @@
 #include "GameClient/GenOnlineScoreScreenActions.h"
 #include "GameClient/GenOnlineFeedbackDialog.h"
 #include "GameClient/GenOnlineUIKit.h"
+#include "GameClient/ZhrMenuStyle.h"	// Zero Hour Remastered: RemasterModernMenu_On for the score art panel
 #include "Common/LocalApiLive.h"
 
 #endif
@@ -309,6 +310,64 @@ static void scoreScreenParentDraw( GameWindow *window, WinInstanceData *instData
 	}
 }
 #endif
+// Zero Hour Remastered: the retail score art (MutiPlayer_ScoreScreen, or the side picture in a campaign) shows again
+// inside the stats panel, dimmed like the retail panel. GO turned it off because its frame and ruler lines are painted
+// into the picture; here only the battle scene inside that painted frame is drawn, kept in its own aspect and cropped
+// to MainBackdrop, so GO's grid frame still draws alone and the finished match stays hidden. Drawing only.
+static const Image *s_zhrScoreArt = nullptr;
+static GameWinDrawFunc s_zhrBackdropDraw = nullptr;
+static void zhrSetScoreArt( const char *name )
+{
+	if( name != nullptr && name[0] != '\0' && TheMappedImageCollection != nullptr )
+	{
+		const Image *image = TheMappedImageCollection->findImageByName( name );
+		if( image != nullptr )
+			s_zhrScoreArt = image;
+	}
+}
+static void zhrScoreBackdropDraw( GameWindow *window, WinInstanceData *instData )
+{
+	const Image *art = s_zhrScoreArt;
+	Int x, y, w, h;
+	window->winGetScreenPosition( &x, &y );
+	window->winGetSize( &w, &h );
+	if( art == nullptr || TheDisplay == nullptr || w <= 0 || h <= 0 || art->getImageWidth() < 64 || art->getImageHeight() < 64 )
+	{
+		if( s_zhrBackdropDraw != nullptr )
+			s_zhrBackdropDraw( window, instData );
+		return;
+	}
+	// The battle scene inside the painted frame of the 800x600 retail pictures.
+	const Real artW = (Real)art->getImageWidth(), artH = (Real)art->getImageHeight();
+	const Real inX0 = 42.0f * artW / 800.0f, inX1 = 758.0f * artW / 800.0f;
+	const Real inY0 = 42.0f * artH / 600.0f, inY1 = 541.0f * artH / 600.0f;
+	Real scale = (Real)w / (inX1 - inX0);
+	if( (Real)h / (inY1 - inY0) > scale )
+		scale = (Real)h / (inY1 - inY0);
+	const Real cx = (inX0 + inX1) * 0.5f, cy = (inY0 + inY1) * 0.5f;
+	const Int drawX0 = REAL_TO_INT_FLOOR( x + w * 0.5f - cx * scale );
+	const Int drawY0 = REAL_TO_INT_FLOOR( y + h * 0.5f - cy * scale );
+	const Int drawX1 = drawX0 + REAL_TO_INT_CEIL( artW * scale );
+	const Int drawY1 = drawY0 + REAL_TO_INT_CEIL( artH * scale );
+
+	IRegion2D callerClip;
+	Bool hadClip = TheDisplay->isClippingEnabled() && TheDisplay->getClipRegion( &callerClip );
+	IRegion2D clip;
+	clip.lo.x = x; clip.lo.y = y; clip.hi.x = x + w; clip.hi.y = y + h;
+	TheDisplay->setClipRegion( &clip );
+	TheDisplay->drawImage( art, drawX0, drawY0, drawX1, drawY1 );
+	if( hadClip )
+		TheDisplay->setClipRegion( &callerClip );
+	else
+		TheDisplay->enableClipping( FALSE );
+
+	// Retail dims the picture with a near-black panel at alpha 190; the modern look uses a navy tint and a thin blue edge.
+	const Bool modern = RemasterModernMenu_On();
+	const Color dim = modern ? GameMakeColor( 4, 8, 26, 196 ) : GameMakeColor( 2, 2, 2, 190 );
+	TheWindowManager->winFillRect( dim, 1.0f, x, y, x + w, y + h );
+	if( modern )
+		TheWindowManager->winOpenRect( GameMakeColor( 52, 64, 190, 255 ), 1.0f, x, y, x + w, y + h );
+}
 /** Initialize the ScoreScreen */
 //-------------------------------------------------------------------------------------------------
 void ScoreScreenInit( WindowLayout *layout, void *userData )
@@ -378,6 +437,12 @@ void ScoreScreenInit( WindowLayout *layout, void *userData )
 	buttonBuddies = TheWindowManager->winGetWindowFromId( parent, buttonBuddiesID );
 	staticTextGameSaved= TheWindowManager->winGetWindowFromId( parent, TheNameKeyGenerator->nameToKey("ScoreScreen.wnd:StaticTextGameSaveComplete") );
 	backdrop = TheWindowManager->winGetWindowFromId( parent, backdropID );
+	s_zhrScoreArt = nullptr;
+	if( backdrop != nullptr && backdrop->winGetDrawFunc() != zhrScoreBackdropDraw )
+	{
+		s_zhrBackdropDraw = backdrop->winGetDrawFunc();
+		backdrop->winSetDrawFunc( zhrScoreBackdropDraw );
+	}
 	challengePortrait = TheWindowManager->winGetWindowFromId( parent, TheNameKeyGenerator->nameToKey("ScoreScreen.wnd:BigPortrait") );
 	challengeWinLossText = TheWindowManager->winGetWindowFromId( parent, TheNameKeyGenerator->nameToKey("ScoreScreen.wnd:ChallengeWinLossText") );
 	challengeRemarks = TheWindowManager->winGetWindowFromId( parent, TheNameKeyGenerator->nameToKey("ScoreScreen.wnd:GeneralRemarks") );
@@ -552,6 +617,7 @@ void ScoreScreenShutdown( WindowLayout *layout, void *userData )
 	g_bNeedToTakeDoneEOGScreenshot = FALSE;
 	s_scoreScreenDrawn = FALSE;
 	s_scoreScreenSettled = FALSE;
+	s_zhrScoreArt = nullptr;
 #endif
 
 }
@@ -2495,6 +2561,9 @@ void grabMultiPlayerInfo()
 
 #if defined(GENONLINE)
 	// GenOnline @bugfix arcticdolphin 22/11/2026 The retail score art has the ruler lines painted in, so the GO kit ruler panel draws alone.
+	// Zero Hour Remastered: the art shows inside the stats panel only (zhrScoreBackdropDraw).
+	if( ThePlayerList->getLocalPlayer() != nullptr )
+		zhrSetScoreArt( "MutiPlayer_ScoreScreen" );
 #endif
 #if !defined(GENONLINE)
 	Player *localPlayer = ThePlayerList->getLocalPlayer();
@@ -2603,6 +2672,8 @@ void grabSinglePlayerInfo()
 		{
 #if defined(GENONLINE)
 			// GenOnline @bugfix arcticdolphin 22/11/2026 The side art has the retail ruler lines painted in, so the GO kit ruler panel draws alone.
+			// Zero Hour Remastered: the side art shows inside the stats panel only (zhrScoreBackdropDraw).
+			zhrSetScoreArt( fact->getScoreScreen().str() );
 #endif
 #if !defined(GENONLINE)
 			const Image *image = TheMappedImageCollection->findImageByName(ThePlayerList->getLocalPlayer()->getPlayerTemplate()->getScoreScreen());
