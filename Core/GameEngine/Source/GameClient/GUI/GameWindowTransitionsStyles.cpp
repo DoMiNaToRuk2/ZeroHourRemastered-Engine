@@ -110,6 +110,18 @@ Bool ZhrModernShell()
 	return TheShell != nullptr && TheShell->isShellActive() && RemasterModernMenu_On();
 }
 
+Bool ZhrModernLanWindow( GameWindow *window )
+{
+	if( window == nullptr || !ZhrModernShell() )
+		return FALSE;
+	const char *name = window->winGetInstanceData()->m_decoratedNameString.str();
+	if( name == nullptr )
+		return FALSE;
+	// LanGameOptionsMenu12.wnd names its windows LanGameOptionsMenu.wnd: as well
+	return strnicmp( name, "LanLobbyMenu.wnd:", 17 ) == 0 || strnicmp( name, "LanGameOptionsMenu.wnd:", 23 ) == 0
+		|| strnicmp( name, "NetworkDirectConnect.wnd:", 25 ) == 0;
+}
+
 Real ZhrImageBorder( const Image *image )
 {
 	if( image == nullptr )

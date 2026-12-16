@@ -56,6 +56,95 @@
 #include "GameClient/Display.h"
 #include "GameClient/GameText.h"
 #include "GameClient/GlobalLanguage.h"
+#include "GameClient/Image.h"
+#include "GameClient/Mouse.h"
+#include "GameClient/ZhrMenuStyle.h"
+
+// Zero Hour Remastered (modern menus) ========================================
+// In the modern shell (Modern menu switch on, shell up) the credits take the look of the other menus: Bahnschrift (the
+// condensed SemiBold face for titles and job titles, plain Bahnschrift for names) in the light text colours, over a navy panel
+// inside the blue grid frame, with a Back button in the bottom-right corner (Esc still leaves too). Classic keeps the
+// retail look. Client drawing only.
+//=============================================================================
+extern void (*TheZhrGridFrameDraw)( Int x, Int y, Int w, Int h, UnsignedInt alphaScale );	// GameWindowTransitionsStyles.cpp
+
+static GameFont *zhrCreditsFont( GameFont *font, Bool heading )
+{
+	return ZhrModernShellFont( font, heading ? "GOTitle" : nullptr );
+}
+
+static DisplayString *s_zhrCreditsBackText = nullptr;
+
+/// The Back button of the modern credits screen: bottom-right, inside the grid frame and its corner brackets (800 x 600 layout).
+static void zhrCreditsBackRect( Int &x, Int &y, Int &w, Int &h )
+{
+	const Int W = (Int)TheDisplay->getWidth();
+	const Int H = (Int)TheDisplay->getHeight();
+	x = W * 566 / 800;
+	w = W * 745 / 800 - x;
+	y = H * 497 / 600;
+	h = H * 534 / 600 - y;
+}
+
+Bool ZhrCreditsBackHit( Int px, Int py )
+{
+	if( !ZhrModernShell() || TheDisplay == nullptr )
+		return FALSE;
+	Int x, y, w, h;
+	zhrCreditsBackRect( x, y, w, h );
+	return px >= x && px < x + w && py >= y && py < y + h;
+}
+
+static void zhrCreditsDrawBackground()
+{
+	const Int W = (Int)TheDisplay->getWidth();
+	const Int H = (Int)TheDisplay->getHeight();
+	// the navy panel inside the frame band (43 / 600 of the height, as the grid frame), then the grid frame over the edges
+	const Int band = H * 43 / 600;
+	TheDisplay->drawFillRect( band, band, W - 2 * band, H - 2 * band, GameMakeColor( ZHR_COLOR_NAVY_RGB, 150 ) );
+	if( TheZhrGridFrameDraw != nullptr )
+		TheZhrGridFrameDraw( 0, 0, W, H, 255 );
+}
+
+static void zhrCreditsDrawBack()
+{
+	if( TheMappedImageCollection == nullptr )
+		return;
+	Int x, y, w, h;
+	zhrCreditsBackRect( x, y, w, h );
+	const MouseIO *mouse = TheMouse != nullptr ? TheMouse->getMouseStatus() : nullptr;
+	const Bool lit = mouse != nullptr && ZhrCreditsBackHit( mouse->pos.x, mouse->pos.y );
+	const Image *left = TheMappedImageCollection->findImageByName( lit ? "ZHR-Buttons-HiLite-Left" : "ZHR-Buttons-Left" );
+	const Image *middle = TheMappedImageCollection->findImageByName( lit ? "ZHR-Buttons-HiLite-Middle" : "ZHR-Buttons-Middle" );
+	const Image *right = TheMappedImageCollection->findImageByName( lit ? "ZHR-Buttons-Exit-HiLite-Right" : "ZHR-Buttons-Exit-Right" );
+	if( left == nullptr || middle == nullptr || right == nullptr )
+		return;
+	ZhrDrawThreeScaled( left, middle, right, x, y, w, h, 255 );
+	if( s_zhrCreditsBackText == nullptr && TheDisplayStringManager != nullptr && TheGameText != nullptr )
+	{
+		s_zhrCreditsBackText = TheDisplayStringManager->newDisplayString();
+		if( s_zhrCreditsBackText != nullptr )
+		{
+			// about the size of the Back buttons of the other menus
+			GameFont *font = TheFontLibrary->getFont( "Generals", TheGlobalLanguageData->adjustFontSize( 19 ), FALSE );
+			s_zhrCreditsBackText->setFont( ZhrModernShellFont( font, "GOMainButton" ) );
+			s_zhrCreditsBackText->setText( TheGameText->fetch( "GUI:Back" ) );
+		}
+	}
+	if( s_zhrCreditsBackText != nullptr )
+	{
+		Int tw, th;
+		s_zhrCreditsBackText->getSize( &tw, &th );
+		s_zhrCreditsBackText->draw( x + ( w - tw ) / 2, y + ( h - th ) / 2, GameMakeColor( 255, 255, 255, 255 ), GameMakeColor( 0, 0, 0, 255 ), 1, 1 );
+	}
+}
+
+static void zhrCreditsReleaseBack()
+{
+	if( s_zhrCreditsBackText != nullptr && TheDisplayStringManager != nullptr )
+		TheDisplayStringManager->freeDisplayString( s_zhrCreditsBackText );
+	s_zhrCreditsBackText = nullptr;
+}
 
 
 //-----------------------------------------------------------------------------
@@ -166,11 +255,13 @@ void CreditsManager::load()
 														TheGlobalLanguageData->adjustFontSize(TheGlobalLanguageData->m_creditsNormalFont.size),
 														TheGlobalLanguageData->m_creditsNormalFont.bold);
 
+	font = zhrCreditsFont( font, FALSE );
 	m_normalFontHeight = font ? font->height : 0;
 }
 
 void CreditsManager::reset()
 {
+	zhrCreditsReleaseBack();
 	m_displayedCreditLineList.clear();
 	m_isFinished = FALSE;
 	m_creditLineListIt = m_creditLineList.begin();
@@ -240,9 +331,9 @@ void CreditsManager::update()
 				DisplayString *ds = TheDisplayStringManager->newDisplayString();
 				if(!ds)
 					return;
-				ds->setFont(TheFontLibrary->getFont(TheGlobalLanguageData->m_creditsTitleFont.name,
+				ds->setFont(zhrCreditsFont(TheFontLibrary->getFont(TheGlobalLanguageData->m_creditsTitleFont.name,
 														TheGlobalLanguageData->adjustFontSize(TheGlobalLanguageData->m_creditsTitleFont.size),
-														TheGlobalLanguageData->m_creditsTitleFont.bold));
+														TheGlobalLanguageData->m_creditsTitleFont.bold), TRUE));
 				ds->setText(cLine->m_text);
 				ds->getSize(&pos.x,&pos.y);
 				cLine->m_height = pos.y;
@@ -261,9 +352,9 @@ void CreditsManager::update()
 				DisplayString *ds = TheDisplayStringManager->newDisplayString();
 				if(!ds)
 					return;
-				ds->setFont(TheFontLibrary->getFont(TheGlobalLanguageData->m_creditsPositionFont.name,
+				ds->setFont(zhrCreditsFont(TheFontLibrary->getFont(TheGlobalLanguageData->m_creditsPositionFont.name,
 														TheGlobalLanguageData->adjustFontSize(TheGlobalLanguageData->m_creditsPositionFont.size),
-														TheGlobalLanguageData->m_creditsPositionFont.bold));
+														TheGlobalLanguageData->m_creditsPositionFont.bold), TRUE));
 				ds->setText(cLine->m_text);
 				ds->getSize(&pos.x,&pos.y);
 				cLine->m_height = pos.y;
@@ -282,9 +373,9 @@ void CreditsManager::update()
 				DisplayString *ds = TheDisplayStringManager->newDisplayString();
 				if(!ds)
 					return;
-				ds->setFont(TheFontLibrary->getFont(TheGlobalLanguageData->m_creditsNormalFont.name,
+				ds->setFont(zhrCreditsFont(TheFontLibrary->getFont(TheGlobalLanguageData->m_creditsNormalFont.name,
 														TheGlobalLanguageData->adjustFontSize(TheGlobalLanguageData->m_creditsNormalFont.size),
-														TheGlobalLanguageData->m_creditsNormalFont.bold));
+														TheGlobalLanguageData->m_creditsNormalFont.bold), FALSE));
 				ds->setText(cLine->m_text);
 				ds->getSize(&pos.x,&pos.y);
 				cLine->m_height = pos.y;
@@ -303,9 +394,9 @@ void CreditsManager::update()
 				DisplayString *ds = TheDisplayStringManager->newDisplayString();
 				if(!ds)
 					return;
-				ds->setFont(TheFontLibrary->getFont(TheGlobalLanguageData->m_creditsNormalFont.name,
+				ds->setFont(zhrCreditsFont(TheFontLibrary->getFont(TheGlobalLanguageData->m_creditsNormalFont.name,
 														TheGlobalLanguageData->adjustFontSize(TheGlobalLanguageData->m_creditsNormalFont.size),
-														TheGlobalLanguageData->m_creditsNormalFont.bold));
+														TheGlobalLanguageData->m_creditsNormalFont.bold), FALSE));
 				ds->setText(cLine->m_text);
 				ds->getSize(&pos.x,&pos.y);
 				cLine->m_height = pos.y;
@@ -318,9 +409,9 @@ void CreditsManager::update()
 				DisplayString *ds = TheDisplayStringManager->newDisplayString();
 				if(!ds)
 					return;
-				ds->setFont(TheFontLibrary->getFont(TheGlobalLanguageData->m_creditsNormalFont.name,
+				ds->setFont(zhrCreditsFont(TheFontLibrary->getFont(TheGlobalLanguageData->m_creditsNormalFont.name,
 														TheGlobalLanguageData->adjustFontSize(TheGlobalLanguageData->m_creditsNormalFont.size),
-														TheGlobalLanguageData->m_creditsNormalFont.bold));
+														TheGlobalLanguageData->m_creditsNormalFont.bold), FALSE));
 				ds->setText(cLine->m_secondText);
 				ds->getSize(&pos.x,&pos.y);
 				cLine->m_height = pos.y;
@@ -348,6 +439,9 @@ void CreditsManager::update()
 
 void CreditsManager::draw()
 {
+	const Bool zhrModern = ZhrModernShell();
+	if( zhrModern )
+		zhrCreditsDrawBackground();
 	CreditsLineList::iterator drawIt = m_displayedCreditLineList.begin();
 	while (drawIt != m_displayedCreditLineList.end())
 	{
@@ -368,6 +462,16 @@ void CreditsManager::draw()
 			perc = 1.0f;
 		UnsignedByte r,g,b,a;
 		GameGetColorComponents(cLine->m_color, &r, &g, &b, &a);
+		if( zhrModern )
+		{
+			// light text of the modern menus: titles in the light blue, job titles a paler blue, names in the body text colour
+			if( cLine->m_style == CREDIT_STYLE_TITLE )
+				{ r = 143; g = 176; b = 255; }
+			else if( cLine->m_style == CREDIT_STYLE_POSITION )
+				{ r = 190; g = 206; b = 245; }
+			else
+				{ r = 221; g = 230; b = 234; }
+		}
 		Int color = GameMakeColor( r,g,b, a * perc);
 		Int bColor= GameMakeColor( 0,0,0, a * perc);
 
@@ -400,6 +504,8 @@ void CreditsManager::draw()
 
 		drawIt++;
 	}
+	if( zhrModern )
+		zhrCreditsDrawBack();
 }
 void CreditsManager::addBlank()
 {

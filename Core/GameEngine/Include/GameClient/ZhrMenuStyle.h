@@ -13,6 +13,7 @@
 class Image;
 class GameFont;
 class AsciiString;
+class GameWindow;
 
 bool RemasterModernMenu_On();	///< GlobalData.cpp: Options.ini RemasterModernMenu / -remasterModernMenu on|off
 
@@ -27,6 +28,10 @@ const Image *ZhrShellImage( const char *name );
 /// "ZHR-" art carries border rows for the modern shell only, so outside it (in a match, where Menus WNDs keep their ZHR- art
 /// as before) that art reads as border-less, exactly as it did before the pack had border rows.
 Real ZhrImageBorder( const Image *image );
+
+/// TRUE in the modern shell for a window of the LAN lobby, the LAN game setup (8 and 12 players) or Direct Connect (by its
+/// layout name): their outer panel, lists and chat take the navy of the modern menus.
+Bool ZhrModernLanWindow( GameWindow *window );
 
 /// Modern button art: "ZHR-Buttons-..." images (only windows from Window\Menus WNDs get them).
 Bool ZhrIsModernButtonImage( const Image *image );

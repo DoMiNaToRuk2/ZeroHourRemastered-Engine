@@ -642,6 +642,18 @@ void W3DGameWinDefaultDraw( GameWindow *window, WinInstanceData *instData )
 		}
 
 #if defined(GENONLINE)
+		// Zero Hour Remastered (modern menus): the outer panel of the LAN lobby and the LAN game setup (near-black, no frame)
+		// takes the blue panel frame of the other menus in the modern shell, so it is drawn navy with corner ticks below.
+		if( color != WIN_COLOR_UNDEFINED && ZhrModernLanWindow( window )
+				&& instData->m_decoratedNameString.endsWithNoCase( ":GadgetParent" ) )
+		{
+			UnsignedByte fr, fg, fb, fa;
+			GameGetColorComponents( color, &fr, &fg, &fb, &fa );
+			const Bool noFrame = borderColor == WIN_COLOR_UNDEFINED || ( (UnsignedInt)borderColor >> 24 ) == 0;
+			if( noFrame && fa > 0 && fr <= 12 && fg <= 12 && fb <= 28 )
+				borderColor = GameMakeColor( 47, 55, 168, 255 );
+		}
+
 		// GenOnline @tweak arcticdolphin 08/11/2026 With the GO kit, a layout border in a kit or palette line colour draws at the kit line weight.
 		Color kitFrameColor;
 		Bool kitFrame = GadgetListBoxGetKitFrameColor( borderColor, &kitFrameColor );

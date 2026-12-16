@@ -62,6 +62,9 @@
 #include "GameClient/Shell.h"
 #include "GameClient/KeyDefs.h"
 #include "GameClient/GameWindowManager.h"
+#include "GameClient/Mouse.h"
+
+Bool ZhrCreditsBackHit( Int px, Int py );	// Credits.cpp: the Back button of the modern credits screen (FALSE in Classic)
 
 //-----------------------------------------------------------------------------
 // DEFINES ////////////////////////////////////////////////////////////////////
@@ -153,6 +156,18 @@ WindowMsgHandledType CreditsMenuInput( GameWindow *window, UnsignedInt msg,
 
 	switch( msg )
 	{
+
+		// Zero Hour Remastered (modern menus): the Back button drawn on the modern credits screen leaves like Esc
+		case GWM_LEFT_UP:
+		{
+			const MouseIO *mouse = TheMouse != nullptr ? TheMouse->getMouseStatus() : nullptr;
+			if( mouse != nullptr && ZhrCreditsBackHit( mouse->pos.x, mouse->pos.y ) )
+			{
+				TheShell->pop();
+				return MSG_HANDLED;
+			}
+			break;
+		}
 
 		// --------------------------------------------------------------------------------------------
 		case GWM_CHAR:

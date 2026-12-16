@@ -800,6 +800,11 @@ void W3DGadgetListBoxDraw( GameWindow *window, WinInstanceData *instData )
 			background = (GOUIColor( GOUICOLOR_FIELD_FILL, background ) & 0x00FFFFFF) | (KIT_FILL_ALPHA << 24);
 	}
 
+	// Zero Hour Remastered (modern menus): the game, player and chat lists of the LAN lobby, the LAN game setup and Direct
+	// Connect are navy in the modern shell (a shade lighter than the panel around them), not near-black.
+	if( comboFrame <= 0 && background != WIN_COLOR_UNDEFINED && (background >> 24) != 0 && ZhrModernLanWindow( window ) )
+		background = GameMakeColor( 18, 28, 70, 205 );
+
 #endif
 	// draw the back border
 	if( border != WIN_COLOR_UNDEFINED )

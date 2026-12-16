@@ -129,6 +129,16 @@ static void drawClearButton( GameWindow *window )
 	const MouseIO *mouse = TheMouse->getMouseStatus();
 	const Real thickness = (Real)(std::max)( 1, GameWindowManager::winScaleLayoutSize( 1 ) );
 	const Bool lit = GenOnlineTextEntryIsClearHit( window, mouse->pos.x, mouse->pos.y );
+	// Zero Hour Remastered (modern menus): in the modern shell the clear button is the Modern pack's X (ZHR-Xbutton*)
+	if( ZhrModernShell() && TheMappedImageCollection != nullptr )
+	{
+		const Image *x = TheMappedImageCollection->findImageByName( lit ? "ZHR-XbuttonHilite" : "ZHR-XbuttonEnabled" );
+		if( x != nullptr )
+		{
+			TheDisplay->drawImage( x, left, top, left + size, top + size );
+			return;
+		}
+	}
 	const Color color = GenOnlineKitTextColor( lit );
 	const Int pad = size / 4;
 	TheDisplay->drawLine( left + pad, top + pad, left + size - pad, top + size - pad, thickness, color );
@@ -558,6 +568,21 @@ void W3DGadgetTextEntryImageDraw( GameWindow *window, WinInstanceData *instData 
 		centerImage				= GadgetTextEntryGetDisabledImageCenter( window );
 		smallCenterImage	= GadgetTextEntryGetDisabledImageSmallCenter( window );
 
+#if defined(GENONLINE)
+		// Zero Hour Remastered (modern menus): the player names of the LAN game setup (the host's own slot, and every slot a
+		// joined player cannot change) keep their normal text colour in the modern shell instead of the disabled grey.
+		if( kitField && ZhrModernLanWindow( combo ) )
+		{
+			const char *comboName = combo->winGetInstanceData()->m_decoratedNameString.str();
+			const char *slot = comboName != nullptr ? strstr( comboName, ":ComboBoxPlayer" ) : nullptr;
+			if( slot != nullptr && slot[ 15 ] >= '0' && slot[ 15 ] <= '9' )
+			{
+				textColor				= window->winGetEnabledTextColor();
+				textBorder			= window->winGetEnabledTextBorderColor();
+			}
+		}
+
+#endif
 	}
 #if defined(GENONLINE)
 	else if( BitIsSet( instData->getState(), WIN_STATE_HILITED ) || (kitField && GadgetComboBoxIsKitFieldLit( combo )) )
