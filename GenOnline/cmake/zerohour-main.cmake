@@ -6,6 +6,9 @@ rts_add_license_files(z_generals)
 include(${CMAKE_CURRENT_LIST_DIR}/version-info.cmake)
 genonline_version_info(z_generals zerohour "Generals Online client for Zero Hour")
 
+# 0 Hour Remastered Brutal AI: RTS.RC builds ZHR_BrutalSkirmishScripts.scb into the exe, so rebuild it when the scripts change.
+set_source_files_properties(RTS.RC PROPERTIES OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/ZHR_BrutalSkirmishScripts.scb")
+
 macro(genonline_zerohour_main_targets)
     set_target_properties(z_generals PROPERTIES OUTPUT_NAME "genonline_zerohour${RTS_BUILD_OUTPUT_SUFFIX}")
     if(MSVC AND CMAKE_SIZEOF_VOID_P EQUAL 4)

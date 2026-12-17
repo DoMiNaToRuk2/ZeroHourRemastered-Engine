@@ -193,6 +193,38 @@ void setGeneralCampaign( Int buttonIndex )
 
 
 //-------------------------------------------------------------------------------------------------
+// 0 Hour Remastered testing aid (-remasterStartChallenge <n>, GameEngine::update): from the main menu, start the challenge of
+// general n (0 = the first button) as this menu's init and Play button do. FALSE when there is no such general.
+//-------------------------------------------------------------------------------------------------
+Bool remasterStartChallenge( Int buttonIndex )
+{
+	if (buttonIndex < 0 || buttonIndex >= NUM_GENERALS || TheChallengeGenerals == nullptr || TheCampaignManager == nullptr)
+		return FALSE;
+	if( !TheChallengeGameInfo )
+		TheChallengeGameInfo = NEW SkirmishGameInfo;
+	TheChallengeGameInfo->init();
+	TheChallengeGameInfo->clearSlotList();
+	TheChallengeGameInfo->reset();
+	TheChallengeGameInfo->enterGame();
+
+	setGeneralCampaign(buttonIndex);
+	TheWritableGlobalData->m_pendingFile = TheCampaignManager->getCurrentMap();
+	TheChallengeGameInfo->setMap(TheCampaignManager->getCurrentMap());
+	if (TheGameLogic->isInGame())
+		TheGameLogic->clearGameData();
+	TheCampaignManager->setGameDifficulty(TheChallengeGenerals->getCurrentDifficulty());
+	TheScriptEngine->setGlobalDifficulty(TheChallengeGenerals->getCurrentDifficulty());
+
+	GameMessage *msg = TheMessageStream->appendMessage( GameMessage::MSG_NEW_GAME );
+	msg->appendIntegerArgument(GAME_SINGLE_PLAYER);
+	msg->appendIntegerArgument(TheCampaignManager->getGameDifficulty());
+	msg->appendIntegerArgument(TheCampaignManager->getRankPoints());
+	msg->appendIntegerArgument(LOGICFRAMES_PER_SECOND);	// FPS limit
+	InitRandom(0);
+	return TRUE;
+}
+
+//-------------------------------------------------------------------------------------------------
 // set the appropriate bio for the given general and initialize the bio windows
 //-------------------------------------------------------------------------------------------------
 void setGeneralBio( Int buttonIndex )

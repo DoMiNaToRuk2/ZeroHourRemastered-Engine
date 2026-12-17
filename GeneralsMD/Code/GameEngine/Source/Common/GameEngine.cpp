@@ -981,6 +981,9 @@ static void remasterPauseCentre(Coord3D& centre, Real& height)
 // 0 Hour Remastered testing aid (M10b, G46): with -remasterFrameLog and -d3d11Profile, the time of the client update
 // (render and present) and of the logic step of every frame, written next to the frame times as <log>.parts. Timing only.
 extern Bool remasterStartCampaignMission(const char* campaign, Int number);	// MainMenu.cpp (-remasterStartMission)
+extern Bool remasterStartChallenge(Int general);	// ChallengeMenu.cpp (-remasterStartChallenge)
+AsciiString TheRemasterSoloCrcLog;	///< -remasterSoloCrcLog <file>,<frames> (CommandLine.cpp; testing aid, default off)
+Int TheRemasterStartChallenge = -1;	///< -remasterStartChallenge <n> (CommandLine.cpp; testing aid, default -1 = off)
 
 /// 0 Hour Remastered testing aid (-remasterCaptureList): the multi-view capture's step, called once per update at the place where
 /// -remasterPauseAtFrame pauses (after the logic step), so a list's pause happens at exactly the same point. Set by the device
@@ -1461,6 +1464,63 @@ void GameEngine::update()
 				// tried every update until the menu takes it (it refuses while its intro runs); given up after a minute
 				if (remasterStartCampaignMission(campaign, number) || s_shellUpdates > 3600)
 					s_missionStarted = TRUE;
+			}
+		}
+
+		// 0 Hour Remastered testing aid (-remasterStartChallenge <n>): as -remasterStartMission, for the Generals Challenge.
+		if (TheRemasterStartChallenge >= 0)
+		{
+			static Bool s_challengeStarted = FALSE;
+			static Int s_challengeShellUpdates = 0;
+			if (!s_challengeStarted && TheShell != nullptr && TheShell->isShellActive() && !TheGameLogic->isInGame() && ++s_challengeShellUpdates >= 120)
+			{
+				if (remasterStartChallenge(TheRemasterStartChallenge) || s_challengeShellUpdates > 3600)
+					s_challengeStarted = TRUE;
+			}
+		}
+
+		// 0 Hour Remastered testing aid (-remasterSoloCrcLog <file>,<frames>): the CRC the engine computed itself (every 100
+		// frames in a single player game, GameLogic::update) is read after that frame's update, so the line for frame N holds
+		// the CRC of frame N whatever the client's update rate. Read only.
+		if (TheRemasterSoloCrcLog.isNotEmpty() && TheGameLogic->isInGame() && !TheGameLogic->isInShellGame())
+		{
+			static FILE *s_soloCrcFile = nullptr;
+			static UnsignedInt s_soloCrcNext = 101;
+			static UnsignedInt s_soloCrcQuit = 0;
+			static Bool s_soloCrcDone = FALSE;
+			if (!s_soloCrcDone)
+			{
+				if (s_soloCrcFile == nullptr)
+				{
+					char path[_MAX_PATH] = {};
+					Int frames = 0;
+					sscanf(TheRemasterSoloCrcLog.str(), "%259[^,],%d", path, &frames);
+					s_soloCrcQuit = frames > 0 ? (UnsignedInt)frames : 0;
+					s_soloCrcFile = fopen(path, "w");
+					if (s_soloCrcFile != nullptr)
+						fprintf(s_soloCrcFile, "# 0 Hour Remastered solo CRC log\nmap=%s\nmode=%d\n", TheGlobalData->m_mapName.str(), (Int)TheGameLogic->getGameMode());
+				}
+				const UnsignedInt frame = TheGameLogic->getFrame();
+				while (s_soloCrcFile != nullptr && frame >= s_soloCrcNext)
+				{
+					fprintf(s_soloCrcFile, "F=%06u crc=%08X\n", s_soloCrcNext - 1, TheGameLogic->getCRC(CRC_CACHED));
+					s_soloCrcNext += 100;
+					if (frame >= s_soloCrcNext)
+						fprintf(s_soloCrcFile, "# frames skipped before %u\n", s_soloCrcNext - 1);
+				}
+				if (s_soloCrcQuit != 0 && frame >= s_soloCrcQuit)
+				{
+					if (s_soloCrcFile != nullptr)
+					{
+						fprintf(s_soloCrcFile, "END frame=%u\n", frame);
+						fclose(s_soloCrcFile);
+						s_soloCrcFile = nullptr;
+					}
+					s_soloCrcDone = TRUE;
+					TheGameEngine->setQuitting(TRUE);
+				}
+				else if (s_soloCrcFile != nullptr)
+					fflush(s_soloCrcFile);
 			}
 		}
 

@@ -1334,6 +1334,9 @@ void InitSkirmishGameGadgets()
       GadgetComboBoxSetItemData(comboBoxPlayer[i], 3, (void *)SLOT_MED_AI);
 			GadgetComboBoxAddEntry(comboBoxPlayer[i],TheGameText->fetch("GUI:HardAI"),white);
       GadgetComboBoxSetItemData(comboBoxPlayer[i], 4, (void *)SLOT_BRUTAL_AI);
+			// 0 Hour Remastered: Brutal, a level above Hard (Advanced AI Mod scripts at Hard difficulty, docs\AI_BRUTAL.md).
+			GadgetComboBoxAddEntry(comboBoxPlayer[i],TheGameText->FETCH_OR_SUBSTITUTE("GUI:ZHRBrutalAI", L"Brutal Army"),white);
+      GadgetComboBoxSetItemData(comboBoxPlayer[i], 5, (void *)SLOT_REMASTER_BRUTAL_AI);
 			GadgetComboBoxSetSelectedPos(comboBoxPlayer[i],0);
 
 		}

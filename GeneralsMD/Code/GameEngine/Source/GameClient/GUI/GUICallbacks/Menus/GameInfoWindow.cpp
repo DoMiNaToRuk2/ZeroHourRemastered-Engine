@@ -160,6 +160,11 @@ void RefreshGameInfoWindow(GameInfo *gameInfo, UnicodeString gameName)
 					addedRow = GadgetListBoxAddEntryText(listBoxPlayers,TheGameText->fetch("GUI:HardAI"),playerColor,-1, 1);
 					break;
 				}
+				case SLOT_REMASTER_BRUTAL_AI:
+				{
+					addedRow = GadgetListBoxAddEntryText(listBoxPlayers,TheGameText->FETCH_OR_SUBSTITUTE("GUI:ZHRBrutalAI", L"Brutal Army"),playerColor,-1, 1);
+					break;
+				}
 				default:
 					break;
 			}
