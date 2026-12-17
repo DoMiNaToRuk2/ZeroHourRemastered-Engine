@@ -1459,7 +1459,12 @@ static void optionDefaults()
 	optionCheck("CheckVSync", GenOnlineClientOptions::VSyncDefault);
 	optionDisplayTipsShow();
 	optionSelectValue("ComboBoxJpegQuality", DEFAULT_JPEG_QUALITY);
+#if RTS_REMASTER_PORTABLE
+	// 0 Hour Remastered: the default texture filter is 16x anisotropic (OptionPreferences.cpp), so Defaults selects it, not GO's bilinear.
+	optionSelectValue("ComboBoxTextureFilter", TextureFilterClass::TEXTURE_FILTER_ANISOTROPIC * optionTextureFilterScale + TextureFilterClass::TEXTURE_FILTER_ANISOTROPIC_16X);
+#else
 	optionSelectValue("ComboBoxTextureFilter", TextureFilterClass::TEXTURE_FILTER_BILINEAR * optionTextureFilterScale);
+#endif
 	for (const OptionPrefCheck &check : optionPrefChecks)
 	{
 		optionCheck(check.window, check.defaultValue);
