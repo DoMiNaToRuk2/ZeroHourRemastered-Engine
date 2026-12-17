@@ -1857,8 +1857,8 @@ static void optionRetaliationFirst()
 	}
 	GadgetCheckBoxSetText(box, TheGameText->FETCH_OR_SUBSTITUTE("GUI:ZHRRetaliationShort", L"Idle units fight back when attacked"));
 	const UnicodeString about = TheGameText->FETCH_OR_SUBSTITUTE("GUI:ZHRRetaliationTooltip",
-		L"Retaliation On: when an enemy on the ground hits one of your units or buildings, your idle units nearby go after it. "
-		L"Off: your units only fire at enemies in their own range. Saved with the options, also during a match.");
+		L"On: when an enemy on the ground hits your units or buildings, idle units nearby go after it. "
+		L"Off: they only fire at enemies in their own range.");
 	box->winSetTooltip(about);
 	label->winSetTooltip(about);
 }
