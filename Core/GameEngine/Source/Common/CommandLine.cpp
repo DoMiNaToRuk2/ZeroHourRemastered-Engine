@@ -1733,6 +1733,30 @@ Int parseRemasterLogicParticles(char *args[], int num)
 // (1 = the first) of that campaign (Campaign.ini name, for example USA, GLA, China) at Normal difficulty once the main menu
 // is up, the way the score screen's Continue button starts the next mission (GameEngine::update), so campaign missions
 // after the first, with their briefing movies, can be traced; the release menus start only mission 1. Client only.
+// 0 Hour Remastered: testing aid (Brutal AI, campaign check): -remasterSoloCrcLog <file>,<frames> writes the logic CRC the engine
+// computes in a single player game (campaign, challenge) every 100 frames ("F=<frame> crc=<crc>") and quits at <frames>;
+// -remasterStartChallenge <n> starts the Generals Challenge of general n (0 = the first button) from the main menu the way
+// its Play button does. Read only; client only; without the switches nothing happens.
+extern AsciiString TheRemasterSoloCrcLog;	// GameEngine.cpp
+extern Int TheRemasterStartChallenge;	// GameEngine.cpp
+Int parseRemasterSoloCrcLog(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheRemasterSoloCrcLog = args[1];
+	}
+	return 2;
+}
+
+Int parseRemasterStartChallenge(char *args[], int num)
+{
+	if (num > 1)
+	{
+		TheRemasterStartChallenge = atoi(args[1]);
+	}
+	return 2;
+}
+
 Int parseRemasterStartMission(char *args[], int num)
 {
 	if (num > 1)
@@ -3613,6 +3637,8 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterLogicWater", parseRemasterLogicWater },
 	{ "-remasterLogicParticles", parseRemasterLogicParticles },
 	{ "-remasterStartMission", parseRemasterStartMission },
+	{ "-remasterSoloCrcLog", parseRemasterSoloCrcLog },
+	{ "-remasterStartChallenge", parseRemasterStartChallenge },
 	{ "-remasterViewFilter", parseRemasterViewFilter },
 	{ "-remasterPauseScreenshot", parseRemasterPauseScreenshot },
 	{ "-remasterPauseSmudge", parseRemasterPauseSmudge },
