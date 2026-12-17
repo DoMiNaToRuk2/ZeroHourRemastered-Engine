@@ -1305,6 +1305,17 @@ Bool Pathfinder::checkDestination(const Object *obj, Int cellX, Int cellY, Pathf
  */
 Bool Pathfinder::checkForMovement(const Object *obj, TCheckMovementInfo &info)
 {
+#if defined(GENONLINE)
+	// GenOnline @performance arcticdolphin 18/12/2026 The cell scan takes explicit bounds so a line check can scan only the cells its window gains.
+	Int numCellsAbove = info.radius;
+	if (info.centerInCell) numCellsAbove++;
+	return genOnlineCheckForMovementInCells(obj, info, info.cell.x-info.radius, info.cell.x+numCellsAbove,
+		info.cell.y-info.radius, info.cell.y+numCellsAbove);
+}
+
+Bool Pathfinder::genOnlineCheckForMovementInCells(const Object *obj, TCheckMovementInfo &info, Int loX, Int hiX, Int loY, Int hiY)
+{
+#endif
 	info.allyFixedCount = 0;
 	info.allyMoving = false;
 	info.allyGoal = false;
@@ -1323,12 +1334,18 @@ Bool Pathfinder::checkForMovement(const Object *obj, TCheckMovementInfo &info)
 		ignoreId =  obj->getAIUpdateInterface()->getIgnoredObstacleID();
 	}
 
+#if defined(GENONLINE)
+	Int i, j;
+	for (i=loX; i<hiX; i++) {
+		for (j=loY; j<hiY; j++) {
+#else
 	Int numCellsAbove = info.radius;
 	if (info.centerInCell) numCellsAbove++;
 	Int i, j;
 //	Bool isInfantry = obj->isKindOf(KINDOF_INFANTRY);
 	for (i=info.cell.x-info.radius; i<info.cell.x+numCellsAbove; i++) {
 		for (j=info.cell.y-info.radius; j<info.cell.y+numCellsAbove; j++) {
+#endif
 			PathfindCell	*cell = getCell(info.layer,i, j);
 			if (!cell) {
 				return false; // off the map, so can't move here.
@@ -6235,11 +6252,21 @@ struct LinePassableStruct
 	Bool blocked;
 	Bool allowPinched;
 	Bool isCrusher;
+#if defined(GENONLINE)
+	Bool hasPrevCell;
+	Int prevX;
+	Int prevY;
+	PathfindLayerEnum prevLayer;
+#endif
 };
 
 /*static*/ Int Pathfinder::linePassableCallback(Pathfinder* pathfinder, PathfindCell* from, PathfindCell* to, Int to_x, Int to_y, void* userData)
 {
+#if defined(GENONLINE)
+	LinePassableStruct* d = (LinePassableStruct*)userData;
+#else
 	const LinePassableStruct* d = (const LinePassableStruct*)userData;
+#endif
 
 	TCheckMovementInfo info;
 	info.cell.x = to_x;
@@ -6249,10 +6276,41 @@ struct LinePassableStruct
 	info.radius = d->radius;
 	info.considerTransient = d->blocked;
 	info.acceptableSurfaces = d->acceptableSurfaces;
+#if defined(GENONLINE)
+	// GenOnline @performance arcticdolphin 18/12/2026 Consecutive line cells are edge neighbours and the previous window passed, so only the row or column the window gains can block.
+	Int numCellsAbove = d->radius;
+	if (d->centerInCell) numCellsAbove++;
+	Int loX = to_x - d->radius;
+	Int hiX = to_x + numCellsAbove;
+	Int loY = to_y - d->radius;
+	Int hiY = to_y + numCellsAbove;
+	if (d->hasPrevCell && d->prevLayer == info.layer)
+	{
+		const Int dx = to_x - d->prevX;
+		const Int dy = to_y - d->prevY;
+		if (dy == 0 && dx == 1)
+			loX = hiX - 1;
+		else if (dy == 0 && dx == -1)
+			hiX = loX + 1;
+		else if (dx == 0 && dy == 1)
+			loY = hiY - 1;
+		else if (dx == 0 && dy == -1)
+			hiY = loY + 1;
+	}
+	if (!pathfinder->genOnlineCheckForMovementInCells(d->obj, info, loX, hiX, loY, hiY))
+	{
+		return 1;	// bail out
+	}
+	d->hasPrevCell = true;
+	d->prevX = to_x;
+	d->prevY = to_y;
+	d->prevLayer = info.layer;
+#else
 	if (!pathfinder->checkForMovement(d->obj, info))
 	{
 		return 1;	// bail out
 	}
+#endif
 
 	if (info.allyFixedCount || info.enemyFixed)
 	{
@@ -6318,6 +6376,9 @@ Bool Pathfinder::isLinePassable( const Object *obj, LocomotorSurfaceTypeMask acc
 	info.blocked = blocked;
 	info.allowPinched = allowPinched;
 	info.isCrusher = obj ? obj->getCrusherLevel() > 0 : false;
+#if defined(GENONLINE)
+	info.hasPrevCell = false;
+#endif
 
 	Int ret = iterateCellsAlongLine(startWorld, endWorld, layer, linePassableCallback, (void*)&info);
 	return ret == 0;
