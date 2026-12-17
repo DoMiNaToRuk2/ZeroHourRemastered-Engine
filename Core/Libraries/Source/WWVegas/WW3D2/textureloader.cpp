@@ -1724,6 +1724,19 @@ static bool	Get_Texture_Information
 			format = dds_file.Get_Format();
 			mip_count = dds_file.Get_Mip_Level_Count();
 			reduction = Get_Requested_Reduction(w, h, mip_count);
+			// 0 Hour Remastered (RemasterHDTextureSize, weak graphics cards): a mip-mapped .dds larger than the limit starts at the
+			// first of its own smaller levels that fits (the same pixels the card shows once the texture is a little further
+			// away). Our own ZHR_ pictures (grass atlas, effects) keep their size. Drawing only.
+			const unsigned maxSize = (unsigned)WW3D::Get_Remaster_Texture_Max_Size();
+			const char* base = filename;
+			for (const char* p = filename; *p != 0; ++p)
+				if (*p == '\\' || *p == '/')
+					base = p + 1;
+			if (maxSize > 0 && mip_count > 1 && _strnicmp(base, "zhr_", 4) != 0)
+			{
+				while (reduction + 1 < mip_count && ((w > h ? w : h) >> reduction) > maxSize)
+					++reduction;
+			}
 
 			return true;
 		}

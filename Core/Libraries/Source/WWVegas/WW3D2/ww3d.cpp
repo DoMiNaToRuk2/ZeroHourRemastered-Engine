@@ -181,6 +181,7 @@ bool										WW3D::IsColoringEnabled=false;
 static HWND												_Hwnd = nullptr;		// Not a member to hide windows from WW3D users
 static int												_TextureReduction = 0;
 static int												_TextureMinDim = 1;
+static int												_RemasterTextureMaxSize = 0;	// 0 Hour Remastered: RemasterHDTextureSize (0 = no limit)
 static bool												_LargeTextureExtraReductionEnabled = false;
 int														WW3D::LastFrameMemoryAllocations;
 int														WW3D::LastFrameMemoryFrees;
@@ -1174,6 +1175,24 @@ void WW3D::Enable_Coloring(unsigned int color)
 int	WW3D::Get_Texture_Reduction()
 {
 	return _TextureReduction;
+}
+
+// 0 Hour Remastered (RemasterHDTextureSize): set once at start-up, before the first texture loads; textures already loaded
+// are reloaded at their new size.
+void WW3D::Set_Remaster_Texture_Max_Size(int max_size)
+{
+	if (max_size < 0)
+		max_size = 0;
+	if (_RemasterTextureMaxSize != max_size)
+	{
+		_RemasterTextureMaxSize = max_size;
+		_Invalidate_Textures();
+	}
+}
+
+int WW3D::Get_Remaster_Texture_Max_Size()
+{
+	return _RemasterTextureMaxSize;
 }
 
 int	WW3D::Get_Texture_Min_Dimension()
