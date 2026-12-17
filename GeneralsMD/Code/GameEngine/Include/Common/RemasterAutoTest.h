@@ -49,7 +49,9 @@ public:
 	static void setNoReplay();
 	static void setAILevels(const char *levels);	///< -autoTestAI easy|medium|hard or a comma list per slot (default hard)
 	static void setFactions(const char *factions);	///< -autoTestFactions FactionAmerica,FactionChina,... per slot (default: from the seed)
-	static void setStatsFile(const char *path);	///< -autoTestStats <file>: per-player build/army log every 30 frames (read only)
+	static void setStatsFile(const char *path);
+	static void setOldAISlots(const char *slots);	///< -autoTestOldAI 1 (comma list of slots): those AIs play without the keep-busy change
+	static Bool isOldSkirmishAI(Int mpStartIndex);	///< TRUE only in an autotest run for a slot listed in -autoTestOldAI	///< -autoTestStats <file>: per-player build/army log every 30 frames (read only)
 	static void setListMaps();
 
 	static Bool isRequested();	///< TRUE if any autotest mode was requested on the command line

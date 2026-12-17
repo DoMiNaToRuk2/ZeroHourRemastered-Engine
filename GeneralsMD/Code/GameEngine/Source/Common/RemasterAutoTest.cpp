@@ -81,7 +81,11 @@ struct AutoTestConfig
 	std::string aiLevels;		///< "easy", "medium", "hard" or a comma list per slot (default: every slot Hard)
 	std::string factions;		///< optional comma list of player template names per slot (default: from the seed)
 	std::string statsFile;		///< optional per-player build/army log (separate from the CRC log, read only)
+	std::string oldAISlots;		///< optional comma list of slots whose skirmish AI runs without the keep-busy change (A/B tests)
 };
+
+Int s_oldAIStartPositions[MAX_SLOTS];
+Int s_numOldAIStartPositions = 0;
 
 AutoTestConfig s_config;
 
@@ -696,6 +700,24 @@ Int runAutoTest()
 	}
 	const AsciiString slotList = GameInfoToAsciiString(&gameInfo);
 
+	// A/B tests of the skirmish AI change: these slots play the old (retail/GO) team selection.
+	s_numOldAIStartPositions = 0;
+	{
+		std::string cur;
+		for (size_t k = 0; k <= s_config.oldAISlots.size(); ++k)
+		{
+			if (k < s_config.oldAISlots.size() && s_config.oldAISlots[k] != ',')
+			{
+				cur += s_config.oldAISlots[k];
+				continue;
+			}
+			const Int slot = cur.empty() ? -1 : atoi(cur.c_str());
+			cur.clear();
+			if (slot >= 0 && slot < (Int)setups.size() && s_numOldAIStartPositions < MAX_SLOTS)
+				s_oldAIStartPositions[s_numOldAIStartPositions++] = setups[slot].startPos;
+		}
+	}
+
 	// ---- Output header
 	FILE *fp = openOutFile();
 	if (!s_config.outFile.empty() && !fp)
@@ -767,7 +789,10 @@ Int runAutoTest()
 			for (size_t i = 0; i < setups.size(); ++i)
 			{
 				const PlayerTemplate *pt = ThePlayerTemplateStore->getNthPlayerTemplate(setups[i].templateIndex);
-				emit(statsFp, "slot%d=%sAI faction=%s start=%d\n", (Int)i, slotStateName(setups[i].state), pt ? pt->getName().str() : "?", setups[i].startPos);
+				Bool oldAI = FALSE;
+				for (Int k = 0; k < s_numOldAIStartPositions; ++k)
+					oldAI = oldAI || s_oldAIStartPositions[k] == setups[i].startPos;
+				emit(statsFp, "slot%d=%sAI%s faction=%s start=%d\n", (Int)i, slotStateName(setups[i].state), oldAI ? "(old)" : "", pt ? pt->getName().str() : "?", setups[i].startPos);
 			}
 		}
 	}
@@ -889,6 +914,14 @@ void RemasterAutoTest::setPlayers(Int players) { s_config.players = players; }
 void RemasterAutoTest::setReplayName(const char *name) { s_config.replayName = name ? name : ""; }
 void RemasterAutoTest::setAILevels(const char *levels) { s_config.aiLevels = levels ? levels : ""; }
 void RemasterAutoTest::setFactions(const char *factions) { s_config.factions = factions ? factions : ""; }
+void RemasterAutoTest::setOldAISlots(const char *slots) { s_config.oldAISlots = slots ? slots : ""; }
+Bool RemasterAutoTest::isOldSkirmishAI(Int mpStartIndex)
+{
+	for (Int k = 0; k < s_numOldAIStartPositions; ++k)
+		if (s_oldAIStartPositions[k] == mpStartIndex)
+			return TRUE;
+	return FALSE;
+}
 void RemasterAutoTest::setStatsFile(const char *path) { s_config.statsFile = path ? path : ""; }
 void RemasterAutoTest::setNoReplay() { s_config.noReplay = TRUE; }
 void RemasterAutoTest::setListMaps() { s_config.listMaps = TRUE; }
