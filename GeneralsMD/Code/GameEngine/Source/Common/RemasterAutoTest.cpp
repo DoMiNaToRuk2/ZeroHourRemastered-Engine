@@ -78,7 +78,7 @@ struct AutoTestConfig
 	Int players;
 	std::string outFile;
 	std::string replayName;
-	std::string aiLevels;		///< "easy", "medium", "hard" or a comma list per slot (default: every slot Hard)
+	std::string aiLevels;		///< "easy", "medium", "hard", "brutal" or a comma list per slot (default: every slot Hard)
 	std::string factions;		///< optional comma list of player template names per slot (default: from the seed)
 	std::string statsFile;		///< optional per-player build/army log (separate from the CRC log, read only)
 	std::string oldAISlots;		///< optional comma list of slots whose skirmish AI runs without the keep-busy change (A/B tests)
@@ -264,6 +264,8 @@ SlotState slotStateFor(Int slot)
 		return SLOT_EASY_AI;
 	if (level == "medium" || level == "normal" || level == "med")
 		return SLOT_MED_AI;
+	if (level == "brutal")
+		return SLOT_REMASTER_BRUTAL_AI;
 	return SLOT_BRUTAL_AI;	// "hard" and the default
 }
 
@@ -273,6 +275,7 @@ const char *slotStateName(SlotState state)
 	{
 		case SLOT_EASY_AI: return "Easy";
 		case SLOT_MED_AI: return "Medium";
+		case SLOT_REMASTER_BRUTAL_AI: return "Brutal";
 		default: return "Hard";
 	}
 }

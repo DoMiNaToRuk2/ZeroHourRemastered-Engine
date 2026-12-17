@@ -542,7 +542,22 @@ void UpdateSlotList( GameInfo *myGame, GameWindow *comboPlayer[],
 			}
 			else
 			{
-				GadgetComboBoxSetSelectedPos(comboPlayer[i], slot->getState(), TRUE);
+				// 0 Hour Remastered: the Brutal AI state is not at its own number in the list (it was added after SLOT_PLAYER);
+				// find its entry by item data. Every retail state keeps position == state.
+				Int playerPos = slot->getState();
+				if (playerPos == SLOT_REMASTER_BRUTAL_AI && comboPlayer[i])
+				{
+					const Int len = GadgetComboBoxGetLength(comboPlayer[i]);
+					for (Int k = 0; k < len; ++k)
+					{
+						if ((Int)(intptr_t)GadgetComboBoxGetItemData(comboPlayer[i], k) == SLOT_REMASTER_BRUTAL_AI)
+						{
+							playerPos = k;
+							break;
+						}
+					}
+				}
+				GadgetComboBoxSetSelectedPos(comboPlayer[i], playerPos, TRUE);
 #if defined(GENONLINE)
 				if (buttonAccept && buttonAccept[i])
 					buttonAccept[i]->winHide(TRUE);
