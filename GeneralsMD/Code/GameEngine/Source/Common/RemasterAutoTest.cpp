@@ -41,6 +41,10 @@
 #include "GameClient/MapUtil.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Object.h"
+#include "Common/ThingTemplate.h"
+#include "GameLogic/Module/AIUpdate.h"
+#include "GameLogic/Module/DozerAIUpdate.h"
+#include "GameLogic/Module/ProductionUpdate.h"
 #include "GameNetwork/GameInfo.h"
 
 #include <stdarg.h>
@@ -74,12 +78,16 @@ struct AutoTestConfig
 	Int players;
 	std::string outFile;
 	std::string replayName;
+	std::string aiLevels;		///< "easy", "medium", "hard" or a comma list per slot (default: every slot Hard)
+	std::string factions;		///< optional comma list of player template names per slot (default: from the seed)
+	std::string statsFile;		///< optional per-player build/army log (separate from the CRC log, read only)
 };
 
 AutoTestConfig s_config;
 
 struct SlotSetup
 {
+	SlotState state;
 	Int templateIndex;
 	Int startPos;
 	Int color;
@@ -221,6 +229,130 @@ void emit(FILE *fp, const char *fmt, ...)
 	buf[sizeof(buf) - 1] = 0;
 	if (fp)
 		fputs(buf, fp);
+}
+
+// i-th item of a comma separated list (trimmed; the last item repeats for later slots; empty if the list is empty).
+std::string listItem(const std::string &list, Int index)
+{
+	std::vector<std::string> items;
+	std::string cur;
+	for (size_t k = 0; k <= list.size(); ++k)
+	{
+		if (k == list.size() || list[k] == ',')
+		{
+			size_t a = cur.find_first_not_of(" \t");
+			size_t b = cur.find_last_not_of(" \t");
+			items.push_back(a == std::string::npos ? std::string() : cur.substr(a, b - a + 1));
+			cur.clear();
+		}
+		else
+			cur += list[k];
+	}
+	if (list.empty() || items.empty())
+		return std::string();
+	return items[index < (Int)items.size() ? index : items.size() - 1];
+}
+
+SlotState slotStateFor(Int slot)
+{
+	const std::string level = normalizeName(listItem(s_config.aiLevels, slot).c_str());
+	if (level == "easy")
+		return SLOT_EASY_AI;
+	if (level == "medium" || level == "normal" || level == "med")
+		return SLOT_MED_AI;
+	return SLOT_BRUTAL_AI;	// "hard" and the default
+}
+
+const char *slotStateName(SlotState state)
+{
+	switch (state)
+	{
+		case SLOT_EASY_AI: return "Easy";
+		case SLOT_MED_AI: return "Medium";
+		default: return "Hard";
+	}
+}
+
+// ------------------------------------------------------------------------------------------------
+// Build/army statistics for the AI tuning work (read only, written to -autoTestStats).
+// One line per reported player every STATS_INTERVAL frames:
+//   F=<frame> p<i> $<money> S<structures done>/<under construction> A<army units> V<army value> D<dozers>/<busy dozers>
+//   H<harvesters> P<factories producing>/<factories> Q<queued production items> B<units built> L<units lost> K<kills> X<buildings lost>
+// ------------------------------------------------------------------------------------------------
+const UnsignedInt STATS_INTERVAL = 30;
+
+Bool isReportedPlayerForStats(Player *p)
+{
+	return p && p->getPlayerTemplate() && !p->isPlayerObserver() && p->isPlayableSide();
+}
+
+void writeBuildStats(FILE *fp, UnsignedInt frame)
+{
+	struct Row { Int done, uc, army, value, dozers, busy, harv, producing, factories, queued; };
+	Row rows[MAX_PLAYER_COUNT];
+	memset(rows, 0, sizeof(rows));
+	for (Object *obj = TheGameLogic->getFirstObject(); obj; obj = obj->getNextObject())
+	{
+		if (obj->isEffectivelyDead())
+			continue;
+		Player *owner = obj->getControllingPlayer();
+		if (!owner)
+			continue;
+		const Int idx = owner->getPlayerIndex();
+		if (idx < 0 || idx >= MAX_PLAYER_COUNT)
+			continue;
+		Row &r = rows[idx];
+		if (obj->isKindOf(KINDOF_STRUCTURE))
+		{
+			if (obj->getStatusBits().test(OBJECT_STATUS_UNDER_CONSTRUCTION))
+				r.uc++;
+			else
+				r.done++;
+			ProductionUpdateInterface *pu = obj->getProductionUpdateInterface();
+			if (pu && !obj->getStatusBits().test(OBJECT_STATUS_UNDER_CONSTRUCTION))
+			{
+				r.factories++;
+				const Int n = (Int)pu->getProductionCount();
+				if (n > 0)
+				{
+					r.producing++;
+					r.queued += n;
+				}
+			}
+			continue;
+		}
+		if (!(obj->isKindOf(KINDOF_INFANTRY) || obj->isKindOf(KINDOF_VEHICLE) || obj->isKindOf(KINDOF_AIRCRAFT)))
+			continue;
+		AIUpdateInterface *ai = obj->getAIUpdateInterface();
+		if (obj->isKindOf(KINDOF_DOZER))
+		{
+			r.dozers++;
+			DozerAIInterface *dz = ai ? ai->getDozerAIInterface() : nullptr;
+			if (dz && dz->isAnyTaskPending())
+				r.busy++;
+			continue;
+		}
+		if (obj->isKindOf(KINDOF_HARVESTER))
+		{
+			r.harv++;
+			continue;
+		}
+		if (obj->isKindOf(KINDOF_PROJECTILE) || obj->isKindOf(KINDOF_MOB_NEXUS))
+			continue;
+		r.army++;
+		r.value += obj->getTemplate()->friend_getBuildCost();
+	}
+	for (Int i = 0; i < ThePlayerList->getPlayerCount(); ++i)
+	{
+		Player *p = ThePlayerList->getNthPlayer(i);
+		if (!isReportedPlayerForStats(p))
+			continue;
+		const Row &r = rows[i];
+		ScoreKeeper *sk = p->getScoreKeeper();
+		emit(fp, "F=%06u p%d $%u S%d/%d A%d V%d D%d/%d H%d P%d/%d Q%d B%d L%d K%d X%d\n", frame, i, p->getMoney()->countMoney(),
+			r.done, r.uc, r.army, r.value, r.dozers, r.busy, r.harv, r.producing, r.factories, r.queued,
+			sk->getTotalUnitsBuilt(), sk->getTotalUnitsLost(), sk->getTotalUnitsDestroyed(), sk->getTotalBuildingsLost());
+	}
 }
 
 Int listMaps()
@@ -535,11 +667,22 @@ Int runAutoTest()
 		{
 			SlotSetup s;
 			s.templateIndex = templates[seedHash(setupSeed, mapSalt + 100 + i) % (UnsignedInt)templates.size()];
+			const std::string wantedFaction = listItem(s_config.factions, i);
+			if (!wantedFaction.empty())
+			{
+				for (Int t = 0; t < ThePlayerTemplateStore->getPlayerTemplateCount(); ++t)
+				{
+					const PlayerTemplate *pt = ThePlayerTemplateStore->getNthPlayerTemplate(t);
+					if (pt && normalizeName(pt->getName().str()) == normalizeName(wantedFaction.c_str()))
+						s.templateIndex = t;
+				}
+			}
+			s.state = slotStateFor(i);
 			s.startPos = startPositions[i];
 			s.color = i % numColors;
 			setups.push_back(s);
 
-			slot.setState(SLOT_BRUTAL_AI);
+			slot.setState(s.state);
 			slot.setPlayerTemplate(s.templateIndex);
 			slot.setStartPos(s.startPos);
 			slot.setColor(s.color);
@@ -569,7 +712,7 @@ Int runAutoTest()
 	for (size_t i = 0; i < setups.size(); ++i)
 	{
 		const PlayerTemplate *pt = ThePlayerTemplateStore->getNthPlayerTemplate(setups[i].templateIndex);
-		emit(fp, "slot%d=HardAI faction=%s start=%d color=%d\n", (Int)i, pt ? pt->getName().str() : "?", setups[i].startPos, setups[i].color);
+		emit(fp, "slot%d=%sAI faction=%s start=%d color=%d\n", (Int)i, slotStateName(setups[i].state), pt ? pt->getName().str() : "?", setups[i].startPos, setups[i].color);
 	}
 	emit(fp, "slotList=%s\n", slotList.str());
 	emit(fp, "# F=frame CRC=GameLogic sync CRC of that frame OBJ=object count | pN $money U=units S=structures built/lost/killed=units, blost=buildings lost\n");
@@ -614,6 +757,21 @@ Int runAutoTest()
 		return 4;
 	}
 
+	FILE *statsFp = nullptr;
+	if (!s_config.statsFile.empty())
+	{
+		statsFp = fopen(s_config.statsFile.c_str(), "wb");
+		if (statsFp)
+		{
+			emit(statsFp, "# 0 Hour Remastered autotest build stats\nmap=%s\nseed=%d\n", mapKey.str(), s_config.seed);
+			for (size_t i = 0; i < setups.size(); ++i)
+			{
+				const PlayerTemplate *pt = ThePlayerTemplateStore->getNthPlayerTemplate(setups[i].templateIndex);
+				emit(statsFp, "slot%d=%sAI faction=%s start=%d\n", (Int)i, slotStateName(setups[i].state), pt ? pt->getName().str() : "?", setups[i].startPos);
+			}
+		}
+	}
+
 	// ---- Simulation loop (identical to ReplaySimulation's headless loop, plus read-only sampling)
 	std::vector<CRCSample> samples;
 	Int stalledUpdates = 0;
@@ -631,6 +789,19 @@ Int runAutoTest()
 		if (after == before + 1)
 		{
 			stalledUpdates = 0;
+			if (statsFp && before % STATS_INTERVAL == 0)
+			{
+				if (before == 0)
+				{
+					for (Int i = 0; i < ThePlayerList->getPlayerCount(); ++i)
+					{
+						Player *p = ThePlayerList->getNthPlayer(i);
+						if (isReportedPlayerForStats(p))
+							emit(statsFp, "player p%d side=%s\n", i, p->getSide().str());
+					}
+				}
+				writeBuildStats(statsFp, before);
+			}
 			if (before % AUTOTEST_CRC_INTERVAL == 0)
 			{
 				CRCSample s;
@@ -657,6 +828,11 @@ Int runAutoTest()
 	}
 	const UnsignedInt endFrame = TheGameLogic->getFrame();
 	const DWORD elapsedMs = GetTickCount() - startMs;
+	if (statsFp)
+	{
+		emit(statsFp, "END frame=%u\n", endFrame);
+		fclose(statsFp);
+	}
 
 	if (TheRecorder->isPlaybackInProgress())
 		TheRecorder->stopPlayback();	// only reached on errors; closes the replay file
@@ -711,6 +887,9 @@ void RemasterAutoTest::setFrames(UnsignedInt frames) { s_config.frames = frames;
 void RemasterAutoTest::setOutFile(const char *path) { s_config.outFile = path ? path : ""; }
 void RemasterAutoTest::setPlayers(Int players) { s_config.players = players; }
 void RemasterAutoTest::setReplayName(const char *name) { s_config.replayName = name ? name : ""; }
+void RemasterAutoTest::setAILevels(const char *levels) { s_config.aiLevels = levels ? levels : ""; }
+void RemasterAutoTest::setFactions(const char *factions) { s_config.factions = factions ? factions : ""; }
+void RemasterAutoTest::setStatsFile(const char *path) { s_config.statsFile = path ? path : ""; }
 void RemasterAutoTest::setNoReplay() { s_config.noReplay = TRUE; }
 void RemasterAutoTest::setListMaps() { s_config.listMaps = TRUE; }
 

@@ -676,6 +676,36 @@ Int parseAutoTestReplay(char *args[], int num)
 	return 1;
 }
 
+Int parseAutoTestAI(char *args[], int num)
+{
+	if (num > 1)
+	{
+		RemasterAutoTest::setAILevels(args[1]);
+		return 2;
+	}
+	return 1;
+}
+
+Int parseAutoTestFactions(char *args[], int num)
+{
+	if (num > 1)
+	{
+		RemasterAutoTest::setFactions(args[1]);
+		return 2;
+	}
+	return 1;
+}
+
+Int parseAutoTestStats(char *args[], int num)
+{
+	if (num > 1)
+	{
+		RemasterAutoTest::setStatsFile(args[1]);
+		return 2;
+	}
+	return 1;
+}
+
 Int parseAutoTestNoReplay(char *args[], int num)
 {
 	RemasterAutoTest::setNoReplay();
@@ -3502,6 +3532,11 @@ static CommandLineParam paramsForStartup[] =
 	{ "-autoTestOut", parseAutoTestOut },
 	{ "-autoTestReplay", parseAutoTestReplay },
 	{ "-autoTestNoReplay", parseAutoTestNoReplay },
+	// -autoTestAI easy|medium|hard (or a comma list per slot), -autoTestFactions <template,...>, -autoTestStats <file>
+	// (per-player build/army log for the skirmish AI work; read only, the CRC log is unchanged)
+	{ "-autoTestAI", parseAutoTestAI },
+	{ "-autoTestFactions", parseAutoTestFactions },
+	{ "-autoTestStats", parseAutoTestStats },
 
 	// 0 Hour Remastered (Phase 5, x64 chunk 2) diagnostics, all off by default:
 	// -replayCRCLog <file> writes every replay CRC check (frame, in-game CRC, replay CRC);
