@@ -20,7 +20,8 @@ namespace GenOnlineAssetWarmer
 	/// The display device registers how it finds and loads the assets of a thing.
 	void setDevice(AssetCollector collector, AssetLoader loader);
 
-	/// Clears the queues of the last match and lists the buildable things of the sides in play for loading in the background.
+	/// Clears the queues of the last match, lists the buildable things of the sides in play for loading in the background
+	/// and loads the cheapest structures right away within a time budget.
 	void startGame();
 
 	/// Puts a thing that is about to appear ahead of the background list.

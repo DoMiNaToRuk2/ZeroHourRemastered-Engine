@@ -216,36 +216,46 @@ const ThingTemplate* takeNext()
 	return nullptr;
 }
 
-void beginReading(const ThingTemplate* thingTemplate)
+// Lists the models and animations of a thing that are not loaded yet and the files that are not read yet.
+void collectNewAssets(const ThingTemplate* thingTemplate, std::vector<std::pair<AsciiString, Bool> >& assets, std::vector<AsciiString>& newFiles)
 {
 	std::vector<AsciiString> models;
 	std::vector<AsciiString> animations;
 	std::vector<AsciiString> files;
 	s_collector(thingTemplate, models, animations, files);
 
-	s_currentAssets.clear();
-	s_currentAsset = 0;
 	for (std::vector<AsciiString>::const_iterator model = models.begin(); model != models.end(); ++model)
 	{
 		if (s_loadedAssets.insert("m:" + lowerCase(*model)).second)
 		{
-			s_currentAssets.push_back(std::make_pair(*model, FALSE));
+			assets.push_back(std::make_pair(*model, FALSE));
 		}
 	}
 	for (std::vector<AsciiString>::const_iterator animation = animations.begin(); animation != animations.end(); ++animation)
 	{
 		if (s_loadedAssets.insert("a:" + lowerCase(*animation)).second)
 		{
-			s_currentAssets.push_back(std::make_pair(*animation, TRUE));
+			assets.push_back(std::make_pair(*animation, TRUE));
 		}
 	}
+	for (std::vector<AsciiString>::const_iterator file = files.begin(); file != files.end(); ++file)
+	{
+		if (s_readFiles.insert(lowerCase(*file)).second)
+		{
+			newFiles.push_back(*file);
+		}
+	}
+}
+
+void beginReading(const ThingTemplate* thingTemplate)
+{
+	std::vector<AsciiString> files;
+	s_currentAssets.clear();
+	s_currentAsset = 0;
+	collectNewAssets(thingTemplate, s_currentAssets, files);
 
 	for (std::vector<AsciiString>::const_iterator file = files.begin(); file != files.end(); ++file)
 	{
-		if (!s_readFiles.insert(lowerCase(*file)).second)
-		{
-			continue;
-		}
 		AsciiString archivedName = W3D_DIR_PATH;
 		archivedName.concat(*file);
 		AsciiString diskPath;
@@ -317,6 +327,22 @@ void GenOnlineAssetWarmer::startGame()
 	std::stable_sort(others.begin(), others.end(), cheaper);
 	s_background.assign(structures.begin(), structures.end());
 	s_background.insert(s_background.end(), others.begin(), others.end());
+
+	// An AI player places its first structure on the first logic frame, before the warmer gets a frame, so the cheapest structures load during the loading screen.
+	const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+	while (!s_background.empty() && std::chrono::steady_clock::now() - start < std::chrono::milliseconds(300))
+	{
+		const ThingTemplate* thingTemplate = s_background.front();
+		s_background.pop_front();
+		s_queued.insert(thingTemplate);
+		std::vector<std::pair<AsciiString, Bool> > assets;
+		std::vector<AsciiString> files;
+		collectNewAssets(thingTemplate, assets, files);
+		for (std::vector<std::pair<AsciiString, Bool> >::const_iterator asset = assets.begin(); asset != assets.end(); ++asset)
+		{
+			s_loader(asset->first, asset->second);
+		}
+	}
 }
 
 void GenOnlineAssetWarmer::request(const ThingTemplate* thingTemplate)
