@@ -1809,6 +1809,61 @@ static void optionInfoInit()
 	optionInfoDefault();
 }
 
+#if RTS_ZEROHOUR
+// Zero Hour Remastered: Retaliation (your idle units go after an enemy that hits you) is the setting players most often look for
+// during a match, so it is the first row of the first tab (GAMEPLAY), in place of Alternate Mouse, which takes its old row. The
+// box reaches across the row and carries a short explanation that is part of the click area; the info line under the pages
+// explains it in full. Same setting, same saved value (Options.ini Retaliation), still applied when the options are saved.
+// Menu layout only; the game logic is unchanged.
+static void optionRetaliationFirst()
+{
+	GameWindow *label = optionControl("RetaliationLabel");
+	GameWindow *box = optionControl("Retaliation");
+	GameWindow *topLabel = optionControl("CheckAlternateMouseLabel");
+	GameWindow *topBox = optionControl("CheckAlternateMouse");
+	GameWindow *section = optionControl("SectionGameplay1");
+	if (label == nullptr || box == nullptr || topLabel == nullptr || topBox == nullptr || section == nullptr)
+	{
+		return;
+	}
+	GameWindow *page = label->winGetParent();
+	if (page == nullptr || box->winGetParent() != page || topLabel->winGetParent() != page || topBox->winGetParent() != page
+		|| section->winGetParent() != page)
+	{
+		return;
+	}
+	Int labelX = 0, labelY = 0, boxX = 0, boxY = 0, topLabelX = 0, topLabelY = 0, topBoxX = 0, topBoxY = 0;
+	label->winGetPosition(&labelX, &labelY);
+	box->winGetPosition(&boxX, &boxY);
+	topLabel->winGetPosition(&topLabelX, &topLabelY);
+	topBox->winGetPosition(&topBoxX, &topBoxY);
+	// the rows trade places once (a menu opened again keeps Retaliation on top)
+	if (labelY > topLabelY)
+	{
+		label->winSetPosition(labelX, topLabelY);
+		box->winSetPosition(boxX, topBoxY);
+		topLabel->winSetPosition(topLabelX, labelY);
+		topBox->winSetPosition(topBoxX, boxY);
+		box->winGetPosition(&boxX, &boxY);
+	}
+	Int sectionX = 0, sectionY = 0, sectionWidth = 0, sectionHeight = 0, boxWidth = 0, boxHeight = 0;
+	section->winGetPosition(&sectionX, &sectionY);
+	section->winGetSize(&sectionWidth, &sectionHeight);
+	box->winGetSize(&boxWidth, &boxHeight);
+	const Int wide = sectionX + sectionWidth - boxX;
+	if (wide > boxWidth)
+	{
+		box->winSetSize(wide, boxHeight);
+	}
+	GadgetCheckBoxSetText(box, TheGameText->FETCH_OR_SUBSTITUTE("GUI:ZHRRetaliationShort", L"Idle units fight back when attacked"));
+	const UnicodeString about = TheGameText->FETCH_OR_SUBSTITUTE("GUI:ZHRRetaliationTooltip",
+		L"On: when an enemy on the ground hits your units or buildings, idle units nearby go after it. "
+		L"Off: they only fire at enemies in their own range.");
+	box->winSetTooltip(about);
+	label->winSetTooltip(about);
+}
+#endif
+
 #if defined(RTS_REMASTER_OFFLINE)
 // Zero Hour Remastered: the offline exe has no Generals Online services, so the ONLINE tab becomes a LAN tab: the friend
 // notifications and the Generals Online server / proxy rows (and their section rules) are hidden and the LAN section (the
@@ -1877,6 +1932,9 @@ void GenOnlineOptionsMenuInit( Bool locked, OptionPreferences &pref )
 	}
 #if defined(RTS_REMASTER_OFFLINE)
 	optionOfflineNetworkPage();
+#endif
+#if RTS_ZEROHOUR
+	optionRetaliationFirst();
 #endif
 	optionJoinTabs();
 	optionSliderValuesShow();

@@ -45,6 +45,7 @@
 #include "GameClient/GadgetStaticText.h"
 #include "GameClient/Shell.h"
 #include "GameClient/GameWindowTransitions.h"
+#include "GameClient/ZhrMenuStyle.h"
 
 #include "GameNetwork/IPEnumeration.h"
 #include "GameNetwork/LANAPI.h"
@@ -275,6 +276,21 @@ void NetworkDirectConnectInit( WindowLayout *layout, void *userData )
 	editPlayerName = TheWindowManager->winGetWindowFromId( nullptr,	editPlayerNameID);
 	comboboxRemoteIP = TheWindowManager->winGetWindowFromId( nullptr,	comboboxRemoteIPID);
 	staticLocalIP = TheWindowManager->winGetWindowFromId( nullptr, staticLocalIPID);
+
+	// Zero Hour Remastered (modern menus): the "Local IP" caption is lime in the layout, which the modern shell reads as a
+	// heading colour (light blue). It is a field caption like "Player Name" and "Remote IP" above it, so in the modern shell it
+	// takes their text colour. Classic keeps Generals Online's look. Menu drawing only.
+	if( ZhrModernShell() )
+	{
+		GameWindow *localIPCaption = TheWindowManager->winGetWindowFromId( nullptr,
+			TheNameKeyGenerator->nameToKey( "NetworkDirectConnect.wnd:StaticLocalIPDescription" ) );
+		GameWindow *nameCaption = TheWindowManager->winGetWindowFromId( nullptr,
+			TheNameKeyGenerator->nameToKey( "NetworkDirectConnect.wnd:StaticPlayerNameDescription" ) );
+		if( localIPCaption != nullptr && nameCaption != nullptr )
+		{
+			localIPCaption->winSetEnabledTextColors( nameCaption->winGetEnabledTextColor(), nameCaption->winGetEnabledTextBorderColor() );
+		}
+	}
 
 //	// animate controls
 //	TheShell->registerWithAnimateManager(buttonBack, WIN_ANIMATION_SLIDE_LEFT, TRUE, 800);
