@@ -100,6 +100,7 @@ protected:
 	void adjustBuildList(BuildListInfo *list);
 	Int getMyEnemyPlayerIndex();
 	void acquireEnemy();
+	Bool selectKeepBusyTeam();	///< 0 Hour Remastered: build another copy of an allowed team instead of idling (see the .cpp)
 
 protected:
 	Int m_curFrontBaseDefense; // First is 0.
@@ -113,5 +114,12 @@ protected:
 
 	UnsignedInt m_frameToCheckEnemy;
 	Player			*m_currentEnemy;
+
+	// 0 Hour Remastered (skirmish AI keep-busy, user-approved AI change 2026-12-16): transient, not saved (a loaded
+	// game simply starts counting again). Teams whose production condition is true but that only hit their instance
+	// limit while isAGoodIdeaToBuildTeam ran this selection; the frame since which the AI had nothing to build.
+	TeamPrototype *m_keepBusyCandidates[16];
+	Int m_numKeepBusyCandidates;
+	UnsignedInt m_keepBusyIdleSince;
 
 };
