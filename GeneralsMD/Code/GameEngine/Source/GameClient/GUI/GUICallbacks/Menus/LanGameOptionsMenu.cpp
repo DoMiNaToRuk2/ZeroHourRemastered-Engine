@@ -829,6 +829,8 @@ static void populatePlayerMenu(Int i, Bool human)
 	static const char *const states[] = { "GUI:Open", "GUI:Closed", "GUI:EasyAI", "GUI:MediumAI", "GUI:HardAI" };
 	for (const char *state : states)
 		GadgetComboBoxAddEntry(comboBoxPlayer[i], TheGameText->fetch(state), white);
+	// 0 Hour Remastered: Brutal AI (docs\AI_BRUTAL.md); found by its item data, as GUIUtil's UpdateSlotList does.
+	GadgetComboBoxSetItemData(comboBoxPlayer[i], GadgetComboBoxAddEntry(comboBoxPlayer[i], TheGameText->FETCH_OR_SUBSTITUTE("GUI:ZHRBrutalAI", L"Brutal Army"), white), (void *)SLOT_REMASTER_BRUTAL_AI);
 	if (human)
 	{
 		GadgetComboBoxSetItemData(comboBoxPlayer[i], GadgetComboBoxAddEntry(comboBoxPlayer[i], TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOSetupRemove", L"Remove"), white), (void *)LAN_PLAYER_MENU_KICK);
@@ -998,6 +1000,10 @@ void InitLanGameGadgets()
 			GadgetComboBoxAddEntry(comboBoxPlayer[i],TheGameText->fetch("GUI:EasyAI"),white);
 			GadgetComboBoxAddEntry(comboBoxPlayer[i],TheGameText->fetch("GUI:MediumAI"),white);
 			GadgetComboBoxAddEntry(comboBoxPlayer[i],TheGameText->fetch("GUI:HardAI"),white);
+#if defined(GENONLINE)
+			// 0 Hour Remastered: Brutal AI (docs\AI_BRUTAL.md), as in populatePlayerMenu
+			GadgetComboBoxSetItemData(comboBoxPlayer[i], GadgetComboBoxAddEntry(comboBoxPlayer[i], TheGameText->FETCH_OR_SUBSTITUTE("GUI:ZHRBrutalAI", L"Brutal Army"), white), (void *)SLOT_REMASTER_BRUTAL_AI);
+#endif
 			GadgetComboBoxSetSelectedPos(comboBoxPlayer[i],0);
 		}
 		/*
@@ -1549,7 +1555,11 @@ WindowMsgHandledType LanGameOptionsMenuSystem( GameWindow *window, UnsignedInt m
 						  GadgetComboBoxGetSelectedPos(comboBoxPlayer[i], &pos);
 #if defined(GENONLINE)
 						  const Int choice = pos >= 0 ? (Int)(intptr_t)GadgetComboBoxGetItemData(comboBoxPlayer[i], pos) : 0;
-						  if (choice != 0)
+						  if (choice == SLOT_REMASTER_BRUTAL_AI)
+						  {
+						  	pos = SLOT_REMASTER_BRUTAL_AI;	// 0 Hour Remastered Brutal AI: its entry is not at its own number
+						  }
+						  else if (choice != 0)
 						  {
 						  	if (choice == LAN_PLAYER_MENU_MAKE_HOST || !myGame->getLANSlot(i)->isHuman())
 						  	{

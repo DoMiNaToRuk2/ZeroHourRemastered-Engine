@@ -246,6 +246,18 @@ void CreditsManager::load()
 	// Read from INI all the ControlBarSchemes
 	ini.loadFileDirectory( "Data\\INI\\Credits", INI_LOAD_OVERWRITE, nullptr );
 
+	// 0 Hour Remastered: the credit for the Brutal skirmish AI, first in the list so it is seen (docs\AI_BRUTAL.md).
+	for (Int blank = 0; blank < 3; ++blank)
+	{
+		CreditsLine *blankLine = new CreditsLine;
+		blankLine->m_style = CREDIT_STYLE_BLANK;
+		m_creditLineList.push_front(blankLine);
+	}
+	CreditsLine *brutalLine = new CreditsLine;
+	brutalLine->m_style = CREDIT_STYLE_NORMAL;
+	brutalLine->m_text.translate("Brutal AI based on Advanced AI Mod by Lion & r42, improved by AEI");
+	m_creditLineList.push_front(brutalLine);
+
 	if(m_scrollRatePerFrames <=0)
 		m_scrollRatePerFrames = 1;
 	if(m_scrollRate <=0)

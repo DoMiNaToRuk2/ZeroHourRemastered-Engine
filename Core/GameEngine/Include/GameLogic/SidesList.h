@@ -153,11 +153,18 @@ public:
 	void removeSide(Int i);
 	inline SidesInfo *getSideInfo(Int side);
 	inline SidesInfo *getSkirmishSideInfo(Int side);
-	Int getNumSkirmishSides() { return m_numSkirmishSides; }
+	Int getNumSkirmishSides() { return m_useBrutalSkirmish ? m_numBrutalSkirmishSides : m_numSkirmishSides; }
 	SidesInfo *findSideInfo(AsciiString name, Int* index = nullptr);
 	SidesInfo *findSkirmishSideInfo(AsciiString name, Int* index = nullptr);
 
 	void prepareForMP_or_Skirmish(); // After a map is loaded, save & clear any players.
+
+	// 0 Hour Remastered Brutal AI (docs\AI_BRUTAL.md): a Brutal player takes its skirmish scripts and teams from
+	// Data\Scripts\ZHR_BrutalSkirmishScripts.scb instead of SkirmishScripts.scb. The file is read on the first Brutal
+	// player of a game, only when the map uses the standard skirmish scripts. While selected, the skirmish side/team
+	// accessors below return the Brutal copies; every other player and every game without a Brutal player never sees them.
+	Bool loadBrutalSkirmishScripts();	///< TRUE when the Brutal scripts are there to use
+	void selectBrutalSkirmishScripts(Bool brutal) { m_useBrutalSkirmish = brutal; }
 
 	Int getNumTeams() { return m_teamrec.getNumTeams(); }
 	void emptyTeams();
@@ -166,7 +173,7 @@ public:
 
 	inline TeamsInfo *getTeamInfo(Int team);
 	inline TeamsInfo *getSkirmishTeamInfo(Int team);
-	Int getNumSkirmishTeams() { return m_skirmishTeamrec.getNumTeams(); }
+	Int getNumSkirmishTeams() { return m_useBrutalSkirmish ? m_brutalSkirmishTeamrec.getNumTeams() : m_skirmishTeamrec.getNumTeams(); }
  	void addSkirmishTeam(const Dict* d);
 
 	TeamsInfo *findTeamInfo(AsciiString name, Int* index = nullptr);
@@ -199,6 +206,15 @@ protected:
 	TeamsInfoRec	m_teamrec;
 	TeamsInfoRec	m_skirmishTeamrec;
 
+	// 0 Hour Remastered Brutal AI (see loadBrutalSkirmishScripts)
+	Int					m_numBrutalSkirmishSides;
+	SidesInfo		m_brutalSkirmishSides[MAX_PLAYER_COUNT];
+	TeamsInfoRec	m_brutalSkirmishTeamrec;
+	Bool				m_standardSkirmishScripts;	///< this game's skirmish players use data\Scripts\SkirmishScripts.scb
+	Bool				m_brutalSkirmishLoaded;		///< the Brutal file was looked for in this game
+	Bool				m_useBrutalSkirmish;			///< the skirmish accessors return the Brutal copies
+	void clearBrutalSkirmish();
+
 	Bool validateAllyEnemyList(const AsciiString& tname, AsciiString& allies);
 };
 
@@ -210,7 +226,7 @@ inline TeamsInfo * SidesList::getTeamInfo(Int team)
 
 inline TeamsInfo * SidesList::getSkirmishTeamInfo(Int team)
 {
-	return m_skirmishTeamrec.getTeamInfo(team);
+	return m_useBrutalSkirmish ? m_brutalSkirmishTeamrec.getTeamInfo(team) : m_skirmishTeamrec.getTeamInfo(team);
 }
 
 inline SidesInfo * SidesList::getSideInfo(Int side)
@@ -226,7 +242,12 @@ inline SidesInfo * SidesList::getSideInfo(Int side)
 
 inline SidesInfo * SidesList::getSkirmishSideInfo(Int side)
 {
-	if (side>=0&&side<m_numSkirmishSides)
+	if (m_useBrutalSkirmish)
+	{
+		if (side>=0&&side<m_numBrutalSkirmishSides)
+			return(&m_brutalSkirmishSides[side]);
+	}
+	else if (side>=0&&side<m_numSkirmishSides)
 	{
 		return(&m_skirmishSides[side]);
 	}

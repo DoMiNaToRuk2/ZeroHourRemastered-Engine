@@ -791,6 +791,22 @@ void Player::deletePlayerAI()
 }
 
 //=============================================================================
+// 0 Hour Remastered Brutal AI (docs\AI_BRUTAL.md): is the game slot at this start position set to Brutal? The same test as
+// GameLogic uses to give the slot DIFFICULTY_HARD. No game info (campaign) or any other slot state: no.
+static Bool zhrIsBrutalStartPos(Int startIndex)
+{
+	if (TheGameInfo == nullptr)
+		return FALSE;
+	for (Int i = 0; i < MAX_SLOTS; ++i)
+	{
+		const GameSlot *slot = TheGameInfo->getConstSlot(i);
+		if (slot && slot->getState() == SLOT_REMASTER_BRUTAL_AI && slot->getStartPos() == startIndex)
+			return TRUE;
+	}
+	return FALSE;
+}
+
+//=============================================================================
 // This is called from PlayerList->newGame()
 //
 void Player::initFromDict(const Dict* d)
@@ -879,6 +895,10 @@ void Player::initFromDict(const Dict* d)
 	}
 	m_mpStartIndex = d->getInt(TheKey_multiplayerStartIndex, &exists);
 	if (skirmish) {
+		// 0 Hour Remastered Brutal AI: a Brutal player copies its scripts and teams from the Brutal skirmish scripts
+		// (AEI's Advanced AI Mod scripts, see SidesList::loadBrutalSkirmishScripts). Every other player: unchanged.
+		TheSidesList->selectBrutalSkirmishScripts(zhrIsBrutalStartPos(m_mpStartIndex) && TheSidesList->loadBrutalSkirmishScripts());
+
 		// Copy and qualify scripts, and teams.
 
 		AsciiString mySide = getSide();
@@ -983,6 +1003,7 @@ void Player::initFromDict(const Dict* d)
 				}
 			}
 		}
+		TheSidesList->selectBrutalSkirmishScripts(FALSE);	// 0 Hour Remastered Brutal AI: back to the standard skirmish scripts
 	}
 
 	deleteInstance(m_resourceGatheringManager);

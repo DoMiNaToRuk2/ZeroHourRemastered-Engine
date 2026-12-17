@@ -101,9 +101,6 @@ protected:
 	Int getMyEnemyPlayerIndex();
 	void acquireEnemy();
 	Bool selectKeepBusyTeam();	///< 0 Hour Remastered: build another copy of an allowed team instead of idling (see the .cpp)
-	Bool isRemasterBrutal();	///< 0 Hour Remastered: this AI plays the Brutal level (a level above Hard, see the .cpp)
-	void doBrutalEconomy();	///< 0 Hour Remastered Brutal: one more gatherer per supply center, a second dozer, more factories, attacks
-	void doBrutalPush();	///< 0 Hour Remastered Brutal: idle army units attack together
 
 protected:
 	Int m_curFrontBaseDefense; // First is 0.
@@ -124,11 +121,5 @@ protected:
 	TeamPrototype *m_keepBusyCandidates[16];
 	Int m_numKeepBusyCandidates;
 	UnsignedInt m_keepBusyIdleSince;
-
-	// 0 Hour Remastered Brutal level (user request 2026-12-16, midnight plan section H; docs\AI_BRUTAL.md). Transient, not
-	// saved: worked out again from the game slots after a load. 0 = not checked yet, 1 = no, 2 = Brutal.
-	Int m_brutalState;
-	UnsignedInt m_brutalNextEconomyFrame;
-	UnsignedInt m_brutalNextPushFrame;
 
 };

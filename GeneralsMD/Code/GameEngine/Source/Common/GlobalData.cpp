@@ -1901,6 +1901,18 @@ UnsignedInt GlobalData::generateExeCRC()
 		fp->close();
 		fp = nullptr;
 	}
+	// 0 Hour Remastered Brutal AI: its skirmish scripts too (same reason; docs\AI_BRUTAL.md). Only when the file is there.
+	fp = TheFileSystem->openFile("Data\\Scripts\\ZHR_BrutalSkirmishScripts.scb", File::READ | File::BINARY);
+	if (fp != nullptr) {
+		unsigned char crcBlock[blockSize];
+		Int amtRead = 0;
+		while ( (amtRead=fp->read(crcBlock, blockSize)) > 0 )
+		{
+			exeCRC.computeCRC(crcBlock, amtRead);
+		}
+		fp->close();
+		fp = nullptr;
+	}
 
 	DEBUG_LOG(("EXE+Version(%d.%d)+SCB CRC is 0x%8.8X", version >> 16, version & 0xffff, exeCRC.get()));
 

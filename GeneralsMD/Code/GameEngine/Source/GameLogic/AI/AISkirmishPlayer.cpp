@@ -54,10 +54,8 @@
 #include "GameLogic/Module/UpdateModule.h"
 #include "GameLogic/PartitionManager.h"
 #include "GameLogic/ScriptEngine.h"
-#include "GameLogic/Weapon.h"
 #include "GameLogic/Module/ProductionUpdate.h"
 #include "GameClient/TerrainVisual.h"
-#include "GameNetwork/GameInfo.h"
 
 
 #define USE_DOZER 1
@@ -80,10 +78,7 @@ m_curRightFlankRightDefenseAngle(0),
 m_frameToCheckEnemy(0),
 m_currentEnemy(nullptr),
 m_numKeepBusyCandidates(0),
-m_keepBusyIdleSince(0),
-m_brutalState(0),
-m_brutalNextEconomyFrame(0),
-m_brutalNextPushFrame(0)
+m_keepBusyIdleSince(0)
 
 {
 	for (Int i = 0; i < (Int)ARRAY_SIZE(m_keepBusyCandidates); ++i)
@@ -442,25 +437,15 @@ Bool AISkirmishPlayer::selectKeepBusyTeam()
 		return false;
 	}
 	const UnsignedInt now = TheGameLogic->getFrame();
-	const Bool brutal = isRemasterBrutal();
 	// Something is still being built: not idle.
-	Bool queueBusy = false;
 	for ( DLINK_ITERATOR<TeamInQueue> iter = iterate_TeamBuildQueue(); !iter.done(); iter.advance())
 	{
-		queueBusy = true;
-	}
-	if (queueBusy) {
 		m_keepBusyIdleSince = 0;
-		// Brutal only: a factory that has nothing to do is "idle" even while another factory works, as long as there
-		// is plenty of money (the whole team plus $1500 kept back, see below). Easy/Medium/Hard wait for an empty queue.
-		if (!brutal) {
-			return false;
-		}
-	} else if (m_keepBusyIdleSince == 0) {
+		return false;
+	}
+	if (m_keepBusyIdleSince == 0) {
 		m_keepBusyIdleSince = now == 0 ? 1 : now;
-		if (!brutal) {
-			return false;
-		}
+		return false;
 	}
 
 	Int idleSeconds;
@@ -471,11 +456,7 @@ Bool AISkirmishPlayer::selectKeepBusyTeam()
 		case DIFFICULTY_NORMAL:	idleSeconds = 8;  extraInstances = 2; reserve = 300; break;
 		default:								idleSeconds = 4;  extraInstances = 3; reserve = 300; break;
 	}
-	if (brutal) {
-		// Brutal: no waiting, more copies of the teams the Hard scripts allow right now.
-		idleSeconds = 0; extraInstances = 6; reserve = queueBusy ? 1500 : 200;
-	}
-	if (!queueBusy && now < m_keepBusyIdleSince + idleSeconds*LOGICFRAMES_PER_SECOND) {
+	if (now < m_keepBusyIdleSince + idleSeconds*LOGICFRAMES_PER_SECOND) {
 		return false;
 	}
 
@@ -523,7 +504,7 @@ Bool AISkirmishPlayer::selectKeepBusyTeam()
 	}
 
 	AsciiString str;
-	str.format("Team %s - keep-busy copy %d (AI idle %d s).", best->getName().str(), bestCount + 1, m_keepBusyIdleSince ? (Int)((now - m_keepBusyIdleSince) / LOGICFRAMES_PER_SECOND) : 0);
+	str.format("Team %s - keep-busy copy %d (AI idle %d s).", best->getName().str(), bestCount + 1, (Int)((now - m_keepBusyIdleSince) / LOGICFRAMES_PER_SECOND));
 	TheScriptEngine->AppendDebugMessage(str, false);
 	buildSpecificAITeam(best, false);
 	m_keepBusyIdleSince = 0;
@@ -1007,11 +988,6 @@ void AISkirmishPlayer::doBaseBuilding()
 			if (m_structureTimer > 3*LOGICFRAMES_PER_SECOND) {
 				m_structureTimer = 3*LOGICFRAMES_PER_SECOND;
 			}
-			// 0 Hour Remastered Brutal: decides on its next building after at most 1 s instead of 3 s (decision speed
-			// only; construction time and cost are unchanged).
-			if (m_structureTimer > LOGICFRAMES_PER_SECOND && isRemasterBrutal()) {
-				m_structureTimer = LOGICFRAMES_PER_SECOND;
-			}
 		}
 		// This timer is to keep from banging on the logic each frame.  If something interesting
 		// happens, like a building is added or a unit finished, the timers are shortcut.
@@ -1023,9 +999,6 @@ void AISkirmishPlayer::doBaseBuilding()
 			if (m_buildDelay<1) {
 				// processBaseBuilding may reset m_buildDelay.
 				m_buildDelay = 2*LOGICFRAMES_PER_SECOND; // check again in 2 seconds.
-				if (isRemasterBrutal()) {
-					m_buildDelay = LOGICFRAMES_PER_SECOND;	// 0 Hour Remastered Brutal: check again in 1 second.
-				}
 			}
 			// Note that this timer gets shortcut when a building is completed.
 		}
@@ -1068,10 +1041,6 @@ void AISkirmishPlayer::doTeamBuilding()
 			if (m_teamTimer > 3*LOGICFRAMES_PER_SECOND) {
 				m_teamTimer = 3*LOGICFRAMES_PER_SECOND;
 			}
-			// 0 Hour Remastered Brutal: picks its next team after at most 1 s instead of 3 s (decision speed only).
-			if (m_teamTimer > LOGICFRAMES_PER_SECOND && isRemasterBrutal()) {
-				m_teamTimer = LOGICFRAMES_PER_SECOND;
-			}
 		}
 
 		// This timer is to keep from banging on the logic each frame.  If something interesting
@@ -1095,219 +1064,6 @@ void AISkirmishPlayer::doTeamBuilding()
 void AISkirmishPlayer::update()
 {
 	AIPlayer::update();
-	if (isRemasterBrutal()) {
-		doBrutalEconomy();
-	}
-}
-
-//----------------------------------------------------------------------------------------------------------
-// 0 Hour Remastered: the "Brutal" skirmish level (user request 2026-12-16, midnight plan section H;
-// docs\AI_BRUTAL.md). A Brutal slot plays the Hard skirmish scripts (GameLogic gives it DIFFICULTY_HARD, so every
-// script, team and build list is Hard's) and on top of that:
-//  - decides faster: next building and next team after at most 1 s (Hard: 3 s);
-//  - keeps every factory busy: no waiting before keep-busy copies, up to 6 extra copies of an allowed army team, and
-//    while one factory works an idle one may start a copy too when the whole team plus $1500 is in the bank;
-//  - a stronger economy: one more gatherer per supply center than Hard, a second dozer once it has $1500, and one
-//    more war factory / barracks (up to 3 / 2) when all of them are busy and the money is there;
-//  - more aggressive: from 4 minutes on, 15 or more idle army units at home attack the nearest enemy building that
-//    is not a defence, together.
-// Measured against Hard (60 AI-vs-AI games, 20 minutes): only slightly stronger - see docs\AI_BRUTAL.md.
-// No price, build-time, unit-stat or income changes and no free money; it pays for everything like any player.
-// Easy/Medium/Hard never reach this code: only slots set to SLOT_REMASTER_BRUTAL_AI are Brutal.
-//----------------------------------------------------------------------------------------------------------
-Bool AISkirmishPlayer::isRemasterBrutal()
-{
-	if (m_brutalState == 0) {
-		m_brutalState = 1;
-		if (TheGameInfo && m_player) {
-			const Int startIndex = m_player->getMpStartIndex();
-			for (Int i = 0; i < MAX_SLOTS; ++i) {
-				const GameSlot *slot = TheGameInfo->getConstSlot(i);
-				if (slot && slot->getState() == SLOT_REMASTER_BRUTAL_AI && slot->getStartPos() == startIndex) {
-					m_brutalState = 2;
-					break;
-				}
-			}
-		}
-	}
-	return m_brutalState == 2;
-}
-
-void AISkirmishPlayer::doBrutalPush()
-{
-	Player *enemy = getAiEnemy();
-	if (enemy == nullptr) {
-		return;
-	}
-	Coord3D home;
-	Real radius;
-	computeCenterAndRadiusOfBase(&home, &radius);
-	static const NameKeyType key_slavedUpdate = NAMEKEY("SlavedUpdate");
-	Object *target = nullptr;
-	Real bestDistSqr = 0;
-	enum { MAX_PUSH = 64 };
-	Object *idle[MAX_PUSH];
-	Int numIdle = 0;
-	for (Object *obj = TheGameLogic->getFirstObject(); obj; obj = obj->getNextObject()) {
-		if (obj->isEffectivelyDead()) continue;
-		if (obj->getControllingPlayer() == enemy) {
-			// Aim at the nearest enemy building that is not a defence (the army fights whatever is on the way).
-			if (!obj->isKindOf(KINDOF_STRUCTURE) || obj->isKindOf(KINDOF_REBUILD_HOLE) || obj->isKindOf(KINDOF_FS_BASE_DEFENSE)) continue;
-			const Real dx = obj->getPosition()->x - home.x;
-			const Real dy = obj->getPosition()->y - home.y;
-			const Real d = dx*dx + dy*dy;
-			if (target == nullptr || d < bestDistSqr) {
-				target = obj;
-				bestDistSqr = d;
-			}
-			continue;
-		}
-		if (obj->getControllingPlayer() != m_player || numIdle >= MAX_PUSH) continue;
-		if (!obj->isKindOf(KINDOF_INFANTRY) && !obj->isKindOf(KINDOF_VEHICLE)) continue;
-		if (obj->isKindOf(KINDOF_AIRCRAFT) || obj->isKindOf(KINDOF_DOZER) || obj->isKindOf(KINDOF_HARVESTER) ||
-				obj->isKindOf(KINDOF_DRONE) || obj->isKindOf(KINDOF_STRUCTURE)) continue;
-		if (obj->isContained() || !obj->isAbleToAttack() || obj->findUpdateModule(key_slavedUpdate)) continue;
-		if (obj->isDisabled()) continue;
-		AIUpdateInterface *ai = obj->getAIUpdateInterface();
-		if (ai == nullptr || !ai->isIdle()) continue;
-		// Base defenders, garrisons and alert teams (production priority 300 and up) stay home.
-		Team *team = obj->getTeam();
-		if (team && team->getPrototype() && team->getPrototype()->getTemplateInfo()->m_productionPriority >= 300) continue;
-		// Only units waiting at home (in or near the base) count, so the army leaves together.
-		const Real hx = obj->getPosition()->x - home.x;
-		const Real hy = obj->getPosition()->y - home.y;
-		if (hx*hx + hy*hy > (radius + 300.0f)*(radius + 300.0f)) continue;
-		idle[numIdle++] = obj;
-	}
-	if (target == nullptr || numIdle < 15) {
-		return;
-	}
-	const Coord3D *pos = target->getPosition();
-	for (Int i = 0; i < numIdle; ++i) {
-		idle[i]->getAIUpdateInterface()->aiAttackMoveToPosition(pos, NO_MAX_SHOTS_LIMIT, CMD_FROM_AI);
-	}
-	AsciiString str;
-	str.format("Brutal: %d idle units attack %s.", numIdle, target->getTemplate()->getName().str());
-	TheScriptEngine->AppendDebugMessage(str, false);
-}
-
-void AISkirmishPlayer::doBrutalEconomy()
-{
-	const UnsignedInt now = TheGameLogic->getFrame();
-	if (now < m_brutalNextEconomyFrame) {
-		return;
-	}
-	m_brutalNextEconomyFrame = now + 2*LOGICFRAMES_PER_SECOND;
-
-	// More aggressive: every 20 s (from 4 minutes on) army units standing idle - not base defenders, garrisons or
-	// aircraft - go on the attack together once there are at least 15 of them at home, to the nearest enemy building that is not a defence.
-	if (now >= m_brutalNextPushFrame) {
-		m_brutalNextPushFrame = now + 20*LOGICFRAMES_PER_SECOND;
-		if (now >= 240*LOGICFRAMES_PER_SECOND) {
-			doBrutalPush();
-		}
-	}
-
-	// One more gatherer per supply center than Hard (checkForSupplyCenter gives Hard's count + 1).
-	Int hardGatherers = -1;
-	for (const AISideInfo *resInfo = TheAI->getAiData()->m_sideInfo; resInfo; resInfo = resInfo->m_next) {
-		if (resInfo->m_side == m_player->getSide()) {
-			hardGatherers = resInfo->m_hard;
-		}
-	}
-	if (hardGatherers >= 0) {
-		for (BuildListInfo *info = m_player->getBuildList(); info; info = info->getNext()) {
-			if (info->isSupplyBuilding() && info->getDesiredGatherers() == hardGatherers + 1) {
-				info->setDesiredGatherers(hardGatherers + 2);
-			}
-		}
-	}
-
-	const Int money = m_player->getMoney()->countMoney();
-	if (money < 1500) {
-		return;
-	}
-
-	// Look at my dozers and production buildings.
-	Int dozers = 0;
-	Bool workersGather = false;
-	enum { FT_BARRACKS, FT_WARFACTORY, FT_COUNT };
-	Int factories[FT_COUNT] = { 0, 0 };
-	Int busy[FT_COUNT] = { 0, 0 };
-	Object *sample[FT_COUNT] = { nullptr, nullptr };
-	Bool underConstruction = false;
-	for (Object *obj = TheGameLogic->getFirstObject(); obj; obj = obj->getNextObject()) {
-		if (obj->getControllingPlayer() != m_player || obj->isEffectivelyDead()) continue;
-		if (obj->isKindOf(KINDOF_DOZER)) {
-			if (obj->isKindOf(KINDOF_HARVESTER)) workersGather = true;
-			++dozers;
-			continue;
-		}
-		Int type = -1;
-		if (obj->isKindOf(KINDOF_FS_BARRACKS)) type = FT_BARRACKS;
-		else if (obj->isKindOf(KINDOF_FS_WARFACTORY)) type = FT_WARFACTORY;
-		if (type < 0) continue;
-		if (obj->getStatusBits().test(OBJECT_STATUS_UNDER_CONSTRUCTION)) {
-			underConstruction = true;
-			continue;
-		}
-		++factories[type];
-		ProductionUpdateInterface *pu = obj->getProductionUpdateInterface();
-		if (pu && pu->getProductionCount() > 0) ++busy[type];
-		if (sample[type] == nullptr) sample[type] = obj;
-	}
-
-	// A second dozer (USA/China; GLA workers also gather and are already plentiful) once there is money for it.
-	if (!workersGather && dozers == 1 && !dozerInQueue()) {
-		queueDozer();
-		return;
-	}
-
-	// More production: when every war factory (or barracks) is working and there is money to spare, build one more of
-	// the same building - up to 3 war factories / arms dealers and 2 barracks - behind the existing one. It goes on
-	// the build list as a one-time priority build, so the normal base building places it, pays for it and a dozer
-	// builds it like any other building.
-	if (underConstruction) {
-		return;
-	}
-	for (BuildListInfo *info = m_player->getBuildList(); info; info = info->getNext()) {
-		if (info->isPriorityBuild() && info->getObjectID() == INVALID_ID) {
-			return;	// something is already waiting to be built first.
-		}
-	}
-	const Int maxFactories[FT_COUNT] = { 2, 3 };
-	for (Int type = FT_WARFACTORY; type >= FT_BARRACKS; --type) {
-		Object *factory = sample[type];
-		if (factory == nullptr || factories[type] >= maxFactories[type] || busy[type] < factories[type]) continue;
-		const ThingTemplate *plan = factory->getTemplate();
-		if (money < plan->calcCostToBuild(m_player) + 1500) continue;
-		Coord3D center;
-		Real radius;
-		computeCenterAndRadiusOfBase(&center, &radius);
-		Coord3D pos = *factory->getPosition();
-		Real dx = pos.x - center.x;
-		Real dy = pos.y - center.y;
-		Player *enemy = getAiEnemy();
-		if (enemy) {
-			// Behind the base, away from the enemy.
-			Region2D bounds;
-			getPlayerStructureBounds(&bounds, enemy->getPlayerIndex());
-			dx = center.x - (bounds.lo.x + bounds.hi.x)*0.5f;
-			dy = center.y - (bounds.lo.y + bounds.hi.y)*0.5f;
-		}
-		Real len = sqrtf(dx*dx + dy*dy);
-		if (len < 1.0f) { dx = 1.0f; dy = 0.0f; len = 1.0f; }
-		const Real dist = 2.5f*factory->getGeometryInfo().getBoundingCircleRadius();
-		pos.x += dx/len*dist;
-		pos.y += dy/len*dist;
-		pos.z = 0;
-		m_player->addToPriorityBuildList(plan->getName(), &pos, factory->getOrientation());
-		m_buildDelay = 0;
-		AsciiString str;
-		str.format("Brutal: one more %s (%d of them, all busy).", plan->getName().str(), factories[type]);
-		TheScriptEngine->AppendDebugMessage(str, false);
-		return;
-	}
 }
 
 //----------------------------------------------------------------------------------------------------------

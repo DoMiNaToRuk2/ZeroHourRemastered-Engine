@@ -71,7 +71,10 @@ void gameTooltip(GameWindow *window, WinInstanceData *, UnsignedInt mouse)
 		else if (slot->isAI())
 		{
 			const SlotState state = slot->getState();
-			names.push_back(TheGameText->fetch(state == SLOT_EASY_AI ? "GUI:EasyAI" : state == SLOT_MED_AI ? "GUI:MediumAI" : "GUI:HardAI"));
+			if (state == SLOT_REMASTER_BRUTAL_AI)	// 0 Hour Remastered Brutal AI
+				names.push_back(TheGameText->FETCH_OR_SUBSTITUTE("GUI:ZHRBrutalAI", L"Brutal Army"));
+			else
+				names.push_back(TheGameText->fetch(state == SLOT_EASY_AI ? "GUI:EasyAI" : state == SLOT_MED_AI ? "GUI:MediumAI" : "GUI:HardAI"));
 			++players;
 		}
 	}
