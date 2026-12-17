@@ -921,7 +921,7 @@ float4 ps_main(VsOut i, bool front : SV_IsFrontFace) : SV_Target
 	bool updateShroud(ID3D11DeviceContext* ctx, float* shroudConst)
 	{
 		W3DShroud* shroud = TheTerrainRenderObject != nullptr ? TheTerrainRenderObject->getShroud() : nullptr;
-		if (shroud == nullptr || shroud->getNumShroudCellsX() <= 0 || shroud->getNumShroudCellsY() <= 0)
+		if (shroud == nullptr || !shroud->hasShroudData() || shroud->getNumShroudCellsX() <= 0 || shroud->getNumShroudCellsY() <= 0)	// no cells between a map's reset and the next init
 			return false;
 		const int w = shroud->getNumShroudCellsX(), h = shroud->getNumShroudCellsY();
 		if (w != s_shroudW || h != s_shroudH || s_shroud == nullptr)

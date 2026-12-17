@@ -318,7 +318,9 @@ W3DShroudLevel W3DShroud::getShroudLevel(Int x, Int y)
 	// 0 Hour Remastered (W5/F5 chunk 5, docs\DX11_DESIGN.md section 0.73): negative cells are outside the map too. A river vertex
 	// just past the map's edge asks for row -1 (getRiverVertexDiffuse); reading before the surface's pixels crashed when they start
 	// at a page's beginning (GLA mission 1 with the shadow map on).
-	if (x >= 0 && y >= 0 && x < m_numCellsX && y < m_numCellsY)
+	// 0 Hour Remastered: no cells between reset() and the next init() (the grass and river shading read during that time when a match
+	// ends and the shell map loads, which crashed on the empty array): treat it as outside the map.
+	if (m_shroudData != nullptr && x >= 0 && y >= 0 && x < m_numCellsX && y < m_numCellsY)
 	{
 		UnsignedShort pixel=m_shroudData[x + y*m_numCellsX];
 
