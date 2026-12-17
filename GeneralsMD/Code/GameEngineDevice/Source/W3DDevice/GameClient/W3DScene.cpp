@@ -85,6 +85,24 @@ extern void DoTrees(RenderInfoClass & rinfo);
 extern void DoShadows(RenderInfoClass & rinfo, Bool stencilPass);
 extern void DoParticles(RenderInfoClass & rinfo);
 
+// 0 Hour Remastered (drawing only): the disabled tint (-0.5 grey: low power, EMP, hacking) is added to every scene light
+// and to the ambient. On a map with a weak sun (Tournament Island: sun 0.39 0.28 0.09, fill lights 0.24 0.20 0.20, ambient
+// 0.50 0.40 0.30) every light then falls under LightEnvironmentClass's "almost black" cut-off (0.05) and is dropped, and
+// the ambient clamps to 0, so a disabled building drew as a solid black silhouette with only its team colour showing
+// (retail code; the same maths gives black in the original game). For a tint that darkens all three channels, each
+// channel of each light and of the ambient keeps at least a quarter of its untinted value: dark grey with the detail
+// visible. Bright maps keep the retail look (sun 1.0 - 0.5 = 0.5 is above the floor); poisoned / irradiated / selection
+// tints (a channel above 0) are untouched. Logic never reads this.
+static const Real REMASTER_TINT_FLOOR = 0.25f;
+static void RemasterTintFloor(Vector3& tinted, const Vector3& untinted, const Vector3& tint)
+{
+	for (Int c = 0; c < 3; ++c)
+	{
+		if (tint[c] < 0.0f && untinted[c] > 0.0f && tinted[c] < untinted[c] * REMASTER_TINT_FLOOR)
+			tinted[c] = untinted[c] * REMASTER_TINT_FLOOR;
+	}
+}
+
 #if defined(GGC_RENDER_BACKEND_BGFX)
 // TheSuperHackers @feature bobtista 17/06/2026 Defined in BgfxBackend. Fills dir3 with the clamped
 // toward-sun direction (z > 0) and returns the armed flag. Used here to keep only off-camera
@@ -1106,12 +1124,16 @@ void RTS3DScene::renderOneObject(RenderInfoClass &rinfo, RenderObjClass *robj, I
 			if (selectionColor)
 				Vector3::Add(sumTint, *selectionColor, &sumTint);
 
+			// 0 Hour Remastered (drawing only): a darkening tint (all three channels below 0) never takes a light to black
+			const Bool floorOn = sumTint.X < 0.0f && sumTint.Y < 0.0f && sumTint.Z < 0.0f;
 			for (Int globalLightIndex = 0; globalLightIndex < m_numGlobalLights; globalLightIndex++)
 			{
 				sceneLights[globalLightIndex]->Get_Diffuse( &temp );
 				restore = temp;
 
 				Vector3::Add(temp, sumTint, &temp);
+				if (floorOn)
+					RemasterTintFloor(temp, restore, sumTint);
 
 				sceneLights[globalLightIndex]->Set_Diffuse( temp );
 				lightEnv.Add_Light(*sceneLights[globalLightIndex]);
@@ -1119,8 +1141,10 @@ void RTS3DScene::renderOneObject(RenderInfoClass &rinfo, RenderObjClass *robj, I
 
 			}
 
-			temp = lightEnv.Get_Equivalent_Ambient();
-			Vector3::Add(sumTint, temp, &temp );
+			restore = lightEnv.Get_Equivalent_Ambient();
+			Vector3::Add(sumTint, restore, &temp );
+			if (floorOn)
+				RemasterTintFloor(temp, restore, sumTint);
 
 			lightEnv.Set_Output_Ambient( temp );
 
