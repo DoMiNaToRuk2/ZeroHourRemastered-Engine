@@ -74,6 +74,9 @@
 #include "GameClient/View.h"
 #include "GameClient/CampaignManager.h"
 #include "GameClient/GameWindowTransitions.h"
+#if defined(GENONLINE)
+#include "GameClient/GenOnlineAssetWarmer.h"
+#endif
 #include "GameClient/Water.h"
 
 #include "GameLogic/AI.h"
@@ -2002,6 +2005,9 @@ void GameLogic::tryStartNewGame( Bool loadingSaveGame )
 			TheGameClient->preloadAssets( TheGlobalData->m_timeOfDay );
 		}
 	}
+#if defined(GENONLINE)
+	GenOnlineAssetWarmer::startGame();
+#endif
 
 	//put this here somewhat randomly.
 	TheControlBar->hideCommunicator( FALSE );
