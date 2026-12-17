@@ -52,6 +52,7 @@ static void drawFramerateBar();
 #endif
 #include "Common/ThingFactory.h"
 #include "Common/GlobalData.h"
+#include "Common/OptionPreferences.h"
 #include "Common/PerfTimer.h"
 #include "Common/FileSystem.h"
 #include "Common/LocalFileSystem.h"
@@ -645,6 +646,45 @@ static void logRemasterRendererStartFailure()
 
 // 0 Hour Remastered: one line in the game's release log (UserData\GeneralsOnlineData\GeneralsOnline.log) that says which
 // renderer draws and on which adapter, or that the selected one could not be created and the game fell back to DX8.
+// 0 Hour Remastered (weak-GPU model/texture audit, docs\NEXT_STEPS.md): RemasterHDTextureSize = Full (default) / 1024 / 512 /
+// 256 in Options.ini, or -remasterHDTextureSize <same>. With a number, every mip-mapped .dds texture larger than that on a
+// side loads from its own first smaller level that fits (WW3D::Set_Remaster_Texture_Max_Size; the HD texture packs are
+// 1024 and 2048 pixel .dds files, the game's own are 512 and less). Measured on a built-in AMD GPU at 1280x720 with HD
+// textures on: 512 gives back most of the HD textures' cost (Light 78.9 -> 85.3 fps; HD textures off 86.5) and still looks
+// sharper than the originals. Drawing only: never a gameplay file, never the logic.
+static void applyRemasterHDTextureSize()
+{
+	AsciiString value;
+	{
+		OptionPreferences pref;
+		OptionPreferences::const_iterator it = pref.find("RemasterHDTextureSize");
+		if (it != pref.end())
+			value = it->second;
+	}
+	const char* cl = GetCommandLineA();
+	const char* sw = cl != nullptr ? strstr(cl, "-remasterHDTextureSize ") : nullptr;
+	if (sw != nullptr)
+	{
+		sw += strlen("-remasterHDTextureSize ");
+		value.clear();
+		for (; *sw != 0 && *sw != ' ' && *sw != '\t'; ++sw)
+			value.concat(*sw);
+	}
+	value.trim();
+	Int size = 0;
+	if (value.isNotEmpty() && isdigit((unsigned char)value.str()[0]))
+		size = atoi(value.str());
+	if (size != 0 && size != 256 && size != 512 && size != 1024 && size != 2048)
+		size = 0;
+	WW3D::Set_Remaster_Texture_Max_Size(size);
+#if defined(GENONLINE)
+	if (size > 0)
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterHDTextureSize: %d (mip-mapped .dds textures larger than %d pixels load from their own smaller level; drawing only)", size, size);
+	else if (value.isNotEmpty())
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterHDTextureSize: Full (textures load at their own size)");
+#endif
+}
+
 static void logRemasterRendererInUse()
 {
 	const D3DADAPTER_IDENTIFIER8& id = DX8Wrapper::Get_Current_Adapter_Identifier();
@@ -1706,6 +1746,9 @@ void W3DDisplay::init()
 		W3DRemaster_DumpCapsIfRequested();
 		// 0 Hour Remastered testing aid (-d3d8on11SelfTest): runs the test and ends the process
 		W3DRemaster_SelfTestIfRequested();
+
+		// 0 Hour Remastered: RemasterHDTextureSize, before any texture loads
+		applyRemasterHDTextureSize();
 
 		//Check if level was never set and default to setting most suitable for system.
 		if (TheGameLODManager->getStaticLODLevel() == STATIC_GAME_LOD_UNKNOWN)

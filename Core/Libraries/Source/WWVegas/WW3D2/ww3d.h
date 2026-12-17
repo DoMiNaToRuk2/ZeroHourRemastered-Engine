@@ -251,6 +251,10 @@ public:
 	static void					Set_Texture_Reduction( int value, int min_dim=1 );
 	static int					Get_Texture_Reduction();
 	static int					Get_Texture_Min_Dimension();
+	// 0 Hour Remastered (weak-GPU texture size, RemasterHDTextureSize): mip-mapped DXT .dds files larger than this on a side
+	// skip their top mip levels when they load (0 = no limit, the default). Drawing only.
+	static void					Set_Remaster_Texture_Max_Size(int max_size);
+	static int					Get_Remaster_Texture_Max_Size();
 	static void					Enable_Large_Texture_Extra_Reduction(bool onoff);
 	static bool					Is_Large_Texture_Extra_Reduction_Enabled();
 	static void					_Invalidate_Mesh_Cache();
