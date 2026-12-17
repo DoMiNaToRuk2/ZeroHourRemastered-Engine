@@ -2276,7 +2276,7 @@ void GameLogic::tryStartNewGame( Bool loadingSaveGame )
 					case SLOT_EASY_AI : d.setInt(TheKey_skirmishDifficulty, DIFFICULTY_EASY); break;
 					case SLOT_MED_AI : d.setInt(TheKey_skirmishDifficulty, DIFFICULTY_NORMAL); break;
 					case SLOT_BRUTAL_AI : d.setInt(TheKey_skirmishDifficulty, DIFFICULTY_HARD); break;
-					case SLOT_REMASTER_BRUTAL_AI : d.setInt(TheKey_skirmishDifficulty, DIFFICULTY_HARD); break;	// 0 Hour Remastered Brutal: Hard scripts, stronger AISkirmishPlayer
+					case SLOT_REMASTER_BRUTAL_AI : d.setInt(TheKey_skirmishDifficulty, DIFFICULTY_HARD); break;	// 0 Hour Remastered Brutal: Hard difficulty, Advanced AI Mod scripts (Player::initFromDict)
 					default: break;	 // no setting.
 				}
 			}

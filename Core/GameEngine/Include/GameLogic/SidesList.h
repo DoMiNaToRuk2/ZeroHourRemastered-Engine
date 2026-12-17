@@ -159,9 +159,9 @@ public:
 
 	void prepareForMP_or_Skirmish(); // After a map is loaded, save & clear any players.
 
-	// 0 Hour Remastered Brutal AI (docs\AI_BRUTAL.md): a Brutal player takes its skirmish scripts and teams from
-	// Data\Scripts\ZHR_BrutalSkirmishScripts.scb instead of SkirmishScripts.scb. The file is read on the first Brutal
-	// player of a game, only when the map uses the standard skirmish scripts. While selected, the skirmish side/team
+	// 0 Hour Remastered Brutal AI (docs\AI_BRUTAL.md): a Brutal player takes its skirmish scripts and teams from the
+	// Brutal skirmish scripts built into the exe (ZHR_BrutalSkirmishScripts.scb) instead of SkirmishScripts.scb. They are read
+	// on the first Brutal player of a game, only when the map uses the standard skirmish scripts. While selected, the skirmish side/team
 	// accessors below return the Brutal copies; every other player and every game without a Brutal player never sees them.
 	Bool loadBrutalSkirmishScripts();	///< TRUE when the Brutal scripts are there to use
 	void selectBrutalSkirmishScripts(Bool brutal) { m_useBrutalSkirmish = brutal; }

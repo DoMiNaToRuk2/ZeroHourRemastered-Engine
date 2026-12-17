@@ -42,8 +42,8 @@ enum SlotState CPP_11(: Int)
 	SLOT_BRUTAL_AI,
 	SLOT_PLAYER,
 	// 0 Hour Remastered: "Brutal" skirmish AI, a level above Hard (retail's SLOT_BRUTAL_AI is the Hard slot). Added at the
-	// end so the numbers of the retail states never change (lobbies, medals, save games). Plays the Hard scripts with a
-	// stronger economy and production in AISkirmishPlayer; no cost or build-time advantages (docs\AI_BRUTAL.md).
+	// end so the numbers of the retail states never change (lobbies, medals, save games). Plays the Advanced AI Mod scripts
+	// (Lion & r42, improved by AEI) at Hard difficulty; no cost or build-time advantages (docs\AI_BRUTAL.md).
 	SLOT_REMASTER_BRUTAL_AI
 };
 

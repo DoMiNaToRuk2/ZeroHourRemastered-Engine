@@ -585,8 +585,56 @@ void SidesList::prepareForMP_or_Skirmish()
 }
 
 /**
- 0 Hour Remastered Brutal AI (user request 2026-12-17, docs\AI_BRUTAL.md): read the Brutal skirmish scripts, AEI's
- Advanced AI Mod v2.8 scripts without its extra cheats (tools\brutal\make_brutal_scb.py), into copies of the skirmish
+ 0 Hour Remastered Brutal AI: a read-only stream over the Brutal skirmish scripts, which are built into the game exe
+ (resource ZHR_BRUTAL_SCB in GeneralsMD\Code\Main\RTS.RC) so that every copy of the same exe has exactly the same Brutal
+ scripts. A loose data file could differ between LAN players, who are not checked for matching files (see docs\AI_BRUTAL.md).
+*/
+class ZhrBrutalScriptsStream : public ChunkInputStream
+{
+	const char *m_data;
+	Int m_size;
+	Int m_pos;
+public:
+	ZhrBrutalScriptsStream() : m_data(nullptr), m_size(0), m_pos(0)
+	{
+#ifdef _WIN32
+		HMODULE module = GetModuleHandle(nullptr);
+		HRSRC res = FindResourceA(module, "ZHR_BRUTAL_SCB", MAKEINTRESOURCEA(10) /* RT_RCDATA */);
+		HGLOBAL mem = res ? LoadResource(module, res) : nullptr;
+		if (mem)
+		{
+			m_data = (const char *)LockResource(mem);
+			m_size = m_data ? (Int)SizeofResource(module, res) : 0;
+		}
+#endif
+	}
+	Bool isOpen() const { return m_data != nullptr && m_size > 0; }
+	virtual Int read(void *pData, Int numBytes) override
+	{
+		Int n = numBytes;
+		if (n > m_size - m_pos)
+			n = m_size - m_pos;
+		if (n <= 0)
+			return 0;
+		if (pData)
+			memcpy(pData, m_data + m_pos, n);
+		m_pos += n;
+		return n;
+	}
+	virtual UnsignedInt tell() override { return (UnsignedInt)m_pos; }
+	virtual Bool absoluteSeek(UnsignedInt pos) override
+	{
+		if (pos > (UnsignedInt)m_size)
+			return false;
+		m_pos = (Int)pos;
+		return true;
+	}
+	virtual Bool eof() override { return m_pos >= m_size; }
+};
+
+/**
+ 0 Hour Remastered Brutal AI (user request 2026-12-17, docs\AI_BRUTAL.md): read the Brutal skirmish scripts, the Advanced
+ AI Mod v2.8 scripts by Lion & r42, improved by AEI (made by tools\brutal\make_brutal_scb.py), into copies of the skirmish
  sides. Called for the first Brutal player of a game; a map with its own skirmish scripts keeps them for every player.
  Only the Brutal copies change: the standard skirmish sides and teams are left exactly as prepareForMP_or_Skirmish made them.
 */
@@ -598,10 +646,10 @@ Bool SidesList::loadBrutalSkirmishScripts()
 	if (!m_standardSkirmishScripts)
 		return false;
 
-	CachedFileInputStream theInputStream;
-	if (!theInputStream.open("data\\Scripts\\ZHR_BrutalSkirmishScripts.scb"))
+	ZhrBrutalScriptsStream theInputStream;
+	if (!theInputStream.isOpen())
 	{
-		DEBUG_LOG(("Brutal AI: data\\Scripts\\ZHR_BrutalSkirmishScripts.scb is missing, Brutal players use the standard skirmish scripts"));
+		DEBUG_CRASH(("Brutal AI: the exe has no ZHR_BRUTAL_SCB resource, Brutal players use the standard skirmish scripts"));
 		return false;
 	}
 
@@ -639,16 +687,40 @@ Bool SidesList::loadBrutalSkirmishScripts()
 
 	if (!ok)
 	{
-		DEBUG_LOG(("Brutal AI: ERROR - unable to read data\\Scripts\\ZHR_BrutalSkirmishScripts.scb, Brutal players use the standard skirmish scripts"));
+		DEBUG_CRASH(("Brutal AI: unable to read the built-in Brutal skirmish scripts, Brutal players use the standard skirmish scripts"));
 		for (i = 0; i < MAX_PLAYER_COUNT; i++)
 			m_brutalSkirmishSides[i].clear();
 		m_numBrutalSkirmishSides = 0;
 		m_brutalSkirmishTeamrec.clear();
 		return false;
 	}
+
+	// A side the Brutal file has no scripts for (a map or faction it does not know) plays the standard skirmish scripts
+	// and teams of that side instead, so a Brutal player never gets a side without a script list.
+	for (i = 0; i < m_numBrutalSkirmishSides; i++)
+	{
+		if (m_brutalSkirmishSides[i].getScriptList() != nullptr || m_skirmishSides[i].getScriptList() == nullptr)
+			continue;
+		DEBUG_LOG(("Brutal AI: no Brutal scripts for %s, it uses the standard skirmish scripts",
+			m_skirmishSides[i].getDict()->getAsciiString(TheKey_playerName).str()));
+		m_brutalSkirmishSides[i].setScriptList(m_skirmishSides[i].getScriptList()->duplicate());
+		const AsciiString owner = m_skirmishSides[i].getDict()->getAsciiString(TheKey_playerName);
+		for (Int t = 0; t < m_brutalSkirmishTeamrec.getNumTeams(); t++)
+		{
+			if (m_brutalSkirmishTeamrec.getTeamInfo(t)->getDict()->getAsciiString(TheKey_teamOwner) == owner)
+			{
+				m_brutalSkirmishTeamrec.removeTeam(t);
+				t--;
+			}
+		}
+		for (Int t = 0; t < m_skirmishTeamrec.getNumTeams(); t++)
+		{
+			if (m_skirmishTeamrec.getTeamInfo(t)->getDict()->getAsciiString(TheKey_teamOwner) == owner)
+				m_brutalSkirmishTeamrec.addTeam(m_skirmishTeamrec.getTeamInfo(t)->getDict());
+		}
+	}
 	return m_numBrutalSkirmishSides > 0;
 }
-
 
 Bool SidesList::isPlayerDefaultTeam(TeamsInfo *t)
 {
