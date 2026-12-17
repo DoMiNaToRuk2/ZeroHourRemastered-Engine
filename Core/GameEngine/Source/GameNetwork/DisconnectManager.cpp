@@ -38,6 +38,7 @@
 #include "../GenOnlineInclude.h"
 #include "GameNetwork/GenOnline/GenOnlineMatchEvents.h"
 #include "GameNetwork/GenOnline/LeaveOrder.h"
+#include "GameNetwork/GenOnline/PlayerTimeout.h"
 #endif
 
 #if defined(GENONLINE)
@@ -899,6 +900,14 @@ void DisconnectManager::resetPlayerTimeouts(ConnectionManager *conMgr) {
 	for (Int i = 0; i < MAX_SLOTS; ++i) {
 		Int slot = translatedSlotPosition(i, conMgr->getLocalPlayerID());
 		if (slot != -1) {
+#if defined(GENONLINE)
+#if !RETAIL_COMPATIBLE_NETWORKING
+			// GenOnline @bugfix arcticdolphin 17/12/2026 A silent player that timed out stays out on the next frame, so the frames the others pass on for it are still taken.
+			if (TimedOutPlayerStaysOut(timeGetTime(), m_playerTimeouts[slot], TheGlobalData->m_networkPlayerTimeoutTime, conMgr->getLastHeardTime(i))) {
+				continue;
+			}
+#endif
+#endif
 			resetPlayerTimeout(slot);
 		}
 	}
