@@ -961,7 +961,7 @@ Bool ConnectionManager::isCommandFromSender(NetCommandMsg *msg, Int senderSlot) 
 	}
 	// late frames of a removed player: acked, then ignored
 	if (nameOk && cls == 1 && m_connections[claimedSlot] == nullptr
-		&& m_signerUserID[claimedSlot] >= 0 && IsCommandSynchronized(msg->getNetCommandType())) {
+		&& signerUserID(claimedSlot) >= 0 && IsCommandSynchronized(msg->getNetCommandType())) {
 		return TRUE;
 	}
 
@@ -3843,6 +3843,10 @@ PlayerLeaveCode ConnectionManager::disconnectPlayer(Int slot) {
 		TheAudio->addAudioEvent(&leftGameSound);
 	}
 
+#if defined(GENONLINE)
+	// The user id is kept so the late frames of the removed player are still acked.
+	signerUserID(slot);
+#endif
 	if ((m_frameData[slot] != nullptr) && (m_frameData[slot]->getIsQuitting() == FALSE)) {
 		DEBUG_LOG(("ConnectionManager::disconnectPlayer - deleting player %d frame data", slot));
 		deleteInstance(m_frameData[slot]);
