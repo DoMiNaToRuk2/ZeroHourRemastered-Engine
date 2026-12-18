@@ -67,6 +67,43 @@ enum GameLODLevel CPP_11(: Int);
 /** The default client update module */
 //-------------------------------------------------------------------------------------------------
 
+#ifndef BRUTAL_TIMING_HACK
+//-------------------------------------------------------------------------------------------------
+/** 0 Hour Remastered: Add_Sub_Object_To_Bone and Remove_Sub_Object recompute the host's collision type and its translucent,
+  * alpha and additive bits from its meshes' W3D file flags (RenderObjClass::Update_Sub_Object_Bits). That dropped the pick type
+  * W3DModelDraw::setModelState had given the drawable (PICK_TYPE_SELECTABLE), so a unit or building that got one of our
+  * client-only add-ons (upgrade parts, road wheels, tread belts) could no longer be clicked or hovered (drag selection still
+  * worked). Hold one of these around every attach or detach: the host keeps exactly the bits it had, as in the classic game. */
+//-------------------------------------------------------------------------------------------------
+class RemasterKeepHostBits
+{
+public:
+	explicit RemasterKeepHostBits(RenderObjClass *host) : m_host(host), m_collision(0), m_translucent(0), m_alpha(0), m_additive(0)
+	{
+		if (m_host != nullptr)
+		{
+			m_collision = m_host->Get_Collision_Type();
+			m_translucent = m_host->Is_Translucent();
+			m_alpha = m_host->Is_Alpha();
+			m_additive = m_host->Is_Additive();
+		}
+	}
+	~RemasterKeepHostBits()
+	{
+		if (m_host != nullptr)
+		{
+			m_host->Set_Collision_Type(m_collision);
+			m_host->Set_Translucent(m_translucent);
+			m_host->Set_Alpha(m_alpha);
+			m_host->Set_Additive(m_additive);
+		}
+	}
+private:
+	RenderObjClass *m_host;
+	int m_collision, m_translucent, m_alpha, m_additive;
+};
+#endif
+
 //-------------------------------------------------------------------------------------------------
 typedef UnsignedInt64 TransitionSig;
 

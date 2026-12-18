@@ -3089,7 +3089,10 @@ void W3DModelDraw::remasterAddOnsDetachAll()
 		if (addOn == nullptr)
 			continue;
 		if (m_renderObject)
+		{
+			RemasterKeepHostBits keep(m_renderObject);
 			m_renderObject->Remove_Sub_Object(addOn);
+		}
 		REF_PTR_RELEASE(addOn);
 		m_remasterAddOns[i] = nullptr;
 	}
@@ -3167,7 +3170,10 @@ void W3DModelDraw::remasterAddOnsUpdate()
 		{
 			if (have != nullptr)
 			{
-				m_renderObject->Remove_Sub_Object(have);
+				{
+					RemasterKeepHostBits keep(m_renderObject);
+					m_renderObject->Remove_Sub_Object(have);
+				}
 				REF_PTR_RELEASE(have);
 				have = nullptr;
 			}
@@ -3199,7 +3205,10 @@ void W3DModelDraw::remasterAddOnsUpdate()
 				continue;
 			}
 			addOn->Set_Collision_Type(0);	// never clickable
-			m_renderObject->Add_Sub_Object_To_Bone(addOn, bone);
+			{
+				RemasterKeepHostBits keep(m_renderObject);
+				m_renderObject->Add_Sub_Object_To_Bone(addOn, bone);
+			}
 			have = addOn;	// our own reference, released in remasterAddOnsDetachAll
 #if defined(GENONLINE)
 			if (!e.logged)
