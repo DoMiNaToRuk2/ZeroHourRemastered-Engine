@@ -105,22 +105,7 @@ const double kFitStep = 64.0;	///< the light box's size is a multiple of this (w
 const float kEdgeStep = 0.005f;	///< MSAA: a pixel whose sample depths differ by more than this fraction of the view distance is shaded per sample
 // Version 33: the terrain's soft shadows from its heights (shaders/shadow.hlsl TerrainLit)
 const UINT kTerrainCoarse = 8;	///< t10's cells: this many height texels a side
-float g_terrainSoft[8] = { 0.02f, 3.0f, 640.0f, 16.0f, 8.0f, 0.3f, 0.0f, 2.0f };	///< penumbra per unit of distance, penumbra floor, reach, taps, taps at Low, height bias, lod bias, taps' spacing power
-
-void TerrainSoftTuning()
-{
-	static bool read = false;
-	if (read)
-		return;
-	read = true;
-	char text[256] = {};
-	if (GetEnvironmentVariableA("ZHR_TSOFT", text, sizeof(text)) == 0)
-		return;
-	float v[8] = {};
-	const int n = sscanf(text, "%f,%f,%f,%f,%f,%f,%f,%f", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7]);
-	for (int i = 0; i < n && i < 8; ++i)
-		g_terrainSoft[i] = v[i];
-}
+const float g_terrainSoft[8] = { 0.02f, 3.0f, 640.0f, 16.0f, 8.0f, 0.3f, 0.0f, 2.0f };	///< penumbra per unit of distance, penumbra floor, reach, taps, taps at Low, height bias, lod bias, taps' spacing power
 
 struct CasterConstants
 {
@@ -1801,7 +1786,6 @@ void NativeDevice8::ShadowApply()
 		c.terrainNSize[1] = (float)m_terrainNormalSize[1];
 	}
 	// version 33: the terrain's soft shadows from its heights (the height map's draws did not cast this frame)
-	TerrainSoftTuning();
 	if (m_terrainNormalSRV && TerrainHeightShadows())
 		TerrainHeightTextures();
 	const bool heightShadows = m_terrainNormalSRV && m_terrainHeightSRV && m_terrainHeightMaxSRV && TerrainHeightShadows();

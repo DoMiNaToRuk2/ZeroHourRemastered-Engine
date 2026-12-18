@@ -378,11 +378,14 @@ float TerrainHeight(float2 xy, float lod)
 	return g_terrainHeight.SampleLevel(g_terrainSampler, t / g_terrainNSize.xy, lod) * g_terrainH.y + g_terrainH.x;
 }
 
+/// The highest the terrain can be around xy: bilinear between the t10 cells round it (each holds its own and its neighbours' highest
+/// height, so every value blended here is at least the highest height of the 2 x 2 cells round xy: at least 4 height texels each
+/// way). Bilinear, not one cell's value: the march's reach below follows it smoothly, so it never jumps at a cell's edge (a jump
+/// moved every tap and showed the cells as faint squares and straight lines on flat ground).
 float TerrainCellMax(float2 xy)
 {
 	const float2 t = (xy - g_terrainN.xy) * g_terrainN.z;
-	const int2 c = clamp(int2(floor(t / g_terrainH2.z)), int2(0, 0), int2(g_terrainH3.zw) - 1);
-	return g_terrainHeightMax.Load(int3(c, 0)) * g_terrainH.y + g_terrainH.x;
+	return g_terrainHeightMax.SampleLevel(g_terrainSampler, t / (g_terrainH2.z * g_terrainH3.zw), 0.0) * g_terrainH.y + g_terrainH.x;
 }
 
 /// Version 33: the share of the sun that the terrain lets through to world (1 lit .. 0 shadowed), marched along the ray to the sun
@@ -403,11 +406,14 @@ float TerrainLit(float3 world, bool terrain)
 	// at the heights, as the ground around them does, so the base of a unit or building never turns dark on its own
 	const float ground = TerrainHeight(world.xy, 0.0);
 	const float z0 = (terrain ? ground : max(world.z, ground)) + g_terrainH3.x;
-	float reach = g_terrainH2.y;
+	// the highest terrain along the longest reach, every 8 height texels (each bilinear value covers at least 4 texels each way)
+	const float longest = g_terrainH2.y;
+	const float stepXY = 8.0 / max(g_terrainN.z, 1e-6);
+	const int samples = min((int)ceil(longest / stepXY), 64);
 	float top = TerrainCellMax(world.xy);
-	[unroll] for (int k = 1; k <= 4; ++k)
-		top = max(top, TerrainCellMax(world.xy + dir * (reach * k * 0.25)));
-	reach = min(reach, (top - z0) / max(tanE, 1e-3));
+	[loop] for (int k = 1; k <= samples; ++k)
+		top = max(top, TerrainCellMax(world.xy + dir * min(k * stepXY, longest)));
+	const float reach = min(longest, (top - z0) / max(tanE, 1e-3));
 	if (!(reach > 0.0))
 		return 1.0;
 	const uint taps = (uint)(g_terrainH2.w + 0.5);
@@ -423,12 +429,20 @@ float TerrainLit(float3 world, bool terrain)
 		tPrev = t;
 		const float lod = max(log2(max(step * g_terrainN.z, 1e-3)) + g_terrainH3.y, 0.0);
 		const float h = TerrainHeight(world.xy + dir * t, lod);
-		// The floor softens the height field's kinks; it grows in over the first 32 units, so the ground right next to a slope is not dimmed
-		s = min(s, (z0 + t * tanE - h) / (g_terrainH.w * t + lerp(0.5, g_terrainH2.x, saturate(t * (1.0 / 32.0)))));
+		// The floor softens the height field's kinks; it grows in over the first 32 units from the receiver's height bias, so the
+		// ground right next to a slope is not dimmed and a plane the sun reaches is never shadowed by its own first taps (with a
+		// larger start the first taps, closer the shorter the reach, dimmed flat ground by up to 10 %, in squares of the height
+		// map's cells where its slope changed)
+		const float st = (z0 + t * tanE - h) / (g_terrainH.w * t + lerp(max(g_terrainH3.x, 0.05), g_terrainH2.x, saturate(t * (1.0 / 32.0))));
+		// the last quarter of the longest reach lets its blockers go gradually: a far hill's shadow fades out instead of ending
+		// in a line at the reach
+		s = min(s, lerp(st, max(st, 1.0), saturate((t - 0.75 * longest) / (0.25 * longest))));
 		if (s <= -1.0)
 			break;
 	}
-	return smoothstep(-1.0, 1.0, s);
+	// nothing more than a few units above the receiver within reach: the march grows in with the reach, so its result meets the
+	// early exit's 1 above without a step (the step drew the outline of where the highest terrain passed the receiver's height)
+	return lerp(1.0, smoothstep(-1.0, 1.0, s), saturate(reach * (1.0 / 16.0)));
 }
 
 /// W5/F5 chunk 5: the light the frame's dynamic point lights (fires, explosions) add at world with the normal n, as the terrain's
