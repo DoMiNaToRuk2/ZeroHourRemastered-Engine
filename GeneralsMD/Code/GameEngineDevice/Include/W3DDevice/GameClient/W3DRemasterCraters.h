@@ -17,6 +17,10 @@ Bool W3DRemasterCraters_On();
 /// Right after the terrain's scorch marks: draws the craters on the ground (nothing unless on). camera may be null (no culling).
 void W3DRemasterCraters_Draw(BaseHeightMapRenderObjClass* terrain, CameraClass* camera);
 
+/// While a map loads: starts painting the crater pictures for that map's sun on worker threads (they were painted at the
+/// first crater of the match, a ~180 ms freeze). Nothing unless on.
+void W3DRemasterCraters_Prepare();
+
 /// Forgets every crater (they also go by themselves when another map or game starts).
 void W3DRemasterCraters_Reset();
 

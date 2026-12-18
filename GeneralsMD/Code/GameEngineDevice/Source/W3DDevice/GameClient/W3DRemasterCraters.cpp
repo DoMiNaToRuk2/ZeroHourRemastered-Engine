@@ -5,8 +5,10 @@
 **
 **	Where a shell, bomb or missile goes off on open ground (not on water, bridges or buildings) a crater picture is laid
 **	on the terrain: scorched middle, raised-looking dirt rim lit by the map's sun, dirt flecks and soot streaks around.
-**	Its size comes from the blast effect that was shown. At most `cap` craters stay; the oldest melts away over 8 seconds
-**	when a new one needs its place.
+**	Its size comes from the blast effect that was shown. A crater stays at full strength for 5 minutes of game time, then
+**	melts over 30 s into the scorch mark under it (fpsnight 2026-12-18; a new blast in the same hole starts its 5 minutes
+**	again). At most `cap` craters stay; the oldest melts away over 8 seconds when a new one needs its place.
+**	The pictures are painted on worker threads while the map loads (W3DRemasterCraters_Prepare), not at the first crater.
 **
 **	LOOK ONLY. The pictures follow the ground's heights (read only); the height map, pathing, objects and everything the
 **	game logic reads are never changed. The game logic never reads anything from here. No random numbers at all (hashes of
@@ -19,7 +21,10 @@
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <chrono>
+#include <future>
 #include <unordered_map>
+#include <vector>
 #include <windows.h>
 
 #include "Common/GlobalData.h"
@@ -53,6 +58,12 @@ namespace
 	AsciiString s_map;
 	unsigned int s_lastFrame = 0;
 	TextureClass* s_tex[ZHRCraters::VARIANTS] = {};
+	const int TEX_N = 256;
+	/// fpsnight: the pictures' pixels, painted on worker threads (pure maths, no engine calls, buffers sized beforehand)
+	std::vector<UnsignedInt> s_pix[ZHRCraters::VARIANTS];
+	std::future<void> s_pixJob[ZHRCraters::VARIANTS];
+	float s_pixSun[3] = { 0, 0, 0 };
+	bool s_pixStarted = false;
 	float s_texSun[3] = { 0, 0, 0 };
 	bool s_texMade = false;
 	bool s_loggedFirst = false, s_loggedDraw = false, s_demoPlaced = false;
@@ -121,7 +132,13 @@ namespace
 		if (commandLineValue("-remasterBattleScarsCraters", word, sizeof(word)) && isdigit((unsigned char)word[0]) != 0)
 			cap = atoi(word);
 		s_pool.setCap(cap);
-		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterBattleScars craters: %s (at most %d craters at once)", (mode && s_pool.cap > 0) ? "on" : "off", s_pool.cap);
+		// testing aid: -remasterBattleScarsCraterLife <seconds> (0 = never by time); the default is 5 minutes
+		unsigned int life = ZHRCraters::LIFE_SECONDS;
+		if (commandLineValue("-remasterBattleScarsCraterLife", word, sizeof(word)) && isdigit((unsigned char)word[0]) != 0)
+			life = (unsigned int)atoi(word);
+		s_pool.setRate(LOGICFRAMES_PER_SECOND, life);
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterBattleScars craters: %s (at most %d craters at once, each fades after %u s over %u s)", (mode && s_pool.cap > 0) ? "on" : "off", s_pool.cap,
+			life, ZHRCraters::AGE_FADE_SECONDS);
 		return (mode && s_pool.cap > 0) ? 1 : 0;
 	}
 
@@ -146,9 +163,77 @@ namespace
 		sun[0] = x / l; sun[1] = y / l; sun[2] = z / l;
 	}
 
+	/// One picture's pixels (runs on a worker thread: pure maths into a buffer sized beforehand).
+	void paintPixels(int variant, float sunX, float sunY, float sunZ, UnsignedInt* out)
+	{
+		const int N = TEX_N;
+		for (int y = 0; y < N; ++y)
+		{
+			UnsignedInt* row = out + (size_t)y * N;
+			for (int x = 0; x < N; ++x)
+			{
+				const float u = ((float)x + 0.5f) / (float)N * 2.0f - 1.0f;
+				const float v = ((float)y + 0.5f) / (float)N * 2.0f - 1.0f;
+				float c[4];
+				ZHRCraters::texel(variant, u, v, sunX, sunY, sunZ, c);
+				row[x] = ((UnsignedInt)(c[3] * 255.0f + 0.5f) << 24) | ((UnsignedInt)(c[0] * 255.0f + 0.5f) << 16)
+					| ((UnsignedInt)(c[1] * 255.0f + 0.5f) << 8) | (UnsignedInt)(c[2] * 255.0f + 0.5f);
+			}
+		}
+	}
+
+	bool sameSun(const float a[3], const float b[3])
+	{
+		return fabsf(a[0] - b[0]) + fabsf(a[1] - b[1]) + fabsf(a[2] - b[2]) < 0.02f;
+	}
+
+	void waitPaint()
+	{
+		for (int i = 0; i < ZHRCraters::VARIANTS; ++i)
+			if (s_pixJob[i].valid())
+				s_pixJob[i].wait();
+	}
+
+	/// True when no painting is under way.
+	bool paintReady()
+	{
+		for (int i = 0; i < ZHRCraters::VARIANTS; ++i)
+			if (s_pixJob[i].valid() && s_pixJob[i].wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+				return false;
+		return true;
+	}
+
+	/// Starts painting the pictures for this sun (one worker per picture), unless that is already under way or done. While
+	/// pictures for another sun are still being painted it does nothing (it is asked again the next frame).
+	void startPaint(const float sun[3])
+	{
+		if (s_pixStarted && sameSun(sun, s_pixSun))
+			return;
+		if (!paintReady())
+			return;
+		s_pixSun[0] = sun[0]; s_pixSun[1] = sun[1]; s_pixSun[2] = sun[2];
+		s_pixStarted = true;
+		for (int i = 0; i < ZHRCraters::VARIANTS; ++i)
+		{
+			s_pix[i].resize((size_t)TEX_N * TEX_N);	// sized here (main thread): the workers allocate nothing
+			UnsignedInt* out = s_pix[i].data();
+			const float sx = sun[0], sy = sun[1], sz = sun[2];
+			try
+			{
+				s_pixJob[i] = std::async(std::launch::async, [i, sx, sy, sz, out]() { paintPixels(i, sx, sy, sz, out); });
+			}
+			catch (...)
+			{
+				s_pixJob[i] = std::future<void>();
+				paintPixels(i, sx, sy, sz, out);	// no worker thread to be had: paint it here
+			}
+		}
+	}
+
 	TextureClass* makeTexture(int variant, const float sun[3])
 	{
-		const int N = 256;
+		const int N = TEX_N;
+		(void)sun;
 		SurfaceClass* surf = NEW_REF(SurfaceClass, (N, N, WW3D_FORMAT_A8R8G8B8));
 		if (surf == nullptr)
 			return nullptr;
@@ -160,18 +245,7 @@ namespace
 			return nullptr;
 		}
 		for (int y = 0; y < N; ++y)
-		{
-			UnsignedInt* row = (UnsignedInt*)(bits + y * pitch);
-			for (int x = 0; x < N; ++x)
-			{
-				const float u = ((float)x + 0.5f) / (float)N * 2.0f - 1.0f;
-				const float v = ((float)y + 0.5f) / (float)N * 2.0f - 1.0f;
-				float c[4];
-				ZHRCraters::texel(variant, u, v, sun[0], sun[1], sun[2], c);
-				row[x] = ((UnsignedInt)(c[3] * 255.0f + 0.5f) << 24) | ((UnsignedInt)(c[0] * 255.0f + 0.5f) << 16)
-					| ((UnsignedInt)(c[1] * 255.0f + 0.5f) << 8) | (UnsignedInt)(c[2] * 255.0f + 0.5f);
-			}
-		}
+			memcpy(bits + (size_t)y * pitch, s_pix[variant].data() + (size_t)y * N, (size_t)N * 4);
 		surf->Unlock();
 		TextureClass* tex = NEW_REF(TextureClass, (surf, MIP_LEVELS_ALL));
 		REF_PTR_RELEASE(surf);
@@ -190,7 +264,22 @@ namespace
 	{
 		float sun[3];
 		sunDirection(sun);
-		if (s_texMade && fabsf(sun[0] - s_texSun[0]) + fabsf(sun[1] - s_texSun[1]) + fabsf(sun[2] - s_texSun[2]) < 0.02f)
+		if (s_texMade && sameSun(sun, s_texSun))
+			return;
+		const DWORD t0 = GetTickCount();
+		startPaint(sun);	// normally painted long ago: started when the map loaded / at the match's first frames
+		if (s_texMade && !paintReady())
+			return;		// the sun moved: the pictures for the new sun are still being painted, keep the old ones until then
+		waitPaint();
+		if (!s_texMade && !sameSun(sun, s_pixSun))
+		{
+			startPaint(sun);	// the very first pictures: those for an older sun were under way, paint the right ones now
+			waitPaint();
+		}
+		if (!s_pixStarted)
+			return;
+		sun[0] = s_pixSun[0]; sun[1] = s_pixSun[1]; sun[2] = s_pixSun[2];	// what was painted
+		if (s_texMade && sameSun(sun, s_texSun))
 			return;
 		releaseTextures();
 		bool ok = true;
@@ -201,8 +290,8 @@ namespace
 		}
 		s_texSun[0] = sun[0]; s_texSun[1] = sun[1]; s_texSun[2] = sun[2];
 		s_texMade = true;
-		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterBattleScars craters: textures ZHR_Crater0..%d made in code (256 x 256) for the sun at (%.2f, %.2f, %.2f): %s",
-			ZHRCraters::VARIANTS - 1, (double)sun[0], (double)sun[1], (double)sun[2], ok ? "ok" : "FAILED");
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterBattleScars craters: textures ZHR_Crater0..%d made in code (256 x 256) for the sun at (%.2f, %.2f, %.2f): %s (%u ms here)",
+			ZHRCraters::VARIANTS - 1, (double)sun[0], (double)sun[1], (double)sun[2], ok ? "ok" : "FAILED", (unsigned)(GetTickCount() - t0));
 	}
 
 	/// A new map (or a new game on the same map): yesterday's craters go.
@@ -350,6 +439,18 @@ Bool W3DRemasterCraters_On()
 	return s_mode == 1;
 }
 
+void W3DRemasterCraters_Prepare()
+{
+	if (!W3DRemasterCraters_On() || TheGlobalData == nullptr)
+		return;
+	float sun[3];
+	sunDirection(sun);
+	if (s_texMade && sameSun(sun, s_texSun))
+		return;
+	startPaint(sun);	// painted on worker threads during the rest of the loading; put on the card at the first crater
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterBattleScars craters: pictures being painted during loading (sun %.2f, %.2f, %.2f)", (double)sun[0], (double)sun[1], (double)sun[2]);
+}
+
 void W3DRemasterCraters_Reset()
 {
 	s_pool.clear();
@@ -373,6 +474,14 @@ void W3DRemasterCraters_Draw(BaseHeightMapRenderObjClass* terrain, CameraClass* 
 	if (!TheGameLogic->isInShellGame())
 		demo(frame);	// kept: the testing aid places its marks on the match's map only, not on the menu background
 	s_pool.age(frame);
+	{
+		// fpsnight: the map's own sun is only known once the match runs (the loading still has the default sun), so the
+		// pictures for it are started here, on worker threads, long before the first crater (was a ~180 ms freeze there)
+		float sun[3];
+		sunDirection(sun);
+		if (!(s_texMade && sameSun(sun, s_texSun)))
+			startPaint(sun);
+	}
 	if (s_pool.count == 0)
 		return;
 	makeTextures();
@@ -450,7 +559,7 @@ void W3DRemasterCraters_Draw(BaseHeightMapRenderObjClass* terrain, CameraClass* 
 				if (maxX > xExtent - border) maxX = xExtent - border;
 				if (maxY > yExtent - border) maxY = yExtent - border;
 				const int w = maxX - minX, h = maxY - minY;
-				const float a = ZHRCraters::Pool::alpha(k, frame);
+				const float a = s_pool.alpha(k, frame);
 				const unsigned int A = (unsigned int)(ZHRCraters::clamp(a, 0.0f, 1.0f) * 255.0f + 0.5f);
 				unsigned int rgb[3];
 				for (int c = 0; c < 3; ++c)
@@ -507,8 +616,8 @@ void W3DRemasterCraters_Draw(BaseHeightMapRenderObjClass* terrain, CameraClass* 
 	if (frame >= s_lastReport + 1800)
 	{
 		s_lastReport = frame;
-		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterBattleScars craters: frame %u: %d on the map (%d in view, %d vertices, %d draws); made %u, same-spot hits %u, faded away %u; not made: %u in the air / on walls, %u on water, %u on buildings, %u on bridges",
-			frame, s_pool.count, drawn, totalVerts, draws, s_pool.added, s_pool.merged, s_pool.retired, s_skipAir, s_skipWater, s_skipBuilding, s_skipBridge);
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterBattleScars craters: frame %u: %d on the map (%d in view, %d vertices, %d draws); made %u, same-spot hits %u, faded away %u (%u grew old); not made: %u in the air / on walls, %u on water, %u on buildings, %u on bridges",
+			frame, s_pool.count, drawn, totalVerts, draws, s_pool.added, s_pool.merged, s_pool.retired, s_pool.expired, s_skipAir, s_skipWater, s_skipBuilding, s_skipBridge);
 		float dx = 0, dy = 0;
 		const int dn = densest(dx, dy);
 		if (dn > 0)

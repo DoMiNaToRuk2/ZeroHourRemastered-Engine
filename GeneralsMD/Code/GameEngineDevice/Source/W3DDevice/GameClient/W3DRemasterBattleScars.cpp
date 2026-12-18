@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <algorithm>
+#include <future>
 #include <vector>
 
 #include "Common/GlobalData.h"
@@ -279,14 +280,24 @@ void releaseTileBuffers(Tile& t)
 	t.dirty = TRUE;
 }
 
-void ensureTexture()
+// fpsnight item 2: the picture sheet is painted on a worker thread when a map starts loading (W3DRemasterBattleScars_Prepare),
+// once per run of the game: the next maps only put the kept pixels on the card again. It was painted at the match's first
+// scorch mark (a ~275 ms freeze). The worker does pure maths into buffers sized beforehand (no engine calls, no allocation).
+const int SHEET_LEVELS = 8;
+struct PaintedSheet
 {
-	if (s_texture != nullptr || s_textureFailed)
-		return;
-	s_texture = NEW ScarTextureClass;
-	s_texture->Set_Texture_Name("ZHR_BattleScars");
-	std::vector<uint32_t> level((size_t)ATLAS_PIXELS * ATLAS_PIXELS), next;
-	paintAtlas(level.data());
+	std::vector<uint32_t> level[SHEET_LEVELS];	// full size, then each next smaller copy (each pixel the average of 2 x 2)
+	float extent[ATLAS_CELLS * ATLAS_CELLS];
+	unsigned char maxGrid[ATLAS_CELLS * ATLAS_CELLS * MAX_GRID * MAX_GRID];
+};
+PaintedSheet s_sheet;
+std::future<void> s_sheetJob;
+bool s_sheetStarted = false;
+
+void paintSheet(PaintedSheet* sheet)
+{
+	std::vector<uint32_t>& top = sheet->level[0];
+	paintAtlas(top.data());
 	// fpsnight: how far out from its middle each picture has any soot at all (the full-size sheet), so the ground beyond it
 	// is not cut and blended for nothing
 	for (int v = 0; v < ATLAS_CELLS * ATLAS_CELLS; ++v)
@@ -295,7 +306,7 @@ void ensureTexture()
 		float most2 = 0.0f;
 		for (int py = 0; py < CELL_PIXELS; ++py)
 		{
-			const uint32_t* line = level.data() + (size_t)(row * CELL_PIXELS + py) * ATLAS_PIXELS + (size_t)col * CELL_PIXELS;
+			const uint32_t* line = top.data() + (size_t)(row * CELL_PIXELS + py) * ATLAS_PIXELS + (size_t)col * CELL_PIXELS;
 			const float ly = ((float)py + 0.5f) * (2.0f / (float)CELL_PIXELS) - 1.0f;
 			for (int px = 0; px < CELL_PIXELS; ++px)
 			{
@@ -308,23 +319,67 @@ void ensureTexture()
 			}
 		}
 		const float reach = sqrtf(most2) + EXTENT_MARGIN;
-		s_extent[v] = reach < 1.0f ? reach : 1.0f;	// never more than before (the circle that fits the square)
+		sheet->extent[v] = reach < 1.0f ? reach : 1.0f;	// never more than before (the circle that fits the square)
 		// the strongest soot in each block of the picture (full size), for leaving out pieces that would blend nothing
 		const int block = CELL_PIXELS / MAX_GRID;
 		for (int by = 0; by < MAX_GRID; ++by)
 			for (int bx = 0; bx < MAX_GRID; ++bx)
 			{
-				unsigned top = 0;
+				unsigned topA = 0;
 				for (int py = by * block; py < (by + 1) * block; ++py)
 				{
-					const uint32_t* line = level.data() + (size_t)(row * CELL_PIXELS + py) * ATLAS_PIXELS + (size_t)col * CELL_PIXELS + (size_t)bx * block;
+					const uint32_t* line = top.data() + (size_t)(row * CELL_PIXELS + py) * ATLAS_PIXELS + (size_t)col * CELL_PIXELS + (size_t)bx * block;
 					for (int px = 0; px < block; ++px)
-						if ((line[px] >> 24) > top)
-							top = line[px] >> 24;
+						if ((line[px] >> 24) > topA)
+							topA = line[px] >> 24;
 				}
-				s_maxGrid[(size_t)v * MAX_GRID * MAX_GRID + (size_t)by * MAX_GRID + bx] = (unsigned char)top;
+				sheet->maxGrid[(size_t)v * MAX_GRID * MAX_GRID + (size_t)by * MAX_GRID + bx] = (unsigned char)topA;
 			}
 	}
+	int size = ATLAS_PIXELS;
+	for (int mip = 1; mip < SHEET_LEVELS && size > 1; ++mip)
+	{
+		halve(sheet->level[mip - 1].data(), size, sheet->level[mip].data());
+		size /= 2;
+	}
+}
+
+/// Starts painting the sheet on a worker thread (once per run of the game).
+void startSheet()
+{
+	if (s_sheetStarted)
+		return;
+	s_sheetStarted = true;
+	int size = ATLAS_PIXELS;
+	for (int mip = 0; mip < SHEET_LEVELS; ++mip)
+	{
+		s_sheet.level[mip].resize((size_t)size * size);	// sized here (main thread): the worker allocates nothing
+		size = size > 1 ? size / 2 : 1;
+	}
+	try
+	{
+		s_sheetJob = std::async(std::launch::async, []() { paintSheet(&s_sheet); });
+	}
+	catch (...)
+	{
+		s_sheetJob = std::future<void>();
+		paintSheet(&s_sheet);	// no worker thread to be had: paint it here
+	}
+}
+
+void ensureTexture()
+{
+	if (s_texture != nullptr || s_textureFailed)
+		return;
+	const DWORD t0 = GetTickCount();
+	startSheet();
+	if (s_sheetJob.valid())
+		s_sheetJob.wait();	// normally long done: the map's loading started it
+	const DWORD waited = GetTickCount() - t0;
+	s_texture = NEW ScarTextureClass;
+	s_texture->Set_Texture_Name("ZHR_BattleScars");
+	memcpy(s_extent, s_sheet.extent, sizeof(s_extent));
+	memcpy(s_maxGrid, s_sheet.maxGrid, sizeof(s_maxGrid));
 	s_maxGridReady = true;
 	{
 		char line[160] = "";
@@ -333,7 +388,7 @@ void ensureTexture()
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterBattleScars: picture reach%s", line);
 	}
 	int size = ATLAS_PIXELS;
-	for (unsigned mip = 0; mip < 8 && size >= 1; ++mip)
+	for (unsigned mip = 0; mip < (unsigned)SHEET_LEVELS && size >= 1; ++mip)
 	{
 		SurfaceClass* surf = s_texture->Get_Surface_Level(mip);
 		if (surf == nullptr)
@@ -342,6 +397,7 @@ void ensureTexture()
 				s_textureFailed = true;
 			break;
 		}
+		const std::vector<uint32_t>& level = s_sheet.level[mip];
 		if (size == CPU_PIXELS)
 		{
 			s_cpuAlpha.resize((size_t)size * size);
@@ -361,9 +417,6 @@ void ensureTexture()
 		REF_PTR_RELEASE(surf);
 		if (size == 1)
 			break;
-		next.resize((size_t)(size / 2) * (size / 2));
-		halve(level.data(), size, next.data());
-		level.swap(next);
 		size /= 2;
 	}
 	if (s_textureFailed)
@@ -371,6 +424,9 @@ void ensureTexture()
 		REF_PTR_RELEASE(s_texture);
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterBattleScars: could not make the ZHR_BattleScars texture, marks are not drawn");
 	}
+	else
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterBattleScars: ZHR_BattleScars texture on the card in %u ms (%u ms of it waiting for the painting)",
+			(unsigned)(GetTickCount() - t0), (unsigned)waited);
 }
 
 unsigned lightColour()
@@ -1338,6 +1394,12 @@ void W3DRemasterBattleScars_Invalidate()
 {
 	for (Tile& t : s_tiles)
 		t.dirty = TRUE;
+}
+
+void W3DRemasterBattleScars_Prepare()
+{
+	if (RemasterBattleScars_On())
+		startSheet();
 }
 
 void W3DRemasterBattleScars_ReleaseResources()

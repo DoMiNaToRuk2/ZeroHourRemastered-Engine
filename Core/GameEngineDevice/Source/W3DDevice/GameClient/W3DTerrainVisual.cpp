@@ -652,6 +652,8 @@ Bool W3DTerrainVisual::load( AsciiString filename )
 	RemasterNewFire_Prepare();
 	W3DRemasterDebris_Prepare();	// the debris models now, not at the first building collapse (100+ ms)
 	W3DRemasterFeatures_Prepare();	// the renderer's fx, heat haze and night light objects now, not at their first use
+	W3DRemasterBattleScars_Prepare();	// fpsnight: the scorch-mark pictures now (worker thread), not at the first scorch mark
+	W3DRemasterCraters_Prepare();	// ... and the crater pictures for this map's sun, not at the first crater
 
 #if defined(RTS_DEBUG)
 	// Icon drawing utility object for pathfinding.

@@ -49,3 +49,6 @@ void W3DRemasterBattleScars_Invalidate();
 
 /// Let go of the vertex buffers and the texture (device reset / map resources freed). The marks are kept.
 void W3DRemasterBattleScars_ReleaseResources();
+
+/// While a map loads (W3DTerrainVisual::load): starts painting the picture sheet on a worker thread, once per run of the game.
+void W3DRemasterBattleScars_Prepare();

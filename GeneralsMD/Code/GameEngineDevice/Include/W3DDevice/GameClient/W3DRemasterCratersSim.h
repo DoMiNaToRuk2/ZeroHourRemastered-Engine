@@ -123,8 +123,10 @@ namespace ZHRCraters
 	const int VARIANTS = SHALLOW + 1;				///< different crater pictures
 	const int MAX_CAP = 256;
 	const int SPARE = 16;				///< craters still fading out may sit on top of the cap
-	const unsigned int FADE_IN = 10;	///< logic frames (the explosion's flash hides it)
-	const unsigned int FADE_OUT = 240;	///< logic frames (8 s): the oldest crater melts away when a new one needs its place
+	const unsigned int FADE_IN = 10;	///< 30ths of a second (the explosion's flash hides it)
+	const unsigned int FADE_OUT = 240;	///< 30ths of a second (8 s): the oldest crater melts away when a new one needs its place
+	const unsigned int LIFE_SECONDS = 300;	///< fpsnight: a crater stays at full strength for 5 minutes of game time ...
+	const unsigned int AGE_FADE_SECONDS = 30;	///< ... then melts over 30 s into the scorch mark that lies under it (15-minute life)
 
 	struct Crater
 	{
@@ -141,11 +143,25 @@ namespace ZHRCraters
 		Crater c[MAX_CAP + SPARE];
 		int count;
 		int cap;
-		unsigned int added, merged, retired;
+		unsigned int rate;		///< logic frames a second (the fade times above are in 30ths of a second)
+		unsigned int life;		///< logic frames at full strength, 0 = no timed fade
+		unsigned int added, merged, retired, expired;
 
-		Pool() : count(0), cap(96), added(0), merged(0), retired(0) {}
-		void clear() { count = 0; added = merged = retired = 0; }
+		Pool() : count(0), cap(96), rate(30), life(LIFE_SECONDS * 30), added(0), merged(0), retired(0), expired(0) {}
+		void clear() { count = 0; added = merged = retired = expired = 0; }
 		void setCap(int n) { cap = n < 0 ? 0 : (n > MAX_CAP ? MAX_CAP : n); }
+		/// Logic rate (30 classic, 60 here) and full-strength life in seconds (0 = forever).
+		void setRate(unsigned int perSecond, unsigned int lifeSeconds = LIFE_SECONDS)
+		{
+			rate = perSecond == 0 ? 30 : perSecond;
+			life = lifeSeconds * rate;
+		}
+		unsigned int fadeIn() const { unsigned int f = FADE_IN * rate / 30; return f == 0 ? 1 : f; }
+		unsigned int fadeOut() const { unsigned int f = FADE_OUT * rate / 30; return f == 0 ? 1 : f; }
+		unsigned int ageFade() const { unsigned int f = AGE_FADE_SECONDS * rate; return f == 0 ? 1 : f; }
+		/// How long the fade that started at fadeFrom lasts: the long one for a crater that grew old, the short one for a
+		/// crater pushed out by the cap.
+		unsigned int fadeLength(const Crater& k) const { return (life != 0 && k.fadeFrom == k.born + life) ? ageFade() : fadeOut(); }
 
 		void removeAt(int i)
 		{
@@ -155,31 +171,38 @@ namespace ZHRCraters
 		}
 
 		/// How visible a crater is at a logic frame, 0..1.
-		static float alpha(const Crater& k, unsigned int frame)
+		float alpha(const Crater& k, unsigned int frame) const
 		{
 			float a = 1.0f;
-			if (frame < k.born + FADE_IN)
-				a = frame <= k.born ? 0.0f : (float)(frame - k.born) / (float)FADE_IN;
+			const unsigned int in = fadeIn();
+			if (frame < k.born + in)
+				a = frame <= k.born ? 0.0f : (float)(frame - k.born) / (float)in;
 			if (k.fadeFrom != 0)
 			{
-				const float f = frame <= k.fadeFrom ? 1.0f : 1.0f - (float)(frame - k.fadeFrom) / (float)FADE_OUT;
+				const float f = frame <= k.fadeFrom ? 1.0f : 1.0f - (float)(frame - k.fadeFrom) / (float)fadeLength(k);
 				a *= f < 0.0f ? 0.0f : f;
 			}
 			return a;
 		}
 
-		/// Drops the craters that have faded out. Returns true when any is still fading (in or out).
+		/// Starts the slow fade of craters older than `life`, drops the craters that have faded out. Returns true when any is
+		/// still fading (in or out).
 		bool age(unsigned int frame)
 		{
 			bool moving = false;
 			for (int i = count - 1; i >= 0; --i)
 			{
-				if (c[i].fadeFrom != 0 && frame >= c[i].fadeFrom + FADE_OUT)
+				if (c[i].fadeFrom == 0 && life != 0 && frame >= c[i].born + life && c[i].born + life != 0)
+				{
+					c[i].fadeFrom = c[i].born + life;	// fades from the moment it grew old (also when found late)
+					++expired;
+				}
+				if (c[i].fadeFrom != 0 && frame >= c[i].fadeFrom + fadeLength(c[i]))
 				{
 					removeAt(i);
 					++retired;
 				}
-				else if (c[i].fadeFrom != 0 || frame < c[i].born + FADE_IN)
+				else if (c[i].fadeFrom != 0 || frame < c[i].born + fadeIn())
 					moving = true;
 			}
 			return moving;
@@ -210,10 +233,13 @@ namespace ZHRCraters
 					{
 						// hit again while melting away: it stays (starts where its fade had got to)
 						const float a = alpha(c[i], frame);
+						const unsigned int in = (unsigned int)(a * (float)fadeIn());
 						c[i].fadeFrom = 0;
-						c[i].born = frame >= (unsigned int)(a * FADE_IN) ? frame - (unsigned int)(a * FADE_IN) : 0;
+						c[i].born = frame >= in ? frame - in : 0;
 						changed = true;
 					}
+					else if (frame >= c[i].born + fadeIn())
+						c[i].born = frame - fadeIn();	// a fresh blast in the same hole: its 5 minutes start again (no visible change)
 					return changed;
 				}
 			}
@@ -223,16 +249,29 @@ namespace ZHRCraters
 					++staying;
 			if (staying >= cap)
 			{
-				for (int i = 0; i < count; ++i)		// the list is in order of age: the first one still staying is the oldest
-					if (c[i].fadeFrom == 0)
-					{
-						c[i].fadeFrom = frame > 0 ? frame : 1;
-						break;
-					}
+				int oldest = -1;		// a hit again crater counts as new, so look for the oldest one still staying
+				for (int i = 0; i < count; ++i)
+					if (c[i].fadeFrom == 0 && (oldest < 0 || c[i].born < c[oldest].born))
+						oldest = i;
+				if (oldest >= 0)
+					c[oldest].fadeFrom = frame > 0 ? frame : 1;
 			}
 			if (count >= cap + SPARE || count >= MAX_CAP + SPARE)
 			{
-				removeAt(0);		// a storm of blasts: the oldest goes at once
+				// a storm of blasts: the faintest of the fading ones goes at once (the oldest one when none is fading)
+				int gone = 0;
+				float faintest = 2.0f;
+				for (int i = 0; i < count; ++i)
+					if (c[i].fadeFrom != 0)
+					{
+						const float a = alpha(c[i], frame);
+						if (a < faintest)
+						{
+							faintest = a;
+							gone = i;
+						}
+					}
+				removeAt(gone);
 				++retired;
 			}
 			Crater& k = c[count++];
