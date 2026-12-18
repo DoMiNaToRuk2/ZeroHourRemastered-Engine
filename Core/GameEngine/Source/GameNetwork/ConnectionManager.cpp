@@ -4004,13 +4004,18 @@ Int ConnectionManager::destroyAuthoritySlot(Int target)
 
 Bool ConnectionManager::removeDestroyedPlayer(Int slot, Int author)
 {
-	if (slot < 0 || slot >= MAX_SLOTS || m_disconnectManager == nullptr || !isPlayerConnected(slot))
+	if (slot < 0 || slot >= MAX_SLOTS || m_disconnectManager == nullptr)
 	{
 		return FALSE;
 	}
 	if (!GenOnlineReferee::AcceptsDestroy(author, destroyAuthoritySlot(slot)))
 	{
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "[DISCONNECT] destroy of slot %d from slot %d does not remove it, slot %d authors removals", slot, author, destroyAuthoritySlot(slot));
+		return FALSE;
+	}
+	m_disconnectManager->noteAcceptedDestroy(slot);
+	if (!isPlayerConnected(slot))
+	{
 		return FALSE;
 	}
 	if (slot == (Int)m_localSlot)

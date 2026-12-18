@@ -87,10 +87,16 @@ DisconnectManager::DisconnectManager()
 #else
 		m_heldRemovalFrom[i] = -1;
 		m_heldRemovalFrame[i] = 0;
+		m_removalPending[i] = FALSE;
+		m_destroyAccepted[i] = FALSE;
+		m_authorityDestroyEpoch[i] = -1;
 #endif
 #endif
 	}
 
+#if defined(GENONLINE) && !RETAIL_COMPATIBLE_NETWORKING
+	m_removalEpoch = 0;
+#endif
 	m_packetRouterTimeout = 0;
 	for( i = 0; i < MAX_SLOTS -1; ++i) {
 		m_playerTimeouts[i] = 0;
@@ -149,6 +155,9 @@ void DisconnectManager::init() {
 #else
 		m_heldRemovalFrom[i] = -1;
 		m_heldRemovalFrame[i] = 0;
+		m_removalPending[i] = FALSE;
+		m_destroyAccepted[i] = FALSE;
+		m_authorityDestroyEpoch[i] = -1;
 #endif
 		m_destroySent[i] = FALSE;
 #endif
@@ -169,6 +178,9 @@ void DisconnectManager::init() {
 
 #if defined(GENONLINE)
 	m_nextRefereeReportMs = 0;
+#if !RETAIL_COMPATIBLE_NETWORKING
+	m_removalEpoch = 0;
+#endif
 	GenOnlineReferee::Orders().Begin(0);
 	GenOnlineBridge::Book().Begin(0);
 #endif
@@ -237,17 +249,7 @@ void DisconnectManager::update(ConnectionManager *conMgr) {
 		}
 	}
 #if !RETAIL_COMPATIBLE_NETWORKING
-	// GenOnline @bugfix arcticdolphin 18/12/2026 A referee order removes the player through a destroy command on a frame nobody has run yet, so a player that is not stalled leaves on the same frame everywhere.
-	for (Int slot = 0; slot < MAX_SLOTS; ++slot)
-	{
-		if (slot == (Int)conMgr->getLocalPlayerID() || m_destroySent[slot] || !conMgr->isPlayerConnected(slot) || !HasRefereeOrder(slot))
-			continue;
-		if (conMgr->destroyAuthoritySlot(slot) == (Int)conMgr->getLocalPlayerID())
-		{
-			NetworkLog(ELogVerbosity::LOG_RELEASE, "[DISCONNECT] referee order for slot %d, destroy queued for frame %u", slot, TheNetwork->getExecutionFrame() + 1);
-			sendPlayerDestruct(slot, conMgr);
-		}
-	}
+	sendAuthorityDestroys(conMgr);
 #endif
 #endif
 	if (m_lastFrameTime == -1) {
@@ -664,6 +666,7 @@ void DisconnectManager::processDisconnectPlayer(NetCommandMsg *msg, ConnectionMa
 	if (cmdMsg->getDisconnectFrame() < TheGameLogic->getFrame())
 	{
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "[DISCONNECT] removal of slot %d from slot %d for frame %u arrived on frame %u, left to the destroy command", slot, msg->getPlayerID(), cmdMsg->getDisconnectFrame(), TheGameLogic->getFrame());
+		m_removalPending[slot] = TRUE;
 		return;
 	}
 	// The acting referee's frame can arrive before the service order.
@@ -1144,10 +1147,9 @@ void DisconnectManager::disconnectPlayer(Int slot, ConnectionManager *conMgr) {
 			conMgr->resendPendingCommands();
 		}
 #if defined(GENONLINE) && !RETAIL_COMPATIBLE_NETWORKING
-		// GenOnline @bugfix arcticdolphin 18/12/2026 Only a destroy from the removal authority takes a player out on a client that missed the removal frame, so that slot sends one for every removal it applies.
-		if (!m_destroySent[slot] && (conMgr->destroyAuthoritySlot(slot) == (Int)conMgr->getLocalPlayerID())) {
-			sendPlayerDestruct(slot, conMgr);
-		}
+		// GenOnline @bugfix arcticdolphin 18/12/2026 Only a destroy from the removal authority takes a player out on a client that missed the removal frame, so the authority owes one for every removal and sends it again after each change of authority.
+		m_removalPending[slot] = TRUE;
+		++m_removalEpoch;
 #endif
 	}
 }
@@ -1313,6 +1315,7 @@ void DisconnectManager::processHeldRemovals(ConnectionManager *conMgr) {
 		if (TheGameLogic->getFrame() > m_heldRemovalFrame[slot])
 		{
 			NetworkLog(ELogVerbosity::LOG_RELEASE, "[DISCONNECT] held removal of slot %d for frame %u passed on frame %u, left to the destroy command", slot, m_heldRemovalFrame[slot], TheGameLogic->getFrame());
+			m_removalPending[slot] = TRUE;
 			m_heldRemovalFrom[slot] = -1;
 			continue;
 		}
@@ -1524,6 +1527,34 @@ Bool DisconnectManager::isPlayerOutOfGame(Int slot, ConnectionManager *conMgr) {
 		return FALSE;
 	}
 	return (isPlayerInGame(transSlot, conMgr) == FALSE);
+}
+
+// GenOnline @bugfix arcticdolphin 18/12/2026 A referee order removes the player through a destroy command on a frame nobody has run yet, so a player that is not stalled leaves on the same frame everywhere.
+void DisconnectManager::sendAuthorityDestroys(ConnectionManager *conMgr) {
+	const Int localSlot = (Int)conMgr->getLocalPlayerID();
+	for (Int slot = 0; slot < MAX_SLOTS; ++slot) {
+		if ((slot == localSlot) || (m_authorityDestroyEpoch[slot] == m_removalEpoch)) {
+			continue;
+		}
+		if ((m_removalPending[slot] == FALSE) && !(conMgr->isPlayerConnected(slot) && HasRefereeOrder(slot))) {
+			continue;
+		}
+		if (conMgr->destroyAuthoritySlot(slot) != localSlot) {
+			continue;
+		}
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "[DISCONNECT] removal authority destroy for slot %d queued for frame %u", slot, TheNetwork->getExecutionFrame() + 1);
+		m_authorityDestroyEpoch[slot] = m_removalEpoch;
+		m_destroySent[slot] = FALSE;
+		sendPlayerDestruct(slot, conMgr);
+	}
+}
+
+// The first accepted destroy of a slot runs on one frame everywhere and can change the authority for other slots, so the owed destroys go out again.
+void DisconnectManager::noteAcceptedDestroy(Int slot) {
+	if ((slot >= 0) && (slot < MAX_SLOTS) && (m_destroyAccepted[slot] == FALSE)) {
+		m_destroyAccepted[slot] = TRUE;
+		++m_removalEpoch;
+	}
 }
 
 void DisconnectManager::removeDestroyedPlayer(Int slot, ConnectionManager *conMgr) {
