@@ -77,6 +77,33 @@ void (*W3DAssetManager_RecolorHook)(IDirect3DBaseTexture8* recolored, const char
 // classic recolour below already makes for each team colour. Off (the default) = nothing is set.
 #include "GameNetwork/GenOnline/GenOnlineInclude.h"	// NetworkLog (release log)
 bool RemasterTeamGlow_On();	// GlobalData.cpp: Options.ini RemasterTeamGlow / -remasterTeamGlow on|off
+// 0 Hour Remastered smoothness checks: a model made or loaded for the first time during a match can stall a frame (its file, its
+// textures, its team-colour copies). Each one that took 8 ms or more is written to the release log with its name, the first 120 of
+// a session, next to the long-frame log. Reads the clock only.
+namespace
+{
+struct RemasterLoadTimer
+{
+	const char* what;
+	const char* name;
+	LARGE_INTEGER t0;
+	RemasterLoadTimer(const char* w, const char* n) : what(w), name(n) { QueryPerformanceCounter(&t0); }
+	~RemasterLoadTimer()
+	{
+		static unsigned s_logged = 0;
+		LARGE_INTEGER t1, f;
+		QueryPerformanceCounter(&t1);
+		QueryPerformanceFrequency(&f);
+		const double ms = (double)(t1.QuadPart - t0.QuadPart) * 1000.0 / (double)f.QuadPart;
+		if (ms >= 8.0 && s_logged < 120)
+		{
+			++s_logged;
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterModelLoad: %s %s took %.1f ms", what, name != nullptr ? name : "?", ms);
+		}
+	}
+};
+}
+
 static const float REMASTER_TEAM_GLOW = 0.6f;	// the designed strength (0.35 was invisible on the sv5q board; 0.6 = lit paint, not neon): this share of the team colour is given off as light
 
 // 0 Hour Remastered (RemasterTeamGlow, textures): most models carry their team colour inside a ZHC* texture that the recolour below
@@ -851,6 +878,7 @@ RenderObjClass * W3DAssetManager::Create_Render_Obj(
 	const char *newTexture
 )
 {
+	RemasterLoadTimer remasterTimer("model", name);
 	#ifdef DUMP_PERF_STATS
 	__int64 startTime64,endTime64;
 	GetPrecisionTimer(&startTime64);
@@ -1121,6 +1149,7 @@ static Int Load_3D_Asset_Recursions=0;
 //---------------------------------------------------------------------
 bool W3DAssetManager::Load_3D_Assets( const char * filename )
 {
+	RemasterLoadTimer remasterTimer("file", filename);
 #ifdef DUMP_PERF_STATS
 		Load_3D_Asset_Recursions++;
 

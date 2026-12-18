@@ -933,6 +933,28 @@ void TextureLoader::Request_Thumbnail(TextureBaseClass *tc)
 }
 
 
+// 0 Hour Remastered smoothness checks: a texture loaded on the main thread during a match (a model's first use) can stall a frame.
+// Each load that took 8 ms or more is written to the release log with its file, the first 120 of a session. Reads the clock only.
+static LONGLONG Remaster_Load_Clock()
+{
+	LARGE_INTEGER t;
+	QueryPerformanceCounter(&t);
+	return t.QuadPart;
+}
+
+static void Remaster_Log_Slow_Load(const char* what, TextureBaseClass* tc, LONGLONG t0)
+{
+	static unsigned s_logged = 0;
+	LARGE_INTEGER f;
+	QueryPerformanceFrequency(&f);
+	const double ms = (double)(Remaster_Load_Clock() - t0) * 1000.0 / (double)f.QuadPart;
+	if (ms >= 8.0 && s_logged < 120)
+	{
+		++s_logged;
+		DX8Wrapper::GenOnline_Log("RemasterTextureLoad: %s %s took %.1f ms", what, tc != nullptr ? tc->Get_Full_Path().str() : "?", ms);
+	}
+}
+
 void TextureLoader::Request_Background_Loading(TextureBaseClass *tc)
 {
 	WWPROFILE(("TextureLoader::Request_Background_Loading()"));
@@ -1009,7 +1031,9 @@ void TextureLoader::Request_Foreground_Loading(TextureBaseClass *tc)
 		}
 
 		// finish loading the task and destroy it.
+		const LONGLONG remasterT0 = Remaster_Load_Clock();
 		task->Finish_Load();
+		Remaster_Log_Slow_Load("now", tc, remasterT0);
 		task->Destroy();
 
 	} else {
@@ -1198,7 +1222,10 @@ void TextureLoader::Begin_Load_And_Queue(TextureLoadTaskClass *task)
 	// should only be called from the DX8 thread.
 	WWASSERT(Is_DX8_Thread());
 
-	if (task->Begin_Load()) {
+	const LONGLONG remasterT0 = Remaster_Load_Clock();
+	const bool remasterBegun = task->Begin_Load();
+	Remaster_Log_Slow_Load("begin", task->Peek_Texture(), remasterT0);
+	if (remasterBegun) {
 		// add to front of background queue. This means the
 		// background load thread will service tasks in LIFO
 		// (last in, first out) order.
