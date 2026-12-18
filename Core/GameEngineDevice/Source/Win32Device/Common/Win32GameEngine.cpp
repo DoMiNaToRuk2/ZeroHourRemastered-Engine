@@ -306,7 +306,9 @@ void Win32GameEngine::update()
 void Win32GameEngine::serviceWindowsOS()
 {
 	MSG msg;
+#if !defined(GENONLINE)
   Int returnValue;
+#endif
 
 #if defined(GENONLINE)
 	// The modal loop that runs the frame pumps the messages itself.
@@ -322,16 +324,15 @@ void Win32GameEngine::serviceWindowsOS()
 	//
 #if defined(GENONLINE)
 	// W variants: an A pump would convert the Unicode window's WM_CHAR back to the code page
-	while( PeekMessageW( &msg, nullptr, 0, 0, PM_NOREMOVE ) )
+	// GenOnline @bugfix arcticdolphin 18/12/2026 The pump removes each message as it peeks it, because a blocking GetMessage waits on while a keyboard hook eats every key message, as the language switcher does with a held Windows key, and the match stalls.
+	while( PeekMessageW( &msg, nullptr, 0, 0, PM_REMOVE ) )
 #else
 	while( PeekMessage( &msg, nullptr, 0, 0, PM_NOREMOVE ) )
 #endif
 	{
 
+#if !defined(GENONLINE)
 		// get the message
-#if defined(GENONLINE)
-		returnValue = GetMessageW( &msg, nullptr, 0, 0 );
-#else
 		returnValue = GetMessage( &msg, nullptr, 0, 0 );
 #endif
 
