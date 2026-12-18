@@ -1,6 +1,10 @@
 #include <gtest/gtest.h>
 
 #include "GameNetwork/GenOnline/MatchKeys.h"
+#include "GameNetwork/GenOnline/SignedBytes.h"
+
+#include <algorithm>
+#include <string>
 
 namespace
 {
@@ -81,7 +85,7 @@ TEST(GenOnlineMatchKeys, APeerKeyEqualToTheServiceCopyIsAccepted)
 	ASSERT_TRUE(two.BeginLobby(2));
 	one.SetServiceKeys(ServiceCopy(two));
 	EXPECT_TRUE(Announce(two, one));
-	EXPECT_EQ(one.FindServiceKeyMismatch(), -1);
+	EXPECT_TRUE(one.AdoptServiceKeys({ 2 }).empty());
 }
 
 TEST(GenOnlineMatchKeys, APeerKeyThatDiffersFromTheServiceCopyIsRejected)
@@ -97,7 +101,7 @@ TEST(GenOnlineMatchKeys, APeerKeyThatDiffersFromTheServiceCopyIsRejected)
 	EXPECT_FALSE(one.HasPeerKey(2));
 }
 
-TEST(GenOnlineMatchKeys, AKeyHeldBeforeTheServiceCopyArrivesIsFoundWhenItDiffers)
+TEST(GenOnlineMatchKeys, TheServiceCopyReplacesADifferentKeyHeldBeforeItArrived)
 {
 	MatchKeys one;
 	MatchKeys two;
@@ -107,7 +111,28 @@ TEST(GenOnlineMatchKeys, AKeyHeldBeforeTheServiceCopyArrivesIsFoundWhenItDiffers
 	ASSERT_TRUE(impostor.BeginLobby(2));
 	ASSERT_TRUE(Announce(impostor, one));
 	one.SetServiceKeys(ServiceCopy(two));
-	EXPECT_EQ(one.FindServiceKeyMismatch(), 2);
+	EXPECT_EQ(one.AdoptServiceKeys({ 2 }), std::vector<int64_t>({ 2 }));
+	ASSERT_TRUE(one.BeginMatch(9, { 2 }));
+
+	two.BeginMatch(9, { 1 });
+	impostor.BeginMatch(9, { 1 });
+	const uint8_t data[] = { 1, 2, 3 };
+	uint8_t signature[MatchKeys::SIGNATURE_SIZE];
+	ASSERT_TRUE(impostor.Sign(data, sizeof(data), signature));
+	EXPECT_FALSE(one.Verify(2, data, sizeof(data), signature));
+	ASSERT_TRUE(two.Sign(data, sizeof(data), signature));
+	EXPECT_TRUE(one.Verify(2, data, sizeof(data), signature));
+}
+
+TEST(GenOnlineMatchKeys, TheServiceCopyStandsInForAKeyThatNeverArrived)
+{
+	MatchKeys one;
+	MatchKeys two;
+	ASSERT_TRUE(one.BeginLobby(1));
+	ASSERT_TRUE(two.BeginLobby(2));
+	one.SetServiceKeys(ServiceCopy(two));
+	EXPECT_TRUE(one.AdoptServiceKeys({ 2 }).empty());
+	EXPECT_TRUE(one.HasPeerKey(2));
 }
 
 TEST(GenOnlineMatchKeys, AUserWithoutAServiceCopyKeepsTheConnectionKey)
@@ -121,5 +146,47 @@ TEST(GenOnlineMatchKeys, AUserWithoutAServiceCopyKeepsTheConnectionKey)
 	one.SetServiceKeys(ServiceCopy(two));
 	EXPECT_TRUE(Announce(three, one));
 	EXPECT_FALSE(one.HasServiceKey(3));
-	EXPECT_EQ(one.FindServiceKeyMismatch(), -1);
+	EXPECT_TRUE(one.AdoptServiceKeys({ 2, 3 }).empty());
+	EXPECT_TRUE(one.HasPeerKey(3));
+}
+
+namespace
+{
+std::vector<uint8_t> FromHex(const char* hex)
+{
+	std::vector<uint8_t> bytes;
+	for (size_t i = 0; hex[i] != '\0' && hex[i + 1] != '\0'; i += 2)
+	{
+		const std::string pair(hex + i, 2);
+		bytes.push_back(static_cast<uint8_t>(std::stoul(pair, nullptr, 16)));
+	}
+	return bytes;
+}
+}
+
+// Shared with the service tests: match 0x0123456789abcdef, user 4242, slot 3, frame 300, no commands.
+TEST(GenOnlineMatchKeys, TheGoldenSignedFrameIsBuiltAndVerified)
+{
+	const std::vector<uint8_t> expected = FromHex("474f534601efcdab89674523019210000000000000032c0100000000");
+	const std::vector<uint8_t> publicKey = FromHex("79b5562e8fe654f94078b112e8a98ba7901f853ae695bed7e0e3910bad049664");
+	const std::vector<uint8_t> signature = FromHex("725572f31b35a5dd7798032c58e7196d89524c9f31c109e841378a33a71def4b"
+		"8096ab2cfa7054d97dffd74049968842e7ce5768c1d4113b13b1f2c4608bec08");
+
+	std::vector<uint8_t> built;
+	GenOnlineSignedBytes::AppendHeader(built, 'F', 0x0123456789abcdefULL, 4242, 3);
+	GenOnlineSignedBytes::AppendLittleEndian(built, 300, 4);
+	GenOnlineSignedBytes::AppendLittleEndian(built, 0, 2);
+	EXPECT_EQ(built, expected);
+
+	MatchKeys verifier;
+	ASSERT_TRUE(verifier.BeginLobby(1));
+	std::map<int64_t, std::array<uint8_t, MatchKeys::PUBLIC_KEY_SIZE>> service;
+	std::copy(publicKey.begin(), publicKey.end(), service[4242].begin());
+	verifier.SetServiceKeys(service);
+	EXPECT_TRUE(verifier.AdoptServiceKeys({ 4242 }).empty());
+	ASSERT_TRUE(verifier.BeginMatch(0x0123456789abcdefULL, { 4242 }));
+	ASSERT_EQ(signature.size(), static_cast<size_t>(MatchKeys::SIGNATURE_SIZE));
+	EXPECT_TRUE(verifier.Verify(4242, built.data(), built.size(), signature.data()));
+	built[built.size() - 3] ^= 1;
+	EXPECT_FALSE(verifier.Verify(4242, built.data(), built.size(), signature.data()));
 }

@@ -331,17 +331,29 @@ bool MatchKeys::OnAnnouncement(int64_t connectionUserID, const uint8_t* data, si
 	return true;
 }
 
-int64_t MatchKeys::FindServiceKeyMismatch() const
+std::vector<int64_t> MatchKeys::AdoptServiceKeys(const std::set<int64_t>& peers)
 {
-	for (const auto& entry : m_peerKeys)
+	std::vector<int64_t> differed;
+	for (int64_t userID : peers)
 	{
-		const auto service = m_serviceKeys.find(entry.first);
-		if (service != m_serviceKeys.end() && service->second != entry.second)
+		const auto service = m_serviceKeys.find(userID);
+		if (service == m_serviceKeys.end() || userID == m_localUserID)
 		{
-			return entry.first;
+			continue;
 		}
+		const auto held = m_peerKeys.find(userID);
+		if (held != m_peerKeys.end() && held->second == service->second)
+		{
+			continue;
+		}
+		if (held != m_peerKeys.end())
+		{
+			differed.push_back(userID);
+		}
+		FreePeerKeyObject(userID);
+		m_peerKeys[userID] = service->second;
 	}
-	return -1;
+	return differed;
 }
 
 bool MatchKeys::OnStatus(int64_t connectionUserID, const uint8_t* data, size_t len, const char*& reason, bool& changed)

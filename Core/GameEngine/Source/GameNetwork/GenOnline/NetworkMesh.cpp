@@ -1066,17 +1066,6 @@ bool NetworkMesh::BeginMatchKeys()
 		return false;
 	}
 
-	// the keys came in while the lobby was open, a launch never waits for one
-	for (int64_t userID : peers)
-	{
-		if (!m_matchKeys.HasPeerKey(userID))
-		{
-			NetworkLog(ELogVerbosity::LOG_RELEASE, "[KEYS] No key of user %lld in the roster of the match", static_cast<long long>(userID));
-			EndMatchKeys();
-			return false;
-		}
-	}
-
 	// The service copy of each key binds it, so the referee checks bridged frames against the same keys the peers use.
 	std::map<int64_t, std::array<uint8_t, MatchKeys::PUBLIC_KEY_SIZE>> serviceKeys;
 	if (lobby->GetCurrentMatchKeys().has_value())
@@ -1097,13 +1086,23 @@ bool NetworkMesh::BeginMatchKeys()
 		}
 	}
 	m_matchKeys.SetServiceKeys(serviceKeys);
-	const int64_t mismatch = m_matchKeys.FindServiceKeyMismatch();
-	if (mismatch >= 0)
+	// The service copy wins over an announced key, so a peer that announced another key fails verification everywhere and leaves by the normal rules.
+	for (int64_t userID : m_matchKeys.AdoptServiceKeys(peers))
 	{
-		NetworkLog(ELogVerbosity::LOG_RELEASE, "[KEYS] The key of user %lld differs from the one the service registered", static_cast<long long>(mismatch));
-		EndMatchKeys();
-		return false;
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "[KEYS] The key user %lld announced differs from the one the service registered, the service copy is used", static_cast<long long>(userID));
 	}
+
+	// the keys came in while the lobby was open, a launch never waits for one
+	for (int64_t userID : peers)
+	{
+		if (!m_matchKeys.HasPeerKey(userID))
+		{
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "[KEYS] No key of user %lld in the roster of the match", static_cast<long long>(userID));
+			EndMatchKeys();
+			return false;
+		}
+	}
+
 	for (int64_t userID : peers)
 	{
 		if (!m_matchKeys.HasServiceKey(userID))

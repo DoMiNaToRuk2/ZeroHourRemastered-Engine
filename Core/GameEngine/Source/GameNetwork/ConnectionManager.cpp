@@ -71,6 +71,7 @@
 #include "GameNetwork/GenOnline/GenOnlineMapArchive.h"
 #include "GameNetwork/GenOnline/GenOnlineMatchEvents.h"
 #include "GameNetwork/GenOnline/GenOnlineBridge.h"
+#include "GameNetwork/GenOnline/SignedBytes.h"
 #include "GameNetwork/GenOnline/GenOnlineLobbyInterface.h"
 #include "GameNetwork/GenOnline/GenOnlineReferee.h"
 #include "GameClient/GenOnlineChatWrap.h"
@@ -998,20 +999,11 @@ static MatchKeys *activeMatchKeys() {
 }
 
 static void appendBytes(std::vector<UnsignedByte> &out, UnsignedInt64 value, Int count) {
-	for (Int i = 0; i < count; ++i) {
-		out.push_back((UnsignedByte)(value >> (8 * i)));
-	}
+	GenOnlineSignedBytes::AppendLittleEndian(out, value, count);
 }
 
 static void appendSignedHeader(std::vector<UnsignedByte> &out, Char kind, UnsignedInt64 matchID, Int64 userID, Int slot) {
-	out.push_back('G');
-	out.push_back('O');
-	out.push_back('S');
-	out.push_back((UnsignedByte)kind);
-	out.push_back(1); // version
-	appendBytes(out, matchID, 8);
-	appendBytes(out, (UnsignedInt64)userID, 8);
-	out.push_back((UnsignedByte)slot);
+	GenOnlineSignedBytes::AppendHeader(out, kind, matchID, userID, slot);
 }
 
 // The command as the full packet format writes it, without the relay mask that differs per hop.
