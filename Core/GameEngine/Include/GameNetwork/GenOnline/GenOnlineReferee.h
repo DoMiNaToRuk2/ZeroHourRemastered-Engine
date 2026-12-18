@@ -4,11 +4,65 @@
 #include <chrono>
 #include <cstdint>
 #include <mutex>
+#include <optional>
 #include <set>
+#include <utility>
 #include <vector>
 
 namespace GenOnlineReferee
 {
+
+template<class Eligible>
+int FirstEligibleReferee(const std::vector<int>& slots, int removed, Eligible eligible)
+{
+	for (int slot : slots)
+		if (slot != removed && eligible(slot))
+			return slot;
+	return -1;
+}
+
+inline std::vector<int> ResolveFallbackSlots(
+	const std::vector<std::pair<int64_t, int>>& players,
+	const std::optional<std::vector<int64_t>>& refereeOrder)
+{
+	std::vector<int> defaultSlots;
+	defaultSlots.reserve(players.size());
+	for (const auto& player : players)
+	{
+		defaultSlots.push_back(player.second);
+	}
+	std::set<int64_t> playerIDs;
+	std::set<int> playerSlots;
+	for (const auto& player : players)
+	{
+		if (player.first <= 0 || !playerIDs.insert(player.first).second || !playerSlots.insert(player.second).second)
+		{
+			return defaultSlots;
+		}
+	}
+	if (!refereeOrder.has_value() || refereeOrder->size() != players.size())
+	{
+		return defaultSlots;
+	}
+
+	std::vector<int> orderedSlots;
+	std::set<int64_t> seen;
+	orderedSlots.reserve(players.size());
+	for (int64_t userID : *refereeOrder)
+	{
+		if (userID <= 0 || !seen.insert(userID).second)
+		{
+			return defaultSlots;
+		}
+		const auto player = std::find_if(players.begin(), players.end(), [userID](const auto& entry) { return entry.first == userID; });
+		if (player == players.end())
+		{
+			return defaultSlots;
+		}
+		orderedSlots.push_back(player->second);
+	}
+	return orderedSlots;
+}
 
 inline int64_t NowMs()
 {

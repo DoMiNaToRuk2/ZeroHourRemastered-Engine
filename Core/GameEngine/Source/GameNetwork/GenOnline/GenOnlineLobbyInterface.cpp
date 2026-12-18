@@ -2041,6 +2041,7 @@ void GenOnlineLobbyInterface::OnRealtimeLobbyState(const GenOnlineRealtime::Lobb
 	GenOnlineRealtime::GameStartEvent start;
 	if (GenOnlineRealtime::LobbyStateStart(lobby, start))
 	{
+		start.referee_order = lobby.start.value.referee_order;
 		StartMatchFromService(start, "LobbyState", true);
 	}
 }
@@ -2174,6 +2175,7 @@ void GenOnlineLobbyInterface::StartMatchFromService(const GenOnlineRealtime::Gam
 	m_CurrentLobby.match_id = (uint64_t)event.match_id;
 	m_CurrentLobby.rng_seed = (int)event.rng_seed;
 	m_CurrentMatchID = m_CurrentLobby.match_id;
+	m_CurrentRefereeOrder = event.referee_order;
 	TheGenOnlineGame->SyncWithLobby(m_CurrentLobby);
 
 	GenOnlineServicesManager::GetInstance()->ResetScreenshot_StartMatch();

@@ -123,6 +123,7 @@ public:
 	UnsignedInt getPacketRouterSlot();																///< Returns the current packet router's slot.
 	PlayerLeaveCode disconnectPlayer(Int slot);												///< Disconnect this player immediately.  This should only be called by the disconnect manager.
 #if defined(GENONLINE)
+	const std::vector<int>& refereeSlots() const { return m_refereeSlots; }
 	void playerClosedGracefully(Int64 userID);
 	PlayerLeaveCode disconnectPlayer(int64_t userID);												///< Disconnect this player immediately.  This should only be called by the disconnect manager.
 #endif
@@ -275,6 +276,7 @@ private:
 #if defined(GENONLINE)
 	Int m_currentSenderSlot;	///< The slot of the peer the packet being read came from, -1 when not known.
 	Bool m_currentSenderWasBridged;
+	std::vector<int> m_refereeSlots;
 	UnsignedShort m_lastSeenCommandID[MAX_SLOTS];
 	Bool m_haveLastSeenCommandID[MAX_SLOTS];
 #if !RETAIL_COMPATIBLE_NETWORKING

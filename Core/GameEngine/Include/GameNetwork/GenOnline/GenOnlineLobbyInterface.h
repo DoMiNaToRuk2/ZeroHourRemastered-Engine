@@ -662,6 +662,8 @@ public:
 		return m_CurrentMatchID;
 	}
 
+	const std::optional<std::vector<int64_t>>& GetCurrentRefereeOrder() const { return m_CurrentRefereeOrder; }
+
 	void OnRealtimeReady();
 	void OnRealtimeLobbyListUpsert(const GenOnlineRealtime::LobbySummary& lobby);
 	void OnRealtimeLobbyListRemove(int64_t lobbyID);
@@ -718,6 +720,7 @@ private:
 	bool m_bMarkedGameAsFinished = false;
 
 	uint64_t m_CurrentMatchID = 0;
+	std::optional<std::vector<int64_t>> m_CurrentRefereeOrder;
 
 	void ApplyLobbyUpdate(LobbyEntry lobbyEntry, const std::vector<LobbyMemberEntry>& parsedMembers, uint64_t requestSeq);
 	void HandleCurrentLobbyGone();

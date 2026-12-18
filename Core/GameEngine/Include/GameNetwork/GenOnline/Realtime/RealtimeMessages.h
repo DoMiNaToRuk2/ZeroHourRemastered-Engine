@@ -596,6 +596,7 @@ struct LobbySlot : WireObject
 // The start data of GameStart, so a client that reconnects after the start still starts.
 struct LobbyStart : WireObject
 {
+	std::optional<std::vector<int64_t>> referee_order;
 	int64_t match_id = 0;
 	int64_t rng_seed = 0;
 	Nullable<std::string> screenshot_url;
@@ -605,6 +606,7 @@ struct LobbyStart : WireObject
 		v("match_id", match_id);
 		v("rng_seed", rng_seed);
 		v("screenshot_url", screenshot_url);
+		v("referee_order", referee_order);
 	}
 };
 
@@ -2324,6 +2326,7 @@ struct GameStartEvent : WireObject
 	int64_t match_id = 0;
 	int64_t rng_seed = 0;
 	Nullable<std::string> screenshot_url;
+	std::optional<std::vector<int64_t>> referee_order;
 
 	template <class V> void Fields(V& v)
 	{
@@ -2331,6 +2334,7 @@ struct GameStartEvent : WireObject
 		v("match_id", match_id);
 		v("rng_seed", rng_seed);
 		v("screenshot_url", screenshot_url);
+		v("referee_order", referee_order);
 	}
 };
 

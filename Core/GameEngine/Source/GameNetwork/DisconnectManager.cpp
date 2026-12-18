@@ -387,6 +387,12 @@ Int DisconnectManager::getPingsReceived()
 
 
 void DisconnectManager::updateDisconnectStatus(ConnectionManager *conMgr) {
+#if defined(GENONLINE) && !RETAIL_COMPATIBLE_NETWORKING
+	// GenOnline @feature arcticdolphin 18/12/2026 The fallback referee orders removals but cannot forward another player's gameplay frames.
+	const auto localReferee = [&](Int removedSlot) {
+		return getActingPacketRouterSlot(conMgr, removedSlot) == (Int)conMgr->getLocalPlayerID();
+	};
+#endif
 #if defined(GENONLINE)
 	Bool removedPlayer = FALSE;
 #endif
@@ -460,7 +466,11 @@ void DisconnectManager::updateDisconnectStatus(ConnectionManager *conMgr) {
 					DEBUG_LOG(("DisconnectManager::updateDisconnectStatus - player %d(translated slot %d) has been voted out or timed out", i, slot));
 					if (allOnSameFrame(conMgr) == TRUE) {
 						DEBUG_LOG(("DisconnectManager::updateDisconnectStatus - all on same frame"));
+#if defined(GENONLINE) && !RETAIL_COMPATIBLE_NETWORKING
+						if (localReferee(i)) {
+#else
 						if (isLocalPlayerNextPacketRouter(conMgr) == TRUE) {
+#endif
 							DEBUG_LOG(("DisconnectManager::updateDisconnectStatus - local player is next packet router"));
 							DEBUG_LOG(("DisconnectManager::updateDisconnectStatus - about to do the disconnect procedure for player %d", i));
 #if defined(GENONLINE)
@@ -486,7 +496,7 @@ void DisconnectManager::updateDisconnectStatus(ConnectionManager *conMgr) {
 
 #if !RETAIL_COMPATIBLE_NETWORKING
 	// a removal can leave more players out of the game, which are removed on the same frame
-	if ((removedPlayer == TRUE) && (allOnSameFrame(conMgr) == TRUE) && (isLocalPlayerNextPacketRouter(conMgr) == TRUE)) {
+	if ((removedPlayer == TRUE) && (allOnSameFrame(conMgr) == TRUE) && localReferee(-1)) {
 		for (Int i = 0; i < MAX_SLOTS; ++i) {
 			Int slot = translatedSlotPosition(i, conMgr->getLocalPlayerID());
 			if ((slot != -1) && (conMgr->isPlayerConnected(i) == TRUE) && (isPlayerInGame(slot, conMgr) == FALSE)) {
@@ -1224,6 +1234,11 @@ Bool DisconnectManager::allOnSameFrame(ConnectionManager *conMgr) {
 #if !RETAIL_COMPATIBLE_NETWORKING
 Int DisconnectManager::getActingPacketRouterSlot(ConnectionManager *conMgr, Int removedSlot) {
 	UnsignedInt localSlot = conMgr->getLocalPlayerID();
+	if (!conMgr->refereeSlots().empty() && !RefereeAvailable()) {
+		return GenOnlineReferee::FirstEligibleReferee(conMgr->refereeSlots(), removedSlot, [&](Int candidate) {
+			return candidate == (Int)localSlot || isPlayerInGame(translatedSlotPosition(candidate, localSlot), conMgr);
+		});
+	}
 	UnsignedInt packetRouterSlot = conMgr->getPacketRouterSlot();
 	Int transSlot = translatedSlotPosition(packetRouterSlot, localSlot);
 	while ((transSlot != -1) && ((isPlayerInGame(transSlot, conMgr) == FALSE) || ((Int)packetRouterSlot == removedSlot))) {

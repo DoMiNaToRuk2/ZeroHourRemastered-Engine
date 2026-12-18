@@ -71,6 +71,8 @@
 #include "GameNetwork/GenOnline/GenOnlineMapArchive.h"
 #include "GameNetwork/GenOnline/GenOnlineMatchEvents.h"
 #include "GameNetwork/GenOnline/GenOnlineBridge.h"
+#include "GameNetwork/GenOnline/GenOnlineLobbyInterface.h"
+#include "GameNetwork/GenOnline/GenOnlineReferee.h"
 #include "GameClient/GenOnlineChatWrap.h"
 
 #include <algorithm>
@@ -4128,6 +4130,8 @@ void ConnectionManager::parseUserList(const GameInfo *game)
 #if defined(GENONLINE)
 	// GenOnline @feature arcticdolphin 28/11/2026 The wire format, masks and packet magic follow the slot count of the game.
 	GenOnlineSetNetworkSlotCount(game->getSlotCount());
+	std::vector<std::pair<int64_t, int>> refereePlayers;
+	m_refereeSlots.clear();
 #endif
 	DEBUG_LOG(("Local slot is %d", game->getLocalSlotNum()));
 	for (i=0; i<MAX_SLOTS; ++i)
@@ -4167,6 +4171,12 @@ void ConnectionManager::parseUserList(const GameInfo *game)
 			m_frameData[i]->reset();
 
 			m_packetRouterFallback[numUsers] = i;
+#if defined(GENONLINE)
+			if (TheLAN == nullptr && TheGenOnlineGame != nullptr && slot->getPlayerTemplate() != PLAYERTEMPLATE_OBSERVER)
+			{
+				refereePlayers.emplace_back(TheGenOnlineGame->getUserOfSlot(i), i);
+			}
+#endif
 
 			++numUsers;
 
@@ -4177,6 +4187,13 @@ void ConnectionManager::parseUserList(const GameInfo *game)
 #endif
 
 #if defined(GENONLINE)
+	// GenOnline @feature arcticdolphin 18/12/2026 Referee succession is independent of the gameplay packet router.
+	if (!refereePlayers.empty()) {
+		auto *lobby = GenOnlineServicesManager::GetInterface<GenOnlineLobbyInterface>();
+		if (lobby && lobby->GetCurrentRefereeOrder()) {
+			m_refereeSlots = GenOnlineReferee::ResolveFallbackSlots(refereePlayers, lobby->GetCurrentRefereeOrder());
+		}
+	}
 	// Set the packet router slot to the first player (packet router fallback[0])
 	// This fixes the issue where m_packetRouterSlot was hardcoded to 0 and never updated
 	if (numUsers > 0) {

@@ -10,6 +10,39 @@ TEST(GenOnlineReferee, AdvertisesBridgeSupportWithPeerTransports)
 
 using namespace GenOnlineReferee;
 
+TEST(GenOnlineReferee, PreservesFallbackOrderOnStartAndReconnect)
+{
+	const nlohmann::json start = { {"lobby_id", 5}, {"match_id", 42}, {"rng_seed", 12}, {"screenshot_url", nullptr} };
+	const nlohmann::json order = { 91, 73, 82 };
+	auto ranked = start;
+	ranked["referee_order"] = order;
+	const nlohmann::json event = ranked.get<GenOnlineRealtime::GameStartEvent>();
+	const nlohmann::json snapshot = ranked.get<GenOnlineRealtime::LobbyStart>();
+	EXPECT_EQ(event.at("referee_order"), order);
+	EXPECT_EQ(snapshot.at("referee_order"), order);
+	EXPECT_NO_THROW((void)start.get<GenOnlineRealtime::GameStartEvent>());
+	EXPECT_NO_THROW((void)start.get<GenOnlineRealtime::LobbyStart>());
+}
+
+TEST(GenOnlineReferee, ResolvesRankedFallbackOrderAndFallsBackForInvalidOrders)
+{
+	const std::vector<std::pair<int64_t, int>> players = { { 91, 0 }, { 73, 1 }, { 82, 2 } };
+	EXPECT_EQ(ResolveFallbackSlots(players, std::vector<int64_t>{ 82, 91, 73 }), (std::vector<int>{ 2, 0, 1 }));
+	EXPECT_EQ(ResolveFallbackSlots(players, std::nullopt), (std::vector<int>{ 0, 1, 2 }));
+	EXPECT_EQ(ResolveFallbackSlots(players, std::vector<int64_t>{ 82, 82, 73 }), (std::vector<int>{ 0, 1, 2 }));
+	EXPECT_EQ(ResolveFallbackSlots(players, std::vector<int64_t>{ 82, 73 }), (std::vector<int>{ 0, 1, 2 }));
+}
+
+TEST(GenOnlineReferee, RankedFallbackKeepsSuccessionOrderAfterRemoval)
+{
+	const std::vector<std::pair<int64_t, int>> players = { { 91, 0 }, { 73, 1 }, { 82, 2 } };
+	const std::vector<int> ordered = ResolveFallbackSlots(players, std::vector<int64_t>{ 82, 91, 73 });
+	EXPECT_EQ(FirstEligibleReferee(ordered, -1, [](int) { return true; }), 2);
+	EXPECT_EQ(FirstEligibleReferee(ordered, 2, [](int) { return true; }), 0);
+	EXPECT_EQ(FirstEligibleReferee(ordered, 2, [](int slot) { return slot != 0; }), 1);
+	EXPECT_EQ(FirstEligibleReferee(ordered, -1, [](int) { return false; }), -1);
+}
+
 TEST(GenOnlineReferee, InvoluntaryRemovalRequiresContinuousSixtySeconds)
 {
 	Participation peer;
