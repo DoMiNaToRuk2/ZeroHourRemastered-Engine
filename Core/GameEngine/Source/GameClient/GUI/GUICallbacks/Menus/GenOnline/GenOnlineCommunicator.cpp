@@ -1679,7 +1679,7 @@ void createTypedClan()
 	}
 	if (!GenOnlineRealtime::ClanTagLooksValid(tag))
 	{
-		showNotice(L"A clan tag has 2 to 5 letters or digits.");
+		showNotice(L"A clan tag has 2 to 5 characters and no spaces.");
 		return;
 	}
 	social->CreateClan(to_utf8(name), tag);
