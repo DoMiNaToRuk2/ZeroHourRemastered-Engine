@@ -22,6 +22,8 @@
 
 #include "GameNetwork/GenOnline/GenOnlineRealtimeBridge.h"
 #include "GameNetwork/GenOnline/GenOnlineReferee.h"
+#include "GameNetwork/GenOnline/GenOnlineBridge.h"
+#include "GameNetwork/GenOnline/NetworkMesh.h"
 #include "GameNetwork/GenOnline/Realtime/RealtimeMatchmaking.h"
 #include "GameNetwork/GenOnline/Realtime/RealtimeBadges.h"
 #include "GameNetwork/GenOnline/Realtime/RealtimeNoticeText.h"
@@ -1116,7 +1118,47 @@ void RegisterHandlers(HubSession& session)
 			if (lobby != nullptr && lobby->GetCurrentMatchID() == event.matchId)
 			{
 				GenOnlineReferee::Orders().Apply(event.matchId, event.removed, GenOnlineReferee::NowMs());
+				if (!event.bridges.has_value() || !event.bridgeRevision.has_value())
+					return;
+				auto* mesh = GenOnlineServicesManager::GetNetworkMesh();
+				if (mesh == nullptr && !event.bridges->empty())
+					return;
+				std::vector<GenOnlineBridge::Route> routes;
+				for (const auto& bridge : *event.bridges)
+				{
+					bool known = false;
+					for (Int slot = 0; slot < MAX_SLOTS; ++slot)
+						known = known || (TheGenOnlineGame != nullptr && TheGenOnlineGame->getUserOfSlot(slot) == bridge.peerId);
+					if (!known)
+						return;
+					routes.push_back({ bridge.peerId, bridge.attempt });
+				}
+				auto& book = GenOnlineBridge::Book();
+				book.Begin(event.matchId);
+				std::vector<GenOnlineBridge::Route> started, ended;
+				if (!book.Replace(event.matchId, *event.bridgeRevision, routes, started, ended))
+					return;
+				if (mesh != nullptr)
+				{
+					for (const auto& route : ended)
+						mesh->EndBridgeRecovery(route.peer, route.attempt);
+					for (const auto& route : started)
+						mesh->BeginBridgeRecovery(route.peer, route.attempt);
+				}
 			}
+		});
+	session.On<BridgePacketEvent>([](const BridgePacketEvent& event)
+		{
+			auto* lobby = GenOnlineServicesManager::GetInterface<GenOnlineLobbyInterface>();
+			if (lobby == nullptr || lobby->GetCurrentMatchID() != event.matchId ||
+				event.payload.size() > ((GenOnlineBridge::MaxPacketBytes + 2) / 3) * 4)
+				return;
+			auto& book = GenOnlineBridge::Book();
+			if (book.Attempt(event.matchId, event.fromUser) != event.attempt || event.attempt <= 0)
+				return;
+			std::vector<uint8_t> payload;
+			if (DecodePeerPayload(event.payload, payload))
+				book.Receive(event.matchId, event.fromUser, event.attempt, std::move(payload));
 		});
 	session.On<LobbyHealthEvent>([](const LobbyHealthEvent& event)
 		{

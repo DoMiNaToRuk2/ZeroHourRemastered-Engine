@@ -92,8 +92,10 @@ set(COREI_GOOGLETEST_SRC
     GameEngine/GameNetwork/GenOnline/GenOnlineRegionPingTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlinePortalUpdateTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlineMatchUploadsTest.cpp
+    GameEngine/GameNetwork/GenOnline/GenOnlineBridgeTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlineRefereeTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlineMeshReconnectTest.cpp
+    GameEngine/GameNetwork/GenOnline/GenOnlineMeshQualityRaceTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlineMeshRaceTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlineBadgesTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlineGroupsTest.cpp

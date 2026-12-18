@@ -40,6 +40,7 @@
 #include "GameNetwork/GenOnline/LeaveOrder.h"
 #include "GameNetwork/GenOnline/PlayerTimeout.h"
 #include "GameNetwork/GenOnline/GenOnlineReferee.h"
+#include "GameNetwork/GenOnline/GenOnlineBridge.h"
 #include "GameNetwork/GenOnline/GenOnlineInterfaces.h"
 #include "GameNetwork/GenOnline/NetworkMesh.h"
 #endif
@@ -169,6 +170,7 @@ void DisconnectManager::init() {
 #if defined(GENONLINE)
 	m_nextRefereeReportMs = 0;
 	GenOnlineReferee::Orders().Begin(0);
+	GenOnlineBridge::Book().Begin(0);
 #endif
 	m_pingFrame = 0;
 	m_pingsSent = 0;
@@ -203,6 +205,7 @@ void DisconnectManager::update(ConnectionManager *conMgr) {
 	const int64_t refereeNow = GenOnlineReferee::NowMs();
 	const uint64_t refereeMatch = RefereeMatch();
 	GenOnlineReferee::Orders().Begin(refereeMatch);
+	GenOnlineBridge::Book().Begin(refereeMatch);
 	if (refereeMatch != 0 && refereeNow >= m_nextRefereeReportMs)
 	{
 		m_nextRefereeReportMs = refereeNow + 1000;
@@ -225,7 +228,9 @@ void DisconnectManager::update(ConnectionManager *conMgr) {
 				GenOnlineRealtime::MatchPeerHealth peer;
 				peer.userId = user;
 				peer.silentMs = silence >= 1000 ? (int)(std::min)(silence, int64_t(INT32_MAX)) : 0;
-				peer.linkDown = peer.silentMs != 0 && (link == nullptr || link->GetState() != EConnectionState::CONNECTED_DIRECT);
+				peer.linkDown = mesh != nullptr && (link == nullptr || link->GetState() != EConnectionState::CONNECTED_DIRECT);
+				peer.bridgeAttempt = GenOnlineBridge::Book().Attempt(refereeMatch, user);
+				peer.routeReady = peer.bridgeAttempt > 0 && mesh != nullptr && mesh->IsBridgeRouteReady(user, peer.bridgeAttempt);
 				report.peers.push_back(peer);
 			}
 			ws->FireHub(report);

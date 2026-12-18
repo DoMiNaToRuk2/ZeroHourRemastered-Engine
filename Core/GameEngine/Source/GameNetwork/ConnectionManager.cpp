@@ -70,6 +70,7 @@
 #include "GameNetwork/GenOnline/RunAheadCeiling.h"
 #include "GameNetwork/GenOnline/GenOnlineMapArchive.h"
 #include "GameNetwork/GenOnline/GenOnlineMatchEvents.h"
+#include "GameNetwork/GenOnline/GenOnlineBridge.h"
 #include "GameClient/GenOnlineChatWrap.h"
 
 #include <algorithm>
@@ -408,6 +409,7 @@ void ConnectionManager::init()
 	}
 #if defined(GENONLINE)
 	m_currentSenderSlot = -1;
+	m_currentSenderWasBridged = FALSE;
 #endif
 
 	for (i = 0; i < MAX_SLOTS; ++i) {
@@ -473,6 +475,8 @@ void ConnectionManager::init()
 		m_ctlReportStall[ctl] = 0;
 		m_ctlReportTime[ctl] = 0;
 		m_refereeParticipation[ctl] = GenOnlineReferee::Participation();
+		m_bridgeAskedMs[ctl] = 0;
+		m_bridgeAskedFrame[ctl] = 0;
 		m_lastHeardMs[ctl] = 0;
 		m_leaveOrderFrame[ctl] = 0;
 		m_paceLastFreshMs[ctl] = 0;
@@ -1035,6 +1039,7 @@ void ConnectionManager::clearSignatureState(Bool releaseChats) {
 	for (Int slot = 0; slot < MAX_SLOTS; ++slot) {
 		m_frameSignatures[slot].assign(FRAME_DATA_LENGTH, FrameSignature());
 		m_nextRelayedWrapper[slot] = 0;
+		m_bridgedWrappers[slot].reset();
 		m_signerUserID[slot] = -1;
 		for (Int wrapper = 0; wrapper < RELAYED_WRAPPER_COUNT; ++wrapper) {
 			m_relayedWrappers[slot][wrapper].used = FALSE;
@@ -1082,7 +1087,7 @@ Int64 ConnectionManager::signerUserID(Int slot) {
 	return m_signerUserID[slot];
 }
 
-void ConnectionManager::noteFramePassedOn(Int author, UnsignedInt frame, Int relayedBy, Bool changesFrame) {
+void ConnectionManager::noteFramePassedOn(Int author, UnsignedInt frame, Int relayedBy, Bool changesFrame, Bool bridgeAuthorized) {
 	if (author < 0 || author >= MAX_SLOTS || author == (Int)m_localSlot) {
 		return;
 	}
@@ -1091,8 +1096,9 @@ void ConnectionManager::noteFramePassedOn(Int author, UnsignedInt frame, Int rel
 	}
 	FrameSignature &entry = frameSignatureFor(author, frame);
 	entry.relayed = TRUE;
+	entry.bridgeAuthorized = entry.bridgeAuthorized || bridgeAuthorized;
 	entry.relayedBy = relayedBy;
-	if (changesFrame) {
+	if (changesFrame || bridgeAuthorized) {
 		entry.verified = FALSE;
 	}
 }
@@ -1117,10 +1123,13 @@ void ConnectionManager::noteWrapperPassedOn(NetCommandMsg *wrapper, Int relayedB
 }
 
 Int ConnectionManager::wrapperPassedOnBy(NetCommandMsg *msg) {
+	m_currentSenderWasBridged = FALSE;
 	const Int author = (Int)msg->getPlayerID();
 	if (author < 0 || author >= MAX_SLOTS) {
 		return -2;
 	}
+	m_currentSenderWasBridged = m_bridgedWrappers[author].test(msg->getID());
+	m_bridgedWrappers[author].reset(msg->getID());
 	for (Int i = 0; i < RELAYED_WRAPPER_COUNT; ++i) {
 		if (m_relayedWrappers[author][i].used && m_relayedWrappers[author][i].wrappedCommandID == msg->getID()) {
 			m_relayedWrappers[author][i].used = FALSE;
@@ -1171,7 +1180,7 @@ Bool ConnectionManager::buildSignedCommand(Int slot, NetCommandMsg *msg, std::ve
 
 void ConnectionManager::signLocalFrame(NetFrameCommandMsg *frameInfo) {
 	MatchKeys *keys = activeMatchKeys();
-	if (keys == nullptr || frameInfo->getCommandCount() == 0) {
+	if (keys == nullptr) {
 		return;
 	}
 
@@ -1295,8 +1304,11 @@ Bool ConnectionManager::isPassedOnFrameAuthentic(Int slot, UnsignedInt frame) {
 	if (entry == nullptr || !entry->relayed || entry->verified || !TheNetwork->matchKeysRequired()) {
 		return TRUE;
 	}
-	if (m_frameData[slot]->getFrameCommandCount(frame) == 0) {
-		return TRUE;
+	if (m_frameData[slot]->getFrameCommandCount(frame) == 0 && !entry->haveSignature && !entry->bridgeAuthorized)
+	{
+		auto* lobby = GenOnlineServicesManager::GetInterface<GenOnlineLobbyInterface>();
+		if (lobby == nullptr || !GenOnlineBridge::Book().Active(lobby->GetCurrentMatchID()))
+			return TRUE;
 	}
 
 	const char *problem = nullptr;
@@ -1498,6 +1510,9 @@ void ConnectionManager::doRelay() {
 			m_currentSenderSlot = getSlotOfAddress(m_transport->m_inBuffer[i].addr, m_transport->m_inBuffer[i].port);
 #endif
 #endif
+#if defined(GENONLINE)
+				m_currentSenderWasBridged = m_transport->m_inBufferBridged[i];
+#endif
 
 #endif
 			// Iterate through the commands in this packet and send them to the proper connections.
@@ -1511,9 +1526,6 @@ void ConnectionManager::doRelay() {
 				if (senderSlot == -1 || (senderSlot >= 0 && !isCommandFromSender(cmd->getCommand(), senderSlot))) {
 					continue; // not acked and not processed
 				}
-				if (senderSlot >= 0 && cmd->getCommand()->getNetCommandType() == NETCOMMANDTYPE_WRAPPER && (Int)cmd->getCommand()->getPlayerID() != senderSlot) {
-					noteWrapperPassedOn(cmd->getCommand(), senderSlot);
-				}
 #endif
 
 				if (CommandRequiresAck(cmd->getCommand())) {
@@ -1524,12 +1536,22 @@ void ConnectionManager::doRelay() {
 					}
 #endif
 				}
+#if defined(GENONLINE)
+				if (senderSlot >= 0 && cmd->getCommand()->getNetCommandType() == NETCOMMANDTYPE_WRAPPER) {
+					auto *wrapper = static_cast<NetWrapperCommandMsg *>(cmd->getCommand());
+					const Int author = (Int)wrapper->getPlayerID();
+					if (author < 0 || author >= MAX_SLOTS) continue;
+					if (m_currentSenderWasBridged) m_bridgedWrappers[author].set(wrapper->getWrappedCommandID());
+					if (author != senderSlot) noteWrapperPassedOn(wrapper, senderSlot);
+				}
+#endif
 				if (!processNetCommand(cmd)) {
 					sendRemoteCommand(cmd);
 				}
 			}
 #if defined(GENONLINE)
 			m_currentSenderSlot = -1;
+				m_currentSenderWasBridged = FALSE;
 #endif
 
 			deleteInstance(cmdList);
@@ -1545,6 +1567,9 @@ void ConnectionManager::doRelay() {
 #if defined(GENONLINE)
 #if !RETAIL_COMPATIBLE_NETWORKING
 	m_currentSenderSlot = -1;
+#endif
+#if defined(GENONLINE)
+	m_currentSenderWasBridged = FALSE;
 #endif
 
 #endif
@@ -1572,6 +1597,7 @@ void ConnectionManager::doRelay() {
 	}
 #if defined(GENONLINE)
 	m_currentSenderSlot = -1;
+	m_currentSenderWasBridged = FALSE;
 #endif
 
 	deleteInstance(cmdList);
@@ -2199,10 +2225,10 @@ void ConnectionManager::processFrameInfo(NetFrameCommandMsg *msg) {
 		if (m_frameData[playerID] != nullptr) {
 #if defined(GENONLINE)
 			if (msg->hasSignature()) {
-				storeFrameSignature((Int)playerID, msg->getExecutionFrame(), msg->getSignature(), m_currentSenderSlot == (Int)playerID);
+				storeFrameSignature((Int)playerID, msg->getExecutionFrame(), msg->getSignature(), m_currentSenderSlot == (Int)playerID && !m_currentSenderWasBridged);
 			}
-			if (m_currentSenderSlot >= 0 && (Int)playerID != m_currentSenderSlot) {
-				noteFramePassedOn((Int)playerID, msg->getExecutionFrame(), m_currentSenderSlot, m_frameData[playerID]->getFrameCommandCount(msg->getExecutionFrame()) != msg->getCommandCount());
+			if (m_currentSenderSlot >= 0 && GenOnlineBridge::RequiresFrameSignature(m_currentSenderWasBridged, m_currentSenderSlot, (Int)playerID)) {
+				noteFramePassedOn((Int)playerID, msg->getExecutionFrame(), m_currentSenderSlot, m_frameData[playerID]->getFrameCommandCount(msg->getExecutionFrame()) != msg->getCommandCount(), m_currentSenderWasBridged);
 			}
 #endif
 //			DEBUG_LOG(("ConnectionManager::processFrameInfo - player %d, frame %d, command count %d, received on frame %d", playerID, msg->getExecutionFrame(), msg->getCommandCount(), TheGameLogic->getFrame()));
@@ -2598,8 +2624,8 @@ void ConnectionManager::sendRemoteCommand(NetCommandRef *msg) {
 			frameDataMgr->addNetCommandMsg(msg->getCommand());
 #endif
 #if defined(GENONLINE)
-			if (isNew && m_currentSenderSlot >= 0 && (Int)playerID != m_currentSenderSlot) {
-				noteFramePassedOn((Int)playerID, msg->getCommand()->getExecutionFrame(), m_currentSenderSlot, TRUE);
+			if (isNew && m_currentSenderSlot >= 0 && GenOnlineBridge::RequiresFrameSignature(m_currentSenderWasBridged, m_currentSenderSlot, (Int)playerID)) {
+				noteFramePassedOn((Int)playerID, msg->getCommand()->getExecutionFrame(), m_currentSenderSlot, TRUE, m_currentSenderWasBridged);
 			}
 			// GenOnline @bugfix arcticdolphin 15/12/2026 A player's own leave order says on which frame it leaves, which the disconnect handling waits for.
 			if (msg->getCommand()->getNetCommandType() == NETCOMMANDTYPE_PLAYERLEAVE
@@ -3701,6 +3727,19 @@ Bool ConnectionManager::allCommandsReady(UnsignedInt frame, Bool justTesting /* 
 #if !RETAIL_COMPATIBLE_NETWORKING
 				if ((justTesting == FALSE) && (i != (Int)m_localSlot)) {
 					askForOutPlayerFrame(i, frame);
+					auto* lobby = GenOnlineServicesManager::GetInterface<GenOnlineLobbyInterface>();
+					const uint64_t match = lobby != nullptr ? lobby->GetCurrentMatchID() : 0;
+					const int64_t peer = userIDOfSlot(i);
+					if (GenOnlineBridge::Book().Attempt(match, peer) > 0)
+					{
+						const int64_t now = GenOnlineReferee::NowMs();
+						if (m_bridgeAskedMs[i] == 0 || m_bridgeAskedFrame[i] != frame || now - m_bridgeAskedMs[i] >= 1000)
+						{
+							m_bridgeAskedMs[i] = now;
+							m_bridgeAskedFrame[i] = frame;
+							requestFrameDataResend(i, frame);
+						}
+					}
 				}
 #endif
 #endif
@@ -4759,6 +4798,8 @@ void ConnectionManager::sendSingleFrameToPlayer(UnsignedInt playerID, UnsignedIn
 #if defined(GENONLINE)
 			if (i != (Int)m_localSlot) {
 				attachStoredSignature(i, msg);
+			} else {
+				signLocalFrame(msg);
 			}
 #endif
 			sendLocalCommandDirect(msg, relay);

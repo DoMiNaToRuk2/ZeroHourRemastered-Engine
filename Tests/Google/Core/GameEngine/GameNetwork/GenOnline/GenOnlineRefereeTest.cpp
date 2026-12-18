@@ -1,6 +1,12 @@
 #include <gtest/gtest.h>
-
 #include "GameNetwork/GenOnline/GenOnlineReferee.h"
+#include "GameNetwork/GenOnline/Realtime/RealtimeMessages.h"
+
+TEST(GenOnlineReferee, AdvertisesBridgeSupportWithPeerTransports)
+{
+	const nlohmann::json request = GenOnlineRealtime::SetPeerTransportsRequest{};
+	EXPECT_EQ(request.at("refereeVersion"), 2);
+}
 
 using namespace GenOnlineReferee;
 
@@ -24,10 +30,11 @@ TEST(GenOnlineReferee, ReplayedFramesDoNotRestartTheClock)
 	peer.ObserveFrame(10, 5000);
 	peer.ObserveFrame(9, 6000);
 	EXPECT_EQ(peer.SilentMs(62000), 60000);
+	EXPECT_TRUE(peer.CanRemove(62000));
 	peer.ConfirmCurrentFrame(62000);
+	EXPECT_FALSE(peer.CanRemove(62000));
 	EXPECT_FALSE(peer.CanRemove(121999));
 	EXPECT_TRUE(peer.CanRemove(122000));
-	EXPECT_TRUE(peer.CanRemove(62000));
 }
 
 TEST(GenOnlineReferee, OrdersAreMatchScopedCumulativeAndExpireOnlyForAvailability)

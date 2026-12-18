@@ -1328,12 +1328,16 @@ struct MatchPeerHealth : WireObject
 	int64_t userId = 0;
 	int silentMs = 0;
 	bool linkDown = false;
+	int bridgeAttempt = 0;
+	bool routeReady = false;
 
 	template <class V> void Fields(V& v)
 	{
 		v("userId", userId);
 		v("silentMs", silentMs);
 		v("linkDown", linkDown);
+		v("bridgeAttempt", bridgeAttempt);
+		v("routeReady", routeReady);
 	}
 };
 
@@ -1353,16 +1357,67 @@ struct ReportMatchHealthRequest : WireObject
 	}
 };
 
+struct MatchBridge : WireObject
+{
+	int64_t peerId = 0;
+	int attempt = 0;
+
+	template <class V> void Fields(V& v)
+	{
+		v("peerId", peerId);
+		v("attempt", attempt);
+	}
+};
+
+struct BridgePacketRequest : WireObject
+{
+	static constexpr const char* METHOD = "BridgePacket";
+	static constexpr bool EXPECTS_RESULT = false;
+	uint64_t matchId = 0;
+	int64_t to = 0;
+	int attempt = 0;
+	std::string payload;
+
+	template <class V> void Fields(V& v)
+	{
+		v("matchId", matchId);
+		v("to", to);
+		v("attempt", attempt);
+		v("payload", payload);
+	}
+};
+
+struct BridgePacketEvent : WireObject
+{
+	static constexpr const char* EVENT = "BridgePacket";
+	uint64_t matchId = 0;
+	int64_t fromUser = 0;
+	int attempt = 0;
+	std::string payload;
+
+	template <class V> void Fields(V& v)
+	{
+		v("matchId", matchId);
+		v("from", fromUser);
+		v("attempt", attempt);
+		v("payload", payload);
+	}
+};
+
 struct MatchRefereeEvent : WireObject
 {
 	static constexpr const char* EVENT = "MatchReferee";
 	uint64_t matchId = 0;
 	std::vector<int64_t> removed;
+	std::optional<int64_t> bridgeRevision;
+	std::optional<std::vector<MatchBridge>> bridges;
 
 	template <class V> void Fields(V& v)
 	{
 		v("matchId", matchId);
 		v("removed", removed);
+		v("bridgeRevision", bridgeRevision);
+		v("bridges", bridges);
 	}
 };
 
@@ -1373,7 +1428,7 @@ struct SetPeerTransportsRequest : WireObject
 
 	// The plugin transports this client can use for peers: the provider names its plugins report, empty for none.
 	std::vector<std::string> transports;
-	std::optional<int> refereeVersion = 1;
+	std::optional<int> refereeVersion = 2;
 
 	template <class V> void Fields(V& v)
 	{
@@ -2518,6 +2573,7 @@ struct StartSignallingEvent : WireObject
 
 	int64_t lobby_id = 0;
 	int64_t user_id = 0;
+	std::optional<int> bridgeAttempt;
 	int preferred_port = 0;
 	std::string middleware_id;
 	// The step of the connection order, see section 6.6 of the protocol. Every StartSignalling carries all four.
@@ -2535,6 +2591,7 @@ struct StartSignallingEvent : WireObject
 	{
 		v("lobby_id", lobby_id);
 		v("user_id", user_id);
+		v("bridgeAttempt", bridgeAttempt);
 		v("preferred_port", preferred_port);
 		v("middleware_id", middleware_id);
 		v("attempt", attempt);
@@ -2550,6 +2607,7 @@ struct ConnectionStep
 {
 	// 0 for an invalid step, which a client treats as a malformed StartSignalling.
 	int attempt = 0;
+	int bridgeAttempt = 0;
 	// "gns" or the provider name of a plugin transport.
 	std::string transport;
 	bool relay = false;
@@ -2577,6 +2635,7 @@ inline ConnectionStep ConnectionStepOf(const StartSignallingEvent& event)
 		return step;
 	}
 	step.attempt = event.attempt;
+	step.bridgeAttempt = event.bridgeAttempt.value_or(0);
 	step.transport = event.transport;
 	step.relay = event.relay;
 	step.timeoutS = event.timeout_s > 0 ? event.timeout_s : 0;
