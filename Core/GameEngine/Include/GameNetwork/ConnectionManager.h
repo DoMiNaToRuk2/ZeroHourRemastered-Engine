@@ -164,6 +164,9 @@ public:
 #if defined(GENONLINE)
 	// GenOnline @bugfix arcticdolphin 15/12/2026 The frame a player's own leave order runs on, 0 until that order arrives.
 	UnsignedInt getLeaveOrderFrame( Int playerID ) const;
+#if !RETAIL_COMPATIBLE_NETWORKING
+	void removeDestroyedPlayer( Int slot );	///< Takes the player a destroy command names out of the lockstep on the frame it runs.
+#endif
 #endif
 
 	void notifyOthersOfCurrentFrame(Int frame);

@@ -98,3 +98,12 @@ TEST(GenOnlineReferee, StalledFrameCoverageDoesNotRequireNewGameplay)
 	EXPECT_FALSE(peer.Covers(16));
 	EXPECT_EQ(peer.SilentMs(62000), 60000);
 }
+
+TEST(GenOnlineReferee, DestroyRemovesOnlyAConnectedRemotePlayer)
+{
+	EXPECT_TRUE(DestroyRemovesPlayer(2, 0, 8, true));
+	EXPECT_FALSE(DestroyRemovesPlayer(2, 0, 8, false));
+	EXPECT_FALSE(DestroyRemovesPlayer(0, 0, 8, true));
+	EXPECT_FALSE(DestroyRemovesPlayer(8, 0, 8, true));
+	EXPECT_FALSE(DestroyRemovesPlayer(-1, 0, 8, true));
+}

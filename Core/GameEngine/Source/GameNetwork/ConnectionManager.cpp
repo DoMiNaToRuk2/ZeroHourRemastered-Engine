@@ -3992,6 +3992,16 @@ UnsignedInt ConnectionManager::getLeaveOrderFrame(Int playerID) const
 	return (playerID >= 0 && playerID < MAX_SLOTS) ? m_leaveOrderFrame[playerID] : 0;
 }
 
+#if !RETAIL_COMPATIBLE_NETWORKING
+void ConnectionManager::removeDestroyedPlayer(Int slot)
+{
+	if (slot >= 0 && slot < MAX_SLOTS && m_disconnectManager != nullptr)
+	{
+		m_disconnectManager->removeDestroyedPlayer(slot, this);
+	}
+}
+#endif
+
 void ConnectionManager::playerClosedGracefully(Int64 userID)
 {
 	Int slot = slotForUserID(userID);

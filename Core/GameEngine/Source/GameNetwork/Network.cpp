@@ -1037,6 +1037,10 @@ void Network::processDestroyPlayerCommand(NetDestroyPlayerCommandMsg *msg)
 		msg->friend_setPlayerIndex(pPlayer->getPlayerIndex());
 		TheCommandList->appendMessage(msg);
 	}
+#if defined(GENONLINE) && !RETAIL_COMPATIBLE_NETWORKING
+	// GenOnline @bugfix arcticdolphin 18/12/2026 The destroy runs on one frame on every client, so the player leaves the lockstep there even when it is not stalled.
+	m_conMgr->removeDestroyedPlayer((Int)slotIndex);
+#endif
 
 	DEBUG_LOG(("Saw DestroyPlayer from %d about %d for frame %d on frame %d", msg->getPlayerID(), msg->getPlayerIndex(),
 		msg->getExecutionFrame(), TheGameLogic->getFrame()));

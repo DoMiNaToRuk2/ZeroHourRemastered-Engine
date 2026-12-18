@@ -237,15 +237,15 @@ void DisconnectManager::update(ConnectionManager *conMgr) {
 		}
 	}
 #if !RETAIL_COMPATIBLE_NETWORKING
-	if (m_disconnectState == DISCONNECTSTATETYPE_SCREENOFF)
+	// GenOnline @bugfix arcticdolphin 18/12/2026 A referee order removes the player through a destroy command on a frame nobody has run yet, so a player that is not stalled leaves on the same frame everywhere.
+	for (Int slot = 0; slot < MAX_SLOTS; ++slot)
 	{
-		for (Int slot = 0; slot < MAX_SLOTS; ++slot)
+		if (slot == (Int)conMgr->getLocalPlayerID() || m_destroySent[slot] || !conMgr->isPlayerConnected(slot) || !HasRefereeOrder(slot))
+			continue;
+		if (getActingPacketRouterSlot(conMgr, slot) == (Int)conMgr->getLocalPlayerID())
 		{
-			if (slot != (Int)conMgr->getLocalPlayerID() && conMgr->isPlayerConnected(slot) && HasRefereeOrder(slot))
-			{
-				turnOnScreen(conMgr);
-				break;
-			}
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "[DISCONNECT] referee order for slot %d, destroy queued for frame %u", slot, TheNetwork->getExecutionFrame() + 1);
+			sendPlayerDestruct(slot, conMgr);
 		}
 	}
 #endif
@@ -660,8 +660,12 @@ void DisconnectManager::processDisconnectPlayer(NetCommandMsg *msg, ConnectionMa
 		return;
 	}
 
+	// A removal for a frame already run cannot apply there, the destroy the referee sends with it removes the player on its own frame.
 	if (cmdMsg->getDisconnectFrame() < TheGameLogic->getFrame())
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "[DISCONNECT] removal of slot %d from slot %d for frame %u arrived on frame %u, left to the destroy command", slot, msg->getPlayerID(), cmdMsg->getDisconnectFrame(), TheGameLogic->getFrame());
 		return;
+	}
 	// The acting referee's frame can arrive before the service order.
 	const Int translated = translatedSlotPosition(slot, conMgr->getLocalPlayerID());
 	if (translated != -1 && isPlayerInGame(translated, conMgr))
@@ -1302,6 +1306,7 @@ void DisconnectManager::processHeldRemovals(ConnectionManager *conMgr) {
 		}
 		if (TheGameLogic->getFrame() > m_heldRemovalFrame[slot])
 		{
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "[DISCONNECT] held removal of slot %d for frame %u passed on frame %u, left to the destroy command", slot, m_heldRemovalFrame[slot], TheGameLogic->getFrame());
 			m_heldRemovalFrom[slot] = -1;
 			continue;
 		}
@@ -1513,6 +1518,14 @@ Bool DisconnectManager::isPlayerOutOfGame(Int slot, ConnectionManager *conMgr) {
 		return FALSE;
 	}
 	return (isPlayerInGame(transSlot, conMgr) == FALSE);
+}
+
+void DisconnectManager::removeDestroyedPlayer(Int slot, ConnectionManager *conMgr) {
+	if (!GenOnlineReferee::DestroyRemovesPlayer(slot, (Int)conMgr->getLocalPlayerID(), MAX_SLOTS, conMgr->isPlayerConnected(slot) == TRUE)) {
+		return;
+	}
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "[DISCONNECT] destroy command removes slot %d on frame %u", slot, TheGameLogic->getFrame());
+	disconnectPlayer(slot, conMgr);
 }
 
 #endif

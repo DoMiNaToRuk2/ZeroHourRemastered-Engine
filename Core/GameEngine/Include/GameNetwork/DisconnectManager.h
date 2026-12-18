@@ -61,6 +61,7 @@ public:
 #if !RETAIL_COMPATIBLE_NETWORKING
 	void playerClosedGracefully(Int slot, ConnectionManager *conMgr);	///< The connection to the player closed, which counts like a leave notice of another player.
 	Bool isPlayerOutOfGame(Int slot, ConnectionManager *conMgr);
+	void removeDestroyedPlayer(Int slot, ConnectionManager *conMgr);	///< A destroy command for the player runs on this frame, so the player leaves the lockstep here.
 #endif
 
 	Bool isLocalPlayerNextPacketRouter(ConnectionManager *conMgr); ///< returns true if the local player is next in line to be the packet router with all the players that have timed out being taken out of the picture.

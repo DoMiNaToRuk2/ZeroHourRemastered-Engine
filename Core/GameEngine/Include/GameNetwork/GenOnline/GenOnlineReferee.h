@@ -121,6 +121,12 @@ private:
 	int64_t m_lastMs = 0;
 };
 
+// A destroy runs on the same frame on every client, so the player it names leaves the lockstep there everywhere.
+inline bool DestroyRemovesPlayer(int slot, int localSlot, int maxSlots, bool connected)
+{
+	return slot >= 0 && slot < maxSlots && slot != localSlot && connected;
+}
+
 // Orders survive a service outage, but a missing reply permits the timed fallback.
 class OrderBook
 {
