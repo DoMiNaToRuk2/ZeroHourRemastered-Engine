@@ -44,6 +44,7 @@ int W3DRemaster_AutoTrimLevel();
 /// Smoothness checks: tell the long-frame log that this much of the current frame went on a first-time load (sound files).
 /// Any thread. Only feeds the "RemasterLongFrame" release-log lines.
 void W3DRemaster_NoteLoadStall(double milliseconds);
+void W3DRemaster_NoteModelTime(double milliseconds);	///< models made or loaded on the main thread (long-frame log)
 
 /// -remasterCaptureList (W3DRemasterCaptureList.cpp): saves the finished back buffer as a PNG (the same code as the captures
 /// above); false when it could not be read or written.

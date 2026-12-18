@@ -76,18 +76,20 @@ void (*W3DAssetManager_RecolorHook)(IDirect3DBaseTexture8* recolored, const char
 // ones reach the bloom. Drawing only: it sets the "emissive" colour of the team-colour copy of the model's material, which the
 // classic recolour below already makes for each team colour. Off (the default) = nothing is set.
 #include "GameNetwork/GenOnline/GenOnlineInclude.h"	// NetworkLog (release log)
+#include "W3DDevice/GameClient/W3DRemasterRenderTools.h"	// W3DRemaster_NoteModelTime (long-frame log)
 bool RemasterTeamGlow_On();	// GlobalData.cpp: Options.ini RemasterTeamGlow / -remasterTeamGlow on|off
 // 0 Hour Remastered smoothness checks: a model made or loaded for the first time during a match can stall a frame (its file, its
 // textures, its team-colour copies). Each one that took 8 ms or more is written to the release log with its name, the first 120 of
 // a session, next to the long-frame log. Reads the clock only.
 namespace
 {
+int s_remasterLoadDepth = 0;
 struct RemasterLoadTimer
 {
 	const char* what;
 	const char* name;
 	LARGE_INTEGER t0;
-	RemasterLoadTimer(const char* w, const char* n) : what(w), name(n) { QueryPerformanceCounter(&t0); }
+	RemasterLoadTimer(const char* w, const char* n) : what(w), name(n) { QueryPerformanceCounter(&t0); ++s_remasterLoadDepth; }
 	~RemasterLoadTimer()
 	{
 		static unsigned s_logged = 0;
@@ -95,6 +97,8 @@ struct RemasterLoadTimer
 		QueryPerformanceCounter(&t1);
 		QueryPerformanceFrequency(&f);
 		const double ms = (double)(t1.QuadPart - t0.QuadPart) * 1000.0 / (double)f.QuadPart;
+		if (--s_remasterLoadDepth == 0)
+			W3DRemaster_NoteModelTime(ms);
 		if (ms >= 8.0 && s_logged < 120)
 		{
 			++s_logged;

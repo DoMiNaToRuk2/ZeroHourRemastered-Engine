@@ -942,12 +942,28 @@ static LONGLONG Remaster_Load_Clock()
 	return t.QuadPart;
 }
 
+static LONGLONG s_remasterLoadTicks = 0;
+static unsigned s_remasterLoadCount = 0;
+
+void TextureLoader::Remaster_Take_Load_Time(double& milliseconds, unsigned& count)
+{
+	LARGE_INTEGER f;
+	QueryPerformanceFrequency(&f);
+	milliseconds = (double)s_remasterLoadTicks * 1000.0 / (double)f.QuadPart;
+	count = s_remasterLoadCount;
+	s_remasterLoadTicks = 0;
+	s_remasterLoadCount = 0;
+}
+
 static void Remaster_Log_Slow_Load(const char* what, TextureBaseClass* tc, LONGLONG t0)
 {
 	static unsigned s_logged = 0;
 	LARGE_INTEGER f;
 	QueryPerformanceFrequency(&f);
-	const double ms = (double)(Remaster_Load_Clock() - t0) * 1000.0 / (double)f.QuadPart;
+	const LONGLONG ticks = Remaster_Load_Clock() - t0;
+	s_remasterLoadTicks += ticks;
+	++s_remasterLoadCount;
+	const double ms = (double)ticks * 1000.0 / (double)f.QuadPart;
 	if (ms >= 8.0 && s_logged < 120)
 	{
 		++s_logged;

@@ -19,6 +19,7 @@
 // 0 Hour Remastered: testing aids for renderer work (docs\DX11_DESIGN.md, milestone M0).
 
 #include "W3DDevice/GameClient/W3DRemasterRenderTools.h"
+#include "WW3D2/textureloader.h"
 
 #include "Common/File.h"
 #include "Common/FileSystem.h"
@@ -4798,6 +4799,15 @@ void W3DRemaster_NoteLoadStall(double milliseconds)
 		InterlockedExchangeAdd(&s_loadStallMicroseconds, (LONG)(milliseconds * 1000.0));
 }
 
+static double s_modelLoadMs = 0.0;
+static unsigned s_modelLoadCount = 0;
+
+void W3DRemaster_NoteModelTime(double milliseconds)
+{
+	s_modelLoadMs += milliseconds;
+	++s_modelLoadCount;
+}
+
 static void W3DRemaster_LongFrameLog()
 {
 	static LARGE_INTEGER s_last = {};
@@ -4808,7 +4818,14 @@ static void W3DRemaster_LongFrameLog()
 	const LONGLONG last = s_last.QuadPart;
 	s_last = now;
 	const LONG loadUs = InterlockedExchange(&s_loadStallMicroseconds, 0);
-	if (last == 0 || freq.QuadPart <= 0 || s_logged >= 40)
+	double texMs = 0.0;
+	unsigned texCount = 0;
+	TextureLoader::Remaster_Take_Load_Time(texMs, texCount);
+	const double modelMs = s_modelLoadMs;
+	const unsigned modelCount = s_modelLoadCount;
+	s_modelLoadMs = 0.0;
+	s_modelLoadCount = 0;
+	if (last == 0 || freq.QuadPart <= 0 || s_logged >= 200)
 		return;
 	// (kept: the shell check stays here on purpose - this log measures a running match; menu frames carry window
 	// transitions and map loading, which are not game hitches. Diagnostics only, nothing is drawn differently.)
@@ -4824,8 +4841,8 @@ static void W3DRemaster_LongFrameLog()
 	if (ms < 25.0 || ms > 2000.0 || (usual > 0.0 && ms < usual * 1.5))
 		return;
 	++s_logged;
-	NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterLongFrame: %.1f ms between two drawn frames (usual %.1f ms) at logic frame %u; first-time sound loading: %.1f ms of it",
-		ms, usual, TheGameLogic->getFrame(), (double)loadUs / 1000.0);
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterLongFrame: %.1f ms between two drawn frames (usual %.1f ms) at logic frame %u; first-time sound loading: %.1f ms of it; models made or loaded: %.1f ms (%u); textures loaded: %.1f ms (%u)",
+		ms, usual, TheGameLogic->getFrame(), (double)loadUs / 1000.0, modelMs, modelCount, texMs, texCount);
 }
 
 // Smooth track (RemasterAutoTrim): once per drawn frame. In a running game (not the menus, not paused, not fast-forward)
