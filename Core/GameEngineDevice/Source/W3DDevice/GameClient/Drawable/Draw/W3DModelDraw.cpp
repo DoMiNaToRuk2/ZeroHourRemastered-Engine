@@ -5352,6 +5352,7 @@ void W3DRemaster_PrewarmMatch()
 
 	Int templates = 0, models = 0, failed = 0;
 	std::set<std::string> seen;
+	std::map<std::string, std::vector<std::pair<Real, Int> > > made;	///< lower-case model name -> scale and colour it was made with
 	for (std::map<std::string, std::vector<Int> >::const_iterator side = sideColors.begin(); side != sideColors.end(); ++side)
 	{
 		std::set<const ThingTemplate*> list;
@@ -5392,11 +5393,47 @@ void W3DRemaster_PrewarmMatch()
 						++models;
 						any = TRUE;
 						REF_PTR_RELEASE(r);
+						std::string lower = c->m_modelName.str();
+						for (size_t q = 0; q < lower.size(); ++q)
+							lower[q] = (char)tolower((unsigned char)lower[q]);
+						made[lower].push_back(std::make_pair(t->getAssetScale(), side->second[k]));
 					}
 				}
 			}
 			if (any)
 				++templates;
+		}
+	}
+	// the upgrade parts and HD add-ons those models can carry (made with the unit's scale and colour at the upgrade)
+	Int addOns = 0;
+	if (remasterUpgradePartsOn() || remasterHDUnitsOn())
+	{
+		std::vector<W3DRemasterAddOnEntry>& table = remasterAddOnTable();
+		for (size_t i = 0; i < table.size(); ++i)
+		{
+			if (table[i].missing)
+				continue;
+			std::string lower = table[i].row.model;
+			for (size_t q = 0; q < lower.size(); ++q)
+				lower[q] = (char)tolower((unsigned char)lower[q]);
+			std::map<std::string, std::vector<std::pair<Real, Int> > >::const_iterator found = made.find(lower);
+			if (found == made.end())
+				continue;
+			for (size_t k = 0; k < found->second.size(); ++k)
+			{
+				char key[300];
+				snprintf(key, sizeof(key), "%s|%08x|%.4f", table[i].row.addOn.c_str(), (unsigned)found->second[k].second, (double)found->second[k].first);
+				for (char* q = key; *q; ++q)
+					*q = (char)tolower((unsigned char)*q);
+				if (!seen.insert(key).second)
+					continue;
+				RenderObjClass* r = am->Create_Render_Obj(table[i].row.addOn.c_str(), found->second[k].first, found->second[k].second);
+				if (r != nullptr)
+				{
+					++addOns;
+					REF_PTR_RELEASE(r);
+				}
+			}
 		}
 	}
 	const double modelMs = remasterPrewarmMs(t0);
@@ -5425,7 +5462,7 @@ void W3DRemaster_PrewarmMatch()
 	}
 	const double totalMs = remasterPrewarmMs(t0);
 #if defined(GENONLINE)
-	NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterPrewarm: %d sides, %d templates, %d models made (%d not found) in %.0f ms; road wheels %d rows, tank deaths %d models in %.0f ms; %d textures loaded (~%.0f MB as 32-bit) in %.0f ms; total %.0f ms, process memory %+.0f MB",
-		(Int)sideColors.size(), templates, models, failed, modelMs, wheels, deaths, extraMs, textures, texMB, totalMs - modelMs - extraMs, totalMs, remasterPrivateMB() - mb0);
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterPrewarm: %d sides, %d templates, %d models + %d upgrade parts made (%d not found) in %.0f ms; road wheels %d rows, tank deaths %d models in %.0f ms; %d textures loaded (~%.0f MB as 32-bit) in %.0f ms; total %.0f ms, process memory %+.0f MB",
+		(Int)sideColors.size(), templates, models, addOns, failed, modelMs, wheels, deaths, extraMs, textures, texMB, totalMs - modelMs - extraMs, totalMs, remasterPrivateMB() - mb0);
 #endif
 }
