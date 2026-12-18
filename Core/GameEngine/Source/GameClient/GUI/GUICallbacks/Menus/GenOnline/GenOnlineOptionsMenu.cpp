@@ -255,6 +255,7 @@ static const OptionText optionTexts[] =
 	{ "CheckAdaptiveQualityLabel", L"Adaptive quality", "CheckAdaptiveQuality", L"Lowers effects for a moment when the frame rate drops." },
 	{ "CheckSuperweaponEffectsLabel", L"Superweapon effects", "CheckSuperweaponEffects", L"Nukes and particle cannons light up nearby units and cast shadows. The particle cannon also adds lightning and camera shake. Not in the original game." },
 	{ "CheckSunShadowsLabel", L"Sun shadows", "CheckSunShadows", L"Units and buildings cast shadows from the sun in place of the 3D and 2D shadows. Not in the original game." },
+	{ "CheckUnlitPlayerColorsLabel", L"Unlit player colors", "CheckUnlitPlayerColors", L"Player colors on units and buildings keep their full color on dark or tinted maps. Applies to units and buildings made after the change. Not in the original game." },
 	{ "CheckFxaaLabel", L"FXAA", "CheckFxaa", L"Smooths jagged edges with a screen filter. It also softens fine texture detail. Not in the original game." },
 	{ "CheckSharpenLabel", L"Sharpen", "CheckSharpen", L"Sharpens the picture and slightly raises color and contrast. Not in the original game." },
 	{ "ComboBoxAntiAliasingLabel", L"Antialiasing", "ComboBoxAntiAliasing", L"Smooths the jagged edges of units, buildings and terrain. Higher levels cost more frame rate." },
@@ -623,6 +624,20 @@ static void optionLightingShow()
 		if (GameWindow *window = optionControl(name))
 		{
 			window->winHide(TRUE);
+		}
+	}
+	// The player colors row takes the free place of the superweapon effects row.
+	const char *const moves[][2] = { { "CheckUnlitPlayerColorsLabel", "CheckSuperweaponEffectsLabel" }, { "CheckUnlitPlayerColors", "CheckSuperweaponEffects" } };
+	for (const auto &move : moves)
+	{
+		GameWindow *window = optionControl(move[0]);
+		GameWindow *place = optionControl(move[1]);
+		if (window != nullptr && place != nullptr)
+		{
+			Int x = 0;
+			Int y = 0;
+			place->winGetPosition(&x, &y);
+			window->winSetPosition(x, y);
 		}
 	}
 	optionRowCollapse("CheckSunShadowsLabel", "Check2DShadowsLabel");
@@ -1032,6 +1047,7 @@ static void optionValuesInit(OptionPreferences &pref)
 	optionCheck("CheckAdaptiveQuality", settings.Graphics_AdaptiveQuality());
 	optionCheck("CheckSuperweaponEffects", settings.Graphics_SuperweaponEffects());
 	optionCheck("CheckSunShadows", settings.Graphics_SunShadows());
+	optionCheck("CheckUnlitPlayerColors", settings.Graphics_UnlitPlayerColors());
 	optionLightingShow();
 	optionShadowChecksEnable();
 	optionCheck("CheckFxaa", settings.Graphics_Fxaa());
@@ -1163,6 +1179,7 @@ static void optionDefaults()
 	optionCheck("CheckAdaptiveQuality", TRUE);
 	optionCheck("CheckSuperweaponEffects", FALSE);
 	optionCheck("CheckSunShadows", FALSE);
+	optionCheck("CheckUnlitPlayerColors", FALSE);
 	optionShadowChecksEnable();
 	optionCheck("CheckFxaa", FALSE);
 	optionCheck("CheckSharpen", FALSE);
@@ -1342,6 +1359,7 @@ static void optionSettingsAccept()
 	settings.Graphics_SetAdaptiveQuality(optionChecked("CheckAdaptiveQuality", settings.Graphics_AdaptiveQuality()));
 	settings.Graphics_SetSuperweaponEffects(optionChecked("CheckSuperweaponEffects", settings.Graphics_SuperweaponEffects()));
 	settings.Graphics_SetSunShadows(optionChecked("CheckSunShadows", settings.Graphics_SunShadows()));
+	settings.Graphics_SetUnlitPlayerColors(optionChecked("CheckUnlitPlayerColors", settings.Graphics_UnlitPlayerColors()));
 	settings.Graphics_SetFxaa(optionChecked("CheckFxaa", settings.Graphics_Fxaa()));
 	settings.Graphics_SetSharpen(optionChecked("CheckSharpen", settings.Graphics_Sharpen()));
 	optionVSyncApply(optionChecked("CheckVSync", settings.Graphics_VSync()));

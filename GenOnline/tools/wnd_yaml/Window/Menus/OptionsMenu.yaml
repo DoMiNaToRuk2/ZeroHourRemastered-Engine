@@ -310,8 +310,8 @@ windows:
                                                           - {component: row_check, name: CheckSuperweaponEffects}
                                                           - {component: row_label, name: CheckSunShadowsLabel}
                                                           - {component: row_check, name: CheckSunShadows}
-                                                          - ~
-                                                          - ~
+                                                          - {component: row_label, name: CheckUnlitPlayerColorsLabel}
+                                                          - {component: row_check, name: CheckUnlitPlayerColors}
                                               - column:
                                                   items:
                                                     - {component: section_title, name: SectionGraphics4}
