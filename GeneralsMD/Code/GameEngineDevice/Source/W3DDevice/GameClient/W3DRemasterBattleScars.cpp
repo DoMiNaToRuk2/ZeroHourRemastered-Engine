@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <algorithm>
 #include <vector>
 
 #include "Common/GlobalData.h"
@@ -50,6 +51,17 @@ const int CPU_MIP = 3;	// the copy of the pictures the stacking limit reads: 32 
 const int CPU_PIXELS = ATLAS_PIXELS >> CPU_MIP, CPU_CELL = CELL_PIXELS >> CPU_MIP;
 const UnsignedInt LOG_FRAMES = 30 * LOGICFRAMES_PER_SECOND;	// a statistics line to the log this often (when something changed)
 const int DEDUPE_LOOKBACK = 600;	// a new mark is compared with this many of the newest ones
+// fpsnight 2026-12-18 (drawing cost):
+const float FAINT_ALPHA = 0.02f;	// a mark fainter than this is not drawn: about one step of its fade
+const float UNDER_FAINT_ALPHA = 0.004f;	// an older mark under a new one still holds it back down to this (many faint old marks together count)
+const unsigned MIN_POLY_ALPHA = 2;	// a piece of a mark whose every corner the stacking limit holds below this (of 255) is not drawn
+const float GRID_CELL = 160.0f;	// the lookup grid for "which older marks lie under this one"
+const int GRID_MAX_CELLS = 128;	// per side (a bigger map gets bigger cells)
+const float SOOT_SKIP = 1.0f * 255.0f;	// a piece whose strongest soot x vertex alpha (both of 255) is below this darkens nothing visibly
+const float EXTENT_MARGIN = 0.06f;	// kept past a picture's last soot (of its half width): the blur of the smaller texture copies far away
+const UnsignedInt REBUILD_GAP_DRAWS = 8;	// an already drawn patch is cut again at most this often (frames) for its new marks
+const UnsignedInt REBUILD_GAP_LOGIC = LOGICFRAMES_PER_SECOND / 10;	// ... and at most every 0.1 s of game time (fast PCs draw many frames a step)
+const Int DIRTY_REBUILDS_PER_FRAME = 2;	// ... and at most this many such patches in one frame (a patch not drawn yet never waits)
 
 struct Mark
 {
@@ -82,6 +94,8 @@ struct Tile
 	Int vbCapacity, ibCapacity;
 	Int vertexCount, indexCount;
 	float minX, minY, maxX, maxY, minZ, maxZ;	// what its marks cover (for culling)
+	UnsignedInt builtDraw;	// s_drawCount when it was last cut to the ground
+	float area[5];	// statistics: ground its pieces cover by strength (see s_drawnArea)
 };
 
 /// Our painted scorch pictures. Applied by itself like the classic ScorchTextureClass, but the mark's fade comes from
@@ -118,6 +132,32 @@ std::vector<Mark> s_marks;	// oldest first
 std::vector<Tile> s_tiles;
 ScarTextureClass* s_texture = nullptr;
 std::vector<unsigned char> s_cpuAlpha;	// how much soot each picture has where (a small copy of the sheet's alpha), for the stacking limit
+const int MAX_GRID = 32;	// blocks per side of a picture in s_maxGrid
+unsigned char s_maxGrid[ATLAS_CELLS * ATLAS_CELLS * MAX_GRID * MAX_GRID];	// per picture and block: its strongest soot (alpha, full-size sheet)
+bool s_maxGridReady = false;
+
+/// The strongest soot of picture v anywhere in the local square lx0..lx1, ly0..ly1 (-1..1), one block wider all round
+/// (texture filtering reaches a little past a block).
+unsigned maxSootIn(int v, float lx0, float lx1, float ly0, float ly1)
+{
+	if (!s_maxGridReady || v < 0 || v >= ATLAS_CELLS * ATLAS_CELLS)
+		return 255;
+	int x0 = (int)floorf((lx0 * 0.5f + 0.5f) * (float)MAX_GRID) - 1, x1 = (int)floorf((lx1 * 0.5f + 0.5f) * (float)MAX_GRID) + 1;
+	int y0 = (int)floorf((ly0 * 0.5f + 0.5f) * (float)MAX_GRID) - 1, y1 = (int)floorf((ly1 * 0.5f + 0.5f) * (float)MAX_GRID) + 1;
+	if (x0 < 0) x0 = 0;
+	if (y0 < 0) y0 = 0;
+	if (x1 > MAX_GRID - 1) x1 = MAX_GRID - 1;
+	if (y1 > MAX_GRID - 1) y1 = MAX_GRID - 1;
+	unsigned top = 0;
+	const unsigned char* g = s_maxGrid + (size_t)v * MAX_GRID * MAX_GRID;
+	for (int y = y0; y <= y1; ++y)
+		for (int x = x0; x <= x1; ++x)
+			if (g[y * MAX_GRID + x] > top)
+				top = g[y * MAX_GRID + x];
+	return top;
+}
+
+float s_extent[ATLAS_CELLS * ATLAS_CELLS] = { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f };	// per picture: soot reaches this far out (of its half width)
 bool s_textureFailed = false;
 bool s_settingsRead = false;
 UnsignedInt s_lifeFrames = 900 * 30;	// 0 = never fade
@@ -138,6 +178,10 @@ bool s_logNow = false;
 
 // testing aid: -remasterBattleScarsFill <count> [-remasterBattleScarsFillAt <frame>] [-remasterBattleScarsFillX <x> -remasterBattleScarsFillY <y>]
 Int s_fillCount = -1;	// -1 = command line not read yet, 0 = off
+unsigned s_minPolyAlpha = MIN_POLY_ALPHA;	// testing aid -remasterBattleScarsMinAlpha <n> (0..64)
+float s_sootSkip = SOOT_SKIP;	// testing aid -remasterBattleScarsSootSkip <tenths of a step of 255>, 0 = off
+double s_drawnArea[5] = {};	// statistics: ground the patches in view cover (last frame), left out / alpha <8 / 8-15 / 16-31 / 32+ (of 255)
+Int commandLineNumber(const char* word);
 UnsignedInt s_fillAtFrame = 2;
 bool s_fillPlaced = false;
 UnsignedInt s_fillFrame = 0;
@@ -168,6 +212,10 @@ void readSettings()
 	if (TheGlobalData->m_remasterBattleScarsMaxSwitch.isNotEmpty())
 		most = atoi(TheGlobalData->m_remasterBattleScarsMaxSwitch.str());
 	s_maxMarks = most < 10 ? 10 : (most > 4000 ? 4000 : most);
+	const Int sootSkip = commandLineNumber("-remasterBattleScarsSootSkip");	// testing aid: x 255 (default 1 step of 255)
+	s_sootSkip = sootSkip < 0 ? SOOT_SKIP : (float)sootSkip * 255.0f / 10.0f;
+	const Int minAlpha = commandLineNumber("-remasterBattleScarsMinAlpha");
+	s_minPolyAlpha = minAlpha < 0 ? MIN_POLY_ALPHA : (minAlpha > 64 ? 64u : (unsigned)minAlpha);
 	NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterBattleScars: on (marks last %u s, at most %d, %d pictures)",
 		(unsigned)(s_lifeFrames / FRAMES_PER_SECOND), s_maxMarks, ATLAS_CELLS * ATLAS_CELLS);
 }
@@ -239,6 +287,51 @@ void ensureTexture()
 	s_texture->Set_Texture_Name("ZHR_BattleScars");
 	std::vector<uint32_t> level((size_t)ATLAS_PIXELS * ATLAS_PIXELS), next;
 	paintAtlas(level.data());
+	// fpsnight: how far out from its middle each picture has any soot at all (the full-size sheet), so the ground beyond it
+	// is not cut and blended for nothing
+	for (int v = 0; v < ATLAS_CELLS * ATLAS_CELLS; ++v)
+	{
+		const int col = v % ATLAS_CELLS, row = v / ATLAS_CELLS;
+		float most2 = 0.0f;
+		for (int py = 0; py < CELL_PIXELS; ++py)
+		{
+			const uint32_t* line = level.data() + (size_t)(row * CELL_PIXELS + py) * ATLAS_PIXELS + (size_t)col * CELL_PIXELS;
+			const float ly = ((float)py + 0.5f) * (2.0f / (float)CELL_PIXELS) - 1.0f;
+			for (int px = 0; px < CELL_PIXELS; ++px)
+			{
+				if ((line[px] >> 24) == 0)
+					continue;
+				const float lx = ((float)px + 0.5f) * (2.0f / (float)CELL_PIXELS) - 1.0f;
+				const float d2 = lx * lx + ly * ly;
+				if (d2 > most2)
+					most2 = d2;
+			}
+		}
+		const float reach = sqrtf(most2) + EXTENT_MARGIN;
+		s_extent[v] = reach < 1.0f ? reach : 1.0f;	// never more than before (the circle that fits the square)
+		// the strongest soot in each block of the picture (full size), for leaving out pieces that would blend nothing
+		const int block = CELL_PIXELS / MAX_GRID;
+		for (int by = 0; by < MAX_GRID; ++by)
+			for (int bx = 0; bx < MAX_GRID; ++bx)
+			{
+				unsigned top = 0;
+				for (int py = by * block; py < (by + 1) * block; ++py)
+				{
+					const uint32_t* line = level.data() + (size_t)(row * CELL_PIXELS + py) * ATLAS_PIXELS + (size_t)col * CELL_PIXELS + (size_t)bx * block;
+					for (int px = 0; px < block; ++px)
+						if ((line[px] >> 24) > top)
+							top = line[px] >> 24;
+				}
+				s_maxGrid[(size_t)v * MAX_GRID * MAX_GRID + (size_t)by * MAX_GRID + bx] = (unsigned char)top;
+			}
+	}
+	s_maxGridReady = true;
+	{
+		char line[160] = "";
+		for (int v = 0; v < ATLAS_CELLS * ATLAS_CELLS; ++v)
+			snprintf(line + strlen(line), sizeof(line) - strlen(line), " %.2f", (double)s_extent[v]);
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterBattleScars: picture reach%s", line);
+	}
 	int size = ATLAS_PIXELS;
 	for (unsigned mip = 0; mip < 8 && size >= 1; ++mip)
 	{
@@ -325,25 +418,144 @@ float coveredAt(float x, float y, float cap)
 	return 1.0f - clear;
 }
 
+// fpsnight: what every rebuild of one frame shares, made once a frame (was once per rebuild, and every mark looked through
+// all older marks of the map): each mark's strength now, and a grid of the visible marks by the square they cover.
+UnsignedInt s_drawCount = 0;	// W3DRemasterBattleScars_Draw calls
+UnsignedInt s_frameDataDraw = 0xFFFFFFFFu;	// s_drawCount the data below was made for
+std::vector<int> s_gridStart;	// per grid cell: where its marks start in s_gridList (one more entry at the end)
+std::vector<int> s_gridList;	// mark numbers, oldest first in every cell
+int s_gridW = 0, s_gridH = 0;
+float s_gridX0 = 0.0f, s_gridY0 = 0.0f, s_gridCell = GRID_CELL;
+std::vector<unsigned> s_seenStamp;	// per mark: the gather it was last taken in (no doubles from marks in several cells)
+unsigned s_seenNow = 0;
+std::vector<int> s_gathered;
+
+void gridRange(float x, float y, float half, int* gx0, int* gy0, int* gx1, int* gy1)
+{
+	const float inv = 1.0f / s_gridCell;
+	int a = (int)floorf((x - half - s_gridX0) * inv), b = (int)floorf((y - half - s_gridY0) * inv);
+	int c = (int)floorf((x + half - s_gridX0) * inv), d = (int)floorf((y + half - s_gridY0) * inv);
+	*gx0 = a < 0 ? 0 : (a >= s_gridW ? s_gridW - 1 : a);
+	*gy0 = b < 0 ? 0 : (b >= s_gridH ? s_gridH - 1 : b);
+	*gx1 = c < 0 ? 0 : (c >= s_gridW ? s_gridW - 1 : c);
+	*gy1 = d < 0 ? 0 : (d >= s_gridH ? s_gridH - 1 : d);
+}
+
+void prepareFrameData(UnsignedInt now)
+{
+	if (s_frameDataDraw == s_drawCount)
+		return;
+	s_frameDataDraw = s_drawCount;
+	const size_t n = s_marks.size();
+	s_markAlpha.resize(n);
+	float x0 = 1.0e30f, y0 = 1.0e30f, x1 = -1.0e30f, y1 = -1.0e30f;
+	for (size_t i = 0; i < n; ++i)
+	{
+		const Mark& m = s_marks[i];
+		s_markAlpha[i] = clamp01(m.strength * (float)stepOf(m, now) / (float)ALPHA_STEPS);
+		const float half = m.radius * 1.4143f;
+		if (m.x - half < x0) x0 = m.x - half;
+		if (m.y - half < y0) y0 = m.y - half;
+		if (m.x + half > x1) x1 = m.x + half;
+		if (m.y + half > y1) y1 = m.y + half;
+	}
+	s_gridList.clear();
+	s_gridW = s_gridH = 0;
+	if (s_cpuAlpha.empty() || n == 0)
+		return;
+	s_gridX0 = x0;
+	s_gridY0 = y0;
+	const float span = (x1 - x0 > y1 - y0) ? x1 - x0 : y1 - y0;
+	s_gridCell = GRID_CELL;
+	if (span / s_gridCell > (float)(GRID_MAX_CELLS - 1))
+		s_gridCell = span / (float)(GRID_MAX_CELLS - 1);
+	s_gridW = (int)((x1 - x0) / s_gridCell) + 1;
+	s_gridH = (int)((y1 - y0) / s_gridCell) + 1;
+	if (s_gridW > GRID_MAX_CELLS) s_gridW = GRID_MAX_CELLS;
+	if (s_gridH > GRID_MAX_CELLS) s_gridH = GRID_MAX_CELLS;
+	s_gridStart.assign((size_t)s_gridW * s_gridH + 1, 0);
+	// two passes (count, then fill): one flat list, no allocations per cell
+	for (int pass = 0; pass < 2; ++pass)
+	{
+		if (pass == 1)
+		{
+			int sum = 0;
+			for (size_t c = 0; c < s_gridStart.size(); ++c)
+			{
+				const int k = s_gridStart[c];
+				s_gridStart[c] = sum;
+				sum += k;
+			}
+			s_gridList.resize((size_t)sum);
+		}
+		std::vector<int>& fill = s_gathered;	// per cell: next free slot (pass 1)
+		if (pass == 1)
+			fill.assign(s_gridStart.begin(), s_gridStart.end());
+		for (size_t i = 0; i < n; ++i)
+		{
+			if (s_markAlpha[i] <= UNDER_FAINT_ALPHA)
+				continue;
+			const Mark& m = s_marks[i];
+			int gx0, gy0, gx1, gy1;
+			gridRange(m.x, m.y, m.radius * 1.4143f, &gx0, &gy0, &gx1, &gy1);
+			for (int gy = gy0; gy <= gy1; ++gy)
+				for (int gx = gx0; gx <= gx1; ++gx)
+				{
+					const size_t c = (size_t)gy * s_gridW + gx;
+					if (pass == 0)
+						++s_gridStart[c];
+					else
+						s_gridList[(size_t)fill[c]++] = (int)i;
+				}
+		}
+	}
+	s_gathered.clear();
+	if (s_seenStamp.size() < n)
+		s_seenStamp.resize(n, 0u);
+}
+
 /// The older marks under mark number index (they are before it in s_marks; any patch of ground).
 void gatherUnder(size_t index)
 {
 	s_under.clear();
-	if (s_cpuAlpha.empty())
+	if (s_cpuAlpha.empty() || s_gridW == 0)
 		return;
 	const Mark& m = s_marks[index];
-	for (size_t j = 0; j < index; ++j)
+	// Two marks closer than their reach (below) cover squares that overlap, so they share a grid cell.
+	int gx0, gy0, gx1, gy1;
+	gridRange(m.x, m.y, m.radius * 1.4143f, &gx0, &gy0, &gx1, &gy1);
+	if (++s_seenNow == 0)
 	{
-		const float a = s_markAlpha[j];
-		if (a <= 0.004f)
-			continue;
-		const Mark& o = s_marks[j];
-		const float reach = (m.radius + o.radius) * 1.4143f;
-		const float dx = o.x - m.x, dy = o.y - m.y;
-		if (dx * dx + dy * dy >= reach * reach)
-			continue;
+		std::fill(s_seenStamp.begin(), s_seenStamp.end(), 0u);
+		s_seenNow = 1;
+	}
+	s_gathered.clear();
+	for (int gy = gy0; gy <= gy1; ++gy)
+		for (int gx = gx0; gx <= gx1; ++gx)
+		{
+			const size_t c = (size_t)gy * s_gridW + gx;
+			for (int k = s_gridStart[c], e = s_gridStart[c + 1]; k < e; ++k)
+			{
+				const int j = s_gridList[(size_t)k];
+				if ((size_t)j >= index)
+					break;	// oldest first: the rest of the cell is newer
+				if (s_seenStamp[(size_t)j] == s_seenNow)
+					continue;
+				s_seenStamp[(size_t)j] = s_seenNow;
+				const Mark& o = s_marks[(size_t)j];
+				const float reach = (m.radius + o.radius) * 1.4143f;
+				const float dx = o.x - m.x, dy = o.y - m.y;
+				if (dx * dx + dy * dy >= reach * reach)
+					continue;
+				s_gathered.push_back(j);
+			}
+		}
+	std::sort(s_gathered.begin(), s_gathered.end());	// the same order as before (oldest first)
+	for (int j : s_gathered)
+	{
+		const Mark& o = s_marks[(size_t)j];
 		Under u;
-		u.x = o.x; u.y = o.y; u.inv = 1.0f / o.radius; u.cosA = o.cosA; u.sinA = o.sinA; u.alpha = a; u.variant = o.variant;
+		u.x = o.x; u.y = o.y; u.inv = 1.0f / o.radius; u.cosA = o.cosA; u.sinA = o.sinA; u.alpha = s_markAlpha[(size_t)j]; u.variant = o.variant;
 		s_under.push_back(u);
 	}
 }
@@ -362,6 +574,7 @@ bool buildMark(BaseHeightMapRenderObjClass* terrain, WorldHeightMap* map, const 
 	if (maxX > map->getXExtent() - border - 2) maxX = map->getXExtent() - border - 2;
 	if (maxY > map->getYExtent() - border - 2) maxY = map->getYExtent() - border - 2;
 	const unsigned plain = ((unsigned)(alpha * 255.0f + 0.5f) << 24) | light;
+	const float reachOf = m.variant < ATLAS_CELLS * ATLAS_CELLS ? s_extent[m.variant] : 1.0f;
 	// (a mark with nothing under it is held to the limit of its place too: a pool of marks is never lighter than one mark)
 	const bool limited = !s_cpuAlpha.empty() && maxX >= minX && maxY >= minY;
 	const Int gridW = maxX - minX + 2;
@@ -376,8 +589,12 @@ bool buildMark(BaseHeightMapRenderObjClass* terrain, WorldHeightMap* map, const 
 			{
 				// every picture is clear outside the circle that fits its square: cells wholly out there are left out
 				// (a fifth fewer triangles, which counts for the great burns)
-				const float dx = x0 + MAP_XY_FACTOR * 0.5f - m.x, dy = y0 + MAP_XY_FACTOR * 0.5f - m.y;
-				const float reach = m.radius + MAP_XY_FACTOR * 0.7072f;
+				// fpsnight: the circle is the picture's own soot reach, and a cell counts by its nearest point to the middle
+				const float hc = MAP_XY_FACTOR * 0.5f;
+				float dx = fabsf(x0 + hc - m.x) - hc, dy = fabsf(y0 + hc - m.y) - hc;
+				if (dx < 0.0f) dx = 0.0f;
+				if (dy < 0.0f) dy = 0.0f;
+				const float reach = m.radius * reachOf;
 				if (dx * dx + dy * dy > reach * reach)
 					continue;
 			}
@@ -428,6 +645,40 @@ bool buildMark(BaseHeightMapRenderObjClass* terrain, WorldHeightMap* map, const 
 						room[c] = slot;
 					}
 				}
+				// fpsnight: where the limit already holds the place full (every corner of this piece), the piece adds nothing to
+				// see but would still be blended over the ground: it is left out
+				{
+					float most = room[0];
+					for (int c = 1; c < 4; ++c)
+						if (room[c] > most)
+							most = room[c];
+					const float top = most * alpha * 255.0f + 0.5f;	// the strongest corner, as the vertex colour will carry it
+					float area = 0.0f;	// statistics: ground this piece covers, by how strong it is
+					for (int v = 0; v < n; ++v)
+					{
+						const int w = v + 1 < n ? v + 1 : 0;
+						area += poly[v].x * poly[w].y - poly[w].x * poly[v].y;
+					}
+					area = fabsf(area) * 0.5f;
+					bool skip = top < (float)s_minPolyAlpha;
+					if (!skip)
+					{
+						// where the picture itself has (next to) no soot under this piece, it darkens the ground by less than
+						// one step of 255 at most: left out too (most of a picture's square is such clear or faint ground)
+						float lx0 = poly[0].lx, lx1 = poly[0].lx, ly0 = poly[0].ly, ly1 = poly[0].ly;
+						for (int v = 1; v < n; ++v)
+						{
+							if (poly[v].lx < lx0) lx0 = poly[v].lx;
+							if (poly[v].lx > lx1) lx1 = poly[v].lx;
+							if (poly[v].ly < ly0) ly0 = poly[v].ly;
+							if (poly[v].ly > ly1) ly1 = poly[v].ly;
+						}
+						skip = (float)maxSootIn(m.variant, lx0, lx1, ly0, ly1) * top < s_sootSkip;
+					}
+					t.area[skip ? 0 : top < 8.0f ? 1 : top < 16.0f ? 2 : top < 32.0f ? 3 : 4] += area;
+					if (skip)
+						continue;
+				}
 				for (int v = 0; v < n; ++v)
 				{
 					VertexFormatXYZDUV1 out;
@@ -471,11 +722,10 @@ void rebuildTile(BaseHeightMapRenderObjClass* terrain, WorldHeightMap* map, Tile
 	s_buildIndices.clear();
 	t.minX = t.minY = t.minZ = 1.0e30f;
 	t.maxX = t.maxY = t.maxZ = -1.0e30f;
+	memset(t.area, 0, sizeof(t.area));
 	const unsigned light = lightColour();
 	bool full = false;
-	s_markAlpha.resize(s_marks.size());
-	for (size_t i = 0; i < s_marks.size(); ++i)
-		s_markAlpha[i] = clamp01(s_marks[i].strength * (float)stepOf(s_marks[i], now) / (float)ALPHA_STEPS);
+	prepareFrameData(now);
 	// newest first: if the patch of ground is so full that its buffers run out, it is the oldest marks that are left out
 	for (size_t i = s_marks.size(); i-- > 0; )
 	{
@@ -487,7 +737,7 @@ void rebuildTile(BaseHeightMapRenderObjClass* terrain, WorldHeightMap* map, Tile
 		if (m.step == 0 || full)
 			continue;
 		const float alpha = s_markAlpha[i];
-		if (alpha <= 0.004f)
+		if (alpha <= FAINT_ALPHA)
 			continue;
 		gatherUnder(i);
 		bool held = false;
@@ -506,6 +756,7 @@ void rebuildTile(BaseHeightMapRenderObjClass* terrain, WorldHeightMap* map, Tile
 	t.signature = tileSignature(t, now);
 	t.checkFrame = now;
 	t.dirty = FALSE;
+	t.builtDraw = s_drawCount;
 	t.vertexCount = (Int)s_buildVerts.size();
 	t.indexCount = (Int)s_buildIndices.size();
 	++s_stats.rebuilds;
@@ -641,6 +892,8 @@ void logStats(UnsignedInt now)
 		(unsigned)now, (int)s_marks.size(), s_stats.classic, s_stats.autoBlast, s_stats.autoWreck, s_stats.hull, s_stats.satellites, s_stats.test, s_stats.refreshed,
 		s_stats.absorbed, s_stats.expired, s_stats.pushedOut, s_stats.skippedAir, s_stats.skippedWater, s_lastDrawnTiles, s_lastDrawnTris, s_stats.rebuilds,
 		s_stats.held, s_stats.overflow, (int)bx, (int)by, (int)bn, top);
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterBattleScars: ground of the patches in view (k units^2): left out %.0f (alpha < %u), alpha <8 %.0f, 8-15 %.0f, 16-31 %.0f, 32+ %.0f",
+		s_drawnArea[0] / 1000.0, s_minPolyAlpha, s_drawnArea[1] / 1000.0, s_drawnArea[2] / 1000.0, s_drawnArea[3] / 1000.0, s_drawnArea[4] / 1000.0);
 }
 
 Mark* addMark(float x, float y, float blastRadius, int kind, bool permanent, UnsignedInt now, bool satellite)
@@ -971,6 +1224,7 @@ void W3DRemasterBattleScars_Draw(BaseHeightMapRenderObjClass* terrain)
 	if (map == nullptr)
 		return;
 	readSettings();
+	++s_drawCount;
 	const UnsignedInt now = nowFrame();
 	fillForTesting(map, now);
 	if (s_marks.empty())
@@ -986,7 +1240,9 @@ void W3DRemasterBattleScars_Draw(BaseHeightMapRenderObjClass* terrain)
 		return;
 	CameraClass* camera = TheTacticalView ? static_cast<W3DView*>(TheTacticalView)->get3DCamera() : nullptr;
 	Int drawnTiles = 0, drawnTris = 0;
+	double frameArea[5] = {};
 	Int fadeBudget = FADE_REBUILDS_PER_FRAME;
+	Int dirtyBudget = DIRTY_REBUILDS_PER_FRAME;
 	bool statesSet = false;
 	for (Tile& t : s_tiles)
 	{
@@ -1003,8 +1259,14 @@ void W3DRemasterBattleScars_Draw(BaseHeightMapRenderObjClass* terrain)
 		}
 		// A fade step somewhere in the patch means cutting all its marks to the ground again: looked at once a second
 		// (four times while a mark is on its short way out), and at most one patch a frame, so a scarred battlefield
-		// never costs more than one small rebuild in any frame. New marks set dirty themselves and are never held back.
-		if (!t.dirty && fadeBudget > 0 && (now < t.checkFrame || now - t.checkFrame >= (now < t.hurryUntil ? HURRY_CHECK_FRAMES : FADE_CHECK_FRAMES)))
+		// never costs more than one small rebuild in any frame. New marks set dirty themselves.
+		// fpsnight: a full patch looks less often (up to every 8 s at 448+ marks): with hundreds of marks one of them is always a
+		// step further, so it was cut again every second, the big rebuilds that made the slow frames of a long battle. A step is
+		// 1/64 of a mark's strength, so a mark still fades one step at a time, only the steps of a full patch come together.
+		UnsignedInt fadeCheck = FADE_CHECK_FRAMES;
+		if (t.marks > 64)
+			fadeCheck = FADE_CHECK_FRAMES * (UnsignedInt)(t.marks >= 448 ? 8 : t.marks / 64 + 1);
+		if (!t.dirty && fadeBudget > 0 && (now < t.checkFrame || now - t.checkFrame >= (now < t.hurryUntil ? HURRY_CHECK_FRAMES : fadeCheck)))
 		{
 			t.checkFrame = now;
 			if (tileSignature(t, now) != t.signature)
@@ -1014,7 +1276,18 @@ void W3DRemasterBattleScars_Draw(BaseHeightMapRenderObjClass* terrain)
 			}
 		}
 		if (t.dirty)
-			rebuildTile(terrain, map, t, now);
+		{
+			// fpsnight: a patch that is already drawn keeps its old picture a few frames while a barrage lands in it (the blast
+			// hides it), so a busy patch is cut to the ground again every few frames instead of every frame, and only a few patches a frame
+			const bool drawn = t.indexCount > 0 && t.vb != nullptr && t.ib != nullptr;
+			if (!drawn)
+				rebuildTile(terrain, map, t, now);
+			else if (dirtyBudget > 0 && s_drawCount - t.builtDraw >= REBUILD_GAP_DRAWS && (now < t.checkFrame || now - t.checkFrame >= REBUILD_GAP_LOGIC))
+			{
+				--dirtyBudget;
+				rebuildTile(terrain, map, t, now);
+			}
+		}
 		if (t.indexCount == 0 || t.vb == nullptr || t.ib == nullptr)
 			continue;
 		DX8Wrapper::Set_Index_Buffer(t.ib, 0);
@@ -1028,8 +1301,11 @@ void W3DRemasterBattleScars_Draw(BaseHeightMapRenderObjClass* terrain)
 		DX8Wrapper::Draw_Triangles(0, t.indexCount / 3, 0, t.vertexCount);
 		++drawnTiles;
 		drawnTris += t.indexCount / 3;
+		for (int b = 0; b < 5; ++b)
+			frameArea[b] += t.area[b];
 	}
 	s_lastDrawnTiles = drawnTiles;
+	memcpy(s_drawnArea, frameArea, sizeof(frameArea));
 	s_lastDrawnTris = drawnTris;
 	if (!s_loggedFirstDraw && drawnTris > 0)
 	{
