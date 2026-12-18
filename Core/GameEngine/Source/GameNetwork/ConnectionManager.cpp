@@ -2439,6 +2439,11 @@ PlayerLeaveCode ConnectionManager::processPlayerLeave(NetPlayerLeaveCommandMsg *
 
 	PlayerLeaveCode code = disconnectPlayer(playerID);
 	DEBUG_LOG(("ConnectionManager::processPlayerLeave() - just disconnected player %d with ret code %d", playerID, code));
+#if defined(GENONLINE) && !RETAIL_COMPATIBLE_NETWORKING
+	if (m_disconnectManager != nullptr) {
+		m_disconnectManager->noteAuthorityChange();
+	}
+#endif
 	if (code == PLAYERLEAVECODE_PACKETROUTER)
 		resendPendingCommands();
 
@@ -4002,7 +4007,8 @@ Int ConnectionManager::destroyAuthoritySlot(Int target)
 {
 	return GenOnlineReferee::DestroyAuthority(MAX_SLOTS, target, [&](int slot) {
 		const GameSlot *gameSlot = TheGameInfo != nullptr ? TheGameInfo->getConstSlot(slot) : nullptr;
-		return gameSlot != nullptr && gameSlot->getPlayerTemplate() != PLAYERTEMPLATE_OBSERVER && isPlayerConnected(slot);
+		return gameSlot != nullptr && gameSlot->getPlayerTemplate() != PLAYERTEMPLATE_OBSERVER && isPlayerConnected(slot)
+			&& (m_disconnectManager == nullptr || !m_disconnectManager->isRemovalPending(slot));
 	});
 }
 

@@ -210,6 +210,12 @@ static Bool RefereeAvailable()
 {
 	return GenOnlineReferee::Orders().Available(RefereeMatch(), GenOnlineReferee::NowMs());
 }
+
+static Bool IsObserverSlot(Int slot)
+{
+	const GameSlot *gameSlot = TheGameInfo != nullptr ? TheGameInfo->getConstSlot(slot) : nullptr;
+	return gameSlot != nullptr && gameSlot->getPlayerTemplate() == PLAYERTEMPLATE_OBSERVER;
+}
 #endif
 
 void DisconnectManager::update(ConnectionManager *conMgr) {
@@ -665,8 +671,15 @@ void DisconnectManager::processDisconnectPlayer(NetCommandMsg *msg, ConnectionMa
 	// A removal for a frame already run cannot apply there, the destroy of the ordered removal takes the player out on its own frame.
 	if (cmdMsg->getDisconnectFrame() < TheGameLogic->getFrame())
 	{
-		NetworkLog(ELogVerbosity::LOG_RELEASE, "[DISCONNECT] removal of slot %d from slot %d for frame %u arrived on frame %u, left to the destroy command", slot, msg->getPlayerID(), cmdMsg->getDisconnectFrame(), TheGameLogic->getFrame());
-		m_removalPending[slot] = TRUE;
+		const Int lateTarget = translatedSlotPosition(slot, conMgr->getLocalPlayerID());
+		const Bool owed = GenOnlineReferee::OwesLateRemoval((Int)msg->getPlayerID(), getActingPacketRouterSlot(conMgr, slot),
+			(lateTarget != -1) && !isPlayerInGame(lateTarget, conMgr), RefereeAvailable(), HasRefereeOrder(slot));
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "[DISCONNECT] removal of slot %d from slot %d for frame %u arrived on frame %u, %s", slot, msg->getPlayerID(), cmdMsg->getDisconnectFrame(), TheGameLogic->getFrame(),
+			owed ? "left to the destroy command" : "dropped because it would not have applied here");
+		if (owed)
+		{
+			m_removalPending[slot] = TRUE;
+		}
 		return;
 	}
 	// The acting referee's frame can arrive before the service order.
@@ -1312,14 +1325,20 @@ void DisconnectManager::processHeldRemovals(ConnectionManager *conMgr) {
 			m_heldRemovalFrom[slot] = -1;
 			continue;
 		}
+		const Int target = translatedSlotPosition(slot, conMgr->getLocalPlayerID());
 		if (TheGameLogic->getFrame() > m_heldRemovalFrame[slot])
 		{
-			NetworkLog(ELogVerbosity::LOG_RELEASE, "[DISCONNECT] held removal of slot %d for frame %u passed on frame %u, left to the destroy command", slot, m_heldRemovalFrame[slot], TheGameLogic->getFrame());
-			m_removalPending[slot] = TRUE;
+			const Bool owed = GenOnlineReferee::OwesLateRemoval(from, getActingPacketRouterSlot(conMgr, slot),
+				(target != -1) && !isPlayerInGame(target, conMgr), RefereeAvailable(), HasRefereeOrder(slot));
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "[DISCONNECT] held removal of slot %d for frame %u passed on frame %u, %s", slot, m_heldRemovalFrame[slot], TheGameLogic->getFrame(),
+				owed ? "left to the destroy command" : "dropped because it would not have applied here");
+			if (owed)
+			{
+				m_removalPending[slot] = TRUE;
+			}
 			m_heldRemovalFrom[slot] = -1;
 			continue;
 		}
-		const Int target = translatedSlotPosition(slot, conMgr->getLocalPlayerID());
 		if (target != -1 && !isPlayerInGame(target, conMgr) &&
 			(from == getActingPacketRouterSlot(conMgr, slot)) && (TheGameLogic->getFrame() == m_heldRemovalFrame[slot])) {
 			DEBUG_LOG(("DisconnectManager::processHeldRemovals - player %d is the acting packet router now, removing player %d", from, slot));
@@ -1533,13 +1552,12 @@ Bool DisconnectManager::isPlayerOutOfGame(Int slot, ConnectionManager *conMgr) {
 void DisconnectManager::sendAuthorityDestroys(ConnectionManager *conMgr) {
 	const Int localSlot = (Int)conMgr->getLocalPlayerID();
 	for (Int slot = 0; slot < MAX_SLOTS; ++slot) {
-		if ((slot == localSlot) || (m_authorityDestroyEpoch[slot] == m_removalEpoch)) {
-			continue;
+		const Bool connected = conMgr->isPlayerConnected(slot) == TRUE;
+		if (m_removalPending[slot] && GenOnlineReferee::RemovalSettled(connected, m_destroyAccepted[slot] == TRUE)) {
+			m_removalPending[slot] = FALSE;
 		}
-		if ((m_removalPending[slot] == FALSE) && !(conMgr->isPlayerConnected(slot) && HasRefereeOrder(slot))) {
-			continue;
-		}
-		if (conMgr->destroyAuthoritySlot(slot) != localSlot) {
+		const Bool owed = m_removalPending[slot] || (connected && HasRefereeOrder(slot));
+		if (!GenOnlineReferee::SendsAuthorityDestroy(slot, localSlot, conMgr->destroyAuthoritySlot(slot), owed, m_authorityDestroyEpoch[slot], m_removalEpoch)) {
 			continue;
 		}
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "[DISCONNECT] removal authority destroy for slot %d queued for frame %u", slot, TheNetwork->getExecutionFrame() + 1);
@@ -1581,7 +1599,7 @@ Bool DisconnectManager::isPlayerInGame(Int slot, ConnectionManager *conMgr) {
 		return TRUE;
 	if (m_ownLeaveReceived[slot] || HasRefereeOrder(transSlot))
 		return FALSE;
-	if (RefereeAvailable() || conMgr->hasPeerFrameForReferee(transSlot, TheGameLogic->getFrame()) ||
+	if (GenOnlineReferee::ServiceKeepsInGame(RefereeAvailable(), IsObserverSlot(transSlot)) || conMgr->hasPeerFrameForReferee(transSlot, TheGameLogic->getFrame()) ||
 		!conMgr->canPeerBeRemoved(transSlot, GenOnlineReferee::NowMs()))
 		return TRUE;
 #endif

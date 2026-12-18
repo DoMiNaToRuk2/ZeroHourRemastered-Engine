@@ -162,3 +162,52 @@ TEST(GenOnlineReferee, FrameProofCarriesTheSignedBytesAndSignature)
 	const nlohmann::json expected = { { "frame", 300 }, { "signed", "AQID" }, { "signature", "BAUG" } };
 	EXPECT_EQ(nlohmann::json(request).at("frameProof"), expected);
 }
+
+TEST(GenOnlineReferee, ALateRemovalFromAnotherSenderIsNeverOwed)
+{
+	EXPECT_FALSE(OwesLateRemoval(3, 1, true, false, false));
+	EXPECT_FALSE(OwesLateRemoval(3, 1, true, true, true));
+	EXPECT_TRUE(OwesLateRemoval(1, 1, true, false, false));
+}
+
+TEST(GenOnlineReferee, ALateRemovalIsOwedOnlyWhenTheTargetIsOutOfGameHere)
+{
+	EXPECT_FALSE(OwesLateRemoval(1, 1, false, false, false));
+}
+
+TEST(GenOnlineReferee, ALateRemovalNeedsAServiceOrderWhileTheServiceAnswers)
+{
+	EXPECT_FALSE(OwesLateRemoval(1, 1, true, true, false));
+	EXPECT_TRUE(OwesLateRemoval(1, 1, true, true, true));
+}
+
+TEST(GenOnlineReferee, AnOwedDestroyIsSentOncePerEpochByTheAuthorityOnly)
+{
+	EXPECT_TRUE(SendsAuthorityDestroy(4, 0, 0, true, -1, 0));
+	EXPECT_FALSE(SendsAuthorityDestroy(4, 0, 0, true, 0, 0));
+	EXPECT_TRUE(SendsAuthorityDestroy(4, 0, 0, true, 0, 1));
+	EXPECT_FALSE(SendsAuthorityDestroy(4, 0, 1, true, -1, 0));
+	EXPECT_FALSE(SendsAuthorityDestroy(4, 0, 0, false, -1, 0));
+	EXPECT_FALSE(SendsAuthorityDestroy(0, 0, 0, true, -1, 0));
+}
+
+TEST(GenOnlineReferee, ARemovalIsSettledOnceGoneAndItsDestroyRan)
+{
+	EXPECT_TRUE(RemovalSettled(false, true));
+	EXPECT_FALSE(RemovalSettled(true, true));
+	EXPECT_FALSE(RemovalSettled(false, false));
+}
+
+TEST(GenOnlineReferee, PendingSlotsLeaveTheAuthorityView)
+{
+	const bool pending[4] = { true, true, false, false };
+	EXPECT_EQ(DestroyAuthority(4, 0, [&](int slot) { return !pending[slot]; }), 2);
+	EXPECT_EQ(DestroyAuthority(4, 1, [&](int slot) { return !pending[slot]; }), 2);
+}
+
+TEST(GenOnlineReferee, ObserversKeepTheLocalTimersWhileTheServiceAnswers)
+{
+	EXPECT_TRUE(ServiceKeepsInGame(true, false));
+	EXPECT_FALSE(ServiceKeepsInGame(true, true));
+	EXPECT_FALSE(ServiceKeepsInGame(false, false));
+}

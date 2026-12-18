@@ -63,6 +63,8 @@ public:
 	Bool isPlayerOutOfGame(Int slot, ConnectionManager *conMgr);
 	void noteAcceptedDestroy(Int slot);	///< A destroy of the slot from its removal authority runs on this frame.
 	void removeDestroyedPlayer(Int slot, ConnectionManager *conMgr);	///< A destroy command for the player runs on this frame, so the player leaves the lockstep here.
+	Bool isRemovalPending(Int slot) const { return (slot >= 0) && (slot < MAX_SLOTS) && m_removalPending[slot]; }
+	void noteAuthorityChange() { ++m_removalEpoch; }	///< A player left outside the removal path, which can change the removal authority.
 #endif
 
 	Bool isLocalPlayerNextPacketRouter(ConnectionManager *conMgr); ///< returns true if the local player is next in line to be the packet router with all the players that have timed out being taken out of the picture.

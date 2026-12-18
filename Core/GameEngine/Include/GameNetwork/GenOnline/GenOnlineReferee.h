@@ -142,6 +142,30 @@ inline bool AcceptsDestroy(int author, int authority)
 	return authority >= 0 && author == authority;
 }
 
+// A removal that arrived after its frame is owed as a destroy only when it would have applied here in time, and only on a service order while the service answers.
+inline bool OwesLateRemoval(int sender, int actingRouter, bool targetOutOfGame, bool serviceAvailable, bool serviceOrdered)
+{
+	return sender == actingRouter && targetOutOfGame && (!serviceAvailable || serviceOrdered);
+}
+
+// The local client sends an owed destroy once per removal epoch and only as the authority of the slot.
+inline bool SendsAuthorityDestroy(int slot, int localSlot, int authority, bool owed, int sentEpoch, int epoch)
+{
+	return slot != localSlot && sentEpoch != epoch && owed && authority == localSlot;
+}
+
+// A removal is settled once the slot is gone here and its authority destroy ran, so the destroy is no longer resent.
+inline bool RemovalSettled(bool connected, bool destroyAccepted)
+{
+	return !connected && destroyAccepted;
+}
+
+// The service never judges observers, so they keep the local stall timers while it answers.
+inline bool ServiceKeepsInGame(bool serviceAvailable, bool observer)
+{
+	return serviceAvailable && !observer;
+}
+
 // Orders survive a service outage, but a missing reply permits the timed fallback.
 class OrderBook
 {
