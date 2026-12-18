@@ -136,6 +136,8 @@ struct ApplyConstants
 	float realSun[4];	// W5/F5 chunk 5 gates: xyz towards the game's sun without the length (the physical model's N.L), w 1 = t6 / t7 hold the mask
 	float look[4];	// look track (version 21): x the evening colour 0..1, y the cloud shadows' strength 0..1, z 1 / the clouds' size, w unused
 	float cloud[4];	// look track: xy the clouds' drift (world units, wrapped), zw unused
+	float terrainN[4];	// version 32: xy world x, y of t8's texel (0, 0), z texels per world unit, w 1 = t8 holds the terrain's smooth normals
+	float terrainNSize[4];	// xy t8's width and height (texels)
 };
 
 bool Finite(float v)
@@ -629,6 +631,55 @@ BOOL NativeDevice8::SetShadowCasterMode(UINT mode)
 	}
 	m_shadowCasterMode = mode;
 	ShadowCasterTargetRestore();
+	return TRUE;
+}
+
+// Version 32: the terrain's smooth normals. The receivers shade terrain pixels by them: the slope rebuilt from the depth buffer is
+// one plane per triangle, and the shadow's fade on faces turned from the sun showed every triangle (stair-step lines, square patches).
+BOOL NativeDevice8::SetTerrainNormals(const RemasterTerrainNormals* normals)
+{
+	m_terrainNormalTexels.clear();
+	m_terrainNormalTexels.shrink_to_fit();
+	m_terrainNormalSize[0] = m_terrainNormalSize[1] = 0;
+	m_terrainNormalFailed = false;
+	SafeRelease(m_terrainNormalSRV);
+	if (!normals)
+		return TRUE;
+	if (normals->size != sizeof(RemasterTerrainNormals))
+	{
+		LogOnce("terrainnormals.size", "SetTerrainNormals: wrong size %u (expected %u); none", normals->size, (unsigned)sizeof(RemasterTerrainNormals));
+		return FALSE;
+	}
+	const RemasterTerrainNormals& t = *normals;
+	bool ok = t.texels != nullptr && t.width >= 2 && t.width <= 2048 && t.height >= 2 && t.height <= 2048 && t.texelsPerUnit > 0.0f
+		&& t.texelsPerUnit <= 1.0f && Finite(t.origin[0]) && Finite(t.origin[1]) && t.origin[0] >= -100000.0f && t.origin[0] <= 100000.0f
+		&& t.origin[1] >= -100000.0f && t.origin[1] <= 100000.0f && t.reserved[0] == 0 && t.reserved[1] == 0;
+	const size_t count = ok ? (size_t)t.width * t.height : 0;
+	for (size_t i = 0; ok && i < count * 3; ++i)
+		ok = t.texels[i] >= -1.001f && t.texels[i] <= 1.001f;	// NaN fails too
+	if (!ok)
+	{
+		LogOnce("terrainnormals.invalid", "SetTerrainNormals: refused (%ux%u, %g texels per unit, origin %g %g); none", t.width, t.height,
+			(double)t.texelsPerUnit, (double)t.origin[0], (double)t.origin[1]);
+		return FALSE;
+	}
+	m_terrainNormalTexels.resize(count * 4);
+	for (size_t i = 0; i < count; ++i)
+	{
+		for (int k = 0; k < 3; ++k)
+		{
+			const float v = t.texels[i * 3 + k];
+			m_terrainNormalTexels[i * 4 + k] = (short)lrintf((v < -1.0f ? -1.0f : (v > 1.0f ? 1.0f : v)) * 32767.0f);
+		}
+		m_terrainNormalTexels[i * 4 + 3] = 32767;
+	}
+	m_terrainNormalSize[0] = t.width;
+	m_terrainNormalSize[1] = t.height;
+	m_terrainNormalOrigin[0] = t.origin[0];
+	m_terrainNormalOrigin[1] = t.origin[1];
+	m_terrainNormalTexelsPerUnit = t.texelsPerUnit;
+	Log("D3D8on11: shadow map: terrain normals %ux%u (%g world units per texel) for the receivers' terrain slope", t.width, t.height,
+		1.0 / (double)t.texelsPerUnit);
 	return TRUE;
 }
 
@@ -1537,6 +1588,43 @@ void NativeDevice8::ShadowApply()
 	}
 	if (m_lookSettings.evening > 0.0f)
 		++m_lookEveningPasses;
+	// version 32: the terrain's smooth normals (made from the kept copy at the first use, again after a Reset)
+	if (!m_terrainNormalSRV && !m_terrainNormalFailed && !m_terrainNormalTexels.empty() && m_device)
+	{
+		D3D11_TEXTURE2D_DESC td = {};
+		td.Width = m_terrainNormalSize[0];
+		td.Height = m_terrainNormalSize[1];
+		td.MipLevels = 1;
+		td.ArraySize = 1;
+		td.Format = DXGI_FORMAT_R16G16B16A16_SNORM;
+		td.SampleDesc.Count = 1;
+		td.Usage = D3D11_USAGE_IMMUTABLE;
+		td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+		D3D11_SUBRESOURCE_DATA init = {};
+		init.pSysMem = m_terrainNormalTexels.data();
+		init.SysMemPitch = m_terrainNormalSize[0] * 4 * sizeof(short);
+		ID3D11Texture2D* tex = nullptr;
+		HRESULT hr = m_device->CreateTexture2D(&td, &init, &tex);
+		if (SUCCEEDED(hr))
+			hr = m_device->CreateShaderResourceView(tex, nullptr, &m_terrainNormalSRV);
+		SafeRelease(tex);
+		if (FAILED(hr) || !m_terrainNormalSRV)
+		{
+			LogOnce("shadow.terrainnormals", "shadow map: the terrain normals' texture could not be made (hr 0x%08lX); terrain pixels take their triangle's slope",
+				(unsigned long)hr);
+			SafeRelease(m_terrainNormalSRV);
+			m_terrainNormalFailed = true;
+		}
+	}
+	if (m_terrainNormalSRV)
+	{
+		c.terrainN[0] = m_terrainNormalOrigin[0];
+		c.terrainN[1] = m_terrainNormalOrigin[1];
+		c.terrainN[2] = m_terrainNormalTexelsPerUnit;
+		c.terrainN[3] = 1.0f;
+		c.terrainNSize[0] = (float)m_terrainNormalSize[0];
+		c.terrainNSize[1] = (float)m_terrainNormalSize[1];
+	}
 	m_context->UpdateSubresource(m_shadowApplyCB, 0, nullptr, &c, 0, 0);
 
 	const bool ms = m_sampleCount > 1;
@@ -1585,9 +1673,9 @@ void NativeDevice8::ShadowApply()
 		m_context->PSSetShader(simpleEdges ? m_shadowApplyPxMSAllPS : ms ? m_shadowApplyPxMSPS : m_shadowApplyPS, nullptr, 0);
 	ID3D11ShaderResourceView* terrain = c.flags[0] > 0.5f ? m_shadowTerrainSRV : nullptr;
 	ID3D11ShaderResourceView* maskSRV = mask ? m_shadowMaskSRV : nullptr;
-	ID3D11ShaderResourceView* srvs[8] = { m_shadowSRV, ms ? depthSRV : nullptr, ms ? nullptr : depthSRV,
-		ms ? terrain : nullptr, ms ? nullptr : terrain, m_shadowMinSRV, ms ? maskSRV : nullptr, ms ? nullptr : maskSRV };
-	m_context->PSSetShaderResources(0, 8, srvs);
+	ID3D11ShaderResourceView* srvs[9] = { m_shadowSRV, ms ? depthSRV : nullptr, ms ? nullptr : depthSRV,
+		ms ? terrain : nullptr, ms ? nullptr : terrain, m_shadowMinSRV, ms ? maskSRV : nullptr, ms ? nullptr : maskSRV, m_terrainNormalSRV };
+	m_context->PSSetShaderResources(0, 9, srvs);
 	m_context->RSSetViewports(1, &vp);
 	m_context->OMSetBlendState(debugView ? nullptr : (litRTV ? m_aoShadowBlend : m_shadowMultiply), nullptr, 0xFFFFFFFF);
 	m_context->Draw(3, 0);
@@ -1598,7 +1686,7 @@ void NativeDevice8::ShadowApply()
 		m_context->Draw(3, 0);
 	}
 	ShadowGpuTimer(false);
-	m_context->PSSetShaderResources(0, 8, nulls);
+	m_context->PSSetShaderResources(0, 9, nulls);
 	m_shadowMaskUsed = false;
 	m_shadowTerrainValid = false;
 	m_context->OMSetRenderTargets(1, &m_targetRTV, m_targetDSV);
@@ -1686,6 +1774,8 @@ void NativeDevice8::ReleaseShadow()
 	SafeRelease(m_shadowTerrainDepth);
 	m_shadowTerrainValid = false;
 	m_shadowTerrainFailed = false;
+	SafeRelease(m_terrainNormalSRV);	// version 32: made again from the kept copy at the next receivers' pass
+	m_terrainNormalFailed = false;
 	SafeRelease(m_shadowMinMidSRV);
 	SafeRelease(m_shadowMinMidRTV);
 	SafeRelease(m_shadowMinMid);

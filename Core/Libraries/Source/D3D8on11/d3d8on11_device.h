@@ -287,6 +287,7 @@ public:
 	BOOL STDMETHODCALLTYPE SetNightLightFrame(const RemasterNightLightFrame* frame) override;
 	BOOL STDMETHODCALLTYPE PrepareFeatures() override;	// prewarm: IRemasterD3D11Ext version 30 (d3d8on11_ext.cpp)
 	BOOL STDMETHODCALLTYPE SetWaterBed(const RemasterWaterBed* bed) override;	// version 31 (d3d8on11_water.cpp)
+	BOOL STDMETHODCALLTYPE SetTerrainNormals(const RemasterTerrainNormals* normals) override;	// version 32 (d3d8on11_shadow.cpp)
 	// sky track: IRemasterD3D11Ext version 25 (d3d8on11_sky.cpp)
 	BOOL STDMETHODCALLTYPE SetSkyFrame(const RemasterSkyFrame* frame) override;
 	// small visuals track: IRemasterD3D11Ext version 26 (d3d8on11_smallvis.cpp)
@@ -1193,6 +1194,12 @@ private:
 	ID3D11Texture2D* m_shadowTerrainDepth = nullptr;	///< the same description as m_sceneDepth, shader resource only
 	ID3D11ShaderResourceView* m_shadowTerrainSRV = nullptr;
 	bool m_shadowTerrainValid = false;	///< copied since the last apply
+	std::vector<short> m_terrainNormalTexels;	///< version 32: the terrain's smooth normals (SetTerrainNormals's copy as R16G16B16A16_SNORM; empty = none)
+	UINT m_terrainNormalSize[2] = {};	///< its width and height (texels)
+	float m_terrainNormalOrigin[2] = {};	///< world x, y of texel (0, 0)
+	float m_terrainNormalTexelsPerUnit = 0.0f;
+	ID3D11ShaderResourceView* m_terrainNormalSRV = nullptr;	///< t8 of the receivers' pass, made from the copy at the first use (again after a Reset)
+	bool m_terrainNormalFailed = false;	///< the texture could not be made (logged once); none until the next SetTerrainNormals
 	bool m_shadowTerrainFailed = false;	///< the copy could not be made: not tried again until the next Reset
 	unsigned long long m_shadowTerrainCopies = 0;
 	// W5/F5 chunk 3 (docs\DX11_DESIGN.md section 0.71): soft and stable shadows

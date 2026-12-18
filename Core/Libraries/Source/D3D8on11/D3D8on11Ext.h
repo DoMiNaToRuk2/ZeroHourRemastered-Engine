@@ -94,7 +94,9 @@ static const GUID IID_IRemasterD3D11Ext = { 0xa3c1e5f2, 0x7b4d, 0x4c8e, { 0x9f, 
 ///     map loads instead of at their first use in the match).
 /// 31: water bed (RemasterWaterBed / SetWaterBed appended at the end: the map's smoothed standing-water depth and distance to the
 ///     shore, made once per map, for the water's colour: one smooth gradient from the beach to open water).
-#define REMASTER_D3D11_EXT_VERSION 31
+/// 32: terrain normals (RemasterTerrainNormals / SetTerrainNormals appended at the end: the height map's smooth vertex normals, made
+///     once per map, so the sun shadow map's receivers shade the terrain by its smooth slope instead of each triangle's own).
+#define REMASTER_D3D11_EXT_VERSION 32
 
 /// The passes of a frame. WORLD is the 3D world of the tactical view (W3DDisplay::draw's drawViews(); also the menus' shell
 /// map); the UI, mouse, videos and letterbox follow it outside any pass. The others nest inside WORLD in this order (from
@@ -679,6 +681,20 @@ struct RemasterWaterBed
 	UINT size;	///< sizeof(RemasterWaterBed), set by the caller
 	UINT width, height;	///< texels (1..2048 each)
 	const float* texels;	///< width x height x 2 floats (row j = width texels), copied by the call
+	float origin[2];	///< world x, y of texel (0, 0)
+	float texelsPerUnit;	///< texels per world unit (0..1]
+	UINT reserved[2];	///< zero
+};
+
+/// Version 32: the terrain's smooth normals (SetTerrainNormals), made once per map by the game from its height map as the classic
+/// terrain lighting makes them (central differences at each height map vertex). Texel (i, j) at world (origin[0] + i / texelsPerUnit,
+/// origin[1] + j / texelsPerUnit), three floats each (x, y, z of a unit normal). The sun shadow map's receivers read it (bilinear)
+/// for terrain pixels in place of the slope of each triangle, which showed as hard triangles, stair-step lines and square patches.
+struct RemasterTerrainNormals
+{
+	UINT size;	///< sizeof(RemasterTerrainNormals), set by the caller
+	UINT width, height;	///< texels (2..2048 each)
+	const float* texels;	///< width x height x 3 floats (row j = width texels), copied by the call
 	float origin[2];	///< world x, y of texel (0, 0)
 	float texelsPerUnit;	///< texels per world unit (0..1]
 	UINT reserved[2];	///< zero
@@ -1336,4 +1352,9 @@ public:
 	/// once per map). Null releases it (the colour then uses the depth around each pixel, as version 30). FALSE (nothing kept,
 	/// logged once): a wrong size, a value out of range or NaN, a reserved field not 0, or the texture could not be made.
 	virtual BOOL STDMETHODCALLTYPE SetWaterBed(const RemasterWaterBed* bed) = 0;
+	// Version 32 (terrain normals). Appended: call it only when Version() >= 32.
+	/// The terrain's smooth normals (RemasterTerrainNormals) for the sun shadow map's receivers, kept until the next call (outside any
+	/// pass, e.g. once per map). Null releases them (terrain pixels then take the slope of their triangle, as version 31). FALSE
+	/// (nothing kept, logged once): a wrong size, a value out of range or NaN, or a reserved field not 0.
+	virtual BOOL STDMETHODCALLTYPE SetTerrainNormals(const RemasterTerrainNormals* normals) = 0;
 };

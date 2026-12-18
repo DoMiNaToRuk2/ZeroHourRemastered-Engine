@@ -3331,6 +3331,72 @@ static void W3DRemaster_WaterBedUpdate()
 	NetworkLog(ELogVerbosity::LOG_RELEASE, "Remaster water bed: %dx%d, %d standing water area(s), %d steep-shore cells%s", w, h, areas, steep, ok ? "" : " (refused)");
 }
 
+/// Terrain normals (extension version 32): the height map's smooth vertex normals, made as the classic terrain lighting makes them
+/// (HeightMapRenderObjClass::updateVB: central differences over two cells) and handed to the renderer, whose sun shadow receivers
+/// shade terrain pixels by them instead of each triangle's own slope. Drawing only: the height map is read, nothing the logic
+/// reads changes, no random numbers.
+static const void* s_terrainNormalsMap = nullptr;	///< the height map the normals were made from
+static unsigned s_terrainNormalsSum = 0;	///< a sum of its heights (made again when a height changes)
+static unsigned s_terrainNormalsTime = 0;	///< timeGetTime() of the last check
+
+static void W3DRemaster_TerrainNormalsUpdate()
+{
+	if (s_rendererExt == nullptr || s_rendererExt->Version() < 32u)
+		return;
+	WorldHeightMap* map = TheTerrainRenderObject != nullptr ? TheTerrainRenderObject->getMap() : nullptr;
+	if (map == nullptr)
+		return;
+	const unsigned now = timeGetTime();
+	if (map == s_terrainNormalsMap && now - s_terrainNormalsTime < 1000u)
+		return;
+	s_terrainNormalsTime = now;
+	const Int w = map->getXExtent(), h = map->getYExtent();
+	if (w < 2 || h < 2 || w > 2048 || h > 2048)
+	{
+		if (s_terrainNormalsMap != nullptr)
+			s_rendererExt->SetTerrainNormals(nullptr);
+		s_terrainNormalsMap = nullptr;
+		return;
+	}
+	const UnsignedByte* data = map->getDataPtr();
+	unsigned sum = 2166136261u;
+	for (Int i = 0; i < w * h; ++i)
+		sum = (sum ^ data[i]) * 16777619u;
+	if (map == s_terrainNormalsMap && sum == s_terrainNormalsSum)
+		return;
+	s_terrainNormalsMap = map;
+	s_terrainNormalsSum = sum;
+	std::vector<float> texels((size_t)w * h * 3);
+	for (Int y = 0; y < h; ++y)
+	{
+		const Int y0 = y > 0 ? y - 1 : 0, y1 = y < h - 1 ? y + 1 : h - 1;
+		for (Int x = 0; x < w; ++x)
+		{
+			const Int x0 = x > 0 ? x - 1 : 0, x1 = x < w - 1 ? x + 1 : w - 1;
+			// cross((2F, 0, dzx), (0, 2F, dzy)) = (-2F dzx, -2F dzy, 4F^2)
+			const float dzx = MAP_HEIGHT_SCALE * ((float)data[(size_t)y * w + x1] - (float)data[(size_t)y * w + x0]);
+			const float dzy = MAP_HEIGHT_SCALE * ((float)data[(size_t)y1 * w + x] - (float)data[(size_t)y0 * w + x]);
+			float nx = -2.0f * MAP_XY_FACTOR * dzx, ny = -2.0f * MAP_XY_FACTOR * dzy, nz = 4.0f * MAP_XY_FACTOR * MAP_XY_FACTOR;
+			const float len = sqrtf(nx * nx + ny * ny + nz * nz);
+			float* t = &texels[((size_t)y * w + x) * 3];
+			t[0] = nx / len;
+			t[1] = ny / len;
+			t[2] = nz / len;
+		}
+	}
+	RemasterTerrainNormals normals = {};
+	normals.size = sizeof(normals);
+	normals.width = (UINT)w;
+	normals.height = (UINT)h;
+	normals.texels = texels.data();
+	const Int border = map->getBorderSizeInline();
+	normals.origin[0] = -(float)border * MAP_XY_FACTOR;
+	normals.origin[1] = -(float)border * MAP_XY_FACTOR;
+	normals.texelsPerUnit = 1.0f / MAP_XY_FACTOR;
+	const BOOL ok = s_rendererExt->SetTerrainNormals(&normals);
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "Remaster terrain normals: %dx%d for the sun shadows' terrain slope%s", w, h, ok ? "" : " (refused)");
+}
+
 /// F8: arms this scene's water at the TERRAIN pass's begin (the frame's light and the map's water settings). Chunk 3: only
 /// the default scene pass, and only when a water area is in the camera's view.
 static void W3DRemaster_DayNightAdjustLight(float ambient[3], float diffuse[3]);	// dncore track, below
@@ -4374,6 +4440,7 @@ void W3DRemaster_ShadowPassBegin(bool sceneAllows, const float sunTowards[3], co
 	frame.sunPosition[2] = sunPosition[2];
 	frame.ambient = ambient & 0xFFFFFFu;	// W5/F5 chunk 4: the physical model's lights
 	frame.diffuse = diffuse & 0xFFFFFFu;
+	W3DRemaster_TerrainNormalsUpdate();	// version 32: once per map (and when the heights change)
 	if (s_rendererExt->SetShadowFrame(&frame))
 	{
 		s_shadowFrameArmed = true;

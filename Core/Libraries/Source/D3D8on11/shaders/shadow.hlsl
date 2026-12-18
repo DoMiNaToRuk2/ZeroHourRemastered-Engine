@@ -180,6 +180,8 @@ cbuffer ApplyConstants : register(b0)
 	                 	// additive draws' mask
 	float4 g_look;	// look track (version 21): x the evening colour 0..1, y the cloud shadows' strength 0..1, z 1 / the clouds' size, w unused
 	float4 g_cloud;	// look track: xy the clouds' drift in world units
+	float4 g_terrainN;	// version 32: xy world x, y of t8's texel (0, 0), z texels per world unit, w 1 = t8 holds the terrain's smooth normals
+	float4 g_terrainNSize;	// xy t8's width and height (texels)
 };
 
 Texture2D<float> g_shadowMap : register(t0);
@@ -192,6 +194,7 @@ SamplerState g_shadowPoint : register(s1);
 Texture2D<float> g_shadowMinMap : register(t5);	// the smallest depth of each kMinTile x kMinTile texel tile of the map
 Texture2DMS<float4> g_maskMS : register(t6);	// W5/F5 chunk 5 gates: the light the OPAQUE pass's additive draws added (RGB)
 Texture2D<float4> g_mask : register(t7);
+Texture2D<float4> g_terrainNormal : register(t8);	// version 32: the height map's smooth vertex normals (RemasterTerrainNormals)
 
 static const uint kMinTile = 16;
 
@@ -351,6 +354,22 @@ float ShadowLit(float3 world, float3 n)
 
 static const float3 kLuma = float3(0.2126, 0.7152, 0.0722);
 
+/// Version 32: the terrain's smooth normal at a world position, bilinear between the height map's vertex normals (the slope the
+/// classic terrain lighting uses). The depth buffer's slope is one plane per triangle: its jumps showed as stair-step lines, square
+/// patches and hard triangles wherever the shadow faded on faces turned from the sun.
+float3 TerrainNormal(float2 xy)
+{
+	const float2 size = g_terrainNSize.xy;
+	const float2 t = clamp((xy - g_terrainN.xy) * g_terrainN.z, 0.0, size - 1.0);
+	const int2 i0 = (int2)min(floor(t), size - 2.0);
+	const float2 f = t - (float2)i0;
+	const float3 a = g_terrainNormal.Load(int3(i0, 0)).xyz, b = g_terrainNormal.Load(int3(i0 + int2(1, 0), 0)).xyz;
+	const float3 c = g_terrainNormal.Load(int3(i0 + int2(0, 1), 0)).xyz, d = g_terrainNormal.Load(int3(i0 + int2(1, 1), 0)).xyz;
+	const float3 n = lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y);
+	const float len = length(n);
+	return len > 1e-4 ? n / len : float3(0.0, 0.0, 1.0);
+}
+
 /// W5/F5 chunk 5: the light the frame's dynamic point lights (fires, explosions) add at world with the normal n, as the terrain's
 /// dynamic lighting adds it (HeightMapRenderObjClass::doTheDynamicLight: full within the inner range, fading to nothing at the
 /// outer one; diffuse x N.L plus ambient)
@@ -447,13 +466,21 @@ float4 ShadeL(float3 world, float3 dx, float3 dy, float d, bool terrain, out flo
 	const float len = length(n);
 	n = len > 1e-12 ? n / len : float3(0.0, 0.0, 1.0);
 	n = dot(n, g_camera.xyz - world) < 0.0 ? -n : n;
+	// version 32: terrain pixels take the height map's smooth slope (for the fade below, the normal offset and the receiver plane)
+	const bool smooth = terrain && g_terrainN.w > 0.5;
+	n = smooth ? TerrainNormal(world.xy) : n;
 	const float ndl = dot(n, TowardsSun(world));
 	// Faces turned away from the sun are in shadow, as inside the classic volumes; the terrain's are left to its own smooth
 	// lighting (its faces would show as hard triangles)
 	const float ramp = saturate(ndl * 5.0);
-	const float lit = ((terrain || ramp > 0.0) ? ShadowLit(world, n) : 0.0) * CloudLight(world);	// look track: the clouds' shadow
+	const float mapLit = (terrain || ramp > 0.0) ? ShadowLit(world, n) : 0.0;
+	const float cloud = CloudLight(world);	// look track: the clouds' shadow
+	const float lit = mapLit * cloud;
 	sunLit = lit;
-	const float s = terrain ? (1.0 - lit) * ramp : 1.0 - lit * ramp;
+	// version 32: on the smooth terrain the map's shadow fades out on slopes turned from the shadow's sun (the terrain shadowing
+	// itself at a grazing angle), the clouds' does not; how much light either takes is the sun's share of the slope's light below
+	const float litT = lerp(1.0, mapLit, ramp) * cloud;
+	const float s = smooth ? 1.0 - litT : (terrain ? (1.0 - lit) * ramp : 1.0 - lit * ramp);
 	// W5/F5 chunk 5: the light of the frame's dynamic point lights (a fire, an explosion) is not the sun's: the shadow takes away
 	// only the sun's share of the pixel's light (the flat ground's lighting A + D sin(elevation) against that plus the lights')
 	const float3 dyn = g_extra.x > 0.5 ? DynamicLight(world, n) : float3(0.0, 0.0, 0.0);
@@ -474,7 +501,17 @@ float4 ShadeL(float3 world, float3 dx, float3 dy, float d, bool terrain, out flo
 		// ground's ratio (its faces would show as facets).
 		const float minDark = g_extra.y * sunShare;
 		float L;
-		if (terrain)
+		if (smooth)
+		{
+			// version 32: the light the game's own sun adds to this slope (D N.L, as the classic terrain lighting adds it) is what the
+			// shadow takes away: on flat ground exactly the flat ratio below, on slopes turned from the sun nothing more than the
+			// classic lighting already took (no double darkening)
+			const float l = saturate(dot(n, g_realSun.xyz));
+			const float fullL = dot(g_ambient.xyz + dyn + g_diffuse.xyz * l, kLuma);
+			const float kept = fullL > 1e-4 ? dot(g_ambient.xyz + dyn + g_diffuse.xyz * (litT * l), kLuma) / fullL : 1.0;
+			L = 1.0 - max(1.0 - kept, minDark * (1.0 - litT) * saturate(l * 5.0));
+		}
+		else if (terrain)
 		{
 			const float full = dot(ground + dyn, kLuma);
 			const float dark = max(1.0 - dot(g_ambient.xyz + dyn, kLuma) / max(full, 1e-4), minDark);
