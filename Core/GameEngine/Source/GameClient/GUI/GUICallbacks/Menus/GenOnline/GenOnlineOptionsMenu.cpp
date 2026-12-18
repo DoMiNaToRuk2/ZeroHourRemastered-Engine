@@ -2141,7 +2141,9 @@ static void optionRetaliationPanel()
 	label->winGetSize(&labelWidth, &labelHeight);
 	optionRetaliationText(page, x0 + width - stateWidth - pad, rowTop, stateWidth, labelHeight, headFont, gold, TRUE, TRUE,
 		UnicodeString::TheEmptyString, optionRetaliationStateName);
-	optionRetaliationText(page, labelX, rowTop + pitch + pitch / 8, x0 + width - pad - labelX, panelHeight - pitch - pitch / 8 - pitch / 4,
+	// the explanation starts where the title text starts (a vertically centred label draws its text a little inside its window)
+	const Int textX = labelX + pitch / 3;
+	optionRetaliationText(page, textX, rowTop + pitch + pitch / 8, x0 + width - pad - textX, panelHeight - pitch - pitch / 8 - pitch / 4,
 		textFont, GameMakeColor(225, 225, 210, 255), FALSE, FALSE, explain, nullptr);
 	optionRetaliationStateShow();
 }
