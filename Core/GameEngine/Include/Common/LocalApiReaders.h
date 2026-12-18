@@ -301,6 +301,7 @@ enum LocalApiPermission
 	LOCAL_API_PERMISSION_OBSERVE,			///< local_api.observe: observe queries
 	LOCAL_API_PERMISSION_LOBBY_READ,		///< local_api.lobby.read: LobbyState frames
 	LOCAL_API_PERMISSION_LOBBY_CONTROL,		///< local_api.lobby.control: lobby_control queries
+	LOCAL_API_PERMISSION_LIGHTING_CONTROL,	///< local_api.lighting.control: lighting queries
 	LOCAL_API_PERMISSION_COUNT
 };
 

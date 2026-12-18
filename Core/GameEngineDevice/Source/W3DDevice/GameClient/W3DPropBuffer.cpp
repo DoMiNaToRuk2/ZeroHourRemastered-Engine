@@ -54,6 +54,7 @@
 #include "Common/PerfTimer.h"
 #include "Common/Player.h"
 #include "Common/PlayerList.h"
+#include "GameClient/MapLighting.h"
 #include "WW3D2/camera.h"
 #include "WW3D2/rinfo.h"
 #include "WW3D2/light.h"
@@ -366,7 +367,8 @@ void W3DPropBuffer::drawProps(RenderInfoClass &rinfo)
 	if (m_doCull) {
 		cull(&rinfo.Camera);
 	}
-	const GlobalData::TerrainLighting *objectLighting = TheGlobalData->m_terrainObjectsLighting[TheGlobalData->m_timeOfDay];
+	// GenOnline @feature arcticdolphin 18/12/2026 The object lights carry the local view's lighting adjustment.
+	const GlobalData::TerrainLighting *objectLighting = MapLightingObjects(TheGlobalData->m_timeOfDay);
 
 	LightEnvironmentClass lightEnv;
 	Vector3 center(0,0,0); // arbitrary center point. [6/6/2003]

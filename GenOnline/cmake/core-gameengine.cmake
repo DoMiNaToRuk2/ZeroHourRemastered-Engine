@@ -57,6 +57,7 @@ list(APPEND GAMEENGINE_SRC
     Include/GameClient/GUI/ChatCompletionSets.h
     Include/GameClient/GUI/ChatMentions.h
     Include/GameClient/MapCacheJson.h
+    Include/GameClient/MapLighting.h
     Include/GameClient/MapPreviewIcons.h
     Include/GameClient/MapSelectList.h
     Include/GameNetwork/ConnectionStats.h
@@ -128,6 +129,7 @@ list(APPEND GAMEENGINE_SRC
     Source/GameClient/GUI/GUICallbacks/Menus/GenOnline/GenOnlineWhisper.cpp
     Source/GameClient/GUI/MapSelectList.cpp
     Source/GameClient/MapCacheJson.cpp
+    Source/GameClient/MapLighting.cpp
     Source/GameClient/MapPreviewIcons.cpp
     Source/GameNetwork/ConnectionStats.cpp
     Source/GameNetwork/Online/GameSpy/BuddyThread.cpp

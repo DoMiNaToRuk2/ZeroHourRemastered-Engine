@@ -51,6 +51,7 @@ static void drawFramerateBar();
 #endif
 #include "Common/ThingFactory.h"
 #include "Common/GlobalData.h"
+#include "GameClient/MapLighting.h"
 #include "Common/PerfTimer.h"
 #include "Common/FileSystem.h"
 #include "Common/LocalFileSystem.h"
@@ -3211,7 +3212,9 @@ void W3DDisplay::enableLetterBox(Bool enable)
 //=============================================================================
 void W3DDisplay::setTimeOfDay( TimeOfDay tod )
 {
-	const GlobalData::TerrainLighting *ol=&TheGlobalData->m_terrainObjectsLighting[tod][0];
+	// GenOnline @feature arcticdolphin 18/12/2026 The object lights carry the local view's lighting adjustment.
+	const GlobalData::TerrainLighting *objectLighting = MapLightingObjects(tod);
+	const GlobalData::TerrainLighting *ol=&objectLighting[0];
 
 	if( m_3DScene )
 	{
@@ -3222,7 +3225,7 @@ void W3DDisplay::setTimeOfDay( TimeOfDay tod )
 	{
 		if( m_myLight[i] )
 		{
-			ol=&TheGlobalData->m_terrainObjectsLighting[tod][i];
+			ol=&objectLighting[i];
 
 			m_myLight[i]->Set_Ambient( Vector3( 0.0f, 0.0f, 0.0f ) );
 			m_myLight[i]->Set_Diffuse( Vector3(ol->diffuse.red, ol->diffuse.green, ol->diffuse.blue ) );

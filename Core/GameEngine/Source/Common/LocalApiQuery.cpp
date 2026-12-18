@@ -81,6 +81,7 @@ namespace
 	const UnsignedInt kResultReplayControl = 19;
 	const UnsignedInt kResultObserve = 20;
 	const UnsignedInt kResultLobbyControl = 21;
+	const UnsignedInt kResultLighting = 22;
 
 	typedef localapi::ResponseStatus Status;
 
@@ -938,6 +939,8 @@ namespace
 				return LOCAL_API_PERMISSION_OBSERVE;
 			case localapi::Request::kLobbyControl:
 				return LOCAL_API_PERMISSION_LOBBY_CONTROL;
+			case localapi::Request::kLighting:
+				return LOCAL_API_PERMISSION_LIGHTING_CONTROL;
 			default:
 				return -1;
 		}
@@ -1030,6 +1033,10 @@ namespace
 				case localapi::Request::kLobbyControl:
 					resultField = kResultLobbyControl;
 					status = (Status)LocalApiLobbyControl(request.lobby_control(), s_result, message);
+					break;
+				case localapi::Request::kLighting:
+					resultField = kResultLighting;
+					status = (Status)LocalApiControlLighting(request.lighting(), s_result, message);
 					break;
 				default:
 					status = localapi::RESPONSE_STATUS_BAD_REQUEST;

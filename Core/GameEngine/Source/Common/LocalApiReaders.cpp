@@ -163,6 +163,7 @@ namespace
 		"local_api.observe",
 		"local_api.lobby.read",
 		"local_api.lobby.control",
+		"local_api.lighting.control",
 	};
 
 	const UnsignedInt ALL_PERMISSIONS = (1u << LOCAL_API_PERMISSION_COUNT) - 1;

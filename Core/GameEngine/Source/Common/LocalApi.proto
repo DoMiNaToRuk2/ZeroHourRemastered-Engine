@@ -791,6 +791,7 @@ message Request
 		ReplayControlQuery replay_control = 19;
 		ObserveQuery observe = 20;
 		LobbyControlQuery lobby_control = 21;
+		LightingQuery lighting = 22;
 	}
 }
 
@@ -813,6 +814,7 @@ message Response
 		ReplayState replay_control = 19;
 		ObserveState observe = 20;
 		LobbyControlResult lobby_control = 21;
+		LightingState lighting = 22;
 	}
 }
 
@@ -1161,6 +1163,25 @@ message ObserveState
 {
 	int32 player_index = 1;		// the player looked at, -1 for none
 	bool full_view = 2;			// the view really switched to that player, false when the game only remembers the choice for its panels
+}
+
+// ---- Lighting: the local view's map lighting -----------------------------------------------------------------------
+
+// Adjusts the map lighting this client draws with. Visual only: the simulation, the other clients and replays never see it. Unset fields stay as they are.
+// The values last until the game exits and apply to every map, also one loaded later. A query with nothing set only reads them.
+message LightingQuery
+{
+	bool reset = 1;				// first put every value back to the map's own lighting
+	optional float brightness = 2;	// 0.5 .. 1.5, scales every map light, 1 = the map's own
+	optional float shadow_fill = 3;	// 0 .. 1, adds this share of half the sun light to the ambient light, 0 = the map's own
+	optional float map_color = 4;	// 0 .. 1, how much of the map's light color stays, 0 = neutral light of the same luminance, 1 = the map's own
+}
+
+message LightingState
+{
+	float brightness = 1;
+	float shadow_fill = 2;
+	float map_color = 3;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

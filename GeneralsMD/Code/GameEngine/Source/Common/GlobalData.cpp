@@ -64,6 +64,7 @@
 
 #include "GameClient/Color.h"
 #include "GameClient/Display.h"
+#include "GameClient/MapLighting.h"
 #include "GameClient/TerrainVisual.h"
 
 #include "GameNetwork/FirewallHelper.h"
@@ -1204,10 +1205,13 @@ Bool GlobalData::setTimeOfDay( TimeOfDay tod )
 	}
 
 	m_timeOfDay = tod;
+	// GenOnline @feature arcticdolphin 18/12/2026 The current terrain lights carry the local view's lighting adjustment, the map's own lighting stays as loaded.
+	TerrainLighting adjusted[MAX_GLOBAL_LIGHTS];
+	MapLightingApply(m_terrainLighting[ tod ], adjusted, MAX_GLOBAL_LIGHTS);
 	for (Int i=0; i<MAX_GLOBAL_LIGHTS; i++)
-	{	m_terrainAmbient[i] = m_terrainLighting[ tod ][i].ambient;
-		m_terrainDiffuse[i] = m_terrainLighting[ tod ][i].diffuse;
-		m_terrainLightPos[i] = m_terrainLighting[ tod ][i].lightPos;
+	{	m_terrainAmbient[i] = adjusted[i].ambient;
+		m_terrainDiffuse[i] = adjusted[i].diffuse;
+		m_terrainLightPos[i] = adjusted[i].lightPos;
 	}
 
 	return TRUE;
