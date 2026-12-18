@@ -347,6 +347,96 @@ namespace AuroraArt {
         }
     }
 }
+// 0 Hour Remastered (MOAB rework, drawing only): the MOAB's blast (WeaponFX_MOAB_Blast) as a fuel-air explosion - a big
+// fiery ball and a fire ring on the ground (the new-fire fireball pictures), glowing embers thrown out, a sand-coloured
+// base surge rolling out along the ground to about the blast radius, and a low dark smoke pall that stays near the ground.
+// The classic MOABMushroomStem rose ~170 units while drawing in towards the middle, which read as a small mushroom cloud;
+// its particles are now drawn low and spreading instead. Only the DRAWN copy of each particle changes (place, size,
+// colour, angle); emission, counts, lifetimes and every particle's own state stay the game's. No random numbers: each
+// particle's personality gives its variation.
+namespace MoabArt {
+    enum Layer { None, Fireball, FireRing, Embers, Surge, Smoke };
+    static inline float ease(float x) { x = x < 0.f ? 0.f : x > 1.f ? 1.f : x; const float q = 1.f - x; return 1.f - q*q*q; }
+    static inline float lerp(float a, float b, float t) { return a + (b - a) * t; }
+    /// sysAge = seconds since the particle system started (the stem starts 0.5 s after the blast)
+    static void shade(Layer layer, Particle* p, const Coord3D& c, float sysAge, Vector3& pos, Real& radius, Vector4& col, uint8& angle)
+    {
+        const unsigned life = p->m_lifetime > 0 ? p->m_lifetime : 1;
+        const unsigned left = p->getLifetimeLeft();
+        const float t = left < life ? float(life - left) / float(life) : 0.f;
+        const unsigned h = p->getPersonality() * 2654435761u;
+        const float v = float(h >> 24) * (1.f / 255.f), w = float((h >> 16) & 255u) * (1.f / 255.f);
+        float dx = pos.X - c.x, dy = pos.Y - c.y;
+        float d = sqrtf(dx*dx + dy*dy);
+        if (d < 0.5f) { const float a = w * 6.2831853f; dx = cosf(a); dy = sinf(a); d = 0.f; }
+        else { dx /= d; dy /= d; }
+        switch (layer) {
+        case Fireball: {
+            // the ball billows a little higher and wider; its outer lobes are a deeper orange than the core
+            const float outer = d > 55.f ? (d > 120.f ? 1.f : (d - 55.f) / 65.f) : 0.f;
+            pos.Z += 14.f * ease(t) * (.6f + .8f * v);
+            radius *= .86f + .30f * v;
+            // 38 large additive balls overlap: kept below a flat white sheet so the billows stay readable.
+            // Our own heat colour: white-yellow core -> orange -> deep red, hotter and cooler lumps per ball; the burnt-out
+            // fire fades away instead of staying as a red sheet. The new-fire picture keeps the billows' structure.
+            const float heat = 1.12f - 1.00f * t - .28f * outer + .45f * (v - .5f);
+            float r, g, b;
+            if (heat > .70f) { const float q = heat > 1.f ? 1.f : (heat - .70f) / .30f; r = 1.f; g = lerp(.52f, .88f, q); b = lerp(.14f, .52f, q); }
+            else if (heat > .35f) { const float q = (heat - .35f) / .35f; r = lerp(.55f, 1.f, q); g = lerp(.12f, .52f, q); b = lerp(.03f, .14f, q); }
+            else { const float q = heat > 0.f ? heat / .35f : 0.f; r = .55f * q; g = .12f * q; b = .03f * q; }
+            const float lum = col.X > col.Y ? (col.X > col.Z ? col.X : col.Z) : (col.Y > col.Z ? col.Y : col.Z);
+            const float fade = t < .45f ? 1.f : t > .97f ? 0.f : 1.f - (t - .45f) / .52f;
+            const float k = .66f * (.48f + 1.04f * w) * (lum < 1.f ? .35f + .65f * lum : 1.f) * fade * fade;
+            col.X = r * k; col.Y = g * k; col.Z = b * k;
+            break; }
+        case FireRing: {
+            // the burning fuel front hugs the ground
+            if (pos.Z > c.z + 14.f) pos.Z = c.z + 14.f + .25f * (pos.Z - c.z - 14.f);
+            radius *= 1.05f + .15f * w;
+            break; }
+        case Embers: {
+            // burning bits thrown out on arcs, cooling from yellow-orange to deep red
+            const float r = (25.f + 160.f * v) * ease(t * 1.3f);
+            pos.X += dx * r; pos.Y += dy * r;
+            pos.Z += (30.f + 110.f * w) * 4.f * t * (1.f - t);
+            radius *= .16f + .08f * w;
+            const float f = (1.f - t); const float glow = 1.6f * f * sqrtf(f);
+            col.X = glow; col.Y = glow * lerp(.62f, .20f, t); col.Z = glow * lerp(.22f, .04f, t);
+            angle = (uint8)(angle + (h & 255u));
+            break; }
+        case Surge: {
+            // the base surge: sand and dust thrown out along the ground, out to about the blast radius, low and wide
+            const float out = 1.f + 1.25f * ease(t * 1.7f);
+            const float r = (d < 12.f ? 12.f + 30.f * v : d) * out;
+            pos.X = c.x + dx * r; pos.Y = c.y + dy * r;
+            pos.Z = c.z + 3.f + (10.f + 14.f * w) * ease(t * 1.4f);
+            radius *= 1.25f + 1.1f * t;
+            angle = (uint8)(angle + (h & 255u) + int(t * 40.f * (v - .5f)));
+            col.X = .68f + .06f * w; col.Y = .58f + .05f * w; col.Z = .45f + .04f * w;
+            col.W *= .85f * (1.f - .45f * t);
+            break; }
+        case Smoke: {
+            // the classic stem's particles: a low dark smoke pall that rolls outwards instead of a rising column
+            const float r = 75.f * (.35f + .75f * v) * (1.f + .55f * ease(t));
+            pos.X = c.x + dx * r; pos.Y = c.y + dy * r;
+            pos.Z = c.z + 6.f + (16.f + 26.f * w) * ease(t * 1.2f);
+            radius *= 1.45f + .35f * v;
+            angle = (uint8)(angle + (h & 255u) + int(t * 30.f * (w - .5f)));
+            // by the system's age (it starts 0.5 s after the blast): lit orange by the fireball while it burns, then dark
+            const float hot = sysAge < 1.0f ? 1.f : sysAge > 2.3f ? 0.f : 1.f - (sysAge - 1.0f) / 1.3f;
+            const float thin = t > .5f ? (t - .5f) * 2.f : 0.f;
+            col.X = lerp(lerp(.23f, .33f, thin), .62f, hot);
+            col.Y = lerp(lerp(.20f, .30f, thin), .30f, hot);
+            col.Z = lerp(lerp(.18f, .27f, thin), .12f, hot);
+            // it thickens as the fireball burns out, so it never sits as a dark patch in front of the fire
+            const float in = sysAge < .6f ? 0.f : sysAge > 2.4f ? 1.f : (sysAge - .6f) / 1.8f;
+            col.W *= .62f * (.12f + .88f * in * in * (3.f - 2.f * in));
+            break; }
+        default: break;
+        }
+    }
+}
+
 static TextureClass* TrackDustTexture()
 {
 	static TextureClass* dustImage = nullptr;
@@ -965,6 +1055,9 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
         float mistNight = 0.f;
         auto aurora = AuroraArt::Ordinary;
         int bloom = 0;
+        auto moab = MoabArt::None;
+        Coord3D moabCentre = { 0.f, 0.f, 0.f };
+        float moabAge = 0.f;
         if (newFire && canBatch && sys->getTemplate()) {
             const auto fx = sys->getTemplate()->getName();
             const char* tag=fx.str();
@@ -977,9 +1070,20 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
                 else if (!_stricmp(tag,"DaisyExplosionSmoke")) { bloom=2; if (AuroraArt::owns(sys)) aurora=AuroraArt::Ash; }
                 else if (!_stricmp(tag,"DaisyExplosionScatter")) bloom=6;
             } else if (first == 'm') {
-                if (!_stricmp(tag,"MOABExplosionGasSpray") || !_stricmp(tag,"MOABMushroomStem") || !_stricmp(tag,"MOABDustWave")) bloom=3;
-                else if (!_stricmp(tag,"MOABRing") || !_stricmp(tag,"MOABsparks") || !_stricmp(tag,"MOABExplosionArms")) bloom=4;
+                // 0 Hour Remastered (MOAB rework): the MOAB's own systems get their own drawn look (MoabArt above). Its
+                // fireball (ExplosionArms) and fire ring keep the new-fire fireball pictures; no rising column.
+                if (!_stricmp(tag,"MOABExplosionGasSpray")) bloom=3;
+                else if (!_stricmp(tag,"MOABMushroomStem")) moab=MoabArt::Smoke;
+                else if (!_stricmp(tag,"MOABDustWave")) moab=MoabArt::Surge;
+                else if (!_stricmp(tag,"MOABsparks")) moab=MoabArt::Embers;
+                else if (!_stricmp(tag,"MOABExplosionArms")) moab=MoabArt::Fireball;
+                else if (!_stricmp(tag,"MOABRing")) moab=MoabArt::FireRing;
                 else if (!_stricmp(tag,"MOABstarburst")) bloom=5;
+                if (moab != MoabArt::None) {
+                    sys->getPosition(&moabCentre);
+                    const UnsignedInt now = TheGameLogic ? TheGameLogic->getFrame() : 0;
+                    moabAge = now > sys->getStartFrame() ? float(now - sys->getStartFrame()) / float(LOGICFRAMES_PER_SECOND) : 0.f;
+                }
             } else if (first == 'a') {
                 if (!_stricmp(tag,"AirF_AuroraBombExplosion")) aurora=AuroraArt::Hot;
                 else if (!_stricmp(tag,"AirF_AuroraDustRing")) aurora=AuroraArt::Rim;
@@ -995,6 +1099,9 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
                         (TheGlobalData->m_timeOfDay == TIME_OF_DAY_NIGHT ? 1.f : 0.f);
                 }
             }
+            if (!soft && moab == MoabArt::Surge) soft = TrackDustTexture();
+            if (!soft && moab == MoabArt::Smoke) soft = RemasterMistTexture();
+            if (!soft && moab == MoabArt::Embers) soft = W3DRemasterNukeGlow_Texture();
             if (!soft) soft = bloom>=1 && bloom<=3 ? TrackDustTexture() :
                 (bloom==4 || bloom==5 ? W3DRemasterNukeGlow_Texture() : nullptr);
             if (soft) {
@@ -1138,6 +1245,9 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 			if (fireKind)	// Zero Hour Remastered (new fire): the colour to draw and the flipbook moment for the particle's age
 				RemasterNewFire_Particle(fireKind, color, p->m_lifetime, p->getLifetimeLeft(), p->getPersonality(),
 					&RGBAArray[pointCount].X, &s_newFireFrames->Get_Array()[pointCount], &angleArray[pointCount]);
+
+			if (moab != MoabArt::None)
+				MoabArt::shade(moab, p, moabCentre, moabAge, posArray[pointCount], sizeArray[pointCount], RGBAArray[pointCount], angleArray[pointCount]);
 
 			if (aurora!=AuroraArt::Ordinary)
                   AuroraArt::shade(aurora,p,RGBAArray[pointCount],sizeArray[pointCount],angleArray[pointCount]);
