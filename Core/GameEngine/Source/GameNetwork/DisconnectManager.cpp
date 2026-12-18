@@ -242,7 +242,7 @@ void DisconnectManager::update(ConnectionManager *conMgr) {
 	{
 		if (slot == (Int)conMgr->getLocalPlayerID() || m_destroySent[slot] || !conMgr->isPlayerConnected(slot) || !HasRefereeOrder(slot))
 			continue;
-		if (getActingPacketRouterSlot(conMgr, slot) == (Int)conMgr->getLocalPlayerID())
+		if (conMgr->destroyAuthoritySlot(slot) == (Int)conMgr->getLocalPlayerID())
 		{
 			NetworkLog(ELogVerbosity::LOG_RELEASE, "[DISCONNECT] referee order for slot %d, destroy queued for frame %u", slot, TheNetwork->getExecutionFrame() + 1);
 			sendPlayerDestruct(slot, conMgr);
@@ -660,7 +660,7 @@ void DisconnectManager::processDisconnectPlayer(NetCommandMsg *msg, ConnectionMa
 		return;
 	}
 
-	// A removal for a frame already run cannot apply there, the destroy the referee sends with it removes the player on its own frame.
+	// A removal for a frame already run cannot apply there, the destroy of the ordered removal takes the player out on its own frame.
 	if (cmdMsg->getDisconnectFrame() < TheGameLogic->getFrame())
 	{
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "[DISCONNECT] removal of slot %d from slot %d for frame %u arrived on frame %u, left to the destroy command", slot, msg->getPlayerID(), cmdMsg->getDisconnectFrame(), TheGameLogic->getFrame());

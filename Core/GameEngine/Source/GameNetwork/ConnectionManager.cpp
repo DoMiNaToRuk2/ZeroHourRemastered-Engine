@@ -3993,12 +3993,33 @@ UnsignedInt ConnectionManager::getLeaveOrderFrame(Int playerID) const
 }
 
 #if !RETAIL_COMPATIBLE_NETWORKING
-void ConnectionManager::removeDestroyedPlayer(Int slot)
+// Connections change only when a removal runs on its frame, so every client finds the same slot here.
+Int ConnectionManager::destroyAuthoritySlot(Int target)
 {
-	if (slot >= 0 && slot < MAX_SLOTS && m_disconnectManager != nullptr)
+	return GenOnlineReferee::DestroyAuthority(MAX_SLOTS, target, [&](int slot) {
+		const GameSlot *gameSlot = TheGameInfo != nullptr ? TheGameInfo->getConstSlot(slot) : nullptr;
+		return gameSlot != nullptr && gameSlot->getPlayerTemplate() != PLAYERTEMPLATE_OBSERVER && isPlayerConnected(slot);
+	});
+}
+
+Bool ConnectionManager::removeDestroyedPlayer(Int slot, Int author)
+{
+	if (slot < 0 || slot >= MAX_SLOTS || m_disconnectManager == nullptr || !isPlayerConnected(slot))
 	{
-		m_disconnectManager->removeDestroyedPlayer(slot, this);
+		return FALSE;
 	}
+	if (!GenOnlineReferee::AcceptsDestroy(author, destroyAuthoritySlot(slot)))
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "[DISCONNECT] destroy of slot %d from slot %d does not remove it, slot %d authors removals", slot, author, destroyAuthoritySlot(slot));
+		return FALSE;
+	}
+	if (slot == (Int)m_localSlot)
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "[DISCONNECT] destroy from slot %d removes the local player on frame %u", author, TheGameLogic->getFrame());
+		return TRUE;
+	}
+	m_disconnectManager->removeDestroyedPlayer(slot, this);
+	return FALSE;
 }
 #endif
 

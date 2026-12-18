@@ -107,3 +107,20 @@ TEST(GenOnlineReferee, DestroyRemovesOnlyAConnectedRemotePlayer)
 	EXPECT_FALSE(DestroyRemovesPlayer(8, 0, 8, true));
 	EXPECT_FALSE(DestroyRemovesPlayer(-1, 0, 8, true));
 }
+
+TEST(GenOnlineReferee, DestroyAuthorityIsLowestSeatedConnectedSlotOtherThanTarget)
+{
+	const bool seated[8] = { true, true, false, true, false, false, false, false };
+	const auto eligible = [&](int slot) { return seated[slot]; };
+	EXPECT_EQ(DestroyAuthority(8, 3, eligible), 0);
+	EXPECT_EQ(DestroyAuthority(8, 0, eligible), 1);
+	const bool alone[8] = { true, false, false, false, false, false, false, false };
+	EXPECT_EQ(DestroyAuthority(8, 0, [&](int slot) { return alone[slot]; }), -1);
+}
+
+TEST(GenOnlineReferee, DestroyFromAnotherAuthorIsRejected)
+{
+	EXPECT_TRUE(AcceptsDestroy(1, 1));
+	EXPECT_FALSE(AcceptsDestroy(3, 1));
+	EXPECT_FALSE(AcceptsDestroy(-1, -1));
+}

@@ -312,6 +312,7 @@ protected:
 #if defined(GENONLINE)
 	Bool m_matchKeysRequired;
 	Bool m_matchStartFailed;
+	Bool m_removedByDestroy;	///< An authorised destroy named the local player, which leaves on the next update.
 	Bool startPrerequisitesReady() const;
 	Bool m_startRunAheadRequired;	///< The router sends the start run ahead, the load is not complete until it arrived.
 	Bool m_startRunAheadApplied;
@@ -477,6 +478,7 @@ void Network::init()
 #if defined(GENONLINE)
 	m_matchKeysRequired = FALSE;
 	m_matchStartFailed = FALSE;
+	m_removedByDestroy = FALSE;
 	m_rateSampleMs = 0;
 	m_rateSampleFrame = 0;
 	m_measuredLogicRate = 0;
@@ -1039,7 +1041,9 @@ void Network::processDestroyPlayerCommand(NetDestroyPlayerCommandMsg *msg)
 	}
 #if defined(GENONLINE) && !RETAIL_COMPATIBLE_NETWORKING
 	// GenOnline @bugfix arcticdolphin 18/12/2026 The destroy runs on one frame on every client, so the player leaves the lockstep there even when it is not stalled.
-	m_conMgr->removeDestroyedPlayer((Int)slotIndex);
+	if (m_conMgr->removeDestroyedPlayer((Int)slotIndex, (Int)msg->getPlayerID())) {
+		m_removedByDestroy = TRUE;
+	}
 #endif
 
 	DEBUG_LOG(("Saw DestroyPlayer from %d about %d for frame %d on frame %d", msg->getPlayerID(), msg->getPlayerIndex(),
@@ -1109,6 +1113,16 @@ void Network::update()
 	}
 #endif
 
+#if defined(GENONLINE) && !RETAIL_COMPATIBLE_NETWORKING
+	// GenOnline @bugfix arcticdolphin 18/12/2026 A player the referee removed leaves the match like a finished game and sends the others nothing more.
+	if (m_removedByDestroy == TRUE) {
+		m_removedByDestroy = FALSE;
+		m_conMgr->disconnectLocalPlayer();
+		TheGameLogic->exitGame();
+		m_localStatus = NETLOCALSTATUS_POSTGAME;
+		return;
+	}
+#endif
 	if (m_localStatus == NETLOCALSTATUS_LEFT) {
 		// || (m_localStatus == NETLOCALSTATUS_LEAVING)) {
 		endOfGameCheck();

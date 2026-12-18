@@ -127,6 +127,21 @@ inline bool DestroyRemovesPlayer(int slot, int localSlot, int maxSlots, bool con
 	return slot >= 0 && slot < maxSlots && slot != localSlot && connected;
 }
 
+// The lowest seated connected slot other than the target authors a destroy that removes a player. Every client derives it from frame synchronised state.
+template<class SeatedAndConnected>
+int DestroyAuthority(int slotCount, int target, SeatedAndConnected seatedAndConnected)
+{
+	for (int slot = 0; slot < slotCount; ++slot)
+		if (slot != target && seatedAndConnected(slot))
+			return slot;
+	return -1;
+}
+
+inline bool AcceptsDestroy(int author, int authority)
+{
+	return authority >= 0 && author == authority;
+}
+
 // Orders survive a service outage, but a missing reply permits the timed fallback.
 class OrderBook
 {
