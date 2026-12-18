@@ -41,6 +41,7 @@
 #include "GameNetwork/DisconnectManager.h"
 #if defined(GENONLINE)
 #include "GameNetwork/NetworkSettings.h"
+#include "GameNetwork/GenOnline/GenOnlineReferee.h"
 #endif
 
 class GameInfo;
@@ -174,6 +175,10 @@ public:
 
 	UnsignedInt getNextPacketRouterSlot(UnsignedInt playerID); ///< returns the packet router player that comes after the given player.
 #if defined(GENONLINE)
+	void startRefereeParticipation(int64_t now);
+	Bool hasPeerFrameForReferee(Int slot, UnsignedInt frame);
+	int64_t getPeerSilentMs(Int slot, int64_t now) const { return m_refereeParticipation[slot].SilentMs(now); }
+	Bool canPeerBeRemoved(Int slot, int64_t now) const { return m_refereeParticipation[slot].CanRemove(now); }
 	Int getCurrentSenderSlot() const { return m_currentSenderSlot; }
 	time_t getLastHeardTime(Int slot) const { return m_lastHeardMs[slot]; }	///< When the last packet of the player arrived, or 0 before the first one.
 #endif
@@ -419,6 +424,7 @@ private:
 	time_t m_ctlIgnoreUntil;			///< Router: reports arriving before this were measured under the previous run ahead, D after a change.
 	time_t m_ctlChangeTime;				///< Router: when the last run ahead change was decided.
 	time_t m_ctlReportTime[MAX_SLOTS];	///< Router: when the last report counted since the change arrived per player, 0 = none yet.
+	GenOnlineReferee::Participation m_refereeParticipation[MAX_SLOTS];
 	time_t m_lastHeardMs[MAX_SLOTS];	///< When the last packet of a player arrived, 0 = none yet.
 	time_t m_paceLastFreshMs[MAX_SLOTS];	///< When the last new frame info of a player arrived, 0 = none yet.
 	Real m_paceGapAvgMs[MAX_SLOTS];		///< Smoothed gap between the arrivals of new frame infos per player.

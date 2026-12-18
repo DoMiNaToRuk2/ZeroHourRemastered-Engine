@@ -39,6 +39,9 @@
 #include "GameNetwork/GenOnline/GenOnlineMatchEvents.h"
 #include "GameNetwork/GenOnline/LeaveOrder.h"
 #include "GameNetwork/GenOnline/PlayerTimeout.h"
+#include "GameNetwork/GenOnline/GenOnlineReferee.h"
+#include "GameNetwork/GenOnline/GenOnlineInterfaces.h"
+#include "GameNetwork/GenOnline/NetworkMesh.h"
 #endif
 
 #if defined(GENONLINE)
@@ -163,12 +166,85 @@ void DisconnectManager::init() {
 #endif
 #endif
 
+#if defined(GENONLINE)
+	m_nextRefereeReportMs = 0;
+	GenOnlineReferee::Orders().Begin(0);
+#endif
 	m_pingFrame = 0;
 	m_pingsSent = 0;
 	m_pingsReceived = 0;
 }
 
+#if defined(GENONLINE)
+static uint64_t RefereeMatch()
+{
+	auto* lobby = GenOnlineServicesManager::GetInterface<GenOnlineLobbyInterface>();
+	return lobby != nullptr ? lobby->GetCurrentMatchID() : 0;
+}
+
+static int64_t RefereeUser(Int slot)
+{
+	return TheGenOnlineGame != nullptr ? TheGenOnlineGame->getUserOfSlot(slot) : 0;
+}
+
+static Bool HasRefereeOrder(Int slot)
+{
+	return GenOnlineReferee::Orders().HasOrder(RefereeMatch(), RefereeUser(slot));
+}
+
+static Bool RefereeAvailable()
+{
+	return GenOnlineReferee::Orders().Available(RefereeMatch(), GenOnlineReferee::NowMs());
+}
+#endif
+
 void DisconnectManager::update(ConnectionManager *conMgr) {
+#if defined(GENONLINE)
+	const int64_t refereeNow = GenOnlineReferee::NowMs();
+	const uint64_t refereeMatch = RefereeMatch();
+	GenOnlineReferee::Orders().Begin(refereeMatch);
+	if (refereeMatch != 0 && refereeNow >= m_nextRefereeReportMs)
+	{
+		m_nextRefereeReportMs = refereeNow + 1000;
+		auto ws = GenOnlineServicesManager::GetWebSocket();
+		if (ws != nullptr)
+		{
+			GenOnlineRealtime::ReportMatchHealthRequest report;
+			report.matchId = refereeMatch;
+			report.frame = TheGameLogic->getFrame();
+			auto* mesh = GenOnlineServicesManager::GetNetworkMesh();
+			for (Int slot = 0; slot < MAX_SLOTS; ++slot)
+			{
+				if (slot == (Int)conMgr->getLocalPlayerID() || !conMgr->isPlayerConnected(slot))
+					continue;
+				const int64_t user = RefereeUser(slot);
+				if (user <= 0)
+					continue;
+				const int64_t silence = conMgr->hasPeerFrameForReferee(slot, report.frame) ? 0 : conMgr->getPeerSilentMs(slot, refereeNow);
+				auto* link = mesh != nullptr ? mesh->GetConnectionForUser(user) : nullptr;
+				GenOnlineRealtime::MatchPeerHealth peer;
+				peer.userId = user;
+				peer.silentMs = silence >= 1000 ? (int)(std::min)(silence, int64_t(INT32_MAX)) : 0;
+				peer.linkDown = peer.silentMs != 0 && (link == nullptr || link->GetState() != EConnectionState::CONNECTED_DIRECT);
+				report.peers.push_back(peer);
+			}
+			ws->FireHub(report);
+		}
+	}
+#if !RETAIL_COMPATIBLE_NETWORKING
+	if (m_disconnectState == DISCONNECTSTATETYPE_SCREENOFF)
+	{
+		for (Int slot = 0; slot < MAX_SLOTS; ++slot)
+		{
+			if (slot != (Int)conMgr->getLocalPlayerID() && conMgr->isPlayerConnected(slot) && HasRefereeOrder(slot))
+			{
+				turnOnScreen(conMgr);
+				break;
+			}
+		}
+	}
+#endif
+#endif
 	if (m_lastFrameTime == -1) {
 		m_lastFrameTime = timeGetTime();
 	}
@@ -366,7 +442,15 @@ void DisconnectManager::updateDisconnectStatus(ConnectionManager *conMgr) {
 					}
 				}
 
-				if ((newTime < 0) || (isPlayerVotedOut(slot, conMgr) == TRUE)) {
+				if ((newTime < 0) || (isPlayerVotedOut(slot, conMgr) == TRUE)
+#if defined(GENONLINE)
+					|| HasRefereeOrder(i)
+#endif
+				) {
+#if defined(GENONLINE)
+					if (isPlayerInGame(slot, conMgr))
+						continue;
+#endif
 					newTime = 0;
 					DEBUG_LOG(("DisconnectManager::updateDisconnectStatus - player %d(translated slot %d) has been voted out or timed out", i, slot));
 					if (allOnSameFrame(conMgr) == TRUE) {
@@ -558,6 +642,17 @@ void DisconnectManager::processDisconnectPlayer(NetCommandMsg *msg, ConnectionMa
 			conMgr->sendLocalCommandDirect(noticeMsg, (SlotMaskType)(AllSlotsMask() & ~(1 << conMgr->getLocalPlayerID()) & ~(1 << slot)));
 			noticeMsg->detach();
 		}
+		return;
+	}
+
+	if (cmdMsg->getDisconnectFrame() < TheGameLogic->getFrame())
+		return;
+	// The acting referee's frame can arrive before the service order.
+	const Int translated = translatedSlotPosition(slot, conMgr->getLocalPlayerID());
+	if (translated != -1 && isPlayerInGame(translated, conMgr))
+	{
+		m_heldRemovalFrom[slot] = (Int)msg->getPlayerID();
+		m_heldRemovalFrame[slot] = cmdMsg->getDisconnectFrame();
 		return;
 	}
 
@@ -1185,7 +1280,14 @@ void DisconnectManager::processHeldRemovals(ConnectionManager *conMgr) {
 			m_heldRemovalFrom[slot] = -1;
 			continue;
 		}
-		if ((from == getActingPacketRouterSlot(conMgr, slot)) && (TheGameLogic->getFrame() == m_heldRemovalFrame[slot])) {
+		if (TheGameLogic->getFrame() > m_heldRemovalFrame[slot])
+		{
+			m_heldRemovalFrom[slot] = -1;
+			continue;
+		}
+		const Int target = translatedSlotPosition(slot, conMgr->getLocalPlayerID());
+		if (target != -1 && !isPlayerInGame(target, conMgr) &&
+			(from == getActingPacketRouterSlot(conMgr, slot)) && (TheGameLogic->getFrame() == m_heldRemovalFrame[slot])) {
 			DEBUG_LOG(("DisconnectManager::processHeldRemovals - player %d is the acting packet router now, removing player %d", from, slot));
 			m_heldRemovalFrom[slot] = -1;
 			disconnectPlayer(slot, conMgr);
@@ -1403,6 +1505,17 @@ Bool DisconnectManager::isPlayerInGame(Int slot, ConnectionManager *conMgr) {
 		return FALSE;
 	}
 
+#if defined(GENONLINE)
+#if !RETAIL_COMPATIBLE_NETWORKING
+	if (slot == -1)
+		return TRUE;
+	if (m_ownLeaveReceived[slot] || HasRefereeOrder(transSlot))
+		return FALSE;
+	if (RefereeAvailable() || conMgr->hasPeerFrameForReferee(transSlot, TheGameLogic->getFrame()) ||
+		!conMgr->canPeerBeRemoved(transSlot, GenOnlineReferee::NowMs()))
+		return TRUE;
+#endif
+#endif
 	if (isPlayerVotedOut(slot, conMgr) == TRUE) {
 		return FALSE;
 	}

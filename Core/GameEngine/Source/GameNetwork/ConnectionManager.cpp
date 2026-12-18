@@ -472,6 +472,7 @@ void ConnectionManager::init()
 		m_ctlReportLate[ctl] = 0;
 		m_ctlReportStall[ctl] = 0;
 		m_ctlReportTime[ctl] = 0;
+		m_refereeParticipation[ctl] = GenOnlineReferee::Participation();
 		m_lastHeardMs[ctl] = 0;
 		m_leaveOrderFrame[ctl] = 0;
 		m_paceLastFreshMs[ctl] = 0;
@@ -2164,6 +2165,31 @@ void ConnectionManager::processTimeOutGameStart( NetCommandMsg *msg )
 /**
  * Another client has sent us the command count for a new frame.
  */
+#if defined(GENONLINE)
+Bool ConnectionManager::hasPeerFrameForReferee(Int slot, UnsignedInt frame)
+{
+	if (slot < 0 || slot >= MAX_SLOTS || m_frameData[slot] == nullptr ||
+		!m_refereeParticipation[slot].Covers(frame) ||
+		m_frameData[slot]->getCommandCount(frame) != m_frameData[slot]->getFrameCommandCount(frame) ||
+		!isPassedOnFrameAuthentic(slot, frame))
+		return FALSE;
+
+	m_refereeParticipation[slot].ConfirmCurrentFrame(GenOnlineReferee::NowMs());
+	return TRUE;
+}
+
+void ConnectionManager::startRefereeParticipation(int64_t now)
+{
+	for (Int slot = 0; slot < MAX_SLOTS; ++slot)
+	{
+		if (slot != (Int)m_localSlot && isPlayerConnected(slot))
+		{
+			m_refereeParticipation[slot].Start(now);
+		}
+	}
+}
+#endif
+
 void ConnectionManager::processFrameInfo(NetFrameCommandMsg *msg) {
 	//stupid frame info, why don't you process yourself?
 
@@ -2181,6 +2207,11 @@ void ConnectionManager::processFrameInfo(NetFrameCommandMsg *msg) {
 #endif
 //			DEBUG_LOG(("ConnectionManager::processFrameInfo - player %d, frame %d, command count %d, received on frame %d", playerID, msg->getExecutionFrame(), msg->getCommandCount(), TheGameLogic->getFrame()));
 #if defined(GENONLINE)
+			m_refereeParticipation[playerID].NoteFrame(msg->getExecutionFrame());
+			if (m_currentSenderSlot == (Int)playerID && playerID != (UnsignedInt)m_localSlot)
+			{
+				m_refereeParticipation[playerID].ObserveFrame(msg->getExecutionFrame(), GenOnlineReferee::NowMs());
+			}
 			// a redundant copy of a frame that was already seen says nothing about how early frames arrive
 			NetCommandList *frameCommands = m_frameData[playerID]->getFrameCommandList(msg->getExecutionFrame());
 			const Bool isCopy = (frameCommands != nullptr) && (frameCommands->findMessage(msg) != nullptr);
@@ -2641,6 +2672,12 @@ void ConnectionManager::update(Bool isInGame) {
 		return;
 	}
 
+	#if defined(GENONLINE)
+	if (isInGame)
+	{
+		startRefereeParticipation(GenOnlineReferee::NowMs());
+	}
+	#endif
 	m_transport->doRecv();
 
 	if (isInGame) {

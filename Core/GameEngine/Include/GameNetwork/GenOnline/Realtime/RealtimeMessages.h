@@ -1323,6 +1323,49 @@ inline bool IsPluginTransportName(const std::string& name)
 	return true;
 }
 
+struct MatchPeerHealth : WireObject
+{
+	int64_t userId = 0;
+	int silentMs = 0;
+	bool linkDown = false;
+
+	template <class V> void Fields(V& v)
+	{
+		v("userId", userId);
+		v("silentMs", silentMs);
+		v("linkDown", linkDown);
+	}
+};
+
+struct ReportMatchHealthRequest : WireObject
+{
+	static constexpr const char* METHOD = "ReportMatchHealth";
+	static constexpr bool EXPECTS_RESULT = false;
+	uint64_t matchId = 0;
+	uint32_t frame = 0;
+	std::vector<MatchPeerHealth> peers;
+
+	template <class V> void Fields(V& v)
+	{
+		v("matchId", matchId);
+		v("frame", frame);
+		v("peers", peers);
+	}
+};
+
+struct MatchRefereeEvent : WireObject
+{
+	static constexpr const char* EVENT = "MatchReferee";
+	uint64_t matchId = 0;
+	std::vector<int64_t> removed;
+
+	template <class V> void Fields(V& v)
+	{
+		v("matchId", matchId);
+		v("removed", removed);
+	}
+};
+
 struct SetPeerTransportsRequest : WireObject
 {
 	static constexpr const char* METHOD = "SetPeerTransports";
@@ -1330,10 +1373,12 @@ struct SetPeerTransportsRequest : WireObject
 
 	// The plugin transports this client can use for peers: the provider names its plugins report, empty for none.
 	std::vector<std::string> transports;
+	std::optional<int> refereeVersion = 1;
 
 	template <class V> void Fields(V& v)
 	{
 		v("transports", transports);
+		v("refereeVersion", refereeVersion);
 	}
 };
 

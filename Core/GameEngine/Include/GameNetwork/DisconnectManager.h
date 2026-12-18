@@ -139,6 +139,7 @@ protected:
 	time_t m_lastKeepAliveSendTime;
 
 #if defined(GENONLINE)
+	int64_t m_nextRefereeReportMs;
 	Bool m_destroySent[MAX_SLOTS];
 
 #endif

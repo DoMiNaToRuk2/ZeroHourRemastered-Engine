@@ -21,6 +21,7 @@
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
 
 #include "GameNetwork/GenOnline/GenOnlineRealtimeBridge.h"
+#include "GameNetwork/GenOnline/GenOnlineReferee.h"
 #include "GameNetwork/GenOnline/Realtime/RealtimeMatchmaking.h"
 #include "GameNetwork/GenOnline/Realtime/RealtimeBadges.h"
 #include "GameNetwork/GenOnline/Realtime/RealtimeNoticeText.h"
@@ -1108,6 +1109,14 @@ void RegisterHandlers(HubSession& session)
 	session.On<LobbyMemberMuteEvent>([](const LobbyMemberMuteEvent& event)
 		{
 			SetMemberChatMute(event.user_id, event.muted_until);
+		});
+	session.On<MatchRefereeEvent>([](const MatchRefereeEvent& event)
+		{
+			auto* lobby = GenOnlineServicesManager::GetInterface<GenOnlineLobbyInterface>();
+			if (lobby != nullptr && lobby->GetCurrentMatchID() == event.matchId)
+			{
+				GenOnlineReferee::Orders().Apply(event.matchId, event.removed, GenOnlineReferee::NowMs());
+			}
 		});
 	session.On<LobbyHealthEvent>([](const LobbyHealthEvent& event)
 		{
