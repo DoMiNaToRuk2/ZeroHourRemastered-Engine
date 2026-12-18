@@ -84,6 +84,14 @@
 #include "W3DDevice/GameClient/W3DRemasterTankDeaths.h"
 #include "Common/FileSystem.h"
 #include "Common/file.h"
+#include "Common/PlayerList.h"
+#include "Common/PlayerTemplate.h"
+#include "Common/ThingFactory.h"
+#include "GameClient/ControlBar.h"
+#include "WW3D2/texture.h"
+#include <set>
+#include <unordered_set>
+#include <psapi.h>
 #if defined(GENONLINE)
 #include "GameNetwork/GenOnline/GenOnlineInclude.h"	// NetworkLog (release log)
 #endif
@@ -5237,4 +5245,187 @@ void W3DModelDraw::remasterRagdollUpdate()
 			objPos.X, objPos.Y, objPos.Z, drawn[0][0], drawn[1][0], drawn[2][0]);
 		rd->diag += 100;	// checked; the after-1.5-s line still comes (diag % 100)
 	}
+}
+
+
+//-------------------------------------------------------------------------------------------------
+// 0 Hour Remastered smoothness: pre-warm the match's models and textures while the load screen is up.
+//-------------------------------------------------------------------------------------------------
+Int W3DRemaster_PrewarmRoadWheels();	// W3DTankDraw.cpp
+Int W3DRemasterTankDeaths_Prewarm();	// W3DRemasterTankDeaths.cpp
+
+namespace
+{
+double remasterPrewarmMs(const LARGE_INTEGER& t0)
+{
+	LARGE_INTEGER t1, f;
+	QueryPerformanceCounter(&t1);
+	QueryPerformanceFrequency(&f);
+	return (double)(t1.QuadPart - t0.QuadPart) * 1000.0 / (double)f.QuadPart;
+}
+
+double remasterPrivateMB()
+{
+	PROCESS_MEMORY_COUNTERS_EX pmc = {};
+	pmc.cb = sizeof(pmc);
+	if (!K32GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS*)&pmc, sizeof(pmc)))
+		return 0.0;
+	return (double)pmc.PrivateUsage / (1024.0 * 1024.0);
+}
+
+/// The templates a side can make: the side's own templates, then everything their command sets build (dozer and factory
+/// buttons), repeated until nothing new turns up (shared templates of another side name, e.g. a general's base units).
+void remasterSideTemplates(const AsciiString& side, std::set<const ThingTemplate*>& out)
+{
+	std::vector<const ThingTemplate*> todo;
+	for (const ThingTemplate* t = TheThingFactory->firstTemplate(); t != nullptr; t = t->friend_getNextTemplate())
+	{
+		if (t->getDefaultOwningSide().compareNoCase(side) == 0 && out.insert(t).second)
+			todo.push_back(t);
+	}
+	while (!todo.empty() && TheControlBar != nullptr)
+	{
+		const ThingTemplate* t = todo.back();
+		todo.pop_back();
+		const AsciiString& setName = t->friend_getCommandSetString();
+		if (setName.isEmpty())
+			continue;
+		const CommandSet* set = TheControlBar->findCommandSet(setName);
+		if (set == nullptr)
+			continue;
+		for (Int i = 0; i < MAX_COMMANDS_PER_SET; ++i)
+		{
+			const CommandButton* b = set->getCommandButton(i);
+			if (b == nullptr)
+				continue;
+			const GUICommandType type = b->getCommandType();
+			if (type != GUI_COMMAND_DOZER_CONSTRUCT && type != GUI_COMMAND_UNIT_BUILD)
+				continue;
+			const ThingTemplate* made = b->getThingTemplate();
+			if (made != nullptr && out.insert(made).second)
+				todo.push_back(made);
+		}
+	}
+}
+} // namespace
+
+void W3DRemaster_PrewarmMatch()
+{
+	if (TheGlobalData == nullptr || TheGlobalData->m_headless || TheGameLogic == nullptr || TheGameLogic->isInShellGame()
+		|| TheThingFactory == nullptr || ThePlayerList == nullptr || W3DDisplay::m_assetManager == nullptr)
+		return;
+	const char* env = getenv("ZHR_PREWARM");
+	if (env != nullptr && env[0] == '0')
+	{
+#if defined(GENONLINE)
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterPrewarm: off (ZHR_PREWARM=0)");
+#endif
+		return;
+	}
+	LARGE_INTEGER t0;
+	QueryPerformanceCounter(&t0);
+	const double mb0 = remasterPrivateMB();
+	W3DAssetManager* am = W3DDisplay::m_assetManager;
+
+	// the textures known before: only the ones the new models bring are loaded below
+	std::unordered_set<TextureClass*> before;
+	{
+		HashTemplateIterator<StringClass, TextureClass*> ite(am->Texture_Hash());
+		for (ite.First(); !ite.Is_Done(); ite.Next())
+			before.insert(ite.Peek_Value());
+	}
+
+	// every side in the match with the colours its players draw in
+	const Bool night = TheGlobalData->m_timeOfDay == TIME_OF_DAY_NIGHT;
+	const Bool snowy = TheGlobalData->m_weather == WEATHER_SNOWY;
+	std::map<std::string, std::vector<Int> > sideColors;
+	for (Int i = 0; i < ThePlayerList->getPlayerCount(); ++i)
+	{
+		Player* p = ThePlayerList->getNthPlayer(i);
+		if (p == nullptr || !p->isPlayableSide() || p->getSide().isEmpty())
+			continue;
+		const Int color = night ? p->getPlayerNightColor() : p->getPlayerColor();
+		std::vector<Int>& colors = sideColors[p->getSide().str()];
+		if (std::find(colors.begin(), colors.end(), color) == colors.end())
+			colors.push_back(color);
+	}
+
+	Int templates = 0, models = 0, failed = 0;
+	std::set<std::string> seen;
+	for (std::map<std::string, std::vector<Int> >::const_iterator side = sideColors.begin(); side != sideColors.end(); ++side)
+	{
+		std::set<const ThingTemplate*> list;
+		remasterSideTemplates(AsciiString(side->first.c_str()), list);
+		for (std::set<const ThingTemplate*>::const_iterator it = list.begin(); it != list.end(); ++it)
+		{
+			const ThingTemplate* t = *it;
+			const ModuleInfo& mi = t->getDrawModuleInfo();
+			Bool any = FALSE;
+			for (Int n = 0; n < mi.getCount(); ++n)
+			{
+				const ModuleData* md = mi.getNthData(n);
+				if (md == nullptr)
+					continue;
+				if (TheGlobalData->m_useDrawModuleLOD && md->getMinimumRequiredGameLOD() > TheGameLODManager->getStaticLODLevel())
+					continue;
+				const W3DModelDrawModuleData* w3d = md->getAsW3DModelDrawModuleData();
+				if (w3d == nullptr)
+					continue;
+				for (ModelConditionVector::const_iterator c = w3d->m_conditionStates.begin(); c != w3d->m_conditionStates.end(); ++c)
+				{
+					if (c->m_modelName.isEmpty() || (!c->matchesMode(false, false) && !c->matchesMode(night, snowy)))
+						continue;
+					for (size_t k = 0; k < side->second.size(); ++k)
+					{
+						char key[300];
+						snprintf(key, sizeof(key), "%s|%08x|%.4f", c->m_modelName.str(), (unsigned)side->second[k], (double)t->getAssetScale());
+						for (char* q = key; *q; ++q)
+							*q = (char)tolower((unsigned char)*q);
+						if (!seen.insert(key).second)
+							continue;
+						RenderObjClass* r = am->Create_Render_Obj(c->m_modelName.str(), t->getAssetScale(), side->second[k]);
+						if (r == nullptr)
+						{
+							++failed;
+							continue;
+						}
+						++models;
+						any = TRUE;
+						REF_PTR_RELEASE(r);
+					}
+				}
+			}
+			if (any)
+				++templates;
+		}
+	}
+	const double modelMs = remasterPrewarmMs(t0);
+	const Int wheels = W3DRemaster_PrewarmRoadWheels();
+	const Int deaths = W3DRemasterTankDeaths_Prewarm();
+	const double extraMs = remasterPrewarmMs(t0) - modelMs;
+
+	// load the textures the new models brought now (they load at their first draw otherwise)
+	Int textures = 0;
+	double texMB = 0.0;
+	{
+		HashTemplateIterator<StringClass, TextureClass*> ite(am->Texture_Hash());
+		for (ite.First(); !ite.Is_Done(); ite.Next())
+		{
+			TextureClass* tex = ite.Peek_Value();
+			if (tex == nullptr || before.count(tex) != 0 || tex->Is_Initialized())
+				continue;
+			const char* name = tex->Get_Texture_Name();
+			if (name == nullptr || name[0] == '!')
+				continue;
+			tex->Init();
+			++textures;
+			if (tex->Is_Initialized())
+				texMB += (double)tex->Get_Width() * (double)tex->Get_Height() * 4.0 * 1.33 / (1024.0 * 1024.0);
+		}
+	}
+	const double totalMs = remasterPrewarmMs(t0);
+#if defined(GENONLINE)
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterPrewarm: %d sides, %d templates, %d models made (%d not found) in %.0f ms; road wheels %d rows, tank deaths %d models in %.0f ms; %d textures loaded (~%.0f MB as 32-bit) in %.0f ms; total %.0f ms, process memory %+.0f MB",
+		(Int)sideColors.size(), templates, models, failed, modelMs, wheels, deaths, extraMs, textures, texMB, totalMs - modelMs - extraMs, totalMs, remasterPrivateMB() - mb0);
+#endif
 }

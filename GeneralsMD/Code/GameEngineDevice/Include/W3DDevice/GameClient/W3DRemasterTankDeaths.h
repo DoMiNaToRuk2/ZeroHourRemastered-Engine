@@ -47,5 +47,9 @@ void W3DRemasterTankDeaths_Update();
 /// Map end / display reset: removes every effect from the scene.
 void W3DRemasterTankDeaths_Reset();
 
+/// Smoothness: loads the fragment, scrap and turret models while a map loads (when the feature is on), not at the first
+/// tank death of the match. Returns how many models it made. Drawing only.
+Int W3DRemasterTankDeaths_Prewarm();
+
 /// Self-test of the pure math (bounce, settle, caps). Returns true when it passes; writes lines with the given printer.
 Bool W3DRemasterTankDeaths_SelfTest(void (*print)(const char* line));
