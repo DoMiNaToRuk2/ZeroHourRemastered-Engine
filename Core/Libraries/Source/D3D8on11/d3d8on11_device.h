@@ -1199,6 +1199,7 @@ private:
 	float m_terrainNormalOrigin[2] = {};	///< world x, y of texel (0, 0)
 	float m_terrainNormalTexelsPerUnit = 0.0f;
 	ID3D11ShaderResourceView* m_terrainNormalSRV = nullptr;	///< t8 of the receivers' pass, made from the copy at the first use (again after a Reset)
+	ID3D11SamplerState* m_terrainNormalSampler = nullptr;	///< s2 of the receivers' pass: bilinear, clamped (one fetch per pixel)
 	bool m_terrainNormalFailed = false;	///< the texture could not be made (logged once); none until the next SetTerrainNormals
 	bool m_shadowTerrainFailed = false;	///< the copy could not be made: not tried again until the next Reset
 	unsigned long long m_shadowTerrainCopies = 0;

@@ -195,6 +195,7 @@ Texture2D<float> g_shadowMinMap : register(t5);	// the smallest depth of each kM
 Texture2DMS<float4> g_maskMS : register(t6);	// W5/F5 chunk 5 gates: the light the OPAQUE pass's additive draws added (RGB)
 Texture2D<float4> g_mask : register(t7);
 Texture2D<float4> g_terrainNormal : register(t8);	// version 32: the height map's smooth vertex normals (RemasterTerrainNormals)
+SamplerState g_terrainSampler : register(s2);	// bilinear, clamped
 
 static const uint kMinTile = 16;
 
@@ -359,13 +360,8 @@ static const float3 kLuma = float3(0.2126, 0.7152, 0.0722);
 /// patches and hard triangles wherever the shadow faded on faces turned from the sun.
 float3 TerrainNormal(float2 xy)
 {
-	const float2 size = g_terrainNSize.xy;
-	const float2 t = clamp((xy - g_terrainN.xy) * g_terrainN.z, 0.0, size - 1.0);
-	const int2 i0 = (int2)min(floor(t), size - 2.0);
-	const float2 f = t - (float2)i0;
-	const float3 a = g_terrainNormal.Load(int3(i0, 0)).xyz, b = g_terrainNormal.Load(int3(i0 + int2(1, 0), 0)).xyz;
-	const float3 c = g_terrainNormal.Load(int3(i0 + int2(0, 1), 0)).xyz, d = g_terrainNormal.Load(int3(i0 + int2(1, 1), 0)).xyz;
-	const float3 n = lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y);
+	const float2 t = (xy - g_terrainN.xy) * g_terrainN.z + 0.5;	// texel (i, j)'s centre is vertex (i, j)
+	const float3 n = g_terrainNormal.SampleLevel(g_terrainSampler, t / g_terrainNSize.xy, 0.0).xyz;
 	const float len = length(n);
 	return len > 1e-4 ? n / len : float3(0.0, 0.0, 1.0);
 }

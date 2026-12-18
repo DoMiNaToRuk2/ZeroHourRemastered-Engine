@@ -1608,11 +1608,21 @@ void NativeDevice8::ShadowApply()
 		if (SUCCEEDED(hr))
 			hr = m_device->CreateShaderResourceView(tex, nullptr, &m_terrainNormalSRV);
 		SafeRelease(tex);
+		if (SUCCEEDED(hr) && !m_terrainNormalSampler)
+		{
+			D3D11_SAMPLER_DESC ld = {};
+			ld.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+			ld.AddressU = ld.AddressV = ld.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+			ld.ComparisonFunc = D3D11_COMPARISON_NEVER;
+			ld.MaxLOD = D3D11_FLOAT32_MAX;
+			hr = m_device->CreateSamplerState(&ld, &m_terrainNormalSampler);
+		}
 		if (FAILED(hr) || !m_terrainNormalSRV)
 		{
 			LogOnce("shadow.terrainnormals", "shadow map: the terrain normals' texture could not be made (hr 0x%08lX); terrain pixels take their triangle's slope",
 				(unsigned long)hr);
 			SafeRelease(m_terrainNormalSRV);
+			SafeRelease(m_terrainNormalSampler);
 			m_terrainNormalFailed = true;
 		}
 	}
@@ -1630,13 +1640,13 @@ void NativeDevice8::ShadowApply()
 	const bool ms = m_sampleCount > 1;
 	ID3D11ShaderResourceView* nulls[16] = {};
 	m_context->PSSetShaderResources(0, 16, nulls);
-	ID3D11SamplerState* samplers[2] = { m_shadowCmpSampler, m_shadowPointSampler };
+	ID3D11SamplerState* samplers[3] = { m_shadowCmpSampler, m_shadowPointSampler, m_terrainNormalSampler };
 	m_context->IASetInputLayout(nullptr);
 	m_context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 	m_context->VSSetShader(m_shadowFullVS, nullptr, 0);
 	m_context->GSSetShader(nullptr, nullptr, 0);
 	m_context->PSSetConstantBuffers(0, 1, &m_shadowApplyCB);
-	m_context->PSSetSamplers(0, 2, samplers);
+	m_context->PSSetSamplers(0, m_terrainNormalSampler ? 3 : 2, samplers);
 	m_context->RSSetState(nullptr);
 	m_context->OMSetDepthStencilState(nullptr, 0);
 	ShadowGpuTimer(true);
@@ -1775,6 +1785,7 @@ void NativeDevice8::ReleaseShadow()
 	m_shadowTerrainValid = false;
 	m_shadowTerrainFailed = false;
 	SafeRelease(m_terrainNormalSRV);	// version 32: made again from the kept copy at the next receivers' pass
+	SafeRelease(m_terrainNormalSampler);
 	m_terrainNormalFailed = false;
 	SafeRelease(m_shadowMinMidSRV);
 	SafeRelease(m_shadowMinMidRTV);
