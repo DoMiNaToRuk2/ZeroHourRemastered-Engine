@@ -1190,7 +1190,49 @@ UnsignedInt WeaponTemplate::fireWeaponTemplate
 }
 
 //-------------------------------------------------------------------------------------------------
-#if RETAIL_COMPATIBLE_CRC || PRESERVE_UNRELIABLE_FIRESTORMS
+#if defined(GENONLINE)
+void WeaponTemplate::trimOldHistoricDamage() const
+{
+	// GenOnline @feature arcticdolphin 18/12/2026 The gameplay fixes of the match choose between the original and the fixed behavior.
+	if (GenOnlineGameplayFixOriginal(GenOnlineGameplayFix_UnreliableFirestorms))
+	{
+	UnsignedInt expirationDate = TheGameLogic->getFrame() - TheGlobalData->m_historicDamageLimit;
+	while (!m_historicDamage.empty())
+	{
+		HistoricWeaponDamageInfo& h = m_historicDamage.front();
+		if (h.frame <= expirationDate)
+		{
+			m_historicDamage.pop_front();
+			continue;
+		}
+		else
+		{
+			// since they are in strict chronological order,
+			// stop as soon as we get to a nonexpired one
+			break;
+		}
+	}
+	}
+	else
+	{
+	if (m_historicDamage.empty())
+		return;
+
+	const UnsignedInt currentFrame = TheGameLogic->getFrame();
+	const UnsignedInt expirationFrame = currentFrame - m_historicBonusTime;
+
+	HistoricWeaponDamageList::iterator it = m_historicDamage.begin();
+
+	while (it != m_historicDamage.end())
+	{
+		if (it->frame <= expirationFrame)
+			it = m_historicDamage.erase(it);
+		else
+			break;
+	}
+	}
+}
+#elif RETAIL_COMPATIBLE_CRC || PRESERVE_UNRELIABLE_FIRESTORMS
 void WeaponTemplate::trimOldHistoricDamage() const
 {
 	UnsignedInt expirationDate = TheGameLogic->getFrame() - TheGlobalData->m_historicDamageLimit;
@@ -1258,7 +1300,96 @@ static Bool is2DDistSquaredLessThan(const Coord3D& a, const Coord3D& b, Real dis
 }
 
 //-------------------------------------------------------------------------------------------------
-#if RETAIL_COMPATIBLE_CRC || PRESERVE_UNRELIABLE_FIRESTORMS
+#if defined(GENONLINE)
+void WeaponTemplate::processHistoricDamage(const Object* source, const Coord3D* pos) const
+{
+	// GenOnline @feature arcticdolphin 18/12/2026 The gameplay fixes of the match choose between the original and the fixed behavior.
+	if (GenOnlineGameplayFixOriginal(GenOnlineGameplayFix_UnreliableFirestorms))
+	{
+	//
+	/** @todo We need to rewrite the historic stuff ... if you fire 5 missiles, and the 5th,
+	// one creates a firestorm ... and then half a second later another volley of 5 missiles
+	// come in, the second wave of 5 missiles would all do a historic weapon, making 5 more
+	// firestorms (CBD) */
+	//
+
+	if( m_historicBonusCount > 0 && m_historicBonusWeapon != this )
+	{
+		trimOldHistoricDamage();
+
+		Real radSqr = m_historicBonusRadius * m_historicBonusRadius;
+		Int count = 0;
+		UnsignedInt frameNow = TheGameLogic->getFrame();
+		UnsignedInt oldestThatWillCount = frameNow - m_historicBonusTime; // Anything before this frame is "more than two seconds ago" eg
+		for( HistoricWeaponDamageList::const_iterator it = m_historicDamage.begin(); it != m_historicDamage.end(); ++it )
+		{
+			if( it->frame >= oldestThatWillCount &&
+					is2DDistSquaredLessThan( *pos, it->location, radSqr ) )
+			{
+				// This one is close enough in time and distance, so count it. This is tracked by template since it applies
+				// across units, so don't try to clear historicDamage on success in here.
+				++count;
+			}
+		}
+
+		if( count >= m_historicBonusCount - 1 )	// minus 1 since we include ourselves implicitly
+		{
+		  TheWeaponStore->createAndFireTempWeapon(m_historicBonusWeapon, source, pos);
+
+			/** @todo E3 hack! Clear the list for now to make sure we don't have multiple firestorms
+				* remove this when the branches merge back into one.  What is causing the
+				* multiple firestorms, who is to say ... this is a plug, not a fix! */
+			m_historicDamage.clear();
+
+		}
+		else
+		{
+
+			// add AFTER checking for historic stuff
+			m_historicDamage.push_back( HistoricWeaponDamageInfo(frameNow, *pos) );
+
+		}
+
+	}
+	}
+	else
+	{
+	if (m_historicBonusCount > 0 && m_historicBonusWeapon != this)
+	{
+		trimOldHistoricDamage();
+
+		++m_historicDamageTriggerId;
+
+		const Int requiredCount = m_historicBonusCount - 1; // minus 1 since we include ourselves implicitly
+		if (m_historicDamage.size() >= requiredCount)
+		{
+			const Real radSqr = m_historicBonusRadius * m_historicBonusRadius;
+			Int count = 0;
+
+			for (HistoricWeaponDamageList::iterator it = m_historicDamage.begin(); it != m_historicDamage.end(); ++it)
+			{
+				if (is2DDistSquaredLessThan(*pos, it->location, radSqr))
+				{
+					// This one is close enough in time and distance, so count it. This is tracked by template since it applies
+					// across units, so don't try to clear historicDamage on success in here.
+					it->triggerId = m_historicDamageTriggerId;
+
+					if (++count == requiredCount)
+					{
+						TheWeaponStore->createAndFireTempWeapon(m_historicBonusWeapon, source, pos);
+						trimTriggeredHistoricDamage();
+						return;
+					}
+				}
+			}
+		}
+
+		// add AFTER checking for historic stuff
+		m_historicDamage.push_back(HistoricWeaponDamageInfo(TheGameLogic->getFrame(), *pos));
+	}
+	}
+}
+#elif RETAIL_COMPATIBLE_CRC || PRESERVE_UNRELIABLE_FIRESTORMS
 void WeaponTemplate::processHistoricDamage(const Object* source, const Coord3D* pos) const
 {
 	//

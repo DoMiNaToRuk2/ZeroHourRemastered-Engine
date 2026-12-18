@@ -304,6 +304,9 @@ GameInfo::~GameInfo()
 	if (TheGameInfo == this)
 	{
 		TheGameInfo = nullptr;
+#if defined(GENONLINE)
+		GenOnlineGameplayFixesReset();
+#endif
 	}
 }
 
@@ -1104,7 +1107,7 @@ static AsciiString buildGameInfoAsciiString(const GameInfo& game, const AsciiStr
 #if defined(GENONLINE)
 	// older parsers skip keys they do not know
 	AsciiString genOnlineOptions;
-	genOnlineOptions.format("CH=%d;AO=%c;GF=%X;", game.getMaxCameraHeight(), game.getAllowObservers() ? 'Y' : 'N', game.getGameplayFixes());
+	genOnlineOptions.format("CH=%d;AO=%c;GF=%X;GN=%d;", game.getMaxCameraHeight(), game.getAllowObservers() ? 'Y' : 'N', game.getGameplayFixes(), (Int)GenOnlineGameplayFix_Count);
 	optionsString.concat(genOnlineOptions);
 #endif
 
@@ -1263,6 +1266,8 @@ Bool ParseAsciiStringToGameInfo(GameInfo *game, AsciiString options)
 	Bool allowObservers = TRUE;
 	// a game of an older host keeps the built in fixes
 	UnsignedInt gameplayFixes = GenOnlineGameplayFixesDefault();
+	// a writer without GN knows only the first fixes
+	Int gameplayFixCount = GenOnlineGameplayFixesFirstRelease;
 #endif
 	Int useStats = TRUE;
   Money startingCash = TheGlobalData->m_defaultStartingCash;
@@ -1404,6 +1409,10 @@ Bool ParseAsciiStringToGameInfo(GameInfo *game, AsciiString options)
 		else if (key.compare("GF") == 0)
 		{
 			gameplayFixes = static_cast<UnsignedInt>(strtoul(val.str(), nullptr, 16)) & GenOnlineGameplayFixesMask();
+		}
+		else if (key.compare("GN") == 0)
+		{
+			gameplayFixCount = atoi(val.str());
 		}
 #endif
 		else if (key.getLength() == 1 && *key.str() == slotListID)
@@ -1807,7 +1816,7 @@ Bool ParseAsciiStringToGameInfo(GameInfo *game, AsciiString options)
 #if defined(GENONLINE)
 		game->setMaxCameraHeight(maxCameraHeight);
 		game->setAllowObservers(allowObservers);
-		game->setGameplayFixes(gameplayFixes);
+		game->setGameplayFixes(GenOnlineGameplayFixesKnownBy(gameplayFixes, gameplayFixCount));
 #endif
 
 		return true;

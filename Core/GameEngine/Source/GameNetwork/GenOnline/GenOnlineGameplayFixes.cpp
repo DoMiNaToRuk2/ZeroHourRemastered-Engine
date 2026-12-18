@@ -29,15 +29,34 @@ const GameplayFixInfo s_fixes[GenOnlineGameplayFix_Count] =
 	{ "nuke_outer_radius_search", PRESERVE_RETAIL_NUKE_MISSILE_OUTER_RADIUS_SEARCH != 0 },
 	{ "nuke_outer_radius_damage", PRESERVE_RETAIL_NUKE_MISSILE_OUTER_RADIUS_DAMAGE != 0 },
 	{ "radar_warning_suppression", PRESERVE_RADAR_WARNING_SUPPRESSION != 0 },
+	{ "multi_crate_pickup", PRESERVE_MULTI_CRATE_PICKUP != 0 },
+	{ "occupant_detection_via_drag_selection", PRESERVE_OCCUPANT_DETECTION_VIA_DRAG_SELECTION != 0 },
+	{ "perpetual_horde_bonus", PRESERVE_PERPETUAL_HORDE_BONUS != 0 },
+	{ "tunnel_heal_stacking", PRESERVE_TUNNEL_HEAL_STACKING != 0 },
+	{ "unreliable_firestorms", PRESERVE_UNRELIABLE_FIRESTORMS != 0 },
+	{ "diagonal_speed_discrepancy", PRESERVE_RETAIL_PHYSICS_FORWARD_SPEED_DISCREPANCY != 0 },
+	{ "diagonal_speed_average", PRESERVE_RETAIL_PHYSICS_FORWARD_SPEED_AVERAGE != 0 },
 };
 
 Bool s_hasServiceFixes = FALSE;
 UnsignedInt s_serviceFixes = 0;
 }
 
+UnsignedInt g_genOnlineGameplayFixesActive = GenOnlineGameplayFixesDefault();
+
 UnsignedInt GenOnlineGameplayFixesMask()
 {
 	return (1u << GenOnlineGameplayFix_Count) - 1u;
+}
+
+UnsignedInt GenOnlineGameplayFixesKnownBy(UnsignedInt fixes, Int count)
+{
+	if (count >= GenOnlineGameplayFix_Count)
+	{
+		return fixes;
+	}
+	const UnsignedInt known = count <= 0 ? 0u : (1u << count) - 1u;
+	return (fixes & known) | (GenOnlineGameplayFixesDefault() & ~known);
 }
 
 UnsignedInt GenOnlineGameplayFixesDefault()
@@ -53,10 +72,14 @@ UnsignedInt GenOnlineGameplayFixesDefault()
 	return fixes;
 }
 
-Bool GenOnlineGameplayFixOriginal(GenOnlineGameplayFix fix)
+void GenOnlineGameplayFixesRefresh()
 {
-	const UnsignedInt fixes = TheGameInfo != nullptr ? TheGameInfo->getGameplayFixes() : GenOnlineGameplayFixesDefault();
-	return (fixes & (1u << fix)) != 0;
+	g_genOnlineGameplayFixesActive = TheGameInfo != nullptr ? TheGameInfo->getGameplayFixes() : GenOnlineGameplayFixesDefault();
+}
+
+void GenOnlineGameplayFixesReset()
+{
+	g_genOnlineGameplayFixesActive = GenOnlineGameplayFixesDefault();
 }
 
 UnsignedInt GenOnlineGameplayFixesForHost()

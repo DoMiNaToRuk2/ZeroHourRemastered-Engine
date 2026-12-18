@@ -33,6 +33,9 @@
 #include "GameLogic/Module/BehaviorModule.h"
 #include "GameLogic/Module/UpdateModule.h"
 #include "GameLogic/Module/CollideModule.h"
+#if defined(GENONLINE)
+#include "GameNetwork/GenOnline/GenOnlineGameplayFixes.h"
+#endif
 
 enum ObjectID CPP_11(: Int);
 
@@ -147,7 +150,20 @@ public:
 
 	static Bool useLegacyForwardSpeed()
 	{
-#if USE_RETAIL_PHYSICS_FORWARD_SPEED_DISCREPANCY()
+#if defined(GENONLINE)
+		// GenOnline @feature arcticdolphin 18/12/2026 The gameplay fixes of the match choose between the original and the fixed behavior.
+		if (GenOnlineGameplayFixOriginal(GenOnlineGameplayFix_DiagonalSpeedDiscrepancy))
+		{
+			return true;
+		}
+#if USE_RETAIL_PHYSICS_FORWARD_SPEED_DISCREPANCY_IN_CINEMATICS()
+		if (GenOnlineGameplayFixOriginal(GenOnlineGameplayFix_DiagonalSpeedAverage))
+		{
+			return useLegacyForwardSpeedInCinematics();
+		}
+#endif
+		return false;
+#elif USE_RETAIL_PHYSICS_FORWARD_SPEED_DISCREPANCY()
 		return true;
 #elif USE_RETAIL_PHYSICS_FORWARD_SPEED_DISCREPANCY_IN_CINEMATICS()
 		return useLegacyForwardSpeedInCinematics();
