@@ -1966,10 +1966,10 @@ WINDOW
     CHILD
     WINDOW
       WINDOWTYPE = USER;
-    SCREENRECT = UPPERLEFT: 180 100,
-                 BOTTOMRIGHT: 620 128,
-                 CREATIONRESOLUTION: 800 600;
-    NAME = "GOSignInDialog.wnd:Header";
+      SCREENRECT = UPPERLEFT: 180 100,
+                   BOTTOMRIGHT: 620 128,
+                   CREATIONRESOLUTION: 800 600;
+      NAME = "GOSignInDialog.wnd:Header";
       STATUS = ENABLED;
       STYLE = USER;
       SYSTEMCALLBACK = "[None]";

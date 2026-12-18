@@ -246,7 +246,6 @@ static const OptionText optionTexts[] =
 	{ "SectionInterface2", L"Chat", nullptr, nullptr },
 	{ "SectionInterface3", L"Friend notifications", nullptr, nullptr },
 	{ "SectionInterface4", L"In game readouts", nullptr, nullptr },
-	{ "SectionNetwork1", L"Generals Online", nullptr, nullptr },
 	{ "SectionNetwork2", L"LAN", nullptr, nullptr },
 
 	{ "ComboBoxDisplayModeLabel", L"Display mode", "ComboBoxDisplayMode", L"Fullscreen switches the monitor to the chosen resolution. Borderless covers the monitor at the desktop resolution. Windowed shows the chosen resolution in a window. -win or -fullscreen on the command line wins at start." },
