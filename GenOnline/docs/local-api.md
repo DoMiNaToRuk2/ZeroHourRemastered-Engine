@@ -931,16 +931,16 @@ Generals Online lobby data the client holds for the current match.
 
 #### `OnlinePlayer`
 
-A lobby member, joined to MatchPlayer. The ratings are the cached values the lobby tooltip shows; unset if not cached.
+A lobby member, joined to MatchPlayer. The ratings are the cached values the lobby tooltip shows; unset if not cached. Every human slot of an online lobby carries one in `LobbyState.slots[].player.online`, the local user included, and every human of an online match in `MatchInfo.players[].online`, taken when the match loads. The client fetches the stats of each other player once when it starts connecting to them in the lobby, and the local user's own when the online menus first show them and again after each match result, so no reader poll asks the service.
 
 | # | Field | Type | Meaning |
 |---|---|---|---|
 | 1 | `user_id` | int64 |  |
 | 2 | `display_name` | string |  |
-| 3 | `has_stats` | bool |  |
-| 4 | `elo_rating` | int32 |  |
-| 5 | `monthly_elo_rating` | int32 |  |
-| 6 | `elo_num_matches` | int32 |  |
+| 3 | `has_stats` | bool | false until the stats of the player are cached, the lobby frame is sent again when they arrive |
+| 4 | `elo_rating` | int32 | the quick match rating, only a rating when elo_num_matches is above 0 |
+| 5 | `monthly_elo_rating` | int32 | the rating of this month, also only when elo_num_matches is above 0 |
+| 6 | `elo_num_matches` | int32 | ranked quick matches played, 0 means not rated yet |
 | 7 | `total_wins` | uint32 |  |
 | 8 | `total_losses` | uint32 |  |
 | 9 | `total_disconnects` | uint32 |  |

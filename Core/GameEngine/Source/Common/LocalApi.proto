@@ -539,10 +539,10 @@ message OnlinePlayer
 {
 	int64 user_id = 1;
 	string display_name = 2;
-	bool has_stats = 3;
-	int32 elo_rating = 4;
-	int32 monthly_elo_rating = 5;
-	int32 elo_num_matches = 6;
+	bool has_stats = 3;			// false until the stats of the player are cached, the lobby frame is sent again when they arrive
+	int32 elo_rating = 4;		// the quick match rating, only a rating when elo_num_matches is above 0
+	int32 monthly_elo_rating = 5;	// the rating of this month, also only when elo_num_matches is above 0
+	int32 elo_num_matches = 6;	// ranked quick matches played, 0 means not rated yet
 	uint32 total_wins = 7;
 	uint32 total_losses = 8;
 	uint32 total_disconnects = 9;
