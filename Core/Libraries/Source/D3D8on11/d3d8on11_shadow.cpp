@@ -67,6 +67,7 @@
 #include "shadow_min_ps.h"
 
 #include <math.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -102,6 +103,24 @@ const double kMinPhysicalDarkening = 0.25;	///< W5/F5 chunk 5: the physical mode
                                          	///< luminance fraction (dim and moonlit maps, where the sun adds little), scaled by the sun's share
 const double kFitStep = 64.0;	///< the light box's size is a multiple of this (world units on the ground plane), with hysteresis
 const float kEdgeStep = 0.005f;	///< MSAA: a pixel whose sample depths differ by more than this fraction of the view distance is shaded per sample
+// Version 33: the terrain's soft shadows from its heights (shaders/shadow.hlsl TerrainLit)
+const UINT kTerrainCoarse = 8;	///< t10's cells: this many height texels a side
+float g_terrainSoft[8] = { 0.02f, 3.0f, 640.0f, 16.0f, 8.0f, 0.3f, 0.0f, 2.0f };	///< penumbra per unit of distance, penumbra floor, reach, taps, taps at Low, height bias, lod bias, taps' spacing power
+
+void TerrainSoftTuning()
+{
+	static bool read = false;
+	if (read)
+		return;
+	read = true;
+	char text[256] = {};
+	if (GetEnvironmentVariableA("ZHR_TSOFT", text, sizeof(text)) == 0)
+		return;
+	float v[8] = {};
+	const int n = sscanf(text, "%f,%f,%f,%f,%f,%f,%f,%f", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7]);
+	for (int i = 0; i < n && i < 8; ++i)
+		g_terrainSoft[i] = v[i];
+}
 
 struct CasterConstants
 {
@@ -138,6 +157,9 @@ struct ApplyConstants
 	float cloud[4];	// look track: xy the clouds' drift (world units, wrapped), zw unused
 	float terrainN[4];	// version 32: xy world x, y of t8's texel (0, 0), z texels per world unit, w 1 = t8 holds the terrain's smooth normals
 	float terrainNSize[4];	// xy t8's width and height (texels)
+	float terrainH[4];	// version 33: x the lowest height, y the heights' span, z 1 = t9 / t10 hold the heights, w the penumbra per unit of distance
+	float terrainH2[4];	// x the penumbra's floor (world units), y the longest reach, z t10's cell (texels), w the taps
+	float terrainH3[4];	// x the receiver's height bias, y the mips' lod bias, zw t10's width and height
 };
 
 bool Finite(float v)
@@ -624,7 +646,7 @@ void NativeDevice8::ShadowAtMarker(RemasterPass pass, BOOL begin)
 
 BOOL NativeDevice8::SetShadowCasterMode(UINT mode)
 {
-	if (mode > 2u)
+	if (mode > 3u)
 	{
 		LogOnce("shadow.castermode", "SetShadowCasterMode: an unknown mode %u was refused; the mode is unchanged", mode);
 		return FALSE;
@@ -643,9 +665,15 @@ BOOL NativeDevice8::SetTerrainNormals(const RemasterTerrainNormals* normals)
 	m_terrainNormalSize[0] = m_terrainNormalSize[1] = 0;
 	m_terrainNormalFailed = false;
 	SafeRelease(m_terrainNormalSRV);
+	m_terrainHeightTexels.clear();
+	m_terrainHeightTexels.shrink_to_fit();
+	m_terrainHeightFailed = false;
+	SafeRelease(m_terrainHeightSRV);
+	SafeRelease(m_terrainHeightMaxSRV);
 	if (!normals)
 		return TRUE;
-	if (normals->size != sizeof(RemasterTerrainNormals))
+	const UINT version32Size = (UINT)offsetof(RemasterTerrainNormals, heights);
+	if (normals->size != sizeof(RemasterTerrainNormals) && normals->size != version32Size)
 	{
 		LogOnce("terrainnormals.size", "SetTerrainNormals: wrong size %u (expected %u); none", normals->size, (unsigned)sizeof(RemasterTerrainNormals));
 		return FALSE;
@@ -680,7 +708,144 @@ BOOL NativeDevice8::SetTerrainNormals(const RemasterTerrainNormals* normals)
 	m_terrainNormalTexelsPerUnit = t.texelsPerUnit;
 	Log("D3D8on11: shadow map: terrain normals %ux%u (%g world units per texel) for the receivers' terrain slope", t.width, t.height,
 		1.0 / (double)t.texelsPerUnit);
+	// version 33: the heights, for the terrain's soft shadows
+	const float* heights = normals->size == sizeof(RemasterTerrainNormals) ? t.heights : nullptr;
+	if (heights)
+	{
+		float lo = 1e30f, hi = -1e30f;
+		bool valid = true;
+		for (size_t i = 0; valid && i < count; ++i)
+		{
+			const float h = heights[i];
+			valid = h >= -1000.0f && h <= 10000.0f;	// NaN fails too
+			lo = h < lo ? h : lo;
+			hi = h > hi ? h : hi;
+		}
+		if (!valid)
+		{
+			LogOnce("terrainheights.invalid", "SetTerrainNormals: heights out of range (-1000..10000) refused; the height map casts into the shadow map");
+			return TRUE;
+		}
+		const float span = hi - lo > 1.0f ? hi - lo : 1.0f;
+		m_terrainHeightTexels.resize(count);
+		for (size_t i = 0; i < count; ++i)
+			m_terrainHeightTexels[i] = (unsigned short)lrintf((heights[i] - lo) / span * 65535.0f);
+		m_terrainHeightRange[0] = lo;
+		m_terrainHeightRange[1] = span;
+		Log("D3D8on11: shadow map: terrain heights %.1f..%.1f: the terrain's shadows come from its heights (soft)", (double)lo, (double)hi);
+	}
 	return TRUE;
+}
+
+// Version 33: t9 (the heights with mips of the highest height) and t10 (each kTerrainCoarse cell's highest height, with its neighbours' and one
+// texel past its edge, so a bilinear sample anywhere in the cell or next to it is never above it)
+void NativeDevice8::TerrainHeightTextures()
+{
+	if (m_terrainHeightSRV || m_terrainHeightFailed || m_terrainHeightTexels.empty() || !m_device)
+		return;
+	const UINT w = m_terrainNormalSize[0], h = m_terrainNormalSize[1];
+	std::vector<std::vector<unsigned short>> mips;
+	std::vector<UINT> mw, mh;
+	mips.push_back(m_terrainHeightTexels);
+	mw.push_back(w);
+	mh.push_back(h);
+	while (mw.back() > 1 || mh.back() > 1)
+	{
+		const UINT pw = mw.back(), ph = mh.back();
+		const UINT nw = pw > 1 ? pw / 2 : 1, nh = ph > 1 ? ph / 2 : 1;
+		const std::vector<unsigned short>& p = mips.back();
+		std::vector<unsigned short> n((size_t)nw * nh);
+		for (UINT y = 0; y < nh; ++y)
+		{
+			for (UINT x = 0; x < nw; ++x)
+			{
+				const UINT x0 = x * 2 < pw ? x * 2 : pw - 1, x1 = x * 2 + 1 < pw ? x * 2 + 1 : pw - 1;
+				const UINT y0 = y * 2 < ph ? y * 2 : ph - 1, y1 = y * 2 + 1 < ph ? y * 2 + 1 : ph - 1;
+				const unsigned short a = p[(size_t)y0 * pw + x0] > p[(size_t)y0 * pw + x1] ? p[(size_t)y0 * pw + x0] : p[(size_t)y0 * pw + x1];
+				const unsigned short b = p[(size_t)y1 * pw + x0] > p[(size_t)y1 * pw + x1] ? p[(size_t)y1 * pw + x0] : p[(size_t)y1 * pw + x1];
+				n[(size_t)y * nw + x] = a > b ? a : b;
+			}
+		}
+		mips.push_back(std::move(n));
+		mw.push_back(nw);
+		mh.push_back(nh);
+	}
+	const UINT cw = (w + kTerrainCoarse - 1) / kTerrainCoarse, ch = (h + kTerrainCoarse - 1) / kTerrainCoarse;
+	std::vector<unsigned short> cell((size_t)cw * ch), coarse((size_t)cw * ch);
+	for (UINT cy = 0; cy < ch; ++cy)
+	{
+		for (UINT cx = 0; cx < cw; ++cx)
+		{
+			unsigned short m = 0;
+			const UINT xa = cx * kTerrainCoarse > 0 ? cx * kTerrainCoarse - 1 : 0, ya = cy * kTerrainCoarse > 0 ? cy * kTerrainCoarse - 1 : 0;
+			const UINT xb = (cx + 1) * kTerrainCoarse < w ? (cx + 1) * kTerrainCoarse : w - 1, yb = (cy + 1) * kTerrainCoarse < h ? (cy + 1) * kTerrainCoarse : h - 1;
+			for (UINT y = ya; y <= yb; ++y)
+				for (UINT x = xa; x <= xb; ++x)
+					m = m_terrainHeightTexels[(size_t)y * w + x] > m ? m_terrainHeightTexels[(size_t)y * w + x] : m;
+			cell[(size_t)cy * cw + cx] = m;
+		}
+	}
+	for (UINT cy = 0; cy < ch; ++cy)
+	{
+		for (UINT cx = 0; cx < cw; ++cx)
+		{
+			unsigned short m = 0;
+			for (int dy = -1; dy <= 1; ++dy)
+			{
+				for (int dx = -1; dx <= 1; ++dx)
+				{
+					const int x = (int)cx + dx, y = (int)cy + dy;
+					if (x >= 0 && y >= 0 && x < (int)cw && y < (int)ch)
+						m = cell[(size_t)y * cw + x] > m ? cell[(size_t)y * cw + x] : m;
+				}
+			}
+			coarse[(size_t)cy * cw + cx] = m;
+		}
+	}
+	D3D11_TEXTURE2D_DESC td = {};
+	td.Width = w;
+	td.Height = h;
+	td.MipLevels = (UINT)mips.size();
+	td.ArraySize = 1;
+	td.Format = DXGI_FORMAT_R16_UNORM;
+	td.SampleDesc.Count = 1;
+	td.Usage = D3D11_USAGE_IMMUTABLE;
+	td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+	std::vector<D3D11_SUBRESOURCE_DATA> init(mips.size());
+	for (size_t i = 0; i < mips.size(); ++i)
+	{
+		init[i].pSysMem = mips[i].data();
+		init[i].SysMemPitch = mw[i] * sizeof(unsigned short);
+	}
+	ID3D11Texture2D* tex = nullptr;
+	HRESULT hr = m_device->CreateTexture2D(&td, init.data(), &tex);
+	if (SUCCEEDED(hr))
+		hr = m_device->CreateShaderResourceView(tex, nullptr, &m_terrainHeightSRV);
+	SafeRelease(tex);
+	if (SUCCEEDED(hr))
+	{
+		td.Width = cw;
+		td.Height = ch;
+		td.MipLevels = 1;
+		D3D11_SUBRESOURCE_DATA ci = {};
+		ci.pSysMem = coarse.data();
+		ci.SysMemPitch = cw * sizeof(unsigned short);
+		hr = m_device->CreateTexture2D(&td, &ci, &tex);
+		if (SUCCEEDED(hr))
+			hr = m_device->CreateShaderResourceView(tex, nullptr, &m_terrainHeightMaxSRV);
+		SafeRelease(tex);
+	}
+	if (FAILED(hr) || !m_terrainHeightSRV || !m_terrainHeightMaxSRV)
+	{
+		LogOnce("shadow.terrainheights", "shadow map: the terrain heights' textures could not be made (hr 0x%08lX); the height map casts into the shadow map",
+			(unsigned long)hr);
+		SafeRelease(m_terrainHeightSRV);
+		SafeRelease(m_terrainHeightMaxSRV);
+		m_terrainHeightFailed = true;
+		return;
+	}
+	m_terrainHeightMaxSize[0] = cw;
+	m_terrainHeightMaxSize[1] = ch;
 }
 
 // W5/F5 chunk 5 (version 15): the armed frame's dynamic point lights. Their light is not the sun's, so the receivers take away
@@ -938,7 +1103,7 @@ void NativeDevice8::ShadowCasterAfterDraw(D3DPRIMITIVETYPE type, bool indexed, U
 		return;
 	if (top == (int)REMASTER_PASS_OPAQUE && m_shadowCasterMode != 2u)
 		ShadowMaskAfterDraw(indexed, count, start, baseVertex);	// W5/F5 chunk 5 gates: the light an additive draw adds keeps it
-	if (m_shadowCasterMode == 1u)
+	if (m_shadowCasterMode == 1u || (m_shadowCasterMode == 3u && TerrainHeightShadows()))
 	{
 		++m_shadowNoCast;
 		return;
@@ -1635,6 +1800,28 @@ void NativeDevice8::ShadowApply()
 		c.terrainNSize[0] = (float)m_terrainNormalSize[0];
 		c.terrainNSize[1] = (float)m_terrainNormalSize[1];
 	}
+	// version 33: the terrain's soft shadows from its heights (the height map's draws did not cast this frame)
+	TerrainSoftTuning();
+	if (m_terrainNormalSRV && TerrainHeightShadows())
+		TerrainHeightTextures();
+	const bool heightShadows = m_terrainNormalSRV && m_terrainHeightSRV && m_terrainHeightMaxSRV && TerrainHeightShadows();
+	if (heightShadows)
+	{
+		const float softness = m_shadowSettings.softness > 0.0f ? m_shadowSettings.softness : 0.0f;
+		c.terrainH[0] = m_terrainHeightRange[0];
+		c.terrainH[1] = m_terrainHeightRange[1];
+		c.terrainH[2] = 1.0f;
+		c.terrainH[3] = g_terrainSoft[0] * softness;
+		c.terrainH2[0] = g_terrainSoft[1];
+		c.terrainH2[1] = g_terrainSoft[2];
+		c.terrainH2[2] = (float)kTerrainCoarse;
+		c.terrainH2[3] = m_shadowSettings.edges == 1 ? g_terrainSoft[4] : g_terrainSoft[3];
+		c.terrainH3[0] = g_terrainSoft[5];
+		c.terrainH3[1] = g_terrainSoft[6];
+		c.terrainN[3] = 1.0f + g_terrainSoft[7];	// w > 0.5: the normals; w - 1: the taps' spacing power
+		c.terrainH3[2] = (float)m_terrainHeightMaxSize[0];
+		c.terrainH3[3] = (float)m_terrainHeightMaxSize[1];
+	}
 	m_context->UpdateSubresource(m_shadowApplyCB, 0, nullptr, &c, 0, 0);
 
 	const bool ms = m_sampleCount > 1;
@@ -1683,9 +1870,10 @@ void NativeDevice8::ShadowApply()
 		m_context->PSSetShader(simpleEdges ? m_shadowApplyPxMSAllPS : ms ? m_shadowApplyPxMSPS : m_shadowApplyPS, nullptr, 0);
 	ID3D11ShaderResourceView* terrain = c.flags[0] > 0.5f ? m_shadowTerrainSRV : nullptr;
 	ID3D11ShaderResourceView* maskSRV = mask ? m_shadowMaskSRV : nullptr;
-	ID3D11ShaderResourceView* srvs[9] = { m_shadowSRV, ms ? depthSRV : nullptr, ms ? nullptr : depthSRV,
-		ms ? terrain : nullptr, ms ? nullptr : terrain, m_shadowMinSRV, ms ? maskSRV : nullptr, ms ? nullptr : maskSRV, m_terrainNormalSRV };
-	m_context->PSSetShaderResources(0, 9, srvs);
+	ID3D11ShaderResourceView* srvs[11] = { m_shadowSRV, ms ? depthSRV : nullptr, ms ? nullptr : depthSRV,
+		ms ? terrain : nullptr, ms ? nullptr : terrain, m_shadowMinSRV, ms ? maskSRV : nullptr, ms ? nullptr : maskSRV, m_terrainNormalSRV,
+		heightShadows ? m_terrainHeightSRV : nullptr, heightShadows ? m_terrainHeightMaxSRV : nullptr };
+	m_context->PSSetShaderResources(0, 11, srvs);
 	m_context->RSSetViewports(1, &vp);
 	m_context->OMSetBlendState(debugView ? nullptr : (litRTV ? m_aoShadowBlend : m_shadowMultiply), nullptr, 0xFFFFFFFF);
 	m_context->Draw(3, 0);
@@ -1696,7 +1884,7 @@ void NativeDevice8::ShadowApply()
 		m_context->Draw(3, 0);
 	}
 	ShadowGpuTimer(false);
-	m_context->PSSetShaderResources(0, 9, nulls);
+	m_context->PSSetShaderResources(0, 11, nulls);
 	m_shadowMaskUsed = false;
 	m_shadowTerrainValid = false;
 	m_context->OMSetRenderTargets(1, &m_targetRTV, m_targetDSV);
@@ -1787,6 +1975,9 @@ void NativeDevice8::ReleaseShadow()
 	SafeRelease(m_terrainNormalSRV);	// version 32: made again from the kept copy at the next receivers' pass
 	SafeRelease(m_terrainNormalSampler);
 	m_terrainNormalFailed = false;
+	SafeRelease(m_terrainHeightSRV);	// version 33: made again from the kept heights at the next receivers' pass
+	SafeRelease(m_terrainHeightMaxSRV);
+	m_terrainHeightFailed = false;
 	SafeRelease(m_shadowMinMidSRV);
 	SafeRelease(m_shadowMinMidRTV);
 	SafeRelease(m_shadowMinMid);

@@ -48,6 +48,7 @@
 #include "W3DDevice/GameClient/HeightMap.h"
 #include "W3DDevice/GameClient/W3DRemasterCraters.h"	// 0 Hour Remastered (battle scars: craters, drawing only)
 #include "W3DDevice/GameClient/W3DRemasterShockwaves.h"	// 0 Hour Remastered (shockwave rings, drawing only)
+#include "W3DDevice/GameClient/W3DRemasterRenderTools.h"	// 0 Hour Remastered (soft terrain shadows: the height map's own draws)
 
 #include <Utility/algorithm_adapter.h>
 
@@ -2134,7 +2135,9 @@ void HeightMapRenderObjClass::Render(RenderInfoClass & rinfo)
 		{
 			vertexBuffers.assign(m_vertexBufferTiles, m_vertexBufferTiles + m_numVertexBufferTiles);
 		}
+		W3DRemaster_TerrainMeshShadowBegin();	// 0 Hour Remastered (soft terrain shadows, drawing only)
 		Renderer::Draw_Terrain(terrain, vertexBuffers.empty() ? nullptr : &vertexBuffers[0], (unsigned int)vertexBuffers.size(), HEIGHTMAP_POLYGON_NUM, HEIGHTMAP_VERTEX_NUM);
+		W3DRemaster_TerrainMeshShadowEnd();
 		devicePasses = 0;
 	}
 
@@ -2174,7 +2177,9 @@ void HeightMapRenderObjClass::Render(RenderInfoClass & rinfo)
 				}
 #endif
 				if (Is_Hidden() == 0) {
+					W3DRemaster_TerrainMeshShadowBegin();	// 0 Hour Remastered (soft terrain shadows, drawing only)
 					Renderer::Draw_Triangles(0, HEIGHTMAP_POLYGON_NUM, 0, HEIGHTMAP_VERTEX_NUM);
+					W3DRemaster_TerrainMeshShadowEnd();
 				}
 
 			}

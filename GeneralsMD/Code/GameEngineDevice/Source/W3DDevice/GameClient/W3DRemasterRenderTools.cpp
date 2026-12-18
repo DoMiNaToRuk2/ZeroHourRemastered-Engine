@@ -66,6 +66,7 @@
 #include "W3DDevice/GameClient/W3DRemasterRain.h"	// RemasterWaterRainRipples: is it raining on this map (drawing only)
 #include "W3DDevice/GameClient/W3DRemasterGroundParticlesMath.h"	// small visuals track: W3DRemasterSkyAmbientMath::tints
 
+#include <stddef.h>
 #include <stdio.h>
 #include <math.h>
 #include <string.h>
@@ -3367,6 +3368,9 @@ static void W3DRemaster_TerrainNormalsUpdate()
 	s_terrainNormalsMap = map;
 	s_terrainNormalsSum = sum;
 	std::vector<float> texels((size_t)w * h * 3);
+	std::vector<float> heights((size_t)w * h);	// version 33: the terrain's soft shadows
+	for (size_t i = 0; i < heights.size(); ++i)
+		heights[i] = MAP_HEIGHT_SCALE * (float)data[i];
 	for (Int y = 0; y < h; ++y)
 	{
 		const Int y0 = y > 0 ? y - 1 : 0, y1 = y < h - 1 ? y + 1 : h - 1;
@@ -3393,6 +3397,10 @@ static void W3DRemaster_TerrainNormalsUpdate()
 	normals.origin[0] = -(float)border * MAP_XY_FACTOR;
 	normals.origin[1] = -(float)border * MAP_XY_FACTOR;
 	normals.texelsPerUnit = 1.0f / MAP_XY_FACTOR;
+	if (s_rendererExt->Version() >= 33u)
+		normals.heights = heights.data();
+	else
+		normals.size = (UINT)offsetof(RemasterTerrainNormals, heights);
 	const BOOL ok = s_rendererExt->SetTerrainNormals(&normals);
 	NetworkLog(ELogVerbosity::LOG_RELEASE, "Remaster terrain normals: %dx%d for the sun shadows' terrain slope%s", w, h, ok ? "" : " (refused)");
 }
@@ -4408,6 +4416,24 @@ void W3DRemaster_ShadowCastOnlyEnd()
 	DX8Wrapper_ShadowCastOnly = false;
 	s_shadowBatchMode = 0;
 	W3DRemaster_SetCasterMode(0);
+#endif
+}
+
+/// Version 33: the height map's own draws are marked, so a renderer that shadows the terrain from its heights leaves them out of
+/// the shadow map (the hills' triangles gave hard, notched outlines); an older renderer keeps them as casters
+void W3DRemaster_TerrainMeshShadowBegin()
+{
+#if RTS_REMASTER_D3D11
+	if (s_shadowFrameArmed && s_rendererExt != nullptr && s_rendererExt->Version() >= 33u)
+		W3DRemaster_SetCasterMode(3);
+#endif
+}
+
+void W3DRemaster_TerrainMeshShadowEnd()
+{
+#if RTS_REMASTER_D3D11
+	if (s_shadowCasterMode == 3)
+		W3DRemaster_SetCasterMode(0);
 #endif
 }
 

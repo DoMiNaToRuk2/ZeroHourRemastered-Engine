@@ -130,6 +130,10 @@ bool W3DRemaster_ShadowKeepsDecal(RenderObjClass* robj);
 /// objects just off screen); Begin returns false (and nothing is to be drawn) when no frame is armed
 bool W3DRemaster_ShadowCastOnlyBegin();
 void W3DRemaster_ShadowCastOnlyEnd();
+/// Version 33: around the height map's own draws (the terrain mesh); the renderer leaves them out of the shadow map when it shadows
+/// the terrain from the heights
+void W3DRemaster_TerrainMeshShadowBegin();
+void W3DRemaster_TerrainMeshShadowEnd();
 /// F4 chunk 2 (RemasterSSAO): called at the Terrain pass's begin, right after W3DRemaster_ShadowPassBegin, with the same sun and
 /// objects' lights; arms the renderer's ambient occlusion for this World pass (nothing while it is off, behind the menus or where
 /// sceneAllows is false: the water's mirror, custom passes). F4 chunk 3: true when the renderer armed it (the frame's dynamic

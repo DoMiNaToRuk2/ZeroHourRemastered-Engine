@@ -1200,6 +1200,15 @@ private:
 	float m_terrainNormalTexelsPerUnit = 0.0f;
 	ID3D11ShaderResourceView* m_terrainNormalSRV = nullptr;	///< t8 of the receivers' pass, made from the copy at the first use (again after a Reset)
 	ID3D11SamplerState* m_terrainNormalSampler = nullptr;	///< s2 of the receivers' pass: bilinear, clamped (one fetch per pixel)
+	std::vector<unsigned short> m_terrainHeightTexels;	///< version 33: the heights (SetTerrainNormals), 0..65535 over m_terrainHeightRange (empty = none)
+	float m_terrainHeightRange[2] = {};	///< the lowest height and the span (world units)
+	ID3D11ShaderResourceView* m_terrainHeightSRV = nullptr;	///< t9 of the receivers' pass: the heights with mips of the highest heights
+	ID3D11ShaderResourceView* m_terrainHeightMaxSRV = nullptr;	///< t10: the highest height of each kTerrainCoarse cell and its neighbours
+	UINT m_terrainHeightMaxSize[2] = {};
+	bool m_terrainHeightFailed = false;	///< the textures could not be made (logged once): the height map casts into the map as before
+	/// Version 33: the terrain shadows come from the heights (the height map's own draws do not cast)
+	bool TerrainHeightShadows() const { return m_shadowTerrainCasts && !m_terrainHeightTexels.empty() && !m_terrainHeightFailed; }
+	void TerrainHeightTextures();
 	bool m_terrainNormalFailed = false;	///< the texture could not be made (logged once); none until the next SetTerrainNormals
 	bool m_shadowTerrainFailed = false;	///< the copy could not be made: not tried again until the next Reset
 	unsigned long long m_shadowTerrainCopies = 0;

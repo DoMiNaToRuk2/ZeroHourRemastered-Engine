@@ -96,7 +96,10 @@ static const GUID IID_IRemasterD3D11Ext = { 0xa3c1e5f2, 0x7b4d, 0x4c8e, { 0x9f, 
 ///     shore, made once per map, for the water's colour: one smooth gradient from the beach to open water).
 /// 32: terrain normals (RemasterTerrainNormals / SetTerrainNormals appended at the end: the height map's smooth vertex normals, made
 ///     once per map, so the sun shadow map's receivers shade the terrain by its smooth slope instead of each triangle's own).
-#define REMASTER_D3D11_EXT_VERSION 32
+/// 33: soft terrain shadows (RemasterTerrainNormals.heights appended: the height map's heights; REMASTER_SHADOW_TERRAIN_MESH: the
+///     height map's own draws. With the heights the terrain shadows itself and everything on it from its smooth height field, with a
+///     penumbra that widens with the distance to the hill, instead of the height map's triangles in the shadow map).
+#define REMASTER_D3D11_EXT_VERSION 33
 
 /// The passes of a frame. WORLD is the 3D world of the tactical view (W3DDisplay::draw's drawViews(); also the menus' shell
 /// map); the UI, mouse, videos and letterbox follow it outside any pass. The others nest inside WORLD in this order (from
@@ -412,6 +415,8 @@ enum RemasterShadowCasterMode
 	REMASTER_SHADOW_NO_CAST = 1,	///< drawn, never cast (infantry that keep their classic decal)
 	REMASTER_SHADOW_CAST_ONLY = 2,	///< never drawn into the target; cast while a frame is armed (objects just off screen whose shadow
 	                              	///< can reach into the view)
+	REMASTER_SHADOW_TERRAIN_MESH = 3,	///< version 33: the height map's own draws: cast as REMASTER_SHADOW_CAST, except while the renderer
+	                                 	///< shadows the terrain from the heights (RemasterTerrainNormals.heights), then never
 };
 
 /// W5/F5 chunk 5 (version 15): one dynamic point light of the frame (SetShadowLights), as the terrain's dynamic lighting uses it
@@ -698,6 +703,8 @@ struct RemasterTerrainNormals
 	float origin[2];	///< world x, y of texel (0, 0)
 	float texelsPerUnit;	///< texels per world unit (0..1]
 	UINT reserved[2];	///< zero
+	const float* heights;	///< version 33: width x height world z values (the texels' order; -1000..10000), copied by the call; null = none.
+	                     	///< A version 32 caller's size (without this field) counts as null
 };
 
 /// F9 (version 20): RemasterTaaSettings.clip, how the history is held to the current frame's neighbourhood.

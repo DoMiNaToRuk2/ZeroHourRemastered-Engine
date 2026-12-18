@@ -182,6 +182,9 @@ cbuffer ApplyConstants : register(b0)
 	float4 g_cloud;	// look track: xy the clouds' drift in world units
 	float4 g_terrainN;	// version 32: xy world x, y of t8's texel (0, 0), z texels per world unit, w 1 = t8 holds the terrain's smooth normals
 	float4 g_terrainNSize;	// xy t8's width and height (texels)
+	float4 g_terrainH;	// version 33: x the lowest height, y the heights' span, z 1 = t9 / t10 hold the heights, w the penumbra per unit of distance
+	float4 g_terrainH2;	// x the penumbra's floor (world units), y the longest reach, z t10's cell (texels), w the taps
+	float4 g_terrainH3;	// x the receiver's height bias, y the mips' lod bias, zw t10's width and height
 };
 
 Texture2D<float> g_shadowMap : register(t0);
@@ -196,6 +199,8 @@ Texture2DMS<float4> g_maskMS : register(t6);	// W5/F5 chunk 5 gates: the light t
 Texture2D<float4> g_mask : register(t7);
 Texture2D<float4> g_terrainNormal : register(t8);	// version 32: the height map's smooth vertex normals (RemasterTerrainNormals)
 SamplerState g_terrainSampler : register(s2);	// bilinear, clamped
+Texture2D<float> g_terrainHeight : register(t9);	// version 33: the heights (0..1 over g_terrainH.xy) with mips of the highest heights
+Texture2D<float> g_terrainHeightMax : register(t10);	// the highest height of each g_terrainH2.z cell and its neighbours
 
 static const uint kMinTile = 16;
 
@@ -366,6 +371,66 @@ float3 TerrainNormal(float2 xy)
 	return len > 1e-4 ? n / len : float3(0.0, 0.0, 1.0);
 }
 
+/// Version 33: the terrain's height at a world position (bilinear at lod 0; the mips of the highest heights further along a ray, so no ridge falls between two taps)
+float TerrainHeight(float2 xy, float lod)
+{
+	const float2 t = (xy - g_terrainN.xy) * g_terrainN.z + 0.5;
+	return g_terrainHeight.SampleLevel(g_terrainSampler, t / g_terrainNSize.xy, lod) * g_terrainH.y + g_terrainH.x;
+}
+
+float TerrainCellMax(float2 xy)
+{
+	const float2 t = (xy - g_terrainN.xy) * g_terrainN.z;
+	const int2 c = clamp(int2(floor(t / g_terrainH2.z)), int2(0, 0), int2(g_terrainH3.zw) - 1);
+	return g_terrainHeightMax.Load(int3(c, 0)) * g_terrainH.y + g_terrainH.x;
+}
+
+/// Version 33: the share of the sun that the terrain lets through to world (1 lit .. 0 shadowed), marched along the ray to the sun
+/// over the smooth height field. The penumbra widens with the distance to what blocks the ray, so a hill's shadow is sharp where
+/// it starts and soft at its far end, and its outline follows the smooth heights instead of the height map's triangles. A terrain
+/// receiver starts at the height field's own height, so the ray never meets the surface it starts on.
+float TerrainLit(float3 world, bool terrain)
+{
+	if (g_terrainH.z < 0.5)
+		return 1.0;
+	const float3 toSun = TowardsSun(world);
+	const float hl = length(toSun.xy);
+	if (hl < 1e-4)
+		return 1.0;
+	const float2 dir = toSun.xy / hl;
+	const float tanE = toSun.z / hl;
+	// An object's lowest pixels can sit below the smooth heights (the drawn triangles differ from them on rough ground); they start
+	// at the heights, as the ground around them does, so the base of a unit or building never turns dark on its own
+	const float ground = TerrainHeight(world.xy, 0.0);
+	const float z0 = (terrain ? ground : max(world.z, ground)) + g_terrainH3.x;
+	float reach = g_terrainH2.y;
+	float top = TerrainCellMax(world.xy);
+	[unroll] for (int k = 1; k <= 4; ++k)
+		top = max(top, TerrainCellMax(world.xy + dir * (reach * k * 0.25)));
+	reach = min(reach, (top - z0) / max(tanE, 1e-3));
+	if (!(reach > 0.0))
+		return 1.0;
+	const uint taps = (uint)(g_terrainH2.w + 0.5);
+	const float invTaps = 1.0 / taps;
+	const float power = g_terrainN.w - 1.0;
+	float s = 1.0, tPrev = 0.0;
+	[loop]
+	for (uint i = 1; i <= taps; ++i)
+	{
+		const float f = i * invTaps;
+		const float t = reach * pow(f, power);
+		const float step = t - tPrev;
+		tPrev = t;
+		const float lod = max(log2(max(step * g_terrainN.z, 1e-3)) + g_terrainH3.y, 0.0);
+		const float h = TerrainHeight(world.xy + dir * t, lod);
+		// The floor softens the height field's kinks; it grows in over the first 32 units, so the ground right next to a slope is not dimmed
+		s = min(s, (z0 + t * tanE - h) / (g_terrainH.w * t + lerp(0.5, g_terrainH2.x, saturate(t * (1.0 / 32.0)))));
+		if (s <= -1.0)
+			break;
+	}
+	return smoothstep(-1.0, 1.0, s);
+}
+
 /// W5/F5 chunk 5: the light the frame's dynamic point lights (fires, explosions) add at world with the normal n, as the terrain's
 /// dynamic lighting adds it (HeightMapRenderObjClass::doTheDynamicLight: full within the inner range, fading to nothing at the
 /// outer one; diffuse x N.L plus ambient)
@@ -469,7 +534,9 @@ float4 ShadeL(float3 world, float3 dx, float3 dy, float d, bool terrain, out flo
 	// Faces turned away from the sun are in shadow, as inside the classic volumes; the terrain's are left to its own smooth
 	// lighting (its faces would show as hard triangles)
 	const float ramp = saturate(ndl * 5.0);
-	const float mapLit = (terrain || ramp > 0.0) ? ShadowLit(world, n) : 0.0;
+	float mapLit = (terrain || ramp > 0.0) ? ShadowLit(world, n) : 0.0;
+	[branch] if (mapLit > 0.0)
+		mapLit *= TerrainLit(world, smooth);	// version 33: the march is skipped where the shadow map already shadows fully
 	const float cloud = CloudLight(world);	// look track: the clouds' shadow
 	const float lit = mapLit * cloud;
 	sunLit = lit;
