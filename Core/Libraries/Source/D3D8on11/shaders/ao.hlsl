@@ -55,7 +55,7 @@ cbuffer AoConstants : register(b0)
 	float4 g_rect;	// the viewport in target pixels: x0, y0, x1, y1
 	float4 g_ao0;	// x: radius (world units), y: 1 / (radius x falloff) (0 = a hard cut), z: strength, w: the angle bias (sine)
 	float4 g_ao1;	// x: focal length in pixels (_11 x width / 2), y: the largest radius in pixels, z: slices, w: steps per side
-	float4 g_ao2;	// x: thickness (0 = off), y: 1 / thickness, z: the occlusion's scale (1 High, 2 Low), w: debug (0 off, 1 the multiplier)
+	float4 g_ao2;	// x: thickness (0 = off), y: 1 / thickness, z: the occlusion's scale (1 High, 2 Low; fpsnight: High on the scaled world = the render scale, e.g. 1.5), w: debug (0 off, 1 the multiplier)
 	float4 g_ao3;	// x: 1 = the ambient model, y: 1 = the terrain receives none (t4 / t5 hold the terrain's depth), z: 1 = t6 / t7 hold
 	             	// the additive draws' mask, w: 1 = t8 / t9 hold the overlays' keep mask
 	float4 g_sun;	// xyz: towards the sun in view space (0 = none)
@@ -213,6 +213,13 @@ float3 DynamicLight(float3 P, float3 N)
 	return sum;
 }
 
+/// fpsnight item 4: the target pixel occlusion texel q is computed at: floor(q x scale) (whole scales: q x scale as before; a scale of 1.5
+/// = the display's density on the 1.5x scaled world: within half a pixel of the q x scale + 0.5 centre TermAt assumes)
+int2 SourcePixel(int2 q)
+{
+	return int2(floor(float2(q) * g_ao2.z + 1e-3));
+}
+
 /// The visible part of a slice between the horizon angles hNeg <= 0 <= hPos (measured from the view vector), weighted by the
 /// cosine to the projected normal at angle n: the integral of cos(t - n) |sin t| over [hNeg, hPos]
 float Arc(float h, float n, float cosN, float sinN)
@@ -223,8 +230,7 @@ float Arc(float h, float n, float cosN, float sinN)
 float ps_main(float4 position : SV_Position) : SV_Target
 {
 	const int2 q = int2(position.xy);
-	const int scale = (int)(g_ao2.z + 0.5);
-	const int2 px = q * scale;
+	const int2 px = SourcePixel(q);
 	if (!Inside(px))
 		return 1.0;
 	const float z = g_linear.Load(int3(px, 0));
@@ -337,8 +343,7 @@ float ps_main(float4 position : SV_Position) : SV_Target
 
 float SourceDepth(int2 q)
 {
-	const int scale = (int)(g_ao2.z + 0.5);
-	return LinearAt(q * scale);
+	return LinearAt(SourcePixel(q));
 }
 
 float ps_denoise(float4 position : SV_Position) : SV_Target

@@ -437,6 +437,19 @@ bool NativeDevice8::EnsureAoObjects()
 	return true;
 }
 
+// fpsnight item 4: the occlusion's scale (target pixels per occlusion texel; shaders/ao.hlsl SourcePixel: texel q at target pixel
+// floor(q x scale)). Low runs at half the target's resolution; High at the full one, except on the scaled world (render scale above
+// 1), where the full one is the render scale squared times the display's pixels (1.5: 2.25x): there it runs at the display's
+// resolution (scale = the render scale), with the same depth-aware denoise and upsample (drawing only)
+static float AoOcclusionScale(UINT quality, bool scaled, UINT scaledWidth, UINT backWidth)
+{
+	if (quality != (UINT)REMASTER_AO_HIGH)
+		return 2.0f;
+	if (scaled && backWidth && scaledWidth > backWidth)
+		return (float)scaledWidth / (float)backWidth;
+	return 1.0f;
+}
+
 bool NativeDevice8::EnsureAoTargets()
 {
 	// chunk 3: the depth buffer the armed pass drew into, the scene's or the scaled world's
@@ -448,8 +461,8 @@ bool NativeDevice8::EnsureAoTargets()
 	if (m_aoDepthSRV && m_aoDepthSource != (ID3D11Resource*)depth)
 		SafeRelease(m_aoDepthSRV);
 	const UINT quality = m_aoSettings.quality;
-	const UINT scale = quality == (UINT)REMASTER_AO_HIGH ? 1u : 2u;
-	const UINT w = (dd.Width + scale - 1) / scale, h = (dd.Height + scale - 1) / scale;
+	const float scale = AoOcclusionScale(quality, m_aoScaled, m_worldScaledWidth, m_pp.BackBufferWidth);
+	const UINT w = (UINT)ceilf((float)dd.Width / scale - 1e-3f), h = (UINT)ceilf((float)dd.Height / scale - 1e-3f);
 	if (m_aoLinear && (m_aoFullWidth != dd.Width || m_aoFullHeight != dd.Height || m_aoSamples != dd.SampleDesc.Count))
 	{
 		SafeRelease(m_aoDepthSRV);
@@ -530,8 +543,9 @@ bool NativeDevice8::EnsureAoTargets()
 		m_aoFailed = true;
 		return false;
 	}
-	if (m_aoQuality != quality || m_aoFullWidth != dd.Width || m_aoFullHeight != dd.Height || m_aoSamples != dd.SampleDesc.Count)
-		Log("D3D8on11: ambient occlusion targets: %ux%u (%u sample(s)), occlusion at %ux%u, %.1f MB", dd.Width, dd.Height, dd.SampleDesc.Count, w, h,
+	if (m_aoQuality != quality || m_aoWidth != w || m_aoHeight != h || m_aoFullWidth != dd.Width || m_aoFullHeight != dd.Height || m_aoSamples != dd.SampleDesc.Count)
+		Log("D3D8on11: ambient occlusion targets: %ux%u (%u sample(s)), occlusion at %ux%u (1/%.3g, back buffer %ux%u), %.1f MB", dd.Width, dd.Height,
+			dd.SampleDesc.Count, w, h, (double)scale, m_pp.BackBufferWidth, m_pp.BackBufferHeight,
 			((double)dd.Width * dd.Height * 4.0 + 3.0 * w * h) / (1024.0 * 1024.0));
 	m_aoWidth = w;
 	m_aoHeight = h;
@@ -580,7 +594,7 @@ void NativeDevice8::AoApply(bool maskUsed, bool terrainValid)
 	const float tx = (float)(v.X * sx), ty = (float)(v.Y * sy), tw = (float)(vw * sx), th = (float)(vh * sy);
 	const UINT slices = m_aoSettings.slices ? m_aoSettings.slices : (m_aoSettings.quality ? kHighSlices : kLowSlices);
 	const UINT steps = m_aoSettings.steps ? m_aoSettings.steps : (m_aoSettings.quality ? kHighSteps : kLowSteps);
-	const UINT scale = m_aoSettings.quality == (UINT)REMASTER_AO_HIGH ? 1u : 2u;
+	const float scale = AoOcclusionScale(m_aoSettings.quality, m_aoScaled, m_worldScaledWidth, m_pp.BackBufferWidth);
 	const bool debugView = m_debugView == REMASTER_DEBUG_VIEW_AO || m_debugView == REMASTER_DEBUG_VIEW_AO_RAW;
 
 	AoConstants c = {};
@@ -621,7 +635,7 @@ void NativeDevice8::AoApply(bool maskUsed, bool terrainValid)
 	c.ao1[3] = (float)steps;
 	c.ao2[0] = m_aoSettings.thickness;
 	c.ao2[1] = m_aoSettings.thickness > 0.0f ? 1.0f / m_aoSettings.thickness : 0.0f;
-	c.ao2[2] = (float)scale;
+	c.ao2[2] = scale;
 	c.ao2[3] = debugView ? 1.0f : 0.0f;
 	const bool terrainCopy = !m_aoScaled && terrainValid && m_shadowTerrainSRV;
 	const bool terrainOff = (m_aoSettings.flags & REMASTER_AO_FLAG_NO_TERRAIN) && terrainCopy;
