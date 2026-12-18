@@ -4468,7 +4468,7 @@ void SelfTest::TestShadowsChunk4(IRemasterD3D11Ext* ext, const RemasterShadowSet
 	}
 
 	// Caster modes: no-cast draws the caster without its shadow; cast-only casts without drawing it (the ground under it shows);
-	// an unknown mode is refused
+	// an unknown mode (4) is refused
 	{
 		int noCast[8] = {}, castOnly[8] = {};
 		BOOL a1 = FALSE, a2 = FALSE;
@@ -4477,13 +4477,13 @@ void SelfTest::TestShadowsChunk4(IRemasterD3D11Ext* ext, const RemasterShadowSet
 		m2.casterMode = REMASTER_SHADOW_CAST_ONLY;
 		const bool ok = ext->SetShadowSettings(&on) && DrawShadowScene(m_dev, ext, false, a1, probes, 8, noCast, error, nullptr, &m1)
 			&& DrawShadowScene(m_dev, ext, false, a2, probes, 8, castOnly, error, nullptr, &m2);
-		const BOOL unknown = ext->SetShadowCasterMode(3);
+		const BOOL unknown = ext->SetShadowCasterMode(4);	// version 33: mode 3 is REMASTER_SHADOW_TERRAIN_MESH
 		ext->SetShadowCasterMode(REMASTER_SHADOW_CAST);
 		ext->SetShadowSettings(&offSettings);
 		const bool pass = ok && a1 && a2 && m1.modeAccepted && m2.modeAccepted && !unknown && noCast[0] == 200 && noCast[5] == 0x40
 			&& abs(castOnly[0] - 125) <= 3 && castOnly[5] == 200 && castOnly[1] == 200;
 		snprintf(buf, sizeof(buf), "%s (no-cast: shadow %d (200), caster %d (64); cast-only: shadow %d (125 +-3), under the caster %d (200, not drawn), "
-			"lit %d (200); mode 3 %s)%s%s", pass ? "pass" : "FAIL", noCast[0], noCast[5], castOnly[0], castOnly[5], castOnly[1],
+			"lit %d (200); mode 4 %s)%s%s", pass ? "pass" : "FAIL", noCast[0], noCast[5], castOnly[0], castOnly[5], castOnly[1],
 			unknown ? "accepted" : "refused", ok ? "" : "; ", ok ? "" : error.c_str());
 		if (pass)
 			m_report.Line("ext.shadow.castermode", buf);
