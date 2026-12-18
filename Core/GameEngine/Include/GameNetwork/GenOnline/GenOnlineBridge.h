@@ -192,18 +192,16 @@ struct FrameProof
 };
 
 // The newest frame the local player signed while a bridge is up, offered once per peer on the next bridged packet.
+// It also carries the frames the service asks the local player to prove and the verified proofs that peers sent.
 class ProofBook
 {
 public:
+	enum { MaxQueued = 32 };
+
 	void Record(uint64_t match, uint32_t frame, std::vector<uint8_t>& signedBytes, const uint8_t* signature)
 	{
 		std::lock_guard<std::mutex> lock(m_mutex);
-		if (match != m_match)
-		{
-			m_match = match;
-			m_haveProof = false;
-			m_offered.clear();
-		}
+		Begin(match);
 		if (m_haveProof && frame <= m_proof.frame)
 			return;
 		m_proof.frame = frame;
@@ -212,11 +210,20 @@ public:
 		m_haveProof = true;
 	}
 
-	// True with the proof when its frame is newer than the last one offered to peer.
+	// True with the proof to attach to the next bridged packet to peer: a requested proof first, else the newest frame once.
 	bool Next(uint64_t match, int64_t peer, FrameProof& out)
 	{
 		std::lock_guard<std::mutex> lock(m_mutex);
-		if (!m_haveProof || match != m_match)
+		if (match != m_match)
+			return false;
+		const auto targeted = m_targeted.find(peer);
+		if (targeted != m_targeted.end())
+		{
+			out = std::move(targeted->second);
+			m_targeted.erase(targeted);
+			return true;
+		}
+		if (!m_haveProof)
 			return false;
 		const auto offered = m_offered.find(peer);
 		if (offered != m_offered.end() && offered->second >= m_proof.frame)
@@ -226,13 +233,82 @@ public:
 		return true;
 	}
 
+	// The service asks for a proof of frame to peer.
+	void Request(uint64_t match, int64_t peer, uint32_t frame)
+	{
+		std::lock_guard<std::mutex> lock(m_mutex);
+		Begin(match);
+		if (m_requests.size() < MaxQueued)
+			m_requests.push_back(std::make_pair(peer, frame));
+	}
+
+	std::vector<std::pair<int64_t, uint32_t>> TakeRequests(uint64_t match)
+	{
+		std::lock_guard<std::mutex> lock(m_mutex);
+		std::vector<std::pair<int64_t, uint32_t>> requests;
+		if (match == m_match)
+			requests.swap(m_requests);
+		return requests;
+	}
+
+	void OfferTo(uint64_t match, int64_t peer, FrameProof proof)
+	{
+		std::lock_guard<std::mutex> lock(m_mutex);
+		Begin(match);
+		m_targeted[peer] = std::move(proof);
+	}
+
+	// A proof the service verified, delivered with a bridged packet of peer.
+	bool Receive(uint64_t match, int64_t peer, FrameProof proof)
+	{
+		std::lock_guard<std::mutex> lock(m_mutex);
+		Begin(match);
+		if (m_received.size() >= MaxQueued)
+			return false;
+		m_received.push_back(std::make_pair(peer, std::move(proof)));
+		return true;
+	}
+
+	std::vector<std::pair<int64_t, FrameProof>> TakeReceived(uint64_t match)
+	{
+		std::lock_guard<std::mutex> lock(m_mutex);
+		std::vector<std::pair<int64_t, FrameProof>> received;
+		if (match == m_match)
+			received.swap(m_received);
+		return received;
+	}
+
 private:
+	void Begin(uint64_t match)
+	{
+		if (match != m_match)
+		{
+			m_match = match;
+			m_haveProof = false;
+			m_offered.clear();
+			m_targeted.clear();
+			m_requests.clear();
+			m_received.clear();
+		}
+	}
+
 	mutable std::mutex m_mutex;
 	uint64_t m_match = 0;
 	bool m_haveProof = false;
 	FrameProof m_proof;
 	std::map<int64_t, uint32_t> m_offered;
+	std::map<int64_t, FrameProof> m_targeted;
+	std::vector<std::pair<int64_t, uint32_t>> m_requests;
+	std::vector<std::pair<int64_t, FrameProof>> m_received;
 };
+
+// A verified proof feeds the frame of its sender only when it names that sender, this match and a frame still ahead that is not complete here.
+inline bool IngestsFrameProof(uint64_t match, int senderSlot, int64_t senderUser, uint64_t proofMatch, int proofSlot, int64_t proofUser,
+	uint32_t proofFrame, uint32_t currentFrame, uint32_t window, bool frameComplete)
+{
+	return senderSlot >= 0 && proofMatch == match && proofSlot == senderSlot && proofUser == senderUser
+		&& proofFrame >= currentFrame && proofFrame < currentFrame + window && !frameComplete;
+}
 
 inline ProofBook& Proofs()
 {

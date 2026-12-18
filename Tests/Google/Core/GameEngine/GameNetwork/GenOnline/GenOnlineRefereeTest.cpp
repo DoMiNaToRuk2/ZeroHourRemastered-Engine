@@ -211,3 +211,21 @@ TEST(GenOnlineReferee, ObserversKeepTheLocalTimersWhileTheServiceAnswers)
 	EXPECT_FALSE(ServiceKeepsInGame(true, true));
 	EXPECT_FALSE(ServiceKeepsInGame(false, false));
 }
+
+TEST(GenOnlineReferee, ReadsProveFrameAndRelayedProofs)
+{
+	const nlohmann::json referee = { { "matchId", 9 }, { "removed", nlohmann::json::array() }, { "proveFrame", { { "accuser", 70 }, { "frame", 301 } } } };
+	const GenOnlineRealtime::MatchRefereeEvent event = referee.get<GenOnlineRealtime::MatchRefereeEvent>();
+	ASSERT_TRUE(event.proveFrame.has_value());
+	EXPECT_EQ(event.proveFrame->accuser, 70);
+	EXPECT_EQ(event.proveFrame->frame, 301u);
+	EXPECT_FALSE(nlohmann::json({ { "matchId", 9 }, { "removed", nlohmann::json::array() } }).get<GenOnlineRealtime::MatchRefereeEvent>().proveFrame.has_value());
+
+	const nlohmann::json packet = { { "matchId", 9 }, { "from", 71 }, { "attempt", 1 }, { "payload", "AQ==" },
+		{ "frameProof", { { "frame", 301 }, { "signed", "AQID" }, { "signature", "BAUG" } } } };
+	const GenOnlineRealtime::BridgePacketEvent bridged = packet.get<GenOnlineRealtime::BridgePacketEvent>();
+	ASSERT_TRUE(bridged.frameProof.has_value());
+	EXPECT_EQ(bridged.frameProof->frame, 301u);
+	EXPECT_EQ(bridged.frameProof->signedBytes, "AQID");
+	EXPECT_EQ(bridged.frameProof->signature, "BAUG");
+}

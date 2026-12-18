@@ -42,6 +42,7 @@
 #if defined(GENONLINE)
 #include "GameNetwork/NetworkSettings.h"
 #include "GameNetwork/GenOnline/GenOnlineReferee.h"
+#include "GameNetwork/GenOnline/GenOnlineBridge.h"
 #include <bitset>
 #endif
 
@@ -394,6 +395,9 @@ private:
 	Bool buildSignedFrame(Int slot, UnsignedInt frame, std::vector<UnsignedByte> &out);
 	Bool buildSignedCommand(Int slot, NetCommandMsg *msg, std::vector<UnsignedByte> &out);
 	void signLocalFrame(NetFrameCommandMsg *frameInfo);
+	void serviceFrameProofs();	///< Answers the frames the service asks the local player to prove and takes in the proofs peers sent.
+	Bool ingestFrameProof(Int slot, const GenOnlineBridge::FrameProof &proof);
+	void receiveCommand(NetCommandRef *cmd, Int senderSlot);
 	void signLocalChat(NetChatCommandMsg *msg);
 	Bool buildSignedLeave(Int slot, std::vector<UnsignedByte> &out);
 public:

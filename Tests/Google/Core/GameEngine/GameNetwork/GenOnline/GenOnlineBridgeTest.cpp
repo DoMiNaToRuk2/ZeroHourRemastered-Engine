@@ -93,3 +93,56 @@ TEST(GenOnlineBridgeTest, AFrameProofOnlyMovesForward)
 	ASSERT_TRUE(proofs.Next(10, 70, proof));
 	EXPECT_EQ(proof.frame, 5u);
 }
+
+TEST(GenOnlineBridgeTest, ARequestedProofGoesFirstToItsPeerOnly)
+{
+	ProofBook proofs;
+	uint8_t signature[FrameSignatureBytes] = {};
+	std::vector<uint8_t> newest = { 9 };
+	proofs.Record(9, 200, newest, signature);
+	FrameProof requested;
+	requested.frame = 150;
+	requested.signedBytes = { 5 };
+	proofs.OfferTo(9, 70, requested);
+
+	FrameProof proof;
+	ASSERT_TRUE(proofs.Next(9, 70, proof));
+	EXPECT_EQ(proof.frame, 150u);
+	ASSERT_TRUE(proofs.Next(9, 70, proof));
+	EXPECT_EQ(proof.frame, 200u);
+	ASSERT_TRUE(proofs.Next(9, 71, proof));
+	EXPECT_EQ(proof.frame, 200u);
+}
+
+TEST(GenOnlineBridgeTest, ProofRequestsAndReceivedProofsBelongToTheirMatch)
+{
+	ProofBook proofs;
+	proofs.Request(9, 70, 150);
+	EXPECT_TRUE(proofs.TakeRequests(8).empty());
+	const auto requests = proofs.TakeRequests(9);
+	ASSERT_EQ(requests.size(), 1u);
+	EXPECT_EQ(requests[0], std::make_pair(int64_t(70), uint32_t(150)));
+	EXPECT_TRUE(proofs.TakeRequests(9).empty());
+
+	FrameProof received;
+	received.frame = 151;
+	ASSERT_TRUE(proofs.Receive(9, 70, received));
+	proofs.Request(10, 70, 1);
+	EXPECT_TRUE(proofs.TakeReceived(9).empty());
+	for (int i = 0; i < ProofBook::MaxQueued; ++i)
+		ASSERT_TRUE(proofs.Receive(10, 70, received));
+	EXPECT_FALSE(proofs.Receive(10, 70, received));
+	EXPECT_EQ(proofs.TakeReceived(10).size(), size_t(ProofBook::MaxQueued));
+}
+
+TEST(GenOnlineBridgeTest, AProofFeedsOnlyAnIncompleteFrameAheadOfItsOwnSender)
+{
+	EXPECT_TRUE(IngestsFrameProof(9, 2, 70, 9, 2, 70, 101, 100, 514, false));
+	EXPECT_FALSE(IngestsFrameProof(9, 2, 70, 9, 2, 70, 101, 100, 514, true));
+	EXPECT_FALSE(IngestsFrameProof(9, 2, 70, 8, 2, 70, 101, 100, 514, false));
+	EXPECT_FALSE(IngestsFrameProof(9, 2, 70, 9, 3, 70, 101, 100, 514, false));
+	EXPECT_FALSE(IngestsFrameProof(9, 2, 70, 9, 2, 71, 101, 100, 514, false));
+	EXPECT_FALSE(IngestsFrameProof(9, 2, 70, 9, 2, 70, 99, 100, 514, false));
+	EXPECT_FALSE(IngestsFrameProof(9, 2, 70, 9, 2, 70, 614, 100, 514, false));
+	EXPECT_FALSE(IngestsFrameProof(9, -1, 70, 9, -1, 70, 101, 100, 514, false));
+}

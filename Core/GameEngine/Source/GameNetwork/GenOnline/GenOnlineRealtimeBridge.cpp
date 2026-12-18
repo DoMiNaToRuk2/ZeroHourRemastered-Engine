@@ -1118,6 +1118,8 @@ void RegisterHandlers(HubSession& session)
 			if (lobby != nullptr && lobby->GetCurrentMatchID() == event.matchId)
 			{
 				GenOnlineReferee::Orders().Apply(event.matchId, event.removed, GenOnlineReferee::NowMs());
+				if (event.proveFrame.has_value())
+					GenOnlineBridge::Proofs().Request(event.matchId, event.proveFrame->accuser, event.proveFrame->frame);
 				if (!event.bridges.has_value() || !event.bridgeRevision.has_value())
 					return;
 				auto* mesh = GenOnlineServicesManager::GetNetworkMesh();
@@ -1159,6 +1161,18 @@ void RegisterHandlers(HubSession& session)
 			std::vector<uint8_t> payload;
 			if (DecodePeerPayload(event.payload, payload))
 				book.Receive(event.matchId, event.fromUser, event.attempt, std::move(payload));
+			if (event.frameProof.has_value() && event.frameProof->signedBytes.size() <= ((GenOnlineBridge::MaxPacketBytes + 2) / 3) * 4)
+			{
+				GenOnlineBridge::FrameProof proof;
+				std::vector<uint8_t> signature;
+				proof.frame = event.frameProof->frame;
+				if (DecodePeerPayload(event.frameProof->signedBytes, proof.signedBytes) && DecodePeerPayload(event.frameProof->signature, signature)
+					&& signature.size() == GenOnlineBridge::FrameSignatureBytes)
+				{
+					std::copy(signature.begin(), signature.end(), proof.signature.begin());
+					GenOnlineBridge::Proofs().Receive(event.matchId, event.fromUser, std::move(proof));
+				}
+			}
 		});
 	session.On<LobbyHealthEvent>([](const LobbyHealthEvent& event)
 		{

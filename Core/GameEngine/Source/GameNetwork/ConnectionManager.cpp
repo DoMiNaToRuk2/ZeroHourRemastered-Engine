@@ -72,6 +72,7 @@
 #include "GameNetwork/GenOnline/GenOnlineMatchEvents.h"
 #include "GameNetwork/GenOnline/GenOnlineBridge.h"
 #include "GameNetwork/GenOnline/SignedBytes.h"
+#include "GameNetwork/NetPacket.h"
 #include "GameNetwork/GenOnline/GenOnlineLobbyInterface.h"
 #include "GameNetwork/GenOnline/GenOnlineReferee.h"
 #include "GameClient/GenOnlineChatWrap.h"
@@ -1187,6 +1188,117 @@ void ConnectionManager::signLocalFrame(NetFrameCommandMsg *frameInfo) {
 	// The service verifies bridged frames itself, the proof is kept only while a bridge is up.
 	if (GenOnlineBridge::Book().Active(keys->GetMatchID())) {
 		GenOnlineBridge::Proofs().Record(keys->GetMatchID(), frameInfo->getExecutionFrame(), data, signature);
+	}
+}
+
+// The service asks for a proof of a local frame during a stall confirmation and passes on the proofs it verified.
+void ConnectionManager::serviceFrameProofs() {
+	MatchKeys *keys = activeMatchKeys();
+	if (keys == nullptr || TheGameLogic == nullptr) {
+		return;
+	}
+	const uint64_t match = keys->GetMatchID();
+	for (const auto &request : GenOnlineBridge::Proofs().TakeRequests(match)) {
+		const Int accuser = slotForUserID(request.first);
+		if (accuser < 0 || accuser >= MAX_SLOTS || accuser == (Int)m_localSlot || request.second + FRAMES_TO_KEEP < TheGameLogic->getFrame()) {
+			continue;
+		}
+		if (request.second > m_lastFrameInfoSent) {
+			GenOnlineBridge::Proofs().Request(match, request.first, request.second); // the frame is not final here yet
+			continue;
+		}
+		GenOnlineBridge::FrameProof proof;
+		proof.frame = request.second;
+		if (!buildSignedFrame(m_localSlot, request.second, proof.signedBytes) || !keys->Sign(&proof.signedBytes[0], proof.signedBytes.size(), proof.signature.data())) {
+			continue;
+		}
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "[REFEREE] proving frame %u to slot %d over the bridge", request.second, accuser);
+		GenOnlineBridge::Proofs().OfferTo(match, request.first, std::move(proof));
+		sendSingleFrameToPlayer((UnsignedInt)accuser, request.second, TRUE);
+	}
+	for (const auto &received : GenOnlineBridge::Proofs().TakeReceived(match)) {
+		const Int slot = slotForUserID(received.first);
+		if (slot >= 0 && slot < MAX_SLOTS && slot != (Int)m_localSlot && !ingestFrameProof(slot, received.second)) {
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "[REFEREE] rejected the proof of frame %u from slot %d", received.second.frame, slot);
+		}
+	}
+}
+
+// A frame the service verified goes through the normal receive path as if the bridged packet of its author carried it.
+Bool ConnectionManager::ingestFrameProof(Int slot, const GenOnlineBridge::FrameProof &proof) {
+	MatchKeys *keys = activeMatchKeys();
+	GenOnlineSignedBytes::SignedFrame frame;
+	if (keys == nullptr || m_frameData[slot] == nullptr || m_connections[slot] == nullptr || !GenOnlineSignedBytes::ParseFrame(proof.signedBytes, frame) || frame.frame != proof.frame) {
+		return FALSE;
+	}
+	const Bool complete = m_frameData[slot]->getFrameCommandCount(frame.frame) != (UnsignedInt)-1
+		&& m_frameData[slot]->getFrameCommandCount(frame.frame) == m_frameData[slot]->getCommandCount(frame.frame);
+	if (!GenOnlineBridge::IngestsFrameProof(keys->GetMatchID(), slot, signerUserID(slot), frame.matchID, frame.slot, frame.userID,
+			frame.frame, TheGameLogic->getFrame(), FRAME_DATA_LENGTH, complete == TRUE)) {
+		return complete; // a frame the payload already completed needs nothing more
+	}
+	if (!keys->Verify(signerUserID(slot), &proof.signedBytes[0], proof.signedBytes.size(), proof.signature.data())) {
+		return FALSE;
+	}
+
+	NetCommandList *list = newInstance(NetCommandList);
+	list->init();
+	Bool parsed = TRUE;
+	for (size_t i = 0; i < frame.commands.size() && parsed; ++i) {
+		NetCommandRef *ref = NetPacket::ConstructNetCommandMsgFromRawData(&proof.signedBytes[frame.commands[i].first], (UnsignedInt)frame.commands[i].second);
+		NetCommandMsg *msg = (ref != nullptr) ? ref->getCommand() : nullptr;
+		parsed = (msg != nullptr) && (msg->getPlayerID() == (UnsignedInt)slot) && (msg->getExecutionFrame() == frame.frame)
+			&& IsCommandSynchronized(msg->getNetCommandType()) && (msg->getNetCommandType() != NETCOMMANDTYPE_FRAMEINFO);
+		NetCommandRef *added = parsed ? list->addMessage(msg) : nullptr;
+		if (added != nullptr) {
+			added->setRelay(1 << m_localSlot);
+		}
+		if (ref != nullptr) {
+			deleteInstance(ref);
+		}
+	}
+	if (!parsed) {
+		deleteInstance(list);
+		return FALSE;
+	}
+
+	NetFrameCommandMsg *frameInfo = newInstance(NetFrameCommandMsg);
+	frameInfo->setExecutionFrame(frame.frame);
+	frameInfo->setCommandCount(frame.commandCount);
+	frameInfo->setPlayerID(slot);
+	frameInfo->setID(generateImpersonatedCommandID(slot, frame.frame));
+	frameInfo->setSignature(proof.signature.data());
+	NetCommandRef *addedInfo = list->addMessage(frameInfo);
+	if (addedInfo != nullptr) {
+		addedInfo->setRelay(1 << m_localSlot);
+	}
+	frameInfo->detach();
+
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "[REFEREE] took frame %u of slot %d with %d commands from its verified proof", frame.frame, slot, (Int)frame.commandCount);
+	m_currentSenderSlot = slot;
+	m_currentSenderWasBridged = TRUE;
+	for (NetCommandRef *cmd = list->getFirstMessage(); cmd != nullptr; cmd = cmd->getNext()) {
+		receiveCommand(cmd, slot);
+	}
+	m_currentSenderSlot = -1;
+	m_currentSenderWasBridged = FALSE;
+	deleteInstance(list);
+	return TRUE;
+}
+
+// The steps doRelay takes for one command of a packet from senderSlot.
+void ConnectionManager::receiveCommand(NetCommandRef *cmd, Int senderSlot) {
+	if (!isCommandFromSender(cmd->getCommand(), senderSlot)) {
+		return;
+	}
+	if (CommandRequiresAck(cmd->getCommand())) {
+		ackCommand(cmd, m_localSlot);
+		if (isDuplicateCommand(cmd->getCommand())) {
+			return;
+		}
+	}
+	if (!processNetCommand(cmd)) {
+		sendRemoteCommand(cmd);
 	}
 }
 
@@ -2715,6 +2827,9 @@ void ConnectionManager::update(Bool isInGame) {
 
 	// take the packets from the transport, break them up into commands, and give them to the appropriate connections.
 	doRelay();
+#if defined(GENONLINE)
+	serviceFrameProofs();
+#endif
 
 	// send any necessary keep-alive packets.
 	doKeepAlive();

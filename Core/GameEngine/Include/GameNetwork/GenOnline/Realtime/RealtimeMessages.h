@@ -1416,6 +1416,8 @@ struct BridgePacketEvent : WireObject
 	int64_t fromUser = 0;
 	int attempt = 0;
 	std::string payload;
+	// Set when the service verified the proof the sender attached for a frame it was asked to prove.
+	std::optional<BridgeFrameProof> frameProof;
 
 	template <class V> void Fields(V& v)
 	{
@@ -1423,6 +1425,20 @@ struct BridgePacketEvent : WireObject
 		v("from", fromUser);
 		v("attempt", attempt);
 		v("payload", payload);
+		v("frameProof", frameProof);
+	}
+};
+
+// The service asks the local player to prove one of its frames to the accuser over the bridge.
+struct ProveFrameRequest : WireObject
+{
+	int64_t accuser = 0;
+	uint32_t frame = 0;
+
+	template <class V> void Fields(V& v)
+	{
+		v("accuser", accuser);
+		v("frame", frame);
 	}
 };
 
@@ -1433,6 +1449,7 @@ struct MatchRefereeEvent : WireObject
 	std::vector<int64_t> removed;
 	std::optional<int64_t> bridgeRevision;
 	std::optional<std::vector<MatchBridge>> bridges;
+	std::optional<ProveFrameRequest> proveFrame;
 
 	template <class V> void Fields(V& v)
 	{
@@ -1440,6 +1457,7 @@ struct MatchRefereeEvent : WireObject
 		v("removed", removed);
 		v("bridgeRevision", bridgeRevision);
 		v("bridges", bridges);
+		v("proveFrame", proveFrame);
 	}
 };
 
