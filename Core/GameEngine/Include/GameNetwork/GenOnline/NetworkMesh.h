@@ -252,6 +252,8 @@ public:
 	const MatchKeys& GetMatchKeys() const { return m_matchKeys; }
 	MatchKeys& GetMatchKeys() { return m_matchKeys; }
 	std::vector<int64_t> GetKeyedPeers() const;
+	/// The local match public key of the lobby, empty before there is one.
+	std::vector<uint8_t> GetMatchPublicKey() const;
 
 	// the highest p75 probe round trip of any connection over the probe stats window, 0 if none has enough samples
 	int getSeedProbeLatency()

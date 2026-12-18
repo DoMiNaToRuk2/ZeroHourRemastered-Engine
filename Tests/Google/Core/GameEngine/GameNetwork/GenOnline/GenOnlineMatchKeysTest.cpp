@@ -64,3 +64,62 @@ TEST(GenOnlineMatchKeys, NoPeerIsKeyedWithoutAKeyOfOurOwn)
 	MatchKeys keys;
 	EXPECT_TRUE(keys.GetKeyedPeers().empty());
 }
+
+namespace
+{
+std::map<int64_t, std::array<uint8_t, MatchKeys::PUBLIC_KEY_SIZE>> ServiceCopy(const MatchKeys& keys)
+{
+	return { { keys.GetLocalUserID(), keys.GetPublicKey() } };
+}
+}
+
+TEST(GenOnlineMatchKeys, APeerKeyEqualToTheServiceCopyIsAccepted)
+{
+	MatchKeys one;
+	MatchKeys two;
+	ASSERT_TRUE(one.BeginLobby(1));
+	ASSERT_TRUE(two.BeginLobby(2));
+	one.SetServiceKeys(ServiceCopy(two));
+	EXPECT_TRUE(Announce(two, one));
+	EXPECT_EQ(one.FindServiceKeyMismatch(), -1);
+}
+
+TEST(GenOnlineMatchKeys, APeerKeyThatDiffersFromTheServiceCopyIsRejected)
+{
+	MatchKeys one;
+	MatchKeys two;
+	MatchKeys impostor;
+	ASSERT_TRUE(one.BeginLobby(1));
+	ASSERT_TRUE(two.BeginLobby(2));
+	ASSERT_TRUE(impostor.BeginLobby(2));
+	one.SetServiceKeys(ServiceCopy(two));
+	EXPECT_FALSE(Announce(impostor, one));
+	EXPECT_FALSE(one.HasPeerKey(2));
+}
+
+TEST(GenOnlineMatchKeys, AKeyHeldBeforeTheServiceCopyArrivesIsFoundWhenItDiffers)
+{
+	MatchKeys one;
+	MatchKeys two;
+	MatchKeys impostor;
+	ASSERT_TRUE(one.BeginLobby(1));
+	ASSERT_TRUE(two.BeginLobby(2));
+	ASSERT_TRUE(impostor.BeginLobby(2));
+	ASSERT_TRUE(Announce(impostor, one));
+	one.SetServiceKeys(ServiceCopy(two));
+	EXPECT_EQ(one.FindServiceKeyMismatch(), 2);
+}
+
+TEST(GenOnlineMatchKeys, AUserWithoutAServiceCopyKeepsTheConnectionKey)
+{
+	MatchKeys one;
+	MatchKeys two;
+	MatchKeys three;
+	ASSERT_TRUE(one.BeginLobby(1));
+	ASSERT_TRUE(two.BeginLobby(2));
+	ASSERT_TRUE(three.BeginLobby(3));
+	one.SetServiceKeys(ServiceCopy(two));
+	EXPECT_TRUE(Announce(three, one));
+	EXPECT_FALSE(one.HasServiceKey(3));
+	EXPECT_EQ(one.FindServiceKeyMismatch(), -1);
+}

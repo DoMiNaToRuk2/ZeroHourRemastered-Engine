@@ -48,3 +48,48 @@ TEST(GenOnlineBridge, RejectsOutOfOrderSnapshots)
 	book.Begin(43);
 	EXPECT_TRUE(book.Replace(43, 0, { { 7, 1 } }, started, ended));
 }
+
+TEST(GenOnlineBridgeTest, AFrameProofCarriesTheSignedBytesOncePerPeer)
+{
+	ProofBook proofs;
+	std::vector<uint8_t> signedBytes = { 'F', 1, 2, 3 };
+	const std::vector<uint8_t> original = signedBytes;
+	uint8_t signature[FrameSignatureBytes];
+	for (size_t i = 0; i < FrameSignatureBytes; ++i)
+		signature[i] = static_cast<uint8_t>(i);
+	proofs.Record(9, 120, signedBytes, signature);
+
+	FrameProof proof;
+	ASSERT_TRUE(proofs.Next(9, 70, proof));
+	EXPECT_EQ(proof.frame, 120u);
+	EXPECT_EQ(proof.signedBytes, original);
+	EXPECT_TRUE(std::equal(proof.signature.begin(), proof.signature.end(), signature));
+	EXPECT_FALSE(proofs.Next(9, 70, proof));
+	EXPECT_TRUE(proofs.Next(9, 71, proof));
+	EXPECT_FALSE(proofs.Next(8, 72, proof));
+}
+
+TEST(GenOnlineBridgeTest, AFrameProofOnlyMovesForward)
+{
+	ProofBook proofs;
+	uint8_t signature[FrameSignatureBytes] = {};
+	std::vector<uint8_t> newer = { 2 };
+	proofs.Record(9, 120, newer, signature);
+	std::vector<uint8_t> older = { 1 };
+	proofs.Record(9, 110, older, signature);
+
+	FrameProof proof;
+	ASSERT_TRUE(proofs.Next(9, 70, proof));
+	EXPECT_EQ(proof.frame, 120u);
+	EXPECT_EQ(proof.signedBytes, std::vector<uint8_t>({ 2 }));
+
+	std::vector<uint8_t> next = { 3 };
+	proofs.Record(9, 121, next, signature);
+	ASSERT_TRUE(proofs.Next(9, 70, proof));
+	EXPECT_EQ(proof.frame, 121u);
+
+	std::vector<uint8_t> otherMatch = { 4 };
+	proofs.Record(10, 5, otherMatch, signature);
+	ASSERT_TRUE(proofs.Next(10, 70, proof));
+	EXPECT_EQ(proof.frame, 5u);
+}

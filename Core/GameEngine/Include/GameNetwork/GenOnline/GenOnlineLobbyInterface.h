@@ -663,6 +663,7 @@ public:
 	}
 
 	const std::optional<std::vector<int64_t>>& GetCurrentRefereeOrder() const { return m_CurrentRefereeOrder; }
+	const std::optional<std::map<std::string, std::string>>& GetCurrentMatchKeys() const { return m_CurrentMatchKeys; }
 
 	void OnRealtimeReady();
 	void OnRealtimeLobbyListUpsert(const GenOnlineRealtime::LobbySummary& lobby);
@@ -721,6 +722,7 @@ private:
 
 	uint64_t m_CurrentMatchID = 0;
 	std::optional<std::vector<int64_t>> m_CurrentRefereeOrder;
+	std::optional<std::map<std::string, std::string>> m_CurrentMatchKeys;
 
 	void ApplyLobbyUpdate(LobbyEntry lobbyEntry, const std::vector<LobbyMemberEntry>& parsedMembers, uint64_t requestSeq);
 	void HandleCurrentLobbyGone();

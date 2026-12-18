@@ -2176,6 +2176,7 @@ void GenOnlineLobbyInterface::StartMatchFromService(const GenOnlineRealtime::Gam
 	m_CurrentLobby.rng_seed = (int)event.rng_seed;
 	m_CurrentMatchID = m_CurrentLobby.match_id;
 	m_CurrentRefereeOrder = event.referee_order;
+	m_CurrentMatchKeys = event.matchKeys;
 	TheGenOnlineGame->SyncWithLobby(m_CurrentLobby);
 
 	GenOnlineServicesManager::GetInstance()->ResetScreenshot_StartMatch();

@@ -597,6 +597,8 @@ struct LobbySlot : WireObject
 struct LobbyStart : WireObject
 {
 	std::optional<std::vector<int64_t>> referee_order;
+	// User id as a decimal string to the base64 Ed25519 match public key the service registered for that user.
+	std::optional<std::map<std::string, std::string>> matchKeys;
 	int64_t match_id = 0;
 	int64_t rng_seed = 0;
 	Nullable<std::string> screenshot_url;
@@ -607,6 +609,7 @@ struct LobbyStart : WireObject
 		v("rng_seed", rng_seed);
 		v("screenshot_url", screenshot_url);
 		v("referee_order", referee_order);
+		v("matchKeys", matchKeys);
 	}
 };
 
@@ -1371,6 +1374,21 @@ struct MatchBridge : WireObject
 	}
 };
 
+// The proof of a frame the sender signed: the signed bytes and the Ed25519 signature, both base64.
+struct BridgeFrameProof : WireObject
+{
+	uint32_t frame = 0;
+	std::string signedBytes;
+	std::string signature;
+
+	template <class V> void Fields(V& v)
+	{
+		v("frame", frame);
+		v("signed", signedBytes);
+		v("signature", signature);
+	}
+};
+
 struct BridgePacketRequest : WireObject
 {
 	static constexpr const char* METHOD = "BridgePacket";
@@ -1379,6 +1397,7 @@ struct BridgePacketRequest : WireObject
 	int64_t to = 0;
 	int attempt = 0;
 	std::string payload;
+	std::optional<BridgeFrameProof> frameProof;
 
 	template <class V> void Fields(V& v)
 	{
@@ -1386,6 +1405,7 @@ struct BridgePacketRequest : WireObject
 		v("to", to);
 		v("attempt", attempt);
 		v("payload", payload);
+		v("frameProof", frameProof);
 	}
 };
 
@@ -1431,11 +1451,14 @@ struct SetPeerTransportsRequest : WireObject
 	// The plugin transports this client can use for peers: the provider names its plugins report, empty for none.
 	std::vector<std::string> transports;
 	std::optional<int> refereeVersion = 2;
+	// The base64 of the 32 byte Ed25519 match public key of the current lobby, left out before there is one.
+	std::optional<std::string> matchPublicKey;
 
 	template <class V> void Fields(V& v)
 	{
 		v("transports", transports);
 		v("refereeVersion", refereeVersion);
+		v("matchPublicKey", matchPublicKey);
 	}
 };
 
@@ -2327,6 +2350,7 @@ struct GameStartEvent : WireObject
 	int64_t rng_seed = 0;
 	Nullable<std::string> screenshot_url;
 	std::optional<std::vector<int64_t>> referee_order;
+	std::optional<std::map<std::string, std::string>> matchKeys;
 
 	template <class V> void Fields(V& v)
 	{
@@ -2335,6 +2359,7 @@ struct GameStartEvent : WireObject
 		v("rng_seed", rng_seed);
 		v("screenshot_url", screenshot_url);
 		v("referee_order", referee_order);
+		v("matchKeys", matchKeys);
 	}
 };
 

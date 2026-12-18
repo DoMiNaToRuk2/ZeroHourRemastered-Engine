@@ -26,6 +26,7 @@ public:
 	void End();
 	bool HasLocalKey() const { return m_privateKey != nullptr; }
 	int64_t GetLocalUserID() const { return m_localUserID; }
+	const std::array<uint8_t, PUBLIC_KEY_SIZE>& GetPublicKey() const { return m_publicKey; }
 
 	bool BeginMatch(uint64_t matchID, const std::set<int64_t>& expectedPeers);
 	void EndMatch();
@@ -37,6 +38,11 @@ public:
 
 	/// Takes an announcement that arrived on the connection of connectionUserID. False and a reason when rejected, changed when a key was added or replaced.
 	bool OnAnnouncement(int64_t connectionUserID, const uint8_t* data, size_t len, const char*& reason, bool& changed);
+	/// Takes the keys the service registered for the match. A peer key that differs from its service copy is refused, a user without a copy keeps the key its connection vouched for.
+	void SetServiceKeys(const std::map<int64_t, std::array<uint8_t, PUBLIC_KEY_SIZE>>& keys) { m_serviceKeys = keys; }
+	bool HasServiceKey(int64_t userID) const { return m_serviceKeys.count(userID) != 0; }
+	/// The first held peer key that differs from its service copy, or -1.
+	int64_t FindServiceKeyMismatch() const;
 	bool OnStatus(int64_t connectionUserID, const uint8_t* data, size_t len, const char*& reason, bool& changed);
 
 	/// Drops the key of a peer that left the lobby, never one of a bound match roster.
@@ -71,5 +77,6 @@ private:
 	std::array<uint8_t, PUBLIC_KEY_SIZE> m_publicKey;
 	std::map<int64_t, std::array<uint8_t, PUBLIC_KEY_SIZE>> m_peerKeys;
 	std::map<int64_t, std::set<int64_t>> m_peerHolds;	///< Per peer, the users whose key it said it holds.
+	std::map<int64_t, std::array<uint8_t, PUBLIC_KEY_SIZE>> m_serviceKeys;	///< The keys the service registered for the match roster.
 	std::map<int64_t, EVP_PKEY*> m_peerKeyObjects;	///< The peer keys parsed for OpenSSL, made on first use.
 };

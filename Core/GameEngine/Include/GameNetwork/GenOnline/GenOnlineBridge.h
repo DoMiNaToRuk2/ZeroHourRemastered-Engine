@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -179,6 +180,64 @@ inline BridgeBook& Book()
 {
 	static BridgeBook book;
 	return book;
+}
+
+constexpr size_t FrameSignatureBytes = 64;
+
+struct FrameProof
+{
+	uint32_t frame = 0;
+	std::vector<uint8_t> signedBytes;
+	std::array<uint8_t, FrameSignatureBytes> signature{};
+};
+
+// The newest frame the local player signed while a bridge is up, offered once per peer on the next bridged packet.
+class ProofBook
+{
+public:
+	void Record(uint64_t match, uint32_t frame, std::vector<uint8_t>& signedBytes, const uint8_t* signature)
+	{
+		std::lock_guard<std::mutex> lock(m_mutex);
+		if (match != m_match)
+		{
+			m_match = match;
+			m_haveProof = false;
+			m_offered.clear();
+		}
+		if (m_haveProof && frame <= m_proof.frame)
+			return;
+		m_proof.frame = frame;
+		m_proof.signedBytes.swap(signedBytes);
+		std::copy(signature, signature + FrameSignatureBytes, m_proof.signature.begin());
+		m_haveProof = true;
+	}
+
+	// True with the proof when its frame is newer than the last one offered to peer.
+	bool Next(uint64_t match, int64_t peer, FrameProof& out)
+	{
+		std::lock_guard<std::mutex> lock(m_mutex);
+		if (!m_haveProof || match != m_match)
+			return false;
+		const auto offered = m_offered.find(peer);
+		if (offered != m_offered.end() && offered->second >= m_proof.frame)
+			return false;
+		m_offered[peer] = m_proof.frame;
+		out = m_proof;
+		return true;
+	}
+
+private:
+	mutable std::mutex m_mutex;
+	uint64_t m_match = 0;
+	bool m_haveProof = false;
+	FrameProof m_proof;
+	std::map<int64_t, uint32_t> m_offered;
+};
+
+inline ProofBook& Proofs()
+{
+	static ProofBook proofs;
+	return proofs;
 }
 
 }

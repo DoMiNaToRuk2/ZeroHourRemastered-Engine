@@ -568,6 +568,15 @@ Bool GenOnlineTransport::sendQueued()
                     request.to = pSlot->m_userID;
                     request.attempt = attempt;
                     request.payload = GenOnlineRealtime::EncodePeerPayload(packetData);
+                    GenOnlineBridge::FrameProof proof;
+                    if (GenOnlineBridge::Proofs().Next(match, pSlot->m_userID, proof))
+                    {
+                        GenOnlineRealtime::BridgeFrameProof frameProof;
+                        frameProof.frame = proof.frame;
+                        frameProof.signedBytes = GenOnlineRealtime::EncodePeerPayload(proof.signedBytes);
+                        frameProof.signature = GenOnlineRealtime::EncodePeerPayload(std::vector<uint8_t>(proof.signature.begin(), proof.signature.end()));
+                        request.frameProof = frameProof;
+                    }
                     sendResult = ws->FireHub(request) ? 0 : -1;
                 }
             }

@@ -64,6 +64,7 @@ void MatchKeys::End()
 	FreePeerKeyObjects();
 	m_peerKeys.clear();
 	m_peerHolds.clear();
+	m_serviceKeys.clear();
 	m_active = false;
 	m_expectedPeers.clear();
 	m_matchID = 0;
@@ -85,6 +86,7 @@ bool MatchKeys::BeginMatch(uint64_t matchID, const std::set<int64_t>& expectedPe
 void MatchKeys::EndMatch()
 {
 	m_active = false;
+	m_serviceKeys.clear();
 	m_expectedPeers.clear();
 	m_matchID = 0;
 }
@@ -298,6 +300,12 @@ bool MatchKeys::OnAnnouncement(int64_t connectionUserID, const uint8_t* data, si
 
 	std::array<uint8_t, PUBLIC_KEY_SIZE> key;
 	memcpy(key.data(), data + 9, PUBLIC_KEY_SIZE);
+	const auto service = m_serviceKeys.find(connectionUserID);
+	if (service != m_serviceKeys.end() && service->second != key)
+	{
+		reason = "the key differs from the one the service registered for the user";
+		return false;
+	}
 
 	auto existing = m_peerKeys.find(connectionUserID);
 	if (existing != m_peerKeys.end())
@@ -321,6 +329,19 @@ bool MatchKeys::OnAnnouncement(int64_t connectionUserID, const uint8_t* data, si
 	changed = true;
 	reason = nullptr;
 	return true;
+}
+
+int64_t MatchKeys::FindServiceKeyMismatch() const
+{
+	for (const auto& entry : m_peerKeys)
+	{
+		const auto service = m_serviceKeys.find(entry.first);
+		if (service != m_serviceKeys.end() && service->second != entry.second)
+		{
+			return entry.first;
+		}
+	}
+	return -1;
 }
 
 bool MatchKeys::OnStatus(int64_t connectionUserID, const uint8_t* data, size_t len, const char*& reason, bool& changed)

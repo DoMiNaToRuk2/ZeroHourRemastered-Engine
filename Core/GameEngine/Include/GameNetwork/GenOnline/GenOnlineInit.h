@@ -242,6 +242,7 @@ private:
 	bool m_bHubSessionRecoveryTried = false;
 	// The plugin transport name that SetPeerTransports last told the hub, empty for an empty list, unset before the first one of this connection.
 	std::optional<std::string> m_lastPeerTransports;
+	std::string m_lastMatchPublicKey;	///< The match public key SetPeerTransports last told the hub, empty for none.
 
 	CURLcode ReceiveOneFrame();
 	void PollConnectionSetup();

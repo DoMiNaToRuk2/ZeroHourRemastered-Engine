@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 #include "GameNetwork/GenOnline/GenOnlineReferee.h"
 #include "GameNetwork/GenOnline/Realtime/RealtimeMessages.h"
+#include "GameNetwork/GenOnline/Realtime/RealtimeLobbyStart.h"
 
 TEST(GenOnlineReferee, AdvertisesBridgeSupportWithPeerTransports)
 {
@@ -123,4 +124,41 @@ TEST(GenOnlineReferee, DestroyFromAnotherAuthorIsRejected)
 	EXPECT_TRUE(AcceptsDestroy(1, 1));
 	EXPECT_FALSE(AcceptsDestroy(3, 1));
 	EXPECT_FALSE(AcceptsDestroy(-1, -1));
+}
+
+TEST(GenOnlineReferee, SendsTheMatchPublicKeyWithPeerTransports)
+{
+	GenOnlineRealtime::SetPeerTransportsRequest request;
+	EXPECT_FALSE(nlohmann::json(request).contains("matchPublicKey"));
+	request.matchPublicKey = GenOnlineRealtime::EncodePeerPayload(std::vector<uint8_t>(32, 7));
+	EXPECT_EQ(nlohmann::json(request).at("matchPublicKey"), "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=");
+}
+
+TEST(GenOnlineReferee, ReadsMatchKeysFromGameStartAndTheLobbySnapshot)
+{
+	const nlohmann::json keys = { { "91", "AAAA" }, { "73", "BBBB" } };
+	nlohmann::json start = { {"lobby_id", 5}, {"match_id", 42}, {"rng_seed", 12}, {"screenshot_url", nullptr} };
+	start["matchKeys"] = keys;
+	const GenOnlineRealtime::GameStartEvent event = start.get<GenOnlineRealtime::GameStartEvent>();
+	ASSERT_TRUE(event.matchKeys.has_value());
+	EXPECT_EQ(event.matchKeys->at("73"), "BBBB");
+
+	GenOnlineRealtime::LobbyState lobby;
+	lobby.start = GenOnlineRealtime::Nullable<GenOnlineRealtime::LobbyStart>(start.get<GenOnlineRealtime::LobbyStart>());
+	GenOnlineRealtime::GameStartEvent resumed;
+	ASSERT_TRUE(GenOnlineRealtime::LobbyStateStart(lobby, resumed));
+	EXPECT_EQ(nlohmann::json(resumed).at("matchKeys"), keys);
+}
+
+TEST(GenOnlineReferee, FrameProofCarriesTheSignedBytesAndSignature)
+{
+	GenOnlineRealtime::BridgePacketRequest request;
+	EXPECT_FALSE(nlohmann::json(request).contains("frameProof"));
+	GenOnlineRealtime::BridgeFrameProof proof;
+	proof.frame = 300;
+	proof.signedBytes = "AQID";
+	proof.signature = "BAUG";
+	request.frameProof = proof;
+	const nlohmann::json expected = { { "frame", 300 }, { "signed", "AQID" }, { "signature", "BAUG" } };
+	EXPECT_EQ(nlohmann::json(request).at("frameProof"), expected);
 }

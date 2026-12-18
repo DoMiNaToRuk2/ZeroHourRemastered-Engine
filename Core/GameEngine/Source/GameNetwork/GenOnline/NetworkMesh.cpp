@@ -1077,6 +1077,41 @@ bool NetworkMesh::BeginMatchKeys()
 		}
 	}
 
+	// The service copy of each key binds it, so the referee checks bridged frames against the same keys the peers use.
+	std::map<int64_t, std::array<uint8_t, MatchKeys::PUBLIC_KEY_SIZE>> serviceKeys;
+	if (lobby->GetCurrentMatchKeys().has_value())
+	{
+		for (const auto& entry : *lobby->GetCurrentMatchKeys())
+		{
+			char* end = nullptr;
+			const long long userID = strtoll(entry.first.c_str(), &end, 10);
+			std::vector<uint8_t> raw;
+			if (end == entry.first.c_str() || *end != '\0' || !GenOnlineRealtime::DecodePeerPayload(entry.second, raw) || raw.size() != MatchKeys::PUBLIC_KEY_SIZE)
+			{
+				NetworkLog(ELogVerbosity::LOG_RELEASE, "[KEYS] Ignored a malformed service key entry");
+				continue;
+			}
+			std::array<uint8_t, MatchKeys::PUBLIC_KEY_SIZE> key;
+			memcpy(key.data(), raw.data(), raw.size());
+			serviceKeys[(int64_t)userID] = key;
+		}
+	}
+	m_matchKeys.SetServiceKeys(serviceKeys);
+	const int64_t mismatch = m_matchKeys.FindServiceKeyMismatch();
+	if (mismatch >= 0)
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "[KEYS] The key of user %lld differs from the one the service registered", static_cast<long long>(mismatch));
+		EndMatchKeys();
+		return false;
+	}
+	for (int64_t userID : peers)
+	{
+		if (!m_matchKeys.HasServiceKey(userID))
+		{
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "[KEYS] The service holds no key of user %lld, its bridged frames are no referee evidence", static_cast<long long>(userID));
+		}
+	}
+
 	if (!m_matchKeys.BeginMatch(lobby->GetCurrentMatchID(), peers))
 	{
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "[KEYS] Could not bind the keys to the match");
@@ -1100,6 +1135,16 @@ std::vector<int64_t> NetworkMesh::GetKeyedPeers() const
 {
 	std::lock_guard<std::recursive_mutex> lock(m_mapConnectionsMutex);
 	return m_matchKeys.GetKeyedPeers();
+}
+
+std::vector<uint8_t> NetworkMesh::GetMatchPublicKey() const
+{
+	std::lock_guard<std::recursive_mutex> lock(m_mapConnectionsMutex);
+	if (!m_matchKeys.HasLocalKey())
+	{
+		return {};
+	}
+	return std::vector<uint8_t>(m_matchKeys.GetPublicKey().begin(), m_matchKeys.GetPublicKey().end());
 }
 
 void NetworkMesh::EndMatchKeys()

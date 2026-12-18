@@ -1192,6 +1192,10 @@ void ConnectionManager::signLocalFrame(NetFrameCommandMsg *frameInfo) {
 		return;
 	}
 	frameInfo->setSignature(signature);
+	// The service verifies bridged frames itself, the proof is kept only while a bridge is up.
+	if (GenOnlineBridge::Book().Active(keys->GetMatchID())) {
+		GenOnlineBridge::Proofs().Record(keys->GetMatchID(), frameInfo->getExecutionFrame(), data, signature);
+	}
 }
 
 void ConnectionManager::signLocalChat(NetChatCommandMsg *chat) {
