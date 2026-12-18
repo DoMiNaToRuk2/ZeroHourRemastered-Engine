@@ -224,6 +224,10 @@ namespace
     void RemasterFireBloom(float x, float y, float ground, unsigned int frame, bool large, bool aurora)
     {
         if (!W3DRemasterClouds_Drawing()) return;
+        // 0 Hour Remastered (MOAB rework): the MOAB (the only "large" big bomb) gets no cloud bloom. Its lifted puff over a
+        // low rolling rim read as a small mushroom cloud and hid the fireball; the MOAB's look is now drawn from its own
+        // particle systems (W3DParticleSys.cpp, MoabArt) plus this file's dust ring. Daisy cutter / Aurora unchanged.
+        if (large && !aurora) return;
         static const float at[] = { 0.f, .067f, .19f, .44f, 1.f };
         static const float wide[] = { 24.f, 97.f, 140.f, 163.f, 179.f };
         static const float tall[] = { 31.f, 58.f, 76.f, 92.f, 114.f };
