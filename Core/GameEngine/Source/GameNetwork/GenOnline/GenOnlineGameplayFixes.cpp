@@ -36,6 +36,8 @@ const GameplayFixInfo s_fixes[GenOnlineGameplayFix_Count] =
 	{ "unreliable_firestorms", PRESERVE_UNRELIABLE_FIRESTORMS != 0 },
 	{ "diagonal_speed_discrepancy", PRESERVE_RETAIL_PHYSICS_FORWARD_SPEED_DISCREPANCY != 0 },
 	{ "diagonal_speed_average", PRESERVE_RETAIL_PHYSICS_FORWARD_SPEED_AVERAGE != 0 },
+	{ "playable_area_restriction", false },
+	{ "ping_wheel", false },
 };
 
 Bool s_hasServiceFixes = FALSE;

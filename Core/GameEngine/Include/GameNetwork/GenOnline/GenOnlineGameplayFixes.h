@@ -25,6 +25,8 @@ enum GenOnlineGameplayFix
 	GenOnlineGameplayFix_UnreliableFirestorms,
 	GenOnlineGameplayFix_DiagonalSpeedDiscrepancy,
 	GenOnlineGameplayFix_DiagonalSpeedAverage,
+	GenOnlineGameplayFix_PlayableAreaRestriction,
+	GenOnlineGameplayFix_PingWheel,
 
 	GenOnlineGameplayFix_Count
 };

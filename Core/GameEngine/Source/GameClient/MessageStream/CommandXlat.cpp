@@ -100,6 +100,7 @@
 #if defined(GENONLINE)
 #include "../GenOnlineInit.h"
 #include "GameClient/GenOnlineInGamePanel.h"
+#include "GameNetwork/GenOnline/GenOnlineGameplayFixes.h"
 #include "GameNetwork/Online/IOnlineGameHooks.h"
 #endif
 #include <Utility/erase_adapter.h>
@@ -1188,6 +1189,13 @@ static void beginPingWheel()
 #if defined(_WIN32)
 	if (takeSyntheticCapsEvent())
 		return;
+#endif
+	// GenOnline @feature arcticdolphin 18/12/2026 A match without the ping wheel opens none and sends no ping.
+	if (GenOnlineGameplayFixOriginal(GenOnlineGameplayFix_PingWheel))
+	{
+		return;
+	}
+#if defined(_WIN32)
 	// the toggle of this press is undone when the key comes up, also when no wheel opens
 	if (ownsCapsLockPress())
 		s_capsPressOwned = TRUE;
@@ -1214,6 +1222,10 @@ static void endPingWheel()
 	if (takeSyntheticCapsEvent())
 		return;
 #endif
+	if (GenOnlineGameplayFixOriginal(GenOnlineGameplayFix_PingWheel))
+	{
+		return;
+	}
 	UiPingType type = UI_PING_ENEMY_MISSING;
 	Coord3D world;
 	if (TheInGameUI->closePingWheel( &type, &world ) && canPing())

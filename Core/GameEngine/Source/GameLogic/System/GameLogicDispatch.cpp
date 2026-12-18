@@ -55,6 +55,7 @@
 #if defined(GENONLINE)
 #include "Common/LocalApiLive.h"
 #include "GameNetwork/GenOnline/GenOnlineModeration.h"
+#include "GameNetwork/GenOnline/GenOnlineGameplayFixes.h"
 #endif
 #include "GameLogic/Locomotor.h"
 #include "GameLogic/Object.h"
@@ -2350,6 +2351,12 @@ bool GameLogic::onSetBeaconText(MAYBE_UNUSED GameMessage *msg, AIGroupPtr &curre
 // client side feedback, so it must never touch logic state.
 bool GameLogic::onPingLocation(MAYBE_UNUSED GameMessage *msg)
 {
+	// GenOnline @feature arcticdolphin 18/12/2026 The gameplay fixes of the match choose between the original and the fixed behavior.
+	if (GenOnlineGameplayFixOriginal(GenOnlineGameplayFix_PingWheel))
+	{
+		return false;
+	}
+
 	if (msg == nullptr
 		|| msg->getArgumentCount() != 2
 		|| msg->getArgumentDataType(0) != ARGUMENTDATATYPE_LOCATION
