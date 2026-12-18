@@ -104,20 +104,20 @@ TEST(AdaptiveQualityModel, ACappedPlayerWithHealthyFramesClimbsBack)
 	EXPECT_LE(seconds, 40);
 }
 
-TEST(AdaptiveQualityModel, QuietFramesOverTheStepUpLimitAreRetriedAfterTwoMinutes)
+TEST(AdaptiveQualityModel, QuietFramesOverTheStepUpLimitAreRetriedAfterAMinute)
 {
 	// on time and under the step down limit, but never under the step up limit
 	const int seconds = SecondsUntilStepUp(Second(30.0f, 34.0f, 30, 15.0f), Second(11.0f, 12.8f, 0, 15.0f), 400);
-	EXPECT_GE(seconds, 100);
-	EXPECT_LE(seconds, 140);
+	EXPECT_GE(seconds, 50);
+	EXPECT_LE(seconds, 70);
 }
 
-TEST(AdaptiveQualityModel, FramesLateTooRarelyToStepDownAreRetriedAfterTwoMinutes)
+TEST(AdaptiveQualityModel, FramesLateTooRarelyToStepDownAreRetriedAfterAMinute)
 {
 	// 5 of 60 frames late: under the step down share, over the step up share
 	const int seconds = SecondsUntilStepUp(Second(30.0f, 34.0f, 30, 15.0f), Second(12.0f, 20.0f, 5, 15.0f), 400);
-	EXPECT_GE(seconds, 100);
-	EXPECT_LE(seconds, 140);
+	EXPECT_GE(seconds, 50);
+	EXPECT_LE(seconds, 70);
 }
 
 TEST(AdaptiveQualityModel, FramesThatKeepMissingNeverClimbBack)

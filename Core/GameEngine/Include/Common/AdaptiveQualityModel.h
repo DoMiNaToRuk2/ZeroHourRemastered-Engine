@@ -25,8 +25,8 @@ namespace AdaptiveQualityTuning
 		double stepUpAfterUpSeconds = 30.0;	// counted seconds measured at the new level before another step up
 		double stepUpUnlearnedP95Ms = 10.0;	// p95 limit for a step up when the saving of the level was never learned
 		double stepUpMaxSavingMs = 4.0;		// the most a learned saving counts against a step up, as a drop in load during the measurement inflates it
-		double stepUpRetrySeconds = 120.0;	// quiet seconds at a lowered level after which a step up is tried whatever the saving says
-		double stepUpRetryMaxSeconds = 600.0;	// a retry that bounced doubles the wait up to this
+		double stepUpRetrySeconds = 60.0;	// quiet seconds at a lowered level after which a step up is tried whatever the saving says
+		double stepUpRetryMaxSeconds = 180.0;	// a retry that bounced doubles the wait up to this
 		double maxSavingMs = 20.0;
 		double minUsefulSavingMs = 0.3;		// a level that saved less than this is skipped on the way down
 		double warmupSeconds = 10.0;			// seconds at the start of a match that do not count
