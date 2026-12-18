@@ -1143,6 +1143,12 @@ void DisconnectManager::disconnectPlayer(Int slot, ConnectionManager *conMgr) {
 
 			conMgr->resendPendingCommands();
 		}
+#if defined(GENONLINE) && !RETAIL_COMPATIBLE_NETWORKING
+		// GenOnline @bugfix arcticdolphin 18/12/2026 Only a destroy from the removal authority takes a player out on a client that missed the removal frame, so that slot sends one for every removal it applies.
+		if (!m_destroySent[slot] && (conMgr->destroyAuthoritySlot(slot) == (Int)conMgr->getLocalPlayerID())) {
+			sendPlayerDestruct(slot, conMgr);
+		}
+#endif
 	}
 }
 
