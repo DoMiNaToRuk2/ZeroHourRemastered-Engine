@@ -54,6 +54,7 @@
 #include "GameLogic/TerrainLogic.h"
 #include "WW3D2/camera.h"
 #include "WW3D2/dx8wrapper.h"
+#include "WW3D2/shader.h"
 #include "W3DDevice/GameClient/BaseHeightMap.h"
 #include "W3DDevice/GameClient/WorldHeightMap.h"
 #include "W3DDevice/GameClient/W3DShroud.h"
@@ -173,12 +174,14 @@ namespace
 	int s_shroudW = 0, s_shroudH = 0;
 	std::vector<unsigned char> s_shroudData;
 	unsigned int s_shroudTick = 0;
+	DWORD s_shroudCopiedAt = 0;	///< timeGetTime of the last shroud copy
 	// burnt ground (scorch marks): 2 texels per 10 x 10 cell over the whole height map, 0 = untouched, 255 = burnt
 	ID3D11Texture2D* s_burn = nullptr;
 	ID3D11ShaderResourceView* s_burnSRV = nullptr;
 	std::vector<unsigned char> s_burnData;
 	int s_burnW = 0, s_burnH = 0, s_burnBorder = 0;
 	bool s_burnDirty = false;
+	int s_burnDirtyX0 = 0, s_burnDirtyY0 = 0, s_burnDirtyX1 = -1, s_burnDirtyY1 = -1;	///< texels changed since the last upload (inclusive); empty when x1 < x0
 	unsigned int s_burnMarks = 0;
 	ID3D11SamplerState* s_sampler = nullptr;
 	ID3D11SamplerState* s_pointClamp = nullptr;
@@ -190,7 +193,7 @@ namespace
 	// the field
 	struct Patch
 	{
-		UINT start, count;
+		UINT start, count;	///< the patch's tufts, sorted by seed (the distance thinning keeps a prefix)
 		float cx, cy, cz, radius;
 	};
 	std::vector<ZhrGrass::Instance> s_inst;
@@ -309,6 +312,9 @@ VsOut vs_main(VsIn i)
 	{
 		float4 ci = circles[c];
 		float2 d = i.pos.xy - ci.xy;
+		float reach = 2.1 * max(ci.z, 4.0) + 6.0;	// past this none of the three kinds below changes anything
+		if (dot(d, d) >= reach * reach)
+			continue;
 		float dl = length(d);
 		if (ci.w > 0.5 && ci.w < 1.5)
 			s *= saturate((dl - ci.z) / 6.0);
@@ -408,6 +414,9 @@ float4 ps_main(VsOut i, bool front : SV_IsFrontFace) : SV_Target
 		SafeRelease(s_burnSRV);
 		SafeRelease(s_burn);
 		s_burnDirty = !s_burnData.empty();
+		s_burnDirtyX0 = s_burnDirtyY0 = 0;
+		s_burnDirtyX1 = s_burnW - 1;
+		s_burnDirtyY1 = s_burnH - 1;
 		SafeRelease(s_sampler);
 		SafeRelease(s_pointClamp);
 		SafeRelease(s_blend);
@@ -705,7 +714,7 @@ float4 ps_main(VsOut i, bool front : SV_IsFrontFace) : SV_Target
 			NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterGrass: %d road segments kept clear", segments);
 	}
 
-	void buildField(WorldHeightMap* hm, int density)
+	void buildField(WorldHeightMap* hm, int density, bool newMap)
 	{
 		const DWORD t0 = timeGetTime();
 		s_inst.clear();
@@ -802,14 +811,18 @@ float4 ps_main(VsOut i, bool front : SV_IsFrontFace) : SV_Target
 			}
 		std::vector<unsigned char> road((size_t)W * H, 0);
 		markRoads(road, W, H, border);
-		if (s_burnW != W * 2 || s_burnH != H * 2 || s_burnBorder != border)
-		{
+		if (newMap || s_burnW != W * 2 || s_burnH != H * 2 || s_burnBorder != border)
+		{	// a new map starts unburnt (the old map's burns stayed on a same-size map before)
 			s_burnW = W * 2;
 			s_burnH = H * 2;
 			s_burnBorder = border;
 			s_burnData.assign((size_t)s_burnW * s_burnH, 0);
 			s_burnMarks = 0;
 			s_burnDirty = false;
+			s_burnDirtyX0 = s_burnDirtyY0 = 0;
+			s_burnDirtyX1 = s_burnDirtyY1 = -1;
+			SafeRelease(s_burnSRV);
+			SafeRelease(s_burn);
 		}
 		const int candidates = ZhrGrass::candidatesPerCell(density);
 		const int patchesX = (W + kPatchCells - 1) / kPatchCells, patchesY = (H + kPatchCells - 1) / kPatchCells;
@@ -871,6 +884,9 @@ float4 ps_main(VsOut i, bool front : SV_IsFrontFace) : SV_Target
 				std::vector<ZhrGrass::Instance>& v = byPatch[(size_t)py * patchesX + px];
 				if (v.empty())
 					continue;
+				// by seed: the vertex shader shrinks the tufts with seed >= the distance keep fraction to nothing, so a patch draws
+				// only the prefix that can show (W3DRemasterGrass_Draw)
+				std::stable_sort(v.begin(), v.end(), [](const ZhrGrass::Instance& a, const ZhrGrass::Instance& b) { return a.seed < b.seed; });
 				Patch p;
 				p.start = (UINT)s_inst.size();
 				p.count = (UINT)v.size();
@@ -917,7 +933,7 @@ float4 ps_main(VsOut i, bool front : SV_IsFrontFace) : SV_Target
 		return true;
 	}
 
-	/// The shroud into a small R8 texture (every 4th drawn frame)
+	/// The shroud into a small R8 texture (at most every 4th drawn frame and at most ~15 times a second)
 	bool updateShroud(ID3D11DeviceContext* ctx, float* shroudConst)
 	{
 		W3DShroud* shroud = TheTerrainRenderObject != nullptr ? TheTerrainRenderObject->getShroud() : nullptr;
@@ -947,13 +963,17 @@ float4 ps_main(VsOut i, bool front : SV_IsFrontFace) : SV_Target
 			s_shroudData.assign((size_t)w * h, 255);
 			s_shroudTick = 0;
 		}
-		if ((s_shroudTick++ & 3u) == 0u)
+		const DWORD now = timeGetTime();
+		if (s_shroudTick == 0u || (s_shroudTick >= 4u && now - s_shroudCopiedAt >= 66u))
 		{
+			s_shroudTick = 0;
+			s_shroudCopiedAt = now;
 			for (int y = 0; y < h; ++y)
 				for (int x = 0; x < w; ++x)
 					s_shroudData[(size_t)y * w + x] = shroud->getShroudLevel(x, y);
 			ctx->UpdateSubresource(s_shroud, 0, nullptr, s_shroudData.data(), (UINT)w, 0);
 		}
+		++s_shroudTick;
 		shroudConst[0] = shroud->getDrawOriginX();
 		shroudConst[1] = shroud->getDrawOriginY();
 		shroudConst[2] = 1.0f / (shroud->getCellWidth() * (float)w);
@@ -983,11 +1003,21 @@ float4 ps_main(VsOut i, bool front : SV_IsFrontFace) : SV_Target
 				return false;
 			}
 			s_burnDirty = true;
+			s_burnDirtyX0 = s_burnDirtyY0 = 0;
+			s_burnDirtyX1 = s_burnW - 1;
+			s_burnDirtyY1 = s_burnH - 1;
 		}
 		if (s_burnDirty)
 		{
-			ctx->UpdateSubresource(s_burn, 0, nullptr, s_burnData.data(), (UINT)s_burnW, 0);
+			// only the box the new marks touched (a whole-map upload is 0.6-1.6 MB)
+			if (s_burnDirtyX1 >= s_burnDirtyX0 && s_burnDirtyY1 >= s_burnDirtyY0)
+			{
+				D3D11_BOX box = { (UINT)s_burnDirtyX0, (UINT)s_burnDirtyY0, 0, (UINT)s_burnDirtyX1 + 1, (UINT)s_burnDirtyY1 + 1, 1 };
+				ctx->UpdateSubresource(s_burn, 0, &box, s_burnData.data() + (size_t)s_burnDirtyY0 * s_burnW + s_burnDirtyX0, (UINT)s_burnW, 0);
+			}
 			s_burnDirty = false;
+			s_burnDirtyX0 = s_burnDirtyY0 = 0;
+			s_burnDirtyX1 = s_burnDirtyY1 = -1;
 		}
 		burnConst[0] = (float)s_burnBorder * MAP_XY_FACTOR;
 		burnConst[1] = (float)s_burnBorder * MAP_XY_FACTOR;
@@ -1126,6 +1156,8 @@ void W3DRemasterGrass_AddScorch(float x, float y, float radius)
 	const float r0 = radius * 0.75f / texel, r1 = radius * 1.05f / texel + 0.5f;
 	const int x0 = std::max(0, (int)floorf(cx - r1)), x1 = std::min(s_burnW - 1, (int)ceilf(cx + r1));
 	const int y0 = std::max(0, (int)floorf(cy - r1)), y1 = std::min(s_burnH - 1, (int)ceilf(cy + r1));
+	if (x1 < x0 || y1 < y0)
+		return;
 	for (int ty = y0; ty <= y1; ++ty)
 		for (int tx = x0; tx <= x1; ++tx)
 		{
@@ -1138,6 +1170,20 @@ void W3DRemasterGrass_AddScorch(float x, float y, float radius)
 				b = v;
 		}
 	++s_burnMarks;
+	if (s_burnDirtyX1 < s_burnDirtyX0 || s_burnDirtyY1 < s_burnDirtyY0)
+	{
+		s_burnDirtyX0 = x0;
+		s_burnDirtyY0 = y0;
+		s_burnDirtyX1 = x1;
+		s_burnDirtyY1 = y1;
+	}
+	else
+	{
+		s_burnDirtyX0 = std::min(s_burnDirtyX0, x0);
+		s_burnDirtyY0 = std::min(s_burnDirtyY0, y0);
+		s_burnDirtyX1 = std::max(s_burnDirtyX1, x1);
+		s_burnDirtyY1 = std::max(s_burnDirtyY1, y1);
+	}
 	s_burnDirty = true;
 #else
 	(void)x;
@@ -1162,6 +1208,8 @@ void W3DRemasterGrass_Draw(CameraClass& camera)
 #if RTS_REMASTER_D3D11
 	if (s_ext == nullptr || s_failed || TheTerrainRenderObject == nullptr || TheGameLogic == nullptr || !TheGameLogic->isInGame())
 		return;
+	if (ShaderClass::Is_Backface_Culling_Inverted())	// not the water's mirrored pass
+		return;
 	const int drawDensity = ZhrGrass::trimmedDensity(s_density, W3DRemaster_AutoTrimLevel());
 	if (drawDensity < 0)
 		return;
@@ -1171,7 +1219,7 @@ void W3DRemasterGrass_Draw(CameraClass& camera)
 	const char* mapName = TheGlobalData != nullptr ? TheGlobalData->m_mapName.str() : nullptr;
 	if (hm != s_builtMap || mapName != s_builtMapName || s_builtDensity != s_density)
 	{
-		buildField(hm, s_density);
+		buildField(hm, s_density, hm != s_builtMap || mapName != s_builtMapName);
 		s_builtMap = hm;
 		s_builtMapName = mapName;
 		s_builtDensity = s_density;
@@ -1249,26 +1297,44 @@ void W3DRemasterGrass_Draw(CameraClass& camera)
 	};
 	static std::vector<Run> runs;
 	runs.clear();
-	UINT tufts = 0;
+	UINT tufts = 0, tuftsInView = 0;
+	// the vertex shader's distance thinning: a tuft shows only while seed < keepAt(its distance), and keepAt falls with the
+	// distance, so the patch's nearest point gives the largest keepAt and only the seed-sorted prefix below it is drawn
+	const float patchHalfDiag = kPatchCells * 0.5f * MAP_XY_FACTOR * 1.41421356f + 1.0f;
+	const float thinSpan = std::max(c.fade[1] - c.fade[0], 1.0f);
 	for (size_t i = 0; i < s_patches.size(); ++i)
 	{
 		const Patch& p = s_patches[i];
 		const float dx = p.cx - cam.X, dy = p.cy - cam.Y;
-		if (dx * dx + dy * dy > (fadeEnd + p.radius) * (fadeEnd + p.radius))
+		const float d2 = dx * dx + dy * dy;
+		if (d2 > (fadeEnd + p.radius) * (fadeEnd + p.radius))
 			continue;
 		bool inside = true;
 		for (int k = 0; k < 6 && inside; ++k)
 			inside = planes[k][0] * p.cx + planes[k][1] * p.cy + planes[k][2] * p.cz + planes[k][3] >= -p.radius;
 		if (!inside)
 			continue;
+		tuftsInView += p.count;
+		const float nearest = std::max(sqrtf(d2) - patchHalfDiag, 0.0f);
+		const float t = ZhrGrass::sat((nearest - c.fade[0]) / thinSpan);
+		const float keepAt = (1.0f + (c.fade[2] - 1.0f) * t) * keep + 1e-3f;
+		UINT count = p.count;
+		if (keepAt < 1.0f)
+		{
+			const ZhrGrass::Instance* first = s_inst.data() + p.start;
+			const ZhrGrass::Instance* end = std::lower_bound(first, first + p.count, keepAt, [](const ZhrGrass::Instance& a, float k) { return a.seed < k; });
+			count = (UINT)(end - first);
+		}
+		if (count == 0)
+			continue;
 		if (!runs.empty() && runs.back().start + runs.back().count == p.start)
-			runs.back().count += p.count;
+			runs.back().count += count;
 		else
 		{
-			Run r = { p.start, p.count };
+			Run r = { p.start, count };
 			runs.push_back(r);
 		}
-		tufts += p.count;
+		tufts += count;
 	}
 	if (runs.empty())
 		return;
@@ -1401,8 +1467,8 @@ void W3DRemasterGrass_Draw(CameraClass& camera)
 		++s_framesDrawn;
 		s_tuftsDrawnSum += (double)tufts;
 		if (s_framesDrawn == 1 || (s_framesDrawn % (s_log ? 600u : 7200u)) == 0u)
-			NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterGrass: drawn frame %u: %u tufts in %u draws (mean %.0f), %d unit/structure circles, %u sample(s), drawing at %s, camera height %.0f",
-				s_framesDrawn, tufts, (unsigned)runs.size(), s_tuftsDrawnSum / (double)s_framesDrawn, circles, samples, ZhrGrass::densityName(drawDensity), (double)camHeight);
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterGrass: drawn frame %u: %u tufts (%u in view) in %u draws (mean %.0f), %d unit/structure circles, %u sample(s), drawing at %s, camera height %.0f",
+				s_framesDrawn, tufts, tuftsInView, (unsigned)runs.size(), s_tuftsDrawnSum / (double)s_framesDrawn, circles, samples, ZhrGrass::densityName(drawDensity), (double)camHeight);
 	}
 	else if (s_framesDrawn == 0)
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterGrass: no target / depth buffer bound at the Opaque pass's begin; not drawn");
