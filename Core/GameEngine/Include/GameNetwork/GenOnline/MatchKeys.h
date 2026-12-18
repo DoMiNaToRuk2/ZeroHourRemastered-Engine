@@ -41,6 +41,8 @@ public:
 	/// Takes the keys the service registered for the match. A peer key that differs from its service copy is refused, a user without a copy keeps the key its connection vouched for.
 	void SetServiceKeys(const std::map<int64_t, std::array<uint8_t, PUBLIC_KEY_SIZE>>& keys) { m_serviceKeys = keys; }
 	bool HasServiceKey(int64_t userID) const { return m_serviceKeys.count(userID) != 0; }
+	/// True when the service holds a copy of the local key that differs from it, so every peer would reject the local frames.
+	bool LocalKeyDiffersFromService() const;
 	/// Holds the service copy as the key of each of peers that has one, returns the users whose held key differed from it.
 	std::vector<int64_t> AdoptServiceKeys(const std::set<int64_t>& peers);
 	bool OnStatus(int64_t connectionUserID, const uint8_t* data, size_t len, const char*& reason, bool& changed);

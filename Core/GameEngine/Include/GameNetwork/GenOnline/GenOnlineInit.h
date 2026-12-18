@@ -207,6 +207,9 @@ public:
 		return m_pendingSignals.Drain();
 	}
 
+	// Tells the hub which plugin transports this client can use for peers, after every Ready and whenever the answer changes.
+	void SendPeerTransports(bool bForce);
+
 private:
 	bool IsDestinationTrusted(const std::string& url) const;
 	void ReleaseConnection();
@@ -216,8 +219,6 @@ private:
 	void RecoverHubSession(const GenOnlineRealtime::SessionRecovery& recovery);
 
 	void StartPeerSignalling(int64_t lobbyID, int64_t userID, uint16_t preferredPort, const std::string& middlewareID, const GenOnlineRealtime::ConnectionStep& step);
-	// Tells the hub which plugin transports this client can use for peers, after every Ready and whenever the answer changes.
-	void SendPeerTransports(bool bForce);
 	void DisconnectPeer(int64_t lobbyID, int64_t userID);
 	// Queues the request while the hub is not ready, OnHubReady sends it.
 	void FireRequestSignalling(int64_t targetUserID, std::optional<int> failedAttempt);

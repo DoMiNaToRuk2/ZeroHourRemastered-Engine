@@ -331,6 +331,12 @@ bool MatchKeys::OnAnnouncement(int64_t connectionUserID, const uint8_t* data, si
 	return true;
 }
 
+bool MatchKeys::LocalKeyDiffersFromService() const
+{
+	const auto service = m_serviceKeys.find(m_localUserID);
+	return m_privateKey != nullptr && service != m_serviceKeys.end() && service->second != m_publicKey;
+}
+
 std::vector<int64_t> MatchKeys::AdoptServiceKeys(const std::set<int64_t>& peers)
 {
 	std::vector<int64_t> differed;

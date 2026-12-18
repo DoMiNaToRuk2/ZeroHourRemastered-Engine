@@ -1086,6 +1086,18 @@ bool NetworkMesh::BeginMatchKeys()
 		}
 	}
 	m_matchKeys.SetServiceKeys(serviceKeys);
+	// Every peer checks the local frames against the service copy, so a stale copy would get this client stalled and removed. Leaving the start tells the player now and the resent key serves the next start.
+	if (m_matchKeys.LocalKeyDiffersFromService())
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "[KEYS] The service holds another key for the local user, the key is sent again and the start is left");
+		std::shared_ptr<WebSocket> ws = GenOnlineServicesManager::GetWebSocket();
+		if (ws != nullptr)
+		{
+			ws->SendPeerTransports(true);
+		}
+		EndMatchKeys();
+		return false;
+	}
 	// The service copy wins over an announced key, so a peer that announced another key fails verification everywhere and leaves by the normal rules.
 	for (int64_t userID : m_matchKeys.AdoptServiceKeys(peers))
 	{

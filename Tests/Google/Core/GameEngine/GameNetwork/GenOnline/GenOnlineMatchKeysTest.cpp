@@ -150,6 +150,19 @@ TEST(GenOnlineMatchKeys, AUserWithoutAServiceCopyKeepsTheConnectionKey)
 	EXPECT_TRUE(one.HasPeerKey(3));
 }
 
+TEST(GenOnlineMatchKeys, AStaleServiceCopyOfTheLocalKeyIsFound)
+{
+	MatchKeys one;
+	MatchKeys stale;
+	ASSERT_TRUE(one.BeginLobby(1));
+	ASSERT_TRUE(stale.BeginLobby(1));
+	EXPECT_FALSE(one.LocalKeyDiffersFromService());
+	one.SetServiceKeys(ServiceCopy(one));
+	EXPECT_FALSE(one.LocalKeyDiffersFromService());
+	one.SetServiceKeys(ServiceCopy(stale));
+	EXPECT_TRUE(one.LocalKeyDiffersFromService());
+}
+
 namespace
 {
 std::vector<uint8_t> FromHex(const char* hex)
