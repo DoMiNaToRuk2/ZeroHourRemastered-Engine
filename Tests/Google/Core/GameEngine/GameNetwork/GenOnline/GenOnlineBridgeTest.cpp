@@ -150,17 +150,23 @@ TEST(GenOnlineBridgeTest, AProofOfTheFrameTheAccuserIsStuckOnApplies)
 {
 	EXPECT_TRUE(ProofNamesFrame(9, 2, 70, 9, 2, 70, 100, 100, 514));
 	EXPECT_FALSE(ProofNamesFrame(9, 2, 70, 9, 2, 70, 99, 100, 514));
-	EXPECT_EQ(DecideFrameProof(true, false, true, false), FrameProofAction::Ingest);
+	EXPECT_EQ(DecideFrameProof(true, false, true, false, false), FrameProofAction::Ingest);
 }
 
 TEST(GenOnlineBridgeTest, AProofOfACompleteFrameStoresOrReplacesUntilItIsSettled)
 {
-	EXPECT_EQ(DecideFrameProof(false, false, false, false), FrameProofAction::Reject);
-	EXPECT_EQ(DecideFrameProof(true, false, false, false), FrameProofAction::Ingest);
-	EXPECT_EQ(DecideFrameProof(true, true, true, false), FrameProofAction::Ignore);
-	EXPECT_EQ(DecideFrameProof(true, true, true, true), FrameProofAction::Ignore);
-	EXPECT_EQ(DecideFrameProof(true, true, false, true), FrameProofAction::StoreSignature);
-	EXPECT_EQ(DecideFrameProof(true, true, false, false), FrameProofAction::Replace);
+	EXPECT_EQ(DecideFrameProof(false, false, false, false, false), FrameProofAction::Reject);
+	EXPECT_EQ(DecideFrameProof(true, false, false, false, false), FrameProofAction::Ingest);
+	EXPECT_EQ(DecideFrameProof(true, true, true, false, false), FrameProofAction::Ignore);
+	EXPECT_EQ(DecideFrameProof(true, true, true, true, false), FrameProofAction::Ignore);
+	EXPECT_EQ(DecideFrameProof(true, true, false, true, false), FrameProofAction::StoreSignature);
+	EXPECT_EQ(DecideFrameProof(true, true, false, false, false), FrameProofAction::Replace);
+}
+
+TEST(GenOnlineBridgeTest, AHeldCopyWithAValidSignatureIsNeverReplaced)
+{
+	EXPECT_EQ(DecideFrameProof(true, true, false, false, true), FrameProofAction::Equivocation);
+	EXPECT_EQ(DecideFrameProof(true, true, true, false, true), FrameProofAction::Ignore);
 }
 
 TEST(GenOnlineBridgeTest, ARepeatedProofRequestIsKeptOnceAndAFullQueueKeepsTheNewest)

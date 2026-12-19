@@ -1283,14 +1283,21 @@ Bool ConnectionManager::ingestFrameProof(Int slot, const GenOnlineBridge::FrameP
 	FrameSignature *entry = findFrameSignature(slot, frame.frame);
 	const Bool settled = (entry == nullptr) || !entry->relayed || entry->verified;
 	std::vector<UnsignedByte> held;
-	const Bool sameBytes = complete && buildSignedFrame(slot, frame.frame, held) && (held == proof.signedBytes);
-	switch (GenOnlineBridge::DecideFrameProof(names, complete, settled, sameBytes)) {
+	const Bool builtHeld = complete && buildSignedFrame(slot, frame.frame, held);
+	const Bool sameBytes = builtHeld && (held == proof.signedBytes);
+	const Bool heldVerifies = builtHeld && !settled && !sameBytes && entry->haveSignature
+		&& keys->Verify(signerUserID(slot), &held[0], held.size(), entry->signature);
+	switch (GenOnlineBridge::DecideFrameProof(names, complete, settled, sameBytes, heldVerifies)) {
 		case GenOnlineBridge::FrameProofAction::Reject:
 			return FALSE;
 		case GenOnlineBridge::FrameProofAction::Ignore:
 			return TRUE;
 		case GenOnlineBridge::FrameProofAction::StoreSignature:
 			storeFrameSignature(slot, frame.frame, proof.signature.data(), TRUE);
+			return TRUE;
+		case GenOnlineBridge::FrameProofAction::Equivocation:
+			// The held copy is what the other players run, replacing it here would desync the match.
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "[SECURITY] slot %d signed two different versions of frame %u (equivocation), the held copy stays", slot, frame.frame);
 			return TRUE;
 		case GenOnlineBridge::FrameProofAction::Replace:
 		case GenOnlineBridge::FrameProofAction::Ingest:

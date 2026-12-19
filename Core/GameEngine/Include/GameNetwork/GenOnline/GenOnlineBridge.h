@@ -340,12 +340,13 @@ enum class FrameProofAction
 	Reject,	///< it names another sender, match or frame
 	Ignore,	///< the frame is complete and settled here
 	StoreSignature,	///< the frame is complete with the proven commands and waits for a signature
-	Replace,	///< the frame is complete with other commands than the proven ones
+	Equivocation,	///< the frame is complete with other commands that the author also signed
+	Replace,	///< the frame is complete with other commands that carry no valid signature of the author
 	Ingest	///< the frame is not complete here
 };
 
-// settled means the frame came from its author or its signature already checked out.
-inline FrameProofAction DecideFrameProof(bool namesFrame, bool complete, bool settled, bool sameBytes)
+// settled means the frame came from its author or its signature already checked out, heldVerifies that the signature held with the frame checks out.
+inline FrameProofAction DecideFrameProof(bool namesFrame, bool complete, bool settled, bool sameBytes, bool heldVerifies)
 {
 	if (!namesFrame)
 		return FrameProofAction::Reject;
@@ -353,7 +354,9 @@ inline FrameProofAction DecideFrameProof(bool namesFrame, bool complete, bool se
 		return FrameProofAction::Ingest;
 	if (settled)
 		return FrameProofAction::Ignore;
-	return sameBytes ? FrameProofAction::StoreSignature : FrameProofAction::Replace;
+	if (sameBytes)
+		return FrameProofAction::StoreSignature;
+	return heldVerifies ? FrameProofAction::Equivocation : FrameProofAction::Replace;
 }
 
 // The newest frame in [first, last] that pred accepts, or -1.
