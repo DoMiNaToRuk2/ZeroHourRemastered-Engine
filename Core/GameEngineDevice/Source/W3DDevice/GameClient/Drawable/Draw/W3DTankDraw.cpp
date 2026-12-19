@@ -334,6 +334,7 @@ void W3DTankDraw::updateTreadObjects()
 					if (belt && belt->Class_ID() == RenderObjClass::CLASSID_MESH)
 					{
 						belt->Set_Collision_Type(0);
+						RemasterKeepHostBits keep(robj);
 						robj->Add_Sub_Object_To_Bone(belt, bone);
 					}
 				}
@@ -498,7 +499,10 @@ void W3DRemasterRoadWheels::detach()
 			m_Host->Release_Bone(m_Bone[i]);
 	}
 	else if (m_Model != nullptr && m_Host != nullptr)
+	{
+		RemasterKeepHostBits keep(m_Host);
 		m_Host->Remove_Sub_Object(m_Model);
+	}
 	REF_PTR_RELEASE(m_Model);
 	REF_PTR_RELEASE(m_Host);
 	m_Count = 0;
@@ -603,7 +607,10 @@ void W3DRemasterRoadWheels::update(RenderObjClass* robj, const Drawable* drawabl
 					++m_Count;
 				}
 				wheels->Set_Collision_Type(0);	// never clickable
-				robj->Add_Sub_Object_To_Bone(wheels, bone);
+				{
+					RemasterKeepHostBits keep(robj);
+					robj->Add_Sub_Object_To_Bone(wheels, bone);
+				}
 				m_Model = wheels;	// our own reference, released in remasterRoadWheelsDetach
 				m_AddOn = e.addOn.str();	// the row's string (the row table lives for the whole run)
 #if defined(GENONLINE)
