@@ -3338,6 +3338,35 @@ void GadgetListBoxReset( GameWindow *listbox )
 
 #if defined(GENONLINE)
 //-------------------------------------------------------------------------------------------------
+// GenOnline @feature arcticdolphin 19/12/2026 The cell of a row and column that holds data, or null.
+//-------------------------------------------------------------------------------------------------
+static ListEntryCell *entryCell( GameWindow *listbox, Int row, Int column )
+{
+	ListboxData *list = listbox ? (ListboxData *)listbox->winGetUserData() : nullptr;
+	if( list == nullptr || list->listData == nullptr || row < 0 || row >= list->endPos || column < 0 || column >= list->columns )
+		return nullptr;
+	return list->listData[row].cell ? &list->listData[row].cell[column] : nullptr;
+}
+
+void GadgetListBoxSetEntryAlign( GameWindow *listbox, Int row, Int column, Int align )
+{
+	if( ListEntryCell *cell = entryCell( listbox, row, column ) )
+		cell->align = align;
+}
+
+void GadgetListBoxSetEntryClickable( GameWindow *listbox, Int row, Bool clickable )
+{
+	if( ListEntryCell *cell = entryCell( listbox, row, 0 ) )
+		cell->clickable = clickable;
+}
+
+Bool GadgetListBoxIsEntryClickable( GameWindow *listbox, Int row )
+{
+	const ListEntryCell *cell = entryCell( listbox, row, 0 );
+	return cell != nullptr && cell->clickable;
+}
+
+//-------------------------------------------------------------------------------------------------
 /** Suppress per-entry height/scrollbar recompute until GadgetListBoxEndBatchAdd. */
 //-------------------------------------------------------------------------------------------------
 void GadgetListBoxBeginBatchAdd( GameWindow *listbox )

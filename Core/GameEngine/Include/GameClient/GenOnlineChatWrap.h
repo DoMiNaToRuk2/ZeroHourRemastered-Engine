@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <vector>
 
 class GameWindow;
 
@@ -23,6 +24,13 @@ typedef std::function<Int(const UnicodeString &)> GenOnlineMeasureText;
 UnicodeString GenOnlineLayoutRtlText(const UnicodeString &text, Int maxWidth, const GenOnlineMeasureText &measure);
 // True when the first strong letter of text is right-to-left, so the text reads from the right.
 Bool GenOnlineIsRtlParagraph(const UnicodeString &text);
+
+// Breaks text at spaces into lines no wider than maxWidth, each line starting with the span markers of its own text,
+// so every line draws on its own in the colours and styles of the whole. A word wider than maxWidth keeps a line of its own.
+void GenOnlineWrapSpanText(const UnicodeString &text, Int maxWidth, const GenOnlineMeasureText &measure, std::vector<UnicodeString> &lines);
+
+// GenOnlineWrapSpanText at the width the list wraps its text at, in the font of the list.
+void GenOnlineListWrapLines(GameWindow *list, const UnicodeString &text, std::vector<UnicodeString> &lines);
 
 // GenOnlineBreakLongWords followed by GenOnlineLayoutRtlText at the width of the list column, for a chat list entry.
 UnicodeString GenOnlineChatListText(GameWindow *list, const UnicodeString &text);

@@ -347,7 +347,22 @@ typedef struct _ListEntryCell
 	void						*userData;		// Attach user data to the cell
 	Int							width;				// Used if this is an image and we don't want to use the default
 	Int							height;				// used if this is an image and we don't want ot use the default
+#if defined(GENONLINE)
+	// GenOnline @feature arcticdolphin 19/12/2026 A cell can sit at the left, centre or right of its column and a row can take a click in a text list.
+	Int							align;				// a ListboxAlign, the default centres an image and puts text at the left
+	Bool						clickable;		// set on the first cell, a text list shows the Hand cursor over the row
+#endif
 } ListEntryCell;
+
+#if defined(GENONLINE)
+enum ListboxAlign
+{
+	LISTBOX_ALIGN_DEFAULT = 0,
+	LISTBOX_ALIGN_LEFT,
+	LISTBOX_ALIGN_CENTER,
+	LISTBOX_ALIGN_RIGHT
+};
+#endif
 
 // ListEntryRow ---------------------------------------------------------------
 //-----------------------------------------------------------------------------

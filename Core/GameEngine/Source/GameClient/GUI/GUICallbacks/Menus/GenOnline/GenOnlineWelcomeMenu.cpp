@@ -34,6 +34,7 @@
 #include "GameClient/GenOnlineFeedbackDialog.h"
 #include "GameClient/GenOnlineMiniProfile.h"
 #include "GameClient/GenOnlineRankProgress.h"
+#include "GameClient/GenOnlineChatWrap.h"
 #include "GameClient/GenOnlineMotd.h"
 #include "GameClient/GenOnlineMotdImages.h"
 #include "GameClient/GenOnlineUserSection.h"
@@ -467,6 +468,9 @@ static void shutdownComplete( WindowLayout *layout )
 //-------------------------------------------------------------------------------------------------
 
 static Int s_shownMOTDRevision = -1;
+// The web address each message row opens on a click, empty for a row without a link.
+static std::vector<AsciiString> s_motdLinks;
+static UnsignedInt s_motdLinkOpenedAt = 0;
 
 static void updateNumPlayersOnline()
 {
@@ -478,9 +482,32 @@ static void updateNumPlayersOnline()
 		std::vector<GenOnlineMotdRow> rows;
 		GenOnlineMotdRows(motd, GameSpyColor[GSCOLOR_MOTD], rows);
 		std::vector<std::string> imageIds;
+		std::vector<Int> listRows;
+		s_motdLinks.clear();
 		for (const GenOnlineMotdRow &row : rows)
 		{
-			GadgetListBoxAddEntryText(listboxInfo, row.text, row.color, -1, -1);
+			// A line at the centre or the right is one list row per wrapped line, so every line sits there on its own.
+			std::vector<UnicodeString> lines;
+			if (row.align >= 0 && row.imageId.isEmpty())
+				GenOnlineListWrapLines(listboxInfo, row.text, lines);
+			else
+				lines.push_back(row.text);
+			listRows.push_back(-1);
+			for (const UnicodeString &line : lines)
+			{
+				// A full list refuses the row and answers -1.
+				const Int added = GadgetListBoxAddEntryText(listboxInfo, line, row.color, -1, -1);
+				if (added < 0)
+					break;
+				if (listRows.back() < 0)
+					listRows.back() = added;
+				s_motdLinks.resize(added + 1);
+				s_motdLinks[added] = row.linkUrl;
+				if (!row.linkUrl.isEmpty())
+					GadgetListBoxSetEntryClickable(listboxInfo, added, TRUE);
+				if (row.imageId.isEmpty() && row.align >= 0)
+					GadgetListBoxSetEntryAlign(listboxInfo, added, 0, row.align == 0 ? LISTBOX_ALIGN_CENTER : LISTBOX_ALIGN_RIGHT);
+			}
 			if (!row.imageId.isEmpty())
 				imageIds.push_back(row.imageId.str());
 		}
@@ -489,17 +516,21 @@ static void updateNumPlayersOnline()
 		const Int revision = s_shownMOTDRevision;
 		for (size_t i = 0; i < rows.size(); ++i)
 		{
-			if (rows[i].imageId.isEmpty())
+			if (rows[i].imageId.isEmpty() || listRows[i] < 0)
 				continue;
-			const Int rowIndex = (Int)i;
-			GenOnlineMotdImages::Request(rows[i].imageId.str(), [revision, rowIndex](const Image *image, Int width, Int height)
+			const Int rowIndex = listRows[i];
+			const Int align = rows[i].align < 0 ? LISTBOX_ALIGN_LEFT : rows[i].align > 0 ? LISTBOX_ALIGN_RIGHT : LISTBOX_ALIGN_CENTER;
+			GenOnlineMotdImages::Request(rows[i].imageId.str(), [revision, rowIndex, align](const Image *image, Int width, Int height)
 				{
 					// The row only belongs to the image while the same message shows in the open screen.
 					if (!s_welcomeOpen || listboxInfo == nullptr || s_shownMOTDRevision != revision || rowIndex >= GadgetListBoxGetNumEntries(listboxInfo))
 						return;
+					// Image pixels are 800x600 layout pixels, so an image keeps its share of the list at every resolution as in the portal preview.
 					Int fitWidth, fitHeight;
-					GenOnlineMotdImages::FitWidth(width, height, GadgetListBoxGetColumnWidth(listboxInfo, 0) - 2, fitWidth, fitHeight);
+					GenOnlineMotdImages::FitWidth(GameWindowManager::winScaleLayoutSize(width), GameWindowManager::winScaleLayoutSize(height),
+						GadgetListBoxGetColumnWidth(listboxInfo, 0) - 2, fitWidth, fitHeight);
 					GadgetListBoxAddEntryImage(listboxInfo, image, rowIndex, 0, fitHeight, fitWidth);
+					GadgetListBoxSetEntryAlign(listboxInfo, rowIndex, 0, align);
 				});
 		}
 	}
@@ -908,6 +939,22 @@ WindowMsgHandledType GenOnlineWelcomeMenuSystem( GameWindow *window, UnsignedInt
 					*(Bool *)mData2 = TRUE;
 
 				return MSG_HANDLED;
+			}
+
+		case GLM_SELECTED:
+			{
+				// A click on a message row with a link opens its web address once, a double click included.
+				GameWindow *control = (GameWindow *)mData1;
+				const Int row = (Int)mData2;
+				if (control != listboxInfo || row < 0)
+					break;
+				if (row < (Int)s_motdLinks.size() && !s_motdLinks[row].isEmpty() && timeGetTime() - s_motdLinkOpenedAt > GetDoubleClickTime())
+				{
+					s_motdLinkOpenedAt = timeGetTime();
+					ShellExecuteA(nullptr, "open", s_motdLinks[row].str(), nullptr, nullptr, SW_SHOWNORMAL);
+				}
+				GadgetListBoxSetSelected(listboxInfo, -1);
+				break;
 			}
 
 		case GBM_SELECTED:
