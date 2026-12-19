@@ -48,7 +48,8 @@
 #include "GameNetwork/NetCommandWrapperList.h"
 #include "GameNetwork/networkutil.h"
 #if defined(GENONLINE)
-#include "AdaptiveQualityLevels.h"
+#include "Common/AdaptiveQuality.h"
+#include "Common/LogicCapacityModel.h"
 #include "GameNetwork/TransportFactory.h"
 #endif
 #include "GameLogic/GameLogic.h"
@@ -433,6 +434,7 @@ void ConnectionManager::init()
 		m_latencyAverages[i] = 0.0; // using zero since all floating point standards should be able to specify 0.0 accurately.
 #if defined(GENONLINE)
 		m_runAheadMetricsReceived[i] = FALSE;
+		m_logicCapacity[i] = LogicCapacityModel::UNKNOWN;
 #endif
 	}
 	m_smallestPacketArrivalCushion = -1;
@@ -609,6 +611,7 @@ void ConnectionManager::reset()
 #if defined(GENONLINE)
 	for (i = 0; i < (UnsignedInt)MAX_SLOTS; ++i) {
 		m_runAheadMetricsReceived[i] = FALSE;
+		m_logicCapacity[i] = LogicCapacityModel::UNKNOWN;
 	}
 #endif
 
@@ -2018,6 +2021,9 @@ void ConnectionManager::processRunAheadMetrics(NetRunAheadMetricsCommandMsg *msg
 		m_fpsAverages[playerID] = msg->getAverageFps();
 #if defined(GENONLINE)
 		m_runAheadMetricsReceived[playerID] = TRUE;
+		if (msg->getLogicCapacity() != LogicCapacityModel::UNKNOWN) {
+			m_logicCapacity[playerID] = msg->getLogicCapacity();
+		}
 #endif
 #if defined(GENONLINE)
 		if (timeGetTime() >= m_ctlIgnoreUntil) {
@@ -3019,21 +3025,27 @@ void ConnectionManager::updateRunAhead(Int oldRunAhead, Int frameRate, Bool didS
 			Int minFpsPlayer;
 			getMinimumFps(minFps, minFpsPlayer);
 #if defined(GENONLINE)
-			// GenOnline @bugfix arcticdolphin 19/12/2026 The rate follows the logic frames a client can run, which is its drawn frames times the frames one drawn frame catches up.
-			// A match without a remote player keeps the full rate.
-			// shortcut: assumes every client catches up the level 0 frames, report the own catch-up in the metrics if a client lags behind.
+			// GenOnline @bugfix arcticdolphin 20/12/2026 The rate follows the lowest logic capacity a player measured, not the drawn frames, and a match without a remote player keeps the full rate.
+			m_logicCapacity[m_localSlot] = AdaptiveQuality::get().logicCapacity();
 			Bool hasRemotePlayer = FALSE;
-			for (Int remoteSlot = 0; remoteSlot < MAX_SLOTS; ++remoteSlot) {
-				if (remoteSlot != m_localSlot && isPlayerConnected(remoteSlot)) {
+			Int minCapacity = LogicCapacityModel::UNKNOWN;
+			for (Int capacitySlot = 0; capacitySlot < MAX_SLOTS; ++capacitySlot) {
+				const Bool inGame = (capacitySlot == m_localSlot) || isPlayerConnected(capacitySlot);
+				if (!inGame) {
+					continue;
+				}
+				if (capacitySlot != m_localSlot) {
 					hasRemotePlayer = TRUE;
 				}
+				const Int capacity = m_logicCapacity[capacitySlot];
+				if (capacity != LogicCapacityModel::UNKNOWN && (minCapacity == LogicCapacityModel::UNKNOWN || capacity < minCapacity)) {
+					minCapacity = capacity;
+					minFpsPlayer = capacitySlot;
+				}
 			}
-			if (!hasRemotePlayer) {
-				minFps = frameRate;
-			} else if (minFps > 0) {
-				minFps *= AdaptiveQualityLevels::catchUpFrames(0);
-			}
-#endif
+			DEBUG_LOG_LEVEL(DEBUG_LEVEL_NET, ("ConnectionManager::updateRunAhead - max latency = %f, min fps = %d, min capacity = %d, min capacity player = %d old FPS = %d", getMaximumLatency(), minFps, minCapacity, minFpsPlayer, frameRate));
+			minFps = LogicCapacityRate::choose(minCapacity, hasRemotePlayer != FALSE, frameRate, MIN_LOGIC_FRAMES, TheNetwork->getFrameRate());
+#else
 			DEBUG_LOG_LEVEL(DEBUG_LEVEL_NET, ("ConnectionManager::updateRunAhead - max latency = %f, min fps = %d, min fps player = %d old FPS = %d", getMaximumLatency(), minFps, minFpsPlayer, frameRate));
 			if ((minFps >= ((frameRate * 9) / 10)) && (minFps < frameRate)) {
 				// if the minimum fps is within 10% of the desired framerate, then keep the current minimum fps.
@@ -3041,9 +3053,6 @@ void ConnectionManager::updateRunAhead(Int oldRunAhead, Int frameRate, Bool didS
 			}
 
 			// TheSuperHackers @info this clamps the logic time scale fps in network games
-#if defined(GENONLINE)
-			minFps = clamp<Int>(MIN_LOGIC_FRAMES, minFps, TheNetwork->getFrameRate());
-#else
 			minFps = clamp<Int>(MIN_LOGIC_FRAMES, minFps, TheGlobalData->m_framesPerSecondLimit);
 #endif
 			DEBUG_LOG_LEVEL(DEBUG_LEVEL_NET, ("ConnectionManager::updateRunAhead - minFps after adjustment is %d", minFps));
@@ -3239,6 +3248,7 @@ void ConnectionManager::updateRunAhead(Int oldRunAhead, Int frameRate, Bool didS
 				}
 				msg->setStallMs(stallMs);
 				msg->setScreenshot(screenshot);
+				msg->setLogicCapacity(AdaptiveQuality::get().logicCapacity());
 			}
 #endif
 

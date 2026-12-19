@@ -1150,7 +1150,7 @@ void GameEngine::update()
 				}
 				++caughtUp;
 			}
-			AdaptiveQuality::get().addOwn(aqCatchUpStart - aqLogicStart);
+			AdaptiveQuality::get().addLogic(aqCatchUpStart - aqLogicStart);
 			AdaptiveQuality::get().addCatchUp(AdaptiveQuality::now() - aqCatchUpStart, caughtUp);
 			TheFramePacer->setCaughtUpLogicFrames(caughtUp);
 		}
@@ -1250,6 +1250,9 @@ void GameEngine::execute()
 				}
 			}
 
+#if defined(GENONLINE)
+			AdaptiveQuality::get().workEnd();
+#endif
 			TheFramePacer->update();
 #if defined(GENONLINE)
 			AdaptiveQuality::get().frameEnd();

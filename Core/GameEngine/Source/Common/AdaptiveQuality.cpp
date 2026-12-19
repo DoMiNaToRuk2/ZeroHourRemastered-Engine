@@ -9,6 +9,7 @@
 #include "GameClient/InGameUI.h"
 #include "GameLogic/GameLogic.h"
 #include "GameNetwork/GenOnline/GenOnlineLobbyInterface.h"
+#include "GameNetwork/NetworkInterface.h"
 
 #include <algorithm>
 
@@ -64,6 +65,10 @@ AdaptiveQuality::AdaptiveQuality()
 	m_freq = f.QuadPart;
 	m_ownTicks = 0;
 	m_presentTicks = 0;
+	m_frameBeginTicks = 0;
+	m_frameLogicTicks = 0;
+	m_frameLogicFrames = 0;
+	m_capacityWindowStart = 0;
 	m_secondStart = 0;
 	m_matchStart = 0;
 	m_networkWait = FALSE;
@@ -128,6 +133,38 @@ void AdaptiveQuality::frameBegin()
 	m_ownTicks = 0;
 	m_presentTicks = 0;
 	m_networkWait = FALSE;
+	m_frameBeginTicks = now();
+	m_frameLogicTicks = 0;
+	m_frameLogicFrames = 0;
+}
+
+void AdaptiveQuality::workEnd()
+{
+	// The capacity counts in network games only, where the network frame rate follows the slowest player.
+	if (TheNetwork == nullptr || TheGameLogic == nullptr || !TheGameLogic->isInGame())
+	{
+		m_capacity.reset();
+		m_capacityWindowStart = 0;
+		return;
+	}
+	// A paused game runs no logic frames and says nothing about the capacity.
+	if (TheGameLogic->isGamePaused() || m_frameBeginTicks == 0)
+	{
+		return;
+	}
+
+	const long long t = now();
+	const double toMs = 1000.0 / (double)m_freq;
+	m_capacity.addFrame((double)(t - m_frameBeginTicks) * toMs, (double)m_frameLogicTicks * toMs, m_frameLogicFrames);
+	if (m_capacityWindowStart == 0)
+	{
+		m_capacityWindowStart = t;
+	}
+	else if (t - m_capacityWindowStart >= m_freq)
+	{
+		m_capacity.closeWindow(catchUpFrames());
+		m_capacityWindowStart = t;
+	}
 }
 
 Bool AdaptiveQuality::shouldSkipRender()
@@ -510,5 +547,6 @@ Bool AdaptiveQuality::getOverlay(AdaptiveQualityOverlay& out) const
 	out.catchUpFrames = catchUpFrames();
 	out.catchUpPerSec = m_lastCatchUpFrames;
 	out.catchUpMs = (float)m_lastCatchUpMs;
+	out.logicCapacity = m_capacity.capacity();
 	return TRUE;
 }

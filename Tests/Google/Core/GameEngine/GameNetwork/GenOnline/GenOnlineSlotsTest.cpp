@@ -198,6 +198,45 @@ TEST(GenOnlineSlots, RelayTakesTwoBytesInTwelveSlotGame)
 
 namespace
 {
+// Sends a run ahead metrics message through the wire format and returns the logic capacity the reader gets.
+Int roundTripLogicCapacity(Int capacity)
+{
+	NetRunAheadMetricsCommandMsg *msg = newInstance(NetRunAheadMetricsCommandMsg);
+	msg->setPlayerID(1);
+	msg->setID(3);
+	msg->setAverageLatency(0.05f);
+	msg->setAverageFps(144);
+	msg->setStallMs(12);
+	msg->setLogicCapacity(capacity);
+	NetCommandRef *ref = NEW_NETCOMMANDREF(msg);
+	msg->detach();
+	std::vector<UnsignedByte> bytes(ref->getCommand()->getSizeForNetPacket());
+	bytes.resize(ref->getCommand()->copyBytesForNetPacket(&bytes[0], *ref));
+	deleteInstance(ref);
+
+	NetCommandRef *read = NetPacket::ConstructNetCommandMsgFromRawData(&bytes[0], (UnsignedInt)bytes.size());
+	EXPECT_NE(read, nullptr);
+	if (read == nullptr)
+		return -1;
+	const NetRunAheadMetricsCommandMsg *readMsg = static_cast<const NetRunAheadMetricsCommandMsg *>(read->getCommand());
+	EXPECT_EQ(readMsg->getAverageFps(), 144);
+	EXPECT_EQ(readMsg->getStallMs(), 12);
+	const Int readCapacity = readMsg->getLogicCapacity();
+	deleteInstance(read);
+	return readCapacity;
+}
+}
+
+TEST(GenOnlineSlots, RunAheadMetricsCarryTheLogicCapacity)
+{
+	EXPECT_EQ(roundTripLogicCapacity(0), 0);
+	EXPECT_EQ(roundTripLogicCapacity(87), 87);
+	NetworkSlots slots(12);
+	EXPECT_EQ(roundTripLogicCapacity(212), 212);
+}
+
+namespace
+{
 
 // The map path of the options string goes through the file systems, so the fixture sets them up on a scratch folder.
 class GenOnlineGameInfoString : public FileSystemTestFixture

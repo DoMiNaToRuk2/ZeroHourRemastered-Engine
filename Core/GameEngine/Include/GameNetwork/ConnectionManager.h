@@ -301,6 +301,7 @@ private:
 	Int  m_fpsAverages[MAX_SLOTS];
 #if defined(GENONLINE)
 	Bool m_runAheadMetricsReceived[MAX_SLOTS];
+	Int m_logicCapacity[MAX_SLOTS];	///< logic frames per second each player can run, LogicCapacityModel::UNKNOWN before its first report
 #endif
 	Int  m_minFpsPlayer;
 	Int  m_minFps;

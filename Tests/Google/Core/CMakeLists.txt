@@ -6,6 +6,7 @@ set(COREI_GOOGLETEST_SRC
     GameEngine/Common/LocalFileSharingTest.cpp
     GameEngine/Common/FramePacerTest.cpp
     GameEngine/Common/AdaptiveQualityModelTest.cpp
+    GameEngine/Common/LogicCapacityModelTest.cpp
     GameEngine/Common/FileSystemTest.cpp
     GameEngine/Common/FileSystemTestFixture.h
     GameEngine/Common/INITest.cpp
