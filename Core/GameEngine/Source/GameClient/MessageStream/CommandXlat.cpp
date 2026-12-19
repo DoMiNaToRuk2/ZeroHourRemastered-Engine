@@ -292,7 +292,7 @@ bool changeMaxRenderFps(FpsValueChange change)
 	TheFramePacer->keepPlayerFramesPerSecondLimit();
     // Save to GO settings, SH does not save it yet
     // TODO_GENONLINE: Remove this, SH saves it now
-    GenOnlineServicesManager::Settings.Graphics_SetFPS(maxRenderFps, TheWritableGlobalData->m_useFpsLimit);
+    GenOnlineServicesManager::Settings.Graphics_SetFPS(maxRenderFps);
 #endif
 
 	UnicodeString message;

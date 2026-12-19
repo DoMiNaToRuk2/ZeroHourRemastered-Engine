@@ -1224,7 +1224,7 @@ static void optionFrameRateApply(int fps)
 	TheFramePacer->setFramesPerSecondLimit(fps);
 	TheWritableGlobalData->m_useFpsLimit = (fps != static_cast<int>(RenderFpsPreset::UncappedFpsValue));
 	TheFramePacer->keepPlayerFramesPerSecondLimit();
-	settings.Graphics_SetFPS(fps, TheWritableGlobalData->m_useFpsLimit);
+	settings.Graphics_SetFPS(fps);
 }
 
 // The options menu saves the antialiasing level from the same combo box, and the mode change applies it to the running device.

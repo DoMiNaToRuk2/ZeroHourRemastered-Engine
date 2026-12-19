@@ -37,7 +37,6 @@
 #define SETTINGS_KEY_OBSERVER_NOTIFICATION_MILESTONE "notification_milestone"
 
 #define SETTINGS_KEY_RENDER "render"
-#define SETTINGS_KEY_RENDER_LIMIT_FRAMERATE "limit_framerate"
 #define SETTINGS_KEY_RENDER_FRAMERATE_LIMIT_FPS_VAL "fps_limit"
 #define SETTINGS_KEY_RENDER_ADAPTIVE_QUALITY "adaptive_quality"
 #define SETTINGS_KEY_RENDER_VSYNC "vsync"
@@ -175,7 +174,6 @@ static const std::vector<GenOnlineClientFile::KnownKey>& ClientFileKeys()
 		{ SETTINGS_KEY_OBSERVER "." SETTINGS_KEY_OBSERVER_NOTIFICATION_SPECIAL_POWER_PURCHASE, ValueType::Boolean },
 		{ SETTINGS_KEY_OBSERVER "." SETTINGS_KEY_OBSERVER_NOTIFICATION_MILESTONE, ValueType::Boolean },
 		{ SETTINGS_KEY_RENDER, ValueType::Object },
-		{ SETTINGS_KEY_RENDER "." SETTINGS_KEY_RENDER_LIMIT_FRAMERATE, ValueType::Boolean },
 		{ SETTINGS_KEY_RENDER "." SETTINGS_KEY_RENDER_FRAMERATE_LIMIT_FPS_VAL, ValueType::Number },
 		{ SETTINGS_KEY_RENDER "." SETTINGS_KEY_RENDER_ADAPTIVE_QUALITY, ValueType::Boolean },
 		{ SETTINGS_KEY_RENDER "." SETTINGS_KEY_RENDER_VSYNC, ValueType::Boolean },
@@ -390,11 +388,6 @@ void GenOnlineSettings::Load(void)
 			if (jsonSettings.contains(SETTINGS_KEY_RENDER))
 			{
 				auto renderSettings = jsonSettings[SETTINGS_KEY_RENDER];
-
-				if (renderSettings.contains(SETTINGS_KEY_RENDER_LIMIT_FRAMERATE))
-				{
-					m_Render_LimitFramerate = renderSettings[SETTINGS_KEY_RENDER_LIMIT_FRAMERATE];
-				}
 
 				if (renderSettings.contains(SETTINGS_KEY_RENDER_FRAMERATE_LIMIT_FPS_VAL))
 				{
@@ -743,7 +736,6 @@ void GenOnlineSettings::Load(void)
 		m_Camera_MaxHeight_LobbyHost = GENONLINE_DEFAULT_LOBBY_CAMERA_ZOOM;
 		m_bDebugMode = false;
 		m_bStatsExport = false;
-		m_Render_LimitFramerate = true;
 		m_Render_FramerateLimit_FPSVal = 60;
 		m_Render_AdaptiveQuality = true;
 		m_Render_SuperweaponEffects = false;
@@ -977,7 +969,6 @@ bool GenOnlineSettings::Save()
 		{
 			SETTINGS_KEY_RENDER,
 				{
-					{SETTINGS_KEY_RENDER_LIMIT_FRAMERATE, m_Render_LimitFramerate},
 					{SETTINGS_KEY_RENDER_FRAMERATE_LIMIT_FPS_VAL, m_Render_FramerateLimit_FPSVal},
 					{SETTINGS_KEY_RENDER_ADAPTIVE_QUALITY, m_Render_AdaptiveQuality},
 					{SETTINGS_KEY_RENDER_VSYNC, m_Render_VSync},

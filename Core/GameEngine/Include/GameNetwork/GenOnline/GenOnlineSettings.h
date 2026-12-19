@@ -74,10 +74,10 @@ public:
 	void Observer_SetStatsFontSize(int fontSize);
 	void Observer_SetNotificationFontSize(int fontSize);
 
-	void Graphics_SetFPS(int fpsLimit, bool bLimitFramerate)
+	// The uncapped preset value stands for no limit, and FPSLimit in Options.ini keeps the on/off switch.
+	void Graphics_SetFPS(int fpsLimit)
 	{
 		m_Render_FramerateLimit_FPSVal = fpsLimit;
-		m_Render_LimitFramerate = bLimitFramerate;
 		Save();
 	}
 
@@ -90,7 +90,6 @@ public:
 		}
 	}
 
-	bool Graphics_LimitFramerate() const { return m_Render_LimitFramerate; }
 	// render.backend is "d3d9ex" for the linked D3D9Ex translation layer or "d3d8" for the system d3d8.dll, read once at startup.
 	bool Render_UseD3D9Ex() const { return m_Render_Backend != "d3d8"; }
 	// render.fullscreen_mode is "borderless" for a borderless window over the monitor or "exclusive", and only the D3D9Ex backend has borderless.
@@ -106,15 +105,7 @@ public:
 	bool Graphics_Sharpen() const { return m_Render_Sharpen; }
 	bool Graphics_VSync() const { return m_Render_VSync; }
 	void Graphics_SetVSync(bool vsync) { m_Render_VSync = vsync; }
-	int Graphics_GetFPSLimit() const
-	{
-		if (!m_Render_LimitFramerate)
-		{
-			return 1000000;
-		}
-
-		return m_Render_FramerateLimit_FPSVal;
-	}
+	int Graphics_GetFPSLimit() const { return m_Render_FramerateLimit_FPSVal; }
 
 	// The plugins list in settings.client.json, empty when no plugin DLL loads and GenOnline Anti-Cheat is the anticheat.
 	const std::vector<GenOnlinePluginRoles::PluginEntry>& GetPlugins() const { return m_Plugins; }
@@ -238,7 +229,6 @@ private:
 	bool m_bStatsExport = false;
 	bool m_bLocalApiEnabled = false;
 
-	bool m_Render_LimitFramerate = true;
 	bool m_Render_AdaptiveQuality = true;
 	bool m_Render_SuperweaponEffects = false;
 	bool m_Render_SunShadows = false;

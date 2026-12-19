@@ -6,7 +6,7 @@ linked into the game turns them into Direct3D 9Ex calls. The layer is based on [
 
 ## Settings
 
-Both keys live in the `render` object of `%LOCALAPPDATA%\genonline\settings.client.json`, next to `limit_framerate`,
+Both keys live in the `render` object of `%LOCALAPPDATA%\genonline\settings.client.json`, next to
 `fps_limit` and `adaptive_quality`. `backend` is read once at startup, so a change needs a restart. The Display mode of the
 Options menu writes `fullscreen_mode` and `display.windowed` and switches the running game between fullscreen, windowed
 and borderless windowed without a restart.
