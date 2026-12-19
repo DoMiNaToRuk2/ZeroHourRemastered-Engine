@@ -397,6 +397,9 @@ private:
 	void signLocalFrame(NetFrameCommandMsg *frameInfo);
 	void serviceFrameProofs();	///< Answers the frames the service asks the local player to prove and takes in the proofs peers sent.
 	Bool ingestFrameProof(Int slot, const GenOnlineBridge::FrameProof &proof);
+	Bool buildCounterProof(Int slot, GenOnlineBridge::FrameProof &out);
+	SlotMaskType receivedRelayOf(Int author);
+	Bool m_ingestingProof;	///< A proven frame is going through the receive path.
 	void receiveCommand(NetCommandRef *cmd, Int senderSlot);
 	void signLocalChat(NetChatCommandMsg *msg);
 	Bool buildSignedLeave(Int slot, std::vector<UnsignedByte> &out);

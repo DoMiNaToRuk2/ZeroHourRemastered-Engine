@@ -267,3 +267,27 @@ TEST(GenOnlineMatchKeys, AMalformedSignedFrameIsRejected)
 	EXPECT_FALSE(GenOnlineSignedBytes::ParseFrame(many, frame));
 	EXPECT_FALSE(GenOnlineSignedBytes::ParseFrame(std::vector<uint8_t>(), frame));
 }
+
+// Shared with the service tests: the counter proof of the accuser, match 0x0123456789abcdef, user 7777, slot 1, frame 299, no commands, same key.
+TEST(GenOnlineMatchKeys, TheGoldenCounterProofIsBuiltAndVerified)
+{
+	const std::vector<uint8_t> expected = FromHex("474f534601efcdab8967452301611e000000000000012b0100000000");
+	const std::vector<uint8_t> publicKey = FromHex("79b5562e8fe654f94078b112e8a98ba7901f853ae695bed7e0e3910bad049664");
+	const std::vector<uint8_t> signature = FromHex("a869243bb180e42ade7d35bd05cd538383a8c3b8024f6f6d750ff1b382ed30a6"
+		"73a5ff74cdc2caa80b27c1f4cc88086ca62a729ff3f768b670878a728c1c420a");
+
+	std::vector<uint8_t> built;
+	GenOnlineSignedBytes::AppendHeader(built, 'F', 0x0123456789abcdefULL, 7777, 1);
+	GenOnlineSignedBytes::AppendLittleEndian(built, 299, 4);
+	GenOnlineSignedBytes::AppendLittleEndian(built, 0, 2);
+	EXPECT_EQ(built, expected);
+
+	MatchKeys verifier;
+	ASSERT_TRUE(verifier.BeginLobby(1));
+	std::map<int64_t, std::array<uint8_t, MatchKeys::PUBLIC_KEY_SIZE>> service;
+	std::copy(publicKey.begin(), publicKey.end(), service[7777].begin());
+	verifier.SetServiceKeys(service);
+	verifier.AdoptServiceKeys({ 7777 });
+	ASSERT_TRUE(verifier.BeginMatch(0x0123456789abcdefULL, { 7777 }));
+	EXPECT_TRUE(verifier.Verify(7777, built.data(), built.size(), signature.data()));
+}

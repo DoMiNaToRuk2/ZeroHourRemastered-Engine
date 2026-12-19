@@ -229,3 +229,20 @@ TEST(GenOnlineReferee, ReadsProveFrameAndRelayedProofs)
 	EXPECT_EQ(bridged.frameProof->signedBytes, "AQID");
 	EXPECT_EQ(bridged.frameProof->signature, "BAUG");
 }
+
+TEST(GenOnlineReferee, SendsACounterProofBesideTheFrameProof)
+{
+	GenOnlineRealtime::BridgePacketRequest request;
+	EXPECT_FALSE(nlohmann::json(request).contains("counterProof"));
+	GenOnlineRealtime::BridgeFrameProof counter;
+	counter.frame = 299;
+	counter.signedBytes = "AQID";
+	counter.signature = "BAUG";
+	request.counterProof = counter;
+	const nlohmann::json expected = { { "frame", 299 }, { "signed", "AQID" }, { "signature", "BAUG" } };
+	EXPECT_EQ(nlohmann::json(request).at("counterProof"), expected);
+	EXPECT_FALSE(nlohmann::json(request).contains("frameProof"));
+
+	const nlohmann::json forwarded = { { "matchId", 9 }, { "from", 71 }, { "attempt", 1 }, { "payload", "AQ==" }, { "counterProof", expected } };
+	EXPECT_NO_THROW((void)forwarded.get<GenOnlineRealtime::BridgePacketEvent>());
+}

@@ -135,14 +135,66 @@ TEST(GenOnlineBridgeTest, ProofRequestsAndReceivedProofsBelongToTheirMatch)
 	EXPECT_EQ(proofs.TakeReceived(10).size(), size_t(ProofBook::MaxQueued));
 }
 
-TEST(GenOnlineBridgeTest, AProofFeedsOnlyAnIncompleteFrameAheadOfItsOwnSender)
+TEST(GenOnlineBridgeTest, AProofNamesOnlyItsSenderAndAFrameInTheWindow)
 {
-	EXPECT_TRUE(IngestsFrameProof(9, 2, 70, 9, 2, 70, 101, 100, 514, false));
-	EXPECT_FALSE(IngestsFrameProof(9, 2, 70, 9, 2, 70, 101, 100, 514, true));
-	EXPECT_FALSE(IngestsFrameProof(9, 2, 70, 8, 2, 70, 101, 100, 514, false));
-	EXPECT_FALSE(IngestsFrameProof(9, 2, 70, 9, 3, 70, 101, 100, 514, false));
-	EXPECT_FALSE(IngestsFrameProof(9, 2, 70, 9, 2, 71, 101, 100, 514, false));
-	EXPECT_FALSE(IngestsFrameProof(9, 2, 70, 9, 2, 70, 99, 100, 514, false));
-	EXPECT_FALSE(IngestsFrameProof(9, 2, 70, 9, 2, 70, 614, 100, 514, false));
-	EXPECT_FALSE(IngestsFrameProof(9, -1, 70, 9, -1, 70, 101, 100, 514, false));
+	EXPECT_TRUE(ProofNamesFrame(9, 2, 70, 9, 2, 70, 101, 100, 514));
+	EXPECT_FALSE(ProofNamesFrame(9, 2, 70, 8, 2, 70, 101, 100, 514));
+	EXPECT_FALSE(ProofNamesFrame(9, 2, 70, 9, 3, 70, 101, 100, 514));
+	EXPECT_FALSE(ProofNamesFrame(9, 2, 70, 9, 2, 71, 101, 100, 514));
+	EXPECT_FALSE(ProofNamesFrame(9, 2, 70, 9, 2, 70, 614, 100, 514));
+	EXPECT_TRUE(ProofNamesFrame(9, 2, 70, 9, 2, 70, 613, 100, 514));
+	EXPECT_FALSE(ProofNamesFrame(9, -1, 70, 9, -1, 70, 101, 100, 514));
+}
+
+TEST(GenOnlineBridgeTest, AProofOfTheFrameTheAccuserIsStuckOnApplies)
+{
+	EXPECT_TRUE(ProofNamesFrame(9, 2, 70, 9, 2, 70, 100, 100, 514));
+	EXPECT_FALSE(ProofNamesFrame(9, 2, 70, 9, 2, 70, 99, 100, 514));
+	EXPECT_EQ(DecideFrameProof(true, false, true, false), FrameProofAction::Ingest);
+}
+
+TEST(GenOnlineBridgeTest, AProofOfACompleteFrameStoresOrReplacesUntilItIsSettled)
+{
+	EXPECT_EQ(DecideFrameProof(false, false, false, false), FrameProofAction::Reject);
+	EXPECT_EQ(DecideFrameProof(true, false, false, false), FrameProofAction::Ingest);
+	EXPECT_EQ(DecideFrameProof(true, true, true, false), FrameProofAction::Ignore);
+	EXPECT_EQ(DecideFrameProof(true, true, true, true), FrameProofAction::Ignore);
+	EXPECT_EQ(DecideFrameProof(true, true, false, true), FrameProofAction::StoreSignature);
+	EXPECT_EQ(DecideFrameProof(true, true, false, false), FrameProofAction::Replace);
+}
+
+TEST(GenOnlineBridgeTest, ARepeatedProofRequestIsKeptOnceAndAFullQueueKeepsTheNewest)
+{
+	ProofBook proofs;
+	proofs.Request(9, 70, 150);
+	proofs.Request(9, 70, 150);
+	proofs.Request(9, 71, 150);
+	EXPECT_EQ(proofs.TakeRequests(9).size(), 2u);
+	for (uint32_t frame = 0; frame < ProofBook::MaxQueued + 2; ++frame)
+		proofs.Request(9, 70, frame);
+	const auto requests = proofs.TakeRequests(9);
+	ASSERT_EQ(requests.size(), size_t(ProofBook::MaxQueued));
+	EXPECT_EQ(requests.front().second, 2u);
+	EXPECT_EQ(requests.back().second, uint32_t(ProofBook::MaxQueued + 1));
+}
+
+TEST(GenOnlineBridgeTest, ACounterProofGoesOnceToItsPeer)
+{
+	ProofBook proofs;
+	FrameProof counter;
+	counter.frame = 299;
+	proofs.CounterTo(9, 70, counter);
+	FrameProof out;
+	EXPECT_FALSE(proofs.NextCounter(9, 71, out));
+	EXPECT_FALSE(proofs.NextCounter(8, 70, out));
+	ASSERT_TRUE(proofs.NextCounter(9, 70, out));
+	EXPECT_EQ(out.frame, 299u);
+	EXPECT_FALSE(proofs.NextCounter(9, 70, out));
+}
+
+TEST(GenOnlineBridgeTest, TheCounterProofIsTheNewestSignedFrame)
+{
+	EXPECT_EQ(NewestFrame(100, 200, [](uint32_t frame) { return frame == 150 || frame == 120; }), 150);
+	EXPECT_EQ(NewestFrame(0, 10, [](uint32_t frame) { return frame == 0; }), 0);
+	EXPECT_EQ(NewestFrame(100, 200, [](uint32_t) { return false; }), -1);
 }

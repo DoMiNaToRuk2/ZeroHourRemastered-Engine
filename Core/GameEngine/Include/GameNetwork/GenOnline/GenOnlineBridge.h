@@ -233,13 +233,17 @@ public:
 		return true;
 	}
 
-	// The service asks for a proof of frame to peer.
+	// The service asks for a proof of frame to peer, a repeated request is kept once and a full queue drops its oldest.
 	void Request(uint64_t match, int64_t peer, uint32_t frame)
 	{
 		std::lock_guard<std::mutex> lock(m_mutex);
 		Begin(match);
-		if (m_requests.size() < MaxQueued)
-			m_requests.push_back(std::make_pair(peer, frame));
+		const auto request = std::make_pair(peer, frame);
+		if (std::find(m_requests.begin(), m_requests.end(), request) != m_requests.end())
+			return;
+		if (m_requests.size() >= MaxQueued)
+			m_requests.erase(m_requests.begin());
+		m_requests.push_back(request);
 	}
 
 	std::vector<std::pair<int64_t, uint32_t>> TakeRequests(uint64_t match)
@@ -256,6 +260,25 @@ public:
 		std::lock_guard<std::mutex> lock(m_mutex);
 		Begin(match);
 		m_targeted[peer] = std::move(proof);
+	}
+
+	// A frame the accuser itself signed, sent back to show how far the accuser really got.
+	void CounterTo(uint64_t match, int64_t peer, FrameProof proof)
+	{
+		std::lock_guard<std::mutex> lock(m_mutex);
+		Begin(match);
+		m_counters[peer] = std::move(proof);
+	}
+
+	bool NextCounter(uint64_t match, int64_t peer, FrameProof& out)
+	{
+		std::lock_guard<std::mutex> lock(m_mutex);
+		const auto counter = m_counters.find(peer);
+		if (match != m_match || counter == m_counters.end())
+			return false;
+		out = std::move(counter->second);
+		m_counters.erase(counter);
+		return true;
 	}
 
 	// A proof the service verified, delivered with a bridged packet of peer.
@@ -287,6 +310,7 @@ private:
 			m_haveProof = false;
 			m_offered.clear();
 			m_targeted.clear();
+			m_counters.clear();
 			m_requests.clear();
 			m_received.clear();
 		}
@@ -298,16 +322,48 @@ private:
 	FrameProof m_proof;
 	std::map<int64_t, uint32_t> m_offered;
 	std::map<int64_t, FrameProof> m_targeted;
+	std::map<int64_t, FrameProof> m_counters;
 	std::vector<std::pair<int64_t, uint32_t>> m_requests;
 	std::vector<std::pair<int64_t, FrameProof>> m_received;
 };
 
-// A verified proof feeds the frame of its sender only when it names that sender, this match and a frame still ahead that is not complete here.
-inline bool IngestsFrameProof(uint64_t match, int senderSlot, int64_t senderUser, uint64_t proofMatch, int proofSlot, int64_t proofUser,
-	uint32_t proofFrame, uint32_t currentFrame, uint32_t window, bool frameComplete)
+// A proof applies only when it names its sender, this match and a frame from the current one up to the end of the frame window.
+inline bool ProofNamesFrame(uint64_t match, int senderSlot, int64_t senderUser, uint64_t proofMatch, int proofSlot, int64_t proofUser,
+	uint32_t proofFrame, uint32_t currentFrame, uint32_t window)
 {
 	return senderSlot >= 0 && proofMatch == match && proofSlot == senderSlot && proofUser == senderUser
-		&& proofFrame >= currentFrame && proofFrame < currentFrame + window && !frameComplete;
+		&& proofFrame >= currentFrame && proofFrame < currentFrame + window;
+}
+
+enum class FrameProofAction
+{
+	Reject,	///< it names another sender, match or frame
+	Ignore,	///< the frame is complete and settled here
+	StoreSignature,	///< the frame is complete with the proven commands and waits for a signature
+	Replace,	///< the frame is complete with other commands than the proven ones
+	Ingest	///< the frame is not complete here
+};
+
+// settled means the frame came from its author or its signature already checked out.
+inline FrameProofAction DecideFrameProof(bool namesFrame, bool complete, bool settled, bool sameBytes)
+{
+	if (!namesFrame)
+		return FrameProofAction::Reject;
+	if (!complete)
+		return FrameProofAction::Ingest;
+	if (settled)
+		return FrameProofAction::Ignore;
+	return sameBytes ? FrameProofAction::StoreSignature : FrameProofAction::Replace;
+}
+
+// The newest frame in [first, last] that pred accepts, or -1.
+template<class Pred>
+int64_t NewestFrame(uint32_t first, uint32_t last, Pred pred)
+{
+	for (int64_t frame = last; frame >= static_cast<int64_t>(first); --frame)
+		if (pred(static_cast<uint32_t>(frame)))
+			return frame;
+	return -1;
 }
 
 inline ProofBook& Proofs()

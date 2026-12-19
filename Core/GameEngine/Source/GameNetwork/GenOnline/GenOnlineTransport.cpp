@@ -577,6 +577,14 @@ Bool GenOnlineTransport::sendQueued()
                         frameProof.signature = GenOnlineRealtime::EncodePeerPayload(std::vector<uint8_t>(proof.signature.begin(), proof.signature.end()));
                         request.frameProof = frameProof;
                     }
+                    if (GenOnlineBridge::Proofs().NextCounter(match, pSlot->m_userID, proof))
+                    {
+                        GenOnlineRealtime::BridgeFrameProof counterProof;
+                        counterProof.frame = proof.frame;
+                        counterProof.signedBytes = GenOnlineRealtime::EncodePeerPayload(proof.signedBytes);
+                        counterProof.signature = GenOnlineRealtime::EncodePeerPayload(std::vector<uint8_t>(proof.signature.begin(), proof.signature.end()));
+                        request.counterProof = counterProof;
+                    }
                     sendResult = ws->FireHub(request) ? 0 : -1;
                 }
             }

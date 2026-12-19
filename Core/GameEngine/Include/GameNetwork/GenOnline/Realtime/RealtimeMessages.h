@@ -1398,6 +1398,8 @@ struct BridgePacketRequest : WireObject
 	int attempt = 0;
 	std::string payload;
 	std::optional<BridgeFrameProof> frameProof;
+	// A frame the receiver itself signed, sent back when the requested frame cannot be proven or along with its proof.
+	std::optional<BridgeFrameProof> counterProof;
 
 	template <class V> void Fields(V& v)
 	{
@@ -1406,6 +1408,7 @@ struct BridgePacketRequest : WireObject
 		v("attempt", attempt);
 		v("payload", payload);
 		v("frameProof", frameProof);
+		v("counterProof", counterProof);
 	}
 };
 
