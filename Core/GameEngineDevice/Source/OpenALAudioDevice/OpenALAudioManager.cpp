@@ -585,7 +585,8 @@ bool OpenALAudioManager::nextPortion(Voice &voice)
                 voice.delayMS = event.getDelay();
                 voice.delayBoundary = voice.submittedFrames;
             }
-            return startPortion(voice);
+            if (startPortion(voice))
+                return true;
         }
         event.advanceNextPlayPortion();
     } else {
@@ -593,7 +594,13 @@ bool OpenALAudioManager::nextPortion(Voice &voice)
     }
     if (event.getNextPlayPortion() == PP_Done)
         return false;
-    return startPortion(voice);
+    if (startPortion(voice))
+        return true;
+    // GenOnline @bugfix arcticdolphin 19/12/2026 A loop whose sound file cannot be played still plays its decay like Miles does.
+    if ((info->m_control & AC_LOOP) == 0 || event.getNextPlayPortion() != PP_Sound)
+        return false;
+    event.advanceNextPlayPortion();
+    return event.getNextPlayPortion() != PP_Done && startPortion(voice);
 }
 
 unsigned OpenALAudioManager::producerAvailable(const Voice &voice) const
