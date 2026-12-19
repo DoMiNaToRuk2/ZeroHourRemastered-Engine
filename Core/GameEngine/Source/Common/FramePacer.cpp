@@ -173,18 +173,9 @@ Int FramePacer::getActualFramesPerSecondLimit() const
 
 #endif
 #if defined(GENONLINE)
-// the most the menus and the shell map render at
-static const Int MENU_FPS_LIMIT = 60;
-
 Int FramePacer::getSituationCappedFramesPerSecondLimit(Int fps) const
 {
-	// A match renders at the chosen limit, uncapped included, the menus and the shell map gain nothing from more than 60.
-	const Bool inMatch = TheGameLogic != nullptr && TheGameLogic->isInGame() && TheGameLogic->getGameMode() != GAME_SHELL;
-	if (!inMatch)
-	{
-		fps = std::min<Int>(fps, MENU_FPS_LIMIT);
-	}
-
+	// GenOnline @tweak arcticdolphin 19/12/2026 The menus and the shell map render at the chosen limit like a match, the logic keeps its own rate.
 	// Without focus nobody watches the match at a high frame rate.
 	if (TheGameEngine != nullptr && !TheGameEngine->isActive())
 	{
