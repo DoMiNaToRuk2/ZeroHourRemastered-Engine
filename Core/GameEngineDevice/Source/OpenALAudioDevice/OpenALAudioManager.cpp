@@ -928,9 +928,15 @@ void OpenALAudioManager::updateVoice(Voice &voice)
     auto &event = *voice.event;
     if (event.isPositionalAudio()) {
         const Coord3D *position = event.getCurrentPosition();
-        if (position == nullptr || event.isDead()) {
+        if (position == nullptr) {
             finishVoice(voice);
             return;
+        }
+        // GenOnline @bugfix arcticdolphin 19/12/2026 A dead owner stops its sound like Miles does, so a loop still plays its decay.
+        if (event.isDead()) {
+            stopVoice(voice, false);
+            if (voice.removed)
+                return;
         }
         if (!updateSpatialPosition(voice)) {
             finishVoice(voice);
