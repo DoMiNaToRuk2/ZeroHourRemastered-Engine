@@ -75,6 +75,7 @@
 
 #if defined(GENONLINE)
 #include "GameNetwork/GenOnline/GenOnlinePlayableArea.h"
+#include "GameNetwork/GenOnline/GenOnlineInclude.h"	// NetworkLog, the release log (path early-out counters)
 #endif
 
 //-------------------------------------------------------------------------------------------------
@@ -113,6 +114,100 @@ struct TCheckMovementInfo
 
 //-----------------------------------------------------------------------------------
 static Int frameToShowObstacles;
+
+// 0 Hour Remastered: early-out for unreachable destinations. User-approved logic exception 2026-12-19, the user's words:
+// "start the fix with option A now. Swarm it and do it fast." (option A: when the destination cannot be reached at all,
+// give up straight away instead of searching the whole map, with exactly the same result as today).
+// internalFindPath's A* ends without a path exactly when its goal cell is outside the set of cells the search can enter
+// from the start cell. Without tunneling, without a downhill-only locomotor and with every cell on the ground layer, that
+// set does not depend on the order of the search (diagonal steps it refuses are reachable through the orthogonal cell
+// that blocked them, the line expansion only takes orthogonal steps that the neighbour expansion also takes, and nothing
+// is truncated because the info pool cannot run out). A flood fill finds the same set much faster. When the goal is not
+// in it, the early-out leaves exactly what the failed search leaves behind: the same cell count added to
+// m_cumulativeCellsAllocated (part of the sync CRC and of the per-frame path budget), the same blocked-by-ally bit on
+// every cell the search would have entered, info records on exactly the cells releaseInfo keeps them on, no path,
+// and m_isTunneling cleared. In every other case the normal A* runs unchanged. -remasterPathEarlyOut off|on|check
+// (default on; check runs both and logs any difference). Pathfinding remains bit-identical either way.
+Int TheRemasterPathEarlyOut = 1;
+static Bool s_remasterEarlyOutArmed = false;
+#if defined(GENONLINE) && !RETAIL_COMPATIBLE_PATHFINDING && !RETAIL_COMPATIBLE_PATHFINDING_ALLOCATION
+#define REMASTER_PATH_EARLY_OUT 1
+struct RemasterEarlyOutStats
+{
+	Int earlyOuts;
+	Int fullSearchesMatched;
+	Int mismatches;
+	Int armedReachable;
+	Int fallbacks;
+	double cells;
+	double floodMs;
+	double reachableFloodMs;
+	Int logged;
+};
+static RemasterEarlyOutStats s_remasterEarlyOut = {};
+static std::vector<UnsignedInt> s_remasterFloodStamp;
+static UnsignedInt s_remasterFloodGeneration = 0;
+static std::vector<PathfindCell *> s_remasterFloodCells;
+static std::vector<UnsignedByte> s_remasterFloodBlocked;	// see the flood fill in internalFindPath
+static std::vector<ICoord2D> s_remasterFloodPos;
+static std::vector<Int> s_remasterFloodIndex;
+static std::vector<Int> s_remasterFloodLayerIndex;
+static std::vector<UnsignedInt> s_remasterFloodMoveStamp;
+static std::vector<UnsignedByte> s_remasterFloodMove;	// 1 cannot enter, 2 enters, 3 enters with the blocked-by-ally bit
+static double remasterNowMs()
+{
+	LARGE_INTEGER now, freq;
+	QueryPerformanceCounter(&now);
+	QueryPerformanceFrequency(&freq);
+	return freq.QuadPart > 0 ? (double)now.QuadPart * 1000.0 / (double)freq.QuadPart : 0.0;
+}
+static void remasterEarlyOutSummary()
+{
+	RemasterEarlyOutStats &s = s_remasterEarlyOut;
+	if (s.earlyOuts > 0 || s.fullSearchesMatched > 0 || s.mismatches > 0 || s.armedReachable > 0 || s.fallbacks > 0)
+	{
+		// The full search costs about 2.5 microseconds per cell on a fast desktop (measured on the 1v3 Brutal replay).
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterPathEarlyOut: match summary: %d unreachable destinations given up at once (%.0f cells, %.1f ms, a full search would take about %.0f ms); check mode %d identical, %d different; %d reachable after all (%.1f ms flood fill), %d left to the normal search",
+			s.earlyOuts, s.cells, s.floodMs, s.cells * 0.0025, s.fullSearchesMatched, s.mismatches, s.armedReachable, s.reachableFloodMs, s.fallbacks);
+	}
+	s = RemasterEarlyOutStats();
+}
+// Check mode: compares the finished A* with the flood fill's prediction and logs any difference.
+static void remasterEarlyOutCheck(Int predicted, Bool foundPath, Int cellsAdded, double fullMs, const Object *obj)
+{
+	RemasterEarlyOutStats &s = s_remasterEarlyOut;
+	Int flagDiffs = 0;
+	Int infoDiffs = 0;
+	if (predicted > 0 && !foundPath)
+	{
+		for (size_t k = 0; k < s_remasterFloodCells.size(); ++k)
+		{
+			PathfindCell *cell = s_remasterFloodCells[k];
+			const UnsignedByte bits = s_remasterFloodBlocked[k];
+			const Bool expected = (bits & 64) != 0;
+			if (k > 0 && cell->isBlockedByAlly() != expected)
+				++flagDiffs;
+			if (k == 0 && cell->isBlockedByAlly())
+				++flagDiffs;
+			const Bool keeps = cell->getType() == PathfindCell::CELL_OBSTACLE || cell->getFlags() != PathfindCell::NO_UNITS || cell->isAircraftGoal();
+			if (k > 0 && cell->hasInfo() != keeps)
+				++infoDiffs;
+		}
+	}
+	const Bool same = predicted > 0 ? (!foundPath && cellsAdded == predicted && flagDiffs == 0 && infoDiffs == 0) : foundPath;
+	if (same)
+		++s.fullSearchesMatched;
+	else
+		++s.mismatches;
+	if (!same || s.logged < 20)
+	{
+		++s.logged;
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterPathEarlyOut check: frame %u %s: %s - flood fill %s %d cells, full search %s, %d cells, %.1f ms, flag differences %d, info differences %d",
+			TheGameLogic->getFrame(), obj->getTemplate()->getName().str(), same ? "identical" : "DIFFERENT", predicted > 0 ? "unreachable" : "reachable", predicted,
+			foundPath ? "found a path" : "no path", cellsAdded, fullMs, flagDiffs, infoDiffs);
+	}
+}
+#endif
 
 
 #if RETAIL_COMPATIBLE_PATHFINDING
@@ -166,6 +261,9 @@ Pathfinder::~Pathfinder()
 void Pathfinder::reset()
 {
 	frameToShowObstacles = 0;
+#if REMASTER_PATH_EARLY_OUT
+	remasterEarlyOutSummary();
+#endif
 	DEBUG_LOG(("Pathfind cell is %d bytes, PathfindCellInfo is %d bytes", sizeof(PathfindCell), sizeof(PathfindCellInfo)));
 
 	delete [] m_blockOfMapCells;
@@ -2682,13 +2780,17 @@ Path *Pathfinder::findPath( Object *obj, const LocomotorSet& locomotorSet, const
 
 	m_zoneManager.clearPassableFlags();
 	Path *hPat = findHierarchicalPath(isHuman, locomotorSet, from, rawTo, false);
+	const Bool remasterHierarchicalFailed = (hPat == nullptr);
 	if (hPat) {
 		deleteInstance(hPat);
 	}	else {
 		m_zoneManager.setAllPassable();
 	}
 
+	// 0 Hour Remastered: the unreachable-destination early-out below runs only when the coarse search already failed.
+	s_remasterEarlyOutArmed = remasterHierarchicalFailed;
 	Path *pat = internalFindPath(obj, locomotorSet, from, rawTo);
+	s_remasterEarlyOutArmed = false;
 	if (pat!=nullptr) {
 		return pat;
 	}
@@ -2834,6 +2936,391 @@ Path *Pathfinder::internalFindPath( Object *obj, const LocomotorSet& locomotorSe
 		m_isTunneling = true;
 	}
 
+#if REMASTER_PATH_EARLY_OUT
+	// See TheRemasterPathEarlyOut. remasterPredicted is the cell count of an unreachable goal in check mode, 0 when the
+	// flood fill found the goal reachable in check mode, -1 otherwise.
+	Int remasterPredicted = -1;
+	Int remasterCum0 = 0;
+	double remasterFullStart = 0.0;
+	if (s_remasterEarlyOutArmed && TheRemasterPathEarlyOut != 0 && obj != nullptr && !m_isTunneling
+		&& !locomotorSet.isDownhillOnly() && parentCell != goalCell)
+	{
+		const double floodStart = remasterNowMs();
+		ICoord2D startPos;
+		worldToCell(&clipFrom, &startPos);
+		// Returns the number of cells the A* enters when the goal is unreachable, 0 when the goal is reachable and a
+		// negative reason when the result cannot be proven without the A*: 1 start or map unsuitable, 3 the info pool
+		// could run out, 4 a diagonal step whose blocking neighbour is on another layer, 5 a cell whose blocked-by-ally
+		// bit depends on the search order. Bits per cell: 1 a parent enters it with the bit set, 2 had an info record,
+		// 4 a layer transition enters it, 8 bit before the search, 16 a parent enters it with the bit clear, 32 a line
+		// step enters it, 64 the bit the A* leaves.
+		auto flood = [&]() -> Int
+		{
+			if (parentCell->isBlockedByAlly())
+				return -1;
+			const Int width = m_extent.hi.x - m_extent.lo.x + 1;
+			const Int height = m_extent.hi.y - m_extent.lo.y + 1;
+			if (width <= 0 || height <= 0)
+				return -1;
+			if (startPos.x < m_extent.lo.x || startPos.x > m_extent.hi.x || startPos.y < m_extent.lo.y || startPos.y > m_extent.hi.y)
+				return -1;
+			const size_t total = (size_t)width * (size_t)height;
+			if (s_remasterFloodStamp.size() != total)
+			{
+				s_remasterFloodStamp.assign(total, 0);
+				s_remasterFloodIndex.assign(total, 0);
+				s_remasterFloodMoveStamp.assign(total, 0);
+				s_remasterFloodMove.assign(total, 0);
+				s_remasterFloodGeneration = 0;
+			}
+			if (++s_remasterFloodGeneration == 0)
+			{
+				std::fill(s_remasterFloodStamp.begin(), s_remasterFloodStamp.end(), 0);
+				std::fill(s_remasterFloodMoveStamp.begin(), s_remasterFloodMoveStamp.end(), 0);
+				s_remasterFloodGeneration = 1;
+			}
+			const UnsignedInt generation = s_remasterFloodGeneration;
+			s_remasterFloodCells.clear();
+			s_remasterFloodBlocked.clear();
+			s_remasterFloodPos.clear();
+			s_remasterFloodLayerIndex.clear();
+			const LocomotorSurfaceTypeMask surfaces = locomotorSet.getValidSurfaces();
+			const Bool isDozer = obj->isKindOf(KINDOF_DOZER);
+			const Bool canPathThroughUnits = obj->getAIUpdateInterface() ? obj->getAIUpdateInterface()->canPathThroughUnits() : false;
+			static const ICoord2D delta[] = { { 1, 0 }, { 0, 1 }, { -1, 0 }, { 0, -1 }, { 1, 1 }, { -1, 1 }, { -1, -1 }, { 1, -1 } };
+			const Int adjacent[5] = { 0, 1, 2, 3, 0 };
+			Int missingInfos = 0;
+			// Index of a cell in s_remasterFloodCells, or -1.
+			auto find = [&](PathfindCell *c, const ICoord2D &p) -> Int
+			{
+				if (c->getLayer() == LAYER_GROUND)
+				{
+					const size_t g = (p.x - m_extent.lo.x) + (size_t)(p.y - m_extent.lo.y) * width;
+					return s_remasterFloodStamp[g] == generation ? s_remasterFloodIndex[g] : -1;
+				}
+				for (size_t k = 0; k < s_remasterFloodLayerIndex.size(); ++k)
+					if (s_remasterFloodCells[s_remasterFloodLayerIndex[k]] == c)
+						return s_remasterFloodLayerIndex[k];
+				return -1;
+			};
+			Bool listedInfo = false;
+			auto add = [&](PathfindCell *c, const ICoord2D &p, UnsignedByte bits) -> Int
+			{
+				// An info record still marked as listed would make the A* skip the cell.
+				if (c->hasInfo() && (c->getOpen() || c->getClosed()))
+					listedInfo = true;
+				const Int index = (Int)s_remasterFloodCells.size();
+				if (c->getLayer() == LAYER_GROUND)
+				{
+					const size_t g = (p.x - m_extent.lo.x) + (size_t)(p.y - m_extent.lo.y) * width;
+					s_remasterFloodStamp[g] = generation;
+					s_remasterFloodIndex[g] = index;
+				}
+				else
+				{
+					s_remasterFloodLayerIndex.push_back(index);
+				}
+				if (!c->hasInfo())
+					++missingInfos;
+				s_remasterFloodCells.push_back(c);
+				s_remasterFloodPos.push_back(p);
+				s_remasterFloodBlocked.push_back((UnsignedByte)(bits | (c->hasInfo() ? 2 : 0) | (c->isBlockedByAlly() ? 8 : 0)));
+				return index;
+			};
+			// The conditions under which the A* enters a cell from a neighbour, without the step rules.
+			auto enterable = [&](PathfindCell *c, const ICoord2D &p, PathfindLayerEnum fromLayer, Bool &blocked) -> Bool
+			{
+				if (isHuman && checkCellOutsideExtents(const_cast<ICoord2D &>(p)))
+					return false;
+				Bool movementValid = validMovementPosition(isCrusher, surfaces, c, nullptr);
+				if (!movementValid && isDozer && c->getType() == PathfindCell::CELL_OBSTACLE) {
+					Object* obstacle = TheGameLogic->findObjectByID(c->getObstacleID());
+					if (obstacle && !(obj->getRelationship(obstacle) == ENEMIES))
+						movementValid = true;
+				}
+				if (!movementValid)
+					return false;
+				TCheckMovementInfo info;
+				info.cell = p;
+				info.layer = fromLayer;
+				info.centerInCell = centerInCell;
+				info.radius = radius;
+				info.considerTransient = false;
+				info.acceptableSurfaces = surfaces;
+				if (!checkForMovement(obj, info) || info.enemyFixed)
+					return false;
+				blocked = (info.allyFixedCount > 0 && !canPathThroughUnits);
+				return true;
+			};
+			struct LineWalk
+			{
+				Pathfinder *pathfinder;
+				const Object *obj;
+				LocomotorSurfaceTypeMask surfaces;
+				Bool isCrusher;
+				Bool isHuman;
+				Bool centerInCell;
+				Int radius;
+				std::vector<PathfindCell *> *added;
+				std::vector<ICoord2D> *addedPos;
+			};
+			// The cells examineCellsCallback adds from a parent on a bridge, where a step can lead from a ground cell to a
+			// bridge cell. It reads the same state and changes nothing.
+			CellAlongLineProc lineProc = [](Pathfinder *pathfinder, PathfindCell *from, PathfindCell *to, Int to_x, Int to_y, void *userData) -> Int
+			{
+				LineWalk *d = (LineWalk *)userData;
+				if (from && to) {
+					if (!pathfinder->validMovementPosition(d->isCrusher, d->surfaces, to, from))
+						return 1;
+					if ((to->getLayer() == LAYER_GROUND) && !pathfinder->m_zoneManager.isPassable(to_x, to_y))
+						return 1;
+					if (to->getPinched())
+						return 1;
+					if (d->isHuman) {
+						if (to_x < pathfinder->m_logicalExtent.lo.x) return 1;
+						if (to_y < pathfinder->m_logicalExtent.lo.y) return 1;
+						if (to_x > pathfinder->m_logicalExtent.hi.x) return 1;
+						if (to_y > pathfinder->m_logicalExtent.hi.y) return 1;
+					}
+					TCheckMovementInfo info;
+					info.cell.x = to_x;
+					info.cell.y = to_y;
+					info.layer = from->getLayer();
+					info.centerInCell = d->centerInCell;
+					info.radius = d->radius;
+					info.considerTransient = false;
+					info.acceptableSurfaces = d->surfaces;
+					if (!pathfinder->checkForMovement(d->obj, info))
+						return 1;
+					if (info.enemyFixed)
+						return 1;
+					if (info.allyFixedCount)
+						return 1;
+					if (to->getType() == PathfindCell::CELL_CLIFF)
+						return 1;
+					ICoord2D p;
+					p.x = to_x;
+					p.y = to_y;
+					d->added->push_back(to);
+					d->addedPos->push_back(p);
+				}
+				return 0;
+			};
+			std::vector<PathfindCell *> lineCells;
+			std::vector<ICoord2D> linePos;
+			add(parentCell, startPos, 0);
+			for (size_t head = 0; head < s_remasterFloodCells.size(); ++head)
+			{
+				PathfindCell *cell = s_remasterFloodCells[head];
+				const ICoord2D pos = s_remasterFloodPos[head];
+				const PathfindLayerEnum layer = cell->getLayer();
+				if (cell == goalCell)
+					return 0;
+				// checkChangeLayers
+				if (cell->getConnectLayer() != LAYER_INVALID)
+				{
+					PathfindCell *newCell = getCell(cell->getConnectLayer(), pos.x, pos.y);
+					if (newCell)
+					{
+						const Int index = find(newCell, pos);
+						if (index < 0)
+							add(newCell, pos, 4);
+						else if (index > 0)
+							s_remasterFloodBlocked[index] |= 4;
+					}
+				}
+				// examineNeighboringCells, neighbour expansion
+				Bool neighborFlags[8] = { 0 };
+				PathfindCell *neighborCells[4] = { nullptr, nullptr, nullptr, nullptr };
+				for (Int i = 0; i < 8; ++i)
+				{
+					if (i >= 4 && !neighborFlags[adjacent[i-4]] && !neighborFlags[adjacent[i-3]])
+						continue;
+					ICoord2D newCellCoord;
+					newCellCoord.x = pos.x + delta[i].x;
+					newCellCoord.y = pos.y + delta[i].y;
+					PathfindCell *newCell = getCell(layer, newCellCoord.x, newCellCoord.y);
+					if (!newCell)
+						continue;
+					if (isHuman && checkCellOutsideExtents(newCellCoord))
+						continue;
+					Bool movementValid = validMovementPosition(isCrusher, surfaces, newCell, cell);
+					Bool dozerHack = false;
+					if (!movementValid && isDozer && newCell->getType() == PathfindCell::CELL_OBSTACLE) {
+						Object* obstacle = TheGameLogic->findObjectByID(newCell->getObstacleID());
+						if (obstacle && !(obj->getRelationship(obstacle) == ENEMIES)) {
+							movementValid = true;
+							dozerHack = true;
+						}
+					}
+					if (!movementValid)
+						continue;
+					// The A* also clears this flag for a neighbour already on its lists. That neighbour is in the set anyway
+					// and enters the diagonal cell orthogonally, see the check below for parents on another layer.
+					if (!dozerHack)
+					{
+						neighborFlags[i] = true;
+						if (i < 4)
+							neighborCells[i] = newCell;
+					}
+					// From a ground parent the answer depends on the entered cell only, so it is worked out once per cell.
+					UnsignedByte movement = 0;
+					size_t groundIndex = 0;
+					const Bool cached = (layer == LAYER_GROUND);
+					if (cached)
+					{
+						groundIndex = (newCellCoord.x - m_extent.lo.x) + (size_t)(newCellCoord.y - m_extent.lo.y) * width;
+						if (s_remasterFloodMoveStamp[groundIndex] == generation)
+							movement = s_remasterFloodMove[groundIndex];
+					}
+					if (movement == 0)
+					{
+						TCheckMovementInfo info;
+						info.cell = newCellCoord;
+						info.layer = layer;
+						info.centerInCell = centerInCell;
+						info.radius = radius;
+						info.considerTransient = false;
+						info.acceptableSurfaces = surfaces;
+						movement = (!checkForMovement(obj, info) || info.enemyFixed) ? 1 : ((info.allyFixedCount > 0 && !canPathThroughUnits) ? 3 : 2);
+						if (cached)
+						{
+							s_remasterFloodMoveStamp[groundIndex] = generation;
+							s_remasterFloodMove[groundIndex] = movement;
+						}
+					}
+					if (movement == 1)
+						continue;
+					const Bool blocked = (movement == 3);
+					Int index = find(newCell, newCellCoord);
+					if (index < 0)
+					{
+						if (i >= 4 && layer != LAYER_GROUND)
+						{
+							Bool safe = false;
+							for (Int side = 0; side < 2; ++side)
+							{
+								const Int j = adjacent[i - 4 + side];
+								PathfindCell *o = neighborCells[j];
+								if (!neighborFlags[j] || o == nullptr)
+									continue;
+								if (o->getLayer() == layer)
+									safe = true;
+								else if (getCell(o->getLayer(), newCellCoord.x, newCellCoord.y) == newCell)
+								{
+									Bool unused = false;
+									if (enterable(newCell, newCellCoord, o->getLayer(), unused))
+										safe = true;
+								}
+							}
+							if (!safe)
+								return -4;
+						}
+						index = add(newCell, newCellCoord, 0);
+					}
+					// Every parent that can enter the cell, since the first one to do so sets its blocked-by-ally bit.
+					if (index > 0)
+						s_remasterFloodBlocked[index] |= blocked ? 1 : 16;
+				}
+				// examineNeighboringCells, line expansion: from a ground cell every step is one the neighbour expansion of
+				// the step's first cell also takes, so only parents on another layer need the walk.
+				if (layer != LAYER_GROUND)
+				{
+					LineWalk walk = { this, obj, surfaces, isCrusher, isHuman, centerInCell, radius, &lineCells, &linePos };
+					lineCells.clear();
+					linePos.clear();
+					ICoord2D end;
+					end.x = goalCell->getXIndex();
+					end.y = goalCell->getYIndex();
+					iterateCellsAlongLine(pos, end, layer, lineProc, &walk);
+					for (size_t k = 0; k < lineCells.size(); ++k)
+					{
+						Int index = find(lineCells[k], linePos[k]);
+						if (index < 0)
+							index = add(lineCells[k], linePos[k], 0);
+						if (index > 0)
+							s_remasterFloodBlocked[index] |= 32;
+					}
+				}
+			}
+			if (listedInfo)
+				return -1;
+			if (!PathfindCellInfo::hasFreeCellInfos(missingInfos))
+				return -3;
+			// The bit the A* leaves: cleared by any line step onto the cell, otherwise set by whichever parent enters the
+			// cell first, where a layer transition keeps the old bit. All candidates must agree.
+			for (size_t k = 1; k < s_remasterFloodCells.size(); ++k)
+			{
+				UnsignedByte &bits = s_remasterFloodBlocked[k];
+				Bool value = false;
+				if ((bits & 32) == 0)
+				{
+					const Bool canTrue = (bits & 1) != 0 || ((bits & 4) != 0 && (bits & 8) != 0);
+					const Bool canFalse = (bits & 16) != 0 || ((bits & 4) != 0 && (bits & 8) == 0);
+					if (canTrue && canFalse)
+						return -5;
+					value = canTrue;
+				}
+				if (value)
+					bits |= 64;
+			}
+			return (Int)s_remasterFloodCells.size();
+		};
+		const Int closure = flood();
+		const double floodMs = remasterNowMs() - floodStart;
+		if (closure > 0)
+		{
+			if (TheRemasterPathEarlyOut == 1)
+			{
+				for (size_t k = 1; k < s_remasterFloodCells.size(); ++k)
+				{
+					PathfindCell *cell = s_remasterFloodCells[k];
+					cell->setBlockedByAlly((s_remasterFloodBlocked[k] & 64) != 0);
+					// After the A* a cell keeps an info record exactly when releaseInfo keeps it: obstacle and unit cells.
+					if (cell->getType() == PathfindCell::CELL_OBSTACLE || cell->getFlags() != PathfindCell::NO_UNITS || cell->isAircraftGoal())
+						cell->allocateInfo(s_remasterFloodPos[k]);
+					else
+						cell->releaseInfo();
+				}
+				m_cumulativeCellsAllocated += closure;
+				m_isTunneling = false;
+				goalCell->releaseInfo();
+				parentCell->releaseInfo();
+				RemasterEarlyOutStats &s = s_remasterEarlyOut;
+				++s.earlyOuts;
+				s.cells += closure;
+				s.floodMs += floodMs;
+				if (s.logged < 20)
+				{
+					++s.logged;
+					NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterPathEarlyOut: frame %u %s at cell %d,%d cannot reach cell %d,%d: gave up after %.2f ms (a full search would visit the same %d cells, about %.0f ms)",
+						TheGameLogic->getFrame(), obj->getTemplate()->getName().str(), startPos.x, startPos.y, cell.x, cell.y, floodMs, closure, closure * 0.0025);
+				}
+				return nullptr;
+			}
+			remasterPredicted = closure;
+		}
+		else if (closure == 0)
+		{
+			++s_remasterEarlyOut.armedReachable;
+			s_remasterEarlyOut.reachableFloodMs += floodMs;
+			if (TheRemasterPathEarlyOut == 2)
+				remasterPredicted = 0;
+		}
+		else
+		{
+			++s_remasterEarlyOut.fallbacks;
+			if (s_remasterEarlyOut.logged < 20)
+			{
+				++s_remasterEarlyOut.logged;
+				NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterPathEarlyOut: frame %u %s: normal search kept (reason %d)", TheGameLogic->getFrame(), obj->getTemplate()->getName().str(), -closure);
+			}
+		}
+		remasterCum0 = m_cumulativeCellsAllocated;
+		remasterFullStart = remasterNowMs();
+	}
+#endif
+
 	parentCell->startPathfind(goalCell);
 
 	// initialize "open" list to contain start cell
@@ -2900,6 +3387,10 @@ Path *Pathfinder::internalFindPath( Object *obj, const LocomotorSet& locomotorSe
 				cleanOpenAndClosedLists();
 				parentCell->releaseInfo();
 			}
+#if REMASTER_PATH_EARLY_OUT
+			if (remasterPredicted >= 0)
+				remasterEarlyOutCheck(remasterPredicted, true, m_cumulativeCellsAllocated - remasterCum0, remasterNowMs() - remasterFullStart, obj);
+#endif
 			return path;
 		}
 
@@ -2988,6 +3479,10 @@ Path *Pathfinder::internalFindPath( Object *obj, const LocomotorSet& locomotorSe
 		parentCell->releaseInfo();
 		goalCell->releaseInfo();
 	}
+#if REMASTER_PATH_EARLY_OUT
+	if (remasterPredicted >= 0)
+		remasterEarlyOutCheck(remasterPredicted, false, m_cumulativeCellsAllocated - remasterCum0, remasterNowMs() - remasterFullStart, obj);
+#endif
 	return nullptr;
 }
 

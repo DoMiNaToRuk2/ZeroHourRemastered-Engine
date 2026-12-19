@@ -36,6 +36,7 @@ public:
 
 	static PathfindCellInfo * getACellInfo(PathfindCell *cell, const ICoord2D &pos);
 	static void releaseACellInfo(PathfindCellInfo *theInfo);
+	static Bool hasFreeCellInfos(Int count);	///< 0 Hour Remastered: true if at least count records are free (read only)
 
 protected:
 	static PathfindCellInfo *s_infoArray;
