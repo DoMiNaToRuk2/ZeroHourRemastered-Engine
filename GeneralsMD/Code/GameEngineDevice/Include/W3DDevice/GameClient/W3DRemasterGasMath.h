@@ -85,6 +85,54 @@ namespace ZHRGas
 		return KIND_NONE;
 	}
 
+	// How thick the gas fog is drawn (Options.ini RemasterGasDensity / -remasterGasDensity low|medium|high|thick; default
+	// Medium). The user found the first fog too hard to see through ("shrouding units inside"): Medium is clearly thinner,
+	// Low a light haze, High a bit thinner than the first look, Thick = the first look (r18_1 .. merge28). Drawing only,
+	// same cost at every level (only the numbers handed to the renderer change).
+	enum Density { DENSITY_LOW = 0, DENSITY_MEDIUM, DENSITY_HIGH, DENSITY_THICK, DENSITY_COUNT };
+	struct DensityLook
+	{
+		float opacity;		///< the fog's overall opacity (x the field's fade in / out)
+		float density;		///< the renderer's density (optical thickness)
+		float heavy;		///< how much thicker the fog is at the ground than at its top (0 = even)
+		float seeThrough;	///< units / anything standing in the fog show through it this much more (1 = fully clear on them)
+		float glow;			///< the glow from within x (keeps the danger colour readable when the fog is thin)
+		float bottomClear;	///< the bottom ~14 units (unit height) this much thinner than the fog above (0 = even)
+	};
+	inline DensityLook densityLook(int level)
+	{
+		switch (level)
+		{
+		case DENSITY_LOW:		{ DensityLook l = { 0.38f, 0.24f, 0.20f, 0.90f, 1.30f, 0.75f }; return l; }
+		case DENSITY_HIGH:		{ DensityLook l = { 0.72f, 0.45f, 0.40f, 0.70f, 1.05f, 0.40f }; return l; }
+		case DENSITY_THICK:		{ DensityLook l = { 0.85f, 0.55f, 0.50f, 0.50f, 1.00f, 0.00f }; return l; }
+		default:				{ DensityLook l = { 0.56f, 0.34f, 0.30f, 0.82f, 1.15f, 0.60f }; return l; }	// Medium
+		}
+	}
+	/// "low" / "medium" / "high" / "thick" (or 0..3); fallback for anything else
+	inline int parseDensity(const char* s, int fallback)
+	{
+		if (s == 0)
+			return fallback;
+		while (*s == ' ' || *s == '\t')
+			++s;
+		if (tolower((unsigned char)s[0]) == 'l' || s[0] == '0') return DENSITY_LOW;
+		if (tolower((unsigned char)s[0]) == 'm' || s[0] == '1') return DENSITY_MEDIUM;
+		if (tolower((unsigned char)s[0]) == 'h' || s[0] == '2') return DENSITY_HIGH;
+		if (tolower((unsigned char)s[0]) == 't' || tolower((unsigned char)s[0]) == 'c' || s[0] == '3') return DENSITY_THICK;
+		return fallback;
+	}
+
+	/// The billow size for a field radius: like the other fields' (0.22 x radius + 6), but never larger than a large field's
+	/// (radius 140). The Anthrax Bomb's field (radius 300, the same AnthraxFieldLarge / GC_Chem_AnthraxFieldGammaLarge systems
+	/// as the SCUD Storm / large fields) otherwise got billows twice as big over a 600-unit flat slab and read as a flat tinted
+	/// sheet over the classic puddles - the same rolling heaps as a SCUD field now.
+	inline float noiseScale(float radius)
+	{
+		const float n = radius * 0.22f + 6.0f;
+		return n > 36.8f ? 36.8f : n;
+	}
+
 	inline float clamp01(float v) { return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v); }
 
 	/// Is a field system at (x, y) with this radius the same field as one we already follow?
