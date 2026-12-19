@@ -1351,8 +1351,11 @@ public:
 	// Version 30 (prewarm). Appended: call it only when Version() >= 30.
 	/// Makes now the device objects the lit particles and scene lights (as their settings stand), the heat haze and the night lights
 	/// would otherwise make at their first use (outside any pass, e.g. while a map loads): no hitch at the first explosion, heat
-	/// source or night. Draws nothing and changes no picture. FALSE when the device is not ready or an object could not be made (that
+	/// source or night. Changes no picture. FALSE when the device is not ready or an object could not be made (that
 	/// feature is then off until the next Reset, as it would have been at its first use). A Reset or a device loss drops them again.
+	/// Prewarm 2 (same version): the first call per device also makes the ports of the game's shaders and draws every shader variant
+	/// the current settings can use once into its own 1x1 targets (then waits for the GPU), so the driver's compiles are done
+	/// before the match: the scene's targets and the draw state are bound again afterwards.
 	virtual BOOL STDMETHODCALLTYPE PrepareFeatures() = 0;
 	// Version 31 (water bed). Appended: call it only when Version() >= 31.
 	/// The map's water bed (RemasterWaterBed) for the standing water's colour, kept until the next call (outside any pass, e.g.

@@ -5054,7 +5054,14 @@ void W3DRemasterFeatures_Prepare()
 	s_waterBedDirty = true;	// version 31: the water bed is made again for this map at its first water frame
 	if (s_rendererExt == nullptr || s_rendererExt->Version() < 30u)
 		return;
-	if (!s_rendererExt->PrepareFeatures())
+	LARGE_INTEGER prepareStart, prepareEnd, prepareFreq;	// prewarm 2: the load time it costs, in the release log
+	QueryPerformanceCounter(&prepareStart);
+	const BOOL prepared = s_rendererExt->PrepareFeatures();
+	QueryPerformanceCounter(&prepareEnd);
+	QueryPerformanceFrequency(&prepareFreq);
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "Remaster: renderer prewarm (effect objects and shader variants) took %.1f ms",
+		(double)(prepareEnd.QuadPart - prepareStart.QuadPart) * 1000.0 / (double)prepareFreq.QuadPart);
+	if (!prepared)
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "Remaster: the renderer's effect objects were not all made during loading (device not ready or a "
 			"creation failed); they are made, or stay off, at their first use as before");
 #endif

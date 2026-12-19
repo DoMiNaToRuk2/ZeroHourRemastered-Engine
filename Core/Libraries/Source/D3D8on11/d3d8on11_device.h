@@ -27,6 +27,7 @@
 #include "d3d8on11_trace.h"
 
 #include <set>
+#include <tuple>
 #include <unordered_map>
 #include <string.h>
 
@@ -1831,6 +1832,46 @@ private:
 	/// The recorded casters' run: draw = false only releases them (the map is cleared or not used); early = before OPAQUE's end
 	void ShadowCasterFlushDeferred(bool draw, bool early);
 	bool ShadowCasterDefer(bool indexed, bool alphaTest, UINT count, UINT start, INT baseVertex);	///< true: recorded
+
+	// prewarm 2 (d3d8on11_warm.cpp): every shader variant the settings can use drawn once into 1x1 targets while the map loads
+	// (PrepareFeatures), so the driver's compiles and the ports' creation are not first-use hitches in the match
+public:
+	/// -d3d11Profile: times one Draw*Primitive* call for <profile>.firstuse.txt (nothing without the switch)
+	struct FirstUseProbe
+	{
+		NativeDevice8& device;
+		LARGE_INTEGER t0;
+		bool on;
+		explicit FirstUseProbe(NativeDevice8& d) : device(d), on(d.m_profile.enabled)
+		{
+			if (on)
+			{
+				QueryPerformanceCounter(&t0);
+				device.m_warmProbeNew = false;
+			}
+		}
+		~FirstUseProbe()
+		{
+			if (on)
+				device.WarmProbeEnd(t0);
+		}
+	};
+private:
+	bool WarmPipelines();	///< once per device (ReleaseWarm); false: the targets could not be made
+	void ReleaseWarm();
+	void WarmProbeLine(const char* format, ...);
+	void WarmNoteBound(const void* vs, const void* gs, const void* ps, const void* layout);	///< PrepareDraw, -d3d11Profile only
+	void WarmProbeEnd(const LARGE_INTEGER& t0);
+	bool m_warmDone = false;
+	bool m_warmSkippedLogged = false;
+	double m_warmMs = 0.0;
+	std::set<std::tuple<const void*, const void*, const void*, const void*>> m_warmSeen;	///< -d3d11Profile: combinations drawn so far
+	bool m_warmProbeNew = false;	///< this draw bound a combination for the first time
+	unsigned long long m_warmNewCombos = 0, m_warmStalls = 0, m_warmNewOver1 = 0;
+	double m_warmNewMs = 0.0, m_warmNewMaxMs = 0.0;	///< -d3d11Profile: the first-use draws' time
+	void WarmProbeSummary();
+	FILE* m_warmProbeFile = nullptr;
+	bool m_warmProbeFailed = false;
 };
 
 } // namespace d3d8on11

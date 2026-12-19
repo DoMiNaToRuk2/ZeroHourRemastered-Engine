@@ -45,6 +45,7 @@ set(D3D8ON11_SRC
     d3d8on11_sky.cpp
     d3d8on11_smallvis.cpp
     d3d8on11_daynight.cpp
+    d3d8on11_warm.cpp
 )
 
 # HLSL is compiled at build time with the Windows SDK's fxc into headers (shader model 4.0), so the game

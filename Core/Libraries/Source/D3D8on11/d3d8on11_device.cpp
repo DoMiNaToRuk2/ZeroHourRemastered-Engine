@@ -554,6 +554,7 @@ void NativeDevice8::ReleaseSizeDependent()
 	ReleaseWorldTarget();	// W3: the same
 	ReleasePostChain();	// F1: the same
 	PixelHistoryRelease();	// testing aid -d3d11PixelHistory: the same
+	ReleaseWarm();	// prewarm 2: warmed again at the next PrepareFeatures
 	SafeRelease(m_sceneDSV);
 	SafeRelease(m_sceneDepth);
 	SafeRelease(m_sceneRTV);
@@ -1439,6 +1440,12 @@ void NativeDevice8::CloseProfile()
 		fclose(m_profile.slowFile);
 		m_profile.slowFile = nullptr;
 	}
+	if (m_warmProbeFile)
+	{
+		WarmProbeSummary();
+		fclose(m_warmProbeFile);	// prewarm 2: <profile>.firstuse.txt
+		m_warmProbeFile = nullptr;
+	}
 }
 
 // M10b (-d3d11Profile, G44): the GPU time of each frame from the first command after a present to the end of the next
@@ -1753,6 +1760,8 @@ HRESULT NativeDevice8::Present(CONST RECT* pSourceRect, CONST RECT* pDestRect, H
 		NoteProfileFrame();
 		if ((m_presents % 600) == 0)
 			WriteProfile();
+		if ((m_presents % 6000) == 0)
+			WarmProbeSummary();	// prewarm 2: <profile>.firstuse.txt
 	}
 	DrainDebugMessages();
 	if (TraceEnabled() && (m_presents % 600) == 0)
