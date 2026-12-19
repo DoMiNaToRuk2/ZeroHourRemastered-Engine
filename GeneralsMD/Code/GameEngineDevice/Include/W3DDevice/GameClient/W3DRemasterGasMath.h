@@ -182,8 +182,22 @@ namespace ZHRGas
 		return 1.0f - 0.6f * t;
 	}
 
+	/// The renderer's sunlit and shaded colours from the fog colour. The sunlit tops are the fog colour itself (the earlier
+	/// c x 0.8 + 0.2 lifted every channel toward white, and in strong sun, above all on snow maps, the Anthrax Bomb's blue
+	/// read as pale grey-lavender); the shaded parts are deep.
+	inline void fogLightColours(float r, float g, float b, float lit[3], float shade[3])
+	{
+		lit[0] = r * 0.95f + 0.03f;
+		lit[1] = g * 0.95f + 0.03f;
+		lit[2] = b * 0.95f + 0.03f;
+		shade[0] = r * 0.3f;
+		shade[1] = g * 0.3f;
+		shade[2] = b * 0.3f;
+	}
+
 	/// The fog colour from the system's brightest colour key (0..1 each): the game's own hue, a little calmer (mixed 20%
-	/// toward its own grey) and never too dark to read. glow = small self-light so it still reads at night.
+	/// toward its own grey; anthrax beta a little stronger instead) and never too dark to read. glow = small self-light so it
+	/// still reads at night.
 	inline void fogColour(int kind, float r, float g, float b, float out[3], float* glow)
 	{
 		float top = r > g ? (r > b ? r : b) : (g > b ? g : b);
@@ -196,10 +210,17 @@ namespace ZHRGas
 			top = r > g ? (r > b ? r : b) : (g > b ? g : b);
 		}
 		const float grey = (r + g + b) / 3.0f;
-		const float k = 0.85f / top;	// brightest channel to 0.85
-		out[0] = clamp01((r * 0.8f + grey * 0.2f) * k);
-		out[1] = clamp01((g * 0.8f + grey * 0.2f) * k);
-		out[2] = clamp01((b * 0.8f + grey * 0.2f) * k);
+		// anthrax beta's key (86, 96, 209) is much greyer than the toxin green and gamma purple: in the fog it read as slate
+		// grey (gaschk 2026-12-19, a real Anthrax Bomb), so it is made a little more blue instead of calmer
+		const float toGrey = kind == KIND_ANTHRAX ? -0.25f : 0.2f;
+		r = r + (grey - r) * toGrey;
+		g = g + (grey - g) * toGrey;
+		b = b + (grey - b) * toGrey;
+		top = r > g ? (r > b ? r : b) : (g > b ? g : b);
+		const float k = top > 0.0f ? 0.85f / top : 1.0f;	// brightest channel to 0.85
+		out[0] = clamp01(r * k);
+		out[1] = clamp01(g * k);
+		out[2] = clamp01(b * k);
 		*glow = kind == KIND_RADIATION ? 0.50f : 0.40f;	// a toxic glow from within (reads at night)
 	}
 }
