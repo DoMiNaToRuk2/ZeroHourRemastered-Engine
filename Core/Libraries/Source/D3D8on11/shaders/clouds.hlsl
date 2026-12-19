@@ -208,6 +208,10 @@ float ShapeProfile(uint s, float3 q, float warp, float bump)
 		const float e = length(float3(q.xy / R, (h - hc) / hc));
 		res = (1.0 - smoothstep(0.6, 1.0, e + rough)) * foot;
 	}
+	// FOG p4 (0 Hour Remastered gas density): the bottom ~14 units (where units stand) are this much thinner, so units and
+	// their health bars stay visible inside the field while the fog above keeps the danger colour (0 = the old even fog)
+	if (shape == 0)
+		res *= lerp(1.0 - saturate(sp2.x), 1.0, smoothstep(1.0, 14.0, h));
 	return res;
 }
 
