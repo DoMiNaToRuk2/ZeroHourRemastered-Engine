@@ -1766,6 +1766,8 @@ struct ReadyEvent : WireObject
 	std::optional<std::string> chat_filter_revision;
 	// The beacons the client pings. An empty list or an older service that leaves it out means no measurement.
 	std::optional<std::vector<PingBeacon> > ping_beacons;
+	// True while the player hides the clan tag and the role badges from everyone. A service that leaves it out means off.
+	std::optional<bool> undercover;
 	BadgeMap badges;
 	std::vector<ChannelInfo> channels;
 	SessionLimits limits;
@@ -1779,6 +1781,7 @@ struct ReadyEvent : WireObject
 		v("features", features);
 		v("chat_filter_revision", chat_filter_revision);
 		v("ping_beacons", ping_beacons);
+		v("undercover", undercover);
 		v("badges", badges);
 		v("channels", channels);
 		v("limits", limits);
@@ -2600,6 +2603,31 @@ struct SetPresenceStatusRequest : WireObject
 	template <class V> void Fields(V& v)
 	{
 		v("status", status);
+	}
+};
+
+// Hides the clan tag and the role badges of the player from everyone, themself included. The service keeps the choice.
+struct SetUndercoverRequest : WireObject
+{
+	static constexpr const char* METHOD = "SetUndercover";
+	static constexpr bool EXPECTS_RESULT = true;
+
+	bool enabled = false;
+
+	template <class V> void Fields(V& v)
+	{
+		v("enabled", enabled);
+	}
+};
+
+// The answer to SetUndercoverRequest, the choice the service stored.
+struct UndercoverState : WireObject
+{
+	bool enabled = false;
+
+	template <class V> void Fields(V& v)
+	{
+		v("enabled", enabled);
 	}
 };
 

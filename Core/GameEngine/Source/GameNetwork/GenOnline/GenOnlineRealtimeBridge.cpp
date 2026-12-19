@@ -672,6 +672,10 @@ void OnReady(const ReadyEvent& ready, bool bFirstReady)
 		RememberMember(ready.user);
 	}
 	GenOnlineSocialInterface* pSocial = GenOnlineServicesManager::GetInterface<GenOnlineSocialInterface>();
+	if (pSocial != nullptr)
+	{
+		pSocial->OnRealtimeUndercover(ready.undercover.value_or(false));
+	}
 	if (pSocial != nullptr && bFirstReady)
 	{
 		pSocial->ExpectRealtimeWelcome();

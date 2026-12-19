@@ -90,7 +90,8 @@ enum PanelAction
 	ACTION_SIGN_OUT,
 	ACTION_SWITCH_ACCOUNT,
 	ACTION_STATUS,
-	ACTION_STATUS_MENU
+	ACTION_STATUS_MENU,
+	ACTION_UNDERCOVER
 };
 
 struct StatusSpec
@@ -406,6 +407,12 @@ void runAction(const PanelHit &hit)
 		return;
 	case ACTION_STATUS_MENU:
 		openStatusPopup(hit);
+		return;
+	case ACTION_UNDERCOVER:
+		if (social != nullptr)
+		{
+			social->SetUndercover(!social->IsUndercover());
+		}
 		return;
 	case ACTION_EDIT_NAME:
 		if (s_nameEntry != nullptr)
@@ -729,7 +736,7 @@ void drawPanel(GameWindow *window, WinInstanceData *)
 	}
 
 	// The window grows with the error, so its height comes first.
-	const Int height = padding + persona + errorHeight + gap + buttonHeight + gap + scaleY(PANEL_STATS) + gap + PANEL_BUTTON_ROWS * buttonHeight + (PANEL_BUTTON_ROWS - 1) * gap + padding;
+	const Int height = padding + persona + errorHeight + gap + buttonHeight + gap + buttonHeight + gap + scaleY(PANEL_STATS) + gap + PANEL_BUTTON_ROWS * buttonHeight + (PANEL_BUTTON_ROWS - 1) * gap + padding;
 	// The panel opens downwards from the pill.
 	const Int top = s_sectionBottom + scaleY(2);
 	window->winSetPosition(left, top);
@@ -835,6 +842,26 @@ void drawPanel(GameWindow *window, WinInstanceData *)
 		drawStatusDot(s_localStatus, hit.left + padding, hit.top + (buttonHeight - dot) / 2, dot);
 		drawText(s_textSmall, statusLabel, hit.left + padding + dot + scaleX(6), hit.top + (buttonHeight - smallHeight) / 2, hit.right - padding - arrow, GenOnlineKitTextColor(hot));
 		GenOnlineDrawDockIcon("GODockChevronDown", hot, hit.right - padding - arrow, hit.top + (buttonHeight - arrow) / 2, arrow);
+		y += buttonHeight + gap;
+	}
+	// Undercover is an on and off row, the label on the left and the state on the right.
+	{
+		GenOnlineSocialInterface *social = GenOnlineServicesManager::GetInterface<GenOnlineSocialInterface>();
+		const Bool undercover = social != nullptr && social->IsUndercover();
+		PanelHit hit;
+		hit.left = textLeft;
+		hit.right = textRight;
+		hit.top = y;
+		hit.bottom = y + buttonHeight;
+		hit.action = ACTION_UNDERCOVER;
+		hit.userID = 0;
+		s_hits.push_back(hit);
+		const Bool hot = inside(hit, mouse->pos.x, mouse->pos.y);
+		GenOnlineDrawKitButton(hit.left, hit.top, hit.right - hit.left, hit.bottom - hit.top, hot);
+		const UnicodeString state = undercover ? TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOUndercoverOn", L"On") : TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOUndercoverOff", L"Off");
+		const Int stateWidth = textWidth(s_textSmall, state);
+		drawText(s_textSmall, TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOUndercover", L"Undercover"), hit.left + padding, hit.top + (buttonHeight - smallHeight) / 2, hit.right - padding - stateWidth, GenOnlineKitTextColor(hot));
+		drawText(s_textSmall, state, hit.right - padding - stateWidth, hit.top + (buttonHeight - smallHeight) / 2, hit.right - padding, undercover ? white : muted);
 		y += buttonHeight + gap;
 	}
 	y = GenOnlineDrawProfileStats(hasStats ? &stats : nullptr, s_textRegular, s_textTiny, left, y, left + width);
