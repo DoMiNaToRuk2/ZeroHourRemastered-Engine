@@ -994,6 +994,11 @@ static Bool s_remasterFramePartsChecked = FALSE;
 static Bool s_remasterFrameParts = FALSE;
 static LONGLONG s_remasterClientTicks = 0;
 static LONGLONG s_remasterLogicTicks = 0;
+/// 0 Hour Remastered (stutter fix, 2026-12-19): the clock time spent in game-logic steps (the main step and the catch-up steps)
+/// since the renderer last took it. RemasterAutoTrim leaves it out of a drawn frame's length (trimming the picture cannot
+/// shorten a logic step, so a long AI step must not take the clouds, shadows and render scale away) and the long-frame
+/// log reports it. Reads the clock only; nothing the logic reads.
+LONGLONG TheRemasterLogicTicksSinceDraw = 0;
 
 static Bool remasterFramePartsOn()
 {
@@ -1242,8 +1247,10 @@ void GameEngine::update()
 		// TheSuperHackers @info Ignores frozen time because the script engine needs updating in the logic update regardless.
 		const Bool canUpdateLogic = canUpdateGameLogic(FramePacer::IgnoreFrozenTime);
 		s_remasterLogicTicks = 0;
+		LARGE_INTEGER remasterLogicStart = {};
 		if (canUpdateLogic)
 		{
+			QueryPerformanceCounter(&remasterLogicStart);
 #if defined(GENONLINE)
 			const long long aqLogicStart = AdaptiveQuality::now();
 #endif
@@ -1322,6 +1329,11 @@ void GameEngine::update()
 			AdaptiveQuality::get().addOwn(aqCatchUpStart - aqLogicStart);
 			AdaptiveQuality::get().addCatchUp(AdaptiveQuality::now() - aqCatchUpStart, caughtUp);
 			TheFramePacer->setCaughtUpLogicFrames(caughtUp);
+			{
+				LARGE_INTEGER remasterLogicEnd;
+				QueryPerformanceCounter(&remasterLogicEnd);
+				TheRemasterLogicTicksSinceDraw += remasterLogicEnd.QuadPart - remasterLogicStart.QuadPart;
+			}
 		}
 		else if (TheNetwork != nullptr && TheNetwork->isStalling())
 		{

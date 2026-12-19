@@ -4808,7 +4808,18 @@ void W3DRemaster_NoteModelTime(double milliseconds)
 	++s_modelLoadCount;
 }
 
-static void W3DRemaster_LongFrameLog()
+// Stutter fix (2026-12-19): the game-logic step time since the last drawn frame (GameEngine.cpp measures it), in ms
+extern LONGLONG TheRemasterLogicTicksSinceDraw;
+static double W3DRemaster_TakeLogicMs()
+{
+	LARGE_INTEGER freq;
+	QueryPerformanceFrequency(&freq);
+	const LONGLONG ticks = TheRemasterLogicTicksSinceDraw;
+	TheRemasterLogicTicksSinceDraw = 0;
+	return freq.QuadPart > 0 && ticks > 0 ? (double)ticks * 1000.0 / (double)freq.QuadPart : 0.0;
+}
+
+static void W3DRemaster_LongFrameLog(double logicMs)
 {
 	static LARGE_INTEGER s_last = {};
 	static unsigned s_logged = 0;
@@ -4841,8 +4852,8 @@ static void W3DRemaster_LongFrameLog()
 	if (ms < 25.0 || ms > 2000.0 || (usual > 0.0 && ms < usual * 1.5))
 		return;
 	++s_logged;
-	NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterLongFrame: %.1f ms between two drawn frames (usual %.1f ms) at logic frame %u; first-time sound loading: %.1f ms of it; models made or loaded: %.1f ms (%u); textures loaded: %.1f ms (%u)",
-		ms, usual, TheGameLogic->getFrame(), (double)loadUs / 1000.0, modelMs, modelCount, texMs, texCount);
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterLongFrame: %.1f ms between two drawn frames (usual %.1f ms) at logic frame %u; game logic: %.1f ms of it; first-time sound loading: %.1f ms of it; models made or loaded: %.1f ms (%u); textures loaded: %.1f ms (%u)",
+		ms, usual, TheGameLogic->getFrame(), logicMs, (double)loadUs / 1000.0, modelMs, modelCount, texMs, texCount);
 }
 
 // Smooth track (RemasterAutoTrim): once per drawn frame. In a running game (not the menus, not paused, not fast-forward)
@@ -4850,7 +4861,8 @@ static void W3DRemaster_LongFrameLog()
 // the clock and whether the game is paused, writes nothing the logic reads.
 void W3DRemaster_AutoTrimFrame()
 {
-	W3DRemaster_LongFrameLog();
+	const double logicMs = W3DRemaster_TakeLogicMs();
+	W3DRemaster_LongFrameLog(logicMs);
 #if RTS_REMASTER_D3D11
 	if (!s_trimOn || s_trimForced)
 		return;
@@ -4867,9 +4879,19 @@ void W3DRemaster_AutoTrimFrame()
 	if (!counted || last == 0 || freq.QuadPart <= 0)
 		return;
 	const float dt = (float)((double)(now.QuadPart - last) / (double)freq.QuadPart);
+	// Stutter fix (2026-12-19): the controller sees the frame without the unusual part of its game-logic steps. A long AI /
+	// pathfinding step (180-550 ms with three Brutal armies) made it read 7-20 fps on an RTX 4090 and trim down to level 8 (no
+	// clouds, AO, TAA, render scale 1.0) although trimming the picture cannot shorten a logic step. Only the logic time above
+	// twice its usual amount (+2 ms) is left out, so a PC whose logic is always heavy still trims as before.
+	static float s_logicUsual = 0.0f;	// seconds of logic per drawn frame, slowly smoothed; spikes enter only up to the limit
+	const float logicSec = (float)(logicMs / 1000.0);
+	const float logicLimit = 2.0f * s_logicUsual + 0.002f;
+	const float logicSpike = logicSec > logicLimit ? logicSec - logicLimit : 0.0f;
+	s_logicUsual += ((logicSec < logicLimit ? logicSec : logicLimit) - s_logicUsual) * 0.02f;
+	const float dtDrawn = dt - logicSpike > 0.0005f ? dt - logicSpike : 0.0005f;
 	++s_trimFrames;
 	const int levelBefore = s_trimLevel;
-	const int moved = s_trim.step(dt);
+	const int moved = s_trim.step(dtDrawn);
 	if (s_trim.counted)
 		s_trimLevelSeconds[levelBefore] += dt;
 	if (moved != 0)
