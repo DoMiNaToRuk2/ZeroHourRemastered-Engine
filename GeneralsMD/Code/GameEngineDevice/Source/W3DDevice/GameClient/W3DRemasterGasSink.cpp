@@ -61,7 +61,7 @@ namespace
 	{
 		if (s_density >= 0)
 			return s_density;
-		int level = ZHRGas::DENSITY_MEDIUM;
+		int level = ZHRGas::DENSITY_HIGH;	// user picked High (2026-12-19)
 		{
 			OptionPreferences pref;
 			OptionPreferences::const_iterator it = pref.find("RemasterGasDensity");
@@ -96,7 +96,7 @@ void W3DRemasterGasSink_Draw(const W3DRemasterGasCloud& c)
 	// the renderer's density box reaches 1.08 x radius with a soft edge: keep the visible fog on the field's own circle
 	d.radius = c.radius * ZHRGas::FOG_RADIUS;
 	d.height = c.height;
-	// how thick: RemasterGasDensity (default Medium, clearly thinner than the first 0.85 / 0.55 look, which hid units)
+	// how thick: RemasterGasDensity (default High, user pick 2026-12-19; clearly thinner than the first 0.85 / 0.55 look, which hid units)
 	const ZHRGas::DensityLook look = ZHRGas::densityLook(gasDensity());
 	d.opacity = c.strength * look.opacity;
 	d.density = look.density;
