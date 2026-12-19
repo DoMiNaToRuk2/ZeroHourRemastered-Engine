@@ -1841,19 +1841,21 @@ public:
 	{
 		NativeDevice8& device;
 		LARGE_INTEGER t0;
+		unsigned long long created0;	///< the texture, buffer and state creation ticks so far (what the draw made is told apart)
 		bool on;
 		explicit FirstUseProbe(NativeDevice8& d) : device(d), on(d.m_profile.enabled)
 		{
 			if (on)
 			{
 				QueryPerformanceCounter(&t0);
+				created0 = device.m_profile.ticks[PROF_TEXTURE_CREATE] + device.m_profile.ticks[PROF_BUFFER_CREATE] + device.m_profile.ticks[PROF_STATE_CREATE];
 				device.m_warmProbeNew = false;
 			}
 		}
 		~FirstUseProbe()
 		{
 			if (on)
-				device.WarmProbeEnd(t0);
+				device.WarmProbeEnd(t0, created0);
 		}
 	};
 private:
@@ -1861,7 +1863,7 @@ private:
 	void ReleaseWarm();
 	void WarmProbeLine(const char* format, ...);
 	void WarmNoteBound(const void* vs, const void* gs, const void* ps, const void* layout);	///< PrepareDraw, -d3d11Profile only
-	void WarmProbeEnd(const LARGE_INTEGER& t0);
+	void WarmProbeEnd(const LARGE_INTEGER& t0, unsigned long long created0);
 	bool m_warmDone = false;
 	bool m_warmSkippedLogged = false;
 	double m_warmMs = 0.0;

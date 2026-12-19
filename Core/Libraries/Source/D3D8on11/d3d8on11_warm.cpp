@@ -660,12 +660,15 @@ void NativeDevice8::WarmNoteBound(const void* vs, const void* gs, const void* ps
 		m_warmProbeNew = true;
 }
 
-void NativeDevice8::WarmProbeEnd(const LARGE_INTEGER& t0)
+void NativeDevice8::WarmProbeEnd(const LARGE_INTEGER& t0, unsigned long long created0)
 {
 	LARGE_INTEGER t1, freq;
 	QueryPerformanceCounter(&t1);
 	QueryPerformanceFrequency(&freq);
 	const double ms = (double)(t1.QuadPart - t0.QuadPart) * 1000.0 / freq.QuadPart;
+	// of which textures, buffers and states made inside this draw (not a shader's compile)
+	const double createdMs = (double)(m_profile.ticks[PROF_TEXTURE_CREATE] + m_profile.ticks[PROF_BUFFER_CREATE] + m_profile.ticks[PROF_STATE_CREATE] -
+		created0) * 1000.0 / freq.QuadPart;
 	if (m_warmProbeNew)
 	{
 		++m_warmNewCombos;
@@ -677,11 +680,11 @@ void NativeDevice8::WarmProbeEnd(const LARGE_INTEGER& t0)
 		if (ms >= 2.0)
 			++m_warmStalls;
 		if (ms >= 1.0)
-			WarmProbeLine("%.2f first use (combination %llu, stall %llu)", ms, m_warmNewCombos, m_warmStalls);
+			WarmProbeLine("%.2f first use (combination %llu, stall %llu; %.2f ms of it making textures/buffers/states)", ms, m_warmNewCombos, m_warmStalls, createdMs);
 	}
 	else if (ms >= 4.0)
 	{
-		WarmProbeLine("%.2f slow draw (no new combination)", ms);
+		WarmProbeLine("%.2f slow draw (no new combination; %.2f ms of it making textures/buffers/states)", ms, createdMs);
 	}
 	m_warmProbeNew = false;
 }
