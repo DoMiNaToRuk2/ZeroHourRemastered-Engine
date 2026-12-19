@@ -115,6 +115,21 @@ PathfindCellInfo *PathfindCellInfo::getACellInfo(PathfindCell *cell,const ICoord
 }
 
 /**
+ * 0 Hour Remastered: true if getACellInfo can hand out count more records. Walks the free list, changes nothing.
+ */
+Bool PathfindCellInfo::hasFreeCellInfos(Int count)
+{
+	const PathfindCellInfo *info = s_firstFree;
+	for (Int i = 0; i < count; ++i)
+	{
+		if (info == nullptr)
+			return false;
+		info = info->m_pathParent;
+	}
+	return true;
+}
+
+/**
  * Returns a pathfindcellinfo.
  */
 void PathfindCellInfo::releaseACellInfo(PathfindCellInfo *theInfo)

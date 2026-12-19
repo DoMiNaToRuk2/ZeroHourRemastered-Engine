@@ -1748,6 +1748,23 @@ Int parseRemasterSoloCrcLog(char *args[], int num)
 	return 2;
 }
 
+// 0 Hour Remastered: -remasterPathEarlyOut off|on|check (AIPathfind.cpp; default on). off = the full search always runs,
+// check = both run and differences go to the release log. Every mode gives the same game.
+extern Int TheRemasterPathEarlyOut;
+Int parseRemasterPathEarlyOut(char *args[], int num)
+{
+	if (num > 1)
+	{
+		if (stricmp(args[1], "off") == 0 || strcmp(args[1], "0") == 0)
+			TheRemasterPathEarlyOut = 0;
+		else if (stricmp(args[1], "check") == 0 || strcmp(args[1], "2") == 0)
+			TheRemasterPathEarlyOut = 2;
+		else
+			TheRemasterPathEarlyOut = 1;
+	}
+	return 2;
+}
+
 Int parseRemasterStartChallenge(char *args[], int num)
 {
 	if (num > 1)
@@ -3638,6 +3655,7 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterLogicParticles", parseRemasterLogicParticles },
 	{ "-remasterStartMission", parseRemasterStartMission },
 	{ "-remasterSoloCrcLog", parseRemasterSoloCrcLog },
+	{ "-remasterPathEarlyOut", parseRemasterPathEarlyOut },
 	{ "-remasterStartChallenge", parseRemasterStartChallenge },
 	{ "-remasterViewFilter", parseRemasterViewFilter },
 	{ "-remasterPauseScreenshot", parseRemasterPauseScreenshot },
