@@ -3406,12 +3406,18 @@ void ParticleSystemManager::update()
 		return;
 	}
 	// GenOnline @bugfix arcticdolphin 10/12/2026 Base frames the logic ran ahead during catch up are not particle steps, so ages skip them.
+	// GenOnline @bugfix arcticdolphin 19/12/2026 A drawn frame that catches up two base frames steps the particles twice, so explosions do not halt for a step.
+	UnsignedInt steps = 1;
 	if (m_hasParticleBaseFrame && baseFrame > m_particleBaseFrame + 1)
 	{
-		m_skippedBaseFrames += baseFrame - m_particleBaseFrame - 1;
+		const UnsignedInt maxSteps = 2;
+		steps = std::min<UnsignedInt>(baseFrame - m_particleBaseFrame, maxSteps);
+		m_skippedBaseFrames += baseFrame - m_particleBaseFrame - steps;
 	}
-	m_particleBaseFrame = baseFrame;
 	m_hasParticleBaseFrame = TRUE;
+	for (UnsignedInt step = steps; step > 0; --step)
+	{
+		m_particleBaseFrame = baseFrame + 1 - step;
 #endif
 #if defined(GENONLINE)
 
@@ -3433,6 +3439,9 @@ void ParticleSystemManager::update()
 			deleteInstance(sys);
 		}
 	}
+#if defined(GENONLINE)
+	}
+#endif
 
 #if defined(GENONLINE)
 	const Bool drawSmudge = TheSmudgeManager && TheSmudgeManager->getHardwareSupport() && TheGlobalData->drawsHeatEffects();
