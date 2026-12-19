@@ -3014,6 +3014,10 @@ void W3DView::initHeightForMap()
 #endif
 
 	resetPivotToGround();
+
+	// 0 Hour Remastered smoothness: called once per match while the load screen is up (GameLogic::startNewGame), after the
+	// players and the map's objects exist: the match's models and textures now, not at their first appearance (drawing only)
+	W3DRemaster_PrewarmMatch();
 }
 
 //-------------------------------------------------------------------------------------------------

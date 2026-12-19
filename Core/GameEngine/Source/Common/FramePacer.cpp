@@ -219,7 +219,8 @@ Int FramePacer::getSituationCappedFramesPerSecondLimit(Int fps) const
 	}
 
 	// Without focus nobody watches the match at a high frame rate.
-	if (TheGameEngine != nullptr && !TheGameEngine->isActive())
+	// 0 Hour Remastered built-in benchmark (-remasterBenchmark): the measured frames keep the chosen limit while another window has the focus.
+	if (TheGameEngine != nullptr && !TheGameEngine->isActive() && TheGlobalData->m_remasterBenchmarkSeconds <= 0)
 	{
 		fps = std::min<Int>(fps, LOGICFRAMES_PER_SECOND);
 	}

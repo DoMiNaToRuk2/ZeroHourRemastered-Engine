@@ -580,3 +580,8 @@ private:
 	void hideGarrisonFlags(Bool hide);
 #endif
 };
+
+/// 0 Hour Remastered smoothness: while a match loads, makes the team-coloured models of every side in the match and loads
+/// their textures (plus the road-wheel and tank-death models), so the first tank, building or upgrade of a kind does not
+/// freeze the picture for 30-900 ms in the match. Drawing only; the shell map and headless runs skip it. ZHR_PREWARM=0 turns it off.
+void W3DRemaster_PrewarmMatch();

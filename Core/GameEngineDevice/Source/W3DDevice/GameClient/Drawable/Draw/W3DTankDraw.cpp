@@ -477,6 +477,21 @@ static std::vector<RemasterRoadWheelRow>& remasterRoadWheelRows()
 	return s_rows;
 }
 
+/// Smoothness: builds the road-wheel table (it loads every zhr_rw*.w3d model, ~100 ms the first time) and the wheel models of
+/// the built-in rows while a map loads, not when the first tank of the match is drawn. Returns the number of rows. Drawing only.
+Int W3DRemaster_PrewarmRoadWheels()
+{
+	if (TheGlobalData == nullptr || W3DDisplay::m_assetManager == nullptr || !remasterRoadWheelsOn())
+		return 0;
+	std::vector<RemasterRoadWheelRow>& rows = remasterRoadWheelRows();
+	for (size_t i = 0; i < rows.size(); ++i)
+	{
+		RenderObjClass* r = W3DDisplay::m_assetManager->Create_Render_Obj(rows[i].addOn.str());
+		REF_PTR_RELEASE(r);
+	}
+	return (Int)rows.size();
+}
+
 // Three W3DTankDraw condition models already carry physical tyres on independent
 // pivots. They never pass through W3DTruckDraw. The axes here are mesh-local.
 // Stable labels also preserve the crawler's angles across a damage transition.

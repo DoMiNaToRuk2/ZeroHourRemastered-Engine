@@ -586,6 +586,36 @@ void throwFragments(Death& d, RenderObjClass* tank, int minCount, int maxCount, 
 }
 } // namespace
 
+Int W3DRemasterTankDeaths_Prewarm()
+{
+	WW3DAssetManager* am = WW3DAssetManager::Get_Instance();
+	if (am == nullptr || !W3DRemasterTankDeaths_On())
+		return 0;
+	Int made = 0;
+	const auto one = [&](const char* name)
+	{
+		if (name == nullptr || !modelFileExists(name))
+			return;
+		RenderObjClass* r = am->Create_Render_Obj(name);
+		if (r != nullptr)
+		{
+			++made;
+			REF_PTR_RELEASE(r);
+		}
+	};
+	char name[32];
+	for (int i = 1; i <= 8; ++i)
+	{
+		snprintf(name, sizeof(name), "ZHR_TDFRAG%02d", i);
+		one(name);
+	}
+	for (int i = 0; i < (int)(sizeof(s_remasterTankScrap) / sizeof(s_remasterTankScrap[0])); ++i)
+		one(s_remasterTankScrap[i].name);
+	for (int i = 0; i < s_remasterTankDeathTurretCount; ++i)
+		one(s_remasterTankDeathTurrets[i].art);
+	return made;
+}
+
 Bool W3DRemasterTankDeaths_On()
 {
 	if (s_on < 0)
