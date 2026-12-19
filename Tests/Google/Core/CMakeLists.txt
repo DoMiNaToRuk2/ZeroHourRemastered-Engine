@@ -83,6 +83,7 @@ set(COREI_GOOGLETEST_SRC
     GameEngine/GameNetwork/GenOnline/GenOnlineMapSuggestionLimitTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlineMatchReportTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlineStaffActionsTest.cpp
+    GameEngine/GameNetwork/GenOnline/GenOnlineAppealsTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlineAnticheatReportTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlineNameTagTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlineChatFilterTest.cpp

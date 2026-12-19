@@ -841,6 +841,7 @@ void GenOnlineAuthInterface::CompleteSignIn(const GenOnlineRealtime::TokenRespon
 			else if (statusCode == 403)
 			{
 				const GenOnlineRealtime::ApiErrorInfo error = GenOnlineRealtime::ParseApiError(strBody);
+				const std::string refusedToken = m_strToken;
 				ClearSession();
 				// A build the service does not accept is no ban.
 				if (error.code == "session.build_not_accepted")
@@ -856,7 +857,9 @@ void GenOnlineAuthInterface::CompleteSignIn(const GenOnlineRealtime::TokenRespon
 				}
 				m_loginStage = ELoginStage::Failed;
 				ClearGSMessageBoxes();
-				ShowLoginBanDialog(BanDetailsFromError(error));
+				OnlineBanDetails ban = BanDetailsFromError(error);
+				ban.sessionToken = refusedToken;
+				ShowLoginBanDialog(ban);
 				return;
 			}
 			else
