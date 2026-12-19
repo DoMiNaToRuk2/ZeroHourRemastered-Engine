@@ -1911,57 +1911,241 @@ static void optionInfoInit()
 }
 
 #if RTS_ZEROHOUR
-// Zero Hour Remastered: Retaliation (your idle units go after an enemy that hits you) is the setting players most often look for
-// during a match, so it is the first row of the first tab (GAMEPLAY), in place of Alternate Mouse, which takes its old row. The
-// box reaches across the row and carries a short explanation that is part of the click area; the info line under the pages
-// explains it in full. Same setting, same saved value (Options.ini Retaliation), still applied when the options are saved.
-// Menu layout only; the game logic is unchanged.
-static void optionRetaliationFirst()
+// Zero Hour Remastered: Retaliation (your idle units go after an enemy that hits you) is the setting players most often look for,
+// so it has a panel of its own at the top of the first tab (GAMEPLAY): a gold frame with the title RETALIATION, the check box
+// (its text "Idle units fight back when attacked" is part of the click area), a large ON / OFF that follows the box, and a
+// short explanation that is always shown. The rows of the page move down under it; the five Observing rows take two columns
+// so the page keeps its size. Same setting, same saved value (Options.ini Retaliation), still applied when the options are
+// saved. Menu layout and drawing only; the game logic is unchanged.
+static const char *const optionRetaliationPanelName = "OptionsMenu.wnd:ZHRRetaliationPanel";
+static const char *const optionRetaliationStateName = "OptionsMenu.wnd:ZHRRetaliationState";
+
+static void optionRetaliationPanelDraw(GameWindow *window, WinInstanceData *)
 {
+	Int x = 0, y = 0, width = 0, height = 0;
+	window->winGetScreenPosition(&x, &y);
+	window->winGetSize(&width, &height);
+	const Color gold = GameMakeColor(214, 170, 48, 255);
+	TheDisplay->drawFillRect(x, y, width, height, GameMakeColor(36, 30, 10, 170));
+	const Int bar = std::max<Int>(3, height / 16);
+	TheDisplay->drawFillRect(x, y, bar, height, gold);
+	TheDisplay->drawOpenRect(x, y, width, height, 2.0f, gold);
+}
+
+static GameWindow *optionRetaliationText(GameWindow *parent, Int x, Int y, Int width, Int height, GameFont *font, Color color,
+	Bool centered, Bool centeredVertically, const UnicodeString &text, const char *name)
+{
+	WinInstanceData instance;
+	instance.init();
+	instance.m_style = GWS_STATIC_TEXT;
+	TextData data;
+	data.text = nullptr;
+	data.centered = centered;
+	data.centeredVertically = centeredVertically;
+	data.leftMargin = 0;
+	data.topMargin = 0;
+	GameWindow *window = TheWindowManager->gogoGadgetStaticText(parent, WIN_STATUS_ENABLED | WIN_STATUS_NO_INPUT, x, y, width, height,
+		&instance, &data, font != nullptr ? font : parent->winGetFont(), FALSE);
+	if (window != nullptr)
+	{
+		window->winSetEnabledTextColors(color, GameMakeColor(0, 0, 0, 255));
+		GadgetStaticTextSetText(window, text);
+		if (name != nullptr)
+		{
+			window->winSetWindowId(TheNameKeyGenerator->nameToKey(name));
+		}
+	}
+	return window;
+}
+
+// The large ON / OFF in the panel follows the check box (a click, Defaults, or the value the menu opened with).
+static void optionRetaliationStateShow()
+{
+	GameWindow *state = networkControl(optionRetaliationStateName);
+	GameWindow *box = optionControl("Retaliation");
+	if (state == nullptr || box == nullptr)
+	{
+		return;
+	}
+	const Bool on = GadgetCheckBoxIsChecked(box);
+	state->winSetEnabledTextColors(on ? GameMakeColor(120, 230, 90, 255) : GameMakeColor(240, 96, 72, 255), GameMakeColor(0, 0, 0, 255));
+	GadgetStaticTextSetText(state, on ? TheGameText->FETCH_OR_SUBSTITUTE("GUI:ZHRRetaliationOn", L"ON")
+		: TheGameText->FETCH_OR_SUBSTITUTE("GUI:ZHRRetaliationOff", L"OFF"));
+}
+
+static void optionRetaliationPanel()
+{
+	// a menu opened again keeps its panel and layout
+	if (networkControl(optionRetaliationPanelName) != nullptr)
+	{
+		optionRetaliationStateShow();
+		return;
+	}
 	GameWindow *label = optionControl("RetaliationLabel");
 	GameWindow *box = optionControl("Retaliation");
-	GameWindow *topLabel = optionControl("CheckAlternateMouseLabel");
-	GameWindow *topBox = optionControl("CheckAlternateMouse");
-	GameWindow *section = optionControl("SectionGameplay1");
-	if (label == nullptr || box == nullptr || topLabel == nullptr || topBox == nullptr || section == nullptr)
+	GameWindow *nextLabel = optionControl("CheckDoubleClickAttackMoveLabel");
+	GameWindow *controls = optionControl("SectionGameplay1");
+	GameWindow *observing = optionControl("SectionGameplay2");
+	GameWindow *replays = optionControl("SectionGameplay3");
+	if (label == nullptr || box == nullptr || nextLabel == nullptr || controls == nullptr || observing == nullptr || replays == nullptr)
 	{
 		return;
 	}
 	GameWindow *page = label->winGetParent();
-	if (page == nullptr || box->winGetParent() != page || topLabel->winGetParent() != page || topBox->winGetParent() != page
-		|| section->winGetParent() != page)
+	if (page == nullptr || box->winGetParent() != page || nextLabel->winGetParent() != page || controls->winGetParent() != page
+		|| observing->winGetParent() != page || replays->winGetParent() != page)
 	{
 		return;
 	}
-	Int labelX = 0, labelY = 0, boxX = 0, boxY = 0, topLabelX = 0, topLabelY = 0, topBoxX = 0, topBoxY = 0;
+	Int labelX = 0, labelY = 0, boxX = 0, boxY = 0, nextX = 0, nextY = 0, x0 = 0, top = 0, width = 0, headHeight = 0;
+	Int observingX = 0, observingY = 0, replaysX = 0, replaysY = 0, pageWidth = 0, pageHeight = 0, boxWidth = 0, boxHeight = 0;
 	label->winGetPosition(&labelX, &labelY);
 	box->winGetPosition(&boxX, &boxY);
-	topLabel->winGetPosition(&topLabelX, &topLabelY);
-	topBox->winGetPosition(&topBoxX, &topBoxY);
-	// the rows trade places once (a menu opened again keeps Retaliation on top)
-	if (labelY > topLabelY)
-	{
-		label->winSetPosition(labelX, topLabelY);
-		box->winSetPosition(boxX, topBoxY);
-		topLabel->winSetPosition(topLabelX, labelY);
-		topBox->winSetPosition(topBoxX, boxY);
-		box->winGetPosition(&boxX, &boxY);
-	}
-	Int sectionX = 0, sectionY = 0, sectionWidth = 0, sectionHeight = 0, boxWidth = 0, boxHeight = 0;
-	section->winGetPosition(&sectionX, &sectionY);
-	section->winGetSize(&sectionWidth, &sectionHeight);
 	box->winGetSize(&boxWidth, &boxHeight);
-	const Int wide = sectionX + sectionWidth - boxX;
-	if (wide > boxWidth)
+	nextLabel->winGetPosition(&nextX, &nextY);
+	controls->winGetPosition(&x0, &top);
+	controls->winGetSize(&width, &headHeight);
+	observing->winGetPosition(&observingX, &observingY);
+	replays->winGetPosition(&replaysX, &replaysY);
+	page->winGetSize(&pageWidth, &pageHeight);
+	const Int pitch = nextY - labelY;
+	// the layout as Generals Online ships it: Retaliation is the second row under Controls, Observing above Replays
+	if (pitch <= 0 || labelY <= top || observingY <= labelY || replaysY <= observingY || width <= 0)
 	{
-		box->winSetSize(wide, boxHeight);
+		return;
 	}
-	GadgetCheckBoxSetText(box, TheGameText->FETCH_OR_SUBSTITUTE("GUI:ZHRRetaliationShort", L"Idle units fight back when attacked"));
+
+	// the observing rows in two columns: row r, column c; the right column starts half a page width to the right
+	struct ObservingRow { const char *label; const char *box; Int row; Int column; };
+	static const ObservingRow observingRows[] =
+	{
+		{ "CheckPlayerObserverLabel", "CheckPlayerObserver", 0, 0 },
+		{ "CheckMoneyPerMinuteLabel", "CheckMoneyPerMinute", 0, 1 },
+		{ "CheckObserverPowerUsedLabel", "CheckObserverPowerUsed", 1, 0 },
+		{ "CheckObserverPowerBoughtLabel", "CheckObserverPowerBought", 1, 1 },
+		{ "CheckObserverMilestoneLabel", "CheckObserverMilestone", 2, 0 },
+	};
+	const Int observingCount = static_cast<Int>(sizeof(observingRows) / sizeof(observingRows[0]));
+	GameWindow *rowWindows[observingCount][2] = {};
+	for (Int i = 0; i < observingCount; ++i)
+	{
+		rowWindows[i][0] = optionControl(observingRows[i].label);
+		rowWindows[i][1] = optionControl(observingRows[i].box);
+		for (GameWindow *window : rowWindows[i])
+		{
+			Int x = 0, y = 0;
+			if (window == nullptr || window->winGetParent() != page)
+			{
+				return;
+			}
+			window->winGetPosition(&x, &y);
+			if (y <= observingY || y >= replaysY)
+			{
+				return;
+			}
+		}
+	}
+	Int firstObservingY = 0, unused = 0;
+	rowWindows[0][0]->winGetPosition(&unused, &firstObservingY);
+	const Int savedRows = 2;	// five rows in three
+
+	// panel: a title row with the check box and ON / OFF, then two lines of explanation
+	const Int panelHeight = pitch * 3;
+	const Int shift = panelHeight + pitch / 3;
+	Int lowest = 0;
+	for (GameWindow *window = page->winGetChild(); window != nullptr; window = window->winGetNext())
+	{
+		Int x = 0, y = 0, w = 0, h = 0;
+		window->winGetPosition(&x, &y);
+		window->winGetSize(&w, &h);
+		if (window == label || window == box || y < top || y >= pageHeight || (y > observingY && y < replaysY))
+		{
+			continue;
+		}
+		const Int moved = y + shift - (y > labelY ? pitch : 0) - (y >= replaysY ? pitch * savedRows : 0);
+		lowest = std::max(lowest, moved + h);
+	}
+	// the rows must still fit on the page; otherwise keep the plain layout
+	if (lowest > pageHeight + pitch / 2)
+	{
+		return;
+	}
+
+	for (GameWindow *window = page->winGetChild(); window != nullptr; window = window->winGetNext())
+	{
+		Int x = 0, y = 0;
+		window->winGetPosition(&x, &y);
+		if (window == label || window == box || y < top || y >= pageHeight)
+		{
+			continue;
+		}
+		const Int moved = y + shift - (y > labelY ? pitch : 0) - (y >= replaysY ? pitch * savedRows : 0);
+		window->winSetPosition(x, moved);
+	}
+	for (Int i = 0; i < observingCount; ++i)
+	{
+		for (GameWindow *window : rowWindows[i])
+		{
+			Int x = 0, y = 0;
+			window->winGetPosition(&x, &y);
+			// y has the shift already; the offset of the window inside its row stays
+			const Int inRow = (y - (firstObservingY + shift - pitch)) % pitch;
+			const Int rowY = firstObservingY + shift - pitch + observingRows[i].row * pitch;
+			window->winSetPosition(x + observingRows[i].column * (width / 2), rowY + inRow);
+		}
+	}
+
 	const UnicodeString about = TheGameText->FETCH_OR_SUBSTITUTE("GUI:ZHRRetaliationTooltip",
 		L"On: when an enemy on the ground hits your units or buildings, idle units nearby go after it. "
 		L"Off: they only fire at enemies in their own range.");
+	const UnicodeString explain = TheGameText->FETCH_OR_SUBSTITUTE("GUI:ZHRRetaliationExplain",
+		L"On: when an enemy hits your units or buildings, idle units nearby go after it and fight back. "
+		L"Off: units only fire at enemies already in their range.");
+	GameFont *headFont = controls->winGetFont();
+	GameWindow *info = optionControl("OptionInfoText");
+	GameFont *textFont = info != nullptr ? info->winGetFont() : label->winGetFont();
+	const Color gold = GameMakeColor(240, 196, 70, 255);
+
+	// the frame, drawn behind the rows inside it (the last child of a page draws first)
+	GameWindow *panel = optionRetaliationText(page, x0, top, width, panelHeight, nullptr, gold, FALSE, FALSE, UnicodeString::TheEmptyString,
+		optionRetaliationPanelName);
+	if (panel == nullptr)
+	{
+		return;
+	}
+	panel->winSetDrawFunc(optionRetaliationPanelDraw);
+	TheWindowManager->unlinkChildWindow(panel);
+	TheWindowManager->addWindowToParentAtEnd(panel, page);
+
+	const Int rowTop = top + pitch / 4;
+	const Int stateWidth = width / 8;
+	const Int pad = std::max<Int>(4, pitch / 4);
+	label->winSetPosition(labelX, rowTop);
+	label->winSetEnabledTextColors(gold, GameMakeColor(0, 0, 0, 255));
+	if (headFont != nullptr)
+	{
+		label->winSetFont(headFont);
+	}
+	GadgetStaticTextSetText(label, TheGameText->FETCH_OR_SUBSTITUTE("GUI:ZHRRetaliationTitle", L"RETALIATION"));
+	box->winSetPosition(boxX, rowTop + (boxY - labelY));
+	const Int boxWide = x0 + width - stateWidth - pad - boxX;
+	if (boxWide > boxWidth)
+	{
+		box->winSetSize(boxWide, boxHeight);
+	}
+	GadgetCheckBoxSetText(box, TheGameText->FETCH_OR_SUBSTITUTE("GUI:ZHRRetaliationShort", L"Idle units fight back when attacked"));
 	box->winSetTooltip(about);
 	label->winSetTooltip(about);
+
+	Int labelWidth = 0, labelHeight = 0;
+	label->winGetSize(&labelWidth, &labelHeight);
+	optionRetaliationText(page, x0 + width - stateWidth - pad, rowTop, stateWidth, labelHeight, headFont, gold, TRUE, TRUE,
+		UnicodeString::TheEmptyString, optionRetaliationStateName);
+	// the explanation starts where the title text starts (a vertically centred label draws its text a little inside its window)
+	const Int textX = labelX + pitch / 3;
+	optionRetaliationText(page, textX, rowTop + pitch + pitch / 8, x0 + width - pad - textX, panelHeight - pitch - pitch / 8 - pitch / 4,
+		textFont, GameMakeColor(225, 225, 210, 255), FALSE, FALSE, explain, nullptr);
+	optionRetaliationStateShow();
 }
 #endif
 
@@ -2035,7 +2219,7 @@ void GenOnlineOptionsMenuInit( Bool locked, OptionPreferences &pref )
 	optionOfflineNetworkPage();
 #endif
 #if RTS_ZEROHOUR
-	optionRetaliationFirst();
+	optionRetaliationPanel();
 #endif
 	optionJoinTabs();
 	optionSliderValuesShow();
@@ -2097,6 +2281,14 @@ Bool GenOnlineOptionsMenuButtonSelected( GameWindow *control )
 		optionInfoDefault();
 		return TRUE;
 	}
+#if RTS_ZEROHOUR
+	if (isNetworkControl(control, "OptionsMenu.wnd:Retaliation"))
+	{
+		// the options menu itself keeps the value; the panel only shows it
+		optionRetaliationStateShow();
+		return FALSE;
+	}
+#endif
 	if (isNetworkControl(control, "OptionsMenu.wnd:CheckVSync"))
 	{
 		optionDisplayTipsShow();
@@ -2145,4 +2337,7 @@ void GenOnlineOptionsMenuDefaults()
 	networkDefaults();
 	optionDefaults();
 	optionSliderValuesShow();
+#if RTS_ZEROHOUR
+	optionRetaliationStateShow();
+#endif
 }
