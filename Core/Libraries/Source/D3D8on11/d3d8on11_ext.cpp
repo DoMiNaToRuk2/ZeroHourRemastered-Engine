@@ -67,6 +67,9 @@ BOOL NativeDevice8::PrepareFeatures()
 		ok = HazeEnsureObjects() && ok;
 	if (!m_nlFailed)
 		ok = NightLightEnsureObjects() && ok;
+	// prewarm 2 (d3d8on11_warm.cpp): every shader variant the settings can use drawn once into its own 1x1 targets, the game's
+	// shader ports made; a failure here changes nothing drawn (the variants are then made at their first use as before)
+	WarmPipelines();
 	return ok ? TRUE : FALSE;
 }
 

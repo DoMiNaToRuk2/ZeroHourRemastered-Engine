@@ -1865,6 +1865,8 @@ bool NativeDevice8::PrepareDraw(D3DPRIMITIVETYPE type, UINT primitiveCount)
 		m_context->PSSetShader(ps, nullptr, 0);
 		m_bound.ps = ps;
 	}
+	if (m_profile.enabled)
+		WarmNoteBound(vs, gs, ps, layout);	// prewarm 2: -d3d11Profile's first-use file
 	if (legacyPS)
 	{
 		UploadLegacyConstants(false, legacyPS->entry->clampConstants);
@@ -2002,6 +2004,7 @@ bool NativeDevice8::DrawFan(UINT primitiveCount, const void* indices, bool index
 HRESULT NativeDevice8::DrawPrimitive(D3DPRIMITIVETYPE PrimitiveType, UINT StartVertex, UINT PrimitiveCount)
 {
 	ProfileScope prof(m_profile, PROF_DRAW);
+	FirstUseProbe firstUse(*this);	// prewarm 2: -d3d11Profile only
 	TraceCall(M_Dev_DrawPrimitive);
 	TraceDraw(M_Dev_DrawPrimitive, PrimitiveType, PrimitiveCount);
 	VertexBuffer8* vb = static_cast<VertexBuffer8*>(m_streams[0]);
@@ -2041,6 +2044,7 @@ HRESULT NativeDevice8::DrawPrimitive(D3DPRIMITIVETYPE PrimitiveType, UINT StartV
 HRESULT NativeDevice8::DrawIndexedPrimitive(D3DPRIMITIVETYPE PrimitiveType, UINT minIndex, UINT NumVertices, UINT startIndex, UINT primCount)
 {
 	ProfileScope prof(m_profile, PROF_DRAW);
+	FirstUseProbe firstUse(*this);	// prewarm 2: -d3d11Profile only
 	TraceCall(M_Dev_DrawIndexedPrimitive);
 	TraceDraw(M_Dev_DrawIndexedPrimitive, PrimitiveType, primCount);
 	VertexBuffer8* vb = static_cast<VertexBuffer8*>(m_streams[0]);
@@ -2098,6 +2102,7 @@ HRESULT NativeDevice8::DrawIndexedPrimitive(D3DPRIMITIVETYPE PrimitiveType, UINT
 HRESULT NativeDevice8::DrawPrimitiveUP(D3DPRIMITIVETYPE PrimitiveType, UINT PrimitiveCount, CONST void* pVertexStreamZeroData, UINT VertexStreamZeroStride)
 {
 	ProfileScope prof(m_profile, PROF_DRAW);
+	FirstUseProbe firstUse(*this);	// prewarm 2: -d3d11Profile only
 	TraceCall(M_Dev_DrawPrimitiveUP);
 	TraceDraw(M_Dev_DrawPrimitiveUP, PrimitiveType, PrimitiveCount);
 	const UINT vertices = VertexCount(PrimitiveType, PrimitiveCount);
@@ -2144,6 +2149,7 @@ HRESULT NativeDevice8::DrawPrimitiveUP(D3DPRIMITIVETYPE PrimitiveType, UINT Prim
 HRESULT NativeDevice8::DrawIndexedPrimitiveUP(D3DPRIMITIVETYPE PrimitiveType, UINT MinVertexIndex, UINT NumVertexIndices, UINT PrimitiveCount, CONST void* pIndexData, D3DFORMAT IndexDataFormat, CONST void* pVertexStreamZeroData, UINT VertexStreamZeroStride)
 {
 	ProfileScope prof(m_profile, PROF_DRAW);
+	FirstUseProbe firstUse(*this);	// prewarm 2: -d3d11Profile only
 	TraceCall(M_Dev_DrawIndexedPrimitiveUP);
 	TraceDraw(M_Dev_DrawIndexedPrimitiveUP, PrimitiveType, PrimitiveCount);
 	const UINT indices = VertexCount(PrimitiveType, PrimitiveCount);
