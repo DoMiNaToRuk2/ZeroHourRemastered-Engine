@@ -48,6 +48,7 @@
 #include "GameNetwork/NetCommandWrapperList.h"
 #include "GameNetwork/networkutil.h"
 #if defined(GENONLINE)
+#include "AdaptiveQualityLevels.h"
 #include "GameNetwork/TransportFactory.h"
 #endif
 #include "GameLogic/GameLogic.h"
@@ -3017,6 +3018,22 @@ void ConnectionManager::updateRunAhead(Int oldRunAhead, Int frameRate, Bool didS
 			Int minFps;
 			Int minFpsPlayer;
 			getMinimumFps(minFps, minFpsPlayer);
+#if defined(GENONLINE)
+			// GenOnline @bugfix arcticdolphin 19/12/2026 The rate follows the logic frames a client can run, which is its drawn frames times the frames one drawn frame catches up.
+			// A match without a remote player keeps the full rate.
+			// shortcut: assumes every client catches up the level 0 frames, report the own catch-up in the metrics if a client lags behind.
+			Bool hasRemotePlayer = FALSE;
+			for (Int remoteSlot = 0; remoteSlot < MAX_SLOTS; ++remoteSlot) {
+				if (remoteSlot != m_localSlot && isPlayerConnected(remoteSlot)) {
+					hasRemotePlayer = TRUE;
+				}
+			}
+			if (!hasRemotePlayer) {
+				minFps = frameRate;
+			} else if (minFps > 0) {
+				minFps *= AdaptiveQualityLevels::catchUpFrames(0);
+			}
+#endif
 			DEBUG_LOG_LEVEL(DEBUG_LEVEL_NET, ("ConnectionManager::updateRunAhead - max latency = %f, min fps = %d, min fps player = %d old FPS = %d", getMaximumLatency(), minFps, minFpsPlayer, frameRate));
 			if ((minFps >= ((frameRate * 9) / 10)) && (minFps < frameRate)) {
 				// if the minimum fps is within 10% of the desired framerate, then keep the current minimum fps.

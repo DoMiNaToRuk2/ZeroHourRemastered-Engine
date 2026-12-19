@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
+
 #include "Common/GlobalData.h"
 #include "Common/FramePacer.h"
 #include "GameNetwork/NetworkInterface.h"
@@ -147,6 +149,69 @@ TEST_F(FramePacerTest, RenderLimitChosenDuringAnOnlineMatchOutlastsTheMatch)
 	pacer.keepPlayerFramesPerSecondLimit();
 	pacer.endMatchFramesPerSecondLimit();
 	EXPECT_EQ(pacer.getFramesPerSecondLimit(), 240);
+}
+
+namespace
+{
+// Runs lock step drawn frames like the engine and returns the logic frames run, each drawn frame runs one and the catch-up loop spends the backlog.
+Int runLockStep(const Real* drawnFrameSeconds, Int drawnFrames, Int catchUpFrames, Real* maxBacklog)
+{
+	const Real logicFrameSeconds = 1.0f / LOGICFRAMES_PER_SECOND;
+	Real backlog = 0.0f;
+	Int logicFrames = 0;
+	*maxBacklog = 0.0f;
+	for (Int i = 0; i < drawnFrames; ++i)
+	{
+		backlog = getLockStepLogicBacklog(backlog, drawnFrameSeconds[i], logicFrameSeconds, catchUpFrames);
+		*maxBacklog = std::max(*maxBacklog, backlog);
+		++logicFrames;
+		for (Int extra = 1; extra < catchUpFrames && backlog >= logicFrameSeconds; ++extra)
+		{
+			backlog -= logicFrameSeconds;
+			++logicFrames;
+		}
+	}
+	return logicFrames;
+}
+}
+
+TEST(LockStepLogicBacklog, DrawnFramesSlowerThanTheLogicRateStillKeepRealTime)
+{
+	// 55 drawn frames per second for ten seconds must still run ten seconds of logic
+	Real frames[550];
+	for (Real& f : frames)
+	{
+		f = 1.0f / 55.0f;
+	}
+	Real maxBacklog;
+	const Int logicFrames = runLockStep(frames, 550, 2, &maxBacklog);
+	EXPECT_NEAR(logicFrames, 10 * LOGICFRAMES_PER_SECOND, 1);
+}
+
+TEST(LockStepLogicBacklog, JitterAroundTheLogicRateNeitherGainsNorLosesTime)
+{
+	// late and early frames that average one logic frame run exactly one logic frame each
+	const Real logicFrameSeconds = 1.0f / LOGICFRAMES_PER_SECOND;
+	Real frames[600];
+	for (Int i = 0; i < 600; ++i)
+	{
+		frames[i] = logicFrameSeconds + ((i % 2) == 0 ? 0.004f : -0.004f);
+	}
+	Real maxBacklog;
+	EXPECT_EQ(runLockStep(frames, 600, 2, &maxBacklog), 600);
+}
+
+TEST(LockStepLogicBacklog, AMachineTooSlowToCatchUpDoesNotSpiral)
+{
+	// 20 drawn frames per second can only run two logic frames each and the backlog stays bounded
+	Real frames[200];
+	for (Real& f : frames)
+	{
+		f = 1.0f / 20.0f;
+	}
+	Real maxBacklog;
+	EXPECT_EQ(runLockStep(frames, 200, 2, &maxBacklog), 400);
+	EXPECT_LE(maxBacklog, 2.0f / LOGICFRAMES_PER_SECOND + 0.0001f);
 }
 
 #endif
