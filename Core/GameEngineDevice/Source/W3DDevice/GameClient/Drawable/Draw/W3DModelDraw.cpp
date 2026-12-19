@@ -5404,6 +5404,7 @@ void W3DRemaster_PrewarmMatch()
 				++templates;
 		}
 	}
+	const double mbModels = remasterPrivateMB() - mb0;
 	// the upgrade parts and HD add-ons those models can carry (made with the unit's scale and colour at the upgrade)
 	Int addOns = 0;
 	if (remasterUpgradePartsOn() || remasterHDUnitsOn())
@@ -5437,6 +5438,7 @@ void W3DRemaster_PrewarmMatch()
 		}
 	}
 	const double modelMs = remasterPrewarmMs(t0);
+	const double mbAddOns = remasterPrivateMB() - mb0 - mbModels;
 	const Int wheels = W3DRemaster_PrewarmRoadWheels();
 	const Int deaths = W3DRemasterTankDeaths_Prewarm();
 	const double extraMs = remasterPrewarmMs(t0) - modelMs;
@@ -5462,7 +5464,7 @@ void W3DRemaster_PrewarmMatch()
 	}
 	const double totalMs = remasterPrewarmMs(t0);
 #if defined(GENONLINE)
-	NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterPrewarm: %d sides, %d templates, %d models + %d upgrade parts made (%d not found) in %.0f ms; road wheels %d rows, tank deaths %d models in %.0f ms; %d textures loaded (~%.0f MB as 32-bit) in %.0f ms; total %.0f ms, process memory %+.0f MB",
-		(Int)sideColors.size(), templates, models, addOns, failed, modelMs, wheels, deaths, extraMs, textures, texMB, totalMs - modelMs - extraMs, totalMs, remasterPrivateMB() - mb0);
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterPrewarm: %d sides, %d templates, %d models + %d upgrade parts made (%d not found) in %.0f ms; road wheels %d rows, tank deaths %d models in %.0f ms; %d textures loaded (~%.0f MB as 32-bit) in %.0f ms; total %.0f ms, process memory %+.0f MB (models %+.0f, upgrade parts %+.0f, wheels/deaths/textures %+.0f)",
+		(Int)sideColors.size(), templates, models, addOns, failed, modelMs, wheels, deaths, extraMs, textures, texMB, totalMs - modelMs - extraMs, totalMs, remasterPrivateMB() - mb0, mbModels, mbAddOns, remasterPrivateMB() - mb0 - mbModels - mbAddOns);
 #endif
 }
