@@ -100,13 +100,9 @@ void W3DRemasterGasSink_Draw(const W3DRemasterGasCloud& c)
 	const ZHRGas::DensityLook look = ZHRGas::densityLook(gasDensity());
 	d.opacity = c.strength * look.opacity;
 	d.density = look.density;
-	// sunlit tops a little paler than the game's colour, shaded parts deep
-	d.litColor[0] = c.r * 0.8f + 0.2f;
-	d.litColor[1] = c.g * 0.8f + 0.2f;
-	d.litColor[2] = c.b * 0.8f + 0.2f;
-	d.shadeColor[0] = c.r * 0.3f;
-	d.shadeColor[1] = c.g * 0.3f;
-	d.shadeColor[2] = c.b * 0.3f;
+	// sunlit tops in the game's own colour (gaschk 2026-12-19: the old +0.2 white lift and the sun on a snow map made the
+	// Anthrax Bomb's blue read as pale grey-lavender), shaded parts deep
+	ZHRGas::fogLightColours(c.r, c.g, c.b, d.litColor, d.shadeColor);
 	// the glow from within: stronger on dark maps (the sun-lit colour is gone there), spread evenly over the whole field
 	const RGBColor& sun = TheGlobalData->m_terrainDiffuse[0];
 	const float sunMax = sun.red > sun.green ? (sun.red > sun.blue ? sun.red : sun.blue) : (sun.green > sun.blue ? sun.green : sun.blue);
