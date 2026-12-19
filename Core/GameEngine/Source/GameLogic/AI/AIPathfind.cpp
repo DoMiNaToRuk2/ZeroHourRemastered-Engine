@@ -139,6 +139,13 @@ struct RemasterEarlyOutStats
 	Int mismatches;
 	Int armedReachable;
 	Int fallbacks;
+	Int fallbackReasons[8];
+	Int fallbacksFailed;
+	double fallbackFailedMs;
+	Int fallbackLogged;
+	Int resolved;
+	double resolvedMs;
+	double resolvedCells;
 	double cells;
 	double floodMs;
 	double reachableFloodMs;
@@ -154,6 +161,7 @@ static std::vector<Int> s_remasterFloodIndex;
 static std::vector<Int> s_remasterFloodLayerIndex;
 static std::vector<UnsignedInt> s_remasterFloodMoveStamp;
 static std::vector<UnsignedByte> s_remasterFloodMove;	// 1 cannot enter, 2 enters, 3 enters with the blocked-by-ally bit
+static std::vector<Int> s_remasterAmbiguous;	// pf2: flood cells whose blocked-by-ally bit depends on the A* order
 static double remasterNowMs()
 {
 	LARGE_INTEGER now, freq;
@@ -169,8 +177,29 @@ static void remasterEarlyOutSummary()
 		// The full search costs about 2.5 microseconds per cell on a fast desktop (measured on the 1v3 Brutal replay).
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterPathEarlyOut: match summary: %d unreachable destinations given up at once (%.0f cells, %.1f ms, a full search would take about %.0f ms); check mode %d identical, %d different; %d reachable after all (%.1f ms flood fill), %d left to the normal search",
 			s.earlyOuts, s.cells, s.floodMs, s.cells * 0.0025, s.fullSearchesMatched, s.mismatches, s.armedReachable, s.reachableFloodMs, s.fallbacks);
+		if (s.resolved > 0)
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterPathEarlyOut: %d unreachable destinations with search-order cells stopped once those cells were settled (%.0f cells, %.1f ms)", s.resolved, s.resolvedCells, s.resolvedMs);
+		if (s.fallbacks > 0)
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterPathEarlyOut: normal searches kept by reason: 1 map %d, 2 start cell bit %d, 3 info pool %d, 4 bridge diagonal %d, 5 search order %d, 6 leftover list state %d, 7 search-order cell not settled early %d; %d of them found no path (%.1f ms)",
+				s.fallbackReasons[1], s.fallbackReasons[2], s.fallbackReasons[3], s.fallbackReasons[4], s.fallbackReasons[5], s.fallbackReasons[6], s.fallbackReasons[7], s.fallbacksFailed, s.fallbackFailedMs);
 	}
 	s = RemasterEarlyOutStats();
+}
+// A search the early-out left to the A*: why, and what the A* then found (first 200 per game).
+static void remasterFallbackLog(Int reason, Bool foundPath, Int cellsAdded, double fullMs, const Object *obj)
+{
+	RemasterEarlyOutStats &s = s_remasterEarlyOut;
+	if (!foundPath)
+	{
+		++s.fallbacksFailed;
+		s.fallbackFailedMs += fullMs;
+	}
+	if (s.fallbackLogged < 200)
+	{
+		++s.fallbackLogged;
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterPathEarlyOut: frame %u %s: normal search kept (reason %d): %s, %d cells, %.1f ms",
+			TheGameLogic->getFrame(), obj->getTemplate()->getName().str(), reason, foundPath ? "found a path" : "no path", cellsAdded, fullMs);
+	}
 }
 // Check mode: compares the finished A* with the flood fill's prediction and logs any difference.
 static void remasterEarlyOutCheck(Int predicted, Bool foundPath, Int cellsAdded, double fullMs, const Object *obj)
@@ -187,7 +216,7 @@ static void remasterEarlyOutCheck(Int predicted, Bool foundPath, Int cellsAdded,
 			const Bool expected = (bits & 64) != 0;
 			if (k > 0 && cell->isBlockedByAlly() != expected)
 				++flagDiffs;
-			if (k == 0 && cell->isBlockedByAlly())
+			if (k == 0 && cell->isBlockedByAlly() != ((bits & 8) != 0))
 				++flagDiffs;
 			const Bool keeps = cell->getType() == PathfindCell::CELL_OBSTACLE || cell->getFlags() != PathfindCell::NO_UNITS || cell->isAircraftGoal();
 			if (k > 0 && cell->hasInfo() != keeps)
@@ -2940,6 +2969,10 @@ Path *Pathfinder::internalFindPath( Object *obj, const LocomotorSet& locomotorSe
 	// See TheRemasterPathEarlyOut. remasterPredicted is the cell count of an unreachable goal in check mode, 0 when the
 	// flood fill found the goal reachable in check mode, -1 otherwise.
 	Int remasterPredicted = -1;
+	Int remasterFallback = 0;
+	Int remasterResolveClosure = 0;
+	double remasterResolveFloodMs = 0.0;
+	size_t remasterResolveNext = 0;
 	Int remasterCum0 = 0;
 	double remasterFullStart = 0.0;
 	if (s_remasterEarlyOutArmed && TheRemasterPathEarlyOut != 0 && obj != nullptr && !m_isTunneling
@@ -2949,15 +2982,14 @@ Path *Pathfinder::internalFindPath( Object *obj, const LocomotorSet& locomotorSe
 		ICoord2D startPos;
 		worldToCell(&clipFrom, &startPos);
 		// Returns the number of cells the A* enters when the goal is unreachable, 0 when the goal is reachable and a
-		// negative reason when the result cannot be proven without the A*: 1 start or map unsuitable, 3 the info pool
-		// could run out, 4 a diagonal step whose blocking neighbour is on another layer, 5 a cell whose blocked-by-ally
-		// bit depends on the search order. Bits per cell: 1 a parent enters it with the bit set, 2 had an info record,
+		// negative reason when the result cannot be proven without the A*: 1 start or map unsuitable, 2 the start cell's
+		// blocked-by-ally bit is set and a line step could clear it, 3 the info pool could run out, 4 a diagonal step whose
+		// blocking neighbour is on another layer, 5 a cell whose blocked-by-ally bit depends on the search order, 6 an info
+		// record still marked as listed. Bits per cell: 1 a parent enters it with the bit set, 2 had an info record,
 		// 4 a layer transition enters it, 8 bit before the search, 16 a parent enters it with the bit clear, 32 a line
 		// step enters it, 64 the bit the A* leaves.
 		auto flood = [&]() -> Int
 		{
-			if (parentCell->isBlockedByAlly())
-				return -1;
 			const Int width = m_extent.hi.x - m_extent.lo.x + 1;
 			const Int height = m_extent.hi.y - m_extent.lo.y + 1;
 			if (width <= 0 || height <= 0)
@@ -2984,12 +3016,33 @@ Path *Pathfinder::internalFindPath( Object *obj, const LocomotorSet& locomotorSe
 			s_remasterFloodBlocked.clear();
 			s_remasterFloodPos.clear();
 			s_remasterFloodLayerIndex.clear();
+			s_remasterAmbiguous.clear();
 			const LocomotorSurfaceTypeMask surfaces = locomotorSet.getValidSurfaces();
 			const Bool isDozer = obj->isKindOf(KINDOF_DOZER);
 			const Bool canPathThroughUnits = obj->getAIUpdateInterface() ? obj->getAIUpdateInterface()->canPathThroughUnits() : false;
 			static const ICoord2D delta[] = { { 1, 0 }, { 0, 1 }, { -1, 0 }, { 0, -1 }, { 1, 1 }, { -1, 1 }, { -1, -1 }, { 1, -1 } };
 			const Int adjacent[5] = { 0, 1, 2, 3, 0 };
 			Int missingInfos = 0;
+			// pf2 (2026-12-19): a start cell whose blocked-by-ally bit is already set. The A* never enters its own start cell
+			// (it is on the closed list first, and layer transitions skip listed cells), so only a line step can change
+			// that bit (examineCellsCallback clears it before looking at the lists). From a ground parent a line step stops
+			// at a cell where checkForMovement fails, an enemy is fixed or an ally is fixed, so with any of those the bit
+			// stays; line steps from bridge parents are walked below. Otherwise the normal search runs.
+			const Bool startBlocked = parentCell->isBlockedByAlly();
+			if (startBlocked)
+			{
+				if (parentCell->getLayer() != LAYER_GROUND)
+					return -2;
+				TCheckMovementInfo info;
+				info.cell = startPos;
+				info.layer = LAYER_GROUND;
+				info.centerInCell = centerInCell;
+				info.radius = radius;
+				info.considerTransient = false;
+				info.acceptableSurfaces = surfaces;
+				if (checkForMovement(obj, info) && !info.enemyFixed && info.allyFixedCount == 0)
+					return -2;
+			}
 			// Index of a cell in s_remasterFloodCells, or -1.
 			auto find = [&](PathfindCell *c, const ICoord2D &p) -> Int
 			{
@@ -3240,11 +3293,13 @@ Path *Pathfinder::internalFindPath( Object *obj, const LocomotorSet& locomotorSe
 							index = add(lineCells[k], linePos[k], 0);
 						if (index > 0)
 							s_remasterFloodBlocked[index] |= 32;
+						else if (index == 0 && startBlocked)
+							return -2;
 					}
 				}
 			}
 			if (listedInfo)
-				return -1;
+				return -6;
 			if (!PathfindCellInfo::hasFreeCellInfos(missingInfos))
 				return -3;
 			// The bit the A* leaves: cleared by any line step onto the cell, otherwise set by whichever parent enters the
@@ -3258,7 +3313,13 @@ Path *Pathfinder::internalFindPath( Object *obj, const LocomotorSet& locomotorSe
 					const Bool canTrue = (bits & 1) != 0 || ((bits & 4) != 0 && (bits & 8) != 0);
 					const Bool canFalse = (bits & 16) != 0 || ((bits & 4) != 0 && (bits & 8) == 0);
 					if (canTrue && canFalse)
-						return -5;
+					{
+						// pf2 (2026-12-19): the A* settles this bit; see remasterResolveClosure in internalFindPath.
+						if (s_remasterAmbiguous.size() >= 32)
+							return -5;
+						s_remasterAmbiguous.push_back((Int)k);
+						continue;
+					}
 					value = canTrue;
 				}
 				if (value)
@@ -3268,7 +3329,20 @@ Path *Pathfinder::internalFindPath( Object *obj, const LocomotorSet& locomotorSe
 		};
 		const Int closure = flood();
 		const double floodMs = remasterNowMs() - floodStart;
-		if (closure > 0)
+		if (closure > 0 && !s_remasterAmbiguous.empty())
+		{
+			// pf2 (2026-12-19), user's words: "Do what you can with it within 1 hour". The goal is unreachable, but a few
+			// cells' blocked-by-ally bits depend on which parent the A* enters them from first. The A* runs normally and,
+			// as soon as every such cell is on its lists, their bits are final (a later entry skips listed cells; only a
+			// line step could still clear a bit, which needs a parent that enters the cell with the bit clear, so a cell
+			// left set that some parent enters clear keeps the full search). From then on the rest of the search is known
+			// from the flood fill, so the A* stops and leaves exactly what the full search leaves.
+			remasterResolveClosure = closure;
+			remasterResolveFloodMs = floodMs;
+			if (TheRemasterPathEarlyOut == 2)
+				remasterPredicted = closure;
+		}
+		else if (closure > 0)
 		{
 			if (TheRemasterPathEarlyOut == 1)
 			{
@@ -3310,11 +3384,9 @@ Path *Pathfinder::internalFindPath( Object *obj, const LocomotorSet& locomotorSe
 		else
 		{
 			++s_remasterEarlyOut.fallbacks;
-			if (s_remasterEarlyOut.logged < 20)
-			{
-				++s_remasterEarlyOut.logged;
-				NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterPathEarlyOut: frame %u %s: normal search kept (reason %d)", TheGameLogic->getFrame(), obj->getTemplate()->getName().str(), -closure);
-			}
+			remasterFallback = -closure;
+			if (remasterFallback > 0 && remasterFallback < 8)
+				++s_remasterEarlyOut.fallbackReasons[remasterFallback];
 		}
 		remasterCum0 = m_cumulativeCellsAllocated;
 		remasterFullStart = remasterNowMs();
@@ -3390,6 +3462,8 @@ Path *Pathfinder::internalFindPath( Object *obj, const LocomotorSet& locomotorSe
 #if REMASTER_PATH_EARLY_OUT
 			if (remasterPredicted >= 0)
 				remasterEarlyOutCheck(remasterPredicted, true, m_cumulativeCellsAllocated - remasterCum0, remasterNowMs() - remasterFullStart, obj);
+			if (remasterFallback > 0)
+				remasterFallbackLog(remasterFallback, true, m_cumulativeCellsAllocated - remasterCum0, remasterNowMs() - remasterFullStart, obj);
 #endif
 			return path;
 		}
@@ -3402,6 +3476,75 @@ Path *Pathfinder::internalFindPath( Object *obj, const LocomotorSet& locomotorSe
 
 		cellCount += examineNeighboringCells(parentCell, goalCell, locomotorSet, isHuman, centerInCell, radius, startCellNdx, obj, NO_ATTACK);
 
+#if REMASTER_PATH_EARLY_OUT
+		// pf2: see remasterResolveClosure above.
+		if (remasterResolveClosure > 0)
+		{
+			while (remasterResolveNext < s_remasterAmbiguous.size())
+			{
+				PathfindCell *c = s_remasterFloodCells[s_remasterAmbiguous[remasterResolveNext]];
+				if (!(c->hasInfo() && (c->getOpen() || c->getClosed())))
+					break;
+				++remasterResolveNext;
+			}
+			if (remasterResolveNext == s_remasterAmbiguous.size())
+			{
+				Bool settled = true;
+				for (size_t a = 0; a < s_remasterAmbiguous.size(); ++a)
+				{
+					const Int k = s_remasterAmbiguous[a];
+					if (s_remasterFloodCells[k]->isBlockedByAlly())
+					{
+						if ((s_remasterFloodBlocked[k] & 16) != 0)
+							settled = false;
+						s_remasterFloodBlocked[k] |= 64;
+					}
+				}
+				const Int closure = remasterResolveClosure;
+				remasterResolveClosure = 0;
+				if (!settled)
+				{
+					// Keep the full search; check mode cannot predict this one either.
+					++s_remasterEarlyOut.fallbacks;
+					++s_remasterEarlyOut.fallbackReasons[7];
+					remasterFallback = 7;
+					remasterPredicted = -1;
+				}
+				else if (TheRemasterPathEarlyOut == 1)
+				{
+					m_isTunneling = false;
+					cleanOpenAndClosedLists();
+					parentCell->releaseInfo();
+					goalCell->releaseInfo();
+					for (size_t k = 1; k < s_remasterFloodCells.size(); ++k)
+					{
+						PathfindCell *cell = s_remasterFloodCells[k];
+						cell->setBlockedByAlly((s_remasterFloodBlocked[k] & 64) != 0);
+						if (cell->getType() == PathfindCell::CELL_OBSTACLE || cell->getFlags() != PathfindCell::NO_UNITS || cell->isAircraftGoal())
+							cell->allocateInfo(s_remasterFloodPos[k]);
+						else
+							cell->releaseInfo();
+					}
+					m_cumulativeCellsAllocated = remasterCum0 + closure;
+					PathfindCell *startCell = s_remasterFloodCells[0];
+					startCell->releaseInfo();
+					goalCell->releaseInfo();
+					RemasterEarlyOutStats &s = s_remasterEarlyOut;
+					++s.resolved;
+					s.resolvedCells += closure;
+					const double ms = remasterResolveFloodMs + (remasterNowMs() - remasterFullStart);
+					s.resolvedMs += ms;
+					if (s.logged < 40)
+					{
+						++s.logged;
+						NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterPathEarlyOut: frame %u %s cannot reach cell %d,%d: stopped after %.2f ms once %d search-order cells were settled (same %d cells as a full search)",
+							TheGameLogic->getFrame(), obj->getTemplate()->getName().str(), goalCell->getXIndex(), goalCell->getYIndex(), ms, (Int)s_remasterAmbiguous.size(), closure);
+					}
+					return nullptr;
+				}
+			}
+		}
+#endif
 	}
 
 	// failure - goal cannot be reached
@@ -3482,6 +3625,8 @@ Path *Pathfinder::internalFindPath( Object *obj, const LocomotorSet& locomotorSe
 #if REMASTER_PATH_EARLY_OUT
 	if (remasterPredicted >= 0)
 		remasterEarlyOutCheck(remasterPredicted, false, m_cumulativeCellsAllocated - remasterCum0, remasterNowMs() - remasterFullStart, obj);
+	if (remasterFallback > 0)
+		remasterFallbackLog(remasterFallback, false, m_cumulativeCellsAllocated - remasterCum0, remasterNowMs() - remasterFullStart, obj);
 #endif
 	return nullptr;
 }
