@@ -132,6 +132,8 @@ Int TheRemasterPathEarlyOut = 1;
 static Bool s_remasterEarlyOutArmed = false;
 #if defined(GENONLINE) && !RETAIL_COMPATIBLE_PATHFINDING && !RETAIL_COMPATIBLE_PATHFINDING_ALLOCATION
 #define REMASTER_PATH_EARLY_OUT 1
+#define REMASTER_PATH_REPLAY 1
+#include <unordered_map>
 struct RemasterEarlyOutStats
 {
 	Int earlyOuts;
@@ -143,6 +145,10 @@ struct RemasterEarlyOutStats
 	Int fallbacksFailed;
 	double fallbackFailedMs;
 	Int fallbackLogged;
+	Int replayed;
+	double replayedMs;
+	double replayedCells;
+	Int replayFailed;
 	Int resolved;
 	double resolvedMs;
 	double resolvedCells;
@@ -161,7 +167,37 @@ static std::vector<Int> s_remasterFloodIndex;
 static std::vector<Int> s_remasterFloodLayerIndex;
 static std::vector<UnsignedInt> s_remasterFloodMoveStamp;
 static std::vector<UnsignedByte> s_remasterFloodMove;	// 1 cannot enter, 2 enters, 3 enters with the blocked-by-ally bit
+static std::vector<UnsignedByte> s_remasterFloodMoveBits;	// pf3: 16 | the replay's movement bits for the same check
 static std::vector<Int> s_remasterAmbiguous;	// pf2: flood cells whose blocked-by-ally bit depends on the A* order
+// pf3 (2026-12-20): the replay of the A* for unreachable goals with search-order cells, see remasterReplay in internalFindPath.
+struct RemasterReplayEntry
+{
+	UnsignedShort total;
+	UnsignedShort cost;
+	UnsignedInt seq;
+	Int index;
+};
+struct RemasterReplayCell
+{
+	UnsignedShort cost;	// m_costSoFar
+	UnsignedShort total;	// m_totalCost
+	Int parent;	// flood index of the parent cell, -1 none
+	UnsignedInt seq;	// open list entry
+	UnsignedByte state;	// 0 not listed, 1 open, 2 closed
+	UnsignedByte bit;	// blocked-by-ally bit
+	UnsignedByte ambiguous;
+};
+struct RemasterReplayGround
+{
+	UnsignedInt stamp;	// flood generation
+	Int index;	// flood index or -1
+	UnsignedByte line;	// line step from a ground cell: 0 not worked out yet, 1 enters, 2 stops
+	UnsignedByte move;	// checkForMovement from a ground parent: 0 not worked out yet, else 16 | the movement bits
+};
+static std::vector<RemasterReplayCell> s_remasterReplayCells;
+static std::vector<RemasterReplayGround> s_remasterReplayGrid;
+static std::vector<RemasterReplayEntry> s_remasterReplayHeap;
+static std::unordered_map<PathfindCell *, Int> s_remasterReplayLayerCells;
 static double remasterNowMs()
 {
 	LARGE_INTEGER now, freq;
@@ -177,6 +213,9 @@ static void remasterEarlyOutSummary()
 		// The full search costs about 2.5 microseconds per cell on a fast desktop (measured on the 1v3 Brutal replay).
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterPathEarlyOut: match summary: %d unreachable destinations given up at once (%.0f cells, %.1f ms, a full search would take about %.0f ms); check mode %d identical, %d different; %d reachable after all (%.1f ms flood fill), %d left to the normal search",
 			s.earlyOuts, s.cells, s.floodMs, s.cells * 0.0025, s.fullSearchesMatched, s.mismatches, s.armedReachable, s.reachableFloodMs, s.fallbacks);
+		if (s.replayed > 0 || s.replayFailed > 0)
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterPathEarlyOut: %d unreachable destinations with search-order cells worked out by the replay (%.0f cells, %.1f ms), %d replays not usable",
+				s.replayed, s.replayedCells, s.replayedMs, s.replayFailed);
 		if (s.resolved > 0)
 			NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterPathEarlyOut: %d unreachable destinations with search-order cells stopped once those cells were settled (%.0f cells, %.1f ms)", s.resolved, s.resolvedCells, s.resolvedMs);
 		if (s.fallbacks > 0)
@@ -3003,6 +3042,7 @@ Path *Pathfinder::internalFindPath( Object *obj, const LocomotorSet& locomotorSe
 				s_remasterFloodIndex.assign(total, 0);
 				s_remasterFloodMoveStamp.assign(total, 0);
 				s_remasterFloodMove.assign(total, 0);
+				s_remasterFloodMoveBits.assign(total, 0);
 				s_remasterFloodGeneration = 0;
 			}
 			if (++s_remasterFloodGeneration == 0)
@@ -3235,11 +3275,13 @@ Path *Pathfinder::internalFindPath( Object *obj, const LocomotorSet& locomotorSe
 						info.radius = radius;
 						info.considerTransient = false;
 						info.acceptableSurfaces = surfaces;
-						movement = (!checkForMovement(obj, info) || info.enemyFixed) ? 1 : ((info.allyFixedCount > 0 && !canPathThroughUnits) ? 3 : 2);
+						const Bool movementOk = checkForMovement(obj, info);
+						movement = (!movementOk || info.enemyFixed) ? 1 : ((info.allyFixedCount > 0 && !canPathThroughUnits) ? 3 : 2);
 						if (cached)
 						{
 							s_remasterFloodMoveStamp[groundIndex] = generation;
 							s_remasterFloodMove[groundIndex] = movement;
+							s_remasterFloodMoveBits[groundIndex] = (UnsignedByte)(16 | (movementOk ? 1 : 0) | (info.enemyFixed ? 2 : 0) | (info.allyFixedCount > 0 ? 4 : 0) | (info.allyMoving ? 8 : 0));
 						}
 					}
 					if (movement == 1)
@@ -3315,7 +3357,7 @@ Path *Pathfinder::internalFindPath( Object *obj, const LocomotorSet& locomotorSe
 					if (canTrue && canFalse)
 					{
 						// pf2 (2026-12-19): the A* settles this bit; see remasterResolveClosure in internalFindPath.
-						if (s_remasterAmbiguous.size() >= 32)
+						if (s_remasterAmbiguous.size() >= 100000)
 							return -5;
 						s_remasterAmbiguous.push_back((Int)k);
 						continue;
@@ -3327,8 +3369,527 @@ Path *Pathfinder::internalFindPath( Object *obj, const LocomotorSet& locomotorSe
 			}
 			return (Int)s_remasterFloodCells.size();
 		};
-		const Int closure = flood();
-		const double floodMs = remasterNowMs() - floodStart;
+
+#if REMASTER_PATH_REPLAY
+		// pf3 (2026-12-20), user's plan step 2 ("finish the job"): the goal is unreachable and a few cells' blocked-by-ally
+		// bits depend on the order in which the A* enters them. Instead of running the A* (up to 230 ms on a big map), this
+		// replays it on the flood cells with plain arrays: the same costs (turn costs, ally, cliff, pinched, zone and
+		// obstacle penalties, 16-bit cost fields), the same open-list order (lowest total cost, then highest cost so far,
+		// then first inserted, which is exactly the sorted list's order), the same layer changes, neighbour steps and line
+		// steps towards the goal. It reads the map, units and terrain like the A* does and changes nothing. It must enter
+		// exactly the flood's cells and leave every bit the flood worked out unchanged; otherwise it gives up and the normal
+		// search runs. Check mode (-remasterPathEarlyOut check) compares every bit with the full A*.
+		struct ReplayContext
+		{
+			Pathfinder *pathfinder;
+			const Object *obj;
+			LocomotorSurfaceTypeMask surfaces;
+			Bool isCrusher;
+			Bool isHuman;
+			Bool centerInCell;
+			Int radius;
+			Int width;
+			Int loX;
+			Int loY;
+			UnsignedInt generation;
+			ICoord2D goal;
+			Int last;
+			Bool failed;
+			UnsignedInt seqCounter;
+		};
+		struct Replay
+		{
+			static RemasterReplayGround &ground(ReplayContext &c, Int x, Int y)
+			{
+				const size_t g = (x - c.loX) + (size_t)(y - c.loY) * c.width;
+				RemasterReplayGround &r = s_remasterReplayGrid[g];
+				if (r.stamp != c.generation)
+				{
+					r.stamp = c.generation;
+					r.index = s_remasterFloodStamp[g] == c.generation ? s_remasterFloodIndex[g] : -1;
+					r.line = 0;
+					// the flood fill already made the same check from a ground parent for most cells
+					r.move = s_remasterFloodMoveStamp[g] == c.generation ? s_remasterFloodMoveBits[g] : 0;
+				}
+				return r;
+			}
+			static Int indexOf(ReplayContext &c, PathfindCell *cell, Int x, Int y)
+			{
+				if (cell->getLayer() == LAYER_GROUND)
+					return ground(c, x, y).index;
+				std::unordered_map<PathfindCell *, Int>::const_iterator it = s_remasterReplayLayerCells.find(cell);
+				return it == s_remasterReplayLayerCells.end() ? -1 : it->second;
+			}
+			static UnsignedInt costToGoal(const ReplayContext &c, Int index)
+			{
+				const ICoord2D &p = s_remasterFloodPos[index];
+				const Int dx = abs(p.x - c.goal.x);
+				const Int dy = abs(p.y - c.goal.y);
+				return COST_ORTHOGONAL * std::max(dy, dx) + (COST_DIAGONAL - COST_ORTHOGONAL) * std::min(dy, dx);
+			}
+			struct Lower
+			{
+				// a is taken after b: PathfindCell::hasHigherPriority(b, a), or the same costs and b was listed first.
+				bool operator()(const RemasterReplayEntry &a, const RemasterReplayEntry &b) const
+				{
+					if (a.total != b.total)
+						return a.total > b.total;
+					if (a.cost != b.cost)
+						return a.cost < b.cost;
+					return a.seq > b.seq;
+				}
+			};
+			static void push(ReplayContext &c, Int index)
+			{
+				RemasterReplayCell &rc = s_remasterReplayCells[index];
+				RemasterReplayEntry e;
+				e.total = rc.total;
+				e.cost = rc.cost;
+				e.seq = ++c.seqCounter;
+				e.index = index;
+				rc.seq = e.seq;
+				rc.state = 1;
+				s_remasterReplayHeap.push_back(e);
+				std::push_heap(s_remasterReplayHeap.begin(), s_remasterReplayHeap.end(), Lower());
+			}
+			// PathfindCell::costSoFar(parent) on the replay's state.
+			static UnsignedInt costSoFar(Int index, Int parent)
+			{
+				const ICoord2D &p = s_remasterFloodPos[parent];
+				const ICoord2D &q = s_remasterFloodPos[index];
+				ICoord2D prevDir;
+				prevDir.x = p.x - q.x;
+				prevDir.y = p.y - q.y;
+				Int cost;
+				if (prevDir.x == 0 || prevDir.y == 0)
+					cost = s_remasterReplayCells[parent].cost + COST_ORTHOGONAL;
+				else
+					cost = s_remasterReplayCells[parent].cost + COST_DIAGONAL;
+				if (s_remasterFloodCells[index]->getPinched())
+					cost += 1*COST_DIAGONAL;
+				Int numTurns = 0;
+				const Int pp = s_remasterReplayCells[parent].parent;
+				if (pp >= 0)
+				{
+					ICoord2D dir;
+					dir.x = s_remasterFloodPos[pp].x - p.x;
+					dir.y = s_remasterFloodPos[pp].y - p.y;
+					if (dir.x != prevDir.x || dir.y != prevDir.y)
+					{
+						const Int dot = dir.x * prevDir.x + dir.y * prevDir.y;
+						if (dot > 0)
+							numTurns = 4;
+						else if (dot == 0)
+							numTurns = 8;
+						else
+							numTurns = 16;
+					}
+				}
+				return cost + numTurns;
+			}
+			// checkForMovement from a parent on layer: bit 1 true, 2 enemy fixed, 4 ally fixed, 8 ally moving.
+			static UnsignedByte movement(ReplayContext &c, Int x, Int y, PathfindLayerEnum layer)
+			{
+				TCheckMovementInfo info;
+				info.cell.x = x;
+				info.cell.y = y;
+				info.layer = layer;
+				info.centerInCell = c.centerInCell;
+				info.radius = c.radius;
+				info.considerTransient = false;
+				info.acceptableSurfaces = c.surfaces;
+				const Bool ok = c.pathfinder->checkForMovement(c.obj, info);
+				return (UnsignedByte)((ok ? 1 : 0) | (info.enemyFixed ? 2 : 0) | (info.allyFixedCount > 0 ? 4 : 0) | (info.allyMoving ? 8 : 0));
+			}
+			// The checks examineCellsCallback makes before it enters a cell (true: it enters it).
+			static Bool lineStep(ReplayContext &c, PathfindLayerEnum fromLayer, PathfindCell *to, Int x, Int y)
+			{
+				const UnsignedByte m = movement(c, x, y, fromLayer);
+				return lineStepCell(c, m, to, x, y);
+			}
+			static Bool lineStepCell(ReplayContext &c, UnsignedByte m, PathfindCell *to, Int x, Int y)
+			{
+				Pathfinder *pf = c.pathfinder;
+				if (!pf->validMovementPosition(c.isCrusher, c.surfaces, to, nullptr))	// does not use the from cell
+					return false;
+				if ((to->getLayer() == LAYER_GROUND) && !pf->m_zoneManager.isPassable(x, y))
+					return false;
+				if (to->getPinched())
+					return false;
+				if (c.isHuman)
+				{
+					if (x < pf->m_logicalExtent.lo.x || y < pf->m_logicalExtent.lo.y || x > pf->m_logicalExtent.hi.x || y > pf->m_logicalExtent.hi.y)
+						return false;
+				}
+				if ((m & 1) == 0 || (m & 2) != 0 || (m & 4) != 0)
+					return false;
+				if (to->getType() == PathfindCell::CELL_CLIFF)
+					return false;
+				return true;
+			}
+			// The rest of examineCellsCallback once it enters flood cell t (false: t is not a flood cell).
+			static Bool lineEnter(ReplayContext &c, Int t)
+			{
+				if (t < 0 || c.last < 0)
+					return false;
+				RemasterReplayCell &rc = s_remasterReplayCells[t];
+				rc.bit = 0;
+				const UnsignedInt newCostSoFar = s_remasterReplayCells[c.last].cost + 0.5f*COST_ORTHOGONAL;
+				if (rc.state != 0 && rc.cost <= newCostSoFar)
+				{
+					c.last = t;
+					return true;
+				}
+				rc.cost = (UnsignedShort)newCostSoFar;
+				rc.parent = c.last;
+				rc.total = (UnsignedShort)(rc.cost + costToGoal(c, t));
+				push(c, t);
+				c.last = t;
+				return true;
+			}
+			// iterateCellsAlongLine(start, end, LAYER_GROUND, examineCellsCallback) with the same steps; each step as in
+			// examineCellsCallback, see lineStepCell and lineEnter.
+			static void groundLine(ReplayContext &c, const ICoord2D &start, const ICoord2D &end, const IRegion2D &extent)
+			{
+				const Int delta_x = abs(end.x - start.x);
+				const Int delta_y = abs(end.y - start.y);
+				Int x = start.x;
+				Int y = start.y;
+				Int xinc1 = end.x >= start.x ? 1 : -1;
+				Int xinc2 = xinc1;
+				Int yinc1 = end.y >= start.y ? 1 : -1;
+				Int yinc2 = yinc1;
+				Int den, num, numadd, numpixels;
+				if (delta_x >= delta_y)
+				{
+					xinc1 = 0;
+					yinc2 = 0;
+					den = delta_x;
+					num = delta_x / 2;
+					numadd = delta_y;
+					numpixels = delta_x;
+				}
+				else
+				{
+					xinc2 = 0;
+					yinc1 = 0;
+					den = delta_y;
+					num = delta_y / 2;
+					numadd = delta_x;
+					numpixels = delta_y;
+				}
+				RemasterReplayCell *cells = &s_remasterReplayCells[0];
+				Int last = c.last;
+				for (Int curpixel = 0, step = 0; curpixel <= numpixels; )
+				{
+					// step 0: the cell at x,y (skipped for the start cell); step 1: the extra step when num >= den.
+					if (x < extent.lo.x || x > extent.hi.x || y < extent.lo.y || y > extent.hi.y)
+						break;
+					if (curpixel > 0 || step == 1)
+					{
+						RemasterReplayGround &r = ground(c, x, y);
+						if (r.line == 0)
+						{
+							if (r.move == 0)
+								r.move = (UnsignedByte)(16 | movement(c, x, y, LAYER_GROUND));
+							r.line = lineStepCell(c, r.move, c.pathfinder->getCell(LAYER_GROUND, x, y), x, y) ? 1 : 2;
+						}
+						if (r.line != 1)
+							break;
+						const Int t = r.index;
+						if (t < 0)
+						{
+							c.failed = true;
+							break;
+						}
+						RemasterReplayCell &rc = cells[t];
+						rc.bit = 0;
+						const UnsignedInt newCostSoFar = cells[last].cost + 0.5f*COST_ORTHOGONAL;
+						if (rc.state == 0 || rc.cost > newCostSoFar)
+						{
+							rc.cost = (UnsignedShort)newCostSoFar;
+							rc.parent = last;
+							rc.total = (UnsignedShort)(rc.cost + costToGoal(c, t));
+							push(c, t);
+						}
+						last = t;
+					}
+					if (step == 0)
+					{
+						num += numadd;
+						if (num >= den)
+						{
+							num -= den;
+							x += xinc1;
+							y += yinc1;
+							step = 1;
+							continue;
+						}
+					}
+					step = 0;
+					x += xinc2;
+					y += yinc2;
+					++curpixel;
+				}
+				c.last = last;
+			}
+		};
+		ReplayContext replayContext;
+		// The line expansion of examineNeighboringCells from a parent on a bridge, replayed with the real line walk.
+		CellAlongLineProc replayLineProc = [](Pathfinder *pathfinder, PathfindCell *from, PathfindCell *to, Int to_x, Int to_y, void *userData) -> Int
+		{
+			ReplayContext &c = *(ReplayContext *)userData;
+			if (from && to)
+			{
+				if (!Replay::lineStep(c, from->getLayer(), to, to_x, to_y))
+					return 1;
+				if (!Replay::lineEnter(c, Replay::indexOf(c, to, to_x, to_y)))
+				{
+					c.failed = true;
+					return 1;
+				}
+			}
+			return 0;
+		};
+		auto remasterReplay = [&]() -> Bool
+		{
+			const size_t n = s_remasterFloodCells.size();
+			ReplayContext &c = replayContext;
+			c.pathfinder = this;
+			c.obj = obj;
+			c.surfaces = locomotorSet.getValidSurfaces();
+			c.isCrusher = isCrusher;
+			c.isHuman = isHuman;
+			c.centerInCell = centerInCell;
+			c.radius = radius;
+			c.width = m_extent.hi.x - m_extent.lo.x + 1;
+			c.loX = m_extent.lo.x;
+			c.loY = m_extent.lo.y;
+			c.generation = s_remasterFloodGeneration;
+			c.goal.x = goalCell->getXIndex();
+			c.goal.y = goalCell->getYIndex();
+			c.last = -1;
+			c.failed = false;
+			c.seqCounter = 0;
+			const Bool canPathThroughUnits = obj->getAIUpdateInterface() ? obj->getAIUpdateInterface()->canPathThroughUnits() : false;
+			const Bool isDozer = obj->isKindOf(KINDOF_DOZER);
+			const size_t total = (size_t)c.width * (size_t)(m_extent.hi.y - m_extent.lo.y + 1);
+			if (s_remasterFloodStamp.size() != total)
+				return false;
+			// Grid entries from an earlier generation are ignored; a wrapped generation clears them.
+			if (s_remasterReplayGrid.size() != total || c.generation == 1)
+			{
+				RemasterReplayGround zero = {};
+				s_remasterReplayGrid.assign(total, zero);
+			}
+			RemasterReplayCell fresh = {};
+			fresh.parent = -1;
+			s_remasterReplayCells.assign(n, fresh);
+			for (size_t k = 0; k < n; ++k)
+				s_remasterReplayCells[k].bit = (s_remasterFloodBlocked[k] & 8) ? 1 : 0;
+			for (size_t a = 0; a < s_remasterAmbiguous.size(); ++a)
+				s_remasterReplayCells[s_remasterAmbiguous[a]].ambiguous = 1;
+			s_remasterReplayLayerCells.clear();
+			for (size_t k = 0; k < s_remasterFloodLayerIndex.size(); ++k)
+				s_remasterReplayLayerCells[s_remasterFloodCells[s_remasterFloodLayerIndex[k]]] = s_remasterFloodLayerIndex[k];
+			s_remasterReplayHeap.clear();
+			// parentCell->startPathfind(goalCell) and the first open list entry.
+			s_remasterReplayCells[0].cost = 0;
+			s_remasterReplayCells[0].total = (UnsignedShort)Replay::costToGoal(c, 0);
+			Replay::push(c, 0);
+			static const ICoord2D delta[] = { { 1, 0 }, { 0, 1 }, { -1, 0 }, { 0, -1 }, { 1, 1 }, { -1, 1 }, { -1, -1 }, { 1, -1 } };
+			const Int adjacent[5] = { 0, 1, 2, 3, 0 };
+			while (!s_remasterReplayHeap.empty())
+			{
+				std::pop_heap(s_remasterReplayHeap.begin(), s_remasterReplayHeap.end(), Replay::Lower());
+				const RemasterReplayEntry e = s_remasterReplayHeap.back();
+				s_remasterReplayHeap.pop_back();
+				const Int p = e.index;
+				if (s_remasterReplayCells[p].state != 1 || s_remasterReplayCells[p].seq != e.seq)
+					continue;	// taken off the open list since
+				s_remasterReplayCells[p].state = 2;
+				PathfindCell *pc = s_remasterFloodCells[p];
+				if (pc == goalCell)
+					return false;
+				const ICoord2D pos = s_remasterFloodPos[p];
+				const PathfindLayerEnum layer = pc->getLayer();
+				// checkChangeLayers
+				if (pc->getConnectLayer() != LAYER_INVALID)
+				{
+					PathfindCell *other = getCell(pc->getConnectLayer(), pos.x, pos.y);
+					if (other)
+					{
+						const Int q = Replay::indexOf(c, other, pos.x, pos.y);
+						if (q < 0)
+							return false;
+						if (s_remasterReplayCells[q].state == 0)
+						{
+							s_remasterReplayCells[q].parent = p;
+							s_remasterReplayCells[q].cost = s_remasterReplayCells[p].cost;
+							s_remasterReplayCells[q].total = s_remasterReplayCells[p].total;
+							Replay::push(c, q);
+						}
+					}
+				}
+				// examineNeighboringCells, line expansion
+				c.last = p;
+				if (layer == LAYER_GROUND)
+					Replay::groundLine(c, pos, c.goal, m_extent);
+				else
+					iterateCellsAlongLine(pos, c.goal, layer, replayLineProc, &c);
+				if (c.failed)
+					return false;
+				// examineNeighboringCells, neighbour expansion
+				Bool neighborFlags[8] = { 0 };
+				Real fromZ = 0.0f;
+				Bool fromZValid = false;
+				for (Int i = 0; i < 8; ++i)
+				{
+					if (i >= 4 && !neighborFlags[adjacent[i-4]] && !neighborFlags[adjacent[i-3]])
+						continue;
+					ICoord2D nc;
+					nc.x = pos.x + delta[i].x;
+					nc.y = pos.y + delta[i].y;
+					PathfindCell *newCell = getCell(layer, nc.x, nc.y);
+					if (!newCell)
+						continue;
+					if (isHuman && checkCellOutsideExtents(nc))
+						continue;
+					RemasterReplayGround *r = nullptr;
+					Int q;
+					if (newCell->getLayer() == LAYER_GROUND)
+					{
+						r = &Replay::ground(c, nc.x, nc.y);
+						q = r->index;
+					}
+					else
+					{
+						q = Replay::indexOf(c, newCell, nc.x, nc.y);
+					}
+					if (q >= 0 && s_remasterReplayCells[q].state != 0)
+						continue;
+					Bool movementValid = validMovementPosition(isCrusher, c.surfaces, newCell, pc);
+					Bool dozerHack = false;
+					if (!movementValid && isDozer && newCell->getType() == PathfindCell::CELL_OBSTACLE) {
+						Object* obstacle = TheGameLogic->findObjectByID(newCell->getObstacleID());
+						if (obstacle && !(obj->getRelationship(obstacle) == ENEMIES)) {
+							movementValid = true;
+							dozerHack = true;
+						}
+					}
+					if (!movementValid)
+						continue;
+					if (!dozerHack)
+						neighborFlags[i] = true;
+					UnsignedByte m;
+					if (r != nullptr && layer == LAYER_GROUND)
+					{
+						if (r->move == 0)
+							r->move = (UnsignedByte)(16 | Replay::movement(c, nc.x, nc.y, layer));
+						m = r->move;
+					}
+					else
+					{
+						m = Replay::movement(c, nc.x, nc.y, layer);
+					}
+					if ((m & 1) == 0 || (m & 2) != 0)
+						continue;
+					if (q < 0)
+						return false;
+					Int dx = nc.x - startPos.x;
+					Int dy = nc.y - startPos.y;
+					if (dx < 0) dx = -dx;
+					if (dy < 0) dy = -dy;
+					UnsignedInt newCostSoFar = Replay::costSoFar(q, p);
+					if ((m & 8) != 0 && dx < 10 && dy < 10)
+						newCostSoFar += 3*COST_DIAGONAL;
+					if (newCell->getType() == PathfindCell::CELL_CLIFF && !newCell->getPinched()) {
+						if (!fromZValid) {
+							fromZ = TheTerrainLogic->getGroundHeight(pos.x * PATHFIND_CELL_SIZE_F, pos.y * PATHFIND_CELL_SIZE_F);
+							fromZValid = true;
+						}
+						const Real toZ = TheTerrainLogic->getGroundHeight(nc.x * PATHFIND_CELL_SIZE_F, nc.y * PATHFIND_CELL_SIZE_F);
+						if (WWMath::Fabs(fromZ - toZ) < PATHFIND_CELL_SIZE_F)
+							newCostSoFar += 7*COST_DIAGONAL;
+					} else if (newCell->getPinched()) {
+						newCostSoFar += COST_ORTHOGONAL;
+					}
+					RemasterReplayCell &rc = s_remasterReplayCells[q];
+					rc.bit = 0;
+					if ((m & 4) != 0) {
+						newCostSoFar += 3*COST_DIAGONAL;
+						if (!canPathThroughUnits)
+							rc.bit = 1;
+					}
+					const Int costRemaining = Replay::costToGoal(c, q);
+					if (newCell->getLayer() == LAYER_GROUND && !m_zoneManager.isPassable(nc.x, nc.y))
+						newCostSoFar += 100*COST_ORTHOGONAL;
+					if (newCell->getType() == PathfindCell::CELL_OBSTACLE)
+						newCostSoFar += 100*COST_ORTHOGONAL;
+					rc.cost = (UnsignedShort)newCostSoFar;
+					rc.parent = p;
+					rc.total = (UnsignedShort)(rc.cost + costRemaining);
+					Replay::push(c, q);
+				}
+			}
+			// Every flood cell entered (and nothing else, see the index checks), every bit the flood worked out the same.
+			for (size_t k = 0; k < n; ++k)
+				if (s_remasterReplayCells[k].state != 2)
+					return false;
+			if ((s_remasterReplayCells[0].bit != 0) != ((s_remasterFloodBlocked[0] & 8) != 0))
+				return false;
+			for (size_t k = 1; k < n; ++k)
+			{
+				const RemasterReplayCell &rc = s_remasterReplayCells[k];
+				if (!rc.ambiguous && (rc.bit != 0) != ((s_remasterFloodBlocked[k] & 64) != 0))
+					return false;
+			}
+			for (size_t k = 1; k < n; ++k)
+			{
+				const RemasterReplayCell &rc = s_remasterReplayCells[k];
+				if (rc.ambiguous)
+				{
+					if (rc.bit != 0)
+						s_remasterFloodBlocked[k] |= 64;
+					else
+						s_remasterFloodBlocked[k] &= (UnsignedByte)~64;
+				}
+			}
+			return true;
+		};
+#endif
+		Int closure = flood();
+		double floodMs = remasterNowMs() - floodStart;
+#if REMASTER_PATH_REPLAY
+		if (closure > 0 && !s_remasterAmbiguous.empty())
+		{
+			// pf3 (2026-12-20): work out the search-order cells by replaying the A* on the flood cells, see remasterReplay.
+			const double replayStart = remasterNowMs();
+			const Bool replayed = remasterReplay();
+			const double replayMs = remasterNowMs() - replayStart;
+			RemasterEarlyOutStats &s = s_remasterEarlyOut;
+			if (replayed)
+			{
+				++s.replayed;
+				s.replayedMs += floodMs + replayMs;
+				s.replayedCells += closure;
+				if (s.logged < 40)
+				{
+					++s.logged;
+					NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterPathEarlyOut: frame %u %s cannot reach cell %d,%d: %d search-order cells worked out by the replay after %.2f ms (same %d cells as a full search)",
+						TheGameLogic->getFrame(), obj->getTemplate()->getName().str(), goalCell->getXIndex(), goalCell->getYIndex(), (Int)s_remasterAmbiguous.size(), floodMs + replayMs, closure);
+				}
+				s_remasterAmbiguous.clear();
+				floodMs += replayMs;
+			}
+			else
+			{
+				++s.replayFailed;
+				if (s_remasterAmbiguous.size() > 32)
+					closure = -5;
+			}
+		}
+#endif
 		if (closure > 0 && !s_remasterAmbiguous.empty())
 		{
 			// pf2 (2026-12-19), user's words: "Do what you can with it within 1 hour". The goal is unreachable, but a few

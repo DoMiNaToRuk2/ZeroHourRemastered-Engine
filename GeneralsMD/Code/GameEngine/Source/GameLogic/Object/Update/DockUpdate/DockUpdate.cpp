@@ -29,6 +29,7 @@
 
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
 #include "Common/Debug.h"
+#include "Common/RemasterRules.h"	// Zero Hour Remastered: per-match switch for the mine fix
 #include "Common/Xfer.h"
 #include "GameClient/Drawable.h"
 #include "GameLogic/GameLogic.h"
@@ -479,8 +480,13 @@ Coord3D DockUpdate::computeApproachPosition( Int positionIndex, Object *forWhom 
 	// Zero Hour Remastered (user-approved logic fix, 2026-12-15): China's mines round its own buildings were taken as
 	// obstacles, so the trucks' wait spots on that dock face moved every trip and they drove round the dock. Own and
 	// allied mines are ignored now (pathing already ignores mines; nothing is set off). No random number is added.
-	fpOptions.relationshipObject = forWhom;
-	fpOptions.flags = FPF_IGNORE_ALLIED_MINES;
+	// Switch (user 2026-12-20 "Make a switch and turn off the mines fix that you did"): off by default and in every game
+	// with other human players - then fpOptions stay exactly as in Generals Online. Decided once per match (RemasterRules.h).
+	if( RemasterRules::mineFix() )
+	{
+		fpOptions.relationshipObject = forWhom;
+		fpOptions.flags = FPF_IGNORE_ALLIED_MINES;
+	}
 	if( forWhom->isUsingAirborneLocomotor() )
 		fpOptions.ignoreObject = getObject();// Flyers can ignore us, so they can approach right over us if they want.
 

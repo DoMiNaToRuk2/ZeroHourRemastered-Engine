@@ -1339,6 +1339,13 @@ Int OptionPreferences::getRemasterRagdolls()
 	return remasterOnOffKey(*this, "RemasterRagdolls");
 }
 
+// 0 Hour Remastered (rules switch, 2026-12-20): RemasterMineFix = No (default) / Yes: own and allied mines no longer block a
+// supply dock's wait spots - single-player skirmish only (RemasterRules decides per match; never LAN / online / campaign).
+Int OptionPreferences::getRemasterMineFix()
+{
+	return remasterOnOffKey(*this, "RemasterMineFix");
+}
+
 // 0 Hour Remastered (weather): RemasterRain = 0 off (default) / 1 some maps (picked by the map name, about 1 in 3, never
 // snow or desert-looking maps) / 2 always (never snow maps). Off / Some / Always / On (= 1) accepted. Drawing only.
 Int OptionPreferences::getRemasterRain()

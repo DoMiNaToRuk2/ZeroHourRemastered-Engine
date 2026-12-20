@@ -152,6 +152,7 @@ public:
 	Int getRemasterHDTextures(); ///< 0 Hour Remastered: RemasterHDTextures = Off (default) / On: mount the HD texture archives (Phase 6)
 	Int getRemasterBuildingDebris(); ///< 0 Hour Remastered: RemasterBuildingDebris = Off (default) / On: client-only debris chunks from destroyed buildings
 	Int getRemasterRagdolls(); ///< 0 Hour Remastered: RemasterRagdolls = Off (default) / On: draw-only limp bodies for dying infantry
+	Int getRemasterMineFix(); ///< 0 Hour Remastered: RemasterMineFix = No (default) / Yes: mine fix in single-player skirmish (RemasterRules)
 	Int getRemasterRain(); ///< 0 Hour Remastered: RemasterRain = 0 off (default) / 1 some maps / 2 always (Off / Some / Always accepted): rain, drawing only
 	Int getRemasterSnowFX(); ///< 0 Hour Remastered: RemasterSnowFX = 0 (default) / 1 (also On / Yes): upgraded layered snow where the map snows (drawing only)
 	Int getRemasterWaterCaustics(); ///< 0 Hour Remastered: RemasterWaterCaustics = Off (default, also when missing) / On (1 / Yes): sunlight patterns on the bed of shallow water (drawing only)

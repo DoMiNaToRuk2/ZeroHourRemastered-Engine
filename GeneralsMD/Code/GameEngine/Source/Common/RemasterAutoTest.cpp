@@ -25,6 +25,7 @@
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
 
 #include "Common/RemasterAutoTest.h"
+#include "Common/RemasterRules.h"
 
 #include "Common/GameEngine.h"
 #include "Common/GlobalData.h"
@@ -514,7 +515,16 @@ Bool writeReplay(const AsciiString &relative, UnsignedInt frames, const UnicodeS
 	ReplayWriter w;
 	if (!w.open(replayFullPath(relative)))
 		return FALSE;
-	w.header(frames, name, slotList, -1, 60);
+	// 0 Hour Remastered (rules switch): an autotest is a skirmish with no humans: AI keep-busy on, the mine fix only with
+	// -remasterMineFix on (Options.ini is not read here), all off with -remasterRules original. Recorded like a real replay.
+	Int rulesFlags = RemasterRules::FLAG_KEEP_BUSY;
+	if (RemasterRules::wantsMineFixFromCommandLine())
+		rulesFlags |= RemasterRules::FLAG_MINE_FIX;
+	if (RemasterRules::isForcedOriginal())
+		rulesFlags = RemasterRules::FLAGS_ORIGINAL;
+	UnicodeString markedName = name;
+	RemasterRules::appendReplayMarker(markedName, rulesFlags);
+	w.header(frames, markedName, slotList, -1, 60);
 	if (crcs)
 	{
 		// Like a real recording: the CRC computed on frame f reaches the command list (and the replay) on frame f+1.
@@ -740,6 +750,8 @@ Int runAutoTest()
 		emit(fp, "slot%d=%sAI faction=%s start=%d color=%d\n", (Int)i, slotStateName(setups[i].state), pt ? pt->getName().str() : "?", setups[i].startPos, setups[i].color);
 	}
 	emit(fp, "slotList=%s\n", slotList.str());
+	emit(fp, "# rules: %s%s\n", RemasterRules::isForcedOriginal() ? "forced original (-remasterRules original)" : "keep-busy on",
+		(!RemasterRules::isForcedOriginal() && RemasterRules::wantsMineFixFromCommandLine()) ? ", mine fix on" : ", mine fix off");
 	emit(fp, "# F=frame CRC=GameLogic sync CRC of that frame OBJ=object count | pN $money U=units S=structures built/lost/killed=units, blost=buildings lost\n");
 
 	printf("AUTOTEST: map=%s seed=%d setupSeed=%d frames=%u players=%d\n", mapKey.str(), s_config.seed, setupSeed, s_config.frames, numPlayers);

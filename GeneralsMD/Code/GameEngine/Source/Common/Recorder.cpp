@@ -25,6 +25,7 @@
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
 
 #include "Common/Recorder.h"
+#include "Common/RemasterRules.h"
 #include "Common/file.h"
 #include "Common/FileSystem.h"
 #include "Common/PlayerList.h"
@@ -625,6 +626,26 @@ void RecorderClass::startRecording(GameDifficulty diff, GameMode originalGameMod
 	// Print out the name of the replay.
 	UnicodeString replayName;
 	replayName = TheGameText->fetch("GUI:LastReplay");
+	{
+		// 0 Hour Remastered (rules switch): the match's rules go at the end of the replay's name text, which every game
+		// version reads and ignores, so the replay plays back with them (RemasterRules.h). Same inputs as decideForMatch.
+		const GameInfo *rulesGame = nullptr;
+		if (TheNetwork)
+		{
+#if defined(GENONLINE)
+			rulesGame = TheLAN ? TheLAN->GetMyGame() : GetOnlineGameHooks()->getGameInfo();
+#else
+			rulesGame = TheLAN ? TheLAN->GetMyGame() : TheGameSpyGame;
+#endif
+		}
+		else
+		{
+			rulesGame = TheSkirmishGameInfo;
+		}
+		const Int rulesFlags = RemasterRules::computeFreshFlags(rulesGame, TheNetwork != nullptr,
+			TheNetwork == nullptr && rulesGame != nullptr, RemasterRules::wantsMineFix());
+		RemasterRules::appendReplayMarker(replayName, rulesFlags);
+	}
 	m_file->writeFormat(L"%s", replayName.str());
 	m_file->writeChar(L"\0");
 
@@ -1283,6 +1304,8 @@ Bool RecorderClass::playbackFile(AsciiString filename)
 	{
 		return FALSE;
 	}
+	// 0 Hour Remastered (rules switch): play back with the recorded rules (none = an older build, RemasterRules.h)
+	RemasterRules::setPlaybackFlags(RemasterRules::parseReplayMarker(header.replayName));
 
 #ifdef DEBUG_CRASHING
 	Bool versionStringDiff = header.versionString != TheVersion->getUnicodeVersion();

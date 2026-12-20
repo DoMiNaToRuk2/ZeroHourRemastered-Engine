@@ -40,6 +40,9 @@
 #include "GameLogic/Module/BehaviorModule.h"
 #include "GameLogic/Module/SpecialPowerModule.h"
 #include "GameNetwork/GameInfo.h"		// TheGameInfo, GameSlot
+#if RTS_ZEROHOUR
+#include "Common/RemasterRules.h"		// 0 Hour Remastered rules switch
+#endif
 #include "GameLogic/TerrainLogic.h"	// start waypoints
 #include "Common/MultiplayerSettings.h"
 #include "Common/MessageStream.h"	// GameMessage types
@@ -4952,6 +4955,12 @@ namespace
 
 void LocalApiLiveMatchLoading(GameInfo* game, UnsignedInt randomCrcBeforeResolve, Bool loadingSaveGame)
 {
+#if RTS_ZEROHOUR
+	// 0 Hour Remastered (rules switch): GameLogic::tryStartNewGame calls this for every match (any mode, new or loaded) after
+	// TheGameInfo is chosen and before any player or object exists, i.e. before the first logic frame: the one place
+	// where the match's rules (mine fix / AI keep-busy) are decided. Read-only for the exporter below.
+	RemasterRules::decideForMatch(game, loadingSaveGame);
+#endif
 	// Whatever happens below, a stale LOADING identity must not survive into STARTED.
 	s_loadingPrepared = FALSE;
 	s_hasLoadingBody = FALSE;

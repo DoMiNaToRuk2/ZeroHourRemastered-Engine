@@ -34,6 +34,7 @@
 #include "Common/Player.h"
 #include "Common/PlayerList.h"
 #include "Common/RemasterAutoTest.h"
+#include "Common/RemasterRules.h"
 #include "Common/Team.h"
 #include "Common/ThingFactory.h"
 #include "Common/BuildAssistant.h"
@@ -368,7 +369,7 @@ Bool AISkirmishPlayer::isAGoodIdeaToBuildTeam( TeamPrototype *proto )
 			TheScriptEngine->AppendDebugMessage(str, false);
 		}
 		// 0 Hour Remastered: remember it for selectKeepBusyTeam (its condition is true, only the instance limit stops it).
-		if (m_numKeepBusyCandidates < (Int)ARRAY_SIZE(m_keepBusyCandidates)) {
+		if (RemasterRules::keepBusy() && m_numKeepBusyCandidates < (Int)ARRAY_SIZE(m_keepBusyCandidates)) {
 			m_keepBusyCandidates[m_numKeepBusyCandidates++] = proto;
 		}
 		return false;	// Max already built.
@@ -410,6 +411,9 @@ Bool AISkirmishPlayer::selectTeamToReinforce( Int minPriority )
  */
 Bool AISkirmishPlayer::selectTeamToBuild()
 {
+	// 0 Hour Remastered: original rules (every game with other human players, RemasterRules.h): Generals Online's selection.
+	if (!RemasterRules::keepBusy())
+		return AIPlayer::selectTeamToBuild();
 	m_numKeepBusyCandidates = 0;
 	if (AIPlayer::selectTeamToBuild()) {
 		m_keepBusyIdleSince = 0;

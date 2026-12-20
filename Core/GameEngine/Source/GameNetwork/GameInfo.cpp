@@ -39,6 +39,9 @@
 #include "Common/Xfer.h"
 #include "GameNetwork/FileTransfer.h"
 #include "GameNetwork/GameInfo.h"
+#if !RTS_GENERALS
+#include "Common/RemasterRules.h"	// 0 Hour Remastered rules switch (skirmish save games)
+#endif
 #include "GameNetwork/GameSpy/ThreadUtils.h"
 #include "GameNetwork/GameSpy/StagingRoomGameInfo.h"
 #include "GameNetwork/LANAPI.h"						// for testing packet size
@@ -1839,7 +1842,8 @@ void SkirmishGameInfo::xfer( Xfer *xfer )
 #if RTS_GENERALS
 	const XferVersion currentVersion = 2;
 #else
-	const XferVersion currentVersion = 4;
+	// 0 Hour Remastered (rules switch): version 5 = version 4 + the match's rules flags at the end (RemasterRules.h)
+	const XferVersion currentVersion = 5;
 #endif
 	XferVersion version = currentVersion;
 	xfer->xferVersion( &version, currentVersion );
@@ -1955,6 +1959,21 @@ void SkirmishGameInfo::xfer( Xfer *xfer )
     m_startingCash = TheGlobalData->m_defaultStartingCash;
   }
 
+#if !RTS_GENERALS
+	// 0 Hour Remastered (rules switch): the skirmish's rules (mine fix / AI keep-busy) so a loaded game goes on with them.
+	// Older saves (version 4 and below) were made with both extras on (RemasterRules::FLAGS_LEGACY).
+	if ( version >= 5 )
+	{
+		Int rulesFlags = RemasterRules::matchFlags();
+		xfer->xferInt( &rulesFlags );
+		if ( xfer->getXferMode() == XFER_LOAD )
+			RemasterRules::setLoadedSaveFlags( rulesFlags & RemasterRules::FLAGS_LEGACY );
+	}
+	else if ( xfer->getXferMode() == XFER_LOAD )
+	{
+		RemasterRules::setLoadedSaveFlags( RemasterRules::FLAGS_UNKNOWN );
+	}
+#endif
 }
 
 // ------------------------------------------------------------------------------------------------
