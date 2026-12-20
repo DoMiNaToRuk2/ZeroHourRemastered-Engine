@@ -1140,6 +1140,9 @@ void W3DAssetManager::Recolor_Vertex_Material(VertexMaterialClass *vmat, const i
 		emissive.Y = MAX(emissive.Y, rgb.Y * glow);
 		emissive.Z = MAX(emissive.Z, rgb.Z * glow);
 		vmat->Set_Emissive(emissive);
+		// teamcol: marks the material as team colour for the native renderer, which then keeps the colour's hue and saturation
+		// in bright light (ff.hlsl TEAMGLOW_MATERIAL_MARK; D3D8 lighting never reads the emissive alpha)
+		vmat->Set_Emissive_Alpha(0.625f);
 		static unsigned int s_count = 0;
 		if (++s_count == 1 || (s_count % 500) == 0)
 			NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterTeamGlow: %u team-colour materials given their glow so far", s_count);

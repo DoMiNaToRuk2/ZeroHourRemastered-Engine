@@ -155,6 +155,9 @@ public:
 	void			Get_Emissive(Vector3 * set_color) const;
 	void			Set_Emissive(const Vector3 & color);
 	void			Set_Emissive(float r,float g,float b);
+	// 0 Hour Remastered (RemasterTeamGlow): the emissive alpha, which D3D8 lighting never reads; the native renderer takes a
+	// marked value as a team-colour material (shaders\ff.hlsl TEAMGLOW_MATERIAL_MARK). Drawing only.
+	void			Set_Emissive_Alpha(float a);
 
 	void			Set_Lighting(bool lighting) { CRCDirty=true; UseLighting=lighting; };
 	bool			Get_Lighting() const { return UseLighting; };
