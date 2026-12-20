@@ -94,6 +94,7 @@ set(GAMEENGINE_SRC
 #    Include/Common/RandomValue.h
     Include/Common/Recorder.h
     Include/Common/RemasterAutoTest.h
+    Include/Common/RemasterRules.h
 #    Include/Common/ReplaySimulation.h
     Include/Common/Registry.h
     Include/Common/ResourceGatheringManager.h
@@ -571,6 +572,7 @@ set(GAMEENGINE_SRC
     Source/Common/GameMain.cpp
     Source/Common/GlobalData.cpp
     Source/Common/RemasterAutoTest.cpp
+    Source/Common/RemasterRules.cpp
 #    Source/Common/INI/INI.cpp
 #    Source/Common/INI/INIAiData.cpp
 #    Source/Common/INI/INIAnimation.cpp

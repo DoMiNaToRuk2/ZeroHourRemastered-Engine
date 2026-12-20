@@ -32,6 +32,7 @@
 #include "Common/OptionPreferences.h"
 #include "Common/Recorder.h"
 #include "Common/RemasterAutoTest.h"
+#include "Common/RemasterRules.h"
 #include "Common/Diagnostic/FpTripwire.h"
 #include "Common/Diagnostic/SimulationMathCrc.h"
 #include "Common/version.h"
@@ -1761,6 +1762,27 @@ Int parseRemasterPathEarlyOut(char *args[], int num)
 			TheRemasterPathEarlyOut = 2;
 		else
 			TheRemasterPathEarlyOut = 1;
+	}
+	return 2;
+}
+
+// 0 Hour Remastered (rules switch, 2026-12-20; RemasterRules.h): -remasterMineFix on|off overrides Options.ini RemasterMineFix
+// (the mine fix only ever applies in a single-player skirmish). -remasterRules original (testing aid) forces original rules
+// (mine fix and AI keep-busy off) for every match of this run, replays included; -remasterRules auto = normal.
+Int parseRemasterMineFix(char *args[], int num)
+{
+	if (num > 1)
+	{
+		RemasterRules::setCommandLineMineFix((stricmp(args[1], "on") == 0 || stricmp(args[1], "yes") == 0 || strcmp(args[1], "1") == 0) ? 1 : 0);
+	}
+	return 2;
+}
+
+Int parseRemasterRules(char *args[], int num)
+{
+	if (num > 1)
+	{
+		RemasterRules::setCommandLineOriginal(stricmp(args[1], "original") == 0);
 	}
 	return 2;
 }
@@ -3656,6 +3678,8 @@ static CommandLineParam paramsForEngineInit[] =
 	{ "-remasterStartMission", parseRemasterStartMission },
 	{ "-remasterSoloCrcLog", parseRemasterSoloCrcLog },
 	{ "-remasterPathEarlyOut", parseRemasterPathEarlyOut },
+	{ "-remasterMineFix", parseRemasterMineFix },
+	{ "-remasterRules", parseRemasterRules },
 	{ "-remasterStartChallenge", parseRemasterStartChallenge },
 	{ "-remasterViewFilter", parseRemasterViewFilter },
 	{ "-remasterPauseScreenshot", parseRemasterPauseScreenshot },

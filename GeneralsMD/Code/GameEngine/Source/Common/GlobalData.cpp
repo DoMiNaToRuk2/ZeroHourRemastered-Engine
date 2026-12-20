@@ -68,6 +68,7 @@
 #include "GameClient/TerrainVisual.h"
 #include "GameClient/RemasterBattleScars.h"
 #include "GameClient/RemasterCamera.h"
+#include "Common/RemasterRules.h"
 #include "GameClient/RemasterSharpHUD.h"	// Zero Hour Remastered: sharp interface switch and marker size (drawing only)
 #include "GameClient/RemasterCameraShake.h"
 
@@ -1723,6 +1724,7 @@ void GlobalData::parseGameDataDefinition( INI* ini )
 	TheWritableGlobalData->m_remasterBattleScarsLife = optionPref.getRemasterBattleScarsLife();
 	TheWritableGlobalData->m_remasterBattleScarsMax = optionPref.getRemasterBattleScarsMax();
 	TheWritableGlobalData->m_remasterRagdolls = optionPref.getRemasterRagdolls();	// ragdolls
+	RemasterRules::setOptionMineFix(optionPref.getRemasterMineFix() != 0);	// mine fix wish for single-player skirmish (RemasterRules decides per match)
 	TheWritableGlobalData->m_remasterRain = optionPref.getRemasterRain();	// weather: rain
 	TheWritableGlobalData->m_remasterSnowFX = optionPref.getRemasterSnowFX();	// upgraded snow
 	TheWritableGlobalData->m_remasterWaterWakes = optionPref.getRemasterWaterWakes();	// water wakes and splashes
