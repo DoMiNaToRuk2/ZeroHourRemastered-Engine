@@ -164,6 +164,36 @@ namespace ZHRGas
 		return s * s * (3.0f - 2.0f * s);
 	}
 
+	/// gas2 (-remasterGasLog on): a particle system name that looks toxic (toxin, poison, anthrax, gamma, radiation, chem), logged
+	/// once with whether it became a 3D cloud
+	inline bool looksLikeGas(const char* name)
+	{
+		static const char* const words[] = { "Toxin", "Poison", "Anthrax", "Gamma", "Radiation", "Chem" };
+		for (const char* w : words)
+			if (containsNoCase(name, w))
+				return true;
+		return false;
+	}
+
+	/// gas2 (user 2026-12-19: "when toxin tractor ... died i dont think i saw cloud"): the radius the fog is drawn with. The small
+	/// fields (a dying toxin tractor, toxin / anthrax shells and rockets, Scorpion / Marauder gamma shells: radius 7.5 or 12) made a
+	/// fog smaller than their own classic puddle, which reaches half a particle further than the damage circle; so a small field's
+	/// fog covers its puddle (radius + half the largest particle), fading to the plain radius from radius 20 to 40 (medium and
+	/// large fields keep their look). Drawing only.
+	inline float drawRadius(float radius, float particleSize)
+	{
+		const float k = clamp01((40.0f - radius) / 20.0f);
+		return radius + 0.5f * (particleSize > 0.0f ? particleSize : 0.0f) * k;
+	}
+
+	/// gas2: the bottom band (units' height) that RemasterGasDensity makes thinner reaches 14 units, but never more than 0.6 x the
+	/// fog's height (medium and large fields: 14, as before): the 8-unit fog of a small field lay wholly inside it and all but vanished
+	inline float clearBand(float fogH)
+	{
+		const float b = 0.7f * fogH;
+		return b < 14.0f ? b : 14.0f;
+	}
+
 	/// Fog layer height for a field radius: low and heavy (0.28 x the radius, 8..32 units - tall enough for rolling billows
 	/// on its top, low enough that infantry and vehicles stay readable).
 	inline float fogHeight(float radius)

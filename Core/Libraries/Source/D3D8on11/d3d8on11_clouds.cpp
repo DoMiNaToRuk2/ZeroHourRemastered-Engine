@@ -32,6 +32,10 @@
 
 #include "clouds_vs.h"
 #include "clouds_ps.h"
+#include "clouds_fog_ps.h"
+#include "clouds_lowdepth_ps.h"
+#include "clouds_upsample_ps.h"
+#include "clouds_fogrect_vs.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -110,6 +114,15 @@ bool NativeDevice8::CloudEnsureObjects()
 		hr = m_device->CreateVertexShader(g_clouds_vs, sizeof(g_clouds_vs), nullptr, &m_cloudVS);
 		if (SUCCEEDED(hr))
 			hr = m_device->CreatePixelShader(g_clouds_ps, sizeof(g_clouds_ps), nullptr, &m_cloudPS);
+		// gas2: the fog's small picture passes
+		if (SUCCEEDED(hr))
+			hr = m_device->CreatePixelShader(g_clouds_fog_ps, sizeof(g_clouds_fog_ps), nullptr, &m_cloudFogPS);
+		if (SUCCEEDED(hr))
+			hr = m_device->CreatePixelShader(g_clouds_lowdepth_ps, sizeof(g_clouds_lowdepth_ps), nullptr, &m_cloudLowDepthPS);
+		if (SUCCEEDED(hr))
+			hr = m_device->CreatePixelShader(g_clouds_upsample_ps, sizeof(g_clouds_upsample_ps), nullptr, &m_cloudUpPS);
+		if (SUCCEEDED(hr))
+			hr = m_device->CreateVertexShader(g_clouds_fogrect_vs, sizeof(g_clouds_fogrect_vs), nullptr, &m_cloudFullVS);
 		if (SUCCEEDED(hr))
 		{
 			what = "cloud constants";
@@ -133,6 +146,38 @@ bool NativeDevice8::CloudEnsureObjects()
 			t.BlendOpAlpha = D3D11_BLEND_OP_ADD;
 			t.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_RED | D3D11_COLOR_WRITE_ENABLE_GREEN | D3D11_COLOR_WRITE_ENABLE_BLUE;
 			hr = m_device->CreateBlendState(&bd, &m_cloudBlend);
+		}
+		if (SUCCEEDED(hr))
+		{
+			// gas2: back to front in the small picture: colour = cloud + what was there x what stays, alpha = what of the scene stays
+			what = "cloud blend state (small picture)";
+			D3D11_BLEND_DESC bd = {};
+			D3D11_RENDER_TARGET_BLEND_DESC& t = bd.RenderTarget[0];
+			t.BlendEnable = TRUE;
+			t.SrcBlend = D3D11_BLEND_ONE;
+			t.DestBlend = D3D11_BLEND_SRC1_COLOR;
+			t.BlendOp = D3D11_BLEND_OP_ADD;
+			t.SrcBlendAlpha = D3D11_BLEND_ZERO;
+			t.DestBlendAlpha = D3D11_BLEND_SRC1_ALPHA;
+			t.BlendOpAlpha = D3D11_BLEND_OP_ADD;
+			t.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+			hr = m_device->CreateBlendState(&bd, &m_cloudLowBlend);
+		}
+		if (SUCCEEDED(hr))
+		{
+			// gas2: the small picture over the scene: colour + scene x what stays
+			what = "cloud blend state (scale-up)";
+			D3D11_BLEND_DESC bd = {};
+			D3D11_RENDER_TARGET_BLEND_DESC& t = bd.RenderTarget[0];
+			t.BlendEnable = TRUE;
+			t.SrcBlend = D3D11_BLEND_ONE;
+			t.DestBlend = D3D11_BLEND_SRC_ALPHA;
+			t.BlendOp = D3D11_BLEND_OP_ADD;
+			t.SrcBlendAlpha = D3D11_BLEND_ZERO;
+			t.DestBlendAlpha = D3D11_BLEND_ONE;
+			t.BlendOpAlpha = D3D11_BLEND_OP_ADD;
+			t.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_RED | D3D11_COLOR_WRITE_ENABLE_GREEN | D3D11_COLOR_WRITE_ENABLE_BLUE;
+			hr = m_device->CreateBlendState(&bd, &m_cloudUpBlend);
 		}
 		if (SUCCEEDED(hr))
 		{
@@ -259,38 +304,111 @@ void NativeDevice8::CloudApply()
 	v.samples = sd.SampleDesc.Count;
 	static ZhrClouds::Constants c;
 	int rx0 = 0, ry0 = 0, rx1 = 0, ry1 = 0;
-	const int n = ZhrClouds::build(m_cloudFrame, v, c, rx0, ry0, rx1, ry1);
+	// gas2: the fog clouds in a smaller picture (testing aid -remasterCloudFast off: the old full-size march for every cloud)
+	if (m_cloudFast < 0)
+	{
+		m_cloudFast = 1;
+		const char* cl = GetCommandLineA();
+		const char* k = cl ? strstr(cl, "-remasterCloudFast") : nullptr;
+		if (k)
+		{
+			k += strlen("-remasterCloudFast");
+			while (*k == ' ' || *k == '\t')
+				++k;
+			if (_strnicmp(k, "off", 3) == 0 || *k == '0')
+				m_cloudFast = 0;
+		}
+		Log("D3D8on11: clouds: fog drawn %s", m_cloudFast ? "in a smaller picture (gas2)" : "at full size (-remasterCloudFast off)");
+	}
+	ZhrClouds::FogFast fast = {};
+	bool useFast = m_cloudFast > 0;
+	if (useFast)
+	{
+		const float k = ZhrClouds::fogScale(m_cloudFrame.quality);
+		UINT lw = (UINT)((double)m_pp.BackBufferWidth * k + 0.5), lh = (UINT)((double)m_pp.BackBufferHeight * k + 0.5);
+		lw = lw < 16 ? 16 : (lw > width ? width : lw);
+		lh = lh < 16 ? 16 : (lh > height ? height : lh);
+		fast.lowW = lw;
+		fast.lowH = lh;
+	}
+	int nFog = 0;
+	const int n = ZhrClouds::build(m_cloudFrame, v, c, rx0, ry0, rx1, ry1, useFast ? &fast : nullptr, &nFog);
 	m_cloudsSeen += m_cloudFrame.count;
 	if (n == 0)
 	{
 		++m_cloudEmpty;
 		return;
 	}
+	if (useFast && nFog > 0 && !CloudEnsureLowTargets(fast.lowW, fast.lowH))
+	{
+		useFast = false;	// (logged once) the old way this frame
+		nFog = 0;
+		ZhrClouds::build(m_cloudFrame, v, c, rx0, ry0, rx1, ry1);
+	}
+	if (!useFast)
+		nFog = 0;
+	CloudGpuTimer(true, (unsigned)n);
 	m_context->UpdateSubresource(m_cloudConstants, 0, nullptr, &c, 0, 0);
-	ID3D11ShaderResourceView* nulls[3] = {};
-	m_context->PSSetShaderResources(0, 3, nulls);
+	ID3D11ShaderResourceView* nulls[5] = {};
+	m_context->PSSetShaderResources(0, 5, nulls);
 	const bool ms = sd.SampleDesc.Count > 1;
-	m_context->OMSetRenderTargets(1, &m_targetRTV, nullptr);	// the depth buffer is read
 	// the rectangles are in the whole target's clip space (ZhrClouds::build divides by the target's size, already clamped to the
 	// world's viewport), so draw over the whole target: with the world's viewport (the game's is 1600x720 on a 1600x900 screen)
 	// every rectangle was squeezed into it and the clouds were cut off by a straight line low on the screen
 	const D3D11_VIEWPORT vp = { 0.0f, 0.0f, (float)width, (float)height, 0.0f, 1.0f };
-	m_context->RSSetViewports(1, &vp);
 	m_context->IASetInputLayout(nullptr);
 	m_context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-	m_context->VSSetShader(m_cloudVS, nullptr, 0);
 	m_context->GSSetShader(nullptr, nullptr, 0);
-	m_context->PSSetShader(m_cloudPS, nullptr, 0);
 	m_context->VSSetConstantBuffers(0, 1, &m_cloudConstants);
 	m_context->PSSetConstantBuffers(0, 1, &m_cloudConstants);
+	// the depth buffer is read: unbind it as the output first (else D3D11 nulls the depth view: debug layer warning #7)
+	m_context->OMSetRenderTargets(1, &m_targetRTV, nullptr);
 	m_context->PSSetShaderResources(ms ? 0 : 1, 1, &depthSRV);
 	m_context->PSSetShaderResources(2, 1, &m_cloudNoiseSRV);
 	m_context->PSSetSamplers(0, 1, &m_cloudSampler);
 	m_context->RSSetState(m_cloudRaster);
-	m_context->OMSetBlendState(m_cloudBlend, nullptr, 0xFFFFFFFF);
 	m_context->OMSetDepthStencilState(nullptr, 0);
-	m_context->Draw(6 * (UINT)n, 0);
-	m_context->PSSetShaderResources(0, 3, nulls);
+	if (nFog > 0)
+	{
+		// gas2: 1) the small picture's depth over the fog's rectangle, 2) every fog cloud marched there back to front,
+		// 3) the small picture scaled up over the scene with the depth
+		const D3D11_VIEWPORT lvp = { 0.0f, 0.0f, (float)fast.lowW, (float)fast.lowH, 0.0f, 1.0f };
+		const float clearCloud[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+		const float clearDepth[4] = { 1e9f, 1e9f, 1e9f, 1e9f };
+		m_context->ClearRenderTargetView(m_cloudLowRTV, clearCloud);
+		m_context->ClearRenderTargetView(m_cloudLowDepthRTV, clearDepth);
+		m_context->RSSetViewports(1, &lvp);
+		m_context->OMSetRenderTargets(1, &m_cloudLowDepthRTV, nullptr);
+		m_context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFF);
+		m_context->VSSetShader(m_cloudFullVS, nullptr, 0);
+		m_context->PSSetShader(m_cloudLowDepthPS, nullptr, 0);
+		m_context->Draw(6, 0);
+		m_context->OMSetRenderTargets(1, &m_cloudLowRTV, nullptr);
+		m_context->PSSetShaderResources(3, 1, &m_cloudLowDepthSRV);
+		m_context->OMSetBlendState(m_cloudLowBlend, nullptr, 0xFFFFFFFF);
+		m_context->VSSetShader(m_cloudVS, nullptr, 0);
+		m_context->PSSetShader(m_cloudFogPS, nullptr, 0);
+		m_context->Draw(6 * (UINT)nFog, 0);
+		m_context->OMSetRenderTargets(1, &m_targetRTV, nullptr);	// the depth buffer is read
+		m_context->PSSetShaderResources(4, 1, &m_cloudLowSRV);
+		m_context->RSSetViewports(1, &vp);
+		m_context->OMSetBlendState(m_cloudUpBlend, nullptr, 0xFFFFFFFF);
+		m_context->VSSetShader(m_cloudFullVS, nullptr, 0);
+		m_context->PSSetShader(m_cloudUpPS, nullptr, 0);
+		m_context->Draw(6, 0);
+		m_context->PSSetShaderResources(3, 2, nulls);
+	}
+	if (n > nFog)
+	{
+		m_context->OMSetRenderTargets(1, &m_targetRTV, nullptr);	// the depth buffer is read
+		m_context->RSSetViewports(1, &vp);
+		m_context->VSSetShader(m_cloudVS, nullptr, 0);
+		m_context->PSSetShader(m_cloudPS, nullptr, 0);
+		m_context->OMSetBlendState(m_cloudBlend, nullptr, 0xFFFFFFFF);
+		m_context->Draw(6 * (UINT)(n - nFog), 6 * (UINT)nFog);
+	}
+	CloudGpuTimer(false, (unsigned)n);
+	m_context->PSSetShaderResources(0, 5, nulls);
 	m_context->RSSetState(nullptr);
 	m_context->OMSetRenderTargets(1, &m_targetRTV, m_targetDSV);
 	InvalidateBoundState();
@@ -304,8 +422,127 @@ void NativeDevice8::CloudApply()
 			rx1 - rx0, ry1 - ry0, m_cloudFrame.quality, ZhrClouds::marchSteps(m_cloudFrame.quality), ZhrClouds::lightSteps(m_cloudFrame.quality));
 }
 
+bool NativeDevice8::CloudEnsureLowTargets(UINT w, UINT h)
+{
+	if (m_cloudLowRTV && m_cloudLowW == w && m_cloudLowH == h)
+		return true;
+	ReleaseCloudLowTargets();
+	D3D11_TEXTURE2D_DESC td = {};
+	td.Width = w;
+	td.Height = h;
+	td.MipLevels = 1;
+	td.ArraySize = 1;
+	td.SampleDesc.Count = 1;
+	td.Usage = D3D11_USAGE_DEFAULT;
+	td.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+	td.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+	HRESULT hr = m_device->CreateTexture2D(&td, nullptr, &m_cloudLowTex);
+	if (SUCCEEDED(hr))
+		hr = m_device->CreateRenderTargetView(m_cloudLowTex, nullptr, &m_cloudLowRTV);
+	if (SUCCEEDED(hr))
+		hr = m_device->CreateShaderResourceView(m_cloudLowTex, nullptr, &m_cloudLowSRV);
+	td.Format = DXGI_FORMAT_R32_FLOAT;
+	if (SUCCEEDED(hr))
+		hr = m_device->CreateTexture2D(&td, nullptr, &m_cloudLowDepthTex);
+	if (SUCCEEDED(hr))
+		hr = m_device->CreateRenderTargetView(m_cloudLowDepthTex, nullptr, &m_cloudLowDepthRTV);
+	if (SUCCEEDED(hr))
+		hr = m_device->CreateShaderResourceView(m_cloudLowDepthTex, nullptr, &m_cloudLowDepthSRV);
+	if (FAILED(hr))
+	{
+		LogOnce("clouds.low", "clouds: the fog's small picture (%ux%u) could not be made (hr 0x%08lX); the fog is drawn at full size", w, h, (unsigned long)hr);
+		ReleaseCloudLowTargets();
+		return false;
+	}
+	m_cloudLowW = w;
+	m_cloudLowH = h;
+	Log("D3D8on11: clouds: the fog's small picture is %ux%u", w, h);
+	return true;
+}
+
+void NativeDevice8::ReleaseCloudLowTargets()
+{
+	SafeRelease(m_cloudLowSRV);
+	SafeRelease(m_cloudLowRTV);
+	SafeRelease(m_cloudLowTex);
+	SafeRelease(m_cloudLowDepthSRV);
+	SafeRelease(m_cloudLowDepthRTV);
+	SafeRelease(m_cloudLowDepthTex);
+	m_cloudLowW = m_cloudLowH = 0;
+}
+
+// -d3d11Profile (gas2): two timestamps around the whole cloud pass, read back a few passes later without waiting (the shadows' way)
+void NativeDevice8::CloudGpuTimer(bool begin, unsigned clouds)
+{
+	if (!m_profile.enabled || !m_device || !m_context)
+		return;
+	if (begin)
+	{
+		for (int i = 0; i < CLOUD_GPU_TIMERS; ++i)
+		{
+			if (!m_cloudGpuPending[i])
+				continue;
+			UINT64 t0 = 0, t1 = 0;
+			if (m_context->GetData(m_cloudGpuBegin[i], &t0, sizeof(t0), D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK
+				|| m_context->GetData(m_cloudGpuEnd[i], &t1, sizeof(t1), D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK)
+				continue;
+			m_cloudGpuPending[i] = false;
+			if (m_gpuFrequency && t1 >= t0)
+			{
+				const double ms = (double)(t1 - t0) * 1000.0 / (double)m_gpuFrequency;
+				m_cloudGpuMs += ms;
+				if (ms > m_cloudGpuMaxMs)
+					m_cloudGpuMaxMs = ms;
+				++m_cloudGpuSamples;
+				m_cloudGpuClouds += m_cloudGpuCount[i];
+			}
+		}
+		const int k = m_cloudGpuNext;
+		if (!m_cloudGpuBegin[k])
+		{
+			D3D11_QUERY_DESC qd = {};
+			qd.Query = D3D11_QUERY_TIMESTAMP;
+			m_device->CreateQuery(&qd, &m_cloudGpuBegin[k]);
+			m_device->CreateQuery(&qd, &m_cloudGpuEnd[k]);
+		}
+		if (!m_cloudGpuBegin[k] || !m_cloudGpuEnd[k])
+			return;
+		m_cloudGpuPending[k] = false;	// not back after CLOUD_GPU_TIMERS passes: dropped
+		m_context->End(m_cloudGpuBegin[k]);
+		m_cloudGpuOpen = true;
+		return;
+	}
+	if (!m_cloudGpuOpen)
+		return;
+	const int k = m_cloudGpuNext;
+	m_context->End(m_cloudGpuEnd[k]);
+	m_cloudGpuPending[k] = true;
+	m_cloudGpuCount[k] = clouds;
+	m_cloudGpuOpen = false;
+	m_cloudGpuNext = (k + 1) % CLOUD_GPU_TIMERS;
+}
+
+void NativeDevice8::ReleaseCloudGpuTimers()
+{
+	for (int i = 0; i < CLOUD_GPU_TIMERS; ++i)
+	{
+		SafeRelease(m_cloudGpuBegin[i]);
+		SafeRelease(m_cloudGpuEnd[i]);
+		m_cloudGpuPending[i] = false;
+	}
+	m_cloudGpuOpen = false;
+}
+
 void NativeDevice8::ReleaseClouds()
 {
+	ReleaseCloudLowTargets();
+	ReleaseCloudGpuTimers();
+	SafeRelease(m_cloudFogPS);
+	SafeRelease(m_cloudLowDepthPS);
+	SafeRelease(m_cloudUpPS);
+	SafeRelease(m_cloudFullVS);
+	SafeRelease(m_cloudLowBlend);
+	SafeRelease(m_cloudUpBlend);
 	SafeRelease(m_cloudVS);
 	SafeRelease(m_cloudPS);
 	SafeRelease(m_cloudConstants);
@@ -329,6 +566,9 @@ void NativeDevice8::LogCloudSummary()
 		"mean rectangle %.1f%% of the screen", m_cloudFrames, m_cloudRefused, m_cloudApplies, m_cloudEmpty, m_cloudSkipped, m_cloudsSeen, m_cloudsDrawn,
 		m_cloudApplies && pixels ? 100.0 * (double)m_cloudArea / ((double)m_cloudApplies * (double)pixels) : 0.0);
 	Log("D3D8on11: clouds: %s", buf);
+	if (m_cloudGpuSamples)
+		Log("D3D8on11: clouds: GPU %.3f ms a pass on average (%llu passes, %.1f clouds a pass), slowest %.3f ms", m_cloudGpuMs / (double)m_cloudGpuSamples,
+			m_cloudGpuSamples, (double)m_cloudGpuClouds / (double)m_cloudGpuSamples, m_cloudGpuMaxMs);
 	TraceNote("device", "clouds", buf);
 }
 

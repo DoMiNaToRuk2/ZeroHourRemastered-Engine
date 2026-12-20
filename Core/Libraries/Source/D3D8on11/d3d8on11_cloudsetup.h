@@ -42,6 +42,28 @@ const int kGroundVec = (kGroundN * kGroundN + 3) / 4;	///< float4 per cloud
 inline int marchSteps(unsigned quality) { return quality >= 2 ? 64 : (quality == 1 ? 40 : 24); }
 inline int lightSteps(unsigned quality) { return quality >= 2 ? 5 : (quality == 1 ? 4 : 2); }
 
+// gas2 (cheaper fog, user 2026-12-19: "very expensive ... super low FPS"): the FOG clouds (the toxin / anthrax fields) are marched
+// in a smaller picture (a part of the back buffer's size), with steps fitted to the ray's length through the fog, and scaled up
+// over the scene with the depth (ps_upsample). The other shapes (nuke, shock waves) keep the full-size march unchanged.
+/// The small picture's size as a part of the back buffer's, by quality
+inline float fogScale(unsigned quality) { return quality >= 2 ? 0.5f : (quality == 1 ? 0.5f : 0.375f); }
+/// The most steps through one fog cloud (fewer when the ray's path through it is short), towards the sun, for its ground shadow.
+/// The same as the full-size march (fewer light steps made the fog whiter and thinner-looking): the saving is the picture's size
+inline int fogSteps(unsigned quality) { return marchSteps(quality); }
+inline int fogLightSteps(unsigned quality) { return lightSteps(quality); }
+inline int fogShadowSteps(unsigned quality) { return quality >= 2 ? 6 : (quality == 1 ? 4 : 3); }
+/// The shortest step through the fog, x its height
+inline float fogMinStep(unsigned quality) { return quality >= 2 ? 0.04f : (quality == 1 ? 0.06f : 0.1f); }
+/// The frame's budget: the nearest fog clouds get the full steps until their small-picture area x steps reaches this many
+/// small pictures marched at full steps; the rest (farther, behind) get half the steps (at least 8)
+inline float fogBudgetScreens(unsigned quality) { return quality >= 2 ? 3.0f : (quality == 1 ? 2.0f : 1.5f); }
+
+/// The fog's small picture (gas2); nullptr to build() = the old way (every cloud full size, in one back-to-front list)
+struct FogFast
+{
+	unsigned lowW, lowH;	///< the small picture's size
+};
+
 struct Constants
 {
 	float lin[4];	///< the projection's _33, _34, _43, _44
@@ -68,6 +90,9 @@ struct Constants
 	float boxMin[kMax][4];	///< the density's box (world)
 	float boxMax[kMax][4];
 	float terrain[kMax * kGroundVec][4];	///< FOG: the ground grid (RemasterCloud.ground), kGroundVec float4 per cloud
+	float low[4];	///< gas2: target pixels per small pixel (x, y), the fog's shortest step (x its height), ground shadow steps
+	float low2[4];	///< gas2: steps towards the sun, the small picture's width, height, 0
+	float fogRect[4];	///< gas2: clip-space rectangle round every fog cloud (a small pixel's margin)
 };
 
 inline bool inRange(float v, float lo, float hi) { return v >= lo && v <= hi; }	// false for NaN
@@ -246,7 +271,8 @@ inline void densityBox(const RemasterCloud& c, float mn[3], float mx[3])
 
 /// Builds the constants; returns how many clouds are drawn (on the screen, back to front in the arrays). rect* = the union of
 /// their screen rectangles in the target's pixels.
-inline int build(const RemasterCloudFrame& f, const View& v, Constants& c, int& rx0, int& ry0, int& rx1, int& ry1)
+inline int build(const RemasterCloudFrame& f, const View& v, Constants& c, int& rx0, int& ry0, int& rx1, int& ry1,
+	const FogFast* fast = nullptr, int* fogCount = nullptr)
 {
 	memset(&c, 0, sizeof(c));
 	const float flip = v.proj34 < 0.0f ? -1.0f : 1.0f;
@@ -368,18 +394,25 @@ inline int build(const RemasterCloudFrame& f, const View& v, Constants& c, int& 
 		it.y1 = (float)ceil(y1);
 		(void)nearest;
 	}
-	// back to front (insertion sort: at most 128)
+	// back to front (insertion sort: at most 128); gas2: with the small fog picture, every fog cloud first (back to front among
+	// themselves, drawn into the small picture), then the other shapes (back to front, full size over it)
+	const auto isFog = [&](const Item& it) { return fast != nullptr && f.clouds[it.index].shape == (unsigned)REMASTER_CLOUD_SHAPE_FOG; };
 	for (int i = 1; i < n; ++i)
 	{
 		Item t = items[i];
 		int j = i - 1;
-		while (j >= 0 && items[j].depth < t.depth)
+		while (j >= 0 && (isFog(items[j]) == isFog(t) ? items[j].depth < t.depth : (!isFog(items[j]) && isFog(t))))
 		{
 			items[j + 1] = items[j];
 			--j;
 		}
 		items[j + 1] = t;
 	}
+	int nFog = 0;
+	while (nFog < n && isFog(items[nFog]))
+		++nFog;
+	if (fogCount)
+		*fogCount = nFog;
 	for (int s = 0; s < n; ++s)
 	{
 		const Item& it = items[s];
@@ -426,6 +459,49 @@ inline int build(const RemasterCloudFrame& f, const View& v, Constants& c, int& 
 		if (cl.shape == (unsigned)REMASTER_CLOUD_SHAPE_FOG)
 			for (int g = 0; g < kGroundN * kGroundN; ++g)
 				c.terrain[s * kGroundVec + g / 4][g % 4] = cl.ground[g];
+	}
+	if (fast != nullptr && nFog > 0)
+	{
+		const unsigned q = f.quality;
+		const double sx = (double)v.width / (double)fast->lowW, sy = (double)v.height / (double)fast->lowH;
+		c.low[0] = (float)sx;
+		c.low[1] = (float)sy;
+		c.low[2] = fogMinStep(q);
+		c.low[3] = (float)fogShadowSteps(q);
+		c.low2[0] = (float)fogLightSteps(q);
+		c.low2[1] = (float)fast->lowW;
+		c.low2[2] = (float)fast->lowH;
+		// the frame's budget, nearest first (the array is back to front)
+		const int full = fogSteps(q);
+		const int cheap = full / 2 > 8 ? full / 2 : 8;
+		const double budget = fogBudgetScreens(q) * (double)fast->lowW * (double)fast->lowH * full;
+		double spent = 0.0;
+		double fx0 = 1e9, fy0 = 1e9, fx1 = -1e9, fy1 = -1e9;
+		for (int s = nFog - 1; s >= 0; --s)
+		{
+			const Item& it = items[s];
+			const double area = (double)(it.x1 - it.x0) * (double)(it.y1 - it.y0) / (sx * sy);
+			const int steps = spent + area * full <= budget ? full : cheap;
+			spent += area * steps;
+			c.c8[s][3] = (float)steps;
+			if (it.x0 < fx0) fx0 = it.x0;
+			if (it.y0 < fy0) fy0 = it.y0;
+			if (it.x1 > fx1) fx1 = it.x1;
+			if (it.y1 > fy1) fy1 = it.y1;
+		}
+		// a small pixel's margin, on the small pixels' grid, inside the target
+		fx0 = floor(fx0 / sx - 1.0) * sx;
+		fy0 = floor(fy0 / sy - 1.0) * sy;
+		fx1 = ceil(fx1 / sx + 1.0) * sx;
+		fy1 = ceil(fy1 / sy + 1.0) * sy;
+		if (fx0 < 0.0) fx0 = 0.0;
+		if (fy0 < 0.0) fy0 = 0.0;
+		if (fx1 > v.width) fx1 = v.width;
+		if (fy1 > v.height) fy1 = v.height;
+		c.fogRect[0] = (float)(fx0 / v.width * 2.0 - 1.0);
+		c.fogRect[1] = (float)(1.0 - fy0 / v.height * 2.0);
+		c.fogRect[2] = (float)(fx1 / v.width * 2.0 - 1.0);
+		c.fogRect[3] = (float)(1.0 - fy1 / v.height * 2.0);
 	}
 	rx0 = n ? (int)ux0 : 0;
 	ry0 = n ? (int)uy0 : 0;

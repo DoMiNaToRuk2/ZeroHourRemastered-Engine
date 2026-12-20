@@ -48,6 +48,7 @@ namespace
 		bool used;
 		int kind;
 		float x, y, z, radius;
+		float drawRadius;	///< gas2: the fog's radius (ZHRGas::drawRadius: a small field's fog covers its classic puddle)
 		float colour[3], glow;
 		float ground[ZHRGas::GROUND_N * ZHRGas::GROUND_N];	///< the ground minus z under the fog (6 x 6 grid)
 		int firstFrame, lastNewFrame, lastSeenFrame;
@@ -118,13 +119,23 @@ namespace
 		const auto it = s_kinds.find(tmpl);
 		if (it != s_kinds.end())
 			return it->second;
-		int kind = ZHRGas::classify(tmpl->getName().str(), false);
+		const char* name = tmpl->getName().str();
+		int kind = ZHRGas::classify(name, false);
 		// only the ground puddle systems of a field (ground-aligned, cylinder emission): anything else stays classic
-		if (kind && (sys->shouldBillboard() || sys->getEmisionVolumeType() != ParticleSystemInfo::CYLINDER))
+		const bool groundCylinder = !sys->shouldBillboard() && sys->getEmisionVolumeType() == ParticleSystemInfo::CYLINDER;
+		if (kind && !groundCylinder)
 			kind = 0;
 		s_kinds[tmpl] = (unsigned char)kind;
 		if (kind && s_log > 0)
-			NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterGasClouds: particle system '%s' is a %s field (drawn as fog)", tmpl->getName().str(), kindName(kind));
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterGasClouds: source: particle system '%s' is a %s field -> 3D CLOUD", name, kindName(kind));
+		else if (s_log > 0 && ZHRGas::looksLikeGas(name))
+		{
+			// gas2 (-remasterGasLog on): every other toxic-looking system once, with why it stays classic
+			const char* why = ZHRGas::classify(name, true) == ZHRGas::KIND_RADIATION ? "a radiation field (not gas: classic glow by design)"
+				: (ZHRGas::classify(name, false) ? "not a ground puddle (billboard or not a cylinder)"
+				: "not a lingering field (spray, shell burst, trail, puddle decal or flare: no damage field object behind it)");
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterGasClouds: source: particle system '%s' stays classic: %s", name, why);
+		}
 		return kind;
 	}
 
@@ -161,7 +172,7 @@ namespace
 	// x written as v<dx> (e.g. v-120@40): the place is the point the camera looks at when the field starts, + (dx, y);
 	// x written as s<n>:<dx> (e.g. s1:-120@40): player n's start position + (dx, y) (same as the capture camera 'start<n>,h,dx,dy').
 	struct DemoField { int frame; float x, y, radius; int seconds; char name[64]; int lastStart; bool fromView; int start; };
-	DemoField s_demo[8];
+	DemoField s_demo[32];	// gas2: up to 32 (the 20-field cost test)
 	int s_demoCount = -1;
 
 	void runDemo()
@@ -169,11 +180,11 @@ namespace
 		if (s_demoCount < 0)
 		{
 			s_demoCount = 0;
-			char spec[1000];
+			char spec[4000];
 			if (commandLineValue("-remasterGasDemo", spec, sizeof(spec)))
 			{
 				char* p = spec;
-				while (p != nullptr && *p != 0 && s_demoCount < 8)
+				while (p != nullptr && *p != 0 && s_demoCount < 32)
 				{
 					char* next = strchr(p, '/');
 					if (next != nullptr)
@@ -276,6 +287,9 @@ bool W3DRemasterGas_System(ParticleSystem* sys)
 {
 	if (sys == nullptr || TheGameLogic == nullptr)
 		return false;
+	// gas2: with the gas clouds off (the default since 2026-12-20) nothing is followed: the classic look, no extra work
+	if (!s_active)
+		return false;
 	const int kind = kindOf(sys);
 	if (kind == 0)
 		return false;
@@ -315,6 +329,15 @@ bool W3DRemasterGas_System(ParticleSystem* sys)
 		f.y = pos.y;
 		// the fog's foot: the mean ground height over the field (its glow sits there; the fog itself follows the ground grid below)
 		f.z = pos.z;
+		{
+			// a puddle particle's size at mid-life (it starts at Size and grows by SizeRate a frame): small fields' puddles reach
+			// well past their damage radius (PoisonFieldSmall: radius 10, particles 10 -> 40 over their second of life)
+			const float mean = 0.5f;
+			const float startSize = mean * (sys->m_startSize.getMinimumValue() + sys->m_startSize.getMaximumValue());
+			const float rate = mean * (sys->m_sizeRate.getMinimumValue() + sys->m_sizeRate.getMaximumValue());
+			const float life = mean * (sys->m_lifetime.getMinimumValue() + sys->m_lifetime.getMaximumValue());
+			f.drawRadius = ZHRGas::drawRadius(radius, startSize + rate * life * 0.5f);
+		}
 		if (TheTerrainLogic)
 		{
 			float sum = TheTerrainLogic->getGroundHeight(pos.x, pos.y);
@@ -326,7 +349,7 @@ bool W3DRemasterGas_System(ParticleSystem* sys)
 				for (int i = 0; i < ZHRGas::GROUND_N; ++i)
 				{
 					// (over water the fog lies on the water, not on the bed)
-					const Real gx = pos.x + ZHRGas::groundNode(i, radius), gy = pos.y + ZHRGas::groundNode(j, radius);
+					const Real gx = pos.x + ZHRGas::groundNode(i, f.drawRadius), gy = pos.y + ZHRGas::groundNode(j, f.drawRadius);
 					Real waterZ = 0.0f;
 					const Real z = TheTerrainLogic->isUnderwater(gx, gy, &waterZ) ? waterZ : TheTerrainLogic->getGroundHeight(gx, gy);
 					f.ground[j * ZHRGas::GROUND_N + i] = z - f.z;
@@ -349,8 +372,8 @@ bool W3DRemasterGas_System(ParticleSystem* sys)
 				gLo = g < gLo ? g : gLo;
 				gHi = g > gHi ? g : gHi;
 			}
-			NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterGasClouds: new %s field at %.0f,%.0f,%.0f radius %.0f ground %.0f..%.0f (system '%s', frame %d, %u so far)",
-				kindName(kind), f.x, f.y, f.z, radius, gLo, gHi, sys->getTemplate()->getName().str(), now, s_fieldsTotal);
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterGasClouds: new %s field at %.0f,%.0f,%.0f radius %.1f -> 3D cloud radius %.1f height %.0f ground %.0f..%.0f (system '%s', frame %d, %u so far)",
+				kindName(kind), f.x, f.y, f.z, radius, f.drawRadius, ZHRGas::fogHeight(f.drawRadius), gLo, gHi, sys->getTemplate()->getName().str(), now, s_fieldsTotal);
 		}
 		found = freeSlot;
 	}
@@ -395,8 +418,8 @@ void W3DRemasterGas_FrameEnd()
 		c.x = f.x;
 		c.y = f.y;
 		c.z = f.z;
-		c.radius = f.radius;
-		c.height = ZHRGas::fogHeight(f.radius);
+		c.radius = f.drawRadius;
+		c.height = ZHRGas::fogHeight(f.drawRadius);
 		c.strength = s;
 		c.r = f.colour[0];
 		c.g = f.colour[1];

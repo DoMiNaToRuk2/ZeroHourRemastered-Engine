@@ -56,11 +56,17 @@ cbuffer CloudConstants : register(b0)
 	float4 g_boxMin[CLOUD_MAX];
 	float4 g_boxMax[CLOUD_MAX];
 	float4 g_terrain[CLOUD_MAX * GROUND_VEC];	// FOG: the ground minus the foot on a 6 x 6 grid over the box (x fastest)
+	// gas2 (cheaper fog): the fog clouds are marched in a smaller picture and scaled up over the scene with the depth
+	float4 g_low;	// x, y: target pixels per small pixel, z: the fog's shortest step (x its height), w: ground shadow steps
+	float4 g_low2;	// x: steps towards the sun, y: the small picture's width, z: its height, w: 0
+	float4 g_fogRect;	// clip space x0, y0, x1, y1: all fog clouds (the small picture's depth and the scale-up pass)
 };
 
 Texture2DMS<float> g_depthMS : register(t0);
 Texture2D<float> g_depth : register(t1);
 Texture3D<float4> g_noise : register(t2);
+Texture2D<float> g_lowDepth : register(t3);	// gas2: the view depth each small pixel marches to
+Texture2D<float4> g_lowCloud : register(t4);	// gas2: the small picture (premultiplied colour, what of the scene stays)
 SamplerState g_wrap : register(s0);
 
 struct CloudVertex
@@ -209,9 +215,13 @@ float ShapeProfile(uint s, float3 q, float warp, float bump)
 		res = (1.0 - smoothstep(0.6, 1.0, e + rough)) * foot;
 	}
 	// FOG p4 (0 Hour Remastered gas density): the bottom ~14 units (where units stand) are this much thinner, so units and
-	// their health bars stay visible inside the field while the fog above keeps the danger colour (0 = the old even fog)
+	// their health bars stay visible inside the field while the fog above keeps the danger colour (0 = the old even fog).
+	// FOG p5 (gas2): the band's top (0 = 14 units); a small field's low fog sets it lower so the fog is not erased whole
 	if (shape == 0)
-		res *= lerp(1.0 - saturate(sp2.x), 1.0, smoothstep(1.0, 14.0, h));
+	{
+		const float band = sp2.y > 0.0 ? max(sp2.y, 2.0) : 14.0;
+		res *= lerp(1.0 - saturate(sp2.x), 1.0, smoothstep(band * (1.0 / 14.0), band, h));
+	}
 	return res;
 }
 
@@ -311,14 +321,20 @@ struct CloudOut
 	float4 keep : SV_Target1;	// how much of the scene stays: (1 - coverage) x the ground shadow
 };
 
-CloudOut ps_main(CloudVertex input)
+struct MarchResult
 {
-	const uint s = input.cloud;
-	const float2 px = input.position.xy;
+	float3 col;
+	float cover;
+	float groundKeep;
+};
+
+/// One cloud along the ray of the target's pixel px (pixel centre, the full target's pixels), up to the scene's view depth tScene.
+/// jit = this pixel's march jitter, jit2 = its ground shadow jitter; steps / lightSteps / shadowSteps: how fine.
+/// adaptive: the march takes only as many steps as the ray's length through the box needs (fog: minStep = H x g_low.z).
+MarchResult March(uint s, float2 px, float tScene, float jit, float jit2, int stepsMax, int lightSteps, int shadowSteps, bool adaptive)
+{
 	const float3 D = (px.x * g_k.x + g_k.y) * g_right.xyz + (px.y * g_k.z + g_k.w) * g_up.xyz + g_fwd.xyz;
 	const float3 O = g_camPos.xyz;
-	const float raw = RawDepth(int2(px));
-	const float tScene = raw >= 0.999999 ? 1e9 : Linearise(raw);
 	const float opacity = g_c1[s].w;
 	const float lenW = length(D);
 	const float3 dir = D / lenW;
@@ -331,10 +347,11 @@ CloudOut ps_main(CloudVertex input)
 	const float tEnd = min(t1, tScene);
 	if (hit && tEnd > tStart)
 	{
-		const int steps = (int)g_right.w;
-		const int lightSteps = (int)g_up.w;
+		int steps = stepsMax;
+		if (adaptive)
+			steps = clamp((int)ceil((tEnd - tStart) * lenW / max(g_c1[s].x * g_low.z, 0.25)), 4, stepsMax);
 		const float dt = (tEnd - tStart) / steps;
-		const float jitter = Jitter(px);
+		const float jitter = jit;
 		const float sigma = g_c1[s].z;	// per world unit at density 1
 		const float stepW = dt * lenW;
 		const float phase = Phase(dot(dir, g_sun.xyz));
@@ -409,17 +426,17 @@ CloudOut ps_main(CloudVertex input)
 	float groundKeep = 1.0;
 	// a weak sun (night, the moon) casts a weaker shadow: no black disc next to a cloud at night
 	const float shadowAmount = g_c5[s].w * opacity * saturate(dot(g_sunColor.rgb, float3(0.3, 0.59, 0.11)) * 1.6);
-	if (shadowAmount > 0.0 && tScene < 1e8)
+	if (shadowAmount > 0.0 && tScene < 1e8 && shadowSteps > 0)
 	{
 		const float3 P = O + D * tScene;
 		float a0, a1;
 		if (BoxSpan(s, P, g_sun.xyz, a0, a1))
 		{
 			const float b0 = max(a0, 0.0);
-			const int n = 6;
+			const int n = shadowSteps;
 			const float dl = (a1 - b0) / n;
 			float sum = 0.0;
-			const float sj = Jitter(px + 17.0);	// jittered steps (TAA smooths them): no stair-steps in the shadow
+			const float sj = jit2;	// jittered steps (TAA smooths them): no stair-steps in the shadow
 			[loop] for (int j = 0; j < n; ++j)
 				sum += DensityCoarse(s, P + g_sun.xyz * (b0 + dl * (j + sj)));
 			// the coarse density has no fine detail eating the thin parts: count it at 0.6, and some sky light always
@@ -440,10 +457,114 @@ CloudOut ps_main(CloudVertex input)
 		cover *= clear;
 		col *= clear;
 	}
-	if (cover <= 0.0005 && groundKeep >= 0.999)
+	MarchResult r;
+	r.col = col * opacity;
+	r.cover = cover;
+	r.groundKeep = groundKeep;
+	return r;
+}
+
+CloudOut ps_main(CloudVertex input)
+{
+	const uint s = input.cloud;
+	const float2 px = input.position.xy;
+	const float raw = RawDepth(int2(px));
+	const float tScene = raw >= 0.999999 ? 1e9 : Linearise(raw);
+	const MarchResult m = March(s, px, tScene, Jitter(px), Jitter(px + 17.0), (int)g_right.w, (int)g_up.w, 6, false);
+	if (m.cover <= 0.0005 && m.groundKeep >= 0.999)
 		discard;
 	CloudOut o;
-	o.colour = float4(col * opacity, cover);
-	o.keep = float4((1.0 - cover) * groundKeep.xxx, 1.0);
+	o.colour = float4(m.col, m.cover);
+	o.keep = float4((1.0 - m.cover) * m.groundKeep.xxx, 1.0);
 	return o;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// gas2: the fog in a smaller picture. 1) ps_lowdepth: each small pixel takes the nearest or the farthest scene depth of the
+// target pixels it covers (alternating like a chessboard, so both a unit and the ground behind it are marched); 2) ps_fog:
+// every fog cloud marched there (back to front, adaptive steps); 3) ps_upsample: each target pixel takes the 4 small pixels
+// round it, plain bilinear where their depths agree with its own, else the one whose depth is nearest (no fog bleeding
+// over a unit's outline).
+
+struct FullVertex
+{
+	float4 position : SV_Position;
+};
+
+FullVertex vs_fogrect(uint id : SV_VertexID)
+{
+	static const float2 corners[6] = { float2(0, 0), float2(1, 0), float2(0, 1), float2(0, 1), float2(1, 0), float2(1, 1) };
+	const float2 c = corners[id % 6];
+	FullVertex o;
+	o.position = float4(lerp(g_fogRect.x, g_fogRect.z, c.x), lerp(g_fogRect.y, g_fogRect.w, c.y), 0.0, 1.0);
+	return o;
+}
+
+float SceneT(int2 p)
+{
+	const float raw = RawDepth(p);
+	return raw >= 0.999999 ? 1e9 : Linearise(raw);
+}
+
+float ps_lowdepth(FullVertex input) : SV_Target0
+{
+	const int2 q = int2(input.position.xy);
+	const float2 a = (float2)q * g_low.xy;	// the small pixel's corner in the target's pixels
+	const float2 b = a + g_low.xy;
+	const int2 lim = int2(g_low2.yz * g_low.xy) - 1;
+	const int2 p0 = clamp(int2(a + (b - a) * 0.25), 0, lim), p1 = clamp(int2(a + (b - a) * 0.75), 0, lim);
+	const float d0 = SceneT(p0), d1 = SceneT(int2(p1.x, p0.y)), d2 = SceneT(int2(p0.x, p1.y)), d3 = SceneT(p1);
+	return ((q.x + q.y) & 1) ? min(min(d0, d1), min(d2, d3)) : max(max(d0, d1), max(d2, d3));
+}
+
+CloudOut ps_fog(CloudVertex input)
+{
+	const uint s = input.cloud;
+	const float2 q = input.position.xy;	// the small pixel's centre
+	const float tScene = g_lowDepth.Load(int3(int2(q), 0));
+	const float2 px = q * g_low.xy;	// the same place in the target's pixels
+	const int stepsMax = g_c8[s].w > 0.0 ? (int)g_c8[s].w : (int)g_right.w;
+	const MarchResult m = March(s, px, tScene, Jitter(q), Jitter(q + 17.0), stepsMax, (int)g_low2.x, (int)g_low.w, true);
+	if (m.cover <= 0.0005 && m.groundKeep >= 0.999)
+		discard;
+	const float keep = (1.0 - m.cover) * m.groundKeep;
+	CloudOut o;
+	o.colour = float4(m.col, 0.0);
+	o.keep = float4(keep, keep, keep, keep);
+	return o;
+}
+
+float4 ps_upsample(FullVertex input) : SV_Target0
+{
+	const float2 px = input.position.xy;
+	const float tFull = SceneT(int2(px));
+	const float2 u = px / g_low.xy - 0.5;
+	const int2 i0 = (int2)floor(u);
+	const float2 f = u - (float2)i0;
+	const int2 lim = int2(g_low2.yz) - 1;
+	float4 c[4];
+	float rel[4];
+	float best = 1e30;
+	int bestK = 0;
+	[unroll] for (int k = 0; k < 4; ++k)
+	{
+		const int2 t = clamp(i0 + int2(k & 1, k >> 1), 0, lim);
+		c[k] = g_lowCloud.Load(int3(t, 0));
+		const float d = g_lowDepth.Load(int3(t, 0));
+		rel[k] = abs(d - tFull) / max(min(d, tFull), 1.0);
+		if (rel[k] < best)
+		{
+			best = rel[k];
+			bestK = k;
+		}
+	}
+	const float worst = max(max(rel[0], rel[1]), max(rel[2], rel[3]));
+	float4 r;
+	if (worst < 0.04)
+		r = lerp(lerp(c[0], c[1], f.x), lerp(c[2], c[3], f.x), f.y);
+	else
+		r = c[bestK];
+	if (r.a >= 0.9995 && dot(r.rgb, 1.0) < 0.0003)
+		discard;
+	return r;
 }
