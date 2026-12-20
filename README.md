@@ -1,3 +1,42 @@
+# Zero Hour Remastered - engine
+
+A remaster of **Command & Conquer Generals: Zero Hour** built on the
+[Generals Online](https://github.com/GeneralsOnlineDevelopmentTeam/GameClient) client (2026.12.5) and
+[TheSuperHackers' GeneralsGameCode](https://github.com/TheSuperHackers/GeneralsGameCode), with the Community Patch.
+
+**Gameplay is the same as Generals Online.** The game logic is frozen; this fork changes how the game looks and runs.
+
+## What this fork adds
+
+- **64-bit game** with a native **DirectX 11 renderer** (D3D8on11, `Core/Libraries/Source/D3D8on11`), smooth motion
+  above 60 FPS, lower memory use and crash fixes.
+- **Modern picture:** MSAA / SMAA / TAA and supersampling, film-style tone mapping and colour grade, bloom, real sun
+  shadows, ambient occlusion, normal maps, HD textures, sky and ground light, day and night cycle, sharp interface at
+  1440p/4K.
+- **Battlefield:** new explosions, fire, debris, tank deaths, ragdolls, battle scars, heat haze, smoke shadows, 3D nuke
+  cloud, HD unit models, grass, wind, rain, snow and new water (waves, reflections, wakes, caustics).
+- **Skirmish AI:** no idle pauses on Easy/Medium/Hard, plus an optional **Brutal** level (skirmish/LAN only; based on
+  the Advanced AI Mod by Lion & r42, improved by AEI).
+- **Fewer freezes:** a pathfinder early-out that gives exactly the same results as the original search.
+- **Rules switch:** any game with another human uses Generals Online's exact rules (checked byte for byte against a
+  stock 2026.12.5 build). Our one small bug fix (mines next to a supply dock) is off by default and skirmish-only.
+- Online play is compiled out in this build (`RTS_BUILD_OPTION_REMASTER_OFFLINE`).
+
+Most new code lives in `GeneralsMD/Code/GameEngineDevice/Source/W3DDevice/GameClient/W3DRemaster*.cpp` and
+`Core/Libraries/Source/D3D8on11`. To see every change against Generals Online:
+`git diff v2026.12.5 main`.
+
+## Build
+
+64-bit only: CMake preset `win64-vcpkg` with MSVC 14.5x (see `cmake/` and `CMakePresets.json`).
+
+## Licence and credits
+
+GPL-3.0 with EA's additional terms, like the projects it is based on. Thanks to TheSuperHackers, the Generals Online
+team and the Community Patch team. The original README of the base project follows.
+
+---
+
 [![GitHub Release](https://img.shields.io/github/v/release/TheSuperHackers/GeneralsGameCode?include_prereleases&sort=date&display_name=tag&style=flat&label=Release)](https://github.com/TheSuperHackers/GeneralsGameCode/releases)
 ![GitHub milestone details](https://img.shields.io/github/milestones/progress-percent/TheSuperHackers/GeneralsGameCode/3)
 ![GitHub milestone details](https://img.shields.io/github/milestones/progress-percent/TheSuperHackers/GeneralsGameCode/1)
