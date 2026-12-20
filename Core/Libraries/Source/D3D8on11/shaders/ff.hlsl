@@ -62,6 +62,10 @@ cbuffer FFVSConstants : register(b0)
 	uint4 g_wrap[2];	// per stage: D3DRS_WRAPn of the stage's texture coordinate set (D3DWRAPCOORD_0..3 = u, v, w, q)
 };
 
+// teamcol: the emissive alpha the game gives a team-colour material while RemasterTeamGlow is on (W3DAssetManager.cpp
+// Recolor_Vertex_Material). D3D8 lighting never reads the emissive alpha and every other material leaves it 0.
+#define TEAMGLOW_MATERIAL_MARK 0.625
+
 struct VSInput
 {
 	float4 position : POSITION;
@@ -245,7 +249,21 @@ VSOutput vs_main(VSInput input)
 				}
 			}
 		}
-		diffuse.rgb = saturate(ce.rgb + ca.rgb * (g_globalAmbient.rgb + ambientSum) + cd.rgb * diffuseSum);
+		// teamcol (RemasterTeamGlow): a team-colour material (the game marks its emissive alpha with TEAMGLOW_MATERIAL_MARK) keeps
+		// its hue and saturation in bright light: the lit part is limited on its largest channel (not channel by channel, which
+		// turned pale colours such as pink white on snow maps) and the glow only fills up the room left below 1, so it lifts the
+		// colour in shade and at night and never pushes it towards white. Every other material is the classic sum, clamped.
+		[branch] if (abs(g_matEmissive.a - TEAMGLOW_MATERIAL_MARK) < 0.001 && ((sources >> 6) & 3u) == 0u)
+		{
+			const float3 litPart = ca.rgb * (g_globalAmbient.rgb + ambientSum) + cd.rgb * diffuseSum;
+			const float m = max(litPart.r, max(litPart.g, litPart.b));
+			const float3 lit = m > 1.0 ? litPart / m : max(litPart, 0.0);
+			diffuse.rgb = saturate(lit + ce.rgb * saturate(1.0 - max(lit.r, max(lit.g, lit.b))));
+		}
+		else
+		{
+			diffuse.rgb = saturate(ce.rgb + ca.rgb * (g_globalAmbient.rgb + ambientSum) + cd.rgb * diffuseSum);
+		}
 		diffuse.a = saturate(cd.a);
 		if ((flags & VSF_SPECULAR) != 0)
 		{
@@ -695,8 +713,13 @@ float4 FinishPixel(float4 current, PSInput input)
 	const float2 glowUV = input.tc[0].xy;
 	const float2 glowDX = ddx(glowUV);
 	const float2 glowDY = ddy(glowUV);
+	// teamcol: the glow fills only the room the lit colour leaves below 1 on its largest channel, so a lit team colour keeps its
+	// hue and saturation (the plain sum, clamped channel by channel, turned pale colours such as pink white in bright light)
 	[branch] if ((g_psFlags.w & PSF_TEAMGLOW) != 0u)
-		current.rgb = saturate(current.rgb + g_teamGlow.SampleGrad(g_samp0, glowUV, glowDX, glowDY).rgb);
+	{
+		const float3 lit = saturate(current.rgb);
+		current.rgb = saturate(lit + g_teamGlow.SampleGrad(g_samp0, glowUV, glowDX, glowDY).rgb * (1.0 - max(lit.r, max(lit.g, lit.b))));
+	}
 	if ((g_psFlags.w & PSF_A2C) != 0u)
 	{
 		const float ref = ((float)g_psFlags.z + (func == 5u ? 0.5 : -0.5)) / 255.0;

@@ -353,6 +353,13 @@ void VertexMaterialClass::Set_Emissive(float r,float g,float b)
 	Material->Emissive.b=b;
 }
 
+// 0 Hour Remastered (RemasterTeamGlow): see vertmaterial.h
+void VertexMaterialClass::Set_Emissive_Alpha(float a)
+{
+	CRCDirty=true;
+	Material->Emissive.a=a;
+}
+
 
 float	VertexMaterialClass::Get_Shininess() const
 {
