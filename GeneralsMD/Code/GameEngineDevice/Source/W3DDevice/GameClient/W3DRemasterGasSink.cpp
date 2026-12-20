@@ -82,9 +82,50 @@ namespace
 	}
 }
 
+namespace
+{
+	int s_gasEnabled = -1;	///< RemasterGasClouds (Options.ini yes/no, -remasterGasClouds on|off); default off
+
+	bool isOn(const char* v) { return _stricmp(v, "yes") == 0 || _stricmp(v, "on") == 0 || _stricmp(v, "1") == 0 || _stricmp(v, "true") == 0; }
+	bool isOff(const char* v) { return _stricmp(v, "no") == 0 || _stricmp(v, "off") == 0 || _stricmp(v, "0") == 0 || _stricmp(v, "false") == 0; }
+
+	/// gas2 (user 2026-12-20 01:19: "If gas clouds cannot be made cheaper in the next 15 mins then just remove gas clouds and keep
+	/// the old anthrax / radiation like original game but with our good graphics"): the 3D gas fog is OFF by default, so the
+	/// toxin / anthrax / gamma fields show the classic particle look (with the renderer's other improvements). The code stays
+	/// behind RemasterGasClouds = yes (Options.ini) or -remasterGasClouds on. The nuke clouds are not affected. Drawing only.
+	bool gasEnabled()
+	{
+		if (s_gasEnabled >= 0)
+			return s_gasEnabled != 0;
+		bool on = false;
+		{
+			OptionPreferences pref;
+			OptionPreferences::const_iterator it = pref.find("RemasterGasClouds");
+			if (it != pref.end())
+			{
+				AsciiString v = it->second;
+				v.trim();
+				if (isOn(v.str())) on = true;
+				else if (isOff(v.str())) on = false;
+			}
+		}
+		char word[32];
+		if (gasCommandLineValue("-remasterGasClouds", word, sizeof(word)))
+		{
+			if (isOn(word)) on = true;
+			else if (isOff(word)) on = false;
+		}
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterGasClouds: %s", on
+			? "on (toxin / anthrax fields drawn as 3D fog by the volumetric clouds; RemasterGasClouds = yes or -remasterGasClouds on)"
+			: "off (default: toxin / anthrax / gamma fields keep the classic particle look; RemasterGasClouds = yes or -remasterGasClouds on draws them as 3D fog)");
+		s_gasEnabled = on ? 1 : 0;
+		return on;
+	}
+}
+
 bool W3DRemasterGasSink_Available()
 {
-	return W3DRemasterClouds_Drawing();
+	return gasEnabled() && W3DRemasterClouds_Drawing();
 }
 
 void W3DRemasterGasSink_Draw(const W3DRemasterGasCloud& c)
@@ -122,6 +163,7 @@ void W3DRemasterGasSink_Draw(const W3DRemasterGasCloud& c)
 	d.shapeParams[2] = look.heavy;		// thicker at the ground (less so at the thinner levels: units stand in the bottom)
 	d.shapeParams[3] = look.seeThrough;	// infantry / vehicles standing in the fog show through it (Medium: at 18 % of the fog)
 	d.shapeParams[4] = look.bottomClear;	// the bottom (unit height) thinner still: units / health bars stay visible
+	d.shapeParams[5] = ZHRGas::clearBand(c.height);	// gas2: how high that band reaches (a small field's low fog is not erased)
 	// the ground under the fog (the renderer's grid matches ZHRGas::groundNode): it follows slopes and dips
 	static_assert(sizeof(d.ground) == sizeof(c.ground), "ground grid");
 	memcpy(d.ground, c.ground, sizeof(d.ground));

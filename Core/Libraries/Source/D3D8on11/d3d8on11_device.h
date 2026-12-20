@@ -1415,6 +1415,35 @@ private:
 	ID3D11ShaderResourceView* m_cloudDepthSRV = nullptr;	///< the automatic depth buffer as R24_UNORM_X8_TYPELESS (size-dependent)
 	unsigned long long m_cloudFrames = 0, m_cloudRefused = 0, m_cloudApplies = 0, m_cloudEmpty = 0, m_cloudSkipped = 0;	///< summary line
 	unsigned long long m_cloudsSeen = 0, m_cloudsDrawn = 0, m_cloudArea = 0;	///< summary line
+	// gas2 (cheaper clouds): -d3d11Profile GPU timestamps around the whole cloud pass (the shadows' way), in the profile CSV
+	static const int CLOUD_GPU_TIMERS = 4;
+	ID3D11Query* m_cloudGpuBegin[CLOUD_GPU_TIMERS] = {};
+	ID3D11Query* m_cloudGpuEnd[CLOUD_GPU_TIMERS] = {};
+	bool m_cloudGpuPending[CLOUD_GPU_TIMERS] = {};
+	unsigned m_cloudGpuCount[CLOUD_GPU_TIMERS] = {};	///< clouds drawn in that pass
+	int m_cloudGpuNext = 0;
+	bool m_cloudGpuOpen = false;
+	double m_cloudGpuMs = 0.0, m_cloudGpuMaxMs = 0.0;	///< the cloud pass, summed / the slowest
+	unsigned long long m_cloudGpuSamples = 0, m_cloudGpuClouds = 0;
+	void CloudGpuTimer(bool begin, unsigned clouds);
+	void ReleaseCloudGpuTimers();
+	// gas2: the fog clouds drawn into a smaller picture and scaled up with the depth (d3d8on11_clouds.cpp)
+	ID3D11Texture2D* m_cloudLowTex = nullptr;	///< RGBA16F: premultiplied colour, how much of the scene stays (alpha)
+	ID3D11RenderTargetView* m_cloudLowRTV = nullptr;
+	ID3D11ShaderResourceView* m_cloudLowSRV = nullptr;
+	ID3D11Texture2D* m_cloudLowDepthTex = nullptr;	///< R32F: the view depth each small pixel was marched to
+	ID3D11RenderTargetView* m_cloudLowDepthRTV = nullptr;
+	ID3D11ShaderResourceView* m_cloudLowDepthSRV = nullptr;
+	UINT m_cloudLowW = 0, m_cloudLowH = 0;
+	ID3D11PixelShader* m_cloudLowDepthPS = nullptr;	///< shaders\clouds.hlsl ps_lowdepth
+	ID3D11PixelShader* m_cloudFogPS = nullptr;	///< ps_fog: the fog march into the small picture
+	ID3D11PixelShader* m_cloudUpPS = nullptr;	///< ps_upsample: the small picture over the scene
+	ID3D11VertexShader* m_cloudFullVS = nullptr;	///< vs_full: one triangle over the target
+	ID3D11BlendState* m_cloudLowBlend = nullptr;	///< ONE / SRC1_COLOR on colour, ZERO / SRC1_ALPHA on alpha (back to front in the small picture)
+	ID3D11BlendState* m_cloudUpBlend = nullptr;	///< ONE / SRC_ALPHA (colour + scene x what stays)
+	int m_cloudFast = -1;	///< -remasterCloudFast on|off (testing aid; default on): off = the old full-size march for every cloud
+	bool CloudEnsureLowTargets(UINT w, UINT h);
+	void ReleaseCloudLowTargets();
 	bool CloudEnsureObjects();	///< false (logged once) when an object cannot be created
 	void CloudApply();	///< WorldSceneDone of an armed pass (the view's 3D scene complete)
 	void CloudAtMarker(RemasterPass pass, BOOL begin);	///< MarkPass: WORLD's end disarms clouds that were not drawn

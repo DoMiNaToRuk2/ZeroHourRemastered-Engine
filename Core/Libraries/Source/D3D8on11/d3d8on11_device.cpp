@@ -1382,7 +1382,8 @@ void NativeDevice8::WriteProfile()
 		fprintf(f, ",gpu_ms,gpu_frames,gpu_max_ms,gpu_disjoint,vs_invocations,gs_invocations,ps_invocations,ia_primitives,raster_primitives,vsmatuploads");
 		// Phase 6 prerequisites 1 and 2: the textures' CPU copies (bytes now by pool, the managed pool's peak, dropped copies)
 		fprintf(f, ",texcpu_managed_bytes,texcpu_default_bytes,texcpu_sysmem_bytes,texcpu_managed_peak_bytes,texcpu_dropped_now_bytes,"
-			"texcpu_drops,texcpu_readbacks\r\n");
+			"texcpu_drops,texcpu_readbacks");
+		fprintf(f, ",cloud_gpu_ms,cloud_gpu_passes,cloud_gpu_clouds,cloud_gpu_max_ms\r\n");	// gas2: the volumetric clouds' pass
 		m_profile.fileStarted = true;
 	}
 	const double seconds = m_profile.first.QuadPart ? (double)(m_profile.last.QuadPart - m_profile.first.QuadPart) / (double)freq.QuadPart : 0.0;
@@ -1393,8 +1394,9 @@ void NativeDevice8::WriteProfile()
 	fprintf(f, ",%.3f,%llu,%.3f,%llu,%llu,%llu,%llu,%llu,%llu,%llu", m_profile.gpuMs, m_profile.gpuFrames, m_profile.gpuMaxMs, m_profile.gpuDisjoint,
 		m_profile.vsInvocations, m_profile.gsInvocations, m_profile.psInvocations, m_profile.iaPrimitives, m_profile.rasterPrimitives,
 		m_profile.vsMatrixUploads);
-	fprintf(f, ",%llu,%llu,%llu,%llu,%llu,%llu,%llu\r\n", m_texStats.texCpu.poolBytes[0], m_texStats.texCpu.poolBytes[1], m_texStats.texCpu.poolBytes[2],
+	fprintf(f, ",%llu,%llu,%llu,%llu,%llu,%llu,%llu", m_texStats.texCpu.poolBytes[0], m_texStats.texCpu.poolBytes[1], m_texStats.texCpu.poolBytes[2],
 		m_texStats.texCpuPeak.poolBytes[0], m_texStats.texCpuDroppedNow, m_texStats.texCpuDrops, m_texStats.texCpuReadbacks);
+	fprintf(f, ",%.3f,%llu,%llu,%.3f\r\n", m_cloudGpuMs, m_cloudGpuSamples, m_cloudGpuClouds, m_cloudGpuMaxMs);
 	fflush(f);
 
 	// M10b (G45): frames that took 8 ms or more from present to present, with the D3D8on11 sections inside them
