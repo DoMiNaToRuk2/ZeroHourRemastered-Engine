@@ -118,6 +118,21 @@ float FogFactor(uint mode, float d, float4 params)
 	return (params.y - d) * params.w;
 }
 
+// teamcol (RemasterTeamGlow): the team colour's own light g (the team colour times the glow strength) on a lit colour (0..1).
+// The lit colour is first pulled towards the team colour's hue at its own brightness (by the glow strength), so a coloured
+// light (the blue of a night map, the cold light of snow) no longer turns pink violet; then the glow fills the room left below
+// 1 on the largest channel, so it lifts the team colour in shade and at night and never pushes it towards white. In white light
+// a lit team colour is already of the team colour's hue and only the fill is added.
+float3 TeamGlowApply(float3 lit, float3 g)
+{
+	const float gm = max(g.r, max(g.g, g.b));
+	if (!(gm > 0.0))
+		return lit;
+	const float m = max(lit.r, max(lit.g, lit.b));
+	const float3 mixed = lerp(lit, g * (m / gm), saturate(gm));
+	return saturate(mixed + g * saturate(1.0 - max(mixed.r, max(mixed.g, mixed.b))));
+}
+
 float4 MaterialColor(uint source, float4 material, float4 vertexDiffuse, float4 vertexSpecular)
 {
 	// D3DMCS_COLOR1 / COLOR2 only when COLORVERTEX is on and the vertex has that colour.
@@ -251,14 +266,14 @@ VSOutput vs_main(VSInput input)
 		}
 		// teamcol (RemasterTeamGlow): a team-colour material (the game marks its emissive alpha with TEAMGLOW_MATERIAL_MARK) keeps
 		// its hue and saturation in bright light: the lit part is limited on its largest channel (not channel by channel, which
-		// turned pale colours such as pink white on snow maps) and the glow only fills up the room left below 1, so it lifts the
-		// colour in shade and at night and never pushes it towards white. Every other material is the classic sum, clamped.
+		// turned pale colours such as pink white on snow maps), then the glow is applied by TeamGlowApply. Every other material
+		// is the classic sum, clamped.
 		[branch] if (abs(g_matEmissive.a - TEAMGLOW_MATERIAL_MARK) < 0.001 && ((sources >> 6) & 3u) == 0u)
 		{
 			const float3 litPart = ca.rgb * (g_globalAmbient.rgb + ambientSum) + cd.rgb * diffuseSum;
 			const float m = max(litPart.r, max(litPart.g, litPart.b));
 			const float3 lit = m > 1.0 ? litPart / m : max(litPart, 0.0);
-			diffuse.rgb = saturate(lit + ce.rgb * saturate(1.0 - max(lit.r, max(lit.g, lit.b))));
+			diffuse.rgb = TeamGlowApply(lit, ce.rgb);
 		}
 		else
 		{
@@ -713,12 +728,11 @@ float4 FinishPixel(float4 current, PSInput input)
 	const float2 glowUV = input.tc[0].xy;
 	const float2 glowDX = ddx(glowUV);
 	const float2 glowDY = ddy(glowUV);
-	// teamcol: the glow fills only the room the lit colour leaves below 1 on its largest channel, so a lit team colour keeps its
-	// hue and saturation (the plain sum, clamped channel by channel, turned pale colours such as pink white in bright light)
+	// teamcol: TeamGlowApply (the plain sum, clamped channel by channel, turned pale colours such as pink white in bright light)
 	[branch] if ((g_psFlags.w & PSF_TEAMGLOW) != 0u)
 	{
 		const float3 lit = saturate(current.rgb);
-		current.rgb = saturate(lit + g_teamGlow.SampleGrad(g_samp0, glowUV, glowDX, glowDY).rgb * (1.0 - max(lit.r, max(lit.g, lit.b))));
+		current.rgb = TeamGlowApply(lit, g_teamGlow.SampleGrad(g_samp0, glowUV, glowDX, glowDY).rgb);
 	}
 	if ((g_psFlags.w & PSF_A2C) != 0u)
 	{
