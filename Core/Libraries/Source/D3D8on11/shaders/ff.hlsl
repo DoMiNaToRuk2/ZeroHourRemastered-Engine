@@ -944,39 +944,46 @@ float4 LitPixel(PSInput input, const uint maxStages)
 	const float2 dv = ddy(uv);
 	const float det = abs(du.x * dv.y - du.y * dv.x);
 	float4 c = PixelMain(input, maxStages);
-	// The slope of the alpha across the puff, per particle size (pixels per texture unit), relative to the alpha itself (the
-	// vertex alpha of a fading particle scales both alike): the outward direction on the screen
-	const float sizePx = det > 1e-12 ? rsqrt(det) : 0.0;
-	const float2 slope = FxPuffSlope(uv);	// per texture unit
-	float2 s = -float2(dot(slope, du), dot(slope, dv)) * (sizePx * g_fxAmbient.w);
-	const float sl = length(s);
-	if (sl > 3.0)
-		s *= 3.0 / sl;
-	const float3 n = normalize(float3(s.x, -s.y, -1.0));	// view space: x right, y up, the camera looks along +z
-	const float3 flat = max(FxShade(float3(0.0, 0.0, -1.0)), float3(0.05, 0.05, 0.05));
-	const float3 shade = lerp(float3(1.0, 1.0, 1.0), FxShade(n) / flat, g_fxSun.w);
-	float3 rgb = c.rgb * shade;
-	const uint count = (uint)g_fxMisc.z;
-	if (count > 0u && g_fxMisc.y > 0.0)
+	const float edge = length(float2(ddx(c.a), ddy(c.a)));	// for the density below, outside the branch (screen derivatives)
+	// smokefix: the empty part of the sprite and what is faded away (under a quarter of an 8-bit step even at the most density)
+	// needs no light; this pays for the taps of FxPuffSlope
+	float4 o = float4(c.rgb, c.a * f);
+	[branch] if (c.a * f * (1.0 + g_fxSunColor.w) >= 0.001)
 	{
-		const float depth = input.fog.y;
-		const float3 p = float3((input.position.x * g_fxPixel.x + g_fxPixel.y) * depth, (input.position.y * g_fxPixel.z + g_fxPixel.w) * depth, depth);
-		float3 add = float3(0.0, 0.0, 0.0);
-		[loop] for (uint i = 0u; i < count; ++i)
+		// The slope of the alpha across the puff, per particle size (pixels per texture unit), relative to the alpha itself (the
+		// vertex alpha of a fading particle scales both alike): the outward direction on the screen
+		const float sizePx = det > 1e-12 ? rsqrt(det) : 0.0;
+		const float2 slope = FxPuffSlope(uv);	// per texture unit
+		float2 s = -float2(dot(slope, du), dot(slope, dv)) * (sizePx * g_fxAmbient.w);
+		const float sl = length(s);
+		if (sl > 3.0)
+			s *= 3.0 / sl;
+		const float3 n = normalize(float3(s.x, -s.y, -1.0));	// view space: x right, y up, the camera looks along +z
+		const float3 flat = max(FxShade(float3(0.0, 0.0, -1.0)), float3(0.05, 0.05, 0.05));
+		const float3 shade = lerp(float3(1.0, 1.0, 1.0), FxShade(n) / flat, g_fxSun.w);
+		float3 rgb = c.rgb * shade;
+		const uint count = (uint)g_fxMisc.z;
+		if (count > 0u && g_fxMisc.y > 0.0)
 		{
-			const float d = length(g_fxLightPos[i].xyz - p);
-			const float a = saturate(1.0 - (d - g_fxLightPos[i].w) * g_fxLightColor[i].w);
-			add += g_fxLightColor[i].rgb * (a * a);
+			const float depth = input.fog.y;
+			const float3 p = float3((input.position.x * g_fxPixel.x + g_fxPixel.y) * depth, (input.position.y * g_fxPixel.z + g_fxPixel.w) * depth, depth);
+			float3 add = float3(0.0, 0.0, 0.0);
+			[loop] for (uint i = 0u; i < count; ++i)
+			{
+				const float d = length(g_fxLightPos[i].xyz - p);
+				const float a = saturate(1.0 - (d - g_fxLightPos[i].w) * g_fxLightColor[i].w);
+				add += g_fxLightColor[i].rgb * (a * a);
+			}
+			rgb += c.rgb * add * g_fxMisc.y;
 		}
-		rgb += c.rgb * add * g_fxMisc.y;
+		// The density thickens puffs, not specks: a sprite under 6 pixels across gets none, from 24 pixels the full amount (small
+		// debris and spark sprites turned into dark opaque blocks when thickened)
+		// and not hard-edged sprites either (debris specks, often small tiles of a texture atlas, so their texture size says little):
+		// where the alpha changes by more than 1/6 per pixel there is no thickening (a smoke puff changes by ~0.02 per pixel)
+		const float thick = g_fxSunColor.w * saturate((sizePx - 6.0) / 18.0) * saturate(1.0 - 6.0 * edge);
+		o = float4(rgb, saturate(c.a * (1.0 + thick)) * f);
 	}
-	// The density thickens puffs, not specks: a sprite under 6 pixels across gets none, from 24 pixels the full amount (small
-	// debris and spark sprites turned into dark opaque blocks when thickened)
-	// and not hard-edged sprites either (debris specks, often small tiles of a texture atlas, so their texture size says little):
-	// where the alpha changes by more than 1/6 per pixel there is no thickening (a smoke puff changes by ~0.02 per pixel)
-	const float edge = length(float2(ddx(c.a), ddy(c.a)));
-	const float thick = g_fxSunColor.w * saturate((sizePx - 6.0) / 18.0) * saturate(1.0 - 6.0 * edge);
-	return float4(rgb, saturate(c.a * (1.0 + thick)) * f);
+	return o;
 }
 
 float4 ps_main_lit(PSInput input) : SV_Target
