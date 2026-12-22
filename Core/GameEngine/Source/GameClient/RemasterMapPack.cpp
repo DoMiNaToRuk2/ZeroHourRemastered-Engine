@@ -284,10 +284,8 @@ namespace
 	}
 }
 
-void RemasterMapPack_Install()
+static void installMaps()
 {
-	if (TheGlobalData == nullptr || TheFileSystem == nullptr)
-		return;
 	const DWORD started = GetTickCount();
 	char exe[MAX_PATH] = {};
 	GetModuleFileNameA(nullptr, exe, MAX_PATH - 1);
@@ -418,5 +416,22 @@ void RemasterMapPack_Install()
 		for (const std::string& name : given)
 			text += name + "\n";
 		writeFile(listPath, text.data(), text.size());
+	}
+}
+
+void RemasterMapPack_Install()
+{
+	if (TheGlobalData == nullptr || TheFileSystem == nullptr)
+		return;
+	// two copies of the game started together: the second waits until the first has the maps in place
+	HANDLE turn = CreateMutexA(nullptr, FALSE, "ZHR_MapPack");
+	const DWORD waited = turn != nullptr ? WaitForSingleObject(turn, 30000) : WAIT_FAILED;
+	if (turn == nullptr || waited == WAIT_OBJECT_0 || waited == WAIT_ABANDONED)
+		installMaps();
+	if (turn != nullptr)
+	{
+		if (waited == WAIT_OBJECT_0 || waited == WAIT_ABANDONED)
+			ReleaseMutex(turn);
+		CloseHandle(turn);
 	}
 }
