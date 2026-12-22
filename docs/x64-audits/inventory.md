@@ -1,6 +1,6 @@
 # Phase 5 (x64) prep inventory
 
-Worktree: `C:\Users\rich-\Desktop\AI PROJECTS\Zero Hour REMASTERED\go-x64`, branch `x64`, made from go-src commit 6641bfde0 (W5/F5 chunk 4, verified).
+Worktree: `<project>\go-x64`, branch `x64`, made from go-src commit 6641bfde0 (W5/F5 chunk 4, verified).
 All paths below are relative to that worktree. "FROZEN" means the path matches `tools\frozen-paths.txt` (needs the user's OK to change).
 
 ## 0. Setup done

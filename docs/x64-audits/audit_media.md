@@ -230,7 +230,7 @@ Wired at `Core/GameEngineDevice/CMakeLists.txt:236-249` (`RTS_BUILD_OPTION_FFMPE
   relinking). Make sure the ffmpeg port's `gpl`/`nonfree` features are off; ideally restrict to avcodec, avformat,
   avutil, swscale, swresample and the decoders/demuxers we use (bink, binkaudio_rdft, binkaudio_dct, mp3float if used,
   adpcm_ima_wav, pcm_s16le/u8; demuxers bink, wav, mp3).
-- PLAN.md notes FFmpeg's build breaks on the space in "AI PROJECTS"; vcpkg already lives in `%LOCALAPPDATA%\zhr`.
+- PLAN.md notes FFmpeg's build breaks on a space in the project's path; vcpkg already lives in `%LOCALAPPDATA%\zhr`.
 - Ship: `OpenAL32.dll` (OpenAL Soft), `avcodec-*.dll`, `avformat-*.dll`, `avutil-*.dll`, `swscale-*.dll`,
   `swresample-*.dll`, their licence texts and source links in `THIRD_PARTY.md`. Load OpenAL Soft from the game folder
   (not a system `OpenAL32.dll` from Creative's installer, which can be a different implementation): either name it

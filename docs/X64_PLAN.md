@@ -456,7 +456,7 @@ About **157 hours** (range about 125-200): 24 + 32 + 55 + 22 + 12 + 12. PLAN.md'
 ## 3. Frozen-path proposals (each needs the user's OK)
 
 Only one exists. It is in the scratchpad, not committed:
-`C:\Users\rich-\AppData\Local\Temp\claude\5a607069012edc82\159ad31b-5ec1-4295-bf83-981db48a18a2\scratchpad\phase9\X64\frozen-proposals\`
+`<scratchpad>\phase9\X64\frozen-proposals\`
 
 | Proposal | Frozen file | Reason in one line |
 |---|---|---|
