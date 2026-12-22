@@ -4609,6 +4609,8 @@ struct SoftSceneOptions
 	DWORD src = D3DBLEND_ONE, dst = D3DBLEND_ONE;
 	DWORD color = 0xFF808080;
 	BOOL armed = FALSE;	///< out
+	int spriteAlpha = 0;	///< smokefix: 1 = the particle is a 256 x 256 sprite whose alpha rises 0x10..0xF0 to the right (as a smoke puff has it: in its
+				///< texture, with mips), 2 = the same in steps of 4 / 255 at full size, as 8-bit and BC3 textures have; color's alpha is not used
 	DWORD colorRight = 0;	///< fx track: if not 0, the colour of the particle's right edge (x 0; the left edge, x -1000, has color)
 	const RemasterFxFrame* fx = nullptr;	///< fx track: SetFxFrame after arming (nullptr = not called)
 	BOOL fxArmed = FALSE;	///< out
@@ -4619,12 +4621,44 @@ struct SoftSceneOptions
 	BOOL fogArmed = FALSE;	///< out
 };
 
+/// smokefix: the sprite of SoftSceneOptions::spriteAlpha, grey 0x80
+static IDirect3DTexture8* MakeSpriteAlpha(IDirect3DDevice8* dev, bool stepped)
+{
+	IDirect3DTexture8* tex = nullptr;
+	if (FAILED(dev->CreateTexture(256, 256, 0, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &tex)))
+		return nullptr;
+	for (UINT level = 0; level < tex->GetLevelCount(); ++level)
+	{
+		const UINT size = 256u >> level;
+		D3DLOCKED_RECT lr;
+		if (FAILED(tex->LockRect(level, &lr, nullptr, 0)))
+		{
+			tex->Release();
+			return nullptr;
+		}
+		for (UINT y = 0; y < size; ++y)
+		{
+			DWORD* row = reinterpret_cast<DWORD*>(static_cast<BYTE*>(lr.pBits) + (size_t)y * lr.Pitch);
+			for (UINT x = 0; x < size; ++x)
+			{
+				DWORD a = (DWORD)(16.0f + 224.0f * ((float)x + 0.5f) / (float)size + 0.5f);
+				if (stepped && level == 0)
+					a &= ~3u;
+				row[x] = (a << 24) | 0x808080u;
+			}
+		}
+		tex->UnlockRect(level);
+	}
+	return tex;
+}
+
 static bool DrawSoftScene(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, SoftSceneOptions& o, const float* probes, int probeCount, int* red,
 	float* probeNdc, std::string& error, std::vector<DWORD>* image0 = nullptr)
 {
 	IDirect3DSurface8* bb = nullptr;
 	IDirect3DSurface8* ds = nullptr;
 	IDirect3DSurface8* image = nullptr;
+	IDirect3DTexture8* sprite = nullptr;
 	bool ok = false;
 	do
 	{
@@ -4706,8 +4740,33 @@ static bool DrawSoftScene(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, SoftSce
 		dev->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
 		dev->SetRenderState(D3DRS_SRCBLEND, o.src);
 		dev->SetRenderState(D3DRS_DESTBLEND, o.dst);
+		const DWORD samplerStates[5] = { D3DTSS_MAGFILTER, D3DTSS_MINFILTER, D3DTSS_MIPFILTER, D3DTSS_ADDRESSU, D3DTSS_ADDRESSV };
+		DWORD samplerSaved[5] = {};
+		if (o.spriteAlpha)
+		{
+			sprite = MakeSpriteAlpha(dev, o.spriteAlpha == 2);
+			if (!sprite)
+				hr = E_FAIL;
+			const DWORD wanted[5] = { D3DTEXF_LINEAR, D3DTEXF_LINEAR, D3DTEXF_LINEAR, D3DTADDRESS_CLAMP, D3DTADDRESS_CLAMP };
+			for (int i = 0; i < 5; ++i)
+			{
+				dev->GetTextureStageState(0, (D3DTEXTURESTAGESTATETYPE)samplerStates[i], &samplerSaved[i]);
+				dev->SetTextureStageState(0, (D3DTEXTURESTAGESTATETYPE)samplerStates[i], wanted[i]);
+			}
+			dev->SetTexture(0, sprite);
+			dev->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
+			dev->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
+		}
 		if (SUCCEEDED(hr))
 			hr = dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, particle, sizeof(V));
+		if (o.spriteAlpha)
+		{
+			dev->SetTexture(0, nullptr);
+			dev->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_DIFFUSE);
+			dev->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_DIFFUSE);
+			for (int i = 0; i < 5; ++i)
+				dev->SetTextureStageState(0, (D3DTEXTURESTAGESTATETYPE)samplerStates[i], samplerSaved[i]);
+		}
 		ext->SetSoftParticleClass(REMASTER_SOFT_NONE);
 		dev->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
 		dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_ONE);
@@ -4742,6 +4801,7 @@ static bool DrawSoftScene(IDirect3DDevice8* dev, IRemasterD3D11Ext* ext, SoftSce
 			image0->swap(pixels);
 		ok = true;
 	} while (false);
+	SafeRelease(sprite);
 	SafeRelease(image);
 	SafeRelease(bb);
 	SafeRelease(ds);
@@ -7047,8 +7107,7 @@ void SelfTest::TestFx(IRemasterD3D11Ext* ext)
 	if (ok)
 	{
 		SoftSceneOptions base = flatSoft;
-		base.color = 0x10808080;
-		base.colorRight = 0xF0808080;
+		base.spriteAlpha = 1;
 		int r0[4] = {}, rl[4] = {}, rr[4] = {}, rz[4] = {};
 		SoftSceneOptions a = base, b = base, c = base, z = base;
 		// The sun high up on the left / right (world z = towards the camera here): a sideways sun (z 0) leaves a flat sprite in
@@ -7078,6 +7137,54 @@ void SelfTest::TestFx(IRemasterD3D11Ext* ext)
 			m_report.Line("ext.fx.sun", buf);
 		else
 			m_report.Fail("ext.fx.sun", buf);
+	}
+	// ext.fx.steps (smokefix): the same sprite with its alpha in small steps, as compressed textures have: the light must follow
+	// the puff's shape, not the steps. Along the probe row (x -0.95..-0.55, where the fade is 1) the light added to the soft
+	// picture may swing by at most 8 levels within 16 pixels (each step was lit as a ridge)
+	if (ok)
+	{
+		SoftSceneOptions a = flatSoft, b = flatSoft;
+		a.spriteAlpha = b.spriteAlpha = 2;
+		// the sun on the right: a ridge leaning left turns dark (with the sun on the left it gets the same light as a flat sprite)
+		RemasterFxFrame right = frame;
+		right.sunDirection[0] = 0.6f;
+		right.sunDirection[2] = 0.8f;
+		b.fx = &right;
+		int rs[4] = {}, rl[4] = {};
+		std::vector<DWORD> softSteps, litSteps;
+		ok = ext->SetFxSettings(&offSettings) && DrawSoftScene(m_dev, ext, a, probes, 4, rs, nullptr, error, &softSteps) && ext->SetFxSettings(&on)
+			&& DrawSoftScene(m_dev, ext, b, probes, 4, rl, nullptr, error, &litSteps);
+		int worst = 0;
+		IDirect3DSurface8* bb = nullptr;
+		D3DSURFACE_DESC bd = {};
+		if (ok && SUCCEEDED(m_dev->GetBackBuffer(0, D3DBACKBUFFER_TYPE_MONO, &bb)))
+			bb->GetDesc(&bd);
+		SafeRelease(bb);
+		const size_t row = (size_t)(bd.Height / 2) * bd.Width;
+		const bool sized = ok && bd.Width > 0 && softSteps.size() == (size_t)bd.Width * bd.Height && litSteps.size() == softSteps.size();
+		if (sized)
+		{
+			// how much the light added to the soft picture swings within 16 pixels (some steps wide)
+			auto added = [&](UINT x) { return (int)((litSteps[row + x] >> 16) & 0xFF) - (int)((softSteps[row + x] >> 16) & 0xFF); };
+			const UINT end = (UINT)(0.225f * bd.Width);
+			for (UINT x = (UINT)(0.025f * bd.Width); x + 16 < end; ++x)
+			{
+				int lo = 255, hi = -255;
+				for (UINT k = 0; k < 16; ++k)
+				{
+					const int d = added(x + k);
+					lo = d < lo ? d : lo;
+					hi = d > hi ? d : hi;
+				}
+				worst = hi - lo > worst ? hi - lo : worst;
+			}
+		}
+		const bool pass = sized && b.fxArmed && worst <= 8;
+		snprintf(buf, sizeof(buf), "%s (the added light swings by %d levels within 16 px at worst (<= 8; 36 with the old per-pixel slope); lit %d %d, soft %d %d)", pass ? "pass" : "FAIL", worst, rl[0], rl[1], rs[0], rs[1]);
+		if (pass)
+			m_report.Line("ext.fx.steps", buf);
+		else
+			m_report.Fail("ext.fx.steps", buf);
 	}
 	// ext.fx.density: density 1 doubles the alpha (0.5 -> 1): the probe at full strength shows the particle's own grey (128 +-2)
 	if (ok)
