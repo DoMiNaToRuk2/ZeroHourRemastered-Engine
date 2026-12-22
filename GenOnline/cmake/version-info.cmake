@@ -34,7 +34,7 @@ function(genonline_version_info target game description)
         return()
     endif()
 
-    _genonline_git_output(_tag describe --tags --match "v[0-9]*" HEAD)
+    _genonline_git_output(_tag describe --tags --match "v20[0-9][0-9].*" HEAD)
     _genonline_git_output(_sha rev-parse HEAD)
     _genonline_git_output(_short rev-parse --short HEAD)
     _genonline_git_output(_date show -s --format=%ci HEAD)

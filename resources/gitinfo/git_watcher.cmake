@@ -203,7 +203,9 @@ function(GetGitState _working_dir)
             set(ENV{GIT_REV_LIST_COUNT} "0")
         endif()
 
-        RunGitCommand(describe --tags ${object})
+        # 0 Hour Remastered: only Generals Online release tags (vYYYY.M.P) count. Our own tags (v1.0.0...) changed the
+        # version the game asks its data pack by (genonline_zerohour@<version>.gpk), and the pack was not mounted.
+        RunGitCommand(describe --tags --match "v20[0-9][0-9].*" ${object})
         if(exit_code EQUAL 0)
             set(ENV{GIT_TAG} ${output})
         else()
@@ -212,7 +214,7 @@ function(GetGitState _working_dir)
 
         # A build without a release tag is normal and keeps the retrieved state.
         execute_process(COMMAND
-            "${GIT_EXECUTABLE}" describe --tags --match "v[0-9]*" ${object}
+            "${GIT_EXECUTABLE}" describe --tags --match "v20[0-9][0-9].*" ${object}
             WORKING_DIRECTORY "${_working_dir}"
             RESULT_VARIABLE exit_code
             OUTPUT_VARIABLE output
