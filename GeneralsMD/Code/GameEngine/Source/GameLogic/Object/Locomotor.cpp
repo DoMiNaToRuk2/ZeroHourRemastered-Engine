@@ -1296,7 +1296,10 @@ void Locomotor::moveTowardsPositionTreads(Object* obj, PhysicsBehavior *physics,
 //	Real angle = obj->getOrientation();
 //	Real relAngle = ThePartitionManager->getRelativeAngle2D( obj, &goalPos );
 //	Real desiredAngle = angle + relAngle;
-	Real relAngle ;
+	// 0 Hour Remastered (determinism fix, 2026-12-22): rotateObjAroundLocoPivot returns early without writing relAngle when the
+	// goal is within 0.1 of the turn pivot, so the speed below was computed from whatever was on the stack and the same game
+	// could end in two ways (Sentry Drones hit this). Nothing to turn = angle 0.
+	Real relAngle = 0.0f;
 	PhysicsTurningType rotating = rotateTowardsPosition(obj, goalPos, &relAngle);
 	physics->setTurning(rotating);
 
