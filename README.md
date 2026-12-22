@@ -19,7 +19,9 @@ A remaster of **Command & Conquer Generals: Zero Hour** built on the
   the Advanced AI Mod by Lion & r42, improved by AEI).
 - **Fewer freezes:** a pathfinder early-out that gives exactly the same results as the original search.
 - **Rules switch:** any game with another human uses Generals Online's exact rules (checked byte for byte against a
-  stock 2026.12.5 build). Our one small bug fix (mines next to a supply dock) is off by default and skirmish-only.
+  stock 2026.12.5 build). Our mine fix (mines next to a supply dock) is off by default and skirmish-only.
+- **Repeatability fix:** tracked units (seen with the USA Sentry Drone) could read a turn angle that was never set, so the
+  same game could end in two ways. It now starts at 0: one line in `Locomotor.cpp`, always on.
 - Online play is compiled out in this build (`RTS_BUILD_OPTION_REMASTER_OFFLINE`).
 
 Most new code lives in `GeneralsMD/Code/GameEngineDevice/Source/W3DDevice/GameClient/W3DRemaster*.cpp` and
