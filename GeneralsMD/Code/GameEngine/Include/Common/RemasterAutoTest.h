@@ -20,9 +20,9 @@
 // 0 Hour Remastered: deterministic headless AI-vs-AI regression harness.
 //
 // Usage (all switches are startup command-line switches, see CommandLine.cpp):
-//   0HourRemastered.exe -headless -remasterAutoTest <map> [-autoTestSeed <n>] [-autoTestSetupSeed <n>] [-autoTestFrames <N>]
+//   ZeroHourRemastered64.exe -headless -remasterAutoTest <map> [-autoTestSeed <n>] [-autoTestSetupSeed <n>] [-autoTestFrames <N>]
 //                       [-autoTestOut <file>] [-autoTestPlayers <n>] [-autoTestReplay <name.rep>] [-autoTestNoReplay]
-//   0HourRemastered.exe -headless -autoTestListMaps [-autoTestOut <file>]
+//   ZeroHourRemastered64.exe -headless -autoTestListMaps [-autoTestOut <file>]
 //
 // How it works: the harness builds a skirmish slot list in which every player slot is a Hard AI
 // (factions and start positions are picked deterministically from the seed and the map name), writes it as the header of

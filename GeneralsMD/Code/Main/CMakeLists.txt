@@ -15,12 +15,12 @@ set_target_file_info(z_generals
     VERSION_HEADERS
 )
 
-# 0 Hour Remastered: the portable build is named 0HourRemastered<suffix> (0HourRemastered64.exe on x64). GO's
+# Zero Hour Remastered: the portable build is named ZeroHourRemastered<suffix> (ZeroHourRemastered64.exe on x64). GO's
 # GenOnline/cmake/zerohour-main.cmake renames the exe to genonline_zerohour<suffix> in a deferred call, so the name is
 # set again in a deferred call registered after it (deferred calls run in the order they were made).
 if(RTS_BUILD_OPTION_REMASTER_PORTABLE)
-    set_target_properties(z_generals PROPERTIES OUTPUT_NAME "0HourRemastered${RTS_BUILD_OUTPUT_SUFFIX}")
-    cmake_language(DEFER CALL set_target_properties z_generals PROPERTIES OUTPUT_NAME "0HourRemastered${RTS_BUILD_OUTPUT_SUFFIX}")
+    set_target_properties(z_generals PROPERTIES OUTPUT_NAME "ZeroHourRemastered${RTS_BUILD_OUTPUT_SUFFIX}")
+    cmake_language(DEFER CALL set_target_properties z_generals PROPERTIES OUTPUT_NAME "ZeroHourRemastered${RTS_BUILD_OUTPUT_SUFFIX}")
 endif()
 
 target_link_libraries(z_generals PRIVATE

@@ -23,7 +23,7 @@
 
 namespace
 {
-char g_noAudio[] = "0 Hour Remastered x64: no Miles audio (silent device)";
+char g_noAudio[] = "Zero Hour Remastered x64: no Miles audio (silent device)";
 char g_emptyString[] = "";
 }
 

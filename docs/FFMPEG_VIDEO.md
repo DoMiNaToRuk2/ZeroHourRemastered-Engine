@@ -156,11 +156,11 @@ a folder without the DLLs), frame counts, frame order, loops, goto, pacing, stal
 sound-off behaviour on all 70 movies (harness, section 4). The shipped build has FFmpeg off and does not compile any of
 this code, so it needs no test of its own beyond `check-frozen`.
 
-Set-up: `tools\build-ffmpeg-variant.bat build <work dir>` gives `build\win32-vcpkg-ffmpeg\GeneralsMD\Release\0HourRemastered.exe`
+Set-up: `tools\build-ffmpeg-variant.bat build <work dir>` gives `build\win32-vcpkg-ffmpeg\GeneralsMD\Release\ZeroHourRemastered.exe`
 with `avcodec-*.dll`, `avformat-*.dll`, `avutil-*.dll`, `swresample-*.dll`, `swscale-*.dll` and `FFmpeg-LICENSE.txt`
-next to it. Copy all of them into GameData under a test name (for example `0HourRemastered_ffv.exe`; the DLL names
+next to it. Copy all of them into GameData under a test name (for example `ZeroHourRemastered_ffv.exe`; the DLL names
 must stay as they are), add `RemasterVideo = FFmpeg` to the test Options.ini, and remove the copies afterwards. The
-shipped `0HourRemastered.exe` does not load these DLLs.
+shipped `ZeroHourRemastered.exe` does not load these DLLs.
 
 1. **Start-up and choice** (one launch each, to the main menu): (a) the test exe with the key but WITHOUT the DLLs next
    to it starts and plays the intro through Bink; (b) with the DLLs and no key: Bink; (c) with the DLLs and the key:

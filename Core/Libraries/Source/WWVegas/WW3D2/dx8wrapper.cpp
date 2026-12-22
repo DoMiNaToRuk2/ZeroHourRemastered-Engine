@@ -255,7 +255,7 @@ static HINSTANCE Load_D3D8_Library_From_Path(const char* path)
 
 	HINSTANCE lib = LoadLibraryExA(fullPath, nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
 	char msg[MAX_PATH * 2 + 96];
-	snprintf(msg, sizeof(msg), "0 Hour Remastered: d3d8 library '%s' %s (error %lu)\n", fullPath,
+	snprintf(msg, sizeof(msg), "Zero Hour Remastered: d3d8 library '%s' %s (error %lu)\n", fullPath,
 		lib ? "loaded" : "failed to load, falling back to System32 d3d8.dll", lib ? 0UL : GetLastError());
 	OutputDebugStringA(msg);
 	WWDEBUG_SAY(("%s", msg));
@@ -273,7 +273,7 @@ static void Remaster_Note_Fallback(const char* reason)
 {
 	strlcpy(DX8Wrapper_RendererFallbackReason, reason, sizeof(DX8Wrapper_RendererFallbackReason));
 	char msg[sizeof(DX8Wrapper_RendererFallbackReason) + 96];
-	snprintf(msg, sizeof(msg), "0 Hour Remastered: renderer fallback to DX8 (System32 d3d8.dll): %s\n", reason);
+	snprintf(msg, sizeof(msg), "Zero Hour Remastered: renderer fallback to DX8 (System32 d3d8.dll): %s\n", reason);
 	OutputDebugStringA(msg);
 	WWDEBUG_SAY(("%s", msg));
 	DX8Wrapper_Direct3DCreate8Override = nullptr;

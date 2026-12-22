@@ -742,7 +742,7 @@ void GameEngine::init()
 		TheFramePacer->setSmoothMotion(TheGlobalData->m_remasterSmoothMotion, TheGlobalData->m_remasterMaxFPS);
 		if (TheGlobalData->m_remasterSmoothMotion)
 		{
-			DEBUG_LOG(("0 Hour Remastered smooth mode: on, max render fps %d (0 = uncapped)", TheGlobalData->m_remasterMaxFPS));
+			DEBUG_LOG(("Zero Hour Remastered smooth mode: on, max render fps %d (0 = uncapped)", TheGlobalData->m_remasterMaxFPS));
 		}
 
 		// 0 Hour Remastered (draw track): model animations blended between key frames (drawing only).
@@ -750,7 +750,7 @@ void GameEngine::init()
 			const AsciiString& sw = TheGlobalData->m_remasterSmoothAnimationsSwitch;
 			const Bool blend = sw.compareNoCase("on") == 0 ? TRUE : sw.compareNoCase("off") == 0 ? FALSE : TheGlobalData->m_remasterSmoothAnimations != 0;
 			WW3D::Set_Raw_Anim_Blend(blend != FALSE);
-			DEBUG_LOG(("0 Hour Remastered draw: smooth wheels %s, smooth animations %s, suspension %.2f",
+			DEBUG_LOG(("Zero Hour Remastered draw: smooth wheels %s, smooth animations %s, suspension %.2f",
 				RemasterSmoothWheelsActive() ? "on" : "off", blend ? "on" : "off", RemasterSuspensionScale()));
 		}
 
@@ -1510,7 +1510,7 @@ void GameEngine::update()
 					s_soloCrcQuit = frames > 0 ? (UnsignedInt)frames : 0;
 					s_soloCrcFile = fopen(path, "w");
 					if (s_soloCrcFile != nullptr)
-						fprintf(s_soloCrcFile, "# 0 Hour Remastered solo CRC log\nmap=%s\nmode=%d\n", TheGlobalData->m_mapName.str(), (Int)TheGameLogic->getGameMode());
+						fprintf(s_soloCrcFile, "# Zero Hour Remastered solo CRC log\nmap=%s\nmode=%d\n", TheGlobalData->m_mapName.str(), (Int)TheGameLogic->getGameMode());
 				}
 				const UnsignedInt frame = TheGameLogic->getFrame();
 				while (s_soloCrcFile != nullptr && frame >= s_soloCrcNext)

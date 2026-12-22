@@ -283,7 +283,7 @@ void W3DRemaster_DumpCapsIfRequested()
 	if (f == nullptr)
 		return;
 
-	fprintf(f, "# 0 Hour Remastered D3D8 caps oracle (-remasterDumpCaps). key = value, one per line.\n");
+	fprintf(f, "# Zero Hour Remastered D3D8 caps oracle (-remasterDumpCaps). key = value, one per line.\n");
 
 	D3DDEVICE_CREATION_PARAMETERS cp;
 	memset(&cp, 0, sizeof(cp));

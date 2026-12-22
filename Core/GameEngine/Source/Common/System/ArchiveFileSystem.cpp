@@ -793,9 +793,14 @@ void ArchiveFileSystem::mountDataPacks(const std::vector<std::string>* include)
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "Baseline data pack could not be mounted, the game exits: %s", missing.c_str());
 		if (!(TheGlobalData && TheGlobalData->m_headless))
 		{
-			const std::string message = "Generals Online could not load its data file:\n\n" + missing
-				+ "\n\nAntivirus software may have quarantined or deleted it. Restore the file or reinstall Generals Online, then start the game again.";
-			::MessageBoxA(nullptr, message.c_str(), "Generals Online", MB_OK | MB_SYSTEMMODAL | MB_ICONERROR);
+#if RTS_REMASTER_PORTABLE
+			const char* const product = "Zero Hour Remastered";
+#else
+			const char* const product = "Generals Online";
+#endif
+			const std::string message = std::string(product) + " could not load its data file:\n\n" + missing
+				+ "\n\nAntivirus software may have quarantined or deleted it. Restore the file or reinstall " + product + ", then start the game again.";
+			::MessageBoxA(nullptr, message.c_str(), product, MB_OK | MB_SYSTEMMODAL | MB_ICONERROR);
 		}
 		_exit(1);
 	}

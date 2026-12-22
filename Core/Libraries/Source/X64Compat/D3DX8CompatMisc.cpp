@@ -225,7 +225,7 @@ HRESULT WINAPI D3DXAssembleShader(LPCVOID pSrcData, UINT SrcDataLen, DWORD Flags
 
 	if (ppCompilationErrors)
 	{
-		static const char kMessage[] = "0 Hour Remastered x64: D3DXAssembleShader only knows the game's built-in shaders";
+		static const char kMessage[] = "Zero Hour Remastered x64: D3DXAssembleShader only knows the game's built-in shaders";
 		ZhrD3DXBuffer* buffer = new ZhrD3DXBuffer((DWORD)sizeof(kMessage));
 		memcpy(buffer->GetBufferPointer(), kMessage, sizeof(kMessage));
 		*ppCompilationErrors = buffer;
