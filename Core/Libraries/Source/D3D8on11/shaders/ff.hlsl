@@ -913,6 +913,28 @@ float3 FxShade(float3 n)
 	return g_fxAmbient.rgb + g_fxSunColor.rgb * nl;
 }
 
+// smokefix: the relative slope of the puff's overall shape per texture unit (gradient of the alpha / the alpha), from a small
+// mip of the sprite (about 8 texels across) with taps a fifth of the puff to each side, so the light follows one round, soft
+// shape. It used to be the pixel-to-pixel change of the full-size alpha: up close one 8-bit / BC3 alpha step between two texels
+// of a 1024 texture is a slope of 4 per puff (76 degrees), so every compression step was lit as a ridge and the smoke looked
+// like embossed, wrinkled leather. The narrow edge of a puff was lit as a hard bright ring in the same way; the wide taps and
+// the floor under the alpha (the slope fades out where the puff is nearly clear) leave no ring.
+float2 FxPuffSlope(float2 uv)
+{
+	if (g_stage[0].y != STAGE_2D)
+		return float2(0.0, 0.0);
+	uint w, h, levels;
+	g_tex0.GetDimensions(0, w, h, levels);
+	const float level = clamp(floor(log2(max((float)max(w, h), 1.0)) + 0.5) - 3.0, 0.0, max((float)levels - 1.0, 0.0));
+	const float t = 0.1875;
+	// inside the sprite: past its border a wrapped texture gives the puff's other side
+	const float r = g_tex0.SampleLevel(g_samp0, float2(saturate(uv.x + t), uv.y), level).a;
+	const float l = g_tex0.SampleLevel(g_samp0, float2(saturate(uv.x - t), uv.y), level).a;
+	const float d = g_tex0.SampleLevel(g_samp0, float2(uv.x, saturate(uv.y + t)), level).a;
+	const float u = g_tex0.SampleLevel(g_samp0, float2(uv.x, saturate(uv.y - t)), level).a;
+	return float2(r - l, d - u) / (2.0 * t * max(0.25 * (r + l + d + u), 0.25));
+}
+
 float4 LitPixel(PSInput input, const uint maxStages)
 {
 	// Only alpha-blended soft draws without the fade debug view come here (FxDrawShader)
@@ -925,7 +947,8 @@ float4 LitPixel(PSInput input, const uint maxStages)
 	// The slope of the alpha across the puff, per particle size (pixels per texture unit), relative to the alpha itself (the
 	// vertex alpha of a fading particle scales both alike): the outward direction on the screen
 	const float sizePx = det > 1e-12 ? rsqrt(det) : 0.0;
-	float2 s = -float2(ddx(c.a), ddy(c.a)) * (sizePx * g_fxAmbient.w / max(c.a, 0.05));
+	const float2 slope = FxPuffSlope(uv);	// per texture unit
+	float2 s = -float2(dot(slope, du), dot(slope, dv)) * (sizePx * g_fxAmbient.w);
 	const float sl = length(s);
 	if (sl > 3.0)
 		s *= 3.0 / sl;
