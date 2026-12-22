@@ -2084,14 +2084,16 @@ static void optionRetaliationPanel()
 	}
 	for (Int i = 0; i < observingCount; ++i)
 	{
+		// The label sits on its row and the check box keeps its offset to the label. Not a remainder of the pitch: scaled
+		// positions are a pixel off a whole number of rows at most screen sizes, and the label then went a row too low.
+		Int rowLabelX = 0, rowLabelY = 0;
+		rowWindows[i][0]->winGetPosition(&rowLabelX, &rowLabelY);
+		const Int rowY = firstObservingY + shift - pitch + observingRows[i].row * pitch;
 		for (GameWindow *window : rowWindows[i])
 		{
 			Int x = 0, y = 0;
 			window->winGetPosition(&x, &y);
-			// y has the shift already; the offset of the window inside its row stays
-			const Int inRow = (y - (firstObservingY + shift - pitch)) % pitch;
-			const Int rowY = firstObservingY + shift - pitch + observingRows[i].row * pitch;
-			window->winSetPosition(x + observingRows[i].column * (width / 2), rowY + inRow);
+			window->winSetPosition(x + observingRows[i].column * (width / 2), rowY + (y - rowLabelY));
 		}
 	}
 
