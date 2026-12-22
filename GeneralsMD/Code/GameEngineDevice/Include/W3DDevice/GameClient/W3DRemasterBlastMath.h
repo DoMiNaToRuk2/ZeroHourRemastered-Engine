@@ -1,0 +1,114 @@
+/*
+**	Command & Conquer Generals Zero Hour(tm)
+**	Copyright 2026 0 Hour Remastered contributors
+**
+**	This program is free software: you can redistribute it and/or modify
+**	it under the terms of the GNU General Public License as published by
+**	the Free Software Foundation, either version 3 of the License, or
+**	(at your option) any later version.
+**
+**	This program is distributed in the hope that it will be useful,
+**	but WITHOUT ANY WARRANTY; without even the implied warranty of
+**	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+**	GNU General Public License for more details.
+**
+**	You should have received a copy of the GNU General Public License
+**	along with this program.  If not, see <http://www.gnu.org/licenses/>.
+*/
+
+// 0 Hour Remastered (blast rework, 22 Dec 2026): the look of every nuclear explosion and of the MOAB over its life, as ONE cloud of
+// the shape W3DREMASTER_CLOUD_BLAST (shaders\clouds.hlsl, Blast()). Plain sums only, no random numbers.
+//
+// User: "more like Reforged ... not keen on all this grey smoke ... cinematic, cost next to nothing in terms of FPS, destructive ...
+// focus on nuclear explosion colours". So: a white flash, then a huge glowing white-yellow ball that stays hot for seconds and
+// climbs on a burning stem, orange and deep red cracks between dark billows as it cools, a low wall of sand-coloured dust lit by
+// the fire; it breaks up into dark warm wisps instead of standing there as a grey smoke cloud.
+
+#pragma once
+
+#include "W3DDevice/GameClient/W3DRemasterNukeCloudMath.h"
+
+namespace ZHRBlast
+{
+	enum Style { STYLE_MISSILE = 0, STYLE_GLA, STYLE_SHELL, STYLE_REACTOR, STYLE_MOAB, STYLE_COUNT };
+
+	struct Look
+	{
+		float ball;			///< the ball's full radius
+		float top;			///< how high its centre climbs
+		float climb;		///< seconds to get most of the way up
+		float stem;			///< stem width (0 = none)
+		float ringR, ring;	///< the dust wall's radius and thickness (0 = none)
+		float flat;			///< the ball's flatness (1 = round)
+		float hot;			///< seconds until the fire has clearly cooled
+		float life;			///< seconds
+		float flash;		///< strength of the white flash
+		float flashTime;	///< how fast it goes (seconds)
+	};
+
+	inline const Look& look(int style)
+	{
+		static const Look s_looks[STYLE_COUNT] =
+		{
+			//  ball    top   climb stem  ringR   ring  flat  hot   life  flash fTime
+			{  86.0f, 188.0f, 4.2f, 1.0f, 190.0f, 1.0f, 0.86f, 9.6f, 16.0f, 1.00f, 0.34f },	// Nuclear Missile
+			{  76.0f, 165.0f, 4.0f, 1.0f, 150.0f, 0.9f, 0.86f, 8.6f, 14.5f, 0.90f, 0.32f },	// GLA nuke (SCUD Storm / tractor)
+			{  27.0f,  66.0f, 2.0f, 0.9f,  46.0f, 0.8f, 0.86f, 3.6f,  6.5f, 0.45f, 0.14f },	// Nuke Cannon shell, Battlemaster death
+			{  44.0f, 104.0f, 3.0f, 1.0f,  84.0f, 0.9f, 0.86f, 5.8f, 10.0f, 0.75f, 0.24f },	// Chinese nuclear reactor
+			{ 100.0f,  52.0f, 1.6f, 0.0f, 165.0f, 1.0f, 0.60f, 3.4f,  7.0f, 0.80f, 0.20f },	// MOAB: wide and low, a fuel-air fireball
+		};
+		return s_looks[style < 0 || style >= STYLE_COUNT ? 0 : style];
+	}
+
+	inline float life(int style) { return look(style).life; }
+
+	/// Fills d for the blast at age t (seconds); false = over (or not begun)
+	inline bool cloudAt(int style, float t, float x, float y, float groundZ, float seed, float night, W3DRemasterCloudDesc& d)
+	{
+		using ZHRNuke::smooth;
+		using ZHRNuke::rise;
+		const Look& L = look(style);
+		if (!(t >= 0.0f) || t >= L.life)
+			return false;
+		ZhrCloudsMath::defaults(d, W3DREMASTER_CLOUD_BLAST);
+		const float tl = t / L.life;
+		const float heat = expf(-powf(t / L.hot, 1.9f));
+		const float gone = smooth(0.58f, 1.0f, tl);
+		const float flash = L.flash * expf(-t / L.flashTime);
+		// bursts out in a third of a second, then keeps swelling slowly as it climbs
+		const float ball = L.ball * (0.30f + 0.70f * rise(t, 0.10f + 0.0022f * L.ball)) * (1.0f + 0.22f * smooth(0.0f, 0.8f, tl));
+		float zb = ball * L.flat * 0.62f + (L.top - L.ball * L.flat * 0.62f) * rise(t, L.climb) * smooth(0.0f, 0.12f * L.climb, t);
+		if (zb < ball * L.flat * 0.55f)
+			zb = ball * L.flat * 0.55f;
+		const float stem = L.stem * smooth(0.25f * L.climb, 0.8f * L.climb, t) * (1.0f - 0.35f * tl);
+		const float ringR = L.ringR * (0.25f + 0.75f * rise(t, 0.3f + 0.006f * L.ringR));
+
+		d.x = x; d.y = y; d.z = groundZ;
+		// the glow's reach: the whole picture during the flash, then about three balls
+		d.radius = L.ball * (3.4f + 5.0f * (flash > 1.0f ? 1.0f : flash));
+		d.height = zb + ball;
+		d.shapeParams[0] = ball / d.radius;
+		d.shapeParams[1] = zb / d.height;
+		d.shapeParams[2] = heat;
+		d.shapeParams[3] = L.flat;
+		d.shapeParams[4] = ringR / d.radius;
+		d.shapeParams[5] = gone;
+		// the smoke itself: dark, warm brown-black (the fire gives it its colour)
+		const float dark = 1.0f - 0.35f * night;
+		d.litColor[0] = 0.37f * dark; d.litColor[1] = 0.30f * dark; d.litColor[2] = 0.255f * dark;
+		d.shadeColor[0] = flash > 4.0f ? 4.0f : flash;
+		d.shadeColor[1] = stem;
+		d.shadeColor[2] = L.ring * smooth(0.05f, 0.35f, t) * (1.0f - smooth(0.42f, 0.82f, tl));
+		d.density = 1.0f;
+		d.opacity = smooth(0.0f, 0.04f, t + 0.02f) * (1.0f - smooth(0.80f, 1.0f, tl));
+		d.noiseScale = L.ball * 0.62f;
+		d.churn = 1.0f;
+		d.shadow = 0.0f;
+		d.rise = 0.0f;
+		d.windDrift = 0.0f;
+		d.scrollZ = -(L.ball * 0.55f * rise(t, 0.3f * L.life) + L.ball * 0.03f * t);
+		d.seed = seed;
+		d.glowRadius = 0.0f;
+		return true;
+	}
+}

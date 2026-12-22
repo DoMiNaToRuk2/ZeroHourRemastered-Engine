@@ -1437,6 +1437,7 @@ private:
 	UINT m_cloudLowW = 0, m_cloudLowH = 0;
 	ID3D11PixelShader* m_cloudLowDepthPS = nullptr;	///< shaders\clouds.hlsl ps_lowdepth
 	ID3D11PixelShader* m_cloudFogPS = nullptr;	///< ps_fog: the fog march into the small picture
+	ID3D11PixelShader* m_cloudBlastPS = nullptr;	///< ps_blast: a whole explosion in the small picture (blast rework)
 	ID3D11PixelShader* m_cloudUpPS = nullptr;	///< ps_upsample: the small picture over the scene
 	ID3D11VertexShader* m_cloudFullVS = nullptr;	///< vs_full: one triangle over the target
 	ID3D11BlendState* m_cloudLowBlend = nullptr;	///< ONE / SRC1_COLOR on colour, ZERO / SRC1_ALPHA on alpha (back to front in the small picture)

@@ -328,6 +328,208 @@ struct MarchResult
 	float groundKeep;
 };
 
+// ---------------------------------------------------------------------------------------------------------------------
+// BLAST: a whole nuclear (or very big) explosion in one cheap pass. The shape is a distance field (ball + rolling collar + stem +
+// ground ring, made lumpy by the noise), so the ray jumps over empty space and stops as soon as it is inside thick fire: about a
+// dozen noise reads a pixel instead of hundreds, in the small picture. The colour is the fire itself: hot cracks between dark
+// rolling billows, white -> yellow -> orange -> deep red, and the smoke is lit by the fire far more than by the sky.
+
+/// Fire colour (HDR) at temperature h: 1 = white hot .. 0 = no light
+float3 FireColour(float h)
+{
+	h = saturate(h);
+	const float3 c = float3(1.0, 0.10 + h * (0.62 + 0.24 * h), h * h * (0.12 + 0.56 * h));
+	return c * (h * h * (0.55 + 3.1 * h * h));
+}
+
+struct BlastShape
+{
+	float Rb, zb, heat, flat, Rs, gone, flash, stem, ring;
+};
+
+float SMin(float a, float b, float k)
+{
+	const float h = saturate(0.5 + 0.5 * (b - a) / k);
+	return lerp(b, a, h) - k * h * (1.0 - h);
+}
+
+/// Distance to the outline at q (relative to the foot) before the noise; part: 0 = head, 1 = stem, 2 = ground ring
+float BlastField(BlastShape b, float3 q, out float part)
+{
+	const float r = length(q.xy);
+	const float dz = q.z - b.zb;
+	const float ball = (length(float2(r, dz / b.flat)) - b.Rb) * lerp(b.flat, 1.0, 0.5);
+	// the collar rolling round the lower half (only once there is a stem to stand on)
+	const float col = length(float2(r - 0.78 * b.Rb, (dz + 0.34 * b.Rb * b.flat) * 1.15)) - 0.40 * b.Rb * (0.55 + 0.45 * b.stem);
+	float head = SMin(ball, col, 0.22 * b.Rb);
+	float d = head;
+	part = 0.0;
+	if (b.stem > 0.01)
+	{
+		const float hz = saturate(q.z / max(b.zb, 1.0));
+		const float foot = 1.0 - hz;
+		const float sr = b.Rb * b.stem * (0.25 + 0.34 * foot * foot * foot * foot + 0.16 * hz * hz * hz);
+		const float st = max(r - sr, q.z - b.zb);
+		part = st < head ? 1.0 : 0.0;
+		d = SMin(head, st, 0.16 * b.Rb);
+	}
+	if (b.ring > 0.01)
+	{
+		// a low rolling wall of dust and a thin skirt inside it
+		const float w = 0.20 * b.Rs + 2.0;
+		const float wall = length(float2(r - b.Rs, q.z * 1.9)) - w;
+		const float skirt = max(r - b.Rs, abs(q.z) - 0.055 * b.Rs);
+		const float g = min(wall, skirt);
+		if (g < d)
+			part = 2.0;
+		d = SMin(d, g, 0.10 * b.Rb);
+	}
+	return d;
+}
+
+MarchResult Blast(uint s, float2 px, float tScene, float jit, int stepsMax)
+{
+	MarchResult res;
+	res.col = 0.0;
+	res.cover = 0.0;
+	res.groundKeep = 1.0;
+	const float3 D = (px.x * g_k.x + g_k.y) * g_right.xyz + (px.y * g_k.z + g_k.w) * g_up.xyz + g_fwd.xyz;
+	const float lenW = length(D);
+	const float3 dir = D / lenW;
+	const float3 O = g_camPos.xyz - g_c0[s].xyz;	// everything relative to the foot
+	const float reach = g_c0[s].w, opacity = g_c1[s].w;
+	BlastShape b;
+	b.Rb = g_c7[s].x * reach;
+	b.zb = g_c7[s].y * g_c1[s].x;
+	b.heat = g_c7[s].z;
+	b.flat = clamp(g_c7[s].w, 0.2, 1.5);
+	b.Rs = g_c8[s].x * reach;
+	b.gone = saturate(g_c8[s].y);
+	b.flash = g_c3[s].x;
+	b.stem = g_c3[s].y;
+	b.ring = g_c3[s].z;
+	const float3 C = float3(0.0, 0.0, b.zb);
+	const float tEndAll = tScene * lenW;	// world units along dir
+
+	// the solid cloud's own box
+	const float side = max(b.Rb * 1.45, b.ring > 0.01 ? b.Rs * 1.3 : 0.0);
+	const float3 mn = float3(-side, -side, -4.0), mx = float3(side, side, b.zb + b.Rb * max(b.flat, 0.4) * 1.3);
+	const float3 inv = 1.0 / (abs(dir) > 1e-5 ? dir : (dir >= 0.0 ? 1e-5 : -1e-5));
+	const float3 ta = (mn - O) * inv, tb = (mx - O) * inv;
+	const float3 lo = min(ta, tb), hi = max(ta, tb);
+	const float t0 = max(max(max(lo.x, lo.y), lo.z), 0.5), t1 = min(min(min(hi.x, hi.y), hi.z), tEndAll);
+
+	float T = 1.0;
+	float3 col = 0.0;
+	const float3 fire = FireColour(b.heat);
+	const float3 fireLight = FireColour(b.heat * 0.72 + 0.05) * float3(1.0, 0.86, 0.7);	// the light it throws on its own smoke
+	[branch] if (t1 > t0)
+	{
+		const float soft = (0.11 + 0.16 * b.gone) * b.Rb;	// the last wisps are soft
+		const float minStep = 0.075 * b.Rb;
+		const float nk = g_c2[s].w * 0.25;
+		const float3 off = g_c6[s].xyz;
+		float t = t0 + jit * minStep;
+		[loop] for (int k = 0; k < stepsMax && t < t1 && T > 0.02; ++k)
+		{
+			const float3 q = O + dir * t;
+			float part;
+			const float d0 = BlastField(b, q, part);
+			// far from it: jump (no noise read); the noise moves the outline by at most ~0.3 Rb
+			const float amp = (part > 1.5 ? 0.24 : (part > 0.5 ? 0.16 : 0.30)) * b.Rb;
+			float step = max(d0 - amp, minStep);
+			[branch] if (d0 <= amp + soft)
+			{
+			// the billows roll: up through the middle, outwards and down on the outside
+			const float r = length(q.xy);
+			const float roll = part > 1.5 ? 0.0 : saturate(1.2 - r / b.Rb) * 2.0 - 0.7;
+			float3 nq = q + float3(off.xy, off.z * roll);
+			if (part > 1.5)
+				nq.xy = q.xy * (2.2 * b.Rb / max(b.Rs, 1.0)) + off.xy;	// the ring's dust spreads out with it
+			const float3 np = nq * nk;
+			const float4 n = g_noise.SampleLevel(g_wrap, np, 0);
+			const float bil = n.r * 0.75 + n.g * 0.25;
+			float d = d0 - amp * (bil * 2.0 - 0.95);
+			step = max(d * 0.6, minStep);
+			[branch] if (d <= soft * 1.6)
+			{
+			const float4 fn = g_noise.SampleLevel(g_wrap, np * 3.1 + 0.37, 0);
+			const float fine = fn.g * 0.65 + fn.b * 0.35;
+			d += (0.5 - fine) * 0.16 * b.Rb;
+			// it goes by being eaten into wisps, not by fading as a flat sheet
+			d += b.gone * b.Rb * (0.15 + 0.75 * (1.0 - bil));
+			const float dens = saturate(0.5 - d / soft * 0.5);
+			step = dens > 0.004 ? minStep : max(d * 0.6, minStep * 0.6);
+			[branch] if (dens > 0.004)
+			{
+				float ext = dens * dens * (5.5 / b.Rb) * 4.0;
+				if (part > 1.5)
+					ext *= 0.30 * b.ring;
+				ext *= (1.0 - b.gone) * (1.0 - 0.6 * b.gone);
+				// raised billows have cooled to smoke, the cracks between them still show the fire inside
+				const float crack = 1.0 - saturate(bil * 0.75 + fine * 0.55 - 0.12);
+				const float inside = saturate(-d0 / (0.45 * b.Rb));
+				const float up = saturate((q.z - b.zb) / (b.Rb * b.flat));	// the top cools first
+				float h;
+				if (part > 1.5)
+					h = 0.0;
+				else if (part > 0.5)
+					h = b.heat * 1.05 + (crack - 0.55) * 0.75 * (1.0 - 0.5 * b.heat) - 0.05;
+				else
+					h = b.heat * 0.94 + (crack - 0.55) * (0.95 - 0.45 * b.heat) + inside * 0.10 - up * 0.22 * (1.0 - b.heat);
+				h *= saturate(b.heat * 9.0);
+				// embers: the deepest cracks keep glowing dark red until it breaks up
+				h = max(h, (crack * 1.5 - 0.62) * (1.0 - b.gone) * (part > 1.5 ? 0.0 : 0.85));
+				// light on the smoke: sun and sky (one look at the shape towards the sun), and the fire's own
+				float dum;
+				const float sd = BlastField(b, q + g_sun.xyz * (0.30 * b.Rb), dum);
+				const float sun = saturate(0.35 + (sd + amp * (0.5 - bil) * 1.6) / (0.42 * b.Rb));
+				const float3 cv = q - C;
+				const float dist = length(cv) / b.Rb;
+				const float glowAt = part > 1.5 ? 1.0 / (0.35 + 0.42 * dist * dist) : 0.35;
+				const float top = part > 1.5 ? saturate(0.35 + bil * 0.9) : 1.0 - 0.6 * up;
+				const float3 smoke = g_c2[s].rgb * (part > 1.5 ? float3(1.75, 1.65, 1.45) : 1.0);
+				const float3 light = g_sunColor.rgb * (sun * 1.1) + g_sky.rgb * (0.30 + 0.35 * bil) + fireLight * (glowAt * top * 0.85);
+				const float3 L = smoke * light + FireColour(h);
+				const float sT = exp(-ext * minStep);
+				col += T * (1.0 - sT) * L;
+				T *= sT;
+			}
+			}
+			}
+			t += step;
+		}
+	}
+
+	T = T <= 0.02 ? 0.0 : T;
+
+	// the glow in the air round the ball: soft, wide, gone at the rectangle's edge
+	const float along = dot(C - O, dir);
+	const float3 near = O + dir * max(along, 0.0) - C;
+	const float b2 = dot(near, near);
+	const float win = saturate(1.0 - b2 / (reach * reach));
+	const float vis = saturate((tEndAll - (along - b.Rb)) / (1.5 * b.Rb));	// something solid in front hides it
+	const float g2 = b2 / (b.Rb * b.Rb);
+	const float live = b.heat * b.heat * (1.0 - b.gone);
+	const float3 halo = fireLight * (0.26 * live * exp(-g2 * 0.42) + 0.075 * live / (1.0 + g2))
+		+ float3(1.0, 0.90, 0.72) * (b.flash * (2.6 * exp(-g2 * 0.35) + 1.1 * win));
+	col += halo * (win * win * vis);
+
+	// the fire lights the ground and everything standing on it (the scene is brightened, then tinted a little)
+	[branch] if (tScene < 1e8 && T > 0.02)
+	{
+		const float3 P = O + dir * tEndAll - C;
+		const float p2 = dot(P, P) / (b.Rb * b.Rb);
+		const float lit = win * (live * 1.5 + b.flash * 3.0) / (1.0 + 0.30 * p2);
+		res.groundKeep = 1.0 + lit;
+		col += T * fireLight * float3(1.0, 0.62, 0.30) * (0.05 * win * live / (1.0 + 0.45 * p2));
+	}
+	res.col = col * opacity;
+	res.cover = (1.0 - T) * opacity;
+	res.groundKeep = lerp(1.0, res.groundKeep, opacity);
+	return res;
+}
+
 /// One cloud along the ray of the target's pixel px (pixel centre, the full target's pixels), up to the scene's view depth tScene.
 /// jit = this pixel's march jitter, jit2 = its ground shadow jitter; steps / lightSteps / shadowSteps: how fine.
 /// adaptive: the march takes only as many steps as the ray's length through the box needs (fog: minStep = H x g_low.z).
@@ -470,8 +672,10 @@ CloudOut ps_main(CloudVertex input)
 	const float2 px = input.position.xy;
 	const float raw = RawDepth(int2(px));
 	const float tScene = raw >= 0.999999 ? 1e9 : Linearise(raw);
+	if ((uint)g_c1[s].y == 5u)
+		discard;	// a blast is drawn in the small picture only (ps_blast)
 	const MarchResult m = March(s, px, tScene, Jitter(px), Jitter(px + 17.0), (int)g_right.w, (int)g_up.w, 6, false);
-	if (m.cover <= 0.0005 && m.groundKeep >= 0.999)
+	if (m.cover <= 0.0005 && abs(m.groundKeep - 1.0) <= 0.001 && dot(m.col, 1.0) <= 0.0003)
 		discard;
 	CloudOut o;
 	o.colour = float4(m.col, m.cover);
@@ -525,7 +729,23 @@ CloudOut ps_fog(CloudVertex input)
 	const float2 px = q * g_low.xy;	// the same place in the target's pixels
 	const int stepsMax = g_c8[s].w > 0.0 ? (int)g_c8[s].w : (int)g_right.w;
 	const MarchResult m = March(s, px, tScene, Jitter(q), Jitter(q + 17.0), stepsMax, (int)g_low2.x, (int)g_low.w, true);
-	if (m.cover <= 0.0005 && m.groundKeep >= 0.999)
+	if (m.cover <= 0.0005 && abs(m.groundKeep - 1.0) <= 0.001 && dot(m.col, 1.0) <= 0.0003)
+		discard;
+	const float keep = (1.0 - m.cover) * m.groundKeep;
+	CloudOut o;
+	o.colour = float4(m.col, 0.0);
+	o.keep = float4(keep, keep, keep, keep);
+	return o;
+}
+
+/// A BLAST in the small picture (its own shader: far shorter than the march's)
+CloudOut ps_blast(CloudVertex input)
+{
+	const uint s = input.cloud;
+	const float2 q = input.position.xy;
+	const float tScene = g_lowDepth.Load(int3(int2(q), 0));
+	const MarchResult m = Blast(s, q * g_low.xy, tScene, Jitter(q), 14 + (int)(g_right.w * 0.25));
+	if (m.cover <= 0.0005 && abs(m.groundKeep - 1.0) <= 0.001 && dot(m.col, 1.0) <= 0.0003)
 		discard;
 	const float keep = (1.0 - m.cover) * m.groundKeep;
 	CloudOut o;
@@ -564,7 +784,7 @@ float4 ps_upsample(FullVertex input) : SV_Target0
 		r = lerp(lerp(c[0], c[1], f.x), lerp(c[2], c[3], f.x), f.y);
 	else
 		r = c[bestK];
-	if (r.a >= 0.9995 && dot(r.rgb, 1.0) < 0.0003)
+	if (abs(r.a - 1.0) <= 0.0005 && dot(r.rgb, 1.0) < 0.0003)
 		discard;
 	return r;
 }

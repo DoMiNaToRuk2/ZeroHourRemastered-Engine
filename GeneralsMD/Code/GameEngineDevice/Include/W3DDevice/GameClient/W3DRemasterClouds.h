@@ -44,6 +44,9 @@ bool W3DRemasterClouds_On();
 /// true while clouds are really drawn: the switch on, the renderer able (extension 27) and RemasterAutoTrim not at the classic
 /// level. Callers that replace the game's own particles with a cloud hide those particles only while this is true.
 bool W3DRemasterClouds_Drawing();
+/// As W3DRemasterClouds_Drawing, for the one-pass blasts (W3DREMASTER_CLOUD_BLAST): they are so cheap that RemasterAutoTrim never
+/// takes them away (the classic nuke's hundreds of grey sprites cost more).
+bool W3DRemasterClouds_DrawingBlasts();
 /// The quality being drawn (0 low .. 2 high; -1 when not drawing)
 int W3DRemasterClouds_Quality();
 /// The clouds' clock in seconds (real time while the game runs; stands still while paused)

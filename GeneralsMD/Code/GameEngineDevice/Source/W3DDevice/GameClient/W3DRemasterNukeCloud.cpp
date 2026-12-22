@@ -37,6 +37,7 @@
 #include "GameLogic/TerrainLogic.h"
 #include "W3DDevice/GameClient/W3DRemasterClouds.h"
 #include "W3DDevice/GameClient/W3DRemasterNukeCloudMath.h"
+#include "W3DDevice/GameClient/W3DRemasterBlastMath.h"	// blast rework: the look of every nuke and the MOAB
 #include "GameNetwork/GenOnline/GenOnlineInclude.h"	// NetworkLog (release log)
 
 namespace
@@ -44,6 +45,22 @@ namespace
 	// which part of the classic effect a system is (the FX lists' own delays in seconds, so the blast time is known
 	// whichever part is seen first)
 	enum Part { PART_NONE = 0, PART_FLARE, PART_RING, PART_EXPLOSION, PART_MRING, PART_CLOUDRING, PART_STEM, PART_SHOCK };
+
+	const int FAMILY_MOAB = ZHRNuke::FAMILY_COUNT;	///< the MOAB's blast (blast rework)
+
+	/// Which look a blast gets. The Chinese reactor uses the small nuke's systems, but only its FX list starts the stem 2 s late.
+	int styleOf(int family, int style, int part, float delay)
+	{
+		if (family == FAMILY_MOAB)
+			return ZHRBlast::STYLE_MOAB;
+		if (family == ZHRNuke::FAMILY_BIG)
+			return ZHRBlast::STYLE_MISSILE;
+		if (family == ZHRNuke::FAMILY_GLA)
+			return ZHRBlast::STYLE_GLA;
+		if (part == PART_STEM && delay > 1.0f)
+			return ZHRBlast::STYLE_REACTOR;
+		return style;
+	}
 
 	struct Kind
 	{
@@ -54,6 +71,7 @@ namespace
 	struct Event
 	{
 		int family;
+		int style;			///< ZHRBlast::Style
 		float x, y, z;		///< blast point on the ground
 		float blastFrame;	///< logic frame of the blast (fractional)
 		float age;			///< seconds since the blast
@@ -100,64 +118,6 @@ namespace
 			}
 		}
 		return false;
-	}
-
-	/// Testing aid -remasterNukeCloudDebug <n> (diagnosis only; 0 / missing = normal): 1 = the core's own nukeKeys mushroom (size
-	/// 100) at this blast instead of ours, 2 = ours at half size, 3 = ours without the inner light, 4 = ours with big steady billows
-	/// (0.35 x radius, no rise / scroll), 5 = ours with seed 0 and no wind, 6 = ours without the fireball puff, 7 = ours 450 units east
-	void debugVariant(W3DRemasterCloudDesc* clouds, int& n, float age, float life, float x, float y, float z)
-	{
-		static int s_debug = -1;
-		if (s_debug < 0)
-		{
-			char v[16];
-			s_debug = commandLineValue("-remasterNukeCloudDebug", v, sizeof(v)) ? atoi(v) : 0;
-			if (s_debug != 0)
-				NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterNukeCloud: debug variant %d (testing aid)", s_debug);
-		}
-		if (s_debug == 0 || n <= 0 || clouds[0].shape != W3DREMASTER_CLOUD_MUSHROOM)
-			return;
-		W3DRemasterCloudDesc& d = clouds[0];
-		if (s_debug == 1)
-		{
-			W3DRemasterCloudKey keys[5];
-			const int k = ZhrCloudsMath::nukeKeys(keys, x, y, z, 100.0f);
-			const float a = age / life;
-			ZhrCloudsMath::evaluate(keys, k, a > 1.0f ? 1.0f : a, d);
-			d.opacity *= ZhrCloudsMath::lifeFade(a > 1.0f ? 1.0f : a, 0.02f, 0.15f);
-			n = 1;
-		}
-		else if (s_debug == 2)
-		{
-			d.radius *= 0.5f;
-			d.height *= 0.5f;
-		}
-		else if (s_debug == 3)
-		{
-			d.glowColor[0] = d.glowColor[1] = d.glowColor[2] = 0.0f;
-			d.glowRadius = 0.0f;
-		}
-		else if (s_debug == 4)
-		{
-			d.noiseScale = d.radius * 0.35f;
-			d.rise = 0.0f;
-			d.scrollX = d.scrollY = d.scrollZ = 0.0f;
-		}
-		else if (s_debug == 5)
-		{
-			d.seed = 0.0f;
-			d.windDrift = 0.0f;
-		}
-		else if (s_debug == 6)
-			n = 1;
-		else if (s_debug == 7)
-		{
-			for (int c = 0; c < n; ++c)
-			{
-				clouds[c].x += 450.0f;
-				clouds[c].glowX += 450.0f;
-			}
-		}
 	}
 
 	/// Seconds between the blast and the moment this system is first seen. The FX list makes ALL its systems at the blast and
@@ -234,12 +194,15 @@ namespace
 		ZHRNuke::finishProfile(P);
 	}
 
-	const char* familyName(int f) { return f == ZHRNuke::FAMILY_BIG ? "big" : (f == ZHRNuke::FAMILY_GLA ? "gla" : "small"); }
+	const char* familyName(int f) { return f == FAMILY_MOAB ? "moab" : f == ZHRNuke::FAMILY_BIG ? "big" : (f == ZHRNuke::FAMILY_GLA ? "gla" : "small"); }
 
 	Kind classify(const AsciiString& name)
 	{
 		Kind k = { ZHRNuke::FAMILY_NONE, PART_NONE };
 		const char* n = name.str();
+		// the MOAB's fireball and smoke pall (its embers, dust surge, fire ring and flare stay particles)
+		if (_stricmp(n, "MOABExplosionArms") == 0) { k.family = FAMILY_MOAB; k.part = PART_EXPLOSION; return k; }
+		if (_stricmp(n, "MOABMushroomStem") == 0) { k.family = FAMILY_MOAB; k.part = PART_STEM; return k; }
 		const char* rest = nullptr;
 		if (_strnicmp(n, "NukeCannon", 10) == 0) { k.family = ZHRNuke::FAMILY_SMALL; rest = n + 10; }
 		else if (_strnicmp(n, "NukeGLA", 7) == 0) { k.family = ZHRNuke::FAMILY_GLA; rest = n + 7; }
@@ -259,7 +222,7 @@ namespace
 	}
 
 	// ---- the shared cloud renderer (cloudcore, W3DRemasterClouds.h): drawn in immediate mode, every drawn frame ----
-	bool cloudsAvailable() { return W3DRemasterClouds_Drawing(); }
+	bool cloudsAvailable() { return W3DRemasterClouds_DrawingBlasts(); }
 
 	/// Testing aid: -remasterNukeCloudDemo <frame>@<x>@<y>@big|small|<FX list name>[/...] plays the real FX list (FX_Nuke,
 	/// WeaponFX_NukeCannon or the one named: flash, sound, shake, the classic systems) at that place - client effects only.
@@ -346,10 +309,8 @@ void RemasterNukeCloud_FrameBegin()
 		if (age < e.age)
 			age = e.age;	// never backwards
 		e.age = age;
-		ZHRNuke::Shape shape;
-		// the cloud stays where the game's effect is; the shared wind moves its billows (windDrift), not the cloud
-		e.life = e.prof.life;
-		if (!ZHRNuke::shapeAt(e.prof, e.age, e.x, e.y, e.z, 0.0f, 0.0f, shape))
+		e.life = ZHRBlast::life(e.style);
+		if (e.age >= e.life)
 		{
 			s_events[i] = s_events.back();
 			s_events.pop_back();
@@ -357,23 +318,18 @@ void RemasterNukeCloud_FrameBegin()
 		}
 		if (s_available)
 		{
-			W3DRemasterCloudDesc clouds[ZHRNuke::PRIM_COUNT];
+			W3DRemasterCloudDesc clouds[1];
 			// night maps: the fire glows deep orange / red and the smoke is darker (0 on day maps = the day look exactly)
 			float night = 0.0f;
-			float sunRGB[3] = { 1.0f, 1.0f, 1.0f }, ambRGB[3] = { 1.0f, 1.0f, 1.0f };
 			if (TheGlobalData != nullptr)
 			{
 				const RGBColor& dl = TheGlobalData->m_terrainDiffuse[0];
-				const RGBColor& al = TheGlobalData->m_terrainAmbient[0];
-				sunRGB[0] = dl.red; sunRGB[1] = dl.green; sunRGB[2] = dl.blue;
-				ambRGB[0] = al.red; ambRGB[1] = al.green; ambRGB[2] = al.blue;
 				night = ZHRNuke::nightAmount(dl.red, dl.green, dl.blue, TheGlobalData->m_timeOfDay == TIME_OF_DAY_NIGHT);
 				if (e.nextLog < 0.6f && e.age >= e.nextLog && s_eventCount <= 8)
 					NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterNukeCloud: scene light diffuse (%.2f, %.2f, %.2f) time of day %d -> night %.2f",
 						(double)dl.red, (double)dl.green, (double)dl.blue, (int)TheGlobalData->m_timeOfDay, (double)night);
 			}
-			int n = ZHRNuke::toClouds(shape, e.age, e.life, e.x, e.y, e.z, e.seed, clouds, night, sunRGB, ambRGB);
-			debugVariant(clouds, n, e.age, e.life, e.x, e.y, e.z);
+			const int n = ZHRBlast::cloudAt(e.style, e.age, e.x, e.y, e.z, e.seed, night, clouds[0]) ? 1 : 0;
 			int added = 0;
 			for (int c = 0; c < n; ++c)
 				added += W3DRemasterClouds_Add(clouds[c]) ? 1 : 0;
@@ -383,6 +339,7 @@ void RemasterNukeCloud_FrameBegin()
 				if (e.nextLog < 0.6f)
 				{
 					const ZHRNuke::Profile& P = e.prof;
+					NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterNukeCloud: look %d (0 missile, 1 GLA, 2 shell, 3 reactor, 4 MOAB)", e.style);
 					NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterNukeCloud: %s profile (parts %x): fire r%.0f z%.0f-%.0f %.1f-%.1f s, cap r%.0f z%.0f-%.0f %.1f-%.1f s, ring r%.0f, stem r%.0f top %.0f, ground r%.0f, life %.1f s",
 						familyName(e.family), e.partsSeen, P.fireR, P.fireZ0, P.fireZ1, P.fireT0, P.fireT1, P.capR, P.capZ0, P.capZ1, P.capT0, P.capT1,
 						P.ringR, P.stemR, P.stemTop, P.surgeR, P.life);
@@ -452,7 +409,7 @@ Bool RemasterNukeCloud_SkipSystem(ParticleSystem* sys)
 				{
 					e.partsSeen |= 1u << k.part;
 					measurePart(e.prof, k.part, *sys, pos.z - e.z, sysDelay);
-					e.life = e.prof.life;
+					e.style = styleOf(k.family, e.style, k.part, sysDelay);
 				}
 				break;
 			}
@@ -463,6 +420,7 @@ Bool RemasterNukeCloud_SkipSystem(ParticleSystem* sys)
 			sn.covered = true;
 			Event e;
 			e.family = k.family;
+			e.style = styleOf(k.family, ZHRBlast::STYLE_SHELL, k.part, sysDelay);
 			e.x = pos.x;
 			e.y = pos.y;
 			e.z = groundZ;
@@ -472,7 +430,7 @@ Bool RemasterNukeCloud_SkipSystem(ParticleSystem* sys)
 			e.partsSeen = 1u << k.part;
 			measurePart(e.prof, k.part, *sys, pos.z - groundZ, sysDelay);
 			ZHRNuke::finishProfile(e.prof);
-			e.life = e.prof.life;
+			e.life = ZHRBlast::life(e.style);
 			e.seed = fmodf(fabsf(pos.x * 0.37f + pos.y * 0.73f), 1000.0f);
 			e.nextLog = 0.5f;
 			s_events.push_back(e);

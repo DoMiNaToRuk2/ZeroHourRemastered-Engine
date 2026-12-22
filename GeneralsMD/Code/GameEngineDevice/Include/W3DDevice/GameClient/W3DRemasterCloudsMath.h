@@ -32,6 +32,7 @@ enum W3DRemasterCloudShape
 	W3DREMASTER_CLOUD_PUFF = 2,	///< one rounded heap (gas shell bursts, small clouds); an ellipsoid: foot z = centre - rz, height = 2 rz
 	W3DREMASTER_CLOUD_TORUS = 3,	///< a ring (cap rim, ground surge): shapeParams[0] = ring middle radius (x radius), tube reaches radius
 	W3DREMASTER_CLOUD_COLUMN = 4,	///< an upright column (stem): radius at the foot, shapeParams[0] x radius at the top
+	W3DREMASTER_CLOUD_BLAST = 5,	///< one whole big explosion in one cheap pass (see W3DRemasterBlastMath.h)
 };
 
 /// One cloud as the game side describes it (world units, z up). Every field blends between keys (shape comes from the first key).

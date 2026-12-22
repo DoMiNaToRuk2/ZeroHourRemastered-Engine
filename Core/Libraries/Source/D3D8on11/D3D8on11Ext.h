@@ -996,6 +996,10 @@ enum RemasterCloudShape
 	REMASTER_CLOUD_SHAPE_PUFF,	///< one soft rounded heap (a ball when height = 2 x radius, flatter when lower)
 	REMASTER_CLOUD_SHAPE_TORUS,	///< a ring standing on its foot: shape[0] = the ring's middle radius (x radius), its tube reaches radius
 	REMASTER_CLOUD_SHAPE_COLUMN,	///< an upright column from the foot to height: radius at the foot, shape[0] x radius at the top
+	REMASTER_CLOUD_SHAPE_BLAST,	///< one whole big explosion (fire ball, smoke collar, stem, ground ring, glow, light on the ground) in one
+	///< cheap pass drawn in the small picture. radius = the glow's reach; shape[0] ball radius (x radius), [1] ball centre (x height),
+	///< [2] heat 0..1, [3] flatness of the ball (1 round), [4] ground ring radius (x radius), [5] how far it has dissolved 0..1;
+	///< litColor = the smoke's own colour; shadeColor = flash, stem, ground ring strength (each 0..1)
 	REMASTER_CLOUD_SHAPE_COUNT
 };
 struct RemasterCloud

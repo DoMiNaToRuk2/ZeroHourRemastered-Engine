@@ -33,6 +33,7 @@
 #include "clouds_vs.h"
 #include "clouds_ps.h"
 #include "clouds_fog_ps.h"
+#include "clouds_blast_ps.h"
 #include "clouds_lowdepth_ps.h"
 #include "clouds_upsample_ps.h"
 #include "clouds_fogrect_vs.h"
@@ -117,6 +118,8 @@ bool NativeDevice8::CloudEnsureObjects()
 		// gas2: the fog's small picture passes
 		if (SUCCEEDED(hr))
 			hr = m_device->CreatePixelShader(g_clouds_fog_ps, sizeof(g_clouds_fog_ps), nullptr, &m_cloudFogPS);
+		if (SUCCEEDED(hr))
+			hr = m_device->CreatePixelShader(g_clouds_blast_ps, sizeof(g_clouds_blast_ps), nullptr, &m_cloudBlastPS);
 		if (SUCCEEDED(hr))
 			hr = m_device->CreatePixelShader(g_clouds_lowdepth_ps, sizeof(g_clouds_lowdepth_ps), nullptr, &m_cloudLowDepthPS);
 		if (SUCCEEDED(hr))
@@ -387,8 +390,17 @@ void NativeDevice8::CloudApply()
 		m_context->PSSetShaderResources(3, 1, &m_cloudLowDepthSRV);
 		m_context->OMSetBlendState(m_cloudLowBlend, nullptr, 0xFFFFFFFF);
 		m_context->VSSetShader(m_cloudVS, nullptr, 0);
-		m_context->PSSetShader(m_cloudFogPS, nullptr, 0);
-		m_context->Draw(6 * (UINT)nFog, 0);
+		// back to front, in runs of the same kind: fog, blasts (their own short shader)
+		for (int a = 0; a < nFog;)
+		{
+			const bool blast = c.c1[a][1] == (float)REMASTER_CLOUD_SHAPE_BLAST;
+			int b = a + 1;
+			while (b < nFog && (c.c1[b][1] == (float)REMASTER_CLOUD_SHAPE_BLAST) == blast)
+				++b;
+			m_context->PSSetShader(blast ? m_cloudBlastPS : m_cloudFogPS, nullptr, 0);
+			m_context->Draw(6 * (UINT)(b - a), 6 * (UINT)a);
+			a = b;
+		}
 		m_context->OMSetRenderTargets(1, &m_targetRTV, nullptr);	// the depth buffer is read
 		m_context->PSSetShaderResources(4, 1, &m_cloudLowSRV);
 		m_context->RSSetViewports(1, &vp);
@@ -538,6 +550,7 @@ void NativeDevice8::ReleaseClouds()
 	ReleaseCloudLowTargets();
 	ReleaseCloudGpuTimers();
 	SafeRelease(m_cloudFogPS);
+	SafeRelease(m_cloudBlastPS);
 	SafeRelease(m_cloudLowDepthPS);
 	SafeRelease(m_cloudUpPS);
 	SafeRelease(m_cloudFullVS);

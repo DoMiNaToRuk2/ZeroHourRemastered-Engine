@@ -239,40 +239,145 @@ static TextureClass* RemasterMistTexture()
 bool W3DRemaster_DayNightActive();
 float W3DRemaster_DayNightNight();
 
-static void RemasterDrawMist(unsigned seed, float age, const Coord3D& centre, float night,
-                             Vector3& pos, float& radius, Vector4& c, uint8& angle)
-{
-    // Only the displayed copies roll and rise. The original emission, drift,
-    // fade, lifetime and depth-tested sprite ordering remain in the engine.
-    const unsigned h=(seed*2654435761u) ^ (seed*1597334677u >> 7);
-    const float layer=float(h&255u)/255.f;
-    const float phase=float((h>>8)&255u)*.02454f;
-    const float grow=age<23.f ? age/23.f : 1.f;
-    const float lift=grow*(2.f-grow);
-    const float roll=phase+age*(.027f+.012f*layer);
-    const float lit=.70f+.27f*layer+.05f*sinf(roll);
-    // Group nearby sprites into patches of vapour with glimpses through
-    // to the scene. World-space sampling avoids swimming on camera pans.
-    const float patch = .5f+.5f*sinf(pos.X*.087f+1.4f*sinf(pos.Y*.064f))*
-                                      cosf(pos.Y*.113f+.7f*cosf(pos.X*.079f));
-    const float veil = age < 45.f ? 0.f : age > 82.f ? 1.f : (age-45.f)/37.f;
-    // Leave a view of the existing flash through the middle, with a warmer
-    // edge while the original alpha fades down to zero.
-    const float dx=pos.X-centre.x, dy=pos.Y-centre.y;
-    const float d2=dx*dx+dy*dy;
-    const float core=1.f/(1.f+d2/1450.f);
-    const float warm=veil*veil;
-    pos.Z += lift*(7.f+17.f*layer+4.5f*sinf(roll));
-    pos.X += 5.f*lift*cosf(roll);
-    pos.Y += 4.f*lift*sinf(roll);
-    radius *= (1.06f+.38f*lift+.11f*veil)*(.88f+.24f*layer);
-    angle = (uint8)(angle+((h>>16)&255u)+int(age*((h&256u)?1.05f:-1.05f)));
-    c.X = lit*(1.f-.32f*night)+.13f*warm;
-    c.Y = lit*(.96f-.28f*night)+.018f*warm;
-    c.Z = lit*(.92f-.19f*night-.16f*warm);
-    c.W *= (.24f+.52f*lift)*(.23f+1.05f*patch)*(1.f+veil*(.27f-.84f*core));
-}
+// 0 Hour Remastered (fuel spray, drawing only): the Fuel Air Bomb's and the MOAB's gas spray (DaisyExplosionGasSpray,
+// MOABExplosionGasSpray: 400 particles thrown out in 1/3 s about 50 units up, burning about 1.3 s later) as liquid fuel: honey-coloured
+// spray in thin sheets and droplets that flies out, arcs down and settles, over one wet stain on the ground. Only the DRAWN copy
+// changes; no random numbers (each particle's personality gives its variation).
+namespace FuelArt {
+    static inline float sat(float f) { return f < 0.f ? 0.f : f > 1.f ? 1.f : f; }
+    static inline float ramp(float a, float b, float x) { const float t = sat((x - a) / (b - a)); return t * t * (3.f - 2.f * t); }
+    static inline unsigned hash(unsigned i, unsigned j) { unsigned h = i*0x1f123bb5u ^ j*0x9e3779b9u; h ^= h >> 16; h *= 0x7feb352du; h ^= h >> 15; return h; }
 
+    /// spray: streaks and long droplets along the picture's v axis in a thin soft veil. stain: a ragged puddle with a wet sheen and
+    /// splashes round it. Alpha is 0 on every edge.
+    static TextureClass* makeTexture(bool stain)
+    {
+        const Int N = 256;
+        SurfaceClass* surface = NEW_REF(SurfaceClass, (N, N, WW3D_FORMAT_A8R8G8B8));
+        if (!surface) return nullptr;
+        int pitch = 0;
+        unsigned char* pixels = (unsigned char*)surface->Lock(&pitch);
+        if (!pixels) { REF_PTR_RELEASE(surface); return nullptr; }
+        for (int y = 0; y < N; ++y) {
+            UnsignedInt* row = (UnsignedInt*)(pixels + y*pitch);
+            for (int x = 0; x < N; ++x) {
+                const float u = (x + .5f) / N, v = (y + .5f) / N;
+                const float a = u*2.f - 1.f, b = v*2.f - 1.f, r = sqrtf(a*a + b*b);
+                const float edge = ramp(0.f, .30f, 1.f - r);
+                float cover, shade;
+                if (stain) {
+                    const float n = .6f*DustNoise(3.f + 5.f*u, 7.f + 5.f*v) + .4f*DustNoise(9.f + 13.f*u, 2.f + 13.f*v);
+                    cover = .92f * ramp(0.f, .16f, .52f + .55f*(n - .5f) - r);
+                    // the sky in the wet surface: a few thin broken bands
+                    const float w = DustNoise(4.f + 9.f*u + 2.f*n, 6.f + 16.f*v);
+                    shade = .20f + .80f * ramp(.70f, .86f, w) * cover;
+                } else {
+                    const float s1 = DustNoise(3.f + 26.f*u, 5.f + 3.2f*v), s2 = DustNoise(8.f + 61.f*u, 1.f + 5.5f*v);
+                    const float streak = ramp(.42f, .85f, .64f*s1 + .36f*s2);
+                    cover = .20f + .52f*streak;
+                    shade = .26f + .26f*streak;
+                }
+                // droplets, one per cell in two sizes (longer along v in the spray)
+                for (int layer = 0; layer < 2; ++layer) {
+                    const float cx = layer ? 22.f : 11.f, cy = stain ? cx : cx*.5f;
+                    const int ci = int(u*cx), cj = int(v*cy);
+                    for (int j = cj-1; j <= cj+1; ++j) for (int i = ci-1; i <= ci+1; ++i) {
+                        const unsigned h = hash(unsigned(i + 7 + 64*layer), unsigned(j + 11 + (stain ? 97 : 0)));
+                        if ((h & 255u) > (stain ? 120u : 165u)) continue;
+                        const float px = (i + .2f + .6f*float((h >> 8) & 255u)/255.f)/cx, py = (j + .2f + .6f*float((h >> 16) & 255u)/255.f)/cy;
+                        const float size = (.13f + .17f*float(h >> 24)/255.f);
+                        const float ex = (u - px)*cx/size, ey = (v - py)*cy/size;
+                        const float d2 = ex*ex + ey*ey;
+                        if (d2 >= 1.f) continue;
+                        const float drop = ramp(0.f, .55f, 1.f - d2);
+                        if (drop > cover) cover = drop;
+                        const float hx = ex + .30f, hy = ey + .34f, hi = 1.f - (hx*hx + hy*hy)*5.f;
+                        const float s = .62f + (hi > 0.f ? .38f*hi : 0.f);
+                        shade += (s - shade) * drop;
+                    }
+                }
+                const float alpha = sat(cover) * edge;
+                row[x] = (unsigned(alpha*255.f) << 24) | (unsigned(255.f*sat(shade)) * 0x010101u);
+            }
+        }
+        surface->Unlock();
+        TextureClass* image = NEW_REF(TextureClass, (surface, MIP_LEVELS_ALL));
+        REF_PTR_RELEASE(surface);
+        if (image) {
+            auto& filter = image->Get_Filter();
+            filter.Set_Min_Filter(TextureFilterClass::FILTER_TYPE_BEST);
+            filter.Set_Mag_Filter(TextureFilterClass::FILTER_TYPE_BEST);
+            filter.Set_Mip_Mapping(TextureFilterClass::FILTER_TYPE_BEST);
+            filter.Set_U_Addr_Mode(TextureFilterClass::TEXTURE_ADDRESS_CLAMP);
+            filter.Set_V_Addr_Mode(TextureFilterClass::TEXTURE_ADDRESS_CLAMP);
+        }
+        return image;
+    }
+    static TextureClass* texture(bool stain)
+    {
+        static TextureClass* image[2] = { nullptr, nullptr };
+        static bool tried[2] = { false, false };
+        const int k = stain ? 1 : 0;
+        if (!tried[k]) { tried[k] = true; image[k] = makeTexture(stain); }
+        return image[k];
+    }
+    static float night()
+    {
+        return W3DRemaster_DayNightActive() ? W3DRemaster_DayNightNight() :
+            (TheGlobalData->m_timeOfDay == TIME_OF_DAY_NIGHT ? 1.f : 0.f);
+    }
+    /// particle frames (30 a second) since the particle was made
+    static inline float ageOf(const Particle* p)
+    {
+        const UnsignedInt left = p->getLifetimeLeft();
+        return left < p->m_lifetime ? float(p->m_lifetime - left) : 0.f;
+    }
+    /// 1 while the fuel hangs in the air, 0 once the fire has eaten it (the blast comes at about frame 40)
+    static inline float burnt(float age) { return 1.f - ramp(42.f, 68.f, age); }
+
+    /// right, up = the camera's axes in the world (the streaks point along the way the drops fly on the screen)
+    static void shade(Particle* p, const Coord3D& c, float dark, const Vector3& right, const Vector3& up,
+                      Vector3& pos, Real& radius, Vector4& col, uint8& angle)
+    {
+        const float age = ageOf(p);
+        const unsigned h = p->getPersonality() * 2654435761u;
+        const float v = float(h >> 24) * (1.f/255.f), w = float((h >> 16) & 255u) * (1.f/255.f);
+        const bool drops = ((h >> 8) & 255u) < 105u;	// about 2 in 5: a burst of heavier droplets, the rest: thin spray
+        const float keep = burnt(age);
+        col.W *= (drops ? 3.4f : 1.25f + .55f*w) * keep * ramp(100.f, 80.f, age);
+        if (col.W > .92f) col.W = .92f;
+        if (col.W <= .004f) { col.W = 0.f; radius = 0.f; return; }
+
+        // thrown out, then the drops arc down and settle on the ground
+        float dx = pos.X - c.x, dy = pos.Y - c.y, dz = pos.Z - c.z;
+        const float d = sqrtf(dx*dx + dy*dy + dz*dz);
+        if (d > .5f) { dx /= d; dy /= d; dz /= d; } else { dx = cosf(w*6.2831853f); dy = sinf(w*6.2831853f); dz = 0.f; }
+        const float weight = drops ? .85f + .55f*v : .45f + .45f*v;
+        const float q = age * (1.f/34.f);
+        radius *= drops ? .95f + .35f*w : 1.25f + .40f*w;
+        pos.Z -= 46.f * weight * (q < 1.4f ? q*q : 1.96f);
+        const float floorZ = TheTerrainRenderObject->getHeightMapHeight(pos.X, pos.Y, nullptr) + 1.5f + .20f*radius;
+        const bool down = pos.Z < floorZ;
+        if (down) pos.Z = floorZ;
+
+        const float speed = 1.f/(1.f + .16f*age);
+        const float vz = down ? .15f*dz*speed : dz*speed - .055f*weight*age;
+        const float sx = dx*speed*right.X + dy*speed*right.Y + vz*right.Z;
+        const float sy = dx*speed*up.X + dy*speed*up.Y + vz*up.Z;
+        if (sx*sx + sy*sy > 1e-6f)
+            angle = (uint8)(int)((atan2f(-sx, sy) * (1.f/6.2831853f) + 1.f + .06f*(v - .5f)) * 256.f);
+
+        // honey to amber, deeper where the spray is heavy; a hint of orange just as it catches
+        const float lit = (drops ? 1.f : .74f + .24f*v) * (1.f - .52f*dark);
+        const float hot = ramp(32.f, 46.f, age);
+        col.X = lit * (1.f - .08f*(1.f - hot)) + .25f*hot*dark;
+        col.Y = lit * ((drops ? .66f : .47f) + .10f*w - .06f*hot);
+        col.Z = lit * ((drops ? .20f : .10f) + .07f*w - .05f*hot);
+    }
+
+    /// The wet patch under each spray, laid on the ground before any particle is drawn.
+    static void drawStains(ParticleSystemManager::ParticleSystemList& list, Real bcX, Real bcY, Real beX, Real beY);
+}
 
 // The Aurora and the large standalone fire effect both create DaisyExplosionSmoke.
 // Remember only the children of the Aurora, even after the parent sprite has expired.
@@ -773,6 +878,51 @@ static Bool W3DRemaster_DrawGroundParticles(TextureClass *texture, ParticleSyste
 	return true;
 }
 
+namespace FuelArt {
+static void drawStains(ParticleSystemManager::ParticleSystemList& list, Real bcX, Real bcY, Real beX, Real beY)
+{
+	const AsciiString daisyName("DaisyExplosionGasSpray"), moabName("MOABExplosionGasSpray");
+	const ParticleSystemTemplate* const daisy = TheParticleSystemManager->findTemplate(daisyName);
+	const ParticleSystemTemplate* const moab = TheParticleSystemManager->findTemplate(moabName);
+	const Int MAX_STAINS = 8;
+	Vector3 pos[MAX_STAINS];
+	Vector4 rgba[MAX_STAINS];
+	Real sizes[MAX_STAINS];
+	uint8 angles[MAX_STAINS];
+	Int n = 0;
+	for (ParticleSystemManager::ParticleSystemListIt it = list.begin(); it != list.end() && n < MAX_STAINS; ++it)
+	{
+		ParticleSystem* sys = *it;
+		if (!sys)
+			continue;
+		const ParticleSystemTemplate* const tmpl = sys->getTemplate();
+		if (tmpl == nullptr || (tmpl != daisy && tmpl != moab))
+			continue;
+		const Particle* const oldest = sys->getFirstParticle();	// the list runs from the first made to the last
+		if (!oldest)
+			continue;
+		const float age = ageOf(oldest);
+		const float strength = .80f * ramp(9.f, 28.f, age) * burnt(age);
+		Coord3D c;
+		sys->getPosition(&c);
+		const float size = 34.f + 62.f * ramp(6.f, 44.f, age);
+		if (strength <= .004f || fabsf(c.x - bcX) > beX + size || fabsf(c.y - bcY) > beY + size)
+			continue;
+		const float lit = 1.f - .55f * night();
+		pos[n].Set(c.x, c.y, TheTerrainRenderObject->getHeightMapHeight(c.x, c.y, nullptr));
+		rgba[n].Set(.92f * lit, .58f * lit, .20f * lit, strength);
+		sizes[n] = size;
+		angles[n] = (uint8)((int)(c.x * .37f + c.y * .73f) & 255);
+		++n;
+	}
+	TextureClass* const image = n > 0 ? texture(true) : nullptr;
+	if (image == nullptr)
+		return;
+	DX8Wrapper_SoftParticleClass = 0;
+	W3DRemaster_DrawGroundParticles(image, ParticleSystemInfo::ALPHA, pos, rgba, sizes, angles, (UnsignedInt)n, true);
+}
+}
+
 W3DParticleSystemManager::W3DParticleSystemManager()
 {
 	m_batchBillboard = true;
@@ -937,6 +1087,8 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 	if (newFire)
 		W3DRemasterNukeGlow_FrameBegin(particleSysList);
 	if (newFire) AuroraArt::beginFrame();
+	if (newFire && TheTerrainRenderObject != nullptr)
+		FuelArt::drawStains(particleSysList, bcX, bcY, beX, beY);	// fuel spray: the wet patch on the ground
 
 	for( ParticleSystemManager::ParticleSystemListIt it = particleSysList.begin(); it != particleSysList.end(); ++it)
 	{
@@ -1050,9 +1202,10 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 				fireKind = 0;
 		}
 		// Remaster large explosion particles. Keep the original game emitters and timings.
-        bool mist = false;
-        Coord3D mistCentre;
-        float mistNight = 0.f;
+        bool fuel = false;	// the Fuel Air Bomb's / MOAB's spray (FuelArt)
+        Coord3D fuelCentre = { 0.f, 0.f, 0.f };
+        float fuelNight = 0.f;
+        Vector3 fuelRight(1.f, 0.f, 0.f), fuelUp(0.f, 0.f, 1.f);
         auto aurora = AuroraArt::Ordinary;
         int bloom = 0;
         auto moab = MoabArt::None;
@@ -1065,14 +1218,15 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
             // for those systems; the result is the same as testing them all (the names are all different).
             const char first = (char)(tag[0] | 0x20);
             if (first == 'd') {
-                if (!_stricmp(tag,"DaisyExplosionGasSpray") || !_stricmp(tag,"DaisyExplosionGas")) bloom=1;
+                if (!_stricmp(tag,"DaisyExplosionGasSpray")) fuel=true;
+                else if (!_stricmp(tag,"DaisyExplosionGas")) bloom=1;
                 else if (!_stricmp(tag,"DaisyFlameShockwaveSmoke")) bloom=2;
                 else if (!_stricmp(tag,"DaisyExplosionSmoke")) { bloom=2; if (AuroraArt::owns(sys)) aurora=AuroraArt::Ash; }
                 else if (!_stricmp(tag,"DaisyExplosionScatter")) bloom=6;
             } else if (first == 'm') {
                 // 0 Hour Remastered (MOAB rework): the MOAB's own systems get their own drawn look (MoabArt above). Its
                 // fireball (ExplosionArms) and fire ring keep the new-fire fireball pictures; no rising column.
-                if (!_stricmp(tag,"MOABExplosionGasSpray")) bloom=3;
+                if (!_stricmp(tag,"MOABExplosionGasSpray")) fuel=true;
                 else if (!_stricmp(tag,"MOABMushroomStem")) moab=MoabArt::Smoke;
                 else if (!_stricmp(tag,"MOABDustWave")) moab=MoabArt::Surge;
                 else if (!_stricmp(tag,"MOABsparks")) moab=MoabArt::Embers;
@@ -1090,13 +1244,15 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
                 else if (!_stricmp(tag,"AirF_AuroraBombGas1") || !_stricmp(tag,"AirF_AuroraBombGas")) aurora=AuroraArt::Mist;
             }
               TextureClass* soft = nullptr;
-            if (bloom == 1 && !_stricmp(tag, "DaisyExplosionGasSpray")) {
-                soft = RemasterMistTexture();
-                mist = soft != nullptr;
-                if (mist) {
-                    sys->getPosition(&mistCentre);
-                    mistNight = W3DRemaster_DayNightActive() ? W3DRemaster_DayNightNight() :
-                        (TheGlobalData->m_timeOfDay == TIME_OF_DAY_NIGHT ? 1.f : 0.f);
+            if (fuel) {
+                soft = FuelArt::texture(false);
+                fuel = soft != nullptr;
+                if (fuel) {
+                    sys->getPosition(&fuelCentre);
+                    fuelNight = FuelArt::night();
+                    const Matrix3D& camera = rinfo.Camera.Get_Transform();
+                    fuelRight = camera.Get_X_Vector();
+                    fuelUp = camera.Get_Y_Vector();
                 }
             }
             if (!soft && moab == MoabArt::Surge) soft = TrackDustTexture();
@@ -1194,13 +1350,11 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 
 			angleArray[pointCount] = (uint8)(p->getAngle() * 255.0f / (2.0f * PI));
 
+			if (fuel)
+				FuelArt::shade(p, fuelCentre, fuelNight, fuelRight, fuelUp, posArray[pointCount], sizeArray[pointCount], RGBAArray[pointCount], angleArray[pointCount]);
 			if (bloom && aurora!=AuroraArt::Ash) {
                 Vector4& c = RGBAArray[pointCount];
-                if (mist) {
-                    const unsigned left = p->getLifetimeLeft();
-                    const float age = left < p->m_lifetime ? float(p->m_lifetime-left) : 0.f;
-                    RemasterDrawMist(p->getPersonality(),age,mistCentre,mistNight,posArray[pointCount],sizeArray[pointCount],c,angleArray[pointCount]);
-                } else if (bloom<=3) {
+                if (bloom<=3) {
                     c.W *= bloom==3 ? .28f : .53f;
                     sizeArray[pointCount] *= 1.23f;
                     angleArray[pointCount] += (uint8)(p->getPersonality()*121u);
