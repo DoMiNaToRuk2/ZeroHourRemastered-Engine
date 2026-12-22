@@ -307,6 +307,7 @@ public:
 		Real zNear, zFar;
 		Vector2 viewPlaneMin, viewPlaneMax;
 	};
+	void updateRemasterFlyCamera();	///< 0 Hour Remastered: the fly-around map's free camera (RemasterFlyCamera.h)
 	void remasterSaveCamera(RemasterCameraSnapshot& s) const;	///< testing aid (-remasterCaptureList): reads only
 	void remasterRestoreCamera(const RemasterCameraSnapshot& s);	///< testing aid (-remasterCaptureList): puts every saved value back
 

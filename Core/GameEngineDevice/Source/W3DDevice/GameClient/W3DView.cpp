@@ -63,6 +63,7 @@
 #include "GameClient/RemasterCamera.h"	// 0 Hour Remastered: camera tilt setting (view only)
 #include "GameClient/RemasterCameraShake.h"	// 0 Hour Remastered: smooth camera shake (drawing camera only)
 #include "GameNetwork/GenOnline/GenOnlineInclude.h"	// NetworkLog (release log)
+#include "GameClient/RemasterFlyCamera.h"	// 0 Hour Remastered: the fly-around map's free camera (view only)
 #include "GameClient/SelectionInfo.h"
 #include "GameClient/Shell.h"
 #include "GameClient/TerrainVisual.h"
@@ -936,10 +937,51 @@ Real W3DView::getDefaultMaxZoom(Real x, Real y) const
 //-------------------------------------------------------------------------------------------------
 /** set the transform matrix of m_3DCamera, based on m_pos & m_angle */
 //-------------------------------------------------------------------------------------------------
+void W3DView::updateRemasterFlyCamera()
+{
+	static Bool s_flying = FALSE;
+	static Bool s_entireTerrain = FALSE;
+	Coord3D eye;
+	Real yaw = 0.0f, pitch = 0.0f;
+	if (!RemasterFlyCamera::update(eye, yaw, pitch))
+	{
+		if (s_flying)
+		{
+			s_flying = FALSE;
+			TheWritableGlobalData->m_drawEntireTerrain = s_entireTerrain;
+			m_recalcCamera = true;	// the normal camera draws again, over the place the fly camera looked at
+		}
+		return;
+	}
+	if (!s_flying)
+	{
+		s_flying = TRUE;
+		s_entireTerrain = TheGlobalData->m_drawEntireTerrain;
+		TheWritableGlobalData->m_drawEntireTerrain = TRUE;	// a low camera looks over the whole map
+	}
+
+	const Vector3 from(eye.x, eye.y, eye.z);
+	const Vector3 ahead(cosf(yaw) * cosf(pitch), sinf(yaw) * cosf(pitch), sinf(pitch));
+	// the view's own position follows on the ground ahead: sounds, effects and the normal camera use it
+	Region3D extent;
+	TheTerrainLogic->getExtent(&extent);
+	m_pos.x = std::min(std::max(eye.x + ahead.X * 250.0f, extent.lo.x), extent.hi.x);
+	m_pos.y = std::min(std::max(eye.y + ahead.Y * 250.0f, extent.lo.y), extent.hi.y);
+	m_pos.z = TheTerrainLogic->getGroundHeight(m_pos.x, m_pos.y);
+
+	Matrix3D transform;
+	transform.Look_At(from, from + ahead * 100.0f, 0.0f);
+	setCameraTransform(transform);
+	m_3DCamera->Set_Clip_Planes(NearZ, 8000.0f);
+	m_recalcCamera = false;
+}
+
 void W3DView::updateCameraTransform()
 {
 	if (TheGlobalData->m_headless)
 		return;
+	if (RemasterFlyCamera::isOn())
+		return;	// 0 Hour Remastered: updateRemasterFlyCamera draws
 
 	Vector3 sourcePos;
 	Vector3 targetPos;
@@ -1971,6 +2013,7 @@ void W3DView::update()
 #endif
 
 	// (gth) C&C3 if m_isCameraSlaved then force the camera to update each frame
+	updateRemasterFlyCamera();	// 0 Hour Remastered: only on the fly-around map
 	if (m_recalcCamera || m_isCameraSlaved)
 	{
 		updateCameraTransform();

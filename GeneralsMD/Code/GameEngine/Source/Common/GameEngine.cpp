@@ -32,6 +32,7 @@
 #include "Common/AudioAffect.h"
 #include "Common/BuildAssistant.h"
 #include "Common/CRCDebug.h"
+#include "GameClient/RemasterMapPack.h"
 #include "GameClient/RemasterReplayControls.h"
 #include "Common/FramePacer.h"
 #include "Common/Radar.h"
@@ -772,6 +773,7 @@ void GameEngine::init()
 		// m_quitting = FALSE;
 
 		// initialize the MapCache
+		RemasterMapPack_Install();	// 0 Hour Remastered: the maps that come with the game, into UserData\Maps
 		TheMapCache = MSGNEW("GameEngineSubsystem") MapCache;
 		TheMapCache->updateCache();
 

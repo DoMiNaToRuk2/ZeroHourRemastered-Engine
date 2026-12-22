@@ -85,6 +85,7 @@
 #include "GameLogic/GhostObject.h"
 #include "GameLogic/Object.h"
 #include "GameLogic/ScriptEngine.h"		// For TheScriptEngine - jkmcd
+#include "GameClient/RemasterFlyCamera.h"
 #include "GameClient/RemasterReplayControls.h"
 
 #if defined(GENONLINE)
@@ -295,6 +296,8 @@ void GameClient::init()
 		// 0 Hour Remastered replay controls: the strip's mouse clicks, just before the windows (nothing without the switch)
 		m_translators[ m_numTranslators++ ] =	TheMessageStream->attachTranslator( RemasterReplayControls::createTranslator(), 9 );
 		m_translators[ m_numTranslators++ ] =	TheMessageStream->attachTranslator( MSGNEW("GameClientSubsystem") WindowTranslator,     10 );
+		// 0 Hour Remastered: the free-flying camera of the fly-around map (nothing on any other map)
+		m_translators[ m_numTranslators++ ] =	TheMessageStream->attachTranslator( RemasterFlyCamera::createTranslator(), 15 );
 		m_translators[ m_numTranslators++ ] =	TheMessageStream->attachTranslator( MSGNEW("GameClientSubsystem") MetaEventTranslator,	20 );
 		m_translators[ m_numTranslators++ ] =	TheMessageStream->attachTranslator( MSGNEW("GameClientSubsystem") HotKeyTranslator,	25 );
 		m_translators[ m_numTranslators++ ] =	TheMessageStream->attachTranslator( MSGNEW("GameClientSubsystem") PlaceEventTranslator,	30 );
