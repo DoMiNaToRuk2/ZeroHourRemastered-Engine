@@ -4118,12 +4118,18 @@ void CommandLine::parseCommandLineForStartup()
 			return;
 		if (!TheGlobalData->m_headless)
 		{
-#if RTS_ZEROHOUR
+#if RTS_REMASTER_PORTABLE
+			const wchar_t* message = L"Zero Hour Remastered cannot find its game folder.\n\nStart the game from the Zero Hour Remastered launcher, or install it again.";
+#elif RTS_ZEROHOUR
 			const wchar_t* message = L"Generals Online cannot find the Zero Hour game folder.\n\nStart the game from the Generals Online launcher, or choose the game folder there.";
 #else
 			const wchar_t* message = L"Generals Online cannot find the Generals game folder.\n\nStart the game from the Generals Online launcher, or choose the game folder there.";
 #endif
+#if RTS_REMASTER_PORTABLE
+			MessageBoxW(nullptr, message, L"Zero Hour Remastered", MB_OK | MB_ICONERROR);
+#else
 			MessageBoxW(nullptr, message, L"Generals Online", MB_OK | MB_ICONERROR);
+#endif
 			_exit(1);
 		}
 #endif

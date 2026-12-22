@@ -13,13 +13,13 @@ BEGIN
     BEGIN
         BLOCK "040904b0"
         BEGIN
-            VALUE "CompanyName", "Generals Online\0"
+            VALUE "CompanyName", "@GENONLINE_COMPANY@\0"
             VALUE "FileDescription", "@GENONLINE_DESCRIPTION@\0"
             VALUE "FileVersion", "@GENONLINE_FILE_VERSION@\0"
             VALUE "InternalName", "@GENONLINE_INTERNAL_NAME@\0"
             VALUE "LegalCopyright", "Copyright Electronic Arts Inc. and contributors, GPL-3.0-or-later\0"
             VALUE "OriginalFilename", "@GENONLINE_ORIGINAL_NAME@\0"
-            VALUE "ProductName", "Generals Online\0"
+            VALUE "ProductName", "@GENONLINE_PRODUCT@\0"
             VALUE "ProductVersion", "@GENONLINE_PRODUCT_VERSION@\0"
             VALUE "GenOnlineVersion", "@GENONLINE_COMPAT@\0"
             VALUE "GenOnlineChannel", "@GENONLINE_CHANNEL@\0"
@@ -27,6 +27,7 @@ BEGIN
             VALUE "GitReleaseTag", "@GENONLINE_TAG@\0"
             VALUE "GitCommit", "@GENONLINE_SHA@\0"
             VALUE "GitCommitDate", "@GENONLINE_DATE@\0"
+            @GENONLINE_COMMENTS_LINE@
             @GENONLINE_PRIVATE_BUILD_LINE@
         END
     END

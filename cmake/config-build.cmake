@@ -14,7 +14,7 @@ option(SAGE_USE_SDL3 "Use SDL3 for Zero Hour windowing and input. Requires GGC_R
 # 0 Hour Remastered (Phase 5 chunk 3): the OpenAL Soft audio back end, built in but only used when Options.ini has
 # "RemasterAudio = OpenAL" (Miles stays the default). Needs the vcpkg feature "openal" (the root CMakeLists adds it);
 # MP3 music and speech need RTS_BUILD_OPTION_FFMPEG too. OFF, so the shipped build is unchanged.
-option(RTS_BUILD_OPTION_OPENAL "0 Hour Remastered: OpenAL Soft audio back end (chosen in Options.ini)" OFF)
+option(RTS_BUILD_OPTION_OPENAL "Zero Hour Remastered: OpenAL Soft audio back end (chosen in Options.ini)" OFF)
 # 0 Hour Remastered (Phase 5 chunk 5): where the LGPL media DLLs (OpenAL32.dll, FFmpeg) go next to the exe. The 64-bit
 # build puts them in an "x64" subfolder so they never clash with 32-bit DLLs of the same name in the shared GameData
 # folder (the game loads them from there: OpenALMilesShim, FFmpeg delay-load hook). 32-bit keeps them next to the exe.
@@ -27,14 +27,14 @@ endif()
 # tools/audio/openal-soft/build-openal-soft.bat, which links it as a DLL). Empty: the vcpkg manifest feature "openal" in
 # VCPKG_INSTALLED_DIR, which needs a triplet that links openal-soft dynamically (the x64 one does; the shipped x86
 # triplet does not, and changing it would change every package's ABI hash, so 32-bit builds use this path).
-set(RTS_OPENAL_SOFT_DIR "" CACHE PATH "0 Hour Remastered: OpenAL Soft prefix (include, bin, share); empty = vcpkg manifest feature")
+set(RTS_OPENAL_SOFT_DIR "" CACHE PATH "Zero Hour Remastered: OpenAL Soft prefix (include, bin, share); empty = vcpkg manifest feature")
 
 # 0 Hour Remastered options (client/platform only - never gameplay).
 # PORTABLE: data next to the exe (Zero Hour) + ZH_Generals subfolder (Generals base data), user data in
 #           <exe folder>\UserData, no registry writes. Keeps the game fully separate from any retail/GO install.
 # OFFLINE:  no Generals Online services: no Sentry crash upload, no Steam app loading, no online lobby/login/updater.
-option(RTS_BUILD_OPTION_REMASTER_PORTABLE "0 Hour Remastered portable mode." ON)
-option(RTS_BUILD_OPTION_REMASTER_OFFLINE "0 Hour Remastered: compile out Generals Online online services." ON)
+option(RTS_BUILD_OPTION_REMASTER_PORTABLE "Zero Hour Remastered portable mode." ON)
+option(RTS_BUILD_OPTION_REMASTER_OFFLINE "Zero Hour Remastered: compile out Generals Online online services." ON)
 if(RTS_BUILD_OPTION_REMASTER_PORTABLE)
     add_compile_definitions(RTS_REMASTER_PORTABLE=1)
 endif()
@@ -43,7 +43,7 @@ if(RTS_BUILD_OPTION_REMASTER_OFFLINE)
 endif()
 # D3D11: builds the D3D8on11 library (Core/Libraries/Source/D3D8on11) into the game, so the opt-in renderers
 #        -renderer d3d8proxy / d3d11native exist. The default renderer stays System32's d3d8.dll either way.
-option(RTS_BUILD_OPTION_REMASTER_D3D11 "0 Hour Remastered: build the opt-in D3D8on11 renderer library." ON)
+option(RTS_BUILD_OPTION_REMASTER_D3D11 "Zero Hour Remastered: build the opt-in D3D8on11 renderer library." ON)
 
 if(NOT RTS_BUILD_ZEROHOUR AND NOT RTS_BUILD_GENERALS)
     set(RTS_BUILD_ZEROHOUR TRUE)

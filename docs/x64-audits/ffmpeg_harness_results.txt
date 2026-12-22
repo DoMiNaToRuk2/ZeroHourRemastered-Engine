@@ -1,4 +1,4 @@
-﻿# FFmpeg video harness, 2026-12-07T00:43:51, root C:\Users\rich-\AppData\Local\Temp\claude\5a607069012edc82\159ad31b-5ec1-4295-bf83-981db48a18a2\scratchpad\phase9\PAR\video\copies
+﻿# FFmpeg video harness, 2026-12-07T00:43:51, root <scratchpad>\phase9\PAR\video\copies
 select default=Bink ffmpeg-key=FFmpeg bink-key=Bink lgpl=1
 xaudio2 open=1 queued=44100 drained_in=1.026s remaining=0
 # no FFmpeg DLLs next to the exe: expect ffmpeg-key=Bink lgpl=0

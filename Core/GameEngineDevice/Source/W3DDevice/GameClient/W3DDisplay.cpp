@@ -2799,8 +2799,13 @@ void W3DDisplay::draw()
 		if (!told)
 		{
 			told = TRUE;
+#if RTS_REMASTER_PORTABLE
+			::MessageBoxA(ApplicationHWnd, "The graphics driver stopped responding, so Zero Hour Remastered has to close. Updating the graphics driver often helps.",
+				"Zero Hour Remastered", MB_OK | MB_ICONERROR | MB_TOPMOST);
+#else
 			::MessageBoxA(ApplicationHWnd, "The graphics driver stopped responding, so Generals Online has to close. Updating the graphics driver often helps.",
 				"Generals Online", MB_OK | MB_ICONERROR | MB_TOPMOST);
+#endif
 			TheGameEngine->setQuitting(TRUE);
 		}
 		return;

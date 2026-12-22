@@ -1739,7 +1739,7 @@ static void remasterReserveLowMemoryIfRequested()
 	void* heapProbe = HeapAlloc(processHeap, 0, 64);
 	char msg[384];
 	_snprintf_s(msg, sizeof(msg), _TRUNCATE,
-		"0 Hour Remastered: -remasterReserveLowMemory reserved %u MB below %u GB in %u regions; "
+		"Zero Hour Remastered: -remasterReserveLowMemory reserved %u MB below %u GB in %u regions; "
 		"probes: 1 MB malloc 0x%08llX, 64 B malloc 0x%08llX, 64 B process heap 0x%08llX\n",
 		(unsigned int)(reserved / (1024u * 1024u)), (unsigned int)(limit >> 30), regions,
 		(unsigned long long)reinterpret_cast<uintptr_t>(probe),

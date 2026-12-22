@@ -324,7 +324,10 @@ UnicodeString Version::getUnicodeBuildUserOrGitCommitAuthorName() const
 UnicodeString Version::getUnicodeProductTitle() const
 {
 	// @todo Make configurable
-#if defined(GENONLINE)
+#if RTS_REMASTER_PORTABLE
+	// Zero Hour Remastered: the menu's version line only (never replays or network checks, those use getUnicodeVersion).
+	return L"Zero Hour Remastered";
+#elif defined(GENONLINE)
 	return L"Generals Online";
 #else
 	return L"Community Patch";
@@ -336,7 +339,12 @@ UnicodeString Version::getUnicodeProductVersion() const
 #if defined(GENONLINE)
 	// GenOnline @bugfix arcticdolphin 21/11/2026 The version follows the build, it was a fixed string.
 	UnicodeString str;
+#if RTS_REMASTER_PORTABLE
+	// Zero Hour Remastered: the number is that of the Generals Online release this build is based on, so say so.
+	str.format(L"(Generals Online %hs)", GenOnlineRealtime::ClientVersionText(GitTag, GitReleaseTag, GitCommitDate, GitHaveInfo ? GitShortSHA1 : "").c_str());
+#else
 	str.format(L"%hs", GenOnlineRealtime::ClientVersionText(GitTag, GitReleaseTag, GitCommitDate, GitHaveInfo ? GitShortSHA1 : "").c_str());
+#endif
 	return str;
 #else
 	return getUnicodeGitVersion();
@@ -345,7 +353,11 @@ UnicodeString Version::getUnicodeProductVersion() const
 
 UnicodeString Version::getUnicodeProductAuthor() const
 {
+#if RTS_REMASTER_PORTABLE
+	return UnicodeString::TheEmptyString; // Zero Hour Remastered: not the git author name of whoever built it
+#else
 	return getUnicodeBuildUserOrGitCommitAuthorName();
+#endif
 }
 
 UnicodeString Version::getUnicodeProductString() const

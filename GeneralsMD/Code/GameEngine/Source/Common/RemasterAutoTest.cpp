@@ -736,7 +736,7 @@ Int runAutoTest()
 	if (!s_config.outFile.empty() && !fp)
 		return 2;
 
-	emit(fp, "# 0 Hour Remastered autotest (format %d)\n", AUTOTEST_FORMAT_VERSION);
+	emit(fp, "# Zero Hour Remastered autotest (format %d)\n", AUTOTEST_FORMAT_VERSION);
 	emit(fp, "map=%s\n", mapKey.str());
 	emit(fp, "mapCRC=%08X\n", md->m_CRC);
 	emit(fp, "seed=%d\n", s_config.seed);
@@ -800,7 +800,7 @@ Int runAutoTest()
 		statsFp = fopen(s_config.statsFile.c_str(), "wb");
 		if (statsFp)
 		{
-			emit(statsFp, "# 0 Hour Remastered autotest build stats\nmap=%s\nseed=%d\n", mapKey.str(), s_config.seed);
+			emit(statsFp, "# Zero Hour Remastered autotest build stats\nmap=%s\nseed=%d\n", mapKey.str(), s_config.seed);
 			for (size_t i = 0; i < setups.size(); ++i)
 			{
 				const PlayerTemplate *pt = ThePlayerTemplateStore->getNthPlayerTemplate(setups[i].templateIndex);

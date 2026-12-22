@@ -2137,7 +2137,7 @@ void AIL_shutdown()
 void AIL_MSS_version(char *buffer, U32 bufferSize)
 {
 	if (buffer && bufferSize)
-		_snprintf_s(buffer, bufferSize, _TRUNCATE, "OpenAL Soft (0 Hour Remastered)");
+		_snprintf_s(buffer, bufferSize, _TRUNCATE, "OpenAL Soft (Zero Hour Remastered)");
 }
 
 S32 AIL_get_timer_highest_delay()
