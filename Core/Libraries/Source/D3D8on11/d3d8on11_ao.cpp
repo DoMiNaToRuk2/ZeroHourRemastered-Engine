@@ -757,7 +757,8 @@ void NativeDevice8::AoApply(bool maskUsed, bool terrainValid)
 
 	// 4. the multiply into the world drawn so far
 	m_context->OMSetRenderTargets(1, &m_targetRTV, nullptr);
-	const D3D11_VIEWPORT vp = { (float)v.X, (float)v.Y, vw, vh, 0.0f, 1.0f };
+	// in the target's pixels like the constants: the D3D8 viewport's would cover only the top-left 1/renderScale of the scaled world
+	const D3D11_VIEWPORT vp = { tx, ty, tw, th, 0.0f, 1.0f };
 	m_context->RSSetViewports(1, &vp);
 	ID3D11ShaderResourceView* maskSRV = mask ? m_shadowMaskSRV : nullptr;
 	ID3D11ShaderResourceView* keepSRV = keep ? m_aoKeepSRV : nullptr;

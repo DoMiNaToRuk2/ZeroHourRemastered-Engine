@@ -8571,6 +8571,47 @@ void SelfTest::TestAo(IRemasterD3D11Ext* ext)
 		m_report.Line("ext.ao.model", buf);
 	else
 		m_report.Fail("ext.ao.model", buf);
+	// ext.ao.scaled: inside the scaled world (render scale 1.5 and 2) the occlusion reaches the whole view, not only its top-left
+	// 1/scale: the ground on the platform's right and bottom side (NDC 0.115 = 0.56 of the screen, past the half of scale 2) darkens
+	// as on the left and top side, and as at scale 1
+	{
+		const RemasterWorldSettings worldOff = { sizeof(RemasterWorldSettings), REMASTER_WORLD_TARGET_BACKBUFFER, REMASTER_TONEMAP_NEUTRAL, 1.0f,
+			REMASTER_WORLD_RESOLVE_AUTO };
+		const float at[4][2] = { { 0.115f, 0.0f }, { 0.0f, -0.115f }, { -0.115f, 0.0f }, { 0.0f, 0.115f } };	// right, bottom, left, top
+		const float scales[2] = { 1.5f, 2.0f };
+		bool pass = true;
+		std::string detail;
+		for (int k = 0; k < 2; ++k)
+		{
+			RemasterWorldSettings ws = worldOff;
+			ws.renderScale = scales[k];
+			ws.lodBias = -(float)(log((double)scales[k]) / log(2.0));
+			std::vector<DWORD> img;
+			UINT sw = 0, sh = 0;
+			BOOL armed = FALSE;
+			error.clear();
+			const bool drawn = ext->SetWorldSettings(&ws) && ext->SetAoSettings(&on) && DrawAoScene(m_dev, ext, 30.0f, false, armed, img, sw, sh, error);
+			ext->SetAoSettings(&offSettings);
+			ext->SetWorldSettings(&worldOff);
+			int v[4] = { -1, -1, -1, -1 };
+			bool good = drawn && armed && sw == w && sh == h;
+			for (int i = 0; good && i < 4; ++i)
+				v[i] = RedAt(img, sw, sh, at[i][0], at[i][1]);
+			for (int i = 0; i < 4; ++i)
+				good = good && v[i] >= 0 && v[i] <= 196 && abs(v[i] - RedAt(onStep, w, h, at[i][0], at[i][1])) <= 20;
+			snprintf(buf, sizeof(buf), "%sscale %.1f: armed %d, right %d, bottom %d, left %d, top %d%s%s", k ? "; " : "", scales[k], (int)armed, v[0], v[1],
+				v[2], v[3], drawn ? "" : ", not drawn ", error.c_str());
+			detail += buf;
+			pass = pass && good;
+		}
+		snprintf(buf, sizeof(buf), "%s (%s; each <= 196 and within 20 of scale 1's %d %d %d %d)", pass ? "pass" : "FAIL", detail.c_str(),
+			RedAt(onStep, w, h, at[0][0], at[0][1]), RedAt(onStep, w, h, at[1][0], at[1][1]), RedAt(onStep, w, h, at[2][0], at[2][1]),
+			RedAt(onStep, w, h, at[3][0], at[3][1]));
+		if (pass)
+			m_report.Line("ext.ao.scaled", buf);
+		else
+			m_report.Fail("ext.ao.scaled", buf);
+	}
 }
 
 static std::map<std::string, std::vector<DWORD>>& ShaderFiles()
