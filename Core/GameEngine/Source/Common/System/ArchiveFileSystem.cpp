@@ -1465,7 +1465,7 @@ Int ArchiveFileSystem::loadRemasterHDTextures()
 // by our own upscale pipeline (tools\hdtex\hud_pack.py). Folder GameData\RemasterHUD, archives *.hdbig; same filter as
 // the HD textures (image files under Art\Textures only, same names), mounted in front of them. Mounted only when
 // RemasterSharpHUD (or -remasterSharpHUD on) is on AND the screen is larger than 1920x1080 - at 1080p and below the
-// original pages are already drawn about 1:1. The pages are bigger pictures of the same art: positions and sizes on screen
+// 2x pages (RemasterHD\0HR_ZHUDIcons.hdbig) are enough. The pages are bigger pictures of the same art: positions and sizes on screen
 // come from the MappedImage INI (TextureWidth / Height), so the layout cannot change. Off = nothing happens.
 Int ArchiveFileSystem::loadRemasterSharpHUDArt()
 {
@@ -1482,10 +1482,23 @@ Int ArchiveFileSystem::loadRemasterSharpHUDArt()
 	const Int yres = TheGlobalData->m_yResolution;
 	if (xres <= 1920 && yres <= 1080)
 	{
+		// The 2x pages (unit / power / promotion pictures) normally come with the HD textures. With the HD textures off they are
+		// mounted here on their own, so the pictures are never the small originals while the sharp interface is on.
+		const char* icons = "RemasterHD\\0HR_ZHUDIcons.hdbig";
+		Int iconPages = 0;
+		if (m_archiveFileMap.find(AsciiString(icons)) == m_archiveFileMap.end() && TheLocalFileSystem->doesFileExist(icons))
+		{
+			ArchiveFile *iconFile = openArchiveFile(icons);
+			if (iconFile != nullptr)
+			{
+				iconPages = loadTexturesIntoDirectoryTree(iconFile);
+				m_archiveFileMap[AsciiString(icons)] = iconFile;
+			}
+		}
 #if defined(GENONLINE)
-		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterSharpHUD: interface art: screen %dx%d is not larger than 1920x1080, original pages kept", xres, yres);
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterSharpHUD: interface art: screen %dx%d is not larger than 1920x1080, 4x pages not needed; %d 2x pages mounted here", xres, yres, iconPages);
 #endif
-		return 0;
+		return iconPages;
 	}
 
 	const Bool testDir = TheGlobalData->m_remasterSharpHUDArtDir.isNotEmpty();

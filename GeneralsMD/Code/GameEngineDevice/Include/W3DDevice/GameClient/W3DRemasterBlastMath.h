@@ -53,7 +53,7 @@ namespace ZHRBlast
 			//  ball    top   climb stem  ringR   ring  flat  hot   life  flash fTime
 			{  86.0f, 188.0f, 4.2f, 1.0f, 190.0f, 1.0f, 0.86f, 9.6f, 16.0f, 1.00f, 0.34f },	// Nuclear Missile
 			{  76.0f, 165.0f, 4.0f, 1.0f, 150.0f, 0.9f, 0.86f, 8.6f, 14.5f, 0.90f, 0.32f },	// GLA nuke (SCUD Storm / tractor)
-			{  27.0f,  66.0f, 2.0f, 0.9f,  46.0f, 0.8f, 0.86f, 3.6f,  6.5f, 0.45f, 0.14f },	// Nuke Cannon shell, Battlemaster death
+			{  27.0f,  66.0f, 2.0f, 0.9f,  46.0f, 0.5f, 0.86f, 3.6f,  6.5f, 0.45f, 0.14f },	// Nuke Cannon shell, Battlemaster death
 			{  44.0f, 104.0f, 3.0f, 1.0f,  84.0f, 0.9f, 0.86f, 5.8f, 10.0f, 0.75f, 0.24f },	// Chinese nuclear reactor
 			{ 100.0f,  52.0f, 1.6f, 0.0f, 165.0f, 1.0f, 0.60f, 3.4f,  7.0f, 0.80f, 0.20f },	// MOAB: wide and low, a fuel-air fireball
 		};
@@ -98,7 +98,10 @@ namespace ZHRBlast
 		d.litColor[0] = 0.37f * dark; d.litColor[1] = 0.30f * dark; d.litColor[2] = 0.255f * dark;
 		d.shadeColor[0] = flash > 4.0f ? 4.0f : flash;
 		d.shadeColor[1] = stem;
-		d.shadeColor[2] = L.ring * smooth(0.05f, 0.35f, t) * (1.0f - smooth(0.42f, 0.82f, tl));
+		// a dying nuke tank or cannon leaves a small radiation patch for only 2.5 seconds, right under this dust: on the small
+		// blast the dust is thinner and settles within a second and a half, so the patch is seen like in the original
+		const bool smallBlast = style == STYLE_SHELL;
+		d.shadeColor[2] = L.ring * smooth(0.05f, 0.35f, t) * (1.0f - (smallBlast ? smooth(0.04f, 0.22f, tl) : smooth(0.42f, 0.82f, tl)));
 		d.density = 1.0f;
 		d.opacity = smooth(0.0f, 0.04f, t + 0.02f) * (1.0f - smooth(0.80f, 1.0f, tl));
 		d.noiseScale = L.ball * 0.62f;

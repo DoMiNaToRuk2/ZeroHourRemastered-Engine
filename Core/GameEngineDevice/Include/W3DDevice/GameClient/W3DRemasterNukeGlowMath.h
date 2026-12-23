@@ -24,13 +24,11 @@
 // past full brightness (up to 10x in the middle of a Nuke Cannon blast), so the ground turns a flat, blown-out yellow
 // (red and green both clipped), and the outline of the pile of nearly axis-aligned squares reads square in a wide view.
 //
-// Drawn now (the particles, their number, place, size and timing are the game's, untouched):
-//  - our own round picture with a smooth falloff to nothing at the rim (no corners), drawn 1.25x wider so the soft pictures
-//    still cover the same ground;
-//  - each puddle a little dimmer near the middle of its field (the game scatters them densest in the middle), so the glow is
-//    even inside and fades out naturally towards the edge;
-//  - the brightness of all the glow systems that overlap at one place is limited together to a target (about 0.21 of full
-//    added light on average, peaks about 0.6), tinted a little deeper orange: a deep orange glow instead of a clipped yellow sheet.
+// Drawn now (the particles, their picture, number, place, size and timing are the game's, untouched):
+//  - each puddle a little dimmer near the middle of its field (the game scatters them densest in the middle);
+//  - the brightness of all the glow systems that overlap at one place is limited together to a target, a little less blue: big
+//    fields stay bubbling orange-yellow like the original game's and do not burn out to plain white under HDR and bloom. One
+//    small or medium field alone is drawn as the original.
 // Pure maths, no engine types: checked offline.
 
 #pragma once
@@ -40,12 +38,12 @@
 
 namespace ZHRNukeGlow
 {
-	const float SIZE_SCALE = 1.25f;		///< drawn size x this (the soft picture covers ~1/3 of its square)
+	const float SIZE_SCALE = 1.0f;		///< drawn size x this
 	const float KERNEL_AREA = 1.0f / 3.0f;	///< the picture's light over its square's area (falloff (1 - d^2)^2 on a disc)
-	const float TARGET = 0.19f;		///< average added light (red) over a field's area at most (0.21 read golden on light sand)
-	const float SCALE = 0.68f;		///< all glow particles x this
-	const float GREEN = 0.72f;		///< green x this, blue x BLUE: deep orange even on light sand (0.80 / 0.50 before the tint was applied)
-	const float BLUE = 0.45f;
+	const float TARGET = 0.50f;		///< average added light (red) over a field's area at most
+	const float SCALE = 1.0f;		///< all glow particles x this
+	const float GREEN = 0.97f;		///< green x this, blue x BLUE: orange-yellow, not white
+	const float BLUE = 0.70f;
 	const int TEX = 64;			///< the picture's size
 	const int MAX_SYSTEMS = 96;		///< glow systems looked at per frame (more are drawn with the gain 1 x SCALE)
 
@@ -85,7 +83,7 @@ namespace ZHRNukeGlow
 		if (!(q > 0.0f))
 			q = 0.0f;
 		const float t = q < 0.7f ? q / 0.7f : 1.0f;
-		return 0.4f + 0.6f * t;
+		return 0.75f + 0.25f * t;
 	}
 
 	/// One puddle's share of light for the brightness limit: red x place weight x drawn picture area (world units^2).

@@ -116,10 +116,10 @@ static Bool W3DParticle_SoftClassic(const ParticleSystem& system)
 	return system.getPriority() == BUILDUP;
 }
 
-// 0 Hour Remastered (nukeglow, with RemasterNewFire on): the nuclear ground glow (nuke, radiation field, Nuke Cannon shell) is
-// drawn with our own round soft picture, dimmer in the middle of its field and with the brightness of overlapping fields
-// limited together - a round, softly fading deep-orange glow instead of a clipped yellow sheet with a squarish outline. The
-// particles themselves (number, place, size, colour keys, timing) are the game's and are not touched. See W3DRemasterNukeGlowMath.h.
+// 0 Hour Remastered (nukeglow, with RemasterNewFire on): the nuclear ground radiation (nuke, radiation field, Nuke Cannon shell)
+// is drawn with the game's own bubbling picture (EXPuddle), a little dimmer in the middle of its field and with the brightness
+// of overlapping fields limited together, so big fields stay orange-yellow instead of burning out to white. (Until 23 Dec 2026
+// a round soft picture was used: it read as sunlight on the sand and players did not see the radiation.) The particles themselves (number, place, size, colour keys, timing) are the game's and are not touched. See W3DRemasterNukeGlowMath.h.
 namespace
 {
 	struct NukeGlowField
@@ -161,7 +161,7 @@ static Bool W3DRemasterNukeGlow_Is(ParticleSystem* sys)
 		sys->getShaderType() == ParticleSystemInfo::ADDITIVE, sys->isFieldParticle() != FALSE, r, g, b);
 	s_nukeGlowKinds[tmpl] = glow ? 1 : 0;
 	if (glow && ++s_nukeGlowLogged <= 8)
-		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterNukeGlow: system '%s' (picture %s, tint %.2f %.2f %.2f) is drawn as a round soft ground glow",
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterNukeGlow: system '%s' (picture %s, tint %.2f %.2f %.2f) is drawn with its own picture and a shared brightness limit",
 			tmpl->getName().str(), sys->getParticleTypeName().str(), r, g, b);
 	return glow;
 }
@@ -626,8 +626,7 @@ static TextureClass* W3DRemasterNukeGlow_Texture()
 		s_nukeGlowTexture->Get_Filter().Set_U_Addr_Mode(TextureFilterClass::TEXTURE_ADDRESS_CLAMP);
 		s_nukeGlowTexture->Get_Filter().Set_V_Addr_Mode(TextureFilterClass::TEXTURE_ADDRESS_CLAMP);
 	}
-	NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterNukeGlow: on (nuclear ground glow: round soft picture ZHR_NukeGlow %d x %d made in code: %s; size x%.2f, brightness x%.2f, overlapping fields limited to %.2f)",
-		N, N, s_nukeGlowTexture ? "ok" : "FAILED", ZHRNukeGlow::SIZE_SCALE, ZHRNukeGlow::SCALE, ZHRNukeGlow::TARGET);
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterNukeGlow: round soft picture ZHR_NukeGlow %d x %d made in code: %s (embers and flashes)", N, N, s_nukeGlowTexture ? "ok" : "FAILED");
 	return s_nukeGlowTexture;
 }
 
@@ -1173,19 +1172,14 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 
 		// Zero Hour Remastered (new fire): a fire / fireball system is drawn with our flipbook picture instead of its own.
 		// Only the picture and the colours change - the particles are the game's.
-		// 0 Hour Remastered (nukeglow): a nuclear ground glow system gets our round soft picture (its colours are set below)
+		// 0 Hour Remastered (nukeglow): a nuclear ground glow system keeps its own picture; its brightness is limited below
 		const NukeGlowField *glowField = nullptr;
 		Bool nukeGlow = false;
 		if (newFire && canBatch && W3DRemasterNukeGlow_Is(sys))
 		{
-			TextureClass *glowTexture = W3DRemasterNukeGlow_Texture();
-			if (glowTexture != nullptr)
-			{
-				glowTexture->Add_Ref();
-				texture.Assign_No_Add_Ref(glowTexture);
-				nukeGlow = true;
-				glowField = W3DRemasterNukeGlow_Field(sys);
-			}
+			// the game's own bubbling picture stays (EXPuddle); only the brightness of overlapping fields is limited below
+			nukeGlow = true;
+			glowField = W3DRemasterNukeGlow_Field(sys);
 		}
 
 		Int fireKind = 0;
@@ -1382,7 +1376,7 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 				tint.Z += amount * (grey - tint.Z);
 			}
 
-			if (nukeGlow)	// 0 Hour Remastered (nukeglow): dimmer in the middle of the field, the shared limit, drawn wider
+			if (nukeGlow)	// 0 Hour Remastered (nukeglow): dimmer in the middle of the field, the shared limit
 			{
 				Real k = ZHRNukeGlow::SCALE;
 				if (glowField != nullptr)
@@ -1391,7 +1385,7 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 					k *= glowField->gain * ZHRNukeGlow::placeWeight(sqrtf(dx * dx + dy * dy) / glowField->radius);
 				}
 				RGBAArray[pointCount].X *= k;
-				RGBAArray[pointCount].Y *= k * ZHRNukeGlow::GREEN;	// the deeper orange tint (was declared, never applied: golden on sand)
+				RGBAArray[pointCount].Y *= k * ZHRNukeGlow::GREEN;	// keeps it orange-yellow
 				RGBAArray[pointCount].Z *= k * ZHRNukeGlow::BLUE;
 				sizeArray[pointCount] = psize * ZHRNukeGlow::SIZE_SCALE;
 			}
