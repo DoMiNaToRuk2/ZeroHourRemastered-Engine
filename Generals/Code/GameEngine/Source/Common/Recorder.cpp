@@ -47,6 +47,7 @@
 #if defined(GENONLINE)
 #include "GameNetwork/Online/IOnlineGameHooks.h"
 #include "GameNetwork/GenOnline/GenOnlineInclude.h"
+#include "GameNetwork/GenOnline/GenOnlineGameplayFixes.h"
 #endif
 #include "GameLogic/GameLogic.h"
 #include "Common/RandomValue.h"
@@ -691,6 +692,10 @@ void RecorderClass::startRecording(GameDifficulty diff, GameMode originalGameMod
     else
     {
 		  // single player.  format the generic (empty) slotlist
+#if defined(GENONLINE)
+			// a game without game info runs with the built in fixes
+			m_gameInfo.setGameplayFixes(GenOnlineGameplayFixesDefault());
+#endif
 			m_gameInfo.setCRCInterval(REPLAY_CRC_INTERVAL);
 		  theSlotList = GameInfoToAsciiString(&m_gameInfo);
     }

@@ -65,6 +65,7 @@
 #include "WW3D2/render2dsentence.h"
 #include "Common/PerfTimer.h"
 #include "Common/GlobalData.h"
+#include "GameNetwork/GenOnline/GenOnlineInit.h"
 #include "Common/GameCommon.h"
 
 // 0 Hour Remastered (F7 normal maps): called with each house-colour copy a recolour makes and the name of its source texture,
@@ -1146,6 +1147,14 @@ void W3DAssetManager::Recolor_Vertex_Material(VertexMaterialClass *vmat, const i
 		static unsigned int s_count = 0;
 		if (++s_count == 1 || (s_count % 500) == 0)
 			NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterTeamGlow: %u team-colour materials given their glow so far", s_count);
+	}
+
+	// GenOnline @feature arcticdolphin 18/12/2026 Unlit player colors give the house color as emitted light, so the map lighting does not darken or tint it.
+	if (GenOnlineServicesManager::Settings.Graphics_UnlitPlayerColors())
+	{
+		vmat->Set_Emissive(rgb);
+		vmat->Set_Ambient(Vector3(0.0f, 0.0f, 0.0f));
+		vmat->Set_Diffuse(Vector3(0.0f, 0.0f, 0.0f));
 	}
 }
 

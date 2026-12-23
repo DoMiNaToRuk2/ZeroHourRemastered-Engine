@@ -406,6 +406,52 @@ UnicodeString GenOnlineLayoutRtlText(const UnicodeString &text, Int maxWidth, co
 	}
 }
 
+void GenOnlineWrapSpanText(const UnicodeString &text, Int maxWidth, const GenOnlineMeasureText &measure, std::vector<UnicodeString> &lines)
+{
+	const StyledText styled = readSpans(text);
+	const size_t length = styled.chars.size();
+	size_t lineStart = 0;
+	while (true)
+	{
+		// The first word always fits, so a word wider than the line still moves the text on.
+		size_t lineEnd = lineStart;
+		size_t wordStart = lineStart;
+		Bool first = TRUE;
+		while (true)
+		{
+			size_t wordEnd = wordStart;
+			while (wordEnd < length && styled.chars[wordEnd] != L' ')
+				++wordEnd;
+			SpanState measured;
+			if (!first && maxWidth > 0 && measure(writeSpans(styled, lineStart, wordEnd, measured)) > maxWidth)
+				break;
+			first = FALSE;
+			lineEnd = wordEnd;
+			if (wordEnd >= length)
+				break;
+			wordStart = wordEnd + 1;
+		}
+		SpanState current;
+		lines.push_back(writeSpans(styled, lineStart, lineEnd, current));
+		if (lineEnd >= length)
+			return;
+		lineStart = lineEnd + 1;
+	}
+}
+
+void GenOnlineListWrapLines(GameWindow *list, const UnicodeString &text, std::vector<UnicodeString> &lines)
+{
+	if (list == nullptr)
+	{
+		lines.push_back(text);
+		return;
+	}
+	DisplayString *measure = TheDisplayStringManager->newDisplayString();
+	measure->setFont(list->winGetFont());
+	GenOnlineWrapSpanText(text, listTextLimit(list), [measure](const UnicodeString &line) { return textWidth(measure, line); }, lines);
+	TheDisplayStringManager->freeDisplayString(measure);
+}
+
 UnicodeString GenOnlineChatListText(GameWindow *list, const UnicodeString &text)
 {
 	const UnicodeString broken = GenOnlineBreakLongWords(list, text);

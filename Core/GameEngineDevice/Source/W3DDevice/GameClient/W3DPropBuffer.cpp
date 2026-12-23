@@ -54,6 +54,7 @@
 #include "Common/PerfTimer.h"
 #include "Common/Player.h"
 #include "Common/PlayerList.h"
+#include "GameClient/MapLighting.h"
 #include "WW3D2/camera.h"
 #include "WW3D2/rinfo.h"
 #include "WW3D2/light.h"
@@ -72,6 +73,39 @@
 //         Private Functions
 //-----------------------------------------------------------------------------
 
+#if defined(GGC_RENDER_BACKEND_BGFX)
+extern "C" int GGC_GetBgfxSunShadowCullBox(float * center3, float * radius);
+extern "C" int GGC_GetBgfxSunShadowReach(const float * center3, float radius, float * reachCenter3, float * reachRadius);
+
+// GenOnline @bugfix bobtista 16/12/2026 An off camera prop inside the sun shadow cull sphere stays visible so its shadow reaches the visible ground.
+static Bool isInSunShadowCull(const SphereClass &bounds, const CameraClass *camera)
+{
+	float center[3] = { 0.0f, 0.0f, 0.0f };
+	float radius = 0.0f;
+	if (GGC_GetBgfxSunShadowCullBox(center, &radius) == 0 || radius <= 0.0f)
+	{
+		return false;
+	}
+	const float dx = bounds.Center.X - center[0];
+	const float dy = bounds.Center.Y - center[1];
+	const float dz = bounds.Center.Z - center[2];
+	const float reach = radius + bounds.Radius;
+	if (dx * dx + dy * dy + dz * dz > reach * reach)
+	{
+		return false;
+	}
+	// GenOnline @performance bobtista 16/12/2026 A prop whose shadow cannot reach the camera view casts nothing visible.
+	const float casterCenter[3] = { bounds.Center.X, bounds.Center.Y, bounds.Center.Z };
+	float reachCenter[3];
+	float reachRadius = 0.0f;
+	if (GGC_GetBgfxSunShadowReach(casterCenter, bounds.Radius, reachCenter, &reachRadius) == 0)
+	{
+		return true;
+	}
+	return !camera->Cull_Sphere(SphereClass(Vector3(reachCenter[0], reachCenter[1], reachCenter[2]), reachRadius));
+}
+#endif
+
 //=============================================================================
 // W3DPropBuffer::cull
 //=============================================================================
@@ -84,6 +118,12 @@ void W3DPropBuffer::cull(CameraClass * camera)
 
 	for (curProp=0; curProp<m_numProps; curProp++) {
 		Bool visible = !camera->Cull_Sphere(m_props[curProp].bounds);
+#if defined(GGC_RENDER_BACKEND_BGFX)
+		if (!visible)
+		{
+			visible = isInSunShadowCull(m_props[curProp].bounds, camera);
+		}
+#endif
 		m_props[curProp].visible=visible;
 	}
 }
@@ -327,7 +367,8 @@ void W3DPropBuffer::drawProps(RenderInfoClass &rinfo)
 	if (m_doCull) {
 		cull(&rinfo.Camera);
 	}
-	const GlobalData::TerrainLighting *objectLighting = TheGlobalData->m_terrainObjectsLighting[TheGlobalData->m_timeOfDay];
+	// GenOnline @feature arcticdolphin 18/12/2026 The object lights carry the local view's lighting adjustment.
+	const GlobalData::TerrainLighting *objectLighting = MapLightingObjects(TheGlobalData->m_timeOfDay);
 
 	LightEnvironmentClass lightEnv;
 	Vector3 center(0,0,0); // arbitrary center point. [6/6/2003]

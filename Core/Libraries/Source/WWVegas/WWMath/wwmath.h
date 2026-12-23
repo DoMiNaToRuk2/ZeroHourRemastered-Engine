@@ -48,6 +48,9 @@
 
 #if USE_DETERMINISTIC_MATH
 #include <gmath.h>
+#if defined(GENONLINE)
+#include "Lib/GenOnlineSqrt.h"
+#endif
 #include <Utility/algorithm_adapter.h>
 #endif
 
@@ -240,7 +243,12 @@ WWINLINE float WWMath::Powf(float x, float y)
 WWINLINE float WWMath::Sqrt(float x)
 {
 #if USE_DETERMINISTIC_MATH
+#if defined(GENONLINE)
+	// GenOnline @performance arcticdolphin 16/12/2026 The CPU square root gives the same bits as the software one and costs far less.
+	return GenOnlineSqrtf(x);
+#else
 	return gm_sqrtf(x);
+#endif
 #else
 	return sqrtf(x);
 #endif
@@ -249,7 +257,12 @@ WWINLINE float WWMath::Sqrt(float x)
 WWINLINE double WWMath::Sqrt(double x)
 {
 #if USE_DETERMINISTIC_MATH
+#if defined(GENONLINE)
+	// GenOnline @performance arcticdolphin 16/12/2026 The CPU square root gives the same bits as the software one and costs far less.
+	return GenOnlineSqrt(x);
+#else
 	return gm_sqrt(x);
+#endif
 #else
 	return sqrt(x);
 #endif
@@ -258,7 +271,12 @@ WWINLINE double WWMath::Sqrt(double x)
 WWINLINE float WWMath::Sqrtf(float x)
 {
 #if USE_DETERMINISTIC_MATH
+#if defined(GENONLINE)
+	// GenOnline @performance arcticdolphin 16/12/2026 The CPU square root gives the same bits as the software one and costs far less.
+	return GenOnlineSqrtf(x);
+#else
 	return gm_sqrtf(x);
+#endif
 #else
 	return sqrtf(x);
 #endif
@@ -267,7 +285,12 @@ WWINLINE float WWMath::Sqrtf(float x)
 WWINLINE float WWMath::Inv_Sqrt_Legacy(float a)
 {
 #if USE_DETERMINISTIC_MATH
+#if defined(GENONLINE)
+	// GenOnline @performance arcticdolphin 16/12/2026 The CPU square root gives the same bits as the software one and costs far less.
+	return 1.0f / GenOnlineSqrtf(a);
+#else
 	return 1.0f / gm_sqrtf(a);
+#endif
 
 #elif defined(_MSC_VER) && defined(_M_IX86)
 	// Some 30% faster inverse square root than regular C++ compiled, from Intel's math library

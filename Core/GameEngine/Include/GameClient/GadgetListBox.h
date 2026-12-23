@@ -172,6 +172,12 @@ extern void GadgetListBoxReset( GameWindow *listbox );
 extern void GadgetListBoxBeginBatchAdd( GameWindow *listbox );
 extern void GadgetListBoxEndBatchAdd( GameWindow *listbox );
 
+// Places an image or a line of text narrower than its column with a ListboxAlign.
+extern void GadgetListBoxSetEntryAlign( GameWindow *listbox, Int row, Int column, Int align );
+// Marks a row that takes a click, so a list of text shows the Hand cursor over it.
+extern void GadgetListBoxSetEntryClickable( GameWindow *listbox, Int row, Bool clickable );
+extern Bool GadgetListBoxIsEntryClickable( GameWindow *listbox, Int row );
+
 // RAII Begin/End pair.
 class GadgetListBoxBatchAddScope
 {

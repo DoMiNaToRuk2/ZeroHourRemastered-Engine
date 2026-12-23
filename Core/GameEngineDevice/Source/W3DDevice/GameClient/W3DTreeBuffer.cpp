@@ -73,6 +73,7 @@ enum
 #include "GameLogic/PartitionManager.h"
 #include "GameClient/ClientRandomValue.h"
 #include "GameClient/FXList.h"
+#include "GameClient/MapLighting.h"
 #include "W3DDevice/GameClient/TerrainTex.h"
 #include "W3DDevice/GameClient/HeightMap.h"
 #include "W3DDevice/GameClient/W3DDynamicLight.h"
@@ -327,6 +328,39 @@ ShaderClass ShaderClass::_PresetAlpha2DShader(SC_ALPHA_2D);
 //         Private Functions
 //-----------------------------------------------------------------------------
 
+#if defined(GGC_RENDER_BACKEND_BGFX)
+extern "C" int GGC_GetBgfxSunShadowCullBox(float * center3, float * radius);
+extern "C" int GGC_GetBgfxSunShadowReach(const float * center3, float radius, float * reachCenter3, float * reachRadius);
+
+// GenOnline @bugfix bobtista 16/12/2026 An off camera tree inside the sun shadow cull sphere stays visible so its shadow reaches the visible ground.
+static Bool isInSunShadowCull(const SphereClass &bounds, const CameraClass *camera)
+{
+	float center[3] = { 0.0f, 0.0f, 0.0f };
+	float radius = 0.0f;
+	if (GGC_GetBgfxSunShadowCullBox(center, &radius) == 0 || radius <= 0.0f)
+	{
+		return false;
+	}
+	const float dx = bounds.Center.X - center[0];
+	const float dy = bounds.Center.Y - center[1];
+	const float dz = bounds.Center.Z - center[2];
+	const float reach = radius + bounds.Radius;
+	if (dx * dx + dy * dy + dz * dz > reach * reach)
+	{
+		return false;
+	}
+	// GenOnline @performance bobtista 16/12/2026 A tree whose shadow cannot reach the camera view casts nothing visible.
+	const float casterCenter[3] = { bounds.Center.X, bounds.Center.Y, bounds.Center.Z };
+	float reachCenter[3];
+	float reachRadius = 0.0f;
+	if (GGC_GetBgfxSunShadowReach(casterCenter, bounds.Radius, reachCenter, &reachRadius) == 0)
+	{
+		return true;
+	}
+	return !camera->Cull_Sphere(SphereClass(Vector3(reachCenter[0], reachCenter[1], reachCenter[2]), reachRadius));
+}
+#endif
+
 //=============================================================================
 // W3DTreeBuffer::cull
 //=============================================================================
@@ -352,6 +386,12 @@ void W3DTreeBuffer::cull(const CameraClass* camera)
 		// reach into the view is drawn too (no pixel of it is in the view; it casts into the shadow map)
 		if (!visible && DX8Wrapper_ShadowReachHook != nullptr && DX8Wrapper_ShadowReachHook(m_trees[curTree].bounds, camera))
 			visible = true;
+#if defined(GGC_RENDER_BACKEND_BGFX)
+		if (!visible)
+		{
+			visible = isInSunShadowCull(m_trees[curTree].bounds, camera);
+		}
+#endif
 		if (visible != m_trees[curTree].visible) {
 			m_trees[curTree].visible = visible;
 			m_anythingChanged = true;
@@ -808,7 +848,8 @@ void W3DTreeBuffer::loadTreesInVertexAndIndexBuffers(RefRenderObjListIterator* p
 	const ZhrWind::Params windParams = W3DRemasterWind_Params();
 	Int curTree = 0;
 	Int bNdx;
-	const GlobalData::TerrainLighting* objectLighting = TheGlobalData->m_terrainObjectsLighting[TheGlobalData->m_timeOfDay];
+	// GenOnline @feature arcticdolphin 18/12/2026 The object lights carry the local view's lighting adjustment.
+	const GlobalData::TerrainLighting* objectLighting = MapLightingObjects(TheGlobalData->m_timeOfDay);
 	StaticFoliage& cache = *m_staticFoliage;
 	for (bNdx = 0; bNdx < MAX_BUFFERS; bNdx++) {
 		m_curNumTreeVertices[bNdx] = 0;
@@ -1763,7 +1804,7 @@ void W3DTreeBuffer::drawTrees(CameraClass* camera, RefRenderObjListIterator* pDy
 		}
 	}
 
-	const auto* lights = TheGlobalData->m_terrainObjectsLighting[TheGlobalData->m_timeOfDay];
+	const auto* lights = MapLightingObjects(TheGlobalData->m_timeOfDay);
 	auto& cache = *m_staticFoliage;
 	if (memcmp(cache.lightKey, lights, sizeof(cache.lightKey))) {
 		cache.reset();

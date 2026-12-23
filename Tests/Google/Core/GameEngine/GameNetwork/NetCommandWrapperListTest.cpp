@@ -114,6 +114,25 @@ TEST_F(NetCommandWrapperListTest, DeliversAWrappedCommand)
 	EXPECT_EQ(readyCommandCount(m_list), 1);
 }
 
+#if defined(GENONLINE)
+TEST_F(NetCommandWrapperListTest, RejectsOnlyMismatchedWrappedCommandIds)
+{
+	for (UnsignedShort id : { UnsignedShort(WRAPPED_ID + 1), WRAPPED_ID }) {
+		auto *msg = newInstance(NetDestroyPlayerCommandMsg);
+		msg->setPlayerID(0);
+		msg->setID(id);
+		NetCommandRef *ref = NEW_NETCOMMANDREF(msg);
+		msg->detach();
+		std::vector<UnsignedByte> bytes(ref->getCommand()->getSizeForNetPacket());
+		bytes.resize(ref->getCommand()->copyBytesForNetPacket(bytes.data(), *ref));
+		deleteInstance(ref);
+		processChunk(m_list, 1, (UnsignedInt)bytes.size(), bytes);
+		EXPECT_EQ(readyCommandCount(m_list), id == WRAPPED_ID ? 1 : 0);
+		EXPECT_EQ(m_list->getPercentComplete(WRAPPED_ID), 0);
+	}
+}
+#endif
+
 TEST_F(NetCommandWrapperListTest, DropsAWrappedCommandOfUnknownType)
 {
 	ExpectedCrashes expected;

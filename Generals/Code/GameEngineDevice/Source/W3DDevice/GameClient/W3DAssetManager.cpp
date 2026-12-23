@@ -65,6 +65,7 @@
 #include "WW3D2/render2dsentence.h"
 #include "Common/PerfTimer.h"
 #include "Common/GlobalData.h"
+#include "GameNetwork/GenOnline/GenOnlineInit.h"
 
 
 //---------------------------------------------------------------------
@@ -931,6 +932,14 @@ void W3DAssetManager::Recolor_Vertex_Material(VertexMaterialClass *vmat, const i
 	rgb2.Y = rgb.Y;	//scale colors
 	rgb2.Z = rgb.Z;	//scale colors
 	vmat->Set_Diffuse(rgb2);
+
+	// GenOnline @feature arcticdolphin 18/12/2026 Unlit player colors give the house color as emitted light, so the map lighting does not darken or tint it.
+	if (GenOnlineServicesManager::Settings.Graphics_UnlitPlayerColors())
+	{
+		vmat->Set_Emissive(rgb);
+		vmat->Set_Ambient(Vector3(0.0f, 0.0f, 0.0f));
+		vmat->Set_Diffuse(Vector3(0.0f, 0.0f, 0.0f));
+	}
 }
 
 #ifdef DUMP_PERF_STATS

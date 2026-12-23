@@ -204,20 +204,9 @@ Int FramePacer::getActualFramesPerSecondLimit() const
 
 #endif
 #if defined(GENONLINE)
-// the most the menus and the shell map render at
-static const Int MENU_FPS_LIMIT = 60;
-
 Int FramePacer::getSituationCappedFramesPerSecondLimit(Int fps) const
 {
-	// A match renders at the chosen limit, uncapped included, the menus and the shell map gain nothing from more than 60.
-	const Bool inMatch = TheGameLogic != nullptr && TheGameLogic->isInGame() && TheGameLogic->getGameMode() != GAME_SHELL;
-	// 0 Hour Remastered smooth mode: the player's own render limit (RemasterMaxFPS) also holds in the menus and on the shell map,
-	// which draws every Remaster feature behind the menus (as before merge27). Without smooth mode Generals Online's 60 stays.
-	if (!inMatch && !m_smoothMotion)
-	{
-		fps = std::min<Int>(fps, MENU_FPS_LIMIT);
-	}
-
+	// GenOnline @tweak arcticdolphin 19/12/2026 The menus and the shell map render at the chosen limit like a match, the logic keeps its own rate.
 	// Without focus nobody watches the match at a high frame rate.
 	// 0 Hour Remastered built-in benchmark (-remasterBenchmark): the measured frames keep the chosen limit while another window has the focus.
 	if (TheGameEngine != nullptr && !TheGameEngine->isActive() && TheGlobalData->m_remasterBenchmarkSeconds <= 0)

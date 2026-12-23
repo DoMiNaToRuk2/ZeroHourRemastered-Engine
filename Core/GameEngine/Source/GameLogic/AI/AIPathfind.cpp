@@ -5248,6 +5248,76 @@ Path *Pathfinder::findClosestHierarchicalPath( Bool isHuman, const LocomotorSet&
 
 // TheSuperHackers @bugfix Mauller 20/11/2026 Restore hierarchical pathfinding so the coarse route constrains the fine search.
 // Fix boundary scanning and locomotor connectivity, select crossings per neighbouring zone, and correct bridge costs and failure cleanup.
+#if defined(GENONLINE)
+namespace
+{
+	// Remembers the lowest cost so far at which a coarse search expanded each zone of each zone block, cleared by a new generation number.
+	struct GenOnlineExpandedBlockZones
+	{
+		enum { ZONES_PER_BLOCK = 4 };
+		std::vector<UnsignedInt> generation;
+		std::vector<zoneStorageType> zones;
+		std::vector<UnsignedInt> costs;
+		std::vector<UnsignedByte> count;
+		UnsignedInt current = 0;
+		Int width = 0;
+
+		void begin(const ICoord2D &extent)
+		{
+			const size_t blocks = (size_t)std::max(extent.x, 0) * (size_t)std::max(extent.y, 0);
+			if (generation.size() < blocks)
+			{
+				generation.assign(blocks, 0);
+				zones.assign(blocks * ZONES_PER_BLOCK, 0);
+				costs.assign(blocks * ZONES_PER_BLOCK, 0);
+				count.assign(blocks, 0);
+			}
+			width = extent.x;
+			if (++current == 0)
+			{
+				std::fill(generation.begin(), generation.end(), 0u);
+				current = 1;
+			}
+		}
+
+		// Returns true when the zone of this block was expanded before at no higher cost and records the cost otherwise.
+		Bool testAndMark(Int blockX, Int blockY, zoneStorageType zone, UnsignedInt costSoFar)
+		{
+			if (blockX < 0 || blockY < 0 || blockX >= width)
+				return false;
+			const size_t block = (size_t)blockY * (size_t)width + (size_t)blockX;
+			if (block >= generation.size())
+				return false;
+			if (generation[block] != current)
+			{
+				generation[block] = current;
+				count[block] = 0;
+			}
+			zoneStorageType *blockZones = &zones[block * ZONES_PER_BLOCK];
+			UnsignedInt *blockCosts = &costs[block * ZONES_PER_BLOCK];
+			for (Int i = 0; i < count[block]; ++i)
+			{
+				if (blockZones[i] == zone)
+				{
+					if (costSoFar >= blockCosts[i])
+						return true;
+					blockCosts[i] = costSoFar;
+					return false;
+				}
+			}
+			if (count[block] < ZONES_PER_BLOCK)
+			{
+				blockCosts[count[block]] = costSoFar;
+				blockZones[count[block]++] = zone;
+			}
+			return false;
+		}
+	};
+
+	GenOnlineExpandedBlockZones s_genOnlineExpandedBlockZones;
+}
+#endif
+
 /**
  * Find a short, valid path between given locations.
  * Uses A* algorithm.
@@ -5451,6 +5521,14 @@ Path *Pathfinder::internal_findHierarchicalPath( Bool isHuman, const LocomotorSu
 	PathfindCell *closestCell = nullptr;
 	Real closestDistSqr = sqr(HUGE_DIST);
 
+#if defined(GENONLINE)
+	{
+		ICoord2D genOnlineBlockExtent;
+		m_zoneManager.getExtent(genOnlineBlockExtent);
+		s_genOnlineExpandedBlockZones.begin(genOnlineBlockExtent);
+	}
+#endif
+
 	//
 	// Continue search until "open" list is empty, or
 	// until goal is found.
@@ -5483,6 +5561,22 @@ Path *Pathfinder::internal_findHierarchicalPath( Bool isHuman, const LocomotorSu
 
 		ICoord2D zoneBlockExtent;
 		m_zoneManager.getExtent(zoneBlockExtent);
+
+#if defined(GENONLINE)
+		// GenOnline @performance arcticdolphin 17/12/2026 Every entry cell of a zone block was expanded again, so long coarse searches repeated their work about ten times unless the entry is cheaper.
+		if (!reachedGoal && s_genOnlineExpandedBlockZones.testAndMark(blockX, blockY, parentZone, parentCell->getCostSoFar()))
+		{
+			const Real repeatDx = IABS(goalCell->getXIndex()-parentCell->getXIndex());
+			const Real repeatDy = IABS(goalCell->getYIndex()-parentCell->getYIndex());
+			const Real repeatDistSqr = repeatDx*repeatDx+repeatDy*repeatDy;
+			if (repeatDistSqr < closestDistSqr) {
+				closestCell = parentCell;
+				closestDistSqr = repeatDistSqr;
+			}
+			parentCell->putOnClosedList( m_closedList );
+			continue;
+		}
+#endif
 
 		if (!reachedGoal && m_zoneManager.interactsWithBridge(parentCell->getXIndex(), parentCell->getYIndex())) {
 			Int i;

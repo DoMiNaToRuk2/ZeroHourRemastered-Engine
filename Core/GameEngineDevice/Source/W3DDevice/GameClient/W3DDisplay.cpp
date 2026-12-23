@@ -53,6 +53,7 @@ static void drawFramerateBar();
 #include "Common/ThingFactory.h"
 #include "Common/GlobalData.h"
 #include "Common/OptionPreferences.h"
+#include "GameClient/MapLighting.h"
 #include "Common/PerfTimer.h"
 #include "Common/FileSystem.h"
 #include "Common/LocalFileSystem.h"
@@ -126,6 +127,7 @@ void W3DRemasterGlowTracers_Demo();	// W3DTracerDraw.cpp (glowing tracers testin
 #if defined(GENONLINE)
 #include "WW3D2/dx8wrapper.h"
 #include "GameNetwork/GenOnline/GenOnlineInit.h"
+#include "W3DDevice/GameClient/GenOnlineW3DAssetFiles.h"
 #include "Common/GameEngine.h"
 #endif
 #include "WWLib/TARGA.h"
@@ -1092,6 +1094,37 @@ void W3DDisplay::setGamma(Real gamma, Real bright, Real contrast, Bool calibrate
 	Renderer::Set_Gamma(gamma,bright,contrast,calibrate, false);
 }
 
+#if defined(GENONLINE)
+// GenOnline @feature arcticdolphin 17/12/2026 The bgfx backend takes every level of the menu, the D3D8 device is asked.
+UnsignedInt W3DDisplay::getMaxAntiAliasLevel(Bool windowed)
+{
+#if defined(GGC_RENDER_BACKEND_BGFX)
+	(void)windowed;
+	return 8;
+#else
+	return DX8Wrapper::Get_GenOnline_Max_MSAA(windowed != FALSE);
+#endif
+}
+
+UnsignedInt W3DDisplay::getMaxAnisotropy()
+{
+#if defined(GGC_RENDER_BACKEND_BGFX)
+	return 16;
+#else
+	return DX8Wrapper::Get_GenOnline_Max_Anisotropy();
+#endif
+}
+
+Bool W3DDisplay::presentsThroughShader()
+{
+#if defined(GGC_RENDER_BACKEND_BGFX)
+	return TRUE;
+#else
+	return DX8Wrapper::Is_GenOnline_Shader_Gamma();
+#endif
+}
+#endif
+
 /** Set resolution of display */
 //=============================================================================
 Bool W3DDisplay::setDisplayMode( UnsignedInt xres, UnsignedInt yres, UnsignedInt bitdepth, Bool windowed )
@@ -1390,6 +1423,9 @@ void W3DDisplay::init()
 
 	// init the Westwood math library
 	WWMath::Init();
+#if defined(GENONLINE)
+	GenOnlineRegisterW3DAssetFiles();
+#endif
 
 	if (!TheGlobalData->m_headless)
 	{
@@ -3484,7 +3520,9 @@ void W3DDisplay::enableLetterBox(Bool enable)
 //=============================================================================
 void W3DDisplay::setTimeOfDay( TimeOfDay tod )
 {
-	const GlobalData::TerrainLighting *ol=&TheGlobalData->m_terrainObjectsLighting[tod][0];
+	// GenOnline @feature arcticdolphin 18/12/2026 The object lights carry the local view's lighting adjustment.
+	const GlobalData::TerrainLighting *objectLighting = MapLightingObjects(tod);
+	const GlobalData::TerrainLighting *ol=&objectLighting[0];
 
 	if( m_3DScene )
 	{
@@ -3495,7 +3533,7 @@ void W3DDisplay::setTimeOfDay( TimeOfDay tod )
 	{
 		if( m_myLight[i] )
 		{
-			ol=&TheGlobalData->m_terrainObjectsLighting[tod][i];
+			ol=&objectLighting[i];
 
 			m_myLight[i]->Set_Ambient( Vector3( 0.0f, 0.0f, 0.0f ) );
 			m_myLight[i]->Set_Diffuse( Vector3(ol->diffuse.red, ol->diffuse.green, ol->diffuse.blue ) );

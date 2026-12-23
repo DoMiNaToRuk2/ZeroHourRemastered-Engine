@@ -284,14 +284,18 @@ TEST(GenOnlineGroups, FriendChatsAddAndLeaveButStaffChatsDoNotLeave)
 	EXPECT_FALSE(ChatGroupActionsFor(chat, 1).leave);
 }
 
-TEST(GenOnlineGroups, ClanTagShapeIsTwoToFiveLettersOrDigits)
+TEST(GenOnlineGroups, ClanTagShapeIsTwoToFiveCharactersWithoutSpaces)
 {
 	EXPECT_TRUE(ClanTagLooksValid("GO"));
 	EXPECT_TRUE(ClanTagLooksValid("Wolf5"));
+	EXPECT_TRUE(ClanTagLooksValid("A-B"));
+	EXPECT_TRUE(ClanTagLooksValid("[AB]"));
+	EXPECT_TRUE(ClanTagLooksValid("\xCE\x91\xCE\x92\xCE\x93\xCE\x94\xCE\x95"));
+	EXPECT_FALSE(ClanTagLooksValid("\xCE\x91\xCE\x92\xCE\x93\xCE\x94\xCE\x95\xCE\x96"));
 	EXPECT_FALSE(ClanTagLooksValid("A"));
 	EXPECT_FALSE(ClanTagLooksValid("TOOLONG"));
 	EXPECT_FALSE(ClanTagLooksValid("A B"));
-	EXPECT_FALSE(ClanTagLooksValid("A-B"));
+	EXPECT_FALSE(ClanTagLooksValid("A\tB"));
 	EXPECT_FALSE(ClanTagLooksValid(""));
 }
 

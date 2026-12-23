@@ -48,6 +48,8 @@
 #include "GameNetwork/NetCommandWrapperList.h"
 #include "GameNetwork/networkutil.h"
 #if defined(GENONLINE)
+#include "Common/AdaptiveQuality.h"
+#include "Common/LogicCapacityModel.h"
 #include "GameNetwork/TransportFactory.h"
 #endif
 #include "GameLogic/GameLogic.h"
@@ -70,6 +72,11 @@
 #include "GameNetwork/GenOnline/RunAheadCeiling.h"
 #include "GameNetwork/GenOnline/GenOnlineMapArchive.h"
 #include "GameNetwork/GenOnline/GenOnlineMatchEvents.h"
+#include "GameNetwork/GenOnline/GenOnlineBridge.h"
+#include "GameNetwork/GenOnline/SignedBytes.h"
+#include "GameNetwork/NetPacket.h"
+#include "GameNetwork/GenOnline/GenOnlineLobbyInterface.h"
+#include "GameNetwork/GenOnline/GenOnlineReferee.h"
 #include "GameClient/GenOnlineChatWrap.h"
 
 #include <algorithm>
@@ -408,6 +415,8 @@ void ConnectionManager::init()
 	}
 #if defined(GENONLINE)
 	m_currentSenderSlot = -1;
+	m_currentSenderWasBridged = FALSE;
+	m_ingestingProof = FALSE;
 #endif
 
 	for (i = 0; i < MAX_SLOTS; ++i) {
@@ -425,6 +434,7 @@ void ConnectionManager::init()
 		m_latencyAverages[i] = 0.0; // using zero since all floating point standards should be able to specify 0.0 accurately.
 #if defined(GENONLINE)
 		m_runAheadMetricsReceived[i] = FALSE;
+		m_logicCapacity[i] = LogicCapacityModel::UNKNOWN;
 #endif
 	}
 	m_smallestPacketArrivalCushion = -1;
@@ -472,6 +482,9 @@ void ConnectionManager::init()
 		m_ctlReportLate[ctl] = 0;
 		m_ctlReportStall[ctl] = 0;
 		m_ctlReportTime[ctl] = 0;
+		m_refereeParticipation[ctl] = GenOnlineReferee::Participation();
+		m_bridgeAskedMs[ctl] = 0;
+		m_bridgeAskedFrame[ctl] = 0;
 		m_lastHeardMs[ctl] = 0;
 		m_leaveOrderFrame[ctl] = 0;
 		m_paceLastFreshMs[ctl] = 0;
@@ -598,6 +611,7 @@ void ConnectionManager::reset()
 #if defined(GENONLINE)
 	for (i = 0; i < (UnsignedInt)MAX_SLOTS; ++i) {
 		m_runAheadMetricsReceived[i] = FALSE;
+		m_logicCapacity[i] = LogicCapacityModel::UNKNOWN;
 	}
 #endif
 
@@ -961,7 +975,7 @@ Bool ConnectionManager::isCommandFromSender(NetCommandMsg *msg, Int senderSlot) 
 	}
 	// late frames of a removed player: acked, then ignored
 	if (nameOk && cls == 1 && m_connections[claimedSlot] == nullptr
-		&& m_signerUserID[claimedSlot] >= 0 && IsCommandSynchronized(msg->getNetCommandType())) {
+		&& signerUserID(claimedSlot) >= 0 && IsCommandSynchronized(msg->getNetCommandType())) {
 		return TRUE;
 	}
 
@@ -991,20 +1005,11 @@ static MatchKeys *activeMatchKeys() {
 }
 
 static void appendBytes(std::vector<UnsignedByte> &out, UnsignedInt64 value, Int count) {
-	for (Int i = 0; i < count; ++i) {
-		out.push_back((UnsignedByte)(value >> (8 * i)));
-	}
+	GenOnlineSignedBytes::AppendLittleEndian(out, value, count);
 }
 
 static void appendSignedHeader(std::vector<UnsignedByte> &out, Char kind, UnsignedInt64 matchID, Int64 userID, Int slot) {
-	out.push_back('G');
-	out.push_back('O');
-	out.push_back('S');
-	out.push_back((UnsignedByte)kind);
-	out.push_back(1); // version
-	appendBytes(out, matchID, 8);
-	appendBytes(out, (UnsignedInt64)userID, 8);
-	out.push_back((UnsignedByte)slot);
+	GenOnlineSignedBytes::AppendHeader(out, kind, matchID, userID, slot);
 }
 
 // The command as the full packet format writes it, without the relay mask that differs per hop.
@@ -1034,6 +1039,7 @@ void ConnectionManager::clearSignatureState(Bool releaseChats) {
 	for (Int slot = 0; slot < MAX_SLOTS; ++slot) {
 		m_frameSignatures[slot].assign(FRAME_DATA_LENGTH, FrameSignature());
 		m_nextRelayedWrapper[slot] = 0;
+		m_bridgedWrappers[slot].reset();
 		m_signerUserID[slot] = -1;
 		for (Int wrapper = 0; wrapper < RELAYED_WRAPPER_COUNT; ++wrapper) {
 			m_relayedWrappers[slot][wrapper].used = FALSE;
@@ -1081,7 +1087,7 @@ Int64 ConnectionManager::signerUserID(Int slot) {
 	return m_signerUserID[slot];
 }
 
-void ConnectionManager::noteFramePassedOn(Int author, UnsignedInt frame, Int relayedBy, Bool changesFrame) {
+void ConnectionManager::noteFramePassedOn(Int author, UnsignedInt frame, Int relayedBy, Bool changesFrame, Bool bridgeAuthorized) {
 	if (author < 0 || author >= MAX_SLOTS || author == (Int)m_localSlot) {
 		return;
 	}
@@ -1090,8 +1096,9 @@ void ConnectionManager::noteFramePassedOn(Int author, UnsignedInt frame, Int rel
 	}
 	FrameSignature &entry = frameSignatureFor(author, frame);
 	entry.relayed = TRUE;
+	entry.bridgeAuthorized = entry.bridgeAuthorized || bridgeAuthorized;
 	entry.relayedBy = relayedBy;
-	if (changesFrame) {
+	if (changesFrame || bridgeAuthorized) {
 		entry.verified = FALSE;
 	}
 }
@@ -1116,10 +1123,13 @@ void ConnectionManager::noteWrapperPassedOn(NetCommandMsg *wrapper, Int relayedB
 }
 
 Int ConnectionManager::wrapperPassedOnBy(NetCommandMsg *msg) {
+	m_currentSenderWasBridged = FALSE;
 	const Int author = (Int)msg->getPlayerID();
 	if (author < 0 || author >= MAX_SLOTS) {
 		return -2;
 	}
+	m_currentSenderWasBridged = m_bridgedWrappers[author].test(msg->getID());
+	m_bridgedWrappers[author].reset(msg->getID());
 	for (Int i = 0; i < RELAYED_WRAPPER_COUNT; ++i) {
 		if (m_relayedWrappers[author][i].used && m_relayedWrappers[author][i].wrappedCommandID == msg->getID()) {
 			m_relayedWrappers[author][i].used = FALSE;
@@ -1170,7 +1180,7 @@ Bool ConnectionManager::buildSignedCommand(Int slot, NetCommandMsg *msg, std::ve
 
 void ConnectionManager::signLocalFrame(NetFrameCommandMsg *frameInfo) {
 	MatchKeys *keys = activeMatchKeys();
-	if (keys == nullptr || frameInfo->getCommandCount() == 0) {
+	if (keys == nullptr) {
 		return;
 	}
 
@@ -1180,6 +1190,210 @@ void ConnectionManager::signLocalFrame(NetFrameCommandMsg *frameInfo) {
 		return;
 	}
 	frameInfo->setSignature(signature);
+	// The service verifies bridged frames itself, the proof is kept only while a bridge is up.
+	if (GenOnlineBridge::Book().Active(keys->GetMatchID())) {
+		GenOnlineBridge::Proofs().Record(keys->GetMatchID(), frameInfo->getExecutionFrame(), data, signature);
+	}
+}
+
+// The service asks for a proof of a local frame during a stall confirmation and passes on the proofs it verified.
+void ConnectionManager::serviceFrameProofs() {
+	MatchKeys *keys = activeMatchKeys();
+	if (keys == nullptr || TheGameLogic == nullptr) {
+		return;
+	}
+	const uint64_t match = keys->GetMatchID();
+	for (const auto &request : GenOnlineBridge::Proofs().TakeRequests(match)) {
+		const Int accuser = slotForUserID(request.first);
+		if (accuser < 0 || accuser >= MAX_SLOTS || accuser == (Int)m_localSlot || m_connections[accuser] == nullptr) {
+			continue;
+		}
+		const Bool tooOld = request.second + FRAMES_TO_KEEP < TheGameLogic->getFrame();
+		if (!tooOld && request.second > m_lastFrameInfoSent) {
+			GenOnlineBridge::Proofs().Request(match, request.first, request.second); // the frame is not final here yet
+			continue;
+		}
+		GenOnlineBridge::FrameProof proof;
+		proof.frame = request.second;
+		const Bool proven = !tooOld && buildSignedFrame(m_localSlot, request.second, proof.signedBytes)
+			&& keys->Sign(&proof.signedBytes[0], proof.signedBytes.size(), proof.signature.data());
+		GenOnlineBridge::FrameProof counter;
+		const Bool countered = buildCounterProof(accuser, counter);
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "[REFEREE] asked to prove frame %u to slot %d: %s, counter proof frame %d", request.second, accuser,
+			proven ? "proven" : "cannot be proven here", countered ? (Int)counter.frame : -1);
+		if (countered) {
+			GenOnlineBridge::Proofs().CounterTo(match, request.first, std::move(counter));
+		}
+		if (proven) {
+			GenOnlineBridge::Proofs().OfferTo(match, request.first, std::move(proof));
+			sendSingleFrameToPlayer((UnsignedInt)accuser, request.second, TRUE);
+		} else if (countered && m_lastFrameInfoSent + FRAMES_TO_KEEP >= TheGameLogic->getFrame()) {
+			sendSingleFrameToPlayer((UnsignedInt)accuser, m_lastFrameInfoSent, TRUE); // a packet to carry the counter proof
+		}
+	}
+	for (const auto &received : GenOnlineBridge::Proofs().TakeReceived(match)) {
+		const Int slot = slotForUserID(received.first);
+		if (slot >= 0 && slot < MAX_SLOTS && slot != (Int)m_localSlot && !ingestFrameProof(slot, received.second)) {
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "[REFEREE] rejected the proof of frame %u from slot %d", received.second.frame, slot);
+		}
+	}
+}
+
+// The newest frame of slot held here with its own signature that checks out, the proof of how far that player got.
+Bool ConnectionManager::buildCounterProof(Int slot, GenOnlineBridge::FrameProof &out) {
+	MatchKeys *keys = activeMatchKeys();
+	if (keys == nullptr || m_frameData[slot] == nullptr || TheGameLogic == nullptr) {
+		return FALSE;
+	}
+	const UnsignedInt current = TheGameLogic->getFrame();
+	const UnsignedInt first = (current > (UnsignedInt)FRAMES_TO_KEEP) ? current - FRAMES_TO_KEEP : 0;
+	const int64_t frame = GenOnlineBridge::NewestFrame(first, current + FRAME_DATA_LENGTH - 1, [&](uint32_t candidate) {
+		FrameSignature *entry = findFrameSignature(slot, candidate);
+		if (entry == nullptr || !entry->haveSignature || !buildSignedFrame(slot, candidate, out.signedBytes)) {
+			return false;
+		}
+		return keys->Verify(signerUserID(slot), &out.signedBytes[0], out.signedBytes.size(), entry->signature);
+	});
+	if (frame < 0) {
+		return FALSE;
+	}
+	out.frame = (uint32_t)frame;
+	memcpy(out.signature.data(), findFrameSignature(slot, (UnsignedInt)frame)->signature, SIGNATURE_BYTES);
+	return TRUE;
+}
+
+// The relay a command of author has when its own packet brings it, so the packet router passes a proven frame on as well.
+SlotMaskType ConnectionManager::receivedRelayOf(Int author) {
+	if (m_packetRouterSlot == m_localSlot && !isDirectSendActive()) {
+		return (SlotMaskType)(AllSlotsMask() & ~(1 << author));
+	}
+	return (SlotMaskType)(1 << m_localSlot);
+}
+
+// A frame the service verified goes through the normal receive path as if the bridged packet of its author carried it.
+Bool ConnectionManager::ingestFrameProof(Int slot, const GenOnlineBridge::FrameProof &proof) {
+	MatchKeys *keys = activeMatchKeys();
+	GenOnlineSignedBytes::SignedFrame frame;
+	if (keys == nullptr || m_frameData[slot] == nullptr || m_connections[slot] == nullptr || !GenOnlineSignedBytes::ParseFrame(proof.signedBytes, frame) || frame.frame != proof.frame) {
+		return FALSE;
+	}
+	const Bool names = GenOnlineBridge::ProofNamesFrame(keys->GetMatchID(), slot, signerUserID(slot), frame.matchID, frame.slot, frame.userID,
+		frame.frame, TheGameLogic->getFrame(), FRAME_DATA_LENGTH);
+	if (!names || !keys->Verify(signerUserID(slot), &proof.signedBytes[0], proof.signedBytes.size(), proof.signature.data())) {
+		return FALSE;
+	}
+	const UnsignedInt count = m_frameData[slot]->getFrameCommandCount(frame.frame);
+	const Bool complete = (count != (UnsignedInt)-1) && (count == m_frameData[slot]->getCommandCount(frame.frame));
+	FrameSignature *entry = findFrameSignature(slot, frame.frame);
+	const Bool settled = (entry == nullptr) || !entry->relayed || entry->verified;
+	std::vector<UnsignedByte> held;
+	const Bool builtHeld = complete && buildSignedFrame(slot, frame.frame, held);
+	const Bool sameBytes = builtHeld && (held == proof.signedBytes);
+	const Bool heldVerifies = builtHeld && !settled && !sameBytes && entry->haveSignature
+		&& keys->Verify(signerUserID(slot), &held[0], held.size(), entry->signature);
+	switch (GenOnlineBridge::DecideFrameProof(names, complete, settled, sameBytes, heldVerifies)) {
+		case GenOnlineBridge::FrameProofAction::Reject:
+			return FALSE;
+		case GenOnlineBridge::FrameProofAction::Ignore:
+			return TRUE;
+		case GenOnlineBridge::FrameProofAction::StoreSignature:
+			storeFrameSignature(slot, frame.frame, proof.signature.data(), TRUE);
+			return TRUE;
+		case GenOnlineBridge::FrameProofAction::Equivocation:
+			// The held copy is what the other players run, replacing it here would desync the match.
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "[SECURITY] slot %d signed two different versions of frame %u (equivocation), the held copy stays", slot, frame.frame);
+			return TRUE;
+		case GenOnlineBridge::FrameProofAction::Replace:
+		case GenOnlineBridge::FrameProofAction::Ingest:
+			break;
+	}
+
+	NetCommandList *list = newInstance(NetCommandList);
+	list->init();
+	const SlotMaskType relay = receivedRelayOf(slot);
+	Bool parsed = TRUE;
+	for (size_t i = 0; i < frame.commands.size() && parsed; ++i) {
+		NetCommandRef *ref = NetPacket::ConstructNetCommandMsgFromRawData(&proof.signedBytes[frame.commands[i].first], (UnsignedInt)frame.commands[i].second);
+		NetCommandMsg *msg = (ref != nullptr) ? ref->getCommand() : nullptr;
+		parsed = (msg != nullptr) && (msg->getPlayerID() == (UnsignedInt)slot) && (msg->getExecutionFrame() == frame.frame)
+			&& IsCommandSynchronized(msg->getNetCommandType()) && (msg->getNetCommandType() != NETCOMMANDTYPE_FRAMEINFO);
+		NetCommandRef *added = parsed ? list->addMessage(msg) : nullptr;
+		if (added != nullptr) {
+			added->setRelay(relay);
+		}
+		if (ref != nullptr) {
+			deleteInstance(ref);
+		}
+	}
+	if (!parsed) {
+		deleteInstance(list);
+		return FALSE;
+	}
+
+	// The frame held other commands or only part of them, the proven frame takes its place whole.
+	if ((count != (UnsignedInt)-1) || (m_frameData[slot]->getCommandCount(frame.frame) != 0)) {
+		m_frameData[slot]->resetFrame(frame.frame, FALSE);
+		if (entry != nullptr) {
+			*entry = FrameSignature();
+			entry->used = TRUE;
+			entry->frame = frame.frame;
+			entry->relayedBy = -1;
+		}
+	}
+
+	NetFrameCommandMsg *frameInfo = newInstance(NetFrameCommandMsg);
+	frameInfo->setExecutionFrame(frame.frame);
+	frameInfo->setCommandCount(frame.commandCount);
+	frameInfo->setPlayerID(slot);
+	frameInfo->setID(generateImpersonatedCommandID(slot, frame.frame));
+	frameInfo->setSignature(proof.signature.data());
+	NetCommandRef *addedInfo = list->addMessage(frameInfo);
+	if (addedInfo != nullptr) {
+		addedInfo->setRelay(relay);
+	}
+	frameInfo->detach();
+
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "[REFEREE] took frame %u of slot %d with %d commands from its verified proof", frame.frame, slot, (Int)frame.commandCount);
+	m_currentSenderSlot = slot;
+	m_currentSenderWasBridged = TRUE;
+	m_ingestingProof = TRUE;
+	for (NetCommandRef *cmd = list->getFirstMessage(); cmd != nullptr; cmd = cmd->getNext()) {
+		receiveCommand(cmd, slot);
+	}
+	m_ingestingProof = FALSE;
+	m_currentSenderSlot = -1;
+	m_currentSenderWasBridged = FALSE;
+	deleteInstance(list);
+	return TRUE;
+}
+
+// What doRelay does with one command from senderSlot, -2 when the transport cannot say who sent it.
+void ConnectionManager::receiveCommand(NetCommandRef *cmd, Int senderSlot) {
+	if (senderSlot >= 0 && !isCommandFromSender(cmd->getCommand(), senderSlot)) {
+		return; // not acked and not processed
+	}
+	if (CommandRequiresAck(cmd->getCommand())) {
+		ackCommand(cmd, m_localSlot);
+		if (isDuplicateCommand(cmd->getCommand())) {
+			return; // a redundant copy, acked again in case the first ack was lost
+		}
+	}
+	if (senderSlot >= 0 && cmd->getCommand()->getNetCommandType() == NETCOMMANDTYPE_WRAPPER) {
+		auto *wrapper = static_cast<NetWrapperCommandMsg *>(cmd->getCommand());
+		const Int author = (Int)wrapper->getPlayerID();
+		if (author < 0 || author >= MAX_SLOTS) {
+			return;
+		}
+		if (m_currentSenderWasBridged) {
+			m_bridgedWrappers[author].set(wrapper->getWrappedCommandID());
+		}
+		if (author != senderSlot) {
+			noteWrapperPassedOn(wrapper, senderSlot);
+		}
+	}
+	if (!processNetCommand(cmd)) {
+		sendRemoteCommand(cmd);
+	}
 }
 
 void ConnectionManager::signLocalChat(NetChatCommandMsg *chat) {
@@ -1294,8 +1508,11 @@ Bool ConnectionManager::isPassedOnFrameAuthentic(Int slot, UnsignedInt frame) {
 	if (entry == nullptr || !entry->relayed || entry->verified || !TheNetwork->matchKeysRequired()) {
 		return TRUE;
 	}
-	if (m_frameData[slot]->getFrameCommandCount(frame) == 0) {
-		return TRUE;
+	if (m_frameData[slot]->getFrameCommandCount(frame) == 0 && !entry->haveSignature && !entry->bridgeAuthorized)
+	{
+		auto* lobby = GenOnlineServicesManager::GetInterface<GenOnlineLobbyInterface>();
+		if (lobby == nullptr || !GenOnlineBridge::Book().Active(lobby->GetCurrentMatchID()))
+			return TRUE;
 	}
 
 	const char *problem = nullptr;
@@ -1497,6 +1714,9 @@ void ConnectionManager::doRelay() {
 			m_currentSenderSlot = getSlotOfAddress(m_transport->m_inBuffer[i].addr, m_transport->m_inBuffer[i].port);
 #endif
 #endif
+#if defined(GENONLINE)
+				m_currentSenderWasBridged = m_transport->m_inBufferBridged[i];
+#endif
 
 #endif
 			// Iterate through the commands in this packet and send them to the proper connections.
@@ -1507,28 +1727,23 @@ void ConnectionManager::doRelay() {
 
 #endif
 #if defined(GENONLINE)
-				if (senderSlot == -1 || (senderSlot >= 0 && !isCommandFromSender(cmd->getCommand(), senderSlot))) {
+				if (senderSlot == -1) {
 					continue; // not acked and not processed
 				}
-				if (senderSlot >= 0 && cmd->getCommand()->getNetCommandType() == NETCOMMANDTYPE_WRAPPER && (Int)cmd->getCommand()->getPlayerID() != senderSlot) {
-					noteWrapperPassedOn(cmd->getCommand(), senderSlot);
-				}
-#endif
+				receiveCommand(cmd, senderSlot);
+#else
 
 				if (CommandRequiresAck(cmd->getCommand())) {
 					ackCommand(cmd, m_localSlot);
-#if defined(GENONLINE)
-					if (isDuplicateCommand(cmd->getCommand())) {
-						continue; // a redundant copy, acked again in case the first ack was lost
-					}
-#endif
 				}
 				if (!processNetCommand(cmd)) {
 					sendRemoteCommand(cmd);
 				}
+#endif
 			}
 #if defined(GENONLINE)
 			m_currentSenderSlot = -1;
+				m_currentSenderWasBridged = FALSE;
 #endif
 
 			deleteInstance(cmdList);
@@ -1544,6 +1759,9 @@ void ConnectionManager::doRelay() {
 #if defined(GENONLINE)
 #if !RETAIL_COMPATIBLE_NETWORKING
 	m_currentSenderSlot = -1;
+#endif
+#if defined(GENONLINE)
+	m_currentSenderWasBridged = FALSE;
 #endif
 
 #endif
@@ -1571,6 +1789,7 @@ void ConnectionManager::doRelay() {
 	}
 #if defined(GENONLINE)
 	m_currentSenderSlot = -1;
+	m_currentSenderWasBridged = FALSE;
 #endif
 
 	deleteInstance(cmdList);
@@ -1802,6 +2021,9 @@ void ConnectionManager::processRunAheadMetrics(NetRunAheadMetricsCommandMsg *msg
 		m_fpsAverages[playerID] = msg->getAverageFps();
 #if defined(GENONLINE)
 		m_runAheadMetricsReceived[playerID] = TRUE;
+		if (msg->getLogicCapacity() != LogicCapacityModel::UNKNOWN) {
+			m_logicCapacity[playerID] = msg->getLogicCapacity();
+		}
 #endif
 #if defined(GENONLINE)
 		if (timeGetTime() >= m_ctlIgnoreUntil) {
@@ -2164,6 +2386,31 @@ void ConnectionManager::processTimeOutGameStart( NetCommandMsg *msg )
 /**
  * Another client has sent us the command count for a new frame.
  */
+#if defined(GENONLINE)
+Bool ConnectionManager::hasPeerFrameForReferee(Int slot, UnsignedInt frame)
+{
+	if (slot < 0 || slot >= MAX_SLOTS || m_frameData[slot] == nullptr ||
+		!m_refereeParticipation[slot].Covers(frame) ||
+		m_frameData[slot]->getCommandCount(frame) != m_frameData[slot]->getFrameCommandCount(frame) ||
+		!isPassedOnFrameAuthentic(slot, frame))
+		return FALSE;
+
+	m_refereeParticipation[slot].ConfirmCurrentFrame(GenOnlineReferee::NowMs());
+	return TRUE;
+}
+
+void ConnectionManager::startRefereeParticipation(int64_t now)
+{
+	for (Int slot = 0; slot < MAX_SLOTS; ++slot)
+	{
+		if (slot != (Int)m_localSlot && isPlayerConnected(slot))
+		{
+			m_refereeParticipation[slot].Start(now);
+		}
+	}
+}
+#endif
+
 void ConnectionManager::processFrameInfo(NetFrameCommandMsg *msg) {
 	//stupid frame info, why don't you process yourself?
 
@@ -2173,21 +2420,27 @@ void ConnectionManager::processFrameInfo(NetFrameCommandMsg *msg) {
 		if (m_frameData[playerID] != nullptr) {
 #if defined(GENONLINE)
 			if (msg->hasSignature()) {
-				storeFrameSignature((Int)playerID, msg->getExecutionFrame(), msg->getSignature(), m_currentSenderSlot == (Int)playerID);
+				storeFrameSignature((Int)playerID, msg->getExecutionFrame(), msg->getSignature(), m_currentSenderSlot == (Int)playerID && !m_currentSenderWasBridged);
 			}
-			if (m_currentSenderSlot >= 0 && (Int)playerID != m_currentSenderSlot) {
-				noteFramePassedOn((Int)playerID, msg->getExecutionFrame(), m_currentSenderSlot, m_frameData[playerID]->getFrameCommandCount(msg->getExecutionFrame()) != msg->getCommandCount());
+			if (m_currentSenderSlot >= 0 && GenOnlineBridge::RequiresFrameSignature(m_currentSenderWasBridged, m_currentSenderSlot, (Int)playerID)) {
+				noteFramePassedOn((Int)playerID, msg->getExecutionFrame(), m_currentSenderSlot, m_frameData[playerID]->getFrameCommandCount(msg->getExecutionFrame()) != msg->getCommandCount(), m_currentSenderWasBridged);
 			}
 #endif
 //			DEBUG_LOG(("ConnectionManager::processFrameInfo - player %d, frame %d, command count %d, received on frame %d", playerID, msg->getExecutionFrame(), msg->getCommandCount(), TheGameLogic->getFrame()));
 #if defined(GENONLINE)
+			m_refereeParticipation[playerID].NoteFrame(msg->getExecutionFrame());
+			if (m_currentSenderSlot == (Int)playerID && playerID != (UnsignedInt)m_localSlot)
+			{
+				m_refereeParticipation[playerID].ObserveFrame(msg->getExecutionFrame(), GenOnlineReferee::NowMs());
+			}
 			// a redundant copy of a frame that was already seen says nothing about how early frames arrive
 			NetCommandList *frameCommands = m_frameData[playerID]->getFrameCommandList(msg->getExecutionFrame());
 			const Bool isCopy = (frameCommands != nullptr) && (frameCommands->findMessage(msg) != nullptr);
 #endif
 			m_frameData[playerID]->setFrameCommandCount(msg->getExecutionFrame(), msg->getCommandCount());
 #if defined(GENONLINE)
-			if (!isCopy && (playerID != (UnsignedInt)m_localSlot) && (TheGameLogic != nullptr)) {
+			// a proven frame says nothing about pacing, its own copy counts when it arrives
+			if (!isCopy && !m_ingestingProof && (playerID != (UnsignedInt)m_localSlot) && (TheGameLogic != nullptr)) {
 				const Int cushion = (Int)msg->getExecutionFrame() - (Int)TheGameLogic->getFrame();
 				const time_t cushionTime = timeGetTime();
 				m_cushionStats[playerID].note(cushion, cushionTime);
@@ -2376,6 +2629,11 @@ PlayerLeaveCode ConnectionManager::processPlayerLeave(NetPlayerLeaveCommandMsg *
 
 	PlayerLeaveCode code = disconnectPlayer(playerID);
 	DEBUG_LOG(("ConnectionManager::processPlayerLeave() - just disconnected player %d with ret code %d", playerID, code));
+#if defined(GENONLINE) && !RETAIL_COMPATIBLE_NETWORKING
+	if (m_disconnectManager != nullptr) {
+		m_disconnectManager->noteAuthorityChange();
+	}
+#endif
 	if (code == PLAYERLEAVECODE_PACKETROUTER)
 		resendPendingCommands();
 
@@ -2567,8 +2825,8 @@ void ConnectionManager::sendRemoteCommand(NetCommandRef *msg) {
 			frameDataMgr->addNetCommandMsg(msg->getCommand());
 #endif
 #if defined(GENONLINE)
-			if (isNew && m_currentSenderSlot >= 0 && (Int)playerID != m_currentSenderSlot) {
-				noteFramePassedOn((Int)playerID, msg->getCommand()->getExecutionFrame(), m_currentSenderSlot, TRUE);
+			if (isNew && m_currentSenderSlot >= 0 && GenOnlineBridge::RequiresFrameSignature(m_currentSenderWasBridged, m_currentSenderSlot, (Int)playerID)) {
+				noteFramePassedOn((Int)playerID, msg->getCommand()->getExecutionFrame(), m_currentSenderSlot, TRUE, m_currentSenderWasBridged);
 			}
 			// GenOnline @bugfix arcticdolphin 15/12/2026 A player's own leave order says on which frame it leaves, which the disconnect handling waits for.
 			if (msg->getCommand()->getNetCommandType() == NETCOMMANDTYPE_PLAYERLEAVE
@@ -2641,6 +2899,12 @@ void ConnectionManager::update(Bool isInGame) {
 		return;
 	}
 
+	#if defined(GENONLINE)
+	if (isInGame)
+	{
+		startRefereeParticipation(GenOnlineReferee::NowMs());
+	}
+	#endif
 	m_transport->doRecv();
 
 	if (isInGame) {
@@ -2649,6 +2913,9 @@ void ConnectionManager::update(Bool isInGame) {
 
 	// take the packets from the transport, break them up into commands, and give them to the appropriate connections.
 	doRelay();
+#if defined(GENONLINE)
+	serviceFrameProofs();
+#endif
 
 	// send any necessary keep-alive packets.
 	doKeepAlive();
@@ -2757,6 +3024,28 @@ void ConnectionManager::updateRunAhead(Int oldRunAhead, Int frameRate, Bool didS
 			Int minFps;
 			Int minFpsPlayer;
 			getMinimumFps(minFps, minFpsPlayer);
+#if defined(GENONLINE)
+			// GenOnline @bugfix arcticdolphin 20/12/2026 The rate follows the lowest logic capacity a player measured, not the drawn frames, and a match without a remote player keeps the full rate.
+			m_logicCapacity[m_localSlot] = AdaptiveQuality::get().logicCapacity();
+			Bool hasRemotePlayer = FALSE;
+			Int minCapacity = LogicCapacityModel::UNKNOWN;
+			for (Int capacitySlot = 0; capacitySlot < MAX_SLOTS; ++capacitySlot) {
+				const Bool inGame = (capacitySlot == m_localSlot) || isPlayerConnected(capacitySlot);
+				if (!inGame) {
+					continue;
+				}
+				if (capacitySlot != m_localSlot) {
+					hasRemotePlayer = TRUE;
+				}
+				const Int capacity = m_logicCapacity[capacitySlot];
+				if (capacity != LogicCapacityModel::UNKNOWN && (minCapacity == LogicCapacityModel::UNKNOWN || capacity < minCapacity)) {
+					minCapacity = capacity;
+					minFpsPlayer = capacitySlot;
+				}
+			}
+			DEBUG_LOG_LEVEL(DEBUG_LEVEL_NET, ("ConnectionManager::updateRunAhead - max latency = %f, min fps = %d, min capacity = %d, min capacity player = %d old FPS = %d", getMaximumLatency(), minFps, minCapacity, minFpsPlayer, frameRate));
+			minFps = LogicCapacityRate::choose(minCapacity, hasRemotePlayer != FALSE, frameRate, MIN_LOGIC_FRAMES, TheNetwork->getFrameRate());
+#else
 			DEBUG_LOG_LEVEL(DEBUG_LEVEL_NET, ("ConnectionManager::updateRunAhead - max latency = %f, min fps = %d, min fps player = %d old FPS = %d", getMaximumLatency(), minFps, minFpsPlayer, frameRate));
 			if ((minFps >= ((frameRate * 9) / 10)) && (minFps < frameRate)) {
 				// if the minimum fps is within 10% of the desired framerate, then keep the current minimum fps.
@@ -2764,9 +3053,6 @@ void ConnectionManager::updateRunAhead(Int oldRunAhead, Int frameRate, Bool didS
 			}
 
 			// TheSuperHackers @info this clamps the logic time scale fps in network games
-#if defined(GENONLINE)
-			minFps = clamp<Int>(MIN_LOGIC_FRAMES, minFps, TheNetwork->getFrameRate());
-#else
 			minFps = clamp<Int>(MIN_LOGIC_FRAMES, minFps, TheGlobalData->m_framesPerSecondLimit);
 #endif
 			DEBUG_LOG_LEVEL(DEBUG_LEVEL_NET, ("ConnectionManager::updateRunAhead - minFps after adjustment is %d", minFps));
@@ -2962,6 +3248,7 @@ void ConnectionManager::updateRunAhead(Int oldRunAhead, Int frameRate, Bool didS
 				}
 				msg->setStallMs(stallMs);
 				msg->setScreenshot(screenshot);
+				msg->setLogicCapacity(AdaptiveQuality::get().logicCapacity());
 			}
 #endif
 
@@ -3664,6 +3951,19 @@ Bool ConnectionManager::allCommandsReady(UnsignedInt frame, Bool justTesting /* 
 #if !RETAIL_COMPATIBLE_NETWORKING
 				if ((justTesting == FALSE) && (i != (Int)m_localSlot)) {
 					askForOutPlayerFrame(i, frame);
+					auto* lobby = GenOnlineServicesManager::GetInterface<GenOnlineLobbyInterface>();
+					const uint64_t match = lobby != nullptr ? lobby->GetCurrentMatchID() : 0;
+					const int64_t peer = userIDOfSlot(i);
+					if (GenOnlineBridge::Book().Attempt(match, peer) > 0)
+					{
+						const int64_t now = GenOnlineReferee::NowMs();
+						if (m_bridgeAskedMs[i] == 0 || m_bridgeAskedFrame[i] != frame || now - m_bridgeAskedMs[i] >= 1000)
+						{
+							m_bridgeAskedMs[i] = now;
+							m_bridgeAskedFrame[i] = frame;
+							requestFrameDataResend(i, frame);
+						}
+					}
 				}
 #endif
 #endif
@@ -3843,6 +4143,10 @@ PlayerLeaveCode ConnectionManager::disconnectPlayer(Int slot) {
 		TheAudio->addAudioEvent(&leftGameSound);
 	}
 
+#if defined(GENONLINE)
+	// The user id is kept so the late frames of the removed player are still acked.
+	signerUserID(slot);
+#endif
 	if ((m_frameData[slot] != nullptr) && (m_frameData[slot]->getIsQuitting() == FALSE)) {
 		DEBUG_LOG(("ConnectionManager::disconnectPlayer - deleting player %d frame data", slot));
 		deleteInstance(m_frameData[slot]);
@@ -3909,6 +4213,43 @@ UnsignedInt ConnectionManager::getLeaveOrderFrame(Int playerID) const
 {
 	return (playerID >= 0 && playerID < MAX_SLOTS) ? m_leaveOrderFrame[playerID] : 0;
 }
+
+#if !RETAIL_COMPATIBLE_NETWORKING
+// Connections change only when a removal runs on its frame, so every client finds the same slot here.
+Int ConnectionManager::destroyAuthoritySlot(Int target)
+{
+	return GenOnlineReferee::DestroyAuthority(MAX_SLOTS, target, [&](int slot) {
+		const GameSlot *gameSlot = TheGameInfo != nullptr ? TheGameInfo->getConstSlot(slot) : nullptr;
+		return gameSlot != nullptr && gameSlot->getPlayerTemplate() != PLAYERTEMPLATE_OBSERVER && isPlayerConnected(slot)
+			&& (m_disconnectManager == nullptr || !m_disconnectManager->isRemovalPending(slot));
+	});
+}
+
+Bool ConnectionManager::removeDestroyedPlayer(Int slot, Int author)
+{
+	if (slot < 0 || slot >= MAX_SLOTS || m_disconnectManager == nullptr)
+	{
+		return FALSE;
+	}
+	if (!GenOnlineReferee::AcceptsDestroy(author, destroyAuthoritySlot(slot)))
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "[DISCONNECT] destroy of slot %d from slot %d does not remove it, slot %d authors removals", slot, author, destroyAuthoritySlot(slot));
+		return FALSE;
+	}
+	m_disconnectManager->noteAcceptedDestroy(slot);
+	if (!isPlayerConnected(slot))
+	{
+		return FALSE;
+	}
+	if (slot == (Int)m_localSlot)
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "[DISCONNECT] destroy from slot %d removes the local player on frame %u", author, TheGameLogic->getFrame());
+		return TRUE;
+	}
+	m_disconnectManager->removeDestroyedPlayer(slot, this);
+	return FALSE;
+}
+#endif
 
 void ConnectionManager::playerClosedGracefully(Int64 userID)
 {
@@ -4048,6 +4389,8 @@ void ConnectionManager::parseUserList(const GameInfo *game)
 #if defined(GENONLINE)
 	// GenOnline @feature arcticdolphin 28/11/2026 The wire format, masks and packet magic follow the slot count of the game.
 	GenOnlineSetNetworkSlotCount(game->getSlotCount());
+	std::vector<std::pair<int64_t, int>> refereePlayers;
+	m_refereeSlots.clear();
 #endif
 	DEBUG_LOG(("Local slot is %d", game->getLocalSlotNum()));
 	for (i=0; i<MAX_SLOTS; ++i)
@@ -4087,6 +4430,12 @@ void ConnectionManager::parseUserList(const GameInfo *game)
 			m_frameData[i]->reset();
 
 			m_packetRouterFallback[numUsers] = i;
+#if defined(GENONLINE)
+			if (TheLAN == nullptr && TheGenOnlineGame != nullptr && slot->getPlayerTemplate() != PLAYERTEMPLATE_OBSERVER)
+			{
+				refereePlayers.emplace_back(TheGenOnlineGame->getUserOfSlot(i), i);
+			}
+#endif
 
 			++numUsers;
 
@@ -4097,6 +4446,13 @@ void ConnectionManager::parseUserList(const GameInfo *game)
 #endif
 
 #if defined(GENONLINE)
+	// GenOnline @feature arcticdolphin 18/12/2026 Referee succession is independent of the gameplay packet router.
+	if (!refereePlayers.empty()) {
+		auto *lobby = GenOnlineServicesManager::GetInterface<GenOnlineLobbyInterface>();
+		if (lobby && lobby->GetCurrentRefereeOrder()) {
+			m_refereeSlots = GenOnlineReferee::ResolveFallbackSlots(refereePlayers, lobby->GetCurrentRefereeOrder());
+		}
+	}
 	// Set the packet router slot to the first player (packet router fallback[0])
 	// This fixes the issue where m_packetRouterSlot was hardcoded to 0 and never updated
 	if (numUsers > 0) {
@@ -4718,6 +5074,8 @@ void ConnectionManager::sendSingleFrameToPlayer(UnsignedInt playerID, UnsignedIn
 #if defined(GENONLINE)
 			if (i != (Int)m_localSlot) {
 				attachStoredSignature(i, msg);
+			} else {
+				signLocalFrame(msg);
 			}
 #endif
 			sendLocalCommandDirect(msg, relay);

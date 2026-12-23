@@ -47,8 +47,6 @@
 #include "GameClient/Mouse.h"
 #include "GameNetwork/GenOnline/GenOnlineInit.h"
 #include "GameNetwork/GenOnline/GenOnlineOptionValues.h"
-#include "GameNetwork/GenOnline/ServiceConnectionPolicy.h"
-#include "GameNetwork/GenOnline/ProxyLogin.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -57,78 +55,9 @@
 #include <string>
 #include <vector>
 
-struct NetworkControls
-{
-	GameWindow *proxyModeLabel = nullptr;
-	GameWindow *proxyMode = nullptr;
-	GameWindow *proxyAddressLabel = nullptr;
-	GameWindow *proxyAddress = nullptr;
-	GameWindow *serverLabel = nullptr;
-	GameWindow *server = nullptr;
-	GameWindow *serverAddressLabel = nullptr;
-	GameWindow *serverAddress = nullptr;
-	GameWindow *lanLabel = nullptr;
-};
-
 static GameWindow *networkControl(const char *name)
 {
 	return TheWindowManager->winGetWindowFromId(nullptr, TheNameKeyGenerator->nameToKey(name));
-}
-
-static NetworkControls getNetworkControls()
-{
-	NetworkControls c;
-	c.proxyModeLabel = networkControl("OptionsMenu.wnd:StaticTextProxyMode");
-	c.proxyMode = networkControl("OptionsMenu.wnd:ComboBoxProxyMode");
-	c.proxyAddressLabel = networkControl("OptionsMenu.wnd:StaticTextProxyAddress");
-	c.proxyAddress = networkControl("OptionsMenu.wnd:TextEntryProxyAddress");
-	c.serverLabel = networkControl("OptionsMenu.wnd:StaticTextServer");
-	c.server = networkControl("OptionsMenu.wnd:ComboBoxServer");
-	c.serverAddressLabel = networkControl("OptionsMenu.wnd:StaticTextServerAddress");
-	c.serverAddress = networkControl("OptionsMenu.wnd:TextEntryServerAddress");
-	c.lanLabel = networkControl("OptionsMenu.wnd:StaticTextLANIpAddresses");
-	return c;
-}
-
-static bool networkTestPassed = false;
-static bool networkDiscard = false;
-static bool networkLocked = false;
-
-static UnicodeString networkWide(const std::string &text)
-{
-	UnicodeString result;
-	result.translate(text.c_str());
-	return result;
-}
-
-static std::string networkNarrow(const UnicodeString &text)
-{
-	AsciiString ascii;
-	ascii.translate(text);
-	return ascii.str();
-}
-
-static std::string networkTrimmed(std::string text)
-{
-	text.erase(0, text.find_first_not_of(" \t"));
-	text.erase(text.find_last_not_of(" \t") + 1);
-	return text;
-}
-
-static void networkSetText(GameWindow *label, const wchar_t *text)
-{
-	if (label != nullptr)
-	{
-		GadgetStaticTextSetText(label, UnicodeString(text));
-	}
-}
-
-static void networkSetTooltip(GameWindow *window, const wchar_t *text)
-{
-	if (window != nullptr)
-	{
-		window->winSetTooltip(UnicodeString(text));
-	}
 }
 
 static void networkFillCombo(GameWindow *combo, const std::vector<std::wstring> &entries, Int selected)
@@ -151,284 +80,27 @@ static void networkFillCombo(GameWindow *combo, std::initializer_list<const wcha
 	networkFillCombo(combo, std::vector<std::wstring>(entries.begin(), entries.end()), selected);
 }
 
-// The address entries show what the choice resolves to while they cannot be edited, what was typed for Custom is kept meanwhile.
-static std::string networkProxyCustomText;
-static std::string networkServerCustomText;
-static bool networkProxyEntryCustom = false;
-static bool networkServerEntryCustom = false;
-static std::shared_ptr<ServiceConnection::ProxyResolution> networkSystemProxy;
-static std::string networkSystemProxyText;
-
-static const char *networkEnvironment()
-{
-	return GenOnlineServicesManager::EnvironmentName();
-}
-
-// the host the Automatic server choice uses
-static std::string networkServerHost()
-{
-	ServiceConnectionSettings settings;
-	const auto routes = ServiceConnection::BootstrapRoutes(networkEnvironment(), settings);
-	if (routes.empty())
-	{
-		return std::string();
-	}
-	std::string host = routes.front();
-	host.erase(0, host.find("://") == std::string::npos ? 0 : host.find("://") + 3);
-	return host.substr(0, host.find('/'));
-}
-
-// the Windows proxy policy is looked up on a worker thread, networkPoll picks the result up
-static void networkStartSystemLookup()
-{
-	ServiceConnectionSettings system;
-	system.proxyMode = "automatic";
-	ServiceConnectionSettings selected = GenOnlineServicesManager::Settings.Network_GetConnectionSettings();
-	const auto routes = ServiceConnection::BootstrapRoutes(networkEnvironment(), selected);
-	networkSystemProxyText.clear();
-	networkSystemProxy = ServiceConnection::StartProxyResolution(system, routes.empty() ? std::string("https://api.generals.online/") : routes.front());
-}
-
-static void networkRefresh()
-{
-	const NetworkControls c = getNetworkControls();
-	Int mode = 0;
-	if (c.proxyMode != nullptr)
-	{
-		GadgetComboBoxGetSelectedPos(c.proxyMode, &mode);
-	}
-	if (c.proxyAddress != nullptr)
-	{
-		if (networkProxyEntryCustom)
-		{
-			networkProxyCustomText = networkNarrow(GadgetTextEntryGetText(c.proxyAddress));
-		}
-		networkProxyEntryCustom = mode == 2;
-		const std::string shown = mode == 2 ? networkProxyCustomText : mode == 1 ? std::string("Direct") : networkSystemProxyText.empty() ? std::string("Checking...") : networkSystemProxyText;
-		GadgetTextEntrySetText(c.proxyAddress, networkWide(shown));
-		c.proxyAddress->winEnable(!networkLocked && mode == 2);
-	}
-	Int server = 0;
-	if (c.server != nullptr)
-	{
-		GadgetComboBoxGetSelectedPos(c.server, &server);
-	}
-	if (c.serverAddress != nullptr)
-	{
-		if (networkServerEntryCustom)
-		{
-			networkServerCustomText = networkNarrow(GadgetTextEntryGetText(c.serverAddress));
-		}
-		networkServerEntryCustom = server == 1;
-		GadgetTextEntrySetText(c.serverAddress, networkWide(server == 1 ? networkServerCustomText : networkServerHost()));
-		c.serverAddress->winEnable(!networkLocked && server == 1);
-	}
-}
-
-static void networkPoll()
-{
-	if (networkSystemProxy == nullptr || !networkSystemProxy->ready.load(std::memory_order_acquire))
-	{
-		return;
-	}
-	networkSystemProxyText = networkSystemProxy->result.error.empty() && !networkSystemProxy->result.source.empty() ? networkSystemProxy->result.source : std::string("Unavailable");
-	networkSystemProxy.reset();
-	networkRefresh();
-}
-
-// The options layout is not on the shell stack and has no update of its own, so the poll runs from the main thread tasks until the lookup is in
-static void networkPollLater()
-{
-	ServiceConnection::RunOnMainThread([]()
-	{
-		networkPoll();
-		if (networkSystemProxy != nullptr)
-		{
-			networkPollLater();
-		}
-	});
-}
-
-static void networkShow(const ServiceConnectionSettings &settings)
-{
-	const NetworkControls c = getNetworkControls();
-	const Int proxy = settings.proxyMode == "disabled" ? 1 : settings.proxyMode == "custom" ? 2 : 0;
-	networkFillCombo(c.proxyMode, { L"Automatic", L"Disabled", L"Custom" }, proxy);
-	networkProxyCustomText = settings.proxyURL;
-	if (networkProxyCustomText.compare(0, 7, "http://") == 0)
-	{
-		networkProxyCustomText.erase(0, 7);
-	}
-	const Int server = settings.serverMode == "custom" ? 1 : 0;
-	networkFillCombo(c.server, { L"Automatic", L"Custom" }, server);
-	networkServerCustomText = settings.serverAddress;
-	if (networkServerCustomText.compare(0, 8, "https://") == 0)
-	{
-		networkServerCustomText.erase(0, 8);
-	}
-	networkProxyEntryCustom = false;
-	networkServerEntryCustom = false;
-	networkRefresh();
-}
-
+// GenOnline @feature arcticdolphin 17/12/2026 The server and proxy moved to the connection page of the sign-in dialog, so the Network tab keeps only the LAN IP.
 static void networkInit()
 {
-	networkTestPassed = false;
-	networkDiscard = false;
-	const NetworkControls c = getNetworkControls();
-	networkSetText(c.proxyModeLabel, L"Proxy");
-	networkSetText(c.proxyAddressLabel, L"Proxy address");
-	networkSetText(c.serverLabel, L"Server");
-	networkSetText(c.serverAddressLabel, L"Server address");
-	networkSetText(c.lanLabel, L"LAN IP");
-	networkSetTooltip(c.proxyMode, L"Automatic follows the Windows proxy settings. Disabled connects directly. Custom uses the proxy address.");
-	networkSetTooltip(c.proxyAddress, L"Proxy as host:port, or a full http://, https:// or socks5h:// address. Used with Custom.");
-	networkSetTooltip(c.server, L"Automatic uses the Generals Online servers. Custom uses your own server. Applies at the next login.");
-	networkSetTooltip(c.serverAddress, L"Your own server as host:port. Only https is allowed, except http://localhost, http://127.0.0.1 or http://[::1] for local development. Used with Custom.");
-	networkSetTooltip(networkControl("OptionsMenu.wnd:ComboBoxIP"), L"The network adapter used for LAN games.");
-	networkStartSystemLookup();
-	networkPollLater();
-	networkShow(GenOnlineServicesManager::Settings.Network_GetConnectionSettings());
-}
-
-// The connection settings cannot change while a session is open or in a game
-static void networkLock()
-{
-	networkLocked = true;
-	const NetworkControls c = getNetworkControls();
-	for (GameWindow *window : { c.proxyMode, c.proxyAddress, c.server, c.serverAddress })
+	if (GameWindow *label = networkControl("OptionsMenu.wnd:StaticTextLANIpAddresses"))
 	{
-		if (window != nullptr)
-		{
-			window->winEnable(FALSE);
-		}
+		GadgetStaticTextSetText(label, UnicodeString(L"LAN IP"));
+	}
+	if (GameWindow *combo = networkControl("OptionsMenu.wnd:ComboBoxIP"))
+	{
+		combo->winSetTooltip(UnicodeString(L"The network adapter used for LAN games."));
 	}
 }
 
 static void networkDefaults()
 {
-	networkShow(ServiceConnectionSettings());
 	GameWindow *comboBoxLANIP = networkControl("OptionsMenu.wnd:ComboBoxIP");
 	if (comboBoxLANIP != nullptr)
 	{
 		GadgetComboBoxSetSelectedPos(comboBoxLANIP, 0);
 		GadgetComboBoxSetText(comboBoxLANIP, L"***.***.***.***");
 	}
-}
-
-static bool networkRead(ServiceConnectionSettings &settings, std::string &error)
-{
-	const NetworkControls c = getNetworkControls();
-	Int mode = 0;
-	if (c.proxyMode != nullptr)
-	{
-		GadgetComboBoxGetSelectedPos(c.proxyMode, &mode);
-		settings.proxyMode = mode == 1 ? "disabled" : mode == 2 ? "custom" : "automatic";
-	}
-	if (c.proxyAddress != nullptr)
-	{
-		std::string address = networkTrimmed(networkProxyEntryCustom ? networkNarrow(GadgetTextEntryGetText(c.proxyAddress)) : networkProxyCustomText);
-		if (!address.empty() && address.find("://") == std::string::npos)
-		{
-			address = "http://" + address;
-		}
-		settings.proxyURL = address;
-		if (settings.proxyMode == "custom" && !ServiceConnection::ValidateProxyURL(address, error))
-		{
-			return false;
-		}
-		if (settings.proxyMode != "custom" && !ServiceConnection::ValidateProxyURL(address, error))
-		{
-			settings.proxyURL.clear();
-			error.clear();
-		}
-	}
-	Int server = 0;
-	if (c.server != nullptr)
-	{
-		GadgetComboBoxGetSelectedPos(c.server, &server);
-		settings.serverMode = server == 1 ? "custom" : "automatic";
-	}
-	if (c.serverAddress != nullptr)
-	{
-		settings.serverAddress = networkTrimmed(networkServerEntryCustom ? networkNarrow(GadgetTextEntryGetText(c.serverAddress)) : networkServerCustomText);
-		if (settings.serverMode == "custom")
-		{
-			return ServiceConnection::NormalizeCustomEndpoint(settings.serverAddress, settings.serverAddress, error);
-		}
-		settings.serverAddress.clear();
-	}
-	return true;
-}
-
-static bool networkChanged(const ServiceConnectionSettings &saved, const ServiceConnectionSettings &edited)
-{
-	if (saved.proxyMode != edited.proxyMode || saved.serverMode != edited.serverMode)
-	{
-		return true;
-	}
-	if (edited.proxyMode == "custom" && ServiceConnection::CanonicalProxyKey(saved.proxyURL) != ServiceConnection::CanonicalProxyKey(edited.proxyURL))
-	{
-		return true;
-	}
-	return edited.serverMode == "custom" && saved.serverAddress != edited.serverAddress;
-}
-
-static void pressAccept()
-{
-	GameWindow *accept = networkControl("OptionsMenu.wnd:ButtonAccept");
-	if (accept != nullptr)
-	{
-		TheWindowManager->winSendSystemMsg(accept->winGetParent(), GBM_SELECTED, (WindowMsgData)accept, accept->winGetWindowId());
-	}
-}
-
-static bool networkAccept()
-{
-	if (networkDiscard)
-	{
-		networkDiscard = false;
-		return true;
-	}
-	const NetworkControls c = getNetworkControls();
-	if (networkLocked || (c.proxyMode == nullptr && c.server == nullptr))
-	{
-		return true;
-	}
-	const ServiceConnectionSettings saved = GenOnlineServicesManager::Settings.Network_GetConnectionSettings();
-	ServiceConnectionSettings edited = saved;
-	std::string error;
-	if (!networkRead(edited, error))
-	{
-		MessageBoxOk(UnicodeString(L"Connection settings"), networkWide(error), nullptr);
-		return false;
-	}
-	if (networkChanged(saved, edited) && !networkTestPassed)
-	{
-		ServiceConnection::ShowAcceptTest(edited, [](ServiceConnection::AcceptChoice choice)
-		{
-			if (choice == ServiceConnection::AcceptChoice::Save)
-			{
-				networkTestPassed = true;
-			}
-			else if (choice == ServiceConnection::AcceptChoice::Discard)
-			{
-				networkDiscard = true;
-			}
-			if (choice != ServiceConnection::AcceptChoice::KeepEditing)
-			{
-				pressAccept();
-			}
-		});
-		return false;
-	}
-	networkTestPassed = false;
-	if (!GenOnlineServicesManager::Settings.Network_SaveConnectionSettings(edited, error))
-	{
-		MessageBoxOk(UnicodeString(L"Connection settings"), networkWide(error), nullptr);
-		return false;
-	}
-	return true;
 }
 
 static bool isNetworkControl(GameWindow *control, const char *name)
@@ -574,7 +246,6 @@ static const OptionText optionTexts[] =
 	{ "SectionInterface2", L"Chat", nullptr, nullptr },
 	{ "SectionInterface3", L"Friend notifications", nullptr, nullptr },
 	{ "SectionInterface4", L"In game readouts", nullptr, nullptr },
-	{ "SectionNetwork1", L"Generals Online", nullptr, nullptr },
 	{ "SectionNetwork2", L"LAN", nullptr, nullptr },
 
 	{ "ComboBoxDisplayModeLabel", L"Display mode", "ComboBoxDisplayMode", L"Fullscreen switches the monitor to the chosen resolution. Borderless covers the monitor at the desktop resolution. Windowed shows the chosen resolution in a window. -win or -fullscreen on the command line wins at start." },
@@ -584,6 +255,7 @@ static const OptionText optionTexts[] =
 	{ "CheckAdaptiveQualityLabel", L"Adaptive quality", "CheckAdaptiveQuality", L"Lowers effects for a moment when the frame rate drops." },
 	{ "CheckSuperweaponEffectsLabel", L"Superweapon effects", "CheckSuperweaponEffects", L"Nukes and particle cannons light up nearby units and cast shadows. The particle cannon also adds lightning and camera shake. Not in the original game." },
 	{ "CheckSunShadowsLabel", L"Sun shadows", "CheckSunShadows", L"Units and buildings cast shadows from the sun in place of the 3D and 2D shadows. Not in the original game." },
+	{ "CheckUnlitPlayerColorsLabel", L"Unlit player colors", "CheckUnlitPlayerColors", L"Player colors on units and buildings keep their full color on dark or tinted maps. Applies to units and buildings made after the change. Not in the original game." },
 	{ "CheckFxaaLabel", L"FXAA", "CheckFxaa", L"Smooths jagged edges with a screen filter. It also softens fine texture detail. Not in the original game." },
 	{ "CheckSharpenLabel", L"Sharpen", "CheckSharpen", L"Sharpens the picture and slightly raises color and contrast. Not in the original game." },
 	{ "ComboBoxAntiAliasingLabel", L"Antialiasing", "ComboBoxAntiAliasing", L"Smooths the jagged edges of units, buildings and terrain. Higher levels cost more frame rate." },
@@ -819,9 +491,18 @@ static std::vector<int> optionTextureFilterValues()
 #if defined(GGC_RENDER_BACKEND_BGFX)
 	return { TextureFilterClass::TEXTURE_FILTER_BILINEAR * optionTextureFilterScale, TextureFilterClass::TEXTURE_FILTER_TRILINEAR * optionTextureFilterScale, anisotropic };
 #else
-	return { TextureFilterClass::TEXTURE_FILTER_BILINEAR * optionTextureFilterScale, TextureFilterClass::TEXTURE_FILTER_TRILINEAR * optionTextureFilterScale,
-		anisotropic + TextureFilterClass::TEXTURE_FILTER_ANISOTROPIC_2X, anisotropic + TextureFilterClass::TEXTURE_FILTER_ANISOTROPIC_4X,
-		anisotropic + TextureFilterClass::TEXTURE_FILTER_ANISOTROPIC_8X, anisotropic + TextureFilterClass::TEXTURE_FILTER_ANISOTROPIC_16X };
+	std::vector<int> values = { TextureFilterClass::TEXTURE_FILTER_BILINEAR * optionTextureFilterScale, TextureFilterClass::TEXTURE_FILTER_TRILINEAR * optionTextureFilterScale };
+	// The anisotropy levels above the maximum of the device are left out.
+	const int maximum = static_cast<int>(TheDisplay->getMaxAnisotropy());
+	for (int level : { TextureFilterClass::TEXTURE_FILTER_ANISOTROPIC_2X, TextureFilterClass::TEXTURE_FILTER_ANISOTROPIC_4X,
+		TextureFilterClass::TEXTURE_FILTER_ANISOTROPIC_8X, TextureFilterClass::TEXTURE_FILTER_ANISOTROPIC_16X })
+	{
+		if (level <= maximum)
+		{
+			values.push_back(anisotropic + level);
+		}
+	}
+	return values;
 #endif
 }
 
@@ -831,7 +512,21 @@ static int optionTextureFilterSaved(const OptionPreferences &pref)
 #if defined(GGC_RENDER_BACKEND_BGFX)
 	return mode * optionTextureFilterScale;
 #else
-	const int level = mode == TextureFilterClass::TEXTURE_FILTER_ANISOTROPIC ? static_cast<int>(pref.getTextureAnisotropyLevel()) : 0;
+	if (mode != TextureFilterClass::TEXTURE_FILTER_ANISOTROPIC)
+	{
+		return mode * optionTextureFilterScale;
+	}
+	// A saved level above the maximum of the device shows as the highest level the device takes.
+	int level = static_cast<int>(pref.getTextureAnisotropyLevel());
+	const int maximum = static_cast<int>(TheDisplay->getMaxAnisotropy());
+	while (level > TextureFilterClass::TEXTURE_FILTER_ANISOTROPIC_2X && level > maximum)
+	{
+		level /= 2;
+	}
+	if (level > maximum)
+	{
+		return TextureFilterClass::TEXTURE_FILTER_TRILINEAR * optionTextureFilterScale;
+	}
 	return mode * optionTextureFilterScale + level;
 #endif
 }
@@ -931,8 +626,36 @@ static void optionLightingShow()
 			window->winHide(TRUE);
 		}
 	}
+	// The player colors row takes the free place of the superweapon effects row.
+	const char *const moves[][2] = { { "CheckUnlitPlayerColorsLabel", "CheckSuperweaponEffectsLabel" }, { "CheckUnlitPlayerColors", "CheckSuperweaponEffects" } };
+	for (const auto &move : moves)
+	{
+		GameWindow *window = optionControl(move[0]);
+		GameWindow *place = optionControl(move[1]);
+		if (window != nullptr && place != nullptr)
+		{
+			Int x = 0;
+			Int y = 0;
+			place->winGetPosition(&x, &y);
+			window->winSetPosition(x, y);
+		}
+	}
 	optionRowCollapse("CheckSunShadowsLabel", "Check2DShadowsLabel");
 #endif
+}
+
+// Sun shadows replace the 3D and 2D shadows, so their toggles are disabled while it is on and keep their values.
+static void optionShadowChecksEnable()
+{
+	GameWindow *sunShadows = optionControl("CheckSunShadows");
+	const Bool sunShadowsOn = sunShadows != nullptr && !sunShadows->winIsHidden() && GadgetCheckBoxIsChecked(sunShadows);
+	for (const char *name : { "Check3DShadowsLabel", "Check3DShadows", "Check2DShadowsLabel", "Check2DShadows" })
+	{
+		if (GameWindow *window = optionControl(name))
+		{
+			window->winEnable(!sunShadowsOn);
+		}
+	}
 }
 
 // Only the bgfx renderer of Zero Hour has the FXAA and sharpen passes, so other builds hide their rows.
@@ -1114,7 +837,7 @@ enum OptionDisplayMode
 static const Real optionAspectRatios[] = { 4.0f / 3.0f, 16.0f / 9.0f, 16.0f / 10.0f };
 
 static Int optionDisplayModeShown = OptionDisplayMode_Fullscreen;
-// Upstream locks the resolution in a match and while logged in.
+// The resolution is locked in a match.
 static Bool optionResolutionChangeable = FALSE;
 
 static Int optionDisplayModeOf(Bool windowed, Bool borderless)
@@ -1324,7 +1047,9 @@ static void optionValuesInit(OptionPreferences &pref)
 	optionCheck("CheckAdaptiveQuality", settings.Graphics_AdaptiveQuality());
 	optionCheck("CheckSuperweaponEffects", settings.Graphics_SuperweaponEffects());
 	optionCheck("CheckSunShadows", settings.Graphics_SunShadows());
+	optionCheck("CheckUnlitPlayerColors", settings.Graphics_UnlitPlayerColors());
 	optionLightingShow();
+	optionShadowChecksEnable();
 	optionCheck("CheckFxaa", settings.Graphics_Fxaa());
 	optionCheck("CheckSharpen", settings.Graphics_Sharpen());
 	optionPostEffectsShow();
@@ -1406,7 +1131,7 @@ static void optionShowPreset(Int level)
 static void optionSetDetailCustom()
 {
 	GameWindow *detail = optionControl("ComboBoxDetail");
-	if (detail == nullptr || !detail->winGetEnabled())
+	if (detail == nullptr)
 	{
 		return;
 	}
@@ -1454,6 +1179,8 @@ static void optionDefaults()
 	optionCheck("CheckAdaptiveQuality", TRUE);
 	optionCheck("CheckSuperweaponEffects", FALSE);
 	optionCheck("CheckSunShadows", FALSE);
+	optionCheck("CheckUnlitPlayerColors", FALSE);
+	optionShadowChecksEnable();
 	optionCheck("CheckFxaa", FALSE);
 	optionCheck("CheckSharpen", FALSE);
 	optionCheck("CheckVSync", GenOnlineClientOptions::VSyncDefault);
@@ -1502,7 +1229,7 @@ static void optionFrameRateApply(int fps)
 	TheFramePacer->setFramesPerSecondLimit(fps);
 	TheWritableGlobalData->m_useFpsLimit = (fps != static_cast<int>(RenderFpsPreset::UncappedFpsValue));
 	TheFramePacer->keepPlayerFramesPerSecondLimit();
-	settings.Graphics_SetFPS(fps, TheWritableGlobalData->m_useFpsLimit);
+	settings.Graphics_SetFPS(fps);
 }
 
 // The options menu saves the antialiasing level from the same combo box, and the mode change applies it to the running device.
@@ -1637,6 +1364,7 @@ static void optionSettingsAccept()
 	settings.Graphics_SetAdaptiveQuality(optionChecked("CheckAdaptiveQuality", settings.Graphics_AdaptiveQuality()));
 	settings.Graphics_SetSuperweaponEffects(optionChecked("CheckSuperweaponEffects", settings.Graphics_SuperweaponEffects()));
 	settings.Graphics_SetSunShadows(optionChecked("CheckSunShadows", settings.Graphics_SunShadows()));
+	settings.Graphics_SetUnlitPlayerColors(optionChecked("CheckUnlitPlayerColors", settings.Graphics_UnlitPlayerColors()));
 	settings.Graphics_SetFxaa(optionChecked("CheckFxaa", settings.Graphics_Fxaa()));
 	settings.Graphics_SetSharpen(optionChecked("CheckSharpen", settings.Graphics_Sharpen()));
 	optionVSyncApply(optionChecked("CheckVSync", settings.Graphics_VSync()));
@@ -1818,10 +1546,6 @@ static void optionInfoTooltip(GameWindow *window, WinInstanceData *data, Unsigne
 // The labels whose name is not their control name followed by Label.
 static const char *const optionInfoLabels[][2] =
 {
-	{ "StaticTextServer", "ComboBoxServer" },
-	{ "StaticTextServerAddress", "TextEntryServerAddress" },
-	{ "StaticTextProxyMode", "ComboBoxProxyMode" },
-	{ "StaticTextProxyAddress", "TextEntryProxyAddress" },
 	{ "StaticTextLANIpAddresses", "ComboBoxIP" },
 	{ "StaticTextChatFilter", "ComboBoxChatFilter" },
 	{ "MusicVolumeLabel", "SliderMusicVolume" },
@@ -2196,7 +1920,152 @@ static void optionOfflineNetworkPage()
 }
 #endif
 
-void GenOnlineOptionsMenuInit( Bool locked, OptionPreferences &pref )
+static Int optionSelectedDisplayMode()
+{
+	Int mode = optionDisplayModeShown;
+	if (GameWindow *combo = optionControl("ComboBoxDisplayMode"))
+	{
+		GadgetComboBoxGetSelectedPos(combo, &mode);
+	}
+	return mode;
+}
+
+// The antialiasing levels the device does not take in the selected display mode are left out, the entry position stays the level.
+static void optionAntiAliasingShow()
+{
+	GameWindow *combo = optionControl("ComboBoxAntiAliasing");
+	if (combo == nullptr)
+	{
+		return;
+	}
+	static const wchar_t *const names[] = { L"Off", L"Low", L"High", L"Very high" };
+	const UnsignedInt maximum = TheDisplay->getMaxAntiAliasLevel(optionSelectedDisplayMode() == OptionDisplayMode_Windowed);
+	std::vector<std::wstring> entries;
+	for (Int i = 0; i < static_cast<Int>(ARRAY_SIZE(names)); ++i)
+	{
+		const UnsignedInt level = i > 0 ? 1u << i : 0u;
+		if (level > maximum)
+		{
+			break;
+		}
+		AsciiString key;
+		key.format("GUI:AntiAliasing%d", i);
+		entries.push_back(TheGameText->FETCH_OR_SUBSTITUTE(key.str(), names[i]).str());
+	}
+	Int selected = 0;
+	GadgetComboBoxGetSelectedPos(combo, &selected);
+	if (static_cast<size_t>(GadgetComboBoxGetLength(combo)) == entries.size())
+	{
+		return;
+	}
+	OptionUpdateScope scope;
+	networkFillCombo(combo, entries, std::clamp<Int>(selected, 0, static_cast<Int>(entries.size()) - 1));
+}
+
+static Bool optionSunShadowsReplace()
+{
+#if defined(GGC_RENDER_BACKEND_BGFX) && RTS_ZEROHOUR
+	return optionChecked("CheckSunShadows", FALSE);
+#else
+	return FALSE;
+#endif
+}
+
+static Bool optionWindowedWithoutShader()
+{
+	return optionSelectedDisplayMode() == OptionDisplayMode_Windowed && !TheDisplay->presentsThroughShader();
+}
+
+static Bool optionWindowedVSyncOff()
+{
+	Int level = 0;
+	if (GameWindow *combo = optionControl("ComboBoxAntiAliasing"))
+	{
+		GadgetComboBoxGetSelectedPos(combo, &level);
+	}
+	return level > 0 && optionWindowedWithoutShader();
+}
+
+static Bool optionAlternateMouseOff()
+{
+	return !optionChecked("CheckAlternateMouse", TRUE);
+}
+
+static Bool optionCursorFullscreenGameOff()
+{
+	return !optionChecked("CheckCursorFullscreenGame", TRUE);
+}
+
+static Bool optionCursorWindowedGameOff()
+{
+	return !optionChecked("CheckCursorWindowedGame", TRUE);
+}
+
+// A setting that does nothing while another one is off or replaces it is greyed out, and its label says why.
+struct OptionRule
+{
+	const char *control;
+	const char *label;
+	const char *reasonKey;
+	const wchar_t *reason;
+	Bool (*inactive)();
+};
+
+static const OptionRule optionRules[] =
+{
+	{ "Check3DShadows", "Check3DShadowsLabel", "GUI:GenOnlineReplacedBySunShadows", L"Off while sun shadows are on, which replace it.", optionSunShadowsReplace },
+	{ "Check2DShadows", "Check2DShadowsLabel", "GUI:GenOnlineReplacedBySunShadows", L"Off while sun shadows are on, which replace it.", optionSunShadowsReplace },
+	{ "SliderGamma", "GammaLabel", "GUI:GenOnlineGammaNotWindowed", L"Works in fullscreen and borderless only, in a window it would change the brightness of the desktop.", optionWindowedWithoutShader },
+	{ "CheckVSync", "CheckVSyncLabel", "GUI:GenOnlineVSyncNotWindowedAntiAliasing", L"Stays off in a window while antialiasing is on.", optionWindowedVSyncOff },
+	{ "CheckRightMouseScroll", "CheckRightMouseScrollLabel", "GUI:GenOnlineNeedsAlternateMouse", L"Needs the alternate mouse mode.", optionAlternateMouseOff },
+	{ "CheckEdgeScrollFullscreen", "CheckEdgeScrollFullscreenLabel", "GUI:GenOnlineNeedsCursorFullscreenGame", L"Needs the cursor kept in the window in game in fullscreen.", optionCursorFullscreenGameOff },
+	{ "CheckEdgeScrollWindowed", "CheckEdgeScrollWindowedLabel", "GUI:GenOnlineNeedsCursorWindowedGame", L"Needs the cursor kept in the window in game in a window.", optionCursorWindowedGameOff },
+};
+
+// The text color of each label before it was greyed out.
+static std::map<std::string, Color> optionRuleColors;
+
+static void optionRulesShow()
+{
+	for (const OptionRule &rule : optionRules)
+	{
+		GameWindow *control = optionControl(rule.control);
+		if (control == nullptr || control->winIsHidden())
+		{
+			continue;
+		}
+		const Bool inactive = rule.inactive();
+		control->winEnable(!inactive);
+		GameWindow *label = optionControl(rule.label);
+		if (label == nullptr)
+		{
+			continue;
+		}
+		if (optionRuleColors.find(rule.label) == optionRuleColors.end())
+		{
+			optionRuleColors[rule.label] = label->winGetEnabledTextColor();
+		}
+		// A disabled window takes no tooltip, so the label keeps its own and carries the reason.
+		label->winSetEnabledTextColors(inactive ? control->winGetDisabledTextColor() : optionRuleColors[rule.label], label->winGetEnabledTextBorderColor());
+		const UnicodeString old = label->winGetInstanceData()->getTooltipText();
+		UnicodeString tip = control->winGetInstanceData()->getTooltipText();
+		if (inactive)
+		{
+			if (tip.getLength() > 0)
+			{
+				tip.concat(L" ");
+			}
+			tip.concat(TheGameText->FETCH_OR_SUBSTITUTE(rule.reasonKey, rule.reason));
+		}
+		label->winSetTooltip(tip);
+		if (optionInfoShown.compare(old) == 0)
+		{
+			optionInfoShow(tip);
+		}
+	}
+}
+
+void GenOnlineOptionsMenuInit( Bool, OptionPreferences &pref )
 {
 	OptionUpdateScope scope;
 	optionTextsInit();
@@ -2213,10 +2082,6 @@ void GenOnlineOptionsMenuInit( Bool locked, OptionPreferences &pref )
 	networkInit();
 	optionValuesInit(pref);
 	optionGraphicsInit();
-	if (locked)
-	{
-		networkLock();
-	}
 #if defined(RTS_REMASTER_OFFLINE)
 	optionOfflineNetworkPage();
 #endif
@@ -2226,6 +2091,9 @@ void GenOnlineOptionsMenuInit( Bool locked, OptionPreferences &pref )
 	optionJoinTabs();
 	optionSliderValuesShow();
 	optionInfoInit();
+	optionAntiAliasingShow();
+	optionRuleColors.clear();
+	optionRulesShow();
 	optionShowTab(0);
 }
 
@@ -2237,6 +2105,8 @@ Bool GenOnlineOptionsMenuComboSelected( GameWindow *control )
 		GadgetComboBoxGetSelectedPos(control, &mode);
 		optionDisplayModeShow(mode);
 		optionDisplayTipsShow();
+		optionAntiAliasingShow();
+		optionRulesShow();
 		return TRUE;
 	}
 	if (!optionUpdating && isNetworkControl(control, "OptionsMenu.wnd:ComboBoxAspectRatio"))
@@ -2250,17 +2120,16 @@ Bool GenOnlineOptionsMenuComboSelected( GameWindow *control )
 		optionResolutionFill(ratio, width, height);
 		return TRUE;
 	}
-	if (isNetworkControl(control, "OptionsMenu.wnd:ComboBoxProxyMode") || isNetworkControl(control, "OptionsMenu.wnd:ComboBoxServer"))
-	{
-		networkRefresh();
-		return TRUE;
-	}
 	if (!optionUpdating && isNetworkControl(control, "OptionsMenu.wnd:ComboBoxDetail"))
 	{
 		Int level = -1;
 		GadgetComboBoxGetSelectedPos(control, &level);
 		optionShowPreset(level);
 		optionSliderValuesShow();
+	}
+	if (isNetworkControl(control, "OptionsMenu.wnd:ComboBoxAntiAliasing"))
+	{
+		optionRulesShow();
 	}
 	return FALSE;
 }
@@ -2276,6 +2145,8 @@ void GenOnlineOptionsMenuSliderMoved( GameWindow *control )
 
 Bool GenOnlineOptionsMenuButtonSelected( GameWindow *control )
 {
+	// A check box can switch another setting on or off, so every click updates the greyed out rows.
+	optionRulesShow();
 	const Int tab = optionTabOf(control);
 	if (tab >= 0)
 	{
@@ -2294,6 +2165,12 @@ Bool GenOnlineOptionsMenuButtonSelected( GameWindow *control )
 	if (isNetworkControl(control, "OptionsMenu.wnd:CheckVSync"))
 	{
 		optionDisplayTipsShow();
+		optionRulesShow();
+		return TRUE;
+	}
+	if (isNetworkControl(control, "OptionsMenu.wnd:CheckSunShadows"))
+	{
+		optionShadowChecksEnable();
 		return TRUE;
 	}
 	if (optionIsOneOf(control, optionGraphicsChecks, sizeof(optionGraphicsChecks) / sizeof(optionGraphicsChecks[0])))
@@ -2309,10 +2186,6 @@ Bool GenOnlineOptionsMenuButtonSelected( GameWindow *control )
 
 Bool GenOnlineOptionsMenuAccept( OptionPreferences &pref )
 {
-	if (!networkAccept())
-	{
-		return FALSE;
-	}
 	if (GameWindow *combo = chatFilterCombo())
 	{
 		Int selected = -1;
@@ -2342,4 +2215,6 @@ void GenOnlineOptionsMenuDefaults()
 #if RTS_ZEROHOUR
 	optionRetaliationStateShow();
 #endif
+	optionAntiAliasingShow();
+	optionRulesShow();
 }

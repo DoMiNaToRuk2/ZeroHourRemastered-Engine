@@ -41,6 +41,9 @@
 #include "GameLogic/Module/AIUpdate.h"
 #include "GameLogic/Module/HordeUpdate.h"
 #include "GameClient/Drawable.h"
+#if defined(GENONLINE)
+#include "GameNetwork/GenOnline/GenOnlineGameplayFixes.h"
+#endif
 
 //-------------------------------------------------------------------------------------------------
 //-------------------------------------------------------------------------------------------------
@@ -117,6 +120,19 @@ public:
 //-------------------------------------------------------------------------------------------------
 
 const Int DEFAULT_UPDATE_RATE = LOGICFRAMES_PER_SECOND;
+
+//-------------------------------------------------------------------------------------------------
+HordeActionType HordeUpdateModuleData::getAction() const
+{
+#if defined(GENONLINE)
+	// GenOnline @feature arcticdolphin 18/12/2026 The gameplay fixes of the match choose between the original and the fixed behavior.
+	if (m_action == HORDEACTION_DEFAULT)
+	{
+		return GenOnlineGameplayFixOriginal(GenOnlineGameplayFix_PerpetualHordeBonus) ? HORDEACTION_HORDE : HORDEACTION_HORDE_FIXED;
+	}
+#endif
+	return m_action;
+}
 
 //-------------------------------------------------------------------------------------------------
 HordeUpdateModuleData::HordeUpdateModuleData()
@@ -206,7 +222,7 @@ void HordeUpdate::joinOrLeaveHorde(SimpleObjectIterator *iter, Bool join)
 		if( AIUpdateInterface *ai = getObject()->getAIUpdateInterface() )
 		{
 			const HordeUpdateModuleData* md = getHordeUpdateModuleData();
-			ai->evaluateMoraleBonus(m_inHorde, md->m_allowedNationalism, md->m_action);
+			ai->evaluateMoraleBonus(m_inHorde, md->m_allowedNationalism, md->getAction());
 		}
 		else
 		{
@@ -302,7 +318,7 @@ UpdateSleepTime HordeUpdate::update()
 
 		AIUpdateInterface *ai = getObject()->getAIUpdateInterface();
 		if( ai )
-			ai->evaluateMoraleBonus(m_inHorde, md->m_allowedNationalism, md->m_action);
+			ai->evaluateMoraleBonus(m_inHorde, md->m_allowedNationalism, md->getAction());
 
 	}
 

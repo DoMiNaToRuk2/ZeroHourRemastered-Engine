@@ -37,12 +37,12 @@
 #define SETTINGS_KEY_OBSERVER_NOTIFICATION_MILESTONE "notification_milestone"
 
 #define SETTINGS_KEY_RENDER "render"
-#define SETTINGS_KEY_RENDER_LIMIT_FRAMERATE "limit_framerate"
 #define SETTINGS_KEY_RENDER_FRAMERATE_LIMIT_FPS_VAL "fps_limit"
 #define SETTINGS_KEY_RENDER_ADAPTIVE_QUALITY "adaptive_quality"
 #define SETTINGS_KEY_RENDER_VSYNC "vsync"
 #define SETTINGS_KEY_RENDER_SUPERWEAPON_EFFECTS "superweapon_effects"
 #define SETTINGS_KEY_RENDER_SUN_SHADOWS "sun_shadows"
+#define SETTINGS_KEY_RENDER_UNLIT_PLAYER_COLORS "unlit_player_colors"
 #define SETTINGS_KEY_RENDER_FXAA "fxaa"
 #define SETTINGS_KEY_RENDER_SHARPEN "sharpen"
 #define SETTINGS_KEY_RENDER_BACKEND "backend"
@@ -174,12 +174,12 @@ static const std::vector<GenOnlineClientFile::KnownKey>& ClientFileKeys()
 		{ SETTINGS_KEY_OBSERVER "." SETTINGS_KEY_OBSERVER_NOTIFICATION_SPECIAL_POWER_PURCHASE, ValueType::Boolean },
 		{ SETTINGS_KEY_OBSERVER "." SETTINGS_KEY_OBSERVER_NOTIFICATION_MILESTONE, ValueType::Boolean },
 		{ SETTINGS_KEY_RENDER, ValueType::Object },
-		{ SETTINGS_KEY_RENDER "." SETTINGS_KEY_RENDER_LIMIT_FRAMERATE, ValueType::Boolean },
 		{ SETTINGS_KEY_RENDER "." SETTINGS_KEY_RENDER_FRAMERATE_LIMIT_FPS_VAL, ValueType::Number },
 		{ SETTINGS_KEY_RENDER "." SETTINGS_KEY_RENDER_ADAPTIVE_QUALITY, ValueType::Boolean },
 		{ SETTINGS_KEY_RENDER "." SETTINGS_KEY_RENDER_VSYNC, ValueType::Boolean },
 		{ SETTINGS_KEY_RENDER "." SETTINGS_KEY_RENDER_SUPERWEAPON_EFFECTS, ValueType::Boolean },
 		{ SETTINGS_KEY_RENDER "." SETTINGS_KEY_RENDER_SUN_SHADOWS, ValueType::Boolean },
+		{ SETTINGS_KEY_RENDER "." SETTINGS_KEY_RENDER_UNLIT_PLAYER_COLORS, ValueType::Boolean },
 		{ SETTINGS_KEY_RENDER "." SETTINGS_KEY_RENDER_FXAA, ValueType::Boolean },
 		{ SETTINGS_KEY_RENDER "." SETTINGS_KEY_RENDER_SHARPEN, ValueType::Boolean },
 		{ SETTINGS_KEY_RENDER "." SETTINGS_KEY_RENDER_BACKEND, ValueType::String },
@@ -394,11 +394,6 @@ void GenOnlineSettings::Load(void)
 			{
 				auto renderSettings = jsonSettings[SETTINGS_KEY_RENDER];
 
-				if (renderSettings.contains(SETTINGS_KEY_RENDER_LIMIT_FRAMERATE))
-				{
-					m_Render_LimitFramerate = renderSettings[SETTINGS_KEY_RENDER_LIMIT_FRAMERATE];
-				}
-
 				if (renderSettings.contains(SETTINGS_KEY_RENDER_FRAMERATE_LIMIT_FPS_VAL))
 				{
 					m_Render_FramerateLimit_FPSVal = renderSettings[SETTINGS_KEY_RENDER_FRAMERATE_LIMIT_FPS_VAL];
@@ -422,6 +417,11 @@ void GenOnlineSettings::Load(void)
 				if (renderSettings.contains(SETTINGS_KEY_RENDER_SUN_SHADOWS) && renderSettings[SETTINGS_KEY_RENDER_SUN_SHADOWS].is_boolean())
 				{
 					m_Render_SunShadows = renderSettings[SETTINGS_KEY_RENDER_SUN_SHADOWS].get<bool>();
+				}
+
+				if (renderSettings.contains(SETTINGS_KEY_RENDER_UNLIT_PLAYER_COLORS) && renderSettings[SETTINGS_KEY_RENDER_UNLIT_PLAYER_COLORS].is_boolean())
+				{
+					m_Render_UnlitPlayerColors = renderSettings[SETTINGS_KEY_RENDER_UNLIT_PLAYER_COLORS].get<bool>();
 				}
 
 				if (renderSettings.contains(SETTINGS_KEY_RENDER_FXAA) && renderSettings[SETTINGS_KEY_RENDER_FXAA].is_boolean())
@@ -741,11 +741,11 @@ void GenOnlineSettings::Load(void)
 		m_Camera_MaxHeight_LobbyHost = GENONLINE_DEFAULT_LOBBY_CAMERA_ZOOM;
 		m_bDebugMode = false;
 		m_bStatsExport = false;
-		m_Render_LimitFramerate = true;
 		m_Render_FramerateLimit_FPSVal = 60;
 		m_Render_AdaptiveQuality = true;
 		m_Render_SuperweaponEffects = false;
 		m_Render_SunShadows = false;
+		m_Render_UnlitPlayerColors = false;
 		m_Render_Fxaa = false;
 		m_Render_Sharpen = false;
 		m_Render_VSync = GenOnlineClientOptions::VSyncDefault;
@@ -974,12 +974,12 @@ bool GenOnlineSettings::Save()
 		{
 			SETTINGS_KEY_RENDER,
 				{
-					{SETTINGS_KEY_RENDER_LIMIT_FRAMERATE, m_Render_LimitFramerate},
 					{SETTINGS_KEY_RENDER_FRAMERATE_LIMIT_FPS_VAL, m_Render_FramerateLimit_FPSVal},
 					{SETTINGS_KEY_RENDER_ADAPTIVE_QUALITY, m_Render_AdaptiveQuality},
 					{SETTINGS_KEY_RENDER_VSYNC, m_Render_VSync},
 					{SETTINGS_KEY_RENDER_SUPERWEAPON_EFFECTS, m_Render_SuperweaponEffects},
 					{SETTINGS_KEY_RENDER_SUN_SHADOWS, m_Render_SunShadows},
+					{SETTINGS_KEY_RENDER_UNLIT_PLAYER_COLORS, m_Render_UnlitPlayerColors},
 					{SETTINGS_KEY_RENDER_FXAA, m_Render_Fxaa},
 					{SETTINGS_KEY_RENDER_SHARPEN, m_Render_Sharpen},
 					{SETTINGS_KEY_RENDER_BACKEND, m_Render_Backend},

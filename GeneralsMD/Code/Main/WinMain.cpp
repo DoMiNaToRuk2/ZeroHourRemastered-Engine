@@ -79,6 +79,7 @@
 #if defined(GENONLINE)
 #include "../GenOnlineInit.h"
 #include "GameNetwork/GenOnline/GenOnlineClientFile.h"
+#include "GameNetwork/GenOnline/GenOnlineLogFile.h"
 #endif
 #if defined(GENONLINE) && defined(RTS_REMASTER_PORTABLE) && RTS_REMASTER_PORTABLE
 #include "GameNetwork/GenOnline/GenOnlineAuth.h"
@@ -1835,6 +1836,10 @@ Int APIENTRY WinMain( HINSTANCE hInstance, HINSTANCE hPrevInstance,
                       LPSTR lpCmdLine, Int nCmdShow )
 #endif
 {
+#if defined(GENONLINE)
+	// First statement so the allocations that follow get randomized addresses.
+	EnforceBottomUpAslr();
+#endif
 	Int exitcode = 1;
 
 #if defined(RTS_REMASTER_PORTABLE) && RTS_REMASTER_PORTABLE
