@@ -22,6 +22,7 @@
 
 class RenderObjClass;
 class Drawable;
+class Matrix3D;
 
 /// True when the switch is on (Options.ini RemasterTankDeaths, -remasterTankDeaths overrides).
 Bool W3DRemasterTankDeaths_On();
@@ -50,6 +51,10 @@ void W3DRemasterTankDeaths_Reset();
 /// Smoothness: loads the fragment, scrap and turret models while a map loads (when the feature is on), not at the first
 /// tank death of the match. Returns how many models it made. Drawing only.
 Int W3DRemasterTankDeaths_Prewarm();
+
+/// EA's own debris (W3DDebrisDraw), every draw: once it lies still ('ready' = its animation is over too), 'out' is where to
+/// draw it so that it really lies on the ground. Returns false when it should be drawn where the game has it. Draw only.
+Bool W3DRemasterTankDeaths_LieDebris(const Drawable* drawable, RenderObjClass* robj, Bool ready, const Matrix3D& in, Matrix3D& out);
 
 /// Self-test of the pure math (bounce, settle, caps). Returns true when it passes; writes lines with the given printer.
 Bool W3DRemasterTankDeaths_SelfTest(void (*print)(const char* line));

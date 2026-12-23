@@ -47,6 +47,7 @@
 #include "W3DDevice/GameClient/Module/W3DDebrisDraw.h"
 #include "W3DDevice/GameClient/W3DAssetManager.h"
 #include "W3DDevice/GameClient/W3DDisplay.h"
+#include "W3DDevice/GameClient/W3DRemasterTankDeaths.h"
 #include "W3DDevice/GameClient/W3DScene.h"
 #include "W3DDevice/GameClient/W3DShadow.h"
 
@@ -227,6 +228,11 @@ void W3DDebrisDraw::doDrawModule(const Matrix3D* transformMtx)
 			m_renderObject->Set_ObjectScale(getDrawable()->getInstanceScale());
 		}
 		m_renderObject->Set_Transform(*transformMtx);
+
+		// 0 Hour Remastered (tank deaths): debris that came to rest is drawn lying on the ground, not hanging in the air
+		Matrix3D lying;
+		if (W3DRemasterTankDeaths_LieDebris(getDrawable(), m_renderObject, m_state == FINAL && (m_finalStop || isAnimationComplete(m_renderObject)), *transformMtx, lying))
+			m_renderObject->Set_Transform(lying);
 
 		static const RenderObjClass::AnimMode TheAnimModes[] =
 		{

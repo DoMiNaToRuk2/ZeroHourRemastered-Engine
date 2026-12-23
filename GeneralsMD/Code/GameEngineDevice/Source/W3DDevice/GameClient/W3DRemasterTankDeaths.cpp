@@ -33,6 +33,8 @@
 #include "WW3D2/rendobj.h"
 #include "WW3D2/htree.h"
 #include "WW3D2/hlod.h"
+#include "WW3D2/mesh.h"
+#include "WW3D2/meshmdl.h"
 #include "WW3D2/assetmgr.h"
 #include "WWMath/aabox.h"
 #include "GameNetwork/GenOnline/GenOnlineInclude.h"	// NetworkLog (release log)
@@ -44,6 +46,7 @@ const float GRAVITY = 160.0f;
 const float TURRET_LIFE = 22.0f;	// then it sinks away over SINK_TIME
 const float SINK_TIME = 3.0f;
 const float FRAG_LIFE = 12.0f;
+const float EMBED = 0.3f;	// a landed piece presses this deep into the ground (hides small bumps under it)
 const int MAX_WATCHED = 64;
 const int MAX_ACTIVE_DEATHS = 12;	// cap: at most this many deaths with live effects; older ones end early
 const int MAX_PIECES = 8;	// meshes cloned per turret
@@ -78,6 +81,12 @@ struct Thrown
 	ParticleSystemID fire;	// small fire on the landed turret
 	float fireEnd;
 	bool wet;	// came down in water: no fire, it goes under at once
+	std::vector<W3DRemasterTDVec> hull;	// outermost points of the real meshes, in the piece frame
+	float centre[3];	// centre of the meshes, in the piece frame
+	float radius;	// of the hull, about the frame's origin
+	bool settling;	// after the last bounce: toppling onto the side it will lie on
+	float settleFrom[3][3], settleAxis[3], settleAngle, settleAt, settleTime, settleX, settleY;
+	float drop;	// how far above the ground the toppling starts (EA's own debris; ours starts in contact)
 };
 
 struct Pending	// a timed secondary blast
@@ -398,34 +407,214 @@ void placeThrown(Thrown& t, float sink)
 	}
 }
 
-/// How far the lowest point of the pieces is below the ground (world AABBs, so any tumble works).
-float penetration(Thrown& t)
+void getOrient(const Thrown& t, float R[3][3])
 {
-	float worst = 0.0f;
+	for (int i = 0; i < 3; ++i)
+		for (int k = 0; k < 3; ++k)
+			R[i][k] = t.orient[i][k];
+}
+
+/// All shown mesh points of a render object, in the space its transform is set in.
+void collectPoints(RenderObjClass* robj, std::vector<Vector3>& out)
+{
+	if (robj == nullptr || robj->Is_Hidden())
+		return;
+	if (robj->Class_ID() == RenderObjClass::CLASSID_MESH)
+	{
+		MeshModelClass* model = static_cast<MeshClass*>(robj)->Get_Model();
+		if (model == nullptr)
+			return;
+		const Vector3* v = model->Get_Vertex_Array();
+		const Matrix3D m = robj->Get_Transform();
+		for (int i = 0; i < model->Get_Vertex_Count(); ++i)
+		{
+			Vector3 w;
+			Matrix3D::Transform_Vector(m, v[i], &w);
+			out.push_back(w);
+		}
+		REF_PTR_RELEASE(model);
+		return;
+	}
+	HLodClass* hlod = robj->Class_ID() == RenderObjClass::CLASSID_HLOD ? static_cast<HLodClass*>(robj) : nullptr;
+	const int lod = hlod ? hlod->Get_LOD_Level() : 0;
+	const int n = hlod ? hlod->Get_Lod_Model_Count(lod) : robj->Get_Num_Sub_Objects();
+	for (int i = 0; i < n; ++i)
+	{
+		RenderObjClass* sub = hlod ? hlod->Get_Lod_Model(lod, i) : robj->Get_Sub_Object(i);
+		if (sub == nullptr)
+			continue;
+		collectPoints(sub, out);
+		sub->Release_Ref();
+	}
+}
+
+/// Has it a skinned mesh (a body that bends with its bones)? Its mesh points are not where it is drawn.
+bool isSkinned(RenderObjClass* robj)
+{
+	if (robj == nullptr)
+		return false;
+	if (robj->Class_ID() == RenderObjClass::CLASSID_MESH)
+	{
+		MeshModelClass* model = static_cast<MeshClass*>(robj)->Peek_Model();
+		return model != nullptr && model->Get_Flag(MeshGeometryClass::SKIN) != 0;
+	}
+	bool skinned = false;
+	for (int i = 0; i < robj->Get_Num_Sub_Objects() && !skinned; ++i)
+	{
+		RenderObjClass* sub = robj->Get_Sub_Object(i);
+		skinned = isSkinned(sub);
+		REF_PTR_RELEASE(sub);
+	}
+	return skinned;
+}
+
+/// The outermost points of the thrown meshes (their bounding boxes are far bigger once they tumble).
+void buildHull(Thrown& t)
+{
+	std::vector<Vector3> all;
 	for (Piece& p : t.pieces)
 	{
-		const AABoxClass& box = p.robj->Get_Bounding_Box();
-		const float lowZ = box.Center.Z - box.Extent.Z;
-		const float g = groundHeight(box.Center.X, box.Center.Y);
-		if (g - lowZ > worst)
-			worst = g - lowZ;
+		p.robj->Set_Transform(p.rel);
+		const size_t before = all.size();
+		collectPoints(p.robj, all);
+		if (all.size() == before)
+		{
+			const AABoxClass& box = p.robj->Get_Bounding_Box();	// no mesh points: the corners of its box
+			for (int c = 0; c < 8; ++c)
+				all.push_back(Vector3(box.Center.X + ((c & 1) ? box.Extent.X : -box.Extent.X),
+					box.Center.Y + ((c & 2) ? box.Extent.Y : -box.Extent.Y), box.Center.Z + ((c & 4) ? box.Extent.Z : -box.Extent.Z)));
+		}
 	}
-	return worst;
+	t.hull.clear();
+	t.radius = 0.0f;
+	t.centre[0] = t.centre[1] = t.centre[2] = 0.0f;
+	if (all.empty())
+		return;
+	for (const Vector3& v : all)
+	{
+		t.centre[0] += v.X / (float)all.size();
+		t.centre[1] += v.Y / (float)all.size();
+		t.centre[2] += v.Z / (float)all.size();
+	}
+	const int DIRS = 120;
+	std::vector<int> used;
+	for (int d = 0; d < DIRS; ++d)
+	{
+		// even spread over the sphere
+		const float z = 1.0f - (2.0f * d + 1.0f) / DIRS, r = sqrtf(1.0f - z * z), a = d * 2.3999632f;
+		const Vector3 dir(cosf(a) * r, sinf(a) * r, z);
+		int best = 0;
+		float bestDot = -1.0e9f;
+		for (int i = 0; i < (int)all.size(); ++i)
+		{
+			const float k = Vector3::Dot_Product(all[i], dir);
+			if (k > bestDot) { bestDot = k; best = i; }
+		}
+		bool have = false;
+		for (int u : used)
+			have = have || u == best;
+		if (have)
+			continue;
+		used.push_back(best);
+		W3DRemasterTDVec q = { { all[best].X, all[best].Y, all[best].Z } };
+		t.hull.push_back(q);
+		const float len = all[best].Length();
+		if (len > t.radius)
+			t.radius = len;
+	}
+}
+
+/// How far the lowest point of the real shape is below the ground under it (negative = above the ground).
+float penetration(const Thrown& t)
+{
+	float R[3][3];
+	getOrient(t, R);
+	float worst = -1.0e9f;
+	for (const W3DRemasterTDVec& p : t.hull)
+	{
+		float q[3];
+		W3DRemasterTD_Rotate(R, p.v, q);
+		const float k = groundHeight(t.body.pos[0] + q[0], t.body.pos[1] + q[1]) - (t.body.pos[2] + q[2]);
+		if (k > worst)
+			worst = k;
+	}
+	return t.hull.empty() ? groundHeight(t.body.pos[0], t.body.pos[1]) - t.body.pos[2] : worst;
+}
+
+/// The last bounce is over: find the side it will lie on (on this slope) and start toppling onto it.
+void beginSettle(Thrown& t)
+{
+	getOrient(t, t.settleFrom);
+	float c[3];
+	W3DRemasterTD_Rotate(t.settleFrom, t.centre, c);
+	t.settleX = t.body.pos[0] + c[0];
+	t.settleY = t.body.pos[1] + c[1];
+	const float e = t.radius > 4.0f ? t.radius * 0.6f : 2.4f;
+	float N[3] = { groundHeight(t.settleX - e, t.settleY) - groundHeight(t.settleX + e, t.settleY),
+		groundHeight(t.settleX, t.settleY - e) - groundHeight(t.settleX, t.settleY + e), 2.0f * e };
+	const float len = sqrtf(W3DRemasterTD_Dot(N, N));
+	for (int i = 0; i < 3; ++i)
+		N[i] /= len;
+	float to[3][3];
+	memcpy(to, t.settleFrom, sizeof(to));
+	W3DRemasterTD_Settle(to, t.hull.data(), (int)t.hull.size(), t.centre, N);
+	t.settleAngle = W3DRemasterTD_TurnBetween(t.settleFrom, to, t.settleAxis);
+	t.settleTime = 0.15f + 0.35f * sqrtf(t.settleAngle);
+	const float gap = -penetration(t);
+	t.drop = gap > 0.5f || gap < -0.5f ? gap : 0.0f;
+	const float fall = t.drop > 0.0f ? sqrtf(2.0f * t.drop / GRAVITY) : 0.0f;
+	if (t.settleTime < fall)
+		t.settleTime = fall;
+	t.settleAt = 0.0f;
+	t.settling = true;
+}
+
+/// Topple (slow at first, then faster, as things fall over), always touching the ground. Returns true when it lies still.
+bool stepSettle(Thrown& t, float dt)
+{
+	t.settleAt += dt;
+	float k = t.settleAt / t.settleTime;
+	k = k > 1.0f ? 1.0f : k;
+	float R[3][3], c[3];
+	memcpy(R, t.settleFrom, sizeof(R));
+	W3DRemasterTD_Turn(R, t.settleAxis, t.settleAngle * k * k);
+	W3DRemasterTD_Rotate(R, t.centre, c);
+	for (int i = 0; i < 3; ++i)
+		for (int j = 0; j < 3; ++j)
+			t.orient[i][j] = R[i][j];
+	t.body.pos[0] = t.settleX - c[0];
+	t.body.pos[1] = t.settleY - c[1];
+	t.body.pos[2] += penetration(t) - EMBED * k + t.drop * (1.0f - k * k);	// up or down: exactly onto the ground
+	if (k < 1.0f)
+		return false;
+	t.settling = false;
+	return true;
 }
 
 void stepThrown(Thrown& t, float dt)
 {
 	t.age += dt;
-	if (!t.body.resting)
+	if (!t.body.resting || t.settling)
 	{
+		bool rested = false;
+		const int bouncesBefore = t.body.bounces;
+		if (t.settling)
+			rested = stepSettle(t, dt);
+		else
+		{
 		t.orient.In_Place_Pre_Rotate_X(t.body.spin[0] * dt);
 		t.orient.In_Place_Pre_Rotate_Y(t.body.spin[1] * dt);
 		t.orient.In_Place_Pre_Rotate_Z(t.body.spin[2] * dt);
 		t.orient.Re_Orthogonalize();
 		t.body.fly(dt, GRAVITY);
-		placeThrown(t, 0.0f);
-		const int bouncesBefore = t.body.bounces;
-		const bool rested = (t.body.vel[2] <= 0.0f || t.body.bounces > 0) && t.body.hitGround(penetration(t));
+		// high above the ground: no need to look at the shape
+		if ((t.body.vel[2] <= 0.0f || t.body.bounces > 0)
+			&& t.body.pos[2] - t.radius < groundHeight(t.body.pos[0], t.body.pos[1]) + 20.0f && t.body.hitGround(penetration(t)))
+			beginSettle(t);
+		}
+		if (rested && s_logAll)
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterTankDeaths: %s lies at (%.1f,%.1f,%.1f), %.2f above the ground, turned %.0f degrees to lie flat, %d hull points",
+				t.turret ? "turret" : "piece", t.body.pos[0], t.body.pos[1], t.body.pos[2], -penetration(t), t.settleAngle * 57.3f, (int)t.hull.size());
 		if (t.turret && bouncesBefore == 0 && t.body.bounces > 0)
 		{
 			// first contact: in a lake / river (read-only terrain query) it goes under at once; else a dust puff
@@ -494,6 +683,8 @@ void throwPieces(Death& d, std::vector<Piece>& pieces, const Matrix3D& frameWorl
 	t.fire = INVALID_PARTICLE_SYSTEM_ID;
 	t.fireEnd = 0.0f;
 	t.wet = false;
+	t.settling = false;
+	buildHull(t);
 	Coord3D sp;
 	sp.x = p0.X;
 	sp.y = p0.Y;
@@ -585,6 +776,96 @@ void throwFragments(Death& d, RenderObjClass* tank, int minCount, int maxCount, 
 	}
 }
 } // namespace
+
+// ---- EA's own debris (turrets, scrap): its physics stops where the model's origin meets the ground, in any pose, so parts
+// hang in the air or stand on a barrel. Once it lies still we draw it toppled onto the ground instead. The object itself is
+// never touched.
+namespace
+{
+struct Lying
+{
+	DrawableID id;
+	Matrix3D in;	// where the game has it
+	double seen, stillSince, stepped;
+	bool started;
+	bool skip;	// a body: left as it is
+	Thrown t;
+};
+std::vector<Lying> s_lying;
+const int MAX_LYING = 96;
+}
+
+Bool W3DRemasterTankDeaths_LieDebris(const Drawable* drawable, RenderObjClass* robj, Bool ready, const Matrix3D& in, Matrix3D& out)
+{
+	if (drawable == nullptr || robj == nullptr || TheGlobalData->m_headless || !W3DRemasterTankDeaths_On() || s_lastTime < 0.0)
+		return FALSE;
+	const Object* obj = drawable->getObject();
+	if (obj == nullptr || obj->getLayer() != LAYER_GROUND || drawable->getInstanceScale() != 1.0f)
+		return FALSE;
+	const double now = s_lastTime;
+	Lying* r = nullptr;
+	for (Lying& l : s_lying)
+		if (l.id == drawable->getID())
+			r = &l;
+	if (r == nullptr)
+	{
+		for (int i = (int)s_lying.size() - 1; i >= 0; --i)
+			if (now - s_lying[i].seen > 5.0 || now < s_lying[i].seen)
+				s_lying.erase(s_lying.begin() + i);
+		if ((int)s_lying.size() >= MAX_LYING)
+			return FALSE;
+		s_lying.push_back(Lying());
+		r = &s_lying.back();
+		r->id = drawable->getID();
+		r->in = in;
+		r->stillSince = now;
+		r->started = false;
+		r->skip = isSkinned(robj);
+	}
+	r->seen = now;
+	if (r->skip)
+		return FALSE;
+	const Vector3 a = in.Get_Translation(), b = r->in.Get_Translation();
+	float moved = fabsf(a.X - b.X) + fabsf(a.Y - b.Y) + (r->started ? 0.0f : fabsf(a.Z - b.Z));	// lying: it may sink away
+	for (int i = 0; i < 3; ++i)
+		for (int k = 0; k < 3; ++k)
+			moved += fabsf(in[i][k] - r->in[i][k]);
+	if (moved > 0.02f)
+	{
+		r->in = in;
+		r->stillSince = now;
+		r->started = false;
+		return FALSE;
+	}
+	if (!r->started)
+	{
+		if (!ready || now - r->stillSince < 0.1)
+			return FALSE;
+		Thrown& t = r->t;
+		t.pieces.resize(1);
+		t.pieces[0].robj = robj;	// only borrowed for the measuring
+		t.pieces[0].rel.Make_Identity();
+		buildHull(t);
+		t.pieces.clear();
+		t.orient = in;
+		t.orient.Set_Translation(Vector3(0, 0, 0));
+		const float pos[3] = { a.X, a.Y, a.Z }, zero[3] = { 0, 0, 0 };
+		t.body.init(pos, zero, zero);
+		const float gap = -penetration(t);
+		beginSettle(t);
+		r->started = true;
+		r->stepped = now;
+		if (s_logAll)
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterTankDeaths: EA debris %s stopped at (%.1f,%.1f,%.1f) with its lowest point %.2f above the ground, turning %.0f degrees to lie flat",
+				robj->Get_Name(), a.X, a.Y, a.Z, gap, t.settleAngle * 57.3f);
+	}
+	if (r->t.settling && now > r->stepped)
+		stepSettle(r->t, (float)(now - r->stepped));
+	r->stepped = now;
+	out = r->t.orient;
+	out.Set_Translation(Vector3(r->t.body.pos[0], r->t.body.pos[1], r->t.body.pos[2] + a.Z - b.Z));
+	return TRUE;
+}
 
 Int W3DRemasterTankDeaths_Prewarm()
 {
@@ -1009,6 +1290,7 @@ void W3DRemasterTankDeaths_Update()
 
 void W3DRemasterTankDeaths_Reset()
 {
+	s_lying.clear();
 	for (Death& d : s_deaths)
 	{
 		for (Thrown& t : d.thrown)
@@ -1051,5 +1333,37 @@ Bool W3DRemasterTankDeaths_SelfTest(void (*print)(const char* line))
 	snprintf(line, sizeof(line), "tankdeaths.sink: %s", sinkOk ? "PASS" : "FAIL");
 	if (print)
 		print(line);
-	return (ok && sinkOk) ? TRUE : FALSE;
+	// a turret with a barrel, dropped in many poses on flat and sloping ground, always finds a side it can lie on
+	W3DRemasterTDVec hull[12];
+	int n = 0;
+	for (int i = 0; i < 8; ++i, ++n)
+	{
+		hull[n].v[0] = (i & 1) ? 7.0f : -7.0f;
+		hull[n].v[1] = (i & 2) ? 5.0f : -5.0f;
+		hull[n].v[2] = (i & 4) ? 5.0f : 0.0f;
+	}
+	for (int i = 0; i < 4; ++i, ++n)
+	{
+		hull[n].v[0] = 24.0f;
+		hull[n].v[1] = (i & 1) ? 0.6f : -0.6f;
+		hull[n].v[2] = (i & 2) ? 3.6f : 2.4f;
+	}
+	const float centre[3] = { 1.5f, 0.0f, 2.5f };
+	int stable = 0, tries = 0;
+	for (int i = 0; i < 200; ++i, ++tries)
+	{
+		float R[3][3] = { { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 } };
+		const float ax[3] = { 1, 0, 0 }, ay[3] = { 0, 1, 0 }, az[3] = { 0, 0, 1 };
+		W3DRemasterTD_Turn(R, ax, i * 0.731f);
+		W3DRemasterTD_Turn(R, ay, i * 1.137f);
+		W3DRemasterTD_Turn(R, az, i * 0.377f);
+		const float slope = (i % 4) * 0.15f;
+		const float N[3] = { sinf(slope), 0.0f, cosf(slope) };
+		stable += W3DRemasterTD_Settle(R, hull, n, centre, N) ? 1 : 0;
+	}
+	const bool settleOk = stable == tries;
+	snprintf(line, sizeof(line), "tankdeaths.settle: %d of %d lie stable %s", stable, tries, settleOk ? "PASS" : "FAIL");
+	if (print)
+		print(line);
+	return (ok && sinkOk && settleOk) ? TRUE : FALSE;
 }
