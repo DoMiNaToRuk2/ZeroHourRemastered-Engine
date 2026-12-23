@@ -278,7 +278,8 @@ void GenOnlineAssetWarmer::setDevice(AssetCollector collector, AssetLoader loade
 	s_loader = loader;
 }
 
-void GenOnlineAssetWarmer::startGame()
+// 0 Hour Remastered: also called when a match is cleared, because things made by a map's own map.ini are deleted then.
+void GenOnlineAssetWarmer::reset()
 {
 	s_reader.stop();
 	s_requests.clear();
@@ -289,6 +290,12 @@ void GenOnlineAssetWarmer::startGame()
 	s_current = nullptr;
 	s_currentAssets.clear();
 	s_currentAsset = 0;
+	s_active = FALSE;
+}
+
+void GenOnlineAssetWarmer::startGame()
+{
+	reset();
 	s_active = s_collector != nullptr && s_loader != nullptr && TheGlobalData != nullptr && !TheGlobalData->m_headless;
 	if (!s_active)
 	{

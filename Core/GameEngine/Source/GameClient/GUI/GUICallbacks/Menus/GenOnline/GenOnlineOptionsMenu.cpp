@@ -255,7 +255,7 @@ static const OptionText optionTexts[] =
 	{ "CheckAdaptiveQualityLabel", L"Adaptive quality", "CheckAdaptiveQuality", L"Lowers effects for a moment when the frame rate drops." },
 	{ "CheckSuperweaponEffectsLabel", L"Superweapon effects", "CheckSuperweaponEffects", L"Nukes and particle cannons light up nearby units and cast shadows. The particle cannon also adds lightning and camera shake. Not in the original game." },
 	{ "CheckSunShadowsLabel", L"Sun shadows", "CheckSunShadows", L"Units and buildings cast shadows from the sun in place of the 3D and 2D shadows. Not in the original game." },
-	{ "CheckUnlitPlayerColorsLabel", L"Unlit player colors", "CheckUnlitPlayerColors", L"Player colors on units and buildings keep their full color on dark or tinted maps. Applies to units and buildings made after the change. Not in the original game." },
+	{ "CheckUnlitPlayerColorsLabel", L"Unlit player colors", "CheckUnlitPlayerColors", L"Player colors on units and buildings keep their full color on dark or tinted maps. Takes full effect in the next game. Not in the original game." },
 	{ "CheckFxaaLabel", L"FXAA", "CheckFxaa", L"Smooths jagged edges with a screen filter. It also softens fine texture detail. Not in the original game." },
 	{ "CheckSharpenLabel", L"Sharpen", "CheckSharpen", L"Sharpens the picture and slightly raises color and contrast. Not in the original game." },
 	{ "ComboBoxAntiAliasingLabel", L"Antialiasing", "ComboBoxAntiAliasing", L"Smooths the jagged edges of units, buildings and terrain. Higher levels cost more frame rate." },
@@ -1515,7 +1515,7 @@ static void optionDisplayTipsShow()
 		optionTipShow("CheckVSync", "GUI:GenOnlineVSyncBorderlessTooltip",
 			L"Borderless already shows one frame per monitor refresh while the game covers the screen alone, so the frame rate stops at the refresh rate either way. VSync still holds the frame rate down while overlays or other windows share the screen.");
 		optionTipShow("ComboBoxFpsLimit", "GUI:GenOnlineFpsLimitBorderlessTooltip",
-			L"The most frames the game draws per second. In borderless the refresh rate of the monitor is the highest frame rate. Menus and a game without focus draw at most 60.");
+			L"The most frames the game draws per second. In borderless the refresh rate of the monitor is the highest frame rate. A game without focus draws at most 60.");
 		break;
 	case OptionDisplayMode_Windowed:
 		optionTipShow("ComboBoxDisplayMode", "GUI:GenOnlineDisplayModeWindowedTooltip",
@@ -1523,8 +1523,8 @@ static void optionDisplayTipsShow()
 		optionTipShow("CheckVSync", "GUI:GenOnlineVSyncWindowedTooltip",
 			L"On holds the frame rate to the refresh rate of the monitor. Off draws as many frames as the frame rate limit allows and the desktop still shows them without tearing.");
 		optionTipShow("ComboBoxFpsLimit", vsync ? "GUI:GenOnlineFpsLimitVSyncTooltip" : "GUI:GenOnlineFpsLimitTooltip", vsync
-			? L"The most frames the game draws per second. With VSync on the refresh rate of the monitor is the highest frame rate. Menus and a game without focus draw at most 60."
-			: L"The most frames the game draws per second. Menus and a game without focus draw at most 60.");
+			? L"The most frames the game draws per second. With VSync on the refresh rate of the monitor is the highest frame rate. A game without focus draws at most 60."
+			: L"The most frames the game draws per second. A game without focus draws at most 60.");
 		break;
 	default:
 		optionTipShow("ComboBoxDisplayMode", "GUI:GenOnlineDisplayModeFullscreenTooltip",
@@ -1532,8 +1532,8 @@ static void optionDisplayTipsShow()
 		optionTipShow("CheckVSync", "GUI:GenOnlineVSyncFullscreenTooltip",
 			L"On waits for the monitor refresh before each frame, which stops screen tearing but adds input delay. Off lets the frame rate pass the refresh rate of the monitor and the picture can tear.");
 		optionTipShow("ComboBoxFpsLimit", vsync ? "GUI:GenOnlineFpsLimitVSyncTooltip" : "GUI:GenOnlineFpsLimitTooltip", vsync
-			? L"The most frames the game draws per second. With VSync on the refresh rate of the monitor is the highest frame rate. Menus and a game without focus draw at most 60."
-			: L"The most frames the game draws per second. Menus and a game without focus draw at most 60.");
+			? L"The most frames the game draws per second. With VSync on the refresh rate of the monitor is the highest frame rate. A game without focus draws at most 60."
+			: L"The most frames the game draws per second. A game without focus draws at most 60.");
 		break;
 	}
 }
@@ -1978,12 +1978,17 @@ static Bool optionWindowedWithoutShader()
 
 static Bool optionWindowedVSyncOff()
 {
+#if defined(_WIN64) && RTS_REMASTER_PORTABLE
+	// Zero Hour Remastered: the 64-bit game always draws with Direct3D 11, where antialiasing in a window does not stop VSync.
+	return FALSE;
+#else
 	Int level = 0;
 	if (GameWindow *combo = optionControl("ComboBoxAntiAliasing"))
 	{
 		GadgetComboBoxGetSelectedPos(combo, &level);
 	}
 	return level > 0 && optionWindowedWithoutShader();
+#endif
 }
 
 static Bool optionAlternateMouseOff()

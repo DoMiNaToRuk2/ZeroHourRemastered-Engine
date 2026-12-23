@@ -898,6 +898,10 @@ void GameEngine::reset()
 /// -----------------------------------------------------------------------------------------------
 void GameEngine::resetSubsystems()
 {
+#if defined(GENONLINE)
+	// 0 Hour Remastered: the model loader keeps pointers to things a map.ini made, which the resets below delete.
+	GenOnlineAssetWarmer::reset();
+#endif
 	// TheSuperHackers @fix xezon 09/06/2025 Reset GameLogic first to purge all world objects early.
 	// This avoids potentially catastrophic issues when objects and subsystems have cross dependencies.
 	TheGameLogic->reset();

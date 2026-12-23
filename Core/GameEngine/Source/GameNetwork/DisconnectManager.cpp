@@ -30,6 +30,7 @@
 #include "GameClient/InGameUI.h"
 #include "GameLogic/GameLogic.h"
 #include "GameNetwork/DisconnectManager.h"
+#include "GameNetwork/LANAPICallbacks.h"
 #include "GameNetwork/NetworkInterface.h"
 #include "GameNetwork/networkutil.h"
 #include "GameNetwork/GameSpy/PingThread.h"
@@ -1599,8 +1600,9 @@ Bool DisconnectManager::isPlayerInGame(Int slot, ConnectionManager *conMgr) {
 		return TRUE;
 	if (m_ownLeaveReceived[slot] || HasRefereeOrder(transSlot))
 		return FALSE;
-	if (GenOnlineReferee::ServiceKeepsInGame(RefereeAvailable(), IsObserverSlot(transSlot)) || conMgr->hasPeerFrameForReferee(transSlot, TheGameLogic->getFrame()) ||
-		!conMgr->canPeerBeRemoved(transSlot, GenOnlineReferee::NowMs()))
+	// 0 Hour Remastered: a LAN game has no referee, so a completed vote removes a frozen player at once instead of after a minute.
+	if (TheLAN == nullptr && (GenOnlineReferee::ServiceKeepsInGame(RefereeAvailable(), IsObserverSlot(transSlot)) || conMgr->hasPeerFrameForReferee(transSlot, TheGameLogic->getFrame()) ||
+		!conMgr->canPeerBeRemoved(transSlot, GenOnlineReferee::NowMs())))
 		return TRUE;
 #endif
 #endif

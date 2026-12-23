@@ -515,7 +515,7 @@ unsigned int DX8Wrapper::Get_GenOnline_Max_MSAA(bool windowed)
 		if (FAILED(D3DInterface->CheckDeviceMultiSampleType(CurRenderDevice, D3DDEVTYPE_HAL, _PresentParameters.BackBufferFormat, windowed, type))
 			|| FAILED(D3DInterface->CheckDeviceMultiSampleType(CurRenderDevice, D3DDEVTYPE_HAL, _PresentParameters.AutoDepthStencilFormat, windowed, type)))
 		{
-			break;
+			continue;	// 0 Hour Remastered: a card may take 4x and 8x but not 2x (Direct3D 11 only promises 4x)
 		}
 		level = samples;
 	}

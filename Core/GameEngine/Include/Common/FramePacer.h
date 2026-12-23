@@ -107,7 +107,7 @@ protected:
 	FrameRateLimit m_frameRateLimit;
 
 #if defined(GENONLINE)
-	Int getSituationCappedFramesPerSecondLimit(Int fps) const; ///< Cap rendering in the menus and on the shell map at 60 fps and without focus at the logic rate.
+	Int getSituationCappedFramesPerSecondLimit(Int fps) const; ///< Cap rendering without focus at the logic rate.
 #endif
 #if defined(GENONLINE)
 
