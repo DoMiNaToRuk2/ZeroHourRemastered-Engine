@@ -125,6 +125,19 @@ static void CloseNetworkLogHandle()
 
 static bool WriteNetworkLogHandle(const std::string& path, const std::string& text)
 {
+	// deleted or rotated by another copy of the game: go back to a file with the log's own name (looked at every 5 seconds)
+	static DWORD s_lastLook = 0;
+	const DWORD tick = GetTickCount();
+	if (s_networkLogHandle != INVALID_HANDLE_VALUE && tick - s_lastLook > 5000)
+	{
+		s_lastLook = tick;
+		char now[1024];
+		const DWORD n = GetFinalPathNameByHandleA(s_networkLogHandle, now, sizeof(now), FILE_NAME_NORMALIZED);
+		const size_t slash = path.find_last_of("\\/");
+		const std::string leaf = slash == std::string::npos ? path : path.substr(slash + 1);
+		if (n > 0 && n < sizeof(now) && (n < leaf.size() || _stricmp(now + n - leaf.size(), leaf.c_str()) != 0))
+			CloseNetworkLogHandle();
+	}
 	if (s_networkLogHandle == INVALID_HANDLE_VALUE)
 		s_networkLogHandle = CreateFileA(path.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
 			OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);

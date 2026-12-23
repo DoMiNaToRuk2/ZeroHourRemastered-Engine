@@ -4862,8 +4862,10 @@ static void W3DRemaster_LongFrameLog(double logicMs)
 // minimised its process runs at "above normal" priority, so it is served first; out of focus it is normal again, so other
 // work is not held up in the background. Only with six or more logical processors: on a smaller PC a busy game could
 // starve voice chat. A priority set from outside (Task Manager, a tool) is left alone. RemasterCpuSets = All / -remasterCpuSets
-// all also leaves this off. No logic involved.
-static void W3DRemaster_FocusPriority()
+// all also leaves this off. Called at the very start of W3DDisplay::draw, which also runs (and returns early) while the game is
+// minimised or a map loads, so it is lowered then too. No logic involved.
+extern HWND ApplicationHWnd;
+void W3DRemaster_FocusPriority()
 {
 	static int s_state = -1;	// -1 not looked yet, -2 leave alone, 0 normal, 1 raised
 	static unsigned s_lastTick = 0;
@@ -4885,7 +4887,7 @@ static void W3DRemaster_FocusPriority()
 		}
 		s_state = 0;
 	}
-	const int want = (TheGameEngine != nullptr && TheGameEngine->isActive()) ? 1 : 0;
+	const int want = (TheGameEngine != nullptr && TheGameEngine->isActive() && !IsIconic(ApplicationHWnd)) ? 1 : 0;
 	if (want == s_state)
 		return;
 	if (GetPriorityClass(GetCurrentProcess()) != (DWORD)(s_state ? ABOVE_NORMAL_PRIORITY_CLASS : NORMAL_PRIORITY_CLASS)
@@ -4906,7 +4908,6 @@ static void W3DRemaster_FocusPriority()
 // the clock and whether the game is paused, writes nothing the logic reads.
 void W3DRemaster_AutoTrimFrame()
 {
-	W3DRemaster_FocusPriority();
 	const double logicMs = W3DRemaster_TakeLogicMs();
 	W3DRemaster_LongFrameLog(logicMs);
 #if RTS_REMASTER_D3D11

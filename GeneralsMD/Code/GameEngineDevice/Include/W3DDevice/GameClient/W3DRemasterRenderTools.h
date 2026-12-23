@@ -30,6 +30,9 @@ void W3DRemaster_DumpCapsIfRequested();
 /// process with exit code 0 (pass) or 1 (fail), because the test leaves the device in an arbitrary state.
 void W3DRemaster_SelfTestIfRequested();
 
+/// Lag fix: above normal process priority while the game has the focus (called at the start of every W3DDisplay::draw).
+void W3DRemaster_FocusPriority();
+
 /// -remasterCaptureFrames <f1,f2,...> [-remasterCaptureDir <dir>]: saves the finished back buffer as
 /// <dir>\f<frame>.png the first time the logic frame reaches each listed frame. F9 testing aid: an entry "f.j" saves the j-th
 /// rendered frame after the logic reached frame f (0 = the first; smooth mode draws several per logic frame) as

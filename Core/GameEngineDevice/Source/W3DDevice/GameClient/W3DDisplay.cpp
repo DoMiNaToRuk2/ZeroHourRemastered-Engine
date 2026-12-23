@@ -2781,6 +2781,9 @@ void W3DDisplay::step()
 //DECLARE_PERF_TIMER(W3DDisplay_draw)
 void W3DDisplay::draw()
 {
+#if defined(RTS_ZEROHOUR) && RTS_ZEROHOUR
+	W3DRemaster_FocusPriority();	// 0 Hour Remastered lag fix: first call on the processor while the game has the focus
+#endif
 	//USE_PERF_TIMER(W3DDisplay_draw)
 
 	extern HWND ApplicationHWnd;
