@@ -98,7 +98,6 @@ void copyTypeName(const EXCEPTION_RECORD *record, char *out)
 int walkFrames(const CONTEXT *context, void **frames)
 {
 #if defined(_WIN64)
-	(void)low; (void)high;	// 0 Hour Remastered x64: unused on x64 (warning C4189 is an error in our build)
 	frames[0] = reinterpret_cast<void *>(context->Rip);
 	return 1;
 #else
