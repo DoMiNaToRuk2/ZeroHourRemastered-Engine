@@ -110,6 +110,45 @@ static void AppendNetworkLogSessionHeader(std::string& strOut)
 	}
 }
 
+#if defined(_WIN32)
+// 0 Hour Remastered (lag fix): the log stays open for the session. Opening and closing it for every line let a virus
+// scanner stop the drawing thread for tens of milliseconds in the middle of a match. Every line is still handed to Windows
+// at once (nothing is lost in a crash), and others may read, move or delete the file while the game runs.
+static HANDLE s_networkLogHandle = INVALID_HANDLE_VALUE;	// under m_logMutex
+
+static void CloseNetworkLogHandle()
+{
+	if (s_networkLogHandle != INVALID_HANDLE_VALUE)
+		CloseHandle(s_networkLogHandle);
+	s_networkLogHandle = INVALID_HANDLE_VALUE;
+}
+
+static bool WriteNetworkLogHandle(const std::string& path, const std::string& text)
+{
+	if (s_networkLogHandle == INVALID_HANDLE_VALUE)
+		s_networkLogHandle = CreateFileA(path.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+			OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+	if (s_networkLogHandle == INVALID_HANDLE_VALUE)
+		return false;
+	std::string crlf;	// as the text mode stream wrote it
+	crlf.reserve(text.size() + 8);
+	for (char c : text)
+	{
+		if (c == '\n')
+			crlf += '\r';
+		crlf += c;
+	}
+	DWORD written = 0;
+	if (WriteFile(s_networkLogHandle, crlf.data(), (DWORD)crlf.size(), &written, nullptr) && written == (DWORD)crlf.size())
+		return true;
+	CloseNetworkLogHandle();
+	return false;
+}
+#else
+static void CloseNetworkLogHandle() {}
+static bool WriteNetworkLogHandle(const std::string&, const std::string&) { return false; }
+#endif
+
 // a failed rotation keeps appending to the current file and retries on the next start
 static bool RotateNetworkLogIfNeeded()
 {
@@ -118,6 +157,7 @@ static bool RotateNetworkLogIfNeeded()
 		return false;
 	}
 
+	CloseNetworkLogHandle();
 	if (!RotateLogFile(m_strNetworkLogFileName))
 	{
 		m_bNetworkLogRotateFailed = true;
@@ -292,11 +332,13 @@ void NetworkLog(ELogVerbosity logVerbosity, const char* fmt, ...)
 	strOutput += strLogBuffer;
 	strOutput += "\n";
 
-	// TODO_GENONLINE: Keep open and flush regularly
-	std::ofstream logFile;
-	logFile.open(m_strNetworkLogFileName, std::ios_base::app);
-	logFile << strOutput;
-	logFile.close();
+	if (!WriteNetworkLogHandle(m_strNetworkLogFileName, strOutput))
+	{
+		std::ofstream logFile;
+		logFile.open(m_strNetworkLogFileName, std::ios_base::app);
+		logFile << strOutput;
+		logFile.close();
+	}
 
 	// text mode writes each newline as CRLF
 	m_networkLogBytes += strOutput.size() + std::count(strOutput.begin(), strOutput.end(), '\n');

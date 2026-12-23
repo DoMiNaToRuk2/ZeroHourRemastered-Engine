@@ -24,6 +24,7 @@
 #include "Common/File.h"
 #include "Common/FileSystem.h"
 #include "Common/GlobalData.h"
+#include "Common/GameEngine.h"	// lag fix: whether the game has the focus
 #include "GameClient/Display.h"
 #include "GameClient/Drawable.h"	// W5/F5 chunk 4: infantry (RemasterShadowInfantryDecals)
 #include "GameClient/DrawableInfo.h"
@@ -4856,11 +4857,56 @@ static void W3DRemaster_LongFrameLog(double logicMs)
 		ms, usual, TheGameLogic->getFrame(), logicMs, (double)loadUs / 1000.0, modelMs, modelCount, texMs, texCount);
 }
 
+// Lag fix (2026-12-23): when other programs (a virus scan, a browser, a video export) fill every processor, the drawing
+// thread waited 20-170 ms for its turn although it had only a few ms of work. While the game has the focus and is not
+// minimised its process runs at "above normal" priority, so it is served first; out of focus it is normal again, so other
+// work is not held up in the background. Only with six or more logical processors: on a smaller PC a busy game could
+// starve voice chat. A priority set from outside (Task Manager, a tool) is left alone. RemasterCpuSets = All / -remasterCpuSets
+// all also leaves this off. No logic involved.
+static void W3DRemaster_FocusPriority()
+{
+	static int s_state = -1;	// -1 not looked yet, -2 leave alone, 0 normal, 1 raised
+	static unsigned s_lastTick = 0;
+	if (s_state == -2)
+		return;
+	const unsigned tick = GetTickCount();
+	if (s_state >= 0 && tick - s_lastTick < 250)
+		return;
+	s_lastTick = tick;
+	if (s_state == -1)
+	{
+		const bool off = TheGlobalData == nullptr || !TheGlobalData->m_remasterCpuSetsCores || TheGlobalData->m_remasterCpuSets.compareNoCase("all") == 0;
+		const DWORD processors = GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
+		if (off || processors < 6 || GetPriorityClass(GetCurrentProcess()) != NORMAL_PRIORITY_CLASS)
+		{
+			s_state = -2;
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: process priority left alone (%u logical processors)", (unsigned)processors);
+			return;
+		}
+		s_state = 0;
+	}
+	const int want = (TheGameEngine != nullptr && TheGameEngine->isActive()) ? 1 : 0;
+	if (want == s_state)
+		return;
+	if (GetPriorityClass(GetCurrentProcess()) != (DWORD)(s_state ? ABOVE_NORMAL_PRIORITY_CLASS : NORMAL_PRIORITY_CLASS)
+		|| !SetPriorityClass(GetCurrentProcess(), want ? ABOVE_NORMAL_PRIORITY_CLASS : NORMAL_PRIORITY_CLASS))
+	{
+		s_state = -2;
+		return;
+	}
+	s_state = want;
+	static bool s_logged = false;
+	if (!s_logged)
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: above normal priority while the game has the focus");
+	s_logged = true;
+}
+
 // Smooth track (RemasterAutoTrim): once per drawn frame. In a running game (not the menus, not paused, not fast-forward)
 // each frame's length goes to the controller; when it moves the level, the renderer's settings follow. Drawing only: reads
 // the clock and whether the game is paused, writes nothing the logic reads.
 void W3DRemaster_AutoTrimFrame()
 {
+	W3DRemaster_FocusPriority();
 	const double logicMs = W3DRemaster_TakeLogicMs();
 	W3DRemaster_LongFrameLog(logicMs);
 #if RTS_REMASTER_D3D11
