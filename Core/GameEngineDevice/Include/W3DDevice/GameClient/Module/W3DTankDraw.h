@@ -109,6 +109,17 @@ protected:
 	Bool m_treadSmoothValid;
 	void applySmoothTreads();
 
+	// 0 Hour Remastered true-speed treads (draw only): with smooth wheels on, each belt scrolls as far as the drawn tank really moves
+	// over the ground on that side, so it neither slides nor runs on the spot. m_treadPerUnit = belt picture per world unit
+	// (measured from the mesh; 0 = not measurable, the classic scroll stays), m_treadY = the belt's distance left of the centre.
+	Real m_treadPerUnit[MAX_TREADS_PER_TANK];
+	Real m_treadY[MAX_TREADS_PER_TANK];
+	Real m_treadLastX, m_treadLastY, m_treadLastYaw;
+	Bool m_treadLastValid;
+	Bool m_treadsTrue;
+	void measureTreads(RenderObjClass *robj);
+	Bool rollTreads(const Matrix3D* transformMtx);
+
 	// 0 Hour Remastered road wheels (plan G): draw-only turning road wheels (W3DRemasterRoadWheelsDraw.h)
 	W3DRemasterRoadWheels m_roadWheels;
 };

@@ -49,6 +49,8 @@
 #include "W3DDevice/GameClient/Module/W3DTankDraw.h"
 #include "WW3D2/matinfo.h"
 #include "WW3D2/htree.h"
+#include "WW3D2/mesh.h"
+#include "WW3D2/meshmdl.h"
 #include "WWMath/aabox.h"
 #include "Common/GlobalData.h"
 #include "GameLogic/Object.h"
@@ -110,6 +112,11 @@ W3DTankDraw::W3DTankDraw( Thing *thing, const ModuleData* moduleData )
 , m_prevRenderObj(nullptr)
 , m_treadSmoothFrame(~0u)
 , m_treadSmoothValid(false)
+, m_treadLastX(0.0f)
+, m_treadLastY(0.0f)
+, m_treadLastYaw(0.0f)
+, m_treadLastValid(false)
+, m_treadsTrue(false)
 {
 	std::fill(m_treadDebrisIDs, m_treadDebrisIDs + ARRAY_SIZE(m_treadDebrisIDs), INVALID_PARTICLE_SYSTEM_ID);
 
@@ -357,6 +364,116 @@ void W3DTankDraw::updateTreadObjects()
 
 	m_prevRenderObj = robj;
 	m_treadSmoothValid = false;
+	measureTreads(robj);
+}
+
+//-------------------------------------------------------------------------------------------------
+/** True-speed treads: how much of its picture a belt shows per world unit (area-weighted over its triangles), and its side. */
+//-------------------------------------------------------------------------------------------------
+void W3DTankDraw::measureTreads(RenderObjClass *robj)
+{
+	m_treadsTrue = m_treadCount > 0;
+	Matrix3D toHost(1);
+	if (robj)
+		robj->Get_Transform().Get_Orthogonal_Inverse(toHost);
+	for (Int i = 0; i < m_treadCount; ++i)
+	{
+		m_treadPerUnit[i] = 0.0f;
+		m_treadY[i] = 0.0f;
+		MeshClass* mesh = static_cast<MeshClass*>(m_treads[i].m_robj);
+		MeshModelClass* model = mesh ? mesh->Peek_Model() : nullptr;
+		const Vector2* uv = model ? model->Get_UV_Array_By_Index(0) : nullptr;
+		if (uv && robj)
+		{
+			const Vector3* v = model->Get_Vertex_Array();
+			const TriIndex* tri = model->Get_Polygon_Array();
+			Real sum = 0.0f, area = 0.0f;
+			for (Int k = 0; k < model->Get_Polygon_Count(); ++k)
+			{
+				const Vector3 a = v[tri[k][1]] - v[tri[k][0]];
+				const Vector3 b = v[tri[k][2]] - v[tri[k][0]];
+				const Real ua = uv[tri[k][1]].X - uv[tri[k][0]].X;
+				const Real ub = uv[tri[k][2]].X - uv[tri[k][0]].X;
+				Vector3 n;
+				Vector3::Cross_Product(a, b, &n);
+				const Real twice = n.Length();
+				if (twice < 0.0001f)
+					continue;
+				// |gradient of u| on the triangle = |ua * b - ub * a| / |a x b|
+				const Vector3 g = b * ua - a * ub;
+				sum += g.Length() * 0.5f;
+				area += twice * 0.5f;
+			}
+			AABoxClass box;
+			mesh->Get_Obj_Space_Bounding_Box(box);
+			Vector3 centre;
+			Matrix3D::Transform_Vector(mesh->Get_Transform(), box.Center, &centre);
+			Vector3 local;
+			Matrix3D::Transform_Vector(toHost, centre, &local);
+			m_treadY[i] = local.Y;
+			if (area > 0.0f)
+				m_treadPerUnit[i] = sum / area;
+		}
+		// a picture stretched beyond reason (or none) keeps the classic scroll on the whole tank
+		if (m_treadPerUnit[i] < 0.005f || m_treadPerUnit[i] > 2.0f)
+			m_treadsTrue = false;
+	}
+#if defined(GENONLINE)
+	static Int s_logged = 0;
+	if (m_treadCount && s_logged < 40)
+	{
+		++s_logged;
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterTreads: %s true speed %s, %d belts, %.3f pictures a unit, side %.1f",
+			robj && robj->Get_Name() ? robj->Get_Name() : "?", m_treadsTrue ? "on" : "off", m_treadCount, m_treadPerUnit[0], m_treadY[0]);
+	}
+#endif
+}
+
+//-------------------------------------------------------------------------------------------------
+/** True-speed treads: scroll every belt by the way the DRAWN tank went since the last draw. False = not used (classic scroll). */
+//-------------------------------------------------------------------------------------------------
+Bool W3DTankDraw::rollTreads(const Matrix3D* transformMtx)
+{
+	if (!m_treadsTrue || transformMtx == nullptr || getRenderObject() == nullptr || getRenderObject() != m_prevRenderObj)
+		return FALSE;
+	const Vector3 pos = transformMtx->Get_Translation();
+	const Vector3 xv = transformMtx->Get_X_Vector();
+	const Real len = sqrtf(xv.X * xv.X + xv.Y * xv.Y);
+	if (len < 0.0001f)
+	{
+		m_treadLastValid = false;
+		return TRUE;
+	}
+	const Real yaw = atan2f(xv.Y, xv.X);
+	if (m_treadLastValid)
+	{
+		const Real dx = pos.X - m_treadLastX;
+		const Real dy = pos.Y - m_treadLastY;
+		Real dyaw = yaw - m_treadLastYaw;
+		if (dyaw > PI)
+			dyaw -= 2.0f * PI;
+		else if (dyaw < -PI)
+			dyaw += 2.0f * PI;
+		// a jump (teleport, first draw after being off screen) does not run the belts
+		if (dx * dx + dy * dy < 400.0f && fabs(dyaw) < 0.5f)
+		{
+			const Real forward = (dx * xv.X + dy * xv.Y) / len;
+			// no faster than 9 pictures a second and a fifth of one a draw (about two links each): a faster belt looks as if it ran backwards
+			const Real most = __min(0.2f, 9.0f * TheFramePacer->getUpdateTime());
+			for (Int i = 0; i < m_treadCount; ++i)
+			{
+				const Real step = remasterRoadWheelRoll(forward, dyaw, m_treadY[i], 1.0f) * m_treadPerUnit[i];
+				Real u = m_treads[i].m_materialSettings.customUVOffset.X - __max(-most, __min(most, step));
+				u -= WWMath::Floor(u);
+				m_treads[i].m_materialSettings.customUVOffset.Set(u, 0);
+			}
+		}
+	}
+	m_treadLastX = pos.X;
+	m_treadLastY = pos.Y;
+	m_treadLastYaw = yaw;
+	m_treadLastValid = true;
+	return TRUE;
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -775,6 +892,9 @@ void W3DTankDraw::doDrawModule(const Matrix3D* transformMtx)
 {
 	W3DModelDraw::doDrawModule(transformMtx);
 
+	// 0 Hour Remastered true-speed treads: every drawn frame, from the drawn matrix, like the road wheels
+	const Bool trueTreads = RemasterSmoothWheelsActive() && rollTreads(transformMtx);
+
 	// 0 Hour Remastered road wheels: every drawn frame, from the drawn matrix (before the WW-sync early return below)
 	m_roadWheels.update(getRenderObject(), getDrawable(), transformMtx);
 
@@ -795,7 +915,7 @@ void W3DTankDraw::doDrawModule(const Matrix3D* transformMtx)
 	}
 
 	// 0 Hour Remastered smooth treads: between logic frames, draw the scroll between the last two logic frames.
-	const Bool smoothTreads = RemasterSmoothWheelsActive();
+	const Bool smoothTreads = !trueTreads && RemasterSmoothWheelsActive();
 
 	// TheSuperHackers @tweak Update the draw on every WW Sync only.
 	// All calculations are originally catered to a 30 fps logic step.
@@ -874,7 +994,7 @@ void W3DTankDraw::doDrawModule(const Matrix3D* transformMtx)
 	}
 
 	//Update movement of treads
-	if (m_treadCount)
+	if (m_treadCount && !trueTreads)
 	{
 		PhysicsTurningType turn=physics->getTurning();
 		Real offset_u;
