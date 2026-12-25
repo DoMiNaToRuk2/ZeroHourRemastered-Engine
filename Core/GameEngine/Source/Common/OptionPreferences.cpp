@@ -1024,10 +1024,10 @@ static Real remasterRealKey(const OptionPreferences& prefs, const char* key, Rea
 	return (Real)v;
 }
 
-// 0 Hour Remastered (F3 chunk 3): RemasterBloomStrength = 0..2 (default 1; 0 = the bloom's passes are not run).
+// 0 Hour Remastered (F3 chunk 3): RemasterBloomStrength = 0..2 (default 0.6, was 1: calmer glow; 0 = the bloom's passes are not run).
 Real OptionPreferences::getRemasterBloomStrength()
 {
-	return remasterRealKey(*this, "RemasterBloomStrength", 1.0f, 0.0f, 2.0f);
+	return remasterRealKey(*this, "RemasterBloomStrength", 0.6f, 0.0f, 2.0f);
 }
 
 // 0 Hour Remastered (F3 chunk 3): RemasterBloomThreshold = 0.1..16 (default 1: only what the 8-bit world clipped glows).

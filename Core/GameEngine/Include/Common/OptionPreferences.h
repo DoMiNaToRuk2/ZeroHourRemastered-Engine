@@ -219,7 +219,7 @@ public:
 	Real getRemasterSSAOStrength(); ///< 0 Hour Remastered: RemasterSSAOStrength = 0..2 (default 1) (F4)
 	Real getRemasterSSAORadius(); ///< 0 Hour Remastered: RemasterSSAORadius = 4..32 world units (default 12) (F4)
 	Int getRemasterBloom(); ///< 0 Hour Remastered: RemasterBloom = Off/On (default Off; 0/1): the native DX11 renderer adds a glow of the HDR world's bright values before the UI (F3)
-	Real getRemasterBloomStrength(); ///< 0 Hour Remastered: RemasterBloomStrength = 0..2 (default 1; 0 = no bloom passes) (F3)
+	Real getRemasterBloomStrength(); ///< 0 Hour Remastered: RemasterBloomStrength = 0..2 (default 0.6; 0 = no bloom passes) (F3)
 	Real getRemasterBloomThreshold(); ///< 0 Hour Remastered: RemasterBloomThreshold = 0.1..16 (default 1: only values the 8-bit world clipped) (F3)
 	Real getRemasterRenderScale(); ///< 0 Hour Remastered: RemasterRenderScale = 1.0..2.0 (default 1.0 = off): the native DX11 renderer draws the world's 3D scene at that multiple of the window size and downsamples it before the UI (W4/F2)
 	Bool getRemasterCpuSetsCores(); ///< 0 Hour Remastered: RemasterCpuSets = Cores/All (default Cores): with the native renderer the game's threads use one logical processor per physical core (W3b, G56)

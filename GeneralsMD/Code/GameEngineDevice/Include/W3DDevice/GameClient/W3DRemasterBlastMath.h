@@ -72,9 +72,10 @@ namespace ZHRBlast
 			return false;
 		ZhrCloudsMath::defaults(d, W3DREMASTER_CLOUD_BLAST);
 		const float tl = t / L.life;
-		const float heat = expf(-powf(t / L.hot, 1.9f));
+		// calmer blasts: a cooler core and half the flash, so the fire shows its detail instead of burning out to white
+		const float heat = 0.8f * expf(-powf(t / L.hot, 1.9f));
 		const float gone = smooth(0.58f, 1.0f, tl);
-		const float flash = L.flash * expf(-t / L.flashTime);
+		const float flash = 0.5f * L.flash * expf(-t / L.flashTime);
 		// bursts out in a third of a second, then keeps swelling slowly as it climbs
 		const float ball = L.ball * (0.30f + 0.70f * rise(t, 0.10f + 0.0022f * L.ball)) * (1.0f + 0.22f * smooth(0.0f, 0.8f, tl));
 		float zb = ball * L.flat * 0.62f + (L.top - L.ball * L.flat * 0.62f) * rise(t, L.climb) * smooth(0.0f, 0.12f * L.climb, t);

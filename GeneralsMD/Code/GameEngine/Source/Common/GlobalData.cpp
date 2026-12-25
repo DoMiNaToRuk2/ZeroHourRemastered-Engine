@@ -1077,7 +1077,7 @@ GlobalData::GlobalData()
 	m_remasterTonemapWhite.clear();
 	m_remasterBloom = 0;
 	m_remasterBloomSwitch.clear();
-	m_remasterBloomStrength = 1.0f;
+	m_remasterBloomStrength = 0.6f;
 	m_remasterBloomStrengthSwitch.clear();
 	m_remasterBloomThreshold = 1.0f;
 	m_remasterBloomThresholdSwitch.clear();
