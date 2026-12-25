@@ -1893,13 +1893,15 @@ bool NativeDevice8::ApplyGamma(ID3D11Texture2D* frame)
 	m_context->VSSetShader(m_gammaVS, nullptr, 0);
 	m_context->GSSetShader(nullptr, nullptr, 0);
 	m_context->PSSetShader(m_gammaPS, nullptr, 0);
-	ID3D11ShaderResourceView* srvs[2] = { m_gammaSourceSRV, m_gammaRampSRV };
-	m_context->PSSetShaderResources(0, 2, srvs);
 	m_context->RSSetState(nullptr);
 	m_context->RSSetViewports(1, &vp);
 	m_context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFF);
 	m_context->OMSetDepthStencilState(nullptr, 0);
+	// The target goes first: without multisampling the frame is the scene target itself, still bound for drawing, and D3D11
+	// binds nothing in place of a texture that is still a render target (the whole screen went black, 1.0.0).
 	m_context->OMSetRenderTargets(1, &m_swapRTV, nullptr);
+	ID3D11ShaderResourceView* srvs[2] = { m_gammaSourceSRV, m_gammaRampSRV };
+	m_context->PSSetShaderResources(0, 2, srvs);
 	m_context->Draw(3, 0);
 	ID3D11ShaderResourceView* nulls[2] = {};
 	m_context->PSSetShaderResources(0, 2, nulls);
