@@ -693,6 +693,14 @@ static Vector3 remasterDayNightSun(const Vector3 &classic)
 	return Vector3(out[0], out[1], out[2]);
 }
 
+void W3DRemaster_ShadowSunPoint(const float classic[3], float out[3])
+{
+	const Vector3 sun = remasterDayNightSun(Vector3(classic[0], classic[1], classic[2]));
+	out[0] = sun.X;
+	out[1] = sun.Y;
+	out[2] = sun.Z;
+}
+
 static bool remasterShadowReachHook(const SphereClass &sphere, const CameraClass *camera)
 {
 	return remasterShadowReachesView(sphere, camera, s_remasterShadowSun, s_remasterShadowLength);

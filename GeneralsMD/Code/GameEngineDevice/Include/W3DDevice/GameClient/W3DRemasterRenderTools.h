@@ -127,6 +127,8 @@ void W3DRemaster_FxSceneLights(bool sceneAllows, const float sunTowards[3], cons
 bool W3DRemaster_ShadowOffscreenWanted(float* lengthScale);
 /// the shadow look is not one of the long ones (RemasterShadowLength up to 1.25): shadows are kept at most as long as the object is high
 bool W3DRemaster_ShadowLengthLimited();
+/// the sun point the shadow map uses now (day and night cycle, length limit) from the map's own; in W3DScene.cpp
+void W3DRemaster_ShadowSunPoint(const float classic[3], float out[3]);
 /// W5/F5 chunk 4: RemasterShadowInfantryDecals = On with the map on: infantry keep their decal (and cast no map shadow)
 bool W3DRemaster_ShadowInfantryDecalsKept();
 /// W5/F5 chunk 4: true when this render object's classic shadow decal stays with the map on (infantry with RemasterShadowInfantryDecals)

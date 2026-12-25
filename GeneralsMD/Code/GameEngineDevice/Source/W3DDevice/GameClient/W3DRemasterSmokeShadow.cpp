@@ -132,7 +132,11 @@ int W3DRemasterSmokeShadow_Fill(const float boxCenter[3], const float boxExtent[
 	}
 	*texture = s_spotTex;
 
-	const Vector3 sun = TheW3DShadowManager->getLightPosWorld(0);
+	const Vector3 mapSun = TheW3DShadowManager->getLightPosWorld(0);
+	const float mapPoint[3] = { mapSun.X, mapSun.Y, mapSun.Z };
+	float sunPoint[3];
+	W3DRemaster_ShadowSunPoint(mapPoint, sunPoint);	// the same sun as the shadow map
+	const Vector3 sun(sunPoint[0], sunPoint[1], sunPoint[2]);
 	float lengthScale = 1.0f;
 	W3DRemaster_ShadowOffscreenWanted(&lengthScale);
 	const float reach = ZHRSmokeShadow::MAX_REACH + 100.0f;
