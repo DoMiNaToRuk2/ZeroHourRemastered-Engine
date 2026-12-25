@@ -125,6 +125,8 @@ void W3DRemaster_FxSceneLights(bool sceneAllows, const float sunTowards[3], cons
 	const W3DRemasterShadowLight* lights, int count);
 /// W5/F5 chunk 4: true while the map is on and objects just off screen should cast into the view (lengthScale: RemasterShadowLength)
 bool W3DRemaster_ShadowOffscreenWanted(float* lengthScale);
+/// the shadow look is not one of the long ones (RemasterShadowLength up to 1.25): shadows are kept at most as long as the object is high
+bool W3DRemaster_ShadowLengthLimited();
 /// W5/F5 chunk 4: RemasterShadowInfantryDecals = On with the map on: infantry keep their decal (and cast no map shadow)
 bool W3DRemaster_ShadowInfantryDecalsKept();
 /// W5/F5 chunk 4: true when this render object's classic shadow decal stays with the map on (infantry with RemasterShadowInfantryDecals)

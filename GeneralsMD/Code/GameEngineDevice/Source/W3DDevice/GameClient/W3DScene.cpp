@@ -676,6 +676,20 @@ static Vector3 remasterDayNightSun(const Vector3 &classic)
 	const float c[3] = { classic.X, classic.Y, classic.Z };
 	float out[3];
 	W3DRemaster_DayNightSunTowards(c, out);
+	// a low sun (dawn, dusk, evening maps) threw shadows over twice as long as the object is high, which hid units and distracted: with the
+	// recommended shadow look and the shorter ones a shadow is at most as long as its object is high (the sun is raised, its direction
+	// stays). The long looks (length above 1.25) are a player's own choice and keep their length.
+	Real length = 1.0f;
+	W3DRemaster_ShadowOffscreenWanted(&length);
+	const Real maxShadow = 1.0f;	// times the object's height
+	const Real flat = sqrtf(out[0] * out[0] + out[1] * out[1]);
+	if (W3DRemaster_ShadowLengthLimited() && out[2] > 0.0f && flat * length > out[2] * maxShadow)
+	{
+		const Real oldLen = sqrtf(flat * flat + out[2] * out[2]);
+		const Real z = flat * length / maxShadow;
+		const Real scale = oldLen / sqrtf(flat * flat + z * z);	// the sun point stays as far away
+		return Vector3(out[0] * scale, out[1] * scale, z * scale);
+	}
 	return Vector3(out[0], out[1], out[2]);
 }
 

@@ -1400,6 +1400,7 @@ static double s_trimLevelSeconds[RemasterAutoTrim::MAX_LEVEL + 1] = {};
 static unsigned s_trimFrames = 0;
 
 static bool s_shadowOffscreen = true;	///< objects just off screen cast into the view (testing aid -remasterShadowOffscreen off)
+static bool s_shadowLengthLimited = true;	///< the player's shadow look is not one of the long ones: W3DScene keeps a low sun's shadows short
 static float s_shadowLength = 1.0f;	///< RemasterShadowLength (the off-screen sweep uses it)
 static bool s_shadowFrameArmed = false;	///< this pass's SetShadowFrame was accepted (from the Terrain pass's begin to Opaque's end)
 static UINT s_shadowCasterMode = 0;	///< the mode last sent to the renderer (SetShadowCasterMode)
@@ -1539,6 +1540,7 @@ static void W3DRemaster_ApplyShadows()
 		length = 1.0f;
 	if (!TheGlobalData->m_remasterShadowLength.isEmpty() && !W3DRemaster_ParseReal(TheGlobalData->m_remasterShadowLength, 0.5f, 2.0f, false, length))
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: -remasterShadowLength '%s' is out of range (0.5..2); ignored", TheGlobalData->m_remasterShadowLength.str());
+	s_shadowLengthLimited = length <= 1.251f;	// the look itself, before the evening sun stretches it
 	bool infantryDecals = TheGlobalData->m_remasterShadowInfantryDecalsKey == 1;
 	bool terrain = TheGlobalData->m_remasterShadowTerrainKey == 1;
 	struct OnOffSwitch { const AsciiString* text; bool* value; const char* name; };
@@ -4362,6 +4364,15 @@ bool W3DRemaster_ShadowsWanted()
 {
 #if RTS_REMASTER_D3D11
 	return s_shadowsOn && s_rendererExt != nullptr && W3DRemaster_ShadowOptionAllows();
+#else
+	return false;
+#endif
+}
+
+bool W3DRemaster_ShadowLengthLimited()
+{
+#if RTS_REMASTER_D3D11
+	return s_shadowLengthLimited;
 #else
 	return false;
 #endif
