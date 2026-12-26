@@ -834,7 +834,7 @@ void GameState::loadQueuedSaveGame()
 AsciiString GameState::getSaveDirectory() const
 {
 	AsciiString tmp = TheGlobalData->getPath_UserData();
-	tmp.concat("Save\\");
+	tmp.concat(TheGlobalData->getRemasterModUserPath("Save\\"));	// 0 Hour Remastered: a mod's saves stay apart
 	return tmp;
 }
 

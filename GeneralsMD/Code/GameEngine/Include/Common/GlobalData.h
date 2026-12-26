@@ -700,6 +700,9 @@ public:
 	Bool				m_breakTheMovie;								///< The user has hit escape!
 	AsciiString m_modDir;
 	AsciiString m_modBIG;
+	AsciiString m_remasterModDir;		///< 0 Hour Remastered: -remasterMod <folder>, the mod the player picked in the launcher (with a trailing backslash); empty = no mod
+	AsciiString m_remasterModName;	///< 0 Hour Remastered: the name of that folder
+	AsciiString getRemasterModUserPath(const Char *leaf) const;	///< 0 Hour Remastered: leaf, or ModData\<mod>\leaf (relative to the user data folder) while a mod is on, so its saves and skirmish setup stay apart
 	std::vector<AsciiString> m_dataDirs;	///< Folders with lower priority .big files, one per -dataDir.
 
 	//-allAdvice feature

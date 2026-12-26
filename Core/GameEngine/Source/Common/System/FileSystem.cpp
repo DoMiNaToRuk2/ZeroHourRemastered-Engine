@@ -336,7 +336,8 @@ Bool PathExcludeList::matches(const std::string& key) const
 
 Bool FileSystem::isLooseFileExcluded(const Char *filename) const
 {
-	return m_excludedPaths.matchesPath(filename);
+	// 0 Hour Remastered: a loose file of the game folder that the mod of -remasterMod also has does not count
+	return m_excludedPaths.matchesPath(filename) || (TheArchiveFileSystem != nullptr && TheArchiveFileSystem->isRemasterModFile(filename));
 }
 
 void FileSystem::clearFileExistCache()
@@ -553,7 +554,7 @@ void FileSystem::getFileListInDirectory(const AsciiString& directory, const Asci
 {
 	USE_PERF_TIMER(FileSystem)
 #if defined(GENONLINE)
-	if (m_excludedPaths.isEmpty())
+	if (m_excludedPaths.isEmpty())	// a file of a mod may be listed twice, the list keeps it once
 	{
 		TheLocalFileSystem->getFileListInDirectory(AsciiString::TheEmptyString, directory, searchName, filenameList, searchSubdirectories);
 	}

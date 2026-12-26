@@ -93,10 +93,10 @@ Bool SkirmishBattleHonors::loadFromIniFile()
 	{
 		AsciiString fname;
 		fname.format("SkirmishStats_Instance%.2u.ini", rts::ClientInstance::getInstanceId());
-		return load(fname);
+		return load(TheGlobalData->getRemasterModUserPath(fname.str()));
 	}
 
-	return load("SkirmishStats.ini");
+	return load(TheGlobalData->getRemasterModUserPath("SkirmishStats.ini"));	// 0 Hour Remastered: a mod keeps its own
 }
 
 void SkirmishBattleHonors::setWins(Int val)

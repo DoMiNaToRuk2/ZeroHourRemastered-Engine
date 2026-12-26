@@ -10,6 +10,7 @@
 #include <string.h>
 #include <vector>
 
+#include "Common/ArchiveFileSystem.h"
 #include "Common/FramePacer.h"
 #include "Common/GlobalData.h"
 #include "Common/KindOf.h"
@@ -336,7 +337,7 @@ RenderObjClass* charredTurret(RenderObjClass* robj, Matrix3D& frameWorld, int& m
 {
 	WW3DAssetManager* am = WW3DAssetManager::Get_Instance();
 	const char* model = robj ? robj->Get_Name() : nullptr;
-	if (am == nullptr || model == nullptr)
+	if (am == nullptr || model == nullptr || TheArchiveFileSystem->isRemasterModModel(model))	// a mod's tank keeps its own turret
 		return nullptr;
 	HLodClass* hlod = robj->Class_ID() == RenderObjClass::CLASSID_HLOD ? static_cast<HLodClass*>(robj) : nullptr;
 	const int lod = hlod ? hlod->Get_LOD_Level() : 0;
@@ -374,7 +375,7 @@ RenderObjClass* charredTurret(RenderObjClass* robj, Matrix3D& frameWorld, int& m
 bool modelPoint(RenderObjClass* robj, int which, Coord3D& out)
 {
 	const char* model = robj ? robj->Get_Name() : nullptr;
-	if (model == nullptr)
+	if (model == nullptr || TheArchiveFileSystem->isRemasterModModel(model))
 		return false;
 	for (int i = 0; i < s_remasterTankDeathPointCount; ++i)
 	{
