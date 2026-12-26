@@ -131,7 +131,7 @@ public:
 	// pseudo-stack operations for manipulating layouts
 	void push( AsciiString filename, Bool shutdownImmediate = FALSE );	///< load new screen on top, optionally doing an immediate shutdown
 	void pop();																				///< pop top layout
-	void popImmediate();															///< pop now
+	void popImmediate( Bool initUncoveredScreen = TRUE );	///< pop now; FALSE leaves the uncovered screen shut down
 	void showShell( Bool runInit = TRUE );									///< init the top of stack
 	void hideShell();																	///< shutdown the top of stack
 	WindowLayout *top();															///< return top layout

@@ -454,9 +454,11 @@ void Shell::pop()
 	* gives the screen the opportunity to shutdown and tells the shutdown
 	* method that an immediate pop is going to take place.  When control returns
 	* from the shutdown() for the screen, it will be immediately popped off
-	* the stack */
+	* the stack.
+	* 0 Hour Remastered @bugfix 26/12/2026 Pass FALSE when a new game starts right after the pop.
+	* The init of a menu screen queues a new game for the shell map, and that game would come first. */
 //-------------------------------------------------------------------------------------------------
-void Shell::popImmediate()
+void Shell::popImmediate( Bool initUncoveredScreen )
 {
 	WindowLayout *screen = top();
 
@@ -480,7 +482,7 @@ void Shell::popImmediate()
 	screen->runShutdown( &immediatePop );
 
 	// pop the screen of the stack
-	doPop( FALSE );
+	doPop( !initUncoveredScreen );
 
 	if (TheIMEManager)
 		TheIMEManager->detach();

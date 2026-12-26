@@ -226,7 +226,9 @@ void startNextCampaignGame(void)
 void startNextCampaignGame()
 #endif
 {
-	TheShell->popImmediate();
+	// 0 Hour Remastered @bugfix 26/12/2026 Do not run the init of the menu below. With the shell map on it queued a shell map
+	// game in front of the mission, which then loaded the mission map as the shell map and left the menu stuck on top of it.
+	TheShell->popImmediate( FALSE );
 	TheShell->hideShell();
 	TheWritableGlobalData->m_pendingFile = TheCampaignManager->getCurrentMap();
 	if (TheCampaignManager->getCurrentCampaign() && TheCampaignManager->getCurrentCampaign()->isChallengeCampaign())
