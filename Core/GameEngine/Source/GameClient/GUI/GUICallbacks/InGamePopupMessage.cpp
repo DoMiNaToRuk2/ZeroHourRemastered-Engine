@@ -62,6 +62,7 @@
 #include "GameClient/KeyDefs.h"
 #include "GameClient/GameWindowManager.h"
 #include "GameClient/InGameUI.h"
+#include "GameClient/Display.h"
 #include "GameClient/DisplayStringManager.h"
 
 //-----------------------------------------------------------------------------
@@ -108,10 +109,24 @@ void InGamePopupMessageInit( WindowLayout *layout, void *userData )
 		return;
 	}
 
+	Int boxX = pMData->x;
+	Int boxY = pMData->y;
+	Int boxWidth = pMData->width;
+#if defined(GENONLINE)
+	// 0 Hour Remastered: the map gives the width in pixels of a small screen. The text grows with the screen, so the box does too
+	// (as far as the screen's edge), or its words are cut off at the sides at high resolutions.
+	boxWidth = std::max( boxWidth, std::min( GameWindowManager::winScaleLayoutSize( boxWidth ), (Int)TheDisplay->getWidth() - boxX ) );
+#endif
+
 	DisplayString *tempString = TheDisplayStringManager->newDisplayString();
 	tempString->setText(pMData->message);
 	tempString->setFont(staticTextMessage->winGetFont());
-	tempString->setWordWrap(pMData->width - 14);
+#if defined(GENONLINE)
+	// 0 Hour Remastered: wrap as W3DStaticText draws it, or a line that only just fits is cut off at high resolutions.
+	tempString->setWordWrap(boxWidth - 4 - GameWindowManager::winScaleLayoutSize( 10 ));
+#else
+	tempString->setWordWrap(boxWidth - 14);
+#endif
 	Int width, height;
 	tempString->getSize(&width, &height);
 	TheDisplayStringManager->freeDisplayString(tempString);
@@ -120,11 +135,16 @@ void InGamePopupMessageInit( WindowLayout *layout, void *userData )
 	// set the positions/sizes
 	Int widthOk, heightOk;
 	buttonOk->winGetSize(&widthOk, &heightOk);
-	parent->winSetPosition( pMData->x, pMData->y);
-	parent->winSetSize( pMData->width, height + 7 + 2 + 2 + heightOk + 2 );
+	const Int boxHeight = height + 7 + 2 + 2 + heightOk + 2;
+#if defined(GENONLINE)
+	// a long text moves up instead of leaving its Ok button below the screen
+	boxY = std::max( 0, std::min( boxY, (Int)TheDisplay->getHeight() - boxHeight ) );
+#endif
+	parent->winSetPosition( boxX, boxY);
+	parent->winSetSize( boxWidth, boxHeight );
 	staticTextMessage->winSetPosition(  2,  2);
-	staticTextMessage->winSetSize( pMData->width - 4, height + 7);
-	buttonOk->winSetPosition(pMData->width - widthOk - 2, height + 7 + 2 + 2);
+	staticTextMessage->winSetSize( boxWidth - 4, height + 7);
+	buttonOk->winSetPosition(boxWidth - widthOk - 2, height + 7 + 2 + 2);
 	staticTextMessage->winSetEnabledTextColors(pMData->textColor, 0);
 	s_pause = pMData->pause;
 	if(pMData->pause)

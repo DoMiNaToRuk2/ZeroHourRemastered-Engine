@@ -887,6 +887,9 @@ ControlBar::ControlBar()
 	m_observerLookAtPlayer = nullptr;
 	m_observedPlayer = nullptr;
 	m_buildToolTipLayout = nullptr;
+#if defined(GENONLINE)
+	m_buildToolTipBarOffset.x = m_buildToolTipBarOffset.y = 0;
+#endif
 	m_showBuildToolTipLayout = FALSE;
 
 	m_animateDownWin1Pos.x = m_animateDownWin1Pos.y = 0;

@@ -633,7 +633,12 @@ void ControlBar::populateBuildTooltipLayout( const CommandButton *commandButton,
 	{
 
 		static NameKeyType winNamekey	= TheNameKeyGenerator->nameToKey( "ControlBar.wnd:BackgroundMarker" );
+#if defined(GENONLINE)
+		// 0 Hour Remastered: kept with the bar, or a box made anew (resolution changed) after a last look with the bar lowered stands too high.
+		ICoord2D &lastOffset = m_buildToolTipBarOffset;
+#else
 		static ICoord2D lastOffset = { 0, 0 };
+#endif
 
 		ICoord2D size, newSize, pos;
 		Int diffSize;
@@ -641,7 +646,12 @@ void ControlBar::populateBuildTooltipLayout( const CommandButton *commandButton,
 		DisplayString *tempDString = TheDisplayStringManager->newDisplayString();
 		win->winGetSize(&size.x, &size.y);
 		tempDString->setFont(win->winGetFont());
+#if defined(GENONLINE)
+		// 0 Hour Remastered: wrap as W3DStaticText draws it, or a line that only just fits is cut off at high resolutions.
+		tempDString->setWordWrap(size.x - GameWindowManager::winScaleLayoutSize( 10 ));
+#else
 		tempDString->setWordWrap(size.x - 10);
+#endif
 		tempDString->setText(descrip);
 		tempDString->getSize(&newSize.x, &newSize.y);
 		TheDisplayStringManager->freeDisplayString(tempDString);

@@ -979,6 +979,9 @@ protected:
 	Player *m_observedPlayer;														///< The current player we're observing, Null if we're not observing anyone.
 
 	WindowLayout *m_buildToolTipLayout;										///< The window that will slide on/display tooltips
+#if defined(GENONLINE)
+	ICoord2D m_buildToolTipBarOffset;										///< 0 Hour Remastered: how far the bar was moved when that window was last placed
+#endif
 	Bool m_showBuildToolTipLayout;											///< every frame we test to see if we are going to continue showing this or not.
 public:
 	void showBuildTooltipLayout( GameWindow *cmdButton );
