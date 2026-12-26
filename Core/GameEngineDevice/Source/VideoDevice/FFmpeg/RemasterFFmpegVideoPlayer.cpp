@@ -44,7 +44,7 @@
 #include "Common/OptionPreferences.h"
 #include "Common/Registry.h"
 #include "Common/FileSystem.h"
-#include "Common/File.h"
+#include "Common/file.h"
 
 #if !defined(_WIN64)
 #include "VideoDevice/Bink/BinkVideoPlayer.h"

@@ -589,6 +589,12 @@ void SidesList::prepareForMP_or_Skirmish()
  (resource ZHR_BRUTAL_SCB in GeneralsMD\Code\Main\RTS.RC) so that every copy of the same exe has exactly the same Brutal
  scripts. A loose data file could differ between LAN players, who are not checked for matching files (see docs\AI_BRUTAL.md).
 */
+#if defined(__linux__)
+// ZhrBrutalScriptsEmbed.cpp puts the file into the executable. The symbols are weak because the tools link without it.
+extern "C" const char zhrBrutalScriptsBegin[] __attribute__((weak));
+extern "C" const char zhrBrutalScriptsEnd[] __attribute__((weak));
+#endif
+
 class ZhrBrutalScriptsStream : public ChunkInputStream
 {
 	const char *m_data;
@@ -606,6 +612,9 @@ public:
 			m_data = (const char *)LockResource(mem);
 			m_size = m_data ? (Int)SizeofResource(module, res) : 0;
 		}
+#elif defined(__linux__)
+		m_data = zhrBrutalScriptsBegin;
+		m_size = m_data ? (Int)(zhrBrutalScriptsEnd - zhrBrutalScriptsBegin) : 0;
 #endif
 	}
 	Bool isOpen() const { return m_data != nullptr && m_size > 0; }

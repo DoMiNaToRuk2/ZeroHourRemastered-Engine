@@ -175,12 +175,14 @@ namespace
 	{
 		if (!s_looking || TheMouse == nullptr || TheMouse->getMouseStatus() == nullptr || TheDisplay == nullptr)
 			return;
+#if defined(_WIN32)
 		if (GetForegroundWindow() == ApplicationHWnd
 			&& ((GetAsyncKeyState(VK_LBUTTON) | GetAsyncKeyState(VK_RBUTTON) | GetAsyncKeyState(VK_MBUTTON)) & 0x8000) == 0)
 		{
 			s_looking = FALSE;	// let go over the command bar
 			return;
 		}
+#endif
 		const ICoord2D now = TheMouse->getMouseStatus()->pos;
 		look(now.x - s_mouse.x, now.y - s_mouse.y);
 		s_mouse = now;

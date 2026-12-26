@@ -21,7 +21,7 @@
 #include "W3DDevice/GameClient/W3DRemasterRenderTools.h"
 #include "WW3D2/textureloader.h"
 
-#include "Common/File.h"
+#include "Common/file.h"
 #include "Common/ArchiveFileSystem.h"
 #include "Common/FileSystem.h"
 #include "Common/GlobalData.h"
@@ -421,7 +421,11 @@ void W3DRemaster_SelfTestIfRequested()
 	D3D8on11_FlushTrace();
 #endif
 	// The test changed device state behind DX8Wrapper's caches, so the game must not continue.
+#if defined(_WIN32)
 	::TerminateProcess(::GetCurrentProcess(), result);
+#else
+	_exit((int)result);
+#endif
 }
 
 // M10c: next to each captured image, one line in <dir>\camera.txt with the tactical view's camera (where it looks, zoom,
@@ -4811,7 +4815,11 @@ static volatile LONG s_loadStallMicroseconds = 0;
 void W3DRemaster_NoteLoadStall(double milliseconds)
 {
 	if (milliseconds > 0.0 && milliseconds < 60000.0)
+#if defined(_WIN32)
 		InterlockedExchangeAdd(&s_loadStallMicroseconds, (LONG)(milliseconds * 1000.0));
+#else
+		__atomic_fetch_add(&s_loadStallMicroseconds, (LONG)(milliseconds * 1000.0), __ATOMIC_SEQ_CST);
+#endif
 }
 
 static double s_modelLoadMs = 0.0;
@@ -4881,6 +4889,7 @@ static void W3DRemaster_LongFrameLog(double logicMs)
 extern HWND ApplicationHWnd;
 void W3DRemaster_FocusPriority()
 {
+#if defined(_WIN32)	// raising the priority needs extra rights on Linux
 	static int s_state = -1;	// -1 not looked yet, -2 leave alone, 0 normal, 1 raised
 	static unsigned s_lastTick = 0;
 	if (s_state == -2)
@@ -4915,6 +4924,7 @@ void W3DRemaster_FocusPriority()
 	if (!s_logged)
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "Renderer features: above normal priority while the game has the focus");
 	s_logged = true;
+#endif
 }
 
 // Smooth track (RemasterAutoTrim): once per drawn frame. In a running game (not the menus, not paused, not fast-forward)

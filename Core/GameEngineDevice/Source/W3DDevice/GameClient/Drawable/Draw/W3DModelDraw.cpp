@@ -92,7 +92,9 @@
 #include "WW3D2/texture.h"
 #include <set>
 #include <unordered_set>
+#if defined(_WIN32)
 #include <psapi.h>
+#endif
 #if defined(GENONLINE)
 #include "GameNetwork/GenOnline/GenOnlineInclude.h"	// NetworkLog (release log)
 #endif
@@ -5277,11 +5279,15 @@ double remasterPrewarmMs(const LARGE_INTEGER& t0)
 
 double remasterPrivateMB()
 {
+#if defined(_WIN32)
 	PROCESS_MEMORY_COUNTERS_EX pmc = {};
 	pmc.cb = sizeof(pmc);
 	if (!K32GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS*)&pmc, sizeof(pmc)))
 		return 0.0;
 	return (double)pmc.PrivateUsage / (1024.0 * 1024.0);
+#else
+	return 0.0;	// only a figure in the log line
+#endif
 }
 
 /// The templates a side can make: the side's own templates, then everything their command sets build (dozer and factory

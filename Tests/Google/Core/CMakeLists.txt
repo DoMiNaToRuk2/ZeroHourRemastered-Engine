@@ -139,6 +139,11 @@ if(NOT RTS_NEEDS_LEGACY_MEDIA)
     list(REMOVE_ITEM COREI_GOOGLETEST_SRC Libraries/WWVegas/WW3D2/soundrobj_test.cpp)
 endif()
 
+# The online service tests use Windows pipes and handles.
+if(NOT WIN32)
+    list(FILTER COREI_GOOGLETEST_SRC EXCLUDE REGEX "GameNetwork/GenOnline/")
+endif()
+
 # GenOnline @feature bobtista 15/12/2026 The rendering tests are adapted from TheSuperHackers PR 3597 by stephanmeesters.
 if(GGC_BUILD_RENDERING_TESTS)
     list(APPEND COREI_GOOGLETEST_SRC
@@ -161,11 +166,11 @@ add_library(corei_googletest INTERFACE)
 target_sources(corei_googletest INTERFACE ${COREI_GOOGLETEST_SRC})
 
 target_link_libraries(corei_googletest INTERFACE
-    comctl32
+    $<$<PLATFORM_ID:Windows>:comctl32>
     depsi_googletest
     GTest::gtest
-    imm32
+    $<$<PLATFORM_ID:Windows>:imm32>
     stb
-    vfw32
-    winmm
+    $<$<PLATFORM_ID:Windows>:vfw32>
+    $<$<PLATFORM_ID:Windows>:winmm>
 )
