@@ -727,6 +727,7 @@ static const NukeGlowField* W3DRemasterNukeGlow_Field(const ParticleSystem* sys)
 // Zero Hour Remastered (new fire): each fire particle's flipbook moment, next to the manager's own per-particle arrays
 // (made the first time the switch is found on; never used while it is off).
 static ShareBufferClass<uint8>* s_newFireFrames = nullptr;
+static Vector3* s_flameAxes = nullptr;	// 0 Hour Remastered (flamethrower): how each point is stretched (only read for its own pictures)
 // 0 Hour Remastered (RemasterGroundParticles): draws a batch of ground-aligned particles as small grids laid on the drawn
 // ground, in place of the point group's flat squares. Same texture, blending, colours, places, sizes and turns as the classic
 // draw; only the height of the squares' inner points differs. Reads the drawn height map and the water's height; changes
@@ -1056,7 +1057,17 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 	RemasterNewFire_Demo();	// testing aid: nothing without -remasterNewFireDemo
 	const Bool newFire = RemasterNewFire_On();
 	if (newFire && s_newFireFrames == nullptr)
+	{
 		s_newFireFrames = NEW_REF( ShareBufferClass<uint8>, (MAX_POINTS_PER_GROUP, "W3DParticleSystemManager::s_newFireFrames") );
+		static Vector3 s_axes[MAX_POINTS_PER_GROUP];
+		s_flameAxes = s_axes;
+	}
+	if (newFire)
+	{
+		const Matrix3D& cameraTm = rinfo.Camera.Get_Transform();
+		const Vector3 cameraRight = cameraTm.Get_X_Vector(), cameraUp = cameraTm.Get_Y_Vector();
+		RemasterNewFire_FlameBegin(&cameraRight.X, &cameraUp.X);
+	}
 
 	// 0 Hour Remastered (wind): off (or missing) = one test here and one per system below
 	// 0 Hour Remastered (nuke clouds): moves the mushroom clouds on (off / no renderer = classic, nothing drawn)
@@ -1111,6 +1122,15 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 		if (sys->isUsingDrawables())
 			continue;
 
+		// 0 Hour Remastered (flamethrower): a stream system's shot is noted; its jet is drawn after this loop
+		Int flameRole = 0;
+		Bool flameJet = false;
+		if (newFire && RemasterNewFire_KindOf(sys) >= REMASTER_FLAME_KIND_FIRST)
+		{
+			flameRole = RemasterNewFire_FlameRole(sys);
+			flameJet = RemasterNewFire_FlameNote(sys, flameRole);
+		}
+
 		// 0 Hour Remastered (gas clouds): a toxin / anthrax field system is followed (also off screen); drawn as fog instead
 		if (W3DRemasterGas_System(sys))
 			continue;
@@ -1146,6 +1166,12 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 		// 0 Hour Remastered (heat haze): a hot system's on-screen particles are noted for the shimmer (read only; off = one test)
 		if (g_remasterHeatHazeCollect)
 			RemasterHeatHaze_NoteParticles(sys);
+
+		if (flameJet)	// 0 Hour Remastered (flamethrower): drawn as the jet
+		{
+			m_onScreenParticleCount += particleCount;
+			continue;
+		}
 
 		// Handle smudge type particles (GO / TheSuperHackers #3162: the smudge type is identified when the template is parsed)
 		if (sys->isUsingSmudge())
@@ -1395,7 +1421,13 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 				sizeArray[pointCount] = psize * ZHRNukeGlow::SIZE_SCALE;
 			}
 
-			if (fireKind)	// Zero Hour Remastered (new fire): the colour to draw and the flipbook moment for the particle's age
+			if (flameRole && fireKind >= REMASTER_FLAME_KIND_FIRST)	// 0 Hour Remastered (flamethrower): hit, drops, glow, fire wall
+			{
+				if (!RemasterNewFire_FlameParticle(fireKind, flameRole, p, &posArray[pointCount].X, &sizeArray[pointCount], &RGBAArray[pointCount].X,
+					&s_newFireFrames->Get_Array()[pointCount], &angleArray[pointCount], &s_flameAxes[pointCount].X))
+					continue;
+			}
+			else if (fireKind)	// Zero Hour Remastered (new fire): the colour to draw and the flipbook moment for the particle's age
 				RemasterNewFire_Particle(fireKind, color, p->m_lifetime, p->getLifetimeLeft(), p->getPersonality(),
 					&RGBAArray[pointCount].X, &s_newFireFrames->Get_Array()[pointCount], &angleArray[pointCount]);
 
@@ -1565,6 +1597,34 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 
 	// TheSuperHackers @info Flush the last batch if one is pending.
 	flushParticleBatch(rinfo, pointCount);
+
+	// 0 Hour Remastered (flamethrower): the jets, all tanks together (one batch per picture)
+	if (newFire && s_newFireFrames != nullptr)
+	{
+		const Real boxC[3] = { bcX, bcY, bcZ }, boxE[3] = { beX, beY, beZ };
+		for (Int kind = REMASTER_FLAME_KIND_FIRST; kind < REMASTER_FLAME_KIND_END; ++kind)
+		{
+			for (Int first = 0; ; first += MAX_POINTS_PER_GROUP)
+			{
+				const Int n = RemasterNewFire_FlameJets(kind, first, MAX_POINTS_PER_GROUP, boxC, boxE, &m_posBuffer->Get_Array()->X,
+					m_sizeBuffer->Get_Array(), &m_RGBABuffer->Get_Array()->X, s_newFireFrames->Get_Array(), m_angleBuffer->Get_Array(), &s_flameAxes->X);
+				if (n > 0)
+				{
+					TextureClass *jetTexture = RemasterNewFire_Texture(kind);
+					jetTexture->Add_Ref();
+					m_batchTexture.Assign_No_Add_Ref(jetTexture);
+					m_batchShaderType = ParticleSystemInfo::ADDITIVE;
+					m_batchParticleAlignment = ParticleSystemInfo::PARTICLE_ALIGNMENT_BILLBOARD;
+					m_batchBillboard = true;
+					m_batchSoftClassic = true;	// a jet a few units over the ground is not to fade against it
+					pointCount = (UnsignedInt)n;
+					flushParticleBatch(rinfo, pointCount);
+				}
+				if (n < MAX_POINTS_PER_GROUP)
+					break;
+			}
+		}
+	}
 
 	// 0 Hour Remastered (gas clouds): fade the fields we follow and hand them to the cloud renderer
 	W3DRemasterGas_FrameEnd();
@@ -1737,7 +1797,8 @@ void W3DParticleSystemManager::flushParticleBatch(RenderInfoClass& rinfo, Unsign
 			ShaderClass fireShader = ShaderClass::_PresetAlphaSpriteShader;
 			fireShader.Set_Src_Blend_Func(ShaderClass::SRCBLEND_ONE);
 			m_pointGroup->Set_Shader(fireShader);
-			m_pointGroup->Set_Frame_Row_Column_Count_Log2(2);
+			m_pointGroup->Set_Frame_Row_Column_Count_Log2(fireKind >= REMASTER_FLAME_KIND_FIRST ? 3 : 2);
+			m_pointGroup->Set_Point_Axes(fireKind >= REMASTER_FLAME_KIND_FIRST ? s_flameAxes : nullptr);
 			RemasterNewFire_NoteDrawn(fireKind, pointCount);
 		}
 
@@ -1752,7 +1813,10 @@ void W3DParticleSystemManager::flushParticleBatch(RenderInfoClass& rinfo, Unsign
 		DX8Wrapper_SoftParticleClass = 0;
 
 		if (fireKind)	// Zero Hour Remastered (new fire): back to whole-picture particles for everything else
+		{
 			m_pointGroup->Set_Frame_Row_Column_Count_Log2(0);
+			m_pointGroup->Set_Point_Axes(nullptr);
+		}
 
 		pointCount = 0;
 	}

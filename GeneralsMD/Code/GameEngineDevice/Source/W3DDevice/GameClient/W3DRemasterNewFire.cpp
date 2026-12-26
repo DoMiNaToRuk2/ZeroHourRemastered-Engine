@@ -22,15 +22,23 @@
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <thread>
 #include <unordered_map>
+#include <vector>
 #include <windows.h>
 
 #include "Common/GlobalData.h"
 #include "Common/OptionPreferences.h"
 #include "GameClient/ParticleSys.h"
 #include "GameClient/RemasterNewFire.h"
+#include "Common/FramePacer.h"
+#include "Common/Player.h"
+#include "Common/PlayerList.h"
 #include "GameLogic/GameLogic.h"
+#include "GameLogic/Object.h"
 #include "GameLogic/TerrainLogic.h"
+#include "W3DDevice/GameClient/BaseHeightMap.h"
+#include "W3DDevice/GameClient/W3DRemasterFlameJetMath.h"
 #include "W3DDevice/GameClient/W3DRemasterNewFireMath.h"
 #include "WW3D2/surfaceclass.h"
 #include "WW3D2/texture.h"
@@ -39,9 +47,10 @@
 namespace
 {
 	int s_mode = -1;	///< the resolved switch (-1 = not read yet)
-	TextureClass* s_tex[ZHRFire::KIND_COUNT] = { nullptr, nullptr, nullptr };
+	TextureClass* s_tex[ZHRFire::KIND_COUNT] = { nullptr };
 	bool s_texTried = false;
 	std::unordered_map<const ParticleSystemTemplate*, unsigned char> s_kinds;	///< template -> kind (templates live as long as the game)
+	std::unordered_map<const ParticleSystemTemplate*, unsigned char> s_roles;	///< template -> part of the flamethrower
 	unsigned int s_systems[ZHRFire::KIND_COUNT] = { 0 }, s_classicSystems = 0;
 	unsigned long long s_drawn[ZHRFire::KIND_COUNT] = { 0 };
 	unsigned int s_reports = 0;
@@ -102,6 +111,85 @@ namespace
 		return mode;
 	}
 
+	TextureClass* finishTexture(SurfaceClass* surf)
+	{
+		TextureClass* tex = NEW_REF(TextureClass, (surf, MIP_LEVELS_ALL));
+		REF_PTR_RELEASE(surf);
+		if (tex)
+		{
+			tex->Get_Filter().Set_Min_Filter(TextureFilterClass::FILTER_TYPE_BEST);
+			tex->Get_Filter().Set_Mag_Filter(TextureFilterClass::FILTER_TYPE_BEST);
+			tex->Get_Filter().Set_Mip_Mapping(TextureFilterClass::FILTER_TYPE_BEST);
+			tex->Get_Filter().Set_U_Addr_Mode(TextureFilterClass::TEXTURE_ADDRESS_CLAMP);
+			tex->Get_Filter().Set_V_Addr_Mode(TextureFilterClass::TEXTURE_ADDRESS_CLAMP);
+		}
+		return tex;
+	}
+
+	/// The flamethrower's two pictures: the shapes once (on a few threads, plain sums only), then coloured as burning fuel
+	/// (1024 x 1024) and as black napalm (half of that).
+	void makeJetTextures()
+	{
+		const int N = ZHRJet::JET_ATLAS, C = ZHRJet::JET_CELL;
+		std::vector<float> shape((size_t)N * N * 2);
+		const auto rows = [&shape, N, C](int first, int step)
+		{
+			for (int y = first; y < N; y += step)
+				for (int x = 0; x < N; ++x)
+				{
+					const int cx = x / C, cy = y / C;
+					float* o = &shape[((size_t)y * N + x) * 2];
+					ZHRJet::field((cy << ZHRJet::CELLS_LOG2) + cx, ((float)(x - cx * C) + 0.5f) / (float)C * 2.0f - 1.0f,
+						((float)(y - cy * C) + 0.5f) / (float)C * 2.0f - 1.0f, o, o + 1);
+				}
+		};
+		const unsigned cores = std::thread::hardware_concurrency();
+		const int threads = cores >= 8 ? 6 : (cores >= 4 ? 3 : 1);
+		std::vector<std::thread> pool;
+		for (int i = 1; i < threads; ++i)
+		{
+			try { pool.emplace_back(rows, i, threads); }
+			catch (...) { rows(i, threads); }
+		}
+		rows(0, threads);
+		for (std::thread& t : pool)
+			t.join();
+		for (int blue = 0; blue < 2; ++blue)
+		{
+			const int each = blue ? 2 : 1, M = N / each;
+			SurfaceClass* surf = NEW_REF(SurfaceClass, (M, M, WW3D_FORMAT_A8R8G8B8));
+			int pitch = 0;
+			unsigned char* bits = surf ? (unsigned char*)surf->Lock(&pitch) : nullptr;
+			if (bits == nullptr)
+			{
+				REF_PTR_RELEASE(surf);
+				continue;
+			}
+			for (int y = 0; y < M; ++y)
+			{
+				UnsignedInt* row = (UnsignedInt*)(bits + y * pitch);
+				for (int x = 0; x < M; ++x)
+				{
+					float sum[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+					for (int k = 0; k < each * each; ++k)
+					{
+						const int sx = x * each + k % each, sy = y * each + k / each;
+						const float* s = &shape[((size_t)sy * N + sx) * 2];
+						float c[4];
+						ZHRJet::colourOf(((sy / C) << ZHRJet::CELLS_LOG2) + sx / C, s[0], s[1], blue != 0, c);
+						for (int j = 0; j < 4; ++j)
+							sum[j] += c[j];
+					}
+					const float k = 255.0f / (float)(each * each);
+					row[x] = ((UnsignedInt)(sum[3] * k + 0.5f) << 24) | ((UnsignedInt)(sum[0] * k + 0.5f) << 16)
+						| ((UnsignedInt)(sum[1] * k + 0.5f) << 8) | (UnsignedInt)(sum[2] * k + 0.5f);
+				}
+			}
+			surf->Unlock();
+			s_tex[blue ? ZHRFire::KIND_JETBLUE : ZHRFire::KIND_JET] = finishTexture(surf);
+		}
+	}
+
 	TextureClass* makeTexture(int kind)
 	{
 		const int N = ZHRFire::ATLAS;
@@ -127,17 +215,7 @@ namespace
 			}
 		}
 		surf->Unlock();
-		TextureClass* tex = NEW_REF(TextureClass, (surf, MIP_LEVELS_ALL));
-		REF_PTR_RELEASE(surf);
-		if (tex)
-		{
-			tex->Get_Filter().Set_Min_Filter(TextureFilterClass::FILTER_TYPE_BEST);
-			tex->Get_Filter().Set_Mag_Filter(TextureFilterClass::FILTER_TYPE_BEST);
-			tex->Get_Filter().Set_Mip_Mapping(TextureFilterClass::FILTER_TYPE_BEST);
-			tex->Get_Filter().Set_U_Addr_Mode(TextureFilterClass::TEXTURE_ADDRESS_CLAMP);
-			tex->Get_Filter().Set_V_Addr_Mode(TextureFilterClass::TEXTURE_ADDRESS_CLAMP);
-		}
-		return tex;
+		return finishTexture(surf);
 	}
 
 	void makeTextures()
@@ -151,6 +229,11 @@ namespace
 		const bool ok = s_tex[ZHRFire::KIND_BALL] != nullptr && s_tex[ZHRFire::KIND_FLAME] != nullptr;
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterNewFire: pictures ZHR_FireBall / ZHR_Flame made in code (%d x %d, %d moments each, %lu ms): %s",
 			ZHRFire::ATLAS, ZHRFire::ATLAS, ZHRFire::FRAMES, (unsigned long)(GetTickCount() - t0), ok ? "ok" : "FAILED");
+		const DWORD t1 = GetTickCount();
+		makeJetTextures();
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterNewFire: flamethrower pictures ZHR_FlameJet / ZHR_FlameJetBlue made in code (%d x %d, %lu ms): %s",
+			ZHRJet::JET_ATLAS, ZHRJet::JET_ATLAS, (unsigned long)(GetTickCount() - t1),
+			s_tex[ZHRFire::KIND_JET] != nullptr && s_tex[ZHRFire::KIND_JETBLUE] != nullptr ? "ok" : "FAILED");
 	}
 }
 
@@ -194,13 +277,26 @@ Int RemasterNewFire_KindOf(ParticleSystem* sys)
 			b = c.blue;
 		}
 	}
-	const int kind = ZHRFire::classify(tmpl->getName().str(), sys->getParticleTypeName().str(), shader, sys->isUsingParticles(), r, g, b);
+	int kind = ZHRFire::classify(tmpl->getName().str(), sys->getParticleTypeName().str(), shader, sys->isUsingParticles(), r, g, b);
+	// the flamethrower's own systems have their own picture (also in black napalm's blue, which is no "warm" tint)
+	bool blue = false;
+	const int role = shader == ZHRFire::SHADER_ADDITIVE && sys->isUsingParticles() ? ZHRJet::roleOf(tmpl->getName().str(), &blue) : 0;
+	if (role)
+	{
+		makeTextures();
+		const int jet = blue ? ZHRFire::KIND_JETBLUE : ZHRFire::KIND_JET;
+		if (s_tex[jet] != nullptr)
+		{
+			kind = jet;
+			s_roles[tmpl] = (unsigned char)role;
+		}
+	}
 	s_kinds[tmpl] = (unsigned char)kind;
 	if (kind)
 	{
 		if (++s_systems[kind] <= 6)
 			NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterNewFire: system '%s' (picture %s, tint %.2f %.2f %.2f) is drawn as a %s",
-				tmpl->getName().str(), sys->getParticleTypeName().str(), r, g, b, kind == ZHRFire::KIND_BALL ? "fireball" : "flame");
+				tmpl->getName().str(), sys->getParticleTypeName().str(), r, g, b, kind == ZHRFire::KIND_BALL ? "fireball" : (kind == ZHRFire::KIND_FLAME ? "flame" : "part of the flamethrower"));
 	}
 	else
 		++s_classicSystems;
@@ -227,10 +323,9 @@ Int RemasterNewFire_KindOfTexture(const TextureClass* texture)
 {
 	if (texture == nullptr || !s_texTried)
 		return 0;
-	if (texture == s_tex[ZHRFire::KIND_BALL])
-		return ZHRFire::KIND_BALL;
-	if (texture == s_tex[ZHRFire::KIND_FLAME])
-		return ZHRFire::KIND_FLAME;
+	for (int kind = 1; kind < ZHRFire::KIND_COUNT; ++kind)
+		if (texture == s_tex[kind])
+			return kind;
 	return 0;
 }
 
@@ -263,6 +358,274 @@ void RemasterNewFire_NoteDrawn(Int kind, UnsignedInt particles)
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterNewFire: %llu fireball and %llu flame particles drawn our way so far (%u fireball and %u flame systems; %u other systems stay classic)",
 			s_drawn[ZHRFire::KIND_BALL], s_drawn[ZHRFire::KIND_FLAME], s_systems[ZHRFire::KIND_BALL], s_systems[ZHRFire::KIND_FLAME], s_classicSystems);
 	}
+}
+
+// ------------------------------------------------------------------------------------------------------- the flamethrower
+// The game's stream is a row of invisible shots; each has particle systems hanging on it. The drawing remembers, per shooter,
+// the shots it sees (places only, read from the objects) and lays the jet between them. A shot that is gone has hit: its last
+// piece of the jet flies on to the hit and its smoke rises. Kept outside the game, never saved, no game random numbers.
+static_assert((int)REMASTER_FLAME_KIND_FIRST == (int)ZHRFire::KIND_JET && (int)REMASTER_FLAME_KIND_END == (int)ZHRFire::KIND_COUNT, "flamethrower picture kinds");
+namespace
+{
+	struct SeenShot
+	{
+		UnsignedInt id = 0, born = 0, seen = 0;	///< first / last logic frame it was there
+		float from[3], prev[3], cur[3], dir[3];
+		float step = 0.0f;		///< 0 = its direction is not known yet
+		bool hit = false, hidden = false;
+	};
+	struct Stream
+	{
+		UnsignedInt owner = 0;
+		int kind = 0;
+		std::vector<SeenShot> shots;	///< oldest first
+	};
+	std::vector<Stream> s_streams;
+	std::vector<ZHRJet::Puff> s_puffs[2];	///< this frame's jets: burning fuel, black napalm
+	UnsignedInt s_jetFrame = 0;
+	ZHRJet::View s_view;
+
+	void shotAt(SeenShot& s, const Object* obj, UnsignedInt now)
+	{
+		if (s.seen == now)
+			return;
+		const Coord3D* p = obj->getPosition();
+		const float frames = now > s.seen ? (float)(now - s.seen) : 1.0f;
+		for (int c = 0; c < 3; ++c)
+			s.prev[c] = s.cur[c];
+		ZHRJet::set3(s.cur, p->x, p->y, p->z);
+		float d[3] = { s.cur[0] - s.prev[0], s.cur[1] - s.prev[1], s.cur[2] - s.prev[2] };
+		const float len = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+		if (len > 0.05f)
+		{
+			for (int c = 0; c < 3; ++c)
+				s.dir[c] = d[c] / len;
+			s.step = len / frames;
+		}
+		s.seen = now;
+	}
+}
+
+Int RemasterNewFire_FlameRole(ParticleSystem* sys)
+{
+	const ParticleSystemTemplate* tmpl = sys ? sys->getTemplate() : nullptr;
+	const auto it = tmpl ? s_roles.find(tmpl) : s_roles.end();
+	return it != s_roles.end() ? it->second : 0;
+}
+
+void RemasterNewFire_FlameBegin(const Real* right, const Real* up)
+{
+	for (int c = 0; c < 3; ++c)
+	{
+		s_view.right[c] = right[c];
+		s_view.up[c] = up[c];
+	}
+	const UnsignedInt now = TheGameLogic ? TheGameLogic->getFrame() : 0;
+	if (now < s_jetFrame)	// a new game or a loaded one
+		s_streams.clear();
+	s_jetFrame = now;
+}
+
+Bool RemasterNewFire_FlameNote(ParticleSystem* sys, Int role)
+{
+	if (role != ZHRJet::ROLE_JET || TheGameLogic == nullptr)
+		return FALSE;
+	const ObjectID id = sys->getAttachedObject();
+	if (id == INVALID_ID)
+		return sys->isDestroyed();	// its shot has hit; what is left of it is the drawing's jet
+	Object* obj = TheGameLogic->findObjectByID(id);
+	if (obj == nullptr)
+		return TRUE;
+	const UnsignedInt owner = (UnsignedInt)obj->getProducerID();
+	const int kind = RemasterNewFire_KindOf(sys);
+	Stream* stream = nullptr;
+	for (Stream& s : s_streams)
+		if (s.owner == owner && s.kind == kind)
+			stream = &s;
+	if (stream == nullptr)
+	{
+		s_streams.push_back(Stream());
+		stream = &s_streams.back();
+		stream->owner = owner;
+		stream->kind = kind;
+	}
+	for (size_t i = stream->shots.size(); i-- > 0; )
+		if (stream->shots[i].id == (UnsignedInt)id)
+			return TRUE;	// known (moved on in RemasterNewFire_FlameJets)
+	SeenShot shot;
+	const Coord3D* p = obj->getPosition();
+	shot.id = (UnsignedInt)id;
+	shot.born = shot.seen = s_jetFrame;
+	ZHRJet::set3(shot.from, p->x, p->y, p->z);
+	ZHRJet::set3(shot.prev, p->x, p->y, p->z);
+	ZHRJet::set3(shot.cur, p->x, p->y, p->z);
+	ZHRJet::set3(shot.dir, 0.0f, 0.0f, 0.0f);
+	// in the order they were fired (the ids count up)
+	size_t at = stream->shots.size();
+	while (at > 0 && stream->shots[at - 1].id > shot.id)
+		--at;
+	stream->shots.insert(stream->shots.begin() + at, shot);
+	return TRUE;
+}
+
+/// Moves the known shots on and builds this frame's puffs (once per drawn frame, from the first call).
+static void buildJets(const Real* boxCentre, const Real* boxExtent)
+{
+	s_puffs[0].clear();
+	s_puffs[1].clear();
+	if (s_streams.empty() || TheGameLogic == nullptr)
+		return;
+	const float phase = (TheFramePacer != nullptr && TheFramePacer->isSmoothMotion()) ? (float)TheFramePacer->getLogicFramePhase() : 1.0f;
+	const Player* local = ThePlayerList ? ThePlayerList->getLocalPlayer() : nullptr;
+	for (size_t n = 0; n < s_streams.size(); )
+	{
+		Stream& stream = s_streams[n];
+		std::vector<SeenShot>& shots = stream.shots;
+		for (SeenShot& s : shots)
+		{
+			if (s.hit)
+				continue;
+			Object* obj = TheGameLogic->findObjectByID((ObjectID)s.id);
+			if (obj == nullptr)
+			{
+				s.hit = true;
+				continue;
+			}
+			shotAt(s, obj, s_jetFrame);
+			s.hidden = local != nullptr && obj->getShroudedStatus(local->getPlayerIndex()) >= OBJECTSHROUD_FOGGED;	// as the particles do
+		}
+		size_t gone = 0;
+		while (gone < shots.size() && shots[gone].hit && s_jetFrame - shots[gone].seen > (UnsignedInt)ZHRJet::SMOKE_FRAMES)
+			++gone;
+		shots.erase(shots.begin(), shots.begin() + gone);
+		if (shots.empty())
+		{
+			s_streams.erase(s_streams.begin() + n);
+			continue;
+		}
+		++n;
+		std::vector<ZHRJet::Puff>& out = s_puffs[stream.kind == ZHRFire::KIND_JETBLUE ? 1 : 0];
+		ZHRJet::Shot drawn[2];
+		const auto place = [phase](const SeenShot& s, ZHRJet::Shot& d)
+		{
+			d.id = s.id;
+			d.step = s.step;
+			d.hit = s.hit;
+			const float past = (float)(s_jetFrame - s.seen) - 1.0f + phase;	// logic frames since it was last there
+			for (int c = 0; c < 3; ++c)
+			{
+				d.from[c] = s.from[c];
+				d.dir[c] = s.dir[c];
+				d.at[c] = s.hit ? s.cur[c] + s.dir[c] * s.step * past : s.prev[c] + (s.cur[c] - s.prev[c]) * phase;
+				d.end[c] = s.cur[c] + s.dir[c] * s.step;
+			}
+			return past;
+		};
+		for (size_t i = 0; i < shots.size(); ++i)
+		{
+			const SeenShot& s = shots[i];
+			if (s.hidden || s.step <= 0.0f)
+				continue;
+			if (fabsf(s.cur[0] - boxCentre[0]) > boxExtent[0] + 60.0f || fabsf(s.cur[1] - boxCentre[1]) > boxExtent[1] + 60.0f)
+				continue;
+			const float past = place(s, drawn[0]);
+			if (!s.hit || past < 12.0f)
+			{
+				const bool joined = i + 1 < shots.size() && shots[i + 1].born - s.born <= (UnsignedInt)ZHRJet::SHOT_FRAMES + 3;
+				if (joined)
+					place(shots[i + 1], drawn[1]);
+				ZHRJet::Puff puffs[ZHRJet::PUFFS_PER_SHOT];
+				const int made = ZHRJet::jetPuffs(drawn[0], joined ? &drawn[1] : nullptr, stream.kind == ZHRFire::KIND_JETBLUE, puffs);
+				for (int k = 0; k < made; ++k)
+				{
+					ZHRJet::Puff& puff = puffs[k];
+					if (TheTerrainRenderObject != nullptr)	// rolls over the ground, not into it
+					{
+						const float low = TheTerrainRenderObject->getHeightMapHeight(puff.pos[0], puff.pos[1], nullptr) + 0.28f * puff.size;
+						if (puff.pos[2] < low)
+							puff.pos[2] = low;
+					}
+					out.push_back(puff);
+				}
+			}
+			ZHRJet::Puff smoke;
+			if (s.hit && ZHRJet::smokePuff(drawn[0], past, smoke))
+				out.push_back(smoke);
+		}
+	}
+}
+
+Int RemasterNewFire_FlameJets(Int kind, Int first, Int room, const Real* boxCentre, const Real* boxExtent,
+	Real* pos, Real* size, Real* rgba, UnsignedByte* frame, UnsignedByte* turn, Real* axis)
+{
+	if (kind == ZHRFire::KIND_JET && first == 0)
+		buildJets(boxCentre, boxExtent);
+	const std::vector<ZHRJet::Puff>& puffs = s_puffs[kind == ZHRFire::KIND_JETBLUE ? 1 : 0];
+	Int n = 0;
+	for (; n < room && (size_t)(first + n) < puffs.size(); ++n)
+	{
+		const ZHRJet::Puff& p = puffs[first + n];
+		for (int c = 0; c < 3; ++c)
+		{
+			pos[n * 3 + c] = p.pos[c];
+			axis[n * 3 + c] = p.axis[c];
+		}
+		for (int c = 0; c < 4; ++c)
+			rgba[n * 4 + c] = p.rgba[c];
+		size[n] = p.size;
+		frame[n] = p.cell;
+		turn[n] = p.turn;
+	}
+	return n;
+}
+
+Bool RemasterNewFire_FlameParticle(Int kind, Int role, Particle* p, Real* pos, Real* size, Real* rgba, UnsignedByte* frame, UnsignedByte* turn, Real* axis)
+{
+	ZHRJet::Puff puff;
+	ZHRJet::set3(puff.pos, pos[0], pos[1], pos[2]);
+	puff.size = *size;
+	puff.turn = *turn;
+	puff.cell = 0;
+	const RGBColor* c = p->getColor();
+	const float glow = ZHRFire::clamp01(c->red > c->green ? (c->red > c->blue ? c->red : c->blue) : (c->green > c->blue ? c->green : c->blue));
+	const UnsignedInt life = p->m_lifetime, left = p->getLifetimeLeft();
+	const float age = life > 0 && left < life ? 1.0f - (float)left / (float)life : 0.0f;
+	float ground = pos[2] - 1000.0f;
+	if (TheTerrainRenderObject != nullptr && (role == ZHRJet::ROLE_HIT || role == ZHRJet::ROLE_SPRAY || role == ZHRJet::ROLE_WALL))
+		ground = TheTerrainRenderObject->getHeightMapHeight(pos[0], pos[1], nullptr);
+	if (role == ZHRJet::ROLE_WALL)
+	{
+		// a fire on a bridge or a roof: the particles rise about 28 from where they start, the rest is what stands below them
+		const float foot = pos[2] - 30.0f * age - 8.0f;
+		if (ground < foot)
+			ground = foot;
+	}
+	const Coord3D* v = &p->m_vel;
+	const float vel[3] = { v->x, v->y, v->z };
+	if (!ZHRJet::particlePuff((ZHRJet::Role)role, puff, vel, age, glow, p->getPersonality(), s_view, ground, kind == ZHRFire::KIND_JETBLUE))
+		return FALSE;
+	for (int i = 0; i < 3; ++i)
+	{
+		pos[i] = puff.pos[i];
+		axis[i] = puff.axis[i];
+	}
+	for (int i = 0; i < 4; ++i)
+		rgba[i] = puff.rgba[i];
+	*size = puff.size;
+	*frame = puff.cell;
+	*turn = puff.turn;
+	return TRUE;
+}
+
+Bool RemasterNewFire_ReplacesStream(const char* textureName)
+{
+	if (!RemasterNewFire_On() || !s_texTried)
+		return FALSE;
+	if (ZHRJet::same(textureName, "EXfthrowerStream.tga"))
+		return s_tex[ZHRFire::KIND_JET] != nullptr;
+	if (ZHRJet::same(textureName, "EXfthrowerStreamUpgraded.tga"))
+		return s_tex[ZHRFire::KIND_JETBLUE] != nullptr;
+	return FALSE;
 }
 
 // ------------------------------------------------------------------------------------------------------- testing aid

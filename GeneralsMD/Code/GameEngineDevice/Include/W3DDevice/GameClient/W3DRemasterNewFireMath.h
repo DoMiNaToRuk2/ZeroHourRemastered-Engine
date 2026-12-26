@@ -41,6 +41,8 @@ enum Kind
 	KIND_NONE = 0,
 	KIND_BALL = 1,	///< explosion fireballs (ZHR_FireBall)
 	KIND_FLAME = 2,	///< lasting fires and flame weapons (ZHR_Flame)
+	KIND_JET = 3,		///< the flamethrower (ZHR_FlameJet, W3DRemasterFlameJetMath.h; not picked by classify)
+	KIND_JETBLUE = 4,	///< the same with black napalm
 	KIND_COUNT
 };
 

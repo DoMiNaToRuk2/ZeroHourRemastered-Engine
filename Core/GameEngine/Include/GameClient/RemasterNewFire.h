@@ -29,6 +29,7 @@
 
 #include "Lib/BaseType.h"
 
+class Particle;
 class ParticleSystem;
 class TextureClass;
 struct RGBColor;
@@ -54,6 +55,32 @@ Int RemasterNewFire_KindOfTexture(const TextureClass* texture);
 /// full circle): a flame has an up, so its turn becomes a small lean; a fireball's is left alone.
 void RemasterNewFire_Particle(Int kind, const RGBColor* color, UnsignedInt lifetime, UnsignedInt lifetimeLeft, UnsignedInt personality,
 	Real* rgba, UnsignedByte* frame, UnsignedByte* turn);
+
+/// The flamethrower (Dragon Tank stream, its hit, drops and fire wall; also with black napalm): which part of it this system is
+/// (0 = none; ZHRJet::Role in W3DRemasterFlameJetMath.h). Only while its picture exists.
+Int RemasterNewFire_FlameRole(ParticleSystem* sys);
+
+/// Once per drawn frame, before the particle systems: the camera (world-space right and up).
+void RemasterNewFire_FlameBegin(const Real* right, const Real* up);
+
+/// A stream system (any role) is about to be looked at: remembers the shot it hangs on. Reads only. Returns true if the drawing
+/// makes this system's fire itself (RemasterNewFire_FlameJets), so its own particles are not drawn.
+Bool RemasterNewFire_FlameNote(ParticleSystem* sys, Int role);
+
+/// One particle of a flamethrower system: changes the drawn place, size, colour, picture cell, turn; axis = how it is stretched.
+/// Returns false if it is not drawn.
+Bool RemasterNewFire_FlameParticle(Int kind, Int role, Particle* p, Real* pos, Real* size, Real* rgba, UnsignedByte* frame, UnsignedByte* turn, Real* axis);
+
+/// The jets themselves (and the smoke over their hits) of one picture kind: puffs from number "first" on, at most "room".
+/// Returns how many were written; fewer than room = that was all. box = the visible box (centre, half size).
+Int RemasterNewFire_FlameJets(Int kind, Int first, Int room, const Real* boxCentre, const Real* boxExtent,
+	Real* pos, Real* size, Real* rgba, UnsignedByte* frame, UnsignedByte* turn, Real* axis);
+
+/// First picture kind of the flamethrower (kinds from here on have 8 x 8 cells and stretched points), and one past the last.
+enum { REMASTER_FLAME_KIND_FIRST = 3, REMASTER_FLAME_KIND_END = 5 };
+
+/// Is the thin line of a projectile stream with this picture replaced by our jet?
+Bool RemasterNewFire_ReplacesStream(const char* textureName);
 
 /// Counted for the log line (particles drawn our way this frame).
 void RemasterNewFire_NoteDrawn(Int kind, UnsignedInt particles);
