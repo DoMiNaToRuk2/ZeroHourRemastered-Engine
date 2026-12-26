@@ -49,7 +49,11 @@
 #include "VideoDevice/Bink/BinkVideoPlayer.h"
 #endif
 #ifdef RTS_HAS_FFMPEG
+#if defined(_WIN32)
 #include "VideoDevice/FFmpeg/RemasterFFmpegVideoPlayer.h"	// 0 Hour Remastered (Phase 5 chunk 4)
+#else
+#include "VideoDevice/FFmpeg/FFmpegVideoPlayer.h"
+#endif
 #endif
 #if defined(GENONLINE)
 #ifdef RTS_HAS_LEGACY_MEDIA
@@ -128,7 +132,9 @@ protected:
 #if defined(GENONLINE)
 	virtual VideoPlayerInterface *createVideoPlayer() override
 	{
-#ifdef RTS_HAS_FFMPEG
+#if defined(RTS_HAS_FFMPEG) && !defined(_WIN32)
+		return NEW FFmpegVideoPlayer;
+#elif defined(RTS_HAS_FFMPEG)
 		// 0 Hour Remastered (Phase 5 chunk 4): 32-bit keeps Bink unless Options.ini says RemasterVideo = FFmpeg;
 		// 64-bit has no Bink and always uses FFmpeg. See RemasterFFmpegVideoPlayer::createSelectedPlayer.
 		// GO's own FFmpegVideoPlayer (media.legacy choice) is not used here.

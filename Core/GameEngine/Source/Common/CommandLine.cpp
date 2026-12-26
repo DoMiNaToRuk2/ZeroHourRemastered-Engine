@@ -4118,7 +4118,9 @@ void CommandLine::parseCommandLineForStartup()
 			return;
 		if (!TheGlobalData->m_headless)
 		{
-#if RTS_REMASTER_PORTABLE
+#if defined(__linux__)
+			const wchar_t* message = L"The Zero Hour game folder was not found.\n\nInstall Command & Conquer Generals Zero Hour with Steam,\nput this program into the game folder,\nor start it with -setCwd \"/path/to/the/game\".";
+#elif RTS_REMASTER_PORTABLE
 			const wchar_t* message = L"Zero Hour Remastered cannot find its game folder.\n\nStart the game from the Zero Hour Remastered launcher, or install it again.";
 #elif RTS_ZEROHOUR
 			const wchar_t* message = L"Generals Online cannot find the Zero Hour game folder.\n\nStart the game from the Generals Online launcher, or choose the game folder there.";

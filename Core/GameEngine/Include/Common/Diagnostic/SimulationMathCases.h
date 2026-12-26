@@ -63,20 +63,26 @@ inline uint32_t floatToBits(float f) { uint32_t u; memcpy(&u, &f, 4); return u; 
 inline double bitsToDouble(uint64_t u) { double d; memcpy(&d, &u, 8); return d; }
 inline uint64_t doubleToBits(double d) { uint64_t u; memcpy(&u, &d, 8); return u; }
 
+#if defined(_MSC_VER)
+#define ZHR_SIMMATH_NOINLINE __declspec(noinline)
+#else
+#define ZHR_SIMMATH_NOINLINE __attribute__((noinline))
+#endif
+
 #define ZHR_SIMMATH_F1(id, expr) \
-	static __declspec(noinline) uint64_t id(uint64_t in) { const float x = bitsToFloat((uint32_t)in); return floatToBits(expr); }
+	static ZHR_SIMMATH_NOINLINE uint64_t id(uint64_t in) { const float x = bitsToFloat((uint32_t)in); return floatToBits(expr); }
 #define ZHR_SIMMATH_I1(id, expr) \
-	static __declspec(noinline) uint64_t id(uint64_t in) { const float x = bitsToFloat((uint32_t)in); return (uint32_t)(expr); }
+	static ZHR_SIMMATH_NOINLINE uint64_t id(uint64_t in) { const float x = bitsToFloat((uint32_t)in); return (uint32_t)(expr); }
 #define ZHR_SIMMATH_D1(id, expr) \
-	static __declspec(noinline) uint64_t id(uint64_t in) { const double x = bitsToDouble(in); return doubleToBits(expr); }
+	static ZHR_SIMMATH_NOINLINE uint64_t id(uint64_t in) { const double x = bitsToDouble(in); return doubleToBits(expr); }
 #define ZHR_SIMMATH_D1F(id, expr) \
-	static __declspec(noinline) uint64_t id(uint64_t in) { const double x = bitsToDouble(in); return floatToBits((float)(expr)); }
+	static ZHR_SIMMATH_NOINLINE uint64_t id(uint64_t in) { const double x = bitsToDouble(in); return floatToBits((float)(expr)); }
 #define ZHR_SIMMATH_D2F(id, expr) \
-	static __declspec(noinline) uint64_t id(uint64_t in) { const double y = bitsToFloat((uint32_t)(in >> 32)); const double x = bitsToFloat((uint32_t)in); return floatToBits((float)(expr)); }
+	static ZHR_SIMMATH_NOINLINE uint64_t id(uint64_t in) { const double y = bitsToFloat((uint32_t)(in >> 32)); const double x = bitsToFloat((uint32_t)in); return floatToBits((float)(expr)); }
 #define ZHR_SIMMATH_F2(id, expr) \
-	static __declspec(noinline) uint64_t id(uint64_t in) { const float y = bitsToFloat((uint32_t)(in >> 32)); const float x = bitsToFloat((uint32_t)in); return floatToBits(expr); }
+	static ZHR_SIMMATH_NOINLINE uint64_t id(uint64_t in) { const float y = bitsToFloat((uint32_t)(in >> 32)); const float x = bitsToFloat((uint32_t)in); return floatToBits(expr); }
 #define ZHR_SIMMATH_D2(id, expr) \
-	static __declspec(noinline) uint64_t id(uint64_t in) { const double y = bitsToFloat((uint32_t)(in >> 32)); const double x = bitsToFloat((uint32_t)in); return doubleToBits(expr); }
+	static ZHR_SIMMATH_NOINLINE uint64_t id(uint64_t in) { const double y = bitsToFloat((uint32_t)(in >> 32)); const double x = bitsToFloat((uint32_t)in); return doubleToBits(expr); }
 
 // WWMath (frozen wwmath.h; the x64 build uses the user-approved bit-identical replacements)
 ZHR_SIMMATH_F1(wwSin, WWMath::Sin(x))

@@ -67,6 +67,14 @@ target_include_directories(z_generals PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
 )
 
+if(UNIX AND NOT APPLE)
+    target_sources(z_generals PRIVATE ZhrBrutalScriptsEmbed.cpp)
+    set_source_files_properties(ZhrBrutalScriptsEmbed.cpp PROPERTIES
+        COMPILE_DEFINITIONS "ZHR_BRUTAL_SCB_PATH=\"${CMAKE_CURRENT_SOURCE_DIR}/ZHR_BrutalSkirmishScripts.scb\""
+        OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/ZHR_BrutalSkirmishScripts.scb"
+    )
+endif()
+
 if(SAGE_USE_SDL3)
     # SDL3Main.cpp has a portable main(). The CRT calls it directly while the exe keeps the WINDOWS subsystem.
     target_sources(z_generals PRIVATE SDL3Main.cpp)

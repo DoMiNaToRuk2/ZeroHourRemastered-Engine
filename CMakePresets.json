@@ -366,7 +366,9 @@
                 "rhs": "Linux"
             },
             "cacheVariables": {
-                "GGC_BGFX_RENDERER": "vulkan"
+                "GGC_BGFX_RENDERER": "vulkan",
+                "RTS_BUILD_OPTION_REMASTER_D3D11": "OFF",
+                "RTS_BUILD_OPTION_REMASTER_PORTABLE": "OFF"
             }
         },
         {

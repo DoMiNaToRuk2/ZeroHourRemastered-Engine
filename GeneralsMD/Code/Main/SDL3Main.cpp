@@ -66,7 +66,7 @@
 
 namespace
 {
-	const char * const kWindowTitle = "Command & Conquer Generals Zero Hour";
+	const char * const kWindowTitle = "Zero Hour Remastered";
 	const int kDefaultWindowWidth = 800;
 	const int kDefaultWindowHeight = 600;
 	const int kMinWindowWidth = kDefaultWindowWidth;
@@ -111,6 +111,25 @@ void DumpExceptionInfo(unsigned int /*u*/, EXCEPTION_POINTERS * /*e*/) {}
 #endif
 
 SDL_Window *TheSDL3Window = NULL;
+static bool s_quietMessages = false;
+
+#if !defined(_WIN32)
+extern "C" void GgcHostMessageBox(const char *text, const char *title)
+{
+	if (s_quietMessages)
+		return;
+	// The plain X11 message box does not wrap its text.
+	std::string wrapped;
+	int column = 0;
+	for (const char *c = text; *c != '\0'; ++c)
+	{
+		const bool wrap = *c == ' ' && column >= 70;
+		wrapped += wrap ? '\n' : *c;
+		column = wrap || *c == '\n' ? 0 : column + 1;
+	}
+	SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, title, wrapped.c_str(), TheSDL3Window);
+}
+#endif
 // TheSuperHackers @build bobtista 07/06/2026 Define with the same HWND type every consumer
 // extern-declares it as. On macOS HWND is a void* shim so this is unchanged; on Windows HWND is
 // the real type, and defining it as void* here left the symbol unresolved at link.
@@ -265,6 +284,7 @@ int main(int argc, char **argv)
 		if (strcmp(argv[headlessArg], "-headless") == 0)
 		{
 			wantHeadless = true;
+			s_quietMessages = true;
 		}
 	}
 	if (wantHeadless)

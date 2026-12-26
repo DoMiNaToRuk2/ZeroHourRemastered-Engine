@@ -21,6 +21,7 @@
 
 #include <gtest/gtest.h>
 
+#include "Common/AsciiString.h"
 #include "Common/CommandLine.h"
 #include "Common/CriticalSection.h"
 #include "Common/Debug.h"
@@ -47,6 +48,20 @@ struct SDL_Window;
 SDL_Window *TheSDL3Window = nullptr;
 #endif
 const char *gAppPrefix = "GoogleTest_";
+#if !defined(_WIN32)
+// SDL3Main.cpp gives these to the game.
+#include "Common/StackDump.h"
+int __argc = 0;
+char **__argv = nullptr;
+const char *g_compatCommandLine = "";
+AsciiString g_LastErrorDump;
+void FillStackAddresses(void **, unsigned int, unsigned int) {}
+void StackDumpFromAddresses(void **, unsigned int, void (*)(const char *)) {}
+void StackDump(void (*)(const char *)) {}
+void StackDumpFromContext(unsigned long, unsigned long, unsigned long, void (*)(const char *)) {}
+void GetFunctionDetails(void *, char *, char *, unsigned int *, unsigned int *) {}
+void DumpExceptionInfo(unsigned int, EXCEPTION_POINTERS *) {}
+#endif
 const Char *g_strFile = "data\\Generals.str";
 const Char *g_csfFile = "data\\%s\\Generals.csf";
 
@@ -105,11 +120,17 @@ static int runTests(int argc, char **argv)
 
 int main(int argc, char **argv)
 {
+#if !defined(_WIN32)
+	__argc = argc;
+	__argv = argv;
+#endif
 	return runTests(argc, argv);
 }
 
+#if defined(_WIN32)
 // The engine refers to WinMain when it dumps exception info, so the executable must define it.
 Int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine, Int nCmdShow)
 {
 	return runTests(__argc, __argv);
 }
+#endif

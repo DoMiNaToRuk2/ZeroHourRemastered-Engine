@@ -31,7 +31,7 @@
 
 #include "Common/Debug.h"
 #if defined(GENONLINE)
-#include "Common/File.h"
+#include "Common/file.h"
 #include "Common/FileSystem.h"
 #endif
 #include "Common/GlobalData.h"

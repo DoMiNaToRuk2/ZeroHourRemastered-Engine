@@ -265,13 +265,24 @@ if(RTS_BUILD_OPTION_FFMPEG)
         include(${CMAKE_SOURCE_DIR}/cmake/ffmpeg-lgpl.cmake)
         rts_check_ffmpeg_lgpl()
 
+        # RemasterFFmpegVideoPlayer sends movie sound to XAudio2. Other systems play movies with the FFmpegVideoPlayer
+        # of Generals Online, which sends it to OpenAL.
+        if(WIN32)
+            target_sources(corei_gameenginedevice_private INTERFACE
+                Include/VideoDevice/FFmpeg/RemasterFFmpegFile.h
+                Include/VideoDevice/FFmpeg/FFmpegMovieAudio.h
+                Include/VideoDevice/FFmpeg/RemasterFFmpegVideoPlayer.h
+                Source/VideoDevice/FFmpeg/RemasterFFmpegFile.cpp
+                Source/VideoDevice/FFmpeg/FFmpegMovieAudio.cpp
+                Source/VideoDevice/FFmpeg/RemasterFFmpegVideoPlayer.cpp
+            )
+        else()
+            target_sources(corei_gameenginedevice_private INTERFACE
+                Include/VideoDevice/FFmpeg/FFmpegVideoPlayer.h
+                Source/VideoDevice/FFmpeg/FFmpegVideoPlayer.cpp
+            )
+        endif()
         target_sources(corei_gameenginedevice_private INTERFACE
-            Include/VideoDevice/FFmpeg/RemasterFFmpegFile.h
-            Include/VideoDevice/FFmpeg/FFmpegMovieAudio.h
-            Include/VideoDevice/FFmpeg/RemasterFFmpegVideoPlayer.h
-            Source/VideoDevice/FFmpeg/RemasterFFmpegFile.cpp
-            Source/VideoDevice/FFmpeg/FFmpegMovieAudio.cpp
-            Source/VideoDevice/FFmpeg/RemasterFFmpegVideoPlayer.cpp
             # GO's demuxer (its own API), used by GO's modern media audio (FFmpegAudioFile / FFmpegAudioMetadata).
             # GO's FFmpegVideoPlayer.cpp is not built: the game uses RemasterFFmpegVideoPlayer (merge27).
             Include/VideoDevice/FFmpeg/FFmpegFile.h

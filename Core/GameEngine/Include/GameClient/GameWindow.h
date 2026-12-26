@@ -80,7 +80,7 @@ enum { WIN_COLOR_UNDEFINED = GAME_COLOR_UNDEFINED };
 // 32-bit build, so that build is unchanged; on x64 it stops the pointers being cut to 32 bits.
 typedef uintptr_t WindowMsgData;
 static_assert(sizeof(WindowMsgData) == sizeof(void*), "WindowMsgData must hold a pointer");
-#if !defined(_WIN64)
+#if UINTPTR_MAX == 0xFFFFFFFFu
 static_assert(std::is_same<WindowMsgData, UnsignedInt>::value, "32-bit build: WindowMsgData must stay UnsignedInt");
 #endif
 

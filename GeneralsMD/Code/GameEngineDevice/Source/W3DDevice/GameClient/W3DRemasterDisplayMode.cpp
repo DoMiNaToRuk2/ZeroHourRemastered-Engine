@@ -4,6 +4,8 @@
 #include "W3DDevice/GameClient/W3DRemasterDisplayMode.h"
 #include "W3DDevice/GameClient/W3DRemasterDisplayModeMath.h"
 
+#if defined(_WIN32)
+
 #include <windows.h>
 
 #include "Common/GlobalData.h"
@@ -184,3 +186,13 @@ int W3DRemasterDisplayMode_Get()
 {
 	return s_mode;
 }
+
+#else
+
+// SDL3GameEngine switches between the window and fullscreen on the other systems.
+void W3DRemasterDisplayMode_OnStart(bool) {}
+void W3DRemasterDisplayMode_RequestCycle() {}
+void W3DRemasterDisplayMode_Update() {}
+int W3DRemasterDisplayMode_Get() { return REMASTER_DISPLAY_UNSET; }
+
+#endif

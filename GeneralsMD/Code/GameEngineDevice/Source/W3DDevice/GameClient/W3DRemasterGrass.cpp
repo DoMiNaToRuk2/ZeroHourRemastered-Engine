@@ -64,7 +64,7 @@
 #include "W3DDevice/GameClient/W3DRemasterGrassMath.h"
 #include "W3DDevice/GameClient/W3DRemasterGrassArt.h"
 #include "Common/FileSystem.h"
-#include "Common/File.h"
+#include "Common/file.h"
 #include "GameNetwork/GenOnline/GenOnlineInclude.h"	// NetworkLog (release log)
 
 #if RTS_REMASTER_D3D11
