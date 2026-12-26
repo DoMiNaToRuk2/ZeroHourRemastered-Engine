@@ -146,7 +146,7 @@ void W3DProjectileStreamDraw::doDrawModule(const Matrix3D* )
 
 	// 0 Hour Remastered (flamethrower): with new fire on, the Dragon Tank's jet is drawn with the particles
 	// (W3DRemasterNewFire.cpp), not as this line; zero points = no lines below
-	if (RemasterNewFire_ReplacesStream(data->m_textureName.str()))
+	if (pointsUsed > 0 && RemasterNewFire_ReplacesStream(data->m_textureName.str(), &allPoints[0].X, pointsUsed))
 		pointsUsed = 0;
 
 	Vector3 stagingPoints[MAX_PROJECTILE_STREAM];

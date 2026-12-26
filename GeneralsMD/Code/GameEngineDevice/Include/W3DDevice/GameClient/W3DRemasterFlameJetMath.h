@@ -186,21 +186,24 @@ inline void field(int cell, float u, float v, float* heat, float* cover)
 	}
 	else
 	{
-		// a standing flame of burning fuel: broad hot foot, licks that climb and tear off
+		// a standing flame of burning fuel: a ragged, hot, solid foot (its neighbours run into it), licks that climb and tear off
 		const float t = (float)(cell - CELL_FLAME) / (float)(FLAME_AGES - 1);
-		const float climb = t * 1.5f, up = clamp01((0.90f - 0.22f * u * u - v) / 1.80f);	// (a rounded foot)
+		const float climb = t * 1.5f;
+		const float foot = 0.90f - 0.30f * u * u - 0.26f * fbm(u * 4.2f + 401.0f, t * 1.3f, 3.0f, 3);
+		const float up = clamp01((foot - v) / 1.70f);
 		const float sway = fbm(u * 1.2f + 301.0f, v * 1.0f + climb * 1.6f, t * 1.4f, 3) - 0.5f;
-		const float uu = u + sway * (0.10f + 0.80f * up);
-		const float tongue = fbm(uu * 3.4f + 313.0f, v * 1.05f + climb * 2.2f, t * 2.0f, 4);
-		const float width = 0.90f * sqrtf(clamp01(up * 7.0f)) * powf(1.0f - up, 0.62f) * (0.42f + 1.16f * tongue) + 0.001f;
+		const float uu = u + sway * (0.10f + 0.90f * up);
+		const float tongue = fbm(uu * 4.4f + 313.0f, v * 0.80f + climb * 2.0f, t * 2.0f, 4);
+		const float width = 0.98f * powf(1.0f - up, 0.75f) * (0.26f + 1.42f * tongue) + 0.001f;
 		const float across = fabsf(uu) / width;
-		const float shape = (1.0f - smooth(0.42f, 1.0f, across)) * smooth(0.0f, 0.16f, up);
-		const float gaps = fbm(uu * 4.1f + 357.0f, v * 1.7f + climb * 2.9f, t * 2.4f, 4);
-		const float open = 0.32f + 0.14f * t;
-		body = shape * smooth(open, open + 0.20f, gaps + 0.62f * (1.0f - up) * (1.0f - 0.3f * t));
-		const float lick = fbm(uu * 4.6f + 303.0f, v * 2.1f + climb * 3.3f, t * 2.6f, 3);
-		h = body * (0.55f + 0.62f * lick) * (1.22f - 0.66f * up) * (1.0f - 0.26f * clamp01(across)) * (1.0f - 0.30f * t);
-		a = body * 0.76f * smooth(0.02f, 0.42f, h);
+		const float shape = (1.0f - smooth(0.35f, 1.0f, across)) * smooth(0.0f, 0.13f, up);
+		const float gaps = fbm(uu * 5.2f + 357.0f, v * 1.3f + climb * 2.9f, t * 2.4f, 4);
+		const float open = 0.38f + 0.12f * t;
+		body = shape * smooth(open, open + 0.18f, gaps + 0.60f * (1.0f - up) * (1.0f - up));
+		const float lick = fbm(uu * 6.5f + 303.0f, v * 1.5f + climb * 3.3f, t * 2.6f, 4);
+		h = body * (0.27f + 0.86f * smooth(0.22f, 0.80f, lick)) * (1.25f - 0.70f * up) * (1.0f - 0.30f * clamp01(across)) * (1.0f - 0.22f * t);
+		h = h > 0.20f * body ? h : 0.20f * body;
+		a = body * (0.70f + 0.24f * smooth(0.45f, 0.05f, up)) * smooth(0.02f, 0.30f, h);	// (most solid at its foot)
 	}
 	// nothing touches the cell's edge (the cells sit side by side)
 	const float ex = fabsf(u) > fabsf(v) ? fabsf(u) : fabsf(v);
@@ -266,7 +269,21 @@ struct Shot
 	float step;			///< how far it flies in one logic frame
 	bool hit;
 	float end[3];		///< where it hit
+	float gap;			///< logic frames until the next shot left
+	float shift[3];		///< from where the game let it go to the mouth of the DRAWN barrel (the game's tank stands level, the drawn one tilts)
+	float lead[3];		///< from its way to the way the drawn barrel points
+	float bend;			///< over how much of the flight the drawn jet comes back to its real path
 };
+
+/// How far the drawn jet is beside the shots' real path, d in front of the barrel's mouth: at the mouth of the drawn barrel it
+/// leaves the way the barrel points, then it comes back smoothly (all zero on level ground).
+inline void muzzleShift(const Shot& s, float d, float* out)
+{
+	const float t = clamp01(d / s.bend), u = 1.0f - t;
+	const float place = (1.0f + 2.0f * t) * u * u, way = t * u * u * s.bend;
+	for (int c = 0; c < 3; ++c)
+		out[c] = s.shift[c] * place + s.lead[c] * way;
+}
 
 const int SHOT_FRAMES = 4;			///< the weapon's rhythm: a shot every 4 logic frames
 const int PUFFS_PER_SHOT = 9;		///< at most (rope 3, tongues 4, billows 2)
@@ -280,7 +297,9 @@ inline int jetPuffs(const Shot& s, const Shot* next, bool blue, Puff* out)
 		tail[c] = next ? next->at[c] : s.at[c] - s.dir[c] * s.step * (float)SHOT_FRAMES;
 	float way[3] = { s.at[0] - tail[0], s.at[1] - tail[1], s.at[2] - tail[2] };
 	const float len = sqrtf(way[0] * way[0] + way[1] * way[1] + way[2] * way[2]);
-	if (len < 0.5f || len > 45.0f)
+	// farther apart than the shots' own speed explains: the barrel swung round between them, no fire across
+	const float most = 1.15f * s.step * s.gap + 5.0f;
+	if (len < 0.5f || len > (most > 45.0f ? most : 45.0f))
 		return 0;
 	for (int c = 0; c < 3; ++c)
 		way[c] /= len;
@@ -365,7 +384,13 @@ inline int jetPuffs(const Shot& s, const Shot* next, bool blue, Puff* out)
 			p.pos[c] += side[c] * (r1 - 0.5f) * 2.0f * stray;
 		p.pos[2] += (r2 - 0.32f) * 1.2f * stray + rise;
 		const float bend = layer == 1 ? 0.55f * far01 * (r1 - 0.25f) : 0.0f;
-		set3(p.axis, way[0] * half, way[1] * half, (way[2] + bend) * half);
+		float at[3], a[3], b[3];
+		muzzleShift(s, d, at);
+		muzzleShift(s, d + half, a);
+		muzzleShift(s, d - half, b);
+		for (int c = 0; c < 3; ++c)
+			p.pos[c] += half > 0.0f ? (a[c] + b[c]) * 0.5f : at[c];	// (both its ends lie on the bent jet)
+		set3(p.axis, way[0] * half + (a[0] - b[0]) * 0.5f, way[1] * half + (a[1] - b[1]) * 0.5f, (way[2] + bend) * half + (a[2] - b[2]) * 0.5f);
 		p.turn = (unsigned char)(r1 * 255.0f);
 		if (over > -5.0f)	// fades into the hit
 		{
@@ -388,12 +413,12 @@ inline int jetPuffs(const Shot& s, const Shot* next, bool blue, Puff* out)
 const float SMOKE_FRAMES = 66.0f;	///< how many logic frames the smoke of a hit lasts
 
 /// The dark smoke that a shot leaves where it hit: rises, spreads and thins. frames = logic frames since the hit.
-inline bool smokePuff(const Shot& s, float frames, Puff& p)
+inline bool smokePuff(const Shot& s, float frames, bool soft, Puff& p)
 {
 	const float a = frames / SMOKE_FRAMES;
 	if (!s.hit || a <= 0.0f || a >= 1.0f || (s.id & 1u) != 0)	// every other shot
 		return false;
-	const float k = 0.30f * smooth(0.10f, 0.34f, a) * (1.0f - smooth(0.42f, 1.0f, a));
+	const float k = (soft ? 0.27f : 0.20f) * smooth(0.10f, 0.34f, a) * (1.0f - smooth(0.42f, 1.0f, a));
 	for (int c = 0; c < 3; ++c)
 		p.pos[c] = s.end[c] + (rnd(s.id, 90 + c) - 0.5f) * 11.0f;
 	p.pos[0] += 7.0f * a;
@@ -408,7 +433,12 @@ inline bool smokePuff(const Shot& s, float frames, Puff& p)
 }
 
 /// The camera the picture is drawn with
-struct View { float right[3], up[3]; };
+struct View
+{
+	float right[3], up[3];
+	bool soft;		///< soft particles are on (fire fades where it touches a unit; without them it would cover the unit)
+	float away[2];	///< level with the ground, away from the camera
+};
 
 /// One of the game's own particles of the flamethrower. in p: its place (pos), its drawn size (size), its turn; velocity per
 /// particle frame, age 0..1, glow = the brightest of the game's colour (0..1), ground = the ground's height below it.
@@ -445,15 +475,22 @@ inline bool particlePuff(Role role, Puff& p, const float* vel, float age, float 
 	{
 		// the splash: fire thrown outwards from the hit, rolling up as it burns out
 		const float ang = r0 * 6.2831853f, out = (1.5f + 8.5f * sqrtf(age)) * (0.35f + 0.65f * r1);
-		p.pos[0] += cosf(ang) * out;
-		p.pos[1] += sinf(ang) * out;
+		// what burns must stay visible: the splash stands behind it as the player sees it, and is see-through
+		const float back = (view.soft ? 6.0f : 9.0f) * (0.45f + 0.55f * r2);
+		// the game's splash flies on far through its target (12 frames, slowed by about 0.87 each): drawn nearer to where it
+		// struck, most of all when it flies at the player and would hide what is behind it
+		const float speed = sqrtf(vel[0] * vel[0] + vel[1] * vel[1]) + 0.001f;
+		const float at = clamp01(-(vel[0] * view.away[0] + vel[1] * view.away[1]) / speed);
+		const float pull = (0.25f + 0.55f * at) * (powf(0.87f, -12.0f * age) - 1.0f) / 0.13f;
+		p.pos[0] += cosf(ang) * out + view.away[0] * back - vel[0] * pull;
+		p.pos[1] += sinf(ang) * out + view.away[1] * back - vel[1] * pull;
 		p.pos[2] += (r2 - 0.55f) * 6.0f + 9.0f * age * age;
 		if (p.pos[2] < ground + 1.5f)
 			p.pos[2] = ground + 1.5f;
-		const float k = smooth(0.0f, 0.12f, age) * (1.0f - smooth(0.62f, 1.0f, age));
+		const float k = smooth(0.0f, 0.12f, age) * (1.0f - smooth(0.62f, 1.0f, age)) * (1.0f - 0.65f * at * smooth(0.20f, 0.60f, age));
 		int frame = (int)(age * age * 4.6f + r1 * 1.3f);	// hot for the first half, then it burns out
 		frame = frame > BILLOW_AGES - 1 ? BILLOW_AGES - 1 : frame;
-		p.size = full * (0.40f + 0.42f * sqrtf(age)) * (0.8f + 0.4f * r2);
+		p.size = full * (0.40f + 0.42f * sqrtf(age)) * (0.8f + 0.4f * r2) * (view.soft ? 0.74f : 0.64f);
 		if (id % 4u == 0)	// licks standing up out of the splash
 		{
 			p.cell = (unsigned char)(CELL_FLAME + (int)(age * 12.0f + r1 * 3.0f));
@@ -469,7 +506,7 @@ inline bool particlePuff(Role role, Puff& p, const float* vel, float age, float 
 			p.cell = (unsigned char)(CELL_BILLOW + (int)(r2 * 2.999f) * BILLOW_AGES + frame);
 			p.turn = (unsigned char)(r0 * 255.0f + age * 26.0f * (r1 - 0.5f));
 		}
-		tint(p, 0.92f * k, 0.78f * k);
+		tint(p, (view.soft ? 0.88f : 0.74f) * k, (view.soft ? 0.66f : 0.46f) * k);
 		cooling(p, k, blue);
 		return k > 0.01f;
 	}
@@ -495,35 +532,29 @@ inline bool particlePuff(Role role, Puff& p, const float* vel, float age, float 
 
 	case ROLE_WALL:
 	{
-		// burning fuel on the ground: flames with their feet on it, and a low rolling fire between them
-		const float k = smooth(0.0f, 0.16f, age) * (1.0f - smooth(0.60f, 1.0f, age));
+		// burning fuel on the ground: flames with their feet on it, tall ones and low broad ones
+		const float k = smooth(0.0f, 0.12f, age) * (1.0f - smooth(0.80f, 1.0f, age));
 		if (k <= 0.01f)
 			return false;
-		p.pos[2] = ground + (p.pos[2] - ground) * 0.25f * age;
-		if (id % 3u == 0)
+		// an old flame burns low before it goes out; it does not turn into a big pale ghost
+		const float low = 1.0f - 0.45f * smooth(0.55f, 1.0f, age);
+		p.pos[2] = ground + (p.pos[2] - ground) * 0.10f * age;
+		const float in = (r2 - 0.5f) * 9.0f;	// not all in one line
+		p.pos[0] += view.away[0] * in;
+		p.pos[1] += view.away[1] * in;
+		const bool wide = id % 3u == 0;	// a third of them low and broad: the burning fuel between the tall ones
+		const int frame = (int)(age * 13.0f + r1 * 3.0f);
+		p.cell = (unsigned char)(CELL_FLAME + (frame > FLAME_AGES - 1 ? FLAME_AGES - 1 : frame));
+		p.size = full * (wide ? 0.40f + 0.15f * r2 : 0.62f + 0.55f * r2) * low;	// different heights
+		const float half = full * (wide ? 0.52f : 0.36f + 0.10f * r0) * (r1 < 0.5f ? -1.0f : 1.0f);
+		for (int c = 0; c < 3; ++c)
 		{
-			p.cell = (unsigned char)(CELL_BILLOW + (int)(r0 * 2.999f) * BILLOW_AGES + (int)(1.0f + age * 5.0f + r1));
-			p.size = full * 0.46f;
-			for (int c = 0; c < 3; ++c)
-			{
-				p.pos[c] += view.up[c] * p.size * 0.30f;
-				p.axis[c] = view.right[c] * p.size * 0.80f;
-			}
+			p.pos[c] += view.up[c] * p.size * 0.42f;
+			p.axis[c] = view.right[c] * half;
 		}
-		else
-		{
-			int frame = (int)(age * 13.0f + r1 * 3.0f);
-			p.cell = (unsigned char)(CELL_FLAME + (frame > FLAME_AGES - 1 ? FLAME_AGES - 1 : frame));
-			p.size = full * (0.62f + 0.55f * r2);	// different heights
-			for (int c = 0; c < 3; ++c)
-			{
-				p.pos[c] += view.up[c] * p.size * 0.42f;
-				p.axis[c] = view.right[c] * full * (0.36f + 0.10f * r0) * (r1 < 0.5f ? -1.0f : 1.0f);
-			}
-			if (r1 < 0.5f)
-				p.size = -p.size;	// half of them mirrored (axis and size both turned round)
-		}
-		tint(p, k, 0.90f * k);
+		if (r1 < 0.5f)
+			p.size = -p.size;	// half of them mirrored (axis and size both turned round)
+		tint(p, k, k);
 		cooling(p, k, blue);
 		return true;
 	}

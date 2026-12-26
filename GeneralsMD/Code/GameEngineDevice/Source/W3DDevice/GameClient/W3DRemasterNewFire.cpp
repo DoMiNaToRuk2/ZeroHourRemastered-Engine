@@ -29,6 +29,7 @@
 
 #include "Common/GlobalData.h"
 #include "Common/OptionPreferences.h"
+#include "GameClient/Drawable.h"
 #include "GameClient/ParticleSys.h"
 #include "GameClient/RemasterNewFire.h"
 #include "Common/FramePacer.h"
@@ -37,6 +38,7 @@
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Object.h"
 #include "GameLogic/TerrainLogic.h"
+#include "GameLogic/Weapon.h"
 #include "W3DDevice/GameClient/BaseHeightMap.h"
 #include "W3DDevice/GameClient/W3DRemasterFlameJetMath.h"
 #include "W3DDevice/GameClient/W3DRemasterNewFireMath.h"
@@ -303,12 +305,16 @@ Int RemasterNewFire_KindOf(ParticleSystem* sys)
 	return kind;
 }
 
+static void forgetShots();
+
 void RemasterNewFire_Prepare()
 {
 	if (TheGlobalData != nullptr && TheGlobalData->m_headless)
 		return;	// no drawing device without a window (autotests, headless replays): nothing to make, nothing to draw
 	if (RemasterNewFire_On())
 		makeTextures();
+	// a new map or a loaded game: the remembered shots belong to the old one (their numbers may be other objects now)
+	forgetShots();
 }
 
 TextureClass* RemasterNewFire_Texture(Int kind)
@@ -372,18 +378,54 @@ namespace
 		UnsignedInt id = 0, born = 0, seen = 0;	///< first / last logic frame it was there
 		float from[3], prev[3], cur[3], dir[3];
 		float step = 0.0f;		///< 0 = its direction is not known yet
+		float shift[3] = { 0.0f, 0.0f, 0.0f };		///< from where it was let go to the mouth of the drawn barrel
+		float barrel[3] = { 0.0f, 0.0f, 0.0f };	///< the way the drawn barrel points (0 0 0 = not known)
 		bool hit = false, hidden = false;
 	};
 	struct Stream
 	{
 		UnsignedInt owner = 0;
 		int kind = 0;
+		float reach = 60.0f;			///< how far its shots fly before they hit
 		std::vector<SeenShot> shots;	///< oldest first
 	};
 	std::vector<Stream> s_streams;
 	std::vector<ZHRJet::Puff> s_puffs[2];	///< this frame's jets: burning fuel, black napalm
 	UnsignedInt s_jetFrame = 0;
 	ZHRJet::View s_view;
+
+	/// The mouth of the shooter's barrel as it is drawn, against the place the game lets its shots go (it reckons with a tank
+	/// that stands level; the drawn tank tilts with the ground). Only for shooters with the Dragon Tank's barrel; reads only.
+	void drawnMuzzle(const Object* owner, SeenShot& s)
+	{
+		const Drawable* draw = owner ? owner->getDrawable() : nullptr;
+		Matrix3D mouth(true), launch(true);
+		if (draw == nullptr || owner->getContainedBy() != nullptr
+			|| !(draw->getCurrentWorldspaceClientBonePositions("WeaponA01", mouth) || draw->getCurrentWorldspaceClientBonePositions("WeaponA", mouth)))
+			return;
+		Coord3D from;
+		Weapon::calcProjectileLaunchPosition(owner, PRIMARY_WEAPON, 0, launch, from);
+		const Vector3 at = mouth.Get_Translation(), way = mouth.Get_X_Vector();
+		const float d[3] = { at.X - from.x, at.Y - from.y, at.Z - from.z };
+		if (d[0] * d[0] + d[1] * d[1] + d[2] * d[2] > 20.0f * 20.0f)
+			return;	// a drawn tank that was not kept up to date (off screen), or no tank at all
+		ZHRJet::set3(s.shift, d[0], d[1], d[2]);
+		ZHRJet::set3(s.barrel, way.X, way.Y, way.Z);
+	}
+
+	/// The part of a shot the jet's shape needs besides its place now
+	void muzzleOf(const SeenShot& s, float reach, ZHRJet::Shot& d)
+	{
+		const bool known = s.barrel[0] != 0.0f || s.barrel[1] != 0.0f || s.barrel[2] != 0.0f;
+		for (int c = 0; c < 3; ++c)
+		{
+			d.from[c] = s.from[c];
+			d.dir[c] = s.dir[c];
+			d.shift[c] = s.shift[c];
+			d.lead[c] = known ? s.barrel[c] - s.dir[c] : 0.0f;
+		}
+		d.bend = reach * 0.85f < 10.0f ? 10.0f : (reach * 0.85f > 50.0f ? 50.0f : reach * 0.85f);
+	}
 
 	void shotAt(SeenShot& s, const Object* obj, UnsignedInt now)
 	{
@@ -406,6 +448,14 @@ namespace
 	}
 }
 
+static void forgetShots()
+{
+	s_streams.clear();
+	s_puffs[0].clear();
+	s_puffs[1].clear();
+	s_jetFrame = 0;
+}
+
 Int RemasterNewFire_FlameRole(ParticleSystem* sys)
 {
 	const ParticleSystemTemplate* tmpl = sys ? sys->getTemplate() : nullptr;
@@ -413,13 +463,18 @@ Int RemasterNewFire_FlameRole(ParticleSystem* sys)
 	return it != s_roles.end() ? it->second : 0;
 }
 
-void RemasterNewFire_FlameBegin(const Real* right, const Real* up)
+void RemasterNewFire_FlameBegin(const Real* right, const Real* up, Bool softParticles)
 {
+	s_view.soft = softParticles != FALSE;
 	for (int c = 0; c < 3; ++c)
 	{
 		s_view.right[c] = right[c];
 		s_view.up[c] = up[c];
 	}
+	// away from the camera, level: up x right looks into the picture
+	const float ax = up[1] * right[2] - up[2] * right[1], ay = up[2] * right[0] - up[0] * right[2], al = sqrtf(ax * ax + ay * ay);
+	s_view.away[0] = al > 0.01f ? ax / al : 0.0f;
+	s_view.away[1] = al > 0.01f ? ay / al : 0.0f;
 	const UnsignedInt now = TheGameLogic ? TheGameLogic->getFrame() : 0;
 	if (now < s_jetFrame)	// a new game or a loaded one
 		s_streams.clear();
@@ -460,6 +515,7 @@ Bool RemasterNewFire_FlameNote(ParticleSystem* sys, Int role)
 	ZHRJet::set3(shot.prev, p->x, p->y, p->z);
 	ZHRJet::set3(shot.cur, p->x, p->y, p->z);
 	ZHRJet::set3(shot.dir, 0.0f, 0.0f, 0.0f);
+	drawnMuzzle(TheGameLogic->findObjectByID((ObjectID)owner), shot);
 	// in the order they were fired (the ids count up)
 	size_t at = stream->shots.size();
 	while (at > 0 && stream->shots[at - 1].id > shot.id)
@@ -489,6 +545,10 @@ static void buildJets(const Real* boxCentre, const Real* boxExtent)
 			if (obj == nullptr)
 			{
 				s.hit = true;
+				float far2 = 0.0f;
+				for (int c = 0; c < 3; ++c)
+					far2 += (s.cur[c] - s.from[c]) * (s.cur[c] - s.from[c]);
+				stream.reach += (sqrtf(far2) - stream.reach) * 0.25f;	// (slowly: the jet's bend must not jump)
 				continue;
 			}
 			shotAt(s, obj, s_jetFrame);
@@ -506,18 +566,19 @@ static void buildJets(const Real* boxCentre, const Real* boxExtent)
 		++n;
 		std::vector<ZHRJet::Puff>& out = s_puffs[stream.kind == ZHRFire::KIND_JETBLUE ? 1 : 0];
 		ZHRJet::Shot drawn[2];
-		const auto place = [phase](const SeenShot& s, ZHRJet::Shot& d)
+		const float reach = stream.reach;
+		const auto place = [phase, reach](const SeenShot& s, ZHRJet::Shot& d)
 		{
+			muzzleOf(s, reach, d);
+			d.gap = (float)ZHRJet::SHOT_FRAMES;
 			d.id = s.id;
 			d.step = s.step;
 			d.hit = s.hit;
 			const float past = (float)(s_jetFrame - s.seen) - 1.0f + phase;	// logic frames since it was last there
 			for (int c = 0; c < 3; ++c)
 			{
-				d.from[c] = s.from[c];
-				d.dir[c] = s.dir[c];
 				d.at[c] = s.hit ? s.cur[c] + s.dir[c] * s.step * past : s.prev[c] + (s.cur[c] - s.prev[c]) * phase;
-				d.end[c] = s.cur[c] + s.dir[c] * s.step;
+				d.end[c] = s.cur[c] + s.dir[c] * s.step * 0.2f;	// (it was last seen less than a step before; the splash does the rest)
 			}
 			return past;
 		};
@@ -533,7 +594,10 @@ static void buildJets(const Real* boxCentre, const Real* boxExtent)
 			{
 				const bool joined = i + 1 < shots.size() && shots[i + 1].born - s.born <= (UnsignedInt)ZHRJet::SHOT_FRAMES + 3;
 				if (joined)
+				{
 					place(shots[i + 1], drawn[1]);
+					drawn[0].gap = (float)(shots[i + 1].born - s.born);
+				}
 				ZHRJet::Puff puffs[ZHRJet::PUFFS_PER_SHOT];
 				const int made = ZHRJet::jetPuffs(drawn[0], joined ? &drawn[1] : nullptr, stream.kind == ZHRFire::KIND_JETBLUE, puffs);
 				for (int k = 0; k < made; ++k)
@@ -549,7 +613,7 @@ static void buildJets(const Real* boxCentre, const Real* boxExtent)
 				}
 			}
 			ZHRJet::Puff smoke;
-			if (s.hit && ZHRJet::smokePuff(drawn[0], past, smoke))
+			if (s.hit && ZHRJet::smokePuff(drawn[0], past, s_view.soft, smoke))
 				out.push_back(smoke);
 		}
 	}
@@ -600,6 +664,34 @@ Bool RemasterNewFire_FlameParticle(Int kind, Int role, Particle* p, Real* pos, R
 		if (ground < foot)
 			ground = foot;
 	}
+	if (role == ZHRJet::ROLE_NOZZLE)	// the glow sits at the mouth of the drawn barrel
+	{
+		const SeenShot* nearest = nullptr;
+		float least = 14.0f * 14.0f, reach = 60.0f;
+		for (const Stream& stream : s_streams)
+			for (size_t i = stream.shots.size(); i-- > 0; )
+			{
+				const SeenShot& s = stream.shots[i];
+				const float dx = pos[0] - s.from[0], dy = pos[1] - s.from[1], dz = pos[2] - s.from[2], far2 = dx * dx + dy * dy + dz * dz;
+				if (s.step > 0.0f && far2 < least)
+				{
+					least = far2;
+					nearest = &s;
+					reach = stream.reach;
+				}
+			}
+		if (nearest != nullptr)
+		{
+			ZHRJet::Shot shot;
+			float d = ZHRJet::MUZZLE_BACK, by[3];
+			muzzleOf(*nearest, reach, shot);
+			for (int c = 0; c < 3; ++c)
+				d += (pos[c] - nearest->from[c]) * nearest->dir[c];
+			ZHRJet::muzzleShift(shot, d, by);
+			for (int c = 0; c < 3; ++c)
+				puff.pos[c] += by[c];
+		}
+	}
 	const Coord3D* v = &p->m_vel;
 	const float vel[3] = { v->x, v->y, v->z };
 	if (!ZHRJet::particlePuff((ZHRJet::Role)role, puff, vel, age, glow, p->getPersonality(), s_view, ground, kind == ZHRFire::KIND_JETBLUE))
@@ -617,9 +709,30 @@ Bool RemasterNewFire_FlameParticle(Int kind, Int role, Particle* p, Real* pos, R
 	return TRUE;
 }
 
-Bool RemasterNewFire_ReplacesStream(const char* textureName)
+Bool RemasterNewFire_FlameOnGround(Int role) { return role == ZHRJet::ROLE_WALL; }
+
+Bool RemasterNewFire_ReplacesStream(const char* textureName, const Real* points, Int count)
 {
-	if (!RemasterNewFire_On() || !s_texTried)
+	if (!RemasterNewFire_On() || !s_texTried || s_streams.empty() || TheGameLogic == nullptr)
+		return FALSE;
+	// only a line whose shots really carry our jet (a mod may keep the picture but not the particles)
+	bool ours = false;
+	for (size_t n = 0; n < s_streams.size() && !ours; ++n)
+		for (const SeenShot& s : s_streams[n].shots)
+		{
+			bool near_ = false;	// (most other tanks' shots are ruled out without looking them up)
+			for (Int i = 0; i < count && !near_ && !s.hit; ++i)
+				near_ = fabsf(points[i * 3] - s.cur[0]) < 90.0f && fabsf(points[i * 3 + 1] - s.cur[1]) < 90.0f;
+			const Object* obj = near_ ? TheGameLogic->findObjectByID((ObjectID)s.id) : nullptr;
+			if (obj == nullptr)
+				continue;
+			const Coord3D* p = obj->getPosition();
+			for (Int i = 0; i < count && !ours; ++i)
+				ours = points[i * 3] == p->x && points[i * 3 + 1] == p->y;	// (the line's height is lifted over the tank's roof)
+			if (ours)
+				break;
+		}
+	if (!ours)
 		return FALSE;
 	if (ZHRJet::same(textureName, "EXfthrowerStream.tga"))
 		return s_tex[ZHRFire::KIND_JET] != nullptr;

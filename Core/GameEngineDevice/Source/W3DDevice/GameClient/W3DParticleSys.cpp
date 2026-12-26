@@ -111,9 +111,11 @@ static ShaderClass getParticleShader(ParticleSystemInfo::ParticleShaderType shad
 // 0 Hour Remastered (F6): construction effects (Priority = BUILDUP: the dust, smoke and sparks of a building going up) stay
 // classic with soft particles. They are emitted from inside the building's footprint and grow larger than it, so the scene
 // depth fades them almost entirely (the orange China build-up dust on the night board); classic they cover the rising model.
+// 0 Hour Remastered (flamethrower): so do the flames of its fire wall - they stand on the ground, their feet are the brightest part.
+static Bool s_flameOnGround = false;	// the system being drawn now is such a fire wall
 static Bool W3DParticle_SoftClassic(const ParticleSystem& system)
 {
-	return system.getPriority() == BUILDUP;
+	return s_flameOnGround || system.getPriority() == BUILDUP;
 }
 
 // 0 Hour Remastered (nukeglow, with RemasterNewFire on): the nuclear ground radiation (nuke, radiation field, Nuke Cannon shell)
@@ -1066,7 +1068,7 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 	{
 		const Matrix3D& cameraTm = rinfo.Camera.Get_Transform();
 		const Vector3 cameraRight = cameraTm.Get_X_Vector(), cameraUp = cameraTm.Get_Y_Vector();
-		RemasterNewFire_FlameBegin(&cameraRight.X, &cameraUp.X);
+		RemasterNewFire_FlameBegin(&cameraRight.X, &cameraUp.X, DX8Wrapper_SoftParticleClassHook != nullptr);
 	}
 
 	// 0 Hour Remastered (wind): off (or missing) = one test here and one per system below
@@ -1130,6 +1132,7 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 			flameRole = RemasterNewFire_FlameRole(sys);
 			flameJet = RemasterNewFire_FlameNote(sys, flameRole);
 		}
+		s_flameOnGround = flameRole != 0 && RemasterNewFire_FlameOnGround(flameRole);
 
 		// 0 Hour Remastered (gas clouds): a toxin / anthrax field system is followed (also off screen); drawn as fog instead
 		if (W3DRemasterGas_System(sys))
@@ -1595,6 +1598,7 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 
 	}
 
+	s_flameOnGround = false;
 	// TheSuperHackers @info Flush the last batch if one is pending.
 	flushParticleBatch(rinfo, pointCount);
 

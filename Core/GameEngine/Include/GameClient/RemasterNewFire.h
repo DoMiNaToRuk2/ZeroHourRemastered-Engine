@@ -60,8 +60,8 @@ void RemasterNewFire_Particle(Int kind, const RGBColor* color, UnsignedInt lifet
 /// (0 = none; ZHRJet::Role in W3DRemasterFlameJetMath.h). Only while its picture exists.
 Int RemasterNewFire_FlameRole(ParticleSystem* sys);
 
-/// Once per drawn frame, before the particle systems: the camera (world-space right and up).
-void RemasterNewFire_FlameBegin(const Real* right, const Real* up);
+/// Once per drawn frame, before the particle systems: the camera (world-space right and up), and whether soft particles are on.
+void RemasterNewFire_FlameBegin(const Real* right, const Real* up, Bool softParticles);
 
 /// A stream system (any role) is about to be looked at: remembers the shot it hangs on. Reads only. Returns true if the drawing
 /// makes this system's fire itself (RemasterNewFire_FlameJets), so its own particles are not drawn.
@@ -76,11 +76,14 @@ Bool RemasterNewFire_FlameParticle(Int kind, Int role, Particle* p, Real* pos, R
 Int RemasterNewFire_FlameJets(Int kind, Int first, Int room, const Real* boxCentre, const Real* boxExtent,
 	Real* pos, Real* size, Real* rgba, UnsignedByte* frame, UnsignedByte* turn, Real* axis);
 
+/// Is this part of the flamethrower the fire on the ground (it stands on the ground and must not fade against it)?
+Bool RemasterNewFire_FlameOnGround(Int role);
+
 /// First picture kind of the flamethrower (kinds from here on have 8 x 8 cells and stretched points), and one past the last.
 enum { REMASTER_FLAME_KIND_FIRST = 3, REMASTER_FLAME_KIND_END = 5 };
 
-/// Is the thin line of a projectile stream with this picture replaced by our jet?
-Bool RemasterNewFire_ReplacesStream(const char* textureName);
+/// Is the thin line of a projectile stream with this picture, through these points (x y z each), replaced by our jet?
+Bool RemasterNewFire_ReplacesStream(const char* textureName, const Real* points, Int count);
 
 /// Counted for the log line (particles drawn our way this frame).
 void RemasterNewFire_NoteDrawn(Int kind, UnsignedInt particles);
