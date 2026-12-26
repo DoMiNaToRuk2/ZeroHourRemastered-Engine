@@ -398,7 +398,7 @@ inline int jetPuffs(const Shot& s, const Shot* next, bool blue, Puff* out)
 			light *= left;
 			cover *= left;
 		}
-		const float thin = 1.0f - 0.42f * smooth(0.55f, 0.95f, far01);	// what is burning stays visible
+		const float thin = 1.0f - 0.62f * smooth(0.50f, 0.88f, far01);	// what is burning stays visible
 		tint(p, light * (0.35f + 0.65f * thin), cover * thin);
 		if (layer != 0)	// the rope alone is white-hot
 		{
@@ -542,11 +542,11 @@ inline bool particlePuff(Role role, Puff& p, const float* vel, float age, float 
 		const float in = (r2 - 0.5f) * 9.0f;	// not all in one line
 		p.pos[0] += view.away[0] * in;
 		p.pos[1] += view.away[1] * in;
-		const bool wide = id % 3u == 0;	// a third of them low and broad: the burning fuel between the tall ones
+		const bool wide = rnd(id, 4) < 0.30f;	// a third of them low and broad: the burning fuel between the tall ones
 		const int frame = (int)(age * 13.0f + r1 * 3.0f);
 		p.cell = (unsigned char)(CELL_FLAME + (frame > FLAME_AGES - 1 ? FLAME_AGES - 1 : frame));
-		p.size = full * (wide ? 0.40f + 0.15f * r2 : 0.62f + 0.55f * r2) * low;	// different heights
-		const float half = full * (wide ? 0.52f : 0.36f + 0.10f * r0) * (r1 < 0.5f ? -1.0f : 1.0f);
+		p.size = full * (wide ? 0.46f + 0.18f * r2 : 0.62f + 0.55f * r2) * low;	// different heights
+		const float half = full * (wide ? 0.44f : 0.36f + 0.10f * r0) * (r1 < 0.5f ? -1.0f : 1.0f);
 		for (int c = 0; c < 3; ++c)
 		{
 			p.pos[c] += view.up[c] * p.size * 0.42f;
