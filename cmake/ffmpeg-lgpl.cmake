@@ -21,7 +21,7 @@ function(rts_check_ffmpeg_lgpl)
     endif()
 
     file(GLOB avcodec_dlls "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/bin/avcodec-*.dll")
-    if(NOT avcodec_dlls)
+    if(WIN32 AND NOT avcodec_dlls)
         message(FATAL_ERROR "FFmpeg for ${VCPKG_TARGET_TRIPLET} is not built as DLLs. Use a triplet that links ffmpeg dynamically: x86-windows-static-md-ffmpeg (preset win32-vcpkg-ffmpeg) or x64-windows-static-md (preset win64-vcpkg).")
     endif()
 endfunction()
