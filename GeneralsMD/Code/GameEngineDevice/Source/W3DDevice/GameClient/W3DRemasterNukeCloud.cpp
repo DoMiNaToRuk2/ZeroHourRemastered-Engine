@@ -27,6 +27,7 @@
 #include <vector>
 #include <windows.h>
 
+#include "Common/ArchiveFileSystem.h"
 #include "Common/FramePacer.h"
 #include "Common/GlobalData.h"
 #include "GameClient/FXList.h"
@@ -371,6 +372,9 @@ Bool RemasterNukeCloud_SkipSystem(ParticleSystem* sys)
 	const ParticleSystemTemplate* tmpl = sys->getTemplate();
 	if (tmpl == nullptr)
 		return FALSE;
+	static const Bool s_modParticles = TheArchiveFileSystem != nullptr && TheArchiveFileSystem->isRemasterModFile("data\\ini\\particlesystem.ini");
+	if (s_modParticles)
+		return FALSE;	// a mod's own explosions are shown as its author made them
 	std::unordered_map<const ParticleSystemTemplate*, Kind>::iterator it = s_kinds.find(tmpl);
 	if (it == s_kinds.end())
 		it = s_kinds.emplace(tmpl, classify(tmpl->getName())).first;

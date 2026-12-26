@@ -1564,6 +1564,7 @@ static inline BOOL MoveFileA(const char *from, const char *to)
 static inline HMODULE LoadLibraryExA(const char *path, HANDLE file, DWORD flags) { return LoadLibraryEx(path, file, flags); }
 static inline void OutputDebugStringA(const char *text) { fputs(text, stderr); }
 static inline int _fseeki64(FILE *file, long long offset, int origin) { return fseeko(file, static_cast<off_t>(offset), origin); }
+static inline long long _ftelli64(FILE *file) { return ftello(file); }
 
 template <typename T> static inline T InterlockedIncrement(volatile T *value) { return __atomic_add_fetch(value, 1, __ATOMIC_SEQ_CST); }
 template <typename T> static inline T InterlockedDecrement(volatile T *value) { return __atomic_sub_fetch(value, 1, __ATOMIC_SEQ_CST); }

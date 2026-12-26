@@ -570,6 +570,8 @@ static std::vector<RemasterRoadWheelRow>& remasterRoadWheelRows()
 			row.radius = 0.0f;
 			row.missing = FALSE;
 			row.logged = FALSE;
+			if (TheArchiveFileSystem->isRemasterModModel(row.model.str()))
+				continue;	// a mod's own model has its own wheels
 			s_rows.push_back(row);
 			++fromArt;
 		}
@@ -585,6 +587,8 @@ static std::vector<RemasterRoadWheelRow>& remasterRoadWheelRows()
 		row.radius = s_remasterRoadWheels[i].radius;
 		row.missing = FALSE;
 		row.logged = FALSE;
+		if (TheArchiveFileSystem->isRemasterModModel(row.model.str()))
+			continue;
 		s_rows.push_back(row);
 	}
 #if defined(GENONLINE)

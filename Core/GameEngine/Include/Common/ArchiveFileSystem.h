@@ -197,6 +197,11 @@ public:
 	Int loadRemasterHDUnitsCheck();	///< 0 Hour Remastered: if RemasterHDUnits is on, open 0HR_HDUnits*.hdbig, check its replacement models against the originals and mount its parts / table (new names); returns the parts mounted
 	Int loadRemasterHDUnitsMount();	///< 0 Hour Remastered: mount the models checked by loadRemasterHDUnitsCheck in front of everything (after the rounder-tyre pack); returns the models mounted
 	Int loadRemasterModels();	///< 0 Hour Remastered (upgrade parts): mount the add-on models (art\w3d\zhr_*.w3d and art\textures\zhr_* only) from GameData\RemasterModels\*.hdbig if RemasterUpgradeParts is on
+	void mountRemasterMod();	///< 0 Hour Remastered: -remasterMod, mounted before everything else
+	void finishRemasterMod();	///< 0 Hour Remastered: the main menu stays ours with a mod (called after the data packs)
+	Bool isRemasterModFile(const Char *filename) const;	///< 0 Hour Remastered: does the mod of -remasterMod have this file?
+	Bool isRemasterModTexture(const Char *baseName) const;	///< 0 Hour Remastered: does it have this texture (no folder, no ending), as .dds or .tga?
+	Bool isRemasterModModel(const Char *modelName) const;	///< 0 Hour Remastered: does it have this .w3d model (no folder, no ending)?
 	void loadRemasterPacks();	///< 0 Hour Remastered: all of the above in their order, called by BIGFileSystem::loadMods after the data packs and -mod
 
 #if defined(GENONLINE)
@@ -270,6 +275,8 @@ protected:
 	ArchiveFileMap m_archiveFileMap;
 #if defined(GENONLINE)
 	std::vector<AsciiString> m_gameFolderArchives;
+	std::vector<const ArchiveFile*> m_remasterModArchives;	///< 0 Hour Remastered: the archives (and the loose files) of the -remasterMod folder
+	Bool m_remasterModRules = FALSE;	///< 0 Hour Remastered: that mod has its own Data\INI files
 	AsciiString m_generalsBaseSource;	///< where the Generals data came from, for the log
 	Int m_nextModPriority = ARCHIVE_PRIORITY_MOD + 999;
 	std::map<ArchiveFile*, AsciiString> m_packFolderArchives;	///< the loose files of a pack folder and that folder, opened from the folder

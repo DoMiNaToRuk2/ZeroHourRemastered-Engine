@@ -37,6 +37,7 @@
 #include <windows.h>
 
 #include "Common/crc.h"
+#include "Common/ArchiveFileSystem.h"
 #include "Common/CRCDebug.h"
 #include "Common/FramePacer.h"
 #include "Common/GameState.h"
@@ -3137,7 +3138,8 @@ void W3DModelDraw::remasterAddOnsUpdate()
 		if (found == s_rowsByModel.end())
 		{
 			std::vector<Int> rows;
-			for (size_t i = 0; i < table.size(); ++i)
+			const Bool modModel = TheArchiveFileSystem != nullptr && TheArchiveFileSystem->isRemasterModModel(key.c_str());	// our parts fit our and EA's model only
+			for (size_t i = 0; i < table.size() && !modModel; ++i)
 			{
 				if (m_curState->m_modelName.compareNoCase(table[i].row.model.c_str()) == 0)
 					rows.push_back((Int)i);

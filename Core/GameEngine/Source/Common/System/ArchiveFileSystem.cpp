@@ -716,7 +716,8 @@ void ArchiveFileSystem::mountDataPacks(const std::vector<std::string>* include)
 	// <exe folder>\UserData\genonline), so without the list it mounts what a Generals Online player gets from theirs:
 	// the Community Patch INI first (PLAN.md hard rule 4, pinned by tools\community-patch.sha256), then GO's baseline pack.
 	std::vector<std::string> baseline;
-	baseline.push_back(std::string(TheGlobalData->getPath_UserData().str()) + "GeneralsOnlineGameData\\500_900_CommunityPatch_CoreINI.big");
+	if (!m_remasterModRules)	// 0 Hour Remastered: a mod with its own INI is made for the retail INI (mountRemasterMod)
+		baseline.push_back(std::string(TheGlobalData->getPath_UserData().str()) + "GeneralsOnlineGameData\\500_900_CommunityPatch_CoreINI.big");
 	baseline.push_back(getBaselineDataPackPath());
 #else
 	const std::vector<std::string> baseline(1, getBaselineDataPackPath());
@@ -928,6 +929,198 @@ void ArchiveFileSystem::mountPackFolderFiles(const std::string& folder, Int prio
 		m_packFolderArchives[folderArchive] = root;
 	}
 	NetworkLog(ELogVerbosity::LOG_RELEASE, "Data pack folder %s: %d loose files at priority %d", folder.c_str(), count, priority);
+}
+
+// =============================================================================================
+// 0 Hour Remastered: mods (-remasterMod <folder>, the launcher's Mods choice). A mod is made to be dropped into the Zero
+// Hour folder; here it stays in a folder of its own and gives the same result:
+//   - mounted before the game's archives, so also GameData.ini comes from the mod
+//   - its loose files first, then its archives in name order, the first one wins (as in the game folder, NOT as -mod)
+//   - in front of the game's own loose files too (isRemasterModFile, asked by FileSystem::isLooseFileExcluded): a mod's
+//     SkirmishScripts.scb replaces the one in GameData\Data\Scripts
+//   - with its own Data\INI it plays on the retail 1.04 INI: the Community Patch splits the retail INI files into many
+//     more, which would override the mod's again (mountDataPacks)
+//   - our HD textures and models never replace a file of the mod
+// Without -remasterMod none of this runs.
+// =============================================================================================
+// Is this the player's own original archive, only copied into the mod's folder? (Some mods replace one, e.g. a changed INIZH.big.)
+// Big ones are compared by their file table only (the first bytes), the others whole.
+static Bool isCopyOfGameArchive(const Char *modFile)
+{
+	const Char *name = modFile;
+	for (const Char *c = modFile; *c; ++c)
+		if (*c == '\\' || *c == '/')
+			name = c + 1;
+	const std::string candidates[] = { name, std::string("ZH_Generals\\") + name };
+	for (const std::string& own : candidates)
+	{
+		FILE *a = fopen(modFile, "rb");
+		FILE *b = fopen(own.c_str(), "rb");
+		Bool same = a != nullptr && b != nullptr;
+		if (same)
+		{
+			_fseeki64(a, 0, SEEK_END);
+			_fseeki64(b, 0, SEEK_END);
+			const __int64 size = _ftelli64(a);
+			same = size == _ftelli64(b);
+			__int64 left = size > 64 * 1024 * 1024 ? 4 * 1024 * 1024 : size;
+			_fseeki64(a, 0, SEEK_SET);
+			_fseeki64(b, 0, SEEK_SET);
+			std::vector<char> bufA(256 * 1024), bufB(256 * 1024);
+			while (same && left > 0)
+			{
+				const size_t want = static_cast<size_t>(std::min<__int64>(left, static_cast<__int64>(bufA.size())));
+				same = fread(bufA.data(), 1, want, a) == want && fread(bufB.data(), 1, want, b) == want && memcmp(bufA.data(), bufB.data(), want) == 0;
+				left -= want;
+			}
+		}
+		if (a != nullptr)
+			fclose(a);
+		if (b != nullptr)
+			fclose(b);
+		if (same)
+			return TRUE;
+	}
+	return FALSE;
+}
+
+// Contra keeps its archives as .ctr; its own launcher turns only the wanted ones into .big. These are its extras, off by default.
+static Bool isOptionalCtr(const AsciiString& file)
+{
+	static const Char *const endings[] = { "FogOff.ctr", "WaterEffectsOff.ctr", "FunnyGenPics.ctr", "_RU.ctr", "_EngVO.ctr" };
+	for (const Char *ending : endings)
+		if (file.endsWithNoCase(ending))
+			return TRUE;
+	return FALSE;
+}
+
+void ArchiveFileSystem::mountRemasterMod()
+{
+	const AsciiString& dir = TheGlobalData->m_remasterModDir;
+	if (dir.isEmpty())
+		return;
+
+	mountPackFolderFiles(dir.str(), ARCHIVE_PRIORITY_MOD);
+	ArchiveFileMap::const_iterator loose = m_archiveFileMap.find(dir);
+	if (loose != m_archiveFileMap.end())
+		m_remasterModArchives.push_back(loose->second);
+
+	FilenameList all;
+	TheLocalFileSystem->getFileListInDirectory(dir, "", "*", all, FALSE);
+	for (FilenameListIter it = all.begin(); it != all.end(); ++it)
+	{
+		if (!it->endsWithNoCase(".big") && !it->endsWithNoCase(".gib") && !it->endsWithNoCase(".ctr"))
+			continue;
+		// some mods are handed out as a copy of the whole game folder
+		if (isRetailArchive(*it, FALSE, TRUE) && isCopyOfGameArchive(it->str()))
+		{
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Mod: %s is the original game's, not used", it->str());
+			continue;
+		}
+		if (isOptionalCtr(*it))
+		{
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Mod: %s is an optional extra, not used", it->str());
+			continue;
+		}
+		if (m_archiveFileMap.find(*it) != m_archiveFileMap.end())
+			continue;
+		ArchiveFile *archive = openArchiveFile(it->str());
+		if (archive == nullptr)
+		{
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "Mod: %s could not be opened", it->str());
+			continue;
+		}
+		loadIntoDirectoryTree(archive, ARCHIVE_PRIORITY_MOD);
+		m_archiveFileMap[*it] = archive;
+		m_remasterModArchives.push_back(archive);
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "Mod: %s", it->str());
+	}
+
+	for (size_t i = 0; i < m_remasterModArchives.size() && !m_remasterModRules; ++i)
+	{
+		FilenameList files;
+		m_remasterModArchives[i]->getFileListInDirectory("", "", "*.ini", files, TRUE);
+		for (FilenameListIter it = files.begin(); it != files.end(); ++it)
+		{
+			AsciiString lower = *it;
+			lower.toLower();
+			const Char *path = lower.str();
+			while (*path == '\\' || *path == '/')
+				++path;
+			if (strncmp(path, "data\\ini\\", 9) == 0 && strncmp(path + 9, "mappedimages\\", 13) != 0)
+			{
+				m_remasterModRules = TRUE;
+				break;
+			}
+		}
+	}
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "Mod '%s': %d archives (the loose files count as one), own rules: %s", TheGlobalData->m_remasterModName.str(),
+		static_cast<Int>(m_remasterModArchives.size()), m_remasterModRules ? "yes, on the retail INI" : "no");
+}
+
+void ArchiveFileSystem::finishRemasterMod()
+{
+	// The engine's menus need the buttons of our main menu, so a mod's own MainMenu.wnd is not used (GO's other menus rank
+	// above a mod already).
+	static const Char *const mainMenu = "window\\menus\\mainmenu.wnd";
+	if (!isRemasterModFile(mainMenu))
+		return;
+	for (FileInstance i = 0; ; ++i)
+	{
+		ArchiveFile *archive = getArchiveFile(mainMenu, i);
+		if (archive == nullptr)
+			return;
+		if (std::find(m_remasterModArchives.begin(), m_remasterModArchives.end(), archive) == m_remasterModArchives.end())
+		{
+			if (i > 0)
+			{
+				ArchivedDirectoryInfoResult result = getArchivedDirectoryInfo(mainMenu);
+				result.dirInfo->m_files.insert(result.dirInfo->m_files.lower_bound(result.lastToken), std::make_pair(result.lastToken, archive));
+			}
+			return;
+		}
+	}
+}
+
+Bool ArchiveFileSystem::isRemasterModFile(const Char *filename) const
+{
+	if (m_remasterModArchives.empty() || filename == nullptr)
+		return FALSE;
+	FastCriticalSectionClass::LockClass lock(m_directoryMutex);
+	ArchivedDirectoryInfoResult result = const_cast<ArchiveFileSystem*>(this)->getArchivedDirectoryInfo(filename);
+	if (!result.valid())
+		return FALSE;
+	const std::pair<ArchivedFileLocationMap::const_iterator, ArchivedFileLocationMap::const_iterator> range =
+		static_cast<const ArchivedDirectoryInfo*>(result.dirInfo)->m_files.equal_range(result.lastToken);
+	for (ArchivedFileLocationMap::const_iterator it = range.first; it != range.second; ++it)
+	{
+		if (std::find(m_remasterModArchives.begin(), m_remasterModArchives.end(), it->second) != m_remasterModArchives.end())
+			return TRUE;
+	}
+	return FALSE;
+}
+
+Bool ArchiveFileSystem::isRemasterModTexture(const Char *baseName) const
+{
+	if (m_remasterModArchives.empty())
+		return FALSE;
+	const std::string folders[] = { "art\\textures\\", std::string("data\\") + GetRegistryLanguage().str() + "\\art\\textures\\" };
+	for (const std::string& folder : folders)
+	{
+		const std::string path = folder + baseName;
+		if (isRemasterModFile((path + ".dds").c_str()) || isRemasterModFile((path + ".tga").c_str()))
+			return TRUE;
+	}
+	return FALSE;
+}
+
+Bool ArchiveFileSystem::isRemasterModModel(const Char *modelName) const
+{
+	if (m_remasterModArchives.empty())
+		return FALSE;
+	const std::string file = std::string(modelName) + ".w3d";
+	return isRemasterModFile(("art\\w3d\\" + file).c_str())
+		|| isRemasterModFile((std::string("data\\") + GetRegistryLanguage().str() + "\\art\\w3d\\" + file).c_str());
 }
 
 Bool ArchiveFileSystem::findFileOnDisk(const AsciiString& filename, AsciiString* diskPath, UnsignedInt* offset, UnsignedInt* size) const
@@ -1318,6 +1511,16 @@ Int ArchiveFileSystem::loadTexturesIntoDirectoryTree(ArchiveFile *archiveFile)
 		lower.toLower();
 		if (!isRemasterHDTexturePath(lower))
 			continue;
+		if (!m_remasterModArchives.empty())
+		{
+			// A mod's picture is never covered: our .dds would win from its .tga of the same name. Asked before the checks
+			// below, so they never take a mod's file for the original.
+			const Char *slash = strrchr(lower.str(), '\\');
+			std::string base = slash != nullptr ? slash + 1 : lower.str();
+			base = base.substr(0, base.find_last_of('.'));
+			if (isRemasterModFile(lower.str()) || (!isRemasterHDTerrainPath(lower) && isRemasterModTexture(base.c_str())))
+				continue;
+		}
 
 		if (hasManifest)
 		{
@@ -1692,6 +1895,8 @@ void ArchiveFileSystem::checkRemasterModelManifest(ArchiveFile *archiveFile, std
 // every archive mounted so far (retail, the Community Patch, earlier remaster packs).
 void ArchiveFileSystem::mountRemasterFileInFront(ArchiveFile *archiveFile, const AsciiString& lowerPath)
 {
+	if (isRemasterModFile(lowerPath.str()))
+		return;	// a mod's file is never replaced
 #if defined(GENONLINE)
 	// GO's priority mount (loadIntoDirectoryTree): Remaster packs go in front of the same paths by hand (below), at mod rank.
 	archiveFile->setPriority(ARCHIVE_PRIORITY_MOD);

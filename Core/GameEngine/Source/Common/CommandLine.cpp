@@ -774,6 +774,49 @@ Int parseDataDir(char* args[], int num)
 	return 1;
 }
 
+// 0 Hour Remastered (mods): -remasterMod <folder>, written by the launcher's Mods choice. The folder holds a mod made for the
+// Zero Hour folder: its archives (.big, .gib, .ctr) and loose files (Data, Art, Maps...) go in front of the game's own
+// (ArchiveFileSystem::mountRemasterMod). -mod keeps its old meaning.
+Int parseRemasterMod(char *args[], int num)
+{
+	if (num > 1)
+	{
+		AsciiString dir = args[1];
+		while (dir.endsWith("\\") || dir.endsWith("/"))
+			dir.truncateBy(1);
+		struct _stat statBuf;
+		if (dir.getLength() > 3 && dir.getCharAt(1) == ':' && _stat(dir.str(), &statBuf) == 0 && (statBuf.st_mode & _S_IFDIR))
+		{
+			const Char *name = dir.str();
+			for (const Char *c = name; *c; ++c)
+				if (*c == '\\' || *c == '/')
+					name = c + 1;
+			TheWritableGlobalData->m_remasterModName = name;
+			dir.concat('\\');
+			TheWritableGlobalData->m_remasterModDir = dir;
+			TheWritableGlobalData->m_modDir = dir;	// movies and mouse pointers are looked for here first
+		}
+		else
+			std::fprintf(stderr, "-remasterMod: no such folder: %s\n", args[1]);
+		return 2;
+	}
+	return 1;
+}
+
+// The mod's own name (its folder in Mods; the files can be some folders deeper): names its folder for saves.
+Int parseRemasterModName(char *args[], int num)
+{
+	if (num > 1)
+	{
+		const AsciiString name = args[1];
+		if (TheGlobalData->m_remasterModDir.isNotEmpty() && name.isNotEmpty() && strpbrk(name.str(), "\\/:") == nullptr
+			&& name != "." && name != "..")
+			TheWritableGlobalData->m_remasterModName = name;
+		return 2;
+	}
+	return 1;
+}
+
 Int parseXRes(char *args[], int num)
 {
 	if (num > 1)
@@ -3579,6 +3622,8 @@ static CommandLineParam paramsForStartup[] =
 	// Load .big files from this folder after the game folder. Repeat it for more folders. Earlier folders take priority.
 	// In Zero Hour, the Generals InstallPath registry folder loads after them. Relative paths are resolved from the working directory.
 	{ "-dataDir", parseDataDir },
+	{ "-remasterMod", parseRemasterMod },
+	{ "-remasterModName", parseRemasterModName },
 #if defined(GENONLINE)
 
 	// GenOnline @feature arcticdolphin 11/11/2026 Select the online service provider by name. The default is GenOnline in GenOnline builds and GameSpy otherwise.

@@ -1913,6 +1913,25 @@ UnsignedInt GlobalData::generateExeCRC()
 	return exeCRC.get();
 }
 
+// 0 Hour Remastered (mods): the saves and the skirmish setup of a mod name its own units and armies, so they are kept in
+// UserData\ModData\<mod>\ and the normal game's stay as they are.
+AsciiString GlobalData::getRemasterModUserPath(const Char *leaf) const
+{
+	AsciiString path;
+	if (m_remasterModName.isNotEmpty())
+	{
+		path = getPath_UserData();
+		path.concat("ModData");
+		CreateDirectory(path.str(), nullptr);
+		path.concat('\\');
+		path.concat(m_remasterModName);
+		CreateDirectory(path.str(), nullptr);
+		path.format("ModData\\%s\\", m_remasterModName.str());
+	}
+	path.concat(leaf);
+	return path;
+}
+
 // 0 Hour Remastered (glowing tracers): is the switch on? Options.ini RemasterGlowTracers, overridden by -remasterGlowTracers
 // on|off. Asked by the tracer drawing code only (W3DTracerDraw); never by game logic. Always off without a picture (headless).
 bool RemasterGlowTracers_On()

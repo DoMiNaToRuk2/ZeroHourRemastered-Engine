@@ -22,6 +22,7 @@
 #include "WW3D2/textureloader.h"
 
 #include "Common/file.h"
+#include "Common/ArchiveFileSystem.h"
 #include "Common/FileSystem.h"
 #include "Common/GlobalData.h"
 #include "Common/GameEngine.h"	// lag fix: whether the game has the focus
@@ -2359,7 +2360,8 @@ static void W3DRemaster_LinkCompanion(IDirect3DBaseTexture8* texture, const std:
 	if (it == s_nmExists.end())
 	{
 		const DWORD attributes = GetFileAttributesA(path.c_str());
-		it = s_nmExists.insert(std::make_pair(key, attributes != INVALID_FILE_ATTRIBUTES && !(attributes & FILE_ATTRIBUTE_DIRECTORY))).first;
+		it = s_nmExists.insert(std::make_pair(key, attributes != INVALID_FILE_ATTRIBUTES && !(attributes & FILE_ATTRIBUTE_DIRECTORY)
+			&& !TheArchiveFileSystem->isRemasterModTexture(base.c_str()))).first;	// made from the original picture: wrong on a mod's
 	}
 	if (!it->second)
 		return;
@@ -2564,7 +2566,8 @@ static void W3DRemaster_TerrainAtlasMade(TextureClass* atlas, Int numClasses, co
 			// <dir>\terrain\ first (a terrain TGA and a model's texture can share a base name), then <dir>
 			const std::string path = std::string(s_nmDir.str()) + "\\terrain\\" + base + "_nrm.dds";
 			const std::string path2 = std::string(s_nmDir.str()) + "\\" + base + "_nrm.dds";
-			d.ok = W3DRemaster_ReadNormalXY(path.c_str(), d.xy, d.w, d.h) || W3DRemaster_ReadNormalXY(path2.c_str(), d.xy, d.w, d.h);
+			d.ok = !TheArchiveFileSystem->isRemasterModFile(("art\\terrain\\" + base + ".tga").c_str())
+				&& (W3DRemaster_ReadNormalXY(path.c_str(), d.xy, d.w, d.h) || W3DRemaster_ReadNormalXY(path2.c_str(), d.xy, d.w, d.h));
 			dit = decoded.insert(std::make_pair(base, std::move(d))).first;
 		}
 		if (!dit->second.ok)

@@ -829,8 +829,9 @@ static void populatePlayerMenu(Int i, Bool human)
 	static const char *const states[] = { "GUI:Open", "GUI:Closed", "GUI:EasyAI", "GUI:MediumAI", "GUI:HardAI" };
 	for (const char *state : states)
 		GadgetComboBoxAddEntry(comboBoxPlayer[i], TheGameText->fetch(state), white);
-	// 0 Hour Remastered: Brutal AI (docs\AI_BRUTAL.md); found by its item data, as GUIUtil's UpdateSlotList does.
-	GadgetComboBoxSetItemData(comboBoxPlayer[i], GadgetComboBoxAddEntry(comboBoxPlayer[i], TheGameText->FETCH_OR_SUBSTITUTE("GUI:ZHRBrutalAI", L"Brutal Army"), white), (void *)SLOT_REMASTER_BRUTAL_AI);
+	// 0 Hour Remastered: Brutal AI (docs\AI_BRUTAL.md); found by its item data, as GUIUtil's UpdateSlotList does. Not with a mod.
+	if (TheGlobalData->m_remasterModName.isEmpty())
+		GadgetComboBoxSetItemData(comboBoxPlayer[i], GadgetComboBoxAddEntry(comboBoxPlayer[i], TheGameText->FETCH_OR_SUBSTITUTE("GUI:ZHRBrutalAI", L"Brutal Army"), white), (void *)SLOT_REMASTER_BRUTAL_AI);
 	if (human)
 	{
 		GadgetComboBoxSetItemData(comboBoxPlayer[i], GadgetComboBoxAddEntry(comboBoxPlayer[i], TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOSetupRemove", L"Remove"), white), (void *)LAN_PLAYER_MENU_KICK);
@@ -1002,7 +1003,8 @@ void InitLanGameGadgets()
 			GadgetComboBoxAddEntry(comboBoxPlayer[i],TheGameText->fetch("GUI:HardAI"),white);
 #if defined(GENONLINE)
 			// 0 Hour Remastered: Brutal AI (docs\AI_BRUTAL.md), as in populatePlayerMenu
-			GadgetComboBoxSetItemData(comboBoxPlayer[i], GadgetComboBoxAddEntry(comboBoxPlayer[i], TheGameText->FETCH_OR_SUBSTITUTE("GUI:ZHRBrutalAI", L"Brutal Army"), white), (void *)SLOT_REMASTER_BRUTAL_AI);
+			if (TheGlobalData->m_remasterModName.isEmpty())
+				GadgetComboBoxSetItemData(comboBoxPlayer[i], GadgetComboBoxAddEntry(comboBoxPlayer[i], TheGameText->FETCH_OR_SUBSTITUTE("GUI:ZHRBrutalAI", L"Brutal Army"), white), (void *)SLOT_REMASTER_BRUTAL_AI);
 #endif
 			GadgetComboBoxSetSelectedPos(comboBoxPlayer[i],0);
 		}

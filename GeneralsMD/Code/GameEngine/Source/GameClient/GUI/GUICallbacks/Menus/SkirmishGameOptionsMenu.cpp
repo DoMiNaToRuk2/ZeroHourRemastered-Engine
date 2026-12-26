@@ -224,10 +224,10 @@ Bool SkirmishPreferences::loadFromIniFile()
 	{
 		AsciiString fname;
 		fname.format("Skirmish_Instance%.2u.ini", rts::ClientInstance::getInstanceId());
-		return load(fname);
+		return load(TheGlobalData->getRemasterModUserPath(fname.str()));
 	}
 
-	return load("Skirmish.ini");
+	return load(TheGlobalData->getRemasterModUserPath("Skirmish.ini"));	// 0 Hour Remastered: a mod keeps its own
 }
 
 AsciiString SkirmishPreferences::getSlotList()
@@ -1335,8 +1335,12 @@ void InitSkirmishGameGadgets()
 			GadgetComboBoxAddEntry(comboBoxPlayer[i],TheGameText->fetch("GUI:HardAI"),white);
       GadgetComboBoxSetItemData(comboBoxPlayer[i], 4, (void *)SLOT_BRUTAL_AI);
 			// 0 Hour Remastered: Brutal, a level above Hard (Advanced AI Mod scripts at Hard difficulty, docs\AI_BRUTAL.md).
+			// Not with a mod: those scripts build the original game's units.
+			if (TheGlobalData->m_remasterModName.isEmpty())
+			{
 			GadgetComboBoxAddEntry(comboBoxPlayer[i],TheGameText->FETCH_OR_SUBSTITUTE("GUI:ZHRBrutalAI", L"Brutal Army"),white);
       GadgetComboBoxSetItemData(comboBoxPlayer[i], 5, (void *)SLOT_REMASTER_BRUTAL_AI);
+			}
 			GadgetComboBoxSetSelectedPos(comboBoxPlayer[i],0);
 
 		}

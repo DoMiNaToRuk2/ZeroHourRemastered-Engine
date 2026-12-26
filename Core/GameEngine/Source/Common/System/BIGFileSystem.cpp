@@ -94,6 +94,10 @@ void BIGFileSystem::init() {
 		return;
 	}
 
+	// 0 Hour Remastered: the mod the player picked, first because the first archive mounted wins
+	if (TheGlobalData != nullptr)
+		mountRemasterMod();
+
 	loadArchiveFilesFromDirectory("", "*.big");
 
 	// TheSuperHackers @feature CryoTheRenegade 17/10/2026 Load the -dataDir folders in the listed order.
@@ -312,6 +316,12 @@ Bool BIGFileSystem::loadArchiveFilesFromDirectory(AsciiString dir, AsciiString f
 			continue;
 		}
 #endif
+		// 0 Hour Remastered: a mod with its own INI plays on the retail INI, not on the Community Patch's, which this scan also
+		// finds in UserData (ArchiveFileSystem::mountRemasterMod).
+		if (m_remasterModRules && dir.isEmpty() && strstr(it->str(), "500_900_CommunityPatch_CoreINI.big") != nullptr) {
+			it++;
+			continue;
+		}
 #if RTS_ZEROHOUR
 		// TheSuperHackers @bugfix bobtista 18/11/2025 Skip duplicate INIZH.big in Data\INI to prevent CRC mismatches.
 		// English, Chinese, and Korean SKUs shipped with two INIZH.big files (one in Run directory, one in Run\Data\INI).
@@ -445,7 +455,8 @@ void BIGFileSystem::loadMods()
 		}
 	}
 
-	if (TheGlobalData->m_modDir.isNotEmpty())
+	finishRemasterMod();
+	if (TheGlobalData->m_modDir.isNotEmpty() && TheGlobalData->m_remasterModDir.isEmpty())
 	{
 		MAYBE_UNUSED Bool ret = loadArchiveFilesFromDirectory(TheGlobalData->m_modDir, "*.big", TRUE);
 		(void)ret;
