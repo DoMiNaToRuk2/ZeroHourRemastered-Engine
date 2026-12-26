@@ -4216,7 +4216,9 @@ Bool W3DModelDraw::handleWeaponFireFX(WeaponSlotType wslot, Int specificBarrelTo
 		}
 	}
 
-	if (info.m_recoilBone || info.m_muzzleFlashBone)
+	// 0 Hour Remastered: the recoil list can be shorter than this state's barrel list (crash
+	// seen in the staged flame scene and, headless, in the trailer build). The kick is drawing only: skip it.
+	if ((info.m_recoilBone || info.m_muzzleFlashBone) && specificBarrelToUse < (Int)m_weaponRecoilInfoVec[wslot].size())
 	{
 		//DEBUG_LOG(("START muzzleflash %08lx for Draw %08lx state %s at frame %d",info.m_muzzleFlashBone,this,m_curState->m_description.str(),TheGameLogic->getFrame()));
 		WeaponRecoilInfo& recoil = m_weaponRecoilInfoVec[wslot][specificBarrelToUse];
