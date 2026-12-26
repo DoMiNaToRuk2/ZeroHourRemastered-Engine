@@ -590,6 +590,11 @@ static TextureClass* TrackDustTexture()
 	return dustImage;
 }
 
+void W3DRemaster_PrepareTrackDust()
+{
+	TrackDustTexture();
+}
+
 static TextureClass* W3DRemasterNukeGlow_Texture()
 {
 	if (s_nukeGlowTextureTried)

@@ -2328,10 +2328,9 @@ static IDirect3DTexture8* W3DRemaster_LoadNormalDds(const char* path)
 /// recolour hook) links the normal map already loaded for its source if there is one.
 static bool s_nmSpecular = false;	///< F7 chunk 4: RemasterNormalMapSpecular > 0 (roughness maps are linked too)
 static void W3DRemaster_LinkCompanion(IDirect3DBaseTexture8* texture, const std::string& base, bool rough, bool fromCache);
-static void W3DRemaster_LinkNormalMapFrom(IDirect3DBaseTexture8* texture, const char* name, bool fromCache)
+/// The base name of a texture's normal map (no folder, no ending, lower case); empty for a normal or roughness map itself
+static std::string W3DRemaster_NormalMapBase(const char* name)
 {
-	if (!s_nmOn || s_nmDir.isEmpty() || !s_rendererExt || texture == nullptr || name == nullptr || *name == '\0')
-		return;
 	std::string base(name);
 	const size_t slash = base.find_last_of("\\/");
 	if (slash != std::string::npos)
@@ -2341,6 +2340,16 @@ static void W3DRemaster_LinkNormalMapFrom(IDirect3DBaseTexture8* texture, const 
 		base = base.substr(0, dot);
 	std::transform(base.begin(), base.end(), base.begin(), [](char c) { return (char)tolower((unsigned char)c); });
 	if (base.size() > 4 && (base.compare(base.size() - 4, 4, "_nrm") == 0 || base.compare(base.size() - 4, 4, "_rgh") == 0))
+		base.clear();
+	return base;
+}
+
+static void W3DRemaster_LinkNormalMapFrom(IDirect3DBaseTexture8* texture, const char* name, bool fromCache)
+{
+	if (!s_nmOn || s_nmDir.isEmpty() || !s_rendererExt || texture == nullptr || name == nullptr || *name == '\0')
+		return;
+	const std::string base = W3DRemaster_NormalMapBase(name);
+	if (base.empty())
 		return;
 	W3DRemaster_LinkCompanion(texture, base, false, fromCache);
 	if (s_nmSpecular)
@@ -4802,6 +4811,18 @@ void W3DRemaster_WaterSceneBegin(const CameraClass& camera, bool sceneAllows)
 #endif
 }
 
+void W3DRemaster_NormalMapFiles(const char* textureName, std::vector<AsciiString>& files)
+{
+#if RTS_REMASTER_D3D11
+	const std::string base = s_nmOn && !s_nmDir.isEmpty() ? W3DRemaster_NormalMapBase(textureName) : std::string();
+	if (base.empty())
+		return;
+	files.push_back(AsciiString((std::string(s_nmDir.str()) + "\\" + base + "_nrm.dds").c_str()));
+	if (s_nmSpecular)
+		files.push_back(AsciiString((std::string(s_nmDir.str()) + "\\" + base + "_rgh.dds").c_str()));
+#endif
+}
+
 // Smoothness checks: the long-frame log. Every drawn frame of a running game (not the menus, not paused, not fast-forward)
 // that took 25 ms or more (and less than 2 s) is written to the release log with the game step it happened in and how much
 // of it was first-time sound loading - the first 40 of a session. It answers "what caused that hitch" from a log. Reads the
@@ -4834,7 +4855,8 @@ static double W3DRemaster_TakeLogicMs()
 	return freq.QuadPart > 0 && ticks > 0 ? (double)ticks * 1000.0 / (double)freq.QuadPart : 0.0;
 }
 
-static void W3DRemaster_LongFrameLog(double logicMs)
+/// Returns the milliseconds of this frame that went into loading things for the first time.
+static double W3DRemaster_LongFrameLog(double logicMs)
 {
 	static LARGE_INTEGER s_last = {};
 	static unsigned s_logged = 0;
@@ -4851,13 +4873,14 @@ static void W3DRemaster_LongFrameLog(double logicMs)
 	const unsigned modelCount = s_modelLoadCount;
 	s_modelLoadMs = 0.0;
 	s_modelLoadCount = 0;
+	const double firstUseMs = (double)loadUs / 1000.0 + std::max(modelMs, texMs);	// loading a model can include its textures
 	if (last == 0 || freq.QuadPart <= 0 || s_logged >= 200)
-		return;
+		return firstUseMs;
 	// (kept: the shell check stays here on purpose - this log measures a running match; menu frames carry window
 	// transitions and map loading, which are not game hitches. Diagnostics only, nothing is drawn differently.)
 	if (TheGameLogic == nullptr || !TheGameLogic->isInGame() || TheGameLogic->isInShellGame() || TheGameLogic->isGamePaused()
 		|| (TheShell != nullptr && TheShell->isShellActive()) || TheGlobalData->m_TiVOFastMode)
-		return;
+		return firstUseMs;
 	const double ms = (double)(now.QuadPart - last) * 1000.0 / (double)freq.QuadPart;
 	// "long" = 25 ms or more and at least half as long again as the usual frame just now (so a 30 fps limit is not a hitch)
 	static double s_usualMs = 0.0;
@@ -4865,10 +4888,11 @@ static void W3DRemaster_LongFrameLog(double logicMs)
 	if (ms <= 2000.0)
 		s_usualMs = usual <= 0.0 ? ms : usual + (ms - usual) * 0.05;
 	if (ms < 25.0 || ms > 2000.0 || (usual > 0.0 && ms < usual * 1.5))
-		return;
+		return firstUseMs;
 	++s_logged;
 	NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterLongFrame: %.1f ms between two drawn frames (usual %.1f ms) at logic frame %u; game logic: %.1f ms of it; first-time sound loading: %.1f ms of it; models made or loaded: %.1f ms (%u); textures loaded: %.1f ms (%u)",
 		ms, usual, TheGameLogic->getFrame(), logicMs, (double)loadUs / 1000.0, modelMs, modelCount, texMs, texCount);
+	return firstUseMs;
 }
 
 // Lag fix (2026-12-23): when other programs (a virus scan, a browser, a video export) fill every processor, the drawing
@@ -4923,7 +4947,7 @@ void W3DRemaster_FocusPriority()
 void W3DRemaster_AutoTrimFrame()
 {
 	const double logicMs = W3DRemaster_TakeLogicMs();
-	W3DRemaster_LongFrameLog(logicMs);
+	const double loadMs = W3DRemaster_LongFrameLog(logicMs);
 #if RTS_REMASTER_D3D11
 	if (!s_trimOn || s_trimForced)
 		return;
@@ -4949,7 +4973,9 @@ void W3DRemaster_AutoTrimFrame()
 	const float logicLimit = 2.0f * s_logicUsual + 0.002f;
 	const float logicSpike = logicSec > logicLimit ? logicSec - logicLimit : 0.0f;
 	s_logicUsual += ((logicSec < logicLimit ? logicSec : logicLimit) - s_logicUsual) * 0.02f;
-	const float dtDrawn = dt - logicSpike > 0.0005f ? dt - logicSpike : 0.0005f;
+	// First-use loading is left out as well: a simpler picture does not shorten it
+	const float loadSec = (float)(loadMs / 1000.0);
+	const float dtDrawn = std::max(dt - logicSpike - loadSec, 0.0005f);
 	++s_trimFrames;
 	const int levelBefore = s_trimLevel;
 	const int moved = s_trim.step(dtDrawn);

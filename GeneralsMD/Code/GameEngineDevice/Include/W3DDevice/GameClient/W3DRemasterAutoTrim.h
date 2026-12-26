@@ -4,6 +4,8 @@
 // renderer set-up code and client effects, never by game logic, never saved, never sent.
 #pragma once
 
+#include <algorithm>
+
 namespace RemasterAutoTrim
 {
 	// perffix (weak PCs, 2026-12-16): levels 5..8 take out the big costs (render scale, occlusion, water shading, TAA, the
@@ -18,6 +20,7 @@ namespace RemasterAutoTrim
 	const float HITCH_SECONDS = 0.25f;	///< a frame longer than this is a load or a one-off stall: trimming cannot help it, not counted...
 	const float HITCH_EMA_FACTOR = 3.0f;	///< perffix: ...unless it is no longer than this x the smoothed frame (a steady 3 fps is not a hitch)
 	const int HITCH_RUN = 3;	///< perffix: ...or the HITCH_RUN-th long frame in a row (the first frames of a game already that slow)
+	const int MEDIAN_FRAMES = 31;	///< a frame counts as at most twice the middle one of the last so many, so a few freezes of any length do not trim
 	const float STALL_SECONDS = 1.0f;	///< perffix: a frame longer than this is never counted (a load, a window drag)
 
 	struct Controller
@@ -29,6 +32,8 @@ namespace RemasterAutoTrim
 		float sinceRestore;	///< seconds since the last step came back
 		float calm;	///< seconds at level 0 without a trim
 		int level, trims, restores;
+		float recent[MEDIAN_FRAMES];	///< the last frame lengths (a ring)
+		int recentCount;	///< frames ever put in there
 		int longRun;	///< perffix: long frames (over HITCH_SECONDS) in a row
 		bool counted;	///< perffix: the last frame given to step() was counted
 
@@ -47,6 +52,7 @@ namespace RemasterAutoTrim
 			sinceRestore = 1000.0f;
 			level = trims = restores = 0;
 			longRun = 0;
+			recentCount = 0;
 			counted = false;
 		}
 
@@ -70,6 +76,22 @@ namespace RemasterAutoTrim
 			return longRun >= HITCH_RUN;
 		}
 
+		/// The frame's length, but at most twice the usual one just now. A low frame rate makes every frame long, so it is
+		/// the usual one within half the ring's length and counts in full; a freeze is one long frame between short ones.
+		float withoutFreeze(float dt)
+		{
+			recent[recentCount++ % MEDIAN_FRAMES] = dt;
+			if (recentCount >= 2 * MEDIAN_FRAMES)
+				recentCount -= MEDIAN_FRAMES;
+			const int n = recentCount < MEDIAN_FRAMES ? recentCount : MEDIAN_FRAMES;
+			if (n < 5)
+				return dt < 1.0f / targetFps ? dt : 1.0f / targetFps;	// too few to tell
+			float sorted[MEDIAN_FRAMES];
+			std::copy(recent, recent + n, sorted);
+			std::nth_element(sorted, sorted + n / 2, sorted + n);
+			return dt < 2.0f * sorted[n / 2] ? dt : 2.0f * sorted[n / 2];
+		}
+
 		float fps() const { return ema > 0.0f ? 1.0f / ema : 0.0f; }
 
 		/// One drawn frame of dt seconds. Returns +1 when one more step was trimmed, -1 when one came back, else 0.
@@ -78,6 +100,7 @@ namespace RemasterAutoTrim
 			counted = counts(dt);
 			if (!counted)
 				return 0;
+			dt = withoutFreeze(dt);
 			if (ema <= 0.0f)
 				ema = dt;
 			else

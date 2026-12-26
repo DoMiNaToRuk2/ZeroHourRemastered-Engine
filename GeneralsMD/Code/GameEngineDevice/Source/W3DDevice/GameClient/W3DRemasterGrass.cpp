@@ -1203,6 +1203,33 @@ void W3DRemasterGrass_Shutdown()
 #endif
 }
 
+#if RTS_REMASTER_D3D11
+/// Places the grass of the current map unless that is done; false when there is no map or nothing to draw it with
+static bool prepareField()
+{
+	WorldHeightMap* hm = TheTerrainRenderObject->getMap();
+	if (hm == nullptr || !ensureObjects())
+		return false;
+	const char* mapName = TheGlobalData != nullptr ? TheGlobalData->m_mapName.str() : nullptr;
+	if (hm != s_builtMap || mapName != s_builtMapName || s_builtDensity != s_density)
+	{
+		buildField(hm, s_density, hm != s_builtMap || mapName != s_builtMapName);
+		s_builtMap = hm;
+		s_builtMapName = mapName;
+		s_builtDensity = s_density;
+	}
+	return true;
+}
+#endif
+
+void W3DRemasterGrass_Prepare()
+{
+#if RTS_REMASTER_D3D11
+	if (s_ext != nullptr && !s_failed && TheTerrainRenderObject != nullptr && prepareField())
+		upload();
+#endif
+}
+
 void W3DRemasterGrass_Draw(CameraClass& camera)
 {
 #if RTS_REMASTER_D3D11
@@ -1213,18 +1240,7 @@ void W3DRemasterGrass_Draw(CameraClass& camera)
 	const int drawDensity = ZhrGrass::trimmedDensity(s_density, W3DRemaster_AutoTrimLevel());
 	if (drawDensity < 0)
 		return;
-	WorldHeightMap* hm = TheTerrainRenderObject->getMap();
-	if (hm == nullptr || !ensureObjects())
-		return;
-	const char* mapName = TheGlobalData != nullptr ? TheGlobalData->m_mapName.str() : nullptr;
-	if (hm != s_builtMap || mapName != s_builtMapName || s_builtDensity != s_density)
-	{
-		buildField(hm, s_density, hm != s_builtMap || mapName != s_builtMapName);
-		s_builtMap = hm;
-		s_builtMapName = mapName;
-		s_builtDensity = s_density;
-	}
-	if (!upload() || s_inst.empty() || s_instances == nullptr)
+	if (!prepareField() || !upload() || s_inst.empty() || s_instances == nullptr)
 		return;
 
 	// the clock (real time, stands still while paused)

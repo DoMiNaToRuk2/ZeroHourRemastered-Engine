@@ -583,6 +583,8 @@ public:
 	void validate();
 
 	const AsciiString& getName() const { return m_name; }
+	/// 0 Hour Remastered: the texture of its particles; empty when they are not pictures
+	const AsciiString& getPictureName() const { return m_particleType == PARTICLE ? m_particleTypeName : AsciiString::TheEmptyString; }
 
 	// This function was made const because of update modules' module data being all const.
 	ParticleSystem *createSlaveSystem( Bool createSlaves = TRUE ) const ;					///< if returns non-null, it is a slave system for use

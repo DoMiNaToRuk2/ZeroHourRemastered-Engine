@@ -41,6 +41,9 @@
 // #define MAINTAIN_LEGACY_FILES
 
 #include "Common/ArchiveFile.h"
+#include "Common/RAMFile.h"
+#include "WW3D2/textureloader.h"
+#include <typeinfo>
 #include "Common/Debug.h"
 #include "Common/file.h"
 #include "Common/FileSystem.h"
@@ -137,6 +140,40 @@ static GameFileType getFileType( char const *filename )
 	}
 
 	return FILE_TYPE_COMPLETELY_UNKNOWN;  // MBL FILE_TYPE_UNKNOWN change due to compile error
+}
+
+// 0 Hour Remastered: a texture is opened twice in a row, for its header and for its pixels, and an archive reads the whole file
+// each time (8 MB for a large HD texture). So the last picture read from an archive stays in memory until another one is opened.
+// Main thread only; the texture loading thread reads its files as before.
+static File* s_lastPicture = nullptr;
+static AsciiString s_lastPicturePath;
+
+static void forgetLastPicture()
+{
+	if (s_lastPicture != nullptr)
+		s_lastPicture->close();
+	s_lastPicture = nullptr;
+}
+
+static File* takeLastPicture( const char* path )
+{
+	if (!TextureLoader::Is_DX8_Thread() || !isImageFileType( getFileType( path ) ))
+		return nullptr;
+	File* file = nullptr;
+	if (s_lastPicture != nullptr && s_lastPicturePath.compareNoCase( path ) == 0 && s_lastPicture->seek( 0, File::START ) == 0)
+		std::swap( file, s_lastPicture );
+	forgetLastPicture();
+	return file;
+}
+
+static Bool keepLastPicture( const char* path, File* file )
+{
+	if (!TextureLoader::Is_DX8_Thread() || !isImageFileType( getFileType( path ) ) || typeid( *file ) != typeid( RAMFile ))
+		return FALSE;
+	forgetLastPicture();
+	s_lastPicture = file;
+	s_lastPicturePath = path;
+	return TRUE;
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -371,7 +408,9 @@ int  GameFileClass::Open(int rights)
 		return(false);
 	}
 
-	m_theFile = TheFileSystem->openFile( m_filePath, File::READ | File::BINARY );
+	m_theFile = takeLastPicture( m_filePath );
+	if (m_theFile == nullptr)
+		m_theFile = TheFileSystem->openFile( m_filePath, File::READ | File::BINARY );
 
 	return (m_theFile != nullptr);
 }
@@ -432,7 +471,8 @@ int GameFileClass::Write(void const *buffer, Int len)
 void GameFileClass::Close()
 {
 	if (m_theFile) {
-		m_theFile->close();
+		if (!keepLastPicture( m_filePath, m_theFile ))
+			m_theFile->close();
 		m_theFile = nullptr;
 	}
 }
@@ -463,6 +503,7 @@ after W3D is shutdown.  */
 W3DFileSystem::~W3DFileSystem()
 {
 	_TheFileFactory = nullptr; // remove the w3d file factory.
+	forgetLastPicture();
 }
 
 //-------------------------------------------------------------------------------------------------

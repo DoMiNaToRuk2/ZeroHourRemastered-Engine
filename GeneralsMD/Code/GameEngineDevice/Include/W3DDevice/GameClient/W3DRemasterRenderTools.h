@@ -48,6 +48,10 @@ int W3DRemaster_AutoTrimLevel();
 /// Any thread. Only feeds the "RemasterLongFrame" release-log lines.
 void W3DRemaster_NoteLoadStall(double milliseconds);
 void W3DRemaster_NoteModelTime(double milliseconds);	///< models made or loaded on the main thread (long-frame log)
+/// The normal and roughness map files that will be linked to this texture; they may not exist. None when normal maps are off.
+void W3DRemaster_NormalMapFiles(const char* textureName, std::vector<AsciiString>& files);
+/// Paints the track dust picture (W3DParticleSys.cpp) during the loading screen instead of at the first dust of the match.
+void W3DRemaster_PrepareTrackDust();
 
 /// -remasterCaptureList (W3DRemasterCaptureList.cpp): saves the finished back buffer as a PNG (the same code as the captures
 /// above); false when it could not be read or written.

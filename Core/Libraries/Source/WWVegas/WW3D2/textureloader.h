@@ -97,7 +97,8 @@ public:
 
 	// 0 Hour Remastered (Phase 6 prerequisite 2): hands the textures loaded from files since the last call that are now the
 	// asset manager's to DX8Wrapper_TextureLoadedHook (discard = true: only releases them; before a Reset or the device goes).
-	static void Remaster_Process_Loaded_Textures(bool discard);
+	static void Remaster_Process_Loaded_Textures(bool discard, unsigned budget_ms = 0);	// with a budget the rest waits for the next call
+	static bool (*Remaster_Linked_Files_Read)(const char* name);	// asked with a budget: are the files the hook will open read ahead?
 	// 0 Hour Remastered smoothness checks: the main thread's texture load time and count since the last call (long-frame log).
 	static void Remaster_Take_Load_Time(double& milliseconds, unsigned& count);
 

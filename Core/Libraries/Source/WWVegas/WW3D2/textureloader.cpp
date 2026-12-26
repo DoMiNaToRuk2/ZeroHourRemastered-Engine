@@ -1153,7 +1153,15 @@ void TextureLoader::Update(void (*network_callback)())
 {
 	WWASSERT_PRINT(Is_DX8_Thread(), "TextureLoader::Update must be called from the main thread!");
 
-	Remaster_Process_Loaded_Textures(false);	// 0 Hour Remastered (Phase 6 prerequisite 2)
+	// 0 Hour Remastered (Phase 6 prerequisite 2). Linking reads normal maps from the disk, so the maps of new textures are read
+	// ahead and spread over some frames during play; a texture without its map is lit from its own picture. The first call after a
+	// loading screen (it takes longer than a second) links everything before the match is drawn.
+	static LONGLONG last = 0;
+	const LONGLONG now = Remaster_Load_Clock();
+	LARGE_INTEGER frequency;
+	QueryPerformanceFrequency(&frequency);
+	Remaster_Process_Loaded_Textures(false, now - last > frequency.QuadPart ? 0 : 6);
+	last = now;
 
 	if (TextureLoadSuspended) {
 		return;
@@ -1595,12 +1603,23 @@ struct RemasterLoadedTexture
 };
 static std::vector<RemasterLoadedTexture> Remaster_LoadedTextures;
 
-void TextureLoader::Remaster_Process_Loaded_Textures(bool discard)
+bool (*TextureLoader::Remaster_Linked_Files_Read)(const char* name) = nullptr;
+
+void TextureLoader::Remaster_Process_Loaded_Textures(bool discard, unsigned budget_ms)
 {
 	if (Remaster_LoadedTextures.empty())
 		return;
+	LARGE_INTEGER frequency;
+	QueryPerformanceFrequency(&frequency);
+	const LONGLONG end = budget_ms != 0 ? Remaster_Load_Clock() + budget_ms * frequency.QuadPart / 1000 : 0;
+	std::vector<RemasterLoadedTexture> later;
 	for (RemasterLoadedTexture& loaded : Remaster_LoadedTextures)
 	{
+		if (end != 0 && (Remaster_Load_Clock() >= end || (Remaster_Linked_Files_Read != nullptr && !Remaster_Linked_Files_Read(loaded.name.str()))))
+		{
+			later.push_back(loaded);
+			continue;
+		}
 		TextureClass* registered = nullptr;
 		if (!discard && DX8Wrapper_TextureLoadedHook != nullptr && WW3DAssetManager::Get_Instance() != nullptr
 			&& WW3DAssetManager::Get_Instance()->Texture_Hash().Get(loaded.name, registered) && registered != nullptr
@@ -1610,7 +1629,7 @@ void TextureLoader::Remaster_Process_Loaded_Textures(bool discard)
 		}
 		loaded.texture->Release();
 	}
-	Remaster_LoadedTextures.clear();
+	Remaster_LoadedTextures.swap(later);
 }
 
 void TextureLoadTaskClass::End_Load()
