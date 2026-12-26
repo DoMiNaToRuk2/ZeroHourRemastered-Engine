@@ -850,13 +850,13 @@ static Bool W3DRemaster_DrawGroundParticles(TextureClass *texture, ParticleSyste
 			}
 		}
 
-		DX8Wrapper::Set_Material(vm);
-		DX8Wrapper::Set_Shader(shader);
-		DX8Wrapper::Set_Texture(0, texture);
+		Renderer::Set_Material(vm);
+		Renderer::Set_Shader(shader);
+		Renderer::Set_Texture(0, texture);
 		Renderer::Set_Transform(RenderTransform_World, Matrix3D(true));	// the points are world places already
-		DX8Wrapper::Set_Vertex_Buffer(vb);
-		DX8Wrapper::Set_Index_Buffer(ib, 0);
-		DX8Wrapper::Draw_Triangles(0, usedInds / 3, 0, usedVerts);
+		Renderer::Set_Vertex_Buffer(vb);
+		Renderer::Set_Index_Buffer(ib, 0);
+		Renderer::Draw_Triangles(0, usedInds / 3, 0, usedVerts);
 		next = last;
 	}
 	REF_PTR_RELEASE(vm);
