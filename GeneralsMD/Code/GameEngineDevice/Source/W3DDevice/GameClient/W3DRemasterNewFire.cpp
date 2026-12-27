@@ -50,6 +50,7 @@ namespace
 {
 	int s_mode = -1;	///< the resolved switch (-1 = not read yet)
 	TextureClass* s_tex[ZHRFire::KIND_COUNT] = { nullptr };
+	TextureClass* s_glowTex = nullptr;	///< a soft round light (the lit ground at a fire wall's feet; coloured per point)
 	bool s_texTried = false;
 	std::unordered_map<const ParticleSystemTemplate*, unsigned char> s_kinds;	///< template -> kind (templates live as long as the game)
 	std::unordered_map<const ParticleSystemTemplate*, unsigned char> s_roles;	///< template -> part of the flamethrower
@@ -192,6 +193,28 @@ namespace
 		}
 	}
 
+	void makeGlowTexture()
+	{
+		const int N = 64;
+		SurfaceClass* surf = NEW_REF(SurfaceClass, (N, N, WW3D_FORMAT_A8R8G8B8));
+		int pitch = 0;
+		unsigned char* bits = surf ? (unsigned char*)surf->Lock(&pitch) : nullptr;
+		if (bits == nullptr)
+		{
+			REF_PTR_RELEASE(surf);
+			return;
+		}
+		for (int y = 0; y < N; ++y)
+			for (int x = 0; x < N; ++x)
+			{
+				float light, cover;
+				ZHRJet::field(ZHRJet::CELL_GLOW, ((float)x + 0.5f) / (float)N * 2.0f - 1.0f, ((float)y + 0.5f) / (float)N * 2.0f - 1.0f, &light, &cover);
+				((UnsignedInt*)(bits + y * pitch))[x] = 0xFF000000u | (UnsignedInt)(light * 255.0f + 0.5f) * 0x010101u;
+			}
+		surf->Unlock();
+		s_glowTex = finishTexture(surf);
+	}
+
 	TextureClass* makeTexture(int kind)
 	{
 		const int N = ZHRFire::ATLAS;
@@ -233,6 +256,7 @@ namespace
 			ZHRFire::ATLAS, ZHRFire::ATLAS, ZHRFire::FRAMES, (unsigned long)(GetTickCount() - t0), ok ? "ok" : "FAILED");
 		const DWORD t1 = GetTickCount();
 		makeJetTextures();
+		makeGlowTexture();
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterNewFire: flamethrower pictures ZHR_FlameJet / ZHR_FlameJetBlue made in code (%d x %d, %lu ms): %s",
 			ZHRJet::JET_ATLAS, ZHRJet::JET_ATLAS, (unsigned long)(GetTickCount() - t1),
 			s_tex[ZHRFire::KIND_JET] != nullptr && s_tex[ZHRFire::KIND_JETBLUE] != nullptr ? "ok" : "FAILED");
@@ -391,6 +415,8 @@ namespace
 	};
 	std::vector<Stream> s_streams;
 	std::vector<ZHRJet::Puff> s_puffs[2];	///< this frame's jets: burning fuel, black napalm
+	std::vector<ZHRJet::Puff> s_wallPuffs[2];	///< this frame's smoke and sparks of the fire walls (drawn with the jets)
+	std::vector<ZHRJet::Puff> s_wallGlows;	///< this frame's lit ground at the feet of the fire walls
 	UnsignedInt s_jetFrame = 0;
 	ZHRJet::View s_view;
 
@@ -453,6 +479,9 @@ static void forgetShots()
 	s_streams.clear();
 	s_puffs[0].clear();
 	s_puffs[1].clear();
+	s_wallPuffs[0].clear();
+	s_wallPuffs[1].clear();
+	s_wallGlows.clear();
 	s_jetFrame = 0;
 }
 
@@ -466,6 +495,9 @@ Int RemasterNewFire_FlameRole(ParticleSystem* sys)
 void RemasterNewFire_FlameBegin(const Real* right, const Real* up, Bool softParticles)
 {
 	s_view.soft = softParticles != FALSE;
+	s_wallPuffs[0].clear();
+	s_wallPuffs[1].clear();
+	s_wallGlows.clear();
 	for (int c = 0; c < 3; ++c)
 	{
 		s_view.right[c] = right[c];
@@ -527,8 +559,11 @@ Bool RemasterNewFire_FlameNote(ParticleSystem* sys, Int role)
 /// Moves the known shots on and builds this frame's puffs (once per drawn frame, from the first call).
 static void buildJets(const Real* boxCentre, const Real* boxExtent)
 {
-	s_puffs[0].clear();
-	s_puffs[1].clear();
+	for (int i = 0; i < 2; ++i)	// the fire walls' extras first, the jets over them
+	{
+		s_puffs[i].swap(s_wallPuffs[i]);
+		s_wallPuffs[i].clear();
+	}
 	if (s_streams.empty() || TheGameLogic == nullptr)
 		return;
 	const float phase = (TheFramePacer != nullptr && TheFramePacer->isSmoothMotion()) ? (float)TheFramePacer->getLogicFramePhase() : 1.0f;
@@ -643,6 +678,23 @@ Int RemasterNewFire_FlameJets(Int kind, Int first, Int room, const Real* boxCent
 	return n;
 }
 
+TextureClass* RemasterNewFire_FlameGround(Int room, Real* pos, Real* size, Real* rgba, UnsignedByte* turn, Int* count)
+{
+	Int n = 0;
+	for (; n < room && (size_t)n < s_wallGlows.size() && s_glowTex != nullptr; ++n)
+	{
+		const ZHRJet::Puff& p = s_wallGlows[n];
+		for (int c = 0; c < 3; ++c)
+			pos[n * 3 + c] = p.pos[c];
+		for (int c = 0; c < 4; ++c)
+			rgba[n * 4 + c] = p.rgba[c];
+		size[n] = p.size;
+		turn[n] = p.turn;
+	}
+	*count = n;
+	return s_glowTex;
+}
+
 Bool RemasterNewFire_FlameParticle(Int kind, Int role, Particle* p, Real* pos, Real* size, Real* rgba, UnsignedByte* frame, UnsignedByte* turn, Real* axis)
 {
 	ZHRJet::Puff puff;
@@ -691,6 +743,15 @@ Bool RemasterNewFire_FlameParticle(Int kind, Int role, Particle* p, Real* pos, R
 			for (int c = 0; c < 3; ++c)
 				puff.pos[c] += by[c];
 		}
+	}
+	if (role == ZHRJet::ROLE_WALL && life > 0)
+	{
+		ZHRJet::Puff extra[ZHRJet::WALL_EXTRAS];
+		const bool blue = kind == ZHRFire::KIND_JETBLUE;
+		const int made = ZHRJet::wallExtras(pos, age, p->getPersonality(), ground, blue, extra);
+		s_wallPuffs[blue ? 1 : 0].insert(s_wallPuffs[blue ? 1 : 0].end(), extra, extra + made);
+		if (ZHRJet::wallGlow(pos, age, p->getPersonality(), ground, blue, extra[0]))
+			s_wallGlows.push_back(extra[0]);
 	}
 	const Coord3D* v = &p->m_vel;
 	const float vel[3] = { v->x, v->y, v->z };

@@ -76,6 +76,10 @@ Bool RemasterNewFire_FlameParticle(Int kind, Int role, Particle* p, Real* pos, R
 Int RemasterNewFire_FlameJets(Int kind, Int first, Int room, const Real* boxCentre, const Real* boxExtent,
 	Real* pos, Real* size, Real* rgba, UnsignedByte* frame, UnsignedByte* turn, Real* axis);
 
+/// The lit ground at the feet of the fire walls drawn this frame: soft round patches lying flat (at most "room"), one plain
+/// picture, adding light. Writes how many; returns the picture (null = none).
+TextureClass* RemasterNewFire_FlameGround(Int room, Real* pos, Real* size, Real* rgba, UnsignedByte* turn, Int* count);
+
 /// Is this part of the flamethrower the fire on the ground (it stands on the ground and must not fade against it)?
 Bool RemasterNewFire_FlameOnGround(Int role);
 

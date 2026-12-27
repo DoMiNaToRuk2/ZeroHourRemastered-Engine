@@ -1605,6 +1605,22 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 	// 0 Hour Remastered (flamethrower): the jets, all tanks together (one batch per picture)
 	if (newFire && s_newFireFrames != nullptr)
 	{
+		// the ground lit by the fire walls (one batch, only while one burns): on the ground, so units stand in front of it
+		Int glows = 0;
+		TextureClass *glowTexture = RemasterNewFire_FlameGround(MAX_POINTS_PER_GROUP, &m_posBuffer->Get_Array()->X, m_sizeBuffer->Get_Array(),
+			&m_RGBABuffer->Get_Array()->X, m_angleBuffer->Get_Array(), &glows);
+		if (glows > 0 && glowTexture != nullptr)
+		{
+			glowTexture->Add_Ref();
+			m_batchTexture.Assign_No_Add_Ref(glowTexture);
+			m_batchShaderType = ParticleSystemInfo::ADDITIVE;
+			m_batchParticleAlignment = ParticleSystemInfo::PARTICLE_ALIGNMENT_BILLBOARD;	// (its own flat drawing below, not the terrain-conforming one)
+			m_batchBillboard = false;
+			m_batchSoftClassic = true;
+			pointCount = (UnsignedInt)glows;
+			flushParticleBatch(rinfo, pointCount);
+		}
+
 		const Real boxC[3] = { bcX, bcY, bcZ }, boxE[3] = { beX, beY, beZ };
 		for (Int kind = REMASTER_FLAME_KIND_FIRST; kind < REMASTER_FLAME_KIND_END; ++kind)
 		{

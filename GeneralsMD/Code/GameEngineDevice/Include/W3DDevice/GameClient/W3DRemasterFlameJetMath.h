@@ -94,12 +94,12 @@ inline void fuelColour(float t, float* rgb)
 		rgb[c] = mix(key[i][c + 1], key[i + 1][c + 1], f);
 }
 
-/// Black napalm: near-black violet, violet-blue, pale blue, white-hot
+/// Black napalm: dark plum, pink-violet, light pink, white-pink (the hue of the original black napalm)
 inline void blueColour(float t, float* rgb)
 {
 	static const float key[6][4] = {
-		{ 0.00f, 0.00f, 0.00f, 0.00f }, { 0.18f, 0.085f, 0.030f, 0.24f }, { 0.40f, 0.34f, 0.17f, 0.86f },
-		{ 0.62f, 0.55f, 0.41f, 1.00f }, { 0.82f, 0.78f, 0.74f, 1.00f }, { 1.00f, 0.97f, 0.94f, 1.00f } };
+		{ 0.00f, 0.00f, 0.00f, 0.00f }, { 0.18f, 0.20f, 0.070f, 0.23f }, { 0.40f, 0.62f, 0.32f, 0.70f },
+		{ 0.62f, 0.87f, 0.50f, 0.89f }, { 0.82f, 0.99f, 0.76f, 0.97f }, { 1.00f, 1.00f, 0.95f, 1.00f } };
 	t = clamp01(t);
 	int i = 0;
 	while (i < 4 && t > key[i + 1][0])
@@ -186,24 +186,29 @@ inline void field(int cell, float u, float v, float* heat, float* cover)
 	}
 	else
 	{
-		// a standing flame of burning fuel: a ragged, hot, solid foot (its neighbours run into it), licks that climb and tear off
+		// a standing flame of burning fuel: a broad, hot foot, a few tongues of different height that lean, curl and tear off
 		const float t = (float)(cell - CELL_FLAME) / (float)(FLAME_AGES - 1);
-		const float climb = t * 1.5f;
-		const float foot = 0.90f - 0.30f * u * u - 0.26f * fbm(u * 4.2f + 401.0f, t * 1.3f, 3.0f, 3);
-		const float up = clamp01((foot - v) / 1.70f);
-		const float sway = fbm(u * 1.2f + 301.0f, v * 1.0f + climb * 1.6f, t * 1.4f, 3) - 0.5f;
-		const float uu = u + sway * (0.10f + 0.90f * up);
-		const float tongue = fbm(uu * 4.4f + 313.0f, v * 0.80f + climb * 2.0f, t * 2.0f, 4);
-		const float width = 0.98f * powf(1.0f - up, 0.75f) * (0.26f + 1.42f * tongue) + 0.001f;
-		const float across = fabsf(uu) / width;
-		const float shape = (1.0f - smooth(0.35f, 1.0f, across)) * smooth(0.0f, 0.13f, up);
-		const float gaps = fbm(uu * 5.2f + 357.0f, v * 1.3f + climb * 2.9f, t * 2.4f, 4);
-		const float open = 0.38f + 0.12f * t;
-		body = shape * smooth(open, open + 0.18f, gaps + 0.60f * (1.0f - up) * (1.0f - up));
-		const float lick = fbm(uu * 6.5f + 303.0f, v * 1.5f + climb * 3.3f, t * 2.6f, 4);
-		h = body * (0.27f + 0.86f * smooth(0.22f, 0.80f, lick)) * (1.25f - 0.70f * up) * (1.0f - 0.30f * clamp01(across)) * (1.0f - 0.22f * t);
-		h = h > 0.20f * body ? h : 0.20f * body;
-		a = body * (0.70f + 0.24f * smooth(0.45f, 0.05f, up)) * smooth(0.02f, 0.30f, h);	// (most solid at its foot)
+		const float climb = t * 2.1f;
+		const float foot = 0.90f - 0.34f * u * u - 0.20f * fbm(u * 3.1f + 401.0f, t * 1.1f, 3.0f, 3);
+		const float up0 = clamp01((foot - v) / 1.72f);
+		// the air rolls: what is higher is pushed about more, in round swirls that climb with the fire
+		const float wx = fbm(u * 1.5f + 301.0f, v * 1.45f + climb, t * 0.8f, 3) - 0.5f;
+		const float wy = fbm(u * 1.7f + 337.0f, v * 1.45f + climb, t * 0.8f + 9.0f, 3) - 0.5f;
+		const float sx = fbm(u * 3.6f + 353.0f, v * 3.2f + climb * 1.7f, t * 1.2f, 3) - 0.5f;
+		const float uu = u + wx * (0.16f + 1.55f * up0) + sx * 0.62f * up0, up = up0 + (wy * 0.75f + sx * 0.20f) * smooth(0.10f, 0.55f, up0);
+		// how high the fire stands here: two or three tongues, lower towards the sides
+		const float tall = (0.28f + 1.02f * smooth(0.28f, 0.72f, fbm(uu * 2.1f + 313.0f, t * 1.1f, 5.0f, 3))) * (1.0f - 0.72f * uu * uu);
+		const float left = tall - up;	// distance to the flame's own edge above
+		const float side = 1.0f - smooth(0.62f, 0.95f, fabsf(u) + (sx + wx) * 0.35f);
+		const float shape = smooth(0.0f, 0.24f, left) * side * smooth(0.0f, 0.10f, up0);
+		const float gaps = fbm(uu * 3.3f + 357.0f, up * 3.0f - climb * 1.9f, t * 1.7f, 4);
+		const float open = 0.34f + 0.08f * t;
+		body = shape * smooth(open, open + 0.16f, gaps + 0.55f * (1.0f - up0) * (1.0f - up0));
+		// hottest in the foot, deep red in the tips; rolling lumps inside
+		const float roll = fbm(uu * 5.4f + 303.0f, up * 4.2f - climb * 2.1f, t * 1.9f, 4);
+		h = body * (0.30f + 0.78f * smooth(0.0f, 0.70f, left)) * (0.34f + 0.98f * smooth(0.30f, 0.66f, roll)) * (1.18f - 0.80f * up0) * (1.0f - 0.36f * t);
+		h = h > 0.17f * body ? h : 0.17f * body;
+		a = body * (0.66f + 0.24f * smooth(0.50f, 0.05f, up0)) * smooth(0.02f, 0.28f, h);	// (most solid at its foot)
 	}
 	// nothing touches the cell's edge (the cells sit side by side)
 	const float ex = fabsf(u) > fabsf(v) ? fabsf(u) : fabsf(v);
@@ -217,9 +222,9 @@ inline void colourOf(int cell, float heat, float cover, bool blue, float* out)
 {
 	if (cell == CELL_GLOW)
 	{
-		out[0] = heat * (blue ? 0.34f : 1.00f);
-		out[1] = heat * (blue ? 0.24f : 0.46f);
-		out[2] = heat * (blue ? 1.00f : 0.13f);
+		out[0] = heat * (blue ? 0.82f : 1.00f);
+		out[1] = heat * (blue ? 0.36f : 0.46f);
+		out[2] = heat * (blue ? 0.90f : 0.13f);
 		out[3] = 0.0f;
 		return;
 	}
@@ -250,12 +255,18 @@ struct Puff
 
 inline void set3(float* o, float x, float y, float z) { o[0] = x; o[1] = y; o[2] = z; }
 inline void tint(Puff& p, float light, float cover) { p.rgba[0] = p.rgba[1] = p.rgba[2] = light; p.rgba[3] = cover; }
-/// A dying flame turns red (black napalm: deep blue) instead of just paler
+/// A dying flame turns red (black napalm: deeper pink-violet) instead of just paler
 inline void cooling(Puff& p, float k, bool blue)
 {
 	// (never quite white: a half see-through white patch over the ground looks grey)
-	p.rgba[blue ? 0 : 1] *= blue ? 0.70f + 0.20f * k : 0.60f + 0.34f * k;
-	p.rgba[blue ? 1 : 2] *= blue ? 0.70f + 0.26f * k : 0.34f + 0.36f * k;
+	p.rgba[1] *= blue ? 0.74f + 0.22f * k : 0.52f + 0.42f * k;
+	p.rgba[2] *= blue ? 1.0f : 0.20f + 0.44f * k;
+}
+/// The fire wall's flames turn red before they turn faint: a faint yellow over the ground looks like mud
+inline void wallFade(Puff& p, float k, bool blue)
+{
+	p.rgba[1] *= blue ? 1.0f : 0.46f + 0.46f * k * k;
+	p.rgba[2] *= blue ? 1.0f : 0.12f + 0.40f * k * k;	// (yellow, not cream)
 }
 inline float rnd(unsigned id, int k) { return hash01((int)id, k, 77); }
 
@@ -402,8 +413,8 @@ inline int jetPuffs(const Shot& s, const Shot* next, bool blue, Puff* out)
 		tint(p, light * (0.35f + 0.65f * thin), cover * thin);
 		if (layer != 0)	// the rope alone is white-hot
 		{
-			p.rgba[blue ? 0 : 1] *= 0.94f;
-			p.rgba[blue ? 1 : 2] *= blue ? 0.94f : 0.65f;
+			p.rgba[1] *= blue ? 0.90f : 0.94f;
+			p.rgba[2] *= blue ? 1.0f : 0.65f;
 		}
 		out[n++] = p;
 	}
@@ -412,13 +423,34 @@ inline int jetPuffs(const Shot& s, const Shot* next, bool blue, Puff* out)
 
 const float SMOKE_FRAMES = 66.0f;	///< how many logic frames the smoke of a hit lasts
 
-/// The dark smoke that a shot leaves where it hit: rises, spreads and thins. frames = logic frames since the hit.
+/// The dark smoke that a shot leaves: every other one where it hit, the ones between over the last third of the jet (smaller,
+/// thinner). Rises, spreads and thins. frames = logic frames since the hit.
 inline bool smokePuff(const Shot& s, float frames, bool soft, Puff& p)
 {
 	const float a = frames / SMOKE_FRAMES;
-	if (!s.hit || a <= 0.0f || a >= 1.0f || (s.id & 1u) != 0)	// every other shot
+	if (!s.hit || a <= 0.0f || a >= 1.0f)
 		return false;
 	const float k = (soft ? 0.27f : 0.20f) * smooth(0.10f, 0.34f, a) * (1.0f - smooth(0.42f, 1.0f, a));
+	if ((s.id & 1u) != 0)
+	{
+		float flown = 0.0f;
+		for (int c = 0; c < 3; ++c)
+			flown += (s.end[c] - s.from[c]) * s.dir[c];
+		if (flown < 40.0f)	// a target close by: no smoke over the shooter
+			return false;
+		const float before = flown * (0.10f + 0.24f * rnd(s.id, 93));
+		for (int c = 0; c < 3; ++c)
+			p.pos[c] = s.end[c] - s.dir[c] * before + (rnd(s.id, 90 + c) - 0.5f) * 7.0f;
+		p.pos[0] += 7.0f * a;
+		p.pos[1] += 4.0f * a;
+		p.pos[2] += 5.0f + 26.0f * a;
+		set3(p.axis, 0.0f, 0.0f, 0.0f);
+		p.size = 8.0f + 20.0f * a;
+		p.cell = (unsigned char)(CELL_SMOKE + (int)(rnd(s.id, 95) * 2.999f));
+		p.turn = (unsigned char)(rnd(s.id, 96) * 255.0f + 26.0f * a);
+		tint(p, 0.80f * k, 0.80f * k);
+		return true;
+	}
 	for (int c = 0; c < 3; ++c)
 		p.pos[c] = s.end[c] + (rnd(s.id, 90 + c) - 0.5f) * 11.0f;
 	p.pos[0] += 7.0f * a;
@@ -493,13 +525,13 @@ inline bool particlePuff(Role role, Puff& p, const float* vel, float age, float 
 		p.size = full * (0.40f + 0.42f * sqrtf(age)) * (0.8f + 0.4f * r2) * (view.soft ? 0.74f : 0.64f);
 		if (id % 4u == 0)	// licks standing up out of the splash
 		{
-			p.cell = (unsigned char)(CELL_FLAME + (int)(age * 12.0f + r1 * 3.0f));
+			p.cell = (unsigned char)(CELL_FLAME + (int)(age * 11.0f + r1 * 4.0f));
 			for (int c = 0; c < 3; ++c)
 			{
-				p.pos[c] += view.up[c] * p.size * 0.30f;
-				p.axis[c] = view.right[c] * p.size * 0.42f;
+				p.pos[c] += view.up[c] * p.size * 0.30f + (c < 2 ? view.away[c] * 3.0f : 0.0f);
+				p.axis[c] = view.right[c] * p.size * (r1 < 0.5f ? -1.0f : 1.0f) * (view.soft ? 0.55f : 0.46f);
 			}
-			p.size *= 1.25f;
+			p.size *= r1 < 0.5f ? -1.12f : 1.12f;
 		}
 		else
 		{
@@ -524,9 +556,9 @@ inline bool particlePuff(Role role, Puff& p, const float* vel, float age, float 
 		p.cell = (unsigned char)(CELL_ROPE + (id & 3u));
 		p.size = 1.3f - 0.5f * age;
 		const float k = 1.0f - smooth(0.55f, 1.0f, age);
-		tint(p, 0.9f * k, 0.7f * k);
-		p.rgba[blue ? 0 : 1] *= 0.55f;	// orange (blue) hot, not white
-		p.rgba[blue ? 1 : 2] *= blue ? 0.45f : 0.20f;
+		tint(p, 0.9f * k, 0.30f * k);	// (mostly light: with more cover its edge shows as a dark ring)
+		p.rgba[1] *= blue ? 0.50f : 0.55f;	// orange (pink) hot, not white
+		p.rgba[2] *= blue ? 1.0f : 0.20f;
 		return true;
 	}
 
@@ -539,28 +571,117 @@ inline bool particlePuff(Role role, Puff& p, const float* vel, float age, float 
 		// an old flame burns low before it goes out; it does not turn into a big pale ghost
 		const float low = 1.0f - 0.45f * smooth(0.55f, 1.0f, age);
 		p.pos[2] = ground + (p.pos[2] - ground) * 0.10f * age;
-		const float in = (r2 - 0.5f) * 9.0f;	// not all in one line
-		p.pos[0] += view.away[0] * in;
-		p.pos[1] += view.away[1] * in;
-		const bool wide = rnd(id, 4) < 0.30f;	// a third of them low and broad: the burning fuel between the tall ones
-		const int frame = (int)(age * 13.0f + r1 * 3.0f);
+		const float in = (r2 - 0.5f) * 11.0f;	// not all in one line
+		const float along = (r0 - 0.5f) * 9.0f;
+		p.pos[0] += view.away[0] * in + view.right[0] * along;
+		p.pos[1] += view.away[1] * in + view.right[1] * along;
+		const float r4 = rnd(id, 4);
+		if (r4 < 0.34f)
+		{
+			// a third of them: burning fuel rolling low over the ground between the flames
+			p.cell = (unsigned char)(CELL_BILLOW + (int)(r2 * 2.999f) * BILLOW_AGES + (int)(0.7f + age * 4.0f + r1 * 1.6f));
+			p.size = full * (0.40f + 0.16f * r2) * low;
+			const float half = full * (0.40f + 0.12f * r0) * (r1 < 0.5f ? -1.0f : 1.0f);
+			for (int c = 0; c < 3; ++c)
+			{
+				p.pos[c] += view.up[c] * p.size * 0.40f;
+				p.axis[c] = view.right[c] * half;
+			}
+			tint(p, k * (0.80f + 0.20f * r0), (blue ? 0.92f : 0.80f) * k);
+			cooling(p, k * k * (0.55f + 0.45f * r0), blue);
+			wallFade(p, k, blue);
+			return true;
+		}
+		const int frame = (int)(age * 11.0f + r1 * 5.0f);
 		p.cell = (unsigned char)(CELL_FLAME + (frame > FLAME_AGES - 1 ? FLAME_AGES - 1 : frame));
-		p.size = full * (wide ? 0.46f + 0.18f * r2 : 0.62f + 0.55f * r2) * low;	// different heights
-		const float half = full * (wide ? 0.44f : 0.36f + 0.10f * r0) * (r1 < 0.5f ? -1.0f : 1.0f);
+		// a few tower over the rest, most are middling; the tall ones are slimmer
+		const float high = r2 * r2;
+		p.size = full * (0.58f + 0.74f * high) * low;
+		const float half = full * (0.44f + 0.22f * r0 - 0.06f * high) * (r1 < 0.5f ? -1.0f : 1.0f);
+		const float lean = 0.44f * (rnd(id, 5) - 0.5f);	// no two stand quite alike
 		for (int c = 0; c < 3; ++c)
 		{
 			p.pos[c] += view.up[c] * p.size * 0.42f;
-			p.axis[c] = view.right[c] * half;
+			p.axis[c] = (view.right[c] + view.up[c] * lean) * half;
 		}
 		if (r1 < 0.5f)
 			p.size = -p.size;	// half of them mirrored (axis and size both turned round)
-		tint(p, k, k);
-		cooling(p, k, blue);
+		const float hot = 1.0f - (0.12f + 0.40f * rnd(id, 6)) * smooth(0.10f, 0.7f, age);	// not all equally bright
+		tint(p, k * (0.80f + 0.20f * hot), (blue ? 0.96f : 0.84f) * k);	// (more light than cover: where flames run together they glow)
+		cooling(p, k * k * hot * hot, blue);
+		wallFade(p, k, blue);
 		return true;
 	}
 	default:
 		return false;
 	}
+}
+
+const int WALL_EXTRAS = 1;	///< at most
+
+/// The warm light of a fire wall's flame on the ground at its feet: a soft round patch lying on the ground (its own picture,
+/// under the units). Every third flame. Returns false = none.
+inline bool wallGlow(const float* pos, float age, unsigned id, float ground, bool blue, Puff& p)
+{
+	const float k = 0.125f * smooth(0.0f, 0.35f, age) * (1.0f - smooth(0.45f, 1.0f, age));
+	if (id % 3u != 0 || k < 0.004f)
+		return false;
+	set3(p.pos, pos[0], pos[1], ground + 0.8f);
+	set3(p.axis, 0.0f, 0.0f, 0.0f);
+	p.size = 52.0f;
+	p.cell = p.turn = 0;
+	p.rgba[0] = k * (blue ? 0.82f : 1.00f);
+	p.rgba[1] = k * (blue ? 0.36f : 0.40f);
+	p.rgba[2] = k * (blue ? 0.90f : 0.11f);
+	p.rgba[3] = 1.0f;
+	return true;
+}
+
+/// What goes with a fire wall's flame: thin dark smoke above it, a few sparks. Chosen by the particle's number, so only some
+/// flames carry one. pos, age as in particlePuff. Returns puffs written.
+inline int wallExtras(const float* pos, float age, unsigned id, float ground, bool blue, Puff* out)
+{
+	const float r0 = rnd(id, 11), r1 = rnd(id, 12), r2 = rnd(id, 13);
+	int n = 0;
+	if (id % 4u == 1)
+	{
+		// smoke: starts in the tips, rolls away with the wind
+		const float k = 0.36f * smooth(0.10f, 0.45f, age) * (1.0f - smooth(0.55f, 1.0f, age));
+		if (k > 0.004f)
+		{
+			Puff& p = out[n++];
+			set3(p.pos, pos[0] + (r0 - 0.5f) * 10.0f + 7.0f * age, pos[1] + (r1 - 0.5f) * 10.0f + 4.0f * age, ground + 20.0f + 8.0f * r2 + 24.0f * age);
+			set3(p.axis, 0.0f, 0.0f, 0.0f);
+			p.size = 17.0f + 15.0f * age;
+			p.cell = (unsigned char)(CELL_SMOKE + (int)(r2 * 2.999f));
+			p.turn = (unsigned char)(r0 * 255.0f + 14.0f * age);
+			tint(p, k, k);
+			if (!blue)	// lit by the fire below (plain grey smoke turns yellow flames behind it to mud)
+			{
+				p.rgba[0] *= 1.70f;
+				p.rgba[1] *= 0.80f;
+				p.rgba[2] *= 0.45f;
+			}
+		}
+	}
+	else if (id % 4u == 3)
+	{
+		// a spark torn off the top
+		const float k = smooth(0.12f, 0.25f, age) * (1.0f - smooth(0.60f, 1.0f, age)), swing = 6.2831853f * (r1 + 0.8f * age);
+		if (k > 0.01f)
+		{
+			Puff& p = out[n++];
+			set3(p.pos, pos[0] + (r0 - 0.5f) * 16.0f + 3.0f * cosf(swing), pos[1] + (r2 - 0.5f) * 16.0f + 3.0f * sinf(swing), ground + 6.0f + (30.0f + 22.0f * r2) * age);
+			set3(p.axis, -0.5f * sinf(swing), 0.5f * cosf(swing), 1.0f);
+			p.size = 0.95f;
+			p.cell = (unsigned char)(CELL_ROPE + (int)(r1 * 3.999f));
+			p.turn = 0;
+			tint(p, k, 0.2f * k);
+			p.rgba[1] *= blue ? 0.60f : 0.62f;
+			p.rgba[2] *= blue ? 1.0f : 0.20f;
+		}
+	}
+	return n;
 }
 
 } // namespace ZHRJet
