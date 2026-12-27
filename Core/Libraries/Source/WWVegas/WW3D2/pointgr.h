@@ -89,6 +89,10 @@ public:
 	// 0 Hour Remastered (flamethrower): for billboard quads, a world-space half-length vector per point (not copied, valid until
 	// Render returns; null = as always). A point with a vector is stretched along it, its size is then the width across it.
 	void						Set_Point_Axes(const Vector3* axes) { PointAxes = axes; }
+	// The same, one Vector4 per point: lays a quad on a plane without changing where it is seen (each corner moves along the
+	// line of sight). X = how much of the way (0 = not moved, 1 = it lies on the plane), Y, Z = how steeply the plane climbs along
+	// the world's X and Y, W = how high the eye is over the plane. Such a group is not sorted.
+	void						Set_Point_Planes(const Vector4* planes) { PointPlanes = planes; }
 	void						Set_Point_Size(float size);
 	float						Get_Point_Size();
 	void						Set_Point_Color(Vector3 color);
@@ -162,6 +166,7 @@ protected:
 	int											PointCount;	// Active (if APT) or total point count
 
 	const RectClass *	TextureUVRects; // (null if not used) uv rectangle per point
+	const Vector4 *	PointPlanes = nullptr; // (null if not used) 0 Hour Remastered: what each point is laid back on
 	const Vector3 *	PointAxes = nullptr; // (null if not used) 0 Hour Remastered: stretch vector per point
 	// See comments for Get/Set_Frame_Row_Column_Count_Log2 above
 	unsigned char			FrameRowColumnCountLog2;		// MUST be equal or lesser than 4

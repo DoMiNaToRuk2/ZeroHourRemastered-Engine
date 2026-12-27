@@ -557,6 +557,24 @@ void PointGroupClass::Render(RenderInfoClass &rinfo)
 			quad[2] = loc + along - across;
 			quad[3] = loc + along + across;
 		}
+		for (int point = 0; PointPlanes != nullptr && point < PointCount; ++point)
+		{
+			const Vector4& plane = PointPlanes[point];
+			if (plane.X <= 0.0f)
+				continue;
+			// the plane's upright in camera space
+			const float nx = view[0][2] - view[0][0] * plane.Y - view[0][1] * plane.Z;
+			const float ny = view[1][2] - view[1][0] * plane.Y - view[1][1] * plane.Z;
+			const float nz = view[2][2] - view[2][0] * plane.Y - view[2][1] * plane.Z;
+			for (int i = 0; i < 4; ++i)
+			{
+				Vector3& corner = VertexLoc[point * 4 + i];
+				const float down = -(nx * corner.X + ny * corner.Y + nz * corner.Z);
+				const float k = down * 1.3f > plane.W ? plane.W / down : 1.3f;	// (a flat look across the land: not to the horizon)
+				if (k > 0.0f)
+					corner *= 1.0f + (k - 1.0f) * plane.X;
+			}
+		}
 	}
 
 	// TheSuperHackers @performance stephanmeesters 21/11/2026 Add support for texture atlas rendering.
@@ -590,7 +608,8 @@ void PointGroupClass::Render(RenderInfoClass &rinfo)
 	// Enable sorting if the primitives are translucent and alpha testing is not enabled.
 	// TheSuperHackers @bugfix stephanmeesters 30/06/2026 However, do not apply sorting to ground-aligned particles.
 	// This improves performance and resolves rendering artifacts caused by clipping between ground-aligned particles and billboard particles.
-	const bool sort = Billboard &&
+	// 0 Hour Remastered (flamethrower): nor to quads laid on a plane (their two halves are not equally far away: a hard line between them).
+	const bool sort = Billboard && PointPlanes == nullptr &&
 	                  Shader.Get_Dst_Blend_Func() != ShaderClass::DSTBLEND_ZERO &&
 	                  Shader.Get_Alpha_Test() == ShaderClass::ALPHATEST_DISABLE &&
 	                  WW3D::Is_Sorting_Enabled();

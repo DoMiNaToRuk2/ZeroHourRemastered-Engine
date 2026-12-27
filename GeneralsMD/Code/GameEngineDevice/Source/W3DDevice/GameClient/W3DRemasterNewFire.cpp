@@ -416,6 +416,7 @@ namespace
 	std::vector<Stream> s_streams;
 	std::vector<ZHRJet::Puff> s_puffs[2];	///< this frame's jets: burning fuel, black napalm
 	std::vector<ZHRJet::Puff> s_wallPuffs[2];	///< this frame's smoke and sparks of the fire walls (drawn with the jets)
+	std::vector<ZHRJet::Puff> s_laidPuffs[2];	///< this frame's fire that is laid on the ground around soldiers
 	std::vector<ZHRJet::Glow> s_wallGlows;	///< this frame's lit ground at the feet of the fire walls
 	UnsignedInt s_jetFrame = 0;
 	ZHRJet::View s_view;
@@ -436,7 +437,7 @@ namespace
 		Weapon::calcProjectileLaunchPosition(owner, PRIMARY_WEAPON, 0, launch, from);
 		const Vector3 at = mouth.Get_Translation(), way = mouth.Get_X_Vector();
 		const float d[3] = { at.X - from.x, at.Y - from.y, at.Z - from.z };
-		if (d[0] * d[0] + d[1] * d[1] + d[2] * d[2] > 20.0f * 20.0f)
+		if (d[0] * d[0] + d[1] * d[1] + d[2] * d[2] > 34.0f * 34.0f)
 			return;	// a drawn tank that was not kept up to date (off screen), or no tank at all
 		ZHRJet::set3(s.shift, d[0], d[1], d[2]);
 		ZHRJet::set3(s.barrel, way.X, way.Y, way.Z);
@@ -475,6 +476,41 @@ namespace
 		}
 		s.seen = now;
 	}
+}
+
+/// Lays a puff that would be painted over soldiers back onto the ground around them (see ZHRJet::behindSoldiers). true = laid.
+static bool layBehindSoldiers(ZHRJet::Puff& p, unsigned id, float front)
+{
+	float lay[2];
+	p.plane[0] = p.plane[1] = p.plane[2] = p.plane[3] = 0.0f;
+	if (s_soldiers.empty())
+		return false;
+	ZHRJet::behindSoldiers(p, s_soldiers.data(), (int)s_soldiers.size() / 3, s_view, id, front, lay);
+	if (lay[0] <= 0.0f || TheTerrainRenderObject == nullptr)
+		return false;
+	// the ground where the line of sight meets it, and how steeply it climbs
+	float x = p.pos[0], y = p.pos[1], z = TheTerrainRenderObject->getHeightMapHeight(x, y, nullptr);
+	const float high = p.pos[2] - z;
+	if (high > 0.0f)
+	{
+		x += s_view.away[0] * high;
+		y += s_view.away[1] * high;
+	}
+	const float e = 9.0f;
+	const float x0 = TheTerrainRenderObject->getHeightMapHeight(x - e, y, nullptr), x1 = TheTerrainRenderObject->getHeightMapHeight(x + e, y, nullptr);
+	const float y0 = TheTerrainRenderObject->getHeightMapHeight(x, y - e, nullptr), y1 = TheTerrainRenderObject->getHeightMapHeight(x, y + e, nullptr);
+	float gx = (x1 - x0) / (2.0f * e), gy = (y1 - y0) / (2.0f * e);
+	z = 0.25f * (x0 + x1 + y0 + y1);
+	if (lay[1] > z + 8.0f + 20.0f * (fabsf(gx) + fabsf(gy)))	// they stand on a bridge
+	{
+		z = lay[1];
+		gx = gy = 0.0f;
+	}
+	p.plane[0] = lay[0];
+	p.plane[1] = gx;
+	p.plane[2] = gy;
+	p.plane[3] = s_view.eye[2] - (z + 0.9f) - gx * (s_view.eye[0] - x) - gy * (s_view.eye[1] - y);
+	return true;
 }
 
 /// The soldiers near the end of a jet or in a fire wall, as far as the player can see them (a hidden one must not show by a gap in the fire).
@@ -535,6 +571,8 @@ static void forgetShots()
 	s_puffs[1].clear();
 	s_wallPuffs[0].clear();
 	s_wallPuffs[1].clear();
+	s_laidPuffs[0].clear();
+	s_laidPuffs[1].clear();
 	s_wallGlows.clear();
 	s_jetFrame = 0;
 }
@@ -551,6 +589,8 @@ void RemasterNewFire_FlameBegin(const Real* right, const Real* up, const Real* e
 	s_view.soft = softParticles != FALSE;
 	s_wallPuffs[0].clear();
 	s_wallPuffs[1].clear();
+	s_laidPuffs[0].clear();
+	s_laidPuffs[1].clear();
 	for (int c = 0; c < 3; ++c)
 	{
 		s_view.right[c] = right[c];
@@ -657,6 +697,7 @@ static void buildJets(const Real* boxCentre, const Real* boxExtent)
 		}
 		++n;
 		std::vector<ZHRJet::Puff>& out = s_puffs[stream.kind == ZHRFire::KIND_JETBLUE ? 1 : 0];
+		std::vector<ZHRJet::Puff>& low = s_laidPuffs[stream.kind == ZHRFire::KIND_JETBLUE ? 1 : 0];
 		ZHRJet::Shot drawn[2];
 		const float reach = stream.reach;
 		const auto place = [phase, reach](const SeenShot& s, ZHRJet::Shot& d)
@@ -701,26 +742,24 @@ static void buildJets(const Real* boxCentre, const Real* boxExtent)
 						if (puff.pos[2] < low)
 							puff.pos[2] = low;
 					}
-					ZHRJet::behindSoldiers(puff, s_soldiers.data(), (int)s_soldiers.size() / 3, s_view, s.id * 16u + (unsigned)k, true, 0.86f);
-					out.push_back(puff);
+					(layBehindSoldiers(puff, s.id * 16u + (unsigned)k, 0.16f) ? low : out).push_back(puff);
 				}
 			}
 			ZHRJet::Puff smoke;
 			if (s.hit && ZHRJet::smokePuff(drawn[0], past, s_view.soft, smoke))
 			{
-				ZHRJet::behindSoldiers(smoke, s_soldiers.data(), (int)s_soldiers.size() / 3, s_view, s.id, false, 0.86f);
-				out.push_back(smoke);
+				(layBehindSoldiers(smoke, s.id, 0.0f) ? low : out).push_back(smoke);
 			}
 		}
 	}
 }
 
-Int RemasterNewFire_FlameJets(Int kind, Int first, Int room, const Real* boxCentre, const Real* boxExtent,
-	Real* pos, Real* size, Real* rgba, UnsignedByte* frame, UnsignedByte* turn, Real* axis)
+Int RemasterNewFire_FlameJets(Int kind, Bool laid, Int first, Int room, const Real* boxCentre, const Real* boxExtent,
+	Real* pos, Real* size, Real* rgba, UnsignedByte* frame, UnsignedByte* turn, Real* axis, Real* plane)
 {
-	if (kind == ZHRFire::KIND_JET && first == 0)
+	if (laid && kind == ZHRFire::KIND_JET && first == 0)
 		buildJets(boxCentre, boxExtent);
-	const std::vector<ZHRJet::Puff>& puffs = s_puffs[kind == ZHRFire::KIND_JETBLUE ? 1 : 0];
+	const std::vector<ZHRJet::Puff>& puffs = (laid ? s_laidPuffs : s_puffs)[kind == ZHRFire::KIND_JETBLUE ? 1 : 0];
 	Int n = 0;
 	for (; n < room && (size_t)(first + n) < puffs.size(); ++n)
 	{
@@ -731,7 +770,10 @@ Int RemasterNewFire_FlameJets(Int kind, Int first, Int room, const Real* boxCent
 			axis[n * 3 + c] = p.axis[c];
 		}
 		for (int c = 0; c < 4; ++c)
+		{
 			rgba[n * 4 + c] = p.rgba[c];
+			plane[n * 4 + c] = p.plane[c];
+		}
 		size[n] = p.size;
 		frame[n] = p.cell;
 		turn[n] = p.turn;
@@ -811,6 +853,8 @@ Bool RemasterNewFire_FlameParticle(Int kind, Int role, Particle* p, Real* pos, R
 		ZHRJet::Puff extra[ZHRJet::WALL_EXTRAS];
 		const bool blue = kind == ZHRFire::KIND_JETBLUE;
 		const int made = ZHRJet::wallExtras(pos, age, p->getPersonality(), ground, blue, extra);
+		for (int i = 0; i < made; ++i)
+			extra[i].plane[0] = 0.0f;
 		s_wallPuffs[blue ? 1 : 0].insert(s_wallPuffs[blue ? 1 : 0].end(), extra, extra + made);
 		const float light = ZHRJet::wallLight(age);
 		if (light > 0.0f)
@@ -835,8 +879,11 @@ Bool RemasterNewFire_FlameParticle(Int kind, Int role, Particle* p, Real* pos, R
 	const float vel[3] = { v->x, v->y, v->z };
 	if (!ZHRJet::particlePuff((ZHRJet::Role)role, puff, vel, age, glow, p->getPersonality(), s_view, ground, kind == ZHRFire::KIND_JETBLUE))
 		return FALSE;
-	if ((role == ZHRJet::ROLE_HIT || role == ZHRJet::ROLE_WALL) && !s_soldiers.empty())
-		ZHRJet::behindSoldiers(puff, s_soldiers.data(), (int)s_soldiers.size() / 3, s_view, p->getPersonality(), false, role == ZHRJet::ROLE_HIT ? 0.86f : 0.70f);
+	if ((role == ZHRJet::ROLE_HIT || role == ZHRJet::ROLE_WALL) && layBehindSoldiers(puff, p->getPersonality(), role == ZHRJet::ROLE_HIT ? 0.20f : 0.10f))
+	{
+		s_laidPuffs[kind == ZHRFire::KIND_JETBLUE ? 1 : 0].push_back(puff);	// (drawn before the jets)
+		return FALSE;
+	}
 	for (int i = 0; i < 3; ++i)
 	{
 		pos[i] = puff.pos[i];

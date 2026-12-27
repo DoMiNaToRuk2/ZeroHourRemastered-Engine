@@ -729,6 +729,8 @@ static const NukeGlowField* W3DRemasterNukeGlow_Field(const ParticleSystem* sys)
 // Zero Hour Remastered (new fire): each fire particle's flipbook moment, next to the manager's own per-particle arrays
 // (made the first time the switch is found on; never used while it is off).
 static ShareBufferClass<uint8>* s_newFireFrames = nullptr;
+static Vector4* s_flamePlanes = nullptr;	// 0 Hour Remastered (flamethrower): what each of the jets' points is laid back on
+static Bool s_flameLaid = false;			// the batch being drawn uses them
 static Vector3* s_flameAxes = nullptr;	// 0 Hour Remastered (flamethrower): how each point is stretched (only read for its own pictures)
 // 0 Hour Remastered (RemasterGroundParticles): draws a batch of ground-aligned particles as small grids laid on the drawn
 // ground, in place of the point group's flat squares. Same texture, blending, colours, places, sizes and turns as the classic
@@ -1063,6 +1065,8 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 		s_newFireFrames = NEW_REF( ShareBufferClass<uint8>, (MAX_POINTS_PER_GROUP, "W3DParticleSystemManager::s_newFireFrames") );
 		static Vector3 s_axes[MAX_POINTS_PER_GROUP];
 		s_flameAxes = s_axes;
+		static Vector4 s_planes[MAX_POINTS_PER_GROUP];
+		s_flamePlanes = s_planes;
 	}
 	if (newFire)
 	{
@@ -1622,12 +1626,15 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 		}
 
 		const Real boxC[3] = { bcX, bcY, bcZ }, boxE[3] = { beX, beY, beZ };
-		for (Int kind = REMASTER_FLAME_KIND_FIRST; kind < REMASTER_FLAME_KIND_END; ++kind)
+		const Int kinds = REMASTER_FLAME_KIND_END - REMASTER_FLAME_KIND_FIRST;
+		for (Int pass = 0; pass < 2 * kinds; ++pass)	// first what is laid on the ground around soldiers (only while some stand in the fire)
 		{
+			const Int kind = REMASTER_FLAME_KIND_FIRST + pass % kinds;
+			const Bool laid = pass < kinds;
 			for (Int first = 0; ; first += MAX_POINTS_PER_GROUP)
 			{
-				const Int n = RemasterNewFire_FlameJets(kind, first, MAX_POINTS_PER_GROUP, boxC, boxE, &m_posBuffer->Get_Array()->X,
-					m_sizeBuffer->Get_Array(), &m_RGBABuffer->Get_Array()->X, s_newFireFrames->Get_Array(), m_angleBuffer->Get_Array(), &s_flameAxes->X);
+				const Int n = RemasterNewFire_FlameJets(kind, laid, first, MAX_POINTS_PER_GROUP, boxC, boxE, &m_posBuffer->Get_Array()->X,
+					m_sizeBuffer->Get_Array(), &m_RGBABuffer->Get_Array()->X, s_newFireFrames->Get_Array(), m_angleBuffer->Get_Array(), &s_flameAxes->X, &s_flamePlanes->X);
 				if (n > 0)
 				{
 					TextureClass *jetTexture = RemasterNewFire_Texture(kind);
@@ -1638,7 +1645,9 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 					m_batchBillboard = true;
 					m_batchSoftClassic = true;	// a jet a few units over the ground is not to fade against it
 					pointCount = (UnsignedInt)n;
+					s_flameLaid = laid;
 					flushParticleBatch(rinfo, pointCount);
+					s_flameLaid = false;
 				}
 				if (n < MAX_POINTS_PER_GROUP)
 					break;
@@ -1819,6 +1828,7 @@ void W3DParticleSystemManager::flushParticleBatch(RenderInfoClass& rinfo, Unsign
 			m_pointGroup->Set_Shader(fireShader);
 			m_pointGroup->Set_Frame_Row_Column_Count_Log2(fireKind >= REMASTER_FLAME_KIND_FIRST ? 3 : 2);
 			m_pointGroup->Set_Point_Axes(fireKind >= REMASTER_FLAME_KIND_FIRST ? s_flameAxes : nullptr);
+			m_pointGroup->Set_Point_Planes(s_flameLaid ? s_flamePlanes : nullptr);
 			RemasterNewFire_NoteDrawn(fireKind, pointCount);
 		}
 
@@ -1836,6 +1846,7 @@ void W3DParticleSystemManager::flushParticleBatch(RenderInfoClass& rinfo, Unsign
 		{
 			m_pointGroup->Set_Frame_Row_Column_Count_Log2(0);
 			m_pointGroup->Set_Point_Axes(nullptr);
+			m_pointGroup->Set_Point_Planes(nullptr);
 		}
 
 		pointCount = 0;

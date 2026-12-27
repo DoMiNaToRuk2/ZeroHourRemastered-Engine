@@ -72,9 +72,10 @@ Bool RemasterNewFire_FlameNote(ParticleSystem* sys, Int role);
 Bool RemasterNewFire_FlameParticle(Int kind, Int role, Particle* p, Real* pos, Real* size, Real* rgba, UnsignedByte* frame, UnsignedByte* turn, Real* axis);
 
 /// The jets themselves (and the smoke over their hits) of one picture kind: puffs from number "first" on, at most "room".
-/// Returns how many were written; fewer than room = that was all. box = the visible box (centre, half size).
-Int RemasterNewFire_FlameJets(Int kind, Int first, Int room, const Real* boxCentre, const Real* boxExtent,
-	Real* pos, Real* size, Real* rgba, UnsignedByte* frame, UnsignedByte* turn, Real* axis);
+/// Returns how many were written; fewer than room = that was all. laid = those laid on the ground
+/// around soldiers (asked for first), plane = the ground there (PointGroupClass::Set_Point_Planes). box = the visible box (centre, half size).
+Int RemasterNewFire_FlameJets(Int kind, Bool laid, Int first, Int room, const Real* boxCentre, const Real* boxExtent,
+	Real* pos, Real* size, Real* rgba, UnsignedByte* frame, UnsignedByte* turn, Real* axis, Real* plane);
 
 /// The lit ground at the feet of the fire walls drawn this frame: soft round patches lying flat (at most "room"), one plain
 /// picture, adding light. Writes how many; returns the picture (null = none).

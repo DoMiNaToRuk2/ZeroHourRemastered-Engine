@@ -190,7 +190,7 @@ inline void field(int cell, float u, float v, float* heat, float* cover)
 		const float t = (float)(cell - CELL_FLAME) / (float)(FLAME_AGES - 1);
 		const float climb = t * 2.1f, mid = fabsf(u);
 		u += 0.14f;	// (the fire of this noise burns a little to the right: into the middle of the cell)
-		const float foot = 0.92f - 0.50f * u * u - 0.36f * fbm(u * 4.3f + 401.0f, t * 1.1f, 3.0f, 3);
+		const float foot = 0.87f - 0.38f * u * u - 0.44f * smooth(0.28f, 0.72f, fbm(u * 5.2f + 401.0f, t * 1.1f, 3.0f, 3));
 		const float up0 = clamp01((foot - v) / 1.72f);
 		// the air rolls: what is higher is pushed about more, in round swirls that climb with the fire
 		const float wx = fbm(u * 1.5f + 301.0f, v * 1.25f + climb, t * 0.8f, 3) - 0.5f;
@@ -253,6 +253,7 @@ struct Puff
 	float size;		///< full width (across the axis); below 0 with a turned-round axis = the picture mirrored
 	float rgba[4];
 	unsigned char cell, turn;
+	float plane[4];	///< what it is laid back on (see PointGroupClass::Set_Point_Planes; plane[0] = 0: nothing)
 };
 
 inline void set3(float* o, float x, float y, float z) { o[0] = x; o[1] = y; o[2] = z; }
@@ -476,14 +477,16 @@ struct View
 	float eye[3];	///< where it is
 };
 
-/// Soldiers near a flamethrower's fire must stay recognisable: a puff that would be painted over one is moved straight away from
-/// the eye until it stands just behind him. On the screen it keeps its place and size (it grows by as much as it is farther
-/// away), so nothing jumps; only what covers what changes. One in ten stays in front, faint: he is burning.
-/// feet = n soldiers, x y z each; most = how much thinner (0..1).
-/// thin = it is not moved, only made thinner there (the jet). What reaches below his feet would be cut off by the ground there:
-/// it stays where it is and is made thinner too.
-inline void behindSoldiers(Puff& p, const float* feet, int n, const View& view, unsigned id, bool thin, float most)
+/// Soldiers near a flamethrower's fire must stay recognisable: a puff that would be painted over one is laid back onto the ground
+/// they stand on, along the player's line of sight. On the screen it keeps its place, size and strength, so nothing jumps and no
+/// fire is lost; only what covers what changes: the fire is now around and between the soldiers. A share stays in front as light
+/// that covers little: they are burning.
+/// feet = n soldiers, x y z each. front = the share (0..1) that stays in front. lay[0] = how much of the way
+/// it goes (0 = it stays where it is, 1 = it lies on the ground), lay[1] = the height the nearest of them stands at.
+inline void behindSoldiers(Puff& p, const float* feet, int n, const View& view, unsigned id, float front, float* lay)
 {
+	lay[0] = 0.0f;
+	lay[1] = 0.0f;
 	float to[3] = { p.pos[0] - view.eye[0], p.pos[1] - view.eye[1], p.pos[2] - view.eye[2] };
 	const float deep = to[0] * view.ahead[0] + to[1] * view.ahead[1] + to[2] * view.ahead[2];
 	if (n <= 0 || deep < 20.0f)
@@ -498,8 +501,7 @@ inline void behindSoldiers(Puff& p, const float* feet, int n, const View& view, 
 	}
 	const float wide = 0.40f * fabsf(p.size), al = sqrtf(ax * ax + ay * ay);
 	const float hx = al > 0.01f ? 0.8f * fabsf(ax) + wide * fabsf(ay) / al : wide, hy = al > 0.01f ? 0.8f * fabsf(ay) + wide * fabsf(ax) / al : wide;
-	float push = 0.0f, over = 0.0f, below = 0.0f;
-	const float tx = thin ? hx + 3.0f : 0.55f * hx, ty = thin ? hy + 5.0f : 0.75f * hy;	// (its edges are nearly clear)
+	float over = 0.0f;
 	for (int i = 0; i < n; ++i)
 	{
 		float f[3], bz = 0.0f, bx = 0.0f, by = 0.0f;
@@ -508,8 +510,8 @@ inline void behindSoldiers(Puff& p, const float* feet, int n, const View& view, 
 			f[c] = feet[i * 3 + c] - view.eye[c];
 			bz += f[c] * view.ahead[c];
 		}
-		const float need = bz + 2.5f - deep;
-		if (need <= 0.0f || need > 50.0f)
+		const float need = bz + 14.0f - deep;	// (well behind him: the ground there is what holds it)
+		if (need <= 0.0f || need > 61.0f)
 			continue;
 		f[2] += 6.0f;	// his middle
 		for (int c = 0; c < 3; ++c)
@@ -518,31 +520,24 @@ inline void behindSoldiers(Puff& p, const float* feet, int n, const View& view, 
 			by += f[c] * view.up[c];
 		}
 		const float k = bz / deep;
-		const float dx = fabsf(px * k - bx), dy = fabsf(py * k - by), near_ = 1.0f - smooth(36.0f, 50.0f, need);
+		const float dx = fabsf(px * k - bx), dy = fabsf(py * k - by), near_ = 1.0f - smooth(47.0f, 61.0f, need);
 		const float w = (1.0f - smooth(hx + 3.0f, hx + 9.0f, dx)) * (1.0f - smooth(hy + 5.0f, hy + 12.0f, dy)) * near_;
-		const float on = (1.0f - smooth(tx, tx + 6.0f, dx)) * (1.0f - smooth(ty, ty + 7.0f, dy)) * near_;
-		const float all = need * smooth(0.0f, 0.25f, w);	// (all the way at once: half way it would still be painted over him)
-		push = push > all ? push : all;
-		if (w > 0.0f)	// how much of it is below his feet
+		if (w > over)
 		{
-			const float b = clamp01((by - 6.0f * view.up[2] - (py * k - hy)) / (2.0f * hy + 0.01f));
-			below = below > b ? below : b;
+			over = w;
+			lay[1] = feet[i * 3 + 2];
 		}
-		over = over > on ? over : on;
 	}
-	const bool few = rnd(id, 71) < 0.10f;
-	const float dim = 1.0f - most * over * (thin ? 1.0f : (few ? 0.9f : smooth(0.0f, 0.14f, below)));
-	for (int c = 0; c < 4; ++c)
-		p.rgba[c] *= dim;
-	if (thin || few || below > 0.14f || push <= 0.0f)
+	if (over <= 0.0f)
 		return;
-	const float k = 1.0f + push / deep;
-	for (int c = 0; c < 3; ++c)
+	if (rnd(id, 71) < front)
 	{
-		p.pos[c] = view.eye[c] + to[c] * k;
-		p.axis[c] *= k;
+		const float light = 1.0f - 0.56f * over, cover = 1.0f - 0.88f * over;
+		for (int c = 0; c < 4; ++c)
+			p.rgba[c] *= c < 3 ? light : cover;
+		return;
 	}
-	p.size *= k;
+	lay[0] = smooth(0.0f, 0.25f, over);	// (soon all the way: half way it would still be painted over him)
 }
 
 /// One of the game's own particles of the flamethrower. in p: its place (pos), its drawn size (size), its turn; velocity per
@@ -676,7 +671,7 @@ inline bool particlePuff(Role role, Puff& p, const float* vel, float age, float 
 	}
 }
 
-const int WALL_EXTRAS = 1;	///< at most
+const int WALL_EXTRAS = 2;	///< at most
 
 /// The warm light of a fire wall on the ground at its feet: soft round patches lying on the ground (their own picture, under
 /// the units). The flames within one square of the map share one patch: few patches, and it brightens and fades smoothly.
@@ -709,17 +704,18 @@ inline int wallExtras(const float* pos, float age, unsigned id, float ground, bo
 {
 	const float r0 = rnd(id, 11), r1 = rnd(id, 12), r2 = rnd(id, 13);
 	int n = 0;
-	if (id % 4u == 1)
+	if (rnd(id, 14) < 0.15f)	// (by chance, not every so many: the flames stand in a row)
 	{
 		// smoke: starts in the tips, rolls away with the wind
-		const float k = 0.30f * smooth(0.10f, 0.45f, age) * (1.0f - smooth(0.50f, 1.0f, age));
+		const float r3 = rnd(id, 15), r4 = rnd(id, 16), r5 = rnd(id, 17), start = 0.05f + 0.25f * r5;
+		const float k = (0.13f + 0.10f * r3) * smooth(start, start + 0.35f, age) * (1.0f - smooth(0.50f, 1.0f, age));
 		if (k > 0.004f)
 		{
 			Puff& p = out[n++];
-			set3(p.pos, pos[0] + (r0 - 0.5f) * 10.0f + 7.0f * age, pos[1] + (r1 - 0.5f) * 10.0f + 4.0f * age, ground + 20.0f + 8.0f * r2 + 24.0f * age);
-			// a wisp: long, leaning with the wind, each its own way
-			p.size = 9.0f + 11.0f * age;
-			set3(p.axis, (0.35f + 0.7f * (r1 - 0.5f)) * p.size, (0.20f + 0.7f * (r0 - 0.5f)) * p.size, 1.05f * p.size);
+			set3(p.pos, pos[0] + (r0 - 0.5f) * 26.0f + 7.0f * age, pos[1] + (r1 - 0.5f) * 26.0f + 4.0f * age, ground + 16.0f + 16.0f * r2 + (16.0f + 14.0f * r4) * age);
+			// a loose cloud, each of its own size and shape, turned its own way
+			p.size = (0.65f + 0.75f * r4) * (15.0f + 17.0f * age);
+			set3(p.axis, 0.0f, 0.0f, 0.0f);
 			p.cell = (unsigned char)(CELL_SMOKE + (int)(r2 * 2.999f));
 			p.turn = (unsigned char)(r0 * 255.0f + 14.0f * age);
 			tint(p, k, k);
@@ -731,7 +727,7 @@ inline int wallExtras(const float* pos, float age, unsigned id, float ground, bo
 			}
 		}
 	}
-	else if (id % 4u == 3)
+	if (id % 4u == 3)
 	{
 		// a spark torn off the top
 		const float k = smooth(0.12f, 0.25f, age) * (1.0f - smooth(0.60f, 1.0f, age)), swing = 6.2831853f * (r1 + 0.8f * age);
