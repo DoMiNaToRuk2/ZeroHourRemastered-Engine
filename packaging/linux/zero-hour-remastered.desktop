@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Zero Hour Remastered
+Comment=Unofficial Linux build, needs your own copy of the game
+Exec=genonline_zerohour
+Icon=zero-hour-remastered
+Categories=Game;StrategyGame;
+Terminal=false

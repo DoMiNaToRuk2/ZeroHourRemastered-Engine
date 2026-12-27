@@ -785,6 +785,9 @@ void W3DShroud::remasterSmoothFree()
 void W3DShroud::remasterSmoothUpdate()
 {
 	m_smoothActive = FALSE;
+#if defined(GGC_RENDER_BACKEND_BGFX)
+	return;	// the smooth picture is copied through a D3D8 surface: bgfx draws the classic one
+#endif
 	if (!m_smoothLevels || !m_pDstTexture || m_dstTextureWidth <= 0 || m_dstTextureHeight <= 0 || !RemasterSmoothShroud_On())
 		return;
 #if defined(RTS_DEBUG)

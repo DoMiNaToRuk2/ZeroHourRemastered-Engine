@@ -2893,6 +2893,10 @@ void DX8Wrapper::Draw(
 	unsigned short min_vertex_index,
 	unsigned short vertex_count)
 {
+#if defined(GGC_RENDER_BACKEND_BGFX)
+	// There is no D3D8 device or caps under bgfx: an effect that still draws through DX8Wrapper is skipped.
+	if (CurrentCaps == nullptr) return;
+#endif
 	if (DrawPolygonLowBoundLimit && DrawPolygonLowBoundLimit>=polygon_count) return;
 
 	DX8_THREAD_ASSERT();
@@ -3043,6 +3047,10 @@ void DX8Wrapper::Draw_Strip(
 void DX8Wrapper::Apply_Render_State_Changes()
 {
 	SNAPSHOT_SAY(("DX8Wrapper::Apply_Render_State_Changes()"));
+#if defined(GGC_RENDER_BACKEND_BGFX)
+	// There is no D3D8 device or caps under bgfx: an effect that still draws through DX8Wrapper is skipped.
+	if (CurrentCaps == nullptr) return;
+#endif
 
 	if (!render_state_changed) return;
 	if (render_state_changed&SHADER_CHANGED) {

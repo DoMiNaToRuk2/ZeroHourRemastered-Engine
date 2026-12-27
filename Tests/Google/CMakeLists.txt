@@ -12,6 +12,10 @@ if(RTS_BUILD_ZEROHOUR)
     if(RTS_NEEDS_LEGACY_MEDIA)
         target_link_libraries(z_googletest PRIVATE z_wwaudio)
     endif()
+    if(NOT WIN32)
+        # The tests rely on the Windows header, which the compat folder stands in for.
+        target_compile_options(z_googletest PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-include$<SEMICOLON>windows.h>)
+    endif()
     add_test(NAME z_googletest COMMAND z_googletest)
 endif()
 

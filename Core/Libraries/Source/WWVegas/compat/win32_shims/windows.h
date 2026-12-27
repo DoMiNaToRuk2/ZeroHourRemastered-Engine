@@ -645,9 +645,20 @@ inline UINT GetACP() { return CP_UTF8; }
 #define ERROR_SUCCESS 0
 #endif
 
-inline int MessageBox(HWND, const char *, const char *, unsigned long) { return 0; }
-inline int MessageBoxA(HWND, const char *, const char *, unsigned long) { return 0; }
-inline int MessageBoxW(HWND, const wchar_t *, const wchar_t *, unsigned long) { return 0; }
+// SDL3Main.cpp shows the message. Programs without it print the text only.
+extern "C" void GgcHostMessageBox(const char *text, const char *title) __attribute__((weak));
+inline int MessageBoxA(HWND, const char *text, const char *title, unsigned long)
+{
+    fprintf(stderr, "%s: %s\n", title ? title : "", text ? text : "");
+    if (GgcHostMessageBox != nullptr)
+        GgcHostMessageBox(text ? text : "", title ? title : "");
+    return 0;
+}
+inline int MessageBox(HWND window, const char *text, const char *title, unsigned long type) { return MessageBoxA(window, text, title, type); }
+inline int MessageBoxW(HWND window, const wchar_t *text, const wchar_t *title, unsigned long type)
+{
+    return MessageBoxA(window, text ? std::filesystem::path(text).string().c_str() : "", title ? std::filesystem::path(title).string().c_str() : "", type);
+}
 inline int ShowWindow(HWND, int) { return 0; }
 inline DWORD GetModuleFileNameW(HMODULE, wchar_t *filename, DWORD size)
 {
@@ -1506,7 +1517,9 @@ static inline BOOL MoveFileExA(const char *from, const char *to, DWORD)
 // GenOnline @fix bobtista 03/12/2026 libc++ has no utc_clock yet. The client uses it for elapsed times and
 // timestamps, so the system clock stands in. It runs without leap seconds, about 27 seconds behind utc_clock.
 #include <chrono>
-#if !defined(__cpp_lib_chrono) || __cpp_lib_chrono < 201907L
+// libstdc++ 13 has utc_clock in C++20 but reports the older feature value.
+#if (!defined(__cpp_lib_chrono) || __cpp_lib_chrono < 201907L) && \
+    !(defined(_GLIBCXX_RELEASE) && _GLIBCXX_RELEASE >= 13 && __cplusplus >= 202002L)
 namespace std
 {
 namespace chrono
@@ -1515,6 +1528,47 @@ typedef system_clock utc_clock;
 }
 }
 #endif
+
+#ifndef _SW_INVALID
+#define _SW_INEXACT 0x00000001
+#define _SW_UNDERFLOW 0x00000002
+#define _SW_OVERFLOW 0x00000004
+#define _SW_ZERODIVIDE 0x00000008
+#define _SW_INVALID 0x00000010
+#define _SW_DENORMAL 0x00080000
+#endif
+
+#ifndef WAIT_ABANDONED
+#define WAIT_ABANDONED 0x80
+#endif
+#ifndef WAIT_FAILED
+#define WAIT_FAILED 0xFFFFFFFFu
+#endif
+static inline BOOL ReleaseMutex(HANDLE) { return TRUE; }
+
+typedef WIN32_FIND_DATA WIN32_FIND_DATAA;
+static inline HANDLE FindFirstFileA(const char *pattern, WIN32_FIND_DATAA *data) { return FindFirstFile(pattern, data); }
+static inline BOOL FindNextFileA(HANDLE find, WIN32_FIND_DATAA *data) { return FindNextFile(find, data); }
+static inline DWORD GetFileAttributesA(const char *path) { return GetFileAttributes(NormalizeWin32PathForHost(path).c_str()); }
+static inline BOOL RemoveDirectoryA(const char *path) { return ::rmdir(NormalizeWin32PathForHost(path).c_str()) == 0; }
+static inline BOOL MoveFileA(const char *from, const char *to)
+{
+    const std::string target = NormalizeWin32PathForHost(to);
+    return ::access(target.c_str(), F_OK) != 0 && ::rename(NormalizeWin32PathForHost(from).c_str(), target.c_str()) == 0;
+}
+
+#ifndef LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR
+#define LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR 0x00000100
+#endif
+
+static inline HMODULE LoadLibraryExA(const char *path, HANDLE file, DWORD flags) { return LoadLibraryEx(path, file, flags); }
+static inline void OutputDebugStringA(const char *text) { fputs(text, stderr); }
+static inline int _fseeki64(FILE *file, long long offset, int origin) { return fseeko(file, static_cast<off_t>(offset), origin); }
+static inline long long _ftelli64(FILE *file) { return ftello(file); }
+
+template <typename T> static inline T InterlockedIncrement(volatile T *value) { return __atomic_add_fetch(value, 1, __ATOMIC_SEQ_CST); }
+template <typename T> static inline T InterlockedDecrement(volatile T *value) { return __atomic_sub_fetch(value, 1, __ATOMIC_SEQ_CST); }
+template <typename T, typename V> static inline T InterlockedExchange(volatile T *target, V value) { return __atomic_exchange_n(target, static_cast<T>(value), __ATOMIC_SEQ_CST); }
 
 static inline unsigned long long GetTickCount64()
 {

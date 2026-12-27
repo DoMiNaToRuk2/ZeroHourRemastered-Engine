@@ -155,10 +155,10 @@ void W3DRemasterTracerGlow::Render(RenderInfoClass& rinfo)
 	// plain colour, added to the picture, depth tested but not written, both faces (the strip always faces the camera)
 	ShaderClass shader = ShaderClass::_PresetAdditiveSolidShader;
 	shader.Set_Cull_Mode(ShaderClass::CULL_MODE_DISABLE);
-	DX8Wrapper::Set_Shader(shader);
-	DX8Wrapper::Set_Texture(0, nullptr);
+	Renderer::Set_Shader(shader);
+	Renderer::Set_Texture(0, nullptr);
 	VertexMaterialClass *vm = VertexMaterialClass::Get_Preset(VertexMaterialClass::PRELIT_DIFFUSE);
-	DX8Wrapper::Set_Material(vm);
+	Renderer::Set_Material(vm);
 	REF_PTR_RELEASE(vm);
 
 	// the corners are world places already
@@ -192,9 +192,9 @@ void W3DRemasterTracerGlow::Render(RenderInfoClass& rinfo)
 		RemasterGlowTracers::streakIndices(mem);
 	}
 
-	DX8Wrapper::Set_Vertex_Buffer(vb);
-	DX8Wrapper::Set_Index_Buffer(ib, 0);
-	DX8Wrapper::Draw_Triangles(0, RemasterGlowTracers::INDEX_COUNT / 3, 0, RemasterGlowTracers::VERTEX_COUNT);
+	Renderer::Set_Vertex_Buffer(vb);
+	Renderer::Set_Index_Buffer(ib, 0);
+	Renderer::Draw_Triangles(0, RemasterGlowTracers::INDEX_COUNT / 3, 0, RemasterGlowTracers::VERTEX_COUNT);
 	++s_drawn;
 }
 

@@ -8,12 +8,17 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "Common/File.h"
+#include "Common/file.h"
 #include "Common/FileSystem.h"
 #include "Common/GlobalData.h"
 #include "Compression.h"
 #include "GameClient/RemasterMapPack.h"
 #include "GameNetwork/GenOnline/GenOnlineInclude.h"	// NetworkLog (release log)
+
+#if !defined(_WIN32)
+// The paths are built with backslashes and the C runtime of the host wants slashes.
+#define fopen(path, mode) fopen(NormalizeWin32PathForHost(path).c_str(), mode)
+#endif
 
 namespace
 {
@@ -296,6 +301,7 @@ static void installMaps()
 	const std::string listPath = mapsDir + kListName;
 
 	std::string packLine;
+#if defined(_WIN32)
 	WIN32_FILE_ATTRIBUTE_DATA info;
 	const bool havePack = GetFileAttributesExA(packPath.c_str(), GetFileExInfoStandard, &info) != 0;
 	if (havePack)
@@ -305,6 +311,16 @@ static void installMaps()
 			(unsigned)info.ftLastWriteTime.dwLowDateTime);
 		packLine = text;
 	}
+#else
+	struct stat info;
+	const bool havePack = stat(NormalizeWin32PathForHost(packPath.c_str()).c_str(), &info) == 0;
+	if (havePack)
+	{
+		char text[96];
+		snprintf(text, sizeof(text), "pack %llu %llx", (unsigned long long)info.st_size, (unsigned long long)info.st_mtime);
+		packLine = text;
+	}
+#endif
 
 	std::set<std::string> given;
 	std::string lastPack;

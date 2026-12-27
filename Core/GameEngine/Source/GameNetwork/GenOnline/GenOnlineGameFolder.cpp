@@ -10,6 +10,7 @@
 #include <windows.h>
 #if !defined(_WIN32)
 #include <filesystem>
+#include <fstream>
 #include <strings.h>
 #if defined(__APPLE__)
 #include <mach-o/dyld.h>
@@ -181,7 +182,40 @@ namespace
 	// Only the default Steam library is checked, a game in another library is found through the launcher or the registry.
 	std::wstring SteamFolder(const char* game)
 	{
-#if !defined(_WIN32)
+#if defined(__linux__)
+		// Steam installs the Windows game for Proton. Its libraries are listed in libraryfolders.vdf.
+		const char* home = getenv("HOME");
+		if (home == nullptr || home[0] == '\0')
+		{
+			return std::wstring();
+		}
+		const char* const roots[] = {"/.local/share/Steam", "/.steam/steam", "/.var/app/com.valvesoftware.Steam/.local/share/Steam"};
+		for (const char* root : roots)
+		{
+			std::vector<std::filesystem::path> libraries{std::filesystem::path(std::string(home) + root)};
+			std::ifstream list(libraries[0] / "steamapps" / "libraryfolders.vdf");
+			for (std::string line; std::getline(list, line);)
+			{
+				const size_t key = line.find("\"path\"");
+				const size_t first = key == std::string::npos ? key : line.find('"', key + 6);
+				const size_t last = first == std::string::npos ? first : line.find('"', first + 1);
+				if (last != std::string::npos)
+				{
+					libraries.push_back(std::filesystem::path(line.substr(first + 1, last - first - 1)));
+				}
+			}
+			for (const std::filesystem::path& library : libraries)
+			{
+				const std::filesystem::path folder = library / "steamapps" / "common" / "Command & Conquer Generals - Zero Hour";
+				std::error_code error;
+				if (std::filesystem::is_directory(folder, error))
+				{
+					return (strcmp(game, "generals") == 0 ? folder / "ZH_Generals" : folder).wstring();
+				}
+			}
+		}
+		return std::wstring();
+#elif !defined(_WIN32)
 		// Steam ships the game for Windows only, so there is no native Steam folder to check.
 		(void)game;
 		return std::wstring();
@@ -367,6 +401,14 @@ namespace GenOnlineGameFolder
 		{
 			return "executable folder";
 		}
+#if defined(__linux__)
+		// An AppImage runs from a mount point, APPIMAGE names the file the player started.
+		const char* appImage = getenv("APPIMAGE");
+		if (appImage != nullptr && UseZeroHourFolder(std::filesystem::path(appImage).parent_path().wstring()))
+		{
+			return "AppImage folder";
+		}
+#endif
 		if (UseZeroHourFolder(Widen(Configured(game))))
 		{
 			return "settings.client.json";

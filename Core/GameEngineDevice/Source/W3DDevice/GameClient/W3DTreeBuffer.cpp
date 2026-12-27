@@ -1822,8 +1822,8 @@ void W3DTreeBuffer::drawTrees(CameraClass* camera, RefRenderObjListIterator* pDy
 	//#define DEBUG_TEXTURE 1
 #ifdef DEBUG_TEXTURE // Draw the combined texture for debugging. jba. [4/21/2003]
 	// Setup the vertex buffer, shader & texture.
-	DX8Wrapper::Set_Shader(detailAlphaShader);
-	DX8Wrapper::Set_Texture(0, m_treeTexture);
+	Renderer::Set_Shader(detailAlphaShader);
+	Renderer::Set_Texture(0, m_treeTexture);
 	DynamicIBAccessClass ib_access(BUFFER_TYPE_DYNAMIC_DX8, 6);
 	//draw an infinite sky plane
 	DynamicVBAccessClass vb_access(BUFFER_TYPE_DYNAMIC_DX8, DX8_FVF_XYZNDUV2, 4);
@@ -1875,49 +1875,52 @@ void W3DTreeBuffer::drawTrees(CameraClass* camera, RefRenderObjListIterator* pDy
 		}
 	}
 
-	DX8Wrapper::Set_Index_Buffer(ib_access, 0);
-	DX8Wrapper::Set_Vertex_Buffer(vb_access);
+	Renderer::Set_Index_Buffer(ib_access, 0);
+	Renderer::Set_Vertex_Buffer(vb_access);
 
 	Matrix3D tm(1);
 	Renderer::Set_Transform(RenderTransform_World, tm);
 
-	DX8Wrapper::Draw_Triangles(0, 2, 0, 4);	//draw a quad, 2 triangles, 4 verts
+	Renderer::Draw_Triangles(0, 2, 0, 4);	//draw a quad, 2 triangles, 4 verts
 #endif
 
 
 	if (m_curNumTreeIndices[0] == 0) {
 		return;
 	}
-	DX8Wrapper::Set_Shader(detailAlphaShader);
+	Renderer::Set_Shader(detailAlphaShader);
 
-	DX8Wrapper::Set_Texture(0, m_treeTexture);
-	DX8Wrapper::Set_Texture(1, nullptr);
-	DX8Wrapper::Set_DX8_Texture_Stage_State(0, D3DTSS_TEXCOORDINDEX, 0);
-	DX8Wrapper::Set_DX8_Texture_Stage_State(1, D3DTSS_TEXCOORDINDEX, 1);
+	Renderer::Set_Texture(0, m_treeTexture);
+	Renderer::Set_Texture(1, nullptr);
+	Renderer::Set_Texture_Coord_Source(0, RenderTexcoordSource_MeshUV, 0);
+	Renderer::Set_Texture_Coord_Source(1, RenderTexcoordSource_MeshUV, 1);
 	// Draw all the trees.
-	DX8Wrapper::Apply_Render_State_Changes();
+	Renderer::Apply_Render_State_Changes();
 	W3DShaderManager::setShroudTex(1);
-	DX8Wrapper::Apply_Render_State_Changes();
+	Renderer::Apply_Render_State_Changes();
 
 	if (m_dwTreeVertexShader) {
-		D3DXMATRIX matProj, matView, matWorld;
-		DX8Wrapper::_Get_DX8_Transform(D3DTS_WORLD, matWorld);
-		DX8Wrapper::_Get_DX8_Transform(D3DTS_VIEW, matView);
-		DX8Wrapper::_Get_DX8_Transform(D3DTS_PROJECTION, matProj);
+		Matrix4x4 worldTransform, viewTransform, projTransform;
+		Renderer::Get_Transform(RenderTransform_World, worldTransform);
+		Renderer::Get_Transform(RenderTransform_View, viewTransform);
+		Renderer::Get_Transform(RenderTransform_Projection, projTransform);
+		D3DXMATRIX matProj = To_D3DMATRIX(projTransform);
+		D3DXMATRIX matView = To_D3DMATRIX(viewTransform);
+		D3DXMATRIX matWorld = To_D3DMATRIX(worldTransform);
 		D3DXMATRIX mat;
 		D3DXMatrixMultiply(&mat, &matView, &matProj);
 		D3DXMatrixMultiply(&mat, &matWorld, &mat);
 		D3DXMatrixTranspose(&mat, &mat);
 
 		// c4  - Composite World-View-Projection Matrix
-		DX8Wrapper::_Get_D3D_Device8()->SetVertexShaderConstant(4, &mat, 4);
+		Renderer::Set_Vertex_Shader_Constant(4, &mat, 4);
 		Vector4 noSway(0, 0, 0, 0);
-		DX8Wrapper::_Get_D3D_Device8()->SetVertexShaderConstant(8, &noSway, 1);
+		Renderer::Set_Vertex_Shader_Constant(8, &noSway, 1);
 
 		// c8 - c8+MAX_SWAY_TYPES - the sway amount.
 		for (i = 0; i < MAX_SWAY_TYPES; i++) {
 			Vector4 sway4(swayFactor[i].X, swayFactor[i].Y, swayFactor[i].Z, 0);
-			DX8Wrapper::_Get_D3D_Device8()->SetVertexShaderConstant(9 + i, &sway4, 1);
+			Renderer::Set_Vertex_Shader_Constant(9 + i, &sway4, 1);
 		}
 
 		// Zero Hour Remastered (wind, RemasterWind): c9..c29 = the shared client wind's 21 entries (7 bands across the wind x 3
@@ -1936,7 +1939,7 @@ void W3DTreeBuffer::drawTrees(CameraClass* camera, RefRenderObjListIterator* pDy
 				}
 				Vector4 sway4(classic.X + windWeight * (wind[0] - classic.X), classic.Y + windWeight * (wind[1] - classic.Y),
 					classic.Z + windWeight * (wind[2] - classic.Z), 0);
-				DX8Wrapper::_Get_D3D_Device8()->SetVertexShaderConstant(8 + slot, &sway4, 1);
+				Renderer::Set_Vertex_Shader_Constant(8 + slot, &sway4, 1);
 			}
 		}
 
@@ -1951,20 +1954,20 @@ void W3DTreeBuffer::drawTrees(CameraClass* camera, RefRenderObjListIterator* pDy
 			xoffset = -(float)shroud->getDrawOriginX() + width;
 			yoffset = -(float)shroud->getDrawOriginY() + height;
 			Vector4 offset(xoffset, yoffset, 0, 0);
-			DX8Wrapper::_Get_D3D_Device8()->SetVertexShaderConstant(32, &offset, 1);
+			Renderer::Set_Vertex_Shader_Constant(32, &offset, 1);
 			width = 1.0f / (width * shroud->getTextureWidth());
 			height = 1.0f / (height * shroud->getTextureHeight());
 			offset.Set(width, height, 1, 1);
-			DX8Wrapper::_Get_D3D_Device8()->SetVertexShaderConstant(33, &offset, 1);
+			Renderer::Set_Vertex_Shader_Constant(33, &offset, 1);
 
 		}
 		else {
 			Vector4 offset(0, 0, 0, 0);
-			DX8Wrapper::_Get_D3D_Device8()->SetVertexShaderConstant(32, &offset, 1);
-			DX8Wrapper::_Get_D3D_Device8()->SetVertexShaderConstant(33, &offset, 1);
+			Renderer::Set_Vertex_Shader_Constant(32, &offset, 1);
+			Renderer::Set_Vertex_Shader_Constant(33, &offset, 1);
 		}
 
-		DX8Wrapper::Set_Vertex_Shader(m_dwTreeVertexShader);
+		Renderer::Set_Vertex_Shader(m_dwTreeVertexShader);
 		if (Renderer::Has_Shader_Pipeline())
 		{
 			// GenOnline bgfx tree shader constants (classic sway table; the RemasterWind table above is D3D-only).
@@ -1995,7 +1998,7 @@ void W3DTreeBuffer::drawTrees(CameraClass* camera, RefRenderObjListIterator* pDy
 			Renderer::Set_Tree_Vertex_Shader_Active(true);
 		}
 #if 0
-		DX8Wrapper::Set_Pixel_Shader(m_dwTreePixelShader);
+		Renderer::Set_Pixel_Shader(m_dwTreePixelShader);
 		// a.c. 6/16 - allow switching between normal and 2X mode for terrain
 		Real mulTwoX = 0.5f;
 		if (TheGlobalData && TheGlobalData->m_useOverbright)
@@ -2005,7 +2008,7 @@ void W3DTreeBuffer::drawTrees(CameraClass* camera, RefRenderObjListIterator* pDy
 
 	}
 	else {
-		DX8Wrapper::Set_Vertex_Shader(DX8_FVF_XYZNDUV1);
+		Renderer::Set_Vertex_Shader(DX8_FVF_XYZNDUV1);
 	}
 
 
@@ -2014,10 +2017,10 @@ void W3DTreeBuffer::drawTrees(CameraClass* camera, RefRenderObjListIterator* pDy
 		if (m_curNumTreeIndices[bNdx] == 0) {
 			break;
 		}
-		DX8Wrapper::Set_Index_Buffer(m_indexTree[bNdx], 0);
-		DX8Wrapper::Set_Vertex_Buffer(m_vertexTree[bNdx]);
+		Renderer::Set_Index_Buffer(m_indexTree[bNdx], 0);
+		Renderer::Set_Vertex_Buffer(m_vertexTree[bNdx]);
 		// Render the waving grass
-		DX8Wrapper::Apply_Render_State_Changes();
+		Renderer::Apply_Render_State_Changes();
 		if (m_dwTreeVertexShader) {
 #if defined(GGC_RENDER_BACKEND_BGFX)
 			Renderer::Set_Vertex_Shader(m_dwTreeVertexShader);
@@ -2031,13 +2034,13 @@ void W3DTreeBuffer::drawTrees(CameraClass* camera, RefRenderObjListIterator* pDy
 			DX8Wrapper::_Get_D3D_Device8()->SetTextureStageState(1, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
 #endif
 		}
-		DX8Wrapper::Draw_Triangles(0, m_curNumTreeIndices[bNdx] / 3, 0, m_curNumTreeVertices[bNdx]);
+		Renderer::Draw_Triangles(0, m_curNumTreeIndices[bNdx] / 3, 0, m_curNumTreeVertices[bNdx]);
 	}
 
-	DX8Wrapper::Set_Vertex_Shader(DX8_FVF_XYZNDUV1);
-	DX8Wrapper::Set_Pixel_Shader(0);
+	Renderer::Set_Vertex_Shader(DX8_FVF_XYZNDUV1);
+	Renderer::Set_Pixel_Shader(0);
 	Renderer::Set_Tree_Vertex_Shader_Active(false);
-	DX8Wrapper::Invalidate_Cached_Render_States();	//code above mucks around with W3D states so make sure we reset
+	Renderer::Invalidate_Cached_Render_States();	//code above mucks around with W3D states so make sure we reset
 
 }
 

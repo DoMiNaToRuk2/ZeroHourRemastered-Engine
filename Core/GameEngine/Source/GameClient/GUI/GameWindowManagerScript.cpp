@@ -213,11 +213,13 @@ static Bool s_zhrMenuWnd = FALSE;	///< the WND being parsed is in the Menus fold
 /// ... and it is loaded for the modern shell: the shell is up, or it is the score screen (pushed just before showShell)
 static Bool s_zhrModernShellWnd = FALSE;
 
+#if defined(_WIN32)
 static int CALLBACK zhrFontFaceFound( const LOGFONTA *, const TEXTMETRICA *, DWORD, LPARAM found )
 {
 	*(Bool *)found = TRUE;
 	return 0;	// stop at the first match
 }
+#endif
 
 static Bool zhrModernMenuFaceInstalled()
 {
@@ -225,6 +227,7 @@ static Bool zhrModernMenuFaceInstalled()
 	if( s_state < 0 )
 	{
 		Bool found = FALSE;
+#if defined(_WIN32)
 		HDC dc = ::GetDC( nullptr );
 		if( dc )
 		{
@@ -235,6 +238,7 @@ static Bool zhrModernMenuFaceInstalled()
 			::EnumFontFamiliesExA( dc, &lf, (FONTENUMPROCA)zhrFontFaceFound, (LPARAM)&found, 0 );
 			::ReleaseDC( nullptr, dc );
 		}
+#endif
 		s_state = found ? 1 : 0;
 		DEBUG_LOG(( "RemasterModernMenu: menu face '%s' %s", ZHR_MODERN_MENU_FACE, found ? "found" : "missing, keeping Arial" ));
 	}

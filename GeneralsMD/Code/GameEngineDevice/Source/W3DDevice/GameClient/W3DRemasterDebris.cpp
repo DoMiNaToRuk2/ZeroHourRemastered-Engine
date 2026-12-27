@@ -22,7 +22,7 @@
 #include <mmsystem.h>
 
 #include "Common/ArchiveFileSystem.h"
-#include "Common/File.h"
+#include "Common/file.h"
 #include "Common/FileSystem.h"
 #include "Common/GlobalData.h"
 #include "Common/ThingTemplate.h"
