@@ -188,25 +188,26 @@ inline void field(int cell, float u, float v, float* heat, float* cover)
 	{
 		// a standing flame of burning fuel: a broad, hot foot, a few tongues of different height that lean, curl and tear off
 		const float t = (float)(cell - CELL_FLAME) / (float)(FLAME_AGES - 1);
-		const float climb = t * 2.1f;
-		const float foot = 0.90f - 0.34f * u * u - 0.20f * fbm(u * 3.1f + 401.0f, t * 1.1f, 3.0f, 3);
+		const float climb = t * 2.1f, mid = fabsf(u);
+		u += 0.14f;	// (the fire of this noise burns a little to the right: into the middle of the cell)
+		const float foot = 0.92f - 0.50f * u * u - 0.36f * fbm(u * 4.3f + 401.0f, t * 1.1f, 3.0f, 3);
 		const float up0 = clamp01((foot - v) / 1.72f);
 		// the air rolls: what is higher is pushed about more, in round swirls that climb with the fire
-		const float wx = fbm(u * 1.5f + 301.0f, v * 1.45f + climb, t * 0.8f, 3) - 0.5f;
+		const float wx = fbm(u * 1.5f + 301.0f, v * 1.25f + climb, t * 0.8f, 3) - 0.5f;
 		const float wy = fbm(u * 1.7f + 337.0f, v * 1.45f + climb, t * 0.8f + 9.0f, 3) - 0.5f;
 		const float sx = fbm(u * 3.6f + 353.0f, v * 3.2f + climb * 1.7f, t * 1.2f, 3) - 0.5f;
-		const float uu = u + wx * (0.16f + 1.55f * up0) + sx * 0.62f * up0, up = up0 + (wy * 0.75f + sx * 0.20f) * smooth(0.10f, 0.55f, up0);
+		const float uu = u + wx * (0.12f + 1.25f * up0 * up0 + 0.25f * up0) + sx * 0.55f * up0, up = up0 + (wy * 0.75f + sx * 0.20f) * smooth(0.10f, 0.55f, up0);
 		// how high the fire stands here: two or three tongues, lower towards the sides
-		const float tall = (0.28f + 1.02f * smooth(0.28f, 0.72f, fbm(uu * 2.1f + 313.0f, t * 1.1f, 5.0f, 3))) * (1.0f - 0.72f * uu * uu);
+		const float tall = (0.28f + 1.02f * smooth(0.28f, 0.72f, fbm(uu * 2.9f + 313.0f, t * 1.1f, 5.0f, 3))) * (1.0f - 0.72f * uu * uu);
 		const float left = tall - up;	// distance to the flame's own edge above
-		const float side = (1.0f - smooth(0.52f, 0.86f, fabsf(u) + (sx + wx) * 0.35f)) * (1.0f - smooth(0.42f, 0.80f, fabsf(u)) * smooth(0.12f, 0.36f, up0))
-			* (1.0f - smooth(0.60f, 0.84f, fabsf(u)));	// (no thin arms standing at the sides)
+		const float side = (1.0f - smooth(0.42f - 0.16f * t, 0.76f - 0.20f * t, fabsf(u) + (sx + wx) * 0.35f)) * (1.0f - smooth(0.42f, 0.80f, fabsf(u)) * smooth(0.12f, 0.36f, up0))
+			* (1.0f - smooth(0.38f, 0.58f - 0.04f * t, mid));	// (no thin arms standing at the sides)
 		const float shape = smooth(0.0f, 0.24f, left) * side * smooth(0.0f, 0.10f, up0);
-		const float gaps = fbm(uu * 3.3f + 357.0f, up * 3.0f - climb * 1.9f, t * 1.7f, 4);
+		const float gaps = fbm(uu * 4.6f + 357.0f, up * 2.2f - climb * 1.9f, t * 1.7f, 4);
 		const float open = 0.34f + 0.08f * t;
 		body = shape * smooth(open, open + 0.16f, gaps + 0.55f * (1.0f - up0) * (1.0f - up0));
 		// hottest in the foot, deep red in the tips; rolling lumps inside
-		const float roll = fbm(uu * 5.4f + 303.0f, up * 4.2f - climb * 2.1f, t * 1.9f, 4);
+		const float roll = fbm(uu * 6.4f + 303.0f, up * 2.6f - climb * 2.1f, t * 1.9f, 4);
 		h = body * (0.30f + 0.78f * smooth(0.0f, 0.70f, left)) * (0.34f + 0.98f * smooth(0.30f, 0.66f, roll)) * (1.18f - 0.80f * up0) * (1.0f - 0.36f * t);
 		h = h > 0.17f * body ? h : 0.17f * body;
 		a = body * (0.66f + 0.24f * smooth(0.50f, 0.05f, up0)) * smooth(0.02f, 0.28f, h);	// (most solid at its foot)
@@ -471,7 +472,78 @@ struct View
 	float right[3], up[3];
 	bool soft;		///< soft particles are on (fire fades where it touches a unit; without them it would cover the unit)
 	float away[2];	///< level with the ground, away from the camera
+	float ahead[3];	///< the way the camera looks
+	float eye[3];	///< where it is
 };
+
+/// Soldiers near a flamethrower's fire must stay recognisable: a puff that would be painted over one is moved straight away from
+/// the eye until it stands just behind him. On the screen it keeps its place and size (it grows by as much as it is farther
+/// away), so nothing jumps; only what covers what changes. One in ten stays in front, faint: he is burning.
+/// feet = n soldiers, x y z each; most = how much thinner (0..1).
+/// thin = it is not moved, only made thinner there (the jet). What reaches below his feet would be cut off by the ground there:
+/// it stays where it is and is made thinner too.
+inline void behindSoldiers(Puff& p, const float* feet, int n, const View& view, unsigned id, bool thin, float most)
+{
+	float to[3] = { p.pos[0] - view.eye[0], p.pos[1] - view.eye[1], p.pos[2] - view.eye[2] };
+	const float deep = to[0] * view.ahead[0] + to[1] * view.ahead[1] + to[2] * view.ahead[2];
+	if (n <= 0 || deep < 20.0f)
+		return;
+	float ax = 0.0f, ay = 0.0f, px = 0.0f, py = 0.0f;
+	for (int c = 0; c < 3; ++c)
+	{
+		ax += p.axis[c] * view.right[c];
+		ay += p.axis[c] * view.up[c];
+		px += to[c] * view.right[c];
+		py += to[c] * view.up[c];
+	}
+	const float wide = 0.40f * fabsf(p.size), al = sqrtf(ax * ax + ay * ay);
+	const float hx = al > 0.01f ? 0.8f * fabsf(ax) + wide * fabsf(ay) / al : wide, hy = al > 0.01f ? 0.8f * fabsf(ay) + wide * fabsf(ax) / al : wide;
+	float push = 0.0f, over = 0.0f, below = 0.0f;
+	const float tx = thin ? hx + 3.0f : 0.55f * hx, ty = thin ? hy + 5.0f : 0.75f * hy;	// (its edges are nearly clear)
+	for (int i = 0; i < n; ++i)
+	{
+		float f[3], bz = 0.0f, bx = 0.0f, by = 0.0f;
+		for (int c = 0; c < 3; ++c)
+		{
+			f[c] = feet[i * 3 + c] - view.eye[c];
+			bz += f[c] * view.ahead[c];
+		}
+		const float need = bz + 2.5f - deep;
+		if (need <= 0.0f || need > 50.0f)
+			continue;
+		f[2] += 6.0f;	// his middle
+		for (int c = 0; c < 3; ++c)
+		{
+			bx += f[c] * view.right[c];
+			by += f[c] * view.up[c];
+		}
+		const float k = bz / deep;
+		const float dx = fabsf(px * k - bx), dy = fabsf(py * k - by), near_ = 1.0f - smooth(36.0f, 50.0f, need);
+		const float w = (1.0f - smooth(hx + 3.0f, hx + 9.0f, dx)) * (1.0f - smooth(hy + 5.0f, hy + 12.0f, dy)) * near_;
+		const float on = (1.0f - smooth(tx, tx + 6.0f, dx)) * (1.0f - smooth(ty, ty + 7.0f, dy)) * near_;
+		const float all = need * smooth(0.0f, 0.25f, w);	// (all the way at once: half way it would still be painted over him)
+		push = push > all ? push : all;
+		if (w > 0.0f)	// how much of it is below his feet
+		{
+			const float b = clamp01((by - 6.0f * view.up[2] - (py * k - hy)) / (2.0f * hy + 0.01f));
+			below = below > b ? below : b;
+		}
+		over = over > on ? over : on;
+	}
+	const bool few = rnd(id, 71) < 0.10f;
+	const float dim = 1.0f - most * over * (thin ? 1.0f : (few ? 0.9f : smooth(0.0f, 0.14f, below)));
+	for (int c = 0; c < 4; ++c)
+		p.rgba[c] *= dim;
+	if (thin || few || below > 0.14f || push <= 0.0f)
+		return;
+	const float k = 1.0f + push / deep;
+	for (int c = 0; c < 3; ++c)
+	{
+		p.pos[c] = view.eye[c] + to[c] * k;
+		p.axis[c] *= k;
+	}
+	p.size *= k;
+}
 
 /// One of the game's own particles of the flamethrower. in p: its place (pos), its drawn size (size), its turn; velocity per
 /// particle frame, age 0..1, glow = the brightest of the game's colour (0..1), ground = the ground's height below it.
@@ -524,8 +596,9 @@ inline bool particlePuff(Role role, Puff& p, const float* vel, float age, float 
 		int frame = (int)(age * age * 4.6f + r1 * 1.3f);	// hot for the first half, then it burns out
 		frame = frame > BILLOW_AGES - 1 ? BILLOW_AGES - 1 : frame;
 		p.size = full * (0.40f + 0.42f * sqrtf(age)) * (0.8f + 0.4f * r2) * (view.soft ? 0.74f : 0.64f);
-		if (id % 4u == 0)	// licks standing up out of the splash
+		if (id % 4u == 0)	// licks standing up out of the splash (they grow out of it: never one tongue alone)
 		{
+			p.size *= 0.45f + 0.55f * smooth(0.05f, 0.40f, age);
 			p.cell = (unsigned char)(CELL_FLAME + (int)(age * 11.0f + r1 * 4.0f));
 			for (int c = 0; c < 3; ++c)
 			{
@@ -570,40 +643,25 @@ inline bool particlePuff(Role role, Puff& p, const float* vel, float age, float 
 		if (k <= 0.01f)
 			return false;
 		// an old flame burns low before it goes out; it does not turn into a big pale ghost
-		const float low = 1.0f - 0.45f * smooth(0.55f, 1.0f, age);
+		const float low = (1.0f - 0.45f * smooth(0.55f, 1.0f, age)) * (0.55f + 0.45f * smooth(0.0f, 0.28f, age));	// (and it grows when it is new)
 		p.pos[2] = ground + (p.pos[2] - ground) * 0.10f * age;
-		const float in = (r2 - 0.5f) * 11.0f;	// not all in one line
-		const float along = (r0 - 0.5f) * 9.0f;
+		const float in = (r2 - 0.5f) * 13.0f;	// not all in one line, nor evenly spaced
+		const float along = (rnd(id, 7) - 0.5f) * 13.0f;
 		p.pos[0] += view.away[0] * in + view.right[0] * along;
 		p.pos[1] += view.away[1] * in + view.right[1] * along;
-		const float r4 = rnd(id, 4);
-		if (r4 < 0.34f)
-		{
-			// a third of them: burning fuel rolling low over the ground between the flames
-			p.cell = (unsigned char)(CELL_BILLOW + (int)(r2 * 2.999f) * BILLOW_AGES + (int)(0.7f + age * 4.0f + r1 * 1.6f));
-			p.size = full * (0.40f + 0.16f * r2) * low;
-			const float half = full * (0.40f + 0.12f * r0) * (r1 < 0.5f ? -1.0f : 1.0f);
-			for (int c = 0; c < 3; ++c)
-			{
-				p.pos[c] += view.up[c] * p.size * 0.40f;
-				p.axis[c] = view.right[c] * half;
-			}
-			tint(p, k * (0.80f + 0.20f * r0), (blue ? 0.92f : 0.80f) * k);
-			cooling(p, k * k * (0.55f + 0.45f * r0), blue);
-			wallFade(p, k, blue);
-			return true;
-		}
-		const int frame = (int)(age * 11.0f + r1 * 5.0f);
+		const int frame = (int)(age * 9.0f + rnd(id, 8) * 7.0f);	// (neighbours of one age do not look alike)
 		p.cell = (unsigned char)(CELL_FLAME + (frame > FLAME_AGES - 1 ? FLAME_AGES - 1 : frame));
 		// a few tower over the rest, most are middling; the tall ones are slimmer
 		const float high = r2 * r2;
-		p.size = full * (0.58f + 0.74f * high) * low;
-		const float half = full * (0.44f + 0.22f * r0 - 0.06f * high) * (r1 < 0.5f ? -1.0f : 1.0f);
-		const float lean = 0.44f * (rnd(id, 5) - 0.5f);	// no two stand quite alike
+		// a fifth of them are small: tongues licking up between the feet of the others
+		const bool little = rnd(id, 4) < 0.20f;
+		p.size = full * (little ? 0.42f + 0.16f * r2 : 0.66f + 0.74f * high) * low;
+		const float half = full * (little ? 0.18f + 0.08f * r0 : 0.38f + 0.18f * r0 - 0.04f * high) * (r1 < 0.5f ? -1.0f : 1.0f);
+		const float lean = 0.36f * (rnd(id, 5) - 0.5f);	// no two stand quite alike
 		for (int c = 0; c < 3; ++c)
 		{
 			p.pos[c] += view.up[c] * p.size * 0.42f;
-			p.axis[c] = (view.right[c] + view.up[c] * lean) * half;
+			p.axis[c] = (view.right[c] + view.up[c] * lean) * half * 1.04f;
 		}
 		if (r1 < 0.5f)
 			p.size = -p.size;	// half of them mirrored (axis and size both turned round)
@@ -638,7 +696,7 @@ inline void glowPatch(const Glow& g, Puff& p)
 	set3(p.axis, 0.0f, 0.0f, 0.0f);
 	p.size = 76.0f;
 	p.cell = p.turn = 0;
-	const float k = 0.60f * g.light / (g.light + 0.60f) * 1.6f;	// (never too much where walls cross)
+	const float k = 0.46f * g.light / (g.light + 0.60f);	// (never too much where walls cross)
 	p.rgba[0] = k * (g.blue ? 0.82f : 1.00f);
 	p.rgba[1] = k * (g.blue ? 0.36f : 0.40f);
 	p.rgba[2] = k * (g.blue ? 0.90f : 0.11f);
@@ -654,13 +712,14 @@ inline int wallExtras(const float* pos, float age, unsigned id, float ground, bo
 	if (id % 4u == 1)
 	{
 		// smoke: starts in the tips, rolls away with the wind
-		const float k = 0.36f * smooth(0.10f, 0.45f, age) * (1.0f - smooth(0.55f, 1.0f, age));
+		const float k = 0.30f * smooth(0.10f, 0.45f, age) * (1.0f - smooth(0.50f, 1.0f, age));
 		if (k > 0.004f)
 		{
 			Puff& p = out[n++];
 			set3(p.pos, pos[0] + (r0 - 0.5f) * 10.0f + 7.0f * age, pos[1] + (r1 - 0.5f) * 10.0f + 4.0f * age, ground + 20.0f + 8.0f * r2 + 24.0f * age);
-			set3(p.axis, 0.0f, 0.0f, 0.0f);
-			p.size = 17.0f + 15.0f * age;
+			// a wisp: long, leaning with the wind, each its own way
+			p.size = 9.0f + 11.0f * age;
+			set3(p.axis, (0.35f + 0.7f * (r1 - 0.5f)) * p.size, (0.20f + 0.7f * (r0 - 0.5f)) * p.size, 1.05f * p.size);
 			p.cell = (unsigned char)(CELL_SMOKE + (int)(r2 * 2.999f));
 			p.turn = (unsigned char)(r0 * 255.0f + 14.0f * age);
 			tint(p, k, k);

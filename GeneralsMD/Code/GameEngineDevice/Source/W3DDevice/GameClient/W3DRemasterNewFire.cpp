@@ -419,6 +419,9 @@ namespace
 	std::vector<ZHRJet::Glow> s_wallGlows;	///< this frame's lit ground at the feet of the fire walls
 	UnsignedInt s_jetFrame = 0;
 	ZHRJet::View s_view;
+	std::vector<ObjectID> s_soldierIds;	///< soldiers near the jets' ends (looked for every few logic frames)
+	std::vector<float> s_soldiers;			///< where they are drawn this frame, x y z each
+	UnsignedInt s_soldierFrame = 0;
 
 	/// The mouth of the shooter's barrel as it is drawn, against the place the game lets its shots go (it reckons with a tank
 	/// that stands level; the drawn tank tilts with the ground). Only for shooters with the Dragon Tank's barrel; reads only.
@@ -474,8 +477,59 @@ namespace
 	}
 }
 
+/// The soldiers near the end of a jet or in a fire wall, as far as the player can see them (a hidden one must not show by a gap in the fire).
+static void findSoldiers(UnsignedInt now)
+{
+	s_soldiers.clear();
+	if ((s_streams.empty() && s_wallGlows.empty()) || TheGameLogic == nullptr)
+	{
+		s_soldierIds.clear();
+		s_soldierFrame = 0;
+		return;
+	}
+	const Player* local = ThePlayerList ? ThePlayerList->getLocalPlayer() : nullptr;
+	if (s_soldierFrame == 0 || now >= s_soldierFrame + 3)
+	{
+		s_soldierFrame = now;
+		s_soldierIds.clear();
+		for (Object* obj = TheGameLogic->getFirstObject(); obj != nullptr && s_soldierIds.size() < 64; obj = obj->getNextObject())
+		{
+			if (!obj->isKindOf(KINDOF_INFANTRY))
+				continue;
+			const Coord3D* p = obj->getPosition();
+			bool close = false;
+			for (size_t n = 0; n < s_streams.size() && !close; ++n)
+				for (size_t i = s_streams[n].shots.size(); i-- > 0 && !close; )
+				{
+					const float* at = s_streams[n].shots[i].cur;
+					close = fabsf(p->x - at[0]) < 60.0f && fabsf(p->y - at[1]) < 60.0f;
+				}
+			for (size_t n = 0; n < s_wallGlows.size() && !close; ++n)	// (last frame's walls)
+				close = fabsf(p->x - ((float)s_wallGlows[n].x + 0.5f) * ZHRJet::GLOW_SQUARE) < 0.9f * ZHRJet::GLOW_SQUARE
+					&& fabsf(p->y - ((float)s_wallGlows[n].y + 0.5f) * ZHRJet::GLOW_SQUARE) < 0.9f * ZHRJet::GLOW_SQUARE;
+			if (close)
+				s_soldierIds.push_back(obj->getID());
+		}
+	}
+	for (const ObjectID id : s_soldierIds)
+	{
+		Object* obj = TheGameLogic->findObjectByID(id);
+		const Drawable* draw = obj ? obj->getDrawable() : nullptr;
+		if (draw == nullptr || obj->getContainedBy() != nullptr || draw->isDrawableEffectivelyHidden() || draw->getStealthLook() == STEALTHLOOK_INVISIBLE
+			|| (local != nullptr && obj->getShroudedStatus(local->getPlayerIndex()) >= OBJECTSHROUD_FOGGED))
+			continue;
+		const Coord3D* p = draw->getPosition();
+		s_soldiers.push_back(p->x);
+		s_soldiers.push_back(p->y);
+		s_soldiers.push_back(p->z);
+	}
+}
+
 static void forgetShots()
 {
+	s_soldierIds.clear();
+	s_soldiers.clear();
+	s_soldierFrame = 0;
 	s_streams.clear();
 	s_puffs[0].clear();
 	s_puffs[1].clear();
@@ -492,17 +546,18 @@ Int RemasterNewFire_FlameRole(ParticleSystem* sys)
 	return it != s_roles.end() ? it->second : 0;
 }
 
-void RemasterNewFire_FlameBegin(const Real* right, const Real* up, Bool softParticles)
+void RemasterNewFire_FlameBegin(const Real* right, const Real* up, const Real* eye, Bool softParticles)
 {
 	s_view.soft = softParticles != FALSE;
 	s_wallPuffs[0].clear();
 	s_wallPuffs[1].clear();
-	s_wallGlows.clear();
 	for (int c = 0; c < 3; ++c)
 	{
 		s_view.right[c] = right[c];
 		s_view.up[c] = up[c];
+		s_view.eye[c] = eye[c];
 	}
+	ZHRJet::set3(s_view.ahead, up[1] * right[2] - up[2] * right[1], up[2] * right[0] - up[0] * right[2], up[0] * right[1] - up[1] * right[0]);
 	// away from the camera, level: up x right looks into the picture
 	const float ax = up[1] * right[2] - up[2] * right[1], ay = up[2] * right[0] - up[0] * right[2], al = sqrtf(ax * ax + ay * ay);
 	s_view.away[0] = al > 0.01f ? ax / al : 0.0f;
@@ -511,6 +566,8 @@ void RemasterNewFire_FlameBegin(const Real* right, const Real* up, Bool softPart
 	if (now < s_jetFrame)	// a new game or a loaded one
 		s_streams.clear();
 	s_jetFrame = now;
+	findSoldiers(now);
+	s_wallGlows.clear();
 }
 
 Bool RemasterNewFire_FlameNote(ParticleSystem* sys, Int role)
@@ -644,12 +701,16 @@ static void buildJets(const Real* boxCentre, const Real* boxExtent)
 						if (puff.pos[2] < low)
 							puff.pos[2] = low;
 					}
+					ZHRJet::behindSoldiers(puff, s_soldiers.data(), (int)s_soldiers.size() / 3, s_view, s.id * 16u + (unsigned)k, true, 0.86f);
 					out.push_back(puff);
 				}
 			}
 			ZHRJet::Puff smoke;
 			if (s.hit && ZHRJet::smokePuff(drawn[0], past, s_view.soft, smoke))
+			{
+				ZHRJet::behindSoldiers(smoke, s_soldiers.data(), (int)s_soldiers.size() / 3, s_view, s.id, false, 0.86f);
 				out.push_back(smoke);
+			}
 		}
 	}
 }
@@ -774,6 +835,8 @@ Bool RemasterNewFire_FlameParticle(Int kind, Int role, Particle* p, Real* pos, R
 	const float vel[3] = { v->x, v->y, v->z };
 	if (!ZHRJet::particlePuff((ZHRJet::Role)role, puff, vel, age, glow, p->getPersonality(), s_view, ground, kind == ZHRFire::KIND_JETBLUE))
 		return FALSE;
+	if ((role == ZHRJet::ROLE_HIT || role == ZHRJet::ROLE_WALL) && !s_soldiers.empty())
+		ZHRJet::behindSoldiers(puff, s_soldiers.data(), (int)s_soldiers.size() / 3, s_view, p->getPersonality(), false, role == ZHRJet::ROLE_HIT ? 0.86f : 0.70f);
 	for (int i = 0; i < 3; ++i)
 	{
 		pos[i] = puff.pos[i];

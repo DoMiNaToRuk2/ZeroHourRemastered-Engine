@@ -60,8 +60,8 @@ void RemasterNewFire_Particle(Int kind, const RGBColor* color, UnsignedInt lifet
 /// (0 = none; ZHRJet::Role in W3DRemasterFlameJetMath.h). Only while its picture exists.
 Int RemasterNewFire_FlameRole(ParticleSystem* sys);
 
-/// Once per drawn frame, before the particle systems: the camera (world-space right and up), and whether soft particles are on.
-void RemasterNewFire_FlameBegin(const Real* right, const Real* up, Bool softParticles);
+/// Once per drawn frame, before the particle systems: the camera (world-space right and up, its place), and whether soft particles are on.
+void RemasterNewFire_FlameBegin(const Real* right, const Real* up, const Real* eye, Bool softParticles);
 
 /// A stream system (any role) is about to be looked at: remembers the shot it hangs on. Reads only. Returns true if the drawing
 /// makes this system's fire itself (RemasterNewFire_FlameJets), so its own particles are not drawn.

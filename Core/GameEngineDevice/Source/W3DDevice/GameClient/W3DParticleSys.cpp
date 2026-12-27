@@ -1067,8 +1067,8 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 	if (newFire)
 	{
 		const Matrix3D& cameraTm = rinfo.Camera.Get_Transform();
-		const Vector3 cameraRight = cameraTm.Get_X_Vector(), cameraUp = cameraTm.Get_Y_Vector();
-		RemasterNewFire_FlameBegin(&cameraRight.X, &cameraUp.X, DX8Wrapper_SoftParticleClassHook != nullptr);
+		const Vector3 cameraRight = cameraTm.Get_X_Vector(), cameraUp = cameraTm.Get_Y_Vector(), cameraEye = cameraTm.Get_Translation();
+		RemasterNewFire_FlameBegin(&cameraRight.X, &cameraUp.X, &cameraEye.X, DX8Wrapper_SoftParticleClassHook != nullptr);
 	}
 
 	// 0 Hour Remastered (wind): off (or missing) = one test here and one per system below
