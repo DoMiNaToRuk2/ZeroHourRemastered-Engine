@@ -199,7 +199,8 @@ inline void field(int cell, float u, float v, float* heat, float* cover)
 		// how high the fire stands here: two or three tongues, lower towards the sides
 		const float tall = (0.28f + 1.02f * smooth(0.28f, 0.72f, fbm(uu * 2.1f + 313.0f, t * 1.1f, 5.0f, 3))) * (1.0f - 0.72f * uu * uu);
 		const float left = tall - up;	// distance to the flame's own edge above
-		const float side = 1.0f - smooth(0.62f, 0.95f, fabsf(u) + (sx + wx) * 0.35f);
+		const float side = (1.0f - smooth(0.52f, 0.86f, fabsf(u) + (sx + wx) * 0.35f)) * (1.0f - smooth(0.42f, 0.80f, fabsf(u)) * smooth(0.12f, 0.36f, up0))
+			* (1.0f - smooth(0.60f, 0.84f, fabsf(u)));	// (no thin arms standing at the sides)
 		const float shape = smooth(0.0f, 0.24f, left) * side * smooth(0.0f, 0.10f, up0);
 		const float gaps = fbm(uu * 3.3f + 357.0f, up * 3.0f - climb * 1.9f, t * 1.7f, 4);
 		const float open = 0.34f + 0.08f * t;
@@ -619,22 +620,29 @@ inline bool particlePuff(Role role, Puff& p, const float* vel, float age, float 
 
 const int WALL_EXTRAS = 1;	///< at most
 
-/// The warm light of a fire wall's flame on the ground at its feet: a soft round patch lying on the ground (its own picture,
-/// under the units). Every third flame. Returns false = none.
-inline bool wallGlow(const float* pos, float age, unsigned id, float ground, bool blue, Puff& p)
+/// The warm light of a fire wall on the ground at its feet: soft round patches lying on the ground (their own picture, under
+/// the units). The flames within one square of the map share one patch: few patches, and it brightens and fades smoothly.
+struct Glow
 {
-	const float k = 0.125f * smooth(0.0f, 0.35f, age) * (1.0f - smooth(0.45f, 1.0f, age));
-	if (id % 3u != 0 || k < 0.004f)
-		return false;
-	set3(p.pos, pos[0], pos[1], ground + 0.8f);
+	int x, y;			///< which square
+	bool blue;
+	float light, at[3];	///< the sum of the flames' light; their places times their light
+};
+const float GLOW_SQUARE = 45.0f;
+
+inline float wallLight(float age) { return 0.030f * smooth(0.0f, 0.35f, age) * (1.0f - smooth(0.45f, 1.0f, age)); }
+
+inline void glowPatch(const Glow& g, Puff& p)
+{
+	set3(p.pos, g.at[0] / g.light, g.at[1] / g.light, g.at[2] / g.light + 0.8f);
 	set3(p.axis, 0.0f, 0.0f, 0.0f);
-	p.size = 52.0f;
+	p.size = 76.0f;
 	p.cell = p.turn = 0;
-	p.rgba[0] = k * (blue ? 0.82f : 1.00f);
-	p.rgba[1] = k * (blue ? 0.36f : 0.40f);
-	p.rgba[2] = k * (blue ? 0.90f : 0.11f);
+	const float k = 0.60f * g.light / (g.light + 0.60f) * 1.6f;	// (never too much where walls cross)
+	p.rgba[0] = k * (g.blue ? 0.82f : 1.00f);
+	p.rgba[1] = k * (g.blue ? 0.36f : 0.40f);
+	p.rgba[2] = k * (g.blue ? 0.90f : 0.11f);
 	p.rgba[3] = 1.0f;
-	return true;
 }
 
 /// What goes with a fire wall's flame: thin dark smoke above it, a few sparks. Chosen by the particle's number, so only some

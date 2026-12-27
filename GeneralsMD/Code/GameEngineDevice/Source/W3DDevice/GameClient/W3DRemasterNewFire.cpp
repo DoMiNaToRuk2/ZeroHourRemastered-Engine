@@ -416,7 +416,7 @@ namespace
 	std::vector<Stream> s_streams;
 	std::vector<ZHRJet::Puff> s_puffs[2];	///< this frame's jets: burning fuel, black napalm
 	std::vector<ZHRJet::Puff> s_wallPuffs[2];	///< this frame's smoke and sparks of the fire walls (drawn with the jets)
-	std::vector<ZHRJet::Puff> s_wallGlows;	///< this frame's lit ground at the feet of the fire walls
+	std::vector<ZHRJet::Glow> s_wallGlows;	///< this frame's lit ground at the feet of the fire walls
 	UnsignedInt s_jetFrame = 0;
 	ZHRJet::View s_view;
 
@@ -683,7 +683,8 @@ TextureClass* RemasterNewFire_FlameGround(Int room, Real* pos, Real* size, Real*
 	Int n = 0;
 	for (; n < room && (size_t)n < s_wallGlows.size() && s_glowTex != nullptr; ++n)
 	{
-		const ZHRJet::Puff& p = s_wallGlows[n];
+		ZHRJet::Puff p;
+		ZHRJet::glowPatch(s_wallGlows[n], p);
 		for (int c = 0; c < 3; ++c)
 			pos[n * 3 + c] = p.pos[c];
 		for (int c = 0; c < 4; ++c)
@@ -750,8 +751,24 @@ Bool RemasterNewFire_FlameParticle(Int kind, Int role, Particle* p, Real* pos, R
 		const bool blue = kind == ZHRFire::KIND_JETBLUE;
 		const int made = ZHRJet::wallExtras(pos, age, p->getPersonality(), ground, blue, extra);
 		s_wallPuffs[blue ? 1 : 0].insert(s_wallPuffs[blue ? 1 : 0].end(), extra, extra + made);
-		if (ZHRJet::wallGlow(pos, age, p->getPersonality(), ground, blue, extra[0]))
-			s_wallGlows.push_back(extra[0]);
+		const float light = ZHRJet::wallLight(age);
+		if (light > 0.0f)
+		{
+			const int x = (int)floorf(pos[0] / ZHRJet::GLOW_SQUARE), y = (int)floorf(pos[1] / ZHRJet::GLOW_SQUARE);
+			size_t i = s_wallGlows.size();
+			while (i > 0 && !(s_wallGlows[i - 1].x == x && s_wallGlows[i - 1].y == y && s_wallGlows[i - 1].blue == blue))
+				--i;
+			if (i == 0)
+			{
+				s_wallGlows.push_back({ x, y, blue, 0.0f, { 0.0f, 0.0f, 0.0f } });
+				i = s_wallGlows.size();
+			}
+			ZHRJet::Glow& g = s_wallGlows[i - 1];
+			g.light += light;
+			g.at[0] += pos[0] * light;
+			g.at[1] += pos[1] * light;
+			g.at[2] += ground * light;
+		}
 	}
 	const Coord3D* v = &p->m_vel;
 	const float vel[3] = { v->x, v->y, v->z };
