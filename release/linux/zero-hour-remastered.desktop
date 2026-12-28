@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=Zero Hour Remastered
+Comment=Play Zero Hour Remastered
+Exec=AppRun
+Icon=zero-hour-remastered
+Terminal=false
+Type=Application
+Categories=Game;StrategyGame;
+StartupNotify=true
