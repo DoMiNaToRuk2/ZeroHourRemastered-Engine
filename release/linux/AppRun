@@ -42,39 +42,72 @@ add_steam_root() {
   steam_roots+=("$root")
 }
 
+read_library_paths() {
+  python3 - "$1" <<'PY'
+import re
+import sys
+
+with open(sys.argv[1], encoding="utf-8", errors="replace") as file:
+    for path in re.findall(r'"path"\s+"((?:\\.|[^"])*)"', file.read()):
+        print(path.replace("\\\\", "\\"))
+PY
+}
+
+has_zh_archive() {
+  find "$1" -maxdepth 1 -type f -iname "$2.big" -print -quit 2>/dev/null | grep -q .
+}
+
+is_zero_hour_folder() {
+  local archive language
+  if find "$1" -maxdepth 1 -type f \
+    \( -iname ZeroHourRemastered64.exe -o -iname genonline_zerohour64.exe \) \
+    -print -quit 2>/dev/null | grep -q .; then
+    return 1
+  fi
+  for archive in INIZH W3DZH TexturesZH TerrainZH MapsZH WindowZH; do
+    has_zh_archive "$1" "$archive" || return 1
+  done
+  for language in English German French Spanish Italian Korean Chinese Polish Brazilian; do
+    has_zh_archive "$1" "${language}ZH" && return 0
+  done
+  return 1
+}
+
 if [[ -n ${GENONLINE_GAME_DIR:-} ]]; then
   game_dir=$GENONLINE_GAME_DIR
-  if ! find "$game_dir" -maxdepth 1 -type f -iname INIZH.big -print -quit 2>/dev/null | grep -q .; then
-    printf 'GENONLINE_GAME_DIR does not contain INIZH.big: %s\n' "$game_dir" >&2
+  if ! is_zero_hour_folder "$game_dir"; then
+    printf 'GENONLINE_GAME_DIR is missing required Zero Hour archives: %s\n' "$game_dir" >&2
     exit 1
   fi
 else
   add_steam_root "$HOME/.steam/steam"
   add_steam_root "$HOME/.steam/root"
+  add_steam_root "$HOME/.steam/debian-installation"
   add_steam_root "$HOME/.local/share/Steam"
   add_steam_root "$HOME/.var/app/com.valvesoftware.Steam/.local/share/Steam"
+  add_steam_root "$HOME/.var/app/com.valvesoftware.Steam/data/Steam"
+  add_steam_root "$HOME/snap/steam/common/.local/share/Steam"
 
   for root in "${steam_roots[@]}"; do
-    library_file="$root/steamapps/libraryfolders.vdf"
-    if [[ -f "$library_file" ]]; then
+    for library_file in "$root/steamapps/libraryfolders.vdf" "$root/config/libraryfolders.vdf"; do
+      [[ -f "$library_file" ]] || continue
       while IFS= read -r library; do
         add_steam_root "$library"
-      done < <(sed -nE 's/^[[:space:]]*"path"[[:space:]]+"([^"]+)".*$/\1/p' "$library_file")
-    fi
+      done < <(read_library_paths "$library_file")
+    done
+  done
+
+  for candidate in /run/media/*/*/steamapps/common/*; do
+    [[ -d "$candidate" ]] || continue
+    add_steam_root "${candidate%%/steamapps/common/*}"
   done
 
   game_dir=
-  game_names=(
-    "Command & Conquer Generals - Zero Hour"
-    "Command & Conquer Generals Zero Hour"
-    "Command and Conquer Generals Zero Hour"
-    "Command & Conquer(tm) Generals Zero Hour"
-    "Zero Hour"
-  )
   for root in "${steam_roots[@]}"; do
-    for name in "${game_names[@]}"; do
-      candidate="$root/steamapps/common/$name"
-      if find "$candidate" -maxdepth 1 -type f -iname INIZH.big -print -quit 2>/dev/null | grep -q .; then
+    common="$root/steamapps/common"
+    [[ -d "$common" ]] || continue
+    for candidate in "$common"/*; do
+      if [[ -d "$candidate" ]] && is_zero_hour_folder "$candidate"; then
         game_dir=$candidate
         break 2
       fi
@@ -91,6 +124,10 @@ game_dir=$(readlink -f "$game_dir")
 windows_game_dir="Z:${game_dir//\//\\}"
 json_game_dir=$(printf '%s' "$windows_game_dir" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')
 settings_overlay="{\"data\":{\"game_folders\":{\"zerohour\":\"$json_game_dir\"}}}"
+compat_mounts=$game_dir
+for root in "${steam_roots[@]}"; do
+  compat_mounts="${compat_mounts:+$compat_mounts:}$root"
+done
 mkdir -p "$compat_data"
 cd "$client_dir"
 
@@ -98,7 +135,9 @@ export GAMEID=umu-default
 export WINEPREFIX="$compat_data"
 export PROTONPATH="$proton_dir"
 export UMU_FOLDERS_PATH="$state_root"
+export STEAM_COMPAT_MOUNTS="$compat_mounts"
+export STEAM_COMPAT_INSTALL_PATH="$client_dir"
 export PYTHONPATH="$appdir/usr/lib/umu/python${PYTHONPATH:+:$PYTHONPATH}"
 
-exec python3 "$umu_run" "$client_dir/genonline_zerohour64.exe" \
+exec python3 "$umu_run" "$client_dir/ZeroHourRemastered64.exe" \
   -settings "$settings_overlay" "$@"
