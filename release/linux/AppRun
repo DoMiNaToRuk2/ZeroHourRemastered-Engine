@@ -1,0 +1,104 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+appdir=${APPDIR:-$(dirname "$(readlink -f "$0")")}
+proton_dir="$appdir/usr/lib/umu/GE-Proton11-20"
+umu_run="$appdir/usr/lib/umu/umu-run"
+client_source="$appdir/usr/lib/genonline/client"
+version=$(cat "$appdir/usr/lib/genonline/version")
+data_home=${XDG_DATA_HOME:-"$HOME/.local/share"}
+state_root="$data_home/zero-hour-remastered"
+client_dir="$state_root/client-$version"
+compat_data="$state_root/proton-prefix"
+
+if [[ ! -x "$proton_dir/proton" || ! -f "$umu_run" ]]; then
+  printf 'The AppImage is missing its bundled GE-Proton or UMU launcher.\n' >&2
+  exit 1
+fi
+
+if ! command -v python3 >/dev/null 2>&1; then
+  printf 'Python 3 is required to run the bundled UMU launcher.\n' >&2
+  exit 1
+fi
+if ! python3 -c 'import sys; raise SystemExit(sys.version_info < (3, 10))'; then
+  printf 'Python 3.10 or newer is required to run the bundled UMU launcher.\n' >&2
+  exit 1
+fi
+
+if [[ ! -f "$client_dir/.genonline-version" ]]; then
+  mkdir -p "$client_dir"
+  cp -a "$client_source/." "$client_dir/"
+  printf '%s\n' "$version" > "$client_dir/.genonline-version"
+fi
+
+steam_roots=()
+add_steam_root() {
+  local root=$1
+  [[ -d "$root/steamapps" ]] || return 0
+  root=$(readlink -f "$root")
+  for existing in "${steam_roots[@]}"; do
+    [[ "$existing" == "$root" ]] && return 0
+  done
+  steam_roots+=("$root")
+}
+
+if [[ -n ${GENONLINE_GAME_DIR:-} ]]; then
+  game_dir=$GENONLINE_GAME_DIR
+  if ! find "$game_dir" -maxdepth 1 -type f -iname INIZH.big -print -quit 2>/dev/null | grep -q .; then
+    printf 'GENONLINE_GAME_DIR does not contain INIZH.big: %s\n' "$game_dir" >&2
+    exit 1
+  fi
+else
+  add_steam_root "$HOME/.steam/steam"
+  add_steam_root "$HOME/.steam/root"
+  add_steam_root "$HOME/.local/share/Steam"
+  add_steam_root "$HOME/.var/app/com.valvesoftware.Steam/.local/share/Steam"
+
+  for root in "${steam_roots[@]}"; do
+    library_file="$root/steamapps/libraryfolders.vdf"
+    if [[ -f "$library_file" ]]; then
+      while IFS= read -r library; do
+        add_steam_root "$library"
+      done < <(sed -nE 's/^[[:space:]]*"path"[[:space:]]+"([^"]+)".*$/\1/p' "$library_file")
+    fi
+  done
+
+  game_dir=
+  game_names=(
+    "Command & Conquer Generals - Zero Hour"
+    "Command & Conquer Generals Zero Hour"
+    "Command and Conquer Generals Zero Hour"
+    "Command & Conquer(tm) Generals Zero Hour"
+    "Zero Hour"
+  )
+  for root in "${steam_roots[@]}"; do
+    for name in "${game_names[@]}"; do
+      candidate="$root/steamapps/common/$name"
+      if find "$candidate" -maxdepth 1 -type f -iname INIZH.big -print -quit 2>/dev/null | grep -q .; then
+        game_dir=$candidate
+        break 2
+      fi
+    done
+  done
+  if [[ -z "$game_dir" ]]; then
+    printf 'Could not find a Zero Hour Steam installation containing INIZH.big.\n' >&2
+    printf 'Set GENONLINE_GAME_DIR to the folder containing INIZH.big and try again.\n' >&2
+    exit 1
+  fi
+fi
+
+game_dir=$(readlink -f "$game_dir")
+windows_game_dir="Z:${game_dir//\//\\}"
+json_game_dir=$(printf '%s' "$windows_game_dir" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')
+settings_overlay="{\"data\":{\"game_folders\":{\"zerohour\":\"$json_game_dir\"}}}"
+mkdir -p "$compat_data"
+cd "$client_dir"
+
+export GAMEID=umu-default
+export WINEPREFIX="$compat_data"
+export PROTONPATH="$proton_dir"
+export UMU_FOLDERS_PATH="$state_root"
+export PYTHONPATH="$appdir/usr/lib/umu/python${PYTHONPATH:+:$PYTHONPATH}"
+
+exec python3 "$umu_run" "$client_dir/genonline_zerohour64.exe" \
+  -settings "$settings_overlay" "$@"

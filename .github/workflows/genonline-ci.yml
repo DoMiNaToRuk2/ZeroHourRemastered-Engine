@@ -130,6 +130,21 @@ jobs:
       preset: ${{ matrix.preset }}
       runner: ${{ matrix.runner }}
 
+  package-generalsmd-linux-appimage:
+    name: Package Zero Hour Remastered AppImage
+    needs: [detect-changes, build-generalsmd-win32]
+    if: >-
+      ${{
+        github.event_name == 'workflow_dispatch' ||
+        (github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+        (needs.detect-changes.outputs.generalsmd == 'true' || needs.detect-changes.outputs.shared == 'true'))
+      }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/genonline-appimage.yml
+    with:
+      client-artifact: GeneralsMD-win64-vcpkg-bgfx-sdl3-client
+
   # Runs separately so the build jobs, which also run for pull requests, do not need actions: write.
   cleanup-ccache:
     name: Delete Superseded Compiler Caches
