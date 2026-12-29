@@ -48,6 +48,7 @@ static void drawFramerateBar();
 #include "W3DDevice/GameClient/W3DRemasterDisplayMode.h"
 #if defined(GENONLINE)
 #include "Common/AdaptiveQuality.h"
+#include "GameClient/RemasterNewFire.h"
 #include "GameClient/GenOnlineInGamePanel.h"
 #endif
 #include "Common/ThingFactory.h"
@@ -3307,6 +3308,8 @@ void W3DDisplay::createLightPulse( const Coord3D *pos, const RGBColor *color,
 	if (innerRadius+attenuationWidth<2.0*PATHFIND_CELL_SIZE_F + 1.0f) {
 		return; // it basically won't make any visual difference.  jba.
 	}
+	const RGBColor shown = RemasterNewFire_PulseColour(pos, color);	// 0 Hour Remastered (fire art): black napalm's stacked pulses (look only)
+	color = &shown;
 	W3DDynamicLight * theDynamicLight = m_3DScene->getADynamicLight();
 	// turn it on.
 	theDynamicLight->setEnabled(true);

@@ -36,11 +36,12 @@ namespace ZHRArt
 using namespace ZHRJet;
 
 /// Cells of the picture (the cells from CELL_BILLOW on have the shapes of the flamethrower's picture, in black napalm's colours)
-enum ArtCell { ART_PLUME = 0, ART_SMOKE = 4, ART_GLOW = 7, ART_FUEL = 8 };
-const int PLUMES = 4, FUELS = 2;
+enum ArtCell { ART_PLUME = 0, ART_SMOKE = 4, ART_GLOW = 7, ART_FUEL = 8, ART_BURST = 40 };
+const int PLUMES = 4, FUELS = 2, BURSTS = 2, BURST_AGES = 4, BLACKS = 2;	///< (BLACKS: black napalm's billows, cells 24 to 39)
 
 /// What a particle system is here (0 = nothing; numbered after ZHRJet::Role, both live in one table)
-enum Role { BLACK_NONE = 0, BLACK_FIRST = 16, BLACK_FIRE = BLACK_FIRST, BLACK_STORM, BLACK_RING, BLACK_FIELD, BLACK_SPARK, BLACK_EMBER, BLACK_FLARE, BLACK_TRAIL };
+enum Role { BLACK_NONE = 0, BLACK_FIRST = 16, BLACK_FIRE = BLACK_FIRST, BLACK_STORM, BLACK_RING, BLACK_FIELD, BLACK_SPARK, BLACK_EMBER, BLACK_FLARE, BLACK_TRAIL,
+	SCUD_FIRE, SCUD_VAPOUR, SCUD_SMOKE };	///< (the last three: what a SCUD Storm warhead throws up; told by its effect list, not by name)
 
 inline int roleOf(const char* name)
 {
@@ -74,7 +75,7 @@ inline void blackColour(float t, float* rgb)
 /// Which of the flamethrower's shapes a cell borrows (-1 = its own)
 inline int shapeOf(int cell)
 {
-	if (cell < ART_SMOKE)
+	if (cell < ART_SMOKE || (cell >= ART_BURST && cell < ART_BURST + BURSTS * BURST_AGES))
 		return -1;
 	if (cell >= ART_FUEL && cell < ART_FUEL + FUELS * BILLOW_AGES)
 		return cell - ART_FUEL + CELL_BILLOW;
@@ -113,6 +114,44 @@ inline void plume(int cell, float u, float v, float* out)
 	out[3] = a;
 }
 
+/// Fire of a hard hit: brown soot, dull orange, orange, yellow, white (no neon red)
+inline void burstColour(float t, float* rgb)
+{
+	static const float key[6][4] = {
+		{ 0.00f, 0.00f, 0.00f, 0.00f }, { 0.18f, 0.20f, 0.060f, 0.022f }, { 0.40f, 0.70f, 0.255f, 0.060f },
+		{ 0.60f, 0.98f, 0.50f, 0.125f }, { 0.80f, 1.00f, 0.80f, 0.38f }, { 1.00f, 1.00f, 0.97f, 0.85f } };
+	t = clamp01(t);
+	int i = 0;
+	while (i < 4 && t > key[i + 1][0])
+		++i;
+	const float f = (t - key[i][0]) / (key[i + 1][0] - key[i][0]);
+	for (int c = 0; c < 3; ++c)
+		rgb[c] = mix(key[i][c + 1], key[i + 1][c + 1], f);
+}
+
+/// A tongue of a burst (its foot at u = -1, its tip at u = +1): wide and ragged at the foot, torn into licks towards the tip
+inline void burst(int cell, float u, float v, float* out)
+{
+	const int variant = (cell - ART_BURST) / BURST_AGES;
+	const float t = (float)((cell - ART_BURST) % BURST_AGES) / (float)(BURST_AGES - 1), s = 511.0f + 37.7f * (float)variant;
+	const float along = clamp01((u + 0.94f) / 1.84f);
+	const float wx = fbm(u * 1.7f - t * 0.8f + s, v * 1.9f - s, t * 0.8f, 3) - 0.5f, wy = fbm(u * 2.0f - t * 0.8f - s, v * 1.7f + s, t * 0.8f + 5.0f, 3) - 0.5f;
+	const float vv = v + wy * (0.35f + 1.15f * along), uu = along + wx * 0.45f * smooth(0.05f, 0.5f, along);
+	const float lick = fbm(uu * 2.2f - t * 1.1f + s, vv * 5.2f + s, t, 4);
+	const float tall = 0.30f + 1.15f * smooth(0.30f, 0.70f, fbm(uu * 0.6f + s, vv * 3.4f - s, t * 0.9f, 3));
+	const float wide = (0.80f - 0.46f * smooth(0.05f, 0.95f, along)) * (0.50f + 1.0f * lick);
+	const float across = fabsf(vv) / wide;
+	float body = (1.0f - smooth(0.25f, 1.0f, across)) * (1.0f - smooth(tall - 0.42f, tall, uu + 0.10f * across)) * smooth(0.0f, 0.10f, along)
+		* (1.0f - 0.8f * smooth(0.55f, 0.90f, along));	// (no thin curling tentacles)
+	const float gaps = fbm(uu * 3.4f - t * 1.6f + 57.0f, vv * 4.4f + s, t * 1.3f + 5.0f, 4), open = 0.26f + 0.20f * t;
+	body *= smooth(open, open + 0.26f, gaps + 0.40f * (1.0f - uu) * (1.0f - 0.6f * t));
+	const float vein = fabsf(fbm(uu * 4.2f - t * 1.2f + 7.0f, vv * 3.8f - s, t * 1.4f, 4) - 0.5f) * 2.0f;
+	const float heat = body * (1.16f - 0.72f * clamp01(uu)) * (1.0f - 0.42f * clamp01(across)) * (0.46f + 0.64f * smooth(0.03f, 0.42f, vein)) * (1.10f - 0.78f * t);
+	const float ex = fabsf(u) > fabsf(v) ? fabsf(u) : fabsf(v), rim = 1.0f - smooth(0.84f, 0.98f, ex);
+	burstColour(heat * rim, out);
+	out[3] = clamp01(body * (0.80f * smooth(0.02f, 0.34f, heat) + (0.18f + 0.40f * t) * (1.0f - smooth(0.1f, 0.5f, heat)))) * rim;
+}
+
 /// One texel, "glow plus cover" (premultiplied). heat, cover = the borrowed shape there; higher = the smoke's cover a little towards the light
 inline void colourOf(int cell, float heat, float cover, float higher, float* out)
 {
@@ -131,7 +170,7 @@ inline void colourOf(int cell, float heat, float cover, float higher, float* out
 	}
 	if (cell < ART_FUEL + FUELS * BILLOW_AGES)
 	{
-		fuelColour(heat, out);
+		burstColour(heat, out);
 		out[3] = cover;
 		return;
 	}
@@ -152,9 +191,10 @@ inline void colourOf(int cell, float heat, float cover, float higher, float* out
 // --------------------------------------------------------------------------------------------------------- black napalm
 const int BLACK_PUFFS = 2;	///< at most per particle
 
-/// One particle of a black napalm system. pos, full (its drawn width), age 0..1, id = its number; ground = the ground below it.
+/// One particle of a black napalm system. pos, full (its drawn width), age 0..1, id = its number; ground = the ground below it;
+/// fire = seconds since this fire was lit (its smoke waits until the flames have been seen).
 /// Returns how many puffs are drawn for it.
-inline int blackPuffs(int role, const float* at, const float* middle, float full, float age, unsigned id, float ground, const ZHRJet::View& view, Puff* out)
+inline int blackPuffs(int role, const float* at, const float* middle, float full, float age, unsigned id, float ground, float fire, const ZHRJet::View& view, Puff* out)
 {
 	const float r0 = rnd(id, 21), r1 = rnd(id, 22), r2 = rnd(id, 23), r3 = rnd(id, 24);
 	int n = 0;
@@ -172,20 +212,23 @@ inline int blackPuffs(int role, const float* at, const float* middle, float full
 	if (role == BLACK_SPARK || role == BLACK_EMBER)
 	{
 		// the game's confetti: a few glowing scraps carried up by the heat
-		if (id % 29u != 0)
+		if (id % 47u != 0)
 			return 0;
-		const float k = smooth(0.0f, 0.10f, age) * (1.0f - smooth(0.35f, 0.85f, age)), swing = 6.2831853f * (r1 + 1.6f * age);
+		const float flick = 0.55f + 0.45f * sinf(age * (38.0f + 30.0f * r0) + 6.28f * r1);
+		const float k = smooth(0.0f, 0.10f, age) * (1.0f - smooth(0.22f, 0.40f + 0.25f * r0, age)) * flick, swing = 6.2831853f * (r1 + 1.6f * age);
 		if (k <= 0.01f)
 			return 0;
 		Puff& p = out[n++];
 		set3(p.pos, pos[0] + (4.0f + 9.0f * r2) * cosf(swing) + 9.0f * age, pos[1] + (4.0f + 9.0f * r2) * sinf(swing) + 6.0f * age, ground + 4.0f + (45.0f + 60.0f * r3) * age);
-		set3(p.axis, -0.7f * sinf(swing), 0.7f * cosf(swing), 1.1f);
-		p.size = 1.5f + 0.9f * r0;
+		const float half = 0.9f + 2.6f * r2 * r2;	// streaks along the way they fly
+		set3(p.axis, -0.75f * sinf(swing) * half, 0.75f * cosf(swing) * half, half);
+		p.size = 0.7f + 1.1f * r0 * r0;
 		p.cell = ART_GLOW;
 		p.turn = 0;
-		p.rgba[0] = 1.0f * k;
-		p.rgba[1] = (0.20f + 0.16f * r1) * k;
-		p.rgba[2] = (r2 < 0.15f ? 0.40f : 0.04f) * k;
+		const float hot = 1.0f - smooth(0.05f, 0.45f, age);	// orange, then dark red
+		p.rgba[0] = (0.55f + 0.45f * hot) * k;
+		p.rgba[1] = (0.05f + 0.42f * hot) * k;
+		p.rgba[2] = (0.02f + 0.07f * hot) * k;
 		p.rgba[3] = 0.0f;
 		return n;
 	}
@@ -197,7 +240,7 @@ inline int blackPuffs(int role, const float* at, const float* middle, float full
 		set3(p.pos, pos[0], pos[1], pos[2]);
 		set3(p.axis, 0.0f, 0.0f, 0.0f);
 		p.size = full * 1.25f;
-		p.cell = (unsigned char)(CELL_BILLOW + (int)(r2 * 2.999f) * BILLOW_AGES + (int)(age * 5.0f + r1));
+		p.cell = (unsigned char)(CELL_BILLOW + (int)(r2 * ((float)BLACKS - 0.001f)) * BILLOW_AGES + (int)(age * 5.0f + r1));
 		p.turn = (unsigned char)(r0 * 255.0f);
 		tint(p, end, end);
 		return n;
@@ -206,7 +249,7 @@ inline int blackPuffs(int role, const float* at, const float* middle, float full
 	if (kind < (role == BLACK_FIELD ? 0.32f : 0.38f))
 	{
 		// heavy black smoke: rolls up out of the fire and leans with the wind
-		const float k = (0.50f + 0.24f * r1) * smooth(0.10f, 0.34f, age) * (1.0f - smooth(0.52f, 1.0f, age));
+		const float k = (0.50f + 0.24f * r1) * smooth(0.10f, 0.34f, age) * (1.0f - smooth(0.52f, 1.0f, age)) * (role == BLACK_FIRE ? smooth(0.25f, 0.80f, fire) : 1.0f);
 		if (k <= 0.01f)
 			return 0;
 		Puff& p = out[n++];
@@ -254,11 +297,72 @@ inline int blackPuffs(int role, const float* at, const float* middle, float full
 		set3(p.pos, pos[0], pos[1], ground + 0.30f * p.size + rise);
 		set3(p.axis, 0.0f, 0.0f, 0.0f);
 		const int frame = (int)(age * 5.5f + 0.8f + r1 * 2.2f);
-		p.cell = (unsigned char)(CELL_BILLOW + (int)(r2 * 2.999f) * BILLOW_AGES + (frame > BILLOW_AGES - 1 ? BILLOW_AGES - 1 : frame));
+		p.cell = (unsigned char)(CELL_BILLOW + (int)(r2 * ((float)BLACKS - 0.001f)) * BILLOW_AGES + (frame > BILLOW_AGES - 1 ? BILLOW_AGES - 1 : frame));
 		p.turn = (unsigned char)(r0 * 255.0f + 30.0f * age * (r1 - 0.5f));
 	}
 	const float hot = p.cell >= CELL_FLAME ? 0.80f + 0.30f * rnd(id, 28) : 0.66f + 0.42f * rnd(id, 28);	// some burn darker than others
 	tint(p, k * hot > 1.0f ? 1.0f : k * hot, k);
+	return n;
+}
+
+/// A black napalm hit catches fire (t = seconds since): a low sheet of crimson flame bursts out to the burning ground's edge, then
+/// feeds the fire above. at = the hit on the ground. Returns the puffs.
+const float IGNITE_LIFE = 0.95f;
+const int IGNITE_PUFFS = 28;
+inline int blackIgnite(const float* at, float t, unsigned seed, const ZHRJet::View& view, Puff* out)
+{
+	int n = 0;
+	if (t < 0.0f || t >= IGNITE_LIFE)
+		return 0;
+	const float go = 1.0f - expf(-t / 0.075f);
+	if (t < 0.26f)	// deep orange heart, never white
+	{
+		const float k = 1.0f - smooth(0.04f, 0.26f, t);
+		Puff& p = out[n++];
+		set3(p.pos, at[0], at[1], at[2] + 5.0f);
+		set3(p.axis, 0.0f, 0.0f, 0.0f);
+		p.size = 26.0f + 34.0f * go;
+		p.cell = ART_GLOW;
+		p.turn = 0;
+		p.rgba[0] = 0.95f * k;
+		p.rgba[1] = 0.26f * k;
+		p.rgba[2] = 0.06f * k;
+		p.rgba[3] = 0.0f;
+	}
+	for (int i = 0; i < 27; ++i)
+	{
+		const float r0 = rnd(seed, 700 + i), r1 = rnd(seed, 730 + i), r2 = rnd(seed, 760 + i), life = 0.50f + 0.45f * r2, b = t / life;
+		if (b >= 1.0f)
+			continue;
+		const bool ball = i % 3 == 2;
+		const float a = 6.2831853f * ((float)i * 0.382f + 0.15f * r1), far_ = (ball ? 22.0f : 33.0f) * sqrtf(((float)i + 0.6f) / 27.0f) * go;
+		const float k = (1.0f - smooth(0.55f, 1.0f, b)) * smooth(0.0f, 0.03f, t);
+		Puff& p = out[n++];
+		set3(p.pos, at[0] + cosf(a) * far_, at[1] + sinf(a) * far_, at[2] + 1.0f);
+		if (ball)
+		{
+			p.size = (15.0f + 12.0f * r0) * (0.45f + 0.75f * go) + 8.0f * t;
+			set3(p.axis, 0.0f, 0.0f, 0.0f);
+			p.pos[2] += 0.28f * p.size + 14.0f * t;
+			p.cell = (unsigned char)(CELL_BILLOW + (i & 1) * BILLOW_AGES + (int)(b * 5.9f));
+			p.turn = (unsigned char)(r1 * 255.0f + 26.0f * t * (r0 - 0.5f));
+		}
+		else
+		{
+			p.size = (17.0f + 19.0f * r0) * (0.35f + 0.65f * go);
+			const float half = p.size * (0.46f + 0.18f * r2) * (r1 < 0.5f ? -1.0f : 1.0f), lean = 0.30f * (r2 - 0.5f);
+			for (int c = 0; c < 3; ++c)
+			{
+				p.pos[c] += view.up[c] * p.size * 0.40f;
+				p.axis[c] = (view.right[c] + view.up[c] * lean) * half;
+			}
+			if (r1 < 0.5f)
+				p.size = -p.size;
+			p.cell = (unsigned char)(CELL_FLAME + (int)(b * 11.0f + 3.0f * r2));
+			p.turn = 0;
+		}
+		tint(p, k, k);
+	}
 	return n;
 }
 
@@ -272,7 +376,7 @@ inline float blackLight(int role, float age)
 
 // ---------------------------------------------------------------------------------------------------- the Aurora's bomb
 const float STRIKE_LIFE = 3.2f;		///< seconds
-const int STRIKE_PUFFS = 100;		///< at most
+const int STRIKE_PUFFS = 120;		///< at most
 
 /// The puffs of one bomb at age t (seconds). at = the hit on the ground; sun = the ground's own light (r, g, b); seed = its place.
 inline int strikePuffs(const float* at, float t, unsigned seed, const float* sun, Puff* out)
@@ -322,10 +426,10 @@ inline int strikePuffs(const float* at, float t, unsigned seed, const float* sun
 		Puff& p = out[n++];
 		set3(p.pos, at[0] + cosf(a) * far_ + 3.0f * t, at[1] + sinf(a) * far_ + 2.0f * t, at[2] + 3.5f + (3.0f + 5.0f * r3) * go + 3.0f * t);
 		set3(p.axis, 0.0f, 0.0f, 0.0f);
-		p.size = 7.0f + (15.0f + 7.0f * r1) * go + 5.0f * t;
+		p.size = 8.0f + (17.0f + 14.0f * r1) * go + 7.0f * t;
 		p.cell = (unsigned char)(ART_SMOKE + i % SMOKES);
 		p.turn = (unsigned char)(r3 * 255.0f + 14.0f * t * (r2 - 0.5f));
-		coat(p, earth, 0.60f * smooth(0.0f, 0.06f, t) * (1.0f - smooth(0.25f, 1.0f, t / life)), 1.15f, 0.55f * glow);
+		coat(p, earth, (0.34f + 0.24f * r1) * smooth(0.0f, 0.06f, t) * (1.0f - smooth(0.25f, 1.0f, t / life)), 1.15f, 0.55f * glow);
 	}
 	// earth thrown up in narrow sprays
 	for (int i = 0; i < 11; ++i)
@@ -344,41 +448,55 @@ inline int strikePuffs(const float* at, float t, unsigned seed, const float* sun
 		p.turn = 0;
 		coat(p, earth, smooth(0.0f, 0.04f, t) * (1.0f - smooth(0.38f, 1.0f, t / life)), 1.0f, 0.65f * glow);
 	}
-	// smoke standing up out of the hole
-	for (int i = 0; i < 8; ++i)
+	// smoke standing up out of the hole: the fire turns into it
+	for (int i = 0; i < 10; ++i)
 	{
-		const float r1 = rnd(seed, 300 + i), r2 = rnd(seed, 330 + i), r3 = rnd(seed, 360 + i), start = 0.08f + 0.05f * (float)i, s = t - start, life = 1.6f + 1.3f * r3;
+		const float r1 = rnd(seed, 300 + i), r2 = rnd(seed, 330 + i), r3 = rnd(seed, 360 + i), start = 0.05f + 0.028f * (float)i, s = t - start, life = 1.4f + 1.2f * r3;
 		if (s <= 0.0f || s >= life)
 			continue;
-		const float go = 1.0f - expf(-s / 0.40f);
+		const float go = 1.0f - expf(-s / 0.34f);
 		Puff& p = out[n++];
-		set3(p.pos, at[0] + (r1 - 0.5f) * 13.0f + 6.0f * s, at[1] + (r2 - 0.5f) * 13.0f + 4.0f * s, at[2] + 7.0f + (9.0f + 4.6f * (float)i) * go + 5.0f * s);
+		set3(p.pos, at[0] + (r1 - 0.5f) * 15.0f + 7.0f * s, at[1] + (r2 - 0.5f) * 15.0f + 5.0f * s, at[2] + 6.0f + (8.0f + 3.6f * (float)i) * go + 5.0f * s);
 		set3(p.axis, 0.0f, 0.0f, 0.0f);
-		p.size = 9.0f + 13.0f * go + 6.0f * s;
+		p.size = 10.0f + 14.0f * go + 7.0f * s;
 		p.cell = (unsigned char)(ART_SMOKE + (i + 1) % SMOKES);
 		p.turn = (unsigned char)(r3 * 255.0f + 22.0f * s * (r1 - 0.5f));
-		const float soot[3] = { 0.30f * sun[0], 0.255f * sun[1], 0.215f * sun[2] };
-		coat(p, soot, 0.62f * smooth(0.0f, 0.18f, s) * (1.0f - smooth(0.30f, 1.0f, s / life)), 1.0f, 0.50f * expf(-t / 0.24f));
+		const float soot[3] = { 0.26f * sun[0], 0.215f * sun[1], 0.18f * sun[2] };
+		coat(p, soot, 0.66f * smooth(0.0f, 0.12f, s) * (1.0f - smooth(0.28f, 1.0f, s / life)), 1.0f, 0.42f * expf(-t / 0.17f));
 	}
-	// the fire: tall and narrow, over in half a second
-	for (int i = 0; i < 14; ++i)
+	// the fire: a burst of uneven tongues out of one ragged foot, over in half a second
+	for (int i = 0; i < 10; ++i)
 	{
-		const float r1 = rnd(seed, 400 + i), r2 = rnd(seed, 430 + i), r3 = rnd(seed, 460 + i), life = 0.38f + 0.36f * r3, b = t / life;
+		const float r1 = rnd(seed, 400 + i), r2 = rnd(seed, 430 + i), r3 = rnd(seed, 460 + i), life = 0.24f + 0.26f * r3, b = t / life;
 		if (b >= 1.0f)
 			continue;
-		const float a = 6.2831853f * r1, high = (float)i / 13.0f, go = 1.0f - expf(-t / 0.085f);
-		const float side = (9.0f * (1.0f - 0.6f * high) * r2 + 1.0f) * go;
+		const bool mid = i < 4;
+		const float a = 6.2831853f * ((float)i * 0.382f + 0.2f * r1), out_ = mid ? 0.08f + 0.26f * r2 : 0.55f + 0.32f * r2, up = sqrtf(1.0f - out_ * out_);
+		const float half = 0.5f * (mid ? 34.0f + 20.0f * r3 : 21.0f + 14.0f * r1) * (1.0f - expf(-t / 0.055f)) + 4.0f * t;
 		Puff& p = out[n++];
-		set3(p.pos, at[0] + cosf(a) * side, at[1] + sinf(a) * side, at[2] + 4.0f + 33.0f * high * go + 12.0f * t);
+		set3(p.axis, cosf(a) * out_ * half, sinf(a) * out_ * half, up * half);
+		set3(p.pos, at[0] + cosf(a) * 3.0f + p.axis[0], at[1] + sinf(a) * 3.0f + p.axis[1], at[2] - 3.0f + p.axis[2] + 10.0f * t);
+		p.size = half * (mid ? 1.75f + 0.45f * r2 : 1.7f + 0.6f * r2) * (r1 < 0.5f ? -1.0f : 1.0f);
+		p.cell = (unsigned char)(ART_BURST + (i & 1) * BURST_AGES + (int)(b * ((float)BURST_AGES - 0.01f)));
+		p.turn = 0;
+		const float k = 1.0f - smooth(0.50f, 1.0f, b);
+		tint(p, k * (1.0f - 0.25f * b), k);
+	}
+	// its rolling heart, low in the hole
+	for (int i = 0; i < 11; ++i)
+	{
+		const float r1 = rnd(seed, 600 + i), r2 = rnd(seed, 630 + i), r3 = rnd(seed, 660 + i), life = 0.30f + 0.32f * r3, b = t / life, high = (float)i / 10.0f;
+		if (b >= 1.0f)
+			continue;
+		const float a = 6.2831853f * ((float)i * 0.382f + 0.2f * r1), go = 1.0f - expf(-t / 0.07f), side = 12.0f * (1.0f - 0.7f * high) * sqrtf(r2) * go;
+		Puff& p = out[n++];
+		set3(p.pos, at[0] + cosf(a) * side, at[1] + sinf(a) * side, at[2] + 2.0f + 22.0f * high * go + 24.0f * t);
 		set3(p.axis, 0.0f, 0.0f, 0.0f);
-		p.size = (17.0f - 5.0f * high + 7.0f * r2) * (0.45f + 0.70f * go);
-		const int frame = (int)(b * 7.0f + 0.6f * r2);
-		p.cell = (unsigned char)(ART_FUEL + (i & 1) * BILLOW_AGES + (frame > BILLOW_AGES - 1 ? BILLOW_AGES - 1 : frame));
+		p.size = (19.0f - 7.0f * high + 8.0f * r2) * (0.45f + 0.75f * go);
+		p.cell = (unsigned char)(ART_FUEL + (i & 1) * BILLOW_AGES + (int)(0.8f + b * 6.9f));
 		p.turn = (unsigned char)(r3 * 255.0f + 30.0f * t * (r1 - 0.5f));
-		const float k = 1.0f - smooth(0.62f, 1.0f, b);
+		const float k = 1.0f - smooth(0.45f, 1.0f, b);
 		tint(p, k, k);
-		p.rgba[1] *= 0.92f;
-		p.rgba[2] *= 0.70f;
 	}
 	// clods on their way up and down again
 	for (int i = 0; i < 22; ++i)
@@ -418,15 +536,52 @@ inline float strikeLight(float t, float* width)
 }
 
 // ------------------------------------------------------------------------------------------------------- the light limit
+/// What a SCUD Storm warhead throws up: rolling fire (a third of the game's balls, that cover each other), green vapour (the game's hard green balls) and its dark smoke. full = the drawn width, alpha =
+/// the game's own, heat = the fire burning there (vapour in the fire is not seen). Returns the puffs.
+inline int scudPuffs(int role, const float* pos, float full, float age, float alpha, unsigned id, float heat, const float* sun, Puff* out)
+{
+	const float r0 = rnd(id, 41), r1 = rnd(id, 42), r2 = rnd(id, 43);
+	Puff& p = *out;
+	if (role == SCUD_FIRE)
+	{
+		const float gone = 1.0f - smooth(0.50f, 0.92f, age);
+		if (id % 3u != 0 || gone <= 0.01f)
+			return 0;
+		set3(p.pos, pos[0], pos[1], pos[2] + 4.0f + 16.0f * age);
+		set3(p.axis, 0.0f, 0.0f, 0.0f);
+		p.size = (7.0f + full * (0.72f + 0.68f * r1)) * (1.0f + 0.25f * age);
+		const float burnt = 0.6f + powf(age, 0.60f) * 5.6f + 2.6f * r2;	// white-hot only at the start, then orange, then torn soot
+		p.cell = (unsigned char)(ART_FUEL + (int)(id / 3u % 2u) * BILLOW_AGES + (burnt > 7.0f ? 7 : (int)burnt));
+		p.turn = (unsigned char)(r0 * 255.0f + 50.0f * age * (r1 - 0.5f));
+		const float light = gone * (1.0f - 0.36f * r2);
+		tint(p, light, gone);
+		p.rgba[1] *= 1.0f - 0.16f * r2;
+		return 1;
+	}
+	const bool smoke = role == SCUD_SMOKE;
+	const float k = smoke ? 0.62f * alpha * (0.6f + 0.4f * r1) : 0.40f * smooth(0.0f, 0.25f, age) * (1.0f - smooth(0.35f, 1.0f, age)) / (1.0f + 0.6f * heat);
+	if (k <= 0.01f || (smoke && r2 < 0.45f))
+		return 0;
+	set3(p.pos, pos[0] + 10.0f * age * (0.5f + r0), pos[1] + 6.0f * age * (0.5f + r1), pos[2] + 2.0f + 5.0f * age);
+	set3(p.axis, 0.0f, 0.0f, 0.0f);
+	p.size = (smoke ? 9.0f + full * 1.9f : 8.0f + full * 1.9f) * (0.75f + 0.6f * r1) + 10.0f * age;
+	p.cell = (unsigned char)(ART_SMOKE + (int)(r2 * 2.999f));
+	p.turn = (unsigned char)(r0 * 255.0f + 30.0f * age * (r1 - 0.5f));
+	static const float dark[3] = { 0.150f, 0.165f, 0.105f }, green[3] = { 0.150f, 0.400f, 0.095f };
+	for (int c = 0; c < 3; ++c)
+		p.rgba[c] = k * (smoke ? dark[c] * sun[c] : green[c] * (0.35f + 0.65f * sun[c]));
+	p.rgba[3] = k;
+	return 1;
+}
+
 /// Which light a system's particles share (0 = none, they are drawn as they are)
-enum Share { SHARE_NONE = 0, SHARE_FLARE, SHARE_TOXIN, SHARE_ANTHRAX, SHARE_COUNT };
+enum Share { SHARE_NONE = 0, SHARE_FLARE, SHARE_TOXIN, SHARE_ANTHRAX, SHARE_FIRE, SHARE_COUNT,
+	SHARE_NAPALM, SHARE_FLASH };	///< (these two have no sum: a fire of black napalm, and a flash that is red inside one)
 
 inline int shareOf(const char* name, const char* picture, bool additive)
 {
 	if (name == nullptr || picture == nullptr || !additive)
 		return SHARE_NONE;
-	if (same(name, "ScudMissleLenzFlare") || same(name, "ScudMissleExplosionTrailArms"))
-		return SHARE_FLARE;
 	if (starts(picture, "EXPuddle"))
 	{
 		if (starts(name, "PoisonField"))
@@ -434,6 +589,11 @@ inline int shareOf(const char* name, const char* picture, bool additive)
 		if (starts(name, "AnthraxField") || starts(name, "GC_Chem_AnthraxField"))
 			return SHARE_ANTHRAX;
 	}
+	if (starts(picture, "EXLnzFlar"))
+		return SHARE_FLASH;
+	const int role = roleOf(name);
+	if (role == BLACK_FIRE || role == BLACK_FIELD || role == BLACK_STORM)
+		return SHARE_NAPALM;
 	return SHARE_NONE;
 }
 

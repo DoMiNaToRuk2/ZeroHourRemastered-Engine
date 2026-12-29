@@ -296,12 +296,15 @@ namespace
 
     void blastHook(UnsignedInt nameKey, Real /*scorchRadius*/, Int /*shake*/, const Coord3D* pos)
 	{
-		// fire art: the Aurora's bomb is known by its effect list (also with the shock waves off)
+		// fire art: the Aurora's bomb and the SCUD Storm's warheads are known by their effect lists (also with the shock waves off)
 		if (pos != nullptr && TheNameKeyGenerator != nullptr && RemasterNewFire_On())
 		{
 			static const NameKeyType s_auroraBomb = TheNameKeyGenerator->nameToKey("FX_AuroraBombDetonate");
+			static const NameKeyType s_scud = TheNameKeyGenerator->nameToKey("ScudStormMissileDetonation"), s_scudDemo = TheNameKeyGenerator->nameToKey("Demo_ScudStormMissileDetonation");
 			if ((NameKeyType)nameKey == s_auroraBomb)
-				RemasterNewFire_Blast("FX_AuroraBombDetonate", pos);
+				RemasterNewFire_Blast(REMASTER_BLAST_AURORA, pos);
+			else if ((NameKeyType)nameKey == s_scud || (NameKeyType)nameKey == s_scudDemo)
+				RemasterNewFire_Blast(REMASTER_BLAST_SCUDSTORM, pos);
 		}
 		if (s_mode != 1 || pos == nullptr || TheGameLogic == nullptr || TheTerrainLogic == nullptr || TheNameKeyGenerator == nullptr)
 			return;

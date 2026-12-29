@@ -1432,14 +1432,6 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 				sizeArray[pointCount] = psize * ZHRNukeGlow::SIZE_SCALE;
 			}
 
-			if (share)	// 0 Hour Remastered (fire art): stacked flares / toxin puddles share the brightness of their place
-			{
-				const Real k = RemasterNewFire_ShareGain(share, p);
-				RGBAArray[pointCount].X *= k;
-				RGBAArray[pointCount].Y *= k;
-				RGBAArray[pointCount].Z *= k;
-			}
-
 			if (flameRole && fireKind >= REMASTER_FLAME_KIND_FIRST)	// 0 Hour Remastered (flamethrower): hit, drops, glow, fire wall
 			{
 				if (!RemasterNewFire_FlameParticle(fireKind, flameRole, p, &posArray[pointCount].X, &sizeArray[pointCount], &RGBAArray[pointCount].X,
@@ -1449,6 +1441,9 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 			else if (fireKind)	// Zero Hour Remastered (new fire): the colour to draw and the flipbook moment for the particle's age
 				RemasterNewFire_Particle(fireKind, color, p->m_lifetime, p->getLifetimeLeft(), p->getPersonality(),
 					&RGBAArray[pointCount].X, &s_newFireFrames->Get_Array()[pointCount], &angleArray[pointCount]);
+
+			if (share)	// 0 Hour Remastered (fire art): stacked SCUD fire, flares and toxin puddles share the brightness of their place
+				RemasterNewFire_Share(share, p, &RGBAArray[pointCount].X);
 
 			if (moab != MoabArt::None)
 				MoabArt::shade(moab, p, moabCentre, moabAge, posArray[pointCount], sizeArray[pointCount], RGBAArray[pointCount], angleArray[pointCount]);

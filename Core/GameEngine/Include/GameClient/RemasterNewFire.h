@@ -92,18 +92,22 @@ enum { REMASTER_FLAME_KIND_FIRST = 3, REMASTER_FLAME_KIND_END = 6 };
 Bool RemasterNewFire_ReplacesStream(const char* textureName, const Real* points, Int count);
 
 /// 0 Hour Remastered (fire art, W3DRemasterFireArtMath.h): an effect list was shown at this place (told by the FXList hook): the
-/// Aurora's bomb is drawn our way from here on. Drawing only.
-void RemasterNewFire_Blast(const char* fxName, const Coord3D* pos);
+/// Aurora's bomb and the SCUD Storm's warheads are drawn our way from here on. Drawing only.
+enum RemasterBlastArt { REMASTER_BLAST_AURORA = 1, REMASTER_BLAST_SCUDSTORM = 2 };
+void RemasterNewFire_Blast(RemasterBlastArt art, const Coord3D* pos);
 
-/// Is this system one of the classic parts of an Aurora bomb that is drawn our way (not drawn then)? Tells them from the A-10's
-/// and other bombs' same systems by the place and the frame of the effect list.
+/// The colour a light pulse of an effect is shown with: where black napalm burns the pulses share one dark red light. Drawing only.
+RGBColor RemasterNewFire_PulseColour(const Coord3D* pos, const RGBColor* color);
+
+/// Is this system one of the classic parts of an Aurora bomb that is drawn our way (not drawn then)? Told by the place and frame of
+/// the effect list and by descent from it, so the A-10's and other bombs' same systems stay.
 Bool RemasterNewFire_StrikeOwns(ParticleSystem* sys);
 
-/// The light limit of stacked SCUD flares and toxin puddles: once a frame the game's systems are looked through (reads only).
+/// Notes the parts of the blasts above and the light limit of stacked SCUD fire, flares and toxin puddles: once a frame the game's systems are looked through (reads only).
 void RemasterNewFire_ShareBegin(const std::list<ParticleSystem*>& systems);
-/// Which limit this system's particles have (0 = none), and what one of them is multiplied with.
+/// Which limit this system's particles have (0 = none), and what one of them is drawn with.
 Int RemasterNewFire_ShareOf(ParticleSystem* sys);
-Real RemasterNewFire_ShareGain(Int share, Particle* p);
+void RemasterNewFire_Share(Int share, Particle* p, Real* rgba);
 
 /// Counted for the log line (particles drawn our way this frame).
 void RemasterNewFire_NoteDrawn(Int kind, UnsignedInt particles);
