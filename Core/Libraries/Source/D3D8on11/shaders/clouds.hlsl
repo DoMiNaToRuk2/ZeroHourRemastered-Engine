@@ -1110,7 +1110,7 @@ CloudOut ps_blast(CloudVertex input)
 // into dark oily smoke over burning ground. The same small picture and budget as the BLAST above. Constants: c7 = dome radius, dome
 // height (x 100), heat, smoke cover; c8.xy = dust wall radius (x 100; 0 = not gone off yet), dissolved 0..1; c3 = flash, dust, mist,
 // roll of the rim (radians); c4 = flame front radius, plume height, plume radius (x 10), 1 / pressure shell radius; c5 = ground slope
-// x, y, burning ground; c1.x = 200 x its size (the Alpha Aurora's is a smaller one: everything below is worked out in the big bomb's
+// x, y, burning ground; c1.x = 200 x its size (200 = as big as the Fuel Air Bomb; everything below is worked out in that bomb's
 // lengths); c5.w = before: reach of the crawling flames (x 80), after: scorched ground; c6.w = stretch of the billows.
 
 /// Burning fuel (HDR) at 0..1: dark red, orange, amber, pale yellow; never white

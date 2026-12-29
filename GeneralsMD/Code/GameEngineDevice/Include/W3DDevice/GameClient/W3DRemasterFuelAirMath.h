@@ -29,8 +29,6 @@ namespace ZHRFuelAir
 	const float FRONT_START = 0.66f;	///< seconds from the ignition until the flame front leaves the middle
 	const float FRONT_TIME = 0.36f;	///< and how long it takes through the mist (the detonation comes 1.0 to 1.1 s after the ignition)
 	const float WAIT_IGNITE = 6.0f, WAIT_BLAST = 1.3f;	///< seconds it waits for the next step before all of it fades (a step in the fog of war is never told)
-	const float ALPHA_SIZE = 0.70f;	///< the Alpha Aurora's bomb: damage radius 70 (SupW_FuelBombDetonationWeapon), the Fuel Air Bomb's is 100
-	const float ALPHA_PACE = 1.2f;	///< and a smaller fire is over sooner
 
 	/// The three moments: seconds since the bomb opened, since the ignition and since the detonation (negative = not yet)
 	struct Times { float open, ignite, blast; };
@@ -62,9 +60,8 @@ namespace ZHRFuelAir
 		return (c < 1.0f ? c : 1.0f) * (1.0f - ZHRNuke::smooth(FRONT_START + 0.08f, FRONT_START + 0.26f, ignite));
 	}
 
-	/// Fills d; false = nothing to draw. slopeX / slopeY = the ground's rise per unit under the bomb. size = 1 for the Fuel Air Bomb: all
-	/// lengths below are the big bomb's, the shader draws them this much smaller (it finds the size in the height, 200 x size).
-	inline bool cloudAt(const Times& t, float x, float y, float groundZ, float slopeX, float slopeY, float seed, float night, W3DRemasterCloudDesc& d, float size = 1.0f)
+	/// Fills d; false = nothing to draw. slopeX / slopeY = the ground's rise per unit under the bomb
+	inline bool cloudAt(const Times& t, float x, float y, float groundZ, float slopeX, float slopeY, float seed, float night, W3DRemasterCloudDesc& d)
 	{
 		using ZHRNuke::smooth;
 		using ZHRNuke::rise;
@@ -74,7 +71,7 @@ namespace ZHRFuelAir
 		const float b = t.blast;
 		const bool lit = b >= 0.0f;
 		const float front = frontAt(t.ignite);
-		float mist = smooth(0.0f, size < 1.0f ? 0.3f : 0.7f, t.open);	// (the Alpha Aurora's is lit as it bursts)
+		float mist = smooth(0.0f, 0.7f, t.open);
 		if (!lit)
 			mist *= t.ignite >= 0.0f ? 1.0f - smooth(WAIT_BLAST, WAIT_BLAST + 1.0f, t.ignite) : 1.0f - smooth(WAIT_IGNITE, WAIT_IGNITE + 1.0f, t.open);
 		else
@@ -106,8 +103,8 @@ namespace ZHRFuelAir
 			ground = smooth(0.3f, 1.2f, b) * (1.0f - smooth(8.6f, BLAST_LIFE, b));
 		}
 		d.x = x; d.y = y; d.z = groundZ;
-		d.radius = (430.0f - 170.0f * smooth(0.3f, 3.0f, b)) * size;	// how far its light reaches
-		d.height = 200.0f * size;
+		d.radius = 430.0f - 170.0f * smooth(0.3f, 3.0f, b);	// how far its light reaches
+		d.height = 200.0f;	// (the shader takes the size of the whole blast from it: 200 = as written here)
 		d.shapeParams[0] = R * 0.01f;
 		d.shapeParams[1] = H * 0.01f;
 		d.shapeParams[2] = heat;
