@@ -72,7 +72,8 @@ namespace ZHRBlast
 			return false;
 		ZhrCloudsMath::defaults(d, W3DREMASTER_CLOUD_BLAST);
 		const float full = NEUTRON_RADIUS;
-		const float R = full * (0.10f + 0.90f * rise(t, 0.21f));
+		// out fast, a touch too far, then it settles at the real radius
+		const float R = full * (0.10f + 0.90f * rise(t, 0.19f) + 0.07f * smooth(0.12f, 0.42f, t) * expf(-t / 0.40f) * sinf(8.5f * t));
 		const float flash = expf(-t / 0.085f);
 		const float reach = full * (1.45f + 2.8f * smooth(0.0f, 0.25f, flash));	// the glow's box: wide in the flash, then close round the dome
 		d.x = x; d.y = y; d.z = groundZ;
@@ -81,20 +82,28 @@ namespace ZHRBlast
 		d.shapeParams[0] = R / reach;
 		d.shapeParams[1] = 0.25f;	// the box's middle
 		d.shapeParams[2] = t;
-		d.shapeParams[3] = smooth(0.45f, 1.75f, t);	// eaten away
+		d.shapeParams[3] = smooth(0.62f, 1.42f, t);	// eaten away: nothing of the dome outlives 1.45 s
 		d.shapeParams[4] = full / reach;
-		d.shapeParams[5] = 0.55f * smooth(0.55f, 1.15f, t) * expf(-(t > 1.15f ? t - 1.15f : 0.0f) / 0.60f) * (1.0f - smooth(2.2f, 3.0f, t));	// the edge left on the ground
+		d.shapeParams[5] = 0.24f * smooth(0.70f, 1.15f, t) * (1.0f - smooth(1.15f, 1.8f, t));	// the edge left on the ground
 		const float calm = 1.0f - 0.25f * night;	// a dark map needs less light
 		d.litColor[0] = flash * calm;
 		d.litColor[1] = (0.55f * expf(-t / 0.30f) + 0.45f * expf(-powf(t / 0.85f, 3.0f))) * calm;	// the core
-		d.litColor[2] = (0.60f + 0.75f * expf(-t / 0.28f)) * (1.0f - smooth(1.3f, 1.9f, t)) * calm;	// the dome
-		d.glowColor[0] = (0.16f + 1.15f * expf(-t / 0.22f)) * (1.0f - smooth(0.6f, 1.6f, t)) * calm;	// the light where the front meets the ground
-		d.glowColor[1] = 0.45f;	// how far the daylight drops in the flash (shared out when several go off together)
-		d.shadeColor[0] = smooth(0.08f, 0.30f, t) * (1.0f - smooth(1.3f, 2.8f, t)) * calm;	// the arcs
-		d.shadeColor[1] = smooth(0.04f, 0.35f, t) * (1.0f - smooth(0.9f, 2.7f, t)) * calm;	// the ionised air
-		d.shadeColor[2] = 0.38f * smooth(0.0f, 0.12f, t) * (1.0f - smooth(0.7f, 1.7f, t)) * (1.0f - 0.6f * night);	// daylight it takes away
+		d.litColor[2] = (0.60f + 0.75f * expf(-t / 0.28f)) * (1.0f - smooth(1.20f, 1.45f, t)) * calm;	// the dome
+		// the two waves of light that run down the dome (0.36 s and 0.66 s, 0.24 s long) break on the ground
+		const float s1 = t - 0.60f, s2 = t - 0.90f;
+		const float splash = 0.55f * ((s1 > 0.0f ? expf(-s1 / 0.10f) : expf(s1 / 0.02f)) + (s2 > 0.0f ? expf(-s2 / 0.10f) : expf(s2 / 0.02f)));
+		d.glowColor[0] = (0.16f + 1.15f * expf(-t / 0.22f) + splash) * (1.0f - smooth(0.95f, 1.4f, t)) * calm;	// the light where the front meets the ground
+		d.glowColor[1] = 0.26f;	// how far the daylight drops in the flash (shared out when several go off together)
+		d.glowColor[2] = 1.0f * smooth(0.9f, 1.4f, t) * (1.0f - smooth(1.7f, 2.65f, t)) * (0.85f + 0.15f * sinf(9.0f * t)) * calm;	// the last haze over the ground
+		d.shadeColor[0] = smooth(0.08f, 0.30f, t) * (1.0f - smooth(1.6f, 2.5f, t)) * calm;	// the arcs
+		d.shadeColor[1] = smooth(0.04f, 0.35f, t) * (1.0f - smooth(0.9f, 1.9f, t)) * calm;	// the ionised air
+		d.shadeColor[2] = 0.38f * smooth(0.0f, 0.12f, t) * (1.0f - smooth(0.7f, 1.45f, t)) * (1.0f - 0.6f * night);	// daylight it takes away
+		// (a blast has no glow place: the shader reads these three)
+		d.glowX = 1.0f;	// how strong what is inside the rim is (W3DRemasterNukeCloud.cpp lowers it where domes stand in each other)
+		d.glowY = smooth(0.02f, 0.10f, t) * (1.0f + 1.0f * expf(-t / 0.22f) + 0.5f * splash) * (1.0f - smooth(0.95f, 1.45f, t)) * (1.0f - 0.35f * night);	// its light on the world outside
+		d.glowZ = 0.62f * smooth(0.10f, 0.20f, t) * (1.0f - smooth(0.22f, 0.52f, t)) * calm;	// the gust past the rim
 		d.density = 1.0f;
-		d.opacity = 1.0f - smooth(2.6f, 3.0f, t);
+		d.opacity = 1.0f - smooth(2.5f, 2.8f, t);
 		d.noiseScale = 60.0f;
 		d.churn = 5.0f;	// tells the shader: Neutron(), not Blast()
 		d.shadow = 0.0f;

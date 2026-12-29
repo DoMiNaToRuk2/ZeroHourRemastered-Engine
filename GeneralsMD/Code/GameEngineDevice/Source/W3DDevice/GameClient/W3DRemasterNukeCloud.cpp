@@ -379,6 +379,20 @@ void RemasterNukeCloud_FrameBegin()
 				for (size_t j = 0; j < s_events.size(); ++j)
 					flashes += (s_events[j].style == ZHRBlast::STYLE_NEUTRON && s_events[j].age < 0.4f) ? 1 : 0;
 				clouds[0].glowColor[1] /= (float)(flashes > 1 ? flashes : 1);
+				// domes standing in each other: the rims stay, what is inside them gets quieter, so the circles and the units stay clear
+				float crowd = 0.0f;
+				for (size_t j = 0; j < s_events.size(); ++j)
+				{
+					const Event& o = s_events[j];
+					if (j == i || o.style != ZHRBlast::STYLE_NEUTRON || o.age > 1.6f)
+						continue;
+					const float dx = o.x - e.x, dy = o.y - e.y;
+					const float apart = sqrtf(dx * dx + dy * dy) / (2.0f * ZHRBlast::NEUTRON_RADIUS);
+					if (apart < 1.0f)
+						crowd += (1.0f - apart) * (1.0f - ZHRNuke::smooth(1.1f, 1.6f, o.age));	// (fades as the other one dies: no step)
+				}
+				clouds[0].glowX = 1.0f / (1.0f + 0.55f * crowd);
+				clouds[0].glowY *= clouds[0].glowX;
 			}
 			int added = 0;
 			for (int c = 0; c < n; ++c)
