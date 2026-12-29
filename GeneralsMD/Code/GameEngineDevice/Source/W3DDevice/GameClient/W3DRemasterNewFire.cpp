@@ -833,7 +833,12 @@ void RemasterNewFire_Share(Int share, Particle* p, Real* rgba)
 	}
 	if (share >= ZHRArt::SHARE_COUNT)
 		return;
-	const float k = ZHRArt::shareGain(share, sharedLight(share, p->getPosition()->x, p->getPosition()->y));
+	float k = ZHRArt::shareGain(share, sharedLight(share, p->getPosition()->x, p->getPosition()->y));
+	if (share == ZHRArt::SHARE_FLARE && p->m_lifetime > 0)	// a warhead's first moment is a real flash
+	{
+		const float flash = ZHRFire::clamp01(1.0f - (1.0f - (float)p->getLifetimeLeft() / (float)p->m_lifetime) / 0.40f);
+		k += (1.0f - k) * flash;
+	}
 	rgba[0] *= k;
 	rgba[1] *= k;
 	rgba[2] *= k;

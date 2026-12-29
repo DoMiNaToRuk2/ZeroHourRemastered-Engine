@@ -549,8 +549,8 @@ inline int scudPuffs(int role, const float* pos, float full, float age, float al
 			return 0;
 		set3(p.pos, pos[0], pos[1], pos[2] + 4.0f + 16.0f * age);
 		set3(p.axis, 0.0f, 0.0f, 0.0f);
-		p.size = (7.0f + full * (0.72f + 0.68f * r1)) * (1.0f + 0.25f * age);
-		const float burnt = 0.6f + powf(age, 0.60f) * 5.6f + 2.6f * r2;	// white-hot only at the start, then orange, then torn soot
+		p.size = (10.0f + full * (0.70f + 0.68f * r1)) * (1.0f + 0.25f * age);
+		const float burnt = 0.9f + powf(age, 0.55f) * 5.3f + 2.6f * r2;	// yellow at first, then orange, then torn soot
 		p.cell = (unsigned char)(ART_FUEL + (int)(id / 3u % 2u) * BILLOW_AGES + (burnt > 7.0f ? 7 : (int)burnt));
 		p.turn = (unsigned char)(r0 * 255.0f + 50.0f * age * (r1 - 0.5f));
 		const float light = gone * (1.0f - 0.36f * r2);
