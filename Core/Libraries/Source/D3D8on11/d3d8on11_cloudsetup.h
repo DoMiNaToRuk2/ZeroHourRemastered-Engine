@@ -254,11 +254,12 @@ inline void densityBox(const RemasterCloud& c, float mn[3], float mx[3])
 {
 	if (c.shape == (unsigned)REMASTER_CLOUD_SHAPE_FUELAIR)
 	{
-		// all its light reaches
+		// all its light reaches; glowPosition is the ground's slope there: on a hillside the ground lies lower on one side
+		const float slope = 0.6f * c.radius * (fabsf(c.glowPosition[0]) + fabsf(c.glowPosition[1]));
 		for (int k = 0; k < 3; ++k)
 		{
-			mn[k] = c.position[k] - (k == 2 ? 30.0f : c.radius);
-			mx[k] = c.position[k] + (k == 2 ? c.height + 60.0f : c.radius);
+			mn[k] = c.position[k] - (k == 2 ? 30.0f + slope : c.radius);
+			mx[k] = c.position[k] + (k == 2 ? c.height + 60.0f + slope : c.radius);
 		}
 		return;
 	}
@@ -360,7 +361,7 @@ inline int build(const RemasterCloudFrame& f, const View& v, Constants& c, int& 
 		densityBox(cl, mn, mx);
 		// the ground shadow reaches away from the sun: the box of what is drawn includes it
 		float smn[3] = { mn[0], mn[1], mn[2] }, smx[3] = { mx[0], mx[1], mx[2] };
-		if (cl.shadow > 0.0f)
+		if (cl.shadow > 0.0f && cl.shape != (unsigned)REMASTER_CLOUD_SHAPE_FUELAIR)	// (that one's shadow is its scorched ground)
 		{
 			const float reach = cl.height * 1.06f / sun[2];
 			const float ox = -sun[0] * reach, oy = -sun[1] * reach;

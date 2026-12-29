@@ -27,6 +27,7 @@
 
 #include "Common/GlobalData.h"
 #include "Common/GameType.h"
+#include "Common/ArchiveFileSystem.h"
 #include "Common/NameKeyGenerator.h"
 #include "Common/OptionPreferences.h"
 #include "GameClient/FXList.h"
@@ -296,7 +297,10 @@ namespace
 
     void blastHook(UnsignedInt nameKey, Real /*scorchRadius*/, Int /*shake*/, const Coord3D* pos)
 	{
-		const bool fuelAir = pos != nullptr && TheNameKeyGenerator != nullptr && W3DRemasterFuelAir_FX(TheNameKeyGenerator->keyToName((NameKeyType)nameKey).str(), pos);
+		const float fuelSize = pos != nullptr && TheNameKeyGenerator != nullptr ? W3DRemasterFuelAir_FX(TheNameKeyGenerator->keyToName((NameKeyType)nameKey).str(), pos) : 0.0f;
+		const bool fuelAir = fuelSize > 0.0f;
+		if (fuelSize < 0.0f)
+			return;	// the Alpha Aurora's bomb opens: its blast comes a second later
 		if (s_mode != 1 || pos == nullptr || TheGameLogic == nullptr || TheTerrainLogic == nullptr || TheNameKeyGenerator == nullptr)
 			return;
 		ZHRShock::Spec spec;
@@ -314,14 +318,19 @@ namespace
 		}
 		if (spec.dust < 0.0f)
 		{
-			spec.dust = -spec.dust;	// (3D clouds off: the classic effect keeps its ring)
-			if (W3DRemasterClouds_DrawingBlasts())
+			spec.dust = -spec.dust;	// (3D clouds off, or a mod's own particles: the classic effect keeps its ring)
+			static const bool s_mod = TheArchiveFileSystem != nullptr && TheArchiveFileSystem->isRemasterModFile("data\\ini\\particlesystem.ini");
+			if (!s_mod && W3DRemasterClouds_DrawingBlasts())
 				spec = ZHRShock::spec(ZHRShock::KIND_SHELL, 72.0f, 0.8f, 0.07f, 0.0f, 0.60f);
 		}
 		if (spec.kind == ZHRShock::KIND_NONE)
 			return;
 		if (fuelAir)
+		{
 			spec.dust = spec.front = 0.0f;	// its cloud has its own wall of dust; the bent air stays
+			spec.radius *= fuelSize;
+			spec.seconds *= fuelSize;	// (as fast as the big one's)
+		}
 		checkMap();
 		// only blasts at ground level (read only): a warhead shot down high in the air leaves no ring on the ground
 		const Real ground = TheTerrainLogic->getGroundHeight(pos->x, pos->y);

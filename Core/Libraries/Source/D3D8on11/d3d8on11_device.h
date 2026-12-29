@@ -1407,6 +1407,7 @@ private:
 	ID3D11VertexShader* m_cloudVS = nullptr;	///< shaders\clouds.hlsl
 	ID3D11PixelShader* m_cloudPS = nullptr;
 	ID3D11Buffer* m_cloudConstants = nullptr;
+	ID3D11Buffer* m_cloudRun = nullptr;	///< the first cloud of a draw (vs_main, b5)
 	ID3D11BlendState* m_cloudBlend = nullptr;	///< ONE / SRC1_COLOR (premultiplied cloud, the ground shadow), colour only
 	ID3D11SamplerState* m_cloudSampler = nullptr;	///< linear, wrapped (the noise)
 	ID3D11RasterizerState* m_cloudRaster = nullptr;	///< no culling

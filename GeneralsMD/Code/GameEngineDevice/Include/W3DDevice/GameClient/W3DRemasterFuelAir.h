@@ -21,6 +21,8 @@
 //
 // The MOAB's ignition uses the very same particle systems and the Aurora's bomb ends with the very same final effect, so a bomb is
 // known by its effect lists (FX_DaisyCutterExplode, ...Ignite, ...FinalExplosion), never by a particle's name alone.
+// The Alpha Aurora (Superweapon General) drops a smaller one: AirF_FX_AuroraBombExplode, AirF_FX_AuroraBombIgnite, then the same final
+// effect. Nothing else in the game uses those two lists; the other Auroras' bomb is FX_AuroraBombDetonate and is not touched here.
 
 #pragma once
 
@@ -29,9 +31,9 @@
 struct Coord3D;
 class ParticleSystem;
 
-/// An effect list was shown here (from the shockwaves' hook). True = this is a fuel air bomb's detonation that is drawn as one cloud
-/// (the older ring bloom is then not needed).
-bool W3DRemasterFuelAir_FX(const char* fxName, const Coord3D* pos);
+/// An effect list was shown here (from the shockwaves' hook). > 0 = this is the detonation of a bomb that is drawn as one cloud (1 = the
+/// Fuel Air Bomb, less = that much smaller): the older ring bloom is then not needed. < 0 = the Alpha Aurora's bomb opens: no ring yet.
+float W3DRemasterFuelAir_FX(const char* fxName, const Coord3D* pos);
 /// Every drawn frame: now = the logic time in frames, available = the renderer draws blasts
 void W3DRemasterFuelAir_FrameBegin(float now, bool available);
 /// For every particle system in the draw loop: true = the cloud is drawn instead of it

@@ -137,6 +137,9 @@ bool NativeDevice8::CloudEnsureObjects()
 			bd.Usage = D3D11_USAGE_DEFAULT;
 			bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
 			hr = m_device->CreateBuffer(&bd, nullptr, &m_cloudConstants);
+			bd.ByteWidth = 16;
+			if (SUCCEEDED(hr))
+				hr = m_device->CreateBuffer(&bd, nullptr, &m_cloudRun);
 		}
 		if (SUCCEEDED(hr))
 		{
@@ -367,6 +370,15 @@ void NativeDevice8::CloudApply()
 	m_context->GSSetShader(nullptr, nullptr, 0);
 	m_context->VSSetConstantBuffers(0, 1, &m_cloudConstants);
 	m_context->PSSetConstantBuffers(0, 1, &m_cloudConstants);
+	m_context->VSSetConstantBuffers(5, 1, &m_cloudRun);
+	// clouds first .. end - 1. The vertex shader is told the first one: the start vertex of a draw does not reach SV_VertexID, so with
+	// two kinds at once every later run drew the first clouds again, with the wrong shader
+	const auto drawRun = [this](int first, int end)
+	{
+		const unsigned run[4] = { (unsigned)first, 0u, 0u, 0u };
+		m_context->UpdateSubresource(m_cloudRun, 0, nullptr, run, 0, 0);
+		m_context->Draw(6 * (UINT)(end - first), 0);
+	};
 	// the depth buffer is read: unbind it as the output first (else D3D11 nulls the depth view: debug layer warning #7)
 	m_context->OMSetRenderTargets(1, &m_targetRTV, nullptr);
 	m_context->PSSetShaderResources(ms ? 0 : 1, 1, &depthSRV);
@@ -401,7 +413,7 @@ void NativeDevice8::CloudApply()
 			while (b < nFog && c.c1[b][1] == shape)
 				++b;
 			m_context->PSSetShader(shape == (float)REMASTER_CLOUD_SHAPE_BLAST ? m_cloudBlastPS : shape == (float)REMASTER_CLOUD_SHAPE_FUELAIR ? m_cloudFuelAirPS : m_cloudFogPS, nullptr, 0);
-			m_context->Draw(6 * (UINT)(b - a), 6 * (UINT)a);
+			drawRun(a, b);
 			a = b;
 		}
 		m_context->OMSetRenderTargets(1, &m_targetRTV, nullptr);	// the depth buffer is read
@@ -420,7 +432,7 @@ void NativeDevice8::CloudApply()
 		m_context->VSSetShader(m_cloudVS, nullptr, 0);
 		m_context->PSSetShader(m_cloudPS, nullptr, 0);
 		m_context->OMSetBlendState(m_cloudBlend, nullptr, 0xFFFFFFFF);
-		m_context->Draw(6 * (UINT)(n - nFog), 6 * (UINT)nFog);
+		drawRun(nFog, n);
 	}
 	CloudGpuTimer(false, (unsigned)n);
 	m_context->PSSetShaderResources(0, 5, nulls);
@@ -563,6 +575,7 @@ void NativeDevice8::ReleaseClouds()
 	SafeRelease(m_cloudVS);
 	SafeRelease(m_cloudPS);
 	SafeRelease(m_cloudConstants);
+	SafeRelease(m_cloudRun);
 	SafeRelease(m_cloudBlend);
 	SafeRelease(m_cloudSampler);
 	SafeRelease(m_cloudRaster);
