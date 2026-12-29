@@ -1110,7 +1110,7 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 	if (newFire)
 		W3DRemasterNukeGlow_FrameBegin(particleSysList);
 	if (newFire) AuroraArt::beginFrame();
-	if (newFire) RemasterNewFire_ShareBegin(particleSysList);	// fire art: the light stacked flares and toxin puddles share
+	if (newFire) RemasterNewFire_ShareBegin(particleSysList, bcX, bcY, beX, beY);	// fire art: the light stacked flares and toxin puddles share
 	if (newFire && TheTerrainRenderObject != nullptr)
 		FuelArt::drawStains(particleSysList, bcX, bcY, beX, beY);	// fuel spray: the wet patch on the ground
 
@@ -1127,6 +1127,9 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 		if (RemasterNukeCloud_SkipSystem(sys) || RemasterPulse_SkipSystem(sys))
 			continue;
 		if (newFire && RemasterNewFire_StrikeOwns(sys))	// 0 Hour Remastered (fire art): the Aurora's bomb is drawn our way
+			continue;
+		const Real scraps = RemasterPulse_ScrapGain(sys);	// 0 Hour Remastered (truck bombs): what it throws out burns out sooner
+		if (scraps <= 0.0f)
 			continue;
 		const Bool empFlare = TheTerrainRenderObject != nullptr && RemasterPulse_IsClassicFlare(sys);
 
@@ -1452,6 +1455,13 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 				if (sizeArray[pointCount] > 230.0f)
 					sizeArray[pointCount] = 230.0f;
 				posArray[pointCount].Z = TheTerrainRenderObject->getHeightMapHeight(pos->x, pos->y, nullptr) + 2.0f;
+			}
+
+			if (scraps < 1.0f)
+			{
+				const Bool additive = sys->getShaderType() == ParticleSystemInfo::ADDITIVE;
+				for (Int c = additive ? 0 : 3; c < (additive ? 3 : 4); ++c)
+					RGBAArray[pointCount][c] *= scraps;
 			}
 
 			if (share)	// 0 Hour Remastered (fire art): stacked SCUD fire, flares and toxin puddles share the brightness of their place

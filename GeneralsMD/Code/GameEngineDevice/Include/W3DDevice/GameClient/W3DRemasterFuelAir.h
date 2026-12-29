@@ -31,6 +31,11 @@
 struct Coord3D;
 class ParticleSystem;
 
+/// A mod brings its own particle systems or effect lists: the blasts that are known by their effect list are shown as its author made
+/// them (Fuel Air Bomb, Alpha Aurora, neutron shell, black napalm, Aurora, SCUD Storm)
+bool W3DRemasterFuelAir_ModEffects();
+/// The effect lists W3DRemasterFuelAir_FX listens for: its own spelling of the name (lives for ever), nullptr = any other
+const char* W3DRemasterFuelAir_KnownFX(const char* fxName);
 /// An effect list was shown here (from the shockwaves' hook). > 0 = this is the detonation of a bomb that is drawn as one cloud (1 = the
 /// Fuel Air Bomb, less = that much smaller): the older ring bloom is then not needed. < 0 = the Alpha Aurora's bomb opens: no ring yet.
 float W3DRemasterFuelAir_FX(const char* fxName, const Coord3D* pos);

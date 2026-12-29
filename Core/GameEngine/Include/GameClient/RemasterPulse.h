@@ -31,6 +31,9 @@ class Drawable;
 void RemasterPulse_FrameBegin();
 /// True = do not draw this system: the new blast takes its place
 Bool RemasterPulse_SkipSystem(ParticleSystem* sys);
+/// The burning scraps a high explosive bomb truck throws out, with their flares and smoke: how much of them is still drawn (1 = any other
+/// system, 0 = nothing). They hung in the air as separate balls long after the fireball; its own smoke is the end now
+Real RemasterPulse_ScrapGain(ParticleSystem* sys);
 /// How many EMP pulses are being drawn (the one test per object while there is none)
 extern Int s_remasterPulseCount;
 /// True = do not draw this model: the EMP bomb's classic ball of lightning (the EMP Patriot's own is another object and stays)

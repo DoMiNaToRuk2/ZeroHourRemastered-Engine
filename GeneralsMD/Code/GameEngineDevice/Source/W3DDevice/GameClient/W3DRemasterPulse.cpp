@@ -55,6 +55,9 @@ namespace
 		ROLE_EMP_FLARE,	///< EMPLensFlare2, the one that cut through the land
 		ROLE_DISC,	///< a truck bomb's flat fire disc: it starts the blast that takes its place
 		ROLE_GLARE,	///< a truck bomb's (or the demo trap's) wide white or red flare, up to 8 s long: the new blast brings its own light
+		ROLE_SCRAP_FLARE,	///< high explosive truck: the wide yellow haze round each scrap it throws out
+		ROLE_SCRAP_FIRE,	///< ... the scrap's fire
+		ROLE_SCRAP_SMOKE,	///< ... and its smoke, a round black ball
 		ROLE_FIREBALL	///< the classic fireball: drawn as ever, and noted (the new blast burns on alone where there is none)
 	};
 	struct Kind { Role role; unsigned char style; };
@@ -87,6 +90,8 @@ namespace
 			{ "BombTruckHEBioShockwave", ROLE_DISC, ZHRTruck::STYLE_TOXIN }, { "BombTruckHEAnthraxShockwave", ROLE_DISC, ZHRTruck::STYLE_ANTHRAX },
 			{ "BombTruckHELenzFlare", ROLE_GLARE, 0 }, { "Demo_BombTruckHELenzFlare", ROLE_GLARE, 0 }, { "DemoTrapLenzFlare", ROLE_GLARE, 0 },
 			{ "Demo_BombTruckHEExplosionTrailArms", ROLE_GLARE, 0 },
+			{ "BombTruckHEExplosionTrailArms", ROLE_SCRAP_FLARE, 0 }, { "BombTruckHEExplosionTrail", ROLE_SCRAP_FIRE, 0 },
+			{ "BombTruckHEExplosionTrailSmoke", ROLE_SCRAP_SMOKE, 0 },
 			{ "BombTruckHEExplosion", ROLE_FIREBALL, 0 }, { "Demo_BombTruckHEExplosion", ROLE_FIREBALL, 0 }, { "BombTruckHEBioExplosion", ROLE_FIREBALL, 0 },
 			{ "BombTruckHEAnthraxExplosion", ROLE_FIREBALL, 0 }, { "BombTruckDefaultExplosion", ROLE_FIREBALL, 0 },
 		};
@@ -217,7 +222,7 @@ void RemasterPulse_FrameBegin()
 Bool RemasterPulse_SkipSystem(ParticleSystem* sys)
 {
 	const Kind k = kindOf(sys->getTemplate());
-	if (k.role == ROLE_NONE)
+	if (k.role == ROLE_NONE || (k.role >= ROLE_SCRAP_FLARE && k.role <= ROLE_SCRAP_SMOKE))
 		return FALSE;
 	Coord3D pos;
 	sys->getPosition(&pos);
@@ -280,6 +285,22 @@ Bool RemasterPulse_SkipSystem(ParticleSystem* sys)
 			(double)e.x, (double)e.y, (double)e.z, (double)e.start, sys->getTemplate()->getName().str(), s_available ? "on" : "off (classic)");
 	}
 	return s_available;
+}
+
+Real RemasterPulse_ScrapGain(ParticleSystem* sys)
+{
+	if (s_events.empty() || !s_available)
+		return 1.0f;
+	const Role role = kindOf(sys->getTemplate()).role;
+	Coord3D pos;
+	if (role < ROLE_SCRAP_FLARE || role > ROLE_SCRAP_SMOKE || !placeOf(sys, pos))
+		return 1.0f;
+	// other effect lists throw the same scraps, without the truck's disc that starts a blast here: those stay as they are
+	const Event* e = nullptr;
+	for (const Event& o : s_events)
+		if (o.style == ZHRTruck::STYLE_TRUCK && (o.x - pos.x) * (o.x - pos.x) + (o.y - pos.y) * (o.y - pos.y) < 180.0f * 180.0f && (e == nullptr || o.start > e->start))
+			e = &o;
+	return e != nullptr ? ZHRTruck::scrapGain(role - ROLE_SCRAP_FLARE, ageOf(*e)) : 1.0f;
 }
 
 Bool RemasterPulse_HidesModel(const Drawable* draw)

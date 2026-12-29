@@ -61,12 +61,6 @@ namespace
 	bool s_available = false;
 	UnsignedInt s_bombCount = 0;
 
-	bool modParticles()
-	{
-		static const bool s_mod = TheArchiveFileSystem != nullptr && TheArchiveFileSystem->isRemasterModFile("data\\ini\\particlesystem.ini");
-		return s_mod;
-	}
-
 	float distance2(float ax, float ay, float bx, float by) { return (ax - bx) * (ax - bx) + (ay - by) * (ay - by); }
 
 	int partOf(const char* n)
@@ -148,9 +142,27 @@ namespace
 	}
 }
 
+bool W3DRemasterFuelAir_ModEffects()
+{
+	static const bool s_mod = TheArchiveFileSystem != nullptr && (TheArchiveFileSystem->isRemasterModFile("data\\ini\\particlesystem.ini")
+		|| TheArchiveFileSystem->isRemasterModFile("data\\ini\\fxlist.ini"));
+	return s_mod;
+}
+
+const char* W3DRemasterFuelAir_KnownFX(const char* fxName)
+{
+	static const char* const NAMES[] = { "FX_DaisyCutterExplode", "FX_DaisyCutterIgnite", "FX_DaisyCutterFinalExplosion",
+		"AirF_FX_AuroraBombExplode", "AirF_FX_AuroraBombIgnite", "AirF_FX_AuroraBombFinalExplosion", "FX_MOABIgnite" };
+	if (fxName != nullptr)
+		for (const char* name : NAMES)
+			if (_stricmp(fxName, name) == 0)
+				return name;
+	return nullptr;
+}
+
 float W3DRemasterFuelAir_FX(const char* fxName, const Coord3D* pos)
 {
-	if (fxName == nullptr || pos == nullptr || TheGameLogic == nullptr || modParticles())
+	if (fxName == nullptr || pos == nullptr || TheGameLogic == nullptr || W3DRemasterFuelAir_ModEffects())
 		return 0.0f;
 	const bool alpha = _strnicmp(fxName, "AirF_FX_AuroraBomb", 18) == 0;
 	const bool moab = _stricmp(fxName, "FX_MOABIgnite") == 0;
@@ -230,7 +242,7 @@ void W3DRemasterFuelAir_FrameBegin(float now, bool available)
 		s_owned.clear();
 	}
 	s_now = now;
-	s_available = available && !modParticles();
+	s_available = available && !W3DRemasterFuelAir_ModEffects();
 	if (s_bombs.empty() && s_origins.empty() && s_owned.empty())
 		return;
 	float night = 0.0f;

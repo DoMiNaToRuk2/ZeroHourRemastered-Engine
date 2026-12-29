@@ -54,6 +54,13 @@ namespace ZHRTruck
 
 	inline float life(int style) { return look(style).life; }
 
+	/// How much is still drawn of the burning scraps it throws out: 0 = their haze, 1 = their fire, 2 = their smoke; t = the blast's age
+	inline float scrapGain(int what, float t)
+	{
+		static const float s_most[3] = { 0.30f, 0.85f, 0.45f }, s_from[3] = { 0.5f, 0.9f, 1.0f }, s_to[3] = { 1.3f, 1.7f, 2.2f };
+		return s_most[what] * (1.0f - ZHRNuke::smooth(s_from[what], s_to[what], t));
+	}
+
 	/// Fills d for the blast at age t (seconds); false = over (or not begun). own: 0 = the classic fireball burns there and takes over,
 	/// 1 = it does not (the game leaves such particles out when it runs slowly): this blast burns on alone and ends in dark smoke
 	inline bool cloudAt(int style, float t, float x, float y, float groundZ, float seed, float night, float own, W3DRemasterCloudDesc& d)

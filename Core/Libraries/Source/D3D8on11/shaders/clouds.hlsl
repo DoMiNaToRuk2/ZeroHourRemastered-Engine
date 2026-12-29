@@ -1087,13 +1087,14 @@ CloudOut ps_blast(CloudVertex input)
 	const uint s = input.cloud;
 	const float2 q = input.position.xy;
 	const float tScene = g_lowDepth.Load(int3(int2(q), 0));
+	const float steps = g_c8[s].w > 0.0 ? g_c8[s].w : g_right.w;	// the frame's budget: half when many clouds overlap
 	MarchResult m;
 	[branch] if (g_c3[s].w > 5.5)
 		m = Emp(s, q * g_low.xy, tScene, Jitter(q));	// the EMP bomb
 	else if (g_c3[s].w > 4.5)
-		m = Neutron(s, q * g_low.xy, SmoothSceneT(int2(q)), Jitter(q), 4 + (int)(g_right.w * 0.06));
+		m = Neutron(s, q * g_low.xy, SmoothSceneT(int2(q)), Jitter(q), 4 + (int)(steps * 0.06));
 	else
-		m = Blast(s, q * g_low.xy, tScene, Jitter(q), 14 + (int)(g_right.w * 0.25));
+		m = Blast(s, q * g_low.xy, tScene, Jitter(q), 14 + (int)(steps * 0.25));
 	if (m.cover <= 0.0005 && abs(m.groundKeep - 1.0) <= 0.001 && dot(m.col, 1.0) <= 0.0003)
 		discard;
 	const float keep = (1.0 - m.cover) * m.groundKeep;
@@ -1181,9 +1182,14 @@ void FuelLayer(float3 O, float3 dir, float top, float R, float tEnd, out float t
 	t1 = disc > 0.0 ? min(min(max(a, b), (-B + sq) / A), tEnd) : -1.0;
 }
 
-MarchResult FuelAir(uint s, float2 px, float tScene, float jit, int stepsMax)
+/// steps: the quality's march steps, or half of them when the frame's budget is spent (64 = High, all of everything)
+MarchResult FuelAir(uint s, float2 px, float tScene, float jit, float steps)
 {
+	const int stepsMax = 16 + (int)(steps * 0.28);
+	const float detail = saturate(steps * 0.015625);	// the fixed loops: 12, 12 and 17 steps on High, fewer below
 	MarchResult res;
+	res.col = 0.0;
+	res.cover = 0.0;
 	res.groundKeep = 1.0;
 	const float3 D = (px.x * g_k.x + g_k.y) * g_right.xyz + (px.y * g_k.z + g_k.w) * g_up.xyz + g_fwd.xyz;
 	const float lenW = length(D);
@@ -1211,6 +1217,14 @@ MarchResult FuelAir(uint s, float2 px, float tScene, float jit, int stepsMax)
 	f.zc = 0.75 * f.tube;
 	const float tEnd = tScene * lenW / size;
 	const bool solid = tScene < 1e8;
+	{
+		// nothing of it lies outside this ball (its light ends at reach; the dust and the dome are always inside)
+		const float A0 = dot(dir, dir), B0 = dot(O, dir), R0 = reach + 40.0;
+		const float disc0 = B0 * B0 - A0 * (dot(O, O) - R0 * R0);
+		const float sq0 = sqrt(max(disc0, 0.0));
+		if (disc0 <= 0.0 || sq0 < B0 || tEnd * A0 < -B0 - sq0)
+			return res;
+	}
 	const float3 P = O + dir * tEnd;
 	const float pr = length(P.xy);
 	const float nk = g_c2[s].w * 0.25;
@@ -1234,7 +1248,7 @@ MarchResult FuelAir(uint s, float2 px, float tScene, float jit, int stepsMax)
 		const float m0 = max(max(max(lo.x, lo.y), lo.z), 0.5), m1 = min(min(min(hi.x, hi.y), hi.z), tEnd);
 		[branch] if (m1 > m0)
 		{
-			const int n = 12;
+			const int n = 5 + (int)(7.0 * detail);
 			const float dt = (m1 - m0) / n;
 			const float3 day = g_sunColor.rgb;
 			const float glowR = 10.0 + 0.55 * crawl;
@@ -1320,7 +1334,7 @@ MarchResult FuelAir(uint s, float2 px, float tScene, float jit, int stepsMax)
 		[branch] if (s1 > s0 && max(ra, rb) > ringR - 78.0 && min(ra, rb) < ringR + 26.5)
 		{
 			dustNear = smoothstep(18.0, -30.0, dot(A.xy + B.xy, normalize(dir.xy + 1e-5)) * 0.5);
-			const int n = 12;	// (the same for every pixel: no pattern)
+			const int n = 6 + (int)(6.0 * detail);	// (the same for every pixel: no pattern)
 			const float dt = (s1 - s0) / n;
 			const float3 day = lerp(g_sunColor.rgb, dot(g_sunColor.rgb, float3(0.35, 0.50, 0.15)), 0.45);
 			[loop] for (int k = 0; k < n; ++k)
@@ -1479,7 +1493,7 @@ MarchResult FuelAir(uint s, float2 px, float tScene, float jit, int stepsMax)
 		[branch] if (burn > 0.01)
 		{
 			// each flame is a tongue on a surface that leans back from its foot: fine steps, cut to what the ray can see
-			const int n = 17;
+			const int n = 8 + (int)(9.0 * detail);
 			const float hf = 25.0;
 			float ta, tz;
 			FuelLayer(O, dir, hf, 126.0, tEnd, ta, tz);
@@ -1524,7 +1538,7 @@ MarchResult FuelAir(uint s, float2 px, float tScene, float jit, int stepsMax)
 		const float darkness = saturate(1.0 - dot(g_sunColor.rgb, float3(0.35, 0.45, 0.20)) * 1.6);
 		col += T * float3(0.150, 0.050, 0.005) * (lift * (1.0 + 3.0 * darkness));
 	}
-	if (burn > 0.01)
+	[branch] if (burn > 0.01 && b2 < 270.0 * 270.0)	// (sparks fly within 170 of the middle, 200 up)
 		col += FuelEmbers(O, dir, tEnd, 90.0 + 110.0 * cover, saturate(burn * 1.5)) * (0.35 + 0.65 * T);
 
 	// the pressure wave: a thin shell of squeezed air
@@ -1554,7 +1568,7 @@ CloudOut ps_fuelair(CloudVertex input)
 {
 	const uint s = input.cloud;
 	const float2 q = input.position.xy;
-	const MarchResult m = FuelAir(s, q * g_low.xy, g_lowDepth.Load(int3(int2(q), 0)), Jitter(q), 16 + (int)(g_right.w * 0.28));
+	const MarchResult m = FuelAir(s, q * g_low.xy, g_lowDepth.Load(int3(int2(q), 0)), Jitter(q), g_c8[s].w > 0.0 ? g_c8[s].w : g_right.w);
 	if (m.cover <= 0.0005 && abs(m.groundKeep - 1.0) <= 0.001 && dot(m.col, 1.0) <= 0.0003)
 		discard;
 	const float keep = (1.0 - m.cover) * m.groundKeep;

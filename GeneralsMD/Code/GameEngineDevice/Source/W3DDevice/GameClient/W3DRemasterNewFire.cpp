@@ -28,7 +28,6 @@
 #include <vector>
 #include <windows.h>
 
-#include "Common/ArchiveFileSystem.h"
 #include "Common/GlobalData.h"
 #include "Common/OptionPreferences.h"
 #include "GameClient/Drawable.h"
@@ -43,6 +42,7 @@
 #include "GameLogic/Weapon.h"
 #include "W3DDevice/GameClient/BaseHeightMap.h"
 #include "W3DDevice/GameClient/W3DRemasterFlameJetMath.h"
+#include "W3DDevice/GameClient/W3DRemasterFuelAir.h"	// is this a mod's own effect
 #include "W3DDevice/GameClient/W3DRemasterFireArtMath.h"
 #include "W3DDevice/GameClient/W3DRemasterNewFireMath.h"
 #include "WW3D2/surfaceclass.h"
@@ -301,12 +301,7 @@ namespace
 }
 
 /// Fire art: a mod's own particle systems and effect lists are shown as its author made them
-static bool modEffects()
-{
-	static const bool s_mod = TheArchiveFileSystem != nullptr && (TheArchiveFileSystem->isRemasterModFile("data\\ini\\particlesystem.ini")
-		|| TheArchiveFileSystem->isRemasterModFile("data\\ini\\fxlist.ini"));
-	return s_mod;
-}
+static bool modEffects() { return W3DRemasterFuelAir_ModEffects(); }
 
 static int scudRole(ParticleSystem* sys);	// (below)
 
@@ -636,10 +631,18 @@ namespace
 	float s_blackAge = 0.0f;					///< ... and seconds since it was lit
 	std::vector<ArtGlow> s_artGlows;			///< this frame's ground lit by black napalm
 	std::unordered_map<const ParticleSystemTemplate*, unsigned char> s_shares;	///< template -> light limit
-	std::unordered_map<unsigned, float> s_shareLight[ZHRArt::SHARE_COUNT];		///< square -> summed light
-	struct Burning { float x, y; };
-	std::vector<Burning> s_burning;				///< this frame's black napalm fires
-	unsigned shareSquare(int x, int y) { return ((unsigned)(x + 32768) << 16) | (unsigned)((y + 32768) & 0xFFFF); }
+	/// The summed light of the particles that share it, in squares: only the part of the view where there are any
+	struct ShareGrid
+	{
+		struct Light { float x, y, light, full; };
+		std::vector<Light> lights;	///< this frame's, in or near the view
+		std::vector<float> sums;
+		int x0, y0, w, h;			///< w = 0: nothing summed
+	};
+	ShareGrid s_shareGrid[ZHRArt::SHARE_COUNT];
+	struct Burning { float x, y; bool shown; };	///< (shown: it has particles)
+	std::vector<Burning> s_burning;				///< the black napalm fires of the last drawn frame
+	UnsignedInt s_newestSystem = 0;				///< the highest particle system number of the last drawn frame
 
 	void buildStrikes()
 	{
@@ -707,18 +710,29 @@ RGBColor RemasterNewFire_PulseColour(const Coord3D* pos, const RGBColor* color)
 	RGBColor c = *color;
 	if (!RemasterNewFire_On() || pos == nullptr || TheParticleSystemManager == nullptr || modEffects())
 		return c;
-	bool burns = false;	// is there black napalm here? (the hit this pulse belongs to is there already)
-	for (ParticleSystem* sys : TheParticleSystemManager->getAllParticleSystems())
+	// is there black napalm here? The fires of the last drawn frame are known; the hit this pulse belongs to is newer than that: new
+	// systems are always added at the end of the list, so only those are looked at
+	const auto isHere = [pos](float x, float y) { return (x - pos->x) * (x - pos->x) + (y - pos->y) * (y - pos->y) < 45.0f * 45.0f; };
+	bool burns = false;
+	for (const Burning& b : s_burning)
+		if (isHere(b.x, b.y))
+		{
+			burns = true;
+			break;
+		}
+	const std::list<ParticleSystem*>& systems = TheParticleSystemManager->getAllParticleSystems();
+	for (auto it = systems.rbegin(); !burns && it != systems.rend(); ++it)
 	{
-		const int role = sys != nullptr && sys->getTemplate() != nullptr ? ZHRArt::roleOf(sys->getTemplate()->getName().str()) : 0;
-		if (role != ZHRArt::BLACK_FIRE && role != ZHRArt::BLACK_FIELD && role != ZHRArt::BLACK_STORM)
+		ParticleSystem* sys = *it;
+		if (sys == nullptr)
+			continue;
+		if ((UnsignedInt)sys->getSystemID() <= s_newestSystem)
+			break;
+		if (RemasterNewFire_ShareOf(sys) != ZHRArt::SHARE_NAPALM)
 			continue;
 		Coord3D at;
 		sys->getPosition(&at);
-		const float dx = at.x - pos->x, dy = at.y - pos->y;
-		burns = dx * dx + dy * dy < 45.0f * 45.0f;
-		if (burns)
-			break;
+		burns = isHere(at.x, at.y);
 	}
 	if (!burns)
 		return c;
@@ -760,56 +774,96 @@ Int RemasterNewFire_ShareOf(ParticleSystem* sys)
 	return share;
 }
 
-void RemasterNewFire_ShareBegin(const std::list<ParticleSystem*>& systems)
+void RemasterNewFire_ShareBegin(const std::list<ParticleSystem*>& systems, Real centreX, Real centreY, Real extentX, Real extentY)
 {
 	for (int i = 1; i < ZHRArt::SHARE_COUNT; ++i)
-		s_shareLight[i].clear();
+	{
+		s_shareGrid[i].lights.clear();
+		s_shareGrid[i].w = s_shareGrid[i].h = 0;
+	}
+	s_newestSystem = 0;
 	findParts(systems);
 	s_burning.clear();
 	for (ParticleSystem* sys : systems)
 	{
-		const Int share = sys != nullptr && sys->getFirstParticle() != nullptr ? RemasterNewFire_ShareOf(sys) : 0;
+		if (sys == nullptr)
+			continue;
+		if ((UnsignedInt)sys->getSystemID() > s_newestSystem)
+			s_newestSystem = (UnsignedInt)sys->getSystemID();
+		const Int share = RemasterNewFire_ShareOf(sys);
 		if (share == ZHRArt::SHARE_NAPALM)
 		{
 			Coord3D at;
 			sys->getPosition(&at);
-			s_burning.push_back({ at.x, at.y });
+			s_burning.push_back({ at.x, at.y, sys->getFirstParticle() != nullptr });
 		}
 		if (share == 0 || share >= ZHRArt::SHARE_COUNT)
 			continue;
-		std::unordered_map<unsigned, float>& sums = s_shareLight[share];
 		for (Particle* p = sys->getFirstParticle(); p; p = p->m_systemNext)
 		{
 			const RGBColor* c = p->getColor();
 			const float light = c->red > c->green ? c->red : (c->green > c->blue ? c->green : c->blue);
 			const Coord3D* at = p->getPosition();
-			const float full = p->getSize() < 240.0f ? p->getSize() : 240.0f, square = ZHRArt::SHARE_SQUARE, r = 0.5f * full + 0.35f * square;
+			const float full = p->getSize() < 240.0f ? p->getSize() : 240.0f;
 			if (light <= 0.002f)
 				continue;
-			for (int y = (int)floorf((at->y - r) / square); y <= (int)floorf((at->y + r) / square) + 1; ++y)
-				for (int x = (int)floorf((at->x - r) / square); x <= (int)floorf((at->x + r) / square) + 1; ++x)
-				{
-					const float dx = (float)x * square - at->x, dy = (float)y * square - at->y;
-					const float add = ZHRArt::shareAt(light, full, sqrtf(dx * dx + dy * dy));
-					if (add > 0.0f)
-						sums[shareSquare(x, y)] += add;
-				}
+			// out of the view by more than its own reach and that of the widest particle it could share with: adds to nothing drawn
+			const float room = full + 300.0f;
+			if (!(fabsf(at->x - centreX) <= extentX + room && fabsf(at->y - centreY) <= extentY + room))
+				continue;
+			s_shareGrid[share].lights.push_back({ at->x, at->y, light, full });
 		}
+	}
+	const float square = ZHRArt::SHARE_SQUARE;
+	for (int share = 1; share < ZHRArt::SHARE_COUNT; ++share)
+	{
+		ShareGrid& g = s_shareGrid[share];
+		float all = 0.0f;
+		for (const ShareGrid::Light& l : g.lights)
+			all += l.light;
+		if (g.lights.empty() || (share != ZHRArt::SHARE_FIRE && all <= ZHRArt::shareMost(share)))
+			continue;	// even all of it in one place stays under the limit: nothing to share (the SCUD's vapour asks for the fire's own sum)
+		const auto low = [square](float v, float full) { return (int)floorf((v - 0.5f * full) / square - 0.35f); };
+		const auto high = [square](float v, float full) { return (int)floorf((v + 0.5f * full) / square + 0.35f) + 1; };
+		int x1 = 0, y1 = 0;
+		for (size_t i = 0; i < g.lights.size(); ++i)
+		{
+			const ShareGrid::Light& l = g.lights[i];
+			const int lx = low(l.x, l.full), ly = low(l.y, l.full), hx = high(l.x, l.full), hy = high(l.y, l.full);
+			g.x0 = i == 0 || lx < g.x0 ? lx : g.x0;
+			g.y0 = i == 0 || ly < g.y0 ? ly : g.y0;
+			x1 = i == 0 || hx > x1 ? hx : x1;
+			y1 = i == 0 || hy > y1 ? hy : y1;
+		}
+		if (x1 - g.x0 >= 2048 || y1 - g.y0 >= 2048)
+			continue;	// (no map is that wide)
+		g.w = x1 - g.x0 + 1;
+		g.h = y1 - g.y0 + 1;
+		g.sums.assign((size_t)g.w * g.h, 0.0f);
+		for (const ShareGrid::Light& l : g.lights)
+			for (int y = low(l.y, l.full), hy = high(l.y, l.full), hx = high(l.x, l.full); y <= hy; ++y)
+				for (int x = low(l.x, l.full); x <= hx; ++x)
+				{
+					const float dx = (float)x * square - l.x, dy = (float)y * square - l.y;
+					g.sums[(size_t)(y - g.y0) * g.w + (x - g.x0)] += ZHRArt::shareAt(l.light, l.full, sqrtf(dx * dx + dy * dy));
+				}
 	}
 }
 
 /// The summed light of the particles that share it, here
 static float sharedLight(int share, float px, float py)
 {
-	const std::unordered_map<unsigned, float>& sums = s_shareLight[share];
+	const ShareGrid& g = s_shareGrid[share];
+	if (g.w <= 0)
+		return 0.0f;
 	const float fx = px / ZHRArt::SHARE_SQUARE, fy = py / ZHRArt::SHARE_SQUARE;
 	const int x = (int)floorf(fx), y = (int)floorf(fy);
 	float sum = 0.0f;
 	for (int i = 0; i < 4; ++i)
 	{
-		const auto it = sums.find(shareSquare(x + (i & 1), y + (i >> 1)));
-		if (it != sums.end())
-			sum += it->second * ((i & 1) ? fx - (float)x : 1.0f - fx + (float)x) * ((i >> 1) ? fy - (float)y : 1.0f - fy + (float)y);
+		const int cx = x + (i & 1) - g.x0, cy = y + (i >> 1) - g.y0;
+		if (cx >= 0 && cy >= 0 && cx < g.w && cy < g.h)
+			sum += g.sums[(size_t)cy * g.w + cx] * ((i & 1) ? fx - (float)x : 1.0f - fx + (float)x) * ((i >> 1) ? fy - (float)y : 1.0f - fy + (float)y);
 	}
 	return sum;
 }
@@ -822,7 +876,7 @@ void RemasterNewFire_Share(Int share, Particle* p, Real* rgba)
 		for (const Burning& b : s_burning)
 		{
 			const float dx = b.x - p->getPosition()->x, dy = b.y - p->getPosition()->y;
-			if (dx * dx + dy * dy >= 45.0f * 45.0f)
+			if (!b.shown || dx * dx + dy * dy >= 45.0f * 45.0f)
 				continue;
 			rgba[0] *= 0.26f;
 			rgba[1] *= 0.045f;
@@ -935,6 +989,8 @@ static void forgetShots()
 	s_lit.clear();
 	s_artPuffs.clear();
 	s_artGlows.clear();
+	s_burning.clear();
+	s_newestSystem = 0;
 	s_soldierIds.clear();
 	s_soldiers.clear();
 	s_soldierFrame = 0;

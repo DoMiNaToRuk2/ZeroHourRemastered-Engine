@@ -210,9 +210,11 @@ namespace
 		if (_stricmp(n, "MOABMushroomStem") == 0) { k.family = FAMILY_MOAB; k.part = PART_STEM; return k; }
 		// the neutron shell: these five are in its effect list only. Its other two (NeutronFlare, AirF_AuroraBombScatterIgnite2)
 		// are shared with the neutron mines and the Aurora bomb: see neutronShared
-		if (_stricmp(n, "NeutronRing") == 0 || _stricmp(n, "NeutronLenzflare") == 0 || _stricmp(n, "NeutronMushroomExplosion") == 0 ||
-			_stricmp(n, "NeutronDust") == 0 || _stricmp(n, "NeutronDustRingDust") == 0) { k.family = FAMILY_NEUTRON; k.part = PART_SHOCK; return k; }
-		if (_stricmp(n, "NeutronFlare") == 0 || _stricmp(n, "AirF_AuroraBombScatterIgnite2") == 0) { k.family = FAMILY_NEUTRON; k.part = PART_FLARE; return k; }
+		// (a mod with its own effect lists keeps its own shell: the dome is told by what its list is made of)
+		const bool neutron = !W3DRemasterFuelAir_ModEffects();
+		if (neutron && (_stricmp(n, "NeutronRing") == 0 || _stricmp(n, "NeutronLenzflare") == 0 || _stricmp(n, "NeutronMushroomExplosion") == 0 ||
+			_stricmp(n, "NeutronDust") == 0 || _stricmp(n, "NeutronDustRingDust") == 0)) { k.family = FAMILY_NEUTRON; k.part = PART_SHOCK; return k; }
+		if (neutron && (_stricmp(n, "NeutronFlare") == 0 || _stricmp(n, "AirF_AuroraBombScatterIgnite2") == 0)) { k.family = FAMILY_NEUTRON; k.part = PART_FLARE; return k; }
 		const char* rest = nullptr;
 		if (_strnicmp(n, "NukeCannon", 10) == 0) { k.family = ZHRNuke::FAMILY_SMALL; rest = n + 10; }
 		else if (_strnicmp(n, "NukeGLA", 7) == 0) { k.family = ZHRNuke::FAMILY_GLA; rest = n + 7; }

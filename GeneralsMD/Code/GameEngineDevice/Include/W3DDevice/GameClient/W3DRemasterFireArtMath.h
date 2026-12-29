@@ -606,11 +606,14 @@ inline float shareAt(float light, float full, float d)
 	return q >= 1.0f ? 0.0f : light * (1.0f - q * q);
 }
 
+/// The light a place may have before it is shared.
+/// One toxin field alone has about 0.2 to 0.35, the fields of one anthrax bomb up to 1.4: those look as they always did
+inline float shareMost(int share) { return share == SHARE_FLARE ? 0.34f : (share == SHARE_TOXIN ? 0.36f : 1.4f); }
+
 /// What a particle is multiplied with where the summed light is "sum"
 inline float shareGain(int share, float sum)
 {
-	// one toxin field alone has about 0.2 to 0.35, the fields of one anthrax bomb up to 1.4: those look as they always did
-	const float most = share == SHARE_FLARE ? 0.34f : (share == SHARE_TOXIN ? 0.36f : 1.4f);
+	const float most = shareMost(share);
 	if (sum <= most)
 		return 1.0f;
 	const float over = sum / most;

@@ -104,7 +104,7 @@ RGBColor RemasterNewFire_PulseColour(const Coord3D* pos, const RGBColor* color);
 Bool RemasterNewFire_StrikeOwns(ParticleSystem* sys);
 
 /// Notes the parts of the blasts above and the light limit of stacked SCUD fire, flares and toxin puddles: once a frame the game's systems are looked through (reads only).
-void RemasterNewFire_ShareBegin(const std::list<ParticleSystem*>& systems);
+void RemasterNewFire_ShareBegin(const std::list<ParticleSystem*>& systems, Real centreX, Real centreY, Real extentX, Real extentY);	///< (the view's box)
 /// Which limit this system's particles have (0 = none), and what one of them is drawn with.
 Int RemasterNewFire_ShareOf(ParticleSystem* sys);
 void RemasterNewFire_Share(Int share, Particle* p, Real* rgba);

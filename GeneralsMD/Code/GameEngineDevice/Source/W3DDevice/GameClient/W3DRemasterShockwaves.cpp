@@ -296,19 +296,35 @@ namespace
 
 
 
+	/// What an effect list is to the drawn blasts, kept by its name key
+	struct Known
+	{
+		const char* fuelAir;	///< its name when the Fuel Air Bomb's cloud listens for it, else nullptr
+		int fireArt;			///< RemasterBlastArt, or -1
+	};
+	const Known& knownList(UnsignedInt nameKey)
+	{
+		static std::unordered_map<unsigned int, Known> s_known;
+		const auto it = s_known.find(nameKey);
+		if (it != s_known.end())
+			return it->second;
+		const AsciiString name = TheNameKeyGenerator->keyToName((NameKeyType)nameKey);
+		Known k = { W3DRemasterFuelAir_KnownFX(name.str()), -1 };
+		if (strcmp(name.str(), "FX_AuroraBombDetonate") == 0)
+			k.fireArt = REMASTER_BLAST_AURORA;
+		else if (strcmp(name.str(), "ScudStormMissileDetonation") == 0 || strcmp(name.str(), "Demo_ScudStormMissileDetonation") == 0)
+			k.fireArt = REMASTER_BLAST_SCUDSTORM;
+		return s_known.emplace(nameKey, k).first->second;
+	}
+
     void blastHook(UnsignedInt nameKey, Real /*scorchRadius*/, Int /*shake*/, const Coord3D* pos)
 	{
-		// fire art: the Aurora's bomb and the SCUD Storm's warheads are known by their effect lists (also with the shock waves off)
-		if (pos != nullptr && TheNameKeyGenerator != nullptr && RemasterNewFire_On())
-		{
-			static const NameKeyType s_auroraBomb = TheNameKeyGenerator->nameToKey("FX_AuroraBombDetonate");
-			static const NameKeyType s_scud = TheNameKeyGenerator->nameToKey("ScudStormMissileDetonation"), s_scudDemo = TheNameKeyGenerator->nameToKey("Demo_ScudStormMissileDetonation");
-			if ((NameKeyType)nameKey == s_auroraBomb)
-				RemasterNewFire_Blast(REMASTER_BLAST_AURORA, pos);
-			else if ((NameKeyType)nameKey == s_scud || (NameKeyType)nameKey == s_scudDemo)
-				RemasterNewFire_Blast(REMASTER_BLAST_SCUDSTORM, pos);
-		}
-		const float fuelSize = pos != nullptr && TheNameKeyGenerator != nullptr ? W3DRemasterFuelAir_FX(TheNameKeyGenerator->keyToName((NameKeyType)nameKey).str(), pos) : 0.0f;
+		// the blasts known by their effect lists (also with the shock waves off). A key's name is looked up once only: that is a walk
+		// through every name of the game. (Never nameToKey: a name a mod does not have would get a new key, and keys must stay the same.)
+		const Known* known = pos != nullptr && TheNameKeyGenerator != nullptr ? &knownList(nameKey) : nullptr;
+		if (known != nullptr && known->fireArt >= 0 && RemasterNewFire_On())
+			RemasterNewFire_Blast((RemasterBlastArt)known->fireArt, pos);
+		const float fuelSize = known != nullptr && known->fuelAir != nullptr ? W3DRemasterFuelAir_FX(known->fuelAir, pos) : 0.0f;
 		const bool fuelAir = fuelSize > 0.0f;
 		if (fuelSize < 0.0f)
 			return;	// the Alpha Aurora's bomb opens: its blast comes a second later
@@ -330,8 +346,7 @@ namespace
 		if (spec.dust < 0.0f)
 		{
 			spec.dust = -spec.dust;	// (3D clouds off, or a mod's own particles: the classic effect keeps its ring)
-			static const bool s_mod = TheArchiveFileSystem != nullptr && TheArchiveFileSystem->isRemasterModFile("data\\ini\\particlesystem.ini");
-			if (!s_mod && W3DRemasterClouds_DrawingBlasts())
+			if (!W3DRemasterFuelAir_ModEffects() && W3DRemasterClouds_DrawingBlasts())
 				spec = ZHRShock::spec(ZHRShock::KIND_SHELL, 72.0f, 0.8f, 0.07f, 0.0f, 0.60f);
 		}
 		if (spec.kind == ZHRShock::KIND_NONE)
