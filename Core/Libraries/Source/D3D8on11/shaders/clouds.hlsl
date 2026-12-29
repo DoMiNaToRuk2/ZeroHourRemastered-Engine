@@ -666,6 +666,231 @@ MarchResult March(uint s, float2 px, float tScene, float jit, float jit2, int st
 	return r;
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// NEUTRON SHELL (a BLAST with churn 5; ZHRBlast::neutronAt sets it up): it kills crews, not machines - no fire and no smoke. A
+// piercing blue-white flash, a thin dome of energy sweeping out to the real blast radius with electric filaments crackling over it,
+// curtains of ionised air behind it, and light and small arcs crawling over the ground and the units (everything on the solid scene
+// is measured by its distance to the blast, so it wraps round tanks and has no cut edge). The dome is met by sums, not by marching:
+// about a dozen noise reads a pixel.
+
+/// Thin bright lines where the noise channel crosses its middle: x = the line, y = the soft glow round it; slope = how much the
+/// noise changes over one pixel (a line is never thinner than a pixel, else it breaks into beads)
+float2 Filament(float n, float width, float slope)
+{
+	const float w = clamp(slope * 0.72, width, 0.12);
+	const float a = abs(n - 0.5) / w;
+	return float2(exp(-a * a * 1.3), 1.0 / (1.0 + a * a * 0.35)) * lerp(1.0, width / w, 0.75);
+}
+
+/// The solid scene's place at the target's pixel p, relative to the cloud's foot
+float3 ScenePoint(uint s, float2 p)
+{
+	const float2 c = floor(p) + 0.5;
+	const float t = Linearise(RawDepth(int2(p)));
+	return ((c.x * g_k.x + g_k.y) * g_right.xyz + (c.y * g_k.z + g_k.w) * g_up.xyz + g_fwd.xyz) * t + g_camPos.xyz - g_c0[s].xyz;
+}
+
+/// How much of the light at C (relative to the foot) reaches P: a few looks at the scene's depth on the way there, so tanks throw
+/// long shadows away from the flash
+float FlashShadow(uint s, float3 P, float3 C, float jit)
+{
+	const float3 O = g_camPos.xyz - g_c0[s].xyz;
+	float open = 1.0;
+	[loop] for (int k = 0; k < 14; ++k)
+	{
+		const float f = (k + 0.3 + jit * 0.5) / 14.0;
+		const float3 q = P + (C - P) * (f * f * 0.75 + 0.015) - O;
+		const float z = dot(q, g_fwd.xyz) / dot(g_fwd.xyz, g_fwd.xyz);
+		const float2 p = (float2(dot(q, g_right.xyz), dot(q, g_up.xyz)) / z - g_k.yw) / g_k.xz;
+		const float hidden = z - Linearise(RawDepth(int2(p)));
+		open = min(open, 1.0 - smoothstep(0.8, 2.5, hidden) * (1.0 - smoothstep(26.0, 40.0, hidden)));
+	}
+	return open;
+}
+
+MarchResult Neutron(uint s, float2 px, float tScene, float jit, int steps)
+{
+	MarchResult res;
+	const float3 D = (px.x * g_k.x + g_k.y) * g_right.xyz + (px.y * g_k.z + g_k.w) * g_up.xyz + g_fwd.xyz;
+	const float lenW = length(D);
+	const float3 dir = D / lenW;
+	const float3 O = g_camPos.xyz - g_c0[s].xyz;	// everything relative to the foot
+	const float reach = g_c0[s].w, opacity = g_c1[s].w;
+	const float R = g_c7[s].x * reach, age = g_c7[s].z, gone = g_c7[s].w, full = g_c8[s].x * reach;
+	const float flash = g_c2[s].x, core = g_c2[s].y, shell = g_c2[s].z;
+	const float arcs = g_c3[s].x, haze = g_c3[s].y, dim = g_c3[s].z;
+	const float3 off = g_c6[s].xyz;
+	const float3 blue = float3(0.03, 0.46, 1.0), violet = float3(0.32, 0.16, 1.0), ice = float3(0.50, 0.84, 1.0);
+	const float tEnd = tScene * lenW;	// world units along dir
+	const float soft = 0.10 * R + 2.0;
+
+	// the dome is a little flatter than a ball: work in a space stretched upwards, where it is one
+	const float3 sq = float3(1.0, 1.0, 1.0 / 0.80);
+	const float3 o = O * sq, d = dir * sq;
+	const float a = dot(d, d), mid = -dot(o, d) / a;
+	const float3 pm = o + d * mid;	// the ray's nearest point to the middle
+	const float b = length(pm), chord2 = R * R - b * b;
+	const float halfT = sqrt(max(chord2, 0.0) / a);
+	const float t0 = mid - halfT, t1 = mid + halfT;
+
+	float3 col = 0.0;
+	float T = 1.0, lit = 0.0;
+	// crackle: the filaments jump to another place about twenty times a second and die down between
+	const float beat = age * 19.0;
+	const float hop = floor(beat);
+	const float3 jump = frac(hop * float3(0.618, 0.414, 0.732));
+	const float spark = 1.0 - 0.75 * frac(beat);
+	const float nk = 1.0 / 92.0;
+
+	// --- the air inside: curtains of ionised air standing behind the front
+	const float in0 = max(t0, 0.5), in1 = min(t1, tEnd);
+	[branch] if (in1 > in0)
+	{
+		const float len = in1 - in0;
+		T = 1.0 - dim * (1.0 - exp(-1.9 * len / R));	// the dome drinks the daylight, so its own light reads on bright sand
+		const float dt = len / steps;
+		float sum = 0.0, sumV = 0.0;
+		[loop] for (int k = 0; k < steps; ++k)
+		{
+			const float3 q = o + d * (in0 + (k + jit) * dt);
+			const float rn = length(q) / R;
+			const float4 n = g_noise.SampleLevel(g_wrap, float3(q.xy * nk * 0.95, q.z * nk * 0.16 - age * 0.10) + off * 0.013 + float3(age * 0.05, 0.0, 0.0), 0);
+			const float c = 1.0 - saturate(abs(n.a - 0.5) * 5.5);	// a curtain (upright sheets: the noise hardly changes with height)
+			const float up = saturate(q.z / R);
+			const float w = c * c * (0.35 + 1.3 * n.g) * (1.0 - up) * (1.0 - up) * smoothstep(0.05, 0.85, rn) * smoothstep(gone * 0.85 - 0.25, gone * 0.85 + 0.15, n.r + 0.12);
+			sum += w;
+			sumV += w * saturate(up * 2.4 + n.g * 0.4);
+		}
+		const float v = sum > 0.0 ? sumV / sum : 0.0;
+		col += lerp(blue * float3(0.8, 1.15, 1.0), violet, v) * (haze * sum * dt / R * 2.7);
+	}
+
+	// --- the dome's skin: where the ray goes in and where it comes out
+	// (the noise is read outside the branches: the lines' width needs its slope over the picture)
+	const float3 qa = o + d * t0, qb = o + d * t1;
+	const float3 ua = qa / max(length(qa), 1.0), ub = qb / max(length(qb), 1.0);
+	const float3 squeeze = float3(0.62, 0.62, 0.36), drift = off * 0.011;
+	const float4 wa = g_noise.SampleLevel(g_wrap, (ua * squeeze + drift) * 0.9 + float3(0.0, 0.0, -age * 0.16), 0);
+	const float4 wb = g_noise.SampleLevel(g_wrap, (ub * squeeze + drift) * 0.9 + float3(0.0, 0.0, -age * 0.16), 0);
+	const float4 ma = g_noise.SampleLevel(g_wrap, ua * squeeze + drift + (wa.rga - 0.5) * 0.16 + jump, 0);
+	const float4 mb = g_noise.SampleLevel(g_wrap, ub * squeeze + drift + (wb.rga - 0.5) * 0.16 + jump, 0);
+	const float4 slope = fwidth(float4(ma.a, mb.a, wa.a + ma.g * 0.10, wb.a + mb.g * 0.10));
+	[branch] if (shell > 0.004)
+	{
+		const float cosT = sqrt(max(chord2, 0.0)) / R;
+		const float outside = max(b - R, 0.0);
+		const float reachOut = exp(-outside / (0.055 * R));	// streamers leap a little way off the rim, no farther
+		// a thin skin looks thicker edge-on; outside it a soft glow
+		const float limb = outside > 0.0 ? exp(-outside * outside / (0.0010 * R * R)) * 0.72 + exp(-outside / (0.09 * R)) * 0.28 : saturate(pow(saturate(1.0 - cosT), 4.5) * 1.1);
+		[unroll] for (int f = 0; f < 2; ++f)
+		{
+			const float tk = f == 0 ? t0 : t1;
+			const float qz = f == 0 ? qa.z : qb.z;
+			const float vis = saturate((tEnd - tk) / soft + 0.15) * smoothstep(-0.03 * R, 0.10 * R, qz) * (tk > 0.5 ? 1.0 : 0.0);
+			[branch] if (vis > 0.004)
+			{
+				const float3 u = f == 0 ? ua : ub;
+				const float4 w = f == 0 ? wa : wb;
+				const float4 m = f == 0 ? ma : mb;
+				const float2 bolt = Filament(m.a, 0.024, f == 0 ? slope.x : slope.y);
+				const float2 vein = Filament(w.a + (m.g - 0.5) * 0.10, 0.026, f == 0 ? slope.z : slope.w);
+				// it goes from the crown down, eaten away with glowing edges
+				const float keep = w.r * 0.55 + m.g * 0.25 + 0.35 * (1.0 - u.z) - gone * 1.30 + 0.06;
+				const float alive = smoothstep(0.0, 0.07, keep);
+				const float burn = gone > 0.001 ? exp(-keep * keep * 520.0) * saturate(gone * 6.0) : 0.0;
+				const float3 tint = lerp(blue, violet, saturate(0.95 * w.g + 0.30 * u.z - 0.10));
+				const float patchy = smoothstep(0.40, 0.80, w.r);
+				const float rim = limb * (0.45 + 0.9 * m.r);
+				float3 e = tint * (0.06 + 0.12 * w.g * w.g + 2.1 * rim) + ice * (rim * rim * 0.7);
+				e += (tint * (bolt.y * 0.75) + ice * (bolt.x * 3.2)) * (spark * (0.10 + 1.15 * patchy));
+				e += tint * (vein.y * 0.22) + ice * (vein.x * 0.40);
+				e *= reachOut;
+				col += T * e * (shell * vis * alive * (f == 0 ? 1.0 : 0.42)) + ice * tint * (burn * (shell + 0.35) * vis * reachOut * 2.0);
+			}
+		}
+	}
+
+	const float3 pg = (O + dir * min(tEnd, 1e5)) * nk;
+	const float4 g0 = g_noise.SampleLevel(g_wrap, pg * 0.80 + off * 0.017 + float3(0.0, age * 0.05, 0.0), 0);
+	const float4 g1 = g_noise.SampleLevel(g_wrap, pg * 1.25 + (g0.rga - 0.5) * 0.22 + jump.yzx, 0);
+	const float slopeG = fwidth(g1.a);
+	// the flash is so strong that the eye closes: the daylight drops round it for a moment
+	const float bq = length(o + d * mid) / reach;
+	T *= 1.0 - g_c4[s].y * saturate(flash * 1.3) * smoothstep(0.0, 0.35, saturate(1.0 - bq));
+
+	// --- light on whatever solid the ray hits: by its distance to the blast, so it washes over the ground and climbs the units
+	[branch] if (tScene < 1e8)
+	{
+		const float3 P = O + dir * tEnd;
+		const float3 Pq = P * sq;
+		const float pr = length(Pq);
+		const float x = (pr - R) / (0.055 * full + 1.2);
+		const float front = x > 0.0 ? exp(-x * x * 1.6) : 0.72 * exp(x * 0.55) + 0.28 * exp(-x * x * 1.2);	// sharp ahead, a long wake behind
+		const float inside = 1.0 - smoothstep(0.93, 1.0, pr / full);
+		col += T * (blue * 0.95 + ice * 0.22) * (front * g_c4[s].x);
+		lit += front * g_c4[s].x * 0.5;
+		// the edge of the blast stays on the ground for a moment: this is how far it reached
+		const float er = (pr - full * 0.98) / (0.030 * full);
+		const float left = exp(-er * er) + 0.30 * exp(er * 0.16) * (er < 0.0 ? 1.0 : 0.0);
+		const float torn = g_noise.SampleLevel(g_wrap, P * nk * 1.1 + off * 0.021 + float3(0.0, 0.0, age * 0.10), 0).r;
+		col += T * (blue + ice * 0.25) * (left * g_c8[s].y * smoothstep(0.25 + 0.4 * gone, 0.55 + 0.4 * gone, torn) * 1.5);
+		// small arcs crawl over the ground and the hulls
+		[branch] if (arcs > 0.004 && pr < full)
+		{
+			const float2 crawl = Filament(g1.a, 0.026, slopeG);
+			const float where = smoothstep(0.42, 0.80, g0.r + 0.10 * (1.0 - gone)) * inside * smoothstep(R * 1.02, R * 0.90, pr);
+			col += T * (lerp(blue, violet, g0.g) * (crawl.y * 0.55) + ice * (crawl.x * 2.6)) * (arcs * where * spark);
+			lit += arcs * where * crawl.y * 0.25;
+		}
+		// the flash's light: cold, soon gone; it falls on the sides that face it, and the units throw long shadows away from it
+		const float3 L = float3(0.0, 0.0, 0.22 * full) - P;
+		const float win = saturate(1.0 - pr / reach);
+		const float power = (flash * 1.5 + core) * win / (0.40 + 1.7 * dot(P, P) / (full * full));
+		[branch] if (power > 0.02)
+		{
+			const float3 c0 = ScenePoint(s, px);
+			const float3 xa = ScenePoint(s, px + float2(2, 0)) - c0, xb = c0 - ScenePoint(s, px - float2(2, 0));
+			const float3 ya = ScenePoint(s, px + float2(0, 2)) - c0, yb = c0 - ScenePoint(s, px - float2(0, 2));
+			float3 nrm = cross(dot(ya, ya) < dot(yb, yb) ? ya : yb, dot(xa, xa) < dot(xb, xb) ? xa : xb);	// (the nearer side of an edge)
+			nrm *= rsqrt(max(dot(nrm, nrm), 1e-8));
+			const float facing = saturate(dot(nrm, normalize(L)) * 0.85 + 0.15);
+			const float open = FlashShadow(s, c0, float3(0.0, 0.0, 0.22 * full), jit);
+			const float light = power * facing * open;
+			lit += light * 0.9;
+			col += T * (blue * 0.55 + ice * 0.12) * light;
+			// what the light does not reach goes darker than the day while it burns: the eye closes
+			T *= 1.0 - saturate(power * 0.5) * 0.45 * (1.0 - open);
+		}
+	}
+
+	// --- the hot core and the flash: a small burning point just above the ground, with rays of light through the air
+	[branch] if (flash + core > 0.003)
+	{
+		const float3 C = float3(0.0, 0.0, 0.16 * full);
+		const float along = dot(C - O, dir);
+		const float3 nr = O + dir * along - C;
+		const float r2 = dot(nr, nr), r1 = sqrt(r2);
+		const float vis = saturate((tEnd - along) / (0.14 * full) + 0.9);
+		const float win = saturate(1.0 - r2 / (reach * reach * 0.92));
+		const float2 sc = float2(dot(nr, g_right.xyz), dot(nr, g_up.xyz)) / full;
+		// rays: the noise read along the direction only
+		const float ray = g_noise.SampleLevel(g_wrap, float3(sc / max(length(sc), 1e-3) * 0.30, age * 0.35) + off * 0.019, 0).g;
+		const float rays = ray * ray * ray * 2.6;
+		const float rc = 0.075 * full * (0.6 + 0.4 * core);
+		const float ball = exp(-r2 / (rc * rc));
+		const float glow = 1.0 / (1.0 + r2 / (rc * rc * 2.2));
+		float3 e = (float3(0.92, 0.97, 1.0) * (ball * 5.0) + ice * (glow * 1.1) + blue * (0.55 * exp(-r1 / (0.26 * full)) * (0.55 + rays))) * core;
+		// the flash itself: wide and blue-white, with one long cold streak as a lens would draw it
+		const float streak = exp(-abs(sc.y) * 95.0) * exp(-abs(sc.x) * 1.25) + 0.35 * exp(-abs(sc.x) * 130.0) * exp(-abs(sc.y) * 3.4);
+		e += (float3(0.86, 0.94, 1.0) * (5.5 * exp(-r2 / (0.055 * full * full))) + ice * ((0.55 + 1.5 * rays) * exp(-r1 / (0.42 * full))) + (ice + blue) * (streak * 1.5)) * flash;
+		col += e * (win * win * vis);
+	}
+	res.col = col * opacity;
+	res.cover = (1.0 - T) * opacity;
+	res.groundKeep = 1.0 + lit * opacity;
+	return res;
+}
+
 CloudOut ps_main(CloudVertex input)
 {
 	const uint s = input.cloud;
@@ -744,7 +969,11 @@ CloudOut ps_blast(CloudVertex input)
 	const uint s = input.cloud;
 	const float2 q = input.position.xy;
 	const float tScene = g_lowDepth.Load(int3(int2(q), 0));
-	const MarchResult m = Blast(s, q * g_low.xy, tScene, Jitter(q), 14 + (int)(g_right.w * 0.25));
+	MarchResult m;
+	[branch] if (g_c3[s].w > 4.5)
+		m = Neutron(s, q * g_low.xy, tScene, Jitter(q), 5 + (int)(g_right.w * 0.08));
+	else
+		m = Blast(s, q * g_low.xy, tScene, Jitter(q), 14 + (int)(g_right.w * 0.25));
 	if (m.cover <= 0.0005 && abs(m.groundKeep - 1.0) <= 0.001 && dot(m.col, 1.0) <= 0.0003)
 		discard;
 	const float keep = (1.0 - m.cover) * m.groundKeep;
