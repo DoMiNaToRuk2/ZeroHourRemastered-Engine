@@ -1110,6 +1110,7 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 	if (newFire)
 		W3DRemasterNukeGlow_FrameBegin(particleSysList);
 	if (newFire) AuroraArt::beginFrame();
+	if (newFire) RemasterNewFire_ShareBegin(particleSysList);	// fire art: the light stacked flares and toxin puddles share
 	if (newFire && TheTerrainRenderObject != nullptr)
 		FuelArt::drawStains(particleSysList, bcX, bcY, beX, beY);	// fuel spray: the wet patch on the ground
 
@@ -1124,6 +1125,8 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 		// 0 Hour Remastered (nuke clouds): notes nuke systems; while the new cloud is drawn the classic cap / stem / rolling ring
 		// systems are not (they still run as before)
 		if (RemasterNukeCloud_SkipSystem(sys) || RemasterPulse_SkipSystem(sys))
+			continue;
+		if (newFire && RemasterNewFire_StrikeOwns(sys))	// 0 Hour Remastered (fire art): the Aurora's bomb is drawn our way
 			continue;
 		const Bool empFlare = TheTerrainRenderObject != nullptr && RemasterPulse_IsClassicFlare(sys);
 
@@ -1223,6 +1226,7 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 			glowField = W3DRemasterNukeGlow_Field(sys);
 		}
 
+		const Int share = newFire && canBatch ? RemasterNewFire_ShareOf(sys) : 0;	// 0 Hour Remastered (fire art)
 		Int fireKind = 0;
 		if (!nukeGlow && newFire && canBatch && s_newFireFrames != nullptr)
 		{
@@ -1450,6 +1454,9 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 				posArray[pointCount].Z = TheTerrainRenderObject->getHeightMapHeight(pos->x, pos->y, nullptr) + 2.0f;
 			}
 
+			if (share)	// 0 Hour Remastered (fire art): stacked SCUD fire, flares and toxin puddles share the brightness of their place
+				RemasterNewFire_Share(share, p, &RGBAArray[pointCount].X);
+
 			if (moab != MoabArt::None)
 				MoabArt::shade(moab, p, moabCentre, moabAge, posArray[pointCount], sizeArray[pointCount], RGBAArray[pointCount], angleArray[pointCount]);
 
@@ -1655,7 +1662,7 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 					m_batchShaderType = ParticleSystemInfo::ADDITIVE;
 					m_batchParticleAlignment = ParticleSystemInfo::PARTICLE_ALIGNMENT_BILLBOARD;
 					m_batchBillboard = true;
-					m_batchSoftClassic = true;	// a jet a few units over the ground is not to fade against it
+					m_batchSoftClassic = kind != REMASTER_FLAME_KIND_END - 1;	// a jet a few units over the ground is not to fade against it (fire art: smoke and dust do)
 					pointCount = (UnsignedInt)n;
 					s_flameLaid = laid;
 					flushParticleBatch(rinfo, pointCount);

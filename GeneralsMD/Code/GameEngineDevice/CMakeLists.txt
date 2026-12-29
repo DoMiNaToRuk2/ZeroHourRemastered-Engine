@@ -70,6 +70,7 @@ set(GAMEENGINEDEVICE_SRC
     Include/W3DDevice/GameClient/W3DRemasterGasMath.h
     Include/W3DDevice/GameClient/W3DRemasterGasSink.h
     Include/W3DDevice/GameClient/W3DRemasterNewFireMath.h
+    Include/W3DDevice/GameClient/W3DRemasterFireArtMath.h
     Include/W3DDevice/GameClient/W3DRemasterNukeCloudMath.h
     Include/W3DDevice/GameClient/W3DRemasterBlastMath.h
     Include/W3DDevice/GameClient/W3DRemasterFuelAir.h
