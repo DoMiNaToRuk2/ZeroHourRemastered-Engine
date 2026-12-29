@@ -25,9 +25,9 @@
 
 namespace ZHRFuelAir
 {
-	const float BLAST_LIFE = 7.6f;	///< seconds from the detonation until the last smoke has gone
+	const float BLAST_LIFE = 11.0f;	///< seconds from the detonation until the last glow in the scorched ground has gone (the smoke: 8.6)
 	const float FRONT_START = 0.66f;	///< seconds from the ignition until the flame front leaves the middle
-	const float FRONT_TIME = 0.34f;	///< and how long it takes through the mist (the detonation comes 1.0 to 1.1 s after the ignition)
+	const float FRONT_TIME = 0.36f;	///< and how long it takes through the mist (the detonation comes 1.0 to 1.1 s after the ignition)
 	const float WAIT_IGNITE = 6.0f, WAIT_BLAST = 2.0f;	///< seconds the mist waits for the next step before it fades
 
 	/// The three moments: seconds since the bomb opened, since the ignition and since the detonation (negative = not yet)
@@ -40,15 +40,24 @@ namespace ZHRFuelAir
 		return t.ignite >= 0.0f ? t.ignite >= WAIT_BLAST + 1.0f : t.open >= WAIT_IGNITE + 1.0f;
 	}
 
+	/// The flame front: outwards ever faster
 	inline float frontAt(float ignite)
 	{
 		const float x = (ignite - FRONT_START) / FRONT_TIME;
-		if (ignite < 0.0f)
+		if (x <= 0.0f)
 			return 0.0f;
-		// a glimmer where it was lit, then outwards ever faster
-		const float glim = 9.0f * ZHRNuke::smooth(0.05f, 0.5f, ignite);
-		const float c = x < 0.0f ? 0.0f : (x > 1.0f ? 1.0f : x);
-		return glim + 96.0f * c * c * (1.6f - 0.6f * c);
+		const float c = x > 1.0f ? 1.0f : x;
+		return 4.0f + 101.0f * c * c * (1.6f - 0.6f * c);
+	}
+
+	/// Before it: a spark, then thin flames feeling their way out (0..1)
+	inline float crawlAt(float ignite)
+	{
+		if (ignite <= 0.0f)
+			return 0.0f;
+		const float x = ignite / FRONT_START;
+		const float c = 0.07f * ZHRNuke::smooth(0.0f, 0.10f, ignite) + 0.62f * powf(x < 1.4f ? x : 1.4f, 1.7f);
+		return (c < 1.0f ? c : 1.0f) * (1.0f - ZHRNuke::smooth(FRONT_START + 0.08f, FRONT_START + 0.26f, ignite));
 	}
 
 	/// Fills d; false = nothing to draw. slopeX / slopeY = the ground's rise per unit under the bomb.
@@ -67,8 +76,9 @@ namespace ZHRFuelAir
 			mist *= t.ignite >= 0.0f ? 1.0f - smooth(WAIT_BLAST, WAIT_BLAST + 1.0f, t.ignite) : 1.0f - smooth(WAIT_IGNITE, WAIT_IGNITE + 1.0f, t.open);
 		else
 			mist *= 1.0f - smooth(0.0f, 0.30f, b);
-		float R = front > 14.0f ? 0.80f * front : 0.0f, H = 0.30f * R;
-		float heat = 1.12f, cover = 0.0f, gone = 0.0f, flash = t.ignite < 0.0f ? 0.30f * expf(-t.open / 0.09f) : 0.0f, burn = 0.0f, dust = 0.0f, dustR = 0.0f, shell = 0.0f, roll = 0.0f, zp = 10.0f, Rp = 1.0f;
+		float R = front > 9.0f ? 0.86f * front : 0.0f, H = 0.32f * R;
+		float heat = 1.0f, cover = 0.0f, gone = 0.0f, flash = 0.0f, burn = 0.0f, dust = 0.0f, dustR = 0.0f, shell = 0.0f, roll = 0.3f, zp = 10.0f, Rp = 1.0f;
+		float ground = crawlAt(t.ignite), scroll = 0.0f;
 		if (lit)
 		{
 			const float out = rise(b, 0.15f), in = smooth(1.0f, 4.4f, b);
@@ -77,17 +87,20 @@ namespace ZHRFuelAir
 			R *= (1.0f + 0.07f * smooth(0.2f, 1.4f, b)) * (1.0f - 0.64f * in);
 			H *= (1.0f + 0.22f * smooth(0.2f, 1.4f, b)) * (1.0f - 0.50f * in);
 			// the fire is drawn in and climbs
-			Rp = (18.0f + 34.0f * smooth(0.1f, 1.6f, b) - 8.0f * in + 14.0f * smooth(4.0f, 8.0f, b)) * smooth(0.0f, 0.4f, b) + 1.0f;
-			zp = 22.0f + 46.0f * smooth(0.2f, 2.0f, b) + 62.0f * smooth(1.0f, 6.0f, b);
-			heat = 0.98f * expf(-powf(b / 3.3f, 1.8f));
+			Rp = (18.0f + 34.0f * smooth(0.1f, 1.6f, b) - 6.0f * in + 14.0f * smooth(4.0f, 8.0f, b)) * smooth(0.0f, 0.4f, b) + 1.0f;
+			zp = 10.0f + 12.0f * smooth(0.0f, 0.3f, b) + 46.0f * smooth(0.2f, 2.0f, b) + 70.0f * smooth(1.0f, 6.0f, b);
+			heat = expf(-powf(b / 3.3f, 1.8f));
 			cover = 0.52f * smooth(0.0f, 1.7f, b) + 0.48f * smooth(1.4f, 5.0f, b);
-			gone = smooth(3.3f, 7.3f, b);
+			gone = smooth(4.4f, 8.6f, b);
 			flash = 0.55f * expf(-b / 0.10f);
-			burn = smooth(0.15f, 0.9f, b) * (1.0f - smooth(4.8f, 7.5f, b));
-			dustR = 105.0f + 150.0f * rise(b, 0.55f);
-			dust = smooth(0.02f, 0.18f, b) * (1.0f - smooth(0.9f, 2.6f, b));
+			burn = smooth(0.15f, 0.9f, b) * (1.0f - smooth(5.6f, 9.2f, b));
+			dustR = 104.0f + 158.0f * rise(b, 0.46f);
+			dust = smooth(0.0f, 0.12f, b) * (1.0f - 0.72f * smooth(0.7f, 1.6f, b)) * (1.0f - smooth(1.5f, 2.9f, b));
 			shell = b < 0.62f ? 70.0f + 420.0f * b : 0.0f;
-			roll = 0.3f + 1.4f * rise(b, 1.2f);
+			// quick while the blast drives it, then rolling on
+			roll = 0.3f + 1.5f * rise(b, 1.0f) * (1.0f - 0.8f * in);	// (the column has none)
+			scroll = -(30.0f * rise(b, 0.8f) + 34.0f * b);
+			ground = smooth(0.3f, 1.2f, b) * (1.0f - smooth(8.6f, BLAST_LIFE, b));
 		}
 		d.x = x; d.y = y; d.z = groundZ;
 		d.radius = 430.0f - 170.0f * smooth(0.3f, 3.0f, b);	// how far its light reaches
@@ -109,17 +122,17 @@ namespace ZHRFuelAir
 		d.glowX = slopeX; d.glowY = slopeY; d.glowZ = burn;
 		// oily soot, nearly black
 		const float dark = 1.0f - 0.35f * night;
-		d.litColor[0] = 0.140f * dark; d.litColor[1] = 0.129f * dark; d.litColor[2] = 0.121f * dark;
+		d.litColor[0] = 0.118f * dark; d.litColor[1] = 0.115f * dark; d.litColor[2] = 0.114f * dark;
 		// the billows are carried out with the dome and drawn in with it, half of it as growth of their own
-		d.density = lit ? powf(132.0f / (R > 30.0f ? R : 30.0f), 0.55f) : 2.0f;
-		if (d.density > 2.0f)
-			d.density = 2.0f;
-		d.opacity = lit ? 1.0f - smooth(BLAST_LIFE - 1.0f, BLAST_LIFE, b) : 1.0f;
+		d.density = powf(132.0f / (R > 45.0f ? R : 45.0f), 0.55f);
+		if (lit)
+			d.density += (1.12f - d.density) * smooth(0.0f, 2.2f, b);
+		d.opacity = 1.0f;
 		d.noiseScale = 58.0f;
-		d.shadow = 0.0f;
+		d.shadow = ground;	// the crawling flames' reach, then the scorched ground
 		d.rise = 0.0f;
 		d.windDrift = 0.0f;
-		d.scrollZ = lit ? -(34.0f * rise(b, 1.2f) + 13.0f * b) : 0.0f;
+		d.scrollZ = scroll;
 		d.seed = seed;
 		return true;
 	}
