@@ -30,7 +30,7 @@
 
 namespace ZHRBlast
 {
-	enum Style { STYLE_MISSILE = 0, STYLE_GLA, STYLE_SHELL, STYLE_REACTOR, STYLE_MOAB, STYLE_COUNT };
+	enum Style { STYLE_MISSILE = 0, STYLE_GLA, STYLE_SHELL, STYLE_REACTOR, STYLE_MOAB, STYLE_COUNT, STYLE_NEUTRON = 20 };	// (the neutron shell has its own sums: neutronAt)
 
 	struct Look
 	{
@@ -60,13 +60,69 @@ namespace ZHRBlast
 		return s_looks[style < 0 || style >= STYLE_COUNT ? 0 : style];
 	}
 
-	inline float life(int style) { return look(style).life; }
+	const float NEUTRON_RADIUS = 70.0f;	///< the neutron shell's real blast radius (NeutronBlastBehavior in weaponobjects.ini)
+	const float NEUTRON_LIFE = 2.8f;
+
+	/// The neutron shell (shaders\clouds.hlsl, Neutron()): the light envelopes at age t; the same cloud slot as every blast
+	inline bool neutronAt(float t, float x, float y, float groundZ, float seed, float night, W3DRemasterCloudDesc& d)
+	{
+		using ZHRNuke::smooth;
+		using ZHRNuke::rise;
+		if (!(t >= 0.0f) || t >= NEUTRON_LIFE)
+			return false;
+		ZhrCloudsMath::defaults(d, W3DREMASTER_CLOUD_BLAST);
+		const float full = NEUTRON_RADIUS;
+		// out fast, a touch too far, then it settles at the real radius
+		const float R = full * (0.10f + 0.90f * rise(t, 0.19f) + 0.07f * smooth(0.12f, 0.42f, t) * expf(-t / 0.40f) * sinf(8.5f * t));
+		const float flash = expf(-t / 0.085f);
+		const float reach = full * (1.45f + 2.8f * smooth(0.0f, 0.25f, flash));	// the glow's box: wide in the flash, then close round the dome
+		d.x = x; d.y = y; d.z = groundZ;
+		d.radius = reach;
+		d.height = full;
+		d.shapeParams[0] = R / reach;
+		d.shapeParams[1] = 0.25f;	// the box's middle
+		d.shapeParams[2] = t;
+		d.shapeParams[3] = smooth(0.62f, 1.42f, t);	// eaten away: nothing of the dome outlives 1.45 s
+		d.shapeParams[4] = full / reach;
+		d.shapeParams[5] = 0.24f * smooth(0.70f, 1.15f, t) * (1.0f - smooth(1.15f, 1.8f, t));	// the edge left on the ground
+		const float calm = 1.0f - 0.25f * night;	// a dark map needs less light
+		d.litColor[0] = flash * calm;
+		d.litColor[1] = (0.55f * expf(-t / 0.30f) + 0.45f * expf(-powf(t / 0.85f, 3.0f))) * calm;	// the core
+		d.litColor[2] = (0.60f + 0.75f * expf(-t / 0.28f)) * (1.0f - smooth(1.20f, 1.45f, t)) * calm;	// the dome
+		// the two waves of light that run down the dome (0.36 s and 0.66 s, 0.24 s long) break on the ground
+		const float s1 = t - 0.60f, s2 = t - 0.90f;
+		const float splash = 0.55f * ((s1 > 0.0f ? expf(-s1 / 0.10f) : expf(s1 / 0.02f)) + (s2 > 0.0f ? expf(-s2 / 0.10f) : expf(s2 / 0.02f)));
+		d.glowColor[0] = (0.16f + 1.15f * expf(-t / 0.22f) + splash) * (1.0f - smooth(0.95f, 1.4f, t)) * calm;	// the light where the front meets the ground
+		d.glowColor[1] = 0.26f;	// how far the daylight drops in the flash (shared out when several go off together)
+		d.glowColor[2] = 1.0f * smooth(0.9f, 1.4f, t) * (1.0f - smooth(1.7f, 2.65f, t)) * (0.85f + 0.15f * sinf(9.0f * t)) * calm;	// the last haze over the ground
+		d.shadeColor[0] = smooth(0.08f, 0.30f, t) * (1.0f - smooth(1.6f, 2.5f, t)) * calm;	// the arcs
+		d.shadeColor[1] = smooth(0.04f, 0.35f, t) * (1.0f - smooth(0.9f, 1.9f, t)) * calm;	// the ionised air
+		d.shadeColor[2] = 0.38f * smooth(0.0f, 0.12f, t) * (1.0f - smooth(0.7f, 1.45f, t)) * (1.0f - 0.6f * night);	// daylight it takes away
+		// (a blast has no glow place: the shader reads these three)
+		d.glowX = 1.0f;	// how strong what is inside the rim is (W3DRemasterNukeCloud.cpp lowers it where domes stand in each other)
+		d.glowY = smooth(0.02f, 0.10f, t) * (1.0f + 1.0f * expf(-t / 0.22f) + 0.5f * splash) * (1.0f - smooth(0.95f, 1.45f, t)) * (1.0f - 0.35f * night);	// its light on the world outside
+		d.glowZ = 0.62f * smooth(0.10f, 0.20f, t) * (1.0f - smooth(0.22f, 0.52f, t)) * calm;	// the gust past the rim
+		d.density = 1.0f;
+		d.opacity = 1.0f - smooth(2.5f, 2.8f, t);
+		d.noiseScale = 60.0f;
+		d.churn = 5.0f;	// tells the shader: Neutron(), not Blast()
+		d.shadow = 0.0f;
+		d.rise = 0.0f;
+		d.windDrift = 0.0f;
+		d.seed = seed;
+		d.glowRadius = 0.0f;
+		return true;
+	}
+
+	inline float life(int style) { return style == STYLE_NEUTRON ? NEUTRON_LIFE : look(style).life; }
 
 	/// Fills d for the blast at age t (seconds); false = over (or not begun)
 	inline bool cloudAt(int style, float t, float x, float y, float groundZ, float seed, float night, W3DRemasterCloudDesc& d)
 	{
 		using ZHRNuke::smooth;
 		using ZHRNuke::rise;
+		if (style == STYLE_NEUTRON)
+			return neutronAt(t, x, y, groundZ, seed, night, d);
 		const Look& L = look(style);
 		if (!(t >= 0.0f) || t >= L.life)
 			return false;

@@ -49,12 +49,15 @@ namespace
 	enum Part { PART_NONE = 0, PART_FLARE, PART_RING, PART_EXPLOSION, PART_MRING, PART_CLOUDRING, PART_STEM, PART_SHOCK };
 
 	const int FAMILY_MOAB = ZHRNuke::FAMILY_COUNT;	///< the MOAB's blast (blast rework)
+	const int FAMILY_NEUTRON = 20;	///< the neutron shell (Neutron_WeaponFX_NukeCannon; its dome is ZHRBlast::neutronAt)
 
 	/// Which look a blast gets. The Chinese reactor uses the small nuke's systems, but only its FX list starts the stem 2 s late.
 	int styleOf(int family, int style, int part, float delay)
 	{
 		if (family == FAMILY_MOAB)
 			return ZHRBlast::STYLE_MOAB;
+		if (family == FAMILY_NEUTRON)
+			return ZHRBlast::STYLE_NEUTRON;
 		if (family == ZHRNuke::FAMILY_BIG)
 			return ZHRBlast::STYLE_MISSILE;
 		if (family == ZHRNuke::FAMILY_GLA)
@@ -196,7 +199,7 @@ namespace
 		ZHRNuke::finishProfile(P);
 	}
 
-	const char* familyName(int f) { return f == FAMILY_MOAB ? "moab" : f == ZHRNuke::FAMILY_BIG ? "big" : (f == ZHRNuke::FAMILY_GLA ? "gla" : "small"); }
+	const char* familyName(int f) { return f == FAMILY_MOAB ? "moab" : f == FAMILY_NEUTRON ? "neutron" : f == ZHRNuke::FAMILY_BIG ? "big" : (f == ZHRNuke::FAMILY_GLA ? "gla" : "small"); }
 
 	Kind classify(const AsciiString& name)
 	{
@@ -205,6 +208,11 @@ namespace
 		// the MOAB's fireball and smoke pall (its embers, dust surge, fire ring and flare stay particles)
 		if (_stricmp(n, "MOABExplosionArms") == 0) { k.family = FAMILY_MOAB; k.part = PART_EXPLOSION; return k; }
 		if (_stricmp(n, "MOABMushroomStem") == 0) { k.family = FAMILY_MOAB; k.part = PART_STEM; return k; }
+		// the neutron shell: these five are in its effect list only. Its other two (NeutronFlare, AirF_AuroraBombScatterIgnite2)
+		// are shared with the neutron mines and the Aurora bomb: see neutronShared
+		if (_stricmp(n, "NeutronRing") == 0 || _stricmp(n, "NeutronLenzflare") == 0 || _stricmp(n, "NeutronMushroomExplosion") == 0 ||
+			_stricmp(n, "NeutronDust") == 0 || _stricmp(n, "NeutronDustRingDust") == 0) { k.family = FAMILY_NEUTRON; k.part = PART_SHOCK; return k; }
+		if (_stricmp(n, "NeutronFlare") == 0 || _stricmp(n, "AirF_AuroraBombScatterIgnite2") == 0) { k.family = FAMILY_NEUTRON; k.part = PART_FLARE; return k; }
 		const char* rest = nullptr;
 		if (_strnicmp(n, "NukeCannon", 10) == 0) { k.family = ZHRNuke::FAMILY_SMALL; rest = n + 10; }
 		else if (_strnicmp(n, "NukeGLA", 7) == 0) { k.family = ZHRNuke::FAMILY_GLA; rest = n + 7; }
@@ -221,6 +229,38 @@ namespace
 		if (k.part == PART_NONE)
 			k.family = ZHRNuke::FAMILY_NONE;
 		return k;
+	}
+
+	// ---- the neutron shell's shared systems ----
+	std::unordered_map<unsigned int, UnsignedInt> s_neutronKids;	///< systems the shell's ignition sparks carry (fire and smoke) -> frame last seen
+
+	/// Hides (while the dome is drawn) everything the sparks of a hidden system carry: the Aurora's fireballs and their smoke
+	void noteNeutronKids(ParticleSystem* sys)
+	{
+		for (Particle* p = sys->getFirstParticle(); p != nullptr; p = p->m_systemNext)
+			if (p->m_systemUnderControl != nullptr)
+				s_neutronKids[(unsigned int)p->m_systemUnderControl->getSystemID()] = s_frame;
+	}
+
+	/// NeutronFlare or AirF_AuroraBombScatterIgnite2: part of a neutron shell's blast? The effect list makes all its systems in one
+	/// call: the same place, the same frame, ids next to each other. A mine or an Aurora bomb never makes a NeutronRing beside them.
+	bool neutronShared(ParticleSystem* sys)
+	{
+		const int id = (int)sys->getSystemID();
+		Coord3D pos;
+		sys->getPosition(&pos);
+		const bool flare = _stricmp(sys->getTemplate()->getName().str(), "NeutronFlare") == 0;
+		for (int k = flare ? -1 : 1; k != (flare ? -9 : 9); k += flare ? -1 : 1)	// (the flare is made just after the ring, the sparks before)
+		{
+			ParticleSystem* other = TheParticleSystemManager->findParticleSystem((ParticleSystemID)(id + k));
+			if (other == nullptr || other->getTemplate() == nullptr || other->getStartFrame() != sys->getStartFrame() ||
+				_stricmp(other->getTemplate()->getName().str(), "NeutronRing") != 0)
+				continue;
+			Coord3D at;
+			other->getPosition(&at);
+			return fabsf(at.x - pos.x) < 1.0f && fabsf(at.y - pos.y) < 1.0f;
+		}
+		return false;
 	}
 
 	// ---- the shared cloud renderer (cloudcore, W3DRemasterClouds.h): drawn in immediate mode, every drawn frame ----
@@ -301,6 +341,7 @@ void RemasterNukeCloud_FrameBegin()
 	{
 		s_events.clear();
 		s_seen.clear();
+		s_neutronKids.clear();
 	}
 	s_lastNow = s_now;
 	W3DRemasterFuelAir_FrameBegin(s_now, s_available);
@@ -333,6 +374,28 @@ void RemasterNukeCloud_FrameBegin()
 						(double)dl.red, (double)dl.green, (double)dl.blue, (int)TheGlobalData->m_timeOfDay, (double)night);
 			}
 			const int n = ZHRBlast::cloudAt(e.style, e.age, e.x, e.y, e.z, e.seed, night, clouds[0]) ? 1 : 0;
+			if (n > 0 && e.style == ZHRBlast::STYLE_NEUTRON)
+			{
+				// several shells at once: together they darken the picture no more than one does
+				int flashes = 0;
+				for (size_t j = 0; j < s_events.size(); ++j)
+					flashes += (s_events[j].style == ZHRBlast::STYLE_NEUTRON && s_events[j].age < 0.4f) ? 1 : 0;
+				clouds[0].glowColor[1] /= (float)(flashes > 1 ? flashes : 1);
+				// domes standing in each other: the rims stay, what is inside them gets quieter, so the circles and the units stay clear
+				float crowd = 0.0f;
+				for (size_t j = 0; j < s_events.size(); ++j)
+				{
+					const Event& o = s_events[j];
+					if (j == i || o.style != ZHRBlast::STYLE_NEUTRON || o.age > 1.6f)
+						continue;
+					const float dx = o.x - e.x, dy = o.y - e.y;
+					const float apart = sqrtf(dx * dx + dy * dy) / (2.0f * ZHRBlast::NEUTRON_RADIUS);
+					if (apart < 1.0f)
+						crowd += (1.0f - apart) * (1.0f - ZHRNuke::smooth(1.1f, 1.6f, o.age));	// (fades as the other one dies: no step)
+				}
+				clouds[0].glowX = 1.0f / (1.0f + 0.55f * crowd);
+				clouds[0].glowY *= clouds[0].glowX;
+			}
 			int added = 0;
 			for (int c = 0; c < n; ++c)
 				added += W3DRemasterClouds_Add(clouds[c]) ? 1 : 0;
@@ -366,6 +429,13 @@ void RemasterNukeCloud_FrameBegin()
 			else
 				++it;
 		}
+		for (std::unordered_map<unsigned int, UnsignedInt>::iterator it = s_neutronKids.begin(); it != s_neutronKids.end();)
+		{
+			if (frame - it->second > 120)
+				it = s_neutronKids.erase(it);
+			else
+				++it;
+		}
 	}
 }
 
@@ -383,11 +453,26 @@ Bool RemasterNukeCloud_SkipSystem(ParticleSystem* sys)
 	if (it == s_kinds.end())
 		it = s_kinds.emplace(tmpl, classify(tmpl->getName())).first;
 	const Kind k = it->second;
+	if (!s_neutronKids.empty())
+	{
+		const std::unordered_map<unsigned int, UnsignedInt>::iterator kid = s_neutronKids.find((unsigned int)sys->getSystemID());
+		if (kid != s_neutronKids.end())
+		{
+			kid->second = s_frame;
+			noteNeutronKids(sys);	// the fireballs' own smoke
+			return s_available;
+		}
+	}
 	if (k.family == ZHRNuke::FAMILY_NONE)
 		return FALSE;
 
 	const unsigned int id = (unsigned int)sys->getSystemID();
 	std::unordered_map<unsigned int, Seen>::iterator seen = s_seen.find(id);
+	if (k.family == FAMILY_NEUTRON && k.part == PART_FLARE && seen == s_seen.end() && !neutronShared(sys))
+	{
+		const Seen other = { s_frame, s_now, false };	// a neutron mine or an Aurora bomb: as it always was
+		seen = s_seen.emplace(id, other).first;
+	}
 	float sysAge = 0.0f;	// seconds since this system was first seen
 	bool covered = false;
 	if (seen == s_seen.end())
@@ -409,7 +494,7 @@ Bool RemasterNukeCloud_SkipSystem(ParticleSystem* sys)
 			// Both shock wave systems of FX_Nuke / FX_NukeGLA are PART_SHOCK
 			if (e.family == k.family && dx * dx + dy * dy < 16.0f * 16.0f &&
 				fabsf((s_now - e.blastFrame) * (1.0f / (float)LOGICFRAMES_PER_SECOND) - delay) < 0.1f &&
-				(k.part == PART_SHOCK || (e.partsSeen & (1u << k.part)) == 0))
+				(k.part == PART_SHOCK || k.family == FAMILY_NEUTRON || (e.partsSeen & (1u << k.part)) == 0))
 			{
 				known = true;
 				// another part of this blast: measure it (the FX list makes all its parts in one frame, before the cloud is drawn)
@@ -458,6 +543,12 @@ Bool RemasterNukeCloud_SkipSystem(ParticleSystem* sys)
 		sysAge = (s_now - seen->second.firstNow) * (1.0f / (float)LOGICFRAMES_PER_SECOND);
 	}
 
+	if (k.family == FAMILY_NEUTRON)
+	{
+		if (covered && k.part == PART_FLARE)
+			noteNeutronKids(sys);
+		return s_available && covered;	// the dome replaces all of it
+	}
 	// while the new cloud is drawn, the classic cap, stem, rolling ring and the huge flat additive "fireball" disc are not
 	// the lens flare keeps its first flash, then its huge white glow (it lives 23 s) would wash the cloud out
 	// the grey dust sheets of the shock wave (alpha EXCloud01, 250 puffs living 20 s) are drawn by the cloud's ground surge instead
