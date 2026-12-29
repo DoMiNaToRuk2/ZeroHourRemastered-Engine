@@ -408,6 +408,8 @@ MarchResult Blast(uint s, float2 px, float tScene, float jit, int stepsMax)
 	b.flash = g_c3[s].x;
 	b.stem = g_c3[s].y;
 	b.ring = g_c3[s].z;
+	const float wallStays = b.ring > 1.5 ? 1.0 : 0.0;	// (truck bombs) + 2: the dust wall goes by its own strength, not with the ball
+	b.ring -= 2.0 * wallStays;
 	const float3 C = float3(0.0, 0.0, b.zb);
 	const float tEndAll = tScene * lenW;	// world units along dir
 
@@ -457,7 +459,8 @@ MarchResult Blast(uint s, float2 px, float tScene, float jit, int stepsMax)
 			const float fine = fn.g * 0.65 + fn.b * 0.35;
 			d += (0.5 - fine) * 0.16 * b.Rb;
 			// it goes by being eaten into wisps, not by fading as a flat sheet
-			d += b.gone * b.Rb * (0.15 + 0.75 * (1.0 - bil));
+			const float gone = part > 1.5 ? b.gone * (1.0 - wallStays) : b.gone;
+			d += gone * b.Rb * (0.15 + 0.75 * (1.0 - bil));
 			const float dens = saturate(0.5 - d / soft * 0.5);
 			step = dens > 0.004 ? minStep : max(d * 0.6, minStep * 0.6);
 			[branch] if (dens > 0.004)
@@ -465,7 +468,7 @@ MarchResult Blast(uint s, float2 px, float tScene, float jit, int stepsMax)
 				float ext = dens * dens * (5.5 / b.Rb) * 4.0;
 				if (part > 1.5)
 					ext *= 0.30 * b.ring;
-				ext *= (1.0 - b.gone) * (1.0 - 0.6 * b.gone);
+				ext *= (1.0 - gone) * (1.0 - 0.6 * gone);
 				// raised billows have cooled to smoke, the cracks between them still show the fire inside
 				const float crack = 1.0 - saturate(bil * 0.75 + fine * 0.55 - 0.12);
 				const float inside = saturate(-d0 / (0.45 * b.Rb));
@@ -738,13 +741,19 @@ CloudOut ps_fog(CloudVertex input)
 	return o;
 }
 
+#include "clouds_emp.hlsli"
+
 /// A BLAST in the small picture (its own shader: far shorter than the march's)
 CloudOut ps_blast(CloudVertex input)
 {
 	const uint s = input.cloud;
 	const float2 q = input.position.xy;
 	const float tScene = g_lowDepth.Load(int3(int2(q), 0));
-	const MarchResult m = Blast(s, q * g_low.xy, tScene, Jitter(q), 14 + (int)(g_right.w * 0.25));
+	MarchResult m;
+	[branch] if (g_c3[s].w > 5.5)
+		m = Emp(s, q * g_low.xy, tScene, Jitter(q));	// the EMP bomb
+	else
+		m = Blast(s, q * g_low.xy, tScene, Jitter(q), 14 + (int)(g_right.w * 0.25));
 	if (m.cover <= 0.0005 && abs(m.groundKeep - 1.0) <= 0.001 && dot(m.col, 1.0) <= 0.0003)
 		discard;
 	const float keep = (1.0 - m.cover) * m.groundKeep;

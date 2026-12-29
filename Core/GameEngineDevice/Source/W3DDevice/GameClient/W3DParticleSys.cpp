@@ -36,6 +36,7 @@
 #include "W3DDevice/GameClient/W3DSnow.h"
 #include "W3DDevice/GameClient/W3DTerrainParticles.h"	// GO: terrain-conforming particles
 #include "GameClient/RemasterNewFire.h"	// Zero Hour Remastered (new fire): our own pictures on the fire / fireball particles (drawing only)
+#include "GameClient/RemasterPulse.h"	// 0 Hour Remastered (EMP bomb, truck bombs): drawn by the cloud renderer (drawing only)
 #include "GameClient/RemasterNukeCloud.h"	// 0 Hour Remastered (nuke clouds): the mushroom drawn as a 3D cloud (drawing only)
 #include "GameClient/RemasterHeatHaze.h"	// 0 Hour Remastered (heat haze): the drawn fire / flame / exhaust systems are noted (read only)
 #include "WW3D2/camera.h"
@@ -1078,6 +1079,7 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 	// 0 Hour Remastered (wind): off (or missing) = one test here and one per system below
 	// 0 Hour Remastered (nuke clouds): moves the mushroom clouds on (off / no renderer = classic, nothing drawn)
 	RemasterNukeCloud_FrameBegin();
+	RemasterPulse_FrameBegin();	// (the EMP bomb and the truck bombs)
 
 	const Bool windDrift = W3DRemasterWindDrift_FrameBegin();
 
@@ -1121,8 +1123,9 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 		if (newFire) AuroraArt::note(sys);
 		// 0 Hour Remastered (nuke clouds): notes nuke systems; while the new cloud is drawn the classic cap / stem / rolling ring
 		// systems are not (they still run as before)
-		if (RemasterNukeCloud_SkipSystem(sys))
+		if (RemasterNukeCloud_SkipSystem(sys) || RemasterPulse_SkipSystem(sys))
 			continue;
+		const Bool empFlare = TheTerrainRenderObject != nullptr && RemasterPulse_IsClassicFlare(sys);
 
 		// only look at particle/point style systems
 		if (sys->isUsingDrawables())
@@ -1437,6 +1440,15 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 			else if (fireKind)	// Zero Hour Remastered (new fire): the colour to draw and the flipbook moment for the particle's age
 				RemasterNewFire_Particle(fireKind, color, p->m_lifetime, p->getLifetimeLeft(), p->getPersonality(),
 					&RGBAArray[pointCount].X, &s_newFireFrames->Get_Array()[pointCount], &angleArray[pointCount]);
+
+			// 0 Hour Remastered (EMP bomb, 3D clouds off): the flat flare ends near the bomb's real reach and lies on the ground,
+			// instead of growing 5000 units wide and being cut by every rise in the land (W3DRemasterPulse.cpp)
+			if (empFlare)
+			{
+				if (sizeArray[pointCount] > 230.0f)
+					sizeArray[pointCount] = 230.0f;
+				posArray[pointCount].Z = TheTerrainRenderObject->getHeightMapHeight(pos->x, pos->y, nullptr) + 2.0f;
+			}
 
 			if (moab != MoabArt::None)
 				MoabArt::shade(moab, p, moabCentre, moabAge, posArray[pointCount], sizeArray[pointCount], RGBAArray[pointCount], angleArray[pointCount]);
