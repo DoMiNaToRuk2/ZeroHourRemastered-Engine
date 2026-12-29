@@ -53,7 +53,9 @@ namespace
 		ROLE_EMP_RING,	///< EMPRing: one per EMP bomb, it starts the pulse
 		ROLE_EMP_PART,	///< the EMP bomb's lens flares (also those its flares carry): gone while a pulse is drawn there
 		ROLE_EMP_FLARE,	///< EMPLensFlare2, the one that cut through the land
-		ROLE_DISC	///< a truck bomb's flat fire disc: it starts the blast that takes its place
+		ROLE_DISC,	///< a truck bomb's flat fire disc: it starts the blast that takes its place
+		ROLE_GLARE,	///< a truck bomb's (or the demo trap's) wide white or red flare, up to 8 s long: the new blast brings its own light
+		ROLE_FIREBALL	///< the classic fireball: drawn as ever, and noted (the new blast burns on alone where there is none)
 	};
 	struct Kind { Role role; unsigned char style; };
 	struct Event
@@ -62,12 +64,15 @@ namespace
 		float start;	///< logic frame
 		unsigned int id;	///< the system that started it
 		float x, y, z, seed;
+		float own;		///< 1 = no classic fireball there, 0 = it burns (moves over slowly)
+		float lie[3];	///< truck: how the ground lies round it (the slope along x and y, and how it bends with the distance squared)
+		int fire;		///< particles of the classic fireball there, counted while drawing
 	};
 
 	std::unordered_map<const ParticleSystemTemplate*, Kind> s_kinds;
 	std::vector<Event> s_events;
 	const float HOLD = 7.0f;	///< seconds the EMP's classic systems may go on after the bomb burst
-	const size_t MAX_EVENTS = 24;
+	const size_t MAX_EVENTS = 48;
 	bool s_available = false;
 	float s_now = 0.0f, s_lastNow = 0.0f;
 	unsigned int s_logged = 0;
@@ -80,6 +85,10 @@ namespace
 			{ "EMPRing", ROLE_EMP_RING, 0 }, { "EMPLensFlare", ROLE_EMP_PART, 0 }, { "EMPLensFlare1", ROLE_EMP_PART, 0 }, { "EMPLensFlare2", ROLE_EMP_FLARE, 0 },
 			{ "BombTruckHEShockwave", ROLE_DISC, ZHRTruck::STYLE_TRUCK }, { "Demo_BombTruckHEShockwave", ROLE_DISC, ZHRTruck::STYLE_DEMO },
 			{ "BombTruckHEBioShockwave", ROLE_DISC, ZHRTruck::STYLE_TOXIN }, { "BombTruckHEAnthraxShockwave", ROLE_DISC, ZHRTruck::STYLE_ANTHRAX },
+			{ "BombTruckHELenzFlare", ROLE_GLARE, 0 }, { "Demo_BombTruckHELenzFlare", ROLE_GLARE, 0 }, { "DemoTrapLenzFlare", ROLE_GLARE, 0 },
+			{ "Demo_BombTruckHEExplosionTrailArms", ROLE_GLARE, 0 },
+			{ "BombTruckHEExplosion", ROLE_FIREBALL, 0 }, { "Demo_BombTruckHEExplosion", ROLE_FIREBALL, 0 }, { "BombTruckHEBioExplosion", ROLE_FIREBALL, 0 },
+			{ "BombTruckHEAnthraxExplosion", ROLE_FIREBALL, 0 }, { "BombTruckDefaultExplosion", ROLE_FIREBALL, 0 },
 		};
 		for (const auto& e : NAMES)
 			if (_stricmp(n, e.name) == 0)
@@ -120,7 +129,27 @@ namespace
 		return a > 0.0f ? a : 0.0f;
 	}
 
-	float holdOf(const Event& e) { return e.style < 0 ? HOLD : ZHRTruck::life(e.style); }
+	float holdOf(const Event& e) { return e.style < 0 ? HOLD : 9.0f; }	// (as long as the classic systems it hides)
+
+	/// Where the system's particles are. One that rides on another's particle keeps (0, 0, 0) as its own place: its particles tell
+	bool placeOf(ParticleSystem* sys, Coord3D& pos)
+	{
+		Particle* p = sys->getFirstParticle();
+		if (p == nullptr)
+			return false;
+		pos = *p->getPosition();
+		return true;
+	}
+
+	/// The latest truck blast there
+	Event* blastNear(float x, float y)
+	{
+		Event* best = nullptr;
+		for (Event& e : s_events)
+			if (e.style >= 0 && (e.x - x) * (e.x - x) + (e.y - y) * (e.y - y) < 90.0f * 90.0f && (best == nullptr || e.start > best->start))
+				best = &e;
+		return best;
+	}
 
 	const Event* pulseNear(float x, float y)
 	{
@@ -141,6 +170,7 @@ void RemasterPulse_FrameBegin()
 	}
 	if (s_now + 2.0f < s_lastNow)
 		s_events.clear();	// another game
+	const float passed = s_now > s_lastNow ? (s_now - s_lastNow) * (1.0f / (float)LOGICFRAMES_PER_SECOND) : 0.0f;
 	s_lastNow = s_now;
 	float night = 0.0f;
 	if (!s_events.empty() && TheGlobalData != nullptr)
@@ -151,7 +181,7 @@ void RemasterPulse_FrameBegin()
 	Int pulses = 0;
 	for (size_t i = 0; i < s_events.size();)
 	{
-		const Event& e = s_events[i];
+		Event& e = s_events[i];
 		const float age = ageOf(e);
 		if (age >= holdOf(e))
 		{
@@ -159,11 +189,24 @@ void RemasterPulse_FrameBegin()
 			s_events.pop_back();
 			continue;
 		}
+		if (e.style >= 0)
+		{
+			// the fireball has about thirty flames, most of them within a third of a second; it moves over in about a third of a second
+			const float want = age < 0.10f ? 1.0f : 1.0f - (e.fire < 18 ? (float)e.fire / 18.0f : 1.0f), most = passed * 3.0f;
+			const float by = want - e.own;
+			e.own += by > most ? most : (by < -most ? -most : by);
+			e.fire = 0;
+		}
 		if (s_available)
 		{
 			W3DRemasterCloudDesc d;
-			if (e.style < 0 ? ZHREmp::cloudAt(age, e.x, e.y, e.z, e.seed, night, d) : ZHRTruck::cloudAt(e.style, age, e.x, e.y, e.z, e.seed, night, d))
+			if (e.style < 0 ? ZHREmp::cloudAt(age, e.x, e.y, e.z, e.seed, night, d) : ZHRTruck::cloudAt(e.style, age, e.x, e.y, e.z, e.seed, night, e.own, d))
+			{
+				if (e.style >= 0)
+					for (int k = 0; k < 3; ++k)
+						d.glowColor[k] = 1.0f + e.lie[k];	// (the blast has no use for a glow colour, which is never negative: + 1)
 				W3DRemasterClouds_Add(d);
+			}
 			pulses += e.style < 0 ? 1 : 0;
 		}
 		++i;
@@ -179,7 +222,16 @@ Bool RemasterPulse_SkipSystem(ParticleSystem* sys)
 	Coord3D pos;
 	sys->getPosition(&pos);
 	if (k.role == ROLE_EMP_PART || k.role == ROLE_EMP_FLARE)
-		return s_available && pulseNear(pos.x, pos.y) != nullptr;
+		return s_available && placeOf(sys, pos) && pulseNear(pos.x, pos.y) != nullptr;
+	if (k.role == ROLE_GLARE)
+		return s_available && blastNear(pos.x, pos.y) != nullptr;
+	if (k.role == ROLE_FIREBALL)
+	{
+		Event* e = placeOf(sys, pos) ? blastNear(pos.x, pos.y) : nullptr;
+		if (e != nullptr)
+			e->fire += (int)sys->getParticleCount();
+		return FALSE;
+	}
 
 	const unsigned int id = (unsigned int)sys->getSystemID();
 	for (const Event& e : s_events)
@@ -194,11 +246,29 @@ Bool RemasterPulse_SkipSystem(ParticleSystem* sys)
 		return FALSE;	// no room: the classic way
 	e.start = s_now - age * (float)LOGICFRAMES_PER_SECOND;
 	e.id = id;
+	e.own = 1.0f;
+	e.fire = 0;
 	e.x = pos.x;
 	e.y = pos.y;
 	e.z = TheTerrainLogic != nullptr ? TheTerrainLogic->getGroundHeight(pos.x, pos.y) : pos.z;
-	if (e.style >= 0 && pos.z - 2.0f > e.z)
+	const bool raised = pos.z - 2.0f > e.z;
+	if (e.style >= 0 && raised)
 		e.z = pos.z - 2.0f;	// on a bridge or a roof
+	e.lie[0] = e.lie[1] = e.lie[2] = 0.0f;
+	if (e.style >= 0 && TheTerrainLogic != nullptr && !raised)
+	{
+		// the dust wall runs over the ground as it lies: eight looks at the height where it ends
+		const float r = ZHRTruck::look(e.style).reach, most = 24.0f;
+		for (int k = 0; k < 8; ++k)
+		{
+			const float cx = cosf(k * 0.7853982f), sy = sinf(k * 0.7853982f);
+			float h = TheTerrainLogic->getGroundHeight(e.x + cx * r, e.y + sy * r) - e.z;
+			h = h > most ? most : (h < -most ? -most : h);	// (past a cliff's edge: not down it)
+			e.lie[0] += h * cx / (4.0f * r);
+			e.lie[1] += h * sy / (4.0f * r);
+			e.lie[2] += h / (8.0f * r * r);
+		}
+	}
 	e.seed = fmodf(fabsf(pos.x * 0.37f + pos.y * 0.73f), 1000.0f);
 	s_events.push_back(e);
 	if (e.style < 0)

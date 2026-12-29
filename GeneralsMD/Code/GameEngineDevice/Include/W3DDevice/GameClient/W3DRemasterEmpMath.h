@@ -44,22 +44,24 @@ namespace ZHREmp
 		const float calm = 1.0f - 0.25f * night;	// a dark map needs less light
 		const float late = t - LETGO;
 		const float go = smooth(0.0f, 0.55f, late);	// the bubble lets go
+		const float gather = smooth(-0.42f, -0.02f, late);	// it gathers strength just before
 		const float reach = RADIUS * 1.35f;
-		const float flash = expf(-t / 0.075f) + (late > 0.0f ? 0.30f * expf(-late / 0.10f) * smooth(0.0f, 0.04f, late) : 0.0f);
+		const float flash = expf(-t / 0.075f) + (late > 0.0f ? 0.15f * expf(-late / 0.10f) * smooth(0.0f, 0.04f, late) : 0.0f);
 		d.x = x; d.y = y; d.z = groundZ;
 		d.radius = reach;
 		d.height = RADIUS * 0.5f;
 		d.shapeParams[0] = RADIUS / reach;
 		d.shapeParams[1] = RADIUS * (0.05f + 0.95f * rise(t, 0.125f)) / reach;	// the pulse's front
 		// the bubble swells quickly, breathes, and runs out after the second pulse as it lets go
-		d.shapeParams[2] = (96.0f * (0.12f + 0.88f * rise(t, 0.20f)) * (1.0f + 0.02f * sinf(t * 9.0f)) + 60.0f * go) / reach;
+		d.shapeParams[2] = (96.0f * (0.12f + 0.88f * rise(t, 0.20f)) * (1.0f + 0.05f * sinf(t * 7.0f) * (1.0f - go)) + 60.0f * go) / reach;
 		d.shapeParams[3] = t;
 		d.shapeParams[4] = RADIUS * (late > 0.0f ? 0.10f + 0.90f * rise(late, 0.20f) : 0.0f) / reach;
 		d.shapeParams[5] = late > 0.0f ? 0.50f * expf(-late / 0.32f) * calm : 0.0f;
-		d.litColor[0] = flash * calm;
-		d.litColor[1] = (0.60f + 0.55f * expf(-t / 0.35f)) * smooth(0.0f, 0.05f, t) * (1.0f - smooth(-0.05f, 0.35f, late)) * calm;	// the core
-		d.litColor[2] = (0.62f + 0.60f * expf(-t / 0.40f)) * smooth(0.02f, 0.12f, t) * (1.0f - go) * calm;	// the bubble
+		d.litColor[0] = flash * (1.0f - 0.45f * night);
+		d.litColor[1] = (0.50f + 0.65f * expf(-t / 0.35f) + 0.07f * sinf(t * 23.0f) + 0.05f * sinf(t * 41.0f) + 0.18f * gather) * smooth(0.0f, 0.05f, t) * (1.0f - smooth(-0.05f, 0.35f, late)) * calm;	// the core
+		d.litColor[2] = (0.72f + 0.50f * expf(-t / 0.40f)) * (1.0f - 0.48f * smooth(0.7f, 1.2f, t) * (1.0f - gather)) * smooth(0.02f, 0.12f, t) * (1.0f - go) * calm;	// the bubble
 		d.glowColor[0] = (0.10f + 1.15f * expf(-t / 0.26f)) * (1.0f - smooth(0.45f, 1.0f, t)) * calm;	// the pulse's light
+		d.glowColor[2] = 0.26f * smooth(0.40f, 0.60f, t) * (1.0f - smooth(-0.15f, 0.15f, late)) * calm;	// thin ripples from the core while the bubble stands
 		d.glowColor[1] = 0.80f * smooth(0.28f, 0.45f, t) * (1.0f - smooth(0.7f, 2.4f, t)) * calm;	// how far it reached
 		d.shadeColor[0] = (0.55f + 0.75f * expf(-t / 0.6f)) * smooth(0.03f, 0.12f, t) * (1.0f - smooth(1.9f, 3.1f, t)) * calm;	// the lightning
 		d.shadeColor[1] = smooth(0.10f, 0.40f, t) * (1.0f - smooth(1.2f, 2.9f, t)) * calm;	// the static

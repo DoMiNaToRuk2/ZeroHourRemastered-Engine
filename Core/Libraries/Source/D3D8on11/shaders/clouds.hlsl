@@ -345,7 +345,14 @@ float3 FireColour(float h)
 struct BlastShape
 {
 	float Rb, zb, heat, flat, Rs, gone, flash, stem, ring;
+	float3 lie;	// (truck bombs) how the ground lies round the foot, else 0
 };
+
+/// How far q is over the ground the dust wall runs on
+float RingHeight(BlastShape b, float3 q)
+{
+	return q.z - dot(b.lie, float3(q.xy, dot(q.xy, q.xy)));
+}
 
 float SMin(float a, float b, float k)
 {
@@ -377,8 +384,9 @@ float BlastField(BlastShape b, float3 q, out float part)
 	{
 		// a low rolling wall of dust and a thin skirt inside it
 		const float w = 0.20 * b.Rs + 2.0;
-		const float wall = length(float2(r - b.Rs, q.z * 1.9)) - w;
-		const float skirt = max(r - b.Rs, abs(q.z) - 0.055 * b.Rs);
+		const float qz = RingHeight(b, q);
+		const float wall = length(float2(r - b.Rs, qz * 1.9)) - w;
+		const float skirt = max(r - b.Rs, abs(qz) - 0.055 * b.Rs);
 		const float g = min(wall, skirt);
 		if (g < d)
 			part = 2.0;
@@ -410,12 +418,13 @@ MarchResult Blast(uint s, float2 px, float tScene, float jit, int stepsMax)
 	b.ring = g_c3[s].z;
 	const float wallStays = b.ring > 1.5 ? 1.0 : 0.0;	// (truck bombs) + 2: the dust wall goes by its own strength, not with the ball
 	b.ring -= 2.0 * wallStays;
+	b.lie = (g_c4[s].xyz - 1.0) * wallStays;
 	const float3 C = float3(0.0, 0.0, b.zb);
 	const float tEndAll = tScene * lenW;	// world units along dir
 
 	// the solid cloud's own box
 	const float side = max(b.Rb * 1.45, b.ring > 0.01 ? b.Rs * 1.3 : 0.0);
-	const float3 mn = float3(-side, -side, -4.0), mx = float3(side, side, b.zb + b.Rb * max(b.flat, 0.4) * 1.3);
+	const float3 mn = float3(-side, -side, -4.0 - 26.0 * wallStays), mx = float3(side, side, b.zb + b.Rb * max(b.flat, 0.4) * 1.3);
 	const float3 inv = 1.0 / (abs(dir) > 1e-5 ? dir : (dir >= 0.0 ? 1e-5 : -1e-5));
 	const float3 ta = (mn - O) * inv, tb = (mx - O) * inv;
 	const float3 lo = min(ta, tb), hi = max(ta, tb);
@@ -423,7 +432,7 @@ MarchResult Blast(uint s, float2 px, float tScene, float jit, int stepsMax)
 
 	float T = 1.0;
 	float3 col = 0.0;
-	const float3 fire = FireColour(b.heat);
+	const float standing = tScene < 1e8 ? smoothstep(3.0, 9.0, RingHeight(b, O + dir * tEndAll)) : 0.0;	// a unit or a wall there
 	const float3 fireLight = FireColour(b.heat * 0.72 + 0.05) * float3(1.0, 0.86, 0.7);	// the light it throws on its own smoke
 	[branch] if (t1 > t0)
 	{
@@ -438,7 +447,7 @@ MarchResult Blast(uint s, float2 px, float tScene, float jit, int stepsMax)
 			float part;
 			const float d0 = BlastField(b, q, part);
 			// far from it: jump (no noise read); the noise moves the outline by at most ~0.3 Rb
-			const float amp = (part > 1.5 ? 0.24 : (part > 0.5 ? 0.16 : 0.30)) * b.Rb;
+			const float amp = (part > 1.5 ? 0.24 : (part > 0.5 ? 0.16 : 0.30 + 0.06 * wallStays)) * b.Rb;
 			float step = max(d0 - amp, minStep);
 			[branch] if (d0 <= amp + soft)
 			{
@@ -447,10 +456,12 @@ MarchResult Blast(uint s, float2 px, float tScene, float jit, int stepsMax)
 			const float roll = part > 1.5 ? 0.0 : saturate(1.2 - r / b.Rb) * 2.0 - 0.7;
 			float3 nq = q + float3(off.xy, off.z * roll);
 			if (part > 1.5)
-				nq.xy = q.xy * (2.2 * b.Rb / max(b.Rs, 1.0)) + off.xy;	// the ring's dust spreads out with it
+				nq.xy = q.xy * ((2.2 + 1.5 * wallStays) * b.Rb / max(b.Rs, 1.0)) + off.xy;	// the ring's dust spreads out with it
 			const float3 np = nq * nk;
 			const float4 n = g_noise.SampleLevel(g_wrap, np, 0);
-			const float bil = n.r * 0.75 + n.g * 0.25;
+			float bil = n.r * 0.75 + n.g * 0.25;
+			if (part > 1.5)
+				bil = lerp(bil, 0.60, 0.36 * wallStays);	// (truck bombs) no side of the dust wall is ever missing
 			float d = d0 - amp * (bil * 2.0 - 0.95);
 			step = max(d * 0.6, minStep);
 			[branch] if (d <= soft * 1.6)
@@ -467,7 +478,11 @@ MarchResult Blast(uint s, float2 px, float tScene, float jit, int stepsMax)
 			{
 				float ext = dens * dens * (5.5 / b.Rb) * 4.0;
 				if (part > 1.5)
+				{
 					ext *= 0.30 * b.ring;
+					// (truck bombs) thinner towards its top, and over anything standing in it, so tanks stay tanks
+					ext *= 1.0 - wallStays * (0.55 * saturate(RingHeight(b, q) / (0.36 * b.Rb)) + 0.35 * standing);
+				}
 				ext *= (1.0 - gone) * (1.0 - 0.6 * gone);
 				// raised billows have cooled to smoke, the cracks between them still show the fire inside
 				const float crack = 1.0 - saturate(bil * 0.75 + fine * 0.55 - 0.12);
@@ -480,6 +495,8 @@ MarchResult Blast(uint s, float2 px, float tScene, float jit, int stepsMax)
 					h = b.heat * 1.05 + (crack - 0.55) * 0.75 * (1.0 - 0.5 * b.heat) - 0.05;
 				else
 					h = b.heat * 0.94 + (crack - 0.55) * (0.95 - 0.45 * b.heat) + inside * 0.10 - up * 0.22 * (1.0 - b.heat);
+				// (truck bombs) dark cracks from the first moment, white only in the inner third
+				h += wallStays * (part > 1.5 ? 0.0 : (crack - 0.52) * 0.42 * b.heat - 0.10 * smoothstep(0.35, 1.0, length(q - C) / b.Rb));
 				h *= saturate(b.heat * 9.0);
 				// embers: the deepest cracks keep glowing dark red until it breaks up
 				h = max(h, (crack * 1.5 - 0.62) * (1.0 - b.gone) * (part > 1.5 ? 0.0 : 0.85));
@@ -489,7 +506,7 @@ MarchResult Blast(uint s, float2 px, float tScene, float jit, int stepsMax)
 				const float sun = saturate(0.35 + (sd + amp * (0.5 - bil) * 1.6) / (0.42 * b.Rb));
 				const float3 cv = q - C;
 				const float dist = length(cv) / b.Rb;
-				const float glowAt = part > 1.5 ? 1.0 / (0.35 + 0.42 * dist * dist) : 0.35;
+				const float glowAt = part > 1.5 ? lerp(1.0 / (0.35 + 0.42 * dist * dist), saturate(b.heat * 2.2 - 0.5) * (1.0 - 0.9 * b.gone) / (0.45 + 1.1 * dist * dist), wallStays) : 0.35;
 				const float top = part > 1.5 ? saturate(0.35 + bil * 0.9) : 1.0 - 0.6 * up;
 				const float3 smoke = g_c2[s].rgb * (part > 1.5 ? float3(1.75, 1.65, 1.45) : 1.0);
 				const float3 light = g_sunColor.rgb * (sun * 1.1) + g_sky.rgb * (0.30 + 0.35 * bil) + fireLight * (glowAt * top * 0.85);

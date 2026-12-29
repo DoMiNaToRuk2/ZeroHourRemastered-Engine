@@ -54,22 +54,25 @@ namespace ZHRTruck
 
 	inline float life(int style) { return look(style).life; }
 
-	/// Fills d for the blast at age t (seconds); false = over (or not begun)
-	inline bool cloudAt(int style, float t, float x, float y, float groundZ, float seed, float night, W3DRemasterCloudDesc& d)
+	/// Fills d for the blast at age t (seconds); false = over (or not begun). own: 0 = the classic fireball burns there and takes over,
+	/// 1 = it does not (the game leaves such particles out when it runs slowly): this blast burns on alone and ends in dark smoke
+	inline bool cloudAt(int style, float t, float x, float y, float groundZ, float seed, float night, float own, W3DRemasterCloudDesc& d)
 	{
 		using ZHRNuke::smooth;
 		using ZHRNuke::rise;
 		const Look& L = look(style);
-		if (!(t >= 0.0f) || t >= L.life)
+		const float life = L.life * (1.0f + 0.28f * own);
+		if (!(t >= 0.0f) || t >= life)
 			return false;
 		ZhrCloudsMath::defaults(d, W3DREMASTER_CLOUD_BLAST);
-		const float tl = t / L.life;
+		const float tl = t / L.life, to = t / life;
 		const float flash = L.flash * expf(-t / 0.075f);
 		// out in a fifth of a second, then it only swells a little and climbs
-		const float ball = L.ball * (0.25f + 0.75f * rise(t, 0.085f)) * (1.0f + 0.20f * smooth(0.0f, 0.7f, tl));
+		const float ball = L.ball * (0.25f + 0.75f * rise(t, 0.085f)) * (1.0f + (0.20f + 0.04f * own) * smooth(0.0f, 0.7f, tl));
 		const float flat = 0.62f + 0.16f * smooth(0.0f, 0.4f, tl);
-		const float zb = ball * flat * 0.45f + L.ball * 0.55f * smooth(0.05f, 0.65f, tl);
-		const float heat = 0.86f * expf(-powf(t / (0.56f * L.life), 2.0f));	// still burning when it is gone: no dark smoke before the fireball
+		const float zb = ball * flat * 0.45f + L.ball * (0.55f * smooth(0.05f, 0.65f, tl) + 0.55f * own * smooth(0.25f, 1.1f, to));
+		// before the fireball: still burning when it is gone, no dark smoke; alone: torn fire to about 1.2 s, then smoke that climbs and thins
+		const float heat = 0.83f * ((1.0f - own) * expf(-powf(t / (0.56f * L.life), 2.0f)) + own * expf(-powf(t / (0.80f * L.life), 3.0f)));
 		d.x = x; d.y = y; d.z = groundZ;
 		d.radius = L.ball * (3.2f + 3.0f * (flash > 1.0f ? 1.0f : flash));
 		if (d.radius < L.reach * 1.35f)
@@ -80,15 +83,15 @@ namespace ZHRTruck
 		d.shapeParams[2] = heat;
 		d.shapeParams[3] = flat;
 		d.shapeParams[4] = L.reach * (0.22f + 0.78f * rise(t, 0.20f)) / d.radius;
-		d.shapeParams[5] = smooth(0.08f, 0.50f, tl);
+		d.shapeParams[5] = (1.0f - own) * smooth(0.08f, 0.50f, tl) + own * 0.95f * smooth(0.26f, 0.92f, to);
 		const float dark = 1.0f - 0.35f * night;
 		for (int k = 0; k < 3; ++k)
 			d.litColor[k] = L.smoke[k] * dark;
 		d.shadeColor[0] = flash;
-		d.shadeColor[1] = 0.0f;
-		d.shadeColor[2] = 2.0f + 0.85f * smooth(0.02f, 0.10f, t) * (1.0f - smooth(0.30f, 0.98f, tl));	// the dust wall (+ 2: it outlasts the fire ball)
+		d.shadeColor[1] = 0.62f * own * smooth(0.20f, 0.60f, to);	// (alone) it stands on a stem of smoke
+		d.shadeColor[2] = 2.0f + 0.95f * smooth(0.02f, 0.10f, t) * (1.0f - smooth(0.20f, 0.95f, tl));	// the dust wall (+ 2: it outlasts the fire ball)
 		d.density = 1.0f;
-		d.opacity = smooth(0.0f, 0.03f, t + 0.015f) * (1.0f - smooth(0.78f, 1.0f, tl));
+		d.opacity = smooth(0.0f, 0.03f, t + 0.015f) * (1.0f - smooth(0.78f, 1.0f, to));
 		d.noiseScale = L.ball * 0.70f;
 		d.churn = 1.0f;
 		d.shadow = 0.0f;
