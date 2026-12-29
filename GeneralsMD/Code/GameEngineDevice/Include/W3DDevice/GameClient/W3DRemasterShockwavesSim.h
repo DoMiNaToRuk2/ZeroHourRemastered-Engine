@@ -114,6 +114,9 @@ namespace ZHRShock
 			return spec(KIND_SCUD, 125.0f, 1.35f, 0.50f, 0.24f, 0.60f);
 		if (has(n, "scudmissiledetonation"))
 			return spec(KIND_SHELL, 75.0f, 1.0f, 0.36f, 0.26f, 0.45f);
+		// --- the Aurora's bomb: small and very fast (radius 20 of damage)
+		if (has(n, "fx_aurorabombdetonate") && !has(n, "airf_"))
+			return spec(KIND_SHELL, 58.0f, 0.55f, 0.30f, 0.42f, 0.55f);
 		// --- the big bombs
 		if (has(n, "moab") && (has(n, "finalexplosion") || has(n, "blast")))
 			return spec(KIND_BIGBOMB, 330.0f, 2.6f, 0.58f, 0.30f, 0.90f);

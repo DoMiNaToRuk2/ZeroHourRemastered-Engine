@@ -29,6 +29,7 @@
 #include "Common/NameKeyGenerator.h"
 #include "Common/OptionPreferences.h"
 #include "GameClient/FXList.h"
+#include "GameClient/RemasterNewFire.h"
 #include "GameClient/View.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/TerrainLogic.h"
@@ -295,6 +296,13 @@ namespace
 
     void blastHook(UnsignedInt nameKey, Real /*scorchRadius*/, Int /*shake*/, const Coord3D* pos)
 	{
+		// fire art: the Aurora's bomb is known by its effect list (also with the shock waves off)
+		if (pos != nullptr && TheNameKeyGenerator != nullptr && RemasterNewFire_On())
+		{
+			static const NameKeyType s_auroraBomb = TheNameKeyGenerator->nameToKey("FX_AuroraBombDetonate");
+			if ((NameKeyType)nameKey == s_auroraBomb)
+				RemasterNewFire_Blast("FX_AuroraBombDetonate", pos);
+		}
 		if (s_mode != 1 || pos == nullptr || TheGameLogic == nullptr || TheTerrainLogic == nullptr || TheNameKeyGenerator == nullptr)
 			return;
 		ZHRShock::Spec spec;
@@ -403,7 +411,7 @@ Bool W3DRemasterShockwaves_On()
 		if (TheGlobalData == nullptr)
 			return FALSE;
 		s_mode = resolveMode();
-		if (s_mode == 1)
+		if (s_mode == 1 || RemasterNewFire_On())
 			FXList::s_remasterShockwaveHook = blastHook;
 	}
 	return s_mode == 1;

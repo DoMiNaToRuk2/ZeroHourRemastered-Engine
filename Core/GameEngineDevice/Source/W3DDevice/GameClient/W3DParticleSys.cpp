@@ -1108,6 +1108,7 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 	if (newFire)
 		W3DRemasterNukeGlow_FrameBegin(particleSysList);
 	if (newFire) AuroraArt::beginFrame();
+	if (newFire) RemasterNewFire_ShareBegin(particleSysList);	// fire art: the light stacked flares and toxin puddles share
 	if (newFire && TheTerrainRenderObject != nullptr)
 		FuelArt::drawStains(particleSysList, bcX, bcY, beX, beY);	// fuel spray: the wet patch on the ground
 
@@ -1122,6 +1123,8 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 		// 0 Hour Remastered (nuke clouds): notes nuke systems; while the new cloud is drawn the classic cap / stem / rolling ring
 		// systems are not (they still run as before)
 		if (RemasterNukeCloud_SkipSystem(sys))
+			continue;
+		if (newFire && RemasterNewFire_StrikeOwns(sys))	// 0 Hour Remastered (fire art): the Aurora's bomb is drawn our way
 			continue;
 
 		// only look at particle/point style systems
@@ -1220,6 +1223,7 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 			glowField = W3DRemasterNukeGlow_Field(sys);
 		}
 
+		const Int share = newFire && canBatch ? RemasterNewFire_ShareOf(sys) : 0;	// 0 Hour Remastered (fire art)
 		Int fireKind = 0;
 		if (!nukeGlow && newFire && canBatch && s_newFireFrames != nullptr)
 		{
@@ -1426,6 +1430,14 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 				RGBAArray[pointCount].Y *= k * ZHRNukeGlow::GREEN;	// keeps it orange-yellow
 				RGBAArray[pointCount].Z *= k * ZHRNukeGlow::BLUE;
 				sizeArray[pointCount] = psize * ZHRNukeGlow::SIZE_SCALE;
+			}
+
+			if (share)	// 0 Hour Remastered (fire art): stacked flares / toxin puddles share the brightness of their place
+			{
+				const Real k = RemasterNewFire_ShareGain(share, p);
+				RGBAArray[pointCount].X *= k;
+				RGBAArray[pointCount].Y *= k;
+				RGBAArray[pointCount].Z *= k;
 			}
 
 			if (flameRole && fireKind >= REMASTER_FLAME_KIND_FIRST)	// 0 Hour Remastered (flamethrower): hit, drops, glow, fire wall
@@ -1643,7 +1655,7 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 					m_batchShaderType = ParticleSystemInfo::ADDITIVE;
 					m_batchParticleAlignment = ParticleSystemInfo::PARTICLE_ALIGNMENT_BILLBOARD;
 					m_batchBillboard = true;
-					m_batchSoftClassic = true;	// a jet a few units over the ground is not to fade against it
+					m_batchSoftClassic = kind != REMASTER_FLAME_KIND_END - 1;	// a jet a few units over the ground is not to fade against it (fire art: smoke and dust do)
 					pointCount = (UnsignedInt)n;
 					s_flameLaid = laid;
 					flushParticleBatch(rinfo, pointCount);

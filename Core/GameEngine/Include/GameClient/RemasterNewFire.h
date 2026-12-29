@@ -28,6 +28,7 @@
 #pragma once
 
 #include "Lib/BaseType.h"
+#include <list>
 
 class Particle;
 class ParticleSystem;
@@ -85,10 +86,24 @@ TextureClass* RemasterNewFire_FlameGround(Int room, Real* pos, Real* size, Real*
 Bool RemasterNewFire_FlameOnGround(Int role);
 
 /// First picture kind of the flamethrower (kinds from here on have 8 x 8 cells and stretched points), and one past the last.
-enum { REMASTER_FLAME_KIND_FIRST = 3, REMASTER_FLAME_KIND_END = 5 };
+enum { REMASTER_FLAME_KIND_FIRST = 3, REMASTER_FLAME_KIND_END = 6 };
 
 /// Is the thin line of a projectile stream with this picture, through these points (x y z each), replaced by our jet?
 Bool RemasterNewFire_ReplacesStream(const char* textureName, const Real* points, Int count);
+
+/// 0 Hour Remastered (fire art, W3DRemasterFireArtMath.h): an effect list was shown at this place (told by the FXList hook): the
+/// Aurora's bomb is drawn our way from here on. Drawing only.
+void RemasterNewFire_Blast(const char* fxName, const Coord3D* pos);
+
+/// Is this system one of the classic parts of an Aurora bomb that is drawn our way (not drawn then)? Tells them from the A-10's
+/// and other bombs' same systems by the place and the frame of the effect list.
+Bool RemasterNewFire_StrikeOwns(ParticleSystem* sys);
+
+/// The light limit of stacked SCUD flares and toxin puddles: once a frame the game's systems are looked through (reads only).
+void RemasterNewFire_ShareBegin(const std::list<ParticleSystem*>& systems);
+/// Which limit this system's particles have (0 = none), and what one of them is multiplied with.
+Int RemasterNewFire_ShareOf(ParticleSystem* sys);
+Real RemasterNewFire_ShareGain(Int share, Particle* p);
 
 /// Counted for the log line (particles drawn our way this frame).
 void RemasterNewFire_NoteDrawn(Int kind, UnsignedInt particles);
