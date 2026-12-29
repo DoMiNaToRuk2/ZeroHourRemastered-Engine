@@ -37,6 +37,7 @@
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/TerrainLogic.h"
 #include "W3DDevice/GameClient/W3DRemasterClouds.h"
+#include "W3DDevice/GameClient/W3DRemasterFuelAir.h"
 #include "W3DDevice/GameClient/W3DRemasterNukeCloudMath.h"
 #include "W3DDevice/GameClient/W3DRemasterBlastMath.h"	// blast rework: the look of every nuke and the MOAB
 #include "GameNetwork/GenOnline/GenOnlineInclude.h"	// NetworkLog (release log)
@@ -302,6 +303,7 @@ void RemasterNukeCloud_FrameBegin()
 		s_seen.clear();
 	}
 	s_lastNow = s_now;
+	W3DRemasterFuelAir_FrameBegin(s_now, s_available);
 
 	for (size_t i = 0; i < s_events.size();)
 	{
@@ -375,6 +377,8 @@ Bool RemasterNukeCloud_SkipSystem(ParticleSystem* sys)
 	static const Bool s_modParticles = TheArchiveFileSystem != nullptr && TheArchiveFileSystem->isRemasterModFile("data\\ini\\particlesystem.ini");
 	if (s_modParticles)
 		return FALSE;	// a mod's own explosions are shown as its author made them
+	if (W3DRemasterFuelAir_SkipSystem(sys))
+		return TRUE;
 	std::unordered_map<const ParticleSystemTemplate*, Kind>::iterator it = s_kinds.find(tmpl);
 	if (it == s_kinds.end())
 		it = s_kinds.emplace(tmpl, classify(tmpl->getName())).first;

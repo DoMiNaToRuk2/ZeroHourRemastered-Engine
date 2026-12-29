@@ -252,6 +252,16 @@ struct View
 /// The cloud's density box (world): the noise may push it a little beyond radius / height
 inline void densityBox(const RemasterCloud& c, float mn[3], float mx[3])
 {
+	if (c.shape == (unsigned)REMASTER_CLOUD_SHAPE_FUELAIR)
+	{
+		// all its light reaches
+		for (int k = 0; k < 3; ++k)
+		{
+			mn[k] = c.position[k] - (k == 2 ? 30.0f : c.radius);
+			mx[k] = c.position[k] + (k == 2 ? c.height + 60.0f : c.radius);
+		}
+		return;
+	}
 	if (c.shape == (unsigned)REMASTER_CLOUD_SHAPE_BLAST)
 	{
 		// the glow's sphere round the ball
@@ -408,7 +418,8 @@ inline int build(const RemasterCloudFrame& f, const View& v, Constants& c, int& 
 	// back to front (insertion sort: at most 128); gas2: with the small fog picture, every fog cloud first (back to front among
 	// themselves, drawn into the small picture), then the other shapes (back to front, full size over it)
 	const auto isFog = [&](const Item& it) { return fast != nullptr && (f.clouds[it.index].shape == (unsigned)REMASTER_CLOUD_SHAPE_FOG
-		|| f.clouds[it.index].shape == (unsigned)REMASTER_CLOUD_SHAPE_BLAST); };
+		|| f.clouds[it.index].shape == (unsigned)REMASTER_CLOUD_SHAPE_BLAST
+		|| f.clouds[it.index].shape == (unsigned)REMASTER_CLOUD_SHAPE_FUELAIR); };
 	for (int i = 1; i < n; ++i)
 	{
 		Item t = items[i];

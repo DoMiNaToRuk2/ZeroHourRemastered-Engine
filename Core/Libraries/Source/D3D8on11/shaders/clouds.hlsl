@@ -672,7 +672,7 @@ CloudOut ps_main(CloudVertex input)
 	const float2 px = input.position.xy;
 	const float raw = RawDepth(int2(px));
 	const float tScene = raw >= 0.999999 ? 1e9 : Linearise(raw);
-	if ((uint)g_c1[s].y == 5u)
+	if ((uint)g_c1[s].y >= 5u)
 		discard;	// a blast is drawn in the small picture only (ps_blast)
 	const MarchResult m = March(s, px, tScene, Jitter(px), Jitter(px + 17.0), (int)g_right.w, (int)g_up.w, 6, false);
 	if (m.cover <= 0.0005 && abs(m.groundKeep - 1.0) <= 0.001 && dot(m.col, 1.0) <= 0.0003)
@@ -745,6 +745,353 @@ CloudOut ps_blast(CloudVertex input)
 	const float2 q = input.position.xy;
 	const float tScene = g_lowDepth.Load(int3(int2(q), 0));
 	const MarchResult m = Blast(s, q * g_low.xy, tScene, Jitter(q), 14 + (int)(g_right.w * 0.25));
+	if (m.cover <= 0.0005 && abs(m.groundKeep - 1.0) <= 0.001 && dot(m.col, 1.0) <= 0.0003)
+		discard;
+	const float keep = (1.0 - m.cover) * m.groundKeep;
+	CloudOut o;
+	o.colour = float4(m.col, 0.0);
+	o.keep = float4(keep, keep, keep, keep);
+	return o;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// FUEL AIR BOMB (shape 6, W3DRemasterFuelAirMath.h): the fuel mist hangs, a flame front runs out through it, the whole mist burns as
+// one low rolling dome of liquid fire, which is then sucked in and up into dark oily smoke over burning ground. The same small
+// picture and budget as the BLAST above. Constants: c7 = dome radius, dome height (x 100), heat, smoke cover; c8.xy = dust wall
+// radius (x 100), dissolved 0..1; c3 = flash, dust, mist, roll of the rim (radians); c4 = flame front radius, plume height, plume
+// radius (x 10), 1 / pressure shell radius; c5 = ground slope x, y, burning ground; c6.w = stretch of the billows.
+
+/// Burning fuel (HDR) at 0..1: dark red, orange, amber, pale yellow; never white
+float3 FuelFire(float h)
+{
+	h = saturate(h);
+	const float3 c = float3(1.0, 0.055 + h * (0.20 + 0.52 * h), 0.01 + 0.30 * h * h * h * h);
+	return c * (0.10 * h + 2.1 * h * h);
+}
+
+struct FuelShape
+{
+	float R, H, Rp, zp, Rs, ring, rc, zc, tube;
+};
+
+float FuelField(FuelShape f, float3 q, out float part)
+{
+	const float r = length(q.xy);
+	const float2 e = float2(r, q.z - 0.18 * f.H);
+	const float2 ax = float2(f.R, f.H);
+	const float k0 = length(e / ax);
+	float d = k0 * (k0 - 1.0) / max(length(e / (ax * ax)), 1e-4);
+	d = SMin(d, length(float2(r - f.rc, q.z - f.zc)) - f.tube, 0.45 * f.tube);
+	// what is drawn in and up: a leaning-in column, widest at its head
+	const float hz = saturate((q.z - 10.0) / max(f.zp - 10.0, 1.0));
+	d = SMin(d, length(float2(r, (q.z - lerp(10.0, f.zp, hz)) * 0.85)) - f.Rp * (0.60 + 0.40 * hz), 0.9 * f.Rp);
+	part = 0.0;
+	if (f.ring > 0.01)
+	{
+		// the dust wall: a low curling lip, thin behind it
+		const float w = 4.0 + 0.045 * f.Rs;
+		const float wall = length(float2((r - f.Rs) * 0.75, q.z - 0.5 * w)) - w;
+		if (wall < d)
+		{
+			part = 1.0;
+			d = wall;
+		}
+	}
+	return d;
+}
+
+/// Sparks blown up from the fire: three sheets of cells facing the camera
+float3 FuelEmbers(float3 O, float3 dir, float tEnd, float top, float amount)
+{
+	float3 sum = 0.0;
+	[unroll] for (int i = 0; i < 3; ++i)
+	{
+		const float dn = max(dot(dir, g_fwd.xyz), 0.2);
+		const float t = (dot(float3(0.0, 0.0, 35.0) - O, g_fwd.xyz) + (i - 1) * 48.0) / dn;
+		const float3 p = O + dir * t;
+		const float size = 13.0 + 5.0 * i;
+		float2 u = float2(dot(p, g_right.xyz), dot(p, g_up.xyz) - g_camPos.w * (26.0 + 11.0 * i));
+		u.x += 5.0 * sin(u.y * 0.045 + i * 2.1) + 2.5 * sin(u.y * 0.13 + i);
+		const float2 cell = floor(u / size);
+		const float2 rnd = frac(sin(float2(dot(cell, float2(127.1, 311.7)), dot(cell, float2(269.5, 183.3))) + i * 17.0) * 43758.5453);
+		const float2 v = u - (cell + 0.25 + 0.5 * rnd) * size;
+		const float on = step(0.60, frac(rnd.x * 7.31 + rnd.y * 3.7));
+		const float flick = 0.55 + 0.45 * sin(g_camPos.w * (7.0 + 9.0 * rnd.x) + rnd.y * 40.0);
+		const float r = length(p.xy);
+		const float win = saturate(1.3 - r / 130.0) * saturate(p.z * 0.1) * saturate((top - p.z) / 60.0) * (t < tEnd ? 1.0 : 0.0);
+		sum += FuelFire(0.55 + 0.4 * rnd.y) * (on * flick * win * exp(-dot(v * float2(1.0, 0.62), v * float2(1.0, 0.62)) * (1.6 + 2.5 * rnd.x)));
+	}
+	return sum * amount;
+}
+
+MarchResult FuelAir(uint s, float2 px, float tScene, float jit, int stepsMax)
+{
+	MarchResult res;
+	res.groundKeep = 1.0;
+	const float3 D = (px.x * g_k.x + g_k.y) * g_right.xyz + (px.y * g_k.z + g_k.w) * g_up.xyz + g_fwd.xyz;
+	const float lenW = length(D);
+	const float2 slope = g_c5[s].xy;
+	// everything relative to the foot, the ground's slope taken out
+	float3 O = g_camPos.xyz - g_c0[s].xyz;
+	O.z -= dot(O.xy, slope);
+	float3 dir = D / lenW;
+	dir.z -= dot(dir.xy, slope);
+	const float reach = g_c0[s].w, opacity = g_c1[s].w;
+	const float heat = g_c7[s].z, cover = g_c7[s].w, gone = saturate(g_c8[s].y);
+	const float flash = g_c3[s].x, mist = g_c3[s].z, roll = g_c3[s].w, burn = g_c5[s].z, front = g_c4[s].x * 10.0;
+	const float clock = g_camPos.w;
+	FuelShape f;
+	f.R = max(g_c7[s].x * 100.0, 1.0);
+	f.H = max(g_c7[s].y * 100.0, 1.0);
+	f.zp = g_c4[s].y * 10.0;
+	f.Rp = g_c4[s].z * 10.0;
+	f.Rs = g_c8[s].x * 100.0;
+	f.ring = g_c3[s].y;
+	f.tube = 0.36 * f.H + 0.05 * f.R;
+	f.rc = max(f.R - 0.75 * f.tube, 1.0);
+	f.zc = 0.75 * f.tube;
+	const float tEnd = tScene * lenW;
+	const float nk = g_c2[s].w * 0.25;
+	const float3 off = g_c6[s].xyz;
+
+	float T = 1.0;
+	float3 col = 0.0;
+	const float3 fireLight = FuelFire(heat * 0.62) * float3(1.0, 0.80, 0.62);
+
+	// the hanging mist and the flame front running out through it (its own few even steps: thin and soft)
+	[branch] if (mist > 0.004)
+	{
+		const float Rm = 104.0, Hm = 40.0;
+		const float3 mn = float3(-Rm, -Rm, 0.0), mx = float3(Rm, Rm, Hm);
+		const float3 inv = 1.0 / (abs(dir) > 1e-5 ? dir : (dir >= 0.0 ? 1e-5 : -1e-5));
+		const float3 a = (mn - O) * inv, b = (mx - O) * inv;
+		const float3 lo = min(a, b), hi = max(a, b);
+		const float m0 = max(max(max(lo.x, lo.y), lo.z), 0.5), m1 = min(min(min(hi.x, hi.y), hi.z), tEnd);
+		[branch] if (m1 > m0)
+		{
+			const int n = 12;
+			const float dt = (m1 - m0) / n;
+			[loop] for (int k = 0; k < n; ++k)
+			{
+				const float3 q = O + dir * (m0 + (k + jit) * dt);
+				const float4 ns = g_noise.SampleLevel(g_wrap, float3(q.xy + off.xy, q.z * 1.6 - clock * 3.0) * (nk * 1.3) + float3(0.012, 0.008, 0.0) * clock, 0);
+				const float r = length(q.xy);
+				const float body = saturate(1.35 - length(float2(r / Rm, q.z / Hm)) * 1.35) * smoothstep(0.30, 0.75, ns.r * 0.7 + ns.g * 0.3);
+				const float dd = length(float3(q.xy, q.z * 1.5 - 18.0)) + (ns.g - 0.5) * 34.0 + (ns.r - 0.5) * 22.0 - front;	// < 0: already burnt
+				const float left = front > 0.5 ? smoothstep(-6.0, 4.0, dd) : 1.0;
+				const float ext = body * left * mist * 0.085;
+				const float sT = exp(-ext * dt);
+				float3 L = g_c2[s].rgb * float3(3.2, 2.7, 1.55) * (g_sunColor.rgb * 0.75 + g_sky.rgb * 0.5);
+				float3 E = 0.0;
+				[branch] if (front > 0.5)
+				{
+					const float shell = exp(-dd * dd * (dd > 0.0 ? 0.030 : 0.006)) * saturate(1.2 - r / Rm) * saturate(1.2 - q.z / Hm);
+					E = FuelFire(0.62 + 0.35 * ns.b) * (0.085 * shell) + float3(0.10, 0.28, 1.0) * (0.030 * shell * saturate(dd * 0.2));
+					L += FuelFire(0.75) * (1.6 / (1.0 + dd * dd * 0.0016));
+				}
+				col += T * ((1.0 - sT) * L + E * min(dt, 12.0));
+				T *= sT * exp(-dot(E, 0.12) * dt);
+			}
+		}
+	}
+
+	const float topZ = max(f.H * 1.25, f.zp + f.Rp) + 14.0;
+	const float side = max(f.R * 1.16 + 8.0, f.Rp + 24.0);
+	const float3 bmn = float3(-side, -side, -3.0), bmx = float3(side, side, topZ);
+	const float3 binv = 1.0 / (abs(dir) > 1e-5 ? dir : (dir >= 0.0 ? 1e-5 : -1e-5));
+	const float3 ta = (bmn - O) * binv, tb = (bmx - O) * binv;
+	const float3 tlo = min(ta, tb), thi = max(ta, tb);
+	float t0 = max(max(max(tlo.x, tlo.y), tlo.z), 0.5), t1 = min(min(min(thi.x, thi.y), thi.z), tEnd);
+	[branch] if (f.ring > 0.01)
+	{
+		// the dust wall is wide but low: only the rays through its own flat box look for it
+		const float w = f.Rs * 1.07 + 14.0, wz = 20.0 + 0.08 * f.Rs;
+		const float3 da = (float3(-w, -w, -3.0) - O) * binv, db = (float3(w, w, wz) - O) * binv;
+		const float3 dlo = min(da, db), dhi = max(da, db);
+		const float d0 = max(max(max(dlo.x, dlo.y), dlo.z), 0.5), d1 = min(min(min(dhi.x, dhi.y), dhi.z), tEnd);
+		if (d1 > d0)
+		{
+			const bool both = t1 > t0;
+			t0 = both ? min(t0, d0) : d0;
+			t1 = both ? max(t1, d1) : d1;
+		}
+	}
+	[branch] if (t1 > t0 && (f.R > 8.0 || f.ring > 0.01))
+	{
+		const float unit = 0.5 * (f.H + min(f.R, 2.0 * f.H));	// how thick the dome is
+		const float soft = (0.055 + 0.20 * gone) * unit;
+		const float minStep = max(0.070 * unit, 1.5);
+		float t = t0 + jit * 0.5 * minStep;
+		[loop] for (int k = 0; k < stepsMax && t < t1 && T > 0.04; ++k)
+		{
+			const float3 q = O + dir * t;
+			float part;
+			const float d0 = FuelField(f, q, part);
+			const float amp = part > 0.5 ? 13.0 : 0.42 * unit;
+			// past the dome's top on the way out: nothing more to come
+			if (dir.z > 0.0 && q.z > topZ - 4.0)
+				break;
+			float step = max(d0 - amp * 0.92, minStep);
+			[branch] if (d0 <= amp * 0.94 + soft * 0.6)
+			{
+				const float r = max(length(q.xy), 1e-3);
+				// the rim rolls like a smoke ring: up inside, out over the top, down outside
+				const float pr0 = max(f.rc, 104.0);
+				const float2 m = float2(r - pr0, q.z - f.zc);
+				float sn, cs;
+				sincos(roll * exp(-dot(m, m) / 5600.0) * smoothstep(0.0, 0.55, r / pr0), sn, cs);
+				const float2 mr = float2(cs * m.x - sn * m.y, sn * m.x + cs * m.y);
+				// and the column over the middle turns as it is drawn up
+				float sw, cw;
+				sincos(off.z * 0.010 * exp(-r * r / 5200.0), sw, cw);
+				const float2 qt = float2(cw * q.x - sw * q.y, sw * q.x + cw * q.y);
+				float3 nq = float3(qt / r * (pr0 + mr.x), f.zc + mr.y) * g_c6[s].w;
+				nq.z += off.z * exp(-r * r / 9000.0);
+				if (part > 0.5)
+					nq = float3(q.xy / r * (150.0 + 0.40 * (r - f.Rs)), q.z * 1.3 + clock * 5.0) * 1.5;	// streaks blown outwards
+				const float3 np = (nq + float3(off.xy, 0.0)) * nk;
+				const float4 n = g_noise.SampleLevel(g_wrap, np, 0);
+				const float bil = n.r * 0.62 + n.g * 0.38;
+				// (steeper outside: a billow stays on the dome, no loose scraps)
+				float d = (part > 0.5 ? d0 : d0 * (d0 > 0.0 ? 1.22 : 1.0)) - amp * (part > 0.5 ? bil * 2.4 - 1.05 : bil * 1.5 + n.a * 0.7 - 1.05);
+				step = max(d * 0.60, minStep * 0.35);
+				[branch] if (d <= soft * 2.0)
+				{
+					const float4 fn = g_noise.SampleLevel(g_wrap, np * 3.3 + 0.37 + float3(0.0, 0.0, -0.05 * clock), 0);
+					const float fine = fn.g * 0.6 + fn.b * 0.4;
+					d += (0.5 - fine) * (part > 0.5 ? 6.0 : 0.20 * unit);
+					d += gone * unit * (0.10 + 1.15 * (1.0 - bil));
+					float dens = saturate(0.5 - d / soft * 0.5) * saturate((tEnd - t) * 0.16);	// no hard line where it meets the ground
+					step = dens > 0.004 ? minStep * (1.15 - 0.76 * T) : max(d * 0.65, minStep * 0.30);	// fine steps at the surface: no pattern
+					[branch] if (dens > 0.004)
+					{
+						float3 L;
+						float ext;
+						[branch] if (part > 0.5)
+						{
+							ext = dens * (0.010 + 0.190 * fine * fine * bil) * f.ring * smoothstep(-34.0, 4.0, r - f.Rs);
+							const float away = max(r - f.R, 0.0) / 60.0;
+							const float3 dust = float3(0.66, 0.58, 0.46);
+							// (the light's colour mostly taken out: blue moonlight made it glow like gas)
+							const float3 day = lerp(g_sunColor.rgb, dot(g_sunColor.rgb, float3(0.35, 0.50, 0.15)), 0.75) * (0.15 + 0.95 * fine * bil * 1.5)
+								+ dot(g_sky.rgb, 0.3333) * 0.40;
+							L = dust * (day + fireLight * (0.30 / (1.0 + away * away)));
+						}
+						else
+						{
+							ext = dens * dens * (15.0 / unit) * (1.0 - gone * 0.92);
+							// the light side of every billow
+							const float4 sn4 = g_noise.SampleLevel(g_wrap, np + g_sun.xyz * (7.0 * nk), 0);
+							const float relief = saturate(0.42 + (bil - sn4.r * 0.62 - sn4.g * 0.38) * 3.0 + (fine - 0.5) * 1.1);
+							const float up = saturate(q.z / topZ);
+							const float ridge = 1.0 - abs(fn.g * 2.0 - 1.0);	// thin bright veins
+							const float crack = 1.0 - (bil * 0.60 + fine * 0.40);
+							const float rim = smoothstep(0.55, 1.10, r / f.R);
+							float hot = heat * (lerp(0.40, 1.0, smoothstep(0.26, 0.70, crack)) + 0.24 * (ridge - 0.6) + 0.18 * (relief - 0.5) - 0.16 * rim);
+							// the foot of the column keeps burning while it sucks the air in
+							const float base = burn * (1.0 - gone) * cover * saturate(1.25 - q.z / (0.7 * f.H + 26.0));
+							hot = max(hot, base * (0.30 + 0.85 * smoothstep(0.28, 0.66, crack) + 0.22 * (ridge - 0.6)));
+							// soot covers the raised billows first; the fire stays in the folds
+							const float th = lerp(1.12, 0.08, cover) + 0.60 * base * saturate(crack * 2.6 - 0.75);
+							const float soot = smoothstep(th - 0.13, th + 0.09, bil * 0.66 + fine * 0.34 + 0.10 * (up - 0.4) + 0.12 * rim);
+							const float ember = saturate(crack * 2.5 - 0.92 - 0.35 * up) * (1.0 - gone) * saturate(0.45 + heat * 1.3);
+							const float3 smoke = g_c2[s].rgb * (g_sunColor.rgb * (relief * relief * 2.2) + g_sky.rgb * (0.22 + 0.50 * up)
+								+ (fireLight * (0.8 + 1.8 * crack) + float3(0.95, 0.40, 0.10) * (burn * (1.0 - gone))) * pow(1.0 - 0.75 * up, 2.0));
+							L = lerp(FuelFire(hot), smoke, soot) + FuelFire(ember * 0.74) * soot;
+						}
+						const float sT = exp(-ext * step);
+						col += T * (1.0 - sT) * L;
+						T *= sT;
+					}
+				}
+			}
+			t += step;
+		}
+	}
+	T = T <= 0.04 ? 0.0 : T;
+
+	const float r2 = 1.0 / max(f.R * f.R, 400.0);
+	const float live = heat * heat * (1.0 - gone) * saturate(f.R * 0.02);
+	const float3 P = O + dir * tEnd;
+	const float pr = length(P.xy);
+	const bool solid = tScene < 1e8;
+
+	// burning ground: scorched earth, low flames that stand up from it (a few samples up the ray)
+	[branch] if (solid && burn > 0.01 && T > 0.03 && pr < 135.0)
+	{
+		const float area = saturate((128.0 - pr) / 60.0);
+		const float4 g = g_noise.SampleLevel(g_wrap, float3(P.xy + off.yx, 11.0) * (nk * 1.15), 0);
+		res.groundKeep *= 1.0 - 0.55 * saturate(burn * 1.4) * area * saturate(0.35 + g.r) * saturate(1.0 - P.z / 14.0);
+		const float down = min(dir.z, -0.15);
+		[loop] for (int j = 0; j < 6; ++j)
+		{
+			const float z = 0.5 + (j + jit * 0.8) * 3.7;
+			const float tj = (z - O.z) / down;
+			if (tj < tEnd)
+			{
+				const float3 q = O + dir * tj;
+				const float4 pn = g_noise.SampleLevel(g_wrap, float3(q.xy + off.yx, 11.0) * (nk * 1.7), 0);
+				const float patch = smoothstep(0.46, 0.68, pn.g * 0.55 + pn.a * 0.55) * area;	// scattered pools, none past the blast
+				const float4 fl = g_noise.SampleLevel(g_wrap, float3(q.xy, q.z * 0.30 - clock * 19.0) * 0.030, 0);
+				const float tongue = saturate((fl.r * 0.80 + fl.g * 0.40 + patch * 0.40 - 0.70 - z * 0.034) * 4.5) * patch;
+				const float a = saturate(tongue * burn);
+				col += T * a * 0.60 * FuelFire(0.50 + 0.42 * tongue - 0.014 * z);
+				T *= 1.0 - 0.45 * a;
+			}
+		}
+	}
+
+	// the fire's own light in the air, on the ground and on everything standing there
+	const float3 C = float3(0.0, 0.0, 0.45 * f.H);
+	const float along = dot(C - O, dir) / dot(dir, dir);
+	const float3 nr = O + dir * max(along, 0.0) - C;
+	const float b2 = dot(nr, nr);
+	const float win = saturate(1.0 - b2 / (reach * reach));
+	const float vis = saturate((tEnd - (along - f.R)) / (1.5 * f.R));
+	col += (fireLight * (live * (0.13 * exp(-b2 * r2 * 0.9) + 0.05 / (1.0 + b2 * r2)))
+		+ float3(1.0, 0.72, 0.38) * (flash * (0.9 * exp(-b2 * r2 * 1.2) + 0.25 * win))) * (win * win * vis);
+	[branch] if (solid && T > 0.02)
+	{
+		const float gw = saturate(1.0 - dot(P, P) / (reach * reach));
+		const float away = max(pr - 0.75 * f.R, 0.0) / (0.55 * f.R + 20.0);
+		const float lit = gw * (live * 1.35 + flash * 1.6 + burn * 0.22) / (1.0 + away * away);
+		const float early = front > 0.5 ? mist * 0.8 * gw / (1.0 + pow(max(pr - front, 0.0) / 28.0, 2.0)) : 0.0;
+		res.groundKeep *= 1.0 + lit + early;
+		// (in the dark there is little of the ground's own colour to raise)
+		const float darkness = saturate(1.0 - dot(g_sunColor.rgb, float3(0.35, 0.45, 0.20)) * 1.6);
+		col += T * float3(0.085, 0.034, 0.006) * ((lit + early) * (1.0 + 2.2 * darkness));
+	}
+	if (burn > 0.01)
+		col += FuelEmbers(O, dir, tEnd, 90.0 + 110.0 * cover, 1.25 * saturate(burn * 1.5) * (0.35 + 0.65 * T));
+
+	// the pressure wave: a thin shell of squeezed air
+	if (g_c4[s].w > 0.0)
+	{
+		const float Ra = 1.0 / g_c4[s].w, Ri = Ra * 0.955;
+		const float strength = 0.55 * saturate(1.0 - Ra / 330.0);
+		const float A = dot(dir, dir), B = dot(O, dir), c0 = dot(O, O);
+		const float da = B * B - A * (c0 - Ra * Ra), di = B * B - A * (c0 - Ri * Ri);
+		if (da > 0.0)
+		{
+			const float sa = sqrt(da), si = sqrt(max(di, 0.0));
+			const float outer = max(min((-B + sa) / A, tEnd) - (-B - sa) / A, 0.0);
+			const float inner = di > 0.0 ? max(min((-B + si) / A, tEnd) - (-B - si) / A, 0.0) : 0.0;
+			const float a = saturate((outer - inner) / (0.62 * Ra)) * strength;
+			col = col * (1.0 - a * 0.5) + a * 0.45 * (g_sunColor.rgb * 0.7 + g_sky.rgb * 0.5 + fireLight * 0.35);
+			T *= 1.0 - 0.45 * a;
+		}
+	}
+	res.col = col * opacity;
+	res.cover = (1.0 - T) * opacity;
+	res.groundKeep = lerp(1.0, res.groundKeep, opacity);
+	return res;
+}
+
+CloudOut ps_fuelair(CloudVertex input)
+{
+	const uint s = input.cloud;
+	const float2 q = input.position.xy;
+	const MarchResult m = FuelAir(s, q * g_low.xy, g_lowDepth.Load(int3(int2(q), 0)), Jitter(q), 16 + (int)(g_right.w * 0.28));
 	if (m.cover <= 0.0005 && abs(m.groundKeep - 1.0) <= 0.001 && dot(m.col, 1.0) <= 0.0003)
 		discard;
 	const float keep = (1.0 - m.cover) * m.groundKeep;

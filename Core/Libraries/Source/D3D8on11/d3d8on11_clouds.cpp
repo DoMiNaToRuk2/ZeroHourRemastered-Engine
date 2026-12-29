@@ -34,6 +34,7 @@
 #include "clouds_ps.h"
 #include "clouds_fog_ps.h"
 #include "clouds_blast_ps.h"
+#include "clouds_fuelair_ps.h"
 #include "clouds_lowdepth_ps.h"
 #include "clouds_upsample_ps.h"
 #include "clouds_fogrect_vs.h"
@@ -120,6 +121,8 @@ bool NativeDevice8::CloudEnsureObjects()
 			hr = m_device->CreatePixelShader(g_clouds_fog_ps, sizeof(g_clouds_fog_ps), nullptr, &m_cloudFogPS);
 		if (SUCCEEDED(hr))
 			hr = m_device->CreatePixelShader(g_clouds_blast_ps, sizeof(g_clouds_blast_ps), nullptr, &m_cloudBlastPS);
+		if (SUCCEEDED(hr))
+			hr = m_device->CreatePixelShader(g_clouds_fuelair_ps, sizeof(g_clouds_fuelair_ps), nullptr, &m_cloudFuelAirPS);
 		if (SUCCEEDED(hr))
 			hr = m_device->CreatePixelShader(g_clouds_lowdepth_ps, sizeof(g_clouds_lowdepth_ps), nullptr, &m_cloudLowDepthPS);
 		if (SUCCEEDED(hr))
@@ -393,11 +396,11 @@ void NativeDevice8::CloudApply()
 		// back to front, in runs of the same kind: fog, blasts (their own short shader)
 		for (int a = 0; a < nFog;)
 		{
-			const bool blast = c.c1[a][1] == (float)REMASTER_CLOUD_SHAPE_BLAST;
+			const float shape = c.c1[a][1];
 			int b = a + 1;
-			while (b < nFog && (c.c1[b][1] == (float)REMASTER_CLOUD_SHAPE_BLAST) == blast)
+			while (b < nFog && c.c1[b][1] == shape)
 				++b;
-			m_context->PSSetShader(blast ? m_cloudBlastPS : m_cloudFogPS, nullptr, 0);
+			m_context->PSSetShader(shape == (float)REMASTER_CLOUD_SHAPE_BLAST ? m_cloudBlastPS : shape == (float)REMASTER_CLOUD_SHAPE_FUELAIR ? m_cloudFuelAirPS : m_cloudFogPS, nullptr, 0);
 			m_context->Draw(6 * (UINT)(b - a), 6 * (UINT)a);
 			a = b;
 		}
@@ -551,6 +554,7 @@ void NativeDevice8::ReleaseClouds()
 	ReleaseCloudGpuTimers();
 	SafeRelease(m_cloudFogPS);
 	SafeRelease(m_cloudBlastPS);
+	SafeRelease(m_cloudFuelAirPS);
 	SafeRelease(m_cloudLowDepthPS);
 	SafeRelease(m_cloudUpPS);
 	SafeRelease(m_cloudFullVS);

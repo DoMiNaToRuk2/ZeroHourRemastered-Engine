@@ -18,6 +18,7 @@
 #include "W3DDevice/GameClient/W3DRemasterShockwavesSim.h"
 
 #include "W3DDevice/GameClient/W3DRemasterClouds.h"
+#include "W3DDevice/GameClient/W3DRemasterFuelAir.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -295,6 +296,7 @@ namespace
 
     void blastHook(UnsignedInt nameKey, Real /*scorchRadius*/, Int /*shake*/, const Coord3D* pos)
 	{
+		const bool fuelAir = pos != nullptr && TheNameKeyGenerator != nullptr && W3DRemasterFuelAir_FX(TheNameKeyGenerator->keyToName((NameKeyType)nameKey).str(), pos);
 		if (s_mode != 1 || pos == nullptr || TheGameLogic == nullptr || TheTerrainLogic == nullptr || TheNameKeyGenerator == nullptr)
 			return;
 		ZHRShock::Spec spec;
@@ -309,6 +311,8 @@ namespace
 		}
 		if (spec.kind == ZHRShock::KIND_NONE)
 			return;
+		if (fuelAir)
+			spec.dust = spec.front = 0.0f;	// its cloud has its own wall of dust; the bent air stays
 		checkMap();
 		// only blasts at ground level (read only): a warhead shot down high in the air leaves no ring on the ground
 		const Real ground = TheTerrainLogic->getGroundHeight(pos->x, pos->y);
@@ -327,7 +331,7 @@ namespace
                 {
                 const AsciiString fx = TheNameKeyGenerator->keyToName((NameKeyType)nameKey);
                 const bool aurora = isAuroraFlash(fx.str(),pos,frame);
-                RemasterFireBloom(pos->x,pos->y,ground,frame,spec.radius > 285.f,aurora);
+                if (!fuelAir) RemasterFireBloom(pos->x,pos->y,ground,frame,spec.radius > 285.f,aurora);
             }
 			if (!s_loggedFirst)
 			{
@@ -403,8 +407,7 @@ Bool W3DRemasterShockwaves_On()
 		if (TheGlobalData == nullptr)
 			return FALSE;
 		s_mode = resolveMode();
-		if (s_mode == 1)
-			FXList::s_remasterShockwaveHook = blastHook;
+		FXList::s_remasterShockwaveHook = blastHook;	// (also with the rings off: the Fuel Air Bomb's cloud is told here)
 	}
 	return s_mode == 1;
 }

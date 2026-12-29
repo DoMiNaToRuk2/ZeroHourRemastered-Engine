@@ -1000,6 +1000,7 @@ enum RemasterCloudShape
 	///< cheap pass drawn in the small picture. radius = the glow's reach; shape[0] ball radius (x radius), [1] ball centre (x height),
 	///< [2] heat 0..1, [3] flatness of the ball (1 round), [4] ground ring radius (x radius), [5] how far it has dissolved 0..1;
 	///< litColor = the smoke's own colour; shadeColor = flash, stem, ground ring strength (each 0..1)
+	REMASTER_CLOUD_SHAPE_FUELAIR,	///< the Fuel Air Bomb, drawn like BLAST; its values: shaders\clouds.hlsl, FuelAir()
 	REMASTER_CLOUD_SHAPE_COUNT
 };
 struct RemasterCloud

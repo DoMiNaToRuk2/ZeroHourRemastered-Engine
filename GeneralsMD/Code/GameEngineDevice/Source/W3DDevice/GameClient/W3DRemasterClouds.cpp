@@ -532,7 +532,7 @@ void W3DRemasterClouds_Submit(IRemasterD3D11Ext* ext)
 	for (int i = 0; i < s_immediateCount && f.count < (UINT)REMASTER_CLOUD_MAX; ++i)
 	{
 		const W3DRemasterCloudDesc& d = s_immediate[i];
-		if (!finite3(d.x, d.y, d.z) || !(d.opacity > 0.0f) || (s_drawQuality < 0 && d.shape != W3DREMASTER_CLOUD_BLAST))
+		if (!finite3(d.x, d.y, d.z) || !(d.opacity > 0.0f) || (s_drawQuality < 0 && d.shape < W3DREMASTER_CLOUD_BLAST))
 			continue;
 		const float drift[3] = { s_immediateDrift[0] * d.windDrift, s_immediateDrift[1] * d.windDrift, -(float)s_clock * d.rise };
 		toCloud(d, drift, f.clouds[f.count++]);
@@ -567,7 +567,7 @@ void W3DRemasterClouds_Submit(IRemasterD3D11Ext* ext)
 		t.drift[0] -= windX * d.windDrift * s_lastDt;
 		t.drift[1] -= windY * d.windDrift * s_lastDt;
 		t.drift[2] -= d.rise * s_lastDt;
-		if (!finite3(d.x, d.y, d.z) || !(d.opacity > 0.0f) || (s_drawQuality < 0 && d.shape != W3DREMASTER_CLOUD_BLAST) || f.count >= (UINT)REMASTER_CLOUD_MAX)
+		if (!finite3(d.x, d.y, d.z) || !(d.opacity > 0.0f) || (s_drawQuality < 0 && d.shape < W3DREMASTER_CLOUD_BLAST) || f.count >= (UINT)REMASTER_CLOUD_MAX)
 			continue;
 		toCloud(d, t.drift, f.clouds[f.count++]);
 	}

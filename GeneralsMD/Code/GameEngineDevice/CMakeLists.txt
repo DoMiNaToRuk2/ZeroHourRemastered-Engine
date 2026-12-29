@@ -72,6 +72,8 @@ set(GAMEENGINEDEVICE_SRC
     Include/W3DDevice/GameClient/W3DRemasterNewFireMath.h
     Include/W3DDevice/GameClient/W3DRemasterNukeCloudMath.h
     Include/W3DDevice/GameClient/W3DRemasterBlastMath.h
+    Include/W3DDevice/GameClient/W3DRemasterFuelAir.h
+    Include/W3DDevice/GameClient/W3DRemasterFuelAirMath.h
     Include/W3DDevice/GameClient/W3DRemasterShockwaves.h
     Include/W3DDevice/GameClient/W3DRemasterShockwavesSim.h
     Include/W3DDevice/GameClient/W3DRemasterWakes.h
@@ -201,6 +203,7 @@ set(GAMEENGINEDEVICE_SRC
     Source/W3DDevice/GameClient/W3DRemasterGasClouds.cpp
     Source/W3DDevice/GameClient/W3DRemasterGasSink.cpp
     Source/W3DDevice/GameClient/W3DRemasterNewFire.cpp
+    Source/W3DDevice/GameClient/W3DRemasterFuelAir.cpp
     Source/W3DDevice/GameClient/W3DRemasterNukeCloud.cpp
     Source/W3DDevice/GameClient/W3DRemasterShockwaves.cpp
     Source/W3DDevice/GameClient/W3DRemasterWakes.cpp
