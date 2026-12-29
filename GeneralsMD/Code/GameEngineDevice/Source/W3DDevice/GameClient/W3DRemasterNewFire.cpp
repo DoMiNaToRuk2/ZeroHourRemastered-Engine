@@ -298,6 +298,14 @@ namespace
 	}
 }
 
+/// Fire art: a mod's own particle systems and effect lists are shown as its author made them
+static bool modEffects()
+{
+	static const bool s_mod = TheArchiveFileSystem != nullptr && (TheArchiveFileSystem->isRemasterModFile("data\\ini\\particlesystem.ini")
+		|| TheArchiveFileSystem->isRemasterModFile("data\\ini\\fxlist.ini"));
+	return s_mod;
+}
+
 Bool RemasterNewFire_On()
 {
 	if (s_mode < 0)
@@ -353,7 +361,7 @@ Int RemasterNewFire_KindOf(ParticleSystem* sys)
 		}
 	}
 	// black napalm's explosions, fires and fire storms
-	const int black = sys->getShaderType() == ParticleSystemInfo::ADDITIVE && sys->isUsingParticles() ? ZHRArt::roleOf(tmpl->getName().str()) : 0;
+	const int black = !modEffects() && sys->getShaderType() == ParticleSystemInfo::ADDITIVE && sys->isUsingParticles() ? ZHRArt::roleOf(tmpl->getName().str()) : 0;
 	if (black)
 	{
 		makeTextures();
@@ -571,9 +579,7 @@ void RemasterNewFire_Blast(const char* /*fxName*/, const Coord3D* pos)
 {
 	if (TheGameLogic == nullptr || s_tex[ZHRFire::KIND_ART] == nullptr || s_strikes.size() >= 24)
 		return;
-	static const Bool s_modParticles = TheArchiveFileSystem != nullptr && (TheArchiveFileSystem->isRemasterModFile("data\\ini\\particlesystem.ini")
-		|| TheArchiveFileSystem->isRemasterModFile("data\\ini\\fxlist.ini"));
-	if (s_modParticles)
+	if (modEffects())
 		return;	// a mod's own explosions are shown as its author made them
 	Strike s;
 	s.frame = TheGameLogic->getFrame();
@@ -614,7 +620,7 @@ Int RemasterNewFire_ShareOf(ParticleSystem* sys)
 	const auto it = s_shares.find(tmpl);
 	if (it != s_shares.end())
 		return it->second;
-	const int share = sys->isUsingParticles() ? ZHRArt::shareOf(tmpl->getName().str(), sys->getParticleTypeName().str(), sys->getShaderType() == ParticleSystemInfo::ADDITIVE) : 0;
+	const int share = !modEffects() && sys->isUsingParticles() ? ZHRArt::shareOf(tmpl->getName().str(), sys->getParticleTypeName().str(), sys->getShaderType() == ParticleSystemInfo::ADDITIVE) : 0;
 	s_shares[tmpl] = (unsigned char)share;
 	return share;
 }
