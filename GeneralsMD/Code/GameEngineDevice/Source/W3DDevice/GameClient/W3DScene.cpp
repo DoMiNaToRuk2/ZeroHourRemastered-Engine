@@ -75,6 +75,7 @@
 
 #include "WW3D2/shdlib.h"
 #include "W3DDevice/GameClient/W3DRemasterWrecks.h"	// 0 Hour Remastered battle scars: wrecks that burn out (drawing only)
+#include "GameClient/RemasterPulse.h"	// 0 Hour Remastered (EMP bomb): its classic ball of lightning is not drawn while the new pulse is (drawing only)
 
 ///////////////////////////////////////////////////////////////////////////////
 // DEFINITIONS ////////////////////////////////////////////////////////////////
@@ -1048,6 +1049,8 @@ void RTS3DScene::renderOneObject(RenderInfoClass &rinfo, RenderObjClass *robj, I
 	if (drawInfo)
 	{
 		draw = drawInfo->m_drawable;
+		if (s_remasterPulseCount > 0 && draw && RemasterPulse_HidesModel(draw))
+			return;	// 0 Hour Remastered (EMP bomb): the new pulse is drawn in place of the ball (drawing only)
 		//If we have a drawInfo but not drawable, we must be dealing with
 		//a ghost object which is always fogged.
 		if (!draw)
