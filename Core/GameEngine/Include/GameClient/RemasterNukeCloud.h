@@ -37,3 +37,20 @@ void RemasterNukeCloud_FrameBegin();
 
 /// For every particle system in the draw loop. True = do not draw this system (its new cloud is drawn instead).
 Bool RemasterNukeCloud_SkipSystem(ParticleSystem* sys);
+
+/// The parts of a neutron shell's blast (its particles are the game's; the drawing gives them better pictures).
+enum RemasterNeutronPart
+{
+	REMASTER_NEUTRON_NONE = 0,
+	REMASTER_NEUTRON_HIDDEN,	///< the flat fire ring: the cloud renderer draws it
+	REMASTER_NEUTRON_HEART,		///< the sparks of the white-hot heart
+	REMASTER_NEUTRON_FIRE,		///< the fireball they turn into
+	REMASTER_NEUTRON_SMOKE,		///< the dark puffs
+	REMASTER_NEUTRON_FLAME,		///< the wide orange flame of the first moment
+	REMASTER_NEUTRON_FLARE,		///< the light on the ground
+	REMASTER_NEUTRON_LENS,		///< the lens flare of the first tenths of a second
+	REMASTER_NEUTRON_MINEFLARE	///< the same light of a neutron mine (only laid on the ground properly)
+};
+
+/// What the system RemasterNukeCloud_SkipSystem was just asked about is of a neutron shell's blast (RemasterNeutronPart).
+Int RemasterNukeCloud_NeutronPart(const ParticleSystem* sys);

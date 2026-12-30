@@ -33,6 +33,7 @@
 #include "GameClient/Drawable.h"
 #include "GameClient/ParticleSys.h"
 #include "GameClient/RemasterNewFire.h"
+#include "GameClient/RemasterNukeCloud.h"
 #include "Common/FramePacer.h"
 #include "Common/Player.h"
 #include "Common/PlayerList.h"
@@ -701,6 +702,9 @@ Bool RemasterNewFire_StrikeOwns(ParticleSystem* sys)
 
 static int scudRole(ParticleSystem* sys)
 {
+	const Int neutron = RemasterNukeCloud_NeutronPart(sys);	// a neutron shell's heart, fireball and smoke
+	if (neutron == REMASTER_NEUTRON_HEART || neutron == REMASTER_NEUTRON_FIRE || neutron == REMASTER_NEUTRON_SMOKE)
+		return s_tex[ZHRFire::KIND_ART] == nullptr ? 0 : (neutron == REMASTER_NEUTRON_HEART ? ZHRArt::NEUTRON_HEART : (neutron == REMASTER_NEUTRON_FIRE ? ZHRArt::NEUTRON_FIRE : ZHRArt::NEUTRON_SMOKE));
 	const int part = partOf(sys);
 	return part == PART_SCUD_FIRE ? ZHRArt::SCUD_FIRE : (part == PART_SCUD_VAPOUR ? ZHRArt::SCUD_VAPOUR : (part == PART_SCUD_SMOKE ? ZHRArt::SCUD_SMOKE : 0));
 }
@@ -1316,7 +1320,7 @@ Bool RemasterNewFire_FlameParticle(Int kind, Int role, Particle* p, Real* pos, R
 		if (role >= ZHRArt::SCUD_FIRE)
 		{
 			ZHRJet::Puff puff;
-			if (ZHRArt::scudPuffs(role, pos, *size, age, p->getAlpha(), id, role == ZHRArt::SCUD_VAPOUR ? sharedLight(ZHRArt::SHARE_FIRE, pos[0], pos[1]) : 0.0f, s_sun, &puff))
+			if (role >= ZHRArt::NEUTRON_HEART ? ZHRArt::neutronPuffs(role, pos, *size, age, (float)life * (1.0f / 30.0f), p->getAlpha(), id, s_sun, &puff) : ZHRArt::scudPuffs(role, pos, *size, age, p->getAlpha(), id, role == ZHRArt::SCUD_VAPOUR ? sharedLight(ZHRArt::SHARE_FIRE, pos[0], pos[1]) : 0.0f, s_sun, &puff))
 			{
 				puff.plane[0] = 0.0f;
 				s_artPuffs.push_back(puff);
