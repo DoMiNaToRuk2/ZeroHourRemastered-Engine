@@ -903,6 +903,7 @@ CloudOut ps_fog(CloudVertex input)
 }
 
 #include "clouds_emp.hlsli"
+#include "clouds_neutron.hlsli"
 
 /// A BLAST in the small picture (its own shader: far shorter than the march's)
 CloudOut ps_blast(CloudVertex input)
@@ -914,6 +915,8 @@ CloudOut ps_blast(CloudVertex input)
 	MarchResult m;
 	[branch] if (g_c3[s].w > 5.5)
 		m = Emp(s, q * g_low.xy, tScene, Jitter(q));	// the EMP bomb
+	else if (g_c3[s].w > 4.5 && g_c5[s].z > 0.5)
+		m = NeutronLook(s, q * g_low.xy, tScene, Jitter(q), steps);	// (test looks 1 to 3)
 	else if (g_c3[s].w > 4.5)
 		m = Neutron(s, q * g_low.xy, tScene, Jitter(q), 5 + (int)(steps * 0.09));
 	else

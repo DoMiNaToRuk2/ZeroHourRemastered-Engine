@@ -19,6 +19,7 @@
 
 #include "W3DDevice/GameClient/W3DRemasterClouds.h"
 #include "W3DDevice/GameClient/W3DRemasterFuelAir.h"
+#include "W3DDevice/GameClient/W3DRemasterBlastMath.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -344,7 +345,8 @@ namespace
 		{
 			spec.dust = -spec.dust;	// (3D clouds off, or a mod's own particles: the classic effect keeps its ring)
 			if (!W3DRemasterFuelAir_ModEffects() && W3DRemasterClouds_DrawingBlasts())
-				spec = ZHRShock::spec(ZHRShock::KIND_SHELL, 72.0f, 0.8f, 0.0f, 0.0f, 0.60f);
+				spec = ZHRBlast::neutronLook() < 2 ? ZHRShock::spec(ZHRShock::KIND_SHELL, 72.0f, 0.8f, 0.0f, 0.0f, 0.60f)
+					: ZHRShock::spec(ZHRShock::KIND_SHELL, 92.0f, 0.9f, 0.0f, 0.0f, 1.30f);	// (looks 2 and 3: a stronger wave of hot air)
 		}
 		if (spec.kind == ZHRShock::KIND_NONE)
 			return;

@@ -37,7 +37,9 @@
 #include "GameClient/RemasterNewFire.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/TerrainLogic.h"
+#include "GameClient/TerrainVisual.h"
 #include "W3DDevice/GameClient/W3DRemasterClouds.h"
+#include "W3DDevice/GameClient/W3DRemasterDayNight.h"
 #include "W3DDevice/GameClient/W3DRemasterFuelAir.h"
 #include "W3DDevice/GameClient/W3DRemasterNukeCloudMath.h"
 #include "W3DDevice/GameClient/W3DRemasterBlastMath.h"	// blast rework: the look of every nuke and the MOAB
@@ -281,6 +283,34 @@ namespace
 		return false;
 	}
 
+	/// Neutron shell, looks 1 to 3: its dust has the colour of the ground there (sand, grass, snow), and its smoke the light of the
+	/// hour (the day and night cycle darkens the drawn world, not the map's own light)
+	void neutronSurroundings(float x, float y, W3DRemasterCloudDesc& d)
+	{
+		if (TheTerrainVisual != nullptr)
+		{
+			float sum[3] = { 0.0f, 0.0f, 0.0f };
+			static const float at[5][2] = { { 0.0f, 0.0f }, { 60.0f, 15.0f }, { -60.0f, -15.0f }, { 15.0f, -60.0f }, { -15.0f, 60.0f } };
+			for (int i = 0; i < 5; ++i)
+			{
+				RGBColor c;
+				TheTerrainVisual->getTerrainColorAt(x + at[i][0], y + at[i][1], &c);
+				sum[0] += 0.2f * c.red; sum[1] += 0.2f * c.green; sum[2] += 0.2f * c.blue;
+			}
+			const float grey = 0.30f * sum[0] + 0.59f * sum[1] + 0.11f * sum[2];
+			if (grey > 0.02f)	// (always as light as dust is, only its tint is the ground's, half of it)
+				for (int k = 0; k < 3; ++k)
+				{
+					const float v = (0.36f + 0.22f * grey) * (0.5f + 0.5f * sum[k] / grey);
+					d.litColor[k] = v < 0.70f ? v : 0.70f;
+				}
+		}
+		W3DRemaster_DayNightMultiply(d.shadeColor);
+		const float light = 0.30f * d.shadeColor[0] + 0.59f * d.shadeColor[1] + 0.11f * d.shadeColor[2];
+		if (light < 1.0f)
+			d.glowColor[0] *= 0.75f + 0.25f * light;	// (a dark world needs less of the fire's light)
+	}
+
 	// ---- the shared cloud renderer (cloudcore, W3DRemasterClouds.h): drawn in immediate mode, every drawn frame ----
 	bool cloudsAvailable() { return W3DRemasterClouds_DrawingBlasts(); }
 
@@ -339,6 +369,15 @@ namespace
 
 void RemasterNukeCloud_FrameBegin()
 {
+	// testing aid: -remasterBlastLook 0..3 (0 = the approved neutron shell, 1 to 3 = the richer ones to choose from)
+	static bool s_lookRead = false;
+	if (!s_lookRead)
+	{
+		s_lookRead = true;
+		char look[16];
+		if (commandLineValue("-remasterBlastLook", look, sizeof(look)) && look[0] >= '0' && look[0] <= '3')
+			ZHRBlast::neutronLook() = look[0] - '0';
+	}
 	demo();
 	if (TheGameClient == nullptr)
 		return;
@@ -392,7 +431,9 @@ void RemasterNukeCloud_FrameBegin()
 						(double)dl.red, (double)dl.green, (double)dl.blue, (int)TheGlobalData->m_timeOfDay, (double)night);
 			}
 			const int n = ZHRBlast::cloudAt(e.style, e.age, e.x, e.y, e.z, e.seed, night, clouds[0]) ? 1 : 0;
-			if (n > 0 && e.style == ZHRBlast::STYLE_NEUTRON && !RemasterNewFire_On())
+			if (n > 0 && e.style == ZHRBlast::STYLE_NEUTRON && ZHRBlast::neutronLook() > 0)
+				neutronSurroundings(e.x, e.y, clouds[0]);
+			else if (n > 0 && e.style == ZHRBlast::STYLE_NEUTRON && !RemasterNewFire_On())
 				clouds[0].shadeColor[0] = 0.0f;	// (the game's own white fireball sprites are drawn: no second heart on top)
 			int added = 0;
 			for (int c = 0; c < n; ++c)
@@ -465,6 +506,8 @@ Bool RemasterNukeCloud_SkipSystem(ParticleSystem* sys)
 		{
 			kid->second = s_frame;
 			noteNeutronKids(sys);	// the fireballs' own smoke
+			if (s_available && ZHRBlast::neutronLook() > 0)
+				return TRUE;	// (looks 1 to 3: the cloud is the fireball and its smoke)
 			if (s_available && k.neutron == REMASTER_NEUTRON_FIRE)
 				s_part = REMASTER_NEUTRON_FIRE;
 			return FALSE;
@@ -558,6 +601,8 @@ Bool RemasterNukeCloud_SkipSystem(ParticleSystem* sys)
 			s_part = k.neutron;
 		else if (covered && k.neutron == REMASTER_NEUTRON_FLARE)
 			s_part = REMASTER_NEUTRON_LAIDFLARE;
+		if (ZHRBlast::neutronLook() > 0 && (s_part == REMASTER_NEUTRON_HEART || s_part == REMASTER_NEUTRON_SMOKE))
+			return TRUE;	// (looks 1 to 3: these are in the cloud too)
 		return s_part == REMASTER_NEUTRON_HIDDEN;	// only the flat ring is drawn anew
 	}
 	// while the new cloud is drawn, the classic cap, stem, rolling ring and the huge flat additive "fireball" disc are not
