@@ -38,7 +38,7 @@ float3 NlFire(float h)
 {
 	h = saturate(h);
 	float3 c = float3(1.0, 0.13 + 0.80 * h * h, 0.012 + 0.40 * h * h * h * h);
-	c = lerp(c, float3(1.0, 0.94, 0.84), s_nlWhite * NlSmooth(0.55, 0.90, h));
+	c = lerp(c, float3(1.0, 0.94, 0.84), s_nlWhite * NlSmooth(0.48, 0.88, h));
 	return c * (h * (0.30 + 2.60 * h * h));
 }
 
@@ -112,7 +112,8 @@ void NlRing(NlRay y, float R, float age, float look, float3 off, int steps, inou
 		const float fill = NlSmooth(0.26 + 0.36 * open, 0.52 + 0.36 * open, bil + 0.42 * (r - 0.60) * (0.4 + open)) * body;
 		const float dens = max(rim * 1.25, fill * (0.62 + 0.25 * young));
 		// thin glowing air between: the ring is one see-through sheet of light, as it always was
-		col += T * lerp(float3(1.0, 0.27, 0.03), float3(1.0, 0.50, 0.06), young) * (body * rimLife * dt * iR * (0.9 + 1.7 * young) * (0.45 + 0.9 * n.r));
+		const float3 air = lerp(lerp(float3(1.0, 0.27, 0.03), float3(1.0, 0.50, 0.06), young), float3(1.0, 0.72, 0.42), s_nlWhite * young);
+		col += T * air * (body * rimLife * dt * iR * (0.9 + 1.7 * young) * (0.45 + 0.9 * n.r));
 		if (dens > 0.004)
 		{
 			const float vein = saturate(m.g * 1.5 - 0.35);
@@ -479,7 +480,7 @@ MarchResult NeutronLook(uint s, float2 px, float tScene, float jit, float budget
 	const float big = look > 2.5 ? 1.0 : 0.0, cine = look > 1.5 ? 1.0 : 0.0;
 	const float3 off = g_c6[s].xyz;
 	const float white = cine * (1.0 - big);
-	s_nlWhite = 0.34 * white;
+	s_nlWhite = 0.66 * white;
 	const float3 orange = float3(1.0, 0.36, 0.045), gold = float3(1.0, 0.60, 0.14);
 	float3 col = 0.0;
 	float T = 1.0, lit = 0.0, heat;
@@ -532,7 +533,7 @@ MarchResult NeutronLook(uint s, float2 px, float tScene, float jit, float budget
 		const float r2 = dot(nr, nr), q = r2 / 210.0;
 		const float vis = saturate((y.tEnd - along) / 14.0 + 0.9), win = saturate(1.0 - r2 / (reach * reach));
 		const float core = 1.0 - NlSmooth(0.55 + 0.15 * white, 0.95 + 0.30 * white, age);
-		col += (lerp(float3(1.0, 0.90, 0.64), float3(1.0, 0.95, 0.86), white) * ((1.0 + 0.15 * white) * core * exp(-q * (3.4 - 0.8 * white))) + gold * (0.28 * exp(-q * 0.8)) + orange * (0.26 / (1.0 + q * 0.8))) * (heart * win * win * vis);
+		col += (lerp(float3(1.0, 0.90, 0.64), float3(1.0, 0.95, 0.86), white) * ((1.0 + 0.40 * white) * core * exp(-q * (3.4 - 1.2 * white))) + gold * (0.28 * exp(-q * 0.8)) + orange * (0.26 / (1.0 + q * 0.8))) * (heart * win * win * vis);
 	}
 	col += embers;
 	res.col = col * opacity;
