@@ -96,7 +96,7 @@ Bool RemasterNewFire_ReplacesStream(const char* textureName, const Real* points,
 enum RemasterBlastArt { REMASTER_BLAST_AURORA = 1, REMASTER_BLAST_SCUDSTORM = 2 };
 void RemasterNewFire_Blast(RemasterBlastArt art, const Coord3D* pos);
 
-/// The colour a light pulse of an effect is shown with: where black napalm burns the pulses share one dark red light. Drawing only.
+/// The colour a light pulse of an effect is shown with: where black napalm burns the pulses share one violet light. Drawing only.
 RGBColor RemasterNewFire_PulseColour(const Coord3D* pos, const RGBColor* color);
 
 /// Is this system one of the classic parts of an Aurora bomb that is drawn our way (not drawn then)? Told by the place and frame of

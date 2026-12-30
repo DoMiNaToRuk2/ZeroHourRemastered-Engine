@@ -627,8 +627,6 @@ namespace
 	std::vector<Strike> s_strikes;				///< running Aurora bombs
 	std::vector<ZHRJet::Puff> s_artPuffs;		///< this frame's puffs
 	float s_blackMiddle[3] = { 0.0f, 0.0f, 0.0f };	///< of the black napalm system being drawn
-	std::unordered_map<int, UnsignedInt> s_lit;	///< black napalm system -> the logic frame it was lit at
-	float s_blackAge = 0.0f;					///< ... and seconds since it was lit
 	std::vector<ArtGlow> s_artGlows;			///< this frame's ground lit by black napalm
 	std::unordered_map<const ParticleSystemTemplate*, unsigned char> s_shares;	///< template -> light limit
 	/// The summed light of the particles that share it, in squares: only the part of the view where there are any
@@ -736,7 +734,7 @@ RGBColor RemasterNewFire_PulseColour(const Coord3D* pos, const RGBColor* color)
 	}
 	if (!burns)
 		return c;
-	// dark red to deep orange, and the hits of one moment share one light: a unit in the middle never glows white
+	// violet like its fire, and the hits of one moment share one light: a unit in the middle never glows white
 	struct Pulse { float x, y; UnsignedInt frame; };
 	static Pulse s_pulses[16];
 	static int s_pulseNext = 0;
@@ -749,10 +747,10 @@ RGBColor RemasterNewFire_PulseColour(const Coord3D* pos, const RGBColor* color)
 	}
 	s_pulses[s_pulseNext] = { pos->x, pos->y, now };
 	s_pulseNext = (s_pulseNext + 1) % 16;
-	const float k = 0.36f / (float)shared;
-	c.red *= k;
-	c.green *= 0.36f * k;
-	c.blue *= 0.24f * k;
+	const float most = c.red > c.green ? (c.red > c.blue ? c.red : c.blue) : (c.green > c.blue ? c.green : c.blue), k = 0.62f * most / (float)shared;
+	c.red = 0.56f * k;
+	c.green = 0.42f * k;
+	c.blue = k;
 	return c;
 }
 
@@ -872,15 +870,15 @@ void RemasterNewFire_Share(Int share, Particle* p, Real* rgba)
 {
 	if (share == ZHRArt::SHARE_FLASH)
 	{
-		// the flat white flashes of a struck tank lie across its hull: inside black napalm they are dim and red
+		// the flat white flashes of a struck tank lie across its hull: inside black napalm they are dim and violet
 		for (const Burning& b : s_burning)
 		{
 			const float dx = b.x - p->getPosition()->x, dy = b.y - p->getPosition()->y;
 			if (!b.shown || dx * dx + dy * dy >= 45.0f * 45.0f)
 				continue;
-			rgba[0] *= 0.26f;
-			rgba[1] *= 0.045f;
-			rgba[2] *= 0.03f;
+			rgba[0] *= 0.20f;
+			rgba[1] *= 0.14f;
+			rgba[2] *= 0.34f;
 			break;
 		}
 		return;
@@ -986,7 +984,6 @@ static void forgetShots()
 	s_strikes.clear();
 	s_blasts.clear();
 	s_owned.clear();
-	s_lit.clear();
 	s_artPuffs.clear();
 	s_artGlows.clear();
 	s_burning.clear();
@@ -1043,19 +1040,6 @@ void RemasterNewFire_FlameBegin(const Real* right, const Real* up, const Real* e
 	buildStrikes();
 }
 
-/// The logic frame a fire was lit at (its own clock ticks slower than the game's)
-static UnsignedInt litFrame(ParticleSystem* sys)
-{
-	const int id = (int)sys->getSystemID();
-	const auto it = s_lit.find(id);
-	if (it != s_lit.end())
-		return it->second;
-	if (s_lit.size() > 256)
-		s_lit.clear();
-	const UnsignedInt steps = TheParticleSystemManager->getParticleStepFrame() - sys->getStartFrame(), ago = steps * 2 < s_jetFrame ? steps * 2 : s_jetFrame;
-	return s_lit[id] = s_jetFrame - ago;
-}
-
 Bool RemasterNewFire_FlameNote(ParticleSystem* sys, Int role)
 {
 	if (role >= ZHRArt::BLACK_FIRST)	// black napalm: the middle of this fire
@@ -1063,23 +1047,6 @@ Bool RemasterNewFire_FlameNote(ParticleSystem* sys, Int role)
 		Coord3D at;
 		sys->getPosition(&at);
 		ZHRJet::set3(s_blackMiddle, at.x, at.y, at.z);
-		s_blackAge = 0.0f;
-		if (role == ZHRArt::BLACK_FIRE && TheGameLogic != nullptr)
-		{
-			const float phase = (TheFramePacer != nullptr && TheFramePacer->isSmoothMotion()) ? (float)TheFramePacer->getLogicFramePhase() : 1.0f;
-			const float t = ((float)(int)(s_jetFrame - litFrame(sys)) - 1.0f + phase) / (float)LOGICFRAMES_PER_SECOND;
-			s_blackAge = t < 0.0f ? 0.0f : t;
-			if (s_blackAge < ZHRArt::IGNITE_LIFE)	// it has just been hit: the flames burst out
-			{
-				ZHRJet::Puff made[ZHRArt::IGNITE_PUFFS];
-				const float ground = TheTerrainLogic != nullptr ? TheTerrainLogic->getGroundHeight(at.x, at.y) : at.z;
-				const float hit[3] = { at.x, at.y, at.z - ground > 24.0f ? at.z - 4.0f : ground };
-				const int n = ZHRArt::blackIgnite(hit, s_blackAge, (unsigned)sys->getSystemID() * 77u, s_view, made);
-				for (int i = 0; i < n; ++i)
-					made[i].plane[0] = 0.0f;
-				s_artPuffs.insert(s_artPuffs.end(), made, made + n);
-			}
-		}
 		return FALSE;
 	}
 	if (role != ZHRJet::ROLE_JET || TheGameLogic == nullptr)
@@ -1277,7 +1244,7 @@ TextureClass* RemasterNewFire_FlameGround(Int room, Real* pos, Real* size, Real*
 		size[n] = p.size;
 		turn[n] = p.turn;
 	}
-	// fire art: ground lit by black napalm (dark red, a little violet) and by the Aurora's bomb
+	// fire art: ground lit by black napalm (violet) and by the Aurora's bomb
 	const float phase = (TheFramePacer != nullptr && TheFramePacer->isSmoothMotion()) ? (float)TheFramePacer->getLogicFramePhase() : 1.0f;
 	const size_t strikes = s_strikes.size(), all = strikes + s_artGlows.size();
 	for (size_t i = 0; i < all && n < room && s_glowTex != nullptr; ++i, ++n)
@@ -1295,10 +1262,10 @@ TextureClass* RemasterNewFire_FlameGround(Int room, Real* pos, Real* size, Real*
 			continue;
 		}
 		const ArtGlow& g = s_artGlows[i - strikes];
-		const float k = 0.30f * g.light / (g.light + 0.50f);
+		const float k = 0.42f * g.light / (g.light + 0.60f);
 		ZHRJet::set3(pos + n * 3, g.at[0] / g.light, g.at[1] / g.light, g.at[2] / g.light + 0.8f);
-		ZHRJet::set3(c, 0.80f * k, 0.06f * k, 0.10f * k);
-		size[n] = 84.0f;
+		ZHRJet::set3(c, 0.46f * k, 0.30f * k, 1.00f * k);
+		size[n] = 90.0f;
 	}
 	*count = n;
 	return s_glowTex;
@@ -1308,8 +1275,6 @@ Bool RemasterNewFire_FlameParticle(Int kind, Int role, Particle* p, Real* pos, R
 {
 	if (role >= ZHRArt::BLACK_FIRST)	// black napalm: its puffs are drawn with the jets, after every system
 	{
-		if (role == ZHRArt::BLACK_FLARE)
-			return FALSE;	// (the game's flat blue-white flare and ring: the lit ground takes their place)
 		const UnsignedInt life = p->m_lifetime, left = p->getLifetimeLeft();
 		const float age = life > 0 && left < life ? 1.0f - (float)left / (float)life : 0.0f;
 		const unsigned id = p->getPersonality();
@@ -1324,10 +1289,11 @@ Bool RemasterNewFire_FlameParticle(Int kind, Int role, Particle* p, Real* pos, R
 			return FALSE;
 		}
 		float ground = TheTerrainRenderObject != nullptr ? TheTerrainRenderObject->getHeightMapHeight(pos[0], pos[1], nullptr) : pos[2];
-		if (pos[2] - ground > 24.0f)
-			ground = pos[2] - 4.0f;	// burns on a bridge or a roof
+		const float lit = role == ZHRArt::BLACK_TRAIL ? pos[2] : s_blackMiddle[2];	// (the fire's own foot: its particles climb)
+		if (lit - ground > 24.0f)
+			ground = lit - 4.0f;	// burns on a bridge or a roof
 		ZHRJet::Puff made[ZHRArt::BLACK_PUFFS];
-		const int n = ZHRArt::blackPuffs(role, pos, s_blackMiddle, *size, age, id, ground, s_blackAge, s_view, made);
+		const int n = ZHRArt::blackPuffs(role, pos, s_blackMiddle, *size, age, id, ground, s_view, made);
 		for (int i = 0; i < n; ++i)
 			made[i].plane[0] = 0.0f;
 		s_artPuffs.insert(s_artPuffs.end(), made, made + n);
