@@ -1404,6 +1404,8 @@ CloudOut ps_fuelair(CloudVertex input)
 	return o;
 }
 
+#include "clouds_napalm.hlsli"
+
 float4 ps_upsample(FullVertex input) : SV_Target0
 {
 	const float2 px = input.position.xy;

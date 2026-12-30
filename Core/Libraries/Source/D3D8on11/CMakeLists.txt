@@ -66,7 +66,7 @@ function(d3d8on11_shader source entry profile variable)
         OUTPUT ${output}
         COMMAND ${CMAKE_COMMAND} -E make_directory ${D3D8ON11_SHADER_OUT}
         COMMAND ${D3D8ON11_FXC} /nologo /O3 /WX /Qstrip_reflect /Qstrip_debug /T ${profile} /E ${entry} /Vn g_${variable} /Fh ${output} ${CMAKE_CURRENT_SOURCE_DIR}/${source}
-        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/${source} ${CMAKE_CURRENT_SOURCE_DIR}/shaders/ff.hlsl ${CMAKE_CURRENT_SOURCE_DIR}/shaders/water_rain.hlsli ${CMAKE_CURRENT_SOURCE_DIR}/shaders/water_caustics.hlsli ${CMAKE_CURRENT_SOURCE_DIR}/shaders/clouds_emp.hlsli ${CMAKE_CURRENT_SOURCE_DIR}/shaders/clouds_neutron.hlsli
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/${source} ${CMAKE_CURRENT_SOURCE_DIR}/shaders/ff.hlsl ${CMAKE_CURRENT_SOURCE_DIR}/shaders/water_rain.hlsli ${CMAKE_CURRENT_SOURCE_DIR}/shaders/water_caustics.hlsli ${CMAKE_CURRENT_SOURCE_DIR}/shaders/clouds_emp.hlsli ${CMAKE_CURRENT_SOURCE_DIR}/shaders/clouds_neutron.hlsli ${CMAKE_CURRENT_SOURCE_DIR}/shaders/clouds_napalm.hlsli
         COMMENT "fxc ${source} ${entry} (${profile})"
         VERBATIM)
     set(D3D8ON11_SHADER_HEADERS ${D3D8ON11_SHADER_HEADERS} ${output} PARENT_SCOPE)
@@ -169,6 +169,7 @@ d3d8on11_shader(shaders/clouds.hlsl ps_main ps_5_0 clouds_ps)
 d3d8on11_shader(shaders/clouds.hlsl ps_fog ps_5_0 clouds_fog_ps)
 d3d8on11_shader(shaders/clouds.hlsl ps_blast ps_5_0 clouds_blast_ps)	# blast rework: nukes and the MOAB
 d3d8on11_shader(shaders/clouds.hlsl ps_fuelair ps_5_0 clouds_fuelair_ps)	# the Fuel Air Bomb
+d3d8on11_shader(shaders/clouds.hlsl ps_napalm ps_5_0 clouds_napalm_ps)	# black napalm, the enhanced looks
 d3d8on11_shader(shaders/clouds.hlsl ps_lowdepth ps_5_0 clouds_lowdepth_ps)
 d3d8on11_shader(shaders/clouds.hlsl ps_upsample ps_5_0 clouds_upsample_ps)
 d3d8on11_shader(shaders/clouds.hlsl vs_fogrect vs_4_0 clouds_fogrect_vs)
