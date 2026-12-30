@@ -468,6 +468,7 @@ namespace AuroraArt {
         }
         case AlphaSpark:	// the hot white sparks that light it: a shade less, so that they stay sparks
             c.X*=.80f; c.Y*=.80f; c.Z*=.80f;
+            if (W3DRemasterFuelAir_AlphaLook() > 0) { c.X*=.62f; c.Y*=.55f; c.Z*=.46f; }	// (test looks: the cloud brings the white-hot heart)
             break;
         default: break;
         }
@@ -1309,6 +1310,9 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
                 else if (!_stricmp(tag,"AirF_AuroraDustRing")) aurora=AuroraArt::Rim;
                 else if (!_stricmp(tag,"AirF_AuroraBombGas1") || !_stricmp(tag,"AirF_AuroraBombGas")) aurora=AuroraArt::Mist;
             }
+            // 0 Hour Remastered (Alpha Aurora, test looks 1-3): the cloud is its fireball and smoke; its mist, dust and (dimmer) sparks stay
+            if ((aurora == AuroraArt::AlphaHot || aurora == AuroraArt::AlphaAsh) && W3DRemasterFuelAir_AlphaLook() > 0)
+                continue;
               TextureClass* soft = nullptr;
             if (fuel) {
                 soft = FuelArt::texture(false);

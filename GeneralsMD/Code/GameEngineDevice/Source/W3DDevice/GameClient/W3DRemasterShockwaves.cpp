@@ -368,7 +368,7 @@ namespace
                 {
                 const AsciiString fx = TheNameKeyGenerator->keyToName((NameKeyType)nameKey);
                 const bool aurora = isAuroraFlash(fx.str(),pos,frame);
-                if (!fuelAir) RemasterFireBloom(pos->x,pos->y,ground,frame,spec.radius > 285.f,aurora);
+                if (!fuelAir && !(aurora && W3DRemasterFuelAir_AlphaLook() > 0)) RemasterFireBloom(pos->x,pos->y,ground,frame,spec.radius > 285.f,aurora);
             }
 			if (!s_loggedFirst)
 			{

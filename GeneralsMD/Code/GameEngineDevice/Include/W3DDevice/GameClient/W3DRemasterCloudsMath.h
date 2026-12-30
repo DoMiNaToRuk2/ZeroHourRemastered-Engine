@@ -34,6 +34,7 @@ enum W3DRemasterCloudShape
 	W3DREMASTER_CLOUD_COLUMN = 4,	///< an upright column (stem): radius at the foot, shapeParams[0] x radius at the top
 	W3DREMASTER_CLOUD_BLAST = 5,	///< one whole big explosion in one cheap pass (see W3DRemasterBlastMath.h)
 	W3DREMASTER_CLOUD_FUELAIR = 6,	///< the Fuel Air Bomb in the same cheap pass (see W3DRemasterFuelAirMath.h)
+	W3DREMASTER_CLOUD_ALPHA = 7,	///< the Alpha Aurora's bomb, test looks (see W3DRemasterAlphaMath.h)
 };
 
 /// One cloud as the game side describes it (world units, z up). Every field blends between keys (shape comes from the first key).

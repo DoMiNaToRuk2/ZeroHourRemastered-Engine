@@ -43,5 +43,7 @@ bool W3DRemasterFuelAir_FX(const char* fxName, const Coord3D* pos);
 void W3DRemasterFuelAir_FrameBegin(float now, bool available);
 /// Is this system (one of those the neutron shell has too) part of an Alpha Aurora's blast?
 bool W3DRemasterFuelAir_IsAlphaAurora(ParticleSystem* sys);
+/// The Alpha Aurora's test look (-remasterBlastLook 1..3) while its cloud is drawn there; 0 = the game's own particles, as always
+int W3DRemasterFuelAir_AlphaLook();
 /// For every particle system in the draw loop: true = the cloud is drawn instead of it
 bool W3DRemasterFuelAir_SkipSystem(ParticleSystem* sys);
