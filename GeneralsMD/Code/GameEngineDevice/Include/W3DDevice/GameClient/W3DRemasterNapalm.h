@@ -27,6 +27,7 @@
 #include "W3DDevice/GameClient/W3DRemasterFlameJetMath.h"
 
 class ParticleSystem;
+struct Coord3D;
 
 /// Once a drawn frame: follows the fires, hands one cloud each to the renderer, adds burning drops to puffs (the fire art's sprites)
 void W3DRemasterNapalm_Frame(const std::list<ParticleSystem*>& systems, std::vector<ZHRJet::Puff>& puffs);
@@ -34,5 +35,8 @@ void W3DRemasterNapalm_Frame(const std::list<ParticleSystem*>& systems, std::vec
 bool W3DRemasterNapalm_Owns(ParticleSystem* sys);
 /// Is there such a fire within reach of this place?
 bool W3DRemasterNapalm_Near(float x, float y, float reach);
+/// Where a black napalm system burns: a missile's fire field hangs on its drawable, others on an object; their own place is only the
+/// offset there. If what it hung on is gone: its fire's place, else (guess) the middle of its particles. false = nowhere
+bool W3DRemasterNapalm_PlaceOf(ParticleSystem* sys, Coord3D& at, bool guess);
 /// A new map
 void W3DRemasterNapalm_Forget();

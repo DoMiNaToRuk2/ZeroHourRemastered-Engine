@@ -731,8 +731,7 @@ RGBColor RemasterNewFire_PulseColour(const Coord3D* pos, const RGBColor* color)
 		if (RemasterNewFire_ShareOf(sys) != ZHRArt::SHARE_NAPALM)
 			continue;
 		Coord3D at;
-		sys->getPosition(&at);
-		burns = isHere(at.x, at.y);
+		burns = W3DRemasterNapalm_PlaceOf(sys, at, true) && isHere(at.x, at.y);
 	}
 	if (!burns)
 		return c;
@@ -795,8 +794,8 @@ void RemasterNewFire_ShareBegin(const std::list<ParticleSystem*>& systems, Real 
 		if (share == ZHRArt::SHARE_NAPALM)
 		{
 			Coord3D at;
-			sys->getPosition(&at);
-			s_burning.push_back({ at.x, at.y, sys->getFirstParticle() != nullptr });
+			if (W3DRemasterNapalm_PlaceOf(sys, at, true))
+				s_burning.push_back({ at.x, at.y, sys->getFirstParticle() != nullptr });
 		}
 		if (share == 0 || share >= ZHRArt::SHARE_COUNT)
 			continue;
@@ -1081,8 +1080,8 @@ Bool RemasterNewFire_FlameNote(ParticleSystem* sys, Int role)
 	if (role >= ZHRArt::BLACK_FIRST)	// black napalm: the middle of this fire
 	{
 		Coord3D at;
-		sys->getPosition(&at);
-		ZHRJet::set3(s_blackMiddle, at.x, at.y, at.z);
+		if (W3DRemasterNapalm_PlaceOf(sys, at, true))	// (else it has no particles either: nothing to draw)
+			ZHRJet::set3(s_blackMiddle, at.x, at.y, at.z);
 		s_blackOwned = W3DRemasterNapalm_Owns(sys);
 		return FALSE;
 	}

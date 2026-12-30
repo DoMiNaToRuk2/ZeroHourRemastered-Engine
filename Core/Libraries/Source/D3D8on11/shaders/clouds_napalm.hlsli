@@ -77,12 +77,15 @@ struct NapalmShape
 	float3 off;
 };
 
+/// Where the large slow noise that sways the flames is read
+float3 NapalmSway(NapalmShape f, float3 q) { return float3(q.xy, q.z * 0.55 - f.clock * 15.0) * 0.0105 + f.off * 0.01; }
+
 /// The fire at q: > 0 inside a flame. up: 0..1 how far up its tongue; low: large slow noise
 float NapalmField(NapalmShape f, float3 q, out float up, out float low, out float fine, out float streak)
 {
 	const float r = length(q.xy);
 	// it sways and curls more the higher it gets
-	const float4 w = g_noise.SampleLevel(g_wrap, float3(q.xy, q.z * 0.55 - f.clock * 15.0) * 0.0105 + f.off * 0.01, 0);
+	const float4 w = g_noise.SampleLevel(g_wrap, NapalmSway(f, q), 0);
 	float3 p = q;
 	p.xy += (w.ra - 0.5) * (3.0 + 0.62 * q.z);
 	low = w.g;
@@ -160,6 +163,7 @@ MarchResult Napalm(uint s, float2 px, float tScene, float jit, float steps)
 	const float flick = 0.88 + 0.12 * sin(f.clock * 11.3) * sin(f.clock * 17.1 + 1.0);
 
 	const float dying = saturate(1.0 - f.hot / 0.42);	// the last flames sink into the ground
+	const bool burnt = f.hot < 0.05 && f.splash <= 0.01;	// no flame can stand any more (body stays below -0.4): only its smoke
 
 	float T = 1.0;
 	float3 col = 0.0;
@@ -234,8 +238,11 @@ MarchResult Napalm(uint s, float2 px, float tScene, float jit, float steps)
 		[loop] for (int k = 0; k < stepsMax && t < t1 && T > 0.03; ++k)
 		{
 			const float3 q = O + dir * t;
-			float up, low, fine, streak;
-			const float body = NapalmField(f, q, up, low, fine, streak) - 0.36 * (1.0 - saturate(f.hot)) - 1.1 * dying * dying;
+			float up = 0.0, low, fine = 0.0, streak = 0.0, body = -1.0;
+			[branch] if (burnt)
+				low = g_noise.SampleLevel(g_wrap, NapalmSway(f, q), 0).g;
+			else
+				body = NapalmField(f, q, up, low, fine, streak) - 0.36 * (1.0 - saturate(f.hot)) - 1.1 * dying * dying;
 			float step = body < -0.30 ? 2.1 * minStep : minStep;
 			[branch] if (body > -0.16)
 			{
@@ -264,11 +271,11 @@ MarchResult Napalm(uint s, float2 px, float tScene, float jit, float steps)
 				}
 			}
 			// thin dark wisps curl off the tips and stay a little when the fire has gone
-			[branch] if (smoky > 0.01)
+			const float hz = q.z / topZ, rs = length(q.xy) / (f.R * (0.55 + 0.45 * hz));
+			const float low0 = lerp(0.45, 0.12, saturate(f.hot * 3.0));	// (left over, it lifts off the ground)
+			[branch] if (smoky > 0.01 && rs < 1.15 && hz > low0 && hz < 1.0)
 			{
-				const float hz = q.z / topZ, rs = length(q.xy) / (f.R * (0.55 + 0.45 * hz));
 				const float4 sn4 = g_noise.SampleLevel(g_wrap, float3(q.xy + float2(6.0, 4.0) * hz * hz * 4.0, q.z * 0.62 - f.clock * 15.0) * 0.0165 + (low - 0.5) * 0.16 + f.off * 0.023, 0);
-				const float low0 = lerp(0.45, 0.12, saturate(f.hot * 3.0));	// (left over, it lifts off the ground)
 				const float curl = 1.0 - abs(sn4.a * 2.0 - 1.0);
 				const float dens = smoky * smoothstep(0.60, 0.96, curl * 0.62 + sn4.r * 0.53) * smoothstep(1.15, 0.45, rs) * smoothstep(low0, low0 + 0.30, hz) * smoothstep(1.0, 0.70, hz);
 				const float sT = exp(-dens * 0.066 * step);

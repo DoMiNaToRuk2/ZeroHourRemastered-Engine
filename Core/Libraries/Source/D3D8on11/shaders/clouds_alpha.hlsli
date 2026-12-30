@@ -319,7 +319,8 @@ MarchResult Alpha(uint s, float2 px, float tScene, float jit, float steps)
 		}
 	}
 	// fragments: the last part of every one's path as a few straight pieces, measured on the screen (no plane to be cut by)
-	[branch] if (b > 0.0 && b < 1.5)
+	// (all of them stay within 142 of a place 50 above the foot, their width counted)
+	[branch] if (b > 0.0 && b < 1.5 && length(cross(float3(0.0, 0.0, 50.0) - O, dir)) < 145.0 * length(dir))
 	{
 		const int trails = 15, all = trails + 16;	// the jets of earth, then the sparks
 		const float pix = length(g_k.x * g_right.xyz) * g_low.x;	// a small pixel's width at distance 1

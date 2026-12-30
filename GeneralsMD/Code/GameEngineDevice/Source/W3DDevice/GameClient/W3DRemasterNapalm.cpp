@@ -140,6 +140,48 @@ namespace
 	}
 }
 
+bool W3DRemasterNapalm_PlaceOf(ParticleSystem* sys, Coord3D& at, bool guess)
+{
+	sys->getPosition(&at);
+	const Object* obj = sys->getAttachedObject() != INVALID_ID && TheGameLogic != nullptr ? TheGameLogic->findObjectByID(sys->getAttachedObject()) : nullptr;
+	const Drawable* draw = sys->getAttachedDrawable() != INVALID_DRAWABLE_ID && TheGameClient != nullptr ? TheGameClient->findDrawableByID(sys->getAttachedDrawable()) : nullptr;
+	const Coord3D* on = draw != nullptr ? draw->getPosition() : obj != nullptr ? obj->getPosition() : nullptr;
+	if (on != nullptr)
+	{
+		at = *on;
+		return true;
+	}
+	if (sys->getAttachedObject() == INVALID_ID && sys->getAttachedDrawable() == INVALID_DRAWABLE_ID && (at.x != 0.0f || at.y != 0.0f))
+		return true;
+	// what it hung on is gone: it goes on burning where it was
+	const auto was = s_mine.find((int)sys->getSystemID());
+	if (const Place* place = was != s_mine.end() ? placeOf(was->second) : nullptr)
+	{
+		at.x = place->x;
+		at.y = place->y;
+		at.z = place->z;
+		return true;
+	}
+	if (!guess)
+		return false;
+	int n = 0;
+	Coord3D sum = { 0.0f, 0.0f, 0.0f };
+	float low = 0.0f;
+	for (Particle* p = sys->getFirstParticle(); p != nullptr; p = p->m_systemNext, ++n)
+	{
+		const Coord3D* pos = p->getPosition();
+		sum.x += pos->x;
+		sum.y += pos->y;
+		low = n == 0 || pos->z < low ? pos->z : low;
+	}
+	if (n == 0)
+		return false;
+	at.x = sum.x / (float)n;
+	at.y = sum.y / (float)n;
+	at.z = low;	// (its particles climb)
+	return true;
+}
+
 bool W3DRemasterNapalm_Owns(ParticleSystem* sys)
 {
 	if (s_mine.empty())
@@ -197,23 +239,8 @@ void W3DRemasterNapalm_Frame(const std::list<ParticleSystem*>& systems, std::vec
 		if (role < ZHRArt::BLACK_FIRE || role > ZHRArt::BLACK_FIELD)
 			continue;
 		Coord3D at;
-		sys->getPosition(&at);
-		// (the fire field of a hit hangs on its drawable, others may hang on an object: their own place is only the offset)
-		const Object* obj = sys->getAttachedObject() != INVALID_ID ? TheGameLogic->findObjectByID(sys->getAttachedObject()) : nullptr;
-		const Drawable* draw = sys->getAttachedDrawable() != INVALID_DRAWABLE_ID && TheGameClient != nullptr ? TheGameClient->findDrawableByID(sys->getAttachedDrawable()) : nullptr;
-		const Coord3D* on = draw != nullptr ? draw->getPosition() : obj != nullptr ? obj->getPosition() : nullptr;
-		if (on != nullptr)
-			at = *on;
-		else if (sys->getAttachedObject() != INVALID_ID || sys->getAttachedDrawable() != INVALID_DRAWABLE_ID || (at.x == 0.0f && at.y == 0.0f))
-		{
-			// what it hung on is gone: it goes on burning where it was
-			const auto was = s_mine.find((int)sys->getSystemID());
-			const Place* place = was != s_mine.end() ? placeOf(was->second) : nullptr;
-			if (place == nullptr)
-				continue;
-			at.x = place->x;
-			at.y = place->y;
-		}
+		if (!W3DRemasterNapalm_PlaceOf(sys, at, false))
+			continue;
 		const int number = (int)sys->getSystemID();
 		const auto known = s_mine.find(number);
 		const int id = known != s_mine.end() ? known->second : join(at, role == ZHRArt::BLACK_FIRE || role == ZHRArt::BLACK_FIELD);

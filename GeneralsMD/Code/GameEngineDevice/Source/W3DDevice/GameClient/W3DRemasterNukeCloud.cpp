@@ -88,6 +88,7 @@ namespace
 		unsigned int partsSeen;	///< bit per Part already measured into prof
 		float seed;			///< 0..1000: another look per blast (from its place, no random numbers)
 		float nextLog;		///< age (s) of the next "cloud" log line (release log, a few per blast)
+		float dust[3], light[3];	///< a neutron shell's: its dust's colour, how much of the game's own light on the ground is drawn
 	};
 
 	std::unordered_map<const ParticleSystemTemplate*, Kind> s_kinds;	///< template -> kind (templates live as long as the game)
@@ -96,6 +97,8 @@ namespace
 		UnsignedInt lastFrame;	///< client frame last seen
 		float firstNow;		///< logic time (frames) when first seen
 		bool covered;		///< a cloud draws this system's blast (else it stays classic: the event table was full)
+		bool refused;		///< a neutron shell's: its cloud found no room when last asked for; what is left after the blast stays shown
+		float light[3];		///< a neutron shell's: Event::light
 	};
 	std::unordered_map<unsigned int, Seen> s_seen;	///< system id -> when seen (only nuke systems)
 	std::vector<Event> s_events;
@@ -280,7 +283,7 @@ namespace
 		return false;
 	}
 
-	float s_neutronLight[3] = { 1.0f, 0.88f, 0.74f };	///< how much of the game's own light on the ground is drawn
+	float s_neutronLight[3] = { 1.0f, 0.88f, 0.74f };	///< how much of the game's own light on the ground is drawn: of the system asked about last
 	std::vector<Coord3D> s_neutronRefused;	///< shells whose cloud found no room in this frame's list
 
 	/// ... the whole of them is the game's own particles then, as with 3D clouds off
@@ -300,10 +303,11 @@ namespace
 		return false;
 	}
 
-	/// Neutron shell: its dust has the colour of the ground there (sand, grass, snow), and its smoke the light of the
-	/// hour (the day and night cycle darkens the drawn world, not the map's own light)
-	void neutronSurroundings(float x, float y, W3DRemasterCloudDesc& d)
+	/// Neutron shell, once: its dust has the colour of the ground there (sand, grass, snow)
+	void neutronGround(float x, float y, float dust[3], float gain[3])
 	{
+		dust[0] = 0.52f; dust[1] = 0.44f; dust[2] = 0.36f;
+		gain[0] = 1.0f; gain[1] = 0.88f; gain[2] = 0.74f;
 		if (TheTerrainVisual != nullptr)
 		{
 			float sum[3] = { 0.0f, 0.0f, 0.0f };
@@ -322,14 +326,22 @@ namespace
 				for (int k = 0; k < 3; ++k)
 				{
 					const float v = (0.36f + (0.22f + 0.16f * pale) * grey) * (0.15f + 0.85f * sum[k] / grey);
-					d.litColor[k] = v < 0.72f ? v : 0.72f;
+					dust[k] = v < 0.72f ? v : 0.72f;
 				}
 				// the game's own light on the ground: firelight, and less of it where the ground is pale (snow must not go white)
-				s_neutronLight[0] = 1.0f - 0.45f * pale;
-				s_neutronLight[1] = 0.88f * (1.0f - 0.55f * pale);
-				s_neutronLight[2] = 0.74f * (1.0f - 0.65f * pale);
+				gain[0] = 1.0f - 0.45f * pale;
+				gain[1] = 0.88f * (1.0f - 0.55f * pale);
+				gain[2] = 0.74f * (1.0f - 0.65f * pale);
 			}
 		}
+	}
+
+	/// ... and every drawn frame: its smoke has the light of the hour (the day and night cycle darkens the drawn world, not the
+	/// map's own light)
+	void neutronSurroundings(const Event& e, W3DRemasterCloudDesc& d)
+	{
+		for (int k = 0; k < 3; ++k)
+			d.litColor[k] = e.dust[k];
 		W3DRemaster_DayNightMultiply(d.shadeColor);
 		const float light = 0.30f * d.shadeColor[0] + 0.59f * d.shadeColor[1] + 0.11f * d.shadeColor[2];
 		if (light < 1.0f)
@@ -449,7 +461,7 @@ void RemasterNukeCloud_FrameBegin()
 			}
 			const int n = ZHRBlast::cloudAt(e.style, e.age, e.x, e.y, e.z, e.seed, night, clouds[0]) ? 1 : 0;
 			if (n > 0 && e.style == ZHRBlast::STYLE_NEUTRON)
-				neutronSurroundings(e.x, e.y, clouds[0]);
+				neutronSurroundings(e, clouds[0]);
 			int added = 0;
 			for (int c = 0; c < n; ++c)
 				added += W3DRemasterClouds_Add(clouds[c]) ? 1 : 0;
@@ -543,14 +555,14 @@ Bool RemasterNukeCloud_SkipSystem(ParticleSystem* sys)
 	std::unordered_map<unsigned int, Seen>::iterator seen = s_seen.find(id);
 	if (k.family == FAMILY_NEUTRON && k.part == PART_FLARE && seen == s_seen.end() && !neutronShared(sys))
 	{
-		const Seen other = { s_frame, s_now, false };	// a neutron mine or an Aurora bomb: as it always was
+		const Seen other = { s_frame, s_now, false, false, { 1.0f, 1.0f, 1.0f } };	// a neutron mine or an Aurora bomb: as it always was
 		seen = s_seen.emplace(id, other).first;
 	}
 	float sysAge = 0.0f;	// seconds since this system was first seen
 	bool covered = false;
 	if (seen == s_seen.end())
 	{
-		Seen sn = { s_frame, s_now, false };
+		Seen sn = { s_frame, s_now, false, false, { 1.0f, 0.88f, 0.74f } };
 		// a new system of a nuke: part of a blast we know, or a new blast?
 		Coord3D pos;
 		sys->getPosition(&pos);
@@ -570,6 +582,7 @@ Bool RemasterNukeCloud_SkipSystem(ParticleSystem* sys)
 				(k.part == PART_SHOCK || k.family == FAMILY_NEUTRON || (e.partsSeen & (1u << k.part)) == 0))
 			{
 				known = true;
+				memcpy(sn.light, e.light, sizeof(sn.light));
 				// another part of this blast: measure it (the FX list makes all its parts in one frame, before the cloud is drawn)
 				if ((e.partsSeen & (1u << k.part)) == 0)
 				{
@@ -599,6 +612,11 @@ Bool RemasterNukeCloud_SkipSystem(ParticleSystem* sys)
 			e.life = ZHRBlast::life(e.style);
 			e.seed = fmodf(fabsf(pos.x * 0.37f + pos.y * 0.73f), 1000.0f);
 			e.nextLog = 0.5f;
+			e.dust[0] = e.dust[1] = e.dust[2] = 0.0f;
+			e.light[0] = e.light[1] = e.light[2] = 1.0f;
+			if (k.family == FAMILY_NEUTRON)
+				neutronGround(pos.x, pos.y, e.dust, e.light);
+			memcpy(sn.light, e.light, sizeof(sn.light));
 			s_events.push_back(e);
 			++s_eventCount;
 			if (s_eventCount <= 20)
@@ -606,7 +624,7 @@ Bool RemasterNukeCloud_SkipSystem(ParticleSystem* sys)
 					s_eventCount, familyName(k.family), tmpl->getName().str(), e.x, e.y, e.z, e.life,
 					s_available ? "on" : "off (classic)");
 		}
-		s_seen.emplace(id, sn);
+		seen = s_seen.emplace(id, sn).first;
 		covered = sn.covered;
 	}
 	else
@@ -620,7 +638,11 @@ Bool RemasterNukeCloud_SkipSystem(ParticleSystem* sys)
 	{
 		if (covered && k.part == PART_FLARE)
 			noteNeutronKids(sys);
-		if (s_available && covered && !neutronRefused(sys))
+		Seen& own = seen->second;
+		if (sysAge < ZHRBlast::NEUTRON_LIFE)
+			own.refused = neutronRefused(sys);
+		memcpy(s_neutronLight, own.light, sizeof(s_neutronLight));
+		if (s_available && covered && !own.refused)
 			s_part = k.neutron;
 		else if (covered && k.neutron == REMASTER_NEUTRON_FLARE)
 			s_part = REMASTER_NEUTRON_LAIDFLARE;

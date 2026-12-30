@@ -27,6 +27,8 @@ namespace ZHRAlpha
 {
 	/// Seconds from the bomb's opening until the last smoke has gone
 	const float LIFE = 6.4f;
+	/// ... and until only its scorched ground is left (the shader's ball, dust, sparks and light have ended by then)
+	const float GROUND_ONLY = 1.05f + 3.41f;
 
 	/// Fills d; false = nothing to draw. t = seconds since the bomb opened, slopeX / slopeY = the ground's rise per unit under it
 	inline bool cloudAt(float t, float x, float y, float groundZ, float slopeX, float slopeY, float seed, float night, W3DRemasterCloudDesc& d)
@@ -35,8 +37,9 @@ namespace ZHRAlpha
 			return false;
 		ZhrCloudsMath::defaults(d, W3DREMASTER_CLOUD_ALPHA);
 		d.x = x; d.y = y; d.z = groundZ;
-		d.radius = 190.0f;	// how far its light reaches
-		d.height = 110.0f;
+		const bool scorch = t >= GROUND_ONLY;	// (drawn within 60 of the middle, up to 10 high: a small rectangle will do)
+		d.radius = scorch ? 85.0f : 190.0f;	// how far its light reaches
+		d.height = scorch ? 20.0f : 110.0f;
 		d.glowColor[0] = t;
 		d.glowColor[1] = night;
 		d.glowRadius = 0.0f;

@@ -21,7 +21,7 @@
 // grey-brown smoke - as real volumes: boiling fire inside the ring and a molten rim, a rolling fireball with dark curling billows,
 // lumpy lit puffs, a low front of dust driven out over the ground, burning scraps on smoke trails, sparks, smoke that lingers.
 // Constants: c0 = foot, reach; c2 = the dust's colour; c3 = the light of the hour (day and night); c4.x = calm (a dark map needs less
-// light); c6 = place in the noise; c7.x = ring radius / reach, c7.z = age in seconds.
+// light); c5.z = age in seconds; c6 = place in the noise; c7.x = ring radius / reach.
 
 #define NL_TAU 6.2831853
 
@@ -303,7 +303,7 @@ float3 NlEmbers(NlRay y, float R, float age, float budget, float3 off, float beh
 	const int count = NlCount(52.0, budget);
 	const float3 mid = float3(0.0, 0.0, 45.0);
 	float3 sum = 0.0;
-	if (length(cross(mid - y.O, y.dir)) > min(118.0, 30.0 + 260.0 * age))
+	if (age <= 0.02 || age >= 2.96 || length(cross(mid - y.O, y.dir)) > min(118.0, 30.0 + 260.0 * age))	// (the last spark: born at 0.95, gone at 2.95)
 		return sum;
 	const float ballT = dot(float3(0.0, 0.0, 58.0) - y.O, y.dir), ballR = 30.0 * NlSmooth(0.34, 1.0, age);
 	[loop] for (int i = 0; i < count; ++i)
@@ -469,7 +469,7 @@ MarchResult Neutron(uint s, float2 px, float tScene, float jit, float budget)
 	y.sun = g_sunColor.rgb * g_c3[s].rgb;
 	y.sky = g_sky.rgb * g_c3[s].rgb;
 	y.dust = g_c2[s].rgb;
-	const float age = g_c7[s].z, R = g_c7[s].x * reach, calm = g_c4[s].x;
+	const float age = g_c5[s].z, R = g_c7[s].x * reach, calm = g_c4[s].x;
 	const float3 off = g_c6[s].xyz;
 	const float3 orange = float3(1.0, 0.36, 0.045), gold = float3(1.0, 0.60, 0.14);
 	float3 col = 0.0;

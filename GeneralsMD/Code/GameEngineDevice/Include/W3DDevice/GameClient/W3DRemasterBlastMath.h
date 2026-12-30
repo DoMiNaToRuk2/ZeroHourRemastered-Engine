@@ -78,7 +78,7 @@ namespace ZHRBlast
 		d.height = 100.0f;
 		d.shapeParams[0] = R / reach;
 		d.shapeParams[1] = 0.45f;	// the box's middle
-		d.shapeParams[2] = t;
+		d.glowZ = t;				// (not a shape parameter: those end at 4, and its smoke lives longer)
 		d.litColor[0] = 0.52f; d.litColor[1] = 0.44f; d.litColor[2] = 0.36f;
 		d.shadeColor[0] = d.shadeColor[1] = d.shadeColor[2] = 1.0f;
 		d.glowColor[0] = 1.0f - 0.25f * night;	// a dark map needs less light
