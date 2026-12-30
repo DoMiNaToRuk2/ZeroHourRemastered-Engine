@@ -54,14 +54,13 @@ AlphaBall AlphaAt(float t, float look)
 	a.soot = 0.0;
 	if (t < 0.50)
 	{
-		// the bomb opens: a short burst that throws the mist out
-		a.R = 23.0 * (1.0 - exp(-t / 0.045)) + 12.0 * t;
-		a.z = 13.0 + 14.0 * t;
-		a.heat = 1.02 - 0.72 * smoothstep(0.02, 0.26, t);
-		a.gone = smoothstep(0.05, 0.36, t);
-		a.roll = 1.2 * t;
-		a.climb = 0.5 * t;
-		a.soot = 0.45 * smoothstep(0.08, 0.30, t);
+		// the bomb opens: that puff is the approved effect's own (RemasterFireBloom), only the mist is ours
+		a.R = 0.0;
+		a.z = 10.0;
+		a.heat = 0.0;
+		a.gone = 1.0;
+		a.roll = 0.0;
+		a.climb = 0.0;
 		return a;
 	}
 	const float big = look > 2.5 ? 1.10 : 1.0;
@@ -281,11 +280,11 @@ MarchResult Alpha(uint s, float2 px, float tScene, float jit, float steps)
 		{
 			const float along = dot(C - O, dir) / dot(dir, dir);
 			const float3 nr = O + dir * along - C;
-			const float r2 = dot(nr, nr), rc = 3.0 + 4.5 * ign * ign;
+			const float r2 = dot(nr, nr), rc = 5.0 + 5.0 * ign;
 			const float flick = 0.80 + 0.20 * sin(t * 71.0) * sin(t * 43.0 + 1.0);
 			const float vis = saturate((tEnd - along) / 12.0 + 0.8);
 			const float w = saturate(1.0 - r2 / 3600.0);
-			col += (float3(1.0, 0.94, 0.76) * (1.05 * exp(-r2 / (rc * rc))) + float3(1.0, 0.62, 0.20) * (0.42 * exp(-r2 / (rc * rc * 7.0)))) * (sp * flick * vis * w * w);
+			col += (float3(1.0, 0.95, 0.84) * (1.6 * exp(-r2 / (rc * rc))) + float3(1.0, 0.62, 0.20) * (0.42 * exp(-r2 / (rc * rc * 7.0)))) * (sp * flick * vis * w * w);
 		}
 	}
 

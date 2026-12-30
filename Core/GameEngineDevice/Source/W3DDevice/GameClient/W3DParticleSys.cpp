@@ -468,7 +468,7 @@ namespace AuroraArt {
         }
         case AlphaSpark:	// the hot white sparks that light it: a shade less, so that they stay sparks
             c.X*=.80f; c.Y*=.80f; c.Z*=.80f;
-            if (W3DRemasterFuelAir_AlphaLook() > 0) { c.X*=.62f; c.Y*=.55f; c.Z*=.46f; }	// (test looks: the cloud brings the white-hot heart)
+            if (W3DRemasterFuelAir_AlphaLook() > 0) { c.X*=.92f; c.Y*=.88f; c.Z*=.84f; }	// (test looks: the cloud adds its own white-hot heart)
             break;
         default: break;
         }
