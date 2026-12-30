@@ -30,7 +30,7 @@ static const float ALPHA_BLAST = 1.05;	// seconds from the opening until it goes
 float3 AlphaFire(float h)
 {
 	h = saturate(h);
-	const float3 c = float3(1.0, 0.085 + h * (0.15 + 0.43 * h), 0.004 + 0.20 * h * h * h * h);
+	const float3 c = float3(1.0, 0.090 + h * (0.17 + 0.43 * h), 0.004 + 0.20 * h * h * h * h);
 	return c * (0.12 * h + 1.38 * h * h);
 }
 
@@ -63,7 +63,7 @@ AlphaBall AlphaAt(float t, int look)
 		const float dying = smoothstep(0.72, 1.45, b), thin = look > 1 ? smoothstep(0.85, 2.2, b) : 0.0;
 		a.R = lerp(13.0, look == 2 ? 34.5 : 33.5, 1.0 - exp(-b / 0.095)) + 3.5 * smoothstep(0.1, 0.7, b);
 		a.R *= 1.0 - 0.14 * dying - 0.42 * thin;
-		a.heat = (look == 2 ? 0.93 : 0.99) - 0.07 * smoothstep(0.0, 0.5, b) - (look == 1 ? 0.30 : 0.38) * dying - 0.30 * smoothstep(1.2, 1.9, b);
+		a.heat = (look == 2 ? 0.96 : 1.00) - 0.04 * smoothstep(0.0, 0.5, b) - (look == 1 ? 0.30 : 0.38) * dying - 0.30 * smoothstep(1.2, 1.9, b);
 		a.z = (look == 2 ? 21.0 : 25.0) + 10.0 * smoothstep(0.0, 0.7, b) + (look == 1 ? 12.0 : 28.0) * (1.0 - exp(-max(b - 0.6, 0.0) / 1.4));
 		a.flat = (look == 2 ? 0.84 : 0.95) + 0.85 * thin;
 		a.roll = (look == 1 ? 1.5 : (look == 2 ? 1.25 : 1.2)) * (1.0 - exp(-b / 0.8)) + 0.16 * b;
@@ -272,7 +272,7 @@ MarchResult Alpha(uint s, float2 px, float tScene, float jit, float steps)
 	}
 	// the white-hot spark
 	{
-		const float sp = smoothstep(0.42, 0.62, t) * (1.0 - smoothstep(0.0, look == 3 ? 0.13 : 0.09, b)) * (look == 3 ? 1.25 : 1.0);
+		const float sp = smoothstep(0.42, 0.62, t) * (1.0 - smoothstep(0.0, look == 3 ? 0.13 : 0.09, b)) * (look == 3 ? 1.10 : 1.0);
 		[branch] if (sp > 0.003)
 		{
 			const float along = dot(C - O, dir) / dot(dir, dir);
@@ -325,7 +325,7 @@ MarchResult Alpha(uint s, float2 px, float tScene, float jit, float steps)
 	// fragments: the last part of every one's path as a few straight pieces, measured on the screen (no plane to be cut by)
 	[branch] if (b > 0.0 && b < 1.5)
 	{
-		const int trails = look == 1 ? 0 : 11, all = trails + (look == 3 ? 24 : 16);
+		const int trails = look == 1 ? 0 : (look == 3 ? 11 : 15), all = trails + (look == 3 ? 24 : 16);
 		const float pix = length(g_k.x * g_right.xyz) * g_low.x;	// a small pixel's width at distance 1
 		const float fwd = 1.0 / dot(dir, g_fwd.xyz);
 		const float2 eye = float2(dot(dir, g_right.xyz), dot(dir, g_up.xyz)) * fwd;
@@ -342,7 +342,7 @@ MarchResult Alpha(uint s, float2 px, float tScene, float jit, float steps)
 				sincos(az, sa, ca);
 				const float drag = spark ? 1.7 : (look == 3 ? 1.5 : 1.8), g = spark ? 95.0 : (look == 3 ? 110.0 : 165.0);
 				const float vr = spark ? 80.0 + 120.0 * rn.y : (look == 3 ? 100.0 + 95.0 * rn.y : 60.0 + 115.0 * rn.y);
-				const float vz = spark ? 50.0 + 150.0 * rn.z : (look == 3 ? 85.0 + 125.0 * rn.z : 115.0 + 185.0 * rn.z * rn.z);
+				const float vz = spark ? 50.0 + 150.0 * rn.z : (look == 3 ? 85.0 + 125.0 * rn.z : 160.0 + 170.0 * rn.z * rn.z);
 				const float tail = min(spark ? 0.045 : (look == 3 ? 0.38 + 0.34 * rm.z : 0.44 + 0.26 * rm.z), age);
 				const int pieces = spark ? 1 : 4;
 				float2 prev = 0.0;
@@ -358,7 +358,7 @@ MarchResult Alpha(uint s, float2 px, float tScene, float jit, float steps)
 					{
 						const float2 ba = c - prev;
 						const float f = saturate(-dot(prev, ba) / max(dot(ba, ba), 1e-4)), dist = length(prev + ba * f), sn = (j - 1 + f) / pieces;
-						const float w = spark ? 1.0 : (look == 3 ? 0.50 + 0.9 * sn : 0.25 + 1.25 * sn);	// (the nearest piece, by its own width)
+						const float w = spark ? 1.0 : (look == 3 ? 0.50 + 0.9 * sn : 0.40 + 1.10 * sn);	// (the nearest piece, by its own width)
 						if (dist / w < best)
 						{
 							best = dist / w;
@@ -371,7 +371,7 @@ MarchResult Alpha(uint s, float2 px, float tScene, float jit, float steps)
 					prevD = dp;
 					prevZ = z;
 				}
-				const float w1 = spark ? 0.40 : (look == 3 ? 3.6 : 6.0) * (0.60 + 0.7 * rm.y);
+				const float w1 = spark ? 0.40 : (look == 3 ? 3.6 : 6.6) * (0.60 + 0.7 * rm.y);
 				const float w = max(w1, pix * bd * 0.75), x = best / w;
 				[branch] if (x < 1.6 && bd > 1.0)
 				{
@@ -385,12 +385,12 @@ MarchResult Alpha(uint s, float2 px, float tScene, float jit, float steps)
 						const float3 q = O + dir * tt;
 						const float4 tn = g_noise.SampleLevel(g_wrap, (q + float3(0.0, 0.0, i * 17.0)) * 0.034 + off, 0);
 						const float broken = lerp(1.0, smoothstep(0.30, 0.62, tn.g * 0.7 + tn.b * 0.3), saturate(bs * 1.6 - 0.35));
-						const float body = smoothstep(1.0, 0.20, x + (0.5 - tn.g) * (look == 3 ? 1.1 : 1.9) * saturate(bs * 3.0 + 0.2)) * (1.0 - bs * bs * bs) * broken * open;
+						const float body = smoothstep(1.0, 0.20, x + (0.5 - tn.g) * (look == 3 ? 1.1 : 1.5) * saturate(bs * 3.0 + 0.1)) * (1.0 - bs * bs * bs) * broken * open;
 						// a small bright head, then fire (3) or earth (2), then thin smoke
 						const float burn = look == 3 ? saturate(1.25 - 1.35 * bs) * saturate(1.7 - 1.3 * age / life) : saturate(0.55 - 3.5 * bs) * step(0.5, rm.y);
-						const float3 earth = (look == 3 ? float3(0.17, 0.150, 0.135) : float3(0.30, 0.225, 0.165)) * (day * (0.22 + 0.95 * tn.g) + sky * 0.30) + AlphaFire(0.62) * (live * (look == 3 ? 0.22 : 0.09) * (1.0 - bs));
+						const float3 earth = (look == 3 ? float3(0.17, 0.150, 0.135) : float3(0.27, 0.205, 0.150)) * (day * (0.22 + 0.95 * tn.g) + sky * 0.30) + AlphaFire(0.62) * (live * (look == 3 ? 0.22 : 0.09) * (1.0 - bs));
 						const float3 L = lerp(earth, AlphaFire(0.36 + 0.46 * burn + 0.35 * (tn.g - 0.45) - 0.14 * x) * 1.35, saturate(burn * 1.7 - 0.10 - 0.35 * x));
-						const float al = saturate(body * (look == 3 ? 1.0 : 1.15)) * lerp(T, 1.0, before);
+						const float al = saturate(body * (look == 3 ? 1.0 : 1.5)) * lerp(T, 1.0, before);
 						col = lerp(col, L * thru, al);
 						T *= 1.0 - al;
 					}
@@ -450,7 +450,7 @@ MarchResult Alpha(uint s, float2 px, float tScene, float jit, float steps)
 		const float3 nr = O + dir * along - C;
 		const float b2 = dot(nr, nr), w = saturate(1.0 - b2 / (reach * reach * 0.8));
 		const float vis = saturate((tEnd - (along - a.R)) / (1.5 * a.R));
-		col += (AlphaFire(0.62) * (live * 0.12 * exp(-b2 / (a.R * a.R * 2.4))) + float3(1.0, 0.72, 0.36) * (flash * 0.34 * exp(-b2 / 5200.0))) * (w * w * vis);
+		col += (AlphaFire(0.62) * (live * 0.12 * exp(-b2 / (a.R * a.R * 2.4))) + float3(1.0, 0.72, 0.36) * (flash * 0.24 * exp(-b2 / 2600.0))) * (w * w * vis);
 	}
 	res.col = max(col, 0.0) * opacity;
 	res.cover = (1.0 - T) * opacity;
