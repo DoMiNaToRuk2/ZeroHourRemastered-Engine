@@ -1128,6 +1128,11 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 			continue;
 		if (newFire && RemasterNewFire_StrikeOwns(sys))	// 0 Hour Remastered (fire art): the Aurora's bomb is drawn our way
 			continue;
+		// 0 Hour Remastered (neutron shell): its flat light on the ground is 1300 units wide, far too wide for the 12 x 12 grid other
+		// ground particles are laid on (the land stuck out of it in dark hard-edged patches): it is laid on every square of the land
+		const Int neutronPart = RemasterNukeCloud_NeutronPart(sys);
+		const Bool laidFlare = (neutronPart == REMASTER_NEUTRON_FLARE || neutronPart == REMASTER_NEUTRON_MINEFLARE)
+			&& sys->getFirstParticle() != nullptr && sys->getFirstParticle()->getSize() > 30.0f;	// (as long as it is small the grid is the finer one)
 		const Real scraps = RemasterPulse_ScrapGain(sys);	// 0 Hour Remastered (truck bombs): what it throws out burns out sooner
 		if (scraps <= 0.0f)
 			continue;
@@ -1335,6 +1340,8 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 		if (canBatch && m_batchTexture == nullptr)
 		{
 			initializeBatch(*sys, texture);
+			if (laidFlare)
+				m_batchParticleAlignment = ParticleSystemInfo::PARTICLE_ALIGNMENT_CONFORMING;
 		}
 
 		UnsignedInt startCount = pointCount;
@@ -1457,6 +1464,14 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 				posArray[pointCount].Z = TheTerrainRenderObject->getHeightMapHeight(pos->x, pos->y, nullptr) + 2.0f;
 			}
 
+			if (neutronPart == REMASTER_NEUTRON_FLAME || neutronPart == REMASTER_NEUTRON_FLARE || neutronPart == REMASTER_NEUTRON_LENS)
+			{
+				// the first flame stays under white however many of its sheets lie over each other; the light on the ground is the fire's
+				static const Real gain[2][3] = { { 0.60f, 0.52f, 0.40f }, { 1.00f, 0.90f, 0.72f } };
+				for (Int c = 0; c < 3; ++c)
+					RGBAArray[pointCount][c] *= gain[neutronPart == REMASTER_NEUTRON_FLAME ? 0 : 1][c];
+			}
+
 			if (scraps < 1.0f)
 			{
 				const Bool additive = sys->getShaderType() == ParticleSystemInfo::ADDITIVE;
@@ -1485,6 +1500,8 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 				m_onScreenParticleCount += (pointCount - startCount);
 				flushParticleBatch(rinfo, pointCount);
 				initializeBatch(*sys, texture);
+				if (laidFlare)
+					m_batchParticleAlignment = ParticleSystemInfo::PARTICLE_ALIGNMENT_CONFORMING;
 				startCount = 0;
 			}
 		}

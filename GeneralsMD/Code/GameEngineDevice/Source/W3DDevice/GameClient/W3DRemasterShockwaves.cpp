@@ -338,7 +338,7 @@ namespace
 		{
 			const AsciiString name = TheNameKeyGenerator->keyToName((NameKeyType)nameKey);
 			spec = ZHRShock::pick(name.str());
-			// the neutron shell kills crews, not machines: its dome brings its own light on the ground, no wall of dust with it
+			// the neutron shell kills crews, not machines: no wall of dust with it (on a dark map that was a blue ring, like an EMP's)
 			if (_stricmp(name.str(), "Neutron_WeaponFX_NukeCannon") == 0)
 				spec.dust = -spec.dust;
 			s_pick[nameKey] = spec;
@@ -347,7 +347,7 @@ namespace
 		{
 			spec.dust = -spec.dust;	// (3D clouds off, or a mod's own particles: the classic effect keeps its ring)
 			if (!W3DRemasterFuelAir_ModEffects() && W3DRemasterClouds_DrawingBlasts())
-				spec = ZHRShock::spec(ZHRShock::KIND_SHELL, 72.0f, 0.8f, 0.07f, 0.0f, 0.60f);
+				spec = ZHRShock::spec(ZHRShock::KIND_SHELL, 72.0f, 0.8f, 0.0f, 0.0f, 0.60f);
 		}
 		if (spec.kind == ZHRShock::KIND_NONE)
 			return;
