@@ -271,8 +271,8 @@ namespace
                 d.radius=wide[i]*(rim ? .61f : .43f);
                 d.height=tall[i]*(rim ? .16f : .56f);
                 d.z=ground+(rim ? 1.f : 4.f+lift[i]*.36f);
-                d.density=(rim ? .66f : 1.38f)*(1.f-.75f*at[i]);
-                d.opacity=alpha[i]*(rim ? .48f : 1.f);
+                d.density=(rim ? .66f : .83f)*(1.f-.75f*at[i]);
+                d.opacity=alpha[i]*(rim ? .34f : 1.f);
                 d.shadow=rim ? .04f : .12f;
                 d.churn=2.3f;
                 d.noiseScale=rim ? 9.f : 14.f;
@@ -324,10 +324,7 @@ namespace
 		const Known* known = pos != nullptr && TheNameKeyGenerator != nullptr ? &knownList(nameKey) : nullptr;
 		if (known != nullptr && known->fireArt >= 0 && RemasterNewFire_On())
 			RemasterNewFire_Blast((RemasterBlastArt)known->fireArt, pos);
-		const float fuelSize = known != nullptr && known->fuelAir != nullptr ? W3DRemasterFuelAir_FX(known->fuelAir, pos) : 0.0f;
-		const bool fuelAir = fuelSize > 0.0f;
-		if (fuelSize < 0.0f)
-			return;	// the Alpha Aurora's bomb opens: its blast comes a second later
+		const bool fuelAir = known != nullptr && known->fuelAir != nullptr && W3DRemasterFuelAir_FX(known->fuelAir, pos);
 		if (s_mode != 1 || pos == nullptr || TheGameLogic == nullptr || TheTerrainLogic == nullptr || TheNameKeyGenerator == nullptr)
 			return;
 		ZHRShock::Spec spec;
@@ -352,11 +349,7 @@ namespace
 		if (spec.kind == ZHRShock::KIND_NONE)
 			return;
 		if (fuelAir)
-		{
 			spec.dust = spec.front = 0.0f;	// its cloud has its own wall of dust; the bent air stays
-			spec.radius *= fuelSize;
-			spec.seconds *= fuelSize;	// (as fast as the big one's)
-		}
 		checkMap();
 		// only blasts at ground level (read only): a warhead shot down high in the air leaves no ring on the ground
 		const Real ground = TheTerrainLogic->getGroundHeight(pos->x, pos->y);

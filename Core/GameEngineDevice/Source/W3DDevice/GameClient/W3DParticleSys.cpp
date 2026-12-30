@@ -56,6 +56,7 @@
 #include "WW3D2/vertmaterial.h"
 #include "WW3D2/surfaceclass.h"
 #include "WW3D2/texture.h"
+#include "W3DDevice/GameClient/W3DRemasterFuelAir.h"	// 0 Hour Remastered: which blast a shared particle system belongs to
 #include "W3DDevice/GameClient/W3DRemasterNukeGlowMath.h"	// 0 Hour Remastered (nukeglow): the nuclear ground glow, round and soft
 #include <unordered_map>
 #include "GameClient/Snow.h"
@@ -422,7 +423,7 @@ namespace AuroraArt {
         const float q=(t-a)/(b-a);
         return 1.f-q*q*(3.f-2.f*q);
     }
-    enum Layer { Ordinary, Hot, Ash, Rim, Mist };
+    enum Layer { Ordinary, Hot, Ash, Rim, Mist, AlphaHot, AlphaAsh, AlphaSpark };	///< (Alpha...: only in the Alpha Aurora's own blast, the neutron shell uses the same systems)
     static void shade(Layer layer, Particle* p, Vector4& c, Real& radius, uint8& angle)
     {
         const float age = p->m_lifetime > p->getLifetimeLeft() ? float(p->m_lifetime-p->getLifetimeLeft()) : 0.f;
@@ -438,10 +439,11 @@ namespace AuroraArt {
             c.W*=.23f*tail;
             break;
         }
-        case Ash:
+        case Ash: case AlphaAsh:
             radius*=.70f;
             c.X=.53f; c.Y=.46f; c.Z=.41f;
-            c.W*=.070f*falloff(age,11.f,72.f);
+            c.W*=.070f*falloff(age,11.f,72.f)
+                + (layer==AlphaAsh ? .08f*(1.f-falloff(age,18.f,36.f))*falloff(age,38.f,66.f) : 0.f);	// (a little more smoke while the fire dies)
             angle+=uint8(p->getPersonality()*121u);
             break;
         case Rim:
@@ -450,6 +452,22 @@ namespace AuroraArt {
             break;
         case Mist:
             c.W*=.58f;
+            break;
+        case AlphaHot: {
+            // The fireball. The particles keep the game's places, sizes and timing. Each one covers part of what burns behind
+            // it instead of only adding light: a hundred overlapping balls then stay yellow and orange fire with
+            // rolling detail, where they used to add up to a flat white-yellow blob. Some burn darker and redder than others.
+            const float v = float((p->getPersonality()*2654435761u)>>24)*(1.f/255.f);
+            const float w = float((p->getPersonality()*2246822519u)>>24)*(1.f/255.f);
+            const float tail=falloff(age,8.f,32.f+12.f*v);
+            const float light=(.525f+.315f*v)*(.844f+.465f*w*w)*tail;
+            radius*=.60f+.14f*v;
+            c.X*=light; c.Y*=light*(1.14f+.08f*w); c.Z*=light*(1.05f+.16f*w);
+            c.W*=1.1f*tail;
+            break;
+        }
+        case AlphaSpark:	// the hot white sparks that light it: a shade less, so that they stay sparks
+            c.X*=.80f; c.Y*=.80f; c.Z*=.80f;
             break;
         default: break;
         }
@@ -1268,7 +1286,7 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
                 if (!_stricmp(tag,"DaisyExplosionGasSpray")) fuel=true;
                 else if (!_stricmp(tag,"DaisyExplosionGas")) bloom=1;
                 else if (!_stricmp(tag,"DaisyFlameShockwaveSmoke")) bloom=2;
-                else if (!_stricmp(tag,"DaisyExplosionSmoke")) { bloom=2; if (AuroraArt::owns(sys)) aurora=AuroraArt::Ash; }
+                else if (!_stricmp(tag,"DaisyExplosionSmoke")) { bloom=2; if (AuroraArt::owns(sys)) aurora=W3DRemasterFuelAir_IsAlphaAurora(sys) ? AuroraArt::AlphaAsh : AuroraArt::Ash; }
                 else if (!_stricmp(tag,"DaisyExplosionScatter")) bloom=6;
             } else if (first == 'm') {
                 // 0 Hour Remastered (MOAB rework): the MOAB's own systems get their own drawn look (MoabArt above). Its
@@ -1286,7 +1304,8 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
                     moabAge = now > sys->getStartFrame() ? float(now - sys->getStartFrame()) / float(LOGICFRAMES_PER_SECOND) : 0.f;
                 }
             } else if (first == 'a') {
-                if (!_stricmp(tag,"AirF_AuroraBombExplosion")) aurora=AuroraArt::Hot;
+                if (!_stricmp(tag,"AirF_AuroraBombExplosion")) aurora=W3DRemasterFuelAir_IsAlphaAurora(sys) ? AuroraArt::AlphaHot : AuroraArt::Hot;
+                else if (!_stricmp(tag,"AirF_AuroraBombScatterIgnite2") || !_stricmp(tag,"AirF_AuroraBombScatterIgnite1")) { if (W3DRemasterFuelAir_IsAlphaAurora(sys)) aurora=AuroraArt::AlphaSpark; }
                 else if (!_stricmp(tag,"AirF_AuroraDustRing")) aurora=AuroraArt::Rim;
                 else if (!_stricmp(tag,"AirF_AuroraBombGas1") || !_stricmp(tag,"AirF_AuroraBombGas")) aurora=AuroraArt::Mist;
             }
@@ -1401,7 +1420,7 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 
 			if (fuel)
 				FuelArt::shade(p, fuelCentre, fuelNight, fuelRight, fuelUp, posArray[pointCount], sizeArray[pointCount], RGBAArray[pointCount], angleArray[pointCount]);
-			if (bloom && aurora!=AuroraArt::Ash) {
+			if (bloom && aurora!=AuroraArt::Ash && aurora!=AuroraArt::AlphaAsh) {
                 Vector4& c = RGBAArray[pointCount];
                 if (bloom<=3) {
                     c.W *= bloom==3 ? .28f : .53f;

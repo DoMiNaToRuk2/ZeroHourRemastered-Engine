@@ -42,19 +42,17 @@ namespace
 	{
 		float x, y, z, slopeX, slopeY, seed;
 		float open, ignite, blast;	///< logic frames; < 0 = not yet
-		bool alpha;	///< the Alpha Aurora's
 	};
 	std::vector<Bomb> s_bombs;
 
 	/// Where a bomb of any kind was lit lately: the systems it made belong to the nearest one
-	struct Origin { float x, y, frame; bool fuel, alpha; };	///< fuel = drawn as a cloud (else its systems stay classic)
+	struct Origin { float x, y, frame; bool fuel, alpha; };	///< fuel = drawn as a cloud (else its systems stay classic); alpha = the Alpha Aurora's
 	std::vector<Origin> s_origins;
 
 	struct Owned { UnsignedInt start; bool fuel; };
 	std::unordered_map<int, Owned> s_owned;	///< particle system id -> whose it is (only the systems named below)
 
-	enum Part { NOT_OURS = 0, SHARED, OPENING, ALPHA, ALPHA_SPARKS, ALPHA_PUFF };	///< SHARED: the MOAB uses it too; OPENING: a small burst many
-		///< effects use; ALPHA: the Alpha Aurora's; _SPARKS: the neutron shell uses it too; _PUFF: hangs on the falling bomb
+	enum Part { NOT_OURS = 0, SHARED, OPENING };	///< SHARED: the MOAB and the Alpha Aurora use it too; OPENING: a small burst many effects use
 	std::unordered_map<const ParticleSystemTemplate*, int> s_parts;
 
 	float s_now = 0.0f;
@@ -67,16 +65,6 @@ namespace
 	{
 		if (_stricmp(n, "BuggySubExplosion") == 0)
 			return OPENING;	// its fire ball hung in the mist for two seconds like a small sun
-		if (_strnicmp(n, "AirF_Aurora", 11) == 0)
-		{
-			if (_stricmp(n + 11, "BombScatterIgnite2") == 0)
-				return ALPHA_SPARKS;
-			if (_stricmp(n + 11, "BombScatter1") == 0)
-				return ALPHA_PUFF;	// the green-grey puff that was left standing
-			if (_stricmp(n + 11, "BombGas1") == 0 || _stricmp(n + 11, "BombScatterIgnite1") == 0 || _stricmp(n + 11, "BombExplosion") == 0 || _stricmp(n + 11, "DustRing") == 0)
-				return ALPHA;
-			return NOT_OURS;
-		}
 		if (_strnicmp(n, "Daisy", 5) != 0)
 			return NOT_OURS;
 		if (_stricmp(n, "DaisyExplosionScatterIgnite1") == 0 || _stricmp(n, "DaisyExplosionScatterIgnite2") == 0 || _stricmp(n, "DaisyFlameShockwave") == 0
@@ -85,7 +73,7 @@ namespace
 		return NOT_OURS;	// the spray and its mist stay
 	}
 
-	Bomb* openBomb(const Coord3D& pos, float frame, bool alpha)
+	Bomb* openBomb(const Coord3D& pos, float frame)
 	{
 		if (s_bombs.size() >= 16 || TheTerrainLogic == nullptr)
 			return nullptr;	// (more at once stay classic)
@@ -101,10 +89,9 @@ namespace
 		b.seed = fmodf(fabsf(pos.x * 0.37f + pos.y * 0.73f), 1000.0f);
 		b.open = frame;
 		b.ignite = b.blast = -1.0f;
-		b.alpha = alpha;
 		s_bombs.push_back(b);
 		if (++s_bombCount <= 12)
-			NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterFuelAir: bomb %u%s opened at (%.0f, %.0f, %.0f), frame %.0f, %s", s_bombCount, alpha ? " (Alpha Aurora)" : "",
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "RemasterFuelAir: bomb %u opened at (%.0f, %.0f, %.0f), frame %.0f, %s", s_bombCount,
 				(double)b.x, (double)b.y, (double)b.z, (double)frame, s_available ? "cloud" : "classic");
 		return &s_bombs.back();
 	}
@@ -114,12 +101,10 @@ namespace
 	{
 		Coord3D pos;
 		sys->getPosition(&pos);
-		if (part == ALPHA_PUFF)
-			pos = *sys->getFirstParticle()->getPosition();	// (attached to the bomb: its own position is only an offset)
 		if (part == OPENING)
 		{
 			for (const Bomb& b : s_bombs)
-				if ((b.alpha || b.ignite < 0.0f) && s_now - b.open < 30.0f && distance2(b.x, b.y, pos.x, pos.y) < 1.0f)
+				if (b.ignite < 0.0f && s_now - b.open < 30.0f && distance2(b.x, b.y, pos.x, pos.y) < 1.0f)
 					return true;
 			return false;
 		}
@@ -128,10 +113,6 @@ namespace
 		for (const Origin& o : s_origins)
 		{
 			const float d = distance2(o.x, o.y, pos.x, pos.y);
-			if (part >= ALPHA && !o.alpha)
-				continue;
-			if (part == ALPHA_SPARKS && (d > 1.0f || s_now - o.frame > 30.0f))
-				continue;	// (a neutron shell's, close by)
 			if (d < best)
 			{
 				best = d;
@@ -152,7 +133,7 @@ bool W3DRemasterFuelAir_ModEffects()
 const char* W3DRemasterFuelAir_KnownFX(const char* fxName)
 {
 	static const char* const NAMES[] = { "FX_DaisyCutterExplode", "FX_DaisyCutterIgnite", "FX_DaisyCutterFinalExplosion",
-		"AirF_FX_AuroraBombExplode", "AirF_FX_AuroraBombIgnite", "AirF_FX_AuroraBombFinalExplosion", "FX_MOABIgnite" };
+		"AirF_FX_AuroraBombExplode", "FX_MOABIgnite" };
 	if (fxName != nullptr)
 		for (const char* name : NAMES)
 			if (_stricmp(fxName, name) == 0)
@@ -160,44 +141,33 @@ const char* W3DRemasterFuelAir_KnownFX(const char* fxName)
 	return nullptr;
 }
 
-float W3DRemasterFuelAir_FX(const char* fxName, const Coord3D* pos)
+bool W3DRemasterFuelAir_FX(const char* fxName, const Coord3D* pos)
 {
 	if (fxName == nullptr || pos == nullptr || TheGameLogic == nullptr || W3DRemasterFuelAir_ModEffects())
-		return 0.0f;
-	const bool alpha = _strnicmp(fxName, "AirF_FX_AuroraBomb", 18) == 0;
-	const bool moab = _stricmp(fxName, "FX_MOABIgnite") == 0;
-	const bool daisy = _strnicmp(fxName, "FX_DaisyCutter", 14) == 0;
-	if (!alpha && !moab && !daisy)
-		return 0.0f;
+		return false;
 	const float frame = (float)TheGameLogic->getFrame();
-	if (moab)
+	const bool alpha = _stricmp(fxName, "AirF_FX_AuroraBombExplode") == 0;
+	if (alpha || _stricmp(fxName, "FX_MOABIgnite") == 0)
 	{
-		s_origins.push_back({ pos->x, pos->y, frame, false, false });
-		return 0.0f;
+		s_origins.push_back({ pos->x, pos->y, frame, false, alpha });	// (these two keep their own fire)
+		return false;
 	}
-	const char* step = fxName + (alpha ? 18 : 14);
+	if (_strnicmp(fxName, "FX_DaisyCutter", 14) != 0)
+		return false;
+	const char* step = fxName + 14;
 	if (_stricmp(step, "Explode") == 0)
 	{
-		Bomb* opened = openBomb(*pos, frame, alpha);
-		if (!alpha)
-			return 0.0f;
-		// it is lit in the next logic frame, but that effect is hardly ever shown: its gas is so new that it still counts as unseen
-		const bool drawn = opened != nullptr;
-		if (drawn)
-			opened->ignite = frame;
-		s_origins.push_back({ pos->x, pos->y, frame, drawn, true });	// (it makes most of its systems at once)
-		return drawn && s_available ? -1.0f : 0.0f;
+		openBomb(*pos, frame);
+		return false;
 	}
 	const bool ignite = _stricmp(step, "Ignite") == 0;
 	if (!ignite && _stricmp(step, "FinalExplosion") != 0)
-		return 0.0f;
+		return false;
 	Bomb* bomb = nullptr;
 	float best = SAME_BOMB * SAME_BOMB;
 	for (Bomb& b : s_bombs)
 	{
-		if (ignite && b.alpha != alpha)
-			continue;
-		if (ignite ? ((b.ignite >= 0.0f && !(alpha && b.blast < 0.0f)) || frame - b.open > ZHRFuelAir::WAIT_IGNITE * FPS) : (b.ignite < 0.0f || b.blast >= 0.0f))
+		if (ignite ? (b.ignite >= 0.0f || frame - b.open > ZHRFuelAir::WAIT_IGNITE * FPS) : (b.ignite < 0.0f || b.blast >= 0.0f))
 			continue;
 		const float d = distance2(b.x, b.y, pos->x, pos->y);
 		if (d < best)
@@ -208,28 +178,22 @@ float W3DRemasterFuelAir_FX(const char* fxName, const Coord3D* pos)
 	}
 	if (ignite)
 	{
-		if (alpha && bomb != nullptr)
-		{
-			if (frame - bomb->ignite > 10.0f)
-				bomb->ignite = frame;	// (the gas fell a while first)
-			return 0.0f;
-		}
 		if (bomb == nullptr)
-			bomb = openBomb(*pos, frame - 0.5f * FPS, alpha);	// (its opening was not seen: out of the fog of war since)
+			bomb = openBomb(*pos, frame - 0.5f * FPS);	// (its opening was not seen: out of the fog of war since)
 		// (no room for another cloud: its systems are known as classic ones, not taken for the next bomb's)
-		s_origins.push_back({ pos->x, pos->y, frame, bomb != nullptr, alpha });
+		s_origins.push_back({ pos->x, pos->y, frame, bomb != nullptr, false });
 		if (bomb != nullptr)
 			bomb->ignite = frame;
-		return 0.0f;
+		return false;
 	}
 	if (bomb == nullptr)
-		return 0.0f;
+		return false;
 	// a bomb that stays classic ends with this same effect: the nearer one of the two has just gone off
 	for (const Origin& o : s_origins)
 		if (!o.fuel && frame - o.frame <= 140.0f && distance2(o.x, o.y, pos->x, pos->y) < best)
-			return 0.0f;
+			return false;
 	bomb->blast = frame;
-	return s_available ? (bomb->alpha ? ZHRFuelAir::ALPHA_SIZE : 1.0f) : 0.0f;
+	return s_available;
 }
 
 void W3DRemasterFuelAir_FrameBegin(float now, bool available)
@@ -255,7 +219,7 @@ void W3DRemasterFuelAir_FrameBegin(float now, bool available)
 	for (size_t i = 0; i < s_bombs.size();)
 	{
 		const Bomb& b = s_bombs[i];
-		const ZHRFuelAir::Times t = { since(b.open), since(b.ignite), b.alpha && b.blast >= 0.0f ? since(b.blast) * ZHRFuelAir::ALPHA_PACE : since(b.blast) };
+		const ZHRFuelAir::Times t = { since(b.open), since(b.ignite), since(b.blast) };
 		if (ZHRFuelAir::over(t))
 		{
 			s_bombs[i] = s_bombs.back();
@@ -263,7 +227,7 @@ void W3DRemasterFuelAir_FrameBegin(float now, bool available)
 			continue;
 		}
 		W3DRemasterCloudDesc d;
-		if (s_available && ZHRFuelAir::cloudAt(t, b.x, b.y, b.z, b.slopeX, b.slopeY, b.seed, night, d, b.alpha ? ZHRFuelAir::ALPHA_SIZE : 1.0f))
+		if (s_available && ZHRFuelAir::cloudAt(t, b.x, b.y, b.z, b.slopeX, b.slopeY, b.seed, night, d))
 			W3DRemasterClouds_Add(d);
 		++i;
 	}
@@ -281,6 +245,19 @@ void W3DRemasterFuelAir_FrameBegin(float now, bool available)
 		s_owned.clear();
 }
 
+bool W3DRemasterFuelAir_IsAlphaAurora(ParticleSystem* sys)
+{
+	// (a system that rides on another one's particle does not know its own place: its particles do)
+	Particle* first = s_origins.empty() ? nullptr : sys->getFirstParticle();
+	if (first == nullptr)
+		return false;
+	const Coord3D pos = *first->getPosition();
+	for (const Origin& o : s_origins)
+		if (o.alpha && distance2(o.x, o.y, pos.x, pos.y) < 160.0f * 160.0f)
+			return true;
+	return false;
+}
+
 bool W3DRemasterFuelAir_SkipSystem(ParticleSystem* sys)
 {
 	if (s_origins.empty() && s_bombs.empty())
@@ -293,8 +270,6 @@ bool W3DRemasterFuelAir_SkipSystem(ParticleSystem* sys)
 		part = s_parts.emplace(tmpl, partOf(tmpl->getName().str())).first;
 	if (part->second == NOT_OURS)
 		return false;
-	if (part->second == ALPHA_PUFF && sys->getFirstParticle() == nullptr)
-		return false;	// (nothing to draw, and nothing to tell its place by)
 	const int id = (int)sys->getSystemID();
 	const UnsignedInt start = sys->getStartFrame();
 	auto own = s_owned.find(id);
