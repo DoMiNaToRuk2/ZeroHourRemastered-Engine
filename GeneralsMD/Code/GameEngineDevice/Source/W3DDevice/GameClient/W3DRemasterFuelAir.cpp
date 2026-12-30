@@ -171,8 +171,10 @@ bool W3DRemasterFuelAir_FX(const char* fxName, const Coord3D* pos)
 	if (alpha || _stricmp(fxName, "FX_MOABIgnite") == 0)
 	{
 		s_origins.push_back({ pos->x, pos->y, frame, false, alpha });	// (these two keep their own fire)
-		if (alpha && blastLook() > 0 && s_alphas.size() < 24 && TheTerrainLogic != nullptr)
+		if (alpha && blastLook() > 0 && TheTerrainLogic != nullptr)
 		{
+			if (s_alphas.size() >= 24)
+				s_alphas.erase(s_alphas.begin());	// (the list is full: one of the first goes)
 			const float reach = 40.0f;
 			AlphaBomb a = { pos->x, pos->y, TheTerrainLogic->getGroundHeight(pos->x, pos->y), 0.0f, 0.0f, fmodf(fabsf(pos->x * 0.37f + pos->y * 0.73f), 1000.0f), frame };
 			a.slopeX = ZhrCloudsMath::clampf((TheTerrainLogic->getGroundHeight(pos->x + reach, pos->y) - TheTerrainLogic->getGroundHeight(pos->x - reach, pos->y)) / (2.0f * reach), -0.25f, 0.25f);
