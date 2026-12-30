@@ -252,7 +252,7 @@ struct View
 /// The cloud's density box (world): the noise may push it a little beyond radius / height
 inline void densityBox(const RemasterCloud& c, float mn[3], float mx[3])
 {
-	if (c.shape == (unsigned)REMASTER_CLOUD_SHAPE_FUELAIR || c.shape == (unsigned)REMASTER_CLOUD_SHAPE_NAPALM)
+	if (c.shape == (unsigned)REMASTER_CLOUD_SHAPE_FUELAIR || c.shape == (unsigned)REMASTER_CLOUD_SHAPE_NAPALM || c.shape == (unsigned)REMASTER_CLOUD_SHAPE_ALPHA)
 	{
 		// all its light reaches; glowPosition is the ground's slope there: on a hillside the ground lies lower on one side
 		const float slope = 0.6f * c.radius * (fabsf(c.glowPosition[0]) + fabsf(c.glowPosition[1]));
@@ -361,7 +361,7 @@ inline int build(const RemasterCloudFrame& f, const View& v, Constants& c, int& 
 		densityBox(cl, mn, mx);
 		// the ground shadow reaches away from the sun: the box of what is drawn includes it
 		float smn[3] = { mn[0], mn[1], mn[2] }, smx[3] = { mx[0], mx[1], mx[2] };
-		if (cl.shadow > 0.0f && cl.shape != (unsigned)REMASTER_CLOUD_SHAPE_FUELAIR && cl.shape != (unsigned)REMASTER_CLOUD_SHAPE_NAPALM)	// (that one's shadow is its scorched ground)
+		if (cl.shadow > 0.0f && cl.shape != (unsigned)REMASTER_CLOUD_SHAPE_FUELAIR && cl.shape != (unsigned)REMASTER_CLOUD_SHAPE_NAPALM && cl.shape != (unsigned)REMASTER_CLOUD_SHAPE_ALPHA)	// (these three's shadow is their scorched ground)
 		{
 			const float reach = cl.height * 1.06f / sun[2];
 			const float ox = -sun[0] * reach, oy = -sun[1] * reach;
@@ -420,7 +420,8 @@ inline int build(const RemasterCloudFrame& f, const View& v, Constants& c, int& 
 	// themselves, drawn into the small picture), then the other shapes (back to front, full size over it)
 	const auto isFog = [&](const Item& it) { return fast != nullptr && (f.clouds[it.index].shape == (unsigned)REMASTER_CLOUD_SHAPE_FOG
 		|| f.clouds[it.index].shape == (unsigned)REMASTER_CLOUD_SHAPE_BLAST
-		|| f.clouds[it.index].shape == (unsigned)REMASTER_CLOUD_SHAPE_FUELAIR || f.clouds[it.index].shape == (unsigned)REMASTER_CLOUD_SHAPE_NAPALM); };
+		|| f.clouds[it.index].shape == (unsigned)REMASTER_CLOUD_SHAPE_FUELAIR || f.clouds[it.index].shape == (unsigned)REMASTER_CLOUD_SHAPE_NAPALM
+		|| f.clouds[it.index].shape == (unsigned)REMASTER_CLOUD_SHAPE_ALPHA); };
 	for (int i = 1; i < n; ++i)
 	{
 		Item t = items[i];

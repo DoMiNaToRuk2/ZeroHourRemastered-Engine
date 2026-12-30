@@ -464,6 +464,7 @@ namespace AuroraArt {
             radius*=.60f+.14f*v;
             c.X*=light; c.Y*=light*(1.14f+.08f*w); c.Z*=light*(1.05f+.16f*w);
             c.W*=1.1f*tail;
+            if (W3DRemasterFuelAir_AlphaLook() > 0) { c.X*=.86f; c.Y*=.66f; c.Z*=.55f; }	// (test looks: only the outer flames of the cloud's fireball)
             break;
         }
         case AlphaSpark:	// the hot white sparks that light it: a shade less, so that they stay sparks

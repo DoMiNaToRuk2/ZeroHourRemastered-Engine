@@ -370,7 +370,9 @@ namespace
                 {
                 const AsciiString fx = TheNameKeyGenerator->keyToName((NameKeyType)nameKey);
                 const bool aurora = isAuroraFlash(fx.str(),pos,frame);
-                if (!fuelAir) RemasterFireBloom(pos->x,pos->y,ground,frame,spec.radius > 285.f,aurora);
+                // (Alpha Aurora, test looks 1-3: the opening puff stays, the main blast is the look's own cloud)
+                const bool ownBlast = aurora && W3DRemasterFuelAir_AlphaLook() > 0 && !_stricmp(fx.str(),"FX_DaisyCutterFinalExplosion");
+                if (!fuelAir && !ownBlast) RemasterFireBloom(pos->x,pos->y,ground,frame,spec.radius > 285.f,aurora);
             }
 			if (!s_loggedFirst)
 			{

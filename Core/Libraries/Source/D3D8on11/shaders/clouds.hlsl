@@ -1405,6 +1405,7 @@ CloudOut ps_fuelair(CloudVertex input)
 }
 
 #include "clouds_napalm.hlsli"
+#include "clouds_alpha.hlsli"
 
 float4 ps_upsample(FullVertex input) : SV_Target0
 {
