@@ -247,8 +247,11 @@ void W3DRemasterFuelAir_FrameBegin(float now, bool available)
 
 bool W3DRemasterFuelAir_IsAlphaAurora(ParticleSystem* sys)
 {
-	Coord3D pos;
-	sys->getPosition(&pos);
+	// (a system that rides on another one's particle does not know its own place: its particles do)
+	Particle* first = s_origins.empty() ? nullptr : sys->getFirstParticle();
+	if (first == nullptr)
+		return false;
+	const Coord3D pos = *first->getPosition();
 	for (const Origin& o : s_origins)
 		if (o.alpha && distance2(o.x, o.y, pos.x, pos.y) < 160.0f * 160.0f)
 			return true;
