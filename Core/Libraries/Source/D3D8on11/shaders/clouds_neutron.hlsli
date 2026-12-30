@@ -46,6 +46,19 @@ struct NlRay
 	float3 sun, sky, dust;	// the light of the hour; the colour of the ground's dust
 };
 
+/// How much of the fire's light the ground takes: less where it is pale and colourless (snow must not go white or look like sand)
+float NlWarm(float3 dust)
+{
+	const float hi = max(dust.r, max(dust.g, dust.b)), lo = min(dust.r, min(dust.g, dust.b));
+	return lerp(0.50, 1.0, saturate((hi - lo) / hi * 3.5));
+}
+
+/// Limits a cover to most, softly
+float NlLimit(float cover, float most) { return cover * pow(1.0 + pow(cover / most, 4.0), -0.25); }
+
+/// Items to draw of so many: fewer at a lower cloud quality and when many clouds share the frame's budget
+int NlCount(float most, float budget) { return (int)(most * saturate(0.30 + 0.70 * budget / 64.0)); }
+
 /// The ring of fire (0 .. 0.7 s): marched through the flat slab it lives in, so it has a near and a far side and real flames in it
 void NlRing(NlRay y, float R, float age, float look, float3 off, int steps, inout float3 col, inout float T)
 {
@@ -53,7 +66,7 @@ void NlRing(NlRay y, float R, float age, float look, float3 off, int steps, inou
 	if (rimLife <= 0.003)
 		return;
 	const float mid = 48.0, big = look > 2.5 ? 1.0 : 0.0;
-	const float hLow = 0.12 * R + 3.0, hTop = 0.12 * R + 3.0 + big * (0.24 * R + 4.0) + (look > 1.5 && big < 0.5 ? 0.05 * R : 0.0);
+	const float hLow = 0.12 * R + 3.0, hTop = 0.12 * R + 3.0 + big * (0.075 * R + 1.5) + (look > 1.5 && big < 0.5 ? 0.05 * R : 0.0);
 	const float iz = 1.0 / (abs(y.dir.z) > 0.05 ? y.dir.z : -0.05);
 	const float ta = (mid + hTop - y.O.z) * iz, tb = (mid - hLow - y.O.z) * iz;
 	float t0 = max(min(ta, tb), 0.5), t1 = min(max(ta, tb), y.tEnd);
@@ -71,7 +84,7 @@ void NlRing(NlRay y, float R, float age, float look, float3 off, int steps, inou
 	const float young = 1.0 - NlSmooth(0.10, 0.50, age);	// it fills the ring at first and then burns off from the middle
 	const float open = NlSmooth(0.04, 0.50, age);
 	const float dt = (t1 - t0) / steps, iR = 1.0 / R;
-	const float tube = 0.052 + 0.02 * young;
+	const float tube = 0.052 + 0.02 * young + 0.009 * big;
 	[loop] for (int k = 0; k < steps && T > 0.03; ++k)
 	{
 		const float3 p = y.O + y.dir * (t0 + (k + 0.15 + 0.70 * y.jit) * dt);
@@ -83,8 +96,9 @@ void NlRing(NlRay y, float R, float age, float look, float3 off, int steps, inou
 		// the rim: a tube of molten fire, its edge torn by the noise, flames standing on it
 		const float wob = (n.a - 0.5) * 0.050 + (m.g - 0.5) * 0.050;
 		const float up = max(q.z, 0.0);
-		const float tall = 0.10 + 0.03 * (look > 1.5 ? 1.0 : 0.0) + 0.21 * big;
-		const float dr = r - (0.945 + wob) - up * 0.05, dz = q.z > 0.0 ? q.z * (0.052 / (tall * (0.25 + 1.15 * m.r))) : q.z * 0.85;
+		const float tall = 0.10 + 0.03 * (look > 1.5 ? 1.0 : 0.0) + 0.075 * big;
+		const float tongue = lerp(0.25 + 1.15 * m.r, 0.18 + 1.60 * NlSmooth(0.42, 0.76, m.r * 0.6 + n.b * 0.4), big);	// (3: single tongues stand up)
+		const float dr = r - (0.945 + wob) - up * 0.05, dz = q.z > 0.0 ? q.z * (0.052 / (tall * tongue)) : q.z * 0.85;
 		const float dd = length(float2(dr * (dr > 0.0 ? 1.0 : 0.62), dz));
 		const float rim = NlSmooth(tube * 1.75, tube * 0.25, dd + (0.5 - m.b) * 0.035);
 		// the fire inside: billows with clear air between, thickest at the ring
@@ -133,11 +147,12 @@ void NlBall(NlRay y, float age, float look, float3 off, int steps, inout float3 
 	heat = 0.0;
 	if (s <= 0.0)
 		return;
-	const float Rb = (6.0 + 26.5 * (1.0 - exp(-s / 0.36)) + 4.5 * NlSmooth(0.7, 2.6, s)) * (1.0 + 0.13 * big);
+	// (as big as the game's: still growing 1.4 s after the hit)
+	const float Rb = (6.0 + 20.5 * (1.0 - exp(-s / 0.24)) + 9.0 * NlSmooth(0.20, 1.10, s) + 3.0 * NlSmooth(1.2, 2.8, s)) * (1.0 + 0.08 * big);
 	const float zb = 47.0 + 8.0 * NlSmooth(0.1, 1.0, s) + (17.0 + 7.0 * cine) * NlSmooth(0.6, 3.2, s) + 11.0 * big * NlSmooth(0.2, 1.1, s);
 	const float capA = NlSmooth(0.35, 1.15, s) * (0.55 + 0.20 * cine + 0.25 * big);
 	const float stem = NlSmooth(0.25, 0.9, s) * (0.30 + 0.35 * cine + 0.45 * big);
-	heat = 1.0 - (0.22 + 0.13 * (cine - big)) * NlSmooth(0.15, 0.9, s) - 0.72 * NlSmooth(1.10, 2.05 + 0.25 * big, s);
+	heat = 1.0 - 0.10 * NlSmooth(0.15, 0.9, s) - 0.86 * NlSmooth(1.10 + 0.06 * big, 1.84 + 0.26 * big, s);
 	const float last = look < 1.5 ? 2.5 : (big > 0.5 ? 3.6 : 4.4);	// (seconds after which the last smoke is gone)
 	const float gone = NlSmooth(look < 1.5 ? 1.45 : last * 0.42, last, s);
 	const float in_ = NlSmooth(0.0, 0.10, s);
@@ -189,21 +204,21 @@ void NlBall(NlRay y, float age, float look, float3 off, int steps, inout float3 
 					const float low = saturate(-z * iRb - 0.7);
 					const float ext = dens * dens * 15.0 * iRb * (1.0 - gone) * (1.0 - 0.5 * gone) * (1.0 - 0.55 * low);
 					// what bulges out has cooled to dark smoke; the cracks between show the fire in it
-					const float crack = 1.0 - saturate(bil * 0.92 + fine * 0.62 - 0.27);
+					const float crack = 1.0 - saturate(bil * 0.78 + fine * 0.84 - 0.29);
 					const float inside = saturate(-d0 * iRb * 1.7);
 					const float top_ = saturate(z * iRb + 0.15);
-					float h = heat * 0.84 + (crack - 0.50) * (1.05 + 0.45 * (1.0 - heat)) + inside * 0.12 - top_ * 0.20 * (1.0 - heat) + 0.02 + 0.24 * exp(-s * 7.0);
+					float h = heat * 0.84 + (crack - 0.50) * (1.55 + 0.20 * (1.0 - heat)) + inside * 0.12 - top_ * 0.10 * (1.0 - heat) + 0.02 + 0.20 * exp(-s * 7.0);
 					h += low * (0.16 * big * heat - 0.20 * (1.0 - big));
 					h *= saturate(heat * 6.0);
-					h -= 0.62 * max(h - 0.60, 0.0);	// (not burnt out to white: its billows stay to be seen)
+					h -= 0.60 * max(h - 0.68, 0.0);	// (not burnt out to white: its billows stay to be seen)
 					h = max(h, (crack * 1.45 - 0.66) * (1.0 - NlSmooth(1.2, 2.2 + 0.5 * big, s)));	// embers in the deepest cracks
 					// sun, sky, and the fire's own light on the smoke
 					float dum;
 					const float sd = NlBallField(q + g_sun.xyz * (0.30 * Rb), Rb, zb, capA, stem, dum);
 					const float sun = saturate(0.42 + (sd + amp * (0.5 - bil) * 1.7) * iRb * 2.3) * (1.0 - gone) + (0.35 + 0.55 * fine) * gone;
 					const float under = saturate(0.55 - z * iRb * 0.5);
-					const float3 smoke = lerp(float3(0.17, 0.155, 0.145), float3(0.42, 0.42, 0.42), saturate(0.75 * NlSmooth(0.55, 0.0, heat) + 0.2 * fine));
-					const float3 L = smoke * (y.sun * (sun * 1.25) + y.sky * (0.30 + 0.45 * fine))
+					const float3 smoke = lerp(float3(0.165, 0.15, 0.138), float3(0.37, 0.335, 0.30), saturate(0.80 * NlSmooth(0.8, 2.1, s) + 0.2 * fine));	// (grey-brown; it pales slowly)
+					const float3 L = smoke * (y.sun * (sun * (1.20 - 0.15 * cine)) + y.sky * (0.30 + 0.45 * fine))
 						+ fireLight * (0.17 * (1.0 - gone) * under * (0.4 + 0.9 * crack) * saturate(heat * 3.0)) + NlFire(h) * 1.10;
 					const float sT = exp(-ext * minStep * in_);
 					col += T * (1.0 - sT) * L;
@@ -215,80 +230,97 @@ void NlBall(NlRay y, float age, float look, float3 off, int steps, inout float3 
 	}
 }
 
-/// Lumps of dark smoke thrown out by it: where they fly is the game's, but round, lit by the fire on its side and by the sun, and
-/// they hang about for a while after it
-void NlPuffs(NlRay y, float R, float age, float look, float calm, float3 off, inout float3 col, inout float T)
+/// Lumps of dark smoke thrown out by it, in a few clumps (one big, others round it): round, soft, lit by the fire on its side and by
+/// the sun; they hang about for a while. keep = what is still seen through them.
+void NlPuffs(NlRay y, float R, float age, float look, float calm, float budget, float3 off, inout float3 col, inout float T, out float keep)
 {
 	const float last = look < 1.5 ? 2.3 : (look > 2.5 ? 3.4 : 4.4);
-	const float live = NlSmooth(0.0, 0.05, age) * (1.0 - NlSmooth(last * 0.75, last, age));
-	const int count = look > 2.5 ? 30 : 26;
-	const float grow = 1.0 + 1.05 * NlSmooth(0.15, 1.7, age) + 0.55 * NlSmooth(1.6, 3.8, age);
+	const float live = NlSmooth(0.0, 0.05, age) * (1.0 - NlSmooth(last * 0.60, last, age));
+	const int clumps = 7, count = NlCount(look > 2.5 ? 30.0 : 28.0, budget);
+	const float wide = NlSmooth(0.38, 0.80, age);	// (soft all through once the ring is gone)
+	const float grow = 1.0 + 0.80 * NlSmooth(0.15, 1.7, age) + 0.55 * NlSmooth(1.6, 3.8, age);
 	const float3 mid = float3(0.0, 0.0, 46.0);
-	if (live <= 0.003 || length(cross(mid - y.O, y.dir)) > 1.5 * R + 30.0)
+	keep = 1.0;
+	if (live <= 0.003 || length(cross(mid - y.O, y.dir)) > 1.3 * R + 30.0)
 		return;
 	const float ringLit = 1.0 - NlSmooth(0.30, 0.66, age), ballLit = NlSmooth(0.36, 0.5, age) * (1.0 - NlSmooth(1.2, 2.1, age));
+	const float old = NlSmooth(1.0, 2.4, age);
+	const float2 fwd = normalize(g_fwd.xy + 1e-4);
 	float3 c3 = 0.0;
-	float keep = 1.0;
 	[loop] for (int i = 0; i < count; ++i)
 	{
+		const int g = (int)((uint)i % (uint)clumps);
 		const float3 h = frac(float3(0.6180, 0.7549, 0.5698) * (i + 1.0) + off * 0.137);
-		const float far_ = 0.28 + 0.62 * sqrt(h.y), size = (5.0 + 8.6 * frac(h.x * 7.31 + h.z)) * grow * min(R / 60.0, 1.0);
+		const float3 hg = frac(float3(0.7549, 0.5698, 0.6180) * (g + 1.0) + off * 0.093);
+		const bool lead = i < clumps;
+		const float size = (lead ? 9.0 + 5.0 * h.x : 3.6 + 5.6 * h.y * h.y + 1.5 * h.x) * grow * min(R / 60.0, 1.0);
 		float sn, cs;
-		sincos(h.x * NL_TAU + 0.22 * (age - 0.5) * (h.z - 0.5), sn, cs);
-		const float3 c = float3(float2(cs, sn) * (far_ * R * (1.0 + 0.07 * age)), 26.0 + 18.0 * h.z + age * (5.0 + 9.0 * h.y));
+		sincos((g + 0.65 * hg.x) * (NL_TAU / clumps) + off.y + 0.16 * (age - 0.5) * (hg.z - 0.5), sn, cs);
+		float2 at = float2(cs, sn) * (0.46 + 0.34 * hg.y);
+		if (!lead)	// round its clump's big one
+			at += (h.xz - 0.5) * 0.46;
+		at *= min(1.0, 0.84 / max(length(at), 0.01));
+		const float3 c = float3(at * (R * (1.0 + 0.05 * age)), 24.0 + 9.0 * hg.z + (lead ? 0.0 : 16.0 * (h.y - 0.3)) + age * (5.0 + 8.0 * hg.y));
 		const float m = dot(c - y.O, y.dir);
 		const float3 e = (y.O + y.dir * m - c) / size;
 		const float w = dot(e, e);
-		[branch] if (w < 2.2 && m > 1.0)
+		[branch] if (w < 2.4 && m > 1.0)
 		{
 			// a lumpy ball: its near side is pushed about by the noise
 			const float3 on = e - y.dir * sqrt(max(1.0 - w, 0.0)) * 0.9;
-			const float3 u = on * 0.13 + h * 2.7 + float3(0.0, 0.0, -age * 0.07);
+			const float3 u = on * lerp(0.0125 * size, 0.13, wide) + h * 2.7 + float3(0.0, 0.0, -age * 0.07);
 			const float4 n = NlNoise(u);
 			const float4 f = NlNoise(u * 2.8 + (n.rga - 0.5) * 0.2);
-			const float lump = n.g * 0.45 + f.g * 0.38 + f.b * 0.17;
-			const float old = NlSmooth(0.5, last * 0.85, age);
-			float dens = NlSmooth(1.12, 0.25 - 0.20 * old, sqrt(w) + (0.55 - lump) * (0.95 + 0.6 * old)) * saturate((y.tEnd - m) / size + 0.7);
-			dens *= live * (0.94 - 0.64 * old) * saturate(1.1 - 0.75 * ringLit * dot(c.xy, normalize(g_fwd.xy + 1e-4)) / R);
+			const float lump = lerp(n.g * 0.45 + f.g * 0.38 + f.b * 0.17, n.g * 0.62 + f.g * 0.30 + f.b * 0.08, wide);
+			float dens = NlSmooth(1.18, 0.36 - 0.08 * wide - 0.2 * old, sqrt(w) + (0.52 - 0.10 * wide - lump) * (1.0 + 0.4 * old)) * saturate((y.tEnd - m) / size + 0.7);
+			dens *= live * (0.95 - 0.45 * old) * saturate(1.1 - 0.75 * ringLit * dot(at, fwd));
 			if (dens > 0.003)
 			{
 				const float3 N = normalize(on + (lump - 0.5) * 0.6 * float3(n.a - 0.5, n.r - 0.5, 0.4));
 				const float3 toFire = normalize(float3(0.0, 0.0, 54.0) - c);
 				const float facing = saturate(dot(N, toFire) * 0.6 + 0.4);
 				const float sun = saturate(dot(N, g_sun.xyz) * 0.6 + 0.4);
-				const float3 smoke = lerp(float3(0.155, 0.148, 0.145), float3(0.34, 0.335, 0.335), old) * (0.72 + 0.56 * lump);
-				const float3 lit = float3(1.0, 0.42, 0.07) * (calm * facing * facing * lump * (0.62 * ringLit + 0.50 * ballLit * saturate(1.25 - far_)));
+				const float thin = 1.0 - dens;	// (its soft edge glows against the fire)
+				const float3 smoke = lerp(float3(0.150, 0.168, 0.200), float3(0.24, 0.26, 0.285), old) * (0.50 + 1.0 * lump);
+				const float3 lit = float3(1.0, 0.40, 0.065) * (calm * facing * facing * (0.35 + lump) * (0.62 * ringLit * (0.7 + 0.9 * thin) + 0.17 * ballLit * saturate(1.3 - length(at))));
 				const float3 L = smoke * (y.sun * (1.35 * sun) + y.sky * (0.45 + 0.35 * N.z)) + lit;
 				c3 = lerp(c3, L, dens);
 				keep *= 1.0 - dens;
 			}
 		}
 	}
-	col += T * c3;
+	// never a wall: from 0.6 s on what stands in it stays readable
+	const float cover = 1.0 - keep, most = lerp(1.4, 0.64, NlSmooth(0.36, 0.72, age));
+	const float thin2 = cover > 1e-3 ? NlLimit(cover, most) / cover : 1.0;
+	keep = 1.0 - cover * thin2;
+	col += T * c3 * thin2;
 	T *= keep;
 }
 
-/// Sparks and embers: thrown out, falling, going out. Streaks while they are fast, dots when they float down.
-float3 NlEmbers(NlRay y, float R, float age, float look, float3 off)
+/// Sparks and embers: thrown out, falling, going out. Streaks that taper while they are fast, dots when they float down.
+/// behind = what is seen through the fireball
+float3 NlEmbers(NlRay y, float R, float age, float look, float budget, float3 off, float behind)
 {
-	const int count = look < 1.5 ? 22 : (look < 2.5 ? 40 : 64);
+	const bool cine = look > 1.5 && look < 2.5;
+	const int count = NlCount(look < 1.5 ? 24.0 : (cine ? 52.0 : 64.0), budget);
 	const float3 mid = float3(0.0, 0.0, 45.0);
 	float3 sum = 0.0;
-	if (length(cross(mid - y.O, y.dir)) > 128.0)
+	if (length(cross(mid - y.O, y.dir)) > min(118.0, 30.0 + 260.0 * age))
 		return sum;
+	const float ballT = dot(float3(0.0, 0.0, 58.0) - y.O, y.dir), ballR = 30.0 * NlSmooth(0.34, 1.0, age);
 	[loop] for (int i = 0; i < count; ++i)
 	{
 		const float3 h = frac(float3(0.7548, 0.5698, 0.6180) * (i + 3.0) + off * 0.071 + 0.013 * i * float3(1.0, 2.0, 3.0));
-		const bool late = (i & 3) != 0;	// most of them come out of the fireball
-		const float born = late ? 0.40 + 0.55 * h.y * h.y : 0.02;
-		const float a = age - born, life = (late ? 1.1 : 0.75) + (look > 2.5 ? 1.5 : 0.9) * h.z;
+		const bool late = cine ? (i & 1) != 0 : (i & 3) != 0;	// most of them come out of the fireball (2: half of them run out with the ring)
+		const float born = late ? 0.40 + 0.55 * h.y * h.y : 0.02 + 0.10 * h.z;
+		const float a = age - born, life = (late ? 1.1 : 0.70) + (look > 2.5 ? 1.5 : 0.9) * h.z;
 		if (a <= 0.0 || a >= life)
 			continue;
 		float sn, cs;
 		sincos(h.x * NL_TAU, sn, cs);
-		const float drag = 1.7, sp = late ? 42.0 + 78.0 * frac(h.y * 5.3) : 150.0 + 70.0 * h.y;
-		const float lift = late ? 48.0 + 60.0 * frac(h.z * 3.7) : 26.0 * h.z;
-		const float2 aa = float2(a, max(a - 0.045, 0.0));
+		const float drag = late ? 1.7 : 4.2, sp = late ? 42.0 + 78.0 * frac(h.y * 5.3) : 375.0 + 95.0 * h.y;	// (the early ones run with the rim, a little past it)
+		const float lift = late ? 48.0 + 60.0 * frac(h.z * 3.7) : 42.0 * h.z;
+		const float2 aa = float2(a, max(a - (late ? 0.030 : 0.055), 0.0));
 		const float2 travel = (1.0 - exp(-aa * drag)) / drag;
 		const float2 z = max(50.0 + lift * travel - 34.0 * aa * aa * (late ? 1.0 : 1.5), 1.5);
 		const float3 p0 = float3(float2(cs, sn) * (sp * travel.x), z.x), p1 = float3(float2(cs, sn) * (sp * travel.y), z.y);
@@ -300,79 +332,87 @@ float3 NlEmbers(NlRay y, float R, float age, float look, float3 off)
 		const float3 sg = seg - y.dir * dot(seg, y.dir), dv = on - p0;
 		const float g = saturate(dot(dv, sg) / max(dot(sg, sg), 1e-3));
 		const float3 e = dv - sg * g;
-		const float size = 0.42 + 0.40 * frac(h.x * 9.7);
+		const float size = (0.34 + 0.44 * h.y * frac(h.x * 9.7) + 0.10 * h.z) * (1.0 - 0.65 * g);
 		const float d2 = dot(e, e) / (size * size);
-		if (d2 > 26.0)
+		if (d2 > 30.0)
 			continue;
 		const float x = a / life, glow = (1.0 - x) * (0.65 + 0.35 * sin(age * (17.0 + 20.0 * h.x) + i));
-		sum += (NlFire(0.95 - 0.40 * x) * (1.25 * exp(-d2 * 1.1)) + float3(1.0, 0.33, 0.04) * (0.10 * exp(-d2 * 0.16))) * (glow * (1.0 - 0.7 * g));
+		const float seen = lerp(1.0, behind, NlSmooth(-20.0, 0.0, m - ballT)) * (late ? NlSmooth(0.75, 1.10, length(p0 - float3(0.0, 0.0, 58.0)) / max(ballR, 1.0)) : 1.0);	// (none in or behind the fireball)
+		sum += (NlFire(1.0 - 0.45 * x) * (1.5 * exp(-d2 * 1.1)) + float3(1.0, 0.33, 0.04) * (0.12 * exp(-d2 * 0.16))) * (glow * seen * (1.0 - 0.85 * g));
 	}
 	return sum;
 }
 
-/// Burning scraps flung out of the fireball, each on a trail of smoke
-void NlTrails(NlRay y, float age, float look, float3 off, inout float3 col, inout float T)
+/// Burning scraps flung out, each a small hot head on a long trail of dark smoke: some with the ring, most out of the fireball
+void NlTrails(NlRay y, float age, float look, float budget, float3 off, inout float3 col, inout float T)
 {
-	const float s = age - 0.42;
-	const float fade = 1.0 - NlSmooth(1.3, 2.9, s);
-	if (s <= 0.0 || fade <= 0.003 || length(cross(float3(0.0, 0.0, 45.0) - y.O, y.dir)) > 125.0)
+	const float fade = 1.0 - NlSmooth(1.5, 3.0, age);
+	if (age <= 0.05 || fade <= 0.003 || length(cross(float3(0.0, 0.0, 45.0) - y.O, y.dir)) > min(112.0, 30.0 + 200.0 * age))
 		return;
-	const int count = look > 2.5 ? 9 : 7;
+	const int count = NlCount(look > 2.5 ? 10.0 : 11.0, budget);
+	const float ballR = 27.0 * NlSmooth(0.34, 0.9, age);
 	[loop] for (int i = 0; i < count; ++i)
 	{
 		const float3 h = frac(float3(0.7548, 0.5698, 0.6180) * (i + 1.0) + off * 0.211);
+		const float3 w = frac(h * 7.13 + 0.31);
+		const bool early = (i & 3) == 0;
+		const float s = age - (early ? 0.05 + 0.06 * w.x : 0.36 + 0.34 * w.x);
+		if (s <= 0.0)
+			continue;
 		float sn, cs;
-		sincos((i + 0.7 * h.x) * NL_TAU / count + off.x, sn, cs);
-		const float sp = 70.0 + 55.0 * h.y, lift = 62.0 + 46.0 * h.z;
+		sincos(h.x * NL_TAU + off.x, sn, cs);
+		const float drag = early ? 2.4 : 1.25, sp = (early ? 200.0 : 52.0) + 62.0 * h.y, lift = (early ? 30.0 : 48.0) + 62.0 * h.z;
 		// when it comes down
-		const float fall = min(s, 1.15 + 0.5 * h.z);
+		const float fall = min(s, 0.85 + 0.75 * h.z);
 		float3 prev = float3(0.0, 0.0, 52.0);
 		float best = 1e9, bestA = 0.0, bestM = 0.0;
-		float3 bestE = 0.0;
 		[loop] for (int k = 1; k <= 6; ++k)
 		{
 			const float a = fall * k / 6.0;
-			const float3 p = float3(float2(cs, sn) * (sp * (1.0 - exp(-a * 1.1)) / 1.1), max(52.0 + lift * a - 62.0 * a * a, 1.0));
+			const float3 p = float3(float2(cs, sn) * (sp * (1.0 - exp(-a * drag)) / drag), max(52.0 + lift * a - 66.0 * a * a, 1.0));
 			// nearest point of this piece of the path to the ray
 			const float3 dv = y.O + y.dir * dot(prev - y.O, y.dir) - prev, seg = p - prev;
 			const float3 sg = seg - y.dir * dot(seg, y.dir);
 			const float g = saturate(dot(dv, sg) / max(dot(sg, sg), 1e-3));
 			const float3 e = dv - sg * g;
 			const float past = max(s - fall * (k - 1.0 + g) / 6.0, 0.0);	// how long ago it was there
-			const float wide = 1.3 + 7.0 * (1.0 - exp(-past * 1.1));
+			const float wide = (0.30 + 0.75 * w.y * w.y) + (3.8 + 3.4 * w.y) * (1.0 - exp(-past * 1.5));
 			const float d = length(e) / wide;
 			if (d < best)
 			{
 				best = d;
 				bestA = past;
-				bestE = e;
 				bestM = dot(prev + seg * g - y.O, y.dir);
 			}
 			prev = p;
 		}
-		[branch] if (best < 1.6 && bestM < y.tEnd + 1.0)
+		[branch] if (best < 1.7 && bestM < y.tEnd + 1.0)
 		{
 			const float3 at = y.O + y.dir * bestM;
 			const float4 n = NlNoise(at * 0.021 + h * 3.1 + float3(0.0, 0.0, -bestA * 0.05));
-			const float4 f = NlNoise(at * 0.058 + h + (n.rga - 0.5) * 0.2);
+			const float4 f = NlNoise(at * 0.066 + h + (n.rga - 0.5) * 0.2);
 			const float lump = n.g * 0.5 + f.g * 0.5;
-			const float dens = NlSmooth(1.10, 0.35, best + (0.5 - lump) * 1.1) * fade * exp(-bestA * 0.75) * 0.80;
-			const float hot = exp(-bestA * 7.0) * (1.0 - NlSmooth(1.1, 1.8, s));
-			const float3 L = float3(0.21, 0.185, 0.165) * (0.45 + 0.9 * lump) * (y.sun * 1.0 + y.sky * 0.5) + NlFire(0.50 + 0.35 * lump) * (hot * 1.7);
+			const float out_ = NlSmooth(0.80, 1.25, length(at - float3(0.0, 0.0, 57.0)) / max(ballR, 1.0));	// (only what has left the fireball)
+			const float body = NlSmooth(1.10, 0.25, best + (0.5 - lump) * (1.2 * saturate(bestA * 6.0)));
+			const float dens = body * fade * exp(-bestA * 0.80) * 0.82 * out_;
+			const float hot = exp(-bestA * 20.0) * (1.0 - NlSmooth(fall * 0.9, fall * 0.9 + 0.35, s));
+			const float3 L = float3(0.125, 0.115, 0.108) * (0.45 + 0.9 * lump) * (y.sun + y.sky * 0.5) + NlFire(0.62 + 0.38 * hot) * (hot * 2.3);
 			col += T * dens * L;
-			T *= 1.0 - dens;
+			T *= 1.0 - dens * (1.0 - 0.6 * hot);
 		}
 	}
 }
 
 /// Dust driven out over the ground by the blast (2 and 3): a low rolling front with thin dust behind it, lit by the fire
-void NlDust(NlRay y, float R, float age, float look, float calm, float3 off, int steps, inout float3 col, inout float T)
+void NlDust(NlRay y, float R, float age, float look, float calm, float3 off, float smokeKeep, int steps, inout float3 col, inout float T)
 {
-	const float a = age - 0.06;
-	const float live = NlSmooth(0.0, 0.12, a) * (1.0 - NlSmooth(1.0, look > 2.5 ? 2.8 : 4.0, a));
+	const float a = age - 0.02;
+	const float live = NlSmooth(0.0, 0.10, a) * (1.0 - NlSmooth(1.05, 2.35, a));
 	if (live <= 0.003)
 		return;
-	const float Rd = 92.0 * (1.0 - exp(-a / 0.34)) + 3.5 * a, H = 7.0 + (look > 2.5 ? 10.0 : 15.0) * NlSmooth(0.1, 0.9, a) + 5.0 * NlSmooth(0.9, 3.0, a);
+	// (it runs along under the ring of fire, just ahead of it, and then opens into drifting patches)
+	const float Rd = R * 1.02 + 2.5, H = 6.0 + (look > 2.5 ? 6.0 : 7.5) * NlSmooth(0.03, 0.4, a) + 6.0 * NlSmooth(0.9, 2.3, a);
+	const float open = NlSmooth(0.75, 1.65, a);
 	const float iz = 1.0 / (abs(y.dir.z) > 0.05 ? y.dir.z : -0.05);
 	const float ta = (H - y.O.z) * iz, tb = (-6.0 - y.O.z) * iz;
 	const float t0 = max(min(ta, tb), 0.5), t1 = min(max(ta, tb), y.tEnd);
@@ -382,6 +422,9 @@ void NlDust(NlRay y, float R, float age, float look, float calm, float3 off, int
 	if (length(pm.xy) > Rd * 1.22 + 22.0)
 		return;
 	const float dt = (t1 - t0) / steps;
+	const float warm = NlWarm(y.dust);
+	float3 c3 = 0.0;
+	float t2 = 1.0;
 	const float ringLit = NlSmooth(0.0, 0.1, age) * (1.0 - NlSmooth(0.32, 0.70, age)), ballLit = NlSmooth(0.36, 0.55, age) * (1.0 - NlSmooth(1.1, 2.1, age));
 	[loop] for (int k = 0; k < steps && T > 0.03; ++k)
 	{
@@ -392,21 +435,27 @@ void NlDust(NlRay y, float R, float age, float look, float calm, float3 off, int
 		const float4 n = NlNoise(nq);
 		const float4 f = NlNoise(nq * 2.8 + (n.rga - 0.5) * 0.25);
 		const float bil = n.r * 0.55 + f.g * 0.30 + f.b * 0.15;
-		const float head = exp(-pow(abs(r - Rd * (0.93 + 0.14 * (n.a - 0.5))) / (0.13 * Rd + 3.0), 2.0));
+		const float gap = NlSmooth(0.38, 0.66, NlNoise(float3(p.xy * 0.0062, 0.19 + 0.05 * a) + off * 0.023).g);	// (no even circle)
+		const float head = lerp(1.0, 0.15 + 0.75 * gap, open) * (0.72 + 0.28 * gap) * exp(-pow(abs(r - Rd * (0.93 + 0.14 * (n.a - 0.5))) / (0.13 * Rd + 3.0), 2.0));
 		const float body = NlSmooth(1.06, 0.80, r / Rd + (n.a - 0.5) * 0.22);
 		const float high = H * (0.30 + 0.70 * head) * (0.45 + 1.0 * bil);
-		const float dens = NlSmooth(1.0, 0.25, p.z / high) * NlSmooth(0.30, 0.72, bil + 0.34 * head - 0.10 * NlSmooth(0.6, 2.6, a)) * (0.85 * head + 0.26 * body);
+		const float dens = NlSmooth(1.0, 0.25, p.z / high) * NlSmooth(0.33, 0.80, bil + 0.30 * head - 0.10 * NlSmooth(0.6, 2.6, a)) * (0.95 * head + 0.22 * body * (1.0 - open * (1.0 - gap)));
 		if (dens > 0.003)
 		{
 			const float3 dust = y.dust;
 			const float sun = saturate(0.35 + 0.8 * bil * saturate(p.z / high + 0.35));
 			const float near = 1.0 / (1.0 + r * r / 2600.0);
-			const float3 lit = float3(1.0, 0.44, 0.10) * calm * (ringLit * 0.75 * (0.5 + 0.8 * bil) + ballLit * 0.95 * near * (0.4 + bil));
-			const float sT = exp(-dens * live * dt * (look > 2.5 ? 0.15 : 0.36));
-			col += T * (1.0 - sT) * (dust * (y.sun * (0.95 * sun) + y.sky * 0.55 + lit * 1.3) + lit * 0.10);
-			T *= sT;
+			const float3 lit = float3(1.0, 0.44, 0.10) * (calm * warm) * (ringLit * (look > 2.5 ? 0.85 : 1.25) * (1.9 * bil * bil + 0.15) + ballLit * 0.95 * near * (0.4 + bil));
+			const float sT = exp(-dens * live * dt * (look > 2.5 ? 0.26 : 0.75));
+			c3 += t2 * (1.0 - sT) * (dust * (y.sun * (1.30 * sun) + y.sky * 0.70 + lit * 1.3) + lit * 0.10);
+			t2 *= sT;
 		}
 	}
+	// what stands in it stays readable: never thicker than this, the smoke before it counted too
+	const float most = 1.0 - max(0.53 - 0.13 * ringLit, min(0.42 / max(smokeKeep, 0.42), 1.0)), cover = 1.0 - t2;
+	const float thin = cover > 1e-3 ? NlLimit(cover, most) / cover : 1.0;
+	col += T * c3 * thin;
+	T *= 1.0 - cover * thin;
 }
 
 MarchResult NeutronLook(uint s, float2 px, float tScene, float jit, float budget)
@@ -429,19 +478,21 @@ MarchResult NeutronLook(uint s, float2 px, float tScene, float jit, float budget
 	float3 col = 0.0;
 	float T = 1.0, lit = 0.0, heat;
 
-	const float3 embers = NlEmbers(y, R, age, look, off);
-	NlBall(y, age, look, off, 12 + (int)(budget * 0.40), col, T, heat);
+		NlBall(y, age, look, off, 12 + (int)(budget * 0.40), col, T, heat);
+	const float3 embers = NlEmbers(y, R, age, look, budget, off, T);
 	if (look > 1.5)
-		NlTrails(y, age, look, off, col, T);
-	NlPuffs(y, R, age, look, calm, off, col, T);
+		NlTrails(y, age, look, budget, off, col, T);
+	float smokeKeep;
+	NlPuffs(y, R, age, look, calm, budget, off, col, T, smokeKeep);
 	NlRing(y, R, age, look, off, (int)(budget * (look > 2.5 ? 0.40 : 0.31)), col, T);
 	if (look > 1.5)
-		NlDust(y, R, age, look, calm, off, 4 + (int)(budget * 0.08), col, T);
+		NlDust(y, R, age, look, calm, off, smokeKeep, 4 + (int)(budget * 0.08), col, T);
 
 	// --- the light on the ground and on whatever stands there
-	const float ringLight = NlSmooth(0.0, 0.08, age) * (1.0 - NlSmooth(0.34, 0.72, age)) * calm;
+	const float warm = NlWarm(y.dust);
+	const float ringLight = NlSmooth(0.0, 0.08, age) * (1.0 - NlSmooth(0.34, 0.72, age)) * calm * warm;
 	const float flicker = 1.0 + 0.10 * sin(age * 31.0) + 0.06 * sin(age * 53.0 + 1.0);
-	const float ballLight = NlSmooth(0.34, 0.50, age) * heat * calm * flicker;
+	const float ballLight = NlSmooth(0.34, 0.50, age) * heat * calm * flicker * (0.4 + 0.6 * warm);
 	[branch] if (tScene < 1e8 && T > 0.02)
 	{
 		const float3 P = y.O + y.dir * y.tEnd;

@@ -54,3 +54,6 @@ enum RemasterNeutronPart
 
 /// What the system RemasterNukeCloud_SkipSystem was just asked about is of a neutron shell's blast (RemasterNeutronPart).
 Int RemasterNukeCloud_NeutronPart(const ParticleSystem* sys);
+
+/// Test looks 1 to 3 of the neutron shell: tints the game's own light on the ground (nothing for the approved look, 0)
+void RemasterNukeCloud_NeutronLight(Real rgb[3]);

@@ -283,6 +283,22 @@ namespace
 		return false;
 	}
 
+	float s_neutronLight[3] = { 1.0f, 0.88f, 0.74f };	///< looks 1 to 3: how much of the game's own light on the ground is drawn
+	std::vector<Coord3D> s_neutronRefused;	///< looks 1 to 3: shells whose cloud found no room in this frame's list
+
+	/// ... their fireball and smoke are the game's own then
+	bool neutronRefused(ParticleSystem* sys)
+	{
+		if (s_neutronRefused.empty())
+			return false;
+		Coord3D pos;
+		sys->getPosition(&pos);
+		for (size_t i = 0; i < s_neutronRefused.size(); ++i)
+			if (fabsf(pos.x - s_neutronRefused[i].x) < 130.0f && fabsf(pos.y - s_neutronRefused[i].y) < 130.0f)
+				return true;
+		return false;
+	}
+
 	/// Neutron shell, looks 1 to 3: its dust has the colour of the ground there (sand, grass, snow), and its smoke the light of the
 	/// hour (the day and night cycle darkens the drawn world, not the map's own light)
 	void neutronSurroundings(float x, float y, W3DRemasterCloudDesc& d)
@@ -298,12 +314,20 @@ namespace
 				sum[0] += 0.2f * c.red; sum[1] += 0.2f * c.green; sum[2] += 0.2f * c.blue;
 			}
 			const float grey = 0.30f * sum[0] + 0.59f * sum[1] + 0.11f * sum[2];
-			if (grey > 0.02f)	// (always as light as dust is, only its tint is the ground's, half of it)
+			if (grey > 0.02f)	// (always as light as dust is; its tint is the ground's: sand, soil, or grey-white from snow)
+			{
+				const float hi = fmaxf(sum[0], fmaxf(sum[1], sum[2])), lo = fminf(sum[0], fminf(sum[1], sum[2]));
+				const float pale = 1.0f - fminf(1.0f, 3.5f * (hi - lo) / hi);
 				for (int k = 0; k < 3; ++k)
 				{
-					const float v = (0.36f + 0.22f * grey) * (0.5f + 0.5f * sum[k] / grey);
-					d.litColor[k] = v < 0.70f ? v : 0.70f;
+					const float v = (0.36f + (0.22f + 0.16f * pale) * grey) * (0.15f + 0.85f * sum[k] / grey);
+					d.litColor[k] = v < 0.72f ? v : 0.72f;
 				}
+				// the game's own light on the ground: firelight, and less of it where the ground is pale (snow must not go white)
+				s_neutronLight[0] = 1.0f - 0.45f * pale;
+				s_neutronLight[1] = 0.88f * (1.0f - 0.55f * pale);
+				s_neutronLight[2] = 0.74f * (1.0f - 0.65f * pale);
+			}
 		}
 		W3DRemaster_DayNightMultiply(d.shadeColor);
 		const float light = 0.30f * d.shadeColor[0] + 0.59f * d.shadeColor[1] + 0.11f * d.shadeColor[2];
@@ -402,6 +426,7 @@ void RemasterNukeCloud_FrameBegin()
 	}
 	s_lastNow = s_now;
 	W3DRemasterFuelAir_FrameBegin(s_now, s_available);
+	s_neutronRefused.clear();
 
 	for (size_t i = 0; i < s_events.size();)
 	{
@@ -438,6 +463,12 @@ void RemasterNukeCloud_FrameBegin()
 			int added = 0;
 			for (int c = 0; c < n; ++c)
 				added += W3DRemasterClouds_Add(clouds[c]) ? 1 : 0;
+			if (added < n && e.style == ZHRBlast::STYLE_NEUTRON && ZHRBlast::neutronLook() > 0)
+			{
+				Coord3D at;
+				at.x = e.x; at.y = e.y; at.z = e.z;
+				s_neutronRefused.push_back(at);
+			}
 			// what is handed to the renderer, a few lines per blast (at 0.5, 3, 6, 12 s) - to check the game against the harness
 			if (n > 0 && e.age >= e.nextLog && s_eventCount <= 8)
 			{
@@ -483,6 +514,12 @@ Int RemasterNukeCloud_NeutronPart(const ParticleSystem* sys)
 	return sys == s_partOf ? s_part : REMASTER_NEUTRON_NONE;
 }
 
+void RemasterNukeCloud_NeutronLight(Real rgb[3])
+{
+	for (int c = 0; ZHRBlast::neutronLook() > 0 && c < 3; ++c)
+		rgb[c] *= s_neutronLight[c];
+}
+
 Bool RemasterNukeCloud_SkipSystem(ParticleSystem* sys)
 {
 	s_partOf = sys;
@@ -506,7 +543,7 @@ Bool RemasterNukeCloud_SkipSystem(ParticleSystem* sys)
 		{
 			kid->second = s_frame;
 			noteNeutronKids(sys);	// the fireballs' own smoke
-			if (s_available && ZHRBlast::neutronLook() > 0)
+			if (s_available && ZHRBlast::neutronLook() > 0 && !neutronRefused(sys))
 				return TRUE;	// (looks 1 to 3: the cloud is the fireball and its smoke)
 			if (s_available && k.neutron == REMASTER_NEUTRON_FIRE)
 				s_part = REMASTER_NEUTRON_FIRE;
@@ -601,7 +638,7 @@ Bool RemasterNukeCloud_SkipSystem(ParticleSystem* sys)
 			s_part = k.neutron;
 		else if (covered && k.neutron == REMASTER_NEUTRON_FLARE)
 			s_part = REMASTER_NEUTRON_LAIDFLARE;
-		if (ZHRBlast::neutronLook() > 0 && (s_part == REMASTER_NEUTRON_HEART || s_part == REMASTER_NEUTRON_SMOKE))
+		if (ZHRBlast::neutronLook() > 0 && (s_part == REMASTER_NEUTRON_HEART || s_part == REMASTER_NEUTRON_SMOKE) && !neutronRefused(sys))
 			return TRUE;	// (looks 1 to 3: these are in the cloud too)
 		return s_part == REMASTER_NEUTRON_HIDDEN;	// only the flat ring is drawn anew
 	}

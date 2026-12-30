@@ -1488,6 +1488,8 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 				static const Real gain[2][3] = { { 0.85f, 0.70f, 0.42f }, { 1.00f, 0.90f, 0.72f } };
 				for (Int c = 0; c < 3; ++c)
 					RGBAArray[pointCount][c] *= gain[neutronPart == REMASTER_NEUTRON_FLAME ? 0 : 1][c];
+				if (neutronPart != REMASTER_NEUTRON_FLAME)
+					RemasterNukeCloud_NeutronLight(&RGBAArray[pointCount].X);
 			}
 
 			if (scraps < 1.0f)
