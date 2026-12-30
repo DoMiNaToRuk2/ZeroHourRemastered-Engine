@@ -1438,6 +1438,7 @@ private:
 	UINT m_cloudLowW = 0, m_cloudLowH = 0;
 	ID3D11PixelShader* m_cloudLowDepthPS = nullptr;	///< shaders\clouds.hlsl ps_lowdepth
 	ID3D11PixelShader* m_cloudFogPS = nullptr;	///< ps_fog: the fog march into the small picture
+	ID3D11PixelShader* m_cloudNapalmPS = nullptr;	///< ps_napalm: black napalm, drawn the same way
 	ID3D11PixelShader* m_cloudFuelAirPS = nullptr;	///< ps_fuelair: the Fuel Air Bomb, drawn the same way
 	ID3D11PixelShader* m_cloudBlastPS = nullptr;	///< ps_blast: a whole explosion in the small picture (blast rework)
 	ID3D11PixelShader* m_cloudUpPS = nullptr;	///< ps_upsample: the small picture over the scene

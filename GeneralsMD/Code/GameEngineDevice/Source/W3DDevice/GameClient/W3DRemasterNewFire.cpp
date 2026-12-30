@@ -46,6 +46,7 @@
 #include "W3DDevice/GameClient/W3DRemasterFuelAir.h"	// is this a mod's own effect
 #include "W3DDevice/GameClient/W3DRemasterFireArtMath.h"
 #include "W3DDevice/GameClient/W3DRemasterNewFireMath.h"
+#include "W3DDevice/GameClient/W3DRemasterNapalmLook.h"
 #include "WW3D2/surfaceclass.h"
 #include "WW3D2/texture.h"
 #include "GameNetwork/GenOnline/GenOnlineInclude.h"	// NetworkLog (release log)
@@ -627,6 +628,7 @@ namespace
 	struct ArtGlow { int x, y; float light, at[3]; };
 	std::vector<Strike> s_strikes;				///< running Aurora bombs
 	std::vector<ZHRJet::Puff> s_artPuffs;		///< this frame's puffs
+	bool s_blackOwned = false;	///< ... and it is drawn as a cloud (an enhanced look)
 	float s_blackMiddle[3] = { 0.0f, 0.0f, 0.0f };	///< of the black napalm system being drawn
 	std::vector<ArtGlow> s_artGlows;			///< this frame's ground lit by black napalm
 	std::unordered_map<const ParticleSystemTemplate*, unsigned char> s_shares;	///< template -> light limit
@@ -771,7 +773,9 @@ Int RemasterNewFire_ShareOf(ParticleSystem* sys)
 	const auto it = s_shares.find(tmpl);
 	if (it != s_shares.end())
 		return it->second;
-	const int share = !modEffects() && sys->isUsingParticles() ? ZHRArt::shareOf(tmpl->getName().str(), sys->getParticleTypeName().str(), sys->getShaderType() == ParticleSystemInfo::ADDITIVE) : 0;
+	int share = !modEffects() && sys->isUsingParticles() ? ZHRArt::shareOf(tmpl->getName().str(), sys->getParticleTypeName().str(), sys->getShaderType() == ParticleSystemInfo::ADDITIVE) : 0;
+	if (W3DRemasterNapalmLook_Look() != 0 && strcmp(tmpl->getName().str(), "FireStormMainEmbersUpgraded") == 0)
+		share = ZHRArt::SHARE_STORM_EMBER;
 	s_shares[tmpl] = (unsigned char)share;
 	return share;
 }
@@ -785,6 +789,7 @@ void RemasterNewFire_ShareBegin(const std::list<ParticleSystem*>& systems, Real 
 	}
 	s_newestSystem = 0;
 	findParts(systems);
+	W3DRemasterNapalmLook_Frame(systems, s_artPuffs);
 	s_burning.clear();
 	for (ParticleSystem* sys : systems)
 	{
@@ -906,6 +911,12 @@ void RemasterNewFire_Share(Int share, Particle* p, Real* rgba, Real* size)
 		}
 		return;
 	}
+	if (share == ZHRArt::SHARE_STORM_EMBER)	// (faint blue hoops: that fire has its own sparks)
+	{
+		if (W3DRemasterNapalmLook_Near(p->getPosition()->x, p->getPosition()->y, 140.0f))
+			rgba[0] = rgba[1] = rgba[2] = 0.0f;
+		return;
+	}
 	if (share >= ZHRArt::SHARE_COUNT)
 		return;
 	float k = ZHRArt::shareGain(share, sharedLight(share, p->getPosition()->x, p->getPosition()->y));
@@ -918,6 +929,8 @@ void RemasterNewFire_Share(Int share, Particle* p, Real* rgba, Real* size)
 	{
 		rgba[0] *= 0.68f;
 		rgba[1] *= 0.60f;
+		if (W3DRemasterNapalmLook_Near(p->getPosition()->x, p->getPosition()->y, 60.0f))	// (its flames stand out against a quieter glow)
+			k *= 0.42f;
 	}
 	rgba[0] *= k;
 	rgba[1] *= k;
@@ -1009,6 +1022,7 @@ static void findSoldiers(UnsignedInt now)
 
 static void forgetShots()
 {
+	W3DRemasterNapalmLook_Forget();
 	s_strikes.clear();
 	s_blasts.clear();
 	s_owned.clear();
@@ -1075,6 +1089,7 @@ Bool RemasterNewFire_FlameNote(ParticleSystem* sys, Int role)
 		Coord3D at;
 		sys->getPosition(&at);
 		ZHRJet::set3(s_blackMiddle, at.x, at.y, at.z);
+		s_blackOwned = W3DRemasterNapalmLook_Owns(sys);
 		return FALSE;
 	}
 	if (role != ZHRJet::ROLE_JET || TheGameLogic == nullptr)
@@ -1316,6 +1331,8 @@ Bool RemasterNewFire_FlameParticle(Int kind, Int role, Particle* p, Real* pos, R
 			}
 			return FALSE;
 		}
+		if (s_blackOwned)
+			return FALSE;	// (W3DRemasterNapalmLook.cpp)
 		float ground = TheTerrainRenderObject != nullptr ? TheTerrainRenderObject->getHeightMapHeight(pos[0], pos[1], nullptr) : pos[2];
 		const float lit = role == ZHRArt::BLACK_TRAIL ? pos[2] : s_blackMiddle[2];	// (the fire's own foot: its particles climb)
 		if (lit - ground > 24.0f)

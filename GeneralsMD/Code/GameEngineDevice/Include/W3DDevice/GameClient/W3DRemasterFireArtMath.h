@@ -554,7 +554,7 @@ inline int neutronPuffs(int role, const float* pos, float full, float age, float
 
 /// Which light a system's particles share (0 = none, they are drawn as they are)
 enum Share { SHARE_NONE = 0, SHARE_FLARE, SHARE_TOXIN, SHARE_ANTHRAX, SHARE_FIRE, SHARE_VIOLET, SHARE_COUNT,
-	SHARE_NAPALM, SHARE_FLASH, SHARE_SPARK, SHARE_RING };	///< (these have no sum: a fire of black napalm, a flash inside one, its sparks and its ring. SHARE_VIOLET: its flat flares on the ground)
+	SHARE_NAPALM, SHARE_FLASH, SHARE_SPARK, SHARE_RING, SHARE_STORM_EMBER };	///< (these have no sum: a fire of black napalm, a flash inside one, its sparks and its ring. SHARE_VIOLET: its flat flares on the ground)
 
 inline int shareOf(const char* name, const char* picture, bool additive)
 {

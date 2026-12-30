@@ -264,6 +264,20 @@ void RemasterHeatHaze_NoteBeam(const Coord3D* start, const Coord3D* end, Real wi
 	}
 }
 
+void RemasterHeatHaze_NoteHeat(float x, float y, float z, float radius, float strength)
+{
+	if (!g_remasterHeatHazeCollect || s_beamCount >= kMaxBeamPoints || !(strength > 0.0f))
+		return;
+	HazeOut& o = s_beams[s_beamCount++];
+	o.x = x;
+	o.y = y;
+	o.z = z;
+	o.radius = radius;
+	o.strength = strength < 1.0f ? strength : 1.0f;
+	o.rise = 0.6f;
+	o.cls = HAZE_NONE;
+}
+
 int W3DRemasterHeatHaze_Take(W3DRemasterHazeSource* out, int max, bool paused, float* seconds, W3DRemasterHazeStats* stats)
 {
 	// the shimmer's own clock: real time (smooth at any frame rate), standing still while the game is paused; never read by logic
