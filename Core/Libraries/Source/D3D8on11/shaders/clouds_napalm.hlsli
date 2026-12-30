@@ -214,10 +214,13 @@ MarchResult Napalm(uint s, float2 px, float tScene, float jit, float steps)
 		const float flat = saturate(1.0 - P.z / 5.0);
 		// burning liquid that has run out over the ground: ragged tongues, bright at its edge
 		const float edge = pr / poolR + (g.r - 0.5) * 0.62 + (g2.g - 0.5) * 0.20;
-		const float wet = smoothstep(1.02, 0.90, edge) * flat;
-		const float rim = exp(-(edge - 0.90) * (edge - 0.90) * 90.0) * flat * smoothstep(0.35, 0.70, g2.r);
+		// (look 2: it fades out softly over the ground, without a drawn edge)
+		const bool faded = f.look > 1.5 && f.look < 2.5;
+		const float softEdge = saturate((1.18 - pr / poolR - (g.r - 0.5) * 0.45) / 0.80);
+		const float wet = (faded ? softEdge * softEdge * (3.0 - 2.0 * softEdge) : smoothstep(1.02, 0.90, edge)) * flat;
+		const float rim = faded ? 0.0 : exp(-(edge - 0.90) * (edge - 0.90) * 90.0) * flat * smoothstep(0.35, 0.70, g2.r);
 		const float vein = saturate(1.0 - abs(g2.a - 0.5) * 7.0);
-		res.groundKeep *= 1.0 - scorch * 0.36 * smoothstep(1.16, 0.72, edge) * (0.7 + 0.3 * g2.r) * flat;
+		res.groundKeep *= 1.0 - scorch * 0.36 * (faded ? softEdge * softEdge : smoothstep(1.16, 0.72, edge)) * (0.7 + 0.3 * g2.r) * flat;
 		float crawl = saturate(g2.r * 1.5 - 0.30);
 		if (f.look > 2.5)	// the burning liquid is drawn into the same whirl
 			crawl *= lerp(1.0, 0.35 + 1.3 * smoothstep(0.2, 0.9, 0.5 + 0.5 * sin(2.0 * atan2(P.y, P.x) + 4.6 * pr / f.R - f.clock * 7.0 + (g.b - 0.5) * 2.2)), f.column);
@@ -281,7 +284,15 @@ MarchResult Napalm(uint s, float2 px, float tScene, float jit, float steps)
 			[branch] if (body > -0.16)
 			{
 				const float soft = saturate((tEnd - t) * 0.22);
-				const float a = smoothstep(0.0, 0.13, body) * soft * (f.look > 2.5 ? 1.0 - 0.65 * smoothstep(0.62, 1.10, q.z / f.H) : 1.0);
+				float skirt = 1.0, veil = 0.13;
+				if (f.look > 1.5 && f.look < 2.5)
+				{
+					// its foot melts into the ground: the lower and the further out, the softer and thinner the flames
+					const float foot = exp(-max(q.z, 0.0) / (0.27 * f.H + 4.0)), out_ = length(q.xy) / f.R + (low - 0.5) * 0.40;
+					veil = 0.13 + 0.33 * foot * smoothstep(0.35, 0.90, out_);
+					skirt = lerp(1.0, smoothstep(1.06, 0.36, out_), foot) * lerp(1.0, saturate(0.25 + q.z / 7.0), smoothstep(0.45, 0.95, out_));
+				}
+				const float a = smoothstep(0.0, veil, body) * soft * skirt * (f.look > 2.5 ? 1.0 - 0.65 * smoothstep(0.62, 1.10, q.z / f.H) : 1.0);
 				[branch] if (a > 0.003)
 				{
 					const float r = length(q.xy) / f.R;
