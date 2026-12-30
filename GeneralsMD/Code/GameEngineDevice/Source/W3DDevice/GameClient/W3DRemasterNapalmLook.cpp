@@ -44,6 +44,7 @@ namespace
 {
 	const float FPS = (float)LOGICFRAMES_PER_SECOND;
 	const float SAME_PLACE = 45.0f;	///< hits this close to each other burn as one fire
+	const float MANY_FROM = 40.0f, MANY_OVER = 85.0f;	///< flames of the low fire: more than one missile leaves
 	const size_t MOST = 16;			///< fires at once (more of them keep the approved look)
 
 	struct Place
@@ -54,12 +55,37 @@ namespace
 		float main, low, storm, wide;
 		float sumMain, sumLow, sumStorm, sumX, sumY, sumWide;	///< of this frame
 		int systems;
-		unsigned hits;
+		float struck;	///< lit by a hit (1 = with a fire field, a missile's)
+		float many;
+		bool drawn;		///< its cloud found room this frame (or it needs none)
 	};
 	std::vector<Place> s_places;
 	std::unordered_map<int, int> s_mine, s_mineNext;	///< particle system number -> its fire's id (0 = keeps the approved look)
 	int s_lastId = 0;
 	float s_now = 0.0f;
+
+	// hot air: the strongest few only (laser beams share the same short list)
+	const int MOST_HEATS = 8;
+	struct Heat { float x, y, z, r, k; };
+	Heat s_heat[MOST_HEATS];
+	int s_heats = 0;
+
+	void addHeat(float x, float y, float z, float r, float k)
+	{
+		int at = s_heats;
+		if (s_heats < MOST_HEATS)
+			++s_heats;
+		else
+		{
+			at = 0;
+			for (int i = 1; i < MOST_HEATS; ++i)
+				if (s_heat[i].k < s_heat[at].k)
+					at = i;
+			if (s_heat[at].k >= k)
+				return;
+		}
+		s_heat[at] = { x, y, z, r, k };
+	}
 
 	int readLook()
 	{
@@ -113,6 +139,8 @@ namespace
 			}
 			p.seed = fmodf(fabsf(at.x * 0.37f + at.y * 0.73f), 1000.0f);
 			p.lit = p.hit = p.out = s_now;
+			p.struck = hit ? 0.75f : 0.0f;
+			p.drawn = true;
 			s_places.push_back(p);
 			best = &s_places.back();
 			hit = false;
@@ -121,7 +149,6 @@ namespace
 		}
 		if (hit)
 		{
-			++best->hits;
 			if (s_now - best->hit > 1.2f * FPS)	// (a salvo is one splash)
 				best->hit = s_now;
 		}
@@ -140,7 +167,10 @@ bool W3DRemasterNapalmLook_Owns(ParticleSystem* sys)
 	if (s_mine.empty())
 		return false;
 	const auto it = s_mine.find((int)sys->getSystemID());
-	return it != s_mine.end() && it->second != 0;
+	if (it == s_mine.end() || it->second == 0)
+		return false;
+	const Place* p = placeOf(it->second);
+	return p != nullptr && p->drawn;	// (no room for its cloud: the approved flames)
 }
 
 bool W3DRemasterNapalmLook_Near(float x, float y, float reach)
@@ -148,7 +178,7 @@ bool W3DRemasterNapalmLook_Near(float x, float y, float reach)
 	for (const Place& p : s_places)
 	{
 		const float dx = p.x - x, dy = p.y - y;
-		if (dx * dx + dy * dy < reach * reach)
+		if (p.drawn && dx * dx + dy * dy < reach * reach)
 			return true;
 	}
 	return false;
@@ -181,6 +211,7 @@ void W3DRemasterNapalmLook_Frame(const std::list<ParticleSystem*>& systems, std:
 		p.systems = 0;
 	}
 	s_mineNext.clear();
+	s_heats = 0;
 	for (ParticleSystem* sys : systems)
 	{
 		if (sys == nullptr || RemasterNewFire_KindOf(sys) != ZHRFire::KIND_ART)
@@ -245,6 +276,9 @@ void W3DRemasterNapalmLook_Frame(const std::list<ParticleSystem*>& systems, std:
 		p.main += (ZhrCloudsMath::clampf(p.sumMain / 55.0f, 0.0f, 1.0f) - p.main) * ease;
 		p.low += (ZhrCloudsMath::clampf(p.sumLow / 32.0f, 0.0f, 1.0f) - p.low) * ease;
 		p.storm += (ZhrCloudsMath::clampf(p.sumStorm / 55.0f, 0.0f, 1.0f) - p.storm) * ease * 0.5f;
+		p.many += (ZhrCloudsMath::clampf((p.sumLow - MANY_FROM) / MANY_OVER, 0.0f, 1.0f) - p.many) * ease * 0.3f;
+		if (p.sumMain > 0.0f)
+			p.struck = 1.0f;
 		if (p.systems > 0)
 		{
 			const float slow = (1.0f - expf(-passed * 4.0f)) / (float)p.systems;
@@ -268,28 +302,37 @@ void W3DRemasterNapalmLook_Frame(const std::list<ParticleSystem*>& systems, std:
 		f.storm = p.storm;
 		f.gone = (s_now - p.out) / FPS;
 		f.wide = p.wide;
+		f.struck = p.struck;
+		f.many = p.many;
 		W3DRemasterCloudDesc d;
 		if (ZHRNapalmLook::cloudAt(look, f, p.x, p.y, p.z, p.slopeX, p.slopeY, p.seed, night, d))
-			W3DRemasterClouds_Add(d);
-		if (look >= ZHRNapalmLook::LOOK_CINEMATIC)
+			p.drawn = W3DRemasterClouds_Add(d);
+		else
+			p.drawn = true;
+		if (p.drawn && look >= ZHRNapalmLook::LOOK_CINEMATIC)
 		{
 			ZHRJet::Puff drops[ZHRNapalmLook::DROP_PUFFS];
 			const int n = ZHRNapalmLook::dropsAt(f.hit, p.x, p.y, p.z, (unsigned)(p.seed * 13.0f), drops);
 			puffs.insert(puffs.end(), drops, drops + n);
-			// hot air over it, and once racing outward with the hit
 			const float hot = p.main > p.storm ? p.main : p.storm, R = p.storm > 0.5f ? 55.0f : 38.0f;
-			if (hot > 0.05f)
+			if (look == ZHRNapalmLook::LOOK_MAXIMUM)
 			{
-				RemasterHeatHaze_NoteHeat(p.x, p.y, p.z + 0.9f * R, 0.8f * R, 0.75f * hot);
-				RemasterHeatHaze_NoteHeat(p.x, p.y, p.z + 1.9f * R, 0.6f * R, 0.55f * hot);
+				ZHRJet::Puff sparks[ZHRNapalmLook::ORBIT_PUFFS];
+				const int m = ZHRNapalmLook::orbitsAt(f.age, ZHRNuke::smooth(0.42f, 0.75f, hot) * ZHRNuke::smooth(0.1f, 0.5f, f.age), p.storm > 0.5f ? 58.0f : 38.0f, p.storm > 0.5f ? 58.0f : 50.0f, p.x, p.y, p.z, (unsigned)(p.seed * 7.0f), sparks);
+				puffs.insert(puffs.end(), sparks, sparks + m);
 			}
+			// hot air over it, and once racing outward with the hit
+			if (hot > 0.05f)
+				addHeat(p.x, p.y, p.z + 1.2f * R, 0.9f * R, 0.75f * hot);
 			if (f.hit < 0.55f)
-				for (int j = 0; j < 6; ++j)
+				for (int j = 0; j < 3; ++j)
 				{
-					const float a = 1.0472f * (float)j, r = 10.0f + 150.0f * f.hit;
-					RemasterHeatHaze_NoteHeat(p.x + cosf(a) * r, p.y + sinf(a) * r, p.z + 6.0f, 14.0f + 26.0f * f.hit, 0.9f * (1.0f - f.hit / 0.55f));
+					const float a = 2.0944f * (float)j + p.seed, r = 8.0f + 75.0f * f.hit;
+					addHeat(p.x + cosf(a) * r, p.y + sinf(a) * r, p.z + 6.0f, 20.0f + 26.0f * f.hit, 0.9f * (1.0f - f.hit / 0.55f));
 				}
 		}
 		++i;
 	}
+	for (int i = 0; i < s_heats; ++i)
+		RemasterHeatHaze_NoteHeat(s_heat[i].x, s_heat[i].y, s_heat[i].z, s_heat[i].r, s_heat[i].k);
 }

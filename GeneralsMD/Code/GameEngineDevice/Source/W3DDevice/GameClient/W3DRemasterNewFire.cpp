@@ -930,7 +930,7 @@ void RemasterNewFire_Share(Int share, Particle* p, Real* rgba, Real* size)
 		rgba[0] *= 0.68f;
 		rgba[1] *= 0.60f;
 		if (W3DRemasterNapalmLook_Near(p->getPosition()->x, p->getPosition()->y, 60.0f))	// (its flames stand out against a quieter glow)
-			k *= 0.42f;
+			k *= 0.27f;
 	}
 	rgba[0] *= k;
 	rgba[1] *= k;
