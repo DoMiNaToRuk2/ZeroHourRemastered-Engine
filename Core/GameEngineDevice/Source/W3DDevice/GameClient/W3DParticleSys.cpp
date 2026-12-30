@@ -1149,7 +1149,7 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 		// 0 Hour Remastered (neutron shell): its flat light on the ground is 1300 units wide, far too wide for the 12 x 12 grid other
 		// ground particles are laid on (the land stuck out of it in dark hard-edged patches): it is laid on every square of the land
 		const Int neutronPart = RemasterNukeCloud_NeutronPart(sys);
-		const Bool laidFlare = (neutronPart == REMASTER_NEUTRON_FLARE || neutronPart == REMASTER_NEUTRON_MINEFLARE)
+		const Bool laidFlare = (neutronPart == REMASTER_NEUTRON_FLARE || neutronPart == REMASTER_NEUTRON_LAIDFLARE)
 			&& sys->getFirstParticle() != nullptr && sys->getFirstParticle()->getSize() > 30.0f;	// (as long as it is small the grid is the finer one)
 		const Real scraps = RemasterPulse_ScrapGain(sys);	// 0 Hour Remastered (truck bombs): what it throws out burns out sooner
 		if (scraps <= 0.0f)
@@ -1349,7 +1349,8 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 				}
 			}
 		}
-		const Bool batchDone = finishedBatch(*sys, texture);
+		const auto alignment = laidFlare ? ParticleSystemInfo::PARTICLE_ALIGNMENT_CONFORMING : sys->getParticleAlignment();
+		const Bool batchDone = finishedBatch(*sys, texture, alignment);
 		if (!canBatch || batchDone)
 		{
 			flushParticleBatch(rinfo, pointCount);
@@ -1358,9 +1359,7 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 		// setup a new particle batch texture if prior batch was flushed.
 		if (canBatch && m_batchTexture == nullptr)
 		{
-			initializeBatch(*sys, texture);
-			if (laidFlare)
-				m_batchParticleAlignment = ParticleSystemInfo::PARTICLE_ALIGNMENT_CONFORMING;
+			initializeBatch(*sys, texture, alignment);
 		}
 
 		UnsignedInt startCount = pointCount;
@@ -1486,7 +1485,7 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 			if (neutronPart == REMASTER_NEUTRON_FLAME || neutronPart == REMASTER_NEUTRON_FLARE || neutronPart == REMASTER_NEUTRON_LENS)
 			{
 				// the first flame stays under white however many of its sheets lie over each other; the light on the ground is the fire's
-				static const Real gain[2][3] = { { 0.60f, 0.52f, 0.40f }, { 1.00f, 0.90f, 0.72f } };
+				static const Real gain[2][3] = { { 0.85f, 0.70f, 0.42f }, { 1.00f, 0.90f, 0.72f } };
 				for (Int c = 0; c < 3; ++c)
 					RGBAArray[pointCount][c] *= gain[neutronPart == REMASTER_NEUTRON_FLAME ? 0 : 1][c];
 			}
@@ -1499,7 +1498,7 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 			}
 
 			if (share)	// 0 Hour Remastered (fire art): stacked SCUD fire, flares and toxin puddles share the brightness of their place
-				RemasterNewFire_Share(share, p, &RGBAArray[pointCount].X);
+				RemasterNewFire_Share(share, p, &RGBAArray[pointCount].X, &sizeArray[pointCount]);
 
 			if (moab != MoabArt::None)
 				MoabArt::shade(moab, p, moabCentre, moabAge, posArray[pointCount], sizeArray[pointCount], RGBAArray[pointCount], angleArray[pointCount]);
@@ -1518,9 +1517,7 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 				// This prevents particles being dropped. Bank the stats first as the flush resets count to 0.
 				m_onScreenParticleCount += (pointCount - startCount);
 				flushParticleBatch(rinfo, pointCount);
-				initializeBatch(*sys, texture);
-				if (laidFlare)
-					m_batchParticleAlignment = ParticleSystemInfo::PARTICLE_ALIGNMENT_CONFORMING;
+				initializeBatch(*sys, texture, alignment);
 				startCount = 0;
 			}
 		}
@@ -1819,20 +1816,20 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 	}
 }
 
-Bool W3DParticleSystemManager::finishedBatch(const ParticleSystem& system, const RefCountPtr<TextureClass>& texture)
+Bool W3DParticleSystemManager::finishedBatch(const ParticleSystem& system, const RefCountPtr<TextureClass>& texture, ParticleSystemInfo::ParticleAlignmentType alignment)
 {
 	return texture.Peek() != m_batchTexture.Peek() ||
 		system.getShaderType() != m_batchShaderType ||
-		system.getParticleAlignment() != m_batchParticleAlignment ||	// GO: billboard / flat / terrain-conforming batches apart
+		alignment != m_batchParticleAlignment ||	// GO: billboard / flat / terrain-conforming batches apart
 		// 0 Hour Remastered (F6): only while soft particles are on, so the classic batches are unchanged
 		(DX8Wrapper_SoftParticleClassHook != nullptr && W3DParticle_SoftClassic(system) != m_batchSoftClassic);
 }
 
-void W3DParticleSystemManager::initializeBatch(const ParticleSystem& system, const RefCountPtr<TextureClass>& texture)
+void W3DParticleSystemManager::initializeBatch(const ParticleSystem& system, const RefCountPtr<TextureClass>& texture, ParticleSystemInfo::ParticleAlignmentType alignment)
 {
 	m_batchTexture = texture;
 	m_batchShaderType = system.getShaderType();
-	m_batchParticleAlignment = system.getParticleAlignment();
+	m_batchParticleAlignment = alignment;
 	m_batchBillboard = (m_batchParticleAlignment == ParticleSystemInfo::PARTICLE_ALIGNMENT_BILLBOARD);
 	m_batchSoftClassic = W3DParticle_SoftClassic(system);
 }

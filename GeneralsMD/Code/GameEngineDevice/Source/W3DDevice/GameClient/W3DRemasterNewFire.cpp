@@ -738,7 +738,7 @@ RGBColor RemasterNewFire_PulseColour(const Coord3D* pos, const RGBColor* color)
 	}
 	if (!burns)
 		return c;
-	// violet like its fire, and the hits of one moment share one light: a unit in the middle never glows white
+	// its own orange (255 128 51), but the hits of one moment share one light: a unit in the middle never glows white
 	struct Pulse { float x, y; UnsignedInt frame; };
 	static Pulse s_pulses[16];
 	static int s_pulseNext = 0;
@@ -751,10 +751,10 @@ RGBColor RemasterNewFire_PulseColour(const Coord3D* pos, const RGBColor* color)
 	}
 	s_pulses[s_pulseNext] = { pos->x, pos->y, now };
 	s_pulseNext = (s_pulseNext + 1) % 16;
-	const float most = c.red > c.green ? (c.red > c.blue ? c.red : c.blue) : (c.green > c.blue ? c.green : c.blue), k = 0.62f * most / (float)shared;
-	c.red = 0.56f * k;
-	c.green = 0.42f * k;
-	c.blue = k;
+	const float k = 0.62f / (float)shared;
+	c.red *= k;
+	c.green *= k;
+	c.blue *= k;
 	return c;
 }
 
@@ -870,8 +870,27 @@ static float sharedLight(int share, float px, float py)
 	return sum;
 }
 
-void RemasterNewFire_Share(Int share, Particle* p, Real* rgba)
+void RemasterNewFire_Share(Int share, Particle* p, Real* rgba, Real* size)
 {
+	const float age = p->m_lifetime > 0 ? ZHRFire::clamp01(1.0f - (float)p->getLifetimeLeft() / (float)p->m_lifetime) : 0.0f;
+	if (share == ZHRArt::SHARE_SPARK)
+	{
+		// gold, a few bright ones among many faint ones, and lost in the glow of the fire as they were in the game's
+		const float h = ZHRJet::rnd(p->getPersonality(), 61), k = (0.22f + 1.15f * h * h) / (1.0f + 1.6f * sharedLight(ZHRArt::SHARE_VIOLET, p->getPosition()->x, p->getPosition()->y));
+		rgba[0] *= k;
+		rgba[1] *= 0.60f * k;
+		rgba[2] *= 0.24f * k;
+		*size *= 0.75f + 0.75f * ZHRJet::rnd(p->getPersonality(), 62);
+		return;
+	}
+	if (share == ZHRArt::SHARE_RING)	// it gives way as the flames take over
+	{
+		const float k = 1.0f - 0.85f * ZHRJet::smooth(0.05f, 0.45f, age);
+		rgba[0] *= 0.80f * k;
+		rgba[1] *= 0.80f * k;
+		rgba[2] *= k;
+		return;
+	}
 	if (share == ZHRArt::SHARE_FLASH)
 	{
 		// the flat white flashes of a struck tank lie across its hull: inside black napalm they are dim and violet
@@ -894,6 +913,11 @@ void RemasterNewFire_Share(Int share, Particle* p, Real* rgba)
 	{
 		const float flash = ZHRFire::clamp01(1.0f - (1.0f - (float)p->getLifetimeLeft() / (float)p->m_lifetime) / 0.40f);
 		k += (1.0f - k) * flash;
+	}
+	if (share == ZHRArt::SHARE_VIOLET)	// (where five lie on each other the middle is pale lilac, not white)
+	{
+		rgba[0] *= 0.68f;
+		rgba[1] *= 0.60f;
 	}
 	rgba[0] *= k;
 	rgba[1] *= k;
@@ -1297,7 +1321,8 @@ Bool RemasterNewFire_FlameParticle(Int kind, Int role, Particle* p, Real* pos, R
 		if (lit - ground > 24.0f)
 			ground = lit - 4.0f;	// burns on a bridge or a roof
 		ZHRJet::Puff made[ZHRArt::BLACK_PUFFS];
-		const int n = ZHRArt::blackPuffs(role, pos, s_blackMiddle, *size, age, id, ground, s_view, made);
+		const int n = ZHRArt::blackPuffs(role, pos, s_blackMiddle, *size, age, id, ground,
+			role == ZHRArt::BLACK_FIRE ? ZHRJet::smooth(0.25f, 1.90f, sharedLight(ZHRArt::SHARE_VIOLET, pos[0], pos[1])) : 0.0f, s_view, made);
 		for (int i = 0; i < n; ++i)
 			made[i].plane[0] = 0.0f;
 		s_artPuffs.insert(s_artPuffs.end(), made, made + n);

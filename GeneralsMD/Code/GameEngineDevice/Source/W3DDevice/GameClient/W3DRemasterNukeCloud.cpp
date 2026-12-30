@@ -34,6 +34,7 @@
 #include "GameClient/GameClient.h"
 #include "GameClient/ParticleSys.h"
 #include "GameClient/RemasterNukeCloud.h"
+#include "GameClient/RemasterNewFire.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/TerrainLogic.h"
 #include "W3DDevice/GameClient/W3DRemasterClouds.h"
@@ -226,6 +227,8 @@ namespace
 				k.neutron = shell[i].neutron;
 				return k;
 			}
+		// (no part of a blast by itself: only where a shell's sparks carry it, see noteNeutronKids)
+		if (neutron && _stricmp(n, "AirF_AuroraBombExplosion") == 0) { k.neutron = REMASTER_NEUTRON_FIRE; return k; }
 		const char* rest = nullptr;
 		if (_strnicmp(n, "NukeCannon", 10) == 0) { k.family = ZHRNuke::FAMILY_SMALL; rest = n + 10; }
 		else if (_strnicmp(n, "NukeGLA", 7) == 0) { k.family = ZHRNuke::FAMILY_GLA; rest = n + 7; }
@@ -389,6 +392,8 @@ void RemasterNukeCloud_FrameBegin()
 						(double)dl.red, (double)dl.green, (double)dl.blue, (int)TheGlobalData->m_timeOfDay, (double)night);
 			}
 			const int n = ZHRBlast::cloudAt(e.style, e.age, e.x, e.y, e.z, e.seed, night, clouds[0]) ? 1 : 0;
+			if (n > 0 && e.style == ZHRBlast::STYLE_NEUTRON && !RemasterNewFire_On())
+				clouds[0].shadeColor[0] = 0.0f;	// (the game's own white fireball sprites are drawn: no second heart on top)
 			int added = 0;
 			for (int c = 0; c < n; ++c)
 				added += W3DRemasterClouds_Add(clouds[c]) ? 1 : 0;
@@ -460,7 +465,7 @@ Bool RemasterNukeCloud_SkipSystem(ParticleSystem* sys)
 		{
 			kid->second = s_frame;
 			noteNeutronKids(sys);	// the fireballs' own smoke
-			if (s_available && _stricmp(tmpl->getName().str(), "AirF_AuroraBombExplosion") == 0)
+			if (s_available && k.neutron == REMASTER_NEUTRON_FIRE)
 				s_part = REMASTER_NEUTRON_FIRE;
 			return FALSE;
 		}
@@ -551,8 +556,8 @@ Bool RemasterNukeCloud_SkipSystem(ParticleSystem* sys)
 			noteNeutronKids(sys);
 		if (s_available && covered)
 			s_part = k.neutron;
-		else if (k.neutron == REMASTER_NEUTRON_FLARE)
-			s_part = REMASTER_NEUTRON_MINEFLARE;
+		else if (covered && k.neutron == REMASTER_NEUTRON_FLARE)
+			s_part = REMASTER_NEUTRON_LAIDFLARE;
 		return s_part == REMASTER_NEUTRON_HIDDEN;	// only the flat ring is drawn anew
 	}
 	// while the new cloud is drawn, the classic cap, stem, rolling ring and the huge flat additive "fireball" disc are not

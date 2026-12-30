@@ -96,7 +96,7 @@ Bool RemasterNewFire_ReplacesStream(const char* textureName, const Real* points,
 enum RemasterBlastArt { REMASTER_BLAST_AURORA = 1, REMASTER_BLAST_SCUDSTORM = 2 };
 void RemasterNewFire_Blast(RemasterBlastArt art, const Coord3D* pos);
 
-/// The colour a light pulse of an effect is shown with: where black napalm burns the pulses share one violet light. Drawing only.
+/// The colour a light pulse of an effect is shown with: where black napalm burns the pulses of one moment share their light (its colour stays). Drawing only.
 RGBColor RemasterNewFire_PulseColour(const Coord3D* pos, const RGBColor* color);
 
 /// Is this system one of the classic parts of an Aurora bomb that is drawn our way (not drawn then)? Told by the place and frame of
@@ -107,7 +107,7 @@ Bool RemasterNewFire_StrikeOwns(ParticleSystem* sys);
 void RemasterNewFire_ShareBegin(const std::list<ParticleSystem*>& systems, Real centreX, Real centreY, Real extentX, Real extentY);	///< (the view's box)
 /// Which limit this system's particles have (0 = none), and what one of them is drawn with.
 Int RemasterNewFire_ShareOf(ParticleSystem* sys);
-void RemasterNewFire_Share(Int share, Particle* p, Real* rgba);
+void RemasterNewFire_Share(Int share, Particle* p, Real* rgba, Real* size);
 
 /// Counted for the log line (particles drawn our way this frame).
 void RemasterNewFire_NoteDrawn(Int kind, UnsignedInt particles);

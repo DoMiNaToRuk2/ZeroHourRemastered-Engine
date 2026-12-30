@@ -53,8 +53,8 @@ public:
 	virtual void reset() override;
 
 private:
-	Bool finishedBatch(const ParticleSystem& system, const RefCountPtr<TextureClass>& texture);
-	void initializeBatch(const ParticleSystem& system, const RefCountPtr<TextureClass>& texture);
+	Bool finishedBatch(const ParticleSystem& system, const RefCountPtr<TextureClass>& texture, ParticleSystemInfo::ParticleAlignmentType alignment);
+	void initializeBatch(const ParticleSystem& system, const RefCountPtr<TextureClass>& texture, ParticleSystemInfo::ParticleAlignmentType alignment);
 	void flushParticleBatch(RenderInfoClass& rinfo, UnsignedInt& pointCount);
 
 	enum { MAX_POINTS_PER_GROUP = 512 };

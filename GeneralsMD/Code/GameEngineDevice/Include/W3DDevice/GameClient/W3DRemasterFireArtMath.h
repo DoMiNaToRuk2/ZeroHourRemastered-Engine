@@ -24,7 +24,7 @@
 //    one covers about as much as it shines ("glow plus cover"): however many lie over each other, the pile keeps its flames and
 //    its violet. Colours, places, sizes and times are the game's own (ParticleSystem.ini: blue-violet
 //    128 118 248 / 157 167 255 / 111 111 208 / 43 43 134, lit with a short orange 165 91 10): violet flames, a small pale heart.
-//    Its sparks, embers, ring and flat flare stay the game's; only stacked flares share their light.
+//    Its embers, ring and flat flare stay the game's; stacked flares share their light, its sparks burn unevenly in gold.
 //  * Aurora bomb (400 damage, radius 20): flash, tall narrow fire, thrown up earth, falling clods, dust. Small, but it hits.
 //  * Light limit: where many flares or toxin puddles stack, they share the brightness the place may have.
 // One picture, 8 x 8 cells (ZHR_FireArt).
@@ -189,8 +189,8 @@ inline void colourOf(int cell, float heat, float cover, float higher, float* out
 const int BLACK_PUFFS = 2;	///< at most per particle
 
 /// One particle of a black napalm system. at, full (its drawn width), age 0..1, id = its number; middle = of its system; ground = the
-/// ground below it. It burns where, as big and as long as the game's own particle. Returns how many puffs are drawn for it.
-inline int blackPuffs(int role, const float* at, const float* middle, float full, float age, unsigned id, float ground, const ZHRJet::View& view, Puff* out)
+/// ground below it; glow = how brightly the violet flash of the hits lies here (0..1, several at once: the hottest moment). It burns where, as big and as long as the game's own particle. Returns how many puffs are drawn for it.
+inline int blackPuffs(int role, const float* at, const float* middle, float full, float age, unsigned id, float ground, float glow, const ZHRJet::View& view, Puff* out)
 {
 	const float r0 = rnd(id, 21), r1 = rnd(id, 22), r2 = rnd(id, 23), r3 = rnd(id, 24);
 	const float end = 1.0f - (role == BLACK_FIRE ? smooth(0.18f, 0.85f, age) : smooth(0.35f, role == BLACK_STORM ? 0.90f : 1.0f, age)), in = smooth(0.0f, 0.12f, age);
@@ -212,22 +212,24 @@ inline int blackPuffs(int role, const float* at, const float* middle, float full
 	if (k <= 0.01f || (role == BLACK_FIRE && id % 2u != 0))	// (the first fire: half as many flames, each larger, so they can be told apart)
 		return 0;
 	const bool storm = role == BLACK_STORM || role == BLACK_RING;
-	const float dx = at[0] - middle[0], dy = at[1] - middle[1], reach = role == BLACK_FIELD ? 24.0f : (role == BLACK_RING ? 70.0f : 50.0f);
+	// (a field's particles stand on a ring of 20 and their glow reached far past it: these flames stand where that glow was)
+	const float dx = at[0] - middle[0], dy = at[1] - middle[1], wide = role == BLACK_FIELD ? 0.25f + 0.75f * r3 : (role == BLACK_FIRE ? 0.32f * r3 * glow : 0.0f), px = at[0] + dx * wide, py = at[1] + dy * wide;
+	const float reach = role == BLACK_FIELD ? 24.0f : (role == BLACK_RING ? 70.0f : 50.0f);
 	const float far_ = clamp01(sqrtf(dx * dx + dy * dy) / reach);	// the heart is hot and pale, the rest burns violet to blue
-	const float big = role == BLACK_RING ? 0.80f : (storm ? 0.70f : (role == BLACK_FIRE ? 1.10f : 1.0f));	// (the storm's particles are huge: more detail, same reach)
-	const float heart = role == BLACK_FIRE ? 0.0f : 1.0f - smooth(0.08f, storm ? 0.55f : 0.42f, far_), burnt = age * (1.0f - heart);
+	const float big = role == BLACK_RING ? 0.80f : (storm ? 0.70f : (role == BLACK_FIRE ? 1.10f + 0.35f * glow : 1.0f));	// (the storm's particles are huge: more detail, same reach)
+	const float heart = role == BLACK_FIRE ? 0.78f * glow * (1.0f - smooth(0.20f, 0.90f, far_)) : 1.0f - smooth(0.08f, storm ? 0.55f : 0.42f, far_), burnt = age * (1.0f - heart);
 	const float kind = rnd(id, 25);
 	// (the first fire of a hit is dim in the game: 43 43 134; its fields and storms burn bright)
-	const float thin = role == BLACK_STORM ? 0.55f : role != BLACK_FIRE ? 1.0f : (kind < 0.46f ? 0.55f : 0.36f);
+	const float thin = role == BLACK_STORM ? 0.55f : role != BLACK_FIRE ? 1.0f : mix(kind < 0.46f ? 0.55f : 0.36f, 0.86f, glow);
 	const float hot = mix(1.0f, 0.88f, smooth(0.10f, 0.80f, far_)) * (0.84f + 0.22f * r3);
-	// the game lights the first fire with a moment of orange (165 91 10), and its fire storm burns yellow to orange for almost half of
+	// each flame of the first fire is born orange (165 91 10) at the edge of the place and turns blue-violet on its way in, and its fire storm burns yellow to orange for almost half of
 	// each flame's life (254 205 92, 255 129 106) before it turns blue-violet
-	const float warm = role == BLACK_STORM ? 1.0f - smooth(0.36f, 0.52f, age) : (role == BLACK_FIRE && kind >= 0.40f ? 1.0f - smooth(0.16f, 0.30f, age) : 0.0f);
+	const float warm = role == BLACK_STORM ? 1.0f - smooth(0.36f, 0.52f, age) : (role == BLACK_FIRE ? (1.0f - smooth(0.26f, 0.46f, age)) * (r2 < 0.22f ? 1.0f : 1.0f - glow) : 0.0f);
 	if (warm > 0.01f)
 	{
 		Puff& p = out[n++];
-		const float a = (storm ? smooth(0.0f, 0.06f, age) : k) * warm * (storm ? 1.00f : 0.75f), b = age / (storm ? 0.52f : 0.30f);
-		if (storm && r0 < 0.55f)	// tongues
+		const float a = (storm ? smooth(0.0f, 0.06f, age) : smooth(0.0f, 0.08f, age)) * warm, b = age / (storm ? 0.52f : 0.42f);
+		if (r0 < (storm ? 0.55f : 0.45f))	// tongues
 		{
 			const float half = 0.5f * big * full * (0.80f + 0.30f * r2), lean = 0.40f * (rnd(id, 26) - 0.5f);
 			set3(p.pos, at[0], at[1], ground);
@@ -242,11 +244,11 @@ inline int blackPuffs(int role, const float* at, const float* middle, float full
 		}
 		else
 		{
-			p.size = (storm ? 0.84f : 0.52f) * big * (4.0f + full);
+			p.size = (storm ? 0.84f : 0.60f) * big * (4.0f + full);
 			const float low = ground + 0.28f * p.size;
 			set3(p.pos, at[0], at[1], at[2] < low ? low : at[2]);
 			set3(p.axis, 0.0f, 0.0f, 0.0f);
-			p.cell = (unsigned char)(ART_FUEL + (id & 1) * BILLOW_AGES + (storm ? (int)(b * 3.9f) : 1 + (int)(b * 4.6f)));
+			p.cell = (unsigned char)(ART_FUEL + (id & 1) * BILLOW_AGES + (storm ? (int)(b * 3.9f) : (int)(0.6f + b * 3.2f)));
 			p.turn = (unsigned char)(r0 * 255.0f + 30.0f * age * (r1 - 0.5f));
 		}
 		tint(p, a, a);
@@ -260,7 +262,7 @@ inline int blackPuffs(int role, const float* at, const float* middle, float full
 		// flames standing on the ground
 		const float half = big * full * (0.40f + 0.24f * r0) * (r1 < 0.5f ? -1.0f : 1.0f), lean = 0.34f * (rnd(id, 26) - 0.5f);
 		p.size = big * full * (0.90f + 0.55f * r2 * r2) * (1.0f - 0.35f * smooth(0.6f, 1.0f, age)) * (role == BLACK_RING ? 0.72f : 1.0f);
-		set3(p.pos, at[0], at[1], ground + 1.0f);
+		set3(p.pos, px, py, ground + 1.0f);
 		for (int c = 0; c < 3; ++c)
 		{
 			p.pos[c] += view.up[c] * p.size * 0.40f;
@@ -277,7 +279,7 @@ inline int blackPuffs(int role, const float* at, const float* middle, float full
 		// rolling fire between them, where the game has it
 		p.size = big * (4.0f + full) * (0.95f + 0.35f * r2) * (0.85f + 0.35f * age);
 		const float low = ground + 0.28f * p.size;
-		set3(p.pos, at[0], at[1], role == BLACK_RING || at[2] < low ? low : at[2]);
+		set3(p.pos, px, py, role == BLACK_RING || at[2] < low ? low : at[2]);
 		set3(p.axis, 0.0f, 0.0f, 0.0f);
 		p.turn = (unsigned char)(r0 * 255.0f + 30.0f * age * (r1 - 0.5f));
 		const int frame = (int)(burnt * 4.6f + (0.6f + r1 * 2.2f) * (1.0f - 0.8f * heart));
@@ -294,7 +296,7 @@ inline int blackPuffs(int role, const float* at, const float* middle, float full
 /// How much one burning particle lights the ground round it
 inline float blackLight(int role, float age)
 {
-	return role == BLACK_TRAIL ? 0.0f : (role == BLACK_FIRE ? 0.003f : (role == BLACK_FIELD ? 0.022f : 0.036f)) * smooth(0.0f, 0.2f, age) * (1.0f - smooth(0.5f, 1.0f, age));
+	return role == BLACK_TRAIL ? 0.0f : (role == BLACK_FIRE ? 0.001f : (role == BLACK_FIELD ? 0.022f : 0.036f)) * smooth(0.0f, 0.2f, age) * (1.0f - smooth(0.5f, 1.0f, age));
 }
 
 // ---------------------------------------------------------------------------------------------------- the Aurora's bomb
@@ -533,23 +535,26 @@ inline int neutronPuffs(int role, const float* pos, float full, float age, float
 	else
 	{
 		gone = 1.0f - smooth(0.32f + 0.24f * r1, 0.70f + 0.22f * r1, t);
-		if (id % 3u != 0)
+		if (id % 2u != 0)
 			return 0;
-		p.size = 8.0f + full * (0.29f + 0.19f * r1);
+		gone *= 0.80f;
+		p.size = 8.0f + full * (0.27f + 0.23f * r1);
+		p.pos[0] += (r2 - 0.5f) * 0.45f * p.size;	// (the game's lie on a few straight lines: a seam showed)
+		p.pos[1] += (r0 - 0.5f) * 0.45f * p.size;
 		p.pos[2] += 5.0f * t * t;
 		burnt = 0.4f + 2.6f * t + 1.2f * r2;	// yellow, orange, then torn soot
 	}
 	if (gone <= 0.01f)
 		return 0;
-	p.cell = (unsigned char)(ART_FUEL + (int)(id / 3u % 2u) * BILLOW_AGES + (burnt > 7.0f ? 7 : (int)burnt));
+	p.cell = (unsigned char)(ART_FUEL + (int)(id / 6u % 2u) * BILLOW_AGES + (burnt > 7.0f ? 7 : (int)burnt));
 	p.turn = (unsigned char)(r0 * 255.0f + 40.0f * t * (r1 - 0.5f));
-	tint(p, gone * (1.0f - 0.25f * r2), 0.55f * gone);	// (half of it adds up: yellow-hot in the middle, soft at its edge)
+	tint(p, gone * (1.0f - 0.35f * r2), (role == NEUTRON_HEART ? 0.55f : 0.34f) * gone);	// (half of it adds up: yellow-hot in the middle, soft at its edge)
 	return 1;
 }
 
 /// Which light a system's particles share (0 = none, they are drawn as they are)
 enum Share { SHARE_NONE = 0, SHARE_FLARE, SHARE_TOXIN, SHARE_ANTHRAX, SHARE_FIRE, SHARE_VIOLET, SHARE_COUNT,
-	SHARE_NAPALM, SHARE_FLASH };	///< (these two have no sum: a fire of black napalm, and a flash inside one. SHARE_VIOLET: its flat flares on the ground)
+	SHARE_NAPALM, SHARE_FLASH, SHARE_SPARK, SHARE_RING };	///< (these have no sum: a fire of black napalm, a flash inside one, its sparks and its ring. SHARE_VIOLET: its flat flares on the ground)
 
 inline int shareOf(const char* name, const char* picture, bool additive)
 {
@@ -564,6 +569,10 @@ inline int shareOf(const char* name, const char* picture, bool additive)
 	}
 	if (same(name, "InfernoCannonFlareUpgraded"))
 		return SHARE_VIOLET;
+	if (same(name, "BlackNapalmSparks"))
+		return SHARE_SPARK;
+	if (same(name, "InfernoCannonRingUpgraded"))
+		return SHARE_RING;
 	bool blue = false;
 	if (starts(picture, "EXLnzFlar") && ZHRJet::roleOf(name, &blue) == ROLE_NONE)	// (the flamethrower's own glow stays as it is)
 		return SHARE_FLASH;
@@ -584,7 +593,7 @@ inline float shareAt(float light, float full, float d)
 
 /// The light a place may have before it is shared.
 /// One toxin field alone has about 0.2 to 0.35, the fields of one anthrax bomb up to 1.4: those look as they always did
-inline float shareMost(int share) { return share == SHARE_FLARE ? 0.34f : (share == SHARE_TOXIN ? 0.36f : (share == SHARE_VIOLET ? 0.90f : 1.4f)); }
+inline float shareMost(int share) { return share == SHARE_FLARE ? 0.34f : (share == SHARE_TOXIN ? 0.36f : (share == SHARE_VIOLET ? 2.0f : 1.4f)); }
 
 /// What a particle is multiplied with where the summed light is "sum"
 inline float shareGain(int share, float sum)

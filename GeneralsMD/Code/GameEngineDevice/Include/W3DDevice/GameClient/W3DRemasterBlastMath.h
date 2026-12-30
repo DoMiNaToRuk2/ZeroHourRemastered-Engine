@@ -60,7 +60,6 @@ namespace ZHRBlast
 		return s_looks[style < 0 || style >= STYLE_COUNT ? 0 : style];
 	}
 
-	const float NEUTRON_RADIUS = 70.0f;	///< the neutron shell's real blast radius (NeutronBlastBehavior in weaponobjects.ini)
 	const float NEUTRON_LIFE = 2.1f;
 
 	/// The neutron shell (shaders\clouds.hlsl, Neutron()) at age t: size, colours and times are those of the game's own fire ring
@@ -71,7 +70,7 @@ namespace ZHRBlast
 		if (!(t >= 0.0f) || t >= NEUTRON_LIFE)
 			return false;
 		ZhrCloudsMath::defaults(d, W3DREMASTER_CLOUD_BLAST);
-		const float R = 92.0f * (1.0f - expf(-(t + 0.025f) / 0.217f));	// (the ring's: 16 at first, 70 after 0.28 s, 88 when it goes)
+		const float R = 90.0f * (1.0f - expf(-(t + 0.016f) / 0.222f));	// (the ring's: small at first, 66 after 0.28 s, 86 when it goes)
 		const float reach = 150.0f;
 		d.x = x; d.y = y; d.z = groundZ;
 		d.radius = reach;
@@ -80,9 +79,9 @@ namespace ZHRBlast
 		d.shapeParams[1] = 0.45f;	// the box's middle
 		d.shapeParams[2] = t;
 		d.shapeParams[3] = 1.0f - smooth(0.40f, 0.62f, t);	// the dark puffs in it
-		// it bursts in the air like the ring (48 up) and comes down on the ground, where its foot stands at the real blast radius
-		d.shapeParams[4] = (48.0f - 14.0f * smooth(0.05f, 0.45f, t)) / reach;
-		d.shapeParams[5] = 0.32f * R / reach;
+		// it hangs in the air like the ring (48 up) and is nearly as flat (the real blast radius is 70, passed on the way)
+		d.shapeParams[4] = 48.0f / reach;
+		d.shapeParams[5] = 0.07f * R / reach;
 		const float calm = 1.0f - 0.25f * night;	// a dark map needs less light
 		const float rim = 1.0f - smooth(0.38f, 0.67f, t);
 		d.litColor[0] = 1.0f - smooth(0.06f, 0.52f, t);	// the fire inside

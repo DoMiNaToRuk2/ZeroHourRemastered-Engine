@@ -49,7 +49,7 @@ enum RemasterNeutronPart
 	REMASTER_NEUTRON_FLAME,		///< the wide orange flame of the first moment
 	REMASTER_NEUTRON_FLARE,		///< the light on the ground
 	REMASTER_NEUTRON_LENS,		///< the lens flare of the first tenths of a second
-	REMASTER_NEUTRON_MINEFLARE	///< the same light of a neutron mine (only laid on the ground properly)
+	REMASTER_NEUTRON_LAIDFLARE	///< the same light with 3D clouds off (only laid on the ground properly)
 };
 
 /// What the system RemasterNukeCloud_SkipSystem was just asked about is of a neutron shell's blast (RemasterNeutronPart).
