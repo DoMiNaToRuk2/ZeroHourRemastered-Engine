@@ -30,11 +30,15 @@ float NlSmooth(float a, float b, float x) { return smoothstep(a, b, x); }
 
 float4 NlNoise(float3 p) { return g_noise.SampleLevel(g_wrap, p, 0); }
 
+/// How white the hottest fire is (2 only: its heart, the middle of its ring and fireball glow cream-white, the cooler fire stays gold and orange)
+static float s_nlWhite = 0.0;
+
 /// Glowing fire at 0..1: dark red, orange, gold, pale yellow (never flat white: the detail has to stay)
 float3 NlFire(float h)
 {
 	h = saturate(h);
-	const float3 c = float3(1.0, 0.13 + 0.80 * h * h, 0.012 + 0.40 * h * h * h * h);
+	float3 c = float3(1.0, 0.13 + 0.80 * h * h, 0.012 + 0.40 * h * h * h * h);
+	c = lerp(c, float3(1.0, 0.94, 0.84), s_nlWhite * NlSmooth(0.55, 0.90, h));
 	return c * (h * (0.30 + 2.60 * h * h));
 }
 
@@ -474,6 +478,8 @@ MarchResult NeutronLook(uint s, float2 px, float tScene, float jit, float budget
 	const float look = g_c5[s].z, age = g_c7[s].z, R = g_c7[s].x * reach, calm = g_c4[s].x;
 	const float big = look > 2.5 ? 1.0 : 0.0, cine = look > 1.5 ? 1.0 : 0.0;
 	const float3 off = g_c6[s].xyz;
+	const float white = cine * (1.0 - big);
+	s_nlWhite = 0.34 * white;
 	const float3 orange = float3(1.0, 0.36, 0.045), gold = float3(1.0, 0.60, 0.14);
 	float3 col = 0.0;
 	float T = 1.0, lit = 0.0, heat;
@@ -525,8 +531,8 @@ MarchResult NeutronLook(uint s, float2 px, float tScene, float jit, float budget
 		const float3 nr = y.O + y.dir * along - H;
 		const float r2 = dot(nr, nr), q = r2 / 210.0;
 		const float vis = saturate((y.tEnd - along) / 14.0 + 0.9), win = saturate(1.0 - r2 / (reach * reach));
-		const float core = 1.0 - NlSmooth(0.55, 0.95, age);
-		col += (float3(1.0, 0.90, 0.64) * (1.0 * core * exp(-q * 3.4)) + gold * (0.28 * exp(-q * 0.8)) + orange * (0.26 / (1.0 + q * 0.8))) * (heart * win * win * vis);
+		const float core = 1.0 - NlSmooth(0.55 + 0.15 * white, 0.95 + 0.30 * white, age);
+		col += (lerp(float3(1.0, 0.90, 0.64), float3(1.0, 0.95, 0.86), white) * ((1.0 + 0.15 * white) * core * exp(-q * (3.4 - 0.8 * white))) + gold * (0.28 * exp(-q * 0.8)) + orange * (0.26 / (1.0 + q * 0.8))) * (heart * win * win * vis);
 	}
 	col += embers;
 	res.col = col * opacity;
