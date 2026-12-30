@@ -34,7 +34,6 @@
 #include "GameClient/GameClient.h"
 #include "GameClient/ParticleSys.h"
 #include "GameClient/RemasterNukeCloud.h"
-#include "GameClient/RemasterNewFire.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/TerrainLogic.h"
 #include "GameClient/TerrainVisual.h"
@@ -52,7 +51,7 @@ namespace
 	enum Part { PART_NONE = 0, PART_FLARE, PART_RING, PART_EXPLOSION, PART_MRING, PART_CLOUDRING, PART_STEM, PART_SHOCK };
 
 	const int FAMILY_MOAB = ZHRNuke::FAMILY_COUNT;	///< the MOAB's blast (blast rework)
-	const int FAMILY_NEUTRON = 20;	///< the neutron shell (Neutron_WeaponFX_NukeCannon; its shell of hot air is ZHRBlast::neutronAt)
+	const int FAMILY_NEUTRON = 20;	///< the neutron shell (Neutron_WeaponFX_NukeCannon; its cloud is ZHRBlast::neutronAt)
 
 	/// Which look a blast gets. The Chinese reactor uses the small nuke's systems, but only its FX list starts the stem 2 s late.
 	int styleOf(int family, int style, int part, float delay)
@@ -218,9 +217,9 @@ namespace
 		const bool neutron = !W3DRemasterFuelAir_ModEffects();
 		static const struct { const char* name; unsigned char part, neutron; } shell[] = {
 			{ "NeutronRing", PART_SHOCK, REMASTER_NEUTRON_HIDDEN }, { "NeutronLenzflare", PART_SHOCK, REMASTER_NEUTRON_LENS },
-			{ "NeutronMushroomExplosion", PART_SHOCK, REMASTER_NEUTRON_FLAME }, { "NeutronDust", PART_SHOCK, REMASTER_NEUTRON_SMOKE },
-			{ "NeutronDustRingDust", PART_SHOCK, REMASTER_NEUTRON_SMOKE }, { "NeutronFlare", PART_FLARE, REMASTER_NEUTRON_FLARE },
-			{ "AirF_AuroraBombScatterIgnite2", PART_FLARE, REMASTER_NEUTRON_HEART } };
+			{ "NeutronMushroomExplosion", PART_SHOCK, REMASTER_NEUTRON_FLAME }, { "NeutronDust", PART_SHOCK, REMASTER_NEUTRON_HIDDEN },
+			{ "NeutronDustRingDust", PART_SHOCK, REMASTER_NEUTRON_HIDDEN }, { "NeutronFlare", PART_FLARE, REMASTER_NEUTRON_FLARE },
+			{ "AirF_AuroraBombScatterIgnite2", PART_FLARE, REMASTER_NEUTRON_HIDDEN } };
 		for (size_t i = 0; neutron && i < sizeof(shell) / sizeof(shell[0]); ++i)
 			if (_stricmp(n, shell[i].name) == 0)
 			{
@@ -229,8 +228,6 @@ namespace
 				k.neutron = shell[i].neutron;
 				return k;
 			}
-		// (no part of a blast by itself: only where a shell's sparks carry it, see noteNeutronKids)
-		if (neutron && _stricmp(n, "AirF_AuroraBombExplosion") == 0) { k.neutron = REMASTER_NEUTRON_FIRE; return k; }
 		const char* rest = nullptr;
 		if (_strnicmp(n, "NukeCannon", 10) == 0) { k.family = ZHRNuke::FAMILY_SMALL; rest = n + 10; }
 		else if (_strnicmp(n, "NukeGLA", 7) == 0) { k.family = ZHRNuke::FAMILY_GLA; rest = n + 7; }
@@ -283,23 +280,27 @@ namespace
 		return false;
 	}
 
-	float s_neutronLight[3] = { 1.0f, 0.88f, 0.74f };	///< looks 1 to 3: how much of the game's own light on the ground is drawn
-	std::vector<Coord3D> s_neutronRefused;	///< looks 1 to 3: shells whose cloud found no room in this frame's list
+	float s_neutronLight[3] = { 1.0f, 0.88f, 0.74f };	///< how much of the game's own light on the ground is drawn
+	std::vector<Coord3D> s_neutronRefused;	///< shells whose cloud found no room in this frame's list
 
-	/// ... their fireball and smoke are the game's own then
+	/// ... the whole of them is the game's own particles then, as with 3D clouds off
 	bool neutronRefused(ParticleSystem* sys)
 	{
 		if (s_neutronRefused.empty())
 			return false;
+		// (a system that rides on another one's particle does not know its own place: its particles do)
 		Coord3D pos;
-		sys->getPosition(&pos);
+		if (Particle* first = sys->getFirstParticle())
+			pos = *first->getPosition();
+		else
+			sys->getPosition(&pos);
 		for (size_t i = 0; i < s_neutronRefused.size(); ++i)
 			if (fabsf(pos.x - s_neutronRefused[i].x) < 130.0f && fabsf(pos.y - s_neutronRefused[i].y) < 130.0f)
 				return true;
 		return false;
 	}
 
-	/// Neutron shell, looks 1 to 3: its dust has the colour of the ground there (sand, grass, snow), and its smoke the light of the
+	/// Neutron shell: its dust has the colour of the ground there (sand, grass, snow), and its smoke the light of the
 	/// hour (the day and night cycle darkens the drawn world, not the map's own light)
 	void neutronSurroundings(float x, float y, W3DRemasterCloudDesc& d)
 	{
@@ -393,15 +394,6 @@ namespace
 
 void RemasterNukeCloud_FrameBegin()
 {
-	// testing aid: -remasterBlastLook 0..3 (0 = the approved neutron shell, 1 to 3 = the richer ones to choose from)
-	static bool s_lookRead = false;
-	if (!s_lookRead)
-	{
-		s_lookRead = true;
-		char look[16];
-		if (commandLineValue("-remasterBlastLook", look, sizeof(look)) && look[0] >= '0' && look[0] <= '3')
-			ZHRBlast::neutronLook() = look[0] - '0';
-	}
 	demo();
 	if (TheGameClient == nullptr)
 		return;
@@ -456,14 +448,12 @@ void RemasterNukeCloud_FrameBegin()
 						(double)dl.red, (double)dl.green, (double)dl.blue, (int)TheGlobalData->m_timeOfDay, (double)night);
 			}
 			const int n = ZHRBlast::cloudAt(e.style, e.age, e.x, e.y, e.z, e.seed, night, clouds[0]) ? 1 : 0;
-			if (n > 0 && e.style == ZHRBlast::STYLE_NEUTRON && ZHRBlast::neutronLook() > 0)
+			if (n > 0 && e.style == ZHRBlast::STYLE_NEUTRON)
 				neutronSurroundings(e.x, e.y, clouds[0]);
-			else if (n > 0 && e.style == ZHRBlast::STYLE_NEUTRON && !RemasterNewFire_On())
-				clouds[0].shadeColor[0] = 0.0f;	// (the game's own white fireball sprites are drawn: no second heart on top)
 			int added = 0;
 			for (int c = 0; c < n; ++c)
 				added += W3DRemasterClouds_Add(clouds[c]) ? 1 : 0;
-			if (added < n && e.style == ZHRBlast::STYLE_NEUTRON && ZHRBlast::neutronLook() > 0)
+			if (added < n && e.style == ZHRBlast::STYLE_NEUTRON)
 			{
 				Coord3D at;
 				at.x = e.x; at.y = e.y; at.z = e.z;
@@ -516,7 +506,7 @@ Int RemasterNukeCloud_NeutronPart(const ParticleSystem* sys)
 
 void RemasterNukeCloud_NeutronLight(Real rgb[3])
 {
-	for (int c = 0; ZHRBlast::neutronLook() > 0 && c < 3; ++c)
+	for (int c = 0; c < 3; ++c)
 		rgb[c] *= s_neutronLight[c];
 }
 
@@ -543,11 +533,7 @@ Bool RemasterNukeCloud_SkipSystem(ParticleSystem* sys)
 		{
 			kid->second = s_frame;
 			noteNeutronKids(sys);	// the fireballs' own smoke
-			if (s_available && ZHRBlast::neutronLook() > 0 && !neutronRefused(sys))
-				return TRUE;	// (looks 1 to 3: the cloud is the fireball and its smoke)
-			if (s_available && k.neutron == REMASTER_NEUTRON_FIRE)
-				s_part = REMASTER_NEUTRON_FIRE;
-			return FALSE;
+			return s_available && !neutronRefused(sys);	// (the cloud is the fireball and its smoke)
 		}
 	}
 	if (k.family == ZHRNuke::FAMILY_NONE)
@@ -634,13 +620,11 @@ Bool RemasterNukeCloud_SkipSystem(ParticleSystem* sys)
 	{
 		if (covered && k.part == PART_FLARE)
 			noteNeutronKids(sys);
-		if (s_available && covered)
+		if (s_available && covered && !neutronRefused(sys))
 			s_part = k.neutron;
 		else if (covered && k.neutron == REMASTER_NEUTRON_FLARE)
 			s_part = REMASTER_NEUTRON_LAIDFLARE;
-		if (ZHRBlast::neutronLook() > 0 && (s_part == REMASTER_NEUTRON_HEART || s_part == REMASTER_NEUTRON_SMOKE) && !neutronRefused(sys))
-			return TRUE;	// (looks 1 to 3: these are in the cloud too)
-		return s_part == REMASTER_NEUTRON_HIDDEN;	// only the flat ring is drawn anew
+		return s_part == REMASTER_NEUTRON_HIDDEN;
 	}
 	// while the new cloud is drawn, the classic cap, stem, rolling ring and the huge flat additive "fireball" disc are not
 	// the lens flare keeps its first flash, then its huge white glow (it lives 23 s) would wash the cloud out

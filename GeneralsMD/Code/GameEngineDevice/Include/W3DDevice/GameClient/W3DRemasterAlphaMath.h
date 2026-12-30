@@ -16,9 +16,8 @@
 **	along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-// 0 Hour Remastered (Alpha Aurora, drawing only): test looks 1 to 3 of its bomb as one cloud of the shape W3DREMASTER_CLOUD_ALPHA
-// (shaders\clouds_alpha.hlsli, Alpha()), picked with -remasterBlastLook 1..3. Look 0 (the default) never comes here. Plain sums only,
-// no random numbers, no game headers (the offline picture harness uses it too).
+// 0 Hour Remastered (Alpha Aurora, drawing only): its bomb as one cloud of the shape W3DREMASTER_CLOUD_ALPHA (shaders\clouds_alpha.hlsli,
+// Alpha()). Plain sums only, no random numbers, no game headers (the offline picture harness uses it too).
 
 #pragma once
 
@@ -27,23 +26,22 @@
 namespace ZHRAlpha
 {
 	/// Seconds from the bomb's opening until the last smoke has gone
-	inline float life(int look) { return look >= 2 ? 6.4f : 4.4f; }
+	const float LIFE = 6.4f;
 
 	/// Fills d; false = nothing to draw. t = seconds since the bomb opened, slopeX / slopeY = the ground's rise per unit under it
-	inline bool cloudAt(float t, int look, float x, float y, float groundZ, float slopeX, float slopeY, float seed, float night, W3DRemasterCloudDesc& d)
+	inline bool cloudAt(float t, float x, float y, float groundZ, float slopeX, float slopeY, float seed, float night, W3DRemasterCloudDesc& d)
 	{
-		if (t < 0.0f || t >= life(look) || look < 1)
+		if (t < 0.0f || t >= LIFE)
 			return false;
 		ZhrCloudsMath::defaults(d, W3DREMASTER_CLOUD_ALPHA);
 		d.x = x; d.y = y; d.z = groundZ;
 		d.radius = 190.0f;	// how far its light reaches
 		d.height = 110.0f;
 		d.glowColor[0] = t;
-		d.glowColor[1] = (float)look;
-		d.glowColor[2] = night;
+		d.glowColor[1] = night;
 		d.glowRadius = 0.0f;
 		d.glowX = slopeX; d.glowY = slopeY; d.glowZ = 0.0f;
-		d.opacity = 1.0f - ZHRNuke::smooth(life(look) - 0.5f, life(look), t);
+		d.opacity = 1.0f - ZHRNuke::smooth(LIFE - 0.5f, LIFE, t);
 		d.density = 1.0f;
 		d.churn = 0.0f;
 		d.shadow = 0.0f;

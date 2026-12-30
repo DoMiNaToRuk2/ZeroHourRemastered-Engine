@@ -169,8 +169,8 @@ d3d8on11_shader(shaders/clouds.hlsl ps_main ps_5_0 clouds_ps)
 d3d8on11_shader(shaders/clouds.hlsl ps_fog ps_5_0 clouds_fog_ps)
 d3d8on11_shader(shaders/clouds.hlsl ps_blast ps_5_0 clouds_blast_ps)	# blast rework: nukes and the MOAB
 d3d8on11_shader(shaders/clouds.hlsl ps_fuelair ps_5_0 clouds_fuelair_ps)	# the Fuel Air Bomb
-d3d8on11_shader(shaders/clouds.hlsl ps_napalm ps_5_0 clouds_napalm_ps)	# black napalm, the enhanced looks
-d3d8on11_shader(shaders/clouds.hlsl ps_alpha ps_5_0 clouds_alpha_ps)	# the Alpha Aurora's bomb (test looks)
+d3d8on11_shader(shaders/clouds.hlsl ps_napalm ps_5_0 clouds_napalm_ps)	# black napalm
+d3d8on11_shader(shaders/clouds.hlsl ps_alpha ps_5_0 clouds_alpha_ps)	# the Alpha Aurora's bomb
 d3d8on11_shader(shaders/clouds.hlsl ps_lowdepth ps_5_0 clouds_lowdepth_ps)
 d3d8on11_shader(shaders/clouds.hlsl ps_upsample ps_5_0 clouds_upsample_ps)
 d3d8on11_shader(shaders/clouds.hlsl vs_fogrect vs_4_0 clouds_fogrect_vs)

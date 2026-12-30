@@ -16,10 +16,10 @@
 **	along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-// BLACK NAPALM, the enhanced looks (part of clouds.hlsl, shape 7; W3DRemasterNapalmLookMath.h sets it up): one fire standing on burning
-// liquid, marched as a volume in the small picture. Violet-blue flames with a pale lilac heart, orange ones among them, gold sparks.
-// Look 1: tall licking tongues. Look 2: the splash rolls outward over the ground first. Look 3: a turning fire storm.
-// Constants: c7 = fire radius / 100, flame height / 100, look, how hot (0..1.5); c8.xy = share of orange, smoke; c3 = splash strength,
+// BLACK NAPALM (part of clouds.hlsl, shape 7; W3DRemasterNapalmMath.h sets it up): one fire standing on burning liquid, marched as a
+// volume in the small picture. The splash of the hit rolls outward over the ground, then an open crown of violet-blue flames leans out
+// round a glowing pool with a pale lilac heart; orange flames among them, gold sparks, dust, thin dark wisps when it goes.
+// Constants: c7 = fire radius / 100, flame height / 100, 0, how hot (0..1.5); c8.xy = share of orange, smoke; c3 = splash strength,
 // splash age (s), dust; c2.rgb = burning ground (radius / 100), its strength, scorched ground; c5.xyz = the ground's slope x, y, age (s);
 // c4.x = night 0..1, c4.y = embers, c4.z = light on the ground.
 
@@ -43,8 +43,8 @@ float3 NapalmColour(float h, float orange)
 	return lerp(NapalmViolet(h), NapalmOrange(h), orange * smoothstep(0.20, 0.40, h));
 }
 
-/// Gold sparks carried up by the fire (sheets of cells facing the camera). turn: how much they circle (look 3)
-float3 NapalmEmbers(float3 O, float3 dir, float tEnd, float R, float top, float amount, float turn, float clock)
+/// Gold sparks carried up by the fire (sheets of cells facing the camera)
+float3 NapalmEmbers(float3 O, float3 dir, float tEnd, float R, float top, float amount, float clock)
 {
 	float3 sum = 0.0;
 	[unroll] for (int i = 0; i < 3; ++i)
@@ -54,7 +54,6 @@ float3 NapalmEmbers(float3 O, float3 dir, float tEnd, float R, float top, float 
 		const float size = 6.5 + 2.5 * i;
 		float2 u = float2(dot(p, g_right.xyz), dot(p, g_up.xyz));
 		const float rise = clock * (19.0 + 8.0 * i);
-		u.x += turn * (i == 1 ? 0.0 : (i - 1)) * clock * 26.0;
 		u.y -= rise;
 		u.x += 3.2 * sin(u.y * 0.075 + i * 2.1) + 1.5 * sin(u.y * 0.21 + i);
 		const float2 cell = floor(u / size);
@@ -74,68 +73,33 @@ float3 NapalmEmbers(float3 O, float3 dir, float tEnd, float R, float top, float 
 
 struct NapalmShape
 {
-	float R, H, look, hot, orange, splash, sAge, clock, ringR, ringZ, tube, column;
+	float R, H, hot, orange, splash, sAge, clock, ringR, ringZ, tube;
 	float3 off;
 };
 
 /// The fire at q: > 0 inside a flame. up: 0..1 how far up its tongue; low: large slow noise
-float NapalmField(NapalmShape f, float3 q, out float up, out float low, out float fine, out float streak, out float arms)
+float NapalmField(NapalmShape f, float3 q, out float up, out float low, out float fine, out float streak)
 {
 	const float r = length(q.xy);
-	const bool whirl = f.look > 2.5;
 	// it sways and curls more the higher it gets
 	const float4 w = g_noise.SampleLevel(g_wrap, float3(q.xy, q.z * 0.55 - f.clock * 15.0) * 0.0105 + f.off * 0.01, 0);
 	float3 p = q;
 	p.xy += (w.ra - 0.5) * (3.0 + 0.62 * q.z);
 	low = w.g;
-	const bool crown = f.look > 1.5 && !whirl;
-	const float lean = crown ? 1.0 / (1.0 + 0.40 * q.z / f.H) : 1.0;	// look 2: the flames lean outward, a crown round the heart
+	const float lean = 1.0 / (1.0 + 0.40 * q.z / f.H);	// the flames lean outward, a crown round the heart
 	p.xy *= lean;
-	float ribbon = 0.0, eye = 9.0;
-	arms = 0.0;
-	[branch] if (whirl)
-	{
-		// the whole fire turns, the higher the further round; its middle is a slim column wound out of ribbons
-		const float2 c = float2(sin(f.clock * 1.7 + 0.045 * q.z), cos(f.clock * 1.3 + 0.040 * q.z)) * (2.0 + 0.05 * q.z);
-		const float2 d = q.xy + (w.ra - 0.5) * (2.0 + 0.12 * q.z) - c;
-		const float rc = (0.22 + 0.12 * exp(-q.z * 0.09)) * f.R + 0.10 * q.z;
-		eye = length(d) / rc;
-		const float th = atan2(d.y, d.x);
-		ribbon = sin(2.0 * th + 0.135 * q.z - f.clock * 9.0) * 0.6 + sin(3.0 * th + 0.21 * q.z - f.clock * 12.5 + 1.0) * 0.4;
-		// two walls of flame wind round the whole bed like the arms of a whirlpool
-		arms = 0.5 + 0.5 * sin(2.0 * th + 4.6 * r / f.R + 0.050 * q.z - f.clock * 7.0 + (w.b - 0.5) * 2.2);
-		float sn, cs;
-		sincos(-f.clock * 2.6 - 0.022 * q.z - 1.5 * r / f.R, sn, cs);
-		p.xy = float2(cs * p.x - sn * p.y, sn * p.x + cs * p.y);
-	}
 	// tongues: long in height, drawn upwards; thin sheets and gaps between them
 	const float4 n = g_noise.SampleLevel(g_wrap, float3(p.xy * 0.0250, p.z * 0.0052 - f.clock * 0.36) + f.off * 0.013, 0);
 	const float4 m = g_noise.SampleLevel(g_wrap, float3(p.yx * 0.0480, p.z * 0.0120 - f.clock * 0.72) + f.off * 0.017, 0);
 	fine = m.r;
 	streak = 1.0 - abs(m.a * 2.0 - 1.0);
 	const float b = n.r * 0.50 + n.a * 0.22 + m.r * 0.20 + m.a * 0.08;
-	// how high it may burn here: highest inside, very uneven (single tall tongues), dying to low licks at the rim
+	// how high it may burn here: highest in a crown round the open middle, very uneven (single tall tongues), dying to low licks at the rim
 	const float e = r * lean / f.R + (w.b - 0.5) * 0.40;
 	const float4 u4 = g_noise.SampleLevel(g_wrap, float3(p.xy * 0.0115, f.clock * 0.42) + f.off * 0.021, 0);
-	float tall = f.H * (0.32 + 0.68 * smoothstep(1.02, 0.30, e)) * (0.30 + 1.45 * smoothstep(0.35, 0.85, u4.r));
-	if (whirl)
-		tall *= 0.20 + 1.00 * arms * arms * arms;
-	else if (crown)
-		tall = f.H * (0.20 - 0.14 * saturate(1.3 - f.clock) + 0.76 * smoothstep(0.30, 0.66, e) * smoothstep(1.10, 0.84, e)) * (0.30 + 1.45 * smoothstep(0.35, 0.85, u4.r));
+	const float tall = f.H * (0.20 - 0.14 * saturate(1.3 - f.clock) + 0.76 * smoothstep(0.30, 0.66, e) * smoothstep(1.10, 0.84, e)) * (0.30 + 1.45 * smoothstep(0.35, 0.85, u4.r));
 	up = q.z / max(tall, 1.0);
-	float body = b - (0.22 + 0.62 * saturate(up) + 0.60 * saturate(up - 1.0)) - 0.85 * smoothstep(0.70, 1.10, e) - (whirl ? 0.30 * (1.0 - arms) * f.column : 0.0);
-	[branch] if (whirl && eye < 1.6)
-	{
-		const float zt = q.z / (1.08 * f.H);
-		const float wind = 0.60 - 0.42 * eye * eye + 0.38 * ribbon + (b - 0.5) * 1.1 - 0.30 * zt - 1.4 * saturate(zt - 0.80) - 1.6 * (1.0 - f.column);
-		if (wind > body)
-		{
-			body = min(wind, 0.27 + 0.20 * ribbon * abs(ribbon) + 0.10 * (b - 0.5));	// (its ribbons stay apart: pale ones and violet ones)
-			up = 0.15 + 0.60 * saturate(zt);
-			streak = saturate(0.50 + 0.70 * ribbon);
-			fine = 0.5 + 0.7 * ribbon;
-		}
-	}
+	float body = b - (0.22 + 0.62 * saturate(up) + 0.60 * saturate(up - 1.0)) - 0.85 * smoothstep(0.70, 1.10, e);
 	// the splash: a roll of fire running outward over the ground
 	[branch] if (f.splash > 0.01)
 	{
@@ -177,14 +141,12 @@ MarchResult Napalm(uint s, float2 px, float tScene, float jit, float steps)
 	NapalmShape f;
 	f.R = max(g_c7[s].x * 100.0, 2.0);
 	f.H = max(g_c7[s].y * 100.0, 1.0);
-	f.look = g_c7[s].z;
 	f.hot = g_c7[s].w;
 	f.orange = g_c8[s].x;
 	f.splash = g_c3[s].x;
 	f.sAge = g_c3[s].y;
 	f.clock = g_c5[s].z;
 	f.off = g_c6[s].xyz;
-	f.column = smoothstep(0.42, 0.75, f.hot);	// (look 3: only while it burns hot)
 	{
 		const float go = 1.0 - exp(-f.sAge * 2.6);
 		f.ringR = 6.0 + (f.R * 1.02 - 6.0) * go;
@@ -212,22 +174,16 @@ MarchResult Napalm(uint s, float2 px, float tScene, float jit, float steps)
 		const float4 g = g_noise.SampleLevel(g_wrap, float3(P.xy, 7.0) * 0.0125 + f.off * 0.011, 0);
 		const float4 g2 = g_noise.SampleLevel(g_wrap, float3(P.xy, 3.0 + f.clock * 3.0) * 0.0330 + f.off * 0.007, 0);
 		const float flat = saturate(1.0 - P.z / 5.0);
-		// burning liquid that has run out over the ground: ragged tongues, bright at its edge
+		// burning liquid that has run out over the ground: it fades out softly, without a drawn edge
 		const float edge = pr / poolR + (g.r - 0.5) * 0.62 + (g2.g - 0.5) * 0.20;
-		// (look 2: it fades out softly over the ground, without a drawn edge)
-		const bool faded = f.look > 1.5 && f.look < 2.5;
 		const float softEdge = saturate((1.18 - pr / poolR - (g.r - 0.5) * 0.45) / 0.80);
-		const float wet = (faded ? softEdge * softEdge * (3.0 - 2.0 * softEdge) : smoothstep(1.02, 0.90, edge)) * flat;
-		const float rim = faded ? 0.0 : exp(-(edge - 0.90) * (edge - 0.90) * 90.0) * flat * smoothstep(0.35, 0.70, g2.r);
+		const float wet = softEdge * softEdge * (3.0 - 2.0 * softEdge) * flat;
 		const float vein = saturate(1.0 - abs(g2.a - 0.5) * 7.0);
-		res.groundKeep *= 1.0 - scorch * 0.36 * (faded ? softEdge * softEdge : smoothstep(1.16, 0.72, edge)) * (0.7 + 0.3 * g2.r) * flat;
-		float crawl = saturate(g2.r * 1.5 - 0.30);
-		if (f.look > 2.5)	// the burning liquid is drawn into the same whirl
-			crawl *= lerp(1.0, 0.35 + 1.3 * smoothstep(0.2, 0.9, 0.5 + 0.5 * sin(2.0 * atan2(P.y, P.x) + 4.6 * pr / f.R - f.clock * 7.0 + (g.b - 0.5) * 2.2)), f.column);
-		floorCol += pool * (wet * (NapalmColour(0.22 + 0.42 * crawl + 0.30 * vein, saturate((g.a - 0.52) * 5.0)) * (0.16 + 0.75 * crawl * crawl + 0.55 * vein * vein))
-			+ rim * NapalmColour(0.62 + 0.30 * g2.r, saturate((g.a - 0.40) * 5.0)) * 0.50);
-		if (f.look > 1.5 && f.look < 2.5)	// the open crown shows its pale heart: a glowing pool
-			floorCol += pool * wet * saturate(f.hot * 1.6 - 0.6) * exp(-pr * pr / (0.30 * f.R * f.R)) * NapalmViolet(0.62 + 0.40 * crawl) * (0.22 + 0.50 * crawl);
+		res.groundKeep *= 1.0 - scorch * 0.36 * softEdge * softEdge * (0.7 + 0.3 * g2.r) * flat;
+		const float crawl = saturate(g2.r * 1.5 - 0.30);
+		floorCol += pool * wet * (NapalmColour(0.22 + 0.42 * crawl + 0.30 * vein, saturate((g.a - 0.52) * 5.0)) * (0.16 + 0.75 * crawl * crawl + 0.55 * vein * vein));
+		// the open crown shows its pale heart: a glowing pool
+		floorCol += pool * wet * saturate(f.hot * 1.6 - 0.6) * exp(-pr * pr / (0.30 * f.R * f.R)) * NapalmViolet(0.62 + 0.40 * crawl) * (0.22 + 0.50 * crawl);
 		// embers glow on in it when the flames have gone
 		const float seed2 = g_noise.SampleLevel(g_wrap, float3(P.xy, 11.0) * 0.0900 + f.off * 0.007, 0).r;
 		floorCol += scorch * scorch * dying * smoothstep(0.60, 0.74, seed2) * smoothstep(1.0, 0.6, edge) * flat * (0.6 + 0.4 * sin(f.clock * 5.0 + g.r * 40.0)) * lerp(float3(0.42, 0.18, 0.80), float3(1.10, 0.46, 0.07), smoothstep(0.42, 0.50, g.a)) * 0.8;
@@ -267,8 +223,8 @@ MarchResult Napalm(uint s, float2 px, float tScene, float jit, float steps)
 	}
 
 	// --- the flames
-	const float topZ = f.H * (f.look > 2.5 ? 1.25 : 1.55) + 6.0;
-	const float side = max(f.R * (f.look > 1.5 && f.look < 2.5 ? 1.58 : 1.16), f.splash > 0.01 ? f.ringR + 1.7 * f.tube : 0.0);
+	const float topZ = f.H * 1.55 + 6.0;
+	const float side = max(f.R * 1.58, f.splash > 0.01 ? f.ringR + 1.7 * f.tube : 0.0);
 	float t0, t1;
 	FuelLayer(O, dir, topZ, side, tEnd, t0, t1);
 	[branch] if (t1 > t0)
@@ -278,36 +234,32 @@ MarchResult Napalm(uint s, float2 px, float tScene, float jit, float steps)
 		[loop] for (int k = 0; k < stepsMax && t < t1 && T > 0.03; ++k)
 		{
 			const float3 q = O + dir * t;
-			float up, low, fine, streak, arms;
-			const float body = NapalmField(f, q, up, low, fine, streak, arms) - 0.36 * (1.0 - saturate(f.hot)) - 1.1 * dying * dying;
+			float up, low, fine, streak;
+			const float body = NapalmField(f, q, up, low, fine, streak) - 0.36 * (1.0 - saturate(f.hot)) - 1.1 * dying * dying;
 			float step = body < -0.30 ? 2.1 * minStep : minStep;
 			[branch] if (body > -0.16)
 			{
 				const float soft = saturate((tEnd - t) * 0.22);
-				float skirt = 1.0, veil = 0.13;
-				if (f.look > 1.5 && f.look < 2.5)
-				{
-					// its foot melts into the ground: the lower and the further out, the softer and thinner the flames
-					const float foot = exp(-max(q.z, 0.0) / (0.27 * f.H + 4.0)), out_ = length(q.xy) / f.R + (low - 0.5) * 0.40;
-					veil = 0.13 + 0.33 * foot * smoothstep(0.35, 0.90, out_);
-					skirt = lerp(1.0, smoothstep(1.06, 0.36, out_), foot) * lerp(1.0, saturate(0.25 + q.z / 7.0), smoothstep(0.45, 0.95, out_));
-				}
-				const float a = smoothstep(0.0, veil, body) * soft * skirt * (f.look > 2.5 ? 1.0 - 0.65 * smoothstep(0.62, 1.10, q.z / f.H) : 1.0);
+				// its foot melts into the ground: the lower and the further out, the softer and thinner the flames
+				const float foot = exp(-max(q.z, 0.0) / (0.27 * f.H + 4.0)), out_ = length(q.xy) / f.R + (low - 0.5) * 0.40;
+				const float veil = 0.13 + 0.33 * foot * smoothstep(0.35, 0.90, out_);
+				const float skirt = lerp(1.0, smoothstep(1.06, 0.36, out_), foot) * lerp(1.0, saturate(0.25 + q.z / 7.0), smoothstep(0.45, 0.95, out_));
+				const float a = smoothstep(0.0, veil, body) * soft * skirt;
 				[branch] if (a > 0.003)
 				{
 					const float r = length(q.xy) / f.R;
 					// hot at its foot and inside, cooling to the tips; fine dark folds
-					float h = 0.12 + 1.35 * body + 0.22 * (fine - 0.5) - 0.30 * up + 0.34 * streak * streak * streak + (f.look > 1.5 ? 0.42 : 0.64) * saturate(1.0 - 1.2 * r * r - 0.5 * r) * saturate(f.hot) * saturate(1.2 - up);
+					float h = 0.12 + 1.35 * body + 0.22 * (fine - 0.5) - 0.30 * up + 0.34 * streak * streak * streak + 0.42 * saturate(1.0 - 1.2 * r * r - 0.5 * r) * saturate(f.hot) * saturate(1.2 - up);
 					h *= 0.80 + 0.20 * saturate(f.hot);
-					h = min(h, f.look > 2.5 ? 0.84 : 0.92);	// pale lilac at most, its folds stay visible
+					h = min(h, 0.92);	// pale lilac at most, its folds stay visible
 					// some tongues burn orange low down and turn violet on their way up
 					const float4 big = g_noise.SampleLevel(g_wrap, float3(q.xy, q.z * 0.30 - f.clock * 9.0) * 0.0066 + f.off * 0.029, 0);
-					const float pick = smoothstep(0.53, 0.64, big.g * 0.72 + low * 0.28 + 0.10 * arms + (f.orange - 0.35) * 0.55 + 0.16 * r - 0.05);
-					const float orange = saturate(pick * (1.35 - 1.15 * up) + 0.0);
+					const float pick = smoothstep(0.53, 0.64, big.g * 0.72 + low * 0.28 + (f.orange - 0.35) * 0.55 + 0.16 * r - 0.05);
+					const float orange = saturate(pick * (1.35 - 1.15 * up));
 					const float3 E = NapalmColour(h, orange) * (0.55 + 0.75 * saturate(h));
 					const float ext = a * (0.125 + 0.08 * saturate(1.0 - h));
 					const float sT = exp(-ext * minStep);
-					col += T * (1.0 - sT) * E * (f.look > 2.5 ? 1.40 : 1.50);
+					col += T * (1.0 - sT) * E * 1.50;
 					T *= sT;
 				}
 			}
@@ -338,7 +290,7 @@ MarchResult Napalm(uint s, float2 px, float tScene, float jit, float steps)
 	col += float3(0.150, 0.075, 0.360) * (0.42 * saturate(f.hot) * exp(-b2 * 0.95) * wide * vis * flick);
 	const float embers = g_c4[s].y;
 	[branch] if (embers > 0.01)
-		col += NapalmEmbers(O, dir, tEnd, f.R * 1.15, topZ * 1.25, embers, f.look > 2.5 ? 1.0 : 0.0, f.clock) * (0.45 + 0.55 * T);
+		col += NapalmEmbers(O, dir, tEnd, f.R * 1.15, topZ * 1.25, embers, f.clock) * (0.45 + 0.55 * T);
 	res.col = col * opacity;
 	res.cover = (1.0 - T) * opacity;
 	res.groundKeep = lerp(1.0, res.groundKeep, opacity);

@@ -15,12 +15,9 @@
 **	You should have received a copy of the GNU General Public License
 **	along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
-// 0 Hour Remastered (black napalm, the enhanced looks): the game side of W3DRemasterNapalmLookMath.h. DRAWING ONLY: reads the black
-// napalm particle systems while they are drawn; no random numbers, nothing the game logic reads. TESTING AID so far: without
-// -remasterBlastLook 1..3 on the command line nothing of it runs and black napalm is drawn as approved (W3DRemasterFireArtMath.h).
-//
-// To drop it: delete W3DRemasterNapalmLook.h/.cpp, W3DRemasterNapalmLookMath.h, clouds_napalm.hlsli and every line that names them.
-// To drop one look only: its LOOK_ value in W3DRemasterNapalmLookMath.h and its "f.look" branches in clouds_napalm.hlsli.
+// 0 Hour Remastered (black napalm): the game side of W3DRemasterNapalmMath.h. DRAWING ONLY: reads the black napalm particle systems while
+// they are drawn; no random numbers, nothing the game logic reads. A fire that gets no cloud (3D clouds off, too many fires, no room in
+// the frame's cloud list) is drawn as flame pictures at the game's own particles: W3DRemasterFireArtMath.h, blackPuffs.
 
 #pragma once
 
@@ -31,13 +28,11 @@
 
 class ParticleSystem;
 
-/// 0 = the approved look
-int W3DRemasterNapalmLook_Look();
 /// Once a drawn frame: follows the fires, hands one cloud each to the renderer, adds burning drops to puffs (the fire art's sprites)
-void W3DRemasterNapalmLook_Frame(const std::list<ParticleSystem*>& systems, std::vector<ZHRJet::Puff>& puffs);
+void W3DRemasterNapalm_Frame(const std::list<ParticleSystem*>& systems, std::vector<ZHRJet::Puff>& puffs);
 /// Is this system's fire drawn as that cloud (its own puffs are not drawn then)?
-bool W3DRemasterNapalmLook_Owns(ParticleSystem* sys);
+bool W3DRemasterNapalm_Owns(ParticleSystem* sys);
 /// Is there such a fire within reach of this place?
-bool W3DRemasterNapalmLook_Near(float x, float y, float reach);
+bool W3DRemasterNapalm_Near(float x, float y, float reach);
 /// A new map
-void W3DRemasterNapalmLook_Forget();
+void W3DRemasterNapalm_Forget();

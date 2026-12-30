@@ -43,8 +43,7 @@ const int PLUMES = 4, FUELS = 2, BURSTS = 2, BURST_AGES = 4, BLACKS = 2;	///< (B
 
 /// What a particle system is here (0 = nothing; numbered after ZHRJet::Role, both live in one table)
 enum Role { BLACK_NONE = 0, BLACK_FIRST = 16, BLACK_FIRE = BLACK_FIRST, BLACK_STORM, BLACK_RING, BLACK_FIELD, BLACK_TRAIL,
-	SCUD_FIRE, SCUD_VAPOUR, SCUD_SMOKE,	///< (what a SCUD Storm warhead throws up; told by its effect list, not by name)
-	NEUTRON_HEART, NEUTRON_FIRE, NEUTRON_SMOKE };	///< (a neutron shell's: RemasterNukeCloud_NeutronPart)
+	SCUD_FIRE, SCUD_VAPOUR, SCUD_SMOKE };	///< (what a SCUD Storm warhead throws up; told by its effect list, not by name)
 
 inline int roleOf(const char* name)
 {
@@ -499,62 +498,9 @@ inline int scudPuffs(int role, const float* pos, float full, float age, float al
 	return 1;
 }
 
-/// The game's own neutron shell with better pictures: the white-hot sparks and the fireball they turn into are rolling fire that covers
-/// what is behind it (hundreds of them no longer add up to a flat white ball), its dark puffs are lumpy smoke. Places, times and
-/// colours are the particles'. full = the drawn width, life = the particle's life in seconds. Returns the puffs.
-inline int neutronPuffs(int role, const float* pos, float full, float age, float life, float alpha, unsigned id, const float* sun, Puff* out)
-{
-	const float r0 = rnd(id, 51), r1 = rnd(id, 52), r2 = rnd(id, 53), t = age * life;
-	Puff& p = *out;
-	set3(p.pos, pos[0], pos[1], pos[2]);
-	set3(p.axis, 0.0f, 0.0f, 0.0f);
-	if (role == NEUTRON_SMOKE)
-	{
-		const bool clump = r2 < 0.42f;	// dark clumps with thin smoke between them
-		float k = (clump ? 1.95f : 0.45f) * alpha;
-		k = k > 0.95f ? 0.95f : k;
-		if (k <= 0.01f)
-			return 0;
-		p.size = 3.0f + full * (clump ? 1.05f + 0.35f * r1 : 1.5f) + 4.0f * t;
-		p.cell = (unsigned char)(ART_SMOKE + (int)(id % 3u));
-		p.turn = (unsigned char)(r0 * 255.0f + 24.0f * t * (r1 - 0.5f));
-		const float lit = 0.12f * (1.0f - smooth(0.05f, 0.50f, t)), grey = (0.75f + 0.5f * r1) * (0.45f + 0.55f * (0.30f * sun[0] + 0.59f * sun[1] + 0.11f * sun[2]));	// (lit by the fire round it at first)
-		p.rgba[0] = k * (0.33f * grey + lit);
-		p.rgba[1] = k * (0.305f * grey + 0.36f * lit);
-		p.rgba[2] = k * (0.285f * grey + 0.05f * lit);
-		p.rgba[3] = k;
-		return 1;
-	}
-	float burnt, gone;
-	if (role == NEUTRON_HEART)
-	{
-		gone = smooth(0.42f, 0.62f, age) * (1.0f - smooth(0.88f, 1.0f, age));	// (the game lights them after 0.4 s)
-		p.size = 21.0f + 12.0f * r1;
-		burnt = 0.2f + 1.2f * r2;
-	}
-	else
-	{
-		gone = 1.0f - smooth(0.32f + 0.24f * r1, 0.70f + 0.22f * r1, t);
-		if (id % 2u != 0)
-			return 0;
-		gone *= 0.80f;
-		p.size = 8.0f + full * (0.27f + 0.23f * r1);
-		p.pos[0] += (r2 - 0.5f) * 0.45f * p.size;	// (the game's lie on a few straight lines: a seam showed)
-		p.pos[1] += (r0 - 0.5f) * 0.45f * p.size;
-		p.pos[2] += 5.0f * t * t;
-		burnt = 0.4f + 2.6f * t + 1.2f * r2;	// yellow, orange, then torn soot
-	}
-	if (gone <= 0.01f)
-		return 0;
-	p.cell = (unsigned char)(ART_FUEL + (int)(id / 6u % 2u) * BILLOW_AGES + (burnt > 7.0f ? 7 : (int)burnt));
-	p.turn = (unsigned char)(r0 * 255.0f + 40.0f * t * (r1 - 0.5f));
-	tint(p, gone * (1.0f - 0.35f * r2), (role == NEUTRON_HEART ? 0.55f : 0.34f) * gone);	// (half of it adds up: yellow-hot in the middle, soft at its edge)
-	return 1;
-}
-
 /// Which light a system's particles share (0 = none, they are drawn as they are)
 enum Share { SHARE_NONE = 0, SHARE_FLARE, SHARE_TOXIN, SHARE_ANTHRAX, SHARE_FIRE, SHARE_VIOLET, SHARE_COUNT,
-	SHARE_NAPALM, SHARE_FLASH, SHARE_SPARK, SHARE_RING, SHARE_STORM_EMBER };	///< (these have no sum: a fire of black napalm, a flash inside one, its sparks and its ring. SHARE_VIOLET: its flat flares on the ground)
+	SHARE_NAPALM, SHARE_FLASH, SHARE_SPARK, SHARE_RING, SHARE_STORM_EMBER };	///< (these have no sum: a fire of black napalm, a flash inside one, its sparks, its ring and its storm's embers. SHARE_VIOLET: its flat flares on the ground)
 
 inline int shareOf(const char* name, const char* picture, bool additive)
 {
@@ -573,6 +519,8 @@ inline int shareOf(const char* name, const char* picture, bool additive)
 		return SHARE_SPARK;
 	if (same(name, "InfernoCannonRingUpgraded"))
 		return SHARE_RING;
+	if (same(name, "FireStormMainEmbersUpgraded"))
+		return SHARE_STORM_EMBER;
 	bool blue = false;
 	if (starts(picture, "EXLnzFlar") && ZHRJet::roleOf(name, &blue) == ROLE_NONE)	// (the flamethrower's own glow stays as it is)
 		return SHARE_FLASH;

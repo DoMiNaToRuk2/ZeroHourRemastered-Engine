@@ -423,7 +423,7 @@ namespace AuroraArt {
         const float q=(t-a)/(b-a);
         return 1.f-q*q*(3.f-2.f*q);
     }
-    enum Layer { Ordinary, Hot, Ash, Rim, Mist, AlphaHot, AlphaAsh, AlphaSpark };	///< (Alpha...: only in the Alpha Aurora's own blast, the neutron shell uses the same systems)
+    enum Layer { Ordinary, Hot, Ash, Rim, Mist, AlphaHot, AlphaOuter, AlphaAsh, AlphaSpark };	///< (Alpha...: only in the Alpha Aurora's own blast, the neutron shell uses the same systems)
     static void shade(Layer layer, Particle* p, Vector4& c, Real& radius, uint8& angle)
     {
         const float age = p->m_lifetime > p->getLifetimeLeft() ? float(p->m_lifetime-p->getLifetimeLeft()) : 0.f;
@@ -453,7 +453,7 @@ namespace AuroraArt {
         case Mist:
             c.W*=.58f;
             break;
-        case AlphaHot: {
+        case AlphaHot: case AlphaOuter: {
             // The fireball. The particles keep the game's places, sizes and timing. Each one covers part of what burns behind
             // it instead of only adding light: a hundred overlapping balls then stay yellow and orange fire with
             // rolling detail, where they used to add up to a flat white-yellow blob. Some burn darker and redder than others.
@@ -464,7 +464,7 @@ namespace AuroraArt {
             radius*=.60f+.14f*v;
             c.X*=light; c.Y*=light*(1.14f+.08f*w); c.Z*=light*(1.05f+.16f*w);
             c.W*=1.1f*tail;
-            if (W3DRemasterFuelAir_AlphaLook() > 0) { c.X*=.86f; c.Y*=.66f; c.Z*=.55f; }	// (test looks: only the outer flames of the cloud's fireball)
+            if (layer==AlphaOuter) { c.X*=.86f; c.Y*=.66f; c.Z*=.55f; }	// (redder: with its cloud drawn they are only the outer flames of the fireball)
             break;
         }
         case AlphaSpark:	// the hot white sparks that light it: a shade less, so that they stay sparks
@@ -1305,7 +1305,7 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
                     moabAge = now > sys->getStartFrame() ? float(now - sys->getStartFrame()) / float(LOGICFRAMES_PER_SECOND) : 0.f;
                 }
             } else if (first == 'a') {
-                if (!_stricmp(tag,"AirF_AuroraBombExplosion")) aurora=W3DRemasterFuelAir_IsAlphaAurora(sys) ? AuroraArt::AlphaHot : AuroraArt::Hot;
+                if (!_stricmp(tag,"AirF_AuroraBombExplosion")) aurora=!W3DRemasterFuelAir_IsAlphaAurora(sys) ? AuroraArt::Hot : W3DRemasterFuelAir_AlphaCloudOver(sys) ? AuroraArt::AlphaOuter : AuroraArt::AlphaHot;
                 else if (!_stricmp(tag,"AirF_AuroraBombScatterIgnite2") || !_stricmp(tag,"AirF_AuroraBombScatterIgnite1")) { if (W3DRemasterFuelAir_IsAlphaAurora(sys)) aurora=AuroraArt::AlphaSpark; }
                 else if (!_stricmp(tag,"AirF_AuroraDustRing")) aurora=AuroraArt::Rim;
                 else if (!_stricmp(tag,"AirF_AuroraBombGas1") || !_stricmp(tag,"AirF_AuroraBombGas")) aurora=AuroraArt::Mist;

@@ -16,7 +16,7 @@
 **	along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-// 0 Hour Remastered (black napalm, the enhanced looks; drawing only): one burning place as one cloud of the shape
+// 0 Hour Remastered (black napalm; drawing only): one burning place as one cloud of the shape
 // W3DREMASTER_CLOUD_NAPALM (shaders\clouds_napalm.hlsli). Plain sums only, no random numbers, no game headers (the offline picture
 // harness uses it too).
 
@@ -25,10 +25,8 @@
 #include "W3DDevice/GameClient/W3DRemasterFireArtMath.h"
 #include "W3DDevice/GameClient/W3DRemasterNukeCloudMath.h"
 
-namespace ZHRNapalmLook
+namespace ZHRNapalm
 {
-	enum Look { LOOK_APPROVED = 0, LOOK_RICHER, LOOK_CINEMATIC, LOOK_MAXIMUM, LOOK_COUNT };
-
 	/// How a place burns now, read from the game's own particles there (each 0..1)
 	struct Fire
 	{
@@ -43,32 +41,32 @@ namespace ZHRNapalmLook
 		float many;		///< several hits burn here
 	};
 
-	const float WAVE = 1.25f;	///< look 2: seconds from one roll of fire over the ground to the next
-	const float SMOKE_STAYS = 3.0f;	///< look 2: seconds its thin smoke curls on after the fire
+	const float WAVE = 1.25f;	///< seconds from one roll of fire over the ground to the next
+	const float SMOKE_STAYS = 3.0f;	///< seconds its thin smoke curls on after the fire
 
 	/// Fills the cloud of this fire; false = nothing to draw
-	inline bool cloudAt(int look, const Fire& f, float x, float y, float z, float slopeX, float slopeY, float seed, float night, W3DRemasterCloudDesc& d)
+	inline bool cloudAt(const Fire& f, float x, float y, float z, float slopeX, float slopeY, float seed, float night, W3DRemasterCloudDesc& d)
 	{
 		using ZHRNuke::smooth;
 		// a hit blazes up at once, sooner than its particles tell
 		const float punch = f.struck * smooth(0.0f, 0.06f, f.hit) * (1.0f - smooth(0.4f, 0.8f, f.hit));
 		const float main = f.main > punch ? f.main : punch, most = main > f.storm ? main : f.storm;
 		const float late = (0.38f + 0.22f * f.many) * f.low, hot = most > late ? most : late;
-		const float dies = 1.0f - smooth(0.0f, look == LOOK_CINEMATIC ? SMOKE_STAYS : 1.8f, f.gone);
-		const float smoke = (look == LOOK_CINEMATIC ? 1.3f + 1.5f * smooth(0.0f, 0.9f, f.gone) : 0.45f) * smooth(0.5f, 1.8f, f.age) * dies;
+		const float dies = 1.0f - smooth(0.0f, SMOKE_STAYS, f.gone);
+		const float smoke = (1.3f + 1.5f * smooth(0.0f, 0.9f, f.gone)) * smooth(0.5f, 1.8f, f.age) * dies;
 		if (hot < 0.01f && dies < 0.01f)
 			return false;
 		ZhrCloudsMath::defaults(d, W3DREMASTER_CLOUD_NAPALM);
-		const float splashLife = look == LOOK_CINEMATIC ? 1.15f : 0.75f;
-		float splash = (1.0f - smooth(0.45f * splashLife, splashLife, f.hit)) * smooth(0.0f, 0.06f, f.hit) * (look == LOOK_CINEMATIC ? 1.0f : 0.55f), wave = f.hit;
-		if (look == LOOK_CINEMATIC && f.hit > splashLife)	// it keeps rolling outward, wave after wave
+		const float splashLife = 1.15f;
+		float splash = (1.0f - smooth(0.45f * splashLife, splashLife, f.hit)) * smooth(0.0f, 0.06f, f.hit), wave = f.hit;
+		if (f.hit > splashLife)	// it keeps rolling outward, wave after wave
 		{
 			wave = fmodf(f.hit - splashLife, WAVE);
 			splash = 0.85f * smooth(0.0f, 0.20f, wave) * (1.0f - smooth(0.60f * WAVE, WAVE, wave)) * smooth(0.75f, 0.95f, most) * 1.18f;
 		}
 		const float open = 1.0f - expf(-f.age * 8.0f);	// it runs out over the ground
 		const float R = ((28.0f + 3.0f * f.many + 11.0f * main) * (1.0f - f.storm) + 58.0f * f.storm + 0.8f * f.wide) * (0.30f + 0.70f * open);
-		const float H = ((24.0f + 6.0f * f.many + 26.0f * main) * (1.0f - f.storm) + 58.0f * f.storm) * (0.35f + 0.65f * open) * (look == LOOK_CINEMATIC ? 1.0f + 0.7f * (f.gone < 3.0f ? f.gone / 3.0f : 1.0f) : 1.12f);	// (look 2: its smoke climbs on)
+		const float H = ((24.0f + 6.0f * f.many + 26.0f * main) * (1.0f - f.storm) + 58.0f * f.storm) * (0.35f + 0.65f * open) * (1.0f + 0.7f * (f.gone < 3.0f ? f.gone / 3.0f : 1.0f));	// (its smoke climbs on)
 		d.x = x;
 		d.y = y;
 		d.z = z;
@@ -79,13 +77,13 @@ namespace ZHRNapalmLook
 		d.seed = seed;
 		d.shapeParams[0] = 0.01f * R;
 		d.shapeParams[1] = 0.01f * H;
-		d.shapeParams[2] = (float)look;
+		d.shapeParams[2] = 0.0f;
 		d.shapeParams[3] = hot;
-		d.shapeParams[4] = 0.20f + 0.20f * f.low * (1.0f - main) * (1.0f - f.storm) + 0.24f * f.storm + (look == LOOK_CINEMATIC ? 0.06f : 0.0f);	// share of orange flames
+		d.shapeParams[4] = 0.26f + 0.20f * f.low * (1.0f - main) * (1.0f - f.storm) + 0.24f * f.storm;	// share of orange flames
 		d.shapeParams[5] = smoke;
 		d.shadeColor[0] = splash;
 		d.shadeColor[1] = wave < 4.0f ? wave : 4.0f;
-		d.shadeColor[2] = look == LOOK_RICHER ? 0.0f : 1.0f - smooth(0.35f, 1.25f, f.hit);	// dust
+		d.shadeColor[2] = 1.0f - smooth(0.35f, 1.25f, f.hit);	// dust
 		d.litColor[0] = 0.01f * R * 0.98f;
 		d.litColor[1] = smooth(0.0f, 0.15f, f.hit) * (0.12f + 0.88f * hot) * smooth(0.0f, 0.35f, hot);
 		d.litColor[2] = smooth(0.5f, 1.6f, f.age) * dies;
@@ -93,12 +91,12 @@ namespace ZHRNapalmLook
 		d.glowY = slopeY;
 		d.glowZ = f.age;
 		d.glowColor[0] = night;
-		d.glowColor[1] = (look == LOOK_MAXIMUM ? 1.0f : look == LOOK_CINEMATIC ? 0.85f : 0.65f) * smooth(0.15f, 0.7f, f.age) * (0.45f + 0.55f * hot) * smooth(0.0f, 0.30f, hot);
+		d.glowColor[1] = 0.85f * smooth(0.15f, 0.7f, f.age) * (0.45f + 0.55f * hot) * smooth(0.0f, 0.30f, hot);
 		d.glowColor[2] = 1.0f * hot + 0.55f * splash;
 		return true;
 	}
 
-	const int DROPS = 24, DROP_PUFFS = DROPS * 4;	///< looks 2 and 3: burning drops thrown out by the hit, each with a tail
+	const int DROPS = 24, DROP_PUFFS = DROPS * 4;	///< burning drops thrown out by the hit, each with a tail
 
 	/// t = seconds since the hit. Returns the puffs (sprites of the fire art)
 	inline int dropsAt(float t, float x, float y, float z, unsigned seed, ZHRJet::Puff* out)
@@ -131,41 +129,6 @@ namespace ZHRNapalmLook
 				p.rgba[0] = k * (1.0f - 0.45f * v);
 				p.rgba[1] = k * (0.62f - 0.40f * v);
 				p.rgba[2] = k * (0.18f + 0.82f * v);
-				p.rgba[3] = 0.0f;
-			}
-		}
-		return n;
-	}
-
-	const int ORBITS = 30, ORBIT_PUFFS = ORBITS * 3;	///< look 3: gold sparks that circle up round the fire
-
-	inline int orbitsAt(float t, float strength, float R, float H, float x, float y, float z, unsigned seed, ZHRJet::Puff* out)
-	{
-		int n = 0;
-		if (strength < 0.02f)
-			return 0;
-		for (int i = 0; i < ORBITS; ++i)
-		{
-			const float r1 = ZHRJet::rnd(seed, 900 + i), r2 = ZHRJet::rnd(seed, 940 + i), r3 = ZHRJet::rnd(seed, 980 + i);
-			const float life = 1.1f + 0.9f * r1, u = fmodf(t / life + r2, 1.0f), climb = 1.35f * H / life, turn = 3.4f + 1.8f * r3;
-			const float k0 = strength * ZHRNuke::smooth(0.0f, 0.15f, u) * (1.0f - ZHRNuke::smooth(0.60f, 1.0f, u));
-			for (int j = 0; j < 3; ++j)
-			{
-				const float s = u * life - 0.035f * (float)j;
-				if (s <= 0.0f)
-					continue;
-				const float a = 6.2831853f * r3 + turn * (t - 0.035f * (float)j), r = R * (0.95f - 0.45f * r1 * s / life - 0.20f * r2);
-				const float vh = r * turn, len = sqrtf(vh * vh + climb * climb), half = 3.2f, k = k0 * (1.0f - 0.30f * (float)j);
-				ZHRJet::Puff& p = out[n++];
-				ZHRJet::set3(p.pos, x + cosf(a) * r, y + sinf(a) * r, z + 3.0f + climb * s);
-				ZHRJet::set3(p.axis, -sinf(a) * vh / len * half, cosf(a) * vh / len * half, climb / len * half);
-				p.size = (1.7f - 0.35f * (float)j) * (0.7f + 0.7f * r2);
-				p.cell = ZHRArt::ART_GLOW;
-				p.turn = 0;
-				p.plane[0] = 0.0f;
-				p.rgba[0] = k * 1.0f;
-				p.rgba[1] = k * (0.62f - 0.12f * (float)j);
-				p.rgba[2] = k * 0.16f;
 				p.rgba[3] = 0.0f;
 			}
 		}

@@ -75,8 +75,8 @@ set(GAMEENGINEDEVICE_SRC
     Include/W3DDevice/GameClient/W3DRemasterBlastMath.h
     Include/W3DDevice/GameClient/W3DRemasterFuelAir.h
     Include/W3DDevice/GameClient/W3DRemasterFuelAirMath.h
-    Include/W3DDevice/GameClient/W3DRemasterNapalmLook.h
-    Include/W3DDevice/GameClient/W3DRemasterNapalmLookMath.h
+    Include/W3DDevice/GameClient/W3DRemasterNapalm.h
+    Include/W3DDevice/GameClient/W3DRemasterNapalmMath.h
     Include/W3DDevice/GameClient/W3DRemasterEmpMath.h
     Include/W3DDevice/GameClient/W3DRemasterTruckMath.h
     Include/W3DDevice/GameClient/W3DRemasterShockwaves.h
@@ -209,7 +209,7 @@ set(GAMEENGINEDEVICE_SRC
     Source/W3DDevice/GameClient/W3DRemasterGasSink.cpp
     Source/W3DDevice/GameClient/W3DRemasterNewFire.cpp
     Source/W3DDevice/GameClient/W3DRemasterFuelAir.cpp
-    Source/W3DDevice/GameClient/W3DRemasterNapalmLook.cpp
+    Source/W3DDevice/GameClient/W3DRemasterNapalm.cpp
     Source/W3DDevice/GameClient/W3DRemasterNukeCloud.cpp
     Source/W3DDevice/GameClient/W3DRemasterPulse.cpp
     Source/W3DDevice/GameClient/W3DRemasterShockwaves.cpp

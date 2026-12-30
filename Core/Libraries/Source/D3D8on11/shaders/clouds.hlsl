@@ -692,144 +692,6 @@ MarchResult March(uint s, float2 px, float tScene, float jit, float jit2, int st
 	return r;
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
-// NEUTRON SHELL (a BLAST with churn 5; ZHRBlast::neutronAt sets it up): the game's own fire ring as a low lens of hot air, seen
-// through: a bright ragged golden rim, orange fire rolling inside that burns off to clear air, soft where it meets the ground and
-// the units. Its white-hot heart and the light of the fireball that follows are here too; the fireball and the smoke themselves are
-// the game's particles (W3DRemasterFireArtMath.h, neutronPuffs). Constants: c7.x = shell radius, c7.w = dark puffs, c8.xy = height
-// of its middle, its half height (all / reach); c2 = fire inside, rim, film; c3 = heart, light round the heart, light at the shell's foot; c5.xy = the
-// heart's height and radius.
-MarchResult Neutron(uint s, float2 px, float tScene, float jit, int steps)
-{
-	MarchResult res;
-	const float3 D = (px.x * g_k.x + g_k.y) * g_right.xyz + (px.y * g_k.z + g_k.w) * g_up.xyz + g_fwd.xyz;
-	const float lenW = length(D);
-	const float3 dir = D / lenW;
-	const float3 O = g_camPos.xyz - g_c0[s].xyz;	// everything relative to the foot
-	const float reach = g_c0[s].w, opacity = g_c1[s].w;
-	const float R = g_c7[s].x * reach, age = g_c7[s].z;
-	const float fire = g_c2[s].x, rimK = g_c2[s].y, film = g_c2[s].z;
-	const float heart = g_c3[s].x, fireLight = g_c3[s].y, foot = g_c3[s].z;
-	const float3 off = g_c6[s].xyz;
-	const float3 gold = float3(1.0, 0.56, 0.10), orange = float3(1.0, 0.30, 0.035);
-	const float tEnd = tScene * lenW;	// world units along dir
-
-	// the shell is flatter than a ball: work in a space stretched upwards, where it is one
-	const float3 C = float3(0.0, 0.0, g_c8[s].x * reach), sq = float3(1.0, 1.0, g_c7[s].x / g_c8[s].y);
-	const float3 o = (O - C) * sq, d = dir * sq;
-	const float a = dot(d, d), mid = -dot(o, d) / a;
-	const float b = length(o + d * mid), chord2 = R * R - b * b;
-	const float halfT = sqrt(max(chord2, 0.0) / a);
-	const float t0 = mid - halfT, t1 = mid + halfT;
-	const float soft = 0.10 * R + 2.0;
-	const float hot = 1.0 - smoothstep(0.22, 0.58, age);	// golden while it is young, orange when it goes
-	float3 col = 0.0;
-	float T = 1.0, lit = 0.0;
-
-	// --- the fire inside: billows that grow with the shell, torn open from the middle until only air is left
-	const float in0 = max(t0, 0.5), in1 = min(t1, tEnd);
-	[branch] if (in1 > in0 && fire > 0.003)
-	{
-		const float len = in1 - in0, dt = len / steps;
-		[loop] for (int k = 0; k < steps && T > 0.05; ++k)
-		{
-			const float3 q = (o + d * (in0 + (k + 0.30 + 0.40 * jit) * dt)) / R;	// 0 = the middle, 1 = the shell
-			const float r = length(q);
-			const float3 nq = q * (0.42 - 0.10 * age) + off * 0.013 + float3(0.0, 0.0, -age * 0.22);
-			const float4 n = g_noise.SampleLevel(g_wrap, nq, 0);
-			const float fine = g_noise.SampleLevel(g_wrap, nq * 2.9 + (n.rga - 0.5) * 0.35, 0).g;
-			const float bil = n.r * 0.55 + n.g * 0.25 + fine * 0.35;
-			const float open = 1.0 - fire;
-			// thin flames in streaks, more of them towards the shell (as in the game's ring); what is behind stays in sight
-			const float dens = smoothstep(0.44 + 0.30 * open, 0.74 + 0.28 * open, bil + 0.55 * (r - 0.62)) * smoothstep(1.0, 0.90, r);
-			const float heat = 0.27 + 0.10 * hot + 0.34 * saturate(fine * 2.2 - 0.75) + 0.20 * r * r * r * hot;
-			const float sT = exp(-dens * dt * sqrt(a) / R * (0.30 + 0.54 * fire * fire));	// (measured in the stretched space: as thick however flat it is)
-			col += T * (1.0 - sT) * FireColour(heat) * float3(1.9, 1.55, 0.8);
-			T *= lerp(1.0, sT, 0.45);
-		}
-	}
-
-	// --- the shell's skin, where the ray goes in and where it comes out
-	const float outside = max(b - R, 0.0), cosT = sqrt(max(chord2, 0.0)) / R;
-	[branch] if (rimK > 0.003 && outside < 0.30 * R)
-	{
-		[unroll] for (int f = 0; f < 2; ++f)
-		{
-			const float tk = f == 0 ? t0 : t1;
-			const float vis = saturate((tEnd - tk) / soft + 0.10) * (tk > 0.5 ? 1.0 : 0.0);
-			const float3 u = (o + d * tk) / R;
-			const float4 n = g_noise.SampleLevel(g_wrap, u * 0.55 + off * 0.017 + float3(0.0, 0.0, -age * 0.10), 0);
-			const float fine = g_noise.SampleLevel(g_wrap, u * 1.7 + (n.rga - 0.5) * 0.3 + off * 0.02, 0).g;
-			const float edge = 1.0 - cosT;	// 1 at the outline, 0 face on
-			const float ragged = smoothstep(0.42, 0.95, edge + (n.g * 0.5 + fine * 0.5 - 0.5) * 0.75);
-			const float lip = outside > 0.0 ? exp(-outside * outside / ((0.0040 - 0.0018 * hot) * R * R)) * (0.30 + 0.95 * n.g) : edge * edge * (0.22 + 0.55 * edge * edge);
-			const float glow = outside > 0.0 ? exp(-outside / (0.055 * R)) * 0.22 : 0.0;
-			const float3 e = lerp(orange, gold, hot * (0.55 + 0.45 * lip)) * (lip * 1.15 + ragged * (0.16 + 0.75 * fine * fine) * (outside > 0.0 ? 0.0 : 1.0) + glow)
-				+ orange * (film * (0.26 - 0.12 * hot + 0.40 * n.g * fine) * (outside > 0.0 ? 0.0 : 1.0));
-			col += T * e * (rimK * (0.62 + 0.38 * hot) * vis * (f == 0 ? 0.80 : 0.55));
-		}
-	}
-
-	// --- dark puffs of smoke thrown out in it, as the game's (its own are drawn before the shell, so they show when this fire goes)
-	const float puffs = g_c7[s].w;
-	const float3 oR = O - C;	// (round balls: in the world's own space)
-	[branch] if (puffs > 0.003 && length(oR - dir * dot(oR, dir)) < 1.45 * R)
-	{
-		[loop] for (int i = 0; i < 26; ++i)
-		{
-			const float3 h = frac(float3(0.6180, 0.7549, 0.5698) * (i + 1.0) + off * 0.137);
-			const float far_ = 0.15 + 0.80 * sqrt(h.y), size = 0.07 + 0.13 * frac(h.x * 7.31 + h.z);	// (some fly out past the shell)
-			const float3 c = float3(cos(h.x * 6.2832) * far_, sin(h.x * 6.2832) * far_, 0.0) * R + float3(0.0, 0.0, 5.0 - 20.0 * h.z);	// (the game's fly 30 to 50 up, most of them lower than the ring: they stand before its near half)
-			const float m = dot(c - oR, dir);
-			const float3 p = (oR + dir * m - c) / (size * R);	// the ray's nearest point to its middle, 1 = its edge
-			const float w = dot(p, p);
-			[branch] if (w < 2.6)
-			{
-				const float3 u = p * 0.085 + h * 2.7 + float3(0.0, 0.0, -age * 0.10);
-				const float n = g_noise.SampleLevel(g_wrap, u, 0).g * 0.6 + g_noise.SampleLevel(g_wrap, u * 2.6, 0).g * 0.4;
-				const float dens = smoothstep(1.15, 0.25, sqrt(w) + (0.5 - n) * 0.65) * saturate((tEnd - m) / (size * R) + 0.6) * puffs * 0.88
-					* saturate(0.85 - 1.5 * dot(c.xy, normalize(g_fwd.xy + 1e-4)) / R);	// (those behind are lost in the flames, as in the game)
-				const float3 smoke = float3(0.225, 0.200, 0.185) * (0.35 + 1.15 * n + 0.45 * p.z) + orange * (0.14 * (1.0 - dens) + 0.02);	// (its edge is lit by the fire)
-				col = lerp(col, smoke, dens);
-				T *= 1.0 - dens;
-			}
-		}
-	}
-
-	// --- the light on the ground and on whatever stands there
-	[branch] if (tScene < 1e8)
-	{
-		const float3 P = O + dir * tEnd;
-		const float pr = length(P.xy);	// (R = under the shell's edge)
-		const float win = saturate(1.0 - length(P) / reach);
-		// its shine on the world below and round it
-		const float shine = saturate(1.6 - pr / (1.25 * R));
-		lit += foot * shine * 0.12;
-		col += T * orange * (foot * shine * 0.03);
-		// the fireball's own light
-		const float3 F = P - float3(0.0, 0.0, g_c5[s].x);
-		const float near = fireLight * win / (1.0 + dot(F, F) / 1500.0);
-		lit += near * 1.1;
-		col += T * orange * (near * 0.12);
-	}
-
-	// --- the white-hot heart: small, its light yellow and then orange round it
-	[branch] if (heart > 0.003)
-	{
-		const float3 H = float3(0.0, 0.0, g_c5[s].x);
-		const float along = dot(H - O, dir);
-		const float3 nr = O + dir * along - H;
-		const float r2 = dot(nr, nr), rh = g_c5[s].y;
-		const float vis = saturate((tEnd - along) / rh + 0.9), win = saturate(1.0 - r2 / (reach * reach));
-		const float q = r2 / (rh * rh);
-		col += (float3(1.0, 0.90, 0.66) * (1.1 * exp(-q * 3.2)) + gold * (0.40 * exp(-q * 0.75)) + orange * (0.42 / (1.0 + q * 0.9))) * (heart * win * win * vis);
-	}
-	res.col = col * opacity;
-	res.cover = (1.0 - T) * opacity;
-	res.groundKeep = 1.0 + lit * opacity;
-	return res;
-}
-
 CloudOut ps_main(CloudVertex input)
 {
 	const uint s = input.cloud;
@@ -915,10 +777,8 @@ CloudOut ps_blast(CloudVertex input)
 	MarchResult m;
 	[branch] if (g_c3[s].w > 5.5)
 		m = Emp(s, q * g_low.xy, tScene, Jitter(q));	// the EMP bomb
-	else if (g_c3[s].w > 4.5 && g_c5[s].z > 0.5)
-		m = NeutronLook(s, q * g_low.xy, tScene, Jitter(q), steps);	// (test looks 1 to 3)
 	else if (g_c3[s].w > 4.5)
-		m = Neutron(s, q * g_low.xy, tScene, Jitter(q), 5 + (int)(steps * 0.09));
+		m = Neutron(s, q * g_low.xy, tScene, Jitter(q), steps);	// the neutron shell
 	else
 		m = Blast(s, q * g_low.xy, tScene, Jitter(q), 14 + (int)(steps * 0.25));
 	if (m.cover <= 0.0005 && abs(m.groundKeep - 1.0) <= 0.001 && dot(m.col, 1.0) <= 0.0003)

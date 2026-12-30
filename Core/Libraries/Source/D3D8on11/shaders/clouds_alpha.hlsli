@@ -16,13 +16,10 @@
 **	along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-// ALPHA AURORA (part of clouds.hlsl: shape 7; W3DRemasterAlphaMath.h sets it up). TEST LOOKS 1 to 3, picked with -remasterBlastLook;
-// look 0 (the game's own particles) never comes here. In every look the game's fireball particles go on burning UNDER this cloud: they
-// are its soft outer flames, its height and its size; the cloud is the rolling body inside them. What each look is:
-//  1 richer     one clean, compact ball of rolling flame with glowing folds, a few sparks and embers; no dark smoke
-//  2 cinematic  lower, finer, more orange fire; a thin complete shock ring, earth thrown up in jets, a dark dust skirt, a thin grey curl
-//  3 maximum    big lumps, black soot in the folds with glowing cracks, a short sharp flash, burning fragments on long trails, embers
-// Constants: c4.xyz = seconds since the bomb opened, look, night; c5.xy = the ground's slope; c6 = place in the noise.
+// ALPHA AURORA (part of clouds.hlsl: shape 8; W3DRemasterAlphaMath.h sets it up). The game's fireball particles go on burning UNDER this
+// cloud: they are its soft outer flames, its height and its size; the cloud is the rolling body inside them: low, fine, orange fire,
+// a thin complete shock ring, earth thrown up in jets, a dark dust skirt, sparks and embers, a thin grey curl of smoke at the end.
+// Constants: c4.xy = seconds since the bomb opened, night; c5.xy = the ground's slope; c6 = place in the noise.
 
 static const float ALPHA_BLAST = 1.05;	// seconds from the opening until it goes off (the game's own timing)
 
@@ -45,7 +42,7 @@ struct AlphaBall
 	float R, z, flat, heat, gone, roll, climb, soot, lean;
 };
 
-AlphaBall AlphaAt(float t, int look)
+AlphaBall AlphaAt(float t)
 {
 	AlphaBall a;
 	const float b = t - ALPHA_BLAST;
@@ -60,16 +57,16 @@ AlphaBall AlphaAt(float t, int look)
 	a.z = 14.0;
 	if (b > 0.0)
 	{
-		const float dying = smoothstep(0.72, 1.45, b), thin = look > 1 ? smoothstep(0.85, 2.2, b) : 0.0;
-		a.R = lerp(13.0, look == 2 ? 34.5 : 33.5, 1.0 - exp(-b / 0.095)) + 3.5 * smoothstep(0.1, 0.7, b);
+		const float dying = smoothstep(0.72, 1.45, b), thin = smoothstep(0.85, 2.2, b);
+		a.R = lerp(13.0, 34.5, 1.0 - exp(-b / 0.095)) + 3.5 * smoothstep(0.1, 0.7, b);
 		a.R *= 1.0 - 0.14 * dying - 0.42 * thin;
-		a.heat = (look == 2 ? 0.96 : 1.00) - 0.04 * smoothstep(0.0, 0.5, b) - (look == 1 ? 0.30 : 0.38) * dying - 0.30 * smoothstep(1.2, 1.9, b);
-		a.z = (look == 2 ? 21.0 : 25.0) + 10.0 * smoothstep(0.0, 0.7, b) + (look == 1 ? 12.0 : 28.0) * (1.0 - exp(-max(b - 0.6, 0.0) / 1.4));
-		a.flat = (look == 2 ? 0.84 : 0.95) + 0.85 * thin;
-		a.roll = (look == 1 ? 1.5 : (look == 2 ? 1.25 : 1.2)) * (1.0 - exp(-b / 0.8)) + 0.16 * b;
+		a.heat = 0.96 - 0.04 * smoothstep(0.0, 0.5, b) - 0.38 * dying - 0.30 * smoothstep(1.2, 1.9, b);
+		a.z = 21.0 + 10.0 * smoothstep(0.0, 0.7, b) + 28.0 * (1.0 - exp(-max(b - 0.6, 0.0) / 1.4));
+		a.flat = 0.84 + 0.85 * thin;
+		a.roll = 1.25 * (1.0 - exp(-b / 0.8)) + 0.16 * b;
 		a.climb = 0.55 * (1.0 - exp(-b / 0.5)) + 0.16 * b;
-		a.soot = (look == 3 ? 0.30 : (look == 2 ? 0.12 : 0.04)) * smoothstep(0.04, 0.35, b) + (look == 3 ? 0.60 : (look == 2 ? 0.70 : 0.16)) * smoothstep(0.78, 2.0, b);
-		a.gone = look == 1 ? smoothstep(0.62, 1.42, b) : 0.52 * smoothstep(0.62, 1.24, b) + 0.48 * smoothstep(1.2, look == 3 ? 2.6 : 3.4, b);
+		a.soot = 0.12 * smoothstep(0.04, 0.35, b) + 0.70 * smoothstep(0.78, 2.0, b);
+		a.gone = 0.52 * smoothstep(0.62, 1.24, b) + 0.48 * smoothstep(1.2, 3.4, b);
 		a.lean = 0.42 * thin;
 	}
 	return a;
@@ -124,17 +121,16 @@ MarchResult Alpha(uint s, float2 px, float tScene, float jit, float steps)
 		if (disc0 <= 0.0 || sq0 < B0 || tEnd * A0 < -B0 - sq0)
 			return res;
 	}
-	const int look = (int)(g_c4[s].y + 0.5);
-	const float t = g_c4[s].x, night = g_c4[s].z, b = t - ALPHA_BLAST;
-	const float3 off = g_c6[s].xyz * 0.0137 + (g_c4[s].y > 1.5 ? (g_c4[s].y > 2.5 ? float3(0.61, 0.17, 0.43) : float3(0.29, 0.53, 0.71)) : 0.0);	// (every look has its own billows)
+	const float t = g_c4[s].x, night = g_c4[s].y, b = t - ALPHA_BLAST;
+	const float3 off = g_c6[s].xyz * 0.0137 + float3(0.29, 0.53, 0.71);
 	const float3 day = g_sunColor.rgb, sky = g_sky.rgb;
 	const float detail = saturate(steps * 0.015625);	// 1 = High
 	const float3 P = O + dir * tEnd;
 	const float pr = length(P.xy);
-	const AlphaBall a = AlphaAt(t, look);
+	const AlphaBall a = AlphaAt(t);
 	const float3 C = float3(0.0, 0.0, b > 0.0 ? a.z : 21.0);
 	const float win = saturate(1.0 - dot(P, P) / (reach * reach));
-	const float flash = b > 0.0 ? exp(-b / (look == 3 ? 0.050 : 0.065)) * (look == 3 ? 1.25 : 0.55) : 0.0;
+	const float flash = b > 0.0 ? 0.55 * exp(-b / 0.065) : 0.0;
 	const float live = saturate(a.heat * 1.1) * saturate(a.heat * 1.1) * (1.0 - a.gone) * saturate(a.R * 0.045);
 
 	float T = 1.0;
@@ -151,15 +147,15 @@ MarchResult Alpha(uint s, float2 px, float tScene, float jit, float steps)
 	[branch] if (t1 > t0 && a.R > 1.0 && a.gone < 0.99)
 	{
 		// how far the big, middle and small billows reach
-		const float a1 = look == 3 ? 0.60 : (look == 2 ? 0.44 : 0.52), a2 = look == 3 ? 0.36 : (look == 2 ? 0.44 : 0.36), a3 = 0.19;
-		const float grain = look == 3 ? 0.245 : (look == 2 ? 0.37 : 0.30);
+		const float a1 = 0.44, a2 = 0.44, a3 = 0.19;
+		const float grain = 0.37;
 		const float wild = 1.0 + 0.9 * smoothstep(0.85, 1.9, b);	// the smoke loses its round shape
 		const float amp = 0.5 * (a1 + a2) * 0.82 * wild + 0.5 * a3 * 0.8;
 		const float soft = 0.115 + 0.20 * a.gone, minStep = 0.040;
 		const int n = 20 + (int)(steps * 0.45);
 		const float last = 1.0 - smoothstep(0.70, 0.99, a.gone);
-		// the axis it rolls round leans away from the camera, each look's its own way: no ring round a dark middle
-		const float3 ax = look == 1 ? float3(0.36, 0.58, 0.73) : (look == 2 ? float3(-0.62, 0.42, 0.66) : float3(0.12, 0.80, 0.59));
+		// the axis it rolls round leans away from the camera: no ring round a dark middle
+		const float3 ax = float3(-0.62, 0.42, 0.66);
 		const float3 ux = normalize(float3(ax.z, 0.0, -ax.x)), uy = cross(ax, ux);
 		const float3 vdir = normalize(dir);
 		float tk = t0 + jit * minStep * a.R * 0.8;
@@ -194,7 +190,7 @@ MarchResult Alpha(uint s, float2 px, float tScene, float jit, float steps)
 				step = dens > 0.004 ? minStep * (0.5 + 0.9 * (1.0 - T) + 1.8 * a.gone) : max(d * 0.62, minStep * 0.45);
 				[branch] if (dens > 0.004)
 				{
-					const float ext = dens * dens * lerp(16.0, look == 3 ? 2.2 : 1.7, saturate(a.gone * 2.2)) * last;
+					const float ext = dens * dens * lerp(16.0, 1.7, saturate(a.gone * 2.2)) * last;
 					const float3 nrm = normalize(u + float3(0.0, 0.0, 0.02));
 					const float face = saturate(-dot(nrm, vdir));	// 1 = towards the camera
 					// light from above on every billow
@@ -204,20 +200,20 @@ MarchResult Alpha(uint s, float2 px, float tScene, float jit, float steps)
 					const float fold = smoothstep(0.52, 0.26, lump) * 0.75 + smoothstep(0.46, 0.20, bil) * 0.6;	// 1 = deep between two billows
 					const float vein = saturate(1.0 - abs(n2.a - 0.5) * 7.0);
 					// the fire: a yellow heart, orange flanks and rim, folds that go to dark red
-					float h = a.heat * (0.72 + 0.62 * (lump - 0.44) + 0.22 * (relief - 0.5)) - (look == 1 ? 0.38 : 0.34) * fold * saturate(1.2 - flash);
-					h += 0.13 * vein * a.heat + (look == 3 ? 0.30 * (n3.r - 0.5) : 0.25 * (n3.r - 0.5)) * a.heat;
-					h += (look == 3 ? 0.06 + 0.34 * fine : 0.28) * smoothstep(0.50, 0.78, n1.a) * a.heat * face;	// openings into the hot inside
+					float h = a.heat * (0.72 + 0.62 * (lump - 0.44) + 0.22 * (relief - 0.5)) - 0.34 * fold * saturate(1.2 - flash);
+					h += 0.13 * vein * a.heat + 0.25 * (n3.r - 0.5) * a.heat;
+					h += 0.28 * smoothstep(0.50, 0.78, n1.a) * a.heat * face;	// openings into the hot inside
 					h -= (0.13 + 0.10 * smoothstep(0.4, 1.0, b)) * smoothstep(0.80, 0.15, face + 0.35 * (n1.g - 0.5)) * saturate(1.0 - 0.8 * flash);
 					h -= 0.10 * saturate(u.z) * smoothstep(0.05, 0.6, b);
 					// soot: lies in the folds, passes through dark red; at the end it is all there is
 					const float th = 1.04 - 1.04 * a.soot;
-					float soot = smoothstep(th - 0.24, th + 0.24, look == 3 ? fold * 0.62 + n1.b * 0.34 + 0.04 : n1.r * 0.50 + n2.r * 0.20 + fold * 0.24);
+					float soot = smoothstep(th - 0.24, th + 0.24, n1.r * 0.50 + n2.r * 0.20 + fold * 0.24);
 					soot = max(soot, smoothstep(0.26, 0.06, h));	// burnt out: smoke, not a black hole
-					h -= 0.16 * soot * (1.0 - soot) * 4.0 * (look == 3 ? 1.0 : 0.5);
+					h -= 0.32 * soot * (1.0 - soot);
 					const float glow = saturate(a.heat * 1.4 + 0.24 * (1.0 - smoothstep(1.2, 2.2, b))) * (1.0 - a.gone);
-					const float ember = (look == 3 ? saturate(vein * 1.25 - 0.10) : saturate(fold * 1.15 - 0.10)) * glow;
+					const float ember = saturate(fold * 1.15 - 0.10) * glow;
 					const float3 lamp = AlphaFire(0.72) * (live * saturate(0.75 - 0.75 * u.z) * (0.25 + 0.5 * fine));	// lit from below by the fire
-					const float3 tint = look == 3 ? float3(0.20, 0.185, 0.175) : float3(0.36, 0.335, 0.31);
+					const float3 tint = float3(0.36, 0.335, 0.31);
 					const float3 smoke = tint * (lerp(day, dot(day, float3(0.35, 0.45, 0.20)), 0.6) * (0.16 + 1.35 * relief * relief) + sky * (0.25 + 0.45 * lump)) * (1.0 - 0.50 * fold) * (1.0 - 0.60 * live) + lamp * 0.34;
 					const float3 L = lerp(AlphaFire(h) * 1.16, smoke + AlphaFire(ember * 0.80) * 1.0, soot) + float3(1.0, 0.84, 0.52) * (flash * 0.55 * face * face);
 					const float sT = exp(-ext * step);
@@ -272,7 +268,7 @@ MarchResult Alpha(uint s, float2 px, float tScene, float jit, float steps)
 	}
 	// the white-hot spark
 	{
-		const float sp = smoothstep(0.42, 0.62, t) * (1.0 - smoothstep(0.0, look == 3 ? 0.13 : 0.09, b)) * (look == 3 ? 1.10 : 1.0);
+		const float sp = smoothstep(0.42, 0.62, t) * (1.0 - smoothstep(0.0, 0.09, b));
 		[branch] if (sp > 0.003)
 		{
 			const float along = dot(C - O, dir) / dot(dir, dir);
@@ -287,7 +283,7 @@ MarchResult Alpha(uint s, float2 px, float tScene, float jit, float steps)
 
 	// ----------------------------------------------------------------------------------------------- what is thrown out
 	const float ringR = 28.0 + 44.0 * (1.0 - exp(-max(b, 0.0) / 0.42));
-	[branch] if (look == 2 && b > 0.0 && b < 2.2)
+	[branch] if (b > 0.0 && b < 2.2)
 	{
 		// dust kicked up over the ground: a low torn skirt, thin enough to see the units in it
 		const float dust = smoothstep(0.0, 0.08, b) * (1.0 - smoothstep(0.30, 1.6, b));
@@ -325,7 +321,7 @@ MarchResult Alpha(uint s, float2 px, float tScene, float jit, float steps)
 	// fragments: the last part of every one's path as a few straight pieces, measured on the screen (no plane to be cut by)
 	[branch] if (b > 0.0 && b < 1.5)
 	{
-		const int trails = look == 1 ? 0 : (look == 3 ? 11 : 15), all = trails + (look == 3 ? 24 : 16);
+		const int trails = 15, all = trails + 16;	// the jets of earth, then the sparks
 		const float pix = length(g_k.x * g_right.xyz) * g_low.x;	// a small pixel's width at distance 1
 		const float fwd = 1.0 / dot(dir, g_fwd.xyz);
 		const float2 eye = float2(dot(dir, g_right.xyz), dot(dir, g_up.xyz)) * fwd;
@@ -333,17 +329,17 @@ MarchResult Alpha(uint s, float2 px, float tScene, float jit, float steps)
 		{
 			const bool spark = i >= trails;
 			const float3 rn = AlphaHash(i + floor(off.x * 100.0) * 0.13), rm = AlphaHash(i + 61.0);
-			const float life = spark ? 0.40 + 0.75 * rm.x : (look == 3 ? 0.75 + 0.65 * rm.x : 0.70 + 0.60 * rm.x);
+			const float life = spark ? 0.40 + 0.75 * rm.x : 0.70 + 0.60 * rm.x;
 			const float age = b - (spark ? 0.0 : 0.10 * rm.y);
 			[branch] if (age > 0.0 && age < life)
 			{
 				const float az = 6.2831853 * rn.x;
 				float sa, ca;
 				sincos(az, sa, ca);
-				const float drag = spark ? 1.7 : (look == 3 ? 1.5 : 1.8), g = spark ? 95.0 : (look == 3 ? 110.0 : 165.0);
-				const float vr = spark ? 80.0 + 120.0 * rn.y : (look == 3 ? 100.0 + 95.0 * rn.y : 60.0 + 115.0 * rn.y);
-				const float vz = spark ? 50.0 + 150.0 * rn.z : (look == 3 ? 85.0 + 125.0 * rn.z : 160.0 + 170.0 * rn.z * rn.z);
-				const float tail = min(spark ? 0.045 : (look == 3 ? 0.38 + 0.34 * rm.z : 0.44 + 0.26 * rm.z), age);
+				const float drag = spark ? 1.7 : 1.8, g = spark ? 95.0 : 165.0;
+				const float vr = spark ? 80.0 + 120.0 * rn.y : 60.0 + 115.0 * rn.y;
+				const float vz = spark ? 50.0 + 150.0 * rn.z : 160.0 + 170.0 * rn.z * rn.z;
+				const float tail = min(spark ? 0.045 : 0.44 + 0.26 * rm.z, age);
 				const int pieces = spark ? 1 : 4;
 				float2 prev = 0.0;
 				float prevD = 0.0, prevZ = 0.0, best = 1e6, bs = 0.0, bd = 1.0, bz = 0.0;
@@ -358,7 +354,7 @@ MarchResult Alpha(uint s, float2 px, float tScene, float jit, float steps)
 					{
 						const float2 ba = c - prev;
 						const float f = saturate(-dot(prev, ba) / max(dot(ba, ba), 1e-4)), dist = length(prev + ba * f), sn = (j - 1 + f) / pieces;
-						const float w = spark ? 1.0 : (look == 3 ? 0.50 + 0.9 * sn : 0.40 + 1.10 * sn);	// (the nearest piece, by its own width)
+						const float w = spark ? 1.0 : 0.40 + 1.10 * sn;	// (the nearest piece, by its own width)
 						if (dist / w < best)
 						{
 							best = dist / w;
@@ -371,7 +367,7 @@ MarchResult Alpha(uint s, float2 px, float tScene, float jit, float steps)
 					prevD = dp;
 					prevZ = z;
 				}
-				const float w1 = spark ? 0.40 : (look == 3 ? 3.6 : 6.6) * (0.60 + 0.7 * rm.y);
+				const float w1 = spark ? 0.40 : 6.6 * (0.60 + 0.7 * rm.y);
 				const float w = max(w1, pix * bd * 0.75), x = best / w;
 				[branch] if (x < 1.6 && bd > 1.0)
 				{
@@ -385,12 +381,12 @@ MarchResult Alpha(uint s, float2 px, float tScene, float jit, float steps)
 						const float3 q = O + dir * tt;
 						const float4 tn = g_noise.SampleLevel(g_wrap, (q + float3(0.0, 0.0, i * 17.0)) * 0.034 + off, 0);
 						const float broken = lerp(1.0, smoothstep(0.30, 0.62, tn.g * 0.7 + tn.b * 0.3), saturate(bs * 1.6 - 0.35));
-						const float body = smoothstep(1.0, 0.20, x + (0.5 - tn.g) * (look == 3 ? 1.1 : 1.5) * saturate(bs * 3.0 + 0.1)) * (1.0 - bs * bs * bs) * broken * open;
-						// a small bright head, then fire (3) or earth (2), then thin smoke
-						const float burn = look == 3 ? saturate(1.25 - 1.35 * bs) * saturate(1.7 - 1.3 * age / life) : saturate(0.55 - 3.5 * bs) * step(0.5, rm.y);
-						const float3 earth = (look == 3 ? float3(0.17, 0.150, 0.135) : float3(0.27, 0.205, 0.150)) * (day * (0.22 + 0.95 * tn.g) + sky * 0.30) + AlphaFire(0.62) * (live * (look == 3 ? 0.22 : 0.09) * (1.0 - bs));
+						const float body = smoothstep(1.0, 0.20, x + (0.5 - tn.g) * 1.5 * saturate(bs * 3.0 + 0.1)) * (1.0 - bs * bs * bs) * broken * open;
+						// half of them have a small burning head; then earth, then thin smoke
+						const float burn = saturate(0.55 - 3.5 * bs) * step(0.5, rm.y);
+						const float3 earth = float3(0.27, 0.205, 0.150) * (day * (0.22 + 0.95 * tn.g) + sky * 0.30) + AlphaFire(0.62) * (live * 0.09 * (1.0 - bs));
 						const float3 L = lerp(earth, AlphaFire(0.36 + 0.46 * burn + 0.35 * (tn.g - 0.45) - 0.14 * x) * 1.35, saturate(burn * 1.7 - 0.10 - 0.35 * x));
-						const float al = saturate(body * (look == 3 ? 1.0 : 1.5)) * lerp(T, 1.0, before);
+						const float al = saturate(body * 1.5) * lerp(T, 1.0, before);
 						col = lerp(col, L * thru, al);
 						T *= 1.0 - al;
 					}
@@ -400,7 +396,7 @@ MarchResult Alpha(uint s, float2 px, float tScene, float jit, float steps)
 	}
 
 	// ----------------------------------------------------------------------------------------------- the shock ring: thin, sharp and fast
-	[branch] if (look == 2 && b > 0.0 && b < 0.42)
+	[branch] if (b > 0.0 && b < 0.42)
 	{
 		const float rs = 34.0 + 62.0 * pow(saturate(b / 0.42), 0.75), fade = smoothstep(0.0, 0.02, b) * (1.0 - smoothstep(0.17, 0.42, b));
 		// on the ground and over what stands there
@@ -423,9 +419,9 @@ MarchResult Alpha(uint s, float2 px, float tScene, float jit, float steps)
 	}
 
 	// ----------------------------------------------------------------------------------------------- embers, the ground, the light
-	const float glowing = smoothstep(0.05, 0.45, b) * (1.0 - smoothstep(look == 3 ? 1.7 : 1.1, look == 3 ? 3.2 : 2.2, b));
+	const float glowing = smoothstep(0.05, 0.45, b) * (1.0 - smoothstep(1.1, 2.2, b));
 	[branch] if (glowing > 0.01 && pr < 230.0)
-		col += AlphaEmbers(O, dir, tEnd, t, glowing * (look == 3 ? 1.0 : 0.72), look == 3 ? 62.0 : 52.0) * (0.45 + 0.55 * T);
+		col += AlphaEmbers(O, dir, tEnd, t, glowing * 0.72, 52.0) * (0.45 + 0.55 * T);
 	[branch] if (solid && T > 0.02)
 	{
 		[branch] if (b > 0.0 && pr < 60.0)
@@ -435,12 +431,12 @@ MarchResult Alpha(uint s, float2 px, float tScene, float jit, float steps)
 			const float area = saturate((46.0 - pr) / 26.0 + (gn.r - 0.5) * 1.1) * saturate(1.0 - P.z * 0.10);
 			const float cool = 1.0 - smoothstep(1.0, 2.9, b);
 			res.groundKeep *= 1.0 - 0.45 * area * (1.0 - smoothstep(3.2, 5.6, b));
-			col += T * AlphaFire(0.30 + 0.50 * cool) * (area * saturate(1.0 - abs(gn.a - 0.5) * 11.0) * cool * smoothstep(0.38, 0.66, gn.g) * (look == 3 ? 0.50 : 0.28));
+			col += T * AlphaFire(0.30 + 0.50 * cool) * (area * saturate(1.0 - abs(gn.a - 0.5) * 11.0) * cool * smoothstep(0.38, 0.66, gn.g) * 0.28);
 		}
 		// the fire lights the ground and everything standing there
 		const float3 F = P - C;
 		const float early = (t < 0.5 ? 0.0 : ign * (b < 0.0 ? 1.0 : 0.0));
-		const float lamp = win * win * ((live * (look == 3 ? 1.40 : 1.2) + early * 0.3) / (1.0 + dot(F, F) / (a.R * a.R * 1.6 + 300.0)) + flash * 0.9 * exp(-dot(F, F) / 9000.0));
+		const float lamp = win * win * ((live * 1.2 + early * 0.3) / (1.0 + dot(F, F) / (a.R * a.R * 1.6 + 300.0)) + flash * 0.9 * exp(-dot(F, F) / 9000.0));
 		res.groundKeep *= 1.0 + 0.60 * lamp / (0.65 + lamp);
 		col += T * float3(0.170, 0.058, 0.008) * (lamp * (1.0 + 1.6 * night));
 	}

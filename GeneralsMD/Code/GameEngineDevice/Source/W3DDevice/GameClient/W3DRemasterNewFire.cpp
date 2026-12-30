@@ -33,7 +33,6 @@
 #include "GameClient/Drawable.h"
 #include "GameClient/ParticleSys.h"
 #include "GameClient/RemasterNewFire.h"
-#include "GameClient/RemasterNukeCloud.h"
 #include "Common/FramePacer.h"
 #include "Common/Player.h"
 #include "Common/PlayerList.h"
@@ -45,8 +44,8 @@
 #include "W3DDevice/GameClient/W3DRemasterFlameJetMath.h"
 #include "W3DDevice/GameClient/W3DRemasterFuelAir.h"	// is this a mod's own effect
 #include "W3DDevice/GameClient/W3DRemasterFireArtMath.h"
+#include "W3DDevice/GameClient/W3DRemasterNapalm.h"
 #include "W3DDevice/GameClient/W3DRemasterNewFireMath.h"
-#include "W3DDevice/GameClient/W3DRemasterNapalmLook.h"
 #include "WW3D2/surfaceclass.h"
 #include "WW3D2/texture.h"
 #include "GameNetwork/GenOnline/GenOnlineInclude.h"	// NetworkLog (release log)
@@ -628,8 +627,8 @@ namespace
 	struct ArtGlow { int x, y; float light, at[3]; };
 	std::vector<Strike> s_strikes;				///< running Aurora bombs
 	std::vector<ZHRJet::Puff> s_artPuffs;		///< this frame's puffs
-	bool s_blackOwned = false;	///< ... and it is drawn as a cloud (an enhanced look)
 	float s_blackMiddle[3] = { 0.0f, 0.0f, 0.0f };	///< of the black napalm system being drawn
+	bool s_blackOwned = false;	///< ... and its fire is drawn as a cloud (W3DRemasterNapalm.cpp)
 	std::vector<ArtGlow> s_artGlows;			///< this frame's ground lit by black napalm
 	std::unordered_map<const ParticleSystemTemplate*, unsigned char> s_shares;	///< template -> light limit
 	/// The summed light of the particles that share it, in squares: only the part of the view where there are any
@@ -702,9 +701,6 @@ Bool RemasterNewFire_StrikeOwns(ParticleSystem* sys)
 
 static int scudRole(ParticleSystem* sys)
 {
-	const Int neutron = RemasterNukeCloud_NeutronPart(sys);	// a neutron shell's heart, fireball and smoke
-	if (neutron == REMASTER_NEUTRON_HEART || neutron == REMASTER_NEUTRON_FIRE || neutron == REMASTER_NEUTRON_SMOKE)
-		return s_tex[ZHRFire::KIND_ART] == nullptr ? 0 : (neutron == REMASTER_NEUTRON_HEART ? ZHRArt::NEUTRON_HEART : (neutron == REMASTER_NEUTRON_FIRE ? ZHRArt::NEUTRON_FIRE : ZHRArt::NEUTRON_SMOKE));
 	const int part = partOf(sys);
 	return part == PART_SCUD_FIRE ? ZHRArt::SCUD_FIRE : (part == PART_SCUD_VAPOUR ? ZHRArt::SCUD_VAPOUR : (part == PART_SCUD_SMOKE ? ZHRArt::SCUD_SMOKE : 0));
 }
@@ -773,9 +769,7 @@ Int RemasterNewFire_ShareOf(ParticleSystem* sys)
 	const auto it = s_shares.find(tmpl);
 	if (it != s_shares.end())
 		return it->second;
-	int share = !modEffects() && sys->isUsingParticles() ? ZHRArt::shareOf(tmpl->getName().str(), sys->getParticleTypeName().str(), sys->getShaderType() == ParticleSystemInfo::ADDITIVE) : 0;
-	if (W3DRemasterNapalmLook_Look() != 0 && strcmp(tmpl->getName().str(), "FireStormMainEmbersUpgraded") == 0)
-		share = ZHRArt::SHARE_STORM_EMBER;
+	const int share = !modEffects() && sys->isUsingParticles() ? ZHRArt::shareOf(tmpl->getName().str(), sys->getParticleTypeName().str(), sys->getShaderType() == ParticleSystemInfo::ADDITIVE) : 0;
 	s_shares[tmpl] = (unsigned char)share;
 	return share;
 }
@@ -789,7 +783,7 @@ void RemasterNewFire_ShareBegin(const std::list<ParticleSystem*>& systems, Real 
 	}
 	s_newestSystem = 0;
 	findParts(systems);
-	W3DRemasterNapalmLook_Frame(systems, s_artPuffs);
+	W3DRemasterNapalm_Frame(systems, s_artPuffs);
 	s_burning.clear();
 	for (ParticleSystem* sys : systems)
 	{
@@ -911,9 +905,9 @@ void RemasterNewFire_Share(Int share, Particle* p, Real* rgba, Real* size)
 		}
 		return;
 	}
-	if (share == ZHRArt::SHARE_STORM_EMBER)	// (faint blue hoops: that fire has its own sparks)
+	if (share == ZHRArt::SHARE_STORM_EMBER)	// (faint blue hoops: a fire drawn as a cloud has its own sparks)
 	{
-		if (W3DRemasterNapalmLook_Near(p->getPosition()->x, p->getPosition()->y, 140.0f))
+		if (W3DRemasterNapalm_Near(p->getPosition()->x, p->getPosition()->y, 140.0f))
 			rgba[0] = rgba[1] = rgba[2] = 0.0f;
 		return;
 	}
@@ -929,7 +923,7 @@ void RemasterNewFire_Share(Int share, Particle* p, Real* rgba, Real* size)
 	{
 		rgba[0] *= 0.68f;
 		rgba[1] *= 0.60f;
-		if (W3DRemasterNapalmLook_Near(p->getPosition()->x, p->getPosition()->y, 60.0f))	// (its flames stand out against a quieter glow)
+		if (W3DRemasterNapalm_Near(p->getPosition()->x, p->getPosition()->y, 60.0f))	// (the flames of a cloud stand out against a quieter glow)
 			k *= 0.27f;
 	}
 	rgba[0] *= k;
@@ -1022,7 +1016,7 @@ static void findSoldiers(UnsignedInt now)
 
 static void forgetShots()
 {
-	W3DRemasterNapalmLook_Forget();
+	W3DRemasterNapalm_Forget();
 	s_strikes.clear();
 	s_blasts.clear();
 	s_owned.clear();
@@ -1089,7 +1083,7 @@ Bool RemasterNewFire_FlameNote(ParticleSystem* sys, Int role)
 		Coord3D at;
 		sys->getPosition(&at);
 		ZHRJet::set3(s_blackMiddle, at.x, at.y, at.z);
-		s_blackOwned = W3DRemasterNapalmLook_Owns(sys);
+		s_blackOwned = W3DRemasterNapalm_Owns(sys);
 		return FALSE;
 	}
 	if (role != ZHRJet::ROLE_JET || TheGameLogic == nullptr)
@@ -1324,7 +1318,7 @@ Bool RemasterNewFire_FlameParticle(Int kind, Int role, Particle* p, Real* pos, R
 		if (role >= ZHRArt::SCUD_FIRE)
 		{
 			ZHRJet::Puff puff;
-			if (role >= ZHRArt::NEUTRON_HEART ? ZHRArt::neutronPuffs(role, pos, *size, age, (float)life * (1.0f / 30.0f), p->getAlpha(), id, s_sun, &puff) : ZHRArt::scudPuffs(role, pos, *size, age, p->getAlpha(), id, role == ZHRArt::SCUD_VAPOUR ? sharedLight(ZHRArt::SHARE_FIRE, pos[0], pos[1]) : 0.0f, s_sun, &puff))
+			if (ZHRArt::scudPuffs(role, pos, *size, age, p->getAlpha(), id, role == ZHRArt::SCUD_VAPOUR ? sharedLight(ZHRArt::SHARE_FIRE, pos[0], pos[1]) : 0.0f, s_sun, &puff))
 			{
 				puff.plane[0] = 0.0f;
 				s_artPuffs.push_back(puff);
@@ -1332,7 +1326,7 @@ Bool RemasterNewFire_FlameParticle(Int kind, Int role, Particle* p, Real* pos, R
 			return FALSE;
 		}
 		if (s_blackOwned)
-			return FALSE;	// (W3DRemasterNapalmLook.cpp)
+			return FALSE;	// (its fire is a cloud)
 		float ground = TheTerrainRenderObject != nullptr ? TheTerrainRenderObject->getHeightMapHeight(pos[0], pos[1], nullptr) : pos[2];
 		const float lit = role == ZHRArt::BLACK_TRAIL ? pos[2] : s_blackMiddle[2];	// (the fire's own foot: its particles climb)
 		if (lit - ground > 24.0f)

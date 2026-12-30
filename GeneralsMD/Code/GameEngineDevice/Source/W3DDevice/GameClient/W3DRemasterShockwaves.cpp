@@ -19,7 +19,6 @@
 
 #include "W3DDevice/GameClient/W3DRemasterClouds.h"
 #include "W3DDevice/GameClient/W3DRemasterFuelAir.h"
-#include "W3DDevice/GameClient/W3DRemasterBlastMath.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -345,8 +344,7 @@ namespace
 		{
 			spec.dust = -spec.dust;	// (3D clouds off, or a mod's own particles: the classic effect keeps its ring)
 			if (!W3DRemasterFuelAir_ModEffects() && W3DRemasterClouds_DrawingBlasts())
-				spec = ZHRBlast::neutronLook() < 2 ? ZHRShock::spec(ZHRShock::KIND_SHELL, 72.0f, 0.8f, 0.0f, 0.0f, 0.60f)
-					: ZHRShock::spec(ZHRShock::KIND_SHELL, 92.0f, 0.9f, 0.0f, 0.0f, 1.30f);	// (looks 2 and 3: a stronger wave of hot air)
+				spec = ZHRShock::spec(ZHRShock::KIND_SHELL, 92.0f, 0.9f, 0.0f, 0.0f, 1.30f);	// (a wave of hot air only)
 		}
 		if (spec.kind == ZHRShock::KIND_NONE)
 			return;
@@ -370,8 +368,8 @@ namespace
                 {
                 const AsciiString fx = TheNameKeyGenerator->keyToName((NameKeyType)nameKey);
                 const bool aurora = isAuroraFlash(fx.str(),pos,frame);
-                // (Alpha Aurora, test looks 1-3: the opening puff stays, the main blast is the look's own cloud)
-                const bool ownBlast = aurora && W3DRemasterFuelAir_AlphaLook() > 0 && !_stricmp(fx.str(),"FX_DaisyCutterFinalExplosion");
+                // (Alpha Aurora: the opening puff stays, the main blast is its own cloud)
+                const bool ownBlast = aurora && !_stricmp(fx.str(),"FX_DaisyCutterFinalExplosion") && W3DRemasterFuelAir_AlphaCloudAt(pos->x,pos->y);
                 if (!fuelAir && !ownBlast) RemasterFireBloom(pos->x,pos->y,ground,frame,spec.radius > 285.f,aurora);
             }
 			if (!s_loggedFirst)

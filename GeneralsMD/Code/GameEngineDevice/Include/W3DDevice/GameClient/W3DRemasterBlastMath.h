@@ -60,19 +60,15 @@ namespace ZHRBlast
 		return s_looks[style < 0 || style >= STYLE_COUNT ? 0 : style];
 	}
 
-	const float NEUTRON_LIFE = 2.1f;
+	const float NEUTRON_LIFE = 4.8f;	///< seconds until its last smoke has gone
 
-	/// Which neutron shell is drawn (test switch -remasterBlastLook): 0 = the approved one, 1 richer, 2 cinematic, 3 maximum
-	/// (shaders\clouds_neutron.hlsli; the last two leave smoke that lingers)
-	inline int& neutronLook() { static int look = 0; return look; }
-	inline float neutronLife() { return neutronLook() == 0 ? NEUTRON_LIFE : (neutronLook() == 1 ? 2.9f : (neutronLook() == 2 ? 4.8f : 4.0f)); }
-
-	/// The neutron shell (shaders\clouds.hlsl, Neutron()) at age t: size, colours and times are those of the game's own fire ring
-	/// (NeutronRing) and of the white glow after it, measured from the classic effect; the same cloud slot as every blast
+	/// The neutron shell (shaders\clouds_neutron.hlsli) at age t; the same cloud slot as every blast. Size and times are those of the
+	/// game's own fire ring (NeutronRing) and of the white glow after it, measured from the classic effect; the shader works the rest
+	/// out from the age. litColor = its dust's colour, shadeColor = the light of the hour: middling values here, the caller knows them
+	/// better (W3DRemasterNukeCloud.cpp, neutronSurroundings)
 	inline bool neutronAt(float t, float x, float y, float groundZ, float seed, float night, W3DRemasterCloudDesc& d)
 	{
-		using ZHRNuke::smooth;
-		if (!(t >= 0.0f) || t >= neutronLife())
+		if (!(t >= 0.0f) || t >= NEUTRON_LIFE)
 			return false;
 		ZhrCloudsMath::defaults(d, W3DREMASTER_CLOUD_BLAST);
 		const float R = 90.0f * (1.0f - expf(-(t + 0.016f) / 0.222f));	// (the ring's: small at first, 66 after 0.28 s, 86 when it goes)
@@ -83,29 +79,9 @@ namespace ZHRBlast
 		d.shapeParams[0] = R / reach;
 		d.shapeParams[1] = 0.45f;	// the box's middle
 		d.shapeParams[2] = t;
-		d.shapeParams[3] = 1.0f - smooth(0.40f, 0.62f, t);	// the dark puffs in it
-		// it hangs in the air like the ring (48 up) and is nearly as flat (the real blast radius is 70, passed on the way)
-		d.shapeParams[4] = 48.0f / reach;
-		d.shapeParams[5] = 0.07f * R / reach;
-		const float calm = 1.0f - 0.25f * night;	// a dark map needs less light
-		const float rim = 1.0f - smooth(0.38f, 0.67f, t);
-		d.litColor[0] = 1.0f - smooth(0.06f, 0.52f, t);	// the fire inside
-		d.litColor[1] = rim * calm;
-		d.litColor[2] = rim;	// the film between
-		d.shadeColor[0] = smooth(0.34f, 0.60f, t) * (1.0f - 0.55f * smooth(0.75f, 1.05f, t) - 0.45f * smooth(1.2f, 1.75f, t)) * calm;	// the white-hot heart
-		d.shadeColor[1] = smooth(0.36f, 0.64f, t) * (1.0f - smooth(1.15f, 2.0f, t)) * calm;	// the fireball's light
-		d.shadeColor[2] = smooth(0.0f, 0.10f, t) * (1.0f - smooth(0.36f, 0.68f, t)) * calm;	// the light at the shell's foot
-		// (a blast has no glow place: the shader reads these)
-		d.glowX = 50.0f + 8.0f * smooth(0.5f, 1.5f, t);	// the heart's height
-		d.glowY = 17.0f;									// ... and radius
-		d.glowZ = (float)neutronLook();
-		d.glowColor[0] = calm;	// (looks 1 to 3 only)
-		if (neutronLook() > 0)
-		{
-			// (looks 1 to 3 work their own light out: these carry the dust's colour and the light of the hour; the caller knows them better)
-			d.litColor[0] = 0.52f; d.litColor[1] = 0.44f; d.litColor[2] = 0.36f;
-			d.shadeColor[0] = d.shadeColor[1] = d.shadeColor[2] = 1.0f;
-		}
+		d.litColor[0] = 0.52f; d.litColor[1] = 0.44f; d.litColor[2] = 0.36f;
+		d.shadeColor[0] = d.shadeColor[1] = d.shadeColor[2] = 1.0f;
+		d.glowColor[0] = 1.0f - 0.25f * night;	// a dark map needs less light
 		d.density = 1.0f;
 		d.opacity = 1.0f;
 		d.noiseScale = 60.0f;
@@ -118,7 +94,7 @@ namespace ZHRBlast
 		return true;
 	}
 
-	inline float life(int style) { return style == STYLE_NEUTRON ? neutronLife() : look(style).life; }
+	inline float life(int style) { return style == STYLE_NEUTRON ? NEUTRON_LIFE : look(style).life; }
 
 	/// Fills d for the blast at age t (seconds); false = over (or not begun)
 	inline bool cloudAt(int style, float t, float x, float y, float groundZ, float seed, float night, W3DRemasterCloudDesc& d)

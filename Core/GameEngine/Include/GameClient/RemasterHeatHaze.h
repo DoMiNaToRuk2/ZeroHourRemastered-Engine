@@ -49,5 +49,5 @@ void RemasterHeatHaze_NoteParticles(ParticleSystem* sys);
 /// Laser drawing (W3DLaserDraw::doDrawModule), once per drawn beam: world start and end, the beam's outer width.
 void RemasterHeatHaze_NoteBeam(const Coord3D* start, const Coord3D* end, Real width);
 
-/// Hot air of a fire that is drawn as a cloud (W3DRemasterNapalmLook.cpp), once per drawn frame.
+/// Hot air of a fire that is drawn as a cloud (W3DRemasterNapalm.cpp), once per drawn frame.
 void RemasterHeatHaze_NoteHeat(float x, float y, float z, float radius, float strength);

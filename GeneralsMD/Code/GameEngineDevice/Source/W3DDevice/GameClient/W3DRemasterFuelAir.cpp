@@ -18,7 +18,6 @@
 
 // 0 Hour Remastered (Fuel Air Bomb): see W3DRemasterFuelAir.h. DRAWING ONLY.
 
-#include <windows.h>
 #include <math.h>
 #include <string.h>
 #include <unordered_map>
@@ -27,6 +26,7 @@
 #include "Common/ArchiveFileSystem.h"
 #include "Common/GlobalData.h"
 #include "GameClient/ParticleSys.h"
+#include "GameClient/RemasterNewFire.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/TerrainLogic.h"
 #include "W3DDevice/GameClient/W3DRemasterClouds.h"
@@ -38,6 +38,7 @@
 namespace
 {
 	const float FPS = (float)LOGICFRAMES_PER_SECOND;
+	const float ALPHA_REACH = 160.0f;	///< an Alpha Aurora's particles are never further from its middle
 	const float SAME_BOMB = 60.0f;	///< the gas falls a little between the bomb's effects
 
 	struct Bomb
@@ -51,24 +52,9 @@ namespace
 	struct Origin { float x, y, frame; bool fuel, alpha; };	///< fuel = drawn as a cloud (else its systems stay classic); alpha = the Alpha Aurora's
 	std::vector<Origin> s_origins;
 
-	/// Test looks of the Alpha Aurora's bomb (W3DRemasterAlphaMath.h): the ones that are burning now
-	struct AlphaBomb { float x, y, z, slopeX, slopeY, seed, frame; };
+	/// The Alpha Auroras' bombs that are burning now (W3DRemasterAlphaMath.h); drawn = its cloud found room in this frame's list
+	struct AlphaBomb { float x, y, z, slopeX, slopeY, seed, frame; bool drawn; };
 	std::vector<AlphaBomb> s_alphas;
-
-	/// -remasterBlastLook 0..3 (testing aid; 0 or missing = the approved look, drawn as always)
-	int blastLook()
-	{
-		static int s_look = -1;
-		if (s_look < 0)
-		{
-			s_look = 0;
-			const char* cl = GetCommandLineA();
-			const char* k = cl != nullptr ? strstr(cl, "-remasterBlastLook ") : nullptr;
-			if (k != nullptr && k[19] >= '1' && k[19] <= '3')
-				s_look = k[19] - '0';
-		}
-		return s_look;
-	}
 
 	struct Owned { UnsignedInt start; bool fuel; };
 	std::unordered_map<int, Owned> s_owned;	///< particle system id -> whose it is (only the systems named below)
@@ -171,12 +157,10 @@ bool W3DRemasterFuelAir_FX(const char* fxName, const Coord3D* pos)
 	if (alpha || _stricmp(fxName, "FX_MOABIgnite") == 0)
 	{
 		s_origins.push_back({ pos->x, pos->y, frame, false, alpha });	// (these two keep their own fire)
-		if (alpha && blastLook() > 0 && TheTerrainLogic != nullptr)
+		if (alpha && s_alphas.size() < 24 && TheTerrainLogic != nullptr)	// (more at once burn without a cloud)
 		{
-			if (s_alphas.size() >= 24)
-				s_alphas.erase(s_alphas.begin());	// (the list is full: one of the first goes)
 			const float reach = 40.0f;
-			AlphaBomb a = { pos->x, pos->y, TheTerrainLogic->getGroundHeight(pos->x, pos->y), 0.0f, 0.0f, fmodf(fabsf(pos->x * 0.37f + pos->y * 0.73f), 1000.0f), frame };
+			AlphaBomb a = { pos->x, pos->y, TheTerrainLogic->getGroundHeight(pos->x, pos->y), 0.0f, 0.0f, fmodf(fabsf(pos->x * 0.37f + pos->y * 0.73f), 1000.0f), frame, s_available && RemasterNewFire_On() == TRUE };
 			a.slopeX = ZhrCloudsMath::clampf((TheTerrainLogic->getGroundHeight(pos->x + reach, pos->y) - TheTerrainLogic->getGroundHeight(pos->x - reach, pos->y)) / (2.0f * reach), -0.25f, 0.25f);
 			a.slopeY = ZhrCloudsMath::clampf((TheTerrainLogic->getGroundHeight(pos->x, pos->y + reach) - TheTerrainLogic->getGroundHeight(pos->x, pos->y - reach)) / (2.0f * reach), -0.25f, 0.25f);
 			s_alphas.push_back(a);
@@ -265,17 +249,17 @@ void W3DRemasterFuelAir_FrameBegin(float now, bool available)
 	}
 	for (size_t i = 0; i < s_alphas.size();)
 	{
-		const AlphaBomb& a = s_alphas[i];
+		AlphaBomb& a = s_alphas[i];
 		const float t = since(a.frame);
-		if (t >= ZHRAlpha::life(blastLook()))
+		if (t >= ZHRAlpha::LIFE)
 		{
 			s_alphas[i] = s_alphas.back();
 			s_alphas.pop_back();
 			continue;
 		}
 		W3DRemasterCloudDesc d;
-		if (s_available && ZHRAlpha::cloudAt(t, blastLook(), a.x, a.y, a.z, a.slopeX, a.slopeY, a.seed, night, d))
-			W3DRemasterClouds_Add(d);
+		// (New Fire off: the game's own particles alone; undimmed they would stand white round the cloud)
+		a.drawn = s_available && RemasterNewFire_On() && ZHRAlpha::cloudAt(t, a.x, a.y, a.z, a.slopeX, a.slopeY, a.seed, night, d) && W3DRemasterClouds_Add(d);
 		++i;
 	}
 	for (size_t i = 0; i < s_origins.size();)
@@ -292,9 +276,24 @@ void W3DRemasterFuelAir_FrameBegin(float now, bool available)
 		s_owned.clear();
 }
 
-int W3DRemasterFuelAir_AlphaLook()
+bool W3DRemasterFuelAir_AlphaCloudAt(float x, float y)
 {
-	return s_available ? blastLook() : 0;
+	for (const AlphaBomb& a : s_alphas)
+		if (a.drawn && distance2(a.x, a.y, x, y) < SAME_BOMB * SAME_BOMB)
+			return true;
+	return false;
+}
+
+bool W3DRemasterFuelAir_AlphaCloudOver(ParticleSystem* sys)
+{
+	Particle* first = s_alphas.empty() ? nullptr : sys->getFirstParticle();
+	if (first == nullptr)
+		return false;
+	const Coord3D pos = *first->getPosition();
+	for (const AlphaBomb& a : s_alphas)
+		if (a.drawn && distance2(a.x, a.y, pos.x, pos.y) < ALPHA_REACH * ALPHA_REACH)
+			return true;
+	return false;
 }
 
 bool W3DRemasterFuelAir_IsAlphaAurora(ParticleSystem* sys)
@@ -305,7 +304,7 @@ bool W3DRemasterFuelAir_IsAlphaAurora(ParticleSystem* sys)
 		return false;
 	const Coord3D pos = *first->getPosition();
 	for (const Origin& o : s_origins)
-		if (o.alpha && distance2(o.x, o.y, pos.x, pos.y) < 160.0f * 160.0f)
+		if (o.alpha && distance2(o.x, o.y, pos.x, pos.y) < ALPHA_REACH * ALPHA_REACH)
 			return true;
 	return false;
 }
