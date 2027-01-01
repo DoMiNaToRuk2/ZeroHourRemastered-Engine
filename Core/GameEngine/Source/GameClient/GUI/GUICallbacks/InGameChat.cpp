@@ -422,7 +422,8 @@ void ToggleInGameChat( Bool immediate )
 	if (TheGameLogic->isInReplayGame() && !whispering)
 		return;
 
-	if (TheGenOnlineGame == nullptr && !whispering)
+	// 0 Hour Remastered: a LAN or direct connection match has no online game object, and its chat line must open too.
+	if (TheGenOnlineGame == nullptr && !whispering && !TheGameLogic->isInMultiplayerGame())
 #else
 	if (TheGameLogic->isInReplayGame())
 		return;
